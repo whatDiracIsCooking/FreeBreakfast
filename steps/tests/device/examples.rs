@@ -65,7 +65,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 46] = [
+const EXAMPLES: [&str; 47] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -108,6 +108,7 @@ const EXAMPLES: [&str; 46] = [
     "qd_nevpt2_gradient.toml",
     "qd_nevpt2_dw_gradient.toml",
     "qd_nevpt2_nac.toml",
+    "qd_nevpt2_gradient_nac.toml",
     "qd_nevpt2_dw_nac.toml",
     "qd_nevpt2_hessian.toml",
     "qd_nevpt2_dw_hessian.toml",
@@ -1266,6 +1267,82 @@ fn qd_nevpt2_gradient_example() {
         let sum: f64 = (0..3).map(|atom| g.data[atom + 3 * axis]).sum();
         assert!(sum.abs() <= 1e-8, "axis {axis}: {sum:e}");
     }
+}
+
+/// Both properties of a dynamics step in one run (#4144), over the Cs
+/// water: its SCF converged; `gradient.json` QD state 1's, its energy
+/// H_eff's second eigenvalue (1e-10) and `gradient.npy` summing to zero
+/// over the atoms within 1e-8, as alone; `nac.json` states [0, 1], PC,
+/// its eigenvalues `gradient.json`'s (one run's H_eff, copied into both),
+/// each of its three solves' residuals under 1e-10, and `nac.npy` water's
+/// atoms by axes; `nevpt2_response.json`'s top level the state's (its
+/// residual under 1e-10 and its gate under 1e-8) and h_PQ's gate in its
+/// `coupling` record under 1e-8. The values are
+/// `qd_nevpt2_gradient_and_nac_device.rs`'s to check, against the runs
+/// apart.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): that file's
+/// `the_gradient_and_the_coupling_in_one_run_are_each_alone` is its fast
+/// representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_gradient_nac_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran(
+        "example_qd_nevpt2_gradient_nac",
+        "qd_nevpt2_gradient_nac.toml",
+    );
+    scf_json(&dir);
+    let read = |file: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        println!("{file}: {text}");
+        serde_json::from_str(&text).expect(file)
+    };
+    let (response, gradient, nac) = (
+        read("nevpt2_response.json"),
+        read("gradient.json"),
+        read("nac.json"),
+    );
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    assert_eq!(response["quasi_degenerate"]["state"], 1, "{response}");
+    assert!(number(&response["residual"]) <= 1e-10, "{response}");
+    for block in (response["asymmetry"].as_array().unwrap().iter())
+        .chain(response["coupling"]["asymmetry"].as_array().unwrap())
+    {
+        assert!(number(block) < 1e-8, "{response}");
+    }
+    assert_eq!(
+        (&gradient["state"], &gradient["root"]),
+        (&1.into(), &1.into())
+    );
+    let energy = number(&gradient["energy"]);
+    assert!(
+        (energy - number(&gradient["eigenvalues"][1])).abs() <= 1e-10,
+        "{gradient}"
+    );
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
+    for axis in 0..3 {
+        let sum: f64 = (0..3).map(|atom| g.data[atom + 3 * axis]).sum();
+        assert!(sum.abs() <= 1e-8, "axis {axis}: {sum:e}");
+    }
+    let states = (nac["states"][0].as_u64(), nac["states"][1].as_u64());
+    assert_eq!(states, (Some(0), Some(1)), "{nac}");
+    assert_eq!(
+        (&nac["contraction"], &nac["pieces"]),
+        (&"pc".into(), &false.into())
+    );
+    assert_eq!(
+        nac["eigenvalues"], gradient["eigenvalues"],
+        "H_eff's eigenvalues"
+    );
+    for residual in nac["residuals"].as_array().unwrap() {
+        assert!(number(residual) <= 1e-10, "{nac}");
+    }
+    let d = fb_io::npy::read_npy(&dir.join("nac.npy")).unwrap();
+    assert_eq!(d.shape, [3, 3], "water's atoms by axes");
 }
 
 /// The QD-NEVPT2 coupling's example, over the Cs water: its SCF converged;

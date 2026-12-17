@@ -736,7 +736,10 @@ What the second property holds across the first is its multipliers and
 adjoint on the heap and its Z and z on gpu0 (`count + n_roots · dim`
 doubles); the step's scratch is one layout, the coupling's tenants
 beside the state's walk, so the response's device peak is the coupling
-alone's. `[nac]` beside `[gradient]` under `[casscf]` alone stays
+alone's. On the heap both Λ are held, the state's and h_PQ's, each
+`n_aux n_mo²` (5.4 GiB on L-RSB's cc-pVDZ, CAS(6,6)), each an `Output`
+field `df_gradient` reads, declared in the budget; and one more pass's
+W_PQ, D and W. `examples/qd_nevpt2_gradient_nac.toml` is the run. `[nac]` beside `[gradient]` under `[casscf]` alone stays
 refused: `casscf_response` solves one functional.
 
 **Built (#3333)**: with `[casscf] dynamic_weights_beta` beside the QD

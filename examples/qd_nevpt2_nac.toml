@@ -34,7 +34,7 @@ contraction = "pc"     # the default
 quasi_degenerate = true  # required beside [nac]: [nac] states are then QD states
 frozen_core = false    # the default, and the only one beside [nac]: the coupling is all-electron
 
-[nac]                  # the QD states' coupling, beside [nevpt2] quasi_degenerate; [gradient] beside it is refused
+[nac]                  # the QD states' coupling, beside [nevpt2] quasi_degenerate; [gradient] beside it: qd_nevpt2_gradient_nac.toml
 states = [0, 1]        # required: [P, Q], bra and ket, QD states, H_eff's eigenvalues ascending: d_PQ = <P|dQ/dR>
 mult_ediff = false     # default false: true gives the total times E_Q - E_P, no gap refused
 use_etfs = false       # default false: true drops the CSF terms (electron-translation factors)

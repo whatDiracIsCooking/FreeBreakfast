@@ -1,0 +1,47 @@
+# A dynamics step's two properties in one run: the PC-QD-NEVPT2 gradient
+# of water's upper QD state and the coupling <0|d1/dR> to the lower, in
+# cc-pVDZ, one O-H bond stretched (water_cs.xyz), over the two lowest
+# singlets' state-averaged DF-CASSCF at equal weights, CAS(4,4) over the
+# RHF's frontier orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT, every
+# electron correlated. One ERI, SCF, CASSCF and nevpt2_response serve
+# both: it walks forward and builds H_eff once, solves the state's
+# Lagrangian, then h_PQ's and d^CAS's and d^PT2's Z-vectors;
+# df_gradient runs the state's derivative pass and then the coupling's
+# one (pieces = false), and gradient and nac each sum theirs
+# (docs/nevpt2_gradient.md, "Steps"). Writes the SCF's and the CASSCF's
+# files, as casscf_sa.toml does; gradient.npy and gradient.json (the
+# state's energy, H_eff's eigenvalues and the response's record), and
+# nac.npy and nac.json, as qd_nevpt2_gradient.toml and qd_nevpt2_nac.toml
+# each write them alone, and nevpt2_response.json, beside budget.txt and
+# timing.json.
+
+[molecule]
+xyz = "water_cs.xyz"    # Angstrom, relative to this file
+                        # not water.xyz: at C2v the CASSCF may stop at the saddle, which nevpt2_response refuses (docs/casscf.md, "The step")
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: a [casscf] of two roots or more
+ncas = 4
+nelecas = 4
+nroots = 2             # fixed weights
+conv_tol_grad = 1e-8   # the Lagrangians' orbital gradient is the CASSCF's: tighten it
+
+[nevpt2]               # the run's method; with [gradient] and [nac] no nevpt2 energy step runs
+contraction = "pc"     # the default
+quasi_degenerate = true  # required beside [nac]
+frozen_core = false    # the default, and the only one beside [nac]: the coupling is all-electron
+
+[gradient]             # QD state K's gradient, beside the coupling in the same run
+root = 1               # the QD state K, H_eff's eigenvalues ascending: the state the dynamics is on
+
+[nac]                  # the coupling from it to its neighbour
+states = [0, 1]        # [P, Q], bra and ket, QD states: d_PQ = <P|dQ/dR>
+pieces = false         # default false: one derivative pass over h_PQ + (E_Q - E_P)(d^CAS + d^PT2)
+
+[nevpt2_response]      # write: nevpt2_response.json (the state's top level, the coupling's record) and the multipliers, off by default
+write = true
