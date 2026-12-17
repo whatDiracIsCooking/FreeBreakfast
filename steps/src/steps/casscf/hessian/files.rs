@@ -20,7 +20,7 @@ use fb_mcscf::hessian_response::RESPONSE_TERMS;
 /// the packed pairs, λ_c
 /// unweighted in PySCF's `gen_g_hop` coordinates (`dim` a root, root r's
 /// from `r dim`) and at a state average Θ, a pair that rotates at its
-/// weights a column; G^x the energy's rows of `casscf_df_hessian`'s
+/// weights a column; G^x the energy's rows of `DfHessian<Casscf>`'s
 /// right-hand sides. The response, `3 n_atom × 3 n_atom` at
 /// `x · 3 n_atom + y` in hartree/bohr², as formed, before any
 /// symmetrizing: of one root
@@ -134,7 +134,7 @@ impl CasscfHessianResponseOutput {
     /// z·g_r^(x) + z·H_r·λ^x at `r + nroots x`, a_r = z·g_r against NEVPT2's
     /// z, the total derivative `dynamic_first` takes
     /// (`docs/nevpt2_hessian.md`, "Dynamic weights"): z·g_r^(x)
-    /// `casscf_df_hessian`'s and z·H_r·λ^x a one-hot product a root over Λ
+    /// `DfHessian<Casscf>`'s and z·H_r·λ^x a one-hot product a root over Λ
     /// and z. Empty otherwise.
     #[must_use]
     pub fn d_a(&self) -> &[f64] {
@@ -313,7 +313,7 @@ impl CasscfHessianOutput {
     /// Z_A δ_kc − d²E/dx dF_c` in e, element `(x, c)` at `3 x + c`, `x = 3
     /// A + k`, about the xyz frame's origin: d²E/dx dF_c = E_xF plus
     /// `casscf_hessian_response`'s field block, E_xF the dipole integrals'
-    /// derivative at `casscf_df_hessian`'s D^AO plus its field connection;
+    /// derivative at `DfHessian<Casscf>`'s D^AO plus its field connection;
     /// of one root the block is E_xλ λ^F, of a state average's root at
     /// fixed weights L_xλ λ^F + λ^xᵀ L_λF + λ^xᵀ L_λλ λ^F and each equal
     /// pair's 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s), at the Lagrangian's relaxed

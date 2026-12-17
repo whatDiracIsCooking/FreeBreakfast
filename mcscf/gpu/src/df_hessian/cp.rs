@@ -38,7 +38,7 @@ use crate::zvector::{BlockSpans, Lambda, response_tolerance_for, rotating_pairs}
 /// nuclei's repulsion, the host pool, the field's origin and the atoms,
 /// the orbitals and their strings, the converged CASSCF, its weights and
 /// root, the response's tolerance and the dynamic weights, the stacks of
-/// `casscf_df_hessian` and, past one root, `casscf_response`'s z.
+/// The CASSCF's `df_hessian` and, past one root, `casscf_response`'s z.
 pub struct CpInputs<'a> {
     /// The orbital set.
     pub basis: &'a BasisSet,
@@ -79,13 +79,13 @@ pub struct CpInputs<'a> {
     /// Whether the dynamic weights' corrections are on (off only in a
     /// test build's control).
     pub corrections: bool,
-    /// `casscf_df_hessian`'s stacks.
+    /// The CASSCF's `df_hessian`'s stacks.
     pub stacks: CpStacks<'a>,
     /// `casscf_response`'s z, past one root.
     pub z: Option<CpZ<'a>>,
 }
 
-/// `casscf_df_hessian`'s stacks the response reads.
+/// The CASSCF's `df_hessian`'s stacks the response reads.
 pub struct CpStacks<'a> {
     /// The right-hand sides' orbital, CI and Θ rows.
     pub rhs: [&'a [f64]; 3],
@@ -329,7 +329,7 @@ pub fn cp_response(
 /// read. With dynamic weights z is read by Woodbury's term, g_s·λ^x, and
 /// each root's one-hot product over Λ and z (`docs/nevpt2_hessian.md`,
 /// "Dynamic weights": z NEVPT2's), whose z·H_r·λ^x with
-/// `casscf_df_hessian`'s z·g_r^(x) gives each root's D_x a_r into
+/// The CASSCF's `df_hessian`'s z·g_r^(x) gives each root's D_x a_r into
 /// `out.d_a`. Its columns are [`cp_response`]'s, the same calls in the
 /// same order.
 ///

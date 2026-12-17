@@ -1,7 +1,7 @@
 //! `casscf_hessian_response` (`docs/casscf_hessian.md`, "The
 //! state-specific Hessian", "The state-averaged Hessian", "The dipole
 //! derivative", "Steps"): the 3 n_atom CP-CASSCF columns λ^x of
-//! `casscf_df_hessian`'s right-hand sides, with the field's three λ^F
+//! `DfHessian<Casscf>`'s right-hand sides, with the field's three λ^F
 //! last, by [`fb_mcscf::zvector::BlockTenants::solve`]'s block
 //! solve on gpu0, and the response, `E_xλ λ^y` and the field's `E_xλ λ^F`
 //! of one root, and of a state average's root
@@ -44,7 +44,6 @@ use fb_mcscf::zvector::rotating_pairs;
 
 use super::cp::{block_pass_least, cp_columns};
 use super::cp_body;
-use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianResponseOutput;
 use super::files::FIELD_TERMS;
 use super::hessian_files::response_files;
@@ -56,7 +55,9 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::{root, space_of};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
@@ -74,7 +75,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         EriStep,
         CoreHamiltonianStep,
         CasscfStep,
-        CasscfDfHessianStep,
+        DfHessian<Casscf>,
         HessianShellStep,
         Option<CasscfResponseStep>,
         Option<Nevpt2ResponseStep>,
@@ -200,7 +201,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// the sigma, the RDMs and Fock matrices at the average's weights (one
     /// root's), H ([`Hessian::new`]) and H̃ over it with its response at
     /// [`response_tolerance_for`] the solve's, then the block solve of
-    /// `casscf_df_hessian`'s right-hand sides at those weights, Θ's among
+    /// `DfHessian<Casscf>`'s right-hand sides at those weights, Θ's among
     /// them, to `[casscf] response_tolerance`. One root: the response and
     /// the field's E_xλ λ^F on the host. A state average's root (`docs/casscf_hessian.md`, "The
     /// state-averaged Hessian"): H at root I's RDMs and Fock and H̃ moved
@@ -210,7 +211,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// T(·, Λ, z) by its action and L_xλ by
     /// [`lxl`](fb_mcscf::sa_terms::Tenants::lxl) over it with root I's
     /// one-hot stacks; the pairs of equal weights' term
-    /// ([`root_rotation::Tenants::run`]) from `casscf_df_hessian`'s H̃^x and
+    /// ([`root_rotation::Tenants::run`]) from `DfHessian<Casscf>`'s H̃^x and
     /// λ_o, and the field's own at ℋ^F from H̃^F and λ^F's
     /// orbital part ([`root_rotation::Tenants::coupling`],
     /// [`root_rotation::term`]); the response their sum, L_xλ Λ with its transpose. With dynamic

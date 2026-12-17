@@ -5,7 +5,9 @@
 //! derivative, once from `hessian_shell`'s store and ends in one
 //! [`EriManager::hessian`] call: the explicit pass and the cross terms.
 //! The SCF's hook is here: its fitted occupied pairs twice, or localized
-//! under `[df_hessian] cross_pair_threshold`.
+//! under `[df_hessian] cross_pair_threshold`. Beside it the CASSCF's,
+//! `DfHessian<Casscf>`, an impl of its own on the same slot and `Output`
+//! (`casscf/hessian/df.rs`, `docs/casscf_hessian.md`, "Steps").
 //!
 //! **Its files** (the parent module's "Their files"), off by default:
 //! `three_center_hessian.npy`, the explicit pass's three-center term,
@@ -76,11 +78,35 @@ pub struct DfHessian<M>(pub PhantomData<M>);
 /// three-center term `Σ Γ d²(mn|P)` over `Γᴶ + Γᴷ`, or over `Γᴶ` with
 /// exchange's apart under `[hessian] terms`; and the cross terms,
 /// Coulomb's `g^xᵀ M⁻¹ g^y` and exchange's `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij`.
+/// `DfHessian<Casscf>` fills the CASSCF's fields past them in their
+/// place, each empty under the others: E_xy's device pieces, W_PQ, D and
+/// W, the first-order stacks, the field's connection, beside a QD
+/// `[nevpt2]` ζ's shares, and the gradient's store and partner, in no
+/// file (their accessors' module, `casscf::hessian`, says each).
 pub struct DfHessianOutput {
-    pub(super) three_center: HeapSlab<f64>,
-    pub(super) exchange: Option<HeapSlab<f64>>,
-    pub(super) cross: [HeapSlab<f64>; 2],
-    pairs: usize,
+    pub(crate) three_center: HeapSlab<f64>,
+    pub(crate) exchange: Option<HeapSlab<f64>>,
+    pub(crate) cross: [HeapSlab<f64>; 2],
+    pub(crate) pairs: usize,
+    pub(crate) terms: HeapSlab<f64>,
+    pub(crate) w_pq: HeapSlab<f64>,
+    pub(crate) densities: HeapSlab<f64>,
+    pub(crate) fock: HeapSlab<f64>,
+    pub(crate) rhs_orbital: HeapSlab<f64>,
+    pub(crate) rhs_ci: HeapSlab<f64>,
+    pub(crate) rhs_theta: HeapSlab<f64>,
+    pub(crate) hamiltonian: HeapSlab<f64>,
+    pub(crate) root_rhs: [HeapSlab<f64>; 3],
+    pub(crate) one_hot: HeapSlab<f64>,
+    pub(crate) zeta: [HeapSlab<f64>; 2],
+    pub(crate) roots: [HeapSlab<f64>; 4],
+    pub(crate) walked: bool,
+    pub(crate) z_g_x: HeapSlab<f64>,
+    pub(crate) energy_x: HeapSlab<f64>,
+    pub(crate) field_connection: HeapSlab<f64>,
+    pub(crate) store: HeapSlab<f64>,
+    pub(crate) partner: HeapSlab<f64>,
+    pub(crate) atoms: usize,
 }
 
 impl DfHessianOutput {
@@ -226,7 +252,7 @@ where
             three_center: budget.heap(x * x),
             exchange: terms.then(|| budget.heap(x * x)),
             cross: [budget.heap(x * x), budget.heap(x * x)],
-            pairs: 0,
+            ..DfHessianOutput::empty(budget)
         })
     }
 

@@ -1,4 +1,4 @@
-//! What dynamic weights add to `casscf_df_hessian` (`docs/casscf_hessian.md`,
+//! What dynamic weights add to `DfHessian<Casscf>` (`docs/casscf_hessian.md`,
 //! "Dynamic weights", "What it holds"), the step's part: the walk's cap
 //! ([`walks`]), the converged weights' refusals ([`refused`]) and the
 //! weights the combination takes ([`weights`]); the fold of each root's
@@ -13,9 +13,10 @@ use fb_core_gpu::flow::Step;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::df::CasscfDfHessianStep;
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::densities::Casscf;
+use crate::steps::hessian::df::DfHessian;
 
 // A converged weight under it is refused (`docs/casscf_hessian.md`,
 // "Dynamic weights"): A's CI rows for root r scale with w_r, so its CP
@@ -48,7 +49,7 @@ pub(super) fn walks((one, kept): (usize, usize), roots: usize, cap: u64) -> Resu
             "the {} step: with [casscf] dynamic_weights_beta one root's derivative stacks \
              and the roots' scalars, {} doubles, pass the host cap's {cap} bytes, walked a \
              root at a time",
-            CasscfDfHessianStep::NAME,
+            DfHessian::<Casscf>::NAME,
             walked.unwrap_or(usize::MAX)
         ))),
     }
@@ -80,7 +81,7 @@ pub(super) fn refused(weights: &[f64], beta: f64) -> Status {
             "the {} step: root {r}'s converged weight {:.3e} at [casscf] \
              dynamic_weights_beta = {beta} is under the floor {WEIGHT_FLOOR:e}: its CP \
              columns' error grows as the response tolerance over the weight",
-            CasscfDfHessianStep::NAME,
+            DfHessian::<Casscf>::NAME,
             weights[r]
         )));
     }
@@ -93,7 +94,7 @@ pub(super) fn refused(weights: &[f64], beta: f64) -> Status {
             "the {} step: the converged dynamic weights {weights:?} weigh roots {p} and {q} \
              alike: an eliminated pair at dynamic weights has no derived Hessian term, \
              and is refused by design",
-            CasscfDfHessianStep::NAME
+            DfHessian::<Casscf>::NAME
         )));
     }
     Ok(())

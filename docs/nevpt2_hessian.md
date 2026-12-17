@@ -999,10 +999,10 @@ steps they are folded into and the density contract, is
 After `[casscf]` ([`casscf.md`](casscf.md), "The loop") and beside it:
 
 ```text
-hessian_shell ─────────────────────────────────────────┐
-scf ─ … ─ casscf ─ nevpt2_response ─ casscf_df_hessian ─ casscf_hessian_response ─ nevpt2_hessian_response ─ nevpt2_hessian
-                                   └ nevpt2_hessian_skeleton ───────────────────────────────────────────────┤
-a QD state, beside them:            nevpt2_eigenvector_response ─────────────────────────────────────────────┘
+hessian_shell ──────────────────────────────────┐
+scf ─ … ─ casscf ─ nevpt2_response ─ df_hessian ─ casscf_hessian_response ─ nevpt2_hessian_response ─ nevpt2_hessian
+                                   └ nevpt2_hessian_skeleton ────────────────────────────────────────┤
+a QD state, beside them:            nevpt2_eigenvector_response ──────────────────────────────────────┘
 ```
 
 `nevpt2_response` is the gradient's ([`nevpt2_gradient.md`](nevpt2_gradient.md),
@@ -1038,7 +1038,7 @@ closed forms. At a QD state `nevpt2_hessian_response` reads it for
 R_P, and the sum `nevpt2_hessian` for term (ii); E_ρ's L_Ax and L_xx are
 `nevpt2_hessian_response`'s, by `hessian_share::share` over H̃ built at
 ρ's RDMs and Fock, one column of x at a time, the right-hand side at ρ
-`casscf_df_hessian`'s, and ζ's mixed share is taken against x there
+the CASSCF's `df_hessian`'s, and ζ's mixed share is taken against x there
 beside its xx share (#3368). At weights not all equal the steps are the
 same (#4124): each pair r < s rotates or not by `rotating_pairs`
 ([`casscf_hessian.md`](casscf_hessian.md), "Root rotations"), a rotating
@@ -1052,7 +1052,7 @@ rows take 2 (ρ_r − ρ_s) at every pair. A PC-QD state's Hessian runs at
 |---|---|---|---|
 | `hessian_shell` | The DF-RHF Hessian's, as the CASSCF Hessian's | The one-electron store | exists |
 | `nevpt2_response` | The gradient's, its adjoint (h̄, Λ, X), z^c, (Z, z, Θ), ζ and, with dynamic weights, p, q, u and the per-root solves kept; PC at the Hessian's floor; of a QD state the table of divisions right after H_eff, before its Lagrangian and any CP solve (the dynamic weights' per-root solves after it): the edge root by one more CI solve of n + 1 roots over H₀'s sigma at the solution's orbitals, its Davidson scratch the step's, none where Weyl's count of the roots' spin has no further root | As the gradient's, and those; of a QD state the QD gap and the edge | #3327, #3330, #3333, #3363, #4181 |
-| `casscf_df_hessian` | At one root the state-specific CASSCF Hessian's as it stands, E_cas's E_xy; at a state average's root as the CASSCF Hessian's there, at the mix with the Lagrangian's multipliers folded into its one explicit pass (E_cas's or E_ρ's E_xy and the Z terms' L_AB together), ζ's skeleton and mixed shares by its polarization, and the CP right-hand sides at the averaged weights and at the mix; with dynamic weights every root's one-hot stacks, E_s^(x) and z·G_s^x at the Lagrangian's z, the mix v = ρ + q + u, and the weights' refusals naming β | E_xy's pieces at the Lagrangian, the right-hand sides, F^[x], ζ's covectors; with dynamic weights the per-root stacks, E_s^(x) and z·G_s^x | #3107, #3363, #4126, #3368, #4229 |
+| `df_hessian`, `DfHessian<Casscf>` | At one root the state-specific CASSCF Hessian's as it stands, E_cas's E_xy; at a state average's root as the CASSCF Hessian's there, at the mix with the Lagrangian's multipliers folded into its one explicit pass (E_cas's or E_ρ's E_xy and the Z terms' L_AB together), ζ's skeleton and mixed shares by its polarization, and the CP right-hand sides at the averaged weights and at the mix; with dynamic weights every root's one-hot stacks, E_s^(x) and z·G_s^x at the Lagrangian's z, the mix v = ρ + q + u, and the weights' refusals naming β | E_xy's pieces at the Lagrangian, the right-hand sides, F^[x], ζ's covectors; with dynamic weights the per-root stacks, E_s^(x) and z·G_s^x | #3107, #3363, #4126, #3368, #4229 |
 | `casscf_hessian_response` | The 3 n_atom CP columns by the block solve on gpu0 (Woodbury with dynamic weights, over `nevpt2_response`'s roots' solves); at one root E_cas's E_xλ λ^y beside them, as it stands, and of a state average's root nothing past them beside `[nevpt2]` but, with dynamic weights, each root's one-hot product over Λ and NEVPT2's z | λ^x, the residuals, with dynamic weights g_s·λ^x and each root's D_x a_r = z·g_r^(x) + z·H_r·λ^x, `dynamic_first`'s | #3099, #3411, #3363, #4126, #4229 |
 | `nevpt2_hessian_response` | On gpu0 under the manager's lock: `derivative`'s first derivatives again, a run of atoms at a time, into t_x with κ_oo, θ and ẇ, taken into the coordinates' t_i a run at a time; the refusals of "Where there is no Hessian" before the products; Σ ⟨t_A, HVP t_B⟩ with SC's partners; E_ρ's L_Ax and L_xx places at the mix; the Z terms at (Z, z), at one root L_AB among them, I^x Z and the third derivative at Z over x; ζ's xx share; τκ, κκ and the κ_oo rows; PC's degenerate pairs; H′ and H″ | Every NEVPT2 part, k × k, by name; each in Cartesians, the product's, the rotation terms', the κ_oo rows' and H′'s and H″'s brought back as Qᵀ P Q; the reports (gaps, maxima, t_mix, t*, kept, ρ_t, the defect, the pairs) | #3363, #3365, #4081, #3367, #3368, #3370, #4158, #3371 |
 | `nevpt2_eigenvector_response` | A QD state's: every coupling h_PQ, Q ≠ P, through the gradient's coupling path one pair at a time, and the closed forms on the host | Term (ii), dR_P, the couplings, the sum rule, the QD gap | #3366, #4038, #4230, #3371 |
@@ -1366,7 +1366,7 @@ Where the time goes:
 | The table through the steps: the edge root, the call after H_eff and before the Lagrangian, `gaps` in `hessian.json` | #4181 |
 | SC-QD's degenerate inactive pair refused through the steps | #4182 |
 | PC's degenerate inactive pair | #3367 |
-| `casscf_df_hessian` beside a QD state: ρ, (Z, z, Θ), ζ's shares and the root's Θ stack over every pair; `casscf_hessian_response`'s CP columns alone | #4122, #4126 |
+| The CASSCF's `df_hessian` beside a QD state: ρ, (Z, z, Θ), ζ's shares and the root's Θ stack over every pair; `casscf_hessian_response`'s CP columns alone | #4122, #4126 |
 | One SC-QD state at fixed weights through the steps | #3368 (equal weights), #4124 (any, and the example) |
 | PC's 1e-4 Eh reach, the clusters and the product's floor at the cut | #3369; the store across chunks #4201 |
 | One PC-QD state at fixed weights through the steps | #3370; its floor #4214, its degenerate pairs #4215, the refused blocks' set #4216, the unequal-weight case #4218 |

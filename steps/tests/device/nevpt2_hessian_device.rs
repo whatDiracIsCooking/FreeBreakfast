@@ -101,8 +101,10 @@ use crate::common;
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
+use std::marker::PhantomData;
+
 use fb_steps::{
-    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfStep, Config, Nevpt2HessianResponseStep,
+    Casscf, CasscfHessianResponseStep, CasscfStep, Config, DfHessian, Nevpt2HessianResponseStep,
     Nevpt2HessianSkeletonStep, Nevpt2HessianStep, Run, run,
 };
 
@@ -1672,7 +1674,7 @@ fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
     assert!(kept < KEPT, "keeps {kept}");
 }
 
-/// `casscf_df_hessian` and `casscf_hessian_response` beside a QD
+/// `DfHessian<Casscf>` and `casscf_hessian_response` beside a QD
 /// `[nevpt2]` (#4126): QD state 0 of `h2co_skew_ccpvdz_sa3` as the case
 /// above, both steps writing. The body runs at `nevpt2_response`'s mix ρ
 /// and multipliers, E_ρ's E_xy with the Z terms' L_AB folded in, ζ's
@@ -1701,7 +1703,7 @@ fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
     let mut config = common::loaded("h2co_skew_ccpvdz_sa3", common::from_casscf(&text));
     let output = common::fresh_output("nevpt2_hessian_qd_casscf_steps");
     config.output = Some(output.clone());
-    for table in ["casscf_df_hessian", "casscf_hessian_response"] {
+    for table in ["df_hessian", "casscf_hessian_response"] {
         config.set_table(table, "write = true\n").unwrap();
     }
     let started = std::time::Instant::now();
@@ -1714,7 +1716,7 @@ fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
         println!("{line}");
     }
     let (df, cp) = (
-        ran.plan.output(CasscfDfHessianStep),
+        ran.plan.output(DfHessian::<Casscf>(PhantomData)),
         ran.plan.output(CasscfHessianResponseStep),
     );
     let rho = df.one_hot();

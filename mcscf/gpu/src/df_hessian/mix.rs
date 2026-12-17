@@ -11,7 +11,7 @@
 //!   and the response refuse.
 //! - **The per-root scalars** ([`crate::dynamic_hessian::Roots`]):
 //!   a_r = z·g_r over the orbital rows, z·g_r^(x) over each root's one-hot
-//!   right-hand sides and E_s^(x) + V_nn^x (`casscf_df_hessian`'s, which
+//!   right-hand sides and E_s^(x) + V_nn^x (the CASSCF's `df_hessian`'s, which
 //!   folds the first as each root's run ends), g_s·λ^x (the `woodbury` module's) and
 //!   z·H_r·λ^x; then H′ and H″, the terms [`DYNAMIC_TERMS`], by
 //!   [`crate::dynamic_hessian::corrections`] at the converged energies.
@@ -157,7 +157,7 @@ impl Mix<'_> {
 
     /// Each root's D_x a_r = z·g_r^(x) + z·H_r·λ^x into `into`, `nroots ×
     /// n_x` at `r + nroots x` (`docs/nevpt2_hessian.md`, "Dynamic
-    /// weights"), from `casscf_df_hessian`'s z·g_r^(x) `z_g_x` and the kept
+    /// weights"), from the CASSCF's `df_hessian`'s z·g_r^(x) `z_g_x` and the kept
     /// z·H_r·λ^x of every root's product ([`Self::add`]).
     pub fn moved(&self, z_g_x: &[f64], into: &mut [f64]) {
         let r = self.roots;
@@ -200,7 +200,7 @@ impl Mix<'_> {
     /// H′ and H″ into `terms`, the coordinates' block of the dynamic terms
     /// ([`DYNAMIC_TERMS`], `n_c²` each), and the field's block of them
     /// into `field_terms` (`n_c × 3` each): a_r from z and the roots' g_r
-    /// `g` (`casscf_response`'s), with `casscf_df_hessian`'s stacks'
+    /// `g` (`casscf_response`'s), with the CASSCF's `df_hessian`'s stacks'
     /// E_s^(x) + V_nn^x and z·g_r^(x) `(energy_x, z_g_x)`, the response's
     /// g_s·λ^x `g_lambda` and the kept z·H_r·λ^x, by
     /// [`dynamic_hessian::corrections`] at `weights` and the roots'

@@ -1,5 +1,6 @@
-//! `casscf_df_hessian` (`docs/casscf_hessian.md`, "Steps"): at the
-//! CASSCF's solution, the active-space integrals, the root's RDMs and its
+//! `DfHessian<Casscf>`, the CASSCF's `df_hessian`, an impl of its own
+//! beside the blanket one, its body past [`HessianSides`]' reach
+//! (`docs/casscf_hessian.md`, "Steps"): at the CASSCF's solution, the active-space integrals, the root's RDMs and its
 //! Fock matrices on gpu0, then [`derivative`]'s walk over the atoms a run
 //! at a time, [`hessian_explicit`]'s pass and cross terms and [`exy`]'s
 //! connection terms, under the manager's lock and every GPU's.
@@ -7,6 +8,7 @@
 //! [`derivative`]: fb_mcscf::derivative
 //! [`hessian_explicit`]: fb_mcscf::hessian_explicit
 //! [`exy`]: fb_mcscf::exy
+//! [`HessianSides`]: crate::steps::hessian::df::HessianSides
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
@@ -18,7 +20,7 @@ use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 use super::body::{self, set_one_hot};
 use super::hessian_files::hessian_files;
 use super::tenants::{atoms, body_spans, hessian_least, layout_weights};
-use super::{CasscfDfHessianOutput, TERMS, beside_qd, stack_columns};
+use super::{TERMS, beside_qd, stack_columns};
 use super::{dynamic, stacks_cap};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -26,14 +28,17 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::{pass_store_len, root, space_of};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::{Casscf, Method};
 use crate::steps::eri::EriStep;
+use crate::steps::hessian::DfHessianTable;
+use crate::steps::hessian::df::{DfHessian, DfHessianOutput};
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
-/// The `casscf_df_hessian` step: all-GPU under the manager's lock and
+/// The CASSCF's `df_hessian`: all-GPU under the manager's lock and
 /// every GPU's, reading the manager and the metric, H, the CASSCF's
 /// solution and `hessian_shell`'s first derivatives, which bring it into
 /// the plan before this step.
@@ -44,12 +49,9 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// of both gives, but for the J/K's summation order. The step demands
 /// every call's least of the `eri` step, so `--budget-only` refuses a
 /// `[eri] mem_per_gpu` under it, naming the key, before the SCF runs.
-#[derive(Clone, Copy)]
-pub struct CasscfDfHessianStep;
-
-impl Step<MainBus> for CasscfDfHessianStep {
-    const NAME: &'static str = "casscf_df_hessian";
-    type Output = CasscfDfHessianOutput;
+impl Step<MainBus> for DfHessian<Casscf> {
+    const NAME: &'static str = "df_hessian";
+    type Output = DfHessianOutput;
     type Reads = (
         EriStep,
         MetricStep,
@@ -61,8 +63,8 @@ impl Step<MainBus> for CasscfDfHessianStep {
     );
     type Request = ();
 
-    fn slot(bus: &MainBus) -> &Slot<CasscfDfHessianOutput> {
-        &bus.casscf_df_hessian
+    fn slot(bus: &MainBus) -> &Slot<DfHessianOutput> {
+        &bus.df_hessian
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -94,7 +96,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// [`gradient::lagrangian_fits`]' (a basis past the derivative kernels
     /// and a set `[eri] mem_per_gpu` under a call's least, naming the
     /// key); the store and its partner past the host cap.
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfDfHessianOutput> {
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
@@ -168,7 +170,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
             (true, false) => one.map(|len| r * len),
             (true, true) => one,
         };
-        let out = CasscfDfHessianOutput {
+        let out = DfHessianOutput {
             terms: budget.heap(TERMS.len() * n3 * n3),
             w_pq: budget.heap(q * q),
             densities: budget.heap(2 * n * n),
@@ -188,7 +190,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
             store: budget.heap(len),
             partner: budget.heap(len),
             atoms: most,
-            sets,
+            ..DfHessianOutput::empty(budget)
         };
         // A load of every root's stacks where they are held, not walked.
         files::check_kept::<Self>(&out, shared)?;
@@ -243,7 +245,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// the root and β, and `Unsupported` where two converged weights
     /// agree, by design.
     fn compute(
-        out: &mut CasscfDfHessianOutput,
+        out: &mut DfHessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
@@ -255,7 +257,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
     /// The files, and the root's one-hot weights from the config, beside
     /// a QD `[nevpt2]` the state's mix ρ from `nevpt2_response`.
     fn load(
-        out: &mut CasscfDfHessianOutput,
+        out: &mut DfHessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -266,7 +268,7 @@ impl Step<MainBus> for CasscfDfHessianStep {
     }
 
     fn write(
-        out: &CasscfDfHessianOutput,
+        out: &DfHessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -279,8 +281,9 @@ impl Step<MainBus> for CasscfDfHessianStep {
 /// The module doc's "Its files", and the run's width, with dynamic
 /// weights whether the roots' stacks were walked, and the pieces' largest
 /// element.
-impl Entry for CasscfDfHessianStep {
-    type Options = crate::StepTable;
+impl Entry for DfHessian<Casscf> {
+    type Options = DfHessianTable;
+    const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
     /// `casscf_response`'s z beside a `[casscf]` of more roots, which
     /// `casscf_hessian_response` reads too.
@@ -289,11 +292,11 @@ impl Entry for CasscfDfHessianStep {
         Vec::from_iter((roots > 1).then_some(CasscfResponseStep::NAME))
     }
 
-    fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHessianOutput>> {
+    fn files(config: &Config, dims: &Dims) -> Vec<File<DfHessianOutput>> {
         hessian_files(config, dims)
     }
 
-    fn lines(out: &CasscfDfHessianOutput, shared: &Shared) -> Vec<String> {
+    fn lines(out: &DfHessianOutput, shared: &Shared) -> Vec<String> {
         let largest =
             (out.terms().flat_map(|(_, t)| t.iter())).fold(0.0_f64, |l, x| l.max(x.abs()));
         // With dynamic weights, whether the roots' stacks were walked.

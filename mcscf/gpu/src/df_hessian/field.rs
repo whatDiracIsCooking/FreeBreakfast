@@ -1,4 +1,4 @@
-//! `casscf_df_hessian`'s field (`docs/casscf_hessian.md`, "The dipole
+//! The CASSCF's `df_hessian`'s field (`docs/casscf_hessian.md`, "The dipole
 //! derivative"), of one root and of a state average's root at any
 //! weights ([`stack_columns`]): h^F = Cᵀ r_c C, the integrals
 //! [`derivative::Tenants::field`] takes into the stacks' last three

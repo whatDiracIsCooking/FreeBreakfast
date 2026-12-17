@@ -36,6 +36,7 @@ use serde_json::Value;
 
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
+use crate::steps::casscf::CasscfStep;
 use crate::steps::cubic::Cubic;
 use crate::steps::df_cubic::DfCubicStep;
 use crate::steps::eri::EriStep;
@@ -98,7 +99,7 @@ pub struct HessianTable {
     /// false: the sum alone.
     pub terms: bool,
     /// Beside `[casscf]`, the root whose Hessian is asked for, 0-based,
-    /// below `[casscf] nroots`: `casscf_response`'s, `casscf_df_hessian`'s
+    /// below `[casscf] nroots`: `casscf_response`'s, the CASSCF's `df_hessian`'s
     /// and the sum's at a state average (`docs/casscf_hessian.md`,
     /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
     /// line, under any other method.
@@ -275,20 +276,19 @@ impl Table for DfHessianTable {
     }
 
     /// Refuse a `cross_pair_threshold` that is not a positive finite
-    /// number, or one beside `[mp2]`, `InvalidConfig` at the table's line
-    /// naming the key.
+    /// number, or one beside `[mp2]` or `[casscf]`, `InvalidConfig` at
+    /// the table's line naming the key.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
         let Some(tau) = self.cross_pair_threshold else {
             return Ok(());
         };
-        let at = config
-            .tables
-            .at(DfHessian::<Scf>::TABLE)
-            .unwrap_or_default();
-        if config.written::<Mp2Step>() {
+        let at = (config.tables.at(DfHessian::<Scf>::TABLE)).unwrap_or_default();
+        let method = (config.written::<Mp2Step>().then_some("mp2"))
+            .or(config.written::<CasscfStep>().then_some("casscf"));
+        if let Some(method) = method {
             return Err(Error::config(format!(
                 "{at}: [df_hessian] cross_pair_threshold = {tau} screens the SCF's occupied \
-                 pairs; [mp2]'s cross terms take every pair"
+                 pairs; [{method}]'s cross terms take every pair"
             )));
         }
         if tau > 0.0 && tau.is_finite() {

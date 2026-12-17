@@ -1,4 +1,4 @@
-//! `casscf_df_hessian`'s run of atoms ([`atoms`]), the weights its
+//! `DfHessian<Casscf>`'s run of atoms ([`atoms`]), the weights its
 //! scratch is laid out at ([`layout_weights`]), a run's h^x
 //! ([`core_first`]) and its calls' least of the ERI buffer
 //! ([`hessian_least`]), and `[hessian]`'s refusals beside `[casscf]` and
@@ -33,7 +33,7 @@ use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 use crate::steps::selection::Space;
 use crate::{Contraction::Sc, Nevpt2Step};
 
-/// `casscf_df_hessian`'s scratch on gpu0 at a run of `most` atoms, the
+/// `DfHessian<Casscf>`'s scratch on gpu0 at a run of `most` atoms, the
 /// space and its strings `(space, sets)` and the [`layout_weights`]: the
 /// body's [`BodySpans`], and beside a QD `[nevpt2]` ([`super::beside_qd`])
 /// ζ's shares' tenants past them ([`BodySpans::with_zeta`]), for

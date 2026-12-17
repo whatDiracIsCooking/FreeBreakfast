@@ -1,5 +1,5 @@
 //! The DF-CASSCF Hessian's body (`docs/casscf_hessian.md`, "Steps"), the
-//! `casscf_df_hessian` step's pieces moved from `fb-steps`'
+//! CASSCF's `df_hessian` step's pieces moved from `fb-steps`'
 //! `casscf/hessian/` (#3661): a state average's root, its tenants and its
 //! passes after the derivative's walk ([`RootSpans`], [`Root`]); and what
 //! dynamic weights add to `casscf_hessian_response`'s terms, the mix's

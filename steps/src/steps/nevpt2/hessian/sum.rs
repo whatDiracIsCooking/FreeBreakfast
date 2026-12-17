@@ -4,6 +4,8 @@
 //! and sum rule, and the frequencies. The step's spec is on
 //! [`Nevpt2HessianStep`]'s page.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
@@ -20,8 +22,9 @@ use super::skeleton::Nevpt2HessianSkeletonStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::hessian::df::CasscfDfHessianStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
+use crate::steps::densities::Casscf;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian::harmonic_layout;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::nevpt2::Nevpt2Step;
@@ -50,7 +53,7 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 /// shares, `nevpt2_hessian_response`'s, and term (ii)
 /// `nevpt2_eigenvector_response`'s.
 ///
-/// E_xy from `casscf_df_hessian`'s device pieces and, on the host pool,
+/// E_xy from `DfHessian<Casscf>`'s device pieces and, on the host pool,
 /// its one-electron, overlap, metric and nuclear terms; E_xλ λ^y
 /// `casscf_hessian_response`'s; the Z terms, the product, the rotation
 /// terms, the κ_oo rows and PC's degenerate pairs'
@@ -69,7 +72,7 @@ impl Step<MainBus> for Nevpt2HessianStep {
     type Output = Nevpt2HessianOutput;
     type Reads = (
         CasscfStep,
-        CasscfDfHessianStep,
+        DfHessian<Casscf>,
         CasscfHessianResponseStep,
         Nevpt2ResponseStep,
         Nevpt2HessianResponseStep,
@@ -179,7 +182,7 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
     let aux = aux_basis::<Nevpt2HessianStep>(shared)?;
     let x = 3 * shared.dims.n_atom;
     let (df, cp) = (
-        view.read(CasscfDfHessianStep),
+        view.read(DfHessian::<Casscf>(PhantomData)),
         view.read(CasscfHessianResponseStep),
     );
     let (nevpt2, skeleton) = (

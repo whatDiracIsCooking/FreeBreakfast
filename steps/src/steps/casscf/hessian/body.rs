@@ -1,4 +1,4 @@
-//! `casscf_df_hessian`'s body, its step's `compute`: its inputs read from
+//! `DfHessian<Casscf>`'s body, its step's `compute`: its inputs read from
 //! the bus, its scratch carved by [`BodySpans`](fb_mcscf::df_hessian::BodySpans)
 //! and its host first derivatives from `hessian_shell`'s store, around
 //! [`fb_mcscf::df_hessian::body`] (#3886); beside a QD `[nevpt2]` its
@@ -9,7 +9,6 @@
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::part;
@@ -20,17 +19,18 @@ use fb_mcscf::df_hessian::{
 };
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::df::CasscfDfHessianStep;
+use super::beside_qd;
 use super::dynamic;
 use super::tenants::{body_spans, core_first, first_derivatives, layout_weights};
-use super::{CasscfDfHessianOutput, beside_qd};
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::{root, space_of};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::ORIGIN;
+use crate::steps::hessian::df::{DfHessian, DfHessianOutput};
 use crate::steps::hessian_shell::{HessianShellOutput, HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
@@ -71,23 +71,23 @@ fn zeta_of(pairs: &[f64], n: usize) -> Vec<f64> {
     reason = "the inputs off the bus, one root's, a state average's root's or a QD state's"
 )]
 pub(super) fn compute(
-    out: &mut CasscfDfHessianOutput,
-    view: &View<'_, MainBus, CasscfDfHessianStep>,
+    out: &mut DfHessianOutput,
+    view: &View<'_, MainBus, DfHessian<Casscf>>,
     held: &mut Held<'_>,
     scratch: &Lease<'_>,
 ) -> Status {
     let shared = view.shared();
-    let aux = aux_basis::<CasscfDfHessianStep>(shared)?;
+    let aux = aux_basis::<DfHessian<Casscf>>(shared)?;
     let dims = &shared.dims;
-    let (space, _) = space_of(shared)?;
+    let (space, sets) = space_of(shared)?;
     let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
     set_one_hot(out, view)?;
     let most = out.atoms;
     let (laid, dynamic) = layout_weights(shared)?;
-    let spans = body_spans(shared, (&space, &out.sets), most, (&laid, dynamic))?;
+    let spans = body_spans(shared, (&space, &sets), most, (&laid, dynamic))?;
     // Beside a QD [nevpt2] the Lagrangian's (Z, z, Θ) and ζ, at ρ.
     let lagrangian = view.read_optional(Nevpt2ResponseStep);
-    let (sets, one_hot, into, zeta_out) = out.body_parts();
+    let (one_hot, into, zeta_out) = out.body_parts();
     let r = one_hot.len();
     let averaged = r > 1;
     let single = [1.0];
@@ -104,7 +104,7 @@ pub(super) fn compute(
         return Err(Error::config(format!(
             "the {} step: a state average's root reads casscf_response's z, which the \
              plan does not hold",
-            CasscfDfHessianStep::NAME
+            DfHessian::<Casscf>::NAME
         )));
     }
     // With dynamic weights the mix v: casscf_response's, or beside a QD
@@ -148,7 +148,7 @@ pub(super) fn compute(
         basis: (&shared.basis, aux),
         molecule: &shared.molecule,
         space: (nc, a),
-        sets,
+        sets: &sets,
         most,
         h_c: (part(h.h(), 0, n * n), part(casscf.c(), 0, n * n)),
         roots: (
@@ -177,8 +177,8 @@ pub(super) fn compute(
     Ok(())
 }
 
-impl CasscfDfHessianOutput {
-    /// The strings and root I's one-hot weights (beside a QD `[nevpt2]`
+impl DfHessianOutput {
+    /// Root I's one-hot weights (beside a QD `[nevpt2]`
     /// the state's ρ) the body reads, and where it writes ([`BodyOut`]):
     /// the stacks the derivative's runs write and the fold reads, the
     /// pieces, W_PQ, D and W, and the store; beside a QD `[nevpt2]` ζ's
@@ -187,14 +187,7 @@ impl CasscfDfHessianOutput {
     /// set (its whole length), and at ρ those of the every pair
     /// `mem_budget` sized, which [`Self::spread_theta`] lays out again
     /// over every pair after the body.
-    pub(super) fn body_parts(
-        &mut self,
-    ) -> (
-        &(StringSet, StringSet),
-        &[f64],
-        BodyOut<'_>,
-        Option<ZetaOut<'_>>,
-    ) {
+    pub(super) fn body_parts(&mut self) -> (&[f64], BodyOut<'_>, Option<ZetaOut<'_>>) {
         let r = self.one_hot.len();
         let [orbital, ci, theta] = &mut self.root_rhs;
         let theta = if r > 1 && self.z_g_x.is_empty() {
@@ -228,7 +221,7 @@ impl CasscfDfHessianOutput {
         };
         let [skeleton, mixed] = &mut self.zeta;
         let zeta = (!skeleton.is_empty()).then(|| ZetaOut { skeleton, mixed });
-        (&self.sets, &self.one_hot, out, zeta)
+        (&self.one_hot, out, zeta)
     }
 
     /// The root's Θ stack, which [`Self::body_parts`] cut to the pairs
@@ -276,8 +269,8 @@ impl CasscfDfHessianOutput {
 /// `InvalidConfig` beside a QD `[nevpt2]` with no `nevpt2_response` in
 /// the plan.
 pub(super) fn set_one_hot(
-    out: &mut CasscfDfHessianOutput,
-    view: &View<'_, MainBus, CasscfDfHessianStep>,
+    out: &mut DfHessianOutput,
+    view: &View<'_, MainBus, DfHessian<Casscf>>,
 ) -> Status {
     let shared = view.shared();
     if beside_qd(&shared.config) {
@@ -285,7 +278,7 @@ pub(super) fn set_one_hot(
             return Err(Error::config(format!(
                 "the {} step: a QD state's mix and multipliers are nevpt2_response's, which \
                  the plan does not hold",
-                CasscfDfHessianStep::NAME
+                DfHessian::<Casscf>::NAME
             )));
         };
         out.one_hot.copy_from_slice(lagrangian.mix());

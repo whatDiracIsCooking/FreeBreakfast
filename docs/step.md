@@ -531,7 +531,7 @@ wanted it, its readers testing for an empty `Output`.
   without asking the plan. The item is `fn requests(shared: &Shared) ->
   Vec<&'static str>` of `Entry`, the optional reads it asks for by name,
   none by default (#2922). `[mo_store]` setting `write` or `load`
-  requests nothing. The CASSCF's `df_gradient` and `casscf_df_hessian` request
+  requests nothing. The CASSCF's `df_gradient` and `df_hessian` request
   `casscf_response` from `[casscf] nroots` past one (#3088, #3380), so
   a state average's gradient and Hessian plan its z, and the steps after
   them read it as an optional read.
@@ -654,7 +654,7 @@ gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
 so (#3064, #3067), as are the CASSCF gradient's `df_gradient` and
 `gradient` (#3087, folded #3936), `casscf_response` (#3088; its dynamically
 weighted solves #3090) and the coupling (#3091, `Nac<Casscf>` #3938), and the CASSCF
-Hessian's `casscf_df_hessian` (#3107), `casscf_hessian_response` and
+Hessian's `df_hessian` (#3107, folded #3939), `casscf_hessian_response` and
 `casscf_hessian` (#3108). The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and

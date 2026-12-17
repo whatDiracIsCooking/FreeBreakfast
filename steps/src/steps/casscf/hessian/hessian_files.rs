@@ -1,4 +1,4 @@
-//! `casscf_df_hessian`'s files (the parent module's "Its files") and
+//! `DfHessian<Casscf>`'s files (the parent module's "Its files") and
 //! `casscf_hessian_response`'s (its module's), in a module of their own
 //! beside the steps, which would pass their length's cap with them.
 
@@ -14,11 +14,12 @@ use serde_json::json;
 
 use super::files::{CasscfHessianResponseOutput, FIELD_TERMS};
 use super::response::CasscfHessianResponseStep;
-use super::{CasscfDfHessianOutput, TERMS, beside_qd, stack_columns};
+use super::{TERMS, beside_qd, stack_columns};
 use crate::bus::{Config, Dims};
 use crate::files::{File, HostArray, read_back};
 use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::hessian::df::DfHessianOutput;
 use crate::steps::hessian_response::DIPOLE;
 
 /// The pieces' file, `7 × 3 n_atom × 3 n_atom` in C order.
@@ -70,7 +71,7 @@ const Z_G_X: &str = "casscf_roots_z_rhs.npy";
 
 /// The step's files (the module doc's "Its files"), none where `[casscf]`
 /// names no space, which setup refuses first.
-pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHessianOutput>> {
+pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<DfHessianOutput>> {
     let casscf = config.options::<CasscfStep>();
     let Ok(space) = casscf.space(config, dims) else {
         return Vec::new();
@@ -83,7 +84,7 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHe
         .iter()
         .product();
     let count = Pairs::new(n, space.n_core, space.n_act).map_or(0, |p| p.count());
-    let array = |name, shape: &[usize], c_order, held: HostArray<CasscfDfHessianOutput>| {
+    let array = |name, shape: &[usize], c_order, held: HostArray<DfHessianOutput>| {
         File::host(name, shape.to_vec(), c_order, held)
     };
     let mut files = Vec::from([
@@ -191,7 +192,7 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<CasscfDfHe
                 (|o| &o.z_g_x, |o| &mut o.z_g_x),
             ));
             // Every root's stacks where the step holds them, not walked.
-            let resident = |o: &CasscfDfHessianOutput| !o.walked;
+            let resident = |o: &DfHessianOutput| !o.walked;
             files.extend([
                 array(
                     ROOTS[0],

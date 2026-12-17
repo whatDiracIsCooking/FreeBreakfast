@@ -1,7 +1,7 @@
 //! The CASSCF Hessian's steps with no device (tier 3,
 //! `docs/casscf_hessian.md`, "Steps", "Config", "What it holds"): water's
 //! CAS(4,4) in cc-pVDZ over cc-pVDZ-JKFIT budgeted dry, the chain to
-//! `casscf_df_hessian` built by hand for the step's own checks, and
+//! `DfHessian<Casscf>` built by hand for the step's own checks, and
 //! `[hessian]` beside `[casscf]` through `plan` for the table's.
 //!
 //! - Unset, `[eri] mem_per_gpu` budgets and the derivative takes every
@@ -18,12 +18,13 @@
 //!   its atoms, `sa_terms`' scratch in `casscf_hessian_response` alone,
 //!   and its plan's device total within a 10 GB card's cap.
 //! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
-//!   steps after `casscf`, and none of the DF-RHF Hessian's; beside a
+//!   steps after `casscf`, `df_hessian` the CASSCF's, and none of the
+//!   DF-RHF Hessian's others; beside a
 //!   state average `casscf_response` too, at distinct weights, at two
 //!   equal ones, at a pair of equal weights beside a third and at
 //!   `dynamic_weights_beta`; at one root `dynamic_weights_beta` changes
 //!   nothing, and no `casscf_response` is planned. Two converged dynamic
-//!   weights that agree are refused by `casscf_df_hessian`, not at setup:
+//!   weights that agree are refused by `DfHessian<Casscf>`, not at setup:
 //!   the weights are the run's. The field's columns, and the dipole
 //!   derivative, are charged at any weights, (0.5, 0.5) and (0.4, 0.4,
 //!   0.2) among them, and at `dynamic_weights_beta` (`docs/casscf_hessian.md`,
@@ -31,7 +32,9 @@
 //! - Refused, each naming what it found: `[hessian]`'s `load` and `write`,
 //!   `InvalidConfig` naming `[casscf_hessian]`; a `[hessian] root` past
 //!   the last root, other than `[gradient] root` beside it, or beside
-//!   `[scf]` (the RHF Hessian), `InvalidConfig` naming the key.
+//!   `[scf]` (the RHF Hessian), `InvalidConfig` naming the key; and a
+//!   `[df_hessian] cross_pair_threshold`, whose screen is the SCF's
+//!   occupied pairs', `InvalidConfig` naming `[casscf]`.
 
 use crate::common;
 
@@ -41,14 +44,16 @@ use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
+use std::marker::PhantomData;
+
 use fb_steps::{
-    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config,
-    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
-    OrthogonalizerStep, OverlapStep, ScfStep, plan,
+    Casscf, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config, CoreHamiltonianStep,
+    DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep,
+    OverlapStep, ScfStep, plan,
 };
 
 /// Water's CAS(4,4) at `[eri]`'s further keys `eri` and `[casscf]`'s
-/// `casscf`, the chain to `casscf_df_hessian` budgeted dry, with
+/// `casscf`, the chain to `DfHessian<Casscf>` budgeted dry, with
 /// `casscf_response` past one root.
 fn dry(eri: &str, casscf: &str) -> Result<Plan<MainBus>> {
     dry_at(eri, casscf, None)
@@ -89,7 +94,7 @@ fn dry_of(
         .add(ScfStep)
         .add(CasscfStep)
         .add(HessianShellStep)
-        .add(CasscfDfHessianStep);
+        .add(DfHessian::<Casscf>(PhantomData));
     if config.options::<CasscfStep>().nroots > 1 {
         dag.add(CasscfResponseStep).add(CasscfHessianResponseStep);
     }
@@ -127,7 +132,7 @@ fn least_of(budget: impl Fn(&str) -> Result<()>) -> u64 {
 #[test]
 fn unset_the_derivative_takes_every_atom_at_once() {
     let plan = dry("", "").unwrap();
-    let atoms = plan.output(CasscfDfHessianStep).atoms();
+    let atoms = plan.output(DfHessian::<Casscf>(PhantomData)).atoms();
     assert_eq!(atoms, plan.bus().shared().dims.n_atom);
 }
 
@@ -137,7 +142,7 @@ fn unset_the_derivative_takes_every_atom_at_once() {
 fn an_eri_buffer_under_the_steps_least_is_refused() {
     let least = least();
     let plan = dry(&format!("mem_per_gpu = {least}\n"), "").unwrap();
-    let atoms = plan.output(CasscfDfHessianStep).atoms();
+    let atoms = plan.output(DfHessian::<Casscf>(PhantomData)).atoms();
     println!("the ERI buffer's least: {least} bytes, the derivative's runs of {atoms} atoms");
     let Err(error) = dry(&format!("mem_per_gpu = {}\n", least - 1), "") else {
         panic!("a byte under the least is refused");
@@ -157,7 +162,7 @@ fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refu
     dry("", "nroots = 2\nweights = [0.7, 0.3]\n").expect("the plan budgets");
     let dynamic = "nroots = 2\ndynamic_weights_beta = 3.0\n";
     let plan = dry("", dynamic).expect("a dynamically weighted root budgets");
-    let out = plan.output(CasscfDfHessianStep);
+    let out = plan.output(DfHessian::<Casscf>(PhantomData));
     assert!(
         !out.walked(),
         "every root's stacks are resident under the cap"
@@ -183,7 +188,7 @@ fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refu
 /// AOs, 976 aux functions), CAS(6,6) at (0.7, 0.3), whose every-atom run
 /// held 19.2 GiB of it (#3452), walks narrower runs. `sa_terms`' w is
 /// laid out in `casscf_hessian_response` alone, which reads it, so the
-/// plan's device total, 5.04e9 bytes with it in `casscf_df_hessian` too
+/// plan's device total, 5.04e9 bytes with it in `DfHessian<Casscf>` too
 /// (#3478), is within 4,200 MiB, under the RTX 3080's default cap.
 #[test]
 fn a_state_averages_run_of_atoms_fits_its_scratch() {
@@ -196,7 +201,7 @@ fn a_state_averages_run_of_atoms_fits_its_scratch() {
     )
     .expect("the state average budgets");
     let n_atom = plan.bus().shared().dims.n_atom;
-    let atoms = plan.output(CasscfDfHessianStep).atoms();
+    let atoms = plan.output(DfHessian::<Casscf>(PhantomData)).atoms();
     let device = plan.bus().ledger().device_total(0);
     println!("runs of {atoms} of {n_atom} atoms; gpu0's device total {device} bytes");
     assert!(atoms < n_atom, "runs of {atoms} of {n_atom} atoms");
@@ -239,14 +244,13 @@ fn hessian_beside_casscf_plans_the_three_steps() {
     for step in [
         "hessian_shell",
         "casscf",
-        "casscf_df_hessian",
+        "df_hessian",
         "casscf_hessian_response",
         "casscf_hessian",
     ] {
         assert!(names.contains(&step), "{step} is planned: {names:?}");
     }
     for step in [
-        "df_hessian",
         "hessian_response",
         "hessian",
         "df_gradient",
@@ -338,6 +342,11 @@ fn the_refusals_beside_hessian_name_what_they_found() {
             "[scf]\n[hessian]\nroot = 1\n".to_owned(),
             ErrorKind::InvalidConfig,
             "[hessian] root = 1: a root is the CASSCF's",
+        ),
+        (
+            planned_text("", "[df_hessian]\ncross_pair_threshold = 1e-6\n"),
+            ErrorKind::InvalidConfig,
+            "[casscf]'s cross terms take every pair",
         ),
     ] {
         let Err(error) = planned_from(&tables) else {

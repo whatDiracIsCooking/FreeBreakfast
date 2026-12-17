@@ -1,10 +1,11 @@
 //! The DF-CASSCF Hessian after `casscf` (`docs/casscf_hessian.md`,
-//! "Steps"): `casscf_df_hessian` ([`df`]), the fixed-parameter second
+//! "Steps"): `DfHessian<Casscf>` ([`df`]), the fixed-parameter second
 //! derivative's device pieces and the first-order stacks the response
 //! reads; `casscf_hessian_response` ([`response`]), the CP-CASSCF columns
 //! and the response; and `casscf_hessian` ([`sum`]), the host's terms, the
 //! sum and the frequencies. `[casscf]` with `[hessian]` plans the three
-//! after `casscf` and `hessian_shell`, and not the DF-RHF Hessian's steps,
+//! after `casscf` and `hessian_shell`, and not the DF-RHF Hessian's other
+//! steps,
 //! and beside a `[casscf]` of more than one root `casscf_response` before
 //! them; with `dynamic_weights_beta` the same chain, its dynamic work in
 //! each step (`docs/casscf_hessian.md`, "Dynamic weights"), and at one root
@@ -13,10 +14,11 @@
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one declared
 //! list, written from its `Output` at the step's end when it writes and
 //! read into the same `Output` by its load in place of the work; each
-//! module lists its own but `casscf_df_hessian`'s, here. `[hessian]` gives
+//! module lists its own but `DfHessian<Casscf>`'s, here. `[hessian]` gives
 //! `terms` alone: the files are each step's own table's, as the
-//! gradient's are. `casscf_df_hessian`'s, off by default: `casscf_explicit_hessian.npy`, the pieces in
-//! [`CasscfDfHessianOutput::terms`]' order, `7 × 3 n_atom × 3 n_atom` in C
+//! gradient's are. `DfHessian<Casscf>`'s, `[df_hessian]`'s under
+//! `[casscf]`, off by default: `casscf_explicit_hessian.npy`, the pieces in
+//! [`DfHessianOutput::terms`]' order, `7 × 3 n_atom × 3 n_atom` in C
 //! order; `casscf_hessian_metric_weight.npy`, W_PQ, `n_aux × n_aux`;
 //! `casscf_hessian_densities.npy`, D then W, `n_ao × n_ao × 2`;
 //! `casscf_fock_derivative.npy`, F^\[x\], `n_mo × n_mo × n_x`;
@@ -42,7 +44,7 @@
 //! `casscf_zeta_skeleton.npy`, ∂²T/∂R∂R, `3 n_atom × 3 n_atom` in C order,
 //! and `casscf_zeta_mixed.npy`, ∂²T/∂R∂λ, `count + dim nroots + nroots
 //! (nroots − 1) / 2` a coordinate × `3 n_atom`, Fortran
-//! ([`CasscfDfHessianOutput::zeta`]). The store and its partner are in no
+//! ([`DfHessianOutput::zeta`]). The store and its partner are in no
 //! file.
 
 mod body;
@@ -61,12 +63,12 @@ pub(crate) use fb_mcscf::df_hessian::stack_columns;
 
 pub(crate) use tenants::{nevpt2_refused, refused};
 
-use fb_ci::strings::StringSet;
-use fb_core_gpu::budget::HeapSlab;
+use fb_core_gpu::budget::Budget;
 
 use crate::Nevpt2Step;
 use crate::bus::Config;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::hessian::df::DfHessianOutput;
 
 /// Whether the CASSCF Hessian's steps run beside a QD `[nevpt2]`
 /// (`docs/nevpt2_hessian.md`, "Steps"): a `[nevpt2]` with
@@ -84,7 +86,7 @@ pub(crate) fn beside_qd(config: &Config) -> bool {
 /// alone (feature `test-support`): set, the chain runs with its
 /// corrections off, W′ = W″ = 0, the fixed-weight Hessian at the converged
 /// weights: `casscf_response`'s u zero, so v = e_I and z root I's own;
-/// `casscf_df_hessian`'s average's right-hand sides without the W′ term;
+/// `DfHessian<Casscf>`'s average's right-hand sides without the W′ term;
 /// `casscf_hessian_response`'s CP solve without the Woodbury step and
 /// `dynamic_first` and `dynamic_second` zero; beside a QD `[nevpt2]`,
 /// `nevpt2_response`'s and term (ii)'s Lagrangians at W′ = 0, q and u
@@ -97,7 +99,7 @@ pub(crate) fn beside_qd(config: &Config) -> bool {
 pub static DYNAMIC_CORRECTIONS_OFF: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// The bytes `casscf_df_hessian`'s dynamically weighted stacks are held
+/// The bytes `DfHessian<Casscf>`'s dynamically weighted stacks are held
 /// against in place of the host cap, for the crate's own tests alone
 /// (feature `test-support`); 0, the default, the host cap. The stacks of a
 /// small case are far under the host cap's MiB, so the walk a root at a
@@ -129,7 +131,7 @@ pub(crate) fn corrections_off() -> bool {
     false
 }
 
-/// The pieces by name, in [`CasscfDfHessianOutput::terms`]' order: the
+/// The pieces by name, in [`DfHessianOutput::terms`]' order: the
 /// explicit pass's four ([`fb_mcscf::hessian_explicit::Pieces`]) and the
 /// connection's three ([`fb_mcscf::exy::Connection`]).
 pub(crate) const TERMS: [&str; 7] = [
@@ -142,7 +144,8 @@ pub(crate) const TERMS: [&str; 7] = [
     "connection_twice",
 ];
 
-/// The CASSCF Hessian's fixed-parameter second derivative at one root's
+/// The CASSCF's part of `df_hessian`'s one `Output`, `DfHessian<Casscf>`'s:
+/// the CASSCF Hessian's fixed-parameter second derivative at one root's
 /// functional `E_1(γ, Γ)`, of a state average's root I at its Lagrangian's,
 /// E_xy at `(γ_I + γ_T, Γ_I + Γ_T)` with z_o's part along K in
 /// (`docs/casscf_hessian.md`, "The state-averaged Hessian": the explicit
@@ -183,47 +186,38 @@ pub(crate) const TERMS: [&str; 7] = [
 /// is the state's mix ρ, E_ρ's E_xy at `nevpt2_response`'s (Z, z, Θ) with
 /// the Z terms' L_AB folded in, the root's own right-hand sides ρ's, and ζ's
 /// shares beside them ([`Self::zeta`]).
-pub struct CasscfDfHessianOutput {
-    pub(super) terms: HeapSlab<f64>,
-    pub(super) w_pq: HeapSlab<f64>,
-    /// D at `[0, n_ao²)`, W at `[n_ao², 2 n_ao²)`.
-    pub(super) densities: HeapSlab<f64>,
-    pub(super) fock: HeapSlab<f64>,
-    pub(super) rhs_orbital: HeapSlab<f64>,
-    pub(super) rhs_ci: HeapSlab<f64>,
-    pub(super) rhs_theta: HeapSlab<f64>,
-    pub(super) hamiltonian: HeapSlab<f64>,
-    /// The one-hot run's orbital, CI and Θ right-hand sides; empty for one
-    /// root, whose are the average's.
-    pub(super) root_rhs: [HeapSlab<f64>; 3],
-    /// Root I's one-hot weights, beside a QD `[nevpt2]` the state's mix ρ.
-    pub(super) one_hot: HeapSlab<f64>,
-    /// Beside a QD `[nevpt2]` ζ's skeleton and mixed shares
-    /// ([`Self::zeta`]); empty otherwise.
-    pub(super) zeta: [HeapSlab<f64>; 2],
-    /// With dynamic weights every root's one-hot F^\[x\], orbital, CI and
-    /// Θ stacks, root s's at `s` times one's length, or walked one root's,
-    /// each root's in turn; empty otherwise.
-    pub(super) roots: [HeapSlab<f64>; 4],
-    /// Whether the roots' stacks were walked a root at a time, past the
-    /// host cap.
-    pub(super) walked: bool,
-    /// With dynamic weights z·G_s^x at `s + nroots x`; empty otherwise.
-    pub(super) z_g_x: HeapSlab<f64>,
-    /// With dynamic weights E_s^(x) + V_nn^x at `s + nroots x`; empty
-    /// otherwise.
-    pub(super) energy_x: HeapSlab<f64>,
-    /// −Σ W^F S^x at `3 x + c`.
-    pub(super) field_connection: HeapSlab<f64>,
-    pub(super) store: HeapSlab<f64>,
-    pub(super) partner: HeapSlab<f64>,
-    /// The atoms a run of the derivative takes.
-    pub(super) atoms: usize,
-    /// The active space's strings, α then β.
-    pub(super) sets: (StringSet, StringSet),
-}
+impl DfHessianOutput {
+    /// Every field empty, nothing on the heap: what each method's
+    /// `mem_budget` fills its own fields over.
+    pub(crate) fn empty(budget: &Budget<'_>) -> DfHessianOutput {
+        let empty = || budget.heap(0);
+        DfHessianOutput {
+            three_center: empty(),
+            exchange: None,
+            cross: [empty(), empty()],
+            pairs: 0,
+            terms: empty(),
+            w_pq: empty(),
+            densities: empty(),
+            fock: empty(),
+            rhs_orbital: empty(),
+            rhs_ci: empty(),
+            rhs_theta: empty(),
+            hamiltonian: empty(),
+            root_rhs: [empty(), empty(), empty()],
+            one_hot: empty(),
+            zeta: [empty(), empty()],
+            roots: [empty(), empty(), empty(), empty()],
+            walked: false,
+            z_g_x: empty(),
+            energy_x: empty(),
+            field_connection: empty(),
+            store: empty(),
+            partner: empty(),
+            atoms: 0,
+        }
+    }
 
-impl CasscfDfHessianOutput {
     /// Each piece by name, the struct doc's order, `3 n_atom × 3 n_atom`.
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = (self.terms.len() / TERMS.len()).max(1);
@@ -373,7 +367,7 @@ impl CasscfDfHessianOutput {
     }
 
     /// The atoms a run of the derivative took: the widest the ERI buffer
-    /// holds ([`CasscfDfHessianStep`](df::CasscfDfHessianStep)'s doc).
+    /// holds (`DfHessian<Casscf>`'s doc).
     #[must_use]
     pub fn atoms(&self) -> usize {
         self.atoms

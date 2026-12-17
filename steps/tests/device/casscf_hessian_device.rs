@@ -5,7 +5,7 @@
 //! CI (`[casscf] start = "input"`), and H₂CO CAS(4,3) cc-pVDZ along the
 //! committed direction of `casscf_hessian_directional.json`.
 //!
-//! - **E_xy against the fixture's `exy`**, `casscf_df_hessian` in a plan
+//! - **E_xy against the fixture's `exy`**, `DfHessian<Casscf>` in a plan
 //!   built by hand: the step's seven device pieces summed with the host's
 //!   one-electron terms at D (`Σ D (T + V)^xy`), its overlap term at W
 //!   (`−Σ W S^xy`), the metric's at W_PQ and V_nn^xy, each by the host
@@ -20,7 +20,7 @@
 //!   load`, so both are at one solution), against the default's one run of
 //!   every atom, every piece and stack within 1e-10 of its largest
 //!   element: the J/K derivative's summation order is all that differs.
-//! - **`casscf_df_hessian`'s round trip** (`docs/step_files.md`, "The
+//! - **`DfHessian<Casscf>`'s round trip** (`docs/step_files.md`, "The
 //!   round-trip tests"), by hand in that plan: the first run writes the
 //!   step's files, a third plan loads the step and the CASSCF from them,
 //!   and every array of the loaded `Output` is the writer's bitwise.
@@ -50,7 +50,7 @@
 //! - **The dipole derivative of one root** (`docs/casscf_hessian.md`,
 //!   "The dipole derivative"), on the stretched water's run above: the
 //!   field's F^\[F\] against h^F γ at the run's orbitals and
-//!   `casscf_df_hessian`'s D within 1e-12 of its largest element; the
+//!   `DfHessian<Casscf>`'s D within 1e-12 of its largest element; the
 //!   relaxed dipole at that D against `casscf_dipole_relaxed.json`'s
 //!   within twice its error estimate plus 1e-7 e; λ^F's unreduced
 //!   residuals under the response tolerance; for every (x, c) the field
@@ -96,10 +96,12 @@ use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
+use std::marker::PhantomData;
+
 use fb_steps::{
-    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfStep, Config,
-    CoreHamiltonianStep, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
-    OrthogonalizerStep, OverlapStep, ScfStep,
+    Casscf, CasscfHessianResponseStep, CasscfHessianStep, CasscfStep, Config, CoreHamiltonianStep,
+    DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep,
+    OverlapStep, ScfStep,
 };
 
 /// E_xy against the fixture's, hartree/bohr².
@@ -199,7 +201,7 @@ fn config(case: &serde_json::Value, eri: &str, (output, mode): (&Path, Mode)) ->
         Mode::Again => "",
         Mode::Load => "load = true\n",
     };
-    config.set_table("casscf_df_hessian", files).unwrap();
+    config.set_table("df_hessian", files).unwrap();
     let casscf = format!(
         "ncas = 4\nnelecas = 4\n{start}\nconv_tol = 1e-12\nconv_tol_grad = {CONV_TOL_GRAD:e}\n"
     );
@@ -217,7 +219,7 @@ fn config(case: &serde_json::Value, eri: &str, (output, mode): (&Path, Mode)) ->
     config
 }
 
-/// The chain to `casscf_df_hessian`, by hand, budgeted on `backing`.
+/// The chain to `DfHessian<Casscf>`, by hand, budgeted on `backing`.
 // FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
 // fixture's orbitals and CI, the start the reference took.
 fn budgeted(config: Config, backing: Backing) -> Result<(Plan<MainBus>, Executor)> {
@@ -232,7 +234,7 @@ fn budgeted(config: Config, backing: Backing) -> Result<(Plan<MainBus>, Executor
         .add(ScfStep)
         .add(CasscfStep)
         .add(HessianShellStep)
-        .add(CasscfDfHessianStep);
+        .add(DfHessian::<Casscf>(PhantomData));
     let bus: Arc<MainBus> = MainBus::setup(config, backing)?;
     // The run's record, which makes the output directory, is `run`'s.
     if let (Some(dir), Backing::Real) = (&bus.shared().config.output, backing) {
@@ -270,7 +272,7 @@ type Arrays = Vec<(String, Vec<f64>)>;
 fn ran(config: Config) -> (Arrays, usize, Plan<MainBus>) {
     let (plan, executor) = budgeted(config, Backing::Real).expect("the plan budgets");
     plan.execute(&executor).expect("the steps run");
-    let out = plan.output(CasscfDfHessianStep);
+    let out = plan.output(DfHessian::<Casscf>(PhantomData));
     let mut arrays: Vec<(String, Vec<f64>)> = (out.terms())
         .map(|(name, t)| (name.to_owned(), t.to_vec()))
         .collect();
@@ -474,7 +476,7 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
         assert!(*r < RESPONSE_TOLERANCE, "column {x}: residual {r:e}");
     }
     println!("frequencies {:?} cm⁻¹", hessian.frequencies());
-    let df = plan.output(CasscfDfHessianStep);
+    let df = plan.output(DfHessian::<Casscf>(PhantomData));
     field_matches_its_definitions(plan, &first, (&df, &response));
     dipole_derivative_matches(CASE, 0, hessian.dipole_derivative());
     intensities_match(CASE, hessian.frequencies(), hessian.intensities());
@@ -492,7 +494,7 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
     let run = fb_steps::run(loading, Backing::Real).expect("the loading run");
     for step in [
         "casscf",
-        "casscf_df_hessian",
+        "df_hessian",
         "casscf_hessian_response",
         "casscf_hessian",
     ] {
@@ -731,7 +733,7 @@ fn dipole_derivative_matches(name: &str, root: usize, got: &[f64]) {
 }
 
 /// The relaxed dipole Σ_A Z_A R_Ac − Σ D r_c of case `name`'s root
-/// `root` at `d`, `casscf_df_hessian`'s D^AO, against
+/// `root` at `d`, `DfHessian<Casscf>`'s D^AO, against
 /// `casscf_dipole_relaxed.json`'s within twice its estimate plus 1e-7 e:
 /// that E_xF takes the relaxed density.
 fn relaxed_dipole_matches(plan: &Plan<MainBus>, (name, root): (&str, usize), d: &[f64]) {
@@ -774,7 +776,7 @@ fn product(n: usize, (a, ta): (&[f64], bool), (b, tb): (&[f64], bool)) -> Vec<f6
 /// The field's per-step checks on the stretched water's run (the issue's
 /// df and response rows): F^\[F\] against h^F γ, h^F = Cᵀ r_c C and γ =
 /// C⁻¹ D C⁻ᵀ at the run's orbitals (`first`'s `casscf_orbitals.npy`) and
-/// `casscf_df_hessian`'s D, within 1e-12 of its largest; the relaxed dipole
+/// `DfHessian<Casscf>`'s D, within 1e-12 of its largest; the relaxed dipole
 /// Σ_A Z_A R_Ac − Σ D r_c at that D against `casscf_dipole_relaxed.json`'s
 /// within twice its estimate plus 1e-7 e; λ^F's residuals under the
 /// response tolerance; and for every (x, c) |G^x·λ^F − G^F·λ^x| within
@@ -786,7 +788,7 @@ fn field_matches_its_definitions(
     plan: &Plan<MainBus>,
     first: &Path,
     (df, response): (
-        &fb_steps::CasscfDfHessianOutput,
+        &fb_steps::DfHessianOutput,
         &fb_steps::CasscfHessianResponseOutput,
     ),
 ) {

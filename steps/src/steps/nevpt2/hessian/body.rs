@@ -350,7 +350,7 @@ pub(super) fn compute(
     );
     let mut zeta_shares = None;
     match qd_zeta.take() {
-        // L_AB is folded into `casscf_df_hessian`'s explicit pass at a QD
+        // L_AB is folded into `DfHessian<Casscf>`'s explicit pass at a QD
         // state (#4122); E_ρ's two places and ζ's shares over the columns.
         Some(own) => {
             let reuse = e_rho::Reused {

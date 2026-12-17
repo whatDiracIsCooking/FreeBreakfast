@@ -1,4 +1,4 @@
-//! What dynamic weights add to `casscf_df_hessian` (`docs/casscf_hessian.md`,
+//! What dynamic weights add to the CASSCF's `df_hessian` (`docs/casscf_hessian.md`,
 //! "Dynamic weights", "What it holds"), moved from `fb-steps`'
 //! `casscf/hessian/dynamic.rs` (#3685): after each root's one-hot
 //! derivative run of a run of atoms, its stacks folded into the average's

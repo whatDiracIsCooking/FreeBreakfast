@@ -2,7 +2,7 @@
 //! `docs/casscf_hessian.md`, "The state-averaged Hessian", "Root
 //! rotations", "The dipole derivative", "The bars"), composed from
 //! `fb_mcscf::df_hessian`'s functions as `fb-steps`' three steps call
-//! them (#3889): [`body`] (`casscf_df_hessian`), [`cp_response`]
+//! them (#3889): [`body`] (the CASSCF's `df_hessian`), [`cp_response`]
 //! (`casscf_hessian_response`), then on the host
 //! `fb_integrals_host::df_hessian::whole_terms`, [`total`] and
 //! [`dipole_derivative`] (`casscf_hessian`). On `casscf_hessian.json`'s
@@ -422,7 +422,7 @@ impl FirstDerivatives for Built<'_> {
     }
 }
 
-/// The calls' least of the ERI buffer, as `casscf_df_hessian` and
+/// The calls' least of the ERI buffer, as the CASSCF's `df_hessian` and
 /// `casscf_hessian_response` demand it.
 fn least(s: &Shared, gpus: usize) -> (usize, usize) {
     let (d, (n, nc, a)) = (&s.dims, s.orbitals);
@@ -441,7 +441,7 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
     (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)))
 }
 
-/// `casscf_df_hessian`'s `Output`, as its step lays it out at a state
+/// The CASSCF's `df_hessian`'s `Output`, as its step lays it out at a state
 /// average with fixed weights.
 struct Body {
     /// F^\[x\], the average's orbital, CI and Θ right-hand sides, the
@@ -461,7 +461,7 @@ struct Body {
 struct BodyS;
 
 impl Step<Run> for BodyS {
-    const NAME: &'static str = "casscf_df_hessian";
+    const NAME: &'static str = "df_hessian";
     type Output = Body;
     type Reads = (EriS,);
     type Request = ();
