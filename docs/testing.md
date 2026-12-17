@@ -439,7 +439,7 @@ milestone (the "measured too small to pay" rows):
 | `hessian_device` | 35.4 | 14 (2) | gradient ×1, hessian_response ×8, scf.stability ×2 | - | 6 | STAYS: measured too small to pay (~1.6 s), fixture cost an fb-scf probe over `EriManager::hessian`, `fb_integrals_host::df_hessian` and `fb_scf::hessian_response` (#3807) |
 | `nevpt2_gradient_device` | 31.4 | 5 (0) | casscf_gradient ×3, nevpt2 ×1 | - | 10 | converted to fb-mcscf, one chain run kept (#3663, #3792) |
 | `ccsd_gradient_device` | 27.1 | 9 (0) | ccsd_df_gradient ×6 | - | 11 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668); three cases measured too small to pay (~4 s) (#3823) |
-| `mp2_hessian_device` | 23.6 | 12 (5) | mp2_df_hessian ×1, mp2_hessian ×6 | - | 23 | STAYS: measured too small to pay (~2.2 s), fixture cost committed U^x and an fb-mp2 harness (#3831, #3873) |
+| `mp2_hessian_device` | 23.6 | 12 (5) | mp2_df_hessian ×1, mp2_hessian ×6 | - | 23 | STAYS: measured too small to pay (~0 s since #4103: its reference cases past the chain run are slow cases), fixture cost committed U^x and an fb-mp2 harness (#3831, #3873) |
 | `nevpt2_device` | 23.6 | 7 (0) | casci ×3, casscf ×3 | - | 6 | converted to fb-mcscf (#3606) |
 | `casscf_hessian_device` | 20.4 | 8 (4) | casscf_df_hessian ×1, casscf_hessian_response ×2 | fb_mcscf ×8 (bare) | 6 | converted, partly: its averages with z to fb-mcscf's `casscf_hessian_roots_device` (#3889), its body to `fb_mcscf::df_hessian::body` (#3886); STAYS for the stretched water's state-specific chain run and, measured too small to pay, the partly equal average (~2 s) and E_xy with the run width (~3.1 s) (#3875) |
 | `nevpt2_qd_device` | 16.3 | 4 (0) | casscf ×4 | - | 3 | converted to fb-mcscf (#3606) |
@@ -464,7 +464,7 @@ milestone (the "measured too small to pay" rows):
 | `stability_device` | 2.7 | 9 (1) | scf ×1, stability ×7 | - | 4 | STAYS: its check is fb-scf's (#3738); gly10's C 4.2 MiB and still an ERI (decision 6) |
 | `cubic_device` | 2.3 | 3 (2) | cubic ×1, cubic_response ×2 | - | 5 | STAYS: measured too small to pay (~0 s, slow cases) (#3631, #3846) |
 | `conventional_device` | 2.2 | 4 (0) | scf ×3 | - | 2 | STAYS: its subject is the SCF itself (#3640) |
-| `open_localization_device` | 2.2 | 8 (0) | localization ×8 | - | 5 | STAYS: measured too small to pay (~2.2 s), fixture cost an fb-localization generator for the open shells (#3838, #3869) |
+| `open_localization_device` | 2.2 | 8 (0) | localization ×8 | - | 5 | STAYS: measured too small to pay (0.37 s on the gfx1200, 2026-12-17, its three gate cases), fixture cost an fb-localization generator for the open shells (#3838, #3869) |
 | `casscf_nac_device` | 1.8 | 3 (2) | casscf_nac ×3 | - | 3 | converted to fb-mcscf (#3657) |
 | `guess_orbitals_device` | 1.3 | 2 (0) | scf ×2 | - | 1 | STAYS: its subject is the SCF itself (#3640) |
 | `rohf_device` | 1.3 | 5 (0) | scf ×3 | - | 3 | STAYS: its subject is the SCF itself (#3640) |
