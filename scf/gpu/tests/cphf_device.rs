@@ -49,6 +49,14 @@
 //!   commutator through the derivative integrals; a batch width or a
 //!   product moves only the solver's path, which stops within the
 //!   tolerance; the stacks' blocks are the same sums one gemm further.
+//! - **The CPHF's default tolerance against a tight solve** (fb-steps'
+//!   `hessian_device`'s case, moved, #3807): the skew water's H_resp and
+//!   dipole derivative, the latter composed by
+//!   `fb_integrals_host::df_hessian::moment_derivative` from the
+//!   response's `d^x`, at 1e-6 against 1e-10, within the two runs'
+//!   residuals' second-order bound over λ_min(M), floored by
+//!   `fb_scf::stability::check`'s lowest singlet eigenvalue less its
+//!   residual, plus the two runs' rounding: the case's bar, unchanged.
 //!
 //! **The bars, by analysis, one run.** For the vector of norm 1, the
 //! true residual `‖M x − b‖` is
@@ -84,7 +92,7 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -100,7 +108,7 @@ use fb_integrals_host::pool::HostPool;
 use fb_scf::hessian_response::{
     DIPOLE, FirstDerivatives, ProductSpans, ResponseHeap, ResponseSpans, columns,
 };
-use fb_scf::{Cphf, OrbitalHessian, Product};
+use fb_scf::{Cphf, OrbitalHessian, Product, stability};
 
 /// The absolute tolerance on the column's residual norm.
 const TOL: f64 = 1e-10;
@@ -162,14 +170,17 @@ enum Products {
 }
 
 /// A response part's run: the atoms a batch, the products, `[eri]
-/// fp32_copy`, and the frozen orbitals of the whole stacks, `None` where
-/// none are kept.
+/// fp32_copy`, the frozen orbitals of the whole stacks, `None` where
+/// none are kept, the CPHF's tolerance, and whether the singlet's
+/// stability check runs after it ([`Stable`]).
 #[derive(Clone, Copy)]
 struct Setup {
     atoms: usize,
     products: Products,
     fp32: bool,
     stacks: Option<usize>,
+    tolerance: f64,
+    stability: bool,
 }
 
 impl Setup {
@@ -188,6 +199,7 @@ struct Run {
     probe: Slot<Solved>,
     responder: Slot<Responded>,
     producer: Slot<Vec<f64>>,
+    stable: Slot<Floor>,
 }
 
 impl Bus for Run {
@@ -306,7 +318,8 @@ const RING: usize = 2;
 /// The `(device, pinned)` least of the ERI buffer the case's calls take,
 /// as `hessian_response` and `mo_store` demand it of the `eri` step: the
 /// derivative J/K run of a batch, its pass of response densities where it
-/// makes fitted passes, the MO store and its products, and the triangle.
+/// makes fitted passes, the MO store and its products, the triangle, and
+/// the stability check's pass where it runs.
 fn least(s: &Shared) -> (usize, usize) {
     let Some(r) = s.response else {
         return (0, 0);
@@ -323,6 +336,10 @@ fn least(s: &Shared) -> (usize, usize) {
     }
     if r.products == Products::Triangle {
         calls.push(EriManager::orbital_hessian_least((o, v), RING));
+    }
+    if r.stability {
+        // The check's passes, one density a column at one root.
+        calls.push(EriManager::jk_least(&s.dims, (Some(o), 1), (1, RING)));
     }
     calls
         .into_iter()
@@ -653,6 +670,7 @@ fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
         probe: Slot::new(),
         responder: Slot::new(),
         producer: Slot::new(),
+        stable: Slot::new(),
     })
 }
 
@@ -1070,7 +1088,7 @@ impl Step<Run> for Responder {
             blocks,
             (c, &s.eps, &out.weights),
             (n_atom, r.stacks.unwrap_or(0)),
-            (Self::NAME, (TOL, MAX_ITERATIONS, r.fp32)),
+            (Self::NAME, (r.tolerance, MAX_ITERATIONS, r.fp32)),
             heap,
             |_, _, _| {},
         )?;
@@ -1177,6 +1195,113 @@ impl Step<Run> for Producer {
     }
 }
 
+/// The singlet's lowest eigenvalue of M and its Davidson residual, from
+/// the stability check over the responder's orbitals, and the check's
+/// J/K weights.
+struct Floor {
+    eigenvalue: [f64; 1],
+    residual: [f64; 1],
+    weights: [f64; 2],
+}
+
+/// The SCF's stability check, the `stability` step's body
+/// (`fb_scf::stability`), at `[scf.stability]`'s defaults: the singlet,
+/// one root, a residual of 1e-5, a pass of one density.
+#[derive(Clone, Copy)]
+struct Stable;
+
+/// The check's options, `[scf.stability]`'s defaults.
+const STABILITY: stability::Options = stability::Options {
+    roots: 1,
+    tolerance: 1e-5,
+    max_iterations: 100,
+};
+
+/// The check's layout on the case's closed shell, one root and a pass of
+/// one density; `lwork` syevd's work at a subspace past 64, which water's
+/// 24 never asks.
+fn stability_layout(
+    s: &Shared,
+    lwork: impl FnMut(usize) -> Result<usize>,
+) -> Result<stability::Layout> {
+    let (n, o) = (s.dims.n_ao, s.nocc);
+    stability::layout((n, o, o), (true, false), STABILITY.roots, 1, lwork)
+}
+
+impl Step<Run> for Stable {
+    const NAME: &'static str = "stability probe";
+    type Output = Floor;
+    type Reads = (EriS, Responder);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Floor> {
+        &bus.stable
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Floor> {
+        let layout = stability_layout(s, |k| {
+            Err(Error::unsupported(format!(
+                "the probe's budget queries no syevd work, asked at a subspace of {k}"
+            )))
+        })?;
+        budget.scratch(0, Kind::Device, layout.device.bytes());
+        budget.scratch(0, Kind::Pinned, layout.pinned.bytes());
+        lock_eri_and_every_gpu(budget);
+        Ok(Floor {
+            eigenvalue: [f64::NAN],
+            residual: [f64::NAN],
+            weights: [0.0; 2],
+        })
+    }
+
+    fn compute(
+        out: &mut Floor,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, o) = (s.dims.n_ao, s.nocc);
+        let manager = &view.read(EriS).manager;
+        let c = &view.read(Responder).c;
+        let carved = stability_layout(s, |k| held.gpu(0).syevd_lwork(k))?.carve(scratch);
+        stability::check(
+            held,
+            (manager, &s.dims, &s.basis),
+            (n, o, o),
+            (&s.eps, c, None::<&DeviceBuf<f64>>),
+            carved,
+            &mut out.weights,
+            &STABILITY,
+            (Some((&mut out.eigenvalue, &mut out.residual)), None),
+        )?;
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
 /// H_resp against PySCF's, hartree/bohr².
 const H_BAR: f64 = 1e-7;
 /// H_resp's asymmetry, of its largest element.
@@ -1191,7 +1316,8 @@ const BRILLOUIN_BAR: f64 = 1e-9;
 
 /// The skew molecule `m` (`h2o`, `h2co`) of `nocc` occupied orbitals at
 /// the committed orbitals: the response part's four phases at `setup`,
-/// built, budgeted and run, the orbitals held to the tree first.
+/// and the stability check where it asks one, built, budgeted and run,
+/// the orbitals held to the tree first.
 fn responded(m: &str, nocc: usize, setup: Setup) -> fb_core_gpu::flow::Plan<Run> {
     fb_recipes::check_library().unwrap();
     let _card = fb_core_gpu::device::hold_the_card();
@@ -1206,6 +1332,9 @@ fn responded(m: &str, nocc: usize, setup: Setup) -> fb_core_gpu::flow::Plan<Run>
     };
     let mut dag = Dag::new();
     dag.add(EriS).add(Responder).add(Producer);
+    if setup.stability {
+        dag.add(Stable);
+    }
     let plan = dag.build(bus(&case, Some(setup))).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
@@ -1301,6 +1430,8 @@ fn plain(m: &str) -> Setup {
         products: Products::Store,
         fp32: false,
         stacks: None,
+        tolerance: TOL,
+        stability: false,
     }
 }
 
@@ -1496,4 +1627,188 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
         off <= n as f64 * f64::EPSILON * largest,
         "the frozen-active block off by {off:e}"
     );
+}
+
+/// `[scf.response] tolerance`'s default, fb-steps' (`docs/hessian.md`,
+/// "The bars"): the one a Hessian alone asks.
+const DEFAULT_TOLERANCE: f64 = 1e-6;
+
+/// What a response calculation of the skew water left for the CPHF's
+/// default against a tight solve: H_resp, the dipole derivative, the
+/// largest coordinate residual and the dipole's columns' largest, the
+/// sweeps, and the singlet's floor under λ_min(M), the stability check's
+/// lowest eigenvalue less its residual, where it ran. And what the bar's
+/// rounding reads: `√(n_aux n_ao²)`, the length of the J/K pass's sums
+/// behind each element of `M U`; `n_vir n_occ`, a column's; the largest
+/// `‖U^x‖`; the largest `ε_a − ε_i`, M's diagonal, which estimates
+/// `‖M‖`; and the largest `‖M_e,vo‖` of the dipole's components.
+struct Pair {
+    tolerance: f64,
+    response: Vec<f64>,
+    dipole: Vec<f64>,
+    residual: f64,
+    dipole_residual: f64,
+    sweeps: usize,
+    floor: Option<f64>,
+    sums: f64,
+    vo: f64,
+    u: f64,
+    lambda_max: f64,
+    mu: f64,
+}
+
+/// The skew water's response part at `tolerance` on the explicit orbital
+/// Hessian's products (`[scf]` with `[hessian]` takes them where the
+/// triangle fits the host cap, as it does for this water), the
+/// stability check after it when `stability`; its dipole derivative
+/// composed on the host from the response's `d^x` and the committed
+/// orbitals by [`fb_integrals_host::df_hessian::moment_derivative`], as
+/// the `hessian` step forms it, about the xyz frame's origin.
+fn pair(tolerance: f64, stability: bool) -> Pair {
+    let plan = responded(
+        "h2o",
+        5,
+        Setup {
+            products: Products::Triangle,
+            tolerance,
+            stability,
+            ..plain("h2o")
+        },
+    );
+    let s = plan.bus().shared();
+    let out = plan.output(Responder);
+    let (n, o, x) = (s.dims.n_ao, s.nocc, 3 * atoms("h2o"));
+    let (vo, n2) = ((n - o) * o, n * n);
+    let c = &s.c;
+    let mut d = vec![0.0; n2];
+    for q in 0..n {
+        for p in 0..n {
+            d[p + n * q] = 2.0 * (0..o).map(|i| c[p + n * i] * c[q + n * i]).sum::<f64>();
+        }
+    }
+    let mut dipole = vec![f64::NAN; 3 * x];
+    let (mut moments, mut t, mut mu_po, mut w) = (
+        vec![0.0; 3 * n2],
+        vec![0.0; n * o],
+        vec![0.0; n * o],
+        vec![0.0; n2],
+    );
+    fb_integrals_host::df_hessian::moment_derivative(
+        (&s.basis, &s.molecule),
+        &s.pool,
+        (c, &d, o),
+        (1, [0.0; 3]),
+        &out.moment_response,
+        (&mut moments, &mut t, &mut mu_po, &mut w),
+        &mut dipole,
+    );
+    // ‖M_e,vo‖ = ‖C_vᵀ M_e C_o‖_F, the largest of the three components.
+    fb_integrals_host::r_moment::moment_into(&s.basis, [0.0; 3], 1, &mut moments);
+    let mu = moments
+        .chunks_exact(n2)
+        .map(|m| {
+            let mut sum = 0.0;
+            for i in 0..o {
+                let t: Vec<f64> = (0..n)
+                    .map(|p| (0..n).map(|q| m[p + n * q] * c[q + n * i]).sum())
+                    .collect();
+                for a in o..n {
+                    let v: f64 = (0..n).map(|p| c[p + n * a] * t[p]).sum();
+                    sum += v * v;
+                }
+            }
+            sum.sqrt()
+        })
+        .fold(0.0, f64::max);
+    let u = out
+        .u
+        .chunks(vo)
+        .map(|col| col.iter().map(|v| v * v).sum::<f64>().sqrt())
+        .fold(0.0, f64::max);
+    let floor = stability.then(|| {
+        let floor = plan.output(Stable);
+        floor.eigenvalue[0] - floor.residual[0]
+    });
+    Pair {
+        tolerance,
+        response: plan.output(Producer).clone(),
+        dipole,
+        residual: max_abs(&out.residuals[..x]),
+        dipole_residual: max_abs(&out.residuals[x..]),
+        sweeps: out.sweeps,
+        floor,
+        sums: ((s.dims.n_aux * n2) as f64).sqrt(),
+        vo: vo as f64,
+        u,
+        lambda_max: s.eps[n - 1] - s.eps[0],
+        mu,
+    }
+}
+
+/// **The CPHF at its default tolerance against a tight solve** (#2484,
+/// #2662, `docs/hessian.md`, "The bars"; fb-steps' `hessian_device`'s
+/// case, moved here, #3807): the skew water's response part H_resp and
+/// dipole derivative with the CPHF at its default, 1e-6, against the
+/// same at [`TOL`], 1e-10, one run each, at the committed orbitals. They
+/// are what reads the tolerance: the other four terms of the Hessian and
+/// the dipole derivative's host terms take no U. The bar is two parts.
+///
+/// - **The solves' error.** A solution off by `e = −M⁻¹ r`, r its true
+///   residual (each column's absolute Euclidean norm, which the stop and
+///   the bound both take), moves the response term
+///   `−2 (B̃^x·U^y + B̃^y·U^x)` by `4 r^x·M⁻¹ r^y`, at most
+///   `4 ‖r^x‖ ‖r^y‖ / λ_min(M)`, and the dipole derivative's `−4 d^x_c` by
+///   `4 r_Z^c·M⁻¹ r^x`; both runs' errors add. λ_min is floored by the
+///   stability check's lowest singlet eigenvalue of the same M less its
+///   residual.
+/// - **Each run's rounding**, which the difference of two whole response
+///   calculations carries twice. The stationary form reads the computed
+///   `r = B − M U` at first order (`B̃ = B + r`), so the rounding of `M U`
+///   and of B enters unreduced: each element sums `√(n_aux n_ao²)` terms'
+///   worth through the J/K passes, each about `‖M‖ ‖U‖`, so
+///   `‖δr‖ ≈ 2 √(n_aux n_ao²) ε λ_max ‖U‖`, through `4 ‖U‖` into H_resp;
+///   the closing product `B̃ᵀ U` adds `4 √(n_vir n_occ) ε λ_max ‖U‖²`. The
+///   dipole's `Z·r` takes the same δr through `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min`,
+///   and `μ·U` adds `4 √(n_vir n_occ) ε ‖μ_vo‖ ‖U‖`. `‖M‖` is estimated by
+///   M's largest diagonal element, the largest `ε_a − ε_i`.
+///
+/// A first-order form would miss by `‖B‖ ‖r‖ / λ_min`, a few 1e-6 here,
+/// orders over the bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative() {
+    let loose = pair(DEFAULT_TOLERANCE, true);
+    let tight = pair(TOL, false);
+    let lambda = loose.floor.unwrap();
+    assert!(lambda > 0.0, "M is positive definite: floor {lambda:e}");
+    let eps = f64::EPSILON;
+    let (sums, vo, u, lambda_max, mu) = (tight.sums, tight.vo, tight.u, tight.lambda_max, tight.mu);
+    let (loose_dipole, tight_dipole) = (loose.dipole_residual, tight.dipole_residual);
+    let solves_h = 4.0 * (loose.residual.powi(2) + tight.residual.powi(2)) / lambda;
+    let rounding_h = 2.0 * 4.0 * eps * lambda_max * u * u * (2.0 * sums + vo.sqrt());
+    let h_bar = solves_h + rounding_h;
+    let solves_d = 4.0 * (loose_dipole * loose.residual + tight_dipole * tight.residual) / lambda;
+    let rounding_d = 2.0 * 4.0 * eps * mu * u * (2.0 * sums * lambda_max / lambda + vo.sqrt());
+    let d_bar = solves_d + rounding_d;
+    let h_off = max_abs_difference(&loose.response, &tight.response);
+    let d_off = max_abs_difference(&loose.dipole, &tight.dipole);
+    let report = format!(
+        "skew water: CPHF at {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); at \
+         {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); λ_min(M) ≥ {lambda:.3}, \
+         λ_max ≈ {lambda_max:.1}, max ‖U‖ {u:.2}, max ‖μ_vo‖ {mu:.2}; max |ΔH_resp| {h_off:.1e} \
+         against {h_bar:.1e} ({solves_h:.1e} solves + {rounding_h:.1e} rounding) \
+         hartree/bohr²; max |Δ∂μ/∂x| {d_off:.1e} against {d_bar:.1e} ({solves_d:.1e} + \
+         {rounding_d:.1e}) e",
+        loose.tolerance,
+        loose.sweeps,
+        loose.residual,
+        loose_dipole,
+        tight.tolerance,
+        tight.sweeps,
+        tight.residual,
+        tight_dipole,
+    );
+    println!("{report}");
+    assert!(!h_off.is_nan() && h_off <= h_bar, "{report}");
+    assert!(!d_off.is_nan() && d_off <= d_bar, "{report}");
 }

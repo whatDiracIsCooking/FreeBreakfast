@@ -78,8 +78,10 @@ const KEPT: &[(&str, u32)] = &[("casscf_dw_hessian_device", 3883)];
 const STAYS: &[(&str, &str)] = &[
     (
         "hessian_device",
-        "measured too small to pay (~1.6 s: the skew H₂CO 1.0 s and the frequencies 0.6 s in \
-         the gate, the cc-pVTZ water and ZnH₂ slow cases); fixture cost: an fb-scf probe \
+        "measured too small to pay (~1.2 s on the gfx1200 since the CPHF tolerance pair moved to \
+         fb-scf: the frequencies 0.45 s, the quadrupole and octupole derivatives 0.50 s (#4398) \
+         and the first-order Fock matrix 0.30 s in the gate, the skew H₂CO, cc-pVTZ water and \
+         ZnH₂ slow cases); fixture cost: an fb-scf probe \
          composing `EriManager::hessian`, `fb_integrals_host::df_hessian` and \
          `fb_scf::hessian_response`, two `orbitals_reference.py` rows and three references \
          moved (#3807)",

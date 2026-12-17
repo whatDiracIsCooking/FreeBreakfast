@@ -979,7 +979,7 @@ fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
 }
 
 /// What a Hessian run left for the CPHF's default against a tight solve:
-/// the response part H_resp and the moments' derivatives through
+/// the moments' derivatives through
 /// `[scf.response] moment_derivatives`, the largest coordinate residual and
 /// each order's moments' largest, the most sweeps a batch took, and the
 /// singlet orbital Hessian's lowest eigenvalue less its Davidson
@@ -990,7 +990,6 @@ fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
 /// diagonal, which estimates `‖M‖`; and each order's largest `‖M_e,vo‖`.
 struct Solved {
     tolerance: f64,
-    response: Vec<f64>,
     derivatives: Vec<Vec<f64>>,
     residual: f64,
     moment_residuals: Vec<f64>,
@@ -1063,11 +1062,6 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
     });
     Solved {
         tolerance,
-        response: run
-            .plan
-            .output(fb_steps::ResponseHessianStep)
-            .response()
-            .to_vec(),
         derivatives: (1..=highest)
             .map(|order| out.moment_derivative(order).to_vec())
             .collect(),
@@ -1083,82 +1077,6 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
         lambda_max: eps[n - 1] - eps[0],
         norms,
     }
-}
-
-/// **The CPHF at its default tolerance against a tight solve** (#2484,
-/// #2662, `docs/hessian.md`, "The bars"): the skew water's response part
-/// H_resp and dipole derivative with `[scf.response] tolerance` at its default
-/// against the same at [`common::TIGHT_CPHF`], one run each. They are what
-/// reads the tolerance: the other four terms and the dipole derivative's
-/// host terms take no U, and the explicit pass's atomic sums move them
-/// from run to run by more than this bar (2 to 8e-12 hartree/bohr² of the
-/// total on the gfx1200, #2662), which `SAME_BAR` holds elsewhere. The bar
-/// is two parts.
-///
-/// - **The solves' error.** A solution off by `e = −M⁻¹ r`, r its true
-///   residual (each column's absolute Euclidean norm, which the stop and
-///   the bound both take), moves the response term
-///   `−2 (B̃^x·U^y + B̃^y·U^x)` by `4 r^x·M⁻¹ r^y`, at most
-///   `4 ‖r^x‖ ‖r^y‖ / λ_min(M)`, and the dipole derivative's `−4 d^x_c` by
-///   `4 r_Z^c·M⁻¹ r^x`; both runs' errors add. λ_min is floored by the
-///   stability check's lowest singlet eigenvalue of the same M less its
-///   residual.
-/// - **Each run's rounding**, which the difference of two whole response
-///   calculations carries twice. The stationary form reads the computed
-///   `r = B − M U` at first order (`B̃ = B + r`), so the rounding of `M U`
-///   and of B enters unreduced: each element sums `√(n_aux n_ao²)` terms'
-///   worth through the J/K passes, each about `‖M‖ ‖U‖`, so
-///   `‖δr‖ ≈ 2 √(n_aux n_ao²) ε λ_max ‖U‖`, through `4 ‖U‖` into H_resp;
-///   the closing product `B̃ᵀ U` adds `4 √(n_vir n_occ) ε λ_max ‖U‖²`. The
-///   dipole's `Z·r` takes the same δr through `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min`,
-///   and `μ·U` adds `4 √(n_vir n_occ) ε ‖μ_vo‖ ‖U‖`. `‖M‖` is estimated by
-///   M's largest diagonal element, the largest `ε_a − ε_i`.
-///
-/// A first-order form would miss by `‖B‖ ‖r‖ / λ_min`, a few 1e-6 here,
-/// orders over the bar.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative() {
-    let loose = solved_at(None, 1, true);
-    let tight = solved_at(Some(common::TIGHT_CPHF), 1, false);
-    let lambda = loose.floor.unwrap();
-    assert!(lambda > 0.0, "M is positive definite: floor {lambda:e}");
-    let eps = f64::EPSILON;
-    let (sums, vo, u, lambda_max, mu) = (
-        tight.sums,
-        tight.vo,
-        tight.u,
-        tight.lambda_max,
-        tight.norms[0],
-    );
-    let (loose_dipole, tight_dipole) = (loose.moment_residuals[0], tight.moment_residuals[0]);
-    let solves_h = 4.0 * (loose.residual.powi(2) + tight.residual.powi(2)) / lambda;
-    let rounding_h = 2.0 * 4.0 * eps * lambda_max * u * u * (2.0 * sums + vo.sqrt());
-    let h_bar = solves_h + rounding_h;
-    let solves_d = 4.0 * (loose_dipole * loose.residual + tight_dipole * tight.residual) / lambda;
-    let rounding_d = 2.0 * 4.0 * eps * mu * u * (2.0 * sums * lambda_max / lambda + vo.sqrt());
-    let d_bar = solves_d + rounding_d;
-    let h_off = max_abs_difference(&loose.response, &tight.response);
-    let d_off = max_abs_difference(&loose.derivatives[0], &tight.derivatives[0]);
-    let report = format!(
-        "skew water: CPHF at {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); at \
-         {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); λ_min(M) ≥ {lambda:.3}, \
-         λ_max ≈ {lambda_max:.1}, max ‖U‖ {u:.2}, max ‖μ_vo‖ {mu:.2}; max |ΔH_resp| {h_off:.1e} \
-         against {h_bar:.1e} ({solves_h:.1e} solves + {rounding_h:.1e} rounding) \
-         hartree/bohr²; max |Δ∂μ/∂x| {d_off:.1e} against {d_bar:.1e} ({solves_d:.1e} + \
-         {rounding_d:.1e}) e",
-        loose.tolerance,
-        loose.sweeps,
-        loose.residual,
-        loose_dipole,
-        tight.tolerance,
-        tight.sweeps,
-        tight.residual,
-        tight_dipole,
-    );
-    println!("{report}");
-    assert!(!h_off.is_nan() && h_off <= h_bar, "{report}");
-    assert!(!d_off.is_nan() && d_off <= d_bar, "{report}");
 }
 
 /// The skew water's quadrupole and octupole derivatives, `[scf.response]
@@ -1250,8 +1168,10 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
 /// tolerance` against the same at [`common::TIGHT_CPHF`], one run each.
 /// Each order's moments are response columns of their own, read in the
 /// stationary form as the dipole's are, so the bar is the dipole's of
-/// [`the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`]
-/// at each order's own residuals and moment integrals:
+/// `fb-scf`'s
+/// `the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`
+/// (`scf/gpu/tests/cphf_device.rs`, #3807) at each order's own residuals
+/// and moment integrals:
 ///
 /// - **the solves' error**, `4 (‖r_Z^e‖ ‖r^x‖ + the tight run's) /
 ///   λ_min(M)`, `r_Z^e` the order's columns' largest residual, λ_min
@@ -1266,9 +1186,9 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
 /// e bohr² for the octupole here, orders over this bar.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250): two runs,
-/// a tight solve beside the default;
+/// a tight solve beside the default; `fb-scf`'s
 /// `the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`,
-/// the same two runs' dipole order, is its family's representative.
+/// the same two solves' dipole order, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_cphf_tolerance_keeps_a_tight_solves_quadrupole_and_octupole_derivatives() {

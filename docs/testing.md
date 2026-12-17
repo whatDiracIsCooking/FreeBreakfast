@@ -436,7 +436,7 @@ milestone (the "measured too small to pay" rows):
 | File | s | Cases (slow) | Chain runs by target | Direct calls | Loads | Outcome |
 |---|---|---|---|---|---|---|
 | `qd_nevpt2_gradient_device` | 96.8 | 6 (0) | casscf_gradient ×5, nevpt2 ×1 | - | 3 | converted to fb-mcscf, one chain run kept (#3794, #3795) |
-| `hessian_device` | 35.4 | 14 (2) | gradient ×1, hessian_response ×8, scf.stability ×2 | - | 6 | STAYS: measured too small to pay (~1.6 s), fixture cost an fb-scf probe over `EriManager::hessian`, `fb_integrals_host::df_hessian` and `fb_scf::hessian_response` (#3807) |
+| `hessian_device` | 35.4 | 13 (2) | gradient ×1, hessian_response ×7, scf.stability ×1 | - | 6 | converted, partly: the CPHF's default against a tight solve to fb-scf's `cphf_device` (#3807); STAYS: measured too small to pay (~1.2 s on the gfx1200 after it), fixture cost an fb-scf probe over `EriManager::hessian`, `fb_integrals_host::df_hessian` and `fb_scf::hessian_response` (#3807, #4398) |
 | `nevpt2_gradient_device` | 31.4 | 5 (0) | casscf_gradient ×3, nevpt2 ×1 | - | 10 | converted to fb-mcscf, one chain run kept (#3663, #3792) |
 | `ccsd_gradient_device` | 27.1 | 9 (0) | ccsd_df_gradient ×6 | - | 11 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668); three cases measured too small to pay (0.91 s on the gfx1200, 2026-12-17; the carbon monoxide a slow case) (#3823) |
 | `mp2_hessian_device` | 23.6 | 12 (5) | mp2_df_hessian ×1, mp2_hessian ×6 | - | 23 | STAYS: measured too small to pay (~0 s since #4103: its reference cases past the chain run are slow cases), fixture cost committed U^x and an fb-mp2 harness (#3831, #3873) |
@@ -2088,9 +2088,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `the_default_cphf_tolerance_keeps_a_tight_solves_quadrupole_and_octupole_derivatives`
   (`tests/device/hessian_device.rs`), the quadrupole's and the octupole's
   derivatives at the CPHF's default against a tight solve, two runs
-  (#4250);
-  `the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`,
-  the same two runs' dipole order, is its family's representative.
+  (#4250); `fb-scf`'s
+  `the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`
+  (`tests/cphf_device.rs`), the same two solves' dipole order, is its
+  family's representative (#3807).
 - `fb-steps`' `waters_cubic_writes_its_groups_apart`
   (`tests/device/cubic_files_device.rs`), water's cubic under `[cubic]
   terms`, its groups' files against `cubic.json`, the chain again
