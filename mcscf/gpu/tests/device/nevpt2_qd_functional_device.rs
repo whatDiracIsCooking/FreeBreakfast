@@ -45,6 +45,14 @@
 //!   `adjoint::sc_adjoint`'s within 1e-12 of the largest element of each,
 //!   over SC's `class_energies_adjoint` and over PC's, and γ̄_SA's
 //!   ⟨γ̄_SA, γ⟩ is the one weight bar.
+//! - **At two seeds** (#4348), `qd_adjoint_seeds` and
+//!   `qd_adjoint_rows_seeds` over the SC and PC seeds walks at W and a
+//!   fixed random traceless W are two one-seed `qd_adjoint` calls: each
+//!   seed's h̄, Λ, ȳ, weight bars and elements within 1e-10 of the largest
+//!   of each, all-electron and frozen. The walk runs each seed's own
+//!   operations on the same inputs but SC's Sijrs orbital-energy sums,
+//!   formed once and scaled per seed, and the host Λ's own sums and
+//!   symmetrization: a few roundings; 1e-10 is the split's bar.
 //! - **The step and the bar**: 3.90625e-6, `nevpt2_adjoint_device.rs`'s;
 //!   the bar, 1e-7 of the largest term, is the difference's truncation `h⁴
 //!   E⁽⁵⁾ / 30` and its rounding `~ ε |E| / h`, measured in the generator's
@@ -83,15 +91,20 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::pc_adjoint::{
     self, pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
+    pc_effective_hamiltonian_adjoint_seeds, pc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
-use fb_mcscf::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len, builders, qd_adjoint};
+use fb_mcscf::nevpt2::qd_adjoint::{
+    QdAdjoint, adjoint_scratch, arrays_len, builders, qd_adjoint, qd_adjoint_rows_seeds,
+    qd_adjoint_seeds,
+};
 use fb_mcscf::nevpt2::sc::{
     Batch, ClassEnergies, ClassEnergy, EnergyInputs, class_energies_scratch,
 };
 use fb_mcscf::nevpt2::sc_adjoint::{
     class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,
-    sc_effective_hamiltonian_adjoint_scratch,
+    sc_effective_hamiltonian_adjoint_scratch, sc_effective_hamiltonian_adjoint_seeds,
+    sc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 
 use crate::common;
@@ -139,6 +152,9 @@ const SAME: f64 = 1e-12;
 const ONE_ROOT: f64 = 1e-12;
 /// The elements at the undisplaced point against the stored ones, hartree.
 const GUARD: f64 = 1e-11;
+/// Two seeds in one walk against two one-seed calls, relative to the
+/// largest element of each output: #4348's bar.
+const SEEDS: f64 = 1e-10;
 
 /// The two walks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,6 +367,8 @@ struct Shared {
     order: usize,
     /// The stencil's step, when the probe takes its energies too.
     step: Option<f64>,
+    /// Whether the probe runs two seeds against two one-seed calls too.
+    seeds: bool,
 }
 
 impl Shared {
@@ -523,6 +541,8 @@ struct ProbeOutput {
     h_bar: DeviceBuf<f64>,
     lambda: DeviceBuf<f64>,
     y: DeviceBuf<f64>,
+    /// The second seed's h̄, Λ and ȳ.
+    second: (DeviceBuf<f64>, DeviceBuf<f64>, DeviceBuf<f64>),
     /// The displaced h_MO, B_MO and vectors of the stencil.
     moved: (DeviceBuf<f64>, DeviceBuf<f64>, DeviceBuf<f64>),
     scratch: DeviceBuf<f64>,
@@ -539,6 +559,17 @@ struct ProbeOutput {
     adjoints: Vec<Adjoint>,
     one_root: Vec<OneRoot>,
     stencils: Vec<Stencil>,
+    seeded: Vec<Seeded>,
+}
+
+/// Two seeds in one walk against two one-seed calls: each seed's h̄, Λ,
+/// ȳ, weight bars and elements' totals, got and wanted.
+struct Seeded {
+    walk: Walk,
+    frozen: usize,
+    rows: bool,
+    got: Vec<[Vec<f64>; 5]>,
+    want: Vec<[Vec<f64>; 5]>,
 }
 
 #[derive(Clone, Copy)]
@@ -880,6 +911,162 @@ fn adjoint(
     })
 }
 
+/// A fixed random symmetric `ROOTS × ROOTS` of trace zero, row-major: a
+/// second seed, whose Sijrs bars are skipped.
+fn traceless() -> Vec<f64> {
+    let n = ROOTS;
+    let raw = fd::direction(TAKEN.seed + 1, n * n);
+    let mut w: Vec<f64> = (0..n * n)
+        .map(|k| raw[k] + raw[(k % n) * n + k / n])
+        .collect();
+    let trace: f64 = (0..n).map(|j| w[j * n + j]).sum();
+    for j in 0..n {
+        w[j * n + j] -= trace / n as f64;
+    }
+    w
+}
+
+/// `qd_adjoint_seeds` (or, with `rows`, `qd_adjoint_rows_seeds`) over
+/// every root at `WEIGHTS` and the seeds `ws`, two: each seed's h̄, Λ, ȳ,
+/// weight bars and elements' totals.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the functional, its walk, its seeds and the buffers"
+)]
+fn seeded(
+    held: &mut Held<'_>,
+    s: &Shared,
+    f: &Functional,
+    sets: Sets<'_, '_>,
+    walk: Walk,
+    ws: &[Vec<f64>],
+    rows: bool,
+    out: &mut ProbeOutput,
+) -> Result<Vec<[Vec<f64>; 5]>> {
+    let gpu = held.gpu(0);
+    let (m, q, dim) = (f.n_mo(), f.counts.aux, s.dim());
+    let (m2, bq, vl) = (m * m, m * m * q, ROOTS * dim);
+    let (qa, qb) = arrays_len(f, ROOTS);
+    let counts = f.counts;
+    let integrals = (part(&out.h_mo, 0, m2), part(&out.b_mo, 0, bq));
+    let vectors = part(&out.vectors, 0, vl);
+    let w_bars: Vec<&[f64]> = ws.iter().map(Vec::as_slice).collect();
+    let mut hosts = vec![vec![0.0; bq]; ws.len()];
+    let (host_info, info) = (&mut out.host_info, &mut out.info);
+    let (h2, l2, y2) = &mut out.second;
+    let buffers = (
+        &mut part_mut(&mut out.arrays, 0, qa),
+        &mut part_mut(&mut out.bars, 0, 2 * qb),
+    );
+    let lambdas = [part_mut(&mut out.lambda, 0, bq), part_mut(l2, 0, bq)];
+    let firsts = [
+        (part_mut(&mut out.h_bar, 0, m2), part_mut(&mut out.y, 0, vl)),
+        (part_mut(h2, 0, m2), part_mut(y2, 0, vl)),
+    ];
+    // The walk over both seeds, SC's or PC's, onto either Λ target.
+    macro_rules! walked {
+        ($qd:expr, $sets:expr, $targets:expr, $handoff:expr, $host:expr, $scratch:expr) => {
+            match walk {
+                Walk::Sc => sc_effective_hamiltonian_adjoint_seeds(
+                    gpu,
+                    &counts,
+                    &$qd.blocks(),
+                    &$qd.pairs(),
+                    &w_bars,
+                    BATCH,
+                    $sets,
+                    $targets,
+                    $handoff,
+                    $host,
+                    $scratch,
+                )
+                .map(|e| sc_totals(&e)),
+                Walk::Pc => pc_effective_hamiltonian_adjoint_seeds(
+                    gpu,
+                    &counts,
+                    &$qd.blocks(),
+                    &$qd.pairs(),
+                    &w_bars,
+                    BATCH,
+                    FLOOR,
+                    $sets,
+                    $targets,
+                    $handoff,
+                    ($host, &mut *host_info),
+                    $scratch,
+                    &mut *info,
+                )
+                .map(|e| pc_totals(&e)),
+            }
+        };
+    }
+    let got: Vec<QdAdjoint<Vec<f64>>> = match rows {
+        false => {
+            let mut outs: Vec<_> = firsts
+                .into_iter()
+                .zip(lambdas)
+                .map(|((h, y), l)| (h, l, y))
+                .collect();
+            qd_adjoint_seeds(
+                gpu,
+                f,
+                &WEIGHTS,
+                integrals,
+                sets,
+                &vectors,
+                |qd, bars, targets, handoff, host, scratch| {
+                    walked!(qd, bars, targets, &mut *handoff, host, scratch)
+                },
+                buffers,
+                &mut outs,
+                &mut out.staging,
+                &mut out.scratch,
+            )?
+        }
+        true => {
+            let mut outs: Vec<_> = firsts
+                .into_iter()
+                .zip(hosts.iter_mut())
+                .map(|((h, y), l)| (h, l.as_mut_slice(), y))
+                .collect();
+            qd_adjoint_rows_seeds(
+                gpu,
+                f,
+                &WEIGHTS,
+                integrals,
+                sets,
+                &vectors,
+                |qd, bars, targets, handoff, host, scratch| {
+                    walked!(qd, bars, targets, &mut *handoff, host, scratch)
+                },
+                buffers,
+                &mut outs,
+                &mut out.staging,
+                &mut out.scratch,
+            )?
+        }
+    };
+    let mut each = Vec::new();
+    for (k, seed) in got.into_iter().enumerate() {
+        let (h, l, y) = match k {
+            0 => (&out.h_bar, &out.lambda, &out.y),
+            _ => (&out.second.0, &out.second.1, &out.second.2),
+        };
+        let lambda = match rows {
+            true => hosts[k].clone(),
+            false => download(held, l, bq, &mut out.staging)?,
+        };
+        each.push([
+            download(held, h, m2, &mut out.staging)?,
+            lambda,
+            download(held, y, vl, &mut out.staging)?,
+            seed.weight_bars,
+            seed.walked,
+        ]);
+    }
+    Ok(each)
+}
+
 /// `sc_adjoint` over root 0 alone with the walk's one-root reverse, its
 /// h̄, Λ and y left in the probe's buffers: the energy and ε.
 fn one_root(
@@ -995,9 +1182,21 @@ impl Step<Run> for Probe {
             more(pc_adjoint::class_energies_adjoint_scratch(
                 c, BATCH, s.lwork,
             )?);
+            more(adjoint_scratch(
+                &f,
+                dim,
+                sc_effective_hamiltonian_adjoint_seeds_scratch(c, BATCH, 2)?,
+            )?);
+            more(adjoint_scratch(
+                &f,
+                dim,
+                pc_effective_hamiltonian_adjoint_seeds_scratch(c, ROOTS, BATCH, s.lwork, 2)?,
+            )?);
+            // Λ on the host: one row of it through the scratch and the end.
+            more((m * q, m * q));
             let (qa, qb) = arrays_len(&f, ROOTS);
             arrays = arrays.max(qa).max(f.arrays_len());
-            bars = bars.max(qb).max(f.arrays_len());
+            bars = bars.max(2 * qb).max(f.arrays_len());
         }
         let staging = [n * m, m * m * q, sizing.staging_len(), need.1, ROOTS * dim]
             .into_iter()
@@ -1016,6 +1215,7 @@ impl Step<Run> for Probe {
             h_bar: dev(m * m),
             lambda: dev(m * m * q),
             y: dev(ROOTS * dim),
+            second: (dev(m * m), dev(m * m * q), dev(ROOTS * dim)),
             moved: (dev(m * m), dev(m * m * q), dev(ROOTS * dim)),
             scratch: dev(need.0),
             info: budget.device::<i32>(0, 1),
@@ -1030,6 +1230,7 @@ impl Step<Run> for Probe {
             adjoints: Vec::new(),
             one_root: Vec::new(),
             stencils: Vec::new(),
+            seeded: Vec::new(),
         })
     }
 
@@ -1164,6 +1365,34 @@ impl Step<Run> for Probe {
                     totals: (got_totals[0], want_total),
                 });
 
+                // Two seeds, W and a traceless W, against two one-seed
+                // calls, Λ on gpu0 and on the host.
+                if s.seeds {
+                    let ws = [wm.clone(), traceless()];
+                    let mut want = Vec::new();
+                    for w in &ws {
+                        let (totals, weight_bars) =
+                            adjoint(held.gpu(0), s, &f, sets, walk, (&WEIGHTS, w), ROOTS, out)?;
+                        want.push([
+                            download(held, &out.h_bar, m2, &mut out.staging)?,
+                            download(held, &out.lambda, bq, &mut out.staging)?,
+                            download(held, &out.y, vl, &mut out.staging)?,
+                            weight_bars,
+                            totals,
+                        ]);
+                    }
+                    for rows in [false, true] {
+                        let got = seeded(held, s, &f, sets, walk, &ws, rows, out)?;
+                        out.seeded.push(Seeded {
+                            walk,
+                            frozen,
+                            rows,
+                            got,
+                            want: want.clone(),
+                        });
+                    }
+                }
+
                 // Under the generator, E[W] at the stencil's points.
                 let Some(step) = s.step else {
                     continue;
@@ -1266,6 +1495,12 @@ impl Step<Run> for Probe {
 /// The plan on gpu0, budgeted and run; with a `step`, the stencil's
 /// energies at it too.
 fn run(step: Option<f64>) -> Plan<Run> {
+    run_with(step, false)
+}
+
+/// [`run`], the probe running two seeds against two one-seed calls where
+/// `seeds`.
+fn run_with(step: Option<f64>, seeds: bool) -> Plan<Run> {
     let reference = reference();
     let place = |stamp: fb_basis::BasisStamp| {
         stamp
@@ -1311,6 +1546,7 @@ fn run(step: Option<f64>) -> Plan<Run> {
             lwork,
             order,
             step,
+            seeds,
         },
         eri: Slot::new(),
         probe: Slot::new(),
@@ -1513,6 +1749,44 @@ fn at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk() {
                 off <= ONE_ROOT * of,
                 "{walk:?} frozen {fr}: {what} is {off:e} off sc_adjoint's, of {of:e}"
             );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_two_seeds_it_is_two_one_seed_calls() {
+    let plan = run_with(None, true);
+    let probe = plan.output(Probe);
+    assert_eq!(
+        probe.seeded.len(),
+        2 * Walk::ALL.len() * FROZEN.len(),
+        "every walk, frozen core and Λ target"
+    );
+    for one in &probe.seeded {
+        let (walk, fr, rows) = (one.walk, one.frozen, one.rows);
+        assert_eq!(one.got.len(), 2, "two seeds");
+        for (k, (got, want)) in one.got.iter().zip(&one.want).enumerate() {
+            for (what, (got, want)) in ["h̄", "Λ", "ȳ", "the weight bars", "the elements"]
+                .into_iter()
+                .zip(got.iter().zip(want))
+            {
+                assert_eq!(got.len(), want.len(), "{what}'s length");
+                let of = largest(want);
+                let off = got
+                    .iter()
+                    .zip(want)
+                    .fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+                println!(
+                    "{walk:?} frozen {fr} rows {rows} seed {k}: {what} off by {off:.1e} of {of:.3e}"
+                );
+                assert!(of > 0.0, "{walk:?} frozen {fr} seed {k}: {what} is empty");
+                assert!(
+                    off <= SEEDS * of,
+                    "{walk:?} frozen {fr} rows {rows} seed {k}: {what} is {off:e} off the \
+                     one-seed call's, of {of:e}"
+                );
+            }
         }
     }
 }
