@@ -6,7 +6,7 @@
 //! committed fixed point at β = 3 and β = 10 (`cases[].arrays.c`, the
 //! tree's AO order, and `cases[].ci`), no CASSCF re-converged.
 //!
-//! The plan is three steps over the bus [`Run`]: [`EriS`] builds the
+//! The plan is four steps over the bus [`Run`]: [`EriS`] builds the
 //! manager's B; [`ZS`] re-solves the CI at the committed orbitals (to
 //! 1e-13, from the file's roots), sets the weights from its energies, and
 //! as `casscf_response` does with dynamic weights solves every root's
@@ -15,8 +15,9 @@
 //! v = e_I + u's multipliers ([`dynamic_response::Tenants::mix`]); and
 //! [`BodyS`] runs [`body`] with dynamic weights at root 0's one-hot weights
 //! and mix: every root's E_s^(x) + V_nn^x and the average's right-hand
-//! sides with the W′ term. Its pieces, [`Roots`] and [`Body`], are what the
-//! λ path builds on.
+//! sides with the W′ term; and [`CpS`] runs [`cp_response_with`] with the
+//! dynamic weights there, λ^x by the block solve's Woodbury path over the
+//! roots' z and G, each root's g_s·λ^x among its outputs.
 //!
 //! **The check, by analysis, one run a β.** Each root s's dynamically
 //! weighted gradient through its Z-vector, `E_s^(x) + V_nn^x + z_s·∂_x F`,
@@ -28,6 +29,18 @@
 //! gradient first order in it), and the Z-vectors' 1e-10 under it. Each
 //! root's energy against the file's at 1e-8 first, the weights' bar, and
 //! every root's solve under its tolerance.
+//!
+//! **λ^x by Woodbury, one run a β.** Each root's total derivative through
+//! the CP columns, dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x, against the same
+//! `gradient[s]` within the same [`LOOP_BAR`]: λ's error at the default
+//! `response_tolerance` 1e-10 is under it (`docs/casscf_hessian.md`, "The
+//! bound on the response tolerance"), and every CP column's unreduced
+//! residual, `G W′ Gᵀ λ_o` in, is under that tolerance. **The control**: the
+//! same at λ₀^x, the fixed-weight solve at the converged weights, whose
+//! g_s·λ₀^x is (1 + M W′) Gᵀλ^x by Woodbury's own identity (Gᵀλ = b,
+//! (1 + M W′) b = Gᵀλ₀, M = −Gᵀ Z_o over the roots' solves, W′ from
+//! `DynamicWeights::jacobian`), misses by more than ten times the bar at
+//! β = 10.
 //!
 //! Each β is a slow case, which returns at once under
 //! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
@@ -65,12 +78,15 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::df_hessian::{
-    BodyInputs, BodyOut, BodySpans, FirstDerivatives, HessianStacks, ResponseZ, body, stack_columns,
+    BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, DYNAMIC_TERMS,
+    FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_layout, cp_response_with,
+    stack_columns,
 };
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
+use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::zvector::{Solved, response_tolerance_for, rotating_pairs};
@@ -177,6 +193,7 @@ struct Run {
     eri: Slot<Eri>,
     z: Slot<Roots>,
     body: Slot<Body>,
+    cp: Slot<Cp>,
 }
 
 impl Bus for Run {
@@ -925,6 +942,172 @@ impl Step<Run> for BodyS {
     no_files!();
 }
 
+/// `casscf_hessian_response`'s `Output` with dynamic weights, every CP
+/// column in one batch.
+struct Cp {
+    /// λ_o, λ_c, λ_Θ.
+    lambda: [Vec<f64>; 3],
+    response: Vec<f64>,
+    field: Vec<f64>,
+    field_terms: Vec<f64>,
+    terms: Vec<f64>,
+    products: Vec<usize>,
+    /// Each CP column's unreduced residual, `G W′ Gᵀ λ_o` in.
+    residuals: Vec<f64>,
+    /// g_s·λ^x, a root and column, the field's three past the
+    /// coordinates.
+    g_lambda: Vec<f64>,
+    rho: f64,
+    spans: Option<CpTenants>,
+}
+
+#[derive(Clone, Copy)]
+struct CpS;
+
+impl Step<Run> for CpS {
+    const NAME: &'static str = "casscf_hessian_response";
+    type Output = Cp;
+    type Reads = (EriS, ZS, BodyS);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Cp> {
+        &bus.cp
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    /// Every CP column in one batch, every atom in one run, the block
+    /// solve's Woodbury path laid out.
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Cp> {
+        let n_atom = s.n_atom();
+        let (nx, n3, r) = (stack_columns(n_atom), 3 * n_atom, s.roots());
+        let spans = cp_layout(
+            &s.dims,
+            s.orbitals,
+            &s.sets,
+            (&s.weights, true),
+            (nx, n_atom, n_atom),
+        )?;
+        budget.scratch(0, Kind::Device, spans.device.bytes());
+        budget.scratch(0, Kind::Pinned, spans.pinned.bytes());
+        lock_eri_and_every_gpu(budget);
+        let theta = rotating_pairs(&s.weights).filter(|&p| p).count();
+        Ok(Cp {
+            lambda: [nx * s.count(), nx * s.dim() * r, nx * theta].map(|len| vec![0.0; len]),
+            response: vec![0.0; n3 * n3],
+            field: vec![0.0; 3 * n3],
+            field_terms: vec![0.0; (FIELD_TERMS.len() + DYNAMIC_TERMS.len()) * 3 * n3],
+            terms: vec![0.0; (RESPONSE_TERMS.len() + DYNAMIC_TERMS.len()) * n3 * n3],
+            products: vec![0; nx],
+            residuals: vec![0.0; nx],
+            g_lambda: vec![0.0; r * nx],
+            rho: 0.0,
+            spans: Some(spans),
+        })
+    }
+
+    /// [`cp_response_with`] at [`BODY_ROOT`] with the dynamic weights:
+    /// λ^x by the block solve's Woodbury path over the roots' z and G
+    /// from [`ZS`], and each root's g_s·λ^x.
+    fn compute(
+        out: &mut Cp,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (eri, z, stacks) = (view.read(EriS), view.read(ZS), view.read(BodyS));
+        let (n, n_atom, r) = (s.dims.n_ao, s.n_atom(), s.roots());
+        let (count, block) = (s.count(), s.dim() * r);
+        let mut one_hot = vec![0.0; r];
+        one_hot[BODY_ROOT] = 1.0;
+        let (v, [_, _, theta]) = &z.got.mixes[BODY_ROOT];
+        let [_, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = &stacks.stacks;
+        let [z_o, z_c, z_theta] = &z.got.z;
+        let x = CpInputs {
+            basis: &s.basis,
+            aux: &s.aux,
+            dims: &s.dims,
+            manager: &eri.manager,
+            e_nuc: nuclear_repulsion_energy(&s.molecule),
+            pool: &s.pool,
+            origin: ORIGIN,
+            n_atom,
+            orbitals: s.orbitals,
+            sets: &s.sets,
+            h: part(&z.h, 0, n * n),
+            c: part(&z.c, 0, n * n),
+            vectors: part(&z.roots, 0, block),
+            energies: &z.got.energies,
+            weights: &z.got.weights,
+            one_hot: &one_hot,
+            tolerance: TOLERANCE,
+            dynamic: Some(DynamicWeights::new(s.beta)?),
+            corrections: true,
+            stacks: CpStacks {
+                rhs: [rhs_o, rhs_c, rhs_t],
+                root_rhs: [root_o, root_c, root_t],
+                hamiltonian: &stacks.hamiltonian,
+                energy_x: &stacks.energy_x,
+                z_g_x: &stacks.z_g_x,
+            },
+            z: Some(CpZ {
+                z_o: part(&z.mix_o, 0, count),
+                z_c: part(&z.mix_c, 0, block),
+                theta,
+                mix: v,
+                roots: [z_o, z_c, z_theta, &z.got.gradients],
+            }),
+        };
+        let Cp {
+            lambda: [lambda_o, lambda_c, lambda_t],
+            response,
+            field,
+            field_terms,
+            terms,
+            products,
+            residuals,
+            g_lambda,
+            rho,
+            spans,
+        } = out;
+        let mut into = CpOutput {
+            lambda_orbital: lambda_o,
+            lambda_ci: lambda_c,
+            lambda_theta: lambda_t,
+            response,
+            field,
+            field_terms,
+            terms,
+            products,
+            residuals,
+            g_lambda,
+            d_a: &mut [],
+            rho,
+            columns: stack_columns(n_atom),
+        };
+        let first = |(m1, s_x, hx, vx): (&mut [f64], &mut [f64], &mut [f64], &mut [f64])| {
+            let built = Built(s);
+            s.pool.install(|| {
+                built.metric_and_overlap(m1, s_x);
+                built.core(&(0..n_atom), hx, vx);
+            });
+        };
+        let spans = spans.take().expect("the spans are home");
+        cp_response_with(x, held, (spans, lease), first, &mut into, None)
+    }
+
+    no_files!();
+}
+
 /// The plan at `beta`'s committed fixed point, budgeted and run.
 fn at_beta(beta: f64) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
@@ -1016,9 +1199,10 @@ fn at_beta(beta: f64) -> Plan<Run> {
         eri: Slot::new(),
         z: Slot::new(),
         body: Slot::new(),
+        cp: Slot::new(),
     });
     let mut dag = Dag::new();
-    dag.add(EriS).add(ZS).add(BodyS);
+    dag.add(EriS).add(ZS).add(BodyS).add(CpS);
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
@@ -1052,9 +1236,53 @@ fn gradient_through_z(plan: &Plan<Run>, root: usize) -> Vec<f64> {
         .collect()
 }
 
+/// Every root's dE_s/dx through λ, `E_s^(x) + V_nn^x + g_s·λ^x` over the
+/// coordinates, and the λ₀ control's, `E_s^(x) + V_nn^x + g_s·λ₀^x`: by
+/// Woodbury's own identity g_s·λ₀^x is `((1 + M W′) Gᵀλ^x)_s`, M = −Gᵀ Z_o
+/// over the roots' solves and W′ the weights' Jacobian at the roots'
+/// energies (`DynamicWeights::jacobian`). Each `nroots` rows of `3 n_atom`.
+fn gradients_through_lambda(plan: &Plan<Run>) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let s = &plan.bus().shared;
+    let (z, body, cp) = (&plan.output(ZS).got, plan.output(BodyS), plan.output(CpS));
+    let (n3, nr, count) = (3 * s.n_atom(), s.roots(), s.count());
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    // M = GᵀY = −Gᵀ Z_o, column-major, and W′ at the roots' energies.
+    let (g, z_o) = (&z.gradients, &z.z[0]);
+    let m: Vec<f64> = (0..nr * nr)
+        .map(|at| {
+            let (row, col) = (at % nr, at / nr);
+            -dot(&g[row * count..][..count], &z_o[col * count..][..count])
+        })
+        .collect();
+    let w_prime = DynamicWeights::new(s.beta)
+        .expect("a positive β")
+        .jacobian(&z.energies);
+    let (mut through, mut control) = (vec![vec![0.0; n3]; nr], vec![vec![0.0; n3]; nr]);
+    for x in 0..n3 {
+        let b = &cp.g_lambda[x * nr..(x + 1) * nr];
+        let wb: Vec<f64> = (0..nr)
+            .map(|q| (0..nr).map(|t| w_prime[q + nr * t] * b[t]).sum())
+            .collect();
+        for root in 0..nr {
+            let e = body.energy_x[root + nr * x];
+            let b0 = b[root] + (0..nr).map(|q| m[root + nr * q] * wb[q]).sum::<f64>();
+            through[root][x] = e + b[root];
+            control[root][x] = e + b0;
+        }
+    }
+    (through, control)
+}
+
+/// The largest |a_i − b_i|.
+fn off(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len(), "3 n_atom elements");
+    (a.iter().zip(b)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+}
+
 /// At `beta`: the roots' energies, every root's solve, then each root's
-/// gradient through its Z-vector against the reference's (the module
-/// doc's check).
+/// gradient through its Z-vector and through λ against the reference's,
+/// the CP columns' residuals, and at β = 10 the λ₀ control (the module
+/// doc's checks).
 fn each_roots_gradient_matches_the_reference(beta: f64) {
     let (_, reference) = case_of("dw_casscf_hessian.json", beta);
     let plan = at_beta(beta);
@@ -1091,13 +1319,43 @@ fn each_roots_gradient_matches_the_reference(beta: f64) {
             "beta {beta} root {root}: the gradient through z"
         );
     }
+    let cp = plan.output(CpS);
+    let largest = cp.residuals.iter().fold(0.0_f64, |l, r| l.max(*r));
+    println!(
+        "beta {beta}: the CP columns' unreduced residuals, G W′ Gᵀ λ_o in, largest {largest:.2e} \
+         (bar {TOLERANCE:.0e}), products {}, ρ = {:.3e}",
+        cp.products.iter().sum::<usize>(),
+        cp.rho
+    );
+    assert!(
+        largest <= TOLERANCE,
+        "beta {beta}: a CP column's unreduced residual {largest:e}"
+    );
+    let (through, control) = gradients_through_lambda(&plan);
+    let (mut miss, mut missed) = (0.0_f64, 0.0_f64);
+    for (root, (got, zero)) in through.iter().zip(&control).enumerate() {
+        let want = rows(&reference["gradient"][root]);
+        miss = miss.max(off(got, &want));
+        missed = missed.max(off(zero, &want));
+    }
+    println!(
+        "beta {beta}: every root's dE_s/dx through λ off {miss:.2e} (bar {LOOP_BAR:.0e}); \
+         through λ₀ off {missed:.2e}"
+    );
+    assert!(miss <= LOOP_BAR, "beta {beta}: the gradients through λ");
+    if beta >= 10.0 {
+        assert!(
+            missed > 10.0 * LOOP_BAR,
+            "beta {beta}: the control at λ₀ meets the reference within ten bars"
+        );
+    }
 }
 
-/// β = 3: each root's gradient through its Z-vector against the
-/// reference's. Slow.
+/// β = 3: each root's gradient through its Z-vector and through λ
+/// against the reference's. Slow.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn skew_formaldehyde_at_beta_3_each_roots_gradient_through_z() {
+fn skew_formaldehyde_at_beta_3_each_roots_gradient_through_z_and_lambda() {
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
@@ -1105,11 +1363,11 @@ fn skew_formaldehyde_at_beta_3_each_roots_gradient_through_z() {
     each_roots_gradient_matches_the_reference(3.0);
 }
 
-/// β = 10: each root's gradient through its Z-vector against the
-/// reference's. Slow.
+/// β = 10: each root's gradient through its Z-vector and through λ
+/// against the reference's, and the λ₀ control. Slow.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn skew_formaldehyde_at_beta_10_each_roots_gradient_through_z() {
+fn skew_formaldehyde_at_beta_10_each_roots_gradient_through_z_and_lambda() {
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
