@@ -70,10 +70,7 @@ const METHOD_CRATES: [&str; 6] = [
 /// moves it to its crate or converts it to one chain run a target
 /// (`docs/testing.md`, "The move list", its issues as split since). It
 /// may only shrink.
-const KEPT: &[(&str, u32)] = &[
-    ("casscf_dw_hessian_device", 3883),
-    ("df_cubic_device", 3818),
-];
+const KEPT: &[(&str, u32)] = &[("casscf_dw_hessian_device", 3883)];
 
 /// The files that stay chain tests by decision, each with why: a chain run
 /// is their subject, so they are read for direct calls alone. No debt, so
