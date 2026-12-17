@@ -87,7 +87,6 @@ STAYS = {
             "one_electron_gradient_device",
             "one_electron_hessian_device",
             "one_electron_cubic_device",
-            "df_cubic_device",
             "cubic_response_device",
         ),
         "refactor 2026-12-08: decided in milestone 3, a chain test",
