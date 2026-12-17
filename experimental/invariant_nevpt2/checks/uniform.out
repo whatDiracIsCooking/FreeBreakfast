@@ -1,0 +1,26 @@
+=== A. BH3 (distorted), STO-3G, 2 core / CAS(4,4) / 2 virtual, 3 singlet roots
+  |H^D M - E_M M|, |V M| in P : 7.105427357601002e-15 7.115619155142695e-15
+  CASCI E: [-26.0642014479 -25.7817727559 -25.7646852988]  eps: [-7.29  -0.621 -0.38  -0.364  0.151  0.666  0.723  0.777]
+  dim S^M: [326, 326, 326]  dim union: 514  dim uncontracted Q: 4864
+  QD energies  state-specific: [-26.0991620513 -25.8366125466 -25.8216411805]
+               uniform       : [-26.0991626298 -25.8366137439 -25.8216420512]
+               uncontracted  : [-26.0991628242 -25.8366137703 -25.821642086 ]
+  C_NN  ss / uniform / uncontracted (Eq. order wants ss >= uni >= unc):
+[[-0.0349605393 -0.0548167575 -0.056978979 ]
+ [-0.03496111   -0.0548182072 -0.0569796052]
+ [-0.0349613044 -0.0548182348 -0.0569796387]]
+  |C_ss - C_ss^T|max = 2.252215087614083e-05   |C_uni - C_uni^T|max = 3.9809526568406647e-05
+  frame rotation: dim 514  |P_S - P_S(rotated frame)| = 1.3831868448324196e-07  |Heff_W - W^T Heff W| = 1.4210854715202004e-14  eig shift = 3.197442310920451e-14
+  state-specific recipe in the rotated frame, eig shift = 0.000987512748821473 (not a valid QD-NEVPT2 off a degeneracy; shows the perturber-space dependence only)
+  Weyl: min_j [sigma_j(union) - max_M sigma_j(S_M)] / sigma_1 = -2.0479393132298822e-16  sigma_1(union)/sum sigma_1 = 0.7490400618200306
+  smallest denominator per root (uniform): [0.8558466931734401, 0.5734180011699941, 0.5563305440972925]  (state-specific): [0.8558466931735111, 0.5734180011701362, 0.5563305440973636]
+=== B. Separability: two non-interacting H4 (1 core / CAS(2,2) / 1 virtual each); P = {0_A,1_A} x 0_B
+  supersystem roots [0, 1]  checks: (np.float64(1.7763568394002505e-15), np.float64(0.11979794511535372))  core/virt Fock off-diagonals: 0.0 0.0
+  uniform supersystem: [-4.4381379057 -3.812997922 ]
+  fragments A + B    : [-4.4381379057 -3.812997922 ]
+  difference         : [-3.5527136788e-15  8.8817841970e-16]
+  correlation energies A: [-0.0333456831 -0.0237216605]  B: -0.02881161920086628
+
+real	1m31.524s
+user	5m50.103s
+sys	0m4.468s
