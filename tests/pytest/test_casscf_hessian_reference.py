@@ -133,7 +133,10 @@ def expected(case: dict) -> tuple[dict, list[dict]]:
         top |= vector_shapes("every_u_", nmo, ndet, nroots, True, (EVERY_COLUMNS,))
         top |= vector_shapes("lxl_every_", nmo, ndet, nroots, True, (n,))
     if mixed:
-        return top, [{"hessian": (n, n), "relaxed_fd": (n, n)}] * nroots
+        # The totals, and each root's z (the generator's `mixed_z` part, #3894).
+        want = {"hessian": (n, n), "relaxed_fd": (n, n)}
+        want |= vector_shapes("z_", nmo, ndet, nroots, theta)
+        return top, [want] * nroots
     top |= vector_shapes("rhs_", nmo, ndet, nroots, theta, (n,))
     top |= vector_shapes("lambda_", nmo, ndet, nroots, theta, (n,))
     if nroots > 1:
