@@ -599,17 +599,24 @@ def over_budget(
     return sorted(out, key=lambda b: -b["seconds"])
 
 
-def latest_record(worktree: Path, host: str | None = None) -> dict | None:
+def latest_record(
+    worktree: Path, host: str | None = None, preset: str | None = None
+) -> dict | None:
     """The newest `nightly` record in runs/ of the `metrics` worktree, of
-    `host` when given (only one host's records are a timing series); None
-    when there is none."""
+    `host` when given (only one host's records are a timing series) and of
+    `preset` when given (the nightly's CUDA and HIP legs, #4105); None when
+    there is none."""
     for path in sorted((Path(worktree) / "runs").glob("*.jsonl"), reverse=True):
         for line in reversed(path.read_text().splitlines()):
             try:
                 record = json.loads(line)
             except ValueError:
                 continue
-            if record.get("kind") == "nightly" and host in (None, record.get("host")):
+            if (
+                record.get("kind") == "nightly"
+                and host in (None, record.get("host"))
+                and preset in (None, record.get("preset"))
+            ):
                 return record
     return None
 

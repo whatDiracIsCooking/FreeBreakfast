@@ -520,6 +520,21 @@ def test_latest_record_is_the_hosts_newest_nightly(tmp_path: Path) -> None:
     assert metrics.latest_record(tmp_path / "none", "box") is None
 
 
+def test_latest_record_of_a_preset_is_that_legs(tmp_path: Path) -> None:
+    # #4105: the nightly's HIP leg records beside the CUDA leg on one host.
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    records = [
+        {"kind": "nightly", "host": "box", "preset": "default", "n": 1},
+        {"kind": "nightly", "host": "box", "preset": "hip", "n": 2},
+    ]
+    (runs / "2026-12.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    assert metrics.latest_record(tmp_path, "box")["n"] == 2
+    assert metrics.latest_record(tmp_path, "box", "default")["n"] == 1
+    assert metrics.latest_record(tmp_path, "box", "hip")["n"] == 2
+    assert metrics.latest_record(tmp_path, "box", "cuda") is None
+
+
 # --- the metrics branch -------------------------------------------------------
 
 

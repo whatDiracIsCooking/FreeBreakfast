@@ -17,6 +17,10 @@ passed over.
   (the container, no user manager) the skip says the timer cannot be checked
   from here, never that there is no timer.
 
+`--gate nightly-hip` judges the nightly's HIP leg (#4105), its `test.py
+nightly` lines of `preset=hip`, from a timer of its own, the same way;
+`--gate nightly` the others, the CUDA leg's.
+
 `--gate weekly` judges the newest `test.py weekly` line the same way, over
 WEEKLY_HOURS (eight days: a week and a day's slack), and with none on
 record it warns where the box runs the nightly, its timer installed or a
@@ -36,6 +40,7 @@ verdict and, with `--systemd`, the host's timer and service state:
 
   devtools/nightly_stale.py --reports DIR [--gate nightly|weekly] [--hours H]
                             [--primary PATH] [--systemd]
+  (--gate nightly-hip for the nightly's HIP leg)
 
 Each output line is `<ok|warn|note>\\t<text>`. Standard library only: it runs
 under a bare python3, inside the push hook.
@@ -58,8 +63,12 @@ DEFAULT_HOURS = 36.0
 # The weekly's: its unit, and its staleness, a week and a day.
 WEEKLY_UNIT = "free-breakfast-weekly"
 WEEKLY_HOURS = 8 * 24.0
-UNITS = {"nightly": UNIT, "weekly": WEEKLY_UNIT}
-HOURS = {"nightly": DEFAULT_HOURS, "weekly": WEEKLY_HOURS}
+# The nightly's HIP leg (#4105): `test.py nightly --preset hip`, its lines
+# those of `preset=hip`, on a timer of its own, judged as the nightly is.
+HIP_UNIT = "free-breakfast-nightly-hip"
+HIP_PRESET = "hip"
+UNITS = {"nightly": UNIT, "nightly-hip": HIP_UNIT, "weekly": WEEKLY_UNIT}
+HOURS = {"nightly": DEFAULT_HOURS, "nightly-hip": DEFAULT_HOURS, "weekly": WEEKLY_HOURS}
 _FIELD = re.compile(r"(\w[\w-]*)=(\S+)")
 
 
@@ -103,15 +112,21 @@ class Night:
 
 def parse(line: str, gate: str = "nightly") -> Night | None:
     """A summary.log line of `gate` as a Night, or None for any other
-    gate's line."""
-    prefix = f"test.py {gate} "
+    gate's line. `nightly-hip`'s are the `test.py nightly` lines of
+    `preset=hip`, and `nightly`'s the rest."""
+    prefix = f"test.py {'nightly' if gate == 'nightly-hip' else gate} "
     if not line.startswith(prefix):
         return None
     rest = line[len(prefix) :].split(None, 1)
     if not rest:
         return None
     tail = rest[1] if len(rest) > 1 else ""
-    return Night(line.rstrip("\n"), rest[0], dict(_FIELD.findall(tail)))
+    night = Night(line.rstrip("\n"), rest[0], dict(_FIELD.findall(tail)))
+    if gate.startswith("nightly"):
+        hip = night.fields.get("preset") == HIP_PRESET
+        if hip != (gate == "nightly-hip"):
+            return None
+    return night
 
 
 def newest(text: str, gate: str = "nightly") -> Night | None:

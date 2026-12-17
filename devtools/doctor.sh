@@ -834,6 +834,26 @@ else
   done <<< "$stale"
 fi
 
+# The nightly's HIP leg (#4105), the same check over its own lines
+# (preset=hip) and its own timer. A box without a HIP card installs no such
+# timer: no line and no unit is a note.
+echo "nightly-hip"
+if ! command -v python3 >/dev/null 2>&1; then
+  note "no python3: cannot check the nightly's HIP leg"
+elif ! stale=$(python3 "$TOP/devtools/nightly_stale.py" --gate nightly-hip \
+                 --reports "$reports" --hours "$NIGHTLY_STALE_HOURS" \
+                 --primary "$PRIMARY" --systemd); then
+  warn "nightly-hip: devtools/nightly_stale.py failed; the HIP leg is unchecked"
+else
+  while IFS=$'\t' read -r level text; do
+    case "$level" in
+      ok) ok "nightly-hip: $text" ;;
+      warn) warn "nightly-hip: $text" ;;
+      *) note "nightly-hip: $text" ;;
+    esac
+  done <<< "$stale"
+fi
+
 # The weekly's dead man's switch, the same check (#3912): its newest line
 # older than eight days, or none where the nightly runs, is a warning, and
 # so, on the host, is a weekly timer missing beside an installed nightly

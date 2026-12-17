@@ -1020,6 +1020,13 @@ timer, `devtools/systemd/free-breakfast-nightly@.timer`. The weekly,
 `devtools/test.py weekly`, is built the same way, its checkout, card lock,
 issue and timer the nightly's pattern ("Sanitizers", below).
 
+**Both cards run each night (#4105)**, in two legs. The **CUDA leg**, the
+steps below, is the whole night on the 3080 (`--preset default`). The **HIP
+leg** ("The HIP leg", below) is tier 4 of every crate, unskipped, on the
+gfx1200 (`--preset hip`), from a timer of its own: the push gate's budget is
+met by moving cases off it to the nightly, and without this leg a case moved
+off would never run on HIP again.
+
 1. **Check out `origin/main` clean** in `NIGHTLY_WORKTREE`
    (`.claude/worktrees/nightly` under the primary checkout), after a
    `git fetch origin`. It is a detached worktree, made on the first night. Each
@@ -1057,7 +1064,7 @@ issue and timer the nightly's pattern ("Sanitizers", below).
 4. **Run the cargo half** (#1459), `link-free`'s tiers 1 to 3 and then
    `pr --all`'s tier 4, but with no `FREE_BREAKFAST_FAST_TESTS`, so the slow cases run
    ("Slow cases", below): tiers 1 to 3, then every crate's
-   tier 4 (its tests on `--preset default`'s
+   tier 4 (its tests on the night's preset's
    card, under its lock; a held card is waited for, never shared).
    Each `cargo test` runs `--no-fail-fast`: a failing binary leaves every
    later binary and every later crate run, so one failure hides no other
@@ -1131,6 +1138,35 @@ running when their binary met its deadline (step 4); each is left out
 when there are none. The exit status is the first failing phase's. `devtools/test.py nightly --dry-run` prints the phases and
 what each runs, and fetches and runs nothing. A `--rev` run's summary line
 carries `ref=REF`, so it is never mistaken for the timer's night.
+
+### The HIP leg
+
+`devtools/test.py nightly --preset hip`, fired by
+`devtools/systemd/free-breakfast-nightly-hip@.timer` at 22:30 local time, four
+hours before the CUDA leg, on a box with a HIP card. It is the CUDA leg's
+steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
+
+- **Its own checkout**, `NIGHTLY_WORKTREE` with `-hip` after it
+  (`.claude/worktrees/nightly-hip`), made and reset as step 1's: the two legs
+  may overlap, and one must never reset the other's tree mid-run.
+- **Tier 4 of every crate**, unskipped (no `FREE_BREAKFAST_FAST_TESTS`),
+  under the HIP card's lock, each test binary under `devtools/case_runner.py`
+  with its deadline and `--report-time` case times, `--no-fail-fast`, its
+  counts per crate and the cases that did not run printed as the CUDA leg's.
+  It skips no case.
+- **Not run on it:** pytest, tiers 1 to 3, the cross-backend compile (the
+  CUDA leg's step 5 compiles HIP), coverage and the timing page. None needs
+  the HIP card, and each has its one home on the CUDA leg.
+- **Its log** is `nightly-<stamp>-<rev>-hip.log`, and its summary line the
+  CUDA leg's with `preset=hip`, less the fields of what it does not run
+  (`pytest…=`, `cross-backend=`, `coverage…=`). Its record is a `nightly`
+  record with `preset` `hip` and `backend` `hip`; the slow-case check runs
+  over it, since the push gate's budget holds on both cards.
+- **A failed HIP leg files** as a failed CUDA night does ("Failures open an
+  issue"), under its own title, `Nightly fails on origin/main on the HIP
+  card`, so a HIP pass never closes the CUDA leg's issue, nor the other way
+  round.
+- `test.py nightly --preset hip --dry-run` prints its plan.
 
 ### The generator reruns
 
@@ -1237,9 +1273,12 @@ box off at 02:30, the combined devcontainer down, a broken unit (#1120's exited
 - **The `nightly` issue**, which is opened only by a night that ran and failed.
 
 **The staleness check** (#1127, `devtools/nightly_stale.py`) reads the first of
-these for you. `devtools/doctor.sh` reports it under `nightly`, and
-`test.py push` and `pr` print it as one `WARNING nightly:` line at the end, and
-never fail on it. It warns when the newest timer night, any result, is older
+these for you, for each leg apart: `--gate nightly` judges the CUDA leg's
+lines and `--gate nightly-hip` the HIP leg's (`preset=hip`), so one leg's
+passes never hide the other's stop. `devtools/doctor.sh` reports it under `nightly`, and
+`test.py push` and `pr` print it as one `WARNING nightly:` (or
+`WARNING nightly-hip:`) line at the end, and never fail on it; doctor
+reports the HIP leg under `nightly-hip`. It warns when the newest timer night, any result, is older
 than `NIGHTLY_STALE_HOURS` (36, `devtools/config.sh`), or is a FAIL, and says
 "no nightly has run here" when there is none but the timer is installed. Lines
 with `ref=`, or the C++ tree's old `run=reduced`, do not count. With no line
@@ -1276,10 +1315,15 @@ loginctl enable-linger "$USER"     # run with nobody logged in
 systemctl --user list-timers "$unit.timer"
 ```
 
+- **The HIP leg**, on a box with a HIP card, is installed the same way from
+  `free-breakfast-nightly-hip@.service` and `.timer`, its unit
+  `free-breakfast-nightly-hip@$(systemd-escape --path "$PWD")`. A box with
+  no HIP card installs only the CUDA leg's, and its doctor's `nightly-hip`
+  line is a note.
 - **A first run by hand**, to see it work before it runs unattended:
   `systemctl --user start "$unit.service"`, then
   `journalctl --user -u "$unit.service" -f`.
-- **It fires at 02:30** local time (`OnCalendar`). A night missed while the box
+- **It fires at 02:30** local time (`OnCalendar`), the HIP leg at 22:30. A night missed while the box
   was off is not caught up at boot (`Persistent=false`).
 - **The service runs a login shell** (`bash -l`), for the `PATH` that finds
   `npx`, the devcontainer CLI. `TimeoutStartSec=16h` is a backstop only.
@@ -1306,6 +1350,8 @@ through `gh`.
   GitHub caps a body at 65,536 characters; the excerpt gives way first.
 - **The next green night comments that it recovered, and closes the issue.**
   The failure after that opens a new one.
+- **The HIP leg files under its own title**, `Nightly fails on origin/main
+  on the HIP card`, with the same label and rules.
 - **Only a night of `origin/main` files**, by default. A run of another rev
   files nothing unless given `--issue-title`, so a by-hand `--rev` run never
   writes to the repository by surprise. A checkout that cannot be made (the
@@ -1400,7 +1446,8 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   a second, and the gate's line prints how long.
 - **Only `nightly` records are read back.** The slow-case check
   (`test.py slow-cases`, and the night's own) reads the host's latest
-  `nightly` record, and `devtools/nightly_stale.py` reads the nightly's
+  `nightly` record of one leg (`--preset`, the CUDA leg's `default` unless
+  given `hip`), and `devtools/nightly_stale.py` reads the nightly's
   summary line, not the branch: a push record changes neither.
 - **Where the build comes from** (#3611): tier 4 builds its test binaries
   (`cargo test --no-run`) before it takes the card, recorded
@@ -3083,7 +3130,8 @@ representative is marked by this list, nowhere else: the case an item
 names last before the word "representative". Every other cargo case the
 list does not name is a gate-set case, and `devtools/test.py slow-cases`
 names each one this host's latest nightly record times over 1.5 s
-(`SLOW_BAR` in `devtools/metrics.py`; `--bar` moves it), slowest first,
+(`SLOW_BAR` in `devtools/metrics.py`; `--bar` moves it; the CUDA leg's
+record, or with `--preset hip` the HIP leg's), slowest first,
 and exits 1 when there is one (2 when no record carries case times). A
 case is matched by its function name, the last part of its libtest
 path, and a case whose function this checkout no longer defines is

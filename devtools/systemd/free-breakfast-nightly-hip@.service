@@ -1,0 +1,31 @@
+# The nightly's HIP leg (docs/testing.md "The nightly"; #4105): devtools/test.py
+# nightly --preset hip, tier 4 of every crate unskipped on the HIP card,
+# inside this checkout's combined devcontainer, from the HOST's systemd user
+# manager -- the nightly's unit (free-breakfast-nightly@.service) with the
+# HIP preset. A template: the instance is the primary checkout's path,
+# escaped, so nothing here names a machine or a user. The path is %f, never
+# %I (#985; the nightly's unit says why). Install it only on a box with a
+# HIP card.
+#
+#   systemctl --user link "$PWD/devtools/systemd/free-breakfast-nightly-hip@.service"
+#   systemctl --user link "$PWD/devtools/systemd/free-breakfast-nightly-hip@.timer"
+#   systemctl --user enable --now \
+#     "free-breakfast-nightly-hip@$(systemd-escape --path "$PWD").timer"
+#
+# docs/testing.md has the rest: linger, a first run by hand, the journal.
+
+[Unit]
+Description=free-breakfast nightly, the HIP leg: test.py nightly --preset hip in %f
+Documentation=file://%f/docs/testing.md
+
+[Service]
+Type=oneshot
+# A login shell, for the PATH that finds npx (devcontainer.sh's CLI) and the
+# docker group of a login; a stopped container fails the night loudly. The
+# combined variant, the nightly's: one container per checkout carries both
+# toolchains. `$$` is a literal `$` to systemd.
+Environment=FREE_BREAKFAST_ROOT=%f
+ExecStart=/bin/bash -lc 'exec "$${FREE_BREAKFAST_ROOT}/devtools/devcontainer.sh" --combined shell -c "$${FREE_BREAKFAST_ROOT}/devtools/test.py nightly --preset hip"'
+# A backstop only: a run that waits on a held card waits with no timeout of
+# its own.
+TimeoutStartSec=16h

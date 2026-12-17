@@ -521,9 +521,16 @@ def test_the_command_line_judges_the_weekly(
 # --- doctor.sh's weekly section, over a throwaway repository --------------------
 
 
-def _doctor_weekly(tmp_path: Path, stub_bin: Path, lines: list[str]) -> str:
-    """doctor's `weekly` section in a throwaway repository whose
-    summary.log holds `lines`, with `stub_bin` first on PATH."""
+def _doctor_weekly(
+    tmp_path: Path,
+    stub_bin: Path,
+    lines: list[str],
+    section: str = "weekly",
+    after: str = "rust",
+) -> str:
+    """doctor's `section` (by default `weekly`, up to `after`'s heading) in a
+    throwaway repository whose summary.log holds `lines`, with `stub_bin`
+    first on PATH."""
     repo = tmp_path / "repo"
     (repo / "devtools").mkdir(parents=True)
     for name in ("doctor.sh", "lib.sh", "config.sh", "nightly_stale.py"):
@@ -559,7 +566,7 @@ def _doctor_weekly(tmp_path: Path, stub_bin: Path, lines: list[str]) -> str:
         text=True,
         check=False,
     )
-    return proc.stdout.split("\nweekly\n", 1)[1].split("\nrust\n", 1)[0]
+    return proc.stdout.split(f"\n{section}\n", 1)[1].split(f"\n{after}\n", 1)[0]
 
 
 def test_doctor_warns_of_a_weekly_timer_missing_beside_the_nightlys(
@@ -601,3 +608,80 @@ def test_doctor_cannot_check_the_weekly_from_the_container(tmp_path: Path) -> No
     assert "[warn]" not in section and "[ ok ]" not in section, section
     assert "weekly: none in" in section and "cannot be checked from here" in section
     assert "no systemd user manager here" in section, section
+
+
+# --- the nightly's HIP leg (#4105) ---------------------------------------------
+
+
+def _hip_night(verdict: str, stamp: str, extra: str = "") -> str:
+    return _night(verdict, stamp, extra).replace("preset=default", "preset=hip")
+
+
+def _hip(reports: Path, installed=_never):
+    return stale.check(
+        reports, 36, reports.parent, now=NOW, installed=installed, gate="nightly-hip"
+    )
+
+
+def test_the_hip_leg_is_judged_apart_from_the_cuda_leg(tmp_path: Path) -> None:
+    # A fresh HIP pass hides no stopped CUDA night, nor the other way round.
+    reports = _reports(tmp_path, _night("PASS", STALE), _hip_night("PASS", FRESH))
+    assert _check(reports)[0] == "warn"
+    level, text = _hip(reports)
+    assert level == "ok" and "the last nightly-hip passed" in text
+    reports = _reports(
+        tmp_path / "b", _night("PASS", FRESH), _hip_night("FAIL(rc=1)", FRESH)
+    )
+    assert _check(reports)[0] == "ok"
+    level, text = _hip(reports)
+    assert level == "warn" and "the last nightly-hip FAILED" in text
+
+
+def test_no_hip_leg_without_its_timer_is_a_note(tmp_path: Path) -> None:
+    # A box with no HIP card, or a VM: the CUDA nights alone, no HIP timer.
+    reports = _reports(tmp_path, _night("PASS", FRESH))
+    level, text = _hip(reports, installed=lambda p, g: False)
+    assert level == "skip" and "no nightly-hip expected here" in text
+    level, text = _hip(reports, installed=lambda p, g: g == "nightly-hip")
+    assert level == "warn" and "no nightly-hip has run here" in text
+
+
+def test_a_hip_rev_run_is_not_the_timers(tmp_path: Path) -> None:
+    reports = _reports(tmp_path, _hip_night("PASS", FRESH, "  ref=HEAD~1"))
+    assert _hip(reports, installed=lambda p, g: False)[0] == "skip"
+
+
+def test_the_hip_unit_is_the_shipped_one() -> None:
+    for kind in ("service", "timer"):
+        assert (_ROOT / "devtools" / "systemd" / f"{stale.HIP_UNIT}@.{kind}").is_file()
+
+
+def test_the_gates_warn_of_a_failed_hip_leg(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    now = time.strftime("%Y%m%d-%H%M%S")
+    _reports(
+        tmp_path, _night("PASS", now), _hip_night("FAIL(rc=1)", now), _week("PASS", now)
+    )
+    gates.nightly_warning(_cfg(tmp_path, "36"), "push")
+    out = capsys.readouterr()
+    assert out.err.startswith("push: WARNING nightly-hip: the last nightly-hip FAILED")
+    assert out.err.count("\n") == 1
+
+
+def test_doctor_reports_the_hip_leg(tmp_path: Path) -> None:
+    # The container: no user bus, so the HIP leg's line is read from
+    # summary.log alone.
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "systemd-escape").write_text('#!/bin/sh\necho "x-y"\n')
+    (bin_ / "systemctl").write_text(
+        "#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n"
+    )
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    now = time.strftime("%Y%m%d-%H%M%S")
+    lines = [_night("PASS", now), _hip_night("FAIL(rc=1)", now)]
+    section = _doctor_weekly(tmp_path, bin_, lines, "nightly-hip", "weekly")
+    warns = [ln for ln in section.splitlines() if "[warn]" in ln]
+    assert len(warns) == 1 and "nightly-hip: the last nightly-hip FAILED" in warns[0]

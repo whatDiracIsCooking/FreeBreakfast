@@ -1,0 +1,17 @@
+# Fires free-breakfast-nightly-hip@<the same instance>.service once a night.
+# The service file has the install commands.
+
+[Unit]
+Description=free-breakfast nightly timer, the HIP leg, for %f
+
+[Timer]
+# Four hours before the CUDA leg's 02:30, so its run is done before that
+# leg starts (docs/testing.md "The nightly"); on its own card, it would
+# share only the CPU and the disk with that leg.
+OnCalendar=*-*-* 22:30:00
+# A night missed while the box was off is not caught up at boot, in the
+# middle of a working day: the next night runs as usual.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

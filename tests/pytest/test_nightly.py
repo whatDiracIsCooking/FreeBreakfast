@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -339,3 +340,173 @@ def test_the_units_verify(tmp_path: Path) -> None:
         line for line in proc.stderr.splitlines() if "free-breakfast-nightly" in line
     ]
     assert proc.returncode == 0 and not ours, proc.stderr
+
+
+# --- the HIP leg (#4105) --------------------------------------------------------
+
+
+def _hip_cfg(tmp_path: Path) -> dict[str, str]:
+    return {
+        "GPU_HIP_PRESETS": "hip hip-asan ci-hip",
+        "BUILD_JOBS": "8",
+        "SLOW_TIER_REPORTS": str(tmp_path / "reports"),
+        "METRICS_HOST": "",
+        "PRIMARY_ROOT": str(tmp_path),
+        "METRICS_WORKTREE": "m",
+        "NIGHTLY_WORKTREE": ".claude/worktrees/nightly",
+        "WEEKLY_WORKTREE": ".claude/worktrees/weekly",
+    }
+
+
+def test_the_hip_leg_files_under_its_own_title(tmp_path: Path) -> None:
+    cfg = _hip_cfg(tmp_path)
+    cuda = gates.issue_title(gates.parse(["nightly"]), cfg)
+    hip = gates.issue_title(gates.parse(["nightly", "--preset", "hip"]), cfg)
+    assert cuda == "Nightly fails on origin/main"
+    # Its own title: a HIP pass must never close the CUDA night's issue.
+    assert hip == gates.HIP_NIGHT_TITLE != cuda
+    weekly = gates.parse(["weekly", "--preset", "hip"])
+    assert gates.issue_title(weekly, cfg) == gates.WEEKLY_TITLE
+    other = gates.parse(["nightly", "--preset", "hip", "--rev", "HEAD~1"])
+    assert gates.issue_title(other, cfg) is None
+
+
+@pytest.mark.parametrize(
+    ("argv", "worktree"),
+    [
+        (["nightly"], "nightly"),
+        (["nightly", "--preset", "hip"], "nightly-hip"),
+        (["weekly", "--preset", "hip"], "weekly"),
+    ],
+)
+def test_the_hip_leg_checks_out_in_its_own_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], worktree: str
+) -> None:
+    # The two legs may overlap: one must never reset the other's tree.
+    seen: dict = {}
+
+    def checkout(primary: Path, wt: Path, rev: str) -> str:
+        seen["worktree"] = wt
+        return "0" * 40
+
+    monkeypatch.setattr(gates, "_git", lambda *a: "")
+    monkeypatch.setattr(gates, "nightly_checkout", checkout)
+    monkeypatch.setattr(
+        gates.subprocess,
+        "run",
+        lambda cmd, **k: seen.update(cmd=cmd) or subprocess.CompletedProcess(cmd, 0),
+    )
+    assert gates.cmd_nightly(gates.parse(argv), _hip_cfg(tmp_path)) == 0
+    assert seen["worktree"] == tmp_path / ".claude" / "worktrees" / worktree
+    if "hip" in argv and argv[0] == "nightly":
+        assert seen["cmd"][seen["cmd"].index("--preset") + 1] == "hip"
+        title = seen["cmd"][seen["cmd"].index("--issue-title") + 1]
+        assert title == gates.HIP_NIGHT_TITLE
+
+
+def test_the_hip_legs_plan_is_tier_4_alone(tmp_path: Path) -> None:
+    plan = gates.nightly_plan(
+        gates.parse(["nightly", "--preset", "hip"]), _hip_cfg(tmp_path)
+    )
+    text = "\n".join(plan)
+    assert "nightly-hip" in plan[0] and "the HIP leg" in plan[1]
+    assert "tier 4 of every crate" in text and "hip card lock" in text
+    assert "not run here: pytest, tiers 1 to 3, the cross-backend compile" in text
+    assert "1. pytest" not in text and "4. coverage" not in text
+    cuda = "\n".join(gates.nightly_plan(gates.parse(["nightly"]), _hip_cfg(tmp_path)))
+    assert "1. pytest" in cuda and "4. coverage" in cuda
+
+
+def test_the_hip_leg_runs_tier_4_alone_and_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """nightly_run on the HIP preset, the suites stood in for: tier 4
+    only (nightly_cargo without its link-free half), none of pytest, the
+    cross-backend compile, coverage or the timing page; a record of
+    preset=hip; and a failure files its issue as the CUDA night's does."""
+    called: list[str] = []
+    filed: dict = {}
+
+    def stub(name: str, value=None):
+        def f(*a, **k):
+            called.append(name)
+            return value
+
+        return f
+
+    def cargo(tag, cfg, preset, jobs, log, peaks, link_free=True):
+        called.append(f"nightly_cargo link_free={link_free} preset={preset}")
+        return gates.CargoNight(
+            1, [3, 1, 0], [{"name": "a::b", "status": "fail"}], [], {}
+        )
+
+    class _M:
+        MetricsError = RuntimeError
+
+        def probe(self, *a):
+            return {}, {}
+
+        def make_record(self, **k):
+            filed["record"] = k
+            return {"commit": "0" * 40, "cases": k["cases"], "host": "box"}
+
+        def host_name(self, *a):
+            return "box"
+
+        def append(self, *a):
+            return "1" * 40, "metrics"
+
+    def file_issue(title, passed, night, body, log, tag) -> str:
+        filed.update(title=title, passed=passed, summary=night["summary"])
+        return "issue=opened#1"
+
+    monkeypatch.setattr(gates, "tree_rev", lambda: ("abc123", ""))
+    monkeypatch.setattr(gates, "load_metrics", _M)
+    monkeypatch.setattr(gates, "_git", lambda *a: "0" * 40)
+    monkeypatch.setattr(gates, "python_half", stub("python_half", 0))
+    monkeypatch.setattr(gates, "nightly_cargo", cargo)
+    monkeypatch.setattr(gates, "cargo_summary", lambda *a: "  cargo=3/1/0")
+    monkeypatch.setattr(gates, "cargo_unfinished_report", lambda *a: ("", []))
+    monkeypatch.setattr(gates, "nightly_cross_backend", stub("cross", (0, "", {})))
+    monkeypatch.setattr(gates, "nightly_coverage", stub("coverage", (0, "", [])))
+    monkeypatch.setattr(gates, "nightly_timing", stub("timing"))
+    monkeypatch.setattr(
+        gates,
+        "Peaks",
+        lambda *a: SimpleNamespace(rss=lambda: None, device=lambda: None),
+    )
+    monkeypatch.setattr(gates, "report_peaks", lambda *a: None)
+    monkeypatch.setattr(gates, "slow_report", lambda *a: 0)
+    monkeypatch.setattr(gates, "file_issue", file_issue)
+    monkeypatch.setattr(gates, "nightly_issue_body", lambda *a: "")
+    args = gates.parse(
+        ["nightly", "--preset", "hip", "--report", str(tmp_path / "reports")]
+    )
+    args.issue_title = gates.HIP_NIGHT_TITLE
+    rc = gates.nightly_run(args, _hip_cfg(tmp_path))
+    assert rc == 1
+    assert called == ["nightly_cargo link_free=False preset=hip"]
+    assert filed["record"]["preset"] == "hip" and filed["record"]["backend"] == "hip"
+    assert filed["record"]["cases"] == [{"name": "a::b", "status": "fail"}]
+    assert filed["title"] == gates.HIP_NIGHT_TITLE and filed["passed"] is False
+    assert filed["summary"].startswith("test.py nightly FAIL(rc=1)  rev=abc123")
+    assert "preset=hip  mode=nightly" in filed["summary"]
+    assert "cross-backend=" not in filed["summary"]
+    (log,) = (tmp_path / "reports").glob("nightly-*-abc123-hip.log")
+    assert "the HIP leg: tier 4 of every crate" in log.read_text()
+
+
+def test_the_hip_units_run_the_hip_leg() -> None:
+    text = (_UNITS / "free-breakfast-nightly-hip@.service").read_text()
+    start = [line for line in text.splitlines() if line.startswith("ExecStart=")]
+    assert len(start) == 1 and "--combined shell -c" in start[0]
+    assert "devtools/test.py nightly --preset hip" in start[0]
+    assert "Environment=FREE_BREAKFAST_ROOT=%f" in text
+    assert not [ln for ln in text.splitlines() if "%I" in ln and not ln.startswith("#")]
+    timer = (_UNITS / "free-breakfast-nightly-hip@.timer").read_text()
+    cuda = (_UNITS / "free-breakfast-nightly@.timer").read_text()
+    (when,) = [ln for ln in timer.splitlines() if ln.startswith("OnCalendar=")]
+    (night,) = [ln for ln in cuda.splitlines() if ln.startswith("OnCalendar=")]
+    # Not the CUDA leg's hour: the two legs run apart.
+    assert when.startswith("OnCalendar=*-*-* ") and when != night
+    assert "WantedBy=timers.target" in timer

@@ -9,7 +9,7 @@
                         [--issue-title TITLE] [--dry-run]
   devtools/test.py coverage [--preset NAME] [--crate NAME]... [-j N]
                         [--report DIR]
-  devtools/test.py slow-cases [--bar SECONDS]
+  devtools/test.py slow-cases [--preset NAME] [--bar SECONDS]
   devtools/test.py link-free
   devtools/test.py cargo-lint [--fmt-only]
 
@@ -71,7 +71,12 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   held to devtools/coverage_floor.toml's floors (a number under 95 % fails
   the night, one under its floor, its high-water mark, warns) and
   appended to `metrics` as coverage/YYYY-MM.jsonl.
-  CUDA (--preset default) by design.
+  That is the CUDA leg (--preset default). `--preset hip` is the HIP leg,
+  on a timer of its own (#4105): checked out in NIGHTLY_WORKTREE-hip, it
+  runs tier 4 of every crate alone, unskipped, on the HIP card, records it
+  (preset=hip) and files under "Nightly fails on origin/main on the HIP
+  card"; pytest, tiers 1 to 3, the cross-backend compile, coverage and the
+  timing page are the CUDA leg's.
   Each cargo test binary runs under devtools/case_runner.py, which times
   each case (libtest's --report-time) and measures each process's peak
   RSS; each card's memory is sampled while tier 4's tests run. The record
@@ -148,6 +153,8 @@ slow-cases: the slow-case check (docs/testing.md "Slow cases") over this
   200 s for a method crate's (fb-scf, fb-mp2, fb-cc, fb-mcscf, fb-ci),
   with its sum, its budget and its slowest cases. Exit 1 when it names
   any, 2 when no record carries case times.
+    --preset NAME  the nightly leg whose record is read: hip for the HIP
+                   leg's (default: default, the CUDA leg's)
 
 link-free: CI's `link-free` job, tiers 1 to 3: `cargo test` in debug over
   the workspace members that build without any native library (found from
@@ -2673,6 +2680,15 @@ def nightly_warning(cfg: dict[str, str], tag: str) -> None:
                 stale.check(reports, float(cfg["NIGHTLY_STALE_HOURS"]), primary),
             ),
             (
+                "nightly-hip",
+                stale.check(
+                    reports,
+                    float(cfg["NIGHTLY_STALE_HOURS"]),
+                    primary,
+                    gate="nightly-hip",
+                ),
+            ),
+            (
                 "weekly",
                 stale.check(reports, stale.WEEKLY_HOURS, primary, gate="weekly"),
             ),
@@ -2820,15 +2836,33 @@ def nightly_checkout(primary: Path, worktree: Path, rev: str) -> str:
 WEEKLY_TITLE = "Weekly fails on origin/main"
 
 
-def issue_title(args: argparse.Namespace) -> str | None:
+# The nightly's HIP leg (#4105; docs/testing.md, "The nightly"): `nightly
+# --preset hip`, from a timer of its own. It files under a title of its own,
+# so its pass never closes the CUDA night's issue, and checks out in a
+# worktree of its own, NIGHTLY_WORKTREE with `-hip` after it: the two legs
+# may overlap, and one must never reset the other's tree mid-run.
+HIP_NIGHT_TITLE = "Nightly fails on origin/main on the HIP card"
+
+
+def hip_night(args: argparse.Namespace, cfg: dict[str, str]) -> bool:
+    """Whether this run is the nightly's HIP leg: a nightly on a HIP preset."""
+    return (
+        args.gate == "nightly"
+        and backend_of_preset(args.preset or "default", cfg) == "hip"
+    )
+
+
+def issue_title(args: argparse.Namespace, cfg: dict[str, str]) -> str | None:
     """The title a night (or a week) files under: --issue-title, else the
-    gate's default for origin/main, else none (a run of another rev opens
-    no issue)."""
+    gate's default for origin/main (the HIP leg's its own), else none (a run
+    of another rev opens no issue)."""
     if args.issue_title:
         return args.issue_title
     if args.rev == "origin/main":
         if args.gate == "weekly":
             return WEEKLY_TITLE
+        if hip_night(args, cfg):
+            return HIP_NIGHT_TITLE
         return load_nightly_issue().DEFAULT_TITLE
     return None
 
@@ -2886,8 +2920,10 @@ def cmd_nightly(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     tag = args.gate
     primary = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
     worktree = primary / cfg[f"{tag.upper()}_WORKTREE"]
+    if hip_night(args, cfg):
+        worktree = worktree.with_name(f"{worktree.name}-hip")
     report = report_dir_of(args.report or str(primary / cfg["SLOW_TIER_REPORTS"]))
-    title = issue_title(args)
+    title = issue_title(args, cfg)
     try:
         say(f"{tag}: fetching origin in {primary} ...")
         _git(primary, "fetch", "--quiet", "origin")
@@ -2983,15 +3019,20 @@ def nightly_cargo(
     jobs: str,
     log: Path,
     peaks: Peaks | None = None,
+    link_free: bool = True,
 ) -> CargoNight:
     """The nightly's cargo half: `link-free`'s tiers 1 to 3 and then `pr
     --all`'s tier 4, every crate's, on `preset`'s card under its lock, with no
     FREE_BREAKFAST_FAST_TESTS, so the slow cases run, each cargo test
     recorded (cargo_cases), and with `peaks` each under its runner and
     tier 4's cards sampled (Peaks), and its build and test run kept for
-    the record (`stats`)."""
+    the record (`stats`). Without `link_free` (the HIP leg), tier 4 alone."""
     counts, cases, skips, stats = [0, 0, 0], [], [], {}
-    rc = cargo_half(tag, jobs, log, fast=False, counts=counts, cases=cases, peaks=peaks)
+    rc = 0
+    if link_free:
+        rc = cargo_half(
+            tag, jobs, log, fast=False, counts=counts, cases=cases, peaks=peaks
+        )
     if rc == 0:
         rc = cargo_tier4(
             tag,
@@ -3061,6 +3102,24 @@ def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
     order, and what each runs. Nothing is fetched or run."""
     preset = args.preset or "default"
     backend = backend_of_preset(preset, cfg)
+    if backend == "hip":
+        return [
+            f"{args.rev} checked out clean in {cfg['NIGHTLY_WORKTREE']}-hip, then"
+            " its own test.py",
+            f"preset={preset}  card={backend}  the HIP leg",
+            "every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)",
+            "1. cargo half, tier 4 alone: tier 4 of every crate (the tests under"
+            " the hip card lock); slow"
+            " cases included; each cargo test --no-fail-fast, tier 4's counts per"
+            " crate; each test binary under devtools/case_runner.py (case times,"
+            " peak RSS, a deadline naming the cases a hung binary still runs),"
+            " the card's memory sampled while the tests run",
+            "not run here: pytest, tiers 1 to 3, the cross-backend compile,"
+            " coverage and the timing page, which need no HIP card and are the"
+            " CUDA leg's",
+            "2. the metrics record (preset=hip), the slow-case check's list,"
+            f" the night's issue ({HIP_NIGHT_TITLE!r})",
+        ]
     return [
         f"{args.rev} checked out clean in {cfg['NIGHTLY_WORKTREE']}, then its"
         " own test.py",
@@ -3102,6 +3161,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     failed: list[str] = []
     preset = args.preset or "default"
     backend = backend_of_preset(preset, cfg)
+    # The HIP leg (#4105): a night on a HIP preset, its timer's own.
+    hip = backend == "hip"
     jobs = args.jobs or cfg["BUILD_JOBS"]
     report = report_dir_of(args.report or cfg["SLOW_TIER_REPORTS"])
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -3123,13 +3184,25 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     say(f"{tag}: every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)", log=log)
     os.environ.pop("FREE_BREAKFAST_FAST_TESTS", None)
     results.mkdir(parents=True, exist_ok=True)
-    mark = log.stat().st_size if log.is_file() else 0
-    prc = python_half(tag, cfg, log, results / "pytest.xml")
-    lines = pytest_lines(log, mark)
-    pytest_field, pytest_failed = pytest_report(tag, lines, log)
+    if hip:
+        # The HIP leg: tier 4 alone. Everything else needs no HIP card and
+        # is the CUDA leg's, its one home.
+        say(
+            f"{tag}: the HIP leg: tier 4 of every crate; pytest, tiers 1 to 3,"
+            " the cross-backend compile, coverage and the timing page are the"
+            " CUDA leg's",
+            log=log,
+        )
+        prc, pytest_field, pytest_failed, pytest_cases = 0, "", [], []
+    else:
+        mark = log.stat().st_size if log.is_file() else 0
+        prc = python_half(tag, cfg, log, results / "pytest.xml")
+        lines = pytest_lines(log, mark)
+        pytest_field, pytest_failed = pytest_report(tag, lines, log)
+        pytest_cases = run_cases(metrics, results) or lines.cases()
     peaks = Peaks(backend, results / "rss.jsonl", metrics)
     cmark = log.stat().st_size if log.is_file() else 0
-    cargo = nightly_cargo(tag, cfg, preset, jobs, log, peaks)
+    cargo = nightly_cargo(tag, cfg, preset, jobs, log, peaks, not hip)
     cargo_field, cargo_failed = cargo_unfinished_report(tag, log, cmark)
     rc = prc or cargo.rc
     if prc:
@@ -3146,11 +3219,20 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     if cargo.rc:
         failed.append(f"cargo half (rc={cargo.rc})")
     failed += cargo_failed
-    cross_rc, cross_field, cross_case = nightly_cross_backend(tag, backend, jobs, log)
+    if hip:
+        cross_rc, cross_field, cross_cases = 0, "", []
+        cov_rc, cov_field, under = 0, "", []
+    else:
+        cross_rc, cross_field, cross_case = nightly_cross_backend(
+            tag, backend, jobs, log
+        )
+        cross_cases = [cross_case]
+        cov_rc, cov_field, under = nightly_coverage(
+            tag, cfg, preset, jobs, log, cargo.rc
+        )
     rc = rc or cross_rc
     if cross_rc:
         failed.append(cross_field.strip())
-    cov_rc, cov_field, under = nightly_coverage(tag, cfg, preset, jobs, log, cargo.rc)
     rc = rc or cov_rc
     if cov_rc:
         failed.append(f"coverage (rc={cov_rc})")
@@ -3182,9 +3264,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             preset=preset,
             gpu=gpu,
             toolchain=tools,
-            cases=(run_cases(metrics, results) or lines.cases())
-            + cargo.cases
-            + [cross_case],
+            cases=pytest_cases + cargo.cases + cross_cases,
             result="pass" if rc == 0 else "fail",
             peak_rss=peaks.rss(),
             peak_device=peaks.device(),
@@ -3241,8 +3321,10 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         summary = summary.replace(" PASS ", f" FAIL(rc={rc}) ", 1)
     if field:
         summary += f"  {field}"
-    # 4. The timing page, from the records the night just added to.
-    nightly_timing(tag, cfg, log)
+    # 4. The timing page, from the records the night just added to: the
+    # CUDA leg's, so the page's newest night is always that leg's.
+    if not hip:
+        nightly_timing(tag, cfg, log)
     say(summary, log=log)
     with (report / "summary.log").open("a") as f:
         f.write(summary + "\n")
@@ -3346,7 +3428,8 @@ def slow_report(record: dict, tag: str, log: Path) -> int:
 
 
 def cmd_slow_cases(args: argparse.Namespace, cfg: dict[str, str]) -> int:
-    """The slow-case check over this host's latest nightly record: every
+    """The slow-case check over this host's latest nightly record of
+    --preset (default: default, the CUDA leg's): every
     gate-set cargo case over the bar that is not its family's
     representative, and every test binary whose gate-set cases sum over
     its budget (docs/testing.md, "Slow cases"). Exit 1 when it names
@@ -3355,10 +3438,11 @@ def cmd_slow_cases(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     metrics = load_metrics()
     root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
     host = metrics.host_name(cfg["METRICS_HOST"])
-    record = metrics.latest_record(root / cfg["METRICS_WORKTREE"], host)
+    preset = args.preset or "default"
+    record = metrics.latest_record(root / cfg["METRICS_WORKTREE"], host, preset)
     if record is None or record.get("schema", 1) < 2:
         say(
-            f"{tag}: no nightly record of host {host!r} carries case times"
+            f"{tag}: no {preset} nightly record of host {host!r} carries case times"
             f" (schema 2) in {root / cfg['METRICS_WORKTREE']}",
             err=True,
         )
@@ -5625,6 +5709,11 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "slow-cases",
         help="the latest nightly's gate-set cases over the bar, not"
         " representatives, and binaries over their budget",
+    )
+    slow.add_argument(
+        "--preset",
+        help="the nightly leg whose record is read: hip for the HIP leg's"
+        " (default: default, the CUDA leg's)",
     )
     slow.add_argument(
         "--bar",

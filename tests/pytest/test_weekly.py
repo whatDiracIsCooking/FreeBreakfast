@@ -32,6 +32,7 @@ def _load(name: str, path: Path):
 
 
 gates = _load("devtools_test_py_for_weekly", _ROOT / "devtools" / "test.py")
+_CFG = {"GPU_HIP_PRESETS": "hip"}
 ni = _load("devtools_nightly_issue_for_weekly", _ROOT / "devtools" / "nightly_issue.py")
 
 
@@ -80,10 +81,10 @@ def test_dry_run_names_the_runner_the_self_check_and_what_is_left_out(
 
 
 def test_the_weekly_files_under_a_title_of_its_own() -> None:
-    assert gates.issue_title(gates.parse(["weekly"])) == gates.WEEKLY_TITLE
+    assert gates.issue_title(gates.parse(["weekly"]), _CFG) == gates.WEEKLY_TITLE
     assert gates.WEEKLY_TITLE != ni.DEFAULT_TITLE
-    assert gates.issue_title(gates.parse(["weekly", "--rev", "b"])) is None
-    assert gates.issue_title(gates.parse(["nightly"])) == ni.DEFAULT_TITLE
+    assert gates.issue_title(gates.parse(["weekly", "--rev", "b"]), _CFG) is None
+    assert gates.issue_title(gates.parse(["nightly"]), _CFG) == ni.DEFAULT_TITLE
 
 
 def test_the_weekly_body_names_the_weekly() -> None:
@@ -270,9 +271,6 @@ def leg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(gates, "MEMCHECK_LEFT_OUT", {"fb-steps": "too slow"})
     monkeypatch.setattr(gates, "MEMCHECK_SKIPS", {})
     return calls
-
-
-_CFG = {"GPU_HIP_PRESETS": "hip"}
 
 
 def test_the_leg_wraps_the_tier4_binaries_after_the_self_check(

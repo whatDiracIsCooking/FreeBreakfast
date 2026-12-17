@@ -434,7 +434,7 @@ def test_a_hung_cargo_case_is_named_by_the_night(
     issue, and is a `fail` case of the record."""
     exe = _libtest(tmp_path)
 
-    def cargo(tag, cfg, preset, jobs, log, peaks):
+    def cargo(tag, cfg, preset, jobs, log, peaks, link_free=True):
         run = _runner(exe, 1, tmp_path / "rss.jsonl")
         text = f"     Running unittests src/lib.rs ({exe})\n" + run.stdout
         with log.open("a") as f:
