@@ -269,13 +269,13 @@ pub(super) fn files(
             false,
             (|out| &of(out).h_pq.x, |out| &mut of_mut(out).h_pq.x),
         ),
-        File::device(
+        File::device_columns(
             "nevpt2_nac_z_orbital.npy",
             Vec::from([count, 2]),
             |out| &of(out).z_o[..],
             |out| &mut of_mut(out).z_o[..],
         ),
-        File::device(
+        File::device_columns(
             "nevpt2_nac_z_ci.npy",
             Vec::from([dim, 2]),
             |out| &of(out).z_c[..],

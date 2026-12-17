@@ -18,6 +18,14 @@
 //!   numerator error over the gap the total divides it by.
 //! - **Each of the joint run's coupling solves under `[casscf]
 //!   response_tolerance`**, as alone.
+//!
+//! **The joint run's `nevpt2_response` loads** (#4389): written by the
+//! joint run and loaded by a third over its output, its d^CAS and d^PT2
+//! multipliers, two device columns of one file each, come back as they
+//! went: the loading run writes `nevpt2_nac_z_orbital.npy` and
+//! `nevpt2_nac_z_ci.npy` again byte for byte, and its gradient and
+//! coupling are the joint run's within the bars above (the derivative
+//! passes' reduction order alone).
 
 #![allow(
     clippy::disallowed_macros,
@@ -98,12 +106,37 @@ fn the_gradient_and_the_coupling_in_one_run_are_each_alone() {
     };
     let nac = "contraction = \"sc\"\n[nac]\nstates = [0, 1]\npieces = true\n";
     let gradient = "[gradient]\nroot = 1\n";
-    let both = config(&format!("{nac}{gradient}"), "both");
+    let written = "[nevpt2_response]\nwrite = true\n";
+    let both = config(&format!("{nac}{gradient}{written}"), "both");
     let tolerance = both.options::<CasscfStep>().response_tolerance;
     let joint = ran("both", both);
     let (energy, total, top) = state(&joint);
     let (eigenvalues, coupled, pieces) = coupling("both", &joint, tolerance);
     drop(joint);
+
+    // The joint run's nevpt2_response loaded over its output.
+    let mut again = config(
+        &format!("{nac}{gradient}[nevpt2_response]\nload = true\nwrite = true\n"),
+        "loaded",
+    );
+    again.input = Some(base.join("both"));
+    let reloaded = ran("both, nevpt2_response loaded", again);
+    let (_, total_loaded, _) = state(&reloaded);
+    let (_, coupled_loaded, _) = coupling("both, loaded", &reloaded, tolerance);
+    drop(reloaded);
+    for file in ["nevpt2_nac_z_orbital.npy", "nevpt2_nac_z_ci.npy"] {
+        let bytes = |dir: &str| std::fs::read(base.join(dir).join(file)).unwrap();
+        assert!(
+            bytes("both") == bytes("loaded"),
+            "{file}: loaded and written again"
+        );
+    }
+    let (g_miss, c_miss) = (
+        worst(&total, &total_loaded),
+        worst(&coupled, &coupled_loaded),
+    );
+    println!("loaded: the gradient max |d| {g_miss:.1e}, the coupling {c_miss:.1e}");
+    assert!(g_miss <= APART, "loaded: the gradient |d| = {g_miss:e}");
     let alone = ran("the coupling alone", config(nac, "nac"));
     let (eigenvalues_alone, coupled_alone, pieces_alone) =
         coupling("the coupling alone", &alone, tolerance);
@@ -130,6 +163,7 @@ fn the_gradient_and_the_coupling_in_one_run_are_each_alone() {
     assert!(spectrum <= APART, "H_eff's spectrum: |d| = {spectrum:e}");
     let gap = (eigenvalues_alone[1] - eigenvalues_alone[0]).abs();
     let bar = APART / gap;
+    assert!(c_miss <= bar, "loaded: the coupling |d| = {c_miss:e}");
     let named = [("total", &coupled, &coupled_alone)].into_iter().chain(
         (["h_PQ", "d^CAS", "d^PT2"].into_iter())
             .zip(pieces.iter().zip(&pieces_alone))
