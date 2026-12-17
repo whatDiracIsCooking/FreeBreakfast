@@ -479,8 +479,8 @@ or two powers more than the gradient.
 | Small quantity | Gradient | Hessian | Refused |
 |---|---|---|---|
 | The QD gap E_P − E_Q | none | 1/gap (term (ii)) | under **1e-8 Eh**, `Numerical` naming both states, before any adjoint is built: a symmetry-degenerate E_P has no Hessian of this form |
-| Two CASSCF roots E_r − E_s | 1/gap (ζ, t) | 1/gap² (θ^A twice) | under 1e-8 Eh, before anything runs; a rotation \|θ^A_sr\| above **10 per bohr**, the solve's or Eq. `qd-theta`'s, naming the pair and the coordinate |
-| The ensemble's edge E_{n+1} − E_n | 1/gap (the solve) | 1/gap² | under 1e-8 Eh, before anything runs (one more root of the CI at the solution's orbitals) |
+| Two CASSCF roots E_r − E_s | 1/gap (ζ, t) | 1/gap² (θ^A twice) | under 1e-8 Eh, after H_eff, before the Lagrangian and any CP solve; a rotation \|θ^A_sr\| above **10 per bohr**, the solve's or Eq. `qd-theta`'s, naming the pair and the coordinate |
+| The ensemble's edge E_{n+1} − E_n | 1/gap (the solve) | 1/gap² | under 1e-8 Eh, after H_eff, before the Lagrangian and any CP solve (one more root of the CI at the solution's orbitals) |
 | An inactive gap ε_p − ε_q | 1/gap (z^c) | 1/gap² (κ_oo^A twice) | the degenerate-pair rule ("The parameter response and the tangent"); SC's mixing step ("Where there is no Hessian") |
 | A perturber denominator d_t = N_t Δ_t + H_t | 1/d² | 1/d³ | not refused: the smallest \|Δ_t + H_t/N_t\| over every state's kept perturbers is reported |
 | A PC metric eigenvalue near the cut | smooth | not C² (the lift) | PC's lift step ("Where there is no Hessian") |
@@ -1363,7 +1363,7 @@ Where the time goes:
 | Term (ii) against displaced-geometry H_eff on `h2co_skew_ccpvdz_sa3` | #4039 |
 | The table of divisions on the host, `fb_mcscf::nevpt2::divisions`: two roots and the edge refused, the rest reported | #4125 |
 | The smallest kept-perturber denominator out of the QD forward walks | #4180 |
-| The table through the steps: the edge root, the call before anything runs, `gaps` in `hessian.json` | #4181 |
+| The table through the steps: the edge root, the call after H_eff and before the Lagrangian, `gaps` in `hessian.json` | #4181 |
 | SC-QD's degenerate inactive pair refused through the steps | #4182 |
 | PC's degenerate inactive pair | #3367 |
 | `casscf_df_hessian` beside a QD state: ρ, (Z, z, Θ), ζ's shares and the root's Θ stack over every pair; `casscf_hessian_response`'s CP columns alone | #4122, #4126 |

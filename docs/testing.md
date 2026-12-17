@@ -2179,7 +2179,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   the reach, divided (#3369), one chain, 13 s on the RTX 3080 in debug
   (#4245); `the_pc_hessian_of_cs_ammonia_matches_the_reference`, the PC
   chain with the tangents' rule, is its fast representative.
-- `fb-steps`' `the_qd_divisions_are_refused_before_anything_runs`
+- `fb-steps`' `the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve`
   (`tests/device/nevpt2_hessian_device.rs`), SC-QD on `h2co_c2v_sto3g`
   over two roots refused for a QD gap, two CASSCF roots and the
   ensemble's edge under 1e-8 Eh (#4181), a CASSCF, a CASCI and three
