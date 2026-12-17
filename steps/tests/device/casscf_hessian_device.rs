@@ -99,9 +99,9 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use std::marker::PhantomData;
 
 use fb_steps::{
-    Casscf, CasscfHessianResponseStep, CasscfHessianStep, CasscfStep, Config, CoreHamiltonianStep,
-    DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, DfHessian, EriStep,
+    GuessStep, Hessian, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep,
+    ScfStep,
 };
 
 /// E_xy against the fixture's, hartree/bohr².
@@ -394,10 +394,10 @@ fn fixture_square(case: &serde_json::Value, key: &str, n3: usize) -> Vec<f64> {
 /// them, named, as a round trip compares them.
 fn hessian_arrays(plan: &Plan<MainBus>) -> Arrays {
     let response = plan.output(CasscfHessianResponseStep);
-    let hessian = plan.output(CasscfHessianStep);
+    let hessian = plan.output(Hessian::<Casscf>(PhantomData));
     let (orbital, ci, _) = response.lambda();
     let products: Vec<f64> = response.products().iter().map(|&p| p as f64).collect();
-    let (energy, norm) = hessian.energy();
+    let (energy, norm) = hessian.casscf().expect("the CASSCF's record").energy();
     Vec::from([
         ("lambda_orbital".to_owned(), orbital.to_vec()),
         ("lambda_ci".to_owned(), ci.to_vec()),
@@ -439,7 +439,7 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
     let n3 = 3 * plan.bus().shared().dims.n_atom;
     let (response, hessian) = (
         plan.output(CasscfHessianResponseStep),
-        plan.output(CasscfHessianStep),
+        plan.output(Hessian::<Casscf>(PhantomData)),
     );
     println!(
         "CP: {} columns in batches of {}, products {:?}, residuals {:?}, ρ {:.3e}",
@@ -487,17 +487,11 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
     // The round trip: the CASSCF and the three steps loaded from the first
     // run's files.
     let mut loading = config(&case, "", (&first, Mode::Load));
-    loading.set_table("hessian", "").unwrap();
-    for table in ["casscf_hessian_response", "casscf_hessian"] {
+    for table in ["casscf_hessian_response", "hessian"] {
         loading.set_table(table, "load = true\n").unwrap();
     }
     let run = fb_steps::run(loading, Backing::Real).expect("the loading run");
-    for step in [
-        "casscf",
-        "df_hessian",
-        "casscf_hessian_response",
-        "casscf_hessian",
-    ] {
+    for step in ["casscf", "df_hessian", "casscf_hessian_response", "hessian"] {
         assert!(run.loaded(step), "{step} loaded");
     }
     for ((name, a), (_, b)) in wrote.iter().zip(&hessian_arrays(&run.plan)) {
@@ -596,8 +590,8 @@ fn formaldehyde_along_the_direction(name: &str, root: usize) {
     };
     config.set_table("hessian", &table).unwrap();
     let run = fb_steps::run(config, Backing::Real).expect("the run");
-    let hessian = run.plan.output(CasscfHessianStep);
-    let (energy, _) = hessian.energy();
+    let hessian = run.plan.output(Hessian::<Casscf>(PhantomData));
+    let (energy, _) = hessian.casscf().expect("the CASSCF's record").energy();
     let want_energy = want_root["energy"].as_f64().unwrap();
     assert!(
         (energy - want_energy).abs() < ENERGY_BAR,
@@ -1016,7 +1010,7 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
     let _card = common::hold_the_card();
     let case = sa_case(name);
     let run = fb_steps::run(sa_config(&case, root), Backing::Real).expect("the run");
-    let hessian = run.plan.output(CasscfHessianStep);
+    let hessian = run.plan.output(Hessian::<Casscf>(PhantomData));
     let n3 = 3 * run.plan.bus().shared().dims.n_atom;
     let arrays = &case["roots"][root]["arrays"];
     let square = |key: &str| -> Vec<f64> {

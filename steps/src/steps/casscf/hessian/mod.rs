@@ -2,7 +2,7 @@
 //! "Steps"): `DfHessian<Casscf>` ([`df`]), the fixed-parameter second
 //! derivative's device pieces and the first-order stacks the response
 //! reads; `casscf_hessian_response` ([`response`]), the CP-CASSCF columns
-//! and the response; and `casscf_hessian` ([`sum`]), the host's terms, the
+//! and the response; and `Hessian<Casscf>` ([`sum`]), the host's terms, the
 //! sum and the frequencies. `[casscf]` with `[hessian]` plans the three
 //! after `casscf` and `hessian_shell`, and not the DF-RHF Hessian's other
 //! steps,
@@ -14,9 +14,9 @@
 //! **Its files** (`docs/step_files.md`, "Files"), each step's one declared
 //! list, written from its `Output` at the step's end when it writes and
 //! read into the same `Output` by its load in place of the work; each
-//! module lists its own but `DfHessian<Casscf>`'s, here. `[hessian]` gives
-//! `terms` alone: the files are each step's own table's, as the
-//! gradient's are. `DfHessian<Casscf>`'s, `[df_hessian]`'s under
+//! module lists its own but `DfHessian<Casscf>`'s, here. The files are
+//! each step's own table's, as the gradient's are: `Hessian<Casscf>`'s
+//! `[hessian]`'s, `casscf_hessian_response`'s its own. `DfHessian<Casscf>`'s, `[df_hessian]`'s under
 //! `[casscf]`, off by default: `casscf_explicit_hessian.npy`, the pieces in
 //! [`DfHessianOutput::terms`]' order, `7 × 3 n_atom × 3 n_atom` in C
 //! order; `casscf_hessian_metric_weight.npy`, W_PQ, `n_aux × n_aux`;

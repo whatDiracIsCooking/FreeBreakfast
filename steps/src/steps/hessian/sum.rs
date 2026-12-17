@@ -17,7 +17,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
+use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian::{sum_rule, symmetrize};
@@ -43,8 +43,10 @@ use super::df::{DfHessian, DfHessianOutput, HessianSides};
 use super::{HessianTable, harmonic_layout, response::ResponseHessianStep, rows};
 
 mod hook;
+mod output;
 
 pub use hook::HessianHook;
+pub use output::HessianOutput;
 
 /// The `hessian` step of method `M`, on gpu0, one blanket impl over its
 /// [`HessianHook`] (`docs/hessian.md`, "Steps", "Frequencies", "What a
@@ -64,128 +66,10 @@ pub struct Hessian<M>(pub PhantomData<M>);
 /// warns that the frequencies are not those of a stationary point.
 const STATIONARY: f64 = 1e-4;
 
-/// The Hessian on the host and what the run found of it: its terms under
-/// `[hessian] terms`, its checks, the CPHF's record, the frequencies and
-/// the method's hook's fields, each where the method has it.
-pub struct HessianOutput {
-    pub(crate) total: HeapSlab<f64>,
-    pub(crate) terms: Option<HeapSlab<f64>>,
-    /// The terms' names, in [`HessianOutput::terms`]' order, the hook's.
-    names: &'static [&'static str],
-    frequencies: HeapSlab<f64>,
-    /// [`HessianOutput::moment_derivative`] of each order, 1 to 3, empty
-    /// past `[scf.response] moment_derivatives`.
-    pub(crate) derivatives: [HeapSlab<f64>; 3],
-    intensities: HeapSlab<f64>,
-    pub(crate) polarizability: [f64; 9],
-    /// The method's heap ([`HessianHook::heap`]): MP2's relaxed density
-    /// `D_rel = D + P_AO`, `n_ao²`; empty under the SCF.
-    pub(crate) d_rel: HeapSlab<f64>,
-    modes: usize,
-    projected: f64,
-    asymmetry: f64,
-    sum_rule: f64,
-    gradient_max_abs: f64,
-    sweeps: usize,
-    passes: usize,
-    residual: f64,
-    /// MP2's Z-vector's sweeps and true residual; none under the SCF.
-    pub(crate) z_vector: Option<(usize, f64)>,
-}
-
-impl HessianOutput {
-    /// `d²E/dx dy`, `3 n_atom × 3 n_atom` hartree/bohr², element `(x, y)`
-    /// at `x 3 n_atom + y`: the terms' sum symmetrized, exactly symmetric.
-    #[must_use]
-    pub fn total(&self) -> &[f64] {
-        &self.total
-    }
-
-    /// Under `[hessian] terms`, each term by its name, as summed, before
-    /// symmetrizing: the SCF's `one_electron` (`Σ D d²(T + V) − Σ W d²S`),
-    /// `nuclear_repulsion`, `coulomb` and `exchange` (each its
-    /// three-center term, its cross term and its metric term, exchange's
-    /// that of `−¼ tr(D K)`) and `response`; MP2's `explicit`,
-    /// `amplitudes` and `response`; none without.
-    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
-        let len = self.total.len().max(1);
-        let names = self.names;
-        self.terms
-            .iter()
-            .flat_map(move |t| names.iter().copied().zip(t.chunks_exact(len)))
-    }
-
-    /// The internal modes' wavenumbers, cm⁻¹, ascending, an imaginary one
-    /// negative: `3 n_atom − 6`, `3 n_atom − 5` for a linear molecule.
-    #[must_use]
-    pub fn frequencies(&self) -> &[f64] {
-        &self.frequencies[..self.modes]
-    }
-
-    /// The dipole moment's derivative by the nuclei, `∂μ_c/∂x` in e (e bohr
-    /// per bohr), `3 n_atom × 3` at `3 x + c`, about the origin of the xyz
-    /// frame: the electrons' charge −1, the nuclei's Z.
-    #[must_use]
-    pub fn dipole_derivative(&self) -> &[f64] {
-        &self.derivatives[0]
-    }
-
-    /// The derivative by the nuclei of the moments of `order` about the
-    /// origin of the xyz frame, `∂M_e/∂x` for each Cartesian power `e` of
-    /// [`components`]`(order)`, raw Cartesian in atomic units (e
-    /// bohr^(order − 1)), `3 n_atom × n_c` at `n_c x + c`, the electrons'
-    /// charge −1 and the nuclei's Z: order 1 is
-    /// [`Self::dipole_derivative`], 2 the quadrupole's (`n_c` = 6) and 3
-    /// the octupole's (10), the SCF's alone. Empty for an order past
-    /// `[scf.response] moment_derivatives` or outside 1 to 3.
-    ///
-    /// [`components`]: fb_integrals_host::r_moment::components
-    #[must_use]
-    pub fn moment_derivative(&self, order: usize) -> &[f64] {
-        self.derivatives
-            .get(order.wrapping_sub(1))
-            .map_or(&[], |d| &d[..])
-    }
-
-    /// The static polarizability, `α_cd = ∂μ_c/∂F_d` in bohr³, `3 × 3` at
-    /// `3 c + d`: the SCF's `hessian_response`'s, MP2's the relaxed
-    /// dipole's response, each pair the mean of the part's two.
-    #[must_use]
-    pub fn polarizability(&self) -> &[f64] {
-        &self.polarizability
-    }
-
-    /// The internal modes' IR intensities, km/mol, in
-    /// [`Self::frequencies`]' order.
-    #[must_use]
-    pub fn intensities(&self) -> &[f64] {
-        &self.intensities[..self.modes]
-    }
-
-    /// The largest `|H − Hᵀ|` of the terms' sum, which symmetrizing
-    /// discards.
-    #[must_use]
-    pub fn asymmetry(&self) -> f64 {
-        self.asymmetry
-    }
-
-    /// The largest `|Σ_A H[3 A + k][y]|` of [`Self::total`].
-    #[must_use]
-    pub fn sum_rule(&self) -> f64 {
-        self.sum_rule
-    }
-
-    /// The gradient's largest component, hartree/bohr.
-    #[must_use]
-    pub fn gradient_max_abs(&self) -> f64 {
-        self.gradient_max_abs
-    }
-}
-
 /// `hessian.json`'s name.
-const RECORD: &str = "hessian.json";
+pub(crate) const RECORD: &str = "hessian.json";
 /// The Hessian's file, `3 n_atom × 3 n_atom`.
-const FILE: &str = "hessian.npy";
+pub(crate) const FILE: &str = "hessian.npy";
 
 /// The fields of `hessian.json` a load reads. Its `cphf`, `z_vector`,
 /// `frequencies`, `intensities`, the moments' derivatives, the
@@ -292,6 +176,7 @@ where
             passes: 0,
             residual: 0.0,
             z_vector: None,
+            casscf: None,
         })
     }
 

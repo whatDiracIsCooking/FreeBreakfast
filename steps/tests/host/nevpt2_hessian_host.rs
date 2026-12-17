@@ -20,7 +20,7 @@
 //!   coordinates too, and at 0.4/0.2/0.4 (#4124), plans the sum `nevpt2_hessian` with
 //!   `nevpt2_eigenvector_response` and `nevpt2_hessian_response`. A
 //!   one-root SC Hessian, in Cartesians or in coordinates, plans the
-//!   chain's sum. Neither plans a `nevpt2` energy step or `casscf_hessian`
+//!   chain's sum. Neither plans a `nevpt2` energy step or `hessian`
 //!   (their runs are `nevpt2_hessian_device`'s), and the generic miss
 //!   names `nevpt2` among the Hessian's implementers.
 //! - An open shell beside `[nevpt2]` taken: a doublet's one-root SC and
@@ -276,7 +276,7 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
 /// `nevpt2_hessian_response`, under `[hessian] terms`, in coordinates and
 /// beside a `[gradient]` too; a one-root SC or PC Hessian plans the
 /// chain's sum, beside a `[gradient]` too; neither plans a `nevpt2` energy
-/// step or `casscf_hessian`; and the generic miss's implementers name
+/// step or `Hessian<Casscf>`'s `hessian`; and the generic miss's implementers name
 /// `nevpt2`.
 #[test]
 fn the_chain_plans_its_sum_at_fixed_weights() {
@@ -302,7 +302,7 @@ fn the_chain_plans_its_sum_at_fixed_weights() {
         ] {
             assert!(steps.contains(&present), "{present}: {steps:?}");
         }
-        for absent in ["nevpt2", "casscf_hessian"] {
+        for absent in ["nevpt2", "hessian"] {
             assert!(!steps.contains(&absent), "{absent}: {steps:?}");
         }
     }
@@ -317,7 +317,7 @@ fn the_chain_plans_its_sum_at_fixed_weights() {
         let steps: Vec<&str> = ran.plan.edges().into_iter().map(|(name, _)| name).collect();
         assert!(steps.contains(&"nevpt2_hessian"), "{steps:?}");
         assert!(!steps.contains(&"nevpt2"), "{steps:?}");
-        assert!(!steps.contains(&"casscf_hessian"), "{steps:?}");
+        assert!(!steps.contains(&"hessian"), "{steps:?}");
     }
     let config = text_of("h2o.xyz", "cc-pvdz", "[ccsd]\n[hessian]\n");
     let Err(error) = dry_in(&common::geometry(""), &config) else {

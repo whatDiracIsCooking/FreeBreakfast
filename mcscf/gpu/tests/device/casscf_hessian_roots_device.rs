@@ -5,7 +5,7 @@
 //! them (#3889): [`body`] (the CASSCF's `df_hessian`), [`cp_response`]
 //! (`casscf_hessian_response`), then on the host
 //! `fb_integrals_host::df_hessian::whole_terms`, [`total`] and
-//! [`dipole_derivative`] (`casscf_hessian`). On `casscf_hessian.json`'s
+//! [`dipole_derivative`] (`Hessian<Casscf>`). On `casscf_hessian.json`'s
 //! stretched water, 6-31G / cc-pVDZ-JKFIT CAS(4,4) over 3 core orbitals
 //! (`tools/emit/casscf_stretched_reference.py --part hessian`), at each
 //! case's committed orbitals, roots and z (rows into the tree's AO order,
@@ -152,7 +152,7 @@ const FLOOR_BAR: f64 = 1e-9;
 const RING: usize = 2;
 /// The origin of the dipole integrals.
 const ORIGIN: [f64; 3] = [0.0; 3];
-/// A state average's root's parts by name, `casscf_hessian`'s.
+/// A state average's root's parts by name, `Hessian<Casscf>`'s.
 const SA_TERMS: [&str; 5] = [
     "exy",
     "lxlambda_lambda",
@@ -826,7 +826,7 @@ impl Step<Run> for CpS {
     no_files!();
 }
 
-/// `casscf_hessian` on the host over the two steps' `Output`s: the total
+/// `Hessian<Casscf>` on the host over the two steps' `Output`s: the total
 /// and its parts by [`total`] over `whole_terms`' host terms, its checks,
 /// and the dipole derivative.
 struct Hessian {
@@ -1549,7 +1549,7 @@ fn transposed(f: &[f64], n3: usize) -> Vec<f64> {
     (0..n3 * n3).map(|at| f[at / n3 + n3 * (at % n3)]).collect()
 }
 
-/// E_xy of one plan whose CP step took the columns alone: `casscf_hessian`'s
+/// E_xy of one plan whose CP step took the columns alone: `Hessian<Casscf>`'s
 /// `exy` part, the body's pieces and the host's terms at its D, W and W_PQ.
 fn exy_of(plan: &Plan<Run>) -> Vec<f64> {
     let s = &plan.bus().shared;

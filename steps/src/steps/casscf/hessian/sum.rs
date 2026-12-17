@@ -1,9 +1,13 @@
-//! `casscf_hessian` (`docs/casscf_hessian.md`, "Steps"), a host step and
+//! `Hessian<Casscf>`, the CASSCF's `hessian` (`docs/casscf_hessian.md`,
+//! "Steps"; `docs/derivatives.md`, "What a method implements with its own
+//! body"), an impl of its own beside the blanket one, a host step and
 //! gpu0's eigensolve: the host's one-electron, overlap, metric and
 //! nuclear terms at `DfHessian<Casscf>`'s D, W and W_PQ, the sum with its
 //! device pieces and `casscf_hessian_response`'s response, its asymmetry
 //! and symmetrized form, its sum rule, the dipole derivative, and the
-//! harmonic analysis with the IR intensities.
+//! harmonic analysis with the IR intensities, with the root, the weights,
+//! a state average's z, the dynamic weights' mix and the CP columns'
+//! record in place of the CPHF's ([`CasscfHessianRecord`]).
 //!
 //! **Its files** (the parent module's "Its files"), on by default where
 //! planned: `hessian.npy`, the symmetrized total, symmetric, so its
@@ -21,7 +25,8 @@
 //! internal mode's in km/mol) and
 //! `terms` are a report's: a loaded step runs the harmonic analysis again
 //! on the total it read, the intensities from the `dipole_derivative` it
-//! read. A load beside `[hessian] terms` is refused at setup.
+//! read. A load beside `[hessian] terms` is refused at setup. Its table
+//! is `[hessian]`, whose `load` and `write` are its own.
 
 use std::marker::PhantomData;
 
@@ -32,7 +37,7 @@ use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian::whole_terms;
 use fb_mcscf::df_hessian::{self, total};
 
-pub use super::files::CasscfHessianOutput;
+pub use super::files::CasscfHessianRecord;
 use super::files::{DW_TERMS, SA_TERMS, TERMS};
 use super::response::CasscfHessianResponseStep;
 use super::total::total_files;
@@ -41,15 +46,15 @@ use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::root;
-use crate::steps::densities::Casscf;
+use crate::steps::densities::{Casscf, Method};
 use crate::steps::hessian::df::DfHessian;
-use crate::steps::hessian::sum::Hessian;
-use crate::steps::hessian::{ORIGIN, harmonic_layout};
+use crate::steps::hessian::sum::{Hessian, HessianOutput};
+use crate::steps::hessian::{HessianTable, ORIGIN, harmonic_layout};
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 
-/// The `casscf_hessian` step: a host step and gpu0's eigensolve under its
-/// lock (`docs/casscf_hessian.md`, "The state-specific Hessian", "The
+/// The CASSCF's `hessian` step: a host step and gpu0's eigensolve under
+/// its lock (`docs/casscf_hessian.md`, "The state-specific Hessian", "The
 /// state-averaged Hessian"):
 ///
 /// ```text
@@ -67,17 +72,14 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 /// pair's mean, takes its sum rule `max |Σ_A H[3 A + k][y]|`, and runs
 /// the harmonic analysis on gpu0 as the DF-RHF `hessian` step does. It
 /// forms the dipole derivative
-/// ([`CasscfHessianOutput::dipole_derivative`]), which a load reads, and
+/// ([`HessianOutput::dipole_derivative`]), which a load reads, and
 /// hands it to the analysis for the IR intensities
-/// ([`CasscfHessianOutput::intensities`]). No
+/// ([`HessianOutput::intensities`]). No
 /// nuclear gradient is formed, so the frequencies are written whether or
 /// not the geometry is stationary.
-#[derive(Clone, Copy)]
-pub struct CasscfHessianStep;
-
-impl Step<MainBus> for CasscfHessianStep {
-    const NAME: &'static str = "casscf_hessian";
-    type Output = CasscfHessianOutput;
+impl Step<MainBus> for Hessian<Casscf> {
+    const NAME: &'static str = "hessian";
+    type Output = HessianOutput;
     type Reads = (
         CasscfStep,
         Option<CasscfResponseStep>,
@@ -86,8 +88,8 @@ impl Step<MainBus> for CasscfHessianStep {
     );
     type Request = ();
 
-    fn slot(bus: &MainBus) -> &Slot<CasscfHessianOutput> {
-        &bus.casscf_hessian
+    fn slot(bus: &MainBus) -> &Slot<HessianOutput> {
+        &bus.hessian
     }
 
     fn placement(_: &Shared) -> Placement {
@@ -103,8 +105,8 @@ impl Step<MainBus> for CasscfHessianStep {
     /// # Errors
     /// `InvalidConfig` for a load beside `[hessian] terms`; syevd's size
     /// query's failure.
-    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfHessianOutput> {
-        let terms = shared.options::<Hessian<crate::Scf>>().terms;
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<HessianOutput> {
+        let terms = shared.options::<Self>().terms;
         if shared.options::<Self>().load && terms {
             return Err(Error::config(format!(
                 "[{}] load = true: [hessian] terms = true splits parts no file a load reads \
@@ -126,25 +128,34 @@ impl Step<MainBus> for CasscfHessianStep {
         budget.scratch(GPU0, Kind::Device, device.bytes());
         budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         budget.locks([LockId::Gpu(GPU0)]);
-        Ok(CasscfHessianOutput {
+        Ok(HessianOutput {
             total: budget.heap(x * x),
             terms: terms.then(|| budget.heap(names.len() * x * x)),
             names,
-            root: root(&shared.config),
-            weights: budget.heap(roots),
-            beta,
-            mix: budget.heap(if beta.is_some() { roots } else { 0 }),
-            z: None,
             frequencies: budget.heap(x),
+            derivatives: [budget.heap(DIPOLE * x), budget.heap(0), budget.heap(0)],
+            intensities: budget.heap(x),
+            polarizability: [0.0; 9],
+            d_rel: budget.heap(0),
             modes: 0,
             projected: 0.0,
             asymmetry: 0.0,
             sum_rule: 0.0,
-            energy: f64::NAN,
-            gradient_norm: f64::NAN,
-            cp: (0, f64::NAN, f64::NAN),
-            dipole_derivative: budget.heap(DIPOLE * x),
-            intensities: budget.heap(x),
+            gradient_max_abs: 0.0,
+            sweeps: 0,
+            passes: 0,
+            residual: 0.0,
+            z_vector: None,
+            casscf: Some(CasscfHessianRecord {
+                root: root(&shared.config),
+                weights: budget.heap(roots),
+                beta,
+                mix: budget.heap(if beta.is_some() { roots } else { 0 }),
+                z: None,
+                energy: f64::NAN,
+                gradient_norm: f64::NAN,
+                cp: (0, f64::NAN, f64::NAN),
+            }),
         })
     }
 
@@ -154,7 +165,7 @@ impl Step<MainBus> for CasscfHessianStep {
     /// `InvalidConfig` with no `[eri]`; the analysis's failures, its
     /// eigensolve's `Numerical`.
     fn compute(
-        out: &mut CasscfHessianOutput,
+        out: &mut HessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
@@ -163,21 +174,23 @@ impl Step<MainBus> for CasscfHessianStep {
         sum_parts(out, view)?;
         dipole_derivative(out, view);
         let casscf = view.read(CasscfStep);
-        out.energy = casscf.energies().get(out.root).copied().unwrap_or(f64::NAN);
-        out.gradient_norm = casscf.gradient_norm();
-        out.weights.copy_from_slice(casscf.weights());
         let z = view.read_optional(CasscfResponseStep);
-        if let Some(z) = z.as_ref().filter(|_| out.beta.is_some()) {
-            out.mix.copy_from_slice(z.mix());
+        if let Some(record) = out.casscf.as_mut() {
+            record.energy = (casscf.energies().get(record.root).copied()).unwrap_or(f64::NAN);
+            record.gradient_norm = casscf.gradient_norm();
+            record.weights.copy_from_slice(casscf.weights());
+            if let Some(z) = z.as_ref().filter(|_| record.beta.is_some()) {
+                record.mix.copy_from_slice(z.mix());
+            }
+            record.z = z.map(|z| z.report());
         }
-        out.z = z.map(|z| z.report());
         analyse(out, view, held, scratch)
     }
 
     /// The total and its checks from the files, then the analysis as a
     /// run's.
     fn load(
-        out: &mut CasscfHessianOutput,
+        out: &mut HessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -188,7 +201,7 @@ impl Step<MainBus> for CasscfHessianStep {
     }
 
     fn write(
-        out: &CasscfHessianOutput,
+        out: &HessianOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -205,15 +218,17 @@ impl Step<MainBus> for CasscfHessianStep {
 /// # Errors
 /// The analysis's failures, its eigensolve's `Numerical`.
 fn analyse(
-    out: &mut CasscfHessianOutput,
-    view: &View<'_, MainBus, CasscfHessianStep>,
+    out: &mut HessianOutput,
+    view: &View<'_, MainBus, Hessian<Casscf>>,
     held: &mut Held<'_>,
     scratch: &Lease<'_>,
 ) -> Status {
     let shared = view.shared();
     let cp = view.read(CasscfHessianResponseStep);
     let residual = cp.residuals().iter().fold(0.0_f64, |m, r| m.max(*r));
-    out.cp = (cp.products().iter().sum(), residual, cp.rho());
+    if let Some(record) = out.casscf.as_mut() {
+        record.cp = (cp.products().iter().sum(), residual, cp.rho());
+    }
     let lwork = held.gpu(GPU0).syevd_lwork(3 * shared.dims.n_atom)?;
     let (_, _, harmonic) = harmonic_layout(&shared.dims, lwork);
     let _harmonic = scope!(info, "harmonic analysis");
@@ -223,7 +238,7 @@ fn analyse(
         (&shared.molecule.masses(), &shared.molecule.positions()),
         &out.total,
         &mut out.frequencies,
-        Some((&out.dipole_derivative[..], &mut out.intensities[..])),
+        Some((&out.derivatives[0], &mut out.intensities)),
         None,
     )?;
     (out.modes, out.projected) = (vibrations.modes, vibrations.projected);
@@ -239,9 +254,9 @@ fn analyse(
 ///
 /// # Errors
 /// `InvalidConfig` with no `[eri]`.
-fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessianStep>) -> Status {
+fn sum_parts(out: &mut HessianOutput, view: &View<'_, MainBus, Hessian<Casscf>>) -> Status {
     let shared = view.shared();
-    let aux = aux_basis::<CasscfHessianStep>(shared)?;
+    let aux = aux_basis::<Hessian<Casscf>>(shared)?;
     let x = 3 * shared.dims.n_atom;
     let (df, response) = (
         view.read(DfHessian::<Casscf>(PhantomData)),
@@ -286,12 +301,12 @@ fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessi
     Ok(())
 }
 
-/// The dipole derivative into `out` ([`CasscfHessianOutput::dipole_derivative`]):
+/// The dipole derivative into `out` ([`HessianOutput::dipole_derivative`]):
 /// [`fb_mcscf::df_hessian::dipole_derivative`] at `DfHessian<Casscf>`'s
 /// D^AO (at a state average the Lagrangian's relaxed D, so with z's part
 /// in, with dynamic weights the mix v's), its field connection and
 /// `casscf_hessian_response`'s field block.
-fn dipole_derivative(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessianStep>) {
+fn dipole_derivative(out: &mut HessianOutput, view: &View<'_, MainBus, Hessian<Casscf>>) {
     let shared = view.shared();
     let (df, response) = (
         view.read(DfHessian::<Casscf>(PhantomData)),
@@ -303,30 +318,34 @@ fn dipole_derivative(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, Cas
         shared.host_pool(),
         (df.d(), ORIGIN),
         (df.field_connection(), response.field()),
-        &mut out.dipole_derivative,
+        &mut out.derivatives[0],
     );
 }
 
 /// `hessian.json` and `hessian.npy` (the module doc's "Its files").
-impl Entry for CasscfHessianStep {
-    type Options = crate::StepTable;
+impl Entry for Hessian<Casscf> {
+    type Options = HessianTable;
     const KIND: StepKind = StepKind::Property;
+    const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
-    fn files(_: &Config, dims: &Dims) -> Vec<File<CasscfHessianOutput>> {
+    fn files(_: &Config, dims: &Dims) -> Vec<File<HessianOutput>> {
         total_files(dims)
     }
 
-    fn lines(out: &CasscfHessianOutput, _: &Shared) -> Vec<String> {
+    fn lines(out: &HessianOutput, _: &Shared) -> Vec<String> {
+        let Some(c) = &out.casscf else {
+            return Vec::new();
+        };
         let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
         let modes = out.frequencies();
         Vec::from([format!(
-            "casscf_hessian: root {}: max |H| = {largest:.6e} hartree/bohr², asymmetry {:.2e}, \
+            "hessian: root {}: max |H| = {largest:.6e} hartree/bohr², asymmetry {:.2e}, \
              sum rule {:.2e} at |g| = {:.1e}; {} frequencies, {:.2} to {:.2} cm⁻¹, the rigid \
              motions' eigenvalues {:.1e} of the largest",
-            out.root,
+            c.root,
             out.asymmetry,
             out.sum_rule,
-            out.gradient_norm,
+            c.gradient_norm,
             modes.len(),
             modes.first().copied().unwrap_or(0.0),
             modes.last().copied().unwrap_or(0.0),

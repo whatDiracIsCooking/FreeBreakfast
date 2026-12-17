@@ -107,7 +107,7 @@
 //! `metric`, `core_hamiltonian`, `casscf` and `hessian_shell`, is the
 //! CASSCF Hessian's first step (`docs/casscf_hessian.md`, "Steps");
 //! `casscf_hessian_response` reads `eri`, `core_hamiltonian`, `casscf`
-//! and `df_hessian`, and `casscf_hessian` reads `casscf`,
+//! and `df_hessian`, and `Hessian<Casscf>`'s `hessian` reads `casscf`,
 //! `df_hessian` and `casscf_hessian_response`, and of a state
 //! average `casscf_response`, an optional read of the three. `[casscf]`
 //! with `[hessian]` plans the three after `casscf` and `hessian_shell`,
@@ -160,7 +160,7 @@
 //! | [`CasscfStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the weighted energy, each root's energy and ⟨S²⟩, the weights, ‖g‖, each root's 1-RDM and the canonical orbital energies on the host; on gpu0 the canonical C, the CI vectors, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch | on gpu0: a start's orbitals and CI and their carry into S's, then [`fb_mcscf::solve::Spans`]' (the CI solver's, the CI response's and TRAH's, the integrals, the Fock matrices, H's store, exp(κ), the canonicalization's); pinned, their host ends and the strings' staging |
 //! | [`CasscfResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | on gpu0 z_o and z_c, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; Θ, each solve's residual and products and with dynamic weights v and every root's z_r and g_r on the heap | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, g_I (with dynamic weights every root's g_r), then [`fb_mcscf::relaxed_hessian::Response`]'s for one column and [`fb_mcscf::zvector::Spans`]' (with dynamic weights [`fb_mcscf::dynamic_response::Spans`]' and every root's z_o and z_c, their Θ and their reads pinned); pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
 //! | [`CasscfHessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | λ^x, the packed pairs and `dim` a coordinate, the response, `3 n_atom × 3 n_atom`, each column's products and unreduced residual and the probe's ρ, with dynamic weights each root's g_s·λ^x, on the host | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, then [`fb_mcscf::relaxed_hessian::Response`]'s and [`fb_mcscf::zvector::BlockSpans`]' for a batch of columns (with dynamic weights every root's g_r, z_o and z_c past them, uploaded through pinned), the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
-//! | [`CasscfHessianStep`] | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the root, the weights, the root's energy and ‖g‖, of a state average z's record, the CP columns' record and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
+//! | `Hessian<Casscf>` | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the root, the weights, the root's energy and ‖g‖, of a state average z's record, the CP columns' record and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
 //! | [`Nac`] | host | none | the coupling, its numerator and its CSF term, `n_atom × 3` each; `Nac<Casscf>`'s the pair's energies and the Z-vector's residual and products; `Nac<Nevpt2>`'s, the QD-NEVPT2 coupling, with `[nac] pieces` h_PQ, d^CAS and d^PT2, H_eff's spectrum, the gaps and the three Z-vectors' residuals and products | none |
 //! | [`Nevpt2Step`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's reference and correlation energy, its eight class energies and SC's norms or PC's dropped counts, on the host | on gpu0: the strings, the active-space integrals, γ and Γ, the Fock matrices and their scratch, F, R, C_r and the canonicalization's work, R^T F^I R, the MO blocks and their transforms', h2e, the one-electron blocks, dm2, dm3, f3ca, f3ac and `rdm3`'s tile, δ, and the class walk's scratch; pinned, the strings' staging, the half-transform's slab and the host ends of the canonicalization, the transforms and the walk |
 //! | [`Nevpt2ResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | Z, z and z^c, the class energies and the diagnostics on the host; on gpu0 the extra MO adjoint h̄, Λ and X | on gpu0: the strings, two sigmas' tables, the active-space integrals, γ and Γ, the Fock matrices, H's store and H̃'s response, h and B over every orbital, and `fb_mcscf::nevpt2::lagrangian::Spans`' (the builders' arrays and bars, the walk's, the block solve's and the gate's), and of a QD state in a Hessian's run the edge's CI solve over n + 1 roots; pinned, their host ends and B's transform slab |
@@ -232,7 +232,7 @@ pub use steps::casscf::gradient::sum::CasscfGradientRecord;
 pub use steps::casscf::hessian::response::{
     CasscfHessianResponseOutput, CasscfHessianResponseStep,
 };
-pub use steps::casscf::hessian::sum::{CasscfHessianOutput, CasscfHessianStep};
+pub use steps::casscf::hessian::sum::CasscfHessianRecord;
 #[cfg(feature = "test-support")]
 pub use steps::casscf::hessian::{DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF};
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
@@ -397,9 +397,10 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// `[gradient]`, NEVPT2's the CASSCF's behind `nevpt2_response`,
 /// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>` for
 /// `[multipoles]`, [`Nac<Casscf>`](Nac) or `Nac<Nevpt2>` for `[nac]`,
-/// [`Hessian<Scf>`](Hessian) or `Hessian<Mp2>` for `[hessian]`,
-/// [`Cubic<Scf>`](Cubic) for `[cubic]`; and until the CASSCF's Hessian is
-/// generic, by hand, `[hessian]` to `casscf_hessian` under the CASSCF.
+/// [`Hessian<Scf>`](Hessian), `Hessian<Mp2>` or `Hessian<Casscf>` for
+/// `[hessian]`, [`Cubic<Scf>`](Cubic) for `[cubic]`; and until NEVPT2's
+/// Hessian is the CASSCF's, by hand, `[hessian]` to `nevpt2_hessian`
+/// under NEVPT2.
 /// Every other table only tunes.
 ///
 /// # Errors
@@ -461,8 +462,10 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
                 r.kind == StepKind::Property && r.table == table && r.method == Some(method)
             })
         };
-        let row = of(method).or_else(|| registry::over(method).and_then(of));
-        row.or_else(|| unfolded(table, method))
+        // `unfolded` first: NEVPT2's Hessian is not yet the CASSCF's row it
+        // is `over` (`docs/derivatives.md`, "Where each piece is built").
+        let row = unfolded(table, method).or_else(|| of(method));
+        row.or_else(|| registry::over(method).and_then(of))
     };
     let properties = [
         (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),
@@ -494,20 +497,11 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
 
 /// The target of the flat property table `table` under the method `method`
 /// where the property is not yet one generic step a method
-/// (`docs/derivatives.md`, "Where each piece is built"): the CASSCF's
-/// Hessian and the NEVPT2's, of one root and of a QD state; `None` for any
-/// other.
+/// (`docs/derivatives.md`, "Where each piece is built"): the NEVPT2's
+/// Hessian, of one root and of a QD state; `None` for any other.
 fn unfolded(table: &str, method: &str) -> Option<&'static registry::Row> {
-    use registry::of;
-    match method {
-        CasscfStep::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
-            Some(of::<CasscfHessianStep>())
-        }
-        Nevpt2Step::NAME if table == <Hessian<Scf> as Entry>::TABLE => {
-            Some(of::<Nevpt2HessianStep>())
-        }
-        _ => None,
-    }
+    (method == Nevpt2Step::NAME && table == <Hessian<Scf> as Entry>::TABLE)
+        .then(registry::of::<Nevpt2HessianStep>)
 }
 
 /// What a whole run leaves: the plan (and through it the bus and every

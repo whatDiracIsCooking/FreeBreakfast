@@ -1,7 +1,7 @@
-//! The `Output`s of `casscf_hessian_response` and `casscf_hessian` and
-//! their accessors, in a module of their own beside the steps, which would
-//! pass their length's cap with them; `casscf_hessian`'s file list is
-//! `total`'s and `casscf_hessian_response`'s `hessian_files`'.
+//! `casscf_hessian_response`'s `Output` and `Hessian<Casscf>`'s record
+//! and their accessors, in a module of their own beside the steps, which
+//! would pass their length's cap with them; `Hessian<Casscf>`'s file list
+//! is `total`'s and `casscf_hessian_response`'s `hessian_files`'.
 
 use fb_ci::strings::StringSet;
 use fb_core_gpu::budget::HeapSlab;
@@ -171,13 +171,13 @@ impl CasscfHessianResponseOutput {
 pub(super) use fb_mcscf::df_hessian::FIELD_TERMS;
 
 /// One root's three parts by name, in the order
-/// [`CasscfHessianOutput::terms`] holds them: `hessian.json`'s `terms`
-/// keys.
+/// [`HessianOutput::terms`](crate::HessianOutput::terms) holds them:
+/// `hessian.json`'s `terms` keys.
 pub(super) const TERMS: [&str; 3] = ["explicit", "connection", "response"];
 
 /// A state average's root's five parts by name, in the order
-/// [`CasscfHessianOutput::terms`] holds them: E_xy at the Lagrangian, its
-/// z part folded in (the explicit pass takes root I's densities and z's in
+/// [`HessianOutput::terms`](crate::HessianOutput::terms) holds them: E_xy
+/// at the Lagrangian, its z part folded in (the explicit pass takes root I's densities and z's in
 /// one call, so the z part has no piece of its own), then the response's
 /// four ([`super::sa_response`]'s): `hessian.json`'s `terms` keys.
 pub(super) const SA_TERMS: [&str; 5] = [
@@ -189,8 +189,8 @@ pub(super) const SA_TERMS: [&str; 5] = [
 ];
 
 /// A dynamically weighted root's seven parts by name, in the order
-/// [`CasscfHessianOutput::terms`] holds them: [`SA_TERMS`], each at the
-/// mix v, then the W′ and W″ corrections, `dynamic_first` and
+/// [`HessianOutput::terms`](crate::HessianOutput::terms) holds them:
+/// [`SA_TERMS`], each at the mix v, then the W′ and W″ corrections, `dynamic_first` and
 /// `dynamic_second`: `hessian.json`'s `terms` keys.
 pub(super) const DW_TERMS: [&str; 7] = [
     SA_TERMS[0],
@@ -202,16 +202,19 @@ pub(super) const DW_TERMS: [&str; 7] = [
     DYNAMIC_TERMS[1],
 ];
 
-/// The CASSCF Hessian of one root on the host and what the run found of
-/// it: its parts under `[hessian] terms`, its checks, the root and the
-/// weights, with dynamic weights β and the mix v, of a state average z's
-/// record, the CP columns' record and the frequencies.
-pub struct CasscfHessianOutput {
-    pub(super) total: HeapSlab<f64>,
-    pub(super) terms: Option<HeapSlab<f64>>,
-    /// The parts' names, [`TERMS`] of one root, [`SA_TERMS`] of a state
-    /// average's, [`DW_TERMS`] with dynamic weights.
-    pub(super) names: &'static [&'static str],
+/// The CASSCF's part of [`HessianOutput`], `Hessian<Casscf>`'s: the root
+/// and the weights, with dynamic weights β and the mix v, of a state
+/// average z's record, the root's energy, the CASSCF's ‖g‖ and the CP
+/// columns' record, which `hessian.json` records beside the total in place
+/// of the CPHF's. The total, its parts under `[hessian] terms`
+/// ([`HessianOutput::terms`](crate::HessianOutput::terms)), its checks, the root's dipole derivative
+/// (`docs/casscf_hessian.md`, "The dipole derivative": `∂μ_c/∂x = Z_A
+/// δ_kc − d²E/dx dF_c`, E_xF at `DfHessian<Casscf>`'s D^AO and its field
+/// connection plus `casscf_hessian_response`'s field block), the
+/// frequencies and the intensities are the output's own.
+///
+/// [`HessianOutput`]: crate::HessianOutput
+pub struct CasscfHessianRecord {
     pub(super) root: usize,
     pub(super) weights: HeapSlab<f64>,
     /// `[casscf] dynamic_weights_beta` past one root; none otherwise.
@@ -222,50 +225,14 @@ pub struct CasscfHessianOutput {
     /// `casscf_response`'s largest true residual and its products, all of
     /// them; none for one root.
     pub(super) z: Option<(f64, usize)>,
-    pub(super) frequencies: HeapSlab<f64>,
-    pub(super) modes: usize,
-    pub(super) projected: f64,
-    pub(super) asymmetry: f64,
-    pub(super) sum_rule: f64,
     pub(super) energy: f64,
     pub(super) gradient_norm: f64,
     /// The CP columns' products, all of them, largest unreduced residual
     /// and the probe's ρ.
     pub(super) cp: (usize, f64, f64),
-    /// ∂μ_c/∂x at `3 x + c`.
-    pub(super) dipole_derivative: HeapSlab<f64>,
-    /// The IR intensities, a value a coordinate.
-    pub(super) intensities: HeapSlab<f64>,
 }
 
-impl CasscfHessianOutput {
-    /// `d²E/dx dy`, `3 n_atom × 3 n_atom` hartree/bohr², element `(x, y)`
-    /// at `x 3 n_atom + y`: the parts' sum symmetrized, exactly symmetric.
-    #[must_use]
-    pub fn total(&self) -> &[f64] {
-        &self.total
-    }
-
-    /// Under `[hessian] terms`, each part by its name, as summed, before
-    /// symmetrizing; none without. Of one root, summing to the total:
-    /// `explicit` (the one-electron, nuclear, three-center, metric and the
-    /// three cross terms of E_xy), `connection` (E_xy's connection terms,
-    /// `−Σ W S^xy` among them) and `response` (E_xλ λ^y). Of a state
-    /// average's root: `exy` (E_xy at the Lagrangian, z's part folded in),
-    /// `lxlambda_lambda` (L_xλ λ^y, which the total takes with its
-    /// transpose), `root_hessian` (λ^x · ∇²E_I λ^y), `third` (λ^x ·
-    /// T(·, λ^y, z)) and `rotation` (the eliminated pairs'). With dynamic
-    /// weights those five at the mix v and the dynamic z, then
-    /// `dynamic_first` (H′, the W′ cross terms) and `dynamic_second` (H″,
-    /// the W″ term).
-    pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
-        let len = self.total.len().max(1);
-        let names = self.names;
-        self.terms
-            .iter()
-            .flat_map(move |t| names.iter().copied().zip(t.chunks_exact(len)))
-    }
-
+impl CasscfHessianRecord {
     /// The root, 0-based, and `[casscf]`'s weights.
     #[must_use]
     pub fn root(&self) -> (usize, &[f64]) {
@@ -286,51 +253,6 @@ impl CasscfHessianOutput {
     #[must_use]
     pub fn z(&self) -> Option<(f64, usize)> {
         self.z
-    }
-
-    /// The internal modes' wavenumbers, cm⁻¹, ascending, an imaginary one
-    /// negative: `3 n_atom − 6`, `3 n_atom − 5` for a linear molecule.
-    #[must_use]
-    pub fn frequencies(&self) -> &[f64] {
-        &self.frequencies[..self.modes]
-    }
-
-    /// The largest `|H − Hᵀ|` of the parts' sum, which symmetrizing
-    /// discards.
-    #[must_use]
-    pub fn asymmetry(&self) -> f64 {
-        self.asymmetry
-    }
-
-    /// The largest `|Σ_A H[3 A + k][y]|` of [`Self::total`].
-    #[must_use]
-    pub fn sum_rule(&self) -> f64 {
-        self.sum_rule
-    }
-
-    /// The root's dipole moment's derivative by the nuclei
-    /// (`docs/casscf_hessian.md`, "The dipole derivative"), `∂μ_c/∂x =
-    /// Z_A δ_kc − d²E/dx dF_c` in e, element `(x, c)` at `3 x + c`, `x = 3
-    /// A + k`, about the xyz frame's origin: d²E/dx dF_c = E_xF plus
-    /// `casscf_hessian_response`'s field block, E_xF the dipole integrals'
-    /// derivative at `DfHessian<Casscf>`'s D^AO plus its field connection;
-    /// of one root the block is E_xλ λ^F, of a state average's root at
-    /// fixed weights L_xλ λ^F + λ^xᵀ L_λF + λ^xᵀ L_λλ λ^F and each equal
-    /// pair's 2 ℋ^x_Is ℋ^F_Is / (E_I − E_s), at the Lagrangian's relaxed
-    /// D; with dynamic weights those at the mix v and the dynamic z, with
-    /// the W′ and W″ corrections' field block.
-    #[must_use]
-    pub fn dipole_derivative(&self) -> &[f64] {
-        &self.dipole_derivative
-    }
-
-    /// The internal modes' IR intensities (`docs/hessian.md`,
-    /// "Intensities"), km/mol, in [`Self::frequencies`]' order: the
-    /// harmonic analysis's projection of [`Self::dipole_derivative`] on
-    /// the normal modes.
-    #[must_use]
-    pub fn intensities(&self) -> &[f64] {
-        &self.intensities[..self.modes]
     }
 
     /// The root's energy, hartree, and the CASSCF's ‖g‖, to which the

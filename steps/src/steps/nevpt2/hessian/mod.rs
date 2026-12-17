@@ -17,7 +17,7 @@
 //! `nevpt2_hessian` ([`sum`]), the sum, its asymmetry and symmetrized
 //! form, its sum rule and the frequencies. `[hessian]` beside `[nevpt2]`
 //! plans the sum, which reads the rest, and no `nevpt2` energy step and no
-//! `casscf_hessian`. At a QD state the sum takes
+//! `Hessian<Casscf>`. At a QD state the sum takes
 //! `nevpt2_eigenvector_response`'s term (ii) beside the rest
 //! (`docs/nevpt2_hessian.md`, "The QD Hessian").
 //!

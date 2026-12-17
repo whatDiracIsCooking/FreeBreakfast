@@ -29,8 +29,9 @@
 //!   derivative, are charged at any weights, (0.5, 0.5) and (0.4, 0.4,
 //!   0.2) among them, and at `dynamic_weights_beta` (`docs/casscf_hessian.md`,
 //!   "The dipole derivative").
-//! - Refused, each naming what it found: `[hessian]`'s `load` and `write`,
-//!   `InvalidConfig` naming `[casscf_hessian]`; a `[hessian] root` past
+//! - Refused, each naming what it found: `[casscf_hessian]`, folded into
+//!   `[hessian]`, whose `load` and `write` are the CASSCF Hessian's,
+//!   `InvalidConfig` naming `[hessian]`; a `[hessian] root` past
 //!   the last root, other than `[gradient] root` beside it, or beside
 //!   `[scf]` (the RHF Hessian), `InvalidConfig` naming the key; and a
 //!   `[df_hessian] cross_pair_threshold`, whose screen is the SCF's
@@ -235,9 +236,11 @@ fn planned_from(tables: &str) -> Result<Plan<MainBus>> {
     Ok(plan)
 }
 
-/// `[hessian]` beside `[casscf]` plans the CASSCF Hessian's steps alone.
+/// `[hessian]` beside `[casscf]` plans the CASSCF Hessian's steps alone,
+/// its `hessian` `Hessian<Casscf>`, whose `write` is `[hessian]`'s.
 #[test]
 fn hessian_beside_casscf_plans_the_three_steps() {
+    planned("", "write = false\n").expect("[hessian] write beside [casscf]");
     let plan = planned("", "terms = true\n").expect("the plan");
     let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
     println!("{names:?}");
@@ -246,13 +249,13 @@ fn hessian_beside_casscf_plans_the_three_steps() {
         "casscf",
         "df_hessian",
         "casscf_hessian_response",
-        "casscf_hessian",
+        "hessian",
     ] {
         assert!(names.contains(&step), "{step} is planned: {names:?}");
     }
     for step in [
         "hessian_response",
-        "hessian",
+        "response_hessian",
         "df_gradient",
         "casscf_response",
     ] {
@@ -261,7 +264,7 @@ fn hessian_beside_casscf_plans_the_three_steps() {
     let one = planned("dynamic_weights_beta = 3.0\n", "").expect("the plan");
     let names: Vec<&str> = one.edges().into_iter().map(|(n, _)| n).collect();
     assert!(
-        names.contains(&"casscf_hessian") && !names.contains(&"casscf_response"),
+        names.contains(&"hessian") && !names.contains(&"casscf_response"),
         "one root at dynamic_weights_beta: {names:?}"
     );
     for weights in ["[0.7, 0.3]", "[0.5, 0.5]", "[0.4, 0.4, 0.2]", "beta"] {
@@ -273,7 +276,7 @@ fn hessian_beside_casscf_plans_the_three_steps() {
         let plan = planned(&casscf, "root = 1\n").expect("the plan");
         let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();
         println!("{weights}: {names:?}");
-        for step in ["casscf_response", "casscf_hessian"] {
+        for step in ["casscf_response", "hessian"] {
             assert!(names.contains(&step), "{step} is planned: {names:?}");
         }
         // The field's columns run, and are charged, at any weights, the
@@ -324,9 +327,9 @@ fn the_refusals_beside_hessian_name_what_they_found() {
     let sa = format!("[casscf]\nncas = 4\nnelecas = 4\n{distinct}");
     for (tables, kind, names) in [
         (
-            planned_text("", "write = true\n"),
+            planned_text("", "[casscf_hessian]\nwrite = true\n"),
             ErrorKind::InvalidConfig,
-            "[casscf_hessian]",
+            "[casscf_hessian] is now [hessian]",
         ),
         (
             planned_text(distinct, "root = 2\n"),

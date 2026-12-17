@@ -194,7 +194,7 @@ fn sum_parts(out: &mut Nevpt2HessianOutput, view: &View<'_, MainBus, Nevpt2Hessi
     let stage = scope!("one-electron terms");
     #[allow(
         clippy::disallowed_macros,
-        reason = "the five host terms, 3 n_atom × 3 n_atom each, as casscf_hessian's"
+        reason = "the five host terms, 3 n_atom × 3 n_atom each, as Hessian<Casscf>'s"
     )]
     let mut host = vec![0.0; 5 * x * x];
     {
