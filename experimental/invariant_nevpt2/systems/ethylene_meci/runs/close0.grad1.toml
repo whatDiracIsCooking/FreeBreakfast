@@ -1,0 +1,21 @@
+output = "close0.grad1"
+
+[molecule]
+xyz = "../geoms/close0.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 2
+nelecas = 2
+nroots = 3             # three singlets, equal weights (the default)
+conv_tol_grad = 1e-8
+response_tolerance = 1e-10
+
+[gradient]
+root = 1
+write = true

@@ -1,0 +1,4 @@
+runs/*/
+runs/*.log
+cas44/runs/*/
+cas44/runs/*.log
