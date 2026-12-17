@@ -467,7 +467,8 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
 /// `[mp2_df_gradient]`, `[ccsd_df_gradient]` and `[casscf_df_gradient]`
 /// are `[df_gradient]`, and `[mp2_gradient]`, `[ccsd_gradient]` and
 /// `[casscf_gradient]` are `[gradient]`, whose `load` and `write` parse
-/// under each method, and `[mp2_df_hessian]` is `[df_hessian]`.
+/// under each method, and `[mp2_df_hessian]` and, under `[casscf]`,
+/// `[casscf_df_hessian]` are `[df_hessian]`.
 #[test]
 fn each_folded_table_is_refused_naming_the_propertys_table() {
     for method in ["[mp2]\n", "[ccsd]\n", "[casscf]\nncas = 4\nnelecas = 4\n"] {
@@ -487,6 +488,7 @@ fn each_folded_table_is_refused_naming_the_propertys_table() {
             ("nevpt2_nac", "nac"),
             ("mp2_df_hessian", "df_hessian"),
             ("mp2_hessian", "hessian"),
+            ("casscf_df_hessian", "df_hessian"),
         ] {
             let error = Config::parse(&format!("{base}[{old}]\n"), &dir()).unwrap_err();
             let line = base.matches('\n').count() + 1;
@@ -687,7 +689,7 @@ fn a_run_is_its_tables() {
         (
             "casscf_dw_hessian",
             format!(
-                "{scf} hessian_shell casscf casscf_response casscf_df_hessian \
+                "{scf} hessian_shell casscf casscf_response df_hessian \
                  casscf_hessian_response casscf_hessian"
             ),
         ),
@@ -702,7 +704,7 @@ fn a_run_is_its_tables() {
         (
             "casscf_hessian",
             format!(
-                "{scf} hessian_shell casscf casscf_df_hessian casscf_hessian_response \
+                "{scf} hessian_shell casscf df_hessian casscf_hessian_response \
                  casscf_hessian"
             ),
         ),
@@ -720,7 +722,7 @@ fn a_run_is_its_tables() {
         (
             "casscf_sa_hessian",
             format!(
-                "{scf} hessian_shell casscf casscf_response casscf_df_hessian \
+                "{scf} hessian_shell casscf casscf_response df_hessian \
                  casscf_hessian_response casscf_hessian"
             ),
         ),
@@ -768,7 +770,7 @@ fn a_run_is_its_tables() {
         (
             "nevpt2_hessian",
             format!(
-                "{scf} hessian_shell casscf nevpt2_response casscf_df_hessian \
+                "{scf} hessian_shell casscf nevpt2_response df_hessian \
                  casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
                  nevpt2_hessian"
             ),
@@ -786,7 +788,7 @@ fn a_run_is_its_tables() {
         (
             "qd_nevpt2_dw_hessian",
             format!(
-                "{scf} hessian_shell casscf nevpt2_response casscf_response casscf_df_hessian \
+                "{scf} hessian_shell casscf nevpt2_response casscf_response df_hessian \
                  casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
                  nevpt2_eigenvector_response nevpt2_hessian"
             ),
@@ -811,7 +813,7 @@ fn a_run_is_its_tables() {
         (
             "qd_nevpt2_hessian",
             format!(
-                "{scf} hessian_shell casscf nevpt2_response casscf_response casscf_df_hessian \
+                "{scf} hessian_shell casscf nevpt2_response casscf_response df_hessian \
                  casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
                  nevpt2_eigenvector_response nevpt2_hessian"
             ),

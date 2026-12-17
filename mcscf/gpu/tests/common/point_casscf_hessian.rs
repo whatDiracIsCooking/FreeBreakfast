@@ -8,7 +8,7 @@
 //!
 //! - **E_xy** ([`Parts::exy`]): `df_hessian::body` at the point's C,
 //!   root and h, one root of weight 1 and no multipliers
-//!   (`casscf_df_hessian`'s `compute`), its seven pieces with
+//!   (the CASSCF's `df_hessian`'s `compute`), its seven pieces with
 //!   `fb_integrals_host::df_hessian::whole_terms`' five host terms at its
 //!   D, W and W_PQ summed by `df_hessian::total` (`casscf_hessian`'s
 //!   `exy`, explicit plus connection).
@@ -75,7 +75,7 @@ impl<E: Sync> FirstDerivatives for Built<'_, E> {
 }
 
 /// The manager's least for the body's calls past the point's
-/// ([`super::reference_point::least`]), as `casscf_df_hessian` demands
+/// ([`super::reference_point::least`]), as the CASSCF's `df_hessian` demands
 /// them at one root on one GPU: the active space, the Fock's pass, the
 /// derivative and its J/K over every atom in one run, the explicit pass
 /// and the connection.

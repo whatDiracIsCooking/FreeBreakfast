@@ -1,6 +1,6 @@
 //! `casscf_hessian` (`docs/casscf_hessian.md`, "Steps"), a host step and
 //! gpu0's eigensolve: the host's one-electron, overlap, metric and
-//! nuclear terms at `casscf_df_hessian`'s D, W and W_PQ, the sum with its
+//! nuclear terms at `DfHessian<Casscf>`'s D, W and W_PQ, the sum with its
 //! device pieces and `casscf_hessian_response`'s response, its asymmetry
 //! and symmetrized form, its sum rule, the dipole derivative, and the
 //! harmonic analysis with the IR intensities.
@@ -23,6 +23,8 @@
 //! on the total it read, the intensities from the `dipole_derivative` it
 //! read. A load beside `[hessian] terms` is refused at setup.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
@@ -30,7 +32,6 @@ use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian::whole_terms;
 use fb_mcscf::df_hessian::{self, total};
 
-use super::df::CasscfDfHessianStep;
 pub use super::files::CasscfHessianOutput;
 use super::files::{DW_TERMS, SA_TERMS, TERMS};
 use super::response::CasscfHessianResponseStep;
@@ -40,6 +41,8 @@ use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::root;
+use crate::steps::densities::Casscf;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::hessian::{ORIGIN, harmonic_layout};
 use crate::steps::hessian_response::DIPOLE;
@@ -55,7 +58,7 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis};
 /// ```
 ///
 /// E_xy (of a state average's root L_xy, E_xy at the Lagrangian with z's
-/// part folded in) `casscf_df_hessian`'s device pieces and, on the host
+/// part folded in) `DfHessian<Casscf>`'s device pieces and, on the host
 /// pool, `Σ D (T + V)^xy`, `−Σ W S^xy`, `Σ W_PQ (P|Q)^xy` and V_nn^xy at
 /// its D, W and W_PQ; the response `casscf_hessian_response`'s, E_xλ λ^y
 /// or the root's four terms summed; each `3 n_atom × 3 n_atom` at
@@ -78,7 +81,7 @@ impl Step<MainBus> for CasscfHessianStep {
     type Reads = (
         CasscfStep,
         Option<CasscfResponseStep>,
-        CasscfDfHessianStep,
+        DfHessian<Casscf>,
         CasscfHessianResponseStep,
     );
     type Request = ();
@@ -229,7 +232,7 @@ fn analyse(
 
 /// The parts' sum into `out`, the parts under `[hessian] terms`, its
 /// asymmetry, its symmetrized form and its sum rule: the step's work
-/// before the harmonic analysis. The host terms at `casscf_df_hessian`'s
+/// before the harmonic analysis. The host terms at `DfHessian<Casscf>`'s
 /// D, W and W_PQ are [`whole_terms`]', the rest
 /// [`fb_mcscf::df_hessian::total`]'s over them, its pieces and
 /// `casscf_hessian_response`'s response.
@@ -241,7 +244,7 @@ fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessi
     let aux = aux_basis::<CasscfHessianStep>(shared)?;
     let x = 3 * shared.dims.n_atom;
     let (df, response) = (
-        view.read(CasscfDfHessianStep),
+        view.read(DfHessian::<Casscf>(PhantomData)),
         view.read(CasscfHessianResponseStep),
     );
     let stage = scope!("one-electron terms");
@@ -284,14 +287,14 @@ fn sum_parts(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessi
 }
 
 /// The dipole derivative into `out` ([`CasscfHessianOutput::dipole_derivative`]):
-/// [`fb_mcscf::df_hessian::dipole_derivative`] at `casscf_df_hessian`'s
+/// [`fb_mcscf::df_hessian::dipole_derivative`] at `DfHessian<Casscf>`'s
 /// D^AO (at a state average the Lagrangian's relaxed D, so with z's part
 /// in, with dynamic weights the mix v's), its field connection and
 /// `casscf_hessian_response`'s field block.
 fn dipole_derivative(out: &mut CasscfHessianOutput, view: &View<'_, MainBus, CasscfHessianStep>) {
     let shared = view.shared();
     let (df, response) = (
-        view.read(CasscfDfHessianStep),
+        view.read(DfHessian::<Casscf>(PhantomData)),
         view.read(CasscfHessianResponseStep),
     );
     let _dipole = scope!("dipole derivative");

@@ -1,4 +1,4 @@
-//! A state average's root in `casscf_df_hessian` (`docs/casscf_hessian.md`,
+//! A state average's root in the CASSCF's `df_hessian` (`docs/casscf_hessian.md`,
 //! "The state-averaged Hessian"), moved from `fb-steps`'
 //! `casscf/hessian/root.rs` (#3661): its tenants past the step's own
 //! ([`RootSpans::new`]), and its passes after the derivative's walk,

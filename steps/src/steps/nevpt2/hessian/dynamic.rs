@@ -6,6 +6,8 @@
 //! the two corrections, `dynamic_first` and `dynamic_second`
 //! ([`Weights::corrections`]), in the coordinates as the product is.
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::Result;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::hessian::{Coordinates, dynamic_first, dynamic_second};
@@ -20,8 +22,9 @@ use super::weight_slot_off;
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::corrections_off;
-use crate::steps::casscf::hessian::df::CasscfDfHessianStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
+use crate::steps::densities::Casscf;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
 /// A dynamically weighted QD state's weight terms over `n` roots and `x`
@@ -66,7 +69,10 @@ impl Weights {
         if !(quasi && options.dynamic_weights_beta.is_some()) {
             return Ok(None);
         }
-        let (casscf, df) = (view.read(CasscfStep), view.read(CasscfDfHessianStep));
+        let (casscf, df) = (
+            view.read(CasscfStep),
+            view.read(DfHessian::<Casscf>(PhantomData)),
+        );
         let cp = view.read(CasscfHessianResponseStep);
         let at = (df.energy_x(), cp.g_lambda());
         Weights::new(options.dynamic_weights()?, casscf.energies(), at, x).map(Some)
@@ -81,7 +87,7 @@ impl Weights {
 
     /// The weight terms at `[casscf] dynamic_weights_beta` (`dw`, none
     /// where the control turns the corrections off), the roots'
-    /// `energies`, `casscf_df_hessian`'s E_s^(x) + V_nn^x (`energy_x`, the
+    /// `energies`, `DfHessian<Casscf>`'s E_s^(x) + V_nn^x (`energy_x`, the
     /// field's three past the Cartesians) and `casscf_hessian_response`'s
     /// g_s·λ^x (`g_lambda`), over `x` Cartesians.
     ///

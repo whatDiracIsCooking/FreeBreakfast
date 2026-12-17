@@ -51,7 +51,7 @@
 //! The page refuses two converged weights within the rotation tolerance
 //! (`docs/nevpt2_hessian.md`, "Dynamic weights"), so the reference's
 //! β = 1e-9 `zero` case, whose weights are equal to 1e-16, is refused by
-//! `casscf_df_hessian` and is not run.
+//! `DfHessian<Casscf>` and is not run.
 //!
 //! Every case is a cc-pVDZ chain to the Hessian, slow
 //! (`docs/testing.md`, "Slow cases").

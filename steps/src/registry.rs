@@ -413,7 +413,7 @@ steps! {
     gradient::sum::Gradient<Casscf>,
     nac::Nac<Casscf>,
     nac::Nac<Nevpt2>,
-    casscf::hessian::df::CasscfDfHessianStep,
+    hessian::df::DfHessian<Casscf>,
     casscf::hessian::response::CasscfHessianResponseStep,
     casscf::hessian::sum::CasscfHessianStep,
     nevpt2::hessian::response::Nevpt2HessianResponseStep,

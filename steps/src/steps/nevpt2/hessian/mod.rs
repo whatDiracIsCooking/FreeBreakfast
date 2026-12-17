@@ -2,7 +2,7 @@
 //! (`docs/nevpt2_hessian.md`, "Steps", "The single-state assembly"), in
 //! the coordinates `[hessian] coordinates` gives, the Cartesians without
 //! it, and reported in Cartesians: E_cas's share is the state-specific
-//! CASSCF Hessian's steps as they stand, `casscf_df_hessian` and
+//! CASSCF Hessian's steps as they stand, `DfHessian<Casscf>` and
 //! `casscf_hessian_response` at one root, with its CP columns λ^x kept;
 //! then `nevpt2_hessian_response` ([`response`]), on gpu0 under the
 //! manager's lock, every NEVPT2 part but the skeleton (the Z terms at

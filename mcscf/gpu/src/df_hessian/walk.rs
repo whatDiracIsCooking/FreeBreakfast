@@ -1,4 +1,4 @@
-//! Where `casscf_df_hessian`'s derivative runs write
+//! Where the CASSCF's `df_hessian`'s derivative runs write
 //! (`docs/casscf_hessian.md`, "Steps"), moved from `fb-steps`'
 //! `casscf/hessian/walk.rs` (#3791): one root's run into the step's
 //! stacks ([`HessianStacks`]); a state average's at fixed weights the
@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use crate::derivative::Stacks;
 
-/// The step's stacks, `casscf_df_hessian`'s `Output`'s, as the runs
+/// The step's stacks, the CASSCF's `df_hessian`'s `Output`'s, as the runs
 /// write and the fold reads them: each `3 n_atom + 3` columns
 /// ([`stack_columns`](super::stack_columns)), the field's three last.
 pub struct HessianStacks<'s> {

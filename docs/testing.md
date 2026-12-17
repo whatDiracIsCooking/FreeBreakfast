@@ -441,7 +441,7 @@ milestone (the "measured too small to pay" rows):
 | `ccsd_gradient_device` | 27.1 | 9 (0) | ccsd_df_gradient ×6 | - | 11 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668); three cases measured too small to pay (0.91 s on the gfx1200, 2026-12-17; the carbon monoxide a slow case) (#3823) |
 | `mp2_hessian_device` | 23.6 | 12 (5) | mp2_df_hessian ×1, mp2_hessian ×6 | - | 23 | STAYS: measured too small to pay (~0 s since #4103: its reference cases past the chain run are slow cases), fixture cost committed U^x and an fb-mp2 harness (#3831, #3873) |
 | `nevpt2_device` | 23.6 | 7 (0) | casci ×3, casscf ×3 | - | 6 | converted to fb-mcscf (#3606) |
-| `casscf_hessian_device` | 20.4 | 8 (4) | casscf_df_hessian ×1, casscf_hessian_response ×2 | fb_mcscf ×8 (bare) | 6 | converted, partly: its averages with z to fb-mcscf's `casscf_hessian_roots_device` (#3889), its body to `fb_mcscf::df_hessian::body` (#3886); STAYS for the stretched water's state-specific chain run and the state-averaged one, the partly equal average's root 0, whose every root's numbers are fb-mcscf's since its case carries z (#3894), and E_xy with the run width, a slow case, for the step's width at the least `[eri] mem_per_gpu` and its round trip, the width's arithmetic fb-mcscf's (#3875) |
+| `casscf_hessian_device` | 20.4 | 8 (4) | df_hessian ×1, casscf_hessian_response ×2 | fb_mcscf ×8 (bare) | 6 | converted, partly: its averages with z to fb-mcscf's `casscf_hessian_roots_device` (#3889), its body to `fb_mcscf::df_hessian::body` (#3886); STAYS for the stretched water's state-specific chain run and the state-averaged one, the partly equal average's root 0, whose every root's numbers are fb-mcscf's since its case carries z (#3894), and E_xy with the run width, a slow case, for the step's width at the least `[eri] mem_per_gpu` and its round trip, the width's arithmetic fb-mcscf's (#3875) |
 | `nevpt2_qd_device` | 16.3 | 4 (0) | casscf ×4 | - | 3 | converted to fb-mcscf (#3606) |
 | `eri_host` | 11.8 | 15 (0) | - | fb_integrals ×4 (bare) | 1 | moved: its direct-call cases to fb-integrals' host binary (#3608) |
 | `gradient_device` | 11.7 | 8 (1) | gradient ×6, hessian_response ×2 | - | 2 | STAYS: its subject is the SCF itself, beside the gradient's one chain run (#3640) |
@@ -479,7 +479,7 @@ milestone (the "measured too small to pay" rows):
 | `rohf_ediis_device` | 0.6 | 2 (0) | scf ×2 | - | 2 | STAYS: its subject is the SCF itself (#3640) |
 | `recorded_device` | 0.4 | 3 (1) | scf ×3 | - | 5 | STAYS: the recorded references, a wrapper facility |
 | `casscf_dw_gradient_device` | 0.0 | 4 (4) | casscf_gradient ×2, casscf_nac ×2 | - | 3 | STAYS: measured too small to pay (~0 s, slow cases), fixture cost a dynamically weighted harness arm (#3683, #3878) |
-| `casscf_dw_hessian_device` | 0.0 | 3 (3) | casscf_df_hessian ×1 | fb_mcscf ×2 (bare) | 9 | KEPT, #3883: the λ₀ control's `DynamicWeights::jacobian` is a direct call (#3687, #3691) |
+| `casscf_dw_hessian_device` | 0.0 | 3 (3) | df_hessian ×1 | fb_mcscf ×2 (bare) | 9 | KEPT, #3883: the λ₀ control's `DynamicWeights::jacobian` is a direct call (#3687, #3691) |
 
 Within the rule, with their seconds: `examples` 86.1, `cubic_files_device` 16.8, `step_tables_host` 12.2, `casscf_gradient_files_device` 10.5, `write_host` 9.8, `scf_files_device` 7.0, `mp2_hessian_amplitudes_device` 6.8, `steps_host` 6.5, `multipoles_host` 5.9, `mp2_df_hessian_device` 5.6, `hessian_files_device` 5.2, `cubic_response_device` 5.2, `mp2_hessian_response_device` 5.0, `explicit_orbital_hessian_device` 4.7, `eri_files_device` 4.6, `gradient_files_device` 4.5, `hessian_host` 3.7, `scf_files_host` 3.6, `hessian_response_files_device` 3.4, `mp2_hessian_scopes_device` 3.4, `hessian_shell_device` 3.0, `step_files_host` 3.0, `stability_host` 2.2, `write_device` 2.0, `multipoles_device` 2.0, `orthogonalizer_metric_files_device` 2.0, `rohf_unwritten_device` 1.7, `one_electron_gradient_device` 1.7, `mp2_hessian_host` 1.7, `localization_files_device` 1.7, `casscf_gradient_host` 1.5, `nevpt2_gradient_host` 1.3, `schwarz_device` 1.3, `multipoles_mp2_device` 1.3, `step_files_device` 1.3, `df_gradient_device` 1.2, `guess_device` 1.2, `nevpt2_host` 1.1, `ccsd_host` 1.1, `mp2_host` 1.1, `ccsd_lambda_host` 1.0, `mp2_density_device` 1.0, `gradient_gpus` 0.9, `mp2_gradient_steps_host` 0.8, `orbital_signs_device` 0.8, `mp2_phase_scopes_device` 0.8, `eom_host` 0.8, `host_waits_device` 0.8, `localization_device` 0.8, `chain_host` 0.8, `mp2_df_hessian_host` 0.7, `guess_files_host` 0.6, `mp2_gradient_scopes_device` 0.6, `leak_device` 0.6, `core_hamiltonian_files_device` 0.6, `mp2_density_host` 0.6, `conventional_host` 0.5, `mp2_hessian_amplitudes_host` 0.5, `casscf_hessian_host` 0.4, `ccsd_density_host` 0.4, `chain_vram` 0.4, `ccsd_scopes_device` 0.4, `ccsd_gradient_host` 0.4, `controls_device` 0.3, `casscf_host` 0.2, `mp2_hessian_response_host` 0.2, `casci_host` 0.2, `ccsd_response_host` 0.2, `gradient_files_host` 0.1, `casscf_nac_host` 0.1, `cubic_reference_guard` 0.0, `ccsd_gradient_reference_host` 0.0, `ccsd_reference_host` 0.0, `clique_threads` 0.0, `mp2_gradient_host` 0.0, `steps_threads` -.
 
@@ -2110,7 +2110,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   is its fast representative.
 - `fb-steps`' `the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares`
   (`tests/device/nevpt2_hessian_device.rs`), QD state 0's
-  `casscf_df_hessian` at `nevpt2_response`'s ρ and multipliers with ζ's
+  the CASSCF's `df_hessian` at `nevpt2_response`'s ρ and multipliers with ζ's
   shares, and `casscf_hessian_response`'s CP columns alone, on
   `h2co_skew_ccpvdz_sa3`, each written file within 1e-12 of the step's
   `Output` (#4126), one chain, 77 s on the RTX 3080 in debug; H4's state
@@ -2201,7 +2201,7 @@ item's case its first name after the crate, which `fb-doc-check`'s
   u = 0 control; `stretched_water_dynamic_weights_correction` is its
   fast representative.
 - `fb-steps`' `skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient`
-  (`tests/device/casscf_dw_hessian_device.rs`), `casscf_df_hessian` at
+  (`tests/device/casscf_dw_hessian_device.rs`), the CASSCF's `df_hessian` at
   `[casscf] dynamic_weights_beta = 3` over the skew H₂CO's two roots, each
   root a run from `dw_casscf_derivatives.json`'s orbitals and CI, its
   gradient through z against `dw_casscf_hessian.json`'s;

@@ -42,8 +42,8 @@ own, and three a Hessian's.
 
 The Hessian's are `one_electron_hessian`, `df_hessian` and `hessian` over
 the SCF and MP2 (`Hessian<M>`, #3937), and
-`casscf_df_hessian`, `casscf_hessian_response` and `casscf_hessian` under
-the CASSCF ([`hessian.md`](hessian.md), "Steps";
+`df_hessian` (`DfHessian<Casscf>`, an impl of its own, #3939),
+`casscf_hessian_response` and `casscf_hessian` under the CASSCF ([`hessian.md`](hessian.md), "Steps";
 [`mp2_hessian.md`](mp2_hessian.md), "Steps";
 [`casscf_hessian.md`](casscf_hessian.md), "Steps"). The sums repeat the
 same loop over the same terms, and the integral-side steps are bound to
@@ -56,11 +56,11 @@ State: `Densities<M>` and `OneElectronGradient<M>` built for the SCF, MP2
 and CCSD (#3930), `DfGradient<M>` for the SCF, MP2 and CCSD (#3931),
 `Multipoles<M>` for the SCF and MP2 (#3933), `Gradient<M>` for the SCF,
 MP2 and CCSD (#3934), `DfHessian<M>` and `OneElectronHessian<M>` for the
-SCF (#3935) and MP2 (#3954), `Densities<M>`, `OneElectronGradient<M>`, `DfGradient<M>`
+SCF (#3935) and MP2 (#3954), `DfHessian<M>` for the CASSCF (#3939), `Densities<M>`, `OneElectronGradient<M>`, `DfGradient<M>`
 and `Gradient<M>` for the CASSCF, NEVPT2's gradient through them
 (#3936), `Nac<M>` for the CASSCF and NEVPT2 (#3938), `Hessian<M>` for
 the SCF and MP2 (#3937), `Cubic<Scf>` (#3964); the rest not built
-(#3939). The spelling is
+(#4392, #4393). The spelling is
 probed: `steps/tests/host/property_traits_host.rs` compiles it against
 `fb_core_gpu::flow`'s real `Step` and `Bus` and runs it ("The probe",
 below).
@@ -143,16 +143,16 @@ and `Hessian<Casscf>` behind `nevpt2_response` (the gradient built,
 
 **The tables fold.** `[mp2_gradient]`, `[ccsd_gradient]` and
 `[casscf_gradient]` fold into `[gradient]`, `[mp2_df_gradient]`,
-`[ccsd_df_gradient]` and `[casscf_df_gradient]` into `[df_gradient]`, `[mp2_df_hessian]` into
-`[df_hessian]`, `[mp2_hessian]` and `[casscf_hessian]` into `[hessian]`,
+`[ccsd_df_gradient]` and `[casscf_df_gradient]` into `[df_gradient]`,
+`[mp2_df_hessian]` and `[casscf_df_hessian]` into `[df_hessian]`, `[mp2_hessian]` and `[casscf_hessian]` into `[hessian]`,
 and `[nevpt2_nac]` into `[nac]`: each old name refused by name, the
 message giving the new one, as a moved key is ([`step.md`](step.md), "A
 key lives with its step"). Each folded table ends one of rule 1's listed
 exceptions ([`step.md`](step.md), "The four rules"). Built for
 `[df_gradient]` (#3931), for `[mp2_gradient]` and `[ccsd_gradient]`
 (#3934), for `[casscf_gradient]` and `[casscf_df_gradient]` (#3936),
-for `[nevpt2_nac]` (#3938), for `[mp2_df_hessian]` (#3954), and for
-`[mp2_hessian]` (#3937).
+for `[nevpt2_nac]` (#3938), for `[mp2_df_hessian]` (#3954), for
+`[mp2_hessian]` (#3937), and for `[casscf_df_hessian]` (#3939).
 
 ### The refusal
 
@@ -302,8 +302,9 @@ so nothing first-order crosses the bus; and its group 0 term.
 
 State: stage 4 built (#3932, on #3927's move); `DfHessian<M>` and
 `OneElectronHessian<M>` built for the SCF (#3935) and MP2 (#3954, its
-hook reading `df_gradient`'s kept cross sides, #3953); `Hessian<M>`
-built for the SCF and MP2 (#3937).
+hook reading `df_gradient`'s kept cross sides, #3953); `DfHessian<Casscf>`
+an impl of its own (#3939); `Hessian<M>` built for the SCF and MP2
+(#3937).
 
 - **Stage 4 of `hessian_response` is the SCF's own gpu0 step**,
   `response_hessian` under `[scf.response_hessian]`, with scratch of its
@@ -371,7 +372,7 @@ contract no second method fills. `Cubic<Scf>` is its target.
 | `OneElectronGradient<M>` | blanket | blanket | blanket | blanket | as the CASSCF |
 | `DfGradient<M>` | own: one `gradient` call at factors | own: two transforms and Γ, then the stores-form twin | own: `gradient_stores` | own: `EriManager::active_space`, the RDMs and the generalized Fock, then `gradient_stores` | as the CASSCF |
 | `Gradient<M>` | blanket | blanket, its hook the response residual | blanket, its hook `lambda_update` and `response_residual` | own: the root, the weights, the dynamic weights, a coupling's terms, NEVPT2's record | as the CASSCF |
-| `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | none | own (#3939) | own, with the NEVPT2 Hessian's steps |
+| `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | none | own: `DfHessian<Casscf>`, the walk and E_xy's pieces past the hook (built, #3939); `Hessian<M>` `casscf_hessian` (#4392) | own, with the NEVPT2 Hessian's steps |
 | `Multipoles<M>` | own | own | none | none | none |
 | `Nac<M>` | none | none | none | own | own: the QD coupling |
 | `Cubic<M>` | own | none | none | none | none |
@@ -398,5 +399,7 @@ A "none" is the refusal's ("The refusal", above).
 | The CASSCF and NEVPT2 gradients | #3936 (built) |
 | `Hessian<M>` for the SCF and MP2 | #3937 (built) |
 | `Nac<M>` | #3938 (built) |
-| The CASSCF Hessian | #3939 |
+| The CASSCF's `DfHessian<Casscf>`, `[casscf_df_hessian]` folded | #3939 (built) |
+| The CASSCF's `Hessian<Casscf>`, `[casscf_hessian]` folded | #4392 |
+| NEVPT2's Hessian as `Hessian<Casscf>` behind `nevpt2_response` | #4393 |
 | Rule 1's exceptions gone, every row enforced, the timing check | #3940 |

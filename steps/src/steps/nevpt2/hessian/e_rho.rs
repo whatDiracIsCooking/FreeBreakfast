@@ -6,7 +6,7 @@
 //! [`share`](fb_mcscf::nevpt2::hessian_share::share) over the CASSCF's
 //! relaxed operator at ρ's RDMs and Fock moved to ρ
 //! ([`RelaxedHessian::at_weights`]). Its third place, E_xy at ρ, is
-//! `casscf_df_hessian`'s explicit pass.
+//! `DfHessian<Casscf>`'s explicit pass.
 
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
@@ -120,7 +120,7 @@ pub(super) struct Reused<'s, 'l> {
 /// `a k + b` over x's `k` Cartesian columns, hartree/bohr²: x is `(x_o,
 /// x_c, x_t)`, the CP columns' orbital and CI parts and every pair's θ
 /// (`third_derivative`'s layout at every pair), `count` pairs and `rows`
-/// CI rows a column; `rhs` the CP right-hand side at ρ, `casscf_df_hessian`'s
+/// CI rows a column; `rhs` the CP right-hand side at ρ, `DfHessian<Casscf>`'s
 /// root stacks there, `[orbital, ci, theta]` a column a coordinate (Θ
 /// every pair r < s, zero where ρ's two weights are equal), of which the
 /// first `k` columns are read. ρ is `rho`, the QD state's diag W, the

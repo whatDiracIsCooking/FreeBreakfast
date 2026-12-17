@@ -1,4 +1,4 @@
-//! `casscf_df_hessian`'s body (`docs/casscf_hessian.md`, "Steps", "The
+//! The CASSCF's `df_hessian`'s body (`docs/casscf_hessian.md`, "Steps", "The
 //! state-specific Hessian", "The state-averaged Hessian"), moved from
 //! `fb-steps`' `casscf/hessian/{body,tenants}.rs` (#3886): its scratch on
 //! gpu0 ([`BodySpans`]) and the body itself ([`body`]), the active space,
@@ -365,7 +365,7 @@ pub struct BodyOut<'a> {
     pub store: (&'a mut [f64], &'a mut [f64]),
 }
 
-/// `casscf_df_hessian`'s body on gpu0 under the manager's lock and every
+/// The CASSCF's `df_hessian`'s body on gpu0 under the manager's lock and every
 /// GPU's, its scratch `spans` carved from `scratch` (`docs/casscf_hessian.md`,
 /// "The state-specific Hessian", "The state-averaged Hessian"): refuses
 /// a state average whose eliminated pairs' gaps close

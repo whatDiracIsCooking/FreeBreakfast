@@ -4,6 +4,8 @@
 //! W = R_P R_Pᵀ from the state's H_eff eigenvector, and ζ's xx share over
 //! the Cartesians' columns at ζ's folded transition RDMs.
 
+use std::marker::PhantomData;
+
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
@@ -29,9 +31,10 @@ use crate::bus::MainBus;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::hessian::df::CasscfDfHessianStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::nevpt2::tenants::space;
@@ -279,7 +282,7 @@ pub(super) fn zeta_xx(
 /// order from `cp` (`docs/nevpt2_hessian.md`, "The QD Hessian"): E_ρ's
 /// L_Ax (`cp`) and L_xx (`root_hessian`) by [`e_rho::places`] at the
 /// Lagrangian's mix (at dynamic weights v, its L_xx one-hot), and ζ's
-/// three shares (`zeta`), `casscf_df_hessian`'s ∂²T/∂R∂R and ∂²T/∂R∂λ
+/// three shares (`zeta`), `DfHessian<Casscf>`'s ∂²T/∂R∂R and ∂²T/∂R∂λ
 /// against x in both orders, then the xx share by [`zeta_xx`]; each `k ×
 /// k` row-major at `a k + b`, Cartesian. Past the step's sigma and
 /// strings, `active` is the core energy and the active-space integrals at
@@ -312,7 +315,7 @@ pub(super) fn own_parts(
     let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
     let (lagrangian, df) = (
         view.read(Nevpt2ResponseStep),
-        view.read(CasscfDfHessianStep),
+        view.read(DfHessian::<Casscf>(PhantomData)),
     );
     let manager = view.read(EriStep);
     let manager = manager.fitted()?;

@@ -6,6 +6,8 @@
 //! dynamic weights at `nevpt2_response`'s z, mix and roots' solves, its
 //! Woodbury term, g_s·λ^x and each root's D_x a_r (#4229).
 
+use std::marker::PhantomData;
+
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::{DeviceSlice, part};
@@ -13,7 +15,6 @@ use fb_core_gpu::flow::{Held, View};
 use fb_mcscf::df_hessian::{CpInputs, CpOutput, CpStacks, CpZ, cp_columns, cp_layout, cp_response};
 
 use super::beside_qd;
-use super::df::CasscfDfHessianStep;
 use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
 use super::tenants::{atoms, every_first};
@@ -23,8 +24,10 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::ORIGIN;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
@@ -39,7 +42,10 @@ pub(super) fn compute(
     let dims = &shared.dims;
     let (space, _) = space_of(shared)?;
     let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
-    let (eri, stacks) = (view.read(EriStep), view.read(CasscfDfHessianStep));
+    let (eri, stacks) = (
+        view.read(EriStep),
+        view.read(DfHessian::<Casscf>(PhantomData)),
+    );
     let z = view.read_optional(CasscfResponseStep);
     // Beside a QD [nevpt2] with dynamic weights its Lagrangian's z, mix
     // and roots' solves in casscf_response's place.

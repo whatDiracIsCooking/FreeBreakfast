@@ -60,7 +60,7 @@
 //! (`fb_steps::DERIVATIVE_STACKS_CAP`): the run again under a cap on the
 //! derivative stacks that holds one root's stacks and the roots' scalars
 //! and not every root's (H₂CO's stacks are far under the host cap's MiB):
-//! `casscf_df_hessian` walks the roots one at a time, its record says so,
+//! `DfHessian<Casscf>` walks the roots one at a time, its record says so,
 //! and the Hessian equals the all-resident run's within [`WALKED_BAR`] of
 //! its largest element.
 //!
@@ -99,11 +99,13 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_mcscf::dynamic_weights::DynamicWeights;
+use std::marker::PhantomData;
+
 use fb_steps::{
-    CasscfDfHessianStep, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep,
-    CasscfStep, Config, CoreHamiltonianStep, DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF,
-    EriStep, GuessStep, HessianShellStep, MainBus, MetricStep, Nevpt2ResponseStep,
-    OrthogonalizerStep, OverlapStep, ScfStep,
+    Casscf, CasscfHessianResponseStep, CasscfHessianStep, CasscfResponseStep, CasscfStep, Config,
+    CoreHamiltonianStep, DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF, DfHessian, EriStep,
+    GuessStep, HessianShellStep, MainBus, MetricStep, Nevpt2ResponseStep, OrthogonalizerStep,
+    OverlapStep, ScfStep,
 };
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
@@ -216,7 +218,7 @@ fn config_of(beta: f64, root: usize, output: &Path, (files, load): (bool, bool))
             .unwrap();
     }
     if files {
-        for table in ["casscf_df_hessian", "casscf_hessian_response"] {
+        for table in ["df_hessian", "casscf_hessian_response"] {
             config.set_table(table, "write = true\n").unwrap();
         }
     }
@@ -269,7 +271,7 @@ fn root_matches_the_reference(beta: f64, root: usize) {
         read("casscf_z_ci.npy"),
         response.theta().to_vec(),
     );
-    let out = plan.output(CasscfDfHessianStep);
+    let out = plan.output(DfHessian::<Casscf>(PhantomData));
     // The coordinates' columns, then the field's three.
     let n3 = 3 * plan.bus().shared().dims.n_atom;
     let nx = n3 + 3;
@@ -352,7 +354,7 @@ fn loads_and_refuses_another_beta(output: &Path, (total, mix): (Vec<f64>, Vec<f6
         config.set_table("hessian", "root = 0\n").unwrap();
         for table in [
             "casscf_response",
-            "casscf_df_hessian",
+            "df_hessian",
             "casscf_hessian_response",
             "casscf_hessian",
         ] {
@@ -460,7 +462,7 @@ fn each_root_through_lambda(plan: &Plan<MainBus>, case: &serde_json::Value, beta
     let (casscf, response) = (plan.output(CasscfStep), plan.output(CasscfResponseStep));
     let (cp, stacks) = (
         plan.output(CasscfHessianResponseStep),
-        plan.output(CasscfDfHessianStep),
+        plan.output(DfHessian::<Casscf>(PhantomData)),
     );
     let energies = casscf.energies();
     let nr = energies.len();
@@ -703,7 +705,7 @@ fn skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap() {
         .expect("the run")
     };
     let run = run_at("casscf_dw_hessian_resident");
-    let out = run.plan.output(CasscfDfHessianStep);
+    let out = run.plan.output(DfHessian::<Casscf>(PhantomData));
     assert!(!out.walked(), "every root's stacks are resident uncapped");
     let nr = out.one_hot().len();
     let stack: usize = out.roots().iter().map(|s| s.len()).sum::<usize>() / nr;
@@ -717,14 +719,14 @@ fn skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap() {
     drop(run);
     let _cap = StacksCap::set(one as u64);
     let run = run_at("casscf_dw_hessian_walked");
-    let out = run.plan.output(CasscfDfHessianStep);
+    let out = run.plan.output(DfHessian::<Casscf>(PhantomData));
     assert!(out.walked(), "one root's stacks under the cap: walked");
     assert!(
         out.roots().iter().all(|s| s.is_empty()),
         "no root's stacks kept"
     );
     let report = run.report();
-    let said = report.iter().find(|l| l.starts_with("casscf_df_hessian:"));
+    let said = report.iter().find(|l| l.starts_with("df_hessian:"));
     println!("{said:?}");
     assert!(
         said.is_some_and(|l| l.contains("walked a root at a time")),
@@ -804,7 +806,7 @@ fn beside_a_qd_nevpt2_at_beta_3_each_roots_derivative_is_the_energies_difference
         .add(CasscfStep)
         .add(Nevpt2ResponseStep)
         .add(HessianShellStep)
-        .add(CasscfDfHessianStep)
+        .add(DfHessian::<Casscf>(PhantomData))
         .add(CasscfHessianResponseStep);
     let plan = dag
         .build(MainBus::setup(config, Backing::Real).expect("setup"))
@@ -824,7 +826,7 @@ fn beside_a_qd_nevpt2_at_beta_3_each_roots_derivative_is_the_energies_difference
     assert!(!g.is_empty(), "nevpt2_response keeps the roots' solves");
     let (cp, stacks) = (
         plan.output(CasscfHessianResponseStep),
-        plan.output(CasscfDfHessianStep),
+        plan.output(DfHessian::<Casscf>(PhantomData)),
     );
     let n3 = 3 * plan.bus().shared().dims.n_atom;
     let nx = n3 + 3;

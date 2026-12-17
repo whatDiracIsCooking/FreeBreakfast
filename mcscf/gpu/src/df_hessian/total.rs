@@ -3,7 +3,7 @@
 //! dipole derivative"), moved from `fb-steps`' `casscf/hessian/sum.rs`
 //! (#3688): E_xy from the host terms
 //! ([`whole_terms`](fb_integrals_host::df_hessian::whole_terms)'s) and
-//! `casscf_df_hessian`'s pieces, the response added, its parts by name,
+//! The CASSCF's `df_hessian`'s pieces, the response added, its parts by name,
 //! its asymmetry, symmetrized form and sum rule ([`total`]); and the
 //! dipole derivative from the dipole integrals' derivative, the field's
 //! connection and the response's field block ([`dipole_derivative`]). The
@@ -34,7 +34,7 @@ const DIPOLE: usize = 3;
 ///
 /// `host` is [`whole_terms`](fb_integrals_host::df_hessian::whole_terms)'
 /// five at the root's D, W and W_PQ, `[Σ D d²T, Σ D d²V, −Σ W d²S,
-/// d²V_nn, Σ W_PQ d²(P|Q)]`; `pieces` `casscf_df_hessian`'s seven in
+/// d²V_nn, Σ W_PQ d²(P|Q)]`; `pieces` the CASSCF's `df_hessian`'s seven in
 /// their order, the explicit pass's `three_center`, `coulomb_cross`,
 /// `exchange_cross` and `active_cross`, then the connection's
 /// `connection_second`, `connection_fock` and `connection_twice`;
@@ -108,7 +108,7 @@ pub fn total(
 ///
 /// at `x = 3 A + k`: the dipole integrals' derivative about `origin` over
 /// `basis` on `molecule` at the spherical D, `nao_sphe × nao_sphe`
-/// column-major, inside `pool`; `connection` `casscf_df_hessian`'s field
+/// column-major, inside `pool`; `connection` the CASSCF's `df_hessian`'s field
 /// connection and `field` `casscf_hessian_response`'s field block, each
 /// laid out as `into`.
 #[debug_requires(

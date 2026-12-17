@@ -33,7 +33,6 @@ use serde::Deserialize;
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
-use crate::steps::casscf::hessian::CasscfDfHessianOutput;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseOutput;
 use crate::steps::casscf::hessian::sum::CasscfHessianOutput;
 use crate::steps::casscf::{CasscfOutput, CasscfStep};
@@ -783,7 +782,7 @@ const CALCULATION: [(&str, &str); 10] = [
 /// A method's table of a property step that folded into the property's
 /// one table, with that table (`docs/derivatives.md`, "One registry row
 /// an instantiation"): its refusal names where it went.
-const FOLDED: [(&str, &str); 9] = [
+const FOLDED: [(&str, &str); 10] = [
     ("mp2_df_gradient", "df_gradient"),
     ("ccsd_df_gradient", "df_gradient"),
     ("mp2_gradient", "gradient"),
@@ -793,6 +792,7 @@ const FOLDED: [(&str, &str); 9] = [
     ("nevpt2_nac", "nac"),
     ("mp2_df_hessian", "df_hessian"),
     ("mp2_hessian", "hessian"),
+    ("casscf_df_hessian", "df_hessian"),
 ];
 
 /// A key that is no longer one, with what replaced it, by table: its
@@ -1025,7 +1025,6 @@ pub struct MainBus {
     pub(crate) eom: Slot<EomOutput>,
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
     pub(crate) nac: Slot<NacOutput>,
-    pub(crate) casscf_df_hessian: Slot<CasscfDfHessianOutput>,
     pub(crate) casscf_hessian_response: Slot<CasscfHessianResponseOutput>,
     pub(crate) casscf_hessian: Slot<CasscfHessianOutput>,
     pub(crate) nevpt2_hessian_response: Slot<Nevpt2HessianResponseOutput>,
@@ -1230,7 +1229,6 @@ impl MainBus {
             eom: Slot::new(),
             casscf_response: Slot::new(),
             nac: Slot::new(),
-            casscf_df_hessian: Slot::new(),
             casscf_hessian_response: Slot::new(),
             casscf_hessian: Slot::new(),
             nevpt2_hessian_response: Slot::new(),
