@@ -94,7 +94,7 @@ Measured on the gfx1200 (`issue4104_dot.out`):
 The default routing reproduces #4111's numbers within noise: 0.918, 11.3, 89.9,
 723 and 3,108 ms, and 47.2 s at the largest K. Under the tree's
 `ROCBLAS_USE_HIPBLASLT=0` the gemm is 4 to 6 times faster than under the
-default, but still 950 to 5,800 times slower than ddot from K = 10⁶ up. So
+default, but still 1,000 to 5,600 times slower than ddot from K = 10⁶ up. So
 `by_columns` is still worth its gemvs on either routing.
 
 #4111 also asks for the RTX 3080's numbers, for contrast, with hipBLAS on CUDA
