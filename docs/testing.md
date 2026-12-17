@@ -1507,7 +1507,9 @@ code change or a recorded environment change, never a mystery.
 at `https://whatdiraciscooking.github.io/FreeBreakfast/timing/`. It is
 read from this host's `nightly` and `push` records on `metrics` alone
 (`metrics.py`'s `timing_records`; schema 2 and up, the ones with times),
-says which host, and is rendered by `timing_pages`:
+says which host, and is rendered by `timing_pages` in the coverage
+report's style (dark by default, the same theme toggle), opening on tiles
+of the night's totals and the slowest tier-4 selection against the budget:
 
 - **Now:** the newest nightly's cargo cases per crate: its gate-set
   seconds (the cases the "Slow cases" list does not name, which the gates
@@ -1518,10 +1520,11 @@ says which host, and is rendered by `timing_pages`:
   binaries and each binary to its cases, slowest first. A table sets the
   gate-set seconds of each crate that links, with every dependent that
   links (tier 4's selection for a change to it), against the push gate's
-  300 s. pytest's cases are not on it.
+  300 s, each a bar with a tick at the budget, slowest first. pytest's
+  cases are not on it.
 - **Over time:** one point a night, of the newest nightly's preset: the
-  gate set's total, the build's and each crate's, each an inline SVG
-  chart, with no script or service of anyone else's.
+  gate set's total and the build's on one chart, and each crate's as a
+  small one, all inline SVG, with no script or service of anyone else's.
 - **What moved it:** for each two consecutive records of one kind and
   one preset, every binary and case whose time changed by more than both
   20% and 1 s (`timing_moves`), new and removed ones (a binary that came
@@ -1532,6 +1535,9 @@ says which host, and is rendered by `timing_pages`:
   ran, and a push the store answered whole, which ran none, is passed
   over. A pair whose total moved while no binary's share of it did is
   marked load, not change: a loaded box moves every binary together.
+  The twelve newest pairs are open and the rest folded (`MOVES_SHOWN`),
+  and each shows its eight biggest moves and folds the rest
+  (`MOVE_ROWS`).
 
 The nightly's last step renders it into `<log>.timing/`, pushes it with
 `publish_pages` under `timing/` on `badges`, carrying the badge and the

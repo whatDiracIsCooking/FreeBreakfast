@@ -36,6 +36,7 @@ from __future__ import annotations
 import fcntl
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -884,7 +885,6 @@ pre{margin:0;font:12px/1.4 ui-monospace,monospace}
 .src td{padding:0 .6em;text-align:left;vertical-align:top}
 .src td.n,.src td.c{text-align:right;color:var(--muted);user-select:none}
 tr.hit{background:var(--hit)}tr.miss{background:var(--miss)}
-figure polyline{stroke:var(--accent)}figure circle{fill:var(--accent)}
 """
 _THEME = (
     "<script>(function(){var t=localStorage.getItem('fb-theme');"
@@ -1393,30 +1393,141 @@ def timing_moves(old: dict, new: dict, slow: set[str]) -> dict:
     }
 
 
-def _chart(title: str, points: list[tuple[str, float]]) -> str:
-    """An inline SVG line of `points` (label, seconds), oldest first, each
-    point titled with its label and value."""
-    if not points:
+def _fmt_s(seconds: float) -> str:
+    """Seconds as a tile shows them: `s` under two minutes, else `m` (and
+    `h` over two hours), to one decimal."""
+    if seconds < 120:
+        return f"{seconds:.1f} s"
+    if seconds < 7200:
+        return f"{seconds / 60:.1f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def _span(value: float, top: float, cls: str, title: str = "") -> str:
+    """A bar cell of `value` over `top`."""
+    pct = 100.0 * value / top if top > 0 else 0.0
+    tip = f' title="{html.escape(title)}"' if title else ""
+    return (
+        f'<td class="bar"{tip}><div class="track"><div class="fill {cls}"'
+        f' style="width:{min(pct, 100.0):.1f}%"></div></div></td>'
+    )
+
+
+def _stack(gate: float, every: float, top: float) -> str:
+    """A bar cell of `gate` (the gate set's seconds) and, after it, the
+    rest of `every` (the nightly-only seconds), both over `top`."""
+    g = 100.0 * gate / top if top > 0 else 0.0
+    n = 100.0 * (every - gate) / top if top > 0 else 0.0
+    return (
+        f'<td class="bar" title="{gate:.2f} s gate set, {every - gate:.2f} s'
+        f' nightly only"><div class="track stack"><div class="fill gate"'
+        f' style="width:{g:.1f}%"></div><div class="fill all"'
+        f' style="width:{n:.1f}%"></div></div></td>'
+    )
+
+
+def _delta(old: float, new: float) -> str:
+    """`new - old` as a signed chip: red when slower, green when faster."""
+    d = new - old
+    cls = "bad" if d > 0 else "good" if d < 0 else "muted"
+    pct = f" ({100.0 * d / old:+.0f}%)" if old > 0 else ""
+    return f'<span class="{cls}">{d:+.2f} s{pct}</span>'
+
+
+def _trend(
+    series: list[tuple[str, str, list[float | None]]],
+    labels: list[str],
+    budget: float | None = None,
+) -> str:
+    """An inline SVG line chart with a y axis: each of `series` (its name,
+    its CSS class, a value a label, None for no point), one point a label,
+    oldest first; a dashed line at `budget`; each point titled with its
+    label and value."""
+    values = [v for _, _, vs in series for v in vs if v is not None]
+    if not values or not labels:
         return ""
-    w, h, pad = 480, 90, 4
-    top = max(v for _, v in points) or 1.0
+    w, h, left, right, top_pad, bottom = 760, 200, 44, 10, 10, 24
+    peak = max(values + ([budget] if budget else [])) or 1.0
+    unit = 10 ** math.floor(math.log10(peak / 4))
+    tick = next(k * unit for k in (1, 2, 2.5, 5, 10) if k * unit * 4 >= peak)
+    top = tick * 4
+    step = (w - left - right) / max(len(labels) - 1, 1)
+
+    def x(i: int) -> float:
+        return left + i * step
+
+    def y(v: float) -> float:
+        return top_pad + (h - top_pad - bottom) * (1 - v / top)
+
+    grid = []
+    for k in range(5):
+        v = top * k / 4
+        grid.append(
+            f'<line class="grid" x1="{left}" x2="{w - right}" y1="{y(v):.1f}"'
+            f' y2="{y(v):.1f}"/><text class="axis" x="{left - 6}" y="{y(v) + 3:.1f}"'
+            f' text-anchor="end">{v:g} s</text>'
+        )
+    if budget:
+        grid.append(
+            f'<line class="budget" x1="{left}" x2="{w - right}" y1="{y(budget):.1f}"'
+            f' y2="{y(budget):.1f}"><title>budget {budget:.0f} s</title></line>'
+        )
+    ticks = sorted({0, len(labels) - 1, (len(labels) - 1) // 2})
+    for i in ticks:
+        anchor = "start" if i == 0 else "end" if i == len(labels) - 1 else "middle"
+        grid.append(
+            f'<text class="axis" x="{x(i):.1f}" y="{h - 6}" text-anchor="{anchor}">'
+            f"{html.escape(labels[i][:10])}</text>"
+        )
+    lines = []
+    for name, cls, vs in series:
+        pts = [(x(i), y(v), labels[i], v) for i, v in enumerate(vs) if v is not None]
+        line = " ".join(f"{px:.1f},{py:.1f}" for px, py, _, _ in pts)
+        dots = "".join(
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="3"><title>{html.escape(name)},'
+            f" {html.escape(lab)}: {v:.1f} s</title></circle>"
+            for px, py, lab, v in pts
+        )
+        lines.append(
+            f'<g class="s {cls}"><polyline fill="none" points="{line}"/>{dots}</g>'
+        )
+    legend = "".join(
+        f'<span class="key {cls}"><i></i>{html.escape(name)}</span>'
+        for name, cls, _ in series
+    ) + (
+        f'<span class="key budget"><i></i>push gate budget {budget:.0f} s</span>'
+        if budget
+        else ""
+    )
+    return (
+        f'<figure class="trend"><div class="legend">{legend}</div>'
+        f'<svg viewBox="0 0 {w} {h}" role="img">{"".join(grid)}'
+        f"{''.join(lines)}</svg></figure>"
+    )
+
+
+def _spark(name: str, href: str, labels: list[str], points: list[float]) -> str:
+    """A small card: a crate's name, its latest value, its change from the
+    night before, and an inline SVG line of `points`, one a label."""
+    w, h, pad = 160, 36, 3
+    top = max(points) or 1.0
     step = (w - 2 * pad) / max(len(points) - 1, 1)
     xy = [
         (pad + i * step, h - pad - (h - 2 * pad) * v / top)
-        for i, (_, v) in enumerate(points)
+        for i, v in enumerate(points)
     ]
-    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in xy)
+    line = " ".join(f"{px:.1f},{py:.1f}" for px, py in xy)
     dots = "".join(
-        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.5"><title>{html.escape(label)}:'
+        f'<circle cx="{px:.1f}" cy="{py:.1f}" r="2"><title>{html.escape(lab)}:'
         f" {v:.1f} s</title></circle>"
-        for (x, y), (label, v) in zip(xy, points, strict=True)
+        for (px, py), lab, v in zip(xy, labels, points, strict=True)
     )
+    change = _delta(points[-2], points[-1]) if len(points) > 1 else ""
     return (
-        f"<figure><figcaption>{html.escape(title)}: {points[-1][1]:.1f} s now, at"
-        f" most {top:.1f} s over {len(points)} night(s)</figcaption>"
-        f'<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img">'
-        f'<polyline fill="none" stroke="#36c" stroke-width="1.5" points="{line}"/>'
-        f"{dots}</svg></figure>"
+        f'<div class="spark"><div><a href="{href}">{html.escape(name)}</a>'
+        f"<b>{points[-1]:.1f} s</b></div><small>{change}</small>"
+        f'<svg viewBox="0 0 {w} {h}" preserveAspectRatio="none" role="img">'
+        f'<polyline fill="none" points="{line}"/>{dots}</svg></div>'
     )
 
 
@@ -1439,6 +1550,63 @@ def _environment(old: dict, new: dict) -> list[str]:
     ]
 
 
+# What moved it: the newest comparisons open; the rest folded under one
+# summary, so the page opens on the night's state rather than its history.
+MOVES_SHOWN = 12
+# A comparison's biggest moves shown; the rest folded under "N more".
+MOVE_ROWS = 8
+# The extra rules the timing pages add to COVERAGE_CSS.
+TIMING_CSS = """\
+:root{--c2:#d2a8ff}:root[data-theme=light]{--c2:#8250df}
+.fill.gate{background:var(--accent)}.fill.all{background:var(--c2)}
+.fill.muted{background:var(--muted)}
+.scroll{overflow-x:auto}
+.tile b small{font-size:.6em;color:var(--muted);font-weight:400}
+.trend{margin:.5em 0 1em;background:var(--panel);border:1px solid var(--line);
+border-radius:8px;padding:.6em .8em}
+.trend svg{width:100%;height:auto;display:block}
+.trend .grid{stroke:var(--line);stroke-width:1}
+.trend .axis{fill:var(--muted);font-size:10px}
+.trend .budget{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:6 4}
+.s polyline{stroke-width:2}.s circle{stroke:var(--panel);stroke-width:1}
+.s.gate polyline{stroke:var(--accent)}.s.gate circle{fill:var(--accent)}
+.s.all polyline{stroke:var(--c2)}.s.all circle{fill:var(--c2)}
+.legend{display:flex;flex-wrap:wrap;gap:1em;color:var(--muted);font-size:.85em}
+.key i{display:inline-block;width:1.2em;height:3px;margin-right:.4em;
+vertical-align:middle;border-radius:2px}
+.key.gate i{background:var(--accent)}.key.all i{background:var(--c2)}
+.key.budget i{background:var(--bad)}
+.sparks{display:grid;grid-template-columns:repeat(auto-fill,minmax(13em,1fr));
+gap:.6em}
+.spark{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+padding:.45em .7em}.spark div{display:flex;justify-content:space-between}
+.spark small{font-size:.8em}
+.spark svg{width:100%;height:2.4em;display:block;margin-top:.2em}
+.spark polyline{stroke:var(--accent);stroke-width:1.5;
+vector-effect:non-scaling-stroke}
+.spark circle{fill:transparent}.spark circle:hover{fill:var(--accent)}
+.move{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+padding:.5em .8em;margin:.6em 0}
+.move h3{font-size:1em;margin:0;display:flex;flex-wrap:wrap;gap:.4em .8em;
+align-items:baseline;font-weight:500}
+.move table{margin:.4em 0}.move td{padding:.2em .5em}
+.move td:first-child{white-space:normal;word-break:break-all}
+.still{color:var(--muted);margin:.25em 0;font-size:.9em}
+.pill{display:inline-block;font-size:.78em;padding:0 .5em;border-radius:1em;
+border:1px solid var(--line);color:var(--muted)}
+.pill.new{color:var(--good);border-color:var(--good)}
+.pill.removed{color:var(--bad);border-color:var(--bad)}
+.load{color:var(--warn)}
+details>summary{cursor:pointer;color:var(--muted);margin:.3em 0}
+.bin summary{color:var(--text)}
+.bin{border-top:1px solid var(--line);padding:.2em 0}
+.cases td:first-child{white-space:normal;word-break:break-all;
+font:12px/1.4 ui-monospace,monospace}
+.track.stack{display:flex}.track.stack .fill{border-radius:0}
+.track.stack .fill:first-child{border-radius:4px 0 0 4px}
+"""
+
+
 def timing_pages(
     records: list[dict],
     testing_md: str,
@@ -1448,17 +1616,20 @@ def timing_pages(
     url: str | None = None,
 ) -> dict[str, str]:
     """The timing page from `host`'s `records` (timing_records), each
-    page's path under TIMING_DIR to its text. `index.html` holds "Now" (the
-    newest nightly's per-crate gate-set and unskipped seconds, binaries,
-    cases and build seconds, with their totals), the totals of each tier-4
-    selection in `selections` (a crate to the crates a change to it tests)
-    against GATE_BUDGET, "Over time" (a chart a night of the gate set's
-    total, the build's and each crate's) and "What moved it" (timing_moves
-    for each consecutive pair of one kind and preset, newest first, with
+    page's path under TIMING_DIR to its text. `index.html` holds the
+    newest nightly's totals as tiles, each tier-4 selection in
+    `selections` (a crate to the crates a change to it tests) as a bar
+    against GATE_BUDGET, "Now" (the newest nightly's per-crate gate-set
+    and unskipped seconds, binaries, cases and build seconds, with their
+    totals), "Over time" (a chart a night of the gate set's total and the
+    build's, and a small one of each crate's) and "What moved it"
+    (timing_moves for each consecutive pair of one kind and preset, newest
+    first, the MOVES_SHOWN newest open and MOVE_ROWS moves of each, with
     `log(old, new)`'s `git log --oneline old..new`, None when git cannot
-    say). `crates/<crate>.html` lists a crate's binaries in the newest
-    nightly, slowest first, each opening to its cases, slowest first.
-    `url` is the repository's web address, which links each commit."""
+    say). `crates/<crate>.html`
+    lists a crate's binaries in the newest nightly, slowest first, each
+    opening to its cases, slowest first. `url` is the repository's web
+    address, which links each commit."""
     slow = slow_case_list(testing_md)[0]
     e = html.escape
 
@@ -1468,18 +1639,12 @@ def timing_pages(
 
     nights = [r for r in records if r["kind"] == "nightly"]
     now = nights[-1] if nights else None
-    pages = {"style.css": COVERAGE_CSS + ".load{color:var(--muted)}\n"}
-    body = [
-        _header("free-breakfast: test and build time"),
-        f"<p>The records of one host, <b>{e(host)}</b>, on this box's"
-        " <code>metrics</code> branch: the nightly's per-case times and each push"
-        ' gate\'s binaries and build (docs/testing.md, "Metrics"). A report, it'
-        " gates nothing: the push gate's budget warning and the slow-case check"
-        " are the enforcement.</p>",
-    ]
+    pages = {"style.css": COVERAGE_CSS + TIMING_CSS}
+    body = [_header("Test and build time")]
     crates: dict[str, dict] = {}
     if now is None:
         body.append(
+            f'<p class="meta">{e(host)}. A report: it gates nothing.</p>'
             "<h2>Now</h2><p>No nightly record of this host carries case times.</p>"
         )
     else:
@@ -1502,90 +1667,174 @@ def timing_pages(
         build_crates = built["build"]["crates"] if built else {}
         gpu = now.get("gpu") or {}
         tools = ", ".join(f"{k} {v}" for k, v in (now.get("toolchain") or {}).items())
+        gate_total = sum(c["gate"] for c in crates.values())
+        all_total = sum(c["all"] for c in crates.values())
         body.append(
-            f"<h2>Now</h2><p>The nightly of {e(now['started'])} at"
-            f" {commit(now['commit'])},"
-            f" {e(now['preset'])} on the {e(str(gpu.get('name')))} (driver"
-            f" {e(str(gpu.get('driver')))}); {e(tools)}. Gate set: the cases the"
-            " gates run, with <code>FREE_BREAKFAST_FAST_TESTS</code> set (every case"
-            ' the "Slow cases" list does not name); unskipped: every case, as the'
-            " nightly runs them. A case's seconds are libtest's for it.</p>"
+            f'<p class="meta">{commit(now["commit"])} · nightly of'
+            f" {e(now['started'][:16].replace('T', ' '))}Z · {e(now['preset'])} on"
+            f" the {e(str(gpu.get('name')))} · {e(host)} · driver"
+            f" {e(str(gpu.get('driver')))}, {e(tools)}. A report: it gates"
+            " nothing.</p>"
         )
+        picked = {
+            name: (len(p), sum(crates.get(c, {}).get("gate", 0.0) for c in p))
+            for name, p in (selections or {}).items()
+        }
+        worst = max(picked.items(), key=lambda kv: kv[1][1]) if picked else None
+        over = sum(1 for _, s in picked.values() if s > GATE_BUDGET)
+        build_s = _build_seconds(built["build"]) if built else None
+        tiles = [
+            (_fmt_s(gate_total), "gate set, every crate"),
+            (_fmt_s(all_total), "unskipped (nightly)"),
+            ("-" if build_s is None else _fmt_s(build_s), "build, CMake + cargo"),
+            (f"{sum(c['cases'] for c in crates.values())}", "cases"),
+            (f"{len(binaries)}", "test binaries"),
+        ]
+        if worst:
+            share = 100.0 * worst[1][1] / GATE_BUDGET
+            grade = "bad" if share > 100 else "warn" if share > 75 else "good"
+            tiles.append(
+                (
+                    f'<span class="{grade}">{share:.0f}%</span>'
+                    f" <small>{e(worst[0])}</small>",
+                    f"slowest push of {GATE_BUDGET:.0f} s; {over} over",
+                )
+            )
+        body.append(f'<div class="hero">{_tiles(tiles)}</div>')
+
+        if picked:
+            top = max(max(s for _, s in picked.values()), GATE_BUDGET)
+            rows = []
+            for name, (n, s) in sorted(picked.items(), key=lambda kv: -kv[1][1]):
+                share = 100.0 * s / GATE_BUDGET
+                grade = "bad" if share > 100 else "warn" if share > 75 else "good"
+                flr = 100.0 * GATE_BUDGET / top
+                rows.append(
+                    f"<tr><td>{e(name)}</td>"
+                    f'<td class="bar"><div class="track"><div class="fill {grade}"'
+                    f' style="width:{100.0 * s / top:.1f}%"></div>'
+                    f'<div class="flr" style="left:{flr:.1f}%"'
+                    f' title="budget {GATE_BUDGET:.0f} s"></div></div></td>'
+                    f"<td>{n}</td><td>{s:.2f}</td>"
+                    f'<td class="{grade}">{share:.0f}%</td></tr>'
+                )
+            body.append(
+                f'<h2>Push gate budget</h2><p class="muted">The gate-set seconds a'
+                f" change to each crate costs (it and every dependent that links),"
+                f" against the push gate's {GATE_BUDGET:.0f} s; the tick is the"
+                " budget. Summed from the cases, so each binary's start and the"
+                " card's setup are left out.</p>"
+                '<div class="scroll"><table class="cov"><tr><th>a change to</th>'
+                "<th></th><th>crates tested</th><th>gate set s</th>"
+                f"<th>of {GATE_BUDGET:.0f} s</th></tr>{''.join(rows)}</table></div>"
+            )
+
+        top = max((c["gate"] for c in crates.values()), default=0.0)
         head = (
-            "<tr><th>crate</th><th>gate set s</th><th>unskipped s</th>"
+            "<tr><th>crate</th><th></th><th>gate set s</th><th>unskipped s</th>"
             "<th>binaries</th><th>cases</th><th>build s</th></tr>"
         )
         rows = []
-        for name, c in sorted(crates.items(), key=lambda kv: -kv[1]["all"]):
+        for name, c in sorted(crates.items(), key=lambda kv: (-kv[1]["gate"], kv[0])):
             b = build_crates.get(name)
             rows.append(
                 f'<tr><td><a href="crates/{e(name)}.html">{e(name)}</a></td>'
-                f"<td>{c['gate']:.2f}</td><td>{c['all']:.2f}</td>"
+                + _span(c["gate"], top, "gate", f"{c['gate']:.2f} s gate set")
+                + f"<td>{c['gate']:.2f}</td><td>{c['all']:.2f}</td>"
                 f"<td>{len(c['binaries'])}</td><td>{c['cases']}</td>"
                 f"<td>{'-' if b is None else f'{b:.2f}'}</td></tr>"
             )
         rows.append(
-            f"<tr><th>total</th><th>{sum(c['gate'] for c in crates.values()):.2f}</th>"
-            f"<th>{sum(c['all'] for c in crates.values()):.2f}</th>"
-            f"<th>{len(binaries)}</th>"
+            f'<tr class="total"><th>total</th><th></th><th>{gate_total:.2f}</th>'
+            f"<th>{all_total:.2f}</th><th>{len(binaries)}</th>"
             f"<th>{sum(c['cases'] for c in crates.values())}</th>"
             f"<th>{sum(build_crates.values()):.2f}</th></tr>"
         )
-        body.append(f"<table>{head}{''.join(rows)}</table>")
+        body.append(
+            '<h2>Now</h2><p class="muted">Per crate, slowest gate set first. Gate'
+            " set: the cases the gates run, with <code>FREE_BREAKFAST_FAST_TESTS"
+            '</code> set (every case the "Slow cases" list does not name);'
+            " unskipped: every case, as the nightly runs them.</p>"
+            f'<div class="scroll"><table class="cov">{head}{"".join(rows)}'
+            "</table></div>"
+        )
         if built:
             b = built["build"]
             body.append(
-                f"<p>Build: the {e(built['kind'])} of {e(built['started'])} at"
-                f" {commit(built['commit'])} ({e(built['preset'])}, {e(b['mode'])},"
-                f" wrapper {e(str(b['wrapper']))}): CMake {b['cmake_seconds']:.1f} s,"
+                f'<p class="muted">Build: the {e(built["kind"])} of'
+                f" {e(built['started'])} at {commit(built['commit'])}"
+                f" ({e(built['preset'])}, {e(b['mode'])}, wrapper"
+                f" {e(str(b['wrapper']))}): CMake {b['cmake_seconds']:.1f} s,"
                 f" <code>cargo test --no-run</code> {b['cargo_seconds']:.1f} s,"
-                f" {b['compiled']} package(s) compiled and {b['fresh']} fresh; a"
-                " crate's seconds are its units' in <code>--timings</code>.</p>"
+                f" {b['compiled']} package(s) compiled and {b['fresh']} fresh.</p>"
             )
         else:
             body.append(
-                "<p>Build: no record of this host carries a build's crates.</p>"
-            )
-        if selections:
-            rows = []
-            for name, picked in sorted(selections.items()):
-                s = sum(crates.get(c, {}).get("gate", 0.0) for c in picked)
-                rows.append(
-                    f"<tr><td>{e(name)}</td><td>{len(picked)}</td><td>{s:.2f}</td>"
-                    f"<td>{100.0 * s / GATE_BUDGET:.0f}%</td></tr>"
-                )
-            body.append(
-                f"<h3>Against the push gate's {GATE_BUDGET:.0f} s</h3><p>A change to"
-                " the crate tests it and every dependent that links (tier 4's"
-                " selection); its gate-set seconds, summed from the cases, leave out"
-                " each binary's start and the card's setup.</p>"
-                "<table><tr><th>a change to</th><th>crates tested</th>"
-                f"<th>gate set s</th><th>of {GATE_BUDGET:.0f} s</th></tr>"
-                f"{''.join(rows)}</table>"
+                '<p class="muted">Build: no record of this host carries a build\'s'
+                " crates.</p>"
             )
         for name, c in crates.items():
+            bins = sorted(c["binaries"].items(), key=lambda kv: -kv[1]["all"])
+            btop = max((row["all"] for _, row in bins), default=0.0)
+            table = "".join(
+                f"<tr><td><code>{e(binary)}</code></td>"
+                + _stack(row["gate"], row["all"], btop)
+                + f"<td>{row['gate']:.2f}</td><td>{row['all']:.2f}</td>"
+                f"<td>{row['count']}</td></tr>"
+                for binary, row in bins
+            )
             out = []
-            for binary, row in sorted(
-                c["binaries"].items(), key=lambda kv: -kv[1]["all"]
-            ):
+            for binary, row in bins:
+                ctop = max(row["cases"].values(), default=0.0)
                 cases = "".join(
-                    f"<tr><td>{e(n)}</td><td>{s:.2f}</td>"
-                    f"<td>{'nightly only' if n.rsplit('::', 1)[-1] in slow else ''}"
-                    "</td></tr>"
+                    f"<tr><td>{e(n)}</td>"
+                    + _span(
+                        s,
+                        ctop,
+                        "all" if n.rsplit("::", 1)[-1] in slow else "gate",
+                    )
+                    + f"<td>{s:.2f}</td><td>"
+                    + (
+                        '<span class="pill">nightly only</span>'
+                        if n.rsplit("::", 1)[-1] in slow
+                        else ""
+                    )
+                    + "</td></tr>"
                     for n, s in sorted(row["cases"].items(), key=lambda kv: -kv[1])
                 )
                 out.append(
-                    f"<details><summary><code>{e(binary)}</code>: {row['gate']:.2f} s"
-                    f" gate set, {row['all']:.2f} s unskipped, {row['count']} case(s)"
-                    f"</summary><table>{cases}</table></details>"
+                    f'<details class="bin"><summary><code>{e(binary)}</code>:'
+                    f" {row['gate']:.2f} s gate set, {row['all']:.2f} s unskipped,"
+                    f" {row['count']} case(s)</summary>"
+                    f'<div class="scroll"><table class="cases">{cases}</table></div>'
+                    "</details>"
                 )
+            b = build_crates.get(name)
             pages[f"crates/{name}.html"] = _page(
                 name,
                 1,
-                f'<p><a href="../index.html">timing</a> / {e(name)}</p>'
-                f"<h1>{e(name)}: {c['gate']:.2f} s gate set, {c['all']:.2f} s"
-                f" unskipped</h1><p>The nightly of {e(now['started'])} at"
-                f" {commit(now['commit'])}, binaries slowest first.</p>{''.join(out)}",
+                _header(e(name), '<a href="../index.html">timing</a> / ' + e(name))
+                + f'<p class="meta">{commit(now["commit"])} · nightly of'
+                f" {e(now['started'][:16].replace('T', ' '))}Z, binaries slowest"
+                " first.</p>"
+                + _tiles(
+                    [
+                        (_fmt_s(c["gate"]), "gate set"),
+                        (_fmt_s(c["all"]), "unskipped"),
+                        ("-" if b is None else _fmt_s(b), "build"),
+                        (f"{len(c['binaries'])}", "binaries"),
+                        (f"{c['cases']}", "cases"),
+                    ]
+                )
+                + "<h2>Binaries</h2>"
+                + '<div class="legend"><span class="key gate"><i></i>gate set</span>'
+                '<span class="key all"><i></i>nightly only</span></div>'
+                + '<div class="scroll"><table class="cov"><tr><th>binary</th>'
+                "<th></th><th>gate set s</th><th>unskipped s</th>"
+                f"<th>cases</th></tr>{table}</table></div>"
+                + "<h2>Cases</h2>"
+                + '<p class="muted">Each binary opens to its cases, slowest first;'
+                " a case the gates skip is marked nightly only.</p>" + "".join(out),
             )
 
     # Over time: one point a night, of the newest nightly's preset.
@@ -1595,41 +1844,45 @@ def timing_pages(
         per = [timing_binaries(r, slow) for r in series]
         label = [f"{r['started'][:10]} {r['commit'][:12]}" for r in series]
         charts.append(
-            _chart(
-                "gate set, every crate",
+            _trend(
                 [
-                    (lab, sum(b["gate"] for b in p.values()))
-                    for lab, p in zip(label, per, strict=True)
+                    (
+                        "gate set, every crate",
+                        "gate",
+                        [sum(b["gate"] for b in p.values()) for p in per],
+                    ),
+                    (
+                        "build, CMake and cargo",
+                        "all",
+                        [_build_seconds(r.get("build")) for r in series],
+                    ),
                 ],
+                label,
             )
         )
-        builds = [
-            (lab, _build_seconds(r.get("build")))
-            for lab, r in zip(label, series, strict=True)
-        ]
-        charts.append(
-            _chart(
-                "build, CMake and cargo",
-                [(lab, s) for lab, s in builds if s is not None],
-            )
-        )
-        for name in sorted(crates):
-            charts.append(
-                _chart(
-                    f"{name}, gate set",
+        sparks = []
+        for name in sorted(crates, key=lambda n: (-crates[n]["gate"], n)):
+            sparks.append(
+                _spark(
+                    name,
+                    f"crates/{e(name)}.html",
+                    label,
                     [
-                        (
-                            lab,
-                            sum(b["gate"] for b in p.values() if b["package"] == name),
-                        )
-                        for lab, p in zip(label, per, strict=True)
+                        sum(b["gate"] for b in p.values() if b["package"] == name)
+                        for p in per
                     ],
                 )
             )
+        charts.append(
+            '<h3>Each crate\'s gate set</h3><div class="sparks">'
+            + "".join(sparks)
+            + "</div>"
+        )
     body.append(
         "<h2>Over time</h2>"
         + (
-            f"<p>The {e(now['preset'])} nightlies of this host, one point a night.</p>"
+            f'<p class="muted">The {e(now["preset"])} nightlies of this host, one'
+            " point a night; hover a point for its date, commit and seconds.</p>"
             + "".join(charts)
             if charts
             else "<p>No nightly yet.</p>"
@@ -1658,59 +1911,83 @@ def timing_pages(
             if url
             else f"<code>{e(rng)}</code>"
         )
-        items = [f"<li>{e(x)}</li>" for x in _environment(old, new)]
+        rows = [
+            f'<tr><td><span class="pill">{kind}</span> <code>{e(k)}</code></td>'
+            f"<td>{a:.2f} s to {b:.2f} s</td><td>{_delta(a, b)}</td></tr>"
+            for kind, moved in (("binary", m["binaries"]), ("case", m["cases"]))
+            for k, a, b in sorted(moved, key=lambda r: -abs(r[2] - r[1]))
+        ]
+        rows += [
+            f'<tr><td><span class="pill {kind}">{kind}</span> <code>{e(k)}</code>'
+            + (f" ({n} cases)" if n > 1 else "")
+            + f"</td><td>{s:.2f} s</td><td></td></tr>"
+            for kind, items in (("new", m["new"]), ("removed", m["removed"]))
+            for k, s, n in items
+        ]
+        notes = [f'<span class="pill">{e(x)}</span>' for x in _environment(old, new)]
         if m["load"]:
-            items.append(
-                f'<li class="load">load: the total moved x{m["load"]:.2f}'
+            notes.append(
+                f'<span class="load">load: the total moved x{m["load"]:.2f}'
                 f" ({m['total'][0]:.1f} s to {m['total'][1]:.1f} s) and every"
-                " binary with it; not a change</li>"
+                " binary with it; not a change</span>"
             )
-        for kind, rows in (("binary", m["binaries"]), ("case", m["cases"])):
-            items += [
-                f"<li>{kind} <code>{e(k)}</code>: {a:.2f} s to {b:.2f} s</li>"
-                for k, a, b in sorted(rows, key=lambda r: -abs(r[2] - r[1]))
-            ]
-        items += [
-            f"<li>new <code>{e(k)}</code>: {s:.2f} s"
-            + (f", {n} cases" if n > 1 else "")
-            + "</li>"
-            for k, s, n in m["new"]
-        ]
-        items += [
-            f"<li>removed <code>{e(k)}</code>: {s:.2f} s"
-            + (f", {n} cases" if n > 1 else "")
-            + "</li>"
-            for k, s, n in m["removed"]
-        ]
         commits = log(old["commit"], new["commit"]) if log else None
         listed = (
             ""
             if commits is None
-            else "<ul>"
+            else f"<details><summary>{len(commits)} commit(s)</summary><ul>"
             + "".join(
                 f"<li>{commit(sha)} {e(subject)}</li>"
                 for sha, _, subject in (c.partition(" ") for c in commits)
             )
-            + "</ul>"
+            + "</ul></details>"
         )
-        out.append(
-            f"<h3>{e(new['kind'])} {e(new['preset'])}, {e(old['started'])} to"
-            f" {e(new['started'])}: {link}</h3>"
-            + (f"<ul>{''.join(items)}</ul>" if items else "<p>Nothing moved.</p>")
-            + (
-                f"<details><summary>{len(commits)} commit(s)</summary>{listed}"
-                "</details>"
-                if commits is not None
-                else ""
+        title = (
+            f'<span class="pill">{e(new["kind"])} {e(new["preset"])}</span>'
+            f" {e(old['started'][:16].replace('T', ' '))} to"
+            f" {e(new['started'][:16].replace('T', ' '))} {link}"
+        )
+        a, b = m["total"]
+        if rows or notes:
+            out.append(
+                f'<div class="move"><h3>{title}'
+                + (f" <span>{_delta(a, b)}</span>" if a or b else "")
+                + "</h3>"
+                + (f"<p>{' '.join(notes)}</p>" if notes else "")
+                + (
+                    f'<div class="scroll"><table>{"".join(rows[:MOVE_ROWS])}</table>'
+                    "</div>"
+                    if rows
+                    else ""
+                )
+                + (
+                    f"<details><summary>{len(rows) - MOVE_ROWS} more</summary>"
+                    f'<div class="scroll"><table>{"".join(rows[MOVE_ROWS:])}</table>'
+                    "</div></details>"
+                    if len(rows) > MOVE_ROWS
+                    else ""
+                )
+                + listed
+                + "</div>"
             )
-        )
+        else:
+            out.append(f'<div class="still">{title} · nothing moved{listed}</div>')
+    shown, older = out[:MOVES_SHOWN], out[MOVES_SHOWN:]
     body.append(
-        "<h2>What moved it</h2><p>For each two consecutive records of one kind and"
-        f" preset: each binary and case whose time changed by more than"
-        f" {100 * MOVED_RATIO:.0f}% and {MOVED_SECONDS:.0f} s, new and removed ones (a"
-        " binary that came or went whole is one line), the driver and toolchain"
-        " where they changed, and the commits between. A push is compared over the"
-        " crates both pushes ran.</p>" + ("".join(out) or "<p>No two records yet.</p>")
+        '<h2>What moved it</h2><p class="muted">Each two consecutive records of'
+        " one kind and preset, newest first: every binary and case whose time"
+        f" changed by more than {100 * MOVED_RATIO:.0f}% and {MOVED_SECONDS:.0f} s,"
+        " new and removed ones (a binary that came or went whole is one line), the"
+        " driver and toolchain where they changed, and the commits between. A push"
+        " is compared over the crates both pushes ran.</p>"
+        + ("".join(shown) or "<p>No two records yet.</p>")
+        + (
+            f"<details><summary>{len(older)} older comparison(s)</summary>"
+            + "".join(older)
+            + "</details>"
+            if older
+            else ""
+        )
     )
     pages["index.html"] = _page("free-breakfast timing", 0, "".join(body))
     return pages

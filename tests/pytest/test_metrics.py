@@ -914,20 +914,27 @@ def test_the_page_shows_the_nights_crates_binaries_and_cases(tmp_path: Path) -> 
     assert _HOST in index and _NEW[:12] in index and "gates nothing" in index
     # Per crate: gate set (the nightly-only case left out), unskipped,
     # binaries, cases, build; the totals are the record's cargo cases'.
-    assert (
-        '<a href="crates/fb-a.html">fb-a</a></td><td>3.50</td><td>23.50</td>'
-        "<td>2</td><td>3</td><td>30.00</td>"
-    ) in index
+    # Each crate's row is its name, its gate-set bar, then the figures,
+    # slowest gate set first.
+    assert index.index('href="crates/fb-a.html"') < index.index(
+        'href="crates/fb-b.html"'
+    )
+    assert "<td>3.50</td><td>23.50</td><td>2</td><td>3</td><td>30.00</td>" in index
     assert "<td>1.25</td><td>1.25</td><td>1</td><td>1</td><td>5.50</td>" in index
     total = sum(_CASES.values())
     assert (
-        f"<th>total</th><th>{total - 20.0:.2f}</th><th>{total:.2f}</th>"
+        f"<th>{total - 20.0:.2f}</th><th>{total:.2f}</th>"
         "<th>3</th><th>4</th><th>35.50</th>"
     ) in index
-    # The selection, against the 300 s budget.
-    assert "<td>fb-b</td><td>2</td><td>4.75</td><td>2%</td>" in index
+    # The tiles: the totals and the build, CMake's and cargo's.
+    assert f"<b>{total - 20.0:.1f} s</b><span>gate set" in index
+    assert "<b>60.0 s</b><span>build" in index
+    # The selection, against the 300 s budget: a bar, then its figures.
+    assert '<td>2</td><td>4.75</td><td class="good">2%</td>' in index
+    assert 'title="budget 300 s"' in index
     # A crate opens to its binaries, and each to its cases, slowest first.
     crate = pages["crates/fb-a.html"]
+    crate = crate[crate.index("<h2>Cases") :]
     assert crate.index("tests/one.rs</code>") < crate.index("tests/two.rs</code>")
     one = crate[crate.index("tests/one.rs</code>") : crate.index("tests/two.rs</code>")]
     assert one.index("slow_case") < one.index("::fast")
@@ -960,9 +967,19 @@ def test_a_planted_pair_renders_in_what_moved_it_with_its_range() -> None:
     assert f"<code>{_OLD[:12]}..{_NEW[:12]}</code>" in moved
     assert f'href="https://example.com/o/r/commit/{"c" * 40}"' in moved
     assert "the commit that slowed it (#1)" in moved
-    assert "binary <code>cargo fb-a tests/two.rs</code>: 3.00 s to 13.50 s" in moved
-    assert "case <code>fb-a tests/two.rs::mid</code>: 3.00 s to 13.00 s" in moved
-    assert "new <code>fb-a tests/two.rs::added</code>: 0.50 s" in moved
+    assert (
+        '<span class="pill">binary</span> <code>cargo fb-a tests/two.rs</code></td>'
+        "<td>3.00 s to 13.50 s</td>"
+    ) in moved
+    assert (
+        '<span class="pill">case</span> <code>fb-a tests/two.rs::mid</code></td>'
+        "<td>3.00 s to 13.00 s</td>"
+    ) in moved
+    assert '<span class="bad">+10.00 s (+333%)</span>' in moved
+    assert (
+        '<span class="pill new">new</span> <code>fb-a tests/two.rs::added</code>'
+        "</td><td>0.50 s</td>"
+    ) in moved
     assert "driver 1 -&gt; 2" in moved
     assert "load" not in moved.split("</p>", 1)[1]
 
@@ -974,7 +991,7 @@ def test_a_total_that_moved_with_every_binary_is_load() -> None:
     assert moves["load"] == pytest.approx(3.0)
     assert moves["binaries"] == [] and moves["cases"] == []
     index = metrics.timing_pages([old, new], _TESTING_MD, _HOST)["index.html"]
-    assert '<li class="load">load: the total moved x3.00' in index
+    assert '<span class="load">load: the total moved x3.00' in index
 
 
 def test_a_whole_binary_is_one_line_and_pushes_compare_what_both_ran() -> None:
@@ -1070,7 +1087,9 @@ def test_a_push_the_store_answered_whole_is_passed_over_in_what_moved_it() -> No
     moved = index[index.index("<h2>What moved it") :]
     assert f"<code>{_OLD[:12]}..{_NEW[:12]}</code>" in moved
     assert mid[:12] not in moved
-    assert "binary <code>cargo fb-a tests/one.rs</code>: 1.00 s to 9.00 s" in moved
+    assert (
+        "<code>cargo fb-a tests/one.rs</code></td><td>1.00 s to 9.00 s</td>"
+    ) in moved
 
 
 def test_publish_pages_keeps_the_branch_one_commit_with_both_reports(
@@ -1163,7 +1182,8 @@ def test_the_nightly_publishes_its_page_beside_coverage_and_tells_pages(
     assert _git(remote, "rev-list", "--count", "badges").strip() == "1"
     page = _git(remote, "show", "badges:timing/index.html")
     assert page == (log.with_suffix(".timing") / "index.html").read_text()
-    assert "<td>fb-a</td><td>1</td><td>3.50</td>" in page
+    assert '<td>fb-a</td><td class="bar">' in page
+    assert '<td>1</td><td>3.50</td><td class="good">1%</td>' in page
     assert dispatched == [["workflow", "run", "docs.yml", "--ref", "main"]]
     assert "nightly: timing: Pages -> docs.yml dispatched" in log.read_text()
 
