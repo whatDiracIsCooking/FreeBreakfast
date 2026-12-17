@@ -591,11 +591,9 @@ fn consume_w(
 /// (`rdm3_adjoint`: a tile's dm3 resum and digest pair, and per order the
 /// consume, `n` strided batches (ca) or `n²` gemms (ac), its digest pair and
 /// its `2 n²` transposes; `trans_rdm3_adjoint`: the digest pair), and the
-/// transposed gather's link words read: `columns (links + links²)` for the
-/// gather over the tile's own links, and with `today` `fb-ci`'s, every
-/// determinant's lists every tile (`adjoint_gather.rs`'s `visits`, one pass
-/// for the one-vector adjoint and two for the transition).
-fn counts(card: &Card<'_>, fold: Option<f64>, tiles: usize, f3: bool, today: bool) -> String {
+/// transposed gather's link words read over the tile's own links,
+/// `columns (links + links²)` (`fb-ci`'s own since #4233, as this one's).
+fn counts(card: &Card<'_>, fold: Option<f64>, tiles: usize, f3: bool) -> String {
     let n = card.set.n_orbitals();
     let cols = columns(card, fold);
     let blas = if f3 {
@@ -604,12 +602,7 @@ fn counts(card: &Card<'_>, fold: Option<f64>, tiles: usize, f3: bool, today: boo
         tiles * 2
     };
     let links = 2.0 * f64::from(per(card.strings));
-    let passes = if f3 { 1.0 } else { 2.0 };
-    let words = if today {
-        tiles as f64 * card.n_det() as f64 * (passes * links + links * links)
-    } else {
-        cols as f64 * (links + links * links)
-    };
+    let words = cols as f64 * (links + links * links);
     format!("{cols} columns, {tiles} tiles, {blas} BLAS launches, {words:.3e} link words")
 }
 
@@ -789,7 +782,7 @@ fn run_adjoint(card: &Card<'_>, what: &str, vector: &[f64], inputs: &Inputs) -> 
     println!(
         "reference rdm3_adjoint: {:.1} ms; {}",
         want.seconds * 1e3,
-        counts(card, None, want.tiles, true, true)
+        counts(card, None, want.tiles, true)
     );
     let len = tiled(n_det, ADJOINT_TILE_BYTES, |w| {
         rdm3_adjoint_scratch_len(n, w, true)
@@ -814,7 +807,7 @@ fn run_adjoint(card: &Card<'_>, what: &str, vector: &[f64], inputs: &Inputs) -> 
         println!(
             "{row} rdm3_adjoint: {:.1} ms; {}",
             seconds * 1e3,
-            counts(card, fold, tiles, true, false)
+            counts(card, fold, tiles, true)
         );
         for (got, (name, w)) in [&c_bar, &e_bar].into_iter().zip(&want.outputs) {
             let tag = format!("{what} {row} rdm3_adjoint {name}");
@@ -844,7 +837,7 @@ fn run_trans(
     println!(
         "reference trans_rdm3_adjoint: {:.1} ms; {}",
         want.seconds * 1e3,
-        counts(card, None, want.tiles, false, true)
+        counts(card, None, want.tiles, false)
     );
     let len = tiled(n_det, ADJOINT_TILE_BYTES, |w| {
         rdm3_adjoint_scratch_len(n, w, false)
@@ -870,7 +863,7 @@ fn run_trans(
         println!(
             "{row} trans_rdm3_adjoint: {:.1} ms; {}",
             seconds * 1e3,
-            counts(card, fold, tiles, false, false)
+            counts(card, fold, tiles, false)
         );
         for (got, (name, w)) in [&b_bar, &k_bar].into_iter().zip(&want.outputs) {
             let tag = format!("{what} {row} trans_rdm3_adjoint {name}");
