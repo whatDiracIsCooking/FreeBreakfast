@@ -3446,6 +3446,38 @@ item's case its first name after the crate, which `fb-doc-check`'s
   against the Hessian's difference along one coordinate (#4103);
   `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is
   its fast representative.
+- `fb-mcscf`'s `at_two_seeds_it_is_two_one_seed_calls`
+  (`tests/device/nevpt2_qd_adjoint_device.rs`,
+  `tests/device/nevpt2_qd_functional_device.rs`), SC-QD's couplings and
+  E[W] backwards over two seeds in one walk against two one-seed calls
+  (#4348 B1a, B1c-1; both under one name, which the check matches cases
+  by); the QD chains in `fb-steps`, whose response walks every seed in
+  one walk, stay in the gate (the gfx1200's gate, 2026-12-17);
+  `nevpt2_qd_adjoint_device.rs`'
+  `at_one_root_and_unit_weight_it_is_class_energies_adjoint` is its fast
+  representative.
+- `fb-mcscf`'s `pc_at_two_seeds_it_is_two_one_seed_calls`
+  (`tests/device/nevpt2_qd_adjoint_device.rs`), PC-QD's couplings
+  backwards over two seeds in one walk against two one-seed calls (#4348
+  B1b); `pc_at_one_root_and_unit_weight_it_is_class_energies_adjoint` is
+  its fast representative.
+- `fb-mcscf`'s `reaches_the_gap_scaled_bar_past_the_roots_z_vectors`
+  (`tests/device/zvector_woodbury_device.rs`), the transposed
+  orientation's block solve under a coupling's gap-scaled tolerance past
+  the roots' Z-vectors (the gfx1200's gate, 2026-12-17);
+  `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors` is its
+  fast representative.
+- `fb-mcscf`'s `a_thin_kept_ket_is_refused_naming_its_state`
+  (`tests/device/nevpt2_pc_qd_lift_device.rs`), PC-QD's lift refusing a
+  ket kept too thin, naming its state (the gfx1200's gate, 2026-12-17);
+  `a_block_is_refused_exactly_when_both_directions_pass` is its fast
+  representative.
+- `fb-mcscf`'s `the_reference_points_tangents_hold`
+  (`tests/device/nevpt2_reference_point_device.rs`), the reference
+  point's tangents against their differences (the gfx1200's gate,
+  2026-12-17); `nevpt2_reference_point_hcn_device.rs`'
+  `hcn_sto3gs_point_is_canonical_and_takes_its_tangents` is its fast
+  representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.

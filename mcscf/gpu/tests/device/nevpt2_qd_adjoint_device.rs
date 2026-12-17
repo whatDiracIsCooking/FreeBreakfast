@@ -428,6 +428,10 @@ fn seeded(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_two_seeds_it_is_two_one_seed_calls() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -1228,6 +1232,10 @@ fn pc_seeded(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_at_two_seeds_it_is_two_one_seed_calls() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
