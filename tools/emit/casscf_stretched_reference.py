@@ -92,7 +92,8 @@ CAS(4,4), 6-31G / cc-pVDZ-JKFIT, both read from this tree's data/basis and
 data/aux_basis: state-specific (`h2o_631g`), (0.5, 0.5), (0.7, 0.3), three
 equal, (0.5, 0.3, 0.2), and in the Hessian part (0.4, 0.4, 0.2), whose pair
 (0, 1) is eliminated and (0, 2), (1, 2) rotate (only `hessian` and
-`relaxed_fd` are written for it). The C++ tree's cc-pVDZ water is not
+`relaxed_fd` are written for it by the Hessian part; the `mixed_z` part
+adds each root's z at its committed point, #3894). The C++ tree's cc-pVDZ water is not
 carried.
 
 **The directional part.** H2CO CAS(4,3), cc-pVDZ / cc-pVDZ-JKFIT
@@ -121,7 +122,7 @@ Arrays are '<f8' Fortran-order .npy files beside the manifest.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_stretched_reference.py \\
-        [--part gradient|hessian|lxl_z_fd|lxf_z|every|directional]
+        [--part gradient|hessian|lxl_z_fd|lxf_z|every|directional|mixed_z]
 
 Re-run it to regenerate (every part when no --part is given); the files are
 never hand-edited. A rerun agrees to threaded rounding, not byte for byte.
@@ -2297,7 +2298,48 @@ def write_directional(out: pathlib.Path, cases: list, step: float) -> None:
     print(f"wrote {manifest}", flush=True)
 
 
-PARTS = ("gradient", "hessian", "lxl_z_fd", "lxf_z", "every", "directional")
+def mixed_z(out: pathlib.Path, norms) -> None:
+    """Each root's multipliers z of the partly equal average (the case
+    `only` writes the totals of), A z = -dE_I/dlambda over the SA
+    parameters, at the committed point (`c`, `ci`) in `out`, as the
+    Hessian part writes them for the other averages (#3894). Written
+    beside the manifest as each root's `z_{orb,ci,theta}`, the manifest's
+    other entries as they were."""
+    manifest = out / f"{HESSIAN_STEM}.json"
+    doc = json.loads(manifest.read_text())
+    x0 = numpy.array([coord for _, coord in WATER_STRETCHED])
+    for record in doc["cases"]:
+        case = next(c for c in HESSIAN_CASES if c["name"] == record["name"])
+        if not case.get("only"):
+            continue
+        t0 = time.time()
+        name = case["name"]
+        geom = Geometry(case, x0)
+        model = Model(case, geom.nao, geom.mol.nelectron)
+        w_sa, idx = numpy.diag(model.weights), model.p
+        c = numpy.load(out / record["arrays"]["c"]) * norms[:, None]
+        v = fixture_basis(model, numpy.load(out / record["arrays"]["ci"]))
+        ref = Point(model, geom, c, v)
+        a_sa = ref.hessian(w_sa, idx)
+        polish = float(numpy.abs(ref.gradient(w_sa)[idx]).max())
+        assert polish < RELAX_GRADIENT, (name, "the committed point's |g_SA|", polish)
+        for root in record["roots"]:
+            r = root["root"]
+            e_root = numpy.zeros((model.nroots, model.nroots))
+            e_root[r, r] = 1.0
+            z = numpy.zeros(model.npar)
+            z[idx] = -numpy.linalg.solve(a_sa, ref.gradient(e_root)[idx])
+            for k, val in vector_out(model, ref, z).items():
+                root["arrays"][f"z_{k}"] = save(
+                    out, f"{HESSIAN_STEM}_{name}_root{r}_z_{k}", val
+                )
+        print(f"  {name}: z at the committed point (|g_SA| {polish:.1e})", end="")
+        print(f" in {time.time() - t0:.0f} s", flush=True)
+    manifest.write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"wrote {manifest}", flush=True)
+
+
+PARTS = ("gradient", "hessian", "lxl_z_fd", "lxf_z", "every", "directional", "mixed_z")
 
 
 def main() -> None:
@@ -2334,6 +2376,8 @@ def main() -> None:
         lxf_z(args.out, norms)
     if "hessian" in parts or "every" in parts:
         every_pair(args.out, norms)
+    if "hessian" in parts or "mixed_z" in parts:
+        mixed_z(args.out, norms)
     if "directional" in parts:
         write_directional(args.out, chosen(DIRECTIONAL_CASES), args.step)
     print(f"done in {time.time() - t0:.0f} s", flush=True)

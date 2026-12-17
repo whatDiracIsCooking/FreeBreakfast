@@ -35,19 +35,18 @@
 //!   Its round trip: a second run loads the CASSCF and the three steps
 //!   from the first's files, and the loaded response's and Hessian's
 //!   `Output`s are the writer's bitwise.
-//! - **A partly equal average's root**, (0.4, 0.4, 0.2), `[hessian] root`
-//!   beside `[casscf]` through `plan`, which plans `casscf_response`: its
-//!   case carries the totals alone, no z, so it is a chain run here: the
-//!   total against `hessian` within 1e-7 hartree/bohr² and against
+//! - **A state average's root through the steps**, (0.4, 0.4, 0.2)'s
+//!   root 0, `[hessian] root` beside `[casscf]` through `plan`, which
+//!   plans `casscf_response`: the state-averaged Hessian's one chain run,
+//!   the total against `hessian` within 1e-7 hartree/bohr² and against
 //!   `relaxed_fd` within 1e-6, the asymmetry under 1e-8, the sum rule under
 //!   1e-7, every CP column's unreduced residual under the response
 //!   tolerance, the field block the sum of its five terms and the dipole
 //!   derivative against `casscf_dipole_derivative.json`'s
-//!   `h2o_631g_sa3_mixed`. Root 0 is the fast tier's, roots 1 and 2 slow.
-//!   The averages whose cases carry z, (0.7, 0.3), (0.5, 0.3, 0.2), (0.5,
-//!   0.5) and three equal, are `fb-mcscf`'s `casscf_hessian_roots_device`,
-//!   composed from the three steps' crate functions at the fixture's
-//!   orbitals, roots and z.
+//!   `h2o_631g_sa3_mixed`. Every average's roots, this one's among them
+//!   since its case carries z (#3894), are `fb-mcscf`'s
+//!   `casscf_hessian_roots_device`, composed from the three steps' crate
+//!   functions at the fixture's orbitals, roots and z.
 //! - **The dipole derivative of one root** (`docs/casscf_hessian.md`,
 //!   "The dipole derivative"), on the stretched water's run above: the
 //!   field's F^\[F\] against h^F γ at the run's orbitals and
@@ -1060,22 +1059,12 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
     );
 }
 
-/// (0.4, 0.4, 0.2)'s root 0, the partly equal average whose case carries
-/// no z: the fast tier's (the module's list). The averages with z are
-/// `fb-mcscf`'s `casscf_hessian_roots_device`.
+/// (0.4, 0.4, 0.2)'s root 0 through the steps: the state-averaged
+/// Hessian's one chain run, `casscf_response` planned beside the three
+/// Hessian steps (the module's list). Every root's numbers are
+/// `fb-mcscf`'s `casscf_hessian_roots_device` (#3894).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_partly_equal_averages_total_matches_the_fixture() {
     sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 0);
-}
-
-/// (0.4, 0.4, 0.2)'s other roots, slow.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn every_partly_equal_averages_total_matches_the_fixture() {
-    if fast_tests() {
-        return;
-    }
-    sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 1);
-    sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 2);
 }

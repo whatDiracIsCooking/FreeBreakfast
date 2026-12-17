@@ -28,8 +28,8 @@
 //!   hartree/bohr².
 //! - **The total and its parts** (`exy`, `lxlambda_lambda`,
 //!   `root_hessian`, `third`, `rotation`) against the fixture's within
-//!   1e-7 hartree/bohr², the asymmetry under 1e-8 and the sum rule under
-//!   1e-7.
+//!   1e-7 hartree/bohr², the total against `relaxed_fd` within 1e-6, the
+//!   asymmetry under 1e-8 and the sum rule under 1e-7.
 //! - **The dipole derivative**: the field block the sum of its five terms
 //!   by name, `rotation` zero at distinct weights; where
 //!   `casscf_dipole_relaxed.json` has the case, every root's relaxed
@@ -42,10 +42,17 @@
 //!   dipole derivative less the field's misses the reference by more than
 //!   1e-6 e.
 //!
+//! - **A totals-only case**: (0.4, 0.4, 0.2)'s, the partly equal average
+//!   (0, 1) eliminated and (0, 2), (1, 2) rotating, carries its z, its
+//!   `hessian` and `relaxed_fd` alone (#3894), so it takes the checks
+//!   above that read nothing else: every CP column's residual, the total
+//!   against `hessian` within 1e-7 and against `relaxed_fd` within 1e-6
+//!   hartree/bohr² (every case's), the asymmetry, the sum rule, the field
+//!   block and the dipole derivative against
+//!   `casscf_dipole_derivative.json`'s `h2o_631g_sa3_mixed`.
+//!
 //! (0.7, 0.3)'s root 1 and (0.5, 0.3, 0.2)'s root 2, and (0.5, 0.5)'s
 //! root 0 and three equal's root 1, are the fast tier's; the rest slow.
-//! (0.4, 0.4, 0.2)'s case carries no z, so its totals stay `fb-steps`'
-//! chain run.
 
 #![allow(
     clippy::disallowed_macros,
@@ -102,6 +109,10 @@ const LAMBDA_BAR: f64 = 1e-7;
 const TERMS_BAR: f64 = 1e-7;
 /// The total and its parts, hartree/bohr².
 const TOTAL_BAR: f64 = 1e-7;
+/// The total against `relaxed_fd`, hartree/bohr²: the fixture's analytic
+/// Hessian meets it within 1e-7 (the generator's `TOL_RELAXED_FD`), and
+/// the total meets that within `TOTAL_BAR`.
+const FD_BAR: f64 = 1e-6;
 /// The asymmetry before symmetrizing, hartree/bohr².
 const ASYMMETRY_BAR: f64 = 1e-8;
 /// The sum over the atoms per axis, hartree/bohr².
@@ -201,6 +212,9 @@ struct Job {
     zeta: Option<Vec<f64>>,
     /// The CP columns alone ([`cp_columns`]).
     columns_only: bool,
+    /// The derivative's runs of at most this many atoms; none, every
+    /// atom in one run.
+    most: Option<usize>,
 }
 
 struct Shared {
@@ -468,16 +482,17 @@ impl Step<Run> for BodyS {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Body> {
         let (n, nc, a) = s.orbitals;
         let (n_atom, j) = (s.n_atom(), &s.job);
+        let most = j.most.unwrap_or(n_atom);
         let spans = BodySpans::new(
             (&s.dims, n_atom),
             (nc, a),
             &s.sets,
-            n_atom,
+            most,
             (&j.weights, false),
         )?;
         let r = j.weights.len();
         let spans = match &j.zeta {
-            Some(_) => spans.with_zeta((&s.dims, n_atom), (nc, a), (s.dim(), r), n_atom)?,
+            Some(_) => spans.with_zeta((&s.dims, n_atom), (nc, a), (s.dim(), r), most)?,
             None => spans,
         };
         let (device, pinned) = spans.bytes();
@@ -560,7 +575,7 @@ impl Step<Run> for BodyS {
             molecule: &s.molecule,
             space: (nc, a),
             sets: &s.sets,
-            most: n_atom,
+            most: j.most.unwrap_or(n_atom),
             h_c: (part(&eri.h, 0, n * n), part(&eri.c, 0, n * n)),
             roots: (part(&eri.roots, 0, dim * r), &j.weights, &j.energies),
             e_nuc: nuclear_repulsion_energy(&s.molecule),
@@ -914,6 +929,7 @@ fn job(doc: &serde_json::Value, order: &[usize], name: &str, root: usize) -> Job
         rho: None,
         zeta: None,
         columns_only: false,
+        most: None,
         case,
     }
 }
@@ -1096,80 +1112,87 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
     };
     let mut one_hot = vec![0.0; r];
     one_hot[root] = 1.0;
-    let f_x = array(ra, "fock_x");
-    // (x, p, q) at x + n3 (p + m q), into a coordinate a block.
-    let fock_want: Vec<f64> = (0..n3 * m * m)
-        .map(|at| f_x[at / (m * m) + n3 * (at % (m * m))])
-        .collect();
-    let [fock, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = &body.stacks;
-    let theta_of = |arrays: &serde_json::Value, key: &str, at: &[f64]| {
-        optional(arrays, key).map_or_else(Vec::new, |f| thetas(&f, at))
-    };
-    let mut relative: Vec<(&str, &[f64], Vec<f64>, f64)> = Vec::from([
-        ("fock_x", &fock[..], fock_want, RHS_BAR),
-        ("rhs_orb", rhs_o, packed(&array(arrays, "rhs_orb")), RHS_BAR),
-        ("rhs_ci", rhs_c, array(arrays, "rhs_ci"), RHS_BAR),
-        (
-            "rhs_theta",
-            rhs_t,
-            theta_of(arrays, "rhs_theta", &j.weights),
-            RHS_BAR,
-        ),
-        (
-            "root_rhs_orb",
-            root_o,
-            packed(&array(ra, "root_rhs_orb")),
-            RHS_BAR,
-        ),
-        ("root_rhs_ci", root_c, array(ra, "root_rhs_ci"), RHS_BAR),
-    ]);
-    if optional(ra, "root_rhs_theta").is_some() {
-        relative.push((
-            "root_rhs_theta",
-            root_t,
-            theta_of(ra, "root_rhs_theta", &one_hot),
-            RHS_BAR,
-        ));
-    }
-    let [lambda_o, lambda_c, lambda_t] = &cp.lambda;
-    relative.extend([
-        (
-            "lambda_orb",
-            &lambda_o[..],
-            packed(&array(arrays, "lambda_orb")),
-            LAMBDA_BAR,
-        ),
-        (
-            "lambda_ci",
-            lambda_c,
-            array(arrays, "lambda_ci"),
-            LAMBDA_BAR,
-        ),
-        (
-            "lambda_theta",
-            lambda_t,
-            theta_of(arrays, "lambda_theta", &j.weights),
-            LAMBDA_BAR,
-        ),
-    ]);
-    // The coordinates' columns, ahead of the field's.
-    // The CI rows by their singlet parts: the fixture's roots carry a
-    // quintet part of under 1e-6 that its singlet-space covectors leave
-    // out, as `derivative_device` and `zvectors_device` read them.
-    let spin = |x: &[f64]| singlet(&s.sets.0, &s.sets.1, x);
-    for (what, got, want, bar) in &relative {
-        let got = &got[..want.len().min(got.len())];
-        let (got, want) = if what.ends_with("_ci") {
-            (spin(got), spin(want))
-        } else {
-            (got.to_vec(), want.clone())
+    // The pieces, where the case carries them: a totals-only case
+    // (`h2o_631g_sa3_mixed`) has its z and totals alone.
+    let full = optional(ra, "exy").is_some();
+    if full {
+        let f_x = array(ra, "fock_x");
+        // (x, p, q) at x + n3 (p + m q), into a coordinate a block.
+        let fock_want: Vec<f64> = (0..n3 * m * m)
+            .map(|at| f_x[at / (m * m) + n3 * (at % (m * m))])
+            .collect();
+        let [fock, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = &body.stacks;
+        let theta_of = |arrays: &serde_json::Value, key: &str, at: &[f64]| {
+            optional(arrays, key).map_or_else(Vec::new, |f| thetas(&f, at))
         };
-        let (off, top) = (gap(&got, &want), largest(&want));
-        println!("{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {bar:.0e} relative)");
-        assert!(
-            off <= bar * top,
-            "{name} root {root}: {what} is off by {off:e}"
-        );
+        let mut relative: Vec<(&str, &[f64], Vec<f64>, f64)> = Vec::from([
+            ("fock_x", &fock[..], fock_want, RHS_BAR),
+            ("rhs_orb", rhs_o, packed(&array(arrays, "rhs_orb")), RHS_BAR),
+            ("rhs_ci", rhs_c, array(arrays, "rhs_ci"), RHS_BAR),
+            (
+                "rhs_theta",
+                rhs_t,
+                theta_of(arrays, "rhs_theta", &j.weights),
+                RHS_BAR,
+            ),
+            (
+                "root_rhs_orb",
+                root_o,
+                packed(&array(ra, "root_rhs_orb")),
+                RHS_BAR,
+            ),
+            ("root_rhs_ci", root_c, array(ra, "root_rhs_ci"), RHS_BAR),
+        ]);
+        if optional(ra, "root_rhs_theta").is_some() {
+            relative.push((
+                "root_rhs_theta",
+                root_t,
+                theta_of(ra, "root_rhs_theta", &one_hot),
+                RHS_BAR,
+            ));
+        }
+        let [lambda_o, lambda_c, lambda_t] = &cp.lambda;
+        relative.extend([
+            (
+                "lambda_orb",
+                &lambda_o[..],
+                packed(&array(arrays, "lambda_orb")),
+                LAMBDA_BAR,
+            ),
+            (
+                "lambda_ci",
+                lambda_c,
+                array(arrays, "lambda_ci"),
+                LAMBDA_BAR,
+            ),
+            (
+                "lambda_theta",
+                lambda_t,
+                theta_of(arrays, "lambda_theta", &j.weights),
+                LAMBDA_BAR,
+            ),
+        ]);
+        // The coordinates' columns, ahead of the field's.
+        // The CI rows by their singlet parts: the fixture's roots carry a
+        // quintet part of under 1e-6 that its singlet-space covectors leave
+        // out, as `derivative_device` and `zvectors_device` read them.
+        let spin = |x: &[f64]| singlet(&s.sets.0, &s.sets.1, x);
+        for (what, got, want, bar) in &relative {
+            let got = &got[..want.len().min(got.len())];
+            let (got, want) = if what.ends_with("_ci") {
+                (spin(got), spin(want))
+            } else {
+                (got.to_vec(), want.clone())
+            };
+            let (off, top) = (gap(&got, &want), largest(&want));
+            println!(
+                "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {bar:.0e} relative)"
+            );
+            assert!(
+                off <= bar * top,
+                "{name} root {root}: {what} is off by {off:e}"
+            );
+        }
     }
     let residual = (cp.residuals.iter()).fold(0.0_f64, |l, r| l.max(*r));
     println!("{name} root {root}: the largest unreduced residual {residual:.2e}");
@@ -1184,73 +1207,98 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
             "{name} root {root}: column {x}: residual {r:e}"
         );
     }
-    // The response's four terms.
-    for ((term, got), key) in (RESPONSE_TERMS.iter())
-        .zip(cp.terms.chunks_exact(n3 * n3))
-        .zip(["lxl_lambda", "root_hessian_lambda", "third", "rot"])
-    {
-        let want = square_or_zero(key);
-        let off = gap(got, &want);
-        println!(
-            "{name} root {root}: {term} against `{key}` {off:.3e} of max {:.4e} (bar \
-             {TERMS_BAR:.0e})",
-            largest(&want)
-        );
-        assert!(
-            off <= TERMS_BAR,
-            "{name} root {root}: {term} is off by {off:e}"
-        );
+    if full {
+        // The response's four terms.
+        for ((term, got), key) in (RESPONSE_TERMS.iter())
+            .zip(cp.terms.chunks_exact(n3 * n3))
+            .zip(["lxl_lambda", "root_hessian_lambda", "third", "rot"])
+        {
+            let want = square_or_zero(key);
+            let off = gap(got, &want);
+            println!(
+                "{name} root {root}: {term} against `{key}` {off:.3e} of max {:.4e} (bar \
+                 {TERMS_BAR:.0e})",
+                largest(&want)
+            );
+            assert!(
+                off <= TERMS_BAR,
+                "{name} root {root}: {term} is off by {off:e}"
+            );
+        }
     }
-    // E_xy at the Lagrangian, the total and its parts.
-    let (f_exy, f_z) = (array(ra, "exy"), array(ra, "exy_z"));
-    let exy: Vec<f64> = (square(&f_exy).iter())
-        .zip(square(&f_z))
-        .map(|(e, z)| e + z)
-        .collect();
-    let mut parts = got.parts.chunks_exact(n3 * n3);
-    let got_exy = parts.next().expect("exy");
-    let off = gap(got_exy, &exy);
+    // The total against the fixture's `hessian` and its `relaxed_fd`.
+    let total_want = square(&array(ra, "hessian"));
+    let fd = square(&array(ra, "relaxed_fd"));
+    let (off, off_fd) = (gap(&got.total, &total_want), gap(&got.total, &fd));
     println!(
-        "{name} root {root}: E_xy + its z part {off:.3e} of max {:.4e} (bar {SA_EXY_BAR:.0e})",
-        largest(&exy)
+        "{name} root {root}: total {off:.3e} of max {:.4e} (bar {TOTAL_BAR:.0e}), against \
+         `relaxed_fd` {off_fd:.3e} (bar {FD_BAR:.0e})",
+        largest(&total_want)
     );
     assert!(
-        off <= SA_EXY_BAR,
-        "{name} root {root}: E_xy + its z part is off by {off:e}"
+        off <= TOTAL_BAR,
+        "{name} root {root}: total is off by {off:e}"
     );
-    let wants = [
-        ("total", &got.total[..], square(&array(ra, "hessian"))),
-        (
-            "lxlambda_lambda",
-            parts.next().expect("a part"),
-            square(&array(ra, "lxl_lambda")),
-        ),
-        (
-            "root_hessian",
-            parts.next().expect("a part"),
-            square(&array(ra, "root_hessian_lambda")),
-        ),
-        (
-            "third",
-            parts.next().expect("a part"),
-            square(&array(ra, "third")),
-        ),
-        (
-            "rotation",
-            parts.next().expect("a part"),
-            square_or_zero("rot"),
-        ),
-    ];
-    for (what, got, want) in &wants {
-        let off = gap(got, want);
+    assert!(
+        off_fd <= FD_BAR,
+        "{name} root {root}: the total is off `relaxed_fd` by {off_fd:e}"
+    );
+    let rotation_part = got
+        .parts
+        .chunks_exact(n3 * n3)
+        .nth(4)
+        .expect("the rotation part");
+    // E_xy at the Lagrangian and the parts, where the case carries them.
+    if full {
+        let (f_exy, f_z) = (array(ra, "exy"), array(ra, "exy_z"));
+        let exy: Vec<f64> = (square(&f_exy).iter())
+            .zip(square(&f_z))
+            .map(|(e, z)| e + z)
+            .collect();
+        let mut parts = got.parts.chunks_exact(n3 * n3);
+        let got_exy = parts.next().expect("exy");
+        let off = gap(got_exy, &exy);
         println!(
-            "{name} root {root}: {what} {off:.3e} of max {:.4e} (bar {TOTAL_BAR:.0e})",
-            largest(want)
+            "{name} root {root}: E_xy + its z part {off:.3e} of max {:.4e} (bar {SA_EXY_BAR:.0e})",
+            largest(&exy)
         );
         assert!(
-            off <= TOTAL_BAR,
-            "{name} root {root}: {what} is off by {off:e}"
+            off <= SA_EXY_BAR,
+            "{name} root {root}: E_xy + its z part is off by {off:e}"
         );
+        let wants = [
+            (
+                "lxlambda_lambda",
+                parts.next().expect("a part"),
+                square(&array(ra, "lxl_lambda")),
+            ),
+            (
+                "root_hessian",
+                parts.next().expect("a part"),
+                square(&array(ra, "root_hessian_lambda")),
+            ),
+            (
+                "third",
+                parts.next().expect("a part"),
+                square(&array(ra, "third")),
+            ),
+            (
+                "rotation",
+                parts.next().expect("a part"),
+                square_or_zero("rot"),
+            ),
+        ];
+        for (what, got, want) in &wants {
+            let off = gap(got, want);
+            println!(
+                "{name} root {root}: {what} {off:.3e} of max {:.4e} (bar {TOTAL_BAR:.0e})",
+                largest(want)
+            );
+            assert!(
+                off <= TOTAL_BAR,
+                "{name} root {root}: {what} is off by {off:e}"
+            );
+        }
     }
     let (asymmetry, sum_rule) = (got.asymmetry, got.sum_rule);
     println!("{name} root {root}: asymmetry {asymmetry:.3e}, sum rule {sum_rule:.3e}");
@@ -1355,9 +1403,8 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
             off > DIPOLE_CONTROL_BAR,
             "the dipole control misses by only {off:e}"
         );
-        let fd = square(&array(ra, "relaxed_fd"));
         let less: Vec<f64> = (got.total.iter())
-            .zip(wants[4].1)
+            .zip(rotation_part)
             .map(|(t, r)| t - r)
             .collect();
         let off = gap(&less, &fd);
@@ -1391,6 +1438,22 @@ fn a_state_averages_root_matches_the_fixture() {
 #[ignore = "tier 4: needs a GPU"]
 fn an_equal_pairs_root_matches_the_fixture() {
     roots_match(&[("h2o_631g_sa2", 0), ("h2o_631g_sa3", 1)]);
+}
+
+/// (0.4, 0.4, 0.2)'s roots, the partly equal average, whose case carries
+/// its z and totals alone (the module's list), slow: its root 0 through
+/// the steps is `fb-steps`' state-averaged chain run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn every_partly_equal_averages_total_matches_the_fixture() {
+    if fast_tests() {
+        return;
+    }
+    roots_match(&[
+        ("h2o_631g_sa3_mixed", 0),
+        ("h2o_631g_sa3_mixed", 1),
+        ("h2o_631g_sa3_mixed", 2),
+    ]);
 }
 
 /// The equal pairs' averages' other roots, slow.
@@ -1686,4 +1749,43 @@ fn the_cp_columns_alone_are_the_responses_columns() {
         largest(&a.response) == 0.0 && largest(&a.terms) == 0.0,
         "the columns alone summed terms"
     );
+}
+
+/// The derivative's runs within this of each array's largest element: the
+/// J/K derivative's summation order is all that differs between widths.
+const RUNS_BAR: f64 = 1e-10;
+
+/// The body at (0.5, 0.3, 0.2)'s root 2 in runs of one atom against one
+/// run of every atom (#3875): every stack, the seven pieces, the field's
+/// connection, the Hamiltonian's tangents, W_PQ and D and W within
+/// [`RUNS_BAR`] of each one's largest element. Slow:
+/// `a_state_averages_root_matches_the_fixture` is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_body_in_runs_of_one_atom_is_one_run_of_every_atom() {
+    if fast_tests() {
+        return;
+    }
+    let job = ("h2o_631g_sa3_unequal", 2);
+    let arrays = |plan: &Plan<Run>| -> Vec<(String, Vec<f64>)> {
+        let body = plan.output(BodyS);
+        let mut out: Vec<(String, Vec<f64>)> = (body.stacks.iter().enumerate())
+            .map(|(k, x)| (format!("stack {k}"), x.clone()))
+            .collect();
+        out.extend([
+            ("pieces".to_owned(), body.pieces.clone()),
+            ("field_connection".to_owned(), body.field_connection.clone()),
+            ("hamiltonian".to_owned(), body.hamiltonian.clone()),
+            ("w_pq".to_owned(), body.w_pq.clone()),
+            ("densities".to_owned(), body.densities.clone()),
+        ]);
+        out
+    };
+    let whole = arrays(&run(job));
+    let ones = arrays(&run_with(job, |j| j.most = Some(1)));
+    for ((what, a), (_, b)) in whole.iter().zip(&ones) {
+        let (off, top) = (gap(a, b), largest(a));
+        println!("{what}: runs of one off by {off:.3e} of max {top:.4e}");
+        assert!(off <= RUNS_BAR * top, "{what}: runs of one off by {off:e}");
+    }
 }
