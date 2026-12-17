@@ -76,7 +76,7 @@ use crate::nevpt2_pc_hvp_device::{
 use std::collections::BTreeMap;
 
 use common::fd;
-use fb_ci::rdm::{rdm3, rdm3_scratch_len, trans_rdm3};
+use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch};
@@ -225,6 +225,7 @@ fn rdms(
             gpu,
             (&alpha, &beta),
             (&part(&b, 0, dim), &part(&k, 0, dim)),
+            (Parity::None, Parity::None),
             (dm1, dm2, dm3),
             &mut work,
         )
@@ -239,7 +240,7 @@ fn rdms(
         rdm3(
             gpu,
             (&alpha, &beta),
-            &part(&v, 0, dim),
+            (&part(&v, 0, dim), Parity::None),
             &part(&e, 0, n.pow(4)),
             dm3,
             f3ca,

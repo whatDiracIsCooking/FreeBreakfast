@@ -17,8 +17,8 @@ use super::sigma::{MAX_ORBITALS, per, rows};
 use crate::strings::DeviceStringSet;
 use crate::{
     fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint,
-    fb_ci_rdm3_fdm2, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_gather, fb_ci_rdm3_gather_adjoint,
-    fb_ci_rdm3_wedge, fb_ci_rdm3_wedge_adjoint,
+    fb_ci_rdm3_fdm2, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_fold_pack, fb_ci_rdm3_gather,
+    fb_ci_rdm3_gather_adjoint, fb_ci_rdm3_wedge, fb_ci_rdm3_wedge_adjoint,
 };
 
 /// `D` of rows `[row_begin, row_begin + row_count)` of `c`, column
@@ -117,11 +117,15 @@ pub(crate) fn assemble(
 /// full-layout vectors `bra` ⟨I| and `ket` |J⟩: `R[tu, K] = ⟨K|E_tu|J⟩` into
 /// `r`, `n² × width`, and `L2[pqrs, K] = ⟨I|E_pq E_rs|K⟩` into `l2`,
 /// `n⁴ × width`, both row-major and overwritten (`fb_ci_rdm3_gather`). One
-/// vector's are `bra` and `ket` the same. Enqueue-only.
+/// vector's are `bra` and `ket` the same. `folded`, over one set for both
+/// spins, takes `[begin, begin + width)` as triangle elements `(a, b)`,
+/// `a ≥ b`, each off-diagonal column scaled by √2, the vectors still in the
+/// full layout. Enqueue-only.
 ///
 /// # Errors
-/// The launch's failure, or its refusal (determinants past the vectors');
-/// a fault inside the kernel surfaces at the next sync.
+/// The launch's failure, or its refusal (determinants or triangle elements
+/// past the vectors', a fold over two sets of different counts); a fault
+/// inside the kernel surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
     fits_i32!(begin.checked_add(width)),
@@ -139,6 +143,7 @@ pub(crate) fn assemble(
 #[track_caller]
 pub(crate) fn gather_r_l2(
     gpu: &GpuResources,
+    folded: bool,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (begin, width): (usize, usize),
@@ -158,6 +163,7 @@ pub(crate) fn gather_r_l2(
     let launch = || unsafe {
         fb_ci_rdm3_gather(
             gpu.stream().raw(),
+            folded,
             n as i32,
             alpha.strings().len() as i32,
             beta.strings().len() as i32,
@@ -174,6 +180,36 @@ pub(crate) fn gather_r_l2(
         )
     };
     launch_status("fb_ci_rdm3_gather", launch)
+}
+
+/// The full-layout vector `c`, `m²` over one set of `m` strings for both
+/// spins, packed onto its triangle into `packed`, `m (m + 1) / 2`: element
+/// `(a, b)`, `a ≥ b`, is `c(a, b)` as stored, times √2 off the diagonal
+/// (`fb_ci_rdm3_fold_pack`), the other vector of a folded
+/// [`gather_r_l2`]'s gemvs. Enqueue-only.
+///
+/// # Errors
+/// The launch's failure.
+#[requires(le!(1, m) && fits_i32!(m), "a string, its count a 32-bit index")]
+#[requires(
+    le!(m * m, c.len()) && le!(m * (m + 1) / 2, packed.len()),
+    "c holds the vector and packed its triangle"
+)]
+#[track_caller]
+pub(crate) fn fold_pack(
+    gpu: &GpuResources,
+    m: usize,
+    c: &impl DeviceSlice<f64>,
+    packed: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let packed = write_address(packed);
+    // SAFETY: `c` holds the m² vector and `packed` its triangle (the
+    // contracts); `packed` has no other user until the work enqueued here
+    // finishes, so it is apart from `c`.
+    let launch =
+        || unsafe { fb_ci_rdm3_fold_pack(gpu.stream().raw(), m as i32, c.as_ptr(), packed) };
+    launch_status("fb_ci_rdm3_fold_pack", launch)
 }
 
 /// The consume's copy of (tu|vw), `consume[x, a, p, q] = (ax|qp)`, `n⁴`

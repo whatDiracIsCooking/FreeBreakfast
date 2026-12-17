@@ -82,7 +82,8 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_ci::rdm::{
-    rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3, trans_rdm3_adjoint,
+    Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
+    trans_rdm3_adjoint,
 };
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -856,7 +857,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 rdm3(
                     gpu,
                     strings,
-                    &vector(r),
+                    (&vector(r), Parity::None),
                     &eri,
                     &mut dm3,
                     &mut f3ca,
@@ -894,6 +895,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         gpu,
                         strings,
                         (&vector(bra), &vector(ket)),
+                        (Parity::None, Parity::None),
                         (&mut dm1, &mut dm2, &mut dm3),
                         &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, w)),
                     )?;

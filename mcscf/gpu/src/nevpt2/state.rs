@@ -45,7 +45,7 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_ci::rdm::{self, rdm3, rdm3_scratch_len, trans_rdm3};
+use fb_ci::rdm::{self, Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -852,7 +852,7 @@ impl Tenants<'_> {
             rdm3(
                 gpu,
                 sets,
-                &part(&reference.vectors, r * dim, dim),
+                (&part(&reference.vectors, r * dim, dim), Parity::None),
                 &eri,
                 dm3_r,
                 f3ca_r,
@@ -1005,6 +1005,7 @@ impl Tenants<'_> {
                     gpu,
                     sets,
                     (&vector(i), &vector(j)),
+                    (Parity::None, Parity::None),
                     (d1, d2, d3),
                     &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, w)),
                 )?;

@@ -120,7 +120,7 @@ use common::qd_point::{
     Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, direction, download, forward,
     functional, ledger, load, must, terms, upload,
 };
-use fb_ci::rdm::{rdm3, rdm3_scratch_len, trans_rdm3};
+use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
@@ -654,13 +654,31 @@ fn rdms(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, roots: &[Vec<f64>]) ->
         for j in 0..nr {
             let (vi, vj) = (part(&vectors[i], 0, dim), part(&vectors[j], 0, dim));
             let [dm1, dm2, dm3, _, _] = &mut out;
-            trans_rdm3(gpu, (&alpha, &beta), (&vi, &vj), (dm1, dm2, dm3), &mut work).unwrap();
+            trans_rdm3(
+                gpu,
+                (&alpha, &beta),
+                (&vi, &vj),
+                (Parity::None, Parity::None),
+                (dm1, dm2, dm3),
+                &mut work,
+            )
+            .unwrap();
             for o in &out[..3] {
                 fields.push(download(budget, stream, &part(o, 0, o.len())));
             }
             if i == j {
                 let [_, _, dm3, f3ca, f3ac] = &mut out;
-                rdm3(gpu, (&alpha, &beta), &vi, &eri, dm3, f3ca, f3ac, &mut work).unwrap();
+                rdm3(
+                    gpu,
+                    (&alpha, &beta),
+                    (&vi, Parity::None),
+                    &eri,
+                    dm3,
+                    f3ca,
+                    f3ac,
+                    &mut work,
+                )
+                .unwrap();
                 for o in &out[3..] {
                     fields.push(download(budget, stream, &part(o, 0, o.len())));
                 }

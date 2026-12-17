@@ -163,7 +163,7 @@ use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_ci::rdm::{rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len};
+use fb_ci::rdm::{Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
@@ -2121,7 +2121,16 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             match vector {
                 Some(vector) => {
                     let mut tile = tile_of(scratch, vector.len(), |w| rdm3_scratch_len(s.a, w));
-                    rdm3(gpu, (alpha, beta), vector, eri, dm3, f3ca, f3ac, &mut tile)?;
+                    rdm3(
+                        gpu,
+                        (alpha, beta),
+                        (vector, Parity::None),
+                        eri,
+                        dm3,
+                        f3ca,
+                        f3ac,
+                        &mut tile,
+                    )?;
                 }
                 None => {
                     for rdm in [dm3, f3ca, f3ac] {

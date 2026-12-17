@@ -701,6 +701,28 @@ the largest element of the 64 MiB build's):
   A span of its own would have grown the scratch by the tile, 448 MiB,
   and the plan at the default cap would have been refused (4.93 GiB).
 
+**Over the spin-swap triangle** (#4234, milestone 78's lever 1):
+`rdm3` and `trans_rdm3` take each vector's swap parity as their caller
+declares it (`fb_ci::rdm::Parity`) and read nothing back to check it.
+Over one set for both spins, one declared parity, even or odd, walks the
+triangle K_α ≥ K_β alone, each off-diagonal column of R and L2 times √2,
+so every digest of two columns carries the mirror's weight; anything else
+walks every determinant. A caller that declares even or odd holds that
+declaration against its vectors in a test (`max |c − σ cᵀ| / max |c| ≤
+1e-12`, on the host); one that cannot know declares none, as every
+`fb-mcscf` call does until the solver's parity reaches it from `fb-steps`.
+On the same RTX 3080 (driver 580.126.20, the card's lock held), one call
+each in one process at CAS(12,12), N_α = N_β, random even unit vectors
+and random `(tu|vw)`, the 512 MiB tile, synced host wall time:
+
+| Call | Declared none, today's walk | Declared even, folded |
+|---|---|---|
+| `rdm3` | 268 tiles, 45 040 ms | 134 tiles, 22 835 ms |
+| `trans_rdm3` | 266 tiles, 14 415 ms | 135 tiles, 7 255 ms |
+
+The folded tensors are within 3.9e-15 of the largest element of the full
+walk's; 1.97× and 1.99×, the prototype's H100 ratio.
+
 ## Where each piece is built
 
 | Piece | Issue |
@@ -713,6 +735,7 @@ the largest element of the 64 MiB build's):
 | `fb_mcscf::nevpt2::integrals` | #3274 |
 | The open-shell references, and the CAS(2,2) one-function case | #3275 |
 | `fb_ci::rdm::trans_rdm3` | #3276 |
+| `rdm3` and `trans_rdm3` over the spin-swap triangle | #4234 |
 | `EnergyInputs`, the walk, Sijrs, Sijr, Srsi, Srs and Sij, the einsum lowering | #3277 |
 | Sr, Si and Sir, the `n_act⁶` intermediates, the width from the scratch | #3278 |
 | PC's solve and Sijr, Srsi, Srs and Sij | #3279 |
