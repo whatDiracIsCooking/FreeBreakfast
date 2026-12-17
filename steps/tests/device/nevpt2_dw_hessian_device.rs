@@ -21,8 +21,12 @@
 //!   error and the solves'; the 2n+1 form is
 //!   first order in the solves' residuals, at `response_tolerance` 3e-12
 //!   far under it.
-//! - **The asymmetry before symmetrizing under 1e-9 of max |H|, the sum
-//!   over the atoms per axis under 1e-7 Eh/bohr²** (the page's rows).
+//! - **The asymmetry before symmetrizing under 1e-9 of max |H|, under PC
+//!   plus ε / kept of it** (a thin kept span's amplification of rounding,
+//!   #4028; PC state 1 keeps Sijr, Srs and Sir at 1.3e-8, 4.2e-9 and 5.7e-9
+//!   of their largest, so its bar is 5.3e-8 and it measures 4e-10 to
+//!   1.3e-9, at 1.8e-13 with those modes cut), **the sum over the atoms per
+//!   axis under 1e-7 Eh/bohr²** (the page's rows).
 //! - **The CASSCF's roots the reference's within 1e-7 hartree**: the
 //!   guard that the run's stationary point is the reference's (a state
 //!   average has more than one).
@@ -75,7 +79,8 @@ const CASE: &str = "h2co_skew_ccpvdz_sa3_dw";
 const BETA: f64 = 3.0;
 /// The roots' energies against the reference's, hartree.
 const ENERGY_GUARD: f64 = 1e-7;
-/// The asymmetry, of max |H|, and the sum rule, Eh/bohr².
+/// The asymmetry, of max |H|, and the sum rule, Eh/bohr². Under PC the
+/// asymmetry's bar adds ε / kept of max |H| ([`asymmetry_bar`]).
 const ASYMMETRY: f64 = 1e-9;
 const SUM_RULE: f64 = 1e-7;
 /// A control misses by more than this many bars.
@@ -245,6 +250,27 @@ fn worst_ratio(total: &[f64], scheme: &str, state: usize) -> (f64, String) {
     worst
 }
 
+/// The asymmetry's bar, of max |H| (`docs/nevpt2_hessian.md`, "The
+/// bars"): [`ASYMMETRY`], the solves' residuals through the first-order
+/// form, and under PC ε / kept, `kept` the least of `hessian.json`'s
+/// classes' smallest kept metric eigenvalue over its largest. A rounding of
+/// ε in the metric's entries turns a kept mode at relative σ_k by ε / σ_k,
+/// and H's two triangles, from different directions' products, take it
+/// apart; that mode's share of H is at most max |H| (#4028's
+/// amplification, here PC state 1's Srs at 4.2e-9 of its largest).
+fn asymmetry_bar(record: &serde_json::Value) -> f64 {
+    let kept = record["kept"].as_array().map(|k| {
+        k.iter()
+            .filter_map(serde_json::Value::as_f64)
+            .filter(|&x| x > 0.0)
+            .fold(f64::INFINITY, f64::min)
+    });
+    match kept {
+        Some(k) if k.is_finite() => ASYMMETRY + f64::EPSILON / k,
+        _ => ASYMMETRY,
+    }
+}
+
 /// `contraction`'s state `state`'s H·d along its six directions within
 /// the bars, its asymmetry and sum rule, and `hessian.json`'s dynamic
 /// keys; the run, for more checks.
@@ -268,14 +294,16 @@ fn the_state_matches(contraction: &str, state: usize) -> Run {
         ratio <= 1.0,
         "{contraction} state {state}: {at}, {ratio} of its bar"
     );
-    assert!(
-        out.asymmetry() <= ASYMMETRY * top,
-        "asymmetry {:e}",
-        out.asymmetry()
-    );
-    assert!(out.sum_rule() <= SUM_RULE, "sum rule {:e}", out.sum_rule());
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path.join("hessian.json")).unwrap()).unwrap();
+    let bar = asymmetry_bar(&record);
+    assert!(
+        out.asymmetry() <= bar * top,
+        "asymmetry {:e}, {:e} of max |H| against {bar:e}",
+        out.asymmetry(),
+        out.asymmetry() / top
+    );
+    assert!(out.sum_rule() <= SUM_RULE, "sum rule {:e}", out.sum_rule());
     assert_eq!(record["dynamic_weights_beta"].as_f64(), Some(BETA));
     let casscf = ran.plan.output(CasscfStep);
     assert_eq!(doubles(&record["weights"]), casscf.weights(), "the weights");
