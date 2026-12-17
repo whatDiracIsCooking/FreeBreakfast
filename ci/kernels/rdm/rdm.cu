@@ -515,15 +515,15 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// x_b[pq, rs, tu] = out[(rs n² + pq) blocks n² + b n² + tu], n⁶ row-major
-// each, for the blocks (one or three) of Out, column-major blocks n² × n⁴.
+// x_b[pq, rs, tu] = out[(rs n² + pq) tensors n² + b n² + tu], n⁶ row-major
+// each, for the tensors (one or three) of Out, column-major tensors n² × n⁴.
 // One thread an element of x_0.
 __global__ void __launch_bounds__(kFourWarps)
-    rdm3_scatter_kernel(const int64_t n, const int32_t blocks, const double *const out,
+    rdm3_scatter_kernel(const int64_t n, const int32_t tensors, const double *const out,
                         double *const x0, double *const x1, double *const x2) {
   const int64_t nn = n * n;
   const int64_t n6 = nn * nn * nn;
-  const int64_t ld = blocks * nn;
+  const int64_t ld = tensors * nn;
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
   for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < n6;
        at += stride) {
@@ -532,7 +532,7 @@ __global__ void __launch_bounds__(kFourWarps)
     const int64_t tu = at % nn;
     const double *const from = out + ((((rs * nn) + pq) * ld) + tu);
     x0[at] = from[0];
-    if (blocks == 3) {
+    if (tensors == 3) {
       x1[at] = from[nn];
       x2[at] = from[2 * nn];
     }
@@ -1081,17 +1081,17 @@ fb_ci_rdm3_gather_l2(const wwr_stream stream, const bool folded, const int32_t n
 }
 
 extern "C" fb_launch_status fb_ci_rdm3_scatter(const wwr_stream stream, const int32_t n,
-                                               const int32_t blocks, const double *const out,
+                                               const int32_t tensors, const double *const out,
                                                double *const x0, double *const x1,
                                                double *const x2) {
   using namespace free_breakfast::ci::device;
-  if (n < 1 || n > kMaxOneHopOrbitals || (blocks != 1 && blocks != 3) || out == nullptr ||
-      x0 == nullptr || (blocks == 3 && (x1 == nullptr || x2 == nullptr))) {
+  if (n < 1 || n > kMaxOneHopOrbitals || (tensors != 1 && tensors != 3) || out == nullptr ||
+      x0 == nullptr || (tensors == 3 && (x1 == nullptr || x2 == nullptr))) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   const int64_t n6 = int64_t{n} * n * n * n * n * n;
   rdm3_scatter_kernel<<<capped(n6), free_breakfast::kFourWarps, 0,
-                        static_cast<::wwr::wwrStream_t>(stream)>>>(n, blocks, out, x0, x1, x2);
+                        static_cast<::wwr::wwrStream_t>(stream)>>>(n, tensors, out, x0, x1, x2);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 

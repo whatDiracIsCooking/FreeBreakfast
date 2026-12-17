@@ -142,8 +142,8 @@ fb_launch_status fb_ci_rdm3_pair_index(wwr_stream stream, int32_t n, int32_t cou
                                        const uint64_t *links, int32_t per, double *index);
 
 /// The one-hop B of columns begin to begin + width - 1, on stream, in
-/// doubles, width rows row-major, overwritten: with with_w, B[k] = [R | W_ca |
-/// W_ac], 3 n^2 doubles, and without, R alone, n^2. For column K,
+/// doubles, width rows row-major, overwritten: with with_w, a column's row is
+/// R, W_ca and W_ac, 3 n^2 doubles, and without, R alone, n^2. For column K,
 /// R[K, tu] = <K| E_tu |c>, W_ca[K, f, a] = sum_pqx consume[x, a, p, q]
 /// <c| E_pq E_xf |K> and W_ac[K, a, f] = sum_pqx consume[x, a, p, q]
 /// <c| E_pq E_fx |K> (fb_ci_rdm3_consume_eri's consume), each over K's own
@@ -192,18 +192,18 @@ fb_launch_status fb_ci_rdm3_gather_l2(wwr_stream stream, bool folded, int32_t n,
                                       const double *beta_index, int32_t begin, int32_t width,
                                       const double *phi, double *l2);
 
-/// The one-hop digest's Out into blocks (1 or 3) tensors, on stream, in
+/// The one-hop digest's Out into tensors (1 or 3), on stream, in
 /// doubles: x_b[(p n + q) n^4 + (r n + s) n^2 + tu] = out[((r n + s) n^2 +
-/// p n + q) blocks n^2 + b n^2 + tu], each n^6 row-major and overwritten,
-/// from out, column-major blocks n^2 x n^4 (Out += B L2^T). x1 and x2 are
-/// unread for one block. One thread an element. Every pointer is a device
+/// p n + q) tensors n^2 + b n^2 + tu], each n^6 row-major and overwritten,
+/// from out, column-major tensors n^2 x n^4 (Out += B L2^T). x1 and x2 are
+/// unread for one tensor. One thread an element. Every pointer is a device
 /// pointer, and the tensors overlap none of the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
-/// or past 16, blocks other than 1 or 3, or a null pointer (x1's and x2's
-/// only for three blocks); otherwise the launch's status. Launch errors only.
-fb_launch_status fb_ci_rdm3_scatter(wwr_stream stream, int32_t n, int32_t blocks, const double *out,
-                                    double *x0, double *x1, double *x2);
+/// or past 16, tensors other than 1 or 3, or a null pointer (x1's and x2's
+/// only for three tensors); otherwise the launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_scatter(wwr_stream stream, int32_t n, int32_t tensors,
+                                    const double *out, double *x0, double *x1, double *x2);
 
 /// The consume's copy of (tu|vw), on stream, in doubles: consume[x, a, p, q]
 /// = (ax|qp), n^4 row-major, from eri, n^4 row-major (t, u, v, w), chemists'
