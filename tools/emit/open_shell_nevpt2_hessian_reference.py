@@ -562,7 +562,7 @@ def main() -> None:
         "provenance": {
             "command": COMMAND,
             "card": card,
-            "backend": "CUDA",
+            "backend": derivative.backend(card),
             "revision": stencil.git("rev-parse", "--short=12", "HEAD"),
         },
     }

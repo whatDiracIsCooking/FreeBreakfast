@@ -6,7 +6,9 @@ The Python generators that run the `free-breakfast` binary
 (`*/tests/data/*.py`, `tools/emit/*.py`) read the card from the run's
 `timing.json` (`cards[0]`, `fb_core_gpu::device::name`'s); a generator
 naming `nvidia-smi` or `rocm-smi` fails, since on a host with both
-vendors' cards the vendor tool names a card the run did not use.
+vendors' cards the vendor tool names a card the run did not use. Nor does
+one write its `backend` as a literal: it is the one whose runtime names
+the run's card (#4363).
 """
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ("nvidia-smi", "rocm-smi")
+# A provenance's backend written as a literal, whatever build ran.
+FIXED_BACKENDS = ('"backend": "CUDA"', '"backend": "HIP"')
 
 
 def generators(root: Path) -> list[Path]:
@@ -41,6 +45,16 @@ def vendor_tool_names(root: Path) -> list[str]:
     ]
 
 
+def fixed_backends(root: Path) -> list[str]:
+    """Each generator under `root` writing its backend as a literal."""
+    return [
+        f"{path.relative_to(root)}: {fixed}"
+        for path in generators(root)
+        for fixed in FIXED_BACKENDS
+        if fixed in path.read_text()
+    ]
+
+
 def test_no_generator_names_the_card_by_a_vendor_tool():
     found = generators(ROOT)
     assert any(p.parent.name == "emit" for p in found), "tools/emit/ is scanned"
@@ -63,4 +77,24 @@ def test_a_generator_naming_a_vendor_tool_fails(tmp_path: Path):
     assert vendor_tool_names(tmp_path) == [
         "mcscf/gpu/tests/data/rocm_reference.py: rocm-smi",
         "tools/emit/smi_reference.py: nvidia-smi",
+    ]
+
+
+def test_no_generator_writes_its_backend_as_a_literal():
+    fixed = fixed_backends(ROOT)
+    assert not fixed, (
+        "a generator writes its backend as a literal, not the one whose "
+        "runtime names the run's card:\n" + "\n".join(fixed)
+    )
+
+
+def test_a_generator_writing_a_literal_backend_fails(tmp_path: Path):
+    emit = tmp_path / "tools" / "emit"
+    data = tmp_path / "scf" / "gpu" / "tests" / "data"
+    emit.mkdir(parents=True)
+    data.mkdir(parents=True)
+    (emit / "clean_reference.py").write_text('{"backend": backend()}\n')
+    (data / "fixed_reference.py").write_text('{"backend": "CUDA",}\n')
+    assert fixed_backends(tmp_path) == [
+        'scf/gpu/tests/data/fixed_reference.py: "backend": "CUDA"'
     ]

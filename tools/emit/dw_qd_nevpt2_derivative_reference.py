@@ -301,6 +301,16 @@ def moved(atoms: list, step: numpy.ndarray) -> list:
     ]
 
 
+def backend(card: str) -> str:
+    """The backend that ran on `card`, the runtime's name of it (the run's
+    `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA card, and the
+    tree's HIP build (ROCm) an AMD one (#4363)."""
+    for vendor, name in (("NVIDIA", "CUDA"), ("AMD", "HIP")):
+        if vendor in card:
+            return name
+    raise SystemExit(f"no backend of the tree runs on {card!r}")
+
+
 class Runner:
     """Runs the binary at a point, SC then PC, keeping each run's output
     under `runs` and reusing one already there."""

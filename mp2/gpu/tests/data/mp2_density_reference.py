@@ -198,6 +198,16 @@ def run(case: dict, scratch: Path, xyz: Path, input_: Path | None) -> Path:
     return out
 
 
+def backend(card: str) -> str:
+    """The backend that ran on `card`, the runtime's name of it (the run's
+    `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA card, and the
+    tree's HIP build (ROCm) an AMD one (#4363)."""
+    for vendor, name in (("NVIDIA", "CUDA"), ("AMD", "HIP")):
+        if vendor in card:
+            return name
+    raise SystemExit(f"no backend of the tree runs on {card!r}")
+
+
 def tree_rows():
     """`tools/emit/casscf_reference.py`'s `tree_rows`: each of the tree's
     AOs' row in PySCF's order, which sorts an atom's shells by angular
@@ -418,7 +428,7 @@ def main() -> None:
             "config": frozen_core,
             "reference": REFERENCE.name,
             "card": card,
-            "backend": "CUDA",
+            "backend": backend(card),
             "rev": rev,
             "profile": "release",
             "date": datetime.date.today().isoformat(),

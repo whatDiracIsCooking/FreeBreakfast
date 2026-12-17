@@ -4001,7 +4001,10 @@ hold it:
    generator that runs the `free-breakfast` binary (`*/tests/data/*.py`,
    `tools/emit/*.py`) reads it from the run's `timing.json`, its
    `cards[0]`, the same runtime name, and runs neither `nvidia-smi` nor
-   `rocm-smi` (#4350). A `card`
+   `rocm-smi` (#4350); its `backend` is the one whose runtime names
+   that card (CUDA's an NVIDIA card, the HIP build's an AMD one), never a
+   literal (#4363).
+   A `card`
    written before that fix was the first card `nvidia-smi` named,
    whatever the build's backend, so it may name the wrong card: on a
    host with both vendors' cards a reference the gfx1200 wrote says
