@@ -61,6 +61,7 @@ def _stats(skipped: list[str] = _SKIPPED, crates: list[str] | None = None) -> di
                 }
             ],
             "skipped": skipped,
+            "cached": [],
         },
     }
 

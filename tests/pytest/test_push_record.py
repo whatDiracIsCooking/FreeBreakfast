@@ -108,6 +108,7 @@ def _stats(tmp_path: Path) -> dict:
             "seconds": 41.9,
             "binaries": gates.cargo_binaries(_RUN_LOG),
             "skipped": skipped,
+            "cached": [],
         },
     }
 
@@ -134,7 +135,7 @@ def test_a_canned_gate_log_makes_the_documented_push_record(
     sha = "0123456789abcdef0123456789abcdef01234567"
     record = gates.push_record(_CFG, "default", sha, "2026-12-11T10:00:00Z", stats)
     assert list(record) == list(metrics.FIELDS)
-    assert record["schema"] == metrics.SCHEMA == 3
+    assert record["schema"] == metrics.SCHEMA == 4
     assert (record["kind"], record["commit"], record["host"]) == ("push", sha, "box")
     assert (record["backend"], record["preset"], record["result"]) == (
         "cuda",
@@ -181,6 +182,7 @@ def test_a_canned_gate_log_makes_the_documented_push_record(
         "skipped": [
             "chain_device tests/chain_device.rs: tier5_two -- tier 5: needs two GPUs"
         ],
+        "cached": [],
     }
     # One line, as append writes it.
     assert "\n" not in json.dumps(record, separators=(",", ":"))
@@ -246,17 +248,21 @@ def _push(
     rc: int = 0,
     ran: bool = True,
     hooked: bool = True,
+    stats: dict | None = None,
 ) -> int:
     """The push gate over one Rust file with tier 4 stood in for: it
-    returns `rc` and, when `ran`, fills `stats` as a run would."""
+    returns `rc` and, when `ran`, fills `stats` as a run would (`stats`
+    when given, else the canned run's)."""
     tmp = repo.parent
     monkeypatch.setattr(gates, "changed_files", lambda _env: ["scf/gpu/src/diis.rs"])
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
 
     def tier4(tag, cfg, preset, files, jobs, log, stats=None, **_k):
         if ran:
-            stats.update(_stats(tmp / "t4"))
+            stats.update(given if given is not None else _stats(tmp / "t4"))
         return rc
+
+    given = stats
 
     monkeypatch.setattr(gates, "cargo_tier4", tier4)
     if hooked:
@@ -315,6 +321,75 @@ def test_a_push_that_ran_nothing_failed_or_ran_by_hand_leaves_none(
 ) -> None:
     assert _push(monkeypatch, repo, rc=rc, ran=ran, hooked=hooked) == rc, why
     assert _records(repo) == [], why
+
+
+def test_a_push_the_store_answered_whole_leaves_a_record_of_its_cached_crates(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stub_metrics,
+) -> None:
+    """#3721: a push whose every crate the store answered ran no test and
+    built nothing, and still leaves a record, naming what answered it."""
+    entry = {"commit": "f" * 40, "date": "2026-12-16T09:00:00Z"}
+    entry |= {"passed": 21, "ignored": 1}
+    cached = {"fb-scf": entry | {"crate": "fb-scf"}}
+    stats = {
+        "cached": cached,
+        "tier4": {
+            "crates": [],
+            "path": "scf/gpu/src/diis.rs",
+            "seconds": 0.0,
+            "binaries": [],
+            "skipped": [],
+            "cached": gates.cached_rows(cached),
+        },
+    }
+    assert _push(monkeypatch, repo, stats=stats) == 0
+    out = capsys.readouterr().out
+    assert "cached=fb-scf@fffffff" in out
+    head = _git(repo, "rev-parse", "HEAD")
+    [record] = _records(repo)
+    assert list(record) == list(metrics.FIELDS)
+    assert (record["schema"], record["kind"], record["commit"]) == (4, "push", head)
+    assert record["build"] is None
+    assert record["tier4"] == {
+        "crates": [],
+        "path": "scf/gpu/src/diis.rs",
+        "seconds": 0.0,
+        "binaries": [],
+        "skipped": [],
+        "cached": [{"crate": "fb-scf"} | entry],
+    }
+    assert list(record["tier4"]["cached"][0]) == list(metrics.CACHED_FIELDS)
+
+
+def test_a_cached_crate_missing_a_field_is_refused(stub_metrics) -> None:
+    """The schema is pinned: a `tier4.cached` entry whose fields are not
+    CACHED_FIELDS, in order, makes no record."""
+    tier4 = {
+        "crates": [],
+        "path": None,
+        "seconds": 0.0,
+        "binaries": [],
+        "skipped": [],
+        "cached": [{"crate": "fb-scf", "commit": "f" * 40}],
+    }
+    with pytest.raises(metrics.MetricsError, match="each cached crate"):
+        metrics.make_record(
+            kind="push",
+            started="",
+            finished="",
+            commit="0" * 40,
+            backend="cuda",
+            preset="default",
+            gpu=None,
+            toolchain={},
+            cases=[],
+            result="pass",
+            host="box",
+            tier4=tier4,
+        )
 
 
 def test_a_record_that_cannot_be_written_leaves_the_verdict_alone(

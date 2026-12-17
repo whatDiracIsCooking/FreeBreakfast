@@ -830,9 +830,10 @@ store: its inputs passed at <sha> on <date> (N passed, M ignored)`, and
 tier 4 builds and tests the rest; when the store answers every
 crate, nothing is built and the gate says `every crate answered from the
 store -- no test run`. The result line names them, `cached=<crate>@<sha>`,
-and the `tier4` status says `cached from <sha>` with the stored counts. A
-crate the store answered writes no push record yet; a partial run's record
-is of the crates that ran. **Only a
+and the `tier4` status says `cached from <sha>` with the stored counts. The
+push record names the crates the store answered in `tier4.cached`, and a
+push the store answered whole leaves one too, its `tier4` running no crate
+("Metrics"). **Only a
 pass is stored**: after a tier 4 that passed with a device seen, one file
 per crate under its key as the run left the build (a first build
 configures the toolchain the key reads), with the commit, the date and
@@ -1371,10 +1372,12 @@ fixed on main first, and any work it paused is rebased onto the fix.
 **Today:** `devtools/metrics.py` (#982), the recorder;
 `devtools/test.py nightly` (#985), which records every night as `nightly`;
 and `devtools/test.py push` (#3611), which records each push gate whose
-tier 4 ran and passed as `push`.
+tier 4 ran and passed, or whose every crate the store answered (#3721), as
+`push`.
 
 Every night appends one JSON record, on one line, to the orphan branch
-`metrics`, and so does every push that ran tier 4 and passed. The branch shares no history with `main`, never appears in a diff,
+`metrics`, and so does every push that ran tier 4 and passed or that the
+store answered whole. The branch shares no history with `main`, never appears in a diff,
 and is never merged. It is written through its own worktree by `test.py`,
 never by hand. Records go into one file per month, `runs/YYYY-MM.jsonl`
 (the month the run started), so no single file grows without bound. The
@@ -1436,7 +1439,10 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
 - **A push record** is the push gate's own point in the series (#3611):
   one per push whose tier 4 ran and passed, of the pushed range's head
   (`PRE_COMMIT_TO_REF`) on the box that pushed, written through the same
-  `METRICS_WORKTREE` from any worktree. A push that runs nothing (no
+  `METRICS_WORKTREE` from any worktree. A push whose every selected crate
+  the store answered ("Gates") leaves one too (#3721): `build` `null`, and
+  a `tier4` that ran no crate, `crates` and `binaries` empty and `seconds`
+  `0`, with the answered crates in `cached`. A push that runs nothing (no
   workspace path, or no affected crate that links), fails, or is run by
   hand (`test.py push` outside `git push`) leaves none. It carries tier 4's
   build and test run, `build` and `tier4`, and no `cases`: the gate does
@@ -1462,13 +1468,14 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   `cargo-timing.html`, the newest. Neither flag changes a fingerprint, so
   the test run that follows builds nothing.
 
-A record, schema version 3 (#3611; schema 2, #2293, has no `tier4`, a
-`null` `build` and no `push` kind; schema 1 also has no `peak_rss` or
-`peak_device` and no cargo case's time):
+A record, schema version 4 (#3721; schema 3, #3611, has no
+`tier4.cached`, and a push the store answered whole left no record; schema
+2, #2293, has no `tier4`, a `null` `build` and no `push` kind; schema 1
+also has no `peak_rss` or `peak_device` and no cargo case's time):
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | `3` |
+| `schema` | `4` |
 | `kind` | `nightly` or `push`. The series also holds the C++ tree's `weekly` (its clean-build night) and `manual` (`test.py pr --record`) records |
 | `started`, `finished` | UTC, ISO 8601 |
 | `host` | the machine (`METRICS_HOST`, else its board from DMI); comparisons only ever use one host's records |
@@ -1477,7 +1484,7 @@ A record, schema version 3 (#3611; schema 2, #2293, has no `tier4`, a
 | `gpu` | `name`, `driver` (version), `vram_mib`; `null` where the vendor tool cannot say |
 | `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `build-<backend>`'s own configure |
 | `build` | tier 4's build: `mode` (`clean` when cargo reported no unit fresh, else `incremental`; a push's is incremental, and so is the nightly's, whose checkout keeps its build directories warm), `wrapper` (the `RUSTC_WRAPPER` the crates compiled through, `sccache`, or `null` for none: a cached compile's seconds are not an uncached one's), `cmake_seconds` (the CMake project's build), `cargo_seconds` (`cargo test --no-run`), `compiled` and `fresh` (packages, from cargo's compiler-artifact messages), `crates` (each compiled crate's seconds, the sum of its units' durations in `--timings`' report; `{}` when nothing compiled, `null` when the report could not be read); `null` where tier 4 did not build. Schema 2's is `null`; the C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
-| `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the test run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it); `null` where tier 4's tests did not run |
+| `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the test run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it), `cached` (each crate the push gate's store answered instead of a run, "Gates": `crate`, and the `commit`, `date`, `passed` and `ignored` of the stored pass; empty when the store answered none, and always the nightly's); `null` where tier 4's tests did not run and the store answered no crate |
 | `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
 | `peak_rss` | the largest peak resident set of any cargo test process, with what it spawned and reaped: `mib`, and `binary`, the test binary (its executable's name less cargo's hash, or `doc-tests`); `null` when the runner measured none |
 | `peak_device` | per card of the backend, by vendor index: `index`, `name`, `peak_mib` (the most memory in use on the card in any sample while tier 4's tests ran), `total_mib`; `null` when no sample read a card |
@@ -1521,7 +1528,8 @@ says which host, and is rendered by `timing_pages`:
   driver and toolchain versions that changed, and the commit range
   between the two, linked, with its `git log`. A nightly's time is every
   case's; a push's is its binaries', compared over the crates both pushes
-  ran. A pair whose total moved while no binary's share of it did is
+  ran, and a push the store answered whole, which ran none, is passed
+  over. A pair whose total moved while no binary's share of it did is
   marked load, not change: a loaded box moves every binary together.
 
 The nightly's last step renders it into `<log>.timing/`, pushes it with

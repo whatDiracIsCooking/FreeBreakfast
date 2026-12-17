@@ -47,8 +47,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 # 2 (#2293): cargo cases carry their time, and the run its peaks. 3 (#3611):
-# a `push` kind, tier 4's build in `build`, and its test run in `tier4`.
-SCHEMA = 3
+# a `push` kind, tier 4's build in `build`, and its test run in `tier4`. 4
+# (#3721): `tier4.cached`, the crates the push gate's store answered, and a
+# push the store answered whole recorded, its `tier4` running no crate.
+SCHEMA = 4
 BRANCH = "metrics"
 # The series also holds the C++ tree's `weekly` and `manual` records; a
 # nightly and a push gate write one now.
@@ -64,9 +66,10 @@ BUILD_FIELDS = (
     "crates",
 )
 BUILD_MODES = ("clean", "incremental")
-# `tier4`'s fields, and each of its `binaries`'.
-TIER4_FIELDS = ("crates", "path", "seconds", "binaries", "skipped")
+# `tier4`'s fields, each of its `binaries`' and each of its `cached`'.
+TIER4_FIELDS = ("crates", "path", "seconds", "binaries", "skipped", "cached")
 BINARY_FIELDS = ("binary", "package", "cases", "seconds")
+CACHED_FIELDS = ("crate", "commit", "date", "passed", "ignored")
 STATUSES = ("pass", "fail", "skip")
 
 # The record's fields, in docs/testing.md's order. A test holds the table
@@ -429,13 +432,14 @@ def make_record(
     build: dict | None = None,
     tier4: dict | None = None,
 ) -> dict:
-    """One record, schema 3, with docs/testing.md's fields in its order.
+    """One record, schema 4, with docs/testing.md's fields in its order.
     `host` defaults to host_name(). `peak_rss` is the largest test
     process's `{mib, binary}`, `peak_device` each card's `{index, name,
     peak_mib, total_mib}`; null where the run measured none. `build` is
     tier 4's build (BUILD_FIELDS) and `tier4` its test run (TIER4_FIELDS,
-    each binary BINARY_FIELDS), as test.py's cargo_tier4 reads them; null
-    where tier 4 did not build or run."""
+    each binary BINARY_FIELDS, each crate the store answered CACHED_FIELDS),
+    as test.py's cargo_tier4 reads them; null where tier 4 did not build or
+    run."""
     if kind not in KINDS:
         raise MetricsError(f"kind {kind!r} is not one of {', '.join(KINDS)}")
     if result not in ("pass", "fail"):
@@ -471,10 +475,12 @@ def make_record(
     if tier4 is not None and not (
         list(tier4) == list(TIER4_FIELDS)
         and all(list(b) == list(BINARY_FIELDS) for b in tier4["binaries"])
+        and all(list(c) == list(CACHED_FIELDS) for c in tier4["cached"])
     ):
         raise MetricsError(
             f"tier4 is not {{{', '.join(TIER4_FIELDS)}}}, each binary"
-            f" {{{', '.join(BINARY_FIELDS)}}}"
+            f" {{{', '.join(BINARY_FIELDS)}}}, each cached crate"
+            f" {{{', '.join(CACHED_FIELDS)}}}"
         )
     return {
         "schema": SCHEMA,
@@ -1459,11 +1465,17 @@ def timing_pages(
         )
     )
 
-    # What moved it: consecutive records of one kind and one preset.
+    # What moved it: consecutive records of one kind and one preset; a push
+    # the store answered whole ran nothing to compare, and is passed over.
+    timed = [
+        r
+        for r in records
+        if r["kind"] != "push" or (r.get("tier4") or {}).get("crates")
+    ]
     pairs = []
     for kind in KINDS:
-        for preset in sorted({r["preset"] for r in records if r["kind"] == kind}):
-            run = [r for r in records if r["kind"] == kind and r["preset"] == preset]
+        for preset in sorted({r["preset"] for r in timed if r["kind"] == kind}):
+            run = [r for r in timed if r["kind"] == kind and r["preset"] == preset]
             pairs += list(zip(run, run[1:], strict=False))
     out = []
     for old, new in sorted(pairs, key=lambda p: p[1]["started"], reverse=True):

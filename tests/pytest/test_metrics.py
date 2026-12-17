@@ -842,7 +842,7 @@ def _night(commit: str, started: str, cases: dict[str, float], **kw) -> dict:
     """A nightly record of _HOST whose cargo cases are `cases`, each
     `<binary>::<case>` to its seconds, `<binary>` `<package> <source>`."""
     record = {
-        "schema": 3,
+        "schema": 4,
         "kind": "nightly",
         "started": started,
         "host": _HOST,
@@ -1006,6 +1006,65 @@ def test_a_whole_binary_is_one_line_and_pushes_compare_what_both_ran() -> None:
     # fb-b ran in one push alone, so nothing of it is new.
     assert moves["new"] == [("cargo fb-a tests/new.rs", 4.0, 2)]
     assert moves["binaries"] == [] and moves["removed"] == []
+
+
+def test_a_push_the_store_answered_whole_is_passed_over_in_what_moved_it() -> None:
+    """#3721: a push whose every crate the store answered ran nothing, so
+    the pushes on either side of it are the pair compared."""
+
+    def push(commit: str, started: str, seconds: float | None) -> dict:
+        ran = seconds is not None
+        return _night(
+            commit,
+            started,
+            {},
+            kind="push",
+            tier4={
+                "crates": ["fb-a"] if ran else [],
+                "path": "x",
+                "seconds": seconds or 0.0,
+                "binaries": [
+                    {
+                        "binary": "cargo fb-a tests/one.rs",
+                        "package": "fb-a",
+                        "cases": 2,
+                        "seconds": seconds,
+                    },
+                    {
+                        "binary": "cargo fb-a src/lib.rs",
+                        "package": "fb-a",
+                        "cases": 2,
+                        "seconds": 5.0,
+                    },
+                ]
+                if ran
+                else [],
+                "skipped": [],
+                "cached": []
+                if ran
+                else [
+                    {
+                        "crate": "fb-a",
+                        "commit": _OLD,
+                        "date": "2026-12-11T01:00:00Z",
+                        "passed": 2,
+                        "ignored": 0,
+                    }
+                ],
+            },
+        )
+
+    mid = "c" * 40
+    records = [
+        push(_OLD, "2026-12-11T01:00:00Z", 1.0),
+        push(mid, "2026-12-11T02:00:00Z", None),
+        push(_NEW, "2026-12-11T03:00:00Z", 9.0),
+    ]
+    index = metrics.timing_pages(records, _TESTING_MD, _HOST)["index.html"]
+    moved = index[index.index("<h2>What moved it") :]
+    assert f"<code>{_OLD[:12]}..{_NEW[:12]}</code>" in moved
+    assert mid[:12] not in moved
+    assert "binary <code>cargo fb-a tests/one.rs</code>: 1.00 s to 9.00 s" in moved
 
 
 def test_publish_pages_keeps_the_branch_one_commit_with_both_reports(

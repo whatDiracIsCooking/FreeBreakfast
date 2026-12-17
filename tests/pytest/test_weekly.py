@@ -1399,6 +1399,15 @@ def test_the_units_verify(tmp_path: Path) -> None:
             "test result: ok. 1 passed; 0 failed; 0 ignored\n   Compiling fb-io v0\n",
             "`cargo test`, its last line: Compiling fb-io v0",
         ),
+        # A merged doc-test binary's standalone block, after its first
+        # result line (#4079).
+        (
+            "   Doc-tests fb_core_gpu\nrunning 2 tests\n"
+            "test src/a.rs - a (line 3) ... ok\n"
+            "test result: ok. 2 passed; 0 failed; 0 ignored\nrunning 1 test\n"
+            "test src/b.rs - b (line 9) ... ",
+            "doc-tests fb_core_gpu: src/b.rs - b (line 9)",
+        ),
     ],
 )
 def test_what_was_running_at_the_deadline_is_named(text: str, named: str) -> None:
