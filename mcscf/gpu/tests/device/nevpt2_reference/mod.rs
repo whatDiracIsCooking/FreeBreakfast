@@ -36,6 +36,7 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
@@ -283,6 +284,36 @@ pub struct Answer {
     pub energies: Vec<f64>,
     pub weights: Vec<f64>,
     pub got: Vec<Got>,
+    /// The roots' parity as `[nevpt2]` declares it
+    /// (`state::Reference::parity_of`), and its miss over them, [`swap_miss`]'s.
+    pub parity: (Parity, f64),
+}
+
+/// A declared parity's bar (`docs/rules/nevpt2.md`): the solver's
+/// converged roots are symmetric to their rounding, which a symmetric
+/// layout's unpack leaves exact.
+const PARITY_BAR: f64 = 1e-12;
+
+/// `max |c − σ cᵀ| / max |c|` over the roots side by side in `roots`, each
+/// `m × m` over one set for both spins (`c(I_α, I_β)` at `I_α m + I_β`),
+/// σ the declared `parity`'s sign; 0 for [`Parity::None`], which declares
+/// nothing.
+fn swap_miss(roots: &[f64], m: usize, parity: Parity) -> f64 {
+    let sigma = match parity {
+        Parity::Even => 1.0,
+        Parity::Odd => -1.0,
+        Parity::None => return 0.0,
+    };
+    let mut worst: f64 = 0.0;
+    for c in roots.chunks_exact(m * m) {
+        let largest = c.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+        let off = (0..m)
+            .flat_map(|a| (0..m).map(move |b| (a, b)))
+            .map(|(a, b)| (c[a * m + b] - sigma * c[b * m + a]).abs())
+            .fold(0.0_f64, f64::max);
+        worst = worst.max(off / largest);
+    }
+    worst
 }
 
 impl Ask {
@@ -648,6 +679,16 @@ impl Step<Run> for Nevpt2S {
             }
         };
 
+        // The parity the step declares of these roots, held against them
+        // on the host.
+        let parity = state::Reference::parity_of((&s.alpha, &s.beta));
+        let mut end = out.staging.take().expect("the staging is home");
+        end = (held.gpu(0).stream())
+            .download(end, &part(&out.vectors, 0, dim * roots))?
+            .sync()?;
+        let miss = swap_miss(&end[..dim * roots], s.alpha.count(), parity);
+        out.staging = Some(end);
+
         let mut got = Vec::new();
         for spans in &mut out.variants {
             let tenants = spans.take().expect("laid out once").carve(lease);
@@ -658,6 +699,7 @@ impl Step<Run> for Nevpt2S {
                 h: part(&out.h, 0, n * n),
                 c: part(&out.c, 0, n * n),
                 vectors: part(&out.vectors, 0, dim * roots),
+                parity,
                 e_nuc: s.e_nuc,
             };
             let mut g = Got {
@@ -702,6 +744,7 @@ impl Step<Run> for Nevpt2S {
             energies,
             weights,
             got,
+            parity: (parity, miss),
         });
         Ok(())
     }
@@ -854,10 +897,20 @@ type Buffers<'b> = (
 
 /// `ask`'s plan on gpu0, budgeted and run: the reference's roots and
 /// weights and each variant's answer.
+///
+/// # Panics
+/// If the declared parity misses the roots past [`PARITY_BAR`].
 pub fn run(ask: Ask) -> Answer {
     let plan = plan(ask, Nevpt2S);
     let answer = plan.output(Nevpt2S).answer.clone();
-    answer.expect("the run's answer")
+    let answer = answer.expect("the run's answer");
+    let (parity, miss) = answer.parity;
+    println!("the roots declared {parity:?}: max |c - s c^T| / max |c| = {miss:.1e}");
+    assert!(
+        miss <= PARITY_BAR,
+        "the roots declared {parity:?} miss it by {miss:e}"
+    );
+    answer
 }
 
 /// `ask`'s bus on gpu0, the manager's step and `step` beside it, budgeted

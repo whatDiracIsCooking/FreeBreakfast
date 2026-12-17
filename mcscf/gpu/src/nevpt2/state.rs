@@ -18,7 +18,9 @@
 //!    subtracted from `h1e_v_sr` by one contraction over B_va and B_aa;
 //! 5. the MO blocks over C_r ([`mo_blocks`]) and h2e;
 //! 6. dm2 = Γ + δ_qr γ_ps, and dm3, f3ca and f3ac by `rdm3` over (tu|vw),
-//!    which the canonicalization leaves as it was;
+//!    which the canonicalization leaves as it was, folded over the
+//!    spin-swap triangle where the reference declares its roots' parity
+//!    ([`Reference::parity`]), as QD's `trans_rdm3` is;
 //! 7. the contraction's eight classes, SC's ([`sc::class_energies`]) or
 //!    PC's at no floor ([`pc::class_energies`]), walked at the widest
 //!    batch the walk's scratch holds; a class PC refuses is the call's
@@ -47,7 +49,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::rdm::{self, Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::sigma::Layout as CiLayout;
-use fb_ci::strings::DeviceStringSet;
+use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
@@ -461,8 +463,43 @@ pub struct Reference<'a> {
     pub c: Part<'a, f64>,
     /// Root r's CI vector at `[r dim, (r + 1) dim)`.
     pub vectors: Part<'a, f64>,
+    /// The roots' swap parity as the caller vouches for it, every root's
+    /// the same: [`Reference::parity_of`] over the sets their solver ran over, which
+    /// `rdm3` and QD's `trans_rdm3` fold on, or [`Parity::None`].
+    pub parity: Parity,
     /// The nuclear repulsion.
     pub e_nuc: f64,
+}
+
+impl Reference<'_> {
+    /// The swap parity of the roots `fb_ci`'s solver leaves over `alpha`
+    /// and `beta` (`fb_ci::solver`, "A singlet sector runs on
+    /// `Layout::Symmetric`"): [`Parity::Even`] over `N_α = N_β` strings of
+    /// one class each, whose solve keeps to the vectors symmetric under the
+    /// swap of the two strings, and [`Parity::None`] over any other sector.
+    /// A vector the solve did not leave, a tangent or a displaced root, is
+    /// not its to declare.
+    ///
+    /// ```
+    /// use fb_ci::rdm::Parity;
+    /// use fb_ci::strings::StringSet;
+    /// use fb_mcscf::nevpt2::state::Reference;
+    ///
+    /// let (two, three) = (StringSet::new(4, 2)?, StringSet::new(4, 3)?);
+    /// assert_eq!(Reference::parity_of((&two, &two)), Parity::Even);
+    /// assert_eq!(Reference::parity_of((&three, &two)), Parity::None);
+    /// # Ok::<(), fb_core::error_handling::Error>(())
+    /// ```
+    #[must_use]
+    pub fn parity_of((alpha, beta): (&StringSet, &StringSet)) -> Parity {
+        match alpha.n_electrons() == beta.n_electrons()
+            && alpha.classes().len() == 1
+            && beta.classes().len() == 1
+        {
+            true => Parity::Even,
+            false => Parity::None,
+        }
+    }
 }
 
 /// Where the roots' answers land, root r's class k at `8 r + k`, in
@@ -852,7 +889,7 @@ impl Tenants<'_> {
             rdm3(
                 gpu,
                 sets,
-                (&part(&reference.vectors, r * dim, dim), Parity::None),
+                (&part(&reference.vectors, r * dim, dim), reference.parity),
                 &eri,
                 dm3_r,
                 f3ca_r,
@@ -1005,7 +1042,7 @@ impl Tenants<'_> {
                     gpu,
                     sets,
                     (&vector(i), &vector(j)),
-                    (Parity::None, Parity::None),
+                    (reference.parity, reference.parity),
                     (d1, d2, d3),
                     &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, dim, w)),
                 )?;
