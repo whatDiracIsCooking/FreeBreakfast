@@ -369,24 +369,53 @@ fn reversal_pass(
     )
 }
 
-/// `to = R from`, R the index reversal of an `a⁶` dm3: the pair (J, I)'s
-/// transition dm3 is the pair (I, J)'s reversed, since `E_pqᵀ = E_qp` for
-/// real vectors, `⟨J|E_pq E_rs E_tu|I⟩ = ⟨I|E_ut E_sr E_qp|J⟩`. The four
-/// passes ([`reversal_pass`]) go through `tmp` and `to`, each `a⁶` long.
-pub(super) fn reverse_dm3(
+/// `to = R from`, R the index reversal that takes the pair (I, J)'s
+/// transition RDM to (J, I)'s, one of dm1, dm2 and dm3 over `a` active
+/// orbitals, told apart by its length (`a²`, `a⁴`, `a⁶`) in `trans_rdm3`'s
+/// layout: for real vectors `E_pqᵀ = E_qp`, so `dm1ᴶᴵ_pq = dm1ᴵᴶ_qp`,
+/// `dm2ᴶᴵ_pqrs = dm2ᴵᴶ_srqp` and `⟨J|E_pq E_rs E_tu|I⟩ = ⟨I|E_ut E_sr
+/// E_qp|J⟩`, the same sums as a second `trans_rdm3` with the bra and the
+/// ket swapped, in another grouping. dm1 and dm2 are one permute each;
+/// dm3, past the permute's rank of four, is four passes
+/// ([`reversal_pass`]) through `tmp` and `to`, each `a⁶` long. The one
+/// reversal of the QD energy (`super::state`), its adjoint and its tangent
+/// (#4004).
+///
+/// # Errors
+/// A permute's failure, and `InvalidConfig` for a length none of the three.
+pub(super) fn reversed(
     gpu: &GpuResources,
     a: usize,
-    from: &Part<'_, f64>,
-    tmp: &mut PartMut<'_, f64>,
-    to: &mut PartMut<'_, f64>,
+    from: &impl DeviceSlice<f64>,
+    tmp: &mut impl DeviceSliceMut<f64>,
+    to: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    reversal_pass(gpu, a, 0, from, 0.0, tmp)?;
-    reversal_pass(gpu, a, 1, &*tmp, 0.0, to)?;
-    reversal_pass(gpu, a, 2, &*to, 0.0, tmp)?;
-    reversal_pass(gpu, a, 3, &*tmp, 0.0, to)
+    let len = from.len();
+    if len == a * a {
+        let pair = Block::whole(&[a, a]);
+        permute(gpu, 1.0, (from, &pair.permuted(&[1, 0])), 0.0, (to, &pair))
+    } else if len == a.pow(4) {
+        let four = Block::whole(&[a; 4]);
+        permute(
+            gpu,
+            1.0,
+            (from, &four.permuted(&[3, 2, 1, 0])),
+            0.0,
+            (to, &four),
+        )
+    } else if len == a.pow(6) {
+        reversal_pass(gpu, a, 0, from, 0.0, tmp)?;
+        reversal_pass(gpu, a, 1, &*tmp, 0.0, to)?;
+        reversal_pass(gpu, a, 2, &*to, 0.0, tmp)?;
+        reversal_pass(gpu, a, 3, &*tmp, 0.0, to)
+    } else {
+        Err(Error::config(format!(
+            "nevpt2 QD reversal: {len} doubles is no transition RDM over {a} active orbitals"
+        )))
+    }
 }
 
-/// `to += R from`, a bar carried by [`reverse_dm3`]'s R, its own
+/// `to += R from`, a dm3 bar carried by [`reversed`]'s R, its own
 /// transpose: the four passes go through `tmp` and `from`, which they
 /// overwrite, each `a⁶` long.
 fn reverse_dm3_onto(
@@ -858,7 +887,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     let from = part(&before, mirror, n6);
                     let mut tmp = part_mut(scratch, 0, n6);
                     let mut dm3 = part_mut(&mut dm3, 0, n6);
-                    reverse_dm3(gpu, a, &from, &mut tmp, &mut dm3)?;
+                    reversed(gpu, a, &from, &mut tmp, &mut dm3)?;
                 } else {
                     let (mut dm1, mut dm2) = split_at_mut(&mut dm12, n2);
                     trans_rdm3(
@@ -2101,7 +2130,7 @@ impl Reverse<'_, '_, '_> {
             // Streamed, the held pairs folded in the walk's room, in order:
             // each pair's traces, then (J, I)'s dm3 bar reversed onto
             // (I, J)'s where the room holds the reversal's a⁶, so the two
-            // take one `trans_rdm3_adjoint` ([`reverse_dm3`]).
+            // take one `trans_rdm3_adjoint` ([`reversed`]).
             let _fold = scope!("hand-off");
             let merge = work.len() >= n6;
             for (k, &pair) in handed.iter().enumerate() {

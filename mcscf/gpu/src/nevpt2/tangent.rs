@@ -1246,7 +1246,7 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
         }
         // Each ordered pair's transition RDMs: a pair (J, I) with J > I
         // its (I, J)'s dm3 tangent reversed (#4004), the tangent of the
-        // reversal [`qd_adjoint::reverse_dm3`] carries, through the spare's
+        // reversal [`qd_adjoint::reversed`] carries, through the spare's
         // a⁶; the traces of either.
         for (p, (bra, ket)) in off_diagonal(n).enumerate() {
             let (before, mut from_p) = split_at_mut(&mut rdms_t, n * own + p * pair);
@@ -1257,7 +1257,7 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
                 let from = part(&before, mirror, a6);
                 let mut tmp = part_mut(&mut spare.more, 0, a6);
                 let mut dm3 = part_mut(&mut dm3, 0, a6);
-                qd_adjoint::reverse_dm3(gpu, a, &from, &mut tmp, &mut dm3)?;
+                qd_adjoint::reversed(gpu, a, &from, &mut tmp, &mut dm3)?;
             } else {
                 dm3_tangent(
                     gpu,
