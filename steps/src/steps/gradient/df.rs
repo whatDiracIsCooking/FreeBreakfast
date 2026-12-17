@@ -89,8 +89,8 @@ pub struct DfGradientOutput {
     /// The CASSCF's root's one-hot weights or its mix, one a root; empty
     /// under the others.
     pub(crate) mix: HeapSlab<f64>,
-    /// The derivative passes, each array a pass's block after another:
-    /// three of the QD-NEVPT2 coupling with `[nac] pieces`, one otherwise.
+    /// The derivative passes, each array a pass's block after another: one,
+    /// or of the QD-NEVPT2 coupling three with `[nac] pieces`, after a state's.
     pub(crate) passes: usize,
 }
 

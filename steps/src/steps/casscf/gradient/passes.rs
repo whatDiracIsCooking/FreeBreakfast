@@ -24,17 +24,22 @@ use crate::steps::GPU0;
 use crate::steps::densities::Nevpt2;
 use crate::steps::nac::Nac;
 use crate::steps::nevpt2::response::Coupling;
-use crate::steps::nevpt2::response::coupling_states;
+use crate::steps::nevpt2::response::{coupling_states, solves_state};
 
 use super::tenants::PreludeSpans;
 
-/// The derivative passes `DfGradient<Casscf>` runs: three for the QD-NEVPT2
-/// coupling with `[nac] pieces` (h_PQ's, d^CAS's and d^PT2's), one
-/// otherwise.
+/// The derivative passes `DfGradient<Casscf>` runs: of the QD-NEVPT2
+/// coupling three with `[nac] pieces` (h_PQ's, d^CAS's and d^PT2's), else
+/// one, after QD state K's where `[gradient]` is beside it
+/// ([`solves_state`]); one otherwise.
 pub(super) fn passes(config: &Config) -> usize {
-    match coupling_states(config).is_some() && config.options::<Nac<Nevpt2>>().pieces {
+    let coupling = match config.options::<Nac<Nevpt2>>().pieces {
         true => 3,
         false => 1,
+    };
+    match coupling_states(config) {
+        Some(_) => usize::from(solves_state(config)) + coupling,
+        None => 1,
     }
 }
 
@@ -167,7 +172,7 @@ pub(in crate::steps) fn download<'s>(
 /// [`gradient::Tenants::combination`] at its pair coefficients P, its u
 /// (zero at fixed weights) and its multipliers from `nevpt2_response`
 /// (`coupling`), its three-center term, W_PQ and D then W into the next
-/// blocks of `three_center`, `w_pq` and `densities`, the passes past h_PQ's; the store and its partner the
+/// blocks of `three_center`, `w_pq` and `densities`, two each, the passes past h_PQ's; the store and its partner the
 /// occupied rows of the `n_aux × n_mo × n_mo` ones h_PQ's pass takes. Every
 /// other argument is the step's first pass's.
 ///

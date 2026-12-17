@@ -2,7 +2,7 @@
 //! "The coupling"): [`numerator`], h_PQ's Z-vector at a pair of QD states
 //! the caller names, over the caller's tenants and lease, which
 //! [`super::solve`] runs at `[nac] states` and another step may run a pair
-//! at a time.
+//! at a time, each over the QD point's spectrum its caller ran once.
 
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
@@ -20,25 +20,21 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::super::dynamic::{LambdaEnd, lagrangian};
-use super::super::qd::spectrum;
-use super::super::walks::Elements;
 
-/// What [`numerator`] answers: the pair, H_eff's spectrum, E\[W\]'s
-/// elements and h_PQ's Lagrangian with its Θ (the rotating pairs') and ζ
-/// (every pair r < s).
+/// What [`numerator`] answers: the pair and h_PQ's Lagrangian with its Θ
+/// (the rotating pairs') and ζ (every pair r < s).
 pub(in crate::steps::nevpt2) struct Numerator {
     pub(in crate::steps::nevpt2) pq: Pair,
-    pub(in crate::steps::nevpt2) eigenvalues: Vec<f64>,
-    pub(in crate::steps::nevpt2) eigenvectors: Vec<f64>,
-    pub(in crate::steps::nevpt2) elements: Elements,
     pub(in crate::steps::nevpt2) got: QdLagrangian<()>,
     pub(in crate::steps::nevpt2) theta: Vec<f64>,
     pub(in crate::steps::nevpt2) zeta: Vec<f64>,
 }
 
 /// h_PQ's Z-vector at QD states `states`, bra and ket, read from no
-/// config (`docs/nevpt2_gradient.md`, "The coupling"): E\[W\]'s elements
-/// forward and H_eff's eigenpairs ([`spectrum`], a QD state's), the pair ([`pair`],
+/// config (`docs/nevpt2_gradient.md`, "The coupling"), at H_eff's
+/// `eigenvalues` and `eigenvectors`, the QD point's
+/// ([`spectrum`](super::super::qd::spectrum)'s, which the caller runs once
+/// and a QD state's solve shares): the pair ([`pair`],
 /// refused under `mult_ediff`'s gap and within 1e-8 of another state) and
 /// the Lagrangian at W^PQ and its
 /// [`Pair::tolerance`] ([`lagrangian`]), z^c into `zc` and the
@@ -58,7 +54,7 @@ pub(in crate::steps::nevpt2) struct Numerator {
     reason = "the point's fields, as the Lagrangian takes them"
 )]
 pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
-    states: (usize, usize),
+    (states, (eigenvalues, eigenvectors)): ((usize, usize), (&[f64], &[f64])),
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
@@ -83,14 +79,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
     ),
 ) -> Result<Numerator> {
     let n = weights.len();
-    let (elements, eigenvalues, eigenvectors) = spectrum(
-        lagrange,
-        held,
-        (integrals, (strings, vectors), (weights, energies)),
-        (pc, counts),
-        (&mut *host_info, &mut *info),
-    )?;
-    let pq = pair(&eigenvalues, &eigenvectors, states, mult_ediff)?;
+    let pq = pair(eigenvalues, eigenvectors, states, mult_ediff)?;
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
@@ -111,9 +100,6 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
     drop(numerator);
     Ok(Numerator {
         pq,
-        eigenvalues,
-        eigenvectors,
-        elements,
         got,
         theta,
         zeta,

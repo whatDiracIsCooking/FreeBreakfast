@@ -33,7 +33,7 @@ use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, Nac, Nevpt2, Run, run};
+use fb_steps::{Casscf, Config, DfGradient, Nac, Nevpt2, Run, run};
 
 /// Water in cc-pVDZ with `tables` after `[eri]`.
 fn dry(tables: &str) -> Result<Run> {
@@ -134,20 +134,29 @@ fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
 /// neither `nevpt2`, `casscf_response` nor `Nac<Casscf>`, and budgets dry, at either
 /// contraction and either `[nac] pieces`, and with `[casscf]
 /// dynamic_weights_beta` (#3336); and so does a doublet's (#3337), the
-/// water cation's CAS(3,4) from its ROHF.
+/// water cation's CAS(3,4) from its ROHF. With `[gradient] root = 1`
+/// beside it (#4144) one plan holds both, `gradient` and `nac` over the one
+/// `nevpt2_response`, its `df_gradient` the state's pass and then the
+/// coupling's, one or three.
 #[test]
 fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
     let cases = [("sc", false), ("pc", false), ("sc", true), ("pc", true)];
     let shells = [("", 4), ("charge = 1\nmultiplicity = 2\n", 3)];
-    for (((contraction, pieces), beta), (molecule, nelecas)) in (cases.into_iter())
+    for ((((contraction, pieces), beta), (molecule, nelecas)), gradient) in (cases.into_iter())
         .map(|c| (c, ""))
         .chain(cases.map(|c| (c, "dynamic_weights_beta = 3.0\n")))
         .flat_map(|c| shells.map(|shell| (c, shell)))
+        .flat_map(|c| [(c, false), (c, true)])
     {
         let tables = format!(
             "[casscf]\nncas = 4\nnelecas = {nelecas}\nnroots = 2\n{beta}[nevpt2]\n\
              quasi_degenerate = true\ncontraction = \"{contraction}\"\n[nac]\nstates = [0, 1]\n\
-             pieces = {pieces}\n"
+             pieces = {pieces}\n{}",
+            if gradient {
+                "[gradient]\nroot = 1\n"
+            } else {
+                ""
+            }
         );
         let run = dry_molecule(molecule, "", &tables).unwrap();
         let steps: Vec<&str> = (run.plan.edges().into_iter())
@@ -156,9 +165,13 @@ fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
         for step in ["casscf", "nevpt2_response", "df_gradient", "nac"] {
             assert!(steps.contains(&step), "{step}: {steps:?}");
         }
-        for step in ["nevpt2", "casscf_response", "gradient"] {
+        assert_eq!(steps.contains(&"gradient"), gradient, "{steps:?}");
+        for step in ["nevpt2", "casscf_response"] {
             assert!(!steps.contains(&step), "{step}: {steps:?}");
         }
+        let passes = run.plan.output(DfGradient::<Casscf>(PhantomData)).passes();
+        let want = usize::from(gradient) + if pieces { 3 } else { 1 };
+        assert_eq!(passes, want, "{tables}");
         let nac = run.plan.output(Nac::<Nevpt2>(PhantomData));
         assert!(
             nac.nevpt2().is_some() && nac.casscf().is_none(),
@@ -172,7 +185,8 @@ fn a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac() {
 /// frozen_core` (the coupling is all-electron); `[nac] pieces` under
 /// `[casscf]` alone; `[nac]` over a `[casci]` and without `quasi_degenerate`;
 /// one root, the energy's own refusal naming `[casscf] nroots`; `[nac]
-/// states` missing, equal and past the QD states; and `[gradient]` beside it.
+/// states` missing, equal and past the QD states. `[gradient]` beside it is
+/// planned (`a_qd_coupling_plans_nevpt2_response_the_passes_and_nevpt2_nac`).
 #[test]
 fn a_qd_couplings_refusals_name_their_keys() {
     let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
@@ -209,10 +223,6 @@ fn a_qd_couplings_refusals_name_their_keys() {
         (
             format!("{sa2}[nevpt2]\nquasi_degenerate = true\n[nac]\nstates = [0, 2]\n"),
             ["[nac] states = [0, 2]", "past the last of the 2 QD states"],
-        ),
-        (
-            format!("{sa2}[nevpt2]\nquasi_degenerate = true\n{nac}[gradient]\n"),
-            ["[nac] beside [gradient]", "[nevpt2]"],
         ),
     ] {
         let error = refused(&tables, dry(&tables));

@@ -643,6 +643,8 @@ After `[casscf]` ([`casscf.md`](casscf.md), "The loop"):
 ```text
 one root, a QD state:  scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
 a QD coupling:         scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ nac
+a QD state and a       scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
+coupling:                                                              └─ nac
 ```
 
 `nevpt2_response` takes `casscf_response`'s place, which the plan does not
@@ -713,6 +715,29 @@ under `mult_ediff`), so both settings share one formula. Its table is
 ([`derivatives.md`](derivatives.md), "One registry row an
 instantiation").
 `frozen_core` beside it is refused.
+
+**Built (#4144)**: `[gradient]` beside the QD coupling plans both
+properties in one run over one ERI, SCF, CASSCF and `nevpt2_response`,
+the step widened, not a second one: its point (the prelude, H̃) is built
+once and E[W]'s forward walk and H_eff run once (`qd::spectrum`), then
+QD state K's Lagrangian, its multipliers and adjoint kept in the
+state's fields, then the coupling's three solves in `Coupling`'s, h_PQ's
+over the same host ends after the state's are kept. The two solves stay
+apart, their right-hand sides being different functionals'; one solve of
+both columns is not built. `nevpt2_response.json`'s top level and
+`quasi_degenerate` are state K's, and h_PQ's Φ, z^c's largest, smallest
+inactive gap and gate move into the record's `coupling` (a coupling
+alone writes them in both places). The CASSCF's `df_gradient` runs the
+state's pass first, the one `densities` and `gradient` read, and the
+coupling's one or three after it, which `Nac<Nevpt2>` reads as the last
+of the passes; two passes over two densities in one is #4309, parked.
+`gradient.json` and `nac.json` are written as each alone writes them.
+What the second property holds across the first is its multipliers and
+adjoint on the heap and its Z and z on gpu0 (`count + n_roots · dim`
+doubles); the step's scratch is one layout, the coupling's tenants
+beside the state's walk, so the response's device peak is the coupling
+alone's. `[nac]` beside `[gradient]` under `[casscf]` alone stays
+refused: `casscf_response` solves one functional.
 
 **Built (#3333)**: with `[casscf] dynamic_weights_beta` beside the QD
 state, `nevpt2_response` takes each root's g_r at its own RDMs and,
@@ -797,8 +822,8 @@ to `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`:
 
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
-| `nevpt2_response` | On gpu0 under the manager's lock: the functional's forward and reverse pass (SC or PC, one root or E[W] at the state's or the pair's W), z^c and Φ, τ, ζ and t, the Z-vector by the block solve, the gate; with dynamic weights first one Z-vector a root (`casscf_response`'s dynamic solves, reused, not copied), then q and u; of a coupling the three functionals and D^PT2 | (Z, z, Θ), the extra adjoint (h̄, Λ, X), the mix, ζ's pair coefficients, of a coupling each functional's, the class energies, the diagnostics | #3327, #3330, #3333, #3334, #3336 |
-| `df_gradient`, `DfGradient<Casscf>` | As the CASSCF gradient's, with the extra adjoint in D, W and the `n_aux × n_mo × n_mo` store, ζ's combination in the same pass; of a coupling one pass over the summed functional, or three with `pieces` | As the CASSCF gradient's; of a coupling each piece's | #3316, #3530, #3330, #3334 |
+| `nevpt2_response` | On gpu0 under the manager's lock: the functional's forward and reverse pass (SC or PC, one root or E[W] at the state's or the pair's W), z^c and Φ, τ, ζ and t, the Z-vector by the block solve, the gate; with dynamic weights first one Z-vector a root (`casscf_response`'s dynamic solves, reused, not copied), then q and u; of a coupling the three functionals and D^PT2, beside `[gradient]` after the state's over the one forward walk | (Z, z, Θ), the extra adjoint (h̄, Λ, X), the mix, ζ's pair coefficients, of a coupling each functional's, the class energies, the diagnostics | #3327, #3330, #3333, #3334, #3336, #4144 |
+| `df_gradient`, `DfGradient<Casscf>` | As the CASSCF gradient's, with the extra adjoint in D, W and the `n_aux × n_mo × n_mo` store, ζ's combination in the same pass; of a coupling one pass over the summed functional, or three with `pieces`, after the state's where `[gradient]` is beside it | As the CASSCF gradient's; of a coupling each piece's | #3316, #3530, #3330, #3334, #4144 |
 | `densities`, `one_electron_gradient` | As the CASSCF gradient's | D and W; the one-electron terms | #3936 |
 | `gradient`, `Gradient<Casscf>` | A host step, unchanged; beside `[nevpt2]` its record gains the response's | The gradient, its terms | #3530, #3936 |
 | `nac`, `Nac<Nevpt2>` | A host step: the one-electron, metric and CSF terms, summed by the options | `nac`'s one `Output`, the total, the numerator and the CSF terms, and NEVPT2's record, with `pieces` h_PQ, d^CAS and d^PT2 | #3334, #3938 |
@@ -809,7 +834,7 @@ to `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`:
 |---|---|---|
 | `[nevpt2]` with `[gradient]` | | The SC- or PC-NEVPT2 gradient (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[gradient] root` of a state average, at fixed or dynamic weights; `frozen_core` taken |
 | `[gradient] root` | 0 | Without `quasi_degenerate`, 0 alone; with it, the QD state K, H_eff's eigenvalues ascending; past the last is `InvalidConfig` naming the key |
-| `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket, at fixed or dynamic weights |
+| `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket, at fixed or dynamic weights; beside `[gradient]` both properties in one run ("Steps") |
 | `[nac] pieces` | false | true reports h_PQ, d^CAS, d^PT2 and csf beside the total, three derivative passes; false one pass over their sum |
 | `[nac] mult_ediff`, `use_etfs` | false, false | "The coupling" |
 | `[casscf] response_tolerance` | 1e-10 | The Z-vector's, as the CASSCF gradient's |
@@ -820,9 +845,10 @@ beside `[nevpt2]` over a `[casscf]` of two or more roots without
 `quasi_degenerate` (the state-specific gradient of a state average's root:
 its reference is the QD gradient); `[gradient] root` other than 0 without
 `quasi_degenerate`; `[nac]` beside `[nevpt2]` without `quasi_degenerate`;
-`[nac]` with `frozen_core`; `[nac]` beside `[gradient]`; `[nac] states`
+`[nac]` with `frozen_core`; `[nac] states`
 missing, equal or past the last QD state; `[nac] pieces` under `[casscf]`
-alone;
+alone (and `[nac]` beside `[gradient]` there, which beside `[nevpt2]
+quasi_degenerate` plans both, "Steps");
 and the energy's own refusals, fewer than two roots with
 `quasi_degenerate` among them ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
 `contraction`, `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap`, the

@@ -50,7 +50,7 @@ impl Table for Nevpt2ResponseTable {
     /// The refusals of the table's doc, in its order.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if super::nac::states(config).is_some() {
-            return coupling(config, dims);
+            coupling(config, dims)?;
         }
         if !(config.written::<Gradient<Scf>>() && config.written::<Nevpt2Step>()) {
             return Ok(());

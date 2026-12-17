@@ -94,8 +94,10 @@ impl NacOutput {
 /// missing `states`, a bra equal to its ket or a root past the last, a
 /// `[casscf] nroots` under two, and `[gradient]` beside it, which would
 /// plan the shared steps' other functional; beside `[nevpt2]
-/// quasi_degenerate` the same, its states QD states, one a root (`[nevpt2]`
-/// refuses `[nac]` over a `[casci]` and without `quasi_degenerate`).
+/// quasi_degenerate` the same but `[gradient]`, its states QD states, one
+/// a root: with `[gradient]` one plan holds both properties over one
+/// `nevpt2_response` (`docs/nevpt2_gradient.md`, "Steps"). `[nevpt2]`
+/// refuses `[nac]` over a `[casci]` and without `quasi_degenerate`.
 ///
 /// ```
 /// use std::path::Path;
@@ -142,7 +144,8 @@ impl Table for NacTable {
         self.write
     }
 
-    /// Beside `[casscf]`, `[nevpt2]`'s QD among it: `[gradient]` refused, then `[casscf] nroots`
+    /// Beside `[casscf]`, `[nevpt2]`'s QD among it: `[gradient]` refused
+    /// under `[casscf]` alone, then `[casscf] nroots`
     /// under two, and `states` missing,
     /// equal or past the last root, each naming the key. Under any other
     /// method the plan refuses the table.
@@ -157,7 +160,9 @@ impl Table for NacTable {
             true => ("[nevpt2]", "QD states of [nevpt2], one a [casscf] root"),
             false => ("[casscf]", "roots of [casscf]"),
         };
-        if config.written::<Gradient<Scf>>() {
+        // `nevpt2_response` solves a QD state's and a coupling's in one
+        // step; `casscf_response` one functional.
+        if config.written::<Gradient<Scf>>() && !config.written::<Nevpt2Step>() {
             return Err(Error::config(format!(
                 "{at}: [nac] beside [gradient]: a run under {method} plans the gradient of a \
                  state or the coupling of two, not both; remove one"

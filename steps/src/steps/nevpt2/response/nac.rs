@@ -27,10 +27,11 @@ use super::coupling::{Coupling, CouplingReport, HPq};
 use super::dynamic::Weighted;
 use super::files::Nevpt2ResponseOutput;
 use super::qd::{multipliers, set};
-use super::walks::{density, qd_forward};
+use super::walks::{Elements, density, qd_forward};
 use crate::bus::{Config, Shared};
 use crate::steps::GPU0;
-use crate::steps::densities::Nevpt2;
+use crate::steps::densities::{Nevpt2, Scf};
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
 
@@ -46,13 +47,23 @@ pub(crate) fn states(config: &Config) -> Option<(usize, usize)> {
     (states.filter(|_| qd && config.written::<Nac<Nevpt2>>())).map(|[p, q]| (p, q))
 }
 
+/// Whether `nevpt2_response` solves a state's Lagrangian, the one root's
+/// or QD state K's: with no coupling, or with `[gradient]` beside one, the
+/// one step then solving both, the state's first
+/// (`docs/nevpt2_gradient.md`, "Steps").
+pub(crate) fn solves_state(config: &Config) -> bool {
+    states(config).is_none() || config.written::<Gradient<Scf>>()
+}
+
 /// The coupling's tenants of the step's scratch on gpu0: the combination's,
-/// each piece's basis-motion matrix, D^PT2 and a host end.
+/// each piece's basis-motion matrix, D^PT2 and a host end, which the step
+/// takes and carves itself (beside a state's solve the state's adjoint
+/// comes down through it first).
 pub(super) struct Spans {
     combination: fb_mcscf::nac::Spans,
     motion: [Span<f64>; 2],
     d_pt2: Span<f64>,
-    end: Span<f64>,
+    pub(super) end: Option<Span<f64>>,
 }
 
 impl Spans {
@@ -71,7 +82,7 @@ impl Spans {
             combination,
             motion: [(); 2].map(|()| device.span(n * n)),
             d_pt2: device.span(n * n),
-            end: pinned.span((n * n).max(count).max(roots * dim)),
+            end: Some(pinned.span((n * n).max(count).max(roots * dim))),
         })
     }
 }
@@ -112,22 +123,28 @@ pub(super) fn budget(
 }
 
 /// QD states P and Q's Z-vectors into `out` (`docs/nevpt2_gradient.md`,
-/// "The coupling", "Steps"): h_PQ's by [`numerator`] at the coupling's
-/// pair, its Z and z into the host ends `z_o` and `z_c`, its z^c, Λ, mix,
-/// ζ's pair matrix and Θ into the coupling's [`HPq`] (h̄ and X into
-/// `adjoint`, for the caller to keep there), the report and the QD state's
-/// spectrum by [`set`]; D^PT2 at T^PQ ([`density`]); then, with
+/// "The coupling", "Steps") at the QD point's `spectrum`, E\[W\]'s
+/// elements and H_eff's eigenpairs (`qd::spectrum`'s, which the caller runs
+/// once and a state's solve shares): h_PQ's by [`numerator`] at the
+/// coupling's pair, its Z and z into the host ends `z_o` and `z_c`, its
+/// z^c, Λ, mix, ζ's pair matrix and Θ into the coupling's [`HPq`] (h̄ and X
+/// into `adjoint`, for the caller to keep there), its Φ, z^c's largest,
+/// the smallest inactive gap and the gate's blocks into the coupling's
+/// report, and of a coupling alone (not `solves_state`) the step's report
+/// and the QD state's spectrum by [`set`]; D^PT2 at T^PQ ([`density`]);
+/// then, with
 /// `[nac] pieces`, d^CAS's combination at T^PQ and d^PT2's at T = 0 and
 /// D^X = D^PT2, each at `fb_mcscf::nac::tolerance` of the root gap, into
 /// the coupling's own; without, their sum, the one combination at T^PQ and
 /// D^X = D^PT2 at that tolerance, into d^CAS's place, d^PT2's zero.
-/// With `dynamic` weights the roots' G and Z-vectors first
+/// With `dynamic` weights the roots' G and Z-vectors first, unless a
+/// state's solve took them
 /// ([`Roots::solve`](super::dynamic::Roots::solve)), h_PQ's q and u by its
 /// Lagrangian, and each combination's u at its own right-hand side
 /// ([`Roots::correct`](super::dynamic::Roots::correct)). With `[nac]
 /// pieces = false` the summed combination's multipliers, Θ, P and u join
 /// h_PQ's (u its mix) at E_Q − E_P (`Nac<Nevpt2>`'s combine divides the
-/// pass by it).
+/// pass by it). The pieces' basis-motion matrices come down through `end`.
 ///
 /// # Errors
 /// [`numerator`]'s, the walk's, the root gap's, the
@@ -153,10 +170,11 @@ pub(super) fn solve<'a>(
         (&[f64], &[f64]),
     ),
     (space, e_core): ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
-    (pc, counts, mult_ediff, dynamic): (Option<f64>, &Counts, bool, Option<Weighted<'_, '_>>),
+    (pc, counts, mult_ediff, dynamic): (Option<f64>, &Counts, bool, &mut Option<Weighted<'_, '_>>),
+    ((elements, eigenvalues, eigenvectors), solves_state): (&(Elements, Vec<f64>, Vec<f64>), bool),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-    (z_o, z_c): (&mut [f64], &mut [f64]),
+    (z_o, z_c, mut end): (&mut [f64], &mut [f64], PinnedScratch<'_, f64>),
     (host_info, info): (
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
@@ -173,8 +191,7 @@ pub(super) fn solve<'a>(
             "nevpt2_response: a coupling's solve without the QD state's or the coupling's part",
         ));
     };
-    let mut dynamic = dynamic;
-    if let Some((roots, space)) = dynamic.as_mut() {
+    if let Some((roots, space)) = dynamic.as_mut().filter(|_| !solves_state) {
         roots.solve(
             (manager, at),
             held,
@@ -184,17 +201,14 @@ pub(super) fn solve<'a>(
             residuals,
         )?;
     }
-    let mut roots = dynamic.map(|(roots, _)| roots);
+    let mut roots = dynamic.as_mut().map(|(roots, _)| roots);
     let Numerator {
         pq,
-        eigenvalues,
-        eigenvectors,
-        elements,
         got,
         theta,
         zeta,
     } = numerator(
-        k.states,
+        (k.states, (eigenvalues, eigenvectors)),
         lagrange,
         (manager, at),
         held,
@@ -209,14 +223,19 @@ pub(super) fn solve<'a>(
     k.h_pq.mix.copy_from_slice(&got.mix);
     let terms = (&mut k.h_pq.pairs[..], &mut k.h_pq.theta[..]);
     multipliers(weights, &zeta, &theta, terms);
-    set(
-        out,
-        &got,
-        (&pq.w, weights, energies),
-        &zeta,
-        (&eigenvalues, pq.heff_gap),
-        &elements,
+    let h_pq = (
+        got.phi,
+        got.multipliers.max_z,
+        got.multipliers.min_gap,
+        got.asymmetry,
     );
+    let numerator = (got.residual, got.products);
+    let max_zeta = zeta.iter().fold(0.0_f64, |m, z| m.max(z.abs()));
+    // Beside a state's solve the step's report is the state's.
+    if !solves_state {
+        let w = (&pq.w[..], weights, energies);
+        set(out, &got, w, &zeta, (eigenvalues, pq.heff_gap), elements);
+    }
 
     // D^PT2 at T^PQ, then d^CAS and d^PT2.
     let m = at.0.n_ao;
@@ -241,14 +260,11 @@ pub(super) fn solve<'a>(
     drop(density_scope);
     let pieces_scope = scope!(info, "d^CAS and d^PT2");
     let Nevpt2ResponseOutput {
-        qd: Some(qd),
-        coupling: Some(k),
-        report,
-        ..
+        coupling: Some(k), ..
     } = out
     else {
         return Err(Error::config(
-            "nevpt2_response: a coupling's solve without the QD state's part",
+            "nevpt2_response: a coupling's solve without the coupling's part",
         ));
     };
     let mut combining = spans.combination.carve(scratch);
@@ -308,20 +324,23 @@ pub(super) fn solve<'a>(
         }
     }
     drop(pieces_scope);
-    let mut end = scratch.pinned(GPU0, spans.end);
     let on = held.gpu(GPU0).stream();
     for (from, to) in motion.iter().zip(k.motion.chunks_mut(n_ao * n_ao)) {
         end = turn_read!(on.download(end, &part(from, 0, n_ao * n_ao))?)?;
         to.copy_from_slice(&end[..n_ao * n_ao]);
     }
-    k.eigenvectors.copy_from_slice(&eigenvectors);
+    k.eigenvectors.copy_from_slice(eigenvectors);
     k.report = CouplingReport {
         ediff: pq.ediff,
         heff_gap: pq.heff_gap,
         root_gap,
-        max_zeta: qd.report.max_zeta,
-        residuals: [report.residual, solved[0].0, solved[1].0],
-        products: [report.products, solved[0].1, solved[1].1],
+        max_zeta,
+        residuals: [numerator.0, solved[0].0, solved[1].0],
+        products: [numerator.1, solved[0].1, solved[1].1],
+        phi: h_pq.0,
+        max_zc: h_pq.1,
+        min_inactive_gap: h_pq.2,
+        asymmetry: h_pq.3,
     };
     if k.pieces {
         return Ok(());

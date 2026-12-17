@@ -63,12 +63,12 @@ impl Kept {
 
 /// Whether `nevpt2_response` keeps its dynamic weights' solves: with
 /// `[casscf] dynamic_weights_beta` over two roots or more, of a QD state,
-/// not of a coupling (whose solves `nac::solve` takes).
+/// not of a coupling alone (whose solves `nac::solve` takes).
 fn keeps(config: &Config) -> bool {
     let casscf = config.options::<CasscfStep>();
     casscf.dynamic_weights_beta.is_some()
         && casscf.nroots > 1
-        && crate::steps::nevpt2::response::coupling_states(config).is_none()
+        && crate::steps::nevpt2::response::solves_state(config)
 }
 
 impl Nevpt2ResponseOutput {
