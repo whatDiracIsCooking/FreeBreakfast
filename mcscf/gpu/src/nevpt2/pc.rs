@@ -1163,7 +1163,7 @@ where
                     y,
                     &solved.lambda,
                     &mut energy,
-                    &mut g,
+                    Some(&mut g),
                     &mut poles,
                 ),
                 Ket::Of(ket, m) => energy += couple(counts, class, (b0, b1), y, *m, &ket.g),
@@ -1516,8 +1516,8 @@ where
 /// One read's share of a class: its `y` rows (Srsi's exchange rows after
 /// them), each tuple's Δ over the batch `[b0, b1)`, the class's sum
 /// `−c Σ_k y_tk² / (λ_k + Δ_t)` (Sijr's and Srsi's `2 y_t² − y_t y_t′`)
-/// added into `energy`, each amplitude appended to `g` and each mode
-/// added to `poles`.
+/// added into `energy`, each amplitude appended to `g` where one is given
+/// (a walk backwards keeps none, #4349) and each mode added to `poles`.
 #[allow(
     clippy::too_many_arguments,
     reason = "the class, its read and what it sums into"
@@ -1530,7 +1530,7 @@ pub(super) fn finish(
     y: &[f64],
     lambda: &[f64],
     energy: &mut f64,
-    g: &mut Vec<f64>,
+    g: Option<&mut Vec<f64>>,
     poles: &mut Poles,
 ) {
     let energies = (inputs.e_core, inputs.e_virt);
@@ -1557,7 +1557,7 @@ fn finish_over(
     y: &[f64],
     lambda: &[f64],
     energy: &mut f64,
-    g: &mut Vec<f64>,
+    mut g: Option<&mut Vec<f64>>,
     poles: &mut Poles,
 ) {
     let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
@@ -1569,7 +1569,9 @@ fn finish_over(
                 Some(p) => (2.0 * yk * yk - yk * p[k]) / den,
                 None => c * yk * yk / den,
             };
-            g.push(yk / den);
+            if let Some(g) = g.as_deref_mut() {
+                g.push(yk / den);
+            }
             poles.add(den, yk / den);
         }
     };
@@ -1707,7 +1709,7 @@ mod tests {
                 &y,
                 l,
                 &mut energy,
-                &mut g,
+                Some(&mut g),
                 &mut poles,
             );
             let mut want = f64::INFINITY;

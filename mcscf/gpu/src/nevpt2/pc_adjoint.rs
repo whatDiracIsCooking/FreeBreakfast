@@ -277,7 +277,9 @@ fn back_scratch(class: Class, n: usize) -> Result<usize> {
 /// bars, Si's dense `h1e_v` and its bar, `y` and `ȳ`, the weights, and
 /// their contractions) and the matrices' bars after it (four `d²`, S̄₁,
 /// then the larger of the kept span's rotation, the regrouping backwards
-/// and the intermediates' reverse); pinned, U or the largest `y`. Sijrs's
+/// and the intermediates' reverse); pinned, U or the largest batch's
+/// host copies, `y` and the multipliers read from it (`ȳ`, `a`, `Δ a`
+/// and `w`), and each bra's `y` and `ȳ` beside them (#4349). Sijrs's
 /// is [`sc_adjoint::adjoint_scratch`]'s.
 ///
 /// ```
@@ -400,7 +402,8 @@ fn reverse_plan(
             + 2 * d * n1
             + bras * bra_len(class, n, d)
             + after.max(solve).max(walk).max(setup),
-        pinned: (d * d).max(y).max(bras * rows),
+        // The batch's host copies: y and ȳ, each bra's y and ȳ, a, Δ a, w.
+        pinned: (d * d).max(2 * y + (2 * bras + 3) * rows),
     })
 }
 
@@ -1333,7 +1336,7 @@ where
 )]
 #[allow(
     clippy::disallowed_macros,
-    reason = "the host's multipliers, a double a tuple and mode, as the forward's amplitudes"
+    reason = "the couplings, the orbital energies' bars and a report's rows"
 )]
 #[track_caller]
 fn walk_back<B, R, H, I>(
@@ -1669,7 +1672,6 @@ where
     let weights: Vec<f64> = ket.bras.iter().map(|b| b.weight).collect();
     let mut energy = 0.0;
     let mut couplings = vec![0.0; nbra];
-    let mut g = Vec::new();
     let mut poles = Poles::new();
     let (mut core_bar, mut virt_bar) = match &fixed {
         None => (vec![0.0; counts.core], vec![0.0; counts.virt]),
@@ -1749,21 +1751,27 @@ where
                 einsum(gpu, spec, &ops, None, 1.0, (&mut yo, &out), &mut work)?;
             }
         }
-        let yh = walk.read(&part(&y, 0, sh * rows), <[f64]>::to_vec)?;
-        let ysh = if nbra > 0 {
-            walk.read(&part(&ys, 0, nbra * rows), <[f64]>::to_vec)?
-        } else {
-            Vec::new()
-        };
+        // The batch's host copies in the walk's host end (`reverse_plan`'s
+        // pinned, #4349): y, each bra's y, then the multipliers ȳ, a, Δ a,
+        // w and each bra's ȳ. Every copy passes through the end's head, so
+        // the bras' rows come down first and y last, onto the head.
+        let mut end = crate::home(walk.host, "nevpt2 PC's");
+        if nbra > 0 {
+            end = turn_read!(on.download(end, &part(&ys, 0, nbra * rows))?)?;
+            end.copy_within(..nbra * rows, sh * rows);
+        }
+        end = turn_read!(on.download(end, &part(&y, 0, sh * rows))?)?;
+        let (yh, rest) = end.split_at_mut(sh * rows);
+        let (ysh, rest) = rest.split_at_mut(nbra * rows);
         finish(
             counts,
             inputs,
             class,
             (b0, b1),
-            &yh,
+            yh,
             &solved.lambda,
             &mut energy,
-            &mut g,
+            None,
             &mut poles,
         );
         // The batch's rows in the whole extent's, share by share.
@@ -1779,6 +1787,7 @@ where
             }
         }
         if let Some((h, _)) = &fixed {
+            *walk.host = Some(end);
             let y_bar_of = (0..sh).flat_map(|s| h.y_bar[whole(s)].iter().copied());
             walk.put(&mut y_bar, y_bar_of)?;
             if nbra > 0 {
@@ -1786,20 +1795,34 @@ where
                 walk.put(&mut ys_bar, ys_bar_of)?;
             }
         } else {
+            let (y_bar_h, rest) = rest.split_at_mut(sh * rows);
+            let (g_h, rest) = rest.split_at_mut(rows);
+            let (g_delta_h, rest) = rest.split_at_mut(rows);
+            let (w_h, rest) = rest.split_at_mut(rows);
+            let ys_bar_h = &mut rest[..nbra * rows];
+            for x in [
+                &mut *y_bar_h,
+                &mut *g_h,
+                &mut *g_delta_h,
+                &mut *w_h,
+                &mut *ys_bar_h,
+            ] {
+                x.fill(0.0);
+            }
             let mut back = Multipliers {
                 weight: ket.weight,
-                y_bar: vec![0.0; sh * rows],
-                g: vec![0.0; rows],
-                g_delta: vec![0.0; rows],
-                w: vec![0.0; rows],
+                y_bar: y_bar_h,
+                g: g_h,
+                g_delta: g_delta_h,
+                w: w_h,
                 bras: &weights,
-                ys: &ysh,
-                ys_bar: vec![0.0; nbra * rows],
+                ys: ysh,
+                ys_bar: ys_bar_h,
                 couplings: &mut couplings,
                 core_bar: &mut core_bar,
                 virt_bar: &mut virt_bar,
             };
-            back.walk(counts, inputs, class, (b0, b1), &yh, &solved.lambda);
+            back.walk(counts, inputs, class, (b0, b1), yh, &solved.lambda);
             if report {
                 for s in 0..sh {
                     seen.y_bar[whole(s)].copy_from_slice(&back.y_bar[s * rows..(s + 1) * rows]);
@@ -1808,13 +1831,17 @@ where
                     seen.ys_bar[whole(r)].copy_from_slice(&back.ys_bar[r * rows..(r + 1) * rows]);
                 }
             }
-            walk.put(&mut y_bar, back.y_bar.iter().copied())?;
-            walk.put(&mut gs, back.g.iter().copied())?;
-            walk.put(&mut gd, back.g_delta.iter().copied())?;
-            walk.put(&mut ws, back.w.iter().copied())?;
-            if nbra > 0 {
-                walk.put(&mut ys_bar, back.ys_bar.iter().copied())?;
+            // Each multiplier up through the head, y and the bras' y read.
+            let mut from = (sh + nbra) * rows;
+            for dst in [&mut y_bar, &mut gs, &mut gd, &mut ws, &mut ys_bar] {
+                let len = dst.len();
+                if len > 0 {
+                    end.copy_within(from..from + len, 0);
+                    end = turn_read!(on.upload(dst, end)?)?;
+                }
+                from += len;
             }
+            *walk.host = Some(end);
             // M += Σ_t a_t w_tᵀ and M_Δ += Σ_t Δ_t a_t w_tᵀ, each row-major
             // count × m read column-major as its m × count transpose.
             let w_rows = part(&ws, 0, rows);
@@ -2235,7 +2262,7 @@ where
             cut: solved.cut,
             kept: solved.kept,
             u: Vec::new(),
-            g,
+            g: Vec::new(),
         },
         couplings,
         seen,
@@ -3249,19 +3276,20 @@ where
 /// and "PC-QD"), each row-major as the read's `y`: the ket's `ȳ` (Srsi's
 /// exchange rows after its own), `a`, `Δ a` and `w`, so that
 /// `M = Σ_t a_t w_tᵀ`; each bra's `ȳ` and coupling; and `∂L/∂Δ` summed
-/// onto the orbital energies' bars.
+/// onto the orbital energies' bars. Each lies in the walk's host end,
+/// zeroed.
 struct Multipliers<'b> {
     /// W̄_JJ, the ket's own energy's weight.
     weight: f64,
-    y_bar: Vec<f64>,
-    g: Vec<f64>,
-    g_delta: Vec<f64>,
-    w: Vec<f64>,
+    y_bar: &'b mut [f64],
+    g: &'b mut [f64],
+    g_delta: &'b mut [f64],
+    w: &'b mut [f64],
     /// Each bra's W̄_IJ.
     bras: &'b [f64],
     /// Each bra's `y`, the read's rows each.
     ys: &'b [f64],
-    ys_bar: Vec<f64>,
+    ys_bar: &'b mut [f64],
     couplings: &'b mut [f64],
     core_bar: &'b mut [f64],
     virt_bar: &'b mut [f64],
