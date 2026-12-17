@@ -209,8 +209,10 @@ def test_a_host_files_plans_are_no_chain_runs(tmp_path: Path) -> None:
 
 def test_a_decided_file_stays_and_a_facility_whatever_it_runs(tmp_path: Path) -> None:
     direct = _DIRECT.replace("fb_cc::eom::right::", "fb_scf::")
-    files = _classified(tmp_path, {"df_cubic_device": direct, "runs_device": _DEVICE})
-    assert files["df_cubic_device"].klass == "stays"
+    files = _classified(
+        tmp_path, {"cubic_response_device": direct, "runs_device": _DEVICE}
+    )
+    assert files["cubic_response_device"].klass == "stays"
     assert files["runs_device"].klass == "stays"
     # A decided file holding a second chain run per target converts.
     files = _classified(tmp_path / "again", {"hessian_response_device": _DEVICE})
