@@ -113,7 +113,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import pathlib
 import subprocess
 import sys
@@ -312,11 +311,21 @@ class Runner:
         self.case = case
         self.count = 0
         self.seconds = 0.0
+        self.card: str | None = None
+
+    def saw(self, out: pathlib.Path) -> pathlib.Path:
+        """`out`, the card its run used kept: its `timing.json` `cards[0]`,
+        the runtime's name (a run kept from before #4350 records none)."""
+        timing = out / "timing.json"
+        cards = json.loads(timing.read_text()).get("cards") if timing.exists() else None
+        if cards:
+            self.card = cards[0]
+        return out
 
     def run(self, where: pathlib.Path, atoms: list, variant: dict, contraction: str):
         out = where / contraction / "fbf_output"
         if (out / "nevpt2.json").is_file():
-            return out
+            return self.saw(out)
         (where / contraction).mkdir(parents=True, exist_ok=True)
         if out.exists():
             subprocess.run(["rm", "-rf", str(out)], check=True)
@@ -333,7 +342,7 @@ class Runner:
             )
         self.seconds += time.monotonic() - start
         self.count += 1
-        return out
+        return self.saw(out)
 
     def point(self, variant: dict, k: int, atoms: list) -> dict:
         """The point's CASSCF and both contractions' results. State-specific,
@@ -635,13 +644,9 @@ def main() -> None:
     for entry, variant in zip(cases, variants, strict=True):
         if variant["golden"]:
             entry["checks"]["golden"] = golden_checks(golden, entry)
-    visible = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0] or "0"
-    card = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader", "-i", visible],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    if runner.card is None:
+        raise SystemExit("no run recorded its card: rerun without the kept runs")
+    card = runner.card
     nelecas = case["nelecas"] if case["multiplicity"] == 1 else list(spins(case))
     spin = (
         {"charge": case["charge"], "multiplicity": case["multiplicity"]}

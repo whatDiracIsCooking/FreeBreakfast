@@ -191,6 +191,7 @@ class Runner:
         self.seconds = 0.0
         self.scf = 0.0
         self.cphf = 0.0
+        self.card: str | None = None
 
     def hessian(
         self, case: dict, atoms: list, scale: float = 1.0
@@ -213,6 +214,8 @@ class Runner:
         self.seconds += time.monotonic() - start
         self.count += 1
         out = run / "fbf_output"
+        # The runtime's name of the card the run used.
+        self.card = json.loads((out / "timing.json").read_text())["cards"][0]
         h = numpy.load(out / "hessian.npy")
         scf = json.loads((out / "scf.json").read_text())
         cphf = json.loads((out / "hessian.json").read_text())["cphf"]["residual"]
@@ -342,13 +345,8 @@ def main() -> None:
         help="time one Hessian of each case and write nothing",
     )
     args = parser.parse_args()
-    card = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader", "-i", "0"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
     out: dict = {"cases": {}}
+    card = None
     with tempfile.TemporaryDirectory(prefix="rhf_cubic_") as scratch:
         for name in sorted(CASES):
             runner = Runner(args.binary, pathlib.Path(scratch))
@@ -361,6 +359,7 @@ def main() -> None:
             entry["seconds"] = round(runner.seconds, 1)
             entry["scf_residual"] = runner.scf
             entry["cphf_residual"] = runner.cphf
+            card = runner.card
             out["cases"][name] = entry
             numpy.save(DATA / f"{STEM}_{name}.npy", tensor)
             print(

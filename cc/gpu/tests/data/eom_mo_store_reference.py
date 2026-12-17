@@ -43,8 +43,9 @@ and this script copies its three blocks, as written (`docs/step_files.md`,
 - `eom_h2o_ccpvdz_fc_mo_store_vv.npy`: (ab|Q), `n_vir (n_vir + 1) / 2 x
   n_aux`.
 
-`eom_mo_store.json` records the command, the card, the revision and the
-shapes. Checked before writing: each block has the case's shape. Its
+`eom_mo_store.json` records the command, the card (the run's
+`timing.json` `cards[0]`, the runtime's name of the card it used), the
+revision and the shapes. Checked before writing: each block has the case's shape. Its
 staleness guard is `fb-steps`' `tests/eom_mo_store_device.rs`, which
 builds the same store through the chain and holds the committed blocks
 to it.
@@ -119,10 +120,9 @@ def config(
     return head + "\n".join(lines) + tail
 
 
-def card_and_rev() -> tuple[str, str, str]:
-    """The card the binary ran on, its backend and the checkout's revision:
-    HIP when `FB_RUST_BUILD_DIR` names the HIP build (`build-hip`), the card
-    then `rocm-smi`'s, else CUDA and `nvidia-smi`'s."""
+def backend_and_rev() -> tuple[str, str]:
+    """The binary's backend and the checkout's revision: HIP when
+    `FB_RUST_BUILD_DIR` names the HIP build (`build-hip`), else CUDA."""
     rev = subprocess.run(
         ["git", "rev-parse", "--short=8", "HEAD"],
         cwd=ROOT,
@@ -130,32 +130,14 @@ def card_and_rev() -> tuple[str, str, str]:
         text=True,
         check=True,
     ).stdout.strip()
-    if "hip" in Path(os.environ.get("FB_RUST_BUILD_DIR", "")).name:
-        listing = subprocess.run(
-            ["rocm-smi", "--showproductname"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        (card, *_) = [
-            line.split(":")[-1].strip()
-            for line in listing.splitlines()
-            if "Card Series" in line
-        ]
-        return card, "HIP", rev
-    card = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()[0]
-    return card, "CUDA", rev
+    hip = "hip" in Path(os.environ.get("FB_RUST_BUILD_DIR", "")).name
+    return ("HIP" if hip else "CUDA"), rev
 
 
-def ccsd_row(row: str) -> dict:
+def ccsd_row(row: str) -> tuple[dict, str]:
     """The CCSD row `row`: the binary over its run directory, unreplaced,
     and the three blocks and the orbital energies copied here; its
-    manifest entry."""
+    manifest entry, and the card the run used."""
     run = CCSD_ROWS[row]
     scf = json.loads((RUNS / run / "scf.json").read_text())
     eps = np.load(RUNS / run / "orbital_energies.npy")
@@ -180,6 +162,7 @@ def ccsd_row(row: str) -> dict:
             shutil.copyfile(
                 output / f"mo_store_{block}.npy", HERE / f"{row}_mo_store_{block}.npy"
             )
+        card = json.loads((output / "timing.json").read_text())["cards"][0]
         core = np.load(output / "core_hamiltonian.npy")
         assert core.shape == (n, n), core.shape
         shutil.copyfile(
@@ -193,7 +176,7 @@ def ccsd_row(row: str) -> dict:
         for line in (RUNS / f"{run}.toml").read_text().splitlines()
         if line.startswith("charge")
     )
-    return {
+    entry = {
         "run": run,
         "source": f"steps/tests/data/runs/{run}, its own orbitals",
         "config": config(
@@ -210,6 +193,7 @@ def ccsd_row(row: str) -> dict:
         "xyz": f"{row}.xyz",
         "charge": charge,
     }
+    return entry, card
 
 
 def ccsd_rows(rows: list[str]) -> None:
@@ -217,8 +201,8 @@ def ccsd_rows(rows: list[str]) -> None:
     manifest = json.loads(CCSD_MANIFEST.read_text()) if CCSD_MANIFEST.exists() else {}
     manifest.setdefault("rows", {})
     for row in rows:
-        manifest["rows"][row] = ccsd_row(row)
-    card, backend, rev = card_and_rev()
+        manifest["rows"][row], card = ccsd_row(row)
+    backend, rev = backend_and_rev()
     manifest.update(
         {
             "command": COMMAND,
@@ -279,7 +263,8 @@ def eom_row() -> None:
             assert got.shape == shape, (block, got.shape, shape)
             written = output / f"mo_store_{block}.npy"
             shutil.copyfile(written, HERE / f"{PREFIX}_{block}.npy")
-    card, backend, rev = card_and_rev()
+        card = json.loads((output / "timing.json").read_text())["cards"][0]
+    backend, rev = backend_and_rev()
     manifest = {
         "command": COMMAND,
         "binary": " ".join(BINARY) + " <config>",

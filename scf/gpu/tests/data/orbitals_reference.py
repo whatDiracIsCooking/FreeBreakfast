@@ -160,17 +160,6 @@ def config(row: dict, output: Path | str, xyz: Path | str) -> str:
     )
 
 
-def card() -> str:
-    """The name of the first card the run saw."""
-    names = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return names.splitlines()[0].strip()
-
-
 def revision() -> str:
     """The checkout's revision."""
     return subprocess.run(
@@ -255,6 +244,8 @@ def ccsd_density(row: dict, run: Path, text: str) -> dict:
         subprocess.run([*BINARY, str(path)], cwd=ROOT, check=True)
         record = json.loads((out / "ccsd_density.json").read_text())
         assert record["frozen_orbitals"] == frozen, record
+        # The runtime's name of the card the run used.
+        card = json.loads((out / "timing.json").read_text())["cards"][0]
         for key in ("rhs", "x"):
             shutil.copyfile(out / f"ccsd_density_{key}.npy", HERE / f"{stem}_{key}.npy")
     return {
@@ -265,7 +256,7 @@ def ccsd_density(row: dict, run: Path, text: str) -> dict:
         "record": record,
         "rhs": f"{stem}_rhs.npy",
         "x": f"{stem}_x.npy",
-        "card": card(),
+        "card": card,
         "backend": "CUDA",
         "rev": revision(),
         "profile": "release",
@@ -304,6 +295,7 @@ def case(row: dict) -> dict:
         path.write_text(config(row, out, xyz))
         subprocess.run([*BINARY, str(path)], cwd=ROOT, check=True)
         entry = written(row, out, xyz, sets)
+        card = json.loads((out / "timing.json").read_text())["cards"][0]
     return {
         "name": row["name"],
         "source": "binary",
@@ -312,7 +304,7 @@ def case(row: dict) -> dict:
         "xyz": row["xyz"],
         "basis": sets[0],
         "aux_basis": sets[1],
-        "card": card(),
+        "card": card,
         "backend": "CUDA",
         "rev": revision(),
         "profile": "release",

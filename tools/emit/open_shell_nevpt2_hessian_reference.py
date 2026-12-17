@@ -77,9 +77,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
-import subprocess
 import sys
 import tempfile
 import time
@@ -524,13 +522,9 @@ def main() -> None:
     for f in failures:
         print("FAILED", f, flush=True)
     print(f"worst error estimate {worst:.2e} (bar {stencil.ERROR_BAR:.0e})", flush=True)
-    visible = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0] or "0"
-    card = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader", "-i", visible],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    if runner.card is None:
+        raise SystemExit("no run recorded its card: rerun without the kept runs")
+    card = runner.card
     out = {
         "description": "Second derivatives of the skew water cation's open-shell "
         "SC- and PC-NEVPT2 states, a doublet, CAS(5,4), STO-3G / cc-pVDZ-JKFIT: "

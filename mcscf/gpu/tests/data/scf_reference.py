@@ -218,17 +218,6 @@ def config(row: dict, xyz: Path | str, output: Path | str) -> str:
     )
 
 
-def card() -> str:
-    """The name of the first card the run saw."""
-    names = subprocess.run(
-        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return names.splitlines()[0].strip()
-
-
 def checks(row: dict, xyz: Path, c: np.ndarray, eps: np.ndarray, ref) -> dict:
     """The measured values of the checks the docstring lists, asserted."""
     atoms = ref.read_xyz(xyz)
@@ -302,6 +291,8 @@ def main() -> None:
             path.write_text(config(row, xyz, out))
             subprocess.run([*BINARY, str(path)], cwd=ROOT, check=True)
             record = json.loads((out / "scf.json").read_text())
+            # The runtime's name of the card the run used.
+            card = json.loads((out / "timing.json").read_text())["cards"][0]
             c = np.load(out / "orbitals.npy")
             eps = np.load(out / "orbital_energies.npy")
             assert record["converged"], (name, record)
@@ -335,7 +326,7 @@ def main() -> None:
             "<xyz>",
             "<scratch>/run",
         ),
-        "card": card(),
+        "card": card,
         "backend": "CUDA",
         "rev": rev,
         "profile": "dev",
