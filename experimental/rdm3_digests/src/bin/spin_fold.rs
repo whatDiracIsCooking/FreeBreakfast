@@ -32,7 +32,7 @@
     reason = "a prototype allocates on the plain heap and waits on the stream: it is not a step's body"
 )]
 
-use fb_ci::rdm::{rdm3_counts, rdm3_scratch_len, trans_rdm3_counts};
+use fb_ci::rdm::{Parity, rdm3_counts, rdm3_scratch_len, trans_rdm3_counts};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_ci::{
     fb_ci_rdm3_consume_eri, fb_ci_rdm3_fdm2, fb_ci_rdm3_wedge, fb_launch_status, wwr_stream,
@@ -480,10 +480,22 @@ fn counts(card: &Card<'_>) {
     let (n_det, n_tri) = (card.n_det(), triangle(card.set.count()));
     let full = tiled(n_det, RDM3_TILE_BYTES, |w| rdm3_scratch_len(n, w));
     let fold = fold_scratch(card);
-    println!("  rdm3 reference {:?}", rdm3_counts(n, n_det, full));
-    println!("  rdm3 fold      {:?}", rdm3_counts(n, n_tri, fold));
-    println!("  trans reference {:?}", trans_rdm3_counts(n, n_det, full));
-    println!("  trans fold      {:?}", trans_rdm3_counts(n, n_tri, fold));
+    println!(
+        "  rdm3 reference {:?}",
+        rdm3_counts(n, n_det, full, Parity::None)
+    );
+    println!(
+        "  rdm3 fold      {:?}",
+        rdm3_counts(n, n_tri, fold, Parity::None)
+    );
+    println!(
+        "  trans reference {:?}",
+        trans_rdm3_counts(n, n_det, full, (Parity::None, Parity::None))
+    );
+    println!(
+        "  trans fold      {:?}",
+        trans_rdm3_counts(n, n_tri, fold, (Parity::None, Parity::None))
+    );
 }
 
 /// The random cases at CAS(n,n); false when a check failed.
