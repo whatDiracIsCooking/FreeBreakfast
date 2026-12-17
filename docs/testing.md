@@ -438,7 +438,7 @@ milestone (the "measured too small to pay" rows):
 | `qd_nevpt2_gradient_device` | 96.8 | 6 (0) | casscf_gradient ×5, nevpt2 ×1 | - | 3 | converted to fb-mcscf, one chain run kept (#3794, #3795) |
 | `hessian_device` | 35.4 | 14 (2) | gradient ×1, hessian_response ×8, scf.stability ×2 | - | 6 | STAYS: measured too small to pay (~1.6 s), fixture cost an fb-scf probe over `EriManager::hessian`, `fb_integrals_host::df_hessian` and `fb_scf::hessian_response` (#3807) |
 | `nevpt2_gradient_device` | 31.4 | 5 (0) | casscf_gradient ×3, nevpt2 ×1 | - | 10 | converted to fb-mcscf, one chain run kept (#3663, #3792) |
-| `ccsd_gradient_device` | 27.1 | 9 (0) | ccsd_df_gradient ×6 | - | 11 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668); three cases measured too small to pay (~4 s) (#3823) |
+| `ccsd_gradient_device` | 27.1 | 9 (0) | ccsd_df_gradient ×6 | - | 11 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668); three cases measured too small to pay (0.91 s on the gfx1200, 2026-12-17; the carbon monoxide a slow case) (#3823) |
 | `mp2_hessian_device` | 23.6 | 12 (5) | mp2_df_hessian ×1, mp2_hessian ×6 | - | 23 | STAYS: measured too small to pay (~0 s since #4103: its reference cases past the chain run are slow cases), fixture cost committed U^x and an fb-mp2 harness (#3831, #3873) |
 | `nevpt2_device` | 23.6 | 7 (0) | casci ×3, casscf ×3 | - | 6 | converted to fb-mcscf (#3606) |
 | `casscf_hessian_device` | 20.4 | 8 (4) | casscf_df_hessian ×1, casscf_hessian_response ×2 | fb_mcscf ×8 (bare) | 6 | converted, partly: its averages with z to fb-mcscf's `casscf_hessian_roots_device` (#3889), its body to `fb_mcscf::df_hessian::body` (#3886); STAYS for the stretched water's state-specific chain run and the state-averaged one, the partly equal average's root 0, whose every root's numbers are fb-mcscf's since its case carries z (#3894), and E_xy with the run width, a slow case, for the step's width at the least `[eri] mem_per_gpu` and its round trip, the width's arithmetic fb-mcscf's (#3875) |
@@ -448,8 +448,8 @@ milestone (the "measured too small to pay" rows):
 | `ccsd_lambda_device` | 11.4 | 6 (0) | ccsd_lambda ×5 | - | 3 | converted to fb-cc (#3677) |
 | `mp2_gradient_device` | 11.0 | 9 (0) | mp2_gradient ×5 | - | 9 | converted to fb-mp2 (#3681) |
 | `mp2_device` | 9.4 | 12 (0) | mp2 ×2, mp2_pairs ×5 | - | 5 | converted to fb-mp2 (#3650, #3651) |
-| `ccsd_response_device` | 8.4 | 4 (0) | ccsd_density ×1, ccsd_response ×2 | - | 11 | STAYS: its z is fb-scf's (#3783); D_rel and W measured too small to pay (~0.4 s) (#3800) |
-| `eri_device` | 6.9 | 8 (0) | scf ×3 | - | 0 | STAYS: measured too small to pay (~2.0 s), fixture cost a J/K harness at a committed C (#3833) |
+| `ccsd_response_device` | 8.4 | 4 (0) | ccsd_density ×1, ccsd_response ×2 | - | 11 | STAYS: its z is fb-scf's (#3783); D_rel and W measured too small to pay (0.36 s on the gfx1200, 2026-12-17) (#3800) |
+| `eri_device` | 6.9 | 8 (0) | scf ×3 | - | 0 | STAYS: measured too small to pay (0.84 s on the gfx1200, 2026-12-17), fixture cost a J/K harness at a committed C (#3833) |
 | `chain_device` | 6.8 | 25 (6) | scf ×20, stability ×1 | - | 7 | STAYS: its subject is the SCF itself (#3640) |
 | `df_cubic_device` | 6.7 | 3 (0) | df_cubic ×2 | - | 5 | KEPT, #3818 |
 | `casscf_device` | 6.7 | 4 (1) | casscf ×3 | - | 6 | converted to fb-mcscf (#3627) |
@@ -460,8 +460,8 @@ milestone (the "measured too small to pay" rows):
 | `one_electron_cubic_device` | 4.3 | 2 (0) | one_electron_cubic ×2 | - | 1 | within the rule as the check reads it: a milestone-3 chain test, no direct call |
 | `ccsd_device` | 4.2 | 8 (0) | ccsd ×5 | - | 2 | STAYS: its iteration is fb-cc's (#3645); carbon monoxide's MO store 2.2 MiB and still an ERI (decision 6) |
 | `casci_device` | 4.0 | 3 (0) | casci ×2 | - | 3 | converted to fb-mcscf (#3627) |
-| `casscf_gradient_device` | 3.0 | 5 (2) | casscf_gradient ×4 | - | 4 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668, #3682); three cases measured too small to pay (#3812) |
-| `stability_device` | 2.7 | 9 (1) | scf ×1, stability ×7 | - | 4 | STAYS: its check is fb-scf's (#3738); gly10's C 4.2 MiB and still an ERI (decision 6) |
+| `casscf_gradient_device` | 3.0 | 5 (2) | casscf_gradient ×4 | - | 4 | STAYS: its sum is `fb_integrals_host::df_gradient`'s (#3668, #3682); three cases measured too small to pay (1.15 s on the gfx1200, 2026-12-17: the SA-2 formaldehyde; the other two slow cases) (#3812) |
+| `stability_device` | 2.7 | 9 (1) | scf ×1, stability ×7 | - | 4 | STAYS: its check is fb-scf's (#3738); its cases over it measured too small to pay (1.67 s on the gfx1200, 2026-12-17) (#3789); gly10's C 4.2 MiB and still an ERI (decision 6) |
 | `cubic_device` | 2.3 | 3 (2) | cubic ×1, cubic_response ×2 | - | 5 | STAYS: measured too small to pay (~0 s, slow cases) (#3631, #3846) |
 | `conventional_device` | 2.2 | 4 (0) | scf ×3 | - | 2 | STAYS: its subject is the SCF itself (#3640) |
 | `open_localization_device` | 2.2 | 8 (0) | localization ×8 | - | 5 | STAYS: measured too small to pay (0.37 s on the gfx1200, 2026-12-17, its three gate cases), fixture cost an fb-localization generator for the open shells (#3838, #3869) |
