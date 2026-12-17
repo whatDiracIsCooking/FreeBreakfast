@@ -719,7 +719,10 @@ instantiation").
 **Built (#4144)**: `[gradient]` beside the QD coupling plans both
 properties in one run over one ERI, SCF, CASSCF and `nevpt2_response`,
 the step widened, not a second one: its point (the prelude, H̃) is built
-once and E[W]'s forward walk and H_eff run once (`qd::spectrum`), then
+once and E[W]'s forward walk and H_eff run once (`qd::spectrum`), its
+builders held (`lagrangian::Tenants::hold_forward`, #4348) so the
+state's Lagrangian, h_PQ's and D^PT2's forward walk read them and none
+builds again (a coupling alone builds once too), then
 QD state K's Lagrangian, its multipliers and adjoint kept in the
 state's fields, then the coupling's three solves in `Coupling`'s, h_PQ's
 over the same host ends after the state's are kept. The two solves stay

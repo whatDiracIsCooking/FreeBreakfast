@@ -923,6 +923,37 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(view_of(s, n, arrays, len, epsilon))
 }
 
+/// The [`QdBuilt`] views of `arrays` as a QD forward's build left them
+/// over `n` roots, streamed ([`builders_streamed`]') or resident
+/// ([`builders`]'), with that build's ε_SA `epsilon`: what a later reader
+/// of the same build takes in place of building again.
+///
+/// # Errors
+/// `InvalidConfig` for `arrays` under the build's length or `epsilon` not
+/// `n_mo`.
+pub(super) fn held<'a>(
+    f: &Functional,
+    streamed: bool,
+    n: usize,
+    arrays: &'a impl DeviceSlice<f64>,
+    epsilon: Vec<f64>,
+) -> Result<QdBuilt<'a>> {
+    let (s, (len, _)) = match streamed {
+        true => (Shape::of(f).holding(Holds::Streamed), streamed_lens(f, n)),
+        false => (Shape::of(f), arrays_len(f, n)),
+    };
+    if arrays.len() < len || epsilon.len() != f.n_mo() {
+        return Err(Error::config(format!(
+            "nevpt2 QD adjoint: the forward's arrays are {} doubles and its ε {}, for the {len} \
+             and {} {n} roots take",
+            arrays.len(),
+            epsilon.len(),
+            f.n_mo()
+        )));
+    }
+    Ok(view_of(s, n, arrays, len, epsilon))
+}
+
 /// The [`QdBuilt`] views of `arrays` as [`build`] leaves them over `n`
 /// roots in the layout `s`, its first `len` doubles, with its ε_SA.
 fn view_of<'a>(
@@ -1441,22 +1472,7 @@ where
     let mut bars = part_mut(bars, 0, bars_len);
     stream.zero(&mut bars)?;
     let qd = match forward {
-        Some(epsilon) => {
-            let (s, (len, _)) = match streamed {
-                true => (Shape::of(f).holding(Holds::Streamed), streamed_lens(f, n)),
-                false => (Shape::of(f), arrays_len(f, n)),
-            };
-            if arrays.len() < len || epsilon.len() != f.n_mo() {
-                return Err(Error::config(format!(
-                    "nevpt2 QD adjoint: the forward's arrays are {} doubles and its ε {}, for \
-                     the {len} and {} {n} roots take",
-                    arrays.len(),
-                    epsilon.len(),
-                    f.n_mo()
-                )));
-            }
-            view_of(s, n, arrays, len, epsilon)
-        }
+        Some(epsilon) => held(f, streamed, n, arrays, epsilon)?,
         None => {
             let _builders = scope!("qd builders");
             build(
