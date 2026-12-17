@@ -152,13 +152,14 @@ pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
 }
 
 /// Writes `test`'s reference file: `cases` by key, taken at `taken`, with
-/// the command, the card and the revision.
+/// the command, the card (GPU 0 as the runtime names it, the card the
+/// run used: `fb_core_gpu::device::name`) and the revision.
 pub fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
     let doc = json!({
         "provenance": {
             "command": command(test),
             "revision": revision(),
-            "card": card(),
+            "card": fb_core_gpu::device::name(0).unwrap(),
         },
         "h": taken.h,
         "seed": taken.seed,
@@ -189,25 +190,4 @@ fn revision() -> String {
     } else {
         format!("{rev}-dirty")
     }
-}
-
-/// The card's name, as its vendor's tool prints it.
-fn card() -> String {
-    for (tool, args) in [
-        (
-            "nvidia-smi",
-            &["--query-gpu=name", "--format=csv,noheader", "-i", "0"][..],
-        ),
-        ("rocm-smi", &["--showproductname"][..]),
-    ] {
-        if let Ok(out) = std::process::Command::new(tool).args(args).output()
-            && out.status.success()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
-                return line.to_owned();
-            }
-        }
-    }
-    "unknown".to_owned()
 }

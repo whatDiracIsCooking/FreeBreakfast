@@ -17,6 +17,10 @@
 //! function exempt with its reason. It is a text scan of that shape, so a
 //! difference spelled another way is not seen.
 //!
+//! And no source names a card by running a vendor's tool (`nvidia-smi`,
+//! `rocm-smi`): a reference's `card` is the runtime's name of the card the
+//! run used.
+//!
 //! A reference carried from the retired C++ tree, whose generator is no
 //! test case, is listed with that generator cited at the tag instead, and
 //! every file beside it is listed too.
@@ -643,4 +647,41 @@ fn a_difference_outside_its_generator_fails() {
     let others = "fn f() { let a = x / (2.0 * p); let b = (u * v) / (2.0 * p).powi(l); \
                   let c = (u - v) / (2.0 * (r - s)); }\n";
     assert!(differences_outside("t.rs", others).is_empty());
+}
+
+/// Each place in `text` that runs a vendor's tool to name a card, as
+/// `name:line`: a string literal naming `nvidia-smi` or `rocm-smi`. A
+/// reference's `card` is the runtime's name of the card the run used
+/// (`fb_core_gpu::device::name`), never the first vendor tool to answer,
+/// which on a host with both vendors' cards names the other one (#3982).
+fn vendor_tools(name: &str, text: &str) -> Vec<String> {
+    let needles = ["nvidia", "rocm"].map(|vendor| format!("\"{vendor}-smi\""));
+    text.lines()
+        .enumerate()
+        .filter(|(_, l)| needles.iter().any(|n| l.contains(n.as_str())))
+        .map(|(i, _)| format!("{name}:{}", i + 1))
+        .collect()
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
+fn a_reference_names_the_card_the_runtime_ran_on() {
+    let failures: Vec<String> = fb_doc_check::workspace_sources()
+        .iter()
+        .flat_map(|(name, text)| vendor_tools(name, text))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "a card named by a vendor's tool, not `fb_core_gpu::device::name`:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// The fixture: a vendor's tool run is found, the runtime's name is not.
+#[test]
+fn a_card_named_by_a_vendor_tool_fails() {
+    let tool = format!("let out = Command::new(\"{}-smi\").output();\n", "rocm");
+    assert_eq!(vendor_tools("t.rs", &format!("\n{tool}")), ["t.rs:2"]);
+    let runtime = "\"card\": fb_core_gpu::device::name(0).unwrap(),\n";
+    assert!(vendor_tools("t.rs", runtime).is_empty());
 }
