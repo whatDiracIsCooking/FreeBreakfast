@@ -112,7 +112,7 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_ci::rdm::{rdm3, rdm3_scratch_len, trans_rdm3};
+use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
@@ -590,6 +590,7 @@ fn dm3_tangent(
         gpu,
         sets,
         (&bra_dot, &ket),
+        (Parity::None, Parity::None),
         (&mut j1, &mut j2, out),
         &mut tile,
     )?;
@@ -597,6 +598,7 @@ fn dm3_tangent(
         gpu,
         sets,
         (&bra, &ket_dot),
+        (Parity::None, Parity::None),
         (&mut j1, &mut j2, &mut e1),
         &mut tile,
     )?;
@@ -635,11 +637,27 @@ fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         let stream = gpu.stream();
         stream.copy_device(moved, &c)?;
         axpby(gpu, step, &cd, 1.0, moved)?;
-        rdm3(gpu, sets, &*moved, &eri, &mut e1, f3ca_t, f3ac_t, &mut tile)?;
+        rdm3(
+            gpu,
+            sets,
+            (&*moved, Parity::None),
+            &eri,
+            &mut e1,
+            f3ca_t,
+            f3ac_t,
+            &mut tile,
+        )?;
         stream.copy_device(moved, &c)?;
         axpby(gpu, -step, &cd, 1.0, moved)?;
         rdm3(
-            gpu, sets, &*moved, &eri, &mut e1, &mut e2, &mut e3, &mut tile,
+            gpu,
+            sets,
+            (&*moved, Parity::None),
+            &eri,
+            &mut e1,
+            &mut e2,
+            &mut e3,
+            &mut tile,
         )?;
         let half = 0.5 / step;
         axpby(gpu, -half, &e2, half, f3ca_t)?;
@@ -648,7 +666,16 @@ fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         gpu.stream().zero(f3ca_t)?;
         gpu.stream().zero(f3ac_t)?;
     }
-    rdm3(gpu, sets, &c, &eri_t, &mut e1, &mut e2, &mut e3, &mut tile)?;
+    rdm3(
+        gpu,
+        sets,
+        (&c, Parity::None),
+        &eri_t,
+        &mut e1,
+        &mut e2,
+        &mut e3,
+        &mut tile,
+    )?;
     axpby(gpu, 1.0, &e2, 1.0, f3ca_t)?;
     axpby(gpu, 1.0, &e3, 1.0, f3ac_t)
 }

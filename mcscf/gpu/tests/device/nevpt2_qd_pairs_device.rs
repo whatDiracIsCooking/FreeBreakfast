@@ -21,7 +21,7 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_ci::rdm::trans_rdm3;
+use fb_ci::rdm::{Parity, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
@@ -157,6 +157,7 @@ fn each_reversed_pair_is_the_directly_built_one() {
                     &part(&roots_dev, bra * dim, dim),
                     &part(&roots_dev, ket * dim, dim),
                 ),
+                (Parity::None, Parity::None),
                 (dm1, dm2, dm3),
                 &mut part_mut(&mut tile, 0, dim * (a2 + a4)),
             )

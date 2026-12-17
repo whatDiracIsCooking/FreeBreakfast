@@ -56,7 +56,8 @@
 mod oracles;
 
 use fb_ci::rdm::{
-    rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3, trans_rdm3_adjoint,
+    Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
+    trans_rdm3_adjoint,
 };
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::ErrorKind;
@@ -224,14 +225,27 @@ fn tables(device: &Scratch) -> Ledger {
 /// f3ac as they are after it.
 type Run = (Result<usize, ErrorKind>, [Vec<f64>; 3]);
 
-/// [`rdm3`] of `c` over `alpha` and `beta` with `eri`, at a scratch of
-/// `scratch` doubles, the outputs filled with NaN's bytes first, so a
-/// refusal shows them untouched.
+/// [`rdm3`] of `c` over `alpha` and `beta` with `eri`, declared with no
+/// parity: [`run_as`]'s full walk.
 fn run(
     budget: &Budget<'_>,
     gpu: &GpuResources,
-    (alpha, beta): (&StringSet, &StringSet),
+    sets: (&StringSet, &StringSet),
     c: &[f64],
+    eri: &[f64],
+    scratch: usize,
+) -> Run {
+    run_as(budget, gpu, sets, (c, Parity::None), eri, scratch)
+}
+
+/// [`rdm3`] of `c`, declared `parity`, over `alpha` and `beta` with `eri`,
+/// at a scratch of `scratch` doubles, the outputs filled with NaN's bytes
+/// first, so a refusal shows them untouched.
+fn run_as(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (alpha, beta): (&StringSet, &StringSet),
+    (c, parity): (&[f64], Parity),
     eri: &[f64],
     scratch: usize,
 ) -> Run {
@@ -257,7 +271,7 @@ fn run(
     let tiles = rdm3(
         gpu,
         (&dev_a, dev_b),
-        &cd,
+        (&cd, parity),
         &eri_d,
         dm3,
         f3ca,
@@ -483,6 +497,114 @@ fn open_shells_match_the_host_oracle() {
     }
 }
 
+/// A random unit vector over one set of `m` strings for both spins of
+/// swap parity `sign`, `c(b, a) = sign c(a, b)`: `u + sign uᵀ` normalized.
+fn of_parity(m: usize, sign: f64, state: &mut u64) -> Vec<f64> {
+    let u = unit(m * m, state);
+    let mut c: Vec<f64> = (0..m * m)
+        .map(|k| u[k] + sign * u[(k % m) * m + k / m])
+        .collect();
+    let norm = c.iter().map(|a| a * a).sum::<f64>().sqrt();
+    c.iter_mut().for_each(|a| *a /= norm);
+    c
+}
+
+/// Over the spin-swap triangle (#4234): at CAS(6,6), 20 strings a spin, 400
+/// determinants and a triangle of 210, on random unit vectors of each
+/// parity and random symmetric `(tu|vw)`, [`rdm3`] and [`trans_rdm3`]
+/// declared even or odd against the same calls declared with no parity,
+/// today's full walk, in one tile and at width 7: an even and an odd
+/// vector's dm3, f3ca and f3ac, and the transitions between two even and
+/// two odd vectors, within 1e-10 of each tensor's largest element (the
+/// milestone's bar; the fold sums the same products in another order and
+/// grouping, a few ulps, as the prototype measured 7.3e-15 at CAS(12,12)),
+/// the tile counts the triangle's. A vector of neither parity, declared
+/// none, walks every determinant, as do two sets of different electron
+/// counts declared even and an even bra with an odd ket, whose transition
+/// RDMs are zero to 1e-10 against the unit vectors' O(1) RDMs.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_folded_builds_match_the_full_walk() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let set = StringSet::new(6, 3).unwrap();
+    let sets = (&set, &set);
+    let (n, m) = (6, set.count());
+    let (n_det, n_tri) = (m * m, m * (m + 1) / 2);
+    let mut state = 4234;
+    let even = of_parity(m, 1.0, &mut state);
+    let odd = of_parity(m, -1.0, &mut state);
+    let even2 = of_parity(m, 1.0, &mut state);
+    let odd2 = of_parity(m, -1.0, &mut state);
+    let neither = unit(n_det, &mut state);
+    let eri = random_eri(n, &mut state);
+    let check = |what: &str, got: &[Vec<f64>; 3], want: &[Vec<f64>; 3], names: [&str; 3]| {
+        for ((g, w), name) in got.iter().zip(want).zip(names) {
+            let err = relative(g, w);
+            assert!(err < 1e-10, "{what}: {name} off the full walk's by {err:e}");
+        }
+    };
+    for width in [n_det, 7] {
+        let scratch = rdm3_scratch_len(n, width);
+        let tiles = |walked: usize| Ok(walked.div_ceil(width.min(walked)));
+        for (name, c, parity) in [("even", &even, Parity::Even), ("odd", &odd, Parity::Odd)] {
+            let what = format!("rdm3 {name}, width {width}");
+            let (_, want) = run(&budget, &gpu, sets, c, &eri, scratch);
+            let (got_tiles, got) = run_as(&budget, &gpu, sets, (c, parity), &eri, scratch);
+            assert_eq!(got_tiles, tiles(n_tri), "{what}");
+            check(&what, &got, &want, ["dm3", "f3ca", "f3ac"]);
+        }
+        let (got_tiles, _) = run_as(&budget, &gpu, sets, (&neither, Parity::None), &eri, scratch);
+        assert_eq!(
+            got_tiles,
+            tiles(n_det),
+            "rdm3 of neither parity, width {width}"
+        );
+        // The transition's two packed triangles come off its scratch's front.
+        let scratch = 2 * n_tri + trans_scratch(n, width);
+        for (name, (bra, ket), parity) in [
+            ("even", (&even, &even2), Parity::Even),
+            ("odd", (&odd, &odd2), Parity::Odd),
+        ] {
+            let what = format!("trans_rdm3 {name}, width {width}");
+            let (_, want) = run_trans(&budget, &gpu, sets, (bra, ket), scratch);
+            let (got_tiles, got) =
+                run_trans_as(&budget, &gpu, sets, (bra, ket), (parity, parity), scratch);
+            assert_eq!(got_tiles, tiles(n_tri), "{what}");
+            check(&what, &got, &want, ["dm1", "dm2", "dm3"]);
+        }
+        let what = format!("trans_rdm3 even, odd, width {width}");
+        let opposite = (Parity::Even, Parity::Odd);
+        let (got_tiles, got) = run_trans_as(&budget, &gpu, sets, (&even, &odd), opposite, scratch);
+        assert_eq!(got_tiles, tiles(n_det), "{what}");
+        for (g, name) in got.iter().zip(["dm1", "dm2", "dm3"]) {
+            let top = g.iter().fold(0.0_f64, |t, x| t.max(x.abs()));
+            assert!(top < 1e-10, "{what}: {name} reaches {top:e}, not zero");
+        }
+    }
+    // Two sets of different electron counts, declared even, walk every
+    // determinant: there is no swap between them.
+    let (alpha, beta) = (StringSet::new(6, 3).unwrap(), StringSet::new(6, 2).unwrap());
+    let n_det = alpha.count() * beta.count();
+    let c = unit(n_det, &mut state);
+    let scratch = rdm3_scratch_len(n, 7);
+    let (got_tiles, _) = run_as(
+        &budget,
+        &gpu,
+        (&alpha, &beta),
+        (&c, Parity::Even),
+        &eri,
+        scratch,
+    );
+    assert_eq!(
+        got_tiles,
+        Ok(n_det.div_ceil(7)),
+        "rdm3 over (3, 2) declared even"
+    );
+}
+
 /// The refusals, each before anything is enqueued, the outputs keeping
 /// their NaNs: a scratch of `rdm3_scratch_len(n, 1) − 1` doubles and of
 /// none is `Unsupported`; a vector one short or one long is
@@ -535,15 +657,29 @@ fn a_budget_under_one_determinant_and_a_wrong_vector_are_refused() {
     assert_eq!(tiles, Ok(n_det));
 }
 
-/// [`trans_rdm3`] of `bra` and `ket` over `alpha` and `beta`, at a scratch
-/// of `scratch` doubles, the outputs filled with NaN's bytes first, so a
-/// refusal shows them untouched: the tile count, or the refusal, and dm1,
-/// dm2 and dm3 as they are after it.
+/// [`trans_rdm3`] of `bra` and `ket` over `alpha` and `beta`, declared with
+/// no parity: [`run_trans_as`]'s full walk.
 fn run_trans(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    sets: (&StringSet, &StringSet),
+    vectors: (&[f64], &[f64]),
+    scratch: usize,
+) -> Run {
+    let none = (Parity::None, Parity::None);
+    run_trans_as(budget, gpu, sets, vectors, none, scratch)
+}
+
+/// [`trans_rdm3`] of `bra` and `ket`, declared `parity`, over `alpha` and
+/// `beta`, at a scratch of `scratch` doubles, the outputs filled with NaN's
+/// bytes first, so a refusal shows them untouched: the tile count, or the
+/// refusal, and dm1, dm2 and dm3 as they are after it.
+fn run_trans_as(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     (alpha, beta): (&StringSet, &StringSet),
     (bra, ket): (&[f64], &[f64]),
+    parity: (Parity, Parity),
     scratch: usize,
 ) -> Run {
     let stream = gpu.stream();
@@ -569,6 +705,7 @@ fn run_trans(
         gpu,
         (&dev_a, dev_b),
         (&bra_d, &ket_d),
+        parity,
         (dm1, dm2, dm3),
         &mut work,
     )

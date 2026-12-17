@@ -54,7 +54,7 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use fb_ci::rdm::{rdm3_scratch_len, trans_rdm3};
+use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
@@ -259,6 +259,7 @@ fn transition(
         held.gpu(0),
         sets,
         (&part(b, 0, dim), &part(k, 0, dim)),
+        (Parity::None, Parity::None),
         (dm1, dm2, dm3),
         scratch,
     )?;

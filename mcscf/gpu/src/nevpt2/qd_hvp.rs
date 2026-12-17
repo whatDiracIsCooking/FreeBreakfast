@@ -225,7 +225,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
-use fb_ci::rdm::{rdm3_scratch_len, trans_rdm3};
+use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::DeviceStringSet;
 use fb_recipes::einsum::{Block, permute};
 
@@ -1749,6 +1749,7 @@ where
                     gpu,
                     strings,
                     (bra, side),
+                    (Parity::None, Parity::None),
                     (&mut g1, &mut g2, &mut g3),
                     &mut work,
                 )?;

@@ -657,6 +657,7 @@ const BLOCK_WORDS: usize = 5;
 pub struct DeviceStringSet<'a> {
     table: DeviceScratch<'a, u64>,
     n_orbitals: usize,
+    n_electrons: usize,
     count: usize,
     per: usize,
     /// The set's classes.
@@ -681,6 +682,7 @@ impl<'a> DeviceStringSet<'a> {
         DeviceStringSet {
             table,
             n_orbitals: set.n_orbitals(),
+            n_electrons: set.n_electrons(),
             count: set.count(),
             per: set.per_string(),
             classes: set.classes.len(),
@@ -831,6 +833,12 @@ impl<'a> DeviceStringSet<'a> {
     #[must_use]
     pub fn n_orbitals(&self) -> usize {
         self.n_orbitals
+    }
+
+    /// N, the electrons of the set this copy was made for.
+    #[must_use]
+    pub fn n_electrons(&self) -> usize {
+        self.n_electrons
     }
 
     /// The strings on the device, by address.

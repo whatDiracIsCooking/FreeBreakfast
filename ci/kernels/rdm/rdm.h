@@ -74,22 +74,39 @@ fb_launch_status fb_ci_rdm_assemble(wwr_stream stream, int32_t n, const double *
 /// adds K's alpha links' terms and one its beta links', one thread a link of
 /// K's and K, so each column's terms are summed in a fixed order, as one
 /// thread a determinant summed them; a link outside its set or the orbitals
-/// is skipped.
+/// is skipped. With folded, over one set of n_alpha = n_beta strings for
+/// both spins, K is the triangle element (a, b), a >= b, at
+/// a (a + 1) / 2 + b, begin and width count triangle elements, and each
+/// off-diagonal column is scaled by sqrt(2): for a bra and a ket of one
+/// definite swap parity, a sum over the triangle of a product of two such
+/// columns is the sum over every determinant. The vectors stay full-layout.
 /// alpha_links holds n_alpha alpha_per words and beta_links n_beta beta_per;
 /// every pointer is a device pointer, and r and l2 overlap none of the others
 /// nor each other.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
-/// or past 64, an n_alpha or n_beta below 1, a negative alpha_per, beta_per,
-/// begin or width, determinants that end past the vectors', or a null
-/// pointer; nothing for no width; otherwise the launch's status. Launch
-/// errors only: a fault inside the kernel surfaces at the next
-/// synchronization.
-fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, int32_t n, int32_t n_alpha, int32_t n_beta,
-                                   const uint64_t *alpha_links, int32_t alpha_per,
+/// or past 64, an n_alpha or n_beta below 1, folded over n_alpha other than
+/// n_beta, a negative alpha_per, beta_per, begin or width, determinants or
+/// triangle elements that end past the vectors', or a null pointer; nothing
+/// for no width; otherwise the launch's status. Launch errors only: a fault
+/// inside the kernel surfaces at the next synchronization.
+fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, bool folded, int32_t n, int32_t n_alpha,
+                                   int32_t n_beta, const uint64_t *alpha_links, int32_t alpha_per,
                                    const uint64_t *beta_links, int32_t beta_per, int32_t begin,
                                    int32_t width, const double *bra, const double *ket, double *r,
                                    double *l2);
+
+/// The full-layout vector c, m x m doubles over one set of m strings for
+/// both spins, packed onto its triangle into packed, m (m + 1) / 2 doubles,
+/// on stream: packed[a (a + 1) / 2 + b] = c[a m + b] for a >= b, times
+/// sqrt(2) for a > b, c(a, b) as stored whatever its parity. The other
+/// vector of a folded fb_ci_rdm3_gather's gemvs. One thread an element. Both
+/// pointers are device pointers, apart.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an m below 1
+/// or a null pointer; otherwise the launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_fold_pack(wwr_stream stream, int32_t m, const double *c,
+                                      double *packed);
 
 /// The consume's copy of (tu|vw), on stream, in doubles: consume[x, a, p, q]
 /// = (ax|qp), n^4 row-major, from eri, n^4 row-major (t, u, v, w), chemists'

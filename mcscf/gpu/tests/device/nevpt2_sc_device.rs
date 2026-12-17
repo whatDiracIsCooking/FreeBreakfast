@@ -35,7 +35,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_ci::rdm::{rdm3, rdm3_scratch_len};
+use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
@@ -182,7 +182,17 @@ fn rdm3_of(
     let len = rdm3_scratch_len(n, 2048);
     let mut work = budget.device::<f64>(0, len);
     let [dm3, f3ca, f3ac] = &mut out;
-    rdm3(gpu, (&dev_a, &dev_b), &c, &eri, dm3, f3ca, f3ac, &mut work).unwrap();
+    rdm3(
+        gpu,
+        (&dev_a, &dev_b),
+        (&c, Parity::None),
+        &eri,
+        dm3,
+        f3ca,
+        f3ac,
+        &mut work,
+    )
+    .unwrap();
     out
 }
 

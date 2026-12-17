@@ -323,7 +323,7 @@ use std::cell::RefCell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_ci::rdm::{rdm3_adjoint, rdm3_adjoint_scratch_len, trans_rdm3, trans_rdm3_adjoint};
+use fb_ci::rdm::{Parity, rdm3_adjoint, rdm3_adjoint_scratch_len, trans_rdm3, trans_rdm3_adjoint};
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -4789,6 +4789,7 @@ where
         gpu,
         strings,
         (&u, &u),
+        (Parity::None, Parity::None),
         (&mut g1, &mut g2, &mut g3),
         &mut work,
     )?;
