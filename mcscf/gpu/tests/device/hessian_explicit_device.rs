@@ -751,9 +751,15 @@ fn check(what: &str, got: &[f64], want: &[f64], bar: f64) {
 }
 
 /// Every check, over one run.
+///
+/// Slow (#4103): `casscf_hessian_roots_device.rs`' `a_state_averages_root_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_explicit_pieces_are_the_fixtures() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = run();
     let r = &plan.bus().shared.reference;
     let n3 = 3 * r.molecule.natoms() as usize;

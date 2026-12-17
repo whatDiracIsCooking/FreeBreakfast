@@ -662,10 +662,11 @@ nothing; CI does.
 
 **The push gate's 300 s covers a single crate's selection** (#2830): the
 crates one changed crate selects, itself and its reverse dependents that
-link, on both cards. The slowest such selection sets the bar, `fb-steps`
-alone today and then `fb-scf` with `fb-steps`, and a selection past it is
-cut by moving cases behind `fast_tests` ("Slow cases"), never by
-loosening a bar. **A push that changes `core/gpu/` is exempt**: `fb-core-gpu`
+link, on both cards. The slowest such selection sets the bar, `fb-mcscf`
+with `fb-steps` today, since `fb-steps` depends on `fb-mcscf` and every
+`fb-mcscf` push selects it (#4103), and a selection past it is cut by
+moving cases behind `fast_tests` ("Slow cases"), never by loosening a
+bar. **A push that changes `core/gpu/` is exempt**: `fb-core-gpu`
 is a dependency of every crate that links, so its push re-tests all of
 them, about 700 s on the gfx1200 (2026-12-14). Those pushes are rare and
 touch everything, so they keep the whole tier 4 rather than a budget.
@@ -1721,14 +1722,17 @@ item's case its first name after the crate, which `fb-doc-check`'s
   representative.
 - `fb-mcscf`'s `skew_formaldehyde_upper_pair_matches_pyscfs`
   (`tests/device/nac_device.rs`), the pair (1, 2) of the skew H₂CO SA-3
-  from this tree's DF-RHF against PySCF's coupling;
-  `skew_formaldehyde_sa3_coupling_densities_match_pyscf` there is its
-  fast representative.
+  from this tree's DF-RHF against PySCF's coupling; `fb-steps`'
+  `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric`
+  (`tests/device/casscf_nac_device.rs`), the same SA-3's coupling through
+  the chain, is its fast representative (#4103).
 - `fb-mcscf`'s `unequal_weights_match_the_overlap_difference`
   (`tests/device/nac_device.rs`), three pairs of the skew H₂CO SA-3 at
   (0.5, 0.3, 0.2) from `casscf_nac.json`'s orbitals against its overlap
-  difference; `skew_formaldehyde_sa3_coupling_densities_match_pyscf`
-  there is its fast representative.
+  difference; `fb-steps`'
+  `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric`
+  (`tests/device/casscf_nac_device.rs`) is its fast representative
+  (#4103).
 - `fb-steps`' `skew_formaldehyde_at_beta_3_matches_the_difference`
   (`tests/device/casscf_dw_gradient_device.rs`), `[casscf] dynamic_weights_beta
   = 3` with `[gradient]` over the skew H₂CO's two roots, each root a run
@@ -2547,19 +2551,19 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`tests/device/mp2_df_hessian_device.rs`), `[mp2]` with `[hessian]`'s
   chain three times, at the least `[eri] mem_per_gpu`
   and on two logical GPUs of one card against the plain run;
-  `waters_explicit_part_matches_the_dense_script` is its family's
-  representative.
+  `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
+  total over every part, is its family's representative (#4103).
 - `fb-steps`' `one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part`
   (`tests/device/mp2_hessian_amplitudes_device.rs`), `[mp2]` with `[hessian]`'s chain three times, at one atom a batch with the
   least `[mp2]` and `[eri] mem_per_gpu` and on two logical GPUs of one
   card against the plain run;
-  `waters_first_order_density_and_amplitudes_part_match_the_references` is
-  its family's representative.
+  `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
+  total over every part, is its family's representative (#4103).
 - `fb-steps`' `one_atom_a_batch_and_two_gpus_give_the_plain_response_part`
   (`tests/device/mp2_hessian_response_device.rs`), `[mp2]` with `[hessian]`'s chain three times, at the least `[eri] mem_per_gpu`
   and on two logical GPUs of one card against the plain run;
-  `waters_response_part_matches_the_dense_script_and_sums_symmetric` is its
-  family's representative.
+  `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
+  total over every part, is its family's representative (#4103).
 - `fb-steps`' `ammoniums_hessian_matches_the_reference`
   (`tests/device/mp2_hessian_device.rs`), `[mp2]` with `[hessian]` over the
   skew ammonium from its SCF; `waters_hessian_matches_the_reference` is
@@ -2780,18 +2784,25 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `the_rays_limit_matches_the_second_difference` is its fast
   representative.
 - `fb-mcscf`'s `each_classs_product_matches_the_difference_of_its_bars`
-  (`tests/device/nevpt2_sc_hvp_device.rs`), each SC class's Hessian-vector
-  product against the difference of its bars; the check matches a case by
-  its function name, so `nevpt2_pc_hvp_device.rs`' case of the same name,
-  under the bar, is passed over with it (#4148);
-  `the_whole_walk_is_symmetric_and_matches_the_second_difference` is its
-  fast representative.
+  (`tests/device/nevpt2_sc_hvp_device.rs`,
+  `tests/device/nevpt2_pc_hvp_device.rs`), each SC class's and each PC
+  class's Hessian-vector product against the difference of its bars
+  (#4148, PC's #4103); `nevpt2_pc_hvp_walk_device.rs`'
+  `the_whole_walk_is_symmetric` stays in the gate for PC's; `fb-steps`'
+  `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
+  is its fast representative.
 - `fb-mcscf`'s `each_classs_product_is_symmetric`
-  (`tests/device/nevpt2_sc_hvp_device.rs`), each SC class's product
-  symmetric; `nevpt2_pc_hvp_device.rs`' case of the same name, under the
-  bar, is passed over with it (#4148);
-  `the_whole_walk_is_symmetric_and_matches_the_second_difference` is its
-  fast representative.
+  (`tests/device/nevpt2_sc_hvp_device.rs`,
+  `tests/device/nevpt2_pc_hvp_device.rs`), each SC and each PC class's
+  product symmetric (#4148, PC's #4103); `nevpt2_pc_hvp_walk_device.rs`'
+  `the_whole_walk_is_symmetric` stays in the gate for PC's; `fb-steps`'
+  `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
+  is its fast representative.
+- `fb-mcscf`'s `the_whole_walk_is_symmetric_and_matches_the_second_difference`
+  (`tests/device/nevpt2_sc_hvp_device.rs`), SC's whole walk symmetric and
+  against its committed second difference (#4103); `fb-steps`'
+  `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`,
+  whose chain walks the same SC product, is its fast representative.
 - `fb-mcscf`'s `the_rotations_are_their_central_differences`
   (`tests/device/rotation_device.rs`), the CASSCF Hessian's rotated F^[x],
   E_xy and explicit pieces against their central differences at the
@@ -3045,9 +3056,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
   water with its core frozen at the least `[ccsd]` and `[eri]
   mem_per_gpu` and on two logical GPUs of one card against the plain run
   (#2830); `waters_gradient_with_its_core_frozen_matches_the_reference` is
-  its family's representative. The check matches a case by its function
-  name, so `tests/device/mp2_gradient_device.rs`' case of the same name, a
-  gate case that does not read the switch, is passed over with it.
+  its family's representative. `tests/device/mp2_gradient_device.rs`'
+  case of the same name, the MP2 gradient's placements, reads the switch
+  too (#4103), its own representative there the MP2 gradient of water
+  against its reference.
 - `fb-steps`' `two_logical_gpus_and_the_narrowest_blocks_give_the_plain_runs_lambda`
   (`tests/device/ccsd_lambda_device.rs`), water's λ on two logical GPUs of
   one card and at the least `[ccsd] mem_per_gpu` against the plain run
@@ -3073,15 +3085,14 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms`
   (`tests/device/hessian_device.rs`), the stretched water dimer's Hessian
   at the default `[eri] schwarz_threshold` against the unscreened one, and
-  U's sum over the atoms (#2830); `gradient_device.rs`'
-  `the_default_screen_keeps_the_gradient`, which runs the same two
-  Hessians (`common::dimer::at_defaults`), is its representative.
+  U's sum over the atoms (#2830); `the_skew_water_in_cc_pvdz_matches_pyscf`,
+  the Hessian at the default screen, is its representative (#4103).
 - `fb-steps`' `the_waters_e1_fit_terms_match_the_reference`
   (`tests/device/df_cubic_device.rs`), the fit's E1 terms against the
   reference and again at the least width found by bisection, several runs
-  (#4250, the push gate's trim);
-  `the_waters_fit_part_is_the_hessians_difference_along_one_coordinate`
-  is its family's representative.
+  (#4250, the push gate's trim); `cubic_device.rs`'
+  `the_skew_water_matches_the_hessians_difference`, the whole cubic with
+  its fit part, is its family's representative (#4103).
 - `fb-steps`' `carbon_monoxides_gradient_matches_the_reference`
   (`tests/device/ccsd_gradient_device.rs`), the CCSD gradient of carbon
   monoxide in cc-pVTZ, f shells reached, both cores frozen (#4250);
@@ -3089,9 +3100,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced`
   (`tests/device/explicit_orbital_hessian_device.rs`), the MP2 Hessian's
   key on one GPU, two logical GPUs and at the forced limit against the key
-  off, four Hessians (#4250); `mp2_df_hessian_device.rs`'
-  `waters_explicit_part_matches_the_dense_script` is its family's
-  representative.
+  off, four Hessians (#4250); `mp2_hessian_device.rs`'
+  `waters_hessian_matches_the_reference`, the total over every part, is
+  its family's representative (#4103).
 - `fb-steps`' `two_logical_gpus_give_one_gpus_energy`
   (`tests/device/ccsd_device.rs`), water's CCSD on two logical GPUs of one
   card against one, at the widest and the least grant, four CCSDs (#4250);
@@ -3099,8 +3110,8 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `the_default_scf_tolerances_keep_the_gradient`
   (`tests/device/gradient_device.rs`), the stretched water dimer's
   gradient at the default `[scf]` tolerances against the tight ones, two
-  runs and a Hessian (#4250); `the_default_screen_keeps_the_gradient` is
-  its family's representative.
+  runs and a Hessian (#4250); `water_in_cc_pvdz_matches_pyscf` is its
+  family's representative (#4103).
 - `fb-steps`' `waters_loaded_one_electron_cubic_gives_the_same_cubic`
   (`tests/device/cubic_files_device.rs`), `one_electron_cubic`'s round trip
   (#2830); `waters_cubic_round_trips_through_its_files` is its family's
@@ -3133,6 +3144,316 @@ item's case its first name after the crate, which `fb-doc-check`'s
   refusals on constructed inputs at the equal-weight point (#4015);
   `defining_conditions_at_equal_weights`, over the same plan, is its fast
   representative.
+- `fb-mcscf`'s `the_derivatives_are_the_fixtures`
+  (`tests/device/derivative_device.rs`), `fb_mcscf::derivative`'s F^[x]
+  and right-hand sides on `casscf_hessian.json`'s stretched water against
+  the fixture, every case in one run; the CASSCF Hessian's stacks, which
+  hold the same F^[x] and right-hand sides at the same bar, stay in the
+  gate (#4103); `casscf_hessian_roots_device.rs`'
+  `a_state_averages_root_matches_the_fixture` is its fast representative.
+- `fb-mcscf`'s `skew_formaldehyde_sa3_combination_is_the_pairs_couplings`
+  (`tests/device/nac_device.rs`), the skew H₂CO SA-3's ordered pairs as
+  combinations against each pair's coupling and a random T over three
+  roots; the same checks on the SA-2 stay in the gate (#4103);
+  `formaldehyde_sa2_combination_is_the_pairs_couplings` is its fast
+  representative.
+- `fb-mcscf`'s `stretched_water_lambda_matches_the_fixture`
+  (`tests/device/zvectors_device.rs`), the CP-CASSCF block solve's λ on
+  the stretched water against `casscf_hessian.json`, its Θ by hand and the
+  excited root refused, the refusal's only push case; the CASSCF Hessian's
+  response, the same solve's λ^x at the same bar, stays in the gate
+  (#4103); `casscf_hessian_roots_device.rs`'
+  `a_state_averages_root_matches_the_fixture` is its fast representative.
+- `fb-mcscf`'s `the_connection_terms_are_the_fixtures`
+  (`tests/device/exy_device.rs`), `fb_mcscf::exy`'s connection terms on
+  the stretched water against the fixture, root after root in one body;
+  the CASSCF Hessian's E_xy, which sums them, stays in the gate (#4103);
+  `casscf_hessian_roots_device.rs`'
+  `a_state_averages_root_matches_the_fixture` is its fast representative.
+- `fb-mcscf`'s
+  `nh3_sc_hessians_a1_rows_match_the_golden_and_its_a1_a2_block_is_zero`
+  (`tests/device/nevpt2_sc_nh3_rows_device.rs`), the one-root SC-NEVPT2
+  Hessian's A′ rows of `nh3_cs_sto3g` composed at the layer against the
+  golden, its A′ × A″ block zero; the same single-state assembly through
+  the chain stays in the gate (#4103); `fb-steps`'
+  `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
+  is its fast representative.
+- `fb-mcscf`'s
+  `a_kets_product_with_its_bra_matches_the_difference_of_its_bars`
+  (`tests/device/nevpt2_pc_couplings_hvp_device.rs`), PC's class product
+  of a ket with its bras on `h6_631g_sa2` against the five-point
+  difference of its walk; the PC-QD Hessian's chain, whose product takes
+  the same class products with bras, stays in the gate (#4103);
+  `fb-steps`'
+  `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+  fast representative.
+- `fb-mcscf`'s `builders_by_core_rows_are_the_resident_builders`
+  (`tests/device/nevpt2_builders_streamed_device.rs`), the builders and
+  SC's adjoint with B_cv, B_vc and B_cc streamed by core rows against the
+  resident ones, the only push case of `builders_streamed` and
+  `sc_adjoint_streamed`; the streamed bars they write onto stay in the
+  gate (#4103); `nevpt2_streamed_bars_device.rs`'
+  `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs` is its
+  fast representative.
+- `fb-mcscf`'s
+  `the_footprint_bounds_the_peak_and_the_budget_gives_the_whole_runs_energies`
+  (`tests/device/nevpt2_sc_device.rs`), SC-NEVPT2's footprint against its
+  peak behind sentinel doubles and the budget's run against the whole
+  run's energies, the footprint's only push case; SC's class energies on
+  the goldens stay in the gate (#4103); `nevpt2_qd_device.rs`'
+  `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` is
+  its fast representative.
+- `fb-mcscf`'s `the_skeleton_is_the_second_difference_of_its_functional`
+  (`tests/device/adjoint_xy_device.rs`), every element of Φ against the
+  committed second difference of its functional; the skeleton's symmetry
+  and its value at the CASSCF adjoint stay in the gate (#4103);
+  `at_the_casscf_adjoint_the_skeleton_is_e_xy_less_its_curvature` is its
+  fast representative.
+- `fb-mcscf`'s `the_explicit_pieces_are_the_fixtures`
+  (`tests/device/hessian_explicit_device.rs`),
+  `fb_mcscf::hessian_explicit`'s pieces on the stretched water against the
+  fixture, one step a call; the CASSCF Hessian's explicit pass, which runs
+  them, stays in the gate (#4103); `casscf_hessian_roots_device.rs`'
+  `a_state_averages_root_matches_the_fixture` is its fast representative.
+- `fb-mcscf`'s
+  `pc_couplings_bars_match_the_difference_along_the_shared_fields_and_each_root`
+  (`tests/device/nevpt2_qd_adjoint_device.rs`), PC's QD couplings' bars
+  against the difference along the shared fields and each root (#4103);
+  `pc_at_one_root_and_unit_weight_it_is_class_energies_adjoint` is its
+  fast representative.
+- `fb-mcscf`'s `the_eliminated_pairs_term_is_the_fixtures`
+  (`tests/device/root_rotation_device.rs`), the eliminated pairs' term at
+  the five state averages against the fixture; the CASSCF Hessian's
+  rotation term at equal weights stays in the gate (#4103);
+  `casscf_hessian_roots_device.rs`'
+  `an_equal_pairs_root_matches_the_fixture` is its fast representative.
+- `fb-mcscf`'s `stretched_water_roots_and_mixes_match_the_fixture`
+  (`tests/device/lagrangian_device.rs`), the stretched water's roots at
+  three averages and two mixes against the fixture (#4103);
+  `formaldehyde_sa2_roots_match_pyscfs_sacasscf` is its fast
+  representative.
+- `fb-mcscf`'s `h6_sa2_states_are_the_richardson_values`
+  (`tests/device/nevpt2_qd_device.rs`), H6's SA-2 QD states against their
+  Richardson values (#4103);
+  `h8_ring_sa3_states_are_the_richardson_values` is its fast
+  representative.
+- `fb-mcscf`'s `each_classs_bars_match_the_difference_of_its_energy`
+  (`tests/device/nevpt2_sc_adjoint_device.rs`), each SC class's bars
+  against the difference of its energy (#4103);
+  `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
+  representative.
+- `fb-mcscf`'s `water_sc_and_pc_gradients_are_the_richardson_values`
+  (`tests/device/nevpt2_gradient_device.rs`), water's SC and PC gradients
+  against their Richardson values (#4103);
+  `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its fast
+  representative.
+- `fb-mcscf`'s
+  `water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values`
+  (`tests/device/nevpt2_gradient_device.rs`), the same with a frozen core,
+  the frozen core's only push case of the gradient (#4103);
+  `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its fast
+  representative.
+- `fb-steps`' `the_water_cations_loaded_scf_holds_its_fock_matrix`
+  (`tests/device/scf_files_device.rs`), the water cation's doublet SCF
+  written and loaded, its `fock.npy` bitwise, the open shell's only push
+  load (#4103); `waters_loaded_scf_gives_the_same_gradient` is its fast
+  representative.
+- `fb-steps`' `waters_loaded_df_cubic_gives_the_same_cubic`
+  (`tests/device/cubic_files_device.rs`), water's fit parts written and
+  loaded, the cubic after them at its bar (#4103);
+  `waters_cubic_round_trips_through_its_files` is its fast representative.
+- `fb-steps`' `waters_casscf_gradient_round_trips_through_its_files`
+  (`tests/device/casscf_gradient_files_device.rs`), the CASSCF's
+  `gradient` written and loaded, and its record refused at another root
+  and at `dynamic_weights_beta`, the step's only push round trip (#4103);
+  `waters_casscf_response_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `waters_casscf_nac_round_trips_through_its_files`
+  (`tests/device/casscf_gradient_files_device.rs`), the CASSCF's `nac`
+  written and loaded, and its record refused at another `mult_ediff`, the
+  step's only push round trip (#4103);
+  `waters_casscf_response_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `waters_casscf_df_gradient_round_trips_through_its_files`
+  (`tests/device/casscf_gradient_files_device.rs`), the CASSCF's
+  `df_gradient` written and loaded, the step's only push round trip
+  (#4103); `waters_casscf_response_round_trips_through_its_files` is its
+  fast representative.
+- `fb-steps`' `waters_loaded_orthogonalizer_gives_the_same_energy`
+  (`tests/device/orthogonalizer_metric_files_device.rs`), water's X
+  written and loaded, the SCF from it at the chain's bar, the
+  orthogonalizer's only push round trip (#4103);
+  `waters_loads_without_a_write_read_into_the_staging` is its fast
+  representative.
+- `fb-steps`' `waters_loaded_metric_gives_the_same_energy`
+  (`tests/device/orthogonalizer_metric_files_device.rs`), water's (P|Q)
+  written and loaded, one file a GPU, the metric's only push round trip
+  (#4103); `waters_loads_without_a_write_read_into_the_staging` is its
+  fast representative.
+- `fb-steps`' `sync_stages_times_the_loop_by_stage`
+  (`tests/device/chain_device.rs`), the loop timed by stage under
+  synchronized stages against the thread's time, its only push case
+  (#4103); `waters_energy_matches_the_recorded_one` is its fast
+  representative.
+- `fb-steps`'
+  `the_skew_waters_response_groups_match_the_reference_and_their_widths`
+  (`tests/device/cubic_response_device.rs`), the cubic's response groups
+  against the reference and at the least widths (#4103);
+  `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is
+  its fast representative.
+- `fb-steps`' `the_hessian_steps_report_their_phases`
+  (`tests/device/mp2_hessian_scopes_device.rs`), the MP2 Hessian's steps'
+  phase rows, their only push case (#4103); `mp2_hessian_device.rs`'
+  `waters_hessian_matches_the_reference` is its fast representative.
+- `fb-steps`' `waters_loaded_df_hessian_gives_the_same_hessian`
+  (`tests/device/mp2_hessian_device.rs`), the MP2 `df_hessian` written and
+  loaded, its only push round trip (#4103);
+  `waters_mp2_hessian_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `waters_loaded_mp2_hessian_response_gives_the_same_hessian`
+  (`tests/device/mp2_hessian_device.rs`), the MP2 Hessian's response part
+  written and loaded, its only push round trip (#4103);
+  `waters_mp2_hessian_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`'
+  `waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian`
+  (`tests/device/mp2_hessian_device.rs`), the MP2 Hessian's amplitudes'
+  part written and loaded, its only push round trip (#4103);
+  `waters_mp2_hessian_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `waters_loaded_store_gives_the_same_hessian`
+  (`tests/device/hessian_shell_device.rs`), water's shell store written
+  and loaded, its only push round trip (#4103); `hessian_files_device.rs`'
+  `waters_hessian_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `waters_loaded_hessian_response_gives_the_same_hessian`
+  (`tests/device/hessian_response_files_device.rs`), `hessian_response`
+  written and loaded and a bad record refused, its only push round trip
+  (#4103); `hessian_files_device.rs`'
+  `waters_hessian_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `waters_loaded_one_electron_hessian_gives_the_same_hessian`
+  (`tests/device/hessian_files_device.rs`), water's one-electron Hessian
+  terms written and loaded, their only push round trip (#4103);
+  `waters_hessian_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `waters_loaded_df_hessian_gives_the_same_hessian`
+  (`tests/device/hessian_files_device.rs`), water's explicit pass written
+  and loaded, and a write and a load beside `[hessian] terms` refused, its
+  only push round trip (#4103);
+  `waters_hessian_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `nevpt2_response_files_round_trip`
+  (`tests/device/nevpt2_gradient_device.rs`), `nevpt2_response`'s files
+  round-tripped on water's CAS(4,4), its only push round trip (#4103);
+  `the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s` is its
+  fast representative.
+- `fb-steps`' `two_logical_gpus_give_the_plain_runs_densities`
+  (`tests/device/ccsd_density_device.rs`), the CCSD densities on two
+  logical GPUs of one card against the plain run (#4103);
+  `the_densities_round_trip_through_their_files` is its fast
+  representative.
+- `fb-steps`' `the_least_grant_gives_the_widest_runs_energy`
+  (`tests/device/ccsd_device.rs`), water's CCSD at the least grant,
+  `B̃_vv` streamed, against the widest run, the streamed path's only push
+  case (#4103); `water_with_all_electrons_matches_pyscf` is its fast
+  representative.
+- `fb-steps`' `carbon_monoxide_with_its_cores_frozen_matches_pyscf`
+  (`tests/device/ccsd_device.rs`), carbon monoxide's CCSD in cc-pVTZ with
+  both cores frozen against PySCF's (#4103);
+  `water_with_all_electrons_matches_pyscf` is its fast representative.
+- `fb-steps`' `the_scf_densities_give_the_scfs_gradient`
+  (`tests/device/ccsd_gradient_device.rs`), the CCSD gradient's steps from
+  the SCF's densities against the DF-RHF gradient (#4103);
+  `waters_gradient_matches_the_reference` is its fast representative.
+- `fb-steps`' `the_two_electron_terms_round_trip_through_their_files`
+  (`tests/device/ccsd_gradient_device.rs`), CCSD's `df_gradient` written
+  and loaded, its only push round trip (#4103);
+  `the_gradient_round_trips_through_its_files` is its fast representative.
+- `fb-steps`' `water_cation_ibo_p2_localizes_like_pyscf`
+  (`tests/device/open_localization_device.rs`), H₂O⁺'s IBOs at exponent 2
+  against PySCF's (#4103); `ch2_triplet_ibo_p2_localizes_like_pyscf` is
+  its fast representative.
+- `fb-steps`' `water_cation_ibo_p4_localizes_like_pyscf`
+  (`tests/device/open_localization_device.rs`), H₂O⁺'s IBOs at exponent 4
+  against PySCF's (#4103); `ch2_triplet_ibo_p2_localizes_like_pyscf` is
+  its fast representative.
+- `fb-steps`' `ch2_triplet_ibo_p4_localizes_like_pyscf`
+  (`tests/device/open_localization_device.rs`), the CH₂ triplet's IBOs at
+  exponent 4 against PySCF's (#4103);
+  `ch2_triplet_ibo_p2_localizes_like_pyscf` is its fast representative.
+- `fb-steps`' `water_cation_p2_localizes_like_pyscf`
+  (`tests/device/open_localization_device.rs`), H₂O⁺'s Pipek–Mezey
+  orbitals at exponent 2 against PySCF's (#4103);
+  `ch2_triplet_p2_localizes_like_pyscf` is its fast representative.
+- `fb-steps`' `water_cation_p4_localizes_like_pyscf`
+  (`tests/device/open_localization_device.rs`), H₂O⁺'s Pipek–Mezey
+  orbitals at exponent 4 against PySCF's (#4103);
+  `ch2_triplet_p2_localizes_like_pyscf` is its fast representative.
+- `fb-steps`' `the_water_cation_writing_nothing_matches_pyscfs`
+  (`tests/device/rohf_unwritten_device.rs`), the water cation's DF-ROHF
+  writing nothing, its only push case (#4103); `rohf_device.rs`'
+  `the_water_cations_doublet_matches_pyscfs` is its fast representative.
+- `fb-steps`' `an_open_shells_pc_over_the_casscf_is_block2s`
+  (`tests/device/nevpt2_device.rs`), an open shell's PC-NEVPT2 over its
+  CASSCF through the steps against block2's golden (#4103); `fb-mcscf`'s
+  `the_doublets_sc_and_pc_are_pyscfs_and_block2s` is its fast
+  representative.
+- `fb-steps`'
+  `the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width`
+  (`tests/device/casscf_hessian_device.rs`), the stretched water's E_xy
+  against the fixture in runs of any width, two runs (#4103);
+  `the_stretched_waters_hessian_matches_the_fixture` is its fast
+  representative.
+- `fb-steps`' `waters_loaded_mo_store_gives_the_same_hessian`
+  (`tests/device/explicit_orbital_hessian_device.rs`), water's MO store
+  written and loaded, and its load without the SCF refused, its only push
+  round trip (#4103); `hessian_files_device.rs`'
+  `waters_hessian_round_trips_through_its_files` is its fast
+  representative.
+- `fb-steps`' `waters_explicit_part_matches_the_dense_script`
+  (`tests/device/mp2_df_hessian_device.rs`), the MP2 Hessian's explicit
+  part against the dense script; the total, which sums it, stays in the
+  gate (#4103); `mp2_hessian_device.rs`'
+  `waters_hessian_matches_the_reference` is its fast representative.
+- `fb-steps`'
+  `waters_first_order_density_and_amplitudes_part_match_the_references`
+  (`tests/device/mp2_hessian_amplitudes_device.rs`), the MP2 Hessian's
+  first-order density and amplitudes' part against the references; the
+  total, which sums it, stays in the gate (#4103);
+  `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its
+  fast representative.
+- `fb-steps`'
+  `waters_response_part_matches_the_dense_script_and_sums_symmetric`
+  (`tests/device/mp2_hessian_response_device.rs`), the MP2 Hessian's
+  response part against the dense script, its sums symmetric; the total,
+  which sums it, stays in the gate (#4103); `mp2_hessian_device.rs`'
+  `waters_hessian_matches_the_reference` is its fast representative.
+- `fb-mcscf`'s `skew_formaldehyde_sa3_coupling_densities_match_pyscf`
+  (`tests/device/nac_device.rs`), the skew H₂CO SA-3's six ordered pairs
+  against PySCF's DF couplings, which pays for the SA-3's solve the slow
+  cases beside it share (#4103); `fb-steps`' `casscf_nac_device.rs`'
+  `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` is its
+  fast representative.
+- `fb-steps`' `the_default_screen_keeps_the_gradient`
+  (`tests/device/gradient_device.rs`), the stretched water dimer's
+  gradient at the default `[eri] schwarz_threshold` against the unscreened
+  one, the screen's bound's only push case of a derivative (#4103);
+  `water_in_cc_pvdz_matches_pyscf` is its fast representative.
+- `fb-steps`' `the_gradient_and_the_coupling_in_one_run_are_each_alone`
+  (`tests/device/qd_nevpt2_gradient_and_nac_device.rs`), a QD state's
+  gradient and coupling in one run against each run alone, the shared
+  run's only push case; the coupling's chain stays in the gate in
+  `examples.rs`' `qd_nevpt2_dw_nac_example` (#4103);
+  `qd_nevpt2_gradient_device.rs`'
+  `h8_ring_sa3_states_are_the_richardson_values` is its fast
+  representative.
+- `fb-steps`'
+  `the_waters_fit_part_is_the_hessians_difference_along_one_coordinate`
+  (`tests/device/df_cubic_device.rs`), water's fit part of the cubic
+  against the Hessian's difference along one coordinate (#4103);
+  `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is
+  its fast representative.
 
 libtest has no skipped state, so a returned case counts as passed; the
 gate's line, not the count, is what says it did not run.

@@ -712,9 +712,14 @@ fn the_whole_calls_bars_match_the_difference_of_the_energy() {
     }
 }
 
+/// Slow (#4103): `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_classs_bars_match_the_difference_of_its_energy() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

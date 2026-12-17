@@ -222,9 +222,15 @@ fn least_eri(config: &Config, gpus: usize) -> u64 {
 /// mem_per_gpu` (blocks of one orbital), and at the plain limits on two
 /// logical GPUs of one card, each against the plain run within
 /// [`PLACEMENT_BAR`].
+///
+/// Slow (#4103): `waters_gradient_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let plain = ran(loaded("h2o_skew_ccpvdz", 1));
     let want = plain.output(Gradient::<Mp2>(PhantomData)).total().to_vec();

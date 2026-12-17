@@ -151,9 +151,15 @@ fn waters_loaded_one_electron_cubic_gives_the_same_cubic() {
 
 /// Water's fit parts written, then loaded: the six files each the part's
 /// bytes, the loaded `Output` bitwise, the cubic after it at its bar.
+///
+/// Slow (#4103): `waters_cubic_round_trips_through_its_files` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_df_cubic_gives_the_same_cubic() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     round_trip::<DfCubicStep>(
         "cubic_files_device_df",
         &[

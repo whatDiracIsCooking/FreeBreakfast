@@ -82,9 +82,15 @@ fn downstream(what: &str, ran: &Run, loaded: &Run) {
 /// `[n_ao, n_ao]` and X as the run held it on gpu0, the loaded X is the
 /// run's bitwise, and the SCF energy from it is the run's at the chain's
 /// bar.
+///
+/// Slow (#4103): `waters_loads_without_a_write_read_into_the_staging` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_orthogonalizer_gives_the_same_energy() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let step = <OrthogonalizerStep as Step<MainBus>>::NAME;
     let (ran, loaded) = common::round_trip::<OrthogonalizerStep>(
         &text(step),
@@ -108,9 +114,15 @@ fn waters_loaded_orthogonalizer_gives_the_same_energy() {
 /// `[n_aux, n_aux]` and (P|Q) as the run held it, one file for every GPU,
 /// each GPU's loaded (P|Q) the run's bitwise, and the SCF energy from it
 /// the run's at the chain's bar.
+///
+/// Slow (#4103): `waters_loads_without_a_write_read_into_the_staging` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_metric_gives_the_same_energy() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let step = <MetricStep as Step<MainBus>>::NAME;
     let (ran, loaded) = common::round_trip::<MetricStep>(
         &text(step),

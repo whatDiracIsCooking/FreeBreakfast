@@ -158,9 +158,15 @@ fn add_block(
 /// coordinate's first-order unrelaxed density within [`DENSITY_BAR`] of
 /// the central difference's, and the amplitudes' part within
 /// [`PART_BAR`] of the dense script's largest element.
+///
+/// Slow (#4103): `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_first_order_density_and_amplitudes_part_match_the_references() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     for (frozen, name) in [(0, "h2o_ccpvdz"), (1, "h2o_ccpvdz_fc")] {
         let plan = common::planned_and_run(water(frozen));
@@ -231,8 +237,8 @@ fn waters_first_order_density_and_amplitudes_part_match_the_references() {
 /// within [`PLACEMENT_BAR`] of each array's largest element.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): the chain three times;
-/// `waters_first_order_density_and_amplitudes_part_match_the_references`
-/// is its family's representative.
+/// `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
+/// total over every part, is its family's representative (#4103).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part() {

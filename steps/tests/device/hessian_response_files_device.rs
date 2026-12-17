@@ -84,7 +84,12 @@ fn file_holds(run: &Run, file: &str, shape: &[usize], data: &[f64]) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `hessian_files_device.rs`' `waters_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_hessian_response_gives_the_same_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let (ran, loaded) = common::round_trip::<HessianResponseStep>(
         &format!("{WATER}[hessian]\n{OCTUPOLE}"),
         Backing::Real,

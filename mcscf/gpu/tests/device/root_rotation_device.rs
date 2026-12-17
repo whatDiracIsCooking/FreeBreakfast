@@ -811,9 +811,15 @@ fn gap(what: &str, got: &[f64], want: &[f64], bar: f64) -> f64 {
 }
 
 /// Every check, over one run.
+///
+/// Slow (#4103): `casscf_hessian_roots_device.rs`' `an_equal_pairs_root_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_eliminated_pairs_term_is_the_fixtures() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = run();
     let s = &plan.bus().shared;
     let r = &s.reference;

@@ -114,7 +114,12 @@ fn refused(text: &str, input: Option<&std::path::Path>, opening: &str, names: &s
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `waters_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_one_electron_hessian_gives_the_same_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let files = [
         "kinetic_hessian.npy",
         "potential_hessian.npy",
@@ -153,7 +158,12 @@ fn waters_loaded_one_electron_hessian_gives_the_same_hessian() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `waters_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_df_hessian_gives_the_same_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let files = [
         "three_center_hessian.npy",
         "coulomb_cross_hessian.npy",

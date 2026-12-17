@@ -1141,9 +1141,15 @@ fn check_all(plan: &Plan<Run>) {
 
 /// The stretched water's λ against the fixture, its Θ by hand, and the
 /// excited root refused.
+///
+/// Slow (#4103): `casscf_hessian_roots_device.rs`' `a_state_averages_root_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn stretched_water_lambda_matches_the_fixture() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     check_all(&run(water()));
 }
 

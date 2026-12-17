@@ -97,9 +97,15 @@ const STEPS: [(&str, &[Phase]); 4] = [
 /// closed once a run, once a batch of atoms or once a coordinate, each
 /// holding the stages of the manager's call it makes and their time, and
 /// the phases together no more than the step's `run`.
+///
+/// Slow (#4103): `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_hessian_steps_report_their_phases() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let mut config = common::mp2_hessian(common::loaded("h2o_skew_ccpvdz", "[hessian]\n"), 1);
     config.sync_stages = true;

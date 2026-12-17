@@ -1087,9 +1087,15 @@ fn every_state_reaches_the_richardson_values(name: &str, row: &str, active: Opti
 }
 
 /// H₆ in 6-31G, two roots at equal weights.
+///
+/// Slow (#4103): `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h6_sa2_states_are_the_richardson_values() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     every_state_reaches_the_richardson_values("h6_631g_sa2", "h6_631g", Some(&[2, 3, 5]));
 }
 

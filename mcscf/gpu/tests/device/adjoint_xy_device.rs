@@ -959,9 +959,15 @@ fn largest(a: &[f64]) -> f64 {
 
 /// Every element of Φ against the committed second difference, within
 /// 1e-7 of the reference's largest; f at the skew water is its guard.
+///
+/// Slow (#4103): `at_the_casscf_adjoint_the_skeleton_is_e_xy_less_its_curvature` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skeleton_is_the_second_difference_of_its_functional() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let reference = fd::read(TEST, &TAKEN, CASE);
     let moved = fd::guard(TEST, &reference, &[value_at(&SKEW_WATER)], GUARD_BAR);
     let phi = random_phi();

@@ -900,8 +900,7 @@ fn waters_frequencies_at_its_minimum_match_pyscfs() {
 /// the terms a derivative J/K element sums.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `gradient_device.rs`' `the_default_screen_keeps_the_gradient`, over the
-/// same two runs, is its representative.
+/// `the_skew_water_in_cc_pvdz_matches_pyscf` is its representative (#4103).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {

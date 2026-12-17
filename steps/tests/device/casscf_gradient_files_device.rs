@@ -171,7 +171,12 @@ fn waters_casscf_response_round_trips_through_its_files() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_df_gradient_round_trips_through_its_files() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let (ran, loaded) = common::round_trip::<DfGradient<Casscf>>(
         &text("", &format!("{GRADIENT}[df_gradient]\n")),
@@ -202,7 +207,12 @@ fn waters_casscf_df_gradient_round_trips_through_its_files() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_gradient_round_trips_through_its_files() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let name = "casscf_gradient_files_sum";
     let (ran, loaded) = common::round_trip::<Gradient<Casscf>>(
@@ -266,7 +276,12 @@ fn waters_casscf_gradient_round_trips_through_its_files() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_nac_round_trips_through_its_files() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let nac = "[nac]\nstates = [0, 1]\n";
     let ran_at = common::fresh_output("casscf_gradient_files_nac_ran");

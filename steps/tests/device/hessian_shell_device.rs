@@ -70,7 +70,12 @@ fn stores(run: &Run) -> [Vec<f64>; 7] {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `hessian_files_device.rs`' `waters_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_store_gives_the_same_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let (ran, loaded) = common::round_trip::<HessianShellStep>(
         &format!("{WATER}[hessian]\n[hessian_shell]\n"),
         Backing::Real,

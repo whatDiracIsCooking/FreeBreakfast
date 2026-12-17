@@ -708,9 +708,15 @@ fn run(part: Part) -> (Golden, Got) {
 }
 
 /// Every check, over one run of the three plans (the module's doc).
+///
+/// Slow (#4103): `fb-steps`' `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nh3_sc_hessians_a1_rows_match_the_golden_and_its_a1_a2_block_is_zero() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let start = std::time::Instant::now();
     let (golden, cas) = run(Part::Cas);
     let (_, skeleton) = run(Part::Skeleton);

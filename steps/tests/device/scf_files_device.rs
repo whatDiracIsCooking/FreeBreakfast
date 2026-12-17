@@ -120,9 +120,15 @@ fn waters_loaded_scf_gives_the_same_gradient() {
 /// The water cation's doublet with the SCF written, then loaded: as the
 /// closed shell's, and `fock.npy`, its effective Fock matrix, on gpu0
 /// bitwise.
+///
+/// Slow (#4103): `waters_loaded_scf_gives_the_same_gradient` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cations_loaded_scf_holds_its_fock_matrix() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let text = "[molecule]\nxyz = \"h2o.xyz\"\ncharge = 1\nmultiplicity = 2\n\
                 [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [resources]\nnan_fill = true\n[scf]\n";

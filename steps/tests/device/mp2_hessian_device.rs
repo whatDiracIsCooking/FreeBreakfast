@@ -658,7 +658,12 @@ fn round_trip_part<S: Step<MainBus>>(name: &str, files: &[&str]) -> (Run, Run) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let (ran, loaded) = round_trip_part::<Mp2HessianAmplitudesStep>(
         "mp2_hessian_device_amplitudes",
@@ -686,7 +691,12 @@ fn waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_mp2_hessian_response_gives_the_same_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let (ran, loaded) = round_trip_part::<Mp2HessianResponseStep>(
         "mp2_hessian_device_response",
@@ -709,7 +719,12 @@ fn waters_loaded_mp2_hessian_response_gives_the_same_hessian() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
+/// Slow (#4103): `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_df_hessian_gives_the_same_hessian() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _card = common::hold_the_card();
     let (ran, loaded) = round_trip_part::<DfHessian<Mp2>>(
         "mp2_hessian_device_df",
