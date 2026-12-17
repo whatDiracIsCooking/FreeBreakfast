@@ -849,7 +849,7 @@ fn a_class_kept_under_1e_10_is_refused_before_the_lagrangian() {
 }
 
 /// `h2co_c2v_sto3g` as an SC-QD state average over two roots: the
-/// refusals' case of [`the_qd_divisions_are_refused_before_anything_runs`].
+/// refusals' case of [`the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve`].
 fn qd_c2v_text() -> String {
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
@@ -911,7 +911,8 @@ fn refused_with(
     error
 }
 
-/// `cpp-final`'s `RefusesBeforeAnythingRuns` (#4181): SC-QD on
+/// `cpp-final`'s `RefusesBeforeAnythingRuns` (#4181), here before the
+/// Lagrangian and any CP solve, not before anything (#4250): SC-QD on
 /// `h2co_c2v_sto3g` over two roots, whose CASSCF (and its SC-QD energy,
 /// for H_eff) one run writes, and a CASCI of three roots at its orbitals
 /// (`[casci] start = "input"`) the edge E_2. The QD Hessian of state 0 is
@@ -934,7 +935,7 @@ fn refused_with(
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the case's first run writes the SCF-QD energy and the
 // CASSCF that its CASCI and its edited runs load.
-fn the_qd_divisions_are_refused_before_anything_runs() {
+fn the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
