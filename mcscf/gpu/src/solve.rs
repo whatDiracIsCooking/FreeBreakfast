@@ -31,7 +31,12 @@
 //!    product.
 //! 6. **The step**: [`Trah::solve`] over [`RelaxedHessian`], H̃, its CI
 //!    response solved to 1e-8, or [`response_tolerance_for`] of the point's
-//!    ‖g‖ at a share [`Tenants::response_per_gradient`] sets, the
+//!    ‖g‖ at a share [`Tenants::response_per_gradient`] sets, and
+//!    deflated as a Z-vector's is (`crate::zvector`, "Deflation"): the
+//!    step's first product harvests each root's few lowest Ritz vectors
+//!    of the preconditioned response, at H₀ and the roots of this macro
+//!    iteration, and every later product of the step is deflated by them,
+//!    to the same stop (#3998); the
 //!    gradient g and H's diagonal, the Davidson's preconditioner
 //!    `(diag − θ)⁻¹` at each iteration's Ritz value θ, its denominator held
 //!    off zero at 1e-8; [`Trah::within`] at the trust radius, and the trial
@@ -461,7 +466,8 @@ impl Spans {
     /// (P), κ, exp(κ) and [`rotation::exp`]'s scratch and flag,
     /// `rdm12`'s and the sigma's 1-RDM's scratch, each root's γ and the
     /// manager call's scratch ([`EriManager::active_space_scratch`]), then
-    /// [`Solver::new`]'s, [`Response::new`]'s for one column and
+    /// [`Solver::new`]'s, [`Response::new`]'s for one column, deflating
+    /// ([`Response::deflating`]), and
     /// [`TrahSpans::new`]'s over P, and [`Tenants::canonicalize`]'s:
     /// [`canonical::scratch_len`]'s and two flags. Pinned: the manager call's slab
     /// (`n_aux n_act n_mo`), the integrals' host end, the sigma's staging,
@@ -506,7 +512,8 @@ impl Spans {
             count,
         };
         let solver = Solver::new(device, pinned, sigma, (alpha, beta), r, &mut lwork)?;
-        let response = Response::new(device, pinned, sigma, (alpha, beta), (m, n_core, a), (r, 1));
+        let response = Response::new(device, pinned, sigma, (alpha, beta), (m, n_core, a), (r, 1))
+            .deflating(device, pinned);
         let rotation = rotation::scratch_len(m, &mut lwork)?;
         let trah = TrahSpans::new(device, pinned, count, &mut lwork)?.shifted(device, pinned);
         let canonical = canonical::scratch_len(n, (m, n_core, a), &mut lwork)?;
@@ -1189,6 +1196,9 @@ impl<'t> Tenants<'t> {
             responding,
         )?
         .response_tolerance(tolerance);
+        // The step's first product harvests its response's deflation, and
+        // every later one is deflated (the module's 6.).
+        relaxed.deflate();
         let mut products = 0;
         let mut counted = |held: &mut Held<'_>,
                            columns: &[usize],
