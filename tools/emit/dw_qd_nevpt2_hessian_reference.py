@@ -69,7 +69,7 @@ change against R0's own; the floor is FLOOR_FACTOR times sigma_g
 
 **The steps** (`STEPS`) are a scheme's: SC's h = 3.125e-4 is the
 golden's SC step; PC's is 1e-2, since PC's state 1 carries restart noise
-near 1e-11 (the kept modes just above PC's cut), whose floor is under
+near 1e-11 (root 1's thin kept Sijr mode, #4028), whose floor is under
 ERROR_BAR only at a step over 2.6e-3, and the golden's PC ladder at 2.5e-3
 moved 2e-9 between rungs, so the truncation at 1e-2 stays small. At each
 point a scheme's states read one CASSCF.
@@ -148,7 +148,8 @@ RESPONSE_TOLERANCE = 3e-12
 # the golden's SC h. PC's state 1 carries noise 40 times its other
 # states' (sigma_g 1.1e-11 at h = 3.125e-4, its finest difference 1.9e-6,
 # its floor 4.1e-6; not the CASSCF's: at conv_tol_grad 1e-12 it is no
-# smaller), the noise of the kept modes just above PC's cut, so PC's floor
+# smaller), root 1's thin kept Sijr mode at 1.27e-8 of its metric's
+# largest (docs/nevpt2_gradient.md, "The bars", #4028), so PC's floor
 # is under ERROR_BAR only at a step over 2.6e-3; the golden's PC ladder at
 # 2.5e-3 moved 1.9e-9 between rungs, so its truncation at 1e-2 is near
 # 256 times that, and the floor there 4 times under the bar.
