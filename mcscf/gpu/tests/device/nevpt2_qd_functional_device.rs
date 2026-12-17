@@ -1756,6 +1756,10 @@ fn at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_two_seeds_it_is_two_one_seed_calls() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let plan = run_with(None, true);
     let probe = plan.output(Probe);
     assert_eq!(
