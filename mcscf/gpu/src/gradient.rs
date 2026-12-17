@@ -105,7 +105,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{
     Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
 };
@@ -127,6 +127,11 @@ const LAGRANGIAN_PAIRS: usize = 4;
 const RING: usize = 2;
 /// How far from 1 or 0 a mix's sum may be.
 const MIX_SUM_TOLERANCE: f64 = 1e-12;
+/// The most bytes of one chunk of the store's occupied rows a widened
+/// store's products move up or down at a time ([`widened_rows`]): a round
+/// bound, its orbitals the most whose `n_aux × n_occ` rows fit, one at
+/// least.
+const CHUNK_BYTES: usize = 1 << 26;
 
 /// The `(device, pinned)` bytes of the ERI buffer [`build`]'s manager calls
 /// take at their least batches, at `n_occ = n_core + n_act` occupied
@@ -374,9 +379,10 @@ pub struct Spans {
 
 /// [`Tenants::lagrangian`]'s own tenants on gpu0, past [`build`]'s: `(n_core,
 /// n_roots, dim)` it was laid out at, the response's AO densities, factors
-/// and J/K sums, `F + F_L`, Γ and the RDMs' scratch, the rotated z_c, c ± z
-/// and Θ's matrix on the device; an upload and download end and the host's
-/// work ([`work_len`]) pinned.
+/// and J/K sums, `F + F_L`, Γ and the RDMs' scratch, the rotated z_c, c ± z,
+/// Θ's matrix, and the widened store's `n_aux × n_occ²` product and chunk
+/// ([`widened_rows`]) on the device; an upload and download end, the
+/// chunk's end and the host's work ([`work_len`]) pinned.
 struct Lagrange {
     shape: (usize, usize, usize),
     /// The fit's bytes at the regions' start, which pass two's follow.
@@ -393,10 +399,21 @@ struct Lagrange {
     z: Span<f64>,
     plus_minus: Span<f64>,
     theta: Span<f64>,
+    wide: Span<f64>,
+    chunk: Span<f64>,
     h_ppaa: Span<f64>,
     h_papa: Span<f64>,
     h_io: Span<f64>,
+    h_chunk: Span<f64>,
     h_work: Span<f64>,
+}
+
+/// The doubles of one chunk of [`widened_rows`] at `(n_mo, n_aux, n_occ)`:
+/// `n_aux × n_occ` rows an orbital, as many orbitals as [`CHUNK_BYTES`]
+/// holds, one at least and `n_mo` at most.
+fn chunk_len((m, q, o): (usize, usize, usize)) -> usize {
+    let row = q * o;
+    row * (CHUNK_BYTES / (row * size_of::<f64>()).max(1)).clamp(1, m.max(1))
 }
 
 /// The host work [`Tenants::lagrangian`] takes, in doubles, at `(n_mo, n_core,
@@ -490,6 +507,8 @@ impl Spans {
             z: device.span(n_roots * dim),
             plus_minus: device.span(n_roots * dim),
             theta: device.span(n_roots * n_roots),
+            wide: device.span(q * o * o),
+            chunk: device.span(chunk_len((m, q, o))),
             h_ppaa: pinned.span(m * m * a * a),
             h_papa: pinned.span(m * m * a * a),
             h_io: pinned.span(
@@ -498,6 +517,7 @@ impl Spans {
                     .max()
                     .unwrap_or(0),
             ),
+            h_chunk: pinned.span(chunk_len((m, q, o))),
             h_work: pinned.span(work_len((m, n_core, a, q), n_roots)),
         };
         let h_gamma = pinned.span(0);
@@ -569,9 +589,12 @@ impl Spans {
             z: dev(l.z),
             plus_minus: dev(l.plus_minus),
             theta: dev(l.theta),
+            wide: dev(l.wide),
+            chunk: dev(l.chunk),
             h_ppaa: Some(scratch.pinned(GPU0, l.h_ppaa)),
             h_papa: Some(scratch.pinned(GPU0, l.h_papa)),
             h_io: Some(scratch.pinned(GPU0, l.h_io)),
+            h_chunk: Some(scratch.pinned(GPU0, l.h_chunk)),
             h_work: scratch.pinned(GPU0, l.h_work),
             fit: ResidentScratch::new(scratch, (0, 0)),
             pass: ResidentScratch::new(scratch, l.fit),
@@ -603,10 +626,14 @@ pub struct Tenants<'a> {
     z: DeviceScratch<'a, f64>,
     plus_minus: DeviceScratch<'a, f64>,
     theta: DeviceScratch<'a, f64>,
-    /// ppaa's and papa's host ends, and the uploads' and reads'.
+    wide: DeviceScratch<'a, f64>,
+    chunk: DeviceScratch<'a, f64>,
+    /// ppaa's and papa's host ends, the uploads' and reads', and the
+    /// widened store's chunk's.
     h_ppaa: Option<PinnedScratch<'a, f64>>,
     h_papa: Option<PinnedScratch<'a, f64>>,
     h_io: Option<PinnedScratch<'a, f64>>,
+    h_chunk: Option<PinnedScratch<'a, f64>>,
     h_work: PinnedScratch<'a, f64>,
     /// The manager's fit's and pass two's tenants at the regions' start,
     /// carved by the first call and reused by every later one.
@@ -1598,9 +1625,12 @@ impl Tenants<'_> {
             z,
             plus_minus,
             theta: theta_device,
+            wide,
+            chunk,
             h_ppaa,
             h_papa,
             h_io,
+            h_chunk,
             h_work,
             fit,
             pass,
@@ -1625,6 +1655,8 @@ impl Tenants<'_> {
         let mut z = whole(z);
         let mut plus_minus = whole(plus_minus);
         let mut theta_device = whole(theta_device);
+        let mut wide = whole(wide);
+        let mut chunk = whole(chunk);
         // The extents the BLAS takes, each within the contracts' i32.
         let (ni, mi, ai, ci, oi) = (n as i32, m as i32, a as i32, nc as i32, o as i32);
         let (li, ri) = (dim as i32, n_roots as i32);
@@ -1667,6 +1699,7 @@ impl Tenants<'_> {
         };
 
         // γ̄ and Γ̄ at the weights; γ_v and Γ_v from each root's one-hot RDMs.
+        let rdms = scope!(debug, "rdms");
         let mut rdm = (&mut gamma_device, &mut gamma2_device, &mut rdm_scratch);
         gbar.fill(0.0);
         g2bar.fill(0.0);
@@ -1751,6 +1784,7 @@ impl Tenants<'_> {
             )?;
         }
 
+        drop(rdms);
         // κ from z_o, and the response's left factors, both n_mo × n_occ:
         // 2 κ[:, core] in the core columns, κ[:, act] γ̄ in the active ones.
         io = turn_read!(gpu.stream().download(io, &z_o)?)?;
@@ -1850,10 +1884,12 @@ impl Tenants<'_> {
         }
 
         // F + F_L on the host, then W = C sym(F + F_L) Cᵀ.
+        let host_fock = scope!(debug, "host fock");
         fock_active(fa, &host, gbar);
         generalized(fbar, &host, (gbar, g2bar, 1.0));
         generalized(ftot, &host, (gl, g2l, omega));
         add_response(ftot, &host, (fa, fbar), (vc, va), kappa, (gbar, g2bar), y);
+        drop(host_fock);
         io[..m * m].copy_from_slice(ftot);
         io = turn_read!(gpu.stream().upload(&mut fock, io)?)?;
         gpu.geam(
@@ -1971,19 +2007,31 @@ impl Tenants<'_> {
             None => (c_occ, o),
         };
         manager.transform(dims, bases.0, held, (c, m), (left, rows), partner)?;
+        let gpu = held.gpu(GPU0);
+        let assembly = scope!(debug, "store assembly");
         store.fill(0.0);
-        widened_rows(
+        // κ's occupied columns, n_mo × n_occ, in l_core, which the
+        // densities above were the last to read.
+        io[..m * o].copy_from_slice(&kappa[..m * o]);
+        let mut kappa_occ = part_mut(&mut l_core, 0, m * o);
+        io = turn_read!(gpu.stream().upload(&mut kappa_occ, io)?)?;
+        let ends = h_chunk.take().expect("the host end is home");
+        let ends = widened_on_device(
+            gpu,
             (partner, store, rows),
             tmp,
             (q, nc, a, m),
-            kappa,
+            &kappa_occ,
             ((gl, g2l, omega), (gbar, g2bar)),
-        );
+            (&mut wide, &mut chunk, ends),
+        )?;
+        *h_chunk = Some(ends);
         if let Some(extra) = extra {
             for (s, l) in store.iter_mut().zip(extra.lambda) {
                 *s -= 0.5 * l;
             }
         }
+        drop(assembly);
 
         // The fitted vectors: d_{D_c}, d_L of D_a^L + D_aL, d_{D_cL}, d_{D_a^SA},
         // then ω d_{D_c} + d_L + d_{D_cL} and d_{D_c} + d_{D_a^SA}.
@@ -1992,6 +2040,7 @@ impl Tenants<'_> {
         let (d_cl, rest) = rest.split_at_mut(q);
         let (d_sa, rest) = rest.split_at_mut(q);
         let (v1, v3) = rest.split_at_mut(q);
+        let vectors_scope = scope!(debug, "coulomb vectors");
         for (density, into) in [
             (&d_core, &mut *d_c),
             (&d_act, &mut *d_l),
@@ -2004,6 +2053,7 @@ impl Tenants<'_> {
             v1[k] = omega * d_c[k] + d_l[k] + d_cl[k];
             v3[k] = d_c[k] + d_sa[k];
         }
+        drop(vectors_scope);
         let (d_c, d_l, d_cl, d_sa, v1, v3) = (&*d_c, &*d_l, &*d_cl, &*d_sa, &*v1, &*v3);
         *h_io = Some(io);
         *h_ppaa = Some(pp);
@@ -2366,6 +2416,168 @@ pub(crate) fn widened_store(
     rdms: ((&[f64], &[f64], f64), (&[f64], &[f64])),
 ) {
     widened_rows((t, store, nc + a), tmp, (q, nc, a, m), kappa, rdms);
+}
+
+/// [`widened_rows`] with its two `n_aux n_occ² n_mo` products on gpu0
+/// (#4368): the host's loops over them were the Lagrangian's store's
+/// assembly's most (12.7 s a pass at L-RSB, `n_aux` 2578, `n_occ` 99,
+/// `n_mo` 530). The cheap `S⁰` terms stay on the host. `kappa_occ` is κ's
+/// occupied columns, `n_mo × n_occ` on gpu0. `wide` holds `n_aux n_occ²`
+/// and `chunk` and the pinned `end` the same whole orbitals' `n_aux ×
+/// n_occ` rows each ([`chunk_len`]); T's occupied rows go up a chunk of
+/// orbitals at a time against κ for `T_L` and the products into the
+/// store's rows come down so:
+///
+/// ```text
+/// U_y = T[:, y, p] κ[p, :occ]           T_L(x, y) = U_y(x) + U_x(y)
+/// V_x = S̄[:, x, :] κ[p, :occ]ᵀ          store[:, x, p] += V_x(p),   S̄ = S̄⁰ + S̄⁰ᵀ
+/// ```
+///
+/// each a strided batched gemm over y or x. It returns the end.
+#[allow(
+    clippy::type_complexity,
+    reason = "the functional's RDMs and ω, and the average's"
+)]
+#[allow(clippy::too_many_arguments, reason = "widened_rows' and the tenants")]
+fn widened_on_device<'e>(
+    gpu: &GpuResources,
+    (t, store, rows): (&[f64], &mut [f64], usize),
+    tmp: &mut [f64],
+    (q, nc, a, m): (usize, usize, usize, usize),
+    kappa_occ: &PartMut<'_, f64>,
+    (functional, (gamma, gamma2)): ((&[f64], &[f64], f64), (&[f64], &[f64])),
+    (wide, chunk, mut end): (
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, f64>,
+        PinnedScratch<'e, f64>,
+    ),
+) -> Result<PinnedScratch<'e, f64>> {
+    let o = nc + a;
+    let (row, square) = (q * o, q * o * o);
+    let cols = (chunk.len() / row.max(1)).clamp(1, m.max(1));
+    let (qi, oi, mi) = (q as i32, o as i32, m as i32);
+    let (row_i, row_l) = (row as i32, row as i64);
+    let stream = gpu.stream();
+    add_store((t, rows), (store, rows), (q, nc, a), functional);
+    // U_y over every orbital, a chunk at a time, into `wide` laid (Q, x, y).
+    stream.zero(&mut part_mut(wide, 0, square))?;
+    for p0 in (0..m).step_by(cols) {
+        let np = cols.min(m - p0);
+        for p in 0..np {
+            let from = q * rows * (p0 + p);
+            end[p * row..(p + 1) * row].copy_from_slice(&t[from..from + row]);
+        }
+        let mut up = part_mut(chunk, 0, np * row);
+        end = turn_read!(stream.upload(&mut up, end)?)?;
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            qi,
+            oi,
+            np as i32,
+            1.0,
+            &up,
+            row_i,
+            q as i64,
+            &part(kappa_occ, p0, kappa_occ.len() - p0),
+            mi,
+            0,
+            1.0,
+            &mut part_mut(wide, 0, square),
+            qi,
+            row_l,
+            oi,
+        )?;
+    }
+    end = down(gpu, &part(wide, 0, square), &mut tmp[..square], end)?;
+    symmetrized(&mut tmp[..square], q, o);
+    add_store((tmp, o), (store, rows), (q, nc, a), (gamma, gamma2, 1.0));
+    // S̄ = S̄⁰ + S̄⁰ᵀ up, then each chunk's V_x down onto the store's rows.
+    tmp[..square].fill(0.0);
+    add_store((t, rows), (tmp, o), (q, nc, a), (gamma, gamma2, 1.0));
+    symmetrized(&mut tmp[..square], q, o);
+    end = up(gpu, &tmp[..square], &mut part_mut(wide, 0, square), end)?;
+    for p0 in (0..m).step_by(cols) {
+        let np = cols.min(m - p0);
+        // V laid (Q, p, x): each x's q × np apart from the next.
+        let mut v = part_mut(chunk, 0, np * row);
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            qi,
+            np as i32,
+            oi,
+            1.0,
+            &part(wide, 0, square),
+            row_i,
+            q as i64,
+            &part(kappa_occ, p0, kappa_occ.len() - p0),
+            mi,
+            0,
+            0.0,
+            &mut v,
+            qi,
+            (q * np) as i64,
+            oi,
+        )?;
+        end = turn_read!(stream.download(end, &v)?)?;
+        for x in 0..o {
+            for p in 0..np {
+                let (into, from) = (q * (x + rows * (p0 + p)), q * (p + np * x));
+                for (s, v) in store[into..into + q].iter_mut().zip(&end[from..from + q]) {
+                    *s += v;
+                }
+            }
+        }
+    }
+    Ok(end)
+}
+
+/// `of`, `n_aux × n × n` at `(Q, x, y)`, made `of(x, y) + of(y, x)` in
+/// place.
+fn symmetrized(of: &mut [f64], q: usize, n: usize) {
+    for y in 0..n {
+        for x in 0..=y {
+            let (xy, yx) = (q * (x + n * y), q * (y + n * x));
+            for k in 0..q {
+                let sum = of[xy + k] + of[yx + k];
+                of[xy + k] = sum;
+                of[yx + k] = sum;
+            }
+        }
+    }
+}
+
+/// `from` on the device down into `to` through `end`, a piece of its
+/// length at a time; it returns the end.
+fn down<'e>(
+    gpu: &GpuResources,
+    from: &Part<'_, f64>,
+    to: &mut [f64],
+    mut end: PinnedScratch<'e, f64>,
+) -> Result<PinnedScratch<'e, f64>> {
+    for at in (0..to.len()).step_by(end.len().max(1)) {
+        let len = end.len().min(to.len() - at);
+        end = turn_read!(gpu.stream().download(end, &part(from, at, len))?)?;
+        to[at..at + len].copy_from_slice(&end[..len]);
+    }
+    Ok(end)
+}
+
+/// `from` on the host up into `to` on the device through `end`, a piece of
+/// its length at a time; it returns the end.
+fn up<'e>(
+    gpu: &GpuResources,
+    from: &[f64],
+    to: &mut PartMut<'_, f64>,
+    mut end: PinnedScratch<'e, f64>,
+) -> Result<PinnedScratch<'e, f64>> {
+    for at in (0..from.len()).step_by(end.len().max(1)) {
+        let len = end.len().min(from.len() - at);
+        end[..len].copy_from_slice(&from[at..at + len]);
+        end = turn_read!(gpu.stream().upload(&mut part_mut(to, at, len), end)?)?;
+    }
+    Ok(end)
 }
 
 /// [`widened_store`] over `rows` rows a column, `n_occ` or `n_mo`: `t`
