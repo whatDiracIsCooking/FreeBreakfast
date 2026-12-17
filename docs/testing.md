@@ -479,16 +479,16 @@ milestone (the "measured too small to pay" rows):
 | `rohf_ediis_device` | 0.6 | 2 (0) | scf ×2 | - | 2 | STAYS: its subject is the SCF itself (#3640) |
 | `recorded_device` | 0.4 | 3 (1) | scf ×3 | - | 5 | STAYS: the recorded references, a wrapper facility |
 | `casscf_dw_gradient_device` | 0.0 | 4 (4) | casscf_gradient ×2, casscf_nac ×2 | - | 3 | STAYS: measured too small to pay (~0 s, slow cases), fixture cost a dynamically weighted harness arm (#3683, #3878) |
-| `casscf_dw_hessian_device` | 0.0 | 3 (3) | df_hessian ×1 | fb_mcscf ×2 (bare) | 9 | KEPT, #3883: the λ₀ control's `DynamicWeights::jacobian` is a direct call (#3687, #3691) |
+| `casscf_dw_hessian_device` | 0.0 | 3 (3) | df_hessian ×1 | fb_mcscf ×2 (bare) | 9 | converted, partly: its λ₀ controls, the file's direct calls, to fb-mcscf's `casscf_dw_hessian_device` and `casscf_dw_qd_nevpt2_device` (#4396, #4397); STAYS for its chain runs, every case slow (~0 s), the Hessian's sum at each β, the corrections-off control, the walk a root at a time under the cap and the QD case's (#3883) |
 
 Within the rule, with their seconds: `examples` 86.1, `cubic_files_device` 16.8, `step_tables_host` 12.2, `casscf_gradient_files_device` 10.5, `write_host` 9.8, `scf_files_device` 7.0, `mp2_hessian_amplitudes_device` 6.8, `steps_host` 6.5, `multipoles_host` 5.9, `mp2_df_hessian_device` 5.6, `hessian_files_device` 5.2, `cubic_response_device` 5.2, `mp2_hessian_response_device` 5.0, `explicit_orbital_hessian_device` 4.7, `eri_files_device` 4.6, `gradient_files_device` 4.5, `hessian_host` 3.7, `scf_files_host` 3.6, `hessian_response_files_device` 3.4, `mp2_hessian_scopes_device` 3.4, `hessian_shell_device` 3.0, `step_files_host` 3.0, `stability_host` 2.2, `write_device` 2.0, `multipoles_device` 2.0, `orthogonalizer_metric_files_device` 2.0, `rohf_unwritten_device` 1.7, `one_electron_gradient_device` 1.7, `mp2_hessian_host` 1.7, `localization_files_device` 1.7, `casscf_gradient_host` 1.5, `nevpt2_gradient_host` 1.3, `schwarz_device` 1.3, `multipoles_mp2_device` 1.3, `step_files_device` 1.3, `df_gradient_device` 1.2, `guess_device` 1.2, `nevpt2_host` 1.1, `ccsd_host` 1.1, `mp2_host` 1.1, `ccsd_lambda_host` 1.0, `mp2_density_device` 1.0, `gradient_gpus` 0.9, `mp2_gradient_steps_host` 0.8, `orbital_signs_device` 0.8, `mp2_phase_scopes_device` 0.8, `eom_host` 0.8, `host_waits_device` 0.8, `localization_device` 0.8, `chain_host` 0.8, `mp2_df_hessian_host` 0.7, `guess_files_host` 0.6, `mp2_gradient_scopes_device` 0.6, `leak_device` 0.6, `core_hamiltonian_files_device` 0.6, `mp2_density_host` 0.6, `conventional_host` 0.5, `mp2_hessian_amplitudes_host` 0.5, `casscf_hessian_host` 0.4, `ccsd_density_host` 0.4, `chain_vram` 0.4, `ccsd_scopes_device` 0.4, `ccsd_gradient_host` 0.4, `controls_device` 0.3, `casscf_host` 0.2, `mp2_hessian_response_host` 0.2, `casci_host` 0.2, `ccsd_response_host` 0.2, `gradient_files_host` 0.1, `casscf_nac_host` 0.1, `cubic_reference_guard` 0.0, `ccsd_gradient_reference_host` 0.0, `ccsd_reference_host` 0.0, `clique_threads` 0.0, `mp2_gradient_host` 0.0, `steps_threads` -.
 
-By outcome, of the 45: 14 converted (7 to fb-mcscf, 2 each to fb-cc,
+By outcome, of the 45: 15 converted (8 to fb-mcscf, 2 each to fb-cc,
 fb-mp2 and fb-scf, 1 to fb-integrals: `df_cubic_device`'s probe and fit
 part, #3818), 6 moved (`eri_host`'s cases to fb-integrals, the five EOM
 phase files to fb-cc), 2 within the rule as the check reads it (the
-one-electron Hessian's and cubic's milestone-3 chain tests), 1 `KEPT`
-(`casscf_dw_hessian_device`, #3883) and 22 `STAYS`. In `STAYS` besides, files that were within the rule: `examples`,
+one-electron Hessian's and cubic's milestone-3 chain tests), no `KEPT`
+and 22 `STAYS`. In `STAYS` besides, files that were within the rule: `examples`,
 the end-to-end level; `leak_device`, a wrapper facility; the refactor's
 chain tests (2026-12-08) `mp2_df_hessian_device`, `cubic_response_device`,
 `explicit_orbital_hessian_device` and `one_electron_gradient_device`; and
