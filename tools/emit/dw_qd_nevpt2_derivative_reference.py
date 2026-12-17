@@ -94,13 +94,27 @@ the golden's within `GOLDEN`: the H2CO's at beta = 3 (beta = 10 has no
 golden), the water cation's SA-3 (its SS has none), the frozen-core
 H2CO's (its QD energies the frozen-core golden's, `GOLDEN_ENERGIES`).
 
-Run on one CUDA card holding its locks, the binary built release:
+Run on one card holding its locks (CUDA for the sets; the fixed point on
+either backend), the binary built release:
 
     cmake --preset cuda && cmake --build --preset cuda
     cargo build --release --locked -p fb-steps --bin free-breakfast
     OMP_NUM_THREADS=6 uv run --frozen --group tools python \\
         tools/emit/dw_qd_nevpt2_derivative_reference.py \\
-        [--case open_shell | --case frozen_core]
+        [--case open_shell | --case frozen_core | --fixed-point]
+
+**The fixed point** (`--fixed-point`, the `dw` case alone; #4397):
+`dw_qd_nevpt2/dw_qd_nevpt2_fixed_point.json` and the arrays beside it,
+R0's converged CASSCF at beta = 3 from one SC run as above, so that a
+test reads the CASSCF the references were differenced around rather than
+converging it again: its orbitals C, n_ao x n_mo in the tree's AO order
+(`casscf_orbitals.npy`), and its roots, a CI vector of the full
+determinant space a column (`casscf_ci.npy`), each '<f8' Fortran-order,
+beside the energies, weights, ||g|| and the core and active counts. The
+row's own check: R0's CASSCF energies are `dw_qd_nevpt2.json`'s at
+beta = 3 within `FIXED` (the ||g|| < 1e-10 convergence moves an energy
+second order in it, so two cards' runs agree far inside it), and its
+orbitals and CI against themselves the identity within `SELF`.
 
 `--time` times one displaced point (SC and PC) and writes nothing;
 `--runs DIR` keeps each run's output there and reuses one already there,
@@ -233,6 +247,11 @@ GOLDEN = 1e-7
 # The tree's orbitals and CI at R0 against themselves: C^T S C and the CI
 # overlaps are the identity.
 SELF = 1e-8
+# The fixed point's file, its beta, and its CASSCF energies against the
+# reference's at that beta (hartree).
+FIXED_POINT = "dw_qd_nevpt2/dw_qd_nevpt2_fixed_point.json"
+FIXED_BETA = 3.0
+FIXED = 1e-8
 
 
 def spins(case: dict) -> tuple[int, int]:
@@ -580,6 +599,80 @@ def variant_case(
     return entry
 
 
+def fixed_point(runner: Runner, case: dict, atoms: list) -> None:
+    """R0's converged CASSCF at `FIXED_BETA`, from one SC run, written to
+    `FIXED_POINT` and its arrays beside it, its energies checked against
+    the reference's."""
+    (variant,) = [v for v in case["variants"] if v["head"]["beta"] == FIXED_BETA]
+    where = runner.runs / "fixed_point" / variant["dir"]
+    out = runner.run(where, atoms, variant, "sc")
+    cas = json.loads((out / "casscf.json").read_text())
+    point = {
+        "atoms": atoms,
+        "mo": numpy.load(out / "casscf_orbitals.npy"),
+        "ci": numpy.load(out / "casscf_ci.npy"),
+    }
+    ncore = cas["n_core"]
+    nroots = variant["nroots"]
+    assert point["ci"].shape[1] == nroots, "a CI vector a root"
+    self_overlap = overlaps(case, point, point, ncore)
+    self_miss = float(numpy.abs(self_overlap - numpy.eye(nroots)).max())
+    assert self_miss < SELF, f"<I(R0)|J(R0)> off the identity by {self_miss}"
+    reference = json.loads((DATA / case["out"]).read_text())
+    (at,) = [c for c in reference["cases"] if c["beta"] == FIXED_BETA]
+    miss = max(
+        abs(a - b) for a, b in zip(cas["energies"], at["casscf_energies"], strict=True)
+    )
+    assert miss < FIXED, f"R0's CASSCF energies {miss} off the reference's"
+    path = DATA / FIXED_POINT
+    stem = f"dw_qd_nevpt2_beta{FIXED_BETA:g}"
+    arrays = {"c": f"{stem}_c.npy", "ci": f"{stem}_ci.npy"}
+    for key, name in arrays.items():
+        array = point["mo" if key == "c" else "ci"].astype("<f8")
+        numpy.save(path.parent / name, numpy.asfortranarray(array))
+    (nao, nmo) = point["mo"].shape
+    doc = {
+        "description": (
+            "R0's converged dynamically weighted CASSCF of dw_qd_nevpt2.json "
+            "at beta, from this tree's own `free-breakfast` run (its SC config "
+            "there): the orbitals C, n_ao x n_mo in the tree's AO order, and the "
+            "roots, a CI vector of the full determinant space (alpha strings "
+            "major) a column, '<f8' Fortran-order .npy beside this file; the "
+            "energies (hartree), the weights and ||g||; checked against "
+            "dw_qd_nevpt2.json's CASSCF energies at beta"
+        ),
+        "source": f"mcscf/gpu/tests/data/{case['out']}",
+        "molecule": reference["molecule"],
+        "atoms": [{"symbol": s, "coord": list(r)} for s, r in atoms],
+        "basis": case["basis"][0],
+        "aux_basis": case["aux_basis"],
+        "nao": nao,
+        "nmo": nmo,
+        "ncore": ncore,
+        "ncas": case["ncas"],
+        "nelecas": case["nelecas"],
+        "nroots": nroots,
+        "cases": [
+            {
+                "beta": FIXED_BETA,
+                "config": config_text(case, variant, "sc"),
+                "energies": cas["energies"],
+                "weights": cas["weights"],
+                "gradient_norm": cas["gradient_norm"],
+                "arrays": arrays,
+                "checks": {"casscf_energies": miss, "self_overlap": self_miss},
+            }
+        ],
+        "provenance": {
+            "command": COMMAND + " --fixed-point",
+            "card": runner.card,
+            "revision": git("rev-parse", "--short=12", "HEAD"),
+        },
+    }
+    path.write_text(json.dumps(doc, indent=2) + "\n")
+    print(f"wrote {path}: R0's CASSCF energies off the reference's by {miss:.2e}")
+
+
 def golden_checks(golden: dict, entry: dict) -> dict:
     """R0's weights and QD energies against the golden case's."""
     found = {
@@ -615,6 +708,11 @@ def main() -> None:
         "--time", action="store_true", help="time one point and write nothing"
     )
     parser.add_argument("--out", type=pathlib.Path, help="the file to write")
+    parser.add_argument(
+        "--fixed-point",
+        action="store_true",
+        help="write R0's converged CASSCF at beta = 3 alone (the dw case)",
+    )
     args = parser.parse_args()
     case = CASES[args.case]
     golden_file, golden_name = case["golden"]
@@ -635,6 +733,10 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="dw_qd_nevpt2_") as scratch:
         runs = args.runs / args.case if args.runs else pathlib.Path(scratch)
         runner = Runner(args.binary, runs, case)
+        if args.fixed_point:
+            assert args.case == "dw", "the fixed point is the dw case's"
+            fixed_point(runner, case, atoms)
+            return
         if args.time:
             runner.point(variants[-1], 1, moved(atoms, STEP * d))
             whole = 2 * len(variants) * (len(POINTS) + 1)
