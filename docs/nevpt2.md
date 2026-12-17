@@ -709,8 +709,10 @@ triangle K_α ≥ K_β alone, each off-diagonal column of R and L2 times √2,
 so every digest of two columns carries the mirror's weight; anything else
 walks every determinant. A caller that declares even or odd holds that
 declaration against its vectors in a test (`max |c − σ cᵀ| / max |c| ≤
-1e-12`, on the host); one that cannot know declares none, as every
-`fb-mcscf` call does until the solver's parity reaches it from `fb-steps`.
+1e-12`, on the host); one that cannot know declares none. The NEVPT2
+energy's callers declare the solver's parity
+(`fb_mcscf::nevpt2::state::Reference::parity_of`, #4402); the gradient's
+and the Hessian's builders still declare none.
 On the same RTX 3080 (driver 580.126.20, the card's lock held), one call
 each in one process at CAS(12,12), N_α = N_β, random even unit vectors
 and random `(tu|vw)`, the 512 MiB tile, synced host wall time:
