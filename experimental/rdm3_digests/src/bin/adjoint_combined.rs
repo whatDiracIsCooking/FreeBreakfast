@@ -1180,9 +1180,10 @@ fn dot_check(what: &str, adjoint: f64, (plus, minus): (f64, f64)) -> bool {
 /// The dot-product test of both folded adjoints at `inputs`' size, at the
 /// even random vector: its direction δ is the harness's even ket, which
 /// keeps its parity (the transition's bra moves along the ket and its ket
-/// along the bra), and `(tu|vw)`'s ε a symmetric random tensor. E is quadratic in the vector and bilinear in (bra, ket), so a
-/// step of one is exact.
-fn dot_test(card: &Card<'_>, inputs: &Inputs) -> Result<bool> {
+/// along the bra), and `(tu|vw)`'s ε a symmetric random tensor. E is
+/// quadratic in the vector and bilinear in (bra, ket), so a step of one is
+/// exact. Every call runs on a card of its own, as `main`'s cases do.
+fn dot_test(inputs: &Inputs) -> Result<bool> {
     let n = inputs.n;
     let c = &inputs.even;
     let delta = &inputs.ket;
@@ -1199,74 +1200,79 @@ fn dot_test(card: &Card<'_>, inputs: &Inputs) -> Result<bool> {
         x.iter().zip(d).map(|(a, b)| a + s * b).collect()
     };
     let tile = ADJOINT_TILE_BYTES;
-    let e_c = [1.0, -1.0].map(|s| {
-        reference::rdm3(card, &shifted(c, delta, s), &inputs.eri, tile).map(|r| energy(&r))
-    });
-    let e_eri = [1.0, -1.0].map(|s| {
-        reference::rdm3(card, c, &shifted(&inputs.eri, &epsilon, s), tile).map(|r| energy(&r))
-    });
+    let pm = |f: &dyn Fn(f64) -> Result<f64>| -> Result<(f64, f64)> { Ok((f(1.0)?, f(-1.0)?)) };
+    let e_c = pm(&|s| {
+        with_card(n, |card| {
+            reference::rdm3(card, &shifted(c, delta, s), &inputs.eri, tile).map(|r| energy(&r))
+        })
+    })?;
+    let e_eri = pm(&|s| {
+        with_card(n, |card| {
+            reference::rdm3(card, c, &shifted(&inputs.eri, &epsilon, s), tile).map(|r| energy(&r))
+        })
+    })?;
     let trans_energy = |bra: &[f64], ket: &[f64]| -> Result<f64> {
-        let run = reference::trans_rdm3(card, bra, ket)?;
-        Ok(dot(&run.outputs[2].1, &inputs.dm3_bar))
+        with_card(n, |card| {
+            let run = reference::trans_rdm3(card, bra, ket)?;
+            Ok(dot(&run.outputs[2].1, &inputs.dm3_bar))
+        })
     };
     let (bra, ket) = (c, &inputs.ket);
     // The bra's direction is the ket and the ket's the bra: both even.
-    let e_bra = [1.0, -1.0].map(|s| trans_energy(&shifted(bra, ket, s), ket));
-    let e_ket = [1.0, -1.0].map(|s| trans_energy(bra, &shifted(ket, bra, s)));
+    let e_bra = pm(&|s| trans_energy(&shifted(bra, ket, s), ket))?;
+    let e_ket = pm(&|s| trans_energy(bra, &shifted(ket, bra, s)))?;
 
-    let pair = |e: &[Result<f64>; 2]| -> Result<(f64, f64)> {
-        match e {
-            [Ok(p), Ok(m)] => Ok((*p, *m)),
-            [Err(x), _] | [_, Err(x)] => Err(fb_core::error_handling::Error::config(x.to_string())),
-        }
-    };
-    let (cd, ed) = (card.upload(c), card.upload(&inputs.eri));
-    let bars_d = bars.map(|b| card.upload(b));
-    let (bd, kd, bar) = (
-        card.upload(bra),
-        card.upload(ket),
-        card.upload(&inputs.dm3_bar),
-    );
     let mut ok = true;
     for (row, wedge) in [("fold", false), ("fold+wedge", true)] {
         let fold = Some(1.0);
-        let (mut c_bar, mut e_bar) = (card.zeros(c.len()), card.zeros(n.pow(4)));
-        call_adjoint(
-            card,
-            (fold, wedge),
-            (&cd, &ed, &bars_d),
-            &mut c_bar,
-            &mut e_bar,
-        )?;
-        let (c_bar, e_bar) = (card.download(&c_bar), card.download(&e_bar));
-        let (mut b_bar, mut k_bar) = (card.zeros(bra.len()), card.zeros(ket.len()));
-        call_trans(
-            card,
-            (fold, wedge),
-            (&bd, &kd, &bar),
-            &mut b_bar,
-            &mut k_bar,
-        )?;
-        let (b_bar, k_bar) = (card.download(&b_bar), card.download(&k_bar));
+        let (c_bar, e_bar) = with_card(n, |card| -> Result<(Vec<f64>, Vec<f64>)> {
+            let (cd, ed) = (card.upload(c), card.upload(&inputs.eri));
+            let bars_d = bars.map(|b| card.upload(b));
+            let (mut c_bar, mut e_bar) = (card.zeros(c.len()), card.zeros(n.pow(4)));
+            call_adjoint(
+                card,
+                (fold, wedge),
+                (&cd, &ed, &bars_d),
+                &mut c_bar,
+                &mut e_bar,
+            )?;
+            Ok((card.download(&c_bar), card.download(&e_bar)))
+        })?;
+        let (b_bar, k_bar) = with_card(n, |card| -> Result<(Vec<f64>, Vec<f64>)> {
+            let (bd, kd, bar) = (
+                card.upload(bra),
+                card.upload(ket),
+                card.upload(&inputs.dm3_bar),
+            );
+            let (mut b_bar, mut k_bar) = (card.zeros(bra.len()), card.zeros(ket.len()));
+            call_trans(
+                card,
+                (fold, wedge),
+                (&bd, &kd, &bar),
+                &mut b_bar,
+                &mut k_bar,
+            )?;
+            Ok((card.download(&b_bar), card.download(&k_bar)))
+        })?;
         ok &= dot_check(
             &format!("CAS({n},{n}) {row} rdm3_adjoint vector_bar"),
             dot(&c_bar, delta),
-            pair(&e_c)?,
+            e_c,
         );
         ok &= dot_check(
             &format!("CAS({n},{n}) {row} rdm3_adjoint eri_bar"),
             dot(&e_bar, &epsilon),
-            pair(&e_eri)?,
+            e_eri,
         );
         ok &= dot_check(
             &format!("CAS({n},{n}) {row} trans_rdm3_adjoint bra_bar"),
             dot(&b_bar, ket),
-            pair(&e_bra)?,
+            e_bra,
         );
         ok &= dot_check(
             &format!("CAS({n},{n}) {row} trans_rdm3_adjoint ket_bar"),
             dot(&k_bar, bra),
-            pair(&e_ket)?,
+            e_ket,
         );
     }
     Ok(ok)
@@ -1572,7 +1578,7 @@ fn main() {
         let inputs = random_inputs(n);
         if dot {
             ok &= on_card(n, "the wedge's transposes", &wedge_transpose_test);
-            ok &= on_card(n, "the dot test", &|card| dot_test(card, &inputs));
+            ok &= dot_test(&inputs).unwrap_or_else(|e| panic!("the dot test: {e}"));
         }
         let pair = (inputs.even.as_slice(), inputs.ket.as_slice());
         ok &= on_card(n, "random even", &|card| {
