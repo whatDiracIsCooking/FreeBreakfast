@@ -1,6 +1,7 @@
 # free-breakfast
 
 [![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/whatDiracIsCooking/FreeBreakfast/badges/coverage.json)](https://whatdiraciscooking.github.io/FreeBreakfast/coverage/)
+[![push gate](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/whatDiracIsCooking/FreeBreakfast/badges/timing/badge.json)](https://whatdiraciscooking.github.io/FreeBreakfast/timing/)
 
 A GPU-first quantum-chemistry codebase in Rust, targeting **either CUDA or
 HIP** from one source tree.

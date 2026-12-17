@@ -905,6 +905,7 @@ def test_the_page_shows_the_nights_crates_binaries_and_cases(tmp_path: Path) -> 
         [night], _TESTING_MD, _HOST, {"fb-b": ["fb-a", "fb-b"]}
     )
     assert sorted(pages) == [
+        "badge.json",
         "crates/fb-a.html",
         "crates/fb-b.html",
         "index.html",
@@ -932,6 +933,15 @@ def test_the_page_shows_the_nights_crates_binaries_and_cases(tmp_path: Path) -> 
     # The selection, against the 300 s budget: a bar, then its figures.
     assert '<td>2</td><td>4.75</td><td class="good">2%</td>' in index
     assert 'title="budget 300 s"' in index
+    # The README's badge: the slowest selection against the budget.
+    assert json.loads(pages["badge.json"]) == {
+        "schemaVersion": 1,
+        "label": "push gate",
+        "message": "5 s of 300 s",
+        "color": "brightgreen",
+    }
+    assert '<a href="../coverage/">coverage</a>' in index
+
     # A crate opens to its binaries, and each to its cases, slowest first.
     crate = pages["crates/fb-a.html"]
     crate = crate[crate.index("<h2>Cases") :]
@@ -939,6 +949,12 @@ def test_the_page_shows_the_nights_crates_binaries_and_cases(tmp_path: Path) -> 
     one = crate[crate.index("tests/one.rs</code>") : crate.index("tests/two.rs</code>")]
     assert one.index("slow_case") < one.index("::fast")
     assert "nightly only" in one
+
+
+def test_the_timing_badge_is_red_over_the_budget_and_grey_with_no_selection() -> None:
+    assert metrics.timing_badge(310.0, 400.0)["color"] == "red"
+    assert metrics.timing_badge(250.0, 400.0)["color"] == "yellow"
+    assert metrics.timing_badge(None, 400.0)["message"] == "gate set 400 s"
 
 
 def test_a_planted_pair_renders_in_what_moved_it_with_its_range() -> None:

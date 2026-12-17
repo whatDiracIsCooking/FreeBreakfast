@@ -1509,7 +1509,11 @@ read from this host's `nightly` and `push` records on `metrics` alone
 (`metrics.py`'s `timing_records`; schema 2 and up, the ones with times),
 says which host, and is rendered by `timing_pages` in the coverage
 report's style (dark by default, the same theme toggle), opening on tiles
-of the night's totals and the slowest tier-4 selection against the budget:
+of the night's totals and the slowest tier-4 selection against the budget.
+That selection is also the README's `push gate` badge, `timing/badge.json`
+(`timing_badge`, a shields.io endpoint like coverage's): its seconds of
+the 300 s, red over it and yellow over 75%. The two reports' indexes link
+each other:
 
 - **Now:** the newest nightly's cargo cases per crate: its gate-set
   seconds (the cases the "Slow cases" list does not name, which the gates
