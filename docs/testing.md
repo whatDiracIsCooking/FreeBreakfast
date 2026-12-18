@@ -1144,6 +1144,44 @@ when there are none. The exit status is the first failing phase's. `devtools/tes
 what each runs, and fetches and runs nothing. A `--rev` run's summary line
 carries `ref=REF`, so it is never mistaken for the timer's night.
 
+### A reduced run
+
+`devtools/test.py nightly --only PHASE[,PHASE…]` runs some of the night's
+phases and nothing else, by hand: `--only coverage,timing` refreshes the
+README's two badges, the coverage leg's and the timing page's, without the
+hours of the rest. The phases are `pytest` (step 3), `cargo` (step 4),
+`cross-backend` (step 5), `coverage` (step 6) and `timing` (the timing
+page, "Metrics"), run in the night's order whatever order they are named
+in; the HIP leg takes `cargo` alone, and any other phase on it is refused,
+exit 2. An unknown phase is argparse's error, exit 2.
+
+- **The outer half is the night's.** Steps 1 and 2 run as ever: the fetch,
+  `origin/main` (or `--rev`) checked out clean in `NIGHTLY_WORKTREE`, and
+  that checkout's own `test.py` run with `--only` passed on, so what a
+  badge shows is `origin/main`'s. A checkout whose `test.py` predates
+  `--only` refuses it, exit 2. Each phase takes the card's lock as the
+  night's does.
+- **A selected phase is the night's phase**, unchanged: `coverage` is step
+  6 whole, its `coverage` record appended to `metrics`, its floors held,
+  its badge and report pushed and `docs.yml` dispatched; `timing` renders
+  the page from this host's records already on `metrics`, since a reduced
+  run adds none, and publishes it as the night's last step does. Coverage
+  run without `cargo` does not wait on the cargo half.
+- **It is no night.** Step 7 (the `nightly` record, and so the slow-case
+  check, which reads it) and step 8 (the issue) are a whole night's alone,
+  and no selection runs them: a record of some phases would read as a
+  night in the series, the slow-case check and the timing page, and a
+  reduced pass would close the issue a whole failed night opened. It files,
+  comments on and closes nothing, whatever `--issue-title` says, and a
+  checkout that cannot be made files nothing either.
+- **Its summary line** is the night's, with `run=reduced  only=<phases>`
+  after `stamp=` and only the selected phases' fields; the staleness check
+  ("How to tell it ran") passes over it, so a reduced run never stands in
+  for a night that did not happen. Its exit status is the first failing
+  selected phase's, each failure a `failed:` line of its log.
+- `--dry-run` with `--only` prints the selected phases and what a
+  selection never runs.
+
 ### The HIP leg
 
 `devtools/test.py nightly --preset hip`, fired by
@@ -1286,7 +1324,8 @@ passes never hide the other's stop. `devtools/doctor.sh` reports it under `night
 reports the HIP leg under `nightly-hip`. It warns when the newest timer night, any result, is older
 than `NIGHTLY_STALE_HOURS` (36, `devtools/config.sh`), or is a FAIL, and says
 "no nightly has run here" when there is none but the timer is installed. Lines
-with `ref=`, or the C++ tree's old `run=reduced`, do not count. With no line
+with `ref=`, or `run=reduced` (a reduced run, `--only`, and the C++ tree's
+old reduced night), do not count. With no line
 and no timer unit, a VM or another box not meant to run the nightly, it is a
 note, not a warning; with no line where the timer cannot be asked (the
 container), the note says it cannot be checked from there, never that there
@@ -1327,7 +1366,11 @@ systemctl --user list-timers "$unit.timer"
   line is a note.
 - **A first run by hand**, to see it work before it runs unattended:
   `systemctl --user start "$unit.service"`, then
-  `journalctl --user -u "$unit.service" -f`.
+  `journalctl --user -u "$unit.service" -f`. That is a whole night. To
+  see one phase work, or refresh the badges, run a reduced run inside the
+  combined devcontainer instead, `devtools/test.py nightly --only
+  coverage,timing` ("A reduced run"): no record, no issue, and the timer's
+  next night is still the one the staleness check reads.
 - **It fires at 02:30** local time (`OnCalendar`), the HIP leg at 22:30. A night missed while the box
   was off is not caught up at boot (`Persistent=false`).
 - **The service runs a login shell** (`bash -l`), for the `PATH` that finds
@@ -1543,7 +1586,8 @@ each other:
   and each shows its eight biggest moves and folds the rest
   (`MOVE_ROWS`).
 
-The nightly's last step renders it into `<log>.timing/`, pushes it with
+The nightly's last step (or a reduced run's `timing` phase, "A reduced
+run") renders it into `<log>.timing/`, pushes it with
 `publish_pages` under `timing/` on `badges`, carrying the badge and the
 coverage report over so the branch stays one commit, and dispatches
 `docs.yml`, which copies it into the site's `/timing/` and links it from
@@ -3825,7 +3869,8 @@ its cargo half.
   (`coverage-<stamp>-<rev>-<preset>.log` under `SLOW_TIER_REPORTS`, or the
   night's), and the run rewrites it, with the lines below left out, as
   `<log>.coverage/coverage.lcov`, which the table is read from.
-- **The README's badge** is the last night's total, and links to the
+- **The README's badge** is the last night's total (or a reduced run's,
+  `nightly --only coverage`, "A reduced run"), and links to the
   night's report on the Pages site, at
   `https://whatdiraciscooking.github.io/FreeBreakfast/coverage/`. Once its
   record is written, the nightly renders the report from `coverage.lcov`

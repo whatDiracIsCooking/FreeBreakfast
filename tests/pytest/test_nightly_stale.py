@@ -182,7 +182,7 @@ def test_the_unit_is_the_shipped_one() -> None:
     [("origin/main", ""), ("HEAD~1", "  ref=HEAD~1")],
 )
 def test_run_fields_mark_what_the_timer_did_not_start(rev: str, fields: str) -> None:
-    assert gates.run_fields(argparse.Namespace(rev=rev)) == fields
+    assert gates.run_fields(argparse.Namespace(rev=rev, only=None)) == fields
     night = stale.parse(_night("PASS", FRESH, fields))
     assert night is not None and night.timer == (not fields)
 

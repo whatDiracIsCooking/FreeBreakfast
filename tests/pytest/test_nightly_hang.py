@@ -168,6 +168,7 @@ def _night(
         report=str(tmp_path / "reports"),
         rev="origin/main",
         issue_title="Nightly fails on origin/main",
+        only=None,
     )
     cfg = {
         "GPU_HIP_PRESETS": "hip",
@@ -294,7 +295,7 @@ def _gone(pid: int, within: float) -> bool:
 
 def test_the_dry_run_names_the_deadline() -> None:
     plan = gates.nightly_plan(
-        SimpleNamespace(rev="origin/main", preset="default"),
+        SimpleNamespace(rev="origin/main", preset="default", only=None),
         {
             "NIGHTLY_WORKTREE": "w",
             "GPU_HIP_PRESETS": "hip",
