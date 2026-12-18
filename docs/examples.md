@@ -1,0 +1,54 @@
+# The examples
+
+## Running one
+
+A calculation is one TOML config, and `examples/` holds one for each
+calculation the `free-breakfast` binary can run. Each opens with a comment
+saying what it computes and which files it writes, and carries its keys with
+their defaults and what each one does. `fb-steps`' tests plan every one of
+them, and run `rhf.toml` and `qd_nevpt2_dw_nac.toml` on the push gate and the
+rest in the nightly ([`testing.md`](testing.md), "Levels: how much of the DAG
+a test covers").
+
+```sh
+cargo run -p fb-steps --release --bin free-breakfast -- examples/<config>.toml
+```
+
+A run writes its files into `fbf_output`, beside the config.
+
+## The calculations
+
+| Calculation | Example |
+|---|---|
+| Density-fitted RHF and ROHF energies, from a SAD guess | `rhf.toml`, `rohf.toml` |
+| RHF and ROHF over the conventional four-index ERI | `conventional_rhf.toml`, `conventional_rohf.toml` |
+| Analytic DF-RHF nuclear gradient | `gradient.toml` |
+| Analytic DF-RHF Hessian and harmonic frequencies | `hessian.toml` |
+| Analytic DF-RHF cubic force constants, Cartesian and in the normal modes | `cubic.toml` |
+| Closed-shell DF-MP2 energy over the SCF's own fit, frozen core by default | `mp2.toml` |
+| Closed-shell DF-MP2 analytic nuclear gradient over the SCF's own fit, frozen core included | `mp2_gradient.toml` |
+| Closed-shell DF-MP2 analytic Hessian and harmonic frequencies over the SCF's own fit, frozen core included | `mp2_hessian.toml` |
+| Closed-shell DF-CCSD energy over the SCF's own fit through the MO store, t1-dressed, frozen core by default | `ccsd.toml` |
+| Closed-shell DF-CCSD analytic nuclear gradient over the SCF's own fit, Λ over the t1-dressed blocks, frozen core included | `ccsd_gradient.toml` |
+| Closed-shell DF-EOM-EE-CCSD singlet excitation energies over the DF-CCSD amplitudes, by Davidson | `eom_ccsd.toml` |
+| DF-CASCI over the RHF or ROHF orbitals, an active space by index, the lowest roots of the molecule's spin | `casci.toml` |
+| State-specific, state-averaged and dynamically weighted DF-CASSCF from the RHF or ROHF orbitals, or from an earlier run's, an active space by index | `casscf.toml`, `casscf_sa.toml`, `casscf_dw.toml` |
+| Analytic nuclear gradient of a state-specific DF-CASSCF over the SCF's own fit, from the RHF or ROHF orbitals | `casscf_gradient.toml` |
+| Analytic nuclear gradient of one root of a state-averaged DF-CASSCF at any fixed weights, its Z-vector first | `casscf_sa_gradient.toml` |
+| Analytic nuclear gradient of one root of a dynamically weighted DF-CASSCF, one Z-vector a root and the weights' correction | `casscf_dw_gradient.toml` |
+| Nonadiabatic coupling ⟨I\|∂J/∂R⟩ between two roots of a state-averaged DF-CASSCF at fixed weights, with PySCF's `mult_ediff` and `use_etfs` | `casscf_nac.toml` |
+| Nonadiabatic coupling between two roots of a dynamically weighted DF-CASSCF, the weights' correction in its Z-vector | `casscf_dw_nac.toml` |
+| Analytic nuclear Hessian, harmonic frequencies and IR intensities of a state-specific DF-CASSCF over the SCF's own fit, its CP-CASSCF columns and the field's one block solve | `casscf_hessian.toml` |
+| Analytic nuclear Hessian, harmonic frequencies and IR intensities of one root of a state-averaged DF-CASSCF at fixed weights, its Z-vector first | `casscf_sa_hessian.toml` |
+| Analytic nuclear Hessian and harmonic frequencies of one root of a dynamically weighted DF-CASSCF, its CP columns by Woodbury and the weights' W′ and W″ corrections | `casscf_dw_hessian.toml` |
+| SC- and PC-NEVPT2 of every root of a DF-CASSCF or a DF-CASCI, closed or open shell, and the SC- and PC-QD-NEVPT2 effective Hamiltonian of a state-averaged DF-CASSCF's roots, over the SCF's own fit, frozen core optional | `nevpt2.toml`, `nevpt2_casci.toml`, `nevpt2_open_shell.toml`, `qd_nevpt2.toml`, `qd_nevpt2_dw.toml` |
+| Analytic nuclear gradient of the SC- or PC-NEVPT2 energy of a one-root DF-CASSCF, or of one SC- or PC-QD-NEVPT2 state of a state-averaged or dynamically weighted DF-CASSCF, closed or open shell, its Lagrangian's one Z-vector and one derivative pass, frozen core optional | `nevpt2_gradient.toml`, `qd_nevpt2_gradient.toml`, `qd_nevpt2_dw_gradient.toml` |
+| Analytic nuclear Hessian and harmonic frequencies of the SC- or PC-NEVPT2 energy of a one-root DF-CASSCF, or of one SC- or PC-QD-NEVPT2 state of a state-averaged or dynamically weighted DF-CASSCF, closed or open shell, all-electron, over the gradient's own multipliers and the CASSCF Hessian's CP columns | `nevpt2_hessian.toml`, `qd_nevpt2_hessian.toml`, `qd_nevpt2_dw_hessian.toml` |
+| Derivative coupling ⟨P\|∂Q/∂R⟩ between two SC- or PC-QD-NEVPT2 states of a state-averaged or dynamically weighted DF-CASSCF, closed or open shell, h_PQ, d^CAS and d^PT2 apart or summed, with `mult_ediff` and `use_etfs`; beside a QD state's gradient in one run, one Lagrangian point for both | `qd_nevpt2_nac.toml`, `qd_nevpt2_dw_nac.toml`, `qd_nevpt2_gradient_nac.toml` |
+| RHF stability check, singlet and triplet | `stability.toml` |
+| Multipole moments of the SCF density through the octupole | `multipoles.toml` |
+| Pipek-Mezey localization of the occupied orbitals | `localization.toml` |
+| Mixed-precision SCF: fp32 J/K passes first, then fp64 | `mixed.toml` |
+| A run's resources written out: its GPUs, threads, memory caps and the ERI's buffer | `resources.toml` |
+| A run split over two or more GPUs | `two_gpus.toml` |
+| One step alone, its files loadable by a later run | `overlap.toml`, `guess.toml` |
