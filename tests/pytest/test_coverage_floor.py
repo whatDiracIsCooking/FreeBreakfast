@@ -391,6 +391,7 @@ def _night(
         report=str(tmp_path / "reports"),
         rev="origin/main",
         issue_title="Nightly fails on origin/main",
+        only=None,
     )
     cfg = {
         "GPU_HIP_PRESETS": "hip",

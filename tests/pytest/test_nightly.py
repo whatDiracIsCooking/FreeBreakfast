@@ -510,3 +510,183 @@ def test_the_hip_units_run_the_hip_leg() -> None:
     # Not the CUDA leg's hour: the two legs run apart.
     assert when.startswith("OnCalendar=*-*-* ") and when != night
     assert "WantedBy=timers.target" in timer
+
+
+# --- a reduced run, --only ------------------------------------------------------
+
+
+stale = _load(
+    "devtools_nightly_stale_for_nightly", _ROOT / "devtools" / "nightly_stale.py"
+)
+
+
+def test_only_selects_phases_in_the_nights_order() -> None:
+    assert gates.parse(["nightly"]).only is None
+    args = gates.parse(["nightly", "--only", "timing, coverage,timing"])
+    assert args.only == ("coverage", "timing")
+    # The weekly shares the outer half, and selects nothing.
+    assert gates.parse(["weekly"]).only is None
+
+
+@pytest.mark.parametrize("value", ["bogus", "", ",", "coverage,record"])
+def test_only_refuses_an_unknown_phase(value: str) -> None:
+    with pytest.raises(SystemExit) as e:
+        gates.parse(["nightly", "--only", value])
+    assert e.value.code == 2
+
+
+def test_the_hip_leg_selects_tier_4_alone(tmp_path: Path) -> None:
+    cfg = _hip_cfg(tmp_path)
+    hip = gates.parse(["nightly", "--preset", "hip", "--only", "cargo"])
+    assert gates.only_refused(hip, cfg) is None
+    cov = gates.parse(["nightly", "--preset", "hip", "--only", "cargo,coverage"])
+    assert "--only coverage: not run on the HIP leg" in gates.only_refused(cov, cfg)
+    assert (
+        gates.only_refused(gates.parse(["nightly", "--only", "coverage"]), cfg) is None
+    )
+
+
+def test_a_reduced_runs_plan_names_its_phases_alone(tmp_path: Path) -> None:
+    cfg = _hip_cfg(tmp_path)
+    plan = gates.nightly_plan(
+        gates.parse(["nightly", "--only", "coverage,timing"]), cfg
+    )
+    steps = [line.split(".", 1)[0] for line in plan if line[:1].isdigit()]
+    assert steps == ["4", "6"]
+    assert "only coverage,timing: a reduced run, run=reduced" in plan[2]
+    assert plan[-1].startswith("not run: the metrics record")
+    assert "the night's issue" in plan[-1]
+    # The whole night's plan is unchanged by the selection's machinery.
+    full = gates.nightly_plan(gates.parse(["nightly"]), cfg)
+    assert [ln.split(".", 1)[0] for ln in full if ln[:1].isdigit()] == list("123456")
+    hip = gates.nightly_plan(
+        gates.parse(["nightly", "--preset", "hip", "--only", "cargo"]), cfg
+    )
+    assert [ln.split(".", 1)[0] for ln in hip if ln[:1].isdigit()] == ["1"]
+    assert _hip_not_run(hip[-1])
+
+
+def _hip_not_run(line: str) -> bool:
+    return line.startswith("not run: the metrics record (preset=hip)") and (
+        gates.HIP_NIGHT_TITLE in line
+    )
+
+
+def test_a_reduced_run_files_under_no_title(tmp_path: Path) -> None:
+    cfg = _hip_cfg(tmp_path)
+    argv = ["nightly", "--only", "coverage", "--issue-title", "Nightly fails"]
+    assert gates.issue_title(gates.parse(argv), cfg) is None
+    assert gates.issue_title(gates.parse(argv[:3]), cfg) is None
+
+
+def test_the_outer_half_forwards_the_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict = {}
+    monkeypatch.setattr(gates, "_git", lambda *a: "")
+    monkeypatch.setattr(gates, "nightly_checkout", lambda *a: "0" * 40)
+    monkeypatch.setattr(
+        gates.subprocess,
+        "run",
+        lambda cmd, **k: seen.update(cmd=cmd) or subprocess.CompletedProcess(cmd, 0),
+    )
+    args = gates.parse(["nightly", "--only", "timing,coverage"])
+    assert gates.cmd_nightly(args, _hip_cfg(tmp_path)) == 0
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--only") + 1] == "coverage,timing"
+    assert "--in-checkout" in cmd and "--issue-title" not in cmd
+
+
+def test_a_reduced_runs_failed_checkout_files_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def checkout(*a):
+        raise gates.NightlyError("git fetch: no network")
+
+    def gh(*a):
+        raise AssertionError("a reduced run must not reach gh")
+
+    monkeypatch.setattr(gates, "_git", lambda *a: "")
+    monkeypatch.setattr(gates, "nightly_checkout", checkout)
+    monkeypatch.setattr(gates, "load_nightly_issue", gh)
+    monkeypatch.setattr(
+        gates, "load_metrics", lambda: SimpleNamespace(host_name=lambda *a: "box")
+    )
+    args = gates.parse(
+        ["nightly", "--only", "coverage", "--report", str(tmp_path / "reports")]
+    )
+    assert gates.cmd_nightly(args, _hip_cfg(tmp_path)) == 1
+    (line,) = (tmp_path / "reports" / "summary.log").read_text().splitlines()
+    assert "run=reduced  only=coverage" in line and "issue=" not in line
+    night = stale.parse(line)
+    assert night is not None and not night.timer
+
+
+def test_a_reduced_run_writes_no_record_and_files_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """nightly_run under --only coverage,timing, the phases stood in for:
+    coverage and the timing page alone, in that order; no record, no
+    slow-case check, no issue; a summary line the staleness check passes
+    over, its verdict the phases' own."""
+    called: list[str] = []
+
+    def stub(name: str, value=None):
+        def f(*a, **k):
+            called.append(name)
+            return value
+
+        return f
+
+    def never(name: str):
+        def f(*a, **k):
+            raise AssertionError(f"a reduced run called {name}")
+
+        return f
+
+    class _M:
+        MetricsError = RuntimeError
+
+        def host_name(self, *a):
+            return "box"
+
+        make_record = never("make_record")
+        append = never("append")
+
+    monkeypatch.setattr(gates, "tree_rev", lambda: ("abc123", ""))
+    monkeypatch.setattr(gates, "load_metrics", _M)
+    monkeypatch.setattr(gates, "python_half", never("python_half"))
+    monkeypatch.setattr(gates, "nightly_cargo", never("nightly_cargo"))
+    monkeypatch.setattr(gates, "nightly_cross_backend", never("cross"))
+    monkeypatch.setattr(
+        gates,
+        "nightly_coverage",
+        stub("coverage", (1, "  coverage=94.0%  coverage-floor=FAIL(1)", ["x"])),
+    )
+    monkeypatch.setattr(gates, "nightly_timing", stub("timing"))
+    monkeypatch.setattr(
+        gates,
+        "Peaks",
+        lambda *a: SimpleNamespace(rss=lambda: None, device=lambda: None),
+    )
+    monkeypatch.setattr(gates, "slow_report", never("slow_report"))
+    monkeypatch.setattr(gates, "file_issue", never("file_issue"))
+    report = tmp_path / "reports"
+    args = gates.parse(
+        ["nightly", "--only", "coverage,timing", "--report", str(report)]
+    )
+    rc = gates.nightly_run(args, _hip_cfg(tmp_path))
+    assert rc == 1
+    assert called == ["coverage", "timing"]
+    (line,) = (report / "summary.log").read_text().splitlines()
+    assert line.startswith("test.py nightly FAIL(rc=1)  rev=abc123")
+    assert "run=reduced  only=coverage,timing" in line
+    assert "coverage=94.0%" in line
+    assert "cargo=" not in line and "metrics=" not in line and "issue=" not in line
+    night = stale.parse(line)
+    assert night is not None and not night.timer
+    (log,) = report.glob("nightly-*-abc123-default.log")
+    text = log.read_text()
+    assert "only coverage,timing: a reduced run" in text
+    assert "failed: coverage floor: x" in text
+    assert "every case, unskipped" not in text

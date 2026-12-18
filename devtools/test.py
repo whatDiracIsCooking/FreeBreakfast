@@ -4,7 +4,7 @@
   devtools/test.py push [--preset NAME] [-j N] [--no-cache] [--dry-run]
   devtools/test.py pr   [--preset NAME] [--all] [-j N] [--report DIR]
   devtools/test.py nightly [--rev REF] [--preset NAME] [-j N] [--report DIR]
-                        [--issue-title TITLE] [--dry-run]
+                        [--issue-title TITLE] [--only PHASE,...] [--dry-run]
   devtools/test.py weekly [--rev REF] [--preset NAME] [-j N] [--report DIR]
                         [--issue-title TITLE] [--dry-run]
   devtools/test.py coverage [--preset NAME] [--crate NAME]... [-j N]
@@ -88,8 +88,16 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   it comments that it recovered and closes it (devtools/nightly_issue.py).
     --issue-title TITLE  file under this title (default: "Nightly fails on
                    origin/main" for origin/main; another rev files nothing)
-    --dry-run      print the night's phases and what each runs; nothing
-                   is fetched or run
+    --only PHASE,...  a reduced run, checked out and locked as the night:
+                   these phases alone, of pytest, cargo, cross-backend,
+                   coverage and timing (the HIP leg: cargo), e.g. `--only
+                   coverage,timing` for the README's two badges. It writes
+                   no `nightly` record, runs no slow-case check and files,
+                   comments on and closes no issue, whatever --issue-title
+                   says; its summary line carries `run=reduced
+                   only=<phases>`, which nightly_stale.py passes over
+    --dry-run      print the night's phases and what each runs (under
+                   --only, the selected ones); nothing is fetched or run
 
 weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   nightly's outer half, in WEEKLY_WORKTREE; then, CUDA only, the memcheck
@@ -2880,6 +2888,45 @@ WEEKLY_TITLE = "Weekly fails on origin/main"
 # may overlap, and one must never reset the other's tree mid-run.
 HIP_NIGHT_TITLE = "Nightly fails on origin/main on the HIP card"
 
+# The phases `nightly --only` selects (docs/testing.md, "A reduced run"), each
+# its step's number in the plan, in the night's order. The record, the
+# slow-case check and the issue are no phase of them: they are a full
+# night's alone, so a reduced run never writes a `nightly` record that
+# reads as a night, nor files, comments on or closes the night's issue.
+NIGHT_PHASES = {
+    "pytest": 1,
+    "cargo": 2,
+    "cross-backend": 3,
+    "coverage": 4,
+    "timing": 6,
+}
+# The HIP leg's: tier 4 alone.
+HIP_NIGHT_PHASES = {"cargo": 1}
+
+
+def night_phases(text: str) -> tuple[str, ...]:
+    """--only's value, comma-separated NIGHT_PHASES keys, in the night's
+    order. An unknown or empty key is argparse's error, exit 2."""
+    keys = {k.strip() for k in text.split(",")}
+    if "" in keys or keys - NIGHT_PHASES.keys():
+        raise argparse.ArgumentTypeError(
+            f"{text!r}: one or more of {','.join(NIGHT_PHASES)}, comma-separated"
+        )
+    return tuple(k for k in NIGHT_PHASES if k in keys)
+
+
+def only_refused(args: argparse.Namespace, cfg: dict[str, str]) -> str | None:
+    """Why --only cannot run as asked, or None: on the HIP leg it selects
+    among that leg's phases alone, tier 4."""
+    if args.only is None or not hip_night(args, cfg):
+        return None
+    if other := [k for k in args.only if k not in HIP_NIGHT_PHASES]:
+        return (
+            f"--only {','.join(other)}: not run on the HIP leg, which runs"
+            f" {','.join(HIP_NIGHT_PHASES)} alone; they are the CUDA leg's"
+        )
+    return None
+
 
 def hip_night(args: argparse.Namespace, cfg: dict[str, str]) -> bool:
     """Whether this run is the nightly's HIP leg: a nightly on a HIP preset."""
@@ -2892,7 +2939,10 @@ def hip_night(args: argparse.Namespace, cfg: dict[str, str]) -> bool:
 def issue_title(args: argparse.Namespace, cfg: dict[str, str]) -> str | None:
     """The title a night (or a week) files under: --issue-title, else the
     gate's default for origin/main (the HIP leg's its own), else none (a run
-    of another rev opens no issue)."""
+    of another rev opens no issue, nor does a reduced run, --only, whatever
+    it is given: its pass must never close the night's issue)."""
+    if args.only is not None:
+        return None
     if args.issue_title:
         return args.issue_title
     if args.rev == "origin/main":
@@ -2941,10 +2991,14 @@ def gate_body(tag: str, body: str) -> str:
 
 
 def run_fields(args: argparse.Namespace) -> str:
-    """The summary-line field that marks a night the timer did not start:
-    `ref=` for another rev. The staleness check (devtools/nightly_stale.py)
-    passes over it."""
-    return f"  ref={args.rev}" if args.rev != "origin/main" else ""
+    """The summary-line fields that mark a night the timer did not start:
+    `ref=` for another rev, and `run=reduced  only=<phases>` for a
+    selection (--only). The staleness check (devtools/nightly_stale.py)
+    passes over either."""
+    fields = f"  ref={args.rev}" if args.rev != "origin/main" else ""
+    if args.only is not None:
+        fields += f"  run=reduced  only={','.join(args.only)}"
+    return fields
 
 
 def cmd_nightly(args: argparse.Namespace, cfg: dict[str, str]) -> int:
@@ -3010,6 +3064,8 @@ def cmd_nightly(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         cmd += ["--preset", args.preset]
     if args.jobs:
         cmd += ["--jobs", args.jobs]
+    if args.only is not None:
+        cmd += ["--only", ",".join(args.only)]
     if title is not None:
         cmd += ["--issue-title", title]
     return subprocess.run(cmd, cwd=worktree, check=False).returncode
@@ -3136,7 +3192,27 @@ def nightly_cross_backend(
 
 def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
     """What `nightly --dry-run` prints: the night's phases, in nightly_run's
-    order, and what each runs. Nothing is fetched or run."""
+    order, and what each runs; under --only, the selected phases alone and
+    what a selection never runs. Nothing is fetched or run."""
+    plan = night_plan(args, cfg)
+    if args.only is None:
+        return plan
+    hip = hip_night(args, cfg)
+    steps = tuple(
+        f"{(HIP_NIGHT_PHASES if hip else NIGHT_PHASES).get(k)}." for k in args.only
+    )
+    night = plan[-1] if hip else plan[-2]
+    return [
+        *plan[:2],
+        f"only {','.join(args.only)}: a reduced run, run=reduced on its summary line",
+        *[line for line in plan if line.startswith(steps)],
+        f"not run: {night.split('. ', 1)[1]}, a full night's alone; a checkout"
+        " that cannot be made files nothing either",
+    ]
+
+
+def night_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
+    """The whole night's plan, nightly_plan's without --only."""
     preset = args.preset or "default"
     backend = backend_of_preset(preset, cfg)
     if backend == "hip":
@@ -3193,13 +3269,18 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The inner half, in the nightly checkout: pytest, then the cargo half
     (its tier 4 under the card), the other backend's compile
     (nightly_cross_backend), the coverage run (nightly_coverage), then the
-    record and the issue (#986)."""
+    record and the issue (#986). Under --only, the selected phases alone,
+    then the summary line, marked reduced (run_fields)."""
     tag = "nightly"
     failed: list[str] = []
     preset = args.preset or "default"
     backend = backend_of_preset(preset, cfg)
     # The HIP leg (#4105): a night on a HIP preset, its timer's own.
     hip = backend == "hip"
+
+    def runs(phase: str) -> bool:
+        return args.only is None or phase in args.only
+
     jobs = args.jobs or cfg["BUILD_JOBS"]
     report = report_dir_of(args.report or cfg["SLOW_TIER_REPORTS"])
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -3218,10 +3299,19 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
 
     # 1. Everything, unskipped: pytest, then the cargo half, whose tier 4
     # takes the card by itself.
-    say(f"{tag}: every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)", log=log)
+    if runs("pytest") or runs("cargo"):
+        say(f"{tag}: every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)", log=log)
+    if args.only is not None:
+        say(
+            f"{tag}: only {','.join(args.only)}: a reduced run; no record, no"
+            " slow-case check, no issue",
+            log=log,
+        )
     os.environ.pop("FREE_BREAKFAST_FAST_TESTS", None)
     results.mkdir(parents=True, exist_ok=True)
-    if hip:
+    if not hip and not runs("pytest"):
+        prc, pytest_field, pytest_failed, pytest_cases = 0, "", [], []
+    elif hip:
         # The HIP leg: tier 4 alone. Everything else needs no HIP card and
         # is the CUDA leg's, its one home.
         say(
@@ -3239,8 +3329,12 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         pytest_cases = run_cases(metrics, results) or lines.cases()
     peaks = Peaks(backend, results / "rss.jsonl", metrics)
     cmark = log.stat().st_size if log.is_file() else 0
-    cargo = nightly_cargo(tag, cfg, preset, jobs, log, peaks, not hip)
-    cargo_field, cargo_failed = cargo_unfinished_report(tag, log, cmark)
+    if runs("cargo"):
+        cargo = nightly_cargo(tag, cfg, preset, jobs, log, peaks, not hip)
+        cargo_field, cargo_failed = cargo_unfinished_report(tag, log, cmark)
+    else:
+        cargo = CargoNight(0, [0, 0, 0], [], [], {})
+        cargo_field, cargo_failed = "", []
     rc = prc or cargo.rc
     if prc:
         failed.append(
@@ -3256,14 +3350,14 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     if cargo.rc:
         failed.append(f"cargo half (rc={cargo.rc})")
     failed += cargo_failed
-    if hip:
-        cross_rc, cross_field, cross_cases = 0, "", []
-        cov_rc, cov_field, under = 0, "", []
-    else:
+    cross_rc, cross_field, cross_cases = 0, "", []
+    cov_rc, cov_field, under = 0, "", []
+    if not hip and runs("cross-backend"):
         cross_rc, cross_field, cross_case = nightly_cross_backend(
             tag, backend, jobs, log
         )
         cross_cases = [cross_case]
+    if not hip and runs("coverage"):
         cov_rc, cov_field, under = nightly_coverage(
             tag, cfg, preset, jobs, log, cargo.rc
         )
@@ -3284,11 +3378,23 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     )
     summary += (
         pytest_field
-        + cargo_summary(cargo, tag, log)
+        + (cargo_summary(cargo, tag, log) if runs("cargo") else "")
         + cargo_field
         + cross_field
         + cov_field
     )
+    if args.only is not None:
+        # A reduced run: no record (it would read as a night), no slow-case
+        # check (it reads that record), no issue (its pass must not close a
+        # failed night's); the timing page if selected, then the line.
+        for line in failed:
+            say(f"{tag}: failed: {line}", err=True, log=log)
+        if runs("timing") and not hip:
+            nightly_timing(tag, cfg, log)
+        say(summary, log=log)
+        with (report / "summary.log").open("a") as f:
+            f.write(summary + "\n")
+        return rc
     try:
         gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
         record = metrics.make_record(
@@ -5814,6 +5920,15 @@ def parse(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="say whether tier 4 would run, and over which crates; run nothing",
     )
+    nightly.add_argument(
+        "--only",
+        type=night_phases,
+        metavar="PHASE[,PHASE...]",
+        help="a reduced run of these phases alone: "
+        + ", ".join(NIGHT_PHASES)
+        + " (the HIP leg: cargo); it writes no record and files no issue",
+    )
+    weekly.set_defaults(only=None)
     for p in (nightly, weekly):
         p.add_argument(
             "--dry-run",
@@ -5862,6 +5977,9 @@ def main(argv: list[str]) -> int:
         return cmd_link_free()
     cfg = read_config()
     if args.gate == "nightly":
+        if why := only_refused(args, cfg):
+            say(f"nightly: {why}", err=True)
+            return 2
         if args.dry_run:
             for line in nightly_plan(args, cfg):
                 say(f"nightly: {line}")
