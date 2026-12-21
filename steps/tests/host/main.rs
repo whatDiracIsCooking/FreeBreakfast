@@ -21,6 +21,7 @@ mod chain_host;
 mod conventional_host;
 mod cubic_reference_guard;
 mod eom_host;
+mod eom_left_host;
 mod eri_host;
 mod gradient_files_host;
 mod guess_files_host;

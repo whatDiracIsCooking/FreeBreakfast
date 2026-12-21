@@ -29,6 +29,7 @@ mod cubic_response_device;
 mod df_cubic_device;
 mod df_gradient_device;
 mod eom_device;
+mod eom_left_device;
 mod eom_mo_store_device;
 mod eri_device;
 mod eri_files_device;

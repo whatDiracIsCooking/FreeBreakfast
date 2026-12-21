@@ -28,7 +28,7 @@ impl Context<'_> {
     ///
     /// # Errors
     /// A copy's, a permute's or a pinned end's failure.
-    pub(super) fn sum<'g, 'l>(
+    pub(crate) fn sum<'g, 'l>(
         &self,
         gpu: &'g GpuResources,
         gpus: &mut [OnGpu<'_>],

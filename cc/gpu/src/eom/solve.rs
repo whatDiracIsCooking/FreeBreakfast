@@ -93,7 +93,7 @@ const GPU0: usize = 0;
 /// The shifted preconditioner's floor: a denominator `d − θ` under it in
 /// magnitude is held at it, its sign kept, as the recipes' and the
 /// CASSCF's are.
-const FLOOR: f64 = 1e-8;
+pub(crate) const FLOOR: f64 = 1e-8;
 
 /// What the solve and every sigma read: the cut and the sigma's phases,
 /// every orbital's energy, the MO store's three blocks and the converged
@@ -212,7 +212,7 @@ fn units(cut: &Cut, eps: &[f64], roots: usize) -> Vec<usize> {
 }
 
 /// The orbital-energy differences d into `d`, the `[R2, R1]` layout.
-fn differences(cut: &Cut, eps: &[f64], d: &mut [f64]) {
+pub(crate) fn differences(cut: &Cut, eps: &[f64], d: &mut [f64]) {
     let (f, o, v, l2) = (cut.f, cut.o, cut.v, cut.l2());
     let (occ, vir) = (&eps[f..f + o], &eps[f + o..f + o + v]);
     let (doubles, singles) = d.split_at_mut(l2);

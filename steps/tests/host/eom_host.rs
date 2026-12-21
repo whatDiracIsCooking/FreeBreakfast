@@ -13,7 +13,6 @@
 //!   `InvalidConfig` naming its key at `[eom]`'s line.
 //! - A flat property beside `[eom]`, rule 2's missing-property refusal
 //!   naming the method.
-//! - `properties = true`, `Unsupported` naming it.
 //! - A `[ccsd] mem_per_gpu` the amplitudes take but a sigma does not,
 //!   `InvalidConfig` naming the key and the bytes.
 //! - A subspace past gpu0's device cap, the budget's refusal naming `[eom]
@@ -197,16 +196,6 @@ fn a_flat_property_beside_eom_is_refused_naming_the_method() {
             &[&format!("[{property}]: eom has no ")],
         );
     }
-}
-
-/// `properties = true` is `Unsupported`, naming it.
-#[test]
-fn properties_are_unsupported() {
-    refused(
-        dry("[eom]\nroots = 1\nproperties = true\n"),
-        ErrorKind::Unsupported,
-        &["[eom] properties = true"],
-    );
 }
 
 /// The least `[ccsd] mem_per_gpu` the amplitudes take, from `[ccsd]`'s

@@ -24,9 +24,8 @@ use crate::steps::eri::EriStep;
 /// key; what `[ccsd]` refuses, its own check wherever the plan holds it,
 /// and where it is not an open shell and `[eri] mode = "conventional"`,
 /// `Unsupported` as `[ccsd]`'s; a `[ccsd] mem_per_gpu` the amplitudes take but a sigma does
-/// not, `InvalidConfig` naming it and the bytes; `properties = true`,
-/// `Unsupported` naming it. An unknown key is refused as parsing refuses
-/// one, naming it and its line.
+/// not, `InvalidConfig` naming it and the bytes. An unknown key is refused
+/// as parsing refuses one, naming it and its line.
 ///
 /// ```
 /// use std::path::Path;
@@ -59,9 +58,9 @@ pub struct EomTable {
     /// space's dimension where that is smaller, before it collapses to
     /// the Ritz vectors. At least 2. Default 8.
     pub space: usize,
-    /// Whether the run plans the transition properties, `ccsd_lambda`,
-    /// `eom_left` and `eom_transition`. Default false; `true` is not built
-    /// yet and refused.
+    /// Whether the run plans the transition properties: `eom_left`, the
+    /// left vectors, after `eom` (`ccsd_lambda` and `eom_transition` are
+    /// not built yet, #3491). Default false.
     pub properties: bool,
     /// Whether the `eom` step reads its files from the run's input
     /// instead of solving: `eom.json`'s ω and the vectors. Default false.
@@ -187,11 +186,6 @@ impl Table for EomTable {
                  FB_HESSENBERG_QR_MAX_ORDER = {cap}",
                 self.space,
                 self.space.saturating_mul(roots)
-            )));
-        }
-        if self.properties {
-            return Err(Error::unsupported(format!(
-                "{at}: [eom] properties = true: the transition properties are not built yet"
             )));
         }
         // Past the extents `[ccsd]`'s check refuses the cut itself.
