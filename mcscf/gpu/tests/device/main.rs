@@ -22,6 +22,7 @@ mod gradient_device;
 mod hessian_block_pass_timing_device;
 mod hessian_device;
 mod hessian_explicit_device;
+mod hessian_ras_device;
 mod integral_derivative_device;
 mod lagrangian_device;
 mod nac_device;

@@ -22,6 +22,12 @@
 //! q for orbital q, and its gradient twice `gen_g_hop`'s: the derivative
 //! of E itself (`docs/casscf.md`, "Orbitals, pairs and conventions").
 //!
+//! **A RASSCF's pairs** ([`build_with_subspaces`]): F is the full matrix
+//! however the active orbitals are split, so a RASSCF's g is this F packed
+//! over [`Pairs::with_subspaces`]' pairs, the active–active ones across two
+//! subspaces among them, whose `2 (F_pq − F_qp)` reads F's active rows
+//! (`docs/rasscf.md`, "The pairs").
+//!
 //! **F^A takes no J or K.** `Cᵀ (J[P_a] − ½ K[P_a]) C` with
 //! `P_a = C_act γ C_actᵀ` is the sum over ppaa and papa above, which the
 //! active-space integrals already hold, so it costs `2 n_mo² n_act²`
@@ -155,8 +161,91 @@ pub fn build<H>(
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
-    let pairs = Pairs::new(n_mo, n_core, n_act)?;
-    let (n, m, a) = (dims.n_ao, n_mo, n_act);
+    build_with_subspaces(
+        manager,
+        (dims, basis),
+        held,
+        (h, c, n_mo),
+        (n_core, &[n_act]),
+        (e_core, integrals),
+        (gamma, gamma2),
+        (scratch, host),
+        into,
+    )
+}
+
+/// [`build`] over a RASSCF's pairs: the active orbitals `[n_core, n_core +
+/// Σ active)` split in order into the subspaces of `active`'s sizes, as
+/// [`Pairs::with_subspaces`] takes them, and g packed over its pairs, the
+/// active–active ones across two subspaces among them (`docs/rasscf.md`,
+/// "The pairs"). F is the full matrix whatever the subspaces, so only the
+/// packing differs; `&[n_act]` is [`build`], and the scratch is
+/// [`scratch_len`] at `n_act = Σ active`. Everything else is as for
+/// [`build`].
+///
+/// # Errors
+/// The pass's, an enqueue's or the read's failure; `InvalidConfig` or
+/// `Unsupported` from [`Pairs::with_subspaces`].
+///
+/// # Panics
+/// If the manager's state is held elsewhere, as for
+/// [`EriManager::build_jk`].
+#[debug_requires(
+    le!(1, width(active)) && le!(n_core + width(active), n_mo) && le!(n_mo, dims.n_ao),
+    "an active orbital, the core and the active space within C's n_mo columns, at most n_ao"
+)]
+#[debug_requires(
+    fits_i32!(dims.n_ao.checked_mul(dims.n_ao))
+        && fits_i32!(n_mo.checked_mul(n_mo).and_then(|x| x.checked_mul(width(active).pow(2)))),
+    "n_ao² and n_mo² n_act² are 32-bit extents"
+)]
+#[debug_requires(
+    eq!(h.len(), dims.n_ao * dims.n_ao) && eq!(c.len(), dims.n_ao * n_mo),
+    "h is n_ao × n_ao and C n_ao × n_mo"
+)]
+#[debug_requires(
+    eq!(integrals.h_eff.len(), width(active).pow(2))
+        && eq!(integrals.eri.len(), width(active).pow(4))
+        && eq!(integrals.ppaa.len(), n_mo * n_mo * width(active).pow(2))
+        && eq!(integrals.papa.len(), n_mo * n_mo * width(active).pow(2)),
+    "the integrals are n_act², n_act⁴ and twice n_mo² n_act²"
+)]
+#[debug_requires(
+    eq!(gamma.len(), width(active).pow(2)) && eq!(gamma2.len(), width(active).pow(4)),
+    "γ is n_act² and Γ n_act⁴"
+)]
+#[debug_requires(
+    le!(scratch_len(dims.n_ao, n_mo, width(active)), scratch.len()) && le!(2, host.len()),
+    "the scratch holds scratch_len and host the energy's two sums"
+)]
+#[debug_requires(
+    eq!(into.inactive.len(), n_mo * n_mo)
+        && eq!(into.active.len(), n_mo * n_mo)
+        && eq!(into.generalized.len(), n_mo * n_mo),
+    "F^I, F^A and F are n_mo × n_mo"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager's pass, the orbitals, the integrals, the RDMs and their scratch"
+)]
+#[allow(clippy::too_many_lines, reason = "the call, quantity by quantity")]
+#[track_caller]
+pub fn build_with_subspaces<H>(
+    manager: &EriManager,
+    (dims, basis): (&EriDims, &BasisSet),
+    held: &mut Held<'_>,
+    (h, c, n_mo): (Part<'_, f64>, Part<'_, f64>, usize),
+    (n_core, active): (usize, &[usize]),
+    (e_core, integrals): (f64, &ActiveSpaceInto<'_>),
+    (gamma, gamma2): (Part<'_, f64>, Part<'_, f64>),
+    (scratch, host): (&mut impl DeviceSliceMut<f64>, H),
+    into: &mut Matrices<'_>,
+) -> Result<(f64, H)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let pairs = Pairs::with_subspaces(n_mo, n_core, active)?;
+    let (n, m, a) = (dims.n_ao, n_mo, width(active));
     let (n2, m2) = (n * n, m * m);
     let (mut g, mut rest) = split_at_mut(scratch, n2);
     let (mut t, mut rest) = split_at_mut(&mut rest, n * m);
@@ -334,4 +423,9 @@ where
     )?;
     let host = turn_read!(gpu.stream().download(host, &e)?)?;
     Ok((e_core + host[0] + 0.5 * host[1], host))
+}
+
+/// `n_act`, the active orbitals of the subspaces `active`.
+pub(crate) fn width(active: &[usize]) -> usize {
+    active.iter().sum()
 }

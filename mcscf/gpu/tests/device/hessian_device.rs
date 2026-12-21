@@ -7,7 +7,9 @@
 //! active-space integrals and the Fock at the point, builds H, applies it
 //! to a block of every unit vector beside the gradient and three unit
 //! directions, and, in the generator alone, rebuilds the Fock at
-//! `C exp(±h κ)` along each direction.
+//! `C exp(±h κ)` along each direction. The plan takes the reference's
+//! active subspaces, one here, through `fock::build_with_subspaces` and
+//! `Hessian::with_subspaces`, and is `hessian_ras_device.rs`'s too.
 //!
 //! The checks of `cpp-final:test/gtest/response_hessian_gpu.cpp` that a
 //! density-fitted operator over one manager has, at its bars:
@@ -74,7 +76,7 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian::{Hessian, host_len, store_len};
+use fb_mcscf::hessian::{Hessian, host_len_with_subspaces, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_recipes::LinearOperator;
 
@@ -83,12 +85,12 @@ use common::{corrected, fd, kappa_of, rotated};
 
 /// The bars against the fixture: the diagonal's, absolute, and gᵀHg's
 /// and |Hg|'s, relative.
-const DIAGONAL_BAR: f64 = 1e-7;
-const INVARIANT_BAR: f64 = 1e-7;
+pub(crate) const DIAGONAL_BAR: f64 = 1e-7;
+pub(crate) const INVARIANT_BAR: f64 = 1e-7;
 /// The block's diagonal against the operator's, of max |diag H|.
 const BLOCK_BAR: f64 = 1e-7;
 /// The difference's step, and F's relative rounding.
-const STEP: f64 = 1e-4;
+pub(crate) const STEP: f64 = 1e-4;
 const F_ROUNDING: f64 = 1e-12;
 /// The seeds of the difference's two directions.
 const DIRECTIONS: [u64; 2] = [0x3063_0001, 0x3063_0002];
@@ -104,26 +106,36 @@ const TAKEN: fd::Taken = fd::Taken {
 /// The ring of the manager's passes.
 const RING: usize = 2;
 
-fn data() -> PathBuf {
+pub(crate) fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
 
-fn json(name: &str) -> serde_json::Value {
+pub(crate) fn json(name: &str) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(data().join(name)).expect(name)).expect(name)
 }
 
 /// The start's sizes, orbitals and weighted RDMs, in the tree's
-/// normalization.
-struct Reference {
-    molecule: Molecule,
-    n_mo: usize,
-    n_core: usize,
-    n_act: usize,
-    e_nuc: f64,
-    h: Vec<f64>,
-    c: Vec<f64>,
-    gamma: Vec<f64>,
-    gamma2: Vec<f64>,
+/// normalization, and its orbital basis.
+pub(crate) struct Reference {
+    pub(crate) molecule: Molecule,
+    pub(crate) orbital: &'static str,
+    pub(crate) n_mo: usize,
+    pub(crate) n_core: usize,
+    pub(crate) n_act: usize,
+    /// The active subspaces' sizes, `[n_act]` for a CASSCF.
+    pub(crate) active: Vec<usize>,
+    pub(crate) e_nuc: f64,
+    pub(crate) h: Vec<f64>,
+    pub(crate) c: Vec<f64>,
+    pub(crate) gamma: Vec<f64>,
+    pub(crate) gamma2: Vec<f64>,
+}
+
+impl Reference {
+    /// The pairs over the start's subspaces.
+    pub(crate) fn pairs(&self) -> Pairs {
+        Pairs::with_subspaces(self.n_mo, self.n_core, &self.active).unwrap()
+    }
 }
 
 fn reference() -> Reference {
@@ -158,9 +170,11 @@ fn reference() -> Reference {
     let start = &doc["points"]["start"];
     Reference {
         molecule: Molecule::new(atoms, 0, 1),
+        orbital: "cc-pvdz",
         n_mo: size("nmo"),
         n_core: size("ncore"),
         n_act: size("ncas"),
+        active: vec![size("ncas")],
         e_nuc: doc["e_nuc"].as_f64().expect("E_nuc"),
         h: read(&doc["h"]),
         c: read(&start["c"]),
@@ -170,21 +184,23 @@ fn reference() -> Reference {
 }
 
 /// What every step of the plan reads.
-struct Shared {
+pub(crate) struct Shared {
     basis: BasisSet,
     aux: BasisSet,
     dims: EriDims,
     /// The metric (P|Q), square, column-major.
     metric: Vec<f64>,
-    reference: Reference,
+    pub(crate) reference: Reference,
+    /// The unit directions x of the difference, each packed.
+    directions: Vec<Vec<f64>>,
     /// Whether the probe takes the displaced points, the generator's run.
     displace: bool,
 }
 
-struct Run {
+pub(crate) struct Run {
     ledger: Ledger,
     locks: Locks,
-    shared: Shared,
+    pub(crate) shared: Shared,
     eri: Slot<Eri>,
     probe: Slot<ProbeOutput>,
 }
@@ -203,7 +219,7 @@ impl Bus for Run {
 }
 
 /// The manager and the metric it is built from.
-struct Eri {
+pub(crate) struct Eri {
     manager: EriManager,
     metric: Vec<DeviceBuf<f64>>,
     staging: Option<PinnedBuf<f64>>,
@@ -217,7 +233,7 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
 }
 
 #[derive(Clone, Copy)]
-struct EriS;
+pub(crate) struct EriS;
 
 impl Step<Run> for EriS {
     const NAME: &'static str = "eri";
@@ -301,26 +317,28 @@ impl Step<Run> for EriS {
 
 /// What the probe read back.
 #[derive(Default)]
-struct Got {
+pub(crate) struct Got {
     /// g, packed.
-    gradient: Vec<f64>,
+    pub(crate) gradient: Vec<f64>,
     /// The operator's diagonal, packed.
-    diagonal: Vec<f64>,
+    pub(crate) diagonal: Vec<f64>,
     /// The directions x, unit, each packed.
     directions: Vec<Vec<f64>>,
     /// H g, then H x for each direction.
-    products: Vec<Vec<f64>>,
+    pub(crate) products: Vec<Vec<f64>>,
     /// H, column-major, from the block of unit vectors.
     full: Vec<f64>,
     /// Along each direction, the corrected gradient at `+h` and at `−h`,
     /// in the generator's run alone.
-    displaced: Vec<[Vec<f64>; 2]>,
+    pub(crate) displaced: Vec<[Vec<f64>; 2]>,
     /// max |F| at the start.
     f_scale: f64,
+    /// The energy at the start.
+    pub(crate) energy: f64,
 }
 
 /// The probe's device buffers on gpu0, and what it read back.
-struct ProbeOutput {
+pub(crate) struct ProbeOutput {
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     gamma: DeviceBuf<f64>,
@@ -338,7 +356,7 @@ struct ProbeOutput {
     output: DeviceBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
     slab: Vec<f64>,
-    got: Got,
+    pub(crate) got: Got,
 }
 
 /// The columns of the probe's block: g, the directions, every unit vector.
@@ -347,7 +365,7 @@ fn block_columns(count: usize) -> usize {
 }
 
 #[derive(Clone, Copy)]
-struct Probe;
+pub(crate) struct Probe;
 
 /// Upload `host` into the head of `device` through `staging`.
 fn upload(
@@ -380,7 +398,7 @@ fn download(
 
 impl ProbeOutput {
     /// The active-space integrals and the Fock at the orbitals in `c`, the
-    /// RDMs the start's; the staging back.
+    /// RDMs the start's; the energy and the staging back.
     fn fock(
         &mut self,
         s: &Shared,
@@ -388,7 +406,7 @@ impl ProbeOutput {
         held: &mut Held<'_>,
         work: &mut ActiveSpaceScratch<DeviceScratch<'_, f64>>,
         staging: PinnedBuf<f64>,
-    ) -> Result<PinnedBuf<f64>> {
+    ) -> Result<(f64, PinnedBuf<f64>)> {
         let r = &s.reference;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
         let mut into = ActiveSpaceInto {
@@ -414,12 +432,12 @@ impl ProbeOutput {
             generalized: part_mut(generalized, 0, m * m),
             gradient: part_mut(gradient, 0, gradient.len()),
         };
-        let (_, staging) = fock::build(
+        fock::build_with_subspaces(
             manager,
             (&s.dims, &s.basis),
             held,
             (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
-            (r.n_core, a),
+            (r.n_core, &r.active),
             (e_core, &into),
             (
                 part(&self.gamma, 0, a * a),
@@ -427,8 +445,7 @@ impl ProbeOutput {
             ),
             (&mut self.fock_scratch, staging),
             &mut matrices,
-        )?;
-        Ok(staging)
+        )
     }
 }
 
@@ -457,7 +474,7 @@ impl Step<Run> for Probe {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let r = &s.reference;
         let (m, a) = (r.n_mo, r.n_act);
-        let count = Pairs::new(m, r.n_core, a)?.count();
+        let count = r.pairs().count();
         let block = count * block_columns(count);
         let mut device = Layout::new();
         let scratch = EriManager::active_space_scratch(&mut device, &s.dims, (m, a));
@@ -481,10 +498,15 @@ impl Step<Run> for Probe {
             staging: Some(
                 budget.pinned(
                     0,
-                    [n * m, n * n, block, host_len(m, r.n_core, a)]
-                        .into_iter()
-                        .max()
-                        .unwrap_or(0),
+                    [
+                        n * m,
+                        n * n,
+                        block,
+                        host_len_with_subspaces(m, r.n_core, &r.active),
+                    ]
+                    .into_iter()
+                    .max()
+                    .unwrap_or(0),
                 ),
             ),
             slab: vec![f64::NAN; q * a * m],
@@ -504,7 +526,7 @@ impl Step<Run> for Probe {
         let mut work = (out.scratch.take().expect("laid out once")).carve(lease);
         let r = &s.reference;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
-        let pairs = Pairs::new(m, r.n_core, a)?;
+        let pairs = r.pairs();
         let count = pairs.count();
         let manager = &view.read(EriS).manager;
         let mut staging = out.staging.take().expect("the staging is home");
@@ -516,16 +538,13 @@ impl Step<Run> for Probe {
         ] {
             staging = upload(held, host, device, staging)?;
         }
-        staging = out.fock(s, manager, held, &mut work, staging)?;
         let mut got = Got::default();
+        (got.energy, staging) = out.fock(s, manager, held, &mut work, staging)?;
         let f;
         (got.gradient, staging) = download(held, &out.matrices[3], count, staging)?;
         (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
         got.f_scale = f.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-        got.directions = DIRECTIONS
-            .iter()
-            .map(|&seed| fd::direction(seed, count))
-            .collect();
+        got.directions.clone_from(&s.directions);
 
         // The block: g, the directions, then every unit vector.
         let columns = block_columns(count);
@@ -553,12 +572,12 @@ impl Step<Run> for Probe {
                 ppaa: part_mut(&mut out.ppaa, 0, m * m * a * a),
                 papa: part_mut(&mut out.papa, 0, m * m * a * a),
             };
-            let (mut hessian, host) = Hessian::new(
+            let (mut hessian, host) = Hessian::with_subspaces(
                 manager,
                 (&s.dims, &s.basis),
                 held,
                 (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
-                (r.n_core, a),
+                (r.n_core, &r.active),
                 &integrals,
                 (
                     part(&out.gamma, 0, a * a),
@@ -591,7 +610,7 @@ impl Step<Run> for Probe {
             let mut pair = [Vec::new(), Vec::new()];
             for (side, t) in [STEP, -STEP].into_iter().enumerate() {
                 staging = upload(held, &rotated(&r.c, n, m, &kappa, t), &mut out.c, staging)?;
-                staging = out.fock(s, manager, held, &mut work, staging)?;
+                (_, staging) = out.fock(s, manager, held, &mut work, staging)?;
                 let f;
                 (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
                 pair[side] = corrected(&pairs, m, &f, &kappa, t);
@@ -622,16 +641,15 @@ impl Step<Run> for Probe {
     }
 }
 
-/// The plan on gpu0, budgeted and run.
-fn run(displace: bool) -> Plan<Run> {
-    let reference = reference();
+/// The plan on gpu0 at `reference` along `directions`, budgeted and run.
+pub(crate) fn run(reference: Reference, directions: Vec<Vec<f64>>, displace: bool) -> Plan<Run> {
     let place = |stamp: fb_basis::BasisStamp| {
         stamp
             .primitive_normalized()
             .place(&reference.molecule)
             .unwrap()
     };
-    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let basis = place(fb_io::basis::resolve_basis(reference.orbital).unwrap());
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
@@ -655,6 +673,7 @@ fn run(displace: bool) -> Plan<Run> {
             dims,
             metric,
             reference,
+            directions,
             displace,
         },
         eri: Slot::new(),
@@ -669,28 +688,33 @@ fn run(displace: bool) -> Plan<Run> {
     plan
 }
 
-fn dot(x: &[f64], y: &[f64]) -> f64 {
+pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
     x.iter().zip(y).map(|(a, b)| a * b).sum()
 }
 
-fn largest(x: &[f64]) -> f64 {
+pub(crate) fn largest(x: &[f64]) -> f64 {
     x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
+}
+
+/// The CASSCF's two pseudo-random unit directions over its `count` pairs.
+fn seeded(count: usize) -> Vec<Vec<f64>> {
+    DIRECTIONS
+        .iter()
+        .map(|&seed| fd::direction(seed, count))
+        .collect()
 }
 
 /// Every check, over one run.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_hessian_is_gen_g_hops_and_the_gradients_derivative() {
-    let plan = run(false);
+    let reference = reference();
+    let count = reference.pairs().count();
+    let plan = run(reference, seeded(count), false);
     let r = &plan.bus().shared.reference;
     let got = &plan.output(Probe).got;
-    let pairs = Pairs::new(r.n_mo, r.n_core, r.n_act).unwrap();
-    let count = pairs.count();
-    for (what, v) in [("diagonal", &got.diagonal), ("H", &got.full)] {
-        assert!(v.iter().all(|x| x.is_finite()), "every element of {what}");
-    }
-    let scale = largest(&got.diagonal);
-    println!("max |diag H| {scale:.6e}, max |F| {:.3e}", got.f_scale);
+    let pairs = r.pairs();
+    let scale = finite_and_scale(&plan);
 
     // Against the fixture's gen_g_hop, doubled.
     let doc = json("casscf_df.json");
@@ -720,6 +744,26 @@ fn the_hessian_is_gen_g_hops_and_the_gradients_derivative() {
     }
     println!("diagonal against the fixture: max off {worst:.2e}");
     assert!(worst <= DIAGONAL_BAR, "the diagonal is off by {worst:e}");
+    invariants(got, recorded);
+    let difference = fd::read(TEST, &TAKEN, CASE);
+    block_and_difference(&plan, (TEST, &difference), scale);
+}
+
+/// Every element of the diagonal and the block's H finite; max |diag H|,
+/// printed beside max |F|.
+pub(crate) fn finite_and_scale(plan: &Plan<Run>) -> f64 {
+    let got = &plan.output(Probe).got;
+    for (what, v) in [("diagonal", &got.diagonal), ("H", &got.full)] {
+        assert!(v.iter().all(|x| x.is_finite()), "every element of {what}");
+    }
+    let scale = largest(&got.diagonal);
+    println!("max |diag H| {scale:.6e}, max |F| {:.3e}", got.f_scale);
+    scale
+}
+
+/// gᵀHg and |Hg| against the fixture's `recorded` within
+/// [`INVARIANT_BAR`], relative.
+pub(crate) fn invariants(got: &Got, recorded: &serde_json::Value) {
     let hg = &got.products[0];
     for (what, value, key) in [
         ("gᵀHg", dot(&got.gradient, hg), "g_hessian_g"),
@@ -730,7 +774,18 @@ fn the_hessian_is_gen_g_hops_and_the_gradients_derivative() {
         println!("{what} {value:.10e}, relative off {off:.2e}");
         assert!(off <= INVARIANT_BAR, "{what} is off by {off:e}");
     }
+}
 
+/// The block's diagonal against the operator's at `scale`, max |diag H|,
+/// and H x along each direction against `test`'s committed difference
+/// `reference`, behind its guard.
+pub(crate) fn block_and_difference(
+    plan: &Plan<Run>,
+    (test, reference): (&str, &fd::Case),
+    scale: f64,
+) {
+    let got = &plan.output(Probe).got;
+    let count = plan.bus().shared.reference.pairs().count();
     // The block's diagonal against the operator's, and its symmetry.
     let full = |i: usize, j: usize| got.full[i + count * j];
     let block_off = (0..count)
@@ -751,10 +806,9 @@ fn the_hessian_is_gen_g_hops_and_the_gradients_derivative() {
     );
 
     // H x against the committed difference, behind its guard.
-    let reference = fd::read(TEST, &TAKEN, CASE);
     let moved = fd::guard(
-        TEST,
-        &reference,
+        test,
+        reference,
         &got.gradient,
         2.0 * F_ROUNDING * got.f_scale,
     );
@@ -802,7 +856,9 @@ fn writes_the_difference_references() {
         eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
         return;
     }
-    let plan = run(true);
+    let reference = reference();
+    let count = reference.pairs().count();
+    let plan = run(reference, seeded(count), true);
     let got = &plan.output(Probe).got;
     let difference = got
         .displaced
