@@ -17,7 +17,11 @@
 //! space dropped and a trailing comma before a `)` or a `>` dropped, so
 //! rustfmt's wrapping does not tell two copies apart. Its qualifiers and
 //! visibility are not part of it. `main`, an entry point whose name and
-//! signature the toolchain fixes, is no helper.
+//! signature the toolchain fixes, is no helper; nor is a binding crate's
+//! load check, the `check_library()` its `src/lib.rs` holds over its own
+//! library's exports, which `docs/gpu_layer.md` ("What the port changes")
+//! gives every binding crate, while its comparison is written once, in
+//! `fb_kernel_abi::check_library`, which the body calls ([`LOAD_CHECK`]).
 //!
 //! A heuristic: a copy renamed, or with a parameter renamed or retyped,
 //! passes (the two `to_mo`s of `steps/src/steps/hessian_response.rs` and
@@ -61,18 +65,6 @@ const COPIES: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "check_library",
-        &[
-            "cc/gpu/src/lib.rs",
-            "ci/gpu/src/lib.rs",
-            "core/gpu/src/lib.rs",
-            "integrals/sys/src/lib.rs",
-            "localization/sys/src/lib.rs",
-            "mp2/gpu/src/lib.rs",
-            "recipes/gpu/src/lib.rs",
-        ],
-    ),
-    (
         "dot",
         &["orbital_opt/gpu/src/gdm.rs", "mp2/gpu/src/hessian.rs"],
     ),
@@ -107,6 +99,24 @@ const COPIES: &[(&str, &[&str])] = &[
 /// A binary's or a build script's entry point, whose name and signature
 /// the toolchain fixes: no helper.
 const ENTRY: &str = "main";
+
+/// A binding crate's load check: its name, its signature as [`normalized`]
+/// spells it, the file that holds it, and the shared comparison its body
+/// calls. One of these is no helper; any other `check_library` is judged
+/// as every function is.
+const LOAD_CHECK: [&str; 4] = [
+    "check_library",
+    "fncheck_library()->Result<(),String>",
+    "/src/lib.rs",
+    "fb_kernel_abi::check_library(",
+];
+
+/// Whether the function `name`, of signature `signature` and body `body`
+/// in `path`, is a binding crate's load check ([`LOAD_CHECK`]).
+fn is_load_check(path: &str, name: &str, signature: &str, body: &str) -> bool {
+    let [n, sig, file, calls] = LOAD_CHECK;
+    name == n && signature == sig && path.ends_with(file) && body.contains(calls)
+}
 
 /// The `(open, close)` byte offsets of every `{…}` block of `code`
 /// ([`code_only`]), in order of their opening.
@@ -166,8 +176,10 @@ fn free_functions(path: &str, text: &str) -> Vec<(String, String)> {
         })
         .filter(|f| f.name != ENTRY)
         .filter_map(|f| {
-            let (open, _) = f.body?;
-            Some((f.name.to_owned(), normalized(&code[f.at..open])))
+            let (open, close) = f.body?;
+            let signature = normalized(&code[f.at..open]);
+            (!is_load_check(path, f.name, &signature, &code[open..close]))
+                .then(|| (f.name.to_owned(), signature))
         })
         .collect()
 }
@@ -262,4 +274,23 @@ fn a_method_a_test_and_a_renamed_copy_are_no_copies() {
     let mut in_tests = planted("pub fn helper(x: u8) -> u8 { x }\n");
     in_tests[1].0 = "b/tests/b.rs".to_owned();
     assert!(failures(&in_tests, &[]).is_empty());
+}
+
+#[test]
+fn a_binding_crates_load_check_is_no_copy() {
+    let forwarder = "pub fn check_library() -> Result<(), String> {\n    \
+                     fb_kernel_abi::check_library(\"m\", (1, 2), (1, 2))\n}\n";
+    let own = "pub fn check_library() -> Result<(), String> {\n    Ok(())\n}\n";
+    let two = |file: &str, text: &str| {
+        vec![
+            (format!("a/src/{file}"), text.to_owned()),
+            (format!("b/src/{file}"), text.to_owned()),
+        ]
+    };
+    assert!(failures(&two("lib.rs", forwarder), &[]).is_empty());
+    // Outside a crate root, or comparing on its own, it is a copy.
+    for files in [two("check.rs", forwarder), two("lib.rs", own)] {
+        let got = failures(&files, &[]);
+        assert!(got[0].contains("`fn check_library` is copied"), "{got:?}");
+    }
 }

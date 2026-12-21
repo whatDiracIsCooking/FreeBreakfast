@@ -240,7 +240,13 @@ made, so a mismatch is setup's `GpuRuntime` error and nothing launches. The bind
 library built for their card. The comparison itself is
 `fb_kernel_abi::check_library`, a function of values passed in, in `fb-kernel-abi`,
 a crate that links nothing, so its tests of a mismatched version and
-backend run in tier 3.
+backend run in tier 3. **Each binding crate keeps its own load check**, a
+`check_library() -> Result<(), String>` in its `src/lib.rs` that hands its
+library's two exports and its bindings' constant to
+`fb_kernel_abi::check_library`: the same few lines in every binding crate,
+each over its own library's names, so no copied helper, and no macro
+writes them. `doc_check/tests/copied_helpers.rs` excepts such a function,
+and judges any other `check_library` as it judges every function.
 
 ## Layering
 
