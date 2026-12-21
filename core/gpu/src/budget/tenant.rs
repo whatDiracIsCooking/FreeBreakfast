@@ -1,8 +1,8 @@
 //! Tenants of an `Output`'s own buffers: a typed piece of a
 //! [`PinnedBuf`](crate::budget::PinnedBuf) or a [`DeviceBuf`](crate::budget::DeviceBuf),
 //! carved by a [`Span`] of a [`Layout`](crate::budget::Layout) over the buffer's
-//! bytes, as a lease's tenants are carved from a step's region, and handed
-//! back by dropping it. A manager's ring carves the same bytes again on
+//! bytes, as a lease's scratch is carved from a step's region, and handed
+//! back by dropping it, where scratch is held until the body ends. A manager's ring carves the same bytes again on
 //! every turn.
 //!
 //! **Each carve is recorded in the buffer, always on, and dropping the
@@ -30,6 +30,7 @@ use contracts::{contract_trait, debug_invariant};
 use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
 use crate::budget::buffers::Plain;
+use crate::budget::carve_set::CarveSet;
 use crate::budget::lease::Span;
 use crate::budget::ledger::locked;
 use crate::budget::raw::RawBuf;
@@ -38,7 +39,7 @@ use crate::budget::raw::RawBuf;
 /// it, shared by the buffer and its tenants.
 pub(crate) struct Tenancy {
     pub(crate) raw: RawBuf,
-    carved: Mutex<Vec<(usize, usize)>>,
+    carved: Mutex<CarveSet>,
 }
 
 #[debug_invariant(self.inside(), "every record is a run of the allocation's bytes")]
@@ -47,7 +48,7 @@ impl Tenancy {
     pub(crate) fn new(raw: RawBuf) -> Arc<Tenancy> {
         Arc::new(Tenancy {
             raw,
-            carved: Mutex::new(Vec::new()),
+            carved: Mutex::new(CarveSet::default()),
         })
     }
 
@@ -60,9 +61,7 @@ impl Tenancy {
     /// `what`.
     #[track_caller]
     pub(crate) fn base(&self, (begin, end): (usize, usize), what: &str) -> *mut u8 {
-        let carved = locked(&self.carved);
-        let meets = |&&(b, e): &&(usize, usize)| begin < e && b < end;
-        if let Some(&(b, e)) = carved.iter().find(meets) {
+        if let Some((b, e)) = locked(&self.carved).meets((begin, end)) {
             panic!("a {what} is reached whole while its bytes {b}..{e} are a tenant's");
         }
         // In range: a buffer's bytes are inside its allocation.
@@ -77,14 +76,13 @@ impl Tenancy {
     fn carve<U>(&self, span: &Span<U>, what: &str) -> (*mut U, (usize, usize)) {
         let (begin, end) = (span.offset, span.end());
         let mut carved = locked(&self.carved);
-        if span.len > 0 {
-            if let Some(&(b, e)) = carved.iter().find(|&&(b, e)| begin < e && b < end) {
-                panic!(
-                    "a tenant of a {what} carves bytes {begin}..{end}, which meet the tenant \
-                     carved at {b}..{e}"
-                );
-            }
-            carved.push((begin, end));
+        if span.len > 0
+            && let Err((b, e)) = carved.insert((begin, end))
+        {
+            panic!(
+                "a tenant of a {what} carves bytes {begin}..{end}, which meet the tenant \
+                 carved at {b}..{e}"
+            );
         }
         // In range: the caller's contract keeps the span inside the bytes.
         (self.raw.ptr.wrapping_add(begin).cast(), (begin, end))
@@ -92,10 +90,7 @@ impl Tenancy {
 
     /// Clear the record of `range`.
     fn release(&self, range: (usize, usize)) {
-        let mut carved = locked(&self.carved);
-        if let Some(i) = carved.iter().position(|&r| r == range) {
-            carved.swap_remove(i);
-        }
+        locked(&self.carved).remove(range);
     }
 }
 
@@ -104,7 +99,7 @@ impl Tenancy {
     /// what `base` and `carve` offset its pointer by. Outside the
     /// invariant's `impl`, which would check it around itself.
     fn inside(&self) -> bool {
-        (locked(&self.carved).iter()).all(|&(b, e)| b < e && e <= self.raw.bytes)
+        locked(&self.carved).within(self.raw.bytes)
     }
 }
 
