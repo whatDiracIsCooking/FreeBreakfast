@@ -9,7 +9,7 @@
 //! ([`DeviceStringSet::upload_space`]) its rows and the vector it reads are
 //! over, 0 the space and 1 the extended space; `None` is the plain layout.
 //!
-//! A string block ([`gather_d_block`], [`sigma_from_g_block`]) is strings
+//! A string block ([`gather_d_strings`], [`sigma_from_g_strings`]) is strings
 //! `[first, first + count)` of one spin, the β with `beta_major` and else
 //! the α, against every string of the other: `count` times the other's
 //! count rows, the major string slowest.
@@ -23,8 +23,8 @@ use fb_core_gpu::device::{
 
 use crate::strings::DeviceStringSet;
 use crate::{
-    fb_ci_diagonal, fb_ci_gather_d, fb_ci_gather_d_block, fb_ci_pack, fb_ci_sigma_from_g,
-    fb_ci_sigma_from_g_block, fb_ci_space, fb_ci_unpack, fb_ci_unpack_rdm1,
+    fb_ci_diagonal, fb_ci_gather_d, fb_ci_gather_d_strings, fb_ci_pack, fb_ci_sigma_from_g,
+    fb_ci_sigma_from_g_strings, fb_ci_space, fb_ci_unpack, fb_ci_unpack_rdm1,
 };
 
 /// The most orbitals a string's `u64` spans, and so a sigma.
@@ -230,7 +230,7 @@ pub(crate) fn block_rows(
 /// `D` of rows `[row_begin, row_begin + rows)` of the string block
 /// `(first, count)` (the module's), from `c` over the plain layout, packed
 /// over the orbital pairs and added into `d`, `rows × pairs(n)` at leading
-/// dimension `rows` (`fb_ci_gather_d_block`). In the symmetric layout a
+/// dimension `rows` (`fb_ci_gather_d_strings`). In the symmetric layout a
 /// block row is a determinant of the unpacked vector and D is unscaled.
 /// Enqueue-only.
 ///
@@ -248,7 +248,7 @@ pub(crate) fn block_rows(
 #[requires(le!(row_count * pairs(n), d.len()), "d holds the rows' D")]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
-pub(crate) fn gather_d_block(
+pub(crate) fn gather_d_strings(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
@@ -268,7 +268,7 @@ pub(crate) fn gather_d_block(
     // until the work enqueued here finishes (DeviceSliceMut's promise), so
     // it is apart from what it reads, on the guard's live stream.
     let launch = || unsafe {
-        fb_ci_gather_d_block(
+        fb_ci_gather_d_strings(
             gpu.stream().raw(),
             symmetric,
             beta_major,
@@ -287,17 +287,17 @@ pub(crate) fn gather_d_block(
             d,
         )
     };
-    launch_status("fb_ci_gather_d_block", launch)
+    launch_status("fb_ci_gather_d_strings", launch)
 }
 
 /// Add to `sigma` what the G of the string block `(first, count)` (the
 /// module's) serves, `g` its rows `× (pairs(n) + 1)` at leading dimension
-/// its rows (`fb_ci_sigma_from_g_block`): `sigma` zero before the first
+/// its rows (`fb_ci_sigma_from_g_strings`): `sigma` zero before the first
 /// block, σ of `c` once every block of the layout's passes has added.
 /// Enqueue-only.
 ///
 /// # Errors
-/// The launch's failure, or its refusal (as [`gather_d_block`]'s); a fault
+/// The launch's failure, or its refusal (as [`gather_d_strings`]'s); a fault
 /// inside the kernel surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
@@ -314,7 +314,7 @@ pub(crate) fn gather_d_block(
 )]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
-pub(crate) fn sigma_from_g_block(
+pub(crate) fn sigma_from_g_strings(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
@@ -336,7 +336,7 @@ pub(crate) fn sigma_from_g_block(
     // orbitals. `sigma` has no other user until the work enqueued here
     // finishes, so it is apart from what it reads.
     let launch = || unsafe {
-        fb_ci_sigma_from_g_block(
+        fb_ci_sigma_from_g_strings(
             gpu.stream().raw(),
             symmetric,
             beta_major,
@@ -355,7 +355,7 @@ pub(crate) fn sigma_from_g_block(
             sigma,
         )
     };
-    launch_status("fb_ci_sigma_from_g_block", launch)
+    launch_status("fb_ci_sigma_from_g_strings", launch)
 }
 
 /// diag(H) of every determinant over `alpha` and `beta`, or of the

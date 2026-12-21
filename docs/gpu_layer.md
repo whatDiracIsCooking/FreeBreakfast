@@ -156,7 +156,7 @@ shape's word (#4235), then as the pair wedge's `fb_ci_rdm3_rebuild` and
 `fb_ci_rdm3_traced_dm2` replaced `fb_ci_rdm3_scatter` and
 `fb_ci_rdm3_fold_pack`, and `fb_ci_rdm3_gather_l2` took the wedge's
 rows alone (#4236), then as the sigma's string blocks joined,
-`fb_ci_gather_d_block` and `fb_ci_sigma_from_g_block` (#3126);
+`fb_ci_gather_d_strings` and `fb_ci_sigma_from_g_strings` (#3126);
 `FB_CC_ABI_VERSION` is 3, the coupled-cluster permute-add and the
 amplitudes' two divisions, then as the dress phase's unpack of packed
 triangles and its dressing by blocks joined, `fb_cc_unpack` and

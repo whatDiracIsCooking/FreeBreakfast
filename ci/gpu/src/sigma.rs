@@ -758,7 +758,7 @@ impl Sigma<'_> {
                         let count = chunk.min(block - begin);
                         let mut dc = part_mut(&mut d, 0, count * p);
                         gpu.stream().zero(&mut dc)?;
-                        launch::gather_d_block(
+                        launch::gather_d_strings(
                             gpu,
                             n,
                             (alpha, beta),
@@ -787,7 +787,7 @@ impl Sigma<'_> {
                             block as i32,
                         )?;
                     }
-                    launch::sigma_from_g_block(
+                    launch::sigma_from_g_strings(
                         gpu,
                         n,
                         (alpha, beta),

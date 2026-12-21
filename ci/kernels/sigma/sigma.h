@@ -159,13 +159,14 @@ fb_launch_status fb_ci_sigma_from_g(wwr_stream stream, bool symmetric, int32_t n
 /// alpha_per, beta_per, row_begin or rows, rows that end past the block's,
 /// or a null pointer; nothing for no rows; otherwise the launch's status.
 /// Launch errors only.
-fb_launch_status fb_ci_gather_d_block(wwr_stream stream, bool symmetric, bool beta_major, int32_t n,
-                                      int32_t n_alpha, int32_t n_beta, const uint64_t *alpha_links,
-                                      int32_t alpha_per, const uint64_t *beta_links,
-                                      int32_t beta_per, int32_t first, int32_t count,
-                                      int32_t row_begin, int32_t rows, const double *c, double *d);
+fb_launch_status fb_ci_gather_d_strings(wwr_stream stream, bool symmetric, bool beta_major,
+                                        int32_t n, int32_t n_alpha, int32_t n_beta,
+                                        const uint64_t *alpha_links, int32_t alpha_per,
+                                        const uint64_t *beta_links, int32_t beta_per, int32_t first,
+                                        int32_t count, int32_t row_begin, int32_t rows,
+                                        const double *c, double *d);
 
-/// Add to sigma what the G of one string block (fb_ci_gather_d_block's,
+/// Add to sigma what the G of one string block (fb_ci_gather_d_strings's,
 /// strings first to first + count - 1) serves, on stream, in doubles. g is
 /// the block's count n_minor rows x (n_pairs + 1), column-major at leading
 /// dimension count n_minor, its columns fb_ci_sigma_from_g's. A determinant
@@ -184,15 +185,15 @@ fb_launch_status fb_ci_gather_d_block(wwr_stream stream, bool symmetric, bool be
 /// thread a row of sigma, each writing its own element alone.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for a shape, a
-/// block or a layout as fb_ci_gather_d_block refuses, a vector of more than
+/// block or a layout as fb_ci_gather_d_strings refuses, a vector of more than
 /// 2^31 - 1 rows, or a null pointer; otherwise the launch's status. Launch
 /// errors only.
-fb_launch_status fb_ci_sigma_from_g_block(wwr_stream stream, bool symmetric, bool beta_major,
-                                          int32_t n, int32_t n_alpha, int32_t n_beta,
-                                          const uint64_t *alpha_links, int32_t alpha_per,
-                                          const uint64_t *beta_links, int32_t beta_per,
-                                          int32_t first, int32_t count, double e_core,
-                                          const double *c, const double *g, double *sigma);
+fb_launch_status fb_ci_sigma_from_g_strings(wwr_stream stream, bool symmetric, bool beta_major,
+                                            int32_t n, int32_t n_alpha, int32_t n_beta,
+                                            const uint64_t *alpha_links, int32_t alpha_per,
+                                            const uint64_t *beta_links, int32_t beta_per,
+                                            int32_t first, int32_t count, double e_core,
+                                            const double *c, const double *g, double *sigma);
 
 /// diag(H) of the n_alpha n_beta determinants, on stream, in doubles, by
 /// Slater-Condon's rule over each determinant's occupied spin orbitals,
