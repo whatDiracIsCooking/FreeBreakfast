@@ -1,5 +1,5 @@
 //! A step's scratch for one body: the [`Layout`] `mem_budget` and the
-//! body share, the [`Lease`] the wrapper lends, and the tenants carved from it.
+//! body share, the [`Lease`] the wrapper lends, and the scratch carved from it.
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -11,14 +11,15 @@ use fb_core::{eq, le, lt};
 
 use crate::budget::Kind;
 use crate::budget::buffers::{DeviceBuf, HeapSlab, Plain};
+use crate::budget::carve_set::CarveSet;
 use crate::budget::ledger::{Ledger, locked};
 use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
 
-/// A tenant's place in a layout: `len` elements of `T` at a byte offset of
+/// A slice's place in a layout: `len` elements of `T` at a byte offset of
 /// the bytes the layout lays out, a step's region or an `Output`'s buffer.
-/// Made by a [`Layout`]; taken by a lease's carve ([`Lease::device`],
-/// [`Lease::pinned`]) and borrowed by a buffer's
-/// ([`DeviceBuf::tenant`](crate::budget::DeviceBuf::tenant),
+/// Made by a [`Layout`]; taken by a lease's carve of scratch
+/// ([`Lease::device`], [`Lease::pinned`]) and borrowed by a buffer's carve
+/// of a tenant ([`DeviceBuf::tenant`](crate::budget::DeviceBuf::tenant),
 /// [`PinnedBuf::tenant`](crate::budget::PinnedBuf::tenant)). Neither `Copy`
 /// nor `Clone`, so a lease carves it once.
 #[derive(Debug)]
@@ -41,13 +42,13 @@ impl<T> Span<T> {
         self.len == 0
     }
 
-    /// The byte past the tenant's last: no overflow, since its layout
+    /// The byte past the slice's last: no overflow, since its layout
     /// checked it.
     pub(crate) fn end(&self) -> usize {
         self.offset + self.len * size_of::<T>()
     }
 
-    /// The same tenant `by` bytes further on: its place in an allocation
+    /// The same slice `by` bytes further on: its place in an allocation
     /// whose buffer starts there.
     pub(crate) fn shifted(&self, by: usize) -> Span<T> {
         Span {
@@ -73,7 +74,7 @@ impl Layout {
         Layout::default()
     }
 
-    /// The next tenant: `len` elements of `T`, at the next 64-byte boundary.
+    /// The next slice: `len` elements of `T`, at the next 64-byte boundary.
     ///
     /// # Panics
     /// If the layout's end passes `isize::MAX` bytes.
@@ -151,19 +152,19 @@ pub(crate) struct LeaseRegion {
 /// }
 /// ```
 ///
-/// A step holds one lease at a time ([`Ledger::lease`]), and two tenants
-/// carved from it never meet: each carve is recorded, always on, so two
+/// A step holds one lease at a time ([`Ledger::lease`]), and two scratch
+/// slices carved from it never meet: each carve is recorded, always on, so two
 /// layouts over one region cannot hand out the same bytes twice.
 pub struct Lease<'r> {
     pub(crate) ledger: &'r Ledger,
     pub(crate) step: String,
     pub(crate) regions: Vec<LeaseRegion>,
-    /// The byte ranges carved so far, by gpu and kind.
-    pub(crate) carved: Mutex<Vec<(usize, Kind, usize, usize)>>,
+    /// The byte ranges carved so far, a record by gpu and kind.
+    pub(crate) carved: Mutex<Vec<(usize, Kind, CarveSet)>>,
 }
 
 // SAFETY: a lease is addresses and a record behind a `Mutex`; a step's
-// inner tasks carve disjoint tenants of it from several threads, and the
+// inner tasks carve disjoint scratch from it from several threads, and the
 // record keeps them disjoint.
 unsafe impl Send for Lease<'_> {}
 // SAFETY: as above.
@@ -224,19 +225,19 @@ impl Lease<'_> {
 
     /// Set every byte of every host-addressable region to `0xFF`: NaN as an
     /// `f64`, -1 as an `i32`. The wrapper's test-mode fill, before any
-    /// tenant is carved; the device regions of a real plan are filled on
+    /// scratch is carved; the device regions of a real plan are filled on
     /// the step's stream.
     pub(crate) fn fill_host(&mut self) {
         for r in self.regions.iter().filter(|r| r.host) {
             // SAFETY: the region is `bytes` of host memory, this step's for
-            // a run that has not started, and `&mut self` means no tenant
+            // a run that has not started, and `&mut self` means no scratch
             // carved from it is alive.
             unsafe { std::ptr::write_bytes(r.ptr, 0xFF, r.bytes) };
         }
     }
 
     /// Enqueue the test-mode fill of the step's device region on `gpu` on
-    /// `stream`, every byte `0xFF`, before any tenant is carved: the device
+    /// `stream`, every byte `0xFF`, before any scratch is carved: the device
     /// half of [`Lease::fill_host`], which fills a host-backed plan's
     /// device regions itself, so nothing is enqueued for one. The wrapper
     /// forks the step's other streams from `stream`, and joins it into the
@@ -257,7 +258,7 @@ impl Lease<'_> {
         let Some(r) = self.region(gpu, Kind::Device).filter(|r| !r.host) else {
             return Ok(());
         };
-        // The step's whole region, a tenant of no one: `&mut self` means
+        // The step's whole region, carved by no one: `&mut self` means
         // nothing has been carved from it for this run.
         let mut whole = DeviceScratch::<u8> {
             ptr: r.ptr,
@@ -268,37 +269,40 @@ impl Lease<'_> {
         stream.fill(&mut whole, 0xFF)
     }
 
-    /// Where tenant `span` of `gpu`'s `kind` starts, its bytes recorded as
+    /// Where scratch `span` of `gpu`'s `kind` starts, its bytes recorded as
     /// carved.
     ///
     /// # Panics
-    /// If the span meets a tenant already carved from the lease.
+    /// If the span meets scratch already carved from the lease.
     fn carve<T>(&self, gpu: usize, kind: Kind, span: &Span<T>) -> *mut T {
         if span.len == 0 {
             return std::ptr::NonNull::dangling().as_ptr();
         }
         let (begin, end) = (span.offset, span.end());
         let mut carved = locked(&self.carved);
-        if let Some(&(_, _, b, e)) = carved
-            .iter()
-            .find(|&&(g, k, b, e)| g == gpu && k == kind && begin < e && b < end)
-        {
+        let i = match carved.iter().position(|&(g, k, _)| g == gpu && k == kind) {
+            Some(i) => i,
+            None => {
+                carved.push((gpu, kind, CarveSet::default()));
+                carved.len() - 1
+            }
+        };
+        if let Err((b, e)) = carved[i].2.insert((begin, end)) {
             panic!(
                 "step '{}' carves bytes {begin}..{end} of its {kind:?} scratch on gpu {gpu}, \
                  which meet the tenant already carved at {b}..{e}",
                 self.step
             );
         }
-        carved.push((gpu, kind, begin, end));
         let region = self.region(gpu, kind).expect("the span is within a region");
         // In range: the contract keeps the span inside the region.
         region.ptr.wrapping_add(begin).cast()
     }
 
-    /// The tenant `span` of the step's device scratch on `gpu`.
+    /// The scratch `span` of the step's device region on `gpu`.
     ///
     /// # Panics
-    /// If the span meets a tenant already carved from this lease.
+    /// If the span meets scratch already carved from this lease.
     #[requires(
         le!(span.end(), self.bytes(gpu, Kind::Device)),
         "a run carves what its mem_budget declared: the two come from one layout"
@@ -311,7 +315,7 @@ impl Lease<'_> {
         // (`fb_core::pack::pack`), and a finished node is finished device
         // work, its locks released only after the wrapper's step-end sync,
         // so while this lease lives no other step touches these bytes.
-        // Within the step, `carve` keeps the tenants apart.
+        // Within the step, `carve` keeps its scratch apart.
         DeviceScratch {
             ptr: self.carve(gpu, Kind::Device, &span),
             len: span.len,
@@ -320,12 +324,12 @@ impl Lease<'_> {
         }
     }
 
-    /// The tenant `span` of the step's pinned scratch on `gpu`: a slice
+    /// The scratch `span` of the step's pinned region on `gpu`: a slice
     /// for the host, and the host end of a copy. Its contents on entry are
     /// undefined, and plain data.
     ///
     /// # Panics
-    /// If the span meets a tenant already carved from this lease.
+    /// If the span meets scratch already carved from this lease.
     #[requires(
         le!(span.end(), self.bytes(gpu, Kind::Pinned)),
         "a run carves what its mem_budget declared: the two come from one layout"
@@ -340,10 +344,7 @@ impl Lease<'_> {
     }
 }
 
-/// A tenant of a step's device scratch, for the length of its body.
-/// Tenant types are named by kind, then home: `…Scratch` a lease's, as
-/// this and [`PinnedScratch`]; `…Tenant` an `Output` buffer's
-/// ([`DeviceTenant`](crate::budget::DeviceTenant)).
+/// Scratch of a step's device region, held until the body ends.
 pub struct DeviceScratch<'a, T> {
     ptr: *mut T,
     len: usize,
@@ -351,7 +352,7 @@ pub struct DeviceScratch<'a, T> {
     life: PhantomData<&'a mut [T]>,
 }
 
-// SAFETY: device memory is not tied to a host thread, and the tenant is
+// SAFETY: device memory is not tied to a host thread, and the scratch is
 // this one's alone.
 unsafe impl<T: Send> Send for DeviceScratch<'_, T> {}
 
@@ -360,7 +361,7 @@ impl<T: Plain> DeviceScratch<'_, T> {
     /// only.
     pub fn host(&mut self) -> Option<&mut [T]> {
         // SAFETY: host memory of a host-backed plan, `len` plain elements
-        // (filled when made or by a run before), the tenant this one's
+        // (filled when made or by a run before), the scratch this one's
         // alone, and `&mut self` its one user.
         self.host
             .then(|| unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) })
@@ -368,7 +369,7 @@ impl<T: Plain> DeviceScratch<'_, T> {
 }
 
 // SAFETY: `len` elements of the step's region, live while the lease is,
-// apart from every other tenant (`Lease::carve`) and the region of every
+// apart from all other scratch (`Lease::carve`) and the region of every
 // step that may run at once with this one (the closure and the locks).
 unsafe impl<T> DeviceSlice<T> for DeviceScratch<'_, T> {
     fn as_ptr(&self) -> *const T {
@@ -387,10 +388,10 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceScratch<'_, T> {
     }
 }
 
-/// A tenant of a step's pinned scratch, for the length of its body: a
+/// Scratch of a step's pinned region, held until the body ends: a
 /// host slice, and the host end of a copy, taken by value as a
 /// [`PinnedBuf`](crate::budget::PinnedBuf) is. A copy's `Pending` dropped
-/// unsynced leaks it at no cost: its bytes stay carved, so no tenant meets them,
+/// unsynced leaks it at no cost: its bytes stay carved, so no scratch meets them,
 /// until the lease drops after the step-end sync.
 pub struct PinnedScratch<'a, T> {
     ptr: *mut T,
@@ -398,7 +399,7 @@ pub struct PinnedScratch<'a, T> {
     life: PhantomData<&'a mut [T]>,
 }
 
-// SAFETY: as `&mut [T]` moves when `T: Send`: the tenant is this one's.
+// SAFETY: as `&mut [T]` moves when `T: Send`: the scratch is this one's.
 unsafe impl<T: Send> Send for PinnedScratch<'_, T> {}
 // SAFETY: as `&mut [T]` is shared when `T: Sync`.
 unsafe impl<T: Sync> Sync for PinnedScratch<'_, T> {}
@@ -407,7 +408,7 @@ impl<T: Plain> Deref for PinnedScratch<'_, T> {
     type Target = [T];
     fn deref(&self) -> &[T] {
         // SAFETY: `len` plain elements of host memory, filled when made,
-        // this tenant's alone while the lease lives.
+        // this scratch's alone while the lease lives.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 }
@@ -420,7 +421,7 @@ impl<T: Plain> DerefMut for PinnedScratch<'_, T> {
 }
 
 // SAFETY: `len` elements of host memory, live while the lease is and
-// reached only through this tenant (`Lease::carve` hands its bytes out
+// reached only through this scratch (`Lease::carve` hands its bytes out
 // once). One never dropped leaves them carved, so reached by no one, until
 // the lease drops, which the step wrapper does only after its step-end
 // sync has finished the step's device work (`docs/memory.md`, "Step
