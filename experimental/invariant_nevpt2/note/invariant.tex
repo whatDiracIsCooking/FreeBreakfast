@@ -95,6 +95,9 @@ gradient have not been run.
   coupling (\S\ref{sec:gradient}), the separability argument
   (\S\ref{sec:sep}). The analytic nuclear gradient at equal, fixed unequal
   and dynamic weights (\S\ref{sec:nucgrad}), added 2026-12-21 and not run.
+  The analytic nuclear Hessian (\S\ref{sec:nuchess}), added the same
+  day and not run either: the frame as a gauge, the product of the block
+  solve, the lift on the union and the weights as a matrix function.
 \item \textbf{Read, not run.} The numbers in \S\ref{sec:cond} are the
   retired C++ tree's measurements on the conventional theory
   (\code{cpp-final:src/nevpt2/energy/README.md}); nothing was measured for
@@ -106,7 +109,7 @@ gradient have not been run.
   rotation of a degenerate inactive pair.
 \item \textbf{Not done.} No code in the tree, and no numbers of the RDM
   working equations (Eq.~\eqref{eq:uniform} through the builders) or of
-  the gradient and coupling.
+  the gradient, the coupling and the Hessian.
 \item \textbf{Read on 2026-12-16}, the three sources the first revision
   could not reach: Granovsky's note \cite{granovskynote} and Lang et al.\
   \cite{lang2020}, used above and in \S\ref{sec:setting}, and Shiozaki and
@@ -915,9 +918,9 @@ including those rotation terms; none of that is made redundant.
   the two checks.
 \item How the population of metric modes near the cut changes in the
   union, beyond the bound of Eq.~\eqref{eq:weyl}.
-\item The uniform theory's own second order: the Hessian-vector product of
-  the block solve, which inherits the kept span's rotation terms at size
-  $nd$.
+\item The uniform theory's own second order is \S\ref{sec:nuchess}; what
+  it leaves open is listed at its end, the kept span's rotation terms at
+  size $nd$ first.
 \item How much the off-root blocks change energies away from any crossing.
   Reynolds and Shiozaki report several percent in zero-field splittings
   between the two contraction schemes \cite{reynolds2018}; Park finds
@@ -1665,6 +1668,473 @@ Eq.~\eqref{eq:nac-tree} takes the same $q$, $u$ and $\vartheta$ and
 $d^{\mathrm{CSF}}$ and $d^{\mathrm{PT2}}$ take $u$ alone. A reference
 energy for the weights that is smooth at a crossing of the two lowest
 roots.
+
+%======================================================================
+\section{Analytic nuclear Hessians}
+\label{sec:nuchess}
+
+\S\ref{sec:nucgrad} is the first derivative of a QD state's energy. This
+section is the second, in the form the tree takes for the conventional
+theory (\code{docs/nevpt2\_hessian.md}, whose pieces are named here as it
+names them): the $2n+1$ form of the gradient's own Lagrangian along the
+parameter responses, with no multiplier response; the total tangent of the
+functional's inputs along each coordinate; the Hessian-vector product, the
+tangent of the gradient's adjoint; the skeleton, the rotation cross terms
+and the $\kappa_{oo}$ rows; and for a QD state the two terms of
+\code{nevpt2.tex}'s Eq.~\code{qd-hess}. What follows is what the uniform
+theory changes in each, at equal weights first. $q$ and $q'$ name nuclear
+coordinates, a dot a tangent along one. All of it is derived here and none
+of it has been run.
+
+\subsection{The frame is a gauge}
+\label{sec:nuchess-gauge}
+
+Let $c_M(R)$ be any frame of $P(R)$ that is smooth in the geometry. By
+Eq.~\eqref{eq:cov}, $\Heff$ in it is a smooth symmetric matrix whose
+eigenvalues are the QD energies, so for a simple $E_P$
+\begin{equation}
+  \frac{\mathrm d^2E_P}{\mathrm dq\,\mathrm dq'}
+  = \underbrace{R_P^\T\,\Heff_{qq'}\,R_P}_{\text{(i)}}
+  + \underbrace{2\sum_{Q\ne P}
+      \frac{h_{PQ,q}\,h_{PQ,q'}}{E_P - E_Q}}_{\text{(ii)}},
+  \qquad h_{PQ,q} = R_P^\T\,\Heff_q\,R_Q ,
+  \label{eq:hess-two}
+\end{equation}
+the derivatives of $\Heff$ taken in that frame. The sum does not depend on
+the frame; its two terms do. A second frame that turns against the first
+at first order, by an antisymmetric $\theta^q$, has
+$\Heff_q\to\Heff_q + [\Heff,\theta^q]$, and with
+$\phi^q = R^\T\theta^qR$
+\begin{align}
+  h_{PQ,q} &\to h_{PQ,q} + (E_P - E_Q)\,\phi^q_{PQ}, \notag\\
+  \text{(ii)} &\to \text{(ii)} + 2\sum_{Q\ne P}\Bigl[
+     h_{PQ,q}\,\phi^{q'}_{PQ} + \phi^q_{PQ}\,h_{PQ,q'}
+     + (E_P - E_Q)\,\phi^q_{PQ}\,\phi^{q'}_{PQ}\Bigr],
+  \label{eq:hess-gauge}
+\end{align}
+term (i) moving by the opposite amount.
+
+The conventional theory has one frame, the CASCI roots', because its
+functional is defined in no other. That frame turns as
+$\theta^q_{sr} = \dot h^q_{sr}/(E_r - E_s)$ (\code{nevpt2.tex}'s
+Eq.~\code{qd-theta}), which is the $1/\text{gap}$ of its couplings and,
+twice, the $1/\text{gap}^2$ of its Hessian. The uniform functional is
+defined in every frame (Eq.~\eqref{eq:frame}), so the frame is chosen:
+\begin{equation}
+  c_r(R) = e^{K(R)}\,c_r,\qquad
+  K = \sum_r\bigl(\xi_r\,c_r^\T - c_r\,\xi_r^\T\bigr),\qquad
+  \xi_r\perp P ,
+  \label{eq:chart}
+\end{equation}
+the tree's root-set exponential (its Eq.~\code{qd-K}) with every
+$\theta_{sr}$ left at zero. This is a chart of the Grassmannian about the
+point: $P(R)$ fixes $\xi(R)$, and the frame is as smooth as $P$ is, through
+a crossing of two reference roots. It is the parallel-transported frame of
+Eq.~\eqref{eq:nac} at first order, which is all that is read: the frame's
+second order within $P$ multiplies the pair source $\tau_{sr}$ of $E[W]$,
+and at $W = R_PR_P^\T$ that is zero (Eq.~\eqref{eq:tau}).
+
+\subsection{Term (i) at equal weights}
+\label{sec:nuchess-equal}
+
+Term (i) is the second derivative of $E[W]$ at fixed $W = R_PR_P^\T$ along
+the chart, and the Lagrangian of Eq.~\eqref{eq:L-equal} is stationary in
+everything the chart moves, so the $2n+1$ form holds with
+\[
+  x = (\kappa_{nr},\,\kappa_{oo},\,\{\xi_r\}),\qquad
+  \lambda = (Z,\,\{z_r\},\,z^c),\qquad
+  g = (g_{\mathrm{SA}},\,\{Q\,H\,c_r\},\,f^{\mathrm{SA}}_{oo}) .
+\]
+There is no pair multiplier and no pair parameter.
+
+\paragraph{The parameter response} is the tree's three blocks less the
+second.
+\begin{enumerate}
+\item CP-SA-CASSCF over $\kappa_{nr}$ and the $\xi_r$. The tree's solve
+  already leaves an equal pair's row out, and its columns serve every
+  state.
+\item No rotation. The numerator of Eq.~\code{qd-theta} stays, as the
+  tangent of an input:
+  \begin{equation}
+    \dot h^q_{KN} = \mel{c_K}{\dot H^q_{\mathrm{act}}}{c_N} ,
+    \label{eq:hdot}
+  \end{equation}
+  the active Hamiltonian's tangent along block~1 against the pair's
+  transition RDMs. $\xi$ adds nothing to it at eigenvectors, and
+  $\kappa_{oo}$ nothing.
+\item $\kappa_{oo}$ at $f^{\mathrm{SA}}$, unchanged: at equal weights
+  $\gamma_{\mathrm{SA}}$ does not see a rotation of the roots, made or not.
+\end{enumerate}
+The total tangent is $\mathbf t_q = (\dot h^{\mathrm{MO}}, \dot B,
+\{\dot c_r = \xi_r\})$ with both transforms, and $\dot h^q$ follows from
+it.
+
+\paragraph{The model-space Hamiltonian is one more slot.} Write the
+functional of Eq.~\eqref{eq:EW} as
+$E[W] = \operatorname{tr}(Wh) + \mathcal N(I, c, h)$,
+$\mathcal N = \sum_{MN}W_{MN}C_{MN} + \Phi^{\mathrm{SA}}$,
+$I = (h^{\mathrm{MO}}, B)$, with $h$ an input of the class solves in its
+own right (the resolvent's and the pencil's), and
+$h = h(I, c)$ put back by the chain rule. Then along the path
+\begin{equation}
+  \frac{\mathrm d^2E[W]}{\mathrm dq\,\mathrm dq'}
+  = \sum_{KN}V^0_{KN}\,
+      \frac{\mathrm d^2\mel{c_K}{H}{c_N}}{\mathrm dq\,\mathrm dq'}
+  + \bigl\langle\mathbf t_q,\,\mathcal N''\,\mathbf t_{q'}\bigr\rangle
+  + \text{skeleton} + \tau\kappa + \kappa\kappa ,
+  \label{eq:hess-chain}
+\end{equation}
+$V^0 = W + \bar h$ of Eq.~\eqref{eq:V0}.
+\begin{itemize}
+\item \textbf{The product} $\langle\mathbf t_q,\mathcal N''\mathbf
+  t_{q'}\rangle$ is the tree's QD product with a fourth slot. A direction
+  carries $\dot h$, symmetric and $n\times n$; it enters the solves'
+  tangents (\S\ref{sec:nuchess-product}); and the product answers it with
+  the tangent of $\bar h$, one more dot,
+  $\langle\dot h^q, \dot{\bar h}(\mathbf t_{q'})\rangle$. This is the
+  place the tree's dynamic weights give $\dot w$ and $\dot p$. The root
+  set's curvature is the tree's host term at $\theta = 0$,
+  $\tfrac12\{K_u, K_v\}c_r = -\tfrac12\sum_sc_s\,(\xi^u_s\!\cdot\xi^v_r
+  + \xi^v_s\!\cdot\xi^u_r)$.
+\item \textbf{The transition functional}
+  $\mathcal T_V = \sum_{KN}V_{KN}\mel{c_K}{H}{c_N}$ at $V^0$ takes the
+  place of the tree's $E_\rho$ and of $\zeta$'s term together. It is
+  energy-like and not stationary, so its share is its three places:
+  $L_{qq'}$, the explicit second derivative at $\gamma^V$ and $\Gamma^V$;
+  $L_{qx}$, the CP right-hand side at $V$ against $x_{q'}$, both orders;
+  $L_{xx}$, the unreduced coupled product at $V$. The tree has both
+  halves: $E_\rho$'s three places at $\rho = \operatorname{diag}V^0$, as a
+  sum of the roots' one-hot pieces since the entries of
+  $\operatorname{diag}V^0$ need not be positive, and $\zeta$'s three shares
+  at $\zeta_{sr}\to2V^0_{sr}$ (Eq.~\eqref{eq:zeta-bar}). Here the second
+  is a finite bar and no quotient.
+\item \textbf{The $Z$ terms} are the tree's three places at
+  $(Z, \{z_r\})$, with an $x$ that carries no pair rotation.
+\item \textbf{The skeleton, $\tau\kappa$, $\kappa\kappa$ and the
+  $\kappa_{oo}$ rows} are the tree's at $\mathcal N$'s adjoint
+  $(\bar h^{\mathrm{MO}}, \Lambda, X)$ of \S\ref{sec:nucgrad-pass}.
+\end{itemize}
+
+\subsection{The product of the block solve}
+\label{sec:nuchess-product}
+
+Write Eq.~\eqref{eq:sylv} as $\mathcal L_t[T_t] = -B_t$,
+$\mathcal L_t[T] = (\bA + \Delta_t\bS)\,T - \bS\,T\,h$. Along a direction
+$u$ of the solve's inputs $(\bA, \bS, B_t, \Delta_t, h)$ the operator's
+tangent is
+\begin{equation}
+  \dot{\mathcal L}^u_t[T] = \bigl(\dot{\bA} + \dot\Delta_t\,\bS
+     + \Delta_t\,\dot{\bS}\bigr)\,T - \dot{\bS}\,T\,h - \bS\,T\,\dot h ,
+\end{equation}
+and the two solutions of \S\ref{sec:nucgrad-pass} answer through the one
+operator:
+\begin{equation}
+  \mathcal L_t[\dot T^u_t] = -\dot B^u_t - \dot{\mathcal L}^u_t[T_t],
+  \qquad
+  \mathcal L_t[\dot{\tilde T}^u_t]
+     = -\dot B^u_t\,W - \dot{\mathcal L}^u_t[\tilde T_t] .
+  \label{eq:sylv-tan}
+\end{equation}
+$\mathcal H$ of Eq.~\eqref{eq:hyll} is stationary in $T_t$ and
+$\tilde T_t$ and at most bilinear in the inputs at fixed amplitudes, so
+the second derivative of a class's share of $\sum W_{MN}C_{MN}$ along $u$
+and $v$ is
+\begin{align}
+  \mathcal C_{uv} = c\sum_t\Bigl[\;
+   &\dot\Delta^u_t\operatorname{tr}\bigl(\tilde T_t^\T\dot{\bS}^vT_t\bigr)
+    - \operatorname{tr}\bigl(\tilde T_t^\T\dot{\bS}^uT_t\,\dot h^v\bigr)
+    + (u\leftrightarrow v) \notag\\
+   &- \operatorname{tr}\bigl(\dot{\tilde T}^{u\,\T}_t\,
+         \mathcal L_t[\dot T^v_t]\bigr)
+    - \operatorname{tr}\bigl(\dot{\tilde T}^{v\,\T}_t\,
+         \mathcal L_t[\dot T^u_t]\bigr)\Bigr] ,
+  \label{eq:hess-class}
+\end{align}
+symmetric in $u$ and $v$ because $\mathcal L_t$ is self-adjoint. What the
+product returns is the same thing as tangents of the bars: each bar of
+Eq.~\eqref{eq:bars} is a product of $T_t$, $\tilde T_t$ and the inputs,
+and its tangent is the product rule over them, for instance
+$\dot{\bar B}_t = c\,(\dot T_tW + \dot{\tilde T}_t)$ and
+$\dot{\bar h}^{(\text{res})} = -c\sum_t\operatorname{sym}\bigl(
+\dot T_t^\T\bS\,\tilde T_t + T_t^\T\dot{\bS}\,\tilde T_t
++ T_t^\T\bS\,\dot{\tilde T}_t\bigr)$; Eq.~\eqref{eq:bars2} then gives
+$\dot{\bar{\bK}}$, $\dot{\bar{\bS}}$ and
+$\dot{\bar h}^{(\text{pencil})}$ with $\dot h$ in the product rule too.
+
+\paragraph{In the eigen frame} Eq.~\eqref{eq:sylv-tan} is a division in
+the pencil's basis,
+\begin{equation}
+  \dot a^N_{t\lambda} = -\,\frac{\bigl[u_\lambda^\T\bigl(\dot B_t
+       + \dot{\mathcal L}_t[T_t]\bigr)\bigr]_N}{D_{t\lambda} - E_N} ,
+\end{equation}
+and the same for $\dot{\tilde a}$: no derivative of $U$ or of $\omega$ is
+formed, a degenerate pair of $\omega_\lambda$ is harmless, and the
+off-diagonal $\dot h$ enters as a right-hand side, with no denominator of
+its own. The tangents of the blocks come from the builders' forward
+tangent, every ordered pair's, with $\dot{\bA} = \dot{\bK}
++ \operatorname{sym}\bigl(\dot{\bS}\,(h\otimes1_d)
++ \bS\,(\dot h\otimes1_d)\bigr)$; the reverse sweep is
+\S\ref{sec:nucgrad-pass}'s at the bars' tangents, plus every builder's
+adjoint at the fixed bars with one operand at its tangent, as in the tree.
+
+\paragraph{The kept span.} Eq.~\eqref{eq:hess-class} is at a fixed kept
+span of $\bS$. The span turns with $\dot{\bS}$, and that adds the terms
+the tree's PC product already carries, the span's Daleckii--Krein
+derivative, at size $nd$; they are not rederived here. The second
+derivative is that of the kept branch, and it inherits the tree's floor,
+$10^{-10}$ of $\sigma_1(\bS)$, and its refusal of a class kept below it.
+
+\subsection{The lift, once per class}
+\label{sec:nuchess-lift}
+
+A null vector $x$ of $\bS$ is a combination of internal functions that
+vanishes, $\sum_{M\mu}x_{M\mu}\,\hat\mu\ket{M} = 0$. Along a path it need
+not stay one: the combination becomes $s\,w + O(s^2)$, and the tree's
+lift matrix $L = \mathcal P\,(S'' - 2S'S^+S')\,\mathcal P$ on the null
+space gives
+\begin{equation}
+  x^\T L\,x = 2\,\bigl\lVert(1 - \Pi_{\cS})\,w\bigr\rVert^2 ,
+  \label{eq:lift}
+\end{equation}
+$\Pi_\cS$ the projector onto the class's span at the point: the mode
+rises as far as its first-order function leaves the span. Two things
+follow for the union.
+\begin{itemize}
+\item \textbf{It lifts no more than a root's own space.} For $x$
+  supported on root $M$, $\cS^M\subset\cS$ gives
+  $\ell_{\text{union}}\le\ell_M$, and a null mode of $S_M$ whose
+  first-order function another root already spans does not lift at all.
+  The cut is relative to $\sigma_1(\bS)\ge\sigma_1(S_M)$
+  (Eq.~\eqref{eq:weyl}), so the crossing distance
+  $s^* = \sqrt{2\,\text{cut}\,\sigma_1/\ell}$ is no shorter. The union's
+  null vectors that no single root has, dependencies between functions on
+  different roots, are not covered by this: the $nd$ less the active
+  space's dimension that exist at every geometry never lift, and the rest
+  have to be scored like any other.
+\item \textbf{No coupling fails one order early.} In the conventional
+  theory a lifted mode $\phi$ of ket $N$'s space can have
+  $\mel{\phi}{V}{M} = O(1)$ for another root, and $C_{MN}$ then misses a
+  piece of first order in the displacement (\code{nevpt2.tex}'s
+  Eq.~\code{qd-pcfail}), which term (ii) squares over a QD gap. In the
+  union the lifted function is $(1 - \Pi_\cS)\,w$, orthogonal to $\cS$ at
+  the point, and the class's part of $V\ket{M}$ lies in $\cS$ for every
+  root (\S\ref{sec:cond}). So $\mel{\phi}{V}{M} = O(s)$ for every $M$,
+  and every element of $C$ misses a piece of second order: the
+  single-state lift, in term (i), with nothing at first order for term
+  (ii) to read.
+\end{itemize}
+So the refusal is the tree's single-state one, $s^*$ under
+$10^{-3}$~bohr along a coordinate's own tangent, run on the one union
+per class where the tree runs it on every model state, and the tree's
+second pass, a direction at a time with pairs of coordinates as each
+other's partners, has nothing to catch.
+
+\subsection{Term (ii), and what divides}
+
+$h_{PQ,q}$ in the chart is $h^0_{PQ}$ of Eq.~\eqref{eq:nac-tree}: the
+gradient of \S\ref{sec:nucgrad-equal} at $W^{PQ} =
+\tfrac12(R_PR_Q^\T + R_QR_P^\T)$, of trace zero, so with the core off; one
+Z-vector and one derivative pass a pair, at the mix $V^0[W^{PQ}]$, with
+no $\zeta$ and no $d^{\mathrm{CAS}}$. $\tau_{sr}$ of $W^{PQ}$ is not zero
+(Eq.~\eqref{eq:tau}), and nothing needs it to be: the chart does not turn
+the pair. The closed forms of term (ii) and of $\mathrm dR_P$ are the
+tree's.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+small quantity & conventional Hessian & uniform, equal weights \\
+\midrule
+the QD gap $E_P - E_Q$ & $1/\text{gap}$, term (ii) & the same \\
+two reference roots $E_r - E_s$ & $1/\text{gap}^2$, $\theta^q$ twice
+   & none \\
+the ensemble's edge $E_{n+1} - E_n$ & $1/\text{gap}^2$ & the same \\
+an inactive gap $\eps_p - \eps_q$ & $1/\text{gap}^2$, $\kappa_{oo}$ twice
+   & the same \\
+a denominator $D_{t\lambda} - E_N$ & third power & the same, over the
+   union's $\omega_\lambda$ \\
+a metric mode near the cut & the lift, every model state
+   & the lift, the union \\
+\bottomrule
+\end{tabular}
+\end{center}
+The tree's refusals of two CASSCF roots within $10^{-8}\,E_h$ and of a
+rotation above 10 per bohr go with the second row. The others stand,
+PC's degenerate inactive pair among them.
+
+\subsection{Unequal and dynamic weights}
+\label{sec:nuchess-dw}
+
+The roots are read outside $\Heff$ through $\gamma_{\mathrm{SA}}$. In a
+frame that is
+\begin{equation}
+  \gamma_{\mathrm{SA}} = \sum_{KN}\varpi_{KN}\,\gamma^{(KN)},\qquad
+  \varpi = \sum_rw_r\,e_re_r^\T \ \text{in the eigen frame},
+  \label{eq:varpi}
+\end{equation}
+a symmetric matrix over the model space that transforms as $h$ does, and
+whose smoothness in $h$ decides everything below.
+
+\paragraph{Fixed unequal weights.} $\varpi$ is a sum of spectral
+projectors of $h$, one per group of roots of one weight. Within a group
+the frame is free and the chart is taken, with $\dot h$ in the slot;
+between two groups the reference fixes the frame, and the pair is the
+tree's rotation row of the CP solve, its $\theta^q_{sr}$ of order
+$1/\text{gap}$ and the Hessian's $L_{xx}$ of order $1/\text{gap}^2$. The
+multipliers are \S\ref{sec:nucgrad-fixed}'s, the mix
+Eq.~\eqref{eq:V-fixed}, and $x$ carries the rotations of the unequal
+pairs alone. As for the gradient, the divergence at a crossing of two
+roots of unequal weights is the reference's own.
+
+\paragraph{Dynamic weights, away from a crossing.} The tree's derivation
+(\code{docs/nevpt2\_hessian.md}, ``Dynamic weights'': the weights as
+parameters under $\omega = w(E)$, with a multiplier) uses nothing of the
+functional but the three facts of \S\ref{sec:nucgrad-dw}, so it carries
+over: every pair is a row of the CP solve, the frame is the eigen frame
+and $\dot h$ is diagonal, the tangent's weight slot is
+$\dot w^q = W'\,\mathrm dE/\mathrm dq$, the product answers it with
+$\dot p$, $E_\rho$'s three places become $\mathcal T_V$'s at the mix of
+Eq.~\eqref{eq:V-dw}, and the two rank-$n$ corrections in $W'$ and $W''$
+are the tree's at $a_r$ and $a_r + p_r$.
+
+\paragraph{Dynamic weights, through a crossing.} In that form every
+$\theta^q_{sr}$ grows as the inverse gap, compensated only in products.
+The form that stays finite is the chart's, with the weights a matrix
+function of $h$:
+\begin{equation}
+  \varpi = \frac{F}{\operatorname{tr}F},\qquad F = f\bigl(h - E_0\bigr) ,
+  \label{eq:varpi-dw}
+\end{equation}
+which is Eq.~\eqref{eq:varpi} in any frame. The weight slot becomes a
+matrix, and its first and second orders are the Daleckii--Krein forms, in
+the eigen frame and at fixed $E_0$
+\begin{equation}
+  \mathrm DF[u]_{rs} = f^{[1]}_{rs}\,u_{rs},\qquad
+  \mathrm D^2F[u,v]_{rs} = \sum_tf^{[2]}_{rts}\,
+     \bigl(u_{rt}v_{ts} + v_{rt}u_{ts}\bigr) ,
+  \label{eq:dk}
+\end{equation}
+$f^{[1]}$ and $f^{[2]}$ the first and second divided differences of
+$f(\cdot - E_0)$ over the roots' energies, then the quotient rule for
+$\operatorname{tr}F$ and the chain rule for $E_0$. $f^{[1]}$ over the
+normaliser is $\mathcal L_{rs}$ of Eq.~\eqref{eq:loewner} off the
+diagonal and $W'$'s own part on it; $f^{[2]}$ takes $W''$'s place. With
+$u = \dot h^q$ of Eq.~\eqref{eq:hdot}:
+\begin{itemize}
+\item the tangent's weight slot is $\dot\varpi^q$, $\gamma_{\mathrm{SA}}$
+  moving by $\sum_{KN}\dot\varpi_{KN}\gamma^{(KN)}$, and the product
+  answers with the tangent of $\mathcal P$ whole (Eq.~\eqref{eq:P}), its
+  off-diagonal with its diagonal;
+\item no pair is a row of the CP solve. Eliminated, the rows leave the
+  solve's operator with a rank-$n(n+1)/2$ term over the pairs' transition
+  gradients, weighted by $\mathrm D\varpi$, where the tree's has the
+  rank-$n$ $G\,W'G^\T$ over the roots'; Woodbury over the pairs. This is
+  Eq.~\eqref{eq:vartheta} once more, on the right-hand sides of the
+  coordinates;
+\item the two corrections are the tree's with $W'\to\mathrm D\varpi$,
+  $W''\to\mathrm D^2\varpi$, and the roots' first derivatives
+  $\mathrm dE_s/\mathrm dq$ replaced by the matrix $\dot h^q$.
+\end{itemize}
+
+\paragraph{How smooth that is.} As smooth as $\varpi(h)$, and for the
+tree's weights that depends on the pair.
+\begin{itemize}
+\item \textbf{Neither root the lowest.} $E_0$ is smooth there and
+  $f(h - E_0)$ is an analytic matrix function on the pair: the Hessian is
+  continuous through the crossing.
+\item \textbf{Two roots.} With $m = h - \tfrac12\operatorname{tr}h$ and
+  $g = E_1 - E_0 = \sqrt{2\operatorname{tr}m^2}$,
+  \begin{equation}
+    \varpi = \tfrac121 - \chi(g)\,m,\qquad
+    \chi(g) = \frac{1 - f(g)}{\bigl(1 + f(g)\bigr)\,g}
+            = \tfrac12\beta^2g + O(g^3) .
+    \label{eq:varpi-two}
+  \end{equation}
+  $\chi$ is odd in $g$, so $\varpi$ is $g\,m$ to leading order:
+  homogeneous of degree two in $m$ and no polynomial. It is once
+  differentiable with a bounded second derivative that depends on the
+  direction through the crossing. The energy reads $\varpi$ linearly,
+  through $\langle\mathcal P,\varpi\rangle$, so the gradient is continuous
+  (\S\ref{sec:nucgrad-dw}) and the Hessian is bounded on every side of
+  the crossing and has no value at it, the spread of order
+  $\beta^2\,\lVert\mathcal P\rVert\,\lvert\dot h^q\rvert\,
+  \lvert\dot h^{q'}\rvert$.
+  The reference's own $\sum_rw_rE_r$ is one order smoother, $g^3$.
+\item \textbf{Three or more roots, the two lowest crossing.} $E_0$
+  carries the cone's cusp into each higher root's weight, its second
+  derivative $2\sum_{t\ne0}u_{0t}v_{t0}/(E_0 - E_t)$ against
+  $f'(E_r - E_0)\ne0$: the Hessian diverges as $1/\text{gap}$, one power
+  under the conventional theory's.
+\end{itemize}
+All three are properties of $f$ and of referencing it to the lowest
+root. With weights that are an analytic matrix function of $h$ alone
+(the reference energy the ensemble's mean $\operatorname{tr}h/n$, say, or
+Boltzmann weights) $\varpi$ is analytic and the uniform Hessian is
+continuous through every crossing inside the ensemble; the conventional
+one is not, whatever the weights.
+
+\subsection{The algorithm, and what it costs}
+
+\begin{enumerate}
+\item The gradient's steps 1 to 5 at $W = R_PR_P^\T$
+  (\S\ref{sec:nucgrad}), keeping $T_t$ and $\tilde T_t$ in the pencil's
+  basis, the bars and the multipliers.
+\item The CP columns of the reference, once for every state;
+  $\dot h^q$; $\kappa_{oo}^q$; the total tangents $\mathbf t_q$.
+\item Per coordinate (or chunk of them), the product: the builders'
+  tangent over every ordered pair, Eqs.~\eqref{eq:sylv-tan} and
+  \eqref{eq:hess-class} per class, the reverse sweep.
+\item The skeleton, $\tau\kappa$, $\kappa\kappa$ and the $\kappa_{oo}$
+  rows at the adjoint; $\mathcal T_{V}$'s three places; the $Z$ terms.
+\item Term (ii): the $n - 1$ couplings $h^0_{PQ}$, a Z-vector and a
+  derivative pass each.
+\item The lift's score per class and coordinate, the gaps, and the sum.
+\end{enumerate}
+Against the conventional Hessian: step 3 is over $n^2$ ordered pairs
+where the conventional product's Dyall tangents are over $n$ roots, and
+its solves are at $nd$, the same $n^2$ as the energy's and the
+gradient's; every other step is the same size. Step 2 loses the
+rotations' closed form and step 6 the per-state lifts and their second
+pass.
+
+\subsection{Checks}
+
+\begin{enumerate}
+\item \textbf{The product of the solve}: Eq.~\eqref{eq:hess-class}
+  against second differences of the host prototype's block solve
+  (\code{uniform.py}), and the bars' tangents against differences of
+  Eq.~\eqref{eq:bars}, seeded, in each pair of inputs.
+\item \textbf{The slot}: $\dot h^q$ of Eq.~\eqref{eq:hdot} against
+  differences of $h$ in a chart frame, the displaced roots turned by the
+  orthogonal polar factor of their overlap with the reference roots.
+\item \textbf{The gauge}: terms (i) and (ii) in the chart and in the
+  eigen frame, away from a crossing: each differs by
+  Eq.~\eqref{eq:hess-gauge}, the sums agree.
+\item \textbf{The Hessian against differences} of the analytic gradient
+  of \S\ref{sec:nucgrad}, at equal, fixed unequal and dynamic weights,
+  away from any crossing; $\sum_P$ of term (ii) is zero.
+\item \textbf{Through the reference crossing} at equal weights with the
+  QD gap open: every part bounded, the Hessian continuous and equal to
+  differences on both sides, where the conventional one grows as
+  $1/\text{gap}^2$ and is refused.
+\item \textbf{The lift}: at a symmetric geometry,
+  $\ell_{\text{union}}\le\ell_M$ mode by mode (Eq.~\eqref{eq:lift}), and
+  no element of $C$ with a first-order piece from a dropped mode.
+\item \textbf{Dynamic weights at two roots}: the one-sided Hessians at
+  the crossing differ as Eq.~\eqref{eq:varpi-two} predicts, and agree
+  when the weights are a matrix function of $h$.
+\end{enumerate}
+
+\paragraph{Open.} The kept span's rotation terms at size $nd$, taken
+from the tree and not rederived. Whether a null vector of the union that
+no single root has can lift, and how often. The closed form of
+$\mathrm D^2\varpi$ with $E_0$'s share, and the eliminated CP operator
+over the pairs, against the tree's rows at a gap where both are well
+conditioned. Fixed unequal weights with a group of equal ones: the chart
+inside the group beside the rows between groups, in one solve. SC: the
+analogue of \S\ref{sec:sc} has a per-tuple $n\times n$ pencil, and its
+empty perturbers, partners and mixing step are not looked at here.
 
 %======================================================================
 \begin{thebibliography}{99}
