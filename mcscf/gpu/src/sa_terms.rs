@@ -127,7 +127,7 @@ use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
@@ -785,7 +785,9 @@ impl Tenants<'_> {
     /// at a least holding the three calls'; its passes are over every GPU
     /// with the GPU guards and the manager's in `held`, the rest on gpu0's
     /// stream and the host. The host's one-electron, overlap and metric
-    /// terms at the pieces' D^AO, W and W_PQ are the caller's.
+    /// terms at the pieces' D^AO, W and W_PQ are the caller's. Its scopes,
+    /// under the caller's: `kappa`, `rotated fock` holding the runs', then
+    /// `rotated connection` and `rotated explicit`.
     ///
     /// # Errors
     /// The parts' (`Unsupported` for a basis past the derivative kernels,
@@ -856,6 +858,7 @@ impl Tenants<'_> {
             .z
             .as_mut()
             .expect("the spans were laid out with Spans::with_z");
+        let kappa_scope = scope!("kappa");
         {
             // K from z's pairs; γ̄ and Γ̄ read back.
             let gpu = held.gpu(GPU0);
@@ -869,7 +872,9 @@ impl Tenants<'_> {
             h_rdms[a2..a2 + a4].copy_from_slice(&io[..a4]);
             *h_io = Some(io);
         }
+        drop(kappa_scope);
         let k = part(&*kappa, 0, m2);
+        let rotated = scope!("rotated fock");
         let mut start = 0;
         while start < n_atom {
             let run = start..(start + atoms).min(n_atom);
@@ -886,7 +891,9 @@ impl Tenants<'_> {
             )?;
             start = run.end;
         }
+        drop(rotated);
         let (gamma, gamma2) = h_rdms[..a2 + a4].split_at(a2);
+        let stage = scope!("rotated connection");
         connection.rotated(
             manager,
             (dims, bases.0),
@@ -899,6 +906,8 @@ impl Tenants<'_> {
             k,
             into_connection,
         )?;
+        drop(stage);
+        let _stage = scope!("rotated explicit");
         explicit.rotated(
             manager,
             (dims, bases),
@@ -929,7 +938,8 @@ impl Tenants<'_> {
     /// operator's layout on the host, and `(s_x, h_x)` and `m1` as
     /// [`Self::z_o`]'s. The step folds them into its one explicit pass
     /// beside root I's densities (`docs/casscf_hessian.md`, "The
-    /// state-averaged Hessian").
+    /// state-averaged Hessian"). Its scopes, under the caller's: each
+    /// sign's `rdms` and `fock`, then its runs' own.
     ///
     /// # Errors
     /// The parts' (`Unsupported` for a basis past the derivative kernels,
@@ -1057,6 +1067,7 @@ impl Tenants<'_> {
         }
         for (k, sign) in [1.0, -1.0].into_iter().enumerate() {
             {
+                let _stage = scope!("rdms");
                 let gpu = held.gpu(GPU0);
                 let mut io = home(h_io, "uploads'");
                 for ((to, x), d) in io[..lr].iter_mut().zip(c).zip(dc.iter()) {
@@ -1087,6 +1098,7 @@ impl Tenants<'_> {
                 generalized: part_mut(generalized, 0, m2),
                 gradient: part_mut(gradient, 0, count),
             };
+            let stage = scope!("fock");
             let io = home(h_io, "Fock's read");
             let (_, io) = fock::build(
                 manager,
@@ -1100,6 +1112,7 @@ impl Tenants<'_> {
                 &mut fock_at,
             )?;
             *h_io = Some(io);
+            drop(stage);
             let at = Point {
                 c: point.c,
                 h: point.h,

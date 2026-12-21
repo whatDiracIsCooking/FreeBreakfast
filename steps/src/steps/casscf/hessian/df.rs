@@ -231,8 +231,10 @@ impl Step<MainBus> for DfHessian<Casscf> {
     /// explicit pass gives E_ρ's E_xy with the Z terms' L_AB folded in, and
     /// after it ζ's skeleton and mixed shares
     /// ([`body_with_zeta`](fb_mcscf::df_hessian::body_with_zeta)); the
-    /// root's Θ stack is laid out over every pair after it. Its scopes `integrals`, `derivative`, `field`, `explicit`
-    /// and `connection`, and beside a QD `[nevpt2]` `zeta`.
+    /// root's Θ stack is laid out over every pair after it. Its scopes
+    /// `integrals`, `derivative`, `field`, `explicit` and `connection`, a
+    /// state average's root's `explicit` holding `z_c`, `connection` and
+    /// `z_o`, and beside a QD `[nevpt2]` `zeta`.
     ///
     /// # Errors
     /// `Numerical` for a pair of equal weights under 1e-8 hartree apart

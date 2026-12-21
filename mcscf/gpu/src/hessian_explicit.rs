@@ -68,7 +68,7 @@ use fb_core_gpu::device::{
     wwr_blas_fill_mode, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 
 use crate::gradient::{self, whole};
@@ -1006,7 +1006,10 @@ impl Tenants<'_> {
     /// The manager is made at a least holding [`rotated_least`]'s: the
     /// transform of C by C_occ and the passes over the widened store are
     /// the Lagrangian gradient's shapes, and the base's pass takes two
-    /// pairs of sides.
+    /// pairs of sides. Its scopes, under the caller's, its pieces in order:
+    /// `densities`, `vectors`, `store` (holding the fit's), `sides`, the
+    /// passes' own, `active pairs`, `r gauge` and `gram`, each but the
+    /// last a stage over gpu0's stream.
     ///
     /// # Errors
     /// [`Self::build`]'s.
@@ -1176,6 +1179,7 @@ impl Tenants<'_> {
         let c_act_orbitals = part(&c, n * nc, n * a);
         let c_occ = part(&c, 0, n * o);
 
+        let stage = scope!("densities");
         // 1. On gpu0: K's host end, C̃_occ = C K_occ and P± = C_occ ±
         //    C̃_occ; D_c, D̄_a and the side D_c + 2 D̄_a; D_cL, D_aL and the
         //    side D_cL + 2 D_aL; C_occ G at ω = 1; the metric's factor.
@@ -1370,6 +1374,8 @@ impl Tenants<'_> {
             k
         };
 
+        stage.end([held.gpu(GPU0).stream()])?;
+        let stage = scope!("vectors");
         // 2. The fitted vectors: d_c, d̄_a, d_cL, d_aL, then the pairs'
         //    d_aL + d_cL and d_c + d̄_a, and the sides' d_c + 2 d̄_a and
         //    d_cL + 2 d_aL; with a base, d_b, its pair's d_c + d_b merged
@@ -1441,6 +1447,8 @@ impl Tenants<'_> {
         let (d_c, d_sa, d_cl, d_al, d_b) = (&*d_c, &*d_sa, &*d_cl, &*d_al, &*d_b);
         let (v1, v3, v_side, v_side_l, v_side_b) = (&*v1, &*v3, &*v_side, &*v_side_l, &*v_side_b);
 
+        stage.end([held.gpu(GPU0).stream()])?;
+        let stage = scope!("store");
         // 3. T^w, the widened store at the base's functional (a zero one
         //    without) and (γ̄, Γ̄) with K folded in, fitted in place with
         //    its Wᴷ, then the pairs' Wᴶ onto it, the base's (d_c + d_b,
@@ -1467,6 +1475,8 @@ impl Tenants<'_> {
             gradient::add_coulomb_weight(w, q, &[(d_c, d_b)]);
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
+        let stage = scope!("sides");
         // 4. The exchange sides' slabs, `(Q, i, p)` at `Q + n_aux (i +
         //    n_core p)`, fitted by L⁻ᵀ: c′ of (C_core, C_occ)'s pairs,
         //    `T′_ip = Σ_r K_ri T_pr + K_rp T_ir`, and c G, `(T G)_ip`, from
@@ -1539,6 +1549,7 @@ impl Tenants<'_> {
             base_partner_side = turn_read!(gpu.stream().download(base_partner_side, &core)?)?;
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
         // 5. The two passes: the widened store's columns `[0, cut)` with
         //    the first two pairs and P₊'s cross, the base's pair of sides
         //    beside it, `[cut, n_mo)` with the other two and P₋'s, the
@@ -1662,6 +1673,7 @@ impl Tenants<'_> {
         *h_base_side = Some(base_side);
         *h_base_partner_side = Some(base_partner_side);
 
+        let stage = scope!("active pairs");
         // 6. The active pairs fitted, c_aa = L⁻ᵀ T_aa, and the rotated
         //    ones, `c_X = L⁻ᵀ T_X`, `(T_X)_ut = Σ_r K_r,t T_ur`, both
         //    `(Q, u, t)` at `Q + n_aux (u + n_act t)` as the derivative's
@@ -1697,6 +1709,8 @@ impl Tenants<'_> {
         }
         *h_kappa = Some(k);
 
+        stage.end([held.gpu(GPU0).stream()])?;
+        let stage = scope!("r gauge");
         // 7. Every coordinate's r-gauge block over (C_act, C_act) and X's
         //    over (C̃_act, C_act).
         let c_tilde_act = part(&c_tilde, n * nc, n * a);
@@ -1716,6 +1730,8 @@ impl Tenants<'_> {
             )?;
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
+        let _gram = scope!("gram");
         // 8. G = ⟨X^x, r^y Γ̄⟩, and the piece 2 (G + Gᵀ).
         let gpu = held.gpu(GPU0);
         let mut up = home(h_gamma2, "Γ");
