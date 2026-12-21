@@ -342,6 +342,24 @@ gives the most fp32 sweeps a batch
 (`HessianResponseOutput::fp32_sweeps`). Why 1e-7, and what it buys at
 gly5, is "fp32 early sweeps".
 
+**The inner-outer recurrence** (#3190's, from #3192's verdict) is
+`fb_recipes::pcg`'s flexible solve, `Solver::solve_flexible` over
+`Pcg::flexible`'s layout (`recipes/gpu/src/pcg.rs`, "Flexible"; Notay,
+SIAM J. Sci. Comput. 22, 1444 (2000)): an outer conjugate gradient on the
+exact product from U = 0, Polak-Ribière β, a column dropped once its
+recurrence residual is at or under the tolerance and one closing exact
+product over every column for the true residuals; its preconditioner the
+lockstep solve above from zero on a cheaper inner operator the caller
+gives, under the floored `(ε_a − ε_i)⁻¹`, each column stopped at a fraction
+of its outer residual's norm (1e-2 in the prototype,
+`experimental/optimize_nuclear_hessian`, "Inner-outer"), its products in
+the precision the caller asks. The outer reaches the tolerance by the
+exact product whatever the inner operator screens or rounds away, and
+both levels' sweeps and product-columns by precision come back
+(`FlexibleCounts`), as the prototype counted them. The recipe is
+operator-agnostic: the kept-exchange operator and the step's wiring are
+#3559 and #3560.
+
 All `3 n_atom` coordinates are solved. Taking one atom's responses as
 minus the others' would save three columns and make the sum rule over the
 second index hold by construction, which gives up a check for little.

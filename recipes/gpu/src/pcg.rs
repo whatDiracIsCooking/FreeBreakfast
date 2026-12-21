@@ -75,6 +75,29 @@
 //! the window are the group's W; a group with no column, or a window
 //! under m vectors, harvests none, and the counts say so.
 //!
+//! **Flexible** ([`Solver::solve_flexible`] over [`Pcg::flexible`]'s
+//! layout; Notay, SIAM J. Sci. Comput. 22, 1444 (2000)). An outer
+//! recurrence on the exact operator whose preconditioner is itself a
+//! solve: a lockstep PCG from zero on an inner operator the caller
+//! gives, an approximation of A that is cheaper (fp32, or screened),
+//! under the caller's diagonal, as above. A preconditioner that changes from
+//! sweep to sweep breaks the residuals' M-orthogonality the plain β
+//! rests on, so the outer takes Polak-Ribière's, `β = (r − r_old)·s /
+//! (r·s)_old`, which keeps the local one. From `x = 0`, `r = b`, `p = s`,
+//! `s` the inner's solution of `Ã s = r`, a sweep applies A once to the
+//! active columns' p, steps `x += α p`, `r −= α Ap` with `α = r·s / p·Ap`,
+//! drops a column whose `‖r‖` is at or under the tolerance, and asks the
+//! inner for each column still going. The inner solves `r / ‖r‖`, each
+//! column stopped once its own `‖r‖` is at or under the caller's
+//! fraction of it (1e-2 in #3190's prototype), in the precision the
+//! caller asks, with no closing product. The scale of `s` is no matter:
+//! α, β and the steps are the same for any positive multiple of it. One
+//! closing product by A over every column gives the true residuals. The
+//! sweeps, and each level's product-columns by precision, are returned
+//! ([`FlexibleCounts`]). The outer converges to the tolerance whatever
+//! the inner's operator lacks, as long as each `s` is a fair step: the
+//! inner alone stops at its own operator's solution.
+//!
 //! **Its vectors are the caller's step scratch**, laid out by [`Pcg::new`]
 //! in `mem_budget` and again in the body: on gpu0, `r` and `p`, `n × k` each,
 //! the operator's gathered input and its output, `n × k` each at most, the
@@ -82,6 +105,9 @@
 //! `1.0`'s. A lease's spans are carved once a body, so the body carves them
 //! once ([`Pcg::carve`]) and the [`Solver`] it gets solves as many blocks
 //! of at most `k` columns as the caller has, one after another, in them.
+//! A flexible solve's outer vectors, `r`, `p`, `r_old`, `s` and the
+//! inner's right-hand side, are `5 n k` more ([`Pcg::flexible`]); the
+//! inner runs in the plain solve's.
 
 #![forbid(unsafe_code)]
 
@@ -131,6 +157,8 @@ pub struct Pcg {
     h_one: Span<f64>,
     /// A deflated grouped solve's tenants ([`Pcg::deflating`]).
     deflation: Option<DeflationSpans>,
+    /// A flexible solve's tenants ([`Pcg::flexible`]).
+    flexible: Option<flexible::Spans>,
 }
 
 /// The tenants of a deflation over `m` vectors a group, `groups` groups:
@@ -193,6 +221,7 @@ pub struct Solver<'a> {
     /// The `1.0`'s host end, likewise.
     h_one: Option<PinnedScratch<'a, f64>>,
     deflation: Option<Deflated<'a>>,
+    flexible: Option<flexible::Carved<'a>>,
 }
 
 impl Pcg {
@@ -214,6 +243,7 @@ impl Pcg {
             h_scalars: pinned.span(2 * k),
             h_one: pinned.span(1),
             deflation: None,
+            flexible: None,
         }
     }
 
@@ -273,6 +303,7 @@ impl Pcg {
                 window: scratch.device(GPU0, d.window),
                 restart: scratch.device(GPU0, d.restart),
             }),
+            flexible: self.flexible.map(|f| f.carve(scratch)),
         }
     }
 }
@@ -331,7 +362,7 @@ impl Solver<'_> {
             (b, diagonal, &|_| 0),
             x,
             (tolerance, max_iterations, fp32.then_some(FP32_UNTIL)),
-            (residuals, false, None),
+            (residuals, false, None, true),
             |held, columns, input, output, fp32| {
                 fp32_sweeps += usize::from(fp32);
                 op.apply(held, columns, input, output, fp32)
@@ -417,7 +448,7 @@ impl Solver<'_> {
             (b, diagonals, of),
             x,
             (tolerance, max_iterations, None),
-            (residuals, true, deflation),
+            (residuals, true, deflation, true),
             |held, columns, input, output, fp32| op.apply(held, columns, input, output, fp32),
         )
     }
@@ -427,7 +458,10 @@ impl Solver<'_> {
     /// `op` the operator; its contracts are the entries'. With `ritz` and
     /// the debug level on, each column's Ritz values are said at the end
     /// ([`ritz_values`]). With `deflation` it is the module's
-    /// "Deflation", over the layout's.
+    /// "Deflation", over the layout's. Without `closing` no product is
+    /// made after the last sweep, and `residuals` take the recurrence's
+    /// `‖r‖` (the flexible solve's preconditioner, the module's
+    /// "Flexible").
     #[allow(
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
@@ -444,7 +478,7 @@ impl Solver<'_> {
         ),
         x: &mut impl DeviceSliceMut<f64>,
         (tolerance, max_iterations, fp32_until): (f64, usize, Option<f64>),
-        (residuals, ritz, deflation): (&mut [f64], bool, Option<Deflation<'_, '_>>),
+        (residuals, ritz, deflation, closing): (&mut [f64], bool, Option<Deflation<'_, '_>>, bool),
         mut op: impl FnMut(
             &mut Held<'_>,
             &[usize],
@@ -798,6 +832,13 @@ impl Solver<'_> {
                     shown.join(", ")
                 );
             }
+        }
+
+        // Without the closing product, the recurrence's ‖r‖ a column.
+        if !closing {
+            residuals.copy_from_slice(&norm);
+            *home = Some(h);
+            return Ok(sweeps);
         }
 
         // The true residuals: A x − b over every column, by one more
@@ -1411,6 +1452,10 @@ fn gather(
     }
     Ok(())
 }
+
+mod flexible;
+
+pub use flexible::FlexibleCounts;
 
 #[cfg(test)]
 mod tests;
