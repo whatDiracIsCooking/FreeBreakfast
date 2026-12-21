@@ -26,6 +26,14 @@
 //! The J/K weights are the caller's, `2 k²` doubles filled by
 //! [`OrbitalHessian::weights`]: a host tenant of its `Output`, or at one
 //! column a `[f64; 2]`.
+//!
+//! **The inner-outer solve** ([`System::solve_inner_outer`] over
+//! [`Cphf::flexible`]'s layout; `docs/hessian.md`, "The solver", "The kept
+//! exchange") is the MO store's path with a preconditioner that is itself a
+//! solve: [`Solver::solve_flexible`]'s outer recurrence on the store's
+//! exact fp64 product, its inner lockstep solve on the kept exchange
+//! ([`EriManager::kept_exchange_product`]) in fp32, over blocks and a
+//! localization the caller built.
 
 use contracts::{debug_requires, requires};
 use fb_basis::BasisSet;
@@ -34,10 +42,16 @@ use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_recipes::pcg::{Pcg, Solver};
+use fb_integrals::df_eri::{EriDims, EriManager, KeptExchange};
+use fb_recipes::pcg::{FlexibleCounts, Pcg, Solver};
 
 use crate::{GPU0, OrbitalHessian, gaps};
+
+/// The inner solve's stop in [`System::solve_inner_outer`], a fraction of
+/// each column's outer residual norm: #3190's prototype's
+/// (`experimental/optimize_nuclear_hessian/README.md`, "Inner-outer"),
+/// where 17 inner sweeps over three outer ones reached 1e-6 on gly5.
+const INNER_STOP: f64 = 1e-2;
 
 /// The CPHF's tenants of the caller's scratch on gpu0, for blocks of at
 /// most `k` columns at `n` AOs and `o` occupied orbitals: the one layout
@@ -129,6 +143,17 @@ impl Cphf {
         (k, block): (usize, usize),
     ) -> Cphf {
         Cphf::layout(device, pinned, (n, o), (k, 1, block))
+    }
+
+    /// These tenants and [`Pcg::flexible`]'s, for
+    /// [`System::solve_inner_outer`], after what `device` already holds:
+    /// `5 n_vir n_occ block` doubles more of gpu0's device scratch, `block`
+    /// the solver's columns, and no pinned. Made from [`Cphf::for_store`]'s
+    /// layout, whose system makes no J/K pass.
+    #[must_use]
+    pub fn flexible(mut self, device: &mut Layout) -> Cphf {
+        self.pcg = self.pcg.flexible(device);
+        self
     }
 
     /// The tenants at `k` columns' left factors, `sums` sums and `block`
@@ -341,13 +366,105 @@ impl System<'_> {
     /// The products M's every solve of the system has taken since it was
     /// carved, the true residuals' among them: each one pass over the
     /// fitted tensor, the MO store's blocks or the explicit orbital
-    /// Hessian's triangle, as its [`Product`] says. Over the triangle a
+    /// Hessian's triangle, as its [`Product`] says; of an inner-outer
+    /// solve the exact products alone, its inner ones counted in its
+    /// [`FlexibleCounts`]. Over the triangle a
     /// product streams it once for each run of columns the ERI buffer
     /// holds ([`EriManager::orbital_hessian_product`]), once where it
     /// holds the block's.
     #[must_use]
     pub fn products(&self) -> usize {
         self.products
+    }
+
+    /// U from zero for the columns of `b` into `x`, as [`System::solve`],
+    /// by the inner-outer recurrence (the module's "The inner-outer
+    /// solve"): [`Solver::solve_flexible`] with the exact operator the MO
+    /// store's product, [`EriManager::mo_rotation_product`] over `store`'s
+    /// blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` at `n_aux` aux functions,
+    /// every one fp64, and the inner [`EriManager::kept_exchange_product`]
+    /// over the caller's `kept` pairs and each GPU's `blocks`, which the
+    /// caller built by [`EriManager::kept_exchange_blocks`] from the same
+    /// store and its localization, its two-electron part `f32` (the
+    /// inner's products are counted as fp32). Both levels take the
+    /// diagonal's floored inverse; the inner solves each column to 1e-2 of
+    /// its outer residual's norm (#3190's prototype), at most
+    /// `max_iterations` sweeps a call, and the outer to `tolerance`, within
+    /// `max_iterations` sweeps. The true residuals `‖M x − b‖` by the exact
+    /// product land in `residuals`, one a column, and both levels' sweeps
+    /// and product-columns by precision are returned. The system needs
+    /// [`Cphf::flexible`]'s layout; the caller holds the manager's lock and
+    /// every GPU's.
+    ///
+    /// # Errors
+    /// [`Solver::solve_flexible`]'s, naming `step`: `MaxIterationsExceeded`
+    /// of either level, and `Divergence` for a direction with `p·Mp ≤ 0`;
+    /// or the manager's, an enqueue's or a read's failure.
+    ///
+    /// # Panics
+    /// If an earlier solve's read failed ([`Solver::solve_flexible`]), or
+    /// the layout was not [`Cphf::flexible`]'s.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the system, both operators' data, its right-hand sides, its stop and its result"
+    )]
+    pub fn solve_inner_outer(
+        &mut self,
+        held: &mut Held<'_>,
+        step: &str,
+        (manager, n_aux): (&EriManager, usize),
+        store: (&[f64], &[f64], &[f64]),
+        (kept, blocks): (&KeptExchange, &[Part<'_, f32>]),
+        (b, x): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
+        (tolerance, max_iterations): (f64, usize),
+        residuals: &mut [f64],
+    ) -> Result<FlexibleCounts> {
+        let System {
+            n,
+            o,
+            diagonal,
+            solver,
+            products,
+            ..
+        } = self;
+        let (o, v) = (*o, *n - *o);
+        let vo = v * o;
+        let gap = part(&*diagonal, 0, vo);
+        let preconditioner = part(&*diagonal, vo, vo);
+        let mut exact = |held: &mut Held<'_>,
+                         columns: &[usize],
+                         input: &Part<'_, f64>,
+                         output: &mut PartMut<'_, f64>,
+                         _: bool| {
+            *products += 1;
+            let m = columns.len();
+            manager.mo_rotation_product(held, (o, v, n_aux), store, &gap, (input, m, false), output)
+        };
+        let mut inner = |held: &mut Held<'_>,
+                         columns: &[usize],
+                         input: &Part<'_, f64>,
+                         output: &mut PartMut<'_, f64>,
+                         _: bool| {
+            let m = columns.len();
+            manager.kept_exchange_product(
+                held,
+                (o, v, n_aux),
+                (kept, blocks),
+                &gap,
+                (input, m),
+                output,
+            )
+        };
+        solver.solve_flexible(
+            held,
+            step,
+            (b, &preconditioner),
+            x,
+            (tolerance, max_iterations),
+            (INNER_STOP, max_iterations, true),
+            residuals,
+            (&mut exact, &mut inner),
+        )
     }
 
     /// `M U − B` of the last [`System::solve`]'s first `columns` columns,
