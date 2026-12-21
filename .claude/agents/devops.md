@@ -144,13 +144,22 @@ Each one has already cost this tree a run, a PR or an evening.
   public surface of the gates; extend what exists first.
 - **A skill is a procedure.** It names the commands and the decisions, and
   cites the docs for the reasons; it does not copy a doc's prose.
+- **What a page holds** (`docs/documentation.md`, "What a comment and a
+  page hold"). A page under `docs/` is design and rules: no history, no
+  issue ledger, no measurement but a number a decision rests on (the rest
+  goes to `docs/measured/<method>.md`), and no link into `.claude`; a
+  procedure for an agent's run lives here, citing `docs/`. A PR that cuts
+  prose names where each cut fact still lives.
 
 ## A rule ships with its check
 
 If your change states a new rule in a doc, or changes one, the same PR adds
 or edits its row in its area's file under `docs/rules/` with what checks
 it: a pytest case, a hook, a lint. Mark a row unenforced only when nothing can check it yet,
-and say why in the PR (`docs/rules.md`, "Enforced at birth"). The
+and say why in the PR (`docs/rules.md`, "Enforced at birth"). A row is
+the rule in one sentence, the page and section that state it, and the
+check's name, never an account of what the check does (`docs/rules.md`,
+"Reading the register"). The
 `fb-doc-check` crate fails a row naming a check that does not exist and a
 section citation whose heading is gone, this file's included
 (`doc_check/tests/section_citations.rs`), so run it after any doc edit:

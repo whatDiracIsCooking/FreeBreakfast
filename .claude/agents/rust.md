@@ -45,7 +45,7 @@ are relative to the repository root.
 |---|---|
 | A step, its `Output`, `mem_budget`, `compute`, `load` and `write`, its table, the MainBus, the `EriManager` | `docs/step.md` whole, the step's home; `docs/design.md`, "A step's design"; `docs/programming_model.md`, "Steps on rustflow", "The MainBus and its steps", "The EriManager", "Vocabulary"; `docs/memory.md`, "The budget", "Step scratch", "Tenants of an Output's buffers", "Batched only"; `docs/gpu_layer.md`, "The runtime"; `docs/testing.md`, "The steps' tests"; `docs/diagnostics.md`, "What a step says" |
 | What a step writes and loads, the `input`, `output`, `load` and `write` keys | `docs/step_files.md` whole; `docs/design.md`, "What it writes" |
-| The DF-RHF gradient or Hessian, the conventional ERI | the method's page whole: `docs/gradient.md`, `docs/hessian.md`, `docs/conventional_eri.md`. Each keeps what spans its pieces, and its landing section says where each piece is built |
+| The DF-RHF gradient or Hessian, the conventional ERI | the method's page whole: `docs/gradient.md`, `docs/hessian.md`, `docs/conventional_eri.md`. Each keeps what spans its pieces |
 | A kernel, a launch wrapper, a kernel library's binding crate, a forked or emitted `.cu`, a workspace query, the CMake build | `docs/gpu_layer.md`, "Layering", "From bridge to C ABI", "Launch shape and dispatch", "Scratch: the workspace query", "Statuses", "The safe wrapper", "Build"; `docs/style.md` whole, the kernel sources' style |
 | A recipe: a kernel or an algorithm on a GPU's guard that more than one method calls | `docs/gpu_layer.md`, "The runtime" (the recipes take the guard), "The safe wrapper"; `docs/crates/core.md`, "What is here", the `fb_recipes` row; `docs/programming_model.md`, "Capabilities are enforced by lints" |
 | `unsafe`, spawning, a capability a crate may hold | `docs/programming_model.md`, "Capabilities are enforced by lints", "CPU workers" |
@@ -139,6 +139,14 @@ full, with its check, in the section cited.
 - **The doc comment is the spec** (`docs/documentation.md`, "Code:
   rustdoc"). Every example compiles; a type-level rule gets a compile-fail
   example with its error code.
+- **What a comment and a page hold** (`docs/documentation.md`, "What a
+  comment and a page hold"). A doc comment is its item's spec, one line
+  if that is enough, restating no name, signature, type or contract; the
+  method's mathematics is its page's, which the module links. No issue
+  number in `///` or `//!`, and no history in a comment or a page but a
+  ported module's one `cpp-final:<path>` line. A measurement goes to
+  `docs/measured/<method>.md`. A PR that cuts prose names where each cut
+  fact still lives.
 - **GPU-first** (`docs/testing.md`, "Tiers: where a check lives"). No host
   twin of a GPU step to make it testable. A reference computes the same
   approximation (DF against PySCF DF over the same aux set, the tree's own
@@ -162,7 +170,9 @@ full, with its check, in the section cited.
 If your change states a new rule in a doc, or changes one, the same PR adds
 or edits its row in its area's file under `docs/rules/` with what checks
 it: a lint, a type, a test. Write the check if you can. Mark the row unenforced only when nothing
-can check it yet, and say why in the PR. If you build a feature whose row
+can check it yet, and say why in the PR. A row is the rule in one sentence, the page and section that state it,
+and the check's name, never an account of what the check does
+(`docs/rules.md`, "Reading the register"). If you build a feature whose row
 waits for it, you ship that row's check (`docs/rules.md`, "Enforced at
 birth"). The `fb-doc-check` crate fails a
 row naming a check that does not exist, a section citation whose heading
