@@ -58,8 +58,13 @@
 //! `tolerance` and `max_iterations` only bound the solve; the cubic's
 //! request adds its two files beside the rest.
 
+mod kept;
 pub mod options;
 mod record;
+
+pub(crate) use kept::kept_beside_the_cap;
+use options::store_len;
+pub(crate) use options::triangle;
 
 use std::ops::Range;
 
@@ -68,6 +73,7 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, widest};
 use fb_core_gpu::device::{ForkStream, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
+use fb_recipes::pcg::FlexibleCounts;
 
 use fb_scf::OrbitalHessian;
 use fb_scf::hessian_response::{
@@ -81,6 +87,7 @@ use crate::steps::eri::{EriStep, densities};
 use crate::steps::hessian::{ORIGIN, ResponseRequest, eri_limit};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
+use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
 use record::{MOMENTS, RECORD, Record};
@@ -170,6 +177,8 @@ pub struct HessianResponseOutput {
     /// The products M's solves took, each a pass over the triangle where
     /// the step holds it and the ERI buffer a block's columns.
     products: usize,
+    /// [`HessianResponseOutput::inner_outer`].
+    inner_outer: FlexibleCounts,
     /// The readers' folded request the step was budgeted at.
     request: ResponseRequest,
 }
@@ -319,6 +328,16 @@ impl HessianResponseOutput {
         self.fp32_sweeps
     }
 
+    /// What the inner-outer CPHF did with `[scf.response]
+    /// kept_pair_threshold` (`docs/hessian.md`, "The solver"), summed over
+    /// the blocks: the most outer sweeps a block, the inner sweeps, the
+    /// outer's exact fp64 product-columns and the inner's fp32 ones; zero
+    /// without the key and on a load.
+    #[must_use]
+    pub fn inner_outer(&self) -> FlexibleCounts {
+        self.inner_outer
+    }
+
     /// The J/K passes the step made: on the fitted passes (`[scf.response]
     /// mo_store_product` off), one a batch for G(D_S^x), and one a sweep
     /// and one for the true residuals for each block's CPHF; keeping the
@@ -355,60 +374,6 @@ impl HessianResponseOutput {
     #[must_use]
     pub fn batch(&self) -> &str {
         &self.batch
-    }
-}
-
-/// The explicit orbital Hessian's triangle at `(n_occ, n_vir)` orbitals
-/// over `n_aux` aux functions: its doubles, `n_vo (n_vo + 1) / 2` at `n_vo
-/// = n_vir n_occ`, its bytes and the bytes of the MO store it is built
-/// from ([`EriManager::mo_store_lens`]), each `None` past a `usize`.
-pub(crate) fn triangle(n_aux: usize, (o, v): (usize, usize)) -> [Option<usize>; 3] {
-    let n_vo = o * v;
-    let len = n_vo.checked_mul(n_vo + 1).map(|t| t / 2);
-    let mo_store = EriManager::mo_store_lens(n_aux, (o, v))
-        .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)));
-    let bytes = |len: Option<usize>| len.and_then(|l| l.checked_mul(size_of::<f64>()));
-    [len, bytes(len), bytes(mo_store)]
-}
-
-/// Whether the triangle and the MO store it is built from fit the host
-/// cap together: where `[scf.response] explicit_orbital_hessian` takes the
-/// sweeps' products under `[hessian]` with the key unset
-/// ([`resolve_explicit`]), and past which the key set refuses.
-fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool {
-    store
-        .zip(blocks)
-        .and_then(|(s, b)| s.checked_add(b))
-        .is_some_and(|both| both as u64 <= host_cap)
-}
-
-/// The explicit orbital Hessian's triangle's doubles, with `[scf.response]
-/// explicit_orbital_hessian` on; 0 with it off.
-///
-/// # Errors
-/// `Unsupported` for a triangle, with the MO store it is built from,
-/// past the host cap, naming the bytes of each and the cap's, so
-/// `--budget-only` refuses it before the SCF.
-fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
-    if shared
-        .options::<HessianResponseStep>()
-        .explicit_orbital_hessian
-        != Some(true)
-    {
-        return Ok(0);
-    }
-    let sizes = triangle(shared.dims.eri.n_aux, (o, v));
-    match sizes[0] {
-        Some(len) if triangle_fits(sizes, shared.host_cap) => Ok(len),
-        _ => Err(Error::unsupported(format!(
-            "[scf.response] explicit_orbital_hessian: the explicit orbital Hessian of {o} occupied \
-             and {v} virtual orbitals takes {} bytes of the host heap and the MO store it is \
-             built from {} more, past the host cap's {}; turn the key off, and the CPHF runs \
-             over the fitted tensor",
-            sizes[1].map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
-            sizes[2].map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
-            shared.host_cap
-        ))),
     }
 }
 
@@ -561,7 +526,13 @@ fn block(shared: &Shared, request: &ResponseRequest, atoms: usize) -> usize {
 impl Step<MainBus> for HessianResponseStep {
     const NAME: &'static str = "hessian_response";
     type Output = HessianResponseOutput;
-    type Reads = (EriStep, ScfStep, Option<MoStoreStep>, HessianShellStep);
+    type Reads = (
+        EriStep,
+        ScfStep,
+        Option<MoStoreStep>,
+        HessianShellStep,
+        OverlapStep,
+    );
     type Request = ResponseRequest;
 
     fn slot(bus: &MainBus) -> &Slot<HessianResponseOutput> {
@@ -598,7 +569,9 @@ impl Step<MainBus> for HessianResponseStep {
         let products = orbitals
             .filter(|_| mo_store::product(config))
             .map_or((0, 0), EriManager::mo_product_least);
-        let (device, pinned) = [run, hessian, products]
+        let kept = (orbitals.filter(|_| kept::threshold(shared).is_some()))
+            .map_or((0, 0), |o| EriManager::kept_exchange_least(d.eri.n_aux, o));
+        let (device, pinned) = [run, hessian, products, kept]
             .into_iter()
             .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
         on.bytes(EriStep, device, pinned);
@@ -676,7 +649,9 @@ impl Step<MainBus> for HessianResponseStep {
         }
         let store = store_len(shared, (o, n - o))?;
         let block = block(shared, &request, atoms);
-        let spans = spans(shared, &request, (atoms, block));
+        let gpus = budget.gpus();
+        let (spans, kept) = kept::plan(shared, spans(shared, &request, (atoms, block)), gpus)?;
+        kept::declare(budget, kept.as_ref());
         budget.scratch(GPU0, Kind::Device, spans.device_bytes());
         budget.scratch(GPU0, Kind::Pinned, spans.pinned_bytes());
         lock_eri_and_every_gpu(budget);
@@ -709,6 +684,7 @@ impl Step<MainBus> for HessianResponseStep {
             fp32_sweeps: 0,
             passes: 0,
             products: 0,
+            inner_outer: FlexibleCounts::default(),
             request,
         };
         files::check_kept::<Self>(&out, shared)?;
@@ -745,8 +721,16 @@ impl Step<MainBus> for HessianResponseStep {
         } else {
             FirstDerivatives::Built(&shared.molecule)
         };
-        // The MO store, which this step's options ask the plan for.
+        // The MO store, which this step's options ask the plan for, and
+        // the inner-outer CPHF's kept exchange over it.
         let mo = view.read_optional(MoStoreStep);
+        let mo = mo.as_ref().map(|mo| (mo.oo(), mo.vo(), mo.vv()));
+        let gpus = streams.gpus().len();
+        let request = (out.atoms, out.block);
+        let (spans, kept) = kept::plan(shared, spans(shared, &out.request, request), gpus)?;
+        let s = view.read(OverlapStep);
+        let scratches = (scratch, kept, gpus);
+        let inner = kept::build(held, shared, scratches, (&scf, s.s()), manager, mo)?;
         let options = Options {
             tolerance: out.request.tolerance(table.tolerance),
             max_iterations: table.max_iterations,
@@ -770,15 +754,23 @@ impl Step<MainBus> for HessianResponseStep {
             first_order: out.first_order.each_mut().map(|s| &mut s[..]),
         };
         progress(format_args!("{}", out.batch));
-        (out.sweeps, out.fp32_sweeps, out.passes, out.products) = run(
+        let counts = &mut out.inner_outer;
+        (
+            out.sweeps,
+            out.fp32_sweeps,
+            out.passes,
+            out.products,
+            *counts,
+        ) = run(
             held,
             side,
-            (spans(shared, &out.request, (out.atoms, out.block)), scratch),
+            (spans, scratch),
             (manager, &dims.eri, &shared.basis, aux),
             shared.host_pool(),
             (part(scf.c_device(), 0, n * n), scf.epsilon()),
             (store.metric_first(), derivatives),
-            mo.as_ref().map(|mo| (mo.oo(), mo.vo(), mo.vv())),
+            mo,
+            inner,
             (dims.n_atom, frozen(&shared.config, dims, &out.request)),
             (Self::NAME, &options),
             (heap, &mut out.store, &mut out.weights),
@@ -1040,7 +1032,7 @@ impl Entry for HessianResponseStep {
         Vec::from([format!(
             "hessian_response: {} coordinates in batches of {} atoms, CPHF in blocks of {} \
              coordinates at most {} sweeps a block ({} fp32), largest residual {largest:.2e}, {} \
-             J/K passes{}",
+             J/K passes{}{}",
             3 * shared.dims.n_atom,
             out.atoms,
             out.block,
@@ -1055,7 +1047,8 @@ impl Entry for HessianResponseStep {
                     out.products,
                     8 * out.store.len()
                 )
-            }
+            },
+            kept::line(shared, out.inner_outer)
         )])
     }
 }
@@ -1398,5 +1391,124 @@ mod tests {
             (2 * n * n * x * size_of::<f64>()) as u64,
             "the two stacks on the heap"
         );
+    }
+
+    /// `[scf]` with `[hessian]` on water in cc-pVDZ / cc-pVDZ-JKFIT with
+    /// `keys` under `[scf.response]` and `[resources]`'s written device
+    /// cap: the setup, or its refusal.
+    fn kept_water(keys: &str, device_mib: Option<u64>) -> Result<crate::Run> {
+        use fb_core_gpu::budget::Backing;
+
+        let text = format!(
+            "[scf]\n[hessian]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\n{keys}"
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let mut config = Config::parse(&text, &dir)?;
+        config.output = None;
+        config.resources.device_cap_mib = device_mib;
+        crate::run(config, Backing::Dry)
+    }
+
+    use fb_core_gpu::flow::Bus as _;
+
+    /// The check of `docs/rules/scf.md`'s row of `[scf.response]
+    /// kept_pair_threshold`'s refusals: not positive and finite, and beside
+    /// `explicit_orbital_hessian = true` or `mo_store_product = false`,
+    /// `InvalidConfig` naming both keys; set, an unset
+    /// `explicit_orbital_hessian` resolves off.
+    #[test]
+    fn the_kept_pair_threshold_refuses_its_pairs_by_name() {
+        for (keys, named) in [
+            (
+                "kept_pair_threshold = 0.0\n",
+                "not a positive finite number",
+            ),
+            (
+                "kept_pair_threshold = -1e-4\n",
+                "not a positive finite number",
+            ),
+            (
+                "kept_pair_threshold = 1e-4\nexplicit_orbital_hessian = true\n",
+                "kept_pair_threshold = 0.0001 beside explicit_orbital_hessian = true",
+            ),
+            (
+                "kept_pair_threshold = 1e-4\nmo_store_product = false\n",
+                "kept_pair_threshold = 0.0001 beside mo_store_product = false",
+            ),
+        ] {
+            let error = kept_water(keys, None).err().expect(keys);
+            assert_eq!(error.kind, ErrorKind::InvalidConfig, "{keys}: {error}");
+            assert!(error.message.contains(named), "{named:?} in {error}");
+        }
+        let run = kept_water("kept_pair_threshold = 1e-4\n", None).unwrap();
+        let held = run
+            .plan
+            .bus()
+            .shared()
+            .config
+            .options::<HessianResponseStep>();
+        assert_eq!(held.explicit_orbital_hessian, Some(false), "unset, off");
+    }
+
+    /// The check of `docs/rules/scf.md`'s row of the kept exchange's
+    /// tenant: with `[scf.response] kept_pair_threshold` the plan charges
+    /// gpu0 at least the blocks' bytes at the all-pairs bound,
+    /// `EriManager::kept_exchange_len` of `n_occ (n_occ + 1) / 2` pairs, more
+    /// than without it; and a device cap the plan passes is refused,
+    /// `Allocation`, its context naming the key and those bytes.
+    #[test]
+    fn the_kept_blocks_are_charged_at_the_all_pairs_bound_and_refused_by_name() {
+        let gpu0 = |run: &crate::Run| run.plan.bus().ledger().device_total(0);
+        let off = gpu0(&kept_water("", None).unwrap());
+        let run = kept_water("kept_pair_threshold = 1e-4\n", None).unwrap();
+        let on = gpu0(&run);
+        let d = &run.plan.bus().shared().dims;
+        let (o, v) = (d.n_beta, d.n_ao - d.n_beta);
+        let len = EriManager::kept_exchange_len(d.eri.n_aux, (o, v), o * (o + 1) / 2, 1).unwrap();
+        let bytes = (len * size_of::<f32>()) as u64;
+        println!("water: gpu0 {off} B without the key, {on} B with it, the blocks {bytes} B");
+        assert!(on >= off + bytes, "{on} against {off} + {bytes}");
+
+        let error = kept_water("kept_pair_threshold = 1e-4\n", Some(1))
+            .err()
+            .expect("a 1 MiB cap refuses the plan");
+        assert_eq!(error.kind, ErrorKind::Allocation, "{error}");
+        let named = format!(
+            "[scf.response] kept_pair_threshold = 0.0001: each GPU holds {bytes} bytes of the \
+             kept exchange's blocks at the all-pairs bound, {} occupied pairs",
+            o * (o + 1) / 2
+        );
+        assert!(error.context.iter().any(|c| c.contains(&named)), "{error}");
+        let plain = kept_water("", Some(1))
+            .err()
+            .expect("refused without the key too");
+        let silent = plain
+            .context
+            .iter()
+            .all(|c| !c.contains("kept_pair_threshold"));
+        assert!(silent, "no key, no clause: {plain}");
+    }
+
+    /// The report line names the inner-outer's counts with the key, and
+    /// nothing of it without.
+    #[test]
+    fn the_report_line_counts_the_inner_outers_product_columns() {
+        let counts = FlexibleCounts {
+            sweeps: 3,
+            inner_sweeps: 17,
+            exact: 456,
+            inner_fp64: 0,
+            inner_fp32: 1663,
+        };
+        let run = kept_water("kept_pair_threshold = 1e-4\n", None).unwrap();
+        let line = kept::line(run.plan.bus().shared(), counts);
+        assert_eq!(
+            line,
+            ", inner-outer at kept_pair_threshold 1e-4: 456 exact fp64 and 1663 inner fp32 \
+             product-columns, 17 inner sweeps"
+        );
+        let run = kept_water("", None).unwrap();
+        assert_eq!(kept::line(run.plan.bus().shared(), counts), "");
     }
 }

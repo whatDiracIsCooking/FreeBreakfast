@@ -357,8 +357,30 @@ the precision the caller asks. The outer reaches the tolerance by the
 exact product whatever the inner operator screens or rounds away, and
 both levels' sweeps and product-columns by precision come back
 (`FlexibleCounts`), as the prototype counted them. The recipe is
-operator-agnostic: the kept-exchange operator and the step's wiring are
-#3559 and #3560.
+operator-agnostic. The CPHF's is `fb-scf`'s `System::solve_inner_outer`
+(`scf/gpu/src/cphf.rs`, over `Cphf::flexible`'s layout): the outer on
+the MO store's exact fp64 product, `EriManager::mo_rotation_product`, the
+inner on the kept exchange ("The kept exchange") in fp32, each inner
+column stopped at 1e-2 of its outer residual's norm. `hessian_response`
+takes it under `[scf.response] kept_pair_threshold` ("Config"): the SCF's
+occupied orbitals localized on gpu0 by `df_hessian`'s Pipek-Mezey
+(`steps/src/steps/hessian/pieces.rs`, `U = C_oᵀ S C_loc`), the kept
+exchange's blocks built once from the MO store at τ, and every CPHF block
+solved through them. The `B̃` the closing products read is the same
+`B − (M U − B)`, the flexible solve leaving its closing residual vectors
+where the plain one does. The report line counts the outer's exact fp64
+product-columns and the inner's fp32 ones (`HessianResponseOutput::inner_outer`).
+
+**Where it pays**, by #3192's verdict's count at gly5, a coordinate's
+share, taking only the triangle's absence: against `[eri] fp32_copy`'s
+restart on the store the inner-outer is 102.2 Gflop fp64 and 6.8 fp32
+against 48.0 and 278.5, so it wins below a fp32-to-fp64 rate ratio of
+about 5 (A100, H100, GH200) and loses above it (the RTX 3080's class);
+against the store's fp64 solve (302 Gflop) it wins at every ratio,
+measured 3.1× faster on the 3080 (62.2 s against 191.5 s, the harness's
+run); against the triangle it loses wherever the triangle fits. So the
+key is for runs past the triangle's host cap on fp64-strong cards, and
+it is off by default. The step's own gly5 row is #4501's.
 
 All `3 n_atom` coordinates are solved. Taking one atom's responses as
 minus the others' would save three columns and make the sum rule over the
@@ -777,9 +799,13 @@ it the dropped pairs are the screening's error, 1.1e-5 to 2.1e-5 of
   rounding of its two-electron part's sum of magnitudes, and at τ = 0
   the store's fp64 product within it (the harness saw 5.3e-8 to 1.6e-7
   relative on gly5).
-- **What it leaves to its callers.** The localization (a Pipek-Mezey
-  `C_o ↦ U` outside the localization step), the τ key, the step's plan
-  of the buffers, and the solver's inner-outer loop (#3558, #3560).
+- **Its caller.** `hessian_response` under `[scf.response]
+  kept_pair_threshold`: the localization is `df_hessian`'s Pipek-Mezey
+  `C_o ↦ U`, the buffers are the step's scratch on each GPU at the
+  all-pairs bound, `EriManager::kept_exchange_least` is its demand of
+  `eri`, and the solve is the inner-outer ("The solver"). A plan whose
+  device cap the bound passes is refused, its context naming the key and
+  each GPU's bytes; planning them after the localization is #4500.
 
 ## The Hessian's landing
 
@@ -809,6 +835,7 @@ is read where the response is planned, under `[scf]` with `[hessian]`, `[cubic]`
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, under `[hessian]`, the SCF's or MP2's, on where the triangle and the store fit the host cap, else off; off under `[cubic]` alone |
 | `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K pass over the fitted tensor |
+| `kept_pair_threshold` | absent | τ: each CPHF block solved by the inner-outer recurrence, the outer on the MO store's exact fp64 product and the inner on the kept exchange of the Pipek-Mezey occupied pairs whose fitted norm reaches τ, in fp32 ("The solver", "The kept exchange"); its blocks held on each GPU at the all-pairs bound, a plan past the device cap refused naming the key and their bytes. Absent, off. Not positive and finite, or beside `explicit_orbital_hessian = true` or `mo_store_product = false`, `InvalidConfig` naming both keys; set, an unset `explicit_orbital_hessian` is off. `[eri] fp32_copy` leaves its outer fp64. It pays past the triangle's host cap on fp64-strong cards ("The solver") |
 
 The one-electron store's bytes are `hessian_shell`'s, in
 `[hessian_shell]`, a tuning table as `[scf.response]` is:

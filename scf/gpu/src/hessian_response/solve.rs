@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core_gpu::device::{ForkStream, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -603,24 +603,55 @@ impl ResponseTenants<'_> {
             )?;
         }
         // The block's CPHF (`Cphf`): M's product is (ε_a − ε_i) ∘ U plus
-        // its two-electron part, as `product` says. The last block's
-        // columns run on into the moments' residuals.
-        let (sweeps, fp32_sweeps) = self
-            .cphf
-            .solve_with(
-                held,
-                step,
-                system,
-                orbitals,
-                (
-                    &part(&self.b, 0, k * vo),
-                    &mut part_mut(&mut self.u, 0, k * vo),
-                ),
-                stop,
-                &mut residuals[x0..x0 + k],
-                product,
-            )
-            .map_err(unstable_reference)?;
+        // its two-electron part, as `product` says; or, given the kept
+        // exchange, the inner-outer solve on the MO store's product. The
+        // last block's columns run on into the moments' residuals.
+        let (b, mut u) = (part(&self.b, 0, k * vo), part_mut(&mut self.u, 0, k * vo));
+        let (sweeps, fp32_sweeps) = match (&self.inner, product) {
+            (Some((kept, blocks)), Product::MoStore(store)) => {
+                let (manager, dims, _) = system;
+                let blocks: Vec<_> = blocks.iter().map(|b| part(b, 0, b.len())).collect();
+                let counts = self
+                    .cphf
+                    .solve_inner_outer(
+                        held,
+                        step,
+                        (manager, dims.n_aux),
+                        store,
+                        (kept, &blocks),
+                        (&b, &mut u),
+                        (stop.0, stop.1),
+                        &mut residuals[x0..x0 + k],
+                    )
+                    .map_err(unstable_reference)?;
+                let f = &mut self.flexible;
+                f.sweeps = f.sweeps.max(counts.sweeps);
+                f.inner_sweeps += counts.inner_sweeps;
+                f.exact += counts.exact;
+                f.inner_fp64 += counts.inner_fp64;
+                f.inner_fp32 += counts.inner_fp32;
+                (counts.sweeps, 0)
+            }
+            (Some(_), _) => {
+                return Err(Error::config(format!(
+                    "{step}: the inner-outer CPHF's outer product is the MO store's, and this \
+                     run's is not"
+                )));
+            }
+            (None, _) => self
+                .cphf
+                .solve_with(
+                    held,
+                    step,
+                    system,
+                    orbitals,
+                    (&b, &mut u),
+                    stop,
+                    &mut residuals[x0..x0 + k],
+                    product,
+                )
+                .map_err(unstable_reference)?,
+        };
         // B̃ = B − (M U − B), from the solve's residual vectors, into
         // the spent G block.
         let gpu = held.gpu(GPU0);
