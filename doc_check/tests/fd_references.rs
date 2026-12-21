@@ -475,7 +475,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// to commit, and the divisions of that shape that are no difference.
 const EXEMPT: [(&str, &str, &str); 14] = [
     (
-        "basis/src/molecule.rs",
+        "basis/src/molecule/tests.rs",
         "the_repulsion_hessian_is_its_gradients_central_difference",
         "V_nn's Hessian, a closed form over three atoms in microseconds (#2506)",
     ),
@@ -631,7 +631,7 @@ fn a_difference_outside_its_generator_fails() {
     assert!(differences_outside("t.rs", generator).is_empty());
     let exempt = "fn the_repulsion_hessian_is_its_gradients_central_difference() \
                   { let d = (8.0 * a - b) / (12.0 * H); }\n";
-    assert!(differences_outside("basis/src/molecule.rs", exempt).is_empty());
+    assert!(differences_outside("basis/src/molecule/tests.rs", exempt).is_empty());
     assert_eq!(differences_outside("t.rs", exempt).len(), 1);
     let check = "fn check() { let d = (a - b) / (2.0 * STEP); }\n";
     assert!(differences_outside("t.rs", check)[0].contains("t.rs:1: `/ (2.0 * STEP)`"));

@@ -20,6 +20,10 @@
 # run at 560b7e8a (an A100, 2026-12-10, #3195), tier 4 narrowed to fb-cc
 # (`--crate fb-cc`): 3380/3471, a lower bound on the whole run's, since
 # fb-steps' cases reach fb-cc too.
+# fb-basis's is over its code alone, its unit tests moved into files
+# (#4472): 582/597 at 3e7ecbcfa (the gfx1200, 2026-12-21), tiers 1 to 3
+# over every link-free crate and tier 4 over none, a lower bound on the
+# whole run's, since the crates that link reach fb-basis too.
 #
 # Floors only go up. A PR that raises a crate's coverage raises its floor
 # here in the same PR; the nightly prints each floor a run is 0.1 % or more
@@ -39,7 +43,7 @@
 floor = 98.0
 
 [crates]
-fb-basis = { floor = 97.3 }
+fb-basis = { floor = 97.5 }
 fb-cc = { floor = 97.3 }
 fb-ci = { floor = 96.1 }
 fb-core = { floor = 99.0, reason = "#2470 moved its unit tests into files the exclusions leave out, so its count is code alone: 502/507 at f10bec2a8 (the gfx1200, 2026-12-21, tier 4 narrowed to fb-localization-sys), the same five lines missed as the full run at 08839468f (the check_or_abort abort and two log.rs lines), so the full run's figure too; no line of code lost its coverage" }

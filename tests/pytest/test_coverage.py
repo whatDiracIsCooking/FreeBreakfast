@@ -79,6 +79,8 @@ def test_every_exclusion_carries_its_reason(tmp_path: Path) -> None:
         ("core/gpu/src/budget/tests.rs", True),
         ("integrals/gpu/src/conventional/screen_tests.rs", True),
         ("core/host/src/constants/tests.rs", True),
+        ("basis/src/molecule/atom/tests.rs", True),
+        ("basis/src/moments_tests.rs", True),
         ("core/host/src/lib.rs", False),
         ("integrals/sys/src/conventional.rs", False),
         ("tools/stamps/src/main.rs", False),
@@ -107,8 +109,8 @@ def test_the_generated_bindings_are_every_bindings_file() -> None:
 
 
 # The crates whose unit tests are all in files, so no test line is in their
-# count (docs/testing.md, "Coverage"; #2470; fb-basis's is #4472).
-_TESTS_IN_FILES = ("core/host/src",)
+# count (docs/testing.md, "Coverage"; #2470, #4472).
+_TESTS_IN_FILES = ("basis/src", "core/host/src")
 
 
 def _inline_test_modules(text: str) -> list[int]:
@@ -135,8 +137,8 @@ def test_an_inline_test_module_is_found() -> None:
     assert found("#[cfg(test)]\nmod tests;\n#[cfg(test)]\nfn b() {}\n") == []
 
 
-def test_core_keeps_its_unit_tests_in_files() -> None:
-    """A unit-test module of `fb-core` is a file the exclusions
+def test_basis_and_core_keep_their_unit_tests_in_files() -> None:
+    """A unit-test module of `fb-basis` or `fb-core` is a file the exclusions
     leave out, never inline, where its lines would count and pin the floor."""
     inline = [
         f"{f.relative_to(_ROOT)}:{n}"

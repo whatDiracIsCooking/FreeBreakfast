@@ -3823,9 +3823,9 @@ prune then met the coverage floors: an inline `#[cfg(test)]` module's
 lines count toward its crate's coverage ("Coverage", below), so deleting
 a covered unit test lowers the crate's percentage though no line of its
 code is lost. `fb-basis` and `fb-core` fell under their floors that way
-and kept their tests (`fb-core`'s pruned by #2470, once its unit tests
-were moved into files and its floor measured over code alone; `fb-basis`'s
-are #4472), `fb-doc-check` and `fb-stamps` each lost a line
+and kept their tests (pruned since, once their unit tests were moved
+into files and their floors measured over code alone: `fb-core`'s 2 by
+#2470, `fb-basis`'s 16 by #4472), `fb-doc-check` and `fb-stamps` each lost a line
 only a deleted case reached and kept those cases (`fb-stamps` one more, its
 floor), so 32 tests and 6 debug
 contracts went:
@@ -3967,10 +3967,11 @@ its cargo half.
   as missed. An inline module's lines lift its crate's number and pin
   it: deleting a covered unit test lowers the percentage though no line
   of code loses its coverage, so a prune by the kill matrix ("Redundancy")
-  could not delete one. `fb-core` keeps every unit-test module in its own
-  file (`mod tests;` beside the module), so no test line is in its count,
-  and its floor was measured again over code alone (#2470); a crate whose
-  modules are still inline counts them (`fb-basis`'s move is #4472).
+  could not delete one. `fb-basis` and `fb-core` keep every unit-test
+  module in its own file (`mod tests;` beside the module, `fb-basis`'s
+  shared helper in `moments_tests.rs`), so no test line is in their
+  count, and their floors were measured again over code alone (#2470,
+  #4472); a crate whose modules are still inline counts them.
 - **A function with a contract counts (#2539).** The `contracts` crate
   0.6.11 writes a function's new body, its checks around the original
   block, inside braces spanned at the attribute, and rustc's coverage
