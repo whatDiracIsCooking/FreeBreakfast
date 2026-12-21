@@ -136,8 +136,9 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
 
 coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
   tiers 1 to 3, then tier 4 of every crate that links on the preset's card
-  under its lock, the gates' commands instrumented, with
-  FREE_BREAKFAST_FAST_TESTS, built in target/coverage-<backend>; the two
+  under its lock, the gates' commands instrumented, without
+  FREE_BREAKFAST_FAST_TESTS (the slow cases run, as the nightly's do),
+  built in target/coverage-<backend>; the two
   runs' profiles merged into one LCOV report, the files
   devtools/coverage_exclude.toml lists (each with its reason) left out, and
   the lines it lists, by their text, rewritten out of the report.
@@ -3253,8 +3254,8 @@ def night_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " compiled for the backend the card is not; exit 2 (could not run) a"
         " named skip",
         "4. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
-        f" under the {backend} card lock, fast cases, merged; the per-crate"
-        " table held to devtools/coverage_floor.toml and appended to metrics"
+        f" under the {backend} card lock, every case unskipped, merged; the"
+        " per-crate table held to devtools/coverage_floor.toml and appended to metrics"
         " (coverage/YYYY-MM.jsonl); the badge and the HTML report pushed to the"
         " badges branch, and docs.yml dispatched to serve it on Pages",
         "5. the metrics record (with the case times, the peaks, and tier 4's"
@@ -5422,8 +5423,9 @@ def coverage_run(
     """The coverage run (docs/testing.md, "Coverage"): `cargo llvm-cov`
     over tiers 1 to 3 (the link-free crates) and then tier 4 (every crate
     that links, or `only`'s, on `preset`'s card under its lock), the gates'
-    commands instrumented, in debug, with FREE_BREAKFAST_FAST_TESTS as the
-    gates set it, built in coverage_target; the two runs' profiles merged
+    commands instrumented, in debug, without FREE_BREAKFAST_FAST_TESTS
+    (full_env), so the slow cases run as the nightly's cargo half runs
+    them, built in coverage_target; the two runs' profiles merged
     by one `cargo llvm-cov report` into one LCOV report beside `log`
     (`<log>.coverage/llvm-cov.lcov`), the exclusions file's files left
     out, and that report rewritten with its lines left out too
@@ -5456,8 +5458,11 @@ def coverage_run(
     patterns = [e["pattern"] for e in excludes]
     line_patterns = [e["pattern"] for e in line_excludes]
     build = REPO_ROOT / f"build-{backend}"
+    # Every case, the slow ones included (docs/testing.md, "Coverage"):
+    # the push-budget trims put device cases behind fast_tests(), and a
+    # line only they reach is still tested, by the nightly.
     env = dict(
-        fast_env(),
+        full_env(),
         CARGO_TARGET_DIR=str(coverage_target(backend)),
         FB_RUST_BUILD_DIR=str(build),
     )
@@ -5470,7 +5475,7 @@ def coverage_run(
         f" {coverage_target(backend)}, log -> {log}"
     )
     say(f"{tag}:   tier 4: {' '.join(linking)}", log=log)
-    say(f"{tag}:   {slow_line(True)}", log=log)
+    say(f"{tag}:   {slow_line(False)}", log=log)
     # The last run's profiles go, and the workspace's instrumented
     # artifacts with them; the dependencies' stay built.
     rc, _ = run_captured(["cargo", "llvm-cov", "clean", "--workspace"], env, log)

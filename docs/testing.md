@@ -1103,7 +1103,8 @@ off would never run on HIP again.
    the log; exit 2, the check could not run (no toolchain and no image),
    is a skip, printed with the script's reason, never a pass.
 6. **Run the coverage leg** ("Coverage", under "Redundancy"), once the
-   cargo half has passed: `test.py coverage`'s run over every crate, its
+   cargo half has passed: `test.py coverage`'s run over every crate,
+   every case unskipped as in the cargo half, its
    tier 4 under the same card lock, its table held to the committed
    floors (`devtools/coverage_floor.toml`) and appended to `metrics` as a
    `coverage` record. Its failure, a number under 95 %, or a record not
@@ -1729,8 +1730,9 @@ and returns at once when it is set** (non-empty and not starting with
 cargo test runs, tier 3 and tier 4, whatever the caller's shell exported,
 and say so on a `slow cases skipped` line beside each one's counts. Unset,
 a case runs in full, so what runs the slow cases is any `cargo test` without
-the switch: `cargo test -p <crate>` by hand, and the nightly's cargo half
-("What runs when"), which clears it and says so on a `slow cases run` line. It is the C++ rule's case, past about 1.5 s
+the switch: `cargo test -p <crate>` by hand, the nightly's cargo half
+("What runs when") and `test.py coverage` ("Coverage"), each of which
+clears it and says so on a `slow cases run` line. It is the C++ rule's case, past about 1.5 s
 outside its family's representative, and it carries the reason in the
 case. A case reads the switch through a function named `fast_tests`, and
 the list below names every case that calls it and nothing else, each
@@ -3859,8 +3861,20 @@ its cargo half.
   llvm-cov test --locked --no-report --no-fail-fast` over the link-free
   crates, then over every crate that links on the card, under its lock,
   with one test thread and the device cases included as tier 4 includes
-  them. In debug, with `FREE_BREAKFAST_FAST_TESTS` set as the gates set
-  it, so the number is what every PR's gate runs. Both build in
+  them. In debug, with `FREE_BREAKFAST_FAST_TESTS` cleared whatever the
+  caller's shell exported, so the slow cases run as the nightly's cargo
+  half runs them, and a `slow cases run` line says so (#4451). The number
+  is what the tree's tests reach, the gate's and the night's together,
+  not what one PR's gate runs: the push gate's budget ("Slow cases") puts
+  a case past about 1.5 s behind `fast_tests()`, and the trims that held
+  it there moved some 110 device cases to the nightly, whose lines a
+  fast-only run counted as missed (94.8 % over every crate). A line a
+  slow case alone reaches is tested every night, so it counts; adding
+  fast cases to the push gate to reach it would spend the budget the
+  trims bought back. It costs the night an hour more: at 08839468f on
+  this box's RTX 3080, four build jobs, tier 4 ran 1553 cases in 4521 s
+  (375 s fast-only the night before) and tiers 1 to 3 536 in 172 s, the
+  total 97.5 % against 94.8 %. Both build in
   `target/coverage-<backend>`, the instrumented builds' own, so neither
   gate's cache is touched. `--no-fail-fast` runs every binary to its end,
   so a failing case still leaves every crate measured; it fails the run.

@@ -304,6 +304,8 @@ def test_the_run_instruments_both_tiers_and_merges_one_report(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     ran = _fake_run(monkeypatch, tmp_path)
+    # Set by the caller's shell, and still cleared: the slow cases run.
+    monkeypatch.setenv("FREE_BREAKFAST_FAST_TESTS", "1")
     cfg = {"GPU_HIP_PRESETS": "hip"}
     log = tmp_path / "coverage.log"
     run = gates.coverage_run("coverage", cfg, "default", None, "8", log)
@@ -324,10 +326,11 @@ def test_the_run_instruments_both_tiers_and_merges_one_report(
     assert "--list" in listing
     # Tier 4 alone under the card.
     assert [h for _c, _e, h in ran] == [False, False, True, False, False]
-    # One target directory, the instrumented builds' own; the fast cases.
+    # One target directory, the instrumented builds' own; every case, the
+    # slow ones unskipped (docs/testing.md, "Coverage", #4451).
     for _c, env, _h in ran:
         assert env["CARGO_TARGET_DIR"] == str(tmp_path / "tree/target/coverage-cuda")
-        assert env["FREE_BREAKFAST_FAST_TESTS"] == "1"
+        assert "FREE_BREAKFAST_FAST_TESTS" not in env
     # The one merged report, the list given to llvm-cov.
     assert report[:4] == ["cargo", "llvm-cov", "report", "--lcov"]
     regex = report[report.index("--ignore-filename-regex") + 1]
@@ -344,6 +347,7 @@ def test_the_run_instruments_both_tiers_and_merges_one_report(
         "fb-core-gpu": {"count": 0, "covered": 0},
     }
     out = capsys.readouterr().out
+    assert "slow cases run (no FREE_BREAKFAST_FAST_TESTS)" in out
     # Every case that did not run, with its reason; then the table.
     assert "coverage skipped 1 case(s)" in out
     assert "skipped tiers 1-3 fb_core unittests src/lib.rs: b -- why not" in out
