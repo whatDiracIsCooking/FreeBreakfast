@@ -286,10 +286,14 @@ impl Entry for DfHessian<Casscf> {
     const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
     /// `casscf_response`'s z beside a `[casscf]` of more roots, which
-    /// `casscf_hessian_response` reads too.
+    /// `casscf_hessian_response` reads too; none beside a QD `[nevpt2]`
+    /// ([`beside_qd`]), whose `nevpt2_response` takes its place
+    /// (`docs/nevpt2_hessian.md`, "Steps"), so a refusal of its divisions
+    /// leaves no CP solve of the CASSCF's run beside it.
     fn requests(shared: &Shared) -> Vec<&'static str> {
         let roots = shared.options::<CasscfStep>().nroots;
-        Vec::from_iter((roots > 1).then_some(CasscfResponseStep::NAME))
+        let wanted = roots > 1 && !beside_qd(&shared.config);
+        Vec::from_iter(wanted.then_some(CasscfResponseStep::NAME))
     }
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<DfHessianOutput>> {
