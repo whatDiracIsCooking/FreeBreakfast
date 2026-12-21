@@ -572,8 +572,8 @@ What the tables say:
 - **The separable part's one dense `build_jk`** is 13.80 s at gly10,
   4.7× the SCF's pass, K over a dense density.
 
-The density phase's stages inside `fb-mp2` are not in these rows: its
-two phases open no scopes yet (#2667).
+The density phase's stages inside `fb-mp2` are not in these rows: the
+table predates them (#2667).
 
 **The Z-vector's pass, before and after its K was folded (#2665).** The
 same configuration, the release binary on the same card, one run each

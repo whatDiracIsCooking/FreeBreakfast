@@ -51,7 +51,9 @@ is two steps, the wait the edge between them, which the wrapper's sync
 after the body provides. The named exceptions stand, each an `allow` at
 its call ([`programming_model.md`](programming_model.md), "Granularity"):
 a solver's flag read after the last enqueue, the ERI ring's wait on one
-ring buffer's copy, and a loop's read of its turn's scalars. Beside the
+ring buffer's copy, the ERI build's screen reading its record bounds once,
+a loop's read of its turn's scalars, and, off by default, `sync_stages`'
+sync where a stage ends. Beside the
 first sits `write`'s read of a device array for its file ("compute, load
 and write"). A chain of launches on one stream is not a sync, so it stays
 one step.
@@ -972,7 +974,7 @@ reference's solve between them.
 | The `Output` type and its accessors | The numbers written into the buffers it is handed |
 | The file list, `load` and `write`, every path | Nothing of files |
 | The step's log lines and report | Errors that name the quantity |
-| Wiring: which manager call is the body's J/K pass or operator, handed as a function | The equations, the loop, the launches, the syncs the three exceptions allow |
+| Wiring: which manager call is the body's J/K pass or operator, handed as a function | The equations, the loop, the launches, the syncs the named exceptions allow |
 
 **What a body is handed:** the guards (`Held`), the lease or buffers
 carved from it, the manager, the basis, plain dimensions, slices of the
