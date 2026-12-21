@@ -34,7 +34,7 @@
 \title{A model-space-invariant, Hermitian QD-NEVPT2\\
 with internally contracted perturbers}
 \author{Working note}
-\date{2026-12-10, revised 2026-12-16}
+\date{2026-12-10, revised 2026-12-16 and 2026-12-21}
 
 \begin{document}
 \maketitle
@@ -93,7 +93,8 @@ gradient have not been run.
   (\S\ref{sec:sc}), the bound on the union metric (\S\ref{sec:cond}), the
   frame-covariant functional and what it does to the Lagrangian and the
   coupling (\S\ref{sec:gradient}), the separability argument
-  (\S\ref{sec:sep}).
+  (\S\ref{sec:sep}). The analytic nuclear gradient at equal, fixed unequal
+  and dynamic weights (\S\ref{sec:nucgrad}), added 2026-12-21 and not run.
 \item \textbf{Read, not run.} The numbers in \S\ref{sec:cond} are the
   retired C++ tree's measurements on the conventional theory
   (\code{cpp-final:src/nevpt2/energy/README.md}); nothing was measured for
@@ -1240,7 +1241,440 @@ either sign; that they are not zero does not change. The script runs the
 CAS(2,4) case alone.
 
 %======================================================================
+\section{Analytic nuclear gradients}
+\label{sec:nucgrad}
+
+\S\ref{sec:gradient} says what the uniform theory changes in the tree's
+Lagrangian. This section is the gradient itself, of a QD state $P$,
+written so that it can be built: the functional, the class solve's reverse
+pass, the Z-vector's right-hand sides and the derivative pass, first on a
+state average of equal weights, then of fixed unequal weights, then of
+dynamic weights. The conventions are \code{docs/nevpt2\_gradient.md}'s:
+every adjoint is a raw partial derivative at fixed everything else,
+$\bar h^{\mathrm{MO}}$ and $\Lambda_L$ are the bars of the MO integrals
+$h^{\mathrm{MO}}$ and $B^L$, $\bar y_r$ is the bar of root $r$'s CI vector,
+$\tau_{sr} = c_s^\T\bar y_r - c_r^\T\bar y_s$, and the block solve takes its
+right-hand sides in the energy's rows. $\operatorname{sym}X =
+\tfrac12(X + X^\T)$. All of it is derived here and none of it has been run.
+
+\subsection{The functional}
+
+For a symmetric $n\times n$ matrix $W$ over the roots,
+\begin{equation}
+  E[W] = \operatorname{tr}\bigl(W\Heff\bigr)
+       = \sum_{MN}W_{MN}\,h_{MN} + \sum_{MN}W_{MN}\,C_{MN},
+  \qquad h_{MN} = \mel{c_M}{H}{c_N},
+  \label{eq:EW}
+\end{equation}
+and state $P$'s energy is $E[W]$ at $W = R_PR_P^\T$, $R_P$ the eigenvector
+of $\Heff$. $E_P$ is stationary in $R_P$, so $W$ is held fixed. Against a
+symmetric $W$ the symmetrisation of $C$ drops out. The inputs are the
+tree's $(h^{\mathrm{MO}}, B, c)$ and one more, the model-space Hamiltonian
+$h$: the functional is the frame form of Eq.~\eqref{eq:frame}, defined for
+any orthonormal $\{c_M\}$, with $h$ whole in the first term, in the
+resolvent and in the pencil. In the conventional functional the first term
+is $\sum_M\rho_ME_M$ and $C$ reads no root energy. The orbital energies are
+the state-averaged Fock's diagonal over
+$\gamma_{\mathrm{SA}} = \sum_rw_r\gamma_r$, rebuilt at every point, as now.
+
+\subsection{The class solve, and its reverse pass}
+\label{sec:nucgrad-pass}
+
+Collect the kets' vectors and amplitudes of one tuple as columns,
+$B_t = [\bb^1_t\cdots\bb^n_t]$ and $T_t = [T^1_t\cdots T^n_t]$, both
+$nd\times n$. In a frame Eq.~\eqref{eq:amp} is the Sylvester equation
+\begin{equation}
+  (\bA + \Delta_t\bS)\,T_t - \bS\,T_t\,h = -B_t ,
+  \qquad C = c\sum_tB_t^\T T_t ,
+  \label{eq:sylv}
+\end{equation}
+on the kept span of $\bS$. Its operator is self-adjoint, because $\bA$,
+$\bS$ and $h$ are symmetric. So with a second solution of the same
+equation,
+\begin{equation}
+  (\bA + \Delta_t\bS)\,\tilde T_t - \bS\,\tilde T_t\,h = -B_t\,W ,
+  \label{eq:sylv-adj}
+\end{equation}
+the class's share of $\sum_{MN}W_{MN}C_{MN}$ is the value of
+\begin{equation}
+  \mathcal H = c\sum_t\Bigl[\operatorname{tr}\bigl(W B_t^\T T_t\bigr)
+    + \operatorname{tr}\bigl(\tilde T_t^\T\bigl((\bA + \Delta_t\bS)T_t
+      - \bS\,T_t\,h + B_t\bigr)\bigr)\Bigr],
+  \label{eq:hyll}
+\end{equation}
+stationary in $T_t$ and in $\tilde T_t$. The bars are therefore its partial
+derivatives, with no derivative of an eigenvector in them:
+\begin{align}
+  \bar B_t &= c\,\bigl(T_tW + \tilde T_t\bigr), &
+  \bar{\bA} &= c\sum_t\operatorname{sym}\bigl(\tilde T_tT_t^\T\bigr),
+  \notag\\
+  \bar\Delta_t &= c\,\operatorname{tr}\bigl(\tilde T_t^\T\bS\,T_t\bigr), &
+  \bar{\bS}^{(1)} &= c\sum_t\operatorname{sym}\bigl(
+     \Delta_t\,\tilde T_tT_t^\T - \tilde T_t\,h\,T_t^\T\bigr),
+  \label{eq:bars}\\
+  \bar h^{(\text{res})} &= -c\sum_t\operatorname{sym}\bigl(
+     T_t^\T\bS\,\tilde T_t\bigr) . \notag
+\end{align}
+$\bar{\bA}$ is the bar of the Gram form of Eq.~\eqref{eq:A}. The code
+builds that form as $\operatorname{sym}(\bK + \bS\,(h\otimes1_d))$, which
+passes it on:
+\begin{equation}
+  \bar{\bK} = \bar{\bA},\qquad
+  \bar{\bS} = \bar{\bS}^{(1)}
+     + \operatorname{sym}\bigl(\bar{\bA}\,(h\otimes1_d)\bigr),\qquad
+  \bar h = \bar h^{(\text{res})} + \bar h^{(\text{pencil})} ,
+  \label{eq:bars2}
+\end{equation}
+$\bar h^{(\text{pencil})}$ being Eq.~\eqref{eq:hbar-pencil}. A shift
+$h\to h + s\,1_n$ leaves Eq.~\eqref{eq:sylv} unchanged, so
+$\operatorname{tr}\bar h = 0$.
+
+\paragraph{In the eigen frame} the two solutions are read off the one
+pencil of Eq.~\eqref{eq:pencil}, $T_t = U a_t$ and $\tilde T_t = U\tilde a_t$
+with
+\begin{equation}
+  a^N_{t\lambda} = -\frac{\beta^N_{t\lambda}}{D_{t\lambda} - E_N},\qquad
+  \tilde a^N_{t\lambda} = -\frac{\sum_M\beta^M_{t\lambda}W_{MN}}
+                                {D_{t\lambda} - E_N} ,
+\end{equation}
+so the adjoint costs no second solve, and with $U^\T\bS\,U = 1$
+\begin{equation}
+  \bar h^{(\text{res})}_{KN} = -c\,\operatorname{sym}_{KN}
+     \sum_{t\lambda}a^K_{t\lambda}\,\tilde a^N_{t\lambda},\qquad
+  \bar\Delta_t = c\sum_{\lambda N}\tilde a^N_{t\lambda}\,a^N_{t\lambda} ,
+\end{equation}
+the first being Eq.~\eqref{eq:dh} contracted with $W$. $\bar{\bA}$ and
+$\bar{\bS}^{(1)}$ are $U(\cdot)U^\T$ of one kept-by-kept accumulation over
+the tuples each. A degenerate pair of $\omega_\lambda$ is harmless: the
+bars read $U$ only through $T_t$ and $\tilde T_t$.
+
+\paragraph{The cut.} The pass differentiates at a fixed kept span, as the
+tree's does. That is exact where the dropped modes are true null vectors:
+$\sum_{M\mu}x_{M\mu}\hat\mu\ket{M} = 0$ makes $x$ a null vector of the Gram
+form $\bA$ and orthogonal to every $\bb^N_t$, at converged CASCI roots. A
+real mode dropped at the cut leaves the term the tree's first derivative
+also leaves, and the step in the energy where such a mode crosses the cut.
+
+\paragraph{From the blocks to the inputs.} The blocks of $\bar{\bS}$,
+$\bar{\bK}$ and $\bar B_t$ are bars of each ordered pair's $S^{(M,M')}$,
+$S_1^{(M,M')}$, $K^{(M,M')}$ and of the slabs. They go backwards through
+the builders, each builder's adjoint its own einsum with the output and an
+operand exchanged:
+\begin{itemize}
+\item the pair's bars onto its transition dm1, dm2, dm3, f3ca and f3ac, and
+  through the transition \code{rdm3}'s adjoint onto $\bar y_M$ (the bra),
+  $\bar y_{M'}$ (the ket) and the bar of $(tu|vw)$;
+\item $\bar\Delta_t$ onto the orbital energies, and with the builders' own
+  bars onto $F^I$'s blocks and $\bar\gamma_{\mathrm{SA}}$, each root's dm1
+  bar taking $w_r\bar\gamma_{\mathrm{SA}}$;
+\item the slab and integral bars onto $\Lambda$ and $\bar h^{\mathrm{MO}}$,
+  then $X = 2h^{\mathrm{MO}}\bar h^{\mathrm{MO}} + 2\sum_LB^L\Lambda_L$ and
+  $A = X - X^\T$.
+\end{itemize}
+The inactive multipliers $z^c$ and $\Phi^{\mathrm{SA}} =
+\langle z^c, f^{\mathrm{SA}}\rangle$ are the tree's, unchanged: they take
+$A$ and $\eps$ and nothing else. Against the conventional pass the new
+pieces are the adjoints of the off-root Dyall builders, the transition
+f3ca and f3ac in the transition \code{rdm3}'s adjoint, one such pass per
+ordered pair, and $\bar h$.
+
+\subsection{The model-space bar}
+
+$h$ is itself a function of the inputs, $h_{KN} = \mel{c_K}{H}{c_N}$, so
+everything that reads it becomes one transition functional,
+\begin{equation}
+  \sum_{KN}V^0_{KN}\,\mel{c_K}{H}{c_N},\qquad
+  V^0 = W + \bar h ,
+  \label{eq:V0}
+\end{equation}
+$\bar h$ summed over the classes. $V^0$ is symmetric with
+$\operatorname{tr}V^0 = \operatorname{tr}W$, so the core's switch is the
+tree's $\omega = \operatorname{tr}W$. It is the \emph{mix} of the
+derivative pass, a matrix where the conventional theory has the vector
+$\rho = \operatorname{diag}W$:
+\begin{itemize}
+\item its Hellmann--Feynman term is over
+  $\gamma^{V} = \sum_{KN}V_{KN}\gamma^{(KN)}$ and $\Gamma^{V}$, the
+  symmetric combination of transition functionals the tree already takes
+  for $\zeta$;
+\item its orbital gradient $g^{V} = \sum_{KN}V_{KN}\,g^{(KN)}$ is the
+  CASSCF part of the orbital right-hand side;
+\item its CI derivative, $2\sum_NV_{KN}Hc_N$, lies in the model space at
+  the roots and adds no CI row.
+\end{itemize}
+What the CI derivative does add is the pair rotation's source,
+$2[h,V^0]_{sr} = 2(E_s - E_r)V^0_{sr}$. With $\bar y^{\mathrm{RDM}}$ the
+CI bars of \S\ref{sec:nucgrad-pass} and $y^c$ of $\Phi^{\mathrm{SA}}$,
+\begin{equation}
+  \tau_{sr} = c_s^\T\bar y^{\mathrm{RDM}}_r - c_r^\T\bar y^{\mathrm{RDM}}_s
+            + 2(E_s - E_r)\,V^0_{sr} .
+  \label{eq:tau-split}
+\end{equation}
+
+\subsection{Equal weights}
+\label{sec:nucgrad-equal}
+
+The state average fixes the model space and no frame in it, and by
+Eq.~\eqref{eq:tau} the functional needs none: $W = R_PR_P^\T$ commutes with
+$\Heff$, and at equal weights $\gamma_{\mathrm{SA}}$ does not move under a
+rotation of the roots, so $\tau_{sr} = 0$ for every pair. The Lagrangian
+has no pair term:
+\begin{equation}
+  L = E[W] + Z\cdot g_{\mathrm{SA}}
+    + \sum_r2w_r\,z_r\cdot Q\,H\,c_r
+    + \langle z^c, f^{\mathrm{SA}}\rangle ,
+  \qquad Q = 1 - \sum_sc_sc_s^\T .
+  \label{eq:L-equal}
+\end{equation}
+The right-hand sides, in the block solve's rows:
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+row & conventional & uniform \\
+\midrule
+orbital & $g^\rho + \sum\zeta_{sr}g^{(sr)} + \operatorname{pack}(A)$
+        & $g^{V^0} + \operatorname{pack}(A)$ \\
+CI, root $r$ & $Q\,\bar y_r$ & $Q\,\bar y_r$ \\
+pair $(r,s)$ & $\zeta_{sr} = -\tau_{sr}/(E_s - E_r)$ & none \\
+\bottomrule
+\end{tabular}
+\end{center}
+One Z-vector solve and one derivative pass at the mix $V^0$ with the extra
+MO adjoint $(\bar h^{\mathrm{MO}}, \Lambda, X)$ of
+$\sum W_{MN}C_{MN} + \Phi^{\mathrm{SA}}$, as for a conventional state.
+
+\paragraph{Where $\zeta$ went.} By Eq.~\eqref{eq:tau-split}, $\tau = 0$
+reads
+\begin{equation}
+  2V^0_{sr} = -\,\frac{c_s^\T\bar y^{\mathrm{RDM}}_r
+                       - c_r^\T\bar y^{\mathrm{RDM}}_s}{E_s - E_r} ,
+  \label{eq:zeta-bar}
+\end{equation}
+the form of $\zeta_{sr}$. The coefficient of $\mel{c_s}{H}{c_r}$ has not
+gone; the uniform theory gets it as a bar, $2(W + \bar h)_{sr}$, where the
+conventional theory gets it as a quotient. The bar is finite at
+$E_s = E_r$, and Eq.~\eqref{eq:zeta-bar} is then the statement that its
+numerator vanishes with the gap. Away from a crossing it is a test of
+$\bar h$, both shares, and of the transition adjoints, pair by pair
+(check~9 of \S\ref{sec:tests}).
+
+\paragraph{What is still refused.} Two QD states within the tree's
+$10^{-8}\,E_h$, where $R_P$ has no derivative: the intersection of the
+QD-NEVPT2 states. The ensemble's edge, through the CI rows' denominators
+$E_{n+1} - E_r$. A degenerate inactive pair by $z^c$'s rule, and a pole.
+The tree's refusal of two CASSCF roots within $10^{-8}\,E_h$ goes: nothing
+here divides by their gap.
+
+\subsection{Fixed unequal weights}
+\label{sec:nucgrad-fixed}
+
+The roots are now read outside $\Heff$, through $\gamma_{\mathrm{SA}}$ in
+$\eps$ and in $f^{\mathrm{SA}}$. Under the pair's rotation
+$\gamma_{\mathrm{SA}}$ moves by $(w_r - w_s)(\gamma^{(sr)} + \gamma^{(rs)})$,
+and that is the whole of the source:
+\begin{equation}
+  \tau_{sr} = 2\,(w_r - w_s)\,\mathcal P_{sr},\qquad
+  \mathcal P_{rs} = \bigl\langle\bar\gamma_{\mathrm{SA}} + \mathcal W,\;
+     \tfrac12\bigl(\gamma^{(rs)} + \gamma^{(sr)}\bigr)\bigr\rangle ,
+  \label{eq:P}
+\end{equation}
+$\mathcal W = \partial\Phi/\partial\gamma$. $\mathcal P$ is symmetric and
+its diagonal is the tree's $p_r = \langle\bar\gamma_{\mathrm{SA}} +
+\mathcal W,\gamma_r\rangle$. The pair is a rotation row of the solve, as in
+the tree, with $b_{\Theta,sr} = \tau_{sr}$; the solve divides by
+$2(w_r - w_s)$, so its source is $\mathcal P_{sr}$, and
+\begin{equation}
+  L = \text{Eq.~\eqref{eq:L-equal}}
+    + \sum_{r<s}2(w_r - w_s)\,\Theta_{sr}\,\mel{c_s}{H}{c_r} .
+\end{equation}
+Write the row as $(E_s - E_r)\,\Theta_{sr} + (J_{\Theta o}Z)_{sr} =
+-\mathcal P_{sr}$, where $(J_{\Theta o}Z)_{sr}$ is the pair's coupling to
+the orbital multipliers over the transition gradient $g^{(sr)}$, in the
+solve's own normalisation. The multiplier enters everything else, the
+orbital rows and the derivative pass, only as the product
+\begin{equation}
+  \vartheta_{sr} \equiv 2(w_r - w_s)\,\Theta_{sr}
+  = 2\,\mathcal L_{rs}\,\bigl(\mathcal P_{sr} + (J_{\Theta o}Z)_{sr}\bigr),
+  \qquad
+  \mathcal L_{rs} = \frac{w_r - w_s}{E_r - E_s} ,
+  \label{eq:vartheta}
+\end{equation}
+and the mix of the derivative pass is
+\begin{equation}
+  V = V^0 + \tfrac12\sum_{r<s}\vartheta_{sr}\,(e_se_r^\T + e_re_s^\T) .
+  \label{eq:V-fixed}
+\end{equation}
+With fixed unequal weights $\mathcal L_{rs}$ grows as the inverse gap and
+the gradient diverges at a crossing of the two roots. That is the
+reference's own behaviour (\S\ref{sec:gradient}): $\sum_rw_rE_r$ over
+energy-ordered roots has a kink there. What the uniform theory removes is
+the other part of $\tau$, the one that does not carry $w_r - w_s$: the
+conventional pair's source is Eq.~\eqref{eq:P} plus a term that survives
+at equal weights.
+
+\subsection{Dynamic weights}
+\label{sec:nucgrad-dw}
+
+The weights are the tree's \cite{deskevich2004},
+\begin{equation}
+  w_r = \frac{f(E_r - E_0)}{\sum_sf(E_s - E_0)},\qquad
+  f(x) = \operatorname{sech}^2(\beta x),\qquad
+  W'_{rs} = \frac{\partial w_r}{\partial E_s} ,
+\end{equation}
+$E_0$ the lowest root's energy. The tree's derivation
+(\code{docs/nevpt2\_gradient.md}, ``Dynamic weights'') rests on three facts
+about the functional, and the uniform one has all three: it reads the
+weights explicitly only through $\gamma_{\mathrm{SA}}$, in $\eps$ and in
+$f^{\mathrm{SA}}$; it is stationary in the inactive rotations once $z^c$
+is in; and the roots' energies have no CI and no rotation row at
+eigenvectors. So the result carries over with the vector mix replaced by
+the matrix one:
+\begin{enumerate}
+\item the explicit derivative in the weights is the diagonal of
+  Eq.~\eqref{eq:P}, $p_r = \mathcal P_{rr}$, and $q = W'^{\T}p$;
+\item the orbital right-hand side gains $\sum_sq_sg_s$, the solve is the
+  transposed dynamic one, $(J + G\,W'^{\T}G^\T)\,z = -\tilde b$, by the
+  tree's Woodbury step over the roots' own Z-vectors, and
+  $u = W'^{\T}G^\T z$;
+\item the CI rows and the pairs' sources are the fixed-weight ones,
+  $Q\,\bar y_r$ and $\mathcal P_{sr}$;
+\item the gradient is the fixed-weight Lagrangian at the converged weights
+  at the mix
+  \begin{equation}
+    V = W + \bar h + \operatorname{diag}(q + u)
+      + \tfrac12\sum_{r<s}\vartheta_{sr}\,(e_se_r^\T + e_re_s^\T) ,
+    \label{eq:V-dw}
+  \end{equation}
+  with $\operatorname{tr}V = \operatorname{tr}W$, since $q$ and $u$ sum to
+  zero.
+\end{enumerate}
+At $W' = 0$ this is \S\ref{sec:nucgrad-fixed}, and at equal weights
+\S\ref{sec:nucgrad-equal}.
+
+\paragraph{Through a reference crossing.} Every pair of roots of distinct
+energies has distinct weights and is a rotation row. As two roots
+approach, $\Theta_{sr}$ grows as the inverse gap while its coefficient
+$2(w_r - w_s)$ shrinks with the gap. Their product is
+Eq.~\eqref{eq:vartheta}, and with dynamic weights $\mathcal L_{rs}$ is a
+divided difference of one smooth function:
+\begin{equation}
+  \mathcal L_{rs} = \frac{1}{\sum_tf(E_t - E_0)}\;
+     \frac{f(E_r - E_0) - f(E_s - E_0)}{E_r - E_s}
+  \;\longrightarrow\;
+  \frac{f'(E_r - E_0)}{\sum_tf(E_t - E_0)}
+  \quad (E_s\to E_r) ,
+  \label{eq:loewner}
+\end{equation}
+of order $\beta$ at most, and zero in the limit for a pair that contains
+the lowest root, since $f'(0) = 0$. So the uniform gradient at dynamic
+weights is finite through a crossing of two reference roots, provided the
+solve carries $\vartheta_{sr}$ and not $\Theta_{sr}$:
+\begin{itemize}
+\item eliminate each pair's row by Eq.~\eqref{eq:vartheta}, with
+  $\mathcal L_{rs}$ evaluated as the divided difference (its closed form,
+  or the derivative under a gap threshold), never as a quotient of two
+  small numbers. What is left in the orbital rows is the term
+  \code{docs/casscf.md} already names,
+  $-2(w_r - w_s)\,|\mel{c_s}{H'}{c_r}|^2/(E_s - E_r)$, with the same
+  $\mathcal L_{rs}$;
+\item the tree's switch at \code{ROTATION\_WEIGHT\_TOLERANCE}, from a
+  rotation row to $\zeta$, is then not needed: $\vartheta_{sr}$ is
+  continuous through equal weights, where it is zero.
+\end{itemize}
+The conventional theory cannot do the same. Its pair source has the part
+that does not vanish with $w_r - w_s$, and that part over $E_s - E_r$ is
+the divergence.
+
+\paragraph{What dynamic weights do not repair.} Two things, both the
+reference's own.
+\begin{itemize}
+\item $p_r$ and $\mathcal P_{sr}$ of a degenerate pair depend on the
+  frame, each alone. The gradient does not, where the weights are a
+  symmetric function of the pair's energies: $q$'s and $\vartheta$'s
+  shares are then the diagonal and the off-diagonal of one object,
+  $\mathcal L\circ\mathcal P$ with $\mathcal L_{rr} = f'/\sum f$, the
+  derivative of a matrix function of $h$.
+\item $E_0$ is not such a function where the lowest root is one of the
+  crossing pair: it has the cone's cusp. With two roots the weights read
+  only $f(E_1 - E_0)$, even in the gap, and the gradient is continuous
+  there. With three or more, each higher root's weight
+  $f(E_r - E_0)$ carries the cusp at first order, with slope
+  $\beta f'$, and the gradient at the crossing of the two lowest
+  reference roots depends on the direction of approach. This is a
+  property of referencing the weights to the lowest root, not of the
+  perturbation theory.
+\end{itemize}
+
+\subsection{The algorithm, and what it costs}
+
+\begin{enumerate}
+\item The uniform energy, keeping per class $U$, $\omega$ and the
+  $\beta_{t\lambda}$; $\Heff$'s eigenvector $R_P$, $W = R_PR_P^\T$.
+\item Per class, the accumulations of Eq.~\eqref{eq:bars} in the pencil's
+  basis, and $\bar h$.
+\item The builders backwards, every ordered pair: the bars of the
+  transition RDMs, the transition \code{rdm3}'s adjoint with the f3
+  consume, $\bar y_r$, $\bar\gamma_{\mathrm{SA}}$, $\Lambda$,
+  $\bar h^{\mathrm{MO}}$, $X$, $A$.
+\item $z^c$ and $\Phi^{\mathrm{SA}}$'s adjoints; $\mathcal P$ where the
+  weights are not equal.
+\item The Z-vector at the rows of \S\ref{sec:nucgrad-equal}, with the
+  pairs' $\vartheta$ and, at dynamic weights, $q$ and $u$.
+\item The gate, and one derivative pass at the mix $V$ with the extra MO
+  adjoint.
+\end{enumerate}
+Against the conventional gradient: the accumulations of step~2 are over
+$nd$ where the conventional ones are over $d$, about $n^2$ the work; step~3
+runs the Dyall builders' adjoints and the f3 adjoint for $n^2$ ordered
+pairs where the conventional pass runs them for $n$ roots, and that is the
+cost that matters, since the roots' own f3 adjoints already dominate the
+conventional pass; steps 4 to 6 are the same size, with one Z-vector and
+one derivative pass. Nothing is added per perturbed coordinate.
+
+\subsection{Checks}
+
+In addition to checks 9 and 10 of \S\ref{sec:tests}:
+\begin{enumerate}
+\item \textbf{The bars of the solve}: Eq.~\eqref{eq:bars} against central
+  differences of the host prototype's block solve (\code{uniform.py}) in each of $\bS$, $\bK$,
+  $B_t$, $\Delta_t$ and $h$, seeded, with symmetric perturbations.
+\item \textbf{The pair identity}, Eq.~\eqref{eq:zeta-bar}, at equal
+  weights away from a crossing.
+\item \textbf{The gradient against differences} of re-converged uniform
+  energies, at equal weights, at fixed unequal weights and at dynamic
+  weights, away from any crossing.
+\item \textbf{Through the reference crossing}: the same along PSB3's cuts
+  through its CASSCF intersection, at equal weights and at dynamic weights
+  with two roots, where the conventional gradient is refused. The gradient
+  must be continuous through the point and agree with differences on both
+  sides.
+\item \textbf{The elimination}: Eq.~\eqref{eq:vartheta} against the tree's
+  rotation rows at a gap where both are well conditioned.
+\item \textbf{Three roots at dynamic weights}: the one-sided gradients at
+  a crossing of the two lowest reference roots differ by the amount the
+  cusp of $E_0$ predicts, and agree when $E_0$ is replaced by a fixed
+  reference energy.
+\end{enumerate}
+
+\paragraph{Open.} The normalisation of the rotation row in
+Eq.~\eqref{eq:vartheta} against \code{fb\_mcscf::zvector}'s. Whether the
+two orientations of a pair's Dyall adjoint fold into one pass. The
+derivative coupling at dynamic weights, where $h^0_{PQ}$ of
+Eq.~\eqref{eq:nac-tree} takes the same $q$, $u$ and $\vartheta$ and
+$d^{\mathrm{CSF}}$ and $d^{\mathrm{PT2}}$ take $u$ alone. A reference
+energy for the weights that is smooth at a crossing of the two lowest
+roots.
+
+%======================================================================
 \begin{thebibliography}{99}
+
+\bibitem{deskevich2004}
+M. P. Deskevich, D. J. Nesbitt and H.-J. Werner, Dynamically weighted
+multiconfiguration self-consistent field: multistate continuous potential
+energy surfaces for reactive transition state regions,
+\emph{J. Chem. Phys.} \textbf{120}, 7281 (2004). Not at hand; cited as
+\code{docs/casscf.md} cites it.
 
 \bibitem{park2020}
 J. W. Park, Analytical gradient theory for quasidegenerate $N$-electron
