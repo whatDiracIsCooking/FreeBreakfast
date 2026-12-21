@@ -13,6 +13,12 @@
 //!    occupations, γ's eigenvalues by one `syevd` a root on gpu0,
 //!    descending, read with γ after the last enqueue.
 //!
+//! **Over a restricted space** (`docs/rasscf.md`, "The space"), the
+//! caller builds the sets and the space by [`determinants`] from the
+//! [`ras::Spec`], and hands them to `fb-ci`'s restricted sigma and to the
+//! solver as it hands a CAS's: the stages are the same, over the space's
+//! dimension in the full layout.
+//!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` after what the caller's layouts already
 //! hold, and carved once a body ([`Spans::carve`]), the manager call's
@@ -20,11 +26,12 @@
 //! tenants.
 
 use crate::home;
+use crate::ras;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::solver::{Roots, Solver, Solving};
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
@@ -41,6 +48,61 @@ const GPU0: usize = 0;
 const CI_TOLERANCE: f64 = 1e-12;
 /// The CI's most Davidson iterations, the C++ tree's.
 const CI_ITERATIONS: usize = 100;
+
+/// The CI's determinants over `n_act` active orbitals holding `nelec =
+/// (N_α, N_β)`: a CAS's two sets ([`StringSet::new`]) and no space for
+/// `ras` `None`; over the restricted space `ras` (`docs/rasscf.md`, "The
+/// space"), each spin's set at one more hole and one more electron than
+/// its limits, and the space and its extended space over the two, for
+/// `fb-ci`'s [`SigmaSpans::restricted`] and the device tables'
+/// [`DeviceStringSet::upload_space`].
+///
+/// ```
+/// use fb_mcscf::casci::determinants;
+/// use fb_mcscf::ras::Spec;
+///
+/// // A CAS(6, 6) singlet: 20 strings a spin and one block.
+/// let ((alpha, _), space) = determinants(6, (3, 3), None).unwrap();
+/// assert_eq!((alpha.count(), space.is_none()), (20, true));
+///
+/// // ras = [2, 2, 2] at two holes and two electrons.
+/// let spec = Spec::new([2, 2, 2], (3, 3), Some(2), Some(2)).unwrap();
+/// let (_, space) = determinants(6, (3, 3), Some(&spec)).unwrap();
+/// let (space, extended) = space.unwrap();
+/// assert!(space.dimension() < extended.dimension() && extended.dimension() <= 400);
+/// ```
+///
+/// # Errors
+/// [`StringSet::restricted`]'s and [`Space::new`]'s refusals.
+#[debug_requires(
+    ras.is_none_or(|r| r.ras().iter().sum::<usize>() == n_act && r.nelec() == nelec),
+    "the spec is over these orbitals and electrons"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the two sets and the two spaces, as fb-ci's sigma and uploads take them"
+)]
+pub fn determinants(
+    n_act: usize,
+    nelec: (usize, usize),
+    ras: Option<&ras::Spec>,
+) -> Result<((StringSet, StringSet), Option<(Space, Space)>)> {
+    let Some(spec) = ras else {
+        return Ok((
+            (
+                StringSet::new(n_act, nelec.0)?,
+                StringSet::new(n_act, nelec.1)?,
+            ),
+            None,
+        ));
+    };
+    let ([n1, _, n3], h, e) = (spec.ras(), spec.max_holes(), spec.max_electrons());
+    let set = |n_e| StringSet::restricted(n_act, n_e, n1, n3, h + 1, e + 1);
+    let (alpha, beta) = (set(nelec.0)?, set(nelec.1)?);
+    let space = Space::new(&alpha, &beta, h, e)?;
+    let extended = Space::new(&alpha, &beta, h + 1, e + 1)?;
+    Ok(((alpha, beta), Some((space, extended))))
+}
 
 /// What a CASCI is over.
 #[derive(Clone, Copy)]

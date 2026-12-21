@@ -11,6 +11,7 @@ use crate::registry::{Entry, Table};
 use crate::steps::casscf::options::ORBITALS;
 use crate::steps::check_file;
 use crate::steps::selection::Space;
+use fb_core_gpu::flow::Step;
 
 /// `[casci]`: the CASCI over the SCF's orbitals, RHF or ROHF, an active
 /// space named by index ([`CasciStep`](crate::CasciStep)), the run's
@@ -158,20 +159,26 @@ impl Table for CasciTable {
             )));
         }
         if self.start == CasciStart::Input {
-            let refused =
-                |why: String| Error::config(format!("{at}: [casci] start = \"input\": {why}"));
-            if self.load {
-                return Err(refused("refused beside load = true".to_owned()));
-            }
-            let Some(input) = &config.input else {
-                return Err(refused(format!(
-                    "no input is set, the directory {ORBITALS} is read from"
-                )));
-            };
-            check_file(input, ORBITALS, &[dims.n_ao, dims.n_ao], refused)?;
+            check_start(&format!("{at}: [casci]"), self.load, config, dims)?;
         }
         Ok(())
     }
+}
+
+/// `start = "input"` of the table `table` (its line and name), refused
+/// beside `load`, with no `input` or with its file missing or of another
+/// shape, `InvalidConfig` naming the key.
+pub(super) fn check_start(table: &str, load: bool, config: &Config, dims: &Dims) -> Result<()> {
+    let refused = |why: String| Error::config(format!("{table} start = \"input\": {why}"));
+    if load {
+        return Err(refused("refused beside load = true".to_owned()));
+    }
+    let Some(input) = &config.input else {
+        return Err(refused(format!(
+            "no input is set, the directory {ORBITALS} is read from"
+        )));
+    };
+    check_file(input, ORBITALS, &[dims.n_ao, dims.n_ao], refused)
 }
 
 /// `casci.json`'s name.
@@ -181,12 +188,20 @@ pub(super) const RDM1: &str = "casci_rdm1.npy";
 
 /// `casci.json`: the space, E_core and each root's energy, ⟨S²⟩ and
 /// natural occupations, and the Davidson's iterations; a load reads all
-/// but the space, which it checks against `[casci]`.
+/// but the space, which it checks against `[casci]`. `rasci.json` is the
+/// same record with the spec beside the space, `ras`, `max_holes` and
+/// `max_electrons`, which a load checks against `[rasci]`.
 #[derive(Serialize, Deserialize)]
 struct Record {
     ncas: usize,
     nelecas: usize,
     n_core: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ras: Option<[usize; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_holes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_electrons: Option<usize>,
     core_energy: f64,
     energies: Vec<f64>,
     spin_squares: Vec<f64>,
@@ -197,10 +212,14 @@ struct Record {
 /// `casci.json` built from `out`.
 pub(super) fn record(out: &CasciOutput, _: &Shared) -> serde_json::Value {
     let (na, nb) = out.space.electrons;
+    let spec = out.ras();
     let record = Record {
         ncas: out.space.n_act,
         nelecas: na + nb,
         n_core: out.space.n_core,
+        ras: spec.map(fb_mcscf::ras::Spec::ras),
+        max_holes: spec.map(fb_mcscf::ras::Spec::max_holes),
+        max_electrons: spec.map(fb_mcscf::ras::Spec::max_electrons),
         core_energy: out.core_energy,
         energies: out.energies.to_vec(),
         spin_squares: out.spin_squares.to_vec(),
@@ -213,28 +232,46 @@ pub(super) fn record(out: &CasciOutput, _: &Shared) -> serde_json::Value {
     serde_json::to_value(record).expect("the record is plain numbers")
 }
 
-/// `casci.json` read back into `out`: refused, `InvalidConfig` naming
-/// `[casci]` and the file, where its space or its roots are not the
-/// config's.
-pub(super) fn set_record(out: &mut CasciOutput, _: &Shared, value: serde_json::Value) -> Status {
-    let r: Record = crate::files::read_back::<CasciStep, _>(RECORD, value)?;
+/// Step `S`'s record, `casci.json` or `rasci.json`, read back into
+/// `out`: refused, `InvalidConfig` naming `[casci]` or `[rasci]` and the
+/// file, where its space, its spec or its roots are not the config's.
+pub(super) fn set_record<S: Entry>(
+    out: &mut CasciOutput,
+    _: &Shared,
+    value: serde_json::Value,
+) -> Status {
+    let file = format!("{}.json", <S as Step<_>>::NAME);
+    let r: Record = crate::files::read_back::<S, _>(&file, value)?;
     let (na, nb) = out.space.electrons;
     let (a, roots) = (out.space.n_act, out.energies.len());
     let shaped =
         r.natural_occupations.len() == roots && r.natural_occupations.iter().all(|o| o.len() == a);
+    let spec = out.ras();
+    let limits =
+        (spec.map(fb_mcscf::ras::Spec::ras)).zip(spec.map(|s| (s.max_holes(), s.max_electrons())));
+    let recorded = r.ras.map(|ras| {
+        (
+            ras,
+            (r.max_holes.unwrap_or(0), r.max_electrons.unwrap_or(0)),
+        )
+    });
     if (r.ncas, r.nelecas, r.n_core) != (a, na + nb, out.space.n_core)
+        || recorded != limits
         || r.energies.len() != roots
         || r.spin_squares.len() != roots
         || !shaped
     {
         return Err(Error::config(format!(
-            "[casci] load = true: '{RECORD}' is the record of CAS({}, {}) over a core of {} with \
-             {} roots, not the config's CAS({}, {a}) over {} with {roots}",
+            "[{}] load = true: '{file}' is the record of CAS({}, {}){} over a core of {} with \
+             {} roots, not the config's CAS({}, {a}){} over {} with {roots}",
+            S::TABLE,
             r.nelecas,
             r.ncas,
+            spelled(recorded),
             r.n_core,
             r.energies.len(),
             na + nb,
+            spelled(limits),
             out.space.n_core
         )));
     }
@@ -247,12 +284,33 @@ pub(super) fn set_record(out: &mut CasciOutput, _: &Shared, value: serde_json::V
     Ok(())
 }
 
-/// The step's lines: the space, then one a root.
+/// A record's restriction as the refusal spells it: `ras = [n1, n2, n3]`
+/// at its two limits, or nothing for a CAS.
+fn spelled(limits: Option<([usize; 3], (usize, usize))>) -> String {
+    limits.map_or_else(String::new, |(ras, (h, e))| {
+        format!(" restricted to ras = {ras:?}, max_holes = {h}, max_electrons = {e},")
+    })
+}
+
+/// The step's lines: the space, then one a root; `[rasci]`'s named
+/// `rasci`, with its spec.
 pub(super) fn report(out: &CasciOutput) -> Vec<String> {
     let (na, nb) = out.space.electrons;
+    let (name, ras) = match out.ras() {
+        None => ("casci", String::new()),
+        Some(s) => (
+            "rasci",
+            format!(
+                " restricted to ras = {:?}, max_holes = {}, max_electrons = {},",
+                s.ras(),
+                s.max_holes(),
+                s.max_electrons()
+            ),
+        ),
+    };
     let head = format!(
-        "casci: CAS({}, {}) over a core of {}, {na} alpha and {nb} beta active electrons; \
-         E_core {:.10} Eh; {} Davidson iterations",
+        "{name}: CAS({}, {}){ras} over a core of {}, {na} alpha and {nb} beta active \
+         electrons; E_core {:.10} Eh; {} Davidson iterations",
         na + nb,
         out.space.n_act,
         out.space.n_core,
@@ -265,7 +323,7 @@ pub(super) fn report(out: &CasciOutput) -> Vec<String> {
                 .map(|x| format!("{x:.6}"))
                 .collect();
             format!(
-                "casci: root {k}: E = {:.10} Eh, <S^2> = {:.6}, natural occupations [{}]",
+                "{name}: root {k}: E = {:.10} Eh, <S^2> = {:.6}, natural occupations [{}]",
                 out.energies[k],
                 out.spin_squares[k],
                 occupations.join(", ")

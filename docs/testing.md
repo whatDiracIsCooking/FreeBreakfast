@@ -2045,6 +2045,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
   through the binary (#4250); `casci_device.rs`'
   `a_start_from_a_casscf_runs_orbitals_gives_its_roots` is its fast
   representative.
+- `fb-steps`' `rasci_example` (`tests/device/examples.rs`), `rasci.toml`
+  through the binary (#3473); `rasci_device.rs`'
+  `the_rasci_gives_the_references_roots_and_its_files_round_trip` is its
+  fast representative.
 - `fb-steps`' `casscf_examples` (`tests/device/examples.rs`),
   `casscf.toml`, `casscf_sa.toml` and `casscf_dw.toml` through the binary
   (#4250); `casscf_device.rs`'

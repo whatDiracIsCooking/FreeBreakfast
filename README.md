@@ -11,7 +11,7 @@ This is a GPU-first quantum-chemistry codebase in Rust. Both AMD and NVIDIA hard
 
 As of December 2026, FreeBreakfast is strictly for research and hobbyist purposes. A proper production release is intended but not yet scheduled.
 
-It runs RHF and ROHF, MP2, CCSD and EOM-CCSD, CASCI and CASSCF
+It runs RHF and ROHF, MP2, CCSD and EOM-CCSD, CASCI, RASCI and CASSCF
 (state-specific, state-averaged and dynamically weighted) and SC/PC NEVPT2
 and QD-NEVPT2, with analytic nuclear gradients, Hessians and nonadiabatic
 couplings for most of them, over density fitting on one or more GPUs.
