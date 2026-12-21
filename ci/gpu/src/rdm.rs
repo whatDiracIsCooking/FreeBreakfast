@@ -33,7 +33,7 @@
 //! coupling's CSF term reads the antisymmetric part of
 //! (`docs/casscf_gradient.md`, "The coupling"). [`trans_rdm12`] is the
 //! symmetrized pair, ½ (PySCF's `trans_rdm12(I, J)` + `trans_rdm12(J, I)`):
-//! `M = ½ (D^Iᵀ D^J + D^Jᵀ D^I)` by two gemms, symmetric as the syrk's, and
+//! `M = ½ (D^Iᵀ D^J + D^Jᵀ D^I)` by a syr2k, its lower triangle as the syrk's, and
 //! `γ = ½ (D^Iᵀ c_J + D^Jᵀ c_I)` by two gemvs, then the same assembly,
 //! which holds for each order and so for their average. So γ is symmetric
 //! and Γ_tuvw = Γ_vwtu = Γ_utwv, what a real Hamiltonian's ⟨I|H|J⟩ reads,
@@ -299,7 +299,7 @@ pub fn trans_rdm1(
 /// `gamma2`, in [`rdm12`]'s convention and order, on `gpu`'s stream with
 /// its BLAS (the module's conventions): per chunk,
 /// [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d) of both vectors' D,
-/// `M += ½ (D_braᵀ D_ket + D_ketᵀ D_bra)` by two gemms and
+/// `M += ½ (D_braᵀ D_ket + D_ketᵀ D_bra)` by a syr2k and
 /// `γ += ½ (D_braᵀ ket + D_ketᵀ bra)` by two gemvs, then
 /// [`fb_ci_rdm_assemble`](crate::fb_ci_rdm_assemble). The same with `bra`
 /// and `ket` swapped, ½ (PySCF's `trans_rdm12(bra, ket)` +
@@ -308,7 +308,7 @@ pub fn trans_rdm1(
 /// under the swap of the two strings.
 ///
 /// # Errors
-/// The failure of an enqueue, a launch, a gemm or a gemv.
+/// The failure of an enqueue, a launch, the syr2k or a gemv.
 #[debug_requires(
     eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
     "the sets span the same orbitals"
@@ -344,7 +344,7 @@ pub fn trans_rdm12(
     gamma2: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
     const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let symmetric = layout == Layout::Symmetric;
     let n = alpha.n_orbitals();
@@ -367,11 +367,9 @@ pub fn trans_rdm12(
         let (ket_at, bra_at) = (part(ket, begin, count), part(bra, begin, count));
         // As in rdm12: a chunk and n² fit the BLAS's i32.
         let (nn, count) = (nn as i32, count as i32);
-        for (x, y) in [(&db, &dk), (&dk, &db)] {
-            gpu.gemm(
-                OP_T, OP_N, nn, nn, count, 0.5, x, count, y, count, 1.0, &mut m, nn,
-            )?;
-        }
+        gpu.syr2k(
+            LOWER, OP_T, nn, count, 0.5, &db, count, &dk, count, 1.0, &mut m, nn,
+        )?;
         for (x, v) in [(&db, &ket_at), (&dk, &bra_at)] {
             gpu.gemv(OP_T, count, nn, 0.5, x, count, v, 1.0, gamma)?;
         }
