@@ -101,11 +101,12 @@ const MAX_RANK: usize = fb_recipes::einsum::FB_RECIPES_PERMUTE_MAX_RANK as usize
 const LOWERED_KEPT: usize = 1 << 10;
 
 thread_local! {
-    /// Each lowering made on this thread, its need and its calls, keyed
-    /// by its string and its operands' and output's extents, each list led
-    /// by its rank (the module's "The einsum").
-    #[allow(clippy::type_complexity, reason = "the key, the string and its extents, and the shared lowering")]
-    static LOWERED: RefCell<HashMap<(String, Vec<usize>), Rc<Lowered>>> =
+    /// Each lowering made on this thread, its need and its calls, by its
+    /// string, then by its operands' and output's extents, each list led
+    /// by its rank (the module's "The einsum"): a string is looked up
+    /// without a copy of it or its extents (#4250).
+    #[allow(clippy::type_complexity, reason = "the string, its extents, and the shared lowering")]
+    static LOWERED: RefCell<HashMap<String, Vec<(Vec<usize>, Rc<Lowered>)>>> =
         RefCell::new(HashMap::new());
 }
 
@@ -738,21 +739,26 @@ pub(super) fn einsum_scratch(spec: &str, dims: &[&[usize]], out: &[usize]) -> Re
 /// thread lowered it before; a refusal is lowered again each time, never
 /// kept.
 fn lowering(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<Rc<Lowered>> {
-    let extents = dims
-        .iter()
-        .chain([&out])
-        .flat_map(|d| std::iter::once(d.len()).chain(d.iter().copied()))
-        .collect();
-    let key = (spec.to_owned(), extents);
-    if let Some(lowered) = LOWERED.with_borrow(|kept| kept.get(&key).cloned()) {
+    let extents = || {
+        dims.iter()
+            .chain([&out])
+            .flat_map(|d| std::iter::once(d.len()).chain(d.iter().copied()))
+    };
+    let kept = LOWERED.with_borrow(|kept| {
+        let mut at = kept.get(spec)?.iter();
+        at.find(|(e, _)| e.iter().copied().eq(extents()))
+            .map(|(_, lowered)| Rc::clone(lowered))
+    });
+    if let Some(lowered) = kept {
         return Ok(lowered);
     }
     let lowered = Rc::new(lower(spec, dims, out)?);
     LOWERED.with_borrow_mut(|kept| {
-        if kept.len() >= LOWERED_KEPT {
+        if kept.values().map(Vec::len).sum::<usize>() >= LOWERED_KEPT {
             kept.clear();
         }
-        kept.insert(key, Rc::clone(&lowered));
+        let entry = (extents().collect(), Rc::clone(&lowered));
+        kept.entry(spec.to_owned()).or_default().push(entry);
     });
     Ok(lowered)
 }

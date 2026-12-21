@@ -112,6 +112,8 @@
 //!
 //! The class's Eq. 40 share, which no consumer reads, is not formed.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
@@ -199,70 +201,95 @@ pub fn adjoint_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(u
     reverse_plan(class, counts, width, 1).map(|p| (p.device, p.pinned))
 }
 
+/// The most plans [`PLANS`] keeps on a thread before it starts again:
+/// a bound on its few kilobytes, never a tuning, since a run plans a
+/// few classes at a few widths.
+const PLANS_KEPT: usize = 1 << 10;
+
+thread_local! {
+    /// Each [`reverse_plan`] made on this thread, by its arguments: a
+    /// batch's fit asks for the same plans at every walk (#4250).
+    static PLANS: RefCell<HashMap<(Class, Counts, usize, usize), Plan>> =
+        RefCell::new(HashMap::new());
+}
+
 /// The reverse walk of `class` at a batch of `width`, 0 the whole extent,
 /// over `seeds` seeds: each seed's intermediates' bars and Srsi's whole
 /// multipliers beside the one walk's, whose slabs' bars, tables'
 /// multipliers and work each seed takes in turn. Sijrs's takes no more:
 /// its seeds share the slab's bar and the orbital energies' sums.
 fn reverse_plan(class: Class, counts: &Counts, width: usize, seeds: usize) -> Result<Plan> {
-    let (n, nc, nv) = (counts.act, counts.core, counts.virt);
-    let extent = extent(class, counts);
-    let step = if width == 0 {
-        extent
-    } else {
-        width.min(extent)
+    let key = (class, *counts, width, seeds);
+    if let Some(plan) = PLANS.with_borrow(|kept| kept.get(&key).copied()) {
+        return Ok(plan);
     }
-    .max(1);
-    if !walked(class, counts) {
-        return Ok(Plan {
+    let plan = (|| -> Result<Plan> {
+        let (n, nc, nv) = (counts.act, counts.core, counts.virt);
+        let extent = extent(class, counts);
+        let step = if width == 0 {
+            extent
+        } else {
+            width.min(extent)
+        }
+        .max(1);
+        if !walked(class, counts) {
+            return Ok(Plan {
+                step,
+                device: 0,
+                pinned: 0,
+            });
+        }
+        let slab_len = |b: ExtBlock| slab_dims(b, counts, step).iter().product::<usize>();
+        if class == Class::Sijrs {
+            let len = slab_len(ExtBlock::Sijrs);
+            let run = nc * step * nv;
+            return Ok(Plan {
+                step,
+                device: 3 * len + nc * nv * nv + nc + 2 + 2 * run + nc * step + nc + nv,
+                pinned: (nc * nv * nv).max(run).max(nc + nv).max(2),
+            });
+        }
+        let made: usize = builds(class).iter().map(|b| b.len(n)).sum();
+        let mut build = 0;
+        for &b in builds(class) {
+            build = build.max(b.scratch(n)?).max(rows_adjoint_scratch(b, n)?);
+        }
+        let whole = whole_count(class, counts);
+        let count = table_count(class, counts, step);
+        let mut work = 0;
+        for &b in slabs(class) {
+            work = work.max(b.scratch(counts, step));
+        }
+        for &(spec, _, srcs) in norm_terms(class).iter().chain(h_terms(class)) {
+            let dims: Vec<Vec<usize>> = srcs
+                .iter()
+                .map(|&s| src_dims(class, counts, step, s))
+                .collect();
+            let refs: Vec<&[usize]> = dims.iter().map(Vec::as_slice).collect();
+            work = work.max(quadratic_scratch(spec, &refs)?);
+            work = work.max(term_adjoint_scratch(spec, &refs)?);
+        }
+        let slabs_len: usize = slabs(class).iter().map(|&b| slab_len(b)).sum();
+        // Si's batch of h1e_v laid dense, and its bar.
+        let copy = h1e_v_dims(class, counts, step).1;
+        let walk = 2 * slabs_len + 2 * copy + 4 * count + work;
+        let (pinned, eta) = match one_function(class) {
+            Some(_) => ((2 * count).max(n * n).max(2), n.pow(4) + 2),
+            None => (2 * count.max(whole), 0),
+        };
+        Ok(Plan {
             step,
-            device: 0,
-            pinned: 0,
-        });
-    }
-    let slab_len = |b: ExtBlock| slab_dims(b, counts, step).iter().product::<usize>();
-    if class == Class::Sijrs {
-        let len = slab_len(ExtBlock::Sijrs);
-        let run = nc * step * nv;
-        return Ok(Plan {
-            step,
-            device: 3 * len + nc * nv * nv + nc + 2 + 2 * run + nc * step + nc + nv,
-            pinned: (nc * nv * nv).max(run).max(nc + nv).max(2),
-        });
-    }
-    let made: usize = builds(class).iter().map(|b| b.len(n)).sum();
-    let mut build = 0;
-    for &b in builds(class) {
-        build = build.max(b.scratch(n)?).max(rows_adjoint_scratch(b, n)?);
-    }
-    let whole = whole_count(class, counts);
-    let count = table_count(class, counts, step);
-    let mut work = 0;
-    for &b in slabs(class) {
-        work = work.max(b.scratch(counts, step));
-    }
-    for &(spec, _, srcs) in norm_terms(class).iter().chain(h_terms(class)) {
-        let dims: Vec<Vec<usize>> = srcs
-            .iter()
-            .map(|&s| src_dims(class, counts, step, s))
-            .collect();
-        let refs: Vec<&[usize]> = dims.iter().map(Vec::as_slice).collect();
-        work = work.max(quadratic_scratch(spec, &refs)?);
-        work = work.max(term_adjoint_scratch(spec, &refs)?);
-    }
-    let slabs_len: usize = slabs(class).iter().map(|&b| slab_len(b)).sum();
-    // Si's batch of h1e_v laid dense, and its bar.
-    let copy = h1e_v_dims(class, counts, step).1;
-    let walk = 2 * slabs_len + 2 * copy + 4 * count + work;
-    let (pinned, eta) = match one_function(class) {
-        Some(_) => ((2 * count).max(n * n).max(2), n.pow(4) + 2),
-        None => (2 * count.max(whole), 0),
-    };
-    Ok(Plan {
-        step,
-        device: (1 + seeds) * made + 2 * (1 + seeds) * whole + build.max(walk).max(eta),
-        pinned,
-    })
+            device: (1 + seeds) * made + 2 * (1 + seeds) * whole + build.max(walk).max(eta),
+            pinned,
+        })
+    })()?;
+    PLANS.with_borrow_mut(|kept| {
+        if kept.len() >= PLANS_KEPT {
+            kept.clear();
+        }
+        kept.insert(key, plan);
+    });
+    Ok(plan)
 }
 
 /// `class`'s norm, energy and amplitudes for the state `inputs` over the
