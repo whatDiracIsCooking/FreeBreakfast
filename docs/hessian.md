@@ -338,7 +338,7 @@ The key's other costs are its own and not the CPHF's: B's fp32 copy,
 resident where B's rows are at 12 bytes an element against 8 and on
 the host half again B, which neither store's product reads, and the
 SCF's first turns in fp32 (`[scf] fp32_until`). The step's report line
-gives the most fp32 sweeps a batch
+gives the most fp32 sweeps a CPHF block
 (`HessianResponseOutput::fp32_sweeps`). Why 1e-7, and what it buys at
 gly5, is "fp32 early sweeps".
 
@@ -383,7 +383,7 @@ The batch axis of everything new is **atoms**: a batch of s atoms is
 | Where the cubic's steps request them: S^x and `F^[x] = F^(x) + G(D^x)` whole, `Cᵀ X C` | `2 × n_mo² 3 n_atom` | Host heap, whole, `HessianResponseOutput::first_order`; carried as the DF-MP2 chain's stacks are, no device or pinned byte added |
 | B, `B̃` and U | `3 × n_vir n_occ 3 n_atom` | Host heap, whole; each an `Output` |
 | The closing products' P, Q and R, H_resp's host end; a batch's U, `B̃` and packed occupied blocks | `3 (3 n_atom)²`; `2 n_vir n_occ 3 s + 6 n_occ² 3 s` | Device scratch on gpu0, `response_hessian`'s own, its batch the widest within the Hessian's limit |
-| The solver's vectors for a batch | `4 × n_vir n_occ 3 s` | Device scratch on gpu0 |
+| A CPHF block's B and U, its `B̃`, and the solver's vectors, `b` coordinates and the last block's m moments' columns | `(2 + 1 + 4) × n_vir n_occ (b + m)`, `b = 3 s` but over the triangle ("The CPHF's column block") | Device scratch on gpu0, B, U and `B̃` with pinned staging |
 | A response pass's left factors and sums, `k = 3 s + 3` | `k (n_ao n_occ + n_ao²)`; one sum, not k, with the products from the MO store and no whole stacks | Device scratch on gpu0; the ERI buffer holds the pass's aux batch beside them |
 
 The stacks over every coordinate are O(N³) with a small constant: at 500
@@ -419,8 +419,10 @@ over the atoms of each axis F^[x] and S^x sum to zero. Off, the default,
 the plan and the files are what they were; beside `[mp2]` with `[hessian]`, whose
 stacks hold F^(x) and G(D^x) apart, it is refused.
 
-The widths come from `[eri] mem_per_gpu`, as the gradient pass's do, and
-no new limit is added: the atom batch is the widest whose derivative J/K
+The atom batch's widths come from `[eri] mem_per_gpu`, as the gradient
+pass's do, and no new limit is added for them; the CPHF's block over the
+triangle has a room of its own ("The CPHF's column block"). The atom
+batch is the widest whose derivative J/K
 run, and where the batch makes fitted passes (`[scf.response]
 mo_store_product` off, or the whole stacks kept) its pass of `3 s`
 response densities at one aux row, fit the ERI
@@ -539,6 +541,10 @@ paths a run takes.
   ([`memory.md`](memory.md), "The final node"), and a pass streams the
   2.29 GB of gly5's triangle in about the time it computes (the table in
   "What a run measured").
+- **The CPHF in blocks of its own.** A product streams the triangle
+  once for every run of columns the ERI buffer holds, so the CPHF over
+  it solves a block of coordinates wider than the atom batch where its
+  own room holds one ("The CPHF's column block").
 - **The widths are the ERI buffer's.** Each call picks the widest
   rectangle whose tenants at one aux row, or one column, fit half the
   buffer and its staging, then the widest aux batch, or run of columns,
@@ -590,6 +596,63 @@ The store does not depend on what built it. Under `[eri] mode =
 it always fits beside them (`n_vir n_occ ≤ n_ao² / 4`); that build waits
 for a Hessian in that mode, and the product and the solver do not change
 for it.
+
+### The CPHF's column block
+
+The CPHF solves its columns in lockstep, and over the explicit orbital
+Hessian's triangle a product streams the whole triangle from the host
+for each run of columns the ERI buffer holds, whatever their count. So
+the CPHF's width is its own, not the atom batch's (#3557): the atom
+batch is sized by the derivative J/K's run in the ERI buffer ("The atom
+batch's width"), one atom at gly10, and a CPHF of one atom's three
+columns would stream the 32.2 GB triangle 73 times a sweep.
+
+- **Where it is wider than the batch.** Over the triangle
+  (`[scf.response] explicit_orbital_hessian` on) with no fitted pass,
+  that is with `mo_store_product` on and no whole stack requested
+  ("What it holds"). Everywhere else the block is the batch's `3 s`
+  coordinates and the step runs as it did: the MO store's products and
+  the fitted passes cost by the column at any width (#2718's 17- and
+  38-atom runs), and the plan is unchanged.
+- **Its room is its own.** The block is the widest of `3 s` to `3
+  n_atom` coordinates whose tenants on gpu0 add at most 512 MiB, device
+  and pinned each, to the step's scratch at the batch's block: a block's
+  B and U, the solver's four vectors, `B̃`'s device block, each `n_vir
+  n_occ` a column, and their pinned staging, read off the step's one
+  layout (`fb_core_gpu::budget::widest`, [`memory.md`](memory.md),
+  "Adaptive widths"). A fixed constant, as a step limit is by default
+  ([`memory.md`](memory.md), "Batched only"), never what the card leaves,
+  and not `[eri] mem_per_gpu`, which sizes the ERI buffer beside it:
+  gly10's buffer is 5.32 GiB at one atom, and a block sized within that
+  would take the 3080's 7 GiB plan past its cap. The product's own
+  staging is the ERI buffer's, whose widths the triangle pass picks a
+  call at a time ("The explicit orbital Hessian").
+- **B moves to the host first; the contractions do not move.** With a
+  wider block every batch's G and B run first, B and G_po landing on
+  the host heap where they already live whole; then the CPHF a block at
+  a time, each block's B uploaded from the heap, U and `B̃` brought back
+  to it, the moments' columns beside the last block's coordinates. The
+  closing products are `response_hessian`'s, over the heap's whole U and
+  `B̃`, and do not see the block. G(D^x), which the DF-MP2 Hessian's
+  chain and the cubic request a batch at a time beside its CPHF, needs a
+  fitted pass, so a plan requesting it keeps the batch's block; a third
+  loop that carries it after a wide block's solve is not built.
+- **What it reports.** The step's line of widths names the block and the
+  blocks where it is wider than the batch, and its report line the block
+  and the products over the triangle, each one pass of it where the ERI
+  buffer holds the block's columns.
+- **By the count at gly10** (cc-pVDZ / cc-pVDZ-JKFIT, the RTX 3080's 7
+  GiB plan, `n_vir n_occ` 89,745): a block of 109 coordinates, three
+  blocks, 109, 109 and 1 with the moments' three, about 5 MB of device
+  scratch a column. At gly5's 17 products a block that is about 51
+  streams of the triangle, about 190 s at 8.5 GB/s, against 73 × 17 =
+  1,241 and 4,700 s at one atom's block; the products' 45 TFLOP, about
+  250 s at the card's 181 GFLOP/s fp64, are then the larger part. That
+  holds where a product's columns stream once: the ERI buffer's 505 MiB
+  of pinned staging holds about 170 columns' two `n_vir n_occ` vectors
+  beside the triangle pass's ring, more than the block's 112. Not
+  measured: gly10 does not finish inside the cap on this card
+  ("What a run measured").
 
 ### The CPHF's product from the MO store
 
@@ -742,7 +805,7 @@ is read where the response is planned, under `[scf]` with `[hessian]`, `[cubic]`
 | Key | Default | Meaning |
 |---|---|---|
 | `tolerance` | `1e-6` | The CPHF's absolute tolerance on each column's residual norm, the coordinates' and the dipole's; above 0. The response term and the dipole derivative read U in forms stationary in the solves, so the default is set from their second-order bound ("The bars"). A reader of the response may request a tighter ceiling, which lowers the default to it, a set value kept: 1e-10 under the cubic and the DF-MP2 Hessian ([`step.md`](step.md), "Demands and requests") |
-| `max_iterations` | `100` | The most sweeps a batch takes; a column still above the tolerance fails the run, naming the step |
+| `max_iterations` | `100` | The most sweeps a CPHF block takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, under `[hessian]`, the SCF's or MP2's, on where the triangle and the store fit the host cap, else off; off under `[cubic]` alone |
 | `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K pass over the fitted tensor |
@@ -1892,6 +1955,9 @@ product from either store is the stream's and a narrow gemm's, not its
 multiply-adds: by the count all 222 columns' products from the MO store
 are about 6 minutes a sweep, 17 sweeps about 1.7 hours on this card's
 fp64 at any width (#2718 widens the batch for the store's product).
+Since #3557 the triangle's CPHF runs in blocks of 109 coordinates, not
+the batch's three, about 51 streams by the count where 1,241 were ("The
+CPHF's column block"); not yet measured.
 
 #### The atom batch's width
 
@@ -2617,7 +2683,9 @@ absent by default, its measured point 3.2e-6.
   1500 s cap. What leads now, by molecule:
   - **The CPHF at gly10.** One atom a batch, 73 batches of 17 products
     each, every product a stream of the MO store or the triangle with a
-    narrow gemm (#2718 sizes the batch for the store's product). At the
+    narrow gemm (#2718 sizes the batch for the store's product); over the
+    triangle, three blocks since #3557, about 51 streams by the count
+    ("The CPHF's column block"), unmeasured. At the
     widest batch the products' multiply-adds are still about 1.7 hours of
     this card's fp64, so the levers left of #2188's are fewer sweeps (a
     better preconditioner or starting guess), the K products as a

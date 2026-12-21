@@ -59,6 +59,7 @@
 //! request adds its two files beside the rest.
 
 pub mod options;
+mod record;
 
 use std::ops::Range;
 
@@ -67,13 +68,11 @@ use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, widest};
 use fb_core_gpu::device::{ForkStream, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
-use fb_integrals_host::r_moment::components;
 
 use fb_scf::OrbitalHessian;
 use fb_scf::hessian_response::{
     FirstDerivatives, Options, ResponseHeap, ResponseSpans, columns, run,
 };
-use serde::Deserialize;
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -84,6 +83,7 @@ use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
+use record::{MOMENTS, RECORD, Record};
 
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
 /// "The equations", "Steps"): `hessian_response`, after the SCF, on gpu0
@@ -103,6 +103,15 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
 /// mem_per_gpu` gives holds, which the `eri` step makes the manager for.
 /// The whole stacks, B and U are on the host heap; a batch of them is on
 /// the device (`docs/memory.md`, "Batched only").
+///
+/// **The CPHF a block of coordinates at a time.** The block is the
+/// batch's `3 s` coordinates, but over the explicit orbital Hessian's
+/// triangle with no fitted pass (`[scf.response] explicit_orbital_hessian`
+/// on, `mo_store_product` on, no whole stack requested), where every
+/// batch's B lands on the host first and the CPHF then runs in blocks as
+/// wide as their own room holds, so a product
+/// streams the triangle once for a block's columns, not a batch's
+/// (`docs/hessian.md`, "The CPHF's column block").
 #[derive(Clone, Copy)]
 pub struct HessianResponseStep;
 
@@ -135,6 +144,8 @@ pub struct HessianResponseOutput {
     /// the identity, then it times −½.
     weights: HeapSlab<f64>,
     atoms: usize,
+    /// The coordinates a CPHF block ([`block`]).
+    block: usize,
     /// [`HessianResponseOutput::batch`].
     batch: String,
     /// The explicit orbital Hessian's two-electron part, its lower
@@ -156,6 +167,9 @@ pub struct HessianResponseOutput {
     sweeps: usize,
     fp32_sweeps: usize,
     passes: usize,
+    /// The products M's solves took, each a pass over the triangle where
+    /// the step holds it and the ERI buffer a block's columns.
+    products: usize,
     /// The readers' folded request the step was budgeted at.
     request: ResponseRequest,
 }
@@ -292,13 +306,13 @@ impl HessianResponseOutput {
         self.first_order.each_ref().map(|s| &s[..])
     }
 
-    /// The most sweeps a batch's CPHF took.
+    /// The most sweeps a CPHF block took.
     #[must_use]
     pub fn sweeps(&self) -> usize {
         self.sweeps
     }
 
-    /// The most sweeps of a batch's CPHF whose product was fp32, before
+    /// The most sweeps of a CPHF block whose product was fp32, before
     /// the solve's restart: none without `[eri] fp32_copy` and on a load.
     #[must_use]
     pub fn fp32_sweeps(&self) -> usize {
@@ -307,7 +321,7 @@ impl HessianResponseOutput {
 
     /// The J/K passes the step made: on the fitted passes (`[scf.response]
     /// mo_store_product` off), one a batch for G(D_S^x), and one a sweep
-    /// and one for the true residuals for each batch's CPHF; keeping the
+    /// and one for the true residuals for each block's CPHF; keeping the
     /// stacks or the first-order Fock matrix, one more a batch for
     /// G(D^x). The MO store's products are no J/K pass.
     #[must_use]
@@ -327,10 +341,12 @@ impl HessianResponseOutput {
     /// The line the run logs at `info` before its first batch, made with
     /// the plan: the atoms a batch of the molecule's, the batches, the bytes the batch
     /// was sized within, the key's value or, unset, the larger of the
-    /// 2 GiB default and the plan's least, and, short of every atom, that
-    /// a larger `[eri] mem_per_gpu` widens the batch and the value that
-    /// holds every atom in one (`docs/hessian.md`, "The atom batch's
-    /// width"); and, where `hessian_shell` holds `M¹` alone of the first
+    /// 2 GiB default and the plan's least; where the CPHF's block is wider
+    /// than the batch, its coordinates and blocks (`docs/hessian.md`, "The
+    /// CPHF's column block"); short of every atom, that a larger `[eri]
+    /// mem_per_gpu` widens the batch and the value that holds every atom
+    /// in one (`docs/hessian.md`, "The atom batch's width"); and, where
+    /// `hessian_shell` holds `M¹` alone of the first
     /// derivatives, that the run builds S^x, T^x and V^x a batch at a time
     /// (`docs/hessian.md`, "The one-electron store"). The width is never
     /// read off what the card has left (`docs/memory.md`, "Batched only"),
@@ -508,17 +524,38 @@ pub(crate) fn atom_batch(shared: &Shared, request: &ResponseRequest, n_gpus: usi
     .unwrap_or(0)
 }
 
-/// The step's scratch on gpu0 for batches of `atoms` atoms, at what its
-/// readers requested ([`ResponseSpans`]): one layout for `mem_budget`'s
-/// declaration and the body's carving.
-fn spans(shared: &Shared, request: &ResponseRequest, atoms: usize) -> ResponseSpans {
+/// The step's scratch on gpu0 for batches of `atoms` atoms and CPHF
+/// blocks of `block` coordinates, at what its readers requested
+/// ([`ResponseSpans`]): one layout for `mem_budget`'s declaration, the
+/// block's width ([`block`]) and the body's carving.
+fn spans(
+    shared: &Shared,
+    request: &ResponseRequest,
+    (atoms, block): (usize, usize),
+) -> ResponseSpans {
     let dims = &shared.dims;
     ResponseSpans::new(
         &dims.eri,
         (dims.n_atom, dims.n_beta),
-        (atoms, highest(&shared.config)),
+        (atoms, block, highest(&shared.config)),
         fitted_passes(&shared.config, request),
     )
+}
+
+/// The coordinates a CPHF block takes beside batches of `atoms` atoms
+/// (`docs/hessian.md`, "The CPHF's column block"): over the triangle with
+/// no fitted pass ([`fitted_passes`]) [`ResponseSpans::widest_block`],
+/// else the batch's `3 atoms`.
+fn block(shared: &Shared, request: &ResponseRequest, atoms: usize) -> usize {
+    let (config, dims) = (&shared.config, &shared.dims);
+    let explicit = config
+        .options::<HessianResponseStep>()
+        .explicit_orbital_hessian;
+    if explicit != Some(true) || fitted_passes(config, request) {
+        return 3 * atoms;
+    }
+    let (n_atom, o) = (dims.n_atom, dims.n_beta);
+    ResponseSpans::widest_block(&dims.eri, (n_atom, o), (atoms, highest(config)))
 }
 
 impl Step<MainBus> for HessianResponseStep {
@@ -638,7 +675,8 @@ impl Step<MainBus> for HessianResponseStep {
             )));
         }
         let store = store_len(shared, (o, n - o))?;
-        let spans = spans(shared, &request, atoms);
+        let block = block(shared, &request, atoms);
+        let spans = spans(shared, &request, (atoms, block));
         budget.scratch(GPU0, Kind::Device, spans.device_bytes());
         budget.scratch(GPU0, Kind::Pinned, spans.pinned_bytes());
         lock_eri_and_every_gpu(budget);
@@ -660,7 +698,8 @@ impl Step<MainBus> for HessianResponseStep {
             polarizability: [0.0; DIPOLE * DIPOLE],
             weights: budget.heap(2 * k * k),
             atoms,
-            batch: batch_line(shared, &request, atoms),
+            block,
+            batch: batch_line(shared, &request, (atoms, block)),
             store: budget.heap(store),
             whole: std::array::from_fn(|_| budget.heap(whole)),
             frozen_active: budget.heap(nf * o.saturating_sub(nf) * x),
@@ -669,6 +708,7 @@ impl Step<MainBus> for HessianResponseStep {
             sweeps: 0,
             fp32_sweeps: 0,
             passes: 0,
+            products: 0,
             request,
         };
         files::check_kept::<Self>(&out, shared)?;
@@ -730,10 +770,10 @@ impl Step<MainBus> for HessianResponseStep {
             first_order: out.first_order.each_mut().map(|s| &mut s[..]),
         };
         progress(format_args!("{}", out.batch));
-        (out.sweeps, out.fp32_sweeps, out.passes) = run(
+        (out.sweeps, out.fp32_sweeps, out.passes, out.products) = run(
             held,
             side,
-            (spans(shared, &out.request, out.atoms), scratch),
+            (spans(shared, &out.request, (out.atoms, out.block)), scratch),
             (manager, &dims.eri, &shared.basis, aux),
             shared.host_pool(),
             (part(scf.c_device(), 0, n * n), scf.epsilon()),
@@ -774,72 +814,6 @@ impl Step<MainBus> for HessianResponseStep {
     }
 }
 
-/// `hessian_response.json`'s name.
-const RECORD: &str = "hessian_response.json";
-
-/// The fields of `hessian_response.json` a load reads: the CPHF's record,
-/// the dipole's response term, its columns' residuals and the
-/// polarizability; and under `[scf.response] moment_derivatives` 2 or 3 the
-/// quadrupole's and the octupole's response terms and residuals, which a
-/// record written at a lower order leaves empty.
-#[derive(Deserialize)]
-struct Record {
-    sweeps: usize,
-    passes: usize,
-    dipole_response: Vec<f64>,
-    dipole_residuals: [f64; DIPOLE],
-    polarizability: [f64; DIPOLE * DIPOLE],
-    #[serde(default)]
-    quadrupole_response: Vec<f64>,
-    #[serde(default)]
-    quadrupole_residuals: Vec<f64>,
-    #[serde(default)]
-    octupole_response: Vec<f64>,
-    #[serde(default)]
-    octupole_residuals: Vec<f64>,
-}
-
-/// The record's names of the moments of each order, 1 to 3, the prefix of
-/// its `_response` and `_residuals` fields.
-const MOMENTS: [&str; 3] = ["dipole", "quadrupole", "octupole"];
-
-impl Record {
-    /// The response term and the residuals of the moments of `order`, 1 to
-    /// 3, as the record holds them.
-    fn order(&self, order: usize) -> (&[f64], &[f64]) {
-        match order {
-            1 => (&self.dipole_response, &self.dipole_residuals),
-            2 => (&self.quadrupole_response, &self.quadrupole_residuals),
-            _ => (&self.octupole_response, &self.octupole_residuals),
-        }
-    }
-
-    /// The record's moments against the config's `highest` order and
-    /// `n_atom`.
-    ///
-    /// # Errors
-    /// `InvalidConfig`, naming `[scf.response]` and the file, for a
-    /// response term of an order through `highest` that is not `3 n_atom`
-    /// rows of its Cartesian powers, or its residuals not one a power: a
-    /// record written at a lower order.
-    fn check(&self, highest: usize, n_atom: usize) -> Result<()> {
-        for (order, name) in (1..=highest).zip(MOMENTS) {
-            let nc = components(order).len();
-            let (response, residuals) = self.order(order);
-            let expected = nc * 3 * n_atom;
-            if response.len() != expected || residuals.len() != nc {
-                return Err(Error::config(format!(
-                    "[scf.response] load = true: '{RECORD}': {name}_response holds {} \
-                     values, not {expected}, or {name}_residuals {}, not {nc}",
-                    response.len(),
-                    residuals.len()
-                )));
-            }
-        }
-        Ok(())
-    }
-}
-
 /// One line of the step's progress at `info`, flushed at once, so a run
 /// stopped part way (a time cap's SIGTERM skips the logger's flush at
 /// exit) says how far it got.
@@ -848,12 +822,17 @@ fn progress(args: std::fmt::Arguments<'_>) {
     fb_core::log::flush();
 }
 
-/// [`HessianResponseOutput::batch`] at batches of `atoms` atoms. The
+/// [`HessianResponseOutput::batch`] at batches of `atoms` atoms and CPHF
+/// blocks of `block` coordinates. The
 /// bytes that hold every atom are the larger, device or pinned, of a batch
 /// of them all's [`batch_least`], the least `[eri] mem_per_gpu` at which
 /// [`atom_batch`] takes one batch, and the path of the first derivatives
 /// ([`holds_first_derivatives`]).
-fn batch_line(shared: &Shared, request: &ResponseRequest, atoms: usize) -> String {
+fn batch_line(
+    shared: &Shared,
+    request: &ResponseRequest,
+    (atoms, block): (usize, usize),
+) -> String {
     let n_atom = shared.dims.n_atom;
     let set = shared.options::<EriStep>().mem_per_gpu;
     let key = match set {
@@ -879,10 +858,20 @@ fn batch_line(shared: &Shared, request: &ResponseRequest, atoms: usize) -> Strin
         "; S^x, T^x and V^x built a batch at a time, past the host cap or [hessian_shell] \
          one_electron_bytes, where hessian_shell holds M¹ alone of the first derivatives"
     };
+    let x = 3 * n_atom;
+    let wide = if block > 3 * atoms {
+        format!(
+            "; the CPHF over the explicit orbital Hessian in blocks of {block} of the {x} \
+             coordinates, {} blocks, the widest {} B more of the step's scratch holds",
+            x.div_ceil(block),
+            ResponseSpans::BLOCK_ROOM
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{} coordinates in batches of {atoms} of the {n_atom} atoms, {} batches, the widest the \
-         ERI buffer holds within {} B ({key}){wider}{built}",
-        3 * n_atom,
+        "{x} coordinates in batches of {atoms} of the {n_atom} atoms, {} batches, the widest the \
+         ERI buffer holds within {} B ({key}){wide}{wider}{built}",
         n_atom.div_ceil(atoms.max(1)),
         eri_limit(shared)
     )
@@ -1049,10 +1038,12 @@ impl Entry for HessianResponseStep {
     fn lines(out: &HessianResponseOutput, shared: &Shared) -> Vec<String> {
         let largest = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
         Vec::from([format!(
-            "hessian_response: {} coordinates in batches of {} atoms, CPHF at most {} sweeps a \
-             batch ({} fp32), largest residual {largest:.2e}, {} J/K passes{}",
+            "hessian_response: {} coordinates in batches of {} atoms, CPHF in blocks of {} \
+             coordinates at most {} sweeps a block ({} fp32), largest residual {largest:.2e}, {} \
+             J/K passes{}",
             3 * shared.dims.n_atom,
             out.atoms,
+            out.block,
             out.sweeps,
             out.fp32_sweeps,
             out.passes,
@@ -1060,7 +1051,8 @@ impl Entry for HessianResponseStep {
                 String::new()
             } else {
                 format!(
-                    ", products over an explicit orbital Hessian of {} bytes",
+                    ", {} products over an explicit orbital Hessian of {} bytes",
+                    out.products,
                     8 * out.store.len()
                 )
             }
@@ -1178,6 +1170,79 @@ mod tests {
                 "at a host cap of {cap} bytes, {both} wanted"
             );
         }
+    }
+
+    /// `[scf]` with `[hessian]` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, its
+    /// `[scf.response]` and `[eri] mem_per_gpu` as given, budgeted dry by
+    /// the step alone: the atoms a batch and the coordinates a CPHF block.
+    fn batch_and_block(xyz: &str, keys: &str, mem: Option<u64>) -> (usize, usize) {
+        use fb_core_gpu::budget::Backing;
+        use fb_core_gpu::flow::Bus;
+
+        let text = format!(
+            "[scf]\n[hessian]\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\n{keys}"
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let mut config = Config::parse(&text, &dir).unwrap();
+        config.output = None;
+        config.options_mut::<EriStep>().mem_per_gpu = mem;
+        let bus = MainBus::setup(config, Backing::Dry).unwrap();
+        let budget = bus.ledger().budget(HessianResponseStep::NAME);
+        let out = HessianResponseStep::mem_budget(bus.shared(), &budget).unwrap();
+        (out.atoms, out.block)
+    }
+
+    /// The least `[eri] mem_per_gpu` at which water's batch is one atom:
+    /// the larger kind of a one-atom batch's least ([`batch_least`]).
+    fn one_atom(keys: &str) -> u64 {
+        use fb_core_gpu::budget::Backing;
+        use fb_core_gpu::flow::Bus;
+
+        let text = format!(
+            "[scf]\n[hessian]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\n{keys}"
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let mut config = Config::parse(&text, &dir).unwrap();
+        config.output = None;
+        let bus = MainBus::setup(config, Backing::Dry).unwrap();
+        let shared = bus.shared();
+        let least = batch_least(
+            shared,
+            &ResponseRequest::default(),
+            shared.aux.as_ref().unwrap(),
+            1,
+        );
+        least.0.max(least.1) as u64
+    }
+
+    /// The CPHF's block (`docs/hessian.md`, "The CPHF's column block"):
+    /// under the triangle, water's Hessian at the `[eri] mem_per_gpu` of
+    /// a one-atom batch solves its nine coordinates in one block, wider
+    /// than the batch's three, where the step's scratch at that width
+    /// fits the same bytes; the MO store's products and the fitted passes
+    /// keep the batch's block at the same limit, so their plans are
+    /// unchanged. Unset, every atom is one batch and one block; gly10's
+    /// unset is a batch of one atom and a block past it.
+    #[test]
+    fn the_triangle_s_cphf_block_is_wider_than_a_one_atom_batch() {
+        let triangle = "explicit_orbital_hessian = true\n";
+        let store = "explicit_orbital_hessian = false\n";
+        let fitted = "explicit_orbital_hessian = true\nmo_store_product = false\n";
+        let mem = one_atom(triangle);
+        println!("water at a one-atom batch's {mem} B");
+        assert_eq!(batch_and_block("h2o.xyz", triangle, Some(mem)), (1, 9));
+        assert_eq!(batch_and_block("h2o.xyz", store, Some(mem)), (1, 3));
+        let fitted_mem = one_atom(fitted);
+        assert_eq!(batch_and_block("h2o.xyz", fitted, Some(fitted_mem)), (1, 3));
+        assert_eq!(batch_and_block("h2o.xyz", triangle, None), (3, 9));
+        // gly10 at the defaults: the narrowest batch, and a block of a
+        // third of its 219 coordinates (`docs/hessian.md`, "The CPHF's
+        // column block").
+        let (atoms, block) = batch_and_block("gly10.xyz", triangle, None);
+        println!("gly10: batches of {atoms} atoms, CPHF blocks of {block} coordinates");
+        assert!(atoms == 1 && block > 3, "{atoms} atoms, a block of {block}");
     }
 
     /// Benzene's DF-MP2 Hessian in cc-pVDZ / cc-pVDZ-JKFIT at the

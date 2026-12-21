@@ -940,7 +940,12 @@ struct Responder;
 /// The response part's layout at the case's setup.
 fn spans(s: &Shared, r: &Setup) -> ResponseSpans {
     let n_atom = s.molecule.atoms().len();
-    ResponseSpans::new(&s.dims, (n_atom, s.nocc), (r.atoms, r.highest), r.fitted())
+    ResponseSpans::new(
+        &s.dims,
+        (n_atom, s.nocc),
+        (r.atoms, 3 * r.atoms, r.highest),
+        r.fitted(),
+    )
 }
 
 impl Step<Run> for Responder {
@@ -1094,7 +1099,7 @@ impl Step<Run> for Responder {
             field: out.field.each_mut().map(|f| &mut f[..]),
             first_order: [s_first, f_first].map(|f| &mut f[..]),
         };
-        (out.sweeps, out.fp32_sweeps) = t.solve(
+        (out.sweeps, out.fp32_sweeps, _) = t.solve(
             held,
             side,
             (manager, &s.dims, &s.basis),

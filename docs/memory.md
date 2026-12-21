@@ -661,7 +661,10 @@ above has it.
 - **Its users**: `hessian_response`'s atom batch (atoms 1 to `n_atom`,
   admissible where the batch's extents fit a 32-bit index and its pass of
   response densities fits the buffer made at its least, its bytes
-  `batch_least`'s), `df_cubic`'s coordinates, `df_hessian`'s cross-term
+  `batch_least`'s), its CPHF's column block over the triangle
+  (coordinates `3 s` to `3 n_atom`, its bytes the layout's past the
+  batch's block within a fixed 512 MiB room of its own,
+  [`hessian.md`](hessian.md), "The CPHF's column block"), `df_cubic`'s coordinates, `df_hessian`'s cross-term
   columns (`hessian_least`'s) and `cubic_response`'s atoms, blocks and
   slabs (#3039), each moved with its plans unchanged. `df_cubic`'s bytes
   are still a formula beside its layout, `run_bytes`, until #3047. The
