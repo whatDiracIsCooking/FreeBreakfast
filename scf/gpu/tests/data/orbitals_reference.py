@@ -25,6 +25,19 @@ step writes") under the names the tests read:
   order and normalization;
 - `<stem>_epsilon.npy`: ε, `orbital_energies.npy`, nao, ascending.
 
+A `binary` row with `localization` also runs the localization step in
+the same run, `[scf.localization]` at its defaults (Pipek-Mezey over
+Mulliken populations, exponent 2), and copies its `localized_orbitals.npy`
+(`docs/step_files.md`):
+
+- `<stem>_c_local.npy`: C_local, nao x nocc, '<f8' Fortran order, the
+  localized occupied orbitals, each block's columns ascending in their
+  `<i|F|i>`; a test forms the rotation `U = C_o^T S C_local` from it.
+
+Checked before it is written: C_local^T S C_local = 1 within 1e-10 of
+the largest element, and C_local in C_o's span, `|C_o C_o^T S C_local -
+C_local|` within 1e-10: it is a rotation of the run's occupied orbitals.
+
 A row with `ccsd_density` also runs the tree's binary over its run
 directory, the SCF loaded, through `ccsd_density` with `frozen` orbitals
 frozen (`[ccsd]` at `energy_tolerance` 1e-11 and `amplitude_tolerance`
@@ -94,6 +107,8 @@ MANIFEST = HERE / "orbitals.json"
 ENERGY_TOLERANCE, COMMUTATOR_TOLERANCE = 1e-12, 1e-10
 ORTHONORMAL_BAR = 1e-10
 ROOTHAAN_BAR = 1e-8
+ROTATION_BAR = 1e-10
+LOCALIZATION_KEYS = ("functional_before", "functional_after", "sweeps")
 COMMAND = (
     "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools "
     "python scf/gpu/tests/data/orbitals_reference.py"
@@ -132,6 +147,17 @@ CASES = [
         "source": "run",
         "ccsd_density": {"frozen": 1},
     },
+    # The kept exchange's screening on gly5 (#4501): its orbitals and their
+    # Pipek-Mezey localization, the harness's sets (#3190).
+    {
+        "name": "gly5",
+        "stem": "gly5",
+        "source": "binary",
+        "xyz": "tests/data/gly5.xyz",
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-jkfit",
+        "localization": True,
+    },
 ]
 
 
@@ -157,6 +183,7 @@ def config(row: dict, output: Path | str, xyz: Path | str) -> str:
         "[scf]\n"
         f"energy_tolerance = {ENERGY_TOLERANCE:g}\n"
         f"commutator_tolerance = {COMMUTATOR_TOLERANCE:g}\n"
+        + ("[scf.localization]\n" if row.get("localization") else "")
     )
 
 
@@ -225,6 +252,30 @@ def written(row: dict, out: Path, xyz: Path, sets: tuple) -> dict:
         "c": f"{stem}_c.npy",
         "epsilon": f"{stem}_epsilon.npy",
         "checks": measured,
+    }
+
+
+def localized(row: dict, out: Path, xyz: Path, sets: tuple, nocc: int) -> dict:
+    """A `binary` row's `localization` array, checked and copied; its
+    entry."""
+    molecule = molecule_reference()
+    mol, _, d, _ = molecule.named(xyz, *sets)
+    s_tree = d[:, None] * mol.intor("int1e_ovlp") * d[None, :]
+    c = np.load(out / "orbitals.npy")[:, :nocc]
+    local = np.load(out / "localized_orbitals.npy")
+    assert local.shape == c.shape, local.shape
+    orthonormal = float(np.abs(local.T @ s_tree @ local - np.eye(nocc)).max())
+    assert orthonormal < ROTATION_BAR, f"C_local^T S C_local - 1: {orthonormal:e}"
+    span = float(np.abs(c @ (c.T @ s_tree @ local) - local).max())
+    assert span < ROTATION_BAR, f"C_local outside C_o's span: {span:e}"
+    stem = row["stem"]
+    shutil.copyfile(out / "localized_orbitals.npy", HERE / f"{stem}_c_local.npy")
+    record = json.loads((out / "localization.json").read_text())
+    print(f"{row['name']}: C_local orthonormal {orthonormal:.1e}, span {span:.1e}")
+    return {
+        "c_local": f"{stem}_c_local.npy",
+        "record": {k: record[k] for k in LOCALIZATION_KEYS},
+        "checks": {"orthonormal": orthonormal, "span": span},
     }
 
 
@@ -305,6 +356,8 @@ def case(row: dict) -> dict:
         path.write_text(config(row, out, xyz))
         subprocess.run([*BINARY, str(path)], cwd=ROOT, check=True)
         entry = written(row, out, xyz, sets)
+        if row.get("localization"):
+            entry["localization"] = localized(row, out, xyz, sets, entry["nocc"])
         card = json.loads((out / "timing.json").read_text())["cards"][0]
     return {
         "name": row["name"],

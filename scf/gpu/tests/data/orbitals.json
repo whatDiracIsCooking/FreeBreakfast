@@ -173,6 +173,54 @@
         "profile": "release",
         "date": "2026-12-11"
       }
+    },
+    {
+      "name": "gly5",
+      "source": "binary",
+      "binary": "cargo run --locked -p fb-steps --release --bin free-breakfast -- <config>",
+      "config": "output = \"<scratch>/run\"\n[molecule]\nxyz = \"<root>/tests/data/gly5.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\nenergy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n[scf.localization]\n",
+      "xyz": "tests/data/gly5.xyz",
+      "basis": "cc-pvdz",
+      "aux_basis": "cc-pvdz-jkfit",
+      "card": "NVIDIA GeForce RTX 3080",
+      "backend": "CUDA",
+      "rev": "ead12978",
+      "profile": "release",
+      "date": "2026-12-21",
+      "scf": {
+        "converged": true,
+        "energy": -1110.1357795082258,
+        "follow_unconverged": false,
+        "follows": [],
+        "fp32_iterations": 0,
+        "guess_rank": 122,
+        "iterations": 26,
+        "jk_passes": 26,
+        "macro_iterations": 0,
+        "n_alpha": 80,
+        "n_beta": 80,
+        "residual": 8.783257619904392e-11
+      },
+      "nao": 379,
+      "nocc": 80,
+      "c": "gly5_c.npy",
+      "epsilon": "gly5_epsilon.npy",
+      "checks": {
+        "orthonormal": 3.352873534367973e-14,
+        "roothaan": 1.3670603191129338e-10
+      },
+      "localization": {
+        "c_local": "gly5_c_local.npy",
+        "record": {
+          "functional_before": 30.52725556865658,
+          "functional_after": 58.9245562847979,
+          "sweeps": 7
+        },
+        "checks": {
+          "orthonormal": 1.2878587085651816e-14,
+          "span": 1.021405182655144e-14
+        }
+      }
     }
   ]
 }

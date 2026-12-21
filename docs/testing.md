@@ -1747,6 +1747,13 @@ item's case its first name after the crate, which `fb-doc-check`'s
   (`src/accd/tests.rs`), every element of the nine committed acCD sets
   against the generator at its defaults, function for function;
   `contraction_matches_the_scaled_reference` is its fast representative.
+- `fb-scf`'s `gly5s_kept_exchange_is_the_stores_product_within_its_screening`
+  (`tests/cphf_device.rs`), the kept exchange at τ = 1e-4 on gly5's
+  committed orbitals and Pipek-Mezey localization against the MO store's
+  exact product, its bar from every pair's block (#4501), some 35 s;
+  `waters_inner_outer_solve_is_the_store_solves` there, the kept exchange
+  inside the inner-outer CPHF on the skew water, is its fast
+  representative.
 - `fb-mcscf`'s `the_cc_pvdz_cases_reach_pyscfs_df_casscf`
   (`tests/device/solve_device.rs`), the CASSCF loop on `casscf_df.json`'s six
   cc-pVDZ cases in turn, each to PySCF's DF-CASSCF;
