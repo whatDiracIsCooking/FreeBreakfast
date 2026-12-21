@@ -105,15 +105,16 @@ GPU_HIP_PRESETS=${GPU_HIP_PRESETS:-"hip hip-asan ci-hip"}
 BUILD_JOBS=${BUILD_JOBS:-12}
 
 # The wrapper the push gate's tier 4 runs rustc through (devtools/test.py,
-# every cargo call of cargo_tier4), sccache when set, over the same
-# SCCACHE_DIR as the CMake project's object cache, so a fresh worktree takes
-# its crates.io dependencies from what another worktree compiled
-# (docs/build.md, "Build and test"). Off until it measures a win: the build
-# is link-bound and a link is never cached (#3601). Only tier 4 reads it,
-# and a wrapper not on PATH builds without one. For one run:
+# every cargo call of cargo_tier4): sccache, over the image's SCCACHE_DIR,
+# so a fresh worktree takes its crates.io dependencies from what another
+# worktree compiled (docs/build.md, "Build and test"). On since it measured
+# a win on a quiet box (#3644): a fresh worktree's build 70 s against 72 s,
+# a one-crate rebuild 4.8 s against 4.7 s. Only tier 4 reads it, and a
+# wrapper not on PATH builds without one. Set but empty, it is off for one
+# run (the `-` below keeps an empty value empty):
 #
-#   RUSTC_WRAPPER=sccache devtools/test.py push
-RUSTC_WRAPPER=${RUSTC_WRAPPER:-}
+#   RUSTC_WRAPPER= devtools/test.py push
+RUSTC_WRAPPER=${RUSTC_WRAPPER-sccache}
 
 # --- cross-backend check --------------------------------------------------
 
