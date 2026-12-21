@@ -20,7 +20,21 @@
 //!   twice its recorded estimate plus 1e-7 Eh/bohr²**, the difference's
 //!   error and the solves'; the 2n+1 form is
 //!   first order in the solves' residuals, at `response_tolerance` 3e-12
-//!   far under it.
+//!   far under it. **Under PC, plus the kept span's repeatability**
+//!   ([`repeatability`], #4450): a run's metrics differ from another's by
+//!   η, the GPU sums' order, which a mode kept at σ_k of its class's
+//!   largest turns by η / σ_k in every part the point's multipliers feed
+//!   (`docs/nevpt2_gradient.md`, "The bars": the same modes set the
+//!   gradient's repeatability). PC state 1's own ket keeps Srs at 4.2e-9,
+//!   so its bar takes 7.5e-5; on the RTX 3080 seven runs of it moved its
+//!   Hessian by at most 1.8e-7 about their mean, and the 12-18 nightly's
+//!   by 1.7e-6 (its H·d 1.2e-6 off, 2.6 of the bar without it), each move
+//!   symmetric and in `hvp`, `skeleton`, the Z and the rotation terms
+//!   (`hvp` by 5e-6 of its 317), none in the parts before the walks
+//!   (`cp`, `root_hessian`, under 2.1e-11); at `pc_floor` 2e-8, which
+//!   cuts root 1's three thin modes, three runs repeat to 1.5e-11. States
+//!   0 and 2 take it through ket 1's share of them, R₁ₚ: 2.1e-8 and
+//!   1.3e-7.
 //! - **The asymmetry before symmetrizing under 1e-9 of max |H|, under PC
 //!   plus ε / kept of it** (a thin kept span's amplification of rounding,
 //!   #4028; PC state 1 keeps Sijr, Srs and Sir at 1.3e-8, 4.2e-9 and 5.7e-9
@@ -84,6 +98,9 @@ const ENERGY_GUARD: f64 = 1e-7;
 /// asymmetry's bar adds ε / kept of max |H| ([`asymmetry_bar`]).
 const ASYMMETRY: f64 = 1e-9;
 const SUM_RULE: f64 = 1e-7;
+/// The relative change of a metric's entries between two runs, the GPU
+/// sums' order, a few u (`docs/nevpt2_gradient.md`, "The bars").
+const SUMS: f64 = 1e-15;
 /// A control misses by more than this many bars.
 const TEN: f64 = 10.0;
 /// The control against the fixed-weight chain, each part, Eh/bohr².
@@ -216,9 +233,10 @@ fn chain_at(
     (ran, dir)
 }
 
-/// The largest ratio of |H·d − the reference's| to its bar over
-/// `scheme`'s (`"sc"` or `"pc"`) `state`'s six directions, with where.
-fn worst_ratio(total: &[f64], scheme: &str, state: usize) -> (f64, String) {
+/// The largest ratio of |H·d − the reference's| to its bar, twice the
+/// estimate plus 1e-7 plus `repeat` ([`repeatability`]), over `scheme`'s
+/// (`"sc"` or `"pc"`) `state`'s six directions, with where.
+fn worst_ratio(total: &[f64], scheme: &str, state: usize, repeat: f64) -> (f64, String) {
     let file = reference();
     let case = dw(&file);
     let quantity = (case["quantities"].as_array().unwrap().iter())
@@ -235,7 +253,7 @@ fn worst_ratio(total: &[f64], scheme: &str, state: usize) -> (f64, String) {
         );
         for x in 0..k {
             let hd: f64 = (0..k).map(|y| total[x * k + y] * d[y]).sum();
-            let bar = 2.0 * estimate[x] + 1e-7;
+            let bar = 2.0 * estimate[x] + 1e-7 + repeat;
             let ratio = (hd - want[x]).abs() / bar;
             if ratio > worst.0 {
                 worst = (
@@ -260,33 +278,65 @@ fn worst_ratio(total: &[f64], scheme: &str, state: usize) -> (f64, String) {
 /// apart; that mode's share of H is at most max |H| (#4028's
 /// amplification, here PC state 1's Srs at 4.2e-9 of its largest).
 fn asymmetry_bar(record: &serde_json::Value) -> f64 {
-    let kept = record["kept"].as_array().map(|k| {
-        k.iter()
-            .filter_map(serde_json::Value::as_f64)
-            .filter(|&x| x > 0.0)
-            .fold(f64::INFINITY, f64::min)
-    });
-    match kept {
-        Some(k) if k.is_finite() => ASYMMETRY + f64::EPSILON / k,
-        _ => ASYMMETRY,
+    match least_kept(&record["kept"]) {
+        Some(k) => ASYMMETRY + f64::EPSILON / k,
+        None => ASYMMETRY,
     }
+}
+
+/// The least positive of a `kept` row, none without one (SC).
+fn least_kept(kept: &serde_json::Value) -> Option<f64> {
+    let least = (kept.as_array()?.iter())
+        .filter_map(serde_json::Value::as_f64)
+        .filter(|&x| x > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    least.is_finite().then_some(least)
+}
+
+/// A PC-QD state's repeatability from run to run, Eh/bohr², per element
+/// (#4450): [`SUMS`] times the largest over the kets N of
+/// |R_NP| Σ_M |R_MP| / kept_N, times `largest`, the largest element of
+/// the Hessian's parts; 0 under SC (no `ket_kept`). Ket N's perturbers
+/// reach state P's energy only through H_eff's column N, at R_MP R_NP; a
+/// change η of ket N's metric entries turns its mode kept at kept_N (its
+/// least over the classes) by η / kept_N, and so each part it feeds by at
+/// most that of its largest element. The eigenvectors' response takes
+/// ket N's first derivatives, whose repeatability is the gradient's
+/// (3e-11 Eh/bohr), not this. R_NP² is W's diagonal (`hessian.json`'s
+/// `w`, W = R_P R_Pᵀ).
+fn repeatability(record: &serde_json::Value, largest: f64) -> f64 {
+    let Some(kets) = record["ket_kept"].as_array() else {
+        return 0.0;
+    };
+    let (w, n) = (doubles(&record["w"]), kets.len());
+    let r: Vec<f64> = (0..n).map(|m| w[m * n + m].abs().sqrt()).collect();
+    let column: f64 = r.iter().sum();
+    let amplification = (kets.iter().zip(&r))
+        .filter_map(|(kept, r_n)| Some(r_n * column / least_kept(kept)?))
+        .fold(0.0, f64::max);
+    SUMS * amplification * largest
 }
 
 /// `contraction`'s state `state`'s H·d along its six directions within
 /// the bars, its asymmetry and sum rule, and `hessian.json`'s dynamic
-/// keys; the run, for more checks.
-fn the_state_matches(contraction: &str, state: usize) -> Run {
+/// keys; the run, for more checks, and its [`repeatability`].
+fn the_state_matches(contraction: &str, state: usize) -> (Run, f64) {
     let output = format!("nevpt2_dw_hessian_{contraction}_{state}");
     let (ran, path) = chain(state, contraction, &output);
     let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
+    let mut largest = 0.0_f64;
     for (name, part) in out.terms() {
         println!("{name}: max |part| {:.6e}", common::max_abs(part));
+        largest = largest.max(common::max_abs(part));
     }
-    let (ratio, at) = worst_ratio(out.total(), contraction, state);
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path.join("hessian.json")).unwrap()).unwrap();
+    let repeat = repeatability(&record, largest);
+    let (ratio, at) = worst_ratio(out.total(), contraction, state, repeat);
     let top = common::max_abs(out.total());
     println!(
-        "{contraction} state {state}: worst {ratio:.3} of its bar at {at}; asymmetry {:.2e} ({:.2e} of max \
-         |H|), sum rule {:.2e}",
+        "{contraction} state {state}: worst {ratio:.3} of its bar at {at} (repeatability {repeat:.2e}); \
+         asymmetry {:.2e} ({:.2e} of max |H|), sum rule {:.2e}",
         out.asymmetry(),
         out.asymmetry() / top,
         out.sum_rule()
@@ -295,8 +345,6 @@ fn the_state_matches(contraction: &str, state: usize) -> Run {
         ratio <= 1.0,
         "{contraction} state {state}: {at}, {ratio} of its bar"
     );
-    let record: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path.join("hessian.json")).unwrap()).unwrap();
     let bar = asymmetry_bar(&record);
     assert!(
         out.asymmetry() <= bar * top,
@@ -316,13 +364,13 @@ fn the_state_matches(contraction: &str, state: usize) -> Run {
         assert!(record["terms"].get(key).is_some(), "terms holds {key}");
     }
     drop((out, casscf));
-    ran
+    (ran, repeat)
 }
 
 /// The largest ratio of |H_ij − the `full` case's symmetrized H_ij| to
-/// twice its estimate plus 1e-7 over PC state 0's whole Hessian `total`,
-/// with where.
-fn worst_full_ratio(total: &[f64]) -> (f64, String) {
+/// twice its estimate plus 1e-7 plus `repeat` ([`repeatability`]) over PC
+/// state 0's whole Hessian `total`, with where.
+fn worst_full_ratio(total: &[f64], repeat: f64) -> (f64, String) {
     let file = reference();
     let case = (file["cases"].as_array().unwrap().iter())
         .find(|c| c["variant"] == "full")
@@ -333,7 +381,7 @@ fn worst_full_ratio(total: &[f64]) -> (f64, String) {
     for i in 0..k {
         let (want, estimate) = (doubles(&want[i]), doubles(&estimate[i]));
         for j in 0..k {
-            let bar = 2.0 * estimate[j] + 1e-7;
+            let bar = 2.0 * estimate[j] + 1e-7 + repeat;
             let ratio = (total[i * k + j] - want[j]).abs() / bar;
             if ratio > worst.0 {
                 worst = (
@@ -415,7 +463,7 @@ fn without_the_corrections_it_misses() {
             assert_eq!(common::max_abs(part), 0.0, "{name} is zero in the control");
         }
     }
-    let (ratio, at) = worst_ratio(out.total(), "sc", 0);
+    let (ratio, at) = worst_ratio(out.total(), "sc", 0, 0.0);
     println!("corrections off: worst {ratio:.3e} bars at {at}");
     assert!(
         ratio > TEN,
@@ -504,6 +552,7 @@ fn without_the_weight_slot_it_misses() {
         ran.plan.output(Hessian::<Casscf>(PhantomData)).total(),
         "sc",
         0,
+        0.0,
     );
     println!("weight slot off: worst {ratio:.3e} bars at {at}");
     assert!(
@@ -528,8 +577,11 @@ fn the_dw_pc_qd_hessian_matches_the_differences_at_state_zero() {
         return;
     }
     let _card = common::hold_the_card();
-    let ran = the_state_matches("pc", 0);
-    let (ratio, at) = worst_full_ratio(ran.plan.output(Hessian::<Casscf>(PhantomData)).total());
+    let (ran, repeat) = the_state_matches("pc", 0);
+    let (ratio, at) = worst_full_ratio(
+        ran.plan.output(Hessian::<Casscf>(PhantomData)).total(),
+        repeat,
+    );
     println!("pc state 0's whole Hessian: worst {ratio:.3} of its bar at {at}");
     assert!(ratio <= 1.0, "the full case: {at}, {ratio} of its bar");
 }
