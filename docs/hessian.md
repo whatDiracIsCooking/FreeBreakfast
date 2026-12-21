@@ -2732,7 +2732,8 @@ share is of the card's rate.
 | `Gram` | `(3 n_atom)² q o²` | 0.310 TFLOP | 1.31 s, 236 GFLOP/s, 54 % | 8.31 TFLOP | 29.5 s, 282 GFLOP/s, 65 % |
 | `explicit pass` | `ssd2eri3` | | 12.45 s | | 52.2 s |
 
-Two stages run under 40 % of the rate, and both are launch-shaped.
+Two stages run under 40 % of the rate, and both are launch-shaped
+(#4520, #4521).
 `X C` is a strided batch of `n` products of `nb × jb × n`, `jb` the
 walk's 12 or 4 columns, one call per aux atom, coordinate and walk
 (8,541 at gly10), so its rate falls as the batch narrows. `Y and Z` is,
@@ -2787,8 +2788,8 @@ explicit pass is 30 % of gly5's and 6 % of gly10's.
     built behind `[df_hessian] cross_pair_threshold` by #2767, its rows
     gathered by #2774, still a row for every column of a batch: 66.6 %
     of gly10's pairs against 52.7 %); `X C` 60 s at 7 % of the rate, a
-    launch-shape lever; the explicit pass 52 s, `ssd2eri3` (#2700);
-    `Y and Z` 17 s at 21 %, a launch-shape lever. At gly5 the explicit
+    launch-shape lever (#4520); the explicit pass 52 s, `ssd2eri3` (#2700);
+    `Y and Z` 17 s at 21 %, a launch-shape lever (#4521). At gly5 the explicit
     pass leads, 12.5 s, then `X` 11.9 s and `trsm` 7.0 s.
   - **The derivative J/K's launches** at one atom a batch, 214 s at
     gly10 at 29b8e016, 257 s before #2705, whose row window brought
