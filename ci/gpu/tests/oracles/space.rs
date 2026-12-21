@@ -1,11 +1,12 @@
 //! The host references over a restricted space (`docs/rasscf.md`, "The
-//! space"): σ, diag(H), the 1-RDM and S² of a vector of a [`Space`] by plain
-//! loops over the determinants of its two sets, each read and written
+//! space"): σ, diag(H), the 1-RDM, the transition 1- and 2-RDMs and S²
+//! of vectors of a [`Space`] by plain loops over the determinants of its
+//! two sets, each read and written
 //! through [`Space::element`], a determinant the space does not hold read
 //! as zero and never written. Where the device gathers over the extended
 //! space's rows found from its block tables, these scatter over every pair
 //! of the sets' strings, so an agreement is two algorithms agreeing on
-//! P H P c.
+//! P H P c, or on the RDMs between two vectors of the space.
 //!
 //! The integrals are the parent module's; a vector is over the space's
 //! elements.
@@ -102,12 +103,22 @@ pub fn host_diagonal_space(
     out
 }
 
-/// The spin-summed 1-RDM `γ_pq = ⟨c|E_pq|c⟩`, `n × n` row-major: each
-/// `a†_p a_q |K⟩ = s |J⟩` of either spin, K and J both of the space, adds
-/// `s c_J c_K` to `γ_pq`.
+/// The spin-summed 1-RDM `γ_pq = ⟨c|E_pq|c⟩`, `n × n` row-major,
+/// [`host_trans_rdm1_space`] of `c` with itself.
 pub fn host_rdm1_space(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     c: &[f64],
+) -> Vec<f64> {
+    host_trans_rdm1_space((alpha, beta, space), c, c)
+}
+
+/// The spin-summed transition 1-RDM `γ_pq = ⟨bra|E_pq|ket⟩`, `n × n`
+/// row-major: each `a†_p a_q |K⟩ = s |J⟩` of either spin, K and J both of
+/// the space, adds `s bra_J ket_K` to `γ_pq`.
+pub fn host_trans_rdm1_space(
+    (alpha, beta, space): (&StringSet, &StringSet, &Space),
+    bra: &[f64],
+    ket: &[f64],
 ) -> Vec<f64> {
     let n = alpha.n_orbitals();
     let mut gamma = vec![0.0; n * n];
@@ -121,7 +132,7 @@ pub fn host_rdm1_space(
                     continue;
                 }
                 if let Some(j) = space.element(r.target as usize, kb) {
-                    gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j] * c[k];
+                    gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * bra[j] * ket[k];
                 }
             }
             for r in beta.replacements(kb) {
@@ -129,12 +140,96 @@ pub fn host_rdm1_space(
                     continue;
                 }
                 if let Some(j) = space.element(ka, r.target as usize) {
-                    gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * c[j] * c[k];
+                    gamma[r.p as usize * n + r.q as usize] += f64::from(r.sign) * bra[j] * ket[k];
                 }
             }
         }
     }
     gamma
+}
+
+/// The unsymmetrized transition RDMs of two vectors of the space,
+/// `γ_tw = ⟨bra|E_tw|ket⟩` ([`host_trans_rdm1_space`]) and
+/// `Γ_tuvw = ⟨bra|E_tu E_vw|ket⟩ − δ_uv γ_tw`, `n⁴` row-major: `x_K[vw] =
+/// ⟨K|E_vw|ket⟩` scattered from each J of the space over J's lists into
+/// every pair K of the sets' strings, then per K `⟨bra|E_tu|K⟩` over K's
+/// lists to the I the space holds and its outer product with `x_K` added
+/// element by element. Where the device gathers both over the extended
+/// space's rows found from its block tables, this runs the intermediate
+/// sum over every pair of strings the sets hold, so an agreement also says
+/// the extended space misses no K. A vector's `rdm12` is this of it with
+/// itself, and the symmetrized `trans_rdm12` the mean of the two orders.
+pub fn host_trans_rdm12_space(
+    (alpha, beta, space): (&StringSet, &StringSet, &Space),
+    bra: &[f64],
+    ket: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    let n = alpha.n_orbitals();
+    let nn = n * n;
+    let nb = beta.count();
+    let gamma = host_trans_rdm1_space((alpha, beta, space), bra, ket);
+    // x[K nn + vw] = ⟨K|E_vw|ket⟩ over every pair K of the sets' strings.
+    let mut x = vec![0.0; alpha.count() * nb * nn];
+    for ja in 0..alpha.count() {
+        for jb in 0..nb {
+            let Some(j) = space.element(ja, jb) else {
+                continue;
+            };
+            for r in alpha.replacements(ja) {
+                if r.target != u32::MAX {
+                    let k = r.target as usize * nb + jb;
+                    x[k * nn + r.p as usize * n + r.q as usize] += f64::from(r.sign) * ket[j];
+                }
+            }
+            for r in beta.replacements(jb) {
+                if r.target != u32::MAX {
+                    let k = ja * nb + r.target as usize;
+                    x[k * nn + r.p as usize * n + r.q as usize] += f64::from(r.sign) * ket[j];
+                }
+            }
+        }
+    }
+    let mut gamma2 = vec![0.0; nn * nn];
+    let mut y = vec![0.0; nn];
+    for ka in 0..alpha.count() {
+        for kb in 0..nb {
+            let xk = &x[(ka * nb + kb) * nn..][..nn];
+            if xk.iter().all(|v| *v == 0.0) {
+                continue;
+            }
+            // y[tu] = ⟨bra|E_tu|K⟩: a†_t a_u |K⟩ = s |I⟩, I of the space.
+            y.fill(0.0);
+            for r in alpha.replacements(ka) {
+                if r.target == u32::MAX {
+                    continue;
+                }
+                if let Some(i) = space.element(r.target as usize, kb) {
+                    y[r.p as usize * n + r.q as usize] += f64::from(r.sign) * bra[i];
+                }
+            }
+            for r in beta.replacements(kb) {
+                if r.target == u32::MAX {
+                    continue;
+                }
+                if let Some(i) = space.element(ka, r.target as usize) {
+                    y[r.p as usize * n + r.q as usize] += f64::from(r.sign) * bra[i];
+                }
+            }
+            for (tu, &yt) in y.iter().enumerate().filter(|(_, v)| **v != 0.0) {
+                for (vw, &xv) in xk.iter().enumerate() {
+                    gamma2[tu * nn + vw] += yt * xv;
+                }
+            }
+        }
+    }
+    for t in 0..n {
+        for u in 0..n {
+            for w in 0..n {
+                gamma2[((t * n + u) * n + u) * n + w] -= gamma[t * n + w];
+            }
+        }
+    }
+    (gamma, gamma2)
 }
 
 /// S² c over the space, `S² = S_z (S_z + 1) + N_β − Σ_pq E^β_qp E^α_pq`:

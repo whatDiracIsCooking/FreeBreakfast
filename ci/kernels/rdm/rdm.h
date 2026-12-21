@@ -21,6 +21,9 @@
 
 #include "fb_launch.h"
 
+/* fb_ci_space, a restricted space's tables (docs/rasscf.md, "The space"). */
+#include "sigma/sigma.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,16 +42,24 @@ extern "C" {
 /// beta_links n_beta beta_per; every pointer is a device pointer, and d
 /// overlaps none of the others.
 ///
+/// With a space (sigma/sigma.h's fb_ci_space), the rows are the space's
+/// row_pairs run over (the extended space's rows for Gamma's M, the space's
+/// own for gamma), c is over its read space, read_dimension doubles, a link
+/// to a determinant the read space does not hold reads zero, and symmetric
+/// is refused.
+///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 64, an n_alpha or n_beta below 1, a symmetric layout over
-/// n_alpha other than n_beta, a negative alpha_per, beta_per, row_begin or
-/// rows, rows that end past the vector's, or a null pointer; nothing for no
+/// n_alpha other than n_beta or over a space, a space whose counts are out
+/// of their ranges, a negative alpha_per, beta_per, row_begin or rows, rows
+/// that end past the vector's, or a null pointer but space; nothing for no
 /// rows; otherwise the launch's status. Launch errors only: a fault inside
 /// the kernel surfaces at the next synchronization.
 fb_launch_status fb_ci_rdm_gather_d(wwr_stream stream, bool symmetric, int32_t n, int32_t n_alpha,
                                     int32_t n_beta, const uint64_t *alpha_links, int32_t alpha_per,
-                                    const uint64_t *beta_links, int32_t beta_per, int32_t row_begin,
-                                    int32_t rows, const double *c, double *d);
+                                    const uint64_t *beta_links, int32_t beta_per,
+                                    const fb_ci_space *space, int32_t row_begin, int32_t rows,
+                                    const double *c, double *d);
 
 /// Gamma_tuvw = M(tu, wv) - delta_uv gamma_tw into gamma2, n^4 row-major
 /// (t, u, v, w), on stream, in doubles: m is n^2 x n^2, column-major, its
