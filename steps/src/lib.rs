@@ -617,7 +617,9 @@ impl Run {
 /// value may still be refused (`docs/mp2_hessian.md`, "Config"). A
 /// device cap's under `[ccsd]` names `[ccsd] diis_space` and the bytes
 /// its ring takes on gpu0 beside `[ccsd] mem_per_gpu` (`docs/ccsd.md`,
-/// "What it holds").
+/// "What it holds"). One with `[scf.response] kept_pair_threshold` names
+/// the key and each GPU's bytes of the kept exchange's blocks at the
+/// all-pairs bound (`docs/hessian.md`, "The kept exchange").
 ///
 /// A dry budget over [`Backing::Dry`] touches no device:
 ///
@@ -672,6 +674,10 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         }
         if over_a_cap && let Some(space) = steps::eom::davidson_beside_the_grant(bus.shared()) {
             error = error.with_context(space);
+        }
+        if over_a_cap && let Some(kept) = steps::hessian_response::kept_beside_the_cap(bus.shared())
+        {
+            error = error.with_context(kept);
         }
         error
     })?;

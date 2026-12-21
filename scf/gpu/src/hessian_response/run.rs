@@ -5,12 +5,13 @@ use std::fmt::Arguments;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::Lease;
+use fb_core_gpu::budget::{DeviceScratch, Lease};
 use fb_core_gpu::device::{ForkStream, Part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{EriDims, EriManager, KeptExchange};
 use fb_integrals_host::pool::HostPool;
+use fb_recipes::pcg::FlexibleCounts;
 
 use super::{FirstDerivatives, ResponseHeap, ResponseSpans, columns};
 use crate::{GPU0, OrbitalHessian, Product};
@@ -101,7 +102,13 @@ pub struct Options {
 ///    store"), or with `[scf.response] explicit_orbital_hessian`
 ///    [`EriManager::orbital_hessian_product`] over its triangle, fp32 in
 ///    the early sweeps with `[eri] fp32_copy` until the
-///    solve restarts from U in fp64 (`docs/hessian.md`, "The solver"), the last
+///    solve restarts from U in fp64 (`docs/hessian.md`, "The solver"); or,
+///    given `inner`, the kept pairs and each GPU's blocks of the kept
+///    exchange the caller built from the MO store
+///    ([`EriManager::kept_exchange_blocks`]), the inner-outer solve
+///    ([`System::solve_inner_outer`](crate::System::solve_inner_outer)):
+///    the store's product in fp64 outside, the kept exchange in fp32
+///    inside (`docs/hessian.md`, "The solver", "The kept exchange"); the last
 ///    block's with the moments' columns `M_e,vo` beside its coordinates
 ///    (carried to the MO basis once before the first batch, an order at a
 ///    time); U and `B̃ = B − (M U − B)`, from the solve's final residual
@@ -180,12 +187,17 @@ pub struct Options {
 /// caller holds the manager's lock and every GPU's.
 ///
 /// Returns the most sweeps a block's CPHF took, the most of them fp32,
-/// the J/K passes the run made, and the products M's solves took
-/// ([`System::products`](crate::System::products)).
+/// the J/K passes the run made, the products M's solves took
+/// ([`System::products`](crate::System::products)), and, given `inner`,
+/// what the inner-outer solves did, summed over the blocks (the most
+/// outer sweeps a block); all zero otherwise.
+///
+/// [`EriManager::kept_exchange_blocks`]: fb_integrals::df_eri::EriManager::kept_exchange_blocks
 ///
 /// # Errors
 /// `InvalidConfig` where the products or the triangle are the MO
-/// store's and `mo` is `None`; the manager's calls' and the copies'
+/// store's and `mo` is `None`, and given `inner` where the products are
+/// not the MO store's; the manager's calls' and the copies'
 /// failures; the CPHF's `MaxIterationsExceeded` after `max_iterations`
 /// sweeps of a block, and its `Divergence` for a direction with `p·Mp ≤
 /// 0`, worded as an unstable reference; [`ResponseTenants::solve`]'s
@@ -207,25 +219,27 @@ pub struct Options {
     clippy::too_many_lines,
     reason = "the three phases, in order, and what each is handed"
 )]
-pub fn run(
+pub fn run<'s>(
     held: &mut Held<'_>,
     side: &ForkStream,
-    (spans, scratch): (ResponseSpans, &Lease<'_>),
+    (spans, scratch): (ResponseSpans, &'s Lease<'_>),
     (manager, dims, basis, aux): (&EriManager, &EriDims, &BasisSet, &BasisSet),
     pool: &HostPool,
     (c, eps): (Part<'_, f64>, &[f64]),
     (metric_first, derivatives): (&[f64], FirstDerivatives<'_>),
     mo: Option<(&[f64], &[f64], &[f64])>,
+    inner: Option<(KeptExchange, Vec<DeviceScratch<'s, f32>>)>,
     (n_atom, frozen): (usize, usize),
     (step, options): (&str, &Options),
     (heap, store, weights): (ResponseHeap<'_>, &mut [f64], &mut [f64]),
     mut progress: impl FnMut(Arguments<'_>),
-) -> Result<(usize, usize, usize, usize)> {
+) -> Result<(usize, usize, usize, usize, FlexibleCounts)> {
     // The run's constants: M¹, gathered from hessian_shell's store, ε_o
     // tiled and E, then the CPHF's diagonal.
     let constants = scope!("constants");
     let mut t = spans.carve(scratch, held.gpu(GPU0), eps, (aux, metric_first, pool))?;
     drop(constants);
+    t.inner = inner;
     let (n, o) = (t.n, t.o);
     OrbitalHessian::weights(weights, 3 * t.atoms + columns(t.highest));
     let ResponseHeap {
@@ -334,5 +348,5 @@ pub fn run(
     )?;
     let passes = manager.passes() - passes;
     drop(phase);
-    Ok((sweeps, fp32_sweeps, passes, products))
+    Ok((sweeps, fp32_sweeps, passes, products, t.flexible))
 }

@@ -39,6 +39,7 @@ max_iterations = 100   # the most CPHF sweeps a batch takes, the default
 moment_derivatives = 1  # default 1: 2 or 3 also writes the quadrupole's and the octupole's nuclear derivatives to hessian.json
 explicit_orbital_hessian = false  # absent by default: on where it and the MO store fit the host cap, off here so the example runs the MO store's products; true makes each CPHF product a pass over the explicit orbital Hessian, built once on the host heap from the MO store, refused past the cap
 mo_store_product = true  # default true: the CPHF's products and G(D_S^x) from the MO store's blocks, a plan past the host cap with the store refused naming the key, its bytes and the cap; false: a J/K pass over the fitted tensor
+kept_pair_threshold = 1e-4  # absent by default, the plain solve; set, each CPHF block the inner-outer solve, the outer on the MO store's exact fp64 product and the inner on the kept exchange of the Pipek-Mezey occupied pairs whose fitted norm reaches it, in fp32, its blocks held on each GPU at the all-pairs bound; refused beside explicit_orbital_hessian = true or mo_store_product = false
 load = false
 write = false
 

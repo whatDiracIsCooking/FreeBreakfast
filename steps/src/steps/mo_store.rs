@@ -590,7 +590,7 @@ mod tests {
         assert!(!planned(&off), "the key off");
         assert_eq!(
             reads(&off, "hessian_response"),
-            ["eri", "scf", "hessian_shell"]
+            ["overlap", "eri", "scf", "hessian_shell"]
         );
         let hessian = edges("hessian", "");
         assert!(planned(&hessian), "the default");

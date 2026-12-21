@@ -10,10 +10,11 @@ use fb_core::le;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span, widest};
 use fb_core_gpu::device::GpuResources;
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{EriDims, EriManager, KeptExchange};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::components;
+use fb_recipes::pcg::FlexibleCounts;
 
 use super::columns;
 use crate::{Cphf, GPU0, System};
@@ -197,6 +198,23 @@ impl ResponseSpans {
         .unwrap_or(w)
     }
 
+    /// The layout with [`Cphf::flexible`]'s tenants after its own, for the
+    /// inner-outer CPHF (`docs/hessian.md`, "The solver"): `5 n_vir n_occ
+    /// (block + m)` doubles more of gpu0's device scratch.
+    #[must_use]
+    pub fn flexible(mut self) -> ResponseSpans {
+        self.cphf = self.cphf.flexible(&mut self.device);
+        self
+    }
+
+    /// The device and pinned layouts, for a caller's own tenants after the
+    /// response part's: their bytes join [`Self::device_bytes`] and
+    /// [`Self::pinned_bytes`], and the caller carves its spans from the
+    /// same lease beside [`Self::carve`]'s.
+    pub fn layouts(&mut self) -> (&mut Layout, &mut Layout) {
+        (&mut self.device, &mut self.pinned)
+    }
+
     /// gpu0's device scratch the layout takes, bytes.
     #[must_use]
     pub fn device_bytes(&self) -> usize {
@@ -264,6 +282,8 @@ impl ResponseSpans {
             stage: [Some(s0), Some(s1), Some(s2)],
             stage_mo: Some(scratch.pinned(GPU0, self.stage_mo)),
             cphf: self.cphf.carve(scratch, gpu, eps)?,
+            inner: None,
+            flexible: FlexibleCounts::default(),
         })
     }
 }
@@ -291,4 +311,9 @@ pub struct ResponseTenants<'a> {
     pub(super) stage: [Option<PinnedScratch<'a, f64>>; 3],
     pub(super) stage_mo: Option<PinnedScratch<'a, f64>>,
     pub(super) cphf: System<'a>,
+    /// The inner-outer CPHF's kept pairs and each GPU's blocks, where the
+    /// run takes it ([`run`](super::run)'s `inner`).
+    pub(super) inner: Option<(KeptExchange, Vec<DeviceScratch<'a, f32>>)>,
+    /// What its solves did, summed over the blocks.
+    pub(super) flexible: FlexibleCounts,
 }

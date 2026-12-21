@@ -2,13 +2,16 @@
 //! ([`HessianResponseTable`]), beside the step, in a module of its own
 //! since `hessian_response.rs` is at its length's ceiling, with setup's
 //! default of `explicit_orbital_hessian` under `[scf]` or `[mp2]` with
-//! `[hessian]` ([`resolve_explicit`]).
+//! `[hessian]` ([`resolve_explicit`]) and the triangle's sizes the key
+//! plans by ([`triangle`], [`store_len`]).
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::flow::Step;
 use serde::Deserialize;
 
-use crate::bus::{Config, Dims};
+use fb_integrals::df_eri::EriManager;
+
+use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::hessian_response::HessianResponseStep;
 
@@ -33,6 +36,7 @@ use crate::steps::hessian_response::HessianResponseStep;
 /// assert_eq!((table.tolerance, table.max_iterations), (None, 100));
 /// assert_eq!(table.explicit_orbital_hessian, None);
 /// assert!(table.mo_store_product);
+/// assert_eq!(table.kept_pair_threshold, None);
 /// assert_eq!(table.moment_derivatives, 1);
 /// let text = format!("{base}[scf]\nmax_iterations = 50\n[scf.response]\ntolerance = 1e-8\n");
 /// let config = Config::parse(&text, Path::new(".")).unwrap();
@@ -84,6 +88,21 @@ pub struct HessianResponseTable {
     /// `Allocation` naming the key, the store's bytes and the cap; false,
     /// the fitted passes.
     pub mo_store_product: bool,
+    /// τ, the inner-outer CPHF (`docs/hessian.md`, "The solver", "The kept
+    /// exchange"): each block's CPHF a flexible conjugate gradient on the
+    /// MO store's exact fp64 product, preconditioned by a solve on the
+    /// kept exchange, the orbital Hessian with its exchange kept only for
+    /// the Pipek-Mezey occupied pairs whose fitted norm reaches τ, in
+    /// fp32. Its blocks are held on each GPU at the all-pairs bound, `n_occ
+    /// (n_occ + 1) / 2` pairs of `n_vir²` floats, a plan past the device
+    /// cap refused naming the key and their bytes. Absent, off: the plain
+    /// solve. Not positive and finite, and beside
+    /// `explicit_orbital_hessian = true` or `mo_store_product = false`,
+    /// `InvalidConfig`; with it set an unset `explicit_orbital_hessian` is
+    /// off. `[eri] fp32_copy` leaves its outer fp64. It pays past the
+    /// triangle's host cap on a card whose fp32 rate is within about 5
+    /// times its fp64 rate (`docs/hessian.md`, "The kept exchange").
+    pub kept_pair_threshold: Option<f64>,
     /// The highest order of the moments whose derivatives by the nuclei
     /// the `hessian` step forms, 1 to 3: 1 the dipole's alone, for the IR
     /// intensities; 2 the quadrupole's too and 3 the octupole's, written
@@ -109,6 +128,7 @@ impl Default for HessianResponseTable {
             max_iterations: 100,
             explicit_orbital_hessian: None,
             mo_store_product: true,
+            kept_pair_threshold: None,
             moment_derivatives: 1,
             load: false,
             write: None,
@@ -128,8 +148,10 @@ impl Table for HessianResponseTable {
     /// Refuse a tolerance that is not a positive finite number, a
     /// `max_iterations` of 0 or a `moment_derivatives` outside 1 to the
     /// moment integrals' highest order, `InvalidConfig` naming the key;
-    /// under MP2's `[hessian]` a `moment_derivatives` past 1,
-    /// `Unsupported`.
+    /// a `kept_pair_threshold` that is not a positive finite number, or
+    /// set beside `explicit_orbital_hessian = true` or `mo_store_product =
+    /// false`, `InvalidConfig` naming both keys; under MP2's `[hessian]` a
+    /// `moment_derivatives` past 1, `Unsupported`.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
         let at = config
             .tables
@@ -142,6 +164,28 @@ impl Table for HessianResponseTable {
                 "{at}: [scf.response] tolerance = {tolerance}, which is not a positive finite \
                  number"
             )));
+        }
+        if let Some(tau) = self.kept_pair_threshold {
+            if !(tau > 0.0 && tau.is_finite()) {
+                return Err(Error::config(format!(
+                    "{at}: [scf.response] kept_pair_threshold = {tau}, which is not a positive \
+                     finite number"
+                )));
+            }
+            if self.explicit_orbital_hessian == Some(true) {
+                return Err(Error::config(format!(
+                    "{at}: [scf.response] kept_pair_threshold = {tau} beside \
+                     explicit_orbital_hessian = true: the inner-outer CPHF's outer product is \
+                     the MO store's, not the triangle's; set one"
+                )));
+            }
+            if !self.mo_store_product {
+                return Err(Error::config(format!(
+                    "{at}: [scf.response] kept_pair_threshold = {tau} beside mo_store_product = \
+                     false: the inner-outer CPHF's outer product and its kept exchange are the \
+                     MO store's"
+                )));
+            }
         }
         if self.max_iterations == 0 {
             return Err(Error::config(format!(
@@ -170,7 +214,8 @@ impl Table for HessianResponseTable {
 /// `[scf.response] explicit_orbital_hessian` unset under `[scf]` or
 /// `[mp2]` with `[hessian]`, set by setup at `(n_occ, n_vir, n_aux)` and
 /// the host cap: on where the triangle and the MO store fit the cap, else
-/// off and the CPHF's products are `mo_store_product`'s
+/// off and the CPHF's products are `mo_store_product`'s; off with
+/// `kept_pair_threshold` set, whose outer product is the store's
 /// (`docs/hessian.md`, "The explicit orbital Hessian"). A product from the
 /// store contracts every aux row, `n_aux (1/n_occ + 3/n_vir)` times a
 /// sweep over the triangle's multiply-adds, and the triangle's build is
@@ -188,9 +233,67 @@ pub(crate) fn resolve_explicit(config: &mut Config, dims: &Dims, host_cap: u64) 
         return;
     }
     let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
-    let fits = super::triangle_fits(super::triangle(dims.eri.n_aux, (o, v)), host_cap);
+    let kept = config
+        .options::<HessianResponseStep>()
+        .kept_pair_threshold
+        .is_some();
+    let fits = !kept && triangle_fits(triangle(dims.eri.n_aux, (o, v)), host_cap);
     (config
         .options_mut::<HessianResponseStep>()
         .explicit_orbital_hessian)
         .get_or_insert(fits);
+}
+
+/// The explicit orbital Hessian's triangle at `(n_occ, n_vir)` orbitals
+/// over `n_aux` aux functions: its doubles, `n_vo (n_vo + 1) / 2` at `n_vo
+/// = n_vir n_occ`, its bytes and the bytes of the MO store it is built
+/// from ([`EriManager::mo_store_lens`]), each `None` past a `usize`.
+pub(crate) fn triangle(n_aux: usize, (o, v): (usize, usize)) -> [Option<usize>; 3] {
+    let n_vo = o * v;
+    let len = n_vo.checked_mul(n_vo + 1).map(|t| t / 2);
+    let mo_store = EriManager::mo_store_lens(n_aux, (o, v))
+        .and_then(|l| l.iter().try_fold(0usize, |sum, len| sum.checked_add(*len)));
+    let bytes = |len: Option<usize>| len.and_then(|l| l.checked_mul(size_of::<f64>()));
+    [len, bytes(len), bytes(mo_store)]
+}
+
+/// Whether the triangle and the MO store it is built from fit the host
+/// cap together: where `[scf.response] explicit_orbital_hessian` takes the
+/// sweeps' products under `[hessian]` with the key unset
+/// ([`resolve_explicit`]), and past which the key set refuses.
+fn triangle_fits([_, store, blocks]: [Option<usize>; 3], host_cap: u64) -> bool {
+    store
+        .zip(blocks)
+        .and_then(|(s, b)| s.checked_add(b))
+        .is_some_and(|both| both as u64 <= host_cap)
+}
+
+/// The explicit orbital Hessian's triangle's doubles, with `[scf.response]
+/// explicit_orbital_hessian` on; 0 with it off.
+///
+/// # Errors
+/// `Unsupported` for a triangle, with the MO store it is built from,
+/// past the host cap, naming the bytes of each and the cap's, so
+/// `--budget-only` refuses it before the SCF.
+pub(super) fn store_len(shared: &Shared, (o, v): (usize, usize)) -> Result<usize> {
+    if shared
+        .options::<HessianResponseStep>()
+        .explicit_orbital_hessian
+        != Some(true)
+    {
+        return Ok(0);
+    }
+    let sizes = triangle(shared.dims.eri.n_aux, (o, v));
+    match sizes[0] {
+        Some(len) if triangle_fits(sizes, shared.host_cap) => Ok(len),
+        _ => Err(Error::unsupported(format!(
+            "[scf.response] explicit_orbital_hessian: the explicit orbital Hessian of {o} occupied \
+             and {v} virtual orbitals takes {} bytes of the host heap and the MO store it is \
+             built from {} more, past the host cap's {}; turn the key off, and the CPHF runs \
+             over the fitted tensor",
+            sizes[1].map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+            sizes[2].map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
+            shared.host_cap
+        ))),
+    }
 }

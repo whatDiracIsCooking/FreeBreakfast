@@ -20,36 +20,36 @@ overlap                    4.50 KiB            -            -
 response_hessian                  -            -        648 B
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              3.10 MiB     1.37 MiB   997.67 KiB
-scratch (packed)         855.00 KiB   585.25 KiB            -
-  plain sum                2.35 MiB     1.17 MiB            -
-  lower bound            855.00 KiB   585.25 KiB            -
+scratch (packed)         970.50 KiB   589.25 KiB            -
+  plain sum                2.47 MiB     1.18 MiB            -
+  lower bound            970.50 KiB   589.25 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    132.22 MiB     1.95 MiB   997.67 KiB
+total                    132.33 MiB     1.95 MiB   997.67 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 855.00 KiB, plain sum 2.35 MiB, lower bound 855.00 KiB (hessian_response)
+scratch device 0: packed 970.50 KiB, plain sum 2.47 MiB, lower bound 970.50 KiB (hessian_response)
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   df_gradient            348.25 KiB at offset 0 B
   df_hessian             595.00 KiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
   hessian                  3.00 KiB at offset 0 B
-  hessian_response       855.00 KiB at offset 0 B
+  hessian_response       970.50 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   response_hessian        26.75 KiB at offset 0 B
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 585.25 KiB, plain sum 1.17 MiB, lower bound 585.25 KiB (densities + hessian_response)
+scratch pinned 0: packed 589.25 KiB, plain sum 1.18 MiB, lower bound 589.25 KiB (densities + hessian_response)
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
-  densities                9.00 KiB at offset 576.25 KiB
+  densities                9.00 KiB at offset 580.25 KiB
   df_gradient            128.25 KiB at offset 0 B
   df_hessian             357.00 KiB at offset 0 B
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
   hessian                 22.25 KiB at offset 0 B
-  hessian_response       576.25 KiB at offset 0 B
+  hessian_response       580.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   orthogonalizer              256 B at offset 62.50 KiB
   overlap                  2.50 KiB at offset 58.00 KiB
