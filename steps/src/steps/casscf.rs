@@ -248,10 +248,10 @@ impl Step<MainBus> for CasscfStep {
     /// The class doc's three stages.
     ///
     /// # Errors
-    /// The start's read, the loop's (`MaxIterationsExceeded` past
-    /// `max_cycle`, and the first error of its integrals, CI, Fock,
-    /// Hessians, step or rotation), the canonicalization's, or a copy's
-    /// failure.
+    /// The start's read and its record's refusal (`options::carried`), the
+    /// loop's (`MaxIterationsExceeded` past `max_cycle`, and the first
+    /// error of its integrals, CI, Fock, Hessians, step or rotation), the
+    /// canonicalization's, or a copy's failure.
     fn compute(
         out: &mut CasscfOutput,
         view: &View<'_, MainBus, Self>,
@@ -277,6 +277,7 @@ impl Step<MainBus> for CasscfStep {
             match l.start {
                 None => out.space.rotate(stream, n, scf.c_device(), &mut out.c)?,
                 Some(s) => {
+                    options::carried(shared, &out.space)?;
                     let mut h_c = scratch.pinned(GPU0, s.h_c);
                     read_file::<Self>(shared, ORBITALS, &[n, n], &mut h_c)?;
                     let mut c = scratch.device(GPU0, s.c);
