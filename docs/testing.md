@@ -1420,6 +1420,10 @@ and `devtools/test.py push` (#3611), which records each push gate whose
 tier 4 ran and passed, or whose every crate the store answered (#3721), as
 `push`.
 
+The agents are measured apart, per milestone, from GitHub's record:
+`devtools/agent_metrics.py <milestone>...`, its baseline in
+`docs/measured/agents.md` (#4528); no gate reads it.
+
 Every night appends one JSON record, on one line, to the orphan branch
 `metrics`, and so does every push that ran tier 4 and passed or that the
 store answered whole. The branch shares no history with `main`, never appears in a diff,
