@@ -41,6 +41,21 @@
 //!   λ_min` with the drift; and both levels ran, the outer's products
 //!   fp64 alone and the inner's fp32 alone. The solve's result does not
 //!   hang on U or τ, which only move the inner's sweeps.
+//! - **The kept exchange's screening on gly5** (#4501, slow): the
+//!   committed gly5 orbitals in cc-pVDZ / cc-pVDZ-JKFIT (`orbitals.json`'s
+//!   `gly5` row) and their Pipek-Mezey localization (the row's
+//!   `gly5_c_local.npy`, the localization step's maximum at its defaults;
+//!   any orthogonal U is admissible), U = C_oᵀ S C_local; the MO store
+//!   from the manager; the kept exchange at τ = 1e-4 applied to four of the
+//!   response's own right-hand sides, the moments' `C_vᵀ M_e C_o` of the
+//!   dipole's three components and the quadrupole's xx, against the
+//!   store's exact product `M b`. Its bar a column, set by analysis from
+//!   the run's own blocks: the dropped pairs' exchange, `Σ_dropped
+//!   ‖K_ij‖_F (‖x̃_j‖ + ‖x̃_i‖)` with `x̃ = b U` (the triangle inequality;
+//!   every block from one τ = 0 build), plus the `f32` rounding of the
+//!   kept two-electron part, its dot lengths times `u_f32` on the norms of
+//!   its terms, plus the fp64 product's own at `u_f64`, all over `‖M b‖`.
+//!   #3190's harness measured 1.1e-5 to 2.1e-5 on B's first four columns.
 //! - **The response part's three phases and its closing products**
 //!   (`fb_scf::hessian_response`, the functions `fb-steps`'
 //!   `hessian_response` and `response_hessian` call), on the same two
@@ -229,6 +244,7 @@ struct Run {
     producer: Slot<Vec<f64>>,
     stable: Slot<Floor>,
     outer: Slot<Outer>,
+    screened: Slot<Screened>,
 }
 
 impl Bus for Run {
@@ -704,6 +720,7 @@ fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
         producer: Slot::new(),
         stable: Slot::new(),
         outer: Slot::new(),
+        screened: Slot::new(),
     })
 }
 
@@ -2290,4 +2307,342 @@ fn waters_inner_outer_solve_is_the_store_solves() {
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehydes_inner_outer_solve_is_the_store_solves() {
     inner_outer_against_the_store("h2co", 8);
+}
+
+/// The kept exchange's threshold on gly5 (#4501), #3190's.
+const SCREEN_TAU: f64 = 1e-4;
+/// The screening case's columns: the dipole's three, then the
+/// quadrupole's xx.
+const SCREEN_COLUMNS: usize = 4;
+/// The unit roundoff of `f32` and of `f64`.
+const U_F32: f64 = f32::EPSILON as f64 / 2.0;
+const U_F64: f64 = f64::EPSILON / 2.0;
+
+/// What the screening case measured: each column's `‖Ã b − M b‖ / ‖M b‖`
+/// and its bar, and the kept pairs of all.
+struct Screened {
+    c: DeviceBuf<f64>,
+    blocks: Vec<DeviceBuf<f32>>,
+    gap: DeviceBuf<f64>,
+    b: DeviceBuf<f64>,
+    exact: DeviceBuf<f64>,
+    kept_y: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    block: Option<PinnedBuf<f32>>,
+    /// The MO store's `(ij|Q)`, `(ai|Q)`, `(ab|Q)` and the build's chunk.
+    mo: [Vec<f64>; 4],
+    /// A column's ratio, its bar, and the bar's three parts over `‖M b‖`.
+    columns: Vec<(f64, f64, [f64; 3])>,
+    kept: usize,
+    pairs: usize,
+}
+
+/// The screening case's probe (the module's "kept exchange's screening").
+#[derive(Clone, Copy)]
+struct Screening;
+
+/// `aᵀ b` of the column-major `a` (`r × p`) and `b` (`r × q`): `p × q`.
+fn at_b(a: &[f64], b: &[f64], (r, p, q): (usize, usize, usize)) -> Vec<f64> {
+    let mut out = vec![0.0; p * q];
+    for j in 0..q {
+        for i in 0..p {
+            out[i + p * j] = (0..r).map(|k| a[k + r * i] * b[k + r * j]).sum();
+        }
+    }
+    out
+}
+
+impl Step<Run> for Screening {
+    const NAME: &'static str = "screening probe";
+    type Output = Screened;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Screened> {
+        &bus.screened
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    /// C, the blocks at the all-pairs bound on each GPU, the gaps, the
+    /// columns and both products on gpu0; the store on the heap.
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Screened> {
+        let (n, o, q) = (s.dims.n_ao, s.nocc, s.dims.n_aux);
+        let v = n - o;
+        let vo = v * o;
+        lock_eri_and_every_gpu(budget);
+        let len = EriManager::kept_exchange_len(q, (o, v), o * (o + 1) / 2, budget.gpus())
+            .expect("gly5's blocks fit a usize");
+        let lens = EriManager::mo_store_lens(q, (o, v)).expect("gly5's store fits a usize");
+        Ok(Screened {
+            c: budget.device(0, n * n),
+            blocks: (0..budget.gpus())
+                .map(|g| budget.device::<f32>(g, len))
+                .collect(),
+            gap: budget.device(0, vo),
+            b: budget.device(0, vo * SCREEN_COLUMNS),
+            exact: budget.device(0, vo * SCREEN_COLUMNS),
+            kept_y: budget.device(0, vo * SCREEN_COLUMNS),
+            staging: Some(budget.pinned(0, (n * n).max(vo * SCREEN_COLUMNS))),
+            block: Some(budget.pinned::<f32>(0, v * v)),
+            mo: lens.map(|l| vec![f64::NAN; l]),
+            columns: Vec::new(),
+            kept: 0,
+            pairs: 0,
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the case's steps, in order")]
+    fn compute(
+        out: &mut Screened,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, o, q) = (s.dims.n_ao, s.nocc, s.dims.n_aux);
+        let (v, m) = (n - o, SCREEN_COLUMNS);
+        let vo = v * o;
+        let manager = &view.read(EriS).manager;
+        let mut staging = out.staging.take().expect("the staging is home");
+
+        // C up, and the MO store from it.
+        staging[..n * n].copy_from_slice(&s.c);
+        staging = (held.gpu(0).stream()).upload(&mut out.c, staging)?.sync()?;
+        let [oo, vo_b, vv, chunk] = &mut out.mo;
+        let c = part(&out.c, 0, n * n);
+        manager.mo_store((&s.dims, &s.basis), held, (c, o, v), chunk, (oo, vo_b, vv))?;
+        let store = (&oo[..], &vo_b[..], &vv[..]);
+
+        // U = C_oᵀ S C_local, the localization step's Pipek-Mezey.
+        let local = read("gly5_c_local.npy", &[n, o], REGENERATE);
+        let sc = product_rect(n, &s.s, &local, o);
+        let u = at_b(&s.c[..n * o], &sc, (n, o, o));
+
+        // The gaps ε_a − ε_i at a + n_vir i, and the moments' columns.
+        for i in 0..o {
+            for a in 0..v {
+                staging[a + v * i] = s.eps[o + a] - s.eps[i];
+            }
+        }
+        staging = (held.gpu(0).stream())
+            .upload(&mut part_mut(&mut out.gap, 0, vo), staging)?
+            .sync()?;
+        let mut dipole = vec![0.0; 3 * n * n];
+        fb_integrals_host::r_moment::moment_into(&s.basis, [0.0; 3], 1, &mut dipole);
+        let mut quadrupole = vec![0.0; 6 * n * n];
+        fb_integrals_host::r_moment::moment_into(&s.basis, [0.0; 3], 2, &mut quadrupole);
+        let moments = [
+            &dipole[..n * n],
+            &dipole[n * n..2 * n * n],
+            &dipole[2 * n * n..],
+            &quadrupole[..n * n],
+        ];
+        let mut b = vec![0.0; vo * m];
+        for (col, moment) in moments.iter().enumerate() {
+            let mc = product_rect(n, moment, &s.c[..n * o], o);
+            let block = at_b(&s.c[n * o..], &mc, (n, v, o));
+            b[col * vo..(col + 1) * vo].copy_from_slice(&block);
+        }
+        staging[..vo * m].copy_from_slice(&b);
+        staging = (held.gpu(0).stream())
+            .upload(&mut part_mut(&mut out.b, 0, vo * m), staging)?
+            .sync()?;
+
+        // M b, the store's exact product, and Ã b at τ.
+        let (gap, input) = (part(&out.gap, 0, vo), part(&out.b, 0, vo * m));
+        manager.mo_rotation_product(
+            held,
+            (o, v, q),
+            store,
+            &gap,
+            (&input, m, false),
+            &mut part_mut(&mut out.exact, 0, vo * m),
+        )?;
+        let mut parts: Vec<_> = (out.blocks.iter_mut())
+            .map(|b| {
+                let l = b.len();
+                part_mut(b, 0, l)
+            })
+            .collect();
+        let kept =
+            manager.kept_exchange_blocks(held, (o, v, q), store, &u, SCREEN_TAU, &mut parts)?;
+        drop(parts);
+        let blocks: Vec<_> = out.blocks.iter().map(|b| part(b, 0, b.len())).collect();
+        manager.kept_exchange_product(
+            held,
+            (o, v, q),
+            (&kept, &blocks),
+            &gap,
+            (&input, m),
+            &mut part_mut(&mut out.kept_y, 0, vo * m),
+        )?;
+        drop(blocks);
+        staging = held.gpu(0).stream().download(staging, &out.exact)?.sync()?;
+        let exact = staging[..vo * m].to_vec();
+        staging = held
+            .gpu(0)
+            .stream()
+            .download(staging, &out.kept_y)?
+            .sync()?;
+        let screened = staging[..vo * m].to_vec();
+        out.staging = Some(staging);
+
+        // Every pair's block, one τ = 0 build, its Frobenius norm a pair.
+        let mut parts: Vec<_> = (out.blocks.iter_mut())
+            .map(|b| {
+                let l = b.len();
+                part_mut(b, 0, l)
+            })
+            .collect();
+        let all = manager.kept_exchange_blocks(held, (o, v, q), store, &u, 0.0, &mut parts)?;
+        drop(parts);
+        assert_eq!(out.blocks.len(), 1, "the case runs on one GPU");
+        let head = o * o + q * vo;
+        let mut host = out.block.take().expect("the block's staging is home");
+        let mut norm = vec![0.0; o * o];
+        for (at, &(i, j)) in all.pairs.iter().enumerate() {
+            let one = part(&out.blocks[0], head + at * v * v, v * v);
+            host = held.gpu(0).stream().download(host, &one)?.sync()?;
+            let f = host
+                .iter()
+                .map(|&e| f64::from(e).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            (norm[i + o * j], norm[j + o * i]) = (f, f);
+        }
+        out.block = Some(host);
+        let kept_set: std::collections::BTreeSet<_> = kept.pairs.iter().copied().collect();
+
+        // Each column's ratio and its bar.
+        let frob = |x: &[f64]| x.iter().map(|e| e * e).sum::<f64>().sqrt();
+        let b_frob2 = vo_b.iter().map(|e| e * e).sum::<f64>();
+        for col in 0..m {
+            let at = col * vo..(col + 1) * vo;
+            let x = &b[at.clone()];
+            // x̃ = x U, its column j the localized orbital j's block.
+            let xt: Vec<f64> = (0..v * o)
+                .map(|e| {
+                    let (a, j) = (e % v, e / v);
+                    (0..o).map(|k| x[a + v * k] * u[k + o * j]).sum()
+                })
+                .collect();
+            let col_norm: Vec<f64> = (0..o).map(|j| frob(&xt[v * j..v * (j + 1)])).collect();
+            let (mut dropped, mut kept_sum) = (0.0, 0.0);
+            for i in 0..o {
+                for j in 0..=i {
+                    let w =
+                        norm[i + o * j] * (col_norm[j] + if i == j { 0.0 } else { col_norm[i] });
+                    if kept_set.contains(&(i, j)) {
+                        kept_sum += w;
+                    } else {
+                        dropped += w;
+                    }
+                }
+            }
+            let x_norm = frob(x);
+            // f32: the exchange's dot lengths (v, then the o pairs and the
+            // turn by U, the cast), the Coulomb's (v o, then n_aux).
+            let exchange = (v + 2 * o + 4) as f64 * U_F32 * kept_sum;
+            let coulomb = (vo + q + 4) as f64 * U_F32 * 4.0 * b_frob2 * x_norm;
+            let fp64 = (vo + q + v + 2 * o + 4) as f64
+                * U_F64
+                * (kept_sum + dropped + 4.0 * b_frob2 * x_norm);
+            let mb = frob(&exact[at.clone()]);
+            let off: Vec<f64> = (exact[at.clone()].iter().zip(&screened[at]))
+                .map(|(a, b)| a - b)
+                .collect();
+            let parts = [dropped / mb, (exchange + coulomb) / mb, fp64 / mb];
+            out.columns
+                .push((frob(&off) / mb, parts.iter().sum(), parts));
+        }
+        (out.kept, out.pairs) = (kept.pairs.len(), o * (o + 1) / 2);
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// `a b` of the column-major `a` (`n × n`) and `b` (`n × p`): `n × p`.
+fn product_rect(n: usize, a: &[f64], b: &[f64], p: usize) -> Vec<f64> {
+    let mut out = vec![0.0; n * p];
+    for j in 0..p {
+        for k in 0..n {
+            let bk = b[k + n * j];
+            for i in 0..n {
+                out[i + n * j] += a[i + n * k] * bk;
+            }
+        }
+    }
+    out
+}
+
+/// gly5's kept exchange at τ = 1e-4 against the MO store's exact product
+/// on four of the response's right-hand sides, each within its bar by
+/// analysis (the module's "kept exchange's screening"; #4501, the check of
+/// `docs/rules/scf.md`'s gly5 row). Slow: the nightly's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn gly5s_kept_exchange_is_the_stores_product_within_its_screening() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
+    fb_recipes::check_library().unwrap();
+    let _card = fb_core_gpu::device::hold_the_card();
+    let case = Case {
+        xyz: "../../tests/data/gly5.xyz".into(),
+        stem: "gly5".into(),
+        nocc: 80,
+        // `[eri]` at its defaults, as the row's run.
+        schwarz: 1e-12,
+        frozen: None,
+        b: Box::new(|_, _| (Vec::new(), 1)),
+    };
+    let setup = Setup {
+        atoms: 1,
+        products: Products::Store,
+        fp32: false,
+        stacks: None,
+        tolerance: TOL,
+        highest: 1,
+        stability: false,
+        inner_outer: true,
+    };
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Screening);
+    let plan = dag.build(bus(&case, Some(setup))).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).expect("the screening runs");
+    let out = plan.output(Screening);
+    println!(
+        "gly5: {} of {} pairs kept at tau {SCREEN_TAU:e} (#3190's harness: 2125)",
+        out.kept, out.pairs
+    );
+    for (col, (ratio, bar, [dropped, rounding, fp64])) in out.columns.iter().enumerate() {
+        println!(
+            "gly5 column {col}: |A~ b - M b| / |M b| {ratio:.2e} against its bar {bar:.2e} \
+             (dropped {dropped:.2e}, f32 {rounding:.2e}, fp64 {fp64:.1e})"
+        );
+        assert!(ratio <= bar, "gly5 column {col}: {ratio:e} past {bar:e}");
+    }
 }

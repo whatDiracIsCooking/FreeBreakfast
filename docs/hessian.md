@@ -380,7 +380,24 @@ against the store's fp64 solve (302 Gflop) it wins at every ratio,
 measured 3.1× faster on the 3080 (62.2 s against 191.5 s, the harness's
 run); against the triangle it loses wherever the triangle fits. So the
 key is for runs past the triangle's host cap on fp64-strong cards, and
-it is off by default. The step's own gly5 row is #4501's.
+it is off by default.
+
+**The step's gly5 row** (#4501), one run each on the RTX 3080 (CUDA, one
+card, under its lock, back to back in one release build at revision
+ead12978), `[scf]` with `[hessian]`, the SCF loaded, `[scf.response]
+tolerance = 1e-6` and `explicit_orbital_hessian = false`, so the CPHF's
+114 coordinates and the dipole's three columns in one block:
+
+| `[scf.response]` | Outer sweeps | Exact fp64 product-columns | Inner fp32 product-columns | Largest true residual | `cphf` (s) |
+|---|---|---|---|---|---|
+| `kept_pair_threshold` absent (the store's fp64 solve) | 16 | — | 0 | 9.90e-7 | 201.0 |
+| `kept_pair_threshold = 1e-4` | 4 | 469 | 1715 | 9.75e-7 | 63.2 |
+
+So 3.2× faster on this card, as the harness's 191.5 s against 62.2 s
+(`experimental/optimize_nuclear_hessian/README.md`, "Inner-outer"); the
+kept exchange keeps 2125 of 3240 pairs, the harness's count, and the
+localization and the blocks' build, outside the `response` scope, add
+about 8 s of the step's 89 s (the harness's 7.5 s).
 
 All `3 n_atom` coordinates are solved. Taking one atom's responses as
 minus the others' would save three columns and make the sum rule over the
@@ -764,7 +781,17 @@ K_ij[a, b] = Σ_Q (ab|Q) (ij|Q)~ + (aj|Q)~ (bi|Q)~        K_ji = K_ijᵀ
 
 B the store's `(ai|Q)`. At τ = 0 every pair is kept and `Ã` is `M`; past
 it the dropped pairs are the screening's error, 1.1e-5 to 2.1e-5 of
-`‖M b‖` at τ = 1e-4 on gly5 (#3190's run, the harness's own build).
+`‖M b‖` at τ = 1e-4 on gly5 on B's first four columns (#3190's run, the
+harness's own build), and 2.1e-5 to 3.3e-5 on the dipole's and the
+quadrupole's xx right-hand sides at the localization step's Pipek-Mezey
+U (#4501, `fb-scf`'s `cphf_device.rs`). That case's bar is by analysis
+from its own blocks: the dropped pairs' `Σ ‖K_ij‖_F (‖x̃_j‖ + ‖x̃_i‖)`,
+`x̃ = b U`, by the triangle inequality (the pair norm `‖(ij|Q)~‖` bounds
+`(ab|ij)` but not `(aj|bi)`, so the blocks' own norms are taken, from one
+τ = 0 build), plus the kept part's `f32` rounding at its dot lengths
+times `u_f32` on the norms of its terms. It is rigorous and loose, 0.14
+to 0.19 against the measured 2e-5 to 3e-5: the worst-case rounding term
+dominates it.
 
 - **Two calls of `EriManager`.** `kept_exchange_blocks` takes the norms
   on gpu0 (each aux batch's `(ij|Q)` squares turned by two
