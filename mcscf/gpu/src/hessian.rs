@@ -75,6 +75,19 @@
 //! holds a pass of, one at the least, so the manager's least is the
 //! product's and the store is not widened for it.
 //!
+//! **A RASSCF's pairs** ([`Hessian::with_subspaces`]): the active orbitals
+//! split into subspaces add the pairs across two of them
+//! ([`Pairs::with_subspaces`]; `docs/rasscf.md`, "The pairs"). Every term
+//! of the product is over the full κ, so the same gemms and passes take
+//! κ's active–active block. The diagonal gains what such a κ, with no
+//! core row, does not leave zero, at p = n_core + t and q = n_core + u:
+//! `−2 γ_tu F^I_pq − H_act[(p, u), (q, t)] − H_act[(q, t), (p, u)]` beside
+//! the terms of the pairs with one active orbital, and no `jkcaa`, the
+//! J/K passes' term. `gen_g_hop`'s `h_diag` has not those (it leaves the
+//! `H_act` ones commented out and adds `jkcaa`), so over these pairs it is
+//! not H's diagonal, and the reference's is ([`host_len_with_subspaces`]'s
+//! read brings F^I's active block and those `H_act` elements down too).
+//!
 //! | C++ (`cpp-final:src/response/hessian`) | Rust |
 //! |---|---|
 //! | the density-fitted `Hessian::create` | [`Hessian::new`] |
@@ -100,7 +113,7 @@ use fb_recipes::LinearOperator;
 use std::ops::DerefMut;
 use std::slice;
 
-use crate::fock::Matrices;
+use crate::fock::{Matrices, width};
 use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T};
 
@@ -188,8 +201,23 @@ impl Block {
 /// down, then the diagonal over the pairs.
 #[must_use]
 pub fn host_len(n_mo: usize, n_core: usize, n_act: usize) -> usize {
-    let count = n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act);
-    pieces_len(n_mo, n_core, n_act) + count
+    host_len_with_subspaces(n_mo, n_core, &[n_act])
+}
+
+/// The host [`Hessian::with_subspaces`] takes, in doubles, the active
+/// orbitals split into the subspaces of `active`'s sizes: what its one read
+/// brings down, with the active–active pieces when two subspaces have a
+/// pair, then the diagonal over the pairs. `&[n_act]` is [`host_len`].
+#[must_use]
+pub fn host_len_with_subspaces(n_mo: usize, n_core: usize, active: &[usize]) -> usize {
+    let n_act = width(active);
+    let (mut start, mut count) = (0, 0);
+    for size in std::iter::once(&n_core).chain(active) {
+        start += size;
+        count += size * n_mo.saturating_sub(start);
+    }
+    let one = n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act);
+    pieces_len(n_mo, n_core, n_act) + crossing_len(n_act, count > one) + count
 }
 
 /// What the diagonal's read brings down: four diagonals of `n_mo`, γ, Γ,
@@ -197,6 +225,13 @@ pub fn host_len(n_mo: usize, n_core: usize, n_act: usize) -> usize {
 /// blocks.
 fn pieces_len(m: usize, n_core: usize, a: usize) -> usize {
     4 * m + a * a + a * a * a * a + m * n_core + 2 * m * a * a
+}
+
+/// What the read brings down past the pieces when the pairs cross two
+/// active subspaces, none otherwise: F^I's active block and `H_act`'s
+/// elements `((t, u), (u, t))` over the active orbitals, `n_act²` each.
+fn crossing_len(a: usize, crossing: bool) -> usize {
+    if crossing { 2 * a * a } else { 0 }
 }
 
 /// The orbital Hessian at fixed CI at one point (the module's doc), and
@@ -305,7 +340,95 @@ impl<'a> Hessian<'a> {
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
-        let pairs = Pairs::new(n_mo, n_core, n_act)?;
+        Hessian::with_subspaces(
+            manager,
+            (dims, basis),
+            held,
+            (h, c, n_mo),
+            (n_core, &[n_act]),
+            integrals,
+            (gamma, gamma2),
+            fock,
+            (store, host),
+        )
+    }
+
+    /// [`Hessian::new`] over a RASSCF's pairs: the active orbitals split
+    /// in order into the subspaces of `active`'s sizes, as
+    /// [`Pairs::with_subspaces`] takes them, its order the count of those
+    /// pairs, the active–active ones across two subspaces among them
+    /// (`docs/rasscf.md`, "The pairs"). `fock` is
+    /// [`fock::build_with_subspaces`](crate::fock::build_with_subspaces)'s
+    /// over the same subspaces, `store` is [`store_len`] at `n_act = Σ
+    /// active`, and `host` is [`host_len_with_subspaces`] long. The product
+    /// is the same terms over the larger κ; the diagonal gains the
+    /// active–active pairs' terms (the module's doc). `&[n_act]` is
+    /// [`Hessian::new`]. Everything else is as for [`Hessian::new`].
+    ///
+    /// # Errors
+    /// A pass's, an enqueue's or the read's failure; `InvalidConfig` or
+    /// `Unsupported` from [`Pairs::with_subspaces`].
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere, as for
+    /// [`EriManager::build_jk`].
+    #[debug_requires(
+        le!(1, width(active)) && le!(n_core + width(active), n_mo) && le!(n_mo, dims.n_ao),
+        "an active orbital, the core and the active space within C's n_mo columns, at most n_ao"
+    )]
+    #[debug_requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao))
+            && fits_i32!(n_mo.checked_mul(n_mo).and_then(|x| x.checked_mul(width(active).pow(2)))),
+        "n_ao² and n_mo² n_act² are 32-bit extents"
+    )]
+    #[debug_requires(
+        eq!(h.len(), dims.n_ao * dims.n_ao) && eq!(c.len(), dims.n_ao * n_mo),
+        "h is n_ao × n_ao and C n_ao × n_mo"
+    )]
+    #[debug_requires(
+        eq!(integrals.ppaa.len(), n_mo * n_mo * width(active).pow(2))
+            && eq!(integrals.papa.len(), n_mo * n_mo * width(active).pow(2)),
+        "ppaa and papa are n_mo² n_act²"
+    )]
+    #[debug_requires(
+        eq!(gamma.len(), width(active).pow(2)) && eq!(gamma2.len(), width(active).pow(4)),
+        "γ is n_act² and Γ n_act⁴"
+    )]
+    #[debug_requires(
+        eq!(fock.inactive.len(), n_mo * n_mo)
+            && eq!(fock.active.len(), n_mo * n_mo)
+            && eq!(fock.generalized.len(), n_mo * n_mo),
+        "F^I, F^A and F are n_mo × n_mo"
+    )]
+    #[debug_requires(
+        le!(store_len(dims.n_ao, n_mo, n_core, width(active)), store.len())
+            && le!(host_len_with_subspaces(n_mo, n_core, active), host.len()),
+        "the store holds store_len and host host_len_with_subspaces"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's pass, the orbitals, the integrals, the RDMs, the Fock and the store"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the build, piece by piece")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    pub fn with_subspaces<H>(
+        manager: &'a EriManager,
+        (dims, basis): (&'a EriDims, &'a BasisSet),
+        held: &mut Held<'_>,
+        (h, c, n_mo): (Part<'_, f64>, Part<'a, f64>, usize),
+        (n_core, active): (usize, &[usize]),
+        integrals: &ActiveSpaceInto<'_>,
+        (gamma, gamma2): (Part<'a, f64>, Part<'_, f64>),
+        fock: &'a Matrices<'a>,
+        (store, host): (&'a mut impl DeviceSliceMut<f64>, H),
+    ) -> Result<(Self, H)>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let pairs = Pairs::with_subspaces(n_mo, n_core, active)?;
+        let n_act = width(active);
+        let crossing = pairs.count() > Pairs::new(n_mo, n_core, n_act)?.count();
         let (n, m, a, nc) = (dims.n_ao, n_mo, n_act, n_core);
         let (m2, a2) = (m * m, a * a);
         let (mut own, mut scratch) = split_at_mut(store, m2 * (1 + a2));
@@ -499,9 +622,42 @@ impl<'a> Hessian<'a> {
             first += run;
         }
 
+        // Past the pieces, in the sums' place, with pairs across two
+        // active subspaces: F^I's active block, then H_act's elements
+        // ((t, u), (u, t)), row (n_core + t) + m u and column
+        // (n_core + u) + m t, a stride of m (1 + a) over u for each t.
+        if crossing {
+            let gpu = held.gpu(0);
+            let at = nc + m * nc;
+            let block = part(&fock.inactive, at, m2 - at);
+            let mut into = part_mut(&mut sums, 0, 2 * a2);
+            gpu.geam(
+                OP_N, OP_N, ai, ai, 1.0, &block, mi, 0.0, &block, mi, &mut into, ai,
+            )?;
+            let stride = (m * (1 + a)) as i32;
+            for t in 0..a {
+                let at = nc + t + m * a * nc + m2 * a * t;
+                let from = part(&h_act, at, h_act.len() - at);
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    1,
+                    ai,
+                    1.0,
+                    &from,
+                    stride,
+                    0.0,
+                    &from,
+                    stride,
+                    &mut part_mut(&mut into, a2 + a * t, a),
+                    1,
+                )?;
+            }
+        }
+
         // The one read, and the diagonal on the host.
-        let len = pieces.len();
-        let mut host = turn_read!(held.gpu(0).stream().download(host, &pieces)?)?;
+        let len = pieces.len() + crossing_len(a, crossing);
+        let mut host = turn_read!(held.gpu(0).stream().download(host, &part(&rest, 0, len))?)?;
         let (got, rest) = host.split_at_mut(len);
         let count = pairs.count();
         diagonal_of(&pairs, (m, nc, a), got, &mut rest[..count]);
@@ -1022,7 +1178,8 @@ fn diagonal_of(pairs: &Pairs, (m, nc, a): (usize, usize, usize), got: &[f64], in
     let (gamma, rest) = rest.split_at(a2);
     let (gamma2, rest) = rest.split_at(a2 * a2);
     let (core, rest) = rest.split_at(m * nc);
-    let (ppaa, papa) = rest.split_at(m * a2);
+    let (ppaa, rest) = rest.split_at(m * a2);
+    let (papa, crossing) = rest.split_at(m * a2);
     let active = |p: usize| (nc..no).contains(&p).then(|| p - nc);
     // The 1-RDM's diagonal: 2 on the core, γ_tt on the active space.
     let d = |p: usize| match active(p) {
@@ -1032,7 +1189,7 @@ fn diagonal_of(pairs: &Pairs, (m, nc, a): (usize, usize, usize), got: &[f64], in
     };
     let v_c = |p: usize| f_i[p] - h[p];
     let v_ca = |p: usize| f_i[p] + f_a[p] - h[p];
-    // jkcaa_iu = Σ_v (6 (iu|iv) − 2 (ii|uv)) γ_uv over i < n_occ.
+    // jkcaa_iu = Σ_v (6 (iu|iv) − 2 (ii|uv)) γ_uv over the core i.
     let jkcaa = |i: usize, u: usize| -> f64 {
         (0..a)
             .map(|v| {
@@ -1063,14 +1220,24 @@ fn diagonal_of(pairs: &Pairs, (m, nc, a): (usize, usize, usize), got: &[f64], in
             if q < nc {
                 x += 2.0 * v_ca(p) + core[p + m * q];
             }
-            if let Some(t) = active(q) {
-                x += v_c(p) * gamma[t + a * t] + hdm2(p, t);
-                if p < no {
-                    x -= jkcaa(p, t);
-                }
+            if let Some(u) = active(q) {
+                x += v_c(p) * gamma[u + a * u] + hdm2(p, u);
             }
-            if let Some(t) = active(p) {
-                x += v_c(q) * gamma[t + a * t] + hdm2(q, t) - jkcaa(q, t);
+            match (active(p), active(q)) {
+                (Some(t), None) => {
+                    x += v_c(q) * gamma[t + a * t] + hdm2(q, t) - jkcaa(q, t);
+                }
+                // Across two active subspaces: κ has no core row, so no
+                // J/K term, and the off-diagonal γ_tu meets h + V^c = F^I
+                // and H_act's ((p, u), (q, t)) and ((q, t), (p, u)).
+                (Some(t), Some(u)) => {
+                    let (f_i, cross) = crossing.split_at(a2);
+                    x += v_c(q) * gamma[t + a * t] + hdm2(q, t)
+                        - 2.0 * gamma[t + a * u] * f_i[t + a * u]
+                        - cross[u + a * t]
+                        - cross[t + a * u];
+                }
+                _ => {}
             }
             into[at] = 2.0 * x;
         }
