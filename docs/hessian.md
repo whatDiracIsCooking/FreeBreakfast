@@ -2699,6 +2699,63 @@ not, and a factor from the basis's steepest exponent would bound it only
 so loosely that the bound keeps nearly every pair. So the key stays
 absent by default, its measured point 3.2e-6.
 
+**The cross terms' gemms against the card's rate** (#3561). Each gemm
+stage's multiply-adds, counted from the walk's calls with
+`cross_pair_threshold` absent, so one side and every row (`n` the AOs,
+`q` the aux functions, `o` the occupied orbitals, `3 n_atom`
+coordinates, `w` the walks; U is not held at either size), against the
+card's fp64 gemm rate: 435 GFLOP/s, one 6144³ dgemm through
+`GpuResources::gemm` on the RTX 3080 (428 at 4096³). gly5 as above, and
+gly10 at `[resources] device_cap_mib = 7168`, each with `sync_stages`
+and `[scf.response] tolerance = 1e-2`, gly10 also with
+`explicit_orbital_hessian = false` and `max_iterations = 1`. `df_hessian`
+reads none of the response's keys; at gly10 the CPHF fails after its
+one sweep, after `df_hessian`, and a failed run writes no
+`timing.json`, so gly10's scopes are its `log_level = "trace"` lines,
+from a second run that loaded the first's SCF. The CUDA release binary
+at 29b8e016 (after #3557 and #4499) on the RTX 3080 under the card lock,
+one run a molecule on 2026-12-21. `df_hessian` took 41.80 s at gly5, the
+cross terms 29.33 s in 7 walks of at most 12 columns, and 881.9 s at
+gly10, the cross terms 829.6 s in 39 walks of at most 4 columns: the ERI
+buffer under the written cap holds a third of gly5's batch. A rate is
+the count's flops, two a multiply-add, over the scope's time, and the
+share is of the card's rate.
+
+| Scope | Multiply-adds | gly5 count | gly5 time, rate, share | gly10 count | gly10 time, rate, share |
+|---|---|---|---|---|---|
+| `X` | `ssxeri3`, no gemm | | 11.85 s | | 236.8 s |
+| `X C` | `3 q n² o` | 0.128 TFLOP | 1.62 s, 79 GFLOP/s, **18 %** | 1.81 TFLOP | 60.3 s, 30 GFLOP/s, **7 %** |
+| `X L` | `3 q n² o w` | 0.898 TFLOP | 4.62 s, 194 GFLOP/s, 45 % | 70.5 TFLOP | 291.4 s, 242 GFLOP/s, 56 % |
+| `Y and Z` | `12 q n o²` | 0.108 TFLOP | 1.66 s, 65 GFLOP/s, **15 %** | 1.53 TFLOP | 16.6 s, 92 GFLOP/s, **21 %** |
+| `M^x` | `6 q² o²` | 0.266 TFLOP | 1.07 s, 249 GFLOP/s, 57 % | 3.75 TFLOP | 18.8 s, 200 GFLOP/s, 46 % |
+| `trsm` | `3 n_atom q² o² / 2` | 2.53 TFLOP | 7.04 s, 359 GFLOP/s, 83 % | 68.4 TFLOP | 175.4 s, 390 GFLOP/s, 90 % |
+| `Gram` | `(3 n_atom)² q o²` | 0.310 TFLOP | 1.31 s, 236 GFLOP/s, 54 % | 8.31 TFLOP | 29.5 s, 282 GFLOP/s, 65 % |
+| `explicit pass` | `ssd2eri3` | | 12.45 s | | 52.2 s |
+
+Two stages run under 40 % of the rate, and both are launch-shaped.
+`X C` is a strided batch of `n` products of `nb × jb × n`, `jb` the
+walk's 12 or 4 columns, one call per aux atom, coordinate and walk
+(8,541 at gly10), so its rate falls as the batch narrows. `Y and Z` is,
+for each orbital atom against each aux atom, a small strided batch and
+a gemm a term and a `geam` into r, about 116 launches a call of the
+scope, some 93,000 at gly5. The rest run at 45 to 90 % of the rate,
+and only a cheaper count moves them:
+
+- **`trsm`**, at the rate, is `L⁻¹` over every pair's `3 n_atom`
+  columns; it needs a cheaper count, and fewer pairs
+  (`cross_pair_threshold`, which keeps 68.8 % of gly10's) is the one
+  built.
+- **`X L`**, `U = X C_o` formed again every walk, is the one count with
+  the walks in it: 70.5 TFLOP at gly10's 39 walks, 33 % of the step. It
+  needs a cheaper count: held over the walks (the held U, `3 n q o`
+  doubles, 1.35 GB at gly5 and 9.85 GB at gly10) it is one walk's
+  1.8 TFLOP, and a wider batch cuts it in proportion.
+- **`Gram`** and **`M^x`**, at half the rate or more, are 3 % and 2 %
+  of gly10's step.
+
+`X`, the kernel, is 27 % of gly10's step and 28 % of gly5's; the
+explicit pass is 30 % of gly5's and 6 % of gly10's.
+
 ## Open
 
 - **The wall time at molecule scale.** gly5 takes 96 s on the RTX
@@ -2720,12 +2777,20 @@ absent by default, its measured point 3.2e-6.
     every product: the fitted pass (#2765), the MO store's (#2188) and
     the explicit orbital Hessian's triangle (#3027), "fp32 early
     sweeps".
-  - **`df_hessian`**, 39 s at gly5, two fifths of the run at the defaults,
-    and 866 s at gly10: `ssd2eri3` on the 3080 (#2700) and the cross terms'
-    occupied pairs in localized orbitals (counted by #2701, built behind
-    `[df_hessian] cross_pair_threshold` by #2767, its rows gathered by
-    #2774, still a row for every column of a batch: 66.6 % of gly10's
-    pairs against 52.7 %).
-  - **The derivative J/K's launches** at one atom a batch, 257 s at
-    gly10 before #2705, whose row window brought gly5's one-atom walk
-    from 2.1 to 1.2 times the widest's ("The atom batch's width").
+  - **`df_hessian`**, 42 s at gly5, two fifths of the run at the defaults,
+    and 882 s at gly10 at 29b8e016 (#3561, "`df_hessian`'s explicit pass
+    and cross terms"). At gly10, in order: `X L` 291 s, at
+    56 % of the card's fp64 rate, which needs a cheaper count (U held
+    over the walks, or a wider batch than the written cap's 4 columns);
+    `X`, the `ssxeri3` kernel, 237 s; `trsm` 175 s at 90 % of the rate,
+    which needs fewer pairs (the localized pairs: counted by #2701,
+    built behind `[df_hessian] cross_pair_threshold` by #2767, its rows
+    gathered by #2774, still a row for every column of a batch: 66.6 %
+    of gly10's pairs against 52.7 %); `X C` 60 s at 7 % of the rate, a
+    launch-shape lever; the explicit pass 52 s, `ssd2eri3` (#2700);
+    `Y and Z` 17 s at 21 %, a launch-shape lever. At gly5 the explicit
+    pass leads, 12.5 s, then `X` 11.9 s and `trsm` 7.0 s.
+  - **The derivative J/K's launches** at one atom a batch, 214 s at
+    gly10 at 29b8e016, 257 s before #2705, whose row window brought
+    gly5's one-atom walk from 2.1 to 1.2 times the widest's ("The atom
+    batch's width").
