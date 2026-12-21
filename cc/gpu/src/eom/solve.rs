@@ -12,15 +12,6 @@
 //!   `[R2, R1]` layout; the page's `r / (θ − d)` but for a sign the
 //!   orthonormalisation drops.
 //! - **The collapse** at the subspace's bound, `space × roots`.
-//! - **σ2 made exactly symmetric**, `½ σ2 + ½ σ2ᵀ` after each sigma,
-//!   `ᵀ` exchanging (i, a) with (j, b), the same sum both ways round. A
-//!   maps the symmetric doubles to themselves, but the turn's σ2 is
-//!   symmetric only to its rounding; the solve's own arithmetic keeps a
-//!   symmetric vector's pairs equal, so with an exact σ2 no antisymmetric
-//!   direction enters the subspace. Without it they grew there: such a
-//!   direction has `vᵀ A v` near 0, the least real part, so formaldehyde
-//!   (`h2co_ccpvdz_fc`) stalled at a residual of 2e-8 at 1e-9 and, given
-//!   more iterations, converged a complex pair at 1e-11 Eh.
 //!
 //! **The right sigma** ([`Sigma`], `docs/eom_ccsd.md`, "The right sigma",
 //! "The phases"): one application `σ = A R` over every GPU at the
@@ -40,7 +31,8 @@
 //!    gpu0's ladder share straight into σ and its rows kept, every other
 //!    GPU's slices and rows down;
 //! 4. on gpu0 the other GPUs' slices and rows up and placed by task, and
-//!    `σ2 = σ^lad + Ŝˣ + P Ŝˣ` and σ1 by the permute-add.
+//!    `σ2 = X + P X`, `X = ½ σ^lad + Ŝˣ`, exactly symmetric
+//!    ([`RightPhase::sum`](crate::eom::right::RightPhase::sum)), and σ1.
 //!
 //! Its interface is the nonsymmetric Davidson's product: R on gpu0 as one
 //! `o² v² + o v` vector, `[R2, R1]` in the amplitudes' `[t2, t1]` order,
@@ -83,7 +75,6 @@ use fb_core_gpu::device::{DeviceSlice, ForkStream, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
-use fb_recipes::einsum::{Block, permute};
 
 use crate::ccsd::iteration::Cut;
 
@@ -124,15 +115,13 @@ pub struct Options {
 
 /// The solve's scratch: the sigma's tenants ([`Tenants`], its `device` and
 /// `pinned` layouts holding gpu0's whole), the Davidson's on gpu0 after
-/// them, the Ritz vectors, `n × roots`, with their pinned host end, and
-/// σ2's transpose, `o² v²`.
+/// them, and the Ritz vectors, `n × roots`, with their pinned host end.
 pub struct Layout {
     /// The sigma's tenants, the Davidson's and the rest after them.
     pub tenants: Tenants,
     davidson: Davidson,
     vectors: Span<f64>,
     staging: Span<f64>,
-    swap: Span<f64>,
 }
 
 /// The layout at `cut`, `p`, `roots` and a subspace of `subspace` vectors
@@ -156,20 +145,18 @@ pub fn layout(cut: &Cut, p: &Phases, roots: usize, subspace: usize) -> Result<La
         .shifted(&mut t.device, &mut t.pinned);
     let vectors = t.device.span(n * roots);
     let staging = t.pinned.span(n * roots);
-    let swap = t.device.span(cut.l2());
     Ok(Layout {
         tenants: t,
         davidson,
         vectors,
         staging,
-        swap,
     })
 }
 
 impl Layout {
-    /// The Davidson's, the Ritz vectors' and σ2's transpose's tenants on
-    /// gpu0, carved from `scratch`; the sigma's are [`Tenants::carve`]'s
-    /// and [`Tenants::carve_gpu0`]'s, from [`tenants`] at the same cut and
+    /// The Davidson's and the Ritz vectors' tenants on gpu0, carved from
+    /// `scratch`; the sigma's are [`Tenants::carve`]'s and
+    /// [`Tenants::carve_gpu0`]'s, from [`tenants`] at the same cut and
     /// phases.
     #[must_use]
     pub fn carve<'l>(self, scratch: &'l Lease<'_>) -> Solver<'l> {
@@ -177,7 +164,6 @@ impl Layout {
             davidson: self.davidson.carve(scratch),
             vectors: scratch.device(GPU0, self.vectors),
             staging: scratch.pinned(GPU0, self.staging),
-            swap: scratch.device(GPU0, self.swap),
         }
     }
 }
@@ -187,7 +173,6 @@ pub struct Solver<'l> {
     davidson: Eigensolver<'l>,
     vectors: DeviceScratch<'l, f64>,
     staging: PinnedScratch<'l, f64>,
-    swap: DeviceScratch<'l, f64>,
 }
 
 /// The `roots` singles' indices in the `[R2, R1]` vector at the smallest
@@ -270,13 +255,10 @@ pub fn solve(
         davidson: mut solver,
         mut vectors,
         staging,
-        mut swap,
     } = solver;
     let mut sigma = Sigma::new(ctx, (gpus, zero), work);
     sigma.start(held, rings)?;
     let (o, v, l2) = (cut.o, cut.v, cut.l2());
-    let whole = Block::whole(&[o, o, v, v]);
-    let swapped = whole.permuted(&[1, 0, 3, 2]);
     let iterations = solver.solve_nonsymmetric(
         held,
         "eom",
@@ -290,22 +272,6 @@ pub fn solve(
                 let r = part(input, j * n, n);
                 let mut s = part_mut(output, j * n, n);
                 sigma.apply(held, rings, &r, &mut s)?;
-                // σ2 exactly symmetric: ½ σ2 + ½ σ2ᵀ, the same sum each way.
-                let gpu = held.gpu(GPU0);
-                permute(
-                    gpu,
-                    1.0,
-                    (&part(&s, 0, l2), &swapped),
-                    0.0,
-                    (&mut swap, &whole),
-                )?;
-                permute(
-                    gpu,
-                    0.5,
-                    (&swap, &whole),
-                    0.5,
-                    (&mut part_mut(&mut s, 0, l2), &whole),
-                )?;
             }
             Ok(())
         },

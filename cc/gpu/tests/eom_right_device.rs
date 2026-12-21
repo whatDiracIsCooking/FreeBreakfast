@@ -546,7 +546,8 @@ fn the_right_phase_matches_the_dense_scripts() {
     let mut sigma = budget.device::<f64>(0, phase.out_len());
     stream.fill(&mut sigma, 0xFF).unwrap();
     stream.zero(&mut part_mut(&mut sigma, 0, t2.len())).unwrap();
-    phase.sum(&held, &out, &mut sigma).unwrap();
+    let mut swap = budget.device::<f64>(0, t2.len());
+    phase.sum(&held, &out, &mut swap, &mut sigma).unwrap();
     let sigma = download(&budget, 0, stream, &sigma);
     let (rest, sigma1) = sigma.split_at(t2.len());
 

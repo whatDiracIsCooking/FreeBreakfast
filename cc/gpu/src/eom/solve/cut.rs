@@ -147,7 +147,8 @@ fn resident(cut: &Cut, l: &mut Layout) -> [Span<f64>; 7] {
 /// carving ([`Tenants::carve`], [`Tenants::carve_gpu0`]): on every GPU the
 /// resident set, `B̃_vv` and `B̃ˣ_vv` where [held](Phases::held), then the
 /// phases' one scratch, `device_common` and `pinned_common` bytes; then on
-/// gpu0 alone the other GPUs' results on their way to their places and Φᴿ.
+/// gpu0 alone the other GPUs' results on their way to their places, then
+/// σ2's transpose in the sum, and Φᴿ.
 pub struct Tenants {
     /// Every tenant of gpu0's device scratch.
     pub device: Layout,
@@ -367,7 +368,8 @@ impl Tenants {
     }
 
     /// gpu0's own tenants of this layout, carved from `scratch`: Φᴿ's and
-    /// the other GPUs' results on their way to their places.
+    /// the other GPUs' results on their way to their places, then σ2's
+    /// transpose in the sum.
     #[must_use]
     pub fn carve_gpu0<'l>(self, scratch: &'l Lease<'_>) -> Gpu0<'l> {
         Gpu0 {

@@ -14,6 +14,7 @@
 //! | `kAngstromPerBohr`, the other physical constants, `kPi`, `kSqrt2`, `kInvSqrt2`, the SI prefixes | not ported yet: nothing above names them |
 //! | `kElectronMassesPerDalton`, `kWavenumbersPerHartree` (`cpp-final:src/geometry/frequencies.cpp`) | [`ELECTRON_MASSES_PER_DALTON`], [`WAVENUMBERS_PER_HARTREE`] |
 //! | `kAverageMasses` (`cpp-final:src/geometry/masses.cppm`), the isotope-averaged weights | [`ISOTOPE_MASSES`], the most abundant isotope's instead (`docs/hessian.md`, "Frequencies") |
+//! | none: the C++ tree reported no energy in eV | [`EV_PER_HARTREE`], first named by the `eom` step's excitation energies |
 //! | `kOne`, `kZero` | nothing: they exist for BLAS's by-address scalars, and Rust passes the scalars of `fb_core_gpu::device::GpuResources`' BLAS calls by value |
 //! | `kTwo` ... `kNegHalf`, `kImaginaryUnit` | not ported yet: they exist for BLAS's by-address scalars |
 //!
@@ -42,6 +43,11 @@ pub const ELECTRON_MASSES_PER_DALTON: f64 = 1822.888486209;
 /// relationship 2.1947463136320e7 m⁻¹): `kWavenumbersPerHartree`. An
 /// angular frequency in atomic units times this is its wavenumber.
 pub const WAVENUMBERS_PER_HARTREE: f64 = 219474.6313632;
+
+/// The hartree in electronvolts (CODATA 2018, the hartree-electron volt
+/// relationship 27.211386245988 eV). An energy in hartree times this is in
+/// eV, as the `eom` step reports its excitation energies.
+pub const EV_PER_HARTREE: f64 = 27.211386245988;
 
 /// An IR intensity in km/mol per squared dipole derivative along a normal
 /// coordinate, (e/√Da)²: `N_A e² / (12 ε₀ c² m_u)` over 1000 m/km, about

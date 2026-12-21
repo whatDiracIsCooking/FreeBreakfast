@@ -12,19 +12,19 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.35 MiB   602.25 KiB     1.71 MiB
-scratch (packed)           6.70 MiB     1.17 MiB            -
-  plain sum               10.45 MiB     1.99 MiB            -
-  lower bound              6.70 MiB     1.17 MiB            -
+scratch (packed)           6.66 MiB     1.17 MiB            -
+  plain sum               10.41 MiB     1.99 MiB            -
+  lower bound              6.66 MiB     1.17 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    137.34 MiB     1.76 MiB     1.71 MiB
+total                    137.30 MiB     1.76 MiB     1.71 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 6.70 MiB, plain sum 10.45 MiB, lower bound 6.70 MiB (eom)
+scratch device 0: packed 6.66 MiB, plain sum 10.41 MiB, lower bound 6.66 MiB (eom)
   ccsd                     3.18 MiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
-  eom                      6.70 MiB at offset 0 B
+  eom                      6.66 MiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   orthogonalizer           9.25 KiB at offset 53.25 KiB
