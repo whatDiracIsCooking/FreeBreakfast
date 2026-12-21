@@ -38,8 +38,8 @@ const RHS_CI: &str = "casscf_rhs_ci.npy";
 const HAMILTONIAN: &str = "casscf_hamiltonian_derivative.npy";
 /// The field's connection's file, `3 n_atom × 3` in C order.
 const FIELD_CONNECTION: &str = "casscf_field_connection.npy";
-/// A state average's Θ right-hand sides' file, the rotating pairs × `3
-/// n_atom`.
+/// A state average's Θ right-hand sides' file, the rotating pairs ×
+/// `n_x`.
 const RHS_THETA: &str = "casscf_rhs_theta.npy";
 /// A state average's root's own right-hand sides' files, as the
 /// average's.

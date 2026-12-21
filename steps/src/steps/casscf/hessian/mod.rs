@@ -28,8 +28,8 @@
 //! `n_x` the stacks' columns (`stack_columns`), `3 n_atom + 3`, the
 //! field's three last; `casscf_field_connection.npy`, the
 //! field's connection, `3 n_atom × 3` in C order;
-//! and of a state average `casscf_rhs_theta.npy`, the rotating pairs × `3
-//! n_atom`, and the root's own `casscf_root_rhs_orbital.npy`,
+//! and of a state average `casscf_rhs_theta.npy`, the rotating pairs ×
+//! `n_x`, and the root's own `casscf_root_rhs_orbital.npy`,
 //! `casscf_root_rhs_ci.npy` and `casscf_root_rhs_theta.npy`, as the
 //! average's; with dynamic weights every root's one-hot stacks,
 //! `casscf_roots_fock_derivative.npy`, `casscf_roots_rhs_orbital.npy`,

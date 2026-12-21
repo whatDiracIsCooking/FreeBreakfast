@@ -6,7 +6,7 @@
 //!
 //! `[mp2]` with `[gradient]` plans the four after `mp2_pairs`, the
 //! property steps over MP2 and its `gradient`, and
-//! no `mp2`: `mp2_density`'s walk gives the pair energies too, and it
+//! `mp2`, which takes the pair energies from `mp2_density`'s walk and
 //! reports the energy. The steps that call the ERI manager each declare
 //! their calls' least of it (`Step::demands`), and the `eri` step makes
 //! the ERI buffer at the fold.

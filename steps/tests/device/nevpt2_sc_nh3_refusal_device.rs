@@ -8,8 +8,8 @@
 //! 5 A″). The port of `cpp-final:test/gtest/pipeline_nevpt2_analytic_hessian_gpu.cpp`'s
 //! `ScSymmetricRefusalNamesTheAPrimePrimeBlock`.
 //!
-//! A `[hessian] coordinates` key is square (`docs/nevpt2_hessian.md`,
-//! "Config"), so the run takes all twelve coordinates and meets #3987's
+//! Its `[hessian] coordinates` key holds all twelve rows
+//! (`docs/nevpt2_hessian.md`, "Config"), so the run meets #3987's
 //! settled refusal (`cpp-final:src/hessian/README.md`'s
 //! `RefusesTheSymmetricFixturesKinkBlock`, #816's amended acceptance): at
 //! the symmetric geometry the A″ coordinates populate empty perturbers,

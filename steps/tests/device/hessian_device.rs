@@ -46,7 +46,7 @@
 //! **Every GPU and forced batches**, the skew water in cc-pVDZ: two logical
 //! GPUs of one card (and two devices, tier 5), plain and at the least
 //! `[eri] mem_per_gpu` on a ring of one (one atom a response batch, the
-//! cross terms a walk per pair of atoms, narrow aux batches), and one GPU
+//! cross terms a walk per occupied column, narrow aux batches), and one GPU
 //! at that limit, each against the plain one-GPU run within 1e-10 of its
 //! largest element (`docs/hessian.md`, "The bars"): the same arithmetic but
 //! for the order of the sums across GPUs and batches, about `√N ε` of the

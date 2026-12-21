@@ -27,7 +27,7 @@
 //!   points differ near that; the bar is ten times it. No bitwise check.
 //! - **Between GPU counts, 1e-10 Eh**, two logical GPUs of one card
 //!   against one at the same `mem_per_gpu`: each slice is one task's and
-//!   the host sums by index, so only the deal differs; the placements'
+//!   gpu0 sums by index, so only the deal differs; the placements'
 //!   bar.
 //! - **The round trip, exactly**: `ccsd.json` and the amplitudes written,
 //!   then loaded by a second run with no iteration, its energy the first's

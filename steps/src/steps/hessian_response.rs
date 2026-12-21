@@ -96,7 +96,7 @@ use record::{MOMENTS, RECORD, Record};
 /// "The equations", "Steps"): `hessian_response`, after the SCF, on gpu0
 /// under the [`EriManager`]'s lock, every GPU of the run taking its share
 /// of the derivative J/K and each J/K pass. Its body, the equations and
-/// the four phases, is [`fb_scf::hessian_response::run`]; the step is the
+/// the three phases, is [`fb_scf::hessian_response::run`]; the step is the
 /// wrapper (`docs/step.md`, "The step's side and the method crate's"):
 /// `[scf.response]`, the batch's width and the budget, the files and the
 /// progress lines. Its stage 4, the closing products and H_resp, is
