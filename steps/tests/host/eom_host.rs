@@ -8,7 +8,9 @@
 //!   subspace past `FB_HESSENBERG_QR_MAX_ORDER`, `InvalidConfig` naming
 //!   the key; an unknown key at its line.
 //! - What `[ccsd]` refuses under `[eom]` alone: a multiplicity above 1 and
-//!   `[eri] mode = "conventional"`, `Unsupported`.
+//!   `[eri] mode = "conventional"`, `Unsupported`; the chemical core at
+//!   the occupied orbitals and a basis with no virtual, `[ccsd]`'s own
+//!   `InvalidConfig` naming its key at `[eom]`'s line.
 //! - A flat property beside `[eom]`, rule 2's missing-property refusal
 //!   naming the method.
 //! - `properties = true`, `Unsupported` naming it.
@@ -149,6 +151,39 @@ fn what_ccsd_refuses_is_refused_under_eom() {
         (error.message).contains("[eri] mode = \"conventional\": [eom]"),
         "{error}"
     );
+}
+
+/// Under `[eom]` alone, `[ccsd]` unwritten, `[ccsd]`'s own check refuses
+/// as under `[ccsd]`, at `[eom]`'s line: Ne⁸⁺ in cc-pVDZ, whose one
+/// occupied orbital is the chemical core `frozen_core = true` freezes,
+/// and neutral neon in STO-3G, its five orbitals occupied, with no
+/// virtual.
+#[test]
+fn ccsds_frozen_and_virtual_refusals_run_under_eom() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("eom_host_ne");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ne.xyz"), "1\nneon\nNe 0.0 0.0 0.0\n").unwrap();
+    let neon = |molecule: &str, basis: &str| {
+        let text = format!(
+            "[molecule]\nxyz = \"ne.xyz\"\n{molecule}[basis]\nname = \"{basis}\"\n[eri]\n\
+             aux_basis = \"cc-pvdz-jkfit\"\n[eom]\nroots = 1\n"
+        );
+        let mut config = Config::parse(&text, &dir).unwrap();
+        config.output = None;
+        run(config, Backing::Dry)
+    };
+    let error = refused(
+        neon("charge = 8\n", "cc-pvdz"),
+        ErrorKind::InvalidConfig,
+        &["[ccsd] frozen_core = true freezes 1 of the 1 occupied orbitals"],
+    );
+    assert!(error.message.starts_with("config:8: "), "{error}");
+    let error = refused(
+        neon("", "sto-3g"),
+        ErrorKind::InvalidConfig,
+        &["[ccsd]: the basis has no virtual orbital"],
+    );
+    assert!(error.message.starts_with("config:7: "), "{error}");
 }
 
 /// `[eom]` with `[gradient]`, or any flat property, is refused by rule 2's
