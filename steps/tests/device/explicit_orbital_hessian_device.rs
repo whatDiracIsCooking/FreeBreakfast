@@ -25,6 +25,15 @@
 //!   triangle itself, several row batches a GPU at aux batches of one row,
 //!   are `fb-integrals`' `orbital_hessian_tests.rs`: water's triangle
 //!   fits one batch at any limit the Hessian runs at.
+//! - **The CPHF's column block** (tier 4, `docs/hessian.md`, "The CPHF's
+//!   column block"): the skew water's Hessian over the triangle with the
+//!   products from the MO store's path (`mo_store_product` on, the
+//!   default), at the forced limit's one-atom batch, where its nine
+//!   coordinates are one block, and with `mo_store_product` off, where a
+//!   batch's G(D_S^x) is a fitted pass and the block the batch's three,
+//!   each against the unforced run within 1e-10 of its largest element,
+//!   the bar above; the wide block takes fewer products over the triangle,
+//!   each one pass of it at water's widths, read from the report line.
 //! - **The MO store's files** (tier 4): written under the key, then
 //!   loaded beside the SCF of the same run, the loaded blocks bitwise and
 //!   the Hessian built from them at the bar above; a load of the store
@@ -137,25 +146,41 @@ fn forced(config: &Config, ring: usize) -> u64 {
     })
 }
 
-/// The skew water's Hessian, the key as given, on `devices` on a ring of
-/// `ring`, at the forced limit ([`forced`]) when `at_least`, else with
-/// `[eri] mem_per_gpu` unset: its total, its dipole derivative, the atoms
-/// a batch and the J/K passes `hessian_response` made.
-fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
+/// The skew water's Hessian, the key as given, `[scf.response]
+/// mo_store_product` as `product` says, on `devices` on a ring of `ring`,
+/// at the forced limit ([`forced`]) when `at_least`, else with `[eri]
+/// mem_per_gpu` unset: its total, its dipole derivative, the atoms a
+/// batch, the J/K passes `hessian_response` made, and, read from its
+/// report line, the coordinates a CPHF block and the products over the
+/// triangle (0 without it).
+fn skew_water(key: bool, product: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
     let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
     let hessian = config.options_mut::<fb_steps::HessianResponseStep>();
     hessian.explicit_orbital_hessian = Some(key);
-    // Against the fitted passes: `[scf.response] mo_store_product` off.
-    hessian.mo_store_product = false;
+    hessian.mo_store_product = product;
     config.resources.devices = devices.to_vec();
     let mem = at_least.then(|| forced(&config, ring));
     let eri = config.options_mut::<EriStep>();
     eri.mem_per_gpu = mem;
     eri.ring = ring;
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
-    for line in run.report() {
+    let report = run.report();
+    for line in &report {
         println!("{line}");
     }
+    let line = (report.iter())
+        .find(|l| l.starts_with("hessian_response: "))
+        .expect("hessian_response's report line");
+    // The count before `what` in the line, 0 where it is not there.
+    let before = |what: &str| {
+        line.split_once(what).map_or(0, |(head, _)| {
+            head.rsplit(' ').next().unwrap().parse::<usize>().unwrap()
+        })
+    };
+    let block = (line.split_once("CPHF in blocks of "))
+        .and_then(|(_, tail)| tail.split(' ').next())
+        .and_then(|b| b.parse().ok())
+        .expect("the block in the report line");
     let response = run.plan.output(HessianResponseStep);
     let out = run.plan.output(Hessian::<Scf>(PhantomData));
     Found {
@@ -163,6 +188,8 @@ fn skew_water(key: bool, devices: &[i32], at_least: bool, ring: usize) -> Found 
         dipole: out.dipole_derivative().to_vec(),
         atoms: response.atoms(),
         passes: response.passes(),
+        block,
+        products: before(" products over an explicit orbital Hessian"),
     }
 }
 
@@ -172,6 +199,8 @@ struct Found {
     dipole: Vec<f64>,
     atoms: usize,
     passes: usize,
+    block: usize,
+    products: usize,
 }
 
 /// The key on, on one GPU, two logical GPUs of one card and one GPU at the
@@ -190,7 +219,7 @@ fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let plain = skew_water(false, &[0], false, 2);
+    let plain = skew_water(false, false, &[0], false, 2);
     let (largest, dipole) = (max_abs(&plain.total), max_abs(&plain.dipole));
     let mut report = format!(
         "skew water, against the key off ({} J/K passes) of max |H| {largest:.4}:",
@@ -201,7 +230,7 @@ fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
         ("two GPUs of one card", &[0, 0][..], false, 2),
         ("forced, ring 1", &[0][..], true, 1),
     ] {
-        let found = skew_water(true, on, at_least, ring);
+        let found = skew_water(true, false, on, at_least, ring);
         let off = max_abs_difference(&found.total, &plain.total);
         let off_dipole = max_abs_difference(&found.dipole, &plain.dipole);
         report += &format!(
@@ -221,6 +250,50 @@ fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
             assert_eq!(found.atoms, 1, "{report}");
         }
     }
+    println!("{report}");
+}
+
+/// The CPHF's column block over the triangle at the forced limit's
+/// one-atom batch: with the MO store's path (`mo_store_product` on) its
+/// nine coordinates in one block, and with the key off a batch's three,
+/// each Hessian and dipole derivative against the unforced run's within
+/// 1e-10 of its largest element; the wide block takes fewer products
+/// over the triangle, read from the report line. Needs a GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_cphf_block_past_a_one_atom_batch_gives_the_same_hessian_in_fewer_triangle_passes() {
+    let whole = skew_water(true, true, &[0], false, 2);
+    let (largest, dipole) = (max_abs(&whole.total), max_abs(&whole.dipole));
+    let wide = skew_water(true, true, &[0], true, 2);
+    let narrow = skew_water(true, false, &[0], true, 2);
+    let mut report = format!(
+        "skew water over the triangle, unforced ({} atoms, blocks of {}, {} products) of max \
+         |H| {largest:.4}:",
+        whole.atoms, whole.block, whole.products
+    );
+    for (what, found) in [("wide block", &wide), ("batch's block", &narrow)] {
+        let off = max_abs_difference(&found.total, &whole.total);
+        let off_dipole = max_abs_difference(&found.dipole, &whole.dipole);
+        report += &format!(
+            " {what} ({} atoms, blocks of {}, {} products) {:.1e}, ∂μ/∂x {:.1e};",
+            found.atoms,
+            found.block,
+            found.products,
+            off / largest,
+            off_dipole / dipole
+        );
+        assert!(!off.is_nan() && off <= SAME_BAR * largest, "{report}");
+        assert!(
+            !off_dipole.is_nan() && off_dipole <= SAME_BAR * dipole,
+            "{report}"
+        );
+        assert_eq!(found.atoms, 1, "{report}");
+    }
+    assert!(wide.block == 9 && narrow.block == 3, "{report}");
+    assert!(
+        0 < wide.products && wide.products < narrow.products,
+        "{report}"
+    );
     println!("{report}");
 }
 

@@ -5,8 +5,11 @@
 //! derivative J/K call ([`ResponseTenants::stacks`] over [`mo_stacks`]);
 //! the moments' right-hand sides ([`ResponseTenants::moments`]), then a
 //! batch at a time its G and B ([`right_hand_sides`]), the CPHF's
-//! right-hand sides, and its CPHF by [`System::solve_with`]
-//! ([`ResponseTenants::solve`], into a [`ResponseHeap`]). Its stage 4, the
+//! right-hand sides, and the CPHF a block of coordinates at a time by
+//! [`System::solve_with`] ([`ResponseTenants::solve`], into a
+//! [`ResponseHeap`]), the block the batch's or, over the explicit orbital
+//! Hessian's triangle, wider (`docs/hessian.md`, "The CPHF's column
+//! block"). Its stage 4, the
 //! closing products and H_resp, is the SCF's own step's body, over
 //! scratch of its own ([`ProductSpans`]; `docs/derivatives.md`, "The
 //! Hessian's steps"). With `x = 3 A + k` a
@@ -68,7 +71,7 @@ pub use solve::ResponseHeap;
 /// of the moments' columns ([`columns`]).
 pub const DIPOLE: usize = 3;
 
-/// The moments' right-hand sides `M_e,vo` the last batch's CPHF solves
+/// The moments' right-hand sides `M_e,vo` the last CPHF block solves
 /// beside its coordinates through order `highest`, one a Cartesian power
 /// of each order (`docs/hessian.md`, "Intensities"): the dipole's three,
 /// then the quadrupole's six and the octupole's ten, so 3, 9 or 19.

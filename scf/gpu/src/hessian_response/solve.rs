@@ -181,38 +181,48 @@ impl ResponseTenants<'_> {
     /// Phase 3 over the `n_atom` atoms, a batch of the layout's atoms at a
     /// time: its G and B ([`right_hand_sides`], `mo_blocks` the MO store's
     /// `(ij|Q)` and `(ai|Q)` where `[scf.response]
-    /// mo_store_product` takes G from them), then its CPHF by
+    /// mo_store_product` takes G from them), then the CPHF by
     /// [`System::solve_with`](crate::System::solve_with), each product as
-    /// `product` says, the last batch's with the moments' columns beside
-    /// its coordinates; `B̃ = B − (M U − B)` from the solve's residual
-    /// vectors; where `heap` keeps the whole stacks or the first-order
-    /// pair, G(D^x) at the total first-order density from one pass over
-    /// the left factors `2 C_v U − C_o S^x_oo`, carried to `Cᵀ G C`, and
-    /// with the stacks the field's three densities `−2 C_v Z^c` joining
-    /// the last batch's. After the last batch, on the host: the moments'
-    /// response terms `d^x_e = M_e·U^x + Z^e·r^x`, the polarizability and
-    /// the field's U^F; after every batch, the frozen-active blocks of U
-    /// and U^F at `frozen` frozen orbitals.
+    /// `product` says, a block of the layout's coordinates at a time, the
+    /// last block's with the moments' columns beside its coordinates
+    /// ([`ResponseTenants::solve_block`]): `B̃ = B − (M U − B)` from the
+    /// solve's residual vectors, and after the last block, on the host,
+    /// the moments' response terms `d^x_e = M_e·U^x + Z^e·r^x`, the
+    /// polarizability and the field's U^F.
+    ///
+    /// **The block is the batch** where the layout's block is its `3
+    /// atoms` coordinates: each batch's CPHF follows its G and B, and
+    /// where `heap` keeps the whole stacks or the first-order pair, G(D^x)
+    /// at the total first-order density from one pass over the left
+    /// factors `2 C_v U − C_o S^x_oo`, carried to `Cᵀ G C`, with the
+    /// stacks the field's three densities `−2 C_v Z^c` joining the last
+    /// batch's. **A wider block** (`docs/hessian.md`, "The CPHF's column
+    /// block") runs after every batch's G and B, each block's B uploaded
+    /// from the heap; it carries nothing. After the CPHF, the
+    /// frozen-active blocks of U and U^F at `frozen` frozen orbitals.
     ///
     /// `c` is the SCF's C on gpu0, `eps` its orbital energies and
     /// `weights` the J/K weights of a pass of the layout's `3 atoms + m`
     /// densities ([`OrbitalHessian::weights`](crate::OrbitalHessian::weights)).
     /// `stop` is [`System::solve_with`](crate::System::solve_with)'s, its
-    /// messages naming `step`. `progress` is called after each batch's
-    /// CPHF with its atoms, sweeps and fp32 sweeps. The caller holds the
-    /// manager's lock and every GPU's.
+    /// messages naming `step`. `progress` is called after each block's
+    /// CPHF with its coordinates, sweeps and fp32 sweeps. The caller holds
+    /// the manager's lock and every GPU's.
     ///
-    /// Returns the most sweeps a batch's CPHF took and the most of them
-    /// fp32.
+    /// Returns the most sweeps a block's CPHF took, the most of them
+    /// fp32, and the products M's solves took ([`System::products`]).
     ///
     /// # Errors
-    /// The CPHF's `MaxIterationsExceeded`, and its `Divergence` for a
-    /// direction with `p·Mp ≤ 0`, worded as an unstable reference (the
-    /// SCF found a saddle point); the manager's, an enqueue's or a read's
-    /// failure.
+    /// `InvalidConfig` for a block wider than the batch where `heap`
+    /// keeps the whole stacks or the first-order pair. The CPHF's
+    /// `MaxIterationsExceeded`, and its `Divergence` for a direction with
+    /// `p·Mp ≤ 0`, worded as an unstable reference (the SCF found a saddle
+    /// point); the manager's, an enqueue's or a read's failure.
     ///
     /// # Panics
     /// If a staging slot is empty: a phase kept its block.
+    ///
+    /// [`System::products`]: crate::System::products
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -230,12 +240,12 @@ impl ResponseTenants<'_> {
         (step, stop): (&str, (f64, usize, bool)),
         heap: ResponseHeap<'_>,
         mut progress: impl FnMut(Range<usize>, usize, usize),
-    ) -> Result<(usize, usize)> {
+    ) -> Result<(usize, usize, usize)> {
         let (n, o, m) = (self.n, self.o, columns(self.highest));
         let (v, n2, no) = (n - o, n * n, n * o);
         let vo = v * o;
         // In range: the layout's batch held its extents to i32.
-        let (ni, oi, vi, vo_i) = (n as i32, o as i32, v as i32, vo as i32);
+        let (ni, oi, vi) = (n as i32, o as i32, v as i32);
         let c_o = part(&c, 0, no);
         let c_v = part(&c, no, n * v);
         let orbitals = (c_o, c_v, weights);
@@ -257,16 +267,23 @@ impl ResponseTenants<'_> {
         let keep = !whole[0].is_empty();
         let first = !f_first.is_empty();
         let carry = keep || first;
-        let d_eps = part(&self.small, 0, o * 3 * self.atoms);
         let (mut sweeps_most, mut fp32_most) = (0, 0);
+        let coupled = self.block == 3 * self.atoms;
+        if carry && !coupled {
+            return Err(Error::config(format!(
+                "{step}: the whole stacks and F^[x] are carried a batch at a time beside its \
+                 CPHF, whose block is then the batch's {} coordinates, not {}",
+                3 * self.atoms,
+                self.block
+            )));
+        }
         for atoms in batches(n_atom, self.atoms) {
             let _batch = scope!(trace, "batch");
             let g_and_b = scope!("G and B");
             let (x0, len) = (3 * atoms.start, 3 * atoms.len());
-            let (nob, vob) = (len * no, len * vo);
+            let nob = len * no;
             let li = len as i32;
-            // The last batch solves the moments' columns beside its own.
-            let k = if atoms.end == n_atom { len + m } else { len };
+            let d_eps = part(&self.small, 0, o * 3 * self.atoms);
             right_hand_sides(
                 held,
                 side,
@@ -281,97 +298,38 @@ impl ResponseTenants<'_> {
                 (&s_po[x0 * no..x0 * no + nob], &f_po[x0 * no..x0 * no + nob]),
                 (
                     &mut g_po[x0 * no..x0 * no + nob],
-                    &mut b_po[x0 * vo..x0 * vo + vob],
+                    &mut b_po[x0 * vo..x0 * vo + len * vo],
                 ),
             )?;
-            let [h_a, h_b, h_c] = self.stage.each_mut().map(|s| s.take().expect("staged"));
-            let mo_b = self.stage_mo.take().expect("staged");
             drop(g_and_b);
-            let _cphf = scope!("cphf");
-            if k > len {
-                let gpu = held.gpu(GPU0);
-                gpu.stream().copy_device(
-                    &mut part_mut(&mut self.b, vob, m * vo),
-                    &part(&self.mu_vo, 0, m * vo),
-                )?;
+            if !coupled {
+                // B is on the host; the CPHF runs over the blocks after
+                // the last batch.
+                continue;
             }
-            // The batch's CPHF (`Cphf`): M's product is (ε_a − ε_i) ∘ U plus
-            // C_vᵀ G(D_U) C_o, D_U against C_o with the left factor 2 C_v U.
-            // The last batch's columns run on into the moments' residuals.
-            let residuals = &mut all_residuals[x0..x0 + k];
-            let (sweeps, fp32_sweeps) = self
-                .cphf
-                .solve_with(
-                    held,
-                    step,
-                    (manager, dims, basis),
-                    orbitals,
-                    (
-                        &part(&self.b, 0, k * vo),
-                        &mut part_mut(&mut self.u, 0, k * vo),
-                    ),
-                    stop,
-                    residuals,
-                    product,
-                )
-                .map_err(unstable_reference)?;
+            let (last, vob) = (atoms.end == n_atom, len * vo);
+            let heap = (
+                (&mut *u_po, &*b_po, &mut *stationary),
+                (
+                    &mut *all_residuals,
+                    &mut *d_moments,
+                    &mut *alpha,
+                    &mut *field[0],
+                ),
+            );
+            let (sweeps, fp32_sweeps) = self.solve_block(
+                held,
+                (manager, dims, basis),
+                (product, orbitals),
+                (step, stop),
+                (x0, len, last),
+                heap,
+            )?;
             sweeps_most = sweeps_most.max(sweeps);
             fp32_most = fp32_most.max(fp32_sweeps);
-            progress(atoms.clone(), sweeps, fp32_sweeps);
-            // B̃ = B − (M U − B), from the solve's residual vectors, into
-            // the spent G block.
-            let gpu = held.gpu(GPU0);
-            gpu.geam(
-                OP_N,
-                OP_N,
-                vo_i,
-                li,
-                1.0,
-                &part(&self.b, 0, vob),
-                vo_i,
-                -1.0,
-                &self.cphf.residual(len),
-                vo_i,
-                &mut self.g_mo,
-                vo_i,
-            )?;
-            let down_u = gpu.stream().download(h_b, &part(&self.u, 0, k * vo))?;
-            let down_b = gpu.stream().download(mo_b, &part(&self.g_mo, 0, vob))?;
-            let (h_a, h_b, mo_b, h_c) = if k > len {
-                // M_vo and the moments' residual vectors `M Z − M_vo`, into
-                // the stages spent since the upload's turn.
-                let down_mu = gpu.stream().download(h_c, &part(&self.mu_vo, 0, m * vo))?;
-                let residual = self.cphf.residual(k);
-                let down_r = gpu.stream().download(h_a, &part(&residual, vob, m * vo))?;
-                let (((h_b, mo_b), h_c), h_a) =
-                    turn_read!(down_u.join(down_b)?.join(down_mu)?.join(down_r)?)?;
-                (h_a, h_b, mo_b, h_c)
-            } else {
-                let (h_b, mo_b) = turn_read!(down_u.join(down_b)?)?;
-                (h_a, h_b, mo_b, h_c)
-            };
-            u_po[x0 * vo..x0 * vo + vob].copy_from_slice(&h_b[..vob]);
-            stationary[x0 * vo..x0 * vo + vob].copy_from_slice(&mo_b[..vob]);
-            if k > len {
-                // Every coordinate's U and B̃ are on the host now, and Z is
-                // beside the last batch's U, the dipole's columns first.
-                let (z, mu) = (&h_b[vob..k * vo], &h_c[..m * vo]);
-                moment_response(
-                    d_moments,
-                    (u_po, b_po, stationary),
-                    (z, mu),
-                    (vo, self.highest),
-                );
-                let dipole = DIPOLE * vo;
-                *alpha = polarizability(&z[..dipole], &mu[..dipole], &h_a[..dipole]);
-                if keep {
-                    field_rotations(field[0], &z[..dipole], (n, o));
-                }
-            }
-            // Keeping the stacks or `F^[x]`: G(D^x) at the total first-order
-            // density, one pass over the left factors 2 C_v U − C_o S^x_oo,
-            // carried to Cᵀ G C through the spent AO stacks and brought
-            // down; `F^[x]` adds it to F^(x).
+            progress(x0..x0 + len, sweeps, fp32_sweeps);
+            let k = if last { len + m } else { len };
+            let h_a = self.stage[0].take().expect("staged");
             let h_a = if carry {
                 let _whole = scope!("G of the response density");
                 let gpu = held.gpu(GPU0);
@@ -533,8 +491,47 @@ impl ResponseTenants<'_> {
             } else {
                 h_a
             };
-            self.stage = [Some(h_a), Some(h_b), Some(h_c)];
-            self.stage_mo = Some(mo_b);
+            self.stage[0] = Some(h_a);
+        }
+        if !coupled {
+            // The CPHF a block of coordinates at a time, each block's B
+            // uploaded from the heap, the last with the moments' columns.
+            let x = 3 * n_atom;
+            for block in batches(x, self.block) {
+                let _block = scope!(trace, "block");
+                let (x0, len) = (block.start, block.len());
+                let vob = len * vo;
+                let mut h_b = self.stage_mo.take().expect("staged");
+                h_b[..vob].copy_from_slice(&b_po[x0 * vo..x0 * vo + vob]);
+                let gpu = held.gpu(GPU0);
+                side.fork_from(gpu.stream())?;
+                let up = side
+                    .stream()
+                    .upload(&mut part_mut(&mut self.b, 0, vob), h_b)?;
+                side.record_join()?;
+                side.join_into(gpu.stream())?;
+                self.stage_mo = Some(turn_read!(up)?);
+                let heap = (
+                    (&mut *u_po, &*b_po, &mut *stationary),
+                    (
+                        &mut *all_residuals,
+                        &mut *d_moments,
+                        &mut *alpha,
+                        &mut *field[0],
+                    ),
+                );
+                let (sweeps, fp32_sweeps) = self.solve_block(
+                    held,
+                    (manager, dims, basis),
+                    (product, orbitals),
+                    (step, stop),
+                    (x0, len, block.end == x),
+                    heap,
+                )?;
+                sweeps_most = sweeps_most.max(sweeps);
+                fp32_most = fp32_most.max(fp32_sweeps);
+                progress(block, sweeps, fp32_sweeps);
+            }
         }
         if keep {
             field_frozen_active(field, eps, (n, o, frozen));
@@ -543,7 +540,140 @@ impl ResponseTenants<'_> {
             let [s_whole, f_whole, g_whole] = whole;
             frozen_active(u_frozen, [s_whole, f_whole, g_whole], eps, (n, o, frozen));
         }
-        Ok((sweeps_most, fp32_most))
+        Ok((sweeps_most, fp32_most, self.cphf.products()))
+    }
+}
+
+impl ResponseTenants<'_> {
+    /// One CPHF block's solve, its coordinates `x0..x0 + len` (the last
+    /// block's, `last`, with the moments' columns beside them): B on the
+    /// device in `b`'s first `len` columns, the moments' `M_e,vo` copied
+    /// after them; the solve by
+    /// [`System::solve_with`](crate::System::solve_with), each product as
+    /// `product` says, into `u`; `B̃ = B − (M U − B)` from the solve's
+    /// residual vectors, through `g_mo`; U and `B̃` down into the heap's
+    /// `u` and `stationary` at the block's coordinates, the true
+    /// residuals into `residuals`. After the last block, on the host: the
+    /// moments' response terms from the heap's U, B (`b`) and `B̃`, the
+    /// polarizability, and where `field_u` is not empty (the plan keeps
+    /// the stacks) the field's U^F. The staging is taken and put back,
+    /// U's left in the second stack's and `B̃` in the MO block's.
+    ///
+    /// Returns the block's sweeps and fp32 sweeps.
+    ///
+    /// # Errors
+    /// [`ResponseTenants::solve`]'s.
+    ///
+    /// # Panics
+    /// If a staging slot is empty: a phase kept its block.
+    #[allow(
+        clippy::type_complexity,
+        reason = "the heap's stacks the block reads and fills, apart"
+    )]
+    fn solve_block(
+        &mut self,
+        held: &mut Held<'_>,
+        system: (&EriManager, &EriDims, &BasisSet),
+        (product, orbitals): (Product<'_>, (Part<'_, f64>, Part<'_, f64>, &[f64])),
+        (step, stop): (&str, (f64, usize, bool)),
+        (x0, len, last): (usize, usize, bool),
+        ((u_po, b_po, stationary), (residuals, d_moments, alpha, field_u)): (
+            (&mut [f64], &[f64], &mut [f64]),
+            (
+                &mut [f64],
+                &mut [f64],
+                &mut [f64; DIPOLE * DIPOLE],
+                &mut [f64],
+            ),
+        ),
+    ) -> Result<(usize, usize)> {
+        let (n, o, m) = (self.n, self.o, columns(self.highest));
+        let vo = (n - o) * o;
+        let (vob, vo_i, li) = (len * vo, vo as i32, len as i32);
+        // The last block solves the moments' columns beside its own.
+        let k = if last { len + m } else { len };
+        let _cphf = scope!("cphf");
+        let [h_a, h_b, h_c] = self.stage.each_mut().map(|s| s.take().expect("staged"));
+        let mo_b = self.stage_mo.take().expect("staged");
+        if last {
+            let gpu = held.gpu(GPU0);
+            gpu.stream().copy_device(
+                &mut part_mut(&mut self.b, vob, m * vo),
+                &part(&self.mu_vo, 0, m * vo),
+            )?;
+        }
+        // The block's CPHF (`Cphf`): M's product is (ε_a − ε_i) ∘ U plus
+        // its two-electron part, as `product` says. The last block's
+        // columns run on into the moments' residuals.
+        let (sweeps, fp32_sweeps) = self
+            .cphf
+            .solve_with(
+                held,
+                step,
+                system,
+                orbitals,
+                (
+                    &part(&self.b, 0, k * vo),
+                    &mut part_mut(&mut self.u, 0, k * vo),
+                ),
+                stop,
+                &mut residuals[x0..x0 + k],
+                product,
+            )
+            .map_err(unstable_reference)?;
+        // B̃ = B − (M U − B), from the solve's residual vectors, into
+        // the spent G block.
+        let gpu = held.gpu(GPU0);
+        gpu.geam(
+            OP_N,
+            OP_N,
+            vo_i,
+            li,
+            1.0,
+            &part(&self.b, 0, vob),
+            vo_i,
+            -1.0,
+            &self.cphf.residual(len),
+            vo_i,
+            &mut self.g_mo,
+            vo_i,
+        )?;
+        let down_u = gpu.stream().download(h_b, &part(&self.u, 0, k * vo))?;
+        let down_b = gpu.stream().download(mo_b, &part(&self.g_mo, 0, vob))?;
+        let (h_a, h_b, mo_b, h_c) = if last {
+            // M_vo and the moments' residual vectors `M Z − M_vo`, into
+            // the stages spent since the upload's turn.
+            let down_mu = gpu.stream().download(h_c, &part(&self.mu_vo, 0, m * vo))?;
+            let residual = self.cphf.residual(k);
+            let down_r = gpu.stream().download(h_a, &part(&residual, vob, m * vo))?;
+            let (((h_b, mo_b), h_c), h_a) =
+                turn_read!(down_u.join(down_b)?.join(down_mu)?.join(down_r)?)?;
+            (h_a, h_b, mo_b, h_c)
+        } else {
+            let (h_b, mo_b) = turn_read!(down_u.join(down_b)?)?;
+            (h_a, h_b, mo_b, h_c)
+        };
+        u_po[x0 * vo..x0 * vo + vob].copy_from_slice(&h_b[..vob]);
+        stationary[x0 * vo..x0 * vo + vob].copy_from_slice(&mo_b[..vob]);
+        if last {
+            // Every coordinate's U and B̃ are on the host now, and Z is
+            // beside the last block's U, the dipole's columns first.
+            let (z, mu) = (&h_b[vob..k * vo], &h_c[..m * vo]);
+            moment_response(
+                d_moments,
+                (u_po, b_po, stationary),
+                (z, mu),
+                (vo, self.highest),
+            );
+            let dipole = DIPOLE * vo;
+            *alpha = polarizability(&z[..dipole], &mu[..dipole], &h_a[..dipole]);
+            if !field_u.is_empty() {
+                field_rotations(field_u, &z[..dipole], (n, o));
+            }
+        }
+        self.stage = [Some(h_a), Some(h_b), Some(h_c)];
+        self.stage_mo = Some(mo_b);
+        Ok((sweeps, fp32_sweeps))
     }
 }
 

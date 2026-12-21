@@ -7,7 +7,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
 use fb_core::le;
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span, widest};
 use fb_core_gpu::device::GpuResources;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -19,21 +19,26 @@ use super::columns;
 use crate::{Cphf, GPU0, System};
 
 /// The response part's tenants of the step's scratch on gpu0, for batches
-/// of `atoms` atoms: the gradient pass's records at the start of each kind
-/// (the derivative J/K's), then M¹, ε_o tiled, the moments' right-hand
-/// sides, a batch's AO stacks, MO blocks, B and U, the pinned staging and
-/// the CPHF's system ([`Cphf`]). One layout for `mem_budget`'s
+/// of `atoms` atoms and CPHF blocks of `block` coordinates: the gradient
+/// pass's records at the start of each kind (the derivative J/K's), then
+/// M¹, ε_o tiled, the moments' right-hand sides, a batch's AO stacks and
+/// MO blocks, a block's B and U, the pinned staging and the CPHF's system
+/// ([`Cphf`]). The block is the batch's `3 atoms` coordinates but where
+/// the step widens it over the explicit orbital Hessian's triangle
+/// (`docs/hessian.md`, "The CPHF's column block"). One layout for `mem_budget`'s
 /// declaration and the body's carving. The closing products are the SCF's
 /// own step's, in scratch of their own
 /// ([`ProductSpans`](super::ProductSpans)).
 pub struct ResponseSpans {
     device: Layout,
     pinned: Layout,
-    /// The AOs, the occupied orbitals, the atoms a batch, the highest
-    /// order of the moments' columns ([`columns`]).
+    /// The AOs, the occupied orbitals, the atoms a batch, the coordinates
+    /// a CPHF block, the highest order of the moments' columns
+    /// ([`columns`]).
     n: usize,
     o: usize,
     atoms: usize,
+    block: usize,
     highest: usize,
     /// M¹, `3 n_aux²`, and its host end.
     m1: Span<f64>,
@@ -47,51 +52,64 @@ pub struct ResponseSpans {
     /// wide enough for the highest order's moment integrals, `n_c n_ao²`.
     sx: Span<f64>,
     hx: Span<f64>,
-    /// A batch's MO blocks, `n_ao n_occ w` each: S_po, F_po and G_po.
+    /// A batch's MO blocks, `n_ao n_occ w` each: S_po, F_po and G_po,
+    /// G_po's wide enough for a block's `B̃`, `n_vir n_occ` a coordinate.
     s_mo: Span<f64>,
     f_mo: Span<f64>,
     g_mo: Span<f64>,
-    /// A batch's B and U, `n_vir n_occ (w + m)` each: its coordinates'
-    /// columns, then the last batch's moments'.
+    /// A block's B and U, `n_vir n_occ (block + m)` each: its
+    /// coordinates' columns, then the last block's moments'.
     b: Span<f64>,
     u: Span<f64>,
     /// The pinned staging: three AO stacks, `w n_ao²` each, or the
-    /// highest order's moment integrals, `n_c n_ao²`, or a last batch's U,
-    /// `n_vir n_occ (w + m)`, if longer, which the later phases' MO blocks
-    /// reuse; and one block of `n_ao n_occ w`, or of a batch's B and U if
-    /// longer.
+    /// highest order's moment integrals, `n_c n_ao²`, or a last block's U,
+    /// `n_vir n_occ (block + m)`, if longer, which the later phases' MO
+    /// blocks reuse; and one block of `n_ao n_occ w`, or of a block's B
+    /// and U if longer.
     stage: [Span<f64>; 3],
     stage_mo: Span<f64>,
     /// The CPHF's system: its product's left factors, half-transformed
     /// block and a pass's sums, `n_ao²` each, one per density where the
     /// batch makes fitted passes and else one, which the other phases
-    /// borrow; its diagonal; and the solver's vectors: for `w + m`
-    /// columns.
+    /// borrow, for `w + m` columns; its diagonal; and the solver's vectors,
+    /// for `block + m`.
     cphf: Cphf,
 }
 
 impl ResponseSpans {
+    /// The bytes a CPHF block wider than the batch may add to the response
+    /// part's scratch on gpu0, device and pinned each
+    /// ([`ResponseSpans::widest_block`]): the block's own room
+    /// (`docs/hessian.md`, "The CPHF's column block"), a fixed constant as a
+    /// step limit is by default (`docs/memory.md`, "Batched only"), never
+    /// what the card leaves. 512 MiB holds about 100 of gly10's columns, and
+    /// the plan the RTX 3080 runs gly10 at keeps it beside the ERI buffer.
+    pub const BLOCK_ROOM: u64 = 512 << 20;
+
     /// The layout at the ERI's dimensions `dims` (`n_ao`, `n_aux`),
     /// `n_atom` atoms and `o` occupied orbitals, for batches of `atoms`
-    /// atoms whose last solves the moments' columns through order
-    /// `highest` beside its own. `fitted` is whether a batch makes fitted
-    /// J/K passes, which sizes the CPHF's sums ([`Cphf::new`]) or else
-    /// takes one ([`Cphf::for_store`]).
+    /// atoms and CPHF blocks of `block` coordinates, the last block
+    /// solving the moments' columns through order `highest` beside its
+    /// own. `fitted` is whether a batch makes fitted J/K passes, which
+    /// sizes the CPHF's sums ([`Cphf::new`], at the block's columns) or
+    /// else takes one ([`Cphf::for_store`]).
     #[debug_requires(
-        le!(1, o) && le!(o + 1, dims.n_ao) && le!(1, atoms) && le!(atoms, n_atom),
-        "an occupied and a virtual orbital, and a batch of the molecule's atoms"
+        le!(1, o) && le!(o + 1, dims.n_ao) && le!(1, atoms) && le!(atoms, n_atom)
+            && le!(3 * atoms, block) && le!(block, 3 * n_atom),
+        "an occupied and a virtual orbital, a batch of the molecule's atoms, and a block of \
+         its coordinates at least the batch's"
     )]
     #[must_use]
     pub fn new(
         dims: &EriDims,
         (n_atom, o): (usize, usize),
-        (atoms, highest): (usize, usize),
+        (atoms, block, highest): (usize, usize, usize),
         fitted: bool,
     ) -> ResponseSpans {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (v, w, n2) = (n - o, 3 * atoms, n * n);
         let m = columns(highest);
-        let (k, nc) = (w + m, components(highest).len());
+        let (k, nc) = (block + m, components(highest).len());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The derivative J/K's records: the gradient pass's scratch, at the
         // start of each kind.
@@ -103,14 +121,15 @@ impl ResponseSpans {
         let mu_vo = device.span(m * v * o);
         let (sx, hx) = (device.span(w.max(nc) * n2), device.span(w * n2));
         let mut mo = || device.span(n * o * w);
-        let (s_mo, f_mo, g_mo) = (mo(), mo(), mo());
+        let (s_mo, f_mo) = (mo(), mo());
+        let g_mo = device.span((n * o * w).max(v * o * block));
         let (b, u) = (device.span(v * o * k), device.span(v * o * k));
         let stage = std::array::from_fn(|_| pinned.span((w.max(nc) * n2).max(v * o * k)));
         let stage_mo = pinned.span((n * o * w).max(v * o * k));
         let cphf = if fitted {
             Cphf::new(&mut device, &mut pinned, (n, o), k)
         } else {
-            Cphf::for_store(&mut device, &mut pinned, (n, o), k)
+            Cphf::for_store(&mut device, &mut pinned, (n, o), (w + m, k))
         };
         ResponseSpans {
             device,
@@ -118,6 +137,7 @@ impl ResponseSpans {
             n,
             o,
             atoms,
+            block,
             highest,
             m1,
             h_m1,
@@ -135,6 +155,46 @@ impl ResponseSpans {
             stage_mo,
             cphf,
         }
+    }
+
+    /// The widest CPHF block beside batches of `atoms` atoms with no
+    /// fitted pass, [`ResponseSpans::new`]'s other arguments: of `3 atoms`
+    /// to `3 n_atom` coordinates, the widest ([`widest`]) whose layout adds
+    /// at most [`Self::BLOCK_ROOM`] to the batch's block's, device and pinned
+    /// each; admissible, its columns and the moments' a 32-bit index at
+    /// `n_ao` rows. The batch's `3 atoms` where none wider is.
+    #[debug_requires(
+        le!(1, o) && le!(o + 1, dims.n_ao) && le!(1, atoms) && le!(atoms, n_atom),
+        "an occupied and a virtual orbital, and a batch of the molecule's atoms"
+    )]
+    #[must_use]
+    pub fn widest_block(
+        dims: &EriDims,
+        (n_atom, o): (usize, usize),
+        (atoms, highest): (usize, usize),
+    ) -> usize {
+        let (w, m, rows) = (
+            3 * atoms,
+            columns(highest),
+            dims.n_ao * o.max(dims.n_ao - o),
+        );
+        let fits = |k: usize| {
+            (k + m)
+                .checked_mul(rows)
+                .is_some_and(|e| i32::try_from(e).is_ok())
+        };
+        let admissible: Vec<usize> = (w..=3 * n_atom).filter(|&k| fits(k)).collect();
+        let bytes = |k: usize| {
+            let spans = ResponseSpans::new(dims, (n_atom, o), (atoms, k, highest), false);
+            (spans.device_bytes(), spans.pinned_bytes())
+        };
+        let batch = bytes(w);
+        let room = (Self::BLOCK_ROOM, Self::BLOCK_ROOM);
+        widest(&admissible, room, |k| {
+            let block = bytes(k);
+            (block.0 - batch.0, block.1 - batch.1)
+        })
+        .unwrap_or(w)
     }
 
     /// gpu0's device scratch the layout takes, bytes.
@@ -189,6 +249,7 @@ impl ResponseSpans {
             n: self.n,
             o,
             atoms: self.atoms,
+            block: self.block,
             highest: self.highest,
             m1,
             small,
@@ -215,6 +276,7 @@ pub struct ResponseTenants<'a> {
     pub(super) n: usize,
     pub(super) o: usize,
     pub(super) atoms: usize,
+    pub(super) block: usize,
     pub(super) highest: usize,
     pub(super) m1: DeviceScratch<'a, f64>,
     pub(super) small: DeviceScratch<'a, f64>,

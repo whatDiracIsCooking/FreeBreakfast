@@ -22,7 +22,7 @@ pub struct Options {
     /// The CPHF's tolerance on each column's residual norm, the key's or
     /// the readers' tighter ceiling, as the step resolves it.
     pub tolerance: f64,
-    /// `[scf.response] max_iterations`: the most sweeps a batch's CPHF
+    /// `[scf.response] max_iterations`: the most sweeps a block's CPHF
     /// takes.
     pub max_iterations: usize,
     /// `[eri] fp32_copy`: the early sweeps' products fp32, until the
@@ -64,15 +64,18 @@ pub struct Options {
 /// and Z: each is off its exact value at second order in the solves'
 /// errors, `−r^x·M⁻¹ r^y` and `−r_Z^e·M⁻¹ r^x`, so `[scf.response] tolerance`
 /// is set from that bound (`docs/hessian.md`, "The equations", "The
-/// bars"). The moments' columns, 3, 9 or 19, join the last batch's CPHF. Both
+/// bars"). The moments' columns, 3, 9 or 19, join the last block's CPHF. Both
 /// response densities are
 /// a left factor against C_o (`Density::Shared`): `C_o S^x_oo` for D_S^x,
 /// `2 C_v U` for D_U. A port of `cpp-final:src/hessian`'s
 /// `df_rhf_response` over `cpp-final:src/response/cphf`, batched.
 ///
 /// **A batch of atoms at a time.** The batch axis is atoms, `s` of them,
-/// `3 s` coordinates, the layout's (`spans`), which the step sizes. The
-/// run is three phases, every one on gpu0's stream:
+/// `3 s` coordinates, the layout's (`spans`), which the step sizes, and
+/// the CPHF's a block of the layout's coordinates: the batch's, or over
+/// the explicit orbital Hessian's triangle with nothing carried, as wide
+/// as the step's room holds (`docs/hessian.md`, "The CPHF's column
+/// block"). The run is three phases, every one on gpu0's stream:
 ///
 /// 1. **The MO stacks S_po and F_po**, inside the one
 ///    [`EriManager::jk_derivative`] of the run, a lease's records being
@@ -90,7 +93,7 @@ pub struct Options {
 ///    [`EriManager::mo_occupied_product`] over the MO store's blocks,
 ///    `G_po = Cᵀ G C_o` to the heap, and B, one geam, one dgmm and one geam:
 ///    [`right_hand_sides`](super::right_hand_sides).
-/// 3. **The CPHF of the batch**, at once, by the lockstep preconditioned
+/// 3. **The CPHF a block at a time**, by the lockstep preconditioned
 ///    conjugate gradient, the preconditioner `(ε_a − ε_i)⁻¹`, each sweep's
 ///    product [`EriManager::mo_rotation_product`] over the MO store's
 ///    blocks, or with the key off one `build_jk` over the active columns'
@@ -99,7 +102,7 @@ pub struct Options {
 ///    [`EriManager::orbital_hessian_product`] over its triangle, fp32 in
 ///    the early sweeps with `[eri] fp32_copy` until the
 ///    solve restarts from U in fp64 (`docs/hessian.md`, "The solver"), the last
-///    batch's with the moments' columns `M_e,vo` beside its coordinates
+///    block's with the moments' columns `M_e,vo` beside its coordinates
 ///    (carried to the MO basis once before the first batch, an order at a
 ///    time); U and `B̃ = B − (M U − B)`, from the solve's final residual
 ///    vectors, to the heap. A direction with `p·Mp ≤ 0` is an unstable
@@ -173,18 +176,22 @@ pub struct Options {
 /// is not empty, and `weights`, filled with the J/K weights of a pass of
 /// the batch's `3 s + m` densities. `progress` is given each line of the
 /// run's progress, as each run of atoms' stacks, the triangle and each
-/// batch's CPHF land; `step` names the step in the CPHF's errors. The
+/// block's CPHF land; `step` names the step in the CPHF's errors. The
 /// caller holds the manager's lock and every GPU's.
 ///
-/// Returns the most sweeps a batch's CPHF took, the most of them fp32,
-/// and the J/K passes the run made.
+/// Returns the most sweeps a block's CPHF took, the most of them fp32,
+/// the J/K passes the run made, and the products M's solves took
+/// ([`System::products`](crate::System::products)).
 ///
 /// # Errors
 /// `InvalidConfig` where the products or the triangle are the MO
 /// store's and `mo` is `None`; the manager's calls' and the copies'
 /// failures; the CPHF's `MaxIterationsExceeded` after `max_iterations`
-/// sweeps of a batch, and its `Divergence` for a direction with `p·Mp ≤
-/// 0`, worded as an unstable reference.
+/// sweeps of a block, and its `Divergence` for a direction with `p·Mp ≤
+/// 0`, worded as an unstable reference; [`ResponseTenants::solve`]'s
+/// refusal of a block wider than the batch beside the kept stacks.
+///
+/// [`ResponseTenants::solve`]: super::ResponseTenants::solve
 ///
 /// # Panics
 /// [`ResponseSpans::carve`]'s, and the phases' if a staging slot is
@@ -213,7 +220,7 @@ pub fn run(
     (step, options): (&str, &Options),
     (heap, store, weights): (ResponseHeap<'_>, &mut [f64], &mut [f64]),
     mut progress: impl FnMut(Arguments<'_>),
-) -> Result<(usize, usize, usize)> {
+) -> Result<(usize, usize, usize, usize)> {
     // The run's constants: M¹, gathered from hessian_shell's store, ε_o
     // tiled and E, then the CPHF's diagonal.
     let constants = scope!("constants");
@@ -263,7 +270,7 @@ pub fn run(
     drop(phase);
 
     // 2 and 3, the moments' right-hand sides once, then a batch at a
-    // time: G and B, then the batch's CPHF.
+    // time: G and B, then the CPHF a block at a time.
     let phase = scope!(info, "response");
     let [u_field, mu_field, g_field] = field;
     t.moments(held, side, (basis, pool), (c, options.origin), mu_field)?;
@@ -306,7 +313,7 @@ pub fn run(
         field: [u_field, mu_field, g_field],
         first_order: [s_first, f_first],
     };
-    let (sweeps, fp32_sweeps) = t.solve(
+    let (sweeps, fp32_sweeps, products) = t.solve(
         held,
         side,
         (manager, dims, basis),
@@ -316,14 +323,16 @@ pub fn run(
         (n_atom, frozen),
         (step, stop),
         heap,
-        |atoms, sweeps, fp32_sweeps| {
+        |coordinates, sweeps, fp32_sweeps| {
             progress(format_args!(
-                "CPHF of atoms {}..{} of {} in {sweeps} sweeps ({fp32_sweeps} fp32)",
-                atoms.start, atoms.end, n_atom,
+                "CPHF of coordinates {}..{} of {} in {sweeps} sweeps ({fp32_sweeps} fp32)",
+                coordinates.start,
+                coordinates.end,
+                3 * n_atom,
             ));
         },
     )?;
     let passes = manager.passes() - passes;
     drop(phase);
-    Ok((sweeps, fp32_sweeps, passes))
+    Ok((sweeps, fp32_sweeps, passes, products))
 }

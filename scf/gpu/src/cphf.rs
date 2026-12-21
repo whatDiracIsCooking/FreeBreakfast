@@ -70,6 +70,8 @@ pub struct System<'a> {
     /// preconditioner.
     diagonal: DeviceScratch<'a, f64>,
     solver: Solver<'a>,
+    /// [`System::products`].
+    products: usize,
 }
 
 /// Where each product of [`System::solve_with`] comes from.
@@ -99,40 +101,44 @@ impl Cphf {
         "an occupied and a virtual orbital, and a column"
     )]
     pub fn new(device: &mut Layout, pinned: &mut Layout, (n, o): (usize, usize), k: usize) -> Cphf {
-        Cphf::layout(device, pinned, (n, o), (k, k))
+        Cphf::layout(device, pinned, (n, o), (k, k, k))
     }
 
     /// [`Cphf::new`]'s tenants for a system whose products make no J/K
     /// pass ([`Product::MoStore`], [`Product::Triangle`]): one sum of
     /// `n²` in place of `k`, which the caller borrows ([`System::sums`]),
-    /// so `2 n o k + n² + 2 n_vir o` doubles of gpu0's device scratch
-    /// (`docs/hessian.md`, "The atom batch's width"). Its system takes no
-    /// [`Product::Fitted`] of more than one column, and no
-    /// [`System::two_electron`] of more than one density.
+    /// the left factors and the half-transformed block for `k` columns,
+    /// which the caller lends to other work, and the solver for blocks of
+    /// at most `block` columns, so `2 n o k + n² + 2 n_vir o` doubles of
+    /// gpu0's device scratch then [`Pcg::new`]'s at `block` columns
+    /// (`docs/hessian.md`, "The atom batch's width", "The CPHF's column
+    /// block"). Its system takes no [`Product::Fitted`] of more than one
+    /// column, and no [`System::two_electron`] of more than one density.
     #[requires(
         fits_i32!(n.checked_mul(n)) && fits_i32!(n.checked_mul(o).and_then(|no| no.checked_mul(k))),
         "a sum, and a block of k columns' left factors, fit a 32-bit index"
     )]
     #[debug_requires(
-        le!(1, o) && le!(o + 1, n) && le!(1, k),
+        le!(1, o) && le!(o + 1, n) && le!(1, k) && le!(1, block),
         "an occupied and a virtual orbital, and a column"
     )]
     pub fn for_store(
         device: &mut Layout,
         pinned: &mut Layout,
         (n, o): (usize, usize),
-        k: usize,
+        (k, block): (usize, usize),
     ) -> Cphf {
-        Cphf::layout(device, pinned, (n, o), (k, 1))
+        Cphf::layout(device, pinned, (n, o), (k, 1, block))
     }
 
-    /// The tenants at `k` columns and `sums` sums, in [`Cphf::new`]'s
-    /// order; its contracts are the callers'.
+    /// The tenants at `k` columns' left factors, `sums` sums and `block`
+    /// columns of the solver, in [`Cphf::new`]'s order; its contracts are
+    /// the callers'.
     fn layout(
         device: &mut Layout,
         pinned: &mut Layout,
         (n, o): (usize, usize),
-        (k, sums): (usize, usize),
+        (k, sums, block): (usize, usize, usize),
     ) -> Cphf {
         let vo = (n - o) * o;
         Cphf {
@@ -143,7 +149,7 @@ impl Cphf {
             sums: (0..sums).map(|_| device.span(n * n)).collect(),
             diagonal: device.span(2 * vo),
             h_diagonal: pinned.span(2 * vo),
-            pcg: Pcg::new(device, pinned, vo, k),
+            pcg: Pcg::new(device, pinned, vo, block),
         }
     }
 
@@ -183,6 +189,7 @@ impl Cphf {
                 .collect(),
             diagonal,
             solver: self.pcg.carve(scratch),
+            products: 0,
         })
     }
 }
@@ -278,6 +285,7 @@ impl System<'_> {
             sums,
             diagonal,
             solver,
+            products,
         } = self;
         let vo = (*n - *o) * *o;
         let hessian = OrbitalHessian::new((*n, *o), (c_o, c_v), part(&*diagonal, 0, vo), weights);
@@ -294,6 +302,7 @@ impl System<'_> {
                   input: &Part<'_, f64>,
                   output: &mut PartMut<'_, f64>,
                   fp32: bool| {
+                *products += 1;
                 let gap = part(&*diagonal, 0, vo);
                 match product {
                     Product::Fitted => {}
@@ -327,6 +336,18 @@ impl System<'_> {
                 )
             },
         )
+    }
+
+    /// The products M's every solve of the system has taken since it was
+    /// carved, the true residuals' among them: each one pass over the
+    /// fitted tensor, the MO store's blocks or the explicit orbital
+    /// Hessian's triangle, as its [`Product`] says. Over the triangle a
+    /// product streams it once for each run of columns the ERI buffer
+    /// holds ([`EriManager::orbital_hessian_product`]), once where it
+    /// holds the block's.
+    #[must_use]
+    pub fn products(&self) -> usize {
+        self.products
     }
 
     /// `M U − B` of the last [`System::solve`]'s first `columns` columns,
