@@ -489,6 +489,22 @@ def _shared_system(path: Path | None, ttl: str) -> list[dict]:
     return [{"type": "text", "text": path.read_text(), "cache_control": control}]
 
 
+def _find_key(node, key: str, where: str = "schema") -> str | None:
+    """The path of the first `key` in a JSON document, or None."""
+    if isinstance(node, dict):
+        if key in node:
+            return where
+        items = ((f"{where}.{k}", v) for k, v in node.items())
+    elif isinstance(node, list):
+        items = ((f"{where}[{i}]", v) for i, v in enumerate(node))
+    else:
+        return None
+    for sub, value in items:
+        if found := _find_key(value, key, sub):
+            return found
+    return None
+
+
 def _output_format(path: Path | None) -> dict | None:
     """Load `--json-schema`. Accepts either a bare JSON Schema document or a
     ready-made `{"type": "json_schema", "schema": ...}` format object, so a
@@ -513,6 +529,13 @@ def _output_format(path: Path | None) -> dict | None:
     schema = fmt.get("schema")
     if not isinstance(schema, dict):
         raise SystemExit(f"{path}: no 'schema' object found")
+    # Refuse, unlike the warning below: the API rejects `$comment` at any
+    # depth, and it would fail every request of a batch rather than here.
+    if where := _find_key(schema, "$comment"):
+        raise SystemExit(
+            f"{path}: '$comment' at {where} -- the API's structured-output"
+            " schema rejects it; move the note elsewhere"
+        )
     # Warn rather than refuse: the exact requirement is the API's to enforce,
     # and a stale check here would block a schema that actually works.
     if schema.get("additionalProperties") is not False or "required" not in schema:
