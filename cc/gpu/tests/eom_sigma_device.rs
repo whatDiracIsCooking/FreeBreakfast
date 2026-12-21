@@ -3,8 +3,10 @@
 //! tree's fitted tensor in the JSON's orbitals, the committed MO store
 //! (`tests/common`; `fb-steps`' `tests/device/eom_mo_store_device.rs` its
 //! guard), at the JSON's t1 and t2 and the script's probe pair: on one
-//! logical GPU at an unbounded grant, and on two of one card at a sigma's
-//! least, every phase streamed and dealt by task. Each run is a bus of its
+//! logical GPU at an unbounded grant, `B̃_vv` and `B̃ˣ_vv` held and
+//! written there by the dress; on two of one card at an unbounded grant,
+//! both held and up from the host slabs; and on two of one card at a
+//! sigma's least, every phase streamed and dealt by task. Each run is a bus of its
 //! own, two probe steps on every GPU: the turn's σ
 //! (`fb_cc::common::solve::Sigma`), and the CCSD iteration's own residual
 //! turn at `t ± h R`. Moved from `fb-steps`' `eom/right/tests.rs` with the
@@ -369,6 +371,8 @@ fn water(limit: Option<u64>) -> (Value, Case) {
         assert!(widths.0 < cut.q && widths.2 == 1, "{widths:?}");
         assert!(!p.ladder.resident() && p.right.vir_width() < cut.v);
     }
+    // Unbounded: both slabs held, the ladder and right phase in place.
+    assert_eq!(p.held, limit == u64::MAX);
     println!("dress, ladder and right phase widths {widths:?} at {limit} B");
     let water = Case {
         cut,
@@ -421,9 +425,13 @@ fn relative(got: &[f64], want: &[f64]) -> f64 {
     (diff / norm).sqrt()
 }
 
-/// The placements: one logical GPU at an unbounded grant, and two of one
-/// card at a sigma's least.
-const PLACEMENTS: [(&[i32], Option<u64>); 2] = [(&[0], Some(u64::MAX)), (&[0, 0], None)];
+/// The placements: one logical GPU and two of one card at an unbounded
+/// grant, and two of one card at a sigma's least.
+const PLACEMENTS: [(&[i32], Option<u64>); 3] = [
+    (&[0], Some(u64::MAX)),
+    (&[0, 0], Some(u64::MAX)),
+    (&[0, 0], None),
+];
 
 /// σ against the `ccsd` turn's own central difference at [`DIFFERENCE`].
 #[test]

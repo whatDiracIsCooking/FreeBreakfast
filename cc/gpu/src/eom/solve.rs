@@ -31,8 +31,8 @@
 //!
 //! 1. on gpu0 Φᴿ from `(ia|jb)` and R2, and R and Φᴿ down;
 //! 2. the first-order dress at t1 and R1 on every GPU, its batches dealt,
-//!    `B̃ˣ_oo`, `B̃ˣ_vo` and `B̃ˣ_vv` into the host slabs, then F̃ˣ on the
-//!    host;
+//!    `B̃ˣ_oo`, `B̃ˣ_vo` and `B̃ˣ_vv` into the host slabs, `B̃ˣ_vv` onto
+//!    every GPU instead where [held](Phases::held), then F̃ˣ on the host;
 //! 3. on every GPU, F̃ˣ's blocks with Φᴿ (`F′ˣ = F̃ˣ ∓ Φᴿ`), `B̃ˣ_oo` and
 //!    `B̃ˣ_vo` up, and R2 on every other GPU than gpu0; the ladder's term,
 //!    each task's tile of `B̃_vv` at R2 and then the mixed tile of `B̃ˣ_vv`
@@ -47,7 +47,7 @@
 //! in, and σ on gpu0 in the same layout out. What every sigma reads at
 //! the amplitudes is set up once ([`Sigma::start`]): the dress at t1 into
 //! the host slabs and F̃, and on every GPU t2, u, `(ia|jb)`, the slabs at
-//! t and F′, Φ formed on gpu0.
+//! t, `B̃_vv` where held, and F′, Φ formed on gpu0.
 //!
 //! **The host waits** are the CCSD turn's: R and Φᴿ down from gpu0 once
 //! a sigma, read before the dress, which takes R1, and before the other

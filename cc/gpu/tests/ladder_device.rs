@@ -8,8 +8,10 @@
 //! slices placed there, against the host's gather of the same deal,
 //! exactly; the mixed tile over two seeded slabs against the host's dense
 //! sum, and over two equal slabs twice the walk over one, 1e-13 relative,
-//! in every placement; and, with no device, a grant a byte under the least
-//! refused and a deal covering every element once.
+//! in every placement; the right sigma's fused walk over two equal slabs
+//! with R2 = t2 three times the walk over one, 1e-13 relative, in every
+//! placement; and, with no device, a grant a byte under the least refused
+//! and a deal covering every element once.
 
 #![allow(
     clippy::disallowed_methods,
@@ -166,18 +168,21 @@ impl Cards<'_> {
     /// start as NaN, so an element no task wrote, or a task's scratch read
     /// before it is written, shows.
     fn ladder(&mut self, phase: &LadderPhase, n: usize, b_vv: &[f64], in_place: bool) -> Vec<f64> {
-        self.walk(phase, n, &[b_vv], in_place)
+        self.walk(phase, n, &[b_vv], in_place, false)
     }
 
     /// [`ladder`](Cards::ladder) over one slab, or over two, the mixed
-    /// tile ([`LadderPhase::run_mixed_share`]), each slab up to each GPU
-    /// first for a phase cut in place.
+    /// tile ([`LadderPhase::run_mixed_share`]) or, `fused`, the right
+    /// sigma's whole walk with R2 = t2
+    /// ([`LadderPhase::run_sigma_share`]), each slab up to each GPU first
+    /// for a phase cut in place.
     fn walk(
         &mut self,
         phase: &LadderPhase,
         n: usize,
         slabs: &[&[f64]],
         in_place: bool,
+        fused: bool,
     ) -> Vec<f64> {
         let (_, o, v) = DIMS;
         let budget = &self.budget;
@@ -215,6 +220,18 @@ impl Cards<'_> {
                         landing,
                         vv(0),
                         &*t2,
+                        &mut scratch,
+                        &mut tasks,
+                    )?
+                } else if fused {
+                    phase.run_sigma_share(
+                        (k, n),
+                        held,
+                        ring,
+                        staging,
+                        landing,
+                        [vv(0), vv(1)],
+                        (&*t2, &*t2),
                         &mut scratch,
                         &mut tasks,
                     )?
@@ -609,7 +626,7 @@ fn the_mixed_ladder_matches_the_hosts_dense_sum() {
     let mut cards = cards(&ledger, &gpus[..1], &t2);
     let phase = LadderPhase::new(2 * q, o, v, usize::MAX).unwrap();
     assert_eq!((phase.width(), phase.resident()), (5, true));
-    let got = cards.walk(&phase, 1, &[&x_vv, &b_vv], false);
+    let got = cards.walk(&phase, 1, &[&x_vv, &b_vv], false, false);
     let worst = within("mixed, widest, one GPU", &got, &want, bar);
     eprintln!("the mixed walk against the host: {worst:e}, the bar {bar:e}");
 }
@@ -648,8 +665,8 @@ fn the_mixed_ladder_over_one_slab_twice_is_twice_the_walk() {
         };
         let (one, mixed) = (cut(q), cut(2 * q));
         for n in [1, 2] {
-            let want = cards.walk(&one, n, &[&b_vv], in_place);
-            let got = cards.walk(&mixed, n, &[&b_vv, &b_vv], in_place);
+            let want = cards.walk(&one, n, &[&b_vv], in_place, false);
+            let got = cards.walk(&mixed, n, &[&b_vv, &b_vv], in_place, false);
             let norm = want.iter().map(|w| 4.0 * w * w).sum::<f64>().sqrt();
             let diff = (got.iter().zip(&want))
                 .map(|(g, w)| (g - 2.0 * w) * (g - 2.0 * w))
@@ -659,6 +676,61 @@ fn the_mixed_ladder_over_one_slab_twice_is_twice_the_walk() {
             let what =
                 format!("width {width}, resident {resident}, in place {in_place}, {n} GPU(s)");
             eprintln!("{what}: the mixed walk off twice the walk by {miss:e} relative");
+            assert!(
+                miss <= 1e-13 && got.iter().all(|g| g.is_finite()),
+                "{what}: {miss:e}"
+            );
+        }
+    }
+}
+
+/// The right sigma's fused walk ([`LadderPhase::run_sigma_share`]) with
+/// both slabs `B̃_vv` and R2 = t2 is `Σ t (ac|bd)~ + Σ t (ac|bd)ˣ`, the
+/// mixed tile `2 (ac|bd)~`, so three times the walk over one slab within
+/// 1e-13 relative in the 2-norm, at the same width and regime, `B̃_vv`
+/// resident, streamed and in place, on one GPU and dealt over two logical
+/// GPUs of one card: R2's tile is the unmixed one, the mixed tile the sum
+/// of two gemms each the unmixed tile's, so the two differ by the tile's
+/// sums' rounding, `n_aux ε` relative, and the contractions are the same.
+/// Every element must be written: the host's slices start as NaN.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_fused_sigma_walk_over_one_slab_twice_at_t2_is_three_times_the_walk() {
+    let (q, o, v) = DIMS;
+    let (b_vv, t2) = inputs(DIMS);
+    let (ledger, gpus) = two_gpus();
+    let mut cards = cards(&ledger, &gpus, &t2);
+    for (width, resident, in_place) in [
+        (5, true, false),
+        (1, false, false),
+        (2, false, false),
+        (2, true, false),
+        (2, true, true),
+    ] {
+        let cut = |q: usize| {
+            let bytes = grant_over(q, width, true) - size_of::<f64>() * q * v * v;
+            let phase = if in_place {
+                LadderPhase::in_place(q, o, v, bytes)
+            } else {
+                LadderPhase::new(q, o, v, grant_over(q, width, resident))
+            };
+            let phase = phase.unwrap();
+            assert_eq!((phase.width(), phase.resident()), (width, resident));
+            phase
+        };
+        let (one, fused) = (cut(q), cut(2 * q));
+        for n in [1, 2] {
+            let want = cards.walk(&one, n, &[&b_vv], in_place, false);
+            let got = cards.walk(&fused, n, &[&b_vv, &b_vv], in_place, true);
+            let norm = want.iter().map(|w| 9.0 * w * w).sum::<f64>().sqrt();
+            let diff = (got.iter().zip(&want))
+                .map(|(g, w)| (g - 3.0 * w) * (g - 3.0 * w))
+                .sum::<f64>()
+                .sqrt();
+            let miss = diff / norm;
+            let what =
+                format!("width {width}, resident {resident}, in place {in_place}, {n} GPU(s)");
+            eprintln!("{what}: the fused walk off three times the walk by {miss:e} relative");
             assert!(
                 miss <= 1e-13 && got.iter().all(|g| g.is_finite()),
                 "{what}: {miss:e}"
