@@ -25,7 +25,7 @@ their own (#3077).
 | Where the CI runs | gpu0, fp64 alone | Its size is the active space's, not the molecule's, so there is nothing to split; the C++ tree's single-precision first stage saved iterations it no longer needs once warm-started, and is not ported |
 | Which crates | `fb-ci`, the determinant CI over plain arrays; `fb-mcscf`, the orbital side and the loop; the steps in `fb-steps` | "The two crates" |
 | The step | `fb-orbital-opt`'s TRAH, generalized (#3054), over the CI-relaxed Hessian as a `LinearOperator` | One trust-region augmented Hessian in the tree rather than the C++ loop's own subspace code beside the SCF's |
-| The trust region | `trah`'s own radius policy | The C++ loop's doubling and halving, and its negative-curvature cut, were tuned against its own subspace solver ("The step") |
+| The trust region | `trah`'s own radius policy; the C++ loop's negative-curvature cut an option, off | The C++ loop's doubling and halving were tuned against its own subspace solver, and its cut, measured on this loop, cuts no step ("The step", "Measured") |
 | The CI's response | Computed per product, the Schur complement over the orbital pairs alone | No joint (x, c) augmented Hessian: the CI is re-solved each macro iteration, so only the orbital step needs the coupling |
 
 ## The two crates
@@ -259,8 +259,14 @@ caller's. The CASSCF hands it n_pairs, g, H̃ as its `LinearOperator`, and
 diag(H) on the host (H's diagonal, not H̃'s: the CI's response to it is
 not built, and the C++ tree measured H's preconditioning well enough),
 which the Davidson shifts (below). Its augmented Hessian's Davidson takes the
-micro-iterations, to `trah`'s residual and at most its `MAX_MICRO`
-products, and the step is searched in the Davidson's subspace by α, the
+micro-iterations, to `trah`'s residual, a tenth of ‖g‖, and at most its
+`MAX_MICRO` products; with fixed weights and ‖g‖ under 1e-3, to a tenth
+of `‖g‖² / 1e-3` held at or above `conv_tol_grad`, so the loop's tail
+converges quadratically, not at the tenth's linear rate
+(`Tenants::micro_per_gradient`, an internal flag as the response's share
+is, 0 for `trah`'s own; #3140, "Measured"). With dynamic weights the tail
+is the weights' fixed point ("Dynamic weights"), which a tighter step does
+not speed up, and the stop is `trah`'s own. The step is searched in the Davidson's subspace by α, the
 level-shifted Newton step `x = −(H̃ − μ)⁻¹ g`, μ below H̃'s lowest
 eigenvalue, so it descends past a saddle along the negative curvature;
 `Trah::within` fits it to the trust radius with no further product.
@@ -366,15 +372,16 @@ its own subspace solver, which a generalized TRAH replaces.
 
 **Not carried:**
 
-- **The negative-curvature cut.** The C++ loop cut a step along negative
-  curvature to a quarter of the radius unless the last step's model had
-  agreed and the gradient drove it. It was measured against the C++ loop's
-  own augmented-Hessian solves, on one case (H₂O by AVAS, where a mode
-  nearly orthogonal to g was found or not on the last digits), and at its
-  shipped CI ceiling it cut nothing on any case. TRAH's α search and its
-  radius policy are a different path along such a mode. A case more than
-  two macro iterations over the C++ tree's count is filed naming the case,
-  where the cut would be tried (#3066).
+- **The negative-curvature cut, by default.** The C++ loop cut a step
+  along negative curvature, `xᵀH̃x < 0`, to a quarter of the radius
+  unless the last accepted step's change was within a quarter of its
+  model's and the gradient drove it, `|gᵀx|` at least a tenth of
+  `|xᵀH̃x| / 2`. `Tenants::negative_curvature_cut` carries it, off by
+  default: `gᵀx` from the step's Ritz vector against g, read once,
+  `xᵀH̃x` twice the model's change less it, and a cut step searched again
+  in TRAH's subspace at a quarter of the radius, with no product. On
+  every case of "Measured" it cuts no step (#3140), as the C++ tree's cut
+  nothing at its shipped CI ceiling.
 - **The level shift.** The C++ model was H̃ + 1e-8, to bound a step along
   a mode flatter than H̃'s products resolve (~1e-10, the CG's and the CI's
   residuals). TRAH's step is bounded by its radius, and the shift is the
@@ -623,27 +630,44 @@ set, never the C++ tree's numbers.
 ## Measured
 
 The C++ tree's macro iterations on its five DF cases beside this loop's,
-with the loop's Hessian products and J/K passes: filled by #3066, all on
-CUDA on one card. A case more than two macro iterations over the C++
-tree's is a follow-up naming it.
+with the loop's Hessian products and J/K passes: filled by #3066, and
+since #3140 with the micro-iterations tightened under ‖g‖ 1e-3 ("The
+step"), before → after, each pair one binary but the flag, back to back
+on the RTX 3080, CUDA, the card held:
 
 | Case | C++: macro | Macro | Hx | J/K passes |
 |---|---|---|---|---|
-| H₂O CAS(4,4) | 7 | 11 | 58 | 121 |
-| N₂ CAS(6,6) | 8 | 13 | 58 | 145 |
-| H₂CO SA2 [0.5, 0.5] | 6 | 9 | 25 | 100 |
-| H₂CO SA2 [0.7, 0.3] | 6 | 9 | 25 | 100 |
-| H₂O AVAS CAS(8,6) | 8 | 9 | 38 | 73 |
-| N₂ triplet CAS(6,6) | — | 12 | 62 | 142 |
-| H₂O 6-31G CAS(4,4) | — | 10 | 44 | 101 |
+| H₂O CAS(4,4) | 7 | 11 → 8 | 46 → 41 | 145 → 120 |
+| N₂ CAS(6,6) | 8 | 10 → 9 | 34 → 34 | 116 → 111 |
+| H₂CO SA2 [0.5, 0.5] | 6 | 8 → 6 | 23 → 21 | 84 → 70 |
+| H₂CO SA2 [0.7, 0.3] | 6 | 9 → 6 | 25 → 21 | 93 → 70 |
+| H₂O AVAS CAS(8,6) | 8 | 9 → 6 | 38 → 31 | 111 → 85 |
+| N₂ triplet CAS(6,6) | — | 12 → 9 | 44 → 40 | 146 → 123 |
+| H₂O 6-31G CAS(4,4) | — | 10 → 8 | 39 → 38 | 126 → 114 |
 
-At `conv_tol_grad` 1e-9 (`mcscf/gpu/tests/device/solve_device.rs`), the RTX 3080,
-CUDA. Macro counts the converged iteration; a J/K pass is the manager's,
-the integrals', F^I's, H's diagonal's (one a core orbital) and one a
-product's. Past the radius's growth the loop converges linearly, ‖g‖
-falling 20 to 40 times an iteration, the step's Davidson solved to
-`trah`'s tenth of ‖g‖; four cases are more than two macro iterations
-over the C++ tree's, each a follow-up of #3066.
+At `conv_tol_grad` 1e-9 (`mcscf/gpu/tests/device/solve_device.rs`), the
+debug test binary; counts are the run's own, so they do not depend on
+the card's load. Macro counts the converged iteration; a J/K pass is the
+manager's, the integrals', F^I's, H's diagonal's (one a core orbital) and
+one a product's. Before, past the radius's growth, the loop converged
+linearly, ‖g‖ falling 20 to 40 times an iteration at `trah`'s tenth of
+‖g‖, and H₂O CAS(4,4) and H₂CO at (0.7, 0.3) were more than two macro
+iterations over the C++ tree's (#3140); after, every case is within one
+of it or under it, with fewer J/K passes on every case and fewer or the
+same Hessian products. The same holds on the file's other fixed-weight
+cases, macro iterations, Hx and J/K passes: the ROHF starts, NH₂ 11 → 9,
+46 → 44, 135 → 123 and CH₂ 10 → 8, 35 → 33, 109 → 97; the averages over
+them, NH₂'s 20 → 16, 122 → 110, 323 → 283, at (0.7, 0.3) 16 → 13, 73 →
+71, 209 → 193, and CH₂'s 17 → 15, 66 → 62, 197 → 181. A tail at 1e-2
+took fewer macro iterations on some (N₂ 8, H₂CO at (0.7, 0.3) 5) but one
+Hessian product more on NH₂'s average (123), so 1e-3 is the default.
+Under dynamic weights (`dw_solve_device.rs`) the tightened stop did not
+win on every case: H₂CO at β 3 9 → 6 macro iterations, 101 → 75 J/K
+passes, but at β 10 16 → 16, 58 → 75 Hx and 209 → 243 J/K passes, and
+CH₂'s triplet average 60 → 62 Hx, so with dynamic weights the stop is
+`trah`'s own. The negative-curvature cut ("The step") took the same
+counts as the loop without it on all seven cases, alone and beside the
+tightened stop: it cuts no step.
 
 **The step's response** (#3751). Each macro iteration's log line
 `mcscf: macro N  step: …` and `solve::Iteration`'s `response`,
@@ -827,6 +851,7 @@ since its start is the input either way.
 | `[casci]` and the selection by index | #3064 |
 | The CI-relaxed Hessian | #3065 |
 | The loop, and "Measured" | #3066 |
+| The loop's quadratic tail, and the negative-curvature cut as an option | #3140 |
 | `[casscf]` | #3067 |
 | Dynamic weights | #3076 |
 
