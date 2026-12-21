@@ -962,7 +962,7 @@ impl Step<Run> for CpS {
             s.orbitals,
             &s.sets,
             (&s.weights, true),
-            (nx, n_atom, n_atom),
+            (nx, (n_atom, n_atom), n_atom),
         )?;
         budget.scratch(0, Kind::Device, spans.device.bytes());
         budget.scratch(0, Kind::Pinned, spans.pinned.bytes());

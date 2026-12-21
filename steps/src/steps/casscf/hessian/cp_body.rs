@@ -17,7 +17,7 @@ use fb_mcscf::df_hessian::{CpInputs, CpOutput, CpStacks, CpZ, cp_columns, cp_lay
 use super::beside_qd;
 use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
-use super::tenants::{atoms, every_first};
+use super::tenants::{atoms, every_first, own};
 use crate::bus::MainBus;
 use crate::steps::aux_basis;
 use crate::steps::casscf::CasscfStep;
@@ -59,7 +59,8 @@ pub(super) fn compute(
     let options = shared.options::<CasscfStep>();
     let dynamic = options.dynamic_weights()?.filter(|_| averaged);
     let orbitals = (dims.n_ao, space.n_core, space.n_act);
-    let at = (out.columns, atoms(shared), dims.n_atom);
+    let most = atoms(shared);
+    let at = (out.columns, (most, own(shared, most)), dims.n_atom);
     let t = cp_layout(
         &dims.eri,
         orbitals,

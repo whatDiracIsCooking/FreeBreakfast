@@ -200,8 +200,8 @@ pub struct CpTenants {
 /// [`CpTenants`] over `n_ao = n` orbitals of which `n_core` core and
 /// `n_act` active, `dims`' fit and the strings `sets`, at the average's
 /// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past one
-/// root [`SaSpans`], its walk in runs of at most `most` atoms of `n_atom`,
-/// and with `dynamic` weights [`WoodburySpans`] and [`MixSpans`].
+/// root [`SaSpans`], its walk in runs of at most `most` atoms of `n_atom`
+/// and L_xλ in runs of `own` (at most `most`), and with `dynamic` weights [`WoodburySpans`] and [`MixSpans`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -212,7 +212,7 @@ pub fn cp_layout(
     (n, nc, a): (usize, usize, usize),
     sets: &(StringSet, StringSet),
     (weights, dynamic): (&[f64], bool),
-    (k, most, n_atom): (usize, usize, usize),
+    (k, (most, own), n_atom): (usize, (usize, usize), usize),
 ) -> Result<CpTenants> {
     let q = dims.n_aux;
     let m = n;
@@ -263,7 +263,7 @@ pub fn cp_layout(
             (n, (m, nc, a)),
             (sets, &sigmas.0),
             (dim, weights),
-            (k, most, n_atom),
+            (k, (most, own), n_atom),
             count,
         )?)
     } else {
