@@ -93,7 +93,7 @@ and one file set ([`step.md`](step.md), "Targets and intermediates"):
   differs past a hook has an impl of its own beside the blanket one.
 - **No step is named through an associated type.** A reader names the
   step, `Densities<M>`, never `M::Densities`. A sum's `Reads` is
-  `(Densities<M>, OneElectronGradient<M>, DfGradient<M>)` and its body
+  `(ScfStep, OneElectronGradient<M>, DfGradient<M>, …)` and its body
   reads each by `view.read`, which infers each one's place in the tuple
   in the generic body ([`step.md`](step.md), "Reads and the optional
   read").

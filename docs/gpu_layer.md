@@ -1274,7 +1274,7 @@ casts and the mixed-precision axpy:
 `fb_orient_columns`, `fb_cast_f64_f32`, `fb_cast_f32_f64`, `fb_cast_f64_f16`,
 `fb_cast_f16_f64` and `fb_axpy_f32_f64`, the bordered DIIS solve and
 the EDIIS solve and blend: `fb_diis_solve`, `fb_ediis_solve`, and the
-permute-add over a block of rank at most four, one thread an element,
+permute-add over a block of rank at most six, one thread an element,
 and the amplitudes' division by their orbital-energy denominators,
 hoisted from the coupled-cluster library: `fb_recipes_permute`,
 `fb_recipes_divide_t1`, `fb_recipes_divide_t2`)
