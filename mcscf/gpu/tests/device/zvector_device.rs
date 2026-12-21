@@ -35,6 +35,18 @@
 //! The stretched water's roots are the fixture's up to sign, so z_c,r and
 //! Θ_sr are compared in the fixture's phase of each root. Not gated
 //! (implied by z against the references): H̃ z_o + b recomputed by hand.
+//! - **The one restart** (`zvector`'s step 3.), on H₂CO SA-2 at an H̃
+//!   whose response is loose, 1e-2: the gap between the recurrence's
+//!   residual and the truth is then a floor far above 1e-10, root 0's
+//!   solve at 1e-10 returning there unrestarted (its true residual past
+//!   1.5 t). A solve at a third of that floor stops where the floor holds
+//!   its true residual past 1.5 t again, unrestarted; one at 1 / 1.25 of
+//!   that true residual, at or over the last stop, puts the same first
+//!   pass in its window (t, 1.5 t]. The solve's iterates do not depend on
+//!   t, so unrestarted it would stop no later than the last solve, and
+//!   its products past that solve's are the restart's: held, with its
+//!   true residual at or under t / 2.
+//!
 //! Each test runs in about 2 s or under in debug.
 
 #![allow(
@@ -88,6 +100,11 @@ const OFF_ROOTS_BAR: f64 = 1e-12;
 /// energies and occupations against PySCF's.
 const ENERGY_BAR: f64 = 1e-8;
 const ORBITAL_BAR: f64 = 1e-6;
+/// The restart case's H̃ response, loose so that the gap between the
+/// recurrence's residual and the truth is a floor far above
+/// [`TOLERANCE`] (4.4e-7 on the gfx1200; 1e-3 leaves it at 2.6e-10, under
+/// twice the 1.5 t the ladder's first step needs past).
+const RESTART_RESPONSE: f64 = 1e-2;
 /// The CI's relative residual and Davidson iterations.
 const CI_TOLERANCE: f64 = 1e-13;
 const CI_ITERATIONS: usize = 200;
@@ -168,6 +185,9 @@ struct Case {
     /// CASSCF solves first.
     ci: Option<Vec<f64>>,
     want: Want,
+    /// Root 0's restart ladder in place of every root's solve at
+    /// [`TOLERANCE`] (the module's last item).
+    restart: bool,
 }
 
 /// One molecule's cases.
@@ -213,6 +233,7 @@ fn stretched() -> Reference {
             energies: floats(&case["energies"]),
             c: array("c"),
             ci: Some(array("ci")),
+            restart: false,
             want: Want::Stretched {
                 orbital: per_root("z_orb"),
                 ci: per_root("z_ci"),
@@ -234,8 +255,9 @@ fn stretched() -> Reference {
 }
 
 /// H₂CO SA-2 of `casscf_gradient.json`, from `casscf_start.json`'s
-/// orbitals.
-fn formaldehyde() -> Reference {
+/// orbitals; root 0's restart ladder in place of its checks against
+/// PySCF's when `restart`.
+fn formaldehyde(restart: bool) -> Reference {
     let doc = json("casscf_gradient.json");
     let entry = (doc["cases"].as_array().expect("cases").iter())
         .find(|c| c["name"] == "h2co_ccpvdz_sa2")
@@ -275,6 +297,7 @@ fn formaldehyde() -> Reference {
             energies: floats(&entry["energies"]),
             c: read(start["c"].as_str().expect("a file")),
             ci: None,
+            restart,
             want: Want::Pyscf {
                 pairs,
                 orbital,
@@ -432,6 +455,9 @@ struct Got {
     roots: Vec<f64>,
     /// A root's solve, z_o, z_c and Θ.
     solved: Vec<Solved>,
+    /// A restart case's ladder: each solve's tolerance and what it
+    /// reported, in order.
+    ladder: Vec<(f64, Solved)>,
     z_o: Vec<Vec<f64>>,
     z_c: Vec<Vec<f64>>,
     theta: Vec<Vec<f64>>,
@@ -954,9 +980,10 @@ impl Step<Run> for Probe {
                 )?;
                 let diagonal = host[..count].to_vec();
                 staging = host;
-                let response = match case.want {
-                    Want::Stretched { .. } => STRETCHED_RESPONSE,
-                    Want::Pyscf { .. } => response_tolerance_for(TOLERANCE),
+                let response = match (&case.want, case.restart) {
+                    (_, true) => RESTART_RESPONSE,
+                    (Want::Stretched { .. }, false) => STRETCHED_RESPONSE,
+                    (Want::Pyscf { .. }, false) => response_tolerance_for(TOLERANCE),
                 };
                 let mut relaxed = RelaxedHessian::new(
                     hessian,
@@ -972,7 +999,30 @@ impl Step<Run> for Probe {
                     &mut responding,
                 )?
                 .response_tolerance(response);
-                for root in 0..nroots {
+                // The ladder: the floor at TOLERANCE, a stop under a third
+                // of it, then one just under that stop's true residual.
+                if case.restart {
+                    let mut tolerance = TOLERANCE;
+                    for share in [None, Some(1.0 / 3.0), Some(1.0 / 1.25)] {
+                        if let (Some(share), Some((_, last))) = (share, got.ladder.last()) {
+                            tolerance = share * last.residual;
+                        }
+                        let mut theta = vec![0.0; nroots * (nroots - 1) / 2];
+                        let solved = tenants.solve(
+                            held,
+                            &mut relaxed,
+                            (&part(&out.gradients, 0, count), &diagonal),
+                            tolerance,
+                            (
+                                &mut part_mut(&mut out.z_o, 0, count),
+                                &mut part_mut(&mut out.z_c, 0, block),
+                            ),
+                            &mut theta,
+                        )?;
+                        got.ladder.push((tolerance, solved));
+                    }
+                }
+                for root in (0..nroots).filter(|_| !case.restart) {
                     let mut theta = vec![0.0; nroots * (nroots - 1) / 2];
                     let solved = tenants.solve(
                         held,
@@ -1146,6 +1196,10 @@ fn check(plan: &Plan<Run>) {
                 assert!(missed <= ORBITAL_BAR, "{name}: the canonical {what}");
             }
         }
+        if case.restart {
+            check_restart(name, &got.ladder);
+            continue;
+        }
         for root in 0..nroots {
             let solved = got.solved[root];
             let (z_o, z_c, theta) = (&got.z_o[root], &got.z_c[root], &got.theta[root]);
@@ -1262,6 +1316,39 @@ fn check(plan: &Plan<Run>) {
     }
 }
 
+/// The restart ladder's checks (the module's last item).
+fn check_restart(name: &str, ladder: &[(f64, Solved)]) {
+    for (tolerance, solved) in ladder {
+        println!(
+            "{name} root 0 at the tolerance {tolerance:.3e}: {} products, true residual {:.3e}",
+            solved.products, solved.residual
+        );
+    }
+    let [(_, floor), (stop, below), (window, restarted)] = ladder else {
+        panic!("{name}: a ladder of three solves");
+    };
+    assert!(
+        floor.residual > 1.5 * TOLERANCE,
+        "{name}: the true residual's floor above 1.5 t at t {TOLERANCE:.1e}"
+    );
+    assert!(
+        below.residual > 1.5 * stop,
+        "{name}: the stop's true residual past its window, so it returned unrestarted"
+    );
+    assert!(
+        stop <= window,
+        "{name}: the window's tolerance at or over the stop's"
+    );
+    assert!(
+        restarted.products > below.products,
+        "{name}: the window's solve took the restart: more products than the stop's"
+    );
+    assert!(
+        restarted.residual <= 0.5 * window,
+        "{name}: the restart's true residual under t / 2"
+    );
+}
+
 /// The stretched water at (0.5, 0.3, 0.2), (0.7, 0.3) and equal weights.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1274,5 +1361,13 @@ fn stretched_water_z_and_rotations_match_the_fixture() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_z_matches_pyscfs_lvec() {
-    check(&run(formaldehyde()));
+    check(&run(formaldehyde(false)));
+}
+
+/// H₂CO SA-2 at a loose H̃, root 0's solve set into its restart's window
+/// (the module's last item).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_sa2_z_takes_its_one_restart() {
+    check(&run(formaldehyde(true)));
 }
