@@ -39,7 +39,10 @@
 //!    to the same stop (#3998); the
 //!    gradient g and H's diagonal, the Davidson's preconditioner
 //!    `(diag − θ)⁻¹` at each iteration's Ritz value θ, its denominator held
-//!    off zero at 1e-8; [`Trah::within`] at the trust radius, and the trial
+//!    off zero at 1e-8, to a tenth of ‖g‖, or with fixed weights under
+//!    ‖g‖ 1e-3 a tenth of `1e3 ‖g‖²` held at or above `conv_tol_grad`
+//!    ([`Tenants::micro_per_gradient`]), so the loop's tail converges
+//!    quadratically; [`Trah::within`] at the trust radius, and the trial
 //!    `C exp(κ(x))` ([`rotation::exp`]). An accepted trial sets the radius
 //!    by [`updated`] from the ratio of the actual change to the model's
 //!    `q`, which carries no factor: g and H̃ are the energy's own
@@ -60,7 +63,8 @@
 //! average at the held weights, which the third condition holds to the
 //! function of its energies.
 //!
-//! The C++ loop's negative-curvature cut, its level shift and its
+//! The C++ loop's negative-curvature cut is an option, off by default
+//! ([`Tenants::negative_curvature_cut`]); its level shift and its
 //! persistent subspace are not ported (`docs/casscf.md`, "The step").
 //! Each stage is a scope of the caller's step (`integrals`, `ci`, `fock`,
 //! `step`, `rotation`). At the solution, [`Tenants::canonicalize`] puts
@@ -79,7 +83,8 @@
 //! | `solve_footprint` | [`Spans::new`], the layout `mem_budget` declares |
 //! | `Options`' `conv_tol`, `conv_tol_grad`, `max_cycle` | [`Options`], the C++ defaults |
 //! | `Options`' tuning (`energy_rise_tolerance`, `ci_loosest`, `ci_per_gradient`) | fixed at the C++ defaults |
-//! | `Options`' trust radius, `max_micro` and augmented-Hessian keys, the negative-curvature cut | `trah`'s own (`docs/casscf.md`, "The step") |
+//! | `Options`' trust radius, `max_micro` and augmented-Hessian keys | `trah`'s own (`docs/casscf.md`, "The step") |
+//! | `Options`' `negative_curvature_fraction`, `curvature_dominance`, `trust_agreement` | [`Tenants::negative_curvature_cut`], off by default, at the C++ defaults |
 //! | `ci_tolerance_for` | [`ci_tolerance_for`] |
 //! | `Iteration`, `Solution` | [`Iteration`], [`Solution`]; C and the CI vectors in the caller's buffers |
 //! | `DensityFitting`, the integral-direct and approximate-Hessian modes | not ported: the SCF's fitted manager alone (`docs/casscf.md`, "The decisions") |
@@ -148,6 +153,20 @@ const DIAGONAL_FLOOR: f64 = 1e-8;
 /// and the loosest.
 const RESPONSE_TIGHTEST: f64 = 1e-8;
 const RESPONSE_LOOSEST: f64 = 1e-4;
+
+/// The negative-curvature cut ([`Tenants::negative_curvature_cut`]), the
+/// C++ loop's: a step along negative curvature, `xᵀH̃x < 0`, is cut to
+/// `CUT_FRACTION` of the radius unless the last accepted step's change
+/// was within `TRUST_AGREEMENT` of its model's and the gradient drives
+/// this one, `|gᵀx|` at least `1 / CURVATURE_DOMINANCE` of `|xᵀH̃x| / 2`.
+const CUT_FRACTION: f64 = 0.25;
+const TRUST_AGREEMENT: f64 = 0.25;
+const CURVATURE_DOMINANCE: f64 = 10.0;
+
+/// The ‖g‖ under which a step's micro-iterations tighten, by default with
+/// fixed weights ([`Tenants::micro_per_gradient`], `docs/casscf.md`,
+/// "Measured").
+const MICRO_TAIL: f64 = 1e-3;
 
 /// With dynamic weights, the largest change of a weight over the last
 /// accepted iteration at convergence: the held weights against the
@@ -312,6 +331,20 @@ fn scheduled(floor: f64, last: f64, trial: f64) -> f64 {
 #[must_use]
 pub fn response_tolerance_for(share: f64, norm: f64) -> f64 {
     RESPONSE_TIGHTEST.max((share * norm).min(RESPONSE_LOOSEST))
+}
+
+/// The norm TRAH's micro-iterations stop at a tenth of
+/// ([`Tenants::micro_per_gradient`]): ‖g‖ `norm` at or above `tail`, and
+/// under it `‖g‖² / tail`, so the step's residual falls as ‖g‖² and the
+/// tail converges quadratically, held at or above `conv_tol_grad` (or
+/// ‖g‖, where it is under that and no step is taken); `norm` itself with
+/// `tail` 0.
+fn micro_norm(tail: f64, norm: f64, conv_tol_grad: f64) -> f64 {
+    if norm < tail {
+        (norm * norm / tail).max(conv_tol_grad).min(norm)
+    } else {
+        norm
+    }
 }
 
 /// The weights of `n_roots` roots: `weights` when they are `n_roots`
@@ -570,6 +603,8 @@ impl Spans {
         Tenants {
             shape: self.shape,
             response_share: 0.0,
+            curvature_cut: false,
+            micro_tail: MICRO_TAIL,
             solving: self.solver.carve(scratch),
             responding: self.response.carve(scratch),
             trah: self.trah.carve(scratch),
@@ -616,6 +651,11 @@ pub struct Tenants<'a> {
     shape: Shape,
     /// The CI response's share of ‖g‖ ([`Tenants::response_per_gradient`]).
     response_share: f64,
+    /// The negative-curvature cut ([`Tenants::negative_curvature_cut`]).
+    curvature_cut: bool,
+    /// ‖g‖ under which the micro-iterations tighten with fixed weights
+    /// ([`Tenants::micro_per_gradient`]); 0, off.
+    micro_tail: f64,
     solving: Solving<'a>,
     responding: Responding<'a>,
     trah: Trah<'a>,
@@ -714,6 +754,30 @@ impl<'t> Tenants<'t> {
         self.response_share = share;
     }
 
+    /// The C++ loop's negative-curvature cut in each step from here on, off
+    /// by default (`docs/casscf.md`, "Measured", has it measured): a step
+    /// along negative curvature, `xᵀH̃x < 0`, is searched again in its
+    /// subspace at a quarter of the trust radius unless the last accepted
+    /// step's change was within a quarter of its model's and `|gᵀx|` is at
+    /// least a tenth of `|xᵀH̃x| / 2`. `gᵀx` is read from the step's Ritz
+    /// vector against g, and `xᵀH̃x` is twice the model's change less it,
+    /// so the cut takes no product.
+    pub fn negative_curvature_cut(&mut self, on: bool) {
+        self.curvature_cut = on;
+    }
+
+    /// The micro-iterations' stop in each step from here on with fixed
+    /// weights: under ‖g‖ `tail`, a tenth of `‖g‖² / tail` in place of
+    /// TRAH's tenth of ‖g‖, held at or above `conv_tol_grad`, so the loop's
+    /// tail converges quadratically; 1e-3 by default, and 0 is TRAH's own
+    /// stop at every step. With dynamic weights the stop is TRAH's own
+    /// whatever `tail` is: their tail is the weights' fixed point
+    /// (`docs/casscf.md`, "Measured", has both measured).
+    #[debug_requires(le!(0.0, tail) && tail.is_finite(), "a finite ‖g‖, 0 or more")]
+    pub fn micro_per_gradient(&mut self, tail: f64) {
+        self.micro_tail = tail;
+    }
+
     /// The state-averaged CASSCF of the roots the tenants were laid out
     /// for, over the manager `manager` of `dims` and `basis` (the SCF's,
     /// its J/K passes over every GPU, with the GPU guards and the
@@ -803,6 +867,10 @@ impl<'t> Tenants<'t> {
         // along negative curvature lands where ‖g‖ is far above the last
         // (`docs/casscf.md`, "The loop").
         let mut trial_norm = 0.0_f64;
+        // Whether the last accepted step's change agreed with its model,
+        // the negative-curvature cut's ([`Tenants::negative_curvature_cut`]):
+        // so before the first, and not after a rejection.
+        let mut agreed = true;
         let mut guess = ci_guess;
         for cycle in 1..=options.max_cycle {
             let started = Instant::now();
@@ -894,6 +962,7 @@ impl<'t> Tenants<'t> {
                 step = Some((s_new, newton));
                 trial_norm = newton.mu.abs() * s_new.length;
                 record.accepted = false;
+                agreed = false;
                 record.trust_radius = radius;
                 record.jk_passes = manager.passes() - passes;
                 record.seconds = started.elapsed().as_secs_f64();
@@ -910,6 +979,8 @@ impl<'t> Tenants<'t> {
             if let (Some(_), Some((s_last, _))) = (accepted, step) {
                 radius = radius_after(radius, &s_last, change);
                 record.trust_radius = radius;
+                agreed = s_last.predicted < 0.0
+                    && (change / s_last.predicted - 1.0).abs() < TRUST_AGREEMENT;
             }
             if done {
                 record.jk_passes = manager.passes() - passes;
@@ -949,11 +1020,20 @@ impl<'t> Tenants<'t> {
 
             // 6. The step over H̃ at C, and the trial C exp(κ(x)).
             let (stepping, step_passes) = (Instant::now(), manager.passes());
-            let (newton, products, response_counts, response_tolerance) =
-                self.newton(&over, held, (&*sigma, response), (&*c, &point), &*vectors)?;
+            let (newton, products, response_counts, response_tolerance) = self.newton(
+                &over,
+                held,
+                (&*sigma, response),
+                (&*c, &point),
+                &*vectors,
+                options.conv_tol_grad,
+            )?;
             record.step_seconds = stepping.elapsed().as_secs_f64();
             record.step_jk_passes = manager.passes() - step_passes;
-            let s_new = self.trah.within(held.gpu(GPU0), &newton, radius)?;
+            let mut s_new = self.trah.within(held.gpu(GPU0), &newton, radius)?;
+            if self.curvature_cut {
+                s_new = self.cut(held, cycle, &newton, s_new, radius, agreed)?;
+            }
             step = Some((s_new, newton));
             trial_norm = newton.mu.abs() * s_new.length;
             record.micro_iterations = newton.micro;
@@ -1143,10 +1223,18 @@ impl<'t> Tenants<'t> {
         (sigma, response): (&Sigma, &mut Sigma<'t>),
         (c, point): (&impl DeviceSlice<f64>, &Point),
         vectors: &impl DeviceSlice<f64>,
+        conv_tol_grad: f64,
     ) -> Result<(Newton, usize, ResponseCounts, f64)> {
         let _scope = scope!("step");
         let s = self.shape;
         let tolerance = response_tolerance_for(self.response_share, point.norm);
+        // Dynamic weights' tail is their fixed point's, which a tighter step
+        // does not speed up: TRAH's own stop there.
+        let tail = match over.dynamic {
+            Some(_) => 0.0,
+            None => self.micro_tail,
+        };
+        let micro = micro_norm(tail, point.norm, conv_tol_grad);
         let (n, m, a) = (s.n_ao, s.n_mo, s.n_act);
         let (a2, a4) = (a * a, a.pow(4));
         let block = s.dim * s.roots;
@@ -1217,11 +1305,60 @@ impl<'t> Tenants<'t> {
                 &gradient,
                 Preconditioner::Shifted(&diagonal[..s.count], DIAGONAL_FLOOR),
             ),
-            point.norm,
+            micro,
         );
         *h_hessian = Some(diagonal);
         let newton = newton?;
         Ok((newton, products, relaxed.counts(), tolerance))
+    }
+
+    /// The negative-curvature cut of `step`, TRAH's at `radius` from
+    /// `newton`'s subspace ([`Tenants::negative_curvature_cut`]); `agreed`,
+    /// whether the last accepted step's change was within
+    /// `TRUST_AGREEMENT` of its model's.
+    fn cut(
+        &mut self,
+        held: &mut Held<'_>,
+        cycle: usize,
+        newton: &Newton,
+        step: Scaled,
+        radius: f64,
+        agreed: bool,
+    ) -> Result<Scaled> {
+        let short = CUT_FRACTION * radius;
+        if step.length <= short {
+            return Ok(step);
+        }
+        let count = self.shape.count;
+        // u, the Ritz vector's tail, into H's diagonal's host end, free
+        // until the next step's Hessian; gᵀx = t gᵀu against the point's g.
+        let u = home(&mut self.h_hessian, "step");
+        let u = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .download(u, &part(&self.trah.vectors, 1, count))?
+        )?;
+        let g = home(&mut self.h_gradient, "gradient");
+        let slope = step.t
+            * g[..count]
+                .iter()
+                .zip(&u[..count])
+                .map(|(a, b)| a * b)
+                .sum::<f64>();
+        self.h_hessian = Some(u);
+        self.h_gradient = Some(g);
+        let curvature = 2.0 * (step.predicted - slope);
+        if curvature < 0.0 && (!agreed || -0.5 * curvature > CURVATURE_DOMINANCE * slope.abs()) {
+            let cut = self.trah.within(held.gpu(GPU0), newton, short)?;
+            log::debug!(
+                "mcscf: macro {cycle}: negative curvature {curvature:.3e} against g.x \
+                 {slope:.3e}, the step {:.3e} cut to {:.3e}",
+                step.length,
+                cut.length
+            );
+            return Ok(cut);
+        }
+        Ok(step)
     }
 
     /// `c = C_accepted exp(κ(t u))`, u the tail of TRAH's Ritz vector.
@@ -1502,6 +1639,21 @@ mod tests {
         for norm in [1.0, 1e-3, 1e-9] {
             assert_eq!(response_tolerance_for(0.0, norm), RESPONSE_TIGHTEST);
         }
+    }
+
+    /// The micro-iterations' norm is ‖g‖ at or above the tail and with no
+    /// tail, ‖g‖² / tail under it, and never under `conv_tol_grad` but
+    /// where ‖g‖ itself is.
+    #[test]
+    fn the_micro_stop_tightens_under_the_tail() {
+        for norm in [1.0, 1e-5, 1e-11] {
+            assert_eq!(micro_norm(0.0, norm, 1e-9), norm);
+        }
+        assert_eq!(micro_norm(1e-3, 1e-2, 1e-9), 1e-2);
+        let at = micro_norm(1e-3, 1e-5, 1e-9);
+        assert!((at - 1e-7).abs() <= 1e-20, "{at:e}");
+        assert_eq!(micro_norm(1e-3, 1e-7, 1e-9), 1e-9);
+        assert_eq!(micro_norm(1e-3, 1e-10, 1e-9), 1e-10);
     }
 
     /// The check of `docs/rules/mcscf.md`'s step row's radius (#3744,
