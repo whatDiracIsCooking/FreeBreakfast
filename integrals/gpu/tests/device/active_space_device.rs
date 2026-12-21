@@ -23,9 +23,21 @@
 //!   1e-10 of each one's largest element: the same approximation on both
 //!   sides, the tree's B and PySCF's fitted factor parting by the metric's
 //!   and the integrals' rounding (the C++ test's bar).
+//! - **With no core.** At `n_core = 0`, the same six orbitals counted from
+//!   C's first column: no core pass runs, E_core is nuclear repulsion
+//!   alone, exactly, and h_eff is h in the active basis, all against the
+//!   dense formula over B at its bar. PySCF's reference has a core, so it
+//!   is not this case's.
+//! - **At its least memory.** `[eri] mem_per_gpu` at the smallest the call
+//!   accepts (`EriManager::active_space_fits`) and the manager's passes
+//!   hold (`EriManager::least_mem_per_gpu`): no resident rows of B
+//!   (asserted), so every pass streams B from the host, and the pinned
+//!   staging L goes up through at its least. Against the dense formula
+//!   over B and against PySCF, each at its bar: B is built under the limit
+//!   too, which only PySCF's reference sees.
 //!
 //! The outputs start as NaN, so an element the call did not write fails
-//! both cases.
+//! every case.
 
 #![allow(
     clippy::disallowed_macros,
@@ -146,6 +158,8 @@ struct Shared {
     dims: EriDims,
     /// The metric (P|Q), square, column-major.
     metric: Vec<f64>,
+    /// `[eri] mem_per_gpu`, unset but in the least-memory case.
+    mem_per_gpu: Option<u64>,
     reference: Reference,
 }
 
@@ -209,7 +223,7 @@ impl Step<Run> for EriS {
             &s.dims,
             1,
             RING,
-            None,
+            s.mem_per_gpu,
             (0.0, false, false),
             (demand.device, demand.pinned),
             budget,
@@ -310,7 +324,7 @@ impl Step<Run> for Probe {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let r = &s.reference;
         let (m, a) = (r.n_mo, r.n_act);
-        EriManager::active_space_fits(&s.dims, (m, a), RING, None)?;
+        EriManager::active_space_fits(&s.dims, (m, a), RING, s.mem_per_gpu)?;
         let mut device = Layout::new();
         let scratch = EriManager::active_space_scratch(&mut device, &s.dims, (m, a));
         budget.scratch(0, Kind::Device, device.bytes());
@@ -502,9 +516,14 @@ fn host_quantities(dims: &EriDims, basis: &BasisSet, b: &[f64], r: &Reference) -
     }
 }
 
-/// The plan on gpu0, budgeted and run.
-fn run() -> Plan<Run> {
-    let reference = reference();
+/// The plan on gpu0, budgeted and run, with a core of `n_core` orbitals
+/// (the reference's when `None`) and, when `least`, `[eri] mem_per_gpu` at
+/// the least the call accepts and the manager's passes hold.
+fn run(n_core: Option<usize>, least: bool) -> Plan<Run> {
+    let mut reference = reference();
+    if let Some(n_core) = n_core {
+        reference.n_core = n_core;
+    }
     let place = |stamp: fb_basis::BasisStamp| {
         stamp
             .primitive_normalized()
@@ -514,6 +533,10 @@ fn run() -> Plan<Run> {
     let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
+    let mem_per_gpu = least.then(|| {
+        let call = EriManager::active_space_least(&dims, (reference.n_mo, reference.n_act), RING);
+        EriManager::least_mem_per_gpu(&dims, 1, RING).max(call.0 as u64)
+    });
     let q = dims.n_aux;
     let packed = fb_integrals_host::df_metric::metric(&aux);
     let mut metric = vec![0.0; q * q];
@@ -534,6 +557,7 @@ fn run() -> Plan<Run> {
             aux,
             dims,
             metric,
+            mem_per_gpu,
             reference,
         },
         eri: Slot::new(),
@@ -591,7 +615,7 @@ fn check(what: &str, got: &Quantities, want: &Quantities, bar: f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_active_space_integrals_are_the_dense_formula_over_b() {
-    let plan = run();
+    let plan = run(None, false);
     let s = &plan.bus().shared;
     let eri = plan.output(EriS);
     let (b, _) = eri.manager.b_whole().expect("B is read back");
@@ -609,12 +633,74 @@ fn the_active_space_integrals_are_the_dense_formula_over_b() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_active_space_integrals_are_pyscfs_over_the_same_aux_set() {
-    let plan = run();
+    let plan = run(None, false);
     let s = &plan.bus().shared;
     let probe = plan.output(Probe);
     check(
         "against PySCF",
         probe.got.as_ref().expect("the probe ran"),
+        &s.reference.want,
+        PYSCF_BAR,
+    );
+}
+
+/// With no core: E_core is nuclear repulsion alone and h_eff is h in the
+/// active basis, the five against the dense formula over the run's own B.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn with_no_core_the_active_space_integrals_are_the_dense_formula_over_b() {
+    let plan = run(Some(0), false);
+    let s = &plan.bus().shared;
+    let eri = plan.output(EriS);
+    let (b, _) = eri.manager.b_whole().expect("B is read back");
+    let want = host_quantities(&s.dims, &s.basis, &b, &s.reference);
+    let probe = plan.output(Probe);
+    let got = probe.got.as_ref().expect("the probe ran");
+    assert_eq!(
+        got.e_core.to_bits(),
+        s.reference.e_nuc.to_bits(),
+        "with no core, E_core is E_nuc"
+    );
+    check(
+        "with no core, against the formula over B",
+        got,
+        &want,
+        B_BAR,
+    );
+}
+
+/// At `[eri] mem_per_gpu`'s least the call accepts, the five against the
+/// dense formula over the run's own B and against PySCF.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_its_least_memory_the_active_space_integrals_are_the_formula_and_pyscfs() {
+    let plan = run(None, true);
+    let s = &plan.bus().shared;
+    let eri = plan.output(EriS);
+    let (b, _) = eri.manager.b_whole().expect("B is read back");
+    let want = host_quantities(&s.dims, &s.basis, &b, &s.reference);
+    let probe = plan.output(Probe);
+    let got = probe.got.as_ref().expect("the probe ran");
+    println!(
+        "[eri] mem_per_gpu = {:?}: resident rows {:?}, widths {} and {}",
+        s.mem_per_gpu,
+        eri.manager.resident_rows(),
+        eri.manager.width(),
+        eri.manager.jk_width()
+    );
+    assert!(
+        eri.manager.resident_rows().iter().all(|&rows| rows == 0),
+        "at its least memory no row of B is resident"
+    );
+    check(
+        "at its least memory, against the formula over B",
+        got,
+        &want,
+        B_BAR,
+    );
+    check(
+        "at its least memory, against PySCF",
+        got,
         &s.reference.want,
         PYSCF_BAR,
     );
