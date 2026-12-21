@@ -271,7 +271,7 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    `Σ_Q B_Q G_Q` (#2428).
 
 The response part's own arithmetic is BLAS on gpu0: the MO carries, B as
-one geam, one dgmm and one axpy over a batch, and the closing products
+one geam, one dgmm and one geam over a batch, and the closing products
 over the occupied blocks.
 
 ### The solver

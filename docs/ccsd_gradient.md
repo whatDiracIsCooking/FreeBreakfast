@@ -389,7 +389,7 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | Held | Bar | From | Issue |
 |---|---|---|---|
 | The gradient against the Richardson difference of the same energy, h = 1e-3 and 2e-3 bohr | 1e-7 hartree/bohr | the DF-MP2 gradient's ([`mp2_gradient.md`](mp2_gradient.md), "The bars"): the difference's truncation is under 1e-10, and each energy's convergence, 1e-11 Eh, over h is 1e-8 | #3171 (the dense script), #3172 (the references), #3180 |
-| λ against PySCF's `solve_lambda` on the same fitted integrals, mapped by "The decisions"' normalisation; D against `make_rdm1` | 1e-8 in the largest element | PySCF's stopping point | #3171, #3174, #3175 |
+| λ against PySCF's `solve_lambda` on the same fitted integrals, mapped by "The decisions"' normalisation; D against `make_rdm1` | 1e-8 on each of λ's norms, D's in the largest element | PySCF's stopping point | #3171, #3174, #3175 |
 | The energy identity | 1e-10 Eh | the amplitudes' and Λ's convergence, each first order in the identity | #3171, #3175 |
 | `F^g − F^gᵀ` on the active-occupied and virtual-virtual blocks | 1e-9 | Λ's convergence, 1e-9 | #3171, #3175 |
 | The sum over atoms, per axis | 1e-8 | translational invariance by the arithmetic alone, the energy's noise over h | #3171, #3180 |

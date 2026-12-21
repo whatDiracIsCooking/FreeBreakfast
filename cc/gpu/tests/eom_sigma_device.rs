@@ -8,7 +8,7 @@
 //! both held and up from the host slabs; and on two of one card at a
 //! sigma's least, every phase streamed and dealt by task. Each run is a bus of its
 //! own, two probe steps on every GPU: the turn's σ
-//! (`fb_cc::common::solve::Sigma`), and the CCSD iteration's own residual
+//! (`fb_cc::eom::solve::Sigma`), and the CCSD iteration's own residual
 //! turn at `t ± h R`. Moved from `fb-steps`' `eom/right/tests.rs` with the
 //! turn (#3676).
 //!
