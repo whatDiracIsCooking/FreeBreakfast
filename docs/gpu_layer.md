@@ -871,12 +871,16 @@ GPUs onto one of them.
   The copies' lengths are always-on contracts too: the device end sets a
   copy's length, so `upload` reads the head of a longer host end,
   `download` writes the head of a longer one, and `copy_device` writes the
-  head of a longer destination.
+  head of a longer destination. `copy_2d`, a column-major matrix copied
+  between two leading dimensions, holds each end to the matrix's extent
+  at its own leading dimension, each leading dimension to at least the
+  rows.
 - **The host end of a copy is a `HostSlice`, handed over by value, and
   the copy's `Pending` holds it until its wait.** The scope: only the
   host end of a host↔device copy has a `Pending`, and only for that copy.
-  Device buffers never do: kernels, `copy_device` and `fill` take them by
-  `&` or `&mut`, and the step-end sync keeps them alive. Order from one
+  Device buffers never do: kernels, `copy_device`, `copy_2d` and `fill`
+  take them by `&` or `&mut`, and the step-end sync keeps them alive.
+  Order from one
   stream to another is a `ForkStream`'s fork or join, never a `Pending`.
   The reason: an asynchronous copy keeps a raw pointer into host memory
   after the call returns, so a borrow that ended with the call would let
