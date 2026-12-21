@@ -32,6 +32,10 @@
 //!   sigmas of the solve every sweep's active vectors of every root), not
 //!   a solve a root: `docs/rules/mcscf.md`'s row for the batched
 //!   response.
+//! - **At x_o = 0 the coupled product makes no J/K pass** (#3593, the
+//!   block solve's w and gaps): on (0, x_c, Θ) the manager's passes do not
+//!   move, and its orbital rows are (x, x_c, Θ)'s less each column's H x
+//!   alone within the block's 1e-12 of the larger's largest element.
 //! - **The one-hot product is root I's own Hessian** (each root of the
 //!   unequal case): H at root I's RDMs and Fock, H̃ at the average's
 //!   weights moved to e_I (`at_weights`), its coupled product at (x, 0, 0)
@@ -371,6 +375,10 @@ struct Got {
     y_o: Vec<f64>,
     y_c: Vec<f64>,
     y_theta: Vec<f64>,
+    /// The coupled product's orbital rows at (0, x_c, Θ), and the J/K
+    /// passes it made.
+    zero_y_o: Vec<f64>,
+    zero_passes: usize,
     /// Root I's, at the unequal case.
     one_hot: Vec<OneHot>,
     /// What H̃'s product on the coupled columns cost its CI response.
@@ -818,10 +826,33 @@ impl Step<Run> for Probe {
                         &mut y_theta,
                     ),
                 )?;
+                (got.y_o, staging) = download(held, &out.y_o, COUPLED * count, staging)?;
+                (got.y_c, staging) = download(held, &out.y_c, ci, staging)?;
+
+                // The same product at x_o = 0, past the block's columns in
+                // `output`: its orbital rows H_oc x_c, with no J/K pass.
+                let mut zero = part_mut(&mut out.output, wide, COUPLED * count);
+                held.gpu(0).stream().zero(&mut zero)?;
+                let mut rows = vec![0.0; COUPLED * n_theta];
+                let passes = manager.passes();
+                relaxed.apply_coupled(
+                    held,
+                    COUPLED,
+                    (
+                        &part(&zero, 0, COUPLED * count),
+                        &part(&out.x_c, 0, ci),
+                        &theta,
+                    ),
+                    (
+                        &mut part_mut(&mut out.y_o, 0, COUPLED * count),
+                        &mut part_mut(&mut out.y_c, 0, ci),
+                        &mut rows,
+                    ),
+                )?;
+                got.zero_passes = manager.passes() - passes;
+                (got.zero_y_o, staging) = download(held, &out.y_o, COUPLED * count, staging)?;
             }
             (got.relaxed, staging) = download(held, &out.output, COUPLED * count, staging)?;
-            (got.y_o, staging) = download(held, &out.y_o, COUPLED * count, staging)?;
-            (got.y_c, staging) = download(held, &out.y_c, ci, staging)?;
             got.y_theta = y_theta;
 
             // Root I's own: at the first case, each root at one-hot
@@ -1106,7 +1137,26 @@ fn the_block_and_the_coupled_product_are_the_relaxed_hessians() {
                 gap <= ELIMINATION_BAR * scale,
                 "{name} column {j}: the coupled product's orbital rows are off H̃x by {gap:e}"
             );
+
+            // At x_o = 0 the orbital rows lose H x and nothing else.
+            let hx = &got.single[j * count..][..count];
+            let zero = &got.zero_y_o[j * count..][..count];
+            let lost: Vec<f64> = y_o.iter().zip(zero).map(|(y, z)| y - z).collect();
+            let scale = largest(y_o).max(largest(hx));
+            let gap = off(&lost, hx);
+            println!(
+                "{name} column {j}: the orbital rows at x_o = 0 off (x, x_c, Θ)'s less Hx \
+                 {gap:.2e} of {scale:.4e} (bar {BLOCK_BAR:.0e} relative)"
+            );
+            assert!(
+                gap <= BLOCK_BAR * scale,
+                "{name} column {j}: the orbital rows at x_o = 0 are off by {gap:e}"
+            );
         }
+        assert_eq!(
+            got.zero_passes, 0,
+            "{name}: the coupled product at x_o = 0 made J/K passes"
+        );
 
         // Root I's one-hot product against the committed difference.
         for (root, oh) in got.one_hot.iter().enumerate() {
