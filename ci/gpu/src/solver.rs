@@ -17,7 +17,10 @@
 //! spin lay too far below for λ to lift. S² is one gather a row over the
 //! row's α links and each one's β partner, read by its position in the β
 //! list ([`crate::strings`] fixes that order), so it needs no table of its
-//! own ([`Solving::spin_square`]).
+//! own ([`Solving::spin_square`]). The penalty is [`penalize`], added
+//! after each sigma, the one place λ is applied: an operator over the same
+//! sector outside the solve takes it there too (`docs/rasscf.md`, "The
+//! decisions", the response over a restricted space).
 //!
 //! **A singlet sector runs on [`Layout::Symmetric`]**, `N_α = N_β` over
 //! one set for both spins: every vector of even S is symmetric under the
@@ -219,8 +222,7 @@ impl Solver {
                 "ci solve: {n_roots} roots asked of a space of {length}"
             )));
         }
-        let two_sz = na as f64 - nb as f64;
-        let two_s = two_sz.abs();
+        let (constant, target) = spin(na, nb);
         let shape = Shape {
             n,
             layout,
@@ -230,8 +232,8 @@ impl Solver {
             dim: sigma.dim(Layout::Full),
             strings: alpha.count(),
             restricted,
-            constant: 0.25 * two_sz * (two_sz + 2.0) + nb as f64,
-            target: 0.25 * two_s * (two_s + 2.0),
+            constant,
+            target,
         };
         let subspace = length.min(16 * n_roots);
         let davidson = Davidson::new(device, pinned, length, shape.k, subspace, lwork)?
@@ -409,17 +411,7 @@ impl Solving<'_> {
         let op = |held: &mut Held<'_>, input: &Part<'_, f64>, output: &mut PartMut<'_, f64>| {
             let gpu = &*held.gpu(GPU0);
             sigma.apply(gpu, alpha, beta, shape.layout, input, output, scratch)?;
-            launch::spin_square(
-                gpu,
-                n,
-                (alpha, beta),
-                (symmetric, shape.restricted),
-                (shape.constant, shape.target, PENALTY),
-                true,
-                input.len() / length,
-                input,
-                output,
-            )
+            penalize(gpu, sigma, (alpha, beta), shape.layout, input, output)
         };
         #[allow(
             clippy::disallowed_macros,
@@ -527,6 +519,63 @@ impl Solving<'_> {
             y,
         )
     }
+}
+
+/// `y += λ (S² − S(S+1)) x` for the block `x` of whole vectors in
+/// `layout` over `alpha` and `beta`, the sector `sigma` is over (over its
+/// restricted space when it is over one), on gpu0's stream: the module's
+/// penalty, λ and S the solve's own, added after a sigma. It leaves a
+/// vector of spin S where it is and lifts every higher spin by at least
+/// 2λ, so an operator `H − E` over the sector, the solve's or another's
+/// (fb-mcscf's CI response over a restricted space), is positive off the
+/// states of spin S below E. The library's
+/// [`fb_ci_spin_square`](crate::fb_ci_spin_square), accumulating.
+///
+/// # Errors
+/// The launch's failure.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), beta.n_orbitals()),
+    "the two sets span the same orbitals"
+)]
+#[debug_requires(
+    eq!(x.len() % sigma.dim(layout), 0) && eq!(y.len(), x.len()),
+    "x and y are blocks of whole vectors"
+)]
+#[debug_requires(
+    sigma.over(0, 0).is_none() || alpha.dimensions().is_some_and(|d| d[0] == sigma.dim(layout)),
+    "over a restricted space, alpha carries its tables"
+)]
+pub fn penalize(
+    gpu: &GpuResources,
+    sigma: &Sigma,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    layout: Layout,
+    x: &impl DeviceSlice<f64>,
+    y: &mut impl DeviceSliceMut<f64>,
+) -> fb_core::error_handling::Status {
+    let (constant, target) = spin(alpha.n_electrons(), beta.n_electrons());
+    launch::spin_square(
+        gpu,
+        alpha.n_orbitals(),
+        (alpha, beta),
+        (layout == Layout::Symmetric, sigma.over(0, 0).is_some()),
+        (constant, target, PENALTY),
+        true,
+        x.len() / sigma.dim(layout),
+        x,
+        y,
+    )
+}
+
+/// S²'s constant `S_z (S_z + 1) + N_β` and S(S+1), at `N_α` and `N_β`
+/// electrons, S the sector's lowest spin `|N_α − N_β| / 2`.
+fn spin(na: usize, nb: usize) -> (f64, f64) {
+    let two_sz = na as f64 - nb as f64;
+    let two_s = two_sz.abs();
+    (
+        0.25 * two_sz * (two_sz + 2.0) + nb as f64,
+        0.25 * two_s * (two_s + 2.0),
+    )
 }
 
 /// The indices of the `count` lowest of `values`, ascending in value and

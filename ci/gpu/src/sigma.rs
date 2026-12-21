@@ -459,7 +459,7 @@ impl Sigma<'_> {
 
     /// Which of the α copy's spaces a launch's rows and read vector are
     /// over, `(rows, read)`, or `None` for the plain layout.
-    fn over(&self, rows: usize, read: usize) -> Option<(usize, usize)> {
+    pub(crate) fn over(&self, rows: usize, read: usize) -> Option<(usize, usize)> {
         self.space.map(|_| (rows, read))
     }
 

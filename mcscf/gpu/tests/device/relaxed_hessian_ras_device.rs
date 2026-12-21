@@ -21,6 +21,22 @@
 //! guard, to the difference's truncation, F's rounding, the CI's residual
 //! over its gap (the averaged roots', and the fixture's `ci_gap` to the
 //! first root past them) and the response's 1e-8.
+//!
+//! **The response at the start** (#4556): at `nh3_631g_ras121_sa2`'s SCF
+//! orbitals, the RASCI's two singlets the fixture's `rasci` roots,
+//! triplets lie below the averaged root 1, and the full layout holds them.
+//! One run applies H̃, its response carrying the CI solver's spin penalty,
+//! to two unit directions, g there (the fixture's `start.pairs`) and a
+//! seeded one, and to every unit vector: each response converging to its
+//! 1e-8 is the run's not failing (`pcg`'s `Divergence` or
+//! `MaxIterationsExceeded` fails it), the roots are held to the fixture's
+//! at 1e-8 hartree, and every product is finite. Away from a minimum H̃
+//! need not be positive, nor is there a difference to hold it to. These
+//! undeflated products converge without the penalty too: the loop's
+//! failure, `p·Ap < 0` on its first step, came through its deflated
+//! response, whose harvest keeps the lowest Ritz directions of an
+//! indefinite operator, and that path is the loop's to check
+//! (`fb_mcscf::solve`, #3475).
 
 #![allow(
     clippy::disallowed_macros,
@@ -29,7 +45,9 @@
 )]
 
 use crate::common::fd;
-use crate::relaxed_hessian_device::{Case, Reference, STEP, check, data, references, run};
+use crate::relaxed_hessian_device::{
+    Case, ENERGY_BAR, Probe, Reference, STEP, check, data, references, run,
+};
 
 /// This file's references, and what they were taken at.
 const TEST: &str = "relaxed_hessian_ras_device";
@@ -66,16 +84,37 @@ fn numbers(v: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
+/// The seed of the start's second direction, over every pair; its first
+/// is g there, the loop's first step's.
+const START_SEED: u64 = 0x4556_0002;
+/// The case taken at its start, the SCF's orbitals.
+const START: &str = "nh3_631g_ras121_sa2";
+
+/// Where a case's orbitals and roots are taken.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// The RASSCF minimum's, with the directions of the difference.
+    Minimum,
+    /// The SCF's, the fixture's RASCI roots there; the directions g
+    /// there, unit, and a seeded one over every pair.
+    Start,
+}
+
 /// The two cases' minima: their orbitals, in the tree's AO order, and
 /// roots; the directions over their pairs.
 fn reference() -> Reference {
+    reference_at(&CASES, At::Minimum)
+}
+
+/// The cases `names` of the fixture at `at`, over the first's space.
+fn reference_at(names: &[&str], at: At) -> Reference {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("rasscf_df.json")).expect("the fixture"),
     )
     .expect("the fixture");
     let all = doc["cases"].as_array().expect("cases");
     let find = |name: &str| all.iter().find(|c| c["name"] == name).expect("the case");
-    let first = find(CASES[0]);
+    let first = find(names[0]);
     let size = |key: &str| first[key].as_u64().expect("a size") as usize;
     let sizes = |key: &str| -> Vec<usize> {
         (first[key].as_array().expect("sizes").iter())
@@ -95,7 +134,7 @@ fn reference() -> Reference {
             )
         })
         .collect();
-    let xyz = format!("{}\n{}\n{}\n", rows.len(), CASES[0], rows.join("\n"));
+    let xyz = format!("{}\n{}\n{}\n", rows.len(), names[0], rows.join("\n"));
     let molecule = fb_io::xyz::parse_xyz(&xyz, 0, 1).expect("the molecule");
     let nelec = sizes("nelec");
     let mut reference = Reference {
@@ -122,18 +161,33 @@ fn reference() -> Reference {
     {
         over_crossing[at] = v;
     }
-    let directions = vec![over_crossing, fd::direction(DIRECTIONS[1], pairs.count())];
-    reference.cases = CASES
+    let directions = match at {
+        At::Minimum => vec![over_crossing, fd::direction(DIRECTIONS[1], pairs.count())],
+        At::Start => Vec::new(),
+    };
+    reference.cases = names
         .iter()
         .map(|name| {
             let case = find(name);
             assert_eq!(case["basis"], "6-31g");
             assert_eq!(case["aux_basis"], "cc-pvdz-jkfit");
             assert_eq!(case["ras"], first["ras"], "{name}: one space");
-            let minimum = &case["minimum"];
-            let roots = minimum["roots"].as_array().expect("roots");
+            let (point, c, roots, next_gap) = match at {
+                At::Minimum => {
+                    let minimum = &case["minimum"];
+                    let gap = minimum["ci_gap"].as_f64().expect("the gap");
+                    (minimum, &minimum["c"], &minimum["roots"], gap)
+                }
+                At::Start => (
+                    &case["start"],
+                    &case["c"],
+                    &case["rasci"]["roots"],
+                    f64::INFINITY,
+                ),
+            };
+            let roots = roots.as_array().expect("roots");
             assert_eq!(
-                minimum["pairs"].as_array().expect("pairs").len(),
+                point["pairs"].as_array().expect("pairs").len(),
                 pairs.count(),
                 "{name}: the fixture's pairs are the tree's"
             );
@@ -144,13 +198,26 @@ fn reference() -> Reference {
                     .iter()
                     .map(|r| r["energy"].as_f64().expect("an energy"))
                     .collect(),
-                c: column_major(&minimum["c"]),
+                c: column_major(c),
                 ci: roots
                     .iter()
                     .flat_map(|r| numbers(&r["ci"]["values"]))
                     .collect(),
-                next_gap: minimum["ci_gap"].as_f64().expect("the gap"),
-                directions: directions.clone(),
+                next_gap,
+                directions: match at {
+                    At::Minimum => directions.clone(),
+                    At::Start => {
+                        // `start.pairs`: `[p, q, g_pq, …]` in the tree's order.
+                        let g: Vec<f64> = (point["pairs"].as_array().expect("pairs").iter())
+                            .map(|row| row[2].as_f64().expect("g"))
+                            .collect();
+                        let norm = g.iter().map(|v| v * v).sum::<f64>().sqrt();
+                        vec![
+                            g.iter().map(|v| v / norm).collect(),
+                            fd::direction(START_SEED, pairs.count()),
+                        ]
+                    }
+                },
             }
         })
         .collect();
@@ -184,5 +251,37 @@ fn writes_the_difference_references() {
         TEST,
         &TAKEN,
         &references(&plan, |p, m| (p - m) / (2.0 * STEP)),
+    );
+}
+
+/// The response over the space at `nh3_631g_ras121_sa2`'s SCF orbitals, a
+/// triplet below its averaged root 1: H̃ on g there and a seeded unit
+/// direction and every unit vector, each response converged to 1e-8 (the run's not
+/// failing), the roots the fixture's RASCI at 1e-8 hartree, every product
+/// finite.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_response_at_the_scf_orbitals_is_positive_off_the_roots() {
+    let plan = run(reference_at(&[START], At::Start), false);
+    let r = &plan.bus().shared.reference;
+    let (case, got) = (&r.cases[0], &plan.output(Probe).got[0]);
+    for (root, (e, want)) in got.energies.iter().zip(&case.energies).enumerate() {
+        let off = (e - want).abs();
+        println!(
+            "{START} at the SCF's orbitals, root {root}: E {e:.12}, off the fixture {off:.2e}"
+        );
+        assert!(off <= ENERGY_BAR, "{START} root {root} is off by {off:e}");
+    }
+    for (j, hx) in got.products.iter().enumerate() {
+        let largest = hx.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        println!("{START} direction {j}: max |H̃x| {largest:.4e}");
+        assert!(
+            hx.iter().all(|v| v.is_finite()),
+            "{START} direction {j}: H̃ x is finite"
+        );
+    }
+    assert!(
+        got.full.iter().all(|v| v.is_finite()),
+        "{START}: H̃ over every unit vector is finite"
     );
 }

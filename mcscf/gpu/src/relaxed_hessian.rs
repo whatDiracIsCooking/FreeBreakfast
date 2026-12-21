@@ -75,6 +75,13 @@
 //! otherwise, and always over a restricted space of more than one block
 //! (`docs/rasscf.md`, "The decisions"), whose sigma, solve and RDMs run
 //! over the space's determinants alone ([`Response::restricted`]).
+//! There H₀, in step 3's solve, the roots' residuals and the coupled product's CI
+//! rows carries the CI solver's spin penalty λ (S² − S(S+1))
+//! ([`fb_ci::solver::penalize`]), which the symmetric layout's sector made
+//! needless: the full layout holds the triplets of a singlet's sector, and
+//! with one below an averaged root and a preconditioner that is not
+//! spin-free, `P (H₀ − E_r) P` is indefinite off the roots (#4556). The
+//! roots are of spin S and H′ keeps spin, so the response is unchanged.
 //! Every product is fp64: [`Sigma`]'s `apply` takes no precision, so an
 //! operator over it has its fp64 product alone, and asked for fp32 this
 //! one gives that.
@@ -142,6 +149,7 @@
 use contracts::debug_requires;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans, pack, unpack};
+use fb_ci::solver::penalize;
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
@@ -197,6 +205,10 @@ struct Shape {
     /// `[n_act, 0, 0]`, a RAS's `[n1, n2, n3]` ([`Pairs::with_subspaces`]).
     active: [usize; 3],
     layout: CiLayout,
+    /// Whether the CI's operator carries the solver's spin penalty: over a
+    /// restricted space of more than one block, whose full layout does not
+    /// keep a singlet's response out of the triplets.
+    penalized: bool,
     /// A CI vector's length in the layout.
     length: usize,
     /// The α set's strings, the symmetric layout's m.
@@ -433,6 +445,7 @@ impl Response {
             n_act,
             active,
             layout,
+            penalized: extended.is_some(),
             length,
             strings: alpha.count(),
             roots: n_roots,
@@ -682,6 +695,9 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             &mut t.sigma_scratch,
             energies,
         )?;
+        if s.penalized {
+            penalize(gpu, sigma, (alpha, beta), s.layout, &t.c, &mut t.drift)?;
+        }
         off_roots(
             gpu,
             (&t.c, &mut t.projection),
@@ -971,7 +987,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         if !solved.is_empty() {
             let solve = Solve {
                 step: "the CI-relaxed Hessian's CI rows",
-                sigma: (sigma, alpha, beta, layout),
+                sigma: (sigma, alpha, beta, layout, s.penalized),
                 energies,
                 tolerance: stop,
             };
@@ -1208,6 +1224,9 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 sigma_scratch,
                 &[energies[v % r]],
             )?;
+        }
+        if s.penalized {
+            penalize(gpu, sigma, (alpha, beta), layout, &xc, &mut y)?;
         }
         // Θ's part along the roots, X_r += Σ_s Θ_sr c_s, and its exact
         // image Y_r += Σ_s (E_s − E_r) Θ_sr c_s: one gemm of C by the k
@@ -1662,7 +1681,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         if !solved.is_empty() {
             let solve = Solve {
                 step: "the CI-relaxed Hessian's response",
-                sigma: (sigma, alpha, beta, layout),
+                sigma: (sigma, alpha, beta, layout, s.penalized),
                 energies: self.energies,
                 tolerance,
             };
@@ -1716,7 +1735,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                             )?;
                             shifted(
                                 gpu,
-                                (sigma, alpha, beta, layout),
+                                (sigma, alpha, beta, layout, s.penalized),
                                 (&*c, &*drift),
                                 (&mut *projection, &mut *sigma_scratch),
                                 (self.energies, &|_| root),
@@ -1876,11 +1895,13 @@ enum Deflating {
 /// a sweep's two reads and each H₀ product are the block's, not a root's.
 struct Solve<'s> {
     step: &'s str,
+    /// H₀, its sets and layout, and whether the penalty is added.
     sigma: (
         &'s Sigma<'s>,
         &'s DeviceStringSet<'s>,
         &'s DeviceStringSet<'s>,
         CiLayout,
+        bool,
     ),
     energies: &'s [f64],
     /// The stop on each vector's true residual.
@@ -2008,7 +2029,9 @@ impl Solve<'_> {
 /// along the input's part on them, so that the preconditioner's steps
 /// along the roots leave the product as it is. E_r joins the sigma's
 /// constant ([`Sigma::apply_shifted`]), so the product rounds at the
-/// shifted operator's size, not the total energy's. `projection` is the
+/// shifted operator's size, not the total energy's. With `penalized`
+/// the solver's spin penalty λ (S² − S(S+1)) joins H₀ after the sigma
+/// ([`penalize`]), as it joins the roots' residuals. `projection` is the
 /// roots' overlaps' place.
 #[allow(
     clippy::too_many_arguments,
@@ -2016,11 +2039,12 @@ impl Solve<'_> {
 )]
 fn shifted(
     gpu: &GpuResources,
-    (sigma, alpha, beta, layout): (
+    (sigma, alpha, beta, layout, penalized): (
         &Sigma<'_>,
         &DeviceStringSet<'_>,
         &DeviceStringSet<'_>,
         CiLayout,
+        bool,
     ),
     (c, drift): (&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>),
     (projection, scratch): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
@@ -2044,6 +2068,11 @@ fn shifted(
             scratch,
             &[energies[root(i)]],
         )?;
+    }
+    // The solver's spin penalty, which the full layout over a restricted
+    // space needs to stay positive off the roots (#4556).
+    if penalized {
+        penalize(gpu, sigma, (alpha, beta), layout, input, output)?;
     }
     // The input's part along the roots, whose image is taken as zero.
     gpu.gemm(
