@@ -23,7 +23,11 @@
 //!    `X_tuvw = Σ_p κ_pT (pU|vw)`, and `h_eff′_tu = Σ_p (κ_pT F^I_pU +
 //!    κ_pU F^I_Tp) + Σ_p,i κ_pi (4 (pi|tu) − (pt|iu) − (pu|it))`, i core.
 //!    No J or K: every integral it takes has two active indices. E_core′
-//!    is left out: it multiplies c_r, which the projector removes.
+//!    is left out: it multiplies c_r, which the projector removes. p runs
+//!    over every orbital, the active ones among them, so a RASSCF's
+//!    active–active pairs across two subspaces ([`Response::restricted`],
+//!    `docs/rasscf.md`, "The pairs") are the one-index transform's terms a
+//!    CASSCF's κ leaves zero, and the same map.
 //! 2. **b_r = H′ c_r**, the second sigma (the caller's `response`) with
 //!    its integrals set to (0, h_eff′, (tu|vw)′), applied to the roots.
 //! 3. **δ_r = −(H₀ − E_r)⁻¹ (1 − c_r c_rᵀ) b_r.** Off every root, by
@@ -61,11 +65,16 @@
 //!    `γ_T = Σ_r w_r (⟨c_r|E|δ_r⟩ + ⟨δ_r|E|c_r⟩)`: half the difference of
 //!    the RDMs of `c + δ` and of `c − δ` at the weights, two
 //!    `fb_ci::rdm::rdm12` calls, then the adjoint of step 1's map on the
-//!    host, packed.
+//!    host, packed: the transition RDMs `⟨c_r|E|δ_r⟩ + ⟨δ_r|E|c_r⟩`, whose
+//!    active rows give the active–active pairs' rows over a restricted
+//!    space as they give the others.
 //!
 //! The CI runs on the layout the solver's roots are sought in: the
-//! symmetric one when `N_α = N_β`, so a solve over a singlet sector never
-//! meets a triplet below an excited root, the full one otherwise.
+//! symmetric one when `N_α = N_β` over a CAS, so a solve over a singlet
+//! sector never meets a triplet below an excited root, the full one
+//! otherwise, and always over a restricted space of more than one block
+//! (`docs/rasscf.md`, "The decisions"), whose sigma, solve and RDMs run
+//! over the space's determinants alone ([`Response::restricted`]).
 //! Every product is fp64: [`Sigma`]'s `apply` takes no precision, so an
 //! operator over it has its fp64 product alone, and asked for fp32 this
 //! one gives that.
@@ -133,7 +142,7 @@
 use contracts::debug_requires;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans, pack, unpack};
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
@@ -184,6 +193,9 @@ struct Shape {
     n_mo: usize,
     n_core: usize,
     n_act: usize,
+    /// The active subspaces' sizes in order, trailing ones 0: a CAS's
+    /// `[n_act, 0, 0]`, a RAS's `[n1, n2, n3]` ([`Pairs::with_subspaces`]).
+    active: [usize; 3],
     layout: CiLayout,
     /// A CI vector's length in the layout.
     length: usize,
@@ -203,9 +215,15 @@ impl Shape {
         }
     }
 
+    /// The pairs over the core and the active subspaces, [`Pairs::count`]'s
+    /// sum over the spaces `[s, t)` of `(t − s)(n_mo − t)`.
     fn count(&self) -> usize {
-        let (m, nc, a) = (self.n_mo, self.n_core, self.n_act);
-        nc * (m - nc) + a * (m - nc - a)
+        let (mut start, mut count) = (0, 0);
+        for size in std::iter::once(&self.n_core).chain(&self.active) {
+            start += size;
+            count += size * self.n_mo.saturating_sub(start);
+        }
+        count
     }
 }
 
@@ -326,7 +344,85 @@ impl Response {
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, k): (usize, usize),
     ) -> Response {
-        let layout = match alpha.n_electrons() == beta.n_electrons() {
+        Response::over(
+            (device, pinned),
+            sigma,
+            (alpha, beta),
+            None,
+            (n_mo, n_core, [n_act, 0, 0]),
+            (n_roots, k),
+        )
+    }
+
+    /// [`Response::new`]'s tenants over a restricted space
+    /// (`docs/rasscf.md`, "The space"): the roots of `sigma`, a
+    /// [`SigmaSpans::restricted`] over `alpha` and `beta` at `space` and
+    /// its `extended` space, and the products over the pairs of the active
+    /// orbitals split in order into the subspaces of `active`'s sizes,
+    /// RAS1, RAS2 and RAS3 ([`Pairs::with_subspaces`]), the active–active
+    /// pairs across two of them among them. The CI runs in the full layout
+    /// whenever the space is more than one block, and `rdm12`'s scratch
+    /// takes D over the extended space's rows. A space of one block over
+    /// two one-class sets and `active` of one subspace is `new`'s, its
+    /// layout and its sizes.
+    #[debug_requires(
+        le!(1, active.len()) && le!(active.len(), 3),
+        "one to three active subspaces"
+    )]
+    #[debug_requires(
+        le!(1, active.iter().sum::<usize>())
+            && le!(n_core + active.iter().sum::<usize>(), n_mo)
+            && le!(1, n_roots)
+            && le!(1, k),
+        "an active orbital, the spaces within n_mo, a root and a column"
+    )]
+    #[debug_requires(
+        eq!(alpha.n_orbitals(), active.iter().sum::<usize>())
+            && eq!(beta.n_orbitals(), active.iter().sum::<usize>()),
+        "the strings span the active orbitals"
+    )]
+    #[debug_requires(
+        le!(space.dimension(), extended.dimension()),
+        "the extended space holds the space"
+    )]
+    pub fn restricted(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        sigma: &SigmaSpans,
+        (alpha, beta): (&StringSet, &StringSet),
+        (space, extended): (&Space, &Space),
+        (n_mo, n_core, active): (usize, usize, &[usize]),
+        (n_roots, k): (usize, usize),
+    ) -> Response {
+        let mut sizes = [0; 3];
+        sizes[..active.len()].copy_from_slice(active);
+        // SigmaSpans::restricted's test: a sigma over a space unless the
+        // space is a CAS's one block.
+        let cas = alpha.classes().len() == 1 && beta.classes().len() == 1;
+        let rows = (!(cas && space.blocks().len() == 1)).then(|| extended.dimension());
+        Response::over(
+            (device, pinned),
+            sigma,
+            (alpha, beta),
+            rows,
+            (n_mo, n_core, sizes),
+            (n_roots, k),
+        )
+    }
+
+    /// The tenants of [`Response::new`] and [`Response::restricted`]:
+    /// `extended`, D's rows over a restricted space, `None` for a CAS's
+    /// plain sigma.
+    fn over(
+        (device, pinned): (&mut Layout, &mut Layout),
+        sigma: &SigmaSpans,
+        (alpha, beta): (&StringSet, &StringSet),
+        extended: Option<usize>,
+        (n_mo, n_core, active): (usize, usize, [usize; 3]),
+        (n_roots, k): (usize, usize),
+    ) -> Response {
+        let n_act = active.iter().sum();
+        let layout = match extended.is_none() && alpha.n_electrons() == beta.n_electrons() {
             true => CiLayout::Symmetric,
             false => CiLayout::Full,
         };
@@ -335,6 +431,7 @@ impl Response {
             n_mo,
             n_core,
             n_act,
+            active,
             layout,
             length,
             strings: alpha.count(),
@@ -370,7 +467,7 @@ impl Response {
             precondition: device.span((length * r).max(shape.full())),
             drift: device.span(length * r),
             sigma_scratch: device.span(sigma.scratch_len(layout)),
-            rdm_scratch: device.span(rdm::scratch_len(a, length)),
+            rdm_scratch: device.span(rdm::scratch_len(a, extended.unwrap_or(length))),
             pcg: Pcg::new(device, pinned, length, r * k),
             deflation: None,
             h_integrals: [m * m, m * m * a2, m * m * a2].map(|len| pinned.span(len)),
@@ -543,7 +640,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         "F^I is n_mo² and ppaa and papa n_mo² n_act²"
     )]
     #[debug_requires(
-        eq!(roots.len(), t.shape.roots * alpha.strings().len() * beta.strings().len()),
+        eq!(roots.len(), t.shape.roots * t.shape.full()),
         "the roots are R vectors in the full layout"
     )]
     #[debug_requires(
@@ -564,7 +661,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         t: &'a mut Responding<'t>,
     ) -> Result<Self> {
         let s = t.shape;
-        let pairs = Pairs::new(s.n_mo, s.n_core, s.n_act)?;
+        let pairs = Pairs::with_subspaces(s.n_mo, s.n_core, &s.active)?;
         let gpu = held.gpu(GPU0);
         match s.layout {
             CiLayout::Symmetric => pack(gpu, s.strings, s.roots, &roots, &mut t.c)?,
