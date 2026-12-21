@@ -406,7 +406,9 @@ variant. It does not check the container `name` field.
   `gpu devices` section over the enumeration. **A card can also wedge mid-run**
   (gfx1200, #477): suspect the card before the case, and rerun on the other
   backend.
-- **The push gate has a budget: under five minutes on a busy card.**
+- **The push gate has a budget: 300 s of test run on an idle card**, the
+  build timed apart; past it is a warning, not a failure (`docs/testing.md`
+  "Gates").
 
 ### The one portability hole no tier sees
 
