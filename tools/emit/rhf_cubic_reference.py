@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write the references the DF-RHF cubic force constants' device test
-reads (`steps/tests/cubic_device.rs`, #2807): Richardson central
+reads (`steps/tests/device/cubic_device.rs`, #2807): Richardson central
 differences of this tree's own analytic DF-RHF Hessian, the
 `free-breakfast` binary's `[scf]` with `[hessian]` at displaced
 geometries (`docs/cubic.md`, "The decisions", "The bars").
@@ -63,7 +63,7 @@ differenced one, `max |E[x, y, z] − E[y, x, z]|`, under twice the bound
 (each element within it of a symmetric tensor), and its sum over the
 atoms on the differenced index, `max |Σ_A E[3A + k, y, z]|`, under
 `n_atom` times the bound (translating the molecule moves no Hessian).
-`steps/tests/cubic_reference_guard.rs` holds both again on the committed
+`steps/tests/host/cubic_reference_guard.rs` holds both again on the committed
 files.
 
 **The guard.** `inputs.hash` is FNV-1a (64-bit) over this script's bytes,
@@ -75,8 +75,12 @@ Hessian, at the stored `xyz` and `config` with `[cubic]`,
 is held to first, within `epsilon`: a change to the chain the reference
 has not seen.
 
-Run on the RTX 3080 (CUDA, `build-cuda`) holding its lock, the binary
-built release:
+Run on a card holding its lock, the binary built release against that
+backend's library, here CUDA's; the HIP build's is `hip`'s preset, the
+cargo build under `FB_RUST_BUILD_DIR=build-hip` with `--target-dir
+target/hip`, and this script's `--binary target/hip/release/free-breakfast`.
+The provenance's command names the backend whose runtime named the run's
+card, and the binary when it is not the default:
 
     cmake --preset cuda && cmake --build --preset cuda
     cargo build --release --locked -p fb-steps --bin free-breakfast
@@ -111,8 +115,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "steps" / "tests" / "data"
 STEM = "cubic_reference"
 COMMAND = (
-    "bash -c '. devtools/lib.sh && with_gpu_card cuda uv run --frozen "
-    "--group tools python tools/emit/rhf_cubic_reference.py'"
+    "bash -c '. devtools/lib.sh && with_gpu_card {backend} uv run --frozen "
+    "--group tools python tools/emit/rhf_cubic_reference.py{binary}'"
 )
 # Angstrom per bohr, CODATA 2018: the inverse of fb_core::constants'
 # BOHR_PER_ANGSTROM, which the xyz reader multiplies by.
@@ -328,6 +332,16 @@ def inputs_hash(cases: dict) -> tuple[list[str], str]:
     return files, fnv1a64(chunks)
 
 
+def backend(card: str) -> str:
+    """The `with_gpu_card` backend that ran on `card`, the runtime's name of
+    it (the run's `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA
+    card, and the tree's HIP build (ROCm) an AMD one (#4363)."""
+    for vendor, name in (("NVIDIA", "cuda"), ("AMD", "hip")):
+        if vendor in card:
+            return name
+    raise SystemExit(f"no backend of the tree runs on {card!r}")
+
+
 def git(*args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=ROOT, check=True, capture_output=True, text=True
@@ -373,7 +387,12 @@ def main() -> None:
     files, digest = inputs_hash(out["cases"])
     out["inputs"] = {"files": files, "hash": digest}
     out["provenance"] = {
-        "command": COMMAND,
+        "command": COMMAND.format(
+            backend=backend(card),
+            binary=""
+            if args.binary == parser.get_default("binary")
+            else f" --binary {args.binary.resolve().relative_to(ROOT)}",
+        ),
         "card": card,
         "revision": git("rev-parse", "--short=12", "HEAD"),
     }
