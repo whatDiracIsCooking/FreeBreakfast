@@ -92,6 +92,13 @@
 //!   store's blocks, each GPU a run of the aux rows streamed from the host,
 //!   with [`EriManager::mo_product_least`] the plan's question
 //!   (`docs/hessian.md`, "The CPHF's product from the MO store").
+//! - [`EriManager::kept_exchange_blocks`] and
+//!   [`EriManager::kept_exchange_product`]: the inner CPHF's operator,
+//!   the exchange kept for the localized occupied pairs past τ, its blocks
+//!   built from the MO store into a caller's buffer a GPU and applied in
+//!   `f32` ([`KeptExchange`]), with [`EriManager::kept_exchange_len`] and
+//!   [`EriManager::kept_exchange_least`] the plan's questions
+//!   (`docs/hessian.md`, "The kept exchange").
 //! - [`EriManager::active_space`]: the active-space integrals of a set of
 //!   orbitals, E_core, h_eff, (tu|vw), ppaa and papa
 //!   ([`ActiveSpaceInto`]), from a J/K pass of the core, one of the
@@ -154,6 +161,9 @@ mod fragments;
 mod gradient;
 mod hessian;
 mod jk_derivative;
+mod kept_exchange;
+#[cfg(test)]
+mod kept_exchange_tests;
 mod lambda;
 mod lambda_derivative;
 mod lambda_stack;
@@ -188,6 +198,7 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, Store};
 pub use hessian::{CrossSide, HessianInto, Localized};
+pub use kept_exchange::KeptExchange;
 pub use manager::EriManager;
 pub use pass::pair_columns;
 pub use rhf_cubic::{CubicFitSpans, sum_splits};
