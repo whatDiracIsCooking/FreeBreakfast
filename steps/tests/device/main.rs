@@ -81,6 +81,7 @@ mod qd_nevpt2_gradient_and_nac_device;
 mod qd_nevpt2_gradient_device;
 mod qd_nevpt2_nac_device;
 mod qd_nevpt2_term_p_device;
+mod rasci_device;
 mod recorded_device;
 mod rohf_device;
 mod rohf_ediis_device;

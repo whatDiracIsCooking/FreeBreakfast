@@ -39,6 +39,7 @@ mod nevpt2_gradient_host;
 mod nevpt2_hessian_host;
 mod nevpt2_host;
 mod property_traits_host;
+mod rasci_host;
 mod scf_files_host;
 mod stability_host;
 mod step_files_host;

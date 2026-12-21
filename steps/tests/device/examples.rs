@@ -65,7 +65,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 48] = [
+const EXAMPLES: [&str; 49] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -114,6 +114,7 @@ const EXAMPLES: [&str; 48] = [
     "qd_nevpt2_hessian.toml",
     "qd_nevpt2_dw_hessian.toml",
     "nevpt2_hessian.toml",
+    "rasci.toml",
 ];
 
 /// `examples/<file>`.
@@ -932,6 +933,61 @@ fn casci_example() {
     for k in 0..3 {
         let trace: f64 = (0..4).map(|t| rdm1.data[k + 15 * t]).sum();
         assert!((trace - 4.0).abs() <= 1e-12, "root {k}: tr γ = {trace}");
+    }
+}
+
+/// The RASCI example: its SCF energy the reference's at the DF-RHF's bar,
+/// `rasci.json`'s
+/// two roots `fb-mcscf`'s `rasscf_df.json` RASCI roots of the same water
+/// and space (its two-root case's) at the CASCI's bar, 1e-8 hartree, with
+/// the spec beside the space, and `rasci_rdm1.npy` the two roots' 1-RDMs,
+/// each of trace `nelecas` within 1e-12.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// `rasci_device.rs`' `the_rasci_gives_the_references_roots` is its fast
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn rasci_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (reference["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "h2o_631g_ras222_sa2")
+        .expect("the example's water is in the reference");
+    let dir = ran("example_rasci", "rasci.toml");
+    // `energy_at_bar` reads cc-pVDZ's 24 AOs; this water is 6-31G's 13.
+    let scf: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
+    let miss = (scf["energy"].as_f64().unwrap() - case["scf_energy"].as_f64().unwrap()).abs();
+    assert!(miss <= ENERGY_BAR, "the SCF's |dE| = {miss:e}");
+    let text = std::fs::read_to_string(dir.join("rasci.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("rasci.json parses");
+    println!("rasci.json: {text}");
+    let ras: Vec<u64> = (json["ras"].as_array().unwrap().iter())
+        .map(|n| n.as_u64().unwrap())
+        .collect();
+    assert_eq!(ras, [2, 2, 2], "{text}");
+    assert_eq!(
+        (json["max_holes"].as_u64(), json["max_electrons"].as_u64()),
+        (Some(2), Some(2))
+    );
+    let roots = case["rasci"]["roots"].as_array().unwrap();
+    let energies = json["energies"].as_array().unwrap();
+    assert_eq!(energies.len(), roots.len(), "{text}");
+    for (got, want) in energies.iter().zip(roots) {
+        let miss = (got.as_f64().unwrap() - want["energy"].as_f64().unwrap()).abs();
+        assert!(miss <= 1e-8, "|dE| = {miss:e}: {text}");
+    }
+    let rdm1 = fb_io::npy::read_npy(&dir.join("rasci_rdm1.npy")).unwrap();
+    assert_eq!(rdm1.shape, [2, 6, 6], "two roots over six orbitals");
+    // Read in Fortran order: (k, t, t) at k + 2 t + 12 t.
+    for k in 0..2 {
+        let trace: f64 = (0..6).map(|t| rdm1.data[k + 14 * t]).sum();
+        assert!((trace - 6.0).abs() <= 1e-12, "root {k}: tr γ = {trace}");
     }
 }
 

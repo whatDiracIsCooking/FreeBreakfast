@@ -829,6 +829,7 @@ fn a_run_is_its_tables() {
             "qd_nevpt2_nac",
             format!("{scf} casscf nevpt2_response df_gradient nac"),
         ),
+        ("rasci", format!("{scf} rasci")),
         ("resources", scf.to_owned()),
         ("rhf", scf.to_owned()),
         ("rohf", scf.to_owned()),
