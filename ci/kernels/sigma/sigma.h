@@ -140,6 +140,60 @@ fb_launch_status fb_ci_sigma_from_g(wwr_stream stream, bool symmetric, int32_t n
                                     const fb_ci_space *space, double e_core, const double *c,
                                     const double *g, double *sigma);
 
+/// fb_ci_gather_d over rows row_begin to row_begin + rows - 1 of a string
+/// block rather than of the vector, for a G too big to hold for a whole one:
+/// the block is strings first to first + count - 1 of one spin, the beta
+/// with beta_major and else the alpha, against every string of the other,
+/// n_minor of them (n_alpha with beta_major, else n_beta), and its row r is
+/// major string first + r / n_minor against minor string r % n_minor. d is
+/// as fb_ci_gather_d's, rows x n_pairs at leading dimension rows, added to.
+/// With symmetric (beta_major false, n_alpha = n_beta = m) c is the packed
+/// triangle and a block row is a determinant of the unpacked vector, of
+/// either order, its links read through the mirror; D is of the unpacked c,
+/// unscaled. No space: a restricted space is not blocked.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n, an
+/// n_alpha or n_beta or a layout as fb_ci_gather_d refuses, beta_major with
+/// symmetric, a first below 0, a count below 1, a block that ends past its
+/// spin's strings or whose count n_minor rows pass 2^31 - 1, a negative
+/// alpha_per, beta_per, row_begin or rows, rows that end past the block's,
+/// or a null pointer; nothing for no rows; otherwise the launch's status.
+/// Launch errors only.
+fb_launch_status fb_ci_gather_d_block(wwr_stream stream, bool symmetric, bool beta_major, int32_t n,
+                                      int32_t n_alpha, int32_t n_beta, const uint64_t *alpha_links,
+                                      int32_t alpha_per, const uint64_t *beta_links,
+                                      int32_t beta_per, int32_t first, int32_t count,
+                                      int32_t row_begin, int32_t rows, const double *c, double *d);
+
+/// Add to sigma what the G of one string block (fb_ci_gather_d_block's,
+/// strings first to first + count - 1) serves, on stream, in doubles. g is
+/// the block's count n_minor rows x (n_pairs + 1), column-major at leading
+/// dimension count n_minor, its columns fb_ci_sigma_from_g's. A determinant
+/// (a, b)'s beta links reach (a, b'), so the block holding a serves them,
+/// and with them e_core c and the one-electron term; its alpha links reach
+/// (a', b), served by the block holding b. In the full layout an alpha
+/// block (beta_major false) adds the beta-link part to its own rows and a
+/// beta block the alpha-link part, one thread a block row. With symmetric
+/// G of (a', b) is G of its mirror (b, a'), so a block of the one set
+/// serves both parts, one thread a triangle row from (first, 0) on, each
+/// adding what the block serves it, times sqrt(2) off the diagonal. sigma,
+/// c's layout and length, is zero before the first block; once every block
+/// of the layout's passes has added (the full layout's alpha blocks and
+/// its beta blocks, the symmetric layout's blocks of its one set), it is
+/// fb_ci_sigma_from_g's sigma, the same terms summed in another order. One
+/// thread a row of sigma, each writing its own element alone.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for a shape, a
+/// block or a layout as fb_ci_gather_d_block refuses, a vector of more than
+/// 2^31 - 1 rows, or a null pointer; otherwise the launch's status. Launch
+/// errors only.
+fb_launch_status fb_ci_sigma_from_g_block(wwr_stream stream, bool symmetric, bool beta_major,
+                                          int32_t n, int32_t n_alpha, int32_t n_beta,
+                                          const uint64_t *alpha_links, int32_t alpha_per,
+                                          const uint64_t *beta_links, int32_t beta_per,
+                                          int32_t first, int32_t count, double e_core,
+                                          const double *c, const double *g, double *sigma);
+
 /// diag(H) of the n_alpha n_beta determinants, on stream, in doubles, by
 /// Slater-Condon's rule over each determinant's occupied spin orbitals,
 /// alpha ascending then beta ascending, i before j:

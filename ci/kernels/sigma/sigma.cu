@@ -2,9 +2,8 @@
 // gather of σ from G, the diagonal of H, the 1-RDM's unpacking, and the
 // symmetric layout's pack and unpack, with their launch wrappers (sigma.h).
 // The contraction G = D W between the two gathers is one gemm, on the
-// crate's side. Forked from cpp-final:src/ci/sigma/ci_sigma.cu, fp64 alone
-// and without its string blocks; one source for both backends -- nvcc under
-// CUDA, clang -x hip under HIP.
+// crate's side. Forked from cpp-final:src/ci/sigma/ci_sigma.cu, fp64 alone;
+// one source for both backends -- nvcc under CUDA, clang -x hip under HIP.
 //
 // Both gathers are one thread per row, walking the row's α links (its β
 // string held) and then its β links (its α string held). Adjacent threads are
@@ -21,6 +20,12 @@
 // the class-pair lookup of the space it reads, a target outside that space
 // skipped. The full layout is the restricted one's single block, and keeps its
 // own path, so a CAS's numbers do not move.
+//
+// Each gather also comes blocked, for a G too big to hold for a whole vector
+// (sigma.h's fb_ci_gather_d_block and fb_ci_sigma_from_g_block): a string
+// block is strings [first, first + count) of one spin against every string
+// of the other, and the σ gather takes from one block's G only the links that
+// block serves. A restricted space is not blocked.
 //
 // Under sigma.h's extern "C", enqueue-only launch wrappers (docs/gpu_layer.md,
 // "From bridge to C ABI"), so the status is the C ABI's wwr_get_last_error()
@@ -224,6 +229,129 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
+// A string block's row r: major string first + r / n_minor of the block's
+// spin (β with beta_major, else α) against minor string r % n_minor of the
+// other, as the determinant (a, b).
+__device__ void block_strings(const int32_t r, const int32_t first, const int32_t n_minor,
+                              const bool beta_major, int32_t &a, int32_t &b) {
+  const int32_t major = first + (r / n_minor);
+  const int32_t minor = r % n_minor;
+  a = beta_major ? minor : major;
+  b = beta_major ? major : minor;
+}
+
+// D of rows [row_begin, row_begin + rows) of a string block: gather_d_kernel's
+// sum, a row's determinant the block's (block_strings). In the symmetric
+// layout it is an unpacked determinant of either order, c read through the
+// mirror, and D is unscaled.
+template <Shape S>
+__global__ void __launch_bounds__(kFourWarps)
+    gather_d_block_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                          const uint64_t *const alpha_links, const int32_t alpha_per,
+                          const uint64_t *const beta_links, const int32_t beta_per,
+                          const bool beta_major, const int32_t first, const int32_t n_minor,
+                          const int32_t row_begin, const int32_t rows, const double *const c,
+                          double *const d) {
+  const int64_t r = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (r >= rows) {
+    return;
+  }
+  int32_t a = 0;
+  int32_t b = 0;
+  block_strings(row_begin + static_cast<int32_t>(r), first, n_minor, beta_major, a, b);
+  double *const d_row = d + r;
+  const auto ld = static_cast<size_t>(rows);
+  const fb_ci_space none{};
+  walk_links<S>(a, b, n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, none,
+                [&](const size_t at, const int32_t pair, const int32_t sign, const double weight) {
+                  d_row[static_cast<size_t>(pair) * ld] +=
+                      static_cast<double>(sign) * (weight * c[at]);
+                });
+}
+
+// σ's share from one string block's G, added to sigma: a row (a, b) takes
+// its β links, which reach (a, b'), and with them e_core c and the
+// one-electron term, from the block holding a; its α links, which reach
+// (a', b), from the block holding b. G's row of (x, y), x in the block, is
+// (x - first) n_minor + y, so both reads have one form. In the full layout an
+// α block serves only β links and a β block only α links, and the threads
+// are the block's rows; in the symmetric layout G of (a', b) is G of its
+// mirror (b, a'), so one block of the one set serves both, and the threads
+// are the triangle's rows from (first, 0) on, each taking what the block
+// serves it. A link outside its set or the orbitals is skipped, as
+// walk_links skips it.
+template <Shape S>
+__global__ void __launch_bounds__(kFourWarps)
+    sigma_from_g_block_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                              const uint64_t *const alpha_links, const int32_t alpha_per,
+                              const uint64_t *const beta_links, const int32_t beta_per,
+                              const bool beta_major, const int32_t first, const int32_t count,
+                              const int32_t rows, const double e_core, const double *const c,
+                              const double *const g, double *const sigma) {
+  const int64_t r = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (r >= rows) {
+    return;
+  }
+  const int32_t n_minor = beta_major ? n_alpha : n_beta;
+  int32_t a = 0;
+  int32_t b = 0;
+  size_t at = 0;
+  bool beta_part = false;
+  bool alpha_part = false;
+  if constexpr (S == Shape::Symmetric) {
+    at = (static_cast<size_t>(first) * static_cast<size_t>(first + 1) / 2) + static_cast<size_t>(r);
+    triangle_strings(static_cast<int32_t>(at), a, b);
+    beta_part = a < first + count;
+    alpha_part = b >= first && b < first + count;
+    if (!beta_part && !alpha_part) {
+      return;
+    }
+  } else {
+    block_strings(static_cast<int32_t>(r), first, n_minor, beta_major, a, b);
+    at = (static_cast<size_t>(a) * static_cast<size_t>(n_beta)) + static_cast<size_t>(b);
+    beta_part = !beta_major;
+    alpha_part = beta_major;
+  }
+  const auto ld = static_cast<size_t>(count) * static_cast<size_t>(n_minor);
+  const auto g_at = [&](const size_t pair, const int32_t x, const int32_t y) {
+    const size_t row =
+        (static_cast<size_t>(x - first) * static_cast<size_t>(n_minor)) + static_cast<size_t>(y);
+    return g[(pair * ld) + row];
+  };
+  const auto n_pairs = static_cast<size_t>(n) * static_cast<size_t>(n + 1) / 2;
+  // As sigma_from_g_kernel: <I|E_qp|J> = s for each of I's own links.
+  double sum = 0.0;
+  if (beta_part) {
+    sum += g_at(n_pairs, a, b);
+    const uint64_t *const from_b = beta_links + (static_cast<size_t>(b) * beta_per);
+    for (int32_t e = 0; e < beta_per; ++e) {
+      const Link l = decode(from_b[e]);
+      if (l.target >= static_cast<uint32_t>(n_beta) || l.p >= n || l.q >= n) {
+        continue;
+      }
+      sum +=
+          static_cast<double>(l.sign) * g_at(triangle(l.p, l.q), a, static_cast<int32_t>(l.target));
+    }
+  }
+  if (alpha_part) {
+    const uint64_t *const from_a = alpha_links + (static_cast<size_t>(a) * alpha_per);
+    for (int32_t e = 0; e < alpha_per; ++e) {
+      const Link l = decode(from_a[e]);
+      if (l.target >= static_cast<uint32_t>(n_alpha) || l.p >= n || l.q >= n) {
+        continue;
+      }
+      sum +=
+          static_cast<double>(l.sign) * g_at(triangle(l.p, l.q), b, static_cast<int32_t>(l.target));
+    }
+  }
+  if constexpr (S == Shape::Symmetric) {
+    if (a != b) {
+      sum *= kSqrt2;
+    }
+  }
+  sigma[at] += beta_part ? (e_core * c[at]) + sum : sum;
+}
+
 // Whether spin orbital s (orbital s % n, α for s < n) is occupied.
 __device__ bool occupied(const uint64_t alpha, const uint64_t beta, const int32_t n,
                          const int32_t s) {
@@ -359,6 +487,17 @@ int64_t vector_rows(const bool symmetric, const int32_t n_alpha, const int32_t n
                    : static_cast<int64_t>(n_alpha) * n_beta;
 }
 
+// A string block the two block wrappers take: its spin's strings and the
+// other's, n_major and n_minor, hold it, and its count n_minor rows fit an
+// int32_t, so a block row's index does.
+bool block_ok(const bool symmetric, const bool beta_major, const int32_t n_alpha,
+              const int32_t n_beta, const int32_t first, const int32_t count) {
+  const int32_t n_major = beta_major ? n_beta : n_alpha;
+  const int32_t n_minor = beta_major ? n_alpha : n_beta;
+  return !(symmetric && beta_major) && first >= 0 && count >= 1 &&
+         int64_t{first} + count <= n_major && int64_t{count} * n_minor <= int64_t{0x7fffffff};
+}
+
 } // namespace
 
 } // namespace free_breakfast::ci::device
@@ -439,6 +578,72 @@ fb_ci_sigma_from_g(const wwr_stream stream, const bool symmetric, const int32_t 
     sigma_from_g_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, static_cast<int32_t>(rows), alpha_links, alpha_per, beta_links,
         beta_per, tables, e_core, c, g, sigma);
+  }
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status
+fb_ci_gather_d_block(const wwr_stream stream, const bool symmetric, const bool beta_major,
+                     const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                     const uint64_t *const alpha_links, const int32_t alpha_per,
+                     const uint64_t *const beta_links, const int32_t beta_per, const int32_t first,
+                     const int32_t count, const int32_t row_begin, const int32_t rows,
+                     const double *const c, double *const d) {
+  using namespace free_breakfast::ci::device;
+  if (!shape_ok(symmetric, n, n_alpha, n_beta) ||
+      !block_ok(symmetric, beta_major, n_alpha, n_beta, first, count) || alpha_per < 0 ||
+      beta_per < 0 || row_begin < 0 || rows < 0 ||
+      int64_t{row_begin} + rows > int64_t{count} * (beta_major ? n_alpha : n_beta) ||
+      alpha_links == nullptr || beta_links == nullptr || c == nullptr || d == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (rows == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  const int32_t n_minor = beta_major ? n_alpha : n_beta;
+  if (symmetric) {
+    gather_d_block_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
+        n_minor, row_begin, rows, c, d);
+  } else {
+    gather_d_block_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
+        n_minor, row_begin, rows, c, d);
+  }
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status
+fb_ci_sigma_from_g_block(const wwr_stream stream, const bool symmetric, const bool beta_major,
+                         const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                         const uint64_t *const alpha_links, const int32_t alpha_per,
+                         const uint64_t *const beta_links, const int32_t beta_per,
+                         const int32_t first, const int32_t count, const double e_core,
+                         const double *const c, const double *const g, double *const sigma) {
+  using namespace free_breakfast::ci::device;
+  if (!shape_ok(symmetric, n, n_alpha, n_beta) ||
+      !block_ok(symmetric, beta_major, n_alpha, n_beta, first, count) || alpha_per < 0 ||
+      beta_per < 0 || vector_rows(symmetric, n_alpha, n_beta) > int64_t{0x7fffffff} ||
+      alpha_links == nullptr || beta_links == nullptr || c == nullptr || g == nullptr ||
+      sigma == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  // The block's rows, or in the symmetric layout the triangle's from
+  // (first, 0) on.
+  const int64_t rows = symmetric ? vector_rows(true, n_alpha, n_beta) -
+                                       (static_cast<int64_t>(first) * (first + 1) / 2)
+                                 : int64_t{count} * (beta_major ? n_alpha : n_beta);
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  if (symmetric) {
+    sigma_from_g_block_kernel<Shape::Symmetric>
+        <<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+            n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
+            count, static_cast<int32_t>(rows), e_core, c, g, sigma);
+  } else {
+    sigma_from_g_block_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first, count,
+        static_cast<int32_t>(rows), e_core, c, g, sigma);
   }
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
