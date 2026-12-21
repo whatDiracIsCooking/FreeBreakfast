@@ -139,7 +139,7 @@ pub struct EnergyInputs<'a> {
 }
 
 /// A strongly contracted class, PySCF's name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Class {
     /// S(−1)′, an active to a virtual and two active.
     Sr,
@@ -227,6 +227,7 @@ pub struct ClassEnergies {
 }
 
 /// A class's walk, forward or backwards: its step and its scratch.
+#[derive(Clone, Copy)]
 pub(super) struct Plan {
     /// The batch's width, at most the extent.
     pub(super) step: usize,

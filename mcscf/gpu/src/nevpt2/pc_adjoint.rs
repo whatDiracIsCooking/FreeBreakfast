@@ -183,6 +183,8 @@
 //!
 //! The classes' homogeneity sums, which no consumer reads, are not formed.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -213,6 +215,7 @@ use super::sc_adjoint::{
 use crate::{OP_N, OP_T};
 
 /// A class's reverse walk: its step and its scratch.
+#[derive(Clone, Copy)]
 struct Plan {
     step: usize,
     device: usize,
@@ -337,6 +340,19 @@ fn bra_len(class: Class, n: usize, d: usize, seeds: usize) -> usize {
     (1 + seeds) * (made + d * d + d * n1(class, n))
 }
 
+/// The most plans [`PLANS`] keeps on a thread before it starts again:
+/// a bound on its few kilobytes, never a tuning, since a run plans a
+/// few classes at a few widths.
+const PLANS_KEPT: usize = 1 << 10;
+
+thread_local! {
+    /// Each [`reverse_plan`] made on this thread, by its arguments: a
+    /// batch's fit asks for the same plans at every walk (#4250).
+    #[allow(clippy::type_complexity, reason = "the plan's arguments, and the plan")]
+    static PLANS: RefCell<HashMap<(Class, Counts, usize, usize, usize, usize), Plan>> =
+        RefCell::new(HashMap::new());
+}
+
 /// The reverse walk of `class` at a batch of `width`, 0 the whole extent,
 /// with `bras` transition entries.
 fn reverse_plan(
@@ -347,75 +363,88 @@ fn reverse_plan(
     bras: usize,
     seeds: usize,
 ) -> Result<Plan> {
-    let n = counts.act;
-    let (d, extent) = sizes(class, counts);
-    let step = if width == 0 {
-        extent
-    } else {
-        width.min(extent)
+    let key = (class, *counts, width, lwork, bras, seeds);
+    if let Some(plan) = PLANS.with_borrow(|kept| kept.get(&key).copied()) {
+        return Ok(plan);
     }
-    .max(1);
-    if tuples(class, counts, extent) == 0 {
-        return Ok(Plan {
+    let plan = (|| -> Result<Plan> {
+        let n = counts.act;
+        let (d, extent) = sizes(class, counts);
+        let step = if width == 0 {
+            extent
+        } else {
+            width.min(extent)
+        }
+        .max(1);
+        if tuples(class, counts, extent) == 0 {
+            return Ok(Plan {
+                step,
+                device: 0,
+                pinned: 0,
+            });
+        }
+        let n1 = n1(class, n);
+        let made: usize = matrices(class).iter().map(|b| b.len(n)).sum();
+        let mut build = 0;
+        for &b in matrices(class) {
+            build = build.max(b.scratch(n)?).max(rows_adjoint_scratch(b, n)?);
+        }
+        let two = [n; 2];
+        build = build.max(einsum_scratch("il,jk->ijkl", &[&two, &two], &[n; 4])?);
+        let work = lwork.max(regroup_scratch(class, n)?);
+        let solve = 7 * d * d + 3 * d + d * n1 + work;
+        let y = shares(class) * tuples(class, counts, step) * d;
+        let rows = tuples(class, counts, step) * d;
+        let out = y_dims(class, counts, step, d);
+        let td = t_dims(class, n, d);
+        let (mut slabs_len, mut contract) = (0, 0);
+        for &(block, spec, _, _) in walked(class) {
+            let dims = slab_dims(block, counts, step);
+            slabs_len += dims.iter().product::<usize>();
+            contract = contract
+                .max(block.scratch(counts, step))
+                .max(contraction_scratch(spec, &dims, &td, &out)?);
+        }
+        let (h1e_dims, copy) = h1e_v_dims(class, counts, step);
+        if let Some(spec) = one_body(class) {
+            contract = contract.max(contraction_scratch(
+                spec,
+                &h1e_dims,
+                &t1_dims(class, n, d),
+                &out,
+            )?);
+        }
+        let walk = 2 * (slabs_len + copy + y) + (3 + 2 * bras) * rows + contract;
+        let span = 4 * d * d + d * n1 + d + work;
+        let mut after = 4 * d * d + d * n1 + build.max(back_scratch(class, n)?).max(span);
+        let mut setup = 0;
+        if bras > 0 {
+            // A bra's S and S₁ regrouped beside a d² temporary: before the
+            // walk for its T, and after it for the span's Ū, held beside it.
+            setup = (2 * d * d + d * n1 + work).max(build);
+            after = d * d + after.max(setup);
+        }
+        // The kept span's basis, held through every seed's bars after the
+        // walk, its eigensolve beside it once (`span_basis`).
+        after = span_len(class, counts) + after.max(2 * d * d + d + work);
+        Ok(Plan {
             step,
-            device: 0,
-            pinned: 0,
-        });
-    }
-    let n1 = n1(class, n);
-    let made: usize = matrices(class).iter().map(|b| b.len(n)).sum();
-    let mut build = 0;
-    for &b in matrices(class) {
-        build = build.max(b.scratch(n)?).max(rows_adjoint_scratch(b, n)?);
-    }
-    let two = [n; 2];
-    build = build.max(einsum_scratch("il,jk->ijkl", &[&two, &two], &[n; 4])?);
-    let work = lwork.max(regroup_scratch(class, n)?);
-    let solve = 7 * d * d + 3 * d + d * n1 + work;
-    let y = shares(class) * tuples(class, counts, step) * d;
-    let rows = tuples(class, counts, step) * d;
-    let out = y_dims(class, counts, step, d);
-    let td = t_dims(class, n, d);
-    let (mut slabs_len, mut contract) = (0, 0);
-    for &(block, spec, _, _) in walked(class) {
-        let dims = slab_dims(block, counts, step);
-        slabs_len += dims.iter().product::<usize>();
-        contract = contract
-            .max(block.scratch(counts, step))
-            .max(contraction_scratch(spec, &dims, &td, &out)?);
-    }
-    let (h1e_dims, copy) = h1e_v_dims(class, counts, step);
-    if let Some(spec) = one_body(class) {
-        contract = contract.max(contraction_scratch(
-            spec,
-            &h1e_dims,
-            &t1_dims(class, n, d),
-            &out,
-        )?);
-    }
-    let walk = 2 * (slabs_len + copy + y) + (3 + 2 * bras) * rows + contract;
-    let span = 4 * d * d + d * n1 + d + work;
-    let mut after = 4 * d * d + d * n1 + build.max(back_scratch(class, n)?).max(span);
-    let mut setup = 0;
-    if bras > 0 {
-        // A bra's S and S₁ regrouped beside a d² temporary: before the
-        // walk for its T, and after it for the span's Ū, held beside it.
-        setup = (2 * d * d + d * n1 + work).max(build);
-        after = d * d + after.max(setup);
-    }
-    // The kept span's basis, held through every seed's bars after the
-    // walk, its eigensolve beside it once (`span_basis`).
-    after = span_len(class, counts) + after.max(2 * d * d + d + work);
-    Ok(Plan {
-        step,
-        device: (1 + seeds) * made
-            + (2 + 3 * seeds) * d * d
-            + (1 + seeds) * d * n1
-            + bras * bra_len(class, n, d, seeds)
-            + after.max(solve).max(walk).max(setup),
-        // The batch's host copies: y and ȳ, each bra's y and ȳ, a, Δ a, w.
-        pinned: (d * d).max(2 * y + (2 * bras + 3) * rows),
-    })
+            device: (1 + seeds) * made
+                + (2 + 3 * seeds) * d * d
+                + (1 + seeds) * d * n1
+                + bras * bra_len(class, n, d, seeds)
+                + after.max(solve).max(walk).max(setup),
+            // The batch's host copies: y and ȳ, each bra's y and ȳ, a, Δ a, w.
+            pinned: (d * d).max(2 * y + (2 * bras + 3) * rows),
+        })
+    })()?;
+    PLANS.with_borrow_mut(|kept| {
+        if kept.len() >= PLANS_KEPT {
+            kept.clear();
+        }
+        kept.insert(key, plan);
+    });
+    Ok(plan)
 }
 
 /// `class`'s PC energy, cut and amplitudes for the state `inputs` over the

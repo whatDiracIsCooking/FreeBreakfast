@@ -193,7 +193,7 @@ const GPU0: usize = 0;
 
 /// The counts the blocks and slabs are sized from: aux functions, and
 /// the correlated core, active and virtual orbitals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Counts {
     /// Fitting functions, `n_aux`: the fast index of every block.
     pub aux: usize,
