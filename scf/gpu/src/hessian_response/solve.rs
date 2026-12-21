@@ -185,7 +185,7 @@ impl ResponseTenants<'_> {
     /// [`System::solve_with`](crate::System::solve_with), each product as
     /// `product` says, a block of the layout's coordinates at a time, the
     /// last block's with the moments' columns beside its coordinates
-    /// ([`ResponseTenants::solve_block`]): `B̃ = B − (M U − B)` from the
+    /// (`solve_block`): `B̃ = B − (M U − B)` from the
     /// solve's residual vectors, and after the last block, on the host,
     /// the moments' response terms `d^x_e = M_e·U^x + Z^e·r^x`, the
     /// polarizability and the field's U^F.
