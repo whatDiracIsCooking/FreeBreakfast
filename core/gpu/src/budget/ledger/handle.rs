@@ -9,7 +9,7 @@ use contracts::{debug_requires, requires};
 use fb_core::{le, lt};
 
 use crate::budget::buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
-use crate::budget::ledger::{Column, Give, Ledger, Past, Remainder, ScratchRow, locked};
+use crate::budget::ledger::{Column, Give, Ledger, Past, Remainder, Row, locked};
 use crate::budget::raw::{give_back, huge_pages};
 use crate::budget::{ALIGN, Demand, Kind, LockId};
 use crate::flow::Request;
@@ -225,16 +225,16 @@ impl Budget<'_> {
     pub fn scratch(&self, gpu: usize, kind: Kind, bytes: usize) {
         self.ledger.assert_open(self.step);
         let bytes = (bytes as u64).div_ceil(ALIGN) * ALIGN;
+        let column = Column::scratch(gpu, kind);
         let mut rows = locked(&self.ledger.scratch);
         match rows
             .iter_mut()
-            .find(|r| r.step == self.step && r.gpu == gpu && r.kind == kind)
+            .find(|r| r.step == self.step && r.column == column)
         {
             Some(row) => row.bytes += bytes,
-            None => rows.push(ScratchRow {
+            None => rows.push(Row {
                 step: self.step,
-                gpu,
-                kind,
+                column,
                 bytes,
             }),
         }
