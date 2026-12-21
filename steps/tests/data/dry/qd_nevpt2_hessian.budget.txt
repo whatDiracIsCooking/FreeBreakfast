@@ -3,7 +3,6 @@ cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
 casscf                        608 B            -        232 B
 casscf_hessian_response            -            -    11.18 KiB
-casscf_response               232 B            -         64 B
 core_hamiltonian              512 B            -            -
 df_hessian                        -            -    95.37 KiB
 eri                      475.06 KiB   256.22 KiB          0 B
@@ -18,20 +17,19 @@ nevpt2_response               232 B            -    47.77 KiB
 orthogonalizer                512 B            -            -
 overlap                       512 B            -            -
 scf                        1.06 KiB            -     1.06 KiB
-outputs (sum)            545.30 KiB   256.22 KiB   310.61 KiB
+outputs (sum)            545.07 KiB   256.22 KiB   310.55 KiB
 scratch (packed)           4.06 MiB   810.00 KiB            -
-  plain sum                8.83 MiB     2.83 MiB            -
+  plain sum                8.79 MiB     2.81 MiB            -
   lower bound              4.06 MiB   810.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 25.88 KiB            -            -
-total                    132.62 MiB     1.04 MiB   310.61 KiB
+total                    132.62 MiB     1.04 MiB   310.55 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 4.06 MiB, plain sum 8.83 MiB, lower bound 4.06 MiB (nevpt2_hessian_response)
+scratch device 0: packed 4.06 MiB, plain sum 8.79 MiB, lower bound 4.06 MiB (nevpt2_hessian_response)
   casscf                  53.00 KiB at offset 0 B
   casscf_hessian_response     1.32 MiB at offset 0 B
-  casscf_response         38.00 KiB at offset 0 B
   core_hamiltonian            512 B at offset 105.75 KiB
   df_hessian               1.37 MiB at offset 0 B
   eri                    105.75 KiB at offset 0 B
@@ -44,10 +42,9 @@ scratch device 0: packed 4.06 MiB, plain sum 8.83 MiB, lower bound 4.06 MiB (nev
   orthogonalizer           1.25 KiB at offset 33.50 KiB
   overlap                     512 B at offset 106.25 KiB
   scf                     12.75 KiB at offset 0 B
-scratch pinned 0: packed 810.00 KiB, plain sum 2.83 MiB, lower bound 810.00 KiB (nevpt2_hessian_response)
+scratch pinned 0: packed 810.00 KiB, plain sum 2.81 MiB, lower bound 810.00 KiB (nevpt2_hessian_response)
   casscf                  24.75 KiB at offset 0 B
   casscf_hessian_response   397.00 KiB at offset 0 B
-  casscf_response         20.75 KiB at offset 0 B
   core_hamiltonian            768 B at offset 33.50 KiB
   df_hessian             676.00 KiB at offset 0 B
   eri                      5.25 KiB at offset 0 B
@@ -63,4 +60,4 @@ scratch pinned 0: packed 810.00 KiB, plain sum 2.83 MiB, lower bound 810.00 KiB 
   scf                      1.50 KiB at offset 0 B
 remainder device 0: eri takes 92 of 92 units of 288 bytes, 25.88 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 26496, its first 92 rows on a device
-locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_hessian_response: Gpu(0), casscf_hessian_response: Manager(Eri), casscf_response: Gpu(0), casscf_response: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian: Gpu(0), nevpt2_eigenvector_response: Gpu(0), nevpt2_eigenvector_response: Manager(Eri), nevpt2_hessian_response: Gpu(0), nevpt2_hessian_response: Manager(Eri), nevpt2_hessian_skeleton: Gpu(0), nevpt2_hessian_skeleton: Manager(Eri), nevpt2_response: Gpu(0), nevpt2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
+locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_hessian_response: Gpu(0), casscf_hessian_response: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian: Gpu(0), nevpt2_eigenvector_response: Gpu(0), nevpt2_eigenvector_response: Manager(Eri), nevpt2_hessian_response: Gpu(0), nevpt2_hessian_response: Manager(Eri), nevpt2_hessian_skeleton: Gpu(0), nevpt2_hessian_skeleton: Manager(Eri), nevpt2_response: Gpu(0), nevpt2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

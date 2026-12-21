@@ -37,6 +37,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::options::Contraction;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
@@ -66,7 +67,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///
 /// | Exploit | Answer |
 /// |---|---|
-/// | Other steps beside it | declined: it reads the CASSCF's solution, so it runs after it |
+/// | Other steps beside it | declined: it runs after `nevpt2_response`, a read for the order alone, so the table of divisions refuses a run before this step's pairs start |
 /// | Host compute beside its device work | declined: a pair's host terms read its pass, and the next pair's solve shares the scratch |
 /// | Transfers beside compute | declined: the manager's passes ring their own |
 /// | More cards | the manager's passes span every GPU; the solve is gpu0's |
@@ -78,7 +79,9 @@ pub struct Nevpt2EigenvectorResponseStep;
 impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
     const NAME: &'static str = "nevpt2_eigenvector_response";
     type Output = Nevpt2EigenvectorResponseOutput;
-    type Reads = (EriStep, CoreHamiltonianStep, CasscfStep);
+    // `nevpt2_response` for the order alone: its table of divisions
+    // refuses the QD Hessian before this step's pairs run (#4464).
+    type Reads = (EriStep, CoreHamiltonianStep, CasscfStep, Nevpt2ResponseStep);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Nevpt2EigenvectorResponseOutput> {

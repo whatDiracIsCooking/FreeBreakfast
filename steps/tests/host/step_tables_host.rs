@@ -791,7 +791,7 @@ fn a_run_is_its_tables() {
         (
             "qd_nevpt2_dw_hessian",
             format!(
-                "{scf} hessian_shell casscf nevpt2_response casscf_response df_hessian \
+                "{scf} hessian_shell casscf nevpt2_response df_hessian \
                  casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
                  nevpt2_eigenvector_response hessian"
             ),
@@ -816,7 +816,7 @@ fn a_run_is_its_tables() {
         (
             "qd_nevpt2_hessian",
             format!(
-                "{scf} hessian_shell casscf nevpt2_response casscf_response df_hessian \
+                "{scf} hessian_shell casscf nevpt2_response df_hessian \
                  casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
                  nevpt2_eigenvector_response hessian"
             ),

@@ -918,22 +918,22 @@ fn refused_with(
 }
 
 /// `cpp-final`'s `RefusesBeforeAnythingRuns` (#4181), here before the
-/// Lagrangian and any CP solve, not before anything (#4250): SC-QD on
-/// `h2co_c2v_sto3g` over two roots, whose CASSCF (and its SC-QD energy,
-/// for H_eff) one run writes, and a CASCI of three roots at its orbitals
-/// (`[casci] start = "input"`) the edge E_2. The QD Hessian of state 0 is
-/// then run over a `casscf.json` whose energies are edited, and refused
-/// `Numerical` by `nevpt2_response` after H_eff, before its Lagrangian and
-/// its CP solves, the run's first error (the plan's other readers of the
-/// CASSCF, `casscf_response` and `nevpt2_eigenvector_response`, run
-/// beside it and refuse on their own, their errors after it), naming
-/// what is close:
+/// Lagrangian, any CP solve and any other step past the CASSCF (#4464):
+/// SC-QD on `h2co_c2v_sto3g` over two roots, whose CASSCF (and its SC-QD
+/// energy, for H_eff) one run writes, and a CASCI of three roots at its
+/// orbitals (`[casci] start = "input"`) the edge E_2. The QD Hessian of
+/// state 0 is then run over a `casscf.json` whose energies are edited, and
+/// refused `Numerical` by `nevpt2_response` after H_eff, before its
+/// Lagrangian and its CP solves, the run's one error: no
+/// `casscf_response` is planned beside a QD `[nevpt2]`, and
+/// `nevpt2_eigenvector_response` runs after `nevpt2_response`, so it is
+/// skipped. Each names what is close:
 /// root 1 at root 0 + 5e-9 ("CASSCF roots 0 and 1"); root 1 at E_2 − 5e-9
 /// ("the ensemble's edge, roots 1 and 2"); and root 1 at E_1 + H_00 −
 /// H_11, where the two roots are of different irreps, so H_eff's coupling
 /// vanishes (checked under 1e-10) and its eigenvalues meet ("states 0 and
-/// 1 of H_eff"). Each edited run plans the whole Hessian, so its SCF and
-/// the siblings' work before their own refusals run too.
+/// 1 of H_eff"). Each edited run's SCF and `eri` still run, before
+/// `nevpt2_response`.
 /// Slow (#4245): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative, the QD chain whose table of divisions it
 /// reads, every gap finite and above its floor.
@@ -978,6 +978,10 @@ fn the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve() {
         let text = e.to_string();
         assert!(e.origin.file().ends_with(file), "{file}'s: {text}");
         assert!(e.message.contains(names), "names {names}: {text}");
+        assert!(
+            !text.contains("[and also:"),
+            "no other step ran to refuse: {text}"
+        );
         let step = text.find("[step '").map(|i| &text[i..]);
         assert!(
             step.is_some_and(|s| s.starts_with("[step 'nevpt2_response']")),
