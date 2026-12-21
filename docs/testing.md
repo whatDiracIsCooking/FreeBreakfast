@@ -2033,6 +2033,10 @@ item's case its first name after the crate, which `fb-doc-check`'s
 - `fb-steps`' `eom_ccsd_example` (`tests/device/examples.rs`),
   `eom_ccsd.toml` through the binary (#4250); `eom_device.rs`'
   `water_with_all_electrons_matches_pyscf` is its fast representative.
+- `fb-steps`' `eom_ccsd_properties_example` (`tests/device/examples.rs`),
+  `eom_ccsd_properties.toml` through the binary (#3491);
+  `eom_transition_device.rs`' `water_strengths_match_the_dense_hbar` is
+  its fast representative.
 - `fb-steps`' `ccsd_gradient_example` (`tests/device/examples.rs`),
   `ccsd_gradient.toml` through the binary (#4250);
   `ccsd_gradient_device.rs`' `waters_gradient_matches_the_reference` is

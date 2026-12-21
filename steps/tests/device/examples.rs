@@ -65,7 +65,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 47] = [
+const EXAMPLES: [&str; 48] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -84,6 +84,7 @@ const EXAMPLES: [&str; 47] = [
     "ccsd.toml",
     "ccsd_gradient.toml",
     "eom_ccsd.toml",
+    "eom_ccsd_properties.toml",
     "resources.toml",
     "two_gpus.toml",
     "multipoles.toml",
@@ -795,6 +796,49 @@ fn eom_ccsd_example() {
         (&r1.shape[..], &r2.shape[..]),
         (&[4, 4, 19][..], &[4, 4, 4, 19, 19][..])
     );
+}
+
+/// The EOM-CCSD properties' example: its SCF energy at the DF-RHF's bar,
+/// then `eom_transition.json` holding the four roots, each its ω, both
+/// transition dipoles, its oscillator strength, `(2/3) ω Σ_x M_0k M_k0`
+/// of them, and r0. Its strengths are held to the reference by
+/// `eom_transition_device.rs`.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// `eom_transition_device.rs`' `water_strengths_match_the_dense_hbar` is
+/// its fast representative, and [`rhf_example`] the gate's run of an
+/// example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn eom_ccsd_properties_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_eom_ccsd_properties", "eom_ccsd_properties.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    assert!(dir.join("eom.json").exists(), "eom.json is on by default");
+    assert!(
+        !dir.join("eom_left.json").exists(),
+        "[eom_left] write = false"
+    );
+    let text = std::fs::read_to_string(dir.join("eom_transition.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("eom_transition.json parses");
+    println!("eom_transition.json: {text}");
+    let roots = json["roots"].as_array().expect("the roots");
+    assert_eq!(roots.len(), 4, "{text}");
+    for root in roots {
+        let omega = root["omega"].as_f64().unwrap();
+        let moment = |key: &str| -> Vec<f64> {
+            (root[key].as_array().unwrap().iter())
+                .map(|x| x.as_f64().unwrap())
+                .collect()
+        };
+        let (m0k, mk0) = (moment("m0k"), moment("mk0"));
+        let dot: f64 = m0k.iter().zip(&mk0).map(|(a, b)| a * b).sum();
+        let f = root["oscillator_strength"].as_f64().unwrap();
+        assert!(omega > 0.0 && m0k.len() == 3, "{text}");
+        assert!((f - 2.0 / 3.0 * omega * dot).abs() <= 1e-15, "{text}");
+    }
 }
 
 /// The CCSD gradient's example, the whole chain: its SCF energy at the
@@ -3043,10 +3087,10 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: `[eom_left]`'s `load` and `write`,
-/// which `examples/eom_ccsd_properties.toml` sets (#3491); the NEVPT2
-/// Hessian's three steps' are set by `examples/nevpt2_hessian.toml` (#4050).
-const EXAMPLE_TO_COME: [&str; 2] = ["eom_left.load", "eom_left.write"];
+/// does, when its entry is dropped: none now, `[eom_left]`'s and
+/// `[eom_transition]`'s `load` and `write` set by
+/// `examples/eom_ccsd_properties.toml` (#3491).
+const EXAMPLE_TO_COME: [&str; 0] = [];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

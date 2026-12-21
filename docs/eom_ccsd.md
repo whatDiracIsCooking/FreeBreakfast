@@ -205,7 +205,10 @@ reference row of `H̄ R = (E + ω) R`; at the solution `r0 = −λ·R_k`, the
 ground state's left vector biorthogonal to R_k, so `tr D^{0k} =
 2 n_occ (r0 + λ·R_k) = 0`, and `tr D^{k0} = 0` exactly: the moments do not
 depend on the origin (#3488). Every term is an amplitude-sized
-contraction on gpu0; nothing three-index.
+contraction on gpu0 but r0's `(ia|jb)`, one gemm over the MO store's
+`(ai|Q)` (`TransitionPhase::ground`), beside which `F̃_kc = Σ_ld t_ld
+(2 (kc|ld) − (kd|lc))`: the dressing leaves the ov block as it is, so
+F̃_ov is the Fock build's change from B to B̃, linear in t1.
 
 ### The moments and the strength
 
@@ -300,7 +303,9 @@ the four inhomogeneous terms off, one switch on its entries; g1's
 density blocks are formed at L. The ground state's Λ path is unchanged.
 
 **The transition densities** (#3488) are on gpu0 from t, λ, R_k, L_k and
-F̃, by `fb-cc`'s pairwise contraction; the moments on the host.
+r0's integrals, by `fb-cc`'s pairwise contraction, and so are their
+moments over the dipole matrices taken into the orbitals there; f on the
+host.
 
 ## Steps
 
@@ -315,7 +320,7 @@ scf ─ mo_store ─ ccsd ─ eom ─ ccsd_lambda ─ eom_left ─ eom_transitio
 |---|---|---|---|
 | `eom` | Reads `scf` (the orbital energies the dress and the preconditioner take), `mo_store` and `ccsd`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases": its body `fb_cc::eom::solve::solve`, over the right sigma's turn `fb_cc::eom::solve::Sigma`, the step its layout, carve and files | ω, R1 and R2 a root; the residual norms; the iterations | #3489 (the right sigma's turn), #3546 (the step), #3676 (the solve into `fb-cc`) |
 | `eom_left` | Reads `scf` and `core_hamiltonian` (h in the orbitals, which g1 reads, as `ccsd_lambda` does), `mo_store`, `ccsd` and `eom`. The Davidson over the left sigma from each R_k, then `L_k·R_k = 1`, a degenerate group biorthonormalised; a left ω off the right one by more than `10 × [eom] tolerance` is an error naming the root: its body `fb_cc::eom::left::solve` over the left sigma's turn `fb_cc::eom::left::Sigma`, then `fb_cc::eom::left::biorthonormalize` | L1 and L2 a root, the left ω, the pairings `L_j·R_k` and their largest, j ≠ k | #3490 |
-| `eom_transition` | Reads `scf`, `ccsd`, `ccsd_lambda`, `eom` and `eom_left`. The two densities a root on gpu0, the moments and f on the host | M_0k, M_k0 and f a root | #3491 |
+| `eom_transition` | Reads `scf` (C), `mo_store` (`(ai\|Q)`, r0's `(ia\|jb)`), `ccsd`, `ccsd_lambda`, `eom` and `eom_left`. The dipole matrices built on the host and taken into the orbitals on gpu0; a root at a time its two densities and their moments on gpu0, `fb_cc::eom::transition::TransitionPhase`'s `ground`, `d0k`, `dk0` and `moments`; f on the host | M_0k, M_k0, f and r0 a root | #3491 |
 
 By [`step.md`](step.md), "The four rules": the step `eom` is
 named as its table, `[eom]`, with no `TABLE` exception (rule 1);
@@ -357,8 +362,8 @@ Setup refuses, each before anything is allocated:
   `[ccsd] mem_per_gpu` and the bytes.
 - **A subspace past gpu0's cap**, refused by the plan naming `[eom]
   space` and its bytes; `--budget-only` says so before the SCF.
-- **`properties = true`** plans `eom_left` alone until #3491 plans
-  `ccsd_lambda` and `eom_transition` with it.
+- **`[eom_left]` or `[eom_transition]` without `properties = true`**,
+  rule 4's refusal naming the table.
 
 `[ccsd]` tightens nothing for EOM by itself: ω is first order in the
 amplitudes' error, so the cases set `[ccsd] amplitude_tolerance` 1e-10
@@ -372,7 +377,7 @@ In doubles. `w` an occupied block's width.
 |---|---|---|
 | `eom` | ω, R1 and R2 a root, `roots (o v + o² v²)`; the preconditioner's orbital-energy differences, `o v + o² v²`; a sigma's first-order slabs, `n_aux (o² + o v + v²)`, and F̃ˣ `n_mo²`; the dressed slabs as `ccsd` holds them; charged and refused past the host cap | Within `[ccsd] mem_per_gpu`, the same on every GPU: the amplitudes' resident set ([`ccsd.md`](ccsd.md), "The phases") and R2, `o² v²`; B̃ˣ_vv beside B̃_vv where it fits, else streamed as B̃_vv is; the right phase's intermediates, `w o v²`, `w o³` and `n_aux w v` for their first-order pairs too. On gpu0 beside the grant: V and AV, `2 × space × roots` vectors of `o v + o² v²`, G, the Davidson's workspace and its shifted preconditioner, and the Ritz vectors |
 | `eom_left` | L1 and L2 a root; B̃_vv's exchanged copy, as `ccsd_lambda`'s | The Λ phase's, L in λ's place; the Davidson's on gpu0 as `eom`'s |
-| `eom_transition` | The dipole matrices, `3 n_mo²`; M_0k, M_k0 and f a root | On gpu0: t, λ, R_k and L_k, `o² v²` each, and the two densities, `n_mo²` |
+| `eom_transition` | M_0k, M_k0, f and r0 a root | On gpu0: the MO store's `(ai\|Q)`, `n_aux n_occ v`; t, λ, R_k and L_k, `o² v²` each, `(ia\|jb)` and its gemm's result; the dipole matrices in the AO basis and in the orbitals, `6 n_mo²`, their transform's work and the two densities, `n_mo²` each |
 
 Nothing past `o² v²` and `n_aux n_mo²` is held, as for the amplitudes.
 
@@ -390,8 +395,13 @@ true`, are `eom_left.json`, each root's left `omega`, `omega_ev` and
 `residual_norm`, the pairings `overlaps` (`roots × roots`, `L_j·R_k` a row
 j), their `largest_overlap`, j ≠ k, and the solve's `iterations`, and the
 vectors `eom_l1.npy` and `eom_l2.npy` in the right vectors' shapes;
-`[eom_left] load` reads all three. Whether f joins `eom.json` or a file of
-the transition step's own is #3491's, by [`step_files.md`](step_files.md).
+`[eom_left] load` reads all three. f is the transition step's, so it is in
+a file of that step's own, as [`step_files.md`](step_files.md) has a
+step's files hold its `Output`: `eom_transition.json`, off by default as
+an intermediate's and written under `[eom_transition] write = true`, each
+root's `omega`, `omega_ev`, `m0k` and `mk0` (x, y, z, atomic units, about
+the coordinate origin), `oscillator_strength` and `r0`; `[eom_transition]
+load` reads it. The report's lines carry f and both moments either way.
 
 ## The bars
 
@@ -479,7 +489,7 @@ sigma, `eom` whole and a root, `eom_left` and `eom_transition` beside the
 |---|---|---|
 | The equations' dense check | `cc/gpu/tests/data/eom_ccsd_dense.py`, `eom_ccsd_terms.json` | #3480 |
 | The energies' references | `cc/gpu/tests/data/eom_ccsd_reference.py`, `eom_ccsd.json` (moved by #3676) | #3481 |
-| The strengths' references | `steps/tests/data/eom_ccsd_transition_reference.py`, `eom_ccsd_transition.json` | #3482 |
+| The strengths' references | `cc/gpu/tests/data/eom_ccsd_transition_reference.py`, `eom_ccsd_transition.json` | #3482 |
 | The nonsymmetric Davidson | `fb-recipes`, `recipes/gpu/src/davidson.rs` and a submodule, its projected problem on the device by `fb_recipes::hessenberg_qr` | #3504, over #3483's kernel |
 | The first-order dress | `cc/gpu/src/ccsd/dress.rs` | #3484 |
 | The ladder over two slabs | `cc/gpu/src/ccsd/ladder.rs` | #3485 |

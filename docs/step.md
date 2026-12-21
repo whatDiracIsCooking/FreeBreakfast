@@ -811,14 +811,14 @@ or its report. The list and the registry are in `steps/src/registry.rs`,
 outside the directory the 400-line cap scans.
 
 **EOM-CCSD's three steps** ([`eom_ccsd.md`](eom_ccsd.md), "Steps";
-`eom` built (#3546); not built: #3490, #3491) join the list after `ccsd` and `ccsd_lambda`,
+built by #3546, #3490 and #3491) join the list after `ccsd` and `ccsd_lambda`,
 in the chain's order `eom`, `eom_left`, `eom_transition`:
 
 | Step | `TABLE` | Kind | Reads |
 |---|---|---|---|
 | `eom` | `eom`, a flat method table above `[ccsd]` (rule 1, no exception) | a method's energy: the run's method is EOM-CCSD | `scf`, `mo_store`, `ccsd` |
-| `eom_left` | `eom_left`, `load` and `write` alone | an intermediate, planned by `[eom] properties = true`'s request | `ccsd`, `eom`, `mo_store` |
-| `eom_transition` | `eom_transition`, `load` and `write` alone | an intermediate, planned by `[eom] properties = true`'s request | `scf`, `ccsd`, `ccsd_lambda`, `eom`, `eom_left` |
+| `eom_left` | `eom_left`, `load` and `write` alone | an intermediate, planned by closure under `[eom] properties = true` | `scf`, `core_hamiltonian`, `mo_store`, `ccsd`, `eom` |
+| `eom_transition` | `eom_transition`, `load` and `write` alone | an intermediate, planned by `[eom] properties = true`'s request | `scf`, `mo_store`, `ccsd`, `ccsd_lambda`, `eom`, `eom_left` |
 
 EOM-CCSD implements no flat property, so `requests`' `match` refuses
 `[gradient]`, `[hessian]`, `[cubic]`, `[multipoles]` and `[nac]` beside

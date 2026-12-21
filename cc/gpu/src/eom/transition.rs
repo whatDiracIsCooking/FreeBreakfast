@@ -1,24 +1,33 @@
 //! EOM-CCSD's one-particle transition densities (`docs/eom_ccsd.md`, "The
 //! transition densities"): `D^{0k}` from a right vector with the ground
 //! state's λ, and its r0, and `D^{k0}` from a left vector, each over every
-//! orbital and undressed, on gpu0 ([`TransitionPhase`]). Amplitude-sized
-//! contractions alone, nothing three-index; written from the safe
-//! wrappers alone: the contraction and the permute-add.
+//! orbital and undressed, on gpu0 ([`TransitionPhase`]); r0's two
+//! integrals, `(ia|jb)` and F̃_ov, from the MO store's `(ai|Q)`
+//! ([`ground`](TransitionPhase::ground)); and the dipole moments of a
+//! density ([`moments`](TransitionPhase::moments)). Amplitude-sized
+//! contractions but `(ia|jb)`'s one gemm; written from the safe wrappers
+//! alone: the gemm, the contraction and the permute-add.
 
 #![forbid(unsafe_code)]
 
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, PartMut, Ring, part,
     split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, permute};
+use wwr_sys::wwr_blas_operation;
 
 use crate::ccsd::residual::scratch;
+
+/// No transpose, for the gemm of `(ia|jb)`.
+const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+/// Transpose, for the gemm of `(ia|jb)`.
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// EOM-CCSD's one-particle transition densities of one root on gpu0, over
 /// `n_frz` frozen and `n_act` active occupied orbitals and `n_vir`
@@ -99,6 +108,12 @@ struct Specs {
     right_by: Spec,
     /// `(y X)_iq = Σ_a y_ia X_aq` into the active rows.
     left_by: Spec,
+    /// F̃_kc's terms, `Σ_ld (kc|ld) t_ld` and with the virtual pair
+    /// exchanged.
+    f_ov: Spec,
+    f_ov_swapped: Spec,
+    /// `M_x = Σ_pq D_pq r_x,pq`, three `n_mo × n_mo` matrices.
+    moments: Spec,
 }
 
 impl TransitionPhase {
@@ -117,9 +132,10 @@ impl TransitionPhase {
         }
     }
 
-    /// The device scratch [`d0k`](TransitionPhase::d0k) and
-    /// [`dk0`](TransitionPhase::dk0) take, in doubles: three `n_mo²`
-    /// matrices, c (`o v`), a scalar, the occupied ones and the
+    /// The device scratch [`d0k`](TransitionPhase::d0k),
+    /// [`dk0`](TransitionPhase::dk0) and
+    /// [`moments`](TransitionPhase::moments) take, in doubles: three
+    /// `n_mo²` matrices, c (`o v`), a scalar, the occupied ones and the
     /// contractions' scratch.
     #[must_use]
     pub fn device_len(&self) -> usize {
@@ -138,6 +154,7 @@ impl TransitionPhase {
             s.fbar_kj,
             s.right_by,
             s.left_by,
+            s.moments,
         ]);
         (3 * n * n + self.n_act * self.n_vir + 1 + self.n_occ()).saturating_add(most)
     }
@@ -192,7 +209,125 @@ impl TransitionPhase {
             fbar_kj: ("ijab,ikab->kj", oovv, oovv, s(act, act)),
             right_by: ("pi,ia->pa", s(all, act), ov, s(all, vir)),
             left_by: ("ia,aq->iq", ov, s(vir, all), s(act, all)),
+            f_ov: ("klcd,ld->kc", oovv, ov, ov),
+            f_ov_swapped: ("klcd,ld->kc", swapped, ov, ov),
+            moments: (
+                "pq,xpq->x",
+                Block::whole(&[n, n]),
+                Block::whole(&[3, n, n]),
+                Block::whole(&[3]),
+            ),
         }
+    }
+
+    /// The device scratch [`ground`](TransitionPhase::ground) takes, in
+    /// doubles: the gemm's `o v × o v` and the contractions' scratch.
+    #[must_use]
+    pub fn ground_len(&self) -> usize {
+        let s = self.specs();
+        let ov = self.n_act * self.n_vir;
+        (ov * ov).saturating_add(scratch(&[s.f_ov, s.f_ov_swapped]))
+    }
+
+    /// The two integrals r0 reads ([`d0k`](TransitionPhase::d0k)), on
+    /// `gpu`'s stream, enqueue-only: `g`, the undressed `(ia|jb)` at `[i,
+    /// j, a, b]`, from `b_vo`, the MO store's `(ai|Q)` (`n_aux` rows of
+    /// `n_vir n_occ` at `a + n_vir i`, i over every occupied orbital), by
+    /// one gemm over its active columns; and `f_ov`, F̃'s active–virtual
+    /// block at `c + v k` at the amplitudes' `t1`:
+    ///
+    /// ```text
+    /// F̃_kc = Σ_ld t_ld (2 (kc|ld) − (kd|lc))
+    /// ```
+    ///
+    /// The dressing leaves an occupied–virtual block as it is, so F̃_kc is
+    /// `G̃_kc − G_kc`, the Fock build's change from B to B̃, whose only
+    /// dressed blocks there are `B̃_oo = B_oo + B_ov t` and J̃'s, linear in
+    /// t1 (`docs/eom_ccsd.md`, "The transition densities").
+    ///
+    /// # Errors
+    /// `Unsupported` past the gemm's 32-bit extents; the gemm's, a
+    /// permute's or a contraction's failure.
+    #[debug_requires(
+        eq!(b_vo.len(), n_aux * self.n_vir * self.n_occ())
+            && eq!(t1.len(), self.n_act * self.n_vir)
+            && eq!(f_ov.len(), t1.len())
+            && eq!(g.len(), t1.len() * t1.len())
+            && le!(self.ground_len(), scratch.len()),
+        "the store's (ai|Q), t1 and F̃_ov o × v, (ia|jb) o × o × v × v, the scratch the phase's"
+    )]
+    pub fn ground(
+        &self,
+        gpu: &GpuResources,
+        n_aux: usize,
+        b_vo: &impl DeviceSlice<f64>,
+        t1: &impl DeviceSlice<f64>,
+        (g, f_ov): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (o, v, row) = (self.n_act, self.n_vir, self.n_vir * self.n_occ());
+        let ov = o * v;
+        let extent = |x: usize| {
+            i32::try_from(x).map_err(|_| {
+                Error::unsupported(format!(
+                    "the transition densities' (ia|jb): an extent of {x} is past the gemm's \
+                     32-bit index"
+                ))
+            })
+        };
+        let (ovi, qi, rowi) = (extent(ov)?, extent(n_aux)?, extent(row)?);
+        let sp = self.specs();
+        let (mut iajb, mut cs) = split_at_mut(scratch, ov * ov);
+        // The active columns of (ai|Q) read as an o v × n_aux matrix of
+        // leading dimension n_vir n_occ; (ia|jb) = B_ovᵀ B_ov, symmetric,
+        // laid out [i, a, j, b], then permuted to [i, j, a, b].
+        let active = part(b_vo, self.n_frz * v, b_vo.len() - self.n_frz * v);
+        gpu.gemm(
+            OP_N, OP_T, ovi, ovi, qi, 1.0, &active, rowi, &active, rowi, 0.0, &mut iajb, ovi,
+        )?;
+        let laid = Block::whole(&[o, v, o, v]).permuted(&[0, 2, 1, 3]);
+        let whole = Block::whole(&[o, o, v, v]);
+        permute(gpu, 1.0, (&iajb, &laid), 0.0, (&mut *g, &whole))?;
+        for (alpha, beta, (s, ba, bb, bo)) in [(2.0, 0.0, sp.f_ov), (-1.0, 1.0, sp.f_ov_swapped)] {
+            contract(
+                gpu,
+                alpha,
+                s,
+                (&*g, &ba),
+                (t1, &bb),
+                beta,
+                (&mut *f_ov, &bo),
+                &mut cs,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The dipole moments of the density `d` (`n_mo × n_mo` row-major),
+    /// `out_x = −Σ_pq D_pq r_x,pq`, the electrons' charge on `r`, the
+    /// three dipole matrices `r` in the orbitals (`3 × n_mo × n_mo`, each
+    /// symmetric), into `out`'s three doubles on `gpu`'s stream.
+    /// Enqueue-only.
+    ///
+    /// # Errors
+    /// The contraction's failure.
+    #[debug_requires(
+        eq!(d.len(), self.n_mo() * self.n_mo())
+            && eq!(r.len(), 3 * d.len())
+            && eq!(out.len(), 3)
+            && le!(self.device_len(), scratch.len()),
+        "D is n_mo × n_mo, r three of them, out three doubles, the scratch the phase's"
+    )]
+    pub fn moments(
+        &self,
+        gpu: &GpuResources,
+        r: &impl DeviceSlice<f64>,
+        d: &impl DeviceSlice<f64>,
+        out: &mut impl DeviceSliceMut<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (s, ba, bb, bo) = self.specs().moments;
+        contract(gpu, -1.0, s, (d, &ba), (r, &bb), 0.0, (out, &bo), scratch)
     }
 
     /// r0 and `D^{0k}` of the root at `omega` with right vector `(r1,

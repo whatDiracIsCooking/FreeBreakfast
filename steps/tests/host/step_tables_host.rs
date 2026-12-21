@@ -745,6 +745,10 @@ fn a_run_is_its_tables() {
         ),
         ("eom_ccsd", format!("{scf} mo_store ccsd eom")),
         (
+            "eom_ccsd_properties",
+            format!("{scf} mo_store ccsd ccsd_lambda eom eom_left eom_transition"),
+        ),
+        (
             "gradient",
             format!("{scf} densities one_electron_gradient df_gradient gradient"),
         ),

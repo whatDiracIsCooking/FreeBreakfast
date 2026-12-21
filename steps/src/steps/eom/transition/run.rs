@@ -1,0 +1,162 @@
+//! The `eom_transition` step's body: the dipole matrices built on the host
+//! (`fb_integrals_host::r_moment::moment_into` at order 1, about the
+//! coordinate origin, as `multipoles` builds them) and taken into the
+//! SCF's orbitals on gpu0, `Cᵀ r C`; r0's integrals from the MO store
+//! (`fb_cc::eom::transition::TransitionPhase::ground`); then a root at a
+//! time its two densities and their moments on gpu0, and one read of
+//! every root's moments and r0 at the end.
+
+use fb_cc::eom::transition::TransitionPhase;
+use fb_core::error_handling::{Error, Status};
+use fb_core_gpu::budget::Lease;
+use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::flow::{Held, StepStreams, View};
+use fb_core_gpu::turn_read;
+use fb_integrals_host::r_moment::moment_into;
+
+use super::{EomTransitionOutput, EomTransitionStep, ORIGIN, spans};
+use crate::bus::MainBus;
+use crate::steps::ccsd::CcsdStep;
+use crate::steps::ccsd::gradient::CcsdLambdaStep;
+use crate::steps::ccsd::turn::ring_of;
+use crate::steps::eom::EomStep;
+use crate::steps::eom::left::EomLeftStep;
+use crate::steps::mo_store::MoStoreStep;
+use crate::steps::scf::ScfStep;
+use crate::steps::{GPU0, OP_N, OP_T};
+
+/// Every root's `M_0k`, `M_k0` and r0 into `out`, f's operands, and ω.
+///
+/// # Errors
+/// A copy's, a gemm's or a contraction's failure; `Unsupported` past the
+/// gemms' 32-bit extents; `InvalidConfig` with no device.
+pub(super) fn run(
+    out: &mut EomTransitionOutput,
+    view: &View<'_, MainBus, EomTransitionStep>,
+    held: &mut Held<'_>,
+    streams: &StepStreams,
+    scratch: &Lease<'_>,
+) -> Status {
+    let shared = view.shared();
+    let Some(its) = streams.gpus().first() else {
+        return Err(Error::config("the eom_transition step runs on a device"));
+    };
+    let ring = ring_of(its)?;
+    let (scf, store, ccsd, lambda, eom, left) = (
+        view.read(ScfStep),
+        view.read(MoStoreStep),
+        view.read(CcsdStep),
+        view.read(CcsdLambdaStep),
+        view.read(EomStep),
+        view.read(EomLeftStep),
+    );
+    let cut = out.cut;
+    let roots = out.omega.len();
+    let (n, ov, l2) = (cut.f + cut.o + cut.v, cut.o * cut.v, cut.l2());
+    let ni = i32::try_from(n).map_err(|_| {
+        Error::unsupported(format!("{n} orbitals are past the gemm's 32-bit index"))
+    })?;
+    let phase = TransitionPhase::new(cut.f, cut.o, cut.v);
+    let (_, _, s) = spans(&cut, roots);
+    let gpu = held.gpu(GPU0);
+    let stream = gpu.stream();
+
+    // The dipole matrices, the store's (ai|Q) and [t2, t1, λ2, λ1] up.
+    let mut h_r = scratch.pinned(GPU0, s.h_r);
+    (shared.host_pool()).install(|| moment_into(&shared.basis, ORIGIN, 1, &mut h_r));
+    let mut h_b = scratch.pinned(GPU0, s.h_b);
+    h_b.copy_from_slice(store.vo());
+    let mut h_ground = scratch.pinned(GPU0, s.h_ground);
+    let mut at = 0;
+    for x in [ccsd.t2(), ccsd.t1(), lambda.l2(), lambda.l1()] {
+        h_ground[at..at + x.len()].copy_from_slice(x);
+        at += x.len();
+    }
+    let (mut r_ao, mut b, mut ground) = (
+        scratch.device(GPU0, s.r_ao),
+        scratch.device(GPU0, s.b),
+        scratch.device(GPU0, s.ground),
+    );
+    let ups = (stream.upload(&mut r_ao, h_r)?)
+        .join(stream.upload(&mut b, h_b)?)?
+        .join(stream.upload(&mut ground, h_ground)?)?;
+
+    // r = Cᵀ r_ao C a component, column-major and symmetric.
+    let (mut w, mut r) = (scratch.device(GPU0, s.w), scratch.device(GPU0, s.r));
+    let c = scf.c_device();
+    for x in 0..3 {
+        let ao = part(&r_ao, x * n * n, n * n);
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &ao, ni, c, ni, 0.0, &mut w, ni)?;
+        let mut mo = part_mut(&mut r, x * n * n, n * n);
+        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, &w, ni, 0.0, &mut mo, ni)?;
+    }
+
+    // (ia|jb) and F̃_ov at t1.
+    let (mut g, mut f_ov, mut work) = (
+        scratch.device(GPU0, s.g),
+        scratch.device(GPU0, s.f_ov),
+        scratch.device(GPU0, s.work),
+    );
+    let (t2, t1) = (part(&ground, 0, l2), part(&ground, l2, ov));
+    let (lambda2, lambda1) = (part(&ground, l2 + ov, l2), part(&ground, 2 * l2 + ov, ov));
+    phase.ground(gpu, cut.q, &b, &t1, (&mut g, &mut f_ov), &mut work)?;
+
+    // A root at a time: its vectors up, its densities and their moments.
+    let (mut d0k, mut dk0) = (scratch.device(GPU0, s.d0k), scratch.device(GPU0, s.dk0));
+    let (mut root, mut results) = (
+        scratch.device(GPU0, s.root),
+        scratch.device(GPU0, s.results),
+    );
+    let mut h_root = scratch.pinned(GPU0, s.h_root);
+    let mut staging = scratch.pinned(GPU0, s.h_stage);
+    let mut ups = Some(ups);
+    for k in 0..roots {
+        let mut at = 0;
+        for x in [
+            &eom.r2()[k * l2..][..l2],
+            &eom.r1()[k * ov..][..ov],
+            &left.l2()[k * l2..][..l2],
+            &left.l1()[k * ov..][..ov],
+        ] {
+            h_root[at..at + x.len()].copy_from_slice(x);
+            at += x.len();
+        }
+        // The copy waits behind the last root's work, which read `root`.
+        h_root = turn_read!(stream.upload(&mut root, h_root)?)?;
+        if let Some(ups) = ups.take() {
+            let _hosts = turn_read!(ups)?;
+        }
+        let (r2, r1) = (part(&root, 0, l2), part(&root, l2, ov));
+        let (vl2, vl1) = (part(&root, l2 + ov, l2), part(&root, 2 * l2 + ov, ov));
+        let mut r0 = part_mut(&mut results, 6 * roots + k, 1);
+        staging = phase.d0k(
+            gpu,
+            ring,
+            staging,
+            eom.omega()[k],
+            (&t1, &t2),
+            (&lambda1, &lambda2),
+            (&r1, &r2),
+            (&f_ov, &g),
+            &mut d0k,
+            &mut r0,
+            &mut work,
+        )?;
+        phase.dk0(gpu, (&t1, &t2), (&vl1, &vl2), &mut dk0, &mut work)?;
+        let mut m = part_mut(&mut results, 6 * k, 3);
+        phase.moments(gpu, &r, &d0k, &mut m, &mut work)?;
+        let mut m = part_mut(&mut results, 6 * k + 3, 3);
+        phase.moments(gpu, &r, &dk0, &mut m, &mut work)?;
+    }
+    if let Some(ups) = ups {
+        let _hosts = turn_read!(ups)?;
+    }
+    let h = turn_read!(stream.download(scratch.pinned(GPU0, s.h_results), &results)?)?;
+    for k in 0..roots {
+        out.m0k[3 * k..3 * k + 3].copy_from_slice(&h[6 * k..6 * k + 3]);
+        out.mk0[3 * k..3 * k + 3].copy_from_slice(&h[6 * k + 3..6 * k + 6]);
+        out.r0[k] = h[6 * roots + k];
+        out.omega[k] = eom.omega()[k];
+    }
+    Ok(())
+}

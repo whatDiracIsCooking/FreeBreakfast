@@ -58,9 +58,10 @@ pub struct EomTable {
     /// space's dimension where that is smaller, before it collapses to
     /// the Ritz vectors. At least 2. Default 8.
     pub space: usize,
-    /// Whether the run plans the transition properties: `eom_left`, the
-    /// left vectors, after `eom` (`ccsd_lambda` and `eom_transition` are
-    /// not built yet, #3491). Default false.
+    /// Whether the run plans the transition properties after `eom`:
+    /// `ccsd_lambda`, the ground state's Λ, `eom_left`, the left vectors,
+    /// and `eom_transition`, the transition dipoles and oscillator
+    /// strengths. Default false.
     pub properties: bool,
     /// Whether the `eom` step reads its files from the run's input
     /// instead of solving: `eom.json`'s ω and the vectors. Default false.

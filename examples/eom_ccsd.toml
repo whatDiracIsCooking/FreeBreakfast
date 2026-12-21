@@ -28,6 +28,6 @@ roots = 4              # required: the lowest singlet roots, at least 1 and at m
 tolerance = 1e-6       # each root's residual 2-norm at |R| = 1
 max_iterations = 100   # Davidson iterations before a run that has not converged is an error
 space = 8              # vectors a root before the subspace collapses to the Ritz vectors; at least 2
-properties = false     # true plans eom_left, the left vectors, after eom; eom_transition is not built yet
+properties = false     # true plans ccsd_lambda, eom_left and eom_transition after eom (eom_ccsd_properties.toml)
 load = false           # load: read eom.json and the vectors from the input instead of solving
 write = true           # absent: eom.json alone; true: eom_r1.npy and eom_r2.npy too; false: nothing

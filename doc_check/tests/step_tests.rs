@@ -216,6 +216,11 @@ const STAYS: &[(&str, &str)] = &[
          the scan reads as a second chain run",
     ),
     (
+        "eom_transition_device",
+        "its number is fb-steps' own body's (`steps/src/steps/eom/solve.rs`); moving the body to \
+         its crate is the fix",
+    ),
+    (
         "ccsd_response_device",
         "its z is fb-scf's (#3783); its D_rel and W are measured too small to pay (0.36 s on the \
          gfx1200, 2026-12-17: the frozen-core water); \

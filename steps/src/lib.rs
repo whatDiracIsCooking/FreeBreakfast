@@ -89,8 +89,10 @@
 //! (`docs/ccsd_gradient.md`, "Steps"). With `[eom]`, the run's method, above `[ccsd]`, `eom` reads
 //! `scf`, `mo_store` and `ccsd`, which it plans, `[ccsd]` written or not,
 //! and implements no property; under `[eom] properties = true` the plan
-//! holds `eom_left` after it, which reads `scf`, `core_hamiltonian`,
-//! `mo_store`, `ccsd` and `eom` (`docs/eom_ccsd.md`, "Steps").
+//! holds `ccsd_lambda`, then `eom_left`, which reads `scf`,
+//! `core_hamiltonian`, `mo_store`, `ccsd` and `eom`, then
+//! `eom_transition`, which reads `scf`, `mo_store`, `ccsd`,
+//! `ccsd_lambda`, `eom` and `eom_left` (`docs/eom_ccsd.md`, "Steps").
 //! With `[casci]`, the run's method, `casci` reads `eri`, `core_hamiltonian`
 //! and `scf`, and implements no property (`docs/casscf.md`); `casscf`
 //! with `[casscf]` reads the same and implements the gradient and the
@@ -159,6 +161,7 @@
 //! | [`CcsdResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | z, D_rel in the MO and AO bases, W in the AO basis and Γ3_rel in aux rows, the true residual and the sweeps, on the host | on gpu0: the CPHF's system at one column, then ℓ, z, x, P⁰, P_AO, `G(D^x)`, X⁰, `C X⁰`, W and three occupied blocks; pinned, the host ends of what goes up and comes down |
 //! | [`EomStep`] | every GPU, one ring stream each | every GPU's | ω, R1 and R2 a root, the residual norms and the iterations on the host; the preconditioner's orbital-energy differences and the right sigma's host buffers, its dress phase's slabs at t and along R1, F̃, F̃ˣ and the ladder's slices, on the heap | on every GPU, within `[ccsd] mem_per_gpu`: t2, u, `(ia\|jb)`, R2, the blocks at t and along R1 and the right phase's result, and the three phases' one scratch; on gpu0 beside it Φᴿ, the other GPUs' results, the Davidson's V, AV, G, workspace and shifted preconditioner, the Ritz vectors and σ2's transpose; pinned, the uploads' and downloads' host ends and the phases' staging and landing |
 //! | [`EomLeftStep`] | every GPU, one ring stream each | every GPU's | the left ω, L1 and L2 a root, the residual norms, the pairings `L_j·R_k` and the iterations on the host; the preconditioner's orbital-energy differences and the Λ turn's host buffers, as [`CcsdLambdaStep`]'s, on the heap | on every GPU, within `[ccsd] mem_per_gpu`, the Λ turn's as [`CcsdLambdaStep`]'s, L in λ's place; on gpu0 beside it the sum's buffers, Φ, `H C` and h, and the Davidson's V, AV, G, workspace and shifted preconditioner, the start and the Ritz vectors; pinned, the uploads' and downloads' host ends and the phases' staging and landing |
+//! | [`EomTransitionStep`] | gpu0, one ring stream | gpu0's | ω, `M_0k`, `M_k0`, f and r0 a root on the host | on gpu0 the MO store's `(ai\|Q)`, t and λ, a root's R and L, `(ia\|jb)` and F̃_ov, the dipole matrices in the AO basis and the orbitals and the two densities, and the transition phase's scratch; pinned, the uploads' and the moments' host ends and the densities' staging |
 //! | [`CasciStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's energy, ⟨S²⟩, 1-RDM and natural occupations on the host; on gpu0 the strings, the sigma's table and [`EriManager::active_space`]'s scratch | on gpu0: the ordered C, the active-space integrals, ppaa and papa, the CI vectors, γ and its eigensolve, the 1-RDM's and the solver's scratch; pinned, the half-transform's slab and the host ends |
 //! | [`CasscfStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the weighted energy, each root's energy and ⟨S²⟩, the weights, ‖g‖, each root's 1-RDM and the canonical orbital energies on the host; on gpu0 the canonical C, the CI vectors, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch | on gpu0: a start's orbitals and CI and their carry into S's, then [`fb_mcscf::solve::Spans`]' (the CI solver's, the CI response's and TRAH's, the integrals, the Fock matrices, H's store, exp(κ), the canonicalization's); pinned, their host ends and the strings' staging |
 //! | [`CasscfResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | on gpu0 z_o and z_c, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; Θ, each solve's residual and products and with dynamic weights v and every root's z_r and g_r on the heap | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, g_I (with dynamic weights every root's g_r), then [`fb_mcscf::relaxed_hessian::Response`]'s for one column and [`fb_mcscf::zvector::Spans`]' (with dynamic weights [`fb_mcscf::dynamic_response::Spans`]' and every root's z_o and z_c, their Θ and their reads pinned); pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
@@ -254,6 +257,7 @@ pub use steps::densities::{Casscf, Ccsd, Densities, DensitiesOutput, Method, Mp2
 pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
 pub use steps::eom::left::{EomLeftOutput, EomLeftStep};
 pub use steps::eom::options::EomTable;
+pub use steps::eom::transition::{EomTransitionOutput, EomTransitionStep};
 pub use steps::eom::{EomOutput, EomStep};
 pub use steps::eri::options::{EriMode, EriTable};
 pub use steps::eri::{Eri, EriStep};
@@ -404,7 +408,8 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// [`Hessian<Scf>`](Hessian), `Hessian<Mp2>` or `Hessian<Casscf>` for
 /// `[hessian]`, NEVPT2's the CASSCF's behind `nevpt2_response`,
 /// [`Cubic<Scf>`](Cubic) for `[cubic]`; and under `[eom] properties =
-/// true`, [`EomLeftStep`].
+/// true`, [`EomTransitionStep`], which plans `ccsd_lambda` and
+/// [`EomLeftStep`] by closure.
 /// Every other table only tunes.
 ///
 /// # Errors
@@ -450,10 +455,11 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         true => held.push(Nevpt2Step::TABLE),
         false => out.push(method),
     }
-    // `[eom] properties` plans the left vectors after `eom`
-    // (`docs/eom_ccsd.md`, "Steps"), until #3491 the transition step.
+    // `[eom] properties` plans the transition step after `eom`, and
+    // `ccsd_lambda` and `eom_left` by closure, as `[gradient]` asks for
+    // `ccsd_lambda` (`docs/eom_ccsd.md`, "Steps").
     if method.name == EomStep::NAME && config.options::<EomStep>().properties {
-        out.extend(registry::named(EomLeftStep::NAME));
+        out.extend(registry::named(EomTransitionStep::NAME));
     }
     out.extend(
         (registry::STEPS.iter())
