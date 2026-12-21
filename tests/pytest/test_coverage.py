@@ -292,6 +292,23 @@ class _Card:
         _Card.held = False
 
 
+# cargo-llvm-cov 0.9.2's `show-env`, as it prints it (its note on stderr,
+# which the run reads with stdout).
+_SHOW_ENV = [
+    "info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by"
+    " passing --no-cfg-coverage",
+    "LLVM_PROFILE_FILE='/t/target/coverage-cuda/tree-%p-%24m.profraw'",
+    "__CARGO_LLVM_COV_RUSTC_WRAPPER=1",
+    "__CARGO_LLVM_COV_RUSTC_WRAPPER_RUSTFLAGS='-C\x1finstrument-coverage\x1f"
+    "--cfg=coverage'",
+    "__CARGO_LLVM_COV_RUSTC_WRAPPER_CRATE_NAMES=fb_core,fb_core_gpu",
+    "RUSTC_WRAPPER=/opt/rust/cargo/bin/cargo-llvm-cov",
+    "CARGO_LLVM_COV=1",
+    "CARGO_LLVM_COV_SHOW_ENV=1",
+    "CARGO_LLVM_COV_TARGET_DIR=/t/target/coverage-cuda",
+]
+
+
 def _fake_run(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tier4_rc: int = 0
 ) -> list[tuple[list[str], dict, bool]]:
@@ -307,7 +324,9 @@ def _fake_run(
             out = Path(cmd[cmd.index("--output-path") + 1])
             out.write_text(_lcov(root))
             return 0, []
-        if cmd[:3] == ["cargo", "llvm-cov", "test"]:
+        if cmd[:3] == ["cargo", "llvm-cov", "show-env"]:
+            return 0, _SHOW_ENV
+        if cmd[:2] == ["cargo", "test"]:
             return 0, [
                 "     Running unittests src/lib.rs (target/x/debug/deps/fb_core-0a)",
                 "test a ... ok",
@@ -353,10 +372,12 @@ def test_the_run_instruments_both_tiers_and_merges_one_report(
     run = gates.coverage_run("coverage", cfg, "default", None, "8", log)
     assert run.rc == 0
     cmds = [c for c, _e, _h in ran]
-    clean, t13, t4, listing, report = cmds
+    show, clean, t13, t4, listing, report = cmds
+    assert show == ["cargo", "llvm-cov", "show-env"]
     assert clean == ["cargo", "llvm-cov", "clean", "--workspace"]
-    # Both tiers the gates' commands, instrumented, no report of their own.
-    assert t13[:5] == ["cargo", "llvm-cov", "test", "--locked", "--no-report"]
+    # Both tiers the gates' commands, instrumented by show-env's
+    # environment, no report of their own.
+    assert t13[:3] == ["cargo", "test", "--locked"]
     assert "--no-fail-fast" in t13 and t13[-2:] == ["-p", "fb-core"]
     assert t4[t4.index("-p") : t4.index("--")] == ["-p", "fb-core-gpu"]
     assert t4[t4.index("--") :][:4] == [
@@ -367,7 +388,7 @@ def test_the_run_instruments_both_tiers_and_merges_one_report(
     ]
     assert "--list" in listing
     # Tier 4 alone under the card.
-    assert [h for _c, _e, h in ran] == [False, False, True, False, False]
+    assert [h for _c, _e, h in ran] == [False, False, False, True, False, False]
     # One target directory, the instrumented builds' own; every case, the
     # slow ones unskipped (docs/testing.md, "Coverage", #4451).
     for _c, env, _h in ran:
@@ -409,19 +430,87 @@ def test_a_failing_case_still_writes_the_report_and_fails_the_run(
     assert run.crates["fb-core"] == {"count": 100, "covered": 90}
 
 
-def test_only_narrows_tier_4_to_crates_that_link(
+def test_only_narrows_each_tier_to_the_crates_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     ran = _fake_run(monkeypatch, tmp_path)
     cfg = {"GPU_HIP_PRESETS": "hip"}
     bad = gates.coverage_run(
-        "coverage", cfg, "default", ["fb-core"], "8", tmp_path / "l"
+        "coverage", cfg, "default", ["fb-nothing"], "8", tmp_path / "l"
     )
     assert bad.rc == 2 and not ran
     run = gates.coverage_run(
         "coverage", cfg, "default", ["fb-core-gpu"], "8", tmp_path / "l"
     )
     assert run.tier4 == ["fb-core-gpu"]
+    # Tier 4 alone: no `cargo test` of tiers 1 to 3.
+    assert not any("fb-core" in c for c, _e, _h in ran)
+    ran.clear()
+    # A link-free crate alone: tiers 1 to 3 over it, and no card, no tier 4.
+    run = gates.coverage_run(
+        "coverage", cfg, "default", ["fb-core"], "8", tmp_path / "l"
+    )
+    assert run.rc == 0 and run.tier4 == [] and run.crates["fb-core"]["count"] == 100
+    tests = [c for c, _e, _h in ran if c[:2] == ["cargo", "test"]]
+    assert len(tests) == 1 and tests[0][-2:] == ["-p", "fb-core"]
+    assert not any(h for _c, _e, h in ran)
+
+
+def test_every_test_run_is_in_continuous_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A child that ends in abort() writes no profile at exit, so the run
+    has LLVM map each process's counters onto its profile as it runs
+    (#4471): show-env's environment under every cargo call after it, with
+    `%c` in the profile's name and the counters relocated at run time, a
+    flag of the instrumented crates' alone (docs/testing.md, "Coverage")."""
+    ran = _fake_run(monkeypatch, tmp_path)
+    run = gates.coverage_run(
+        "coverage", {"GPU_HIP_PRESETS": "hip"}, "default", None, "8", tmp_path / "l"
+    )
+    assert run.rc == 0
+    after = [(c, e) for c, e, _h in ran][1:]
+    assert [c[:3] for c, _e in after][:2] == [
+        ["cargo", "llvm-cov", "clean"],
+        ["cargo", "test", "--locked"],
+    ]
+    for cmd, env in after:
+        assert env["LLVM_PROFILE_FILE"] == (
+            "/t/target/coverage-cuda/tree-%p-%24m%c.profraw"
+        ), cmd
+        assert env["__CARGO_LLVM_COV_RUSTC_WRAPPER_RUSTFLAGS"].split("\x1f") == [
+            "-C",
+            "instrument-coverage",
+            "--cfg=coverage",
+            "-Cllvm-args=-runtime-counter-relocation",
+        ], cmd
+        assert env["RUSTC_WRAPPER"].endswith("cargo-llvm-cov"), cmd
+        # Not RUSTFLAGS: the dependencies' builds stay as they were.
+        assert "runtime-counter" not in env.get("RUSTFLAGS", ""), cmd
+
+
+@pytest.mark.parametrize(
+    ("lines", "rc"),
+    [
+        ([s for s in _SHOW_ENV if not s.startswith("LLVM_PROFILE_FILE")], 0),
+        ([s for s in _SHOW_ENV if "WRAPPER_RUSTFLAGS" not in s], 0),
+        (_SHOW_ENV, 1),
+    ],
+)
+def test_a_show_env_it_cannot_set_cannot_run(
+    lines: list[str], rc: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A show-env that fails, or names no profile or wrapper flags to set
+    continuous mode on, is a run that could not run (exit 2), never one
+    that counts no aborting child and passes."""
+    ran = _fake_run(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        gates, "run_captured", lambda cmd, env, log: ran.append(cmd) or (rc, lines)
+    )
+    run = gates.coverage_run(
+        "coverage", {"GPU_HIP_PRESETS": "hip"}, "default", None, "8", tmp_path / "l"
+    )
+    assert run.rc == 2 and ran == [["cargo", "llvm-cov", "show-env"]]
 
 
 def test_without_cargo_llvm_cov_it_cannot_run(
