@@ -21,7 +21,7 @@ use crate::steps::eri::EriStep;
 /// `roots` absent, 0 or past `o v`, a `tolerance` that is not a positive
 /// finite number, a `max_iterations` of 0, a `space` under 2 and a
 /// subspace past `FB_HESSENBERG_QR_MAX_ORDER`, `InvalidConfig` naming the
-/// key; what `[ccsd]` refuses, its own check where `[ccsd]` is written,
+/// key; what `[ccsd]` refuses, its own check wherever the plan holds it,
 /// and where it is not an open shell and `[eri] mode = "conventional"`,
 /// `Unsupported` as `[ccsd]`'s; a `[ccsd] mem_per_gpu` the amplitudes take but a sigma does
 /// not, `InvalidConfig` naming it and the bytes; `properties = true`,
@@ -141,6 +141,12 @@ impl Table for EomTable {
             dims.n_beta.saturating_sub(f),
             dims.n_ao.saturating_sub(dims.n_beta),
         );
+        // `[ccsd]`'s check, which runs wherever the plan holds `ccsd`,
+        // refuses a frozen count at the occupied orbitals and a basis with
+        // no virtual.
+        if o == 0 || v == 0 {
+            return Ok(());
+        }
         let roots = match self.roots {
             None => {
                 return Err(Error::config(format!(

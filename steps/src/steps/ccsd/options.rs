@@ -2,6 +2,7 @@
 //! in a module of its own as `[mp2]`'s is.
 
 use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::flow::Step;
 use fb_recipes::diis::FB_DIIS_SOLVE_MAX_DIM;
 use serde::Deserialize;
 
@@ -9,7 +10,7 @@ use super::CcsdStep;
 use super::cut::Cut;
 use super::gradient::{CcsdLambdaStep, CcsdResponseStep};
 use crate::bus::{Config, Dims};
-use crate::registry::{Entry, Table};
+use crate::registry::{Entry, Row, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
@@ -141,13 +142,19 @@ impl Table for CcsdTable {
         self.write
     }
 
-    /// Where the config writes `[ccsd]`, the refusals of the table's doc,
-    /// in its order.
+    /// Where the plan holds `ccsd`, the config writing `[ccsd]` or its
+    /// method reading the step (`[eom]`'s), the refusals of the table's
+    /// doc, in its order, each at `[ccsd]`'s line or, unwritten, the
+    /// method's.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        if !config.written::<CcsdStep>() {
+        let method = config.method();
+        let reads = |m: &Row| (m.reads)().iter().any(|&(n, _)| n == CcsdStep::NAME);
+        if !config.written::<CcsdStep>() && !method.is_some_and(reads) {
             return Ok(());
         }
-        let at = config.tables.at(CcsdStep::TABLE).unwrap_or_default();
+        let at = (config.tables.at(CcsdStep::TABLE))
+            .or_else(|| config.tables.at(method?.table))
+            .unwrap_or_default();
         if dims.n_alpha != dims.n_beta {
             return Err(Error::unsupported(format!(
                 "{}: [molecule] multiplicity = {}: [ccsd] is the closed-shell DF-CCSD",
