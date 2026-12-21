@@ -24,10 +24,11 @@
 //!
 //! So the packed vector is one column-major block of the full matrix a
 //! space, rows `[t, nmo)` of columns `[s, t)`, and a pack or an unpack is
-//! one 2D copy a non-empty space, a BLAS `geam` at β = 0 across the two
-//! leading dimensions, with no gather kernel. One active subspace is the
-//! CASSCF's two blocks, core–active and core–virtual, then
-//! active–virtual:
+//! one 2D copy a non-empty space across the two leading dimensions
+//! ([`Stream::copy_2d`](fb_core_gpu::device::Stream::copy_2d)), with no
+//! gather kernel; an unpack also writes each block's negated transpose.
+//! One active subspace is the CASSCF's two blocks, core–active and
+//! core–virtual, then active–virtual:
 //!
 //! ```text
 //! q core,   p in [ncore, nmo):  q (nmo − ncore) + (p − ncore)
@@ -49,7 +50,6 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
 
-use crate::OP_N;
 use crate::OP_T;
 
 /// The spaces of a CASSCF's or a RASSCF's orbitals, and the packed order
@@ -159,12 +159,12 @@ impl Pairs {
     }
 
     /// The pairs of the `nmo × nmo` column-major device matrix `full` into
-    /// the device vector `packed`, in the packed order: one `geam` a block
+    /// the device vector `packed`, in the packed order: one 2D copy a block
     /// on `gpu`'s stream, not synchronized. Only the lower blocks of `full`
     /// are read, so it need not be antisymmetric.
     ///
     /// # Errors
-    /// The library's refusal of a `geam`.
+    /// The failure of a copy's enqueue.
     #[debug_requires(le!(self.nmo * self.nmo, full.len()), "full holds the nmo × nmo matrix")]
     #[debug_requires(le!(self.count(), packed.len()), "packed holds the pairs")]
     pub fn pack(
@@ -179,23 +179,21 @@ impl Pairs {
             let from = b.row + self.nmo * b.col;
             let lower = part(full, from, full.len() - from);
             let mut to = part_mut(packed, b.at, b.rows * b.cols);
-            gpu.geam(
-                OP_N, OP_N, rows, cols, 1.0, &lower, n, 0.0, &lower, n, &mut to, rows,
-            )?;
+            gpu.stream().copy_2d(&mut to, rows, &lower, n, rows, cols)?;
         }
         Ok(())
     }
 
     /// The antisymmetric κ of the device vector `packed` into the
     /// `nmo × nmo` column-major device matrix `kappa`: `κ_pq = x_pq` and
-    /// `κ_qp = −x_pq` for each pair, every other element 0. A zero and two
-    /// `geam`s a block, the lower block copied and the upper written as its
-    /// negated transpose, both from `packed`, on `gpu`'s stream, not
+    /// `κ_qp = −x_pq` for each pair, every other element 0. A zero, then a
+    /// block's lower part by a 2D copy and its upper written as its negated
+    /// transpose by a `geam`, both from `packed`, on `gpu`'s stream, not
     /// synchronized.
     ///
     /// # Errors
-    /// The failure of the zero's enqueue, or the library's refusal of a
-    /// `geam`.
+    /// The failure of the zero's or a copy's enqueue, or the library's
+    /// refusal of a `geam`.
     #[debug_requires(le!(self.count(), packed.len()), "packed holds the pairs")]
     #[debug_requires(le!(self.nmo * self.nmo, kappa.len()), "kappa holds the nmo × nmo matrix")]
     pub fn unpack(
@@ -214,9 +212,7 @@ impl Pairs {
             let at = b.row + self.nmo * b.col;
             let len = square.len() - at;
             let mut lower = part_mut(&mut square, at, len);
-            gpu.geam(
-                OP_N, OP_N, rows, cols, 1.0, &x, rows, 0.0, &x, rows, &mut lower, n,
-            )?;
+            gpu.stream().copy_2d(&mut lower, n, &x, rows, rows, cols)?;
             // κ_qp = −x_pq: rows [col, col + cols) of columns [row, row + rows).
             let at = b.col + self.nmo * b.row;
             let len = square.len() - at;
