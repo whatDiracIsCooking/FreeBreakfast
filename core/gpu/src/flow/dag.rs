@@ -602,7 +602,8 @@ impl<B: Bus> Plan<B> {
     /// writes into the same buffers and the same scratch regions. In a
     /// binary that installs the [`AllocationRecord`], a step whose body
     /// made one allocation past [`RECORD_THRESHOLD`] on the thread running
-    /// it fails, unless the binary made the record report-only
+    /// it, or on a thread of its [`fan_out`](crate::flow::fan_out), fails,
+    /// unless the binary made the record report-only
     /// ([`AllocationRecord::report_only`]), and the execute's peak heap
     /// growth is kept for the ledger's table
     /// ([`crate::budget::Ledger::measure_execute`]).

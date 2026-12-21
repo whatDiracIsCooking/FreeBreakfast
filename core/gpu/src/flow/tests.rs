@@ -5,14 +5,16 @@
 //! so one graph serves every case. The allocation record is installed, so
 //! the wrapper watches every body and measures each execute.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 
 use crate::budget::{
-    Backing, Budget, Cap, Caps, Demand, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId,
-    Span,
+    AllocationRecord, Backing, Budget, Cap, Caps, Demand, DeviceBuf, Kind, Layout, Lease, Ledger,
+    LockId, ManagerId, RECORD_THRESHOLD, Span,
 };
 use crate::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Reading, Request, Slot, Step,
@@ -1027,6 +1029,15 @@ fn a_dry_budget_counts_and_cannot_run() {
 fn fan_out_returns_in_gpu_order_and_the_first_error() {
     let squares = crate::flow::fan_out(vec![1, 2, 3, 4], |x| Ok(x * x)).unwrap();
     assert_eq!(squares, [1, 4, 9, 16]);
+    // Each thread is named after its item's index.
+    let names = crate::flow::fan_out(vec![(); 3], |()| {
+        Ok(std::thread::current().name().map(str::to_owned))
+    })
+    .unwrap();
+    assert_eq!(
+        names,
+        [Some("gpu0"), Some("gpu1"), Some("gpu2")].map(|n| n.map(str::to_owned))
+    );
     let error = crate::flow::fan_out(vec![1, 2, 3], |x| {
         if x >= 2 {
             Err(Error::numerical(format!("gpu {x}")))
@@ -1260,4 +1271,52 @@ fn the_wrapper_loads_or_computes_then_writes_before_the_sync() {
         let time = &times.unwrap()[0];
         assert_eq!(time.write > std::time::Duration::ZERO, writes, "{case}");
     }
+}
+
+#[test]
+fn a_fan_outs_panic_reaches_its_caller_once_every_thread_has_finished() {
+    let finished = AtomicBool::new(false);
+    let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::flow::fan_out(vec![0, 1], |i| {
+            if i == 0 {
+                panic!("gpu 0 panics");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            finished.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+    }))
+    .expect_err("gpu 0 panics");
+    let message = (panic.downcast_ref::<&str>().copied())
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+    assert_eq!(message, Some("gpu 0 panics"));
+    // gpu 0's panic is joined first; it reached the caller only after
+    // gpu 1, still asleep then, had finished.
+    assert!(finished.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_fan_outs_threads_are_watched_inside_its_callers_watch() {
+    let big = 2 * RECORD_THRESHOLD;
+    for n in [1, 2] {
+        let ((), largest) = AllocationRecord::watch(|| {
+            crate::flow::fan_out((0..n).collect(), |i| {
+                if i + 1 == n {
+                    drop(std::hint::black_box(vec![0u8; big]));
+                }
+                Ok(())
+            })
+            .unwrap();
+        });
+        assert_eq!(largest, Some(big), "{n} GPU(s): the last one's allocation");
+    }
+    // Outside a watch, the threads are not watched, and a watch after
+    // sees nothing of them.
+    crate::flow::fan_out(vec![0, 1], |_| {
+        drop(std::hint::black_box(vec![0u8; big]));
+        Ok(())
+    })
+    .unwrap();
+    let ((), largest) = AllocationRecord::watch(|| ());
+    assert_eq!(largest, None);
 }

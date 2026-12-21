@@ -74,6 +74,7 @@ pub use ledger::{Budget, Ledger, RegionInfo};
 #[cfg(any(test, feature = "test-support"))]
 pub use raw::live::live_bytes;
 pub use record::{AllocationRecord, RECORD_THRESHOLD};
+pub(crate) use record::{fold, watched};
 pub use tenant::{DeviceTenant, PinnedTenant};
 pub use width::widest;
 
