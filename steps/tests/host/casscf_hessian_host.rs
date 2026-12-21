@@ -190,7 +190,10 @@ fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refu
 /// held 19.2 GiB of it (#3452), walks narrower runs. `sa_terms`' w is
 /// laid out in `casscf_hessian_response` alone, which reads it, so the
 /// plan's device total, 5.04e9 bytes with it in `DfHessian<Casscf>` too
-/// (#3478), is within 4,200 MiB, under the RTX 3080's default cap.
+/// (#3478), is within 4,200 MiB, under the RTX 3080's default cap. Its
+/// runs are at least two atoms: the connection's R a chunk of the aux
+/// functions at a time and L_xλ's run its own (#3595), where both held
+/// it to one.
 #[test]
 fn a_state_averages_run_of_atoms_fits_its_scratch() {
     let space = "ncas = 6\nnelecas = 6\nactive = [33, 34, 35, 36, 37, 42]\n";
@@ -205,7 +208,10 @@ fn a_state_averages_run_of_atoms_fits_its_scratch() {
     let atoms = plan.output(DfHessian::<Casscf>(PhantomData)).atoms();
     let device = plan.bus().ledger().device_total(0);
     println!("runs of {atoms} of {n_atom} atoms; gpu0's device total {device} bytes");
-    assert!(atoms < n_atom, "runs of {atoms} of {n_atom} atoms");
+    assert!(
+        2 <= atoms && atoms < n_atom,
+        "runs of {atoms} of {n_atom} atoms"
+    );
     assert!(device <= 4_200 << 20, "gpu0's device total {device} bytes");
 }
 
