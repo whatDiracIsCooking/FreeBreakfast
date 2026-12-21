@@ -100,7 +100,8 @@
 //! (E_s − E_r) make the CI and rotation rows vanish and the orbital rows
 //! H̃ x_o, the elimination H̃ is. H′(x_o) is step 1's on x_o itself, H_oc
 //! step 4's on `x_c / ‖x_c‖` scaled back, `H₀ − E_r` one sigma of the
-//! block. [`RelaxedHessian::at_weights`] moves the products to other
+//! block. A block whose x_o is zero throughout makes no J/K pass: H x_o is
+//! zero, and H′ is the host's (#3593: the block solve's w and its gaps). [`RelaxedHessian::at_weights`] moves the products to other
 //! weights, the rotating pairs staying the built ones': at one-hot e_I it
 //! is root I's own parameter Hessian, the state average's sum's.
 //!
@@ -121,7 +122,7 @@
 //! | `RelaxedHessian::create` | [`RelaxedHessian::new`], over [`Response::carve`]'s tenants |
 //! | `RelaxedHessian::apply`, one column or a block | [`RelaxedHessian`]'s [`LinearOperator::apply`], one solve over a block's roots, H's J/K one pass a block with [`Hessian::block`] |
 //! | `apply_coupled`, with `theta` | [`RelaxedHessian::apply_coupled`], Θ over the rotating pairs alone, the CI rows in the roots' sector by the symmetric layout |
-//! | `couple`, one column or a block | [`RelaxedHessian::respond`], its w alone, to the caller's absolute stop shared over the roots of weight; H_oc w is [`RelaxedHessian::apply_coupled`]'s at x_o = 0 |
+//! | `couple`, one column or a block | [`RelaxedHessian::respond`], its w alone, to the caller's absolute stop shared over the roots of weight; H_oc w is [`RelaxedHessian::apply_coupled`]'s at x_o = 0, with no J/K pass |
 //! | `RelaxedHessian::delta` | [`RelaxedHessian::delta`], scaled, projected and in the full layout, with its part along the roots |
 //! | `ResponseIntegrals`, `response_integrals`, `response_gradient` | private: the host read and its two maps |
 //! | `response_tolerance` | [`RelaxedHessian::response_tolerance`], 1e-8 by default |
@@ -932,7 +933,9 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     /// the CI rows `P (H′(x_o) c_r + (H₀ − E_r) x_c,r)`, unweighted, zero
     /// for a root of weight 0, and into `y_theta` the rotation rows
     /// `c_s · H′(x_o) c_r + (E_s − E_r) Θ_sr`, unscaled. H's products are
-    /// its block's ([`Hessian::block`]). It overwrites the response
+    /// its block's ([`Hessian::block`]), and a block whose x_o is zero
+    /// throughout takes none, its orbital rows `H_oc x_c` with no J/K
+    /// pass. It overwrites the response
     /// [`RelaxedHessian::delta`] reads, which is the last
     /// [`LinearOperator::apply`]'s.
     ///
@@ -1030,8 +1033,25 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             reason = "the block's column indices, as LinearOperator::apply takes them"
         )]
         let columns: Vec<usize> = (0..k).collect();
-        self.hessian
-            .apply(held, &columns, &part(x_o, 0, count * k), y_o, false)?;
+        // x_o on the host, for H′ below; a block whose orbital rows are all
+        // zero takes no J/K pass, H x_o being zero (the block solve's w and
+        // its gaps).
+        let mut host = self.t.h_columns.take().expect("the host end is home");
+        host = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .download(host, &part(x_o, 0, count * k))?
+        )?;
+        let orbital = host[..count * k].iter().any(|v| *v != 0.0);
+        self.t.h_columns = Some(host);
+        if orbital {
+            self.hessian
+                .apply(held, &columns, &part(x_o, 0, count * k), y_o, false)?;
+        } else {
+            held.gpu(GPU0)
+                .stream()
+                .zero(&mut part_mut(y_o, 0, count * k))?;
+        }
         let (alpha, beta) = self.sets;
         let (sigma, layout) = (self.sigma, s.layout);
         let Responding {
@@ -1147,9 +1167,8 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             k as i32,
         )?;
 
-        // Then H′(x_o) c a column onto Y.
+        // Then H′(x_o) c a column onto Y, x_o read back above.
         let mut host = h_columns.take().expect("the host end is home");
-        host = turn_read!(gpu.stream().download(host, &part(x_o, 0, count * k))?)?;
         for j in 0..k {
             let column = &host[j * count..][..count];
             if column.iter().all(|v| *v == 0.0) {
