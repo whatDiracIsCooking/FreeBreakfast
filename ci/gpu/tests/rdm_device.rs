@@ -3,7 +3,10 @@
 //! oracles (`oracles/`) on random unit vectors over shapes of either
 //! layout, and against PySCF's `make_rdm12` on `direct_spin1.json`'s state
 //! averages and its `trans_rdm1` and symmetrized `trans_rdm12` over the
-//! pairs of those vectors (`trans_rdm.json`).
+//! pairs of those vectors (`trans_rdm.json`); and the three over a
+//! restricted space against the host oracles over its determinants
+//! (`oracles/space.rs`) and `rdm12` against the masked `fci.direct_spin1`'s
+//! state averages of `ras_direct_spin1.json`.
 //!
 //! The bars, by analysis (`docs/casscf.md`, "The bars"): against the
 //! oracle, 1e-12 of the largest element of each, since both sum the same
@@ -23,11 +26,12 @@ mod oracles;
 
 use fb_ci::rdm::{rdm12, scratch_len, trans_rdm1, trans_rdm12};
 use fb_ci::sigma::Layout;
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use oracles::space::{host_trans_rdm1_space, host_trans_rdm12_space};
 use oracles::{host_rdm12, host_trans_rdm1, host_trans_rdm12};
 use std::f64::consts::FRAC_1_SQRT_2;
 
@@ -66,16 +70,23 @@ fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<
     stream.download(host, d).unwrap().sync().unwrap().to_vec()
 }
 
-/// The device copy of `set` in `table` on GPU 0, synced.
+/// The device copy of `set` in `table` on GPU 0, with the tables of
+/// `spaces`, a restricted space and its extended one, when it is their α
+/// set, synced.
 fn strings<'a>(
     budget: &Budget<'_>,
     stream: &Stream,
     table: DeviceScratch<'a, u64>,
     set: &StringSet,
+    spaces: Option<(&Space, &Space)>,
 ) -> DeviceStringSet<'a> {
     let mut copy = DeviceStringSet::new(table, set);
     let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
-    drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
+    let pending = match spaces {
+        Some(spaces) => copy.upload_space(stream, set, spaces, staging),
+        None => copy.upload(stream, set, staging),
+    };
+    drop(pending.unwrap().sync().unwrap());
     copy
 }
 
@@ -142,6 +153,20 @@ fn run(
     weights: &[f64],
     x: &[f64],
 ) -> (Vec<f64>, Vec<f64>) {
+    run_over(budget, gpu, (alpha, beta), None, layout, weights, x)
+}
+
+/// [`run`] over `spaces`, a restricted space of `alpha`'s and `beta`'s
+/// strings and its extended space, when given, the vectors the space's.
+fn run_over(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (alpha, beta): (&StringSet, &StringSet),
+    spaces: Option<(&Space, &Space)>,
+    layout: Layout,
+    weights: &[f64],
+    x: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
     let stream = gpu.stream();
     let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
     let mut at = Scratch::new();
@@ -149,11 +174,12 @@ fn run(
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let tables = tables(&at);
     let lease = tables.lease("tables");
-    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
-    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, spaces);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let n = alpha.n_orbitals();
-    let rows = x.len() / weights.len();
+    // D's rows: the extended space's over a restricted one.
+    let rows = spaces.map_or(x.len() / weights.len(), |(_, e)| e.dimension());
     let xd = device(budget, stream, x);
     let mut gamma = budget.device::<f64>(0, n * n);
     let mut gamma2 = budget.device::<f64>(0, n.pow(4));
@@ -348,6 +374,20 @@ fn run_trans(
     layout: Layout,
     (bra, ket): (&[f64], &[f64]),
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    run_trans_over(budget, gpu, (alpha, beta), None, layout, (bra, ket))
+}
+
+/// [`run_trans`] over `spaces`, a restricted space of `alpha`'s and
+/// `beta`'s strings and its extended space, when given, `bra` and `ket`
+/// the space's.
+fn run_trans_over(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (alpha, beta): (&StringSet, &StringSet),
+    spaces: Option<(&Space, &Space)>,
+    layout: Layout,
+    (bra, ket): (&[f64], &[f64]),
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let stream = gpu.stream();
     let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
     let mut at = Scratch::new();
@@ -355,15 +395,17 @@ fn run_trans(
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let tables = tables(&at);
     let lease = tables.lease("tables");
-    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
-    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, spaces);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let n = alpha.n_orbitals();
     let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
     let mut gamma1 = budget.device::<f64>(0, n * n);
     let mut gamma = budget.device::<f64>(0, n * n);
     let mut gamma2 = budget.device::<f64>(0, n.pow(4));
-    let mut scratch = budget.device::<f64>(0, scratch_len(n, bra.len()));
+    // D's rows: the extended space's over a restricted one.
+    let rows = spaces.map_or(bra.len(), |(_, e)| e.dimension());
+    let mut scratch = budget.device::<f64>(0, scratch_len(n, rows));
     let sets = (&dev_a, dev_b);
     trans_rdm1(gpu, sets, layout, &bra_d, &ket_d, &mut gamma1, &mut scratch).unwrap();
     trans_rdm12(
@@ -561,4 +603,221 @@ fn the_transition_rdms_match_pyscfs() {
         }
     }
     assert!(checked >= 7, "every pair: {checked}");
+}
+
+/// A restricted space: its two sets, built at one more hole and electron
+/// than its limits, and the space and its extended space over them.
+struct Restricted {
+    alpha: StringSet,
+    beta: StringSet,
+    space: Space,
+    extended: Space,
+}
+
+impl Restricted {
+    /// N_α and N_β in n orbitals, RAS1 and RAS3 of `n1` and `n3`, at most
+    /// `holes` holes and `electrons` electrons.
+    fn new(
+        n: usize,
+        (na, nb): (usize, usize),
+        (n1, n3): (usize, usize),
+        (holes, electrons): (usize, usize),
+    ) -> Self {
+        let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
+        let (alpha, beta) = (set(na), set(nb));
+        let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
+        let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+        Restricted {
+            alpha,
+            beta,
+            space,
+            extended,
+        }
+    }
+
+    /// The sets, as the device runs take them.
+    fn sets(&self) -> (&StringSet, &StringSet) {
+        (&self.alpha, &self.beta)
+    }
+
+    /// The space and its extended space, as the device runs take them.
+    fn spaces(&self) -> Option<(&Space, &Space)> {
+        Some((&self.space, &self.extended))
+    }
+
+    /// The sets and the space, as the oracles take them.
+    fn oracle(&self) -> (&StringSet, &StringSet, &Space) {
+        (&self.alpha, &self.beta, &self.space)
+    }
+}
+
+/// `ras_direct_spin1.json`'s cases.
+fn ras_cases() -> Vec<serde_json::Value> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/ras_direct_spin1.json"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    doc["cases"].as_array().unwrap().clone()
+}
+
+/// A case of `ras_direct_spin1.json`, its space built from its spec, and
+/// the map from its full-layout vectors to the space's: a full vector's
+/// elements in the space's block order, each determinant checked to sit
+/// at its element.
+fn ras_case(case: &serde_json::Value) -> (Restricted, impl Fn(&[f64]) -> Vec<f64>) {
+    let name = case["name"].as_str().unwrap();
+    let int = |key: &str| case[key].as_u64().unwrap() as usize;
+    let ras: Vec<usize> = (case["ras"].as_array().unwrap().iter())
+        .map(|x| x.as_u64().unwrap() as usize)
+        .collect();
+    let r = Restricted::new(
+        int("n_orbitals"),
+        (int("n_alpha"), int("n_beta")),
+        (ras[0], ras[2]),
+        (int("max_holes"), int("max_electrons")),
+    );
+    // (I_α, I_β, element of the full layout), by element of the space.
+    let dets: Vec<[usize; 3]> = (case["determinants"].as_array().unwrap().iter())
+        .map(|d| [0, 1, 2].map(|k| d[k].as_u64().unwrap() as usize))
+        .collect();
+    assert_eq!(dets.len(), r.space.dimension(), "{name}");
+    for (at, &[a, b, _]) in dets.iter().enumerate() {
+        assert_eq!(r.space.element(a, b), Some(at), "{name}: ({a}, {b})");
+    }
+    let gather = move |full: &[f64]| dets.iter().map(|d| full[d[2]]).collect::<Vec<f64>>();
+    (r, gather)
+}
+
+/// `rdm12`, `trans_rdm1` and `trans_rdm12` over a restricted space against
+/// the host oracles over the space's determinants (`oracles/space.rs`),
+/// within 1e-12 of the largest element of each: on two of the stored
+/// vectors of each case of `ras_direct_spin1.json` (a singlet over three
+/// subspaces, a doublet, a triplet, an empty RAS1, an empty RAS3), and on
+/// two random unit vectors of larger spaces: CAS(8,8) at one hole and one
+/// electron, (5, 3) in 9 orbitals at two of each, and 10 orbitals over
+/// (5, 5) at two of each. `rdm12` averages the two at [0.6, 0.4]; the
+/// transition RDMs take them as bra and ket. The bar is the CAS path's:
+/// the same products of order one summed in another order.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_restricted_space_matches_the_host_oracles() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let mut cases: Vec<(String, Restricted, Vec<f64>)> = ras_cases()
+        .iter()
+        .map(|case| {
+            let (r, gather) = ras_case(case);
+            let stored = case["vectors"].as_array().unwrap();
+            let x = [&stored[0], &stored[1]]
+                .iter()
+                .flat_map(|v| gather(&values(v)))
+                .collect();
+            (case["name"].as_str().unwrap().to_owned(), r, x)
+        })
+        .collect();
+    for (n, sector, subspaces, limits) in [
+        (8, (4, 4), (2, 2), (1, 1)),
+        (9, (5, 3), (3, 3), (2, 2)),
+        (10, (5, 5), (3, 3), (2, 2)),
+    ] {
+        let r = Restricted::new(n, sector, subspaces, limits);
+        let mut state = 4729 + r.space.dimension() as u64;
+        let x = unit_block(r.space.dimension(), 2, &mut state);
+        let name = format!("n {n}, {sector:?}, RAS1 and RAS3 {subspaces:?} at {limits:?}");
+        cases.push((name, r, x));
+    }
+    let weights = [0.6, 0.4];
+    for (name, r, x) in &cases {
+        let dim = r.space.dimension();
+        assert!(r.space.blocks().len() > 1, "{name}: a space of one block");
+        assert!(
+            r.extended.dimension() > dim,
+            "{name}: the extended space adds rows"
+        );
+        let (bra, ket) = x.split_at(dim);
+        // The oracle's unsymmetrized pair, each order.
+        let (bk1, bk2) = host_trans_rdm12_space(r.oracle(), bra, ket);
+        let (kb1, kb2) = host_trans_rdm12_space(r.oracle(), ket, bra);
+        let (bb1, bb2) = host_trans_rdm12_space(r.oracle(), bra, bra);
+        let (kk1, kk2) = host_trans_rdm12_space(r.oracle(), ket, ket);
+        let mix = |a: &[f64], b: &[f64], (wa, wb): (f64, f64)| -> Vec<f64> {
+            a.iter().zip(b).map(|(x, y)| wa * x + wb * y).collect()
+        };
+        let (gamma, gamma2) = run_over(
+            &budget,
+            &gpu,
+            r.sets(),
+            r.spaces(),
+            Layout::Full,
+            &weights,
+            x,
+        );
+        let err = relative(&gamma, &mix(&bb1, &kk1, (0.6, 0.4)));
+        assert!(err < 1e-12, "{name}: rdm12's gamma off by {err:e}");
+        let err = relative(&gamma2, &mix(&bb2, &kk2, (0.6, 0.4)));
+        assert!(err < 1e-12, "{name}: rdm12's Gamma off by {err:e}");
+        let (gamma1, gamma, gamma2) = run_trans_over(
+            &budget,
+            &gpu,
+            r.sets(),
+            r.spaces(),
+            Layout::Full,
+            (bra, ket),
+        );
+        let err = relative(&gamma1, &host_trans_rdm1_space(r.oracle(), bra, ket));
+        assert!(err < 1e-12, "{name}: trans_rdm1 off by {err:e}");
+        let err = relative(&gamma1, &bk1);
+        assert!(err < 1e-12, "{name}: trans_rdm1 off the pair's by {err:e}");
+        let err = relative(&gamma, &mix(&bk1, &kb1, (0.5, 0.5)));
+        assert!(err < 1e-12, "{name}: trans_rdm12's gamma off by {err:e}");
+        let err = relative(&gamma2, &mix(&bk2, &kb2, (0.5, 0.5)));
+        assert!(err < 1e-12, "{name}: trans_rdm12's Gamma off by {err:e}");
+    }
+}
+
+/// Against the masked `fci.direct_spin1`: on every case of
+/// `ras_direct_spin1.json`, `rdm12` of its state average's roots, the
+/// stored vectors in the space's block order, at its weights, γ and Γ
+/// within 1e-10 of the fixture's weighted `make_rdm12` on each element.
+/// The bar is the CAS path's against PySCF: the vectors are the stored
+/// ones, so the difference is PySCF's summation over the full layout.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn rdm12_over_a_space_matches_the_masked_fcis_make_rdm12() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let mut checked = 0;
+    for case in ras_cases() {
+        let name = case["name"].as_str().unwrap();
+        let (r, gather) = ras_case(&case);
+        let average = &case["state_average"];
+        let weights: Vec<f64> = (average["weights"].as_array().unwrap().iter())
+            .map(|w| w.as_f64().unwrap())
+            .collect();
+        let roots = case["roots"].as_array().unwrap();
+        let x: Vec<f64> = (average["roots"].as_array().unwrap().iter())
+            .flat_map(|k| gather(&values(&roots[k.as_u64().unwrap() as usize]["vector"])))
+            .collect();
+        let (gamma, gamma2) = run_over(
+            &budget,
+            &gpu,
+            r.sets(),
+            r.spaces(),
+            Layout::Full,
+            &weights,
+            &x,
+        );
+        let err = off(&gamma, &values(&average["rdm1"]));
+        assert!(err < 1e-10, "{name}: gamma off by {err:e}");
+        let err = off(&gamma2, &values(&average["rdm2"]));
+        assert!(err < 1e-10, "{name}: Gamma off by {err:e}");
+        checked += 1;
+    }
+    assert!(checked >= 5, "every case's state average: {checked}");
 }

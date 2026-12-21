@@ -13,7 +13,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
-use super::sigma::{MAX_ORBITALS, per, rows};
+use super::sigma::{MAX_ORBITALS, per, rows, rows_over};
 use crate::strings::DeviceStringSet;
 use crate::{
     fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint,
@@ -25,25 +25,34 @@ use crate::{
 /// `D` of rows `[row_begin, row_begin + row_count)` of `c`, column
 /// `p n + q` of row K `⟨c|E_pq|K⟩`, added into `d`, `row_count × n²` at
 /// leading dimension `row_count` (`fb_ci_rdm_gather_d`). In the symmetric
-/// layout each off-diagonal row is scaled by √2. Enqueue-only.
+/// layout each off-diagonal row is scaled by √2. Over a restricted space
+/// (`space`, the sigma family's: the α copy's spaces the rows and `c` are
+/// over, 0 the space and 1 the extended space; `None` the plain layout) a
+/// link to a determinant the read space does not hold reads zero.
+/// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
-/// of different counts, rows past the vector's); a fault inside the kernel
-/// surfaces at the next sync.
+/// of different counts or over a space, rows past the vector's); a fault
+/// inside the kernel surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
     fits_i32!(row_begin.checked_add(row_count)),
     "the rows' end fits a 32-bit index"
 )]
-#[requires(le!(rows(symmetric, alpha, beta), c.len()), "c holds the vector")]
+#[requires(
+    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)), c.len()),
+    "c holds the vector"
+)]
 #[requires(le!(row_count * n * n, d.len()), "d holds the rows' D")]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_pairs(
     gpu: &GpuResources,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     symmetric: bool,
+    space: Option<(usize, usize)>,
     (row_begin, row_count): (usize, usize),
     c: &impl DeviceSlice<f64>,
     d: &mut impl DeviceSliceMut<f64>,
@@ -51,12 +60,17 @@ pub(crate) fn gather_pairs(
     let _current = ScopedDevice::new(gpu.physical());
     let d = write_address(d);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    // SAFETY: `c` holds the vector's rows over the two sets' counts and `d`
-    // the rows' D (the contracts); each table holds its count's lists, and
-    // the kernel skips a link outside its set or the n orbitals, so no
-    // index passes those counts. `d` has no other user until the work
-    // enqueued here finishes (DeviceSliceMut's promise), so it is apart
-    // from what it reads, on the guard's live stream.
+    let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    // SAFETY: `c` holds the vector's rows over the two sets' counts, or
+    // over the read space's dimension, and `d` the rows' D (the
+    // contracts); each table holds its count's lists, and the kernel skips
+    // a link outside its set or the n orbitals, and a row or a target the
+    // space's tables do not place within its dimensions, so no index
+    // passes those counts. `tables` outlives the call, and its arrays are
+    // the two copies' live device memory. `d` has no other user until the
+    // work enqueued here finishes (DeviceSliceMut's promise), so it is
+    // apart from what it reads, on the guard's live stream.
     let launch = || unsafe {
         fb_ci_rdm_gather_d(
             gpu.stream().raw(),
@@ -68,6 +82,7 @@ pub(crate) fn gather_pairs(
             per(alpha),
             links_b.as_ptr(),
             per(beta),
+            at,
             row_begin as i32,
             row_count as i32,
             c.as_ptr(),

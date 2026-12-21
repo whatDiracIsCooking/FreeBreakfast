@@ -44,6 +44,19 @@
 //! not symmetric in a Fock's `Σ (pv|wx) Γ_qvwx`, so this one writes every
 //! ordered pair.
 //!
+//! **Over a restricted space** (`docs/rasscf.md`, "The space"), the α
+//! copy carrying its tables ([`DeviceStringSet::upload_space`]), the
+//! vectors are the space's, the concatenation of its class-pair blocks,
+//! and M's D is gathered over the rows of the **extended space**, one more
+//! hole in RAS1 and one more electron in RAS3: every K with
+//! `⟨K|E_vw|c⟩ ≠ 0` for c in the space is one of them, so the sum through
+//! K is complete for two vectors of the space. γ reads D on the space's
+//! rows alone, so it takes its own gather over them after M's
+//! ([`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d) over the space's
+//! rows), and a target outside the space reads zero. The assembly and the
+//! conventions are unchanged, and [`scratch_len`] is over the extended
+//! space's rows. The symmetric layout is not over a space.
+//!
 //! **[`Layout::Symmetric`] halves the gather and the syrk.** For a vector
 //! symmetric under the swap of the two strings, over one set for both
 //! spins, the spin-summed `E_tu` commutes with the swap, so `D_K` is `D` of
@@ -98,11 +111,81 @@ fn chunk(n: usize, rows: usize, vectors: usize) -> usize {
     (CHUNK_BYTES / (vectors * size_of::<f64>() * n * n)).clamp(1, rows.max(1))
 }
 
+/// `[rows, d_rows]`: a vector's rows over `alpha` and `beta` in the
+/// layout, and the rows Γ's D runs over, the same; over a restricted
+/// space, whose tables `alpha` carries, the space's dimension and its
+/// extended space's.
+fn spans(symmetric: bool, alpha: &DeviceStringSet, beta: &DeviceStringSet) -> [usize; 2] {
+    alpha
+        .dimensions()
+        .unwrap_or([rows(symmetric, alpha, beta); 2])
+}
+
+/// A gather's spaces over `alpha`'s tables, its rows over space `rows` (0
+/// the space, 1 the extended space) and its vector over the space; `None`,
+/// the plain layout, when `alpha` carries none.
+fn over(alpha: &DeviceStringSet, rows: usize) -> Option<(usize, usize)> {
+    alpha.dimensions().map(|_| (rows, 0))
+}
+
+/// `γ += w Dᵀ x` a chunk of `chunk` rows at a time in `d`, D of `c`
+/// gathered over the vector's own `rows`, the space's over a restricted
+/// one: γ's half of the module's, which reads D on the space's rows alone.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the two sets, the rows, the two vectors, D's room and gamma"
+)]
+fn add_gamma(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    symmetric: bool,
+    (rows, chunk): (usize, usize),
+    w: f64,
+    (c, x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    d: &mut impl DeviceSliceMut<f64>,
+    gamma: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let n = alpha.n_orbitals();
+    let nn = n * n;
+    for begin in (0..rows).step_by(chunk) {
+        let count = chunk.min(rows - begin);
+        let mut dc = part_mut(d, 0, count * nn);
+        gpu.stream().zero(&mut dc)?;
+        let sets = (alpha, beta);
+        launch::gather_pairs(
+            gpu,
+            n,
+            sets,
+            symmetric,
+            over(alpha, 0),
+            (begin, count),
+            c,
+            &mut dc,
+        )?;
+        // A chunk is at most 64 MiB of n² doubles, and n² is at most
+        // 4096: both fit the BLAS's i32.
+        gpu.gemv(
+            OP_T,
+            count as i32,
+            nn as i32,
+            w,
+            &dc,
+            count as i32,
+            &part(x, begin, count),
+            1.0,
+            gamma,
+        )?;
+    }
+    Ok(())
+}
+
 /// The doubles of step scratch [`rdm12`], [`trans_rdm1`] and
-/// [`trans_rdm12`] take over `n` orbitals and vectors of `rows`,
-/// `Sigma::dim` in the call's layout: M, `n⁴`, and at most 64 MiB of D,
-/// one chunk or the transition pair's two (more only when a vector's whole
-/// D is under it).
+/// [`trans_rdm12`] take over `n` orbitals and D's `rows`: a vector's,
+/// `Sigma::dim` in the call's layout, or over a restricted space its
+/// extended space's dimension (`DeviceStringSet::dimensions`' second). M,
+/// `n⁴`, and at most 64 MiB of D, one chunk or the transition pair's two
+/// (more only when a vector's whole D is under it).
 #[must_use]
 pub fn scratch_len(n: usize, rows: usize) -> usize {
     let n1 = n.max(1);
@@ -120,6 +203,9 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
 /// under the swap of the two strings, as every state of even S is.
 /// Vectors that are no roots, `c ± z` at the roots' weights, are taken as
 /// they are, the derivative of the RDMs along z being half the difference.
+/// Over a restricted space, whose tables `alpha` carries, the vectors are
+/// the space's, the syrk's D runs over the extended space's rows and the
+/// gemv's over the space's (the module's).
 ///
 /// # Errors
 /// The failure of an enqueue, a launch, the syrk or the gemv.
@@ -132,12 +218,16 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
     "the symmetric layout is over one set for both spins"
 )]
 #[debug_requires(
+    layout == Layout::Full || alpha.dimensions().is_none(),
+    "the symmetric layout is not over a restricted space"
+)]
+#[debug_requires(
     !weights.is_empty() && weights.iter().all(|w| *w >= 0.0)
         && (weights.iter().sum::<f64>() - 1.0).abs() <= 1e-12,
     "the weights are an average: non-negative, summing to 1"
 )]
 #[debug_requires(
-    eq!(vectors.len(), weights.len() * rows(layout == Layout::Symmetric, alpha, beta)),
+    eq!(vectors.len(), weights.len() * spans(layout == Layout::Symmetric, alpha, beta)[0]),
     "a vector a weight"
 )]
 #[debug_requires(
@@ -145,7 +235,7 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
     "gamma is n² and gamma2 n⁴"
 )]
 #[debug_requires(
-    le!(scratch_len(alpha.n_orbitals(), rows(layout == Layout::Symmetric, alpha, beta)), scratch.len()),
+    le!(scratch_len(alpha.n_orbitals(), spans(layout == Layout::Symmetric, alpha, beta)[1]), scratch.len()),
     "the scratch holds M and D"
 )]
 #[allow(
@@ -167,8 +257,8 @@ pub fn rdm12(
     let symmetric = layout == Layout::Symmetric;
     let n = alpha.n_orbitals();
     let nn = n * n;
-    let rows = rows(symmetric, alpha, beta);
-    let chunk = chunk(n, rows, 1);
+    let [rows, extended] = spans(symmetric, alpha, beta);
+    let chunk = chunk(n, extended, 1);
     let (mut m, mut d) = split_at_mut(scratch, nn * nn);
     gpu.stream().zero(&mut m)?;
     gpu.stream().zero(gamma)?;
@@ -177,8 +267,10 @@ pub fn rdm12(
             continue;
         }
         let c = part(vectors, r * rows, rows);
-        for begin in (0..rows).step_by(chunk) {
-            let count = chunk.min(rows - begin);
+        // M over D's rows; γ in the same pass when those are the vector's,
+        // else after it over the space's.
+        for begin in (0..extended).step_by(chunk) {
+            let count = chunk.min(extended - begin);
             let mut dc = part_mut(&mut d, 0, count * nn);
             gpu.stream().zero(&mut dc)?;
             launch::gather_pairs(
@@ -186,6 +278,7 @@ pub fn rdm12(
                 n,
                 (alpha, beta),
                 symmetric,
+                over(alpha, 1),
                 (begin, count),
                 &c,
                 &mut dc,
@@ -204,17 +297,23 @@ pub fn rdm12(
                 &mut m,
                 nn as i32,
             )?;
-            gpu.gemv(
-                OP_T,
-                count as i32,
-                nn as i32,
-                w,
-                &dc,
-                count as i32,
-                &part(&c, begin, count),
-                1.0,
-                gamma,
-            )?;
+            if extended == rows {
+                gpu.gemv(
+                    OP_T,
+                    count as i32,
+                    nn as i32,
+                    w,
+                    &dc,
+                    count as i32,
+                    &part(&c, begin, count),
+                    1.0,
+                    gamma,
+                )?;
+            }
+        }
+        if extended != rows {
+            let sets = (alpha, beta);
+            add_gamma(gpu, sets, false, (rows, chunk), w, (&c, &c), &mut d, gamma)?;
         }
     }
     launch::assemble(gpu, n, &m, &*gamma, gamma2)
@@ -227,7 +326,8 @@ pub fn rdm12(
 /// `γ += Dᵀ ket` by a gemv. Not symmetric: γ^JI = γ^IJᵀ,
 /// and γ^IJ is the transpose of PySCF's `trans_rdm1(bra, ket)`.
 /// [`Layout::Symmetric`] takes two packed vectors, each symmetric under the
-/// swap of the two strings.
+/// swap of the two strings. Over a restricted space, whose tables `alpha`
+/// carries, D runs over the space's rows alone.
 ///
 /// # Errors
 /// The failure of an enqueue, a launch or the gemv.
@@ -240,13 +340,17 @@ pub fn rdm12(
     "the symmetric layout is over one set for both spins"
 )]
 #[debug_requires(
-    eq!(bra.len(), rows(layout == Layout::Symmetric, alpha, beta))
-        && eq!(ket.len(), rows(layout == Layout::Symmetric, alpha, beta)),
+    layout == Layout::Full || alpha.dimensions().is_none(),
+    "the symmetric layout is not over a restricted space"
+)]
+#[debug_requires(
+    eq!(bra.len(), spans(layout == Layout::Symmetric, alpha, beta)[0])
+        && eq!(ket.len(), spans(layout == Layout::Symmetric, alpha, beta)[0]),
     "bra and ket are one vector each"
 )]
 #[debug_requires(eq!(gamma.len(), alpha.n_orbitals().pow(2)), "gamma is n²")]
 #[debug_requires(
-    le!(scratch_len(alpha.n_orbitals(), rows(layout == Layout::Symmetric, alpha, beta)), scratch.len()),
+    le!(scratch_len(alpha.n_orbitals(), spans(layout == Layout::Symmetric, alpha, beta)[1]), scratch.len()),
     "the scratch holds M and D"
 )]
 pub fn trans_rdm1(
@@ -258,40 +362,21 @@ pub fn trans_rdm1(
     gamma: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let symmetric = layout == Layout::Symmetric;
-    let n = alpha.n_orbitals();
-    let nn = n * n;
-    let rows = rows(symmetric, alpha, beta);
-    let chunk = chunk(n, rows, 1);
+    let rows = spans(symmetric, alpha, beta)[0];
+    let chunk = chunk(alpha.n_orbitals(), rows, 1);
     gpu.stream().zero(gamma)?;
-    for begin in (0..rows).step_by(chunk) {
-        let count = chunk.min(rows - begin);
-        let mut d = part_mut(scratch, 0, count * nn);
-        gpu.stream().zero(&mut d)?;
-        launch::gather_pairs(
-            gpu,
-            n,
-            (alpha, beta),
-            symmetric,
-            (begin, count),
-            bra,
-            &mut d,
-        )?;
-        // As in rdm12: a chunk and n² fit the BLAS's i32.
-        gpu.gemv(
-            OP_T,
-            count as i32,
-            nn as i32,
-            1.0,
-            &d,
-            count as i32,
-            &part(ket, begin, count),
-            1.0,
-            gamma,
-        )?;
-    }
-    Ok(())
+    let shape = (rows, chunk);
+    add_gamma(
+        gpu,
+        (alpha, beta),
+        symmetric,
+        shape,
+        1.0,
+        (bra, ket),
+        scratch,
+        gamma,
+    )
 }
 
 /// The symmetrized transition RDMs of `bra` and `ket` in `layout`,
@@ -305,7 +390,9 @@ pub fn trans_rdm1(
 /// and `ket` swapped, ½ (PySCF's `trans_rdm12(bra, ket)` +
 /// `trans_rdm12(ket, bra)`); with `bra` equal to `ket`, [`rdm12`]'s at
 /// weight 1. [`Layout::Symmetric`] takes two packed vectors, each symmetric
-/// under the swap of the two strings.
+/// under the swap of the two strings. Over a restricted space, whose tables
+/// `alpha` carries, the syr2k's D runs over the extended space's rows and
+/// the gemvs' over the space's (the module's).
 ///
 /// # Errors
 /// The failure of an enqueue, a launch, the syr2k or a gemv.
@@ -318,8 +405,12 @@ pub fn trans_rdm1(
     "the symmetric layout is over one set for both spins"
 )]
 #[debug_requires(
-    eq!(bra.len(), rows(layout == Layout::Symmetric, alpha, beta))
-        && eq!(ket.len(), rows(layout == Layout::Symmetric, alpha, beta)),
+    layout == Layout::Full || alpha.dimensions().is_none(),
+    "the symmetric layout is not over a restricted space"
+)]
+#[debug_requires(
+    eq!(bra.len(), spans(layout == Layout::Symmetric, alpha, beta)[0])
+        && eq!(ket.len(), spans(layout == Layout::Symmetric, alpha, beta)[0]),
     "bra and ket are one vector each"
 )]
 #[debug_requires(
@@ -327,7 +418,7 @@ pub fn trans_rdm1(
     "gamma is n² and gamma2 n⁴"
 )]
 #[debug_requires(
-    le!(scratch_len(alpha.n_orbitals(), rows(layout == Layout::Symmetric, alpha, beta)), scratch.len()),
+    le!(scratch_len(alpha.n_orbitals(), spans(layout == Layout::Symmetric, alpha, beta)[1]), scratch.len()),
     "the scratch holds M and D"
 )]
 #[allow(
@@ -349,30 +440,39 @@ pub fn trans_rdm12(
     let symmetric = layout == Layout::Symmetric;
     let n = alpha.n_orbitals();
     let nn = n * n;
-    let rows = rows(symmetric, alpha, beta);
-    let chunk = chunk(n, rows, 2);
+    let [rows, extended] = spans(symmetric, alpha, beta);
+    let chunk = chunk(n, extended, 2);
     let (mut m, mut d) = split_at_mut(scratch, nn * nn);
     let (mut d_bra, mut d_ket) = split_at_mut(&mut d, chunk * nn);
     gpu.stream().zero(&mut m)?;
     gpu.stream().zero(gamma)?;
-    for begin in (0..rows).step_by(chunk) {
-        let count = chunk.min(rows - begin);
+    // M over D's rows; γ in the same pass when those are the vector's, else
+    // after it over the space's.
+    for begin in (0..extended).step_by(chunk) {
+        let count = chunk.min(extended - begin);
         let mut db = part_mut(&mut d_bra, 0, count * nn);
         let mut dk = part_mut(&mut d_ket, 0, count * nn);
-        let (rows_at, sets) = ((begin, count), (alpha, beta));
+        let (rows_at, sets, space) = ((begin, count), (alpha, beta), over(alpha, 1));
         gpu.stream().zero(&mut db)?;
-        launch::gather_pairs(gpu, n, sets, symmetric, rows_at, bra, &mut db)?;
+        launch::gather_pairs(gpu, n, sets, symmetric, space, rows_at, bra, &mut db)?;
         gpu.stream().zero(&mut dk)?;
-        launch::gather_pairs(gpu, n, sets, symmetric, rows_at, ket, &mut dk)?;
-        let (ket_at, bra_at) = (part(ket, begin, count), part(bra, begin, count));
+        launch::gather_pairs(gpu, n, sets, symmetric, space, rows_at, ket, &mut dk)?;
         // As in rdm12: a chunk and n² fit the BLAS's i32.
-        let (nn, count) = (nn as i32, count as i32);
+        let (nn, count_i) = (nn as i32, count as i32);
         gpu.syr2k(
-            LOWER, OP_T, nn, count, 0.5, &db, count, &dk, count, 1.0, &mut m, nn,
+            LOWER, OP_T, nn, count_i, 0.5, &db, count_i, &dk, count_i, 1.0, &mut m, nn,
         )?;
-        for (x, v) in [(&db, &ket_at), (&dk, &bra_at)] {
-            gpu.gemv(OP_T, count, nn, 0.5, x, count, v, 1.0, gamma)?;
+        if extended == rows {
+            let (ket_at, bra_at) = (part(ket, begin, count), part(bra, begin, count));
+            for (x, v) in [(&db, &ket_at), (&dk, &bra_at)] {
+                gpu.gemv(OP_T, count_i, nn, 0.5, x, count_i, v, 1.0, gamma)?;
+            }
         }
+    }
+    if extended != rows {
+        let (sets, shape) = ((alpha, beta), (rows, chunk));
+        add_gamma(gpu, sets, false, shape, 0.5, (bra, ket), &mut d_bra, gamma)?;
+        add_gamma(gpu, sets, false, shape, 0.5, (ket, bra), &mut d_bra, gamma)?;
     }
     launch::assemble(gpu, n, &m, &*gamma, gamma2)
 }

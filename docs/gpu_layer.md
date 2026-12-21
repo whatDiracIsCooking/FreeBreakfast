@@ -133,7 +133,7 @@ permute's rank rose from four to six, `FB_RECIPES_PERMUTE_MAX_RANK` (#4303);
 `fb_mp2_pair_energies`, then as the density phase's two in-place passes
 joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
 response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_CI_ABI_VERSION` is 15, the sigma's, then as the solver's joined,
+`FB_CI_ABI_VERSION` is 16, the sigma's, then as the solver's joined,
 `fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
 as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`, then
 as the 3-RDM's joined, `fb_ci_rdm3_gather`, `fb_ci_rdm3_consume_eri`,
@@ -156,7 +156,8 @@ shape's word (#4235), then as the pair wedge's `fb_ci_rdm3_rebuild` and
 `fb_ci_rdm3_traced_dm2` replaced `fb_ci_rdm3_scatter` and
 `fb_ci_rdm3_fold_pack`, and `fb_ci_rdm3_gather_l2` took the wedge's
 rows alone (#4236), then as the sigma's string blocks joined,
-`fb_ci_gather_d_strings` and `fb_ci_sigma_from_g_strings` (#3126);
+`fb_ci_gather_d_strings` and `fb_ci_sigma_from_g_strings` (#3126),
+then as `fb_ci_rdm_gather_d` took a restricted space's tables (#3470);
 `FB_CC_ABI_VERSION` is 3, the coupled-cluster permute-add and the
 amplitudes' two divisions, then as the dress phase's unpack of packed
 triangles and its dressing by blocks joined, `fb_cc_unpack` and

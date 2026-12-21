@@ -31,9 +31,14 @@
 // the port of experimental/rdm3_digests' adjoint_gather.cu), adding by fp64
 // atomics, so its sum's order follows the schedule.
 //
-// It comes in the two layouts, as a template on Symmetric: in the symmetric
-// one a row is a triangle element (a, b), a >= b, and a link to a determinant
-// below the triangle reads its mirror (ci_symmetric.h).
+// The gather of D comes in three shapes, a template on Shape (ci_space.h):
+// the full layout; the symmetric one, where a row is a triangle element
+// (a, b), a >= b, and a link to a determinant below the triangle reads its
+// mirror (ci_symmetric.h); and a restricted space (docs/rasscf.md, "The
+// space"), where a row's determinant is placed by its row space's block
+// table and a link's target read through the read space's lookup, one the
+// space does not hold read as zero. The full layout keeps its own path, so a
+// CAS's numbers do not move.
 //
 // The gather of R and L2 folds the same way, as a template on Folded (#4234,
 // the port of experimental/rdm3_digests' spin_fold.cu): over one set for both
@@ -62,6 +67,7 @@
 #include "block_params.h"
 #include "primitives.h"
 
+#include "ci_space.h"
 #include "ci_symmetric.h"
 #include "rdm/rdm.h"
 
@@ -95,27 +101,34 @@ __device__ int32_t link_q(const uint64_t word) {
 }
 
 // c(a, b) of the unpacked vector: in the symmetric layout the triangle's
-// element of (a, b) or its mirror, divided by √2 off the diagonal.
-template <bool Symmetric>
+// element of (a, b) or its mirror, divided by √2 off the diagonal; over a
+// restricted space the element read_element finds in its read space, and
+// 0 for a determinant the space does not hold.
+template <Shape S>
 __device__ double unpacked(const double *const c, const int32_t a, const int32_t b,
-                           const int32_t n_beta) {
-  if constexpr (Symmetric) {
+                           const int32_t n_beta, const fb_ci_space &space) {
+  if constexpr (S == Shape::Symmetric) {
     const double stored = c[triangle(a, b)];
     return a == b ? stored : kInvSqrt2 * stored;
+  } else if constexpr (S == Shape::Restricted) {
+    const int64_t at = read_element(space, a, b);
+    return at < 0 ? 0.0 : c[at];
   } else {
     return c[(static_cast<size_t>(a) * static_cast<size_t>(n_beta)) + static_cast<size_t>(b)];
   }
 }
 
 // D of rows [row_begin, row_begin + rows). A link outside its set or the
-// orbitals is skipped, so a table's contents never index past a buffer.
-template <bool Symmetric>
+// orbitals is skipped, so a table's contents never index past a buffer. Over
+// a restricted space the rows are its row space's, each placed by its block,
+// and c is over its read space.
+template <Shape S>
 __global__ void __launch_bounds__(kFourWarps)
     rdm_gather_d_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
                         const uint64_t *const alpha_links, const int32_t alpha_per,
                         const uint64_t *const beta_links, const int32_t beta_per,
-                        const int32_t row_begin, const int32_t rows, const double *const c,
-                        double *const d) {
+                        const fb_ci_space space, const int32_t row_begin, const int32_t rows,
+                        const double *const c, double *const d) {
   const int64_t r = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
   if (r >= rows) {
     return;
@@ -123,13 +136,17 @@ __global__ void __launch_bounds__(kFourWarps)
   const int32_t row = row_begin + static_cast<int32_t>(r);
   int32_t a = 0;
   int32_t b = 0;
-  if constexpr (Symmetric) {
+  if constexpr (S == Shape::Symmetric) {
     triangle_strings(row, a, b);
+  } else if constexpr (S == Shape::Restricted) {
+    if (!place_in_blocks(space.row_pairs, space.n_row_pairs, row, n_alpha, n_beta, a, b)) {
+      return;
+    }
   } else {
     a = row / n_beta;
     b = row % n_beta;
   }
-  const double scale = Symmetric && a != b ? kSqrt2 : 1.0;
+  const double scale = S == Shape::Symmetric && a != b ? kSqrt2 : 1.0;
   // α and β links can name the same pair (the diagonal p == q), so the row
   // accumulates. A link's column is its unpacked pair p n + q.
   double *const d_row = d + r;
@@ -147,7 +164,7 @@ __global__ void __launch_bounds__(kFourWarps)
     }
     d_row[column(word) * ld] +=
         static_cast<double>(link_sign(word)) *
-        (scale * unpacked<Symmetric>(c, static_cast<int32_t>(target), b, n_beta));
+        (scale * unpacked<S>(c, static_cast<int32_t>(target), b, n_beta, space));
   }
   const uint64_t *const from_b = beta_links + (static_cast<size_t>(b) * beta_per);
   for (int32_t e = 0; e < beta_per; ++e) {
@@ -158,7 +175,7 @@ __global__ void __launch_bounds__(kFourWarps)
     }
     d_row[column(word) * ld] +=
         static_cast<double>(link_sign(word)) *
-        (scale * unpacked<Symmetric>(c, a, static_cast<int32_t>(target), n_beta));
+        (scale * unpacked<S>(c, a, static_cast<int32_t>(target), n_beta, space));
   }
 }
 
@@ -944,12 +961,15 @@ extern "C" fb_launch_status
 fb_ci_rdm_gather_d(const wwr_stream stream, const bool symmetric, const int32_t n,
                    const int32_t n_alpha, const int32_t n_beta, const uint64_t *const alpha_links,
                    const int32_t alpha_per, const uint64_t *const beta_links,
-                   const int32_t beta_per, const int32_t row_begin, const int32_t rows,
-                   const double *const c, double *const d) {
+                   const int32_t beta_per, const fb_ci_space *const space, const int32_t row_begin,
+                   const int32_t rows, const double *const c, double *const d) {
   using namespace free_breakfast::ci::device;
+  Shape shape = Shape::Full;
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || (symmetric && n_alpha != n_beta) ||
-      alpha_per < 0 || beta_per < 0 || row_begin < 0 || rows < 0 ||
-      int64_t{row_begin} + rows > vector_rows(symmetric, n_alpha, n_beta) ||
+      !shape_of(symmetric, space, shape) || alpha_per < 0 || beta_per < 0 || row_begin < 0 ||
+      rows < 0 ||
+      int64_t{row_begin} + rows > (space != nullptr ? int64_t{space->row_dimension}
+                                                    : vector_rows(symmetric, n_alpha, n_beta)) ||
       alpha_links == nullptr || beta_links == nullptr || c == nullptr || d == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
@@ -958,12 +978,20 @@ fb_ci_rdm_gather_d(const wwr_stream stream, const bool symmetric, const int32_t 
   }
   // The C ABI's stream is the runtime's, behind a void *.
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
-  if (symmetric) {
-    rdm_gather_d_kernel<true><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
-        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, row_begin, rows, c, d);
+  // The plain layouts read no table: a zero space.
+  const fb_ci_space tables = space != nullptr ? *space : fb_ci_space{};
+  if (shape == Shape::Restricted) {
+    rdm_gather_d_kernel<Shape::Restricted><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, tables, row_begin, rows,
+        c, d);
+  } else if (shape == Shape::Symmetric) {
+    rdm_gather_d_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, tables, row_begin, rows,
+        c, d);
   } else {
-    rdm_gather_d_kernel<false><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
-        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, row_begin, rows, c, d);
+    rdm_gather_d_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, tables, row_begin, rows,
+        c, d);
   }
   // The launch just enqueued, as a status: the C ABI's own
   // wwr_get_last_error(), whose wwr_status values are fb_launch_status's
