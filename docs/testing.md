@@ -3860,7 +3860,8 @@ its cargo half.
   image's `RUST_VERSION`, which carries `cargo-llvm-cov`), never the pinned
   nightly, so it describes the compiler that builds the release.
 - **How it runs:** the gates' two test commands, instrumented: `cargo
-  llvm-cov test --locked --no-report --no-fail-fast` over the link-free
+  test --locked --no-fail-fast`, under `cargo llvm-cov show-env`'s
+  environment in continuous mode (below), over the link-free
   crates, then over every crate that links on the card, under its lock,
   with one test thread and the device cases included as tier 4 includes
   them. In debug, with `FREE_BREAKFAST_FAST_TESTS` cleared whatever the
@@ -3914,9 +3915,28 @@ its cargo half.
   run with its reason (as tier 4 lists them), the lines the line
   exclusions left out per crate, and the per-crate table, covered over
   lines and the percentage, then the total. A by-hand
-  `--crate NAME` narrows tier 4, for a partial measure; it records
+  `--crate NAME` narrows the run to the crates named, each in its tier
+  (a tier none is in does not run), for a partial measure; it records
   nothing. Exit 2 means it could not run (no `cargo-llvm-cov`, no
   `cmake`), never a pass.
+- **A child that aborts counts (#4471).** A death test re-runs its own
+  binary as a child that ends in `abort()` (`basis/tests/basis_abort.rs`),
+  and LLVM's runtime writes a profile only at a clean exit, so the lines
+  the child reached (each `check_or_abort` branch) counted as missed. The
+  run reads `cargo llvm-cov show-env`'s environment and sets LLVM's
+  continuous mode in it: `%c` in `LLVM_PROFILE_FILE`, which has every
+  process map its counters onto its profile as it runs, and
+  `-Cllvm-args=-runtime-counter-relocation`, which Linux needs for it,
+  appended to the flags cargo-llvm-cov's wrapper gives the workspace's
+  crates alone, so the dependencies' builds are left as they were.
+  cargo-llvm-cov 0.9.2 has no flag for either, so the run drives
+  `cargo test` itself under that environment, and a `show-env` it cannot
+  set them on is a run that could not run (exit 2). The line is counted,
+  not left out: an exclusion is for a line no test can reach. At
+  fc220d380 in this box's container (`--crate fb-basis`, tiers 1 to 3
+  alone, no card), fb-basis
+  went from 1270 to 1298 of 1359 lines (93.5 % to 95.5 %): the 28 lines
+  of its `check_or_abort` branches its children reach.
 - **Out of the denominator:** what `devtools/coverage_exclude.toml`
   lists, one list, each entry a pattern and its reason. Its files
   (`[[exclude]]`): `experimental/`,
