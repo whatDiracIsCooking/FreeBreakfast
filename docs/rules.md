@@ -15,9 +15,10 @@ check that lands later edits the row.
 
 ## Reading the register
 
-Each table of the area files has three columns:
+Each table of the area files has three columns, and a row is those three
+and nothing else: no account of what its check does.
 
-- **Rule**, briefly. The document cited is the full statement.
+- **Rule**, in one sentence. The document cited is the full statement.
 - **Stated**, as a section citation, the form
   `doc_check/tests/section_citations.rs` checks, so a renamed heading
   breaks the row as it breaks any other citation.
@@ -34,8 +35,7 @@ Each table of the area files has three columns:
     optionally `::name` for a test or function it defines;
   - **unenforced**, alone.
 
-  An item may end in a parenthesised note saying what the check does not
-  cover.
+  An **unenforced** item may end in its parenthesised reason.
 
 `doc_check/tests/rules.rs` reads these tables, in this file and every
 file under `docs/rules/`. It fails when an area file is missing from
@@ -88,7 +88,7 @@ citation of a row names the area file and its section:
 | File | Sections |
 |---|---|
 | [`rules/core.md`](rules/core.md) | Design, Contracts and capabilities, Memory, The GPU layer, Diagnostics, Documentation |
-| [`rules/devtools.md`](rules/devtools.md) | Testing |
+| [`rules/devtools.md`](rules/devtools.md) | Testing, What a comment and a page hold |
 | [`rules/steps.md`](rules/steps.md) | Steps and the executor, A step's files, The step contract, The derivative properties |
 | [`rules/integrals.md`](rules/integrals.md) | The conventional ERI |
 | [`rules/scf.md`](rules/scf.md) | The gradient, The Hessian, The cubic force constants |
@@ -99,8 +99,8 @@ citation of a row names the area file and its section:
 
 ## What is not here
 
-Left out as not normative: the documents' history and measurements (the
-C++ tree's counts, #988's replay, the 3080's numbers), the examples (the
+Left out as not normative: the documents' history and measurements, the
+examples (the
 Coulomb build, the semi-numerical Hessian), the open questions, and what a
 section only describes, such as the tables of what the C++ code becomes.
 Left out as one rule stated twice: a rule cited from several documents has

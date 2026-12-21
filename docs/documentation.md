@@ -44,9 +44,9 @@ section below says which it is; this is the list in one place.
 
 ## Code: rustdoc
 
-**The API reference is rustdoc**, built with `cargo doc --no-deps`. A module's
-doc comment carries its spec: what it does, its contracts, and, while the port
-lasts, its C++-to-Rust table.
+**The API reference is rustdoc**, built with `cargo doc --no-deps`. An item's
+doc comment carries the item's spec: what it does and its contracts, not
+the method's derivation ("What a comment and a page hold", below).
 
 **Warnings are errors, and the manifest says so.** The gates and `docs.yml`
 run `cargo doc` under `RUSTDOCFLAGS=-D warnings`, which fails a broken
@@ -59,7 +59,7 @@ missing_docs = "deny"
 ```
 
 `missing_docs` is the half `-D warnings` never covered: a public item with no
-doc comment is an error, so "a module's doc comment carries its spec" is a
+doc comment is an error, so "an item's doc comment carries its spec" is a
 rule the build enforces rather than a habit. The same table carries the
 capability lints, clippy's `disallowed_methods` among them, beside the
 `#![forbid(unsafe_code)]` at each crate root that may not hold `unsafe`
@@ -124,6 +124,39 @@ what ran, where and how long to the metrics branch
 and the site reads it. The README says what the tree is and how it is
 built and run, and carries no log of runs or of the order work landed
 in; a PR's own run is in its description.
+
+## What a comment and a page hold
+
+Each fact has one home, and these rules say which.
+
+- **A method's mathematics lives on its method page.** A module's doc
+  comment points at the page's section and adds only what is the
+  implementation's own: a layout, an order of passes, an error bound of
+  this code. A rule for new code; no pass sweeps the old.
+- **An item's reference is its doc comment.** There is no
+  `docs/reference/`, and a design page does not restate an item's
+  signature, fields or arguments; it names the item.
+- **`missing_docs` stays on, and one line is enough.** A doc comment that
+  restates the item's name, signature, types or a contract is wrong.
+- **No issue number in a doc comment** (`///`, `//!`).
+- **History is not in the tree.** No landing section, issue ledger,
+  "moved from" or "ported from" line, or C++-to-Rust table, in a page or
+  a doc comment: git and the issues hold them. A ported module's doc
+  comment keeps a one-line `cpp-final:<path>` citation of its source, the
+  only home of a port citation.
+- **A measurement lives in a dated record**, `docs/measured/<method>.md`:
+  one file a method, append-only, each entry with its date, card and
+  commit, and not spec. A design page keeps only a number a decision
+  still in force rests on, with a link to its entry.
+- **A page has a word budget.** Each page under `docs/` but
+  `docs/measured/` is to have a count in `docs/word_budget.toml`, raised
+  by hand in the PR that needs the words; it is not built.
+- **`docs/` never links into `.claude`.** `docs/` is the design and its
+  rules; how an agent goes about a task is `.claude`'s, which cites
+  `docs/`, never the reverse.
+- **The cutting rule.** A PR that removes prose names, for each cut, where
+  the fact still lives (an item, a page or a check); a fact moved moves in
+  the same PR; and the PR adds no prose but a one-line pointer.
 
 ## The C header
 
