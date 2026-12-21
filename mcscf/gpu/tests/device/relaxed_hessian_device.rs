@@ -414,7 +414,7 @@ impl Step<Run> for EriS {
 #[derive(Default)]
 pub(crate) struct Got {
     /// The roots' energies at the minimum.
-    energies: Vec<f64>,
+    pub(crate) energies: Vec<f64>,
     /// g at the minimum, packed.
     gradient: Vec<f64>,
     /// H's diagonal, packed.
@@ -422,9 +422,9 @@ pub(crate) struct Got {
     /// The directions x, unit, each packed.
     directions: Vec<Vec<f64>>,
     /// H̃ x for each direction.
-    products: Vec<Vec<f64>>,
+    pub(crate) products: Vec<Vec<f64>>,
     /// H̃, column-major, from the block of unit vectors.
-    full: Vec<f64>,
+    pub(crate) full: Vec<f64>,
     /// Along each direction, the corrected gradient at `+h` and at `−h`,
     /// in the generator's run alone.
     displaced: Vec<[Vec<f64>; 2]>,
