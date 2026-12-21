@@ -24,8 +24,8 @@
 //! - **d^CAS and d^PT2** (`nevpt2::nac::pieces`) on `common::water`'s SA3
 //!   point: `nevpt2_nac_antisymmetry_device.rs`'s `solves`, over that
 //!   file's plan, which computes the pieces at every pair already and is
-//!   built once for the binary (#3895). PC's case is the gate's; SC beside
-//!   PC is the nightly's (`docs/testing.md`, "Slow cases").
+//!   built once for the binary (#3895). PC's case and SC beside PC are
+//!   both the nightly's (`docs/testing.md`, "Slow cases"; #4148).
 //!
 //! **The bar.** The brute force was written on `cpp-final`'s `qd_nevpt2/`
 //! fixture states, not this tree's goldens: those differ by up to 1.4e-6

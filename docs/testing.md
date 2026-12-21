@@ -1698,8 +1698,8 @@ tier 3): each changed file's crate and its reverse dependents through any
 edge, read from `cargo metadata`, in debug and on one test thread. The
 hand-written path rules of "Selection" below are in `devtools/test.py`:
 a module's `kernels/` affect the crate beside them that links them
-(`<module>/sys/`, or `<module>/gpu/` for `fb-recipes`, `fb-mp2` and
-`fb-core-gpu`, which have no `-sys` crate) and so that crate's reverse dependents, `docs/` and
+(`<module>/sys/`, or `<module>/gpu/` for `fb-recipes`, `fb-mp2`, `fb-cc`,
+`fb-ci` and `fb-core-gpu`, which have no `-sys` crate) and so that crate's reverse dependents, `docs/` and
 `README.md` only `fb-doc-check`, `examples/` only `fb-steps`
 (whose tests run them through the binary), and any other file outside
 every crate the whole workspace (`clippy.toml` and `Cargo.toml` among
@@ -2440,11 +2440,12 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `an_equal_pairs_root_matches_the_fixture`
   (`tests/device/casscf_hessian_roots_device.rs`) is its fast
   representative.
-- `fb_core_gpu::device`'s `trsm_matches_a_host_solve`, the guard's triangular
-  solve at order 512 in four side, triangle and operation cases against
-  substitution on the host, most of its time the library's first load of
-  each gemm; `cholesky_matches_a_host_factor`, whose panels are the right,
-  transposed case, is its family's representative.
+- `fb-recipes`' `trsm_matches_a_host_solve` (`tests/device/launch.rs`),
+  the guard's triangular solve at order 512 in four side, triangle and
+  operation cases against substitution on the host, most of its time the
+  library's first load of each gemm; `cholesky_matches_a_host_factor`,
+  whose panels are the right, transposed case, is its family's
+  representative.
 - `fb-steps`' `gly10s_host_steps_pass_the_allocation_record`, the four
   host steps of gly10 in cc-pVDZ / cc-pVDZ-JKFIT (734 AOs, 3606 aux
   functions) under the allocation record, most of its time the metric's
@@ -2576,8 +2577,9 @@ item's case its first name after the crate, which `fb-doc-check`'s
   `explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde` is its
   family's representative.
 - `fb-steps`' `znh2s_g_orbital_energy_matches_pyscf`
-  (`tests/device/chain_device.rs`), the skew ZnH2's DF-RHF energy in cc-pVTZ /
-  cc-pVTZ-acCD-6-6 against PySCF's;
+  (`tests/device/chain_device.rs`), the linear ZnH2's DF-RHF energy in
+  cc-pVTZ over def2-universal-JKFIT with an l = 7 and an l = 8 shell added
+  on Zn against PySCF's;
   `the_water_dications_energy_matches_pyscfs` is its family's
   representative.
 - `fb-steps`' `the_water_cation_carried_from_a_nearby_geometry_reaches_its_energy`

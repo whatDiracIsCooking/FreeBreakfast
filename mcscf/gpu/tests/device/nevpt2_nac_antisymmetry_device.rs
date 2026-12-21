@@ -54,9 +54,9 @@
 //!   one contraction's run holds it.
 //!
 //! One plan a contraction, each built once for the binary and read by
-//! both checks. PC's cases are the gate's; the `_sc_and_pc` ones add SC's
-//! plan, a second SA solve and every pair again, and are the nightly's
-//! (`docs/testing.md`, "Slow cases").
+//! both checks. Every case is the nightly's (`docs/testing.md`, "Slow
+//! cases"): PC's (#4148), and the `_sc_and_pc` ones, which add SC's plan, a
+//! second SA solve and every pair again.
 
 #![allow(
     clippy::disallowed_macros,

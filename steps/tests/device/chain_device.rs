@@ -14,8 +14,8 @@
 //! Cholesky factor, its triangular solve's forward error a modest multiple
 //! of `ε κ(L)` on a metric whose condition water's JKFIT keeps under 1e5.
 //!
-//! One run each; the whole binary takes under 3 s on an RTX 3080, so no
-//! case is a slow one (`docs/testing.md`, "Slow cases").
+//! One run each. A slow case (`docs/testing.md`, "Slow cases") says so in
+//! its own comment and returns at once under `FREE_BREAKFAST_FAST_TESTS`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -1147,9 +1147,9 @@ fn an_unconverged_follow_leaves_the_converged_scf() {
 /// (`tests/data/znh2_g_reference.py`, which writes the aux set and
 /// `znh2_g.json`) at [`common::ENERGY_BAR`], the loop's own convergence.
 ///
-/// Slow (`docs/testing.md`, "Slow cases"): an SCF over cc-pVTZ /
-/// cc-pVTZ-acCD-6-6; `the_water_dications_energy_matches_pyscfs` is its
-/// family's representative.
+/// Slow (`docs/testing.md`, "Slow cases"): an SCF over cc-pVTZ and that
+/// aux set; `the_water_dications_energy_matches_pyscfs` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn znh2s_g_orbital_energy_matches_pyscf() {

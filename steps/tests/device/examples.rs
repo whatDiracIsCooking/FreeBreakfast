@@ -356,11 +356,11 @@ fn energy_at_bar(dir: &Path, want: f64) -> serde_json::Value {
 /// The DF-RHF example: its energy at the bar of the recorded one, and
 /// stdout says its overlap step `ran`.
 ///
-/// The gate's one example (#4250): the binary end to end through a real
-/// chain, the overlap, the guess, the fitted ERI and the SCF to a recorded
-/// energy, from the config that carries every key at its default
-/// (`README.md`), in under a second. Every other example is a slow case,
-/// the nightly's (`docs/testing.md`, "Slow cases").
+/// On the gate, beside [`qd_nevpt2_dw_nac_example`] (#4250): the binary end
+/// to end through a real chain, the overlap, the guess, the fitted ERI and
+/// the SCF to a recorded energy, from the config that carries every key at
+/// its default (`README.md`), in under a second. Every other example is a
+/// slow case, the nightly's (`docs/testing.md`, "Slow cases").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn rhf_example() {

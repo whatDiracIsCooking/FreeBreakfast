@@ -4,9 +4,10 @@
 //! files that lie in none ([`fb_doc_check::graph::parse_rules`]), and this
 //! fails when a rule names a source that does not exist or a crate that is
 //! not a member, or a `kernels/` directory of the workspace is one the rule
-//! does not cover or has no `-sys` crate wrapping it, or a kernel library
-//! links or includes another ([`cross_links`]), which the rule's mapping
-//! of a module's kernels to its own `-sys` crate alone would then miss.
+//! does not cover or has no crate beside it that links it (`<module>/sys/`,
+//! or `<module>/gpu/` for a module with no `-sys` crate), or a kernel
+//! library links or includes another ([`cross_links`]), which the rule's
+//! mapping of a module's kernels to that one crate alone would then miss.
 //! It reads the same `CMakeLists.txt` files for a CUDA device link
 //! ([`device_links`]), which `docs/gpu_layer.md`, "Build", rules out.
 //!
@@ -130,7 +131,7 @@ fn check_rules(
                 }
                 // The crate beside the kernels that links them: `sys/`, or
                 // `gpu/` for a module with no `-sys` crate (`fb-recipes`, `fb-mp2`,
-                // `fb-core-gpu`).
+                // `fb-cc`, `fb-ci`, `fb-core-gpu`).
                 let module = dir.trim_end_matches("kernels/");
                 let sys = [format!("{module}sys/"), format!("{module}gpu/")]
                     .into_iter()

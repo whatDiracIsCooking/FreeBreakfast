@@ -26,7 +26,7 @@
 //!
 //! A slow case (`docs/testing.md`, "Slow cases"): the chain runs the
 //! CASSCF Hessian's steps and the NEVPT2 response before the product
-//! refuses, 25 s on the RTX 3080 in debug, past the push gate's ~2 s for
+//! refuses, 25 s on the RTX 3080 in debug, past the push gate's ~1.5 s for
 //! a case of its own;
 //! `nevpt2_hessian_device.rs`'s
 //! `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`,

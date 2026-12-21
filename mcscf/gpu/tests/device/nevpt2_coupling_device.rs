@@ -67,10 +67,10 @@
 //! comparison holds that zero. No brute-force d^PT2: the reference carries
 //! none, so d^PT2 is held by its antisymmetry alone.
 //!
-//! Slow (`docs/testing.md`, "Slow cases"): β = 10, the β → 0 limit and the
-//! doublet at SC beside PC each return at once under
-//! `FREE_BREAKFAST_FAST_TESTS`; β = 3 and the doublet at PC alone are the
-//! gate's (#3911).
+//! Slow (`docs/testing.md`, "Slow cases"): β = 3, β = 10, the β → 0 limit
+//! and the doublet at SC beside PC each return at once under
+//! `FREE_BREAKFAST_FAST_TESTS`; the doublet at PC alone is the gate's
+//! (#3911, #4148).
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars", its row of the coupling's pieces):
