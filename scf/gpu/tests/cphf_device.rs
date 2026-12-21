@@ -26,6 +26,21 @@
 //!   `orbitals_reference.py`'s `h2o_ccpvdz` row): ℓ's two-electron part
 //!   added by one J/K pass of the system, z solved from zero, and z's block
 //!   in the AO basis against `tests/data/ccsd_response.json` within 1e-8.
+//! - **The inner-outer solve against the plain store solve** (#4499),
+//!   the skew water and formaldehyde after the response part below (its
+//!   MO store, its B^x and its U on the store's products, at 1e-8): a
+//!   step builds the kept exchange's blocks from that store at a seeded
+//!   random orthogonal U, at τ = 1e-4, at τ = 0 and at the median pair
+//!   norm (which drops pairs; at 1e-4 these molecules keep them all),
+//!   and solves B^x from
+//!   zero by `System::solve_inner_outer` at the same tolerance. Each
+//!   column's true residual is within the tolerance plus the recurrence's
+//!   drift (the bound below, at `‖B^x‖`); U is the plain solve's within
+//!   the two solves' residuals over λ_min(M), floored by the stability
+//!   check's lowest singlet eigenvalue less its residual, `2 τ_cphf /
+//!   λ_min` with the drift; and both levels ran, the outer's products
+//!   fp64 alone and the inner's fp32 alone. The solve's result does not
+//!   hang on U or τ, which only move the inner's sweeps.
 //! - **The response part's three phases and its closing products**
 //!   (`fb_scf::hessian_response`, the functions `fb-steps`'
 //!   `hessian_response` and `response_hessian` call), on the same two
@@ -106,13 +121,14 @@ use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
     Span,
 };
-use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, KeptExchange};
 use fb_integrals_host::df_metric_hessian::{metric_first_into, metric_first_len};
 use fb_integrals_host::pool::HostPool;
+use fb_recipes::pcg::FlexibleCounts;
 use fb_scf::hessian_response::{
     DIPOLE, FirstDerivatives, ProductSpans, ResponseHeap, ResponseSpans, columns,
 };
@@ -181,7 +197,8 @@ enum Products {
 /// fp32_copy`, the frozen orbitals of the whole stacks, `None` where
 /// none are kept, the CPHF's tolerance, the moments' highest order the
 /// solve takes columns for (`[scf.response] moment_derivatives`), and
-/// whether the singlet's stability check runs after it ([`Stable`]).
+/// whether the singlet's stability check runs after it ([`Stable`]),
+/// and whether the inner-outer solve runs after it ([`InnerOuter`]).
 #[derive(Clone, Copy)]
 struct Setup {
     atoms: usize,
@@ -191,6 +208,7 @@ struct Setup {
     tolerance: f64,
     highest: usize,
     stability: bool,
+    inner_outer: bool,
 }
 
 impl Setup {
@@ -210,6 +228,7 @@ struct Run {
     responder: Slot<Responded>,
     producer: Slot<Vec<f64>>,
     stable: Slot<Floor>,
+    outer: Slot<Outer>,
 }
 
 impl Bus for Run {
@@ -350,6 +369,9 @@ fn least(s: &Shared) -> (usize, usize) {
     if r.stability {
         // The check's passes, one density a column at one root.
         calls.push(EriManager::jk_least(&s.dims, (Some(o), 1), (1, RING)));
+    }
+    if r.inner_outer {
+        calls.push(EriManager::kept_exchange_least(s.dims.n_aux, (o, v)));
     }
     calls
         .into_iter()
@@ -681,6 +703,7 @@ fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
         responder: Slot::new(),
         producer: Slot::new(),
         stable: Slot::new(),
+        outer: Slot::new(),
     })
 }
 
@@ -1354,6 +1377,9 @@ fn responded(m: &str, nocc: usize, setup: Setup) -> fb_core_gpu::flow::Plan<Run>
     if setup.stability {
         dag.add(Stable);
     }
+    if setup.inner_outer {
+        dag.add(InnerOuter);
+    }
     let plan = dag.build(bus(&case, Some(setup))).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
@@ -1452,6 +1478,7 @@ fn plain(m: &str) -> Setup {
         tolerance: TOL,
         highest: 1,
         stability: false,
+        inner_outer: false,
     }
 }
 
@@ -1973,4 +2000,294 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
     }
     println!("{report}");
     assert!(over.is_empty(), "{over:?}: {report}");
+}
+
+/// The kept-pair thresholds the inner-outer case solves at: the
+/// prototype's, and every pair kept. A third solve follows at the median
+/// pair norm, which drops pairs whatever the molecule's size (at 1e-4 a
+/// small molecule keeps them all).
+const TAUS: [f64; 2] = [1e-4, 0.0];
+/// The inner-outer case's CPHF tolerance, both solves'.
+const INNER_OUTER_TOL: f64 = 1e-8;
+/// The seed of the case's random orthogonal U.
+const ROTATION_SEED: u64 = 0x4499;
+
+/// What the inner-outer solve left at each of [`TAUS`] and the median
+/// pair norm: the threshold, U on the host, each column's true residual,
+/// the counts, and the kept pairs.
+struct Outer {
+    blocks: Vec<DeviceBuf<f32>>,
+    b: DeviceBuf<f64>,
+    x: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    solves: Vec<InnerSolve>,
+}
+
+/// One inner-outer solve of [`Outer`].
+struct InnerSolve {
+    tau: f64,
+    u: Vec<f64>,
+    residuals: Vec<f64>,
+    counts: FlexibleCounts,
+    kept: usize,
+}
+
+/// The inner-outer solve over the response part's MO store and B^x
+/// (`fb_scf::System::solve_inner_outer`), the kept exchange's blocks
+/// built first at a seeded orthogonal U.
+#[derive(Clone, Copy)]
+struct InnerOuter;
+
+/// The system's layout for `x` columns at once, the store's with the
+/// flexible solve's tenants: device, pinned and the system.
+fn inner_outer_layout((n, o): (usize, usize), x: usize) -> (Layout, Layout, Cphf) {
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let cphf = Cphf::for_store(&mut device, &mut pinned, (n, o), (1, x)).flexible(&mut device);
+    (device, pinned, cphf)
+}
+
+/// A random orthogonal `o × o`, column-major, from `seed`: splitmix64's
+/// uniforms on [−1, 1) orthonormalized by modified Gram-Schmidt.
+fn random_rotation(o: usize, seed: u64) -> Vec<f64> {
+    let mut state = seed;
+    let mut next = || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+    };
+    let mut u: Vec<f64> = (0..o * o).map(|_| next()).collect();
+    for j in 0..o {
+        for k in 0..j {
+            let dot: f64 = (0..o).map(|r| u[r + o * j] * u[r + o * k]).sum();
+            for r in 0..o {
+                u[r + o * j] -= dot * u[r + o * k];
+            }
+        }
+        let norm = (0..o).map(|r| u[r + o * j].powi(2)).sum::<f64>().sqrt();
+        for r in 0..o {
+            u[r + o * j] /= norm;
+        }
+    }
+    u
+}
+
+impl Step<Run> for InnerOuter {
+    const NAME: &'static str = "inner-outer probe";
+    type Output = Outer;
+    type Reads = (EriS, Responder);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Outer> {
+        &bus.outer
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    /// The system's scratch on gpu0, B and U, and on each GPU the kept
+    /// blocks' buffer at the all-pairs bound.
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Outer> {
+        let (n, o, x) = (s.dims.n_ao, s.nocc, 3 * s.molecule.atoms().len());
+        let vo = (n - o) * o;
+        let (device, pinned, _) = inner_outer_layout((n, o), x);
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        lock_eri_and_every_gpu(budget);
+        let len =
+            EriManager::kept_exchange_len(s.dims.n_aux, (o, n - o), o * (o + 1) / 2, budget.gpus())
+                .expect("the case's blocks fit a usize");
+        Ok(Outer {
+            blocks: (0..budget.gpus())
+                .map(|g| budget.device::<f32>(g, len))
+                .collect(),
+            b: budget.device(0, vo * x),
+            x: budget.device(0, vo * x),
+            staging: Some(budget.pinned(0, vo * x)),
+            solves: Vec::new(),
+        })
+    }
+
+    fn compute(
+        out: &mut Outer,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let r = s.response.expect("a response case");
+        let (n, o, x, q) = (
+            s.dims.n_ao,
+            s.nocc,
+            3 * s.molecule.atoms().len(),
+            s.dims.n_aux,
+        );
+        let (v, len) = (n - o, (n - o) * o * x);
+        let manager = &view.read(EriS).manager;
+        let responded = view.read(Responder);
+        let [oo, vo, vv, _] = &responded.mo;
+        let store = (&oo[..], &vo[..], &vv[..]);
+        let rotation = random_rotation(o, ROTATION_SEED);
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging.copy_from_slice(&responded.b[..len]);
+        staging = held.gpu(0).stream().upload(&mut out.b, staging)?.sync()?;
+        let (_, _, cphf) = inner_outer_layout((n, o), x);
+        let mut system = cphf.carve(scratch, held.gpu(0), &s.eps)?;
+        let mut taus = Vec::from(TAUS);
+        let mut at = 0;
+        while let Some(&tau) = taus.get(at) {
+            at += 1;
+            let kept: KeptExchange = {
+                let mut parts: Vec<_> = (out.blocks.iter_mut())
+                    .map(|b| {
+                        let l = b.len();
+                        part_mut(b, 0, l)
+                    })
+                    .collect();
+                manager.kept_exchange_blocks(held, (o, v, q), store, &rotation, tau, &mut parts)?
+            };
+            let blocks: Vec<_> = out.blocks.iter().map(|b| part(b, 0, b.len())).collect();
+            let mut residuals = vec![f64::NAN; x];
+            let counts = system.solve_inner_outer(
+                held,
+                Self::NAME,
+                (manager, q),
+                store,
+                (&kept, &blocks),
+                (&out.b, &mut out.x),
+                (r.tolerance, MAX_ITERATIONS),
+                &mut residuals,
+            )?;
+            staging = held.gpu(0).stream().download(staging, &out.x)?.sync()?;
+            out.solves.push(InnerSolve {
+                tau,
+                u: staging.to_vec(),
+                residuals,
+                counts,
+                kept: kept.pairs.len(),
+            });
+            if taus.len() == TAUS.len() && at == TAUS.len() {
+                // The median pair norm, a τ that drops about half.
+                let mut norms = kept.norms.clone();
+                norms.sort_by(f64::total_cmp);
+                taus.push(norms[norms.len() / 2]);
+            }
+        }
+        out.staging = Some(staging);
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The skew molecule `m` of `nocc` occupied orbitals: the response part
+/// on the store's products at [`INNER_OUTER_TOL`], the stability check,
+/// and the inner-outer solve at each of [`TAUS`] and the median pair norm
+/// against the plain solve (the module's "inner-outer" case), the last
+/// dropping pairs.
+fn inner_outer_against_the_store(m: &str, nocc: usize) {
+    let plan = responded(
+        m,
+        nocc,
+        Setup {
+            tolerance: INNER_OUTER_TOL,
+            stability: true,
+            inner_outer: true,
+            ..plain(m)
+        },
+    );
+    let s = plan.bus().shared();
+    let (plain, outer) = (plan.output(Responder), plan.output(InnerOuter));
+    let (n, o, x) = (s.dims.n_ao, nocc, 3 * atoms(m));
+    let vo = (n - o) * o;
+    let floor = plan.output(Stable);
+    let lambda_min = floor.eigenvalue[0] - floor.residual[0];
+    assert!(lambda_min > 0.0, "{m}: the singlet's floor {lambda_min:e}");
+    // The recurrence's drift and the closing product's rounding, as the
+    // module's bound: n_vo ε κ ‖B^x‖, κ the gaps' spread over the floor.
+    let kappa = (s.eps[n - 1] - s.eps[0]) / lambda_min;
+    let norm = |c: &[f64]| c.iter().map(|e| e * e).sum::<f64>().sqrt();
+    assert_eq!(outer.solves.len(), TAUS.len() + 1, "{m}: a solve a tau");
+    let pairs = o * (o + 1) / 2;
+    for solve in &outer.solves {
+        let (tau, u, counts, kept) = (solve.tau, &solve.u, solve.counts, solve.kept);
+        let residuals = &solve.residuals;
+        let mut worst = (0.0_f64, 0.0_f64);
+        for (col, (residual, plain_residual)) in
+            residuals.iter().zip(&plain.residuals[..x]).enumerate()
+        {
+            let at = col * vo..(col + 1) * vo;
+            let drift = vo as f64 * f64::EPSILON * kappa * norm(&plain.b[at.clone()]);
+            let residual_bar = INNER_OUTER_TOL + drift;
+            assert!(
+                *residual <= residual_bar && *plain_residual <= residual_bar,
+                "{m} at tau {tau:e}: column {col}'s true residuals {residual:e} and \
+                 {plain_residual:e}, bar {residual_bar:e}"
+            );
+            let off: Vec<f64> = (u[at.clone()].iter().zip(&plain.u[at]))
+                .map(|(a, b)| a - b)
+                .collect();
+            let off = norm(&off);
+            let bar = 2.0 * residual_bar / lambda_min;
+            assert!(
+                off <= bar,
+                "{m} at tau {tau:e}: column {col}'s U off the plain solve's by {off:e}, bar \
+                 {bar:e}"
+            );
+            worst = (worst.0.max(*residual), worst.1.max(off / bar));
+        }
+        println!(
+            "{m} at tau {tau:e}: {kept} of {} pairs kept, {counts:?}, largest true residual \
+             {:.1e}, |U - U_store| at most {:.2} of its bar (lambda_min >= {lambda_min:.3})",
+            pairs, worst.0, worst.1
+        );
+        assert!(
+            counts.sweeps >= 1 && counts.exact >= x && counts.inner_sweeps >= 1,
+            "{m} at tau {tau:e}: both levels ran: {counts:?}"
+        );
+        assert!(
+            counts.inner_fp32 >= 1 && counts.inner_fp64 == 0,
+            "{m} at tau {tau:e}: the inner's products fp32 alone: {counts:?}"
+        );
+    }
+    let kept = outer.solves[TAUS.len()].kept;
+    assert!(
+        kept < pairs,
+        "{m}: the median's tau drops pairs: {kept} of {pairs}"
+    );
+}
+
+/// The skew water's B^x by the inner-outer solve, at τ = 1e-4 and 0,
+/// against the plain store solve (#4499).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_inner_outer_solve_is_the_store_solves() {
+    inner_outer_against_the_store("h2o", 5);
+}
+
+/// The skew formaldehyde's, likewise.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehydes_inner_outer_solve_is_the_store_solves() {
+    inner_outer_against_the_store("h2co", 8);
 }
