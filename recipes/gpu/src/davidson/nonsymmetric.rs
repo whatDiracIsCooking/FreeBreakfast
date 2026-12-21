@@ -175,7 +175,8 @@ impl Eigensolver<'_> {
     #[debug_requires(
         matches!(diagonal.into(), Preconditioner::Fixed(_))
             || (self.shift.is_some() && !matches!(start, Start::Units(_, Some(_)))),
-        "a shifted preconditioner has the layout's shifted tenants and no dense start"
+        "a shifted preconditioner has the layout's shifted tenants, and a dense start only from the \
+         caller's column"
     )]
     #[debug_requires(self.hessenberg.is_some(), "the layout is Davidson::nonsymmetric's")]
     #[allow(
@@ -274,22 +275,11 @@ impl Eigensolver<'_> {
             drop(gpu.stream().upload(one, h_one)?);
         }
         let (k, mut m, mut c, mut b) = match start {
-            Start::Units(units, dense) => {
-                let k = units.len() + usize::from(dense.is_some());
+            Start::Units(..) | Start::Dense(..) => {
+                let k = start
+                    .units_into(gpu, n, diagonal, &*one, v)?
+                    .expect("a start of unit vectors");
                 let nk = n * k;
-                gpu.stream().zero(&mut part_mut(v, 0, nk))?;
-                for (j, &i) in units.iter().enumerate() {
-                    gpu.stream()
-                        .copy_device(&mut part_mut(v, i + n * j, 1), &part(&*one, 0, 1))?;
-                }
-                if let (Some(scale), Preconditioner::Fixed(diagonal)) = (dense, diagonal) {
-                    let d = part(&diagonal, 0, n);
-                    let column = &mut part_mut(v, n * (k - 1), n);
-                    gpu.geam(OP_N, OP_N, ni, 1, scale, &d, ni, 0.0, &d, ni, column, ni)?;
-                    for &i in units {
-                        gpu.stream().zero(&mut part_mut(v, n * (k - 1) + i, 1))?;
-                    }
-                }
                 op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
                 (k, k, 0, 0)
             }
