@@ -42,7 +42,7 @@ floor = 98.0
 fb-basis = { floor = 97.3 }
 fb-cc = { floor = 97.3 }
 fb-ci = { floor = 96.1 }
-fb-core = { floor = 99.2 }
+fb-core = { floor = 99.0, reason = "#2470 moved its unit tests into files the exclusions leave out, so its count is code alone: 502/507 at f10bec2a8 (the gfx1200, 2026-12-21, tier 4 narrowed to fb-localization-sys), the same five lines missed as the full run at 08839468f (the check_or_abort abort and two log.rs lines), so the full run's figure too; no line of code lost its coverage" }
 fb-core-gpu = { floor = 96.3 }
 fb-device-check = { exempt = "its library target is empty (its checks are its tests): no line to count" }
 fb-doc-check = { floor = 98.3 }
