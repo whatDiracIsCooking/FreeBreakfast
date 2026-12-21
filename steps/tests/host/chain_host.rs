@@ -459,10 +459,27 @@ fn the_ediis_state_is_budgeted_only_with_the_option() {
 /// The layer's executor is the run's: in `fb-steps`' sources and its
 /// example, `Executor::new` is called once, in `run`, from `[resources]
 /// host_task_threads` (`docs/programming_model.md`, "CPU workers"), outside a
-/// `#[cfg(test)]` module. A second maker, or one sized otherwise, fails
-/// here.
+/// `#[cfg(test)]` module, a file whose head carries `#![cfg(test)]` among
+/// them. A second maker, or one sized otherwise, fails here; so does the
+/// scan if it skips a planted maker in a file that is not test-only.
 #[test]
 fn the_run_makes_the_layers_one_executor() {
+    let planted = "//! Not a test.\n\n#![allow(dead_code)]\n\nfn f() {\n    \
+                   let executor = Executor::new(4);\n}\n";
+    assert_eq!(makers(planted), ["let executor = Executor::new(4);"]);
+    let test_only = format!(
+        "//! Tests.\n\n#![allow(\n    clippy::unwrap_used,\n    reason = \"a test\"\n)]\n\
+         #![cfg(test)]\n{}",
+        planted.replace("//! Not a test.\n\n#![allow(dead_code)]\n", "")
+    );
+    assert!(makers(&test_only).is_empty(), "a test-only file makes none");
+    let late = format!("{planted}\nmod tests {{\n    #![cfg(test)]\n}}\n");
+    assert_eq!(
+        makers(&late).len(),
+        1,
+        "an inner cfg past the head is a module's, not the file's"
+    );
+
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     let mut dirs = vec![root.join("src"), root.join("examples")];
@@ -480,16 +497,10 @@ fn the_run_makes_the_layers_one_executor() {
         .iter()
         .flat_map(|file| {
             let text = std::fs::read_to_string(file).unwrap();
-            // A unit test's executor is the harness's, not the layer's.
-            let text = text
-                .split("#[cfg(test)]")
-                .next()
-                .unwrap_or_default()
-                .to_owned();
             let name = file.strip_prefix(root).unwrap().display().to_string();
-            text.lines()
-                .filter(|line| line.contains("Executor::new(") && !line.trim().starts_with("//"))
-                .map(|line| (name.clone(), line.trim().to_owned()))
+            makers(&text)
+                .into_iter()
+                .map(|line| (name.clone(), line))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -501,4 +512,38 @@ fn the_run_makes_the_layers_one_executor() {
         )],
         "the executor is made once, in run"
     );
+}
+
+/// The lines of a source file that make an executor outside test code. A
+/// unit test's executor is the harness's, not the layer's: a file whose
+/// head (its blank, comment and inner-attribute lines) carries
+/// `#![cfg(test)]` has none, and in any other only the text before its
+/// first `#[cfg(test)]` is read.
+fn makers(text: &str) -> Vec<String> {
+    let mut lines = text.lines().map(str::trim);
+    let mut in_attribute = false;
+    let test_only = loop {
+        let Some(line) = lines.next() else {
+            break false;
+        };
+        if line == "#![cfg(test)]" {
+            break true;
+        }
+        if in_attribute || line.starts_with("#![") {
+            in_attribute = !line.ends_with(']');
+        } else if !(line.is_empty() || line.starts_with("//")) {
+            break false;
+        }
+    };
+    if test_only {
+        return Vec::new();
+    }
+    text.split("#[cfg(test)]")
+        .next()
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains("Executor::new(") && !line.starts_with("//"))
+        .map(str::to_owned)
+        .collect()
 }
