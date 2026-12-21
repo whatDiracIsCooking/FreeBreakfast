@@ -150,6 +150,13 @@ pub enum Start<'s> {
     /// unit norm): nonzero on every index, it overlaps every symmetry block
     /// of the operator, which unit vectors alone need not.
     Units(&'s [usize], Option<f64>),
+    /// The unit vectors at the indices given, distinct, and one more,
+    /// `scale` times the caller's `column` on gpu0, `n` long, with the unit
+    /// vectors' entries zeroed: `Units`' dense start from a column of the
+    /// caller's own, for a preconditioner with no diagonal on gpu0
+    /// ([`Preconditioner::Shifted`]). `fb-ci`'s solver passes its fixed
+    /// `(H̃_ii − σ)⁻¹`, the shifted one's at θ the lowest diagonal.
+    Dense(&'s [usize], f64, Part<'s, f64>),
     /// The caller's vectors on gpu0, `n` each side by side: a warm start
     /// from a nearby operator's eigenvectors, or this one's. They are
     /// orthonormalized in the solve from their Gram matrix, read once, as
@@ -168,23 +175,69 @@ impl Start<'_> {
     fn width(&self, n: usize) -> usize {
         match self {
             Start::Units(units, dense) => units.len() + usize::from(dense.is_some()),
+            Start::Dense(units, _, _) => units.len() + 1,
             Start::Vectors(block) => block.len() / n.max(1),
         }
     }
 
     /// Whether the start lies within an operator of order n: distinct unit
-    /// indices under n, or whole vectors of n.
+    /// indices under n, a dense column of at least n, or whole vectors of
+    /// n.
     fn fits(&self, n: usize) -> bool {
+        let distinct = |units: &[usize]| {
+            units.iter().all(|&i| i < n)
+                && units
+                    .iter()
+                    .enumerate()
+                    .all(|(j, i)| !units[..j].contains(i))
+        };
         match self {
-            Start::Units(units, _) => {
-                units.iter().all(|&i| i < n)
-                    && units
-                        .iter()
-                        .enumerate()
-                        .all(|(j, i)| !units[..j].contains(i))
-            }
+            Start::Units(units, _) => distinct(units),
+            Start::Dense(units, _, column) => distinct(units) && column.len() >= n,
             Start::Vectors(block) => n > 0 && !block.is_empty() && block.len() % n == 0,
         }
+    }
+
+    /// A start of unit vectors into V's first columns ([`Start::Units`],
+    /// [`Start::Dense`]), through the device 1.0, its dense column, if it
+    /// has one, `scale` times its column (the fixed preconditioner's
+    /// diagonal for `Units`) with the units' entries zeroed; its width k.
+    /// `None` for a start of vectors, which V does not take.
+    fn units_into(
+        &self,
+        gpu: &GpuResources,
+        n: usize,
+        diagonal: Preconditioner<'_>,
+        one: &impl DeviceSlice<f64>,
+        v: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Option<usize>> {
+        let (units, dense) = match (self, diagonal) {
+            (Start::Units(units, Some(scale)), Preconditioner::Fixed(diagonal)) => {
+                (*units, Some((*scale, diagonal)))
+            }
+            (Start::Units(units, _), _) => (*units, None),
+            (Start::Dense(units, scale, column), _) => (*units, Some((*scale, *column))),
+            (Start::Vectors(_), _) => return Ok(None),
+        };
+        let k = self.width(n);
+        // In range: `new` refused an n × subspace past i32.
+        let ni = n as i32;
+        gpu.stream().zero(&mut part_mut(v, 0, n * k))?;
+        for (j, &i) in units.iter().enumerate() {
+            gpu.stream()
+                .copy_device(&mut part_mut(v, i + n * j, 1), &part(one, 0, 1))?;
+        }
+        if let Some((scale, column)) = dense {
+            // The all-pairs start: the column off the unit vectors'
+            // indices, scaled to unit norm by the caller.
+            let d = part(&column, 0, n);
+            let to = &mut part_mut(v, n * (k - 1), n);
+            gpu.geam(OP_N, OP_N, ni, 1, scale, &d, ni, 0.0, &d, ni, to, ni)?;
+            for &i in units {
+                gpu.stream().zero(&mut part_mut(v, n * (k - 1) + i, 1))?;
+            }
+        }
+        Ok(Some(k))
     }
 }
 
@@ -496,7 +549,8 @@ impl Eigensolver<'_> {
     #[debug_requires(
         matches!(diagonal.into(), Preconditioner::Fixed(_))
             || (self.shift.is_some() && !matches!(start, Start::Units(_, Some(_)))),
-        "a shifted preconditioner has the layout's shifted tenants and no dense start"
+        "a shifted preconditioner has the layout's shifted tenants, and a dense start only from the \
+         caller's column"
     )]
     #[debug_requires(self.hessenberg.is_none(), "the layout is Davidson::new's")]
     #[allow(
@@ -580,27 +634,13 @@ impl Eigensolver<'_> {
         // block, Z in h_z over the first c columns of T, whose products
         // are AX's first c.
         let (k, mut m, mut c, mut b) = match start {
-            Start::Units(units, dense) => {
-                // V = the unit vectors, through the device 1.0; their
+            Start::Units(..) | Start::Dense(..) => {
+                // V = the unit vectors and the dense column; their
                 // products.
-                let k = units.len() + usize::from(dense.is_some());
+                let k = start
+                    .units_into(gpu, n, diagonal, &*one, v)?
+                    .expect("a start of unit vectors");
                 let nk = n * k;
-                gpu.stream().zero(&mut part_mut(v, 0, nk))?;
-                for (j, &i) in units.iter().enumerate() {
-                    gpu.stream()
-                        .copy_device(&mut part_mut(v, i + n * j, 1), &part(&*one, 0, 1))?;
-                }
-                if let (Some(scale), Preconditioner::Fixed(diagonal)) = (dense, diagonal) {
-                    // The all-pairs start: the preconditioner's diagonal off
-                    // the unit vectors' indices, scaled to unit norm by the
-                    // caller.
-                    let d = part(&diagonal, 0, n);
-                    let column = &mut part_mut(v, n * (k - 1), n);
-                    gpu.geam(OP_N, OP_N, ni, 1, scale, &d, ni, 0.0, &d, ni, column, ni)?;
-                    for &i in units {
-                        gpu.stream().zero(&mut part_mut(v, n * (k - 1) + i, 1))?;
-                    }
-                }
                 op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
                 (k, k, 0, 0)
             }

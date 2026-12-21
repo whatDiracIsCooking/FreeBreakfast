@@ -5,8 +5,11 @@
 //! indefinite diagonal, entries near zero among them, as a CASSCF's has at
 //! its first macro iterations (`docs/casscf.md`, "The step"): from the head's
 //! unit vector, the shifted solve finds its lowest eigenvalue, as the host's
-//! Jacobi does; and a two-pair solve, its second pair preconditioned at its
-//! own θ, finds the two lowest.
+//! Jacobi does; a two-pair solve, its second pair preconditioned at its
+//! own θ, finds the two lowest; and so does a block of three from the two
+//! heads' unit vectors and a dense column of the caller's
+//! ([`Start::Dense`]), the start a shifted preconditioner takes in place of
+//! a fixed diagonal's dense one.
 
 #![allow(
     clippy::disallowed_methods,
@@ -23,7 +26,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
-use fb_core_gpu::device::{DeviceSlice, Part, PartMut, wwr_blas_operation};
+use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -111,7 +114,8 @@ struct Solved {
     staging: Option<PinnedBuf<f64>>,
     one: Option<Davidson>,
     two: Option<Davidson>,
-    /// The one-pair solve's, then the two-pair solve's.
+    three: Option<Davidson>,
+    /// The one-pair solve's, the two-pair solve's, then the dense start's.
     solves: Vec<Solve>,
 }
 
@@ -139,15 +143,18 @@ impl Step<Run> for Probe {
             .shifted(&mut device, &mut pinned);
         let two = Davidson::new(&mut device, &mut pinned, N, 2, SUBSPACE, lwork)?
             .shifted(&mut device, &mut pinned);
+        let three = Davidson::new(&mut device, &mut pinned, N, 3, SUBSPACE, lwork)?
+            .shifted(&mut device, &mut pinned);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         budget.locks([LockId::Gpu(0)]);
         Ok(Solved {
             a: budget.device(0, N * N),
-            vectors: budget.device(0, N * 2),
+            vectors: budget.device(0, N * 3),
             staging: Some(budget.pinned(0, N * N)),
             one: Some(one),
             two: Some(two),
+            three: Some(three),
             solves: Vec::new(),
         })
     }
@@ -166,9 +173,13 @@ impl Step<Run> for Probe {
         out.staging = Some(staging);
         let diagonal: Vec<f64> = (0..N).map(|i| a[i + N * i]).collect();
         let (ad, n) = (&out.a, N as i32);
-        for (layout, units) in [
-            (out.one.take().expect("home"), &[0][..]),
-            (out.two.take().expect("home"), &[0, 1][..]),
+        // The dense column: A's first, off the two heads, at unit norm.
+        let scale = 1.0 / (2..N).map(|i| a[i] * a[i]).sum::<f64>().sqrt();
+        let column = part(ad, 0, N);
+        for (layout, units, dense) in [
+            (out.one.take().expect("home"), &[0][..], false),
+            (out.two.take().expect("home"), &[0, 1][..], false),
+            (out.three.take().expect("home"), &[0, 1][..], true),
         ] {
             let mut solver = layout.carve(scratch);
             let k = units.len();
@@ -177,7 +188,10 @@ impl Step<Run> for Probe {
                 held,
                 Self::NAME,
                 Preconditioner::Shifted(&diagonal, FLOOR),
-                Start::Units(units, None),
+                match dense {
+                    true => Start::Dense(units, scale, column),
+                    false => Start::Units(units, None),
+                },
                 (TOLERANCE, ITERATIONS, f64::NEG_INFINITY),
                 (&mut values, &mut residuals),
                 &mut out.vectors,
@@ -216,7 +230,8 @@ impl Step<Run> for Probe {
 /// 1e-12: a converged value is within `‖r‖² / gap`, 1e-16 over a gap of
 /// 5e-2 or more here, of the host's, whose own error is about `ε ‖A‖`,
 /// 1e-15. The two-pair solve, its second column preconditioned at its own
-/// θ, converges on the two lowest to as much.
+/// θ, converges on the two lowest to as much, and so does the block of
+/// three from the dense start, reporting two.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_shifted_preconditioner_finds_the_lowest_pairs() {
@@ -243,14 +258,14 @@ fn the_shifted_preconditioner_finds_the_lowest_pairs() {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let solves = plan.output(Probe).solves.clone();
-    let [one, two] = &solves[..] else {
-        panic!("two solves, not {}", solves.len())
+    let [one, two, dense] = &solves[..] else {
+        panic!("three solves, not {}", solves.len())
     };
     println!(
-        "one pair: {one:?}\ntwo pairs: {two:?}\nexact: {:?}",
+        "one pair: {one:?}\ntwo pairs: {two:?}\ntwo from a dense start: {dense:?}\nexact: {:?}",
         &exact[..2]
     );
-    for s in [one, two] {
+    for s in [one, two, dense] {
         for (j, (v, r)) in s.values.iter().zip(&s.residuals).enumerate() {
             assert!(*r <= TOLERANCE, "pair {j}: {s:?}");
             assert!(

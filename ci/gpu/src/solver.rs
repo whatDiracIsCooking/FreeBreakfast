@@ -38,28 +38,31 @@
 //! **The Davidson** is [`fb_recipes::davidson`]'s, k = `min(length,
 //! 2 nroots)` wide, its subspace `min(length, 16 nroots)`:
 //!
-//! - its preconditioner is the fixed diagonal `1 / (H̃_ii − σ)`, σ the
-//!   lowest `H̃_ii`, each denominator held at or above 1e-3 (a root on one
-//!   determinant has θ near its diagonal): the recipe's preconditioner is
-//!   a fixed diagonal, so where the C++ tree's took θ per root, this takes
-//!   the shift of the lowest one;
+//! - its preconditioner is Davidson's own, per root, the C++ tree's:
+//!   `(H̃_ii − θ_j)⁻¹` at each pair's Ritz value of the iteration, each
+//!   denominator held at least 1e-3 from zero with its sign kept (a root
+//!   on one determinant has θ near its diagonal), the recipe's
+//!   [`Preconditioner::Shifted`] over the penalized diagonal on the host;
 //! - its start is the k − 1 elements of lowest `H̃_ii` and one dense
-//!   column, the preconditioner off them, which overlaps every spatial
-//!   symmetry; or, warm, the caller's vectors, so a solve from its own
-//!   converged roots returns after one iteration and the start's products
-//!   alone;
+//!   column, `(H̃_ii − σ)⁻¹` off them, σ the lowest `H̃_ii` (the shifted
+//!   preconditioner at the lowest θ the diagonal promises), formed on gpu0
+//!   at the same floor, which overlaps every spatial symmetry
+//!   ([`Start::Dense`]); or, warm, the caller's vectors, so a solve from
+//!   its own converged roots returns after one iteration and the start's
+//!   products alone;
 //! - its tolerance on `‖H̃ x − θ x‖` is the caller's relative one times
 //!   `max |H̃_ii|`, a lower bound of `‖H̃‖₂`: at least as tight as the C++
 //!   tree's `max(|θ|, ‖H‖₂)`.
 //!
 //! The penalized diagonal comes down once a solve, read before the
-//! Davidson's first turn, for σ, the bar and the lowest elements; the
-//! preconditioner is formed from it on gpu0. With the Davidson's own read
-//! an iteration and one for ⟨S²⟩ after, those are a solve's host waits.
+//! Davidson's first turn, for σ, the bar, the lowest elements and the
+//! shifted preconditioner; the start's column is formed from it on gpu0.
+//! With the Davidson's own reads, two an unconverged iteration (the
+//! shifted preconditioner's corrections wait for θ), and one for ⟨S²⟩
+//! after, those are a solve's host waits.
 //!
 //! **Not ported** from the C++ solver: the single-precision first stage
-//! (`docs/casscf.md`, "The decisions"), Olsen's correction and the
-//! per-root θ, the P-space, the spin-averaged diagonal and the restart
+//! (`docs/casscf.md`, "The decisions"), Olsen's correction, the P-space, the spin-averaged diagonal and the restart
 //! from `[X, X_prev]`, each an option the C++ tree shipped off by default.
 //!
 //! **Its tenants are the caller's step scratch**, laid out by
@@ -77,7 +80,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_recipes::davidson::{Davidson, Eigensolver, Start};
+use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
 
 use crate::launch::solver as launch;
 use crate::sigma::{Layout, Sigma, SigmaSpans, pack, unpack};
@@ -89,7 +92,7 @@ const GPU0: usize = 0;
 /// λ, the spin penalty, in hartree.
 const PENALTY: f64 = 1.0;
 
-/// The floor on a preconditioner's denominator `H̃_ii − σ`.
+/// The floor on a preconditioner's denominator, `H̃_ii − θ_j` or the start's `H̃_ii − σ`.
 const FLOOR: f64 = 1e-3;
 
 /// How far a root's ⟨S²⟩ may be from S(S+1).
@@ -173,12 +176,13 @@ pub struct Solving<'a> {
 impl Solver {
     /// The solve's tenants for the `n_roots` lowest roots over `alpha` and
     /// `beta` through `sigma`, after what `device` and `pinned` already
-    /// hold: on gpu0 diag(H), the penalized diagonal and the
-    /// preconditioner, the Davidson's block of Ritz vectors, the packed
-    /// start (the symmetric layout's), S² X and its dots with X, the
-    /// sigma's scratch ([`SigmaSpans::scratch_len`]) and the Davidson's own
-    /// ([`Davidson::new`], `lwork` its `syevd` query); pinned, the
-    /// diagonal's and the dots' host ends. Over a restricted space, which
+    /// hold: on gpu0 diag(H), the penalized diagonal and the start's
+    /// column, the Davidson's block of Ritz vectors, the packed start (the
+    /// symmetric layout's), S² X and its dots with X, the sigma's scratch
+    /// ([`SigmaSpans::scratch_len`]) and the Davidson's own
+    /// ([`Davidson::new`], `lwork` its `syevd` query, and
+    /// [`Davidson::shifted`]'s); pinned, the diagonal's and the dots' host
+    /// ends. Over a restricted space, which
     /// `sigma` is over when made by [`SigmaSpans::restricted`] from sets of
     /// more than one class, the solve is over the space's dimension in the
     /// full layout, whatever the sector.
@@ -230,7 +234,8 @@ impl Solver {
             target: 0.25 * two_s * (two_s + 2.0),
         };
         let subspace = length.min(16 * n_roots);
-        let davidson = Davidson::new(device, pinned, length, shape.k, subspace, lwork)?;
+        let davidson = Davidson::new(device, pinned, length, shape.k, subspace, lwork)?
+            .shifted(device, pinned);
         let r = n_roots;
         let packed = match layout {
             Layout::Symmetric => length * r,
@@ -287,7 +292,7 @@ impl Solving<'_> {
     /// previous solve's roots, of this H or a nearby one), warm-starts it.
     /// The penalized diagonal is the library's
     /// [`fb_ci_spin_diagonal`](crate::fb_ci_spin_diagonal), the
-    /// preconditioner [`fb_ci_precondition`](crate::fb_ci_precondition),
+    /// start's column [`fb_ci_precondition`](crate::fb_ci_precondition),
     /// and the penalty and ⟨S²⟩ [`fb_ci_spin_square`](crate::fb_ci_spin_square).
     ///
     /// # Errors
@@ -364,8 +369,8 @@ impl Solving<'_> {
         let h = turn_read!(gpu.stream().download(h, &part(&*shifted, 0, length))?)?;
 
         // σ, the bar and the start's lowest elements on the host; the
-        // preconditioner, 1 / max(H̃_ii − σ, FLOOR), on gpu0 from the same
-        // values, its dense column's norm on the host by the same formula.
+        // start's column, 1 / max(H̃_ii − σ, FLOOR), on gpu0 from the same
+        // values, its norm on the host by the same formula.
         let (mut lowest, mut largest) = (f64::INFINITY, 0.0_f64);
         for &d in &h[..length] {
             lowest = lowest.min(d);
@@ -378,27 +383,26 @@ impl Solving<'_> {
             .filter(|(i, _)| !units.contains(i))
             .map(|(_, d)| (1.0 / (d - lowest).max(FLOOR)).powi(2))
             .sum();
-        *h_diagonal = Some(h);
-        launch::precondition(gpu, length, (lowest, FLOOR), &*shifted, preconditioner)?;
-
-        // The Davidson's start: the caller's roots, packed in the
-        // symmetric layout; or the lowest elements and the dense column.
-        let start = match start {
-            Some(roots) => match symmetric {
-                true => {
-                    pack(
-                        gpu,
-                        shape.strings,
-                        r,
-                        &roots,
-                        &mut part_mut(packed, 0, length * r),
-                    )?;
-                    Start::Vectors(part(&*packed, 0, length * r))
+        // From here to the Davidson's end the host diagonal is its shifted
+        // preconditioner's, so a failure on the way hands it home first.
+        // The fixed preconditioner on gpu0, the dense start's column.
+        let start = launch::precondition(gpu, length, (lowest, FLOOR), &*shifted, preconditioner)
+            .and_then(|()| match start {
+                // The Davidson's start: the caller's roots, packed in the
+                // symmetric layout; or the lowest elements and the dense
+                // column.
+                Some(roots) if symmetric => {
+                    let into = &mut part_mut(packed, 0, length * r);
+                    pack(gpu, shape.strings, r, &roots, into)?;
+                    Ok(Start::Vectors(part(&*packed, 0, length * r)))
                 }
-                false => Start::Vectors(roots),
-            },
-            None => Start::Units(&units, Some(1.0 / norm.sqrt())),
-        };
+                Some(roots) => Ok(Start::Vectors(roots)),
+                None => Ok(Start::Dense(
+                    &units,
+                    1.0 / norm.sqrt(),
+                    part(&*preconditioner, 0, length),
+                )),
+            });
 
         // H̃ X: the sigma, then the penalty added into its output.
         let n = shape.n;
@@ -422,16 +426,20 @@ impl Solving<'_> {
             reason = "the roots' values and residuals, 2 nroots doubles"
         )]
         let (mut theta, mut residuals) = (vec![0.0; r], vec![0.0; r]);
-        let iterations = eigensolver.solve(
-            held,
-            "ci solve",
-            &*preconditioner,
-            start,
-            (tolerance * largest, max_iterations, f64::NEG_INFINITY),
-            (&mut theta, &mut residuals),
-            &mut part_mut(block, 0, length * k),
-            op,
-        )?;
+        let solved = start.and_then(|start| {
+            eigensolver.solve(
+                held,
+                "ci solve",
+                Preconditioner::Shifted(&h[..length], FLOOR),
+                start,
+                (tolerance * largest, max_iterations, f64::NEG_INFINITY),
+                (&mut theta, &mut residuals),
+                &mut part_mut(block, 0, length * k),
+                op,
+            )
+        });
+        *h_diagonal = Some(h);
+        let iterations = solved?;
 
         // ⟨S²⟩ per root, the diagonal of Xᵀ S² X, read on the host.
         let gpu = &*held.gpu(GPU0);
