@@ -79,7 +79,7 @@ use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, ResidentScratch};
 
 use crate::fock::Matrices;
@@ -980,7 +980,11 @@ impl Tenants<'_> {
     ///
     /// The manager is the SCF's, made at a least holding [`least`]'s; its
     /// passes are over every GPU with the GPU guards and the manager's in
-    /// `held`, everything else on gpu0's stream and the host.
+    /// `held`, everything else on gpu0's stream and the host. Its scopes,
+    /// under the caller's, are its pieces in order: `to MO`, `jk
+    /// derivative`, `b derivative` and `g of tau` (stages over gpu0's
+    /// stream, each holding its manager calls' rows), `reads`, then the
+    /// host's `assembly` and a coordinate's `sigma`.
     ///
     /// # Errors
     /// The manager calls' (`Unsupported` for a basis past the derivative
@@ -1105,6 +1109,7 @@ impl Tenants<'_> {
 
         // 1. τ^x = −½ Cᵀ S^x C and h^x in the MO basis, Cᵀ h C, F^I^x's
         // start at h^x and ½ C_act γ, the active density's R.
+        let stage = scope!("to MO");
         {
             let gpu = held.gpu(GPU0);
             for (from, into, scale) in [(ao.0, &mut *tau, -0.5), (ao.1, &mut *hx, 1.0)] {
@@ -1143,7 +1148,10 @@ impl Tenants<'_> {
             )?;
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 2. The derivative J/K of the core's and the active density's.
+        let stage = scope!("jk derivative");
         if nc > 0 {
             manager.jk_derivative(
                 dims,
@@ -1169,8 +1177,11 @@ impl Tenants<'_> {
             fock_carry((c, n, m, first), fa, (square, half), 0.0),
         )?;
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 3. B over (C, C_act), Y = B_aa Γ, and the fitted derivative:
         // A^x = B^xᵀ Y + Bᵀ Y^x and (tu|vw)^x's half B^x_aaᵀ B_aa.
+        let stage = scope!("b derivative");
         {
             let mut host = crate::home(h_b, "transform's");
             manager.transform(dims, bases.0, held, (c, m), (c_act, a), &mut host)?;
@@ -1229,8 +1240,11 @@ impl Tenants<'_> {
             },
         )?;
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 4. G[dD_c] and G[dD_a] of τ^x, one pass of two densities a
         // coordinate against C_occ.
+        let stage = scope!("g of tau");
         let c_occ = part(&c, 0, n * o);
         for x in 0..w {
             {
@@ -1326,7 +1340,10 @@ impl Tenants<'_> {
             }
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 5. Read back the run's blocks and the point.
+        let stage = scope!("reads");
         let gpu = held.gpu(GPU0);
         let lens = [
             w * m2,
@@ -1359,7 +1376,10 @@ impl Tenants<'_> {
             read(gpu, end, &from, len)?;
         }
 
+        drop(stage);
+
         // 6. The host's assembly and one sigma a coordinate.
+        let stage = scope!("assembly");
         let [fi0, fa0, f0, h0, ppaa, papa, g1, g2_raw, roots] = h_zero.each_ref().map(host);
         let [d_hx, d_tau, d_fi, d_fa, d_gc, d_ga, d_ax, d_eri] = h_down.each_ref().map(host);
         let (fi_t, rest) = h_work.split_at_mut(m2);
@@ -1391,7 +1411,9 @@ impl Tenants<'_> {
                 qm[p + m * t] = f0[p + m * (nc + t)] - sum;
             }
         }
+        drop(stage);
         for x in 0..w {
+            let stage = scope!("assembly");
             let tau_x = &d_tau[x * m2..(x + 1) * m2];
             let ax_x = &d_ax[x * m * a..(x + 1) * m * a];
             // F^[x], no τ.
@@ -1416,6 +1438,8 @@ impl Tenants<'_> {
             z.active((tau_x, ax_x, qm), (r1, r2), act);
             z.assemble((fi_t, fa_t, act), f_t);
             z.eri(tau_x, &d_eri[x * a4..(x + 1) * a4], eri_sum, eri_t);
+            drop(stage);
+            let _sigma = scope!("sigma");
             respond(
                 gpu,
                 (&mut *sigma, sets),
@@ -1581,7 +1605,11 @@ impl Tenants<'_> {
     ///
     /// The manager is the SCF's, made at a least holding [`least`]'s; its
     /// passes are over every GPU with the GPU guards and the manager's in
-    /// `held`, everything else on gpu0's stream and the host.
+    /// `held`, everything else on gpu0's stream and the host. Its scopes,
+    /// under the caller's, are its pieces in order: `to MO`, `jk
+    /// derivative`, `rotated jk derivative`, `b` and `b derivative` (stages
+    /// over gpu0's stream, each holding its manager calls' rows), `reads`,
+    /// then the host's `assembly`.
     ///
     /// # Errors
     /// The manager calls' (`Unsupported` for a basis past the derivative
@@ -1684,6 +1712,7 @@ impl Tenants<'_> {
         let [hx, _, fi, fa, gc, ga] = stacks;
 
         // 1. h^x in the MO basis, F^I^x's start at it, ½ C_act γ and C̃ = C K.
+        let stage = scope!("to MO");
         {
             let gpu = held.gpu(GPU0);
             let mut up = crate::home(h_up, "uploads'");
@@ -1722,7 +1751,10 @@ impl Tenants<'_> {
             )?;
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 2. F^I^x and F^A^x, as a run's, then each times K.
+        let stage = scope!("jk derivative");
         if nc > 0 {
             manager.jk_derivative(
                 dims,
@@ -1758,6 +1790,8 @@ impl Tenants<'_> {
             }
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 3. G^x of the rotated densities onto them, each by the
         //    polarization of a closed-shell density at P± = X ± X̃, X̃ = C̃'s
         //    columns of X: `D(P₊) − D(P₋)` is exactly twice the rotated
@@ -1765,6 +1799,7 @@ impl Tenants<'_> {
         //    of the bilinear form and no difference quotient. The core's
         //    `2 P Pᵀ` at (P, None), the active density's `P γ Pᵀ` at
         //    (P, ½ P γ); each pair's G^x into the two free stacks.
+        let stage = scope!("rotated jk derivative");
         for (columns, k, into) in [(0, nc, &mut *fil), (nc, a, &mut *fal)] {
             if k == 0 {
                 continue;
@@ -1846,10 +1881,13 @@ impl Tenants<'_> {
                 .copy_device(&mut part_mut(into, 0, whole), &part(gc, 0, whole))?;
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 4. B over (C, C_act) and B̃ over (C, C̃_act), Y = B_aa Γ and
         //    Ỹ = (B̃_aa + its pair's transpose) Γ: Γ is symmetric in a pair
         //    only together with the other pair, so both of (vw)'s indices
         //    rotate apart.
+        let stage = scope!("b");
         let c_act_rot = part(c_rot, n * nc, n * a);
         for (rotated, right_factor, into, products) in
             [(false, c_act, &mut *b, &mut *y), (true, c_act_rot, bt, yt)]
@@ -1871,8 +1909,11 @@ impl Tenants<'_> {
             )?;
         }
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 5. The walk over (C, C_act): A^x = B^xᵀ Y + Bᵀ Y^x, and A_L's
         //    `B^xᵀ Ỹ + B̃ᵀ Y^x`.
+        let stage = scope!("b derivative");
         let block = q * m * a;
         manager.transform_derivative(
             dims,
@@ -1943,8 +1984,11 @@ impl Tenants<'_> {
             },
         )?;
 
+        stage.end([held.gpu(GPU0).stream()])?;
+
         // 7. Read back, then on the host F^[x] and
         //    `assemble(F^I_L, F^A_L, A_L) + F^[x] Kᵀ`.
+        let stage = scope!("reads");
         let gpu = held.gpu(GPU0);
         let [_, _, e_fi, e_fa, _, _, e_ax, _] = h_down;
         let [e_fil, e_fal, e_al] = rot_down;
@@ -1961,6 +2005,8 @@ impl Tenants<'_> {
         let [e_k, _, _, _, _, _, e_gamma, _, _] = h_zero;
         read(gpu, e_k, &kappa, m2)?;
         read(gpu, e_gamma, &gamma, a2)?;
+        drop(stage);
+        let _assembly = scope!("assembly");
         let (d_fi, d_fa, d_ax) = (host(e_fi), host(e_fa), host(e_ax));
         let (d_fil, d_fal, d_al) = (host(e_fil), host(e_fal), host(e_al));
         let (k, g1) = (host(e_k), host(e_gamma));

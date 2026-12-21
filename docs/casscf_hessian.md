@@ -888,9 +888,27 @@ Where the time goes:
   total 3.52e9: `casscf_hessian_response` at one CP column is 2.09e9
   bytes at a run of one and 2.16e9 at three, past the limit.
 - **The `explicit` scope** of a state average's root (z_c's walks, the
-  rotated pass and the connection) is 129 to 134 s. Its scoped walks,
-  J/K passes, fits, pass and cross terms are 60 s of that, and the rest
-  is unscoped (#3510).
+  rotated pass and the connection) was 129 to 134 s, 60 s of it in
+  scopes. Since #3510 every piece of a derivative run, of the rotated
+  F^\[x\] and of the rotated explicit pass is a scope of its own, and
+  the step's scopes hold all but 5.7 s of its 125.3 s (95 %; 4.4 s of
+  the rest is the explicit pass's `launches`, whose only child is the
+  host's `cells`). One run of (0.7, 0.3), root 1, at runs of two atoms,
+  on the same card at commit 06282517 with this change, `sync_stages`:
+  `derivative` 36.6 s and `explicit` 88.6 s, the latter z_c 36.5 s
+  (the derivative run's pieces again, at the two signs), the
+  connection 2.5 s and z_o 49.6 s (the rotated F^\[x\] 26.5 s, the
+  rotated connection 5.0 s, the rotated explicit pass 18.2 s, of it the
+  r-gauge walk 5.8 s). What was unscoped is, largest first: the
+  fitted derivative transform, `b derivative`, 12.0 s in each of
+  `derivative` and z_c and 10.6 s in the rotated F^\[x\] (34.7 s, 28 %
+  of the step), whose walk has no scope of its own in the manager; the
+  host's assembly a coordinate, 5.4 s in each run's set (10.8 s,
+  9 %); and the r-gauge walk, 5.8 s. Neither the stacked
+  `jk_derivative` (#3376) nor the wider run (#3478) touches the first
+  two: the transform is per coordinate, and the assembly is host loops
+  a coordinate. The transform over (C, C_act) a run also repeats at
+  every run of the same point, 63 ms each, about 4 s in all.
 - **The third derivative.** T(·, ·, z) is 20 s and L_xλ 40 s at every
   state average. Dynamic weights cost a second one-hot parameter Hessian
   (12 s against 6 s) and nothing else past the fixed weights' run.

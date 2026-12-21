@@ -360,6 +360,7 @@ impl Root<'_> {
         let explicit_scope = scope!(info, "explicit");
         let mut terms_t = self.terms.take().expect("the z part's tenants are home");
         let [g_t, g2_t, f_t] = &mut self.h_transition;
+        let stage = scope!(info, "z_c");
         terms_t.z_c(
             manager,
             (dims, (basis, aux)),
@@ -376,6 +377,7 @@ impl Root<'_> {
                 fock: f_t,
             },
         )?;
+        drop(stage);
         // The base (γ_I + γ_T, Γ_I + Γ_T) and its F^[x]_I + F^[x]_T.
         let [base, base2] = &mut self.h_base;
         for (to, (x, y)) in base.iter_mut().zip(h_gamma.iter().zip(g_t.iter())) {
@@ -407,6 +409,7 @@ impl Root<'_> {
         )?;
         drop(connection_scope);
         let [p_second, p_fock, p_twice, p_density, p_weight] = &mut self.h_pieces;
+        let stage = scope!(info, "z_o");
         terms_t.z_o(
             manager,
             (dims, (basis, aux)),
@@ -428,6 +431,7 @@ impl Root<'_> {
                 into_explicit,
             ),
         )?;
+        drop(stage);
         drop(explicit_scope);
         // z_o's connection pieces join the connection's.
         for (to, from) in [
