@@ -8,6 +8,11 @@
 //! A launch over a restricted space names which of the α copy's two spaces
 //! ([`DeviceStringSet::upload_space`]) its rows and the vector it reads are
 //! over, 0 the space and 1 the extended space; `None` is the plain layout.
+//!
+//! A string block ([`gather_d_block`], [`sigma_from_g_block`]) is strings
+//! `[first, first + count)` of one spin, the β with `beta_major` and else
+//! the α, against every string of the other: `count` times the other's
+//! count rows, the major string slowest.
 
 use contracts::requires;
 use fb_core::error_handling::Status;
@@ -18,8 +23,8 @@ use fb_core_gpu::device::{
 
 use crate::strings::DeviceStringSet;
 use crate::{
-    fb_ci_diagonal, fb_ci_gather_d, fb_ci_pack, fb_ci_sigma_from_g, fb_ci_space, fb_ci_unpack,
-    fb_ci_unpack_rdm1,
+    fb_ci_diagonal, fb_ci_gather_d, fb_ci_gather_d_block, fb_ci_pack, fb_ci_sigma_from_g,
+    fb_ci_sigma_from_g_block, fb_ci_space, fb_ci_unpack, fb_ci_unpack_rdm1,
 };
 
 /// The most orbitals a string's `u64` spans, and so a sigma.
@@ -208,6 +213,149 @@ pub(crate) fn sigma_from_g(
         )
     };
     launch_status("fb_ci_sigma_from_g", launch)
+}
+
+/// The rows of a string block of `count` strings of the β set with
+/// `beta_major`, else of the α, against every string of the other.
+pub(crate) fn block_rows(
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
+    beta_major: bool,
+    count: usize,
+) -> usize {
+    let minor = if beta_major { alpha } else { beta };
+    count * minor.strings().len()
+}
+
+/// `D` of rows `[row_begin, row_begin + rows)` of the string block
+/// `(first, count)` (the module's), from `c` over the plain layout, packed
+/// over the orbital pairs and added into `d`, `rows × pairs(n)` at leading
+/// dimension `rows` (`fb_ci_gather_d_block`). In the symmetric layout a
+/// block row is a determinant of the unpacked vector and D is unscaled.
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (a block past its spin's strings,
+/// rows past the block's, a symmetric layout over two sets of different
+/// counts or by β blocks); a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(
+    fits_i32!(first.checked_add(count)) && fits_i32!(row_begin.checked_add(row_count)),
+    "the block's and the rows' ends fit a 32-bit index"
+)]
+#[requires(le!(rows(symmetric, alpha, beta), c.len()), "c holds the vector")]
+#[requires(le!(row_count * pairs(n), d.len()), "d holds the rows' D")]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub(crate) fn gather_d_block(
+    gpu: &GpuResources,
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (symmetric, beta_major): (bool, bool),
+    (first, count): (usize, usize),
+    (row_begin, row_count): (usize, usize),
+    c: &impl DeviceSlice<f64>,
+    d: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let d = write_address(d);
+    let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    // SAFETY: `c` holds the vector's rows over the two sets' counts and
+    // `d` the rows' D (the contracts); the kernel refuses a block or rows
+    // past the sets' counts, and skips a link outside its set or the n
+    // orbitals, so no index passes those counts. `d` has no other user
+    // until the work enqueued here finishes (DeviceSliceMut's promise), so
+    // it is apart from what it reads, on the guard's live stream.
+    let launch = || unsafe {
+        fb_ci_gather_d_block(
+            gpu.stream().raw(),
+            symmetric,
+            beta_major,
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            links_a.as_ptr(),
+            per(alpha),
+            links_b.as_ptr(),
+            per(beta),
+            first as i32,
+            count as i32,
+            row_begin as i32,
+            row_count as i32,
+            c.as_ptr(),
+            d,
+        )
+    };
+    launch_status("fb_ci_gather_d_block", launch)
+}
+
+/// Add to `sigma` what the G of the string block `(first, count)` (the
+/// module's) serves, `g` its rows `× (pairs(n) + 1)` at leading dimension
+/// its rows (`fb_ci_sigma_from_g_block`): `sigma` zero before the first
+/// block, σ of `c` once every block of the layout's passes has added.
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (as [`gather_d_block`]'s); a fault
+/// inside the kernel surfaces at the next sync.
+#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(
+    fits_i32!(first.checked_add(count)) && fits_i32!(rows(symmetric, alpha, beta)),
+    "the block's end and the rows fit a 32-bit index"
+)]
+#[requires(
+    le!(rows(symmetric, alpha, beta), c.len()) && le!(rows(symmetric, alpha, beta), sigma.len()),
+    "c and sigma hold the vector"
+)]
+#[requires(
+    le!(block_rows(alpha, beta, beta_major, count) * (pairs(n) + 1), g.len()),
+    "g holds the block's G"
+)]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub(crate) fn sigma_from_g_block(
+    gpu: &GpuResources,
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (symmetric, beta_major): (bool, bool),
+    (first, count): (usize, usize),
+    e_core: f64,
+    c: &impl DeviceSlice<f64>,
+    g: &impl DeviceSlice<f64>,
+    sigma: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let sigma = write_address(sigma);
+    let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    // SAFETY: `c` and `sigma` hold the vector's rows over the two sets'
+    // counts and `g` the block's rows of G (the contracts); the kernel
+    // refuses a block past its spin's strings, so a G row it reads, the
+    // block's string less `first` times the other's count plus a string of
+    // the other, is within them, and skips a link outside its set or the n
+    // orbitals. `sigma` has no other user until the work enqueued here
+    // finishes, so it is apart from what it reads.
+    let launch = || unsafe {
+        fb_ci_sigma_from_g_block(
+            gpu.stream().raw(),
+            symmetric,
+            beta_major,
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            links_a.as_ptr(),
+            per(alpha),
+            links_b.as_ptr(),
+            per(beta),
+            first as i32,
+            count as i32,
+            e_core,
+            c.as_ptr(),
+            g.as_ptr(),
+            sigma,
+        )
+    };
+    launch_status("fb_ci_sigma_from_g_block", launch)
 }
 
 /// diag(H) of every determinant over `alpha` and `beta`, or of the

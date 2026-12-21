@@ -54,7 +54,8 @@ fn the_sizes_are_the_layouts() {
 /// over the extended space's rows: (3, 3) in 6 orbitals, RAS1 and RAS3 of
 /// two, at one hole and one electron, 60 determinants of the 400 and 236
 /// extended rows; the table is the CAS's. A space of one block over two
-/// one-class sets, a CAS through `restricted`, is `new`'s.
+/// one-class sets, a CAS through `restricted`, is `new`'s. A restricted
+/// space's least scratch is its whole G.
 #[test]
 fn restricted_sizes_are_the_spaces() {
     let set = StringSet::restricted(6, 3, 2, 2, 2, 2).unwrap();
@@ -67,6 +68,11 @@ fn restricted_sizes_are_the_spaces() {
     assert_eq!(sigma.staging_len(), 21 * 22 + 6 + 2 * 36);
     assert_eq!(sigma.dim(Layout::Full), dim);
     assert_eq!(sigma.scratch_len(Layout::Full), rows * 22 + rows * 21);
+    // A restricted space is not blocked: one string's block is the whole G.
+    assert_eq!(
+        sigma.block_scratch_len(Layout::Full, 1),
+        sigma.scratch_len(Layout::Full)
+    );
     assert_eq!((dim, rows), (60, 236));
 
     let cas = StringSet::new(6, 3).unwrap();

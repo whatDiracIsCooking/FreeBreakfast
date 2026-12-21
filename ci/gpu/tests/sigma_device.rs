@@ -150,10 +150,13 @@ struct Run {
 }
 
 /// One sigma over `alpha` and `beta` (one device copy when they are the
-/// same shape), its integrals set, applied to `x` and read back.
+/// same shape), its integrals set, applied to `x` and read back: in the
+/// whole scratch, or with `width` in a scratch of string blocks that
+/// many strings wide (`SigmaSpans::block_scratch_len`), which the 1-RDM's D chunk takes
+/// too.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the sets, the integrals and the block"
+    reason = "the sets, the integrals, the block and its scratch"
 )]
 fn run(
     budget: &Budget<'_>,
@@ -163,6 +166,7 @@ fn run(
     (e_core, h, eri): (f64, &[f64], &[f64]),
     layout: Layout,
     x: &[f64],
+    width: Option<usize>,
 ) -> Run {
     let stream = gpu.stream();
     let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
@@ -170,6 +174,9 @@ fn run(
     let span_a = at.span(DeviceStringSet::staging_len(alpha));
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let spans = SigmaSpans::new(&mut at, alpha, beta).unwrap();
+    let scratch_len = width.map_or(spans.scratch_len(layout), |w| {
+        spans.block_scratch_len(layout, w)
+    });
     let tables = tables(&at);
     let lease = tables.lease("tables");
     let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
@@ -187,7 +194,7 @@ fn run(
     let dim = sigma.dim(layout);
     let xd = device(budget, stream, x);
     let mut y = budget.device::<f64>(0, x.len());
-    let mut scratch = budget.device::<f64>(0, sigma.scratch_len(layout));
+    let mut scratch = budget.device::<f64>(0, scratch_len);
     sigma
         .apply(gpu, &dev_a, dev_b, layout, &xd, &mut y, &mut scratch)
         .unwrap();
@@ -270,6 +277,7 @@ fn the_full_layout_matches_the_host_oracles() {
             (e_core, &h, &eri),
             Layout::Full,
             &x,
+            None,
         );
         let what = format!("n {n}, ({na}, {nb})");
         for (j, c) in x.chunks(dim).enumerate() {
@@ -334,6 +342,7 @@ fn the_symmetric_layout_matches_the_host_oracles() {
             (e_core, &h, &eri),
             Layout::Symmetric,
             &packed,
+            None,
         );
         let dim = m * (m + 1) / 2;
         let what = format!("n {n}, N {e}");
@@ -356,6 +365,73 @@ fn the_symmetric_layout_matches_the_host_oracles() {
         pack(&gpu, m, k, &full_d, &mut again).unwrap();
         let err = relative(&read(&budget, stream, &again), &packed);
         assert!(err < 1e-15, "{what}: pack off by {err:e}");
+    }
+}
+
+/// G a block of strings at a time: σ of a block, diag(H) and each
+/// column's 1-RDM in a scratch of string blocks one, two and three strings
+/// wide within 1e-12 of the largest element of the whole scratch's, in
+/// both layouts: the same sums in another order, so roundoff alone, the
+/// oracles' bar. Full: open shells with more α strings than β and more β
+/// than α, CAS(8,8), widths that leave a ragged last block; symmetric: CAS(6,6) and CAS(8,8). Each forced scratch is short
+/// of the whole one, so every case runs the blocks.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn string_blocks_equal_the_whole_g() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let cases = [
+        (6, 3, 2, Layout::Full, 2),
+        (6, 2, 4, Layout::Full, 1),
+        (5, 1, 2, Layout::Full, 2),
+        (8, 4, 4, Layout::Full, 1),
+        (8, 5, 3, Layout::Full, 2),
+        (6, 3, 3, Layout::Symmetric, 2),
+        (8, 4, 4, Layout::Symmetric, 1),
+    ];
+    for (n, na, nb, layout, k) in cases {
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        let (h, eri) = integrals(n, 3126 + n as u64 * 10 + na as u64);
+        let e_core = -2.5;
+        let spans = SigmaSpans::new(&mut Scratch::new(), &alpha, &beta).unwrap();
+        let dim = spans.dim(layout);
+        let mut state = 13 + dim as u64;
+        // A packed vector is any vector of the triangle: the packing of a
+        // swap-symmetric one.
+        let x = unit_block(dim, k, &mut state);
+        let integrals = (e_core, h.as_slice(), eri.as_slice());
+        let whole = run(&budget, &gpu, &alpha, &beta, integrals, layout, &x, None);
+        for strings in [1, 2, 3] {
+            let what = format!("n {n}, ({na}, {nb}), {layout:?}, {strings} strings");
+            assert!(
+                spans.block_scratch_len(layout, strings) < spans.scratch_len(layout),
+                "{what}: the forced scratch holds the whole G"
+            );
+            let got = run(
+                &budget,
+                &gpu,
+                &alpha,
+                &beta,
+                integrals,
+                layout,
+                &x,
+                Some(strings),
+            );
+            for j in 0..k {
+                let at = j * dim..(j + 1) * dim;
+                let err = relative(&got.sigma[at.clone()], &whole.sigma[at]);
+                assert!(err < 1e-12, "{what}, column {j}: sigma off by {err:e}");
+                let err = relative(&got.rdm1[j], &whole.rdm1[j]);
+                assert!(err < 1e-12, "{what}, column {j}: rdm1 off by {err:e}");
+            }
+            let err = relative(&got.diagonal, &whole.diagonal);
+            assert!(err < 1e-12, "{what}: diagonal off by {err:e}");
+        }
     }
 }
 
@@ -425,6 +501,7 @@ fn sigma_and_rdm1_match_pyscfs_roots() {
                 (e_core, &h, &eri),
                 Layout::Full,
                 &x,
+                None,
             );
             let mut gamma = vec![0.0; n * n];
             for (j, (&root, &w)) in roots.iter().zip(&weights).enumerate() {

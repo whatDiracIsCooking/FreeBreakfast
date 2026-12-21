@@ -35,6 +35,29 @@
 //! rows and D for one chunk of them ([`Sigma::scratch_len`]), the caller's
 //! step scratch: it does not grow with the block.
 //!
+//! **Past the scratch it is handed, G goes a block of strings at a time**,
+//! since G for one vector is what stops an active space past about
+//! CAS(13,13) from fitting. Row I = (a, b) reads G at (a, b′) over its β
+//! links and at (a′, b) over its α links, so the G of an *α block*, the
+//! rows whose α string is in `[first, first + count)` against every β
+//! string, holds what those rows' β links read, and a *β block*'s what
+//! its rows' α links read. In the full layout σ is zeroed and made in two
+//! passes, α blocks then β blocks, each block running the first gather and
+//! the gemm over its own rows and adding to σ what its G serves, E_core's
+//! and the one-electron term with the β links'. In [`Layout::Symmetric`]
+//! one pass does: a block S of the one set holds G over the unpacked
+//! determinants (s, x), and since G is symmetric under the swap, a triangle
+//! row (a, b) reads its β links' G there when a ∈ S and its α links' when
+//! b ∈ S. Each thread still owns its row, so the result differs from the
+//! whole G's only in the order the same terms are summed, and the gather
+//! and the gemm run twice over (each pass covers every determinant once,
+//! the symmetric layout's unpacked). The block is the most strings whose G
+//! and D fit the scratch; under one string's
+//! ([`SigmaSpans::block_scratch_len`]) the product is refused
+//! `Unsupported`, and while the whole G fits nothing changes, to the bit.
+//! A restricted space is not blocked: it takes the whole G. The 1-RDM's D
+//! chunk shrinks to its scratch the same way.
+//!
 //! **[`Layout::Symmetric`] halves the work when `N_α = N_β`.** Over one
 //! set for both spins, the swap of the two strings commutes with H, and a
 //! singlet's vector is symmetric under it, so only the triangle
@@ -268,6 +291,38 @@ impl SigmaSpans {
         scratch_doubles(self.n, rows(self.shape, self.space, layout)[1])
     }
 
+    /// The doubles of step scratch with which [`Sigma::apply`] forms G a
+    /// block of at least `strings` strings at a time in `layout`, at most
+    /// [`scratch_len`](SigmaSpans::scratch_len)'s: at one string the least
+    /// `apply` runs with, under which it is refused `Unsupported`. A
+    /// restricted space is not blocked, and takes `scratch_len`'s whatever
+    /// `strings`.
+    ///
+    /// ```
+    /// use fb_ci::sigma::{Layout, SigmaSpans};
+    /// use fb_ci::strings::StringSet;
+    /// use fb_core_gpu::budget::Layout as Scratch;
+    ///
+    /// // CAS(6,6) over (3, 3): 20 strings a spin, 21 pairs; one string's
+    /// // block is its 20 rows' G and D.
+    /// let set = StringSet::new(6, 3).unwrap();
+    /// let sigma = SigmaSpans::new(&mut Scratch::new(), &set, &set).unwrap();
+    /// assert_eq!(sigma.block_scratch_len(Layout::Full, 1), 20 * 22 + 20 * 21);
+    /// assert_eq!(sigma.block_scratch_len(Layout::Symmetric, 20), 210 * 22 + 210 * 21);
+    /// ```
+    #[debug_requires(
+        layout == Layout::Full || self.space.is_none(),
+        "the symmetric layout is not over a space of more than one block"
+    )]
+    #[must_use]
+    pub fn block_scratch_len(&self, layout: Layout, strings: usize) -> usize {
+        let whole = self.scratch_len(layout);
+        if self.space.is_some() {
+            return whole;
+        }
+        block_doubles(self.n, self.shape, layout, strings).min(whole)
+    }
+
     /// The sigma, its table carved from `scratch` on GPU `gpu` and not yet
     /// filled.
     ///
@@ -312,6 +367,46 @@ fn chunk(n: usize, rows: usize) -> usize {
 /// [`SigmaSpans::scratch_len`]'s doubles: G and a chunk of D over `rows`.
 fn scratch_doubles(n: usize, rows: usize) -> usize {
     rows * (pairs(n) + 1) + chunk(n, rows) * pairs(n)
+}
+
+/// The string-block passes of a product in `layout` over sets of `shape`,
+/// each `(beta_major, major, minor)`, its blocks' spin's strings and the
+/// other's: the full layout's α blocks then β blocks, the symmetric one's
+/// blocks of its one set.
+fn passes(shape: [(usize, usize); 2], layout: Layout) -> ([(bool, usize, usize); 2], usize) {
+    let [(m_a, _), (m_b, _)] = shape;
+    let alpha = (false, m_a, m_b);
+    match layout {
+        Layout::Full => ([alpha, (true, m_b, m_a)], 2),
+        Layout::Symmetric => ([alpha; 2], 1),
+    }
+}
+
+/// The doubles of a block of `strings` strings, at least one and at most
+/// a pass's every one, in the widest of `layout`'s passes over sets of
+/// `shape`: its G and a chunk of its D.
+fn block_doubles(n: usize, shape: [(usize, usize); 2], layout: Layout, strings: usize) -> usize {
+    let (passes, count) = passes(shape, layout);
+    passes[..count]
+        .iter()
+        .map(|&(_, major, minor)| scratch_doubles(n, strings.clamp(1, major) * minor))
+        .fold(0, usize::max)
+}
+
+/// The most strings, at most `major`, whose block of `minor` rows a string
+/// has its G and D within `len` doubles; 0 when not one string's does.
+fn block_width(n: usize, (major, minor): (usize, usize), len: usize) -> usize {
+    // scratch_doubles grows with the rows: bisect the widths that fit.
+    let (mut lo, mut hi) = (0, major);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if scratch_doubles(n, mid * minor) <= len {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo
 }
 
 /// σ = Hc, diag(H) and the 1-RDM on one GPU, over two string sets'
@@ -433,10 +528,15 @@ impl Sigma<'_> {
     /// set for both spins, [`Layout::Symmetric`] takes and gives vectors
     /// symmetric under the swap of the two strings, packed. Over a
     /// restricted space, D and G run over the extended space's rows and σ
-    /// over the space's, the tables `alpha`'s.
+    /// over the space's, the tables `alpha`'s. A `scratch` shorter than
+    /// [`scratch_len`](Sigma::scratch_len) forms G a block of strings at a
+    /// time, the most whose G and D it holds (the module's).
     ///
     /// # Errors
-    /// The failure of an enqueue, a launch or the gemm.
+    /// The failure of an enqueue, a launch or the gemm; `Unsupported` for a
+    /// `scratch` under one string's block
+    /// ([`SigmaSpans::block_scratch_len`]), or over a restricted space under
+    /// the whole G.
     #[debug_requires(self.ready, "set_integrals before")]
     #[debug_requires(
         eq!(alpha.n_orbitals(), self.n) && eq!(beta.n_orbitals(), self.n)
@@ -460,7 +560,6 @@ impl Sigma<'_> {
         eq!(x.len() % self.dim(layout), 0) && eq!(y.len(), x.len()),
         "x and y are blocks of whole vectors"
     )]
-    #[debug_requires(le!(self.scratch_len(layout), scratch.len()), "the scratch holds G and D")]
     #[allow(
         clippy::too_many_arguments,
         reason = "the two sets, the blocks and the scratch"
@@ -485,6 +584,7 @@ impl Sigma<'_> {
     /// X − E X` from [`Sigma::apply`] then a gemm rounds at about ε |E|
     /// ‖X‖, the total energy's size, past the difference's own (#4286:
     /// 3e-11 at E ≈ −113 hartree on a vector of norm 1.3e3).
+    /// Its scratch is [`Sigma::apply`]'s.
     ///
     /// # Errors
     /// [`Sigma::apply`]'s.
@@ -515,7 +615,6 @@ impl Sigma<'_> {
         eq!(shifts.len() * self.dim(layout), x.len()),
         "a shift a vector"
     )]
-    #[debug_requires(le!(self.scratch_len(layout), scratch.len()), "the scratch holds G and D")]
     #[allow(
         clippy::too_many_arguments,
         reason = "the two sets, the blocks, the scratch and the shifts"
@@ -550,6 +649,9 @@ impl Sigma<'_> {
         // The vector's rows, and G's and D's: the extended space's over a
         // restricted one, else the same.
         let [rows, extended] = rows(self.shape, self.space, layout);
+        if scratch.len() < scratch_doubles(n, extended) {
+            return self.blocked(gpu, (alpha, beta), layout, (x, y), scratch, shift);
+        }
         let chunk = chunk(n, extended);
         let contraction = part(&self.table, 0, p * (p + 1));
         let (mut g, mut d) = split_at_mut(scratch, extended * (p + 1));
@@ -605,6 +707,103 @@ impl Sigma<'_> {
         Ok(())
     }
 
+    /// [`Sigma::shifted_by`] over a scratch short of the whole G: the
+    /// layout's passes of string blocks (the module's), σ zeroed and each
+    /// block adding what its G serves.
+    fn blocked(
+        &self,
+        gpu: &GpuResources,
+        (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+        layout: Layout,
+        (x, y): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
+        scratch: &mut impl DeviceSliceMut<f64>,
+        shift: impl Fn(usize) -> f64,
+    ) -> Status {
+        if self.space.is_some() {
+            return Err(Error::unsupported(format!(
+                "ci sigma: a restricted space's G is not blocked, and {} doubles of scratch \
+                 are under its {}",
+                scratch.len(),
+                self.scratch_len(layout)
+            )));
+        }
+        let symmetric = layout == Layout::Symmetric;
+        let (n, p) = (self.n, pairs(self.n));
+        let rows = self.dim(layout);
+        let (passes, count) = passes(self.shape, layout);
+        let passes = &passes[..count];
+        let mut widths = [0; 2];
+        for (width, &(_, major, minor)) in widths.iter_mut().zip(passes) {
+            *width = block_width(n, (major, minor), scratch.len());
+            if *width == 0 {
+                return Err(Error::unsupported(format!(
+                    "ci sigma: {} doubles of scratch are under one string's block, {}",
+                    scratch.len(),
+                    block_doubles(n, self.shape, layout, 1)
+                )));
+            }
+        }
+        let contraction = part(&self.table, 0, p * (p + 1));
+        for j in 0..x.len() / rows {
+            let xj = part(x, j * rows, rows);
+            let mut yj = part_mut(y, j * rows, rows);
+            gpu.stream().zero(&mut yj)?;
+            for (&(beta_major, major, minor), &width) in passes.iter().zip(&widths) {
+                for first in (0..major).step_by(width) {
+                    let strings = width.min(major - first);
+                    let block = strings * minor;
+                    let chunk = chunk(n, block);
+                    let (mut g, mut d) = split_at_mut(scratch, block * (p + 1));
+                    for begin in (0..block).step_by(chunk) {
+                        let count = chunk.min(block - begin);
+                        let mut dc = part_mut(&mut d, 0, count * p);
+                        gpu.stream().zero(&mut dc)?;
+                        launch::gather_d_block(
+                            gpu,
+                            n,
+                            (alpha, beta),
+                            (symmetric, beta_major),
+                            (first, strings),
+                            (begin, count),
+                            &xj,
+                            &mut dc,
+                        )?;
+                        // The block's G rows [begin, begin + count) of every
+                        // column, at leading dimension `block`.
+                        let mut gc = part_mut(&mut g, begin, block * p + count);
+                        gpu.gemm(
+                            OP_N,
+                            OP_N,
+                            count as i32,
+                            (p + 1) as i32,
+                            p as i32,
+                            1.0,
+                            &dc,
+                            count as i32,
+                            &contraction,
+                            p as i32,
+                            0.0,
+                            &mut gc,
+                            block as i32,
+                        )?;
+                    }
+                    launch::sigma_from_g_block(
+                        gpu,
+                        n,
+                        (alpha, beta),
+                        (symmetric, beta_major),
+                        (first, strings),
+                        self.e_core - shift(j),
+                        &xj,
+                        &g,
+                        &mut yj,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// diag(H) into `diagonal`, every determinant's in the full layout, or
     /// the space's over a restricted one, by the module's rule and in its
     /// order, on `gpu`'s stream: the library's
@@ -653,10 +852,14 @@ impl Sigma<'_> {
     /// rows alone, each off-diagonal one scaled by √2, which with the packed
     /// c's own √2 gives each the weight of itself and its mirror. Over a
     /// restricted space the gather walks the space's rows, since γ reads D
-    /// there alone.
+    /// there alone. A `scratch` shorter than
+    /// [`scratch_len`](Sigma::scratch_len) takes D a narrower chunk at a
+    /// time.
     ///
     /// # Errors
-    /// The failure of an enqueue, a launch or a gemv.
+    /// The failure of an enqueue, a launch or a gemv; `Unsupported` for a
+    /// `scratch` under the packed sums and one row of D, `n (n + 1)`
+    /// doubles.
     #[debug_requires(
         eq!(alpha.n_orbitals(), self.n) && eq!(beta.n_orbitals(), self.n)
             && eq!((alpha.strings().len(), alpha.replacements().len()), self.shape[0])
@@ -676,7 +879,6 @@ impl Sigma<'_> {
         "the symmetric layout is not over a space of more than one block"
     )]
     #[debug_requires(eq!(c.len(), self.dim(layout)), "c is one vector")]
-    #[debug_requires(le!(self.scratch_len(layout), scratch.len()), "the scratch holds D")]
     #[allow(
         clippy::too_many_arguments,
         reason = "the two sets, the vector and the scratch"
@@ -694,7 +896,16 @@ impl Sigma<'_> {
         let symmetric = layout == Layout::Symmetric;
         let (n, p) = (self.n, pairs(self.n));
         let [rows, extended] = rows(self.shape, self.space, layout);
-        let chunk = chunk(n, extended);
+        // A chunk of D as wide as the scratch holds, which whole is
+        // `scratch_len`'s chunk or wider.
+        let chunk = chunk(n, extended).min(scratch.len().saturating_sub(p) / p);
+        if chunk == 0 {
+            return Err(Error::unsupported(format!(
+                "ci rdm1: {} doubles of scratch are under the packed sums and one row of D, {}",
+                scratch.len(),
+                2 * p
+            )));
+        }
         // The packed sums, then D for one chunk.
         let (mut packed, mut d) = split_at_mut(scratch, p);
         // The first chunk's gemv overwrites the sums, every later one adds.
