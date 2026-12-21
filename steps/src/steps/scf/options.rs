@@ -68,8 +68,8 @@ pub struct ScfTable {
     /// as `commutator_tolerance`) under which the coefficients are CDIIS's
     /// alone. Positive and at most `ediis_above`. Default 1e-5, chosen
     /// with `ediis_above` by `tools/scf_hard_cases.py`'s sweep over the
-    /// hard cases (`docs/programming_model.md`, "The MainBus and its
-    /// steps").
+    /// hard cases (`docs/measured/scf.md`, "Which path for
+    /// which case").
     pub cdiis_below: f64,
     /// With `accelerator = "ediis+cdiis"`, the residual `‖e‖` above which
     /// the coefficients are EDIIS's alone; between the two they are
@@ -123,7 +123,8 @@ pub struct ScfTable {
     /// converged orbitals, density and energy are the fp64 loop's. Without
     /// `[eri] fp32_copy` the key is read and moves nothing. Positive.
     /// Default 1e-3, three to five times the fp32 pass's floor in the
-    /// residual (`docs/programming_model.md`, "The MainBus and its steps").
+    /// residual (`docs/measured/scf.md`, "The fp32
+    /// pass's floor and what it bought").
     pub fp32_until: f64,
     /// With `[eri] fp32_copy`, the most fp32 turns: the loop leaves its
     /// fp32 J/K passes after this many though its residual is not under
@@ -132,8 +133,8 @@ pub struct ScfTable {
     /// At least 1, and may exceed `max_iterations`. Default 20, twice the
     /// turns gly10 takes to reach the default bar: an fp32 turn costs
     /// about an eighth of an fp64 one, so a late switch costs little and
-    /// an early one forgoes cheap turns (`docs/programming_model.md`, "The
-    /// MainBus and its steps").
+    /// an early one forgoes cheap turns (`docs/measured/scf.md`,
+    /// "The fp32 pass's floor and what it bought").
     pub max_fp32_iterations: usize,
     /// Whether the `scf` step reads its files from the run's input
     /// instead of doing its work. Default false.

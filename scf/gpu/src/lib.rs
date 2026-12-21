@@ -92,8 +92,8 @@
 //! The bar's default, 1e-3, is three to five times the fp32 pass's floor
 //! in `‖e‖`: with fp32 passes alone the residual stops falling at a few
 //! 1e-4 from benzene to gly10, a floor that does not grow with the
-//! molecule (`docs/programming_model.md`, "The MainBus and its steps", has
-//! the table). A bar under the floor is never reached, and the cap
+//! molecule (`docs/measured/scf.md`, "The fp32 pass's
+//! floor and what it bought", has the table). A bar under the floor is never reached, and the cap
 //! switches instead. Its default, 20, is twice the turns gly10 takes to
 //! reach the default bar, a count that grows with the molecule: an fp32
 //! turn costs about an eighth of an fp64 one, so ten turns at the floor
