@@ -3,8 +3,8 @@
 //! a task a block of active occupied orbitals as the amplitudes' residual
 //! phase deals them ([`RightPhase`]); the host's gather of the tasks' rows
 //! ([`RightPhase::gather`]), or on gpu0 ([`RightPhase::gather_rest`]); and
-//! on gpu0 Φᴿ ([`RightPhase::phi`]) and the sum with the ladder's slices
-//! ([`RightPhase::sum`]). Written from the
+//! on gpu0 Φᴿ ([`RightPhase::phi`]) and the sum with the ladder's slices,
+//! σ2 exactly symmetric ([`RightPhase::sum`]). Written from the
 //! safe wrappers alone: the contraction and the permute-add.
 
 #![forbid(unsafe_code)]
@@ -21,7 +21,10 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, contract, permute};
 
 use crate::ccsd::Vv;
-use crate::ccsd::residual::{ResidualPhase, scratch};
+use crate::ccsd::residual::scratch;
+
+#[cfg(doc)]
+use crate::ccsd::residual::ResidualPhase;
 
 /// The right phase of an EOM-CCSD right sigma on one GPU, cut from the
 /// device bytes its caller grants beside the resident tensors: the
@@ -737,12 +740,18 @@ impl RightPhase {
         Ok(())
     }
 
-    /// σ on `gpu`'s stream from the ladder's and this phase's, by the
-    /// residual phase's permute-add ([`ResidualPhase::sum`]): `sigma`
+    /// σ on `gpu`'s stream from the ladder's and this phase's: `sigma`
     /// holds `σ^lad` in its head on entry, `o × o × v × v`, and leaves
-    /// with `σ_ij^ab = σ^lad_ij^ab + Ŝˣ_ij^ab + Ŝˣ_ji^ba`, then σ1 as
-    /// `right`, every task's rows of this phase's result, holds it.
-    /// Enqueue-only.
+    /// with `σ_ij^ab = X_ij^ab + X_ji^ba`, `X = ½ σ^lad + Ŝˣ`, then σ1 as
+    /// `right`, every task's rows of this phase's result, holds it; `swap`
+    /// takes Xᵀ. That is `σ^lad + Ŝˣ + P Ŝˣ` for the symmetric `σ^lad` a
+    /// symmetric R2 gives, and σ2 is exactly symmetric, one sum of the
+    /// same two numbers each way round, where the residual phase's
+    /// permute-add ([`ResidualPhase::sum`]) leaves `σ^lad`'s rounding
+    /// unsymmetric: an antisymmetric direction it lets into the
+    /// nonsymmetric Davidson's subspace has `vᵀ A v` near 0, the least
+    /// real part, and stalled formaldehyde (`h2co_ccpvdz_fc`) at a
+    /// residual of 2e-8 at 1e-9. Enqueue-only.
     ///
     /// # Errors
     /// A permute's or a copy's failure.
@@ -750,14 +759,24 @@ impl RightPhase {
         eq!(right.len(), self.out_len()) && eq!(sigma.len(), self.out_len()),
         "the right phase's result and sigma are the phase's result"
     )]
+    #[debug_requires(le!(self.amplitudes(), swap.len()), "swap holds σ2")]
     pub fn sum(
         &self,
         gpu: &GpuResources,
         right: &impl DeviceSlice<f64>,
+        swap: &mut impl DeviceSliceMut<f64>,
         sigma: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        // The sum reads the orbital counts alone; any grant's cut serves.
-        ResidualPhase::new(self.n_aux, self.n_act, self.n_vir, usize::MAX)?.sum(gpu, right, sigma)
+        let (o, v, l2) = (self.n_act, self.n_vir, self.amplitudes());
+        let (s, singles) = (part(right, 0, l2), part(right, l2, o * v));
+        let (mut doubles, mut rest) = split_at_mut(sigma, l2);
+        let mut swap = part_mut(swap, 0, l2);
+        let whole = Block::whole(&[o, o, v, v]);
+        let transposed = whole.permuted(&[1, 0, 3, 2]);
+        permute(gpu, 1.0, (&s, &whole), 0.5, (&mut doubles, &whole))?;
+        permute(gpu, 1.0, (&doubles, &transposed), 0.0, (&mut swap, &whole))?;
+        permute(gpu, 1.0, (&swap, &whole), 1.0, (&mut doubles, &whole))?;
+        gpu.stream().copy_device(&mut rest, &singles)
     }
 
     /// `Φᴿ_bc = Σ_kld u(R)_kl^bd (ld|kc)` into `phi_vv` (`v × v`,

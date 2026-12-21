@@ -17,13 +17,14 @@
 
 use fb_cc::ccsd::lambda::{Phases, Work, least, wide};
 use fb_cc::eom::left::{self, layout_of};
+use fb_core::constants::EV_PER_HARTREE;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{EV_PER_HARTREE, EomStep};
+use super::EomStep;
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::ccsd::CcsdStep;

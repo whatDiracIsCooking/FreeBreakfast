@@ -244,9 +244,10 @@ their inner product. Its layout is `Davidson::nonsymmetric`, its solve
   Gram matrix. The turn's one host read brings the Ritz values' real and
   imaginary parts, the norms, the corrections' and the Ritz vectors' Gram
   matrices and the kernel's flag; nothing of order `m²` comes down.
-- **σ2 exactly symmetric**: the step makes each sigma's doubles `½ σ2
-  + ½ σ2ᵀ`, `ᵀ` exchanging (i, a) with (j, b), the same sum both ways
-  round. The turn's σ2 is symmetric only to its rounding, and the
+- **σ2 exactly symmetric**: the turn's sum forms `σ2 = X + Xᵀ`, `X =
+  ½ σ^lad + Ŝˣ`, `ᵀ` exchanging (i, a) with (j, b), one addition of the
+  same two numbers each way round (`RightPhase::sum`); the ladder's
+  rounding alone would leave it symmetric only to its rounding. The
   solve's arithmetic keeps a symmetric vector's pairs equal, so with an
   exact σ2 no antisymmetric direction enters V. Left alone they grow
   there, and such a direction's `vᵀ A v` is near 0, the least real
@@ -290,8 +291,9 @@ count.
    intermediates at t for its i and their first-order counterparts, and
    writing Ŝˣ's and σ1's rows once. Its resident set is the amplitudes'
    plus R2; its least one orbital.
-4. **The sum on gpu0**: `σ2 = σ^lad + Ŝˣ + P Ŝˣ` and σ1 by the
-   permute-add, the other GPUs' slices and rows placed by task, as Ω's.
+4. **The sum on gpu0**: `σ2 = X + P X`, `X = ½ σ^lad + Ŝˣ`, exactly
+   symmetric, its transpose through gpu0's landing, and σ1, the other
+   GPUs' slices and rows placed by task, as Ω's.
 
 **A left sigma** (#3487) is the Λ phase's turn with L in λ's place and
 the four inhomogeneous terms off, one switch on its entries; g1's
@@ -368,7 +370,7 @@ In doubles. `w` an occupied block's width.
 
 | Step | On the host | On a GPU |
 |---|---|---|
-| `eom` | ω, R1 and R2 a root, `roots (o v + o² v²)`; the preconditioner's orbital-energy differences, `o v + o² v²`; a sigma's first-order slabs, `n_aux (o² + o v + v²)`, and F̃ˣ `n_mo²`; the dressed slabs as `ccsd` holds them; charged and refused past the host cap | Within `[ccsd] mem_per_gpu`, the same on every GPU: the amplitudes' resident set ([`ccsd.md`](ccsd.md), "The phases") and R2, `o² v²`; B̃ˣ_vv beside B̃_vv where it fits, else streamed as B̃_vv is; the right phase's intermediates, `w o v²`, `w o³` and `n_aux w v` for their first-order pairs too. On gpu0 beside the grant: V and AV, `2 × space × roots` vectors of `o v + o² v²`, G, the Davidson's workspace and its shifted preconditioner, the Ritz vectors, and σ2's transpose, `o² v²` |
+| `eom` | ω, R1 and R2 a root, `roots (o v + o² v²)`; the preconditioner's orbital-energy differences, `o v + o² v²`; a sigma's first-order slabs, `n_aux (o² + o v + v²)`, and F̃ˣ `n_mo²`; the dressed slabs as `ccsd` holds them; charged and refused past the host cap | Within `[ccsd] mem_per_gpu`, the same on every GPU: the amplitudes' resident set ([`ccsd.md`](ccsd.md), "The phases") and R2, `o² v²`; B̃ˣ_vv beside B̃_vv where it fits, else streamed as B̃_vv is; the right phase's intermediates, `w o v²`, `w o³` and `n_aux w v` for their first-order pairs too. On gpu0 beside the grant: V and AV, `2 × space × roots` vectors of `o v + o² v²`, G, the Davidson's workspace and its shifted preconditioner, and the Ritz vectors |
 | `eom_left` | L1 and L2 a root; B̃_vv's exchanged copy, as `ccsd_lambda`'s | The Λ phase's, L in λ's place; the Davidson's on gpu0 as `eom`'s |
 | `eom_transition` | The dipole matrices, `3 n_mo²`; M_0k, M_k0 and f a root | On gpu0: t, λ, R_k and L_k, `o² v²` each, and the two densities, `n_mo²` |
 

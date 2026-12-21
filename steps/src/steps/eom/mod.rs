@@ -13,6 +13,7 @@
 //! order a root), in C order, written under `[eom] write = true` and read
 //! under `load`.
 
+use fb_core::constants::EV_PER_HARTREE;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
@@ -38,11 +39,6 @@ const RECORD: &str = "eom.json";
 /// The vectors' files.
 const R1_FILE: &str = "eom_r1.npy";
 const R2_FILE: &str = "eom_r2.npy";
-
-/// The hartree in electronvolts (CODATA 2018, the hartree-electron volt
-/// relationship 27.211386245988 eV), for `eom.json`'s `omega_ev` and the
-/// report.
-const EV_PER_HARTREE: f64 = 27.211386245988;
 
 /// The `eom` step: all-GPU, reading the SCF's orbital energies, the MO
 /// store and the amplitudes.

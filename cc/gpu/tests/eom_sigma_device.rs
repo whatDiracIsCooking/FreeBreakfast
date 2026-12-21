@@ -24,6 +24,12 @@
 //! B̃ˣ, each linear in B. σ1 in full, on the 2-norm of the difference; σ2
 //! on its summary, as `common::misses` reads it.
 //!
+//! **σ2 exactly symmetric**, `σ_ij^ab == σ_ji^ba` bit for bit, in every
+//! placement and so every regime of the slabs (held in place, held from
+//! the host, streamed): the turn's sum is one addition of the same two
+//! numbers each way round (`RightPhase::sum`), and the nonsymmetric
+//! Davidson admits no antisymmetric direction only if it is exact.
+//!
 //! Not gated, implied by sums by task index and never by GPU: σ's
 //! equality across GPU counts beyond these two placements.
 
@@ -449,15 +455,26 @@ fn the_sigma_is_the_residual_turns_central_difference() {
     }
 }
 
-/// σ1 and σ2 against the dense script's at [`SCRIPT`].
+/// σ1 and σ2 against the dense script's at [`SCRIPT`], and σ2 exactly
+/// symmetric.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_sigma_matches_the_dense_scripts() {
     for (devices, limit) in PLACEMENTS {
         let (json, case) = water(limit);
-        let l2 = case.cut.l2();
+        let (o, v, l2) = (case.cut.o, case.cut.v, case.cut.l2());
         let (sigma, _) = run(case, devices);
         let (sigma2, sigma1) = sigma.split_at(l2);
+        let at = |i: usize, j: usize, a: usize, b: usize| ((i * o + j) * v + a) * v + b;
+        for (i, j, a, b) in (0..o).flat_map(|i| {
+            (0..o).flat_map(move |j| (0..v).flat_map(move |a| (0..v).map(move |b| (i, j, a, b))))
+        }) {
+            let (x, y) = (sigma2[at(i, j, a, b)], sigma2[at(j, i, b, a)]);
+            assert!(
+                x.to_bits() == y.to_bits(),
+                "{devices:?}: σ2 at ({i}, {j}, {a}, {b}) {x:e} against its transpose's {y:e}"
+            );
+        }
         let right = &json["arrays"]["at_probes"]["right"];
         let miss1 = relative(sigma1, &common::flat(&right["sigma1"]["values"]));
         let misses2 = common::misses(sigma2, &right["sigma2"]);

@@ -452,7 +452,10 @@ impl<'a, 'l> Sigma<'a, 'l> {
         } else {
             self.gpus[GPU0].h_amps = Some(h_r);
         }
-        p.right.sum(gpu, &self.gpus[GPU0].out, sigma)?;
+        // σ2 exactly symmetric, its transpose through gpu0's landing, now
+        // read.
+        let star = &mut self.zero.star;
+        p.right.sum(gpu, &self.gpus[GPU0].out, star, sigma)?;
         stage.end([gpu.stream()])
     }
 }
