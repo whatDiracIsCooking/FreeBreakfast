@@ -19,7 +19,7 @@ OMP_NUM_THREADS=8 uv run --frozen --group tools python experimental/invariant_ne
 
 | Path | What |
 |------|------|
-| [`note/invariant.tex`](note/invariant.tex) | The working note, and the milestone's spec: section 3 is the working equations, section 7 the off-root Dyall blocks, section 11 the checks that would establish the theory. Section 15 is the analytic nuclear gradient, at equal, fixed unequal and dynamic weights: derived, not run. Not compiled here (`pdflatex` it by hand if you want the PDF). The papers it cites are not in the repository. |
+| [`note/invariant.tex`](note/invariant.tex) | The working note, and the milestone's spec: section 3 is the working equations, section 7 the off-root Dyall blocks, section 11 the checks that would establish the theory. Section 15 is the analytic nuclear gradient, at equal, fixed unequal and dynamic weights: derived, not run. Section 16 is the analytic nuclear Hessian, over the same three cases: derived, not run. Not compiled here (`pdflatex` it by hand if you want the PDF). The papers it cites are not in the repository. |
 | [`checks/`](checks/) | The note's three determinant-space checks (its section 14), none of which touches the tree's code. |
 | [`states.py`](states.py) | The states every later piece reads, built with `tools/emit/qd_nevpt2_reference.py`'s own functions and cached. |
 | [`oracle.py`](oracle.py) | The off-root oracle: each class's S, S1, A = <M\|mu^+ H nu\|M'> and K between two roots as plain inner products in the active space, in `pc_metrics`' layout, over a `states.py` case or a seeded random active Hamiltonian; its docstring is the table of each class's operator and index order. `test_oracle.py` checks it against `pc_metrics` and `pc_dyall` (every bar under 1e-10, 30 s). |
