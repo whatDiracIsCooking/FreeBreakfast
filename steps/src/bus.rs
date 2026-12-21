@@ -377,7 +377,7 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
 /// The `Options` of a step that has no options of its own, its table
 /// named as the step is (`[overlap]`, `[core_hamiltonian]`,
 /// `[orthogonalizer]`, `[metric]`, `[one_electron_gradient]`,
-/// `[df_gradient]`, `[one_electron_hessian]`, `[df_hessian]`,
+/// `[df_gradient]`, `[one_electron_hessian]`,
 /// `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`,
 /// `[mp2_pairs]`, `[mp2_density]`, `[mp2_lagrangian]`,
 /// `[mo_store]`,

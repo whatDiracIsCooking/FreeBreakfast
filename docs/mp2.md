@@ -172,8 +172,8 @@ as `examples/mp2.toml` and the reference cases do.
 `active_occupied_orbitals`, `virtual_orbitals`, `block_width` and
 `resident`; and `pair_energies.npy`, `n_occ × n_occ × 2` over the active
 occupied orbitals, each spin part symmetric and summing to its energy.
-Under the gradient's and the Hessian's calculations `mp2_density` writes
-the two, as `mp2` would, under `[mp2] write`.
+Under the gradient's and the Hessian's calculations `mp2` writes
+the two still, its pair energies `mp2_density`'s.
 `mp2_pairs`' files, `b_occupied_virtual.npy` and `mp2_pairs.json`, are
 off by default ([`step_files.md`](step_files.md), "Files").
 `steps/tests/device/examples.rs` runs `examples/mp2.toml` and finds E_os + E_ss

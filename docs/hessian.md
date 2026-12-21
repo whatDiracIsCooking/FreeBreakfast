@@ -873,10 +873,9 @@ The one-electron store's bytes are `hessian_shell`'s, in
 | `one_electron_bytes` | unset | The most bytes of the one-electron second derivatives held at once: past it they are built and contracted a run of atoms at a time, each run within it; and of S's, T's and V's first derivatives: past it `hessian_response` builds them a batch at a time ("The one-electron store"). Unset, the whole store is held when it fits the host cap, and otherwise the runs are of 256 MiB |
 
 The cross terms' screen is `df_hessian`'s, in `[df_hessian]`, a tuning
-table too, read where the SCF's or MP2's Hessian is planned and refused
-beside `[casscf]`, whose Hessian plans no `df_hessian`, as any table of
-a step the plan does not hold is; beside `[mp2]` the key is refused,
-`InvalidConfig`, MP2's cross terms taking every pair; beside `[cubic]` the key is
+table too, read where the SCF's, MP2's or the CASSCF's Hessian is planned;
+beside `[mp2]` or `[casscf]` the key is refused,
+`InvalidConfig`, their cross terms taking every pair; beside `[cubic]` the key is
 refused, `Unsupported`, the first-order stores taking every pair
 ([`cubic.md`](cubic.md), "Config"):
 
@@ -1787,7 +1786,7 @@ Each is fixed where it is set and held by one run. The references are
 `steps/tests/data/hessian_reference.py`'s, PySCF's `df.hessian.rhf` over
 the same fitting set: a skew water and a skew formaldehyde in cc-pVDZ /
 cc-pVDZ-JKFIT, and the water in cc-pVTZ / cc-pVTZ-JKFIT. The cases held
-to PySCF and the stretched dimer's run the CPHF at 1e-10, the tolerance
+to PySCF but the full-chain skew water in cc-pVDZ, at the default, and the stretched dimer's run the CPHF at 1e-10, the tolerance
 they were derived at (`steps/tests/common`'s `TIGHT_CPHF`), not at the
 default; the default is held to them by a case of its own (the table's
 row for it).

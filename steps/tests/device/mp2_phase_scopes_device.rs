@@ -2,8 +2,8 @@
 //! `docs/mp2_gradient.md`, "What a run measured"; `docs/diagnostics.md`,
 //! "Scopes"): water in cc-pVDZ / cc-pVDZ-JKFIT under `sync_stages`, its
 //! SCF loaded from the `h2o_skew_ccpvdz` run directory, `mp2` under
-//! `[mp2]` and `mp2_density` under `"mp2_gradient"`, which
-//! plans no `mp2`. The `mp2` and
+//! `[mp2]` and `mp2_density` under `"mp2_gradient"`, whose
+//! `mp2` takes `mp2_density`'s pair energies. The `mp2` and
 //! `mp2_density` steps open no scope of their own: their rows in
 //! `timing.json` are `fb-mp2`'s stages, on each GPU's thread of the
 //! fan-out, at the top of the step's tree. No time is held to a bar: the

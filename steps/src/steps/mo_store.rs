@@ -5,7 +5,7 @@
 //! heap beside AO B, which stays `eri`'s `Output`. It reads `eri` and
 //! `scf`. `df_gradient` and `hessian_response` read it optionally
 //! (`Option<MoStoreStep>`), and [`crate::plan`] plans it exactly where
-//! `hessian_response`'s options request it ([`wanted`]): `[scf.response]
+//! `[ccsd]` reads it and where `hessian_response`'s options request it ([`wanted`]): `[scf.response]
 //! mo_store_product` (the default) or `explicit_orbital_hessian`. Its
 //! `[mo_store]` table requests nothing: set where no option does, the plan
 //! refuses it. Where it is not planned `df_gradient` runs its pass one. A

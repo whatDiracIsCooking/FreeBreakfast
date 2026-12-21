@@ -9,8 +9,8 @@
 //!   than 0 without it; with it a `root` past the QD states or other than
 //!   a `[gradient] root` beside it; `coordinates` or `pc_floor` beside
 //!   `[casscf]` alone or `[scf]`.
-//! - The coordinates' validation: a key not square, of a side other than
-//!   `3 n_atom`, holding a non-finite entry or not orthonormal to 1e-10 is
+//! - The coordinates' validation: a key of no rows or past `3 n_atom`
+//!   of them, a row of a length other than `3 n_atom`, holding a non-finite entry or not orthonormal to 1e-10 is
 //!   refused `InvalidConfig` naming what failed; the Cartesians, a rotation
 //!   of them and `nh3_cs_sto3g`'s symmetry-adapted set are accepted, and
 //!   plan the chain.

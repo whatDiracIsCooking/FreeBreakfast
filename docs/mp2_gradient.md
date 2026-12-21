@@ -332,10 +332,10 @@ The SCF's `DfGradient<Scf>` does not run in this chain: it is the k =
 
 `[mp2]` with `[gradient]` is the chain above; with `[scf.stability]`,
 the SCF's stability check too; with `[multipoles]`, the multipole moments
-of the SCF's density and of the relaxed one, `D + P_AO`, from the same
-moment matrices after `mp2_response` (`multipoles.json`'s `scf` and `mp2`
-records, [`step_files.md`](step_files.md), "Files"). `[mp2]` has no
-relaxed density, and its `multipoles.json` holds the SCF's record alone. It reads `[mp2]` ([`mp2.md`](mp2.md),
+of the relaxed density, `D + P_AO`,
+after `mp2_response` (`multipoles.json`'s `mp2`
+record alone, [`step_files.md`](step_files.md), "Files"). `[mp2]` alone plans the
+same relaxed chain for them. It reads `[mp2]` ([`mp2.md`](mp2.md),
 "Config"), `[mp2_response]`, the `mp2_response` step's, and `[gradient]`'s
 `terms`, `load` and `write` ([`gradient.md`](gradient.md), "Config"):
 
