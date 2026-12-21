@@ -6,6 +6,27 @@ the steps' scratch by the DAG. A step's `mem_budget` allocates; its body,
 `compute` or `load`, and its `write` are given no `Budget` and allocate nothing
 ([`step.md`](step.md), "The unchanged items").
 
+## Words
+
+One word for each concept of the budget. A name the code does not carry yet
+is given with today's name beside it.
+
+| Word | Means |
+|---|---|
+| **resident**, **streamed** | Rows held on a device for the run, as many whole units as the remainder grants; rows held on the host and uploaded through the pinned ring on every J/K call. Not "home", "placed" or "held" |
+| **`Resident::Direct`**, **`Resident::ViaHost`** (not built yet) | How a build gets its resident rows onto the device: written straight to it, their host pages never written nor charged; or written to the host, uploaded, then released with `release_pages`, charged in full |
+| **`HeapBuf`** (today `HeapSlab`) | The heap buffer, beside `DeviceBuf` and `PinnedBuf`. **host** is pinned and heap together |
+| **slab** | One of the ERI tensors, B, G or X, and nothing else |
+| **`release_pages`** (today `HeapSlab::give_back`) | A step's body releasing a range of a heap buffer's pages (`MADV_DONTNEED`), the buffer kept |
+| **`Kind`** | The two kinds of scratch, `Device` and `Pinned`, and nothing else |
+| **column** (`Column`) | Device, pinned or heap: what one counter of the table sums. Never a kind |
+| **scratch**, **tenant** | A slice of a step's `Lease`; a slice of an `Output`'s buffer (`Tenancy`) |
+| **finish**; **open**, **sealed** | The ledger's action (`Ledger::finish`); its states before and after it. "Final node" is `flow`'s word for the DAG's sink |
+| **cap**, **limit** | A machine or config ceiling the ledger enforces; a step's own sizing ceiling, never summed |
+| **gpu**, **physical** | A device's logical index in the run; the runtime's device id |
+| **J/K call**, **sweep**, **stage** | In sizing prose: one `build_jk`; one streaming read of a tensor; a numbered part of a derivative method |
+| **exceeds** | The verb for bytes past a cap or a limit |
+
 ## The budget
 
 A step's `mem_budget` allocates what its `Output` owns through a `Budget`,
