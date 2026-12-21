@@ -22,7 +22,7 @@
 // own path, so a CAS's numbers do not move.
 //
 // Each gather also comes blocked, for a G too big to hold for a whole vector
-// (sigma.h's fb_ci_gather_d_block and fb_ci_sigma_from_g_block): a string
+// (sigma.h's fb_ci_gather_d_strings and fb_ci_sigma_from_g_strings): a string
 // block is strings [first, first + count) of one spin against every string
 // of the other, and the σ gather takes from one block's G only the links that
 // block serves. A restricted space is not blocked.
@@ -246,12 +246,12 @@ __device__ void block_strings(const int32_t r, const int32_t first, const int32_
 // mirror, and D is unscaled.
 template <Shape S>
 __global__ void __launch_bounds__(kFourWarps)
-    gather_d_block_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
-                          const uint64_t *const alpha_links, const int32_t alpha_per,
-                          const uint64_t *const beta_links, const int32_t beta_per,
-                          const bool beta_major, const int32_t first, const int32_t n_minor,
-                          const int32_t row_begin, const int32_t rows, const double *const c,
-                          double *const d) {
+    gather_d_strings_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                            const uint64_t *const alpha_links, const int32_t alpha_per,
+                            const uint64_t *const beta_links, const int32_t beta_per,
+                            const bool beta_major, const int32_t first, const int32_t n_minor,
+                            const int32_t row_begin, const int32_t rows, const double *const c,
+                            double *const d) {
   const int64_t r = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
   if (r >= rows) {
     return;
@@ -282,12 +282,12 @@ __global__ void __launch_bounds__(kFourWarps)
 // walk_links skips it.
 template <Shape S>
 __global__ void __launch_bounds__(kFourWarps)
-    sigma_from_g_block_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
-                              const uint64_t *const alpha_links, const int32_t alpha_per,
-                              const uint64_t *const beta_links, const int32_t beta_per,
-                              const bool beta_major, const int32_t first, const int32_t count,
-                              const int32_t rows, const double e_core, const double *const c,
-                              const double *const g, double *const sigma) {
+    sigma_from_g_strings_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                                const uint64_t *const alpha_links, const int32_t alpha_per,
+                                const uint64_t *const beta_links, const int32_t beta_per,
+                                const bool beta_major, const int32_t first, const int32_t count,
+                                const int32_t rows, const double e_core, const double *const c,
+                                const double *const g, double *const sigma) {
   const int64_t r = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
   if (r >= rows) {
     return;
@@ -583,12 +583,12 @@ fb_ci_sigma_from_g(const wwr_stream stream, const bool symmetric, const int32_t 
 }
 
 extern "C" fb_launch_status
-fb_ci_gather_d_block(const wwr_stream stream, const bool symmetric, const bool beta_major,
-                     const int32_t n, const int32_t n_alpha, const int32_t n_beta,
-                     const uint64_t *const alpha_links, const int32_t alpha_per,
-                     const uint64_t *const beta_links, const int32_t beta_per, const int32_t first,
-                     const int32_t count, const int32_t row_begin, const int32_t rows,
-                     const double *const c, double *const d) {
+fb_ci_gather_d_strings(const wwr_stream stream, const bool symmetric, const bool beta_major,
+                       const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                       const uint64_t *const alpha_links, const int32_t alpha_per,
+                       const uint64_t *const beta_links, const int32_t beta_per,
+                       const int32_t first, const int32_t count, const int32_t row_begin,
+                       const int32_t rows, const double *const c, double *const d) {
   using namespace free_breakfast::ci::device;
   if (!shape_ok(symmetric, n, n_alpha, n_beta) ||
       !block_ok(symmetric, beta_major, n_alpha, n_beta, first, count) || alpha_per < 0 ||
@@ -603,11 +603,11 @@ fb_ci_gather_d_block(const wwr_stream stream, const bool symmetric, const bool b
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
   const int32_t n_minor = beta_major ? n_alpha : n_beta;
   if (symmetric) {
-    gather_d_block_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    gather_d_strings_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
         n_minor, row_begin, rows, c, d);
   } else {
-    gather_d_block_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    gather_d_strings_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
         n_minor, row_begin, rows, c, d);
   }
@@ -615,12 +615,12 @@ fb_ci_gather_d_block(const wwr_stream stream, const bool symmetric, const bool b
 }
 
 extern "C" fb_launch_status
-fb_ci_sigma_from_g_block(const wwr_stream stream, const bool symmetric, const bool beta_major,
-                         const int32_t n, const int32_t n_alpha, const int32_t n_beta,
-                         const uint64_t *const alpha_links, const int32_t alpha_per,
-                         const uint64_t *const beta_links, const int32_t beta_per,
-                         const int32_t first, const int32_t count, const double e_core,
-                         const double *const c, const double *const g, double *const sigma) {
+fb_ci_sigma_from_g_strings(const wwr_stream stream, const bool symmetric, const bool beta_major,
+                           const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                           const uint64_t *const alpha_links, const int32_t alpha_per,
+                           const uint64_t *const beta_links, const int32_t beta_per,
+                           const int32_t first, const int32_t count, const double e_core,
+                           const double *const c, const double *const g, double *const sigma) {
   using namespace free_breakfast::ci::device;
   if (!shape_ok(symmetric, n, n_alpha, n_beta) ||
       !block_ok(symmetric, beta_major, n_alpha, n_beta, first, count) || alpha_per < 0 ||
@@ -636,12 +636,12 @@ fb_ci_sigma_from_g_block(const wwr_stream stream, const bool symmetric, const bo
                                  : int64_t{count} * (beta_major ? n_alpha : n_beta);
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
   if (symmetric) {
-    sigma_from_g_block_kernel<Shape::Symmetric>
+    sigma_from_g_strings_kernel<Shape::Symmetric>
         <<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
             n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
             count, static_cast<int32_t>(rows), e_core, c, g, sigma);
   } else {
-    sigma_from_g_block_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    sigma_from_g_strings_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first, count,
         static_cast<int32_t>(rows), e_core, c, g, sigma);
   }
