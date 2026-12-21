@@ -15,9 +15,8 @@ use wwr_sys::wwr_blas_operation;
 
 use super::cut::{Gpu0, OnGpu, Phases, Work};
 use super::{Context, GPU0};
-use crate::ccsd::Vv;
 use crate::ccsd::dress::Dressed;
-use crate::ccsd::iteration::{Cut, fill_fock, home, up_at};
+use crate::ccsd::iteration::{Cut, b_vv, fill_fock, home, up_at};
 use crate::ccsd::residual::ResidualPhase;
 
 /// No transpose, for the gemm of `(ia|jb)`.
@@ -75,7 +74,9 @@ impl<'a, 'l> Sigma<'a, 'l> {
 
     /// What every sigma reads at the amplitudes, once, on `held`'s GPUs
     /// with `rings` their ring streams, gpu0 first: the dress at t1 on
-    /// every GPU into the host slabs and F̃ on the host; on every GPU `t2`
+    /// every GPU into the host slabs and F̃ on the host, `B̃_vv` into each
+    /// GPU's held copy where [held](Phases::held) (written there by one
+    /// GPU's dress, up from the host slab over several); on every GPU `t2`
     /// (`o × o × v × v`, the amplitudes' layout), the slabs at t and
     /// `B_ov` up, `(ia|jb)` and u; on gpu0 Φ, down; and on every GPU F̃'s
     /// blocks with Φ, `F′ = F̃ ∓ Φ`, up.
@@ -105,6 +106,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             shares,
         });
         let (store, t1) = (self.store, self.t1);
+        let in_place = p.held && n == 1;
         let items: Vec<_> = (held.all_gpus().into_iter())
             .zip(rings)
             .zip(self.gpus.iter_mut())
@@ -112,6 +114,8 @@ impl<'a, 'l> Sigma<'a, 'l> {
         fan_out(items, |((gpu, its), on)| {
             let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
             let staging = home(&mut on.h_dress)?;
+            let len = on.vv.len();
+            let vv = in_place.then(|| part_mut(&mut on.vv, 0, len));
             let back = (p.dress).run_share(
                 (gpu.gpu(), n),
                 gpu,
@@ -121,12 +125,24 @@ impl<'a, 'l> Sigma<'a, 'l> {
                 t1,
                 &mut s,
                 &dressed,
-                None,
+                vv,
             )?;
             on.h_dress = Some(back);
             Ok(())
         })?;
-        let Dressed { shares, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        if p.held && !in_place {
+            let vv: &[f64] = vv;
+            let items: Vec<_> = (held.all_gpus().into_iter())
+                .zip(rings)
+                .zip(self.gpus.iter_mut())
+                .collect();
+            fan_out(items, |((gpu, its), on)| {
+                let staging = home(&mut on.h_dress)?;
+                on.h_dress = Some((p.dress).upload_vv(gpu, its, staging, vv, &mut on.vv)?);
+                Ok(())
+            })?;
+        }
         p.dress.fock(self.eps, t1, shares, fock);
         let (oo, vo, ov): (&[f64], &[f64], &[f64]) = (&self.work.oo, &self.work.vo, &self.work.ov);
         // u's permutes read the orbital counts alone; any grant's cut serves.
@@ -246,6 +262,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             shares: shares_x,
         });
         let (store, t1) = (self.store, self.t1);
+        let in_place = p.held && n == 1;
         let items: Vec<_> = (held.all_gpus().into_iter())
             .zip(rings)
             .zip(self.gpus.iter_mut())
@@ -253,6 +270,8 @@ impl<'a, 'l> Sigma<'a, 'l> {
         fan_out(items, |((gpu, its), on)| {
             let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
             let staging = home(&mut on.h_dress)?;
+            let len = on.vv_x.len();
+            let vv_x = in_place.then(|| part_mut(&mut on.vv_x, 0, len));
             let back = (p.dress).run_first_order_share(
                 (gpu.gpu(), n),
                 gpu,
@@ -262,12 +281,24 @@ impl<'a, 'l> Sigma<'a, 'l> {
                 (t1, r1),
                 &mut s,
                 &dressed,
-                None,
+                vv_x,
             )?;
             on.h_dress = Some(back);
             Ok(())
         })?;
-        let Dressed { shares, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        if p.held && !in_place {
+            let vv_x: &[f64] = vv;
+            let items: Vec<_> = (held.all_gpus().into_iter())
+                .zip(rings)
+                .zip(self.gpus.iter_mut())
+                .collect();
+            fan_out(items, |((gpu, its), on)| {
+                let staging = home(&mut on.h_dress)?;
+                on.h_dress = Some((p.dress).upload_vv(gpu, its, staging, vv_x, &mut on.vv_x)?);
+                Ok(())
+            })?;
+        }
         p.dress.first_order_fock(fock, r1, shares, fock_x);
         stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))?;
         // The ladder's and the right phase's shares on every GPU.
@@ -317,7 +348,8 @@ impl<'a, 'l> Sigma<'a, 'l> {
             };
             stage.end([gpu.stream()])?;
             let stage = scope!("ladder");
-            let slabs = [Vv::Host(vv_x), Vv::Host(vv)];
+            let (d_vv, d_vv_x) = (b_vv(p.held, &on.vv, vv), b_vv(p.held, &on.vv_x, vv_x));
+            let slabs = [d_vv_x, d_vv];
             let mut s = part_mut(&mut on.phases, 0, p.ladder.device_len());
             let staging = home(&mut on.h_ladder)?;
             let x = (&on.r2, &on.t2);
@@ -358,7 +390,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
                 gpu,
                 ring,
                 home(&mut on.h_right)?,
-                [Vv::Host(vv), Vv::Host(vv_x)],
+                [d_vv, d_vv_x],
                 (&on.t2, &on.u, &on.r2),
                 (&on.g, &block(4), &block(7), &block(5)),
                 (&block_x(4), &block_x(5)),

@@ -3,11 +3,15 @@
 //!
 //! **Its cut** ([`Phases`]): the three phases from the grant beside the
 //! resident set, the amplitudes' t2, u and `(ia|jb)`, R2, the blocks that
-//! go up at t and along R1, and the right phase's result. `B̃_vv` and
-//! `B̃ˣ_vv` go up from their host slabs as each phase's regime takes
-//! them, whole in its scratch where they fit and otherwise streamed. A
-//! grant the amplitudes take but a sigma does not is an `InvalidConfig`
-//! naming `[ccsd] mem_per_gpu` and the bytes.
+//! go up at t and along R1, and the right phase's result. **Held**
+//! ([`Phases::held`]), where the grant holds `B̃_vv` and `B̃ˣ_vv` whole
+//! beside the resident set and every phase's least: both stay on each
+//! GPU, `B̃_vv` from the start and `B̃ˣ_vv` from each sigma's
+//! first-order dress, and the ladder and right phases read them in place.
+//! Otherwise both go up from their host slabs as each phase's regime
+//! takes them, whole in its scratch where they fit and otherwise
+//! streamed. A grant the amplitudes take but a sigma does not is an
+//! `InvalidConfig` naming `[ccsd] mem_per_gpu` and the bytes.
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Layout, Lease, PinnedScratch, Span};
@@ -20,7 +24,21 @@ use crate::eom::right::RightPhase;
 
 /// A sigma's three phases, cut from one grant, the same on every GPU: the
 /// dress phase, which the first-order dress shares; the ladder, cut for
-/// the rows of `B̃ˣ_vv` and `B̃_vv` together; and the right phase.
+/// the rows of `B̃ˣ_vv` and `B̃_vv` together; and the right phase; both
+/// read the two slabs in place when they are [`held`](Phases::held).
+///
+/// ```
+/// use fb_cc::ccsd::iteration::Cut;
+/// use fb_cc::eom::solve::Phases;
+///
+/// let cut = Cut::extents(116, (1, 4, 19)).unwrap();
+/// // Everything fits: both slabs held, the phases cut in place.
+/// let p = Phases::new(&cut, u64::MAX).unwrap();
+/// assert!(p.held && p.right.vir_width() == 0);
+/// // The least holds neither: both slabs go up from the host.
+/// let p = Phases::new(&cut, Phases::least(&cut)).unwrap();
+/// assert!(!p.held && p.right.vir_width() == 1);
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Phases {
     /// The dress phase, at t1 and along R1.
@@ -29,11 +47,17 @@ pub struct Phases {
     pub ladder: LadderPhase,
     /// The right phase.
     pub right: RightPhase,
+    /// Whether `B̃_vv` and `B̃ˣ_vv` are held on each GPU through the solve,
+    /// the ladder and right phases cut in place.
+    pub held: bool,
 }
 
 impl Phases {
-    /// The phases within `limit` bytes of each GPU, each cut from what
-    /// the resident set leaves of it.
+    /// The phases within `limit` bytes of each GPU, beside the resident
+    /// set: `B̃_vv` and `B̃ˣ_vv` held beside it and the ladder and right
+    /// phases cut in place where the rest of the grant holds every
+    /// phase's least, as the amplitudes' turn holds `B̃_vv`; and otherwise
+    /// each phase cut from the whole grant, both slabs up from the host.
     ///
     /// # Errors
     /// `InvalidConfig` for a limit under [`least`](Phases::least), naming `[ccsd]
@@ -42,11 +66,24 @@ impl Phases {
         let grant = limit.saturating_sub(Self::resident_bytes(cut));
         let grant = usize::try_from(grant).unwrap_or(usize::MAX);
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
+        let held = grant.checked_sub(Self::held_bytes(cut)).and_then(|rest| {
+            let dress = DressPhase::new(q, (f, o, v), rest).ok()?;
+            Some(Phases {
+                dress,
+                ladder: LadderPhase::in_place(2 * q, o, v, rest).ok()?,
+                right: RightPhase::in_place(q, o, v, rest).ok()?,
+                held: true,
+            })
+        });
+        if let Some(held) = held {
+            return Ok(held);
+        }
         let phases = DressPhase::new(q, (f, o, v), grant).and_then(|dress| {
             Ok(Phases {
                 dress,
                 ladder: LadderPhase::new(2 * q, o, v, grant)?,
                 right: RightPhase::new(q, o, v, grant)?,
+                held: false,
             })
         });
         phases.map_err(|_| {
@@ -66,6 +103,12 @@ impl Phases {
             .max(LadderPhase::least_bytes(2 * q, o, v))
             .max(RightPhase::bytes(q, o, v, 1, 1));
         Self::resident_bytes(cut).saturating_add(phases as u64)
+    }
+
+    /// The bytes of `B̃_vv` and `B̃ˣ_vv` held, each at the 64-byte
+    /// boundary the next tenant begins at.
+    fn held_bytes(cut: &Cut) -> usize {
+        2 * (size_of::<f64>() * cut.vv_len()).next_multiple_of(64)
     }
 
     /// The resident set's bytes on each GPU, at the 64-byte boundary the
@@ -101,9 +144,10 @@ fn resident(cut: &Cut, l: &mut Layout) -> [Span<f64>; 7] {
 }
 
 /// A sigma's scratch, one layout for a caller's budget and its lease's
-/// carving ([`Tenants::carve`], [`Tenants::carve_gpu0`]): on every GPU the resident set then the phases' one scratch,
-/// `device_common` and `pinned_common` bytes; then on gpu0 alone the
-/// other GPUs' results on their way to their places and Φᴿ.
+/// carving ([`Tenants::carve`], [`Tenants::carve_gpu0`]): on every GPU the
+/// resident set, `B̃_vv` and `B̃ˣ_vv` where [held](Phases::held), then the
+/// phases' one scratch, `device_common` and `pinned_common` bytes; then on
+/// gpu0 alone the other GPUs' results on their way to their places and Φᴿ.
 pub struct Tenants {
     /// Every tenant of gpu0's device scratch.
     pub device: Layout,
@@ -123,6 +167,10 @@ pub struct Tenants {
     /// F̃ˣ's blocks with Φᴿ, `B̃ˣ_oo` and `B̃ˣ_vo`, as `up`'s head.
     up_x: Span<f64>,
     out: Span<f64>,
+    /// `B̃_vv` and `B̃ˣ_vv` held through the solve ([`Phases::held`]);
+    /// empty otherwise.
+    vv: Span<f64>,
+    vv_x: Span<f64>,
     phases: Span<f64>,
     star: Span<f64>,
     phi: Span<f64>,
@@ -144,6 +192,8 @@ pub struct Tenants {
 pub fn tenants(cut: &Cut, p: &Phases) -> Tenants {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let [t2, u, g, r2, up, up_x, out] = resident(cut, &mut device);
+    let held = if p.held { cut.vv_len() } else { 0 };
+    let (vv, vv_x) = (device.span(held), device.span(held));
     let phases = device.span(p.scratch_len());
     let device_common = device.bytes();
     let (column, (along, at)) = (cut.column(), cut.up_lens());
@@ -165,6 +215,8 @@ pub fn tenants(cut: &Cut, p: &Phases) -> Tenants {
         up,
         up_x,
         out,
+        vv,
+        vv_x,
         phases,
         star: device.span(column),
         phi: device.span(phi),
@@ -267,6 +319,8 @@ pub struct OnGpu<'l> {
     pub(super) up: DeviceScratch<'l, f64>,
     pub(super) up_x: DeviceScratch<'l, f64>,
     pub(super) out: DeviceScratch<'l, f64>,
+    pub(super) vv: DeviceScratch<'l, f64>,
+    pub(super) vv_x: DeviceScratch<'l, f64>,
     pub(super) phases: DeviceScratch<'l, f64>,
     pub(super) h_up: Option<PinnedScratch<'l, f64>>,
     pub(super) h_up_x: Option<PinnedScratch<'l, f64>>,
@@ -298,6 +352,8 @@ impl Tenants {
             up: scratch.device(k, self.up),
             up_x: scratch.device(k, self.up_x),
             out: scratch.device(k, self.out),
+            vv: scratch.device(k, self.vv),
+            vv_x: scratch.device(k, self.vv_x),
             phases: scratch.device(k, self.phases),
             h_up: Some(scratch.pinned(k, self.h_up)),
             h_up_x: Some(scratch.pinned(k, self.h_up_x)),
@@ -340,5 +396,36 @@ mod tests {
         let message = refused.to_string();
         assert!(message.contains("[ccsd] mem_per_gpu"), "{message}");
         assert!(message.contains(&least.to_string()), "{message}");
+    }
+
+    /// The held regime is chosen from the first limit that holds the
+    /// resident set, `B̃_vv` and `B̃ˣ_vv` and the largest of the dress
+    /// phase's least and the in-place ladder's and right phase's, and not
+    /// a byte under it, where the phases go back to their host slabs;
+    /// either way the sigma's tenants on each GPU are within the limit.
+    #[test]
+    fn the_held_regime_is_chosen_where_the_grant_holds_both_slabs() {
+        let cut = Cut::extents(116, (1, 4, 19)).unwrap();
+        let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
+        // The in-place ladder's least, a width of one: the tile and the
+        // slice and its mirror (`LadderPhase::in_place`).
+        let ladder = size_of::<f64>() * (v * v + 2 * o * o);
+        let phases = (DressPhase::least_bytes(q, (f, o, v)))
+            .max(ladder)
+            .max(RightPhase::bytes(q, o, v, 1, 0));
+        let first = Phases::resident_bytes(&cut) + (Phases::held_bytes(&cut) + phases) as u64;
+        assert!(Phases::least(&cut) < first);
+        for (limit, held) in [(u64::MAX, true), (first, true), (first - 1, false)] {
+            let p = Phases::new(&cut, limit).unwrap();
+            assert_eq!(p.held, held, "at {limit} bytes");
+            assert_eq!(p.right.vir_width() == 0, held, "at {limit} bytes");
+            let common = tenants(&cut, &p).device_common as u64;
+            assert!(common <= limit, "{common} bytes of tenants at {limit}");
+        }
+        let p = Phases::new(&cut, first).unwrap();
+        // The resident set, the two slabs and the phases' one scratch.
+        let held = Phases::held_bytes(&cut) + size_of::<f64>() * p.scratch_len();
+        let want = Phases::resident_bytes(&cut) + held as u64;
+        assert_eq!(tenants(&cut, &p).device_common as u64, want);
     }
 }
