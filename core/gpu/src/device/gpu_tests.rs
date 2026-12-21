@@ -512,6 +512,75 @@ fn symv_and_symm_read_one_triangle() {
     }
 }
 
+/// A syr2k is two gemms in its `fill` triangle and leaves the other as it
+/// was (#3151): `C = ½ (op(A) op(B)ᵀ + op(B) op(A)ᵀ) + C`, n = 37 and
+/// k = 11, A and B stored inside wider buffers at leading dimensions past
+/// their rows, under both operations and in both fills, against the same
+/// update by `gemm(op(A), op(B)ᵀ)` then `gemm(op(B), op(A)ᵀ)` onto the same
+/// C. An element of either is a sum of `2k + 1` terms of size at most 1
+/// (operands and C in [-1, 1)), each within `γ_{2k+1}` of their absolute
+/// sum of the exact one (Higham, Thm. 3.5), so the two differ by at most
+/// `2 (2k + 1)² u` ≈ 1.2e-13; with the largest element past 1.2, held
+/// below, that is 1e-13 of it. The other triangle is a finite sentinel,
+/// held bit for bit.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn syr2k_is_two_gemms_in_its_triangle() {
+    let (n, k, ld) = (37usize, 11usize, 41usize);
+    let gpu = gpu0();
+    let held = gpu.lock().unwrap();
+    let mut state = 3151;
+    let a: Vec<f64> = (0..ld * ld).map(|_| uniform(&mut state)).collect();
+    let b: Vec<f64> = (0..ld * ld).map(|_| uniform(&mut state)).collect();
+    let c0: Vec<f64> = (0..n * n).map(|_| uniform(&mut state)).collect();
+    let (a_dev, b_dev) = (device(held.stream(), &a), device(held.stream(), &b));
+    let (ni, ki, ldi) = (n as i32, k as i32, ld as i32);
+    for (op, op_t) in [(N, T), (T, N)] {
+        let mut want = device(held.stream(), &c0);
+        for (x, y) in [(&a_dev, &b_dev), (&b_dev, &a_dev)] {
+            held.gemm(
+                op, op_t, ni, ni, ki, 0.5, x, ldi, y, ldi, 1.0, &mut want, ni,
+            )
+            .unwrap();
+        }
+        let want = host(held.stream(), &want, n * n);
+        for (fill, lower) in [(LOWER, true), (UPPER, false)] {
+            let mine = |i: usize, j: usize| if lower { i >= j } else { i <= j };
+            let sentinel: Vec<f64> = (0..n * n)
+                .map(|ix| if mine(ix % n, ix / n) { c0[ix] } else { 7.25 })
+                .collect();
+            let mut c = device(held.stream(), &sentinel);
+            held.syr2k(
+                fill, op, ni, ki, 0.5, &a_dev, ldi, &b_dev, ldi, 1.0, &mut c, ni,
+            )
+            .unwrap();
+            let got = host(held.stream(), &c, n * n);
+            let mut largest = 0f64;
+            let mut error = 0f64;
+            for (ix, (&g, &w)) in got.iter().zip(&want).enumerate() {
+                if mine(ix % n, ix / n) {
+                    largest = largest.max(w.abs());
+                    error = error.max((g - w).abs());
+                } else {
+                    assert_eq!(
+                        g.to_bits(),
+                        7.25f64.to_bits(),
+                        "{op:?} {fill:?}: [{ix}] written"
+                    );
+                }
+            }
+            assert!(
+                largest > 1.2,
+                "{op:?} {fill:?}: largest {largest} under the bar's 1.2"
+            );
+            assert!(
+                error <= 1e-13 * largest,
+                "{op:?} {fill:?}: max |syr2k − gemms| {error:e} of largest {largest:e}"
+            );
+        }
+    }
+}
+
 /// fp64 emulation reaches an `f64` syrk and nothing else (#2225), at the
 /// DF K pass's shape (n = 734 AOs, k = 10 000 occupied-by-aux columns) on
 /// the bound workspace. At 24 mantissa bits a gemm and a gemv are bit for

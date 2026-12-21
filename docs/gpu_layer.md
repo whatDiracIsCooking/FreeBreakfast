@@ -1079,7 +1079,7 @@ GPUs onto one of them.
   lends outlives it, a `compile_fail` doctest on the type.
 - **A call takes slices and checks them before it enqueues.** The BLAS
   calls (`gemm`, `gemm_strided_batched`, `gemv`, `symv`, `symm`, `syrk`,
-  `geam`, `dgmm`; the first six over `f64` or `f32`, the pair a sealed
+  `syr2k`, `geam`, `dgmm`; the first seven over `f64` or `f32`, the pair a sealed
   trait, `Blas`)
   hold each operand to its extent, the private `check_*` helpers' asserts,
   one per operand; a solver call repeats its size query at the same

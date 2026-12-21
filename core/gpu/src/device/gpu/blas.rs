@@ -9,8 +9,8 @@ use crate::device::gpu::{GpuResources, OP_N, OP_T, blas_status, check_matrix, ex
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, write_address};
 
 /// The elements [`GpuResources::gemm`], [`GpuResources::gemm_strided_batched`],
-/// [`GpuResources::gemv`], [`GpuResources::symv`], [`GpuResources::symm`]
-/// and [`GpuResources::syrk`] take: `f64`, the
+/// [`GpuResources::gemv`], [`GpuResources::symv`], [`GpuResources::symm`],
+/// [`GpuResources::syrk`] and [`GpuResources::syr2k`] take: `f64`, the
 /// library's `d` routines, and `f32`, its `s` ones. Sealed: each is a
 /// routine family of the library, and no other element has one.
 pub trait Blas: sealed::Routines {}
@@ -119,10 +119,25 @@ mod sealed {
             *mut Self,
             i32,
         ) -> wwr_blas_status;
+        const SYR2K: unsafe extern "C" fn(
+            wwr_blas_handle,
+            wwr_blas_fill_mode,
+            Op,
+            i32,
+            i32,
+            *const Self,
+            *const Self,
+            i32,
+            *const Self,
+            i32,
+            *const Self,
+            *mut Self,
+            i32,
+        ) -> wwr_blas_status;
     }
 
     macro_rules! routines {
-        ($($t:ty, $emulable:literal: $gemm:ident, $batched:ident, $gemv:ident, $symv:ident, $symm:ident, $syrk:ident);* $(;)?) => {$(
+        ($($t:ty, $emulable:literal: $gemm:ident, $batched:ident, $gemv:ident, $symv:ident, $symm:ident, $syrk:ident, $syr2k:ident);* $(;)?) => {$(
             impl Routines for $t {
                 const EMULABLE: bool = $emulable;
                 const GEMM: unsafe extern "C" fn(
@@ -150,14 +165,18 @@ mod sealed {
                     wwr_blas_handle, wwr_blas_fill_mode, Op, i32, i32, *const $t, *const $t,
                     i32, *const $t, *mut $t, i32,
                 ) -> wwr_blas_status = wwr_sys::$syrk;
+                const SYR2K: unsafe extern "C" fn(
+                    wwr_blas_handle, wwr_blas_fill_mode, Op, i32, i32, *const $t, *const $t,
+                    i32, *const $t, i32, *const $t, *mut $t, i32,
+                ) -> wwr_blas_status = wwr_sys::$syr2k;
             }
         )*};
     }
     routines!(
         f64, true: wwr_blas_dgemm, wwr_blas_dgemm_strided_batched, wwr_blas_dgemv,
-            wwr_blas_dsymv, wwr_blas_dsymm, wwr_blas_dsyrk;
+            wwr_blas_dsymv, wwr_blas_dsymm, wwr_blas_dsyrk, wwr_blas_dsyr2k;
         f32, false: wwr_blas_sgemm, wwr_blas_sgemm_strided_batched, wwr_blas_sgemv,
-            wwr_blas_ssymv, wwr_blas_ssymm, wwr_blas_ssyrk;
+            wwr_blas_ssymv, wwr_blas_ssymm, wwr_blas_ssyrk, wwr_blas_ssyr2k;
     );
 }
 
@@ -910,6 +929,62 @@ impl GpuResources {
                 &alpha,
                 a.as_ptr(),
                 lda,
+                &beta,
+                c,
+                ldc,
+            )
+        })
+    }
+
+    /// `C = alpha (op(A) op(B)ᵀ + op(B) op(A)ᵀ) + beta C` in C's `fill`
+    /// triangle, C n × n at `ldc`, the other triangle neither read nor
+    /// written; A and B are each stored n × k under `WWR_BLAS_OP_N` and
+    /// k × n transposed, at their leading dimensions. The library's own
+    /// syr2k under any math mode: fp64 emulation reaches [`Self::syrk`]
+    /// alone.
+    ///
+    /// # Errors
+    /// The library's refusal.
+    ///
+    /// # Panics
+    /// If an operand is no matrix or its slice is shorter than its extent,
+    /// naming it; before anything is enqueued.
+    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[track_caller]
+    pub fn syr2k<T: Blas>(
+        &self,
+        fill: wwr_blas_fill_mode,
+        op: wwr_blas_operation,
+        n: i32,
+        k: i32,
+        alpha: T,
+        a: &impl DeviceSlice<T>,
+        lda: i32,
+        b: &impl DeviceSlice<T>,
+        ldb: i32,
+        beta: T,
+        c: &mut impl DeviceSliceMut<T>,
+        ldc: i32,
+    ) -> Status {
+        let (rows, cols) = stored(op, n, k);
+        check_matrix("syr2k", "A", a.len(), rows, cols, lda);
+        check_matrix("syr2k", "B", b.len(), rows, cols, ldb);
+        check_matrix("syr2k", "C", c.len(), n, n, ldc);
+        let _current = self.current();
+        let c = write_address(c);
+        // SAFETY: as `gemm`'s.
+        blas_status("syr2k", || unsafe {
+            T::SYR2K(
+                self.blas,
+                fill,
+                op,
+                n,
+                k,
+                &alpha,
+                a.as_ptr(),
+                lda,
+                b.as_ptr(),
+                ldb,
                 &beta,
                 c,
                 ldc,
