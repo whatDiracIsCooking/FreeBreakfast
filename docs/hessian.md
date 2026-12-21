@@ -669,7 +669,8 @@ columns would stream the 32.2 GB triangle 73 times a sweep.
   scratch a column. At gly5's 17 products a block that is about 51
   streams of the triangle, about 190 s at 8.5 GB/s, against 73 × 17 =
   1,241 and 4,700 s at one atom's block; the products' 45 TFLOP, about
-  250 s at the card's 181 GFLOP/s fp64, are then the larger part. That
+  105 s at the card's 435 GFLOP/s fp64 gemm rate (a 6144³ dgemm,
+  #3561), are then the smaller part, the streams the larger. That
   holds where a product's columns stream once: the ERI buffer's 505 MiB
   of pinned staging holds about 170 columns' two `n_vir n_occ` vectors
   beside the triangle pass's ring, more than the block's 112. Not
@@ -2632,8 +2633,8 @@ terms 27.89 s. The work by kept row is the following. `X L` 4.28 s,
 `Y and Z` 1.54 s, `M^x` 1.00 s, `trsm` 6.54 s and `Gram` 1.21 s come to
 14.57 s, 37.0 % of the step. `X` (11.67 s) and `X C` (1.51 s) scale with
 the columns. At gly5, keeping 83.6 % saves about 2.4 s, 6 % of the step,
-so it is not built for gly5. gly10's scopes are not measured
-("Open"). Scaled from gly5's by each scope's arithmetic, the four
+so it is not built for gly5. gly10's scopes were not measured then;
+#3561's table below has them. Scaled from gly5's by each scope's arithmetic, the four
 terms of the issue, `trsm` (`n_aux² n_atom n_occ²`, ×27.1), `Gram`
 (×26.8), `M^x` and `Y and Z` (×14.1 each), are about 245 s. At 52.7 %
 kept that saves about 116 s, 13 % of the 866 s gly10's `df_hessian`
