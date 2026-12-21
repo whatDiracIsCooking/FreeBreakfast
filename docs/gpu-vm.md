@@ -93,8 +93,9 @@ the nvcc version, the host processor and, under the `native` preset, the
 card's resolved arch (the salt in the root `CMakeLists.txt`), never on a
 path. So it hits wherever the checkout sits: a 3080 store serves an A10
 (both sm_86), and an A100, an H100 or a GH200 would miss every entry, so
-nothing is sent there. The crates' `target/` is rebuilt on the VM, and
-sccache is in no part of this tree's build.
+nothing is sent there. The crates' `target/` is rebuilt on the VM, through
+sccache by default ([`build.md`](build.md), "Build and test"), whose cache
+there starts empty; the CMake project uses no sccache.
 
 ## Teardown
 
