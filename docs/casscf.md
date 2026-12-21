@@ -74,8 +74,9 @@ packed **column by column of κ's lower triangle**, q outer, p ascending:
 so x_pq with q core is at q (n_mo − n_core) + (p − n_core), and with q
 active at n_core (n_mo − n_core) + (q − n_core)(n_mo − n_occ) + (p − n_occ).
 The packed vector is two column-major blocks of an `n_mo × n_mo`
-column-major matrix, so a pack or an unpack is two 2D copies on gpu0 and
-no kernel. Everything over the pairs shares this order: the gradient, the
+column-major matrix, so a pack is two 2D copies on gpu0 and no kernel,
+and an unpack the same two copies into a zeroed matrix with each block's
+negated transpose beside it by a `geam`. Everything over the pairs shares this order: the gradient, the
 Hessians' products and diagonal, the step. It is PySCF's
 `uniq_var_indices` mask read column-major, where PySCF reads it row-major,
 so a test comparing with PySCF matches pairs by (p, q), not by position.

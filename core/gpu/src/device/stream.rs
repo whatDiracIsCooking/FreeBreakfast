@@ -13,7 +13,7 @@ use wwr_sys::{wwr_event, wwr_memcpy_kind, wwr_stream};
 
 use crate::device::fork::ForkStream;
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, write_address};
-use crate::device::{ScopedDevice, log_destroy, runtime_status};
+use crate::device::{ScopedDevice, extent, log_destroy, runtime_status};
 
 /// `cudaStreamNonBlocking` / `hipStreamNonBlocking`: the stream does not
 /// synchronize with the legacy default stream.
@@ -576,6 +576,86 @@ impl Stream {
                 wwr_memcpy_kind::WWR_MEMCPY_DEVICE_TO_DEVICE,
             )
         }
+    }
+
+    /// Enqueue the copy of the column-major `rows × cols` matrix at
+    /// leading dimension `ld_src` at the head of device `src` into the
+    /// one at `ld_dst` at the head of device `dst`: `cols` columns of
+    /// `rows` contiguous elements, the elements between them left as they
+    /// are. The block of a matrix is the matrix at the block's first
+    /// element, at the whole one's leading dimension:
+    ///
+    /// ```no_run
+    /// use fb_core::error_handling::Status;
+    /// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Stream, part};
+    ///
+    /// /// Rows [2, 5) of columns [1, 3) of an n × n `full`, packed.
+    /// fn block(
+    ///     stream: &Stream,
+    ///     n: i32,
+    ///     full: &impl DeviceSlice<f64>,
+    ///     packed: &mut impl DeviceSliceMut<f64>,
+    /// ) -> Status {
+    ///     let from = 2 + n as usize;
+    ///     let lower = part(full, from, full.len() - from);
+    ///     stream.copy_2d(packed, 3, &lower, n, 3, 2)
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    /// The enqueue's failure.
+    #[requires(le!(0, rows) && le!(0, cols), "a matrix's sizes are not negative")]
+    #[requires(
+        le!(rows.max(1), ld_dst) && le!(rows.max(1), ld_src),
+        "each leading dimension is at least max(1, rows)"
+    )]
+    #[requires(
+        le!(extent(rows, cols, ld_dst), dst.len() as u64),
+        "dst holds the matrix at ld_dst"
+    )]
+    #[requires(
+        le!(extent(rows, cols, ld_src), src.len() as u64),
+        "src holds the matrix at ld_src"
+    )]
+    #[track_caller]
+    pub fn copy_2d<T: Copy>(
+        &self,
+        dst: &mut impl DeviceSliceMut<T>,
+        ld_dst: i32,
+        src: &impl DeviceSlice<T>,
+        ld_src: i32,
+        rows: i32,
+        cols: i32,
+    ) -> Status {
+        if rows == 0 || cols == 0 {
+            return Ok(());
+        }
+        // Taken here, not in the closure, which is not `#[track_caller]`.
+        let to = write_address(dst).cast();
+        let from = src.as_ptr().cast();
+        let _current = ScopedDevice::new(self.physical);
+        // No overflow: each is an `i32` times an element's size, and the
+        // width's bytes are within the slices' memory.
+        let size = size_of::<T>();
+        let (width, height) = (rows as usize * size, cols as usize);
+        let (pitch_dst, pitch_src) = (ld_dst as usize * size, ld_src as usize * size);
+        // SAFETY: `src` holds the matrix's extent of device memory nothing
+        // writes, and `dst` the extent at its own leading dimension with no
+        // other user, so apart from `src`, both until the work enqueued
+        // here finishes (the contracts and the traits' promises); the
+        // stream is live.
+        runtime_status("wwr_memcpy2_d_async", || unsafe {
+            wwr_sys::wwr_memcpy2_d_async(
+                to,
+                pitch_dst,
+                from,
+                pitch_src,
+                width,
+                height,
+                wwr_memcpy_kind::WWR_MEMCPY_DEVICE_TO_DEVICE,
+                self.raw,
+            )
+        })
     }
 
     /// The one `wwr_memcpy_async` of the three copies; nothing is enqueued

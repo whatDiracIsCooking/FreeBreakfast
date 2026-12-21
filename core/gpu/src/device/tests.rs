@@ -225,6 +225,51 @@ fn a_round_trip_through_each_copy_is_bitwise() {
     assert!(empty.sync().unwrap().read().is_empty());
 }
 
+/// Needs a GPU. `copy_2d` moves a 5 × 3 block, rows [2, 7) of columns
+/// [1, 4) of a 9 × 4 matrix at leading dimension 9, into a 5 × 3 matrix at
+/// leading dimension 6 bitwise (exact: a copy), and leaves the
+/// destination's sixth row as it was; an empty block enqueues nothing.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_2d_copy_moves_the_block_and_leaves_the_gaps() {
+    let (n, (rows, cols), ld) = (9, (5, 3), 6);
+    let values = awkward(n * 4);
+    let stream = Stream::new(0);
+    let mut full = DeviceBuf::<f64>::new(n * 4);
+    let mut block = DeviceBuf::<f64>::new(ld * cols);
+    let up = stream.upload(&mut full, Pinned::from(&values)).unwrap();
+    let gaps = stream
+        .upload(&mut block, Pinned::from(&vec![7.0; ld * cols]))
+        .unwrap();
+    let from = 2 + n;
+    let lower = part(&full, from, full.len() - from);
+    stream
+        .copy_2d(
+            &mut block,
+            ld as i32,
+            &lower,
+            n as i32,
+            rows as i32,
+            cols as i32,
+        )
+        .unwrap();
+    stream
+        .copy_2d(&mut block, ld as i32, &lower, n as i32, 0, cols as i32)
+        .unwrap();
+    let back = stream
+        .download(Pinned::from(&vec![0.0; ld * cols]), &block)
+        .unwrap();
+    let ((_, _), back) = up.join(gaps).unwrap().join(back).unwrap().sync().unwrap();
+
+    let back = back.read();
+    for j in 0..cols {
+        let column = &back[ld * j..ld * (j + 1)];
+        let want = &values[from + n * j..from + n * j + rows];
+        assert_eq!(bits(&column[..rows]), bits(want), "column {j}");
+        assert_eq!(column[rows..], [7.0], "column {j}'s gap");
+    }
+}
+
 /// Needs a GPU. A `Pending`'s sync waits for its copy: a 64 MiB download,
 /// queued behind 200 device copies of the same size, synced through its
 /// `Pending` alone with no sync of the stream, hands back every element

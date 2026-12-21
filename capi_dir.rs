@@ -7,10 +7,15 @@
 // second backend built later is not noticed until FB_RUST_BUILD_DIR changes or
 // the target directory is cleaned.
 //
-// FB_RUST_DOC_ONLY=1 is the one way round it: for `cargo doc` on a host with
-// no CMake build (the Pages workflow, `.github/workflows/docs.yml`), every
-// build.rs here asks `doc_only()` first and links nothing. rustdoc never
-// links, so the docs build; a test or binary built so fails at the link.
+// FB_RUST_DOC_ONLY=1 is the one way round it, for a host with no CMake
+// build: every build.rs here asks `doc_only()` first and links nothing. It
+// is set by CI's `cargo-lint` (clippy over every member, the `lint` job) and
+// `link-free` (`cargo doc` over every member), by the Pages workflow
+// (`.github/workflows/docs.yml`), and by the weekly run's Miri leg for the
+// host-only cases of the crates that link (`devtools/test.py`'s
+// MIRI_LINKED). Clippy, rustdoc and Miri never link, so they pass; a test or
+// binary built so fails at the link, with no search path for
+// `-lwwr_capi_runtime_api`, and tier 4 refuses to run under it (exit 2).
 // The crates' env!() backends are set to CUDA then (`kernel_lib.rs`),
 // which no rendered page shows.
 
