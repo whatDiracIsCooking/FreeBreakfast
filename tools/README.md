@@ -80,7 +80,7 @@ scf_hard_cases.py
                   (tests/data/'s water, benzene, gly10, stretched F2, N2
                   and C2, ethylene at its MECI), from generated configs
                   under the required --out DIR, and print the table
-                  docs/programming_model.md carries; --sweep runs
+                  docs/measured/scf.md carries; --sweep runs
                   ediis+cdiis at threshold pairs instead. Needs a card.
                   Standard library only.
 emit/one_center_reference.py

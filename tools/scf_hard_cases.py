@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the SCF's paths over the hard cases and print the comparison table.
 
-The source of `docs/programming_model.md`'s hard-case table (#2425): for
+The source of `docs/measured/scf.md`'s hard-case table (#2425): for
 each case and each path, a config is written under ``--out``, the
 ``free-breakfast`` binary runs it, and the row is read back from the run's
 own files: the turns (``scf.json``'s ``iterations``, the Fock builds), its
