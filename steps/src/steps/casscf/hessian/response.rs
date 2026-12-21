@@ -48,7 +48,7 @@ pub use super::files::CasscfHessianResponseOutput;
 use super::files::FIELD_TERMS;
 use super::hessian_files::response_files;
 use super::stack_columns;
-use super::tenants::{atoms, layout_weights};
+use super::tenants::{atoms, layout_weights, own};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -157,7 +157,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         }
         let columns = cp_columns(shared).unwrap_or(1);
         let orbitals = (dims.n_ao, space.n_core, space.n_act);
-        let at = (columns, atoms(shared), dims.n_atom);
+        let most = atoms(shared);
+        let at = (columns, (most, own(shared, most)), dims.n_atom);
         let t = cp_layout(&dims.eri, orbitals, &sets, (&weights, dynamic), at)?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());

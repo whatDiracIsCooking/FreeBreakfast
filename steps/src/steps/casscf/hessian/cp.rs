@@ -7,7 +7,7 @@ use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_mcscf::df_hessian::cp_layout;
 
 use super::stack_columns;
-use super::tenants::{atoms, layout_weights};
+use super::tenants::{atoms, layout_weights, own};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
@@ -25,6 +25,7 @@ pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
     let (weights, dynamic) = layout_weights(shared).ok()?;
     let dims = &shared.dims;
     let most = atoms(shared);
+    let own = own(shared, most);
     let eri = shared.options::<EriStep>();
     let limit = eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
     let widths: Vec<usize> = (1..=stack_columns(dims.n_atom))
@@ -37,7 +38,7 @@ pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
             orbitals,
             &sets,
             (&weights, dynamic),
-            (k, most, dims.n_atom),
+            (k, (most, own), dims.n_atom),
         )
         .map_or((usize::MAX, usize::MAX), |t| {
             (t.device.bytes(), t.pinned.bytes())

@@ -57,8 +57,9 @@ pub const FIELD_TERMS: [&str; 5] = [
 /// A state average's root's tenants past `casscf_hessian_response`'s own
 /// (`docs/casscf_hessian.md`, "The state-averaged Hessian"): the
 /// derivative integrals' walk ([`derivative::Spans`]), the operator at z
-/// ([`third_derivative::Spans`]) and L_xλ's ([`sa_terms::Spans`]), each in
-/// runs of at most the derivative's atoms, and the eliminated pairs'
+/// ([`third_derivative::Spans`]) and L_xλ's ([`sa_terms::Spans`]), the
+/// first in runs of at most the derivative's atoms, L_xλ in runs of its
+/// own, at most as many, and the eliminated pairs'
 /// ([`root_rotation::Spans`]); on gpu0 M¹, z and two blocks of `k` columns
 /// of the operator's layout, the columns in and their covectors out;
 /// pinned, M¹'s, S^x's, h^x's and V^x's host ends (every coordinate),
@@ -129,7 +130,8 @@ impl SaSpans {
     /// `orbitals` `(n_mo, n_core, n_act)` over `n_ao = n` AOs and `dims`'
     /// fit, the strings `sets` and their sigma's `sigma`, `dim`
     /// determinants, the average's `weights`, blocks of `k` CP columns,
-    /// runs of at most `most` atoms of `n_atom`, and `count` packed pairs.
+    /// runs of at most `most` atoms of `n_atom`, L_xλ's of `own`, and
+    /// `count` packed pairs.
     ///
     /// # Errors
     /// The third derivative's, [`sa_terms::Spans::new`]'s and
@@ -144,7 +146,7 @@ impl SaSpans {
         (n, orbitals): (usize, (usize, usize, usize)),
         (sets, sigma): (&(StringSet, StringSet), &SigmaSpans),
         (dim, weights): (usize, &[f64]),
-        (k, most, n_atom): (usize, usize, usize),
+        (k, (most, own), n_atom): (usize, (usize, usize), usize),
         count: usize,
     ) -> Result<SaSpans> {
         let (roots, q) = (weights.len(), dims.n_aux);
@@ -166,7 +168,7 @@ impl SaSpans {
             dims,
             orbitals,
             (dim, weights),
-            (most, most),
+            (most, own),
         )?;
         let rotation = root_rotation::Spans::new((device, pinned), (&sets.0, &sets.1), orbitals)?;
         Ok(SaSpans {

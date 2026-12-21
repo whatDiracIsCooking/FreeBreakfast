@@ -1,6 +1,6 @@
-//! `DfHessian<Casscf>`'s run of atoms ([`atoms`]), the weights its
-//! scratch is laid out at ([`layout_weights`]), a run's h^x
-//! ([`core_first`]) and its calls' least of the ERI buffer
+//! `DfHessian<Casscf>`'s run of atoms ([`atoms`]) and L_xλ's beside it
+//! ([`own`]), the weights its scratch is laid out at ([`layout_weights`]),
+//! a run's h^x ([`core_first`]) and its calls' least of the ERI buffer
 //! ([`hessian_least`]), and `[hessian]`'s refusals beside `[casscf]` and
 //! `[nevpt2]` ([`refused`], [`nevpt2_refused`]), in a module of their own
 //! beside the steps, which would pass their length's cap with them; its
@@ -97,11 +97,9 @@ fn run_least(shared: &Shared, aux: &BasisSet, s: usize) -> (usize, usize) {
 /// manager's default), device and pinned, its stacks' `3 s n_mo²` a 32-bit
 /// extent; at a state average also the widest whose [`BodySpans`] at `s` are
 /// within it, and `casscf_hessian_response`'s ([`cp_layout`]) at one CP
-/// column, every buffer the run carves a coordinate at a time among them,
-/// `sa_terms`' `3 s n_aux n_mo²`, held in `casscf_hessian_response` alone,
-/// the largest, itself a 32-bit extent; 1
-/// when none is, the least, which the step demands of the `eri` step and
-/// the device cap then accepts or refuses. The widest is the fastest: the
+/// column and L_xλ's least run, one atom ([`own`] fits it after); 1 when
+/// none is, the least, which the step demands of the `eri` step and the
+/// device cap then accepts or refuses. The widest is the fastest: the
 /// derivative J/K walks the aux atoms once a run.
 pub(super) fn atoms(shared: &Shared) -> usize {
     let Some(aux) = shared.aux.as_ref() else {
@@ -110,10 +108,9 @@ pub(super) fn atoms(shared: &Shared) -> usize {
     let dims = &shared.dims;
     let limit = (shared.options::<EriStep>().mem_per_gpu).unwrap_or(DEFAULT_MEM_PER_GPU);
     let averaged = shared.options::<CasscfStep>().nroots > 1;
-    let (n, q) = (dims.n_ao, dims.eri.n_aux);
+    let n = dims.n_ao;
     let admissible: Vec<usize> = (1..=dims.n_atom)
         .filter(|&s| i32::try_from(3 * s * n * n).is_ok())
-        .filter(|&s| !averaged || i32::try_from(3 * s * q * n * n).is_ok())
         .collect();
     let at = (averaged)
         .then(|| space_of(shared).ok().zip(layout_weights(shared).ok()))
@@ -130,13 +127,50 @@ pub(super) fn atoms(shared: &Shared) -> usize {
             orbitals,
             sets,
             (weights, *dynamic),
-            (1, s, dims.n_atom),
+            (1, (s, 1), dims.n_atom),
         )
         .map(|t| (t.device.bytes(), t.pinned.bytes()));
         match (at_s, cp) {
             (Ok(df), Ok(cp)) => (device.max(df.0).max(cp.0), pinned.max(df.1).max(cp.1)),
             _ => (usize::MAX, usize::MAX),
         }
+    })
+    .unwrap_or(1)
+}
+
+/// The atoms a run of L_xλ takes at a state average beside the
+/// derivative's runs of `most` ([`atoms`]): the widest `own` up to `most`
+/// whose `casscf_hessian_response` ([`cp_layout`]) at one CP column is
+/// within `[eri] mem_per_gpu`, `sa_terms`' `3 own n_aux n_mo²`, the
+/// largest of it, a 32-bit extent; 1 when none is. One root has no L_xλ,
+/// and takes `most`.
+pub(super) fn own(shared: &Shared, most: usize) -> usize {
+    let casscf = shared.options::<CasscfStep>();
+    let (Ok((space, sets)), Ok((weights, dynamic))) = (space_of(shared), layout_weights(shared))
+    else {
+        return most;
+    };
+    if casscf.nroots < 2 {
+        return most;
+    }
+    let dims = &shared.dims;
+    let limit = (shared.options::<EriStep>().mem_per_gpu).unwrap_or(DEFAULT_MEM_PER_GPU);
+    let (n, q) = (dims.n_ao, dims.eri.n_aux);
+    let admissible: Vec<usize> = (1..=most)
+        .filter(|&own| i32::try_from(3 * own * q * n * n).is_ok())
+        .collect();
+    let orbitals = (n, space.n_core, space.n_act);
+    fb_core_gpu::budget::widest(&admissible, (limit, limit), |own| {
+        cp_layout(
+            &dims.eri,
+            orbitals,
+            &sets,
+            (&weights, dynamic),
+            (1, (most, own), dims.n_atom),
+        )
+        .map_or((usize::MAX, usize::MAX), |t| {
+            (t.device.bytes(), t.pinned.bytes())
+        })
     })
     .unwrap_or(1)
 }
