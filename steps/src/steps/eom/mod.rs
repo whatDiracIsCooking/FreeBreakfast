@@ -31,6 +31,7 @@ use crate::steps::{Entry, StepKind};
 pub mod left;
 pub mod options;
 mod solve;
+pub mod transition;
 
 use fb_cc::eom::solve::{Phases, Work, layout};
 

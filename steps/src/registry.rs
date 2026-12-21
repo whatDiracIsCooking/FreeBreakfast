@@ -404,6 +404,7 @@ steps! {
     gradient::sum::Gradient<Ccsd>,
     eom::EomStep,
     eom::left::EomLeftStep,
+    eom::transition::EomTransitionStep,
     casci::CasciStep,
     casscf::CasscfStep,
     nevpt2::response::Nevpt2ResponseStep,
@@ -614,7 +615,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 67, "the steps");
+        assert_eq!(steps, 68, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -681,7 +682,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 67, "the step tables the registry parses");
+        assert_eq!(parsed, 68, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -789,8 +790,8 @@ mod tests {
     /// add, each once: over every example and MP2's multipoles, each
     /// planned step has its row, the one of its name, method and reads,
     /// and every row is planned
-    /// by one of them, the NEVPT2 Hessian's, a QD state's and EOM-CCSD's
-    /// left vectors' by configs of their own.
+    /// by one of them, the NEVPT2 Hessian's and a QD state's by configs
+    /// of their own.
     #[test]
     fn the_plans_hold_every_row_and_each_step_has_one() {
         let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
@@ -810,11 +811,6 @@ mod tests {
                 "contraction = \"sc\"\nquasi_degenerate = true\n",
             );
         configs.push(("qd-nevpt2 hessian".to_owned(), qd));
-        // The left vectors' example is #3491's, the transition's; its chain
-        // until then.
-        let eom_left = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-                        [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[eom]\nroots = 4\nproperties = true\n";
-        configs.push(("eom left".to_owned(), eom_left.to_owned()));
         let mut planned_rows = Vec::new();
         for (name, text) in &configs {
             let plan = planned(text);
