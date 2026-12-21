@@ -31,7 +31,7 @@ Each table of the area files has three columns:
     (`fb_core_gpu::device::Stream`, `fb_steps::registry::Entry`), so a
     same-named type in another crate or module does not satisfy the row;
   - a path in backticks, a file from the repository root,
-    optionally `::name` for one test or `const` block in it;
+    optionally `::name` for a test or function it defines;
   - **unenforced**, alone.
 
   An item may end in a parenthesised note saying what the check does not

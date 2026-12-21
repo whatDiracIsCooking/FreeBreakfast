@@ -119,7 +119,7 @@ the later spaces**, q outer and p ascending, x_pq with p > q as
 
 Each block is one column-major block of the `n_mo × n_mo` column-major κ,
 the space's columns and every later row, so a pack or an unpack is one
-`geam` a non-empty space, still no kernel, and an empty space has no
+2D copy a non-empty space, an unpack's negated transpose one `geam` more, still no kernel, and an empty space has no
 block. x_pq with q in a space starting at s and ending at t is at that
 block's offset plus (q − s)(n_mo − t) + (p − t). A CASSCF's order is the
 one-subspace case: its core block and its active block, unchanged.

@@ -1,9 +1,9 @@
 //! The residual phase of the closed-shell DF-CCSD amplitude equations
 //! (`docs/ccsd.md`, "The phases"): every term of the `t1` and `t2`
 //! residuals but the particle-particle ladder, a task a block of active
-//! occupied orbitals ([`ResidualPhase`]); the host's gather of the tasks'
-//! rows and its sum with the ladder's ([`ResidualPhase::gather`],
-//! [`ResidualPhase::omega`]); and on gpu0 the start, the Jacobi update,
+//! occupied orbitals ([`ResidualPhase`]); gpu0's gather of the tasks'
+//! rows and its sum with the ladder's ([`ResidualPhase::gather_rest`],
+//! [`ResidualPhase::sum`]); and on gpu0 the start, the Jacobi update,
 //! `u`, Φ and the energy. Written from the safe wrappers alone: the
 //! contraction, the permute-add and the divisions of this crate.
 
@@ -42,7 +42,7 @@ use crate::ccsd::Vv;
 /// ```
 ///
 /// The ladder is not here (`docs/ccsd.md`, "The phases"), and the
-/// symmetrization is the host's ([`omega`](ResidualPhase::omega)).
+/// symmetrization is gpu0's ([`sum`](ResidualPhase::sum)).
 ///
 /// `B̃_vv` comes from its host slab ([`Vv::Host`]) through a pinned
 /// staging buffer into the phase's own scratch. **Resident** when the

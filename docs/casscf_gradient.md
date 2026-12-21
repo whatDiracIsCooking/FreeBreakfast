@@ -317,7 +317,7 @@ dE_I/dR = Σ_s v_s ∂_R E_s + z_vᵀ Σ_r w_r ∂_R g_r,    v = e_I + u,  z_v =
 ```
 
 the fixed-weight Lagrangian at the converged weights for the mix v, z_v its
-own Z-vector. u sums to 0, since W′'s columns do, so v sums to 1. For a
+own Z-vector. u sums to 0, since W′'s rows do, so v sums to 1. For a
 functional with orbital gradient b in place of g_I, M e_I is Yᵀ b, and the
 Lagrangian is that functional's at the converged weights plus
 Σ_s u_s E_s.
