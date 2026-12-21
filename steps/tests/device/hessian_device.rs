@@ -623,6 +623,29 @@ fn the_skew_water_matches_a_central_difference_of_the_gradient() {
     assert!(worst <= DIFFERENCE_BAR, "{report}");
 }
 
+/// The skew water's Hessian, its SCF loaded, with the cross terms over
+/// Pipek-Mezey orbitals (`[df_hessian] cross_pair_threshold`, under every
+/// pair's fitted norm, so no row is dropped) against PySCF's total within
+/// [`TERM_BAR`]. The cross terms are invariant under any orthogonal U of
+/// the occupied orbitals (`docs/hessian.md`, "The passes", item 2), so
+/// the localization's own stop moves nothing and the canonical run's bar
+/// holds: the one fast case of the localized cross terms, whose other
+/// reach is `hessian_example`, a slow case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_skew_waters_localized_cross_terms_keeping_every_pair_match_pyscf() {
+    let case = case("h2o");
+    let config = common::loaded(
+        fixture(&case),
+        "[hessian]\n[df_hessian]\ncross_pair_threshold = 1e-14\n",
+    );
+    let found = hessian_on(config, &case, false, &[0], None, 2).0;
+    let worst = max_abs_difference(&found.total, &array(&case, "total"));
+    let report = format!("h2o, localized cross terms: total {worst:.1e} off PySCF's");
+    println!("{report}");
+    assert!(worst <= TERM_BAR, "{report}");
+}
+
 /// The generator (`docs/testing.md`, "Finite-difference references are
 /// generated, not recomputed"): `[scf]` with `[gradient]` at the skew
 /// water, the guard's value, and its central difference along each
