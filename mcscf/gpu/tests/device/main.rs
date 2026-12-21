@@ -94,6 +94,7 @@ mod nevpt2_zc_device;
 mod orbital_pairs;
 mod relaxed_hessian_blocks_device;
 mod relaxed_hessian_device;
+mod relaxed_hessian_ras_device;
 mod root_rotation_device;
 mod rotation;
 mod rotation_device;

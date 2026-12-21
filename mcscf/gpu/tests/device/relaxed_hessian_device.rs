@@ -43,6 +43,12 @@
 //!   gap between the averaged roots moving the RDMs by that and g by
 //!   `max |F|` times that, over h, and the CI response's 1e-8 of the
 //!   product.
+//!
+//! The plan, the probe and the checks are shared with
+//! `relaxed_hessian_ras_device.rs`, the same over a restricted space: a
+//! [`Reference`] carries its active subspaces and, for a RAS, its limits,
+//! and the probe lays its CI out over the space either way (a CAS is the
+//! space of one block).
 
 #![allow(
     clippy::disallowed_macros,
@@ -59,19 +65,20 @@ use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Solver as CiSolver, Solving};
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Span,
 };
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian::{Hessian, host_len, store_len};
+use fb_mcscf::hessian::{Hessian, host_len_with_subspaces, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_recipes::LinearOperator;
@@ -80,14 +87,14 @@ use crate::common;
 use common::{corrected, fd, kappa_of, pyscf_rows, rotated};
 
 /// The roots against the fixture's, in hartree.
-const ENERGY_BAR: f64 = 1e-8;
+pub(crate) const ENERGY_BAR: f64 = 1e-8;
 /// The CI's relative residual, at the minimum and at the displaced points.
 const CI_TOLERANCE: f64 = 1e-13;
 /// The CI's Davidson iterations at most.
 const CI_ITERATIONS: usize = 200;
 /// The difference's step, F's relative rounding and the CI response's
 /// tolerance.
-const STEP: f64 = 1e-4;
+pub(crate) const STEP: f64 = 1e-4;
 const F_ROUNDING: f64 = 1e-12;
 const RESPONSE: f64 = 1e-8;
 /// The seeds of the difference's two directions.
@@ -104,7 +111,7 @@ const CASES: [&str; 2] = ["h2o_631g_sa3", "h2o_631g_sa2_unequal"];
 /// The ring of the manager's passes.
 const RING: usize = 2;
 
-fn data() -> PathBuf {
+pub(crate) fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
 
@@ -115,26 +122,71 @@ fn read(file: &str) -> Vec<f64> {
 }
 
 /// One state average of the fixture.
-struct Case {
-    name: String,
-    weights: Vec<f64>,
-    energies: Vec<f64>,
-    c: Vec<f64>,
-    /// The committed roots, full layout, side by side.
-    ci: Vec<f64>,
+pub(crate) struct Case {
+    pub(crate) name: String,
+    pub(crate) weights: Vec<f64>,
+    pub(crate) energies: Vec<f64>,
+    /// The orbitals, in the tree's AO order.
+    pub(crate) c: Vec<f64>,
+    /// The committed roots, full layout over the space, side by side.
+    pub(crate) ci: Vec<f64>,
+    /// The gap to the CI's first root past the averaged ones, in hartree,
+    /// when the fixture records it; infinite otherwise.
+    pub(crate) next_gap: f64,
+    /// The two unit directions of the difference, packed over the pairs.
+    pub(crate) directions: Vec<Vec<f64>>,
 }
 
 /// The fixture's molecule, sizes and cases.
-struct Reference {
-    molecule: Molecule,
-    n_mo: usize,
-    n_core: usize,
-    n_act: usize,
-    n_alpha: usize,
-    n_beta: usize,
-    cases: Vec<Case>,
+pub(crate) struct Reference {
+    pub(crate) molecule: Molecule,
+    pub(crate) n_mo: usize,
+    pub(crate) n_core: usize,
+    pub(crate) n_act: usize,
+    /// The active subspaces' sizes in order: `[n_act]` for a CAS.
+    pub(crate) active: Vec<usize>,
+    /// A RAS's `max_holes` and `max_electrons`; `None` for a CAS.
+    pub(crate) limits: Option<(usize, usize)>,
+    pub(crate) n_alpha: usize,
+    pub(crate) n_beta: usize,
+    pub(crate) cases: Vec<Case>,
 }
 
+impl Reference {
+    /// The pairs over the core and the active subspaces.
+    pub(crate) fn pairs(&self) -> Pairs {
+        Pairs::with_subspaces(self.n_mo, self.n_core, &self.active).expect("the pairs")
+    }
+
+    /// The α and β sets, at one more hole and electron than the limits
+    /// for a RAS (the extended space's classes), and the space and its
+    /// extended space: a CAS's one block, twice.
+    fn sets(&self) -> (StringSet, StringSet, (Space, Space)) {
+        let a = self.n_act;
+        match self.limits {
+            None => {
+                let (alpha, beta) = (
+                    StringSet::new(a, self.n_alpha).unwrap(),
+                    StringSet::new(a, self.n_beta).unwrap(),
+                );
+                let one = || Space::new(&alpha, &beta, 0, 0).unwrap();
+                let spaces = (one(), one());
+                (alpha, beta, spaces)
+            }
+            Some((holes, electrons)) => {
+                let (n1, n3) = (self.active[0], self.active[2]);
+                let set =
+                    |e| StringSet::restricted(a, e, n1, n3, holes + 1, electrons + 1).unwrap();
+                let (alpha, beta) = (set(self.n_alpha), set(self.n_beta));
+                let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
+                let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+                (alpha, beta, (space, extended))
+            }
+        }
+    }
+}
+
+/// `casscf_stretched.json`'s two state averages.
 fn reference() -> Reference {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("casscf_stretched.json")).expect("the fixture"),
@@ -167,6 +219,26 @@ fn reference() -> Reference {
             .collect()
     };
     let electrons = floats(&first["nelecas"]);
+    let molecule = Molecule::new(atoms, 0, 1);
+    let basis = fb_io::basis::resolve_basis("6-31g")
+        .unwrap()
+        .primitive_normalized()
+        .place(&molecule)
+        .unwrap();
+    // The fixture's C is in PySCF's AO order.
+    let order = pyscf_rows(&basis);
+    let tree = |c: Vec<f64>| {
+        let rows = order.len();
+        let mut out = c.clone();
+        for (to, &from) in order.iter().enumerate() {
+            for i in 0..c.len() / rows {
+                out[to + rows * i] = c[from + rows * i];
+            }
+        }
+        out
+    };
+    let (n_mo, n_core, n_act) = (size("nmo"), size("ncore"), size("ncas"));
+    let count = Pairs::new(n_mo, n_core, n_act).unwrap().count();
     let cases = CASES
         .iter()
         .map(|name| {
@@ -178,16 +250,23 @@ fn reference() -> Reference {
                 name: (*name).to_owned(),
                 weights: floats(&case["weights"]),
                 energies: floats(&case["energies"]),
-                c: array("c"),
+                c: tree(array("c")),
                 ci: array("ci"),
+                next_gap: f64::INFINITY,
+                directions: DIRECTIONS
+                    .iter()
+                    .map(|&seed| fd::direction(seed, count))
+                    .collect(),
             }
         })
         .collect();
     Reference {
-        molecule: Molecule::new(atoms, 0, 1),
-        n_mo: size("nmo"),
-        n_core: size("ncore"),
-        n_act: size("ncas"),
+        molecule,
+        n_mo,
+        n_core,
+        n_act,
+        active: vec![n_act],
+        limits: None,
         n_alpha: electrons[0] as usize,
         n_beta: electrons[1] as usize,
         cases,
@@ -195,7 +274,7 @@ fn reference() -> Reference {
 }
 
 /// What every step of the plan reads.
-struct Shared {
+pub(crate) struct Shared {
     basis: BasisSet,
     aux: BasisSet,
     dims: EriDims,
@@ -204,17 +283,19 @@ struct Shared {
     /// `T + V`, square.
     h: Vec<f64>,
     e_nuc: f64,
-    reference: Reference,
+    pub(crate) reference: Reference,
     alpha: StringSet,
     beta: StringSet,
+    /// The space and its extended space.
+    spaces: (Space, Space),
     /// Whether the probe takes the displaced points, the generator's run.
     displace: bool,
 }
 
-struct Run {
+pub(crate) struct Run {
     ledger: Ledger,
     locks: Locks,
-    shared: Shared,
+    pub(crate) shared: Shared,
     eri: Slot<Eri>,
     probe: Slot<ProbeOutput>,
 }
@@ -233,7 +314,7 @@ impl Bus for Run {
 }
 
 /// The manager and the metric it is built from.
-struct Eri {
+pub(crate) struct Eri {
     manager: EriManager,
     metric: Vec<DeviceBuf<f64>>,
     staging: Option<PinnedBuf<f64>>,
@@ -247,7 +328,7 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
 }
 
 #[derive(Clone, Copy)]
-struct EriS;
+pub(crate) struct EriS;
 
 impl Step<Run> for EriS {
     const NAME: &'static str = "eri";
@@ -331,7 +412,7 @@ impl Step<Run> for EriS {
 
 /// What the probe read back for one case.
 #[derive(Default)]
-struct Got {
+pub(crate) struct Got {
     /// The roots' energies at the minimum.
     energies: Vec<f64>,
     /// g at the minimum, packed.
@@ -352,9 +433,18 @@ struct Got {
     ci_scale: f64,
 }
 
+/// The probe's device tables on gpu0 over the space: the two sets' copies,
+/// H₀'s and the response's sigmas, and `EriManager::active_space`'s
+/// scratch (`common::Tables`' over a restricted space too).
+struct Tables {
+    sets: (Span<u64>, Span<u64>),
+    sigmas: (SigmaSpans, SigmaSpans),
+    work: ActiveSpaceScratch<Span<f64>>,
+}
+
 /// The probe's device buffers on gpu0, its scratch's layouts, and what it
 /// read back.
-struct ProbeOutput {
+pub(crate) struct ProbeOutput {
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     gamma: DeviceBuf<f64>,
@@ -364,7 +454,7 @@ struct ProbeOutput {
     ppaa: DeviceBuf<f64>,
     papa: DeviceBuf<f64>,
     matrices: [DeviceBuf<f64>; 4],
-    tables: Option<common::Tables>,
+    tables: Option<Tables>,
     fock_scratch: DeviceBuf<f64>,
     store: DeviceBuf<f64>,
     input: DeviceBuf<f64>,
@@ -378,7 +468,7 @@ struct ProbeOutput {
     staging: Option<PinnedBuf<f64>>,
     strings_staging: Option<PinnedBuf<u64>>,
     slab: Vec<f64>,
-    got: Vec<Got>,
+    pub(crate) got: Vec<Got>,
 }
 
 /// The columns of the probe's block: the directions, every unit vector.
@@ -386,13 +476,13 @@ fn block_columns(count: usize) -> usize {
     DIRECTIONS.len() + count
 }
 
-/// The roots and the full layout's length of the probe's CI.
+/// The full layout's length of the probe's CI: the space's dimension.
 fn ci_dim(s: &Shared) -> usize {
-    s.alpha.count() * s.beta.count()
+    s.spaces.0.dimension()
 }
 
 #[derive(Clone, Copy)]
-struct Probe;
+pub(crate) struct Probe;
 
 /// Upload `host` into the head of `device` through `staging`.
 fn upload(
@@ -490,12 +580,12 @@ impl ProbeOutput {
             generalized: part_mut(generalized, 0, m * m),
             gradient: part_mut(gradient, 0, gradient.len()),
         };
-        let (_, staging) = fock::build(
+        let (_, staging) = fock::build_with_subspaces(
             manager,
             (&s.dims, &s.basis),
             held,
             (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
-            (r.n_core, a),
+            (r.n_core, &r.active),
             (e_core, &into),
             (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
             (&mut self.fock_scratch, staging),
@@ -530,7 +620,7 @@ impl Step<Run> for Probe {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let r = &s.reference;
         let (m, a) = (r.n_mo, r.n_act);
-        let count = Pairs::new(m, r.n_core, a)?.count();
+        let count = r.pairs().count();
         let columns = block_columns(count);
         let block = count * columns;
         let dim = ci_dim(s);
@@ -538,7 +628,8 @@ impl Step<Run> for Probe {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The tables after the step's other tenants, which may need the
         // start of gpu0's region; sized by a sigma laid out apart.
-        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let spaces = (&s.spaces.0, &s.spaces.1);
+        let sizing = SigmaSpans::restricted(&mut Layout::new(), &s.alpha, &s.beta, spaces)?;
         let sigma = &sizing;
         let mut layouts = Vec::new();
         for case in &r.cases {
@@ -551,17 +642,38 @@ impl Step<Run> for Probe {
                 roots,
                 |order| Err(Error::config(format!("no syevd at order {order}"))),
             )?;
-            let relaxed = Response::new(
-                &mut device,
-                &mut pinned,
-                sigma,
-                (&s.alpha, &s.beta),
-                (m, r.n_core, a),
-                (roots, columns),
-            );
+            let relaxed = match r.limits {
+                None => Response::new(
+                    &mut device,
+                    &mut pinned,
+                    sigma,
+                    (&s.alpha, &s.beta),
+                    (m, r.n_core, a),
+                    (roots, columns),
+                ),
+                Some(_) => Response::restricted(
+                    &mut device,
+                    &mut pinned,
+                    sigma,
+                    (&s.alpha, &s.beta),
+                    spaces,
+                    (m, r.n_core, &r.active),
+                    (roots, columns),
+                ),
+            };
             layouts.push((Some(solver), Some(relaxed)));
         }
-        let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
+        let tables = Tables {
+            sets: (
+                device.span(DeviceStringSet::staging_len(&s.alpha)),
+                device.span(DeviceStringSet::staging_len(&s.beta)),
+            ),
+            sigmas: (
+                SigmaSpans::restricted(&mut device, &s.alpha, &s.beta, spaces)?,
+                SigmaSpans::restricted(&mut device, &s.alpha, &s.beta, spaces)?,
+            ),
+            work: EriManager::active_space_scratch(&mut device, &s.dims, (m, a)),
+        };
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         let strings =
@@ -584,7 +696,7 @@ impl Step<Run> for Probe {
             roots: budget.device(0, dim * most),
             start: budget.device(0, dim * most),
             ci_diagonal: budget.device(0, dim),
-            rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
+            rdm_scratch: budget.device(0, rdm::scratch_len(a, s.spaces.1.dimension())),
             staging: Some(
                 budget.pinned(
                     0,
@@ -592,7 +704,7 @@ impl Step<Run> for Probe {
                         n * m,
                         n * n,
                         block,
-                        host_len(m, r.n_core, a),
+                        host_len_with_subspaces(m, r.n_core, &r.active),
                         sigma.staging_len(),
                         dim * most,
                     ]
@@ -618,21 +730,42 @@ impl Step<Run> for Probe {
         lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        let mut tables =
-            (out.tables.take().expect("laid out once")).carve(lease, (&s.alpha, &s.beta));
+        let laid = out.tables.take().expect("laid out once");
+        let mut tables = common::Carved {
+            sets: (
+                DeviceStringSet::new(lease.device(0, laid.sets.0), &s.alpha),
+                DeviceStringSet::new(lease.device(0, laid.sets.1), &s.beta),
+            ),
+            sigma: laid.sigmas.0.carve(lease, 0),
+            response: laid.sigmas.1.carve(lease, 0),
+            work: laid.work.carve(lease),
+        };
         let r = &s.reference;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
-        let pairs = Pairs::new(m, r.n_core, a)?;
+        let pairs = r.pairs();
         let count = pairs.count();
         let dim = ci_dim(s);
         let manager = &view.read(EriS).manager;
         let mut strings = out.strings_staging.take().expect("the staging is home");
-        for (device, set) in [
-            (&mut tables.sets.0, &s.alpha),
-            (&mut tables.sets.1, &s.beta),
-        ] {
-            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        // A RAS's α copy carries the space's tables (`DeviceStringSet::upload_space`).
+        strings = match r.limits {
+            None => tables
+                .sets
+                .0
+                .upload(held.gpu(0).stream(), &s.alpha, strings)?,
+            Some(_) => tables.sets.0.upload_space(
+                held.gpu(0).stream(),
+                &s.alpha,
+                (&s.spaces.0, &s.spaces.1),
+                strings,
+            )?,
         }
+        .sync()?;
+        strings = tables
+            .sets
+            .1
+            .upload(held.gpu(0).stream(), &s.beta, strings)?
+            .sync()?;
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
         staging = upload(held, &s.h, &mut out.h, staging)?;
@@ -665,10 +798,7 @@ impl Step<Run> for Probe {
             let diagonal;
             (diagonal, staging) = download(held, &out.ci_diagonal, dim, staging)?;
             got.ci_scale = diagonal.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-            got.directions = DIRECTIONS
-                .iter()
-                .map(|&seed| fd::direction(seed, count))
-                .collect();
+            got.directions.clone_from(&case.directions);
 
             // The block: the directions, then every unit vector.
             let columns = block_columns(count);
@@ -695,12 +825,12 @@ impl Step<Run> for Probe {
                     ppaa: part_mut(&mut out.ppaa, 0, m * m * a * a),
                     papa: part_mut(&mut out.papa, 0, m * m * a * a),
                 };
-                let (hessian, host) = Hessian::new(
+                let (hessian, host) = Hessian::with_subspaces(
                     manager,
                     (&s.dims, &s.basis),
                     held,
                     (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
-                    (r.n_core, a),
+                    (r.n_core, &r.active),
                     &integrals,
                     (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
                     &matrices,
@@ -797,9 +927,8 @@ impl Step<Run> for Probe {
     }
 }
 
-/// The plan on gpu0, budgeted and run.
-fn run(displace: bool) -> Plan<Run> {
-    let reference = reference();
+/// The plan on gpu0 at `reference`, budgeted and run.
+pub(crate) fn run(reference: Reference, displace: bool) -> Plan<Run> {
     let place = |stamp: fb_basis::BasisStamp| {
         stamp
             .primitive_normalized()
@@ -808,17 +937,6 @@ fn run(displace: bool) -> Plan<Run> {
     };
     let basis = place(fb_io::basis::resolve_basis("6-31g").unwrap());
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
-    let mut reference = reference;
-    let order = pyscf_rows(&basis);
-    for case in &mut reference.cases {
-        let rows = order.len();
-        let c = case.c.clone();
-        for (to, &from) in order.iter().enumerate() {
-            for i in 0..c.len() / rows {
-                case.c[to + rows * i] = c[from + rows * i];
-            }
-        }
-    }
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let packed = fb_integrals_host::df_metric::metric(&aux);
@@ -844,8 +962,7 @@ fn run(displace: bool) -> Plan<Run> {
         }
     }
     let e_nuc = nuclear_repulsion_energy(&reference.molecule);
-    let alpha = StringSet::new(reference.n_act, reference.n_alpha).unwrap();
-    let beta = StringSet::new(reference.n_act, reference.n_beta).unwrap();
+    let (alpha, beta, spaces) = reference.sets();
     let devices = [0];
     let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
@@ -861,6 +978,7 @@ fn run(displace: bool) -> Plan<Run> {
             reference,
             alpha,
             beta,
+            spaces,
             displace,
         },
         eri: Slot::new(),
@@ -897,13 +1015,11 @@ fn positive_definite(a: &[f64], n: usize) -> bool {
     true
 }
 
-/// Every check, over one run.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_relaxed_hessian_is_positive_and_the_relaxed_gradients_derivative() {
-    let plan = run(false);
+/// Every check of one run against `test`'s references, each case's by
+/// `read` (the module's bars), case by case.
+pub(crate) fn check(plan: &Plan<Run>, test: &str, read: impl Fn(&str) -> fd::Case) {
     let r = &plan.bus().shared.reference;
-    let count = Pairs::new(r.n_mo, r.n_core, r.n_act).unwrap().count();
+    let count = r.pairs().count();
     for (case, got) in r.cases.iter().zip(&plan.output(Probe).got) {
         let name = &case.name;
         assert!(
@@ -938,9 +1054,9 @@ fn the_relaxed_hessian_is_positive_and_the_relaxed_gradients_derivative() {
         );
 
         // H̃ x against the committed difference, behind its guard.
-        let reference = fd::read(TEST, &TAKEN, name);
+        let reference = read(name);
         let moved = fd::guard(
-            TEST,
+            test,
             &reference,
             &got.gradient,
             2.0 * F_ROUNDING * got.f_scale,
@@ -951,7 +1067,7 @@ fn the_relaxed_hessian_is_positive_and_the_relaxed_gradients_derivative() {
             let rounding = F_ROUNDING * got.f_scale / STEP;
             let gap = (got.energies.windows(2))
                 .map(|e| (e[1] - e[0]).abs())
-                .fold(f64::INFINITY, f64::min);
+                .fold(case.next_gap, f64::min);
             let ci = CI_TOLERANCE * got.ci_scale / gap * got.f_scale / STEP;
             let response = RESPONSE * largest(hx);
             let bar = truncation + rounding + ci + response;
@@ -973,6 +1089,48 @@ fn the_relaxed_hessian_is_positive_and_the_relaxed_gradients_derivative() {
     }
 }
 
+/// A generator's run's references by case: g at the minimum and, along
+/// each direction, `difference` of the corrected gradient at `+h` and at
+/// `−h`.
+pub(crate) fn references(
+    plan: &Plan<Run>,
+    difference: impl Fn(&f64, &f64) -> f64,
+) -> std::collections::BTreeMap<String, fd::Case> {
+    let r = &plan.bus().shared.reference;
+    r.cases
+        .iter()
+        .zip(&plan.output(Probe).got)
+        .map(|(case, got)| {
+            let along = got
+                .displaced
+                .iter()
+                .map(|[plus, minus]| {
+                    plus.iter()
+                        .zip(minus)
+                        .map(|(p, m)| difference(p, m))
+                        .collect()
+                })
+                .collect();
+            (
+                case.name.clone(),
+                fd::Case {
+                    value: got.gradient.clone(),
+                    difference: along,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Every check, over one run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_relaxed_hessian_is_positive_and_the_relaxed_gradients_derivative() {
+    check(&run(reference(), false), TEST, |name| {
+        fd::read(TEST, &TAKEN, name)
+    });
+}
+
 /// The central difference of the corrected gradient along each direction,
 /// the CI re-solved at each point, committed with g at the minimum: under
 /// `FB_WRITE_FD_REFERENCES=1` alone, by `fd::command`'s line.
@@ -984,32 +1142,11 @@ fn writes_the_difference_references() {
         return;
     }
     let started = std::time::Instant::now();
-    let plan = run(true);
+    let plan = run(reference(), true);
     println!("the run took {:.1} s", started.elapsed().as_secs_f64());
-    let r = &plan.bus().shared.reference;
-    let cases = r
-        .cases
-        .iter()
-        .zip(&plan.output(Probe).got)
-        .map(|(case, got)| {
-            let difference = got
-                .displaced
-                .iter()
-                .map(|[plus, minus]| {
-                    plus.iter()
-                        .zip(minus)
-                        .map(|(p, m)| (p - m) / (2.0 * STEP))
-                        .collect()
-                })
-                .collect();
-            (
-                case.name.clone(),
-                fd::Case {
-                    value: got.gradient.clone(),
-                    difference,
-                },
-            )
-        })
-        .collect();
-    fd::write(TEST, &TAKEN, &cases);
+    fd::write(
+        TEST,
+        &TAKEN,
+        &references(&plan, |p, m| (p - m) / (2.0 * STEP)),
+    );
 }
