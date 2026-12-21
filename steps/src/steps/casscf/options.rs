@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use super::{CasscfOutput, CasscfStep};
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
-use crate::steps::check_file;
 use crate::steps::selection::Space;
+use crate::steps::{check_file, input, read_record};
 
 /// `[casscf]`: the state-averaged DF-CASSCF from the SCF's orbitals, RHF
 /// or ROHF, an active space named by index
@@ -98,7 +98,9 @@ pub enum CasscfStart {
     /// with the blocks before it projected out, so a file from a nearby
     /// geometry in the same basis starts the loop there. A start, not a
     /// load: the loop runs from it. Setup refuses it with no `input`, and
-    /// with either file missing or of another shape.
+    /// with either file missing or of another shape; the step, where it
+    /// starts, beside a `casscf.json` in `input` whose `ncas`, `nelecas`
+    /// or `n_core` is not this config's space's.
     Input,
 }
 
@@ -198,7 +200,8 @@ impl Table for CasscfTable {
     /// `max_cycle` of 0, `response_tolerance` not above 0, and `start =
     /// "input"` beside `load`, with no
     /// `input` or with a file of it missing or of another shape;
-    /// `InvalidConfig` naming the key.
+    /// `InvalidConfig` naming the key. A carried record of another space
+    /// is the step's own refusal, `carried`, where it starts.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<CasscfStep>() {
             return Ok(());
@@ -303,27 +306,65 @@ pub(super) fn record(out: &CasscfOutput, _: &Shared) -> serde_json::Value {
     serde_json::to_value(record).expect("the record is plain numbers")
 }
 
+/// The start from `input`'s files held to their space: where `input` holds
+/// a `casscf.json` (a start made elsewhere need not), its `ncas`,
+/// `nelecas` and `n_core` are `space`'s, which the CI's shape alone need
+/// not show (CAS(6, 4) and CAS(2, 4) of a singlet: 16 determinants each).
+///
+/// # Errors
+/// `InvalidConfig` naming `[casscf] start = "input"` and the file for
+/// another space; [`read_record`]'s for a record that cannot be read or
+/// parsed.
+pub(super) fn carried(shared: &Shared, space: &Space) -> Status {
+    let path = input::<CasscfStep>(shared)?.join(RECORD);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let r: Record = read_record::<CasscfStep, _>(shared, RECORD)?;
+    same_space(&r, space).map_err(|why| {
+        Error::config(format!(
+            "[casscf] start = \"input\": '{}' is the record of {why}: the carried columns and \
+             CI are another space's",
+            path.display()
+        ))
+    })
+}
+
+/// `r`'s space against `space`: where they differ, both, the record's first.
+fn same_space(r: &Record, space: &Space) -> std::result::Result<(), String> {
+    let (na, nb) = space.electrons;
+    match (r.ncas, r.nelecas, r.n_core) == (space.n_act, na + nb, space.n_core) {
+        true => Ok(()),
+        false => Err(format!(
+            "CAS({}, {}) over a core of {}, not the config's CAS({}, {}) over {}",
+            r.nelecas,
+            r.ncas,
+            r.n_core,
+            na + nb,
+            space.n_act,
+            space.n_core
+        )),
+    }
+}
+
 /// `casscf.json` read back into `out`: refused, `InvalidConfig` naming
 /// `[casscf]` and the file, where its space or its roots are not the
 /// config's.
 pub(super) fn set_record(out: &mut CasscfOutput, _: &Shared, value: serde_json::Value) -> Status {
     let r: Record = crate::files::read_back::<CasscfStep, _>(RECORD, value)?;
-    let (na, nb) = out.space.electrons;
-    let (a, roots) = (out.space.n_act, out.energies.len());
-    if (r.ncas, r.nelecas, r.n_core) != (a, na + nb, out.space.n_core)
-        || [r.energies.len(), r.spin_squares.len(), r.weights.len()] != [roots; 3]
-    {
-        return Err(Error::config(format!(
-            "[casscf] load = true: '{RECORD}' is the record of CAS({}, {}) over a core of {} with \
-             {} roots, not the config's CAS({}, {a}) over {} with {roots}",
-            r.nelecas,
-            r.ncas,
-            r.n_core,
-            r.energies.len(),
-            na + nb,
-            out.space.n_core
-        )));
-    }
+    let (got, roots) = (r.energies.len(), out.energies.len());
+    same_space(&r, &out.space)
+        .and_then(
+            |()| match [got, r.spin_squares.len(), r.weights.len()] == [roots; 3] {
+                true => Ok(()),
+                false => Err(format!("{got} roots, not the config's {roots}")),
+            },
+        )
+        .map_err(|why| {
+            Error::config(format!(
+                "[casscf] load = true: '{RECORD}' is the record of {why}"
+            ))
+        })?;
     out.energies.copy_from_slice(&r.energies);
     out.spin_squares.copy_from_slice(&r.spin_squares);
     out.weights.copy_from_slice(&r.weights);
@@ -354,4 +395,50 @@ pub(super) fn report(out: &CasscfOutput) -> Vec<String> {
             )
         }))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Record, same_space};
+    use crate::steps::selection::Space;
+
+    /// A record of `(ncas, nelecas, n_core)`, its other fields one root's.
+    fn record((ncas, nelecas, n_core): (usize, usize, usize)) -> Record {
+        Record {
+            ncas,
+            nelecas,
+            n_core,
+            energy: 0.0,
+            energies: Vec::from([0.0]),
+            spin_squares: Vec::from([0.0]),
+            weights: Vec::from([1.0]),
+            gradient_norm: 0.0,
+            macro_iterations: 2,
+            hessian_products: 0,
+            jk_passes: 0,
+        }
+    }
+
+    /// A carried record of another space is refused, naming both, though
+    /// the CI's shape is the config's: water's CAS(6, 4) and CAS(2, 4) both
+    /// have 16 determinants. Its own space's passes.
+    #[test]
+    fn a_start_refuses_another_spaces_record() {
+        let space = Space::new("casscf", (Some(4), Some(2), &[]), (5, 5, 24)).unwrap();
+        assert_eq!((space.n_act, space.n_core), (4, 4));
+        let other = Space::new("casscf", (Some(4), Some(6), &[]), (5, 5, 24)).unwrap();
+        assert_eq!(
+            super::dim(&space).unwrap(),
+            super::dim(&other).unwrap(),
+            "the two spaces' CI has one shape"
+        );
+        let why = same_space(&record((4, 6, 2)), &space).unwrap_err();
+        assert_eq!(
+            why,
+            "CAS(6, 4) over a core of 2, not the config's CAS(2, 4) over 4"
+        );
+        // The core apart: the same CAS over another core, another charge's.
+        assert!(same_space(&record((4, 2, 3)), &space).is_err());
+        same_space(&record((4, 2, 4)), &space).unwrap();
+    }
 }
