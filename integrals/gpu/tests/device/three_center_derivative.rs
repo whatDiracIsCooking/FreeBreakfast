@@ -338,6 +338,14 @@ impl Geometry {
         let d_gamma = device(budget, stream, gamma);
         let mut g = budget.device::<f64>(0, 3 * self.n_atom);
         stream.zero(&mut g).unwrap();
+        // One cells buffer for every launch, grown by doubling, so the
+        // ledger is charged under four times the largest launch's cells:
+        // it sums every byte it hands out, freed or not (`docs/memory.md`,
+        // "The budget"). A buffer a launch made the g and l = 8 case charge
+        // 787 MB, past a defaulted cap of 757.5 MiB on a busy RTX 3080, and
+        // the budget then handed back an empty one (#4449); it charges
+        // 249 MB this way.
+        let mut d_cells = budget.device::<i32>(0, 0);
         for Class {
             l: (la, lb),
             n_rec,
@@ -378,7 +386,9 @@ impl Geometry {
                 }
                 let mut h_cells = budget.pinned::<i32>(0, cells.len());
                 h_cells.copy_from_slice(&cells);
-                let mut d_cells = budget.device::<i32>(0, cells.len());
+                if d_cells.len() < cells.len() {
+                    d_cells = budget.device::<i32>(0, cells.len().max(2 * d_cells.len()));
+                }
                 drop(
                     three_center_gradient_class(
                         stream,
@@ -424,6 +434,9 @@ impl Geometry {
         let n_blk: usize = mine.iter().map(|s| (2 * s.l + 1) as usize).sum();
         let n_ao = self.n_ao;
         let mut x = device(budget, stream, &vec![0.0; 3 * n_ao * n_ao * n_blk]);
+        // One cells buffer for every launch, grown by doubling, as in
+        // `gradient`.
+        let mut d_cells = budget.device::<i32>(0, 0);
         for Class {
             l: (la, lb),
             n_rec,
@@ -461,7 +474,9 @@ impl Geometry {
                 }
                 let mut h_cells = budget.pinned::<i32>(0, cells.len());
                 h_cells.copy_from_slice(&cells);
-                let mut d_cells = budget.device::<i32>(0, cells.len());
+                if d_cells.len() < cells.len() {
+                    d_cells = budget.device::<i32>(0, cells.len().max(2 * d_cells.len()));
+                }
                 drop(
                     three_center_derivative_class(
                         stream,
