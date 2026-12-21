@@ -948,11 +948,181 @@ fn a_mutable_guard_without_its_reason_is_found() {
 struct Func {
     path: String,
     line: usize,
+    /// The module its file is, from the path under `src/`
+    /// ([`module_of`]).
+    module: Vec<String>,
     name: String,
     public: bool,
     doc: String,
-    /// The names it calls, as `name(` not after a `.`.
-    calls: BTreeSet<String>,
+    /// What it calls, as `name(` not after a `.`.
+    calls: BTreeSet<Call>,
+}
+
+/// One call of a function: the name called, and the module the name
+/// resolves to through the file's own module and its `use` declarations,
+/// or `None` when it does not resolve (a type's associated function, an
+/// external crate's, a glob import's).
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Call {
+    name: String,
+    module: Option<Vec<String>>,
+}
+
+/// The module a source file is, from its path under the crate's `src/`:
+/// `lib.rs` and `main.rs` are the crate root, `a/mod.rs` and `a.rs` are
+/// `a`.
+fn module_of(path: &str) -> Vec<String> {
+    let rel = path.split_once("/src/").map_or(path, |(_, r)| r);
+    let mut segs: Vec<String> = rel
+        .strip_suffix(".rs")
+        .unwrap_or(rel)
+        .split('/')
+        .map(str::to_string)
+        .collect();
+    if segs.len() == 1 && (segs[0] == "lib" || segs[0] == "main")
+        || segs.last().is_some_and(|s| s == "mod")
+    {
+        segs.pop();
+    }
+    segs
+}
+
+/// A path as written (`crate::a`, `super::b`, `self::c`) made absolute
+/// from `module`, the module it is written in; `None` for a path that
+/// starts anywhere else (an external crate, a type, a glob's name).
+fn absolute(module: &[String], segs: &[&str]) -> Option<Vec<String>> {
+    let (first, rest) = segs.split_first()?;
+    let mut out = match *first {
+        "crate" => Vec::new(),
+        "self" | "Self" => module.to_vec(),
+        "super" => {
+            let mut m = module.to_vec();
+            m.pop()?;
+            m
+        }
+        _ => return None,
+    };
+    for s in rest {
+        if *s == "super" {
+            out.pop()?;
+        } else {
+            out.push((*s).to_string());
+        }
+    }
+    Some(out)
+}
+
+/// The names a file's `use` declarations bind within its own crate, each
+/// to the absolute path it names (its item last): `use crate::a::b as c;`
+/// binds `c` to `[a, b]`. A glob and an external crate's path bind
+/// nothing.
+fn uses(code: &str, module: &[String]) -> BTreeMap<String, Vec<String>> {
+    fn expand(prefix: &[&str], tree: &str, out: &mut Vec<(Vec<String>, String)>) {
+        let tree = tree.trim();
+        if let Some(open) = tree.find('{') {
+            let close = tree.rfind('}').unwrap_or(tree.len());
+            let mut p: Vec<&str> = prefix.to_vec();
+            p.extend(
+                tree[..open]
+                    .split("::")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            );
+            let inner = &tree[open + 1..close];
+            let (mut depth, mut from) = (0, 0);
+            for (i, c) in inner.char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    ',' if depth == 0 => {
+                        expand(&p, &inner[from..i], out);
+                        from = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+            expand(&p, &inner[from..], out);
+            return;
+        }
+        let (path, alias) = match tree.split_once(" as ") {
+            Some((p, a)) => (p.trim(), Some(a.trim())),
+            None => (tree, None),
+        };
+        let mut segs: Vec<&str> = prefix.to_vec();
+        segs.extend(path.split("::").map(str::trim).filter(|s| !s.is_empty()));
+        if segs.last() == Some(&"self") {
+            segs.pop();
+        }
+        let Some(last) = segs.last().copied() else {
+            return;
+        };
+        let bound = alias.unwrap_or(last);
+        if last == "*" || bound == "_" {
+            return;
+        }
+        out.push((
+            segs.iter().map(|s| (*s).to_string()).collect(),
+            bound.to_string(),
+        ));
+    }
+    let mut out = Vec::new();
+    for (at, w) in words(code) {
+        if w != "use" {
+            continue;
+        }
+        let from = at + w.len();
+        let Some(end) = code[from..].find(';') else {
+            continue;
+        };
+        expand(&[], &code[from..from + end], &mut out);
+    }
+    out.into_iter()
+        .filter_map(|(segs, bound)| {
+            let segs: Vec<&str> = segs.iter().map(String::as_str).collect();
+            absolute(module, &segs).map(|p| (bound, p))
+        })
+        .collect()
+}
+
+/// The module a call to `name` at byte `at` of `code` names: the path
+/// written before it, its first segment resolved through `uses`, or, with
+/// none written, the module `uses` imports the name from, else the
+/// file's own.
+fn call_module(
+    code: &str,
+    at: usize,
+    name: &str,
+    module: &[String],
+    uses: &BTreeMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    let b = code.as_bytes();
+    let mut segs: Vec<&str> = Vec::new();
+    let mut i = at;
+    while code[..i].ends_with("::") {
+        let end = i - 2;
+        let start = (0..end).rev().take_while(|&j| is_ident(b[j])).last()?;
+        segs.push(&code[start..end]);
+        i = start;
+    }
+    segs.reverse();
+    let Some((first, rest)) = segs.split_first() else {
+        return Some(
+            uses.get(name)
+                .map_or_else(|| module.to_vec(), |p| p[..p.len() - 1].to_vec()),
+        );
+    };
+    let mut m = match uses.get(*first) {
+        Some(p) => p.clone(),
+        None => absolute(module, &[first])?,
+    };
+    for s in rest {
+        if *s == "super" {
+            m.pop()?;
+        } else {
+            m.push((*s).to_string());
+        }
+    }
+    Some(m)
 }
 
 /// The doc comment of the item whose code starts at byte `at` of `code`:
@@ -983,6 +1153,8 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
     let code = code_only(source);
     let lines: Vec<&str> = source.lines().collect();
     let attrs = attributes(&code);
+    let module = module_of(path);
+    let uses = uses(&code, &module);
     let mut out = Vec::new();
     for f in fn_items(&code) {
         let Some((open, close)) = f.body else {
@@ -990,13 +1162,15 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
         };
         let (i, name) = (f.at, f.name);
         let body = &code[open..close];
-        let bw = words(body);
-        let calls = bw
-            .iter()
+        let calls = words(body)
+            .into_iter()
             .filter(|(at, w)| {
                 !body[..*at].ends_with('.') && body[at + w.len()..].trim_start().starts_with('(')
             })
-            .map(|(_, w)| (*w).to_string())
+            .map(|(at, w)| Call {
+                name: w.to_string(),
+                module: call_module(&code, open + at, w, &module, &uses),
+            })
             .collect();
         let head = code[..i].rfind('\n').map_or(0, |p| p + 1);
         let vis = code[head..i].trim();
@@ -1004,6 +1178,7 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
         out.push(Func {
             path: path.to_string(),
             line: line_of(&code, i),
+            module: module.clone(),
             name: name.to_string(),
             public,
             doc: doc_above(&lines, &code, &attrs, i),
@@ -1050,28 +1225,57 @@ fn binding_names(bindings: &str) -> BTreeSet<String> {
 /// Every public function of a safe layer that reaches a binding and does
 /// not link down to it: each binding it calls itself, or, when it calls
 /// none itself, one it reaches through the layer's private functions.
+///
+/// A call reaches the private functions of its name in the module it
+/// resolves to ([`Call`]), so two same-named functions of two modules are
+/// two; one that does not resolve, or resolves to no private function,
+/// reaches every private function of its name.
 fn unlinked(bindings: &BTreeSet<String>, funcs: &[Func]) -> Vec<String> {
-    let private: BTreeMap<&str, &Func> = funcs
-        .iter()
-        .filter(|f| !f.public)
-        .map(|f| (f.name.as_str(), f))
-        .collect();
+    type Key<'f> = (&'f [String], &'f str);
+    let mut private: BTreeMap<Key, Vec<&Func>> = BTreeMap::new();
+    for f in funcs.iter().filter(|f| !f.public) {
+        private
+            .entry((f.module.as_slice(), f.name.as_str()))
+            .or_default()
+            .push(f);
+    }
+    // The private functions a call reaches.
+    let targets = |c: &Call| {
+        let named = private.keys().filter(|(_, n)| *n == c.name).copied();
+        let exact: Vec<Key> = named
+            .clone()
+            .filter(|(m, _)| c.module.as_deref() == Some(*m))
+            .collect();
+        if exact.is_empty() {
+            named.collect()
+        } else {
+            exact
+        }
+    };
+    let binds = |f: &Func| -> BTreeSet<String> {
+        f.calls
+            .iter()
+            .filter(|c| bindings.contains(&c.name))
+            .map(|c| c.name.clone())
+            .collect()
+    };
     // What each private function reaches, to a fixed point.
-    let mut reach: BTreeMap<&str, BTreeSet<String>> = private
+    let mut reach: BTreeMap<Key, BTreeSet<String>> = private
         .iter()
-        .map(|(n, f)| (*n, f.calls.intersection(bindings).cloned().collect()))
+        .map(|(k, fs)| (*k, fs.iter().flat_map(|f| binds(f)).collect()))
         .collect();
     loop {
         let mut grew = false;
-        for (n, f) in &private {
-            let more: BTreeSet<String> = f
-                .calls
+        for (k, fs) in &private {
+            let more: BTreeSet<String> = fs
                 .iter()
-                .filter_map(|c| reach.get(c.as_str()))
+                .flat_map(|f| &f.calls)
+                .flat_map(&targets)
+                .filter_map(|t| reach.get(&t))
                 .flatten()
                 .cloned()
                 .collect();
-            let mine = reach.get_mut(n).unwrap();
+            let mine = reach.get_mut(k).unwrap();
             let before = mine.len();
             mine.extend(more);
             grew |= mine.len() > before;
@@ -1082,12 +1286,8 @@ fn unlinked(bindings: &BTreeSet<String>, funcs: &[Func]) -> Vec<String> {
     }
     let mut failures = Vec::new();
     for f in funcs.iter().filter(|f| f.public) {
-        let direct: Vec<&String> = f.calls.intersection(bindings).collect();
-        let missing: Vec<&String> = direct
-            .iter()
-            .copied()
-            .filter(|b| !links(&f.doc, b))
-            .collect();
+        let direct = binds(f);
+        let missing: Vec<&String> = direct.iter().filter(|b| !links(&f.doc, b)).collect();
         if !missing.is_empty() {
             failures.push(format!(
                 "{}:{}: {} calls {} but its doc comment does not link it; the safe wrapper \
@@ -1109,7 +1309,8 @@ fn unlinked(bindings: &BTreeSet<String>, funcs: &[Func]) -> Vec<String> {
         let via: BTreeSet<&String> = f
             .calls
             .iter()
-            .filter_map(|c| reach.get(c.as_str()))
+            .flat_map(&targets)
+            .filter_map(|t| reach.get(&t))
             .flatten()
             .collect();
         if !via.is_empty() && !via.iter().any(|b| links(&f.doc, b)) {
@@ -1190,6 +1391,53 @@ fn a_wrapper_links_what_it_calls_or_what_its_helper_does() {
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(f[0].starts_with("lib.rs:10: b calls `fb_b`"), "{f:#?}");
     assert!(f[1].starts_with("lib.rs:12: c reaches `fb_b`"), "{f:#?}");
+}
+
+#[test]
+fn same_named_helpers_of_two_modules_are_told_apart() {
+    let bindings =
+        binding_names("unsafe extern \"C\" {\n    pub fn fb_a();\n    pub fn fb_b();\n}\n");
+    let files = [
+        (
+            "x/gpu/src/launch/a/mod.rs",
+            "fn gather() { unsafe { fb_a() } }\n",
+        ),
+        (
+            "x/gpu/src/launch/b.rs",
+            concat!(
+                "fn gather() { unsafe { fb_b() } }\n",
+                "/// [`fb_b`].\npub fn own() { gather() }\n",
+                "/// [`fb_a`].\npub fn own_wrong() { self::gather() }\n",
+                "/// [`fb_a`].\npub fn sibling() { super::a::gather() }\n",
+            ),
+        ),
+        (
+            "x/gpu/src/rdm.rs",
+            concat!(
+                "use crate::launch::b as launch;\n",
+                "use crate::launch::{a::gather as ga, b};\n",
+                "/// [`fb_a`].\npub fn aliased_wrong() { launch::gather() }\n",
+                "/// [`fb_a`].\npub fn renamed() { ga() }\n",
+                "/// [`fb_a`].\npub fn grouped_wrong() { b::gather() }\n",
+                "/// [`fb_a`].\npub fn absolute() { crate::launch::a::gather() }\n",
+            ),
+        ),
+    ];
+    let funcs: Vec<Func> = files.iter().flat_map(|(p, s)| functions(p, s)).collect();
+    let f = unlinked(&bindings, &funcs);
+    assert_eq!(f.len(), 3, "{f:#?}");
+    assert!(
+        f[0].starts_with("x/gpu/src/launch/b.rs:5: own_wrong reaches `fb_b`"),
+        "{f:#?}"
+    );
+    assert!(
+        f[1].starts_with("x/gpu/src/rdm.rs:4: aliased_wrong reaches `fb_b`"),
+        "{f:#?}"
+    );
+    assert!(
+        f[2].starts_with("x/gpu/src/rdm.rs:8: grouped_wrong reaches `fb_b`"),
+        "{f:#?}"
+    );
 }
 
 // ------------------------------------------------ contract-tripping tests
