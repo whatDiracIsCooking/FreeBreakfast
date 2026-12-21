@@ -38,9 +38,10 @@
 //!
 //! **What it holds**, on gpu0: B over every MO pair, `n_aux n_mo²`, and
 //! over the occupied ones; G; τ^x and F^\[x\] of every coordinate,
-//! `3 n_atom n_mo²` each; R^x of every coordinate, `3 n_atom n_aux n_occ²`,
-//! and `R^y Γ` a run of `3 most` coordinates at a time; Γ over the
-//! occupied orbitals, `n_occ⁴`, never past it.
+//! `3 n_atom n_mo²` each; R^x and `R^y Γ` of every coordinate a chunk of
+//! the aux functions at a time, `3 n_atom chunk n_occ²` each, the chunk
+//! sized so that each holds a run of `most` atoms' `3 most n_aux n_occ²`;
+//! Γ over the occupied orbitals, `n_occ⁴`, never past it.
 //!
 //! | C++ (`cpp-final:src/hessian/df_casscf_exy.cpp`) | Rust |
 //! |---|---|
@@ -55,7 +56,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -103,7 +104,7 @@ pub fn fits(dims: &EriDims, n_mo: usize, mem_per_gpu: Option<u64>) -> Status {
 }
 
 /// The dimensions a layout is for: `(n_ao, n_mo, n_core, n_act, n_aux)`,
-/// the atoms and a run's atoms at most.
+/// the atoms and the aux functions a chunk of R takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Shape {
     n: usize,
@@ -112,7 +113,8 @@ struct Shape {
     a: usize,
     q: usize,
     atoms: usize,
-    most: usize,
+    /// The aux functions a chunk of R and `R Γ` takes.
+    chunk: usize,
 }
 
 /// [`Tenants::build`]'s tenants of the caller's step scratch, on gpu0
@@ -152,15 +154,14 @@ pub struct Spans {
 }
 
 /// [`Tenants::rotated`]'s own tenants past [`Spans::new`]'s, on gpu0: B′
-/// over every MO pair, G′, h′, the τ′ stack, Y′ (G̃ before it), the R′
-/// stack (`B′_oo` before it), the V′ stack and C̃_occ.
+/// over every MO pair, G′, h′, the τ′ stack, Y′ (G̃ before it), the V′
+/// stack and C̃_occ. `B′_oo` and R′ take R's room.
 struct RotationSpans {
     b: Span<f64>,
     g: Span<f64>,
     h: Span<f64>,
     tau: Span<f64>,
     y: Span<f64>,
-    r: Span<f64>,
     v: Span<f64>,
     c: Span<f64>,
 }
@@ -172,16 +173,16 @@ struct Rotation<'a> {
     h: DeviceScratch<'a, f64>,
     tau: DeviceScratch<'a, f64>,
     y: DeviceScratch<'a, f64>,
-    r: DeviceScratch<'a, f64>,
     v: DeviceScratch<'a, f64>,
     c: DeviceScratch<'a, f64>,
 }
 
 impl Spans {
     /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of
-    /// the manager of `dims`, `R Γ` taken in runs of at most `most` atoms'
-    /// coordinates: the next tenants of `device` and `pinned`, the step's
-    /// gpu0 layouts.
+    /// the manager of `dims`, R and `R Γ` of every coordinate taken a chunk
+    /// of the aux functions at a time, as many bytes each as a run of `most`
+    /// atoms' coordinates over every one: the next tenants of `device` and
+    /// `pinned`, the step's gpu0 layouts.
     #[debug_requires(
         le!(1, most) && le!(most, n_atom),
         "a run is at least one atom and at most every atom"
@@ -198,6 +199,10 @@ impl Spans {
         let (m, nc, a) = (n_mo, n_core, n_act);
         let o = nc + a;
         let n3 = 3 * n_atom;
+        // R and `R Γ` over every coordinate a chunk of the aux functions
+        // at a time, `3 n_atom chunk n_occ²` each: `3 most n_aux n_occ²`,
+        // a run's, rounded up.
+        let chunk = q.min((most * q).div_ceil(n_atom)).max(1);
         Spans {
             shape: Shape {
                 n,
@@ -206,7 +211,7 @@ impl Spans {
                 a,
                 q,
                 atoms: n_atom,
-                most,
+                chunk,
             },
             d_occ: device.span(o * o),
             gamma_occ: device.span(o.pow(4)),
@@ -221,8 +226,8 @@ impl Spans {
             tau: device.span(n3 * m * m),
             f_tau: device.span(n3 * m * m),
             y: device.span(q * o * m),
-            r: device.span(n3 * q * o * o),
-            r_gamma: device.span(3 * most * q * o * o),
+            r: device.span(n3 * chunk * o * o),
+            r_gamma: device.span(n3 * chunk * o * o),
             v: device.span(n3 * m * o),
             h_tau: device.span(m * o),
             products: device.span(4 * n3 * n3),
@@ -244,9 +249,9 @@ impl Spans {
     /// These spans with [`Tenants::rotated`]'s own laid out past them, the
     /// next tenants of the step's gpu0 device layout: B′ over every MO pair
     /// (`n_aux n_mo²`), G′ (`n_aux n_occ²`), h′, the τ′ stack (`3 n_atom
-    /// n_mo²`), Y′ (`n_aux n_occ n_mo`), the R′ stack (`3 n_atom n_aux
-    /// n_occ²`), the V′ stack (`3 n_atom n_mo n_occ`) and C̃_occ. [`Tenants::build`]
-    /// is the same in either.
+    /// n_mo²`), Y′ (`n_aux n_occ n_mo`), the V′ stack (`3 n_atom n_mo
+    /// n_occ`) and C̃_occ; R′ takes R's room a chunk at a time.
+    /// [`Tenants::build`] is the same in either.
     #[must_use]
     pub fn with_rotation(mut self, device: &mut Layout) -> Spans {
         let Shape {
@@ -265,7 +270,6 @@ impl Spans {
             h: device.span(m * m),
             tau: device.span(n3 * m * m),
             y: device.span(q * o * m),
-            r: device.span(n3 * q * o * o),
             v: device.span(n3 * m * o),
             c: device.span(n * o),
         });
@@ -312,7 +316,6 @@ impl Spans {
                 h: dev(r.h),
                 tau: dev(r.tau),
                 y: dev(r.y),
-                r: dev(r.r),
                 v: dev(r.v),
                 c: dev(r.c),
             }),
@@ -432,6 +435,52 @@ pub(crate) fn occupied_rdms(
             }
         }
     }
+}
+
+/// R^x over the aux functions `[q0, q0 + width)` of every coordinate x
+/// into `r`, `(Q, i, j)` at `x · width n_occ² + Q + width (i + n_occ j)`,
+/// at `shape` `(n_aux, n_mo, n_occ)`: `R^x(Q, i, j) = Σ_p B(Q, p, j)
+/// τ^x(p, i)` summed over `terms`, each a B `(Q, p, r)` at `Q + n_aux (p +
+/// n_mo r)`, a τ stack `n_mo²` a coordinate and the β its product adds
+/// at, an occupied j at a time batched over x.
+///
+/// # Errors
+/// The library's refusal.
+fn occupied_rows(
+    gpu: &GpuResources,
+    ((q, m, o), q0, width): ((usize, usize, usize), usize, usize),
+    terms: &[(&Part<'_, f64>, &Part<'_, f64>, f64)],
+    r: &mut PartMut<'_, f64>,
+) -> Status {
+    let (mm, woo) = (m * m, width * o * o);
+    let n3 = r.len() / woo;
+    // The extents the BLAS takes, within the caller's contracts' i32.
+    let (wi, mi, oi, n3i) = (width as i32, m as i32, o as i32, n3 as i32);
+    for j in 0..o {
+        let (at, to) = (q0 + q * m * j, width * o * j);
+        for (b, tau, beta) in terms {
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_N,
+                wi,
+                oi,
+                mi,
+                1.0,
+                &part(*b, at, b.len() - at),
+                q as i32,
+                0,
+                *tau,
+                mi,
+                mm as i64,
+                *beta,
+                &mut part_mut(r, to, n3 * woo - to),
+                wi,
+                woo as i64,
+                n3i,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 impl Tenants<'_> {
@@ -653,7 +702,7 @@ impl Tenants<'_> {
         into: Connection<'_>,
     ) -> Status {
         let Shape {
-            n, q, atoms, most, ..
+            n, q, atoms, chunk, ..
         } = self.shape;
         let m = n_mo;
         let o = n_core + n_act;
@@ -703,7 +752,7 @@ impl Tenants<'_> {
         let (mut d_ao, mut w_ao) = (whole(d_ao), whole(w_ao));
         // The extents the BLAS takes, each within the contracts' i32.
         let (ni, mi, oi, qi) = (n as i32, m as i32, o as i32, q as i32);
-        let (n3i, mmi, ooi, qooi) = (n3 as i32, mm as i32, oo as i32, qoo as i32);
+        let (n3i, mmi, ooi) = (n3 as i32, mm as i32, oo as i32);
         let c_occ = part(&c, 0, n * o);
         let mut io = home(h_io, "copies'");
 
@@ -774,7 +823,9 @@ impl Tenants<'_> {
         if let Some((k, rot)) = rotation.as_mut() {
             let k = &*k;
             // B′ = B K − K B, `K B_Q` a column r of B at a time as
-            // `slab_r Kᵀ`; G′ = B′_oo Γ through R′'s room; h′ = h K − K h.
+            // `slab_r Kᵀ`; G′ = B′_oo Γ through R's room, which holds
+            // `n_aux n_occ²` (a chunk is at least `n_aux / n_atom`); h′ =
+            // h K − K h.
             gpu.gemm(
                 OP_N,
                 OP_N,
@@ -820,11 +871,23 @@ impl Tenants<'_> {
                 0.0,
                 &rot.b,
                 qi * mi,
-                &mut rot.r,
+                &mut part_mut(&mut r, 0, qoo),
                 qi * oi,
             )?;
             gpu.gemm(
-                OP_N, OP_N, qi, ooi, ooi, 1.0, &rot.r, qi, &gamma_occ, ooi, 0.0, &mut rot.g, qi,
+                OP_N,
+                OP_N,
+                qi,
+                ooi,
+                ooi,
+                1.0,
+                &part(&r, 0, qoo),
+                qi,
+                &gamma_occ,
+                ooi,
+                0.0,
+                &mut rot.g,
+                qi,
             )?;
             gpu.gemm(
                 OP_N, OP_N, mi, mi, mi, 1.0, &h_mo, mi, k, mi, 0.0, &mut rot.h, mi,
@@ -1066,8 +1129,8 @@ impl Tenants<'_> {
         )?;
 
         // 8. E^(2): per x, Y = B τ^x_occ an orbital p of B at a time,
-        //    `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, R^x its occupied
-        //    rows, `V^x = 2 Yᵀ G + 2 h τ^x_occ D`.
+        //    `(Q, i, p)` at `Q + n_aux (i + n_occ p)`, `V^x = 2 Yᵀ G + 2 h
+        //    τ^x_occ D`; R^x, its occupied rows, is taken again below.
         for x in 0..n3 {
             let tau_x = part(&tau, x * mm, mm);
             let mut v_x = part_mut(&mut v, x * m * o, m * o);
@@ -1090,8 +1153,6 @@ impl Tenants<'_> {
                 i64::from(qi * oi),
                 mi,
             )?;
-            gpu.stream()
-                .copy_device(&mut part_mut(&mut r, x * qoo, qoo), &part(&y, 0, qoo))?;
             gpu.gemm(
                 OP_T,
                 OP_N,
@@ -1115,7 +1176,7 @@ impl Tenants<'_> {
             )?;
             if let Some((_, rot)) = rotation.as_mut() {
                 // Y′ = B′ τ^x_occ + B τ′^x_occ, R′^x its occupied rows,
-                // V′^x = 2 Y′ᵀ G + 2 Yᵀ G′ + 2 h τ′^x_occ D + 2 h′ τ^x_occ D.
+                // taken again below; V′^x = 2 Y′ᵀ G + 2 Yᵀ G′ + 2 h τ′^x_occ D + 2 h′ τ^x_occ D.
                 let tau_rot = part(&rot.tau, x * mm, mm);
                 for (b, t, beta) in [
                     (part(&rot.b, 0, q * mm), tau_x, 0.0),
@@ -1141,10 +1202,6 @@ impl Tenants<'_> {
                         mi,
                     )?;
                 }
-                gpu.stream().copy_device(
-                    &mut part_mut(&mut rot.r, x * qoo, qoo),
-                    &part(&rot.y, 0, qoo),
-                )?;
                 let mut v_rot = part_mut(&mut rot.v, x * m * o, m * o);
                 gpu.gemm(
                     OP_T,
@@ -1215,46 +1272,64 @@ impl Tenants<'_> {
                 n3i,
             )?;
         }
-        // `4 ⟨R^x, R^y Γ⟩`; rotated, `4 ⟨R′^x, R^y Γ⟩`, its transpose added below.
-        let r_left = rotation
-            .as_ref()
-            .map_or(part(&r, 0, n3 * qoo), |(_, rot)| part(&rot.r, 0, n3 * qoo));
-        // `4 ⟨R^x, R^y Γ⟩`, `R^y Γ` a run of coordinates y at a time.
-        for y0 in (0..n3).step_by(3 * most) {
-            let width = (3 * most).min(n3 - y0);
-            let wi = width as i32;
+        // `4 ⟨R^x, R^y Γ⟩`, a chunk of the aux functions at a time: every
+        // x's R^x over the chunk, `(Q, i, j)` at `Q + chunk (i + n_occ j)`,
+        // then `R^y Γ`; rotated, `4 ⟨R′^x, R^y Γ⟩`, R′^x over R^x once its
+        // `R^y Γ` is formed, its transpose added below.
+        let dual = (rotation.as_ref())
+            .map(|(_, rot)| (part(&rot.b, 0, q * mm), part(&rot.tau, 0, n3 * mm)));
+        let (b, t) = (part(&b_all, 0, q * mm), part(&tau, 0, n3 * mm));
+        let shape = (q, m, o);
+        for q0 in (0..q).step_by(chunk) {
+            let width = chunk.min(q - q0);
+            let woo = width * oo;
+            let (wi, wooi) = (width as i32, woo as i32);
+            occupied_rows(
+                gpu,
+                (shape, q0, width),
+                &[(&b, &t, 0.0)],
+                &mut part_mut(&mut r, 0, n3 * woo),
+            )?;
             gpu.gemm_strided_batched(
                 OP_N,
                 OP_N,
-                qi,
+                wi,
                 ooi,
                 ooi,
                 1.0,
-                &part(&r, y0 * qoo, width * qoo),
-                qi,
-                i64::from(qooi),
+                &part(&r, 0, n3 * woo),
+                wi,
+                woo as i64,
                 &gamma_occ,
                 ooi,
                 0,
                 0.0,
-                &mut part_mut(&mut r_gamma, 0, width * qoo),
-                qi,
-                i64::from(qooi),
+                &mut part_mut(&mut r_gamma, 0, n3 * woo),
                 wi,
+                woo as i64,
+                n3i,
             )?;
+            if let Some((b_rot, tau_rot)) = &dual {
+                occupied_rows(
+                    gpu,
+                    (shape, q0, width),
+                    &[(b_rot, &t, 0.0), (&b, tau_rot, 1.0)],
+                    &mut part_mut(&mut r, 0, n3 * woo),
+                )?;
+            }
             gpu.gemm(
                 OP_T,
                 OP_N,
                 n3i,
-                wi,
-                qooi,
+                n3i,
+                wooi,
                 4.0,
-                &r_left,
-                qooi,
-                &part(&r_gamma, 0, width * qoo),
-                qooi,
-                0.0,
-                &mut part_mut(&mut products, 3 * nn + y0 * n3, nn - y0 * n3),
+                &part(&r, 0, n3 * woo),
+                wooi,
+                &part(&r_gamma, 0, n3 * woo),
+                wooi,
+                if q0 == 0 { 0.0 } else { 1.0 },
+                &mut part_mut(&mut products, 3 * nn, nn),
                 n3i,
             )?;
         }
