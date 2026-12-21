@@ -4,8 +4,8 @@
 
 use std::fmt::Write as _;
 
+use crate::budget::bytes;
 use crate::budget::ledger::{Column, Ledger, Slab, WORKSPACE, locked};
-use crate::budget::{Kind, bytes};
 
 impl Ledger {
     /// The table: one row per step and column for what the `Output`s hold,
@@ -73,17 +73,7 @@ impl Ledger {
         line(&mut out, "outputs (sum)", &|c| {
             bytes(index(c).map_or(0, |i| outputs[i]))
         });
-        let slab_of = |c: Column| {
-            let (gpu, kind) = match c {
-                Column::Device(gpu) => (gpu, Kind::Device),
-                Column::Pinned(gpu) => (gpu, Kind::Pinned),
-                Column::Heap => return None,
-            };
-            self.slabs
-                .get()?
-                .iter()
-                .find(|s| s.gpu == gpu && s.kind == kind)
-        };
+        let slab_of = |c: Column| self.slabs.get()?.iter().find(|s| s.column == c);
         let slab_cell = |c: Column, f: &dyn Fn(&Slab) -> u64| match slab_of(c) {
             Some(slab) => bytes(f(slab)),
             None => "-".to_owned(),
@@ -160,10 +150,8 @@ impl Ledger {
         );
         if let Some(slabs) = self.slabs.get() {
             for slab in slabs.iter().filter(|s| !s.steps.is_empty()) {
-                let kind = match slab.kind {
-                    Kind::Device => "device",
-                    Kind::Pinned => "pinned",
-                };
+                // The column's own heading, `device 0` or `pinned 0`.
+                let name = index(slab.column).map_or("", |i| columns[i].0.as_str());
                 let bound: Vec<&str> = slab
                     .packed
                     .bound_set
@@ -172,8 +160,7 @@ impl Ledger {
                     .collect();
                 let _ = writeln!(
                     out,
-                    "scratch {kind} {}: packed {}, plain sum {}, lower bound {} ({})",
-                    slab.gpu,
+                    "scratch {name}: packed {}, plain sum {}, lower bound {} ({})",
                     bytes(slab.packed.peak),
                     bytes(slab.packed.sum),
                     bytes(slab.packed.bound),

@@ -32,18 +32,31 @@ enum Column {
     Heap,
 }
 
+impl Column {
+    /// The column of `gpu`'s scratch of `kind`.
+    fn scratch(gpu: usize, kind: Kind) -> Column {
+        match kind {
+            Kind::Device => Column::Device(gpu),
+            Kind::Pinned => Column::Pinned(gpu),
+        }
+    }
+
+    /// A scratch column's gpu and kind: a slab's, a region's, a lease's.
+    fn gpu_kind(self) -> (usize, Kind) {
+        match self {
+            Column::Device(gpu) => (gpu, Kind::Device),
+            Column::Pinned(gpu) => (gpu, Kind::Pinned),
+            Column::Heap => unreachable!("no scratch is declared on the heap"),
+        }
+    }
+}
+
+/// A step's bytes in one column: what its `Output`s hold, or the scratch
+/// it declared.
 #[derive(Clone, Copy, Debug)]
 struct Row {
     step: &'static str,
     column: Column,
-    bytes: u64,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct ScratchRow {
-    step: &'static str,
-    gpu: usize,
-    kind: Kind,
     bytes: u64,
 }
 
@@ -151,10 +164,9 @@ pub(crate) struct Past {
     pub(crate) slab: Option<Box<dyn Any + Send>>,
 }
 
-/// One packed slab: a gpu and kind's scratch.
+/// One packed slab: a device or pinned column's scratch.
 struct Slab {
-    gpu: usize,
-    kind: Kind,
+    column: Column,
     /// The declaring steps, in name order, with their declared bytes and
     /// their offsets in `packed`.
     steps: Vec<(&'static str, u64, u64)>,
@@ -192,7 +204,7 @@ pub struct Ledger {
     sealed: AtomicBool,
     allocations: AtomicU64,
     rows: Mutex<Vec<Row>>,
-    scratch: Mutex<Vec<ScratchRow>>,
+    scratch: Mutex<Vec<Row>>,
     locks: Mutex<Vec<(&'static str, LockId)>>,
     slabs: OnceLock<Vec<Slab>>,
     workspaces: Mutex<Vec<Option<DeviceBuf<u8>>>>,
@@ -569,18 +581,13 @@ impl Ledger {
             .map(|r| r.bytes)
             .sum();
         let added = self.slabs.get().map_or(0, |slabs| {
-            let (gpu, kind) = match column {
-                Column::Device(c) => (c, Kind::Device),
-                Column::Pinned(c) => (c, Kind::Pinned),
-                Column::Heap => return 0,
-            };
             let packed: u64 = (slabs.iter())
-                .filter(|s| s.gpu == gpu && s.kind == kind)
+                .filter(|s| s.column == column)
                 .map(|s| s.packed.peak)
                 .sum();
-            match kind {
-                Kind::Device => packed + WORKSPACE + self.remainder(gpu),
-                Kind::Pinned => packed,
+            match column {
+                Column::Device(gpu) => packed + WORKSPACE + self.remainder(gpu),
+                Column::Pinned(_) | Column::Heap => packed,
             }
         });
         self.counter(column) == charged + added
@@ -663,11 +670,11 @@ impl Ledger {
         let rows = locked(&self.scratch).clone();
         let mut slabs = Vec::new();
         for gpu in 0..self.gpus() {
-            for kind in [Kind::Device, Kind::Pinned] {
-                let mut of: Vec<&ScratchRow> = rows
-                    .iter()
-                    .filter(|r| r.gpu == gpu && r.kind == kind)
-                    .collect();
+            for (column, counter) in [
+                (Column::Device(gpu), &self.device[gpu]),
+                (Column::Pinned(gpu), &self.pinned[gpu]),
+            ] {
+                let mut of: Vec<&Row> = rows.iter().filter(|r| r.column == column).collect();
                 // Name order: the table and the offsets are the same
                 // whatever order the steps declared in.
                 of.sort_by_key(|r| r.step);
@@ -693,14 +700,9 @@ impl Ledger {
                         r.step
                     );
                 }
-                let counter = match kind {
-                    Kind::Device => &self.device[gpu],
-                    Kind::Pinned => &self.pinned[gpu],
-                };
                 counter.fetch_add(packed.peak, Ordering::AcqRel);
                 slabs.push(Slab {
-                    gpu,
-                    kind,
+                    column,
                     steps: of
                         .iter()
                         .zip(&packed.offsets)
@@ -777,7 +779,8 @@ impl Ledger {
             for slab in &mut slabs {
                 if slab.packed.peak > 0 {
                     let peak = usize::try_from(slab.packed.peak).expect("a slab fits the host");
-                    slab.buf = Some(self.take(self.mem(slab.gpu, slab.kind), peak));
+                    let (gpu, kind) = slab.column.gpu_kind();
+                    slab.buf = Some(self.take(self.mem(gpu, kind), peak));
                 }
             }
             for gpu in 0..self.gpus() {
@@ -831,11 +834,12 @@ impl Ledger {
     pub fn regions(&self) -> Vec<RegionInfo> {
         let mut out = Vec::new();
         for slab in self.slabs.get().map_or(&[][..], Vec::as_slice) {
+            let (gpu, kind) = slab.column.gpu_kind();
             for &(step, bytes, offset) in &slab.steps {
                 out.push(RegionInfo {
                     step,
-                    gpu: slab.gpu,
-                    kind: slab.kind,
+                    gpu,
+                    kind,
                     offset,
                     bytes,
                 });
@@ -865,9 +869,10 @@ impl Ledger {
                 .buf
                 .as_ref()
                 .expect("a lease is made on an accepted budget with real bytes");
+            let (gpu, kind) = slab.column.gpu_kind();
             regions.push(LeaseRegion {
-                gpu: slab.gpu,
-                kind: slab.kind,
+                gpu,
+                kind,
                 // In range: `finish` checked every region against its slab.
                 ptr: buf.ptr.wrapping_add(offset as usize),
                 bytes: bytes as usize,
