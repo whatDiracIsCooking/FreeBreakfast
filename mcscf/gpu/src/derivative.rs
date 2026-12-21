@@ -33,7 +33,7 @@
 //! | `F^I^x = Cᵀ (h^x + J^x[D_c] − ½ K^x[D_c]) C` | [`EriManager::jk_derivative`] at `(C_core, None)` |
 //! | `F^A^x = Cᵀ (J^x[D_a] − ½ K^x[D_a]) C` | [`EriManager::jk_derivative`] at `(C_act, ½ C_act γ)` |
 //! | `A^x_pt = Σ_uvw (pu\|vw)^x Γ_tuvw`, `(tu\|vw)^x` | [`EriManager::transform_derivative`] over (C, C_act), in its half gauge `(pq\|rs)^x = B^xᵀ B + Bᵀ B^x`, against B over (C, C_act) ([`EriManager::transform`]) and `Y = B_aa Γ` by gemms on gpu0 |
-//! | `F^I[τ] = τ F^I + F^I τ + Cᵀ G[dD_c] C`, F^A\[τ\] alike | one [`EriManager::build_jk`] pass a coordinate of the two densities `dD_c = L_c C_occᵀ + C_occ L_cᵀ`, `L_c = [2 C τ_core, 0]`, and dD_a, `L_a = [0, C τ_act γ]`, `G = J − ½ K` |
+//! | `F^I[τ] = τ F^I + F^I τ + Cᵀ G[dD_c] C`, F^A\[τ\] alike | [`EriManager::build_jk`] passes over the run's coordinates a block at a time, the widest block whose pass [`EriManager::pass_width`] holds, each coordinate's two densities `dD_c = L_c C_occᵀ + C_occ L_cᵀ`, `L_c = [2 C τ_core, 0]`, and dD_a, `L_a = [0, C τ_act γ]`, `G = J − ½ K` |
 //! | `A[τ] = τ Q + Σ_avw (pa\|vw) R1 + 2 Σ_uaw (pu\|aw) R2` | the host, from ppaa and papa: `Q = F_act − F^I_act γ`, `R1_avw,t = Σ_u τ_au Γ_tuvw`, `R2_uaw,t = Σ_v τ_av Γ_tuvw`; `n_mo² n_act³` a coordinate |
 //! | F^\[x\], F̃^x | the host: core columns `2 (F^I + F^A)`, active `F^I γ + A` |
 //! | H̃^x | the host: `E_core = Σ_i (h̃_ii + F̃^I_ii)`, `h̃ = h^x + τ h + h τ`, h_eff the active block of F̃^I, `(tu\|vw)~ = (tu\|vw)^x + Σ_a τ_a· (a·\|··)` on each index from ppaa, 8-fold symmetrized; one sigma of the roots a coordinate on gpu0 |
@@ -192,7 +192,8 @@ const ZERO: usize = 9;
 /// [`Tenants::run`]'s tenants of the caller's step scratch on gpu0: the
 /// manager's records past what the caller laid out before, then the run's
 /// AO and MO stacks, the derivative slab, B and its Γ products, the τ
-/// pass's factors and sums, and the sigma's products and scratch on the
+/// passes' factors (a run's coordinates' each) and a pair of sums a
+/// coordinate, and the sigma's products and scratch on the
 /// device; the uploads', the transform's and each read's host end and the
 /// host's work pinned.
 pub struct Spans {
@@ -212,7 +213,7 @@ pub struct Spans {
     square: Span<f64>,
     h_mo: Span<f64>,
     factors: [Span<f64>; 2],
-    sums: [Span<f64>; 2],
+    sums: Vec<[Span<f64>; 2]>,
     products: Span<f64>,
     sigma_scratch: Span<f64>,
     h_up: Span<f64>,
@@ -330,8 +331,10 @@ impl Spans {
             half: device.span(n * m),
             square: device.span(n * n),
             h_mo: device.span(m * m),
-            factors: std::array::from_fn(|_| device.span(n * o)),
-            sums: std::array::from_fn(|_| device.span(n * n)),
+            factors: std::array::from_fn(|_| device.span(w * n * o)),
+            sums: (0..w)
+                .map(|_| std::array::from_fn(|_| device.span(n * n)))
+                .collect(),
             products: device.span(dim * n_roots),
             sigma_scratch: device.span(sigma.scratch_len(CiLayout::Full)),
             h_up: pinned.span(w * n * n),
@@ -401,7 +404,7 @@ impl Spans {
             square: dev(self.square),
             h_mo: dev(self.h_mo),
             factors: self.factors.map(dev),
-            sums: self.sums.map(dev),
+            sums: (self.sums.into_iter()).map(|s| s.map(dev)).collect(),
             products: dev(self.products),
             sigma_scratch: dev(self.sigma_scratch),
             h_up: pin(self.h_up),
@@ -442,7 +445,7 @@ pub struct Tenants<'a> {
     square: DeviceScratch<'a, f64>,
     h_mo: DeviceScratch<'a, f64>,
     factors: [DeviceScratch<'a, f64>; 2],
-    sums: [DeviceScratch<'a, f64>; 2],
+    sums: Vec<[DeviceScratch<'a, f64>; 2]>,
     products: DeviceScratch<'a, f64>,
     sigma_scratch: DeviceScratch<'a, f64>,
     h_up: Option<PinnedScratch<'a, f64>>,
@@ -984,7 +987,10 @@ impl Tenants<'_> {
     /// under the caller's, are its pieces in order: `to MO`, `jk
     /// derivative`, `b derivative` and `g of tau` (stages over gpu0's
     /// stream, each holding its manager calls' rows), `reads`, then the
-    /// host's `assembly` and a coordinate's `sigma`.
+    /// host's `assembly` and a coordinate's `sigma`. `g of tau` is
+    /// `⌈3 s / k⌉` [`EriManager::build_jk`] passes for the run's `s` atoms,
+    /// `k` the most coordinates whose `2 k` densities a pass of the ERI
+    /// buffer holds ([`EriManager::pass_width`]); [`least`] holds `k = 1`.
     ///
     /// # Errors
     /// The manager calls' (`Unsupported` for a basis past the derivative
@@ -1242,17 +1248,19 @@ impl Tenants<'_> {
 
         stage.end([held.gpu(GPU0).stream()])?;
 
-        // 4. G[dD_c] and G[dD_a] of τ^x, one pass of two densities a
-        // coordinate against C_occ.
+        // 4. G[dD_c] and G[dD_a] of τ^x, a block of coordinates' two
+        // densities each against C_occ a pass: every coordinate's factors
+        // first, then the widest block the ERI buffer holds a pass of.
         let stage = scope!("g of tau");
         let c_occ = part(&c, 0, n * o);
-        for x in 0..w {
-            {
-                let gpu = held.gpu(GPU0);
+        let no = n * o;
+        {
+            let gpu = held.gpu(GPU0);
+            let [l_core, l_act] = &mut *factors;
+            gpu.stream().zero(&mut part_mut(l_core, 0, w * no))?;
+            gpu.stream().zero(&mut part_mut(l_act, 0, w * no))?;
+            for x in 0..w {
                 let tau_x = part(&*tau, x * m2, m2);
-                let [l_core, l_act] = &mut *factors;
-                gpu.stream().zero(l_core)?;
-                gpu.stream().zero(l_act)?;
                 if nc > 0 {
                     gpu.gemm(
                         OP_N,
@@ -1266,7 +1274,7 @@ impl Tenants<'_> {
                         &tau_x,
                         mi,
                         0.0,
-                        &mut part_mut(l_core, 0, n * nc),
+                        &mut part_mut(l_core, x * no, n * nc),
                         ni,
                     )?;
                 }
@@ -1297,46 +1305,65 @@ impl Tenants<'_> {
                     &gamma,
                     ai,
                     0.0,
-                    &mut part_mut(l_act, n * nc, n * a),
+                    &mut part_mut(l_act, x * no + n * nc, n * a),
                     ni,
                 )?;
             }
-            let [l_core, l_act] = &*factors;
-            let [s_core, s_act] = &mut *sums;
-            manager.build_jk(
-                dims,
-                bases.0,
-                held,
-                (
-                    &[
-                        Density::Shared(part(l_core, 0, n * o), c_occ, o),
-                        Density::Shared(part(l_act, 0, n * o), c_occ, o),
-                    ],
-                    false,
-                ),
-                &mut [
-                    JkSum {
-                        j: &[1.0, 0.0],
-                        k: &[-0.5, 0.0],
-                        into: part_mut(s_core, 0, n2),
-                    },
-                    JkSum {
-                        j: &[0.0, 1.0],
-                        k: &[0.0, -0.5],
-                        into: part_mut(s_act, 0, n2),
-                    },
-                ],
-            )?;
+        }
+        let [l_core, l_act] = &*factors;
+        // Coordinate x's core density at 2 x and active one at 2 x + 1.
+        let densities: Vec<Density<'_>> = (0..w)
+            .flat_map(|x| [l_core, l_act].map(|l| Density::Shared(part(l, x * no, no), c_occ, o)))
+            .collect();
+        // The widest block whose pass the ERI buffer holds; at none, a
+        // block of one, the pass `least` holds, which the pass refuses
+        // itself where the buffer is under it.
+        let k = (1..=w)
+            .rev()
+            .find(|&k| {
+                manager
+                    .pass_width(dims, &densities[..2 * k], 2 * k, false)
+                    .is_some()
+            })
+            .unwrap_or(1);
+        let mut passes = 0;
+        for block in (0..w).step_by(k) {
+            let x_end = (block + k).min(w);
+            let d = &densities[2 * block..2 * x_end];
+            // Sum i weighs density i alone: its J − ½ K.
+            let unit = |i: usize, scale: f64| -> Vec<f64> {
+                (0..d.len())
+                    .map(|j| if j == i { scale } else { 0.0 })
+                    .collect()
+            };
+            let weights: Vec<(Vec<f64>, Vec<f64>)> = (0..d.len())
+                .map(|i| (unit(i, 1.0), unit(i, -0.5)))
+                .collect();
+            let mut jk_sums: Vec<JkSum<'_, '_>> = (sums[block..x_end].iter_mut())
+                .flat_map(|pair| pair.each_mut().map(|s| part_mut(s, 0, n2)))
+                .zip(&weights)
+                .map(|(into, (j, k))| JkSum { j, k, into })
+                .collect();
+            manager.build_jk(dims, bases.0, held, (d, false), &mut jk_sums)?;
+            passes += 1;
+        }
+        log::debug!(
+            "the CASSCF derivative: τ^x of the run's {w} coordinates in {passes} J/K passes of \
+             at most {k}"
+        );
+        {
             let gpu = held.gpu(GPU0);
-            for (sum, into) in [(&*s_core, &mut *gc), (&*s_act, &mut *ga)] {
-                to_mo(
-                    gpu,
-                    (n, m),
-                    (&c, sum),
-                    half,
-                    (1.0, 0.0),
-                    &mut part_mut(into, x * m2, m2),
-                )?;
+            for (x, [s_core, s_act]) in sums.iter().take(w).enumerate() {
+                for (sum, into) in [(s_core, &mut *gc), (s_act, &mut *ga)] {
+                    to_mo(
+                        gpu,
+                        (n, m),
+                        (&c, sum),
+                        half,
+                        (1.0, 0.0),
+                        &mut part_mut(into, x * m2, m2),
+                    )?;
+                }
             }
         }
 

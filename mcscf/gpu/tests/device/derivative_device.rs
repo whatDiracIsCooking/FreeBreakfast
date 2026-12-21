@@ -37,6 +37,10 @@
 //!   {0} and {1, 2} against one run of every atom, every stack within
 //!   1e-12 of its largest element: the same sums, but for the passes'
 //!   order.
+//! - **A run's τ is one pass**: at the default ERI buffer a block of every
+//!   coordinate of a run holds its `2 · 3 s` densities, so each run grows
+//!   `EriManager::passes` by exactly one, where a pass a coordinate took
+//!   `3 s` (#3231).
 
 #![allow(
     clippy::disallowed_macros,
@@ -392,6 +396,8 @@ struct ProbeOutput {
     strings_staging: Option<PinnedBuf<u64>>,
     slab: Vec<f64>,
     got: Vec<CaseGot>,
+    /// Each run's atoms and the J/K passes it took.
+    passes: Vec<(Range<usize>, usize)>,
 }
 
 fn ci_dim(s: &Shared) -> usize {
@@ -579,6 +585,7 @@ impl Step<Run> for Probe {
             strings_staging: Some(budget.pinned(0, strings)),
             slab: vec![f64::NAN; q * a * m],
             got: Vec::new(),
+            passes: Vec::new(),
         })
     }
 
@@ -703,6 +710,7 @@ impl Step<Run> for Probe {
                             rhs_theta: &mut theta[at(per[3])],
                             hamiltonian: &mut ham[at(per[4])],
                         };
+                        let before = manager.passes();
                         tenants.run(
                             manager,
                             (&s.dims, (&s.basis, &s.aux)),
@@ -714,6 +722,7 @@ impl Step<Run> for Probe {
                             &point,
                             &mut stacks,
                         )?;
+                        out.passes.push((atoms.clone(), manager.passes() - before));
                     }
                     let [fock, rhs_orbital, rhs_ci, rhs_theta, hamiltonian] = whole;
                     let g = Got {
@@ -1285,5 +1294,13 @@ fn the_derivatives_are_the_fixtures() {
                 check(&format!("{name} two runs' {what}"), two, one, RUNS_BAR);
             }
         }
+    }
+    // A run's τ passes.
+    for (atoms, passes) in &plan.output(Probe).passes {
+        println!(
+            "run {atoms:?}: {passes} J/K passes for its {} coordinates",
+            3 * atoms.len()
+        );
+        assert_eq!(*passes, 1, "run {atoms:?}: τ took {passes} J/K passes");
     }
 }
