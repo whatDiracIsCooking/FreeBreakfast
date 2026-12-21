@@ -26,7 +26,7 @@
 //!
 //! Every case is a chain to the Hessian, slow (`docs/testing.md`, "Slow
 //! cases"): the one-root SC takes about 9 s on the RTX 3080, past the push
-//! gate's ~2 s for a case of its own, and each case names its fast
+//! gate's ~1.5 s for a case of its own, and each case names its fast
 //! representative in `nevpt2_hessian_device.rs`.
 
 #![allow(

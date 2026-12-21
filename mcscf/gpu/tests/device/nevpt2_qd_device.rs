@@ -73,11 +73,11 @@
 //! `h8_ring_sto3g_sa3` (from `h8_ring_sto3g`), SC and PC, against each
 //! case's directional Richardson values. Converted from `fb-steps`'
 //! `qd_nevpt2_gradient_device.rs`, which keeps the H₈ ring's chain run.
-//! The skew SA3's and β = 10's below are slow (`docs/testing.md`, "Slow
-//! cases"): each returns at once under `FREE_BREAKFAST_FAST_TESTS`, the
-//! ring's SA3 and β = 3's the gate's; so are the open-shell doublet's SA3
-//! and the frozen core's at SC beside PC, their `_pc` cases the gate's
-//! (#3911).
+//! The skew SA3's, β = 3's and β = 10's below are slow (`docs/testing.md`,
+//! "Slow cases"): each returns at once under `FREE_BREAKFAST_FAST_TESTS`,
+//! the ring's SA3 the gate's; so are the open-shell doublet's SA3 and the
+//! frozen core's at SC beside PC, their `_pc` cases the gate's (#3911,
+//! #4148).
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):
 //!
