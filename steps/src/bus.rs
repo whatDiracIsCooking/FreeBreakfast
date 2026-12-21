@@ -42,6 +42,7 @@ use crate::steps::cubic::CubicOutput;
 use crate::steps::cubic_response::CubicResponseOutput;
 use crate::steps::densities::DensitiesOutput;
 use crate::steps::df_cubic::DfCubicOutput;
+use crate::steps::eom::left::EomLeftOutput;
 use crate::steps::eom::{EomOutput, EomStep};
 use crate::steps::eri::EriStep;
 use crate::steps::eri::options::EriMode;
@@ -1024,6 +1025,7 @@ pub struct MainBus {
     pub(crate) ccsd_density: Slot<CcsdDensityOutput>,
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
     pub(crate) eom: Slot<EomOutput>,
+    pub(crate) eom_left: Slot<EomLeftOutput>,
     pub(crate) casscf_response: Slot<CasscfResponseOutput>,
     pub(crate) nac: Slot<NacOutput>,
     pub(crate) casscf_hessian_response: Slot<CasscfHessianResponseOutput>,
@@ -1226,6 +1228,7 @@ impl MainBus {
             ccsd_density: Slot::new(),
             ccsd_response: Slot::new(),
             eom: Slot::new(),
+            eom_left: Slot::new(),
             casscf_response: Slot::new(),
             nac: Slot::new(),
             casscf_hessian_response: Slot::new(),

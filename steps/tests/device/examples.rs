@@ -3043,9 +3043,10 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: none now, the NEVPT2 Hessian's three
-/// steps' `load` and `write` set by `examples/nevpt2_hessian.toml` (#4050).
-const EXAMPLE_TO_COME: [&str; 0] = [];
+/// does, when its entry is dropped: `[eom_left]`'s `load` and `write`,
+/// which `examples/eom_ccsd_properties.toml` sets (#3491); the NEVPT2
+/// Hessian's three steps' are set by `examples/nevpt2_hessian.toml` (#4050).
+const EXAMPLE_TO_COME: [&str; 2] = ["eom_left.load", "eom_left.write"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

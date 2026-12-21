@@ -22,7 +22,7 @@ impl Context<'_> {
     /// orbitals `c_mo`, each `n_mo × n_mo` column-major on gpu0, read into
     /// `work.h`, `n_mo × n_mo` and symmetric, so row-major as the density
     /// phase takes it.
-    pub(super) fn h_mo_into(
+    pub(crate) fn h_mo_into(
         &self,
         gpu: &GpuResources,
         (core_h, c_mo): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
@@ -44,7 +44,7 @@ impl Context<'_> {
 
     /// The dress phase at `t1` on every GPU, its batches dealt, into the
     /// host slabs, then F̃ on the host and `B̃_vv` exchanged.
-    pub(super) fn dress(
+    pub(crate) fn dress(
         &self,
         (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
         on: &mut [OnGpu<'_>],
@@ -93,7 +93,7 @@ impl Context<'_> {
     /// `B_ov` up, `(ia|jb)`, the converged amplitudes up over the start's
     /// MP2 ones, `u` and `λ = t`; then on gpu0 Φ, read, and on every GPU
     /// F̃'s blocks with `F′ = F̃ ∓ Φ` up.
-    pub(super) fn start(
+    pub(crate) fn start(
         &self,
         gpus: &mut [&mut GpuResources],
         on: &mut [OnGpu<'_>],

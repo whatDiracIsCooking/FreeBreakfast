@@ -312,7 +312,7 @@ scf ─ mo_store ─ ccsd ─ eom ─ ccsd_lambda ─ eom_left ─ eom_transitio
 | Step | What it does | Its `Output` | Built by |
 |---|---|---|---|
 | `eom` | Reads `scf` (the orbital energies the dress and the preconditioner take), `mo_store` and `ccsd`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases": its body `fb_cc::eom::solve::solve`, over the right sigma's turn `fb_cc::eom::solve::Sigma`, the step its layout, carve and files | ω, R1 and R2 a root; the residual norms; the iterations | #3489 (the right sigma's turn), #3546 (the step), #3676 (the solve into `fb-cc`) |
-| `eom_left` | Reads `ccsd`, `eom` and `mo_store`. The Davidson over the left sigma from each R_k, then `L_k·R_k = 1`, a degenerate group biorthonormalised; a left ω off the right one by more than `10 × [eom] tolerance` is an error naming the root | L1 and L2 a root, the left ω, the largest `\|L_j·R_k\|`, j ≠ k | #3490 |
+| `eom_left` | Reads `scf` and `core_hamiltonian` (h in the orbitals, which g1 reads, as `ccsd_lambda` does), `mo_store`, `ccsd` and `eom`. The Davidson over the left sigma from each R_k, then `L_k·R_k = 1`, a degenerate group biorthonormalised; a left ω off the right one by more than `10 × [eom] tolerance` is an error naming the root: its body `fb_cc::eom::left::solve` over the left sigma's turn `fb_cc::eom::left::Sigma`, then `fb_cc::eom::left::biorthonormalize` | L1 and L2 a root, the left ω, the pairings `L_j·R_k` and their largest, j ≠ k | #3490 |
 | `eom_transition` | Reads `scf`, `ccsd`, `ccsd_lambda`, `eom` and `eom_left`. The two densities a root on gpu0, the moments and f on the host | M_0k, M_k0 and f a root | #3491 |
 
 By [`step.md`](step.md), "The four rules": the step `eom` is
@@ -355,7 +355,8 @@ Setup refuses, each before anything is allocated:
   `[ccsd] mem_per_gpu` and the bytes.
 - **A subspace past gpu0's cap**, refused by the plan naming `[eom]
   space` and its bytes; `--budget-only` says so before the SCF.
-- **`properties = true`** is `Unsupported`, naming it, until #3491.
+- **`properties = true`** plans `eom_left` alone until #3491 plans
+  `ccsd_lambda` and `eom_transition` with it.
 
 `[ccsd]` tightens nothing for EOM by itself: ω is first order in the
 amplitudes' error, so the cases set `[ccsd] amplitude_tolerance` 1e-10
@@ -381,10 +382,14 @@ Nothing past `o² v²` and `n_aux n_mo²` is held, as for the amplitudes.
 vectors, `eom_r1.npy` (`roots × o × v`) and `eom_r2.npy`
 (`roots × o × o × v × v`, `t2`'s order a root), are written under `[eom]
 write = true`; with `load` the step reads them and `eom.json`'s ω with no
-iteration ([`step_files.md`](step_files.md), "Files"). `eom_left`'s and
-`eom_transition`'s files, and whether f joins `eom.json` or a file of the
-transition step's own, are #3490's and #3491's, by
-[`step_files.md`](step_files.md).
+iteration ([`step_files.md`](step_files.md), "Files"). `eom_left`'s,
+off by default as an intermediate's and written under `[eom_left] write =
+true`, are `eom_left.json`, each root's left `omega`, `omega_ev` and
+`residual_norm`, the pairings `overlaps` (`roots × roots`, `L_j·R_k` a row
+j), their `largest_overlap`, j ≠ k, and the solve's `iterations`, and the
+vectors `eom_l1.npy` and `eom_l2.npy` in the right vectors' shapes;
+`[eom_left] load` reads all three. Whether f joins `eom.json` or a file of
+the transition step's own is #3491's, by [`step_files.md`](step_files.md).
 
 ## The bars
 
@@ -481,6 +486,6 @@ sigma, `eom` whole and a root, `eom_left` and `eom_transition` beside the
 | The transition densities | `cc/gpu/src/eom/transition.rs` | #3488 |
 | The right sigma's turn over every GPU, and the solve | `cc/gpu/src/eom/solve.rs` and its `cut` and `sigma` (moved from `fb-steps`' `steps/src/steps/eom/{solve,right}.rs` by #3676) | #3489, #3546 |
 | `[eom]`, the `eom` step, its files and the example | `fb-steps`, `steps/src/steps/eom/`, `examples/eom_ccsd.toml` | #3546 |
-| `eom_left` | `steps/src/steps/eom/left.rs` | #3490 |
+| `eom_left`, the left solve and the biorthonormalisation | `steps/src/steps/eom/left.rs`, over `cc/gpu/src/eom/left.rs` | #3490 |
 | `eom_transition`, `[eom] properties` | `steps/src/steps/eom/transition.rs`, `examples/eom_ccsd_properties.toml` | #3491 |
 | What it measured | "Measured" on this page | #3492 |

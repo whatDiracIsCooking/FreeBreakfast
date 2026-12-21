@@ -26,6 +26,19 @@
 //! summary, as `common::misses` reads it. The switch's own bars,
 //! `g(L) − g(0)` and zero at `L = 0`, are this crate's `tests/lambda_device.rs`'
 //! and `tests/density_device.rs`'.
+//!
+//! **The adjoint** (`docs/eom_ccsd.md`, "The left sigma", "The bars",
+//! #3490): `⟨L, A R⟩ = ⟨L A, R⟩` at the script's probe pairs, A R by the
+//! right sigma's turn over every GPU ([`fb_cc::eom::solve::Sigma`]) and
+//! L A by the left sigma's ([`fb_cc::eom::left::Sigma`]), each a step of
+//! a bus of two on GPU 0, the fixture's h handed to the left sigma as the
+//! core Hamiltonian with the identity for the orbitals. **The bar, 1e-10
+//! of `‖L‖ ‖A R‖ + ‖L A‖ ‖R‖`**: the two sides are the same sums in two
+//! contraction orders, each at the tree's B, so B's own error cancels and
+//! what is left is the two turns' rounding, sums of at most `n_aux`, `o v`
+//! and `v²` products at ε each, over the pairing's `o v + o² v²` terms,
+//! of the products' scale; the scale and not the pairing itself, since
+//! the probes' pairing cancels to some 1e-3 of it (#3700).
 
 #![allow(
     clippy::disallowed_macros,
@@ -35,15 +48,26 @@
 
 mod common;
 
-use common::{case, dims, dress, flat, h_mo, left_probes, misses, store, turn_blocks};
+use std::sync::Arc;
+
+use common::{case, dims, dress, flat, h_mo, left_probes, misses, probes, store, turn_blocks};
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::dress::DressPhase;
+use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
+use fb_cc::ccsd::lambda;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_cc::eom::{left, solve};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, Span,
+};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, GpuStreams, Held, Locks, Placement, Slot, Step, StepStreams, View,
+};
 
 /// The bar, relative.
 const BAR: f64 = 1e-10;
@@ -232,4 +256,325 @@ fn the_left_sigma_matches_the_dense_scripts() {
     assert!(miss1 <= BAR, "σ1: {miss1:e}");
     let worst = misses2.iter().fold(0.0, |m: f64, x| m.max(*x));
     assert!(worst <= BAR, "σ2: {worst:e}");
+}
+
+/// The adjoint's bar, of `‖L‖ ‖A R‖ + ‖L A‖ ‖R‖`.
+const ADJOINT: f64 = 1e-10;
+
+/// What both sigmas read: the cut, the MO store, the orbital energies,
+/// the amplitudes, h in the orbitals and the probe pairs, each `[X2, X1]`.
+struct Fixture {
+    cut: Cut,
+    eps: Vec<f64>,
+    store: [Vec<f64>; 3],
+    t1: Vec<f64>,
+    t2: Vec<f64>,
+    h: Vec<f64>,
+    r: Vec<f64>,
+    l: Vec<f64>,
+}
+
+struct Pair {
+    ledger: Ledger,
+    locks: Locks,
+    fixture: Fixture,
+    right: Slot<Applied<solve::Work>>,
+    left: Slot<Applied<lambda::Work>>,
+}
+
+impl Bus for Pair {
+    type Shared = Fixture;
+    fn shared(&self) -> &Fixture {
+        &self.fixture
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// A sigma's result on the host and its turn's host buffers.
+struct Applied<W> {
+    sigma: Vec<f64>,
+    work: W,
+}
+
+/// The ring stream of each GPU of `streams`.
+fn rings_of(streams: &StepStreams) -> Result<Vec<&ForkStream>> {
+    (streams.gpus().iter())
+        .map(|its: &GpuStreams| its.streams().first())
+        .collect::<Option<_>>()
+        .ok_or_else(|| Error::config("a sigma has a ring stream a GPU"))
+}
+
+/// Beside a sigma's tenants on gpu0: the vector in and σ out, `n` each,
+/// h and the orbitals, `m` each, and one pinned host end for them all.
+fn extra(device: &mut Layout, pinned: &mut Layout, n: usize, m: usize) -> [Span<f64>; 5] {
+    [
+        device.span(n),
+        device.span(n),
+        device.span(m),
+        device.span(m),
+        pinned.span(n.max(m)),
+    ]
+}
+
+/// The right sigma's phases at the widest cut.
+fn right_phases(c: &Cut) -> solve::Phases {
+    solve::Phases::new(c, u64::MAX).unwrap()
+}
+
+/// The left sigma's phases at the widest cut.
+fn left_phases(c: &Cut) -> lambda::Phases {
+    left::homogeneous(c, u64::MAX).unwrap()
+}
+
+/// `n_mo²`.
+fn mo2(c: &Cut) -> usize {
+    (c.f + c.o + c.v).pow(2)
+}
+
+/// The right sigma's layout with [`extra`]'s after it.
+fn right_layout(c: &Cut) -> (solve::Tenants, [Span<f64>; 5]) {
+    let mut t = solve::tenants(c, &right_phases(c));
+    let x = extra(&mut t.device, &mut t.pinned, c.column(), mo2(c));
+    (t, x)
+}
+
+/// The left sigma's layout with [`extra`]'s after it.
+fn left_layout(c: &Cut) -> (lambda::Tenants, [Span<f64>; 5]) {
+    let mut t = lambda::layout_of(c, &left_phases(c), 0);
+    let x = extra(&mut t.device, &mut t.pinned, c.column(), mo2(c));
+    (t, x)
+}
+
+/// `A R` at the probe R.
+#[derive(Clone, Copy)]
+struct Right;
+
+/// `L A` at the probe L.
+#[derive(Clone, Copy)]
+struct Left;
+
+impl Step<Pair> for Right {
+    const NAME: &'static str = "right sigma";
+    const STREAMS: usize = 1;
+    type Output = Applied<solve::Work>;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Pair) -> &Slot<Self::Output> {
+        &bus.right
+    }
+
+    fn placement(_: &Fixture) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(f: &Fixture, budget: &Budget<'_>) -> Result<Self::Output> {
+        let (t, _) = right_layout(&f.cut);
+        budget.scratch(0, Kind::Device, t.device.bytes());
+        budget.scratch(0, Kind::Pinned, t.pinned.bytes());
+        budget.locks([LockId::Gpu(0)]);
+        let p = right_phases(&f.cut);
+        Ok(Applied {
+            sigma: Vec::new(),
+            work: solve::Work::budget(solve::Work::lens(&f.cut, &p), budget),
+        })
+    }
+
+    fn compute(
+        out: &mut Self::Output,
+        view: &View<'_, Pair, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let f = view.shared();
+        let (c, p) = (f.cut, right_phases(&f.cut));
+        let (_, [x, s, _, _, host]) = right_layout(&c);
+        let (mut x, mut s) = (scratch.device(0, x), scratch.device(0, s));
+        let mut host = scratch.pinned(0, host);
+        host[..f.r.len()].copy_from_slice(&f.r);
+        let host = held.gpu(0).stream().upload(&mut x, host)?.sync()?;
+        let gpus = vec![solve::tenants(&c, &p).carve(scratch, 0)];
+        let zero = solve::tenants(&c, &p).carve_gpu0(scratch);
+        let ctx = solve::Context {
+            cut: c,
+            phases: p,
+            eps: &f.eps,
+            store: [&f.store[0], &f.store[1], &f.store[2]],
+            t1: &f.t1,
+            t2: &f.t2,
+        };
+        let rings = rings_of(streams)?;
+        let mut sigma = solve::Sigma::new(&ctx, (gpus, zero), &mut out.work);
+        sigma.start(held, &rings)?;
+        sigma.apply(held, &rings, &x, &mut s)?;
+        let host = held.gpu(0).stream().download(host, &s)?.sync()?;
+        out.sigma = host[..c.column()].to_vec();
+        Ok(())
+    }
+
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Pair, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Pair, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+impl Step<Pair> for Left {
+    const NAME: &'static str = "left sigma";
+    const STREAMS: usize = 1;
+    type Output = Applied<lambda::Work>;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Pair) -> &Slot<Self::Output> {
+        &bus.left
+    }
+
+    fn placement(_: &Fixture) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(f: &Fixture, budget: &Budget<'_>) -> Result<Self::Output> {
+        let (t, _) = left_layout(&f.cut);
+        budget.scratch(0, Kind::Device, t.device.bytes());
+        budget.scratch(0, Kind::Pinned, t.pinned.bytes());
+        budget.locks([LockId::Gpu(0)]);
+        let p = left_phases(&f.cut);
+        Ok(Applied {
+            sigma: Vec::new(),
+            work: lambda::Work::budget(lambda::Work::lens(&f.cut, &p), budget),
+        })
+    }
+
+    fn compute(
+        out: &mut Self::Output,
+        view: &View<'_, Pair, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let f = view.shared();
+        let (c, p) = (f.cut, left_phases(&f.cut));
+        let (n, m) = (c.column(), mo2(&c));
+        let (_, [x, s, core, orbitals, host]) = left_layout(&c);
+        let (mut x, mut s) = (scratch.device(0, x), scratch.device(0, s));
+        let (mut core, mut orbitals) = (scratch.device(0, core), scratch.device(0, orbitals));
+        let mut host = scratch.pinned(0, host);
+        let stream = held.gpu(0).stream();
+        host[..n].copy_from_slice(&f.l);
+        let mut host = stream.upload(&mut x, host)?.sync()?;
+        // h is symmetric, so its row-major layout is the column-major one.
+        host[..m].copy_from_slice(&f.h);
+        let mut host = stream.upload(&mut core, host)?.sync()?;
+        let mo = c.f + c.o + c.v;
+        host[..m].fill(0.0);
+        (0..mo).for_each(|p| host[p * (mo + 1)] = 1.0);
+        let host = stream.upload(&mut orbitals, host)?.sync()?;
+        let on = vec![lambda::gpu_of(scratch, 0, left_layout(&c).0)];
+        let zero = lambda::gpu0_of(scratch, left_layout(&c).0);
+        let ctx = left::Context {
+            cut: c,
+            phases: p,
+            eps: &f.eps,
+            store: [&f.store[0], &f.store[1], &f.store[2]],
+            t1: &f.t1,
+            t2: &f.t2,
+        };
+        let rings = rings_of(streams)?;
+        let mut sigma = left::Sigma::new(&ctx, (on, zero), &mut out.work);
+        sigma.start(held, &rings, (&core, &orbitals))?;
+        sigma.apply(held, &rings, &x, &mut s)?;
+        let host = held.gpu(0).stream().download(host, &s)?.sync()?;
+        out.sigma = host[..n].to_vec();
+        Ok(())
+    }
+
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Pair, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Pair, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The dense script's frozen-core water: `⟨L, A R⟩` by the right sigma's
+/// turn against `⟨L A, R⟩` by the left sigma's, at the script's probe
+/// pairs, to [`ADJOINT`] of the scale.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_two_sigmas_are_one_jacobian() {
+    let case = case();
+    let (f, o, v, q) = dims(&case);
+    let store = store();
+    let eps = flat(&case["arrays"]["eps"]["values"]);
+    let h = h_mo(&eps, f + o, q, [&store[0], &store[1], &store[2]]);
+    let column = |(x1, x2): (Vec<f64>, Vec<f64>)| [x2, x1].concat();
+    let fixture = Fixture {
+        cut: Cut::extents(q, (f, o, v)).unwrap(),
+        t1: flat(&case["arrays"]["t1"]["values"]),
+        t2: flat(&case["arrays"]["t2"]),
+        eps,
+        store,
+        h,
+        r: column(probes(o, v)),
+        l: column(left_probes(o, v)),
+    };
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Pair {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), true),
+        locks: Locks::new(&devices),
+        fixture,
+        right: Slot::new(),
+        left: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(Right);
+    dag.add(Left);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let (ar, la) = (&plan.output(Right).sigma, &plan.output(Left).sigma);
+    let fx = plan.bus().shared();
+    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+    let norm = |x: &[f64]| dot(x, x).sqrt();
+    let (lar, lar_t) = (dot(&fx.l, ar), dot(la, &fx.r));
+    let scale = norm(&fx.l) * norm(ar) + norm(la) * norm(&fx.r);
+    let miss = (lar - lar_t).abs() / scale;
+    println!("⟨L, A R⟩ {lar:.15e}, ⟨L A, R⟩ {lar_t:.15e}: {miss:.1e} of the scale {scale:.3e}");
+    assert!(miss <= ADJOINT, "{miss:e}");
 }
