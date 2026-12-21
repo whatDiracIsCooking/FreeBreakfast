@@ -176,8 +176,9 @@ each step's body and its `write`, and a step that made one allocation past
 `fb_core_gpu::budget::RECORD_THRESHOLD`, 1 MiB, on the thread running it fails
 the execute, named. The record records and never panics, since unwinding
 out of a global allocator is undefined behaviour; it sees Rust's heap
-alone, not a C library's `malloc`, and the thread running the step alone, not
-a pool's or a fan-out's. So a library that returns an O(n_ao²) `Vec`
+alone, not a C library's `malloc`, and the thread running the step and the
+threads of its `fan_out`s, each watched and folded into the step's once joined,
+not a pool's. So a library that returns an O(n_ao²) `Vec`
 is not called from a step: the host integrals and the SAD guess each have
 an `_into` form that writes into a caller's slice, and a host step hands
 them its pinned staging. The budget table prints an execute's peak heap

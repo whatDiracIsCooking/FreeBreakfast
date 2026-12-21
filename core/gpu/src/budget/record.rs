@@ -72,8 +72,10 @@ impl AllocationRecord {
     /// Run `f` with this thread watched: `f`'s value, and the largest
     /// single allocation past [`RECORD_THRESHOLD`] it made on this thread,
     /// if any (a growing `Vec`'s reallocation is one allocation of its new
-    /// size). Another thread's allocations, a pool's or a fan-out's, are
-    /// not seen; without the record installed, nothing is.
+    /// size). A [`fan_out`](crate::flow::fan_out) inside `f` watches each
+    /// thread it spawns and folds what each made into this watch, so its
+    /// allocations on every GPU's thread are seen; another thread's, a
+    /// pool's, are not, and without the record installed, nothing is.
     pub fn watch<R>(f: impl FnOnce() -> R) -> (R, Option<usize>) {
         /// Restores the thread's watch as it was, `f` returning or not.
         struct Restore(bool, usize);
@@ -239,6 +241,22 @@ unsafe impl GlobalAlloc for AllocationRecord {
             }
         }
         p
+    }
+}
+
+/// Whether this thread is inside a [`AllocationRecord::watch`]: a
+/// fan-out asks on its caller's thread whether to watch the threads it
+/// spawns.
+pub(crate) fn watched() -> bool {
+    WATCHED.get()
+}
+
+/// Fold into this thread's watch, when it is watched, an allocation of
+/// `size` bytes another thread made for it: a fan-out's thread's largest,
+/// on the caller's thread once that thread is joined.
+pub(crate) fn fold(size: usize) {
+    if WATCHED.get() {
+        LARGEST.set(LARGEST.get().max(size));
     }
 }
 
