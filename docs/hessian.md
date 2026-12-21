@@ -660,6 +660,64 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   cap's refusal is not the store's: it reaches the user as it is,
   naming the device cap.
 
+### The kept exchange
+
+The inner operator of the inner-outer CPHF (#3190, #3192's verdict,
+`experimental/optimize_nuclear_hessian/README.md`, "Inner-outer"): eq.
+matvec with its exchange kept only for the localized occupied pairs whose
+fitted norm is at or past τ, applied in fp32, so an inner sweep costs a
+fraction of the store's exact product (#3559). `U` is the caller's
+occupied rotation, `C_o U` the Pipek-Mezey orbitals:
+
+```text
+(ij|Q)~    = (Uᵀ (ij|Q) U)_ij,  (ai|Q)~ = Σ_k (ak|Q) U_ki
+kept       = { i ≥ j : ‖(ij|Q)~‖ over Q ≥ τ }
+K_ij[a, b] = Σ_Q (ab|Q) (ij|Q)~ + (aj|Q)~ (bi|Q)~        K_ji = K_ijᵀ
+Ã x        = (ε_a − ε_i) ∘ x + 4 B (Bᵀ x) − [Σ_kept K_ij (x U)_j] Uᵀ
+```
+
+B the store's `(ai|Q)`. At τ = 0 every pair is kept and `Ã` is `M`; past
+it the dropped pairs are the screening's error, 1.1e-5 to 2.1e-5 of
+`‖M b‖` at τ = 1e-4 on gly5 (#3190's run, the harness's own build).
+
+- **Two calls of `EriManager`.** `kept_exchange_blocks` takes the norms
+  on gpu0 (each aux batch's `(ij|Q)` squares turned by two
+  strided-batched gemms and read back) and returns the kept pairs and
+  every pair's norm (`KeptExchange`); then each GPU builds its run of
+  the kept pairs, a batch of pairs against every aux row streamed from
+  the host store a batch at a time: the pairs' localized rows by one
+  gemm against their selector `vec(U_i U_jᵀ)`, `(ab|ij)` by one gemm
+  over the batch's `(ab|Q)` squares, `(aj|bi)` one gemm a pair over
+  `(ai|Q) U`, the fp64 sums cast to `f32` once. `kept_exchange_product`
+  applies `Ã`: the columns cast once, Coulomb two sgemms over the GPU's
+  `(ai|Q)` rows in `f32`, the exchange one sgemm an ordered kept pair
+  over every column at once, the turns strided-batched sgemms, the
+  diagonal fp64; the columns cross from gpu0 and the fragments are
+  reduced onto it, as the store's products' are.
+- **What the caller holds.** One device buffer a GPU,
+  `EriManager::kept_exchange_len` `f32` elements: U, the GPU's run of
+  the aux rows of `(ai|Q)` and its run of the kept pairs' blocks,
+  `n_vir²` a pair ([`memory.md`](memory.md), "Batched only"). The pair
+  count is known only after the norms, so a plan made before the
+  localization holds the all-pairs bound; a buffer under the run the
+  norms keep is refused, `Unsupported`, before any block is built. At
+  gly5 the blocks are 0.76 GB for 2125 of 3240 pairs, against the fp32
+  triangle's 1.14 GB; at gly10 at most 7.4 GB, against the triangle's
+  32.2 GB.
+- **The widths are the ERI buffer's.** The build takes the most pairs
+  whose fp64 sums and selector at one aux row fit half the buffer and
+  its staging, then the widest aux batch beside them; the product the
+  most columns; `EriManager::kept_exchange_least` is one pair at one row
+  and one column, which a plan that calls them hands `eri` as its
+  demand.
+- **The bar.** The product is the screened operator's within `f32`'s
+  rounding of its two-electron part's sum of magnitudes, and at τ = 0
+  the store's fp64 product within it (the harness saw 5.3e-8 to 1.6e-7
+  relative on gly5).
+- **What it leaves to its callers.** The localization (a Pipek-Mezey
+  `C_o ↦ U` outside the localization step), the τ key, the step's plan
+  of the buffers, and the solver's inner-outer loop (#3558, #3560).
+
 ## The Hessian's landing
 
 ### Config
