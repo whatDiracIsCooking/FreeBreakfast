@@ -33,6 +33,14 @@
 //!   are printed beside the C++ tree's, not gated (`docs/casscf.md`,
 //!   "Measured").
 //!
+//! The plan and the checks take a restricted space too, a [`Case`] with a
+//! spec, and a case with no reference energies, held to convergence, ‖g‖
+//! rebuilt and ⟨S²⟩ alone, which `solve_ras_device.rs` runs over `rasscf_df.json`'s RASSCF
+//! minima: the CI over the restricted sets, the pairs over the spec's
+//! subspaces, and the solution canonicalized before the rebuild, so the
+//! rebuilt energy and ‖g‖ also hold that canonicalization leaves the
+//! active orbitals alone.
+//!
 //! `h2o_631g`, the ROHF starts and the open-shell averages are fast cases;
 //! the rest are slow ones,
 //! which return at once under `FREE_BREAKFAST_FAST_TESTS`
@@ -44,8 +52,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -55,19 +61,22 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Span,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
+use fb_mcscf::casci::determinants;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::ras;
 use fb_mcscf::solve::{Options, Solution, Spans};
 
 /// The weighted energy and each root's against PySCF's, hartree.
@@ -90,7 +99,7 @@ fn fast_tests() -> bool {
     std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
-fn data() -> PathBuf {
+pub(crate) fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
 
@@ -98,7 +107,7 @@ fn json(file: &str) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(data().join(file)).expect(file)).expect(file)
 }
 
-fn floats(v: &serde_json::Value) -> Vec<f64> {
+pub(crate) fn floats(v: &serde_json::Value) -> Vec<f64> {
     (v.as_array().expect("numbers").iter())
         .map(|x| x.as_f64().expect("a number"))
         .collect()
@@ -113,18 +122,30 @@ const ROHF_STARTS: [(&str, &str); 2] = [
 ];
 
 /// One case: the fixture's record and the committed start.
-struct Case {
-    molecule: Molecule,
-    basis: String,
-    weights: Vec<f64>,
-    /// PySCF's DF-CASSCF: the weighted energy and each root's.
-    energy: f64,
-    energies: Vec<f64>,
-    c: Vec<f64>,
-    n_mo: usize,
-    n_core: usize,
-    n_act: usize,
-    electrons: (usize, usize),
+pub(crate) struct Case {
+    pub(crate) molecule: Molecule,
+    pub(crate) basis: String,
+    pub(crate) weights: Vec<f64>,
+    /// The reference's weighted energy and each root's, `None` for a case
+    /// held to convergence alone.
+    pub(crate) energies: Option<(f64, Vec<f64>)>,
+    /// The start orbitals, `n_ao × n_mo` column-major in the tree's AO
+    /// order.
+    pub(crate) c: Vec<f64>,
+    pub(crate) n_mo: usize,
+    pub(crate) n_core: usize,
+    pub(crate) n_act: usize,
+    pub(crate) electrons: (usize, usize),
+    /// The restricted space, `None` for a CAS.
+    pub(crate) ras: Option<ras::Spec>,
+}
+
+impl Case {
+    /// The active subspaces' sizes in order: `[n_act]` for a CAS.
+    fn active(&self) -> Vec<usize> {
+        self.ras
+            .map_or(vec![self.n_act], |spec| spec.ras().to_vec())
+    }
 }
 
 fn case(name: &str) -> Case {
@@ -188,13 +209,16 @@ fn case(name: &str) -> Case {
         molecule: Molecule::new(atoms, charge as i32, multiplicity as i32),
         basis: entry["basis"].as_str().expect("a basis").to_owned(),
         weights: floats(&entry["weights"]),
-        energy: entry["casscf"]["energy"].as_f64().expect("the energy"),
-        energies: floats(&entry["casscf"]["energies"]),
+        energies: Some((
+            entry["casscf"]["energy"].as_f64().expect("the energy"),
+            floats(&entry["casscf"]["energies"]),
+        )),
         c,
         n_mo,
         n_core,
         n_act,
         electrons,
+        ras: None,
     }
 }
 
@@ -211,6 +235,8 @@ struct Shared {
     case: Case,
     alpha: StringSet,
     beta: StringSet,
+    /// Over a restricted space, the space and its extended space.
+    spaces: Option<(Space, Space)>,
     /// syevd's work at n_mo, the rotation's, queried on gpu0 before the
     /// plan.
     lwork: usize,
@@ -337,13 +363,44 @@ impl Step<Run> for EriS {
     }
 }
 
+/// The solve's device tables on gpu0, laid out in its scratch: the two
+/// sets' copies, H₀'s and the response's sigma tables, over the space when
+/// there is one, and `EriManager::active_space`'s scratch.
+struct Tables {
+    sets: (Span<u64>, Span<u64>),
+    sigmas: (SigmaSpans, SigmaSpans),
+    work: ActiveSpaceScratch<Span<f64>>,
+}
+
+/// A sigma's tables over the case's sets, the next tenants of `device`.
+fn sigma_spans(s: &Shared, device: &mut Layout) -> Result<SigmaSpans> {
+    match &s.spaces {
+        None => SigmaSpans::new(device, &s.alpha, &s.beta),
+        Some((space, extended)) => {
+            SigmaSpans::restricted(device, &s.alpha, &s.beta, (space, extended))
+        }
+    }
+}
+
+impl Tables {
+    fn new(s: &Shared, device: &mut Layout) -> Result<Tables> {
+        let sets = (
+            device.span(DeviceStringSet::staging_len(&s.alpha)),
+            device.span(DeviceStringSet::staging_len(&s.beta)),
+        );
+        let sigmas = (sigma_spans(s, device)?, sigma_spans(s, device)?);
+        let work = EriManager::active_space_scratch(device, &s.dims, (s.case.n_mo, s.case.n_act));
+        Ok(Tables { sets, sigmas, work })
+    }
+}
+
 /// The solve's buffers on gpu0, its scratch's layout, the rebuild's
 /// buffers, and what it read back.
 struct SolveOutput {
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     vectors: DeviceBuf<f64>,
-    tables: Option<common::Tables>,
+    tables: Option<Tables>,
     spans: Option<Spans>,
     // The rebuild at the solution.
     h_eff: DeviceBuf<f64>,
@@ -403,20 +460,34 @@ impl SolveS {
         (device, pinned): (&mut Layout, &mut Layout),
     ) -> Spans {
         let r = &s.case;
-        Spans::new(
-            device,
-            pinned,
-            &s.dims,
-            (sigma, &s.alpha, &s.beta),
-            (r.n_mo, r.n_core, r.n_act),
-            r.weights.len(),
-            // The loop's order or a canonical space's, under it: `lwork`
-            // is the largest over them.
-            |order| match order <= r.n_mo {
-                true => Ok(s.lwork),
-                false => Err(Error::config(format!("no syevd at order {order}"))),
-            },
-        )
+        // The loop's order or a canonical space's, under it: `lwork` is
+        // the largest over them.
+        let lwork = |order| match order <= r.n_mo {
+            true => Ok(s.lwork),
+            false => Err(Error::config(format!("no syevd at order {order}"))),
+        };
+        let sets = (sigma, &s.alpha, &s.beta);
+        let roots = r.weights.len();
+        match &r.ras {
+            None => Spans::new(
+                device,
+                pinned,
+                &s.dims,
+                sets,
+                (r.n_mo, r.n_core, r.n_act),
+                roots,
+                lwork,
+            ),
+            Some(spec) => Spans::restricted(
+                device,
+                pinned,
+                &s.dims,
+                sets,
+                (r.n_mo, r.n_core, spec),
+                roots,
+                lwork,
+            ),
+        }
         .expect("the layout")
     }
 }
@@ -446,15 +517,17 @@ impl Step<Run> for SolveS {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let r = &s.case;
         let (m, a, roots) = (r.n_mo, r.n_act, r.weights.len());
-        let count = Pairs::new(m, r.n_core, a)?.count();
+        let count = Pairs::with_subspaces(m, r.n_core, &r.active())?.count();
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The tables after the step's other tenants, which may need the
         // start of gpu0's region; sized by a sigma laid out apart.
-        let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
+        let sizing = sigma_spans(s, &mut Layout::new())?;
         let sigma = &sizing;
         let dim = sigma.dim(CiLayout::Full);
+        // D's rows: a vector's, or over a space its extended space's.
+        let rows = s.spaces.as_ref().map_or(dim, |(_, e)| e.dimension());
         let spans = Self::spans(s, sigma, (&mut device, &mut pinned));
-        let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
+        let tables = Tables::new(s, &mut device)?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         let strings =
@@ -472,7 +545,7 @@ impl Step<Run> for SolveS {
             gamma2: budget.device(0, a.pow(4)),
             matrices: [m * m, m * m, m * m, count].map(|len| budget.device(0, len)),
             fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
-            rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
+            rdm_scratch: budget.device(0, rdm::scratch_len(a, rows)),
             staging: Some(budget.pinned(0, [n * m, n * n, count, 2].into_iter().max().unwrap())),
             strings_staging: Some(budget.pinned(0, strings)),
             slab: vec![f64::NAN; q * a * m],
@@ -492,17 +565,34 @@ impl Step<Run> for SolveS {
         lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        let mut t = (out.tables.take().expect("laid out once")).carve(lease, (&s.alpha, &s.beta));
+        let tables = out.tables.take().expect("laid out once");
+        let mut sets = (
+            DeviceStringSet::new(lease.device(0, tables.sets.0), &s.alpha),
+            DeviceStringSet::new(lease.device(0, tables.sets.1), &s.beta),
+        );
+        let mut sigma = tables.sigmas.0.carve(lease, 0);
+        let mut response = tables.sigmas.1.carve(lease, 0);
+        let mut work = tables.work.carve(lease);
         let r = &s.case;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
-        let count = Pairs::new(m, r.n_core, a)?.count();
-        let dim = t.sigma.dim(CiLayout::Full);
+        let subspaces = r.active();
+        let count = Pairs::with_subspaces(m, r.n_core, &subspaces)?.count();
+        let dim = sigma.dim(CiLayout::Full);
         let block = dim * r.weights.len();
         let manager = &view.read(EriS).manager;
+        // The α copy holds the space's tables, the β copy its strings alone.
         let mut strings = out.strings_staging.take().expect("the staging is home");
-        for (device, set) in [(&mut t.sets.0, &s.alpha), (&mut t.sets.1, &s.beta)] {
-            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
-        }
+        let stream = held.gpu(0).stream();
+        strings = match &s.spaces {
+            None => sets.0.upload(stream, &s.alpha, strings)?.sync()?,
+            Some(spaces) => {
+                let spaces = (&spaces.0, &spaces.1);
+                sets.0
+                    .upload_space(stream, &s.alpha, spaces, strings)?
+                    .sync()?
+            }
+        };
+        strings = sets.1.upload(stream, &s.beta, strings)?.sync()?;
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
         staging = upload(held, &s.h, &mut out.h, staging)?;
@@ -522,13 +612,18 @@ impl Step<Run> for SolveS {
             (&s.dims, &s.basis),
             held,
             (part(&out.h, 0, n * n), s.e_nuc),
-            (&mut t.sigma, &mut t.response),
-            (&t.sets.0, &t.sets.1),
+            (&mut sigma, &mut response),
+            (&sets.0, &sets.1),
             (&r.weights, &options),
             None,
             (&mut out.c, &mut out.vectors),
         )?;
         out.seconds = started.elapsed().as_secs_f64();
+        // Over a space, the core and the virtuals canonicalized first: the
+        // rebuild then also holds that the active orbitals were left alone.
+        if r.ras.is_some() {
+            tenants.canonicalize(held, &mut out.c, &mut vec![0.0; m])?;
+        }
 
         // The rebuild at the solution's C with its CI, nothing of the loop's.
         let mut into = ActiveSpaceInto {
@@ -544,13 +639,13 @@ impl Step<Run> for SolveS {
             (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
             (r.n_core, a),
             s.e_nuc,
-            (&mut t.work, &mut out.slab),
+            (&mut work, &mut out.slab),
             &mut into,
         )?;
         let len = out.rdm_scratch.len();
         rdm::rdm12(
             held.gpu(0),
-            (&t.sets.0, &t.sets.1),
+            (&sets.0, &sets.1),
             CiLayout::Full,
             &solution.weights,
             &part(&out.vectors, 0, block),
@@ -566,12 +661,12 @@ impl Step<Run> for SolveS {
             gradient: part_mut(gradient, 0, count),
         };
         let energy;
-        (energy, staging) = fock::build(
+        (energy, staging) = fock::build_with_subspaces(
             manager,
             (&s.dims, &s.basis),
             held,
             (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
-            (r.n_core, a),
+            (r.n_core, &subspaces),
             (e_core, &into),
             (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
             (&mut out.fock_scratch, staging),
@@ -604,11 +699,10 @@ impl Step<Run> for SolveS {
     }
 }
 
-/// The plan of `name` on gpu0, its response at `share` of ‖g‖ or the
-/// loop's own, budgeted and run.
-fn run(name: &str, share: Option<f64>) -> Plan<Run> {
+/// The plan of `name`'s `case` on gpu0, its response at `share` of ‖g‖ or
+/// the loop's own, budgeted and run.
+fn run(name: &str, case: Case, share: Option<f64>) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
-    let case = case(name);
     let place =
         |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&case.molecule).unwrap();
     let basis = place(fb_io::basis::resolve_basis(&case.basis).unwrap());
@@ -639,8 +733,8 @@ fn run(name: &str, share: Option<f64>) -> Plan<Run> {
         }
     }
     let e_nuc = nuclear_repulsion_energy(&case.molecule);
-    let alpha = StringSet::new(case.n_act, case.electrons.0).unwrap();
-    let beta = StringSet::new(case.n_act, case.electrons.1).unwrap();
+    let ((alpha, beta), spaces) =
+        determinants(case.n_act, case.electrons, case.ras.as_ref()).unwrap();
     let lwork = {
         let gpu = GpuResources::new(0, 0);
         let gpu = gpu.lock().unwrap();
@@ -665,6 +759,7 @@ fn run(name: &str, share: Option<f64>) -> Plan<Run> {
             case,
             alpha,
             beta,
+            spaces,
             lwork,
             share,
         },
@@ -687,7 +782,13 @@ fn check(name: &str) {
 
 /// [`check`] with the response at `share` of ‖g‖ or the loop's own.
 fn check_at(name: &str, share: Option<f64>) {
-    let plan = run(name, share);
+    check_case(name, case(name), share);
+}
+
+/// Every check of `case`'s solve, named `name`, its response at `share`
+/// of ‖g‖ or the loop's own.
+pub(crate) fn check_case(name: &str, case: Case, share: Option<f64>) {
+    let plan = run(name, case, share);
     let r = &plan.bus().shared.case;
     let out = plan.output(SolveS);
     let sol = out.solution.as_ref().expect("the solution");
@@ -716,24 +817,32 @@ fn check_at(name: &str, share: Option<f64>) {
         );
     }
 
-    // The weighted energy and each root's against PySCF's.
-    let off = (sol.energy - r.energy).abs();
-    println!(
-        "{name}: E {:.12} against {:.12}, off {off:.2e}",
-        sol.energy, r.energy
-    );
-    assert!(
-        off <= ENERGY_BAR,
-        "{name}: the weighted energy is off by {off:e}"
-    );
+    // The weighted energy and each root's against the reference's, when
+    // the case has one.
+    if let Some((energy, _)) = &r.energies {
+        let off = (sol.energy - energy).abs();
+        println!(
+            "{name}: E {:.12} against {energy:.12}, off {off:.2e}",
+            sol.energy
+        );
+        assert!(
+            off <= ENERGY_BAR,
+            "{name}: the weighted energy is off by {off:e}"
+        );
+    }
     let (na, nb) = r.electrons;
     let two_s = (na - nb) as f64;
     let target = 0.25 * two_s * (two_s + 2.0);
     let mut weighted = 0.0;
-    for (root, (e, want)) in sol.roots.energies.iter().zip(&r.energies).enumerate() {
-        let off = (e - want).abs();
-        println!("{name} root {root}: E {e:.12}, off {off:.2e}");
-        assert!(off <= ENERGY_BAR, "{name} root {root} is off by {off:e}");
+    for (root, e) in sol.roots.energies.iter().enumerate() {
+        match r.energies.as_ref().map(|(_, roots)| roots[root]) {
+            Some(want) => {
+                let off = (e - want).abs();
+                println!("{name} root {root}: E {e:.12}, off {off:.2e}");
+                assert!(off <= ENERGY_BAR, "{name} root {root} is off by {off:e}");
+            }
+            None => println!("{name} root {root}: E {e:.12}"),
+        }
         let s2 = sol.roots.spin_squares[root];
         assert!(
             (s2 - target).abs() <= SPIN_BAR,

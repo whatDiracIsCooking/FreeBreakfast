@@ -71,6 +71,19 @@
 //! the core and the virtuals in the state-averaged Fock's eigenvectors,
 //! the port of `cpp-final:src/pipeline/casscf`'s canonicalization.
 //!
+//! **Over a restricted space** ([`Spans::restricted`], `docs/rasscf.md`,
+//! "The loop") the loop is this one, state-specific or state-averaged at
+//! fixed weights, with two changes the layout carries: the pairs are
+//! [`Pairs::with_subspaces`]' over the spec's RAS1, RAS2 and RAS3, the
+//! active–active ones across two subspaces among them, so g, H's diagonal,
+//! H̃ and the rotation run over them ([`fock::build_with_subspaces`],
+//! [`Hessian::with_subspaces`], [`Response::restricted`]); and the CI, its
+//! RDMs and the response are over the restricted sets the caller uploaded,
+//! in the full layout. [`Tenants::canonicalize`] is unchanged: the active
+//! orbitals stay as the loop left them, since a rotation across subspaces
+//! changes the energy. A CAS is the one-subspace case, its layout and its
+//! numbers unchanged.
+//!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` and carved once a body
 //! ([`Spans::carve`]), the CI solver's, the CI response's and TRAH's among
@@ -94,7 +107,7 @@ use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::solver::{Roots, Solver, Solving};
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
@@ -115,8 +128,8 @@ use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::{RelaxedHessian, Responding, Response, ResponseCounts};
-use crate::rotation;
 use crate::{OP_N, home};
+use crate::{ras, rotation};
 
 /// The GPU the loop runs on: the privileged one.
 const GPU0: usize = 0;
@@ -432,6 +445,9 @@ struct Shape {
     n_mo: usize,
     n_core: usize,
     n_act: usize,
+    /// The active subspaces' sizes in order, as [`Pairs::with_subspaces`]
+    /// takes them: `[n_act, 0, 0]` for a CAS.
+    active: [usize; 3],
     roots: usize,
     /// A CI vector's length in the full layout.
     dim: usize,
@@ -523,9 +539,78 @@ impl Spans {
         (sigma, alpha, beta): (&SigmaSpans, &StringSet, &StringSet),
         (n_mo, n_core, n_act): (usize, usize, usize),
         n_roots: usize,
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        Spans::over(
+            (device, pinned),
+            dims,
+            (sigma, alpha, beta),
+            (n_mo, n_core, [n_act, 0, 0]),
+            None,
+            n_roots,
+            lwork,
+        )
+    }
+
+    /// [`Spans::new`]'s tenants over the restricted space of `spec`
+    /// (`docs/rasscf.md`, "The loop"): `alpha` and `beta` its sets, at one
+    /// more hole and one more electron than its limits
+    /// ([`casci::determinants`](crate::casci::determinants)'), and `sigma`
+    /// a [`SigmaSpans::restricted`] over them, the `n_act` active orbitals
+    /// split in order into the spec's RAS1, RAS2 and RAS3. The pairs are
+    /// [`Pairs::with_subspaces`]' over those subspaces, the active–active
+    /// ones across two of them among them: g, H's host end
+    /// ([`hessian::host_len_with_subspaces`]), the preconditioner and TRAH
+    /// are over their count. The CI solver and the response are over the
+    /// space in the full layout ([`Response::restricted`]), and `rdm12`'s
+    /// scratch takes D over the extended space's rows. Everything else is
+    /// as for [`Spans::new`].
+    ///
+    /// # Errors
+    /// [`Spans::new`]'s, and [`Space::new`]'s refusal of the spec's
+    /// limits over `alpha` and `beta`.
+    #[debug_requires(
+        eq!(alpha.n_orbitals(), spec.ras().iter().sum::<usize>())
+            && eq!(beta.n_orbitals(), spec.ras().iter().sum::<usize>())
+            && spec.nelec() == (alpha.n_electrons(), beta.n_electrons()),
+        "the strings span the spec's active orbitals and hold its electrons"
+    )]
+    pub fn restricted(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        dims: &EriDims,
+        (sigma, alpha, beta): (&SigmaSpans, &StringSet, &StringSet),
+        (n_mo, n_core, spec): (usize, usize, &ras::Spec),
+        n_roots: usize,
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        let (holes, electrons) = (spec.max_holes(), spec.max_electrons());
+        let space = Space::new(alpha, beta, holes, electrons)?;
+        let extended = Space::new(alpha, beta, holes + 1, electrons + 1)?;
+        Spans::over(
+            (device, pinned),
+            dims,
+            (sigma, alpha, beta),
+            (n_mo, n_core, spec.ras()),
+            Some((&space, &extended)),
+            n_roots,
+            lwork,
+        )
+    }
+
+    /// The tenants of [`Spans::new`] and [`Spans::restricted`]: `spaces`,
+    /// the space and its extended space, `None` for a CAS.
+    fn over(
+        (device, pinned): (&mut Layout, &mut Layout),
+        dims: &EriDims,
+        (sigma, alpha, beta): (&SigmaSpans, &StringSet, &StringSet),
+        (n_mo, n_core, active): (usize, usize, [usize; 3]),
+        spaces: Option<(&Space, &Space)>,
+        n_roots: usize,
         mut lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Spans> {
-        let count = Pairs::new(n_mo, n_core, n_act)?.count();
+        let n_act: usize = active.iter().sum();
+        let count = Pairs::with_subspaces(n_mo, n_core, &active)?.count();
         if count == 0 {
             return Err(Error::config(format!(
                 "mcscf: {n_core} core and {n_act} active orbitals of {n_mo} leave no orbital \
@@ -540,13 +625,27 @@ impl Spans {
             n_mo: m,
             n_core,
             n_act: a,
+            active,
             roots: r,
             dim,
             count,
         };
         let solver = Solver::new(device, pinned, sigma, (alpha, beta), r, &mut lwork)?;
-        let response = Response::new(device, pinned, sigma, (alpha, beta), (m, n_core, a), (r, 1))
-            .deflating(device, pinned);
+        let response = match spaces {
+            None => Response::new(device, pinned, sigma, (alpha, beta), (m, n_core, a), (r, 1)),
+            Some(spaces) => Response::restricted(
+                device,
+                pinned,
+                sigma,
+                (alpha, beta),
+                spaces,
+                (m, n_core, &active),
+                (r, 1),
+            ),
+        }
+        .deflating(device, pinned);
+        // D's rows: a vector's, or over a space its extended space's.
+        let rows = spaces.map_or(dim, |(_, extended)| extended.dimension());
         let rotation = rotation::scratch_len(m, &mut lwork)?;
         let trah = TrahSpans::new(device, pinned, count, &mut lwork)?.shifted(device, pinned);
         let canonical = canonical::scratch_len(n, (m, n_core, a), &mut lwork)?;
@@ -568,14 +667,14 @@ impl Spans {
             exp: device.span(m * m),
             rotation: device.span(rotation),
             info: device.span(1),
-            rdm: device.span(rdm::scratch_len(a, dim)),
+            rdm: device.span(rdm::scratch_len(a, rows)),
             rdm1: device.span(sigma.scratch_len(CiLayout::Full)),
             root_gammas: device.span(r * a2),
             active_space: EriManager::active_space_scratch(device, dims, (m, a)),
             h_slab: pinned.span(dims.n_aux * a * m),
             h_integrals: pinned.span(a2 + a4),
             h_staging: pinned.span(sigma.staging_len()),
-            h_hessian: pinned.span(hessian::host_len(m, n_core, a)),
+            h_hessian: pinned.span(hessian::host_len_with_subspaces(m, n_core, &active)),
             h_fock: pinned.span(2),
             h_gradient: pinned.span(count),
             h_rotation: pinned.span(2 * m),
@@ -850,7 +949,7 @@ impl<'t> Tenants<'t> {
             weights: resolved(weights, s.roots, dynamic)?,
             dynamic,
         };
-        let pairs = Pairs::new(s.n_mo, s.n_core, s.n_act)?;
+        let pairs = Pairs::with_subspaces(s.n_mo, s.n_core, &s.active)?;
         let (n, m) = (s.n_ao, s.n_mo);
 
         #[allow(clippy::disallowed_macros, reason = "one record a macro iteration")]
@@ -1188,12 +1287,12 @@ impl<'t> Tenants<'t> {
         )?;
         let into = active_space_into((integrals, ppaa, papa), m, a);
         let mut matrices = matrices(fock_matrices, m, s.count);
-        let (energy, host) = fock::build(
+        let (energy, host) = fock::build_with_subspaces(
             over.manager,
             (over.dims, over.basis),
             held,
             (over.h, part(c, 0, n * m), m),
-            (s.n_core, a),
+            (s.n_core, &s.active),
             (e_core, &into),
             (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
             (fock, home(h_fock, "energy")),
@@ -1252,12 +1351,12 @@ impl<'t> Tenants<'t> {
         } = self;
         let into = active_space_into((integrals, ppaa, papa), m, a);
         let fock = matrices(fock_matrices, m, s.count);
-        let (hessian, host) = Hessian::new(
+        let (hessian, host) = Hessian::with_subspaces(
             over.manager,
             (over.dims, over.basis),
             held,
             (over.h, part(c, 0, n * m), m),
-            (s.n_core, a),
+            (s.n_core, &s.active),
             &into,
             (part(&*gammas, 0, a2), part(&*gammas, a2, a4)),
             &fock,
