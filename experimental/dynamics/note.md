@@ -392,6 +392,24 @@ On the cut `D = 1` and the three directions are all ±x̂, which give the same
 `β u`: the cut cannot tell them apart, and #4961's table will show one value
 three times. The cone (#4962) can.
 
+**Choice:** `Λ_spawn = 1e-3` a.u.⁻¹, a tenth of the wide cut's peak `|τ|`
+and a fiftieth of the narrow one's (section "Scales"); it only screens out
+the small maxima, since the criterion is the maximum. The run
+(`src/run.rs`) keeps the basis of `t_n` through each step; when a maximum at
+`t_n` is seen at `t_{n+1}` it goes back to that basis, adds the children,
+and takes the step again.
+
+**What no back-propagation costs** (#4961, measured). The child starts at the
+maximum with zero amplitude, so the coupling its parent passed before the
+maximum, half the spike, moves no population. On the narrow cut, where the
+passage is nearly sudden and the states rotate by π/2 over the spike, the
+transfer over the second half alone is about `sin²(π/4) = 0.5` against the
+grid's 0.97: measured 0.39–0.42. On the wide cut 0.14–0.15 against 0.51.
+Back-propagating the child on its own surface to the start (a probe, not
+kept) gave 0.966 narrow and 0.427 wide. The full method (Ben-Nun & Martínez
+2002) back-propagates the child to where the parent entered the coupling
+region; the README has the table.
+
 **The initial basis** for #4961 and #4962: an initial Gaussian of width α on
 coordinate k, centre `R_0`, momentum `P_0` has Wigner distribution
 `∝ exp(−2α (r − R_0)² − (p − P_0)²/(2α))`, so the samples are normal with
