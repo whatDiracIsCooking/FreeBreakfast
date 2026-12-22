@@ -727,7 +727,12 @@ state's Lagrangian, h_PQ's and D^PT2's forward walk read them and none
 builds again (a coupling alone builds once too), then
 QD state K's Lagrangian, its multipliers and adjoint kept in the
 state's fields, then the coupling's three solves in `Coupling`'s, h_PQ's
-over the same host ends after the state's are kept. The two solves stay
+over the same host ends after the state's are kept. E[W]'s walk
+backwards runs once over both seeds, W^K and W^PQ, before the state's
+Z-vector (`lagrangian::Tenants::qd_backwards_rows`, the `E[W] backwards`
+scope once, #4568), then each seed's rest (`Tenants::qd_rest_rows`),
+the state's then h_PQ's; a run of one of the two walks once at its own
+W. The two solves stay
 apart, their right-hand sides being different functionals'; one solve of
 both columns is not built. `nevpt2_response.json`'s top level and
 `quasi_degenerate` are state K's, and h_PQ's Φ, z^c's largest, smallest
@@ -741,7 +746,11 @@ What the second property holds across the first is its multipliers and
 adjoint on the heap and its Z and z on gpu0 (`count + n_roots · dim`
 doubles); the step's scratch is one layout, the coupling's tenants
 beside the state's walk, so the response's device peak is the coupling
-alone's. On the heap both Λ are held, the state's and h_PQ's, each
+alone's plus what the walk over two seeds holds: a second set of the
+builders' bars (`qd_adjoint::streamed_lens`' second count), a second ȳ
+(`n_roots · dim`), h_PQ's h̄ (`n_mo²`, in the Lagrangian's tenants while
+the state's rest runs) and
+the walk's scratch at two seeds. On the heap both Λ are held, the state's and h_PQ's, each
 `n_aux n_mo²` (5.4 GiB on L-RSB's cc-pVDZ, CAS(6,6)), each an `Output`
 field `df_gradient` reads, declared in the budget; and one more pass's
 W_PQ, D and W. `examples/qd_nevpt2_gradient_nac.toml` is the run. `[nac]` beside `[gradient]` under `[casscf]` alone stays

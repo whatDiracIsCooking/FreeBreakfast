@@ -85,8 +85,8 @@ use walks::walk_back as walk;
 /// Of a QD coupling (`[nac]` beside `[nevpt2] quasi_degenerate`), the
 /// coupling's three solves in a part of its own, `Coupling`; beside
 /// `[gradient]` too, one step solves both over one point: E\[W\]'s walk
-/// forward and H_eff once, QD state K's Lagrangian first, its multipliers
-/// and adjoint kept, then the coupling's.
+/// forward, H_eff and the walk backwards once, QD state K's Lagrangian
+/// first, its multipliers and adjoint kept, then the coupling's.
 ///
 /// Its `Output` is (Z, z), z^c, the extra MO adjoint (h̄, Λ, X), the class
 /// energies and the diagnostics, and of a QD state with dynamic weights
@@ -281,14 +281,15 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     let mut coupling = t.coupling;
                     let mut end = (coupling.as_mut().and_then(|s| s.end.take()))
                         .map(|span| scratch.pinned(GPU0, span));
+                    let mut walked = None;
                     if solves_state {
-                        qd::solve(
+                        walked = qd::solve(
                             out,
                             &mut lagrange,
                             (manager, (&dims.eri, &shared.basis)),
                             held,
                             ((c, h), integrals, roots, (weights, energies)),
-                            (floor, &counts, k, &mut dynamic),
+                            (floor, &counts, (k, mult_ediff), &mut dynamic),
                             &spectrum,
                             (edge.as_mut(), sigma),
                             (&mut relaxed, diagonal, tolerance),
@@ -297,10 +298,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (&mut host_info, &mut info),
                         )?;
                     }
-                    if let (Some(spans), Some(staged)) = (coupling, end.take()) {
+                    if let (Some(spans), Some(mut staged)) = (coupling, end.take()) {
                         // Beside the state's, its multipliers and adjoint into
                         // the `Output` before h_PQ's take the same ends.
-                        let mut staged = staged;
                         if solves_state {
                             let ends = (h_zo, h_zc, staged);
                             (h_zo, h_zc, staged) = keep(out, false, held, [&h_bar, &x], ends)?;
@@ -313,7 +313,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             ((c, h), integrals, roots, (weights, energies)),
                             ((nc, a), (e_core, into)),
                             (floor, &counts, mult_ediff, &mut dynamic),
-                            (&spectrum, solves_state),
+                            (&spectrum, solves_state, walked.take()),
                             (&mut relaxed, diagonal, tolerance),
                             (&mut h_bar, &mut x),
                             (&mut h_zo[..], &mut h_zc[..], staged),

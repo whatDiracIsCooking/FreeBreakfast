@@ -65,7 +65,9 @@
 //!    weight at or over [`ROTATION_WEIGHT_TOLERANCE`]; else `InvalidConfig`.
 //!    ω = tr W, the mix ρ = diag W.
 //! 2. **E\[W\] backwards**, `qd_adjoint` over the caller's QD walk at W: h̄,
-//!    Λ, every root's raw ȳ_r, and ε_SA.
+//!    Λ, every root's raw ȳ_r, and ε_SA. [`Tenants::qd_backwards_rows`]
+//!    runs it once over two W, one walk, and [`Tenants::qd_rest_rows`]
+//!    each one's steps 3 to 7 after it.
 //! 3. **z^c** over A^corr and ε_SA, and **Φ^SA**'s adjoint at the weights,
 //!    added field by field; X and A over the sums.
 //! 4. **τ and ζ**: the overlaps `M_ij = c_i · ȳ_j` (one gemm), τ_sr =
@@ -183,7 +185,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -195,7 +197,7 @@ use super::adjoint::{
     sc_adjoint_streamed, source,
 };
 use super::integrals::{Streamed, StreamedBars};
-use super::qd_adjoint::{self, Handoff, QdBuilt};
+use super::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 use super::sc::ClassEnergies;
 use super::sc_adjoint::EnergyBars;
 use super::zc;
@@ -317,6 +319,7 @@ pub struct QdLagrangian<T> {
 pub struct Spans {
     f: Functional,
     roots: usize,
+    seeds: usize,
     dim: usize,
     count: usize,
     /// The roots' overlaps M = Cᵀ ȳ, the QD layout's alone.
@@ -328,6 +331,8 @@ pub struct Spans {
     z: Span<f64>,
     w_act: Span<f64>,
     packed: Span<f64>,
+    /// The second seed's h̄ until its rest, [`Spans::streamed`]' at two.
+    h_held: Option<Span<f64>>,
     scratch: Span<f64>,
     /// What `scratch` is the most of, [`Spans::parts`]' last four.
     users: [usize; 4],
@@ -394,6 +399,9 @@ struct Stage<'a> {
 pub struct Tenants<'a> {
     f: Functional,
     roots: usize,
+    /// The seeds E\[W\] backwards takes at once ([`Spans::streamed`]'s), a
+    /// set of bars and a ȳ each.
+    seeds: usize,
     dim: usize,
     count: usize,
     overlaps: Option<DeviceScratch<'a, f64>>,
@@ -404,6 +412,9 @@ pub struct Tenants<'a> {
     z: DeviceScratch<'a, f64>,
     w_act: DeviceScratch<'a, f64>,
     packed: DeviceScratch<'a, f64>,
+    /// The second seed's h̄ from [`Self::qd_backwards_rows`] until its
+    /// [`Self::qd_rest_rows`], [`Spans::streamed`]' at two seeds.
+    h_held: Option<DeviceScratch<'a, f64>>,
     scratch: DeviceScratch<'a, f64>,
     sigma: Sigma<'a>,
     block: BlockTenants<'a>,
@@ -466,7 +477,7 @@ impl Spans {
             strings,
             (dims, roots),
             walk,
-            (roots > 1, false),
+            (roots > 1, false, 1),
         )
     }
 
@@ -496,7 +507,7 @@ impl Spans {
             strings,
             (dims, roots),
             walk,
-            (true, false),
+            (true, false, 1),
         )
     }
 
@@ -514,10 +525,16 @@ impl Spans {
     /// on gpu0 and two pinned, the walk's B_cv and B_vc coming up through
     /// the first two and the first end from B's host end, and its bars on
     /// them going down through the last two and the second onto Λ's host
-    /// rows ([`StreamedBars`]).
+    /// rows ([`StreamedBars`]). Over two `seeds`, the QD layout at once
+    /// over both ([`Tenants::qd_backwards_rows`]): a set of bars
+    /// and a ȳ a seed, the second's h̄ (`n_mo²`), slots of at least a row
+    /// of B_cv's and B_vc's a seed, and the adjoint's share of the scratch
+    /// [`qd_adjoint::streamed_scratch`]'s at `seeds`; `walk` is then the
+    /// walk's at `seeds`.
     ///
     /// # Errors
     /// [`Self::new`]'s.
+    #[debug_requires(seeds == 1 || seeds == 2, "one seed or two, a state's and a coupling's")]
     pub fn streamed(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -525,6 +542,7 @@ impl Spans {
         strings: (&StringSet, &StringSet),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
+        seeds: usize,
     ) -> Result<Spans> {
         Self::layout(
             device,
@@ -533,13 +551,14 @@ impl Spans {
             strings,
             (dims, roots),
             walk,
-            (roots > 1, true),
+            (roots > 1, true, seeds),
         )
     }
 
     /// [`Self::new`]'s, [`Self::qd`]'s and [`Self::streamed`]'s layout, the
-    /// QD tenants with `qd`, the streamed builders' with `streamed`.
-    #[allow(clippy::too_many_arguments, reason = "new's and the two switches")]
+    /// QD tenants with `qd`, the streamed builders' with `streamed`, a set
+    /// of bars and a ȳ a seed of `seeds`.
+    #[allow(clippy::too_many_arguments, reason = "new's and the three switches")]
     fn layout(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -547,7 +566,7 @@ impl Spans {
         (alpha, beta): (&StringSet, &StringSet),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
-        (qd, streamed): (bool, bool),
+        (qd, streamed, seeds): (bool, bool, usize),
     ) -> Result<Spans> {
         let n_ao = dims.n_ao;
         let (m, act) = (f.n_mo(), f.counts.act);
@@ -569,7 +588,7 @@ impl Spans {
             let ((qa, qb), (qd_d, qd_p)) = match streamed {
                 true => (
                     qd_adjoint::streamed_lens(f, roots),
-                    qd_adjoint::streamed_scratch(f, roots, 1, dim, walk)?,
+                    qd_adjoint::streamed_scratch(f, roots, seeds, dim, walk)?,
                 ),
                 false => (
                     qd_adjoint::arrays_len(f, roots),
@@ -592,15 +611,17 @@ impl Spans {
         Ok(Spans {
             f: *f,
             roots,
+            seeds,
             dim,
             count,
             arrays: device.span(len),
-            bars: device.span(bars_len),
-            y: device.span(roots * dim),
+            bars: device.span(seeds * bars_len),
+            y: device.span(seeds * roots * dim),
             a: device.span(m * m),
             z: device.span(m * m),
             w_act: device.span(act * act),
             packed: device.span(count),
+            h_held: (seeds > 1).then(|| device.span(m * m)),
             scratch: device.span(scratch),
             users: [ad, walk.0, sd, zd],
             sigma,
@@ -610,7 +631,10 @@ impl Spans {
             gate: GateSpans::new(device, pinned, f, dims, (dim, count), qd.then_some(roots)),
             overlaps: qd.then(|| device.span(roots * roots)),
             stage: streamed.then(|| {
-                let slot = super::integrals::streamed_scratch(&f.counts);
+                // Each seed's bar sub-slot holds a row of B_cv's and B_vc's.
+                let c = &f.counts;
+                let row = seeds * c.aux * c.core.max(c.virt);
+                let slot = super::integrals::streamed_scratch(c).max(row);
                 (
                     device.span(4 * slot),
                     [pinned.span(slot), pinned.span(slot)],
@@ -656,6 +680,7 @@ impl Spans {
         Tenants {
             f: self.f,
             roots: self.roots,
+            seeds: self.seeds,
             dim: self.dim,
             count: self.count,
             overlaps: self.overlaps.map(dev),
@@ -666,6 +691,7 @@ impl Spans {
             z: dev(self.z),
             w_act: dev(self.w_act),
             packed: dev(self.packed),
+            h_held: self.h_held.map(dev),
             scratch: dev(self.scratch),
             sigma: self.sigma.carve(scratch, GPU0),
             block: self.block.carve(scratch),
@@ -721,10 +747,11 @@ impl<'a> Tenants<'a> {
     }
 
     /// y + y^c, raw, the root's CI vector's layout on gpu0, after
-    /// [`Self::lagrangian`].
+    /// [`Self::lagrangian`]; of a QD Lagrangian every root's, the first
+    /// seed's.
     #[must_use]
     pub fn y(&self) -> Part<'_, f64> {
-        part(&self.y, 0, self.y.len())
+        part(&self.y, 0, self.roots * self.dim)
     }
 
     /// The symmetry gate (the module's "The symmetry gate") at the orbitals
@@ -1369,8 +1396,235 @@ impl<'a> Tenants<'a> {
         )
     }
 
+    /// E\[W\] backwards over several seeds W^s at once, the first part of
+    /// [`Self::qd_lagrangian_rows`] (the module's "The QD Lagrangian in the
+    /// W form", steps 1 and 2) over the streamed tenants
+    /// ([`Spans::streamed`]'s at as many seeds or more): each `ws[s]`
+    /// refused as the Lagrangian refuses W, then
+    /// [`qd_adjoint::qd_adjoint_streamed_seeds`]' builders and one walk
+    /// `walk` over every seed (`sc_effective_hamiltonian_adjoint_seeds` or
+    /// `pc_effective_hamiltonian_adjoint_seeds` at the `ws`, handed gpu0
+    /// first), seed s's Λ into `lambdas[s]`, the first seed's h̄ into
+    /// `h_bar` and the second's, and each seed's ȳ, into the tenants. Each
+    /// seed's [`Self::qd_rest_rows`] then reads its answer, the first's
+    /// first, before another backwards or Lagrangian writes the tenants.
+    /// The forward's note is [`Self::qd_lagrangian`]'s.
+    ///
+    /// # Errors
+    /// `InvalidConfig`, before anything is enqueued, for tenants not the
+    /// streamed layout or laid out for fewer seeds, B whole on gpu0, or a
+    /// W [`Self::qd_lagrangian`] refuses; the builders' and the walk's.
+    ///
+    /// # Panics
+    /// [`Self::qd_lagrangian`]'s.
+    #[debug_requires(eq!(weights.len(), self.roots), "a weight a root")]
+    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(eq!(ws.len(), lambdas.len()), "a Λ a seed")]
+    #[debug_requires(
+        eq!(roots.len(), self.roots * self.dim)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each, h n_mo² and B n_aux n_mo²"
+    )]
+    #[debug_requires(
+        h_bar.len() == self.f.n_mo() * self.f.n_mo() && lambdas.iter().all(|l| l.len() == b_mo.len()),
+        "h̄ is n_mo² and each seed's Λ n_aux n_mo²"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the walk's closure, its arguments spelled out once"
+    )]
+    #[track_caller]
+    pub fn qd_backwards_rows<T: Clone>(
+        &mut self,
+        held: &mut Held<'_>,
+        (h_mo, b_mo): (Part<'_, f64>, &[f64]),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
+        (weights, ws): (&[f64], &[&[f64]]),
+        walk: impl FnOnce(
+            &GpuResources,
+            &QdBuilt<'_>,
+            &Streamed<'_, PinnedScratch<'a, f64>>,
+            &mut [&mut [EnergyBars<'_>]],
+            &mut [&mut StreamedBars<'_, PinnedScratch<'a, f64>>],
+            &mut SeedHandoff<'_>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+        (h_bar, lambdas): (&mut impl DeviceSliceMut<f64>, &mut [&mut [f64]]),
+    ) -> Result<Vec<QdAdjoint<T>>> {
+        if self.stage.is_none() {
+            return Err(not_streamed());
+        }
+        for w in ws {
+            check_w(w, weights)?;
+        }
+        let mut h_held = self.h_held.take();
+        let mm = h_bar.len();
+        let hs = std::iter::once(part_mut(h_bar, 0, mm));
+        let mut outs: Vec<(PartMut<'_, f64>, LambdaAt<'_>)> = (hs
+            .chain(h_held.as_mut().map(|h| part_mut(h, 0, mm))))
+        .zip(lambdas.iter_mut())
+        .map(|(h, l)| (h, LambdaAt::Host(l)))
+        .collect();
+        if outs.len() < ws.len() {
+            self.h_held = h_held;
+            return Err(Error::config(format!(
+                "nevpt2 QD Lagrangian: {} seeds over tenants laid out for {}",
+                ws.len(),
+                self.seeds
+            )));
+        }
+        let got = self.backwards(
+            held,
+            (h_mo, BMo::Host(b_mo)),
+            (strings, (roots, parity)),
+            weights,
+            |gpu, built, source, sets, ontos, handoff, host, scratch| {
+                let source = source.ok_or_else(other_target)?;
+                let mut targets = Vec::new();
+                for onto in ontos {
+                    match onto {
+                        WalkOnto::Streamed(target) => targets.push(target),
+                        WalkOnto::Whole(..) | WalkOnto::Bars(_) => return Err(other_target()),
+                    }
+                }
+                walk(
+                    gpu,
+                    built,
+                    source,
+                    sets,
+                    &mut targets,
+                    handoff,
+                    host,
+                    scratch,
+                )
+            },
+            &mut outs,
+        );
+        drop(outs);
+        self.h_held = h_held;
+        let (walked, epsilon, each) = got?;
+        Ok(each
+            .into_iter()
+            .map(|(gamma_bar, weight_bars)| QdAdjoint {
+                walked: walked.clone(),
+                epsilon: epsilon.clone(),
+                gamma_bar,
+                weight_bars,
+            })
+            .collect())
+    }
+
+    /// The rest of [`Self::qd_lagrangian_rows`] at one seed `w` after
+    /// [`Self::qd_backwards_rows`] (the module's "The QD Lagrangian in the
+    /// W form", steps 3 to 7): `(seed, backwards)` the seed's place among
+    /// that call's `ws` and its answer, `lambda` the seed's Λ it left and
+    /// `h_bar` the first seed's h̄ (the second's copied into it from the
+    /// tenants first); every other argument and the answer
+    /// [`Self::qd_lagrangian_rows`]'. Over one seed the two calls are
+    /// [`Self::qd_lagrangian_rows`].
+    ///
+    /// # Errors
+    /// [`Self::qd_lagrangian_rows`]' past E\[W\] backwards.
+    ///
+    /// # Panics
+    /// [`Self::qd_lagrangian`]'s.
+    #[debug_requires(
+        eq!(weights.len(), self.roots) && eq!(energies.len(), self.roots),
+        "the tenants are laid out for the state average's roots, an energy a root"
+    )]
+    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(lt!(seed, self.seeds), "the seed is among the tenants'")]
+    #[debug_requires(
+        eq!(roots.len(), self.roots * self.dim)
+            && eq!(c.len(), dims.n_ao * self.f.n_mo())
+            && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
+    )]
+    #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
+    #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
+            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        "h̄ and X are n_mo², Λ n_aux n_mo²"
+    )]
+    #[debug_requires(
+        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(z_o.len(), self.count)
+            && eq!(z_c.len(), self.roots * self.dim)
+            && eq!(theta.len(), rotating_pairs(weights).filter(|&r| r).count())
+            && eq!(zeta.len(), self.roots * (self.roots - 1) / 2),
+        "z^c n_mo², Z over the pairs, z every root's, Θ a rotating pair and ζ a pair each"
+    )]
+    #[debug_requires(
+        dynamic.is_none_or(|d| d.weights.1 == energies
+            && d.gradients.len() == self.count * self.roots),
+        "W′ at the roots' energies, and G a gradient over the pairs a root"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the point's fields, as the Lagrangian takes them"
+    )]
+    #[track_caller]
+    pub fn qd_rest_rows<T>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (weights, energies, w): (&[f64], &[f64], &[f64]),
+        (seed, backwards): (usize, QdAdjoint<T>),
+        (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+        (h_bar, lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            &mut [f64],
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c, theta, zeta): (
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+        ),
+        dynamic: Option<&Dynamic<'_>>,
+    ) -> Result<QdLagrangian<T>> {
+        let omega = check_w(w, weights)?;
+        if let Some(h_held) = self.h_held.as_ref().filter(|_| seed > 0) {
+            let len = h_bar.len();
+            (held.gpu(GPU0).stream()).copy_device(&mut part_mut(h_bar, 0, len), h_held)?;
+        }
+        self.rest(
+            manager,
+            (dims, basis),
+            held,
+            (c, h_ao, h_mo, BMo::Host(b_mo)),
+            (strings, roots),
+            (weights, energies, w, omega),
+            (seed, backwards),
+            (relaxed, diagonal, tolerance),
+            (h_bar, LambdaAt::Host(lambda), x),
+            (inactive, z_o, z_c, theta, zeta),
+            dynamic,
+        )
+    }
+
     /// [`Self::qd_lagrangian`]'s and [`Self::qd_lagrangian_dynamic`]'s
-    /// body, the dynamic weights' steps with `dynamic`.
+    /// body, the dynamic weights' steps with `dynamic`: E\[W\] backwards at
+    /// one seed, then its rest.
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the walk, the solve, the outputs and the weights"
@@ -1379,7 +1633,6 @@ impl<'a> Tenants<'a> {
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
-    #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
     fn qd_body<'b, T>(
         &mut self,
@@ -1407,6 +1660,172 @@ impl<'a> Tenants<'a> {
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
+        solve: (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+        (h_bar, mut lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            LambdaAt<'_>,
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
+        dynamic: Option<&Dynamic<'_>>,
+    ) -> Result<QdLagrangian<T>> {
+        let omega = check_w(w, weights)?;
+        let len = h_bar.len();
+        let mut outs = [(part_mut(h_bar, 0, len), lambda.reborrow())];
+        let (walked, epsilon, mut each) = self.backwards(
+            held,
+            (h_mo, b_mo.into()),
+            (strings, (roots, parity)),
+            weights,
+            |gpu, built, source, sets, ontos, handoff, host, scratch| {
+                let onto = ontos.into_iter().next().ok_or_else(other_target)?;
+                let bars = sets.first_mut().ok_or_else(other_target)?;
+                let mut one =
+                    |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| handoff(0, bra, ket, got);
+                walk(gpu, built, source, bars, onto, &mut one, host, scratch)
+            },
+            &mut outs,
+        )?;
+        let (gamma_bar, weight_bars) = each.swap_remove(0);
+        let backwards = QdAdjoint {
+            walked,
+            epsilon,
+            gamma_bar,
+            weight_bars,
+        };
+        self.rest(
+            manager,
+            (dims, basis),
+            held,
+            (c, h_ao, h_mo, b_mo),
+            (strings, roots),
+            (weights, energies, w, omega),
+            (0, backwards),
+            solve,
+            (h_bar, lambda, x),
+            into,
+            dynamic,
+        )
+    }
+
+    /// Step 2, E\[W\] backwards over `outs.len()` seeds, one walk: h̄, Λ,
+    /// every root's ȳ (into the seed's run of the tenants' ȳ) and ε_SA,
+    /// over the forward's arrays where they are this point's
+    /// ([`qd_adjoint::adjoint_in_seeds`]).
+    #[allow(
+        clippy::type_complexity,
+        reason = "the walk's closure, its arguments spelled out once"
+    )]
+    fn backwards<T>(
+        &mut self,
+        held: &mut Held<'_>,
+        (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
+        weights: &[f64],
+        walk: impl FnOnce(
+            &GpuResources,
+            &QdBuilt<'_>,
+            Option<&Streamed<'_, PinnedScratch<'a, f64>>>,
+            &mut [&mut [EnergyBars<'_>]],
+            Vec<WalkOnto<'_, '_, PinnedScratch<'a, f64>>>,
+            &mut SeedHandoff<'_>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+        outs: &mut [(PartMut<'_, f64>, LambdaAt<'_>)],
+    ) -> Result<Seeded<T>> {
+        let f = self.f;
+        let (k, len) = (outs.len(), weights.len() * self.dim);
+        if k > self.seeds {
+            return Err(Error::config(format!(
+                "nevpt2 QD Lagrangian: {k} seeds over tenants laid out for {}",
+                self.seeds
+            )));
+        }
+        let host = |o: &(PartMut<'_, f64>, LambdaAt<'_>)| matches!(o.1, LambdaAt::Host(_));
+        if self.stage.is_some() && !(matches!(b_mo, BMo::Host(_)) && outs.iter().all(host)) {
+            return Err(on_the_host());
+        }
+        let inputs = inputs_at((h_mo, b_mo), strings, roots);
+        let note = (self.forward.take()).filter(|was| was.at == inputs && was.weights == weights);
+        let forward = note.as_ref().map(|was| was.epsilon.clone());
+        // The walk backwards reads the arrays and writes none: a held note
+        // outlives this read.
+        self.forward = note.filter(|was| was.held);
+        let _backwards = scope!("E[W] backwards");
+        // Each seed's ȳ, a run of the tenants', the first's then the
+        // second's.
+        let (first, second) = split_at_mut(&mut self.y, len);
+        let ys = [first, second];
+        let mut seats: Vec<qd_adjoint::Out<'_>> = outs
+            .iter_mut()
+            .zip(ys)
+            .map(|((h, l), y)| {
+                let len = h.len();
+                (part_mut(h, 0, len), l.reborrow(), y)
+            })
+            .collect();
+        let gpu: &GpuResources = held.gpu(GPU0);
+        let (mut slots, ends) = match self.stage.as_mut() {
+            Some(stage) => {
+                let len = stage.slots.len();
+                (
+                    Some(part_mut(&mut stage.slots, 0, len)),
+                    Some(stage.ends.each_mut()),
+                )
+            }
+            None => (None, None),
+        };
+        let stage = slots.as_mut().zip(ends);
+        qd_adjoint::adjoint_in_seeds(
+            gpu,
+            &f,
+            weights,
+            (h_mo, b_mo),
+            strings,
+            (&roots, parity),
+            |built, source, sets, ontos, handoff, host, scratch| {
+                walk(gpu, built, source, sets, ontos, handoff, host, scratch)
+            },
+            (&mut self.arrays, &mut self.bars),
+            &mut seats,
+            &mut self.host,
+            stage,
+            &mut self.scratch,
+            forward,
+        )
+    }
+
+    /// Steps 3 to 7 at seed `seed` of the last [`Self::backwards`], its
+    /// answer `qd`: z^c, Φ^SA, X and A, τ and ζ, the right-hand sides, the
+    /// Z-vector and the gate, over the seed's h̄, Λ and ȳ.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the point's fields, as the Lagrangian takes them"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
+    #[track_caller]
+    fn rest<'b, T>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
+        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
+        (weights, energies, w, omega): (&[f64], &[f64], &[f64], f64),
+        (seed, qd): (usize, QdAdjoint<T>),
         (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
         (h_bar, mut lambda, x): (
             &mut impl DeviceSliceMut<f64>,
@@ -1427,71 +1846,8 @@ impl<'a> Tenants<'a> {
         let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
         let (mm, dim, count) = (m * m, self.dim, self.count);
         let (len, pairs) = (n * dim, n * (n - 1) / 2);
-        let omega = check_w(w, weights)?;
+        let y_at = seed * len;
         let mix: Vec<f64> = (0..n).map(|r| w[r + n * r]).collect();
-
-        // 2. E[W] backwards: h̄, Λ, every root's ȳ and ε_SA, over the
-        // forward's arrays where they are this point's.
-        let inputs = inputs_at((h_mo, b_mo.into()), strings, roots);
-        let note = (self.forward.take()).filter(|was| was.at == inputs && was.weights == weights);
-        let forward = note.as_ref().map(|was| was.epsilon.clone());
-        // The walk backwards reads the arrays and writes none: a held note
-        // outlives this read.
-        self.forward = note.filter(|was| was.held);
-        let qd = {
-            let _backwards = scope!("E[W] backwards");
-            let gpu: &GpuResources = held.gpu(GPU0);
-            match self.stage.as_mut() {
-                None => qd_adjoint::adjoint_in(
-                    gpu,
-                    &f,
-                    weights,
-                    (h_mo, b_mo.into()),
-                    strings,
-                    (&roots, parity),
-                    |built, source, bars, onto, handoff, host, scratch| {
-                        walk(gpu, built, source, bars, onto, handoff, host, scratch)
-                    },
-                    (&mut self.arrays, &mut self.bars),
-                    (h_bar, lambda.reborrow(), &mut part_mut(&mut self.y, 0, len)),
-                    &mut self.host,
-                    None,
-                    &mut self.scratch,
-                    forward,
-                )?,
-                Some(stage) => {
-                    let (BMo::Host(b), LambdaAt::Host(at)) = (b_mo.into(), lambda.reborrow())
-                    else {
-                        return Err(on_the_host());
-                    };
-                    let slots = stage.slots.len();
-                    qd_adjoint::adjoint_in(
-                        gpu,
-                        &f,
-                        weights,
-                        (h_mo, BMo::Host(b)),
-                        strings,
-                        (&roots, parity),
-                        |built, source, bars, onto, handoff, host, scratch| {
-                            walk(gpu, built, source, bars, onto, handoff, host, scratch)
-                        },
-                        (&mut self.arrays, &mut self.bars),
-                        (
-                            h_bar,
-                            LambdaAt::Host(at),
-                            &mut part_mut(&mut self.y, 0, len),
-                        ),
-                        &mut self.host,
-                        Some((
-                            &mut part_mut(&mut stage.slots, 0, slots),
-                            stage.ends.each_mut(),
-                        )),
-                        &mut self.scratch,
-                        forward,
-                    )?
-                }
-            }
-        };
 
         // 3. A^corr, z^c over it and ε_SA, Φ^SA added, X and A of the sums.
         let source_scope = scope!("orbital source");
@@ -1516,7 +1872,7 @@ impl<'a> Tenants<'a> {
         self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
         // With dynamic weights, E[W]'s own c_r · ȳ_r, before y^c joins ȳ.
         let before = match dynamic {
-            Some(_) => self.overlaps(held, &roots)?,
+            Some(_) => self.overlaps(held, &roots, seed)?,
             None => Vec::new(),
         };
         drop(zc_scope);
@@ -1531,7 +1887,7 @@ impl<'a> Tenants<'a> {
             (
                 h_bar,
                 lambda.reborrow(),
-                &mut part_mut(&mut self.y, 0, len),
+                &mut part_mut(&mut self.y, y_at, len),
                 &mut self.w_act,
             ),
             (&mut self.host, &mut self.work[..]),
@@ -1554,7 +1910,7 @@ impl<'a> Tenants<'a> {
         drop(source_scope);
         // 4. τ and ζ from M_ij = c_i · ȳ_j.
         let b_scope = scope!("right-hand side");
-        let along = self.overlaps(held, &roots)?;
+        let along = self.overlaps(held, &roots, seed)?;
         let (b_o, rest) = self.work.split_at_mut(count);
         let (b_c, rest) = rest.split_at_mut(len);
         let (b_theta, rest) = rest.split_at_mut(pairs);
@@ -1599,7 +1955,7 @@ impl<'a> Tenants<'a> {
         }
         let stream = held.gpu(GPU0).stream();
         let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-        let end = turn_read!(stream.download(end, &part(&self.y, 0, len))?)?;
+        let end = turn_read!(stream.download(end, &part(&self.y, y_at, len))?)?;
         b_c.copy_from_slice(&end[..len]);
         let end = turn_read!(stream.download(end, &roots)?)?;
         for r in 0..n {
@@ -1736,9 +2092,14 @@ impl<'a> Tenants<'a> {
         })
     }
 
-    /// M = Cᵀ ȳ over the roots, `n × n` column-major on the host, M_ij =
-    /// c_i · ȳ_j: one gemm on gpu0 and one read.
-    fn overlaps(&mut self, held: &mut Held<'_>, roots: &Part<'_, f64>) -> Result<Vec<f64>> {
+    /// M = Cᵀ ȳ over the roots, seed `seed`'s ȳ, `n × n` column-major on
+    /// the host, M_ij = c_i · ȳ_j: one gemm on gpu0 and one read.
+    fn overlaps(
+        &mut self,
+        held: &mut Held<'_>,
+        roots: &Part<'_, f64>,
+        seed: usize,
+    ) -> Result<Vec<f64>> {
         let (n, dim) = (self.roots, self.dim);
         let overlaps = self
             .overlaps
@@ -1757,7 +2118,7 @@ impl<'a> Tenants<'a> {
             1.0,
             roots,
             di,
-            &part(&self.y, 0, n * dim),
+            &part(&self.y, seed * n * dim, n * dim),
             di,
             0.0,
             overlaps,

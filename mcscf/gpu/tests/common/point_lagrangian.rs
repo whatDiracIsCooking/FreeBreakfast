@@ -95,7 +95,15 @@ impl PointLagrangian {
         let f = s.functional();
         let m = f.n_mo();
         let walk = sc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH)?;
-        let spans = Spans::streamed(device, pinned, &f, (&s.alpha, &s.beta), (&s.dims, 1), walk)?;
+        let spans = Spans::streamed(
+            device,
+            pinned,
+            &f,
+            (&s.alpha, &s.beta),
+            (&s.dims, 1),
+            walk,
+            1,
+        )?;
         Ok(PointLagrangian {
             spans: Some(spans),
             h_bar: budget.device(0, m * m),

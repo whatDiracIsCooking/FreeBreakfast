@@ -11,7 +11,7 @@
 //! module of its own beside the step, and what the step keeps, [`kept`].
 
 use fb_basis::BasisSet;
-use fb_ci::rdm::{self, Parity};
+use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
@@ -22,15 +22,11 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::nevpt2::adjoint::BMo;
-use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Dynamic;
 
 pub(super) mod kept;
 
-use super::walks::backwards;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
@@ -269,131 +265,5 @@ impl Roots<'_> {
             ),
             (z_o, z_c, theta),
         )
-    }
-}
-
-/// Where the Lagrangian writes Λ: on gpu0, another step's pair loop's, or
-/// on the host, the step's `Output`'s (`Tenants::qd_lagrangian_rows`).
-pub(in crate::steps::nevpt2) enum LambdaEnd<'x, 'y> {
-    Device(&'x mut DeviceScratch<'y, f64>),
-    Host(&'x mut [f64]),
-}
-
-impl<'x, 'y> From<&'x mut DeviceScratch<'y, f64>> for LambdaEnd<'x, 'y> {
-    fn from(lambda: &'x mut DeviceScratch<'y, f64>) -> Self {
-        LambdaEnd::Device(lambda)
-    }
-}
-
-impl<'x> From<&'x mut [f64]> for LambdaEnd<'x, '_> {
-    fn from(lambda: &'x mut [f64]) -> Self {
-        LambdaEnd::Host(lambda)
-    }
-}
-
-/// The QD Lagrangian at W = `w` over the walk [`backwards`]:
-/// [`Tenants::qd_lagrangian`], or with `dynamic` the weights' term
-/// [`Tenants::qd_lagrangian_dynamic`], each with Λ on gpu0, or
-/// [`Tenants::qd_lagrangian_rows`] with Λ on the host ([`LambdaEnd`]), the steps' tests' control
-/// (`DYNAMIC_CORRECTIONS_OFF`) taking W′ = 0 there; `qd::solve`'s call,
-/// its arguments as those take them.
-///
-/// # Errors
-/// The two calls'.
-#[allow(
-    clippy::too_many_arguments,
-    clippy::type_complexity,
-    reason = "the Lagrangian's call, the point, W, the walk, the solve and the outputs, as it takes them"
-)]
-pub(super) fn lagrangian<'a>(
-    lagrange: &mut Tenants<'a>,
-    (manager, at): (&EriManager, (&EriDims, &BasisSet)),
-    held: &mut Held<'_>,
-    point: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, BMo<'_>),
-    roots: (
-        (&DeviceStringSet, &DeviceStringSet),
-        (Part<'_, f64>, Parity),
-    ),
-    (weights, energies, w): (&[f64], &[f64], &[f64]),
-    (pc, counts, host_info, info): (
-        Option<f64>,
-        &Counts,
-        &mut Option<PinnedScratch<'_, i32>>,
-        &mut DeviceScratch<'_, i32>,
-    ),
-    solve: (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-    (h_bar, lambda, x): (
-        &mut DeviceScratch<'_, f64>,
-        LambdaEnd<'_, '_>,
-        &mut DeviceScratch<'_, f64>,
-    ),
-    into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
-    dynamic: Option<&Dynamic<'_>>,
-) -> Result<QdLagrangian<()>> {
-    // The walk, spelled at each call so that its closure takes the
-    // Lagrangian's higher-ranked signature.
-    // `walk!(source)`, the rows form's, reads the streamed source; else the builders' own blocks.
-    macro_rules! walk {
-        ($($source:ident)?) => {
-            |gpu, built, $($source,)? bars, lambda, handoff, host, scratch| {
-                let blocks = walk!(@blocks built $($source)?);
-                let (at, ends) = ((lambda, handoff, host, scratch), (&mut *host_info, &mut *info));
-                backwards(pc, w, (gpu, counts, (built, blocks), bars), at, ends)
-            }
-        };
-        (@blocks $built:ident) => { &$built.blocks() };
-        (@blocks $built:ident $source:ident) => { $source };
-    }
-    let at_w = (weights, energies, w);
-    let lambda = match lambda {
-        LambdaEnd::Host(lambda) => {
-            lagrange.without_q_and_u =
-                dynamic.is_some() && crate::steps::casscf::hessian::corrections_off();
-            return lagrange.qd_lagrangian_rows(
-                manager,
-                at,
-                held,
-                point,
-                roots,
-                at_w,
-                walk!(source),
-                solve,
-                (h_bar, lambda, x),
-                into,
-                dynamic,
-            );
-        }
-        LambdaEnd::Device(lambda) => lambda,
-    };
-    let adjoint = (h_bar, lambda, x);
-    match dynamic {
-        Some(d) => {
-            lagrange.without_q_and_u = crate::steps::casscf::hessian::corrections_off();
-            lagrange.qd_lagrangian_dynamic(
-                manager,
-                at,
-                held,
-                point,
-                roots,
-                at_w,
-                walk!(),
-                solve,
-                adjoint,
-                into,
-                d,
-            )
-        }
-        None => lagrange.qd_lagrangian(
-            manager,
-            at,
-            held,
-            point,
-            roots,
-            at_w,
-            walk!(),
-            solve,
-            adjoint,
-            into,
-        ),
     }
 }

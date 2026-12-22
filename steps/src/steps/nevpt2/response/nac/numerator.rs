@@ -17,10 +17,11 @@ use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::{Pair, pair};
+use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
-use super::super::dynamic::{LambdaEnd, lagrangian};
+use super::super::qd::seeds::{LambdaEnd, lagrangian};
 
 /// What [`numerator`] answers: the pair and h_PQ's Lagrangian with its Θ
 /// (the rotating pairs') and ζ (every pair r < s).
@@ -82,6 +83,71 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
         &mut DeviceScratch<'_, i32>,
     ),
 ) -> Result<Numerator> {
+    seeded(
+        (states, (eigenvalues, eigenvectors)),
+        lagrange,
+        (manager, at),
+        held,
+        (
+            (c, h),
+            integrals,
+            (strings, (vectors, parity)),
+            (weights, energies),
+        ),
+        (pc, counts, mult_ediff),
+        dynamic,
+        (relaxed, diagonal, tolerance),
+        (h_bar, lambda, x),
+        (zc, z_o, z_c),
+        (host_info, info),
+        None,
+    )
+}
+
+/// [`numerator`], or with `walked` h_PQ's answer of a
+/// [`Tenants::qd_backwards_rows`] at W^PQ beside QD state K's (its second
+/// seed, h̄ and Λ left in `h_bar` and `lambda`), the Lagrangian's rest
+/// alone.
+///
+/// # Errors
+/// [`numerator`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the Lagrangian's call, the point, the walk and its ends"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the point's fields, as the Lagrangian takes them"
+)]
+pub(super) fn seeded<'a, 'b, 'x, 'y: 'x>(
+    (states, (eigenvalues, eigenvectors)): ((usize, usize), (&[f64], &[f64])),
+    lagrange: &mut Tenants<'a>,
+    (manager, at): (&EriManager, (&EriDims, &BasisSet)),
+    held: &mut Held<'_>,
+    ((c, h), integrals, (strings, (vectors, parity)), (weights, energies)): (
+        (Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
+        (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
+        (&[f64], &[f64]),
+    ),
+    (pc, counts, mult_ediff): (Option<f64>, &Counts, bool),
+    dynamic: Option<&Dynamic<'_>>,
+    (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+    (h_bar, lambda, x): (
+        &mut DeviceScratch<'_, f64>,
+        impl Into<LambdaEnd<'x, 'y>>,
+        &mut DeviceScratch<'_, f64>,
+    ),
+    (zc, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
+    (host_info, info): (
+        &mut Option<PinnedScratch<'_, i32>>,
+        &mut DeviceScratch<'_, i32>,
+    ),
+    walked: Option<QdAdjoint<()>>,
+) -> Result<Numerator> {
     let n = weights.len();
     let pq = pair(eigenvalues, eigenvectors, states, mult_ediff)?;
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
@@ -100,6 +166,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
         (h_bar, lambda.into(), x),
         (zc, z_o, z_c, &mut theta, &mut zeta),
         dynamic,
+        walked.map(|walked| (1, walked)),
     )?;
     drop(numerator);
     Ok(Numerator {
