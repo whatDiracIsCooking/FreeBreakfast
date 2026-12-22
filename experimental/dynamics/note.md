@@ -393,22 +393,38 @@ On the cut `D = 1` and the three directions are all ±x̂, which give the same
 three times. The cone (#4962) can.
 
 **Choice:** `Λ_spawn = 1e-3` a.u.⁻¹, a tenth of the wide cut's peak `|τ|`
-and a fiftieth of the narrow one's (section "Scales"); it only screens out
-the small maxima, since the criterion is the maximum. The run
-(`src/run.rs`) keeps the basis of `t_n` through each step; when a maximum at
-`t_n` is seen at `t_{n+1}` it goes back to that basis, adds the children,
-and takes the step again.
+and a fiftieth of the narrow one's (section "Scales"). It screens out the
+small maxima and marks where a coupling region begins. A fifth or a
+25th of it moves the cut's populations by under 0.003. The run
+(`src/run.rs`) keeps the basis of every point, since a maximum at `t_n` is
+seen only at `t_{n+1}` and a back-propagated child joins earlier still.
 
-**What no back-propagation costs** (#4961, measured). The child starts at the
-maximum with zero amplitude, so the coupling its parent passed before the
-maximum, half the spike, moves no population. On the narrow cut, where the
-passage is nearly sudden and the states rotate by π/2 over the spike, the
-transfer over the second half alone is about `sin²(π/4) = 0.5` against the
-grid's 0.97: measured 0.39–0.42. On the wide cut 0.14–0.15 against 0.51.
-Back-propagating the child on its own surface to the start (a probe, not
-kept) gave 0.966 narrow and 0.427 wide. The full method (Ben-Nun & Martínez
-2002) back-propagates the child to where the parent entered the coupling
-region; the README has the table.
+**Back-propagation and repeated spawning** (#4991). A coupling region is
+one excursion of a TBF's `Λ` towards one state above `Λ_spawn`, from the
+point `t_0` where it first passes it. Its first child is made at the
+region's first maximum `t_s` as above. It is then propagated back on its own surface
+to `t_0` by velocity Verlet at `−Δt`, with its phase and sign convention tracked as
+forward. The run goes back to its basis at `t_0`, adds the child with zero
+amplitude, and runs on from there. Anything the run made after `t_0` is made
+again, and the region's first child is not made twice. Without back-propagation
+`t_0 = t_s` (#4961). With repeated spawning on, the parent then
+spawns at each later point of the region where no TBF on the state overlaps
+the would-be child above 0.6. That child joins at that point, with no
+back-propagation. These are the forms of Ben-Nun & Martínez (2002), with the
+region's start read at the TBF's centre.
+
+What it measured, against the grid (README, "Spawning on the cut"):
+- Without back-propagation the child misses the half of the coupling its
+  parent passed before the maximum: 0.15 wide and 0.39–0.42 narrow.
+- With it, the narrow cut comes to 0.965 against 0.974 and the wide cut to
+  0.430 against 0.515.
+- Repeated spawning adds nothing: the back-propagated child overlaps its
+  parent above 0.6 through the region.
+- The wide cut's remaining gap is section 5's zeroth-order saddle point. A
+  Gaussian 0.71 bohr wide (density) feels `d` and `E` averaged over its width,
+  not at its centre. With both integrated exactly, the same two TBFs give 0.54
+  wide and, once the child joins early enough to see the smeared coupling,
+  0.93 narrow.
 
 **The initial basis** for #4961 and #4962: an initial Gaussian of width α on
 coordinate k, centre `R_0`, momentum `P_0` has Wigner distribution

@@ -35,13 +35,37 @@ pub struct Spawning {
     pub threshold: f64,
     /// The direction of the child's momentum change.
     pub direction: Direction,
+    /// Whether the first child of a coupling region is propagated back on its
+    /// own surface to where the parent's `Λ` first exceeded the threshold, and
+    /// the basis rebuilt from there (`note.md` §9). Off: it joins at the maximum.
+    pub back_propagation: bool,
+    /// Whether, after that first child, the parent spawns again onto the same
+    /// state at every point where its `Λ` is still above the threshold and no
+    /// TBF on the state overlaps the would-be child above [`OVERLAP_CAP`].
+    pub repeated: bool,
+}
+
+impl Spawning {
+    /// The package's defaults (`note.md` §9): `Λ_spawn = 1e-3` a.u.⁻¹,
+    /// back-propagation and repeated spawning on, along `direction`.
+    pub fn new(direction: Direction) -> Self {
+        Spawning {
+            threshold: 1e-3,
+            direction,
+            back_propagation: true,
+            repeated: true,
+        }
+    }
 }
 
 /// What one spawn made.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spawn {
-    /// The time of the parent's point, `t_n` (the maximum).
+    /// The time of the parent's point the child was made at: the maximum, or
+    /// for a repeated spawn the current point.
     pub time: f64,
+    /// The time the child joined the basis: [`Spawn::time`] less its back-propagation.
+    pub joined: f64,
     /// The parent's index in the basis.
     pub parent: usize,
     /// The child's index in the basis.
@@ -50,6 +74,22 @@ pub struct Spawn {
     pub state: usize,
     /// The child's classical energy less the parent's at the spawn.
     pub energy_error: f64,
+    /// The child's back-propagation (zero steps if none).
+    pub back: Back,
+}
+
+/// A back-propagation's length and its classical energy against velocity
+/// Verlet's estimate (`note.md` §4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Back {
+    /// The number of steps of `−dt`.
+    pub steps: usize,
+    /// The largest `|E_k − E_spawn|` along the way.
+    pub energy_excursion: f64,
+    /// `2 Δt² max (|Pᵀ∇∇E P|/(12m²) + |∇E|²/(24m))` along the way, `Pᵀ∇∇E P`
+    /// by a central difference of the gradient along `P̂` (h = 1e-5 bohr): the
+    /// leading-order bound on the excursion (#4959).
+    pub verlet_bar: f64,
 }
 
 /// Why no child was made, though the criterion held.
@@ -173,6 +213,65 @@ pub fn child<C, E: Electronic<Carried = C>>(
         parent.signs(),
     )?;
     Ok(Ok(tbf))
+}
+
+/// Velocity Verlet's `|H₂|` at `tbf`'s point (`note.md` §4).
+fn shadow_term<C, E: Electronic<Carried = C>>(
+    electronic: &mut E,
+    tbf: &Tbf<C>,
+) -> Result<f64, trajectory::Error> {
+    const H: f64 = 1e-5;
+    let (r, p, m) = (&tbf.gaussian().centre, &tbf.gaussian().momentum, tbf.mass());
+    let g = tbf
+        .point()
+        .gradient(tbf.state())
+        .expect("a TBF stores its gradient");
+    let g2: f64 = g.iter().map(|x| x * x).sum();
+    let norm = p.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let mut curvature = 0.0;
+    if norm > 0.0 {
+        let want = Want {
+            gradients: vec![tbf.state()],
+            ..Want::default()
+        };
+        let mut along = |sign: f64| -> Result<f64, trajectory::Error> {
+            let q: Vec<f64> = r
+                .iter()
+                .zip(p)
+                .map(|(r, p)| r + sign * H * p / norm)
+                .collect();
+            let (point, _) = electronic.evaluate(&q, &want, None)?;
+            let gq = point.gradient(tbf.state()).expect("the wanted gradient");
+            Ok(gq.iter().zip(p).map(|(x, p)| x * p / norm).sum())
+        };
+        curvature = (along(1.0)? - along(-1.0)?) / (2.0 * H) * norm * norm;
+    }
+    Ok(curvature.abs() / (12.0 * m * m) + g2 / (24.0 * m))
+}
+
+/// `tbf` propagated back `steps` steps of `dt` on its own surface (velocity
+/// Verlet with `−dt`, its phase and sign convention tracked as forward), and
+/// its classical energy along the way against the estimate.
+pub fn back_propagate<C, E: Electronic<Carried = C>>(
+    electronic: &mut E,
+    mut tbf: Tbf<C>,
+    steps: usize,
+    dt: f64,
+) -> Result<(Tbf<C>, Back), trajectory::Error> {
+    let e0 = tbf.energy();
+    let mut h2 = shadow_term(electronic, &tbf)?;
+    let mut excursion = 0.0_f64;
+    for _ in 0..steps {
+        tbf.step(electronic, -dt)?;
+        excursion = excursion.max((tbf.energy() - e0).abs());
+        h2 = h2.max(shadow_term(electronic, &tbf)?);
+    }
+    let back = Back {
+        steps,
+        energy_excursion: excursion,
+        verlet_bar: 2.0 * dt * dt * h2,
+    };
+    Ok((tbf, back))
 }
 
 #[cfg(test)]

@@ -4,10 +4,11 @@
 //!
 //! A step moves the basis from `t_n` to `t_{n+1}` and then reads each TBF's
 //! coupling `Λ` at `t_{n+1}`. A maximum at `t_n` is known only then, so the
-//! loop keeps the basis of `t_n`: on a spawn it goes back to it, adds the
-//! children there with zero amplitude, and takes the step again. That one
-//! step is all it goes back; there is no back-propagation.
+//! loop keeps the basis of every point. On a coupling region's first spawn
+//! it goes back to where the region began (or to `t_n` without
+//! back-propagation), adds the child there with zero amplitude, and runs on.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use num_complex::Complex64;
@@ -96,34 +97,69 @@ pub fn couplings(state: usize, states: usize, mode: Coupling) -> Vec<(usize, usi
     }
 }
 
-/// The last three `Λ` of each TBF towards each state (empty towards its own).
-type History = Vec<Vec<Vec<f64>>>;
+/// What a TBF watches of its coupling to one other state: the last three
+/// `Λ`, and the point index at which the current excursion above the
+/// threshold began (`None` below it).
+#[derive(Clone, Debug, Default)]
+struct Watch {
+    values: Vec<f64>,
+    entry: Option<usize>,
+}
 
-fn record<C: Clone>(
-    history: &mut History,
-    basis: &Basis<C>,
-    states: usize,
-    mode: Coupling,
-    dt: f64,
-) {
+/// Per TBF, per state (empty towards its own).
+type History = Vec<Vec<Watch>>;
+
+/// Reads `Λ` at point `k` of every TBF into `history`.
+fn record<C: Clone>(history: &mut History, basis: &Basis<C>, k: usize, settings: &Settings) {
     for (h, t) in history.iter_mut().zip(basis.tbfs()) {
-        for (j, values) in h.iter_mut().enumerate().take(states) {
+        for (j, w) in h.iter_mut().enumerate() {
             if j == t.state() {
                 continue;
             }
-            if let Some(l) = spawn::strength(t, j, mode, dt) {
-                values.push(l);
-                if values.len() > 3 {
-                    values.remove(0);
+            if let Some(l) = spawn::strength(t, j, settings.mode, settings.dt) {
+                w.values.push(l);
+                if w.values.len() > 3 {
+                    w.values.remove(0);
+                }
+                if l > settings.spawning.threshold {
+                    w.entry.get_or_insert(k);
+                } else {
+                    w.entry = None;
                 }
             }
         }
     }
 }
 
+/// The coupling regions whose first child is made: (parent, state, entry).
+type Regions = HashSet<(usize, usize, usize)>;
+
+/// The basis, the watches and the regions at one point, after that point's spawns.
+type Snapshot<C> = (Basis<C>, History, Regions);
+
+/// The TBFs of `basis` on `state`.
+fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
+    basis
+        .tbfs()
+        .iter()
+        .filter(|o| o.state() == state)
+        .map(|o| o.gaussian())
+        .collect()
+}
+
 /// Runs `tbfs` with `amplitudes` from t = 0 to the readout, spawning
 /// (`note.md` §9) on `states` states. A TBF on state I in mode `Vector` must
 /// store the pairs [`couplings`] gives.
+///
+/// The first child of each coupling region (a TBF's excursion of `Λ` towards
+/// one state above the threshold) is made at the excursion's first maximum
+/// at `t_s`, propagated back on its own surface to the excursion's start
+/// `t_0` (with [`Spawning::back_propagation`]; else `t_0 = t_s`), and the run
+/// goes back to its basis at `t_0`, adds the child with zero amplitude, and
+/// runs on from there; what the run had made after `t_0` is made again. With
+/// [`Spawning::repeated`], the parent then spawns at each later point of the
+/// same region where no TBF on the state overlaps the would-be child above
+/// [`spawn::OVERLAP_CAP`], the child joining there.
 pub fn run<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     tbfs: Vec<Tbf<C>>,
@@ -138,8 +174,8 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
         time,
     } = *settings;
     let mut basis = Basis::new(tbfs, amplitudes, mode);
-    let mut history: History = vec![vec![vec![]; states]; basis.tbfs().len()];
-    record(&mut history, &basis, states, mode, dt);
+    let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
+    record(&mut history, &basis, 0, settings);
     let n0 = basis.norm();
     let mut out = Outcome {
         basis: basis.clone(),
@@ -147,69 +183,124 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
         refusals: vec![],
         norm_drift: 0.0,
     };
+    let mut first = Regions::new();
+    let mut snapshots: Vec<Snapshot<C>> = vec![(basis.clone(), history.clone(), first.clone())];
     let steps = (time / dt).round() as usize;
-    for n in 0..steps {
+    let mut n = 0;
+    'steps: while n < steps {
         let t = n as f64 * dt;
-        let before = (basis.clone(), history.clone());
         basis
             .step(electronic, dt)
             .map_err(|error| Error::Basis { time: t, error })?;
-        record(&mut history, &basis, states, mode, dt);
+        record(&mut history, &basis, n + 1, settings);
 
-        let mut rebuilt = before.0.clone();
-        let mut rebuilt_history = before.1.clone();
+        // A first child at a maximum at t_n.
         for (i, h) in history.iter().enumerate() {
-            for (j, values) in h.iter().enumerate() {
-                let Ok(last) = <[f64; 3]>::try_from(values.as_slice()) else {
+            for (j, w) in h.iter().enumerate() {
+                let (Ok(last), Some(entry)) = (<[f64; 3]>::try_from(w.values.as_slice()), w.entry)
+                else {
                     continue;
                 };
-                if !spawn::is_maximum(last, spawning.threshold) {
+                if !spawn::is_maximum(last, spawning.threshold) || !first.insert((i, j, entry)) {
                     continue;
                 }
-                let parent = &before.0.tbfs()[i];
-                let others: Vec<&Gaussian> = rebuilt
-                    .tbfs()
-                    .iter()
-                    .filter(|o| o.state() == j)
-                    .map(|o| o.gaussian())
-                    .collect();
+                let at = &snapshots[n].0;
+                let parent = &at.tbfs()[i];
                 let made = spawn::child(
                     electronic,
                     parent,
                     j,
                     spawning.direction,
                     couplings(j, states, mode),
-                    &others,
+                    &on(at, j),
                 )
                 .map_err(|error| Error::Spawn { time: t, error })?;
-                match made {
-                    Ok(child) => {
-                        out.spawns.push(Spawn {
-                            time: t,
-                            parent: i,
-                            child: rebuilt.tbfs().len(),
-                            state: j,
-                            energy_error: child.energy() - parent.energy(),
-                        });
-                        rebuilt.add(child);
-                        rebuilt_history.push(vec![vec![]; states]);
+                let child = match made {
+                    Ok(child) => child,
+                    Err(r) => {
+                        out.refusals.push((t, r));
+                        continue;
                     }
-                    Err(r) => out.refusals.push((t, r)),
+                };
+                let energy_error = child.energy() - parent.energy();
+                let start = if spawning.back_propagation {
+                    entry.min(n)
+                } else {
+                    n
+                };
+                let (child, back) = spawn::back_propagate(electronic, child, n - start, dt)
+                    .map_err(|error| Error::Spawn { time: t, error })?;
+                let joined = start as f64 * dt;
+                (basis, history, first) = snapshots[start].clone();
+                first.insert((i, j, entry));
+                snapshots.truncate(start + 1);
+                out.spawns.retain(|s| s.joined <= joined);
+                out.refusals.retain(|(r, _)| *r <= joined);
+                out.spawns.push(Spawn {
+                    time: t,
+                    joined,
+                    parent: i,
+                    child: basis.tbfs().len(),
+                    state: j,
+                    energy_error,
+                    back,
+                });
+                basis.add(child);
+                history.push(vec![Watch::default(); states]);
+                snapshots[start] = (basis.clone(), history.clone(), first.clone());
+                n = start;
+                continue 'steps;
+            }
+        }
+
+        // Repeated children at t_{n+1}.
+        if spawning.repeated {
+            let t1 = (n + 1) as f64 * dt;
+            for i in 0..basis.tbfs().len() {
+                for j in 0..states {
+                    let w = &history[i][j];
+                    let Some(entry) = w.entry else { continue };
+                    if !first.contains(&(i, j, entry)) {
+                        continue;
+                    }
+                    let parent = basis.tbfs()[i].clone();
+                    let made = spawn::child(
+                        electronic,
+                        &parent,
+                        j,
+                        spawning.direction,
+                        couplings(j, states, mode),
+                        &on(&basis, j),
+                    )
+                    .map_err(|error| Error::Spawn { time: t1, error })?;
+                    match made {
+                        Ok(child) => {
+                            out.spawns.push(Spawn {
+                                time: t1,
+                                joined: t1,
+                                parent: i,
+                                child: basis.tbfs().len(),
+                                state: j,
+                                energy_error: child.energy() - parent.energy(),
+                                back: spawn::Back {
+                                    steps: 0,
+                                    energy_excursion: 0.0,
+                                    verlet_bar: 0.0,
+                                },
+                            });
+                            basis.add(child);
+                            history.push(vec![Watch::default(); states]);
+                        }
+                        // The usual case while the last child is near.
+                        Err(spawn::Refusal::Overlapped(_)) => {}
+                        Err(r) => out.refusals.push((t1, r)),
+                    }
                 }
             }
         }
-        if rebuilt.tbfs().len() > before.0.tbfs().len() {
-            // Back to t_n with the children, and the step again. The
-            // parents' Λ at t_{n+1} is the same; it is not read again for a
-            // maximum at t_n, which is behind.
-            basis = rebuilt;
-            history = rebuilt_history;
-            basis
-                .step(electronic, dt)
-                .map_err(|error| Error::Basis { time: t, error })?;
-            record(&mut history, &basis, states, mode, dt);
-        }
         out.norm_drift = out.norm_drift.max((basis.norm() - n0).abs());
+        snapshots.push((basis.clone(), history.clone(), first.clone()));
+        n += 1;
     }
     out.basis = basis;
     Ok(out)
@@ -293,6 +384,7 @@ pub fn ensemble<M: Diabatic + Clone>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::electronic::{Signs, Surrogate};
     use crate::model::Cut;
     use crate::spawn::Direction;
 
@@ -307,6 +399,9 @@ mod tests {
     ///   TBF per state (checked), so `S = 1`, `M` is Hermitian and the
     ///   midpoint exponential unitary; what is left is rounding, about ε per
     ///   step over 450 steps.
+    /// - The child's classical energy along its back-propagation stays within
+    ///   velocity Verlet's leading-order estimate (#4959, [`spawn::Back`]),
+    ///   and the back-propagation reaches before the maximum.
     #[test]
     fn spawning_on_the_cuts_conserves_energy_and_norm() {
         let packet = Packet {
@@ -319,10 +414,7 @@ mod tests {
             for mode in [Coupling::Vector, Coupling::Overlap] {
                 let settings = Settings {
                     mode,
-                    spawning: Spawning {
-                        threshold: 1e-3,
-                        direction: Direction::Coupling,
-                    },
+                    spawning: Spawning::new(Direction::Coupling),
                     dt: 2.0,
                     time: 900.0,
                 };
@@ -334,6 +426,9 @@ mod tests {
                     assert_eq!((s.parent, s.child, s.state), (0, 1, 0));
                     // The spawn is at the passage, x ≈ 0 near t ≈ 400.
                     assert!((300.0..500.0).contains(&s.time), "{s:?}");
+                    assert!(s.back.steps > 0 && s.joined < s.time, "{s:?}");
+                    assert_eq!(s.joined, s.time - 2.0 * s.back.steps as f64);
+                    assert!(s.back.energy_excursion <= s.back.verlet_bar, "{s:?}");
                     let states: Vec<usize> = o.basis.tbfs().iter().map(|t| t.state()).collect();
                     assert_eq!(states, vec![1, 0]);
                     assert!(o.norm_drift <= 1e-12, "{mode:?}: {:e}", o.norm_drift);
@@ -343,5 +438,63 @@ mod tests {
                 assert!((total - 1.0).abs() <= 1e-12, "{total}");
             }
         }
+    }
+
+    /// With a threshold low enough that the parent stays coupled after its
+    /// child has moved off (`Λ_spawn = 4e-5`, a 250th of the wide cut's peak),
+    /// repeated spawning adds children at the point they join, with no
+    /// back-propagation (a child, still coupled far from the spike, may then
+    /// spawn back onto the upper state); without it the run makes one. One
+    /// TBF at the packet's centre, dt = 2.
+    #[test]
+    fn repeated_spawning_adds_children_while_coupled() {
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        };
+        let mut counts = vec![];
+        for repeated in [false, true] {
+            let settings = Settings {
+                mode: Coupling::Overlap,
+                spawning: Spawning {
+                    threshold: 4e-5,
+                    repeated,
+                    ..Spawning::new(Direction::Coupling)
+                },
+                dt: 2.0,
+                time: 900.0,
+            };
+            let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
+            let g = Gaussian::new(
+                packet.centre.clone(),
+                packet.momentum.clone(),
+                0.0,
+                packet.alpha.clone(),
+            );
+            let tbf = Tbf::new(&mut s, g, 1, Cut::WIDE.mass(), vec![]).unwrap();
+            let o = run(
+                &mut s,
+                vec![tbf],
+                vec![Complex64::new(1.0, 0.0)],
+                2,
+                &settings,
+            )
+            .unwrap();
+            for sp in &o.spawns[1..] {
+                assert_eq!(sp.joined, sp.time, "{sp:?}");
+                assert_eq!(sp.back.steps, 0);
+                assert!(sp.energy_error.abs() <= 1e-10, "{sp:?}");
+            }
+            println!(
+                "repeated {repeated}: {} spawns, |Δnorm| {:e}",
+                o.spawns.len(),
+                o.norm_drift
+            );
+            counts.push(o.spawns.len());
+        }
+        assert_eq!(counts[0], 1);
+        assert!(counts[1] > 1, "{counts:?}");
     }
 }
