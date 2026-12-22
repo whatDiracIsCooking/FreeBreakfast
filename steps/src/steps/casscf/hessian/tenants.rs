@@ -96,11 +96,11 @@ fn run_least(shared: &Shared, aux: &BasisSet, s: usize) -> (usize, usize) {
 /// whose derivative J/K run is within `[eri] mem_per_gpu` (unset, the
 /// manager's default), device and pinned, its stacks' `3 s n_mo²` a 32-bit
 /// extent; at a state average also the widest whose [`BodySpans`] at `s` are
-/// within it, and `casscf_hessian_response`'s ([`cp_layout`]) at one CP
-/// column and L_xλ's least run, one atom ([`own`] fits it after); 1 when
-/// none is, the least, which the step demands of the `eri` step and the
-/// device cap then accepts or refuses. The widest is the fastest: the
-/// derivative J/K walks the aux atoms once a run.
+/// within it; 1 when none is, the least, which the step demands of the
+/// `eri` step and the device cap then accepts or refuses. The widest is the
+/// fastest: the derivative J/K walks the aux atoms once a run.
+/// `casscf_hessian_response`'s scratch ([`cp_layout`]) walks L_xλ's runs
+/// ([`own`]), not these, so no `s` changes it.
 pub(super) fn atoms(shared: &Shared) -> usize {
     let Some(aux) = shared.aux.as_ref() else {
         return 1;
@@ -120,20 +120,11 @@ pub(super) fn atoms(shared: &Shared) -> usize {
         let Some(((space, sets), (weights, dynamic))) = &at else {
             return (device, pinned);
         };
-        let at_s = body_spans(shared, (space, sets), s, (weights, *dynamic)).map(|t| t.bytes());
-        let orbitals = (dims.n_ao, space.n_core, space.n_act);
-        let cp = cp_layout(
-            &dims.eri,
-            orbitals,
-            sets,
-            (weights, *dynamic),
-            (1, (s, 1), dims.n_atom),
-        )
-        .map(|t| (t.device.bytes(), t.pinned.bytes()));
-        match (at_s, cp) {
-            (Ok(df), Ok(cp)) => (device.max(df.0).max(cp.0), pinned.max(df.1).max(cp.1)),
-            _ => (usize::MAX, usize::MAX),
-        }
+        let Ok(df) = body_spans(shared, (space, sets), s, (weights, *dynamic)) else {
+            return (usize::MAX, usize::MAX);
+        };
+        let df = df.bytes();
+        (device.max(df.0), pinned.max(df.1))
     })
     .unwrap_or(1)
 }
