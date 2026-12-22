@@ -6,10 +6,10 @@
 use std::ops::Range;
 use std::sync::PoisonError;
 
-use contracts::debug_requires;
+use contracts::{debug_requires, requires};
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
-use fb_core::{eq, le, lt};
+use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{
     DeviceBuf, DeviceScratch, DeviceTenant, Layout, LockId, ManagerId, PinnedBuf, PinnedTenant,
     Span,
@@ -31,6 +31,7 @@ use super::layout::{Regions, scratch_layout_past, widest};
 use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::split::Split;
+use super::transform_derivative::{Rider, fit, metric, solve, w_block};
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0, for_each_pair};
 use crate::records::{BraRecords, class_of};
 
@@ -150,6 +151,30 @@ fn derivative_layout(
 fn crossing(d: &EriDims, (atoms, cols): (usize, usize)) -> usize {
     let (n, q) = (d.n_ao, d.n_aux);
     (n * n).max(n * cols).max(q).max(3 * atoms * q)
+}
+
+/// The regions of the fitted derivative transform's fit when it rides a
+/// derivative J/K ([`EriManager::jk_derivative_and_transform`]): `l`'s
+/// regions through c, the run's D, d and c, then its own at `rows` rows a
+/// batch between blocks of `(n_left, n_right)` orbitals, a batch's
+/// half-transform, its c and the blocks' copies, over what the run's own
+/// tenants past c are carved from once the fit is done. The fit's other
+/// regions are the derivative J/K's.
+fn rider_regions(
+    l: &DerivativeLayout,
+    d: &EriDims,
+    rows: usize,
+    (n_left, n_right): (usize, usize),
+) -> (Regions, [usize; 4]) {
+    let n = d.n_ao;
+    let mut r = Regions(l.r.0[..=l.cf].to_vec());
+    let at = [
+        r.add::<f64>(rows * n * n_left),
+        r.add::<f64>(d.n_aux * n_left * n_right),
+        r.add::<f64>(n * n_left),
+        r.add::<f64>(n * n_right),
+    ];
+    (r, at)
 }
 
 /// The launches' cells of one block as pinned spans, one per launch, each
@@ -1450,8 +1475,220 @@ impl EriManager {
         factors: (Part<'_, f64>, Option<Part<'_, f64>>, usize),
         m1: Part<'_, f64>,
         most: usize,
-        mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
+        carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
     ) -> Status {
+        #[allow(clippy::type_complexity, reason = "no rider: its carry's type")]
+        let alone: Option<
+            &mut Rider<'_, fn(&GpuResources, Range<usize>, Part<'_, f64>) -> Status>,
+        > = None;
+        self.jk_walk(
+            (dims, bases),
+            held,
+            scratch,
+            atoms,
+            (factors, m1, most),
+            carry,
+            alone,
+        )
+    }
+
+    /// [`Self::jk_derivative`] and [`Self::transform_derivative`] over one
+    /// walk: the derivative J/K at `factors` and the fitted derivative of
+    /// B's block between `left` and `right` for the same atoms, each aux
+    /// atom's `ssxeri3` block X built once a run and read by both, where
+    /// the two calls build it twice. What each writes and hands its carry,
+    /// `carry` the run's two stacks and `carry_b` the run's blocks of
+    /// `slab` (`3 most` blocks of `n_aux n_left n_right`), is the call's
+    /// alone, but for the order of the sums in the transform's walk (X's
+    /// blocks are the derivative J/K's, the aux atoms outside a run joined),
+    /// and the runs are the derivative J/K's, at most `most` atoms. The
+    /// ERI buffer holds a run when the manager was made with
+    /// [`Self::jk_derivative_and_transform_least`] as its `least`.
+    ///
+    /// **Its stages** are the derivative J/K's, and the transform's: each
+    /// run's `b fit` (step 1, over every GPU's stream, once a run) and `b
+    /// metric` first, then in the walk's first block of columns each aux
+    /// block's `X` and `W`, and the run's `b solve` and `b carry` after its
+    /// `carry`.
+    ///
+    /// **Memory.** The transform's fit and its metric term take the run's
+    /// regions past the derivative J/K's D, d and c before the run's own
+    /// tenants are carved there, and its W reads X where it lies and
+    /// takes Z's region as its scratch: no aux block is held for a second
+    /// reader, and the ERI buffer takes the larger of the derivative J/K's
+    /// run and that fit's regions.
+    ///
+    /// # Errors
+    /// Either call's.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock. If another kind of call carved `scratch`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[allow(clippy::type_complexity, reason = "the factors, M¹ and the run")]
+    #[requires(
+        le!(1, n_left) && le!(n_left, dims.n_ao) && eq!(left.len(), dims.n_ao * n_left),
+        "the left block is n_ao × n_left, n_left at least 1 and at most n_ao"
+    )]
+    #[requires(
+        le!(1, n_right) && le!(n_right, dims.n_ao) && eq!(right.len(), dims.n_ao * n_right),
+        "the right block is n_ao × n_right, n_right at least 1 and at most n_ao"
+    )]
+    #[requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
+    #[requires(
+        le!(1, most) && le!(most, bases.0.natoms() as usize),
+        "a run is at least one atom and at most every atom"
+    )]
+    #[requires(
+        fits_i32!((3 * most).checked_mul(n_left * n_right)),
+        "a run's columns, 3 most n_left n_right, are a 32-bit extent"
+    )]
+    #[requires(
+        eq!(
+            Some(slab.len()),
+            (3 * most * dims.n_aux).checked_mul(n_left * n_right)
+        ),
+        "the slab is 3 most blocks of n_aux × n_left × n_right"
+    )]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[debug_requires(
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        "the atoms are a run of at least one of the molecule's"
+    )]
+    #[debug_requires(
+        le!(1, factors.2)
+            && le!(factors.2, dims.n_ao)
+            && eq!(factors.0.len(), dims.n_ao * factors.2)
+            && eq!(
+                factors.1.map_or(factors.0.len(), |r| r.len()),
+                dims.n_ao * factors.2
+            ),
+        "L and R are n_ao × k, k at least 1 and at most n_ao"
+    )]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            Self::jk_derivative_and_transform_least(
+                dims,
+                bases.1,
+                1 + usize::from(factors.1.is_some()),
+                (n_left, n_right),
+            )
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            Self::jk_derivative_and_transform_least(
+                dims,
+                bases.1,
+                1 + usize::from(factors.1.is_some()),
+                (n_left, n_right),
+            )
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
+    #[track_caller]
+    pub fn jk_derivative_and_transform(
+        &self,
+        dims: &EriDims,
+        bases: (&BasisSet, &BasisSet),
+        held: &mut Held<'_>,
+        scratch: &mut ResidentScratch<'_>,
+        atoms: Range<usize>,
+        (factors, m1, most): (
+            (Part<'_, f64>, Option<Part<'_, f64>>, usize),
+            Part<'_, f64>,
+            usize,
+        ),
+        carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
+        ((left, n_left), (right, n_right)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
+        slab: &mut impl DeviceSliceMut<f64>,
+        carry_b: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
+    ) -> Status {
+        let len = slab.len();
+        let mut rider = Rider {
+            left: (left, n_left),
+            right: (right, n_right),
+            slab: part_mut(slab, 0, len),
+            carry: carry_b,
+        };
+        self.jk_walk(
+            (dims, bases),
+            held,
+            scratch,
+            atoms,
+            (factors, m1, most),
+            carry,
+            Some(&mut rider),
+        )
+    }
+
+    /// The `(device, pinned)` bytes of a
+    /// [`Self::jk_derivative_and_transform`] run of one atom at aux batches
+    /// of one row, one column a factor (`cols` 1 or 2, as
+    /// [`Self::jk_derivative_least`] counts them), between blocks of
+    /// `(n_left, n_right)` orbitals, every shell pair of `dims` kept: what
+    /// a plan that calls it hands [`Self::new`] as its `least`. It is the
+    /// derivative J/K's least, or the transform's fit past that run's D, d
+    /// and c where that is the more.
+    ///
+    /// ```
+    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    ///
+    /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
+    /// let place = |stamp: fb_basis::BasisStamp| {
+    ///     stamp.primitive_normalized().place(&molecule).unwrap()
+    /// };
+    /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    /// let dims = EriDims::count(&basis, Some(&aux));
+    /// // The active density's two factors; oxygen's fourteen orbitals
+    /// // against four active ones.
+    /// let both = EriManager::jk_derivative_and_transform_least(&dims, &aux, 2, (14, 4));
+    /// let jk = EriManager::jk_derivative_least(&dims, &aux, 2, 1);
+    /// assert!(both.0 >= jk.0 && both.1 == jk.1);
+    /// ```
+    #[must_use]
+    pub fn jk_derivative_and_transform_least(
+        dims: &EriDims,
+        aux: &BasisSet,
+        cols: usize,
+        blocks: (usize, usize),
+    ) -> (usize, usize) {
+        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
+        let l = derivative_layout(dims, (1, 1, cols, nb, None), (cells, h_cells));
+        let (r, _) = rider_regions(&l, dims, 1, blocks);
+        (l.r.bytes().max(r.bytes()), l.p.bytes())
+    }
+
+    /// [`Self::jk_derivative`], and with `rider` the fitted derivative
+    /// transform on its walk ([`Self::jk_derivative_and_transform`]).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
+    #[allow(clippy::type_complexity, reason = "the factors, M¹ and the run")]
+    #[track_caller]
+    pub(super) fn jk_walk<F>(
+        &self,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        scratch: &mut ResidentScratch<'_>,
+        atoms: Range<usize>,
+        (factors, m1, most): (
+            (Part<'_, f64>, Option<Part<'_, f64>>, usize),
+            Part<'_, f64>,
+            usize,
+        ),
+        mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
+        mut rider: Option<&mut Rider<'_, F>>,
+    ) -> Status
+    where
+        F: FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
+    {
         let d = dims;
         Self::derivatives_reach(d)?;
         let (basis, aux) = bases;
@@ -1516,8 +1753,15 @@ impl EriManager {
         // the widest run beside it, then the widest batch beside both.
         let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
+        // With the rider, its fit's regions too, past the run's D, d and c.
+        let ride = rider.as_ref().map(|t| (t.left.1, t.right.1));
         let fits = |rows: usize, s: usize, kb: usize| {
             run_fits(d, (in_all(kb), None, sizes), room, (rows, s))
+                && ride.is_none_or(|blocks| {
+                    let l = derivative_layout(d, (rows, s, in_all(kb), sizes.0, None), (0, 0));
+                    let (r, _) = rider_regions(&l, d, rows, blocks);
+                    r.bytes() <= room.0 && rows * n * blocks.0.max(blocks.1) <= i32::MAX as usize
+                })
         };
         if !fits(1, 1, 1) {
             return Err(Error::unsupported(
@@ -1533,27 +1777,16 @@ impl EriManager {
         let cols = in_all(kb);
         let l = derivative_layout(d, (rows, per_run, cols, sizes.0, None), (sizes.1, sizes.2));
         let stack = 3 * per_run * n2;
+        let ride = ride.map(|blocks| (rider_regions(&l, d, rows, blocks), blocks));
 
-        // gpu0's tenants; every other GPU carves its own of the passes over
-        // B's rows, at the same spans, for the pass alone.
+        // gpu0's tenants of D, d and c, the call's; a run carves the rest,
+        // past the rider's fit. Every other GPU carves its own of the
+        // passes over B's rows, at the same spans, for the pass alone.
         let buf0 = &mut state[GPU0].buf;
         let mut tenant = |at: usize, len: usize| buf0.tenant(&l.r.span::<f64>(at, len));
         let mut dm = tenant(l.dm, n2);
         let mut dv = tenant(l.dv, q);
         let mut cf = tenant(l.cf, q * n * cols);
-        let mut g = tenant(l.g, 3 * per_run * q);
-        let mut jh = tenant(l.jh, stack);
-        let mut kh = tenant(l.kh, stack);
-        let mut ko = tenant(l.ko, stack);
-        let mut jp = tenant(l.jp, stack);
-        let mut x = tenant(l.x, 3 * n2 * sizes.0);
-        let mut e = tenant(l.e, n2 * sizes.0);
-        let mut zb = tenant(l.zb, sizes.0 * n2);
-        let mut zv = tenant(l.zv, sizes.0 * n2);
-        let mut za = tenant(l.za, sizes.0 * n2);
-        let mut cfb = tenant(l.cfb, sizes.0 * n * kb);
-        let mut fm = tenant(l.fm, sizes.0 * n * kb);
-        let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
         let reads = (d, basis, b, rows);
         let (side, lower, non_unit) = (
             wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
@@ -1600,6 +1833,52 @@ impl EriManager {
             // them: all an aux atom outside the run reads of X.
             let rows = orbital[run.start].start..orbital[run.end - 1].end;
             let run_kept = kept_on(&kept, &rows);
+            // The rider's fit and its metric term, first in the run: their
+            // regions are the run's own past c, carved below once they are
+            // done.
+            if let (Some(t), Some(((tr, [half, cf_t, left_t, right_t]), widths))) =
+                (rider.as_deref_mut(), &ride)
+            {
+                let blk = q * widths.0 * widths.1;
+                let mut c = state[GPU0].buf.tenant(&tr.span::<f64>(*cf_t, blk));
+                let stage = scope!("b fit");
+                fit(
+                    &mut gpus,
+                    &mut state,
+                    (reads, &shares),
+                    (
+                        tr,
+                        [
+                            l.weights, l.tables, l.staging, l.squares, *half, *cf_t, *left_t,
+                            *right_t,
+                        ],
+                    ),
+                    (&l.p, [l.h_tables, l.h_packed, l.h_x]),
+                    (t.left, t.right),
+                    l_fac,
+                    &mut c,
+                )?;
+                stage.end(gpus.iter().map(|g| g.stream()))?;
+                let stage = scope!("b metric");
+                let slab = &mut part_mut(&mut t.slab, 0, 3 * s * blk);
+                metric(gpus[GPU0], q, &blocks, &run, (&m1, &c), slab)?;
+                stage.end([gpus[GPU0].stream()])?;
+            }
+            let buf0 = &mut state[GPU0].buf;
+            let mut tenant = |at: usize, len: usize| buf0.tenant(&l.r.span::<f64>(at, len));
+            let mut g = tenant(l.g, 3 * per_run * q);
+            let mut jh = tenant(l.jh, stack);
+            let mut kh = tenant(l.kh, stack);
+            let mut ko = tenant(l.ko, stack);
+            let mut jp = tenant(l.jp, stack);
+            let mut x = tenant(l.x, 3 * n2 * sizes.0);
+            let mut e = tenant(l.e, n2 * sizes.0);
+            let mut zb = tenant(l.zb, sizes.0 * n2);
+            let mut zv = tenant(l.zv, sizes.0 * n2);
+            let mut za = tenant(l.za, sizes.0 * n2);
+            let mut cfb = tenant(l.cfb, sizes.0 * n * kb);
+            let mut fm = tenant(l.fm, sizes.0 * n * kb);
+            let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
             for t in [&mut jh, &mut kh, &mut jp, &mut g] {
                 gpus[GPU0].stream().zero(t)?;
             }
@@ -1715,6 +1994,9 @@ impl EriManager {
                     } else {
                         (&run_kept, rows.clone())
                     };
+                    // With the rider, X and its W are stages of their own.
+                    let riding = first_block && rider.is_some();
+                    let stage = riding.then(|| scope!("X"));
                     derivative_block(
                         gpu,
                         ring,
@@ -1725,6 +2007,9 @@ impl EriManager {
                         &mut cells_dev,
                         &mut x,
                     )?;
+                    if let Some(stage) = stage {
+                        stage.end([gpu.stream(), ring.stream()])?;
+                    }
                     // X's rows: every row of a run atom's block, the run's
                     // alone of a block outside it (the row window).
                     let (r0, n_row) = if whole {
@@ -1742,6 +2027,22 @@ impl EriManager {
                         first_block.then_some((&dv, &mut jh)),
                         first_block.then_some((&dm, &mut g)),
                     )?;
+                    // The rider's W from the same X, in the first block of
+                    // columns alone, through Z's region.
+                    if let (true, Some(t)) = (riding, rider.as_deref_mut()) {
+                        let stage = scope!("W");
+                        let blk = q * t.left.1 * t.right.1;
+                        w_block(
+                            gpu,
+                            (d, &orbital, &run),
+                            (*own, funcs, (r0, n_row)),
+                            &x,
+                            ((&t.left.0, t.left.1), (&t.right.0, t.right.1)),
+                            &mut zb,
+                            &mut part_mut(&mut t.slab, 0, 3 * s * blk),
+                        )?;
+                        stage.end([gpu.stream()])?;
+                    }
                 }
                 stage.end([gpus[GPU0].stream(), ring.stream()])?;
             }
@@ -1888,6 +2189,16 @@ impl EriManager {
                 part(&jh, 0, 3 * s * n2),
                 part(&ko, 0, 3 * s * n2),
             )?;
+            // The rider's L⁻¹ over the run's blocks, then its carry.
+            if let Some(t) = rider.as_deref_mut() {
+                let cols = 3 * s * q * t.left.1 * t.right.1;
+                let stage = scope!("b solve");
+                solve(gpu, q, l_fac, &mut part_mut(&mut t.slab, 0, cols))?;
+                stage.end([gpu.stream()])?;
+                let stage = scope!("b carry");
+                (t.carry)(gpu, run.clone(), part(&t.slab, 0, cols))?;
+                stage.end([gpu.stream()])?;
+            }
             first = run.end;
         }
         drop(host);
@@ -2180,6 +2491,7 @@ impl EriManager {
                         &mut cells_dev,
                         &mut x,
                     )?;
+
                     for y in 0..yb {
                         // T^x d with the first left factor of the run.
                         let coulomb = y0 == 0 && y == 0;
