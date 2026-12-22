@@ -37,7 +37,9 @@ use crate::zvector::Lambda;
 /// [`crate::derivative::Stacks`] holds a right-hand side; z^x in the
 /// solve's, with each column's products and unreduced residual; and the
 /// equal-weight block's ℍ^x and φ^x, `R²` a coordinate each in
-/// [`crate::root_rotation::Block`]'s layouts, zero but on its pairs.
+/// [`crate::root_rotation::Block`]'s layouts, zero but on its pairs; and
+/// eq. bdw's per-root scalars, `R` a coordinate at `s + R x`, zero at
+/// fixed weights.
 pub struct Response<'s> {
     /// b^x's three stacks.
     pub b: [&'s mut [f64]; 3],
@@ -47,6 +49,10 @@ pub struct Response<'s> {
     pub coupling: &'s mut [f64],
     /// φ^x.
     pub phi: &'s mut [f64],
+    /// g_s·λ^x, dE_s/dx's share through λ^x.
+    pub g_lambda: &'s mut [f64],
+    /// D_x a_r = z·g_r^(x) + z·H_r·λ^x.
+    pub moved: &'s mut [f64],
 }
 
 /// b^x and z^x (the module's) for the CP columns `lambda` (λ_o, λ_c, Θ as
@@ -83,6 +89,11 @@ pub struct Response<'s> {
         && eq!(out.phi.len(), out.coupling.len()),
     "ℍ^x and φ^x are R² a coordinate"
 )]
+#[debug_requires(
+    eq!(out.g_lambda.len(), 3 * x.n_atom * x.weights.len())
+        && eq!(out.moved.len(), out.g_lambda.len()),
+    "the per-root scalars are R a coordinate"
+)]
 pub fn solve(
     x: CpInputs<'_>,
     (lambda, k): ([&[f64]; 3], usize),
@@ -94,6 +105,8 @@ pub fn solve(
     let weights = x.weights;
     out.coupling.fill(0.0);
     out.phi.fill(0.0);
+    out.g_lambda.fill(0.0);
+    out.moved.fill(0.0);
     if weights.len() == 1 {
         out.b.iter_mut().for_each(|stack| stack.fill(0.0));
         let zx = &mut out.zx;
@@ -115,6 +128,7 @@ pub fn solve(
         zx,
         coupling,
         phi,
+        ..
     } = out;
     let mut rho = 0.0;
     let mut into = CpOutput {

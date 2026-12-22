@@ -20,6 +20,7 @@ mod cubic_exyz_device;
 mod cubic_k0_device;
 mod cubic_k1_device;
 mod cubic_k2_device;
+mod cubic_moved_weights_device;
 mod cubic_response_device;
 mod derivative_device;
 mod df_cubic_k10_device;
