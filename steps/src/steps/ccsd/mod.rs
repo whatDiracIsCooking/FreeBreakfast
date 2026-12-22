@@ -29,6 +29,7 @@ use crate::steps::{Entry, StepKind};
 
 pub(crate) mod cut;
 pub mod gradient;
+pub(crate) mod hessian;
 pub mod options;
 mod scopes;
 pub(crate) mod turn;

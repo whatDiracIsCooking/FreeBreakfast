@@ -20,6 +20,7 @@ mod casscf_nac_device;
 mod casscf_start_device;
 mod ccsd_density_device;
 mod ccsd_device;
+mod ccsd_df_hessian_device;
 mod ccsd_gradient_device;
 mod ccsd_lambda_device;
 mod ccsd_response_device;
