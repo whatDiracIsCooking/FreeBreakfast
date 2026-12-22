@@ -160,8 +160,8 @@ pub struct EnergyBars<'a> {
 /// larger of their builds' and their reverse's scratch (a slice-add's
 /// fdm2 bar among it), and the walk's (its slabs and their bars, Si's
 /// dense `h1e_v` and its bar, its tables and multipliers, its
-/// contractions and their adjoints); pinned, its tables and what the
-/// one-function test reads.
+/// contractions and their adjoints); pinned, its tables and a seed's
+/// multipliers beside them, and what the one-function test reads.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::integrals::Counts;
@@ -256,9 +256,11 @@ fn reverse_plan(class: Class, counts: &Counts, width: usize, seeds: usize) -> Re
         // Si's batch of h1e_v laid dense, and its bar.
         let copy = h1e_v_dims(class, counts, step).1;
         let walk = 2 * slabs_len + 2 * copy + 4 * count + work;
+        // The step's tables, or Srsi's whole ones, and a seed's
+        // multipliers beside them; what the one-function test reads.
         let (pinned, eta) = match one_function(class) {
-            Some(_) => ((2 * count).max(n * n).max(2), n.pow(4) + 2),
-            None => (2 * count.max(whole), 0),
+            Some(_) => ((4 * count).max(n * n).max(2), n.pow(4) + 2),
+            None => (4 * count.max(whole), 0),
         };
         Ok(Plan {
             step,
@@ -572,7 +574,8 @@ fn along_plan(counts: &Counts, width: usize) -> Result<Plan> {
     Ok(plan)
 }
 
-/// [`reverse_seeds`]'s body, and what each seed's finish read.
+/// [`reverse_seeds`]'s body, and what each seed's finish read (a
+/// [`Seed::Fixed`]'s alone; empty for any other).
 #[allow(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seeds"
@@ -1385,6 +1388,38 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         Ok(out)
     }
 
+    /// The tables `src` read back into the host end, behind the
+    /// `src.len()` doubles [`Back::multipliers`] writes in its head.
+    #[track_caller]
+    fn tables(&mut self, src: &impl DeviceSlice<f64>) -> Status {
+        let len = src.len();
+        let end = crate::home(self.host, "nevpt2 SC reverse's");
+        let mut end = turn_read!(self.gpu.stream().download(end, src)?)?;
+        end.copy_within(..len, len);
+        *self.host = Some(end);
+        Ok(())
+    }
+
+    /// The multipliers `dst` from the tables [`Back::tables`] read, both
+    /// `dst.len()` doubles: `walk` given the tables and the multipliers'
+    /// two halves, zeroed, in the host end, then up into `dst`.
+    #[track_caller]
+    fn multipliers(
+        &mut self,
+        dst: &mut impl DeviceSliceMut<f64>,
+        walk: impl FnOnce(&[f64], (&mut [f64], &mut [f64])),
+    ) -> Status {
+        let len = dst.len();
+        let mut end = crate::home(self.host, "nevpt2 SC reverse's");
+        {
+            let (mult, rest) = end.split_at_mut(len);
+            mult.fill(0.0);
+            walk(&rest[..len], mult.split_at_mut(len / 2));
+        }
+        *self.host = Some(turn_read!(self.gpu.stream().upload(dst, end)?)?);
+        Ok(())
+    }
+
     /// `values`, `dst.len()` of them, up into `dst` through the host end.
     #[track_caller]
     fn put(
@@ -1868,11 +1903,10 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                         }
                     }
                 }
-                let tables = if whole == 0 {
-                    Some(self.read(&part(&tables_step, 0, 2 * count))?)
-                } else {
-                    None
-                };
+                // The step's tables, behind the multipliers in the host end.
+                if whole == 0 {
+                    self.tables(&part(&tables_step, 0, 2 * count))?;
+                }
                 if !reverse {
                     b0 = b1;
                     continue;
@@ -1884,12 +1918,12 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                 {
                     // The multipliers: the step's, or Srsi's rows of the
                     // seed's whole.
-                    if let Some(tables) = &tables {
-                        let (norm, h) = tables.split_at(count);
-                        let mut mult = vec![0.0; 2 * count];
-                        let (p, q) = mult.split_at_mut(count);
-                        out.walk(class, &inputs, (b0, b1), (norm, h), (p, q));
-                        self.put(&mut mult_step, mult.into_iter())?;
+                    if whole == 0 {
+                        let mut to = part_mut(&mut mult_step, 0, 2 * count);
+                        self.multipliers(&mut to, |tables, (p, q)| {
+                            let (norm, h) = tables.split_at(count);
+                            out.walk(class, &inputs, (b0, b1), (norm, h), (p, q));
+                        })?;
                     }
                     let (p, q) = if whole > 0 {
                         let (rows, base) = (nb * nv * nc, 2 * s * whole);
@@ -1968,14 +2002,13 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                 b0 = b1;
             }
             if whole > 0 && !reverse {
-                let tables = self.read(&part(&tables_whole, 0, 2 * whole))?;
-                let (norm, h) = tables.split_at(whole);
+                self.tables(&part(&tables_whole, 0, 2 * whole))?;
                 for (s, out) in outs.iter_mut().enumerate() {
-                    let mut mult = vec![0.0; 2 * whole];
-                    let (p, q) = mult.split_at_mut(whole);
-                    out.walk(class, &inputs, (0, nv), (norm, h), (p, q));
                     let mut to = part_mut(&mut mult_whole, 2 * s * whole, 2 * whole);
-                    self.put(&mut to, mult.into_iter())?;
+                    self.multipliers(&mut to, |tables, (p, q)| {
+                        let (norm, h) = tables.split_at(whole);
+                        out.walk(class, &inputs, (0, nv), (norm, h), (p, q));
+                    })?;
                 }
             }
         }
@@ -2127,9 +2160,9 @@ pub(super) enum Seed<'s> {
     },
 }
 
-/// What a class's finish read, perturber by perturber in the amplitudes'
-/// order: its packed N, H and Δ, and a one-function class's ⟨X, Y⟩ and
-/// ⟨Y, Y⟩ (none for any other class).
+/// What a class's finish read at fixed multipliers, perturber by
+/// perturber in the amplitudes' order: its packed N, H and Δ, and a
+/// one-function class's ⟨X, Y⟩ and ⟨Y, Y⟩ (none for any other class).
 #[derive(Default)]
 pub(super) struct Report {
     pub(super) norm: Vec<f64>,
@@ -2204,9 +2237,12 @@ impl<'s> Finish<'s> {
             self.sums.0 += n_k;
             let k = self.at;
             self.at += 1;
-            self.report.norm.push(n_k);
-            self.report.h.push(s * (h[a] + h[b]));
-            self.report.delta.push(d);
+            // What it read, for fixed multipliers' caller alone.
+            if matches!(seed, Seed::Fixed { .. }) {
+                self.report.norm.push(n_k);
+                self.report.h.push(s * (h[a] + h[b]));
+                self.report.delta.push(d);
+            }
             let (w, share) = match seed {
                 Seed::Own { weight, a } => (weight, a.get(k).copied().unwrap_or(0.0)),
                 Seed::Fixed {
