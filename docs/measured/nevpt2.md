@@ -333,3 +333,26 @@ The QD energies (Eh), state-specific then uniform: PSB3 −248.9245685,
 −248.7442687; L-RSB −987.6125300, −987.5358140, −987.4983089 and
 −987.6134833, −987.5361285, −987.4982823, Sr's and Si's cut modes 12
 and 36 a root.
+
+**The pencil's matrices by their lifetimes** (#4790), 2026-12-22, the
+same card, lock and L-RSB configs, the release binary at 1a63d972f with
+the change: the pencil reads S and A in place from the stack and keeps
+three (n d)² where it kept seven (`pc.rs`, "The uniform solve"), so
+`nevpt2`'s device scratch falls by four (n d)², 820 MiB at n d = 5 184,
+7.53 to 6.72 GiB (7 711 to 6 891 MiB); its pinned end is 2.97 GiB as
+before. The energies are the ones above to every printed digit.
+
+| L-RSB uniform | before | after |
+|---|---|---|
+| `[eri] mem_per_gpu = 512` MiB: declared on gpu0, GiB | 8.28 | 7.48 |
+| the same: device peak, MiB | 9 522 | 8 808 |
+| the same: the step's `run`, `solve`, `walk`, s | 189.1, 12.5, 59.1 | 193.9, 12.7, 61.5 |
+| the default `[eri]` (2 GiB batches): declared on gpu0, GiB | 8.78, refused | 8.50, accepted |
+| the same: device peak, MiB | | 9 810 |
+| the same: the step's `run`, `solve`, `walk`, s | | 193.6, 12.6, 60.7 |
+
+At the default batches the plan fits with 531 MiB to spare, which the
+budget's remainder gives to 493 of B's 2 578 rows, resident on the card.
+At 512 MiB the step's run is 2.5 % over the first run's and the solve
+2 %; the change drops two copies and adds no work, so that is one run
+each against the card's run-to-run spread, which was not measured.

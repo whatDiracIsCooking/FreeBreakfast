@@ -353,17 +353,17 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   H_eff and its eigensolve are QD's step 4.
 - **What it holds** beyond QD's: every ordered pair's RDMs, n (n − 1)
   (n_act² + n_act⁴ + 3 n_act⁶), and the solve's scratch
-  (`pc::uniform_scratch`, about ten (n d)² for d at most n_act³, each
+  (`pc::uniform_scratch`, about eleven (n d)² for d at most n_act³, each
   kind capped at `WALK_BYTES` but never under a batch of one), all
   declared in `mem_budget`'s layout.
 - **What it costs** ([`measured/nevpt2.md`](measured/nevpt2.md), the
   uniform space's entry, on one RTX 3080, by stage): the step's run
   1.28× the state-specific one at PSB3's CAS(6,6) SA-3 and 1.15× at
-  L-RSB's CAS(12,12) SA-3, its device scratch 2.91× and 1.83×. At
+  L-RSB's CAS(12,12) SA-3, its device scratch 2.91× and 1.64×. At
   L-RSB the six `trans_rdm3_f3` are 4.8× the state-specific pairs' RDMs,
   the one walk a class 0.83× the walks it replaces, and the solve's
-  scratch, about fifteen (n d)², refuses the plan at a 2 GiB ERI buffer
-  under an 8.5 GiB cap; a 512 MiB buffer admits it.
+  scratch, about eleven (n d)², the pencil's three of them, fits the
+  plan at the default 2 GiB ERI buffer under an 8.5 GiB cap.
 - **Its poles.** A mode with a round-off numerator (one built on another
   root may sit on a pole) is skipped by the pole check and in C.
 - **It is the energy alone.** `perturbers = "uniform"` needs `contraction
