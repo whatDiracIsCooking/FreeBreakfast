@@ -789,3 +789,131 @@ in the seeded cases. The test holds what is true: the diagonal differences
 under 1e-10, the transition populations above 1e-3 with the pair angle
 `|θ| = π/4` within 1e-10, and the full blindness (every element under
 1e-10, `f` flat within 1e-12) between the two lowest covalent singlets.
+
+## 11. Two-electron population terms on the chain (#5001)
+
+`src/chain_pairs.rs`: the products `N_F N_G` of fragment populations
+(a site is a one-site fragment, `N_F = Σ_{K∈F} n_K`), as more entries of
+the operator list of §2.
+
+**They are diagonal in the determinants.** Each `n_K` is, so any product
+is, and
+
+```
+⟨A|N_F N_G|B⟩ = Σ_I ψ_A(I) n_F(I) n_G(I) ψ_B(I),
+```
+
+one weighted sum over determinants per entry, the entries on the caller's
+pool, each a sequential sum, collected by index. The `N` commute, so
+`N_F N_G = N_G N_F` is Hermitian, real symmetric between real states, and
+only `F ≤ G` is listed: `m(m + 1)/2` operators for `m` fragments. They
+are electron counts squared, dimensionless like the populations, so a
+stack of both takes equal weights with no unit convention between them
+(the scale still differs: an `N²` entry is of order `n²` where an `N` is of
+order `n`).
+
+**The same-electron part.** With `n_K = Σ_σ c†_{Kσ} c_{Kσ}` and
+`c_{Kσ} c†_{Lσ'} = δ_KL δ_σσ' − c†_{Lσ'} c_{Kσ}`,
+
+```
+n_K n_L = Σ_{σσ'} c†_{Kσ} c†_{Lσ'} c_{Lσ'} c_{Kσ} + δ_KL n_K,
+```
+
+the pair-density part and the one-electron `δ_KL n_K`. In an orbital
+basis the same holds for any orthogonal site projectors `P_K`
+(`P_K P_L = δ_KL P_K`): `N_K N_L = Σ_{i≠j} P_K(i) P_L(j) + δ_KL N_K`. So
+`⟨N_K²⟩ ≥ ⟨N_K⟩`, and only the pair part is two-electron.
+
+**On the diagonal, the charge covariance.**
+
+```
+C^A_FG = ⟨A|N_F N_G|A⟩ − ⟨A|N_F|A⟩ ⟨A|N_G|A⟩,
+```
+
+the covariance of the two fragments' charges in state `A`, a pair-density
+quantity: two states with the same one-electron density (at `ε = 0` every
+`J` eigenstate has `⟨n_K⟩ = 1`, §8) can still have different `C`. Its
+diagonal is each fragment's charge variance. Since `Σ_F N_F = n` for a
+partition, `Σ_G C^A_FG = 0`; for two halves `C_LR = −C_LL = −C_RR`.
+
+**The reference matters here, unlike in §2.** Taking the product of
+`δN_F = N_F − Z_F`,
+
+```
+δN_F δN_G = N_F N_G − Z_G N_F − Z_F N_G + Z_F Z_G,
+```
+
+differs from `N_F N_G` by one-electron operators, not a multiple of the
+identity, and those move the maximizer. `C` does not depend on `Z`.
+**Choice:** the code offers both, `Reference::Zero` (the bare `N_F N_G`)
+and `Reference::Neutral` (`Z_F = |F|`, one electron per site: the
+fluctuation about the neutral half-filled chain, the same `n_K − 1` the
+Hamiltonian's `γ` term is written in).
+
+**The two-site closed form.** At `n = 2` the ground state is
+`c_c |cov_g⟩ + c_i |ion_g⟩` in the 2×2 block of §8,
+`[[−U/2, 2t'], [2t', U/2 − V]] = −V/2 + [[−d, 2t'], [2t', d]]`,
+`d = (U − V)/2`. `N_1` is 1 on both covalent determinants and 2 or 0 on
+the two ionic ones, with equal weight in the gerade combination, so
+`⟨N_1⟩ = 1`, `⟨N_1²⟩ = c_c² + 2 c_i²` and the variance is `c_i²`, the
+ionic weight. The lower eigenvector of `[[−d, b], [b, d]]` has
+`c_i² = ½(1 − d/√(d² + b²))`, so
+
+```
+⟨N_1²⟩ − ⟨N_1⟩² = ½ (1 − d / √(d² + 4t'²)),
+```
+
+and on the Hubbard dimer (`V = 0`, `δ = 0`)
+`½ (1 − (U/t)/√((U/t)² + 16))`: `½` at `U = 0` (two independent electrons,
+`2 · ¼`), `→ 4(t/U)²` at large `U`. The ungerade ionic singlet has
+variance 1. The test holds the Hubbard form at five seeded `U/t` and the
+general one at Ohno's `V`, within 1e-12.
+
+**The answer to the flat one-electron case.** On the symmetric chain
+(`ε = 0`, inversion-symmetric), take the two halves `L`, `R` and
+`X = δN_L = N_L − n/2`. `N_L + N_R = n`, so `δN_R = −X`, and the neutral
+list is `X², −X², X²`: one operator. `X` is odd under `J` (§8:
+`J (n_K − 1) J⁻¹ = −(n_K − 1)`), so `X²` is even and has **no** matrix
+element between a state with `J·(−1)^S = −1` and one with `+1` at the same
+`S`: between the lowest ionic singlet and the lowest covalent singlet the
+neutral list is diagonal, with entries `Var_ion(N_L)` and `Var_cov(N_L)`.
+Mixed by any rotation, it is a commuting stack in the sense of §1, and the
+functional's maximum is the unmixing exactly when `Δ = Var_ion − Var_cov ≠ 0`.
+The test mixes the pair by seeded angles at `n` = 4 and 6 (Hubbard and Ohno,
+`U/t` in [2, 6]) and gets it back within 1e-8.
+
+The bare list is not. `N_L² = X² + nX + n²/4`, `N_R² = X² − nX + n²/4`,
+`N_L N_R = n²/4 − X²`; `X` is the one-electron charge transfer between the
+halves, odd under `J` and under the inversion, so it couples the
+covalent `1A_g`-like ground state to the ionic `B_u`-like singlet with
+`x = ⟨ion|N_L|cov⟩` (the off-diagonal that #5000's one-electron schemes
+see) and has zero diagonal in both. In the (ionic, covalent) basis each
+operator's `(a, b)` of §3 is `(Δ/2, ±nx)` or `(−Δ/2, 0)`, the cross terms
+cancel between `N_L²` and `N_R²`, and
+
+```
+f(θ) = const + 2 [ 3 (Δ/2)² cos² 2θ + 2 n² x² sin² 2θ ],
+```
+
+so the bare list unmixes only if `3Δ²/4 > 2n²x²`, and otherwise returns
+the 45° pair, the charge-localized `L⁺R⁻`/`L⁻R⁺`-like states. On the
+Hubbard chain at `t = 1`, `δ = 0` (`cargo test --release report --
+--ignored --nocapture`):
+
+| n | U/t | gap | Var_ion | Var_cov | Δ | \|x\| | 3Δ²/4 | 2n²x² |
+|---|---|---|---|---|---|---|---|---|
+| 4 | 2 | 2.0562 | 0.7675 | 0.1405 | 0.6271 | 0.2804 | 0.2949 | 2.5158 |
+| 4 | 4 | 3.3282 | 0.8091 | 0.0783 | 0.7309 | 0.2013 | 0.4006 | 1.2964 |
+| 4 | 6 | 4.9097 | 0.8329 | 0.0444 | 0.7886 | 0.1421 | 0.4664 | 0.6464 |
+| 6 | 2 | 1.5288 | 0.8443 | 0.2910 | 0.5533 | 0.3845 | 0.2296 | 10.6466 |
+| 6 | 4 | 2.6705 | 0.8483 | 0.1461 | 0.7022 | 0.2318 | 0.3698 | 3.8682 |
+| 6 | 6 | 4.1880 | 0.8538 | 0.0791 | 0.7747 | 0.1443 | 0.4502 | 1.4989 |
+
+At every point the transfer term wins and the bare list returns the 45°
+pair (observed: off a signed permutation by 0.71, `1/√2`), while the
+neutral list recovers the pair to 1e-14. The covalent state's variance
+falls as `U` grows and the ionic one's stays near 0.8, so `Δ` grows with
+`U/t`; `x` falls, so the bare list's margin narrows with `U/t`, but it
+does not cross within the scan. **Choice:** the scheme's stack is the
+neutral one; the bare products are kept for the check against the dense
+matrices and for this comparison.

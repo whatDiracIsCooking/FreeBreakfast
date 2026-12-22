@@ -9,6 +9,7 @@
 //! `note.md`.
 
 pub mod chain;
+pub mod chain_pairs;
 pub mod chain_schemes;
 pub mod functional;
 pub mod iao;

@@ -201,3 +201,44 @@ covalent singlets' every element under 1e-10 with `f` flat in the pair,
 and the covalent-ionic pair's transition populations nonzero (at least 0.45)
 so every one-electron list's pair maximum is `|θ| = π/4`; both stacks
 identical on a 1-thread and a 4-thread pool; the refusals.
+
+## Two-electron population terms on the chain (`chain_pairs`, #5001)
+
+The products `N_F N_G` of fragment populations as more operators of the
+list, and each state's fragment charge covariance (`note.md` §11).
+
+| Item | What |
+|---|---|
+| `chain_pairs::Reference` | `Zero` (the bare `N_F N_G`) or `Neutral` (`(N_F − \|F\|)(N_G − \|G\|)`, the charge fluctuations about one electron per site) |
+| `chain_pairs::pairs` | the fragment pairs `F ≤ G` in the matrices' order |
+| `chain_pairs::pair_matrices`, `pair_populations` | `⟨A\|N_F N_G\|B⟩` for every pair, one weighted sum over determinants per entry on the caller's `rayon::ThreadPool`, collected by index; as a `Stack` with unit weights |
+| `chain_pairs::charge_covariance` | per state, `⟨N_F N_G⟩ − ⟨N_F⟩⟨N_G⟩`, m×m |
+
+Checked: the two-site Hubbard ground state's `Var(N_1)` against
+`½(1 − (U/t)/√((U/t)² + 16))` at five seeded `U/t`, and the Ohno form, within
+1e-12; `⟨A|N_F N_G|B⟩` against the dense `N_F N_G` between the state vectors
+within 1e-12 at `n` = 4 and 6, the neutral products against their
+expansion, every result identical on 1 and 4 threads; the lowest ionic and
+covalent singlets of the symmetric chain (`n` = 4 and 6, Hubbard and Ohno,
+seeded `U/t` in [2, 6]), mixed by seeded rotations, recovered by the
+functional with the neutral two-half list within 1e-8.
+
+Reported (`cargo test --release report -- --ignored --nocapture`; Hubbard,
+`t = 1`, `δ = 0`): the halves' charge variance in the two singlets, their
+difference `Δ`, beside the gap; the neutral list recovers the pair (to
+1e-14) at every point, the bare list returns the 45° mixture at every
+point, since its one-electron transfer term `2n²x²` beats `3Δ²/4`
+(`note.md` §11).
+
+| n | U/t | gap | Var_ion(N_L) | Var_cov(N_L) | Δ |
+|---|---|---|---|---|---|
+| 4 | 2 | 2.0562 | 0.7675 | 0.1405 | 0.6271 |
+| 4 | 3 | 2.6420 | 0.7913 | 0.1058 | 0.6855 |
+| 4 | 4 | 3.3282 | 0.8091 | 0.0783 | 0.7309 |
+| 4 | 5 | 4.0911 | 0.8226 | 0.0583 | 0.7643 |
+| 4 | 6 | 4.9097 | 0.8329 | 0.0444 | 0.7886 |
+| 6 | 2 | 1.5288 | 0.8443 | 0.2910 | 0.5533 |
+| 6 | 3 | 2.0394 | 0.8457 | 0.2063 | 0.6394 |
+| 6 | 4 | 2.6705 | 0.8483 | 0.1461 | 0.7022 |
+| 6 | 5 | 3.3954 | 0.8512 | 0.1059 | 0.7453 |
+| 6 | 6 | 4.1880 | 0.8538 | 0.0791 | 0.7747 |
