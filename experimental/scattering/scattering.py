@@ -72,6 +72,32 @@ def lebedev_half(degree: int) -> tuple[np.ndarray, np.ndarray]:
     return x[keep], 2.0 * w[keep]
 
 
+# The Lebedev degree a magnitude starts at is RULE_SLOPE s D + rule_intercept(tol),
+# D the molecule's diameter: a fit, scored by degree_rule.py (README.md, "How").
+RULE_SLOPE = 0.82
+
+
+def rule_intercept(tol: float) -> float:
+    """17.5 at tol = 1e-6, and 2.5 more for each decade tighter."""
+    return 2.5 * (1.0 - np.log10(tol))
+
+
+def diameter(mol: gto.Mole) -> float:
+    """The largest distance between two nuclei, bohr."""
+    r = mol.atom_coords()
+    return float(np.linalg.norm(r[:, None, :] - r[None, :, :], axis=-1).max())
+
+
+def start_level(mol: gto.Mole, s: float, tol: float) -> int:
+    """The index in LEBEDEV_DEGREES of the grid the rule starts at.
+
+    Never the last one, so that there is a finer grid to compare it with.
+    """
+    degree = RULE_SLOPE * s * diameter(mol) + rule_intercept(tol)
+    level = int(np.searchsorted(LEBEDEV_DEGREES, degree))
+    return min(level, len(LEBEDEV_DEGREES) - 2)
+
+
 def j0(x: np.ndarray) -> np.ndarray:
     """Spherical Bessel j0(x) = sin(x)/x."""
     return np.sinc(np.asarray(x) / np.pi)
@@ -257,23 +283,27 @@ class Signal:
     tot: np.ndarray
     degree: np.ndarray  # Lebedev degree used at each s; 0 above the cutoff
     ab_initio: np.ndarray  # bool per s
+    vectors: np.ndarray  # s vectors evaluated at each s, over every grid tried
+    raised: np.ndarray  # bool per s: the first pair of grids disagreed
 
 
 def scatter(
     target: Target,
     s_grid: np.ndarray,
     tol: float = 1e-6,
-    min_degree: int = 11,
+    min_degree: int | None = None,
     max_memory_mb: float = 2000.0,
     ab_initio_max_s: float | None = None,
     iam_fallback: dict[str, np.ndarray] | None = None,
     log=None,
 ) -> Signal:
-    """The signal on an ascending grid of s, raising the Lebedev order with s.
+    """The signal on an ascending grid of s, on Lebedev grids that grow with s.
 
-    At each s the grid at the current degree and the next are compared; when
-    every state's elastic and inelastic signal agree to tol * I_tot the finer
-    value is taken, and the next s starts from the coarser degree. Above
+    At each s two neighbouring grids are compared; when every state's elastic
+    and inelastic signal agree to tol * I_tot the finer value is taken, and
+    otherwise the degree is raised until a pair agrees. Each s starts at
+    start_level's degree, from the geometry alone. With min_degree the first s
+    starts there instead, and each later one from the degree before it. Above
     ab_initio_max_s (bohr^-1) the independent-atom signal iam_fallback
     stands in, and the point is flagged.
     """
@@ -282,7 +312,15 @@ def scatter(
     el, inel = np.zeros((nst, ns)), np.zeros((nst, ns))
     degree = np.zeros(ns, dtype=int)
     ab = np.ones(ns, dtype=bool)
-    level = LEBEDEV_DEGREES.index(min_degree)
+    vectors = np.zeros(ns, dtype=int)
+    raised = np.zeros(ns, dtype=bool)
+    level = 0 if min_degree is None else LEBEDEV_DEGREES.index(min_degree)
+
+    def grid_signals(i, level):
+        degree = LEBEDEV_DEGREES[level]
+        vectors[i] += gen_grid.LEBEDEV_ORDER[degree] // 2
+        return signals_at(target, s_grid[i], degree, max_memory_mb)
+
     for i, s in enumerate(s_grid):
         if ab_initio_max_s is not None and s > ab_initio_max_s:
             ab[i] = False
@@ -292,7 +330,9 @@ def scatter(
                 el[:, i] = iam_fallback["el"][i]
                 inel[:, i] = iam_fallback["inel"][i]
             continue
-        coarse = signals_at(target, s, LEBEDEV_DEGREES[level], max_memory_mb)
+        if min_degree is None:
+            level = start_level(target.mol, s, tol)
+        coarse = grid_signals(i, level)
         while True:
             if level + 1 >= len(LEBEDEV_DEGREES):
                 fine = coarse
@@ -302,7 +342,7 @@ def scatter(
                     file=sys.stderr,
                 )
                 break
-            fine = signals_at(target, s, LEBEDEV_DEGREES[level + 1], max_memory_mb)
+            fine = grid_signals(i, level + 1)
             scale = tol * np.abs(fine["tot"]).max()
             diff = max(
                 np.abs(fine["el"] - coarse["el"]).max(),
@@ -311,12 +351,13 @@ def scatter(
             if diff <= scale:
                 break
             level += 1
+            raised[i] = True
             coarse = fine
         el[:, i], inel[:, i] = fine["el"], fine["inel"]
         degree[i] = LEBEDEV_DEGREES[min(level + 1, len(LEBEDEV_DEGREES) - 1)]
         if log is not None:
             log(f"  s = {s / BOHR:7.4f} 1/A  Lebedev degree {degree[i]}")
-    return Signal(s_grid, el, inel, el + inel, degree, ab)
+    return Signal(s_grid, el, inel, el + inel, degree, ab, vectors, raised)
 
 
 # ---------------------------------------------------------------------------
@@ -556,7 +597,16 @@ def main(argv: list[str] | None = None) -> int:
         help="excitation fraction for the scaled dI/I (default 0.01)",
     )
     ap.add_argument("--tol", type=float, default=1e-6, help="quadrature tolerance")
-    ap.add_argument("--min-degree", type=int, default=11, help="first Lebedev degree")
+    ap.add_argument(
+        "--min-degree",
+        type=int,
+        default=None,
+        choices=LEBEDEV_DEGREES,
+        metavar="DEGREE",
+        help="Lebedev degree the first magnitude starts at, each later one "
+        "starting from the degree before it (default: every magnitude starts "
+        "at the degree the geometry sets)",
+    )
     ap.add_argument("--max-memory", type=float, default=2000.0, help="MB per chunk")
     ap.add_argument("-o", "--out", default="scattering", help="output stem")
     ap.add_argument("-q", "--quiet", action="store_true")
@@ -618,7 +668,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"wrote {args.out}.npz and {args.out}.csv; wall {wall:.1f} s, "
         f"peak RSS {_peak_rss_mib():.0f} MiB; Lebedev degrees "
-        f"{sig.degree.min()}-{sig.degree.max()}"
+        f"{sig.degree.min()}-{sig.degree.max()}, {sig.vectors.sum()} s vectors, "
+        f"degree raised at {sig.raised.sum()} of {args.n_s} magnitudes"
     )
     return 0
 

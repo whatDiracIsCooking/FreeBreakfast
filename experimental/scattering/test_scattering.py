@@ -313,6 +313,24 @@ def test_command_line_round_trip(water_cas, tmp_path):
     assert t.nstate == 3 and t.ncore == mc.ncore and t.nact == 4
 
 
+def test_degree_starts_from_the_geometry():
+    """The rule's start and a loop from a low degree give the same signal, and a
+    start too low for the magnitude is raised rather than kept."""
+    mol = gto.M(atom=WATER, basis="cc-pvdz", verbose=0)
+    t = rhf_target(mol, scf.RHF(mol).run())
+    s = np.array([0.5, 2.0, 5.0]) * BOHR
+    tol = 1e-6
+    rule, low = sc.scatter(t, s, tol), sc.scatter(t, s, tol, min_degree=3)
+    for i in range(len(s)):
+        level = sc.start_level(mol, s[i], tol)
+        assert rule.degree[i] == sc.LEBEDEV_DEGREES[level + 1]
+        pair = sc.LEBEDEV_DEGREES[level : level + 2]
+        assert rule.vectors[i] == sum(len(sc.lebedev_half(d)[1]) for d in pair)
+    assert not rule.raised.any() and low.raised[-1]
+    for a, b in ((rule.el, low.el), (rule.inel, low.inel)):
+        assert np.all(np.abs(a - b) <= 2 * tol * rule.tot)
+
+
 def test_bse_basis_matches_pyscf_name(tmp_path):
     """A BSE JSON file read by path spans PySCF's basis of that name.
 
