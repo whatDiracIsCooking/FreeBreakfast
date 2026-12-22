@@ -361,10 +361,9 @@ _SLOW_DOC = """# T
 
 A paragraph naming `not_a_list_item`.
 
-- `fb-x`' `slow_one` (`tests/a.rs`), a case;
-  `fast_one` is its fast representative.
-- `fb_y::m`'s `slow_two`, another; `fast_two`, whose panels are
-  transposed, is its family's representative.
+- `x/tests/a.rs`: `slow_one`; representatives `fast_one`.
+- `y/src/m.rs`: `slow_two`, `slow_three`; representatives
+  `fast_two`.
 
 libtest has no skipped state, `nor_this`.
 
@@ -380,14 +379,14 @@ def _case(name: str, seconds: float | None, binary: str = "cargo fb-x src/lib.rs
 
 def test_slow_case_list_reads_each_items_case_and_representative() -> None:
     assert metrics.slow_case_list(_SLOW_DOC) == (
-        {"slow_one", "slow_two"},
+        {"slow_one", "slow_two", "slow_three"},
         {"fast_one", "fast_two"},
     )
 
 
 def test_the_documented_list_marks_trsms_family() -> None:
-    """docs/testing.md's own list, read: an item's case is nightly-only, the
-    one before "representative" is its family's, and none is both."""
+    """docs/testing.md's own list, read: a line's cases are nightly-only,
+    those after "representatives" their families', and none is both."""
     slow, reps = metrics.slow_case_list((_ROOT / "docs" / "testing.md").read_text())
     assert "trsm_matches_a_host_solve" in slow
     assert "cholesky_matches_a_host_factor" in reps

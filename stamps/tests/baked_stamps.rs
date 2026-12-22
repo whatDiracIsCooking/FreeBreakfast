@@ -146,6 +146,8 @@ fn baked_matches_computed_for_hco() {
     }
 }
 
+/// Every element through argon of every set `fb_io::sad` compiles in,
+/// against the atomic SCF.
 #[test]
 fn baked_matches_computed_through_argon() {
     // Slow: every element H to Ar of every set, not just H, C and O. The C++

@@ -297,6 +297,8 @@ fn plan() -> &'static Plan<Run<ProbeOutput, ()>> {
     PLAN.get_or_init(|| water::run(Probe, ()))
 }
 
+/// The transposed orientation's block solve under a coupling's gap-scaled
+/// tolerance past the roots' Z-vectors.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn reaches_the_gap_scaled_bar_past_the_roots_z_vectors() {

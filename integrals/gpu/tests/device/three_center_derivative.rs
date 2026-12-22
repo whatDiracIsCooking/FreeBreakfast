@@ -594,6 +594,8 @@ fn assembled_blocks_match_the_contracted_gradient_in_cc_pvtz() {
     check(&water(), ("cc-pvtz", "cc-pvtz-jkfit"));
 }
 
+/// The skew ZnH2's uncontracted first derivative, every aux atom's block
+/// assembled on the host, against the contracted gradient.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn assembled_blocks_match_the_contracted_gradient_at_g_and_l_8() {

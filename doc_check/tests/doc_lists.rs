@@ -275,16 +275,19 @@ fn slow_cases(sources: &[(String, String)]) -> (BTreeSet<(String, String)>, Vec<
     (cases, stray)
 }
 
-/// The slow cases "Slow cases" lists: in each item of its list, the first
-/// backticked name that is an identifier (the crate before it is not, and
-/// the representatives and files after it are not the case).
+/// The slow cases "Slow cases" lists: in each item of its list, one a
+/// file, every backticked name that is an identifier before the word
+/// `representatives` (the file is not one, and the representatives after
+/// it are not slow cases).
 fn listed_slow_cases(slow: &str) -> BTreeSet<&str> {
     slow.split(" - `")
         .skip(1)
-        .filter_map(|item| {
-            item.split('`')
+        .flat_map(|item| {
+            let cases = item.split("representatives").next().unwrap_or(item);
+            cases
+                .split('`')
                 .step_by(2)
-                .find(|name| !name.is_empty() && name.bytes().all(is_ident))
+                .filter(|name| !name.is_empty() && name.bytes().all(is_ident))
         })
         .collect()
 }
@@ -343,12 +346,11 @@ fn a_slow_case_is_found_and_a_stray_read_fails() {
 #[test]
 fn an_unlisted_case_or_a_listed_name_with_no_case_fails() {
     let cases: BTreeSet<_> = [("t.rs".to_owned(), "slow".to_owned())].into();
-    let listed = "every case is named here: - `fb-x`'s `slow`, against `quick` (`t.rs`), \
-                  is its family's representative.";
+    let listed = "every case is named here: - `t.rs`: `slow`; representatives `quick`.";
     assert!(check_slow_cases(&cases, listed).is_empty());
     let failures = check_slow_cases(
         &cases,
-        "named here: - `fb-x`'s `quick`, beside `slow`. - `fb-y`'s `gone`.",
+        "named here: - `t.rs`: `quick`; representatives `slow`. - `u.rs`: `gone`.",
     );
     assert_eq!(failures.len(), 3, "{failures:#?}");
     assert!(failures[0].contains("`slow` calls"), "{}", failures[0]);

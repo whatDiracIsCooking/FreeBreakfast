@@ -663,6 +663,8 @@ fn matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvdz() {
     check("water");
 }
 
+/// A skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, the whole ladder through
+/// `(gg|8)`, against its committed difference of the gradient.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn matches_the_difference_of_the_gradient_and_sums_to_zero_at_g_and_l_8() {
