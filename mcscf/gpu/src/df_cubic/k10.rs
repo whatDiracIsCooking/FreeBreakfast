@@ -1,18 +1,23 @@
-//! `casscf_cubic_response`'s state-specific groups k = 1 and k = 0
-//! (`docs/casscf_cubic.md`, "A state average's root", "Steps") at z =
-//! z^x = 0, each added into a `(3 n_atom)³` accumulator at `(x 3 n_atom +
-//! y) 3 n_atom + z`, hartree/bohr³:
+//! `casscf_cubic_response`'s groups k = 1 and k = 0
+//! (`docs/casscf_cubic.md`, "A state average's root", "Steps"), each added
+//! into a `(3 n_atom)³` accumulator at `(x 3 n_atom + y) 3 n_atom + z`,
+//! hartree/bohr³:
 //!
 //! ```text
-//! k = 1   Σ_(xy|z) λ^x·𝒜_I^z λ^y
-//! k = 0   𝒯_I(λ^x, λ^y, λ^z)
+//! k = 1   Σ_(xy|z) [ λ^x·(𝒜_I^z + 𝒯^z(z, ·, ·)) λ^y + z^x·A^z λ^y + z^y·A^z λ^x ]
+//! k = 0   𝒯_I(λ^x, λ^y, λ^z) + 𝒬(z, λ^x, λ^y, λ^z) + Σ_(xy|z) 𝒯(z^z, λ^x, λ^y)
 //! ```
 //!
-//! both at the root's one weight, over the Hessian's CP columns λ^x on
-//! the host, one a coordinate in the operator's layout. k = 1 is
-//! [`k1::Tenants::products`] at (a, b) = (λ, λ), each coordinate's block
-//! added at its three splits by [`split`]; k = 0 is
-//! [`k0::Tenants::triple`].
+//! over the Hessian's CP columns λ^x on the host, one a coordinate in the
+//! operator's layout at [`Rotations::Every`]. State-specific, z = z^x = 0
+//! and only the root's terms run, at its one weight. At an average's root
+//! the root's terms run at its one-hot weights over every root, and the
+//! rest at the average's. k = 1 is [`k1::Tenants::products`] at (a, b) =
+//! (λ, λ), at ζ = z, and at (z^x, λ) plus its transpose, each
+//! coordinate's block added at its three splits by [`split`]; k = 0 is
+//! [`k0::Tenants::triple`], [`k0::Tenants::slotted`] at the slots z^x, and
+//! [`ParameterDerivative::value`] at (z, λ^x, λ^y, λ^z), x ≤ y ≤ z, added
+//! at each ordering.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -21,7 +26,7 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -29,14 +34,16 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use crate::cubic::k2::split;
 use crate::cubic::{k0, k1};
 use crate::derivative;
+use crate::fourth_derivative::{ParameterDerivative, ParameterSpans, ParameterTenants};
 use crate::home;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::{self, Rotations};
 
 /// The GPU the operators and the walk's outputs live on.
 const GPU0: usize = 0;
-/// The one root's weight: the state-specific cubic.
-const ROOT: [f64; 1] = [1.0];
+/// Θ's pairs of a column: every pair, so that one layout serves the
+/// root's one-hot weights and the average's.
+const ROTATIONS: Rotations = Rotations::Every;
 
 /// The `(device, pinned)` bytes of the ERI buffer [`k1`](k1()) and
 /// [`k0`](k0())'s manager calls take at their least, at `n_mo` orbitals:
@@ -83,11 +90,15 @@ struct Shape {
 /// runs of `most` atoms, its operator's ([`third_derivative::Spans`]) and
 /// its walk's ([`derivative::Spans`]); [`k0::Spans`] at `3 n_atom`
 /// columns; then λ on the device, and pinned λ's upload and the products
-/// `P[z, x, y]`, `(3 n_atom)³`. A caller's own tenants go past
-/// [`Self::bytes`].
+/// `P[z, x, y]`, `(3 n_atom)³`. At an average's root, then 𝒬's
+/// ([`ParameterSpans`]) and z and z^x on the device. A caller's own
+/// tenants go past [`Self::bytes`].
 pub struct K10Spans {
     shape: Shape,
     bytes: (usize, usize),
+    weights: Vec<f64>,
+    one_hot: Vec<f64>,
+    average: Option<(ParameterSpans, Span<f64>, Span<f64>)>,
     products: k1::Spans,
     operator: third_derivative::Spans,
     walk: derivative::Spans,
@@ -100,6 +111,9 @@ pub struct K10Spans {
 /// [`K10Spans`] carved for one body ([`K10Spans::carve`]).
 pub struct K10Tenants<'a> {
     shape: Shape,
+    weights: Vec<f64>,
+    one_hot: Vec<f64>,
+    average: Option<Average<'a>>,
     products: k1::Tenants<'a>,
     operator: third_derivative::Tenants<'a>,
     walk: derivative::Tenants<'a>,
@@ -111,10 +125,12 @@ pub struct K10Tenants<'a> {
 
 impl K10Spans {
     /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals
-    /// of the manager of `dims` and the root's strings `sets`, the walk in
+    /// of the manager of `dims` and the roots' strings `sets`, the walk in
     /// runs of at most `most` atoms, the next tenants of `device` and
     /// `pinned` on gpu0: the step's `mem_budget` declares [`Self::bytes`]
-    /// there.
+    /// there. `average` is the average's weights and the root's index in
+    /// them, at an average's root; `None`, the state-specific cubic's one
+    /// root.
     ///
     /// # Errors
     /// The operators' and [`SigmaSpans::new`]'s, for spaces past `n_mo`
@@ -123,28 +139,37 @@ impl K10Spans {
         le!(1, most) && le!(most, n_atom),
         "a run is at least one atom and at most every atom"
     )]
+    #[debug_requires(
+        average.is_none_or(|(w, root)| root < w.len()),
+        "the root is one of the average's"
+    )]
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
+        average: Option<(&[f64], usize)>,
     ) -> Result<K10Spans> {
         let n3 = 3 * n_atom;
         let dim = sets.0.count() * sets.1.count();
-        let products = k1::Spans::new(
+        let (weights, root) = average.unwrap_or((&[1.0], 0));
+        let roots = weights.len();
+        let one_hot = (0..roots).map(|r| f64::from(u8::from(r == root))).collect();
+        let products = k1::Spans::with_rotations(
             (&mut *device, &mut *pinned),
             dims,
             orbitals,
-            (dim, &ROOT),
+            (dim, weights),
             most,
+            ROTATIONS,
         )?;
         let operator = third_derivative::Spans::new(
             (&mut *device, &mut *pinned),
             dims,
             (&sets.0, &sets.1),
             orbitals,
-            ROOT.len(),
+            roots,
         )?;
         let sizing = SigmaSpans::new(&mut Layout::new(), &sets.0, &sets.1)?;
         let walk = derivative::Spans::new(
@@ -152,19 +177,18 @@ impl K10Spans {
             dims,
             &sizing,
             orbitals,
-            (ROOT.len(), most),
+            (roots, most),
         );
+        let slots = ROTATIONS.slots(weights);
         let triple = k0::Spans::new(
             (&mut *device, &mut *pinned),
             dims,
             (&sets.0, &sets.1),
             orbitals,
-            (ROOT.len(), Rotations::Unequal.slots(&ROOT)),
+            (roots, slots),
             n3,
         )?;
-        let size = Pairs::new(orbitals.0, orbitals.1, orbitals.2)?.count()
-            + dim
-            + Rotations::Unequal.slots(&ROOT);
+        let size = Pairs::new(orbitals.0, orbitals.1, orbitals.2)?.count() + dim * roots + slots;
         let mut spans = K10Spans {
             shape: Shape {
                 n: dims.n_ao,
@@ -173,6 +197,9 @@ impl K10Spans {
                 size,
             },
             bytes: (0, 0),
+            weights: weights.to_vec(),
+            one_hot,
+            average: None,
             products,
             operator,
             walk,
@@ -181,6 +208,16 @@ impl K10Spans {
             h_lambda: pinned.span(n3 * size),
             h_products: pinned.span(n3.pow(3)),
         };
+        if average.is_some() {
+            let fourth = ParameterSpans::new(
+                (&mut *device, &mut *pinned),
+                dims,
+                (&sets.0, &sets.1),
+                orbitals,
+                roots,
+            );
+            spans.average = Some((fourth, device.span(size), device.span(n3 * size)));
+        }
         spans.bytes = (device.bytes(), pinned.bytes());
         Ok(spans)
     }
@@ -201,6 +238,13 @@ impl K10Spans {
     pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> K10Tenants<'a> {
         K10Tenants {
             shape: self.shape,
+            weights: self.weights,
+            one_hot: self.one_hot,
+            average: self.average.map(|(fourth, z, zx)| Average {
+                fourth: fourth.carve(scratch),
+                z: scratch.device(GPU0, z),
+                zx: scratch.device(GPU0, zx),
+            }),
             products: self.products.carve(scratch),
             operator: self.operator.carve(scratch),
             walk: self.walk.carve(scratch),
@@ -212,15 +256,23 @@ impl K10Spans {
     }
 }
 
+/// [`K10Tenants`]' at an average's root: 𝒬's, and z and z^x on gpu0.
+struct Average<'a> {
+    fourth: ParameterTenants<'a>,
+    z: DeviceScratch<'a, f64>,
+    zx: DeviceScratch<'a, f64>,
+}
+
 /// What [`k1`](k1()) and [`k0`](k0()) read: the method's inputs, the
-/// root's point and the Hessian's CP columns.
+/// point and the Hessian's CP columns.
 pub struct K10Inputs<'a> {
     /// The orbital basis and the aux basis, the manager's.
     pub basis: (&'a BasisSet, &'a BasisSet),
     /// h, `n_ao²`, and C, `n_ao × n_mo`, on gpu0.
     pub h_c: (Part<'a, f64>, Part<'a, f64>),
-    /// The root on gpu0, `dim` in the full layout.
-    pub root: Part<'a, f64>,
+    /// The roots on gpu0, side by side, `dim` each in the full layout:
+    /// the one root state-specific, the average's roots at its root.
+    pub roots: Part<'a, f64>,
     /// Every coordinate's AO S^x, then h^x = T^x + V^x, `3 n_atom n_ao²`
     /// each on the host; [`k0`](k0()) reads neither.
     pub first: (&'a [f64], &'a [f64]),
@@ -228,12 +280,16 @@ pub struct K10Inputs<'a> {
     /// not read it.
     pub m1: Part<'a, f64>,
     /// λ^x, the Hessian's CP columns in the operator's layout (the packed
-    /// pairs, then the root's CI part), one column a coordinate.
+    /// pairs, each root's CI part, then Θ at every pair), one column a
+    /// coordinate.
     pub lambda: &'a [f64],
+    /// At an average's root, the multiplier z, one column, and z^x, one a
+    /// coordinate, in λ^x's layout; `None` state-specific.
+    pub z: Option<(&'a [f64], &'a [f64])>,
 }
 
 /// The group k = 1 (the module's) added into `into`, on gpu0 under the
-/// manager's lock and every GPU's, `sets` the root's strings on gpu0. The
+/// manager's lock and every GPU's, `sets` the roots' strings on gpu0. The
 /// manager is made at a least holding [`k10_least`].
 ///
 /// # Errors
@@ -260,6 +316,13 @@ pub struct K10Inputs<'a> {
         && eq!(into.len(), (3 * tenants.shape.atoms).pow(3)),
     "λ^x is a column a coordinate and the accumulator (3 n_atom)³"
 )]
+#[debug_requires(
+    input.z.is_some() == tenants.average.is_some()
+        && input.z.is_none_or(|(z, zx)| {
+            z.len() == tenants.shape.size && zx.len() == input.lambda.len()
+        }),
+    "z and z^x are given at an average's root alone, one column and one a coordinate"
+)]
 #[track_caller]
 pub fn k1(
     manager: &EriManager,
@@ -275,13 +338,16 @@ pub fn k1(
     let K10Inputs {
         basis,
         h_c: (h, c),
-        root,
+        roots,
         first,
         m1,
         lambda,
+        z,
     } = *input;
     let K10Tenants {
         shape,
+        weights,
+        one_hot,
         products,
         operator,
         walk,
@@ -291,34 +357,54 @@ pub fn k1(
     let n3 = 3 * shape.atoms;
     let block = n3 * n3;
     let p = &mut h_products[..n3 * block];
-    products.products(
-        manager,
-        (dims, basis),
-        held,
-        (walk, operator),
-        (c, h),
-        (sets, root, &ROOT),
-        (first, m1),
-        (lambda, lambda, None),
-        p,
-    )?;
-    for (z, exy) in p.chunks_exact(block).enumerate() {
-        split(z, exy, into);
+    // (a, b, ζ, the weights, whether the block takes its transpose).
+    let root = (lambda, lambda, None, &one_hot[..], false);
+    let average = z.map(|(z, zx)| {
+        [
+            (lambda, lambda, Some(z), &weights[..], false),
+            (zx, lambda, None, &weights[..], true),
+        ]
+    });
+    for (a, b, zeta, w, transpose) in std::iter::once(root).chain(average.into_iter().flatten()) {
+        products.products(
+            manager,
+            (dims, basis),
+            held,
+            (walk, operator),
+            (c, h),
+            (sets, roots, w),
+            (first, m1),
+            (a, b, zeta),
+            p,
+        )?;
+        for (z, exy) in p.chunks_exact_mut(block).enumerate() {
+            if transpose {
+                for x in 0..n3 {
+                    for y in x..n3 {
+                        let pair = exy[x * n3 + y] + exy[y * n3 + x];
+                        exy[x * n3 + y] = pair;
+                        exy[y * n3 + x] = pair;
+                    }
+                }
+            }
+            split(z, exy, into);
+        }
     }
     Ok(())
 }
 
 /// The group k = 0 (the module's) added into `into`, on gpu0 under the
-/// manager's lock and every GPU's, `sets` the root's strings on gpu0; of
+/// manager's lock and every GPU's, `sets` the roots' strings on gpu0; of
 /// `input`'s first derivatives it reads none. The manager is made at a
 /// least holding [`k10_least`].
 ///
 /// # Errors
-/// The operator's, an enqueue's, a gemm's or a read's failure.
+/// The operators', an enqueue's, a gemm's or a read's failure.
 ///
 /// # Panics
-/// As [`k0::Tenants::triple`]'s. If an earlier upload through the tenants
-/// failed, which took its host end with it.
+/// As [`k0::Tenants::triple`]'s and [`ParameterDerivative::new`]'s. If an
+/// earlier upload through the tenants failed, which took its host end
+/// with it.
 #[debug_requires(
     eq!(tenants.shape.n, dims.n_ao) && eq!(tenants.shape.q, dims.n_aux),
     "the spans were laid out for this manager"
@@ -327,6 +413,13 @@ pub fn k1(
     eq!(input.lambda.len(), 3 * tenants.shape.atoms * tenants.shape.size)
         && eq!(into.len(), (3 * tenants.shape.atoms).pow(3)),
     "λ^x is a column a coordinate and the accumulator (3 n_atom)³"
+)]
+#[debug_requires(
+    input.z.is_some() == tenants.average.is_some()
+        && input.z.is_none_or(|(z, zx)| {
+            z.len() == tenants.shape.size && zx.len() == input.lambda.len()
+        }),
+    "z and z^x are given at an average's root alone, one column and one a coordinate"
 )]
 #[track_caller]
 pub fn k0(
@@ -343,29 +436,100 @@ pub fn k0(
     let K10Inputs {
         basis: (basis, _),
         h_c: (h, c),
-        root,
+        roots,
         lambda,
+        z,
         ..
     } = *input;
     let K10Tenants {
+        shape,
+        weights,
+        one_hot,
+        average,
         triple,
         lambda: device,
         h_lambda,
         ..
     } = tenants;
-    let len = lambda.len();
-    let mut io = home(h_lambda, "λ's upload");
-    io[..len].copy_from_slice(lambda);
-    io = turn_read!(held.gpu(GPU0).stream().upload(device, io)?)?;
-    *h_lambda = Some(io);
+    let (len, size) = (lambda.len(), shape.size);
+    let n = 3 * shape.atoms;
+    stage(held, h_lambda, lambda, device)?;
     triple.triple(
         manager,
         (dims, basis),
         held,
         (c, h),
         sets,
-        (root, &ROOT, Rotations::Unequal),
+        (roots, one_hot, ROTATIONS),
         part(device, 0, len),
         into,
-    )
+    )?;
+    let (Some((z, zx)), Some(average)) = (z, average.as_mut()) else {
+        return Ok(());
+    };
+    stage(held, h_lambda, zx, &mut average.zx)?;
+    stage(held, h_lambda, z, &mut average.z)?;
+    triple.slotted(
+        manager,
+        (dims, basis),
+        held,
+        (c, h),
+        sets,
+        (roots, weights, ROTATIONS),
+        (part(&average.zx, 0, len), part(device, 0, len)),
+        into,
+    )?;
+    let mut fourth = ParameterDerivative::new(
+        manager,
+        (dims, basis),
+        held,
+        (c, h),
+        sets,
+        (roots, weights, ROTATIONS),
+        &mut average.fourth,
+    )?;
+    let at = |x: usize, y: usize, w: usize| (x * n + y) * n + w;
+    let zeta = part(&average.z, 0, size);
+    let column = |x: usize| part(device, x * size, size);
+    for x in 0..n {
+        for y in x..n {
+            for w in y..n {
+                let q = fourth.value(held, [&zeta, &column(x), &column(y), &column(w)])?;
+                let mut orderings = [
+                    at(x, y, w),
+                    at(x, w, y),
+                    at(y, x, w),
+                    at(y, w, x),
+                    at(w, x, y),
+                    at(w, y, x),
+                ];
+                // A repeated index's orderings coincide: each element once.
+                orderings.sort_unstable();
+                for (j, &i) in orderings.iter().enumerate() {
+                    if j == 0 || orderings[j - 1] != i {
+                        into[i] += q;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `host` up to the front of `device` through the pinned staging `io`.
+fn stage(
+    held: &mut Held<'_>,
+    io: &mut Option<PinnedScratch<'_, f64>>,
+    host: &[f64],
+    device: &mut DeviceScratch<'_, f64>,
+) -> Status {
+    let mut staging = home(io, "columns' upload");
+    staging[..host.len()].copy_from_slice(host);
+    staging = turn_read!(
+        held.gpu(GPU0)
+            .stream()
+            .upload(&mut part_mut(device, 0, host.len()), staging)?
+    )?;
+    *io = Some(staging);
+    Ok(())
 }

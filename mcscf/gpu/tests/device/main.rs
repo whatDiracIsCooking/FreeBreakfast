@@ -27,6 +27,7 @@ mod cubic_rotation_device;
 mod derivative_device;
 mod df_cubic_device;
 mod df_cubic_k10_device;
+mod df_cubic_k10_sa_device;
 mod df_cubic_k2_device;
 mod df_cubic_k2_sa_device;
 mod df_cubic_k3_device;

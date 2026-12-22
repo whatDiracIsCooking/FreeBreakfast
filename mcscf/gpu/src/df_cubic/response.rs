@@ -90,6 +90,7 @@ impl ResponseSpans {
             orbitals,
             sets,
             most,
+            None,
         )?;
         Ok(ResponseSpans { k2, k10 })
     }
@@ -158,10 +159,11 @@ pub fn response(
     let operators = K10Inputs {
         basis: input.basis,
         h_c: (input.point.h, input.point.c),
-        root: input.point.roots,
+        roots: input.point.roots,
         first: input.first,
         m1: input.fit.1,
         lambda: input.lambda,
+        z: None,
     };
     k1(
         manager,
