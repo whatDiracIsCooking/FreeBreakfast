@@ -60,6 +60,11 @@
 //! [`pc_effective_hamiltonian_with_denominator`], each walk's minimum
 //! taken where its finish forms the denominator: no further pass.
 //!
+//! **PC's uniform couplings**, one perturber space for every root
+//! ([`pc`]'s "The uniform solve"), are a second path beside the
+//! conventional one, [`pc_effective_hamiltonian_uniform`]: every pair
+//! given, the model-space h beside them.
+//!
 //! H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI) and its eigenpairs on the host are
 //! [`heff`], which the gradient's `nevpt2_response` step calls over its
 //! forward walk's totals.
@@ -514,6 +519,121 @@ where
         }
     }
     Ok((out, nearest))
+}
+
+/// PC's uniform couplings of `pairs` ([`pc`]'s "The uniform solve"), n ×
+/// n entries row-major
+/// over the MO blocks `blocks` on gpu0 as [`pc_effective_hamiltonian`]
+/// takes them, every entry given, and the model-space Hamiltonian `h`,
+/// n × n row-major and symmetric (the roots' CASCI energies on its
+/// diagonal in their own frame): per class with an active index one
+/// solve over every root's span, its metric and its A = K + S (h ⊗ 1)
+/// stacked from every pair, or with `block` one a ket over its own, the
+/// conventional theory, which [`pc_effective_hamiltonian`] is. Each
+/// element `(M, N)` is the eight classes' C_MN in h's frame, each its
+/// cut ket N's span's and its U and amplitudes empty, Sijrs's its SC
+/// energy on the diagonal; H_eff = h + ½ (C + Cᵀ). `scratch`, `host`,
+/// `info` and `host_info` hold [`pc::uniform_scratch`]'s doubles at
+/// `batch` and one `i32` each.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for pairs not n × n for
+/// any n ≥ 1, an entry omitted or not sharing the first's integrals, δ
+/// and orbital energies, h not symmetric, or `block` with h not diagonal;
+/// the first class's walk to fail otherwise, among them a refusal
+/// (`Numerical`, naming the class and the state).
+///
+/// # Panics
+/// [`pc::class_energy`]'s.
+#[debug_requires(eq!(h.len(), pairs.len()), "h is n × n over the n × n pairs")]
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && p.f3ca.len() == n.pow(6)
+            && p.f3ac.len() == n.pow(6)
+    }),
+    "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
+)]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc_effective_hamiltonian's, h and the block switch for the kets"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian_uniform<H, I>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    (h, block): (&[f64], bool),
+    batch: Batch,
+    floor: f64,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<Vec<pc::ClassEnergies>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let who = "nevpt2::pc_effective_hamiltonian_uniform";
+    let n = states(who, pairs)?;
+    let given: Vec<&EnergyInputs<'_>> = pairs.iter().flatten().collect();
+    if given.len() != n * n {
+        return Err(Error::config(format!(
+            "{who}: {} of the {} entries are given; the uniform solve reads every pair",
+            given.len(),
+            n * n
+        )));
+    }
+    let off = |i: usize, j: usize| h[i * n + j];
+    for (i, j) in (0..n).flat_map(|i| (0..i).map(move |j| (i, j))) {
+        if off(i, j) != off(j, i) {
+            return Err(Error::config(format!(
+                "{who}: h is not symmetric at ({i}, {j}): {} against {}",
+                off(i, j),
+                off(j, i)
+            )));
+        }
+        if block && off(i, j) != 0.0 {
+            return Err(Error::config(format!(
+                "{who}: the block switch takes h diagonal, and h({i}, {j}) is {}",
+                off(i, j)
+            )));
+        }
+    }
+    let mut columns: Vec<Vec<pc::ClassEnergy>> = Vec::new();
+    for &class in &Class::ALL {
+        columns.push(pc::uniform_class(
+            gpu,
+            class,
+            counts,
+            blocks,
+            &given,
+            (h, block),
+            batch,
+            floor,
+            host,
+            host_info,
+            scratch,
+            info,
+        )?);
+    }
+    (0..n * n)
+        .map(|at| {
+            let classes: Vec<pc::ClassEnergy> = columns.iter().map(|of| of[at].clone()).collect();
+            let total = classes.iter().map(|c| c.energy).sum();
+            let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+                .map_err(|_| Error::config("nevpt2 PC: not eight classes"))?;
+            Ok(pc::ClassEnergies { classes, total })
+        })
+        .collect()
 }
 
 /// Whether two device views are one: the same start and length.

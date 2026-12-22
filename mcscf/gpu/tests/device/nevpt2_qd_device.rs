@@ -1,5 +1,6 @@
-//! `fb_mcscf::nevpt2::qd::sc_effective_hamiltonian` and
-//! `pc_effective_hamiltonian` on GPU 0 (tier 4),
+//! `fb_mcscf::nevpt2::qd::sc_effective_hamiltonian`,
+//! `pc_effective_hamiltonian` and `pc_effective_hamiltonian_uniform` on
+//! GPU 0 (tier 4),
 //! from each `qd_nevpt2/` case's golden B blocks, active integrals,
 //! orbital energies and every ordered pair's transition dm1, dm2, dm3,
 //! f3ca and f3ac (`mcscf/gpu/tests/data/README.md`, "`qd_nevpt2/`"):
@@ -31,6 +32,16 @@
 //!   `InvalidConfig` error.
 //! - **A PC state with zeroed RDMs** is a `Numerical` error naming Sr and
 //!   that state; each other state's diagonal alone is taken.
+//! - **The uniform solve** (`pc_effective_hamiltonian_uniform`, #4427) on
+//!   `h6_631g_sa2` and `h8_sto3g_sa3_polished` at h = diag(E): H_eff and
+//!   each class's coupling against `qd_nevpt2_uniform/`'s `heff` and
+//!   `couplings` within 1e-10 hartree, each dropped count the
+//!   prototype's (`tools/emit/qd_nevpt2_uniform_reference.py`, the same
+//!   arithmetic over the same arrays); its block restriction against
+//!   `pc_effective_hamiltonian` on every case within 1e-12, cut counts
+//!   equal; and roots 0 and 1 turned by 30° (every pair's RDMs and h
+//!   turned), H_eff's eigenvalues unmoved within 1e-8, #4330's bar, the
+//!   metric cut's level.
 //!
 //! And `nevpt2::state::Tenants::quasi_degenerate`, the `[nevpt2]
 //! quasi_degenerate` step's body, over an SA-CASSCF solved in the test
@@ -164,7 +175,9 @@ use fb_io::npy::read_npy;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc;
-use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
+use fb_mcscf::nevpt2::qd::{
+    heff, pc_effective_hamiltonian, pc_effective_hamiltonian_uniform, sc_effective_hamiltonian,
+};
 use fb_mcscf::nevpt2::sc::{
     Batch, Class, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch,
 };
@@ -819,6 +832,252 @@ fn a_pc_state_with_zeroed_rdms_is_refused_naming_sr_and_the_state() {
     for j in [0, 2] {
         pc_class_energies(&budget, &gpu, &case, &case.inputs(j, j))
             .unwrap_or_else(|e| panic!("state {j} alone was refused: {e}"));
+    }
+}
+
+/// The uniform H_eff against the prototype's, hartree: the same
+/// arithmetic over the same arrays, so rounding apart.
+const UNIFORM: f64 = 1e-10;
+/// The block restriction against `pc_effective_hamiltonian`, hartree:
+/// the same solve but for A = K + S (E_N − Ē) in place of K, Ē the
+/// roots' mean, whose S term rounds at the roots' spread (≲ 1 hartree)
+/// as K does, ω − (E_N − Ē) formed in place of λ, and A3's transition
+/// row, equal to the conventional one on a root to rounding: each moves
+/// an element by rounding over the cut metric, as the diagonal's
+/// `DIAGONAL` bounds it, with room for the subtraction.
+const BLOCK: f64 = 1e-12;
+/// The rotation's eigenvalues: #4330's bar, the metric cut's level.
+const ROTATION: f64 = 1e-8;
+/// The uniform cases: the prototype's two brute-force ones.
+const UNIFORM_CASES: [&str; 2] = ["h6_631g_sa2", "h8_sto3g_sa3_polished"];
+
+/// `pc_effective_hamiltonian_uniform` of `pairs` over `h` (or, with
+/// `block`, its restriction) at `batch` and the round-off cut, over
+/// scratch and a host end of `pc::uniform_scratch`'s doubles.
+fn pc_uniform(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    case: &Case,
+    pairs: &[Option<EnergyInputs<'_>>],
+    (h, block): (&[f64], bool),
+    batch: Batch,
+) -> fb_core::error_handling::Result<Vec<pc::ClassEnergies>> {
+    let (n, roots) = (case.counts.act, case.n);
+    let top = roots * n.pow(3).max(2 * n * n);
+    let lwork = syevd_lwork(1..=top, |k| gpu.syevd_lwork(k)).unwrap();
+    let (dev, pinned) = pc::uniform_scratch(&case.counts, roots, batch, lwork).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    pc_effective_hamiltonian_uniform(
+        gpu,
+        &case.counts,
+        &case.blocks,
+        pairs,
+        (h, block),
+        batch,
+        0.0,
+        &mut host,
+        &mut host_info,
+        &mut work,
+        &mut info,
+    )
+}
+
+/// The case's CASCI energies, diagonal, `n × n` row-major.
+fn diagonal_h(name: &str, n: usize) -> Vec<f64> {
+    let e = must(&case(name), "casci_energies").1;
+    (0..n * n)
+        .map(|at| if at % (n + 1) == 0 { e[at / n] } else { 0.0 })
+        .collect()
+}
+
+/// H_eff = h + ½ (C + Cᵀ)'s eigenvalues, ascending, through `qd::heff`.
+fn uniform_eigenvalues(h: &[f64], got: &[pc::ClassEnergies], n: usize) -> Vec<f64> {
+    let diagonal: Vec<f64> = (0..n).map(|k| h[k * (n + 1)]).collect();
+    let totals: Vec<f64> = (0..n * n)
+        .map(|at| got[at].total + if at % (n + 1) == 0 { 0.0 } else { h[at] })
+        .collect();
+    heff(&diagonal, &totals).0
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_uniform_heff_is_the_prototypes() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    for name in UNIFORM_CASES {
+        let case = Case::load(&budget, &gpu, name);
+        let n = case.n;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/qd_nevpt2_uniform")
+            .join(name);
+        let (want_heff, want_c, want_dropped) = (
+            must(&dir, "heff").1,
+            must(&dir, "couplings").1,
+            must(&dir, "dropped").1,
+        );
+        let h = diagonal_h(name, n);
+        let pairs = case.pairs(|_, _| true);
+        let got = pc_uniform(&budget, &gpu, &case, &pairs, (&h, false), Batch::Width(3)).unwrap();
+        let mut worst: f64 = 0.0;
+        for i in 0..n {
+            for j in 0..n {
+                for (k, class) in Class::ALL.iter().enumerate() {
+                    let c = &got[i * n + j].classes[k];
+                    let de = c.energy - want_c[(i * n + j) * 8 + k];
+                    worst = worst.max(de.abs());
+                    assert!(
+                        de.abs() < UNIFORM,
+                        "{name} ({i}, {j}) {class:?}: uniform coupling {de:e} off the prototype's"
+                    );
+                    assert!(
+                        c.dropped as f64 == want_dropped[k],
+                        "{name} ({i}, {j}) {class:?}: {} modes dropped, the prototype's {}",
+                        c.dropped,
+                        want_dropped[k]
+                    );
+                }
+                let heff = h[i * n + j] + 0.5 * (got[i * n + j].total + got[j * n + i].total);
+                let de = heff - want_heff[i * n + j];
+                worst = worst.max(de.abs());
+                assert!(
+                    de.abs() < UNIFORM,
+                    "{name} ({i}, {j}): H_eff {de:e} off the prototype's"
+                );
+            }
+        }
+        eprintln!("{name}: the uniform H_eff within {worst:.1e} of the prototype's");
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_uniform_solves_block_restriction_is_pc_effective_hamiltonian() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    for name in CASES {
+        let case = Case::load(&budget, &gpu, name);
+        let n = case.n;
+        let pairs = case.pairs(|_, _| true);
+        let h = diagonal_h(name, n);
+        let got = pc_uniform(&budget, &gpu, &case, &pairs, (&h, true), Batch::Width(0)).unwrap();
+        let want = pc_couplings(&budget, &gpu, &case, &pairs, &[], Batch::Width(0)).unwrap();
+        let mut worst: f64 = 0.0;
+        for at in 0..n * n {
+            let (got, want) = (&got[at], want[at].as_ref().unwrap());
+            for (k, class) in Class::ALL.iter().enumerate() {
+                let (a, b) = (&got.classes[k], &want.classes[k]);
+                let d = (a.energy - b.energy).abs();
+                worst = worst.max(d);
+                assert!(
+                    d < BLOCK && a.dropped == b.dropped,
+                    "{name} ({}, {}) {class:?}: the block restriction is {d:e} off \
+                     pc_effective_hamiltonian, dropping {} modes to its {}",
+                    at / n,
+                    at % n,
+                    a.dropped,
+                    b.dropped
+                );
+            }
+        }
+        eprintln!("{name}: the block restriction within {worst:.1e} of pc_effective_hamiltonian");
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_uniform_eigenvalues_hold_under_a_rotation_of_two_roots() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    let (cos, sin) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    for name in UNIFORM_CASES {
+        let case = Case::load(&budget, &gpu, name);
+        let n = case.n;
+        let h = diagonal_h(name, n);
+        let pairs = case.pairs(|_, _| true);
+        let got = pc_uniform(&budget, &gpu, &case, &pairs, (&h, false), Batch::Width(0)).unwrap();
+        let before = uniform_eigenvalues(&h, &got, n);
+
+        // |N′⟩ = Σ_M |M⟩ W_MN, roots 0 and 1 turned by 30°: every pair's
+        // RDMs d′(I, J) = Σ W_MI W_M′J d(M, M′), and h′ = Wᵀ h W.
+        let w = |m: usize, k: usize| match (m, k) {
+            (0, 0) | (1, 1) => cos,
+            (0, 1) => -sin,
+            (1, 0) => sin,
+            _ => f64::from(u8::from(m == k)),
+        };
+        let dir = self::case(name);
+        let names = ["dm1", "dm2", "dm3", "f3ca", "f3ac"];
+        let rdms: Vec<Vec<Vec<f64>>> = (0..n * n)
+            .map(|p| {
+                let pair = dir.join(format!("pair_{}_{}", p / n, p % n));
+                names.iter().map(|k| must(&pair, k).1).collect()
+            })
+            .collect();
+        let turned: Vec<[DeviceBuf<f64>; 5]> = (0..n * n)
+            .map(|p| {
+                let (i, j) = (p / n, p % n);
+                std::array::from_fn(|r| {
+                    let mut sum = vec![0.0; rdms[0][r].len()];
+                    for (q, of) in rdms.iter().enumerate() {
+                        let scale = w(q / n, i) * w(q % n, j);
+                        for (s, x) in sum.iter_mut().zip(&of[r]) {
+                            *s += scale * x;
+                        }
+                    }
+                    upload(&budget, gpu.stream(), &sum)
+                })
+            })
+            .collect();
+        // Wᵀ h W, its two triangles summed in one order so it is
+        // symmetric to the bit, as the call takes it.
+        let h_turned: Vec<f64> = (0..n * n)
+            .map(|at| {
+                let (i, j) = (at / n, at % n);
+                let (i, j) = (i.min(j), i.max(j));
+                (0..n).map(|m| w(m, i) * h[m * (n + 1)] * w(m, j)).sum()
+            })
+            .collect();
+        let a = case.counts.act;
+        let turned_pairs: Vec<Option<EnergyInputs<'_>>> = (0..n * n)
+            .map(|p| {
+                let [dm1, dm2, dm3, f3ca, f3ac] = &turned[p];
+                Some(EnergyInputs {
+                    dm1: whole(dm1, a * a),
+                    dm2: whole(dm2, a.pow(4)),
+                    dm3: whole(dm3, a.pow(6)),
+                    f3ca: whole(f3ca, a.pow(6)),
+                    f3ac: whole(f3ac, a.pow(6)),
+                    ..case.inputs(p / n, p % n)
+                })
+            })
+            .collect();
+        let got = pc_uniform(
+            &budget,
+            &gpu,
+            &case,
+            &turned_pairs,
+            (&h_turned, false),
+            Batch::Width(0),
+        )
+        .unwrap();
+        let after = uniform_eigenvalues(&h_turned, &got, n);
+        let worst = before
+            .iter()
+            .zip(&after)
+            .map(|(b, a)| (b - a).abs())
+            .fold(0.0, f64::max);
+        eprintln!("{name}: the uniform eigenvalues move {worst:.1e} under a 30° rotation");
+        assert!(
+            worst < ROTATION,
+            "{name}: the uniform eigenvalues move {worst:e} under a 30° rotation, {before:?} \
+             against {after:?}"
+        );
     }
 }
 

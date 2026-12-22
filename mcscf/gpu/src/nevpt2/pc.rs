@@ -111,6 +111,38 @@
 //! so the ket's class walks once a bra; the state's energy and poles are
 //! the first walk's. A caller that reads every amplitude as it is formed,
 //! D^PT2's (`super::nac`), takes them from `class_energy_each`.
+//!
+//! # The uniform solve
+//!
+//! The uniform PC-QD-NEVPT2 (`experimental/invariant_nevpt2/`, its note's
+//! section 3.2) takes one perturber space for all n roots, the union of
+//! their contracted functions, so H_eff's eigenvalues do not move under a
+//! rotation of the roots. Per class with an active index every ordered
+//! pair (M, M′)'s S, S₁ and Dyall block K^(M,M′) = ⟨M|μ† [H_act, ν]|M′⟩
+//! are built by [`make_transition`] at ⟨M|M′⟩ = δ and stacked over the
+//! compound index (M μ) into the `n d × n d` metric and
+//! `A = K + S (h ⊗ 1_d)`, h the model-space Hamiltonian less its mean
+//! diagonal (a shift that moves ω and every E_N alike). The one pencil is
+//! the solve's above at `n d`: both symmetrized, S cut at
+//! `max(1e-13, 100 ε √(n d), floor)`, `A U = S U ω`. Each root N's
+//! right-hand side stacks the pairs' transition metrics over the span,
+//! `T_N = Σ_M′ S^(M′,N)ᵀ U_M′` and `t1_N` alike, so one walk of a class's
+//! slabs contracts every root's `y`, and
+//!
+//! ```text
+//! C_MN = −c Σ_t Σ_λ y_{M,tλ} y_{N,tλ} / (ω_λ + Δ_t − E_N)
+//! ```
+//!
+//! Sijr's and Srsi's `2 direct − exchange` as a transition entry's. With
+//! h not diagonal, the frame-covariant form: `h = V e Vᵀ`, every T mixed
+//! by V (`T′_N = Σ_M V_MN T_M`), C′ over the energies e, and `C = V C′
+//! Vᵀ`. Sijrs has no active index: its C is its SC energy times 1_n. The
+//! block restriction, one solve a ket over its own span `{N}`, is the
+//! conventional theory above. A ket's poles are refused as a state's own
+//! walk refuses them, over its own `y` and denominators at the span's
+//! `n d`. The walk is the private `uniform_class`'s, its scratch
+//! [`uniform_scratch`]'s; QD's call is
+//! [`super::qd::pc_effective_hamiltonian_uniform`].
 
 use std::ops::DerefMut;
 
@@ -123,10 +155,11 @@ use fb_core_gpu::device::{
     syevd_lwork,
 };
 use fb_core_gpu::{scope, turn_read};
+use fb_recipes::davidson::jacobi;
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{BlockSource, Counts, ExtBlock, slab};
-use super::intermediates::{Intermediate, einsum, einsum_scratch, make};
+use super::intermediates::{Intermediate, einsum, einsum_scratch, make, make_transition};
 use super::sc::{self, Batch, Class, EnergyInputs, without_overlap};
 use crate::{OP_N, OP_T, RIGHT};
 
@@ -1993,6 +2026,613 @@ fn couple(
         };
     }
     sum
+}
+
+/// A class's uniform solve over `roots` states (the module's "The uniform
+/// solve") at a batch of `width`, 0 the whole extent: every root's T and
+/// t1 at up to `n d` kept modes, then the stacked S, A, the right-hand
+/// sides' metric B and S₁, then the largest of one pair's build, the
+/// solve's matrices and the walk's.
+fn uniform_plan(
+    class: Class,
+    counts: &Counts,
+    roots: usize,
+    width: usize,
+    lwork: usize,
+) -> Result<Plan> {
+    let n = counts.act;
+    let (d, extent) = sizes(class, counts);
+    let step = if width == 0 {
+        extent
+    } else {
+        width.min(extent)
+    }
+    .max(1);
+    if class == Class::Sijrs || tuples(class, counts, extent) == 0 {
+        return Ok(Plan {
+            step,
+            device: 0,
+            pinned: 0,
+        });
+    }
+    let n1 = n1(class, n);
+    let big = roots * d;
+    let made: usize = matrices(class).iter().map(|b| b.len(n)).sum();
+    let build = matrices(class)
+        .iter()
+        .try_fold(0, |m, b| Ok::<_, Error>(m.max(b.scratch(n)?)))?;
+    let pair = made + build.max(3 * d * d + d * n1 + regroup_scratch(class, n)?);
+    let solve = 7 * big * big + 3 * big + lwork;
+    let stacked = 3 * big * big + roots * big * n1;
+    let held = roots * (d + n1) * big;
+    let y = roots * shares(class) * tuples(class, counts, step) * big;
+    let (h1e_dims, copy) = h1e_v_dims(class, counts, step);
+    let y_out = y_dims(class, counts, step, big);
+    let (mut slabs_len, mut contract) = (copy, 0);
+    for &(block, spec, _, _) in walked(class) {
+        let dims = slab_dims(block, counts, step);
+        slabs_len += dims.iter().product::<usize>();
+        contract = contract.max(block.scratch(counts, step));
+        let ops: [&[usize]; 2] = [&dims, &t_dims(class, n, big)];
+        contract = contract.max(einsum_scratch(spec, &ops, &y_out)?);
+    }
+    if let Some(spec) = one_body(class) {
+        let ops: [&[usize]; 2] = [&h1e_dims, &t1_dims(class, n, big)];
+        contract = contract.max(einsum_scratch(spec, &ops, &y_out)?);
+    }
+    let walk = slabs_len + y + contract;
+    Ok(Plan {
+        step,
+        device: held + stacked + pair.max(solve).max(walk),
+        pinned: big.max(y),
+    })
+}
+
+/// The `(device, pinned)` doubles of scratch
+/// [`super::qd::pc_effective_hamiltonian_uniform`] takes over `counts`
+/// and `roots` states at `batch` ([`Batch::Budget`]'s least, a batch of
+/// one), `lwork` syevd's work at every order up to `roots` times the
+/// largest basis, `roots · max(n_act³, 2 n_act²)`: the most of the eight
+/// classes', each taking the one scratch in turn. A class's is every
+/// root's T and t1 at up to `roots · d` kept modes, the stacked S, A and
+/// right-hand-side metric (`(roots d)²` each) and S₁, then the largest of
+/// one pair's intermediates and regrouping, the solve's (seven
+/// `(roots d)²` matrices, three vectors and the work) and the walk's
+/// (its slabs, every root's `y` and their contraction); pinned, the
+/// larger of `roots d` and every root's `y`. Sijrs's is `sc::scratch`'s.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::pc::{class_energies_scratch, uniform_scratch};
+/// use fb_mcscf::nevpt2::sc::Batch;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let one = uniform_scratch(&counts, 1, Batch::Width(0), 64).unwrap();
+/// let two = uniform_scratch(&counts, 2, Batch::Width(0), 64).unwrap();
+/// assert!(one.0 < two.0);
+/// assert!(class_energies_scratch(&counts, Batch::Width(0), 64).unwrap().0 < two.0);
+/// ```
+///
+/// # Errors
+/// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
+pub fn uniform_scratch(
+    counts: &Counts,
+    roots: usize,
+    batch: Batch,
+    lwork: usize,
+) -> Result<(usize, usize)> {
+    let width = match batch {
+        Batch::Width(w) => w,
+        Batch::Budget => 1,
+    };
+    Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
+        let (cd, cp) = if class == Class::Sijrs {
+            sc::scratch(class, counts, batch)?
+        } else {
+            let p = uniform_plan(class, counts, roots, width, lwork)?;
+            (p.device, p.pinned)
+        };
+        Ok((d.max(cd), p.max(cp)))
+    })
+}
+
+/// The step of `class`'s uniform walk over `roots` states at `batch` over
+/// `scratch` and `host`, [`uniform_plan`]'s at syevd's work over every
+/// order up to `roots d`.
+///
+/// # Errors
+/// `InvalidConfig` for `scratch` or `host` under the plan's, or a
+/// contraction past the BLAS's 32-bit dispatch.
+fn uniform_step<H: HostSliceMut<f64>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    roots: usize,
+    batch: Batch,
+    host: &Option<H>,
+    scratch: &impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    let d = sizes(class, counts).0;
+    let lwork = syevd_lwork(1..=roots * d, |k| gpu.syevd_lwork(k))?;
+    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let plan_at = |w: usize| uniform_plan(class, counts, roots, w, lwork);
+    let width = match batch {
+        Batch::Width(w) => w,
+        Batch::Budget => {
+            let extent = sizes(class, counts).1;
+            let widths: Vec<usize> = (1..=extent.max(1)).collect();
+            let bytes = |x: usize| x.saturating_mul(size_of::<f64>());
+            let room = (bytes(scratch.len()) as u64, bytes(host_len) as u64);
+            widest(&widths, room, |w| {
+                plan_at(w).map_or((usize::MAX, usize::MAX), |p| {
+                    (bytes(p.device), bytes(p.pinned))
+                })
+            })
+            .unwrap_or(1)
+        }
+    };
+    let plan = plan_at(width)?;
+    if scratch.len() < plan.device || host_len < plan.pinned {
+        return Err(Error::config(format!(
+            "nevpt2 PC {class:?}: the uniform solve's scratch is {} doubles and its host end {}, \
+             under the {} and {} it takes",
+            scratch.len(),
+            host_len,
+            plan.device,
+            plan.pinned
+        )));
+    }
+    Ok(plan.step)
+}
+
+/// `matrices(class)` of the pair `inputs` at `overlap` = ⟨I|J⟩ into the
+/// head of `made` by [`make_transition`], each after those it reads;
+/// `region` their scratch.
+#[track_caller]
+fn make_pair(
+    gpu: &GpuResources,
+    n: usize,
+    class: Class,
+    (inputs, overlap): (&EnergyInputs<'_>, f64),
+    made: &mut impl DeviceSliceMut<f64>,
+    region: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let built = matrices(class);
+    let mut at = 0;
+    for (k, &which) in built.iter().enumerate() {
+        let (done, mut tail) = split_at_mut(made, at);
+        let earlier: Vec<(Intermediate, Part<'_, f64>)> = built[..k]
+            .iter()
+            .scan(0, |offset, &b| {
+                *offset += b.len(n);
+                Some((b, part(&done, *offset - b.len(n), b.len(n))))
+            })
+            .collect();
+        let mut out = part_mut(&mut tail, 0, which.len(n));
+        make_transition(gpu, which, n, (inputs, overlap), &earlier, &mut out, region)?;
+        at += which.len(n);
+    }
+    Ok(())
+}
+
+/// h's eigenframe, `(e, V)`, V column-major `n × n` with column k the
+/// eigenvector of `e[k]`: `(diag h, 1)` when h is diagonal.
+fn frame(h: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let diagonal = (0..n * n).all(|at| at % (n + 1) == 0 || h[at] == 0.0);
+    let mut a = h.to_vec();
+    let mut v: Vec<f64> = (0..n * n).map(|_| 0.0).collect();
+    if diagonal {
+        for k in 0..n {
+            v[k * (n + 1)] = 1.0;
+        }
+    } else {
+        jacobi(&mut a, &mut v, n);
+    }
+    ((0..n).map(|k| a[k * (n + 1)]).collect(), v)
+}
+
+/// The uniform couplings of `class` over the n × n `pairs` (`pairs[M n +
+/// N]` bra M, ket N, every entry given) and the model-space Hamiltonian
+/// `h`, n × n symmetric (the module's "The uniform solve"), one solve
+/// over every root's span, or with `block` one a ket over its own; each
+/// element `(M, N)` C_MN in h's frame, its cut ket N's span's, its U and
+/// amplitudes empty. Sijrs's is its SC energy times 1_n. Its scratch and
+/// host ends are [`uniform_scratch`]'s.
+///
+/// # Errors
+/// `InvalidConfig` for `scratch` or `host` under [`uniform_scratch`]'s,
+/// or a contraction past the BLAS's 32-bit dispatch, before anything is
+/// enqueued; `Numerical` naming the class and the state for a failed
+/// eigensolve, a stacked metric with no positive eigenvalue, an intruder
+/// or a denominator at round-off; an intermediate's, a slab's, a
+/// contraction's, a copy's or a gemm's failure.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "class_energy's over every pair, h and the switch; the stack, the solve and the walk in one pass"
+)]
+#[track_caller]
+pub(super) fn uniform_class<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[&EnergyInputs<'_>],
+    (h, block): (&[f64], bool),
+    batch: Batch,
+    floor: f64,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<Vec<ClassEnergy>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let roots = pairs.len().isqrt();
+    let first = pairs[0];
+    let none = || (0..roots * roots).map(|_| ClassEnergy::none()).collect();
+    if class == Class::Sijrs {
+        let (own, _) = own_class(
+            gpu, class, counts, blocks, first, batch, floor, host, host_info, scratch, info,
+        )?;
+        let mut out: Vec<ClassEnergy> = none();
+        for k in 0..roots {
+            out[k * (roots + 1)].energy = own.energy;
+        }
+        return Ok(out);
+    }
+    let (d, extent) = sizes(class, counts);
+    if tuples(class, counts, extent) == 0 {
+        return Ok(none());
+    }
+    let step = uniform_step(gpu, class, counts, roots, batch, host, scratch)?;
+    let (n, nc) = (counts.act, counts.core);
+    let n1 = n1(class, n);
+    let big = roots * d;
+    let bigi = dispatch(class, big)?;
+    // h less its mean diagonal: ω and every E_N move by the same
+    // constant, so ω − E_N does not, and A's S h term rounds at the
+    // roots' spread, not at their total energies.
+    let shift = (0..roots).map(|k| h[k * (roots + 1)]).sum::<f64>() / roots as f64;
+    let h: Vec<f64> = (0..roots * roots)
+        .map(|at| h[at] - if at % (roots + 1) == 0 { shift } else { 0.0 })
+        .collect();
+    let (e, v) = frame(&h, roots);
+    let made_len: usize = matrices(class).iter().map(|b| b.len(n)).sum();
+    let (mut ts, mut rest) = split_at_mut(scratch, roots * d * big);
+    let (mut t1s, mut rest) = split_at_mut(&mut rest, roots * n1 * big);
+    let (mut s_all, mut rest) = split_at_mut(&mut rest, big * big);
+    let (mut a_all, mut rest) = split_at_mut(&mut rest, big * big);
+    let (mut b_all, mut rest) = split_at_mut(&mut rest, big * big);
+    let (mut s1_all, mut region) = split_at_mut(&mut rest, roots * big * n1);
+    let on = gpu.stream();
+    on.zero(&mut a_all)?;
+    on.zero(&mut b_all)?;
+    if n1 > 0 {
+        on.zero(&mut s1_all)?;
+    }
+
+    // Each pair's S, K and S₁ into the stacked S, A = K + S (h ⊗ 1),
+    // B = S (V ⊗ 1) and S₁ (V ⊗ 1), the last one row-major
+    // `roots × big × n1`, its slab N the stack over M of S₁^(M,N).
+    let at = |x: usize, y: usize| Block::of(&[big, big], &[x * d, y * d], &[d, d]);
+    let whole = Block::whole(&[d, d]);
+    for a in 0..roots {
+        for b in 0..roots {
+            let pair = pairs[a * roots + b];
+            let overlap = if a == b { 1.0 } else { 0.0 };
+            let (mut made, mut tail) = split_at_mut(&mut region, made_len);
+            make_pair(gpu, n, class, (pair, overlap), &mut made, &mut tail)?;
+            let made = part(&made, 0, made_len);
+            let get = |which: Intermediate| intermediate(matrices(class), n, &made, which);
+            let (mut s, mut tail) = split_at_mut(&mut tail, d * d);
+            let (mut k, mut tail) = split_at_mut(&mut tail, d * d);
+            let (mut s1, mut tail) = split_at_mut(&mut tail, d * n1);
+            let (mut tmp, mut work) = split_at_mut(&mut tail, d * d);
+            let walk = Walk {
+                gpu,
+                counts,
+                inputs: pair,
+                host: &mut *host,
+                host_info: &mut *host_info,
+            };
+            walk.regroup(
+                class,
+                &get,
+                true,
+                (&mut s, &mut k, &mut s1),
+                &mut tmp,
+                &mut work,
+            )?;
+            permute(gpu, 1.0, (&s, &whole), 0.0, (&mut s_all, &at(a, b)))?;
+            permute(gpu, 1.0, (&k, &whole), 1.0, (&mut a_all, &at(a, b)))?;
+            for c in 0..roots {
+                let (hbc, vbc) = (h[b * roots + c], v[c * roots + b]);
+                if hbc != 0.0 {
+                    permute(gpu, hbc, (&s, &whole), 1.0, (&mut a_all, &at(a, c)))?;
+                }
+                if vbc != 0.0 {
+                    permute(gpu, vbc, (&s, &whole), 1.0, (&mut b_all, &at(a, c)))?;
+                    if n1 > 0 {
+                        let to = Block::of(&[roots, big, n1], &[c, a * d, 0], &[1, d, n1]);
+                        let from = Block::whole(&[1, d, n1]);
+                        permute(gpu, vbc, (&s1, &from), 1.0, (&mut s1_all, &to))?;
+                    }
+                }
+            }
+        }
+    }
+
+    // One solve a span, every root's T and t1 against it, then the walk.
+    let spans: Vec<(usize, usize)> = if block {
+        (0..roots).map(|j| (j, j + 1)).collect()
+    } else {
+        [(0, roots)].to_vec()
+    };
+    let mut c = (0..roots * roots).map(|_| 0.0).collect::<Vec<f64>>();
+    let mut cuts = (0..roots).map(|_| (0, 0.0, 0.0)).collect::<Vec<_>>();
+    let energies = (first.e_core, first.e_virt);
+    let sh = shares(class);
+    for &(s0, s1g) in &spans {
+        let dim = (s1g - s0) * d;
+        let of_span = |e: Error| e.with_context(format!("states {s0}..{s1g}"));
+        let mut walk = Walk {
+            gpu,
+            counts,
+            inputs: first,
+            host: &mut *host,
+            host_info: &mut *host_info,
+        };
+        let sub = Block::of(&[big, big], &[s0 * d, s0 * d], &[dim, dim]);
+        let solved = walk
+            .pencil(class, (&s_all, &a_all, &sub), dim, floor, &mut region, info)
+            .map_err(of_span)?;
+        let m = solved.lambda.len();
+        let (di, mi, dimi) = (
+            dispatch(class, d)?,
+            dispatch(class, m)?,
+            dispatch(class, dim)?,
+        );
+        {
+            let u = part(&region, u_at(dim), dim * m);
+            for r in 0..roots {
+                // T_r = Bᵀ U over the span's rows of B's column block r:
+                // row-major B's column-major view at (s0 d, r d) is that
+                // block's transpose, of leading dimension `big`.
+                let from = s0 * d * big + r * d;
+                let b = part(&b_all, from, b_all.len() - from);
+                let mut t = part_mut(&mut ts, r * d * m, d * m);
+                gpu.gemm(
+                    OP_T, OP_T, mi, di, dimi, 1.0, &u, dimi, &b, bigi, 0.0, &mut t, mi,
+                )?;
+                if n1 > 0 {
+                    let n1i = dispatch(class, n1)?;
+                    let from = (r * big + s0 * d) * n1;
+                    let s1 = part(&s1_all, from, dim * n1);
+                    let mut t1 = part_mut(&mut t1s, r * n1 * m, n1 * m);
+                    gpu.gemm(
+                        OP_T, OP_T, mi, n1i, dimi, 1.0, &u, dimi, &s1, n1i, 0.0, &mut t1, mi,
+                    )?;
+                }
+            }
+        }
+        let lambdas: Vec<Vec<f64>> = (0..roots)
+            .map(|k| solved.lambda.iter().map(|w| w - e[k]).collect())
+            .collect();
+        let mut poles: Vec<Poles> = (0..roots).map(|_| Poles::new()).collect();
+        let td = t_dims(class, n, m);
+        let t1d = t1_dims(class, n, m);
+        let t_len: usize = td.iter().product();
+        let mut b0 = 0;
+        while b0 < extent {
+            let b1 = (b0 + step).min(extent);
+            let nb = b1 - b0;
+            let count = tuples(class, counts, nb) * m;
+            let out = y_dims(class, counts, nb, m);
+            let (mut y, mut rest) = split_at_mut(&mut region, roots * sh * count);
+            on.zero(&mut y)?;
+            for &(block, spec, share, tb) in walked(class) {
+                let dims = slab_dims(block, counts, nb);
+                let len = dims.iter().product();
+                let (mut x, mut work) = split_at_mut(&mut rest, len);
+                slab(gpu, counts, blocks, block, b0..b1, &mut x, &mut work)?;
+                let x = part(&x, 0, len);
+                for r in 0..roots {
+                    let t = part(&ts, r * d * m + tb * (d / 2) * m, t_len);
+                    let ops = [(x, &dims[..]), (t, &td[..])];
+                    let mut ys = part_mut(&mut y, (r * sh + share) * count, count);
+                    einsum(gpu, spec, &ops, None, 1.0, (&mut ys, &out), &mut work)?;
+                }
+            }
+            if let Some(spec) = one_body(class) {
+                let (h1e_dims, copy) = h1e_v_dims(class, counts, nb);
+                let (mut h1e_copy, mut work) = split_at_mut(&mut rest, copy);
+                let h1e_v = match class {
+                    Class::Si => {
+                        let from = Block::of(&[n, nc], &[0, b0], &[n, nb]);
+                        let to = Block::whole(&[n, nb]);
+                        permute(
+                            gpu,
+                            1.0,
+                            (&first.h1e_v_si, &from),
+                            0.0,
+                            (&mut h1e_copy, &to),
+                        )?;
+                        part(&h1e_copy, 0, copy)
+                    }
+                    Class::Sr => part(&first.h1e_v_sr, b0 * n, nb * n),
+                    _ => part(&first.h1e_v_sir, b0 * nc, nb * nc),
+                };
+                for r in 0..roots {
+                    let t1 = part(&t1s, r * n1 * m, n1 * m);
+                    let ops = [(h1e_v, &h1e_dims[..]), (t1, &t1d[..])];
+                    let mut ys = part_mut(&mut y, r * sh * count, count);
+                    einsum(gpu, spec, &ops, None, 1.0, (&mut ys, &out), &mut work)?;
+                }
+            }
+            let (c, poles, lambdas) = (&mut c, &mut poles, &lambdas);
+            walk.read(&part(&y, 0, roots * sh * count), |y| {
+                for ket in s0..s1g {
+                    let own = &y[ket * sh * count..(ket + 1) * sh * count];
+                    let lambda = &lambdas[ket][..];
+                    let mut skip = 0.0;
+                    finish_over(
+                        counts,
+                        energies,
+                        class,
+                        (b0, b1),
+                        own,
+                        lambda,
+                        &mut skip,
+                        None,
+                        None,
+                        &mut poles[ket],
+                    );
+                    for bra in 0..roots {
+                        let of = &y[bra * sh * count..bra * sh * count + count];
+                        finish_over(
+                            counts,
+                            energies,
+                            class,
+                            (b0, b1),
+                            own,
+                            lambda,
+                            &mut skip,
+                            None,
+                            Some((of, &mut c[bra * roots + ket])),
+                            &mut Poles::new(),
+                        );
+                    }
+                }
+            })?;
+            b0 = b1;
+        }
+        for ket in s0..s1g {
+            poles[ket]
+                .check(class, dim)
+                .map_err(|e| e.with_context(format!("state {ket}")))?;
+            cuts[ket] = (solved.dropped, solved.cut, solved.kept);
+        }
+    }
+
+    // C = V C′ Vᵀ, C′ the eigenframe's.
+    let mut out: Vec<ClassEnergy> = none();
+    for i in 0..roots {
+        for j in 0..roots {
+            let mut sum = 0.0;
+            for a in 0..roots {
+                for b in 0..roots {
+                    sum += v[a * roots + i] * c[a * roots + b] * v[b * roots + j];
+                }
+            }
+            let (dropped, cut, kept) = cuts[j];
+            out[i * roots + j] = ClassEnergy {
+                energy: sum,
+                dropped,
+                cut,
+                kept,
+                u: Vec::new(),
+                g: Vec::new(),
+            };
+        }
+    }
+    Ok(out)
+}
+
+impl<H, I> Walk<'_, '_, H, I>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    /// The stacked pencil's solve (the module's "The uniform solve"): the
+    /// block `sub` (`dim × dim`) of the row-major stacked `s` and `a`
+    /// symmetrized, S cut at `max(1e-13, 100 ε √dim, floor)` of its
+    /// largest eigenvalue, `A′ = Xᵀ A X = W ω Wᵀ` and `U = X W`, left
+    /// `dim × m` column-major at [`u_at`]`(dim)` of `region`, as
+    /// [`Walk::solve_class`] lays it; ω, ascending, and the cut read back,
+    /// U not.
+    #[track_caller]
+    fn pencil(
+        &mut self,
+        class: Class,
+        (s, a, sub): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>, &Block),
+        dim: usize,
+        floor: f64,
+        region: &mut impl DeviceSliceMut<f64>,
+        info: &mut impl DeviceSliceMut<i32>,
+    ) -> Result<Solved> {
+        let gpu = self.gpu;
+        let di = dispatch(class, dim)?;
+        let d2 = dim * dim;
+        let (mut s_sym, mut rest) = split_at_mut(region, d2);
+        let (mut a_sym, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut v, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut x, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut ax, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut w, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut u, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut sigma, mut rest) = split_at_mut(&mut rest, dim);
+        let (mut omega, mut rest) = split_at_mut(&mut rest, dim);
+        let (mut inv, mut work) = split_at_mut(&mut rest, dim);
+
+        let to = Block::whole(&[dim, dim]);
+        permute(gpu, 1.0, (s, sub), 0.0, (&mut v, &to))?;
+        permute(gpu, 1.0, (a, sub), 0.0, (&mut w, &to))?;
+        gpu.geam(OP_N, OP_T, di, di, 0.5, &v, di, 0.5, &v, di, &mut s_sym, di)?;
+        gpu.geam(OP_N, OP_T, di, di, 0.5, &w, di, 0.5, &w, di, &mut a_sym, di)?;
+
+        gpu.stream().copy_device(&mut v, &s_sym)?;
+        self.eigensolve(class, dim, &mut v, &mut sigma, &mut work, info)?;
+        let sigma = self.eigen(class, "stacked metric", &sigma, info)?;
+        let s_max = sigma[dim - 1];
+        if s_max.is_nan() || s_max <= 0.0 {
+            return Err(Error::numerical(format!(
+                "nevpt2 PC {class:?}: its stacked metric has no positive eigenvalue (the \
+                 largest is {s_max:e})"
+            )));
+        }
+        let cut = relative_cut(dim, floor) * s_max;
+        let dropped = sigma.iter().take_while(|&&e| e <= cut).count();
+        let m = dim - dropped;
+        if m == 0 {
+            return Err(Error::numerical(format!(
+                "nevpt2 PC {class:?}: its cut at {cut:e} drops every mode of its stacked metric"
+            )));
+        }
+        let mi = dispatch(class, m)?;
+        let kept = &sigma[dropped..];
+        let mut inv = part_mut(&mut inv, 0, m);
+        self.put(&mut inv, kept.iter().map(|e| 1.0 / e.sqrt()))?;
+        let v_kept = part(&v, dropped * dim, dim * m);
+        gpu.dgmm(RIGHT, di, mi, &v_kept, di, &inv, &mut x, di)?;
+        gpu.gemm(
+            OP_N, OP_N, di, mi, di, 1.0, &a_sym, di, &x, di, 0.0, &mut ax, di,
+        )?;
+        let mut w = part_mut(&mut w, 0, m * m);
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, di, 1.0, &x, di, &ax, di, 0.0, &mut w, mi,
+        )?;
+        let mut omega = part_mut(&mut omega, 0, m);
+        self.eigensolve(class, m, &mut w, &mut omega, &mut work, info)?;
+        gpu.gemm(OP_N, OP_N, di, mi, mi, 1.0, &x, di, &w, mi, 0.0, &mut u, di)?;
+        let omega = self.eigen(class, "stacked pencil over the kept metric", &omega, info)?;
+        Ok(Solved {
+            lambda: omega,
+            dropped,
+            cut: if dropped > 0 {
+                sigma[dropped - 1] / s_max
+            } else {
+                0.0
+            },
+            kept: sigma[dropped] / s_max,
+            u: Vec::new(),
+        })
+    }
 }
 
 #[cfg(test)]
