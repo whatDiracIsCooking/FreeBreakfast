@@ -6,8 +6,30 @@ use std::fmt::Write as _;
 
 use crate::budget::bytes;
 use crate::budget::ledger::{Column, Ledger, ScratchPool, WORKSPACE, locked};
+use crate::budget::raw::live::peak_bytes;
 
 impl Ledger {
+    /// Each physical device the gpus are on, in the order of its first gpu:
+    /// the device, the most bytes the budget's buffers have held on it at
+    /// once, and the device bytes charged to its gpus
+    /// ([`Ledger::device_total`]). The peak is the process's, every plan's
+    /// buffers alike, so it is the run's where the process makes one plan,
+    /// as the `free-breakfast` binary does; it counts the budget's own
+    /// allocations alone, none of the runtime's or the libraries'
+    /// (`docs/memory.md`, "The budget"). A dry or host-backed plan
+    /// allocates nothing on a device, so its peaks are other plans'.
+    #[must_use]
+    pub fn device_peaks(&self) -> Vec<(i32, u64, u64)> {
+        let mut peaks: Vec<(i32, u64, u64)> = Vec::new();
+        for (gpu, &device) in self.physical.iter().enumerate() {
+            match peaks.iter_mut().find(|p| p.0 == device) {
+                Some(p) => p.2 += self.device_total(gpu),
+                None => peaks.push((device, peak_bytes(device), self.device_total(gpu))),
+            }
+        }
+        peaks
+    }
+
     /// The table: one row per step and column for what the `Output`s hold,
     /// each slab's scratch regions with the packed peak beside the plain
     /// sum and the lower bound, the handle workspace, the remainder

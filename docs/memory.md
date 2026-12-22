@@ -202,6 +202,18 @@ the GPU libraries' own (their module loads, their `malloc`), which
 nothing in the budget counts; the host margin covers it ("Caps and
 margins").
 
+**A run's table ends with each card's budgeted peak beside its
+charge.** After execute on devices, the run's table (`budget.txt`, and
+what the binary prints) has a last line per card, `budgeted peak, device
+<n>: <peak> against a charge of <charge>` (`Ledger::device_peaks`): the
+most bytes the budget's own buffers held on the card at once, counted
+as each is made and freed, beside the device bytes charged to its gpus.
+So "a run's device bytes at or under the budget's charge" is read off
+the run, not off the card's tools, which add the context, the handles,
+the modules and the kernels' stack, left to the device margin ("Caps and
+margins"). The peak is the process's, so it is the run's in the binary,
+which makes one plan.
+
 **Host-visible bytes are plain data.** A pinned buffer, a heap slab and
 every tenant of a lease are read as a `Plain` type, sealed to the
 primitives every bit pattern of which is a value, so a NaN-filled or
