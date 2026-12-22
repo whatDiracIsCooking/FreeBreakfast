@@ -404,6 +404,8 @@ steps! {
     one_electron_gradient::OneElectronGradient<Ccsd>,
     gradient::df::DfGradient<Ccsd>,
     gradient::sum::Gradient<Ccsd>,
+    one_electron_hessian::OneElectronHessian<Ccsd>,
+    hessian::df::DfHessian<Ccsd>,
     eom::EomStep,
     eom::left::EomLeftStep,
     eom::transition::EomTransitionStep,
@@ -516,6 +518,7 @@ mod tests {
     use fb_core_gpu::flow::{Bus, Executor};
 
     use super::{STEPS, StepKind, reporters, row, run_method};
+    use crate::steps::densities::{Ccsd, Method};
     use crate::steps::scf::options::ScfTable;
     use crate::{
         Config, LocalizationStep, MainBus, MetricStep, OverlapStep, ScfStep, StabilityStep, plan,
@@ -622,7 +625,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 74, "the steps");
+        assert_eq!(steps, 76, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -689,7 +692,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 74, "the step tables the registry parses");
+        assert_eq!(parsed, 76, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -828,7 +831,18 @@ mod tests {
                 planned_rows.push(std::ptr::from_ref(found));
             }
         }
-        for r in STEPS {
+        // CCSD's explicit Hessian steps wait for its sum: no config plans
+        // them while `[ccsd]` with `[hessian]` is refused, its `hessian`
+        // row absent; once that row lands, they are held like the rest.
+        let ccsd = Some(<Ccsd as Method>::ENERGY);
+        let waits = |r: &super::Row| {
+            r.method == ccsd
+                && !STEPS
+                    .iter()
+                    .any(|s| s.name == "hessian" && s.method == ccsd)
+                && ["one_electron_hessian", "df_hessian"].contains(&r.name)
+        };
+        for r in STEPS.iter().filter(|r| !waits(r)) {
             let held = planned_rows.contains(&std::ptr::from_ref(r));
             assert!(held, "step '{}' is planned by no config", r.name);
         }

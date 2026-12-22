@@ -289,16 +289,19 @@ so nothing first-order crosses the bus; and its group 0 term.
 - **`DfHessian<M>` is one step with the method's hook**, which fills the
   Coulomb pairs and the two cross sides: the SCF's pairs twice, or
   localized under `[df_hessian] cross_pair_threshold`; MP2's D̄, D′ and
-  C D̄. M¹ is gathered once from `hessian_shell`, and both end in the
-  same `EriManager::hessian` call. MP2's inline one-electron and metric
+  C D̄; CCSD's none, its store `df_gradient`'s `−½ Γ3_rel` against C
+  twice. M¹ is gathered once from `hessian_shell`, and each ends in the
+  same `EriManager::hessian` call, which skips the cross terms with no
+  sides. MP2's inline one-electron and metric
   terms go to `OneElectronHessian<M>` and the sum. The hook is
   `HessianSides` (#3935): `PAIRS`, the Coulomb pairs the pass's scratch
   is sized at; `SIDE_COLUMNS`, the ERI buffer's store columns a column
   of the cross terms' batch takes, one for a store that is its own
   partner (the SCF's), two for one with a partner of its own (MP2's,
-  #3954); `tenants`, the method's gpu0 spans past the pass's and M¹'s,
-  and its refusals of the plan (MP2's: `[df_gradient] load` without
-  `[df_hessian] load`, the kept sides being in no file); and `sides`, which fills the pairs, the store and the two sides
+  #3954), none with no sides (CCSD's); `tenants`, the method's gpu0
+  spans past the pass's and M¹'s, and its refusals of the plan (MP2's
+  and CCSD's: `[df_gradient] load` without `[df_hessian] load`, what
+  they keep being in no file); and `sides`, which fills the pairs, the store and the sides
   from the step's `Reads`, `(EriStep, ScfStep, Densities<M>,
   DfGradient<M>, HessianShellStep, OverlapStep)`, and hands them, a
   `HessianContract` with a localized rotation and τ where the method
@@ -321,7 +324,8 @@ so nothing first-order crosses the bus; and its group 0 term.
   under MP2, by that table's check; `[hessian] moment_derivatives` is
   refused as a moved key, naming `[scf.response]`'s. The Hessian's ERI
   limit sizes the cross terms' least batch at the method's
-  `SIDE_COLUMNS`, MP2's two under `[mp2]` with `[hessian]`.
+  `SIDE_COLUMNS`, MP2's two under `[mp2]` with `[hessian]`, CCSD's
+  none.
 
 ### The cubic
 
@@ -343,7 +347,7 @@ CASSCF's cubic is three steps of its own, `DfCubic<Casscf>`,
 | `OneElectronGradient<M>` | blanket | blanket | blanket | blanket | as the CASSCF |
 | `DfGradient<M>` | own: one `gradient` call at factors | own: two transforms and Γ, then the stores-form twin | own: `gradient_stores` | own: `EriManager::active_space`, the RDMs and the generalized Fock, then `gradient_stores` | as the CASSCF |
 | `Gradient<M>` | blanket | blanket, its hook the response residual | blanket, its hook `lambda_update` and `response_residual` | own: the root, the weights, the dynamic weights, a coupling's terms, NEVPT2's record | as the CASSCF |
-| `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | none | own: `DfHessian<Casscf>`, the walk and E_xy's pieces past the hook; `Hessian<Casscf>`, the root, the weights, a state average's z, the dynamic weights' mix and the CP record in place of `cphf` | as the CASSCF, reading the NEVPT2 Hessian's own steps: `Hessian<Casscf>` behind `nevpt2_response`, NEVPT2's sum and record |
+| `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | `DfHessian<Ccsd>` blanket, no sides; `Hessian<Ccsd>` none | own: `DfHessian<Casscf>`, the walk and E_xy's pieces past the hook; `Hessian<Casscf>`, the root, the weights, a state average's z, the dynamic weights' mix and the CP record in place of `cphf` | as the CASSCF, reading the NEVPT2 Hessian's own steps: `Hessian<Casscf>` behind `nevpt2_response`, NEVPT2's sum and record |
 | `Multipoles<M>` | own | own | none | none | none |
 | `Nac<M>` | none | none | none | own | own: the QD coupling |
 | `DfCubic<M>`, `Cubic<M>` | own | none | none | own: k = 3 at the root's density; the four groups' sum at the root, its record's `root` | none |

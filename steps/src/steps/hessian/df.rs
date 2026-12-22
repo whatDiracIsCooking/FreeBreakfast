@@ -42,6 +42,7 @@ use super::{cross_columns, eri_limit};
 
 mod hook;
 
+pub(crate) use hook::side_columns;
 pub use hook::{HessianContract, HessianSides};
 
 /// The three-center term's file.
@@ -118,14 +119,14 @@ impl DfHessianOutput {
     }
 
     /// The cross terms, Coulomb's `g^xᵀ M⁻¹ g^y` and exchange's
-    /// `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij`.
+    /// `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij`; zero for a hook with no sides.
     #[must_use]
     pub fn cross(&self) -> [&[f64]; 2] {
         [&self.cross[0], &self.cross[1]]
     }
 
     /// The occupied pairs exchange's cross term was built over: `n_occ²`,
-    /// or fewer under `[df_hessian] cross_pair_threshold`; 0 when loaded.
+    /// or fewer under `[df_hessian] cross_pair_threshold`; 0 when loaded or with no sides.
     #[must_use]
     pub fn cross_pairs(&self) -> usize {
         self.pairs
@@ -178,10 +179,11 @@ where
 
     /// The cross terms' least of the ERI buffer, a batch of
     /// `cross_columns`' columns, each [`HessianSides::SIDE_COLUMNS`] of
-    /// the store's ([`EriManager::hessian_least`]).
+    /// the store's ([`EriManager::hessian_least`]); none with no sides.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
-        let (Some(aux), Ok(())) = (&shared.aux, EriManager::derivatives_reach(&d.eri)) else {
+        let reach = EriManager::derivatives_reach(&d.eri);
+        let (Some(aux), Ok(()), 1..) = (&shared.aux, reach, M::SIDE_COLUMNS) else {
             return;
         };
         let columns = cross_columns(shared, M::SIDE_COLUMNS);
@@ -210,8 +212,8 @@ where
     /// derivative kernels' momenta ([`EriManager::derivatives_reach`]: g
     /// orbitals, l = 8 aux), and,
     /// naming `[eri] mem_per_gpu` and its value, when it holds no batch of
-    /// one occupied column of the cross terms, so `--budget-only` and the
-    /// plan refuse what the pass would refuse after the gradient.
+    /// one occupied column of the cross terms (with sides), so
+    /// `--budget-only` and the plan refuse what the pass would refuse.
     ///
     /// [`EriManager::hessian_scratch`]: crate::EriManager::hessian_scratch
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
@@ -230,7 +232,7 @@ where
         }
         aux_basis::<Self>(shared)?;
         EriManager::derivatives_reach(&shared.dims.eri)?;
-        if cross_columns(shared, M::SIDE_COLUMNS) == 0 {
+        if M::SIDE_COLUMNS > 0 && cross_columns(shared, M::SIDE_COLUMNS) == 0 {
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu = {}: the ERI buffer it gives holds no batch of one occupied \
                  column of the {} cross terms; raise it",
@@ -259,7 +261,8 @@ where
     /// M¹ gathered from `hessian_shell`'s store on the host pool and
     /// uploaded to gpu0; then the method's hook ([`HessianSides::sides`])
     /// fills the pairs, the store and the sides, and hands them to
-    /// [`EriManager::hessian`], into the carved M¹ and the terms.
+    /// [`EriManager::hessian`], into the carved M¹ and the terms. With no
+    /// sides the pass skips the cross terms, which are zero, over no pair.
     ///
     /// # Errors
     /// The upload's, the hook's and the pass's ([`EriManager::hessian`]),
@@ -293,7 +296,7 @@ where
         // carved to the step-end sync.
         drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
         drop(metric);
-        out.pairs = o * o;
+        out.pairs = if M::SIDE_COLUMNS > 0 { o * o } else { 0 };
         let mut k = 0_usize;
         let mut pass = |held: &mut Held<'_>, contract: HessianContract<'_>| {
             k = contract.store.right.len() / dims.n_ao.max(1);
@@ -304,6 +307,13 @@ where
                 localized,
             } = contract;
             let [cross_j, cross_k] = &mut out.cross;
+            if sides.is_none() {
+                cross_j.fill(0.0);
+                cross_k.fill(0.0);
+            }
+            let cross = sides
+                .as_ref()
+                .map(|s| (part(&m1, 0, 3 * q * q), std::slice::from_ref(s)));
             let _terms = scope!(info, "three-center and cross terms");
             manager.hessian(
                 &dims.eri,
@@ -316,11 +326,7 @@ where
                     three_center: &mut out.three_center[..],
                     exchange: out.exchange.as_mut().map(|h| &mut h[..]),
                     gradient: None,
-                    cross: Some((
-                        part(&m1, 0, 3 * q * q),
-                        &[sides],
-                        [&mut cross_j[..], &mut cross_k[..]],
-                    )),
+                    cross: cross.map(|(m1, s)| (m1, s, [&mut cross_j[..], &mut cross_k[..]])),
                     localized: localized.map(|(rotation, threshold)| Localized {
                         rotation,
                         threshold,
@@ -330,14 +336,16 @@ where
             )
         };
         M::sides(view, held, scratch, (&mut device, &mut pinned), &mut pass)?;
-        let columns = manager.hessian_columns();
-        log_widths::<Self>(
-            format_args!(
-                "the cross terms in {} batches of at most {columns} of the store's {k} columns",
-                k.div_ceil(columns.max(1))
-            ),
-            columns == 1 && 1 < k,
-        );
+        if M::SIDE_COLUMNS > 0 {
+            let columns = manager.hessian_columns();
+            log_widths::<Self>(
+                format_args!(
+                    "the cross terms in {} batches of at most {columns} of the store's {k} columns",
+                    k.div_ceil(columns.max(1))
+                ),
+                columns == 1 && 1 < k,
+            );
+        }
         if shared.options::<Self>().cross_pair_threshold.is_some() {
             log::info!(
                 "df_hessian: the cross terms kept {} of {} occupied pairs",

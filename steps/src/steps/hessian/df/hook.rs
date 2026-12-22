@@ -1,6 +1,6 @@
 //! `DfHessian<M>`'s hook, [`HessianSides`], what it hands the pass,
 //! [`HessianContract`], and the SCF's and MP2's impls of it (the parent's
-//! module doc).
+//! module doc); CCSD's, which hands no sides, is `ccsd/hessian/df.rs`.
 
 use std::marker::PhantomData;
 
@@ -13,9 +13,10 @@ use fb_integrals::df_eri::{CoulombPair, CrossSide, Store};
 use fb_localization::block_layout;
 
 use super::DfHessian;
-use crate::bus::{MainBus, Shared};
+use crate::bus::{Config, MainBus, Shared};
 use crate::steps::GPU0;
-use crate::steps::densities::{Densities, Method, Mp2, Scf};
+use crate::steps::ccsd::CcsdStep;
+use crate::steps::densities::{Ccsd, Densities, Method, Mp2, Scf};
 use crate::steps::gradient::df::DfGradient;
 use crate::steps::hessian::pieces::{Localizing, localize};
 use crate::steps::overlap::OverlapStep;
@@ -23,8 +24,9 @@ use crate::steps::scf::ScfStep;
 
 /// The method's hook of [`DfHessian<M>`] (`docs/derivatives.md`, "The
 /// Hessian's steps"): what its explicit pass takes, the Coulomb pairs,
-/// the store and the cross terms' two sides, filled from the method's
-/// reads of the step's `Reads`.
+/// the store and the cross terms' two sides, or none where the method's
+/// cross terms are its own (CCSD's), filled from the method's reads of
+/// the step's `Reads`.
 pub trait HessianSides: Method {
     /// The Coulomb pairs the method's pass takes, at which the pass's
     /// scratch is sized ([`EriManager::hessian_scratch`]).
@@ -35,7 +37,7 @@ pub trait HessianSides: Method {
     /// The ERI buffer's store columns a column of the cross terms' batch
     /// takes ([`EriManager::hessian_least`]): one for a store that is its
     /// own partner, the SCF's, two for one with a partner of its own,
-    /// MP2's.
+    /// MP2's, none for a method that hands no sides, CCSD's.
     ///
     /// [`EriManager::hessian_least`]: crate::EriManager::hessian_least
     const SIDE_COLUMNS: usize;
@@ -48,7 +50,7 @@ pub trait HessianSides: Method {
     /// The method's refusals of the plan, `InvalidConfig`.
     fn tenants(shared: &Shared, layouts: (&mut Layout, &mut Layout)) -> Result<()>;
 
-    /// Fills the Coulomb pairs, the store and the two cross sides into
+    /// Fills the Coulomb pairs, the store and the two cross sides, if any, into
     /// the method's tenants (carved from `layouts`, as
     /// [`HessianSides::tenants`] does) and hands them to `pass`, with the
     /// localized rotation U and the pair threshold τ where the method
@@ -70,6 +72,20 @@ pub trait HessianSides: Method {
         DfHessian<Self>: Step<MainBus>;
 }
 
+/// The cross terms' store columns of the run's method,
+/// [`HessianSides::SIDE_COLUMNS`]: MP2's under `[mp2]` with `[hessian]`,
+/// CCSD's under `[ccsd]` with it, the SCF's otherwise.
+pub(crate) fn side_columns(config: &Config) -> usize {
+    let hessian = config.written::<crate::Hessian<Scf>>();
+    if crate::steps::mp2::hessian::planned(config) {
+        Mp2::SIDE_COLUMNS
+    } else if hessian && config.written::<CcsdStep>() {
+        Ccsd::SIDE_COLUMNS
+    } else {
+        Scf::SIDE_COLUMNS
+    }
+}
+
 /// What a method hands `df_hessian`'s one [`EriManager::hessian`] call
 /// (`docs/derivatives.md`, "The density contract").
 ///
@@ -79,8 +95,10 @@ pub struct HessianContract<'a> {
     pub coulomb: &'a [CoulombPair<'a>],
     /// The store, its fitted slab against its two factors.
     pub store: Store<'a>,
-    /// The cross terms' two sides.
-    pub sides: [CrossSide<'a>; 2],
+    /// The cross terms' two sides; `None` for a method whose
+    /// [`HessianSides::SIDE_COLUMNS`] is 0, whose cross terms the pass
+    /// skips and leaves zero.
+    pub sides: Option<[CrossSide<'a>; 2]>,
     /// U and τ where the method screens the cross terms' pairs.
     pub localized: Option<(&'a [f64], f64)>,
 }
@@ -174,7 +192,7 @@ impl HessianSides for Scf {
             HessianContract {
                 coulomb: &[pair],
                 store: Store::new(pairs, c_o, c_o, -1.0),
-                sides: [side, side],
+                sides: Some([side, side]),
                 localized: localized.as_ref().map(|((_, u), tau)| (&u[..], *tau)),
             },
         )
@@ -233,7 +251,7 @@ impl HessianSides for Mp2 {
             HessianContract {
                 coulomb: &[(d_fit, part(densities.d_gpu0(), 0, n * n)), (d_diff, d)],
                 store: Store::new(gradient.store(), c_occ, c, -1.0),
-                sides,
+                sides: Some(sides),
                 localized: None,
             },
         )
