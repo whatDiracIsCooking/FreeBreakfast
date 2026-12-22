@@ -95,7 +95,7 @@ impl Step<MainBus> for RasscfStep {
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfOutput> {
         let options = shared.options::<Self>();
         let (space, spec) = options.over(&shared.config, &shared.dims)?;
-        let roots = (options.nroots, options.start);
+        let roots = (options.nroots, options.start, None);
         mem_budget::<Self>(shared, budget, (space, Some(spec)), roots)
     }
 

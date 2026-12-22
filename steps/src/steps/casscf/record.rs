@@ -15,7 +15,8 @@ use crate::steps::selection::Space;
 use crate::steps::{input, read_json};
 
 /// `casscf.json`: the space, the weighted energy, each root's energy and
-/// ⟨S²⟩, the weights, ‖g‖, and the loop's counts; a load reads all but
+/// ⟨S²⟩, the weights, ‖g‖ at the end and at the start, and the loop's
+/// counts; a load reads all but
 /// the space, which it checks against `[casscf]`. `rasscf.json` is the
 /// same record with the spec beside the space, `ras`, `max_holes` and
 /// `max_electrons`, which a load and a start check against `[rasscf]`.
@@ -35,6 +36,8 @@ struct Record {
     spin_squares: Vec<f64>,
     weights: Vec<f64>,
     gradient_norm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_gradient_norm: Option<f64>,
     macro_iterations: usize,
     hessian_products: usize,
     jk_passes: usize,
@@ -56,6 +59,7 @@ pub(super) fn record(out: &CasscfOutput, _: &Shared) -> serde_json::Value {
         spin_squares: out.spin_squares.to_vec(),
         weights: out.weights.to_vec(),
         gradient_norm: out.gradient_norm,
+        start_gradient_norm: out.start_gradient_norm,
         macro_iterations: out.counts.0,
         hessian_products: out.counts.1,
         jk_passes: out.counts.2,
@@ -171,6 +175,7 @@ pub(super) fn set_record<S: Entry>(
     out.spin_squares.copy_from_slice(&r.spin_squares);
     out.weights.copy_from_slice(&r.weights);
     (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
+    out.start_gradient_norm = r.start_gradient_norm;
     out.counts = (r.macro_iterations, r.hessian_products, r.jk_passes);
     Ok(())
 }
@@ -188,10 +193,13 @@ pub(super) fn report(out: &CasscfOutput) -> Vec<String> {
     let limits = out
         .ras()
         .map(|s| (s.ras(), (s.max_holes(), s.max_electrons())));
+    let start = out
+        .start_gradient_norm
+        .map_or_else(String::new, |g| format!(" from {g:.3e}"));
     let head = format!(
         "{name}: CAS({}, {}){} over a core of {}, {na} alpha and {nb} beta active electrons; \
-         E = {:.10} Eh, |g| = {:.3e}; {macro_iterations} macro iterations, {products} Hessian \
-         products, {passes} J/K calls",
+         E = {:.10} Eh, |g| = {:.3e}{start}; {macro_iterations} macro iterations, {products} \
+         Hessian products, {passes} J/K calls",
         na + nb,
         out.space.n_act,
         spelled(limits),
@@ -228,6 +236,7 @@ mod tests {
             spin_squares: Vec::from([0.0]),
             weights: Vec::from([1.0]),
             gradient_norm: 0.0,
+            start_gradient_norm: None,
             macro_iterations: 2,
             hessian_products: 0,
             jk_passes: 0,

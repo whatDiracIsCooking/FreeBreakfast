@@ -11,17 +11,20 @@ use fb_mcscf::solve;
 use super::CasscfOutput;
 use super::options::CasscfStart;
 use crate::bus::Shared;
-use crate::steps::carry::Carry;
+use crate::steps::carry::{Carry, Extrapolation};
 use crate::steps::casci::body::Strings;
 
 /// The start from `input`'s files: the orbitals' and the CI's host ends
-/// and device copies, and the orbitals' carry into this run's overlap.
+/// and device copies, and the orbitals' carry into this run's overlap;
+/// with `[casscf] earlier_input`, the earlier orbitals' device copy and
+/// host end, and their [`Extrapolation`].
 pub(super) struct StartSpans {
     pub(super) c: Span<f64>,
     pub(super) ci: Span<f64>,
     pub(super) h_c: Span<f64>,
     pub(super) h_ci: Span<f64>,
     pub(super) carry: Carry,
+    pub(super) earlier: Option<(Span<f64>, Span<f64>, Extrapolation)>,
 }
 
 /// The step's scratch on gpu0: the start from `input`, the strings, the
@@ -64,6 +67,18 @@ pub(super) fn layout(
                 (n, space.n_core, space.n_act),
                 &mut lwork,
             )?,
+            earlier: match out.earlier {
+                Some(_) => Some((
+                    device.span(n * n),
+                    pinned.span(n * n),
+                    Extrapolation::new(
+                        (&mut device, &mut pinned),
+                        (n, space.n_core, space.n_act),
+                        &mut lwork,
+                    )?,
+                )),
+                None => None,
+            },
         }),
         CasscfStart::Scf => None,
     };
