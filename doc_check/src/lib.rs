@@ -81,13 +81,16 @@
 //! - `tests/step_tests.rs`: no file of `steps/tests/` calls a method
 //!   crate's API or runs the chain twice for one target, but today's
 //!   listed offenders, a list that only shrinks.
+//! - `tests/doc_history.rs`: no doc comment's prose holds an issue number
+//!   or says where its code came from, but a `cpp-final:` citation.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
 //! members from the workspace manifest, so a new crate is scanned without
 //! being named here. The checks are its tests; the library holds only what
 //! more than one of them reads: the text scans below (comments and
-//! literals blanked, words, attributes, the bracket matcher [`closing`],
+//! literals blanked, words, attributes, a doc comment's prose
+//! [`doc_prose`], the bracket matcher [`closing`],
 //! the `fn` items, what is test code), the walk of the workspace's files,
 //! `items`, the walk of a crate's modules and exports, and `graph`, the
 //! package graph and the path rules the graph checks read. And
@@ -195,6 +198,35 @@ fn blank(source: &str, keep_literals: bool) -> String {
 #[must_use]
 pub fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// The prose of `source`'s line doc comments: each `///` (not `////`) or
+/// `//!` line outside a fenced block, as its line number from 1 and its
+/// text after the marker. A line opening with ```` ``` ```` or `~~~` opens
+/// or closes a block and is not prose; a block also ends at the first line
+/// that is no doc line, as rustdoc's does. Block doc comments (`/** */`)
+/// are not read.
+#[must_use]
+pub fn doc_prose(source: &str) -> Vec<(usize, &str)> {
+    let mut fenced = false;
+    let mut out = Vec::new();
+    for (n, line) in source.lines().enumerate() {
+        let t = line.trim_start();
+        let doc = match t.strip_prefix("///").or_else(|| t.strip_prefix("//!")) {
+            Some(d) if !t.starts_with("////") => d,
+            _ => {
+                fenced = false;
+                continue;
+            }
+        };
+        let body = doc.trim_start();
+        if body.starts_with("```") || body.starts_with("~~~") {
+            fenced = !fenced;
+        } else if !fenced {
+            out.push((n + 1, doc));
+        }
+    }
+    out
 }
 
 /// One attribute of a source, outer or inner.
