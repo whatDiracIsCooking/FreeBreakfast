@@ -18,7 +18,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::BMo;
+use fb_mcscf::nevpt2::adjoint::BAt;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::Tenants;
 use fb_mcscf::nevpt2::nac::sum_pieces;
@@ -169,14 +169,17 @@ pub(super) fn budget(
     reason = "the point's fields, as the Lagrangian takes them"
 )]
 #[allow(clippy::too_many_lines, reason = "the three solves, in order")]
-pub(super) fn solve<'a>(
+pub(super) fn solve<'a: 'r, 'r>(
     out: &mut Nevpt2ResponseOutput,
     (lagrange, (spans, scratch)): (&mut Tenants<'a>, (Spans, &Lease<'_>)),
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
-    ((c, h), integrals, (strings, (vectors, parity)), (weights, energies)): (
+    ((c, h), (h_mo, b), (strings, (vectors, parity)), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, BMo<'_>),
+        (
+            Part<'_, f64>,
+            impl Into<BAt<'r, 'r, PinnedScratch<'a, f64>>>,
+        ),
         (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -199,6 +202,7 @@ pub(super) fn solve<'a>(
         &mut [f64],
     ),
 ) -> Status {
+    let mut b: BAt<'_, '_, _> = b.into();
     let Nevpt2ResponseOutput {
         qd: Some(_),
         coupling: Some(k),
@@ -233,7 +237,7 @@ pub(super) fn solve<'a>(
         held,
         (
             (c, h),
-            integrals,
+            (h_mo, b.reborrow()),
             (strings, (vectors, parity)),
             (weights, energies),
         ),
@@ -269,7 +273,7 @@ pub(super) fn solve<'a>(
     qd_forward!(
         lagrange,
         held.gpu(GPU0),
-        integrals,
+        (h_mo, b),
         (strings, (vectors, parity)),
         weights,
         |gpu, built, blocks, host, walk| {

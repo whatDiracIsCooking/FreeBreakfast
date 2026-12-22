@@ -865,7 +865,7 @@ function of the counts declared in `mem_budget`'s scratch layout:
 **B in the MO basis is on the host alone** ([`memory.md`](memory.md),
 "Batched only"): it stays on the pinned host end
 `EriManager::transform` fills, never on gpu0, and each reader takes a
-batch at a time (`fb_mcscf::nevpt2::adjoint::BMo`); the SC walk takes
+batch at a time (`fb_mcscf::nevpt2::adjoint::BMo`); the streamed walks take
 it by value, a run one 2D copy (`integrals::BHost::Owned`). The builders take a
 batch of its orbital rows, `[p0, p1)` over every q and Q, one run of the
 host end, up through their host end into their scratch and permute each

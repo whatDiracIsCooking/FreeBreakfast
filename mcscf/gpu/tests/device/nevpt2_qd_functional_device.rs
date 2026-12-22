@@ -589,6 +589,9 @@ struct ProbeOutput {
     /// The host's h_MO and B_MO, `[p][q]` and `[p][q][Q]`, and the roots.
     host_h: Vec<f64>,
     host_b: Vec<f64>,
+    /// B's pinned host end, `host_b`'s doubles, which the streamed walks'
+    /// fetches take by value.
+    b_end: Option<PinnedBuf<f64>>,
     roots: Vec<f64>,
     adjoints: Vec<Adjoint>,
     one_root: Vec<OneRoot>,
@@ -1146,7 +1149,7 @@ fn seeded(
                     gpu,
                     f,
                     &WEIGHTS,
-                    (integrals.0, &out.host_b[..]),
+                    (integrals.0, &mut out.b_end),
                     sets,
                     (&vectors, Parity::None),
                     |qd, source, bars, targets, handoff, host, scratch| {
@@ -1213,7 +1216,7 @@ fn streamed_one(
             gpu,
             f,
             &WEIGHTS,
-            (part(&out.h_mo, 0, m2), &out.host_b[..]),
+            (part(&out.h_mo, 0, m2), &mut out.b_end),
             sets,
             (&vectors, Parity::None),
             |qd, source, bars, target, transition, host, scratch| match walk {
@@ -1464,6 +1467,7 @@ impl Step<Run> for Probe {
             strings: Some(budget.pinned(0, strings)),
             host_h: Vec::new(),
             host_b: Vec::new(),
+            b_end: Some(budget.pinned(0, m * m * q)),
             roots: Vec::new(),
             adjoints: Vec::new(),
             one_root: Vec::new(),
@@ -1500,6 +1504,7 @@ impl Step<Run> for Probe {
         // The integrals at the orbitals, on the host and up.
         let (b_rows, _) = manager.b_whole()?;
         out.host_b = host_b_mo(&s.dims, &s.basis, &b_rows, &r.c, m);
+        (out.b_end.as_mut().expect("made")).copy_from_slice(&out.host_b);
         out.host_h = host_h_mo(n, r, &r.c, m);
         upload(held, &out.host_h, &mut out.h_mo, &mut out.staging)?;
         upload(held, &out.host_b, &mut out.b_mo, &mut out.staging)?;

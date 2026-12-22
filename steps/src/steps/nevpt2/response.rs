@@ -25,7 +25,7 @@ use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{device::part, scope};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::nevpt2::adjoint::{BMo, Built};
+use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -238,10 +238,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     mut relaxed,
                     gradient,
                     diagonal,
-                    mut h_b,
+                    h_b,
                 } = point;
-                // B on its host end alone (`layout`'s), the builders' and z^c's in batches.
-                let integrals = (integrals.0, BMo::Host(&h_b[..dims.eri.n_aux * m * m]));
+                // B on its host end alone (`layout`'s), handed to every walk's fetches by value.
+                let (h_mo, mut b) = (integrals.0, Some(h_b));
                 let solve = scope!(info, "lagrangian");
                 let mut lagrange = t.lagrangian.carve(scratch);
                 let mut info = scratch.device(GPU0, t.walk_info);
@@ -252,9 +252,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 // before the Lagrangian is solved, and declares no parity.
                 let hessian =
                     (shared.config).written::<crate::steps::hessian::sum::Hessian<crate::Scf>>();
-                if hessian {
-                    roots.1.1 = fb_ci::rdm::Parity::None;
-                }
+                roots.1.1 = prelude::parity(shared, &sets);
                 // Λ on the host, the `Output`'s (`layout`'s leaves it no span
                 // on gpu0).
                 let [mut h_bar, _, mut x] = t.adjoint.map(dev);
@@ -271,7 +269,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     let spectrum = qd::spectrum(
                         &mut lagrange,
                         held,
-                        (integrals, roots, (weights, energies)),
+                        ((h_mo, &mut b), roots, (weights, energies)),
                         (floor, &counts),
                         (&mut host_info, &mut info, &mut perturbers[..]),
                     )?;
@@ -286,7 +284,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             &mut lagrange,
                             (manager, (&dims.eri, &shared.basis)),
                             held,
-                            ((c, h), integrals, roots, (weights, energies)),
+                            ((c, h), (h_mo, &mut b), roots, (weights, energies)),
                             (floor, &counts, (k, mult_ediff), &mut dynamic),
                             &spectrum,
                             (edge.as_mut(), sigma),
@@ -308,7 +306,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (&mut lagrange, (spans, scratch)),
                             (manager, (&dims.eri, &shared.basis)),
                             held,
-                            ((c, h), integrals, roots, (weights, energies)),
+                            ((c, h), (h_mo, &mut b), roots, (weights, energies)),
                             ((nc, a), (e_core, into)),
                             (floor, &counts, mult_ediff, &mut dynamic),
                             (&spectrum, solves_state, walked.take()),
@@ -320,10 +318,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     }
                     // B's host end, read for the last time, stages the roots' solves.
                     if let (Some((roots, _)), Some(kept)) = (&dynamic, out.kept.as_mut()) {
-                        h_b = roots.keep(held, h_b, kept)?;
+                        b = Some(roots.keep(held, b.take().expect("B is home"), kept)?);
                     }
                 } else {
-                    let (h_mo, mut b) = (integrals.0, Some(h_b));
                     let got = lagrange.lagrangian_rows(
                         manager,
                         (&dims.eri, &shared.basis),
@@ -349,10 +346,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (&mut h_bar, &mut out.lambda[..], &mut x),
                         (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
                     )?;
-                    h_b = b.take().expect("B's host end is home after the Lagrangian");
                     files::set(out, &got, energies[0], dropped);
                 }
-                let coupling = out.coupling.is_some();
+                let (coupling, h_b) = (out.coupling.is_some(), b.take().expect("B is home"));
                 keep(out, coupling, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
                 drop(solve);
                 Ok(())

@@ -345,12 +345,6 @@ pub enum BHost<'a, H> {
     Owned(&'a mut Option<H>),
 }
 
-impl<'a, H> From<&'a [f64]> for BHost<'a, H> {
-    fn from(data: &'a [f64]) -> Self {
-        BHost::Lent(data)
-    }
-}
-
 /// The MO blocks with B_cv and B_vc on the host (the module's "The block
 /// source"): B_aa, B_ca and B_va whole on gpu0, and B_cv's and B_vc's rows
 /// uploaded a run at a time into two device slots through a pinned host
