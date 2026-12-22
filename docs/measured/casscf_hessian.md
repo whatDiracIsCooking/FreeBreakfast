@@ -179,3 +179,36 @@ the two calls' apart (the transform's alone is 112 042 104); holding
 every aux block's X for a second reader would be 937 MB a run. The
 Hessian is the same: 60 frequencies, −269.89 to 3620.07 cm⁻¹,
 asymmetry 2.17e-11 before and 2.10e-11 after.
+
+## The derivative's assembly on the device
+
+2026-12-22, one RTX A6000 (sm_86, 48 GB, CUDA, driver 580.196.11) under
+its lock, card 0 of the box, the release binary at 078b93b6a and at
+078b93b6a with the assembly's τ terms on gpu0, one run each. The case
+is the entry above's: all-trans decapentaene
+(`tests/data/decapentaene.xyz`) in cc-pVDZ / cc-pVDZ-JKFIT, CAS(6,6) over
+`active = [33, 34, 35, 36, 37, 42]`, two roots at (0.7, 0.3), root 1's
+Hessian, `conv_tol_grad` 1e-8, `sync_stages`, `[resources]` and `[eri]`
+the defaults; the derivative in runs of two of the 22 atoms.
+
+`Tenants::run`'s `assembly`, 154 closings in each of `derivative` and
+z_c (22 a run, 132 a coordinate). Before, it was host loops a
+coordinate: the one-index transforms of F^I, F^A and h, Ã's
+`Σ (pa|vw) R1 + 2 Σ (pu|aw) R2` over ppaa and papa, and (tu|vw)~'s τ
+terms. After, those are gemms and strided-batched gemms on gpu0, and
+the host sums the read stacks and symmetrizes (tu|vw)~:
+
+| | host loops | on gpu0 |
+|---|---|---|
+| `assembly` in `derivative` | 9.655 s | 0.219 s |
+| `assembly` in z_c | 9.906 s | 0.219 s |
+| `reads` in each | 0.046 s | 0.015 s |
+| `derivative`; z_c | 28.11 s; 28.49 s | 18.61 s; 18.63 s |
+| `df_hessian` | 108.08 s | 88.25 s (−18 %) |
+| Execute mode | 255.21 s | 235.75 s |
+
+The reads no longer bring ppaa and papa (`n_mo² n_act²` each) to the
+host a run. The Hessians of the two runs agree to 9.8e-10 in an element
+(the largest 1.65), the frequencies the same 60, −269.89 to
+3620.07 cm⁻¹. The rotated F^\[x\]'s own `assembly` in z_o, whose
+`F^[x] Kᵀ` is still a host loop, took 0.51 s over 11 closings.

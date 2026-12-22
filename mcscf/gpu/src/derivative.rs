@@ -33,10 +33,10 @@
 //! | `F^I^x = Cᵀ (h^x + J^x[D_c] − ½ K^x[D_c]) C` | [`EriManager::jk_derivative`] at `(C_core, None)` |
 //! | `F^A^x = Cᵀ (J^x[D_a] − ½ K^x[D_a]) C` | [`EriManager::jk_derivative_and_transform`] at `(C_act, ½ C_act γ)`, the next row's transform on its walk |
 //! | `A^x_pt = Σ_uvw (pu\|vw)^x Γ_tuvw`, `(tu\|vw)^x` | the fitted derivative transform over (C, C_act) ([`EriManager::transform_derivative`]'s, on the last row's walk), in its half gauge `(pq\|rs)^x = B^xᵀ B + Bᵀ B^x`, against B over (C, C_act) ([`EriManager::transform`]) and `Y = B_aa Γ` by gemms on gpu0 |
-//! | `F^I[τ] = τ F^I + F^I τ + Cᵀ G[dD_c] C`, F^A\[τ\] alike | [`EriManager::build_jk`] calls over the run's coordinates a block at a time, the widest block whose call [`EriManager::pass_width`] holds, each coordinate's two densities `dD_c = L_c C_occᵀ + C_occ L_cᵀ`, `L_c = [2 C τ_core, 0]`, and dD_a, `L_a = [0, C τ_act γ]`, `G = J − ½ K` |
-//! | `A[τ] = τ Q + Σ_avw (pa\|vw) R1 + 2 Σ_uaw (pu\|aw) R2` | the host, from ppaa and papa: `Q = F_act − F^I_act γ`, `R1_avw,t = Σ_u τ_au Γ_tuvw`, `R2_uaw,t = Σ_v τ_av Γ_tuvw`; `n_mo² n_act³` a coordinate |
+//! | `F^I[τ] = τ F^I + F^I τ + Cᵀ G[dD_c] C`, F^A\[τ\] alike | [`EriManager::build_jk`] calls over the run's coordinates a block at a time, the widest block whose call [`EriManager::pass_width`] holds, each coordinate's two densities `dD_c = L_c C_occᵀ + C_occ L_cᵀ`, `L_c = [2 C τ_core, 0]`, and dD_a, `L_a = [0, C τ_act γ]`, `G = J − ½ K`; `τ F + F τ` by strided-batched gemms on gpu0 |
+//! | `A[τ] = τ Q + Σ_avw (pa\|vw) R1 + 2 Σ_uaw (pu\|aw) R2` | gemms on gpu0 over ppaa and papa: `Q = F_act − F^I_act γ`, `R1_avw,t = Σ_u τ_au Γ_tuvw` and `R2_uaw,t = Σ_v τ_av Γ_tuvw` each `τ_act` times the host's reordering of Γ, 8-fold symmetrized, then `n_mo × n_mo n_act²` times R |
 //! | F^\[x\], F̃^x | the host: core columns `2 (F^I + F^A)`, active `F^I γ + A` |
-//! | H̃^x | the host: `E_core = Σ_i (h̃_ii + F̃^I_ii)`, `h̃ = h^x + τ h + h τ`, h_eff the active block of F̃^I, `(tu\|vw)~ = (tu\|vw)^x + Σ_a τ_a· (a·\|··)` on each index from ppaa, 8-fold symmetrized; one sigma of the roots a coordinate on gpu0 |
+//! | H̃^x | `E_core = Σ_i (h̃_ii + F̃^I_ii)`, `h̃ = h^x + τ h + h τ` by strided-batched gemms on gpu0, h_eff the active block of F̃^I, `(tu\|vw)~ = (tu\|vw)^x + Σ_a τ_a· (a·\|··)` on each index, the τ terms by strided-batched gemms over ppaa on gpu0, 8-fold symmetrized on the host; one sigma of the roots a coordinate on gpu0 |
 //!
 //! **The integrals over every pair.** [`Tenants::integrals`] writes, for a
 //! run, h^x and τ^x in the MO basis and the fitted B^x over (C, C), the
@@ -173,20 +173,21 @@ struct Shape {
 /// The device stacks of a run's MO blocks, `n_mo²` a coordinate each:
 /// h^x, τ^x, F^I^x, F^A^x, `Cᵀ G[dD_c] C` and `Cᵀ G[dD_a] C`.
 const STACKS: usize = 6;
-/// The run's read-back pieces: the six stacks, A^x and the fitted
-/// `B^x_aaᵀ B_aa`.
+/// The run's read-back pieces: the six stacks with Ã (`n_mo n_act` a
+/// coordinate) in τ^x's place, A^x and the fitted `B^x_aaᵀ B_aa`; h^x,
+/// the two G stacks and the last hold the assembly's τ terms when read.
 const DOWN: usize = STACKS + 2;
-/// The point's read-back pieces: F^I, F^A, F, `Cᵀ h C`, ppaa, papa, γ, Γ
-/// and the roots.
-const ZERO: usize = 9;
+/// The point's read-back pieces: γ, Γ (twice its length: G1 and G2 are
+/// uploaded from it) and the roots.
+const ZERO: usize = 3;
 
 /// [`Tenants::run`]'s tenants of the caller's step scratch on gpu0: the
 /// manager's records past what the caller laid out before, then the run's
 /// AO and MO stacks, the derivative slab, B and its Γ products, the τ
 /// passes' factors (a run's coordinates' each) and a pair of sums a
-/// coordinate, and the sigma's products and scratch on the
-/// device; the uploads', the transform's and each read's host end and the
-/// host's work pinned.
+/// coordinate, the assembly's Ã stack, Q, R and G1 and G2, and the sigma's
+/// products and scratch on the device; the uploads', the transform's and
+/// each read's host end and the host's work pinned.
 pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the records.
@@ -205,6 +206,10 @@ pub struct Spans {
     h_mo: Span<f64>,
     factors: [Span<f64>; 2],
     sums: Vec<[Span<f64>; 2]>,
+    act: Span<f64>,
+    qm: Span<f64>,
+    r: Span<f64>,
+    g: Span<f64>,
     products: Span<f64>,
     sigma_scratch: Span<f64>,
     h_up: Span<f64>,
@@ -221,7 +226,8 @@ pub struct Spans {
 /// [`Tenants::fock_rotated`]'s own tenants past [`Spans::new`]'s: on the
 /// device C̃ = C K, the second factor of a rotated density (`2 C_core`,
 /// then `C_act γ`), the rotated F^I and F^A stacks and A_L, B̃ over
-/// `(C, C̃_act)`, `Ỹ` and the active pairs symmetrized; pinned, the three stacks' host ends.
+/// `(C, C̃_act)`, `Ỹ` and the active pairs symmetrized; pinned, the three stacks' host ends
+/// and K's.
 struct RotationSpans {
     c_rot: Span<f64>,
     factor: Span<f64>,
@@ -230,7 +236,7 @@ struct RotationSpans {
     b: Span<f64>,
     y: Span<f64>,
     pair: Span<f64>,
-    h_down: [Span<f64>; 3],
+    h_down: [Span<f64>; 4],
 }
 
 /// [`RotationSpans`] carved.
@@ -242,15 +248,14 @@ struct Rotation<'a> {
     b: DeviceScratch<'a, f64>,
     y: DeviceScratch<'a, f64>,
     pair: DeviceScratch<'a, f64>,
-    h_down: [Option<PinnedScratch<'a, f64>>; 3],
+    h_down: [Option<PinnedScratch<'a, f64>>; 4],
 }
 
-/// The host work of one coordinate, in doubles: F̃^I, F̃^A, F̃ and h̃
-/// (`n_mo²` each), Ã and Q (`n_mo n_act` each), R1 and R2 (`n_mo n_act³`
-/// each), Γ symmetrized, (tu|vw)~ and its unsymmetrized sum (`n_act⁴`
-/// each), h_eff (`n_act²`).
+/// The host work of one coordinate, in doubles: F̃^I, F̃^A and F̃
+/// (`n_mo²` each), (tu|vw)~ and its unsymmetrized sum, first Γ
+/// symmetrized (`n_act⁴` each), h_eff (`n_act²`).
 fn work_len(m: usize, a: usize) -> usize {
-    4 * m * m + 2 * m * a + 2 * m * a.pow(3) + 3 * a.pow(4) + a * a
+    3 * m * m + 2 * a.pow(4) + a * a
 }
 
 impl Spans {
@@ -279,7 +284,7 @@ impl Spans {
         let _: Span<u8> = pinned.span(records.1 - past.1);
         let down = [
             w * m * m,
-            w * m * m,
+            w * m * a,
             w * m * m,
             w * m * m,
             w * m * m,
@@ -287,17 +292,7 @@ impl Spans {
             w * m * a,
             w * a.pow(4),
         ];
-        let zero = [
-            m * m,
-            m * m,
-            m * m,
-            m * m,
-            m * m * a * a,
-            m * m * a * a,
-            a * a,
-            a.pow(4),
-            dim * n_roots,
-        ];
+        let zero = [a * a, 2 * a.pow(4), dim * n_roots];
         Spans {
             shape: Shape {
                 n,
@@ -326,6 +321,10 @@ impl Spans {
             sums: (0..w)
                 .map(|_| std::array::from_fn(|_| device.span(n * n)))
                 .collect(),
+            act: device.span(w * m * a),
+            qm: device.span(m * a),
+            r: device.span(m * a.pow(3)),
+            g: device.span(2 * a.pow(4)),
             products: device.span(dim * n_roots),
             sigma_scratch: device.span(sigma.scratch_len(CiLayout::Full)),
             h_up: pinned.span(w * n * n),
@@ -343,7 +342,7 @@ impl Spans {
     /// the next tenants of `device` and `pinned` on gpu0: C̃ = C K, a
     /// rotated density's second factor, the rotated F^I^x and F^A^x stacks
     /// and A_L of a run, B̃ over `(C, C̃_act)`, `Ỹ` and a symmetrized active block, and the
-    /// three stacks' host ends. [`Tenants::run`] is the same in either.
+    /// three stacks' and K's host ends. [`Tenants::run`] is the same in either.
     #[must_use]
     pub fn with_rotation(mut self, (device, pinned): (&mut Layout, &mut Layout)) -> Spans {
         let Shape {
@@ -364,7 +363,7 @@ impl Spans {
             b: device.span(q * m * a),
             y: device.span(q * a * a),
             pair: device.span(q * a * a),
-            h_down: [w * m * m, w * m * m, w * m * a].map(|len| pinned.span(len)),
+            h_down: [w * m * m, w * m * m, w * m * a, m * m].map(|len| pinned.span(len)),
         });
         self
     }
@@ -396,6 +395,10 @@ impl Spans {
             h_mo: dev(self.h_mo),
             factors: self.factors.map(dev),
             sums: (self.sums.into_iter()).map(|s| s.map(dev)).collect(),
+            act: dev(self.act),
+            qm: dev(self.qm),
+            r: dev(self.r),
+            g: dev(self.g),
             products: dev(self.products),
             sigma_scratch: dev(self.sigma_scratch),
             h_up: pin(self.h_up),
@@ -437,6 +440,10 @@ pub struct Tenants<'a> {
     h_mo: DeviceScratch<'a, f64>,
     factors: [DeviceScratch<'a, f64>; 2],
     sums: Vec<[DeviceScratch<'a, f64>; 2]>,
+    act: DeviceScratch<'a, f64>,
+    qm: DeviceScratch<'a, f64>,
+    r: DeviceScratch<'a, f64>,
+    g: DeviceScratch<'a, f64>,
     products: DeviceScratch<'a, f64>,
     sigma_scratch: DeviceScratch<'a, f64>,
     h_up: Option<PinnedScratch<'a, f64>>,
@@ -619,121 +626,41 @@ fn symmetrized(g: &[f64], n: usize, into: &mut [f64]) {
     }
 }
 
-/// The zeroth-order host arrays (the module's pieces), column-major.
-struct Zero<'h> {
-    m: usize,
-    nc: usize,
-    a: usize,
-    gamma: &'h [f64],
-    gamma2: &'h [f64],
-    ppaa: &'h [f64],
-    papa: &'h [f64],
+/// `(tu|vw)~` 8-fold symmetrized into `out`, at `n_act` = `a`, from
+/// `raw`, the fitted half `B^x_aaᵀ B_aa` at `(u + a t) + a² (w + a v)` with
+/// its τ terms `Σ_b τ_bt (bu|vw) + τ_bu (tb|vw)` added on gpu0, each pair
+/// and its swap summed into `sum` first.
+fn active_eri(a: usize, raw: &[f64], sum: &mut [f64], out: &mut [f64]) {
+    let a2 = a * a;
+    for w in 0..a {
+        for v in 0..a {
+            for u in 0..a {
+                for t in 0..a {
+                    let (tu, vw) = (u + a * t, w + a * v);
+                    sum[t + a * (u + a * (v + a * w))] = raw[tu + a2 * vw] + raw[vw + a2 * tu];
+                }
+            }
+        }
+    }
+    symmetrized(sum, a, out);
 }
 
-impl Zero<'_> {
-    /// `(pq|uv)`, p and q over every orbital, u and v active.
-    fn pq_uv(&self, p: usize, q: usize, u: usize, v: usize) -> f64 {
-        self.ppaa[p + self.m * (q + self.m * (u + self.a * v))]
-    }
-
-    /// `(pu|qv)`, p and q over every orbital, u and v active.
-    fn pu_qv(&self, p: usize, q: usize, u: usize, v: usize) -> f64 {
-        self.papa[p + self.m * (q + self.m * (u + self.a * v))]
-    }
-
-    /// `Γ_tuvw`, 8-fold symmetrized.
-    fn g2(&self, t: usize, u: usize, v: usize, w: usize) -> f64 {
-        self.gamma2[t + self.a * (u + self.a * (v + self.a * w))]
-    }
-
-    /// [`assemble`] at these orbitals and γ.
-    fn assemble(&self, parts: (&[f64], &[f64], &[f64]), out: &mut [f64]) {
-        assemble((self.m, self.nc, self.a), self.gamma, parts, out);
-    }
-
-    /// `Ã = A^x + τ Q + Σ_avw (pa|vw) R1_avw,t + 2 Σ_uaw (pu|aw) R2_uaw,t`
-    /// into `act` (`n_mo × n_act`), R1 and R2 in `r`.
-    fn active(
-        &self,
-        (tau, ax, qm): (&[f64], &[f64], &[f64]),
-        (r1, r2): (&mut [f64], &mut [f64]),
-        act: &mut [f64],
-    ) {
-        let (m, nc, a) = (self.m, self.nc, self.a);
-        // R1 at b + m (v + a (w + a t)), R2 at b + m (u + a (w + a t)).
-        for t in 0..a {
-            for w in 0..a {
-                for v in 0..a {
-                    for b in 0..m {
-                        let at = b + m * (v + a * (w + a * t));
-                        r1[at] = (0..a)
-                            .map(|u| tau[b + m * (nc + u)] * self.g2(t, u, v, w))
-                            .sum();
-                        // v as u here: R2_vbwt = Σ_x τ_bx Γ_tvxw.
-                        r2[at] = (0..a)
-                            .map(|x| tau[b + m * (nc + x)] * self.g2(t, v, x, w))
-                            .sum();
-                    }
-                }
-            }
-        }
-        for t in 0..a {
-            for p in 0..m {
-                let mut sum = ax[p + m * t];
-                for r in 0..m {
-                    sum += tau[p + m * r] * qm[r + m * t];
-                }
-                for w in 0..a {
-                    for v in 0..a {
-                        for b in 0..m {
-                            let at = b + m * (v + a * (w + a * t));
-                            sum += self.pq_uv(p, b, v, w) * r1[at]
-                                + 2.0 * self.pu_qv(p, b, v, w) * r2[at];
-                        }
-                    }
-                }
-                act[p + m * t] = sum;
-            }
-        }
-    }
-
-    /// `(tu|vw)~ = (tu|vw)^x + Σ_b [τ_bt (bu|vw) + τ_bu (tb|vw) + τ_bv
-    /// (tu|bw) + τ_bw (tu|vb)]`, 8-fold symmetrized into `out`, from the
-    /// fitted half `raw`, `B^x_aaᵀ B_aa` at `(u + a t) + a² (w + a v)`;
-    /// `sum` its unsymmetrized form.
-    fn eri(&self, tau: &[f64], raw: &[f64], sum: &mut [f64], out: &mut [f64]) {
-        let (m, nc, a) = (self.m, self.nc, self.a);
-        let a2 = a * a;
-        let at = |t: usize, u: usize, v: usize, w: usize| t + a * (u + a * (v + a * w));
+/// G1 and G2, `n_act × n_act³` each, into `into` from the symmetrized Γ
+/// `g2`: `G1[u, (v, w, t)] = Γ_tuvw` and `G2[u, (v, w, t)] = Γ_tvuw`, the
+/// column `v + a (w + a t)`, so that `τ_act G1` and `τ_act G2` are R1 and
+/// R2 at `b + n_mo (v + a (w + a t))`.
+fn rdm_factors(a: usize, g2: &[f64], into: &mut [f64]) {
+    let a4 = a.pow(4);
+    let at = |t: usize, u: usize, v: usize, w: usize| t + a * (u + a * (v + a * w));
+    for t in 0..a {
         for w in 0..a {
             for v in 0..a {
                 for u in 0..a {
-                    for t in 0..a {
-                        let (tu, vw) = (u + a * t, w + a * v);
-                        let mut x = raw[tu + a2 * vw] + raw[vw + a2 * tu];
-                        for b in 0..m {
-                            x += tau[b + m * (nc + t)] * self.pq_uv(b, nc + u, v, w)
-                                + tau[b + m * (nc + u)] * self.pq_uv(nc + t, b, v, w)
-                                + tau[b + m * (nc + v)] * self.pq_uv(b, nc + w, t, u)
-                                + tau[b + m * (nc + w)] * self.pq_uv(nc + v, b, t, u);
-                        }
-                        sum[at(t, u, v, w)] = x;
-                    }
+                    let column = u + a * (v + a * (w + a * t));
+                    into[column] = g2[at(t, u, v, w)];
+                    into[a4 + column] = g2[at(t, v, u, w)];
                 }
             }
-        }
-        symmetrized(sum, a, out);
-    }
-}
-
-/// `out = x + τ y + y τ` for the `m × m` matrices, τ symmetric.
-fn one_index(m: usize, tau: &[f64], y: &[f64], x: &[f64], out: &mut [f64]) {
-    for q in 0..m {
-        for p in 0..m {
-            let sum: f64 = (0..m)
-                .map(|r| tau[p + m * r] * y[r + m * q] + y[p + m * r] * tau[r + m * q])
-                .sum();
-            out[p + m * q] = x[p + m * q] + sum;
         }
     }
 }
@@ -978,8 +905,9 @@ impl Tenants<'_> {
     /// under the caller's, are its pieces in order: `to MO`, `b`, `jk
     /// derivative` (the fitted derivative transform's rows with the
     /// active density's) and `g of tau` (stages over gpu0's stream, each
-    /// holding its manager calls' rows), `reads`, then the
-    /// host's `assembly` and a coordinate's `sigma`. `g of tau` is
+    /// holding its manager calls' rows), `assembly` (its τ terms, a
+    /// stage over gpu0's stream), `reads`, then the host's `assembly`
+    /// and a coordinate's `sigma`. `g of tau` is
     /// `⌈3 s / k⌉` [`EriManager::build_jk`] calls for the run's `s` atoms,
     /// `k` the most coordinates whose `2 k` densities one call's ERI
     /// buffer holds ([`EriManager::pass_width`]); [`least`] holds `k = 1`.
@@ -1040,8 +968,9 @@ impl Tenants<'_> {
     )]
     #[debug_requires(
         fits_i32!((self.shape.q * self.shape.a).checked_mul(self.shape.m))
-            && fits_i32!((3 * self.shape.atoms * self.shape.m).checked_mul(self.shape.m)),
-        "n_aux n_act n_mo and 3 s n_mo² are 32-bit extents"
+            && fits_i32!((3 * self.shape.atoms * self.shape.m).checked_mul(self.shape.m))
+            && fits_i32!((self.shape.m * self.shape.a).checked_mul(self.shape.a * self.shape.a)),
+        "n_aux n_act n_mo, 3 s n_mo² and n_mo n_act³ are 32-bit extents"
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -1092,6 +1021,10 @@ impl Tenants<'_> {
             h_mo,
             factors,
             sums,
+            act,
+            qm,
+            r,
+            g,
             products,
             sigma_scratch,
             h_up,
@@ -1351,102 +1284,228 @@ impl Tenants<'_> {
 
         stage.end([held.gpu(GPU0).stream()])?;
 
-        // 5. Read back the run's blocks and the point.
+        // 5. The assembly's τ terms, on gpu0 a run at a time: h̃ = h^x +
+        //    τ h + h τ into hx, τ F^I + F^I τ and τ F^A + F^A τ onto gc and
+        //    ga, Ã = A^x + τ Q + Σ_avw (pa|vw) R1 + 2 Σ_uaw (pu|aw) R2 into
+        //    act, and (tu|vw)~'s `Σ_b τ_bt (bu|vw) + τ_bu (tb|vw)` onto the
+        //    fitted half in eri, the pair's swap summed on the host. Q = F_act
+        //    − F^I_act γ; R1 = τ_act G1 and R2 = τ_act G2 a coordinate in r,
+        //    G1 and G2 the symmetrized Γ's columns, from the host.
+        let stage = scope!("assembly");
+        let (a3, ma) = (a.pow(3), m * a);
+        let (a3i, ma2i, wi) = (a3 as i32, (m * a2) as i32, w as i32);
+        let (square_stride, act_stride) = ((m2 as i64), (ma as i64));
+        {
+            let gpu = held.gpu(GPU0);
+            read(gpu, &mut h_zero[1], &gamma2, a4)?;
+            let g2 = &mut h_work[..a4];
+            symmetrized(&host(&h_zero[1])[..a4], a, g2);
+            let mut up = crate::home(&mut h_zero[1], "Γ's");
+            rdm_factors(a, g2, &mut up[..2 * a4]);
+            let mut to = part_mut(g, 0, 2 * a4);
+            h_zero[1] = Some(turn_read!(gpu.stream().upload(&mut to, up)?)?);
+            let f = point.fock;
+            gpu.stream()
+                .copy_device(&mut *qm, &part(&f.generalized, m * nc, ma))?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                mi,
+                ai,
+                ai,
+                -1.0,
+                &part(&f.inactive, m * nc, ma),
+                mi,
+                &gamma,
+                ai,
+                1.0,
+                qm,
+                mi,
+            )?;
+            gpu.stream()
+                .copy_device(&mut part_mut(act, 0, w * ma), &part(ax, 0, w * ma))?;
+            for (zeroth, into) in [
+                (part(h_mo, 0, m2), &mut *hx),
+                (part(&f.inactive, 0, m2), &mut *gc),
+                (part(&f.active, 0, m2), &mut *ga),
+            ] {
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_N,
+                    mi,
+                    mi,
+                    mi,
+                    1.0,
+                    &*tau,
+                    mi,
+                    square_stride,
+                    &zeroth,
+                    mi,
+                    0,
+                    1.0,
+                    into,
+                    mi,
+                    square_stride,
+                    wi,
+                )?;
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_N,
+                    mi,
+                    mi,
+                    mi,
+                    1.0,
+                    &zeroth,
+                    mi,
+                    0,
+                    &*tau,
+                    mi,
+                    square_stride,
+                    1.0,
+                    into,
+                    mi,
+                    square_stride,
+                    wi,
+                )?;
+            }
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_N,
+                mi,
+                ai,
+                mi,
+                1.0,
+                &*tau,
+                mi,
+                square_stride,
+                &*qm,
+                mi,
+                0,
+                1.0,
+                act,
+                mi,
+                act_stride,
+                wi,
+            )?;
+            let (ppaa, papa) = point.integrals;
+            let factors = [(&ppaa, part(g, 0, a4), 1.0), (&papa, part(g, a4, a4), 2.0)];
+            // ppaa's (b, nc + u) block at (v, w), and its (nc + t, b) one.
+            let (cols, rows) = (
+                part(&ppaa, m * nc, ppaa.len() - m * nc),
+                part(&ppaa, nc, ppaa.len() - nc),
+            );
+            let pair_stride = (m2 * a) as i64;
+            for x in 0..w {
+                let tau_act = part(&*tau, x * m2 + m * nc, ma);
+                let mut act_x = part_mut(act, x * ma, ma);
+                for (integrals, factor, scale) in &factors {
+                    gpu.gemm(
+                        OP_N, OP_N, mi, a3i, ai, 1.0, &tau_act, mi, factor, ai, 0.0, r, mi,
+                    )?;
+                    gpu.gemm(
+                        OP_N, OP_N, mi, ai, ma2i, *scale, *integrals, mi, &*r, ma2i, 1.0,
+                        &mut act_x, mi,
+                    )?;
+                }
+                // (u, t) of the block (v, w) at x a⁴ + a² (w + a v), a v's
+                // blocks a batch over w.
+                for v in 0..a {
+                    let at = m2 * v;
+                    let mut block = part_mut(eri, x * a4 + a3 * v, a3);
+                    gpu.gemm_strided_batched(
+                        OP_T,
+                        OP_N,
+                        ai,
+                        ai,
+                        mi,
+                        1.0,
+                        &part(&cols, at, cols.len() - at),
+                        mi,
+                        pair_stride,
+                        &tau_act,
+                        mi,
+                        0,
+                        1.0,
+                        &mut block,
+                        ai,
+                        a2 as i64,
+                        ai,
+                    )?;
+                    gpu.gemm_strided_batched(
+                        OP_T,
+                        OP_T,
+                        ai,
+                        ai,
+                        mi,
+                        1.0,
+                        &tau_act,
+                        mi,
+                        0,
+                        &part(&rows, at, rows.len() - at),
+                        mi,
+                        pair_stride,
+                        1.0,
+                        &mut block,
+                        ai,
+                        a2 as i64,
+                        ai,
+                    )?;
+                }
+            }
+        }
+
+        stage.end([held.gpu(GPU0).stream()])?;
+
+        // 6. Read back the run's blocks and the point.
         let stage = scope!("reads");
         let gpu = held.gpu(GPU0);
         let lens = [
             w * m2,
+            w * ma,
             w * m2,
             w * m2,
             w * m2,
             w * m2,
-            w * m2,
-            w * m * a,
+            w * ma,
             w * a4,
         ];
-        let froms: [&DeviceScratch<'_, f64>; DOWN] = [hx, tau, fi, fa, gc, ga, ax, eri];
+        let froms: [&DeviceScratch<'_, f64>; DOWN] = [hx, act, fi, fa, gc, ga, ax, eri];
         for ((end, from), len) in h_down.iter_mut().zip(froms).zip(lens) {
             read(gpu, end, from, len)?;
         }
-        let f = point.fock;
-        let zero_from = [
-            part(&f.inactive, 0, m2),
-            part(&f.active, 0, m2),
-            part(&f.generalized, 0, m2),
-            part(h_mo, 0, m2),
-            point.integrals.0,
-            point.integrals.1,
-            gamma,
-            gamma2,
-            point.roots,
-        ];
-        for (end, from) in h_zero.iter_mut().zip(zero_from) {
-            let len = from.len();
-            read(gpu, end, &from, len)?;
-        }
+        read(gpu, &mut h_zero[0], &gamma, a2)?;
+        read(gpu, &mut h_zero[2], &point.roots, dim * nr)?;
 
         drop(stage);
 
-        // 6. The host's assembly and one sigma a coordinate.
-        let stage = scope!("assembly");
-        let [fi0, fa0, f0, h0, ppaa, papa, g1, g2_raw, roots] = h_zero.each_ref().map(host);
-        let [d_hx, d_tau, d_fi, d_fa, d_gc, d_ga, d_ax, d_eri] = h_down.each_ref().map(host);
+        // 7. The host's assembly and one sigma a coordinate.
+        let [g1, _, roots] = h_zero.each_ref().map(host);
+        let [d_ht, d_act, d_fi, d_fa, d_gc, d_ga, d_ax, d_eri] = h_down.each_ref().map(host);
         let (fi_t, rest) = h_work.split_at_mut(m2);
         let (fa_t, rest) = rest.split_at_mut(m2);
         let (f_t, rest) = rest.split_at_mut(m2);
-        let (h_t, rest) = rest.split_at_mut(m2);
-        let (act, rest) = rest.split_at_mut(m * a);
-        let (qm, rest) = rest.split_at_mut(m * a);
-        let (r1, rest) = rest.split_at_mut(m * a.pow(3));
-        let (r2, rest) = rest.split_at_mut(m * a.pow(3));
-        let (g2, rest) = rest.split_at_mut(a4);
         let (eri_sum, rest) = rest.split_at_mut(a4);
         let (eri_t, rest) = rest.split_at_mut(a4);
         let h_eff = &mut rest[..a2];
-        symmetrized(&g2_raw[..a4], a, g2);
-        let z = Zero {
-            m,
-            nc,
-            a,
-            gamma: &g1[..a2],
-            gamma2: g2,
-            ppaa: &ppaa[..m2 * a2],
-            papa: &papa[..m2 * a2],
-        };
-        // Q = F_act − F^I_act γ: the zeroth-order A.
-        for t in 0..a {
-            for p in 0..m {
-                let sum: f64 = (0..a).map(|u| fi0[p + m * (nc + u)] * g1[u + a * t]).sum();
-                qm[p + m * t] = f0[p + m * (nc + t)] - sum;
-            }
-        }
-        drop(stage);
+        let g1 = &g1[..a2];
         for x in 0..w {
             let stage = scope!("assembly");
-            let tau_x = &d_tau[x * m2..(x + 1) * m2];
-            let ax_x = &d_ax[x * m * a..(x + 1) * m * a];
+            let (sq, ma_x) = (x * m2..(x + 1) * m2, x * ma..(x + 1) * ma);
             // F^[x], no τ.
-            z.assemble(
-                (
-                    &d_fi[x * m2..(x + 1) * m2],
-                    &d_fa[x * m2..(x + 1) * m2],
-                    ax_x,
-                ),
-                &mut out.fock[x * m2..(x + 1) * m2],
+            assemble(
+                (m, nc, a),
+                g1,
+                (&d_fi[sq.clone()], &d_fa[sq.clone()], &d_ax[ma_x.clone()]),
+                &mut out.fock[sq.clone()],
             );
-            // F̃^I, F̃^A, h̃, Ã, then F̃ and the orbital rows.
-            one_index(m, tau_x, &fi0[..m2], &d_fi[x * m2..(x + 1) * m2], fi_t);
-            one_index(m, tau_x, &fa0[..m2], &d_fa[x * m2..(x + 1) * m2], fa_t);
-            one_index(m, tau_x, &h0[..m2], &d_hx[x * m2..(x + 1) * m2], h_t);
-            for (t, g) in fi_t.iter_mut().zip(&d_gc[x * m2..(x + 1) * m2]) {
-                *t += g;
+            // F̃^I and F̃^A, then F̃ and the orbital rows.
+            for (into, (from, g)) in [(&mut *fi_t, (d_fi, d_gc)), (&mut *fa_t, (d_fa, d_ga))] {
+                for ((t, f), g) in into.iter_mut().zip(&from[sq.clone()]).zip(&g[sq.clone()]) {
+                    *t = f + g;
+                }
             }
-            for (t, g) in fa_t.iter_mut().zip(&d_ga[x * m2..(x + 1) * m2]) {
-                *t += g;
-            }
-            z.active((tau_x, ax_x, qm), (r1, r2), act);
-            z.assemble((fi_t, fa_t, act), f_t);
-            z.eri(tau_x, &d_eri[x * a4..(x + 1) * a4], eri_sum, eri_t);
+            assemble((m, nc, a), g1, (fi_t, fa_t, &d_act[ma_x]), f_t);
+            active_eri(a, &d_eri[x * a4..(x + 1) * a4], eri_sum, eri_t);
             drop(stage);
             let _sigma = scope!("sigma");
             respond(
@@ -1456,7 +1515,7 @@ impl Tenants<'_> {
                 (&mut *h_io, &mut *h_products),
                 (point, roots),
                 (&pairs, (m, nc, a)),
-                (f_t, h_t, fi_t, eri_t),
+                (f_t, &d_ht[sq], fi_t, eri_t),
                 h_eff,
                 Rows {
                     orbital: &mut out.rhs_orbital[x * count..(x + 1) * count],
@@ -1557,9 +1616,9 @@ impl Tenants<'_> {
             ..
         } = self;
         let (gamma, roots) = (point.rdms.0, point.roots);
-        read(gpu, &mut h_zero[6], &gamma, a2)?;
-        read(gpu, &mut h_zero[8], &roots, dim * nr)?;
-        let (g1, roots) = (host(&h_zero[6]), host(&h_zero[8]));
+        read(gpu, &mut h_zero[0], &gamma, a2)?;
+        read(gpu, &mut h_zero[2], &roots, dim * nr)?;
+        let (g1, roots) = (host(&h_zero[0]), host(&h_zero[2]));
         // The A^F, F^A and (tu|vw)^F that are zero, and h_eff's work.
         let (zero, rest) = h_work.split_at_mut(m2.max(a4));
         let h_eff = &mut rest[..a2];
@@ -2000,7 +2059,7 @@ impl Tenants<'_> {
         let stage = scope!("reads");
         let gpu = held.gpu(GPU0);
         let [_, _, e_fi, e_fa, _, _, e_ax, _] = h_down;
-        let [e_fil, e_fal, e_al] = rot_down;
+        let [e_fil, e_fal, e_al, e_k] = rot_down;
         for (end, from, len) in [
             (&mut *e_fi, &*fi, w * m2),
             (&mut *e_fa, &*fa, w * m2),
@@ -2011,7 +2070,7 @@ impl Tenants<'_> {
         ] {
             read(gpu, end, from, len)?;
         }
-        let [e_k, _, _, _, _, _, e_gamma, _, _] = h_zero;
+        let [e_gamma, _, _] = h_zero;
         read(gpu, e_k, &kappa, m2)?;
         read(gpu, e_gamma, &gamma, a2)?;
         drop(stage);
@@ -2019,24 +2078,22 @@ impl Tenants<'_> {
         let (d_fi, d_fa, d_ax) = (host(e_fi), host(e_fa), host(e_ax));
         let (d_fil, d_fal, d_al) = (host(e_fil), host(e_fal), host(e_al));
         let (k, g1) = (host(e_k), host(e_gamma));
-        let z = Zero {
-            m,
-            nc,
-            a,
-            gamma: &g1[..a2],
-            gamma2: &[],
-            ppaa: &[],
-            papa: &[],
-        };
-        let f_x = &mut h_work[..m2];
+        let (g1, f_x) = (&g1[..a2], &mut h_work[..m2]);
         for x in 0..w {
             let (sq, ma) = (x * m2..(x + 1) * m2, x * m * a..(x + 1) * m * a);
-            z.assemble(
+            assemble(
+                (m, nc, a),
+                g1,
                 (&d_fi[sq.clone()], &d_fa[sq.clone()], &d_ax[ma.clone()]),
                 f_x,
             );
             let out = &mut fock_rotated[sq.clone()];
-            z.assemble((&d_fil[sq.clone()], &d_fal[sq], &d_al[ma]), out);
+            assemble(
+                (m, nc, a),
+                g1,
+                (&d_fil[sq.clone()], &d_fal[sq], &d_al[ma]),
+                out,
+            );
             for qq in 0..m {
                 for p in 0..m {
                     out[p + m * qq] += (0..m).map(|r| f_x[p + m * r] * k[qq + m * r]).sum::<f64>();
