@@ -7,7 +7,7 @@
 //! ([`Livvo::populations`], `record::bonds`) is the record's.
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::device::{DeviceSlice, GpuResources};
 use fb_localization::Block;
 use fb_localization::iao::Minimal;
@@ -21,8 +21,8 @@ pub(crate) use fb_localization::livvo::MOMENTA;
 /// The LIVVOs of `livvo = true` and what they say about the virtuals.
 pub struct Livvo {
     pub(super) orbitals: LocalizationOutput,
-    pub(super) valence_character: HeapSlab<f64>,
-    pub(super) populations: HeapSlab<f64>,
+    pub(super) valence_character: HeapBuf<f64>,
+    pub(super) populations: HeapBuf<f64>,
 }
 
 impl Livvo {

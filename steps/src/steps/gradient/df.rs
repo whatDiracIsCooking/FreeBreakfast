@@ -29,7 +29,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{CrossSide, DEFAULT_MEM_PER_GPU, EriManager, GradientInto};
@@ -65,30 +65,30 @@ pub struct DfGradient<M>(pub PhantomData<M>);
 /// - CCSD's: S⁰, then the fitted store, and its partner B, `n_aux n_mo²`
 ///   each, in no file; no vectors.
 pub struct DfGradientOutput {
-    pub(crate) three_center: HeapSlab<f64>,
-    pub(crate) w: HeapSlab<f64>,
-    pub(crate) exchange: Option<(HeapSlab<f64>, HeapSlab<f64>)>,
+    pub(crate) three_center: HeapBuf<f64>,
+    pub(crate) w: HeapBuf<f64>,
+    pub(crate) exchange: Option<(HeapBuf<f64>, HeapBuf<f64>)>,
     /// The store, its first `len` doubles; past them MP2's kept sides.
-    pub(crate) store: HeapSlab<f64>,
+    pub(crate) store: HeapBuf<f64>,
     /// The store's partner in the fit; past its first `len` MP2's
     /// `L⁻ᵀ T D̄`. Empty under the SCF.
-    pub(crate) partner: HeapSlab<f64>,
+    pub(crate) partner: HeapBuf<f64>,
     /// The store's length.
     pub(crate) len: usize,
     /// MP2's `d`, empty under the others.
-    pub(crate) d: HeapSlab<f64>,
+    pub(crate) d: HeapBuf<f64>,
     /// MP2's `d_rel`, then `d_rel − d`, empty under the others.
-    pub(crate) d_rel: HeapSlab<f64>,
+    pub(crate) d_rel: HeapBuf<f64>,
     /// MP2's barred cross side's `[C D̄, D′]` on gpu0 and d′, where kept.
-    pub(crate) barred: Option<([DeviceBuf<f64>; 2], HeapSlab<f64>)>,
+    pub(crate) barred: Option<([DeviceBuf<f64>; 2], HeapBuf<f64>)>,
     pub(crate) width: usize,
     /// The CASSCF's D then W, `2 n_ao²` a pass; empty under the others.
-    pub(crate) densities: HeapSlab<f64>,
+    pub(crate) densities: HeapBuf<f64>,
     /// The CASSCF's coupling's Dᵀ − D, `n_ao²`; empty otherwise.
-    pub(crate) csf_matrix: HeapSlab<f64>,
+    pub(crate) csf_matrix: HeapBuf<f64>,
     /// The CASSCF's root's one-hot weights or its mix, one a root; empty
     /// under the others.
-    pub(crate) mix: HeapSlab<f64>,
+    pub(crate) mix: HeapBuf<f64>,
     /// The derivative passes, each array a pass's block after another: one,
     /// or of the QD-NEVPT2 coupling three with `[nac] pieces`, after a state's.
     pub(crate) passes: usize,

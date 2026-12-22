@@ -3,7 +3,7 @@
 //! which would pass their length's cap with them.
 
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::budget::HeapSlab;
+use fb_core_gpu::budget::HeapBuf;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -109,7 +109,7 @@ pub struct Report {
 /// n_atom` each at `x 3 n_atom + y`, hartree/bohr², by name (`PARTS`'),
 /// each as summed, not symmetrized; and the run's report.
 pub struct Nevpt2HessianResponseOutput {
-    pub(super) parts: HeapSlab<f64>,
+    pub(super) parts: HeapBuf<f64>,
     pub(super) report: Report,
     /// The directions a chunk of the product takes, the budget's.
     pub(super) directions: usize,
@@ -147,7 +147,7 @@ impl Nevpt2HessianResponseOutput {
 /// The skeleton Σ h̄ h^xy + Σ Λ B^xy at `nevpt2_response`'s adjoint,
 /// `3 n_atom × 3 n_atom` at `x 3 n_atom + y`, hartree/bohr².
 pub struct Nevpt2HessianSkeletonOutput {
-    pub(super) skeleton: HeapSlab<f64>,
+    pub(super) skeleton: HeapBuf<f64>,
 }
 
 impl Nevpt2HessianSkeletonOutput {
@@ -170,7 +170,7 @@ pub struct Nevpt2HessianRecord {
     /// Every part past E_xy summed, the response [`total`] adds.
     ///
     /// [`total`]: fb_mcscf::df_hessian::total
-    pub(crate) response: HeapSlab<f64>,
+    pub(crate) response: HeapBuf<f64>,
     pub(crate) contraction: Contraction,
     /// E_CASSCF and E_corr.
     pub(crate) energies: (f64, f64),

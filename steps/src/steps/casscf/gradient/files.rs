@@ -7,7 +7,7 @@
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Error;
-use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
+use fb_core_gpu::budget::{DeviceBuf, HeapBuf};
 use fb_core_gpu::flow::Step;
 use fb_mcscf::orbital_pairs::Pairs;
 use serde::{Deserialize, Serialize};
@@ -96,18 +96,18 @@ impl DfGradientOutput {
 pub struct CasscfResponseOutput {
     pub(super) z_o: DeviceBuf<f64>,
     pub(super) z_c: DeviceBuf<f64>,
-    pub(super) theta: HeapSlab<f64>,
+    pub(super) theta: HeapBuf<f64>,
     /// A solve's each: one, or one a root with dynamic weights, a
     /// coupling's last past them.
-    pub(super) residuals: HeapSlab<f64>,
-    pub(super) products: HeapSlab<usize>,
+    pub(super) residuals: HeapBuf<f64>,
+    pub(super) products: HeapBuf<usize>,
     /// v = e_I + u with dynamic weights, of a coupling u; empty at fixed.
-    pub(super) mix: HeapSlab<f64>,
+    pub(super) mix: HeapBuf<f64>,
     /// A root's one-hot weights, its RDMs'.
-    pub(super) one_hot: HeapSlab<f64>,
+    pub(super) one_hot: HeapBuf<f64>,
     /// With dynamic weights every root's z_o, z_c, Θ and g_r
     /// ([`CasscfResponseOutput::roots`]); empty at fixed weights.
-    pub(super) roots: [HeapSlab<f64>; 4],
+    pub(super) roots: [HeapBuf<f64>; 4],
     pub(super) sets: (StringSet, StringSet),
 }
 

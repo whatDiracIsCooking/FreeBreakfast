@@ -23,7 +23,7 @@ use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
 
-use fb_core_gpu::budget::{Budget, HeapSlab};
+use fb_core_gpu::budget::{Budget, HeapBuf};
 use serde::{Deserialize, Serialize};
 
 use super::dynamic::Weighted;
@@ -288,15 +288,15 @@ pub(crate) struct Qd {
     /// The state K, H_eff's eigenvalues ascending.
     pub(super) state: usize,
     /// H_eff's eigenvalues, ascending, hartree.
-    pub(super) eigenvalues: HeapSlab<f64>,
+    pub(super) eigenvalues: HeapBuf<f64>,
     /// The mix ρ = diag W, the derivative pass's.
-    pub(super) mix: HeapSlab<f64>,
+    pub(super) mix: HeapBuf<f64>,
     /// ζ's pair matrix, `n²`, ζ_sr at `r + n s` for r < s, 0 elsewhere
     /// (`fb_mcscf::gradient::Tenants::with_adjoint`'s `pairs`).
-    pub(super) pairs: HeapSlab<f64>,
+    pub(super) pairs: HeapBuf<f64>,
     /// Θ every pair r < s in lexicographic order, 0 at a pair of equal
     /// weights.
-    pub(super) theta: HeapSlab<f64>,
+    pub(super) theta: HeapBuf<f64>,
     pub(super) report: QdReport,
 }
 

@@ -25,7 +25,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_gradient::{sum, two_electron_term};
@@ -66,13 +66,13 @@ pub struct CasscfGradientRecord {
     energy: f64,
     gradient_norm: f64,
     root: usize,
-    weights: HeapSlab<f64>,
+    weights: HeapBuf<f64>,
     response: Option<(f64, usize)>,
     /// With dynamic weights β, and v and each root's residual, `nroots`
     /// each; empty at fixed weights.
     beta: Option<f64>,
-    mix: HeapSlab<f64>,
-    residuals: HeapSlab<f64>,
+    mix: HeapBuf<f64>,
+    residuals: HeapBuf<f64>,
     /// Beside `[nevpt2]`, the NEVPT2 gradient's record: `nevpt2_response`'s
     /// scalars, which `gradient.json` holds beside the CASSCF's.
     nevpt2: Option<Nevpt2Record>,

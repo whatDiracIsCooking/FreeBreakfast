@@ -137,7 +137,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // Watched by the allocation record, when the binary installs it (the
     // test tiers fail on it, the `free-breakfast` binary only measures):
     // one allocation past its threshold on the plain heap is large host
-    // data, which belongs in a `HeapSlab`.
+    // data, which belongs in a `HeapBuf`.
     // Inside a step context, so its scopes record into its rows.
     let ((ran, largest), scopes) = collect(S::NAME, bus.sync_stages(), || {
         AllocationRecord::watch(|| {
@@ -194,7 +194,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     if let Some(largest) = largest.filter(|_| AllocationRecord::fails()) {
         return Err(Error::config(format!(
             "step '{}' made one allocation of {} on the plain heap in its body or its write, \
-             past the allocation record's {}: large host data is a HeapSlab its mem_budget \
+             past the allocation record's {}: large host data is a HeapBuf its mem_budget \
              makes (docs/memory.md, \"The budget\")",
             S::NAME,
             bytes(largest as u64),

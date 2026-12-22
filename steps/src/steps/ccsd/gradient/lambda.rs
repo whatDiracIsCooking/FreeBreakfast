@@ -14,7 +14,7 @@
 //! `λ2[i, j, a, b]`, the residuals' normalisation ("The decisions").
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -51,8 +51,8 @@ pub struct CcsdLambdaStep;
 /// iteration's record. PySCF's are `l1 = ½ λ1` and `l2 = (2 λ2 + λ2ᵀ) /
 /// 3`, `ᵀ` exchanging a and b.
 pub struct CcsdLambdaOutput {
-    l1: HeapSlab<f64>,
-    l2: HeapSlab<f64>,
+    l1: HeapBuf<f64>,
+    l2: HeapBuf<f64>,
     iterations: usize,
     update: f64,
     update_norm: f64,

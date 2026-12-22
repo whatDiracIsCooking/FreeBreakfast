@@ -31,7 +31,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, PinnedScratch, staging,
+    Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, PinnedScratch, staging,
 };
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, upload};
 use fb_io::sad::builtin_sad_density;
@@ -137,7 +137,7 @@ impl Table for GuessTable {
 /// `orbitals.npy` beside it.
 pub struct GuessOutput {
     d: DeviceBuf<f64>,
-    d_host: Option<HeapSlab<f64>>,
+    d_host: Option<HeapBuf<f64>>,
     c: Option<DeviceBuf<f64>>,
 }
 

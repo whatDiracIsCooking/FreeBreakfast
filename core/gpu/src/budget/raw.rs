@@ -15,7 +15,7 @@ pub(crate) enum Mem {
     /// Page-locked host memory, portable.
     Pinned,
     /// The plain host heap, zeroed: a host-backed plan's every kind.
-    Host,
+    Heap,
 }
 
 /// One allocation of at least a byte, freed on drop.
@@ -72,7 +72,7 @@ impl RawBuf {
                 unsafe { std::ptr::write_bytes(p, 0xFF, bytes) };
                 p
             }
-            Mem::Host => {
+            Mem::Heap => {
                 // SAFETY: the layout has a size above zero.
                 let p = unsafe { std::alloc::alloc_zeroed(Self::host_layout(bytes)) };
                 if p.is_null() {
@@ -108,7 +108,7 @@ impl Drop for RawBuf {
                     wwr_sys::wwr_free_host(self.ptr.cast())
                 })
             }
-            Mem::Host => {
+            Mem::Heap => {
                 // SAFETY: allocated with this layout, freed once.
                 unsafe { std::alloc::dealloc(self.ptr, Self::host_layout(self.bytes)) };
                 Ok(())
@@ -135,7 +135,7 @@ pub(crate) mod live {
 
     /// The bytes held, by where: the host (heap slabs, pinned and
     /// host-backed buffers) under `None`, each physical device under its
-    /// own. Every [`RawBuf`](super::RawBuf) and every `HeapSlab` is
+    /// own. Every [`RawBuf`](super::RawBuf) and every `HeapBuf` is
     /// counted here when made and uncounted when dropped, and every budget
     /// byte is one of theirs, so the count is exact.
     static LIVE: Mutex<BTreeMap<Option<i32>, u64>> = Mutex::new(BTreeMap::new());
@@ -143,7 +143,7 @@ pub(crate) mod live {
     fn place(mem: Mem) -> Option<i32> {
         match mem {
             Mem::Device(physical) => Some(physical),
-            Mem::Pinned | Mem::Host => None,
+            Mem::Pinned | Mem::Heap => None,
         }
     }
 
@@ -245,7 +245,7 @@ pub(crate) fn page_size() -> usize {
 /// # Safety
 /// `ptr` is the start of `bytes` of live anonymous memory the caller alone
 /// reaches, of a type whose every bit pattern is a value.
-pub(crate) unsafe fn give_back(ptr: *mut u8, bytes: usize) -> usize {
+pub(crate) unsafe fn release_pages(ptr: *mut u8, bytes: usize) -> usize {
     #[cfg(target_os = "linux")]
     {
         // The system's base page, not 4 KiB: madvise refuses an address
@@ -265,7 +265,7 @@ pub(crate) unsafe fn give_back(ptr: *mut u8, bytes: usize) -> usize {
 }
 
 /// `madvise(MADV_DONTNEED)` over `len` bytes of whole pages at `first`,
-/// which `give_back`'s caller alone reaches and whose every bit pattern is
+/// which `release_pages`'s caller alone reaches and whose every bit pattern is
 /// a value: whether the system took the advice.
 #[cfg(all(target_os = "linux", not(miri)))]
 fn advise_dont_need(first: *mut u8, len: usize) -> bool {

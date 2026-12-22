@@ -19,7 +19,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_mcscf::nac::{combine, csf_term, numerator};
@@ -54,9 +54,9 @@ pub struct CasscfNacRecord {
     options: (bool, bool),
     response: (f64, usize),
     /// The converged weights; with dynamic weights β and u, empty at fixed.
-    weights: HeapSlab<f64>,
+    weights: HeapBuf<f64>,
     beta: Option<f64>,
-    mix: HeapSlab<f64>,
+    mix: HeapBuf<f64>,
 }
 
 impl CasscfNacRecord {

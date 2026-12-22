@@ -15,7 +15,7 @@
 
 use fb_core::constants::EV_PER_HARTREE;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -53,10 +53,10 @@ pub struct EomStep;
 /// over every element; ω ascending, in hartree; each root's residual
 /// `‖A R − ω R‖` and the solve's iterations.
 pub struct EomOutput {
-    omega: HeapSlab<f64>,
-    residuals: HeapSlab<f64>,
-    r1: HeapSlab<f64>,
-    r2: HeapSlab<f64>,
+    omega: HeapBuf<f64>,
+    residuals: HeapBuf<f64>,
+    r1: HeapBuf<f64>,
+    r2: HeapBuf<f64>,
     iterations: usize,
     cut: Cut,
     phases: Phases,
@@ -69,7 +69,7 @@ pub struct EomOutput {
     /// The preconditioner's orbital-energy differences in `[R2, R1]`'s
     /// layout, and the sigma's host buffers (`docs/eom_ccsd.md`, "What it
     /// holds"), charged here.
-    diagonal: HeapSlab<f64>,
+    diagonal: HeapBuf<f64>,
     work: Work,
 }
 

@@ -35,7 +35,7 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{CubicResponseSpans, EriManager, FirstDerivatives};
@@ -60,8 +60,8 @@ pub struct CubicResponseStep;
 /// n_atom + z`, hartree/bohr³, symmetric under every permutation of its
 /// indices; and what the run took.
 pub struct CubicResponseOutput {
-    e1: HeapSlab<f64>,
-    e0: HeapSlab<f64>,
+    e1: HeapBuf<f64>,
+    e0: HeapBuf<f64>,
     atoms: usize,
     block: usize,
     slab: usize,

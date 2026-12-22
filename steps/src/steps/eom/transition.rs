@@ -16,7 +16,7 @@
 use fb_cc::eom::transition::TransitionPhase;
 use fb_core::constants::EV_PER_HARTREE;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -53,11 +53,11 @@ pub struct EomTransitionStep;
 /// reference coefficient `r0 = η·R_k / ω_k`. Neither normalisation of
 /// `L_k` or `R_k` enters f.
 pub struct EomTransitionOutput {
-    omega: HeapSlab<f64>,
-    m0k: HeapSlab<f64>,
-    mk0: HeapSlab<f64>,
-    strength: HeapSlab<f64>,
-    r0: HeapSlab<f64>,
+    omega: HeapBuf<f64>,
+    m0k: HeapBuf<f64>,
+    mk0: HeapBuf<f64>,
+    strength: HeapBuf<f64>,
+    r0: HeapBuf<f64>,
     cut: Cut,
 }
 

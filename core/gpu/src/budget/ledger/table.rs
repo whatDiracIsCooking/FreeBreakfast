@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use crate::budget::bytes;
-use crate::budget::ledger::{Column, Ledger, Slab, WORKSPACE, locked};
+use crate::budget::ledger::{Column, Ledger, ScratchPool, WORKSPACE, locked};
 
 impl Ledger {
     /// The table: one row per step and column for what the `Output`s hold,
@@ -74,7 +74,7 @@ impl Ledger {
             bytes(index(c).map_or(0, |i| outputs[i]))
         });
         let slab_of = |c: Column| self.slabs.get()?.iter().find(|s| s.column == c);
-        let slab_cell = |c: Column, f: &dyn Fn(&Slab) -> u64| match slab_of(c) {
+        let slab_cell = |c: Column, f: &dyn Fn(&ScratchPool) -> u64| match slab_of(c) {
             Some(slab) => bytes(f(slab)),
             None => "-".to_owned(),
         };

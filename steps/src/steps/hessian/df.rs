@@ -21,7 +21,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -84,28 +84,28 @@ pub struct DfHessian<M>(pub PhantomData<M>);
 /// `[nevpt2]` ζ's shares, and the gradient's store and partner, in no
 /// file (their accessors' module, `casscf::hessian`, says each).
 pub struct DfHessianOutput {
-    pub(crate) three_center: HeapSlab<f64>,
-    pub(crate) exchange: Option<HeapSlab<f64>>,
-    pub(crate) cross: [HeapSlab<f64>; 2],
+    pub(crate) three_center: HeapBuf<f64>,
+    pub(crate) exchange: Option<HeapBuf<f64>>,
+    pub(crate) cross: [HeapBuf<f64>; 2],
     pub(crate) pairs: usize,
-    pub(crate) terms: HeapSlab<f64>,
-    pub(crate) w_pq: HeapSlab<f64>,
-    pub(crate) densities: HeapSlab<f64>,
-    pub(crate) fock: HeapSlab<f64>,
-    pub(crate) rhs_orbital: HeapSlab<f64>,
-    pub(crate) rhs_ci: HeapSlab<f64>,
-    pub(crate) rhs_theta: HeapSlab<f64>,
-    pub(crate) hamiltonian: HeapSlab<f64>,
-    pub(crate) root_rhs: [HeapSlab<f64>; 3],
-    pub(crate) one_hot: HeapSlab<f64>,
-    pub(crate) zeta: [HeapSlab<f64>; 2],
-    pub(crate) roots: [HeapSlab<f64>; 4],
+    pub(crate) terms: HeapBuf<f64>,
+    pub(crate) w_pq: HeapBuf<f64>,
+    pub(crate) densities: HeapBuf<f64>,
+    pub(crate) fock: HeapBuf<f64>,
+    pub(crate) rhs_orbital: HeapBuf<f64>,
+    pub(crate) rhs_ci: HeapBuf<f64>,
+    pub(crate) rhs_theta: HeapBuf<f64>,
+    pub(crate) hamiltonian: HeapBuf<f64>,
+    pub(crate) root_rhs: [HeapBuf<f64>; 3],
+    pub(crate) one_hot: HeapBuf<f64>,
+    pub(crate) zeta: [HeapBuf<f64>; 2],
+    pub(crate) roots: [HeapBuf<f64>; 4],
     pub(crate) walked: bool,
-    pub(crate) z_g_x: HeapSlab<f64>,
-    pub(crate) energy_x: HeapSlab<f64>,
-    pub(crate) field_connection: HeapSlab<f64>,
-    pub(crate) store: HeapSlab<f64>,
-    pub(crate) partner: HeapSlab<f64>,
+    pub(crate) z_g_x: HeapBuf<f64>,
+    pub(crate) energy_x: HeapBuf<f64>,
+    pub(crate) field_connection: HeapBuf<f64>,
+    pub(crate) store: HeapBuf<f64>,
+    pub(crate) partner: HeapBuf<f64>,
     pub(crate) atoms: usize,
 }
 

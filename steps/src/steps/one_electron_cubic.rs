@@ -28,7 +28,7 @@
 //! read into the terms by the generic load.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
@@ -51,9 +51,9 @@ pub struct OneElectronCubicStep;
 /// permutation of its indices.
 pub struct OneElectronCubicOutput {
     /// E3's kinetic, potential, overlap and nuclear-repulsion terms.
-    third: [HeapSlab<f64>; 4],
+    third: [HeapBuf<f64>; 4],
     /// E2's kinetic, potential and overlap terms.
-    second: [HeapSlab<f64>; 3],
+    second: [HeapBuf<f64>; 3],
 }
 
 impl OneElectronCubicOutput {

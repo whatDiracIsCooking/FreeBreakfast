@@ -12,7 +12,7 @@ use std::sync::{PoisonError, RwLockReadGuard};
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{DeviceBuf, HeapSlab, Lease, Plain};
+use fb_core_gpu::budget::{DeviceBuf, HeapBuf, Lease, Plain};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{GpuStreams, StepStreams, fan_out};
 
@@ -28,7 +28,7 @@ impl ConventionalManager {
     /// slab it does not hold, and whenever it was made without its slabs
     /// whole, whose host rows lack the resident ones.
     #[must_use]
-    pub fn host(&self, slab: Slab) -> Option<RwLockReadGuard<'_, HeapSlab<f64>>> {
+    pub fn host(&self, slab: Slab) -> Option<RwLockReadGuard<'_, HeapBuf<f64>>> {
         let home = self.slabs.iter().find(|h| h.slab == slab)?;
         self.whole
             .then(|| home.host.read().unwrap_or_else(PoisonError::into_inner))
@@ -155,7 +155,7 @@ fn resident_parts<'a, T: Plain>(
     rows: &[GpuRows],
     homes: impl Iterator<
         Item = (
-            &'a mut std::sync::RwLock<HeapSlab<T>>,
+            &'a mut std::sync::RwLock<HeapBuf<T>>,
             &'a mut std::sync::Mutex<Vec<DeviceBuf<T>>>,
         ),
     >,

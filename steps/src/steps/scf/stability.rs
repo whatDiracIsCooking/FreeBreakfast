@@ -16,7 +16,7 @@
 //! verdict.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_scf::stability::{self, layout, mode, subspace};
@@ -100,7 +100,7 @@ pub struct StabilityOutput {
     singlet: Option<StabilityCheck>,
     triplet: Option<StabilityCheck>,
     /// The J/K weights of a pass of `width` densities, each its own sum.
-    weights: HeapSlab<f64>,
+    weights: HeapBuf<f64>,
     width: usize,
     /// Whether the shell is open, the check ROHF's.
     open: bool,
@@ -149,8 +149,8 @@ impl StabilityOutput {
 /// One kind's check: the lowest eigenvalues of its orbital Hessian, their
 /// residuals and the solve's record.
 pub struct StabilityCheck {
-    eigenvalues: HeapSlab<f64>,
-    residuals: HeapSlab<f64>,
+    eigenvalues: HeapBuf<f64>,
+    residuals: HeapBuf<f64>,
     tolerance: f64,
     iterations: usize,
     passes: usize,

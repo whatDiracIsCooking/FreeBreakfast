@@ -24,7 +24,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_integrals_host::df_gradient::one_electron_terms;
 
@@ -40,10 +40,10 @@ pub struct OneElectronGradient<M>(pub PhantomData<M>);
 
 /// The four terms on the host, each `n_atom × 3` at `3 A + k`, hartree/bohr.
 pub struct OneElectronGradientOutput {
-    kinetic: HeapSlab<f64>,
-    potential: HeapSlab<f64>,
-    overlap: HeapSlab<f64>,
-    nuclear_repulsion: HeapSlab<f64>,
+    kinetic: HeapBuf<f64>,
+    potential: HeapBuf<f64>,
+    overlap: HeapBuf<f64>,
+    nuclear_repulsion: HeapBuf<f64>,
 }
 
 impl OneElectronGradientOutput {

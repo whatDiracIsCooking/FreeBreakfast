@@ -19,7 +19,7 @@ use fb_cc::ccsd::lambda::{Phases, Work, least, wide};
 use fb_cc::eom::left::{self, layout_of};
 use fb_core::constants::EV_PER_HARTREE;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -56,11 +56,11 @@ pub struct EomLeftStep;
 /// `‖L‖ = 1` before the scaling, the pairings `L_j·R_k` and the solve's
 /// iterations.
 pub struct EomLeftOutput {
-    omega: HeapSlab<f64>,
-    residuals: HeapSlab<f64>,
-    l1: HeapSlab<f64>,
-    l2: HeapSlab<f64>,
-    overlaps: HeapSlab<f64>,
+    omega: HeapBuf<f64>,
+    residuals: HeapBuf<f64>,
+    l1: HeapBuf<f64>,
+    l2: HeapBuf<f64>,
+    overlaps: HeapBuf<f64>,
     iterations: usize,
     cut: Cut,
     phases: Phases,
@@ -68,7 +68,7 @@ pub struct EomLeftOutput {
     subspace: usize,
     /// The preconditioner's orbital-energy differences and the Λ turn's
     /// host buffers, charged here.
-    diagonal: HeapSlab<f64>,
+    diagonal: HeapBuf<f64>,
     work: Work,
 }
 

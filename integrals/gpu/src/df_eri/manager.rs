@@ -9,7 +9,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId, PinnedBuf};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, ForkStream};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_core_gpu::scope;
@@ -216,7 +216,7 @@ pub(crate) struct GpuState {
 /// before its own and its run after, through its pinned staging a tenant
 /// a run, on its first manager stream, waited on before the reader goes
 /// on. No peer copy is made. Then it gives their pages back
-/// ([`HeapSlab::give_back`]): each GPU's resident rows are the first of
+/// ([`HeapBuf::release_pages`]): each GPU's resident rows are the first of
 /// its share, so they are one run of the slab per GPU, and the whole
 /// pages inside each run go. The pages stay until then, so the other
 /// GPUs' columns are there to fill from. The slab itself stays, so a
@@ -993,7 +993,7 @@ impl EriManager {
     /// next build ("The host copy", on [`EriManager`]). The guard is
     /// not held across [`Self::build_jk`].
     #[must_use]
-    pub fn b(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f64>>> {
+    pub fn b(&self) -> Option<RwLockReadGuard<'_, HeapBuf<f64>>> {
         self.b.on_host()
     }
 
@@ -1002,7 +1002,7 @@ impl EriManager {
     /// of its own lock; `None` without `[eri] fp32_copy`, and whenever
     /// [`Self::b`] is `None` ("The fp32 copy", on [`EriManager`]).
     #[must_use]
-    pub fn b32(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f32>>> {
+    pub fn b32(&self) -> Option<RwLockReadGuard<'_, HeapBuf<f32>>> {
         self.b.on_host32()
     }
 

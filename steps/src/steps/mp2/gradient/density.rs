@@ -11,7 +11,7 @@
 //! step's `Output`.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
 use fb_mp2::DensityPhase;
@@ -50,11 +50,11 @@ pub struct Mp2DensityOutput {
     /// Whether the last run walked the pairs, so [`energy`](Self::energy)
     /// holds them; a load reads no energy.
     pub(in crate::steps::mp2) walked: bool,
-    gamma: HeapSlab<f64>,
-    p_ij: HeapSlab<f64>,
-    p_ab: HeapSlab<f64>,
+    gamma: HeapBuf<f64>,
+    p_ij: HeapBuf<f64>,
+    p_ab: HeapBuf<f64>,
     /// Every block's two shares of the density, until they are added.
-    shares: HeapSlab<f64>,
+    shares: HeapBuf<f64>,
     phase: DensityPhase,
 }
 

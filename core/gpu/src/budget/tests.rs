@@ -39,7 +39,7 @@ fn ledger(device_cap: u64, host_cap: u64) -> Ledger {
 }
 
 /// Step `i`'s `mem_budget`: its device `Output`, its heap and its scratch.
-fn budget_step(ledger: &Ledger, i: usize, heap: u64) -> (DeviceBuf<f64>, HeapSlab<f64>) {
+fn budget_step(ledger: &Ledger, i: usize, heap: u64) -> (DeviceBuf<f64>, HeapBuf<f64>) {
     let budget = ledger.budget(NAMES[i]);
     let mut layout = Layout::new();
     let _ = layout.span::<f64>(SCRATCH[i] as usize / 8);
@@ -825,7 +825,7 @@ fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
         slab.fill(1.0);
         // The granted units' share of the slab, as a run gives it back.
         let home = (ledger.given_back("a") / 8) as usize;
-        let given = slab.give_back(0..home);
+        let given = slab.release_pages(0..home);
         assert_eq!(slab.len(), MIB as usize);
         if cfg!(target_os = "linux") && home > 0 {
             // All but the ends' pages, a page at most 64 KiB (aarch64's).
@@ -910,7 +910,7 @@ fn a_remainder_split_in_two_precisions_is_charged_and_given_back_once() {
 /// A range given back that starts and ends inside a page: the whole pages
 /// inside it read zero, and the pages at its ends and the rest of the slab
 /// keep their values. A slab of 64 KiB, so Miri runs it through its arm of
-/// `give_back` where the cases of MiB slabs are too slow.
+/// `release_pages` where the cases of MiB slabs are too slow.
 #[test]
 fn a_slab_given_back_zeroes_the_whole_pages_inside_the_range_alone() {
     let ledger = ledger(ROOMY, ROOMY);
@@ -918,7 +918,7 @@ fn a_slab_given_back_zeroes_the_whole_pages_inside_the_range_alone() {
     let mut slab = ledger.budget("a").heap::<f64>(len);
     slab.fill(1.0);
     let (start, end) = (100, len - 100);
-    let given = slab.give_back(start..end);
+    let given = slab.release_pages(start..end);
     #[cfg(target_os = "linux")]
     {
         let page = raw::page_size();

@@ -9,7 +9,7 @@
 //! `mp2_response.json`, `residual` and `sweeps`, which a load reads.
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -51,11 +51,11 @@ pub struct Mp2ResponseStep;
 /// W is the total, the HF gradient's energy-weighted density in its first
 /// term.
 pub struct Mp2ResponseOutput {
-    z: HeapSlab<f64>,
-    p_mo: HeapSlab<f64>,
-    p_ao: HeapSlab<f64>,
-    w_ao: HeapSlab<f64>,
-    g_ao: HeapSlab<f64>,
+    z: HeapBuf<f64>,
+    p_mo: HeapBuf<f64>,
+    p_ao: HeapBuf<f64>,
+    w_ao: HeapBuf<f64>,
+    g_ao: HeapBuf<f64>,
     residual: f64,
     sweeps: usize,
     fp32_sweeps: usize,

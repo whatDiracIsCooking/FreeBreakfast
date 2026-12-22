@@ -13,7 +13,7 @@ use std::ops::{Deref, DerefMut};
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
-use fb_core_gpu::budget::HeapSlab;
+use fb_core_gpu::budget::HeapBuf;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, PartMut,
     Ring, part, part_mut, split_at_mut, wwr_blas_operation,
@@ -740,7 +740,7 @@ impl LadderPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
     {
         let len = omega.len();
-        let to = Lands::<HeapSlab<f64>>::Device(&mut part_mut(omega, 0, len));
+        let to = Lands::<HeapBuf<f64>>::Device(&mut part_mut(omega, 0, len));
         let r2 = part(r2, 0, r2.len());
         let x = (t2, Some(&r2));
         let (staging, _) = self.run(share, gpu, ring, staging, &slabs, x, scratch, to)?;
@@ -790,7 +790,7 @@ impl LadderPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
     {
         let len = omega.len();
-        let to = Lands::<HeapSlab<f64>>::Device(&mut part_mut(omega, 0, len));
+        let to = Lands::<HeapBuf<f64>>::Device(&mut part_mut(omega, 0, len));
         let (staging, _) = self.run(share, gpu, ring, staging, &[b_vv], (x, None), scratch, to)?;
         Ok(staging)
     }

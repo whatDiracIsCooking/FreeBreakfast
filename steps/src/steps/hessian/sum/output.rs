@@ -3,7 +3,7 @@
 //! would pass the step files' length cap with it; the CASSCF's record in
 //! it is `casscf::hessian`'s ([`CasscfHessianRecord`]).
 
-use fb_core_gpu::budget::HeapSlab;
+use fb_core_gpu::budget::HeapBuf;
 
 use crate::steps::casscf::hessian::sum::CasscfHessianRecord;
 
@@ -13,19 +13,19 @@ use crate::steps::casscf::hessian::sum::CasscfHessianRecord;
 /// `Hessian<Casscf>`, the CASSCF's record in place of the CPHF's
 /// ([`CasscfHessianRecord`]).
 pub struct HessianOutput {
-    pub(crate) total: HeapSlab<f64>,
-    pub(crate) terms: Option<HeapSlab<f64>>,
+    pub(crate) total: HeapBuf<f64>,
+    pub(crate) terms: Option<HeapBuf<f64>>,
     /// The terms' names, in [`HessianOutput::terms`]' order, the hook's.
     pub(crate) names: &'static [&'static str],
-    pub(crate) frequencies: HeapSlab<f64>,
+    pub(crate) frequencies: HeapBuf<f64>,
     /// [`HessianOutput::moment_derivative`] of each order, 1 to 3, empty
     /// past `[scf.response] moment_derivatives`.
-    pub(crate) derivatives: [HeapSlab<f64>; 3],
-    pub(crate) intensities: HeapSlab<f64>,
+    pub(crate) derivatives: [HeapBuf<f64>; 3],
+    pub(crate) intensities: HeapBuf<f64>,
     pub(crate) polarizability: [f64; 9],
     /// The method's heap ([`HessianHook::heap`](super::HessianHook::heap)): MP2's relaxed density
     /// `D_rel = D + P_AO`, `n_ao²`; empty under the SCF.
-    pub(crate) d_rel: HeapSlab<f64>,
+    pub(crate) d_rel: HeapBuf<f64>,
     pub(crate) modes: usize,
     pub(crate) projected: f64,
     pub(crate) asymmetry: f64,

@@ -14,7 +14,7 @@
 //! and basis-motion matrices (`nevpt2_nac_motion.npy`, `n_ao × n_ao × 2`).
 
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
+use fb_core_gpu::budget::{DeviceBuf, HeapBuf};
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
@@ -33,7 +33,7 @@ pub(crate) struct Coupling {
     /// `[nac] pieces`: three derivative passes, else one.
     pub(crate) pieces: bool,
     /// R, H_eff's eigenvectors, column k at `k n`.
-    pub(crate) eigenvectors: HeapSlab<f64>,
+    pub(crate) eigenvectors: HeapBuf<f64>,
     /// h_PQ's Lagrangian at W^PQ, the derivative pass's first.
     pub(crate) h_pq: HPq,
     /// d^CAS's then d^PT2's Z over the packed pairs and z every root's,
@@ -42,14 +42,14 @@ pub(crate) struct Coupling {
     pub(crate) z_c: [DeviceBuf<f64>; 2],
     /// d^CAS's then d^PT2's Θ every pair r < s, and the pair coefficients
     /// P, `n²`, of `fb_mcscf::gradient::Tenants::combination`.
-    pub(crate) theta: [HeapSlab<f64>; 2],
-    pub(crate) pairs: [HeapSlab<f64>; 2],
+    pub(crate) theta: [HeapBuf<f64>; 2],
+    pub(crate) pairs: [HeapBuf<f64>; 2],
     /// d^CAS's then d^PT2's u at dynamic weights, a root each, summing to
     /// 0 (`docs/nevpt2_gradient.md`, "The coupling"); zero at fixed.
-    pub(crate) u: [HeapSlab<f64>; 2],
+    pub(crate) u: [HeapBuf<f64>; 2],
     /// d^CAS's then d^PT2's basis-motion matrix, `n_ao²` each, which the
     /// host step contracts with the overlap's half derivative.
-    pub(crate) motion: HeapSlab<f64>,
+    pub(crate) motion: HeapBuf<f64>,
     pub(crate) report: CouplingReport,
 }
 
@@ -61,13 +61,13 @@ pub(crate) struct Coupling {
 pub(crate) struct HPq {
     pub(crate) z_o: DeviceBuf<f64>,
     pub(crate) z_c: DeviceBuf<f64>,
-    pub(crate) zc: HeapSlab<f64>,
-    pub(crate) h_bar: HeapSlab<f64>,
-    pub(crate) lambda: HeapSlab<f64>,
-    pub(crate) x: HeapSlab<f64>,
-    pub(crate) mix: HeapSlab<f64>,
-    pub(crate) pairs: HeapSlab<f64>,
-    pub(crate) theta: HeapSlab<f64>,
+    pub(crate) zc: HeapBuf<f64>,
+    pub(crate) h_bar: HeapBuf<f64>,
+    pub(crate) lambda: HeapBuf<f64>,
+    pub(crate) x: HeapBuf<f64>,
+    pub(crate) mix: HeapBuf<f64>,
+    pub(crate) pairs: HeapBuf<f64>,
+    pub(crate) theta: HeapBuf<f64>,
 }
 
 impl HPq {

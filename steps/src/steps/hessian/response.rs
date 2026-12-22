@@ -10,7 +10,7 @@
 //! temporary name then renamed, and read in place of the work by its load.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId, widest};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId, widest};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_scf::hessian_response::ProductSpans;
 
@@ -40,7 +40,7 @@ pub struct ResponseHessianStep;
 
 /// H_resp on the host.
 pub struct ResponseHessianOutput {
-    response: HeapSlab<f64>,
+    response: HeapBuf<f64>,
     atoms: usize,
 }
 

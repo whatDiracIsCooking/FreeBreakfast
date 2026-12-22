@@ -344,31 +344,31 @@ unsafe impl<T: Plain> HostSliceMut<T> for PinnedBuf<T> {
 /// `extend`, and every page was touched when it was made. Only a
 /// [`Budget`](crate::budget::Budget) makes one. It is the host end of a copy too,
 /// taken by value as a [`PinnedBuf`] is.
-pub struct HeapSlab<T>(pub(crate) Box<[T]>);
+pub struct HeapBuf<T>(pub(crate) Box<[T]>);
 
 /// A slab is uncounted from the live bytes when it goes, in a test build
 /// alone ([`live_bytes`](crate::budget::live_bytes)).
 #[cfg(any(test, feature = "test-support"))]
-impl<T> Drop for HeapSlab<T> {
+impl<T> Drop for HeapBuf<T> {
     fn drop(&mut self) {
-        crate::budget::raw::live::freed(crate::budget::raw::Mem::Host, size_of_val::<[T]>(&self.0));
+        crate::budget::raw::live::freed(crate::budget::raw::Mem::Heap, size_of_val::<[T]>(&self.0));
     }
 }
 
-impl<T> Deref for HeapSlab<T> {
+impl<T> Deref for HeapBuf<T> {
     type Target = [T];
     fn deref(&self) -> &[T] {
         &self.0
     }
 }
 
-impl<T> DerefMut for HeapSlab<T> {
+impl<T> DerefMut for HeapBuf<T> {
     fn deref_mut(&mut self) -> &mut [T] {
         &mut self.0
     }
 }
 
-impl<T: Plain> HeapSlab<T> {
+impl<T: Plain> HeapBuf<T> {
     /// Give the pages of the slab's elements `range` back to the system
     /// and keep the slab: its length and addresses hold, every element in
     /// a page given back reads zero, and a page is the host's again at its
@@ -388,7 +388,7 @@ impl<T: Plain> HeapSlab<T> {
     /// let mut slab = ledger.budget("a").heap::<f64>(1 << 20);
     /// slab.fill(1.0);
     /// // The second half's pages; the first half is untouched.
-    /// let given = slab.give_back(1 << 19..1 << 20);
+    /// let given = slab.release_pages(1 << 19..1 << 20);
     /// assert!(given <= 4 << 20);
     /// assert_eq!(slab[(1 << 19) - 1], 1.0);
     /// // On Linux all but the ends' pages went (a page is at most 64 KiB,
@@ -398,7 +398,7 @@ impl<T: Plain> HeapSlab<T> {
     ///     assert_eq!(slab[3 << 18], 0.0);
     /// }
     /// let all = slab.len();
-    /// slab.give_back(0..all);
+    /// slab.release_pages(0..all);
     /// slab.fill(2.0);
     /// assert_eq!(slab.len(), 1 << 20);
     /// ```
@@ -406,18 +406,18 @@ impl<T: Plain> HeapSlab<T> {
         le!(range.start, range.end) && le!(range.end, self.len()),
         "the range is inside the slab"
     )]
-    pub fn give_back(&mut self, range: Range<usize>) -> usize {
+    pub fn release_pages(&mut self, range: Range<usize>) -> usize {
         let part = &mut self.0[range];
         let bytes = size_of_val::<[T]>(part);
         // SAFETY: the slab's own bytes, live, anonymous heap memory
         // reached through `&mut self` alone, and `T: Plain` holds zeros.
-        unsafe { crate::budget::raw::give_back(part.as_mut_ptr().cast(), bytes) }
+        unsafe { crate::budget::raw::release_pages(part.as_mut_ptr().cast(), bytes) }
     }
 }
 
 // SAFETY: the slice's elements, pageable memory, live while `self` is and
 // reached only through it; one never dropped is never freed.
-unsafe impl<T> HostSlice<T> for HeapSlab<T> {
+unsafe impl<T> HostSlice<T> for HeapBuf<T> {
     fn as_ptr(&self) -> *const T {
         self.0.as_ptr()
     }
@@ -428,7 +428,7 @@ unsafe impl<T> HostSlice<T> for HeapSlab<T> {
 
 // SAFETY: as above, and `&mut self` is the one user.
 #[contract_trait]
-unsafe impl<T> HostSliceMut<T> for HeapSlab<T> {
+unsafe impl<T> HostSliceMut<T> for HeapBuf<T> {
     fn as_mut_ptr(&mut self) -> *mut T {
         self.0.as_mut_ptr()
     }

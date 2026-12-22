@@ -4662,11 +4662,11 @@ the card lock is the gates', so the two runs take the card in turn.
    plain heap or dry, built with `FB_RUST_DOC_ONLY=1`, which links
    nothing, since Miri never links and stops only at a foreign call
    (#2448). The budget's one call Miri cannot make, `madvise` in
-   `give_back`, is a write of the zeros it leaves under `cfg(miri)`, and
+   `release_pages`, is a write of the zeros it leaves under `cfg(miri)`, and
    its huge-page advice is none there. Timed case by case (2026-12-03),
    30 of the budget's cases run and four are ignored under Miri: three
    over 60 s interpreted, and one that forgets a tenant on purpose, a
-   leak Miri reports at exit; a 64 KiB slab's case reaches `give_back`'s
+   leak Miri reports at exit; a 64 KiB slab's case reaches `release_pages`'s
    arm in their stead. The whole leg then took 905 s (290 cases run, 94
    ignored, no finding). Miri stops a test binary at its first finding
    (undefined behaviour, an operation it cannot do, a leak at exit), so

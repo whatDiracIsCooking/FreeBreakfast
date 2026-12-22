@@ -66,7 +66,7 @@ mod tenant;
 mod tests;
 mod width;
 
-pub use buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
+pub use buffers::{DeviceBuf, HeapBuf, PinnedBuf, Plain};
 pub(crate) use host::host_available;
 pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span, staging, triangle_len};
 pub(crate) use ledger::locked;

@@ -43,7 +43,7 @@ pub mod options;
 use std::ops::Range;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_metric_hessian::metric_first_into;
@@ -62,13 +62,13 @@ pub struct HessianShellStep;
 /// then the first.
 pub struct HessianShellOutput {
     layout: HessianLayout,
-    overlap: HeapSlab<f64>,
-    kinetic: HeapSlab<f64>,
-    potential: HeapSlab<f64>,
-    overlap_first: HeapSlab<f64>,
-    kinetic_first: HeapSlab<f64>,
-    potential_first: HeapSlab<f64>,
-    metric_first: HeapSlab<f64>,
+    overlap: HeapBuf<f64>,
+    kinetic: HeapBuf<f64>,
+    potential: HeapBuf<f64>,
+    overlap_first: HeapBuf<f64>,
+    kinetic_first: HeapBuf<f64>,
+    potential_first: HeapBuf<f64>,
+    metric_first: HeapBuf<f64>,
 }
 
 impl HessianShellOutput {

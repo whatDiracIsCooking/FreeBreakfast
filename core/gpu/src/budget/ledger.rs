@@ -16,7 +16,7 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
 use fb_core::pack::{self, Packed, Region};
 
-use crate::budget::buffers::{DeviceBuf, HeapSlab, Plain};
+use crate::budget::buffers::{DeviceBuf, HeapBuf, Plain};
 use crate::budget::lease::{Lease, LeaseRegion};
 use crate::budget::raw::{Mem, RawBuf};
 use crate::budget::{Backing, Caps, Kind, LockId};
@@ -165,7 +165,7 @@ pub(crate) struct Past {
 }
 
 /// One packed slab: a device or pinned column's scratch.
-struct Slab {
+struct ScratchPool {
     column: Column,
     /// The declaring steps, in name order, with their declared bytes and
     /// their offsets in `packed`.
@@ -206,7 +206,7 @@ pub struct Ledger {
     rows: Mutex<Vec<Row>>,
     scratch: Mutex<Vec<Row>>,
     locks: Mutex<Vec<(&'static str, LockId)>>,
-    slabs: OnceLock<Vec<Slab>>,
+    slabs: OnceLock<Vec<ScratchPool>>,
     workspaces: Mutex<Vec<Option<DeviceBuf<u8>>>>,
     remainders: Mutex<Vec<Remainder>>,
     gives: Mutex<Vec<Give>>,
@@ -488,11 +488,11 @@ impl Ledger {
     /// `step`'s next slab of `T` the final node made
     /// ([`Budget::heap_past`]), in the order declared, moved out for its
     /// `Output` to own: [`Lease::heap`]'s body.
-    pub(crate) fn take_heap<T: Plain>(&self, step: &str) -> Option<HeapSlab<T>> {
+    pub(crate) fn take_heap<T: Plain>(&self, step: &str) -> Option<HeapBuf<T>> {
         let mut pasts = locked(&self.pasts);
         let past = pasts
             .iter_mut()
-            .find(|p| p.step == step && p.slab.as_ref().is_some_and(|s| s.is::<HeapSlab<T>>()))?;
+            .find(|p| p.step == step && p.slab.as_ref().is_some_and(|s| s.is::<HeapBuf<T>>()))?;
         past.slab.take()?.downcast().ok().map(|slab| *slab)
     }
 
@@ -611,7 +611,7 @@ impl Ledger {
         match (self.backing, kind) {
             (Backing::Real, Kind::Device) => Mem::Device(self.physical[gpu]),
             (Backing::Real, Kind::Pinned) => Mem::Pinned,
-            _ => Mem::Host,
+            _ => Mem::Heap,
         }
     }
 
@@ -701,7 +701,7 @@ impl Ledger {
                     );
                 }
                 counter.fetch_add(packed.peak, Ordering::AcqRel);
-                slabs.push(Slab {
+                slabs.push(ScratchPool {
                     column,
                     steps: of
                         .iter()

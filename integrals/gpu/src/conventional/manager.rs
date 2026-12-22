@@ -7,7 +7,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease, LockId, ManagerId};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, ManagerId};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_core_gpu::scope;
@@ -55,14 +55,14 @@ pub(super) struct Home {
     pub(super) slab: Slab,
     /// The packed rows on the host: written by the build, the resident
     /// rows only when the slabs are whole (`files.rs`).
-    pub(super) host: RwLock<HeapSlab<f64>>,
+    pub(super) host: RwLock<HeapBuf<f64>>,
     /// Each GPU's resident rows, its resident batches' rectangles back to
     /// back: behind a `Mutex` only ever `try_lock`ed under the manager's
     /// lock, as the density-fitted manager's state.
     pub(super) resident: Mutex<Vec<DeviceBuf<f64>>>,
     /// Its fp32 copy's packed rows on the host, with `[eri] fp32_copy`:
     /// written by the build beside `host`, read and given back as it is.
-    pub(super) host32: Option<RwLock<HeapSlab<f32>>>,
+    pub(super) host32: Option<RwLock<HeapBuf<f32>>>,
     /// Its fp32 copy's resident rows on each GPU, as `resident`'s: empty
     /// without `[eri] fp32_copy`.
     pub(super) resident32: Mutex<Vec<DeviceBuf<f32>>>,
@@ -73,7 +73,7 @@ pub(super) struct Home {
 
 impl Home {
     /// Its resident rows and packed rows.
-    fn wide(&self) -> (&Mutex<Vec<DeviceBuf<f64>>>, &RwLock<HeapSlab<f64>>) {
+    fn wide(&self) -> (&Mutex<Vec<DeviceBuf<f64>>>, &RwLock<HeapBuf<f64>>) {
         (&self.resident, &self.host)
     }
 
@@ -82,7 +82,7 @@ impl Home {
     /// # Panics
     /// Without the copy: an fp32 pass is refused before it reads one
     /// (`ConventionalManager::build_jk`).
-    fn narrow(&self) -> (&Mutex<Vec<DeviceBuf<f32>>>, &RwLock<HeapSlab<f32>>) {
+    fn narrow(&self) -> (&Mutex<Vec<DeviceBuf<f32>>>, &RwLock<HeapBuf<f32>>) {
         // INVARIANT: an fp32 pass is refused without the copies.
         let host32 = self.host32.as_ref().expect("the fp32 copies are kept");
         (&self.resident32, host32)
@@ -170,7 +170,7 @@ fn widest_rectangle(
 ///   ([`Budget::heap_past`]); on several each GPU's are the first of its
 ///   run, no slab's first rows, so the slab is charged whole and the
 ///   build gives their pages back ([`Budget::give_back`],
-///   [`HeapSlab::give_back`]).
+///   [`HeapBuf::release_pages`]).
 /// - **Each GPU's run of rows**, contiguous whole shell row blocks, the
 ///   runs cut so each GPU's share of the triangle's elements is as near
 ///   equal as whole shells allow, a run cut into row batches. Each GPU
@@ -700,9 +700,9 @@ impl ConventionalManager {
                     let rows = r.resident_rows();
                     if !rows.is_empty() {
                         let range = pidx(rows.start, 0)..pidx(rows.end, 0);
-                        freed += host.give_back(range.clone());
+                        freed += host.release_pages(range.clone());
                         if let Some(h32) = host32.as_mut() {
-                            freed += h32.give_back(range);
+                            freed += h32.release_pages(range);
                         }
                     }
                 }
@@ -1017,7 +1017,7 @@ impl ConventionalManager {
     )]
     fn whole_of<T: fb_core_gpu::budget::Plain>(
         &self,
-        host: &RwLock<HeapSlab<T>>,
+        host: &RwLock<HeapBuf<T>>,
         resident: &Mutex<Vec<DeviceBuf<T>>>,
         physical: &[i32],
         budget: &Budget<'_>,
@@ -1056,7 +1056,7 @@ impl ConventionalManager {
 /// declare the manager's lock.
 fn pass_over<'h, T: Element>(
     homes: &[&'h Home],
-    of: impl Fn(&'h Home) -> (&'h Mutex<Vec<DeviceBuf<T>>>, &'h RwLock<HeapSlab<T>>),
+    of: impl Fn(&'h Home) -> (&'h Mutex<Vec<DeviceBuf<T>>>, &'h RwLock<HeapBuf<T>>),
     (gpus, state): (&mut [&mut GpuResources], &mut [GpuState]),
     (rows, l): (&[GpuRows], &PassLayout),
     x: Part<'_, f64>,

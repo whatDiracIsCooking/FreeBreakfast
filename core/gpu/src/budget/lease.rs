@@ -10,7 +10,7 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, le, lt};
 
 use crate::budget::Kind;
-use crate::budget::buffers::{DeviceBuf, HeapSlab, Plain};
+use crate::budget::buffers::{DeviceBuf, HeapBuf, Plain};
 use crate::budget::carve_set::CarveSet;
 use crate::budget::ledger::{Ledger, locked};
 use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
@@ -209,7 +209,7 @@ impl Lease<'_> {
     /// declared, or on a plan that allocates nothing; a body allocates
     /// nothing by it, the final node did.
     #[must_use]
-    pub fn heap<T: Plain>(&self) -> Option<HeapSlab<T>> {
+    pub fn heap<T: Plain>(&self) -> Option<HeapBuf<T>> {
         self.ledger.take_heap(&self.step)
     }
 

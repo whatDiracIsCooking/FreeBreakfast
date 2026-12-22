@@ -19,7 +19,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapSlab, Layout, Lease, PinnedBuf, PinnedTenant, Plain,
+    Budget, DeviceBuf, HeapBuf, Layout, Lease, PinnedBuf, PinnedTenant, Plain,
 };
 #[cfg(feature = "test-support")]
 use fb_core_gpu::device::part;
@@ -51,10 +51,10 @@ pub(super) struct Slab {
     /// The slab on the host. Written by the build; read by a pass under
     /// the manager's lock; its resident rows' pages given back by the
     /// build on one GPU and under the write half by the fill on several.
-    pub(super) host: RwLock<HeapSlab<f64>>,
+    pub(super) host: RwLock<HeapBuf<f64>>,
     /// Its fp32 copy's, with `[eri] fp32_copy`: written by the build
     /// beside it, read and given back as it is.
-    pub(super) host32: Option<RwLock<HeapSlab<f32>>>,
+    pub(super) host32: Option<RwLock<HeapBuf<f32>>>,
     /// Whether the host holds all of it: from a build with no resident
     /// row until the next build.
     pub(super) on_host: AtomicBool,
@@ -371,14 +371,14 @@ impl Slab {
 
     /// The host copy, behind the read half of its lock; `None` whenever
     /// it is not all of the slab.
-    pub(super) fn on_host(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f64>>> {
+    pub(super) fn on_host(&self) -> Option<RwLockReadGuard<'_, HeapBuf<f64>>> {
         let h = self.host.read().unwrap_or_else(PoisonError::into_inner);
         self.on_host.load(Ordering::Acquire).then_some(h)
     }
 
     /// The fp32 copy's host copy, as [`Self::on_host`]; `None` without
     /// the copy too.
-    pub(super) fn on_host32(&self) -> Option<RwLockReadGuard<'_, HeapSlab<f32>>> {
+    pub(super) fn on_host32(&self) -> Option<RwLockReadGuard<'_, HeapBuf<f32>>> {
         let h = (self.host32.as_ref()?)
             .read()
             .unwrap_or_else(PoisonError::into_inner);
@@ -527,9 +527,9 @@ impl Slab {
             };
             let mut given = 0;
             for run in runs {
-                given += host.give_back(run.clone());
+                given += host.release_pages(run.clone());
                 if let Some(host32) = host32.as_mut() {
-                    given += host32.give_back(run);
+                    given += host32.release_pages(run);
                 }
             }
             let rows: usize = self.resident.iter().sum();

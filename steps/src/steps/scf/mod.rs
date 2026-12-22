@@ -52,7 +52,7 @@ pub mod options;
 pub mod stability;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, ScopeTime, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_orbital_opt::follow::{Follow, MAX_FOLLOWS};
@@ -81,9 +81,9 @@ pub struct ScfOutput {
     epsilon: DeviceBuf<f64>,
     d: DeviceBuf<f64>,
     fock: Option<DeviceBuf<f64>>,
-    c_host: HeapSlab<f64>,
-    epsilon_host: HeapSlab<f64>,
-    d_host: HeapSlab<f64>,
+    c_host: HeapBuf<f64>,
+    epsilon_host: HeapBuf<f64>,
+    d_host: HeapBuf<f64>,
     /// With `[scf] follow_instability`, its Davidson, the pass's width
     /// found by `mem_budget`.
     follow: Option<Follow>,

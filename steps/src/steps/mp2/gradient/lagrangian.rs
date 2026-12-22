@@ -12,7 +12,7 @@
 //! `mp2_y_vv.npy`, `n_vir × n_vir`.
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::Lagrangian;
@@ -45,22 +45,22 @@ pub struct Mp2LagrangianStep;
 /// `P⁰_AO = C P⁰ Cᵀ` and `G = J − ½ K` over the fit. ℓ's frozen columns
 /// have no Y^vo term.
 pub struct Mp2LagrangianOutput {
-    lagrangian: HeapSlab<f64>,
-    p_occupied: HeapSlab<f64>,
-    p_ao: HeapSlab<f64>,
-    g_ao: HeapSlab<f64>,
-    y_oo: HeapSlab<f64>,
-    y_ov: HeapSlab<f64>,
-    y_vv: HeapSlab<f64>,
+    lagrangian: HeapBuf<f64>,
+    p_occupied: HeapBuf<f64>,
+    p_ao: HeapBuf<f64>,
+    g_ao: HeapBuf<f64>,
+    y_oo: HeapBuf<f64>,
+    y_ov: HeapBuf<f64>,
+    y_vv: HeapBuf<f64>,
     /// Y^vo, `n_vir × n_act`: ℓ's alone.
-    y_vo: HeapSlab<f64>,
+    y_vo: HeapBuf<f64>,
     /// Γ with its indices exchanged, `(Q, j, a)` at `Q + n_aux (j + n_act a)`,
     /// for Λᵛ's pass.
-    gamma_t: HeapSlab<f64>,
+    gamma_t: HeapBuf<f64>,
     /// Λ°, `n_ao × n_act`.
-    lambda_o: HeapSlab<f64>,
+    lambda_o: HeapBuf<f64>,
     /// Λᵛ, `n_ao × n_vir`.
-    lambda_v: HeapSlab<f64>,
+    lambda_v: HeapBuf<f64>,
     /// The aux batches Λ° and Λᵛ ran at.
     widths: [usize; 2],
 }
