@@ -6,7 +6,8 @@
 //! `b_occupied_virtual.npy`, B_ia, `n_aux × n_vir × n_occ` in Fortran
 //! order, the slab's bytes as they are, `n_occ` the active occupied
 //! orbitals; and `mp2_pairs.json`, `aux_batch_width`, the transform's aux
-//! batch, which a load reads.
+//! batch, which a load reads. The shape is the frozen count's, so a load
+//! under another `[mp2] frozen_core` is refused at setup for the shape.
 //!
 //! [`EriManager`]: crate::EriManager
 
