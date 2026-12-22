@@ -125,9 +125,10 @@ impl Cphf {
     /// which the caller lends to other work, and the solver for blocks of
     /// at most `block` columns, so `2 n o k + n² + 2 n_vir o` doubles of
     /// gpu0's device scratch then [`Pcg::new`]'s at `block` columns
-    /// (`docs/hessian.md`, "The atom batch's width", "The CPHF's column
-    /// block"). Its system takes no [`Product::Fitted`] of more than one
-    /// column, and no [`System::two_electron`] of more than one density.
+    /// (`docs/measured/hessian.md`, "The atom batch's width";
+    /// `docs/hessian.md`, "The CPHF's column block"). Its system takes no
+    /// [`Product::Fitted`] of more than one column, and no
+    /// [`System::two_electron`] of more than one density.
     #[requires(
         fits_i32!(n.checked_mul(n)) && fits_i32!(n.checked_mul(o).and_then(|no| no.checked_mul(k))),
         "a sum, and a block of k columns' left factors, fit a 32-bit index"

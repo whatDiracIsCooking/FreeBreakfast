@@ -663,7 +663,7 @@ single GPU.
   derivative J/K is the step it holds least for: a run of atoms builds
   only its own cells, but its kernel's launches cost the same however
   few cells they hold, so one atom a batch is 4.7× the widest at gly5 on
-  the RTX 3080 ([`hessian.md`](hessian.md), "The atom batch's width").
+  the RTX 3080 ([`measured/hessian.md`](measured/hessian.md), "The atom batch's width").
 - **No "what is left" in a width.** A width is a function of the step's
   own limit, so `mem_budget` stays local and order-free. What is left goes
   only to a claim on the remainder, which the final node grants after
@@ -688,7 +688,7 @@ single GPU.
   atoms builds only the cells it reads (#2428), but still launches every
   aux block, so a one-atom batch costs about a walk's launches once an
   atom, 4.7 times the widest at gly5 on the RTX 3080, down from 10.9
-  ([`hessian.md`](hessian.md), "The atom batch's width").
+  ([`measured/hessian.md`](measured/hessian.md), "The atom batch's width").
 - **A size fixed only by an earlier step's run is allocated at the bound
   `Dims` gives**: a screened pair count, the orbital count after dropping
   linear dependencies. B's pair count is the count in the tree's own pair

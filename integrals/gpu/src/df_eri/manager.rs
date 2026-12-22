@@ -1213,7 +1213,7 @@ impl EriManager {
     /// (`γ_Q` and `Σ_Q γ_Q B_Q`) and its `K` products into the sums: under
     /// `sync_stages` each ends in a sync of its stream, which also ends a
     /// batch's overlap of its upload with the last one's contraction
-    /// (`docs/hessian.md`, "One response pass by stage").
+    /// (`docs/measured/hessian.md`, "One response pass by stage").
     ///
     /// # The pass's ring
     ///

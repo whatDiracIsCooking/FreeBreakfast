@@ -1,7 +1,7 @@
 //! A probe (#2527), not a check: per-launch time and cell count of
 //! the three-center kernel families, one launch per class `(la, lb, lP)`,
 //! with each cell whole and with its record ranges split into sub-cells.
-//! Its tables are `docs/hessian.md`, "Deep contractions".
+//! Its tables are `docs/measured/hessian.md`, "Deep contractions".
 //!
 //! The families are the DF energy's B build (`ssperi3`,
 //! [`three_center_spherical_class`]), the gradient (`ssgeri3`,

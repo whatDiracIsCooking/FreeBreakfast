@@ -138,7 +138,7 @@ const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
 /// fp32 products while some column's `‖r‖` is above `ρ ‖b‖` and the
 /// tolerance. Under the CPHF's tolerance over a right-hand side's norm,
 /// so its fp32 phase ends on the tolerance, the cheapest switch
-/// (`docs/hessian.md`, "fp32 early sweeps").
+/// (`docs/measured/hessian.md`, "fp32 early sweeps").
 const FP32_UNTIL: f64 = 1e-7;
 
 /// A lockstep solve's tenants of the caller's scratch, for blocks of at

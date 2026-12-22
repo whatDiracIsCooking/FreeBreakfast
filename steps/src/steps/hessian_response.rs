@@ -364,7 +364,7 @@ impl HessianResponseOutput {
     /// than the batch, its coordinates and blocks (`docs/hessian.md`, "The
     /// CPHF's column block"); short of every atom, that a larger `[eri]
     /// mem_per_gpu` widens the batch and the value that holds every atom
-    /// in one (`docs/hessian.md`, "The atom batch's width"); and, where
+    /// in one (`docs/measured/hessian.md`, "The atom batch's width"); and, where
     /// `hessian_shell` holds `M¹` alone of the first
     /// derivatives, that the run builds S^x, T^x and V^x a batch at a time
     /// (`docs/hessian.md`, "The one-electron store"). The width is never
@@ -416,7 +416,7 @@ fn fitted_passes(config: &Config, request: &ResponseRequest) -> bool {
 /// ([`EriManager::jk_least`], each a left factor of `n_occ` columns with
 /// its own sum). So the buffer's staging is
 /// sized to the pass too, and a larger `[eri] mem_per_gpu` widens the
-/// batch (`docs/hessian.md`, "The atom batch's width").
+/// batch (`docs/measured/hessian.md`, "The atom batch's width").
 ///
 /// [`EriManager::new`]: crate::EriManager::new
 /// [`EriManager::jk_derivative_least`]: crate::EriManager::jk_derivative_least
@@ -451,7 +451,7 @@ pub(crate) fn batch_least(
 /// which the step refuses. The step demands this batch's least of the
 /// `eri` step, which makes the manager at it, so the two agree. The widest is the fastest: a response
 /// pass costs by its densities, not by itself, and the derivative J/K
-/// walks the aux atoms once a batch (`docs/hessian.md`, "The atom batch's
+/// walks the aux atoms once a batch (`docs/measured/hessian.md`, "The atom batch's
 /// width").
 ///
 /// [`EriManager::jk_densities`]: crate::EriManager::jk_densities

@@ -92,7 +92,7 @@ seven are 0.58-0.83x in Zn4 on both cards but 1.05-1.12x on the 3080 in
 ZnH2, where each has 200 cells or fewer, and keep SPAN, as does every
 class not timed. No cell count alone parts the two outcomes (`<4,4,7>`
 wins at Zn4's 160 cells, `<3,4,6>` loses at ZnH2's 200), so the form
-stays one a class. docs/hessian.md, "The kernels", has the tables.
+stays one a class. docs/measured/hessian.md, "The kernels", has the tables.
 `ssgeri3` / `ssxeri3` at `<4,4,7>` and `<4,4,8>` stay over
 2 GiB / 104,448 threads = 20,560 B in every form (FelizJueves#779), and
 fit the 3080's device margin since its floor became 4 GiB, 41,120 B
@@ -134,7 +134,7 @@ For a per-item `d2eri3` class with `la >= 1` or `lb = 0` that default now
 holds a second form in the same kernel, a record pair a lane where a cell
 is deep (FelizJueves's `d2eri3_pair_lane`, #2541), at 1.3-1.9x the stack:
 twenty such classes are over the target, up to `ssd2eri3<2,3,2>`'s
-16,816 B, by decision, for the speed (docs/hessian.md, "Deep
+16,816 B, by decision, for the speed (docs/measured/hessian.md, "Deep
 contractions").
 """
 
