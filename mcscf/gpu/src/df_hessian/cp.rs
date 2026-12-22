@@ -382,19 +382,24 @@ pub(crate) enum Mode<'m, 's> {
 }
 
 /// The cubic's λ^x in (λ_o, λ_c, Θ) and b^x's three stacks, the energy's
-/// rows, every coordinate's column.
+/// rows, every coordinate's column, and the equal-weight block's ℍ^x and
+/// φ^x ([`root_rotation::Block`]).
 pub(crate) struct Cubic<'s> {
     /// λ^x's parts, a coordinate a column.
     pub lambda: [&'s [f64]; 3],
     /// b^x over the pairs, the CI rows and the rotating pairs.
     pub b: [&'s mut [f64]; 3],
+    /// ℍ^x and φ^x, `R²` a coordinate each.
+    pub block: [&'s mut [f64]; 2],
 }
 
 /// [`cp_response_with`]'s body, or with `columns_only` [`cp_columns`]':
 /// the solve's pass, then of a state average its root's pass and terms
 /// unless the columns alone are asked for. In [`Mode::Cubic`], a state
 /// average's root at fixed weights: its pass first, b^x's covectors
-/// there, then the average's pass and z^x's solve on b^x.
+/// there with an equal pair's eq. bphi source and block
+/// ([`root_rotation::Tenants::block`]), then the average's pass and z^x's
+/// solve on b^x.
 #[allow(
     clippy::too_many_lines,
     reason = "the point's pieces, the solve, then a state average's root's terms"
@@ -597,14 +602,13 @@ pub(crate) fn cp_pass(
             let lambda = Columns::new((l_o, l_c, l_t), (count, dim * r), nx);
             cubic.b.iter_mut().for_each(|stack| stack.fill(0.0));
             let mut relaxed = relaxed.at_weights(at);
-            let into = Some(&mut cubic.b);
             sa.root_hessian(
                 held,
                 &mut relaxed,
                 (&lambda, out.columns),
                 (weights, at),
                 &mut [],
-                into,
+                Some(&mut cubic.b),
             )?;
             drop(relaxed);
             let z = z.as_ref().ok_or_else(|| {
@@ -614,10 +618,11 @@ pub(crate) fn cp_pass(
                 )
             })?;
             let [orbital, ci, theta] = stacks.root_rhs;
+            // Root I's own stacks, its Θ over the one-hot's rotating pairs.
             let rhs = Rhs {
                 orbital: &orbital[..n3 * count],
                 ci: &ci[..n3 * dim * r],
-                theta: &theta[..n3 * lambda.pairs],
+                theta: &theta[..n3 * rotating_pairs(one_hot).filter(|&p| p).count()],
                 weights: one_hot,
             };
             if let Some(first) = first.take() {
@@ -634,6 +639,34 @@ pub(crate) fn cp_pass(
                 &rhs,
                 (&mut [], &mut [], &mut []),
                 Some(&mut cubic.b),
+            )?;
+            // Eq. bphi at an equal pair holding root I, from F^I, ppaa, papa
+            // and the roots at the average's weights, which name the pairs.
+            let point = Point {
+                c,
+                h,
+                fock: &matrices,
+                integrals: (
+                    part(&into.ppaa, 0, m * m * a * a),
+                    part(&into.papa, 0, m * m * a * a),
+                ),
+                rdms: (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
+                roots: part(&vectors, 0, dim * r),
+                weights,
+            };
+            let root = one_hot.iter().position(|w| *w == 1.0).unwrap_or(0);
+            let [coupling, phi] = &mut cubic.block;
+            sa.rotation.block(
+                held,
+                strings,
+                &point,
+                (&energies[..r], root),
+                (&stacks.hamiltonian[..n3 * r * r], l_o),
+                &mut root_rotation::Block {
+                    coupling,
+                    phi,
+                    source: &mut cubic.b[0][..],
+                },
             )?;
         } else if let (Some(cubic), true) = (cubic.as_ref(), solving) {
             let [orbital, ci, theta] = &cubic.b;

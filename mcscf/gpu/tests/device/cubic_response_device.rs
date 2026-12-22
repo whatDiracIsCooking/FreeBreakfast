@@ -18,6 +18,11 @@
 //!   (its dense solve's residual against the exact operator), plus the
 //!   solve's bound `‖A⁻¹‖ τ` at τ = [`RESPONSE_TOLERANCE`]; every column's
 //!   unreduced residual under τ.
+//! - **At (0.5, 0.5), root 1, and (0.4, 0.4, 0.2), root 0**, one pair of
+//!   equal weights each, (0, 1): b^x and z^x as at unequal weights, b^x
+//!   with eq. bphi's source, and the block's ℍ^x against `block_h_x` and
+//!   φ^x_Is against `phi_x` within twice their error bars, ℍ^x's diagonal
+//!   with V_nn^x added back.
 //! - **State-specific** (`h2o_631g`, root 0): g_I = F = 0, so b^x and z^x
 //!   are zero, to 1e-10 of the largest element of G^x, the case's
 //!   right-hand sides, and no product is taken.
@@ -33,7 +38,7 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
-use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
@@ -517,10 +522,12 @@ impl Step<Run> for BodyS {
 }
 
 /// `casscf_cubic_response`'s z^x: b^x and z^x's three stacks, each
-/// column's products and residual, and the probe's ρ.
+/// column's products and residual, the block's ℍ^x and φ^x, and the
+/// probe's ρ.
 struct Zx {
     b: [Vec<f64>; 3],
     zx: [Vec<f64>; 3],
+    block: [Vec<f64>; 2],
     products: Vec<usize>,
     residuals: Vec<f64>,
     rho: f64,
@@ -571,6 +578,7 @@ impl Step<Run> for ZxS {
         Ok(Zx {
             b: lens.map(|len| vec![0.0; len]),
             zx: lens.map(|len| vec![0.0; len]),
+            block: [(); 2].map(|()| vec![0.0; n3 * s.job.weights.len().pow(2)]),
             products: vec![0; n3],
             residuals: vec![0.0; n3],
             rho: 0.0,
@@ -636,6 +644,7 @@ impl Step<Run> for ZxS {
         let Zx {
             b: [b_o, b_c, b_t],
             zx: [z_o, z_c, z_t],
+            block: [coupling, phi],
             products,
             residuals,
             rho,
@@ -652,6 +661,8 @@ impl Step<Run> for ZxS {
                 products,
                 residuals,
             },
+            coupling,
+            phi,
         };
         let lambda = [&l_o[..], &l_c[..], &l_t[..]];
         *rho = response::solve(
@@ -779,7 +790,10 @@ fn run(name: &str) -> Plan<Run> {
     let z = match orb("z") {
         Some(z_orb) => {
             let [z_o, z_c, _] = shared.tree((&z_orb, &ci("z"), &theta("z")), 1);
-            let every = theta("z");
+            // Every pair's Θ, zero where no pair rotates.
+            let every = Some(theta("z"))
+                .filter(|every| !every.is_empty())
+                .unwrap_or_else(|| vec![0.0; r * r]);
             let z_t = (0..r)
                 .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
                 .map(|(low, high)| every[high + r * low])
@@ -825,10 +839,10 @@ fn gap(a: &[f64], b: &[f64]) -> f64 {
         .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn b_and_zx_match_the_harness_at_unequal_weights() {
-    let plan = run("h2o_631g_sa2_unequal");
+/// b^x within twice its error bar, the CI rows by their singlet parts,
+/// and z^x within twice its error bar plus the solve's bound; every
+/// column's unreduced residual under τ.
+fn b_and_zx_match(plan: &Plan<Run>) {
     let (s, zx) = (&plan.bus().shared, plan.output(ZxS));
     let h = &s.job.harness;
     let n3 = 3 * s.n_atom();
@@ -876,6 +890,65 @@ fn b_and_zx_match_the_harness_at_unequal_weights() {
         worst <= RESPONSE_TOLERANCE,
         "z^x's unreduced residual {worst:.3e}"
     );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn b_and_zx_match_the_harness_at_unequal_weights() {
+    b_and_zx_match(&run("h2o_631g_sa2_unequal"));
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_block_b_and_zx_match_the_harness_at_equal_weights() {
+    for name in ["h2o_631g_sa2", "h2o_631g_sa3_mixed"] {
+        let plan = run(name);
+        let (s, zx) = (&plan.bus().shared, plan.output(ZxS));
+        let h = &s.job.harness;
+        let (n3, r, root) = (3 * s.n_atom(), s.job.weights.len(), s.job.root);
+        let block: Vec<usize> = (h["block"].as_array().expect("the block").iter())
+            .map(|s| s.as_u64().expect("a root") as usize)
+            .collect();
+        let others: Vec<usize> = block.iter().copied().filter(|&s| s != root).collect();
+        let array = |key: &str| {
+            let entry = &h["arrays"][key];
+            let bar = 2.0 * entry["error_bar"].as_f64().expect(key);
+            (read(entry["file"].as_str().expect(key)), bar)
+        };
+        let nuclear = nuclear_repulsion_gradient(&s.molecule);
+        let [coupling, phi] = &zx.block;
+        let (want, bar) = array("block_h_x");
+        let m = block.len();
+        let mut off = 0.0_f64;
+        for x in 0..n3 {
+            for (j, &t) in block.iter().enumerate() {
+                for (i, &u) in block.iter().enumerate() {
+                    let shift = if t == u { nuclear[x] } else { 0.0 };
+                    let got = coupling[u + r * (t + r * x)] + shift;
+                    off = off.max((got - want[i + m * (j + m * x)]).abs());
+                }
+            }
+        }
+        println!(
+            "{name} ℍ^x: off {off:.3e} of {:.3e}, bar {bar:.3e}",
+            largest(&want)
+        );
+        assert!(off <= bar, "{name} ℍ^x: off {off:.3e} past {bar:.3e}");
+        let (want, bar) = array("phi_x");
+        let mut off = 0.0_f64;
+        for x in 0..n3 {
+            for (k, &t) in others.iter().enumerate() {
+                let got = phi[t + r * (root + r * x)];
+                off = off.max((got - want[k + others.len() * x]).abs());
+            }
+        }
+        println!(
+            "{name} φ^x: off {off:.3e} of {:.3e}, bar {bar:.3e}",
+            largest(&want)
+        );
+        assert!(off <= bar, "{name} φ^x: off {off:.3e} past {bar:.3e}");
+        b_and_zx_match(&plan);
+    }
 }
 
 #[test]

@@ -100,7 +100,8 @@ pub struct Sa<'a> {
     walk: derivative::Tenants<'a>,
     op: third_derivative::Tenants<'a>,
     terms: sa_terms::Tenants<'a>,
-    rotation: root_rotation::Tenants<'a>,
+    /// The eliminated pairs' tenants, the cubic's block among their calls.
+    pub(crate) rotation: root_rotation::Tenants<'a>,
     m1: DeviceScratch<'a, f64>,
     z: DeviceScratch<'a, f64>,
     v: DeviceScratch<'a, f64>,

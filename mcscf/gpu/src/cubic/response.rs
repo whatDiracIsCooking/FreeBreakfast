@@ -16,8 +16,11 @@
 //! λ^x was solved. State-specific, `g_I = F = 0`: z = z^x = 0 and no
 //! solve.
 //!
-//! At fixed, distinct weights; an eliminated pair's `b^x` source (eq.
-//! bphi) and dynamic weights (eq. bdw) are refused.
+//! At fixed weights. A pair of equal weights holding root I adds eq.
+//! bphi's `2 Σ_s φ^x_Is ∇_λ H_Is` to b^x before the solve
+//! ([`crate::root_rotation::Tenants::block`], "Root rotations"), and
+//! leaves the block's ℍ^x and φ^x for eq. elim. Dynamic weights (eq. bdw)
+//! are refused.
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -26,17 +29,24 @@ use fb_core_gpu::budget::Lease;
 use fb_core_gpu::flow::Held;
 
 use crate::df_hessian::{CpInputs, CpOutput, CpTenants, Cubic, Mode, cp_pass};
-use crate::zvector::{Lambda, rotating_pairs};
+use crate::root_rotation::gaps;
+use crate::zvector::Lambda;
 
 /// What [`solve`] writes, every coordinate's column: b^x in the energy's
 /// rows, over the pairs, the CI rows (`R L`) and the rotating pairs, as
-/// [`crate::derivative::Stacks`] holds a right-hand side; and z^x in the
-/// solve's, with each column's products and unreduced residual.
+/// [`crate::derivative::Stacks`] holds a right-hand side; z^x in the
+/// solve's, with each column's products and unreduced residual; and the
+/// equal-weight block's ℍ^x and φ^x, `R²` a coordinate each in
+/// [`crate::root_rotation::Block`]'s layouts, zero but on its pairs.
 pub struct Response<'s> {
     /// b^x's three stacks.
     pub b: [&'s mut [f64]; 3],
     /// z^x.
     pub zx: Lambda<'s>,
+    /// ℍ^x over the block.
+    pub coupling: &'s mut [f64],
+    /// φ^x.
+    pub phi: &'s mut [f64],
 }
 
 /// b^x and z^x (the module's) for the CP columns `lambda` (λ_o, λ_c, Θ as
@@ -51,7 +61,9 @@ pub struct Response<'s> {
 /// L_xλ.
 ///
 /// # Errors
-/// `Unsupported` for dynamic weights or a pair of equal weights;
+/// `Unsupported` for dynamic weights; `Numerical` for a pair of equal
+/// weights under 1e-8 hartree apart, before any device work, or mixing
+/// above 1 per bohr, naming the pair and the coordinate;
 /// `InvalidConfig` at a state average with no z; the point's, the terms'
 /// and [`crate::zvector::BlockTenants::solve`]'s failures, the unreduced
 /// residual's `Divergence` among them.
@@ -66,6 +78,11 @@ pub struct Response<'s> {
         && eq!(out.b[2].len(), out.zx.theta.len()),
     "λ^x, b^x and z^x a column a coordinate, in the same parts"
 )]
+#[debug_requires(
+    eq!(out.coupling.len(), 3 * x.n_atom * x.weights.len().pow(2))
+        && eq!(out.phi.len(), out.coupling.len()),
+    "ℍ^x and φ^x are R² a coordinate"
+)]
 pub fn solve(
     x: CpInputs<'_>,
     (lambda, k): ([&[f64]; 3], usize),
@@ -75,6 +92,8 @@ pub fn solve(
     out: &mut Response<'_>,
 ) -> Result<f64> {
     let weights = x.weights;
+    out.coupling.fill(0.0);
+    out.phi.fill(0.0);
     if weights.len() == 1 {
         out.b.iter_mut().for_each(|stack| stack.fill(0.0));
         let zx = &mut out.zx;
@@ -90,13 +109,13 @@ pub fn solve(
             "the CASSCF cubic's z^x at dynamic weights (eq. bdw) is not built",
         ));
     }
-    if rotating_pairs(weights).any(|rotates| !rotates) {
-        return Err(Error::unsupported(format!(
-            "the CASSCF cubic's z^x beside a pair of equal weights (eq. bphi) is not built: \
-             weights {weights:?}"
-        )));
-    }
-    let Response { b, zx } = out;
+    gaps(weights, &x.energies[..weights.len()])?; // before any device work
+    let Response {
+        b,
+        zx,
+        coupling,
+        phi,
+    } = out;
     let mut rho = 0.0;
     let mut into = CpOutput {
         lambda_orbital: &mut *zx.orbital,
@@ -117,6 +136,7 @@ pub fn solve(
     let mut cubic = Cubic {
         lambda,
         b: [&mut **b_o, &mut **b_c, &mut **b_t],
+        block: [&mut **coupling, &mut **phi],
     };
     cp_pass(x, held, t, first, &mut into, Mode::Cubic(&mut cubic))?;
     Ok(rho)
