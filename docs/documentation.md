@@ -149,8 +149,11 @@ Each fact has one home, and these rules say which.
   commit, and not spec. A design page keeps only a number a decision
   still in force rests on, with a link to its entry.
 - **A page has a word budget.** Each page under `docs/` but
-  `docs/measured/` is to have a count in `docs/word_budget.toml`, raised
-  by hand in the PR that needs the words; it is not built.
+  `docs/measured/` has a count in `docs/word_budget.toml`, its `wc -w`
+  rounded up to the next 100 when it is set. A PR that needs more words
+  raises the line by hand, a diff its reviewer accepts or refuses; a page
+  over its count fails, a new page with no line fails, and so does one
+  100 words and more than 5% under, until its line is lowered.
 - **`docs/` never links into `.claude`.** `docs/` is the design and its
   rules; how an agent goes about a task is `.claude`'s, which cites
   `docs/`, never the reverse.

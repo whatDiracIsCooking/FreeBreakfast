@@ -1,0 +1,55 @@
+# Each page under docs/ but measured/ and its word budget: its
+# `LC_ALL=C.UTF-8 wc -w` rounded up to the next 100, raised by hand in the PR
+# that needs the words (documentation.md, "What a comment and a page hold";
+# doc_check/tests/word_budget.rs).
+
+"build.md" = 2600
+"casscf.md" = 5400
+"casscf_gradient.md" = 5300
+"casscf_hessian.md" = 9100
+"ccsd.md" = 4400
+"ccsd_gradient.md" = 4900
+"conventional_eri.md" = 3300
+"crates.md" = 1100
+"crates/basis.md" = 300
+"crates/cc.md" = 200
+"crates/core.md" = 400
+"crates/integrals.md" = 300
+"crates/mcscf.md" = 200
+"crates/mp2.md" = 200
+"crates/scf.md" = 300
+"crates/steps.md" = 200
+"cubic.md" = 7400
+"derivatives.md" = 3400
+"design.md" = 4100
+"diagnostics.md" = 4600
+"documentation.md" = 4500
+"eom_ccsd.md" = 5300
+"examples.md" = 900
+"gpu-vm.md" = 1700
+"gpu_layer.md" = 12000
+"gradient.md" = 5400
+"hessian.md" = 16500
+"memory.md" = 11400
+"mp2.md" = 2300
+"mp2_gradient.md" = 5300
+"mp2_hessian.md" = 5700
+"nevpt2.md" = 6800
+"nevpt2_gradient.md" = 10900
+"nevpt2_hessian.md" = 13400
+"programming_model.md" = 3500
+"rasscf.md" = 5100
+"rules.md" = 1000
+"rules/cc.md" = 1700
+"rules/core.md" = 7900
+"rules/devtools.md" = 2700
+"rules/integrals.md" = 700
+"rules/mcscf.md" = 4400
+"rules/mp2.md" = 1700
+"rules/nevpt2.md" = 5400
+"rules/scf.md" = 2700
+"rules/steps.md" = 4800
+"step.md" = 9900
+"step_files.md" = 6300
+"style.md" = 2000
+"testing.md" = 31600
