@@ -41,6 +41,10 @@ path = "src/bin/inner_block.rs"
 name = "carried"
 path = "src/bin/carried.rs"
 
+[[bin]]
+name = "casscf_start"
+path = "src/bin/casscf_start.rs"
+
 [dependencies]
 # The molecule and the two bases, placed as fb-steps places them; the
 # metric and the one-electron integrals on the host.
