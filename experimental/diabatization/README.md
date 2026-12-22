@@ -119,3 +119,28 @@ half turn; for two states `Σ K_01 dt = Δθ` within 1e-12 at a resolved step an
 at five times a seeded spike's width, and `K_01` within the central
 difference's `h²/24 · max|θ'''|` of `θ̇` at the midpoint; the batch on a
 1-thread and a 4-thread pool identical.
+
+## The PPP chain (`chain`, #4998)
+
+A test system with no integrals: the open Pariser-Parr-Pople (or Hubbard)
+chain of `n` = 2, 4, 6, 8 sites at half filling and `S_z = 0`, by exact
+diagonalization (`note.md` §8). faer (default features off, `Par::Seq`)
+does the dense symmetric eigendecomposition.
+
+| Item | What |
+|---|---|
+| `Chain` | `n`, `t`, `δ`, `U`, `ε` (one per site), `Coulomb::Hubbard` or `Coulomb::Ohno { positions }` (eV and Å); `Chain::hubbard`, `Chain::ohno`, `polyene_positions(n, r_even, r_odd)` |
+| `Model::new` | the model: refused (`ChainError`) for odd or out-of-range `n`, a wrong `ε` or position count, a non-finite parameter, two sites at one point |
+| `Basis` | the determinants as (α string, β string) bit words: `dim`, `determinant(i)`, `index(α, β)`, `occupation(i, K)`, `is_covalent(i)` |
+| `Model::apply`, `Model::dense` | `H v` and the dense `H`, a determinant's row at a time on the caller's `rayon::ThreadPool`, collected by index |
+| `Model::lowest` | the lowest `count` states (`States`: energies, vectors over the determinants, `Labels`), degenerate levels turned to eigenstates of `S²`, `J` and the inversion |
+| `Labels` | `⟨S²⟩` and `S`, the inversion and particle-hole (`J`) parities where the model has them, and `Character::Covalent` (`+`) or `Ionic` (`−`), `J·(−1)^S` |
+| `Model::site_populations`, `Model::fragment_populations` | `⟨A|N_K|B⟩` per site, or per fragment (a list of sites), as a `Stack` with unit weights |
+
+Checked: the two-site singlets and triplet against the closed form within
+1e-12; `⟨A|N_K|A⟩` against a central difference of `E_A` in `ε_K`
+(h = 1e-4) within 1e-8 at `n` = 4 and 6; every state's populations 1
+within 1e-10 at `ε = 0`; `apply` against `dense · v` within 1e-13, and
+both identical on 1 and 4 threads; ionic states with no covalent weight;
+the `n` = 8 chain (4900 determinants) by hand in release
+(`cargo test --release -- --ignored`).

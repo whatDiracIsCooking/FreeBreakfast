@@ -8,6 +8,7 @@
 //! from the tree's device-free crates. The working equations are in
 //! `note.md`.
 
+pub mod chain;
 pub mod functional;
 pub mod molecule;
 pub mod track;
