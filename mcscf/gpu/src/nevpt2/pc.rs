@@ -122,7 +122,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
     syevd_lwork,
 };
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{BlockSource, Counts, ExtBlock, slab};
@@ -1266,6 +1266,7 @@ where
         let (mut bt1, mut region) = split_at_mut(&mut rest, slots * d * n1);
 
         make_all(gpu, n, built, &inputs, !own, &mut made, &mut region)?;
+        let solve = scope!(info, "solve");
         let ket = {
             let made = part(&made, 0, made_len);
             let get = |which: Intermediate| intermediate(built, n, &made, which);
@@ -1287,6 +1288,7 @@ where
                 }
             }
         };
+        solve.end([gpu.stream()])?;
         let m = match &ket {
             Ket::Own(solved) => solved.lambda.len(),
             Ket::Of(_, m) => *m,
