@@ -77,6 +77,7 @@ mod one_electron_hessian_device;
 mod open_localization_device;
 mod orbital_signs_device;
 mod orthogonalizer_metric_files_device;
+mod population_device;
 mod qd_nevpt2_dw_term_p_device;
 mod qd_nevpt2_eigenvector_device;
 mod qd_nevpt2_gradient_and_nac_device;

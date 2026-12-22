@@ -177,6 +177,7 @@ pub use steps::overlap::{OverlapOutput, OverlapStep};
 pub use steps::scf::localization::options::{LocalizationMode, LocalizationTable};
 pub use steps::scf::localization::{LocalizationOutput, LocalizationStep, livvo::Livvo};
 pub use steps::scf::options::ScfTable;
+pub use steps::scf::population::{PopulationOutput, PopulationStep, PopulationTable};
 pub use steps::scf::stability::options::{StabilityKind, StabilityTable};
 pub use steps::scf::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 pub use steps::scf::{ScfOutput, ScfStep};
@@ -264,7 +265,8 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// rules"), and the flat property tables among them, which name their
 /// target by the run's method ([`Config::method`]). With no method table
 /// every table present is a request. With one, the method's energy, each
-/// bound step's dotted table (`[scf.localization]`, `[scf.stability]`)
+/// bound step's dotted table (`[scf.localization]`, `[scf.population]`,
+/// `[scf.stability]`)
 /// and each flat property table's target, the run's method's:
 /// the property's row of the run's method, [`Gradient<Scf>`](Gradient),
 /// `Gradient<Mp2>`, `Gradient<Ccsd>` or `Gradient<Casscf>` for

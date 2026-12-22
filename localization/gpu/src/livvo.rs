@@ -343,7 +343,8 @@ mod tests {
             .primitive_normalized()
             .place(&m)
             .unwrap();
-        Minimal::new(fb_io::basis::resolve_basis("minao")?, &m, &basis, n_alpha)
+        let stamp = fb_io::basis::resolve_basis("minao")?;
+        Minimal::new(stamp, &m, &basis, n_alpha, "[scf.localization]")
     }
 
     /// More occupied orbitals than MINAO's functions are refused at

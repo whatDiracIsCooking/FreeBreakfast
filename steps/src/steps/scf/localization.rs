@@ -177,18 +177,22 @@ impl LocalizationOutput {
 }
 
 /// MINAO over the run's molecule, beside its basis ([`Minimal::new`]),
-/// read by name from the compiled-in table.
+/// read by name from the compiled-in table, its refusals naming `table`.
 ///
 /// # Errors
 /// MINAO's resolution's, and [`Minimal::new`]'s refusals.
-fn place_minimal(shared: &Shared) -> Result<Minimal> {
+pub(crate) fn place_minimal(shared: &Shared, table: &str) -> Result<Minimal> {
     let stamp = fb_io::basis::resolve_basis("minao")?;
-    Minimal::new(stamp, &shared.molecule, &shared.basis, shared.dims.n_alpha)
+    let (molecule, basis) = (&shared.molecule, &shared.basis);
+    Minimal::new(stamp, molecule, basis, shared.dims.n_alpha, table)
 }
+
+/// The localization's caller name in MINAO's refusals.
+const IBO: &str = "[scf.localization] (mode = \"ibo\" or livvo)";
 
 /// The IAOs' inverse square roots, `fb_recipes::inverse_sqrt` at the
 /// orthogonalizer's floor, as [`intrinsic_atomic_orbitals`] takes them.
-fn inverse_sqrt(gpu: &GpuResources, values: &mut PartMut<'_, f64>) -> Status {
+pub(crate) fn inverse_sqrt(gpu: &GpuResources, values: &mut PartMut<'_, f64>) -> Status {
     fb_recipes::inverse_sqrt(gpu, values, fb_scf::EIGENVALUE_FLOOR)
 }
 
@@ -216,7 +220,7 @@ impl Step<MainBus> for LocalizationStep {
         let n = dims.n_ao;
         let options = shared.options::<Self>();
         let ibo = options.mode == options::LocalizationMode::Ibo || options.livvo;
-        let minimal = ibo.then(|| place_minimal(shared)).transpose()?;
+        let minimal = ibo.then(|| place_minimal(shared, IBO)).transpose()?;
         let (mut dev, mut pin) = (Layout::new(), Layout::new());
         let mut lwork = 0;
         if let Some(minimal) = &minimal {
@@ -573,7 +577,7 @@ pub(crate) mod tests {
             let (n, m) = (dims.n_ao, dims.n_beta);
             let options = shared.options::<LocalizationStep>();
             let ibo = options.mode == options::LocalizationMode::Ibo || options.livvo;
-            let minimal = ibo.then(|| place_minimal(shared)).transpose()?;
+            let minimal = ibo.then(|| place_minimal(shared, IBO)).transpose()?;
             let mm = minimal.as_ref().map_or(0, Minimal::n);
             let lwork = syevd_lwork([m, mm, mm.saturating_sub(m)], |r| {
                 shared.syevd_lwork(budget, r)
@@ -920,17 +924,21 @@ pub(crate) mod tests {
                             .map(|k| (gram[k] - f64::from(u8::from(k % (m + 1) == 0))).abs())
                             .fold(0.0, f64::max);
                         let offsets = offsets(minimal, shared.dims.n_atom);
-                        let q = populations(&out.c_iao, mm, &offsets);
-                        let charges: Vec<f64> = shared
-                            .molecule
-                            .atoms()
-                            .iter()
-                            .enumerate()
-                            .map(|(a, atom)| {
-                                let z = fb_basis::molecule::nuclear_charge(atom);
-                                f64::from(z) - 2.0 * q.iter().map(|row| row[a]).sum::<f64>()
-                            })
-                            .collect();
+                        // The closed shell's charges, by the population step's sums.
+                        let mut q = [(); 4].map(|()| vec![0.0; shared.dims.n_atom]);
+                        let [alpha, beta, charges, spin] = &mut q;
+                        fb_localization::population::populations(
+                            (&shared.molecule, &minimal.basis),
+                            &out.c_iao,
+                            (m, m),
+                            fb_localization::population::Populations {
+                                alpha,
+                                beta,
+                                charges,
+                                spin,
+                            },
+                        );
+                        let [_, _, charges, _] = q;
                         // U = Cᵀ S C_local, the localized C_IAO = C_IAO U.
                         let u = mul(&c, &mul(&s, &out.c_host, (n, n, m), false), (m, n, m), true);
                         let local = mul(&out.c_iao, &u, (mm, m, m), false);

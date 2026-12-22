@@ -72,25 +72,27 @@ pub struct Minimal {
 impl Minimal {
     /// MINAO (`stamp`, as read by name) over `molecule`,
     /// primitive-normalized as the run's `basis` is, beside it for their
-    /// overlap, at `n_alpha` occupied orbitals.
+    /// overlap, at `n_alpha` occupied orbitals, for the caller `table`,
+    /// which its refusals name (`[scf.population]`).
     ///
     /// # Errors
-    /// `Unsupported`, under `mode = "ibo"` or `livvo`, naming the first element MINAO does not carry
-    /// (potassium, and everything past krypton), or with more occupied
-    /// orbitals than MINAO functions; `stamp`'s placement's.
+    /// `Unsupported`, naming `table` and the first element MINAO does not
+    /// carry (potassium, and everything past krypton), or with more
+    /// occupied orbitals than MINAO functions; `stamp`'s placement's.
     pub fn new(
         stamp: BasisStamp,
         molecule: &Molecule,
         basis: &BasisSet,
         n_alpha: usize,
+        table: &str,
     ) -> Result<Minimal> {
         let stamp = stamp.primitive_normalized();
         for atom in molecule.atoms() {
             let z = fb_basis::molecule::nuclear_charge(atom);
             if stamp.shells_for(z).is_none() {
                 return Err(Error::unsupported(format!(
-                    "[scf.localization] (mode = \"ibo\" or livvo): MINAO carries no {} (Z = {z}), \
-                     so its intrinsic atomic orbitals cannot be built",
+                    "{table}: MINAO carries no {} (Z = {z}), so its intrinsic atomic orbitals \
+                     cannot be built",
                     atom.element.symbol()
                 )));
             }
@@ -99,8 +101,7 @@ impl Minimal {
         let m = minao.nao_sphe() as usize;
         if n_alpha > m {
             return Err(Error::unsupported(format!(
-                "[scf.localization] (mode = \"ibo\" or livvo): {n_alpha} occupied orbitals, more than MINAO's \
-                 {m} functions span"
+                "{table}: {n_alpha} occupied orbitals, more than MINAO's {m} functions span"
             )));
         }
         let shells = basis.shells().iter().chain(minao.shells());
