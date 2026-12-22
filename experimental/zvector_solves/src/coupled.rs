@@ -23,6 +23,14 @@
 //!   unreduced residual in the solve's coordinates, whose CI rows are the
 //!   energy's over `2 w_r`, is at or under the tolerance. No inner
 //!   tolerance: the product solves nothing.
+//! - **A block of columns** (#4801): one `apply_coupled` at k an
+//!   iteration over the columns still above their stops, each column its
+//!   own recurrence (no shared Krylov space, no deflation), a converged
+//!   one leaving the products. `fb_recipes::pcg` stops every column at
+//!   one tolerance, so each column's −b is scaled by the tightest stop
+//!   over its own: the system is linear and the PCG starts from zero, so
+//!   the scaled column's iterates are its own scaled, and its λ and
+//!   residual are scaled back.
 //! - **The probe** is the baseline's (`zvector::Tenants::probe`), taken
 //!   once a point before the coupled solves.
 //!
@@ -74,8 +82,9 @@ const RING: usize = 2;
 /// The seeds of the random rows: column 1's CI rows, column 3's orbital
 /// and CI rows (the harness's, so the columns are its).
 const SEEDS: [u64; 3] = [4797, 4798, 4799];
-/// The columns one coupled solve takes: one here, the layout's k.
-pub const BLOCK: usize = 1;
+/// The columns one coupled solve takes at most, the layout's k: a
+/// point's three.
+pub const BLOCK: usize = 3;
 /// The coupled PCG's sweeps at most: its product is about a J/K pass, and
 /// it takes more of them than the PCG on H̃.
 const MAX_SWEEPS: usize = 1000;
@@ -97,13 +106,17 @@ pub struct Coupled {
     /// λ_o over the pairs and λ_c a root's full layout a root, off every
     /// root, a column.
     pub lambda: Vec<(Vec<f64>, Vec<f64>)>,
-    /// The PCG's true residual a column, in the energy's rows, and its stop.
+    /// The PCG's true residual a column, in the energy's rows, and the
+    /// tightest column's stop, the PCG's.
     pub residuals: Vec<f64>,
     pub stop: f64,
+    /// Each column's stop.
+    pub stops: Vec<f64>,
     /// The PCG's sweeps, and the columns of the coupled product applied,
-    /// its closing product's among them.
+    /// its closing product's among them, in all and a column.
     pub sweeps: usize,
     pub products: usize,
+    pub column_products: Vec<usize>,
     /// The sigmas: two a root a column of the product (H₀ − E_r on δ_r and
     /// H′(x) on c_r), counted by the product's structure.
     pub sigmas: usize,
@@ -265,6 +278,9 @@ pub struct Shared {
     h: Vec<f64>,
     e_nuc: f64,
     point: Point,
+    /// The coupled solves' block sizes, a pass over the three columns
+    /// each.
+    blocks: Vec<usize>,
     alpha: StringSet,
     beta: StringSet,
 }
@@ -859,7 +875,8 @@ impl Step<Run> for PointS {
             out.solved.push(solved);
         }
 
-        // The probe once, then the coupled solves, a column a call.
+        // The probe once, then the coupled solves: a pass over the three
+        // columns a block size, in blocks of it.
         let mut probe = probe.carve(lease);
         let before = (relaxed.counts(), manager.passes());
         let waits = fb_core_gpu::device::sync_meter().0;
@@ -877,15 +894,23 @@ impl Step<Run> for PointS {
         let mut solver = pcg.carve(lease);
         let [x_o, x_c, y_o, y_c] = &mut out.check;
         let [b, x, inverse, overlap] = &mut out.system;
-        for column in &out.columns {
+        for columns in (s.blocks.iter()).flat_map(|&k| out.columns.chunks(k)) {
             let coupled;
             (coupled, staging) = solve(
                 &mut solver,
                 held,
                 (&mut relaxed, manager),
                 (&out.roots, &p.ci, &p.weights, &*inverse),
-                std::slice::from_ref(column),
-                [b, x, x_o, x_c, y_o, y_c, overlap],
+                columns,
+                [
+                    &mut *b,
+                    &mut *x,
+                    &mut *x_o,
+                    &mut *x_c,
+                    &mut *y_o,
+                    &mut *y_c,
+                    &mut *overlap,
+                ],
                 staging,
             )?;
             out.coupled.push(coupled);
@@ -970,7 +995,8 @@ fn project(
 
 /// The coupled solve of a block of at most [`BLOCK`] columns (the
 /// module's doc): `A λ = −b` over (x, δ) in the energy's rows by one
-/// `fb_recipes::pcg` from zero, its product `apply_coupled` with every δ_r
+/// `fb_recipes::pcg` from zero, each column's −b scaled by the tightest
+/// stop over its own, its product `apply_coupled` with every δ_r
 /// projected off every root before and after it and root r's CI rows
 /// scaled by `2 w_r`, preconditioned by `inverse` (`count + R L`), to the
 /// module's stop. C is `roots`, on the device and on the host, at
@@ -1002,17 +1028,19 @@ pub fn solve(
     let (count, rows) = (columns[0].orbital.len(), columns[0].ci.len());
     let r = weights.len();
     let (l, order) = (rows / r, count + rows);
-    let minus: Vec<f64> = (columns.iter())
-        .flat_map(|c| c.orbital.iter().chain(&c.ci).map(|v| -v))
+    let rows_scale = weights.iter().fold(1.0_f64, |s, w| s.min(2.0 * w));
+    let stops: Vec<f64> = columns.iter().map(|c| c.tolerance * rows_scale).collect();
+    let stop = stops.iter().copied().fold(f64::INFINITY, f64::min);
+    // Column j's −b at stop / stop_j: the PCG's one tolerance is then
+    // column j's stop in its own scale (1 at k = 1).
+    let scales: Vec<f64> = stops.iter().map(|s| stop / s).collect();
+    let minus: Vec<f64> = (columns.iter().zip(&scales))
+        .flat_map(|(c, f)| c.orbital.iter().chain(&c.ci).map(move |v| -v * f))
         .collect();
     staging = upload(held, &minus, b, staging)?;
-    let stop = columns
-        .iter()
-        .map(|c| c.tolerance)
-        .fold(f64::INFINITY, f64::min)
-        * weights.iter().fold(1.0_f64, |s, w| s.min(2.0 * w));
 
     let mut products = 0;
+    let mut column_products = vec![0; k];
     let before = manager.passes();
     let waits = fb_core_gpu::device::sync_meter().0;
     RITZ_LINES.lock().unwrap().clear();
@@ -1025,6 +1053,7 @@ pub fn solve(
      -> Status {
         let k = active.len();
         products += k;
+        active.iter().for_each(|&j| column_products[j] += 1);
         let (ni, ci, ri, ki) = (order as i32, count as i32, rows as i32, k as i32);
         let gpu = held.gpu(0);
         // The block's x_o and δ out of the gathered columns, δ off the roots.
@@ -1089,8 +1118,9 @@ pub fn solve(
     let sweeps = sweeps?;
     let (solution, back) = download(held, x, order * k, staging)?;
     let seconds = start.elapsed().as_secs_f64();
-    let lambda = (solution.chunks(order))
-        .map(|column| {
+    let lambda = (solution.chunks(order).zip(&scales))
+        .map(|(column, f)| {
+            let column: Vec<f64> = column.iter().map(|v| v / f).collect();
             let (o, c) = column.split_at(count);
             let mut c = c.to_vec();
             for block in c.chunks_mut(l) {
@@ -1104,12 +1134,15 @@ pub fn solve(
             (o.to_vec(), c)
         })
         .collect();
+    residuals.iter_mut().zip(&scales).for_each(|(r, f)| *r /= f);
     let coupled = Coupled {
         lambda,
         residuals,
         stop,
+        stops,
         sweeps,
         products,
+        column_products,
         sigmas: 2 * r * products,
         passes: manager.passes() - before,
         waits: fb_core_gpu::device::sync_meter().0 - waits,
@@ -1169,14 +1202,34 @@ pub fn baseline(
 
 /// `point`'s H̃ built on gpu0, its three columns solved by the baseline,
 /// the probe taken once and the three solved again by the coupled PCG,
-/// and every λ checked, in one plan (the module's).
+/// one call a column, and every λ checked, in one plan (the module's).
 ///
 /// # Errors
-/// The bases', the caps', the plan's budget and execution.
+/// [`run_blocks`]'.
+///
+/// # Panics
+/// [`run_blocks`]'.
+pub fn run(point: &Point) -> Result<Results> {
+    run_blocks(point, &[1])
+}
+
+/// [`run`] with a pass of the coupled solves over the three columns for
+/// each of `blocks`, in calls of that many columns (the last call takes
+/// what is left): `Results::coupled` holds the calls in order, and
+/// `Results::residuals.1` three residuals a pass.
+///
+/// # Errors
+/// A block size outside 1 to [`BLOCK`], the bases', the caps', the plan's
+/// budget and execution.
 ///
 /// # Panics
 /// If the runtime's library mismatches.
-pub fn run(point: &Point) -> Result<Results> {
+pub fn run_blocks(point: &Point, blocks: &[usize]) -> Result<Results> {
+    if let Some(k) = blocks.iter().find(|&&k| k == 0 || k > BLOCK) {
+        return Err(Error::config(format!(
+            "a coupled block takes 1 to {BLOCK} columns, not {k}"
+        )));
+    }
     fb_core_gpu::check_library().map_err(Error::config)?;
     let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&point.molecule);
     let basis = place(fb_io::basis::resolve_basis("cc-pvdz")?)?;
@@ -1219,6 +1272,7 @@ pub fn run(point: &Point) -> Result<Results> {
             h,
             e_nuc,
             point: point.clone(),
+            blocks: blocks.to_vec(),
             alpha,
             beta,
         },
