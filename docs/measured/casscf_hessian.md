@@ -230,3 +230,18 @@ derivative again in runs of two atoms:
 The Hessians agree to 5.3e-10 in an element (the largest 1.65), the
 frequencies the same 60, −269.89 to 3620.07 cm⁻¹. The 3080's host loops
 took about half the A6000 box's, so the change saves less here.
+
+## The state average's derivative in wider runs
+
+2026-12-22, the RTX 3080 (sm_86, 10 GB, CUDA), the release binary before
+and after #4484 (PR #4763), one run each. The case is decapentaene
+CAS(6,6), two roots at (0.7, 0.3), root 1's Hessian, cc-pVDZ /
+cc-pVDZ-JKFIT. The state average's derivative run, two of the 22 atoms
+in "The derivative walk" above, is nine after it.
+
+| | before | after |
+|---|---|---|
+| Derivative run | 2 of 22 atoms | 9 of 22 atoms |
+| `df_hessian` | 104.5 s | 81.7 s |
+| `casscf_hessian_response` | 148.5 s | 142.8 s |
+| Execute mode | 272.3 s | 243.9 s |
