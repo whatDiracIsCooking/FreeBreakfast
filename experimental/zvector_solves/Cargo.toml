@@ -9,6 +9,10 @@ description = "The harness the Z-vector solve prototypes run in: converged state
 name = "baseline"
 path = "src/bin/baseline.rs"
 
+[[bin]]
+name = "coupled"
+path = "src/bin/coupled.rs"
+
 [dependencies]
 # The molecule and the two bases, placed as fb-steps places them; the
 # metric and the one-electron integrals on the host.
@@ -26,6 +30,8 @@ fb-integrals = { path = "../../integrals/gpu" }
 fb-io = { path = "../../io" }
 # The Fock, H, H̃, the coupling's right-hand side and the block solve.
 fb-mcscf = { path = "../../mcscf/gpu" }
+# The coupled solve's PCG and its Ritz values.
+fb-recipes = { path = "../../recipes/gpu" }
 # The converged point: a [casscf] run through the step layer.
 fb-steps = { path = "../../steps" }
 # The probe column's products, said at debug.

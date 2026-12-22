@@ -13,6 +13,7 @@ passes and host waits.
 | File | Issue | What |
 |---|---|---|
 | [`baseline.md`](baseline.md) | #4797 | Today's three solves a point, and the harness |
+| [`coupled.md`](coupled.md) | #4799 | The coupled orbital–CI PCG over (x, δ) beside the baseline |
 
 ## The harness (`src/lib.rs`)
 
@@ -102,3 +103,22 @@ default it is a fresh directory under the system's temporary one, and each
 point's directory in it must not exist yet. The binary prints
 `baseline.md`'s tables and one `acceptance:` line a column, and it exits 1
 if a column's residual is over its tolerance.
+
+## The coupled PCG (`src/coupled.rs`, `coupled`, #4799)
+
+`coupled::solve` finds a block of columns' multipliers with one
+`fb_recipes::pcg` over the unreduced system in (x, δ). Its product is
+`apply_coupled`, a product of H and two sigmas a root with no inner CI
+solve. It works in the energy's rows (root r's CI rows at `2 w_r`), with
+every δ_r projected off every root before and after each product. The
+preconditioner is block diagonal: `1 / diag(H)` over the pairs and
+`1 / (2 w_r max(|diag(H₀) − E_r|, 1e-3))` over the CI rows. It stops on
+the PCG's true residual at the tolerance times `min(1, min_r 2 w_r)`. The
+probe is taken once a point, and weights that rotate a pair are refused.
+The module carries its own copy of the harness's bus, which keeps its
+pieces private. That copy adds the probe, the solve's tenants and a
+logger that also takes `fb_recipes::pcg`'s Ritz values. The `coupled`
+binary runs both solves in one plan a point, and is built and run as
+`baseline` is. It prints `coupled.md`'s tables and one `acceptance:`
+line a coupled column, and it exits 1 if a column's residual is over
+its tolerance.
