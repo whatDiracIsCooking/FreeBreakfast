@@ -25,7 +25,7 @@ Everything below is one of four kinds:
 
 Copyright (c) 2020 The Molecular Sciences Software Institute, Virginia Tech
 
-Twelve of the thirteen documents in `data/basis/` are Basis Set Exchange JSON,
+Eighteen of the nineteen documents in `data/basis/` are Basis Set Exchange JSON,
 downloaded by `tools/basis/bse_download.py` from
 <https://www.basissetexchange.org/> and compiled into the binary:
 
@@ -35,20 +35,27 @@ downloaded by `tools/basis/bse_download.py` from
 | `6-31g.json` | 6-31G | 2018-06-19 |
 | `6-31gstar.json` | 6-31G* | 2018-06-19 |
 | `6-31gstarstar.json` | 6-31G** | 2018-06-19 |
+| `6-31plusgstar.json` | 6-31+G* | 2018-06-19 |
+| `6-31plusplusgstar.json` | 6-31++G* | 2018-06-19 |
+| `6-311plusgstar.json` | 6-311+G* | 2015-02-27 |
+| `6-311plusplusgstarstar.json` | 6-311++G** | 2007-01-15 |
 | `def2-SVP.json` | def2-SVP | 2018-09-07 |
+| `def2-SVPD.json` | def2-SVPD | 2018-09-07 |
 | `def2-TZVP.json` | def2-TZVP | 2018-09-07 |
 | `cc-pVDZ.json` | cc-pVDZ | 2018-10-03 |
 | `cc-pVTZ.json` | cc-pVTZ | 2018-10-03 |
 | `aug-cc-pVDZ.json` | aug-cc-pVDZ | 2018-10-03 |
 | `aug-cc-pVTZ.json` | aug-cc-pVTZ | 2018-10-03 |
+| `d-aug-cc-pVDZ.json` | d-aug-cc-pVDZ | 2007-01-15 |
 | `cc-pCVDZ.json` | cc-pCVDZ | 2007-01-15 |
 | `cc-pCVTZ.json` | cc-pCVTZ | 2007-01-15 |
 
 Each document keeps its own BSE header, including the per-element
 `references` and the revision metadata, so the provenance of every shell
 travels in the file itself. No exponent or coefficient was edited. Two
-modifications were made. To the three Pople sets: the `gto_cartesian` d shells
-(K–Kr in `6-31g.json`, Li–Kr in the two starred sets) are relabelled
+modifications were made. To the seven Pople sets: the `gto_cartesian` d shells
+(K–Kr in `6-31g.json`, Li–Kr in the two starred sets, Li–Ar in the two
+diffuse 6-31 sets, Na–Ar in the two 6-311 sets) are relabelled
 `gto_spherical` by `tools/basis/cartesian_to_spherical.py`, which also updates
 each header's `function_types` and appends a note saying so to its
 `revision_description`. To the two core-valence sets, which BSE defines from

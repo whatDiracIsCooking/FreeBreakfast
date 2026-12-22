@@ -75,12 +75,28 @@ use serde_json::Value;
 /// each set's canonical BSE name, and its document's bytes verbatim.
 /// `kBuiltinBases`. Reached through [`resolve_basis`] alone, which takes a
 /// path too.
-const BUILTIN: [(&str, &str); 13] = [
+const BUILTIN: [(&str, &str); 19] = [
     ("6-31G", include_str!("../../../data/basis/6-31g.json")),
     ("6-31G*", include_str!("../../../data/basis/6-31gstar.json")),
     (
         "6-31G**",
         include_str!("../../../data/basis/6-31gstarstar.json"),
+    ),
+    (
+        "6-31+G*",
+        include_str!("../../../data/basis/6-31plusgstar.json"),
+    ),
+    (
+        "6-31++G*",
+        include_str!("../../../data/basis/6-31plusplusgstar.json"),
+    ),
+    (
+        "6-311+G*",
+        include_str!("../../../data/basis/6-311plusgstar.json"),
+    ),
+    (
+        "6-311++G**",
+        include_str!("../../../data/basis/6-311plusplusgstarstar.json"),
     ),
     (
         "aug-cc-pVDZ",
@@ -101,8 +117,16 @@ const BUILTIN: [(&str, &str); 13] = [
     ("cc-pVDZ", include_str!("../../../data/basis/cc-pVDZ.json")),
     ("cc-pVTZ", include_str!("../../../data/basis/cc-pVTZ.json")),
     (
+        "d-aug-cc-pVDZ",
+        include_str!("../../../data/basis/d-aug-cc-pVDZ.json"),
+    ),
+    (
         "def2-SVP",
         include_str!("../../../data/basis/def2-SVP.json"),
+    ),
+    (
+        "def2-SVPD",
+        include_str!("../../../data/basis/def2-SVPD.json"),
     ),
     (
         "def2-TZVP",

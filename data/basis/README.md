@@ -26,12 +26,18 @@ carries baked densities for (`data/sad/`), and a fitting set needs none.
 | `6-31g.json` | `6-31G` | Z 1–36 (H–Kr) | d relabelled spherical from K up; see below |
 | `6-31gstar.json` | `6-31G*` | Z 1–36 (H–Kr) | d relabelled spherical from Li up; see below |
 | `6-31gstarstar.json` | `6-31G**` | Z 1–36 (H–Kr) | d relabelled spherical from Li up; see below |
+| `6-31plusgstar.json` | `6-31+G*` | Z 1–18 (H–Ar) | diffuse sp on Li–Ar; d relabelled spherical from Li up; see below |
+| `6-31plusplusgstar.json` | `6-31++G*` | Z 1–18 (H–Ar) | 6-31+G\* and a diffuse s on H, He; d relabelled as there |
+| `6-311plusgstar.json` | `6-311+G*` | Z 1–20 (H–Ca) | diffuse sp on Li–Ca; d relabelled spherical on Na–Ar only; see below |
+| `6-311plusplusgstarstar.json` | `6-311++G**` | Z 1, 3–20 (H, Li–Ca) | no He; d relabelled as 6-311+G\*'s |
 | `def2-SVP.json` | `def2-SVP` | Z 1–36 (H–Kr) | all-electron to Kr; the ECPs start at Rb |
+| `def2-SVPD.json` | `def2-SVPD` | Z 1–36 (H–Kr) | def2-SVP with Rappoport and Furche's diffuse functions; ECPs from Rb |
 | `def2-TZVP.json` | `def2-TZVP` | Z 1–36 (H–Kr) | all-electron to Kr; the ECPs start at Rb |
 | `cc-pVDZ.json` | `cc-pVDZ` | Z 1–18, 20–36 | no K |
 | `cc-pVTZ.json` | `cc-pVTZ` | Z 1–18, 20–36 | no K |
 | `aug-cc-pVDZ.json` | `aug-cc-pVDZ` | Z 1–18, 21–36 | no K or Ca |
 | `aug-cc-pVTZ.json` | `aug-cc-pVTZ` | Z 1–18, 21–36 | no K or Ca |
+| `d-aug-cc-pVDZ.json` | `d-aug-cc-pVDZ` | Z 1, 2, 5–10 (H, He, B–Ne) | doubly augmented; all BSE defines |
 | `cc-pCVDZ.json` | `cc-pCVDZ` | Z 1–18, 20 | core-valence; no K, nothing past Ca; H and He are cc-pVDZ's; see below |
 | `cc-pCVTZ.json` | `cc-pCVTZ` | Z 1–18, 20 | core-valence; no K, nothing past Ca; H and He are cc-pVTZ's; see below |
 | `minao.json` | `MINAO` | Z 1–18, 20–36 | **not from BSE**: converted from PySCF; see below |
@@ -52,7 +58,15 @@ tools/basis/cartesian_to_spherical.py data/basis/6-31g.json
 tools/basis/bse_download.py '6-31g*' '6-31g**' -o data/basis --elements 1-36 --force
 tools/basis/cartesian_to_spherical.py data/basis/6-31gstar.json
 tools/basis/cartesian_to_spherical.py data/basis/6-31gstarstar.json
-tools/basis/bse_download.py def2-SVP def2-TZVP -o data/basis --elements 1-36 --force
+tools/basis/bse_download.py '6-31+g*' '6-31++g*' -o data/basis --elements 1-18 --force
+tools/basis/cartesian_to_spherical.py data/basis/6-31plusgstar.json
+tools/basis/cartesian_to_spherical.py data/basis/6-31plusplusgstar.json
+tools/basis/bse_download.py '6-311+g*' -o data/basis --elements 1-20 --force
+tools/basis/bse_download.py '6-311++g**' -o data/basis --elements 1,3-20 --force
+tools/basis/cartesian_to_spherical.py data/basis/6-311plusgstar.json
+tools/basis/cartesian_to_spherical.py data/basis/6-311plusplusgstarstar.json
+tools/basis/bse_download.py def2-SVP def2-SVPD def2-TZVP -o data/basis --elements 1-36 --force
+tools/basis/bse_download.py d-aug-cc-pVDZ -o data/basis --elements 1,2,5-10 --force
 tools/basis/bse_download.py cc-pVDZ cc-pVTZ -o data/basis --elements 1-18,20-36 --force
 tools/basis/bse_download.py aug-cc-pVDZ aug-cc-pVTZ -o data/basis --elements 1-18,21-36 --force
 tools/basis/bse_download.py cc-pCVDZ cc-pCVTZ -o data/basis --elements 3-18,20 --force
@@ -61,12 +75,13 @@ tools/basis/add_elements.py data/basis/cc-pCVTZ.json --from data/basis/cc-pVTZ.j
 UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/minao_from_pyscf.py
 ```
 
-The twelve BSE sets are each BSE's latest version: version 1 for ten (the
-three Pople sets and `sto-3g` revised 2018-06-19, the two def2 sets
-2018-09-07, the four cc-pVXZ and aug-cc-pVXZ sets 2018-10-03) and version 0,
-revised 2007-01-15, for the two core-valence sets, of which BSE has no later
-one. All but the three Pople files and the two core-valence ones are written
-as BSE serves them. Each document keeps its BSE header —
+The eighteen BSE sets are each BSE's latest version: version 1 for thirteen
+(the five 6-31 sets and `sto-3g` revised 2018-06-19, the three def2 sets
+2018-09-07, the four cc-pVXZ and aug-cc-pVXZ sets 2018-10-03) and version 0
+for five, of which BSE has no later one: `6-311+G*` revised 2015-02-27, and
+`6-311++G**`, `d-aug-cc-pVDZ` and the two core-valence sets 2007-01-15. All
+but the seven Pople files and the two core-valence ones are written as BSE
+serves them. Each document keeps its BSE header —
 `description`, `references`, `revision_date` — so provenance travels with the
 data rather than living only here.
 
@@ -134,6 +149,39 @@ exponents were optimized in and Gaussian's default — and C is 14 functions
 here where 6D would be 15. That was decided, not fallen into: a spherical-only
 tree either carries them 5D or not at all, and 5D is what other codes give on
 request. The two differ only in H and He, where `**` adds a p shell.
+
+## The diffuse sets: what BSE defines, and how the Pople ones are carried
+
+These six are the diffuse sets of the cyclobutanone 200 nm studies this tree
+compares against (6-31++G\*, 6-31+G\*, 6-311+G\*, 6-311++G\*\*, def2-SVPD),
+and `d-aug-cc-pVDZ`, the convergence check on the 3s Rydberg state's tail.
+Each range is all of Z 1–36 that BSE defines for the set, and asking BSE for
+an element it lacks 404s the whole request, so the commands above list them:
+
+- **`6-31+G*` and `6-31++G*` stop at Ar**, as BSE's do. `+` adds one diffuse
+  sp shell to every atom from Li; `++` adds a diffuse s to H and He as well.
+  On C each is 18 functions (6-31G\*'s 14 and an sp).
+- **`6-311+G*` runs to Ca, and `6-311++G**` has no He** in BSE (Z 1, 3–20).
+  C is 22 functions in both (4s 3p 1d and an sp); `**` puts 3s 1p on H and
+  `++` a fourth s, 7 functions.
+- **`def2-SVPD` is def2-SVP and Rappoport and Furche's property-optimized
+  diffuse functions** (J. Chem. Phys. 133, 134105 (2010)), through Kr
+  all-electron: C 20 functions against def2-SVP's 14.
+- **`d-aug-cc-pVDZ` is H, He and B–Ne alone**: BSE has no Li, Be or anything
+  past Ne for it. It is aug-cc-pVDZ with a second even-tempered diffuse shell
+  per l, C 32 functions against 23.
+
+**The four diffuse Pople sets are carried 5D, by the same tool as 6-31G\*.**
+In `6-31+G*` and `6-31++G*` BSE tags every d shell, Li–Ar,
+`gto_cartesian`, as in 6-31G\*. The 6-311 sets differ: BSE tags their d
+`gto_spherical` already on Li–Ne and K–Ca and `gto_cartesian` on Na–Ar
+alone (McLean and Chandler's elements), so the tool relabels only Na–Ar's.
+None of the four has an f shell in range. As for 6-31G\*, the two 6-31 files
+are not the 6D sets most published numbers in them mean (Gaussian's default
+for the 6-31 family); the 6-311 family Gaussian runs 5D by default, so there
+the two conventions agree. The `revision_description` of each file records
+the relabelling. `def2-SVPD` and `d-aug-cc-pVDZ` are
+spherical in BSE and are written as it serves them.
 
 ## MINAO, the one set taken from PySCF
 

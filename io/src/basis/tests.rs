@@ -174,7 +174,12 @@ fn every_compiled_in_set_parses_and_covers_its_elements() {
         ("6-31g", 36),
         ("6-31g*", 36),
         ("6-31g**", 36),
+        ("6-31+g*", 18),
+        ("6-31++g*", 18),
+        ("6-311+g*", 20),
+        ("6-311++g**", 19),
         ("def2-SVP", 36),
+        ("def2-SVPD", 36),
         ("def2-TZVP", 36),
         ("cc-pVDZ", 35),
         ("cc-pVTZ", 35),
@@ -182,6 +187,7 @@ fn every_compiled_in_set_parses_and_covers_its_elements() {
         ("cc-pCVTZ", 19),
         ("aug-cc-pVDZ", 34),
         ("aug-cc-pVTZ", 34),
+        ("d-aug-cc-pVDZ", 8),
         ("minao", 35),
     ] {
         let stamp = resolve_basis(name).unwrap_or_else(|e| panic!("{name}: {}", e.message));
@@ -216,6 +222,53 @@ fn every_compiled_in_set_parses_and_covers_its_elements() {
             "{name} Z={z}"
         );
     }
+
+    // The diffuse Pople sets: + adds an sp shell to every atom but H and He,
+    // ++ an s to those two as well, ** a p on them. Their d is carried 5D:
+    // from Li up in the 6-31 sets, Na-Ar alone in the 6-311 ones, whose d
+    // BSE already defines spherical on Li-Ne and K-Ca. BSE has 6-31+G* and
+    // 6-31++G* through Ar only, 6-311+G* through Ca, and 6-311++G** with no
+    // He.
+    for (name, z, count) in [
+        ("6-31+g*", 1, 2),
+        ("6-31+g*", 6, 18),
+        ("6-31++g*", 1, 3),
+        ("6-31++g*", 6, 18),
+        ("6-311+g*", 1, 3),
+        ("6-311+g*", 6, 22),
+        ("6-311+g*", 11, 30),
+        ("6-311++g**", 1, 7),
+        ("6-311++g**", 6, 22),
+        ("6-311++g**", 20, 43),
+    ] {
+        assert_eq!(
+            functions(&resolve_basis(name).unwrap(), z),
+            count,
+            "{name} Z={z}"
+        );
+    }
+    assert!(resolve_basis("6-31+g*").unwrap().shells_for(19).is_none());
+    assert!(resolve_basis("6-311++g**").unwrap().shells_for(2).is_none());
+
+    // def2-SVPD is def2-SVP with Rappoport and Furche's diffuse functions:
+    // on C one s and one d more. d-aug-cc-pVDZ is aug-cc-pVDZ with a second
+    // diffuse shell per l, and BSE defines it for H, He and B-Ne alone.
+    for (name, z, count) in [
+        ("def2-svpd", 1, 8),
+        ("def2-svpd", 6, 20),
+        ("def2-svpd", 26, 34),
+        ("d-aug-cc-pvdz", 1, 13),
+        ("d-aug-cc-pvdz", 6, 32),
+    ] {
+        assert_eq!(
+            functions(&resolve_basis(name).unwrap(), z),
+            count,
+            "{name} Z={z}"
+        );
+    }
+    let daug = resolve_basis("d-aug-cc-pvdz").unwrap();
+    assert!(daug.shells_for(3).is_none());
+    assert!(daug.shells_for(11).is_none());
 
     // The augmented cc sets have neither potassium nor calcium on BSE.
     let aug = resolve_basis("aug-cc-pvdz").unwrap();
@@ -284,8 +337,33 @@ fn names_ignore_case_hyphens_and_underscores() {
     // Normalization folds separators, never the characters that tell one
     // set from another: 6-31G, 6-31G* and 6-31G** are three bases, and
     // 6-311G is not compiled in.
-    for name in ["6-31G", "6-31G*", "6-31G**"] {
+    for name in [
+        "6-31G",
+        "6-31G*",
+        "6-31G**",
+        "6-31+G*",
+        "6-31++G*",
+        "6-311+G*",
+        "6-311++G**",
+    ] {
         assert_eq!(resolve_basis(name).unwrap().name(), name);
+    }
+    // The diffuse sets, each in its spellings with -, _, spaces and case
+    // dropped.
+    for (name, spellings) in [
+        ("6-31+G*", ["6-31+g*", "631+G*", "6_31+g*"]),
+        ("6-31++G*", ["6-31++g*", "631++g*", "6 31++G*"]),
+        ("6-311+G*", ["6-311+g*", "6311+g*", "6_311+G*"]),
+        ("6-311++G**", ["6-311++g**", "6311++g**", "6 311++G**"]),
+        ("def2-SVPD", ["def2-svpd", "def2svpd", "DEF2_SVPD"]),
+        (
+            "d-aug-cc-pVDZ",
+            ["d-aug-cc-pvdz", "daugccpvdz", "D_AUG CC-PVDZ"],
+        ),
+    ] {
+        for spelling in spellings {
+            assert_eq!(resolve_basis(spelling).unwrap().name(), name, "{spelling}");
+        }
     }
     assert!(!is_builtin_basis("6-311g"));
     assert!(!is_builtin_basis("cc-pvqz"));
