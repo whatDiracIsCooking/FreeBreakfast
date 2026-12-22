@@ -8,6 +8,7 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
+use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
@@ -192,7 +193,9 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// the rotation terms' four `k n_mo²` stacks), the explicit pass's on
     /// every other GPU, the manager's lock and every GPU's; under PC, the
     /// product's base walks' U, V, M and M_Δ on the heap, a slab each
-    /// (`pc_hessian_product_pool`'s at the roots, one or a QD state's).
+    /// (`pc_hessian_product_pool`'s at the roots, one or a QD state's);
+    /// under SC-QD, the pair walks' rows, a slab each
+    /// (`qd_sc_hessian_product_pool`'s at the QD state's roots).
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
@@ -225,11 +228,14 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         lock_eri_and_every_gpu(budget);
         let x = 3 * shared.dims.n_atom;
         let roots = t.qd.as_ref().map_or(1, |q| q.weights.len());
-        let slabs = match t.pc {
-            Some(_) => pc_hessian_product_pool(&f.counts, roots)
+        let slabs = match (&t.pc, &t.qd) {
+            (Some(_), _) => pc_hessian_product_pool(&f.counts, roots)
                 .map(|len| budget.heap(len))
                 .collect(),
-            None => Vec::new(),
+            (None, Some(_)) => qd_sc_hessian_product_pool(&f.counts, roots)
+                .map(|len| budget.heap(len))
+                .collect(),
+            (None, None) => Vec::new(),
         };
         Ok(Nevpt2HessianResponseOutput {
             parts: budget.heap(PARTS.len() * x * x),

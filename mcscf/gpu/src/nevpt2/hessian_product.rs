@@ -298,7 +298,7 @@ use super::adjoint::{
 use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 use super::pc::{shares, sizes, tuples};
 use super::pc_adjoint::{
-    Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
+    Held, HeldPool, Pooled, Report as Lender, class_couplings_walk_pooled, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
 };
 use super::pc_hvp::{Rotation, class_energy_hvp_at};
@@ -309,13 +309,15 @@ use super::qd_adjoint::{
 use super::qd_hvp::{
     PcQdLifts, QdEmptyReport, pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch,
     pc_effective_hamiltonian_lifts, pc_effective_hamiltonian_lifts_scratch,
-    sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
+    sc_effective_hamiltonian_hvp_pool, sc_effective_hamiltonian_hvp_pooled,
+    sc_effective_hamiltonian_hvp_scratch,
 };
 use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{
     EnergyBars, Seed, class_energies_adjoint, class_energies_adjoint_scratch, einsum_adjoint,
-    joined, reverse as sc_reverse, sc_effective_hamiltonian_adjoint,
-    sc_effective_hamiltonian_adjoint_scratch, term_adjoint, transition_len,
+    joined, reverse as sc_reverse, sc_effective_hamiltonian_adjoint_scratch,
+    sc_effective_hamiltonian_adjoint_seeds, sc_effective_hamiltonian_adjoint_seeds_host,
+    term_adjoint, transition_len,
 };
 use super::sc_hvp::{EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch};
 use super::tangent::{builders_tangent, qd_builders_tangent, qd_outputs_len};
@@ -1233,7 +1235,7 @@ pub fn qd_adjoint_tangent_scratch(
 ///
 /// SC's walks are
 /// [`sc_effective_hamiltonian_adjoint`]
-/// and [`sc_effective_hamiltonian_hvp_partnered`], whose
+/// and [`sc_effective_hamiltonian_hvp_partnered`](super::qd_hvp::sc_effective_hamiltonian_hvp_partnered), whose
 /// [`QdEmptyReport`] is the report:
 ///
 /// ```no_run
@@ -2950,7 +2952,10 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 /// `k n + r`, or `None` at fixed weights. `partners` is empty, or one
 /// partner a direction, its (ḣ, Ḃ, {ċ_r}) laid out and projected the same
 /// way and no weight slot (the module's "The QD product"), handed to
-/// [`sc_effective_hamiltonian_hvp_partnered`] with its direction. Per
+/// [`sc_effective_hamiltonian_hvp_pooled`] with its direction, the pair
+/// walks' rows and the base adjoint's perturbers lent from `pool`
+/// ([`qd_sc_hessian_product_pool`]'s slabs at the roots) and back in it by
+/// the return. Per
 /// direction the product goes into `product`, [`product_len`] at
 /// `n n_det` doubles a direction laid out field by field over the
 /// directions: every ḣ̄ (`n_mo²` each), then every Λ̇, ẏ (every root's,
@@ -3042,7 +3047,7 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     directions: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     partners: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     product: &mut impl DeviceSliceMut<f64>,
-    (host, work): (&mut Option<H>, &mut [f64]),
+    (host, work, pool): (&mut Option<H>, &mut [f64], &HeldPool),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdScHessianProduct> {
     let (h_dot, b_dot, c_dot, w_dot) = directions;
@@ -3129,16 +3134,20 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                  transition: &mut Handoff<'_>,
                  host: &mut Option<H>,
                  scratch: &mut PartMut<'_, f64>| {
-                    sc_effective_hamiltonian_adjoint(
+                    let mut lambda = lambda;
+                    let len = sc_effective_hamiltonian_adjoint_seeds_host(&counts, n, 1);
+                    let mut perturbers = Lender::lend(&pool, "the base adjoint's perturbers", len)?;
+                    sc_effective_hamiltonian_adjoint_seeds(
                         gpu,
                         &counts,
                         &qd.blocks(),
                         &qd.pairs(),
-                        w,
+                        &[w],
                         batch,
-                        bars,
-                        lambda,
-                        transition,
+                        &mut [bars],
+                        std::slice::from_mut(&mut lambda),
+                        |_, bra, ket, rdms| transition(bra, ket, rdms),
+                        &mut perturbers,
                         host,
                         scratch,
                     )
@@ -3161,7 +3170,7 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         }
                         None => &[],
                     };
-                    sc_effective_hamiltonian_hvp_partnered(
+                    sc_effective_hamiltonian_hvp_pooled(
                         gpu,
                         &counts,
                         &x.blocks(),
@@ -3175,6 +3184,7 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         |_, bra, ket, got| transition(bra, ket, got),
                         host,
                         scratch,
+                        pool,
                     )
                     .and_then(|(_, reports)| {
                         reports.into_iter().next().ok_or_else(|| {
@@ -4346,6 +4356,33 @@ pub fn pc_hessian_product_scratch(
         pinned,
         zc.2,
     ))
+}
+
+/// The slabs, in doubles, of the [`HeldPool`] [`qd_sc_hessian_product`]
+/// lends its rows from over `counts` at `roots`: its pair walks',
+/// [`sc_effective_hamiltonian_hvp_pool`]'s, then one for the base
+/// adjoint's perturbers, [`sc_effective_hamiltonian_adjoint_seeds_host`]'s
+/// at one seed, which the walks take in turn. A step's `mem_budget` makes
+/// each through its `Budget`; every call hands them back by its return.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let walks = sc_effective_hamiltonian_hvp_pool(&counts, 2).count();
+/// assert_eq!(qd_sc_hessian_product_pool(&counts, 2).count(), walks + 1);
+/// // The adjoint's: (2 states (1 + 1) + 2) of the 66 perturbers' rows, and
+/// // the largest class's 20 for its one seed.
+/// assert_eq!(qd_sc_hessian_product_pool(&counts, 2).last(), Some(6 * 66 + 20));
+/// ```
+pub fn qd_sc_hessian_product_pool(counts: &Counts, roots: usize) -> impl Iterator<Item = usize> {
+    sc_effective_hamiltonian_hvp_pool(counts, roots)
+        .chain(std::iter::once(
+            sc_effective_hamiltonian_adjoint_seeds_host(counts, roots, 1),
+        ))
+        .filter(|&len| len > 0)
 }
 
 /// The slabs, in doubles, of the [`HeldPool`] [`pc_hessian_product`]

@@ -1109,13 +1109,14 @@ layout and `Nevpt2HessianResponseOutput::directions`, and
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
 gpu0; the slabs are never held whole.
 
-**Rows on the host, under PC.** A direction forms nothing row-long
+**Rows on the host.** Under PC, a direction forms nothing row-long
 outside the plan: its fixed walks take their ȳ and hand over their y a
 batch of tuples at a time through the walk's pinned host end, and what
 one walk leaves for the next, ẏ then ġ, and the base walks' rows they
 read, are the declared heap slabs (`pc_hessian_product_pool`), not the device's, since the
 device's peak at L-RSB is already near a 10 GiB card's while the host's
-is ample (`pc_hvp`'s "What it holds").
+is ample (`pc_hvp`'s "What it holds"). SC-QD's pair walks lend their
+perturber-long rows from `qd_sc_hessian_product_pool`'s slabs.
 
 ## The bars
 

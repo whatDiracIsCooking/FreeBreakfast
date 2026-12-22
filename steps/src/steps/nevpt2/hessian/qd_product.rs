@@ -14,6 +14,7 @@ use fb_core_gpu::flow::Held;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{breaking_pairs, clusters};
 use fb_mcscf::nevpt2::hessian_product::{product_len, qd_sc_hessian_product};
+use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 
 use super::coordinates::Found;
 use super::eigenvector::Nevpt2EigenvectorResponseOutput;
@@ -63,8 +64,8 @@ pub(super) struct QdTerms {
 /// coordinates' weight slot ẇ (`k × n` at `j n + r`), each direction's
 /// its coordinate's, `None` at fixed weights; a partner takes none. The spans are the layout's, carved from
 /// `lease` here: `products` and `paired`, `pair` and the pairing's read
-/// `h_hvp`; `end`, `h_work` and `work` are its host end, host work and
-/// device scratch.
+/// `h_hvp`; `pool` is the step's, the pair walks' rows' slabs; `end`,
+/// `h_work` and `work` are its host end, host work and device scratch.
 ///
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
@@ -92,11 +93,11 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    ([products, paired], pair, h_hvp, lease): (
+    ([products, paired], pair, h_hvp, (lease, pool)): (
         [Span<f64>; 2],
         [Span<f64>; 2],
         Span<f64>,
-        &Lease<'_>,
+        (&Lease<'_>, &HeldPool),
     ),
     (end, h_work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
     work: &mut D,
@@ -138,7 +139,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         (stacks.0, stacks.1, stacks.2, w_dot),
         (none, none, none),
         &mut part_mut(products, 0, k * len),
-        (&mut *end, &mut *h_work),
+        (&mut *end, &mut *h_work, pool),
         &mut *work,
     )?;
     let rounding = rounding(got.reports.iter().map(|r| &r.kets[..]))?;
@@ -239,7 +240,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
             (d.0, d.1, d.2, d_w.as_deref()),
             p,
             into,
-            (&mut *end, &mut *h_work),
+            (&mut *end, &mut *h_work, pool),
             &mut *work,
         );
         let got = match got {
