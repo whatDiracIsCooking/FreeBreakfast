@@ -8,6 +8,7 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
+use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 use serde_json::json;
@@ -202,6 +203,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// mem_per_gpu` under a call's least); `InvalidConfig` with no `[eri]`
     /// and the layout's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2HessianResponseOutput> {
+        let _lowerings = Lowerings::scope();
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space(shared)?;
@@ -257,6 +259,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
+        let _lowerings = Lowerings::scope();
         body::compute(out, view, held, scratch)
     }
 

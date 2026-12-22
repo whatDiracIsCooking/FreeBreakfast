@@ -25,6 +25,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::nac::coupling;
 use serde::{Deserialize, Serialize};
 
@@ -146,6 +147,7 @@ impl Step<MainBus> for Nac<Nevpt2> {
     /// # Errors
     /// None past setup's: the pair is `[nac]`'s, checked there.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<NacOutput> {
+        let _lowerings = Lowerings::scope();
         let config = &shared.config;
         let nac = config.options::<Self>();
         let (len, r) = (
@@ -192,6 +194,7 @@ impl Step<MainBus> for Nac<Nevpt2> {
         _: &StepStreams,
         _: &Lease<'_>,
     ) -> Status {
+        let _lowerings = Lowerings::scope();
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
         let (pass, response, casscf) = (

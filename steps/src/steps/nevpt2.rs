@@ -1,10 +1,9 @@
-//! The `nevpt2` step (`docs/nevpt2.md`, "The state-specific result",
-//! "Where it runs and what it holds"): the state-specific SC- or
-//! PC-NEVPT2 of every root of a `[casscf]`, over the SCF's fitted ERI.
-//! The port of `cpp-final:src/pipeline/nevpt2`'s state-specific path,
-//! its pieces `fb_mcscf::nevpt2`'s. This module is private, so rustdoc
-//! publishes no page for this header; the spec is on [`Nevpt2Step`]'s
-//! page.
+//! The `nevpt2` step (`docs/nevpt2.md`, "The state-specific result", "Where
+//! it runs and what it holds"): the state-specific SC- or PC-NEVPT2 of
+//! every root of a `[casscf]`, over the SCF's fitted ERI. The port of
+//! `cpp-final:src/pipeline/nevpt2`'s state-specific path, its pieces
+//! `fb_mcscf::nevpt2`'s. This module is private, so rustdoc publishes no
+//! page for this header; the spec is on [`Nevpt2Step`]'s page.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), written at the step's
 //! end by default and read in place of the work by its load:
@@ -25,6 +24,7 @@ use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::integrals::{Counts, mo_blocks_least};
+use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::state::{QdResults, Reference, Results};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -57,9 +57,8 @@ use tenants::{layout, reference, space};
 /// is the step's error: a run asks for one contraction, and there is no
 /// other to stand in for it.
 ///
-/// Its energies are PySCF's `mrpt.NEVPT` (SC) and block2's
-/// `WickICNEVPT2` (PC) over the SCF's density fit (`docs/nevpt2.md`, "The
-/// bars").
+/// Its energies are PySCF's `mrpt.NEVPT` (SC) and block2's `WickICNEVPT2`
+/// (PC) over the SCF's density fit (`docs/nevpt2.md`, "The bars").
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -233,6 +232,7 @@ impl Step<MainBus> for Nevpt2Step {
     /// refusals, and for the walks' and the contraction's at these
     /// counts.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2Output> {
+        let _lowerings = Lowerings::scope();
         if shared.config.conventional() {
             return Err(Error::unsupported(
                 "[eri] mode = \"conventional\": the nevpt2 step is density-fitted alone, over the \
@@ -290,7 +290,7 @@ impl Step<MainBus> for Nevpt2Step {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let shared = view.shared();
+        let (shared, _lowerings) = (view.shared(), Lowerings::scope());
         let (space, sets) = space(shared)?;
         let h = view.read(CoreHamiltonianStep);
         let (casscf, casci) = (
