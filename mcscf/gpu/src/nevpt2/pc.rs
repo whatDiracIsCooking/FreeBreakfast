@@ -128,7 +128,10 @@
 //! block restriction, one solve a ket over its own span `{N}`, is the
 //! conventional theory above. A ket's poles are refused as a state's own
 //! walk refuses them, over its own `y` and denominators at the span's
-//! `n d`. The walk is the private `uniform_class`'s, its scratch
+//! `n d`, but for a mode whose `y_{N,tλ}` (and its exchange partner's) is
+//! at most `100 ε √(n d)` of the tuple's largest `|y_N|`: a mode built on
+//! another root has `y_N` zero while `ω_λ + Δ_t − E_N` may cross zero, so
+//! it is skipped, in the poles and in C. The walk is the private `uniform_class`'s, its scratch
 //! [`uniform_scratch`]'s; QD's call is
 //! [`super::qd::pc_effective_hamiltonian_uniform`].
 
@@ -1113,20 +1116,45 @@ enum Ket<'k> {
 
 /// A class's denominators `λ_k + Δ_t` over its walk, the C++'s
 /// `PcDenominators`: the one nearest zero and the largest amplitude, each
-/// `(λ + Δ, g)`, and the largest `|λ + Δ|`.
+/// `(λ + Δ, g)`, the largest `|λ + Δ|`, and in the uniform walk the
+/// round-off level `100 ε √(n d)` of a numerator, relative to its tuple's
+/// largest, at or below which a mode is skipped.
 pub(super) struct Poles {
     nearest: (f64, f64),
     strongest: (f64, f64),
     largest: f64,
+    dead: Option<f64>,
 }
 
 impl Poles {
+    /// A state's own walk's: every mode counts.
     pub(super) fn new() -> Poles {
         Poles {
             nearest: (f64::INFINITY, 0.0),
             strongest: (0.0, 0.0),
             largest: 0.0,
+            dead: None,
         }
+    }
+
+    /// The uniform walk's over a span of `dim` (the module's "The uniform
+    /// solve"): a mode whose numerators are at round-off is skipped.
+    fn uniform(dim: usize) -> Poles {
+        Poles {
+            dead: Some(NOISE * f64::EPSILON * (dim as f64).sqrt()),
+            ..Poles::new()
+        }
+    }
+
+    /// Whether a mode of numerator `y`, and `partner` its exchange
+    /// partner's where the class pairs, counts in a tuple whose largest
+    /// numerator is `scale`: always but in the uniform walk, where both at
+    /// round-off of `scale` make it carry nothing.
+    fn live(&self, y: f64, partner: Option<f64>, scale: f64) -> bool {
+        self.dead.is_none_or(|dead| {
+            let floor = dead * scale;
+            y.abs() > floor || partner.is_some_and(|p| p.abs() > floor) || y.is_nan()
+        })
     }
 
     /// The smallest `|λ + Δ|` added, infinite with none, NaN where one
@@ -1873,7 +1901,9 @@ pub(super) fn finish(
 /// batch, and, with a bra's `y` rows `bra.0` (the module's "A transition
 /// entry"), its coupling `−c Σ_tk y_{bra,tk} g_tk` (Sijr's and Srsi's
 /// `−Σ_tk y_{bra,tk} (2 g_tk − g_t′k)`, the partner's amplitude from its
-/// own row and the tuple's Δ, which it shares) added into `bra.1`.
+/// own row and the tuple's Δ, which it shares) added into `bra.1`. A
+/// mode `poles` holds dead ([`Poles::uniform`]) adds nothing, its
+/// amplitude 0.
 #[allow(clippy::too_many_arguments, reason = "finish's, and the bra")]
 fn finish_over(
     counts: &Counts,
@@ -1892,8 +1922,18 @@ fn finish_over(
     let mut add = |t: usize, partner: Option<usize>, c: f64, delta: f64| {
         let own = row(t);
         let partner = partner.map(row);
+        let scale = own
+            .iter()
+            .chain(partner.into_iter().flatten())
+            .fold(0.0_f64, |a, y| a.max(y.abs()));
         let mut coupled = 0.0;
         for (k, (&yk, &l)) in own.iter().zip(lambda).enumerate() {
+            if !poles.live(yk, partner.map(|p| p[k]), scale) {
+                if let Some(g) = g.as_deref_mut() {
+                    g(t, k, 0.0);
+                }
+                continue;
+            }
             let den = l + delta;
             *energy -= match partner {
                 Some(p) => (2.0 * yk * yk - yk * p[k]) / den,
@@ -2412,7 +2452,7 @@ where
         let lambdas: Vec<Vec<f64>> = (0..roots)
             .map(|k| solved.lambda.iter().map(|w| w - e[k]).collect())
             .collect();
-        let mut poles: Vec<Poles> = (0..roots).map(|_| Poles::new()).collect();
+        let mut poles: Vec<Poles> = (0..roots).map(|_| Poles::uniform(dim)).collect();
         let td = t_dims(class, n, m);
         let t1d = t1_dims(class, n, m);
         let t_len: usize = td.iter().product();
@@ -2493,7 +2533,7 @@ where
                             &mut skip,
                             None,
                             Some((of, &mut c[bra * roots + ket])),
-                            &mut Poles::new(),
+                            &mut Poles::uniform(dim),
                         );
                     }
                 }
@@ -2747,5 +2787,69 @@ mod tests {
         poles.add(f64::NAN, 0.0);
         poles.add(0.5, 0.1);
         assert!(poles.nearest().is_nan());
+    }
+
+    /// `test_frame.py`'s pole case: a ket whose mode 0 has a numerator of
+    /// zero (one tuple's at 1e-17, round-off), that mode's `λ_0 + Δ_t`
+    /// exactly zero at some tuple, of Sir and of Sijr (both orders of its
+    /// pair at the pole): a state's own poles refuse it, the uniform walk's
+    /// pass it, and its coupling to a live bra is the one with mode 0
+    /// removed, at 1e-13 relative.
+    #[test]
+    fn a_dead_mode_on_a_kets_pole_is_skipped_and_couples_nothing() {
+        let counts = Counts {
+            aux: 0,
+            core: 3,
+            act: 2,
+            virt: 2,
+        };
+        let e = (&[-1.25, -0.5, -0.25][..], &[0.25, 1.0][..]);
+        let dim = 12;
+        // Sir's (r, i) = (0, 1), Δ = 0.75; Sijr's (0, 1, 2) and (0, 2, 1), Δ = 1.
+        for (class, pole, at) in [(Class::Sir, -0.75, 1), (Class::Sijr, -1.0, 5)] {
+            let lambda = [pole, 0.5, 2.0];
+            let m = lambda.len();
+            let rows = tuples(class, &counts, counts.virt);
+            let value = |k: usize, salt: f64| ((k as f64 + 1.0) * salt).sin() * 1e-2;
+            let mut ket: Vec<f64> = (0..rows * m).map(|k| value(k, 0.37)).collect();
+            for t in 0..rows {
+                ket[t * m] = 0.0;
+            }
+            ket[at * m] = 1e-17;
+            let bra: Vec<f64> = (0..rows * m).map(|k| value(k, 0.91)).collect();
+            let walk = |y: &[f64], b: &[f64], l: &[f64], poles: &mut Poles| {
+                let (mut energy, mut coupled) = (0.0, 0.0);
+                let with = Some((b, &mut coupled));
+                let span = (0, counts.virt);
+                finish_over(
+                    &counts,
+                    e,
+                    class,
+                    span,
+                    y,
+                    l,
+                    &mut energy,
+                    None,
+                    with,
+                    poles,
+                );
+                coupled
+            };
+            let mut own = Poles::new();
+            walk(&ket, &bra, &lambda, &mut own);
+            assert!(own.check(class, dim).is_err(), "{class:?}: not refused");
+            let mut uniform = Poles::uniform(dim);
+            let got = walk(&ket, &bra, &lambda, &mut uniform);
+            uniform
+                .check(class, dim)
+                .unwrap_or_else(|e| panic!("{class:?}: refused, {e}"));
+            let drop =
+                |y: &[f64]| -> Vec<f64> { y.chunks(m).flat_map(|row| row[1..].to_vec()).collect() };
+            let want = walk(&drop(&ket), &drop(&bra), &lambda[1..], &mut Poles::new());
+            assert!(
+                (got - want).abs() <= 1e-13 * want.abs(),
+                "{class:?}: {got:e} with the skip against {want:e} without the mode"
+            );
+        }
     }
 }
