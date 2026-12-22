@@ -762,6 +762,7 @@ impl Tenants<'_> {
             // 1–3: the root's RDMs, its Fock and the orbitals over it; for
             // QD once, over the state average.
             let shared = qd.is_none() || r == 0;
+            let stage = scope!(info, "rdms");
             match (&qd, shared) {
                 (Some((w, _, _)), true) => rdm::rdm12(
                     held.gpu(GPU0),
@@ -775,7 +776,9 @@ impl Tenants<'_> {
                 )?,
                 _ => rdm12(held, r, &mut gamma, &mut gamma2, &mut rdm)?,
             }
+            stage.end([held.gpu(GPU0).stream()])?;
             if shared {
+                let stage = scope!(info, "fock");
                 let gpu = held.gpu(GPU0);
                 let on = gpu.stream();
                 on.copy_device(&mut f, &part(&inactive, 0, m * m))?;
@@ -816,8 +819,10 @@ impl Tenants<'_> {
                     let from = Block::of(&square, &at, &extent);
                     permute(gpu, 1.0, (&fi, &from), 0.0, (to, &Block::whole(&extent)))?;
                 }
+                stage.end([gpu.stream()])?;
 
                 // 5: the MO blocks over C_r, and h2e.
+                let stage = scope!(info, "mo blocks");
                 {
                     // B_cv and B_vc empty: left on the host end.
                     let [aa, ca, va] = &mut resident;
@@ -863,7 +868,9 @@ impl Tenants<'_> {
                         &mut contraction,
                     )?;
                 }
+                stage.end([gpu.stream()])?;
             }
+            let stage = scope!(info, "rdms");
             if qd.is_some() && r == 0 {
                 // The state average's RDMs gave the Fock; root 0's own now.
                 rdm12(held, 0, &mut gamma, &mut gamma2, &mut rdm)?;
@@ -896,6 +903,7 @@ impl Tenants<'_> {
                 f3ac_r,
                 &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, dim, w)),
             )?;
+            stage.end([gpu.stream()])?;
             if qd.is_some() {
                 drop(root);
                 continue;
@@ -919,6 +927,7 @@ impl Tenants<'_> {
             };
             let blocks = source(&counts, &resident, &h_mo, &mut slots, &mut h_stage);
             let at = r * 8;
+            let stage = scope!(info, "classes");
             match me.pc {
                 false => {
                     let classes = sc::class_energies(
@@ -956,6 +965,7 @@ impl Tenants<'_> {
                     results.correlation[r] = classes.total;
                 }
             }
+            stage.end([gpu.stream()])?;
             drop(root);
         }
         let (Some((_, energies, out)), Some((spans, (h_heff, h_info))), Some(own)) =
@@ -999,6 +1009,7 @@ impl Tenants<'_> {
         let mut c = (0..n_roots * n_roots).map(|_| 0.0).collect::<Vec<f64>>();
         let gpu = held.gpu(GPU0);
         let blocks = source(&counts, &resident, &h_mo, &mut slots, &mut h_stage);
+        let stage = scope!(info, "diagonal");
         let diagonal = Coupled::of(
             me.pc,
             gpu,
@@ -1028,7 +1039,9 @@ impl Tenants<'_> {
                 }
             }
         }
+        stage.end([gpu.stream()])?;
         let kets = diagonal.kets(n_roots);
+        let pairs_stage = scope!(info, "pairs");
         let mut pair: Vec<DeviceScratch<'_, f64>> = pair_spans.into_iter().map(dev).collect();
         let mut zeros = dev(zeros_span);
         gpu.stream().zero(&mut zeros)?;
@@ -1038,6 +1051,7 @@ impl Tenants<'_> {
                 let [d1, d2, d3, e1, e2, e3] = &mut pair[..] else {
                     unreachable!("six spans")
                 };
+                let stage = scope!(info, "transition rdms");
                 trans_rdm3(
                     gpu,
                     sets,
@@ -1051,6 +1065,8 @@ impl Tenants<'_> {
                 for (from, to) in [(&*d1, &mut *e1), (&*d2, &mut *e2), (&*d3, &mut *e3)] {
                     qd_adjoint::reversed(gpu, a, from, &mut tmp, to)?;
                 }
+                stage.end([gpu.stream()])?;
+                let stage = scope!(info, "transition walks");
                 let mut off: Vec<Option<EnergyInputs<'_>>> =
                     (0..n_roots * n_roots).map(|_| None).collect();
                 let transition = |d1, d2, d3| EnergyInputs {
@@ -1074,8 +1090,10 @@ impl Tenants<'_> {
                 for at in [i * n_roots + j, j * n_roots + i] {
                     c[at] = got.total(at);
                 }
+                stage.end([gpu.stream()])?;
             }
         }
+        pairs_stage.end([gpu.stream()])?;
         drop(couplings);
 
         // H_eff and its eigensolve on gpu0, read once.

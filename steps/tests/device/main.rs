@@ -69,6 +69,7 @@ mod nevpt2_open_shell_hessian_device;
 mod nevpt2_pc_qd_floor_device;
 mod nevpt2_qd_device;
 mod nevpt2_sc_nh3_refusal_device;
+mod nevpt2_scopes_device;
 mod one_electron_cubic_device;
 mod one_electron_gradient_device;
 mod one_electron_hessian_device;

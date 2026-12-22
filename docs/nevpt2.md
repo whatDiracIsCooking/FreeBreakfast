@@ -546,12 +546,17 @@ sizes, with the peak device memory against the declared footprint
 (#3286). Each column is one run of the release binary, `sync_stages =
 true`, on one RTX A6000 (card 1 of a 2× RTX A6000 VM, 48 GiB, CUDA 13.0,
 driver 580.196.11), the card's lock held, nothing else on it, at
-99a0b71f with #3286's share of `without_overlap` and a measurement patch
-beside it: stage scopes, each a `Scope::end` over gpu0's stream, around
-`state`'s RDMs (`rdm12` and `rdm3`; QD's `trans_rdm3` its own row), its
-Fock and canonicalization, its MO blocks and h2e, its class walks, QD's
-diagonal and pairs, and PC's solve of each class (#3697 lands them). The
-configs are `examples/nevpt2.toml`'s shape at cc-pVDZ / cc-pVDZ-JKFIT,
+99a0b71f with #3286's share of `without_overlap`. Each stage is one of
+the step's own scopes, named in the tables' first column: `integrals`
+and `root` at the top, and with QD `couplings`; under a root its stages,
+each a `Scope::end` over gpu0's stream, `rdms` (`rdm12`, then dm2 and
+`rdm3`), `fock` (F, the canonicalization and the one-electron blocks),
+`mo blocks` (the MO blocks, h2e and the `h1e_v_sr` contraction) and,
+state-specific, `classes`; under `couplings` the `diagonal` and the
+`pairs`, a pair's `transition rdms` and `transition walks`; and PC's
+`solve` of each class under the walk that calls it
+(`steps/tests/device/nevpt2_scopes_device.rs` keeps them). The configs
+are `examples/nevpt2.toml`'s shape at cc-pVDZ / cc-pVDZ-JKFIT,
 `[resources]` and `[eri]` the defaults, one root state-specific and two
 at equal weights for QD, no frozen core:
 
@@ -561,30 +566,30 @@ at equal weights for QD, no frozen core:
 | Decapentaene (`tests/data/decapentaene.xyz`), its π | 200, 976 | 31, CAS(10,10) `[31..=37, 42, 46, 47]`, 159 | `[casscf]`, `conv_tol_grad` default |
 | gly5 (`tests/data/gly5.xyz`) | 379, 1861 | 77, CAS(6,6) frontier, 296 | `[casci]` over the RHF orbitals |
 
-Each time is the stage's total over the step, in ms (`timing.json`'s
-rows; a QD run's RDMs are its two roots'):
+Each time is the stage's total over the step, in ms, its `timing.json`
+row (a QD run's RDMs are its two roots'):
 
 | Stage | Water SC | PC | Decapentaene SC | PC | gly5 SC | PC |
 |---|---|---|---|---|---|---|
-| Active-space integrals and F^I's J/K pass | 4.0 | 3.9 | 161.9 | 161.8 | 853.5 | 854.4 |
-| RDMs: `rdm12`, `rdm3` | 0.8 | 0.8 | 1390.9 | 1390.6 | 1.8 | 1.7 |
-| Fock and canonicalization | 0.9 | 1.0 | 8.3 | 6.6 | 13.9 | 13.9 |
-| MO blocks and h2e | 0.4 | 0.5 | 34.1 | 33.4 | 325.4 | 324.0 |
-| Class walks | 22.2 | 27.4 | 664.3 | 906.0 | 4945.8 | 5357.8 |
-| of which PC's solves | | 10.0 | | 434.6 | | 48.2 |
+| `integrals`: the active-space integrals and F^I's J/K pass | 4.0 | 3.9 | 161.9 | 161.8 | 853.5 | 854.4 |
+| `rdms`: `rdm12`, `rdm3` | 0.8 | 0.8 | 1390.9 | 1390.6 | 1.8 | 1.7 |
+| `fock`: F and its canonicalization | 0.9 | 1.0 | 8.3 | 6.6 | 13.9 | 13.9 |
+| `mo blocks`: the MO blocks and h2e | 0.4 | 0.5 | 34.1 | 33.4 | 325.4 | 324.0 |
+| `classes`: the class walks | 22.2 | 27.4 | 664.3 | 906.0 | 4945.8 | 5357.8 |
+| of which PC's `solve` | | 10.0 | | 434.6 | | 48.2 |
 | **The step's `run`** | **30.4** | **35.2** | **2262** | **2501** | **6143** | **6553** |
 | Device peak; declared | 570; 132.5 MiB | 572; 133.4 MiB | 2500; 2058 MiB | 2500; 2058 MiB | 4602; 4157 MiB | 4604; 4157 MiB |
 
 | QD stage, two roots | Water SC | PC | Decapentaene SC | PC |
 |---|---|---|---|---|
-| Active-space integrals and F^I's J/K pass | 3.6 | 3.9 | 162.2 | 162.4 |
-| RDMs: the average's and each root's `rdm12`, each root's `rdm3` | 1.5 | 1.5 | 2851.6 | 2852.2 |
-| Fock and canonicalization, once | 0.9 | 1.0 | 6.6 | 6.6 |
-| MO blocks and h2e, once | 0.5 | 0.5 | 33.8 | 33.9 |
-| The diagonal: each root's classes | 43.7 | 55.7 | 1277.5 | 1985.4 |
-| of which PC's solves | | 18.9 | | 876.4 |
-| The pair: two `trans_rdm3` | 0.2 | 0.2 | 971.0 | 971.0 |
-| The pair: its two transition walks | 13.8 | 11.6 | 250.0 | 390.2 |
+| `integrals`: the active-space integrals and F^I's J/K pass | 3.6 | 3.9 | 162.2 | 162.4 |
+| `rdms`: the average's and each root's `rdm12`, each root's `rdm3` | 1.5 | 1.5 | 2851.6 | 2852.2 |
+| `fock`, once | 0.9 | 1.0 | 6.6 | 6.6 |
+| `mo blocks`, once | 0.5 | 0.5 | 33.8 | 33.9 |
+| `diagonal`: each root's classes | 43.7 | 55.7 | 1277.5 | 1985.4 |
+| of which PC's `solve` | | 18.9 | | 876.4 |
+| `transition rdms`: the pair's, two `trans_rdm3` at 99a0b71f | 0.2 | 0.2 | 971.0 | 971.0 |
+| `transition walks`: the pair's two | 13.8 | 11.6 | 250.0 | 390.2 |
 | **The step's `run`** | **66.6** | **76.3** | **5561** | **6593** |
 | Device peak; declared | 572; 133.1 MiB | 572; 134.2 MiB | 2568; 2130 MiB | 2568; 2130 MiB |
 
