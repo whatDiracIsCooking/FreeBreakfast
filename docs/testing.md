@@ -1120,10 +1120,11 @@ Each rerun's timeout, set from its times ([a record](measured/testing.md),
 | `test_dw_rasscf_reference.py` | `dw_rasscf_reference.py --check-guard` | 1,200 |
 | `test_nevpt2_reference.py`, two cases | `nevpt2_reference.py --only`, one case each | 60 each |
 | `test_qd_nevpt2_reference.py`, two cases | `qd_nevpt2_reference.py --only`, one case each | 60 each |
+| `test_qd_nevpt2_uniform_reference.py` | `qd_nevpt2_uniform_reference.py --only`, one case | 120 |
 | `test_casscf_dipole_relaxed_reference.py` | `casscf_dipole_derivative_reference.py --relaxed` | 60 |
 | `test_sa_terms_one_root_reference.py` | `casscf_hessian_prototype.py --z-terms` | 60 |
 
-All but the four NEVPT2 and
+All but the five NEVPT2 and
 QD-NEVPT2 cases are `slow`, and all need the `tools` group, so CI skips
 every one.
 

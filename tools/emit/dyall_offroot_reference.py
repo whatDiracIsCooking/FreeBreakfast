@@ -4,9 +4,8 @@ class's off-root Dyall block K^(I,J) as plain inner products in the active
 space, the reference `tests/device/nevpt2_dyall_offroot_device.rs` holds
 `fb_mcscf::nevpt2::intermediates::make_transition` to (#4426).
 
-The port of `experimental/invariant_nevpt2/oracle.py`'s commutator form
-(its K alone; the note there, section 7, is the derivation). For a pair of
-roots (I, J) and a class with an internal operator nu,
+The commutator form, K alone. For a pair of roots (I, J) and a class
+with an internal operator nu,
 
     K^(I,J) = <I| mu^+ [H_act, nu] |J> = <mu I| H_act |nu J> - <mu I| nu H_act J>,
 
