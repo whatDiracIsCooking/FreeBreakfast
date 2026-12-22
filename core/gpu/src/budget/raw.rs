@@ -81,7 +81,6 @@ impl RawBuf {
                 p
             }
         };
-        #[cfg(any(test, feature = "test-support"))]
         live::made(mem, bytes);
         RawBuf { ptr, bytes, mem }
     }
@@ -117,15 +116,13 @@ impl Drop for RawBuf {
         if let Err(e) = freed {
             log::error!("a budget buffer's free failed: {e}");
         }
-        #[cfg(any(test, feature = "test-support"))]
         live::freed(self.mem, self.bytes);
     }
 }
 
-/// The bytes the budget's allocations hold now, for the leak cases
-/// (`docs/testing.md`, "The steps' tests"): in a test build alone, like
-/// the fault seam.
-#[cfg(any(test, feature = "test-support"))]
+/// The bytes the budget's allocations hold, by where, and the most each
+/// place has held at once: always counted, since a run's report reads the
+/// devices' peaks ([`Ledger::device_peaks`](crate::budget::Ledger::device_peaks)).
 pub(crate) mod live {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -133,12 +130,13 @@ pub(crate) mod live {
     use super::Mem;
     use crate::budget::locked;
 
-    /// The bytes held, by where: the host (heap slabs, pinned and
-    /// host-backed buffers) under `None`, each physical device under its
-    /// own. Every [`RawBuf`](super::RawBuf) and every `HeapBuf` is
-    /// counted here when made and uncounted when dropped, and every budget
-    /// byte is one of theirs, so the count is exact.
-    static LIVE: Mutex<BTreeMap<Option<i32>, u64>> = Mutex::new(BTreeMap::new());
+    /// The bytes held and the most held at once, by where: the host (heap
+    /// slabs, pinned and host-backed buffers) under `None`, each physical
+    /// device under its own. Every [`RawBuf`](super::RawBuf), and in a test
+    /// build every `HeapBuf`, is counted here when made and uncounted when
+    /// dropped, and every budget byte is one of theirs, so a device's count
+    /// is exact always and the host's in a test build.
+    static LIVE: Mutex<BTreeMap<Option<i32>, (u64, u64)>> = Mutex::new(BTreeMap::new());
 
     fn place(mem: Mem) -> Option<i32> {
         match mem {
@@ -148,30 +146,43 @@ pub(crate) mod live {
     }
 
     pub(crate) fn made(mem: Mem, bytes: usize) {
-        *locked(&LIVE).entry(place(mem)).or_insert(0) += bytes as u64;
+        let mut live = locked(&LIVE);
+        let (held, peak) = live.entry(place(mem)).or_insert((0, 0));
+        *held += bytes as u64;
+        *peak = (*peak).max(*held);
     }
 
     /// Never panics: it runs in a drop.
     pub(crate) fn freed(mem: Mem, bytes: usize) {
         let mut live = locked(&LIVE);
-        let held = live.entry(place(mem)).or_insert(0);
+        let (held, _) = live.entry(place(mem)).or_insert((0, 0));
         // A buffer is freed once, after it was counted made, so the place
         // holds at least its bytes and this never saturates.
         *held = held.saturating_sub(bytes as u64);
     }
 
+    /// The most bytes the budget's buffers have held at once on the
+    /// physical device `device`, process wide.
+    pub(crate) fn peak_bytes(device: i32) -> u64 {
+        locked(&LIVE)
+            .get(&Some(device))
+            .map_or(0, |&(_, peak)| peak)
+    }
+
     /// The bytes the budget's buffers hold now, process wide: on the
     /// physical device `device`, or with `None` on the host (heap slabs,
-    /// pinned buffers and a host-backed plan's alike). Counted as each
-    /// buffer is made and dropped, so a run torn down leaves what it
-    /// found, and a buffer leaked (`mem::forget`, an `Arc` cycle) stays
-    /// counted. Another thread's buffers count too, so a case that reads
-    /// it twice holds the card between the reads. Read by the leak cases,
-    /// `fb-steps`' `tests/leak_device.rs`, whose planted leak forgets a
-    /// buffer of each kind.
+    /// pinned buffers and a host-backed plan's alike), for the leak cases
+    /// (`docs/testing.md`, "The steps' tests"), in a test build alone, like
+    /// the fault seam. Counted as each buffer is made and dropped, so a run
+    /// torn down leaves what it found, and a buffer leaked (`mem::forget`,
+    /// an `Arc` cycle) stays counted. Another thread's buffers count too, so
+    /// a case that reads it twice holds the card between the reads. Read by
+    /// the leak cases, `fb-steps`' `tests/leak_device.rs`, whose planted
+    /// leak forgets a buffer of each kind.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn live_bytes(device: Option<i32>) -> u64 {
-        locked(&LIVE).get(&device).copied().unwrap_or(0)
+        locked(&LIVE).get(&device).map_or(0, |&(held, _)| held)
     }
 }
 

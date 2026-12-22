@@ -85,6 +85,10 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
         "steps",
         &[
             (
+                "budgeted_peak.rs",
+                "reads this process's peak of budgeted device bytes against one run's charge",
+            ),
+            (
                 "chain_vram.rs",
                 "reads this process's device memory against what its budget allocated",
             ),

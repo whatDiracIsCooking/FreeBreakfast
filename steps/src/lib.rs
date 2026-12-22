@@ -215,7 +215,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
-use fb_core_gpu::budget::Backing;
+use fb_core_gpu::budget::{Backing, bytes};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 
 use crate::registry::Entry;
@@ -517,7 +517,10 @@ pub struct Run {
     /// The plan; `plan.output(ScfStep)` reads the energy.
     pub plan: Plan<MainBus>,
     /// The memory budget's table: budget mode's, and after each execute
-    /// mode the same with the execute's heap growth as its unbudgeted row.
+    /// mode the same with the execute's heap growth as its unbudgeted row
+    /// and, on devices, a last line per card: the most bytes the budget's
+    /// buffers held on it at once beside the device bytes charged to it
+    /// ([`Ledger::device_peaks`](fb_core_gpu::budget::Ledger::device_peaks)).
     pub table: String,
     /// Setup's wall time.
     pub setup: Duration,
@@ -555,8 +558,19 @@ impl Run {
         self.steps = steps?;
         self.execute = start.elapsed();
         // The table again, its unbudgeted row the execute's heap growth
-        // where the binary installs the allocation record.
-        self.table = self.plan.bus().ledger().table();
+        // where the binary installs the allocation record, and each card's
+        // budgeted peak beside its charge.
+        let ledger = self.plan.bus().ledger();
+        self.table = ledger.table();
+        if ledger.backing() == Backing::Real {
+            for (device, peak, charge) in ledger.device_peaks() {
+                self.table.push_str(&format!(
+                    "\nbudgeted peak, device {device}: {} against a charge of {}",
+                    bytes(peak),
+                    bytes(charge)
+                ));
+            }
+        }
         Ok(())
     }
 
