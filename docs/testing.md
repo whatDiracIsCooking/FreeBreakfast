@@ -1112,7 +1112,7 @@ Each rerun's timeout, set from its times ([a record](measured/testing.md),
 | `test_dw_casscf_derivative_reference.py` | `dw_casscf_derivative_reference.py` | 2,700 |
 | `test_dw_casscf_hessian_reference.py` | `dw_casscf_hessian_reference.py` | 1,800 |
 | `test_casscf_dipole_derivative_reference.py` | `casscf_dipole_derivative_reference.py`, three cases | 1,500 |
-| `test_casscf_cubic_reference.py` | `casscf_cubic_prototype.py` | 1,200 |
+| `test_casscf_cubic_reference.py` | `casscf_cubic_prototype.py` | 1,800 |
 | `test_casscf_hessian_reference.py` | `casscf_stretched_reference.py`, `--part hessian --part directional` | 750 |
 | `test_casscf_gradient_reference.py` | `casscf_gradient_reference.py`, then `casscf_stretched_reference.py --part gradient` | 480 |
 | `test_casscf_nac_reference.py` | `casscf_nac_reference.py` | 400 |

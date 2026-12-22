@@ -289,16 +289,27 @@ emit/casscf_hessian_prototype.py
                   the dynamic cases' per-root scalars and W' and W''
                   terms. Needs PySCF.
 emit/casscf_cubic_prototype.py
-                  Write mcscf/gpu/tests/data/casscf_cubic.json and its
-                  .npy arrays: docs/casscf_cubic.md's physical-point
-                  harness, the dense prototype of the CASSCF cubic over
+                  Write mcscf/gpu/tests/data/casscf_cubic.json,
+                  dw_casscf_cubic.json and their .npy arrays:
+                  docs/casscf_cubic.md's physical-point harness, the dense
+                  prototype of the CASSCF cubic over
                   casscf_hessian_prototype.py's energy at
                   casscf_hessian.json's points (state-specific, unequal
                   and equal weights, and an eliminated pair beside
-                  rotating ones), every piece a Richardson difference with
-                  its error bar. Refuses to write unless the cubic meets
-                  the difference of that file's analytic Hessian. Needs
-                  PySCF.
+                  rotating ones) and at casscf_hessian_prototype.py's
+                  dynamically weighted STO-3G H2CO (beta 3 and 10, eq.
+                  dw's pieces), every piece a Richardson difference with its
+                  error bar. Refuses to write unless the cubic meets the
+                  difference of that file's analytic Hessian. Needs PySCF.
+emit/casscf_cubic_reference.py
+                  Write mcscf/gpu/tests/data/casscf_cubic_directional.json
+                  and its .npy arrays: the CASSCF cubic's end-to-end
+                  references, the skew H2CO CAS(4,3) state-specific, at
+                  unequal and equal weights and at dynamic weights, each
+                  E^xyz along one seeded direction by a Richardson
+                  difference of the free-breakfast binary's analytic
+                  DF-CASSCF Hessian, reconverged at each point, with its
+                  ratio check and bound. Needs the binary built and a GPU.
 emit/accd_reference.py
                   Write stamps/tests/data/accd_selection.json: the retired
                   Python tool's uncontracted acCD pivots for C/cc-pVTZ and
