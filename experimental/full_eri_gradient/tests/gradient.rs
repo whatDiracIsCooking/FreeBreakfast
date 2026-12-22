@@ -1,11 +1,12 @@
 //! [`two_electron`] on the device against the reference's two-electron
-//! term (`reference/README.md`, "What it writes"): water and benzene in
-//! cc-pVDZ and water in cc-pVTZ, at screen 0, from the reference density,
-//! the basis placed at the reference's atoms. Every element is within
-//! 1e-9 Eh/bohr of the reference, and so is `|Σ_A g[A, k]|`: the kernel's
-//! 1e-10 relative path bar on integrals of O(1) weight, summed with signs
-//! over at most 4e7 products, stays under it. Each system runs at a
-//! second budget too, its difference from the first printed, not gated.
+//! term (`reference/README.md`, "What it writes"), by each layout: water
+//! and benzene in cc-pVDZ and water in cc-pVTZ, at screen 0, from the
+//! reference density, the basis placed at the reference's atoms. Every
+//! element is within 1e-9 Eh/bohr of the reference, and so is
+//! `|Σ_A g[A, k]|`: the kernel's 1e-10 relative path bar on integrals of
+//! O(1) weight, summed with signs over at most 4e7 products, stays under
+//! it, whichever layout sums them. Layout A runs each system at a second
+//! budget too, its difference from the first printed, not gated.
 
 #![allow(
     clippy::disallowed_methods,
@@ -20,12 +21,14 @@ use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core_gpu::budget::{Backing, Caps, Ledger};
 use fb_core_gpu::device::GpuResources;
+use fb_full_eri_gradient::cuts::Layout;
 use fb_full_eri_gradient::two_electron;
 use fb_integrals_sys::check_library;
 
 /// The bar on every element and on the sum over atoms, Eh/bohr.
 const BAR: f64 = 1e-9;
-/// The budgets each system runs at: the first gated, the second printed.
+/// The budgets layout A runs each system at: the first gated, the second
+/// printed. Layout B runs the first alone.
 const BUDGETS: [usize; 2] = [32 << 20, 8 << 20];
 
 fn reference(name: &str) -> PathBuf {
@@ -71,8 +74,8 @@ fn system(name: &str) -> (serde_json::Value, BasisSet, Vec<f64>) {
     (json, basis, density)
 }
 
-/// `name` at each of [`BUDGETS`], the first held to [`BAR`].
-fn check(name: &str) {
+/// `name` in `layout` at each of `budgets`, the first held to [`BAR`].
+fn check(name: &str, layout: Layout, budgets: &[usize]) {
     check_library().expect("the library is the bindings'");
     let (json, basis, density) = system(name);
     let want: Vec<[f64; 3]> = json["two_electron"]
@@ -87,9 +90,10 @@ fn check(name: &str) {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let mut first: Option<Vec<[f64; 3]>> = None;
-    for bytes in BUDGETS {
+    for &bytes in budgets {
         let start = Instant::now();
-        let run = two_electron(&gpu, &budget, &basis, &density, bytes, 0.0).expect("the gradient");
+        let run = two_electron(&gpu, &budget, &basis, &density, layout, bytes, 0.0)
+            .expect("the gradient");
         let seconds = start.elapsed().as_secs_f64();
         assert_eq!(run.gradient.len(), want.len(), "{name}: the atoms");
         let worst = run
@@ -109,7 +113,7 @@ fn check(name: &str) {
                 .fold(0.0, f64::max)
         });
         println!(
-            "{name} at {} KiB: {} tiles, {} launches, {seconds:.2} s; largest difference \
+            "{name}, {layout:?}, at {} KiB: {} tiles, {} launches, {seconds:.2} s; largest difference \
              {worst:e}, |Σ_A g| {drift:e}{}",
             bytes >> 10,
             run.tiles,
@@ -130,17 +134,35 @@ fn check(name: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_in_cc_pvdz_matches_the_reference() {
-    check("h2o_ccpvdz");
+    check("h2o_ccpvdz", Layout::Triangle, &BUDGETS);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn benzene_in_cc_pvdz_matches_the_reference() {
-    check("benzene_ccpvdz");
+    check("benzene_ccpvdz", Layout::Triangle, &BUDGETS);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_in_cc_pvtz_matches_the_reference() {
-    check("h2o_ccpvtz");
+    check("h2o_ccpvtz", Layout::Triangle, &BUDGETS);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_in_cc_pvdz_by_the_whole_square_matches_the_reference() {
+    check("h2o_ccpvdz", Layout::Square, &BUDGETS[..1]);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn benzene_in_cc_pvdz_by_the_whole_square_matches_the_reference() {
+    check("benzene_ccpvdz", Layout::Square, &BUDGETS[..1]);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_in_cc_pvtz_by_the_whole_square_matches_the_reference() {
+    check("h2o_ccpvtz", Layout::Square, &BUDGETS[..1]);
 }

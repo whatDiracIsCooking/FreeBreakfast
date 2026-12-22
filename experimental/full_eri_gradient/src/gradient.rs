@@ -1,24 +1,27 @@
-//! The two-electron term of the RHF gradient by layout A on one GPU:
-//! [`two_electron`], the tile loop, its lines and its fold.
+//! The two-electron term of the RHF gradient on one GPU, by either
+//! layout: [`two_electron`], the tile loop, its lines and its fold.
 //!
-//! Each tile of [`tiles`] at the byte budget, row range by row range, goes
-//! round as: its 12 rectangles zeroed in one device buffer; for each of
-//! `G_PASSES`, each class pair's layout A tasks of the tile ([`tile_tasks`]),
-//! largest momentum first and screened ([`crate::screen`]), launched into it
-//! ([`xsxeri_pass`]); then its lines, with `x = Dp` on the device,
+//! Each tile of [`tiles`] of the layout at the byte budget, row range by
+//! row range, goes round as: its rectangles, `values()` of them, zeroed in
+//! one device buffer; for each of `G_PASSES`, each class pair's tasks of
+//! the tile ([`tile_tasks`]), largest momentum first and screened
+//! ([`crate::screen`]), launched into it ([`xsxeri_pass`] in layout A,
+//! [`rxsxeri_pass`] in B); then its lines, with `x = Dp` on the device,
+//! one `gemv` a slot and direction. In layout A,
 //!
 //! ```text
 //! v^m[rows] += T^m x[cols]        v^m[cols] += (T^l)ᵀ x[rows]
 //! v^n[rows] += T^n x[cols]        v^n[cols] += (T^s)ᵀ x[rows]
 //! ```
 //!
-//! one `gemv` a slot and direction, the first column alone on a diagonal
-//! tile, whose m and n slots hold `M^m` and `M^n` whole. Everything is on
-//! the GPU's one stream. A tile's tables are staged in one of two pinned
-//! buffers, taken in turn, so the host stages a tile while the device
-//! runs the one before; a buffer is refilled once its uploads have
-//! landed. Nothing is downloaded but the six vectors, folded on the host
-//! ([`fold`]).
+//! the first column alone on a diagonal tile, whose m and n slots hold
+//! `M^m` and `M^n` whole; in layout B, whose tiles cover the whole square,
+//! the first column alone on every tile, its slots `M^m` and `M^n`.
+//! Everything is on the GPU's one stream. A tile's tables are staged in
+//! one of two pinned buffers, taken in turn, so the host stages a tile
+//! while the device runs the one before; a buffer is refilled once its
+//! uploads have landed. Nothing is downloaded but the six vectors, folded
+//! on the host ([`fold`]).
 
 use std::cmp::Reverse;
 
@@ -35,7 +38,7 @@ use fb_integrals_sys::{
 
 use crate::cuts::{Layout, Tile, shell_rows, tiles, tri};
 use crate::fold::{fold, packed};
-use crate::launch::{VALUES, pair_index, xsxeri_pass};
+use crate::launch::{pair_index, rxsxeri_pass, xsxeri_pass};
 use crate::records::{PAIR_FIELDS, PairTables};
 use crate::screen::pair_bounds;
 use crate::tasks::{ROLE_FIELDS, TASK_FIELDS, Task, tile_tasks};
@@ -66,7 +69,7 @@ type Staging<'s> = (
 
 /// The two-electron term of the closed-shell RHF gradient of `basis` at
 /// `density` (`n_ao × n_ao`, row-major, the tree's AO order and
-/// normalization), built a layout A tile of at most `tile_bytes` at a
+/// normalization), built a `layout` tile of at most `tile_bytes` at a
 /// time on `gpu` (a lone shell row block whatever its size), its memory
 /// from `budget`, each task screened at `threshold` (0 keeps every task).
 ///
@@ -82,6 +85,7 @@ pub fn two_electron(
     budget: &Budget<'_>,
     basis: &BasisSet,
     density: &[f64],
+    layout: Layout,
     tile_bytes: usize,
     threshold: f64,
 ) -> Result<TwoElectron> {
@@ -105,9 +109,9 @@ pub fn two_electron(
     let x = upload(budget, stream, &dp)?;
     let mut v = budget.device::<f64>(0, 6 * n_pp);
     stream.zero(&mut v)?;
-    let tiles = tiles(&shell_rows(basis), tile_bytes, Layout::Triangle);
+    let tiles = tiles(&shell_rows(basis), tile_bytes, layout);
     let most = tiles.iter().map(|t| t.elements()).max().unwrap_or(0);
-    let mut out = budget.device::<f64>(0, VALUES * most);
+    let mut out = budget.device::<f64>(0, layout.values() * most);
     let l = |c: usize| tables.classes[c].la + tables.classes[c].lb;
     // A task is kept when its two pairs' bounds' product is at least the
     // threshold, or NaN.
@@ -122,7 +126,7 @@ pub fn two_electron(
         let mut planned = Vec::new();
         let mut bytes = Bytes::new();
         for pass in G_PASSES {
-            let mut pairs = tile_tasks(&tables, pass.term, Layout::Triangle, tile);
+            let mut pairs = tile_tasks(&tables, pass.term, layout, tile);
             pairs.sort_by_key(|c| Reverse((l(c.x) + l(c.y), l(c.y))));
             for mut c in pairs {
                 if threshold > 0.0 {
@@ -163,7 +167,7 @@ pub fn two_electron(
             *slot = Some((budget.pinned(0, len), budget.device(0, len), Vec::new()));
         }
         let (host, dev, flight) = slot.as_mut().expect("the staging was made");
-        let len = VALUES * tile.elements();
+        let len = layout.values() * tile.elements();
         let mut rect = part_mut(&mut out, 0, len);
         stream.zero(&mut rect)?;
         for (pass, c, (nb, nk), span) in planned {
@@ -174,7 +178,10 @@ pub fn two_electron(
             h[bra.len() + ket.len()..].copy_from_slice(&c.fields());
             let mut d = dev.tenant(&span);
             let (x_c, y_c) = (&tables.classes[c.x], &tables.classes[c.y]);
-            let up = xsxeri_pass(
+            let up = match layout {
+                Layout::Triangle => xsxeri_pass,
+                Layout::Square => rxsxeri_pass,
+            }(
                 &pidx,
                 pass,
                 (x_c.la, x_c.lb, y_c.la, y_c.lb),
@@ -189,7 +196,7 @@ pub fn two_electron(
             flight.push((up, d));
             launches += 1;
         }
-        lines(gpu, (&out, tile), &x, &mut v, n_pp)?;
+        lines(gpu, layout, (&out, tile), &x, &mut v, n_pp)?;
     }
     for (_, _, flight) in ring.iter_mut().flatten() {
         for (up, held) in flight.drain(..) {
@@ -221,12 +228,13 @@ pub fn two_electron(
     })
 }
 
-/// A tile's lines onto `v` (the module's), `out` holding its rectangles
-/// slot-major then direction, each `rows × cols` row-major: column-major
-/// `cols × rows` at `cols`, so a line from the rows is a transposed `gemv`
-/// and one from the columns a plain one.
+/// A tile's lines in `layout` onto `v` (the module's), `out` holding its
+/// rectangles slot-major then direction, each `rows × cols` row-major:
+/// column-major `cols × rows` at `cols`, so a line from the rows is a
+/// transposed `gemv` and one from the columns a plain one.
 fn lines(
     gpu: &GpuResources,
+    layout: Layout,
     (out, tile): (&DeviceBuf<f64>, &Tile),
     x: &DeviceBuf<f64>,
     v: &mut DeviceBuf<f64>,
@@ -241,7 +249,7 @@ fn lines(
         let xc = part(x, tile.cols.start, c);
         gpu.gemv(OP_T, ci, ri, 1.0, &rect(j), ci, &xc, 1.0, &mut y)?;
     }
-    if tile.diagonal() {
+    if layout == Layout::Square || tile.diagonal() {
         return Ok(());
     }
     // The second: slots l and s, transposed, onto v^m and v^n at the
