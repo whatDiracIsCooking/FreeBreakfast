@@ -3,18 +3,24 @@ name = "fb-full-eri-gradient"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "The full-ERI RHF gradient's two-electron term built a tile at a time on one GPU: the pair tables, the tiles and their tasks on the host"
+description = "The full-ERI RHF gradient's two-electron term built a tile at a time on one GPU: the pair tables, the tiles and their tasks, and layout A's scatter kernel on the device"
 
 [dependencies]
+# The launch's contracts, written with fb-core's value checks.
+contracts = "0.6.11"
 # The placed basis the pair tables and the row blocks are read from.
 fb-basis = { path = "../../basis" }
-# pass_tasks, G_PASSES and the records tables' layout.
+fb-core = { path = "../../core/host" }
+# The stream, the slices and the launch status the launch takes.
+fb-core-gpu = { path = "../../core/gpu" }
+# pass_tasks, G_PASSES, the records tables' layout and the class view; the
+# scatter kernel is kernels/ and xsxeri_launch.cu, compiled by build.rs.
 fb-integrals-sys = { path = "../../integrals/sys" }
 
 [dev-dependencies]
 # The carried bases and the shared water.
 fb-io = { path = "../../io" }
-# The reference's JSON (its shell row cuts).
+# The reference's JSON (its shell row cuts and tiles).
 serde_json = "1"
 
 # The workspace's patch: its crates are built against vendor/contracts.

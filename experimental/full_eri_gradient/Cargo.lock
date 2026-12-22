@@ -86,7 +86,10 @@ dependencies = [
 name = "fb-full-eri-gradient"
 version = "0.1.0"
 dependencies = [
+ "contracts",
  "fb-basis",
+ "fb-core",
+ "fb-core-gpu",
  "fb-integrals-sys",
  "fb-io",
  "serde_json",
