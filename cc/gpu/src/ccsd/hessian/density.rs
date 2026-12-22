@@ -11,9 +11,10 @@
 //!   none, and [`separable`] over X's occupied blocks for `Γ3z[X]`.
 //!
 //! The ladder's part of each, `2 Σ_bd M_abcd B̃_Q,bd` differentiated, is
-//! the caller's, formed by row block apart: an input of both, the
-//! tangent's `lad_x` and `run_share`'s `lad` at X. Written from the safe
-//! wrappers alone.
+//! formed by row block apart, by [`DensityPhase::run_ladder_x_share`]: an
+//! input of both, the tangent's `lad_x` (M^(x) against `B̃_vv` and M
+//! against its tangent in `t1^x`) and `run_share`'s `lad` at X (M against
+//! `𝒯(X)_vv` alone). Written from the safe wrappers alone.
 //!
 //! [`separable`]: crate::ccsd::relaxation::separable
 

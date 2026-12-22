@@ -834,7 +834,7 @@ GPUs onto one of them.
   `fb_cc::eom::right::RightPhase::run`,
   `fb_cc::eom::transition::TransitionPhase::d0k`,
   `fb_cc::ccsd::lambda::LambdaPhase::run`,
-  `fb_cc::ccsd::density::DensityPhase::run_ladder_share`,
+  `fb_cc::ccsd::density::DensityPhase::ladder_terms`,
   `fb_cc::ccsd::density::DensityPhase::densities`,
   `fb_cc::ccsd::density::DensityPhase::tangent_share`,
   `fb_cc::ccsd::density::DensityPhase::run_fock_share` and
