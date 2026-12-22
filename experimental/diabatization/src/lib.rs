@@ -3,8 +3,9 @@
 //! The input of one geometry is a [`Stack`]: real symmetric property
 //! matrices `Ō^k` in the adiabatic state basis and their weights. The output
 //! is the orthogonal `U` that maximizes `f(U) = Σ_k w_k Σ_A (O^k_AA)²`,
-//! `O^k = Uᵀ Ō^k U`, by Jacobi sweeps over the state pairs. The package
-//! knows nothing of molecules or dynamics. The working equations are in
+//! `O^k = Uᵀ Ō^k U`, by Jacobi sweeps over the state pairs. The functional knows nothing of
+//! molecules or dynamics; [`molecule`] builds a molecule's operator stacks
+//! from the tree's device-free crates. The working equations are in
 //! `note.md`.
 
 pub mod functional;

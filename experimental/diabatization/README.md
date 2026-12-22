@@ -9,9 +9,11 @@ the host: given, at one geometry, a stack of real symmetric property matrices
 
 so the diabats are `φ_A = Σ_I U_IA ψ_I` and `W = Uᵀ E U`. The scheme (Boys,
 Φ, fragment charge, Edmiston-Ruedenberg) is only the list of operators that
-goes into the stack. The package knows nothing of molecules or dynamics.
-Plain Rust on crates.io (`rayon`; `rand`, `rand_chacha` in the tests), with no
-free-breakfast code, no GPU, no CMake and no submodule.
+goes into the stack. The functional knows nothing of molecules or dynamics;
+the molecular stacks (`src/molecule.rs`) take the tree's device-free crates
+(`fb-basis`, `fb-io`, `fb-core`, `fb-integrals-host`) by path. Otherwise plain
+Rust on crates.io (`rayon`; `rand`, `rand_chacha` in the tests), with no GPU,
+no CMake and no submodule.
 
 [`note.md`](note.md) holds the working equations: the functional and its
 operator-list table, the closed-form pair angle in the code's rotation
