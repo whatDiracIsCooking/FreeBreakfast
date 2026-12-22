@@ -104,7 +104,7 @@ only in review. Each library exports two entries,
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
 reaches (`FB_CORE_ABI_VERSION` is 1, `FB_RECIPES_ABI_VERSION` is 20,
-`FB_INTEGRALS_ABI_VERSION` is 35, `FB_LOCALIZATION_ABI_VERSION` is 1,
+`FB_INTEGRALS_ABI_VERSION` is 36, `FB_LOCALIZATION_ABI_VERSION` is 1,
 `FB_MP2_ABI_VERSION` is 3, `FB_CI_ABI_VERSION` is 17 and
 `FB_CC_ABI_VERSION` is 3; what each bump changed is git's; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
@@ -1009,7 +1009,10 @@ GPUs onto one of them.
   ([`programming_model.md`](programming_model.md), "The MainBus and its
   steps"), so it takes the step's own stream, and lives with the host
   integrals' layout it reads rather than among the recipes, which take the
-  guard.
+  guard. `transpose_squares` (square matrices of short vectors
+  transposed in place, the Hessian's X) follows none either: its one
+  length, the product of its three extents, is its contract, and it
+  takes the stream of the walk that reads the X it transposes.
 - **On HIP, rocBLAS's hipBLASLt routing is off.** Unless
   `ROCBLAS_USE_HIPBLASLT` is `0`, rocBLAS sends every fp64 gemm, and
   every off-diagonal block of a `Dsyrk`, through hipBLASLt, which has no

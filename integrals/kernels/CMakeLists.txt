@@ -2,7 +2,8 @@
 # forked from cpp-final:src/integrals -- mmd's records and dressed bound, the
 # workspace's own packed three-center integrals (the fully spherical ssperi3),
 # the gather over density fitting's packed shell-pair map, the unpack of a
-# host-built packed lower triangle and the conventional ERI's row batches, with
+# host-built packed lower triangle, the in-place transpose of the Hessian's X
+# and the conventional ERI's row batches, with
 # no C++ launcher behind them -- with the
 # FelizJueves units they launch, one shared object, each unit its own module,
 # which fb-integrals-sys (../sys) links (docs/gpu_layer.md, "Build"). Built from
@@ -47,6 +48,7 @@ fb_add_kernel_library(
   eri/density_fitting/gradient/gradient_launch.cu
   eri/density_fitting/packed/packed_launch.cu
   triangle/unpack_lower_launch.cu
+  triangle/transpose_squares_launch.cu
   eri/density_fitting/hessian/hessian_launch.cu
   eri/density_fitting/cubic/cubic_launch.cu
   eri/conventional/conventional_launch.cu ${_fb_integrals_units}
