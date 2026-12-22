@@ -17,6 +17,7 @@ passes and host waits.
 | [`batched.md`](batched.md) | #4800 | The three columns in one block of H̃, and the fold |
 | [`coupled.md`](coupled.md) | #4799 | The coupled orbital–CI PCG over (x, δ) beside the baseline |
 | [`coupled_batched.md`](coupled_batched.md) | #4801 | The coupled PCG at k = 3 columns beside its three single-column calls |
+| [`inner_block.md`](inner_block.md) | #4854 | The CI response's inner solves over a block of k columns, a stop a column, and a sigma at 1, 2 and 3 vectors |
 | This file, "The verdict" | #4802 | Every variant in one process (`combined`), the step's ledger, and a verdict a lever |
 
 ## The harness (`src/lib.rs`)
@@ -213,6 +214,43 @@ block's `λ_2 + (E_1 − E_0) λ_3`, within `2 t / ρ`, ρ the probe's.
 `src/bin/batched.rs` prints [`batched.md`](batched.md)'s tables, the J/K
 passes a product at each k, and the `acceptance:` lines. It is built and
 run as `shared_probe` is, and it exits 1 if a line fails.
+
+## The inner solves over a block (`src/inner_block.rs`, `inner_block`, #4854)
+
+`inner_block::run` builds a point's H̃ as the harness does. It rebuilds
+the CI response's inner solve, `P (H₀ − E_r) P δ = P b`, from the public
+pieces, as `shared_probe` rebuilds the outer one:
+
+- `Sigma::apply_shifted` with E_r in the sigma's constant, and the roots
+  projected off the input and the output;
+- the preconditioner `1 / max(|diag(H₀) − E_r|, 1e-3)` a root;
+- `fb_recipes::pcg`'s grouped solve, one group a root.
+
+Over k columns, every column's R vectors run in one lockstep `pcg`. Each
+product is one sigma call over the active vectors, each vector with its
+own shift. A vector stops at `τ_j ‖b_jr‖`, `τ_j = response_tolerance_for`
+of its column's tolerance. `pcg` takes one tolerance, so the right-hand
+side is scaled and its solution scaled back. A converged vector leaves the
+products.
+
+The right-hand sides are the three columns' first products of H̃: #4798's
+first direction, one `apply`, and its response by `delta`. The product's
+own `P b_r` is not public, so it is recovered as `P (H₀ − E_r) P z_r` by
+one sigma, and each column is normalized to 1 over its roots. These
+solves are undeflated (the response's W and AW are crate-private), and no
+probe is taken.
+
+In one plan a point, the step runs:
+
+- the three columns one at a time (k = 1), then in one block (k = 3);
+- each column's inner residual, by one more sigma;
+- a sigma at 1, 2 and 3 vectors alone: one call and one wait, and a call
+  a vector with a wait each.
+
+The module installs its own logger (`inner_block::install_logger`), which
+takes `pcg`'s Ritz values for the block bar. The binary is built and run
+as `baseline` is. It prints [`inner_block.md`](inner_block.md)'s tables
+and the `acceptance:` lines, and it exits 1 if a line fails.
 
 ## The verdict (`combined`, #4802)
 
