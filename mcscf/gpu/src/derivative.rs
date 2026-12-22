@@ -1124,6 +1124,7 @@ impl Tenants<'_> {
             ((c_act, Some(part(right, 0, n * a)), a), m1, atoms.len()),
             fock_carry((c, n, m, first), fa, (square, half), 0.0),
             ((c, m), (c_act, a)),
+            part(&*b, 0, block),
             &mut part_mut(slab, 0, w * block),
             |gpu, run, blocks| {
                 for local in 0..3 * run.len() {
@@ -1674,10 +1675,11 @@ impl Tenants<'_> {
     /// The manager is the SCF's, made at a least holding [`least`]'s; its
     /// passes are over every GPU with the GPU guards and the manager's in
     /// `held`, everything else on gpu0's stream and the host. Its scopes,
-    /// under the caller's, are its pieces in order: `to MO`, `jk
-    /// derivative`, `rotated jk derivative`, `b` and `b derivative` (stages
-    /// over gpu0's stream, each holding its manager calls' rows), `reads`,
-    /// then the host's `assembly`.
+    /// under the caller's, are its pieces in order: `to MO`, `b`, `jk
+    /// derivative` (the derivative transform over `(C, C_act)` on the
+    /// active density's walk), `rotated jk derivative` and `b derivative`
+    /// (stages over gpu0's stream, each holding its manager calls' rows),
+    /// `reads`, then the host's `assembly`.
     ///
     /// # Errors
     /// The manager calls' (`Unsupported` for a basis past the derivative
@@ -1821,7 +1823,37 @@ impl Tenants<'_> {
 
         stage.end([held.gpu(GPU0).stream()])?;
 
-        // 2. F^I^x and F^A^x, as a run's, then each times K.
+        // 2. B over (C, C_act) and B̃ over (C, C̃_act), Y = B_aa Γ and
+        //    Ỹ = (B̃_aa + its pair's transpose) Γ: Γ is symmetric in a pair
+        //    only together with the other pair, so both of (vw)'s indices
+        //    rotate apart.
+        let stage = scope!("b");
+        let c_act_rot = part(c_rot, n * nc, n * a);
+        for (rotated, right_factor, into, products) in
+            [(false, c_act, &mut *b, &mut *y), (true, c_act_rot, bt, yt)]
+        {
+            let mut host = crate::home(h_b, "transform's");
+            manager.transform(dims, bases.0, held, (c, m), (right_factor, a), &mut host)?;
+            let gpu = held.gpu(GPU0);
+            let mut to = part_mut(into, 0, q * m * a);
+            *h_b = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+            let aa = part(into, q * a * nc, q * a2);
+            let aa = if rotated {
+                pair_symmetrized(gpu, (q, a), &aa, pair)?;
+                part(pair, 0, q * a2)
+            } else {
+                aa
+            };
+            gpu.gemm(
+                OP_N, OP_N, qi, a2i, a2i, 1.0, &aa, qi, &gamma2, a2i, 0.0, products, qi,
+            )?;
+        }
+
+        stage.end([held.gpu(GPU0).stream()])?;
+
+        // 3. F^I^x and F^A^x, as a run's, then each times K; on the active
+        //    density's walk the fitted derivative over (C, C_act): A^x =
+        //    B^xᵀ Y + Bᵀ Y^x, and A_L's `B^xᵀ Ỹ + B̃ᵀ Y^x`.
         let stage = scope!("jk derivative");
         if nc > 0 {
             manager.jk_derivative(
@@ -1836,16 +1868,43 @@ impl Tenants<'_> {
                 fock_carry((c, n, m, first), fi, (square, half), 1.0),
             )?;
         }
-        manager.jk_derivative(
+        let block = q * m * a;
+        manager.jk_derivative_and_transform(
             dims,
             bases,
             held,
             records,
             atoms.clone(),
-            (c_act, Some(part(right, 0, n * a)), a),
-            m1,
-            atoms.len(),
+            ((c_act, Some(part(right, 0, n * a)), a), m1, atoms.len()),
             fock_carry((c, n, m, first), fa, (square, half), 0.0),
+            ((c, m), (c_act, a)),
+            part(&*b, 0, block),
+            &mut part_mut(slab, 0, w * block),
+            |gpu, run, blocks| {
+                for local in 0..3 * run.len() {
+                    let x = 3 * (run.start - first) + local;
+                    let bx = part(&blocks, local * block, block);
+                    let bx_aa = part(&bx, q * a * nc, q * a2);
+                    let mut ax_x = part_mut(&mut *ax, x * m * a, m * a);
+                    let mut al_x = part_mut(&mut *al, x * m * a, m * a);
+                    gpu.gemm(
+                        OP_N, OP_N, qi, a2i, a2i, 1.0, &bx_aa, qi, &gamma2, a2i, 0.0, &mut *yx, qi,
+                    )?;
+                    gpu.gemm(
+                        OP_T, OP_N, mi, ai, qai, 1.0, &bx, qai, &*y, qai, 0.0, &mut ax_x, mi,
+                    )?;
+                    gpu.gemm(
+                        OP_T, OP_N, mi, ai, qai, 1.0, &*b, qai, &*yx, qai, 1.0, &mut ax_x, mi,
+                    )?;
+                    gpu.gemm(
+                        OP_T, OP_N, mi, ai, qai, 1.0, &bx, qai, &*yt, qai, 0.0, &mut al_x, mi,
+                    )?;
+                    gpu.gemm(
+                        OP_T, OP_N, mi, ai, qai, 1.0, &*bt, qai, &*yx, qai, 1.0, &mut al_x, mi,
+                    )?;
+                }
+                Ok(())
+            },
         )?;
         {
             let gpu = held.gpu(GPU0);
@@ -1860,7 +1919,7 @@ impl Tenants<'_> {
 
         stage.end([held.gpu(GPU0).stream()])?;
 
-        // 3. G^x of the rotated densities onto them, each by the
+        // 4. G^x of the rotated densities onto them, each by the
         //    polarization of a closed-shell density at P± = X ± X̃, X̃ = C̃'s
         //    columns of X: `D(P₊) − D(P₋)` is exactly twice the rotated
         //    density, so `½ (G^x(P₊) − G^x(P₋))` is G^x of it, an identity
@@ -1951,76 +2010,8 @@ impl Tenants<'_> {
 
         stage.end([held.gpu(GPU0).stream()])?;
 
-        // 4. B over (C, C_act) and B̃ over (C, C̃_act), Y = B_aa Γ and
-        //    Ỹ = (B̃_aa + its pair's transpose) Γ: Γ is symmetric in a pair
-        //    only together with the other pair, so both of (vw)'s indices
-        //    rotate apart.
-        let stage = scope!("b");
-        let c_act_rot = part(c_rot, n * nc, n * a);
-        for (rotated, right_factor, into, products) in
-            [(false, c_act, &mut *b, &mut *y), (true, c_act_rot, bt, yt)]
-        {
-            let mut host = crate::home(h_b, "transform's");
-            manager.transform(dims, bases.0, held, (c, m), (right_factor, a), &mut host)?;
-            let gpu = held.gpu(GPU0);
-            let mut to = part_mut(into, 0, q * m * a);
-            *h_b = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
-            let aa = part(into, q * a * nc, q * a2);
-            let aa = if rotated {
-                pair_symmetrized(gpu, (q, a), &aa, pair)?;
-                part(pair, 0, q * a2)
-            } else {
-                aa
-            };
-            gpu.gemm(
-                OP_N, OP_N, qi, a2i, a2i, 1.0, &aa, qi, &gamma2, a2i, 0.0, products, qi,
-            )?;
-        }
-
-        stage.end([held.gpu(GPU0).stream()])?;
-
-        // 5. The walk over (C, C_act): A^x = B^xᵀ Y + Bᵀ Y^x, and A_L's
-        //    `B^xᵀ Ỹ + B̃ᵀ Y^x`.
+        // 5. The walk over (C, C̃_act): A_L's `B̃^xᵀ Y + Bᵀ Ỹ^x`.
         let stage = scope!("b derivative");
-        let block = q * m * a;
-        manager.transform_derivative(
-            dims,
-            bases,
-            held,
-            records,
-            atoms.clone(),
-            (c, m),
-            (c_act, a),
-            m1,
-            (&mut part_mut(slab, 0, w * block), atoms.len()),
-            |gpu, run, blocks| {
-                for local in 0..3 * run.len() {
-                    let x = 3 * (run.start - first) + local;
-                    let bx = part(&blocks, local * block, block);
-                    let bx_aa = part(&bx, q * a * nc, q * a2);
-                    let mut ax_x = part_mut(&mut *ax, x * m * a, m * a);
-                    let mut al_x = part_mut(&mut *al, x * m * a, m * a);
-                    gpu.gemm(
-                        OP_N, OP_N, qi, a2i, a2i, 1.0, &bx_aa, qi, &gamma2, a2i, 0.0, &mut *yx, qi,
-                    )?;
-                    gpu.gemm(
-                        OP_T, OP_N, mi, ai, qai, 1.0, &bx, qai, &*y, qai, 0.0, &mut ax_x, mi,
-                    )?;
-                    gpu.gemm(
-                        OP_T, OP_N, mi, ai, qai, 1.0, &*b, qai, &*yx, qai, 1.0, &mut ax_x, mi,
-                    )?;
-                    gpu.gemm(
-                        OP_T, OP_N, mi, ai, qai, 1.0, &bx, qai, &*yt, qai, 0.0, &mut al_x, mi,
-                    )?;
-                    gpu.gemm(
-                        OP_T, OP_N, mi, ai, qai, 1.0, &*bt, qai, &*yx, qai, 1.0, &mut al_x, mi,
-                    )?;
-                }
-                Ok(())
-            },
-        )?;
-
-        // 6. The walk over (C, C̃_act): A_L's `B̃^xᵀ Y + Bᵀ Ỹ^x`.
         manager.transform_derivative(
             dims,
             bases,
@@ -2054,7 +2045,7 @@ impl Tenants<'_> {
 
         stage.end([held.gpu(GPU0).stream()])?;
 
-        // 7. Read back, then on the host F^[x] and
+        // 6. Read back, then on the host F^[x] and
         //    `assemble(F^I_L, F^A_L, A_L) + F^[x] Kᵀ`.
         let stage = scope!("reads");
         let gpu = held.gpu(GPU0);

@@ -31,7 +31,7 @@ use super::layout::{Regions, scratch_layout_past, widest};
 use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::split::Split;
-use super::transform_derivative::{Rider, fit, metric, solve, w_block};
+use super::transform_derivative::{Rider, metric, solve, w_block};
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0, for_each_pair};
 use crate::records::{BraRecords, class_of};
 
@@ -153,27 +153,18 @@ fn crossing(d: &EriDims, (atoms, cols): (usize, usize)) -> usize {
     (n * n).max(n * cols).max(q).max(3 * atoms * q)
 }
 
-/// The regions of the fitted derivative transform's fit when it rides a
-/// derivative J/K ([`EriManager::jk_derivative_and_transform`]): `l`'s
-/// regions through c, the run's D, d and c, then its own at `rows` rows a
-/// batch between blocks of `(n_left, n_right)` orbitals, a batch's
-/// half-transform, its c and the blocks' copies, over what the run's own
-/// tenants past c are carved from once the fit is done. The fit's other
-/// regions are the derivative J/K's.
+/// The regions of the fitted derivative transform's c between blocks of
+/// `(n_left, n_right)` orbitals when it rides a derivative J/K
+/// ([`EriManager::jk_derivative_and_transform`]): `l`'s regions through c,
+/// the run's D, d and c, then the transform's c, over what the run's own
+/// tenants past c are carved from once its metric term is done.
 fn rider_regions(
     l: &DerivativeLayout,
     d: &EriDims,
-    rows: usize,
     (n_left, n_right): (usize, usize),
-) -> (Regions, [usize; 4]) {
-    let n = d.n_ao;
+) -> (Regions, usize) {
     let mut r = Regions(l.r.0[..=l.cf].to_vec());
-    let at = [
-        r.add::<f64>(rows * n * n_left),
-        r.add::<f64>(d.n_aux * n_left * n_right),
-        r.add::<f64>(n * n_left),
-        r.add::<f64>(n * n_right),
-    ];
+    let at = r.add::<f64>(d.n_aux * n_left * n_right);
     (r, at)
 }
 
@@ -1496,9 +1487,13 @@ impl EriManager {
     /// walk: the derivative J/K at `factors` and the fitted derivative of
     /// B's block between `left` and `right` for the same atoms, each aux
     /// atom's `ssxeri3` block X built once a run and read by both, where
-    /// the two calls build it twice. What each writes and hands its carry,
-    /// `carry` the run's two stacks and `carry_b` the run's blocks of
-    /// `slab` (`3 most` blocks of `n_aux n_left n_right`), is the call's
+    /// the two calls build it twice. `b` is the caller's B over the two
+    /// blocks on gpu0, laid out as [`Self::transform`]'s slab: the
+    /// transform's `c = L⁻ᵀ B` is fitted from it, where
+    /// [`Self::transform_derivative`] passes over B's rows for it. What
+    /// each writes and hands its carry, `carry` the run's two stacks and
+    /// `carry_b` the run's blocks of `slab` (`3 most` blocks of
+    /// `n_aux n_left n_right`), is the call's
     /// alone, but for the order of the sums in the transform's walk (X's
     /// blocks are the derivative J/K's, the aux atoms outside a run joined),
     /// and the runs are the derivative J/K's, at most `most` atoms. The
@@ -1506,17 +1501,17 @@ impl EriManager {
     /// [`Self::jk_derivative_and_transform_least`] as its `least`.
     ///
     /// **Its stages** are the derivative J/K's, and the transform's: each
-    /// run's `b fit` (step 1, over every GPU's stream, once a run) and `b
-    /// metric` first, then in the walk's first block of columns each aux
+    /// run's `b fit` (c from `b`, on gpu0, once a run) and `b metric`
+    /// first, then in the walk's first block of columns each aux
     /// block's `X` and `W`, and the run's `b solve` and `b carry` after its
     /// `carry`.
     ///
-    /// **Memory.** The transform's fit and its metric term take the run's
-    /// regions past the derivative J/K's D, d and c before the run's own
-    /// tenants are carved there, and its W reads X where it lies and
-    /// takes Z's region as its scratch: no aux block is held for a second
-    /// reader, and the ERI buffer takes the larger of the derivative J/K's
-    /// run and that fit's regions.
+    /// **Memory.** The transform's c and its metric term take the region
+    /// past the derivative J/K's D, d and c before the run's own tenants
+    /// are carved there, and its W reads X where it lies and takes Z's
+    /// region as its scratch: no aux block is held for a second reader,
+    /// and the ERI buffer takes the larger of the derivative J/K's run and
+    /// the regions through that c.
     ///
     /// # Errors
     /// Either call's.
@@ -1536,6 +1531,10 @@ impl EriManager {
     #[requires(
         le!(1, n_right) && le!(n_right, dims.n_ao) && eq!(right.len(), dims.n_ao * n_right),
         "the right block is n_ao × n_right, n_right at least 1 and at most n_ao"
+    )]
+    #[requires(
+        eq!(Some(b.len()), dims.n_aux.checked_mul(n_left * n_right)),
+        "B over the blocks is n_aux × n_left × n_right"
     )]
     #[requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
     #[requires(
@@ -1604,6 +1603,7 @@ impl EriManager {
         ),
         carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
         ((left, n_left), (right, n_right)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
+        b: Part<'_, f64>,
         slab: &mut impl DeviceSliceMut<f64>,
         carry_b: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
@@ -1611,6 +1611,7 @@ impl EriManager {
         let mut rider = Rider {
             left: (left, n_left),
             right: (right, n_right),
+            b,
             slab: part_mut(slab, 0, len),
             carry: carry_b,
         };
@@ -1631,7 +1632,7 @@ impl EriManager {
     /// [`Self::jk_derivative_least`] counts them), between blocks of
     /// `(n_left, n_right)` orbitals, every shell pair of `dims` kept: what
     /// a plan that calls it hands [`Self::new`] as its `least`. It is the
-    /// derivative J/K's least, or the transform's fit past that run's D, d
+    /// derivative J/K's least, or the transform's c past that run's D, d
     /// and c where that is the more.
     ///
     /// ```
@@ -1659,7 +1660,7 @@ impl EriManager {
     ) -> (usize, usize) {
         let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
         let l = derivative_layout(dims, (1, 1, cols, nb, None), (cells, h_cells));
-        let (r, _) = rider_regions(&l, dims, 1, blocks);
+        let (r, _) = rider_regions(&l, dims, blocks);
         (l.r.bytes().max(r.bytes()), l.p.bytes())
     }
 
@@ -1753,14 +1754,13 @@ impl EriManager {
         // the widest run beside it, then the widest batch beside both.
         let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-        // With the rider, its fit's regions too, past the run's D, d and c.
+        // With the rider, its c too, past the run's D, d and c.
         let ride = rider.as_ref().map(|t| (t.left.1, t.right.1));
         let fits = |rows: usize, s: usize, kb: usize| {
             run_fits(d, (in_all(kb), None, sizes), room, (rows, s))
                 && ride.is_none_or(|blocks| {
                     let l = derivative_layout(d, (rows, s, in_all(kb), sizes.0, None), (0, 0));
-                    let (r, _) = rider_regions(&l, d, rows, blocks);
-                    r.bytes() <= room.0 && rows * n * blocks.0.max(blocks.1) <= i32::MAX as usize
+                    rider_regions(&l, d, blocks).0.bytes() <= room.0
                 })
         };
         if !fits(1, 1, 1) {
@@ -1777,7 +1777,7 @@ impl EriManager {
         let cols = in_all(kb);
         let l = derivative_layout(d, (rows, per_run, cols, sizes.0, None), (sizes.1, sizes.2));
         let stack = 3 * per_run * n2;
-        let ride = ride.map(|blocks| (rider_regions(&l, d, rows, blocks), blocks));
+        let ride = ride.map(|blocks| (rider_regions(&l, d, blocks), blocks));
 
         // gpu0's tenants of D, d and c, the call's; a run carves the rest,
         // past the rider's fit. Every other GPU carves its own of the
@@ -1833,34 +1833,21 @@ impl EriManager {
             // them: all an aux atom outside the run reads of X.
             let rows = orbital[run.start].start..orbital[run.end - 1].end;
             let run_kept = kept_on(&kept, &rows);
-            // The rider's fit and its metric term, first in the run: their
-            // regions are the run's own past c, carved below once they are
-            // done.
-            if let (Some(t), Some(((tr, [half, cf_t, left_t, right_t]), widths))) =
-                (rider.as_deref_mut(), &ride)
-            {
-                let blk = q * widths.0 * widths.1;
-                let mut c = state[GPU0].buf.tenant(&tr.span::<f64>(*cf_t, blk));
+            // The rider's c = L⁻ᵀ B from the caller's B, and its metric
+            // term, first in the run: c's region is the run's own past the
+            // call's c, carved below once they are done.
+            if let (Some(t), Some(((tr, cf_t), widths))) = (rider.as_deref_mut(), &ride) {
+                let lr = widths.0 * widths.1;
+                let mut c = state[GPU0].buf.tenant(&tr.span::<f64>(*cf_t, q * lr));
                 let stage = scope!("b fit");
-                fit(
-                    &mut gpus,
-                    &mut state,
-                    (reads, &shares),
-                    (
-                        tr,
-                        [
-                            l.weights, l.tables, l.staging, l.squares, *half, *cf_t, *left_t,
-                            *right_t,
-                        ],
-                    ),
-                    (&l.p, [l.h_tables, l.h_packed, l.h_x]),
-                    (t.left, t.right),
-                    l_fac,
-                    &mut c,
+                let gpu = &*gpus[GPU0];
+                gpu.stream().copy_device(&mut c, &t.b)?;
+                fb_recipes::trsm(
+                    gpu, side, lower, OP_T, non_unit, qi, lr as i32, 1.0, l_fac, qi, &mut c, qi,
                 )?;
-                stage.end(gpus.iter().map(|g| g.stream()))?;
+                stage.end([gpu.stream()])?;
                 let stage = scope!("b metric");
-                let slab = &mut part_mut(&mut t.slab, 0, 3 * s * blk);
+                let slab = &mut part_mut(&mut t.slab, 0, 3 * s * q * lr);
                 metric(gpus[GPU0], q, &blocks, &run, (&m1, &c), slab)?;
                 stage.end([gpus[GPU0].stream()])?;
             }
