@@ -343,7 +343,7 @@ pub(crate) struct GpuState {
 /// on every pass, and that host copy and upload are half of a streamed
 /// pass's time (gly20 cc-pVDZ on two A100s, release: 2.28 s a pass
 /// streamed, 1.07 s with every row resident;
-/// `docs/programming_model.md`, "What the chain measured").
+/// `docs/measured/df_rhf.md`, "Resident rows against a streamed pass").
 ///
 /// # The ERI buffer
 ///

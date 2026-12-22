@@ -538,7 +538,13 @@ pub struct Run {
 impl Run {
     /// Execute mode again, at the same dimensions, in the same buffers:
     /// v0.0.2's reset mode, each step's `Output` carrying over what it
-    /// keeps (the SCF's orbitals) and nothing in scratch.
+    /// keeps (the SCF's orbitals) and nothing in scratch. Finite-difference
+    /// gradients and Hessians, a geometry optimization, IRC and molecular
+    /// dynamics over a fixed atom list, basis and active space are
+    /// replays, each from the orbitals of the evaluation before, one after
+    /// another: every heavy step already spans every GPU, so a serial
+    /// replay leaves none idle, and concurrent replays would need copies of
+    /// the chain's buffers.
     ///
     /// # Errors
     /// The first failing step's error; a dry budget's refusal.
