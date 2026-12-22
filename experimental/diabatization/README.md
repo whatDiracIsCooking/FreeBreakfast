@@ -65,3 +65,32 @@ Nothing in either gate builds this package; it is checked by hand only.
   results (64 stacks), from the identity and from each stack's own maximum,
   which comes back in one sweep;
 - the refusals, and a pair the properties cannot tell apart left unrotated.
+
+## A molecule's stacks (`src/molecule.rs`, #4999)
+
+The one module that knows a molecule: the Boys and atom-centred Φ stacks of
+one geometry from the states' AO (transition) densities, through the tree's
+device-free `fb-basis`, `fb-io`, `fb-core` and `fb-integrals-host` by path
+(none links a GPU library; no CMake, no submodule). `note.md` §6 is its
+working equations.
+
+| Item | What |
+|---|---|
+| `AoBasis` | `AoBasis::new(molecule, "cc-pVDZ")`: a carried basis by name, placed primitive-normalized; `nao`, `nucleus(K)`, `operator(op)` |
+| `Operator` | `Overlap`, `Dipole { origin, axis }`, `InverseDistance { center }` (positive, the sign of `potential_en` undone); each a packed lower triangle |
+| `AoBasis::operators` | A list of operators on the caller's pool, collected by index |
+| `Densities` | `Densities::new(N, nao, matrices)`: `D^{AB}`, `A ≤ B`, at `pair_index(N, A, B)`, row-major, symmetric to 1e-12 relative |
+| `contract` | `O^k_AB = Tr(D^{AB} o^k)` for each operator, one task per operator on the caller's pool |
+| `stack`, `boys_stack`, `phi_stack` | The `Stack` of a list of operators and weights; Boys, `x, y, z` about an origin at weight 1; Φ, `1/|r − R_K|` at chosen atoms at one weight `β` |
+
+Checked (2026-12-22), water and ethylene in cc-pVDZ at seeded geometries
+distorted by up to 0.05 bohr, N = 3, seeded densities projected to
+`Tr(D^{AA} S) = 10` (16) and `Tr(D^{AB} S) = 0`:
+
+- each Φ entry against a central difference in the point charge of
+  `Tr(D V(q at R_K))` within 1e-10 (worst 5e-14);
+- Boys' maximized `U` under a seeded origin shift and a seeded rigid rotation
+  of the molecule with its densities, within 1e-10 (worst 6e-14);
+- both stacks against a plain double loop over the AO indices within 1e-12
+  relative, and identical on a 1-thread and a 4-thread pool;
+- the refusals.

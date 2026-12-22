@@ -8,6 +8,7 @@
 //! `note.md`.
 
 pub mod functional;
+pub mod molecule;
 
 pub use functional::{Error, Options, Solution, Stack, identity};
 

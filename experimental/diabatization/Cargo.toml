@@ -8,8 +8,19 @@ description = "Property-based quasi-diabatization in the state space: the functi
 [dependencies]
 # diabatize_batch: many geometries at once on the caller's thread pool.
 rayon = "1"
+# src/molecule.rs: the molecule, a carried basis by name, and the host
+# one-electron integrals (overlap, dipole, 1/|r − R|) of the tree's
+# device-free crates. None links wwr or a kernel library.
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-integrals-host = { path = "../../integrals/host" }
+fb-io = { path = "../../io" }
 
 [dev-dependencies]
 # The tests' seeded stacks, rotations and directions.
 rand = "0.10"
 rand_chacha = "0.10"
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }

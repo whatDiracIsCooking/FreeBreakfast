@@ -269,3 +269,101 @@ test compares up to `P`.
   the IAOs behind a population projector `N_K`. **To check.**
 - G. A. Meek and B. G. Levine, diabatized Gaussians in multiple spawning;
   the exact reference is not yet identified. **To check.**
+
+## 6. A molecule's operator stacks (#4999)
+
+`src/molecule.rs` turns a molecule into the stacks of §1, for the two schemes
+of §2 that need only one-electron integrals: Boys and atom-centred Φ.
+
+**Input.** A molecule (positions in bohr) and a carried basis by name,
+placed primitive-normalized by the tree's device-free `fb-basis` and
+`fb-io`; and the states' one-particle (transition) density matrices in the
+AO basis,
+
+```
+ρ^{AB}(r) = Σ_μν D^{AB}_μν χ_μ(r) χ_ν(r),      A ≤ B,
+```
+
+`ρ^{AB}` the one-particle (transition) density of `ψ_A, ψ_B`, `χ_μ` the `n`
+real AOs, each `D^{AB}` symmetric in `μ, ν` as given (a real spin-summed transition density
+is symmetrized by its caller; this package computes no wavefunction). They
+are stored in the order `(0,0), (0,1), …, (0,N−1), (1,1), …`.
+
+**The contraction.** For a local one-electron operator `ô = Σ_i o(r_i)`,
+with AO matrix `o_μν = ⟨χ_μ|o|χ_ν⟩` (symmetric), the state-space matrix is
+
+```
+Ō_AB = ⟨ψ_A|ô|ψ_B⟩ = ∫ ρ^{AB} o = Σ_μν D^{AB}_μν o_νμ = Tr(D^{AB} o),       Ō_BA = Ō_AB.
+```
+
+`o` comes packed, its lower triangle at `μ(μ+1)/2 + ν`, `ν ≤ μ`, so the code
+sums `Σ_μ D_μμ o_μμ + Σ_{ν<μ} (D_μν + D_νμ) o_μν`: the same number for any
+`D` and a symmetric `o`. One task per operator `k`, on the caller's pool,
+each writing its own `N×N` matrix, collected by index, so the stack does
+not depend on the thread count (each integral's own tasks write each value
+once too).
+
+**The operators.**
+
+| Scheme | `o^k` | From | Weight |
+|---|---|---|---|
+| Boys | `(r − O)_k`, `k = x, y, z`, about a given origin `O` | `fb-integrals-host`'s `r_moment::moment_into` at order 1 | 1 each |
+| Φ | `1/|r − R_K|` at each chosen nucleus `K` | `potential_en` with one point charge `q = 1` at `R_K`, negated | one `β` for all |
+
+`potential_en` returns the nuclear attraction `V_μν = −Σ_C q_C ⟨μ| 1/|r − R_C| |ν⟩`,
+so one unit charge at `R_K` gives `−⟨μ|1/|r − R_K||ν⟩`, and the code
+negates it. `V` is linear in `q`, so `Φ^K_AB = −∂/∂q Tr(D^{AB} V(q at R_K))`
+exactly; the test checks every entry against a central difference in `q`.
+
+**Choice: the electronic sign.** The electronic dipole is `−Tr(D x)` plus
+the nuclei's `Σ Z_C X_C δ_AB`, and the electrostatic potential at `R_K`
+`−Tr(D/|r − R_K|)` plus a nuclear `δ_AB` term. The stack takes `+Tr(D o)`
+and no nuclear part: a sign flip of a whole `Ō^k` leaves every `(O^k_AA)²`
+and so `f` and `U` alone, and a nuclear term is a `c·1` shift (§2), which
+moves `f` by a constant and `U` not at all. Mixing Boys and Φ in one stack
+does not change this: each operator's sign is its own.
+
+**When the result does not depend on the origin.** Moving the origin by
+`c`, `(r − O − c)_k = (r − O)_k − c_k`, so
+
+```
+Ō^k_AB(O + c) = Ō^k_AB(O) − c_k Tr(D^{AB} S),      S_μν = ⟨μ|ν⟩.
+```
+
+`Tr(D^{AB} S) = ⟨ψ_A| N̂ |ψ_B⟩`, the electron count between the two states.
+If it is the same `N_e` for every state and zero between two different
+ones (orthonormal states of one electron count, densities consistent with
+the AOs), the shift is `−c_k N_e · 1`, a multiple of the identity, and by §2
+`U` does not change and `f` moves by its constant. If it is not (densities
+from an approximate method, a truncated or projected set), the shift has a
+part off the identity and the Boys diabats depend on the origin; the package
+does not check this, since only the caller knows which densities it has.
+
+**A rigid rotation.** Turn the molecule by an orthogonal `R` about the
+origin. The real solid harmonics of one shell turn among themselves, by an
+orthogonal `(2l+1)×(2l+1)` block, so the turned molecule's AOs are the old
+ones turned and mixed by a block-diagonal orthogonal `T`. A scalar operator
+built from the molecule (`S`, `1/|r − R_K|` at a turned nucleus) has
+`o' = Tᵀ o T`, and the dipole mixes its components, `x'_k = Tᵀ (Σ_j R_kj
+x_j) T`. Densities that turn with the molecule are `D' = Tᵀ D T`, so
+
+```
+Ō'^k = Σ_j R_kj Ō^j,     Φ'^K = Φ^K.
+```
+
+With Boys' equal weights, the pair quantities of §3, `Σ_k a_k b_k` and
+`Σ_k (a_k² − b_k²)`, are dot products of the 3-vectors `(a_x, a_y, a_z)` and
+`(b_x, b_y, b_z)`, which `R` keeps, so every pair angle and therefore `U` are
+the same: Boys is rotation-invariant only with equal weights on `x, y, z`.
+
+The test's densities turn with the molecule by construction, without
+forming `T`: each is a seeded combination of matrices built from the
+molecule's own operators,
+
+```
+S⁻¹ V_K S⁻¹,     S⁻¹ (V_K S⁻¹ V_L + V_L S⁻¹ V_K) S⁻¹     (V_K = ⟨1/|r − R_K|⟩),
+```
+
+each `Tᵀ (·) T` under a turn since `S⁻¹` is, then shifted by `α S⁻¹`
+(`Tr(S⁻¹ S) = n`) so that `Tr(D^{AA} S) = N_e` and `Tr(D^{AB} S) = 0`. The
+same seeds on the turned molecule give `D' = Tᵀ D T` to rounding.
