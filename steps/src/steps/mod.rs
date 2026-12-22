@@ -1,6 +1,10 @@
 //! The steps, each in its crudest form. They and the bus are one crate, so
 //! the bus names every `Output` and a step's writes are private to its
 //! module.
+//!
+//! The steps named as the C++ tree's (`overlap`, `core_hamiltonian`,
+//! `metric`, `guess`, `orthogonalizer`, `eri`, `scf`) port
+//! `cpp-final:src/pipeline`'s.
 
 mod carry;
 pub mod casci;
