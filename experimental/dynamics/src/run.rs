@@ -70,6 +70,19 @@ pub struct Outcome<C> {
     pub refusals: Vec<(f64, spawn::Refusal)>,
     /// The largest `|c†Sc − c†Sc(0)|` at any step's end.
     pub norm_drift: f64,
+    /// The integrator's leading-order bound on that drift, summed over the
+    /// steps ([`basis::Step::drift_bound`], `note.md` §8): #4960's bar. With
+    /// one TBF per state `S = 1`, the step is unitary and the drift is
+    /// rounding alone, which #4960 holds to 1e-12.
+    pub norm_bound: f64,
+}
+
+/// The norm's drift and its bound so far, and the last step's `M_n`.
+#[derive(Clone, Debug, Default)]
+struct Track {
+    drift: f64,
+    bound: f64,
+    previous: Option<basis::Matrix>,
 }
 
 impl<C: Clone> Outcome<C> {
@@ -135,7 +148,7 @@ fn record<C: Clone>(history: &mut History, basis: &Basis<C>, k: usize, settings:
 type Regions = HashSet<(usize, usize, usize)>;
 
 /// The basis, the watches and the regions at one point, after that point's spawns.
-type Snapshot<C> = (Basis<C>, History, Regions);
+type Snapshot<C> = (Basis<C>, History, Regions, Track);
 
 /// The TBFs of `basis` on `state`.
 fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
@@ -182,14 +195,18 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
         spawns: vec![],
         refusals: vec![],
         norm_drift: 0.0,
+        norm_bound: 0.0,
     };
     let mut first = Regions::new();
-    let mut snapshots: Vec<Snapshot<C>> = vec![(basis.clone(), history.clone(), first.clone())];
+    let mut track = Track::default();
+    let mut snapshots: Vec<Snapshot<C>> =
+        vec![(basis.clone(), history.clone(), first.clone(), track.clone())];
     let steps = (time / dt).round() as usize;
     let mut n = 0;
     'steps: while n < steps {
         let t = n as f64 * dt;
-        basis
+        let c2: f64 = basis.amplitudes().iter().map(|c| c.norm_sqr()).sum();
+        let step = basis
             .step(electronic, dt)
             .map_err(|error| Error::Basis { time: t, error })?;
         record(&mut history, &basis, n + 1, settings);
@@ -231,7 +248,7 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                 let (child, back) = spawn::back_propagate(electronic, child, n - start, dt)
                     .map_err(|error| Error::Spawn { time: t, error })?;
                 let joined = start as f64 * dt;
-                (basis, history, first) = snapshots[start].clone();
+                (basis, history, first, track) = snapshots[start].clone();
                 first.insert((i, j, entry));
                 snapshots.truncate(start + 1);
                 out.spawns.retain(|s| s.joined <= joined);
@@ -247,7 +264,7 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                 });
                 basis.add(child);
                 history.push(vec![Watch::default(); states]);
-                snapshots[start] = (basis.clone(), history.clone(), first.clone());
+                snapshots[start] = (basis.clone(), history.clone(), first.clone(), track.clone());
                 n = start;
                 continue 'steps;
             }
@@ -298,11 +315,16 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                 }
             }
         }
-        out.norm_drift = out.norm_drift.max((basis.norm() - n0).abs());
-        snapshots.push((basis.clone(), history.clone(), first.clone()));
+        let (local, m0) = step.drift_bound(track.previous.as_ref(), c2, dt);
+        track.bound += local;
+        track.previous = Some(m0);
+        track.drift = track.drift.max((basis.norm() - n0).abs());
+        snapshots.push((basis.clone(), history.clone(), first.clone(), track.clone()));
         n += 1;
     }
     out.basis = basis;
+    out.norm_drift = track.drift;
+    out.norm_bound = track.bound;
     Ok(out)
 }
 
@@ -482,6 +504,7 @@ mod tests {
                 &settings,
             )
             .unwrap();
+            assert!(o.norm_drift <= o.norm_bound + 1e-12, "{o:?}");
             for sp in &o.spawns[1..] {
                 assert_eq!(sp.joined, sp.time, "{sp:?}");
                 assert_eq!(sp.back.steps, 0);
@@ -496,5 +519,49 @@ mod tests {
         }
         assert_eq!(counts[0], 1);
         assert!(counts[1] > 1, "{counts:?}");
+    }
+
+    /// On the cone at zero offset, the TBFs nearest the intersection: two
+    /// samples of the `cone` binary's packet, both modes, direction `d`. Every
+    /// run spawns, repeatedly (several TBFs share a state, so `S ≠ 1`), and
+    /// its norm stays within the integrator's bound ([`Outcome::norm_bound`],
+    /// #4960's bar) plus 1e-12 of rounding; every child's energy is its
+    /// parent's within 1e-10 and its back-propagation within Verlet's estimate.
+    #[test]
+    fn spawning_on_the_cone_conserves_norm_within_its_bound() {
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0, 0.0],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+            };
+            let e = ensemble(&crate::model::Cone::STANDARD, &packet, 2, 4962, &settings).unwrap();
+            for o in &e.outcomes {
+                assert!(o.spawns.len() > 1, "{mode:?}: {:?}", o.spawns);
+                assert!(
+                    o.norm_drift <= o.norm_bound + 1e-12,
+                    "{mode:?}: drift {:e}, bound {:e}",
+                    o.norm_drift,
+                    o.norm_bound
+                );
+                for s in &o.spawns {
+                    assert!(s.energy_error.abs() <= 1e-10, "{s:?}");
+                    assert!(s.back.energy_excursion <= s.back.verlet_bar, "{s:?}");
+                }
+                println!(
+                    "{mode:?}: {} spawns, drift {:e} within {:e}",
+                    o.spawns.len(),
+                    o.norm_drift,
+                    o.norm_bound
+                );
+            }
+        }
     }
 }
