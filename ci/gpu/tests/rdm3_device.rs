@@ -6,7 +6,9 @@
 //! ordered pair of roots against the QD-NEVPT2 goldens, at bra = ket
 //! against `rdm3`'s dm3, against the host oracles `host_trans_rdm1` and
 //! `host_trans_rdm3` over open shells, and its refusals. And
-//! `fb_ci::rdm::rdm3_adjoint`: against `rdm3` itself, which is quadratic in
+//! `fb_ci::rdm::trans_rdm3_f3`: the same pairs' dm1, dm2, dm3, f3ca and
+//! f3ac against the QD-NEVPT2 goldens, and at bra = ket against `rdm3`'s.
+//! And `fb_ci::rdm::rdm3_adjoint`: against `rdm3` itself, which is quadratic in
 //! the vector and linear in `(tu|vw)`, by differences along each, tiled
 //! against one tile, and its refusals (each test's doc gives its bar). And
 //! `fb_ci::rdm::trans_rdm3_adjoint`: against `trans_rdm3` by duality, dm3
@@ -43,6 +45,9 @@
 //! reason: the vectors are the stored ones, each element a sum of O(1)
 //! products over at most 4 900 determinants, so the two summations differ
 //! by ~1e-15 a term, at one tile and at seven determinants a tile alike.
+//! The same directories carry each pair's f3ca and f3ac, the explicit
+//! transition 4-RDM contracted by the generator's einsum, which
+//! `trans_rdm3_f3`'s tests read (their docs give the bars).
 //! At bra = ket and one tile, dm3 is `rdm3`'s by the same gather and gemm
 //! in the same order, held at 1e-13 of the largest element (`rdm3`'s
 //! tiled bar), which an operation-for-operation build meets at zero.
@@ -57,7 +62,7 @@ mod oracles;
 
 use fb_ci::rdm::{
     Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
-    trans_rdm3_adjoint,
+    trans_rdm3_adjoint, trans_rdm3_f3,
 };
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::ErrorKind;
@@ -800,6 +805,180 @@ fn trans_rdm3_matches_every_pair_of_the_qd_goldens() {
     }
     // Three SA-2 cases of four pairs and four SA-3 cases of nine.
     assert_eq!(pairs, 3 * 4 + 4 * 9, "every ordered pair");
+}
+
+/// [`trans_rdm3_f3`] of `bra` and `ket` over `alpha` and `beta` with
+/// `eri`, declared with no parity, at a scratch of `scratch` doubles, the
+/// outputs filled with NaN's bytes first: the tile count, or the refusal,
+/// and dm1, dm2, dm3, f3ca and f3ac as they are after it.
+fn run_trans_f3(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (alpha, beta): (&StringSet, &StringSet),
+    (bra, ket): (&[f64], &[f64]),
+    eri: &[f64],
+    scratch: usize,
+) -> (Result<usize, ErrorKind>, [Vec<f64>; 5]) {
+    let stream = gpu.stream();
+    let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
+    let mut at = Scratch::new();
+    let span_a = at.span(DeviceStringSet::staging_len(alpha));
+    let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
+    let tables = tables(&at);
+    let lease = tables.lease("tables");
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
+    let n = alpha.n_orbitals();
+    let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
+    let eri_d = device(budget, stream, eri);
+    let mut out =
+        [n.pow(2), n.pow(4), n.pow(6), n.pow(6), n.pow(6)].map(|len| budget.device::<f64>(0, len));
+    for o in &mut out {
+        stream.fill(o, 0xff).unwrap();
+    }
+    let mut work = budget.device::<f64>(0, scratch.max(1));
+    let mut work = part_mut(&mut work, 0, scratch);
+    let [dm1, dm2, dm3, f3ca, f3ac] = &mut out;
+    let tiles = trans_rdm3_f3(
+        gpu,
+        (&dev_a, dev_b),
+        (&bra_d, &ket_d),
+        (Parity::None, Parity::None),
+        &eri_d,
+        (dm1, dm2, dm3),
+        (f3ca, f3ac),
+        &mut work,
+    )
+    .map_err(|e| e.kind);
+    (tiles, out.map(|o| read(budget, stream, &o)))
+}
+
+/// Against the QD-NEVPT2 goldens: on each case of `qd_nevpt2.json`, every
+/// ordered pair (I, J) of its signed roots, the diagonal's among them,
+/// `trans_rdm3_f3`'s dm1, dm2 and dm3 within 1e-10 of `pair_I_J`'s on each
+/// element, as `trans_rdm3`'s are, and f3ca and f3ac within 1e-12 of the
+/// largest element of `pair_I_J`'s, the generator's `F3_TOL`, in one tile
+/// and at seven determinants a tile. The golden f3s are the explicit
+/// transition 4-RDM contracted by one einsum; the device's are the same
+/// products summed over the determinants and three orbital indices in
+/// another order, at most CAS(4,6)'s 36 determinants and 4³ index terms,
+/// so ~1e-15 a term of an element of the largest's size.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_f3_matches_every_pair_of_the_qd_goldens() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mcscf/gpu/tests/data/qd_nevpt2");
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("qd_nevpt2.json")).unwrap())
+            .unwrap();
+    let cases = doc["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 7, "the seven QD cases");
+    let mut pairs = 0;
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let n = case["ncas"].as_u64().unwrap() as usize;
+        let (na, nb) = match &case["nelecas"] {
+            serde_json::Value::Array(ne) => (
+                ne[0].as_u64().unwrap() as usize,
+                ne[1].as_u64().unwrap() as usize,
+            ),
+            ne => {
+                let ne = ne.as_u64().unwrap() as usize;
+                (ne - ne / 2, ne / 2)
+            }
+        };
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        let n_det = alpha.count() * beta.count();
+        let nroots = case["nroots"].as_u64().unwrap() as usize;
+        let at = dir.join(name);
+        let (shape, ci) = npy(&at.join("ci.npy"));
+        assert_eq!(shape, [nroots, alpha.count(), beta.count()], "{name}");
+        // (tu|vw) from the physicists' h2e[p, q, r, s] = (pr|qs).
+        let (_, h2e) = npy(&at.join("h2e.npy"));
+        let mut eri = vec![0.0; n.pow(4)];
+        for t in 0..n {
+            for u in 0..n {
+                for v in 0..n {
+                    for w in 0..n {
+                        eri[((t * n + u) * n + v) * n + w] = h2e[((t * n + v) * n + u) * n + w];
+                    }
+                }
+            }
+        }
+        let root = |r: usize| &ci[r * n_det..(r + 1) * n_det];
+        let arrays = ["dm1", "dm2", "dm3", "f3ca", "f3ac"];
+        for i in 0..nroots {
+            for j in 0..nroots {
+                let pair = at.join(format!("pair_{i}_{j}"));
+                let want = arrays.map(|a| npy(&pair.join(format!("{a}.npy"))).1);
+                for width in [n_det, 7] {
+                    let (tiles, got) = run_trans_f3(
+                        &budget,
+                        &gpu,
+                        (&alpha, &beta),
+                        (root(i), root(j)),
+                        &eri,
+                        rdm3_scratch_len(n, n_det, width),
+                    );
+                    let what = format!("{name}, pair ({i}, {j}), width {width}");
+                    assert_eq!(tiles, Ok(n_det.div_ceil(width)), "{what}");
+                    for ((g, w), array) in got.iter().zip(&want).zip(arrays) {
+                        let (err, bar) = if array.starts_with("f3") {
+                            (relative(g, w), 1e-12)
+                        } else {
+                            (off(g, w), 1e-10)
+                        };
+                        assert!(err < bar, "{what}: {array} off the golden's by {err:e}");
+                    }
+                }
+                pairs += 1;
+            }
+        }
+    }
+    // Three SA-2 cases of four pairs and four SA-3 cases of nine.
+    assert_eq!(pairs, 3 * 4 + 4 * 9, "every ordered pair");
+}
+
+/// One vector for both: on each NEVPT2 golden case, `trans_rdm3_f3`'s dm3,
+/// f3ca and f3ac of the case's vector with itself within 1e-13 of the
+/// largest element of `rdm3`'s, both in one tile: the same gathers and
+/// gemms in the same order, the ca order's fdm2 alone summing the same
+/// products in another (the transition's reads dm3 as it stands, `rdm3`'s
+/// as its own reverse), a few ulps of an element.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_f3_at_bra_equal_ket_is_rdm3s() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for case in &cases() {
+        let n = case.alpha.n_orbitals();
+        let n_det = case.ci.len();
+        let sets = (&case.alpha, &case.beta);
+        let scratch = rdm3_scratch_len(n, n_det, n_det);
+        let (_, one) = run(&budget, &gpu, sets, &case.ci, &case.eri, scratch);
+        let (tiles, got) = run_trans_f3(
+            &budget,
+            &gpu,
+            sets,
+            (&case.ci, &case.ci),
+            &case.eri,
+            scratch,
+        );
+        assert_eq!(tiles, Ok(1), "{}: one tile", case.name);
+        for ((g, w), what) in got[2..].iter().zip(&one).zip(["dm3", "f3ca", "f3ac"]) {
+            let err = relative(g, w);
+            assert!(err < 1e-13, "{}: {what} off rdm3's by {err:e}", case.name);
+        }
+    }
 }
 
 /// One vector for both: on each NEVPT2 golden case, `trans_rdm3`'s dm3 of

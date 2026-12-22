@@ -243,14 +243,17 @@ fb_launch_status fb_ci_rdm3_consume_eri(wwr_stream stream, int32_t n, const doub
 /// row-major: with ac, fdm2[i, j, k, l] = sum_cef (kc|ef) dm3[i, j, c, l, e, f]
 /// (PySCF's 'NEVPTkern_aedf_ecdf' correction); without it,
 /// fdm2[i, j, k, l] = sum_abc (lc|ba) dm3[a, b, c, k, j, i]
-/// ('NEVPTkern_cedf_aedf''s). One thread an element. Every pointer is a
+/// ('NEVPTkern_cedf_aedf''s), which reads one vector's dm3 reversed, its own
+/// transpose; with transition, a transition dm3 between two vectors, which is
+/// not, as it stands, fdm2[i, j, k, l] = sum_abc (ba|lc) dm3[i, j, k, c, b, a]
+/// (ac reads it so either way). One thread an element. Every pointer is a
 /// device pointer, and fdm2 overlaps neither of the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 64 or a null pointer; otherwise the launch's status. Launch
 /// errors only.
-fb_launch_status fb_ci_rdm3_fdm2(wwr_stream stream, bool ac, int32_t n, const double *eri,
-                                 const double *dm3, double *fdm2);
+fb_launch_status fb_ci_rdm3_fdm2(wwr_stream stream, bool ac, bool transition, int32_t n,
+                                 const double *eri, const double *dm3, double *fdm2);
 
 /// PySCF's wedge reconstruction of one order's f3, n^6 row-major, in place,
 /// on stream, in doubles: for every i > j, f3[j, b, i, c, d, e] =
