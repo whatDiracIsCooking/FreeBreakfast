@@ -1,0 +1,464 @@
+//! The one way the dynamics sees electronic structure: [`Electronic`], and the
+//! closed-form [`Surrogate`] over the model that implements it.
+//!
+//! States are numbered from 0 in ascending energy. The derivative coupling of
+//! a pair is `d_IJ = ⟨φ_I|∇φ_J⟩`, so `d_JI = −d_IJ`; it changes sign with
+//! either state's sign. The state overlap against a carried point is
+//! `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`.
+
+use std::fmt;
+
+use rand::{RngExt, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+
+use crate::model::{Diabatic, Mat2, diagonalize};
+
+/// What one evaluation is asked for, beyond the energies (always returned).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Want {
+    /// The states whose energy gradients are wanted.
+    pub gradients: Vec<usize>,
+    /// The ordered pairs `(I, J)` whose derivative-coupling vectors `d_IJ` are wanted.
+    pub couplings: Vec<(usize, usize)>,
+    /// Whether the state overlap with the carried point is wanted.
+    pub overlap: bool,
+}
+
+/// One evaluation's result: the energies of all N states and what [`Want`] asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Point {
+    /// The N adiabatic energies, ascending.
+    pub energies: Vec<f64>,
+    /// `gradients[I]` is `∇E_I` if state I's gradient was wanted.
+    pub gradients: Vec<Option<Vec<f64>>>,
+    /// `(I, J, d_IJ)` for each wanted pair, in the order of [`Want::couplings`].
+    pub couplings: Vec<(usize, usize, Vec<f64>)>,
+    /// `overlap[I][J] = ⟨φ_I(R_carried)|φ_J(R)⟩`, if wanted.
+    pub overlap: Option<Vec<Vec<f64>>>,
+}
+
+impl Point {
+    /// `∇E_I`, if it was wanted.
+    pub fn gradient(&self, state: usize) -> Option<&[f64]> {
+        self.gradients.get(state)?.as_deref()
+    }
+
+    /// `d_IJ` for the pair exactly as it was wanted (`(J, I)` is not looked up).
+    pub fn coupling(&self, i: usize, j: usize) -> Option<&[f64]> {
+        self.couplings
+            .iter()
+            .find(|(a, b, _)| (*a, *b) == (i, j))
+            .map(|(_, _, d)| d.as_slice())
+    }
+}
+
+/// Why an evaluation was refused.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Error {
+    /// The geometry has the wrong number of coordinates.
+    Geometry { expected: usize, got: usize },
+    /// A wanted state is not one of the N.
+    State { state: usize, states: usize },
+    /// A coupling of a state with itself was wanted.
+    Pair { state: usize },
+    /// The overlap was wanted with no carried point.
+    NoCarried,
+    /// A coupling was wanted between two states closer than the surrogate resolves.
+    Degenerate { i: usize, j: usize, gap: f64 },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Geometry { expected, got } => {
+                write!(f, "geometry has {got} coordinates, the model {expected}")
+            }
+            Error::State { state, states } => {
+                write!(f, "state {state} wanted of {states} states")
+            }
+            Error::Pair { state } => write!(f, "coupling of state {state} with itself wanted"),
+            Error::NoCarried => write!(f, "state overlap wanted with no carried point"),
+            Error::Degenerate { i, j, gap } => {
+                write!(
+                    f,
+                    "coupling of states {i} and {j} wanted at a gap of {gap:e}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Electronic structure as the dynamics sees it.
+pub trait Electronic {
+    /// What a trajectory basis function carries between its evaluations; opaque to the dynamics.
+    type Carried;
+
+    /// The states at `geometry`, with what `want` asks for; the overlap is
+    /// taken against `carried`, the [`Electronic::Carried`] an earlier call returned.
+    fn evaluate(
+        &mut self,
+        geometry: &[f64],
+        want: &Want,
+        carried: Option<&Self::Carried>,
+    ) -> Result<(Point, Self::Carried), Error>;
+}
+
+/// Whether the surrogate multiplies each eigenvector by a random sign per call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signs {
+    /// The model's own continuous convention ([`diagonalize`]).
+    Off,
+    /// A sign per state per call, drawn from a generator with this seed.
+    Seeded(u64),
+}
+
+/// The surrogate's carried state: the eigenvectors as columns,
+/// `0[component][state]`, with the signs that call drew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eigenvectors(pub Mat2);
+
+/// Below this gap (hartree) a coupling is refused: `d_IJ` would exceed `|∇W|` by 1e12.
+const DEGENERATE_GAP: f64 = 1e-12;
+
+/// The two-state model behind [`Electronic`], with a real code's arbitrary state signs.
+#[derive(Clone, Debug)]
+pub struct Surrogate<M> {
+    model: M,
+    rng: Option<ChaCha8Rng>,
+}
+
+impl<M: Diabatic> Surrogate<M> {
+    /// The surrogate of `model`, its signs as `signs` says.
+    pub fn new(model: M, signs: Signs) -> Self {
+        let rng = match signs {
+            Signs::Off => None,
+            Signs::Seeded(seed) => Some(ChaCha8Rng::seed_from_u64(seed)),
+        };
+        Surrogate { model, rng }
+    }
+
+    /// The model it evaluates.
+    pub fn model(&self) -> &M {
+        &self.model
+    }
+}
+
+fn column(v: &Mat2, j: usize) -> [f64; 2] {
+    [v[0][j], v[1][j]]
+}
+
+fn bilinear(a: [f64; 2], m: &Mat2, b: [f64; 2]) -> f64 {
+    a[0] * (m[0][0] * b[0] + m[0][1] * b[1]) + a[1] * (m[1][0] * b[0] + m[1][1] * b[1])
+}
+
+impl<M: Diabatic> Electronic for Surrogate<M> {
+    type Carried = Eigenvectors;
+
+    fn evaluate(
+        &mut self,
+        geometry: &[f64],
+        want: &Want,
+        carried: Option<&Eigenvectors>,
+    ) -> Result<(Point, Eigenvectors), Error> {
+        const N: usize = 2;
+        let dim = self.model.dim();
+        if geometry.len() != dim {
+            return Err(Error::Geometry {
+                expected: dim,
+                got: geometry.len(),
+            });
+        }
+        let check = |state: usize| {
+            if state < N {
+                Ok(())
+            } else {
+                Err(Error::State { state, states: N })
+            }
+        };
+        for &s in &want.gradients {
+            check(s)?;
+        }
+        for &(i, j) in &want.couplings {
+            check(i)?;
+            check(j)?;
+            if i == j {
+                return Err(Error::Pair { state: i });
+            }
+        }
+        if want.overlap && carried.is_none() {
+            return Err(Error::NoCarried);
+        }
+
+        let (energies, mut v) = diagonalize(&self.model.w(geometry));
+        if let Some(rng) = &mut self.rng {
+            let flips: [bool; N] = [rng.random(), rng.random()];
+            for row in &mut v {
+                for (x, &flip) in row.iter_mut().zip(&flips) {
+                    if flip {
+                        *x = -*x;
+                    }
+                }
+            }
+        }
+        let dw = self.model.grad_w(geometry);
+        let element = |i: usize, j: usize| -> Vec<f64> {
+            dw.iter()
+                .map(|m| bilinear(column(&v, i), m, column(&v, j)))
+                .collect()
+        };
+
+        let mut gradients = vec![None; N];
+        for &s in &want.gradients {
+            gradients[s] = Some(element(s, s));
+        }
+        let mut couplings = Vec::with_capacity(want.couplings.len());
+        for &(i, j) in &want.couplings {
+            let gap = energies[j] - energies[i];
+            if gap.abs() < DEGENERATE_GAP {
+                return Err(Error::Degenerate { i, j, gap });
+            }
+            let d = element(i, j).into_iter().map(|x| x / gap).collect();
+            couplings.push((i, j, d));
+        }
+        let overlap = match (want.overlap, carried) {
+            (true, Some(Eigenvectors(c))) => Some(
+                (0..N)
+                    .map(|i| {
+                        (0..N)
+                            .map(|j| {
+                                let (a, b) = (column(c, i), column(&v, j));
+                                a[0] * b[0] + a[1] * b[1]
+                            })
+                            .collect()
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        };
+        let point = Point {
+            energies: energies.to_vec(),
+            gradients,
+            couplings,
+            overlap,
+        };
+        Ok((point, Eigenvectors(v)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Cone, Cut};
+
+    /// Geometries uniform in [-3, 3]², at least 0.5 bohr from the intersection.
+    fn geometries(seed: u64, count: usize) -> Vec<[f64; 2]> {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let mut out = Vec::with_capacity(count);
+        while out.len() < count {
+            let r = [rng.random_range(-3.0..3.0), rng.random_range(-3.0..3.0)];
+            if f64::hypot(r[0], r[1]) >= 0.5 {
+                out.push(r);
+            }
+        }
+        out
+    }
+
+    fn all() -> Want {
+        Want {
+            gradients: vec![0, 1],
+            couplings: vec![(0, 1)],
+            overlap: false,
+        }
+    }
+
+    fn cones() -> [Cone; 2] {
+        [
+            Cone::STANDARD,
+            Cone {
+                k: 0.002,
+                ..Cone::STANDARD
+            },
+        ]
+    }
+
+    /// (a) `∇E_I` against a central difference of `E_I`, h = 1e-4.
+    ///
+    /// Bar 1e-8 hartree/bohr: the difference's truncation is `h²/6 |∂³E|`, and
+    /// `E = ½k r² ± ρ` with `ρ = |(κx, λy)|` has `|∂³ρ| ≲ 3 κ / r²` at κ = λ, so
+    /// `h²/6 · 3·0.01/0.25 = 2e-10` at r ≥ 0.5; the rounding is
+    /// `ε |E| / h ≈ 1e-16 · 0.05 / 1e-4 = 5e-14`. The bar holds both with room.
+    #[test]
+    fn gradients_match_central_differences() {
+        let h = 1e-4;
+        for cone in cones() {
+            let mut s = Surrogate::new(cone, Signs::Seeded(11));
+            for r in geometries(1, 200) {
+                let (p, _) = s.evaluate(&r, &all(), None).unwrap();
+                for state in 0..2 {
+                    let g = p.gradient(state).unwrap();
+                    for k in 0..2 {
+                        let (mut a, mut b) = (r, r);
+                        a[k] += h;
+                        b[k] -= h;
+                        let ea = s.evaluate(&a, &Want::default(), None).unwrap().0.energies;
+                        let eb = s.evaluate(&b, &Want::default(), None).unwrap().0.energies;
+                        let fd = (ea[state] - eb[state]) / (2.0 * h);
+                        assert!(
+                            (g[k] - fd).abs() <= 1e-8,
+                            "state {state} k {k} at {r:?}: {} against {fd}",
+                            g[k]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// (a) `d_01` against a central difference of the sign-aligned eigenvectors,
+    /// `⟨φ_0(R)|(φ_1(R+h) − φ_1(R−h))/2h⟩`, h = 1e-4.
+    ///
+    /// Bar 1e-6 relative: the mixing angle's derivatives scale as `1/r` per
+    /// order, so the truncation is about `(h/r)²/6 ≈ 7e-9` relative at r ≥ 0.5;
+    /// the rounding is `ε/h` against `|d| ≥ 1/(2·4.3)`, about 1e-11 relative.
+    #[test]
+    fn couplings_match_central_differences() {
+        let h = 1e-4;
+        let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+        for cone in cones() {
+            let mut s = Surrogate::new(cone, Signs::Seeded(12));
+            for r in geometries(2, 200) {
+                let (p, Eigenvectors(v)) = s.evaluate(&r, &all(), None).unwrap();
+                let d = p.coupling(0, 1).unwrap();
+                let norm = d[0].hypot(d[1]);
+                let mut err = 0.0_f64;
+                for k in 0..2 {
+                    let mut aligned = [[0.0; 2]; 2];
+                    for (slot, sign) in [(0, 1.0), (1, -1.0)] {
+                        let mut q = r;
+                        q[k] += sign * h;
+                        let (_, Eigenvectors(u)) = s.evaluate(&q, &Want::default(), None).unwrap();
+                        let mut c = column(&u, 1);
+                        if dot(c, column(&v, 1)) < 0.0 {
+                            c = [-c[0], -c[1]];
+                        }
+                        aligned[slot] = c;
+                    }
+                    let dphi = [
+                        (aligned[0][0] - aligned[1][0]) / (2.0 * h),
+                        (aligned[0][1] - aligned[1][1]) / (2.0 * h),
+                    ];
+                    err = err.hypot(d[k] - dot(column(&v, 0), dphi));
+                }
+                assert!(err <= 1e-6 * norm, "at {r:?}: |d| = {norm}, error {err}");
+            }
+        }
+    }
+
+    /// The overlap against a carried point 1e-3 bohr away recovers the drawn
+    /// signs: aligned by the overlap's diagonal, the eigenvectors agree within
+    /// 1e-2. They differ by the states' rotation, `|d| · 1e-3 ≤ 1e-3 / (2·0.5)`
+    /// at r ≥ 0.5, so 1e-2 holds it tenfold, while a missed flip is off by 2.
+    #[test]
+    fn overlap_recovers_the_drawn_signs() {
+        let mut rng = ChaCha8Rng::seed_from_u64(3);
+        let want = Want {
+            overlap: true,
+            ..Want::default()
+        };
+        let mut s = Surrogate::new(Cone::STANDARD, Signs::Seeded(13));
+        let mut flips = 0;
+        for r in geometries(4, 500) {
+            let angle: f64 = rng.random_range(0.0..std::f64::consts::TAU);
+            let q = [r[0] + 1e-3 * angle.cos(), r[1] + 1e-3 * angle.sin()];
+            let (_, carried) = s.evaluate(&r, &Want::default(), None).unwrap();
+            let (p, Eigenvectors(u)) = s.evaluate(&q, &want, Some(&carried)).unwrap();
+            let o = p.overlap.unwrap();
+            for j in 0..2 {
+                let sign = o[j][j].signum();
+                if sign < 0.0 {
+                    flips += 1;
+                }
+                for (row, carried_row) in u.iter().zip(&carried.0) {
+                    let diff = (sign * row[j] - carried_row[j]).abs();
+                    assert!(diff <= 1e-2, "state {j} at {r:?}: {diff}");
+                }
+            }
+        }
+        // The signs were drawn: about half of the 1000 states flipped.
+        assert!((300..700).contains(&flips), "{flips} flips");
+    }
+
+    /// The drawn signs are switchable: off, the eigenvectors are the model's own.
+    #[test]
+    fn signs_off_is_the_model_convention() {
+        let mut s = Surrogate::new(Cone::STANDARD, Signs::Off);
+        for r in geometries(5, 50) {
+            let (_, Eigenvectors(v)) = s.evaluate(&r, &Want::default(), None).unwrap();
+            assert_eq!(v, diagonalize(&Cone::STANDARD.w(&r)).1);
+        }
+    }
+
+    /// On the cut the gap at x = 0 is `2 λ b`; W there is `λ b σx`, whose
+    /// eigenvalues `±|λ b|` are one `hypot` of an exact zero, so 1e-14 is rounding.
+    #[test]
+    fn cut_gap_is_two_lambda_b() {
+        for cut in [Cut::WIDE, Cut::NARROW] {
+            let mut s = Surrogate::new(cut, Signs::Seeded(14));
+            let (p, _) = s.evaluate(&[0.0], &all(), None).unwrap();
+            let gap = p.energies[1] - p.energies[0];
+            assert!(
+                (gap - cut.gap()).abs() <= 1e-14,
+                "{gap} against {}",
+                cut.gap()
+            );
+        }
+        assert!((Cut::WIDE.gap() - 0.01).abs() <= 1e-15);
+        assert!((Cut::NARROW.gap() - 0.002).abs() <= 1e-15);
+    }
+
+    #[test]
+    fn refusals() {
+        let mut s = Surrogate::new(Cone::STANDARD, Signs::Off);
+        let none = Want::default();
+        assert_eq!(
+            s.evaluate(&[0.0], &none, None).unwrap_err(),
+            Error::Geometry {
+                expected: 2,
+                got: 1
+            }
+        );
+        let state = Want {
+            gradients: vec![2],
+            ..Want::default()
+        };
+        assert_eq!(
+            s.evaluate(&[1.0, 1.0], &state, None).unwrap_err(),
+            Error::State {
+                state: 2,
+                states: 2
+            }
+        );
+        let pair = Want {
+            couplings: vec![(1, 1)],
+            ..Want::default()
+        };
+        assert_eq!(
+            s.evaluate(&[1.0, 1.0], &pair, None).unwrap_err(),
+            Error::Pair { state: 1 }
+        );
+        let overlap = Want {
+            overlap: true,
+            ..Want::default()
+        };
+        assert_eq!(
+            s.evaluate(&[1.0, 1.0], &overlap, None).unwrap_err(),
+            Error::NoCarried
+        );
+        assert!(matches!(
+            s.evaluate(&[0.0, 0.0], &all(), None).unwrap_err(),
+            Error::Degenerate { i: 0, j: 1, .. }
+        ));
+    }
+}
