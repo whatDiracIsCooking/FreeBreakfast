@@ -5,7 +5,7 @@
 free-breakfast is a GPU-first quantum-chemistry codebase in Rust, targeting
 **either CUDA or HIP** from one source tree. The repository root is the Cargo
 workspace (`README.md` is the front page, `docs/crates.md` indexes every
-crate and what it ports, its rows in `docs/crates/`, `docs/build.md` how it is built by hand, "Working on
+crate, what it is and why it is one, its rows in `docs/crates/`, `docs/build.md` how it is built by hand, "Working on
 the crates" below how it is worked on, `docs/` the design; `docs/design.md`
 indexes the design docs, and `docs/step.md` is the step's home: what a
 step is and how one is written); `tests/pytest/`, `tools/` and `devtools/` are a

@@ -17,17 +17,10 @@
 //!   declares `links` (`wwr-sys`, a kernel `-sys` crate) never or always; a
 //!   member that links only through its default features fails, since the
 //!   gate tests and lints one feature set.
-//! - **What each module exports**: each area file of `docs/crates.md`
-//!   (`docs/crates.md`, "What is here"), in its own "What is here", gives a
-//!   row to a crate or a module of one (its first cell's first backticked
-//!   path), and the row backticks every name the module exports
-//!   (`fb_doc_check::items::exports`: its `pub` functions, types, traits,
-//!   constants and statics, and its `pub use`s'), as an identifier of some
-//!   span or a `*` family (`FB_LAUNCH_*`); the row of a module that is not
-//!   found fails. Not held: that a method, field or key a row names still
-//!   exists, since a row lists them in prose (`Stream` with `raw`, …) with
-//!   no shape a scan can tell from an argument or a config key (a stale
-//!   `wait(event)`).
+//! - **Every member has a row**: each workspace member is the first
+//!   segment of the path in some row's first cell of an area file of
+//!   `docs/crates.md` (`docs/crates.md`, "What is here"), but
+//!   `fb-doc-check`, which that section names in its prose.
 //! - **The rings of one**: `docs/gpu_layer.md`, "The runtime", names every
 //!   place a ring of one may make the host wait: each function of the
 //!   workspace's non-test code outside `fb-core-gpu`, the type's home,
@@ -506,118 +499,77 @@ fn a_member_missing_or_misfiled_fails() {
     );
 }
 
-/// Each row of an area file of `docs/crates.md`, "What is here", whose first cell's first
-/// backticked span is a module path (`fb_core_gpu::device`, `fb_steps`):
-/// that path, the first cell and the row's text.
-fn module_rows(section: &str) -> Vec<(&str, &str, &str)> {
+/// The members [`CRATES_DOC`]'s "What is here" names in its prose and
+/// gives no row: the checks of the tree's text, which port nothing.
+const ROWLESS: [&str; 1] = ["fb-doc-check"];
+
+/// The first segment of the path that opens each row's first cell in
+/// `section` (`fb_core_gpu` of `fb_core_gpu::device`).
+fn row_crates(section: &str) -> BTreeSet<&str> {
     section
         .lines()
         .filter_map(|row| {
             let first = row.strip_prefix("| ")?.split(" | ").next()?;
             let path = *backticked(first).first()?;
-            let is_path = path
-                .split("::")
-                .all(|s| !s.is_empty() && s.bytes().all(is_ident));
-            is_path.then_some((path, first, row))
+            let krate = path.split("::").next()?;
+            (!krate.is_empty() && krate.bytes().all(is_ident)).then_some(krate)
         })
         .collect()
 }
 
-/// What the rows of `section` fail against their modules' exports: a row
-/// whose module is not found (a crate's library or a module under it; a
-/// first cell naming a binary is passed over), or an exported name that no backticked span
-/// of its row holds as an identifier (`Pending<'_, H>` holds `Pending`,
-/// `memory(physical)` holds `memory`) or as a family, a `*` standing for
-/// any run of identifier characters (`FB_LAUNCH_*`, `FB_*_MAX_MOMENTUM`).
-fn check_module_rows(section: &str, crates: &Crates) -> Vec<String> {
-    let mut failures = Vec::new();
-    for (path, first, row) in module_rows(section) {
-        let segs: Vec<&str> = path.split("::").collect();
-        // A binary's row (`fb_tools_stamps`) has no library to export from.
-        if !crates.contains_key(segs[0]) && first.contains("binary") {
-            continue;
-        }
-        let Some(exported) = items::exports(&segs, crates) else {
-            failures.push(format!("`{path}`: no such module in its crate's sources"));
-            continue;
-        };
-        let named: BTreeSet<&str> = backticked(row)
-            .into_iter()
-            .flat_map(|span| {
-                span.split(|c: char| c != '*' && (!c.is_ascii() || !is_ident(c as u8)))
-            })
-            .filter(|w| !w.is_empty())
-            .collect();
-        let missing: Vec<_> = exported
-            .iter()
-            .filter(|e| !named.iter().any(|w| matches_family(w, e)))
-            .collect();
-        if !missing.is_empty() {
-            failures.push(format!(
-                "`{path}`: exports {missing:?}, which its row does not name"
-            ));
-        }
+/// The members of `members` (package names) that no row of `section`
+/// opens with, but [`ROWLESS`]'s.
+fn rowless_members<'m>(section: &str, members: &[&'m str]) -> Vec<&'m str> {
+    let rows = row_crates(section);
+    members
+        .iter()
+        .copied()
+        .filter(|m| !ROWLESS.contains(m) && !rows.contains(m.replace('-', "_").as_str()))
+        .collect()
+}
+
+#[test]
+fn every_member_has_a_row() {
+    let names: Vec<&str> = package_graph()
+        .workspace()
+        .iter()
+        .map(|p| p.name())
+        .collect();
+    let missing = rowless_members(&crates_rows(), &names);
+    assert!(
+        missing.is_empty(),
+        "{CRATES_DOC}, \"What is here\": no area file has a row for {missing:?}"
+    );
+    let index = &split_doc("crates")[0].1;
+    for name in ROWLESS {
+        assert!(
+            index.contains(&format!("`{name}`")),
+            "{CRATES_DOC} does not name `{name}`"
+        );
     }
-    failures
 }
 
+/// The negative control: a member whose row is gone, or whose row names
+/// another crate, fails; a module row holds its crate.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
-fn crates_doc_names_every_export_of_each_module_row() {
-    let section = &crates_rows();
-    let crates = items::crates();
-    let rows = module_rows(section);
-    assert!(
-        rows.iter().any(|&(p, _, _)| p == "fb_core_gpu::device"),
-        "{CRATES_DOC}, \"What is here\": no `fb_core_gpu::device` row among {:?}",
-        rows.iter().map(|r| r.0).collect::<Vec<_>>()
-    );
-    let failures = check_module_rows(section, &crates);
-    assert!(
-        failures.is_empty(),
-        "{CRATES_DOC}, \"What is here\":\n{}",
-        failures.join("\n")
-    );
-}
-
-/// The negative control: the device row as written passes; without
-/// `ForkStream`, an export once found missing, it fails naming it; and
-/// with its module renamed in the first cell it fails as not found, so a
-/// renamed crate cannot pass its row over.
-#[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
-fn a_row_missing_an_export_fails() {
-    let section = &crates_rows();
-    let crates = items::crates();
-    let (_, _, row) = module_rows(section)
-        .into_iter()
-        .find(|&(p, _, _)| p == "fb_core_gpu::device")
-        .unwrap();
-    assert!(check_module_rows(row, &crates).is_empty());
-    let dropped = row.replace("`ForkStream`", "a fork stream");
-    let failures = check_module_rows(&dropped, &crates);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(failures[0].contains("\"ForkStream\""), "{failures:?}");
-    let renamed = row.replacen("`fb_core_gpu::device`", "`fb_core_device`", 1);
-    let failures = check_module_rows(&renamed, &crates);
-    assert!(failures[0].contains("no such module"), "{failures:?}");
+fn a_member_with_no_row_fails() {
+    let section = "| Crate or module | What |\n|---|---|\n\
+                   | `fb_a::module` | a module |\n\
+                   | `fb_b`, the `b` binary | a crate |\n";
+    assert!(rowless_members(section, &["fb-a", "fb-b", "fb-doc-check"]).is_empty());
+    assert_eq!(rowless_members(section, &["fb-a", "fb-c"]), ["fb-c"]);
+    let renamed = section.replace("`fb_b`", "`fb_bb`");
+    assert_eq!(rowless_members(&renamed, &["fb-b"]), ["fb-b"]);
 }
 
 /// `items`' reading of a crate's text, on a crate written here, whose
 /// `pub use`s the tree's own do not all take: a nested group, a rename, a
-/// `self` leaf, a `super` and a `crate` prefix, a glob, and a `pub static
-/// mut`, all through inline modules. [`items::exports`] gives each name a
-/// module brings in under the name it is brought in by, and nothing
-/// `pub(crate)` or a child module; [`items::resolves`] follows the same
-/// paths to the items.
+/// `self` leaf, a `super` and a `crate` prefix and a glob, all through
+/// inline modules: [`items::resolves`] follows each
+/// name a module brings in, under the name it is brought in by, to its
+/// item.
 #[test]
-fn exports_follow_groups_renames_self_super_and_globs() {
+fn resolves_follows_groups_renames_self_super_and_globs() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("items_synthetic");
     std::fs::create_dir_all(&dir).unwrap();
     let lib = dir.join("lib.rs");
@@ -626,7 +578,7 @@ fn exports_follow_groups_renames_self_super_and_globs() {
         "pub mod inner {\n\
          \x20   pub fn a() {}\n\
          \x20   pub(crate) fn private() {}\n\
-         \x20   pub static mut COUNTER: u32 = 0;\n\
+         \x20   pub fn d() {}\n\
          \x20   pub mod nested {\n\
          \x20       pub fn b() {}\n\
          \x20       pub fn c() {}\n\
@@ -639,32 +591,16 @@ fn exports_follow_groups_renames_self_super_and_globs() {
     )
     .unwrap();
     let crates: Crates = [("synthetic".to_owned(), lib)].into_iter().collect();
-    let exported = items::exports(&["synthetic", "outer"], &crates).unwrap();
-    let want: BTreeSet<String> = ["COUNTER", "a", "b", "me", "renamed"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(exported, want);
     for path in [
         &["synthetic", "outer", "renamed"][..],
         &["synthetic", "outer", "me", "nested", "b"],
         &["synthetic", "outer", "a"],
+        &["synthetic", "outer", "d"],
     ] {
         assert!(items::resolves(path, &crates), "{path:?}");
     }
     assert!(!items::resolves(&["synthetic", "outer", "c"], &crates));
-    assert!(items::exports(&["synthetic", "absent"], &crates).is_none());
-}
-
-/// Whether the word `pattern`, each `*` in it any run of identifier
-/// characters, is the whole of `name`.
-fn matches_family(pattern: &str, name: &str) -> bool {
-    match pattern.split_once('*') {
-        None => pattern == name,
-        Some((head, tail)) => name
-            .strip_prefix(head)
-            .is_some_and(|rest| (0..=rest.len()).any(|i| matches_family(tail, &rest[i..]))),
-    }
+    assert!(!items::resolves(&["synthetic", "absent", "a"], &crates));
 }
 
 /// The text of `## heading` in `doc`, up to the next `## `, its lines kept.

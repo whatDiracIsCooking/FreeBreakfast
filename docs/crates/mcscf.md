@@ -5,9 +5,7 @@ workspace depends on, the other areas, and the crate graph.
 
 ## What is here
 
-One row for each crate or module of one, and the row names every export
-of it: `fb-doc-check`'s `doc_lists.rs` holds each row to its module's
-sources, so a public name missing from its row fails there.
+One row for each crate or module of one.
 
 | Crate or module | Ports | What |
 |---|---|---|
