@@ -6,8 +6,8 @@
 //!   and 0 each into its own accumulator ([`response`](response()), its
 //!   layout [`ResponseSpans`] and its tenants [`ResponseTenants`], and the
 //!   ERI buffer its calls take, [`response_least`]), over:
-//! - `casscf_cubic_response`'s state-specific groups k = 1,
-//!   `Σ_(xy|z) λ^x·𝒜_I^z λ^y`, and k = 0, `𝒯_I(λ^x, λ^y, λ^z)`
+//! - `casscf_cubic_response`'s groups k = 1 and k = 0, state-specific and
+//!   at a state average's root
 //!   ([`k1`](k1()) and [`k0`](k0()), their layout [`K10Spans`] and its
 //!   tenants [`K10Tenants`], their inputs [`K10Inputs`] and the ERI buffer
 //!   their calls take, [`k10_least`]);

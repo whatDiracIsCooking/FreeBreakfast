@@ -300,6 +300,7 @@ impl Step<Run> for GroupsS {
             s.orbitals,
             &s.sets,
             n_atom,
+            None,
         )?;
         let (alpha, beta) = &s.sets;
         let mut device = Layout::new();
@@ -356,10 +357,11 @@ impl Step<Run> for GroupsS {
         let input = K10Inputs {
             basis: (&s.basis, &s.aux),
             h_c: (part(&eri.h, 0, n * n), part(&eri.c, 0, s.c.len())),
-            root: part(&eri.root, 0, s.dim()),
+            roots: part(&eri.root, 0, s.dim()),
             first: (&first.0, &first.1),
             m1: part(&eri.m1, 0, 3 * q * q),
             lambda: &s.lambda,
+            z: None,
         };
         let mut tenants = (out.spans.take().expect("the spans are home")).carve(lease);
         let start = Instant::now();
