@@ -40,8 +40,9 @@
 //!   class's η is differentiated; an adjoint check does not need the scaled
 //!   state to be physical.
 //! - **Each of the eight classes in batches of three against itself
-//!   whole**: every bar within 1e-13 of the largest bar, the same sums
-//!   reassociated by a gemm's blocking alone; and the returned norm and
+//!   whole**, on the mixed CAS(4,4) and CAS(8,8): every bar within
+//!   `batched`'s bound of the largest bar, the tables' sums reassociated
+//!   and carried through the finish; and the returned norm and
 //!   energy against `class_energy`'s within 1e-13, its amplitudes within
 //!   1e-10 (the forward's batched bars, `nevpt2_sc_device.rs`). CAS(4,4)'s Si
 //!   has no perturber past the guard, and so no bar.
@@ -85,8 +86,8 @@ const MIXED_SEEDS: [u64; 2] = [777, 778];
 const DIFFERENCE: f64 = 1e-7;
 /// The class energy at the undisplaced inputs against the stored one.
 const GUARD: f64 = 1e-12;
-/// In batches against whole: the bars, relative to the largest; the norm
-/// and energy; the amplitudes.
+/// The reverse's norm and energy against the forward's, in batches or
+/// whole; the amplitudes.
 const BATCHED: f64 = 1e-13;
 const AMPLITUDES: f64 = 1e-10;
 
@@ -181,6 +182,33 @@ const WHOLE: [Variant; 3] = [
         classes: &[],
     },
 ];
+
+/// The bars in batches of three against whole over `c`, relative to the
+/// largest bar, by analysis; γ_K = K u / (1 − K u), u = 2⁻⁵³, bounds a sum
+/// of K products' rounding, of their magnitudes, in any order, and a sum's
+/// magnitudes are taken as the largest bar's.
+///
+/// A batch's tables are other gemm shapes than the whole walk's, so each
+/// entry N_k and H_k sums its at most K = n_a⁶ products (Sr's and Si's dm3
+/// terms, the deepest) in another order, and the two walks' within 2 γ_K of
+/// the entry. That holds where no entry is a near-cancelling sum, which is
+/// why CAS(4,4) is taken mixed (the module's "The two CAS(4,4) are mixed"):
+/// at its golden point Sir's entries differ by 5e-11 of themselves. H/N
+/// moves by 4 γ_K of itself, T = −1 / (Δ + H/N) by 4 γ_K ρ, ρ = (H/N) /
+/// (Δ + H/N) ≤ 1 with Δ and H/N positive, so ∂E/∂H = T² by 8 γ_K and ∂E/∂N =
+/// T (2 + ΔT) by 4 γ_K, ΔT in (−1, 0); the bars, linear in them, move by 8
+/// γ_K. Their own sums take the walk's rows in another grouping, at most
+/// n_c n_v (n_c + n_v) (Srsi's r, s, i and Sijr's r, j, i), then the
+/// intermediates' adjoints, at most n_a⁵ deep (a16's onto h1e): within 2
+/// γ_K' of each other, K' the two counts' sum.
+fn batched(c: &Counts) -> f64 {
+    let gamma = |k: usize| {
+        let ku = k as f64 * f64::EPSILON / 2.0;
+        ku / (1.0 - ku)
+    };
+    let (nc, n, nv) = (c.core, c.act, c.virt);
+    8.0 * gamma(n.pow(6)) + 2.0 * gamma(nc * nv * (nc + nv) + n.pow(5))
+}
 
 fn case_dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -752,9 +780,11 @@ fn each_class_in_batches_of_three_is_itself_whole() {
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for v in &VARIANTS[..2] {
+    // CAS(4,4) mixed, as `batched` takes it, and CAS(8,8).
+    for v in [&WHOLE[0], &VARIANTS[1]] {
         let (c, at) = load(v);
         let frame = (&c, v.frozen);
+        let bar = batched(&c);
         for class in Class::ALL {
             let one = Some(class);
             let forward = &energy(&budget, &gpu, frame, one, &at)[0];
@@ -786,15 +816,17 @@ fn each_class_in_batches_of_three_is_itself_whole() {
                 .zip(tb.iter().flatten())
                 .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
             eprintln!(
-                "{} {class:?} in threes: bars {worst:.1e} off whole, of the largest {largest:.1e}",
+                "{} {class:?} in threes: bars {worst:.1e} off whole, of the largest {largest:.1e}, \
+                 the bar {bar:.1e} of it",
                 v.key
             );
             // CAS(4,4)'s Si has no perturber past the guard.
             let none = forward.amplitudes.iter().all(|&a| a == 0.0);
             assert!(largest > 0.0 || none, "{} {class:?} has no bar", v.key);
             assert!(
-                worst <= BATCHED * largest,
-                "{} {class:?}'s bars in batches of three are {worst:e} off whole",
+                worst <= bar * largest,
+                "{} {class:?}'s bars in batches of three are {worst:e} off whole, past {bar:e} of \
+                 {largest:e}",
                 v.key
             );
         }
