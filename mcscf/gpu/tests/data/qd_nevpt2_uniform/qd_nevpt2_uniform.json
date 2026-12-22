@@ -1,5 +1,5 @@
 {
- "description": "The uniform PC-QD-NEVPT2 (one perturber space for every root) over each qd_nevpt2/ case's committed arrays at h = diag(casci_energies): <case>/{heff,couplings,dropped}.npy, tools/emit/qd_nevpt2_uniform_reference.py's docstring has the layouts; with each case's measured gate misses. Hartree",
+ "description": "The uniform PC-QD-NEVPT2 (one perturber space for every root) over each qd_nevpt2/ case's committed arrays at h = diag(casci_energies): <case>/{heff,couplings,dropped}.npy, tools/emit/qd_nevpt2_uniform_reference.py's docstring has the layouts; with each case's measured gate misses, and the separability and ordering properties (separability/ the supersystem's inputs). Hartree",
  "provenance": {
   "command": "OMP_NUM_THREADS=7 uv run --frozen --group tools python tools/emit/qd_nevpt2_uniform_reference.py",
   "pyscf": "2.14.0",
@@ -23,7 +23,10 @@
  "tolerances": {
   "committed_rdms": 1e-12,
   "block_vs_pc_qd": 1e-10,
-  "union_brute_force": 1e-10
+  "union_brute_force": 1e-10,
+  "separability": 1e-10,
+  "ordering": 1e-12,
+  "weyl": 1e-12
  },
  "cases": [
   {
@@ -248,5 +251,114 @@
     "union_brute_force_tuples": 8
    }
   }
- ]
+ ],
+ "properties": {
+  "separability": {
+   "fragment_a": [
+    -2.208246164562714,
+    -1.5831061863891078
+   ],
+   "fragment_b": -2.2298917439667663,
+   "eigenvalues": [
+    -4.438137908529482,
+    -3.8129979303558743
+   ],
+   "checks": {
+    "committed_rdms": 0.0,
+    "separability": 1.7763568394002505e-15
+   }
+  },
+  "ordering": {
+   "case": "h8_sto3g_sa3_polished",
+   "state_specific": [
+    -0.03673053582075825,
+    -0.029462532638979737,
+    -0.03567560854700627
+   ],
+   "uniform": [
+    -0.03673053733125759,
+    -0.029464198245253176,
+    -0.03567668310006493
+   ],
+   "qualifying": [
+    0,
+    1,
+    2
+   ],
+   "denominators": [
+    1.0751367047711629,
+    0.3308764411935249,
+    0.31199280624240944
+   ],
+   "classes": {
+    "Sr": {
+     "dim": 64,
+     "kept_union": 20,
+     "kept_roots": [
+      20,
+      20,
+      20
+     ]
+    },
+    "Si": {
+     "dim": 64,
+     "kept_union": 20,
+     "kept_roots": [
+      20,
+      20,
+      20
+     ]
+    },
+    "Sijr": {
+     "dim": 4,
+     "kept_union": 12,
+     "kept_roots": [
+      4,
+      4,
+      4
+     ]
+    },
+    "Srsi": {
+     "dim": 4,
+     "kept_union": 12,
+     "kept_roots": [
+      4,
+      4,
+      4
+     ]
+    },
+    "Srs": {
+     "dim": 16,
+     "kept_union": 16,
+     "kept_roots": [
+      16,
+      16,
+      16
+     ]
+    },
+    "Sij": {
+     "dim": 16,
+     "kept_union": 16,
+     "kept_roots": [
+      16,
+      16,
+      16
+     ]
+    },
+    "Sir": {
+     "dim": 32,
+     "kept_union": 35,
+     "kept_roots": [
+      31,
+      31,
+      31
+     ]
+    }
+   },
+   "checks": {
+    "ordering": 1.5104993436598768e-09,
+    "weyl": 3.784439317867348e-17
+   }
+  }
+ }
 }
