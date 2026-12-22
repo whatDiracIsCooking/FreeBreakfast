@@ -244,7 +244,7 @@ fn onto_streamed(
             ],
             slots,
             (&mut lambda, frozen),
-            host,
+            std::cell::Cell::from_mut(host),
         );
         backward(budget, gpu, on, blocks, which, &mut bars);
         bars.flush(gpu).unwrap();
@@ -382,7 +382,7 @@ fn a_run_wider_than_its_slot_is_refused_naming_the_cap() {
         ],
         slots,
         (&mut lambda, 0),
-        host,
+        std::cell::Cell::from_mut(host),
     );
     // Sijrs over one core row: Ȳ's gemm writes every core row of B_cv.
     let block = ExtBlock::Sijrs;

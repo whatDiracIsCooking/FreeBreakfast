@@ -579,7 +579,7 @@ impl Spans {
             let ((qa, qb), (qd_d, qd_p)) = match streamed {
                 true => (
                     qd_adjoint::streamed_lens(f, roots),
-                    qd_adjoint::streamed_scratch(f, roots, dim, walk)?,
+                    qd_adjoint::streamed_scratch(f, roots, 1, dim, walk)?,
                 ),
                 false => (
                     qd_adjoint::arrays_len(f, roots),

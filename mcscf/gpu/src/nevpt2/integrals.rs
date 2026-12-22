@@ -170,7 +170,7 @@
 //! `InvalidConfig`, before anything is enqueued. An empty slab writes
 //! nothing; `n_aux = 0` writes zeros.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
@@ -350,23 +350,29 @@ pub struct HostBlock<'a> {
 /// source"): B_aa, B_ca and B_va whole on gpu0, and B_cv's and B_vc's rows
 /// uploaded a run at a time into two device slots through a pinned host
 /// end, each slot [`streamed_scratch`]'s doubles and the end as long. A
-/// slot that holds its block whole takes it whole, once, and keeps it.
+/// slot that holds its block whole takes it whole, once, and keeps it. A
+/// run or tile it hands a gemm is capped at a [`StreamedBars`] slot's rows
+/// ([`Self::runs_within`]), so the source's runs fit a bar slot.
 pub struct Streamed<'a, H> {
     resident: [Part<'a, f64>; 3],
     host: [HostBlock<'a>; 2],
     stage: RefCell<Stage<'a, H>>,
 }
 
-/// A [`Streamed`]'s staging: its two slots, what each holds, and the
-/// host end.
+/// A [`Streamed`]'s staging: its two slots, what each holds, the host
+/// end, and the doubles of a bar slot its runs and tiles are capped at,
+/// the slots' own unless [`Streamed::runs_within`] narrows it.
 struct Stage<'a, H> {
     slots: [PartMut<'a, f64>; 2],
     held: [Option<(Mo, Range<usize>)>; 2],
     host: &'a mut Option<H>,
+    cap: usize,
 }
 
 /// The doubles of each of a [`Streamed`]'s two device slots and of its
-/// pinned host end, and of a [`StreamedBars`]' the same: B_cv whole where its bytes are under half the tile's
+/// pinned host end, and of a [`StreamedBars`]' the same at one seed (at
+/// k seeds each bar slot is a k-th of one, [`Streamed::runs_within`]'s
+/// cap): B_cv whole where its bytes are under half the tile's
 /// cap (`TILE_BYTES`, 512 MiB, unless `with_tile_cap` sets it), so the two
 /// slots are one tile's, else the most aux rows under that half, never
 /// under one row of B_cv's or B_vc's.
@@ -405,6 +411,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
         slots: [PartMut<'a, f64>; 2],
         host: &'a mut Option<H>,
     ) -> Streamed<'a, H> {
+        let cap = slots[0].len();
         Streamed {
             resident: [aa, ca, va],
             host: [cv, vc],
@@ -412,8 +419,23 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
                 slots,
                 held: [None, None],
                 host,
+                cap,
             }),
         }
+    }
+
+    /// The source with each run of X's rows and tile of Y's it hands a
+    /// gemm capped at the rows a bar slot of `len` doubles holds (a
+    /// [`StreamedBars`] slot carved k ways at k seeds), never past its own
+    /// slots' and never under one row. Its two slots keep their length, so
+    /// a block they hold whole is uploaded once and read a run at a time.
+    #[must_use]
+    pub fn runs_within(self, len: usize) -> Self {
+        {
+            let mut stage = self.stage.borrow_mut();
+            stage.cap = stage.cap.min(len);
+        }
+        self
     }
 
     /// B_aa, B_ca and B_va, whole on gpu0.
@@ -521,7 +543,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> BlockSource for Streamed<'
             return usize::MAX;
         }
         let line = m.extents(counts)[1] * counts.aux;
-        (self.stage.borrow().slots[0].len() / line.max(1)).max(1)
+        (self.stage.borrow().cap / line.max(1)).max(1)
     }
 
     fn operands<R>(
@@ -708,9 +730,11 @@ impl<T: LambdaTarget> LambdaTarget for &mut T {
 /// slots, the owner's call after the walk; the resident bars stay the
 /// owner's to add onto Λ ([`mo_blocks_adjoint_rows`]).
 ///
-/// Each slot is [`streamed_scratch`]'s doubles and the pinned host end
-/// one's, so the rows a [`Streamed`] source of the same slots hands a
-/// gemm, a run of X's or a tile of Y's, are rows a slot holds.
+/// The source's runs fit a bar slot: each slot is [`streamed_scratch`]'s
+/// doubles at one seed, a k-th of them at k seeds, and the rows a
+/// [`Streamed`] source hands a gemm, a run of X's or a tile of Y's, are
+/// capped at a slot's ([`Streamed::runs_within`]). The pinned host end is
+/// shared: k seeds' bars flush through one, in turn.
 ///
 /// ```
 /// use fb_core_gpu::budget::PinnedBuf;
@@ -728,20 +752,19 @@ pub struct StreamedBars<'a, H> {
     held: [Option<Range<usize>>; 2],
     lambda: &'a mut [f64],
     frozen: usize,
-    host: &'a mut Option<H>,
+    host: &'a Cell<Option<H>>,
 }
 
 impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
     /// The bars over the frame `counts` counts: B_aa's, B_ca's and B_va's
     /// whole on gpu0, each its block's layout and [`Counts::lens`]'
     /// length, which the walk adds onto; B_cv's and B_vc's through the two
-    /// `slots` and the host end `host`, each [`streamed_scratch`]'s
-    /// doubles, onto `lambda`, Λ on the host over every orbital, `frozen`
-    /// of them before the frame.
+    /// `slots` and the host end `host`, which other seeds' bars may share
+    /// (`Cell::from_mut` of one seed's), onto `lambda`, Λ on the host over
+    /// every orbital, `frozen` of them before the frame.
     #[debug_requires(
-        slots.iter().all(|s| s.len() == slots[0].len())
-            && host.as_ref().is_none_or(|h| slots[0].len() <= h.len()),
-        "the slots are one length and the host end holds one"
+        slots.iter().all(|s| s.len() == slots[0].len()),
+        "the slots are one length"
     )]
     #[must_use]
     pub fn new(
@@ -749,7 +772,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
         [aa, ca, va]: [PartMut<'a, f64>; 3],
         slots: [PartMut<'a, f64>; 2],
         (lambda, frozen): (&'a mut [f64], usize),
-        host: &'a mut Option<H>,
+        host: &'a Cell<Option<H>>,
     ) -> StreamedBars<'a, H> {
         StreamedBars {
             counts,
@@ -767,7 +790,8 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
     /// Waits for the stream.
     ///
     /// # Errors
-    /// A read's failure.
+    /// `InvalidConfig` for a host end under a slot's run, and a read's
+    /// failure.
     pub fn flush(&mut self, gpu: &GpuResources) -> Status {
         self.drain(gpu, 0)?;
         self.drain(gpu, 1)
@@ -788,7 +812,14 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
             return Ok(());
         }
         let _drain = scope!(trace, "bars drain");
-        let end = crate::home(self.host, "nevpt2 streamed bars'");
+        let end = crate::home(&mut self.host.take(), "nevpt2 streamed bars'");
+        if end.len() < len {
+            let have = end.len();
+            self.host.set(Some(end));
+            return Err(Error::config(format!(
+                "nevpt2 streamed bars: the host end holds {have} doubles, under the slot's {len}"
+            )));
+        }
         let end = turn_read!(gpu.stream().download(end, &part(&self.slots[k], 0, len))?)?;
         let _scatter = scope!(trace, "scatter");
         let n_mo = self.frozen + c.core + c.act + c.virt;
@@ -806,7 +837,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
                 }
             }
         }
-        *self.host = Some(end);
+        self.host.set(Some(end));
         Ok(())
     }
 }

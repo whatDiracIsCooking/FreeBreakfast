@@ -73,11 +73,12 @@
 //! | `qd_arrays`, `pair_inputs`, `with_qd_inputs` | [`builders`], [`QdBuilt::pairs`] |
 //! | `qd_sc_energy`, `qd_pc_energy` | [`builders`], then the caller's `sc_effective_hamiltonian` or `pc_effective_hamiltonian` |
 //! | `qd_adjoint`, `qd_sc_adjoint`, `qd_pc_adjoint`, `qd_adjoints` | [`qd_adjoint`], the walk passed in, one W a call |
-//! | (none: two W walked twice) | [`qd_adjoint_seeds`] and [`qd_adjoint_rows_seeds`]: the builders and the walk once over several W, each seed's builders backwards its own (#4348) |
+//! | (none: two W walked twice) | [`qd_adjoint_seeds`], [`qd_adjoint_rows_seeds`] and [`qd_adjoint_streamed_seeds`]: the builders and the walk once over several W, each seed's builders backwards its own (#4348) |
 //! | `check_weights` | none: the functional is defined at any weights, ∂E/∂w_r its derivative off their sum's 1 |
 //! | `QdBuilderBars`, `QdFixedBars` | not ported here: the kept bars of [`super::hessian_product::qd_adjoint_tangent`] |
 //! | the walk's transition callback | the hand-off [`qd_adjoint`] gives the walk |
 
+use std::cell::Cell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
@@ -206,9 +207,9 @@ fn handoff_tile(a: usize, n_det: usize) -> Result<usize> {
 }
 
 /// The doubles the streamed hand-off holds through the walk over `roots`
-/// roots: every ordered pair's transition bars as the walk hands them
-/// over, dm1's, dm2's and dm3's ([`transition_len`]), folded onto ȳ after
-/// it ([`qd_adjoint_streamed`]).
+/// roots at one seed: every ordered pair's transition bars as the walk
+/// hands them over, dm1's, dm2's and dm3's ([`transition_len`]), folded
+/// onto ȳ after it ([`qd_adjoint_streamed`]); k seeds hold k times it.
 fn held_len(a: usize, roots: usize) -> usize {
     roots * roots.saturating_sub(1) * transition_len(a)
 }
@@ -276,18 +277,20 @@ pub fn adjoint_scratch(
     Ok((handoff_len(f.counts.act, n_det)? + rest, walk.1.max(pinned)))
 }
 
-/// [`adjoint_scratch`] over the streamed builders ([`qd_adjoint_streamed`])
-/// at `roots` roots: the forward's and the builders' adjoints'
+/// [`adjoint_scratch`] over the streamed builders ([`qd_adjoint_streamed`],
+/// or [`qd_adjoint_streamed_seeds`] over `seeds` seeds) at `roots` roots:
+/// the forward's and the builders' adjoints'
 /// [`Functional::streamed_scratch`]'s in place of
 /// [`Functional::builders_scratch`]'s and [`Functional::adjoint_scratch`]'s,
 /// so without Λ's device symmetrization copy, a run of the whole core's
-/// rows at a time. The hand-off holds only every ordered pair's transition
-/// bars through the walk (`roots (roots − 1)` of `n_act² + n_act⁴ +
-/// n_act⁶`) and folds them onto ȳ after it, in the walk's room: the more
-/// of the forward's, the reverse's, and the held bars beside the more of
-/// the walk's and the fold's. The walk's four stage slots and their two
-/// host ends are the caller's,
-/// `fb_mcscf::nevpt2::integrals::streamed_scratch`'s each.
+/// rows at a time. The hand-off holds only every seed's ordered pairs'
+/// transition bars through the walk (`seeds roots (roots − 1)` of
+/// `n_act² + n_act⁴ + n_act⁶`) and folds them onto ȳ after it, in the
+/// walk's room: the more of the forward's, the reverse's, and the held
+/// bars beside the more of the walk's (at `seeds` seeds) and the fold's.
+/// The walk's four stage slots and their two host ends are the caller's,
+/// `fb_mcscf::nevpt2::integrals::streamed_scratch`'s each at any number
+/// of seeds.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::adjoint::Functional;
@@ -299,12 +302,15 @@ pub fn adjoint_scratch(
 ///     frozen: 1,
 ///     electrons: 4,
 /// };
-/// let (device, pinned) = streamed_scratch(&f, 2, 36, (1000, 7)).unwrap();
+/// let (device, pinned) = streamed_scratch(&f, 2, 1, 36, (1000, 7)).unwrap();
 /// let held = 2 * (4 * 4 + 4usize.pow(4) + 4usize.pow(6));
 /// assert!(device >= held + 1000 && pinned >= 7);
 /// assert!(device >= f.streamed_scratch(36).unwrap().0);
+/// // Two seeds hold each seed's pairs.
+/// let (two, _) = streamed_scratch(&f, 2, 2, 36, (1 << 20, 7)).unwrap();
+/// assert_eq!(two, 2 * held + (1 << 20));
 /// // One root holds no pair: the walk's room alone, past the reverse's.
-/// let (one, _) = streamed_scratch(&f, 1, 36, (1 << 20, 7)).unwrap();
+/// let (one, _) = streamed_scratch(&f, 1, 1, 36, (1 << 20, 7)).unwrap();
 /// assert_eq!(one, 1 << 20);
 /// ```
 ///
@@ -314,13 +320,14 @@ pub fn adjoint_scratch(
 pub fn streamed_scratch(
     f: &Functional,
     roots: usize,
+    seeds: usize,
     n_det: usize,
     walk: (usize, usize),
 ) -> Result<(usize, usize)> {
     let a = f.counts.act;
     let (forward, pinned) = f.streamed_scratch(n_det)?;
     let own = own_scratch(f, n_det, n_det, true)?;
-    let walked = held_len(a, roots) + walk.0.max(handoff_work(a, n_det)?);
+    let walked = seeds * held_len(a, roots) + walk.0.max(handoff_work(a, n_det)?);
     Ok((forward.max(own).max(walked), walk.1.max(pinned)))
 }
 
@@ -1532,6 +1539,113 @@ where
     )
 }
 
+/// [`qd_adjoint_streamed`] at several W̄ in one walk, as
+/// [`qd_adjoint_rows_seeds`] is [`qd_adjoint_rows`] (#4348): the streamed
+/// builders once, then `walk` over every seed, handed the [`Streamed`]
+/// source, each seed's bar sets and [`StreamedBars`] target, one a seed,
+/// and the seeded hand-off; then each seed's builders backwards onto its
+/// own h̄, Λ (on the host) and ȳ (`outs`). Each of `stage`'s two bar slots
+/// is carved into `outs.len()` sub-slots, seed i's bars on B_cv and B_vc
+/// in the i-th of each, so the stage's device bytes are the same at any
+/// number of seeds; the source's two slots keep their length, each run of
+/// B_cv's or B_vc's rows uploaded once for every seed, and its runs and
+/// tiles are capped at a sub-slot's rows. The seeds' bars flush through
+/// the one second host end in turn. `bars` holds `outs.len()` times
+/// [`streamed_lens`]' second count; `scratch` and the host end hold
+/// [`streamed_scratch`]'s at `outs.len()` seeds and the walk's. It returns
+/// each seed's [`QdAdjoint`], the walk's result the same in each.
+///
+/// # Errors
+/// [`qd_adjoint_streamed`]'s and [`qd_adjoint_seeds`]', and
+/// `InvalidConfig`, before anything is enqueued, for a bar sub-slot under
+/// one row of B_cv's or B_vc's.
+///
+/// # Panics
+/// [`qd_adjoint`]'s.
+#[debug_requires(
+    outs.iter().all(|(h, l, _)| h.len() == f.n_mo() * f.n_mo()
+        && l.len() == f.n_mo() * f.n_mo() * f.counts.aux),
+    "each seed's h̄ is n_mo² and its Λ n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    "B is n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(stage.0.len(), 4 * super::integrals::streamed_scratch(&f.counts))
+        && le!(super::integrals::streamed_scratch(&f.counts), stage.1[0].as_ref().map_or(0, |h| h.len()))
+        && le!(super::integrals::streamed_scratch(&f.counts), stage.1[1].as_ref().map_or(0, |h| h.len())),
+    "the stage is four slots of streamed_scratch's and each end holds one"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builders', the walk, the bars, the seeds' outputs and the stage"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's closure, its arguments spelled out once"
+)]
+#[track_caller]
+pub fn qd_adjoint_streamed_seeds<H, T: Clone>(
+    gpu: &GpuResources,
+    f: &Functional,
+    weights: &[f64],
+    (h_mo, b_mo): (Part<'_, f64>, &[f64]),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
+    walk: impl FnOnce(
+        &QdBuilt<'_>,
+        &Streamed<'_, H>,
+        &mut [&mut [EnergyBars<'_>]],
+        &mut [&mut StreamedBars<'_, H>],
+        &mut SeedHandoff<'_>,
+        &mut Option<H>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<T>,
+    buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    outs: &mut [(PartMut<'_, f64>, &mut [f64], PartMut<'_, f64>)],
+    host: &mut Option<H>,
+    stage: (&mut PartMut<'_, f64>, [&mut Option<H>; 2]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<QdAdjoint<T>>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let mut seats: Vec<Out<'_>> = outs
+        .iter_mut()
+        .map(|(h, l, y)| {
+            let (hl, yl) = (h.len(), y.len());
+            (part_mut(h, 0, hl), LambdaAt::Host(l), part_mut(y, 0, yl))
+        })
+        .collect();
+    let got = adjoint_in_seeds(
+        gpu,
+        f,
+        weights,
+        (h_mo, BMo::Host(b_mo)),
+        strings,
+        (vectors, parity),
+        |qd, source, sets, ontos, handoff, host, scratch| {
+            let source = source.ok_or_else(other_target)?;
+            let mut targets = Vec::new();
+            for onto in ontos {
+                match onto {
+                    WalkOnto::Streamed(target) => targets.push(target),
+                    WalkOnto::Whole(..) | WalkOnto::Bars(_) => return Err(other_target()),
+                }
+            }
+            walk(qd, source, sets, &mut targets, handoff, host, scratch)
+        },
+        buffers,
+        &mut seats,
+        host,
+        Some(stage),
+        scratch,
+        None,
+    )?;
+    Ok(each_seed(got))
+}
+
 /// [`qd_adjoint`]'s and [`qd_adjoint_rows`]' body: the walk onto the whole
 /// Λ where Λ is on gpu0, else onto the block bars.
 #[allow(
@@ -1684,8 +1798,9 @@ pub type SeedHandoff<'h> = dyn FnMut(usize, usize, usize, [Part<'_, f64>; 3]) ->
 /// the seeded hand-off, each seed's pairs folded onto its own ȳ; then each
 /// seed's builders backwards in turn onto its own h̄, Λ and ȳ (`outs`, one
 /// a seed, every Λ of one kind). `bars` holds `outs.len()` times
-/// [`arrays_len`]'s second count, one seed's after another. Streamed, one
-/// seed.
+/// [`arrays_len`]'s second count (streamed, [`streamed_lens`]'), one
+/// seed's after another. Streamed, each of the stage's two bar slots is
+/// carved into a sub-slot a seed and the source's runs capped at one.
 #[allow(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars, the seeds' outputs, the stage and the forward's"
@@ -1728,10 +1843,22 @@ where
     let streamed = stage.is_some();
     let k = outs.len();
     let device = |o: &Out<'_>| matches!(o.1, LambdaAt::Device(_));
-    if k == 0 || (streamed && k > 1) || outs.iter().any(|o| device(o) != device(&outs[0])) {
+    if k == 0 || outs.iter().any(|o| device(o) != device(&outs[0])) {
         return Err(Error::config(format!(
-            "nevpt2 QD adjoint: {k} seeds, every Λ of one kind; streamed, one seed"
+            "nevpt2 QD adjoint: {k} seeds, every Λ of one kind"
         )));
+    }
+    // Streamed, each seed's bar sub-slot, a k-th of a bar slot, holds a row
+    // of B_cv's and of B_vc's.
+    if let Some((slots, _)) = &stage {
+        let c = &f.counts;
+        let (sub, row) = (slots.len() / 4 / k, c.aux * c.core.max(c.virt));
+        if sub < row {
+            return Err(Error::config(format!(
+                "nevpt2 QD streamed adjoint: {k} seeds' bar sub-slots of {sub} doubles, under \
+                 one row of B_cv's or B_vc's {row}"
+            )));
+        }
     }
     let b_host = match (streamed, b_mo, &outs[0].1) {
         (false, ..) => None,
@@ -1764,8 +1891,8 @@ where
     // its work, each pair folded as it comes.
     let (handoff, need) = match streamed {
         true => {
-            let held = held_len(a, n);
-            let (need, pinned) = streamed_scratch(f, n, 1, (0, 0))?;
+            let held = k * held_len(a, n);
+            let (need, pinned) = streamed_scratch(f, n, k, 1, (0, 0))?;
             let need = need
                 .max(own_scratch(f, n_det, 1, true)?)
                 .max(held + handoff_work(a, n_det)?);
@@ -1863,8 +1990,9 @@ impl Reverse<'_, '_, '_> {
     /// The walk over every seed, then each seed's builders backwards, over
     /// `runs`: each seed's shared arrays' bars, then each root's
     /// [`OWN_RUNS`], a seed after another; `outs` each seed's h̄, Λ and ȳ.
-    /// Streamed, one seed. It returns the walk's result and each seed's
-    /// γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root.
+    /// Streamed, seed i's B_cv and B_vc bars take sub-slot i of each of the
+    /// stage's two bar slots, a k-th of it. It returns the walk's result
+    /// and each seed's γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root.
     #[allow(
         clippy::too_many_lines,
         reason = "each seed's bars and target, the hand-off, the walk and the streamed fold, in order"
@@ -1914,9 +2042,9 @@ impl Reverse<'_, '_, '_> {
         let vector = |r: usize| part(vectors, r * n_det, n_det);
         let delta = qd.built.get(Field::DeltaA);
         let per = runs.len() / k.max(1);
-        if k == 0 || per * k != runs.len() || (streamed && k > 1) {
+        if k == 0 || per * k != runs.len() {
             return Err(Error::config(format!(
-                "nevpt2 QD adjoint: {k} seeds over {} runs of bars; streamed, one seed",
+                "nevpt2 QD adjoint: {k} seeds over {} runs of bars",
                 runs.len()
             )));
         }
@@ -1933,8 +2061,8 @@ impl Reverse<'_, '_, '_> {
             let mut sets: Vec<Vec<EnergyBars<'_>>> = Vec::new();
             let mut ontos: Vec<WalkOnto<'_, '_, H>> = Vec::new();
             let mut ys: Vec<&mut PartMut<'_, f64>> = Vec::new();
-            // Streamed's one seed: its B_aa, B_ca and B_va bars and Λ.
-            let mut streamed_at = None;
+            // Streamed, each seed's B_aa, B_ca and B_va bars and Λ.
+            let mut streamed_at = Vec::new();
             let mut blocks_of: Vec<MoBlocks<PartMut<'_, f64>>> = Vec::new();
             let mut wholes: Vec<(PartMut<'_, f64>, usize)> = Vec::new();
             for ((chunk, out), (e_core, e_virt)) in runs
@@ -2005,7 +2133,7 @@ impl Reverse<'_, '_, '_> {
                 let (_, lambda, y) = out;
                 ys.push(y);
                 match lambda {
-                    _ if streamed => streamed_at = Some(([aa_b, ca_b, va_b], lambda)),
+                    _ if streamed => streamed_at.push(([aa_b, ca_b, va_b], lambda)),
                     LambdaAt::Device(lambda) => {
                         let len = lambda.len();
                         wholes.push((part_mut(lambda, 0, len), f.frozen));
@@ -2061,9 +2189,9 @@ impl Reverse<'_, '_, '_> {
                 add(gpu, &bra_bar, &mut part_mut(y, bra * n_det, n_det))?;
                 add(gpu, &ket_bar, &mut part_mut(y, ket * n_det, n_det))
             };
-            // Streamed, each pair's bars held as handed over, in order.
+            // Streamed, each seed's pairs' bars held as handed over, in order.
             let plen = transition_len(a);
-            let mut handed: Vec<(usize, usize)> = Vec::new();
+            let mut handed: Vec<(usize, (usize, usize))> = Vec::new();
             let mut transition =
                 |seed: usize, bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
                     let _handoff = scope!("hand-off");
@@ -2083,7 +2211,7 @@ impl Reverse<'_, '_, '_> {
                         gpu.stream().copy_device(&mut t1, &dm1_b)?;
                         gpu.stream().copy_device(&mut t2, &dm2_b)?;
                         gpu.stream().copy_device(&mut t3, &dm3_b)?;
-                        handed.push((bra, ket));
+                        handed.push((seed, (bra, ket)));
                         return Ok(());
                     }
                     let (mut t2, mut rest) = split_at_mut(&mut pass, n4);
@@ -2096,28 +2224,57 @@ impl Reverse<'_, '_, '_> {
             let walk_scope = scope!("qd walk backwards");
             let mut sets: Vec<&mut [EnergyBars<'_>]> =
                 sets.iter_mut().map(Vec::as_mut_slice).collect();
-            let got = match (&mut stage, b_host, streamed_at) {
-                (Some((slots, [end, bars_end])), Some(b), Some((resident, lambda))) => {
-                    let LambdaAt::Host(lambda) = lambda else {
-                        return Err(other_target());
-                    };
+            let got = match (&mut stage, b_host) {
+                (Some((slots, [end, bars_end])), Some(b)) => {
+                    // Each bar slot carved into k sub-slots, seed i's the
+                    // i-th of each; the source's runs capped at one.
                     let slot = slots.len() / 4;
-                    let (mut from, mut onto) = split_at_mut(*slots, 2 * slot);
-                    let source = source(&s, &qd.built, b, &mut from, end);
-                    let (cv, vc) = split_at_mut(&mut onto, slot);
-                    let mut target = frame_streamed(&s, resident, [cv, vc], lambda, bars_end);
-                    let got = walk(
-                        qd,
-                        Some(&source),
-                        &mut sets,
-                        std::iter::once(WalkOnto::Streamed(&mut target)).collect(),
-                        &mut transition,
-                        host,
-                        &mut work,
-                    )?;
-                    let _flush = scope!("bars flush");
-                    target.flush(gpu)?;
-                    got
+                    let sub = slot / k;
+                    let (mut from, onto) = split_at_mut(*slots, 2 * slot);
+                    let source = source(&s, &qd.built, b, &mut from, end).runs_within(sub);
+                    let bars_end = Cell::from_mut(&mut **bars_end);
+                    let lens: Vec<usize> = std::iter::repeat_n(sub, k)
+                        .chain(std::iter::once(slot - k * sub))
+                        .chain(std::iter::repeat_n(sub, k))
+                        .collect();
+                    cut(
+                        onto,
+                        &lens,
+                        Vec::new(),
+                        |subs: &mut [PartMut<'_, f64>]| {
+                            let (cvs, vcs) = subs.split_at_mut(k);
+                            let mut targets = Vec::new();
+                            for ((resident, lambda), (cv, vc)) in streamed_at
+                                .into_iter()
+                                .zip(cvs.iter_mut().zip(vcs[1..].iter_mut()))
+                            {
+                                let LambdaAt::Host(lambda) = lambda else {
+                                    return Err(other_target());
+                                };
+                                targets.push(frame_streamed(
+                                    &s,
+                                    resident,
+                                    [whole(cv), whole(vc)],
+                                    lambda,
+                                    bars_end,
+                                ));
+                            }
+                            let got = walk(
+                                qd,
+                                Some(&source),
+                                &mut sets,
+                                targets.iter_mut().map(WalkOnto::Streamed).collect(),
+                                &mut transition,
+                                host,
+                                &mut work,
+                            )?;
+                            let _flush = scope!("bars flush");
+                            for target in &mut targets {
+                                target.flush(gpu)?;
+                            }
+                            Ok(got)
+                        },
+                    )?
                 }
                 _ => {
                     ontos.extend(
@@ -2139,28 +2296,28 @@ impl Reverse<'_, '_, '_> {
             // take one `trans_rdm3_adjoint` ([`reversed`]).
             let _fold = scope!("hand-off");
             let merge = work.len() >= n6;
-            for (k, &pair) in handed.iter().enumerate() {
+            for (i, &(seed, pair)) in handed.iter().enumerate() {
                 let partner = handed
                     .iter()
-                    .position(|&p| p == (pair.1, pair.0))
+                    .position(|&p| p == (seed, (pair.1, pair.0)))
                     .filter(|_| merge);
                 if pair.0 > pair.1 && partner.is_some() {
                     continue;
                 }
                 let Some(j) = partner else {
-                    let mut slot = part_mut(&mut pass, k * plen, plen);
+                    let mut slot = part_mut(&mut pass, i * plen, plen);
                     let (t1, mut rest) = split_at_mut(&mut slot, n2);
                     let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
                     traced(pair, part(&t1, 0, n2), (&mut t2, &mut t3), &mut work)?;
-                    folded(0, pair, &t3, &mut work)?;
+                    folded(seed, pair, &t3, &mut work)?;
                     continue;
                 };
                 // The two slots apart, (I, J)'s and (J, I)'s.
-                let (lo, hi) = (k.min(j), k.max(j));
+                let (lo, hi) = (i.min(j), i.max(j));
                 let (mut front, mut back) = split_at_mut(&mut pass, hi * plen);
                 let mut lo_slot = part_mut(&mut front, lo * plen, plen);
                 let mut hi_slot = part_mut(&mut back, 0, plen);
-                let (mine, theirs) = match k == lo {
+                let (mine, theirs) = match i == lo {
                     true => (&mut lo_slot, &mut hi_slot),
                     false => (&mut hi_slot, &mut lo_slot),
                 };
@@ -2173,7 +2330,7 @@ impl Reverse<'_, '_, '_> {
                 traced(other, part(&o1, 0, n2), (&mut o2, &mut o3), &mut work)?;
                 let mut tmp = part_mut(&mut work, 0, n6);
                 reverse_dm3_onto(gpu, a, &mut o3, &mut tmp, &mut m3)?;
-                folded(0, pair, &m3, &mut work)?;
+                folded(seed, pair, &m3, &mut work)?;
             }
             got
         };
@@ -2490,7 +2647,7 @@ impl Reverse<'_, '_, '_> {
                         [aa_b, ca_b, va_b],
                         [whole(cv_b), whole(vc_b)],
                         lambda,
-                        host,
+                        Cell::from_mut(host),
                     ),
                     scratch,
                 )?,

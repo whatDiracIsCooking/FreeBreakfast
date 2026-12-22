@@ -1224,14 +1224,15 @@ pub(super) fn frame_bars<'r>(
 
 /// The frame's bars streamed ([`StreamedBars`]): B_aa's and B_va's whole
 /// and B_ca's rows past the frozen core on gpu0, over the builders' own;
-/// B_cv's and B_vc's through `slots` (the stage's, or none where nothing
-/// adds onto them) onto the host Λ `lambda` through the host end `end`.
+/// B_cv's and B_vc's through `slots` (the stage's, a k-th of them a seed
+/// at k seeds, or none where nothing adds onto them) onto the host Λ
+/// `lambda` through the host end `end`, which the seeds share.
 pub(super) fn frame_streamed<'r, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     s: &Shape,
     [aa, ca, va]: [&'r mut PartMut<'_, f64>; 3],
     slots: [PartMut<'r, f64>; 2],
     lambda: &'r mut [f64],
-    end: &'r mut Option<H>,
+    end: &'r Cell<Option<H>>,
 ) -> StreamedBars<'r, H> {
     let (q, a, c) = (s.q, s.a, s.c);
     let counts = Counts {
@@ -2887,6 +2888,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let (mut from, mut onto) = split_at_mut(*slots, 2 * slot);
                 let source = source(&s, &built, b, &mut from, end);
                 let (cv, vc) = split_at_mut(&mut onto, slot);
+                let bars_end = Cell::from_mut(&mut **bars_end);
                 let mut target = frame_streamed(&s, [aa_b, ca_b, va_b], [cv, vc], lambda, bars_end);
                 let energies = walk(
                     &built,
@@ -3101,7 +3103,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     [aa_b, ca_b, va_b],
                     [whole(cv_b), whole(vc_b)],
                     lambda,
-                    host,
+                    Cell::from_mut(host),
                 ),
                 scratch,
             )?,
