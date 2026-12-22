@@ -811,9 +811,11 @@ dominates it.
   `EriManager::kept_exchange_len` `f32` elements: U, the GPU's run of
   the aux rows of `(ai|Q)` and its run of the kept pairs' blocks,
   `n_vir²` a pair ([`memory.md`](memory.md), "Batched only"). The pair
-  count is known only after the norms, so a plan made before the
-  localization holds the all-pairs bound; a buffer under the run the
-  norms keep is refused, `Unsupported`, before any block is built. At
+  count is known only after the norms, and the plan is made once, before
+  them ([`step.md`](step.md), "Planning is one pass"), so it holds the
+  pairs a caller caps them at, else the all-pairs bound; a buffer under
+  the run the norms keep is refused, `Unsupported`, before any block is
+  built. At
   gly5 the blocks are 0.76 GB for 2125 of 3240 pairs, against the fp32
   triangle's 1.14 GB; at gly10 at most 7.4 GB, against the triangle's
   32.2 GB.
@@ -829,11 +831,17 @@ dominates it.
   relative on gly5).
 - **Its caller.** `hessian_response` under `[scf.response]
   kept_pair_threshold`: the localization is `df_hessian`'s Pipek-Mezey
-  `C_o ↦ U`, the buffers are the step's scratch on each GPU at the
-  all-pairs bound, `EriManager::kept_exchange_least` is its demand of
-  `eri`, and the solve is the inner-outer ("The solver"). A plan whose
-  device cap the bound passes is refused, its context naming the key and
-  each GPU's bytes; planning them after the localization is #4500.
+  `C_o ↦ U`, the buffers are the step's scratch on each GPU at
+  `[scf.response] max_kept_pairs` pairs, absent the all-pairs bound,
+  `EriManager::kept_exchange_least` is its demand of `eri`, and the
+  solve is the inner-outer ("The solver"). A plan whose device cap the
+  buffers pass is refused, its context naming the key and each GPU's
+  bytes; a run whose norms keep more pairs than the key is refused, its
+  context naming it. The cap is the user's: the norms need the store and
+  U on a GPU, so no plan can know the count. gly10's buffer at the 7.4
+  GB of blocks τ = 1e-4 keeps at most, 8.7 GB with its `(ai|Q)` rows,
+  fits a 16 GiB card beside the rest of the plan, where its 17.5 GB at
+  every pair does not.
 
 ## The Hessian's landing
 
@@ -863,7 +871,8 @@ is read where the response is planned, under `[scf]` with `[hessian]`, `[cubic]`
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, under `[hessian]`, the SCF's or MP2's, on where the triangle and the store fit the host cap, else off; off under `[cubic]` alone |
 | `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K pass over the fitted tensor |
-| `kept_pair_threshold` | absent | τ: each CPHF block solved by the inner-outer recurrence, the outer on the MO store's exact fp64 product and the inner on the kept exchange of the Pipek-Mezey occupied pairs whose fitted norm reaches τ, in fp32 ("The solver", "The kept exchange"); its blocks held on each GPU at the all-pairs bound, a plan past the device cap refused naming the key and their bytes. Absent, off. Not positive and finite, or beside `explicit_orbital_hessian = true` or `mo_store_product = false`, `InvalidConfig` naming both keys; set, an unset `explicit_orbital_hessian` is off. `[eri] fp32_copy` leaves its outer fp64. It pays past the triangle's host cap on fp64-strong cards ("The solver") |
+| `kept_pair_threshold` | absent | τ: each CPHF block solved by the inner-outer recurrence, the outer on the MO store's exact fp64 product and the inner on the kept exchange of the Pipek-Mezey occupied pairs whose fitted norm reaches τ, in fp32 ("The solver", "The kept exchange"); its blocks held on each GPU at `max_kept_pairs` pairs, a plan past the device cap refused naming the key and their bytes. Absent, off. Not positive and finite, or beside `explicit_orbital_hessian = true` or `mo_store_product = false`, `InvalidConfig` naming both keys; set, an unset `explicit_orbital_hessian` is off. `[eri] fp32_copy` leaves its outer fp64. It pays past the triangle's host cap on fp64-strong cards ("The solver") |
+| `max_kept_pairs` | absent | The most occupied pairs the kept exchange holds: the plan holds each GPU's blocks at this many, absent or past `n_occ (n_occ + 1) / 2` at that all-pairs bound, and a run whose norms keep more is refused, `Unsupported`, naming the key ("The kept exchange"). 0, or without `kept_pair_threshold`, `InvalidConfig` |
 
 The one-electron store's bytes are `hessian_shell`'s, in
 `[hessian_shell]`, a tuning table as `[scf.response]` is:

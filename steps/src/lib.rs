@@ -638,8 +638,9 @@ impl Run {
 /// device cap's under `[ccsd]` names `[ccsd] diis_space` and the bytes
 /// its ring takes on gpu0 beside `[ccsd] mem_per_gpu` (`docs/ccsd.md`,
 /// "What it holds"). One with `[scf.response] kept_pair_threshold` names
-/// the key and each GPU's bytes of the kept exchange's blocks at the
-/// all-pairs bound (`docs/hessian.md`, "The kept exchange").
+/// the key and each GPU's bytes of the kept exchange's blocks at
+/// `max_kept_pairs` pairs or the all-pairs bound (`docs/hessian.md`, "The
+/// kept exchange").
 ///
 /// A dry budget over [`Backing::Dry`] touches no device:
 ///
