@@ -18,11 +18,24 @@
 //! along X at fixed t, λ and ladder rows, exact but for rounding since
 //! both are linear in B.
 //!
+//! **The ladder's first-order rows, 1e-11 relative**:
+//! [`DensityPhase::run_ladder_x_share`] against the central difference of
+//! [`DensityPhase::run_ladder_share`] `L` along `(B̃^(x)_vv, t2^x)`, taken
+//! at its exact value: `L` is bilinear in `B̃_vv` and t2, so the difference
+//! at any h is `L(B̃^(x)_vv, t2) + L(B̃_vv, t2^x)`, two plain runs, with no
+//! step's rounding. Without the tangent half, the ladder at the
+//! first-order block, within 1e-14. **With them, the whole first-order
+//! densities, 1e-9 relative**: `Σ h D^(x) + ½ Σ Γ3^(x) B`, the ladder's
+//! rows at `B̃_vv`'s tangent in `t1^x`, against Richardson's central
+//! difference of `Σ h D + ½ Σ Γ3 B` along `t^x` at fixed B, the ladder's
+//! rows recomputed at each point, the tangent's bar.
+//!
 //! **Placements, 1e-12 relative**: the narrowest batch, one aux row, on
 //! one GPU and over two logical GPUs of one card, and the widest over
 //! two, against the widest on one: a deal changes no task's arithmetic,
-//! and a batch only the gemms' shapes. Every scratch and result starts as
-//! NaN bytes.
+//! and a batch only the gemms' shapes; the ladder's first-order rows the
+//! same over its narrowest and widest row blocks. Every scratch and result
+//! starts as NaN bytes.
 
 #![allow(
     clippy::disallowed_methods,
@@ -34,7 +47,7 @@ use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::hessian::density::Tangent;
 use fb_cc::ccsd::relaxation::separable;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
+use fb_core_gpu::device::{ForkStream, GpuResources, Stream, part};
 use fb_core_gpu::flow::fan_out;
 
 /// 14 auxiliary functions, one frozen and three active occupied orbitals
@@ -319,9 +332,148 @@ fn run(
     Run { d, g3 }
 }
 
+/// `B̃_vv` in its host layout, `B̃_Q,ac = B_Q,ac − Σ_k t_k^a B_Q,kc` at
+/// `Q + n_aux (c + n_vir a)`; with `plain` false its second term alone,
+/// the dressing's tangent along `t1` at fixed B.
+fn dressed_vv(dims: Dims, b: &[f64], t1: &[f64], plain: bool) -> Vec<f64> {
+    let (q, f, o, v, no, n) = (dims.q, dims.f, dims.o, dims.v, dims.no(), dims.n());
+    let mut out = vec![0.0; q * v * v];
+    for qq in 0..q {
+        let at = |p: usize, r: usize| b[(qq * n + p) * n + r];
+        for a in 0..v {
+            for c in 0..v {
+                let base = if plain { at(no + a, no + c) } else { 0.0 };
+                let sum: f64 = (0..o).map(|k| t1[a + v * k] * at(f + k, no + c)).sum();
+                out[qq + q * (c + v * a)] = base - sum;
+            }
+        }
+    }
+    out
+}
+
+/// The ladder's rows over the first `gpus` of `held`, every device and
+/// pinned buffer and every host result NaN first: `x` none runs
+/// [`DensityPhase::run_ladder_share`] at `b_vv`, otherwise
+/// [`DensityPhase::run_ladder_x_share`] at `b_vv` as the first-order block
+/// with `x`'s `(B̃_vv, t2^x)` as its tangent half where given.
+#[allow(clippy::too_many_arguments, reason = "a run's operands")]
+fn ladder(
+    budget: &Budget<'_>,
+    held: &mut [std::sync::MutexGuard<'_, GpuResources>],
+    gpus: usize,
+    dims: Dims,
+    phase: &DensityPhase,
+    b_vv: &[f64],
+    x: Option<Option<(&[f64], &[f64])>>,
+    (t2, l2): (&[f64], &[f64]),
+) -> Vec<f64> {
+    let mut lad = vec![f64::NAN; dims.q * dims.v * dims.v];
+    let dealt = phase.deal_ladder(gpus, &mut lad);
+    let t2x = x.flatten().map_or(&[][..], |(_, t2x)| t2x);
+    let work: Vec<_> = (held.iter_mut().take(gpus).zip(dealt).enumerate())
+        .map(|(k, (held, tasks))| {
+            let held = &mut **held;
+            let mut scratch = budget.device::<f64>(k, phase.device_len());
+            held.stream().fill(&mut scratch, 0xFF).unwrap();
+            let mut staging = budget.pinned::<f64>(k, phase.staging_len());
+            let mut landing = budget.pinned::<f64>(k, phase.landing_len());
+            staging.fill(f64::NAN);
+            landing.fill(f64::NAN);
+            let up: Vec<_> = ([t2, l2, t2x].iter())
+                .map(|a| device_on(budget, k, held.stream(), a))
+                .collect();
+            (k, held, (scratch, staging, landing), up, tasks)
+        })
+        .collect();
+    fan_out(
+        work,
+        |(k, held, (mut scratch, staging, landing), up, mut tasks)| {
+            let ring = ForkStream::new(0);
+            let ends = match x {
+                None => phase.run_ladder_share(
+                    (k, gpus),
+                    held,
+                    &ring,
+                    staging,
+                    landing,
+                    b_vv,
+                    &up[0],
+                    &up[1],
+                    &mut scratch,
+                    &mut tasks,
+                )?,
+                Some(tangent) => phase.run_ladder_x_share(
+                    (k, gpus),
+                    held,
+                    &ring,
+                    staging,
+                    landing,
+                    b_vv,
+                    tangent.map(|(b, t2x)| (b, part(&up[2], 0, t2x.len()))),
+                    &up[0],
+                    &up[1],
+                    &mut scratch,
+                    &mut tasks,
+                )?,
+            };
+            drop(ends);
+            Ok(())
+        },
+    )
+    .unwrap();
+    lad
+}
+
+/// The ladder's first-order rows against the plain ladder's product rule,
+/// `L(B̃^(x)_vv, t2) + L(B̃_vv, t2^x)`, and without the tangent half against
+/// the ladder at the first-order block. The widest runs on one GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_ladders_first_order_rows_are_the_plain_ladders_product_rule() {
+    let dims = DIMS;
+    let (q, f, o, v) = (dims.q, dims.f, dims.o, dims.v);
+    let inp = inputs(dims, 4908);
+    let (ledger, gpus) = two_gpus();
+    let budget = ledger.budget("test");
+    let mut held: Vec<_> = gpus[..1].iter().map(|g| g.lock().unwrap()).collect();
+    let phase = DensityPhase::new(q, f, o, v, usize::MAX).unwrap();
+    // The seeded ladder rows stand in for B̃_vv and its first order.
+    let (b_vv, b_vv_x) = (&inp.lad[..], &inp.lad_x[..]);
+    let amps = (&inp.t2[..], &inp.l2[..]);
+    let in_b = ladder(&budget, &mut held[..], 1, dims, &phase, b_vv_x, None, amps);
+    let in_t = (&inp.t2x[..], &inp.l2[..]);
+    let in_t = ladder(&budget, &mut held[..], 1, dims, &phase, b_vv, None, in_t);
+    let want: Vec<f64> = in_b.iter().zip(&in_t).map(|(a, b)| a + b).collect();
+    let tangent = Some((b_vv, &inp.t2x[..]));
+    let got = ladder(
+        &budget,
+        &mut held[..],
+        1,
+        dims,
+        &phase,
+        b_vv_x,
+        Some(tangent),
+        amps,
+    );
+    within("the ladder's first-order rows", &got, &want, 1e-11);
+    let half = ladder(
+        &budget,
+        &mut held[..],
+        1,
+        dims,
+        &phase,
+        b_vv_x,
+        Some(None),
+        amps,
+    );
+    within("the ladder at the first-order block", &half, &in_b, 1e-14);
+}
+
 /// The tangent against Richardson's central difference of the plain
-/// phase along `t^x`, and the ladder's first-order rows' share against
-/// the plain phase at B = 0. The widest runs on one GPU.
+/// phase along `t^x`, the ladder's first-order rows' share against the
+/// plain phase at B = 0, and the whole first-order densities' energy
+/// against Richardson's central difference of the energy, the ladder's
+/// rows recomputed at each point. The widest runs on one GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_tangent_is_richardsons_central_difference_of_the_densities() {
@@ -401,6 +553,83 @@ fn the_tangent_is_richardsons_central_difference_of_the_densities() {
     );
     within("lad_x's share of Γ3^(x)", &share, &want.g3, 1e-12);
     within("lad_x's share of D^(x)", &with.d, &got.d, 1e-14);
+    // The whole first-order densities: the ladder's rows at the dressed
+    // B_vv recomputed at each point, its first-order rows at B̃_vv's
+    // tangent in t1^x.
+    let n = dims.n();
+    let mut state = 4908;
+    let mut hm = vec![0.0; n * n];
+    for p in 0..n {
+        for r in 0..=p {
+            let x = uniform(&mut state);
+            (hm[p * n + r], hm[r * n + p]) = (x, x);
+        }
+    }
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let energy = |run: &Run| dot(&hm, &run.d) + 0.5 * dot(&run.g3, &inp.b);
+    let mut at = |s: f64| {
+        let (t1, t2) = (axpy(&inp.t1, s, &inp.t1x), axpy(&inp.t2, s, &inp.t2x));
+        let b_vv = dressed_vv(dims, &inp.b, &t1, true);
+        let lad = ladder(
+            &budget,
+            &mut held[..],
+            1,
+            dims,
+            &phase,
+            &b_vv,
+            None,
+            (&t2, &inp.l2),
+        );
+        let amps = [&t1[..], &t2, &inp.l1, &inp.l2, &inp.t1x, &inp.t2x];
+        let run = run(
+            &budget,
+            &mut held[..],
+            1,
+            dims,
+            Ok(&phase),
+            &inp.b,
+            (&lad, &zeros),
+            amps,
+        );
+        energy(&run)
+    };
+    let mut central = |h: f64| (at(h) - at(-h)) / (2.0 * h);
+    let want = (4.0 * central(1e-3) - central(2e-3)) / 3.0;
+    let b_vv = dressed_vv(dims, &inp.b, &inp.t1, true);
+    let b_vv_x = dressed_vv(dims, &inp.b, &inp.t1x, false);
+    let ladder_amps = (&inp.t2[..], &inp.l2[..]);
+    let lad = ladder(
+        &budget,
+        &mut held[..],
+        1,
+        dims,
+        &phase,
+        &b_vv,
+        None,
+        ladder_amps,
+    );
+    let x = Some(Some((&b_vv[..], &inp.t2x[..])));
+    let lad_x = ladder(
+        &budget,
+        &mut held[..],
+        1,
+        dims,
+        &phase,
+        &b_vv_x,
+        x,
+        ladder_amps,
+    );
+    let got = run(
+        &budget,
+        &mut held[..],
+        1,
+        dims,
+        Err(&tangent),
+        &inp.b,
+        (&lad, &lad_x),
+        amps,
+    );
+    within("Σ h D^(x) + ½ Σ Γ3^(x) B", &[energy(&got)], &[want], 1e-9);
 }
 
 /// `Γ3_rel[X]` against the plain central difference of `Γ3 + Γ3z` along X.
@@ -487,5 +716,47 @@ fn the_narrowest_batch_and_two_gpus_match_the_widest_one_gpu_run() {
         );
         within(&format!("{what}: D^(x)"), &got.d, &want.d, 1e-12);
         within(&format!("{what}: Γ3^(x)"), &got.g3, &want.g3, 1e-12);
+    }
+    // The ladder's first-order rows, with the tangent half and without, at
+    // many aux functions and few virtuals, where the least streams row
+    // blocks of one: B̃_vv resident for the second alone at the widest.
+    let dims = Dims {
+        q: 60,
+        f: 1,
+        o: 2,
+        v: 5,
+    };
+    let (q, f, o, v) = (dims.q, dims.f, dims.o, dims.v);
+    let inp = inputs(dims, 4908);
+    let widest = DensityPhase::new(q, f, o, v, usize::MAX).unwrap();
+    let narrowest = DensityPhase::new(q, f, o, v, DensityPhase::least_bytes(q, f, o, v)).unwrap();
+    assert_eq!(
+        (widest.width(), widest.ladder_tasks(), widest.resident()),
+        (2, 3, true)
+    );
+    assert_eq!((narrowest.width(), narrowest.resident()), (1, false));
+    let ladder_amps = (&inp.t2[..], &inp.l2[..]);
+    for (half, x) in [
+        ("with t2^x", Some((&inp.lad[..], &inp.t2x[..]))),
+        ("without", None),
+    ] {
+        let lad = |phase: &DensityPhase, n: usize, held: &mut [_]| {
+            let x = Some(x);
+            ladder(&budget, held, n, dims, phase, &inp.lad_x, x, ladder_amps)
+        };
+        let want = lad(&widest, 1, &mut held[..]);
+        for (what, phase, n) in [
+            ("the narrowest, one GPU", narrowest, 1),
+            ("the narrowest, two GPUs", narrowest, 2),
+            ("the widest, two GPUs", widest, 2),
+        ] {
+            let got = lad(&phase, n, &mut held[..]);
+            within(
+                &format!("{what}: the ladder's rows {half}"),
+                &got,
+                &want,
+                1e-12,
+            );
+        }
     }
 }
