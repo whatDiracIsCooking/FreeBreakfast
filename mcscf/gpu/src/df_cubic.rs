@@ -11,9 +11,11 @@
 //!   ([`k1`](k1()) and [`k0`](k0()), their layout [`K10Spans`] and its
 //!   tenants [`K10Tenants`], their inputs [`K10Inputs`] and the ERI buffer
 //!   their calls take, [`k10_least`]);
-//! - `casscf_cubic_response`'s state-specific group k = 2 at
-//!   `∂_λ 𝔡_I·λ^z + 𝔡_I ∘ τ^z` ([`k2`](k2()), its layout [`K2Spans`], its
-//!   inputs [`K2Inputs`] and the ERI buffer its calls take, [`k2_least`]);
+//! - `casscf_cubic_response`'s group k = 2 at
+//!   `∂_λ 𝔡_I·λ^z + 𝔡_I ∘ τ^z`, and a state average's `𝔡_{z^z}`
+//!   ([`k2`](k2()) and [`k2_averaged`], their layout [`K2Spans`], their
+//!   inputs [`K2Inputs`] and [`K2Average`], and the ERI buffer their calls
+//!   take, [`k2_least`]);
 //! - the `df_cubic` step's group k = 3, eq. exyz at a root's density less
 //!   the moved term ([`k3`](k3()), its layout [`K3Spans`], its inputs
 //!   [`K3Inputs`] and the ERI buffer its calls take, [`k3_least`]).
@@ -25,7 +27,7 @@ mod k2;
 mod k3;
 mod response;
 
-pub use k2::{K2Inputs, K2Spans, K2Tenants, k2, k2_least};
+pub use k2::{K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least};
 pub use k3::{K3Inputs, K3Spans, k3, k3_least};
 pub use k10::{K10Inputs, K10Spans, K10Tenants, k0, k1, k10_least};
 pub use response::{ResponseSpans, ResponseTenants, response, response_least};
