@@ -4,9 +4,12 @@
 //! `(x 3 n_atom + y) 3 n_atom + z`, `x = 3 A + k`, the DF-RHF cubic's
 //! layout.
 //!
+//! - [`densities`]: the first-order densities 𝔡^z k = 2 runs at, each a
+//!   generator on base RDMs plus transition RDMs.
 //! - [`explicit`]: the third-derivative integrals at a gradient's fixed
 //!   densities and fitted store, `⟨I^(xyz), d⟩`.
 
 #![forbid(unsafe_code)]
 
+pub mod densities;
 pub mod explicit;
