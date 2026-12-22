@@ -381,9 +381,12 @@ WEEKLY_WORKTREE=${WEEKLY_WORKTREE:-.claude/worktrees/weekly}
 
 # The nightly's dead man's switch (devtools/nightly_stale.py): doctor.sh and
 # test.py push/pr warn when the newest timer night in summary.log is older
-# than this many hours, or failed. 36 is a night and a half: one missed night
-# warns by the next working day, and the 02:30 fire's own run time does not.
-NIGHTLY_STALE_HOURS=${NIGHTLY_STALE_HOURS:-36}
+# than this many hours, or failed. It is the CUDA leg's (the HIP leg's is
+# nightly_stale.py's HIP_HOURS): its timer fires Mon, Wed, Fri and Sun, so
+# its largest gap is 48 h, Fri to Sun, and 60 is that and half a day: one
+# missed night warns by the next working day, and a night's own run time does
+# not.
+NIGHTLY_STALE_HOURS=${NIGHTLY_STALE_HOURS:-60}
 
 # --- environment ----------------------------------------------------------
 

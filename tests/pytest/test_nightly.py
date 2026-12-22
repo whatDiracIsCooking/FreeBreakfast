@@ -307,7 +307,7 @@ def test_the_service_runs_the_nightly_in_the_container() -> None:
 
 def test_the_timer_is_installable_and_nightly() -> None:
     text = (_UNITS / "free-breakfast-nightly@.timer").read_text()
-    assert "OnCalendar=*-*-* " in text
+    assert "OnCalendar=" in text and " *-*-* 02:30:00" in text
     assert "WantedBy=timers.target" in text
 
 
@@ -504,12 +504,30 @@ def test_the_hip_units_run_the_hip_leg() -> None:
     assert "Environment=FREE_BREAKFAST_ROOT=%f" in text
     assert not [ln for ln in text.splitlines() if "%I" in ln and not ln.startswith("#")]
     timer = (_UNITS / "free-breakfast-nightly-hip@.timer").read_text()
-    cuda = (_UNITS / "free-breakfast-nightly@.timer").read_text()
-    (when,) = [ln for ln in timer.splitlines() if ln.startswith("OnCalendar=")]
-    (night,) = [ln for ln in cuda.splitlines() if ln.startswith("OnCalendar=")]
-    # Not the CUDA leg's hour: the two legs run apart.
-    assert when.startswith("OnCalendar=*-*-* ") and when != night
     assert "WantedBy=timers.target" in timer
+
+
+_WEEK = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _days(unit: str) -> tuple[set[str], str]:
+    """A timer's OnCalendar weekdays and its time of day."""
+    text = (_UNITS / unit).read_text()
+    (when,) = [ln for ln in text.splitlines() if ln.startswith("OnCalendar=")]
+    days, date, hour = when.removeprefix("OnCalendar=").split()
+    assert date == "*-*-*", when
+    return set(days.split(",")), hour
+
+
+def test_the_legs_take_alternate_nights() -> None:
+    cuda, cuda_hour = _days("free-breakfast-nightly@.timer")
+    hip, hip_hour = _days("free-breakfast-nightly-hip@.timer")
+    weekly, _ = _days("free-breakfast-weekly@.timer")
+    # Every night is one leg's, and no night is both's.
+    assert not cuda & hip and cuda | hip == set(_WEEK)
+    assert cuda_hour == hip_hour == "02:30:00"
+    # The weekly's morning follows a CUDA night.
+    assert weekly <= cuda
 
 
 # --- a reduced run, --only ------------------------------------------------------

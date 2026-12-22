@@ -1,11 +1,15 @@
-# Fires free-breakfast-nightly@<the same instance>.service once a night. The
-# service file has the install commands.
+# Fires free-breakfast-nightly@<the same instance>.service on the CUDA leg's
+# nights. The service file has the install commands.
 
 [Unit]
 Description=free-breakfast nightly timer for %f
 
 [Timer]
-OnCalendar=*-*-* 02:30:00
+# The CUDA leg's nights, alternating with the HIP leg's Tue, Thu and Sat
+# (docs/testing.md "The nightly"). Sunday is the CUDA leg's, so the weekly's
+# 06:00 follows a CUDA night. Its largest gap, Fri to Sun, is 48 h, which
+# NIGHTLY_STALE_HOURS (devtools/config.sh) is set over.
+OnCalendar=Mon,Wed,Fri,Sun *-*-* 02:30:00
 # A night missed while the box was off is not caught up at boot, in the
 # middle of a working day: the next night runs as usual.
 Persistent=false
