@@ -363,7 +363,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             &mut device,
             &mut pinned,
             &f,
-            (&s.alpha, &s.beta),
+            ((&s.alpha, &s.beta), Parity::None),
             (&s.dims, 1),
             walks,
             (1, false),

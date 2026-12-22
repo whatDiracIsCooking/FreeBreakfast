@@ -21,6 +21,7 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::response_tolerance_for;
 
 use super::tenants::{PreludeSpans, integrals};
+use crate::bus::Shared;
 use crate::steps::GPU0;
 
 /// What [`prelude`] hands its body: the strings on gpu0 and the roots over
@@ -45,6 +46,19 @@ pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) gradient: &'p [f64],
     pub(in crate::steps) diagonal: &'p [f64],
     pub(in crate::steps) h_b: PinnedScratch<'l, f64>,
+}
+
+/// The swap parity `nevpt2_response`'s roots declare to the builders over
+/// `sets`, which its layout plans `rdm3` and its adjoint at: none in a
+/// Hessian's run, whose builders declare none, else the solver's, the
+/// [`Point`]'s ([`Reference::parity_of`]; `docs/nevpt2.md`, "Conventions
+/// and layouts").
+pub(super) fn parity(shared: &Shared, sets: &(StringSet, StringSet)) -> Parity {
+    let hessian = (shared.config).written::<crate::steps::hessian::sum::Hessian<crate::Scf>>();
+    match hessian {
+        true => Parity::None,
+        false => Reference::parity_of((&sets.0, &sets.1)),
+    }
 }
 
 /// `nevpt2_response`'s point, under its scope `point`, in `t`'s tenants of

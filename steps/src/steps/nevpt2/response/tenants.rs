@@ -58,20 +58,6 @@ pub(in crate::steps::nevpt2) fn functional(shared: &Shared, space: &Space) -> Fu
     }
 }
 
-/// PC's `syevd` work at every order of its largest basis, `max(n_act³, 2
-/// n_act²)`; 0 for SC.
-pub(super) fn pc_lwork(
-    counts: &Counts,
-    pc: bool,
-    lwork: &mut impl FnMut(usize) -> Result<usize>,
-) -> Result<usize> {
-    let n = counts.act;
-    match pc {
-        false => Ok(0),
-        true => syevd_lwork(1..=n.pow(3).max(2 * n * n), lwork),
-    }
-}
-
 /// The `(device, pinned)` doubles of the class walk's scratch backwards: the whole walk's,
 /// each kind capped at [`WALK_BYTES`] but never under a batch of one row's, so
 /// [`Batch::Budget`] fits the widest batch it holds. Over `roots` past one, QD's: the walk
@@ -279,7 +265,11 @@ fn lay(
     let b_mo = on_gpu.then(|| device.span(q * m * m));
     let group = ["h over every orbital", "h and B over every orbital"][usize::from(on_gpu)];
     parts.mark(group, &device, &pinned);
-    let work = pc_lwork(&f.counts, pc, &mut lwork)?;
+    // PC's `syevd` work at every order of its largest basis, `max(n_act³, 2 n_act²)`; 0 for SC.
+    let work = match pc {
+        false => 0,
+        true => syevd_lwork(1..=a.pow(3).max(2 * a * a), &mut lwork)?,
+    };
     let coupling = super::nac::states(&shared.config).is_some();
     let seeds = [super::nac::seeds(&shared.config, roots), 1][usize::from(on_gpu)];
     let walk = walk(&f.counts, pc, work, (roots, coupling, seeds))?;
@@ -290,9 +280,18 @@ fn lay(
     parts.mark(group, &device, &pinned);
     let (ab, at) = ((&sets.0, &sets.1), (&dims.eri, roots));
     let gate = shared.options::<Nevpt2ResponseStep>().symmetry_gate; // the streamed alone
+    let declared = (ab, super::prelude::parity(shared, sets));
     let lagrangian = match on_gpu {
         true => Spans::new(&mut device, &mut pinned, &f, ab, at, walk),
-        false => Spans::streamed(&mut device, &mut pinned, &f, ab, at, walk, (seeds, gate)),
+        false => Spans::streamed(
+            &mut device,
+            &mut pinned,
+            &f,
+            declared,
+            at,
+            walk,
+            (seeds, gate),
+        ),
     }?;
     parts.mark("the Lagrangian's", &device, &pinned);
     let host = [

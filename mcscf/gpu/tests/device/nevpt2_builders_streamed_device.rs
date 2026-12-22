@@ -208,7 +208,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 tile_bytes: cap,
                 ..f
             };
-            f.streamed_scratch(dim)
+            f.streamed_scratch(dim, Parity::None)
         }
         .unwrap();
         let (wd, wp) = class_energies_adjoint_scratch(&counts, WIDTH).unwrap();
@@ -397,7 +397,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 tile_bytes: cap,
                 ..f
             };
-            qd_adjoint::streamed_scratch(&f, n, 1, dim, walk)
+            qd_adjoint::streamed_scratch(&f, n, 1, (dim, Parity::None), walk)
         }
         .unwrap();
         let mut scratch = budget.device::<f64>(0, qd_d.max(qs_d).max(whole));

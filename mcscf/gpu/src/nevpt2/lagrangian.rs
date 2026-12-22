@@ -451,7 +451,8 @@ impl Spans {
     /// layout, [`Self::qd`]'s. On gpu0: the builders' arrays and their bars
     /// ([`Functional::arrays_len`] each), y (the CI dimension), A, z^c
     /// (`n_mo²` each), 𝒲 (`n_act²`), the packed pairs, one scratch the most
-    /// of [`Functional::adjoint_scratch`]'s beside the walk's,
+    /// of [`Functional::adjoint_scratch`]'s, unfolded as the Hessian's builders over it
+    /// declare no parity, beside the walk's,
     /// [`Functional::source_scratch`]'s and [`zc::adjoint_batched_scratch`]'s, Φ's
     /// sigma tables, and [`BlockSpans::new`]'s at one root and one column.
     /// Pinned: a host end the most of theirs and of A's and y's reads, and
@@ -478,7 +479,7 @@ impl Spans {
             device,
             pinned,
             f,
-            strings,
+            (strings, Parity::None),
             (dims, roots),
             walk,
             (roots > 1, false, 1, true),
@@ -508,7 +509,7 @@ impl Spans {
             device,
             pinned,
             f,
-            strings,
+            (strings, Parity::None),
             (dims, roots),
             walk,
             (true, false, 1, true),
@@ -523,7 +524,8 @@ impl Spans {
     /// ([`Functional::streamed_lens`], with QD
     /// [`qd_adjoint::streamed_lens`]), the adjoint's share of the scratch
     /// [`Functional::streamed_scratch`]'s (with QD
-    /// [`qd_adjoint::streamed_scratch`]'s), without Λ's device
+    /// [`qd_adjoint::streamed_scratch`]'s) at the `parity` the roots will
+    /// declare to the builders, without Λ's device
     /// symmetrization copy, and the walk's stage is laid beside them: four
     /// slots of `fb_mcscf::nevpt2::integrals::streamed_scratch`'s doubles
     /// on gpu0 and two pinned, the walk's B_cv and B_vc coming up through
@@ -544,7 +546,7 @@ impl Spans {
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
-        strings: (&StringSet, &StringSet),
+        (strings, parity): ((&StringSet, &StringSet), Parity),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
         (seeds, gate): (usize, bool),
@@ -553,7 +555,7 @@ impl Spans {
             device,
             pinned,
             f,
-            strings,
+            (strings, parity),
             (dims, roots),
             walk,
             (roots > 1, true, seeds, gate),
@@ -561,14 +563,15 @@ impl Spans {
     }
 
     /// [`Self::new`]'s, [`Self::qd`]'s and [`Self::streamed`]'s layout, the
-    /// QD tenants with `qd`, the streamed builders' with `streamed`, a set
-    /// of bars and a ȳ a seed of `seeds`, the gate's with `gate`.
+    /// QD tenants with `qd`, the streamed builders' with `streamed` at the
+    /// roots' declared `parity`, a set of bars and a ȳ a seed of `seeds`,
+    /// the gate's with `gate`.
     #[allow(clippy::too_many_arguments, reason = "new's and the four switches")]
     fn layout(
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
-        (alpha, beta): (&StringSet, &StringSet),
+        ((alpha, beta), parity): ((&StringSet, &StringSet), Parity),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
         (qd, streamed, seeds, gate): (bool, bool, usize, bool),
@@ -581,7 +584,7 @@ impl Spans {
         let (sd, sp) = f.source_scratch(n_ao);
         let (zd, zp, zw) = zc::adjoint_batched_scratch(f, roots, &sigma);
         let ((ad, ap), (mut len, mut bars_len)) = match streamed {
-            true => (f.streamed_scratch(dim)?, f.streamed_lens()),
+            true => (f.streamed_scratch(dim, parity)?, f.streamed_lens()),
             false => (f.adjoint_scratch(dim)?, (f.arrays_len(), f.arrays_len())),
         };
         let (mut ad, mut ap) = (ad, ap);
@@ -593,7 +596,7 @@ impl Spans {
             let ((qa, qb), (qd_d, qd_p)) = match streamed {
                 true => (
                     qd_adjoint::streamed_lens(f, roots),
-                    qd_adjoint::streamed_scratch(f, roots, seeds, dim, walk)?,
+                    qd_adjoint::streamed_scratch(f, roots, seeds, (dim, parity), walk)?,
                 ),
                 false => (
                     qd_adjoint::arrays_len(f, roots),
