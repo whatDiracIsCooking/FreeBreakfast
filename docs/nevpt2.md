@@ -327,17 +327,17 @@ With `perturbers = "uniform"` PC-QD-NEVPT2 takes **one perturber space
 for every root**, the union of the roots' contracted functions, in place
 of each ket's own ("QD-NEVPT2", PC's couplings). H_eff is then an
 operator on the model space, and its eigenvalues do not move under a
-rotation of the reference roots. Park's state-specific perturbers stay
+rotation of the reference roots. Park's state-specific perturbers are
 the default. The theory and its prototype are
 `experimental/invariant_nevpt2/` (its README's "The answer (#4331)");
 the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
 
-- **Why it is here.** At PSB3's CASSCF S1/S0 intersection, the one case
-  where this tree's QD-NEVPT2 is shown to have the rotation artifact, the
-  state-specific eigenvalues move by 2.5e-4 hartree as the degenerate
-  pair turns, and the uniform ones by 2e-12. Away from a crossing the two
-  differ by about 1e-5 hartree, through the classes whose per-root span
-  is not the whole space, and at CAS(2,2) they are equal to rounding.
+- **Why it is here.** At PSB3's CASSCF S1/S0 intersection, where this
+  tree's QD-NEVPT2 shows the rotation artifact, the state-specific
+  eigenvalues move by 2.5e-4 hartree as the degenerate pair turns, and
+  the uniform ones by 2e-12. Away from a crossing they differ by about
+  1e-5 hartree, through the classes whose per-root span is partial; at
+  CAS(2,2) they agree to rounding.
 - **What the step does.** The orbitals, the integrals and each root's
   own RDMs are QD's (steps 1 and 2 above). Then every ordered pair
   (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and f3ac by
@@ -353,16 +353,15 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   (`pc::uniform_scratch`, about ten (n d)² for d at most n_act³, each
   kind capped at `WALK_BYTES` but never under a batch of one), all
   declared in `mem_budget`'s layout.
-- **Its poles.** A mode whose numerator is at round-off, as one built on
-  another root may be at a pole, is skipped in the pole check and in C.
+- **Its poles.** A mode with a round-off numerator (one built on another
+  root may sit on a pole) is skipped by the pole check and in C.
 - **It is the energy alone.** `perturbers = "uniform"` needs `contraction
   = "pc"` and `quasi_degenerate = true`, and is refused beside
-  `[gradient]`, `[nac]` and `[hessian]` until the response steps have
-  their uniform forms: the Lagrangian gains the off-root blocks.
+  `[gradient]`, `[nac]` and `[hessian]` until the response steps take
+  the off-root blocks.
 
-On PSB3's loops the binary's uniform energies equal the prototype's to
-1.4e-7 hartree, and the fitted misfit falls from the default's 1.2e-4 to
-1.5e-9 (#4686).
+On PSB3's loops the binary's uniform energies match the prototype's to
+1.4e-7 hartree; the fitted misfit falls from 1.2e-4 to 1.5e-9 (#4686).
 
 ## The two references
 
