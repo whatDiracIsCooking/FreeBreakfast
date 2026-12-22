@@ -804,6 +804,7 @@ fn a_run_is_its_tables() {
             "qd_nevpt2_dw_nac",
             format!("{scf} casscf nevpt2_response df_gradient nac"),
         ),
+        ("qd_nevpt2_dw_uniform", format!("{scf} casscf nevpt2")),
         (
             "qd_nevpt2_gradient",
             format!(

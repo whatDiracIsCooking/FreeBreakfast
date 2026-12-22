@@ -327,8 +327,8 @@ With `perturbers = "uniform"` PC-QD-NEVPT2 takes **one perturber space
 for every root**, the union of the roots' contracted functions, in place
 of each ket's own ("QD-NEVPT2", PC's couplings). H_eff is then an
 operator on the model space, and its eigenvalues do not move under a
-rotation of the reference roots. Park's state-specific perturbers are
-the default. The theory and its prototype are
+rotation of the reference roots at fixed orbitals: unequal weights,
+fixed or dynamic, read the roots only through γ_SA's orbitals. The theory and its prototype are
 `experimental/invariant_nevpt2/` (its README's "The answer (#4331)");
 the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
 
@@ -381,7 +381,7 @@ loop"): a comparison below 1e-8 hartree tightens `[casscf]`'s
 ## Frozen core
 
 `frozen_core` leaves the lowest n_f canonical core orbitals uncorrelated,
-state-specific and QD alike. They leave the six classes with a core
+state-specific, QD and uniform alike. They leave the six classes with a core
 index (Si, Sijrs, Sijr, Srsi, Sij, Sir); **Sr and Srs are unchanged**.
 
 - **The frozen orbitals stay in the core density**: F^I, Dyall's
@@ -507,11 +507,8 @@ reference's core; and an unknown key.
 
 ## What a run writes
 
-Per root the class energies, SC's norms or PC's dropped counts, and the
-total; with `quasi_degenerate` H_eff, its eigenvalues and eigenvectors and
-the diagonal; and `frozen_core` resolved. Each file and its load are
-[`step_files.md`](step_files.md)'s, added by the step's issues (#3283,
-#3284). The state-specific run writes `nevpt2.json`: the contraction,
+Each file and its load are [`step_files.md`](step_files.md)'s. The
+state-specific run writes `nevpt2.json`: the contraction,
 `frozen_core` resolved to a count, and per root its reference energy, its
 eight classes in PySCF's order (each its energy beside SC's `norm` or
 PC's `dropped`), their sum and the total; a load reads it all back.
@@ -523,7 +520,7 @@ its largest-magnitude component is positive). With `perturbers =
 "uniform"` the record says so, `"perturbers": "uniform"`, and a load
 refuses a record of the other space.
 
-**The step** (#3283) is `fb_steps::Nevpt2Step`, the run's method over a
+**The step** is `fb_steps::Nevpt2Step`, the run's method over a
 `[casscf]`: it reads the manager, H and the CASSCF's canonical C and CI
 vectors, and hands them to `fb_mcscf::nevpt2::state`, which wires "The
 state-specific result" root by root. F^I's J/K call is taken once, by `fock::build`
@@ -533,14 +530,14 @@ whole walk's, capped at 1 GiB of each kind and never under one row's, so
 `Batch::Budget` fits the widest batch it holds. It takes an open shell
 ("Open shells"), its string sets the reference's (N_α, N_β), and so
 do `[gradient]` and `[nac]` beside it. Over a
-`[casci]` (#3500) the step reads C, the CI vectors and the roots'
+`[casci]` the step reads C, the CI vectors and the roots'
 energies from `CasciOutput`, which keeps them on gpu0 at the step's
 request (`KeepReference`); `casscf` and `casci` are each an optional
 read of the step, planned by which table the config writes, so the run's
 method is NEVPT2 over either. A `[casci]` that loads is refused: its
-files hold no CI vectors. `frozen_core` (#3499) resolves once to a
+files hold no CI vectors. `frozen_core` resolves once to a
 count, reported in the run's lines and `nevpt2.json`. With
-`quasi_degenerate` (#3284) the same body canonicalizes once over F^I +
+`quasi_degenerate` the same body canonicalizes once over F^I +
 F^A(Σ w_r γ_r) at `CasscfOutput::weights`, the converged ones of fixed
 and dynamic weights alike, holds every root's RDMs, and calls the
 couplings' diagonal once and each pair's with the kets passed back;
@@ -601,10 +598,11 @@ the C++ tree's numbers.
 | Each QD coupling and transition norm, from the golden transition RDMs | the QD goldens | 1e-10 hartree | the same arithmetic |
 | The diagonal-then-pairs couplings | the whole n × n call | 1e-10 of the pair's largest diagonal class energy | the division moves |
 | `[nevpt2]` from a config, each root's classes and total, frozen or not | the goldens | 1e-7 hartree, but N₂'s SC Srs and SC total | NEVPT2 linear in the CI's residual, at the `conv_tol_grad` each test states |
-| Sr and Srs under a frozen core | unfrozen | 1e-12 | they carry no core index |
+| Sr and Srs under a frozen core; uniform Sijrs | unfrozen; state-specific | 1e-12 | they carry no core index, it no active one |
 | QD energies; eigenvectors | the goldens | 1e-7 hartree; 1e-6 | the energies' bar over the smallest gap |
 | Open shells, per class; QD couplings | PySCF and block2; the brute force | 1e-7 hartree; 1e-10 | as closed shells |
 | The uniform H_eff, from the golden RDMs | the prototype's (`tools/emit/qd_nevpt2_uniform_reference.py`) | 1e-10 hartree | the same arithmetic |
+| The uniform QD energies at dynamic weights, from a config | the same | 1e-7 hartree | as QD's |
 | The uniform QD energies at PSB3's point, from a config | the prototype's (`experimental/invariant_nevpt2/results/rotation.csv`, θ = 0) | 1e-6 hartree | two SA-CASSCF convergences at `conv_tol_grad` 1e-8, each energy's error second order in its orbital gradient, and the pair's mixing, which moves the state-specific energies at a 3e-7 gap, a rotation the uniform ones are invariant to |
 
 **N₂'s SC Srs is not a number at 1e-7.** N₂'s degenerate π virtuals are
