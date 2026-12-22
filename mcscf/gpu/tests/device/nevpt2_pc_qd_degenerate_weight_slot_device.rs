@@ -1,5 +1,5 @@
 //! `fb_mcscf::nevpt2::hessian::degenerate_terms`' weight slot at a QD
-//! state (tier 4, #4275; `docs/nevpt2_hessian.md`, "A degenerate inactive
+//! state (tier 4; `docs/nevpt2_hessian.md`, "A degenerate inactive
 //! pair": at dynamic weights each π/4 reading's G^P_j gains
 //! ⟨ẇ^j, ∂p/∂δ_P⟩), by the product's symmetry at seeded inputs: on
 //! `common::water`'s SA3 point at the weights (0.5, 0.3, 0.2)
@@ -26,7 +26,7 @@
 //! the product's own asymmetry at this point and floor is under 1e-12 of
 //! its largest pairing (`the_qd_pc_product_is_symmetric_at_unequal_weights_
 //! and_a_thin_kept`), and D a difference of two parts whose rest, taken
-//! twice in one process, agrees within #4127's 1e-10 of the largest on the
+//! twice in one process, agrees within 1e-10 of the largest on the
 //! gfx1200. The slot's share is more than `BITES` (1e4) bars, so the check
 //! can fail. A pair across two irreps would not do: there a_j is 0 (the
 //! page's "zero at a pair symmetry makes"; on the 3080 the pairs (23, 21),
@@ -59,7 +59,7 @@ use common::water::{self, BATCH, Cas, EriS, Run, Sa, Shared};
 const K: usize = 2;
 /// The seeds of the two (ḣ, Ḃ), φ and d, and ẇ.
 const SEEDS: [u64; 5] = [42_750, 42_751, 42_752, 42_753, 42_754];
-/// The point's gauge (`Sa::gauged`, #3988), the symmetry case's.
+/// The point's gauge (`Sa::gauged`), the symmetry case's.
 const GAUGE: [u64; 2] = [42_185, 42_186];
 /// The state average's weights.
 const WEIGHTS: [f64; 3] = [0.5, 0.3, 0.2];
@@ -403,7 +403,7 @@ impl Step<Run<Output, ()>> for Probe {
 
 /// The module's doc.
 ///
-/// Slow (#4275): `nevpt2_qd_hessian_product_device.rs`'s
+/// Slow: `nevpt2_qd_hessian_product_device.rs`'s
 /// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

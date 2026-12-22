@@ -113,7 +113,7 @@ fn exactly_symmetric(case: &str, lambda: &[f64], m: usize) {
     }
 }
 
-/// Slow (#4148): `nevpt2_lambda_target_device.rs`'s
+/// Slow: `nevpt2_lambda_target_device.rs`'s
 /// `every_walk_onto_the_block_bars_by_rows_is_onto_the_whole_lambda` is its fast
 /// representative.
 #[test]

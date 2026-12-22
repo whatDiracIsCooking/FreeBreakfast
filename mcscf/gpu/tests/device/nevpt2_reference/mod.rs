@@ -1,5 +1,5 @@
 //! The NEVPT2 energies' plan, shared by `nevpt2_device.rs` and
-//! `nevpt2_qd_device.rs` (#3606): a reference's roots from committed
+//! `nevpt2_qd_device.rs`: a reference's roots from committed
 //! orbitals and `fb_mcscf::nevpt2::state` over them, with no SCF in the
 //! plan (`docs/step.md`, "What the steps crate tests").
 //!
@@ -66,7 +66,7 @@ const CONV_TOL: f64 = 1e-12;
 const CONV_TOL_GRAD: f64 = 1e-9;
 const MAX_CYCLE: usize = 200;
 
-/// The CASSCFs' committed starts (#3904), under `tests/data/`: each
+/// The CASSCFs' committed starts, under `tests/data/`: each
 /// reference's `<stem>_c.npy`, the solve's C before the canonicalization
 /// (`n_ao × n_ao`), and `<stem>_ci.npy`, its roots (`dim × roots`), the
 /// stem [`Ask::point`]'s. A case's CASSCF starts from them and is solved
@@ -325,7 +325,7 @@ impl Ask {
     }
 
     /// The stem of a [`Reference::Casscf`]'s committed point under
-    /// [`POINTS`] (#3904): the system's name, its core, active orbitals
+    /// [`POINTS`]: the system's name, its core, active orbitals
     /// and electrons of each spin, the orbitals [`System::active`] named,
     /// and the weights to four places, or the roots and β.
     fn point(&self) -> String {

@@ -2418,8 +2418,8 @@ pub(crate) fn widened_store(
     widened_rows((t, store, nc + a), tmp, (q, nc, a, m), kappa, rdms);
 }
 
-/// [`widened_rows`] with its two `n_aux n_occ² n_mo` products on gpu0
-/// (#4368): the host's loops over them were the Lagrangian's store's
+/// [`widened_rows`] with its two `n_aux n_occ² n_mo` products on gpu0:
+/// the host's loops over them were the Lagrangian's store's
 /// assembly's most (12.7 s a pass at L-RSB, `n_aux` 2578, `n_occ` 99,
 /// `n_mo` 530). The cheap `S⁰` terms stay on the host. `kappa_occ` is κ's
 /// occupied columns, `n_mo × n_occ` on gpu0. `wide` holds `n_aux n_occ²`

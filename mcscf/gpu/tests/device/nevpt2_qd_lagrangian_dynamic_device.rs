@@ -15,7 +15,8 @@
 //! identity of the Lagrangian's algebra at one point, which holds at any
 //! orbitals, as `dynamic_response_device.rs`'s are. The point converged at
 //! its own dynamic weights, and the stationarity with the weights moving,
-//! are #3727's.
+//! are
+//! `nevpt2_qd_lagrangian_dynamic_stationarity_device.rs`'s.
 //!
 //! - **q and u sum to 0**
 //!   (`q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc`): at β = 3, each at
@@ -37,16 +38,16 @@
 //!   `Tenants::qd_lagrangian`'s at fixed weights. The two calls' Z-vectors
 //!   (Z, z, Θ) are not compared with each other: each solve stops anywhere
 //!   under its tolerance, both near 2e-11, so two agree only to that stop
-//!   through H̃'s conditioning (z 1.5e-10 apart once on the gfx1200,
-//!   #4343). Each is checked against its own equations instead, which at
+//!   through H̃'s conditioning (z 1.5e-10 apart once on the gfx1200).
+//!   Each is checked against its own equations instead, which at
 //!   β = 1e-12 are the fixed weights' to β: its unreduced residual, from a
 //!   coupled product of the solve's own, at or under `water::TOLERANCE`,
 //!   `[casscf] response_tolerance`'s 1e-10 (as
-//!   `nevpt2_qd_coupling_device.rs` holds h_PP's, #4233).
+//!   `nevpt2_qd_coupling_device.rs` holds h_PP's).
 //!
 //! One plan a contraction, each built once for the binary. Each check's
 //! `_pc` case is the gate's and its `_sc_and_pc` case, which adds SC's
-//! plan, the nightly's (#3895; `docs/testing.md`, "Slow cases"); the
+//! plan, the nightly's (`docs/testing.md`, "Slow cases"); the
 //! orientation reads no contraction, and PC's plan holds it.
 
 #![allow(

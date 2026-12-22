@@ -1,10 +1,10 @@
 //! `fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product`'s weight
-//! slot with partners in play (tier 4, #4231; `docs/nevpt2_hessian.md`,
+//! slot with partners in play (tier 4; `docs/nevpt2_hessian.md`,
 //! "The Hessian-vector product", "SC", "Dynamic weights"), at a symmetric
 //! point: `common::water`'s SA2 (0.5, 0.5) water (`Sa`), C2v, at its
 //! canonical orbitals, **unmixed** (where `nevpt2_qd_hessian_product_device.rs`
 //! mixes the core and the virtuals, which breaks the symmetry), in
-//! `Sa::gauged`'s gauge (#3988, that file's seeds `GAUGE`), W = R Rᵀ at
+//! `Sa::gauged`'s gauge (that file's seeds `GAUGE`), W = R Rᵀ at
 //! R = (0.8, 0.6) and that file's seeded multipliers z. There root 0's
 //! tables have one Sijr tuple empty by symmetry, |N| ≤ 1e-14, and a seeded
 //! direction b = (ḣ_a, Ḃ_a), each of unit norm and symmetry-breaking,
@@ -16,7 +16,7 @@
 //! Three directions, each partnered by v: (b, ẇ_a), (b, 0) and (0, ẇ_a),
 //! ẇ_a a unit vector of two weights summing to 0 (`TAKEN.directions`'
 //! first seed), as a dynamic weights' ẇ = W′ ė. A partner takes no weight
-//! slot (#4258): its ẇ would move γ_SA alone, which reaches the walk only
+//! slot: its ẇ would move γ_SA alone, which reaches the walk only
 //! through ε, and so only Δ and the line's step, which no table the walk
 //! scores reads (`hessian_product`'s "The QD product").
 //!
@@ -78,8 +78,8 @@ use super::nevpt2_qd_hessian_product_device::{
 
 const TEST: &str = "nevpt2_qd_partner_weight_device";
 /// The difference's step, Λ's samples' seed (`nevpt2_qd_hessian_product_device`'s,
-/// which `Held3` and `samples` read) and ẇ_a's seed beside a second, unread
-/// since #4258, kept so the committed reference's `TAKEN` still matches.
+/// which `Held3` and `samples` read) and ẇ_a's seed beside a second, unread,
+/// kept so the committed reference's `TAKEN` still matches.
 const TAKEN: fd::Taken = fd::Taken {
     h: 0.000_244_140_625,
     seed: 40_880,
@@ -361,7 +361,7 @@ impl Step<Run<Output, bool>> for Probe {
 
 /// Every check over one run (the module's doc).
 ///
-/// Slow (#4231): `nevpt2_qd_hessian_product_device.rs`'s
+/// Slow: `nevpt2_qd_hessian_product_device.rs`'s
 /// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
 /// fast representative.
 /// `qd_sc_hessian_product`'s weight slot on the unmixed, symmetric water

@@ -1,6 +1,6 @@
-//! `common::reference_point`'s second golden (tier 4, #4055, #4060): the
+//! `common::reference_point`'s second golden (tier 4): the
 //! carried `hcn_sto3g`'s reference point, all-electron, at its `active`
-//! [5, 6, 7, 8], CAS(4,4), which the Schur lift (#4041) runs on, and its
+//! [5, 6, 7, 8], CAS(4,4), which the Schur lift runs on, and its
 //! physical tangents.
 //!
 //! **The point** (`hcn_sto3gs_point_is_canonical_and_takes_its_tangents`):
@@ -19,9 +19,7 @@
 //! ([`water::SA_CONV_TOL_GRAD`]), and f^SA's off-diagonal core and virtual
 //! blocks are under 1e-8, the bar `hessian_tangents::tangents` refuses
 //! past. A core–core or virtual–virtual rotation and a sign leave E and
-//! |g|, so both hold at the solve's own rounding; before #4060 the gauge
-//! negated the active orbital 8 alone without its CI and γ, and |g_SA| was
-//! 5.1e-3. Then [`Physical::run`] and [`Physical::along`] over the
+//! |g|, so both hold at the solve's own rounding. Then [`Physical::run`] and [`Physical::along`] over the
 //! golden's nine coordinates succeed, every CP column's unreduced
 //! residual under the response tolerance 1e-10.
 

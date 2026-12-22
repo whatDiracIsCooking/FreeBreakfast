@@ -7,7 +7,7 @@
 //! virtuals each mixed on the host by `MIXED_SEEDS`' rotations (h and B
 //! carried there; the roots, over the active space, unmoved), as
 //! `nevpt2_qd_adjoint_tangent_device.rs`'s point, in `Sa::gauged`'s fixed
-//! gauge (#3988, seeds `GAUGE`), so the committed difference below holds
+//! gauge (seeds `GAUGE`), so the committed difference below holds
 //! on every card. W = R Rᵀ at R = (0.8, 0.6), a state's form; the
 //! multipliers z seeded on the host, symmetric over the core–core and
 //! virtual–virtual pairs, as z^c is laid out. Five directions seeded on
@@ -42,9 +42,9 @@
 //!   weights, within 1e-9. Written on the RTX 3080: the ladder moved by at
 //!   most 8.2e-10 of an output's largest element (A's), and the product
 //!   met the difference within 3.7e-10 at worst (ḣ̄).
-//! - **Along ẇ alone with a partner** (#4170, the same case): direction 3
+//! - **Along ẇ alone with a partner** (the same case): direction 3
 //!   again, direction 4's (ḣ, Ḃ, {ċ_r}) its partner (a partner takes no
-//!   weight slot, #4258), against the same committed difference at the same bar, and against
+//!   weight slot), against the same committed difference at the same bar, and against
 //!   the unpartnered product's direction 3 within 1e-10 of each field's
 //!   largest element: off the symmetric point no tuple is empty, so the
 //!   walk reads no partner's table and the partner moves nothing.
@@ -97,7 +97,7 @@
 //!   five directions, each `InvalidConfig` naming it and the product.
 //!
 //! The C++'s `A1B2FixtureRefusesTheExpectedBlocks` needs a converged C2v
-//! point at the chain, #3370's.
+//! point at the chain.
 
 #![allow(
     clippy::disallowed_macros,
@@ -140,7 +140,7 @@ pub(super) const TAKEN: fd::Taken = fd::Taken {
     seed: 40_880,
     directions: [40_881, 40_882],
 };
-/// The point's gauge (`Sa::gauged`, #3988).
+/// The point's gauge (`Sa::gauged`).
 pub(super) const GAUGE: [u64; 2] = [40_883, 40_884];
 /// The state average's weights, and W = R Rᵀ at R = (0.8, 0.6).
 pub(super) const SA2: [f64; 2] = [0.5, 0.5];
@@ -1363,7 +1363,7 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
 
 /// PC-QD's checks over one run (the module's doc, "PC-QD").
 ///
-/// Slow (#3362): `the_qd_product_is_symmetric_and_its_weight_slot_the_difference`
+/// Slow: `the_qd_product_is_symmetric_and_its_weight_slot_the_difference`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

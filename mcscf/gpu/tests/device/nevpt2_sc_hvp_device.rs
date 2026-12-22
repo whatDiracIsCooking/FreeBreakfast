@@ -15,10 +15,10 @@
 //!   field-by-field products. On the DF-CASSCF CAS(4,4), all-electron, with
 //!   its correlated core and virtual orbitals mixed by
 //!   `nevpt2_sc_adjoint_device.rs`'s fixed rotations (its golden point is
-//!   symmetric, where SC is not differentiable in some perturbers: #3430):
+//!   symmetric, where SC is not differentiable in some perturbers):
 //!   Sijrs, Sijr, Srsi, Srs and Sij, and Sr and Sir at a finer step. Si has
 //!   no perturber past the energy's guard there, and a direction populates
-//!   it at second order, the empty perturbers' rule (#3458), so Sr, Si and
+//!   it at second order, the empty perturbers' rule, so Sr, Si and
 //!   Sir are held again on the DF-RHF CAS(8,8), mixed the same way, where
 //!   every perturber of every class is populated. Srs and Sij again on the
 //!   DF-RHF CAS(4,4) with dm1 scaled to two active electrons and to two
@@ -53,8 +53,8 @@
 //!   worst, and the nine-point stencil takes that k⁶ term out; its rounding `~ 6.5 σ_E / k²`, σ_E the
 //!   forward's rounding of the sum, is what the generator's ladder sees at k
 //!   / 2, 1.7e-9 and 3.4e-9, so about a quarter of that at k. The mixed
-//!   CAS(4,4) cannot hold it: Si's empty perturbers enter E's second order
-//!   (#3458), and Sr's small-norm rows leave no step where both the
+//!   CAS(4,4) cannot hold it: Si's empty perturbers enter E's second order,
+//! and Sr's small-norm rows leave no step where both the
 //!   truncation and the rounding of a second difference are under the bar.
 
 #![allow(
@@ -779,7 +779,7 @@ pub(crate) fn largest(terms: &[f64]) -> f64 {
     terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
-/// Slow (#4148, #4103): `fb-steps`'
+/// Slow: `fb-steps`'
 /// `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
 /// is its fast representative.
 #[test]
@@ -832,7 +832,7 @@ fn each_classs_product_matches_the_difference_of_its_bars() {
     assert_eq!(seen, 12);
 }
 
-/// Slow (#4148, #4103): `fb-steps`'
+/// Slow: `fb-steps`'
 /// `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
 /// is its fast representative.
 #[test]
@@ -870,7 +870,7 @@ fn each_classs_product_is_symmetric() {
     }
 }
 
-/// Slow (#4103): `fb-steps`'
+/// Slow: `fb-steps`'
 /// `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`,
 /// whose chain walks the same SC product, is its fast representative.
 #[test]

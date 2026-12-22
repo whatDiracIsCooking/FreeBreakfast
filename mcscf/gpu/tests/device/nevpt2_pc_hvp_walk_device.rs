@@ -539,7 +539,7 @@ fn setup(budget: &Budget<'_>, gpu: &GpuResources) -> Setup {
     Setup { c, at, ci }
 }
 
-/// Slow (#4148): `the_whole_walk_is_symmetric` is its fast representative.
+/// Slow: `the_whole_walk_is_symmetric` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sir_sr_and_si_match_the_difference_of_their_bars() {
@@ -641,7 +641,7 @@ fn the_whole_walk_is_symmetric() {
     );
 }
 
-/// Slow (#4148): `the_whole_walk_is_symmetric` is its fast representative.
+/// Slow: `the_whole_walk_is_symmetric` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_whole_walks_curvature_matches_the_second_difference() {
@@ -690,7 +690,7 @@ fn moving(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, at: &Point) -> [Poin
         .map(|s| physical(budget, gpu, ci, (s, true), at))
 }
 
-/// Slow (#4148): `the_whole_walk_is_symmetric` is its fast representative.
+/// Slow: `the_whole_walk_is_symmetric` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_kept_spans_rotation_matches_the_difference_at_a_raised_floor() {

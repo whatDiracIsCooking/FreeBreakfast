@@ -150,21 +150,6 @@
 //! Deciding which coordinates break the symmetry, against the largest
 //! scale over the coordinates, and taking breaking pairs again as each
 //! other's partners, is the assembly's.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `class_energies_hvp` along one direction, one class | [`class_energy_hvp`] |
-//! | `class_energies_hvp` along one direction, the eight classes | [`class_energies_hvp`] |
-//! | its Sr, Si and Sir tangent kernels over the n⁶ intermediates, the Dyall sweep's tangent | the shifted passes, each building the intermediates at its rung and sweeping them back |
-//! | `sijrs_tangent_kernel`, `sijrs_adjoint_tangent_kernel` | Sijrs's shifted reverse passes along Ḃ and its analytic walk along ε̇ |
-//! | its footprint | [`hvp_scratch`]: the shifted inputs beside [`adjoint_scratch`] |
-//! | `ScMultipliers`, `fixed_adjoint` | `Seed::Fixed` through the reverse's own walk |
-//! | `class_energies_tangent`'s (Ṅ, Ḣ, Δ̇) | the shifted passes' reads, by the exact weights |
-//! | `fixed_adjoint_tangent`, `line_derivative`, `line_step`, `kLineWeights` | the shifted passes at the rungs' multipliers |
-//! | `single_function_ratio_dot`, the block bars' tangent | the one-function class's (a, b) and (ȧ, ḃ) |
-//! | `class_energies_hvp` with `partners`, `ClassEnergiesHvp` | [`class_energies_hvp_partnered`], [`EmptyReport`] |
-//! | `ClassEnergiesHvp`'s `rounding`, `rounding_at` and `rounding_norm`, `norm_rounding` | [`EmptyReport::rounding`], [`Rounding`] |
-//! | `second_tables`, `empty_defect`, `kEmptyPopulationFloor`, `kEmptyDefectTolerance` | the shifted passes' reads by the seven-point second difference, ρ_τ, [`POPULATED`], 1e-6 |
 
 use std::ops::DerefMut;
 

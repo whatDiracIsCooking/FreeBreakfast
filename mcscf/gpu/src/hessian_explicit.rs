@@ -48,13 +48,6 @@
 //! [`Tenants::build`]'s at a base functional folded into its two passes:
 //! a state-averaged root's one explicit pass, root I's and z's densities
 //! with z_o.
-//!
-//! | C++ (`cpp-final:src/hessian/df_casscf_two_electron.cpp`) | Rust |
-//! |---|---|
-//! | `df_casscf_two_electron` at one root's RDMs | [`Tenants::build`], at any (γ, Γ, ω), as often as a body calls it |
-//! | its J, K and active cross pieces, an occupied atom block a walk | [`HessianInto::cross`]'s two sides, and the active block's Gram matrix |
-//! | `df_casscf_two_electron_footprint` | [`Spans`], [`least`] |
-//! | its `rotation` K, the product rule over `[C_o \| C̃_o]` | [`Tenants::rotated`], its tenants laid out by [`Spans::with_rotation`], [`rotated_least`] |
 
 use std::ops::Range;
 

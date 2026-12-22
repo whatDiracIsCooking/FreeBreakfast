@@ -1,7 +1,7 @@
 //! `fb_mcscf::nevpt2::intermediates::make_transition`'s Dyall blocks
 //! K^(I,J) = ⟨I|μ† [H_act, ν]|J⟩ on GPU 0 (tier 4), against
 //! `dyall_offroot/`'s plain inner products in the active space
-//! (`mcscf/gpu/tests/data/README.md`, its `dyall_offroot/` row; #4426):
+//! (`mcscf/gpu/tests/data/README.md`, its `dyall_offroot/` row):
 //!
 //! - **Every class's K over every ordered pair**, Sr's A16, Si's A22,
 //!   Sijr's A3, Srsi's K27, Srs's A7, Sij's A9 and Sir's blocks of A12 and

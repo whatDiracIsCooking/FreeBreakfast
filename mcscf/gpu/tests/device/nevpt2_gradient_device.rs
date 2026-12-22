@@ -1,4 +1,4 @@
-//! The NEVPT2 nuclear gradient (tier 4, #3663, #3792): `nevpt2_reference`'s
+//! The NEVPT2 nuclear gradient (tier 4): `nevpt2_reference`'s
 //! [`gradient`] harness, from a DF-CASSCF converged in the test from the
 //! tree's own DF-SCF (`scf.json`'s rows, no SCF in the plan), through the
 //! single-state Lagrangian, the derivative pass and the host sum, against
@@ -180,7 +180,7 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) -> G
 
 /// Skewed water's SC and PC gradients.
 ///
-/// Slow (#4103): `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its fast representative.
+/// Slow: `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_sc_and_pc_gradients_are_the_richardson_values() {
@@ -217,7 +217,7 @@ fn formaldehyde_sc_and_pc_gradients_are_the_richardson_values() {
 /// = 1`, what `true` resolves to), against
 /// `nevpt2_gradient_frozen_core.json`.
 ///
-/// Slow (#4103): `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its fast representative.
+/// Slow: `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values() {
@@ -234,7 +234,7 @@ fn water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values() {
     }
 }
 
-/// The slow case (#3904): formaldehyde's CAS(6,6), the harness's slowest
+/// The slow case: formaldehyde's CAS(6,6), the harness's slowest
 /// solve, from `scf.json`'s orbitals in full ([`System::full_solve`]) and
 /// from its committed point, each to the harness's tolerance under the
 /// solve's own convergence; the two energies agree to [`POINT_BAR`]. Every

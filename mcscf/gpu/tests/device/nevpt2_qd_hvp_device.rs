@@ -415,7 +415,7 @@ fn largest(xs: impl Iterator<Item = f64>) -> f64 {
     xs.fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
-/// Slow (#4148): `at_one_root_and_unit_weight_it_is_class_energies_hvp` is its fast representative.
+/// Slow: `at_one_root_and_unit_weight_it_is_class_energies_hvp` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_products_match_the_difference_of_the_bars_and_are_symmetric() {
@@ -480,7 +480,7 @@ fn the_products_match_the_difference_of_the_bars_and_are_symmetric() {
     }
 }
 
-/// Slow (#4148): `at_one_root_and_unit_weight_it_is_class_energies_hvp` is its fast representative.
+/// Slow: `at_one_root_and_unit_weight_it_is_class_energies_hvp` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_product_is_linear_in_w() {
@@ -565,7 +565,7 @@ fn at_one_root_and_unit_weight_it_is_class_energies_hvp() {
     }
 }
 
-/// Slow (#4148): `at_one_root_and_unit_weight_it_is_class_energies_hvp` is its fast representative.
+/// Slow: `at_one_root_and_unit_weight_it_is_class_energies_hvp` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_no_empty_tuple_the_partnered_call_is_the_call() {

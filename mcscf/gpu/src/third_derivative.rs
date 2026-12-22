@@ -101,16 +101,6 @@
 //! covectors along z, one column's matrices and CI blocks, a coordinate's
 //! W̃, three sigmas' tables and their scratch; pinned, the transform's slab
 //! and every read's host end.
-//!
-//! | C++ (`cpp-final:src/mcscf/third_derivative`) | Rust |
-//! |---|---|
-//! | `ThirdDerivative::create` | [`ThirdDerivative::new`] and [`ThirdDerivative::with_rotations`], over [`Spans::carve`]'s tenants and the manager's transform |
-//! | `ThirdDerivative::apply` | [`ThirdDerivative::apply`], a column at a time |
-//! | `ThirdDerivative::size` | [`ThirdDerivative::size`], Θ at the [`Rotations`]' slots |
-//! | `equal_rotations`, every pair a parameter at equal weights | [`Rotations::Every`] through [`ThirdDerivative::with_rotations`], the caller's choice at any weights; [`Rotations::Unequal`], [`ThirdDerivative::new`]'s, is the default `create`'s |
-//! | `third_derivative_footprint` | [`Spans`]; the ERI buffer's least, [`EriManager::transform_least`] at `(n_mo, n_mo)` |
-//! | `apply_integrals` | [`ThirdDerivative::apply_integrals`], a coordinate at a time, the connection folded in here |
-//! | `df_integral_derivatives` | [`crate::derivative::Tenants::integrals`], a run of atoms at a time |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;

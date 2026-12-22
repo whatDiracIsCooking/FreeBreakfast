@@ -347,7 +347,7 @@ fn run(
     .unwrap()
 }
 
-/// Slow (#4148): `nevpt2_qd_device.rs`'s
+/// Slow: `nevpt2_qd_device.rs`'s
 /// `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` is its fast
 /// representative.
 #[test]
@@ -419,7 +419,7 @@ const SENTINEL: u64 = 0x7ff8_dead_beef_0001;
 /// Sentinel doubles past the footprint.
 const PAST: usize = 4096;
 
-/// Slow (#4103): `nevpt2_qd_device.rs`' `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` is its fast representative.
+/// Slow: `nevpt2_qd_device.rs`' `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_footprint_bounds_the_peak_and_the_budget_gives_the_whole_runs_energies() {

@@ -8,7 +8,7 @@
 //! virtuals each mixed on the host by `MIXED_SEEDS`' rotations (h and B
 //! carried there; the roots, over the active space, unmoved), as
 //! `nevpt2_qd_hessian_product_device.rs`'s point, in a fixed gauge
-//! (`Sa::gauged`, #3988): every canonical orbital's sign and each root's
+//! (`Sa::gauged`): every canonical orbital's sign and each root's
 //! read off a fixed random vector on the host, before the integrals are
 //! taken, so the point, the mixing and the seeded directions' frame are
 //! the same on every card (the canonicalization's eigensolver picks each
@@ -115,7 +115,7 @@ const SAMPLES: usize = 256;
 const DIFFERENCE: f64 = 1e-7;
 /// The guard, absolute.
 const GUARD: f64 = 1e-9;
-/// The point's gauge (`Sa::gauged`, #3988): the canonical orbitals' and
+/// The point's gauge (`Sa::gauged`): the canonical orbitals' and
 /// the roots' signs each read off a fixed random vector on the host.
 const GAUGE: [u64; 2] = [40_910, 40_911];
 
@@ -1035,7 +1035,7 @@ pub(crate) fn generate(test: &str, contraction: Contraction) {
 
 /// Every check of SC-QD's product, over one run (the module's doc).
 ///
-/// Slow (#4148): `nevpt2_qd_hessian_product_device.rs`'s
+/// Slow: `nevpt2_qd_hessian_product_device.rs`'s
 /// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

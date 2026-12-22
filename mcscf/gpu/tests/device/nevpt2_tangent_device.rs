@@ -11,7 +11,7 @@
 //! averages (`AVERAGES`) take both at equal weights, 0.5 / 0.5, and at
 //! unequal ones, 0.6 / 0.4. `n2_ccpvdz_cas44_casscf_df`, `h6_631g_sa2`
 //! and `h2co_ccpvdz_sa2_weighted` commit no C, h_AO or AO B, so no
-//! (h, B, c) can be moved on them (the split of #3323). One plan of two
+//! (h, B, c) can be moved on them. One plan of two
 //! steps, as
 //! `nevpt2_adjoint_device.rs`'s: one builds the manager's B, and a probe
 //! carries B and h to the orbitals on the host, solves the CASCI there and
@@ -28,7 +28,7 @@
 //!   bitwise in fact); f_core and f_virt against the host's
 //!   `f_pq = F^I_pq + Σ_L B_L,pq g_L − ½ Σ_tu γ_tu (pt|uq)` from the same
 //!   h_MO, B_MO and `rdm12`'s γ, within 1e-12 of the largest (the same sums
-//!   in another order; #3315's Φ, which the issue named, is not built).
+//!   in another order).
 //! - **Each output's tangent against the five-point difference of the
 //!   value** along two random directions (`TAKEN`'s, `direction`): each
 //!   output contracted with a fixed random unit weight (`weight`), its

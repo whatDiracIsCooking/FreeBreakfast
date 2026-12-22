@@ -1,6 +1,5 @@
 //! Where the CASSCF's `df_hessian`'s derivative runs write
-//! (`docs/casscf_hessian.md`, "Steps"), moved from `fb-steps`'
-//! `casscf/hessian/walk.rs` (#3791): one root's run into the step's
+//! (`docs/casscf_hessian.md`, "Steps"): one root's run into the step's
 //! stacks ([`HessianStacks`]); a state average's at fixed weights the
 //! average's run into its right-hand sides and root I's one-hot run into
 //! F^\[x\] and the root's own; with dynamic weights each root's one-hot

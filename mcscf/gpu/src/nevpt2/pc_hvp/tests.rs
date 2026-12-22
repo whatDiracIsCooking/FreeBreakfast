@@ -444,7 +444,7 @@ fn each_tuple_over_a_run_is_the_enumerations() {
 
 /// `pair_closed` gives every tuple once, in order, and each tuple's
 /// partner row in its own batch, at widths of one tuple, a few, and the
-/// whole class (#4564).
+/// whole class.
 #[test]
 fn pair_closed_batches_hold_every_tuple_once_with_its_partner() {
     for class in Class::ALL {

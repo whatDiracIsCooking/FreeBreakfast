@@ -113,10 +113,10 @@
 //! refused. Each turned basis's E_corr against the canonical one is
 //! reported, round-off where PC is invariant. At a QD state every H_eff
 //! element is such a resolvent in f^SA's blocks, so the same readings of
-//! the QD product at term (i)'s W take the pair in tr(W H_eff) (#4215).
+//! the QD product at term (i)'s W take the pair in tr(W H_eff).
 //! At dynamic weights t_j carries the weight slot ẇ^j, whose share of
 //! f^SA's tangent φ^P_j and d^P_j already hold, so each π/4 reading's
-//! G^P_j gains ⟨ẇ^j, ṗ⟩, ṗ = ∂p/∂δ_P the reading's own weight row (#4275).
+//! G^P_j gains ⟨ẇ^j, ṗ⟩, ṗ = ∂p/∂δ_P the reading's own weight row.
 //!
 //! # Dynamic weights
 //!
@@ -163,18 +163,6 @@
 //! Two QD states under the root-gap floor, 1e-8 Eh, apart are refused,
 //! `Numerical` naming both: term (ii) divides by their gap, and a
 //! symmetry-degenerate E_P has no Hessian of this form.
-//!
-//! | C++ (`free_breakfast::hessian`) | Here |
-//! |---|---|
-//! | `df_qd_eigenvector_response`'s gap check and closed forms | [`eigenvector_response`], [`EigenvectorResponse`] |
-//! | the coordinates' checks and `to_coordinates` | [`Coordinates`] |
-//! | `accumulate` over `df_nevpt2_tangents`' chunks | [`accumulate`] |
-//! | step 4, the product and the pairs, `pair_with` | [`sc_product_terms`], [`breaking_pairs`] |
-//! | step 7, `x_of`, the Gram matrices | [`rotation_terms`] |
-//! | the mixing check, `kScNevpt2MixStep` | [`mixing_step`], [`MIX_STEP`] |
-//! | `kScNevpt2OrthonormalTolerance` | the module's private constant |
-//! | `df_pc_nevpt2`'s step 4b, `degenerate_pair_blocks` | [`degenerate_pairs`], [`clusters`] |
-//! | `degenerate_pair_part`, `DegeneratePairPart`, `kPcNevpt2PairTurn`, `kPcNevpt2PairHalfTurn` | [`degenerate_terms`], [`DegenerateTerms`], its private turns |
 
 use std::ops::DerefMut;
 
@@ -210,7 +198,7 @@ const ORTHONORMAL: f64 = 1e-10;
 
 /// The displacement, in bohr along a coordinate, within which a canonical
 /// inactive pair may not mix (t_mix = 1 / 2|κ_oo|, the module's "Mixing
-/// inactive pairs"): `cpp-final`'s `kScNevpt2MixStep`, #817's convention.
+/// inactive pairs"): `cpp-final`'s `kScNevpt2MixStep`.
 pub const MIX_STEP: f64 = 1e-3;
 
 /// k coordinates q_i = Σ_x Q_ix R_x over `n_x` Cartesian ones, their rows

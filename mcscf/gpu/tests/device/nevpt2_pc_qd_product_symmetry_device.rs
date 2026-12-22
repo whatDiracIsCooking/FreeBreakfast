@@ -1,5 +1,5 @@
 //! `fb_mcscf::nevpt2::hessian_product::qd_pc_hessian_product` symmetric at
-//! unequal weights and a thin kept span (tier 4, #4218;
+//! unequal weights and a thin kept span (tier 4;
 //! `docs/nevpt2_hessian.md`, "PC"): on `common::water`'s SA3 point at the
 //! weights (0.5, 0.3, 0.2) (`sa_water_sa3_unequal`, in a fixed gauge),
 //! W = R Rᵀ at R = (0.6, 0.64, 0.48), z seeded on the host, along three
@@ -16,7 +16,7 @@
 //! by 1 / kept. With Ṡ and K̇ the class metrics' own polarization
 //! (`pc_hvp`'s "Exact by degree") the asymmetry was 7e-14 to 1.7e-13 of
 //! the largest over three runs on the gfx1200; summed from the line's six
-//! rungs, as before #4218, 2.6e-12 to 5.9e-12.
+//! rungs, 2.6e-12 to 5.9e-12.
 
 #![allow(
     clippy::disallowed_macros,
@@ -45,7 +45,7 @@ const K: usize = 3;
 const SEEDS: [u64; 5] = [42_180, 42_181, 42_182, 42_183, 42_184];
 /// The k × k product's asymmetry, of its largest element.
 const SYMMETRIC: f64 = 1e-12;
-/// The point's gauge (`Sa::gauged`, #3988).
+/// The point's gauge (`Sa::gauged`).
 const GAUGE: [u64; 2] = [42_185, 42_186];
 /// The state average's weights.
 const WEIGHTS: [f64; 3] = [0.5, 0.3, 0.2];
@@ -369,7 +369,7 @@ fn pairing(got: &Got, (a, b): (usize, usize), (m2, qm2, ny): (usize, usize, usiz
 
 /// The module's doc.
 ///
-/// Slow (#4218): `nevpt2_qd_hessian_product_device.rs`'s
+/// Slow: `nevpt2_qd_hessian_product_device.rs`'s
 /// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

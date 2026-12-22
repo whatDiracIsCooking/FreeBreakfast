@@ -5,8 +5,7 @@
 //! columns ([`Field::stacks`]), and the field's connection −Σ W^F S^x, of
 //! one root at the field call's F^\[F\] and at a state average at h^F γ,
 //! γ = Cᵀ S D S C the Lagrangian's relaxed density in the MO basis
-//! ([`Field::relaxed`]). Moved from `fb-steps`' `casscf/hessian/field.rs`
-//! with its tenants ([`FieldSpans`], from `tenants.rs`) (#3791).
+//! ([`Field::relaxed`]), with its tenants ([`FieldSpans`]).
 
 use std::ops::Range;
 

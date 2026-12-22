@@ -1,6 +1,5 @@
 //! `casscf_hessian_response`'s body (`docs/casscf_hessian.md`, "Steps",
-//! "The state-specific Hessian"), the step's `compute` moved from `fb-steps`'
-//! `casscf/hessian/cp_body.rs` with its layout from `cp.rs` (#3888)
+//! "The state-specific Hessian"), the step's `compute`
 //! ([`cp_response`]): the CP columns in batches, λ^x by the block solve
 //! (with dynamic weights its Woodbury path, [`Woodbury`]), and one root's
 //! response or a state average's four terms ([`Sa`]) with the field's

@@ -554,7 +554,7 @@ fn refused(what: &str, result: Result<ClassEnergy>, class: &str) -> Error {
     error
 }
 
-/// Slow (#4148): `nevpt2_qd_device.rs`'s
+/// Slow: `nevpt2_qd_device.rs`'s
 /// `pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` is its fast
 /// representative.
 #[test]

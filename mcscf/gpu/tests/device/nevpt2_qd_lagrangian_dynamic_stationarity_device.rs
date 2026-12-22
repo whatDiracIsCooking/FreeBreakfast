@@ -6,7 +6,7 @@
 //! cc-pVDZ-JKFIT, CAS(4,4), all-electron, three roots at β = 3 Eh⁻¹, the
 //! weights w(E) of the roots' energies there, every pair rotating; then the
 //! core and the virtuals canonicalized over f^SA. Not a skew H₂CO: no H₂CO
-//! fixture carries the orbitals, h_AO and B the functional needs (#3727).
+//! fixture carries the orbitals, h_AO and B the functional needs.
 //!
 //! ```text
 //! L(x) = E[W] + Z · g_SA(w) + Σ_r 2 w_r z_r · (H − E_r) c_r
@@ -562,7 +562,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
     }
 }
 
-/// Slow (#4148): `nevpt2_qd_lagrangian_stationarity_device.rs`'s
+/// Slow: `nevpt2_qd_lagrangian_stationarity_device.rs`'s
 /// `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc` is its
 /// fast representative.
 #[test]

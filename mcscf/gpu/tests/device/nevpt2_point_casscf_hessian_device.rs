@@ -1,7 +1,7 @@
-//! `common::point_casscf_hessian` (tier 4, #4267; `docs/nevpt2_hessian.md`,
+//! `common::point_casscf_hessian` (tier 4; `docs/nevpt2_hessian.md`,
 //! "The single-state assembly", "The bars"): E_cas's share of the carried
 //! golden `nh3_cs_sto3g`'s one-root Hessian at its reference point
-//! (`common::reference_point`, #4031), the state-specific CASSCF Hessian
+//! (`common::reference_point`), the state-specific CASSCF Hessian
 //! E_xy + E_xλ λ^y over the point's own CP columns.
 //!
 //! - **Check (d)**: the sum in the golden's coordinates, Q H Qᵀ

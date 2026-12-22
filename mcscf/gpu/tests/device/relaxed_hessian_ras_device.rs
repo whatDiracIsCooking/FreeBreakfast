@@ -22,7 +22,7 @@
 //! over its gap (the averaged roots', and the fixture's `ci_gap` to the
 //! first root past them) and the response's 1e-8.
 //!
-//! **The response at the start** (#4556): at `nh3_631g_ras121_sa2`'s SCF
+//! **The response at the start**: at `nh3_631g_ras121_sa2`'s SCF
 //! orbitals, the RASCI's two singlets the fixture's `rasci` roots,
 //! triplets lie below the averaged root 1, and the full layout holds them.
 //! One run applies H̃, its response carrying the CI solver's spin penalty,
@@ -36,7 +36,7 @@
 //! failure, `p·Ap < 0` on its first step, came through its deflated
 //! response, whose harvest keeps the lowest Ritz directions of an
 //! indefinite operator, and that path is the loop's to check
-//! (`fb_mcscf::solve`, #3475).
+//! (`fb_mcscf::solve`).
 
 #![allow(
     clippy::disallowed_macros,

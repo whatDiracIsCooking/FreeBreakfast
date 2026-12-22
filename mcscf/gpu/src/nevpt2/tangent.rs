@@ -66,7 +66,7 @@
 //!   traces.
 //! - **Each ordered pair's** transition dm3, ⟨ċ_M|E E E|c_N⟩ +
 //!   ⟨c_M|E E E|ċ_N⟩, by the bra/ket build for M < N and, for M > N, the
-//!   pair (N, M)'s reversed (#4004: the reversal is linear, so the
+//!   pair (N, M)'s reversed (the reversal is linear, so the
 //!   tangent of (I, J)'s reversed is (J, I)'s), dm2 and dm1 its traces; no
 //!   f3, as the value has none.
 //! - **γ_SA's tangent in the shared dm1**, then g, ε_SA and f^SA's blocks
@@ -95,19 +95,6 @@
 //! directions from its budget and calls again for the next. The scratch
 //! holds B_vv and its tangent, the RDM tangents' second triple, and the
 //! builders' own ([`Functional::tangent_scratch`]).
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `builders_tangent`, `BuildersTangent` | [`builders_tangent`], the value and one [`Outputs`] a direction |
-//! | `BuilderOutputs` | [`Outputs`]: [`Built`]'s views and f's blocks |
-//! | `run_builds_tangent` | the private product rule over `adjoint`'s table |
-//! | `integrals_tangent` | the blocks out of Ḃ, h2e's product rule |
-//! | `pair_rdms_tangent` at (ċ, ċ) | `trans_rdm3` for dm3, `rdm3`'s polarization and its build at (tu\|vw)'s tangent for f3 |
-//! | `qd_builders_tangent`, `QdBuildersTangent` | [`qd_builders_tangent`], the value and one [`QdOutputs`] a direction, with a weight slot |
-//! | `QdBuilderOutputs` | [`QdOutputs`]: the shared [`Outputs`] and [`QdBuilt`]'s pairs |
-//! | `qd_direction_arrays` | the roots' own, the pairs' and γ̇_SA, private |
-//! | `f_oo_builds` | the private f table |
-//! | a buffer a direction | the caller's `tangents`, [`Functional::outputs_len`] a direction |
 
 use std::ops::DerefMut;
 

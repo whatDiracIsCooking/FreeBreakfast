@@ -6,7 +6,6 @@
 //! for the gradient's z and keeps: nothing is solved twice. Then each
 //! root's g_s·λ^x, which at converged CI is g_s·λ_o^x, since a root's
 //! energy depends on λ through its orbital rows alone ([`g_lambda`]).
-//! Moved from `fb-steps`' `casscf/hessian/woodbury.rs` (#3687).
 //!
 //! [`zvector::BlockTenants::solve`]: crate::zvector::BlockTenants::solve
 

@@ -1,4 +1,4 @@
-//! The state-averaged water's committed starts (#3899): `common::water`'s
+//! The state-averaged water's committed starts: `common::water`'s
 //! [`Sa`] starts its solve from the converged point [`SA_POINTS`] names for
 //! its weights, so a case runs the solve's last macro iteration or two
 //! rather than the hundred-odd from the mixed one-root orbitals. This file

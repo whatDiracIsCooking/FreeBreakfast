@@ -1,6 +1,5 @@
 //! What dynamic weights add to the CASSCF's `df_hessian` (`docs/casscf_hessian.md`,
-//! "Dynamic weights", "What it holds"), moved from `fb-steps`'
-//! `casscf/hessian/dynamic.rs` (#3685): after each root's one-hot
+//! "Dynamic weights", "What it holds"): after each root's one-hot
 //! derivative run of a run of atoms, its stacks folded into the average's
 //! and the mix v's, on the host ([`fold_run`]). F^\[x\] and the right-hand
 //! sides are linear in the weights, so the average's are Σ_s w_s of the

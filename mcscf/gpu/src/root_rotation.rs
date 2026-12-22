@@ -58,14 +58,6 @@
 //! in `mem_budget` and carved once a body ([`Spans::carve`]): on gpu0 the
 //! transition RDMs and `trans_rdm12`'s scratch; pinned, F^I, ppaa and papa,
 //! the RDMs' read and the host's work.
-//!
-//! | C++ (`cpp-final:src/mcscf/root_rotation`) | Rust |
-//! |---|---|
-//! | `root_rotation` | [`Tenants::run`], over [`Spans::carve`]'s tenants, every eliminated pair at any weights; unequal weights are no refusal, their pairs take nothing; [`Tenants::coupling`] and [`term`] its two halves over any perturbations, a field's among them |
-//! | `RootRotation::{coupling, theta, hessian}` | [`Rotations`]' `coupling`, `theta`, `term`, the eliminated pairs' alone |
-//! | `root_rotation_footprint` | [`Spans::new`]'s layout |
-//! | `kRootGapFloor`, `max_rotation` | fixed: 1e-8 hartree, 10 per bohr (`docs/casscf_hessian.md`, "Root rotations") |
-//! | c_r ± c_s and two `rdm12` calls a pair | one [`rdm::trans_rdm12`] |
 
 use contracts::debug_requires;
 use fb_ci::rdm;

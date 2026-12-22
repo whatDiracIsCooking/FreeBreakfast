@@ -1,5 +1,5 @@
 //! The single-state SC Lagrangian at a carried golden's reference point
-//! (#4268; `docs/nevpt2_gradient.md`, "The single-state Lagrangian"), and
+//! (`docs/nevpt2_gradient.md`, "The single-state Lagrangian"), and
 //! the derivative pass and the host's sum a nuclear gradient takes from
 //! it.
 //!

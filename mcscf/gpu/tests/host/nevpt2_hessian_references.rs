@@ -1,4 +1,4 @@
-//! The NEVPT2 Hessian's carried references read whole (#3342): every case
+//! The NEVPT2 Hessian's carried references read whole: every case
 //! of `tests/data/nevpt2_hessian/` through `common::nevpt2_hessian`, its
 //! geometry, active space, weights, coordinates, and each scheme's Hessian
 //! with its recorded bar, against the cases' table in `tests/data/README.md`.

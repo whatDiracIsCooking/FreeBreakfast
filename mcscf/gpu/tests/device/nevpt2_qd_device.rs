@@ -48,8 +48,8 @@
 //! from `scf.json`'s rows (`nevpt2_reference/`, no SCF in the plan):
 //! `h8_ring_sto3g_sa3_polished` from `h8_ring_sto3g`, and
 //! `h2co_skew_ccpvdz_sa3` and `_dw` from `h2co_skew_ccpvdz`, the frontier
-//! spaces at `conv_tol_grad = 1e-9`. Converted from `fb-steps`'
-//! `nevpt2_qd_device.rs` (#3606), which keeps one chain run. **The bars,
+//! spaces at `conv_tol_grad = 1e-9`. `fb-steps`'
+//! `nevpt2_qd_device.rs` keeps one chain run. **The bars,
 //! by analysis, one run** (`docs/nevpt2.md`, "The bars"):
 //!
 //! - **The QD energies at 1e-7 hartree**: each is H_eff's eigenvalue, and
@@ -73,7 +73,7 @@
 //!   the run unfrozen over the same SA-CASSCF, in the same plan: they
 //!   carry no core index, so freezing changes none of their arithmetic.
 //!
-//! And a QD state's nuclear gradient (#3684), `nevpt2_reference`'s
+//! And a QD state's nuclear gradient, `nevpt2_reference`'s
 //! [`gradient::qd`] harness: the SA-CASSCF converged in the test from
 //! `scf.json`'s rows, the QD forward, H_eff's eigenpairs
 //! (`nevpt2::qd::heff`), each state's `qd_lagrangian`, the derivative pass
@@ -82,13 +82,12 @@
 //! SA-CASSCF), `h2co_ccpvdz_sa2_weighted` (from `h2co_ccpvdz`, 0.7/0.3),
 //! `h2co_skew_ccpvdz_sa3` (from `h2co_skew_ccpvdz`) and
 //! `h8_ring_sto3g_sa3` (from `h8_ring_sto3g`), SC and PC, against each
-//! case's directional Richardson values. Converted from `fb-steps`'
-//! `qd_nevpt2_gradient_device.rs`, which keeps the H₈ ring's chain run.
+//! case's directional Richardson values. `fb-steps`'
+//! `qd_nevpt2_gradient_device.rs` keeps the H₈ ring's chain run.
 //! The skew SA3's, β = 3's and β = 10's below are slow (`docs/testing.md`,
 //! "Slow cases"): each returns at once under `FREE_BREAKFAST_FAST_TESTS`,
 //! the ring's SA3 the gate's; so are the open-shell doublet's SA3 and the
-//! frozen core's at SC beside PC, their `_pc` cases the gate's (#3911,
-//! #4148).
+//! frozen core's at SC beside PC, their `_pc` cases the gate's.
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):
 //!
@@ -107,8 +106,8 @@
 //!   `qd_nevpt2/`'s golden's own bar: the functional the Lagrangian
 //!   differentiates is the one the reference differenced.
 //!
-//! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"; #3796):
-//! #3761's `h2o_skew_cation_sto3g_sa3`
+//! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"):
+//! `h2o_skew_cation_sto3g_sa3`
 //! (`nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json`, the
 //! skew water cation, a doublet, CAS(5,4) at N_α = 3, N_β = 2, STO-3G /
 //! cc-pVDZ-JKFIT) from `scf.json`'s `water_cation_skew_sto3g`, its
@@ -119,28 +118,26 @@
 //! against the five-point difference of this tree's own energy along the
 //! reference's one direction, within max(1e-6, twice its error estimate,
 //! each at most 4.2e-7), with the same bars on the roots, the state's
-//! energy, the rigid sums, the Z-vector and the gate. Converted from
-//! `fb-steps`' `qd_nevpt2_gradient_device.rs`.
+//! energy, the rigid sums, the Z-vector and the gate.
 //!
-//! **At dynamic weights** (#3795, `docs/nevpt2_gradient.md`, "Dynamic
-//! weights"): #3310's `h2co_skew_ccpvdz_sa3_dw` (`dw_qd_nevpt2/`, the skew
+//! **At dynamic weights** (`docs/nevpt2_gradient.md`, "Dynamic
+//! weights"): `h2co_skew_ccpvdz_sa3_dw` (`dw_qd_nevpt2/`, the skew
 //! H₂CO SA3, CAS(4,3), from `h2co_skew_ccpvdz`, the reference's geometry)
 //! at β = 3 and β = 10, every QD state, SC and PC, over the harness's
 //! dynamic arm (the roots' G and Z-vectors, then `qd_lagrangian_dynamic`):
 //! the CASSCF's roots and each state's energy the reference's at 1e-7
 //! hartree, each state's q = W′ᵀ p and u = W′ᵀ a at 1e-10 of their
-//! largest products (#4229), d · ∇E_K against the reference's five-point value within
+//! largest products, d · ∇E_K against the reference's five-point value within
 //! max(1e-6, twice its error estimate) (each energy converged to about
 //! 1e-10 over h = 2.5e-4, its estimate at most 4.1e-7), the rigid sums,
 //! the Z-vector and the gate as above. **The control**, at β = 10: each
 //! state again with q and u dropped (`gradient::qd_without_q_and_u`), the
 //! gate reported, not refused, since that Lagrangian is not stationary;
 //! each misses the reference past its bar, by construction: the
-//! fixed-weight formula at the converged weights. Converted from
-//! `fb-steps`' `qd_nevpt2_gradient_device.rs`.
+//! fixed-weight formula at the converged weights.
 //!
-//! **With a frozen core** (`docs/nevpt2_gradient.md`, "Frozen core";
-//! #3794): `h2co_skew_ccpvdz_sa3` from `h2co_skew_ccpvdz` with its C and O
+//! **With a frozen core** (`docs/nevpt2_gradient.md`, "Frozen core"):
+//! `h2co_skew_ccpvdz_sa3` from `h2co_skew_ccpvdz` with its C and O
 //! 1s frozen (`frozen_core = true`, two orbitals), every QD state, SC and
 //! PC, the same harness at that variant. No carried reference differences
 //! a frozen-core QD gradient, so its reference,
@@ -155,7 +152,7 @@
 //! SA-CASSCF agree to a few 1e-10, and the CASSCF's ‖g‖ of 1e-9 moves an
 //! element by ~1e-9); then d · ∇E_K within max(1e-6, twice the
 //! reference's error estimate), the rigid sums, the Z-vector and the gate
-//! as above. Converted from `fb-steps`' `qd_nevpt2_gradient_device.rs`.
+//! as above.
 
 #![allow(
     clippy::disallowed_methods,
@@ -490,7 +487,7 @@ fn sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
     }
 }
 
-/// Slow (#4148): `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
+/// Slow: `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_diagonal_then_each_pair_is_the_whole_call() {
@@ -1347,7 +1344,7 @@ fn every_state_reaches_the_richardson_values(name: &str, row: &str, active: Opti
 
 /// H₆ in 6-31G, two roots at equal weights.
 ///
-/// Slow (#4103): `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
+/// Slow: `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h6_sa2_states_are_the_richardson_values() {
@@ -1360,7 +1357,7 @@ fn h6_sa2_states_are_the_richardson_values() {
 
 /// Formaldehyde in cc-pVDZ, two roots at 0.7/0.3: the pair rotates.
 ///
-/// Slow (#4148): `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
+/// Slow: `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn weighted_formaldehyde_sa2_states_are_the_richardson_values() {
@@ -1372,7 +1369,7 @@ fn weighted_formaldehyde_sa2_states_are_the_richardson_values() {
 }
 
 /// Skewed formaldehyde in cc-pVDZ, three roots at equal weights. Slow:
-/// the H₈ ring's SA3 is the gate's (#3911).
+/// the H₈ ring's SA3 is the gate's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_states_are_the_richardson_values() {
@@ -1515,7 +1512,7 @@ fn state_holds(
     rigid(label, positions, &got.total);
 }
 
-/// #3761's open-shell doublet, the skew water cation's CAS(5,4) at N_α =
+/// The open-shell doublet, the skew water cation's CAS(5,4) at N_α =
 /// 3, N_β = 2 from its ROHF: its one root's SC and PC gradients
 /// (`ss`).
 #[test]
@@ -1526,7 +1523,7 @@ fn doublet_one_root_sc_and_pc_are_the_differences() {
 
 /// The same doublet's SA3 at equal weights: every QD state, SC and PC
 /// (`qd`). Slow: [`doublet_sa3_states_are_the_differences_pc`] is the
-/// gate's (#3911).
+/// gate's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn doublet_sa3_states_are_the_differences() {
@@ -1544,7 +1541,7 @@ fn doublet_sa3_states_are_the_differences_pc() {
     doublet_reaches_the_differences("qd", &["pc"]);
 }
 
-/// #3310's dynamically weighted reference, `dw_qd_nevpt2/dw_qd_nevpt2.json`
+/// The dynamically weighted reference, `dw_qd_nevpt2/dw_qd_nevpt2.json`
 /// (the data README's row), and its case at `beta`.
 fn dw_case(beta: f64) -> (serde_json::Value, serde_json::Value) {
     let json = nevpt2_reference::json("dw_qd_nevpt2/dw_qd_nevpt2.json");
@@ -1590,7 +1587,7 @@ fn dw_states(
 /// reference's at [`ENERGY_BAR`], then the state against the reference's
 /// five-point value ([`state_holds`]). A directional value
 /// is even in each root's CI phase, so the reference's unfixed R0 signs
-/// (#3761) do not reach it.
+/// do not reach it.
 fn dw_states_reach_the_differences(name: &str, beta: f64) {
     let (json, case) = dw_case(beta);
     let direction = doubles(&json["direction"]);
@@ -1632,7 +1629,7 @@ fn dw_states_reach_the_differences(name: &str, beta: f64) {
     println!("{name}: worst |d| {:.2e} at {}", worst.0, worst.1);
 }
 
-/// The state's Lagrangian's weight terms at `beta` (#4228, #4229): q =
+/// The state's Lagrangian's weight terms at `beta`: q =
 /// W′ᵀ p and u = W′ᵀ a, W′ the weights' Jacobian at the run's roots, each
 /// within [`WEIGHT_TERMS_BAR`] of its largest product, the same sums of
 /// the same doubles but for their order.
@@ -1665,9 +1662,9 @@ fn weight_terms_hold(label: &str, got: &gradient::Gradient, beta: f64) {
 /// product: rounding alone.
 const WEIGHT_TERMS_BAR: f64 = 1e-10;
 
-/// #3310's skew formaldehyde SA3 at β = 3: every QD state, SC and PC.
+/// The skew formaldehyde SA3 at β = 3: every QD state, SC and PC.
 ///
-/// Slow (#4148): `nevpt2_qd_lagrangian_dynamic_device.rs`'
+/// Slow: `nevpt2_qd_lagrangian_dynamic_device.rs`'
 /// `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1683,7 +1680,7 @@ fn dynamically_weighted_states_at_beta_3_are_the_differences() {
 /// dropped ([`gradient::qd_without_q_and_u`]), each state's d · ∇E_K
 /// missing the reference by more than its bar, its gate reported, not
 /// refused, since that Lagrangian is not stationary: the fixed-weight
-/// formula at the converged weights. Slow: β = 3's is the gate's (#3911).
+/// formula at the converged weights. Slow: β = 3's is the gate's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses() {
@@ -1727,7 +1724,7 @@ const GUARD_BAR: f64 = 1e-8;
 /// SC and PC: the carried frozen-core eigenvalues, the guard, d · ∇E_K
 /// against the generated difference and the rigid sums (the module's
 /// "With a frozen core"). Slow:
-/// [`frozen_core_states_are_the_differences_pc`] is the gate's (#3911).
+/// [`frozen_core_states_are_the_differences_pc`] is the gate's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn frozen_core_states_are_the_differences() {

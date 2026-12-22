@@ -945,7 +945,7 @@ fn the_cc_pvdz_cases_reach_pyscfs_df_casscf() {
 
 /// NH₂'s doublet CAS(5,5) in cc-pVDZ at two roots, equal weights, from
 /// the tree's DF-ROHF (`scf.json`'s row), against `casscf_open_shell.json`
-/// (`tools/emit/casscf_reference.py --open-shell`, #3288). Every root's
+/// (`tools/emit/casscf_reference.py --open-shell`). Every root's
 /// ⟨S²⟩ at S(S+1) is what holds the spin penalty: no root of another spin
 /// among the lowest two (none lies below them in the sector here, nor in
 /// the two cases after it, the record's `other_spin_below`). The loop

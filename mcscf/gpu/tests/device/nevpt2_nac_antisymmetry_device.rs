@@ -1,19 +1,18 @@
 //! The QD-NEVPT2 coupling's pieces antisymmetric through the derivative
-//! pass (tier 4, #3570; `docs/nevpt2_gradient.md`, "The coupling": bra P,
+//! pass (tier 4; `docs/nevpt2_gradient.md`, "The coupling": bra P,
 //! ket Q, d_PQ = −d_QP and h_PQ = h_QP; "The bars": every piece at 1e-10
 //! of its norm), SC and PC, held on the nuclear gradients, not on the
 //! multipliers; and d^CAS's and d^PT2's solves at each pair P < Q, the
-//! same calls' results (#3895 folded them in from `nevpt2_nac_device.rs`,
-//! which solved the same point for them).
+//! same calls' results.
 //!
 //! The point is `common::water`'s state-averaged water at SA3 of equal
-//! weights (1/3 each), #3332's and #3569's: R from the QD energy there
+//! weights (1/3 each): R from the QD energy there
 //! (`nevpt2::state::Tenants::quasi_degenerate`, the contraction's own).
 //! For every ordered pair (P, Q), P ≠ Q, of the three QD states, SC and
 //! PC, [`nac::pair`] gives W^PQ, T^PQ and E_Q − E_P, then:
 //!
 //! - **h_PQ**: [`nac::numerator`] at W^PQ (the QD walk at
-//!   `water::SA_PC_FLOOR`, #3332's), its multipliers, ζ and extra MO
+//!   `water::SA_PC_FLOOR`), its multipliers, ζ and extra MO
 //!   adjoint (h̄, Λ, X) through one pass, `gradient::Tenants::with_adjoint`
 //!   at its mix ([`common::pass`]); **d^NEV** = h_PQ / (E_Q − E_P);
 //! - **d^CAS and d^PT2**: D^PT2 at T^PQ over the diagonal QD call's kets,
@@ -55,7 +54,7 @@
 //!
 //! One plan a contraction, each built once for the binary and read by
 //! both checks. Every case is the nightly's (`docs/testing.md`, "Slow
-//! cases"): PC's (#4148), and the `_sc_and_pc` ones, which add SC's plan, a
+//! cases"): PC's, and the `_sc_and_pc` ones, which add SC's plan, a
 //! second SA solve and every pair again.
 
 #![allow(
@@ -92,7 +91,7 @@ use common::water::{
     self, Cas, Contraction, EriS, Run, SA_PC_FLOOR, Sa, SaPoint, Shared, TOLERANCE,
 };
 
-/// SA3 at equal weights, #3332's point.
+/// SA3 at equal weights, the module's point.
 const SA3: [f64; 3] = [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
 /// The coupled QD states, P < Q; each is run as (P, Q) and as (Q, P).
 const PAIRS: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
@@ -862,7 +861,7 @@ pub(crate) fn solves(contraction: Contraction) {
     }
 }
 
-/// Slow (#4148): `nevpt2_coupling_device.rs`'s
+/// Slow: `nevpt2_coupling_device.rs`'s
 /// `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

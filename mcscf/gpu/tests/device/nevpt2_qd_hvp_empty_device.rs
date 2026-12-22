@@ -128,7 +128,7 @@ fn weights(n: usize) -> [Vec<f64>; 2] {
 
 /// u: `common::qd_point::direction`'s B of `TAKEN`'s first seed, every
 /// other input held. A direction that also moves the RDMs populates the
-/// point's null-norm tuples (#3430; `docs/nevpt2_hessian.md`, "SC") at
+/// point's null-norm tuples (`docs/nevpt2_hessian.md`, "SC") at
 /// first order, and E[W] along it is smooth only within about 3e-5
 /// (`cpp-final`'s case took a B line for the same reason).
 fn along_b(at: &Point) -> Point {
@@ -315,7 +315,7 @@ fn the_rays_limit_through_the_couplings_matches_the_second_difference() {
     );
 }
 
-/// Slow (#4148): `the_rays_limit_through_the_couplings_matches_the_second_difference` is its
+/// Slow: `the_rays_limit_through_the_couplings_matches_the_second_difference` is its
 /// fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

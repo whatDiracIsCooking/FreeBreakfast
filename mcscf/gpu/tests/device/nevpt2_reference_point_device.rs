@@ -1,4 +1,4 @@
-//! `common::reference_point` (tier 4, #4031; `docs/nevpt2_hessian.md`,
+//! `common::reference_point` (tier 4; `docs/nevpt2_hessian.md`,
 //! "The parameter response and the tangent", "The bars"): the carried
 //! golden `nh3_cs_sto3g`'s reference point and the physical total tangent
 //! t of each of its symmetry-adapted coordinates (the golden's

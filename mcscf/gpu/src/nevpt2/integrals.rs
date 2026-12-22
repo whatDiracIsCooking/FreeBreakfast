@@ -75,22 +75,6 @@
 //! **The footprints are the counts'** ([`Counts`]), never the blocks', so
 //! a step sizes them in its `mem_budget` before any block exists.
 //!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `MoBlocks` (counts and five owned buffers) | [`MoBlocks`] over the caller's slices, and [`Counts`]; B_cv and B_vc on the host, [`Streamed`] |
-//! | `ExtBlock` | [`ExtBlock`] |
-//! | `mo_blocks`, four `b_mo` calls and a permute | [`mo_blocks`]: two `EriManager::transform`s, active × every orbital and core × virtual, and four permutes |
-//! | `mo_blocks_footprint` | [`mo_blocks_scratch`] and [`mo_blocks_least`] |
-//! | `h2e`, `h2e_footprint` | [`h2e`], [`h2e_scratch`] |
-//! | `slab`, `build_slab`, `permute_slab` | [`slab`]: one gemm and `fb_recipes::einsum::permute` |
-//! | `slab_footprint` | [`ExtBlock::scratch`] |
-//! | `h2e_adjoint`, `slab_adjoint`, `build_slab_adjoint` | [`h2e_adjoint`], [`slab_adjoint`]: a permute back and two strided-batched gemms |
-//! | `h2e_adjoint_footprint`, `slab_adjoint_footprint` | the forward's, [`h2e_scratch`] and [`ExtBlock::scratch`]: X's batch is contiguous, so never packed |
-//! | `mo_blocks_adjoint`, its two diagonal bars | [`mo_blocks_adjoint`]: permute-adds, B_cc's bar whole and B_vv's diagonal's, at a frame offset; [`mo_blocks_adjoint_rows`] over a run of Λ's rows |
-//! | `mo_blocks_adjoint_footprint` | none: B_vc's bar is added through a transposed block |
-//! | `batch_axis`, `block_shape` (both overloads) | [`ExtBlock::batch_axis`], [`ExtBlock::shape`] over [`Counts`] |
-//! | `SlabOperands`, `BlockOperand`, `slab_axes`, `slab_pair`, `pair_extents` | the private `Mo` and `ExtBlock`'s private methods |
-//!
 //! # The block source
 //!
 //! The builders and their adjoints read the blocks through a

@@ -64,15 +64,6 @@
 //! cut); 0 where no mode counts. A ket and bra whose overlap is past
 //! [`LIFT_OVERLAP`] along a direction and its partner are refused by the
 //! caller.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `pc_metric_lifts`, one state, one class | [`class_lift`] |
-//! | `PcMetricLifts::lift`, and `cut` and `kept` | [`Lift::lift`]; the base walk's [`ClassEnergy`](super::pc::ClassEnergy) |
-//! | the hessian step's t* | [`Lift::step`] |
-//! | `pc_metric_lifts`, the QD overload, one class, and `PcMetricLifts::overlap` | [`class_couplings_lift`], its ρ by [`schur_overlap`] |
-//! | `kPcLiftStep`, `kPcLiftOverlap` | [`LIFT_STEP`], [`LIFT_OVERLAP`] |
-//! | `pc_metric_lifts_footprint` | [`lift_scratch`] |
 
 use std::ops::{Deref, DerefMut};
 
@@ -102,7 +93,7 @@ pub const NULL_MODES: f64 = 10.0;
 pub const KEPT: f64 = 1e-10;
 
 /// The step along a direction within which a lifted null mode counts
-/// toward a bra's overlap: #817's 1e-3 bohr, the C++'s `kPcLiftStep`. A
+/// toward a bra's overlap: 1e-3 bohr, the C++'s `kPcLiftStep`. A
 /// mode that needs more to reach the cut is no lift within any step a
 /// Hessian takes, and a direction the response leaves at round-off by
 /// symmetry, normalized, lifts freely but no mode of it counts.

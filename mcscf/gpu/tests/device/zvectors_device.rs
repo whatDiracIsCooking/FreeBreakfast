@@ -22,13 +22,13 @@
 //!   entering the CI rows at exact roots), and
 //!   the probe's ρ above 1e-3 (`cpp-final` measured 4.9e-3 at least,
 //!   against a bar near 1e-6).
-//! - **A large column** (#3462): three equal weights' right-hand sides
+//! - **A large column**: three equal weights' right-hand sides
 //!   scaled thirty times, λ against the fixture's thirty times at the
 //!   same bars, and every unreduced residual under the tolerance itself:
 //!   the inner CI responses' error grows with the column unless H̃'s
 //!   products bound it at the column's size (`docs/casscf_hessian.md`,
 //!   "The bound on the response tolerance"). Thirty times puts λ_o's
-//!   largest at 12, a field column's size (#3443's 13.5); unbounded, the
+//!   largest at 12, a field column's size (13.5); unbounded, the
 //!   first column's residual was 1.34e-10.
 //! - **The Θ rows at (0.5, 0.3, 0.2) by hand**: `Θ_sr = −(t_sr + c_s ·
 //!   H′(λ_o) c_r) / (E_s − E_r)`, t the fixture's `rhs_theta` over
@@ -48,7 +48,7 @@
 //! - **HF CAS(4,3) at two roots and equal weights is refused as
 //!   singular** (`Divergence`): this tree's CASSCF from
 //!   `casscf_start.json`'s `hf_ccpvdz_sa2`, cc-pVDZ / cc-pVDZ-JKFIT, 3σ,
-//!   one 1π orbital and σ* active and the other 1π core (#1188's case):
+//!   one 1π orbital and σ* active and the other 1π core:
 //!   rotating every orbital about the bond, the roots following, leaves
 //!   E_SA unchanged and is no rotation within the active space, so H̃ has
 //!   a null direction the probe's s has an O(1) part along, and its
@@ -57,7 +57,7 @@
 //!
 //! Not gated (implied by λ against the fixture): the batch width leaving
 //! λ unchanged. Printed, not gated: each case's `ResponseCounts`, the
-//! sigmas H̃'s CI response took over the solve (#4188).
+//! sigmas H̃'s CI response took over the solve.
 
 #![allow(
     clippy::disallowed_macros,
@@ -1142,7 +1142,7 @@ fn check_all(plan: &Plan<Run>) {
 /// The stretched water's λ against the fixture, its Θ by hand, and the
 /// excited root refused.
 ///
-/// Slow (#4103): `casscf_hessian_roots_device.rs`' `a_state_averages_root_matches_the_fixture` is its fast representative.
+/// Slow: `casscf_hessian_roots_device.rs`' `a_state_averages_root_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn stretched_water_lambda_matches_the_fixture() {

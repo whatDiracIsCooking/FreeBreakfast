@@ -966,7 +966,7 @@ fn zeta_lxy_on_sa2_is_ts_mixed_difference() {
     check_reference("h2o_631g_sa2", &plan, case);
 }
 
-/// Slow (#4148): `zeta_lxy_on_sa2_is_ts_mixed_difference` is its fast representative.
+/// Slow: `zeta_lxy_on_sa2_is_ts_mixed_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines() {

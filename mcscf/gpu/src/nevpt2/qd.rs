@@ -37,21 +37,12 @@
 //!
 //! **PC's whole call**, the diagonal given with transition entries beside
 //! it (the gradient's forward walk), sums each coupling inside its ket's
-//! own walk instead (#4358): ket J's class walks its slabs once a bra I,
+//! own walk instead: ket J's class walks its slabs once a bra I,
 //! the bra's `y` contracted from the same slabs against T_{I←J}, and
 //! `C_IJ` summed from the batch's amplitudes while they are on the host,
 //! so no amplitude is held past its batch and the diagonal's elements
 //! come back with their amplitudes empty. A diagonal given alone hands
 //! its amplitudes back whole: they are the kets of a later call.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `sc_effective_hamiltonian`, `qd_states`, `qd_omissions` | [`sc_effective_hamiltonian`], its `InvalidConfig` errors |
-//! | `sc_couplings`, `add_pair_shares` | its body: [`class_energies`](super::sc::class_energies) on the diagonal, the mean of two transition entries' norms against the kets off it |
-//! | `ScAmplitudes`, `CachedKets` | the diagonal's [`ClassEnergy::amplitudes`], passed back as `kets` |
-//! | `pc_effective_hamiltonian`, `pc_couplings`, `state_error` | [`pc_effective_hamiltonian`], its refusals' context naming the state |
-//! | `PcAmplitudes`, `PcCachedKets` | the diagonal's [`pc::ClassEnergy::u`] and [`pc::ClassEnergy::g`], passed back as `kets` |
-//! | `ClassEnergies`, `PcClassEnergies` per element | [`ClassEnergies`], [`pc::ClassEnergies`], `None` where the entry is omitted |
 //!
 //! **The smallest denominator** of the diagonal's walks, which the QD
 //! Hessian reports (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What

@@ -20,7 +20,7 @@
 //! And CH₂'s triplet CAS(4,4) over two core orbitals at β = 3 Eh⁻¹, from
 //! the tree's DF-ROHF (`scf.json`'s row), against `casscf_open_shell.json`
 //! (`tools/emit/casscf_reference.py --open-shell`, the same outer loop), at
-//! the same bars, each root's ⟨S²⟩ at S(S+1) within the CI's 1e-6 (#3288).
+//! the same bars, each root's ⟨S²⟩ at S(S+1) within the CI's 1e-6.
 //!
 //! The macro iterations, the products and the passes are printed beside
 //! the fixed-weight case's at equal weights, not gated. The H₂CO case is
@@ -72,7 +72,7 @@ const RING: usize = 2;
 /// The H₂CO case, and every case's roots.
 const CASE: &str = "h2co_ccpvdz_sa2";
 const ROOTS: usize = 2;
-/// The open-shell case (#3288): CH₂'s triplet CAS(4,4), two roots.
+/// The open-shell case: CH₂'s triplet CAS(4,4), two roots.
 const OPEN_SHELL: &str = "ch2_ccpvdz_rohf_sa2_dw";
 /// ⟨S²⟩ against S(S+1): the CI's own slack.
 const SPIN_BAR: f64 = 1e-6;
@@ -634,7 +634,7 @@ fn h2co_dynamic_weights_reach_the_reference() {
     }
 }
 
-/// The open-shell case of `casscf_open_shell.json` (#3288): CH₂'s triplet
+/// The open-shell case of `casscf_open_shell.json`: CH₂'s triplet
 /// CAS(4,4) over two core orbitals, cc-pVDZ, from the tree's DF-ROHF, two
 /// triplets at its β (3 Eh⁻¹), against PySCF's fixed-weight state average
 /// at the converged weights (the module's list), and each root's ⟨S²⟩ at

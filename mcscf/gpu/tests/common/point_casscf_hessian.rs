@@ -1,5 +1,5 @@
 //! E_cas's share of a NEVPT2 one-root Hessian at a carried golden's
-//! reference point ([`super::reference_point`], #4267;
+//! reference point ([`super::reference_point`];
 //! `docs/nevpt2_hessian.md`, "The single-state assembly";
 //! `docs/casscf_hessian.md`, "The state-specific Hessian"): the
 //! state-specific CASSCF Hessian E_xy + E_xλ λ^y, Cartesian, `3 n_atom ×

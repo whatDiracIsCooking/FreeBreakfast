@@ -72,15 +72,6 @@
 //! **y^c is raw**, as the energy's y is: the derivative of Φ as a function
 //! of unnormalized vectors, not projected (⟨c_r, y^c_r⟩ = 2 w_r ⟨𝒲, γ_r⟩).
 //! One root is weight 1, the same operations.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `zc_multipliers`, `ZcMultipliers` | [`multipliers`] into the caller's z, [`Multipliers`] |
-//! | `kZcGapFloor`, `kZcZeroSource` | the module's private constants, the rule above |
-//! | `zc_adjoint`, `ZcAdjoint` | [`adjoint`], adding onto the caller's h̄, Λ and y, Φ returned and 𝒲 written |
-//! | `ZcAdjoint::x`, `ZcAdjoint::a` | [`super::adjoint::orbital_source`] over the summed h̄ and Λ |
-//! | B_MO from AO B and C inside the call | the caller's B_MO, `[p][q][Q]` over every orbital |
-//! | `zc_multipliers_footprint`, `zc_adjoint_footprint` | the caller's z, [`adjoint_scratch`] |
 
 use std::ops::DerefMut;
 

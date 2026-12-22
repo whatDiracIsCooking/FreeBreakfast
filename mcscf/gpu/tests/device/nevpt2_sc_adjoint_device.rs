@@ -712,7 +712,7 @@ fn the_whole_calls_bars_match_the_difference_of_the_energy() {
     }
 }
 
-/// Slow (#4103): `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast representative.
+/// Slow: `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_classs_bars_match_the_difference_of_its_energy() {
@@ -739,7 +739,7 @@ fn each_classs_bars_match_the_difference_of_its_energy() {
     assert_eq!(seen, CLASSES.len() + Class::ALL.len() + 2);
 }
 
-/// Slow (#4148): `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
+/// Slow: `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

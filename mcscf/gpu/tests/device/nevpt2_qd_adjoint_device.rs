@@ -22,7 +22,7 @@
 //!   1e-13, the same walks.
 //! - **The points are moved off their symmetric ones.** At a golden point
 //!   a perturber whose slab row a state's own RDMs annihilate has a norm
-//!   N^J of rounding size, which the guard keeps (#3430). Its amplitude
+//!   N^J of rounding size, which the guard keeps. Its amplitude
 //!   c^J = −N / (Δ N + H) is then a ratio of two rounding-size numbers, and
 //!   where the transition norm T̄ beside it does not vanish, the coupling
 //!   T̄ c^J is not differentiable: on `h8_ring_sto3g_sa3_polished`, mixed
@@ -94,7 +94,7 @@
 //!   on every root of both cases alone, every bar within 1e-12 of the
 //!   largest of its, measured 6.9e-18, and the energies its.
 //! - **At two seeds** `pc_effective_hamiltonian_adjoint_seeds` is two
-//!   one-seed calls (#4348): on both cases' CI points, at the round-off
+//!   one-seed calls: on both cases' CI points, at the round-off
 //!   cut and at the floor (the kept span's basis, formed once, read by
 //!   both seeds), at the whole batch and at a batch of one row, at W̄
 //!   above and a second fixed random W̄ of trace zero (its Sijrs bars
@@ -102,8 +102,8 @@
 //!   of the largest of its one-seed call's, and the elements within 1e-13.
 //!   Each seed's walk runs the one-seed call's operations on the same
 //!   inputs but Sijrs's orbital-energy sums, formed once at weight one and
-//!   scaled per seed (SC's, one rounding); 1e-10 is the split's bar
-//!   (#4348), far past that.
+//!   scaled per seed (SC's, one rounding); 1e-10 is the split's bar,
+//! far past that.
 
 #![allow(
     clippy::disallowed_methods,
@@ -159,7 +159,7 @@ const ONE_ROOT: f64 = 1e-12;
 /// call's largest bar.
 const SEEDS: f64 = 1e-12;
 /// PC's at two seeds against two one-seed calls, relative to the one-seed
-/// call's largest bar: #4348's bar.
+/// call's largest bar.
 const PC_SEEDS: f64 = 1e-10;
 
 /// The cases the bars are checked on.
@@ -1006,7 +1006,7 @@ fn pc_key(floor: &str, name: &str) -> String {
     format!("{floor}/{name}")
 }
 
-/// Slow (#4103): `pc_at_one_root_and_unit_weight_it_is_class_energies_adjoint` is its fast representative.
+/// Slow: `pc_at_one_root_and_unit_weight_it_is_class_energies_adjoint` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_couplings_bars_match_the_difference_along_the_shared_fields_and_each_root() {

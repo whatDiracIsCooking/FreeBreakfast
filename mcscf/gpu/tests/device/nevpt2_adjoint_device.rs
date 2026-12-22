@@ -6,8 +6,8 @@
 //! rotation (`MIXED_SEEDS`, as `nevpt2_sc_adjoint_device.rs`'s), the
 //! lowest core orbital left as it is. The functional takes the orbitals as
 //! they are, so this is a point of it like any other, and off the
-//! symmetric one no perturber's norm is rounding (#3430), which the
-//! reverse pass's differences (#3432) need. The run is a plan of two
+//! symmetric one no perturber's norm is rounding, which the
+//! reverse pass's differences need. The run is a plan of two
 //! steps, as `nevpt2_integrals_mo_blocks_device.rs`'s: one builds the
 //! manager's B, and a probe carries B and h to the orbitals on the host
 //! (B read back whole by `EriManager::b_whole`), solves the CASCI's

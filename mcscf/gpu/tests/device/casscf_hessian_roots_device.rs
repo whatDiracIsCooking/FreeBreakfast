@@ -2,7 +2,7 @@
 //! `docs/casscf_hessian.md`, "The state-averaged Hessian", "Root
 //! rotations", "The dipole derivative", "The bars"), composed from
 //! `fb_mcscf::df_hessian`'s functions as `fb-steps`' three steps call
-//! them (#3889): [`body`] (the CASSCF's `df_hessian`), [`cp_response`]
+//! them: [`body`] (the CASSCF's `df_hessian`), [`cp_response`]
 //! (`casscf_hessian_response`), then on the host
 //! `fb_integrals_host::df_hessian::whole_terms`, [`total`] and
 //! [`dipole_derivative`] (`Hessian<Casscf>`). On `casscf_hessian.json`'s
@@ -44,7 +44,7 @@
 //!
 //! - **A totals-only case**: (0.4, 0.4, 0.2)'s, the partly equal average
 //!   (0, 1) eliminated and (0, 2), (1, 2) rotating, carries its z, its
-//!   `hessian` and `relaxed_fd` alone (#3894), so it takes the checks
+//!   `hessian` and `relaxed_fd` alone, so it takes the checks
 //!   above that read nothing else: every CP column's residual, the total
 //!   against `hessian` within 1e-7 and against `relaxed_fd` within 1e-6
 //!   hartree/bohr² (every case's), the asymmetry, the sum rule, the field
@@ -1497,7 +1497,7 @@ fn every_state_averages_root_matches_the_fixture() {
 /// λ · H̃_ρ λ cancel to the CP residual, so the share's own largest is no
 /// scale). Each is one plan's, so nothing is committed.
 ///
-/// Slow (#4148): `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
+/// Slow: `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_e_rho_share_is_the_roots_response_at_one_hot_and_linear_in_rho() {
@@ -1570,7 +1570,7 @@ fn exy_of(plan: &Plan<Run>) -> Vec<f64> {
 /// [`LINEAR_BAR`] of the one-hot ones' largest, a sum's round-off. Each
 /// one plan's, so nothing is committed.
 ///
-/// Slow (#4148): `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
+/// Slow: `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_body_at_rho_is_the_roots_exy_and_affine_in_rho() {
@@ -1650,7 +1650,7 @@ fn same(what: &str, got: &[Vec<f64>], want: &[Vec<f64>], bar: f64) {
 /// alike on every card, [`FLOOR_BAR`]'s doc); and at ζ = 0 both shares
 /// within [`EXACT`] of zero.
 ///
-/// Slow (#4148): `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
+/// Slow: `the_cp_columns_alone_are_the_responses_columns` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_body_takes_zetas_shares_and_nothing_else_sees_zeta() {
@@ -1756,7 +1756,7 @@ fn the_cp_columns_alone_are_the_responses_columns() {
 const RUNS_BAR: f64 = 1e-10;
 
 /// The body at (0.5, 0.3, 0.2)'s root 2 in runs of one atom against one
-/// run of every atom (#3875): every stack, the seven pieces, the field's
+/// run of every atom: every stack, the seven pieces, the field's
 /// connection, the Hamiltonian's tangents, W_PQ and D and W within
 /// [`RUNS_BAR`] of each one's largest element. Slow:
 /// `a_state_averages_root_matches_the_fixture` is its fast representative.

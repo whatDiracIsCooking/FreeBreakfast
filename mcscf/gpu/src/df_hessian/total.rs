@@ -1,7 +1,6 @@
 //! The DF-CASSCF Hessian's total on the host (`docs/casscf_hessian.md`,
 //! "The state-specific Hessian", "The state-averaged Hessian", "The
-//! dipole derivative"), moved from `fb-steps`' `casscf/hessian/sum.rs`
-//! (#3688): E_xy from the host terms
+//! dipole derivative"): E_xy from the host terms
 //! ([`whole_terms`](fb_integrals_host::df_hessian::whole_terms)'s) and
 //! The CASSCF's `df_hessian`'s pieces, the response added, its parts by name,
 //! its asymmetry, symmetrized form and sum rule ([`total`]); and the

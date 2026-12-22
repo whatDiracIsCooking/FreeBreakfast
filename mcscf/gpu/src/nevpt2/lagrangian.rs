@@ -48,16 +48,6 @@
 //! at one column, and a host end. H̃ and its tenants are the caller's, built
 //! at the root's RDMs as `casscf_response` builds them.
 //!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `lagrangian_gradient` up to the gate, `sc_gradient`, `pc_gradient` | [`Tenants::lagrangian`], the walk passed in |
-//! | `add_adjoint` | [`zc::adjoint_batched`] adding onto E_corr's h̄, Λ and y, then one [`orbital_source`] over the sums |
-//! | `lagrangian_zvector` at one column | [`BlockTenants::solve`] on the caller's H̃ |
-//! | `active_strings`, `casscf_integrals`, `response::fock`, the H̃ inside the call | the caller's strings and H̃ |
-//! | `ScGradient`'s energies, `zc` and multipliers | [`Lagrangian`], and the caller's z^c, Z and z |
-//! | `lagrangian_asymmetry`, `check_asymmetry` | [`Tenants::gate`], run by [`Tenants::lagrangian`] after the solve |
-//! | `lagrangian_fock` | `EriManager::active_space` and [`fock::build`] at the orbitals, in the gate's tenants |
-//!
 //! # The QD Lagrangian in the W form
 //!
 //! [`Tenants::qd_lagrangian`] is the same at a caller's symmetric W over a
@@ -163,7 +153,7 @@
 //!   It is first order in G, so it vanishes only at a stationary point:
 //!   at the CASSCF's own |g| under its `conv_tol_grad` it is bounded by
 //!   ‖κ(Z)‖_F ‖G‖_F, 1e-8 at |g| 1e-8 and |Z| of order 1, and so of the
-//!   bar itself (#3622: 9.2e-9 on the virtual–core block at |g_SA| 1.8e-8
+//!   bar itself (9.2e-9 on the virtual–core block at |g_SA| 1.8e-8
 //!   and max |Z| 12, a coupling's). Added, the blocks fall to the solve's
 //!   own residues (5.0e-12 there, 2.2e-11 at most over the water's eight
 //!   gates). On the redundant blocks no multiplier is solved with H̃:
@@ -221,7 +211,7 @@ use crate::{OP_N, OP_T, home};
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;
 
-/// What one Z-vector cost H̃'s CI response (#4188), at info: its column's
+/// What one Z-vector cost H̃'s CI response, at info: its column's
 /// products, every column of H̃ the solve applied (the probe's among
 /// them), and the response's block solves, sweeps and sigmas over them,
 /// the difference of `relaxed`'s counts `before` and `after` the solve.

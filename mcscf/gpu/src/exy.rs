@@ -42,14 +42,6 @@
 //! the aux functions at a time, `3 n_atom chunk n_occ²` each, the chunk
 //! sized so that each holds a run of `most` atoms' `3 most n_aux n_occ²`;
 //! Γ over the occupied orbitals, `n_occ⁴`, never past it.
-//!
-//! | C++ (`cpp-final:src/hessian/df_casscf_exy.cpp`) | Rust |
-//! |---|---|
-//! | `df_casscf_exy` without a rotation | [`Tenants::build`], at any (γ, Γ, ω), as often as a body calls it |
-//! | `CasscfExy::{connection_second, connection_fock, connection_twice}` | [`Connection`]'s `second` (its S^xy part the host's, at [`Connection::weight`]), `fock`, `twice` |
-//! | its one-electron, V_nn and two-electron parts | the host's, at [`Connection::density`]; [`crate::hessian_explicit`] |
-//! | `df_casscf_exy_footprint` | [`Spans`], [`least`] |
-//! | `df_casscf_exy`'s `rotation` | [`Tenants::rotated`], its tenants laid out by [`Spans::with_rotation`] |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;

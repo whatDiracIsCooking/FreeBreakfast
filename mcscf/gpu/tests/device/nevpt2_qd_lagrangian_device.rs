@@ -7,8 +7,7 @@
 //! canonicalized over f^SA. It runs at SA2 (0.5, 0.5), whose pair is a ζ
 //! pair, and SA3 (0.5, 0.3, 0.2), whose pairs all rotate. It is not
 //! `h6_631g_sa2` or `h2co_ccpvdz_sa2_weighted`: their fixtures carry no
-//! orbitals, CI, h_AO or B, so E[W] cannot be built on them; they stay
-//! with #3330.
+//! orbitals, CI, h_AO or B, so E[W] cannot be built on them.
 //!
 //! - **The Z-vector**
 //!   (`the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc`): at a
@@ -31,7 +30,7 @@
 //!
 //! One plan a contraction, each built once for the binary. Each check's
 //! `_pc` case is the gate's; its `_sc_and_pc` case adds SC's plan and is
-//! the nightly's (#3895; `docs/testing.md`, "Slow cases"), and SC's half
+//! the nightly's (`docs/testing.md`, "Slow cases"), and SC's half
 //! of `at_one_root_the_gate_is_the_single_states` is
 //! `at_one_root_it_is_the_single_state_lagrangian_sc_and_pc`'s.
 

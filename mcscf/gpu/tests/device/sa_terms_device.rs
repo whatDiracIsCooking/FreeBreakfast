@@ -33,13 +33,13 @@
 //!   largest element: the stacks are linear in v and the Θ rule keeps
 //!   them so; both sides are the one operator's, so only rounding
 //!   separates them.
-//! - **No right-hand side**, the two-root averages at root 0's z (#3347):
+//! - **No right-hand side**, the two-root averages at root 0's z:
 //!   L_xλ with `rhs` none against the one-hot result less root 0's stacks
 //!   in the operator's layout (the module's Θ rule), to 1e-10 of the
 //!   largest element: one addition apart.
 //!
 //! **Every pair's rotation** ([`Rotations::Every`] through
-//! `sa_terms::Spans::with_rotations`, #4002), its own plan:
+//! `sa_terms::Spans::with_rotations`), its own plan:
 //!
 //! - **L_xλ with no right-hand side against `lxl_every_*`** at the two
 //!   cases with an equal pair, three equal weights and (0.4, 0.4, 0.2), at

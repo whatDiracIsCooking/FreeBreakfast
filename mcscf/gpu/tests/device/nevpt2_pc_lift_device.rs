@@ -1,4 +1,4 @@
-//! `fb_mcscf::nevpt2::pc_lift`'s Schur lift on GPU 0 (tier 4, #4041;
+//! `fb_mcscf::nevpt2::pc_lift`'s Schur lift on GPU 0 (tier 4;
 //! `docs/nevpt2_hessian.md`, "PC") at `hcn_sto3g`'s reference point: the
 //! one-root DF-CASSCF CAS(4,4) at the golden's `active` [5, 6, 7, 8] (the
 //! π pair and its π*), all-electron, converged in the test by

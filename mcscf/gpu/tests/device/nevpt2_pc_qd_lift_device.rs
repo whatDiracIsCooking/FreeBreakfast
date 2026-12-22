@@ -1,4 +1,4 @@
-//! PC-QD's Schur lift on every model state (#4117; `docs/nevpt2_hessian.md`,
+//! PC-QD's Schur lift on every model state (`docs/nevpt2_hessian.md`,
 //! "PC"): `fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_lifts`, the
 //! kept refusal of `pc_effective_hamiltonian_hvp` and the lifts, on GPU 0
 //! (tier 4) at `hcn_sto3g`'s reference point (`nevpt2_pc_lift_device.rs`'s:
@@ -17,14 +17,14 @@
 //!   `class_lift`'s along u within [`SAME`] relative (the same builds, Γ″
 //!   assembled in another order), and ket 1, which the direction leaves,
 //!   reports ℓ = 0 and t* infinite, exactly.
-//! - **One root** (`at_one_root_it_is_the_one_state_lift`, #4178): the
+//! - **One root** (`at_one_root_it_is_the_one_state_lift`): the
 //!   model set c_0 alone, its base walks at W = 1 with no bra, along the
 //!   breaking direction: the lifts against `class_lift`'s along u within
 //!   [`SAME`] relative, as the reduction, and the one overlap row exactly
-//!   0. Before #4178 a ket's coefficients ran past their block at one root.
+//!   0.
 //! - **The symmetric direction lifts nothing on any ket**
 //!   (`the_symmetric_direction_lifts_nothing_on_any_ket`), ċ = (u, u):
-//!   every ℓ within [`SYMMETRIC`] (#4041's bar), every overlap exactly 0.
+//!   every ℓ within [`SYMMETRIC`], every overlap exactly 0.
 //! - **A thin kept ket is refused** (`a_thin_kept_ket_is_refused_naming_its_state`):
 //!   c_0 moved along the breaking direction by δ = √(2 · 1e-11 / ℓ_Sir), so
 //!   Sir's lifted mode sits at 1e-11 of σ_max, ten times under `KEPT` and
@@ -1158,7 +1158,7 @@ fn a_block_is_refused_exactly_when_both_directions_pass() {
 
 /// A block past the bar in several classes and both couplings names one,
 /// the first ket-major, then bra, then class: `cpp-final`'s product stops
-/// at it (#4216; h2nb's ket 1 lifts Sijr, Srs and Sir past the bar, and
+/// at it (h2nb's ket 1 lifts Sijr, Srs and Sir past the bar, and
 /// `cpp-final` names Sijr). Host only.
 #[test]
 fn a_block_past_the_bar_in_several_classes_names_the_first() {

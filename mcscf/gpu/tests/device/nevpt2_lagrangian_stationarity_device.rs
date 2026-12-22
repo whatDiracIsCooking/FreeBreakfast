@@ -5,8 +5,7 @@
 //! CASSCF's orbitals with the correlated core and the virtuals mixed by
 //! fixed rotations and then canonicalized over f at the root's γ, as the
 //! step's are, all-electron. Not `n2_ccpvdz_cas44_casscf_df`: that case
-//! commits no C, h_AO or AO B, so E(h, B, c) cannot be built on it
-//! (#3323's split).
+//! commits no C, h_AO or AO B, so E(h, B, c) cannot be built on it.
 //!
 //! ```text
 //! L = E_cas + E_corr + Z · g_orb + z · g_ci + ⟨z^c, f⟩        g_ci = 2 (H₀ − E) c

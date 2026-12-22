@@ -1,6 +1,6 @@
 //! `fb_mcscf::solve` over a restricted space (tier 4,
 //! [`Spans::restricted`](fb_mcscf::solve::Spans::restricted)) on
-//! `rasscf_df.json`'s ammonia (`tools/emit/rasscf_reference.py`, #3541),
+//! `rasscf_df.json`'s ammonia (`tools/emit/rasscf_reference.py`),
 //! 6-31G over cc-pVDZ-JKFIT, three core orbitals, one hole and one
 //! electron, 73 pairs with the active–active ones across the subspaces
 //! among them, each from the SCF's orbitals the fixture carries:
@@ -8,14 +8,14 @@
 //! - `nh3_cation_631g_ras112`, the cation's doublet over DF-ROHF, `ras =
 //!   [1, 1, 2]`.
 //! - `nh3_str2_631g_ras121`, the state-specific singlet over `ras = [1, 2,
-//!   1]`, two N–H bonds stretched (#4557).
+//!   1]`, two N–H bonds stretched.
 //! - `nh3_str2_631g_ras121_sa2`, two singlets over the same space and
 //!   geometry at [0.5, 0.5].
 //!
 //! Each root's energy is held to the fixture's minimum at 1e-8 hartree
 //! at `conv_tol_grad` 1e-9 (`docs/rasscf.md`, "The bars"), first order in
 //! ‖g‖ over the relaxed Hessian's least eigenvalue (the fixture's guard);
-//! the singlets' minima are those every converged start of #4557's
+//! the singlets' minima are those every converged start of a
 //! uniqueness check reaches within 1e-7.
 //!
 //! Each run's ‖g‖ over every pair is rebuilt from scratch over the
