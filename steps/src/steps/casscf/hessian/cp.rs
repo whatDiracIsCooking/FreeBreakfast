@@ -1,5 +1,5 @@
 //! `casscf_hessian_response`'s batch of CP columns ([`cp_columns`]) and
-//! its block's J/K pass ([`block_pass_least`]), the step's: they read
+//! its block's J/K call ([`block_pass_least`]), the step's: they read
 //! `Shared`. The layout they size is `fb_mcscf::df_hessian::cp_layout`.
 
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
@@ -15,7 +15,7 @@ use crate::steps::selection::Space;
 /// The CP columns a batch of the block solve takes: the widest, from one
 /// to the stacks' [`stack_columns`], whose `fb_mcscf::df_hessian::CpTenants` are within `[eri] mem_per_gpu`
 /// (unset, the manager's default), device and pinned, as the
-/// derivative's runs are ([`atoms`]), and whose block's J/K pass
+/// derivative's runs are ([`atoms`]), and whose block's J/K call
 /// ([`block_pass_least`]) the same limit holds in the ERI buffer; 1 when
 /// none is, the least, which the device cap then accepts or refuses. None
 /// before setup's refusals of the space or the weights.

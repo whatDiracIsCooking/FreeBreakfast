@@ -34,7 +34,7 @@ pub struct ResponseRequest {
     pub stacks: bool,
     /// S^x and the first-order Fock matrix whole
     /// ([`HessianResponseOutput::first_order`]), which the cubic's steps
-    /// read: one more fitted J/K pass a batch, and two `n_mo² × 3 n_atom`
+    /// read: one more fitted J/K call a batch, and two `n_mo² × 3 n_atom`
     /// stacks on the host heap.
     ///
     /// [`HessianResponseOutput::first_order`]: crate::HessianResponseOutput::first_order

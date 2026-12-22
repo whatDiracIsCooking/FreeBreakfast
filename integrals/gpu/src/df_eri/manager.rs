@@ -1,5 +1,5 @@
 //! The manager: what it holds, its sizing, B's build across the GPUs and a
-//! J/K pass across them.
+//! J/K call across them.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -117,7 +117,7 @@ fn fp32_width(d: &EriDims, jk_width: usize, n_gpus: usize) -> usize {
         .min(i32::MAX as usize / (d.n_ao * d.n_ao).max(1))
 }
 
-/// Whether a J/K pass of `shape` at aux batches of `w` rows and a ring of
+/// Whether a J/K call of `shape` at aux batches of `w` rows and a ring of
 /// `depth`, in fp32 with `fp32`, fits `buffer`, an ERI buffer's and its
 /// pinned staging's bytes.
 fn pass_fits(
@@ -213,7 +213,7 @@ pub(crate) struct GpuState {
 /// **On several GPUs** a GPU's resident rows also span the columns the
 /// other GPUs built, which those GPUs download with the rows they stream,
 /// so the slab is made whole. The first reader of the resident rows after
-/// a build, a J/K pass, a gradient pass or a J/K derivative, fills them
+/// a build, a J/K call, a gradient pass or a J/K derivative, fills them
 /// first: on each GPU, from the host copy, each row's run of columns
 /// before its own and its run after, through its pinned staging a tenant
 /// a run, on its first manager stream, waited on before the reader goes
@@ -272,7 +272,7 @@ pub(crate) struct GpuState {
 /// # The fp32 copy
 ///
 /// With `[eri] fp32_copy` the manager keeps a second B, each element B's
-/// cast to `f32`, for the calculation, for an fp32 J/K pass to read. It
+/// cast to `f32`, for the calculation, for an fp32 J/K call to read. It
 /// is made once, in the build, on the GPU
 /// ([`fb_recipes::cast`]): the
 /// rows that stream are cast in each batch's staging behind their
@@ -347,7 +347,7 @@ pub(crate) struct GpuState {
 ///
 /// # The ERI buffer
 ///
-/// `eri`'s build and every later J/K pass run in the same buffer, one
+/// `eri`'s build and every later J/K call run in the same buffer, one
 /// after the other, since the DAG orders `eri` before every reader. Each
 /// carves it by its own layout, from the buffer's first byte:
 ///
@@ -440,7 +440,7 @@ pub struct EriManager {
     /// copy's, and each GPU's resident rows.
     pub(super) b: Slab,
     pub(super) state: Mutex<Vec<GpuState>>,
-    /// The J/K passes made since B was built: zeroed by `eri`'s run,
+    /// The J/K calls made since B was built: zeroed by `eri`'s run,
     /// counted by [`Self::build_jk`] under the manager's lock.
     passes: AtomicUsize,
     /// The shell pairs the screen dropped in the last build, and their
@@ -460,7 +460,7 @@ pub struct EriManager {
 impl EriManager {
     /// The least `[eri] mem_per_gpu` holds a batch at, bytes, at a ring of
     /// `ring` and passes of at most `densities` densities: the build's
-    /// ring at a width of one pair, or a J/K pass's ring at aux batches of
+    /// ring at a width of one pair, or a J/K call's ring at aux batches of
     /// one row, whichever is larger.
     #[must_use]
     pub fn least_mem_per_gpu(dims: &EriDims, densities: usize, ring: usize) -> u64 {
@@ -472,7 +472,7 @@ impl EriManager {
         ) as u64
     }
 
-    /// The most densities a J/K pass holds at aux batches of one row, in
+    /// The most densities a J/K call holds at aux batches of one row, in
     /// the ERI buffer and pinned staging that [`Self::new`] sizes at
     /// `densities`, `ring`, `mem_per_gpu`, `least` and `n_gpus` GPUs: the
     /// plan's question, as [`Self::gradient_fits`] is the gradient's.
@@ -509,7 +509,7 @@ impl EriManager {
         if fits(k) { k } else { 0 }
     }
 
-    /// The `(device, pinned)` bytes of a J/K pass of `densities` densities
+    /// The `(device, pinned)` bytes of a J/K call of `densities` densities
     /// at aux batches of one row and a ring of `ring`, `(factor, each)` as
     /// for [`Self::jk_densities`]: what a plan that calls such a pass hands
     /// [`Self::new`] as its `least`, so the ERI buffer and its staging hold
@@ -739,7 +739,7 @@ impl EriManager {
     /// also forms its shell table, aux records and each class's records on the
     /// first ring stream, in the step's scratch, each other ring stream
     /// forked from it, and after the last it writes
-    /// the gather weights a J/K pass reads and checks the factorization's flag
+    /// the gather weights a J/K call reads and checks the factorization's flag
     /// on the host: a metric that is not positive definite is a numerical
     /// error naming the GPU and the leading minor. Beside the flag it reads
     /// the factor's diagonal, gpu0's kept as [`Self::metric_pivots`].
@@ -1036,13 +1036,13 @@ impl EriManager {
         self.batches
     }
 
-    /// The aux batch width of a J/K pass, in rows of B.
+    /// The aux batch width of a J/K call, in rows of B.
     #[must_use]
     pub fn jk_width(&self) -> usize {
         self.jk_width
     }
 
-    /// The aux batch width of a J/K pass over `densities` into `sums`
+    /// The aux batch width of a J/K call over `densities` into `sums`
     /// sums, in rows of B: the widest whose layout fits the ERI buffer and
     /// its pinned staging beside them, never past [`Self::jk_width`], so a
     /// pass no larger than the one the manager was made for runs at that;
@@ -1135,7 +1135,7 @@ impl EriManager {
         self.pivots
     }
 
-    /// The J/K passes [`Self::build_jk`] has finished since B was last
+    /// The J/K calls [`Self::build_jk`] has finished since B was last
     /// built: an SCF's iterations, when it is the one reader.
     #[must_use]
     pub fn passes(&self) -> usize {
@@ -1143,7 +1143,7 @@ impl EriManager {
     }
 
     /// J and K for each density of `d`, summed as each of `sums` weighs
-    /// them into its matrices: one J/K pass,
+    /// them into its matrices: one J/K call,
     ///
     /// ```text
     /// J = Σ_Q B_Q (B_Q · D)        K = Σ_Q B_Q D B_Q
@@ -1357,7 +1357,7 @@ impl EriManager {
         let stage = scope!("broadcast");
         if fp32 && self.b.host32.is_none() {
             return Err(Error::unsupported(
-                "[eri] fp32_copy: an fp32 J/K pass reads B's fp32 copy, which the plan does not \
+                "[eri] fp32_copy: an fp32 J/K call reads B's fp32 copy, which the plan does not \
                  keep; set it",
             ));
         }
@@ -1372,7 +1372,7 @@ impl EriManager {
         let shape = PassShape::of_run(dims.n_ao, d, &weights, (self.b.resident.len(), fp32));
         let Some(jk_width) = self.width_of(dims, &shape, fp32) else {
             return Err(Error::unsupported(format!(
-                "[eri] mem_per_gpu: a J/K pass of {} densities into {} sums holds no aux batch \
+                "[eri] mem_per_gpu: a J/K call of {} densities into {} sums holds no aux batch \
                  of one row in the ERI buffer; raise it",
                 d.len(),
                 sums.len()
@@ -1470,7 +1470,7 @@ impl EriManager {
 
 #[cfg(test)]
 mod tests {
-    //! A J/K pass's densities against its ERI buffer (host arithmetic, a
+    //! A J/K call's densities against its ERI buffer (host arithmetic, a
     //! dry budget: no device).
 
     use fb_core_gpu::budget::{Backing, Caps, Ledger};

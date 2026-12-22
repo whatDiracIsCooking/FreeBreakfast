@@ -1,5 +1,5 @@
 //! A ring's rotation, the one both rings of the manager turn: B's build
-//! (`builder.rs`, `ring`) and a J/K pass (`pass.rs`, `gpu_pass`).
+//! (`builder.rs`, `ring`) and a J/K call (`pass.rs`, `gpu_pass`).
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};

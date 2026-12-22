@@ -174,7 +174,7 @@ pub struct CpTenants {
     fock: Span<f64>,
     rdm: Span<f64>,
     store: Span<f64>,
-    /// H's block of `k` columns ([`hessian::Block`]): one J/K pass a
+    /// H's block of `k` columns ([`hessian::Block`]): one J/K call a
     /// block of a product of H̃.
     hessian: hessian::Block,
     strings: StringSpans,

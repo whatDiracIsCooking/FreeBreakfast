@@ -378,7 +378,7 @@ impl EriManager {
     /// At `tau` 0 it is the MO store's product
     /// ([`Self::mo_rotation_product`]) within `f32`'s rounding. The columns
     /// cross from gpu0 and the fragments are summed onto it, gpu0's
-    /// starting at the diagonal's product, as a J/K pass's are
+    /// starting at the diagonal's product, as a J/K call's are
     /// ([`Self::build_jk`]); the most columns the ERI buffer holds go at
     /// once. The locks are the caller's.
     ///

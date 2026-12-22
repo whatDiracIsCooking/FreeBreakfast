@@ -17,7 +17,7 @@ as [`gradient.md`](gradient.md) does.
 | Question | Decision | Why |
 |---|---|---|
 | How a centre of (mn\|P) is differentiated at second order | Each centre by its own rule, as the gradient's: the orbital centres by the Cartesian rule, the aux centre by the Hermite shift. No centre is inferred from the others | The aux function's one-centre expansion does not depend on its centre, so its derivative only raises the Hermite integral's index: the tower is read two up (L + 2, 14 at (ff\|i)) and no aux table at l = 8 is needed. FelizJueves's `ssd2eri3` is built this way ("The kernels"), and the translational sum rule stays a check of it. The uncontracted first derivative `ssxeri3` is not: it writes the two orbital centres' derivatives, and its callers form the aux centre's from them ("What the gradient's rules become") |
-| How the CPHF gets its J/K builds | `EriManager::build_jk` takes as many densities as its buffer holds, each a left factor against one shared right factor | One pass over B then serves a whole batch of coordinates, where a pass per density streams B 3 n_atom times a sweep. The same call serves polarizabilities |
+| How the CPHF gets its J/K builds | `EriManager::build_jk` takes as many densities as its buffer holds, each a left factor against one shared right factor | One J/K call then serves a whole batch of coordinates, where a call per density streams B 3 n_atom times a sweep. The same call serves polarizabilities |
 | Prototype first, or land directly | Landed directly, from this page | The C++ module is the prototype: its algorithm, memory plan, references and measured bars are fixed. The host second derivatives had their own prototype already |
 | Where the finite-difference reference lives | In a device test, `steps/tests/device/hessian_device.rs`: a central difference of the analytic gradient | A calculation that reruns the SCF and gradient 6 n_atom times is a nested rerun, which the step model does not have and the analytic Hessian does not need |
 | Scope | The Hessian, its harmonic frequencies and their IR intensities, closed-shell | Frequencies are a mass-weighting and one `3 n_atom` eigensolve. IR intensities are the dipole's derivative along each normal mode, and the dipole derivative follows from the same U and the dipole integrals' derivative, on the host (#2183) |
@@ -129,7 +129,7 @@ C Cᵀ. Both are `L C_oᵀ + C_o Lᵀ` with a left factor of `n_occ` columns:
 | D_S^x = 2 C_o S^x_oo C_oᵀ | C_o S^x_oo |
 | D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ) | 2 C_v U |
 
-So a J/K pass over k such densities half-transforms B by C_o **once**,
+So a J/K call over k such densities half-transforms B by C_o **once**,
 X_Q = B_Q C_o, shared by all k, and by each left factor, Y_Q = B_Q L.
 J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at the
 `n_occ / n_ao` cost of a pass from C. This is the form `build_jk` gains
@@ -308,7 +308,7 @@ solver's, and the system it carves solves any step's right-hand sides,
 
 **With `[eri] fp32_copy` the CPHF's early sweeps are fp32** (#2765,
 #2188), as the DF-MP2 Z-vector's are ([`mp2_gradient.md`](mp2_gradient.md),
-"The Z-vector"). Where a sweep's product is the fitted J/K pass,
+"The Z-vector"). Where a sweep's product is the fitted J/K call,
 `[scf.response] mo_store_product = false`, the products are
 `build_jk`'s fp32 pass; where it is the MO store's, the default, they
 are `EriManager::mo_rotation_product` in fp32: the store's blocks cast
@@ -499,10 +499,10 @@ value that holds every atom in one (`HessianResponseOutput::batch`).
 - The cross terms' batches of occupied columns are independent, so they
   are dealt to the GPUs, at least one a GPU, each building its own blocks
   against its own L, C and M¹ crossing from gpu0 through the host. Every
-  GPU's Gram matrix and t are summed onto gpu0 as a J/K pass's sums are,
+  GPU's Gram matrix and t are summed onto gpu0 as a J/K call's sums are,
   and Coulomb's `tᵀ t` is formed there.
 - The derivative J/K's sums over B's rows (the fit's γ and `Cᵀ B_Q`, and
-  `T M⁻¹ (u^x − M^x d)`) span the GPUs as a J/K pass does: every GPU
+  `T M⁻¹ (u^x − M^x d)`) span the GPUs as a J/K call does: every GPU
   contracts its share of the rows, its resident ones where they lie, and
   the partial sums are added onto gpu0 on the host in GPU order. Its walk
   over the aux atoms and the solves stay on gpu0, where the caller's
@@ -516,7 +516,7 @@ value that holds every atom in one (`HessianResponseOutput::batch`).
   which already spans them. Dealt evenly, the walk would save at most
   half its time, 7 % of the step, less every run's G and stacks
   crossing to gpu0, while the CPHF bounds the step.
-- A response pass is a J/K pass: every GPU contracts its share of B's
+- A response pass is a J/K call: every GPU contracts its share of B's
   rows, and the sums are reduced onto gpu0, where the solver's vectors
   live. A product from the MO store is the same over the store's aux
   rows, its fragments the vir-occ and occ-occ blocks alone.
@@ -563,7 +563,7 @@ paths a run takes.
 - **Passed, never resident.** `EriManager::orbital_hessian_product` is
   the triangle pass over every GPU's run of rows, each row streamed from
   the host through the GPU's ring in the manager's ERI buffer; U's
-  columns cross from gpu0 as a J/K pass's densities do and the products
+  columns cross from gpu0 as a J/K call's densities do and the products
   are summed onto gpu0 by the pass's reduce, where the solver's vectors
   live. No row is resident: a GPU's remainder is `eri`'s, for B's rows
   ([`memory.md`](memory.md), "Finish"), and a pass streams the
@@ -689,7 +689,7 @@ columns would stream the 32.2 GB triangle 73 times a sweep.
 (#2483): the CPHF's product
 and G(D_S^x) contracted from the MO store's blocks
 ([`memory.md`](memory.md), "The MO store"), only the blocks the
-response reads, in place of a J/K pass over the fitted tensor that forms
+response reads, in place of a J/K call over the fitted tensor that forms
 each density's whole `n_ao²` J and K. eq. matvec's two-electron part,
 with `D_U`'s vir-occ block `2 U`:
 
@@ -721,7 +721,7 @@ G_pi = 2 Σ_Q (pi|Q) Σ_kl (kl|Q) T_kl − Σ_Q [(pk|Q) T (li|Q)]_pi
   mirrored on the GPU; per row one gemm for `(ab|Q) U` over every column
   and strided-batched gemms for the rest, per batch two gemms for J. The
   columns cross from gpu0 and the fragments are reduced onto it as a J/K
-  pass's are; gpu0's fragment starts at the diagonal's product. No MO
+  call's are; gpu0's fragment starts at the diagonal's product. No MO
   row is resident: `eri` keeps each GPU's remainder for B's rows.
 - **The widths are the ERI buffer's.** A call takes the most columns
   whose tenants at one aux row fit half the buffer and its staging, then
@@ -846,7 +846,7 @@ refuses it. An optional `[hessian]` table, the `hessian` step's:
 | Key | Default | Meaning |
 |---|---|---|
 | `terms` | `false` | Write the five terms beside their sum, with Coulomb and exchange apart: the `hessian` step requests the terms apart of `df_hessian` and of `df_gradient`, whose split W the explicit part then reads; `[gradient] terms` keeps its own value |
-| `first_order_fock` | none | No key: refused by name, `InvalidConfig`. The cubic's steps request S^x and `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, of `hessian_response` ("What it holds"), one more fitted J/K pass a batch, and no other plan keeps them |
+| `first_order_fock` | none | No key: refused by name, `InvalidConfig`. The cubic's steps request S^x and `F^[x] = F^(x) + G(D^x)` whole in the MO basis, every block, of `hessian_response` ("What it holds"), one more fitted J/K call a batch, and no other plan keeps them |
 
 The CPHF's keys are `hessian_response`'s, in `[scf.response]`, the step
 being bound to the SCF's solution. The table tunes and plans nothing: it
@@ -859,7 +859,7 @@ is read where the response is planned, under `[scf]` with `[hessian]`, `[cubic]`
 | `max_iterations` | `100` | The most sweeps a CPHF block takes; a column still above the tolerance fails the run, naming the step |
 | `moment_derivatives` | `1` | The highest order of the moments whose nuclear derivatives `hessian` forms, 1 to 3: the dipole's alone, then the quadrupole's and the octupole's too, written to `hessian.json` ("Intensities") |
 | `explicit_orbital_hessian` | unset | The CPHF's product a pass over the explicit orbital Hessian's triangle, built once from the MO store, in place of a pass over the fitted tensor ("The explicit orbital Hessian"); `true` the plan refuses the store past the host cap, `false` the products are `mo_store_product`'s. Unset, under `[hessian]`, the SCF's or MP2's, on where the triangle and the store fit the host cap, else off; off under `[cubic]` alone |
-| `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K pass over the fitted tensor |
+| `mo_store_product` | `true` | The CPHF's products and G(D_S^x) from the MO store's blocks, only the vir-occ and occ-occ blocks the response reads ("The CPHF's product from the MO store"); a plan the host cap refuses with the store is refused, naming the key, the store's bytes and the cap. `false` a J/K call over the fitted tensor |
 | `kept_pair_threshold` | absent | τ: each CPHF block solved by the inner-outer recurrence, the outer on the MO store's exact fp64 product and the inner on the kept exchange of the Pipek-Mezey occupied pairs whose fitted norm reaches τ, in fp32 ("The solver", "The kept exchange"); its blocks held on each GPU at `max_kept_pairs` pairs, a plan past the device cap refused naming the key and their bytes. Absent, off. Not positive and finite, or beside `explicit_orbital_hessian = true` or `mo_store_product = false`, `InvalidConfig` naming both keys; set, an unset `explicit_orbital_hessian` is off. `[eri] fp32_copy` leaves its outer fp64. It pays past the triangle's host cap on fp64-strong cards ("The solver") |
 | `max_kept_pairs` | absent | The most occupied pairs the kept exchange holds: the plan holds each GPU's blocks at this many, absent or past `n_occ (n_occ + 1) / 2` at that all-pairs bound, and a run whose norms keep more is refused, `Unsupported`, naming the key ("The kept exchange"). 0, or without `kept_pair_threshold`, `InvalidConfig` |
 
@@ -960,7 +960,7 @@ hessian_shell ─┬─ one_electron_hessian    (beside the SCF, and densities)
   reads the MO store, builds the explicit orbital Hessian and writes the
   files. Its `Output` is U, B and `B̃` on the host heap, the MO stacks
   over every coordinate, each column's true residual, the most sweeps a
-  batch took, the J/K passes and the atoms a batch; with `[scf.response]
+  batch took, the J/K calls and the atoms a batch; with `[scf.response]
   explicit_orbital_hessian`, the explicit orbital Hessian's triangle,
   built from `mo_store`'s blocks before the first batch. U is an `Output`
   for its file, `orbital_response.npy`, and `B̃` for
@@ -1350,7 +1350,7 @@ symmetric, in the xyz file's atom order; and `hessian.json`:
   discards;
 - `sum_rule`, the largest |Σ_A H[3 A + k][y]|;
 - `cphf`: `sweeps`, the most a batch took; `passes`, the response's J/K
-  passes; `residual`, the largest column's true residual;
+  calls; `residual`, the largest column's true residual;
 - `frequencies`, in cm⁻¹, and `gradient_max_abs`;
 - `intensities`, each frequency's IR intensity in km/mol, and
   `dipole_derivative`, `3 n_atom` rows x of `∂μ_c/∂x` in e;
@@ -1404,7 +1404,7 @@ thin for a near-degenerate reference. U itself is off by `M⁻¹ r`, about
 | Forced batches (one atom a batch, three densities a pass), a ring of one, two GPUs, each against the plain run | 1e-10 of max \|H\| | the order of the sums | 1.4e-12 |
 | Water's frequencies at its DF-RHF minimum against PySCF's | 1e-3 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | 4.3e-6 |
 | The dipole derivative against PySCF's (`scf/gpu/tests/data/dipole_derivative_reference.py`), the skew water and formaldehyde and water at its minimum | 1e-8 e | U's and Z's errors at second order (the stationary form), `4 ‖r_Z‖ ‖r‖ / λ_min`, under 1e-18 at 1e-10; the orbitals' at the SCF's commutator, 1e-10, through `4 ‖μ_c,vo‖`, a few bohr | |
-| The response part H_resp and the dipole derivative, what reads the tolerance, at the default `[scf.response] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; plus each of the two runs' rounding (#2662): the computed residual `B − M U`, read at first order by `B̃`, off by `2 √(n_aux n_ao²) ε λ_max ‖U‖` (the J/K pass's sums behind each element of `M U`), through `4 ‖U‖` in H and `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min` in `∂μ/∂x`; the closing products' `4 √(n_vir n_occ) ε` of `λ_max ‖U‖²` and `‖μ_vo‖ ‖U‖`. λ_max is M's largest diagonal element, the largest `ε_a − ε_i`, an estimate of ‖M‖. The total is not compared: its other terms take no U, and the explicit pass's atomic sums move them from run to run by 2 to 8e-12 on the gfx1200, more than this bar, which the forced-batches row holds | the stationary forms' second-order bound (above) and the rounding of two whole response calculations, not of one product, one run each; the residual is each column's absolute Euclidean norm, the stop's and the bound's; on the gfx1200, 2.1e-13 against 3.8e-12 hartree/bohr², 5.5e-14 against 2.4e-11 e | |
+| The response part H_resp and the dipole derivative, what reads the tolerance, at the default `[scf.response] tolerance` against the same at 1e-10, the skew water (`hessian_device.rs`) | `4 (‖r‖² + ‖r‖²_tight) / λ_min` hartree/bohr² and `4 (‖r_Z‖ ‖r‖ + the tight run's) / λ_min` e, the runs' largest residuals, λ_min floored by the `stability` step's lowest eigenvalue less its residual; plus each of the two runs' rounding (#2662): the computed residual `B − M U`, read at first order by `B̃`, off by `2 √(n_aux n_ao²) ε λ_max ‖U‖` (the J/K call's sums behind each element of `M U`), through `4 ‖U‖` in H and `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min` in `∂μ/∂x`; the closing products' `4 √(n_vir n_occ) ε` of `λ_max ‖U‖²` and `‖μ_vo‖ ‖U‖`. λ_max is M's largest diagonal element, the largest `ε_a − ε_i`, an estimate of ‖M‖. The total is not compared: its other terms take no U, and the explicit pass's atomic sums move them from run to run by 2 to 8e-12 on the gfx1200, more than this bar, which the forced-batches row holds | the stationary forms' second-order bound (above) and the rounding of two whole response calculations, not of one product, one run each; the residual is each column's absolute Euclidean norm, the stop's and the bound's; on the gfx1200, 2.1e-13 against 3.8e-12 hartree/bohr², 5.5e-14 against 2.4e-11 e | |
 | The static polarizability against PySCF's dense solve of the same CPHF over the fit (`dipole_derivative_reference.py`, itself held to a finite field of its DF-RHF dipole within 1e-5 bohr³), the skew water and formaldehyde (`hessian_device.rs`, `polarizability_bar`) | `16 ‖μ_vo‖² τ / λ_min²` bohr³ plus `4 ‖r_Z‖² / λ_min`: the two codes' orbitals each off by a rotation of the SCF's commutator τ = 1e-10 over λ_min, through μ_vo and through M at about `8 ‖μ_vo‖² / λ_min` each, an estimate; the solve's at second order (the stationary form); 2.4e-8 and 2.3e-7 | the orbitals' at first order, the CPHF's at second; 1.1e-10 and 2.9e-10 measured on the gfx1200 | |
 | The skew water's quadrupole and octupole derivatives against PySCF's (`dipole_derivative_reference.py`), at `TIGHT_CPHF`, and their translation sum | the dipole's 1e-8 e scaled by the order's largest `‖M_e,vo‖` over the dipole's, plus U's first-order `4 ‖M_e,vo‖ τ / λ_min` at the reference's M: 2.0e-8 e bohr and 5.4e-8 e bohr²; the sum within 1e-8 plus that error over √n_atom | the dipole's terms through the moment integrals, and U read at first order, as it was read before #2699: since the stationary form ("Intensities") that term is a loose bound the case keeps unchanged; 7.5e-11 and 2.7e-10 measured on the RTX 3080 | |
 | The skew water's quadrupole and octupole derivatives at the default `[scf.response] tolerance` against the same at 1e-10 (`hessian_device.rs`, #2699) | the dipole derivative's bar above at each order's own: `4 (‖r_Z^e‖ ‖r‖ + the tight run's) / λ_min` plus each run's rounding through `4 ‖M_e,vo‖ / λ_min` and `4 √(n_vir n_occ) ε ‖M_e,vo‖ ‖U‖`, `r_Z^e` and `‖M_e,vo‖` the order's largest | the stationary form's second-order bound; U read at first order would miss by `4 ‖M_e,vo‖ ‖r‖ / λ_min`, 7e-5 at the octupole | |

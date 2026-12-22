@@ -45,7 +45,7 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The ERI buffer and its staging during a derivative J/K, at aux batches
 /// of `rows` rows of B and runs of `atoms` atoms: the gather weights (the
-/// J/K pass's first region, written by the build), the gather tables, a
+/// J/K call's first region, written by the build), the gather tables, a
 /// batch's packed rows and squares, its half-transformed rows `Rᵀ B_Q`
 /// (then `Lᵀ B_Q`); D, d, the fitted half-transformed pairs, `c` over R
 /// then, with two factors, over L (`n_aux × n_ao cols` in all), the
@@ -215,11 +215,11 @@ pub(super) fn atom_blocks(basis: &BasisSet) -> Vec<(Range<usize>, Range<usize>)>
 /// squares `B_Q`, its rows among the share's first `on_card` (the GPU's
 /// resident ones) gathered where they lie in `resident` and the rest
 /// uploaded from `b`, the host copy, first, on `ring`'s stream through the
-/// J/K pass's gather; then `f(gpu, first row, rows, squares)` on the GPU's
+/// J/K call's gather; then `f(gpu, first row, rows, squares)` on the GPU's
 /// stream, the ring stream joined into it behind the gather and forked
 /// from it behind `f`. The pass stages in regions of the caller's layout,
 /// `r` of the ERI buffer and `p` of its pinned staging: the gather weights
-/// (the J/K pass's first region, written by the build), the gather tables,
+/// (the J/K call's first region, written by the build), the gather tables,
 /// a batch's packed rows and its squares; the tables' and the packed rows'
 /// host ends.
 #[allow(
@@ -1141,7 +1141,7 @@ fn contract_block(
 /// The ERI buffer and its staging during [`EriManager::three_center_walk`]
 /// at blocks of `lefts` left factors and `stores` stores and chunks of
 /// `chunk` aux functions, factors of `k` columns, the largest aux atom `nb`
-/// functions: the gather weights' region (the J/K pass's first, written by
+/// functions: the gather weights' region (the J/K call's first, written by
 /// the build and left as it is); one aux atom's X and the cells of its
 /// largest launch; the block's left factors transposed, `k lefts × n_ao`;
 /// ones, `n_ao`, then the `k × k` identity; U, `X_k R` an orbital row at a
@@ -1348,7 +1348,7 @@ impl EriManager {
     ///
     /// **Every GPU.** The fit's `γ` and `Rᵀ B_Q` (and `Lᵀ B_Q`), and
     /// `T M⁻¹ (u^x − M^x d)`, are sums over B's rows, so every GPU
-    /// contracts its share of them, the J/K pass's, its resident rows where
+    /// contracts its share of them, the J/K call's, its resident rows where
     /// they lie (a GPU's are its own once the host copy is given back) and
     /// the rest from the host copy, and the partial sums are summed onto
     /// gpu0 on the host in GPU order. D and the factors, and each run's G,
@@ -1371,8 +1371,8 @@ impl EriManager {
     ///    scratch's first call (the gradient pass's), `D = 2 L Rᵀ`; then
     ///    every GPU's pass over its share of B's rows, its resident rows
     ///    where they lie (made whole there first on several GPUs if no J/K
-    ///    pass has: "The host copy", on [`EriManager`]) and the rest from
-    ///    the host copy, through the J/K pass's gather: `γ_Q = B_Q · D`,
+    ///    call has: "The host copy", on [`EriManager`]) and the rest from
+    ///    the host copy, through the J/K call's gather: `γ_Q = B_Q · D`,
     ///    and `Rᵀ B_Q` and with two factors `Lᵀ B_Q`, transposed into c's
     ///    rows; summed onto gpu0, then `d = L⁻ᵀ γ` and `c = L⁻ᵀ c` (L
     ///    here the metric's factor). γ is fitted in the call's first fit
@@ -1708,7 +1708,7 @@ impl EriManager {
         self.b.fill(&mut state)?;
         let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
-        // Every GPU's share of B's rows, the J/K pass's, whose first rows
+        // Every GPU's share of B's rows, the J/K call's, whose first rows
         // are its resident ones, whole on it once filled; the rest are in
         // the host copy.
         let shares: Vec<(Range<usize>, usize)> = (0..n_gpus)

@@ -1,4 +1,4 @@
-//! One GPU's part of a J/K pass: its share of B's rows, resident or
+//! One GPU's part of a J/K call: its share of B's rows, resident or
 //! through the pass's ring, contracted with each density.
 
 use std::ops::Range;
@@ -162,7 +162,7 @@ impl Element for f32 {
     }
 }
 
-/// One GPU's J/K pass in precision `T`: its share of B's rows contracted
+/// One GPU's J/K call in precision `T`: its share of B's rows contracted
 /// with each density
 /// of `d` (D, the occupied orbitals of `D = 2 C Cᵀ`, or a left factor
 /// against the shared right one) into its fragment of each sum, weighed
@@ -464,7 +464,7 @@ fn fold(
     let width = (scratch.len() / n.max(1)).min(n);
     if width == 0 {
         return Err(Error::unsupported(
-            "a folded J/K pass's scratch holds no column of its sum",
+            "a folded J/K call's scratch holds no column of its sum",
         ));
     }
     let ni = n as i32;

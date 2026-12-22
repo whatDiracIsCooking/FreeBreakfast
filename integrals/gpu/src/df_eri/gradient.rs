@@ -252,7 +252,7 @@ fn most_sub_cells(aux: &BasisSet, bra: &[Vec<(usize, usize)>], shells: &Range<us
 
 /// The ERI buffer and its staging during a gradient pass, at aux batches
 /// of at most `rows` rows of which at most `staged` stream from B's host
-/// copy: the gather weights (the J/K pass's first region, written by the
+/// copy: the gather weights (the J/K call's first region, written by the
 /// build), the gather tables, the `staged` packed rows of one batch, a
 /// batch's squares (then Γ, then a column chunk of the fit), X (then Y),
 /// its occupied pairs of every factor (then their fitted rows, or a
@@ -905,7 +905,7 @@ impl EriManager {
     /// - `staged`, the width of a batch that streams rows of B: the widest
     ///   whose batch, every row of it staged, fits the ERI buffer and its
     ///   pinned staging ([`batch_fits`]), never past [`Self::jk_width`].
-    ///   The cap is the staging's: a J/K pass's width is the widest whose
+    ///   The cap is the staging's: a J/K call's width is the widest whose
     ///   packed rows one pinned buffer of `PASS_STAGING_BYTES` holds, and a
     ///   batch's streamed rows go up through as many bytes.
     /// - `width`, the width of a batch that streams none (pass two's,
@@ -1103,7 +1103,7 @@ impl EriManager {
     ///
     /// A batch that streams rows of B is at most as wide as the ERI buffer
     /// and its staging hold with every row of it staged, never past
-    /// [`Self::jk_width`], the width one pinned buffer of a J/K pass's
+    /// [`Self::jk_width`], the width one pinned buffer of a J/K call's
     /// ring stages. Pass two reads no B: it runs in aux batches of whole
     /// aux shells at a width of its own ([`Self::gradient_width`]), the
     /// widest the buffer holds beside that staging, past
@@ -1116,12 +1116,12 @@ impl EriManager {
     /// 0. **The records**, formed again on every GPU's stream in its
     ///    scratch, the screen with them; gpu0's cut the batches. On several
     ///    GPUs D and each factor cross from gpu0 through the host, as a J/K
-    ///    pass's densities do.
+    ///    call's densities do.
     /// 1. **Pass one,** every GPU over its share of B's rows, the J/K
-    ///    pass's: a batch's packed rows are spread into squares `B_Q` by the
-    ///    J/K pass's gather on the GPU's first ring stream, its rows
+    ///    call's: a batch's packed rows are spread into squares `B_Q` by the
+    ///    J/K call's gather on the GPU's first ring stream, its rows
     ///    resident on that GPU ([`Self::resident_rows`], the first of its
-    ///    share, made whole there first on several GPUs if no J/K pass
+    ///    share, made whole there first on several GPUs if no J/K call
     ///    has, "The host copy", on [`EriManager`]) where they lie, the rest
     ///    uploaded first from the host copy; then `u_Q = B_Q · D` (gemv),
     ///    and per factor `X_Q = B_Q C` and `A_Q = Cᵀ X_Q` (strided-batched
@@ -1307,7 +1307,7 @@ impl EriManager {
             }
             None => {
                 // Pass one, every GPU over its share of B's rows, the J/K
-                // pass's, whose first rows are its resident ones; the rest
+                // call's, whose first rows are its resident ones; the rest
                 // are in the host copy. A into `pairs`.
                 let shares: Vec<Range<usize>> =
                     (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
