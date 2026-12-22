@@ -10,6 +10,7 @@
 
 pub mod functional;
 pub mod molecule;
+pub mod track;
 
 pub use functional::{Error, Options, Solution, Stack, identity};
 
