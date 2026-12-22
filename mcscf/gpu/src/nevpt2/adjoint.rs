@@ -152,6 +152,7 @@ use fb_basis::BasisSet;
 use fb_ci::rdm::{Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::binomial;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
@@ -180,11 +181,14 @@ use crate::{OP_N, OP_T};
 /// symmetrization, Λ on its way down to the orbital source term, and z^c's
 /// two products: the whole where it is under this, else the widest tile
 /// under it, never under one determinant's, row's or column's
-/// (`docs/nevpt2_gradient.md`, "What it holds"). Half the class walk's
-/// bound, as the QD adjoint holds two tiles at once, the hand-off's and a
-/// root's own; a bound, not a tuning: the `n_act⁶` arrays beside them are
-/// held whole.
-const TILE_BYTES: usize = 1 << 29;
+/// (`docs/nevpt2_gradient.md`, "What it holds"). A quarter of the class
+/// walk's bound, as the QD adjoint holds two tiles at once, the hand-off's
+/// and a root's own, and the cap sits several times in the step's packed
+/// peak: at L-RSB's CAS(12,12) the gradient and coupling then fit a 10 GiB
+/// card's 8000 MiB cap with rows of B resident (`docs/memory.md`, "Caps
+/// and margins"). A bound, not a tuning: the `n_act⁶` arrays beside them
+/// are held whole.
+const TILE_BYTES: usize = 1 << 28;
 
 thread_local! {
     /// The tile cap on this thread: [`TILE_BYTES`], or what
@@ -193,7 +197,7 @@ thread_local! {
 }
 
 /// Runs `f` with the tile cap at `bytes` on this thread in place of the
-/// 512 MiB, restoring it after, a panic included: the declarations and the
+/// 256 MiB, restoring it after, a panic included: the declarations and the
 /// builds inside `f` take tiles of determinants, and batches of aux rows
 /// or orbital columns, under `bytes`, never under one determinant's,
 /// row's or column's. For a test that forms the RDMs in several tiles, and
@@ -306,36 +310,73 @@ impl Functional {
         Shape::of(self).lens().iter().sum()
     }
 
+    /// The swap parity [`Reference::parity_of`](super::state::Reference::parity_of)
+    /// declares of roots over `n_det` determinants of this functional's N
+    /// active electrons, which the tables budget `rdm3` at: [`Parity::Even`]
+    /// at `N_α = N_β`, where `n_det = C(n_act, N/2)²` (any other split of N
+    /// has fewer, the binomials being strictly log-concave), else
+    /// [`Parity::None`]. A caller that declares none there runs `rdm3` over
+    /// every determinant's Φ, in narrower tiles of the same scratch.
+    ///
+    /// ```
+    /// use fb_ci::rdm::Parity;
+    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::integrals::Counts;
+    ///
+    /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
+    /// let f = |electrons| Functional { counts, frozen: 0, electrons };
+    /// assert_eq!(f(4).parity(36), Parity::Even);
+    /// assert_eq!(f(4).parity(16), Parity::None);
+    /// assert_eq!(f(3).parity(24), Parity::None);
+    /// ```
+    #[must_use]
+    pub fn parity(&self, n_det: usize) -> Parity {
+        let (a, n) = (self.counts.act, self.electrons);
+        if n % 2 == 1 || n / 2 > a {
+            return Parity::None;
+        }
+        // C(a, N/2) is exact in a double, and at most C(16, 8) here.
+        let m = binomial(a as i32, (n / 2) as i32) as usize;
+        match m * m == n_det {
+            true => Parity::Even,
+            false => Parity::None,
+        }
+    }
+
     /// The `(device, pinned)` doubles of scratch [`builders`] takes over a
     /// CI vector of `n_det` determinants: the most of its einsums', h2e's
-    /// and `rdm3`'s at a tile of every determinant, capped at 512 MiB but
-    /// never under one determinant's; and the host end's, the δs going up
-    /// and ε coming down.
+    /// and `rdm3`'s at a tile of every determinant at the roots'
+    /// [`Self::parity`], capped at 256 MiB but never under one
+    /// determinant's; and the host end's, the δs going up and ε coming
+    /// down.
     ///
     /// ```
     /// use fb_mcscf::nevpt2::adjoint::Functional;
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
-    /// use fb_ci::rdm::rdm3_scratch_len;
+    /// use fb_ci::rdm::{Parity, rdm3_scratch_len};
     ///
     /// // CAS(12,12), 924² determinants: the tile is capped, not every
     /// // determinant's 164 KiB; past one determinant's, only the tile and
-    /// // `rdm3`'s Φ and Φ̃ of every determinant.
+    /// // `rdm3`'s Φ and Φ̃ over the spin-swap triangle, the roots' parity
+    /// // even at N_α = N_β.
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 12, virt: 5 },
     ///     frozen: 0,
     ///     electrons: 12,
     /// };
     /// let (whole, one) = (f.builders_scratch(924 * 924).unwrap(), f.builders_scratch(1).unwrap());
-    /// let phi = rdm3_scratch_len(12, 924 * 924, 0) - rdm3_scratch_len(12, 1, 0);
-    /// assert!(whole.0 - one.0 <= (1 << 29) / 8 + phi);
+    /// let phi = rdm3_scratch_len(12, 924 * 924, 0, Parity::Even)
+    ///     - rdm3_scratch_len(12, 1, 0, Parity::None);
+    /// assert!(whole.0 - one.0 <= (1 << 28) / 8 + phi);
     /// ```
     ///
     /// # Errors
     /// `InvalidConfig` for an einsum the lowering refuses at these counts.
     pub fn builders_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
         let s = Shape::of(self);
-        let rdm3 = capped(n_det, |w| rdm3_scratch_len(s.a, n_det, w));
+        let parity = self.parity(n_det);
+        let rdm3 = capped(n_det, |w| rdm3_scratch_len(s.a, n_det, w, parity));
         let mut device = h2e_scratch(s.a).max(rdm3);
         for build in BUILDS {
             for term in build.terms {
@@ -506,7 +547,9 @@ impl Functional {
         let (m, q) = (s.m(), s.q);
         let width = core_run(&s);
         let mut device = h2e_scratch(s.a)
-            .max(capped(n_det, |w| rdm3_scratch_len(s.a, n_det, w)))
+            .max(capped(n_det, |w| {
+                rdm3_scratch_len(s.a, n_det, w, self.parity(n_det))
+            }))
             .max(capped(n_det, |w| rdm3_adjoint_scratch_len(s.a, w, true)))
             .max(m * m)
             .max(m * q)
@@ -2104,7 +2147,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             match vector {
                 Some((vector, parity)) => {
                     let mut tile = tile_of(scratch, vector.len(), |w| {
-                        rdm3_scratch_len(s.a, vector.len(), w)
+                        rdm3_scratch_len(s.a, vector.len(), w, parity)
                     });
                     rdm3(
                         gpu,

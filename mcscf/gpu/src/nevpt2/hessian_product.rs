@@ -4292,7 +4292,7 @@ fn pc_walks(counts: &Counts, n_det: usize, batch: Batch, lwork: usize) -> Result
             _ => {
                 let (ld, lp) = lift_scratch(class, counts, lwork)?;
                 let (hd, hp) = pc_hvp::hvp_scratch(class, counts, batch, lwork)?;
-                let lift = 1 + rdms + ld.max(rdm3_scratch_len(n, n_det, 1));
+                let lift = 1 + rdms + ld.max(rdm3_scratch_len(n, n_det, 1, Parity::None));
                 (hd.max(lift), hp.max(lp))
             }
         };
