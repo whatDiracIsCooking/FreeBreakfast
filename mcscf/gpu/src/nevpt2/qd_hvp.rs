@@ -214,18 +214,23 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
 use super::integrals::{Counts, MoBlocks};
-use super::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
+use super::pc_adjoint::{
+    Held, HeldField, HeldPool, Report as Lender, matrices_len, transition_matrices_len,
+};
 use super::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
 use super::pc_lift::{LIFT_OVERLAP, Lift, class_couplings_lift, kept_refusal, lift_scratch};
 use super::qd::{eight, states};
 use super::qd_adjoint::off_diagonal;
-use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, walked};
+use super::sc::{
+    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked,
+};
 use super::sc_adjoint::{
-    EnergyBars, Report, Seed, fixed, joined, reverse, sijrs_along, transition_len, whole_mut,
+    EnergyBars, Report, Seed, fixed_into, joined, reverse, reverse_into, sijrs_along,
+    transition_len, whole_mut,
 };
 use super::sc_hvp::{
-    DEFECT, EmptyReport, LINE, Line, POPULATED, Rounding, Score, class_energies_hvp_scratch,
-    line_step, moved, partner_scores, rungs, shift, shifted_lens,
+    DEFECT, EmptyReport, LINE, Line, POPULATED, Rounding, class_energies_hvp_scratch, line_step,
+    moved, partner_scores_into, rungs_into, shift, shifted_lens,
 };
 use crate::{OP_N, OP_T};
 
@@ -470,15 +475,6 @@ pub struct QdEmptyReport {
     reason = "sc_effective_hamiltonian_adjoint's and the directions"
 )]
 #[allow(
-    clippy::too_many_lines,
-    reason = "the base reads, then per direction the kets, the pairs, the kets' tangents and Sijrs, in order"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "the host's tables, multipliers and their tangents, a double a perturber, as the reverse's own finish"
-)]
-#[allow(
     clippy::type_complexity,
     reason = "each direction's blocks and entries, as the walks take them"
 )]
@@ -496,11 +492,228 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
     directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
     partners: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
     bars: &mut [EnergyBars<'_>],
-    (lambdas, frozen): (&mut [impl DeviceSliceMut<f64>], usize),
-    mut transition: impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    lambdas: (&mut [impl DeviceSliceMut<f64>], usize),
+    transition: impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(Vec<ClassEnergies>, Vec<QdEmptyReport>)> {
+    partnered(
+        gpu,
+        counts,
+        blocks,
+        (pairs, w, batch),
+        (directions, partners),
+        (bars, lambdas, transition),
+        (host, scratch),
+        (true, true),
+    )
+}
+
+/// [`sc_effective_hamiltonian_hvp_partnered`] with its rows, each a
+/// class's perturbers long, lent from `pool` and back in it by the return,
+/// as PC's walks hold theirs (`super::pc_adjoint`, "The held set's
+/// storage"): the same products and reports, the elements' amplitudes
+/// left empty. `pool` holds [`sc_effective_hamiltonian_hvp_pool`]'s slabs
+/// at `counts` and the states.
+///
+/// # Errors
+/// [`sc_effective_hamiltonian_hvp_partnered`]'s; `InvalidConfig` when no
+/// free slab of `pool` holds a row.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[debug_requires(
+    pairs.iter().enumerate().all(|(at, p)| {
+        let n = counts.act;
+        let own = at % (pairs.len().isqrt() + 1) == 0;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && (!own || (p.f3ca.len() == n.pow(6) && p.f3ac.len() == n.pow(6)))
+    }),
+    "every entry's orbital energies are n_core and n_virt long, its dm1, dm2 and dm3 n_act², \
+     n_act⁴ and n_act⁶, and a state's own f3ca and f3ac n_act⁶"
+)]
+#[debug_requires(
+    directions.iter().all(|(b, d)| {
+        b.aa.len() == blocks.aa.len()
+            && b.ca.len() == blocks.ca.len()
+            && b.va.len() == blocks.va.len()
+            && b.cv.len() == blocks.cv.len()
+            && b.vc.len() == blocks.vc.len()
+            && d.iter().zip(pairs).all(|(d, p)| {
+                d.h1e.len() == p.h1e.len()
+                    && d.h2e.len() == p.h2e.len()
+                    && d.h1e_v_sr.len() == p.h1e_v_sr.len()
+                    && d.h1e_v_si.len() == p.h1e_v_si.len()
+                    && d.h1e_v_sir.len() == p.h1e_v_sir.len()
+                    && d.dm1.len() == p.dm1.len()
+                    && d.dm2.len() == p.dm2.len()
+                    && d.dm3.len() == p.dm3.len()
+                    && d.f3ca.len() == p.f3ca.len()
+                    && d.f3ac.len() == p.f3ac.len()
+                    && d.e_core.len() == p.e_core.len()
+                    && d.e_virt.len() == p.e_virt.len()
+            })
+    }),
+    "each direction's blocks and entries are the point's lengths"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "sc_effective_hamiltonian_adjoint's, the directions and the pool"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each direction's blocks and entries, as the walks take them"
+)]
+#[track_caller]
+pub fn sc_effective_hamiltonian_hvp_pooled<
+    D: DeviceSlice<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    pairs: &[EnergyInputs<'_>],
+    w: &[f64],
+    batch: Batch,
+    directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+    partners: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+    bars: &mut [EnergyBars<'_>],
+    lambdas: (&mut [impl DeviceSliceMut<f64>], usize),
+    transition: impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    pool: &HeldPool,
+) -> Result<(Vec<ClassEnergies>, Vec<QdEmptyReport>)> {
+    partnered(
+        gpu,
+        counts,
+        blocks,
+        (pairs, w, batch),
+        (directions, partners),
+        (bars, lambdas, transition),
+        (host, scratch),
+        (pool, false),
+    )
+}
+
+/// The rows [`sc_effective_hamiltonian_hvp_pooled`]'s walk holds at its
+/// most over the classes at once, a slab each: a ket's own reads (N, H,
+/// Δ), its amplitudes, τ and multipliers (P, Q, R) over the call; a
+/// direction's reads' derivatives, rays (T̄, η, N^uu, H^uu), partner scores
+/// (five) and two amplitude rows a ket, and three tangent rows an ordered
+/// pair; the base norms an ordered pair; and the most a ket, a pair or a
+/// class's tangent takes in turn, 24 (a ket's six rungs' reads, its two
+/// second tables and a partner's four). Per finished class
+/// `22 n + 4 n (n − 1) + 24` slabs of its perturbers at `states` n, and 18
+/// of the largest class's, a partner's rung reads, which take every class
+/// in turn. A step's `mem_budget` makes each through its `Budget`.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// // Seven finished classes at two states, 76 slabs each, and a partner's
+/// // rung reads.
+/// assert_eq!(sc_effective_hamiltonian_hvp_pool(&counts, 2).count(), 7 * 76 + 18);
+/// // Srsi's 4 · 5 / 2 · 2 perturbers are the largest class's.
+/// assert_eq!(sc_effective_hamiltonian_hvp_pool(&counts, 2).max(), Some(20));
+/// ```
+pub fn sc_effective_hamiltonian_hvp_pool(
+    counts: &Counts,
+    states: usize,
+) -> impl Iterator<Item = usize> {
+    let counts = *counts;
+    let n = states;
+    let each = 22 * n + 4 * n * n.saturating_sub(1) + 24;
+    let finished = Class::ALL
+        .into_iter()
+        .filter(move |&c| c != Class::Sijrs && walked(c, &counts))
+        .map(move |c| perturbers(c, &counts));
+    let most = finished.clone().max().unwrap_or(0);
+    finished
+        .flat_map(move |len| std::iter::repeat_n(len, each))
+        .chain(std::iter::repeat_n(most, 18))
+        .filter(|&len| len > 0)
+}
+
+/// A report's rows, `count` zeros each, lent from `store`.
+fn lent<R: Lender>(store: R, count: usize, eta: Option<(f64, f64)>) -> Result<Report<R::Buf>> {
+    Ok(Report {
+        norm: store.lend("a read's N", count)?,
+        h: store.lend("a read's H", count)?,
+        delta: store.lend("a read's Δ", count)?,
+        eta,
+    })
+}
+
+/// `count`-long rows, `K` of them, lent from `store`.
+fn rows<R: Lender, const K: usize>(store: R, what: &str, count: usize) -> Result<[R::Buf; K]> {
+    let mut out: [R::Buf; K] = std::array::from_fn(|_| R::Buf::default());
+    for row in &mut out {
+        *row = store.lend(what, count)?;
+    }
+    Ok(out)
+}
+
+/// A read's rows, borrowed.
+fn view<B: Deref<Target = [f64]>>(read: &Report<B>) -> Report<&[f64]> {
+    Report {
+        norm: &read.norm,
+        h: &read.h,
+        delta: &read.delta,
+        eta: read.eta,
+    }
+}
+
+/// [`sc_effective_hamiltonian_hvp_partnered`]'s and
+/// [`sc_effective_hamiltonian_hvp_pooled`]'s walk, its rows lent from
+/// `store` (a `Vec` each, or a pool's slab), the diagonal elements'
+/// amplitudes kept where `keep`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the point, the directions, the bars, the host end and scratch, and the rows' store"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the base reads, then per direction the kets, the pairs, the kets' tangents and Sijrs, in order"
+)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "the call's few n- and class-long lists of rows, and the reports' defects, one a partner"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each direction's blocks and entries, as the walks take them"
+)]
+#[track_caller]
+fn partnered<D, H, R>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    (pairs, w, batch): (&[EnergyInputs<'_>], &[f64], Batch),
+    (directions, partners): (
+        &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+        &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+    ),
+    (bars, (lambdas, frozen), mut transition): (
+        &mut [EnergyBars<'_>],
+        (&mut [impl DeviceSliceMut<f64>], usize),
+        impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    ),
+    (host, scratch): (&mut Option<H>, &mut impl DeviceSliceMut<f64>),
+    (store, keep): (R, bool),
+) -> Result<(Vec<ClassEnergies>, Vec<QdEmptyReport>)>
+where
+    D: DeviceSlice<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    R: Lender + Copy,
+{
     let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
     let n = states(WHO, &given)?;
     let m = directions.len();
@@ -551,46 +764,54 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
         .copied()
         .filter(|&c| c != Class::Sijrs && walked(c, counts))
         .collect();
+    let sizes: Vec<usize> = finished.iter().map(|&c| perturbers(c, counts)).collect();
+    let none = || -> Vec<Vec<R::Buf>> { (0..n * n).map(|_| Vec::new()).collect() };
 
     // The base reads, once: each ket's own tables and each ordered pair's
     // norms, at zero multipliers (onto the first direction's bars, nothing).
-    let mut own: Vec<Vec<Report>> = Vec::new();
+    let mut own: Vec<Vec<Report<R::Buf>>> = Vec::new();
     {
         let (first, rest) = bars[..n].split_at_mut(1);
         for j in 0..n {
             let _ket = scope!("ket reads");
             let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
             let mut reads = Vec::new();
-            for &class in &finished {
-                reads.push(fixed(
+            for (&class, &count) in finished.iter().zip(&sizes) {
+                let mut read = lent(store, count, None)?;
+                read.eta = fixed_into(
                     gpu,
                     class,
                     counts,
                     blocks,
-                    &pairs[at(j, j)],
+                    (
+                        &pairs[at(j, j)],
+                        [&mut read.norm[..], &mut read.h[..], &mut read.delta[..]],
+                    ),
                     batch,
                     ZERO,
                     &mut on,
                     (&mut lambdas[0], frozen),
                     host,
                     &mut work,
-                )?);
+                )?;
+                reads.push(read);
             }
             own.push(reads);
         }
     }
-    let mut norms: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
+    let mut norms = none();
     for (bra, ket) in off_diagonal(n) {
         let _pair = scope!("pair reads");
         let got = with_pair(&mut bars[0], &mut pair_bars, act, |on| {
             let mut out = Vec::new();
-            for &class in &finished {
-                let e = reverse(
+            for (&class, &count) in finished.iter().zip(&sizes) {
+                let mut t = store.lend("a transition's norms", count)?;
+                reverse_into(
                     gpu,
                     class,
                     counts,
                     blocks,
-                    &pairs[at(bra, ket)],
+                    (&pairs[at(bra, ket)], &mut t),
                     batch,
                     Seed::Transition(&[]),
                     on,
@@ -598,7 +819,7 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                     host,
                     &mut work,
                 )?;
-                out.push(e.amplitudes);
+                out.push(t);
             }
             Ok(out)
         })?;
@@ -619,46 +840,53 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
 
     // The base multipliers: c per ket, τ, (P, Q, a, b) per ket, B per
     // ordered pair.
-    let c: Vec<Vec<Vec<f64>>> = own
-        .iter()
-        .map(|reads| reads.iter().map(amplitudes).collect())
-        .collect();
-    let mean = |i: usize, j: usize, x: usize, of: &[Vec<Vec<f64>>]| -> Vec<f64> {
-        of[at(i, j)][x]
-            .iter()
-            .zip(&of[at(j, i)][x])
-            .map(|(a, b)| 0.5 * (a + b))
-            .collect()
-    };
-    let weighted = |j: usize, x: usize, diagonal: &[f64], of: &[Vec<Vec<f64>>]| -> Vec<f64> {
-        let mut tau: Vec<f64> = diagonal.iter().map(|v| w[at(j, j)] * v).collect();
+    let mut c: Vec<Vec<R::Buf>> = Vec::with_capacity(n);
+    for reads in &own {
+        let mut cs = Vec::with_capacity(reads.len());
+        for read in reads {
+            let mut row = store.lend("an amplitude row", read.norm.len())?;
+            amplitudes_into(read, &mut row);
+            cs.push(row);
+        }
+        c.push(cs);
+    }
+    // τ = W_JJ diagonal + Σ_{I≠J} W_IJ T̄_IJ into `out`, T̄ the mean of
+    // the two ordered pairs' rows of `of`.
+    let weighted = |j: usize, x: usize, diagonal: &[f64], of: &[Vec<R::Buf>], out: &mut [f64]| {
+        for (o, v) in out.iter_mut().zip(diagonal) {
+            *o = w[at(j, j)] * v;
+        }
         for i in (0..n).filter(|&i| i != j) {
-            for (t, v) in tau.iter_mut().zip(mean(i, j, x, of)) {
-                *t += w[at(i, j)] * v;
+            let means = of[at(i, j)][x].iter().zip(&of[at(j, i)][x][..]);
+            for (t, (a, b)) in out.iter_mut().zip(means) {
+                *t += w[at(i, j)] * (0.5 * (a + b));
             }
         }
-        tau
     };
-    let tau: Vec<Vec<Vec<f64>>> = (0..n)
-        .map(|j| {
-            (0..finished.len())
-                .map(|x| weighted(j, x, &own[j][x].norm, &norms))
-                .collect()
-        })
-        .collect();
-    let base: Vec<Vec<Fixed>> = (0..n)
-        .map(|j| {
-            (0..finished.len())
-                .map(|x| Fixed::at(&own[j][x], &c[j][x], &tau[j][x], w[at(j, j)]))
-                .collect()
-        })
-        .collect();
-    let pair_bar = |bra: usize, ket: usize, x: usize, of: &[Vec<Vec<f64>>]| -> Vec<f64> {
-        of[ket][x]
-            .iter()
-            .zip(&of[bra][x])
-            .map(|(ck, cb)| 0.5 * (w[at(bra, ket)] * ck + w[at(ket, bra)] * cb))
-            .collect()
+    let mut tau: Vec<Vec<R::Buf>> = Vec::with_capacity(n);
+    for (j, reads) in own.iter().enumerate() {
+        let mut ts = Vec::with_capacity(finished.len());
+        for (x, (read, &count)) in reads.iter().zip(&sizes).enumerate() {
+            let mut row = store.lend("τ", count)?;
+            weighted(j, x, &read.norm, &norms, &mut row);
+            ts.push(row);
+        }
+        tau.push(ts);
+    }
+    let mut base: Vec<Vec<Fixed<R::Buf>>> = Vec::with_capacity(n);
+    for (j, ((reads, cs), ts)) in own.iter().zip(&c).zip(&tau).enumerate() {
+        let mut fs = Vec::with_capacity(finished.len());
+        for (((read, c), tau), &count) in reads.iter().zip(cs).zip(ts).zip(&sizes) {
+            let rows = rows(store, "a multiplier row", count)?;
+            fs.push(Fixed::at(read, c, tau, w[at(j, j)], rows));
+        }
+        base.push(fs);
+    }
+    // B_{bra ket} = ½ (W_{bra ket} c^ket + W_{ket bra} c^bra) into `out`.
+    let pair_bar = |bra: usize, ket: usize, x: usize, of: &[Vec<R::Buf>], out: &mut [f64]| {
+        for (o, (ck, cb)) in out.iter_mut().zip(of[ket][x].iter().zip(&of[bra][x][..])) {
+            *o = 0.5 * (w[at(bra, ket)] * ck + w[at(ket, bra)] * cb);
+        }
     };
 
     // Each ket's largest rounding bound over its kept perturbers, where W
@@ -686,11 +914,13 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
         };
 
         // Each ket's shifted own passes at its base multipliers, the reads'
-        // derivatives, and the empty perturbers u populates.
-        let mut dots: Vec<Vec<Report>> = Vec::new();
+        // derivatives, and the empty perturbers u populates: each its ray's
+        // limit (T̄, η, N^uu, H^uu), N^uu zero where it is not populated
+        // (a populated one's is above zero).
+        let mut dots: Vec<Vec<Report<R::Buf>>> = Vec::new();
         let mut steps = Vec::with_capacity(n);
-        let mut both: Vec<Option<Vec<Vec<Option<Score>>>>> = Vec::with_capacity(n);
-        let mut limits: Vec<Vec<Vec<Option<Ray>>>> = Vec::with_capacity(n);
+        let mut both: Vec<Option<Vec<[R::Buf; 5]>>> = Vec::with_capacity(n);
+        let mut limits: Vec<Vec<[R::Buf; 4]>> = Vec::with_capacity(n);
         for j in 0..n {
             let _ket = scope!("ket shifted");
             let point = (blocks, &pairs[at(j, j)]);
@@ -699,16 +929,20 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
             let (first, rest) = set.split_at_mut(1);
             let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
             let mut ket = Vec::new();
-            let mut seconds = Vec::new();
-            let mut lines = Vec::new();
-            for (x, &class) in finished.iter().enumerate() {
+            let mut ket_rungs: Vec<Vec<Report<R::Buf>>> = Vec::new();
+            for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
                 let read = &own[j][x];
+                let mut dot = lent(store, count, read.eta.map(|_| (0.0, 0.0)))?;
                 let Some(s) = step else {
-                    ket.push(still(read));
+                    ket.push(dot);
                     continue;
                 };
                 let b = &base[j][x];
-                let rungs = rungs(
+                let mut reads = (0..2 * LINE.len())
+                    .map(|_| lent(store, count, None))
+                    .collect::<Result<Vec<_>>>()?;
+                let [mut p, mut q] = rows(store, "a rung's multipliers", count)?;
+                rungs_into(
                     gpu,
                     class,
                     counts,
@@ -716,63 +950,102 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                     &[(along, 1.0)],
                     (batch, s),
                     Some((&b.p, &b.q, b.eta)),
+                    (&mut reads, (&mut p, &mut q)),
                     &mut on,
                     (&mut *lambda, frozen),
                     host,
                     &mut work,
                 )?;
-                ket.push(derivative(class, read, &rungs, s)?);
-                let line = Line {
-                    base: copied(read),
-                    rungs,
-                    step: s,
-                };
-                seconds.push(line.second());
-                lines.push((class, line));
+                derivative_into(class, read, &reads, s, &mut dot)?;
+                ket.push(dot);
+                ket_rungs.push(reads);
             }
-            let (got, mut rays) = match step {
-                Some(s) => populated(&own[j], &seconds, s, &finished),
-                None => (
-                    EmptyReport::default(),
-                    own[j].iter().map(|r| vec![None; r.norm.len()]).collect(),
-                ),
-            };
-            // The partner's score on the tuples both populate, and the mean
-            // η there in the ray's limit.
-            let mut defects = vec![0.0_f64; slots];
+            let mut rays: Vec<[R::Buf; 4]> = sizes
+                .iter()
+                .map(|&count| rows(store, "a ray's limit", count))
+                .collect::<Result<_>>()?;
+            let mut got = EmptyReport::default();
             let mut scored = None;
-            if let Some((v_blocks, v_entries)) = partner.filter(|_| got.population > 0.0) {
-                let (n_u, h_u): (Vec<Vec<f64>>, Vec<Vec<f64>>) = seconds.iter().cloned().unzip();
-                scored = partner_scores(
-                    gpu,
-                    counts,
-                    point,
-                    (along, (v_blocks, &v_entries[at(j, j)])),
-                    batch,
-                    (&lines, &n_u, &h_u, got.scale),
-                    &mut on,
-                    (&mut *lambda, frozen),
-                    host,
-                    &mut work,
-                )?;
+            let mut defects = vec![0.0_f64; slots];
+            if let Some(s) = step {
+                let lines: Vec<(Class, Line<&[f64]>)> = (finished.iter().zip(&own[j]))
+                    .zip(&ket_rungs)
+                    .map(|((&class, read), rungs)| {
+                        let rungs = rungs.iter().map(view).collect();
+                        (
+                            class,
+                            Line {
+                                base: view(read),
+                                rungs,
+                                step: s,
+                            },
+                        )
+                    })
+                    .collect();
+                let mut seconds: Vec<[R::Buf; 2]> = Vec::with_capacity(lines.len());
+                for (_, line) in &lines {
+                    let [mut nn, mut hh] = rows(store, "a second table", line.base.norm.len())?;
+                    line.second_into((&mut nn, &mut hh));
+                    seconds.push([nn, hh]);
+                }
+                got = populated_into(&own[j], &seconds, s, &finished, &mut rays);
+                // The partner's score on the tuples both populate, and the
+                // mean η there in the ray's limit.
+                if let Some((v_blocks, v_entries)) = partner.filter(|_| got.population > 0.0) {
+                    let n_u: Vec<&[f64]> = seconds.iter().map(|[nn, _]| &nn[..]).collect();
+                    let h_u: Vec<&[f64]> = seconds.iter().map(|[_, hh]| &hh[..]).collect();
+                    let mut tables: Vec<[R::Buf; 4]> = sizes
+                        .iter()
+                        .map(|&count| rows(store, "a partner's second table", count))
+                        .collect::<Result<_>>()?;
+                    let mut scores: Vec<[R::Buf; 5]> = sizes
+                        .iter()
+                        .map(|&count| rows(store, "a partner's score", count))
+                        .collect::<Result<_>>()?;
+                    let most = sizes.iter().copied().max().unwrap_or(0);
+                    let mut rung = (0..2 * LINE.len())
+                        .map(|_| lent(store, most, None))
+                        .collect::<Result<Vec<_>>>()?;
+                    let moved = partner_scores_into(
+                        gpu,
+                        counts,
+                        point,
+                        (along, (v_blocks, &v_entries[at(j, j)])),
+                        batch,
+                        (&lines, &n_u, &h_u, got.scale),
+                        (&mut tables, &mut scores, &mut rung),
+                        &mut on,
+                        (&mut *lambda, frozen),
+                        host,
+                        &mut work,
+                    )?;
+                    if moved {
+                        scored = Some(scores);
+                    }
+                }
             }
-            for (((class, line), rays), scores) in
-                lines.iter().zip(&mut rays).zip(scored.iter().flatten())
+            for (((&class, read), ray), scores) in finished
+                .iter()
+                .zip(&own[j])
+                .zip(&mut rays)
+                .zip(scored.iter().flatten())
             {
-                for (t, (ray, score)) in rays.iter_mut().zip(scores).enumerate() {
-                    let (Some(ray), Some(score)) = (ray, score) else {
+                let [flag, rho, weighted_rho, eta, _] = scores;
+                let [tbar, ray_eta, nuu, _] = ray;
+                for t in 0..read.norm.len() {
+                    if nuu[t] == 0.0 || flag[t] == 0.0 {
                         continue;
-                    };
-                    defects[0] = defects[0].max(score.weighted);
-                    if score.weighted > DEFECT {
+                    }
+                    defects[0] = defects[0].max(weighted_rho[t]);
+                    if weighted_rho[t] > DEFECT {
                         kets_refused.push(format!(
                             "state {j}, {class:?} perturber {t}, direction {u} and its partner: \
                              rho_tau {:.3e}, weighted {:.3e}",
-                            score.rho, score.weighted
+                            rho[t], weighted_rho[t]
                         ));
                     }
-                    ray.eta = score.eta;
-                    ray.tbar = -1.0 / (line.base.delta[t] + score.eta);
+                    ray_eta[t] = eta[t];
+                    tbar[t] = -1.0 / (read.delta[t] + eta[t]);
                 }
             }
             report.kets.push(EmptyReport {
@@ -787,42 +1060,39 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
         }
         // The amplitudes the fixed-multiplier term takes along u: c, and
         // T̄ on each perturber u populates.
-        let c_ray: Vec<Vec<Vec<f64>>> = c
-            .iter()
-            .zip(&limits)
-            .map(|(cs, rays)| {
-                cs.iter()
-                    .zip(rays)
-                    .map(|(c, r)| {
-                        c.iter()
-                            .zip(r)
-                            .map(|(&c, r)| r.map_or(c, |r| r.tbar))
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect();
-        let c_dot: Vec<Vec<Vec<f64>>> = own
-            .iter()
-            .zip(&dots)
-            .map(|(reads, ds)| {
-                reads
-                    .iter()
-                    .zip(ds)
-                    .map(|(r, d)| amplitudes_dot(r, d))
-                    .collect()
-            })
-            .collect();
+        let mut c_ray: Vec<Vec<R::Buf>> = Vec::with_capacity(n);
+        let mut c_dot: Vec<Vec<R::Buf>> = Vec::with_capacity(n);
+        for j in 0..n {
+            let (mut ray_row, mut dot_row) = (Vec::new(), Vec::new());
+            for (x, &count) in sizes.iter().enumerate() {
+                let [tbar, _, nuu, _] = &limits[j][x];
+                let mut row = store.lend("an amplitude row along u", count)?;
+                for (t, o) in row.iter_mut().enumerate() {
+                    *o = if nuu[t] == 0.0 { c[j][x][t] } else { tbar[t] };
+                }
+                ray_row.push(row);
+                let mut row = store.lend("an amplitude tangent", count)?;
+                amplitudes_dot_into(&own[j][x], &dots[j][x], &mut row);
+                dot_row.push(row);
+            }
+            c_ray.push(ray_row);
+            c_dot.push(dot_row);
+        }
 
         // Each ordered pair's shifted norm passes at its base B (T̄ on the
         // perturbers u populates), and one at Ḃ; its transition bars'
         // tangent handed over, and its T second tables kept.
-        let mut norm_dots: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
-        let mut norm_seconds: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
+        let mut norm_dots = none();
+        let mut norm_seconds = none();
         // And, where its bra or ket has a tuple u and the partner both
         // populate, its six shifted norm passes along the partner: Ṫ_v.
-        let mut partner_dots: Vec<Vec<Vec<f64>>> = vec![Vec::new(); n * n];
-        let scored = |j: usize| both[j].iter().flatten().flatten().any(Option::is_some);
+        let mut partner_dots = none();
+        let scored = |j: usize| {
+            both[j]
+                .iter()
+                .flatten()
+                .any(|[flag, ..]| flag.iter().any(|&f| f != 0.0))
+        };
         for (bra, ket) in off_diagonal(n) {
             let _pair = scope!("pair shifted");
             let entry = &pairs[at(bra, ket)];
@@ -831,25 +1101,25 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                 let step = line_step(gpu, (blocks, entry), along, false, host, &mut work)?;
                 partner_dots[at(bra, ket)] = with_pair(&mut set[0], &mut pair_bars, act, |on| {
                     let mut out = Vec::new();
-                    for (x, &class) in finished.iter().enumerate() {
-                        let count = norms[at(bra, ket)][x].len();
-                        out.push(match step {
-                            Some(s) => {
-                                pair_rungs(
-                                    gpu,
-                                    (class, counts, batch, &lens),
-                                    (blocks, entry, (bra, ket)),
-                                    (along, s),
-                                    (&[], count),
-                                    on,
-                                    (&mut *lambda, frozen),
-                                    host,
-                                    &mut work,
-                                )?
-                                .0
-                            }
-                            None => vec![0.0; count],
-                        });
+                    for (&class, &count) in finished.iter().zip(&sizes) {
+                        let mut t_dot = store.lend("a transition tangent", count)?;
+                        if let Some(s) = step {
+                            let mut read = store.lend("a rung's transition norms", count)?;
+                            pair_rungs_into(
+                                gpu,
+                                (class, counts, batch, &lens),
+                                (blocks, entry),
+                                (along, s),
+                                &[],
+                                (&mut t_dot, None),
+                                (&mut read, &mut []),
+                                on,
+                                (&mut *lambda, frozen),
+                                host,
+                                &mut work,
+                            )?;
+                        }
+                        out.push(t_dot);
                     }
                     Ok(out)
                 })?;
@@ -858,35 +1128,37 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
             let along = (dot_blocks, &dot_entries[at(bra, ket)]);
             let step = line_step(gpu, (blocks, entry), along, false, host, &mut work)?;
             let got = with_pair(&mut set[0], &mut pair_bars, act, |on| {
-                let mut out = Vec::new();
-                for (x, &class) in finished.iter().enumerate() {
-                    let bar = pair_bar(bra, ket, x, &c_ray);
-                    let (t_dot, t_uu) = match step {
-                        Some(s) => {
-                            let (t_dot, t_rungs) = pair_rungs(
-                                gpu,
-                                (class, counts, batch, &lens),
-                                (blocks, entry, (bra, ket)),
-                                (along, s),
-                                (&bar, bar.len()),
-                                on,
-                                (&mut *lambda, frozen),
-                                host,
-                                &mut work,
-                            )?;
-                            let t_uu =
-                                second(&norms[at(bra, ket)][x], t_rungs.iter().map(|r| &r[..]), s);
-                            (t_dot, t_uu)
-                        }
-                        None => (vec![0.0; bar.len()], vec![0.0; bar.len()]),
-                    };
-                    let bar_dot = pair_bar(bra, ket, x, &c_dot);
-                    reverse(
+                let (mut dots_out, mut seconds_out) = (Vec::new(), Vec::new());
+                for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
+                    let mut t_dot = store.lend("a transition tangent", count)?;
+                    let mut t_uu = store.lend("a transition second table", count)?;
+                    if let Some(s) = step {
+                        let mut bar = store.lend("a transition's multipliers", count)?;
+                        pair_bar(bra, ket, x, &c_ray, &mut bar);
+                        let [mut read, mut scaled] =
+                            rows(store, "a rung's transition norms", count)?;
+                        pair_rungs_into(
+                            gpu,
+                            (class, counts, batch, &lens),
+                            (blocks, entry),
+                            (along, s),
+                            &bar,
+                            (&mut t_dot, Some((&norms[at(bra, ket)][x], &mut t_uu))),
+                            (&mut read, &mut scaled),
+                            on,
+                            (&mut *lambda, frozen),
+                            host,
+                            &mut work,
+                        )?;
+                    }
+                    let mut bar_dot = store.lend("a transition's multipliers' tangent", count)?;
+                    pair_bar(bra, ket, x, &c_dot, &mut bar_dot);
+                    reverse_into(
                         gpu,
                         class,
                         counts,
                         blocks,
-                        entry,
+                        (entry, &mut []),
                         batch,
                         Seed::Transition(&bar_dot),
                         on,
@@ -894,11 +1166,12 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                         host,
                         &mut work,
                     )?;
-                    out.push((t_dot, t_uu));
+                    dots_out.push(t_dot);
+                    seconds_out.push(t_uu);
                 }
-                Ok(out)
+                Ok((dots_out, seconds_out))
             })?;
-            (norm_dots[at(bra, ket)], norm_seconds[at(bra, ket)]) = got.into_iter().unzip();
+            (norm_dots[at(bra, ket)], norm_seconds[at(bra, ket)]) = got;
             transition(
                 u,
                 bra,
@@ -915,35 +1188,36 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
         // bra, ρ_τ by the tuple's share of the coupling's first order.
         for j in (0..n).filter(|&j| scored(j)) {
             for i in (0..n).filter(|&i| i != j) {
-                let mut tuples = Vec::new();
-                let mut named = Vec::new();
-                for (x, &class) in finished.iter().enumerate() {
-                    let read = &own[j][x];
-                    let scores = both[j].as_ref().map(|s| &s[x]);
-                    for t in 0..read.norm.len() {
-                        let score = scores.and_then(|s| s[t]);
-                        let eta = match (read.eta, score) {
-                            (Some((xy, s)), _) => xy / s,
-                            (None, _) if !guarded(read, t) => read.h[t] / read.norm[t],
-                            (None, Some(score)) => score.eta,
-                            (None, None) => continue,
-                        };
-                        let dot = |of: &[Vec<Vec<f64>>]| -> f64 {
-                            let get = |p: usize| of[p].get(x).map_or(0.0, |d| d[t]);
-                            0.5 * (get(at(i, j)) + get(at(j, i)))
-                        };
-                        tuples.push(Tuple {
-                            t_u: dot(&norm_dots),
-                            t_v: dot(&partner_dots),
-                            gap: read.delta[t] + eta,
-                            rho: score.map(|s| s.rho),
-                        });
-                        named.push((class, t));
-                    }
-                }
-                for ((weighted, tuple), (class, t)) in
-                    coupling_scores(&tuples).into_iter().zip(&tuples).zip(named)
-                {
+                let tuples = || {
+                    let (own, both) = (&own, &both);
+                    let (norm_dots, partner_dots) = (&norm_dots, &partner_dots);
+                    finished.iter().enumerate().flat_map(move |(x, &class)| {
+                        let read = &own[j][x];
+                        let scores = both[j].as_ref().map(|s| &s[x]);
+                        (0..read.norm.len()).filter_map(move |t| {
+                            let score = scores.filter(|s| s[0][t] != 0.0);
+                            let eta = match (read.eta, score) {
+                                (Some((xy, s)), _) => xy / s,
+                                (None, _) if !guarded(read, t) => read.h[t] / read.norm[t],
+                                (None, Some(score)) => score[3][t],
+                                (None, None) => return None,
+                            };
+                            let dot = |of: &[Vec<R::Buf>]| -> f64 {
+                                let get = |p: usize| of[p].get(x).map_or(0.0, |d| d[t]);
+                                0.5 * (get(at(i, j)) + get(at(j, i)))
+                            };
+                            let tuple = Tuple {
+                                t_u: dot(norm_dots),
+                                t_v: dot(partner_dots),
+                                gap: read.delta[t] + eta,
+                                rho: score.map(|s| s[1][t]),
+                            };
+                            Some((class, t, tuple))
+                        })
+                    })
+                };
+                let weights = coupling_scores(tuples().map(|(_, _, tuple)| tuple));
+                for ((class, t, tuple), weighted) in tuples().zip(weights) {
                     report.coupling_defects[0] = report.coupling_defects[0].max(weighted);
                     if weighted > DEFECT {
                         couplings_refused.push(format!(
@@ -961,13 +1235,15 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
             let _ket = scope!("ket tangent");
             let (first, rest) = set.split_at_mut(1);
             let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
-            for (x, &class) in finished.iter().enumerate() {
-                let tau_dot = weighted(j, x, &dots[j][x].norm, &norm_dots);
+            for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
+                let mut tau_dot = store.lend("τ̇", count)?;
+                weighted(j, x, &dots[j][x].norm, &norm_dots, &mut tau_dot);
                 let t = Fixed::tangent(
                     (&own[j][x], &dots[j][x]),
                     (&c[j][x], &c_dot[j][x]),
                     (&tau[j][x], &tau_dot),
                     w[at(j, j)],
+                    rows(store, "a multiplier tangent", count)?,
                 );
                 let seed = Seed::Fixed {
                     p: &t.p,
@@ -975,12 +1251,20 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                     r: &t.r,
                     eta: t.eta,
                 };
-                fixed(
+                let mut unread = lent(store, count, None)?;
+                fixed_into(
                     gpu,
                     class,
                     counts,
                     blocks,
-                    &pairs[at(j, j)],
+                    (
+                        &pairs[at(j, j)],
+                        [
+                            &mut unread.norm[..],
+                            &mut unread.h[..],
+                            &mut unread.delta[..],
+                        ],
+                    ),
                     batch,
                     seed,
                     &mut on,
@@ -995,31 +1279,34 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
             let _ray = scope!("ket ray");
             let point = (blocks, &pairs[at(j, j)]);
             let along = (dot_blocks, &dot_entries[at(j, j)]);
-            for (x, &class) in finished.iter().enumerate() {
-                let rays = &limits[j][x];
-                if rays.iter().all(Option::is_none) {
+            for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
+                let [tbar, ray_eta, nuu, huu] = &limits[j][x];
+                if nuu.iter().all(|&v| v == 0.0) {
                     continue;
                 }
                 let read = &own[j][x];
-                let (mut p, mut q) = (vec![0.0; rays.len()], vec![0.0; rays.len()]);
-                for (t, ray) in rays.iter().enumerate() {
-                    let Some(r) = ray else { continue };
+                let [mut p, mut q] = rows(store, "a ray's multipliers", count)?;
+                for t in (0..count).filter(|&t| nuu[t] != 0.0) {
                     let delta = read.delta[t];
-                    let tbar2 = r.tbar * r.tbar;
-                    p[t] = w[at(j, j)] * (2.0 * r.tbar + delta * tbar2);
+                    let tbar2 = tbar[t] * tbar[t];
+                    p[t] = w[at(j, j)] * (2.0 * tbar[t] + delta * tbar2);
                     q[t] = w[at(j, j)] * tbar2;
                     for i in (0..n).filter(|&i| i != j && guarded(&own[i][x], t)) {
                         let wij = w[at(i, j)];
                         let t_uu =
                             0.5 * (norm_seconds[at(i, j)][x][t] + norm_seconds[at(j, i)][x][t]);
-                        let rho = t_uu / r.nuu;
-                        p[t] -= wij * rho * r.eta * tbar2;
+                        let rho = t_uu / nuu[t];
+                        p[t] -= wij * rho * ray_eta[t] * tbar2;
                         q[t] += wij * rho * tbar2;
                         report.coupling_k6 +=
-                            wij * (r.tbar * t_uu + rho * tbar2 * (r.huu - r.eta * r.nuu));
+                            wij * (tbar[t] * t_uu + rho * tbar2 * (huu[t] - ray_eta[t] * nuu[t]));
                     }
                 }
-                rungs(
+                let mut reads = (0..2 * LINE.len())
+                    .map(|_| lent(store, count, None))
+                    .collect::<Result<Vec<_>>>()?;
+                let [mut sp, mut sq] = rows(store, "a rung's multipliers", count)?;
+                rungs_into(
                     gpu,
                     class,
                     counts,
@@ -1027,6 +1314,7 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                     &[(along, 1.0)],
                     (batch, s),
                     Some((&p, &q, (0.0, 0.0))),
+                    (&mut reads, (&mut sp, &mut sq)),
                     &mut on,
                     (&mut *lambda, frozen),
                     host,
@@ -1076,15 +1364,30 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
                     classes.push(ClassEnergy::none());
                     continue;
                 }
-                let t = if i == j {
-                    own[j][x].norm.clone()
+                let cs = &c[j][x];
+                let (norm, energy) = if i == j {
+                    let t = &own[j][x].norm;
+                    (
+                        t.iter().sum(),
+                        t.iter().zip(&cs[..]).map(|(t, c)| t * c).sum(),
+                    )
                 } else {
-                    mean(i, j, x, &norms)
+                    let t = || {
+                        norms[at(i, j)][x]
+                            .iter()
+                            .zip(&norms[at(j, i)][x][..])
+                            .map(|(a, b)| 0.5 * (a + b))
+                    };
+                    (t().sum(), t().zip(&cs[..]).map(|(t, c)| t * c).sum())
                 };
                 classes.push(ClassEnergy {
-                    norm: t.iter().sum(),
-                    energy: t.iter().zip(&c[j][x]).map(|(t, c)| t * c).sum(),
-                    amplitudes: if i == j { c[j][x].clone() } else { Vec::new() },
+                    norm,
+                    energy,
+                    amplitudes: if i == j && keep {
+                        cs.to_vec()
+                    } else {
+                        Vec::new()
+                    },
                 });
                 x += 1;
             }
@@ -1837,59 +2140,51 @@ fn with_pair<R>(
     f(&mut on)
 }
 
-/// A copy of what a walk read.
-fn copied(read: &Report) -> Report {
-    Report {
-        norm: read.norm.clone(),
-        h: read.h.clone(),
-        delta: read.delta.clone(),
-        eta: read.eta,
-    }
-}
-
 /// One ordered pair's six shifted norm passes of `class` along `along` at
 /// the step `s`, each seeded with `bar` at its rung's weight (`bar` empty:
 /// the reads alone), over the pair's `entry` at `blocks`: T's derivative
-/// along the line by the exact weights, `count` perturbers, and each rung's
-/// T in [`LINE`]'s order, + then −; `Numerical` when a rung read another
-/// count.
+/// along the line by the exact weights added onto `t_dot`, and where
+/// given, T's second table at the point's `at` into its row ([`second`]'s
+/// weights, the rungs in [`LINE`]'s order, + then −). Each rung's T is
+/// read into `read` and its seed scaled into `scaled`, each row the
+/// class's perturbers long (`scaled` at least `bar`'s).
 #[allow(
     clippy::too_many_arguments,
-    reason = "the walk, the pair, the line, the seed and the reverse's"
+    reason = "the walk, the pair, the line, the seed, the rows and the reverse's"
 )]
 #[allow(
     clippy::type_complexity,
-    reason = "the pair's point and its name, as the message takes it"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "six reads and their weighted sum, a double a perturber, as the reverse's own finish"
+    reason = "the tangent and the second table's row beside the point's"
 )]
 #[track_caller]
-fn pair_rungs<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+fn pair_rungs_into<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     (class, counts, batch, lens): (Class, &Counts, Batch, &[usize; 15]),
-    (blocks, entry, (bra, ket)): (
-        &MoBlocks<impl DeviceSlice<f64>>,
-        &EnergyInputs<'_>,
-        (usize, usize),
-    ),
+    (blocks, entry): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
     (along, s): ((&MoBlocks<D>, &EnergyInputs<'_>), f64),
-    (bar, count): (&[f64], usize),
+    bar: &[f64],
+    (t_dot, mut t_uu): (&mut [f64], Option<(&[f64], &mut [f64])>),
+    (read, scaled): (&mut [f64], &mut [f64]),
     on: &mut EnergyBars<'_>,
     (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
     host: &mut Option<H>,
     work: &mut PartMut<'_, f64>,
-) -> Result<(Vec<f64>, Vec<Vec<f64>>)> {
-    let mut t_dot = vec![0.0; count];
-    let mut t_rungs = Vec::new();
+) -> Status {
+    const W: [f64; 3] = [270.0, -27.0, 2.0];
+    if let Some((at, out)) = t_uu.as_mut() {
+        for (o, x) in out.iter_mut().zip(*at) {
+            *o = -490.0 * x;
+        }
+    }
     let (mut held, mut rest) = split_at_mut(work, lens.iter().sum());
+    let mut r = 0;
     for (k, weight) in LINE {
         for sign in [1.0, -1.0] {
             let t = sign * k * s;
             let coefficient = sign * weight / (2.0 * k * s);
-            let scaled: Vec<f64> = bar.iter().map(|b| coefficient * b).collect();
+            for (to, b) in scaled.iter_mut().zip(bar) {
+                *to = coefficient * b;
+            }
             let line = [(along, 1.0)];
             let e_core = moved(entry.e_core, &line, t, |d| d.e_core);
             let e_virt = moved(entry.e_virt, &line, t, |d| d.e_virt);
@@ -1902,33 +2197,34 @@ fn pair_rungs<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64
                 &mut held,
                 (&e_core, &e_virt),
             )?;
-            let read = reverse(
+            reverse_into(
                 gpu,
                 class,
                 counts,
                 &at_blocks,
-                &at_inputs,
+                (&at_inputs, &mut *read),
                 batch,
-                Seed::Transition(&scaled),
+                Seed::Transition(&scaled[..bar.len()]),
                 on,
                 (&mut *lambda, frozen),
                 host,
                 &mut rest,
             )?;
-            if read.amplitudes.len() != count {
-                return Err(Error::numerical(format!(
-                    "{WHO}: the transition ({bra}, {ket})'s {class:?} walk at the rung {t:e} \
-                     read {} perturbers where the base point read {count}",
-                    read.amplitudes.len(),
-                )));
-            }
-            for (d, v) in t_dot.iter_mut().zip(&read.amplitudes) {
+            for (d, v) in t_dot.iter_mut().zip(&*read) {
                 *d += coefficient * v;
             }
-            t_rungs.push(read.amplitudes);
+            if let Some((_, out)) = t_uu.as_mut() {
+                for (o, x) in out.iter_mut().zip(&*read) {
+                    *o += W[r / 2] * x;
+                }
+            }
+            r += 1;
         }
     }
-    Ok((t_dot, t_rungs))
+    if let Some((_, out)) = t_uu {
+        out.iter_mut().for_each(|o| *o /= 180.0 * s * s);
+    }
+    Ok(())
 }
 
 /// One tuple of ket N in a coupling (M, N), as its defect is scored: the
@@ -1948,20 +2244,13 @@ struct Tuple {
 /// coupling's first order, max(|Ṫ_u|, |Ṫ_v|) / |Δ + η|, over the largest
 /// such share; zero where no pair populates the tuple, where its
 /// transition tangent is zero, and when every share is.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a score a tuple, as the reverse's own finish"
-)]
-fn coupling_scores(tuples: &[Tuple]) -> Vec<f64> {
+fn coupling_scores(tuples: impl Iterator<Item = Tuple> + Clone) -> impl Iterator<Item = f64> {
     let share = |t: &Tuple| t.t_u.abs().max(t.t_v.abs()) / t.gap.abs();
-    let largest = tuples.iter().map(share).fold(0.0_f64, f64::max);
-    tuples
-        .iter()
-        .map(|t| match t.rho {
-            Some(rho) if largest > 0.0 => rho * share(t) / largest,
-            _ => 0.0,
-        })
-        .collect()
+    let largest = tuples.clone().map(|t| share(&t)).fold(0.0_f64, f64::max);
+    tuples.map(move |t| match t.rho {
+        Some(rho) if largest > 0.0 => rho * share(&t) / largest,
+        _ => 0.0,
+    })
 }
 
 /// Every refused pair of the call in one `Numerical` error, the couplings'
@@ -2063,38 +2352,37 @@ fn sijrs_at_trace<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = 
 
 /// Whether a ket's perturber `t` is one the energy's guard drops: |N| ≤
 /// 1e-14, never a one-function class's.
-fn guarded(read: &Report, t: usize) -> bool {
+fn guarded(read: &Report<impl Deref<Target = [f64]>>, t: usize) -> bool {
     read.eta.is_none() && read.norm[t].abs() <= NUMERICAL_ZERO
 }
 
-/// A ket's amplitudes c at what its walk read: −N / d, d = N Δ + H, or a
-/// one-function class's −1 / (Δ + η); 0 on a guarded perturber.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a double a perturber, as the reverse's own finish"
-)]
-fn amplitudes(read: &Report) -> Vec<f64> {
-    (0..read.norm.len())
-        .map(|t| match read.eta {
+/// A ket's amplitudes c at what its walk read into `out`: −N / d, d = N Δ
+/// + H, or a one-function class's −1 / (Δ + η); 0 on a guarded perturber.
+#[debug_requires(out.len() == read.norm.len(), "out is a perturber's row")]
+fn amplitudes_into(read: &Report<impl Deref<Target = [f64]>>, out: &mut [f64]) {
+    for (t, o) in out.iter_mut().enumerate() {
+        *o = match read.eta {
             Some((xy, s)) => -1.0 / (read.delta[t] + xy / s),
             None if guarded(read, t) => 0.0,
             None => {
                 let n = read.norm[t];
                 -n / (n * read.delta[t] + read.h[t])
             }
-        })
-        .collect()
+        };
+    }
 }
 
-/// The amplitudes' tangent at `read` along the reads' derivatives `dot`:
-/// ċ = −Ṅ / d + N ḋ / d², or a one-function class's c² (Δ̇ + η̇).
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a double a perturber, as the reverse's own finish"
-)]
-fn amplitudes_dot(read: &Report, dot: &Report) -> Vec<f64> {
-    (0..read.norm.len())
-        .map(|t| match (read.eta, dot.eta) {
+/// The amplitudes' tangent at `read` along the reads' derivatives `dot`
+/// into `out`: ċ = −Ṅ / d + N ḋ / d², or a one-function class's c² (Δ̇ +
+/// η̇).
+#[debug_requires(out.len() == read.norm.len(), "out is a perturber's row")]
+fn amplitudes_dot_into(
+    read: &Report<impl Deref<Target = [f64]>>,
+    dot: &Report<impl Deref<Target = [f64]>>,
+    out: &mut [f64],
+) {
+    for (t, o) in out.iter_mut().enumerate() {
+        *o = match (read.eta, dot.eta) {
             (Some((xy, s)), Some((xy_dot, s_dot))) => {
                 let eta = xy / s;
                 let c = -1.0 / (read.delta[t] + eta);
@@ -2107,54 +2395,35 @@ fn amplitudes_dot(read: &Report, dot: &Report) -> Vec<f64> {
                 let d_dot = dot.norm[t] * delta + n * dot.delta[t] + dot.h[t];
                 -dot.norm[t] / d + n * d_dot / (d * d)
             }
-        })
-        .collect()
-}
-
-/// A walk's reads that do not move: every derivative zero.
-#[allow(
-    clippy::disallowed_macros,
-    reason = "a double a perturber, as the reverse's own finish"
-)]
-fn still(read: &Report) -> Report {
-    let count = read.norm.len();
-    Report {
-        norm: vec![0.0; count],
-        h: vec![0.0; count],
-        delta: vec![0.0; count],
-        eta: read.eta.map(|_| (0.0, 0.0)),
+        };
     }
 }
 
-/// The reads' derivatives along the line, from the shifted passes' reads
-/// `rungs` ([`LINE`]'s order, + then −) at the step `s`, by the exact
-/// weights; `Numerical` when a rung read another count or form.
-#[allow(
-    clippy::disallowed_macros,
-    reason = "a double a perturber, as the reverse's own finish"
-)]
-fn derivative(class: Class, read: &Report, rungs: &[Report], s: f64) -> Result<Report> {
-    let count = read.norm.len();
-    let mut dot = still(read);
+/// The reads' derivatives along the line into `dot`, from the shifted
+/// passes' reads `rungs` ([`LINE`]'s order, + then −) at the step `s`, by
+/// the exact weights, `dot`'s rows zeroed first and its ⟨X, Y⟩˙ and ⟨Y,
+/// Y⟩˙ where `read` has them; `Numerical` when a rung read another form.
+fn derivative_into(
+    class: Class,
+    read: &Report<impl Deref<Target = [f64]>>,
+    rungs: &[Report<impl Deref<Target = [f64]>>],
+    s: f64,
+    dot: &mut Report<impl DerefMut<Target = [f64]>>,
+) -> Status {
+    for row in [&mut dot.norm, &mut dot.h, &mut dot.delta] {
+        row.fill(0.0);
+    }
+    dot.eta = read.eta.map(|_| (0.0, 0.0));
     for ((k, weight), pair) in LINE.iter().zip(rungs.chunks(2)) {
         for (sign, r) in [1.0, -1.0].iter().zip(pair) {
             let coefficient = sign * weight / (2.0 * k * s);
-            if r.norm.len() != count || r.eta.is_some() != read.eta.is_some() {
+            if r.eta.is_some() != read.eta.is_some() {
                 return Err(Error::numerical(format!(
-                    "{WHO}: the {class:?} walk at the rung {:e} read {} perturbers{} where the \
-                     base point read {count}{}",
+                    "{WHO}: the {class:?} walk at the rung {:e} read {}one function where the \
+                     base point read {}",
                     sign * k * s,
-                    r.norm.len(),
-                    if r.eta.is_some() {
-                        " as one function"
-                    } else {
-                        ""
-                    },
-                    if read.eta.is_some() {
-                        " as one function"
-                    } else {
-                        ""
-                    },
+                    if r.eta.is_some() { "" } else { "no " },
+                    if read.eta.is_some() { "one" } else { "none" },
                 )));
             }
             for (to, from) in [
@@ -2162,7 +2431,7 @@ fn derivative(class: Class, read: &Report, rungs: &[Report], s: f64) -> Result<R
                 (&mut dot.h, &r.h),
                 (&mut dot.delta, &r.delta),
             ] {
-                for (d, x) in to.iter_mut().zip(from) {
+                for (d, x) in to.iter_mut().zip(from.iter()) {
                     *d += coefficient * x;
                 }
             }
@@ -2172,39 +2441,7 @@ fn derivative(class: Class, read: &Report, rungs: &[Report], s: f64) -> Result<R
             }
         }
     }
-    Ok(dot)
-}
-
-/// A transition's T second table along the line, the seven-point second
-/// difference `(Σ_k w_k (A(k s) + A(−k s)) − 490 A(0)) / 180 s²`, `w =
-/// (270, −27, 2)`, of its reads `at` at the point and `rungs` at the six
-/// shifted ones ([`LINE`]'s order, + then −): exact for A of degree at
-/// most seven, as a ket's N and H second tables, which are
-/// [`super::sc_hvp`]'s lines' ("Empty perturbers").
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a double a perturber, as the reverse's own finish"
-)]
-fn second<'a>(at: &[f64], rungs: impl IntoIterator<Item = &'a [f64]>, s: f64) -> Vec<f64> {
-    const W: [f64; 3] = [270.0, -27.0, 2.0];
-    let mut out: Vec<f64> = at.iter().map(|x| -490.0 * x).collect();
-    for (r, rung) in rungs.into_iter().enumerate() {
-        for (o, x) in out.iter_mut().zip(rung) {
-            *o += W[r / 2] * x;
-        }
-    }
-    out.iter_mut().for_each(|o| *o /= 180.0 * s * s);
-    out
-}
-
-/// A perturber's ray's limit along a direction: T̄ = −1 / (Δ + η) at η =
-/// H^uu / N^uu, and its second tables.
-#[derive(Clone, Copy)]
-struct Ray {
-    tbar: f64,
-    eta: f64,
-    nuu: f64,
-    huu: f64,
+    Ok(())
 }
 
 /// The empty perturbers a direction populates on one ket (the module's
@@ -2212,79 +2449,85 @@ struct Ray {
 /// scale, the larger of its largest |N^uu| and its largest |N| over (8
 /// s)², over the ket's finished classes `finished`, their reads `reads`
 /// and second tables `seconds` (N's, H's) at the step `s`. It returns the
-/// ket's report, its scale 0 when nothing is empty, and per class each
-/// perturber's ray's limit, `None` where it is not populated.
-#[allow(
-    clippy::disallowed_macros,
-    reason = "a limit a perturber, as the reverse's own finish"
-)]
-fn populated(
-    reads: &[Report],
-    seconds: &[(Vec<f64>, Vec<f64>)],
+/// ket's report, its scale 0 when nothing is empty, and writes per class
+/// each populated perturber's ray's limit into `rays`, T̄ = −1 / (Δ + η)
+/// at η = H^uu / N^uu, η, N^uu and H^uu, leaving the rest as given (zero
+/// from the lender: a populated perturber's N^uu is above zero).
+fn populated_into<B: Deref<Target = [f64]>, C: DerefMut<Target = [f64]>>(
+    reads: &[Report<B>],
+    seconds: &[[B; 2]],
     s: f64,
     finished: &[Class],
-) -> (EmptyReport, Vec<Vec<Option<Ray>>>) {
+    rays: &mut [[C; 4]],
+) -> EmptyReport {
     let mut report = EmptyReport::default();
-    let mut rays: Vec<Vec<Option<Ray>>> = reads.iter().map(|r| vec![None; r.norm.len()]).collect();
     if !reads
         .iter()
         .any(|r| (0..r.norm.len()).any(|t| guarded(r, t)))
     {
-        return (report, rays);
+        return report;
     }
     let largest = reads
         .iter()
-        .flat_map(|r| &r.norm)
+        .flat_map(|r| r.norm.iter())
         .fold(0.0_f64, |m, x| m.max(x.abs()));
     report.scale = seconds
         .iter()
-        .flat_map(|(n, _)| n)
+        .flat_map(|[n, _]| n.iter())
         .fold(largest / (64.0 * s * s), |m, x| m.max(x.abs()));
-    for (((read, (nuu, huu)), class), rays) in
-        reads.iter().zip(seconds).zip(finished).zip(&mut rays)
+    for (((read, [nuu, huu]), class), [tbar, eta_at, nuu_at, huu_at]) in
+        reads.iter().zip(seconds).zip(finished).zip(rays)
     {
         let at = Class::ALL.iter().position(|c| c == class).unwrap_or(0);
-        for (t, ray) in rays.iter_mut().enumerate() {
+        for t in 0..read.norm.len() {
             if guarded(read, t) && nuu[t] > POPULATED * report.scale {
                 report.populated[at].push(t);
                 report.population = report.population.max(nuu[t]);
                 let eta = huu[t] / nuu[t];
-                *ray = Some(Ray {
-                    tbar: -1.0 / (read.delta[t] + eta),
-                    eta,
-                    nuu: nuu[t],
-                    huu: huu[t],
-                });
+                tbar[t] = -1.0 / (read.delta[t] + eta);
+                eta_at[t] = eta;
+                nuu_at[t] = nuu[t];
+                huu_at[t] = huu[t];
             }
         }
     }
-    (report, rays)
+    report
 }
 
 /// A ket's multipliers on its own tables, in the amplitudes' order, and a
 /// one-function class's block coefficients (a, b), as [`Seed::Fixed`]
-/// takes them.
-struct Fixed {
-    p: Vec<f64>,
-    q: Vec<f64>,
-    r: Vec<f64>,
+/// takes them, its rows `B`'s.
+struct Fixed<B> {
+    p: B,
+    q: B,
+    r: B,
     eta: (f64, f64),
 }
 
-impl Fixed {
+impl<B: DerefMut<Target = [f64]>> Fixed<B> {
     /// At what the ket's walk read, its amplitudes `c`, τ and its own
-    /// weight `w` (the module's "One finish for every coupling"); zero on a
-    /// guarded perturber.
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "a double a perturber, as the reverse's own finish"
+    /// weight `w` (the module's "One finish for every coupling"), in the
+    /// rows `[p, q, r]`, each overwritten; zero on a guarded perturber.
+    #[debug_requires(
+        rows.iter().all(|r| r.len() == read.norm.len()),
+        "each row is a perturber's"
     )]
-    fn at(read: &Report, c: &[f64], tau: &[f64], w: f64) -> Fixed {
+    fn at(
+        read: &Report<impl Deref<Target = [f64]>>,
+        c: &[f64],
+        tau: &[f64],
+        w: f64,
+        rows: [B; 3],
+    ) -> Fixed<B> {
         let count = read.norm.len();
+        let [mut p, mut q, mut r] = rows;
+        for row in [&mut p, &mut q, &mut r] {
+            row.fill(0.0);
+        }
         let mut f = Fixed {
-            p: vec![0.0; count],
-            q: vec![0.0; count],
-            r: vec![0.0; count],
+            p,
+            q,
+            r,
             eta: (0.0, 0.0),
         };
         if let Some((xy, s)) = read.eta {
@@ -2310,22 +2553,35 @@ impl Fixed {
 
     /// The multipliers' tangent at the reads `read` along their
     /// derivatives `dot`, the amplitudes and their tangent `c`, τ and τ̇ and
-    /// the ket's own weight `w` (the module's "The two terms").
+    /// the ket's own weight `w` (the module's "The two terms"), in the rows
+    /// `[p, q, r]`, each overwritten.
+    #[debug_requires(
+        rows.iter().all(|r| r.len() == read.norm.len()),
+        "each row is a perturber's"
+    )]
     #[allow(
-        clippy::disallowed_macros,
-        reason = "a double a perturber, as the reverse's own finish"
+        clippy::type_complexity,
+        reason = "the reads, the amplitudes and τ, each with its tangent"
     )]
     fn tangent(
-        (read, dot): (&Report, &Report),
+        (read, dot): (
+            &Report<impl Deref<Target = [f64]>>,
+            &Report<impl Deref<Target = [f64]>>,
+        ),
         (c, c_dot): (&[f64], &[f64]),
         (tau, tau_dot): (&[f64], &[f64]),
         w: f64,
-    ) -> Fixed {
+        rows: [B; 3],
+    ) -> Fixed<B> {
         let count = read.norm.len();
+        let [mut p, mut q, mut r] = rows;
+        for row in [&mut p, &mut q, &mut r] {
+            row.fill(0.0);
+        }
         let mut f = Fixed {
-            p: vec![0.0; count],
-            q: vec![0.0; count],
-            r: vec![0.0; count],
+            p,
+            q,
+            r,
             eta: (0.0, 0.0),
         };
         if let (Some((xy, s)), Some((xy_dot, s_dot))) = (read.eta, dot.eta) {
@@ -2411,16 +2667,20 @@ mod tests {
             nuv: 0.1,
             huv: 0.05,
         };
-        let scores = coupling_scores(&[
-            KEPT,
-            empty(&proportional, (0.3, 0.6)),
-            empty(&generic, (0.0, 0.0)),
-            empty(&generic, (0.25, -0.1)),
-        ]);
+        let scores: Vec<f64> = coupling_scores(
+            [
+                KEPT,
+                empty(&proportional, (0.3, 0.6)),
+                empty(&generic, (0.0, 0.0)),
+                empty(&generic, (0.25, -0.1)),
+            ]
+            .into_iter(),
+        )
+        .collect();
         assert_eq!(scores[..3], [0.0; 3], "{scores:?}");
         assert!(scores[3] > 0.1, "{scores:?}");
         assert_eq!(
-            coupling_scores(&[empty(&generic, (0.0, 0.0))]),
+            coupling_scores([empty(&generic, (0.0, 0.0))].into_iter()).collect::<Vec<_>>(),
             [0.0],
             "a coupling with no first order scores nothing"
         );

@@ -864,8 +864,6 @@ pub(super) struct Score {
     pub(super) rho: f64,
     /// ρ_τ weighted by the perturber's share of the pair's Hessian over S.
     pub(super) weighted: f64,
-    /// The pair's mean η, ½ (η_u + η_v).
-    pub(super) eta: f64,
     /// The partner's own η_v = H^vv / N^vv.
     pub(super) eta_v: f64,
 }
@@ -947,13 +945,12 @@ pub(super) fn partner_scores<
     Ok(moved.then(|| {
         scores
             .iter()
-            .map(|[both, rho, weighted, eta, eta_v]| {
+            .map(|[both, rho, weighted, _, eta_v]| {
                 (0..both.len())
                     .map(|t| {
                         (both[t] != 0.0).then(|| Score {
                             rho: rho[t],
                             weighted: weighted[t],
-                            eta: eta[t],
                             eta_v: eta_v[t],
                         })
                     })
@@ -966,7 +963,8 @@ pub(super) fn partner_scores<
 /// [`partner_scores`] over the caller's rows, each class's perturbers long
 /// ([`perturbers`]), one set a line: `tables`, partner v's second tables
 /// N^vv and H^vv and (u + v)'s; `scores`, where both populate a perturber
-/// 1 and its [`Score`]'s ρ_τ, weighted ρ_τ, mean η and η_v, else 0 and
+/// 1, its [`Score`]'s ρ_τ and weighted ρ_τ, the pair's mean η, ½ (η_u +
+/// η_v), and η_v, else 0 and
 /// the rest unspecified; and `rung`, each rung's reads, [`LINE`]'s order,
 /// rows of the longest class's at least. It returns whether the partner
 /// moves the walk's inputs, the rows unwritten where it does not.
@@ -2191,7 +2189,7 @@ mod tests {
         });
         assert!(moved, "the partner moves the point");
         let mut scored = 0;
-        for (((class, _), got), [flag, rho, weighted, eta, eta_v]) in
+        for (((class, _), got), [flag, rho, weighted, _, eta_v]) in
             lines.iter().zip(&scores).zip(&score_rows)
         {
             for (t, score) in got.iter().enumerate() {
@@ -2200,8 +2198,8 @@ mod tests {
                         scored += 1;
                         assert_eq!(flag[t], 1.0, "{class:?} perturber {t} is scored");
                         assert_eq!(
-                            [rho[t], weighted[t], eta[t], eta_v[t]].map(f64::to_bits),
-                            [sc.rho, sc.weighted, sc.eta, sc.eta_v].map(f64::to_bits),
+                            [rho[t], weighted[t], eta_v[t]].map(f64::to_bits),
+                            [sc.rho, sc.weighted, sc.eta_v].map(f64::to_bits),
                             "{class:?} perturber {t}'s score"
                         );
                     }
