@@ -52,6 +52,7 @@ use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response, ResponseCounts};
 use fb_mcscf::zvector::{BlockSpans, BlockTenants, Lambda, response_tolerance_for};
 
 pub mod batched;
+pub mod carried;
 pub mod coupled;
 pub mod inner_block;
 pub mod path;
