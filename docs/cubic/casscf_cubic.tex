@@ -1,0 +1,641 @@
+% casscf_cubic.tex -- the third nuclear derivative of the DF-CASSCF
+% energy: one root, state-specific or of a state average at fixed or
+% dynamic weights, any spin. The derivation behind docs/casscf_cubic.md,
+% which cites its equations by label without the prefix (eq. master, eq.
+% zx) and holds the steps, stores and bars. It builds on
+% docs/casscf_hessian.md (the Hessian's parameters, Lagrangian and CP
+% columns), docs/casscf_gradient.md (the functional and the Z-vector) and
+% cubic.tex beside it (the DF-RHF cubic, whose 2n+1 argument and four
+% groups this follows).
+%
+% tests/pytest/test_casscf_cubic_formula.py evaluates the equations marked
+% (checked) on random models against differences.
+%
+% Build: pdflatex casscf_cubic.tex, twice (cross-references).
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\eps}{\varepsilon}
+\newcommand{\ip}[2]{\langle #1,#2\rangle}
+\newcommand{\acomm}[2]{\{#1,#2\}}
+\newcommand{\sym}{\operatorname{sym}}
+\newcommand{\Lag}{\mathcal L}
+\newcommand{\En}{\mathcal E}
+\newcommand{\D}{\mathsf D}
+\newcommand{\cA}{\mathcal A}
+\newcommand{\cT}{\mathcal T}
+\newcommand{\cQ}{\mathcal Q}
+\newcommand{\cW}{\mathcal W}
+\newcommand{\bH}{\mathbb H}
+\newcommand{\dd}{\mathfrak d}
+\newcommand{\splits}{\sum_{(xy|z)}}
+\newcommand{\perms}{\sum_{\mathrm{perm}}}
+
+\title{The CASSCF third nuclear derivative\\
+\large design notes: the equations, state-specific, state-averaged and
+dynamically weighted}
+\author{free-breakfast design notes}
+\date{22 December 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+The third nuclear derivative $E_I^{xyz}$ of one root of a density-fitted
+CASSCF, from first-order responses alone. A state-specific root is
+variational in every parameter, so Wigner's $2n+1$ rule gives the cubic
+from the Hessian's CP columns $\lambda^x$ and nothing else. A state
+average's root is the stationary point of the gradient's Lagrangian
+$E_I+z\cdot F$, and the same rule over $(\lambda,z)$ needs one thing the
+Hessian never formed: the multiplier's first-order response $z^x$, $3
+N_{\mathrm{atom}}$ more solves on the operator the Hessian already
+inverts. Everything else is a derivative of one polynomial, the energy
+as a function of the integrals, the orbital transformation and the CI
+vectors, along a path that is first order in the parameters: it is
+written once, as a sum over set partitions, and then read term by term
+in the Hessian's objects. New past the Hessian are the third-derivative
+integrals, the connection's third order, the fourth derivative of the
+energy in the parameters along $z$, the weights' third derivative, and
+the equal-weight roots' third-order mixing.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Scope and notation}\label{sec:notation}
+
+The cases are one formula read four ways:
+\begin{center}
+\begin{tabular}{@{}p{0.24\textwidth}p{0.34\textwidth}p{0.34\textwidth}@{}}
+\toprule
+Case & Stationary function & First-order quantities\\
+\midrule
+state-specific & $E(x,\lambda)$ & $\lambda^x$\\
+state average, fixed weights & $\Lag=E_I+z\cdot F$ & $\lambda^x$, $z^x$,
+ and $\varphi^x$ of each equal-weight pair\\
+dynamic weights & $\Lag=E_I+z\cdot F$, $F=\sum_rw_r(E)\nabla E_r$ &
+ $\lambda^x$, $z^x$\\
+closed or open shell & either & the CI sector alone differs
+ (section~\ref{sec:spin})\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Conventions are the Hessian's (\texttt{docs/casscf\_hessian.md},
+``Conventions''). Core orbitals $i,j$, active $t,u,v,w$, virtual $a$, any
+MO $p,q,k,l$, AOs $m,n$, aux functions $P,Q$. Roots are $r,s,s',s''$ and
+the root differentiated is $I$. Coordinates $x,y,z$ each name one
+Cartesian component of one nucleus, $n=3N_{\mathrm{atom}}$ of them; the
+multiplier $z$ (no index) is never a coordinate, and $z^z$ is its
+response to the coordinate $z$. $\splits f(x,y;z)=f(y,z;x)+f(x,z;y)+f(x,y;z)$
+is the sum over the three splits of $(x,y,z)$ into a pair and a single,
+$\perms$ the sum over the six orderings,
+$\ip AB=\sum_{pq}A_{pq}B_{pq}$, $\acomm AB=AB+BA$, $\sym A=\tfrac12(A+A^\top)$
+and
+\begin{equation}
+\sym(A_1,\dots,A_k)=\frac1{k!}\sum_{\sigma\in S_k}A_{\sigma(1)}\cdots A_{\sigma(k)}.
+\end{equation}
+All matrices are in the MO basis of the converged orbitals $C$ at the
+reference geometry, every MO. An integral's derivative at fixed $C$, a
+\emph{skeleton} derivative, carries its indices in parentheses:
+$h^{(xy)}=C^\top(\partial^2h/\partial x\partial y)C$, and $S^x$, $S^{xy}$,
+$S^{xyz}$ are the overlap's.
+
+%======================================================================
+\section{The energy as one polynomial}\label{sec:energy}
+
+\paragraph{Three factors.} For integrals $I=(h,(pq|kl),V_{nn})$ in the MO
+basis, a transformation $X$ of the orbitals (columns of $CX$) and two CI
+vectors, let
+\begin{equation}\label{eq:energy}
+\En(I;X;c,c')=\ip{c}{c'}\,\bigl(V_{nn}+E_{cc}[I\circ X]\bigr)
+ +\sum_{tu}h^{\mathrm{eff}}_{tu}[I\circ X]\,\gamma^{cc'}_{tu}
+ +\tfrac12\sum_{tuvw}(tu|vw)[I\circ X]\,\Gamma^{cc'}_{tuvw},
+\end{equation}
+$I\circ X$ the integrals with every index transformed by $X$
+($h\to X^\top hX$), $E_{cc}$ and $h^{\mathrm{eff}}$ the core's energy and
+field, $\gamma^{cc'}$ and $\Gamma^{cc'}$ the symmetrized spin-summed
+transition RDMs. $\En$ is linear in $I$, a polynomial of degree four in
+$X$, and bilinear in $(c,c')$. Root $r$'s energy is $E_r=\En(I;X;c_r,c_r)$
+and the coupling of two orthonormal roots $H_{rs}=\En(I;X;c_r,c_s)$.
+Over the densities of every MO, $D$ and $\Gamma$
+($D=2\omega\cdot1_{\mathrm{core}}\oplus\gamma$, $\omega=\ip c{c'}$, and
+the 2-RDM built from $\omega$, the core and $\gamma$, $\Gamma$), it is
+\begin{equation}\label{eq:lin}
+\En=\omega V_{nn}+\ip hD+\tfrac12\sum_{pqkl}(pq|kl)\,\Gamma_{pqkl}
+ =:\ip I{\dd},\qquad\dd=(D,\Gamma,\omega),
+\end{equation}
+the gradient's functional $E_\omega(\gamma,\Gamma)$.
+
+\paragraph{Its derivatives in $X$.} $\En^{(k)}[I;a_1,\dots,a_k]$ is the
+$k$-th derivative at $X=1$ along the matrices $a_1,\dots,a_k$: the energy
+at the integrals with $a_1,\dots,a_k$ each on a different index, summed
+over every ordered choice of positions; zero past $k=4$ (past $k=2$ for
+$h$). The first is the generalized Fock matrix and the second the
+Hessian's $E^{(2)}$:
+\begin{equation}\label{eq:fock}
+\En^{(1)}[I;a]=2\ip{F[I]}{a},\qquad
+F_{pq}=\sum_kh_{pk}D_{kq}+\sum_{kll'}(pk|ll')\,\Gamma_{qkll'} ,
+\end{equation}
+both taken at any density $\dd$, written $F[I;\dd]$ where it is not the
+root's.
+
+\paragraph{The parameters and the path.} $\lambda$ is the Hessian's: the
+packed orbital pairs, an antisymmetric $K$; each root's rotation into the
+complement of the roots, and $\Theta_{rs}$ for each rotating pair, together
+an antisymmetric generator $\Omega$ on the CI space. At a geometry $x$
+\begin{equation}\label{eq:path}
+X=N(x)\,e^{K},\quad N=\bigl(C^\top S(x)\,C\bigr)^{-1/2},\qquad
+c_r=V\,e^{\Omega}e_r,\qquad E_r(x,\lambda)=\En\bigl(I(x);N(x)e^{K};c_r,c_r\bigr),
+\end{equation}
+the connection first and the rotation second, $I(x)$ the skeleton
+integrals. With $q_r$ root $r$'s part off the roots and $\vartheta_{sr}=
+-\vartheta_{rs}$ its part along root $s$,
+\begin{equation}\label{eq:omega}
+\Omega=\sum_r\bigl(q_rc_r^\top-c_rq_r^\top\bigr)+\sum_{rs}\vartheta_{sr}\,c_sc_r^\top,
+\qquad\Omega\,c_r=q_r+\sum_s\vartheta_{sr}c_s .
+\end{equation}
+
+\paragraph{Jets.} Everything below is a derivative along a path
+$\delta\mapsto(I,X,c_r)(\delta)$. For a set $B$ of derivative indices,
+$I^{(B)}$ is the skeleton derivative and
+\begin{align}
+X^{B}&=\sum_{B'\subseteq B}\tau^{B'}\,(e^{K})^{B\setminus B'},\qquad
+(e^{K})^{B}=\sum_{\pi\in\mathrm{Part}(B)}\sym\bigl(K^{\pi_1},\dots,K^{\pi_{|\pi|}}\bigr),
+\qquad c_r^{B}=(e^{\Omega})^{B}c_r,\label{eq:jets}
+\end{align}
+$\tau^{B}$ the connection's derivatives ($\tau^{\emptyset}=1$), $K^{B}$
+and $\Omega^{B}$ the generators', $\mathrm{Part}(B)$ the set partitions
+of $B$. From $N=1-\tfrac12A+\tfrac38A^2-\tfrac5{16}A^3$, $A=C^\top SC-1$:
+\begin{align}
+\tau^{x}&=-\tfrac12S^{x},\qquad
+\tau^{xy}=-\tfrac12S^{xy}+\tfrac38\acomm{S^x}{S^y},\label{eq:tau2}\\
+\tau^{xyz}&=-\tfrac12S^{xyz}+\tfrac38\splits\acomm{S^{xy}}{S^z}
+ -\tfrac5{16}\perms S^xS^yS^z .\label{eq:tau3}
+\end{align}
+Along a path linear in the generator, $K=\sum_xK^x\delta_x$,
+\begin{equation}
+(e^K)^x=K^x,\quad(e^K)^{xy}=\tfrac12\acomm{K^x}{K^y},\quad
+(e^K)^{xyz}=\tfrac16\perms K^xK^yK^z,
+\end{equation}
+and the same for $c_r^{x}=\Omega^xc_r$, $c_r^{xy}=\tfrac12\acomm{\Omega^x}
+{\Omega^y}c_r$, $c_r^{xyz}$.
+
+\paragraph{The master formula.} For an index set $\mathcal N$, with
+$\D_{\mathcal N}$ the derivative along the path,
+\begin{equation}\label{eq:master}
+\boxed{\;
+\D_{\mathcal N}E_r=\sum_{\mathcal N=S\sqcup B\sqcup B'\sqcup P}\;
+ \sum_{\pi\in\mathrm{Part}(P)}
+ \En^{(|\pi|)}\bigl[I^{(S)};X^{\pi_1},\dots,X^{\pi_{|\pi|}};c_r^{B},c_r^{B'}\bigr]\;}
+\end{equation}
+over every way to give each index to the integrals ($S$), the bra ($B$),
+the ket ($B'$) or the transformation ($P$), any of them empty. It is the
+product rule over $\En$'s factors with Fa\`a di Bruno's formula for the
+polynomial in $X$, and it is exact. Every quantity of these notes is
+\eqref{eq:master} at some $\mathcal N$ and some jets; nothing else is
+differentiated.
+
+%======================================================================
+\section{The fit}\label{sec:fit}
+
+$(pq|kl)=T_{pq}^\top M^{-1}T_{kl}$, $T_P=(mn|P)$ and $M=(P|Q)$ in the MO
+basis at fixed $C$, $c_{pq}=M^{-1}T_{pq}$. The fit coefficients depend on
+the geometry alone, and the fitted integral is stationary in them:
+$c_{pq}\!\cdot\!T_{kl}+T_{pq}\!\cdot\!c_{kl}-c_{pq}^\top Mc_{kl}$ misses
+$(pq|kl)$ by $-\,\delta c_{pq}^\top M\,\delta c_{kl}$. So the integral's
+third derivative needs the coefficients to first order only (the fit's
+own $2n+1$), with
+\begin{equation}
+c^x_{pq}=M^{-1}\bigl(T^x_{pq}-M^xc_{pq}\bigr),\qquad
+\rho^{xy}_{pq}=T^{xy}_{pq}-M^{xy}c_{pq},
+\end{equation}
+$c^x=L^{-\top}r^x$ of the Hessian's whole-response gauge $r^x$:
+\begin{align}
+(pq|kl)^{(x)}&=c_{pq}\!\cdot\!T^x_{kl}+T^x_{pq}\!\cdot\!c_{kl}-c_{pq}^\top M^xc_{kl},\\
+(pq|kl)^{(xy)}&=c_{pq}\!\cdot\!T^{xy}_{kl}+T^{xy}_{pq}\!\cdot\!c_{kl}-c_{pq}^\top M^{xy}c_{kl}
+ +c^{x\top}_{pq}Mc^y_{kl}+c^{y\top}_{pq}Mc^x_{kl},\\
+(pq|kl)^{(xyz)}&=c_{pq}\!\cdot\!T^{xyz}_{kl}+T^{xyz}_{pq}\!\cdot\!c_{kl}-c_{pq}^\top M^{xyz}c_{kl}\notag\\
+ &\quad+\splits\Bigl[c^z_{pq}\!\cdot\!\rho^{xy}_{kl}+\rho^{xy}_{pq}\!\cdot\!c^z_{kl}
+ -c^{x\top}_{pq}M^zc^y_{kl}-c^{y\top}_{pq}M^zc^x_{kl}\Bigr].\label{eq:fit3}
+\end{align}
+The second is the Hessian's explicit pass and cross term; the third is
+new (checked). No second-order fit response and no second-derivative
+store uncontracted in $P$ appears. Against a density,
+\begin{equation}\label{eq:stores}
+\Gamma_{P,kl}=\sum_{pq}\Gamma_{pqkl}\,c^P_{pq},\qquad
+W_{PQ}=-\tfrac12\sum\Gamma_{pqkl}\,c^P_{pq}c^Q_{kl}
+\end{equation}
+are the gradient's store and metric weight, and with their derivatives
+along the fit,
+\begin{equation}
+\Gamma^{(z)}_{P,kl}=\sum_{pq}\Gamma_{pqkl}\,c^{z,P}_{pq},\quad
+W^{(z)}_{PQ}=-\sum\Gamma_{pqkl}\,c^{z,P}_{pq}c^Q_{kl},\quad
+W^{(x,y)}_{PQ}=-\sum\Gamma_{pqkl}\,c^{x,P}_{pq}c^{y,Q}_{kl}
+\end{equation}
+(each symmetrized in $PQ$ by the symmetric $M$ it meets), the
+two-electron energy at the skeleton third derivative is
+\begin{multline}\label{eq:skel3}
+\tfrac12\sum\Gamma_{pqkl}(pq|kl)^{(xyz)}=
+ \sum_P\ip{\Gamma_P}{T_P^{xyz}}+\ip{W}{M^{xyz}}\\
+ +\splits\Bigl[\sum_P\ip{\Gamma^{(z)}_P}{T^{xy}_P}+\ip{W^{(z)}}{M^{xy}}
+ +\ip{W^{(x,y)}}{M^{z}}\Bigr].
+\end{multline}
+$\ip{W^{(x,y)}}{M^z}=-\sum\Gamma_{pqkl}\,r^x_{pq}\!\cdot\!\bar M^z r^y_{kl}$,
+$\bar M^z=L^{-1}M^zL^{-\top}$: the Hessian's cross term with the metric's
+derivative between the two sides.
+
+%======================================================================
+\section{The \texorpdfstring{$2n+1$}{2n+1} rule}\label{sec:rule}
+
+Let $\Lag(x;\theta)$ be stationary in every parameter $\theta$ along
+$\theta^*(x)$ and $E(x)=\Lag(x;\theta^*(x))$. With
+$\theta^*(\delta)=\theta_1(\delta)+\eta(\delta)$, $\theta_1$ the part
+linear in the displacement and $\eta=O(\delta^2)$,
+\begin{equation}
+\Lag(\delta;\theta_1)=E-\partial_\theta\Lag\cdot\eta+\tfrac12\eta^\top
+ \Lag_{\theta\theta}\eta+\dots=E+O(\delta^4),
+\end{equation}
+so $E^{xyz}$ is the third derivative of $\Lag$ along the first-order
+path, exactly. $\Lag$ need not be a minimum, only stationary, and any
+chart of the parameters whose first order is $\theta^x$ gives the same
+sum: the split into terms depends on the chart, the total does not.
+
+\paragraph{State-specific.} $\Lag=E$, $\theta=\lambda$, stationary by the
+CASSCF. The path is the Hessian's CP columns,
+\begin{equation}\label{eq:cp}
+A\,\lambda^x=-\partial_xg,\qquad K=\sum_xK^x\delta_x,\quad
+\Omega=\sum_x\Omega^x\delta_x,
+\end{equation}
+$K^x$ and $\Omega^x$ the orbital and CI parts of $\lambda^x$, and
+\begin{equation}\label{eq:ss}
+E^{xyz}=\D_{xyz}E .
+\end{equation}
+
+\paragraph{A state average's root.} $\Lag=E_I+z\cdot F$,
+$F=\sum_rw_r\nabla_\lambda E_r$ ($w_r>0$; a root of weight zero is no row
+of $A$), $\theta=(\lambda,z)$: stationary in $z$ by the CASSCF ($F=0$)
+and in $\lambda$ by the Z-vector ($A\,z=-g_I$).
+$z\cdot F$ is the derivative of the averaged energy along $z$, so with one
+more formal variable $\eps$ the Lagrangian along the first-order path
+$(\lambda^x,z^x)$ is
+\begin{equation}\label{eq:bilinear}
+\Lag(\delta)=E_I(\delta)+\partial_\eps E_{\mathrm{SA}}(\delta,\eps)\big|_{0},
+\qquad\lambda(\delta,\eps)=\sum_x(\lambda^x+\eps z^x)\,\delta_x+\eps z,
+\end{equation}
+a path whose generators have $K^x$, $K^\eps=K_z$ and one second
+derivative, $K^{x\eps}=K_{z^x}$ (the same for $\Omega$), and no other. So
+\begin{equation}\label{eq:sa}
+\boxed{\;E_I^{xyz}=\D_{xyz}E_I+\sum_rw_r\,\D_{xyz\eps}E_r\;}
+\end{equation}
+at fixed weights: \eqref{eq:master} at three and at four indices, the jets
+of \eqref{eq:jets} with
+\begin{align}
+(e^K)^{x\eps}&=K_{z^x}+\tfrac12\acomm{K^x}{K_z},\qquad
+(e^K)^{xy\eps}=\tfrac12\acomm{K_{z^x}}{K^y}+\tfrac12\acomm{K_{z^y}}{K^x}
+ +\sym(K^x,K^y,K_z),\\
+(e^K)^{xyz\eps}&=\splits\sym(K_{z^z},K^x,K^y)+\sym(K^x,K^y,K^z,K_z).
+\end{align}
+$\eps$ never falls on the integrals ($I^{(\eps)}=0$, $\tau^{\eps}=0$).
+$z$'s CI part is unweighted, in the gradient's coordinates
+(\texttt{docs/casscf\_gradient.md}, ``The state-averaged Lagrangian'').
+
+\paragraph{The new solve.} $z^x$ is the total derivative of the
+$\lambda$ stationarity, $\partial_\lambda\Lag=0$:
+\begin{equation}\label{eq:zx}
+\boxed{\;A\,z^x=-b^x,\qquad b^x=\Lag_{\lambda x}+\Lag_{\lambda\lambda}\lambda^x
+ =\bigl(G_I^x+A^xz\bigr)+\bigl(\cA_I\lambda^x+\cT(z,\lambda^x,\cdot)\bigr)\;}
+\end{equation}
+in the notation of section~\ref{sec:operators}: the Hessian's
+$\Lag_{x\lambda}$ and $\Lag_{\lambda\lambda}\lambda^x$ as covectors, before
+it contracts them with $\lambda^y$. It is $n$ more columns of the block
+solve that gives $\lambda^x$, on the same operator, with a right-hand
+side the Hessian already forms. In \eqref{eq:bilinear}'s terms,
+$b^x=\nabla_\lambda\bigl(\D_xE_I+\sum_rw_r\D_{x\eps}E_r\bigr)$ at $z^x=0$.
+
+%======================================================================
+\section{The terms in the Hessian's objects}\label{sec:operators}
+
+Fold the connection into the integrals,
+$\tilde I(x)=I(x)\circ N(x)$, so that $E_r=\En(\tilde I(x);e^K;c_r,c_r)$,
+and write a partial at fixed $\lambda$ as the functional at the
+integrals' derivative, as the Hessian does:
+\begin{equation}
+e_r^{B}=E_r[\tilde I^{B}],\quad G_r^{B}=\nabla_\lambda E_r[\tilde I^{B}],\quad
+\cA_r^{B}=\nabla^2_\lambda E_r[\tilde I^{B}],\quad
+\cT_r^{B}=\nabla^3_\lambda E_r[\tilde I^{B}],\quad
+\cQ_r=\nabla^4_\lambda E_r ,
+\end{equation}
+$g_r=G_r^{\emptyset}$, and without a root index the average at the
+weights, $A=\sum_rw_r\cA_r$, $G^{B}=\sum_rw_rG^{B}_r$ and so on.
+$\tilde I^{B}$ is \eqref{eq:master} over the integrals and the connection
+alone:
+\begin{align}
+e^{x}[\dd]&=\ip{I^{(x)}}{\dd}+2\ip{F}{\tau^x},\\
+e^{xy}[\dd]&=\ip{I^{(xy)}}{\dd}+2\ip{F[I^{(x)}]}{\tau^y}+2\ip{F[I^{(y)}]}{\tau^x}
+ +2\ip F{\tau^{xy}}+\En^{(2)}[I;\tau^x,\tau^y],\label{eq:exy}\\
+e^{xyz}[\dd]&=\ip{I^{(xyz)}}{\dd}
+ +\splits\Bigl\{2\ip{F[I^{(xy)}]}{\tau^z}+2\ip{F[I^{(z)}]}{\tau^{xy}}
+ +\En^{(2)}[I^{(z)};\tau^x,\tau^y]+\En^{(2)}[I;\tau^{xy},\tau^z]\Bigr\}\notag\\
+ &\quad+2\ip F{\tau^{xyz}}+\En^{(3)}[I;\tau^x,\tau^y,\tau^z],\label{eq:exyz}
+\end{align}
+each at the density $\dd$ it is asked at. \eqref{eq:exy} is the Hessian's
+$E_{xy}$; \eqref{eq:exyz} is new, with
+\begin{equation}
+\ip{I^{(xyz)}}{\dd}=\ip{D}{h^{(xyz)}}+\omega V_{nn}^{xyz}
+ +\text{\eqref{eq:skel3}},
+\end{equation}
+and $2\ip F{\tau^{xyz}}$'s leading part is $-\ip{\cW}{S^{xyz}}$,
+$\cW=\sym F$, the gradient's energy-weighted density.
+
+\paragraph{The path derivatives.} With $\lambda$ linear in $\delta$,
+\begin{align}
+\D_xE_r&=e_r^x+g_r\!\cdot\!\lambda^x,\\
+\D_{xy}E_r&=e_r^{xy}+G_r^x\!\cdot\!\lambda^y+G_r^y\!\cdot\!\lambda^x
+ +\lambda^{x}\!\cdot\!\cA_r\lambda^y,\\
+\D_{xyz}E_r&=e_r^{xyz}+\splits\Bigl[G_r^{xy}\!\cdot\!\lambda^z
+ +\lambda^x\!\cdot\!\cA_r^{z}\lambda^y\Bigr]+\cT_r(\lambda^x,\lambda^y,\lambda^z),
+ \label{eq:d3}
+\end{align}
+and, writing $\mathsf g_r^{B}=\D_B\nabla_\lambda E_r$ for the gradient's,
+\begin{align}
+\mathsf g_r^{x}&=G_r^x+\cA_r\lambda^x,\qquad
+\mathsf g_r^{xy}=G_r^{xy}+\cA_r^x\lambda^y+\cA_r^y\lambda^x+\cT_r(\lambda^x,\lambda^y,\cdot),\\
+\mathsf g_r^{xyz}&=G_r^{xyz}+\splits\Bigl[\cA_r^{xy}\lambda^z+\cT_r^{z}(\lambda^x,\lambda^y,\cdot)\Bigr]
+ +\cQ_r(\lambda^x,\lambda^y,\lambda^z,\cdot),
+\end{align}
+the derivatives with $\eps$, $a_{r,B}=\D_{B\eps}E_r$, are
+\begin{align}
+a_r&=z\!\cdot\!g_r,\qquad a_{r,x}=z\!\cdot\!\mathsf g_r^x+z^x\!\cdot\!g_r,\qquad
+a_{r,xy}=z\!\cdot\!\mathsf g_r^{xy}+z^x\!\cdot\!\mathsf g_r^y+z^y\!\cdot\!\mathsf g_r^x,\label{eq:a2}\\
+a_{r,xyz}&=z\!\cdot\!\mathsf g_r^{xyz}+\splits z^z\!\cdot\!\mathsf g_r^{xy}.\label{eq:a3}
+\end{align}
+
+\paragraph{The state-specific cubic} is \eqref{eq:d3} at the root:
+\begin{equation}\label{eq:ssfull}
+E^{xyz}=e^{xyz}+\splits\Bigl[G^{xy}\!\cdot\!\lambda^z+\lambda^x\!\cdot\!\cA^z\lambda^y\Bigr]
+ +\cT(\lambda^x,\lambda^y,\lambda^z).
+\end{equation}
+
+\paragraph{The state-averaged cubic at fixed weights} is
+\eqref{eq:sa} with \eqref{eq:d3} and \eqref{eq:a3}, in four groups by
+the order of the integrals' derivative (checked):
+\begin{align}
+E_I^{xyz}&=e_I^{xyz}+z\!\cdot\!G^{xyz}\tag{$k=3$}\\
+&\quad+\splits\Bigl[\bigl(G_I^{xy}+A^{xy}z\bigr)\!\cdot\!\lambda^z+G^{xy}\!\cdot\!z^z\Bigr]\tag{$k=2$}\\
+&\quad+\splits\Bigl[\lambda^x\!\cdot\!\bigl(\cA_I^{z}+\cT^{z}(z,\cdot,\cdot)\bigr)\lambda^y
+ +z^x\!\cdot\!A^{z}\lambda^y+z^y\!\cdot\!A^{z}\lambda^x\Bigr]\tag{$k=1$}\\
+&\quad+\cT_I(\lambda^x,\lambda^y,\lambda^z)+\cQ(z,\lambda^x,\lambda^y,\lambda^z)
+ +\splits\cT(z^z,\lambda^x,\lambda^y).\tag{$k=0$}
+\end{align}
+With $z=0$ and $z^x=0$ it is \eqref{eq:ssfull}; a state average of one
+root has $g_I=F=0$, so $z=0$, and $b^x=G^x+A\lambda^x=0$, so $z^x=0$.
+
+\paragraph{Each group by its densities.} $\En$ is linear in the
+densities, so a partial against a parameter vector is the same
+functional at the densities' derivative:
+\begin{align}
+(k=3)&=e^{xyz}\bigl[\dd_I+\dd_z\bigr],\\
+(k=2)&=\splits e^{xy}\bigl[\dd^{z}\bigr],\qquad
+\dd^{z}=\partial_\lambda(\dd_I+\dd_z)\cdot\lambda^z+\dd_{z^z},
+\end{align}
+$\dd_\zeta=\sum_rw_r\,\partial_\lambda\dd_r\cdot\zeta$ the Hessian's
+``$z$'s densities'' at a vector $\zeta$: $K_\zeta\bar D-\bar DK_\zeta$ with
+$K_\zeta$ on every index of $\bar\Gamma$, and the transition RDMs
+$\sum_rw_r(\langle\zeta_r|E|c_r\rangle+\langle c_r|E|\zeta_r\rangle)$,
+$\omega=0$. So $(k=3)$ is \eqref{eq:exyz} at the Lagrangian's relaxed
+density, the gradient's own store and pairs, and $(k=2)$ is the Hessian's
+$E_{xy}$ functional at $n$ first-order densities, each of the relaxed
+density's first-order change along $(\lambda^z,z^z)$; its mixed part
+$\partial_\lambda\dd_z\cdot\lambda^z$ is second order in the parameters,
+by exact polarization as $z_c$'s is. $2\ip{F[I^{(xy)};\dd]}{\tau^z}$ of
+\eqref{eq:exyz} is $\ip{I^{(xy)}}{\dd\circ\tau^z}$, the same explicit
+second-derivative contraction at the one-index transformed density
+$\tau^zD+D\tau^{z\top}$ ($\tau^z$ on every index of $\Gamma$,
+$\omega=0$): it joins $(k=2)$'s explicit pass $\ip{I^{(xy)}}{\dd^z}$ (not
+the connection terms of $e^{xy}[\dd^z]$), which then runs at
+$\dd^z+(\dd_I+\dd_z)\circ\tau^z$ and never needs a Fock matrix at
+second-derivative integrals. The groups $(k=1)$
+and $(k=0)$ stay in the parameter space: products of the operators the
+Hessian has, at the integrals $\tilde I^z$ or $\tilde I$, and the one new
+one, $\cQ$.
+
+\paragraph{The overlap's second derivative.}\label{sec:sxy} In the
+density reading of the state-specific case, $X=Ne^K$ whole on the
+densities, every term at $S^{xyz}$ is $-\ip{\cW}{S^{xyz}}$ and every
+term at $S^{xy}$ is $-\splits\ip{\cW^z}{S^{xy}}$, $\cW(\delta)=
+-\partial\En/\partial\Sigma$ along the path, whose first order is
+(checked)
+\begin{align}\label{eq:wz}
+\cW^z&=\sym\bigl(F^{\{z\}}-F\,K^z\bigr)-\tfrac34\acomm{\cW}{S^z},\\
+F^{\{z\}}&=\tfrac12\,\D_z\frac{\partial\En}{\partial X}
+ =F[I^{(z)}]+\tfrac12\En^{(2)}[I;\tau^z+K^z,\cdot\,]+F[I;\dd^{z}_{\mathrm{CI}}],
+\end{align}
+$F^{\{z\}}$ the generalized Fock matrix's whole first-order change (the
+integrals', the transformation's and the CI's). At no active space it is
+the DF-RHF cubic's $\bar B^zP+P\bar B^{z\top}$.
+
+%======================================================================
+\section{Root rotations}\label{sec:rot}
+
+\paragraph{A rotating pair} (weights apart) is a parameter: $\Theta_{rs}$
+is a row of $\lambda$, of $z$, of $\lambda^x$ and now of $z^x$, and
+$\vartheta^x_{sr}=\Theta^x_{sr}$ in \eqref{eq:omega}. Nothing is added.
+
+\paragraph{An eliminated pair} (equal weights) is no parameter of $F$,
+which is invariant to the rotation $\varphi_{Is}$ of root $I$ into
+root $s$, but $E_I$ depends on it and is stationary in it:
+$\partial E_I/\partial\varphi_{Is}=2H_{Is}=0$. So $\varphi$ joins
+$\theta$, a variational parameter of $E_I$ alone, with
+\begin{equation}\label{eq:phi}
+\varphi^x_{Is}=\frac{\bH^{x}_{Is}}{E_I-E_s},\qquad
+\bH^{x}_{Is}=H_{Is}[\tilde I^x]+\nabla_\lambda H_{Is}\cdot\lambda^x,
+\end{equation}
+the Hessian's mixing angle and relaxed coupling. Let $\bH_{ss'}(\delta)=
+\En(\tilde I(\delta);e^{K(\delta)};c_s(\delta),c_{s'}(\delta))$ be the
+Hamiltonian over the equal-weight block holding $I$ along the
+$\lambda$ path, $\bH^{B}=\D_B\bH$ by \eqref{eq:master} with the bra and
+ket of two roots. $E_I$ is that matrix's eigenvalue, and the third
+order of an eigenvalue from first-order eigenvectors is (checked)
+\begin{multline}\label{eq:elim}
+E_I^{xyz}\mathrel{+}=\splits\sum_{s\ne I}\frac{2\,\bH^{xy}_{Is}\bH^{z}_{Is}}{E_I-E_s}
+ +\perms\Biggl[\sum_{s,s'\ne I}\frac{\bH^{x}_{Is}\bH^{y}_{ss'}\bH^{z}_{s'I}}{(E_I-E_s)(E_I-E_{s'})}
+ -\bH^{x}_{II}\sum_{s\ne I}\frac{\bH^{y}_{Is}\bH^{z}_{sI}}{(E_I-E_s)^2}\Biggr],
+\end{multline}
+$s,s'$ over the block's other roots, beside
+$\D_{xyz}\bH_{II}=\D_{xyz}E_I$ of \eqref{eq:sa}. The stationarity in
+$\lambda$ sees the rotation, so $z^x$'s right-hand side gains
+\begin{equation}\label{eq:bphi}
+b^x\mathrel{+}=2\sum_{s\ne I}\varphi^x_{Is}\,\nabla_\lambda H_{Is},
+\end{equation}
+without which the model misses by a tenth of the cubic. What is new past the
+Hessian's $\bH^x_{Is}$: $\bH^x_{ss'}$ between the block's other roots,
+and $\bH^{xy}_{Is}$, the path's second derivative of the symmetrized
+transition functional, \eqref{eq:d3}'s second line at the transition
+densities, $\omega=0$. Contracted with the angle first,
+$2\sum_s\varphi^z_{Is}\bH^{xy}_{Is}$ is $e^{xy}$ and its response
+terms at the one density $2\sum_s\varphi^z_{Is}\dd_{Is}$, the rotation's
+part of $\dd^z$. Equivalently $\varphi^x$ goes into the generator,
+$\vartheta^x_{sI}=\varphi^x_{Is}$ in \eqref{eq:omega}, in both
+\eqref{eq:sa} and \eqref{eq:zx} (replacing \eqref{eq:bphi}: in $e^\Omega$,
+$\cT(z,\cdot,\cdot)$ couples $\vartheta_{sI}$ to $z_c$ through
+$w_I(E_I-E_s)\vartheta_{sI}\,q_I^\top q_s$), and \eqref{eq:master} gives
+the same total with another split. The Hessian's refusals stand: a
+degenerate pair, a mixing rate past its bound; the gap now enters
+squared.
+
+%======================================================================
+\section{Dynamic weights}\label{sec:dw}
+
+$w_r=w_r(E)$, every pair rotating, $F=\sum_rw_r(E)\,\nabla_\lambda E_r$,
+with $W'_{rs}=\partial w_r/\partial E_s$, $W''_{rss'}$ and the new
+$W'''_{rss's''}$. $F$'s Jacobian is $J=A+G\,W'G^\top$, $G=[g_r]$, and the
+three solves are
+\begin{equation}
+J\,\lambda^x=-\partial_xF,\qquad J^\top z=-g_I,\qquad J^\top z^x=-b^x,
+\end{equation}
+the first two the Hessian's and the gradient's, the third by the
+gradient's Woodbury step on $A^{-1}b^x$: $z^x=z_0^x-Y\,W'^\top
+(1+M\,W'^\top)^{-1}G^\top z_0^x$, $z_0^x=-A^{-1}b^x$, $Y=A^{-1}G$,
+$M=G^\top Y$.
+
+\paragraph{The cubic.} The Lagrangian along the path is $E_I+\sum_r
+w_r(E(\delta))\,a_r(\delta)$, $a_r=\partial_\eps E_r$, so by Leibniz
+(checked)
+\begin{equation}\label{eq:dw}
+\boxed{\;E_I^{xyz}=\D_{xyz}E_I+\sum_r\Bigl[w_r\,a_{r,xyz}
+ +\splits\bigl(w_r^{z}a_{r,xy}+w_r^{xy}a_{r,z}\bigr)+w_r^{xyz}a_r\Bigr]\;}
+\end{equation}
+with \eqref{eq:a2}, \eqref{eq:a3} and the weights along the path,
+\begin{align}
+w_r^{x}&=\sum_sW'_{rs}\,\D_xE_s,\qquad
+w_r^{xy}=\sum_sW'_{rs}\,\D_{xy}E_s+\sum_{ss'}W''_{rss'}\,\D_xE_s\,\D_yE_{s'},\\
+w_r^{xyz}&=\sum_sW'_{rs}\,\D_{xyz}E_s
+ +\splits\sum_{ss'}W''_{rss'}\,\D_{xy}E_s\,\D_zE_{s'}
+ +\sum_{ss's''}W'''_{rss's''}\,\D_xE_s\,\D_yE_{s'}\,\D_zE_{s''}.
+\end{align}
+The first term is \eqref{eq:sa} at the converged weights. Of the last,
+$\sum_ra_rW'_{rs}\D_{xyz}E_s=\sum_su_s\D_{xyz}E_s$, $u=W'^\top a$, joins
+$\D_{xyz}E_I$: every piece linear in a root's densities runs at the mix
+$v=e_I+u$, as in the gradient and the Hessian. The rest are products of
+per-root scalars: $\D_xE_s$, $\D_{xy}E_s$ (each root's own relaxed
+gradient and path Hessian, which the dynamic Hessian's corrections
+already hold in parts) and $a_{r,x}$, $a_{r,xy}$.
+
+\paragraph{The right-hand side.} $\partial_\lambda\Lag=g_I+\sum_rw_rh_r
++\sum_su_sg_s$, $h_r=\cA_rz$, and its derivative along the path at fixed
+$z$ is
+\begin{align}\label{eq:bdw}
+b^x&=\mathsf g_I^x+\sum_r\bigl(w_r\,h_r^{x}+w_r^{x}\,h_r\bigr)
+ +\sum_s\bigl(u_s\,\mathsf g_s^{x}+u_s^{x}\,g_s\bigr),\\
+h_r^{x}&=\cA_r^{x}z+\cT_r(z,\lambda^x,\cdot),\qquad
+u_s^{x}=\sum_r\Bigl(z\!\cdot\!\mathsf g_r^{x}\;W'_{rs}
+ +a_r\sum_{s'}W''_{rss'}\,\D_xE_{s'}\Bigr),
+\end{align}
+the Hessian's $\Lag_{x\lambda}$ and $\Lag_{\lambda\lambda}\lambda^x$ with
+their $W'$ and $W''$ rows, as covectors. At $W'=W''=0$ it is
+\eqref{eq:zx}. Two converged weights that agree stay refused, as in the
+Hessian: no eliminated pair at dynamic weights.
+
+%======================================================================
+\section{Closed and open shells}\label{sec:spin}
+
+No equation above names a spin. $\En$ is spin-free: it reads the roots
+through the spin-summed $\gamma$ and $\Gamma$ alone, and so does every
+derivative of it. What the multiplicity changes is the CI sector:
+\begin{itemize}
+\item \textbf{The space.} The determinants of $(N_\alpha,N_\beta)$,
+$N_\alpha-N_\beta=2S$. A singlet keeps the symmetric layout; any other
+spin the full one. Every CI vector of the path ($\Omega^xc_r$, the
+second- and third-order $c_r^{B}$, $z$'s and $z^x$'s rows) is a
+combination of the roots, the responses and their products under
+$\Omega$, all of spin $S$, because $H[\tilde I^{B}]$ is spin-free and the
+right-hand sides are built from the roots.
+\item \textbf{The operator.} A CAS's CI response is unchanged. Where the
+Hessian's response carries the spin penalty (a RAS space of several
+blocks), $z^x$'s solve carries it too, being the same operator; the
+penalty is no integral and has no geometric derivative, so it is in no
+$\tilde I^{B}$.
+\item \textbf{The limits.} With every active orbital singly occupied at
+the highest spin the space has one determinant and no CI row: the
+formula is the high-spin ROHF cubic, the orbital pairs' terms alone.
+With no active space $F_{pi}=2F^{\mathrm{I}}_{pi}$, the path is the
+CPHF's, and \eqref{eq:ssfull} with \eqref{eq:wz} is the DF-RHF cubic
+group by group.
+\end{itemize}
+The open-shell work is therefore the energy's and the Hessian's: the
+sigma and the RDMs of the sector. The cubic adds no spin-dependent term.
+
+%======================================================================
+\section{The residuals}\label{sec:residual}
+
+Let the first-order equations be solved to residuals $\rho_F^x$ (the CP
+columns', $J\lambda^x+\partial_xF$) and $\rho_\lambda^x$ ($z^x$'s,
+$J^\top z^x+b^x$). Along the path $\eta$ then has a first-order part,
+and the third order of $\tfrac12\eta^\top\Lag_{\theta\theta}\eta$ is
+\begin{equation}
+\delta E_I^{xyz}=-\sum_{(yz|x)}\bigl(\rho_F^x\!\cdot\!z^{yz}
+ +\rho_\lambda^x\!\cdot\!\lambda^{yz}\bigr)+O(\rho^2),\qquad
+|\delta E_I^{xyz}|\le3\,\tau\,\bigl(\max\|z^{yz}\|+\max\|\lambda^{yz}\|\bigr),
+\end{equation}
+$\lambda^{yz}$ and $z^{yz}$ the second-order responses, never formed. As
+in the DF-RHF cubic the odd order is first order in the residual, and
+no form of it is second order short of solving further. State-specific
+there is no $z$: $|\delta E^{xyz}|\le3\tau\max\|\lambda^{yz}\|$. The
+CASSCF's own residual $F$ and the Z-vector's $J^\top z+g_I$ move the
+reference point $(\lambda,z)$ at first order and therefore enter
+$E_I^{xyz}$ at first order too, as the SCF commutator does in the DF-RHF
+cubic.
+
+%======================================================================
+\section{What is new past the Hessian}\label{sec:new}
+
+\begin{center}
+\begin{tabular}{@{}p{0.30\textwidth}p{0.33\textwidth}p{0.30\textwidth}@{}}
+\toprule
+Piece & Where & Cases\\
+\midrule
+$h^{(xyz)}$, $S^{xyz}$, $T_P^{xyz}$, $M^{xyz}$, $V_{nn}^{xyz}$ against
+ the gradient's $D$, $\cW$, store and $W_{PQ}$ & \eqref{eq:exyz},
+ \eqref{eq:skel3}: the DF-RHF cubic's third-derivative contractions & all\\
+$\Gamma^{(z)}_P$, $W^{(z)}$, $W^{(x,y)}$: the store along the fit &
+ \eqref{eq:skel3}, from the Hessian's $r^x$ & all\\
+$\tau^{xyz}$; $\En^{(2)}$ at $I^{(z)}$; $\En^{(3)}$ &
+ \eqref{eq:tau3}, \eqref{eq:exyz} & all\\
+$e^{xy}$ at $n$ first-order densities & $(k=2)$ & all\\
+$\cA_I^z\lambda^y$, $A^z\lambda^y$ for every $(y,z)$ & $(k=1)$: the
+ Hessian's $\tilde I^z$ action ($c_r$ no eigenvector of $H[\tilde I^z]$),
+ $n$ vectors a coordinate & all\\
+$\cT$ on three response columns & $(k=0)$ & all\\
+$z^x$, $n$ solves & \eqref{eq:zx}, \eqref{eq:bphi}, \eqref{eq:bdw} &
+ state average\\
+$\cT^z(z,\cdot,\cdot)$; $A^{xy}z$ (inside $(k=2)$'s density) &
+ $(k=1)$, $(k=2)$ & state average\\
+$\cQ(z,\cdot,\cdot,\cdot)$ & $(k=0)$: \eqref{eq:master} at four indices
+ with $S=\emptyset$ & state average\\
+$\bH^{xy}_{Is}$, $\bH^x_{ss'}$ & \eqref{eq:elim} & equal-weight pairs\\
+$W'''$; $\D_{xy}E_s$, $a_{r,xy}$ per root & \eqref{eq:dw} & dynamic
+ weights\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Checks the equations admit.} $E_I^{xyz}$ is symmetric in its
+three indices, each group apart at converged solves; summed over the
+atoms along one axis it vanishes (translation); and it is the central
+difference of the analytic Hessian. On models
+(\texttt{tests/pytest/test\_casscf\_cubic\_formula.py}): \eqref{eq:sa} with
+\eqref{eq:zx}, \eqref{eq:dw} with \eqref{eq:bdw}, \eqref{eq:elim} with
+\eqref{eq:bphi}, \eqref{eq:fit3} and \eqref{eq:wz}, each to the
+difference's own error. Not yet checked on a molecule: \eqref{eq:exyz}
+and the jets with $\eps$, which are \eqref{eq:master} written out.
+
+\end{document}

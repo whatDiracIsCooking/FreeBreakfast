@@ -39,6 +39,7 @@ own, kept for what spans its pieces:
 | [`casscf.md`](casscf.md) | CASCI and the state-averaged DF-CASSCF energy under `[casci]` and `[casscf]`: the two crates, the orbital order, the loop, the step over the generalized TRAH |
 | [`casscf_gradient.md`](casscf_gradient.md) | The CASSCF gradient and the nonadiabatic coupling under `[nac]`: the one store, the state-averaged Lagrangian, the dynamic weights' correction |
 | [`casscf_hessian.md`](casscf_hessian.md) | The CASSCF Hessian: the 2n+1 form at the gradient's z, the root rotations, the dynamic weights' corrections |
+| [`casscf_cubic.md`](casscf_cubic.md) | The CASSCF cubic force constants under `[cubic]`: the 2n + 1 form over λ^x, z and z^x, the four groups, the equal-weight pairs and the dynamic weights |
 | [`rasscf.md`](rasscf.md) | RASCI and RASSCF under `[rasci]` and `[rasscf]`: `casscf.md` with the active space split in three |
 | [`nevpt2.md`](nevpt2.md) | SC- and PC-NEVPT2 and QD-NEVPT2 under `[nevpt2]`: the eight classes, the state-specific and quasi-degenerate results |
 | [`nevpt2_gradient.md`](nevpt2_gradient.md) | The NEVPT2 gradient and the QD-NEVPT2 coupling: the functional and its reverse pass, the Lagrangians and the Z-vector |
