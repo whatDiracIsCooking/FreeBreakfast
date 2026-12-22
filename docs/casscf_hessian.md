@@ -795,6 +795,7 @@ is not built.
 
 ## Out of scope
 
-As the milestone states: the polarizability, the conventional path, a
-semi-numerical Hessian and the cubic. The NEVPT2 Hessian builds on this
-page: [`nevpt2_hessian.md`](nevpt2_hessian.md).
+As the milestone states: the polarizability, the conventional path and a
+semi-numerical Hessian. The NEVPT2 Hessian builds on this page:
+[`nevpt2_hessian.md`](nevpt2_hessian.md), and so does the cubic:
+[`casscf_cubic.md`](casscf_cubic.md).

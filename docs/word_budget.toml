@@ -5,6 +5,7 @@
 
 "build.md" = 2600
 "casscf.md" = 5400
+"casscf_cubic.md" = 4000
 "casscf_gradient.md" = 5300
 "casscf_hessian.md" = 9100
 "ccsd.md" = 4400
@@ -21,7 +22,7 @@
 "crates/steps.md" = 200
 "cubic.md" = 7400
 "derivatives.md" = 3400
-"design.md" = 4100
+"design.md" = 4200
 "diagnostics.md" = 4600
 "documentation.md" = 4500
 "eom_ccsd.md" = 5100
@@ -45,7 +46,7 @@
 "rules/core.md" = 8100
 "rules/devtools.md" = 2700
 "rules/integrals.md" = 700
-"rules/mcscf.md" = 4400
+"rules/mcscf.md" = 5000
 "rules/mp2.md" = 1700
 "rules/nevpt2.md" = 5450
 "rules/scf.md" = 2700
