@@ -54,7 +54,7 @@
 //!   forward's rounding of the sum, is what the generator's ladder sees at k
 //!   / 2, 1.7e-9 and 3.4e-9, so about a quarter of that at k. The mixed
 //!   CAS(4,4) cannot hold it: Si's empty perturbers enter E's second order,
-//! and Sr's small-norm rows leave no step where both the
+//!   and Sr's small-norm rows leave no step where both the
 //!   truncation and the rounding of a second difference are under the bar.
 
 #![allow(
