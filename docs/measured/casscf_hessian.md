@@ -212,3 +212,21 @@ host a run. The Hessians of the two runs agree to 9.8e-10 in an element
 (the largest 1.65), the frequencies the same 60, −269.89 to
 3620.07 cm⁻¹. The rotated F^\[x\]'s own `assembly` in z_o, whose
 `F^[x] Kᵀ` is still a host loop, took 0.51 s over 11 closings.
+
+The same case on the RTX 3080 (sm_86, 10 GB, CUDA, driver 580.126.20)
+under its lock, no other process on the card, the release binary at
+3e12950c7 and at 3e12950c7 with this change, one run each, the
+derivative again in runs of two atoms:
+
+| | host loops | on gpu0 |
+|---|---|---|
+| `assembly` in `derivative` | 5.012 s | 0.260 s |
+| `assembly` in z_c | 5.398 s | 0.260 s |
+| `reads` in each | 0.062 s | 0.018 s |
+| `derivative`; z_c | 25.42 s; 26.59 s | 20.03 s; 20.02 s |
+| `df_hessian` | 102.77 s | 91.05 s (−11 %) |
+| Execute mode | 268.60 s | 255.98 s |
+
+The Hessians agree to 5.3e-10 in an element (the largest 1.65), the
+frequencies the same 60, −269.89 to 3620.07 cm⁻¹. The 3080's host loops
+took about half the A6000 box's, so the change saves less here.
