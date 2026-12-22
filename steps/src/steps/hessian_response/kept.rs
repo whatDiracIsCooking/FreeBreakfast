@@ -8,17 +8,18 @@
 //! ([`ResponseSpans::layouts`], [`plan`]): the Pipek-Mezey localization's
 //! (`df_hessian`'s, [`Localizing`]) and gpu0's buffer of the blocks; on
 //! every other GPU its buffer alone, its step scratch. Each buffer is
-//! [`EriManager::kept_exchange_len`]'s `f32` elements at the all-pairs
-//! bound, `n_occ (n_occ + 1) / 2` pairs: the plan is made before the
-//! localization, which alone knows how many pairs τ keeps
-//! (`docs/memory.md`, "Batched only").
+//! [`EriManager::kept_exchange_len`]'s `f32` elements at `[scf.response]
+//! max_kept_pairs` pairs, absent the all-pairs bound, `n_occ (n_occ + 1)
+//! / 2`: the plan is made before the localization, which alone knows how
+//! many pairs τ keeps (`docs/memory.md`, "Batched only").
 //!
 //! **The body.** The SCF's occupied orbitals localized ([`localize`],
 //! U = `C_oᵀ S C_loc`), then [`EriManager::kept_exchange_blocks`] over
-//! the MO store at τ into the buffers; the response part's run solves
-//! each block's CPHF through them.
+//! the MO store at τ into the buffers, refused naming `max_kept_pairs`
+//! where the norms keep more ([`past_the_cap`]); the response part's run
+//! solves each block's CPHF through them.
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, part_mut};
 use fb_core_gpu::flow::Held;
@@ -38,12 +39,32 @@ pub(crate) fn threshold(shared: &Shared) -> Option<f64> {
     shared.options::<HessianResponseStep>().kept_pair_threshold
 }
 
-/// Each GPU's buffer of the kept exchange at the all-pairs bound over
+/// The pairs the plan holds the kept exchange's blocks at:
+/// `[scf.response] max_kept_pairs`, or every occupied pair where that is
+/// fewer or the key is absent.
+fn planned_pairs(shared: &Shared) -> usize {
+    let o = shared.dims.n_beta;
+    let all = o * (o + 1) / 2;
+    let cap = shared.options::<HessianResponseStep>().max_kept_pairs;
+    cap.map_or(all, |c| c.min(all))
+}
+
+/// Each GPU's buffer of the kept exchange at [`planned_pairs`] over
 /// `gpus` GPUs, `f32` elements; `None` past a `usize`.
 fn blocks_len(shared: &Shared, gpus: usize) -> Option<usize> {
     let dims = &shared.dims;
     let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
-    EriManager::kept_exchange_len(dims.eri.n_aux, (o, v), o * (o + 1) / 2, gpus)
+    EriManager::kept_exchange_len(dims.eri.n_aux, (o, v), planned_pairs(shared), gpus)
+}
+
+/// What the plan holds the blocks at, for a message: `max_kept_pairs`'s
+/// clause where the key is set, else the all-pairs bound.
+fn held_at(shared: &Shared) -> String {
+    let cap = shared.options::<HessianResponseStep>().max_kept_pairs;
+    cap.map_or_else(
+        || "the all-pairs bound".to_owned(),
+        |c| format!("max_kept_pairs = {c}"),
+    )
 }
 
 /// The inner-outer's tenants of the step's scratch: gpu0's localization
@@ -155,7 +176,9 @@ pub(crate) fn build<'l>(
             part_mut(b, 0, l)
         })
         .collect();
-    let kept = manager.kept_exchange_blocks(held, (o, v, q), store, &u, tau, &mut parts)?;
+    let kept = manager
+        .kept_exchange_blocks(held, (o, v, q), store, &u, tau, &mut parts)
+        .map_err(|e| past_the_cap(shared, e))?;
     drop(parts);
     log::info!(
         "hessian_response: the kept exchange keeps {} of {} occupied pairs at \
@@ -168,22 +191,37 @@ pub(crate) fn build<'l>(
 
 /// The context [`crate::run`] puts on a device cap's refusal of a plan
 /// with `[scf.response] kept_pair_threshold`: each GPU's bytes of the kept
-/// exchange's blocks at the all-pairs bound, so unsetting the key, or
-/// more GPUs, lowers them. `None` without the key.
+/// exchange's blocks at the pairs the plan holds, so `max_kept_pairs`,
+/// unsetting the key, or more GPUs, lowers them. `None` without the key.
 pub(crate) fn kept_beside_the_cap(shared: &Shared) -> Option<String> {
     let tau = threshold(shared)?;
     let gpus = shared.config.resources.devices.len().max(1);
     let len = blocks_len(shared, gpus)?;
-    let dims = &shared.dims;
-    let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
+    let v = shared.dims.n_ao.saturating_sub(shared.dims.n_beta);
     Some(format!(
         "[scf.response] kept_pair_threshold = {tau}: each GPU holds {} bytes of the kept \
-         exchange's blocks at the all-pairs bound, {} occupied pairs of {v}² floats over {gpus} \
-         GPU(s) with U and its run of the store's (ai|Q) rows, planned before the localization \
-         keeps fewer; unset the key and the CPHF is the plain solve, or add GPUs",
+         exchange's blocks at {}, {} occupied pairs of {v}² floats over {gpus} GPU(s) with U \
+         and its run of the store's (ai|Q) rows, planned before the localization keeps fewer; \
+         set max_kept_pairs to the pairs the norms keep, unset the key and the CPHF is the \
+         plain solve, or add GPUs",
         len * size_of::<f32>(),
-        o * (o + 1) / 2
+        held_at(shared),
+        planned_pairs(shared)
     ))
+}
+
+/// The kept exchange's refusal `error` with `[scf.response]
+/// max_kept_pairs` set: its context names the key, which a buffer under
+/// the pairs the norms keep is held at; as it is without the key.
+pub(super) fn past_the_cap(shared: &Shared, error: Error) -> Error {
+    match shared.options::<HessianResponseStep>().max_kept_pairs {
+        Some(cap) if error.kind == ErrorKind::Unsupported => error.with_context(format!(
+            "[scf.response] max_kept_pairs = {cap}: the plan holds each GPU's kept exchange \
+             at {} occupied pairs; raise or unset the key to hold the pairs the norms keep",
+            planned_pairs(shared)
+        )),
+        _ => error,
+    }
 }
 
 /// The report line's clause of the inner-outer CPHF with τ set: its

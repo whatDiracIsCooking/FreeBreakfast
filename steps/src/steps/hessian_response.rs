@@ -1397,10 +1397,15 @@ mod tests {
     /// `keys` under `[scf.response]` and `[resources]`'s written device
     /// cap: the setup, or its refusal.
     fn kept_water(keys: &str, device_mib: Option<u64>) -> Result<crate::Run> {
+        kept_run("h2o.xyz", keys, device_mib)
+    }
+
+    /// [`kept_water`] on the molecule `xyz`.
+    fn kept_run(xyz: &str, keys: &str, device_mib: Option<u64>) -> Result<crate::Run> {
         use fb_core_gpu::budget::Backing;
 
         let text = format!(
-            "[scf]\n[hessian]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+            "[scf]\n[hessian]\n[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.response]\n{keys}"
         );
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
@@ -1415,8 +1420,9 @@ mod tests {
     /// The check of `docs/rules/scf.md`'s row of `[scf.response]
     /// kept_pair_threshold`'s refusals: not positive and finite, and beside
     /// `explicit_orbital_hessian = true` or `mo_store_product = false`,
-    /// `InvalidConfig` naming both keys; set, an unset
-    /// `explicit_orbital_hessian` resolves off.
+    /// `InvalidConfig` naming both keys, and `max_kept_pairs` at 0 or
+    /// without it, naming it; set, an unset `explicit_orbital_hessian`
+    /// resolves off.
     #[test]
     fn the_kept_pair_threshold_refuses_its_pairs_by_name() {
         for (keys, named) in [
@@ -1435,6 +1441,14 @@ mod tests {
             (
                 "kept_pair_threshold = 1e-4\nmo_store_product = false\n",
                 "kept_pair_threshold = 0.0001 beside mo_store_product = false",
+            ),
+            (
+                "kept_pair_threshold = 1e-4\nmax_kept_pairs = 0\n",
+                "max_kept_pairs is at least 1",
+            ),
+            (
+                "max_kept_pairs = 10\n",
+                "max_kept_pairs = 10 without kept_pair_threshold",
             ),
         ] {
             let error = kept_water(keys, None).err().expect(keys);
@@ -1488,6 +1502,65 @@ mod tests {
             .iter()
             .all(|c| !c.contains("kept_pair_threshold"));
         assert!(silent, "no key, no clause: {plain}");
+    }
+
+    /// The check of `docs/rules/scf.md`'s row of `[scf.response]
+    /// max_kept_pairs`: gly10's kept exchange at τ = 1e-4 on a 16 GiB card,
+    /// where the plan at the all-pairs bound is refused, fits at the pairs
+    /// of the blocks' 7.4 GB the norms keep at most (`docs/hessian.md`,
+    /// "The kept exchange"), charged at those pairs; on a 12 GiB card its
+    /// refusal names the key and the blocks' bytes; and the run's refusal
+    /// where the norms keep more names the key.
+    #[test]
+    fn the_kept_blocks_are_planned_at_max_kept_pairs_and_refused_by_name() {
+        let tau = "kept_pair_threshold = 1e-4\n";
+        let all = kept_run("gly10.xyz", tau, None).unwrap();
+        let d = all.plan.bus().shared().dims.clone();
+        let (o, v, q) = (d.n_beta, d.n_ao - d.n_beta, d.eri.n_aux);
+        let cap = 7_400_000_000 / (v * v * size_of::<f32>());
+        let bytes = |pairs: usize| {
+            EriManager::kept_exchange_len(q, (o, v), pairs, 1).unwrap() * size_of::<f32>()
+        };
+        let gpu0 = |run: &crate::Run| run.plan.bus().ledger().device_total(0);
+        let keys = format!("{tau}max_kept_pairs = {cap}\n");
+        let capped = kept_run("gly10.xyz", &keys, None).unwrap();
+        println!(
+            "gly10: {} of {} pairs, {} B of blocks against {} B; gpu0 {} B against {} B",
+            cap,
+            o * (o + 1) / 2,
+            bytes(cap),
+            bytes(o * (o + 1) / 2),
+            gpu0(&capped),
+            gpu0(&all)
+        );
+        let fewer = (bytes(o * (o + 1) / 2) - bytes(cap)) as u64;
+        let charged = gpu0(&all) - gpu0(&capped);
+        assert!(
+            charged.abs_diff(fewer) < 64,
+            "{charged} B fewer, the blocks {fewer} B"
+        );
+        let card = Some(16 << 10);
+        let error = kept_run("gly10.xyz", tau, card)
+            .err()
+            .expect("16 GiB refuses the all-pairs bound");
+        assert_eq!(error.kind, ErrorKind::Allocation, "{error}");
+        kept_run("gly10.xyz", &keys, card).expect("16 GiB holds the capped plan");
+        let error = kept_run("gly10.xyz", &keys, Some(12 << 10))
+            .err()
+            .expect("12 GiB refuses the capped plan");
+        let named = format!(
+            "each GPU holds {} bytes of the kept exchange's blocks at max_kept_pairs = {cap}, \
+             {cap} occupied pairs",
+            bytes(cap)
+        );
+        assert!(error.context.iter().any(|c| c.contains(&named)), "{error}");
+
+        let refused = Error::unsupported("the kept exchange keeps more pairs than its buffer");
+        let error = kept::past_the_cap(capped.plan.bus().shared(), refused.clone());
+        let named = format!("[scf.response] max_kept_pairs = {cap}: the plan holds");
+        assert!(error.context.iter().any(|c| c.contains(&named)), "{error}");
+        let error = kept::past_the_cap(all.plan.bus().shared(), refused);
+        assert!(error.context.is_empty(), "no key, no clause: {error}");
     }
 
     /// The report line names the inner-outer's counts with the key, and

@@ -36,7 +36,7 @@ use crate::steps::hessian_response::HessianResponseStep;
 /// assert_eq!((table.tolerance, table.max_iterations), (None, 100));
 /// assert_eq!(table.explicit_orbital_hessian, None);
 /// assert!(table.mo_store_product);
-/// assert_eq!(table.kept_pair_threshold, None);
+/// assert_eq!((table.kept_pair_threshold, table.max_kept_pairs), (None, None));
 /// assert_eq!(table.moment_derivatives, 1);
 /// let text = format!("{base}[scf]\nmax_iterations = 50\n[scf.response]\ntolerance = 1e-8\n");
 /// let config = Config::parse(&text, Path::new(".")).unwrap();
@@ -93,9 +93,9 @@ pub struct HessianResponseTable {
     /// MO store's exact fp64 product, preconditioned by a solve on the
     /// kept exchange, the orbital Hessian with its exchange kept only for
     /// the Pipek-Mezey occupied pairs whose fitted norm reaches τ, in
-    /// fp32. Its blocks are held on each GPU at the all-pairs bound, `n_occ
-    /// (n_occ + 1) / 2` pairs of `n_vir²` floats, a plan past the device
-    /// cap refused naming the key and their bytes. Absent, off: the plain
+    /// fp32. Its blocks are held on each GPU at `max_kept_pairs` pairs of
+    /// `n_vir²` floats, a plan past the device cap refused naming the key
+    /// and their bytes. Absent, off: the plain
     /// solve. Not positive and finite, and beside
     /// `explicit_orbital_hessian = true` or `mo_store_product = false`,
     /// `InvalidConfig`; with it set an unset `explicit_orbital_hessian` is
@@ -103,6 +103,15 @@ pub struct HessianResponseTable {
     /// triangle's host cap on a card whose fp32 rate is within about 5
     /// times its fp64 rate (`docs/hessian.md`, "The kept exchange").
     pub kept_pair_threshold: Option<f64>,
+    /// The most occupied pairs the kept exchange holds, at least 1: the
+    /// plan holds each GPU's blocks at this many pairs, made before the
+    /// localization knows how many τ keeps, and a run whose norms keep
+    /// more is refused, `Unsupported`, naming the key and the pairs kept
+    /// (`docs/hessian.md`, "The kept exchange"). Absent, every pair,
+    /// `n_occ (n_occ + 1) / 2`, the all-pairs bound, which the norms never
+    /// pass; past it, the bound. At 0, or without `kept_pair_threshold`,
+    /// `InvalidConfig`.
+    pub max_kept_pairs: Option<usize>,
     /// The highest order of the moments whose derivatives by the nuclei
     /// the `hessian` step forms, 1 to 3: 1 the dipole's alone, for the IR
     /// intensities; 2 the quadrupole's too and 3 the octupole's, written
@@ -129,6 +138,7 @@ impl Default for HessianResponseTable {
             explicit_orbital_hessian: None,
             mo_store_product: true,
             kept_pair_threshold: None,
+            max_kept_pairs: None,
             moment_derivatives: 1,
             load: false,
             write: None,
@@ -150,7 +160,8 @@ impl Table for HessianResponseTable {
     /// moment integrals' highest order, `InvalidConfig` naming the key;
     /// a `kept_pair_threshold` that is not a positive finite number, or
     /// set beside `explicit_orbital_hessian = true` or `mo_store_product =
-    /// false`, `InvalidConfig` naming both keys; under MP2's `[hessian]` a
+    /// false`, `InvalidConfig` naming both keys; a `max_kept_pairs` of 0
+    /// or without `kept_pair_threshold`, `InvalidConfig`; under MP2's `[hessian]` a
     /// `moment_derivatives` past 1, `Unsupported`.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
         let at = config
@@ -186,6 +197,20 @@ impl Table for HessianResponseTable {
                      MO store's"
                 )));
             }
+        }
+        match (self.max_kept_pairs, self.kept_pair_threshold) {
+            (Some(0), _) => {
+                return Err(Error::config(format!(
+                    "{at}: [scf.response] max_kept_pairs is at least 1"
+                )));
+            }
+            (Some(cap), None) => {
+                return Err(Error::config(format!(
+                    "{at}: [scf.response] max_kept_pairs = {cap} without kept_pair_threshold: \
+                     it caps the kept exchange's pairs, which only the threshold keeps"
+                )));
+            }
+            _ => {}
         }
         if self.max_iterations == 0 {
             return Err(Error::config(format!(
