@@ -77,12 +77,9 @@ syntax is compiled only by nvcc or `clang -x hip`, and the `extern "C"`
 wrapper goes into that same unit. There is no `.cpp` that launches, and no
 attempt to build one.
 
-**The C++ tree is retired, so the fork is the only copy.** The two trees
-coexisted while the port ran, each built and tested by its own gates, and
-the hand-written device code a port forked existed twice, kept in step by
-hand. The C++ tree left main for the `cpp-final` tag (#2074), and with it
-went the second copy: the launchers and shared device headers in the
-workspace are its own, and a fix to them is made there alone. The forked
+**The C++ tree is retired, so the fork is the only copy.** The
+launchers and shared device headers in the workspace are its own, and a
+fix to them is made there alone. The forked
 headers are trimmed to what their users include, and a fork's launcher may
 differ from the C++ one on purpose (one workspace for two scratch arrays,
 refusals of its own); the kernels it launches do not. The emitted units are
@@ -227,21 +224,20 @@ in `clippy.toml`, and no site allows it.
 
 ## From bridge to C ABI
 
-What changes when a C++ bridge header is forked into the workspace as the C header
-the bindings are generated from. The forked `mmd.h`
-and `trsm.h` follow this table:
+The C header a module's bindings are generated from, `mmd.h` and
+`trsm.h` among them:
 
-| The C++ tree's bridge | The forked C header |
-|---|---|
-| `namespace free_breakfast::device { wwrError_t mmd_records(...) }` | `extern "C" fb_launch_status fb_mmd_records(...)`, the module's name as the prefix |
-| `wwr::wwrStream_t`, a vendor type behind a wwr alias | `wwr_stream`, the C ABI's `void *`, which Rust already holds for every stream |
-| `wwr::wwrError_t`, the vendor's error enum | `fb_launch_status`, "Statuses" below |
-| `const PrimitivePairClassView &` | `const fb_primitive_pair_class_view *` |
-| `template <typename Z, typename R> phase_scale(...)` | One entry per instantiation, the element named by a suffix: `fb_phase_scale_c128_f64` |
-| `[[nodiscard]]` | Nothing at the ABI; the safe wrapper returns `Result`, which is `#[must_use]` |
-| `bool` | `bool`: C99's `_Bool` and Rust's `bool` share an ABI |
-| `int32_t` counts and indices | `int32_t`, unchanged; `size_t` is the one other integer, for bytes |
-| Scratch arrays whose lengths the doc comment states | One scratch pointer, sized by a workspace query, "Scratch" below |
+- each entry is `extern "C"`, `fb_` its prefix (`fb_mmd_records`), and
+  returns `fb_launch_status` ("Statuses" below);
+- a stream is `wwr_stream`, the C ABI's `void *`, which Rust already
+  holds for every stream;
+- a view crosses by `const` pointer (`const fb_primitive_pair_class_view *`);
+- a template is one entry per instantiation, the element named by a
+  suffix (`fb_cast_f32_f64`);
+- nothing at the ABI marks a status unused; the safe wrapper returns
+  `Result`, which is `#[must_use]`;
+- `bool` is `bool`: C99's `_Bool` and Rust's `bool` share an ABI;
+- scratch is one pointer, sized by a workspace query ("Scratch" below).
 
 **One C header per module.** Each module has one header,
 `<module>/kernels/fb_<module>.h` (`fb_recipes.h`, `fb_integrals.h`),
@@ -256,28 +252,21 @@ with a `pub use fb_kernel_abi::{…}` of its names instead, so each binding
 crate still offers them and a new library adds no copy. There
 `fb_launch_status` is `LaunchStatus`, a newtype ("Statuses" below), and
 `fb_backend` stays the integer a library returns, read by value as
-`fb_kernel_abi::Backend`. The two integer types are the bridges'
-own: every count, index and momentum is an `int32_t`, and bytes, which only
-the workspace queries and the budget speak, are `size_t`.
+`fb_kernel_abi::Backend`. Every count, index and momentum is an
+`int32_t`, and bytes, which only the workspace queries and the budget
+speak, are `size_t`.
 
-The seven template bridges, none forked yet, are `recipes`'
-element-generic kernels (`abs_at`, `complex_cast`, `expm`, `einsum`, `cg_unitary`, `inverse_sqrt`,
-`polynomial_roots`). A C ABI cannot export a template, so each explicit
-instantiation becomes its own entry, the pattern WarpWraps' C ABI set for its
+A C ABI cannot export a template, so each explicit instantiation becomes
+its own entry, the pattern WarpWraps' C ABI set for its
 own device templates (`extension_random_normal`, `wrappers_*`: one
 monomorphised `extern "C"` thunk per instantiation, the type in a suffix).
 The instantiation list is the source: the entries are generated from it, so
 none is invented and none dropped.
 
 The views and parameter structs cross as they are, by pointer from host
-memory. `PrimitivePairClassView`, `PrimitivePairSource` and
-`PrimitivePairRecords` are forked as
-`fb_primitive_pair_class_view`, `fb_primitive_pair_source` and
-`fb_primitive_pair_records`, the same
-fields in the same order. The CI `Replacement` and `EinsumPlan` are integers and
-pointers already, and `EinsumPlan` already carries the `static_assert` that
-it is trivially copyable and standard-layout "because it crosses the bridge
-by value". "Shared types" below makes that the rule.
+memory, a forked one with its C++ struct's fields in their order
+(`fb_primitive_pair_class_view`, `fb_primitive_pair_source`,
+`fb_primitive_pair_records`); "Shared types" below is the rule.
 
 ## Launch shape and dispatch
 
@@ -318,7 +307,7 @@ kernel was built from.
 
 ## Deep contractions
 
-A probe (#2527), measured, not decided: the three-center families give a
+The three-center families give a
 cell, one shell pair against one aux shell, to one thread (`ssperi3`,
 `ssgeri3`, `ssxeri3`) or one warp (`ssd2eri3`), and the conventional ERI
 gives a task, one bra pair against one ket pair, to one thread a
@@ -330,7 +319,7 @@ has few such cells: the slowest launch is 48 threads on a card of 68 SMs.
 The derivative families' tables, the probe and its systems are
 [`measured/hessian.md`](measured/hessian.md), "Deep contractions"; the energy's and the
 conventional ERI's are [`measured/gpu_layer.md`](measured/gpu_layer.md),
-"Deep contractions"; the families' writes and the recommendation are
+"Deep contractions"; the families' writes and their splits are
 here. The J/K pass reads B through BLAS and has no cell, so
 the cost does not reach it.
 
@@ -348,9 +337,9 @@ cannot have two sub-cells on one slot.
 |---|---|---|
 | `ssgeri3` | `atomicAdd` into G's `3 n_atom` | exact |
 | `ssd2eri3` | `atomicAdd` into H's `(3 n_atom)²`, lane 0 after the warp's reduction | exact |
-| `ssxeri3` | `atomicAdd` into its `(m, n)` and `(n, m)` slots over its aux columns, which the caller zeroes (#2535) | exact |
-| `ssperi3` | `atomicAdd` into its packed slots, a diagonal pair's mirror with each add, which the caller zeroes (#2537) | exact |
-| `seri` | `atomicAdd` into the packed rows, which the caller zeroes (#2538) | exact |
+| `ssxeri3` | `atomicAdd` into its `(m, n)` and `(n, m)` slots over its aux columns, which the caller zeroes | exact |
+| `ssperi3` | `atomicAdd` into its packed slots, a diagonal pair's mirror with each add, which the caller zeroes | exact |
+| `seri` | `atomicAdd` into the packed rows, which the caller zeroes | exact |
 | `sxeri` | the same, each pass adding onto the batch zeroed before its slab's first | exact |
 
 **Which starve when split.** `ssd2eri3` alone is a warp a cell, and it
@@ -359,16 +348,13 @@ bound by the FP64 pipe, not starved. Every class holds 255 registers a
 thread, so an SM keeps 8 of its one-warp blocks (the register limit, not
 the 16-block one), and its FP64 pipe is 63 to 72% busy
 ([`measured/hessian.md`](measured/hessian.md), "Deep contractions").
-What moved it is fewer FP64 instructions a cell (item 4, #2541).
+What moves it is fewer FP64 instructions a cell (item 4).
 
-**The recommendation.** For the user's scope decision, in the order
-that unblocks the most: item 1 is one workspace PR; items 2, 3 and 5 are
-a FelizJueves PR each, then a workspace PR that regenerates the kernels
-and splits; item 4 is FelizJueves alone. gly5 loses nothing under the
+**The splits.** gly5 loses nothing under the
 budget split in any family (within 3%, and `ssxeri3` gains 2 times
 there), since its cells are shallow and its launches already wide.
 
-1. **The split, in the workspace alone, for `ssgeri3` and `ssd2eri3`**
+1. **The split, for `ssgeri3` and `ssd2eri3`**
    (the gradient's and the explicit Hessian's launches,
    `integrals/gpu/src/df_eri/gradient.rs`'s `launch_batch`). Each cell
    `(pair, aux shell)` is written as its sub-cells: over the launch,
@@ -380,7 +366,7 @@ there), since its cells are shallow and its launches already wide.
    first two fields), `n_aux` the aux shell's (`aux_rec[s + 1] -
    aux_rec[s]`). The count is a host function of those two and `W`, and
    a launch's sub-cells are at most `n_cell + 4 T` (measured under
-   `n_cell + T`), up to 16 MB of cells at ten fields. Built (#2534) in
+   `n_cell + T`), up to 16 MB of cells at ten fields. In
    `df_eri/split.rs`, which the other families' splits share, the cells
    do not size the batch: the aux batch width is cut to hold the whole
    cells, as before, and a launch's sub-cells go up and launch in runs of
@@ -394,32 +380,30 @@ there), since its cells are shallow and its launches already wide.
    beside its momentum limits (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
    100,000, about the RTX 3080's 104,448 resident threads, and
    `FB_THREE_CENTER_HESSIAN_CELL_TARGET`, 3,125 cells of a warp), and the
-   bindings carry it. No FelizJueves change. Its times are
+   bindings carry it. Its times are
    [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions".
-2. **`ssxeri3` accumulates** (FelizJueves, then the workspace).
-   `felizjueves/gradient/kernel_xeri3.py`'s `build_xeri3_kernel` drops
-   the cell's zeroing of its slots and stores with `atomicAdd`,
-   regenerated by `tools/emit/df_gradient_kernels.py`; its doc's "plain
-   stores, no atomic" goes. The caller already zeroes the block
+2. **`ssxeri3` accumulates.**
+   `felizjueves/gradient/kernel_xeri3.py`'s `build_xeri3_kernel` adds
+   into its cell's slots with `atomicAdd` and never zeroes them, emitted
+   by `tools/emit/df_gradient_kernels.py`. The caller zeroes the block
    (`jk_derivative.rs`'s `derivative_block`, `up.zero` over the block or
-   its rows), so the workspace adds only item 1's split there, through
+   its rows), and item 1's split goes there, through
    `block_sizes`'s `launches` for its sizing, which reaches the
-   derivative J/K and the Hessian's cross terms (`hessian.rs`). Built
-   (#2535, FelizJueves#783): the launcher exports
+   derivative J/K and the Hessian's cross terms (`hessian.rs`). The
+   launcher exports
    `FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`; its times are
    [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions".
-3. **`ssperi3` accumulates** (FelizJueves, then the workspace).
+3. **`ssperi3` accumulates.**
    `felizjueves/eri/density_fit/kernel_eri3.py`'s packed kernel
-   (`_packed_kernel`, `_packed_body`) drops the cell's zeroing, adds with
-   `atomicAdd`, and moves a diagonal pair's mirror from the cell's end
-   into each sub-cell's own adds (a sub-cell writes both `(a, b)` and
-   `(b, a)` of its partial sum, `a > b`), regenerated by
+   (`_packed_kernel`, `_packed_body`) never zeroes its cell, adds with
+   `atomicAdd`, and writes a diagonal pair's mirror with each sub-cell's
+   own adds (a sub-cell writes both `(a, b)` and
+   `(b, a)` of its partial sum, `a > b`), emitted by
    `tools/emit/packed_three_center_kernels.py`. The build
-   (`builder.rs`'s `launch`) then zeroes every batch, not only one with a
-   dropped pair, and splits as item 1; `layout.rs`'s `ring_layout` sizes
-   each momentum's `h_cells` region by the sub-cells. Built
-   (#2537, FelizJueves#785): every packed form adds,
-   and the launcher exports `FB_THREE_CENTER_PACKED_CELL_TARGET`. As in
+   (`builder.rs`'s `launch`) zeroes every batch
+   and splits as item 1; `layout.rs`'s `ring_layout` sizes
+   each momentum's `h_cells` region by the sub-cells. Every packed form
+   adds, and the launcher exports `FB_THREE_CENTER_PACKED_CELL_TARGET`. As in
    item 1, the cells do not size the batch: the pair batch width is cut
    to hold the whole cells (`ring_layout` at a slot of 0), and the build
    then takes the largest run of sub-cells the ERI buffer and its pinned
@@ -427,7 +411,7 @@ there), since its cells are shallow and its launches already wide.
    in runs of at most that many, its pinned region rewritten once the
    run before it has gone up. Its times are
    [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions".
-4. **`ssd2eri3`'s mapping: measured, no gain** (#2536). Neither lever
+4. **`ssd2eri3`'s mapping: a warp a cell.** Neither lever
    moves it: the lanes forming a bra record's E tables an axis a lane
    gains 5% at the seven warp-shared classes and nothing on a pass, and
    several cells a block cannot raise occupancy, which 255 registers a
@@ -437,29 +421,29 @@ there), since its cells are shallow and its launches already wide.
    reach this cost either
    ([`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions").
    What could is fewer
-   FP64 instructions a cell or fewer registers a thread (#2541, built):
+   FP64 instructions a cell or fewer registers a thread:
    - **A register cap loses.** `-maxrregcount` 192, 168 or 128 on the
      `ssd2eri3` units alone, for 10, 12 or 16 warps an SM against 8, is
      1 to 14% slower split and up to 1.4 times whole, on every system:
      the kernel spills at 255 already, and the cap trades the warps for
-     local-memory traffic the FP64 pipe cannot use. Not shipped, and no
+     local-memory traffic the FP64 pipe cannot use. No
      unit of any family carries a register cap.
-   - **A record pair a lane wins** (FelizJueves#786, regenerated). The
+   - **A record pair a lane wins.** The
      per-item form repeats a (bra record, aux record) pair's bra tables
      and tower in each of its `n_q n_a` items; in a cell of at least a
-     warp's worth of pairs a lane now takes whole pairs, forms them once
+     warp's worth of pairs a lane takes whole pairs, forms them once
      and loops the rows, and a shallower cell runs as before. The
      emitter chooses by class, `la ≥ 1` or `lb = 0` among the per-item
      classes, 31 of the 135; nothing in the workspace selects it, and
-     the kernels' interface and `FB_INTEGRALS_ABI_VERSION` are unchanged.
+     the kernels' interface is the per-item form's.
      Its times are [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep
      contractions"; the stacks and the classes are
      [`measured/hessian.md`](measured/hessian.md), "Deep contractions".
-5. **The conventional ERI accumulates, then its pairs split**
-   (#2538, done). `felizjueves/eri/full_eri/kernel_eri.py`'s `seri` and
+5. **The conventional ERI accumulates, and its pairs split.**
+   `felizjueves/eri/full_eri/kernel_eri.py`'s `seri` and
    its scatter `sxeri` add every term with `atomicAdd` (FelizJueves's
-   THE ACCUMULATION), the scatter's `add` gone, regenerated by
-   `tools/emit/conventional_kernels.py`; the build already zeroed each
+   THE ACCUMULATION), emitted by
+   `tools/emit/conventional_kernels.py`; the build zeroes each
    row batch before its slab's first pass (`integrals/gpu/src/conventional/build.rs`),
    and the triangle pass (`pass.rs`) reads the slabs and launches no
    scatter. The split goes into the pair tables, not the kernel: a
@@ -476,7 +460,7 @@ there), since its cells are shallow and its launches already wide.
    named once per sub-pair of its bra and of its ket, its roles copied
    (`write_split`). The sub-pairs of a table are so at most `T` more than
    its pairs, and the build's layout sizes each launch's device tables
-   and each batch's pinned ones by that. The probe's times are
+   and each batch's pinned ones by that. Its times are
    [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions".
 
 ## Scratch: the workspace query
