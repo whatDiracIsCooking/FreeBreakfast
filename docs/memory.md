@@ -268,7 +268,8 @@ calls before it (`Budget::remainder`, `remainder_steps`, `heap_past` and
   every page touched when finish makes it. The bytes that come back are
   the ranges', what the grants cover, and the body releases exactly
   those once nothing on the host reads them
-  (`HeapResident::release_resident`, over `HeapBuf::release_pages`).
+  (`HeapResident::release_resident`, over `HeapBuf::release_pages`);
+  `Ledger::given_back` counts them with the step's declared give-backs.
 - **The plan is the run's.** The grants, the ranges and the charges are
   the same on a dry budget held to the run's caps, and the same under any
   budget order.

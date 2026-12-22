@@ -440,19 +440,20 @@ impl ConventionalManager {
         let sl = build_scratch(d, most, depth);
         // Each GPU claims the resident rows of its run, from the run's
         // first packed element, each unit the packed elements of its rows
-        // in every slab's home: within a limit one unit of no device bytes,
-        // the rows the limit holds; with the key unset its remainder in its
+        // in every slab's home: within a limit units of no device bytes,
+        // a row each of the rows the limit holds; with the key unset its remainder in its
         // shell row blocks, in order, a block's bytes what it grows its
         // batch's rectangle by in every slab on the device, both precisions
-        // with the fp32 copy. With the slabs whole the host holds every
+        // with the fp32 copy. Within a limit a unit is a row, so the table
+        // counts the placed rows. With the slabs whole the host holds every
         // row, and a unit makes none resident there.
         let home = |packed: usize| if whole { 0 } else { packed };
         let claims: Vec<Claim> = match mem_per_gpu {
-            Some(_) if whole => Vec::new(),
             Some(_) => (rows.iter().enumerate())
                 .map(|(gpu, r)| {
                     let at = pidx(r.run().start, 0);
-                    budget.claim(gpu, at, Vec::from([(0, resident_elements(r))]))
+                    let rows = r.resident_rows();
+                    budget.claim(gpu, at, rows.map(|m| (0, home(m + 1))).collect())
                 })
                 .collect(),
             None => (rows.iter().enumerate())
@@ -1018,10 +1019,4 @@ fn pass_over<'h, T: Element>(
 /// copy.
 fn element_bytes(fp32: bool) -> usize {
     size_of::<f64>() + if fp32 { size_of::<f32>() } else { 0 }
-}
-
-/// The packed elements of `r`'s resident rows.
-fn resident_elements(r: &GpuRows) -> usize {
-    let rows = r.resident_rows();
-    pidx(rows.end, 0) - pidx(rows.start, 0)
 }

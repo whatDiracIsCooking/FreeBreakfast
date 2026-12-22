@@ -9,7 +9,9 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, ManagerId, PinnedBuf};
+use fb_core_gpu::budget::{
+    Budget, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, PinnedBuf,
+};
 use fb_core_gpu::device::{DeviceSlice, ForkStream};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_core_gpu::scope;
@@ -204,9 +206,9 @@ pub(crate) struct GpuState {
 /// **On one GPU** that is every column, so the host never holds a
 /// resident row and nothing fills them. Their part of the slab, the first
 /// rows, is never touched either: the budget's final node makes the slab
-/// and touches only the rows that stream ([`Budget::heap_past`]), and the
-/// first build takes it from its lease ([`Lease::heap`]); with every row
-/// resident nothing of B is on the host and nothing of it is downloaded.
+/// and touches only the rows that stream ([`Resident::Direct`](fb_core_gpu::budget::Resident::Direct)); with
+/// every row resident nothing of B is on the host and nothing of it is
+/// downloaded.
 ///
 /// **On several GPUs** a GPU's resident rows also span the columns the
 /// other GPUs built, which those GPUs download with the rows they stream,
@@ -215,10 +217,10 @@ pub(crate) struct GpuState {
 /// first: on each GPU, from the host copy, each row's run of columns
 /// before its own and its run after, through its pinned staging a tenant
 /// a run, on its first manager stream, waited on before the reader goes
-/// on. No peer copy is made. Then it gives their pages back
-/// ([`HeapBuf::release_pages`]): each GPU's resident rows are the first of
-/// its share, so they are one run of the slab per GPU, and the whole
-/// pages inside each run go. The pages stay until then, so the other
+/// on. No peer copy is made. Then it releases their pages
+/// ([`Resident::ViaHost`](fb_core_gpu::budget::Resident::ViaHost), [`HeapResident::release_resident`]): each
+/// GPU's resident rows are the first of its share, so they are one run of
+/// the slab per GPU, and the whole pages inside each run go. The pages stay until then, so the other
 /// GPUs' columns are there to fill from. The slab itself stays, so a
 /// rebuild (a replay) writes B into the same addresses, taking the pages
 /// again as it touches them and allocating nothing, and the next fill
@@ -230,13 +232,12 @@ pub(crate) struct GpuState {
 /// - **It is the budget's decision, not the run's.** With `[eri]
 ///   mem_per_gpu` set the resident rows are the limit's, known in
 ///   `mem_budget`; unset, they are each GPU's grant, known at the final
-///   node. On one GPU the final node charges `eri`'s heap the streamed
-///   rows alone, both precisions; on several `mem_budget` declares the
-///   resident rows' bytes as given back ([`Budget::give_back`]): the
-///   limit's rows, or all of B, of which the final node keeps the rows no
-///   GPU's remainder was granted. The table prints either, and
-///   [`Self::build`] reads it from its lease, so a dry budget held to the
-///   run's caps says what the run does.
+///   node. Each GPU claims its share of rows ([`Budget::claim`]), the
+///   limit's as units of no device bytes. On one GPU the final node
+///   charges `eri`'s heap the streamed rows alone, both precisions; on
+///   several it charges all of B, and the resident rows the grants make
+///   are given back by the fill. The table prints either, so a dry budget
+///   held to the run's caps says what the run does.
 /// - **The heap column is the host's peak.** On one GPU it is the rows
 ///   that stream, in both precisions with the fp32 copy, and the host cap
 ///   holds those alone. On several it stays all of B, as does the fp32
@@ -252,8 +253,8 @@ pub(crate) struct GpuState {
 /// When B touches the disk, `[eri] write` or `load` (`b.npy`,
 /// `docs/step_files.md`, "B's layout"), [`Self::new`] is given `whole`
 /// and the slab is all of B from the build on, on any GPU count: charged
-/// whole ([`Budget::heap`], not [`Budget::heap_past`]) and none of it
-/// given back. **The disk path is the same code on every GPU count.** The
+/// whole, its claims making no row of it resident, and none of it given
+/// back. **The disk path is the same code on every GPU count.** The
 /// build places nothing on the device: every row of each batch, the
 /// resident ones too, goes down to the slab as the rows that stream do
 /// (both precisions, the copy cast on the GPU in the staging), so
@@ -381,7 +382,7 @@ pub(crate) struct GpuState {
 /// never at the limit. Unset, the buffer's limit is
 /// [`DEFAULT_MEM_PER_GPU`], 2 GiB, and the
 /// resident rows are not inside it: the step claims the remainder of each
-/// GPU's device cap ([`Budget::remainder`]), and the budget's final node
+/// GPU's device cap ([`Budget::claim`]), and the budget's final node
 /// grants it the whole rows the cap leaves once every step is budgeted.
 ///
 /// - **The pair batch width** ([`Self::width`]), in pair columns: the
@@ -533,11 +534,11 @@ impl EriManager {
     /// staging, and the build's scratch declared. With no `mem_per_gpu`
     /// (`[eri]`'s key unset) the buffer is within
     /// [`DEFAULT_MEM_PER_GPU`] and the resident rows are each GPU's claim
-    /// on what its device cap leaves ([`Budget::remainder`]), up to its
+    /// on what its device cap leaves ([`Budget::claim`]), up to its
     /// share, known at the budget's final node and taken by the first
-    /// [`Self::build`]; on one GPU B's slab, and its fp32 copy's, are the
-    /// final node's too, charged and touched past the resident rows
-    /// ([`Budget::heap_past`]), and taken by the same build. `ring` is the depth of the build's ring
+    /// [`Self::build`]; on one GPU B's slab, and its fp32 copy's, are
+    /// charged and touched past the resident rows ([`Resident::Direct`](fb_core_gpu::budget::Resident::Direct)).
+    /// `ring` is the depth of the build's ring
     /// and of a pass's, `densities` the densities a pass is sized for at
     /// [`Self::jk_width`], each D with its J and K apart (a closed shell's
     /// one, an open shell's two spin factors; a pass of more runs at a
@@ -619,13 +620,7 @@ impl EriManager {
             // in both precisions are one allocation, cut where the f64
             // rows end.
             let (buf, pinned) = (budget.device(gpu, buf_bytes), budget.pinned(gpu, buffer.1));
-            let (resident, resident32) = Slab::resident_on(
-                budget,
-                gpu,
-                (q, d.n_col, n_gpus),
-                rows,
-                (fp32, mem_per_gpu.is_some()),
-            );
+            let (resident, resident32) = Slab::resident_on(budget, gpu, d.n_col, rows, fp32);
             gpus.push(GpuState {
                 buf,
                 pinned,
@@ -765,14 +760,11 @@ impl EriManager {
     /// read the new B, so [`Self::passes`] is zero again; on several GPUs
     /// the next reader fills the other GPUs' columns of the resident rows
     /// from it ("The host copy", on [`EriManager`]). The first build takes each
-    /// GPU's granted remainder ([`Lease::remainder`]) as its resident
-    /// rows, when `[eri] mem_per_gpu` is unset, and on one GPU the slabs
-    /// the final node made ([`Lease::heap`]). Every build reads from the
-    /// lease the resident rows' host bytes the budget gives back
-    /// ([`Lease::given_back`]): none on one GPU, whose host never held
-    /// them; on several, where a fill gave them back, the slab's pages are
-    /// taken again here as the other GPUs' columns are written ("The host
-    /// copy", on [`EriManager`]).
+    /// GPU's granted remainder ([`Claim::take`](fb_core_gpu::budget::Claim::take)) as its resident rows,
+    /// when `[eri] mem_per_gpu` is unset. On several GPUs, where a fill
+    /// released the resident rows' pages, they are taken again here as the
+    /// other GPUs' columns are written ("The host copy", on
+    /// [`EriManager`]).
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure; `Numerical` for a
@@ -780,11 +772,10 @@ impl EriManager {
     /// leading minor.
     ///
     /// # Panics
-    /// If the host bytes the budget gives back are not the resident rows'
-    /// bytes on several GPUs, or not zero on one: the ledger and the
-    /// manager disagree on what is resident, and
-    /// a pass would read rows nothing holds, or the host would keep rows
-    /// the table counts as given back.
+    /// If the host copy's resident ranges the budget decided are not the
+    /// resident rows: the ledger and the manager disagree on what is
+    /// resident, and a pass would read rows nothing holds, or the host
+    /// would keep rows the table counts as given back.
     #[debug_requires(
         le!(1, streams.gpus().len()) && le!(streams.gpus().len(), metric.len()),
         "the build runs on a device, the metric on every GPU of it"
@@ -805,7 +796,7 @@ impl EriManager {
         let runs: Vec<Range<usize>> = (0..n_gpus).map(|g| share(all.len(), g, n_gpus)).collect();
         let col_of = |i: usize| all.get(i).map_or(d.n_col, |b| b.first_col);
         let (width, depth, threshold) = (self.width, self.depth, self.threshold);
-        self.take_lease(n_gpus, scratch);
+        self.take_claims();
         let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
         let b = &mut self.b;
         // Each GPU's resident rows, the first of its share, and its
@@ -887,13 +878,13 @@ impl EriManager {
         Ok(())
     }
 
-    /// What a build or a load takes from `scratch`, its lease, on `n_gpus`
-    /// GPUs, as [`Self::build`] says ([`Slab::take_lease`]). No pass has
-    /// read B since, so [`Self::passes`] is zero.
-    fn take_lease(&mut self, n_gpus: usize, scratch: &Lease<'_>) {
+    /// What a build or a load takes from the budget, as [`Self::build`]
+    /// says ([`Slab::take_claims`]). No pass has read B since, so
+    /// [`Self::passes`] is zero.
+    fn take_claims(&mut self) {
         *self.passes.get_mut() = 0;
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
-        self.b.take_lease(state, n_gpus, scratch);
+        self.b.take_claims(state);
     }
 
     /// Load B: `read` fills its slab with all of B, `n_aux` rows of `n_col`
@@ -915,8 +906,8 @@ impl EriManager {
     /// metric that is not positive definite, as [`Self::build`]'s.
     ///
     /// # Panics
-    /// As [`Self::build`]: the ledger and the manager disagree on the host
-    /// bytes given back.
+    /// As [`Self::build`]: the ledger and the manager disagree on what is
+    /// resident.
     #[debug_requires(self.b.whole, "the manager was made with its slab whole")]
     #[debug_requires(
         le!(1, streams.gpus().len()) && le!(streams.gpus().len(), metric.len()),
@@ -933,7 +924,7 @@ impl EriManager {
     ) -> Status {
         let (d, depth) = (dims, self.depth);
         let n_gpus = streams.gpus().len();
-        self.take_lease(n_gpus, scratch);
+        self.take_claims();
         let b = self
             .b
             .host
@@ -993,7 +984,7 @@ impl EriManager {
     /// next build ("The host copy", on [`EriManager`]). The guard is
     /// not held across [`Self::build_jk`].
     #[must_use]
-    pub fn b(&self) -> Option<RwLockReadGuard<'_, HeapBuf<f64>>> {
+    pub fn b(&self) -> Option<RwLockReadGuard<'_, HeapResident<f64>>> {
         self.b.on_host()
     }
 
@@ -1002,7 +993,7 @@ impl EriManager {
     /// of its own lock; `None` without `[eri] fp32_copy`, and whenever
     /// [`Self::b`] is `None` ("The fp32 copy", on [`EriManager`]).
     #[must_use]
-    pub fn b32(&self) -> Option<RwLockReadGuard<'_, HeapBuf<f32>>> {
+    pub fn b32(&self) -> Option<RwLockReadGuard<'_, HeapResident<f32>>> {
         self.b.on_host32()
     }
 

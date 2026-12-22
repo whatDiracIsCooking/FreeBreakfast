@@ -409,18 +409,26 @@ impl Ledger {
         self.heap.load(Ordering::Acquire)
     }
 
-    /// The heap bytes the final node found `step`'s body gives back
-    /// ([`Budget::give_back`]): what it declared, or, where it claimed
+    /// The heap bytes the final node found `step`'s body gives back: what
+    /// it declared ([`Budget::give_back`]), or, where it claimed
     /// remainders ([`Budget::remainder`]), at most the bytes they were
-    /// granted. The same on a dry budget as on the run held to the same
-    /// caps; zero before the final node.
+    /// granted; and its [`Resident::ViaHost`] buffers' resident ranges,
+    /// which its body releases ([`HeapResident::release_resident`]). The
+    /// same on a dry budget as on the run held to the same caps; zero
+    /// before the final node.
+    ///
+    /// [`HeapResident::release_resident`]: crate::budget::HeapResident::release_resident
     #[must_use]
     pub fn given_back(&self, step: &str) -> u64 {
-        locked(&self.gives)
-            .iter()
+        let declared: u64 = (locked(&self.gives).iter())
             .filter(|g| g.step == step)
             .map(|g| g.given)
-            .sum()
+            .sum();
+        let released: usize = (locked(&self.heaps).iter())
+            .filter(|h| h.step == step && h.resident == Resident::ViaHost)
+            .map(|h| h.size * h.ranges.iter().map(ExactSizeIterator::len).sum::<usize>())
+            .sum();
+        declared + released as u64
     }
 
     fn host_total(&self) -> u64 {

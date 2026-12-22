@@ -19,7 +19,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapBuf, Layout, Lease, PinnedBuf, PinnedTenant, Plain,
+    Budget, Claim, DeviceBuf, HeapResident, Layout, PinnedBuf, PinnedTenant, Plain, Resident,
 };
 #[cfg(feature = "test-support")]
 use fb_core_gpu::device::part;
@@ -49,12 +49,16 @@ pub(super) struct Slab {
     /// Each GPU's resident rows, the first of its share.
     pub(super) resident: Vec<usize>,
     /// The slab on the host. Written by the build; read by a pass under
-    /// the manager's lock; its resident rows' pages given back by the
-    /// build on one GPU and under the write half by the fill on several.
-    pub(super) host: RwLock<HeapBuf<f64>>,
+    /// the manager's lock; its resident rows never held on one GPU, and
+    /// their pages released under the write half by the fill on several.
+    pub(super) host: RwLock<HeapResident<f64>>,
     /// Its fp32 copy's, with `[eri] fp32_copy`: written by the build
-    /// beside it, read and given back as it is.
-    pub(super) host32: Option<RwLock<HeapBuf<f32>>>,
+    /// beside it, read and released as it is.
+    pub(super) host32: Option<RwLock<HeapResident<f32>>>,
+    /// Each claiming GPU's claim on its remainder, the rows a limit holds
+    /// and up to its whole share past them, and its GPU: taken by the
+    /// first build or load ([`Self::take_claims`]).
+    claims: Box<[(usize, Claim)]>,
     /// Whether the host holds all of it: from a build with no resident
     /// row until the next build.
     pub(super) on_host: AtomicBool,
@@ -73,10 +77,6 @@ pub(super) struct Slab {
     /// (`[eri] write` or `load`): charged whole on every GPU count, the
     /// build placing nothing on the device, none of its pages given back.
     pub(super) whole: bool,
-    /// The budget's decision, read from the lease by the first build:
-    /// whether the build (one GPU) or the fill (several) gives the
-    /// resident rows' pages of the host copy back.
-    gives_back: bool,
 }
 
 /// `out.len()` elements of `src` into `out` through `pinned`, a run at a
@@ -170,39 +170,32 @@ impl Slab {
     /// GPU `gpu`'s resident rows of a slab of `n_col` columns, `rows` of
     /// them in both precisions with `fp32`, one allocation through
     /// `budget` cut where the f64 rows end ([`DeviceBuf::split_at`]); with
-    /// no limit set (`limited` false), the GPU's remainder also claimed
-    /// for them, up to its whole share of `n_row` rows over `n_gpus`
-    /// ([`Budget::remainder`]), which the first build takes
-    /// ([`Self::take_lease`]).
+    /// no limit set, the slab claims the GPU's remainder for them
+    /// ([`Self::new`]).
     pub(super) fn resident_on(
         budget: &Budget<'_>,
         gpu: usize,
-        (n_row, n_col, n_gpus): (usize, usize, usize),
+        n_col: usize,
         rows: usize,
-        (fp32, limited): (bool, bool),
+        fp32: bool,
     ) -> (DeviceBuf<f64>, DeviceBuf<f32>) {
         let row = row_bytes(fp32) * n_col;
-        let on = budget
+        budget
             .device::<u8>(gpu, rows * row)
-            .split_at(8 * rows * n_col);
-        let most = share(n_row, gpu, n_gpus).len();
-        if !limited && most > 0 && n_col > 0 {
-            budget.remainder(gpu, row, most);
-        }
-        on
+            .split_at(8 * rows * n_col)
     }
 
     /// The slab of `n_row` rows of `n_col` columns at `resident` rows a
     /// GPU, its host copy (and its fp32 copy's, with `fp32`) on the host
-    /// heap through `budget`, at the unscreened bound. On one GPU the
-    /// build places the resident rows, the slab's first, on the device, so
-    /// the host never holds them: a limit (`limited`) says how many here,
-    /// the final node by the GPU's grant, and each slab is charged and
-    /// touched past them alone. On several the build lands every row on
-    /// the host, and the first reader gives the resident rows' pages back:
-    /// a limit's rows here, or all of them, of which the final node keeps
-    /// the rows no GPU's remainder was granted. With `whole` it is charged
-    /// whole and nothing of it is given back, on any GPU count.
+    /// heap through `budget` ([`Budget::heap_resident`]), at the
+    /// unscreened bound, and each GPU's claim on its remainder
+    /// ([`Budget::claim`]): its `resident` rows a limit (`limited`) holds,
+    /// and with none up to its whole share. On one GPU the build places
+    /// the resident rows, the slab's first, on the device, so the host
+    /// never holds them ([`Resident::Direct`]). On several the build lands
+    /// every row on the host, and the first reader releases the resident
+    /// rows' pages ([`Resident::ViaHost`]). With `whole` every row is on
+    /// the host, none resident there and none released, on any GPU count.
     pub(super) fn new(
         (n_row, n_col): (usize, usize),
         resident: Vec<usize>,
@@ -210,40 +203,43 @@ impl Slab {
         budget: &Budget<'_>,
     ) -> Slab {
         let n_gpus = resident.len();
-        let len = n_col * n_row;
-        let (host, host32) = if whole {
-            let host32 = fp32.then(|| RwLock::new(budget.heap(len)));
-            (budget.heap(len), host32)
-        } else if n_gpus == 1 {
-            let rows = (n_col, resident[GPU0]);
-            let host32 = fp32.then(|| RwLock::new(budget.heap_past(len, rows)));
-            (budget.heap_past(len, rows), host32)
+        let row = row_bytes(fp32) * n_col;
+        let claims = (resident.iter().enumerate())
+            .filter_map(|(gpu, &rows)| {
+                let run = share(n_row, gpu, n_gpus);
+                let more = if limited { 0 } else { run.len() - rows };
+                // A row's elements, which a whole slab's rows make none of.
+                let elements = if whole { 0 } else { n_col };
+                let units = [(0, elements)].repeat(rows);
+                let units = [units, [(row, elements)].repeat(more)].concat();
+                // A whole slab claims every GPU, so the table counts it
+                // whole.
+                (n_col > 0 && (whole || !units.is_empty()))
+                    .then(|| (gpu, budget.claim(gpu, n_col * run.start, units)))
+            })
+            .collect();
+        let mode = if n_gpus > 1 && !whole {
+            Resident::ViaHost
         } else {
-            let host = budget.heap(len);
-            let host32 = fp32.then(|| RwLock::new(budget.heap(len)));
-            let given = if limited {
-                resident.iter().sum::<usize>()
-            } else {
-                n_row
-            };
-            if n_col * given > 0 {
-                budget.give_back(row_bytes(fp32) * n_col * given);
-            }
-            (host, host32)
+            Resident::Direct
         };
+        let len = n_col * n_row;
+        let host32 = fp32.then(|| RwLock::new(budget.heap_resident(len, mode)));
         Slab {
             n_row,
             n_col,
             resident,
-            host: RwLock::new(host),
+            // The fp32 copy's declared first: the table's line for it
+            // comes first, as it always has.
             host32,
+            host: RwLock::new(budget.heap_resident(len, mode)),
+            claims,
             on_host: AtomicBool::new(true),
             columns: Vec::new(),
             placed: AtomicBool::new(true),
             #[cfg(feature = "test-support")]
             filled: Mutex::new(Vec::new()),
             whole,
-            gives_back: false,
         }
     }
 
@@ -258,54 +254,38 @@ impl Slab {
         (0..n_gpus).any(|g| self.resident[g] < self.share(g, n_gpus).len())
     }
 
-    /// What a build or a load on `n_gpus` GPUs takes from `scratch`, its
-    /// lease, into each GPU's `state`: the granted remainders as the resident rows, the
-    /// first time; on one GPU the slabs the final node made; and the
-    /// budget's decision on giving the resident rows' host bytes back.
+    /// What a build or a load takes from the budget into each GPU's
+    /// `state`, the first time: the granted remainders as the resident
+    /// rows, each GPU's claim's units its rows.
     ///
     /// # Panics
-    /// If the host bytes the budget gives back are not the resident rows'
-    /// bytes on several GPUs, or not zero on one.
-    pub(super) fn take_lease(
-        &mut self,
-        state: &mut [GpuState],
-        n_gpus: usize,
-        scratch: &Lease<'_>,
-    ) {
+    /// If the host copy's resident ranges are not the resident rows (none
+    /// with the slab whole): the ledger and the manager disagree on what
+    /// is resident.
+    pub(super) fn take_claims(&mut self, state: &mut [GpuState]) {
         let n_col = self.n_col;
-        // The rows the final node granted from each GPU's remainder, in
-        // both precisions with the fp32 copy: this slab's from its first
-        // build on.
-        let row = row_bytes(self.host32.is_some()) * n_col;
-        for (gpu, st) in state.iter_mut().enumerate() {
-            if let Some(granted) = scratch.remainder::<u8>(gpu) {
-                let rows = granted.len() / row;
-                self.resident[gpu] = rows;
-                (st.resident, st.resident32) = granted.split_at(8 * rows * n_col);
+        for (gpu, claim) in &mut self.claims {
+            if let Some(granted) = claim.take() {
+                let rows = claim.units();
+                self.resident[*gpu] = rows;
+                (state[*gpu].resident, state[*gpu].resident32) = granted.split_at(8 * rows * n_col);
             }
         }
-        // On one GPU the slabs the final node made, the resident rows'
-        // pages never touched: this slab's from its first build on.
-        if let Some(h) = scratch.heap::<f64>() {
-            *self.host.get_mut().unwrap_or_else(PoisonError::into_inner) = h;
-        }
-        if let (Some(h32), Some(made)) = (self.host32.as_mut(), scratch.heap::<f32>()) {
-            *h32.get_mut().unwrap_or_else(PoisonError::into_inner) = made;
-        }
-        let given = scratch.given_back();
-        let rows_bytes = if n_gpus == 1 || self.whole {
+        let host = self.host.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let held: usize = host.ranges().iter().map(ExactSizeIterator::len).sum();
+        let rows: usize = if self.whole {
             0
         } else {
-            row * self.resident.iter().sum::<usize>()
+            self.resident.iter().sum()
         };
         assert!(
-            given == rows_bytes as u64,
-            "the budget gives back {given} bytes of B's host copy, its resident rows {:?} of {} \
-             on {n_gpus} GPUs hold {rows_bytes}",
+            host.is_empty() || held == n_col * rows,
+            "the budget makes {held} elements of B's host copy resident, its resident rows {:?} \
+             of {} hold {}",
             self.resident,
-            self.n_row
+            self.n_row,
+            n_col * rows
         );
-        self.gives_back = given > 0;
     }
 
     /// The slab written anew, by a build or a load, on `n_gpus` GPUs,
@@ -371,14 +351,14 @@ impl Slab {
 
     /// The host copy, behind the read half of its lock; `None` whenever
     /// it is not all of the slab.
-    pub(super) fn on_host(&self) -> Option<RwLockReadGuard<'_, HeapBuf<f64>>> {
+    pub(super) fn on_host(&self) -> Option<RwLockReadGuard<'_, HeapResident<f64>>> {
         let h = self.host.read().unwrap_or_else(PoisonError::into_inner);
         self.on_host.load(Ordering::Acquire).then_some(h)
     }
 
     /// The fp32 copy's host copy, as [`Self::on_host`]; `None` without
     /// the copy too.
-    pub(super) fn on_host32(&self) -> Option<RwLockReadGuard<'_, HeapBuf<f32>>> {
+    pub(super) fn on_host32(&self) -> Option<RwLockReadGuard<'_, HeapResident<f32>>> {
         let h = (self.host32.as_ref()?)
             .read()
             .unwrap_or_else(PoisonError::into_inner);
@@ -505,11 +485,9 @@ impl Slab {
             }
         }
         self.placed.store(true, Ordering::Release);
-        if self.gives_back {
+        if !self.whole {
             // Every resident row is on its GPU: nothing reads those rows
-            // of the host copy until the next build. Each GPU's are one run
-            // of the slab, and with every row resident the runs are the
-            // whole slab.
+            // of the host copy until the next build.
             let mut host = self
                 .host
                 .try_write()
@@ -518,19 +496,9 @@ impl Slab {
                 h.try_write()
                     .expect("no guard of B's fp32 copy is held across the fill")
             });
-            let runs: Vec<Range<usize>> = if self.streams(n_gpus) {
-                rows.iter()
-                    .map(|r| n_col * r.start..n_col * r.end)
-                    .collect()
-            } else {
-                std::iter::once(0..host.len()).collect()
-            };
-            let mut given = 0;
-            for run in runs {
-                given += host.release_pages(run.clone());
-                if let Some(host32) = host32.as_mut() {
-                    given += host32.release_pages(run);
-                }
+            let mut given = host.release_resident();
+            if let Some(host32) = host32.as_mut() {
+                given += host32.release_resident();
             }
             let rows: usize = self.resident.iter().sum();
             log::info!(

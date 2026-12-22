@@ -67,7 +67,10 @@ impl Ledger {
         // Each `ViaHost` step's buffers' bytes and the resident ones its
         // body releases, as a give-back declared and decided.
         let mut via: Vec<(&'static str, u64, u64)> = Vec::new();
-        for h in heaps.iter().filter(|h| h.resident == Resident::ViaHost) {
+        // One whose claims can make nothing resident declares nothing.
+        let can =
+            |step: &str| (units.iter()).any(|u| u.step == step && u.units.iter().any(|x| x.1 > 0));
+        for h in (heaps.iter()).filter(|h| h.resident == Resident::ViaHost && can(h.step)) {
             let resident: usize = h.ranges.iter().map(ExactSizeIterator::len).sum();
             let (whole, given) = ((h.len * h.size) as u64, (resident * h.size) as u64);
             match via.iter_mut().find(|v| v.0 == h.step) {
@@ -313,9 +316,10 @@ impl Ledger {
             }
             for h in heaps.iter().filter(|h| h.resident == Resident::Direct) {
                 let mine = || units.iter().filter(|u| u.step == h.step);
-                // A buffer no claim can make resident prints nothing, as a
-                // whole `Budget::heap` slab.
-                if !mine().any(|u| u.units.iter().any(|x| x.1 > 0)) {
+                // A buffer whose claims make no element resident prints
+                // nothing, as a whole `Budget::heap` slab; one with no
+                // claim is a slab none of whose rows a device holds.
+                if mine().next().is_some() && !can(h.step) {
                     continue;
                 }
                 let whole = (h.len * h.size) as u64;
