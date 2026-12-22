@@ -29,16 +29,26 @@
 //!   t (five points a direction); the transitions' at ω = 0 along one
 //!   direction (five points); and g_st's at C.
 //!
+//! - **The mixed part's connection terms**: the run along K_λ alone (τ
+//!   is explicit-only) at the nine-point weights through
+//!   `k2::connection`, against the st coefficient of `exy`'s `build` at
+//!   `C ((1 + s K_λ)(1 + t K_z) + st W)`, W = −½ [K_λ, K_z], which has the
+//!   exponential's st order and is orthonormal but at O(s², t²), and at
+//!   the same RDMs. Again four terms, eight points a direction: `exy` is
+//!   of degree at most 8 in each. Every F^\[x\] stack is zero on both
+//!   sides. The connection is linear in its stacks, which are the caller's
+//!   (`derivative`'s), so the Gram piece `fock` is zero, and the other
+//!   four pieces are compared.
+//!
 //! h is of order one: no truncation, rounding scaled by `1 / h²` alone.
 //! The CI rows are taken at two steps, h and h/2, against one value; the
-//! explicit pass's run, a one-dimensional stencil, agrees with the
-//! reference's two-dimensional one at the same h, which no truncation of
-//! either would leave.
+//! explicit pass's and the connection's runs, one-dimensional stencils,
+//! agree with their references' two-dimensional ones at the same h, which
+//! no truncation of either would leave.
 //!
 //! **The bar**: each piece within 1e-10 of the largest summand of its two
 //! sides, `max_k |w_k| max|f_k|` over every value's weight w_k (path
-//! agreement, `docs/testing.md`, "Acceptance criteria"). The connection
-//! terms are not compared here.
+//! agreement, `docs/testing.md`, "Acceptance criteria").
 
 #![allow(
     clippy::disallowed_macros,
@@ -67,7 +77,11 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
+use fb_integrals_host::one_electron_derivative::overlap_derivative_into;
+use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::cubic::densities::{self, FirstOrder, STENCIL};
+use fb_mcscf::cubic::k2;
+use fb_mcscf::exy::{self, Connection};
 use fb_mcscf::hessian_explicit::{self, Pieces, Spans};
 
 use crate::common::pyscf_rows;
@@ -179,6 +193,9 @@ struct Shared {
     kappa_lambda: Vec<f64>,
     kappa_z: Vec<f64>,
     tau: Vec<f64>,
+    /// The AO core Hamiltonian, and S^x over every atom.
+    h: Vec<f64>,
+    s_x: Vec<f64>,
     /// λ^z's and z's CI rows, root-major, and their Θ, `R × R`.
     rows: [(Vec<f64>, Vec<f64>); 2],
 }
@@ -275,6 +292,21 @@ fn shared() -> Shared {
         (d, generator(seed + 1, r, -1.0))
     };
     let rows = [direction(SEED + 3), direction(SEED + 5)];
+    let n = dims.n_ao;
+    let charges = point_charges(&molecule);
+    let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
+    let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
+    let mut h = vec![0.0; n * n];
+    for p in 0..n {
+        for t in 0..=p {
+            let v = kinetic[p * (p + 1) / 2 + t] + potential[p * (p + 1) / 2 + t];
+            h[p + n * t] = v;
+            h[t + n * p] = v;
+        }
+    }
+    let atoms = 0..molecule.natoms() as usize;
+    let mut s_x = vec![0.0; 3 * atoms.len() * n * n];
+    overlap_derivative_into(&basis, atoms, &mut s_x);
     Shared {
         basis,
         aux,
@@ -291,6 +323,8 @@ fn shared() -> Shared {
         kappa_lambda: generator(SEED, n_mo, -1.0),
         kappa_z: generator(SEED + 1, n_mo, -1.0),
         tau: generator(SEED + 2, n_mo, 1.0),
+        h,
+        s_x,
         rows,
     }
 }
@@ -477,8 +511,8 @@ struct Sum {
 }
 
 impl Sum {
-    fn new(s: &Shared) -> Sum {
-        let mut value = five(s);
+    fn new(template: Five) -> Sum {
+        let mut value = template;
         value.iter_mut().for_each(|v| v.fill(0.0));
         Sum {
             value,
@@ -504,10 +538,12 @@ const NAMES: [&str; 5] = [
     "cross_active",
     "w",
 ];
+/// The connection's five pieces' names, in [`Connection`]'s order.
+const CONNECTION: [&str; 5] = ["second", "fock", "twice", "density", "weight"];
 
 /// Each piece of `got` against `want`, into `checks`.
-fn compare(what: &str, got: &Sum, want: &Sum, checks: &mut Vec<Check>) {
-    for (k, name) in NAMES.iter().enumerate() {
+fn compare(what: &str, names: &[&str; 5], got: &Sum, want: &Sum, checks: &mut Vec<Check>) {
+    for (k, name) in names.iter().enumerate() {
         checks.push(Check {
             what: format!("{what} {name}"),
             got: got.value[k].clone(),
@@ -519,7 +555,8 @@ fn compare(what: &str, got: &Sum, want: &Sum, checks: &mut Vec<Check>) {
 
 /// What the probe leaves: every comparison.
 struct Got {
-    spans: Option<Spans>,
+    spans: Option<(Spans, exy::Spans)>,
+    h: DeviceBuf<f64>,
     sets: Option<(Span<u64>, Span<u64>)>,
     c: DeviceBuf<f64>,
     moved: DeviceBuf<f64>,
@@ -546,6 +583,31 @@ fn five(s: &Shared) -> Five {
         vec![f64::NAN; n3 * n3],
         vec![f64::NAN; q * q],
     ]
+}
+
+/// The connection's five pieces: three `3 n_atom × 3 n_atom`, then D^AO
+/// and W, `n_ao²` each.
+fn five_connection(s: &Shared) -> Five {
+    let n3 = 3 * s.basis.natoms() as usize;
+    let n = s.dims.n_ao;
+    [
+        vec![f64::NAN; n3 * n3],
+        vec![f64::NAN; n3 * n3],
+        vec![f64::NAN; n3 * n3],
+        vec![f64::NAN; n * n],
+        vec![f64::NAN; n * n],
+    ]
+}
+
+fn connection_pieces(f: &mut Five) -> Connection<'_> {
+    let [second, fock, twice, density, weight] = f;
+    Connection {
+        second,
+        fock,
+        twice,
+        density,
+        weight,
+    }
 }
 
 fn pieces(f: &mut Five) -> Pieces<'_> {
@@ -588,8 +650,14 @@ impl Step<Run> for Probe {
     }
 
     fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
-        let call = hessian_explicit::rotated_least(&s.dims, &s.aux, (s.n_mo, s.n_core, s.n_act), 1);
-        on.bytes(EriS, call.0, call.1);
+        let explicit =
+            hessian_explicit::rotated_least(&s.dims, &s.aux, (s.n_mo, s.n_core, s.n_act), 1);
+        let connection = exy::least(&s.dims, s.n_mo);
+        on.bytes(
+            EriS,
+            explicit.0.max(connection.0),
+            explicit.1.max(connection.1),
+        );
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Got> {
@@ -599,19 +667,29 @@ impl Step<Run> for Probe {
         let n_atom = s.basis.natoms() as usize;
         let spans = Spans::new(&s.dims, n_atom, (m, s.n_core, a), 1).with_rotation();
         let (gpu0, pinned) = spans.gpu0();
-        let mut device = Layout::new();
+        let (mut device, mut pinned_layout) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(gpu0);
+        let _: Span<u8> = pinned_layout.span(pinned);
+        let connection = exy::Spans::new(
+            (&mut device, &mut pinned_layout),
+            &s.dims,
+            n_atom,
+            (m, s.n_core, a),
+            1,
+        )
+        .with_rotation(&mut device);
         let sets = (
             device.span(DeviceStringSet::staging_len(&s.alpha)),
             device.span(DeviceStringSet::staging_len(&s.beta)),
         );
         budget.scratch(0, Kind::Device, device.bytes());
-        budget.scratch(0, Kind::Pinned, pinned);
+        budget.scratch(0, Kind::Pinned, pinned_layout.bytes());
         lock_eri_and_gpu0(budget);
         let strings =
             DeviceStringSet::staging_len(&s.alpha).max(DeviceStringSet::staging_len(&s.beta));
         Ok(Got {
-            spans: Some(spans),
+            spans: Some((spans, connection)),
+            h: budget.device(0, n * n),
             sets: Some(sets),
             c: budget.device(0, n * m),
             moved: budget.device(0, n * m),
@@ -623,7 +701,7 @@ impl Step<Run> for Probe {
             gamma: budget.device(0, a * a),
             gamma2: budget.device(0, a.pow(4)),
             rdm_scratch: budget.device(0, rdm::scratch_len(a, dim)),
-            staging: Some(budget.pinned(0, (n * m).max(vectors).max(a.pow(4)))),
+            staging: Some(budget.pinned(0, (n * m).max(n * n).max(vectors).max(a.pow(4)))),
             strings: Some(budget.pinned(0, strings)),
             checks: Vec::new(),
         })
@@ -648,7 +726,9 @@ impl Step<Run> for Probe {
         let eri = view.read(EriS);
         let bases = (&s.basis, &s.aux);
         let fit = (part(&eri.metric, 0, q * q), part(&eri.m1, 0, 3 * q * q));
-        let mut tenants = out.spans.take().expect("laid out once").carve(lease);
+        let (spans, connection_spans) = out.spans.take().expect("laid out once");
+        let mut tenants = spans.carve(lease);
+        let mut connection = connection_spans.carve(lease);
         let (span_a, span_b) = out.sets.take().expect("laid out once");
         let mut sets = (
             DeviceStringSet::new(lease.device(0, span_a), &s.alpha),
@@ -776,6 +856,9 @@ impl Step<Run> for Probe {
         staging = upload(held, &s.kappa_z, &mut out.kappa_z, staging)?;
         let along_m = combine(&[(1.0, &s.kappa_lambda), (1.0, &s.tau)]);
         staging = upload(held, &along_m, &mut out.along, staging)?;
+        staging = upload(held, &s.h, &mut out.h, staging)?;
+        // F^[x], every stack zero on both sides (module docs).
+        let zero = vec![0.0; s.s_x.len() / (n * n) * m * m];
         let mut spare = five(s);
         let mut eval = |held: &mut Held<'_>, density: FirstOrder<'_>| -> Result<Five> {
             let mut f = five(s);
@@ -798,7 +881,7 @@ impl Step<Run> for Probe {
         let ci_side = plus(&gbar, 1.0, &t_lambda);
         let base = (&gbar.0[..], &gbar.1[..]);
         let transition = (&t_z.0[..], &t_z.1[..]);
-        let mut got = Sum::new(s);
+        let mut got = Sum::new(five(s));
         for &(k, we, _) in &STENCIL {
             if we == 0.0 {
                 continue;
@@ -841,6 +924,53 @@ impl Step<Run> for Probe {
         let product = FirstOrder::rotation(c, part(&out.product, 0, m * m), base, half);
         got.add(1.0, &eval(held, product)?);
 
+        // The connection run, through `k2::connection`, along K_λ alone.
+        let mut spare_connection = five_connection(s);
+        let mut connect = |held: &mut Held<'_>, density: FirstOrder<'_>| -> Result<Five> {
+            let mut f = five_connection(s);
+            k2::connection(
+                &mut connection,
+                &eri.manager,
+                (&s.dims, &s.basis),
+                held,
+                (nc, a),
+                (part(&out.h, 0, n * n), &s.s_x),
+                (&density, (&zero, &zero)),
+                (
+                    connection_pieces(&mut f),
+                    connection_pieces(&mut spare_connection),
+                ),
+            )?;
+            Ok(f)
+        };
+        let mut got_connection = Sum::new(five_connection(s));
+        for &(k, _, wc) in &STENCIL {
+            let gpu = held.gpu(0);
+            densities::displace(
+                gpu,
+                (part(&out.c, 0, n * m), part(&out.kappa_lambda, 0, m * m)),
+                k * H,
+                &mut out.moved,
+            )?;
+            gpu.stream().sync()?;
+            let density = FirstOrder::rotation(
+                part(&out.moved, 0, n * m),
+                part(&out.kappa_z, 0, m * m),
+                base,
+                transition,
+            );
+            got_connection.add(wc / H, &connect(held, density)?);
+        }
+        let side = FirstOrder::rotation(
+            c,
+            part(&out.kappa_z, 0, m * m),
+            (&ci_side.0, &ci_side.1),
+            half,
+        );
+        got_connection.add(1.0, &connect(held, side)?);
+        let product = FirstOrder::rotation(c, part(&out.product, 0, m * m), base, half);
+        got_connection.add(1.0, &connect(held, product)?);
+
         // The reference, through `build` along the paths.
         let mut build = |held: &mut Held<'_>,
                          staging: PinnedBuf<f64>,
@@ -870,7 +1000,7 @@ impl Step<Run> for Probe {
             (1.0, &times(&s.tau, &s.kappa_z, m)),
         ]);
         let along_m = combine(&[(1.0, &s.kappa_lambda), (1.0, &s.tau)]);
-        let mut want = Sum::new(s);
+        let mut want = Sum::new(five(s));
         for &(sk, ws) in &FIVE {
             for &(tk, wt) in &FIVE {
                 let (sh, th) = (sk * H, tk * H);
@@ -896,7 +1026,74 @@ impl Step<Run> for Probe {
         let (back, f) = build(held, staging, &s.c, (&g_st.0, &g_st.1, 0.0))?;
         staging = back;
         want.add(1.0, &f);
-        compare("∂_λ 𝔡_z·λ^z + 𝔡_z ∘ τ^z", &got, &want, &mut checks);
+        compare("∂_λ 𝔡_z·λ^z + 𝔡_z ∘ τ^z", &NAMES, &got, &want, &mut checks);
+
+        // The connection's reference, through `exy`'s `build` at
+        // C ((1 + s K_λ)(1 + t K_z) + st W), W = −½ [K_λ, K_z]: the
+        // exponential's st order, orthonormal but at O(s², t²).
+        let mut build_connection = |held: &mut Held<'_>,
+                                    staging: PinnedBuf<f64>,
+                                    c: &[f64],
+                                    (g, g2, omega): (&[f64], &[f64], f64)|
+         -> Result<(PinnedBuf<f64>, Five)> {
+            let staging = upload(held, c, &mut out.c, staging)?;
+            let mut f = five_connection(s);
+            connection.build(
+                &eri.manager,
+                (&s.dims, &s.basis),
+                held,
+                (part(&out.c, 0, n * m), m),
+                (nc, a),
+                (g, g2, omega),
+                part(&out.h, 0, n * n),
+                (&s.s_x, &zero),
+                connection_pieces(&mut f),
+            )?;
+            Ok((staging, f))
+        };
+        let w = combine(&[
+            (-0.5, &times(&s.kappa_lambda, &s.kappa_z, m)),
+            (0.5, &times(&s.kappa_z, &s.kappa_lambda, m)),
+        ]);
+        let mut want_connection = Sum::new(five_connection(s));
+        for &(sk, _, ws) in &STENCIL {
+            for &(tk, _, wt) in &STENCIL {
+                let (sh, th) = (sk * H, tk * H);
+                // (1 + s K_λ)(1 + t K_z) + st W − 1.
+                let path = combine(&[
+                    (sh, &s.kappa_lambda),
+                    (th, &s.kappa_z),
+                    (sh * th, &times(&s.kappa_lambda, &s.kappa_z, m)),
+                    (sh * th, &w),
+                ]);
+                let (back, f) = build_connection(
+                    held,
+                    staging,
+                    &moved(&s.c, n, m, &path),
+                    (&gbar.0, &gbar.1, 1.0),
+                )?;
+                staging = back;
+                want_connection.add(ws * wt / (H * H), &f);
+            }
+        }
+        for (generator_m, t) in [(&s.kappa_lambda, &t_z), (&s.kappa_z, &t_lambda)] {
+            for &(k, _, w) in &STENCIL {
+                let c = moved(&s.c, n, m, &scaled(generator_m, k * H));
+                let (back, f) = build_connection(held, staging, &c, (&t.0, &t.1, 0.0))?;
+                staging = back;
+                want_connection.add(w / H, &f);
+            }
+        }
+        let (back, f) = build_connection(held, staging, &s.c, (&g_st.0, &g_st.1, 0.0))?;
+        staging = back;
+        want_connection.add(1.0, &f);
+        compare(
+            "∂_λ 𝔡_z·λ^z's connection",
+            &CONNECTION,
+            &got_connection,
+            &want_connection,
+            &mut checks,
+        );
         out.checks = checks;
         out.staging = Some(staging);
         Ok(())
