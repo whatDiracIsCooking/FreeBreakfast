@@ -203,7 +203,8 @@ The groups by where they run. Every `(3 n_atom)³` term is a host
 accumulator, 12 MB at gly5's 38 atoms; a device accumulator is each
 pass's own, summed on the host in GPU order.
 
-**On the host, on rayon**, in `fb-integrals-host` and `one_electron_cubic`:
+**On the host, on rayon**, in `fb-integrals-host` and `one_electron_cubic`,
+bitwise on any thread count:
 
 - E3's one-electron part, `Σ D d³(T + V) − Σ W d³S`, and V_nn's, by the
   host functions of #2792 and #2793.
