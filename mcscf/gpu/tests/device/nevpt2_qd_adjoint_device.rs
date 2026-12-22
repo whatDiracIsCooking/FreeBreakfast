@@ -425,6 +425,8 @@ fn seeded(
     (elements, bars)
 }
 
+/// SC-QD's couplings backwards over two seeds in one walk against two
+/// one-seed calls.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_two_seeds_it_is_two_one_seed_calls() {
@@ -1247,6 +1249,8 @@ fn pc_seeded(
     (elements, bars)
 }
 
+/// PC-QD's couplings backwards over two seeds in one walk against two
+/// one-seed calls.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_at_two_seeds_it_is_two_one_seed_calls() {

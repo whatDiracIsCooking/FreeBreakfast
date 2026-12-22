@@ -630,6 +630,8 @@ fn q_and_u_each_sum_to_zero_at_beta_3_pc() {
     sums(Contraction::Pc);
 }
 
+/// The dynamic weights' q and u at β = 3 on the water's (0.5, 0.3, 0.2),
+/// SC beside PC, SC's plan the SA solve and the roots' Z-vectors again.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc() {
@@ -648,6 +650,7 @@ fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_pc() {
     beta_to_zero(Contraction::Pc);
 }
 
+/// The plans at β → 0 against the fixed weights, SC beside PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc() {

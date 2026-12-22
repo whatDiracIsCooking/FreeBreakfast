@@ -687,6 +687,8 @@ fn matches_the_difference_and_sums_to_zero_in_cc_pvdz() {
     check("water");
 }
 
+/// The skew ZnH2's three-center gradient against its committed difference,
+/// its guard the whole ladder's (mn|P) contracted on the host.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn matches_the_difference_and_sums_to_zero_at_g_and_l_8() {

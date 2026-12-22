@@ -364,6 +364,9 @@ impl Step<Run<Output, bool>> for Probe {
 /// Slow (#4231): `nevpt2_qd_hessian_product_device.rs`'s
 /// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its
 /// fast representative.
+/// `qd_sc_hessian_product`'s weight slot on the unmixed, symmetric water
+/// SA2, partners in play at an empty tuple, against the five-point
+/// difference along ẇ.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 #[allow(

@@ -106,12 +106,10 @@ BINARY_BUDGET = 150.0
 # A method crate's test binary's budget (#3911): its numerics against a
 # reference live in it (docs/step.md, "What the steps crate tests"), and
 # a push that selects it selects fb-steps too. Two-thirds of the push gate's
-# 300 s, leaving 100 s for the share of fb-steps #3898 runs beside it. It
-# holds fb-mcscf's device binary, 185 s of the 2026-12-13 night as "Slow
-# cases" reads it after #3919 (226 s before), with about 15 s to spare. A
-# method crate is one the steps' tests may not call
-# (doc_check/tests/step_tests.rs' METHOD_CRATES, the integrals aside), by
-# package name.
+# 300 s, leaving 100 s for the share of fb-steps #3898 runs beside it
+# (docs/measured/testing.md, "The method binaries' budget"). A method crate
+# is one the steps' tests may not call (doc_check/tests/step_tests.rs'
+# METHOD_CRATES, the integrals aside), by package name.
 METHOD_BINARY_BUDGET = 200.0
 METHOD_CRATES = frozenset({"fb-scf", "fb-mp2", "fb-cc", "fb-mcscf", "fb-ci"})
 # How many of an over-budget binary's slowest cases the check names.
@@ -513,21 +511,16 @@ _CASE_NAME = re.compile(r"`([a-z_][a-z0-9_]*)`")
 def slow_case_list(testing_md: str) -> tuple[set[str], set[str]]:
     """docs/testing.md's "Slow cases" list read as (the nightly-only cases,
     their families' representatives), each a case's function name. An
-    item's first case name is its slow case; the case named last before
-    each `representative` in it is that family's representative."""
+    item is a file's line: the case names before its `representatives` are
+    its slow cases, those after it their families' representatives."""
     section = testing_md.split("\n## Slow cases\n", 1)[1].split("\n## ", 1)[0]
     slow: set[str] = set()
     representatives: set[str] = set()
     for item in section.split("\n- ")[1:]:
         item = item.split("\n\n", 1)[0]
-        names = [(m.start(), m.group(1)) for m in _CASE_NAME.finditer(item)]
-        if not names:
-            continue
-        slow.add(names[0][1])
-        for rep in re.finditer(r"\brepresentative\b", item):
-            before = [name for at, name in names if at < rep.start()]
-            if before:
-                representatives.add(before[-1])
+        cases, _, reps = item.partition("representatives")
+        slow.update(_CASE_NAME.findall(cases))
+        representatives.update(_CASE_NAME.findall(reps))
     return slow, representatives
 
 

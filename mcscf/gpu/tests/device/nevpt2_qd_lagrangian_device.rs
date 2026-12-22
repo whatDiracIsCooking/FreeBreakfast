@@ -629,6 +629,8 @@ fn the_qd_zvectors_residual_is_under_the_tolerance_pc() {
     zvectors(Contraction::Pc);
 }
 
+/// The QD Z-vector's residual at the water's SA2 and SA3, SC beside PC,
+/// SC's plan both SA solves and a one-root point again.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc() {
@@ -647,6 +649,7 @@ fn the_outputs_are_linear_in_w_pc() {
     linear(Contraction::Pc);
 }
 
+/// The plans' outputs linear in W, SC beside PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_outputs_are_linear_in_w_sc_and_pc() {
@@ -665,6 +668,8 @@ fn at_one_root_it_is_the_single_state_lagrangian_pc() {
     one_root(Contraction::Pc);
 }
 
+/// The plans at one root against the single-state Lagrangian, its outputs
+/// and its gate, SC beside PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_one_root_it_is_the_single_state_lagrangian_sc_and_pc() {
@@ -684,6 +689,7 @@ fn the_gate_holds_at_every_qd_state_pc() {
     gate(Contraction::Pc);
 }
 
+/// The plans' gate at every QD state, SC beside PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_gate_holds_at_every_qd_state_sc_and_pc() {
