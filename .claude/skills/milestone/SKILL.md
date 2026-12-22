@@ -911,7 +911,7 @@ to see `main` move before deciding the next merge. Before each merge, check:
 
 ```bash
 gh pr view <M> --json mergeable,body,files,commits
-gh pr checks <M> --required --watch          # lint, link-free, test (3.11), test (3.13)
+gh pr checks <M> --required --watch          # lint, link-free, test
 ```
 
 - the PR closes its issue: `gh pr view <M> --json closingIssuesReferences`

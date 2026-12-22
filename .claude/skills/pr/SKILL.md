@@ -84,8 +84,8 @@ gh pr merge <number> --auto --rebase
 branch's commits onto `main` with their author kept (the GitHub noreply
 address), where a squash re-authors the commit. `--auto` hands the merge to
 GitHub: it rebase-merges server-side the moment the
-checks the `main` ruleset requires (`lint`, `link-free`, `test (3.11)`,
-`test (3.13)` from `ci.yml`) pass, and the repo's "delete branch on merge" setting removes the
+checks the `main` ruleset requires (`lint`, `link-free` and `test` from
+`ci.yml`) pass, and the repo's "delete branch on merge" setting removes the
 remote branch. If they have already passed, it merges immediately. Do it for
 every PR you intend to land; **skip it** for the "stop after step 4" cases in
 "When NOT to merge" below (CI expected red, a ratchet/reference touch, or the
