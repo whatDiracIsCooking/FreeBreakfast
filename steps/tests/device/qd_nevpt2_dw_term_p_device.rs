@@ -25,7 +25,7 @@
 //!   takes as about 23 × 1.4e-14 / 12 h², 1.1e-7, f(0) taken as its exact
 //!   0. Taken on the gfx1200: the values at h and 2h 6.3e-8 apart, within
 //!   half the bar as the generator asserts.
-//! - **term_P along v within `BAR`**, 1e-6 Eh/bohr², the issue's: about
+//! - **term_P along v within `BAR`**, 1e-6 Eh/bohr²: about
 //!   7e-5 of vᵀ term_P v, −1.36e-2 Eh/bohr². The fixed-weight couplings'
 //!   closed form is 7.3e-4 away, so the dynamically weighted path is what
 //!   meets it.

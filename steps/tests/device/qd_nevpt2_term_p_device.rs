@@ -38,7 +38,7 @@
 //!   2.0e-7 from the carried couplings' closed form (`direction`'s,
 //!   whose components carry Richardson bars up to 7.6e-8), so the
 //!   reference holds to about 2e-7, a fifth of the bar.
-//! - **term_P along v within [`BAR`]**, 1e-6 Eh/bohr², the issue's: about
+//! - **term_P along v within [`BAR`]**, 1e-6 Eh/bohr²: about
 //!   7e-5 of vᵀ term_P v, 1.43e-2 Eh/bohr².
 //! - **The guard**: H_eff's eigenvalues at the centre within [`GUARD`]
 //!   of the reference's, the response step's own spectrum against the

@@ -14,7 +14,7 @@
 //! backward error is a modest multiple of `ε ‖S‖₂` (the worst-case bound
 //! carries a factor `n` that is not seen in practice), and `κ₂(S)` is
 //! 2.5e2 for water in cc-pVDZ (printed), so the error is about `ε κ₂ / 2`,
-//! and 1e-10 of the largest element, the issue's bar, holds with decades
+//! and 1e-10 of the largest element, the bar ([`BAR`]), holds with decades
 //! of margin, Jacobi's own error, `ε κ₂`-sized too, inside it.
 
 #![allow(

@@ -767,8 +767,8 @@ fn product(n: usize, (a, ta): (&[f64], bool), (b, tb): (&[f64], bool)) -> Vec<f6
     c
 }
 
-/// The field's per-step checks on the stretched water's run (the issue's
-/// df and response rows): F^\[F\] against h^F γ, h^F = Cᵀ r_c C and γ =
+/// The field's per-step checks on the stretched water's run, of the
+/// `df_hessian` and response steps' outputs: F^\[F\] against h^F γ, h^F = Cᵀ r_c C and γ =
 /// C⁻¹ D C⁻ᵀ at the run's orbitals (`first`'s `casscf_orbitals.npy`) and
 /// `DfHessian<Casscf>`'s D, within 1e-12 of its largest; the relaxed dipole
 /// Σ_A Z_A R_Ac − Σ D r_c at that D against `casscf_dipole_relaxed.json`'s
