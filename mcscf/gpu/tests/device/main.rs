@@ -116,6 +116,7 @@ mod sa_terms_one_root_device;
 mod solve_device;
 mod solve_ras_device;
 mod third_derivative_device;
+mod third_derivative_z_device;
 mod zeta_terms_device;
 mod zeta_terms_xx_device;
 mod zvector_device;

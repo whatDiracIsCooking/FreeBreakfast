@@ -565,7 +565,7 @@ impl Step<Run> for ProductsS {
                         &set.weights,
                     ),
                     ((&ao.0, &ao.1), part(&out.m1, 0, 3 * q * q)),
-                    (&case.columns, &case.columns),
+                    (&case.columns, &case.columns, None),
                     &mut into,
                 )?;
                 let seconds = begin.elapsed().as_secs_f64();
