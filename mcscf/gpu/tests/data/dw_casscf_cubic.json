@@ -1,0 +1,430 @@
+{
+ "description": "The CASSCF cubic's harness at dynamic weights (docs/casscf_cubic.md, \"Dynamic weights\"): per beta, at dw_casscf_derivatives.json's point, root 0, eq. dw's pieces (W', W'', W''', each root's path scalars, the weights' jets, u and u^x, b^x by eq. bdw, z^x_0 and z^x, the four terms apart and E^xyz) and check (a)'s Hessian difference along dw_casscf_hessian.json's first direction, each with its error bar. Bohr, hartree; [r] or [s] a root, [x, y, z] at 3 atom + axis; vectors in casscf_hessian.json's layouts over the point's MO and CI bases; '<f8' Fortran-order .npy beside this file",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "command": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_cubic_prototype.py"
+ },
+ "steps": {
+  "geometry": 0.005,
+  "geometry_third": 0.01,
+  "parameter": [
+   0.0025,
+   0.005,
+   0.01
+  ],
+  "polynomial": 0.05,
+  "hessian": 0.005
+ },
+ "cases": [
+  {
+   "name": "beta3",
+   "beta": 3.0,
+   "root": 0,
+   "weights": [
+    0.5460631888196391,
+    0.45393681118036094
+   ],
+   "energies": [
+    -112.4052098369131,
+    -112.25970813189058
+   ],
+   "point": {
+    "c": "dw_casscf_cubic_beta3_c.npy",
+    "ci": "dw_casscf_cubic_beta3_ci.npy",
+    "sha256": {
+     "c": "7e1859455364557ec840e5b76dc27469a5ca4f5f831f66b2cbb0abd8179fad20",
+     "ci": "48ec09c0a018e25d92bb9e709b998909cc96a0f5e99f995ec4a447d3f7f4ad34"
+    }
+   },
+   "nmo": 12,
+   "ncore": 6,
+   "ncas": 3,
+   "nelecas": [
+    2,
+    2
+   ],
+   "ndet": 9,
+   "n": 12,
+   "npar": 54,
+   "residual": 1.7313070080193492e-14,
+   "a_inv_norm": 37.533780120763836,
+   "j_inv_norm": 37.53378014795331,
+   "solve_residual": 5.7874860706017475e-08,
+   "residual_term": 1.7021518752725392e-05,
+   "vectors": {
+    "lambda_orb": "dw_casscf_cubic_beta3_lambda_orb.npy",
+    "lambda_ci": "dw_casscf_cubic_beta3_lambda_ci.npy",
+    "lambda_theta": "dw_casscf_cubic_beta3_lambda_theta.npy",
+    "z_orb": "dw_casscf_cubic_beta3_z_orb.npy",
+    "z_ci": "dw_casscf_cubic_beta3_z_ci.npy",
+    "z_theta": "dw_casscf_cubic_beta3_z_theta.npy",
+    "zx0_orb": "dw_casscf_cubic_beta3_zx0_orb.npy",
+    "zx0_ci": "dw_casscf_cubic_beta3_zx0_ci.npy",
+    "zx0_theta": "dw_casscf_cubic_beta3_zx0_theta.npy",
+    "zx_orb": "dw_casscf_cubic_beta3_zx_orb.npy",
+    "zx_ci": "dw_casscf_cubic_beta3_zx_ci.npy",
+    "zx_theta": "dw_casscf_cubic_beta3_zx_theta.npy",
+    "b_orb": "dw_casscf_cubic_beta3_b_orb.npy",
+    "b_ci": "dw_casscf_cubic_beta3_b_ci.npy",
+    "b_theta": "dw_casscf_cubic_beta3_b_theta.npy"
+   },
+   "z_error_bar": 2.2980461351668376e-11,
+   "zx0_error_bar": 9.531922816373786e-09,
+   "zx_error_bar": 9.531958788467146e-09,
+   "b_error_bar": 3.4275579878680074e-10,
+   "arrays": {
+    "w1": {
+     "error_bar": 1e-14,
+     "max_abs": 0.6108858996598954,
+     "file": "dw_casscf_cubic_beta3_w1.npy"
+    },
+    "w2": {
+     "error_bar": 3.570358688617962e-14,
+     "max_abs": 3.570358688617962,
+     "file": "dw_casscf_cubic_beta3_w2.npy"
+    },
+    "w3": {
+     "error_bar": 1.34750429188649e-13,
+     "max_abs": 13.4750429188649,
+     "file": "dw_casscf_cubic_beta3_w3.npy"
+    },
+    "de_x": {
+     "error_bar": 1e-14,
+     "max_abs": 0.33996454901711104,
+     "file": "dw_casscf_cubic_beta3_de_x.npy"
+    },
+    "de_xy": {
+     "error_bar": 1.8206036678236615e-10,
+     "max_abs": 1.5442639052339757,
+     "ratio": 0.2500746179349054,
+     "file": "dw_casscf_cubic_beta3_de_xy.npy"
+    },
+    "de_xyz": {
+     "error_bar": 4.4213965422201795e-07,
+     "max_abs": 3.5632208933922613,
+     "ratio": 0.2502741724601631,
+     "file": "dw_casscf_cubic_beta3_de_xyz.npy"
+    },
+    "a_r": {
+     "error_bar": 1e-14,
+     "max_abs": 0.0010832060701651885,
+     "file": "dw_casscf_cubic_beta3_a_r.npy"
+    },
+    "a_x": {
+     "error_bar": 6.894140938467838e-12,
+     "max_abs": 0.0016782583749926456,
+     "ratio": 0.2500746179349054,
+     "file": "dw_casscf_cubic_beta3_a_x.npy"
+    },
+    "a_xy": {
+     "error_bar": 4.009132878110555e-10,
+     "max_abs": 0.006933889116486768,
+     "ratio": 0.2500746179349054,
+     "file": "dw_casscf_cubic_beta3_a_xy.npy"
+    },
+    "w_x": {
+     "error_bar": 1e-14,
+     "max_abs": 0.15513553634701008,
+     "file": "dw_casscf_cubic_beta3_w_x.npy"
+    },
+    "w_xy": {
+     "error_bar": 8.254678884878075e-11,
+     "max_abs": 0.3805962552718437,
+     "ratio": 0.2500746179349054,
+     "file": "dw_casscf_cubic_beta3_w_xy.npy"
+    },
+    "w_xyz": {
+     "error_bar": 1.2362756097762662e-06,
+     "max_abs": 0.5865622496753948,
+     "ratio": 0.2509254253681385,
+     "file": "dw_casscf_cubic_beta3_w_xyz.npy"
+    },
+    "u": {
+     "error_bar": 1e-14,
+     "max_abs": 0.0012117925695013197,
+     "file": "dw_casscf_cubic_beta3_u.npy"
+    },
+    "u_x": {
+     "error_bar": 1.53861255333676e-12,
+     "max_abs": 0.002888684138444517,
+     "ratio": 0.2500746179349054,
+     "file": "dw_casscf_cubic_beta3_u_x.npy"
+    },
+    "dw_d": {
+     "error_bar": 1.102223841531469e-06,
+     "max_abs": 3.5632208933922613,
+     "ratio": 0.2509254253681385,
+     "file": "dw_casscf_cubic_beta3_dw_d.npy"
+    },
+    "dw_a": {
+     "error_bar": 1.1925198809686899e-06,
+     "max_abs": 0.023151041636030188,
+     "ratio": 0.2509254253681385,
+     "file": "dw_casscf_cubic_beta3_dw_a.npy"
+    },
+    "dw_splits": {
+     "error_bar": 3.607534622591946e-10,
+     "max_abs": 0.0033242557041664672,
+     "ratio": 0.2509254253681385,
+     "file": "dw_casscf_cubic_beta3_dw_splits.npy"
+    },
+    "dw_w": {
+     "error_bar": 2.4523558299902656e-09,
+     "max_abs": 0.0011635426126259383,
+     "ratio": 0.2509254253681385,
+     "file": "dw_casscf_cubic_beta3_dw_w.npy"
+    },
+    "dw_w2": {
+     "error_bar": 9.878840367266717e-12,
+     "max_abs": 0.00306160964040386,
+     "ratio": 0.2509254253681385,
+     "file": "dw_casscf_cubic_beta3_dw_w2.npy"
+    },
+    "dw_w3": {
+     "error_bar": 1e-14,
+     "max_abs": 0.00043777596393359137,
+     "ratio": 0.2509254253681385,
+     "file": "dw_casscf_cubic_beta3_dw_w3.npy"
+    },
+    "cubic": {
+     "error_bar": 2.2826038297563134e-06,
+     "max_abs": 3.5642394196925498,
+     "ratio": 0.2509254253681385,
+     "file": "dw_casscf_cubic_beta3_cubic.npy"
+    },
+    "hessian_difference": {
+     "error_bar": 2.579734251001474e-07,
+     "max_abs": 3.5642394199595064,
+     "ratio": 0.25060729452996117,
+     "file": "dw_casscf_cubic_beta3_hessian_difference.npy"
+    }
+   },
+   "checks": {
+    "w3_vs_difference": {
+     "off": 8.002665197182068e-11,
+     "bar": 1.7016849373623768e-09
+    },
+    "woodbury_vs_direct": {
+     "off": 3.0123815147840893e-16,
+     "bar": 1e-10
+    },
+    "cubic_vs_hessian_difference": {
+     "off": 6.459301815642249e-09,
+     "bar": 2.2102673262438312e-05,
+     "difference_bar": 2.579734251001474e-07,
+     "residual_term": 1.7021518752725392e-05
+    },
+    "without_w3_miss": 0.00043777607490058656,
+    "index_symmetry": 1.4466468023499601e-09,
+    "translation_sum": 6.044104383651216e-10
+   },
+   "hidden": []
+  },
+  {
+   "name": "beta10",
+   "beta": 10.0,
+   "root": 0,
+   "weights": [
+    0.8391959878440087,
+    0.1608040121559913
+   ],
+   "energies": [
+    -112.40559461452456,
+    -112.25884363582797
+   ],
+   "point": {
+    "c": "dw_casscf_cubic_beta10_c.npy",
+    "ci": "dw_casscf_cubic_beta10_ci.npy",
+    "sha256": {
+     "c": "b89d9d34270c9c6ac8b8a33d63a896dc79d3fadd4d5b2acbbb9a6f523f7517df",
+     "ci": "0a42739729bbe2b61df58776b9cf1d590177e730cbd2a7ee81e4aa47e0e1981d"
+    }
+   },
+   "nmo": 12,
+   "ncore": 6,
+   "ncas": 3,
+   "nelecas": [
+    2,
+    2
+   ],
+   "ndet": 9,
+   "n": 12,
+   "npar": 54,
+   "residual": 2.3576992033172176e-14,
+   "a_inv_norm": 14.643451052684837,
+   "j_inv_norm": 14.643451606017429,
+   "solve_residual": 5.636196629806509e-08,
+   "residual_term": 6.445152323468467e-06,
+   "vectors": {
+    "lambda_orb": "dw_casscf_cubic_beta10_lambda_orb.npy",
+    "lambda_ci": "dw_casscf_cubic_beta10_lambda_ci.npy",
+    "lambda_theta": "dw_casscf_cubic_beta10_lambda_theta.npy",
+    "z_orb": "dw_casscf_cubic_beta10_z_orb.npy",
+    "z_ci": "dw_casscf_cubic_beta10_z_ci.npy",
+    "z_theta": "dw_casscf_cubic_beta10_z_theta.npy",
+    "zx0_orb": "dw_casscf_cubic_beta10_zx0_orb.npy",
+    "zx0_ci": "dw_casscf_cubic_beta10_zx0_ci.npy",
+    "zx0_theta": "dw_casscf_cubic_beta10_zx0_theta.npy",
+    "zx_orb": "dw_casscf_cubic_beta10_zx_orb.npy",
+    "zx_ci": "dw_casscf_cubic_beta10_zx_ci.npy",
+    "zx_theta": "dw_casscf_cubic_beta10_zx_theta.npy",
+    "b_orb": "dw_casscf_cubic_beta10_b_orb.npy",
+    "b_ci": "dw_casscf_cubic_beta10_b_ci.npy",
+    "b_theta": "dw_casscf_cubic_beta10_b_theta.npy"
+   },
+   "z_error_bar": 5.707005831454004e-12,
+   "zx0_error_bar": 2.8663027597059193e-09,
+   "zx_error_bar": 2.8664384178295156e-09,
+   "b_error_bar": 2.450318242037085e-10,
+   "arrays": {
+    "w1": {
+     "error_bar": 2.4266040978901486e-14,
+     "max_abs": 2.4266040978901486,
+     "file": "dw_casscf_cubic_beta10_w1.npy"
+    },
+    "w2": {
+     "error_bar": 2.443022458437652e-13,
+     "max_abs": 24.430224584376518,
+     "file": "dw_casscf_cubic_beta10_w2.npy"
+    },
+    "w3": {
+     "error_bar": 1.3292058380610019e-12,
+     "max_abs": 132.92058380610018,
+     "file": "dw_casscf_cubic_beta10_w3.npy"
+    },
+    "de_x": {
+     "error_bar": 1e-14,
+     "max_abs": 0.34325838875102943,
+     "file": "dw_casscf_cubic_beta10_de_x.npy"
+    },
+    "de_xy": {
+     "error_bar": 1.741891075823787e-10,
+     "max_abs": 1.547895091802995,
+     "ratio": 0.2500727944237943,
+     "file": "dw_casscf_cubic_beta10_de_xy.npy"
+    },
+    "de_xyz": {
+     "error_bar": 4.4204163690553244e-07,
+     "max_abs": 3.563949343367878,
+     "ratio": 0.2502487755099304,
+     "file": "dw_casscf_cubic_beta10_de_xyz.npy"
+    },
+    "a_r": {
+     "error_bar": 1e-14,
+     "max_abs": 0.0005804402031387665,
+     "file": "dw_casscf_cubic_beta10_a_r.npy"
+    },
+    "a_x": {
+     "error_bar": 7.480479668857398e-12,
+     "max_abs": 0.0007775592227661767,
+     "ratio": 0.2500727944237943,
+     "file": "dw_casscf_cubic_beta10_a_x.npy"
+    },
+    "a_xy": {
+     "error_bar": 2.10529882156002e-10,
+     "max_abs": 0.007205435191320102,
+     "ratio": 0.2500727944237943,
+     "file": "dw_casscf_cubic_beta10_a_xy.npy"
+    },
+    "w_x": {
+     "error_bar": 1e-14,
+     "max_abs": 0.6260646202687049,
+     "file": "dw_casscf_cubic_beta10_w_x.npy"
+    },
+    "w_xy": {
+     "error_bar": 3.280309773812107e-10,
+     "max_abs": 1.016892795867547,
+     "ratio": 0.2500727944237943,
+     "file": "dw_casscf_cubic_beta10_w_xy.npy"
+    },
+    "w_xyz": {
+     "error_bar": 4.900970119070536e-06,
+     "max_abs": 8.150474516694821,
+     "ratio": 0.2509451713092656,
+     "file": "dw_casscf_cubic_beta10_w_xyz.npy"
+    },
+    "u": {
+     "error_bar": 1e-14,
+     "max_abs": 0.0016783905022417476,
+     "file": "dw_casscf_cubic_beta10_u.npy"
+    },
+    "u_x": {
+     "error_bar": 2.1943612698400658e-12,
+     "max_abs": 0.002677906457334176,
+     "ratio": 0.2500727944237943,
+     "file": "dw_casscf_cubic_beta10_u_x.npy"
+    },
+    "dw_d": {
+     "error_bar": 1.0983395437591525e-06,
+     "max_abs": 3.563949343367878,
+     "ratio": 0.2509451713092656,
+     "file": "dw_casscf_cubic_beta10_dw_d.npy"
+    },
+    "dw_a": {
+     "error_bar": 1.0318907049007564e-06,
+     "max_abs": 0.014810569804328728,
+     "ratio": 0.2509451713092656,
+     "file": "dw_casscf_cubic_beta10_dw_a.npy"
+    },
+    "dw_splits": {
+     "error_bar": 5.271301936615735e-10,
+     "max_abs": 0.004350812900159096,
+     "ratio": 0.2509451713092656,
+     "file": "dw_casscf_cubic_beta10_dw_splits.npy"
+    },
+    "dw_w": {
+     "error_bar": 3.389816122652224e-09,
+     "max_abs": 0.005637375717562667,
+     "ratio": 0.2509451713092656,
+     "file": "dw_casscf_cubic_beta10_dw_w.npy"
+    },
+    "dw_w2": {
+     "error_bar": 8.015851741052793e-11,
+     "max_abs": 0.0037536825425545746,
+     "ratio": 0.2509451713092656,
+     "file": "dw_casscf_cubic_beta10_dw_w2.npy"
+    },
+    "dw_w3": {
+     "error_bar": 1e-14,
+     "max_abs": 0.0015788723980743936,
+     "ratio": 0.2509451713092656,
+     "file": "dw_casscf_cubic_beta10_dw_w3.npy"
+    },
+    "cubic": {
+     "error_bar": 2.121333508284251e-06,
+     "max_abs": 3.5810825903752757,
+     "ratio": 0.2509451713092656,
+     "file": "dw_casscf_cubic_beta10_cubic.npy"
+    },
+    "hessian_difference": {
+     "error_bar": 1.7368248812157636e-07,
+     "max_abs": 3.5810825901137306,
+     "ratio": 0.2505781048260574,
+     "file": "dw_casscf_cubic_beta10_hessian_difference.npy"
+    }
+   },
+   "checks": {
+    "w3_vs_difference": {
+     "off": 6.141419817140559e-09,
+     "bar": 6.80159932690157e-08
+    },
+    "woodbury_vs_direct": {
+     "off": 2.5640909455210576e-16,
+     "bar": 1e-10
+    },
+    "cubic_vs_hessian_difference": {
+     "off": 7.028453180568661e-09,
+     "bar": 1.1035184316280122e-05,
+     "difference_bar": 1.7368248812157636e-07,
+     "residual_term": 6.445152323468467e-06
+    },
+    "without_w3_miss": 0.001578873010612547,
+    "index_symmetry": 1.3658669195670825e-09,
+    "translation_sum": 5.414907272571767e-10
+   },
+   "hidden": []
+  }
+ ]
+}
