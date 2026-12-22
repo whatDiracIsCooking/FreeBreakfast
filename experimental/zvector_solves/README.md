@@ -13,8 +13,11 @@ passes and host waits.
 | File | Issue | What |
 |---|---|---|
 | [`baseline.md`](baseline.md) | #4797 | Today's three solves a point, and the harness |
+| [`shared_probe.md`](shared_probe.md) | #4798 | One probe a point, the three columns after it |
+| [`batched.md`](batched.md) | #4800 | The three columns in one block of H̃, and the fold |
 | [`coupled.md`](coupled.md) | #4799 | The coupled orbital–CI PCG over (x, δ) beside the baseline |
 | [`coupled_batched.md`](coupled_batched.md) | #4801 | The coupled PCG at k = 3 columns beside its three single-column calls |
+| This file, "The verdict" | #4802 | Every variant in one process (`combined`), the step's ledger, and a verdict a lever |
 
 ## The harness (`src/lib.rs`)
 
@@ -210,3 +213,215 @@ block's `λ_2 + (E_1 − E_0) λ_3`, within `2 t / ρ`, ρ the probe's.
 `src/bin/batched.rs` prints [`batched.md`](batched.md)'s tables, the J/K
 passes a product at each k, and the `acceptance:` lines. It is built and
 run as `shared_probe` is, and it exits 1 if a line fails.
+
+## The verdict (`combined`, #4802)
+
+`src/bin/combined.rs` runs every variant over a point's same three columns,
+in one process. It converges the point once, then runs two plans on it,
+each building its own H̃: `batched::run` (the baseline, the probe once,
+#4798's three calls, #4800's block and fold) and then
+`coupled::run_blocks(point, &[1, 3])` (the baseline again, the probe once,
+#4799's three coupled calls and #4801's call of three). `coupled`'s logger
+is installed, and it fills the harness's probe lines too, so both plans
+read their probes under it. A row counts the probe once wherever the
+variant takes it once. **Products** are a column for each column a product
+holds: of H̃, or of `apply_coupled` for the coupled rows. **Operator calls**
+are the block products, or the coupled PCG's sweeps plus a closing product
+a call. The last column is the worst column's unreduced residual over its
+tolerance. The binary also prints a fit of the rows' seconds to their
+sigmas and J/K passes, and one `acceptance:` line a column a variant. It
+exits 1 if a line fails.
+
+One run, on one NVIDIA H100 80GB HBM3 (driver 580.196.11, CUDA 13.0,
+preset `cuda`), the card's lock held for the whole process
+(`with_gpu_card cuda`), each CASSCF converged with `sync_stages = true`.
+HIP was not run, and no tier-4 gate covers `experimental/`. The command,
+from the repository root:
+
+```bash
+bash -c '. devtools/lib.sh && with_gpu_card cuda \
+  experimental/zvector_solves/target/release/combined \
+  --lrsb .temp/nevpt2/rsb/sim/md_step --scratch <dir>'
+```
+
+The run took 1.7 s on water, 18.6 s on decapentaene and 396.1 s on L-RSB.
+Its 60 `acceptance:` lines (three points, seven variants, two or three
+columns each) are all `ok`. Decapentaene's, the acceptance's, follow the
+three tables.
+
+### The run
+
+#### skew water SA(3)-CAS(4,4)
+
+131 pairs, 36 determinants a root; CASSCF 8 macro iterations, |g| 8.4e-10, 0.5 s; H̃'s build 7 J/K passes, 0.01 s (batched plan), 7 J/K passes, 0.00 s (coupled plan); the probe's ρ 5.874e-2
+
+| Variant | Products | Operator calls | Sigmas | J/K passes | Host waits | Seconds | Worst residual / tolerance |
+|---|---|---|---|---|---|---|---|
+| baseline: three `BlockTenants::solve` calls | 73 | 73 | 2665 | 152 | 2614 | 0.26 | 0.30 |
+| shared probe (#4798): probe once + three calls | 55 | 55 | 2270 | 116 | 2182 | 0.21 | 0.31 |
+| batched (#4800): probe once + one block of three | 55 | 26 | 2275 | 54 | 1110 | 0.18 | 0.30 |
+| fold (#4800): probe once + column 1 beside columns 2 + gap · 3 | 43 | 26 | 1797 | 54 | 1059 | 0.14 | 0.36 |
+| baseline again, the coupled plan's | 73 | 73 | 2659 | 152 | 2618 | 0.25 | 0.30 |
+| coupled (#4799): probe once + three coupled calls | 81 | 81 | 743 | 162 | 960 | 0.09 | 0.68 |
+| coupled block (#4801): probe once + one coupled call of three | 82 | 35 | 749 | 164 | 732 | 0.08 | 0.67 |
+
+Fit over the rows, seconds ≈ a · sigmas + b · J/K passes: a = 0.080 ms a sigma, b = 0.22 ms a J/K pass, a / b = 0.3674; largest misfit 18 %.
+
+#### decapentaene SA(2)-CAS(10,10)
+
+6829 pairs, 63504 determinants a root; CASSCF 6 macro iterations, |g| 5.5e-8, 1.5 s; H̃'s build 16 J/K passes, 0.05 s (batched plan), 16 J/K passes, 0.05 s (coupled plan); the probe's ρ 2.190e-1
+
+| Variant | Products | Operator calls | Sigmas | J/K passes | Host waits | Seconds | Worst residual / tolerance |
+|---|---|---|---|---|---|---|---|
+| baseline: three `BlockTenants::solve` calls | 92 | 92 | 6790 | 190 | 9208 | 2.99 | 0.56 |
+| shared probe (#4798): probe once + three calls | 70 | 70 | 6097 | 146 | 8093 | 2.54 | 0.56 |
+| batched (#4800): probe once + one block of three | 70 | 35 | 6099 | 72 | 4031 | 2.36 | 0.56 |
+| fold (#4800): probe once + column 1 beside columns 2 + gap · 3 | 53 | 36 | 4604 | 74 | 4107 | 1.83 | 0.49 |
+| baseline again, the coupled plan's | 92 | 92 | 6789 | 190 | 9206 | 3.00 | 0.56 |
+| coupled (#4799): probe once + three coupled calls | 174 | 174 | 1438 | 348 | 2863 | 2.16 | 0.81 |
+| coupled block (#4801): probe once + one coupled call of three | 174 | 67 | 1438 | 348 | 2326 | 2.21 | 0.81 |
+
+Fit over the rows, seconds ≈ a · sigmas + b · J/K passes: a = 0.309 ms a sigma, b = 4.95 ms a J/K pass, a / b = 0.0625; largest misfit 5 %.
+
+#### L-RSB SA(2)-CAS(12,12), one MD step
+
+43713 pairs, 853776 determinants a root; CASSCF 5 macro iterations, |g| 2.0e-8, 20.2 s; H̃'s build 34 J/K passes, 1.31 s (batched plan), 34 J/K passes, 1.32 s (coupled plan); the probe's ρ 1.930e-1
+
+| Variant | Products | Operator calls | Sigmas | J/K passes | Host waits | Seconds | Worst residual / tolerance |
+|---|---|---|---|---|---|---|---|
+| baseline: three `BlockTenants::solve` calls | 191 | 191 | 14093 | 388 | 17457 | 66.88 | 0.63 |
+| shared probe (#4798): probe once + three calls | 152 | 152 | 13380 | 312 | 16265 | 56.48 | 0.63 |
+| batched (#4800): probe once + one block of three | 152 | 69 | 13382 | 142 | 7363 | 54.02 | 0.63 |
+| fold (#4800): probe once + column 1 beside columns 2 + gap · 3 | 111 | 69 | 9724 | 142 | 7272 | 40.04 | 0.62 |
+| baseline again, the coupled plan's | 191 | 191 | 14093 | 388 | 17457 | 66.69 | 0.63 |
+| coupled (#4799): probe once + three coupled calls | 201 | 201 | 2174 | 402 | 3792 | 48.79 | 0.95 |
+| coupled block (#4801): probe once + one coupled call of three | 201 | 86 | 2174 | 402 | 3215 | 50.15 | 0.95 |
+
+Fit over the rows, seconds ≈ a · sigmas + b · J/K passes: a = 2.219 ms a sigma, b = 102.22 ms a J/K pass, a / b = 0.0217; largest misfit 18 %.
+
+```text
+acceptance: decapentaene SA(2)-CAS(10,10) / baseline: three `BlockTenants::solve` calls / g_1 + random CI rows: unreduced residual 4.045e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / baseline: three `BlockTenants::solve` calls / coupling g^(01): unreduced residual 2.733e-12 <= tolerance 1.688e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / baseline: three `BlockTenants::solve` calls / random, both kinds: unreduced residual 5.569e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / shared probe (#4798): probe once + three calls / g_1 + random CI rows: unreduced residual 4.047e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / shared probe (#4798): probe once + three calls / coupling g^(01): unreduced residual 2.753e-12 <= tolerance 1.688e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / shared probe (#4798): probe once + three calls / random, both kinds: unreduced residual 5.570e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / batched (#4800): probe once + one block of three / g_1 + random CI rows: unreduced residual 4.047e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / batched (#4800): probe once + one block of three / coupling g^(01): unreduced residual 2.753e-12 <= tolerance 1.688e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / batched (#4800): probe once + one block of three / random, both kinds: unreduced residual 5.570e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / fold (#4800): probe once + column 1 beside columns 2 + gap · 3 / g_1 + random CI rows: unreduced residual 4.047e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / fold (#4800): probe once + column 1 beside columns 2 + gap · 3 / fold: g^(01) + (E_1 − E_0) · random: unreduced residual 8.281e-12 <= tolerance 1.688e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / baseline again, the coupled plan's / g_1 + random CI rows: unreduced residual 4.045e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / baseline again, the coupled plan's / coupling g^(01): unreduced residual 2.733e-12 <= tolerance 1.688e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / baseline again, the coupled plan's / random, both kinds: unreduced residual 5.569e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / coupled (#4799): probe once + three coupled calls / g_1 + random CI rows: unreduced residual 8.134e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / coupled (#4799): probe once + three coupled calls / coupling g^(01): unreduced residual 1.290e-11 <= tolerance 1.688e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / coupled (#4799): probe once + three coupled calls / random, both kinds: unreduced residual 6.778e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / coupled block (#4801): probe once + one coupled call of three / g_1 + random CI rows: unreduced residual 8.134e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / coupled block (#4801): probe once + one coupled call of three / coupling g^(01): unreduced residual 1.290e-11 <= tolerance 1.688e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / coupled block (#4801): probe once + one coupled call of three / random, both kinds: unreduced residual 6.778e-11 <= tolerance 1.000e-10: ok
+```
+
+The two baselines agree (191 products, 14093 sigmas and 388 J/K passes in
+both plans on L-RSB, 66.9 against 66.7 s), so the two plans' rows compare.
+
+### The step's ledger and the derivative pass's share
+
+Quoted from their own runs on the same H100, not rerun here.
+
+**The ledger** (`experimental/step_redundancy/redundancy.md`, #4809): the
+L-RSB SA(2)-CAS(12,12) MD step, both QD states' gradients and their
+coupling as the two runs a plan takes today, is 345.6 s of the steps'
+runs. 102.6 s of it (29.7 %) repeats an identical input:
+
+| | What would remove it | L-RSB s | Share | Decapentaene s | Share |
+|---|---|---|---|---|---|
+| (1) | every state and coupling from one run (the CASSCF 17.9 s of it) | 34.5 | 10.0 % | 1.73 | 11.6 % |
+| (2) | one probe a point (#4798) and one block of right-hand sides (#4800) | 21.9 | 6.3 % | 1.16 | 7.7 % |
+| (3) | the coupling's two solves as one, their right-hand sides summed | 17.7 | 5.1 % | 0.61 | 4.1 % |
+| (4) | the kets' walk kept for D^PT2 | 0.8 | 0.2 % | 0.17 | 1.1 % |
+| (5) | one derivative pass for several adjoints (an upper bound) | 27.7 | 8.0 % | 1.39 | 9.3 % |
+| | **All five** | **102.6** | **29.7 %** | **5.05** | **33.7 %** |
+
+**The derivative pass's share**
+(`experimental/derivative_pass_share/README.md`, #4810): at gly5, one
+pass's three-centre derivative kernels at one adjoint are 139.4 ms. The
+three leading classes, (pp|f), (pd|d) and (pp|d), are 31.9 % of it. The
+generation alone is 0.655 of today's kernel over those three. A k = 3
+kernel costs 0.49 of three launches for (pp|f) and (pd|d), and 0.945 for
+(pp|d), whose several-adjoint form exists only in the low-stack variant.
+The estimated saving is about 91 ms a state-and-coupling step (k = 2) and
+151 ms at k = 3. Only the kernels were timed, not the pass's Γ build or
+fit.
+
+### A verdict a lever
+
+The seconds are the H100's. The counts carry to another card. A sigma's
+cost against a J/K pass's is the run's fit, seconds ≈ a · sigmas + b · J/K
+passes over a point's seven rows: **a / b = 0.022 on L-RSB** (2.2 ms a
+sigma, 102 ms a J/K pass, largest misfit 18 %), 0.063 on decapentaene
+(misfit 5 %) and 0.37 on water (misfit 18 %). The fit is rough. It only
+orders the levers, and each one's seconds are measured in its row.
+
+- **One probe a point (#4798): port.** The probe is the same solve on the
+  same H̃ at every call. Taking it once removes two of the three probes:
+  191 → 152 products, 388 → 312 J/K passes, 66.9 → 56.5 s on L-RSB (92 →
+  70 products, 2.99 → 2.54 s on decapentaene). λ is unchanged to the
+  solve's tolerance. In a carried step it is the ledger's group (2),
+  21.9 s. The port is #4842, at `BlockTenants::solve`'s probe.
+- **The block of three (#4800): no port on its own.** It shares H̃'s J/K
+  pass over the columns, 312 → 142 J/K passes, and halves the host waits
+  (16265 → 7363). But every column keeps its own inner CI solves, so its
+  sigmas are the three calls' (13382 against 13380), and its seconds
+  barely move: 56.5 → 54.0 s on L-RSB, 2.54 → 2.36 s on decapentaene. It
+  needs H lent a block in production, whose plans' caps #4165 already
+  weighed against a smaller saving. It would carry its J/K saving on a
+  card where a J/K pass is dearer against a sigma, or once the CI
+  response's inner solves are batched over the columns. Neither is
+  measured here, so no issue.
+- **The fold (#4800): port.** Columns 2 and 3 stand in for the
+  coupling's two solves, which are only ever summed at the gap. Solving
+  their sum as one column takes 152 → 111 products, 13382 → 9724 sigmas
+  and 54.0 → 40.0 s on L-RSB. Its λ equals the block's `λ_2 + (E_1 − E_0)
+  λ_3` to 1e-11 relative. Production already solves d^CAS + d^PT2 as one
+  combination. What is left is that combination's fold with h_PQ's solve
+  (Park 2020 Eqs. 51–52, `docs/nevpt2_gradient.md`, "not ported"), the
+  ledger's group (3), 17.7 s. The port is #4843, in `nevpt2_response`'s
+  order of right-hand sides and solves.
+- **The coupled PCG (#4799): port.** It trades the inner CI solves for
+  more products. On L-RSB its sigmas fall 13380 → 2174 and its J/K passes
+  rise 312 → 402 against #4798's three calls, so it wins while a sigma
+  costs more than 90 / 11206 = 0.008 of a J/K pass. On the H100 a sigma
+  costs 0.022 of one, and the coupled calls take 48.8 s against 56.5 s
+  (66.9 s for today's baseline). On decapentaene the bar is 0.043 against
+  0.063, a narrower win, 2.54 → 2.16 s, because its Ritz low end (0.055)
+  doubles its products (70 → 174). On a card with dearer J/K passes
+  against sigmas the ratio can fall under the bar, so the port keeps
+  `BlockTenants` and chooses between the two. The fold applies to it too:
+  probe plus two coupled columns would be about 7 + 2 × 14 ≈ 35 s on
+  L-RSB (**estimated** from the three calls' 48.8 s, not run). The port
+  is #4844, a coupled solve beside `BlockTenants`.
+- **The coupled block (#4801): no port on its own, it goes into #4844.**
+  It cuts the operator calls 201 → 86 and the host waits 3792 → 3215 on
+  L-RSB. Its seconds do not fall (48.8 → 50.2 s), because `apply_coupled`
+  at k still makes two J/K passes a column. If that product shared its
+  J/K pass over the k columns, as H̃'s block product does at 2.00 passes,
+  the call of three would take about 172 J/K passes instead of 402. By
+  the fit that is about 23 s on L-RSB (**estimated**). #4844's scope holds
+  it.
+- **Every state and coupling from one run: port.** No prototype here: a
+  crate outside the workspace cannot change a plan. The ledger's group
+  (1), 34.5 s on L-RSB (10.0 %), is the largest group of repeats. The
+  port is #4845.
+- **One derivative pass for several adjoints, the k-adjoint kernel:
+  port.** The ledger's group (5) bounds it at 27.7 s on L-RSB (8.0 %). The
+  kernels' own share on the H100 is small (#4810), and the Γ build's and
+  fit's were not measured, so the port measures the L-RSB pass's split
+  first. The port is #4846.
+- **The kets' walk kept for D^PT2: no port.** It is 0.8 s, 0.2 % of the
+  L-RSB step.
+
+None of the prototypes could reach the NEVPT2 Lagrangian's own rows,
+which `nevpt2_response` builds and solves in one call. Their columns are
+the CASSCF energy's and coupling's on the same H̃. Each port issue names
+that gap.
