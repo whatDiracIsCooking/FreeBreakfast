@@ -1386,7 +1386,7 @@ const UNIFORM_BAR: f64 = 1e-6;
 /// correlation energy (1e-12).
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"): `fb-mcscf`'s
-/// `nevpt2_qd_device.rs`' `the_uniform_heff_is_the_prototypes` is its
+/// `nevpt2_qd_device.rs`' `the_uniform_heff_is_the_generators` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

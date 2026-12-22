@@ -102,8 +102,9 @@
 //!
 //! # The uniform solve
 //!
-//! The uniform PC-QD-NEVPT2 (`experimental/invariant_nevpt2/`, its note's
-//! section 3.2) takes one perturber space for all n roots, the union of
+//! The uniform PC-QD-NEVPT2 (`tools/emit/qd_nevpt2_uniform.py`, its
+//! RDM-level solve and the union brute force over every determinant it is
+//! checked against) takes one perturber space for all n roots, the union of
 //! their contracted functions, so H_eff's eigenvalues do not move under a
 //! rotation of the roots. Per class with an active index every ordered
 //! pair (M, M′)'s S, S₁ and Dyall block K^(M,M′) = ⟨M|μ† [H_act, ν]|M′⟩

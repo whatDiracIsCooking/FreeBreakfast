@@ -601,7 +601,7 @@ the C++ tree's numbers.
 | Sr and Srs under a frozen core; uniform Sijrs | unfrozen; state-specific | 1e-12 | they carry no core index, it no active one |
 | QD energies; eigenvectors | the goldens | 1e-7 hartree; 1e-6 | the energies' bar over the smallest gap |
 | Open shells, per class; QD couplings | PySCF and block2; the brute force | 1e-7 hartree; 1e-10 | as closed shells |
-| The uniform H_eff, from the golden RDMs | the prototype's (`tools/emit/qd_nevpt2_uniform_reference.py`) | 1e-10 hartree | the same arithmetic |
+| The uniform H_eff, from the golden RDMs | `tools/emit/qd_nevpt2_uniform_reference.py`'s | 1e-10 hartree | the same arithmetic |
 | The uniform QD energies at dynamic weights, from a config | the same | 1e-7 hartree | as QD's |
 | The uniform QD energies at PSB3's point, from a config | the prototype's (`experimental/invariant_nevpt2/results/rotation.csv`, θ = 0) | 1e-6 hartree | two SA-CASSCF convergences at `conv_tol_grad` 1e-8, each energy's error second order in its orbital gradient, and the pair's mixing, which moves the state-specific energies at a 3e-7 gap, a rotation the uniform ones are invariant to |
 

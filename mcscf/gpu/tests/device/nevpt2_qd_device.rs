@@ -202,7 +202,8 @@ const DIAGONAL: f64 = 1e-13;
 /// largest diagonal class energy.
 const SPLIT: f64 = 1e-10;
 
-fn case(name: &str) -> PathBuf {
+/// The `qd_nevpt2/` case `name`'s directory.
+pub(crate) fn case(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/qd_nevpt2")
         .join(name)
@@ -235,7 +236,7 @@ fn permuted(data: &[f64], dims: &[usize], axes: &[usize]) -> Vec<f64> {
 
 /// The golden array `name` under `dir`, its shape and its elements
 /// row-major.
-fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     let a = read_npy(&dir.join(format!("{name}.npy")))
         .unwrap_or_else(|e| panic!("{dir:?} carries {name}: {e}"));
     // Fortran order is row-major over the reversed extents.
@@ -260,7 +261,7 @@ fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64
 }
 
 /// The ledger on GPU 0, the libraries checked.
-fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
+pub(crate) fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
@@ -270,10 +271,10 @@ fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
     )
 }
 
-/// One case's arrays on GPU 0, and its goldens.
-struct Case {
-    n: usize,
-    counts: Counts,
+/// One case's inputs on GPU 0, in `qd_nevpt2/`'s layout.
+pub(crate) struct Case {
+    pub(crate) n: usize,
+    pub(crate) counts: Counts,
     blocks: MoBlocks<DeviceBuf<f64>>,
     /// h1e, h2e, h1e_v_Sr, h1e_v_Si, h1e_v_Sir and δ.
     shared: [DeviceBuf<f64>; 6],
@@ -281,25 +282,16 @@ struct Case {
     rdms: Vec<[DeviceBuf<f64>; 5]>,
     e_core: Vec<f64>,
     e_virt: Vec<f64>,
-    /// `[I, J, k]` row-major.
-    t_norms: Vec<f64>,
-    couplings: Vec<f64>,
-    /// `[I, J]` row-major.
-    heff2: Vec<f64>,
-    /// PC's: `[I, J, k]`, `[I, J]` and `[J, k]` row-major.
-    pc_couplings: Vec<f64>,
-    pc_heff2: Vec<f64>,
-    pc_dropped: Vec<f64>,
 }
 
 impl Case {
-    fn load(budget: &Budget<'_>, gpu: &GpuResources, name: &str) -> Case {
+    /// The case under `dir`.
+    pub(crate) fn load(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path) -> Case {
         let stream = gpu.stream();
-        let dir = case(name);
-        let (aa_shape, aa) = block(&dir, "B_aa");
-        let (_, ca) = block(&dir, "B_ca");
-        let (_, va) = block(&dir, "B_va");
-        let (cv_shape, cv) = block(&dir, "B_cv");
+        let (aa_shape, aa) = block(dir, "B_aa");
+        let (_, ca) = block(dir, "B_ca");
+        let (_, va) = block(dir, "B_va");
+        let (cv_shape, cv) = block(dir, "B_cv");
         let counts = Counts {
             aux: aa_shape[0],
             core: cv_shape[1],
@@ -320,14 +312,14 @@ impl Case {
             .map(|k| if k / a == k % a { 1.0 } else { 0.0 })
             .collect();
         let shared = [
-            device(&dir, "h1e"),
-            device(&dir, "h2e"),
-            device(&dir, "h1e_v_Sr"),
-            device(&dir, "h1e_v_Si"),
-            device(&dir, "h1e_v_Sir"),
+            device(dir, "h1e"),
+            device(dir, "h2e"),
+            device(dir, "h1e_v_Sr"),
+            device(dir, "h1e_v_Si"),
+            device(dir, "h1e_v_Sir"),
             upload(budget, stream, &identity),
         ];
-        let n = must(&dir, "casci_energies").0[0];
+        let n = must(dir, "casci_energies").0[0];
         let rdms = (0..n * n)
             .map(|p| {
                 let pair = dir.join(format!("pair_{}_{}", p / n, p % n));
@@ -340,14 +332,8 @@ impl Case {
             blocks,
             shared,
             rdms,
-            e_core: must(&dir, "e_core").1,
-            e_virt: must(&dir, "e_virt").1,
-            t_norms: must(&dir, "t_norms").1,
-            couplings: must(&dir, "couplings").1,
-            heff2: must(&dir, "heff2").1,
-            pc_couplings: must(&dir, "pc_couplings").1,
-            pc_heff2: must(&dir, "pc_heff2").1,
-            pc_dropped: must(&dir, "pc_dropped").1,
+            e_core: must(dir, "e_core").1,
+            e_virt: must(dir, "e_virt").1,
         }
     }
 
@@ -375,7 +361,10 @@ impl Case {
     }
 
     /// Every entry, or those `keep` keeps.
-    fn pairs(&self, keep: impl Fn(usize, usize) -> bool) -> Vec<Option<EnergyInputs<'_>>> {
+    pub(crate) fn pairs(
+        &self,
+        keep: impl Fn(usize, usize) -> bool,
+    ) -> Vec<Option<EnergyInputs<'_>>> {
         (0..self.n * self.n)
             .map(|p| {
                 let (i, j) = (p / self.n, p % self.n);
@@ -422,8 +411,14 @@ fn sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
     for name in CASES {
-        let case = Case::load(&budget, &gpu, name);
+        let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
+        let dir = self::case(name);
+        let (t_norms, want, heff2) = (
+            must(&dir, "t_norms").1,
+            must(&dir, "couplings").1,
+            must(&dir, "heff2").1,
+        );
         let all = couplings(
             &budget,
             &gpu,
@@ -440,14 +435,14 @@ fn sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
                 for (k, class) in Class::ALL.iter().enumerate() {
                     let at = (i * n + j) * 8 + k;
                     let c = &got.classes[k];
-                    let (dn, de) = (c.norm - case.t_norms[at], c.energy - case.couplings[at]);
+                    let (dn, de) = (c.norm - t_norms[at], c.energy - want[at]);
                     worst = worst.max(dn.abs()).max(de.abs());
                     assert!(
                         dn.abs() < GOLDEN && de.abs() < GOLDEN,
                         "{name} ({i}, {j}) {class:?}: norm {dn:e}, coupling {de:e} off the goldens"
                     );
                 }
-                let dt = got.total - case.heff2[i * n + j];
+                let dt = got.total - heff2[i * n + j];
                 worst = worst.max(dt.abs());
                 assert!(
                     dt.abs() < GOLDEN,
@@ -499,7 +494,7 @@ fn the_diagonal_then_each_pair_is_the_whole_call() {
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
     for name in CASES {
-        let case = Case::load(&budget, &gpu, name);
+        let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
         let all = couplings(
             &budget,
@@ -572,7 +567,7 @@ fn a_malformed_pair_set_is_an_invalid_config_error() {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
-    let case = Case::load(&budget, &gpu, "h6_631g_sa2");
+    let case = Case::load(&budget, &gpu, &case("h6_631g_sa2"));
     let refused = |pairs: &[Option<EnergyInputs<'_>>], kets: &[ClassEnergies], what: &str| {
         let e = couplings(&budget, &gpu, &case, pairs, kets, Batch::Width(0))
             .err()
@@ -693,26 +688,32 @@ fn pc_class_energies(
 /// largest miss.
 fn pc_against_goldens(name: &str, case: &Case, got: &[Option<pc::ClassEnergies>]) -> f64 {
     let n = case.n;
+    let dir = self::case(name);
+    let (couplings, heff2, dropped) = (
+        must(&dir, "pc_couplings").1,
+        must(&dir, "pc_heff2").1,
+        must(&dir, "pc_dropped").1,
+    );
     let mut worst: f64 = 0.0;
     for i in 0..n {
         for j in 0..n {
             let got = got[i * n + j].as_ref().unwrap();
             for (k, class) in Class::ALL.iter().enumerate() {
                 let c = &got.classes[k];
-                let de = c.energy - case.pc_couplings[(i * n + j) * 8 + k];
+                let de = c.energy - couplings[(i * n + j) * 8 + k];
                 worst = worst.max(de.abs());
                 assert!(
                     de.abs() < GOLDEN,
                     "{name} ({i}, {j}) {class:?}: coupling {de:e} off the goldens"
                 );
-                let dropped = case.pc_dropped[j * 8 + k];
+                let want = dropped[j * 8 + k];
                 assert!(
-                    c.dropped as f64 == dropped,
-                    "{name} ({i}, {j}) {class:?}: {} modes dropped, ket {j}'s are {dropped}",
+                    c.dropped as f64 == want,
+                    "{name} ({i}, {j}) {class:?}: {} modes dropped, ket {j}'s are {want}",
                     c.dropped
                 );
             }
-            let dt = got.total - case.pc_heff2[i * n + j];
+            let dt = got.total - heff2[i * n + j];
             worst = worst.max(dt.abs());
             assert!(
                 dt.abs() < GOLDEN,
@@ -730,7 +731,7 @@ fn pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
     for name in CASES {
-        let case = Case::load(&budget, &gpu, name);
+        let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
         let all = pc_couplings(
             &budget,
@@ -804,7 +805,7 @@ fn a_pc_state_with_zeroed_rdms_is_refused_naming_sr_and_the_state() {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
-    let case = Case::load(&budget, &gpu, "h2co_skew_ccpvdz_sa3");
+    let case = Case::load(&budget, &gpu, &case("h2co_skew_ccpvdz_sa3"));
     let a = case.counts.act;
     let zeros = upload(&budget, gpu.stream(), &vec![0.0; a.pow(6)]);
     let zeroed = EnergyInputs {
@@ -832,7 +833,7 @@ fn a_pc_state_with_zeroed_rdms_is_refused_naming_sr_and_the_state() {
     }
 }
 
-/// The uniform H_eff against the prototype's, hartree: the same
+/// The uniform H_eff against the generator's, hartree: the same
 /// arithmetic over the same arrays, so rounding apart.
 const UNIFORM: f64 = 1e-10;
 /// The block restriction against `pc_effective_hamiltonian`, hartree:
@@ -851,7 +852,7 @@ const UNIFORM_CASES: [&str; 2] = ["h6_631g_sa2", "h8_sto3g_sa3_polished"];
 /// `pc_effective_hamiltonian_uniform` of `pairs` over `h` (or, with
 /// `block`, its restriction) at `batch` and the round-off cut, over
 /// scratch and a host end of `pc::uniform_scratch`'s doubles.
-fn pc_uniform(
+pub(crate) fn pc_uniform(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     case: &Case,
@@ -891,7 +892,7 @@ fn diagonal_h(name: &str, n: usize) -> Vec<f64> {
 }
 
 /// H_eff = h + ½ (C + Cᵀ)'s eigenvalues, ascending, through `qd::heff`.
-fn uniform_eigenvalues(h: &[f64], got: &[pc::ClassEnergies], n: usize) -> Vec<f64> {
+pub(crate) fn uniform_eigenvalues(h: &[f64], got: &[pc::ClassEnergies], n: usize) -> Vec<f64> {
     let diagonal: Vec<f64> = (0..n).map(|k| h[k * (n + 1)]).collect();
     let totals: Vec<f64> = (0..n * n)
         .map(|at| got[at].total + if at % (n + 1) == 0 { 0.0 } else { h[at] })
@@ -901,12 +902,12 @@ fn uniform_eigenvalues(h: &[f64], got: &[pc::ClassEnergies], n: usize) -> Vec<f6
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_uniform_heff_is_the_prototypes() {
+fn the_uniform_heff_is_the_generators() {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
     for name in CASES {
-        let case = Case::load(&budget, &gpu, name);
+        let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/data/qd_nevpt2_uniform")
@@ -928,11 +929,11 @@ fn the_uniform_heff_is_the_prototypes() {
                     worst = worst.max(de.abs());
                     assert!(
                         de.abs() < UNIFORM,
-                        "{name} ({i}, {j}) {class:?}: uniform coupling {de:e} off the prototype's"
+                        "{name} ({i}, {j}) {class:?}: uniform coupling {de:e} off the generator's"
                     );
                     assert!(
                         c.dropped as f64 == want_dropped[k],
-                        "{name} ({i}, {j}) {class:?}: {} modes dropped, the prototype's {}",
+                        "{name} ({i}, {j}) {class:?}: {} modes dropped, the generator's {}",
                         c.dropped,
                         want_dropped[k]
                     );
@@ -942,11 +943,11 @@ fn the_uniform_heff_is_the_prototypes() {
                 worst = worst.max(de.abs());
                 assert!(
                     de.abs() < UNIFORM,
-                    "{name} ({i}, {j}): H_eff {de:e} off the prototype's"
+                    "{name} ({i}, {j}): H_eff {de:e} off the generator's"
                 );
             }
         }
-        eprintln!("{name}: the uniform H_eff within {worst:.1e} of the prototype's");
+        eprintln!("{name}: the uniform H_eff within {worst:.1e} of the generator's");
     }
 }
 
@@ -957,7 +958,7 @@ fn the_uniform_solves_block_restriction_is_pc_effective_hamiltonian() {
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
     for name in CASES {
-        let case = Case::load(&budget, &gpu, name);
+        let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
         let pairs = case.pairs(|_, _| true);
         let h = diagonal_h(name, n);
@@ -993,7 +994,7 @@ fn the_uniform_eigenvalues_hold_under_a_rotation_of_two_roots() {
     let gpu = gpu.lock().unwrap();
     let (cos, sin) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
     for name in UNIFORM_CASES {
-        let case = Case::load(&budget, &gpu, name);
+        let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
         let h = diagonal_h(name, n);
         let pairs = case.pairs(|_, _| true);
