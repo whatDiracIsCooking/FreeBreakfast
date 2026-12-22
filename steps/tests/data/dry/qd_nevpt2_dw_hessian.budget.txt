@@ -11,19 +11,19 @@ hessian                           -            -     2.34 KiB
 hessian_shell                     -            -   135.05 KiB
 metric                    66.12 KiB            -            -
 nevpt2_eigenvector_response            -            -     1.46 KiB
-nevpt2_hessian_response            -            -    30.88 KiB
+nevpt2_hessian_response            -            -    49.24 KiB
 nevpt2_hessian_skeleton            -            -     1.12 KiB
 nevpt2_response               200 B            -    48.45 KiB
 orthogonalizer                512 B            -            -
 overlap                       512 B            -            -
 scf                        1.06 KiB            -     1.06 KiB
-outputs (sum)            545.01 KiB   256.22 KiB   348.90 KiB
+outputs (sum)            545.01 KiB   256.22 KiB   367.26 KiB
 scratch (packed)           4.01 MiB   790.50 KiB            -
   plain sum                8.68 MiB     2.79 MiB            -
   lower bound              4.01 MiB   790.50 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 25.88 KiB            -            -
-total                    132.57 MiB     1.02 MiB   348.90 KiB
+total                    132.57 MiB     1.02 MiB   367.26 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)

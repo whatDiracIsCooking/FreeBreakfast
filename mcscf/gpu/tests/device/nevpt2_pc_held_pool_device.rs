@@ -7,9 +7,10 @@
 //!   into the pool, then the fixed walk at each report over the kept S, K
 //!   and S₁, reported the same two ways: every field of the two reports,
 //!   and each walk's energy and couplings, the same bits. The same
-//!   arithmetic, its U, V, M and M_Δ held elsewhere. The fixed walks
-//!   report U and V empty, and every slab is back in the pool once the
-//!   reports drop.
+//!   arithmetic, its U, V, M, M_Δ and rows held elsewhere: an own walk's
+//!   pooled report holds nine slabs, its four d²-sized fields and its
+//!   five rows. The fixed walks report U and V empty, and every slab is
+//!   back in the pool once the reports drop.
 
 #![allow(
     clippy::disallowed_methods,
@@ -25,6 +26,7 @@ use common::fd;
 use common::qd_point::{OnCard, bar_buffers, ledger, load, upload};
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
+use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc_adjoint::{
     Held, HeldPool, class_couplings_walk, class_couplings_walk_pooled, matrices_len,
@@ -39,8 +41,9 @@ const CASE: &str = "h6_631g_sa2";
 const SEED: u64 = 41_186;
 /// A floor that drops real modes, so V and σ hold the dropped ones.
 const FLOOR: f64 = 2e-3;
-/// The pool: two reports at once, four slabs each.
-const SLABS: usize = 8;
+/// The slabs an own walk's pooled report holds with a bra: U, V, M and
+/// M_Δ, then y, Δ, ȳ and the bra's y and ȳ.
+const HELD: usize = 9;
 
 /// syevd's work at every order up to the largest PC basis.
 fn lwork(gpu: &GpuResources, c: &Counts) -> usize {
@@ -119,8 +122,13 @@ fn the_pooled_report_is_the_vec_report_to_the_bit() {
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let mut info = budget.device::<i32>(0, 1);
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    let d = act.pow(3).max(2 * act.pow(2));
-    let pool = HeldPool::new((0..SLABS).map(|_| budget.heap::<f64>(d * d)).collect());
+    // Two reports at once: the product's pool at two roots.
+    let pool = HeldPool::new(
+        pc_hessian_product_pool(&c, 2)
+            .map(|len| budget.heap::<f64>(len))
+            .collect(),
+    );
+    let slabs = pool.free();
     let (mut bufs, lens) = bar_buffers(&budget, stream, &at);
     let (mut core, mut virt) = (vec![0.0; c.core], vec![0.0; c.virt]);
     let mut pair_bars = upload(&budget, stream, &vec![0.0; (n - 1) * plen]);
@@ -252,8 +260,8 @@ fn the_pooled_report_is_the_vec_report_to_the_bit() {
         .unwrap();
         assert_eq!(
             pool.free(),
-            SLABS - 4,
-            "{name}: one report holds four slabs"
+            slabs - HELD,
+            "{name}: one own walk's report holds nine slabs"
         );
         let kept = part(&mats, 0, mats_len);
         let (fe, fc, fixed) = class_couplings_walk(
@@ -309,7 +317,7 @@ fn the_pooled_report_is_the_vec_report_to_the_bit() {
         );
         same("fixed walk", &fields(&fixed), &fields(&pooled_fixed));
         drop((pooled_held, pooled_fixed));
-        assert_eq!(pool.free(), SLABS, "{name}: every slab is back in the pool");
+        assert_eq!(pool.free(), slabs, "{name}: every slab is back in the pool");
     }
     assert!(walked > 0, "{CASE}: no class with a solve");
 }

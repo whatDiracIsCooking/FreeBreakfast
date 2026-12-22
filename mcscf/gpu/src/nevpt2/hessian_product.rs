@@ -254,8 +254,8 @@
 //! (`docs/nevpt2_hessian.md`, "PC"), at the caller's floor `[hessian]
 //! pc_floor`, with no partners (PC has no empty perturbers). The walk
 //! backwards runs each class with a solve as `pc_adjoint`'s own walk with
-//! its report on the caller's [`HeldPool`] (U, V, M and M_Δ each a
-//! [`Pooled`] slab, [`pc_hessian_product_pool`]'s, back in the pool when
+//! its report on the caller's [`HeldPool`] (U, V, M, M_Δ and the rows
+//! each a [`Pooled`] slab, [`pc_hessian_product_pool`]'s, back in the pool when
 //! the call's end drops them), keeping its S, K and S₁ in one store held
 //! across the call's directions: the first chunk's walk backwards fills
 //! the store and keeps the base walks, and every later chunk's is the
@@ -342,7 +342,7 @@ use super::adjoint::{
     sc_adjoint, symmetrize, tile_of, whole,
 };
 use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
-use super::pc::sizes;
+use super::pc::{shares, sizes, tuples};
 use super::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
@@ -4395,8 +4395,10 @@ pub fn pc_hessian_product_scratch(
 /// (`roots` 1) or [`qd_pc_hessian_product`] (`roots` its roots) holds its
 /// base walks' reports on over `counts` (the module's "PC"): every root's
 /// every class with a solve four, U, V, M and M_Δ, each that class's `d²`
-/// (U is `d × m` and M and M_Δ `m × m`, at `m ≤ d` kept modes); then one
-/// for the rows a class's product carries from one fixed walk to the next
+/// (U is `d × m` and M and M_Δ `m × m`, at `m ≤ d` kept modes), and its
+/// rows, y and ȳ `shares · tuples · d` each, the bras' y and ȳ
+/// `(roots − 1) · tuples · d` each (none at one root) and Δ `tuples`; then one for
+/// the rows a class's product carries from one fixed walk to the next
 /// (`docs/nevpt2_hessian.md`, "What it holds"), the largest class's
 /// `(shares + bras) · tuples · d + tuples` at `roots − 1` bras, the
 /// classes' products running one at a time. A step's `mem_budget` makes
@@ -4408,9 +4410,10 @@ pub fn pc_hessian_product_scratch(
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
-/// // Seven classes with a solve, four slabs each, per root, and the rows'.
-/// assert_eq!(pc_hessian_product_pool(&counts, 1).count(), 29);
-/// assert_eq!(pc_hessian_product_pool(&counts, 2).count(), 57);
+/// // Seven classes with a solve, per root four slabs and three of rows
+/// // each (five with a bra), and the product's rows'.
+/// assert_eq!(pc_hessian_product_pool(&counts, 1).count(), 7 * 7 + 1);
+/// assert_eq!(pc_hessian_product_pool(&counts, 2).count(), 2 * 7 * 9 + 1);
 /// // Sr's and Si's metrics are n_act³ on a side.
 /// assert_eq!(pc_hessian_product_pool(&counts, 1).max(), Some(4usize.pow(6)));
 /// // The rows': Srsi's two shares of its 50 tuples at d = 4, and Δ̇; with
@@ -4429,7 +4432,14 @@ pub fn pc_hessian_product_pool(counts: &Counts, roots: usize) -> impl Iterator<I
         .unwrap_or(0);
     (0..roots)
         .flat_map(move |_| {
-            (classes.clone()).flat_map(move |c| std::iter::repeat_n(sizes(c, &counts).0.pow(2), 4))
+            (classes.clone()).flat_map(move |c| {
+                let (d, extent) = sizes(c, &counts);
+                let count = tuples(c, &counts, extent);
+                let (own, theirs) = (shares(c) * count * d, bras * count * d);
+                std::iter::repeat_n(d * d, 4)
+                    .chain([own, own, theirs, theirs, count])
+                    .filter(|&len| len > 0)
+            })
         })
         .chain(std::iter::once(rows))
 }
