@@ -27,5 +27,6 @@ conv_tol = 1e-10       # default 1e-10: |dE| of the weighted energy at convergen
 conv_tol_grad = 1e-6   # default 1e-6: |g| at convergence; a root's energy is first order in it
 max_cycle = 50         # default 50: macro iterations, rejected ones included
 start = "scf"          # default "scf"; "input": an earlier run's casscf_orbitals.npy and casscf_ci.npy from input
+# earlier_input = "run0"  # beside start = "input": the run before input's, whose orbitals the start extrapolates with input's
 load = false           # load: read the files from the input; write: them, on by default
 write = true
