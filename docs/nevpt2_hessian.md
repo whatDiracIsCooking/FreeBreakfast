@@ -1101,7 +1101,8 @@ than 0 without `quasi_degenerate`; `coordinates` of no rows or more than
 finite, or beside any method
 but `[nevpt2]`; `pc_floor` negative or not finite, or under
 `contraction = "sc"`; and the gradient's and the energy's own refusals
-([`nevpt2_gradient.md`](nevpt2_gradient.md), "Config"). `hessian.json`
+([`nevpt2_gradient.md`](nevpt2_gradient.md), "Config"). A `[hessian]`
+without `[nevpt2]` keeps the CASSCF Hessian's own refusals. `hessian.json`
 gains `contraction`, `pc_floor`, `e_casscf`, `e_corr`, `max_zc`, the
 inactive gaps, the Z-vector's residual, the coordinates when given; SC's
 `defect`, `mix_step` and `rounding`; PC's `kept`, `lift_step`, the
