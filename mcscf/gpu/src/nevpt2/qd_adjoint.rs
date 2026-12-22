@@ -1945,6 +1945,7 @@ where
         weights,
         strings,
         n_det,
+        parity,
         qd: &qd,
         b_host,
     };
@@ -1967,6 +1968,8 @@ struct Reverse<'r, 'a, 'd> {
     weights: &'r [f64],
     strings: (&'r DeviceStringSet<'d>, &'r DeviceStringSet<'d>),
     n_det: usize,
+    /// The roots' swap parity, as `rdm3` was given it.
+    parity: Parity,
     qd: &'r QdBuilt<'a>,
     /// B over every orbital on the host, streamed.
     b_host: Option<&'r [f64]>,
@@ -2015,6 +2018,7 @@ impl Reverse<'_, '_, '_> {
             f,
             strings,
             n_det,
+            parity,
             qd,
             b_host,
             ..
@@ -2167,6 +2171,7 @@ impl Reverse<'_, '_, '_> {
                     gpu,
                     strings,
                     (&vector(bra), &vector(ket)),
+                    (parity, parity),
                     t3,
                     (&mut bra_bar, &mut ket_bar),
                     &mut tile,
@@ -2367,6 +2372,7 @@ impl Reverse<'_, '_, '_> {
             weights,
             strings,
             n_det,
+            parity,
             qd,
             b_host,
         } = *self;
@@ -2423,7 +2429,7 @@ impl Reverse<'_, '_, '_> {
                 rdm3_adjoint(
                     gpu,
                     strings,
-                    &vector(r),
+                    (&vector(r), parity),
                     &qd.built.get(Field::Eri),
                     &part(dm3_b, 0, n6),
                     // The root's own dm3, the forward's: read, not summed again.

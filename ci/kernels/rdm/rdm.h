@@ -331,26 +331,41 @@ fb_launch_status fb_ci_rdm3_eri_adjoint(wwr_stream stream, int32_t n, const doub
 /// every determinant M, r_y(M) gains the sum over the tile's K of
 /// r_bar[tu, K] <K| E_tu |M>, and l2_y(M) of l2_bar[pqrs, K]
 /// <M| E_pq E_rs |K>. One vector's bar passes its vector as both targets;
-/// between two vectors r_y is the ket's bar and l2_y the bra's. One thread a
-/// link of a tile determinant K's own and, for L2, the intermediate
-/// string's links after it, an alpha launch then a beta one, every add an
-/// fp64 atomic, so the sum's order follows the schedule; a link outside its
-/// set or the orbitals is skipped. alpha_links holds n_alpha alpha_per
-/// words and beta_links n_beta beta_per; every pointer is a device pointer,
-/// and r_y and l2_y, the same or apart, overlap none of the others.
+/// between two vectors r_y is the ket's bar and l2_y the bra's. With folded,
+/// as fb_ci_rdm3_gather's, the columns are triangle elements and every add of
+/// an off-diagonal one is scaled by sqrt(2): the targets gain the gradient of
+/// the triangle's sum, which fb_ci_rdm3_mirror turns into the full layout's.
+/// One thread a link of a tile determinant K's own and, for L2, the
+/// intermediate string's links after it, an alpha launch then a beta one,
+/// every add an fp64 atomic, so the sum's order follows the schedule; a link
+/// outside its set or the orbitals is skipped. alpha_links holds n_alpha
+/// alpha_per words and beta_links n_beta beta_per; every pointer is a device
+/// pointer, and r_y and l2_y, the same or apart, overlap none of the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
-/// or past 64, an n_alpha or n_beta below 1, a negative alpha_per, beta_per,
-/// begin or width, determinants that end past the vectors', or a null
-/// pointer; nothing for no width; otherwise the first failing launch's
-/// status. Launch errors only: a fault inside the kernel surfaces at the
-/// next synchronization.
-fb_launch_status fb_ci_rdm3_gather_adjoint(wwr_stream stream, int32_t n, int32_t n_alpha,
-                                           int32_t n_beta, const uint64_t *alpha_links,
-                                           int32_t alpha_per, const uint64_t *beta_links,
-                                           int32_t beta_per, int32_t begin, int32_t width,
-                                           const double *r_bar, const double *l2_bar, double *r_y,
-                                           double *l2_y);
+/// or past 64, an n_alpha or n_beta below 1, folded over n_alpha other than
+/// n_beta, a negative alpha_per, beta_per, begin or width, determinants or
+/// triangle elements that end past the vectors', or a null pointer; nothing
+/// for no width; otherwise the first failing launch's status. Launch errors
+/// only: a fault inside the kernel surfaces at the next synchronization.
+fb_launch_status fb_ci_rdm3_gather_adjoint(wwr_stream stream, bool folded, int32_t n,
+                                           int32_t n_alpha, int32_t n_beta,
+                                           const uint64_t *alpha_links, int32_t alpha_per,
+                                           const uint64_t *beta_links, int32_t beta_per,
+                                           int32_t begin, int32_t width, const double *r_bar,
+                                           const double *l2_bar, double *r_y, double *l2_y);
+
+/// The full-layout bar of a vector of swap parity sigma = parity over one set
+/// of m strings for both spins, on stream, in doubles, from y, m x m
+/// row-major, the gradient fb_ci_rdm3_gather_adjoint's folded adds leave, in
+/// place: y[a, b] and y[b, a] for a >= b both become
+/// (y[a, b] + sigma y[b, a]) / 2, times 1 and sigma, so the diagonal counts
+/// once. One thread a triangle element. y is a device pointer.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for a parity
+/// other than -1 or 1, an m below 1 or a null y; otherwise the launch's
+/// status. Launch errors only.
+fb_launch_status fb_ci_rdm3_mirror(wwr_stream stream, int32_t parity, int32_t m, double *y);
 
 #ifdef __cplusplus
 }

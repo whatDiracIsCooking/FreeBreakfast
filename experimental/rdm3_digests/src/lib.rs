@@ -473,7 +473,7 @@ pub mod reference {
             rdm::rdm3_adjoint(
                 card.gpu,
                 s,
-                &c,
+                (&c, rdm::Parity::None),
                 &e,
                 &bars[0],
                 f3,
@@ -517,6 +517,7 @@ pub mod reference {
                 card.gpu,
                 s,
                 (&b, &k),
+                (rdm::Parity::None, rdm::Parity::None),
                 &bar,
                 (&mut b_bar, &mut k_bar),
                 &mut scratch,

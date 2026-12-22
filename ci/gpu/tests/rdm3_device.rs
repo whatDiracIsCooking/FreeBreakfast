@@ -1132,7 +1132,7 @@ fn random_tensor(len: usize, state: &mut u64) -> Vec<f64> {
 /// `vector_bar` and `eri_bar` as they are after it.
 type AdjointRun = (Result<usize, ErrorKind>, Vec<f64>, Vec<f64>);
 
-/// [`rdm3_adjoint`] of `c` over `alpha` and `beta` with `eri`, from
+/// [`rdm3_adjoint`] of `c`, declared `parity`, over `alpha` and `beta` with `eri`, from
 /// `dm3_bar` and, when given, the f3 bars with or without the built dm3,
 /// at a scratch of `scratch` doubles, the outputs filled with NaN's bytes
 /// first, so a refusal shows them untouched.
@@ -1145,7 +1145,7 @@ fn run_adjoint(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     (alpha, beta): (&StringSet, &StringSet),
-    c: &[f64],
+    (c, parity): (&[f64], Parity),
     eri: &[f64],
     dm3_bar: &[f64],
     f3_bars: Option<(&[f64], &[f64], Option<&[f64]>)>,
@@ -1180,7 +1180,7 @@ fn run_adjoint(
     let tiles = rdm3_adjoint(
         gpu,
         (&dev_a, dev_b),
-        &cd,
+        (&cd, parity),
         &eri_d,
         &dm3_bar,
         f3.as_ref().map(|(ca, ac, built)| {
@@ -1275,7 +1275,7 @@ fn rdm3_adjoint_matches_the_difference_along_the_vector() {
                 &budget,
                 &gpu,
                 sets,
-                &c,
+                (&c, Parity::None),
                 &eri,
                 &bars[0],
                 f3.then(|| (&bars[1][..], &bars[2][..], None)),
@@ -1354,7 +1354,7 @@ fn rdm3_adjoint_matches_the_difference_along_the_integrals() {
                 &budget,
                 &gpu,
                 sets,
-                &c,
+                (&c, Parity::None),
                 &eri,
                 &bars[0],
                 Some((&bars[1], &bars[2], given)),
@@ -1403,11 +1403,27 @@ fn rdm3_adjoint_in_tiles_of_one_matches_one_tile() {
         for f3 in [false, true] {
             let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
             let whole = rdm3_adjoint_scratch_len(n, n_det, f3);
-            let (_, v_one, e_one) =
-                run_adjoint(&budget, &gpu, sets, &c, &eri, &bars[0], f3_bars, whole);
+            let (_, v_one, e_one) = run_adjoint(
+                &budget,
+                &gpu,
+                sets,
+                (&c, Parity::None),
+                &eri,
+                &bars[0],
+                f3_bars,
+                whole,
+            );
             let narrow = rdm3_adjoint_scratch_len(n, 2, f3) - 1;
-            let (tiles, v, e) =
-                run_adjoint(&budget, &gpu, sets, &c, &eri, &bars[0], f3_bars, narrow);
+            let (tiles, v, e) = run_adjoint(
+                &budget,
+                &gpu,
+                sets,
+                (&c, Parity::None),
+                &eri,
+                &bars[0],
+                f3_bars,
+                narrow,
+            );
             let what = format!("n {n}, ({na}, {nb}), f3 {f3}");
             assert_eq!(tiles, Ok(n_det), "{what}");
             for (got, one, name) in [(&v, &v_one, "vector_bar"), (&e, &e_one, "eri_bar")] {
@@ -1454,8 +1470,16 @@ fn rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
             (&c[..], least - 1, ErrorKind::Unsupported),
             (&c[..n_det - 1], least, ErrorKind::InvalidConfig),
         ] {
-            let (tiles, vector_bar, eri_bar) =
-                run_adjoint(&budget, &gpu, sets, v, &eri, &bars[0], f3_bars, scratch);
+            let (tiles, vector_bar, eri_bar) = run_adjoint(
+                &budget,
+                &gpu,
+                sets,
+                (v, Parity::None),
+                &eri,
+                &bars[0],
+                f3_bars,
+                scratch,
+            );
             let what = format!("f3 {f3}, {} doubles, scratch {scratch}", v.len());
             assert_eq!(tiles, Err(kind), "{what}");
             assert!(
@@ -1463,7 +1487,16 @@ fn rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
                 "{what}: an output was written"
             );
         }
-        let (tiles, _, _) = run_adjoint(&budget, &gpu, sets, &c, &eri, &bars[0], f3_bars, least);
+        let (tiles, _, _) = run_adjoint(
+            &budget,
+            &gpu,
+            sets,
+            (&c, Parity::None),
+            &eri,
+            &bars[0],
+            f3_bars,
+            least,
+        );
         assert_eq!(tiles, Ok(n_det), "f3 {f3}: the least scratch");
     }
 }
@@ -1472,7 +1505,7 @@ fn rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
 /// and `bra_bar` and `ket_bar` as they are after it.
 type TransAdjointRun = (Result<usize, ErrorKind>, Vec<f64>, Vec<f64>);
 
-/// [`trans_rdm3_adjoint`] of `bra` and `ket` over `alpha` and `beta` from
+/// [`trans_rdm3_adjoint`] of `bra` and `ket`, declared `parity`, over `alpha` and `beta` from
 /// `dm3_bar`, at a scratch of `scratch` doubles, the outputs filled with
 /// NaN's bytes first, so a refusal shows them untouched.
 fn run_trans_adjoint(
@@ -1480,6 +1513,7 @@ fn run_trans_adjoint(
     gpu: &GpuResources,
     (alpha, beta): (&StringSet, &StringSet),
     (bra, ket): (&[f64], &[f64]),
+    parity: (Parity, Parity),
     dm3_bar: &[f64],
     scratch: usize,
 ) -> TransAdjointRun {
@@ -1506,6 +1540,7 @@ fn run_trans_adjoint(
         gpu,
         (&dev_a, dev_b),
         (&bra_d, &ket_d),
+        parity,
         &dm3_bar,
         (bra_bar, ket_bar),
         &mut work,
@@ -1554,8 +1589,15 @@ fn trans_rdm3_adjoint_is_dual_to_trans_rdm3() {
             (rdm3_adjoint_scratch_len(n, n_det, false), 1),
             (rdm3_adjoint_scratch_len(n, 2, false) - 1, n_det),
         ] {
-            let (tiles, bra_bar, ket_bar) =
-                run_trans_adjoint(&budget, &gpu, sets, (&bra, &ket), &dm3_bar, scratch);
+            let (tiles, bra_bar, ket_bar) = run_trans_adjoint(
+                &budget,
+                &gpu,
+                sets,
+                (&bra, &ket),
+                (Parity::None, Parity::None),
+                &dm3_bar,
+                scratch,
+            );
             let what = format!("n {n}, ({na}, {nb}), scratch {scratch}");
             assert_eq!(tiles, Ok(want_tiles), "{what}");
             for (bar, (want, scale), name) in [
@@ -1598,10 +1640,26 @@ fn trans_rdm3_adjoint_at_bra_equal_ket_sums_to_rdm3_adjoints() {
         let eri = random_tensor(n.pow(4), &mut state);
         let dm3_bar = random_tensor(n.pow(6), &mut state);
         let scratch = rdm3_adjoint_scratch_len(n, n_det, false);
-        let (tiles, one, _) = run_adjoint(&budget, &gpu, sets, &c, &eri, &dm3_bar, None, scratch);
+        let (tiles, one, _) = run_adjoint(
+            &budget,
+            &gpu,
+            sets,
+            (&c, Parity::None),
+            &eri,
+            &dm3_bar,
+            None,
+            scratch,
+        );
         assert_eq!(tiles, Ok(1));
-        let (tiles, bra_bar, ket_bar) =
-            run_trans_adjoint(&budget, &gpu, sets, (&c, &c), &dm3_bar, scratch);
+        let (tiles, bra_bar, ket_bar) = run_trans_adjoint(
+            &budget,
+            &gpu,
+            sets,
+            (&c, &c),
+            (Parity::None, Parity::None),
+            &dm3_bar,
+            scratch,
+        );
         let what = format!("n {n}, ({na}, {nb})");
         assert_eq!(tiles, Ok(1), "{what}");
         let sum: Vec<f64> = bra_bar.iter().zip(&ket_bar).map(|(b, k)| b + k).collect();
@@ -1642,8 +1700,15 @@ fn trans_rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector(
         (&bra[..n_det - 1], &ket[..], least, ErrorKind::InvalidConfig),
         (&bra[..], &ket[..n_det - 1], least, ErrorKind::InvalidConfig),
     ] {
-        let (tiles, bra_bar, ket_bar) =
-            run_trans_adjoint(&budget, &gpu, sets, (b, k), &dm3_bar, scratch);
+        let (tiles, bra_bar, ket_bar) = run_trans_adjoint(
+            &budget,
+            &gpu,
+            sets,
+            (b, k),
+            (Parity::None, Parity::None),
+            &dm3_bar,
+            scratch,
+        );
         let what = format!("{} and {} doubles, scratch {scratch}", b.len(), k.len());
         assert_eq!(tiles, Err(kind), "{what}");
         assert!(
@@ -1651,6 +1716,160 @@ fn trans_rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector(
             "{what}: an output was written"
         );
     }
-    let (tiles, _, _) = run_trans_adjoint(&budget, &gpu, sets, (&bra, &ket), &dm3_bar, least);
+    let (tiles, _, _) = run_trans_adjoint(
+        &budget,
+        &gpu,
+        sets,
+        (&bra, &ket),
+        (Parity::None, Parity::None),
+        &dm3_bar,
+        least,
+    );
     assert_eq!(tiles, Ok(n_det), "the least scratch");
+}
+
+/// The adjoints over the spin-swap triangle: at CAS(6,6), 20 strings a
+/// spin, 400 determinants and a triangle of 210, with a random `(tu|vw)`
+/// of no symmetry and random bars, on random vectors of each parity,
+/// [`rdm3_adjoint`] declared even or odd, with dm3's bar alone and with all
+/// three, and [`trans_rdm3_adjoint`] between two vectors of one parity,
+/// against the same calls declared with no parity, the full walk, in one
+/// tile and at width 7: `vector_bar` and `eri_bar`, and `bra_bar` and
+/// `ket_bar`, within 1e-10 of each one's largest element (the milestone's
+/// bar; the fold sums the same products in another order and grouping and
+/// halves them in the mirror, a few ulps, as the prototype measured 9.6e-15
+/// at CAS(12,12)), the tile counts the triangle's. Then the folded
+/// adjoints against the folded forwards by the dot product along a
+/// direction of the vectors' parity, with all three bars: `⟨vector_bar,
+/// u⟩` against the bars on `(rdm3(c + u) − rdm3(c − u)) / 2`, the
+/// polarization identity, exact at any step, and `⟨bra_bar, d⟩` and
+/// `⟨ket_bar, d⟩` against `⟨dm3̄, dm3(d, ket)⟩` and `⟨dm3̄, dm3(bra, d)⟩`,
+/// dm3 linear in each: rounding alone, 1e-10 of `Σ |bar| |tensor|`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_folded_adjoints_match_the_full_walk() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let set = StringSet::new(6, 3).unwrap();
+    let sets = (&set, &set);
+    let (n, m) = (6_usize, set.count());
+    let (n_det, n_tri) = (m * m, m * (m + 1) / 2);
+    let mut state = 4666;
+    let eri = random_tensor(n.pow(4), &mut state);
+    let bars: Vec<Vec<f64>> = (0..3)
+        .map(|_| random_tensor(n.pow(6), &mut state))
+        .collect();
+    let none = (Parity::None, Parity::None);
+    let check = |what: &str, got: &[f64], want: &[f64], name: &str| {
+        let err = relative(got, want);
+        assert!(err < 1e-10, "{what}: {name} off the full walk's by {err:e}");
+    };
+    for (name, sign, parity) in [("even", 1.0, Parity::Even), ("odd", -1.0, Parity::Odd)] {
+        let c = of_parity(m, sign, &mut state);
+        let c2 = of_parity(m, sign, &mut state);
+        let u = of_parity(m, sign, &mut state);
+        let both = (parity, parity);
+        for width in [n_det, 7] {
+            let tiles = Ok(n_tri.div_ceil(width.min(n_tri)));
+            for f3 in [false, true] {
+                let what = format!("rdm3_adjoint {name}, width {width}, f3 {f3}");
+                let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
+                let scratch = rdm3_adjoint_scratch_len(n, width, f3);
+                let (_, v_want, e_want) = run_adjoint(
+                    &budget,
+                    &gpu,
+                    sets,
+                    (&c, Parity::None),
+                    &eri,
+                    &bars[0],
+                    f3_bars,
+                    scratch,
+                );
+                let (got_tiles, v, e) = run_adjoint(
+                    &budget,
+                    &gpu,
+                    sets,
+                    (&c, parity),
+                    &eri,
+                    &bars[0],
+                    f3_bars,
+                    scratch,
+                );
+                assert_eq!(got_tiles, tiles, "{what}");
+                check(&what, &v, &v_want, "vector_bar");
+                if f3 {
+                    check(&what, &e, &e_want, "eri_bar");
+                } else {
+                    assert!(e.iter().all(|&x| x == 0.0), "{what}: eri_bar not zero");
+                }
+            }
+            let what = format!("trans_rdm3_adjoint {name}, width {width}");
+            let scratch = rdm3_adjoint_scratch_len(n, width, false);
+            let (_, bra_want, ket_want) =
+                run_trans_adjoint(&budget, &gpu, sets, (&c, &c2), none, &bars[0], scratch);
+            let (got_tiles, bra_bar, ket_bar) =
+                run_trans_adjoint(&budget, &gpu, sets, (&c, &c2), both, &bars[0], scratch);
+            assert_eq!(got_tiles, tiles, "{what}");
+            check(&what, &bra_bar, &bra_want, "bra_bar");
+            check(&what, &ket_bar, &ket_want, "ket_bar");
+        }
+        // (b): the folded adjoints against the folded forwards.
+        let what = format!("rdm3_adjoint {name} along u");
+        let at = |s: f64| {
+            let x: Vec<f64> = c.iter().zip(&u).map(|(c, u)| c + s * u).collect();
+            let scratch = rdm3_scratch_len(n, n_det, n_det, parity);
+            let (tiles, got) = run_as(&budget, &gpu, sets, (&x, parity), &eri, scratch);
+            assert_eq!(tiles, Ok(1), "{what}");
+            got
+        };
+        let (plus, minus) = (at(1.0), at(-1.0));
+        let difference: Vec<Vec<f64>> = plus
+            .iter()
+            .zip(&minus)
+            .map(|(p, m)| p.iter().zip(m).map(|(p, m)| (p - m) / 2.0).collect())
+            .collect();
+        let (want, scale) = contract(&bars, &difference);
+        let (_, vector_bar, _) = run_adjoint(
+            &budget,
+            &gpu,
+            sets,
+            (&c, parity),
+            &eri,
+            &bars[0],
+            Some((&bars[1][..], &bars[2][..], None)),
+            rdm3_adjoint_scratch_len(n, n_det, true),
+        );
+        let got: f64 = vector_bar.iter().zip(&u).map(|(b, u)| b * u).sum();
+        let err = (got - want).abs() / scale;
+        assert!(
+            err < 1e-10,
+            "{what}: {got:e} against the difference's {want:e}, {err:e} of {scale:e}"
+        );
+        let dm3 = |(b, k): (&[f64], &[f64])| {
+            let scratch = trans_scratch(n, n_tri, n_det);
+            let (tiles, [_, _, dm3]) = run_trans_as(&budget, &gpu, sets, (b, k), both, scratch);
+            assert_eq!(tiles, Ok(1), "trans_rdm3 {name}");
+            dm3
+        };
+        let dm3_bar = std::slice::from_ref(&bars[0]);
+        let along_bra = contract(dm3_bar, &[dm3((&u, &c2))]);
+        let along_ket = contract(dm3_bar, &[dm3((&c, &u))]);
+        let scratch = rdm3_adjoint_scratch_len(n, n_det, false);
+        let (_, bra_bar, ket_bar) =
+            run_trans_adjoint(&budget, &gpu, sets, (&c, &c2), both, &bars[0], scratch);
+        for (bar, (want, scale), which) in [
+            (&bra_bar, along_bra, "bra_bar"),
+            (&ket_bar, along_ket, "ket_bar"),
+        ] {
+            let got: f64 = bar.iter().zip(&u).map(|(b, u)| b * u).sum();
+            let err = (got - want).abs() / scale;
+            assert!(
+                err < 1e-10,
+                "trans_rdm3_adjoint {name}: ⟨{which}, u⟩ {got:e} against {want:e}, {err:e} of \
+                 {scale:e}"
+            );
+        }
+    }
 }

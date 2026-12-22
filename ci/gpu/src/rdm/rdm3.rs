@@ -111,8 +111,18 @@
 //! too, and dm1's product walks Φ's rows a string at a time against the
 //! vector, which stays in the full layout, and against its mirror times σ.
 //! Half the tiles, launches, seconds and Φ bytes; the sums run in another
-//! order, so the result moves by roundoff alone. The adjoints walk every
-//! determinant.
+//! order, so the result moves by roundoff alone. The adjoints fold the same
+//! way: their tiles walk the triangle's columns through the folded two-hop
+//! gather, every digest and consume transposes as it stands, and the
+//! transposed gather over the same columns at the same √2,
+//! [`fb_ci_rdm3_gather_adjoint`](crate::fb_ci_rdm3_gather_adjoint), leaves g,
+//! the gradient of the triangle's sum. That is not the bar: the triangle's
+//! sum equals the whole one on vectors of parity σ alone. Their bar is
+//! invariant under σ S, S the swap of the two strings, and the two sums
+//! agree along every direction of parity σ, so the bar is g's part of parity
+//! σ, `(g + σ S g) / 2`, which [`fb_ci_rdm3_mirror`](crate::fb_ci_rdm3_mirror)
+//! writes in place. The integrals' bar needs no mirror: the two sums agree
+//! for every `(tu|vw)`.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -932,6 +942,13 @@ pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
 /// `width` determinants, the widest that fits, at most every determinant.
 /// Any `N_α` and `N_β`: the adjoint is spin-summed as the build is.
 ///
+/// `parity` is the vector's, as its caller declares it for [`rdm3`]:
+/// [`Parity::Even`] or [`Parity::Odd`] over one set for both spins walks
+/// the triangle alone and mirrors `vector_bar` after the last tile (the
+/// module's "Over the spin-swap triangle"), its tiles counting triangle
+/// elements; anything else walks every determinant. A wrong declaration is a
+/// wrong bar.
+///
 /// # Errors
 /// `InvalidConfig` for a vector whose length is not `n_α n_β`;
 /// `Unsupported` for a scratch under
@@ -958,8 +975,8 @@ pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
 #[debug_requires(eq!(vector_bar.len(), vector.len()), "vector_bar is the vector's")]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the two sets, the vector and the integrals, the three bars, the two outputs and \
-              the scratch"
+    reason = "the two sets, the vector and its parity, the integrals, the three bars, the two \
+              outputs and the scratch"
 )]
 #[allow(
     clippy::type_complexity,
@@ -968,7 +985,7 @@ pub fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
 pub fn rdm3_adjoint(
     gpu: &GpuResources,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    vector: &impl DeviceSlice<f64>,
+    (vector, parity): (&impl DeviceSlice<f64>, Parity),
     eri: &impl DeviceSlice<f64>,
     dm3_bar: &impl DeviceSlice<f64>,
     f3_bars: Option<(Part<'_, f64>, Part<'_, f64>, Option<Part<'_, f64>>)>,
@@ -1000,12 +1017,14 @@ pub fn rdm3_adjoint(
             scratch.len()
         )));
     }
-    // The widest tile the scratch holds, at most every determinant, and
-    // narrow enough that n² · width, the consume's leading dimension, fits
-    // the BLAS's i32.
+    let folded = folds(alpha, beta, (parity, parity));
+    let columns = walked(n_det, folded);
+    // The widest tile the scratch holds, at most every column, and narrow
+    // enough that n² · width, the consume's leading dimension, fits the
+    // BLAS's i32.
     let per_det = rdm3_adjoint_scratch_len(n, 1, f3) - rdm3_adjoint_scratch_len(n, 0, f3);
     let width = ((scratch.len() - rdm3_adjoint_scratch_len(n, 0, f3)) / per_det)
-        .min(n_det)
+        .min(columns)
         .min(i32::MAX as usize / nn);
     // Every f3-only region is empty without the f3 bars.
     let (f4, f6, tw) = if f3 { (n4, n6, nn * width) } else { (0, 0, 0) };
@@ -1052,15 +1071,15 @@ pub fn rdm3_adjoint(
         part(dm3_bar, 0, n6)
     };
     let mut tiles = 0;
-    for begin in (0..n_det).step_by(width) {
-        let count = width.min(n_det - begin);
+    for begin in (0..columns).step_by(width) {
+        let count = width.min(columns - begin);
         let mut rt = part_mut(&mut r, 0, count * nn);
         let mut l2t = part_mut(&mut l2, 0, count * n4);
         let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * n4);
         launch::gather_r_l2(
             gpu,
-            false,
+            folded,
             n,
             (alpha, beta),
             (begin, count),
@@ -1115,6 +1134,7 @@ pub fn rdm3_adjoint(
         }
         launch::gather_adjoint(
             gpu,
+            folded,
             n,
             (alpha, beta),
             (begin, count),
@@ -1123,6 +1143,9 @@ pub fn rdm3_adjoint(
             None,
         )?;
         tiles += 1;
+    }
+    if folded {
+        launch::mirror(gpu, sigma(folded, parity), n_alpha, vector_bar)?;
     }
     if let Some((_, _, built)) = &f3_bars {
         let dm3 = built
@@ -1169,6 +1192,12 @@ pub fn rdm3_adjoint(
 /// `width` determinants, the widest that fits, at most every determinant.
 /// Any `N_α` and `N_β`.
 ///
+/// `parity` is the bra's and the ket's, as their caller declares them for
+/// [`trans_rdm3`]: one parity, even or odd, for both over one set for both
+/// spins walks the triangle alone and mirrors both bars after the last tile
+/// (the module's "Over the spin-swap triangle"); anything else walks every
+/// determinant.
+///
 /// # Errors
 /// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
 /// `Unsupported` for a scratch under
@@ -1188,6 +1217,7 @@ pub fn trans_rdm3_adjoint(
     gpu: &GpuResources,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (bra, ket): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    parity: (Parity, Parity),
     dm3_bar: &impl DeviceSlice<f64>,
     (bra_bar, ket_bar): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1212,10 +1242,12 @@ pub fn trans_rdm3_adjoint(
             scratch.len()
         )));
     }
-    // The widest tile the scratch holds, at most every determinant, and
-    // narrow enough that n² · width fits the BLAS's i32, as in rdm3_adjoint.
+    let folded = folds(alpha, beta, parity);
+    let columns = walked(n_det, folded);
+    // The widest tile the scratch holds, at most every column, and narrow
+    // enough that n² · width fits the BLAS's i32, as in rdm3_adjoint.
     let width = (scratch.len() / per_det)
-        .min(n_det)
+        .min(columns)
         .min(i32::MAX as usize / nn);
     let (mut r, mut rest) = split_at_mut(scratch, nn * width);
     let (mut l2, mut rest) = split_at_mut(&mut rest, n4 * width);
@@ -1226,15 +1258,15 @@ pub fn trans_rdm3_adjoint(
     stream.zero(ket_bar)?;
     let (bra_len, ket_len) = (bra_bar.len(), ket_bar.len());
     let mut tiles = 0;
-    for begin in (0..n_det).step_by(width) {
-        let count = width.min(n_det - begin);
+    for begin in (0..columns).step_by(width) {
+        let count = width.min(columns - begin);
         let mut rt = part_mut(&mut r, 0, count * nn);
         let mut l2t = part_mut(&mut l2, 0, count * n4);
         let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * n4);
         launch::gather_r_l2(
             gpu,
-            false,
+            folded,
             n,
             (alpha, beta),
             (begin, count),
@@ -1254,6 +1286,7 @@ pub fn trans_rdm3_adjoint(
         )?;
         launch::gather_adjoint(
             gpu,
+            folded,
             n,
             (alpha, beta),
             (begin, count),
@@ -1262,6 +1295,11 @@ pub fn trans_rdm3_adjoint(
             Some(&mut part_mut(bra_bar, 0, bra_len)),
         )?;
         tiles += 1;
+    }
+    if folded {
+        let sigma = sigma(folded, parity.0);
+        launch::mirror(gpu, sigma, n_alpha, bra_bar)?;
+        launch::mirror(gpu, sigma, n_alpha, ket_bar)?;
     }
     Ok(tiles)
 }

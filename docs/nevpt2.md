@@ -127,12 +127,14 @@ which is `make_rdm12`'s), dm3 `make_dm123`'s raw dm3, and f3ca and f3ac
 `fb_ci::sigma`'s layout. A transition RDM is unsymmetrized,
 dm1[p, q] = ⟨I|E_pq|J⟩, dm2 and dm3 in `make_dm123(I, J)`'s order.
 
-`rdm3` and `trans_rdm3` take each vector's swap parity as their caller
+`rdm3` and `trans_rdm3`, and their adjoints `rdm3_adjoint` and
+`trans_rdm3_adjoint`, take each vector's swap parity as their caller
 declares it (`fb_ci::rdm::Parity`) and read nothing back to check it.
 Over one set for both spins, one declared parity, even or odd, walks the
 triangle K_α ≥ K_β alone, each off-diagonal column of R and L2 times √2,
-so every digest of two columns carries the mirror's weight; anything else
-walks every determinant. A caller that declares even or odd holds that
+so every digest of two columns carries the mirror's weight, and an
+adjoint mirrors its vector bars, `(g + σ S g) / 2`, after its last tile;
+anything else walks every determinant. A caller that declares even or odd holds that
 declaration against its vectors in a test (`max |c − σ cᵀ| / max |c| ≤
 1e-12`, on the host); one that cannot know declares none. The NEVPT2
 energy's callers declare the solver's parity
