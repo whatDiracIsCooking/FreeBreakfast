@@ -75,7 +75,7 @@ use fb_mcscf::zvector::{
 };
 use fb_recipes::pcg::{Pcg, Solver};
 
-use crate::{Column, Point, Residual, Solved, TOLERANCE, unreduced};
+use crate::{Column, PROBE_LINES, Point, Residual, Solved, TOLERANCE, probe_products, unreduced};
 
 /// The ring of the manager's passes.
 const RING: usize = 2;
@@ -155,9 +155,10 @@ pub struct Results {
     pub residuals: (Vec<Residual>, Vec<Residual>),
 }
 
-// The logger: the probe column's lines, and the coupled PCG's Ritz values.
+// The logger: the probe column's lines, into the harness's own
+// `PROBE_LINES` so the harness's solves read them under this logger too,
+// and the coupled PCG's Ritz values.
 
-static PROBE_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static RITZ_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// On during a coupled solve alone: `fb_recipes::pcg` computes its Ritz
 /// values only when its debug level is enabled, and every inner CI solve
@@ -165,7 +166,8 @@ static RITZ_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static RITZ: AtomicBool = AtomicBool::new(false);
 
 /// Warnings and up to stderr, `fb_mcscf::zvector`'s probe lines into
-/// [`PROBE_LINES`], and the coupled PCG's Ritz lines into [`RITZ_LINES`].
+/// the harness's [`PROBE_LINES`], and the coupled PCG's Ritz lines into
+/// [`RITZ_LINES`].
 struct Capture;
 
 impl log::Log for Capture {
@@ -204,20 +206,6 @@ impl log::Log for Capture {
 pub fn install_logger() {
     log::set_boxed_logger(Box::new(Capture)).expect("one logger");
     log::set_max_level(log::LevelFilter::Debug);
-}
-
-/// The products of the last probe column said since the last call.
-fn probe_products() -> Result<usize> {
-    let lines = std::mem::take(&mut *PROBE_LINES.lock().unwrap());
-    let line = lines
-        .last()
-        .ok_or_else(|| Error::numerical("no probe column's line"))?;
-    let after = line
-        .split("after ")
-        .nth(1)
-        .and_then(|rest| rest.split(' ').next())
-        .and_then(|n| n.parse().ok());
-    after.ok_or_else(|| Error::numerical(format!("no products in '{line}'")))
 }
 
 /// splitmix64's numbers in [−1, 1) into `into`, from `seed`.
