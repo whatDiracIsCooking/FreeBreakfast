@@ -3838,10 +3838,13 @@ where
                         ket,
                         &bras,
                         (batch, floor),
-                        Some((
-                            &held[j * Class::ALL.len() + c],
-                            Some(part(&*store, offset, len)),
-                        )),
+                        (
+                            Some((
+                                &held[j * Class::ALL.len() + c],
+                                Some(part(&*store, offset, len)),
+                            )),
+                            None,
+                        ),
                         &mut on,
                         &mut pair_bars,
                         (&mut *lambda, frozen),
@@ -4392,27 +4395,43 @@ pub fn pc_hessian_product_scratch(
 /// (`roots` 1) or [`qd_pc_hessian_product`] (`roots` its roots) holds its
 /// base walks' reports on over `counts` (the module's "PC"): every root's
 /// every class with a solve four, U, V, M and M_Δ, each that class's `d²`
-/// (U is `d × m` and M and M_Δ `m × m`, at `m ≤ d` kept modes). A step's
-/// `mem_budget` makes each through its `Budget`; every call hands them
-/// back by its return, so one pool serves the calls in turn.
+/// (U is `d × m` and M and M_Δ `m × m`, at `m ≤ d` kept modes); then one
+/// for the rows a class's product carries from one fixed walk to the next
+/// (`docs/nevpt2_hessian.md`, "What it holds"), the largest class's
+/// `(shares + bras) · tuples · d + tuples` at `roots − 1` bras, the
+/// classes' products running one at a time. A step's `mem_budget` makes
+/// each through its `Budget`; every call hands them back by its return,
+/// so one pool serves the calls in turn.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
-/// // Seven classes with a solve, four slabs each, per root.
-/// assert_eq!(pc_hessian_product_pool(&counts, 1).count(), 28);
-/// assert_eq!(pc_hessian_product_pool(&counts, 2).count(), 56);
+/// // Seven classes with a solve, four slabs each, per root, and the rows'.
+/// assert_eq!(pc_hessian_product_pool(&counts, 1).count(), 29);
+/// assert_eq!(pc_hessian_product_pool(&counts, 2).count(), 57);
 /// // Sr's and Si's metrics are n_act³ on a side.
 /// assert_eq!(pc_hessian_product_pool(&counts, 1).max(), Some(4usize.pow(6)));
+/// // The rows': Srsi's two shares of its 50 tuples at d = 4, and Δ̇; with
+/// // a bra, Srs's share and the bra's of its 25 at d = 16.
+/// assert_eq!(pc_hessian_product_pool(&counts, 1).last(), Some(2 * 50 * 4 + 50));
+/// assert_eq!(pc_hessian_product_pool(&counts, 2).last(), Some(2 * 25 * 16 + 25));
 /// ```
 pub fn pc_hessian_product_pool(counts: &Counts, roots: usize) -> impl Iterator<Item = usize> {
     let counts = *counts;
     let classes = Class::ALL.into_iter().filter(|&c| c != Class::Sijrs);
-    (0..roots).flat_map(move |_| {
-        (classes.clone()).flat_map(move |c| std::iter::repeat_n(sizes(c, &counts).0.pow(2), 4))
-    })
+    let bras = roots.saturating_sub(1);
+    let rows = classes
+        .clone()
+        .map(|c| pc_hvp::rows_len(c, &counts, bras, sizes(c, &counts).0))
+        .max()
+        .unwrap_or(0);
+    (0..roots)
+        .flat_map(move |_| {
+            (classes.clone()).flat_map(move |c| std::iter::repeat_n(sizes(c, &counts).0.pow(2), 4))
+        })
+        .chain(std::iter::once(rows))
 }
 
 /// [`pc_hessian_product`]'s name in its errors.
@@ -4645,7 +4664,7 @@ where
                                 (&inputs, 1.0),
                                 &[],
                                 (batch, floor),
-                                Some((&bases[c], Some(part(&*store, at, len)))),
+                                (Some((&bases[c], Some(part(&*store, at, len)))), None),
                                 bars,
                                 &mut no_bras,
                                 (&mut *lambda, frozen),

@@ -152,7 +152,7 @@
 //! # On the device
 //!
 //! Every `d²`- or `m²`-sized matrix of the product is on the device, in
-//! [`couplings_hvp_scratch`]'s scratch, `ALGEBRA` (20) slots of `d²` (2 MiB
+//! [`couplings_hvp_scratch`]'s scratch, `ALGEBRA` (21) slots of `d²` (2 MiB
 //! each at n_act = 8, past the allocation record a step's body is held
 //! to, `docs/memory.md`, "The budget"), and its products are the guard's
 //! gemms: the base walk's U, V, M and M_Δ, put up once; Ṡ and K̇, summed
@@ -162,14 +162,36 @@
 //! K̇′ G + Δ Ṡ′ G + Δ̇ g` and `aᵀ Ṡ′ w`, each over a run of tuples a tile
 //! holds. Every fixed walk's held set has its four d²-sized fields there,
 //! [`Part`]s ([`super::pc_adjoint::HeldField`]): a rung's `c M` and `c M_Δ`
-//! are scaled on the device, not cloned on the host. The host keeps what is
-//! a row or a tuple long (y, Δ, ȳ and the multipliers' tangent ġ) and the
-//! elementwise steps no gemm is, the division by λ + Δ and by the gaps Γ
-//! (`nd × m`, a quarter of `d²` at most). The multipliers g = y / (λ + Δ)
-//! are not held but read where they are used, and each tuple's a and w,
-//! with their tangents, go up a run of tuples at a time through the host
-//! end, never a row long on the heap (#4313). The arithmetic is the host's
-//! up to each gemm's order of summation.
+//! are scaled on the device, not cloned on the host. The host keeps the
+//! rows (below) and the elementwise steps no gemm is, the division by
+//! λ + Δ and by the gaps Γ (`nd × m`, a quarter of `d²` at most). The
+//! multipliers g = y / (λ + Δ) are not held but read where they are used,
+//! and each tuple's a and w, with their tangents, go up a run of tuples at
+//! a time through the host end, never a row long on the heap (#4313). The
+//! arithmetic is the host's up to each gemm's order of summation.
+//!
+//! # What it holds
+//!
+//! A fixed walk takes its `ȳ` and hands over what it read a batch of
+//! tuples at a time, through the walk's own host end (its batch loop's
+//! hooks, [`super::pc_adjoint`]'s "The fixed walk"): a rung's and U's
+//! walks' `ȳ` is the base walk's scaled, read by batch slice, the probe's
+//! and the inject's zero, the tangent walk's formed from ġ a batch at a
+//! time; the probe's leak `Vᵀ b` goes onto ẏ and onto Ū's rows on the
+//! device as it is read. What one walk leaves for the next, ẏ of the
+//! ket's rows and each bra's and Δ̇ from the six rungs and the probe, then
+//! ġ in ẏ's place, is row-long by nature, six walks at different inputs
+//! each passing over every batch, so it is declared: a slab of the heap
+//! kind lent by the pool the base walk's report is held on
+//! ([`HeldField::lend`]), `(shares + bras) · tuples · m + tuples` doubles,
+//! `rows_len`'s, which a step's plan sizes at `m = d` for the largest
+//! class (`pc_hessian_product_pool`); a held set of another storage has
+//! them on its own heap. The multipliers' tangent passes over the tuples
+//! in batches each closed under its pairing (`pair_closed`: Sijr's
+//! partner rows and Srsi's exchange rows in one), so a tuple's w and ẇ
+//! read only its own batch's ġ. Nothing else row-long is formed between
+//! the walks (#4564); the base walk's own rows, y, Δ, ȳ and each bra's,
+//! are still the caller's [`Held`]'s, read by batch slice.
 //!
 //! # PC-QD
 //!
@@ -209,7 +231,7 @@
 //! | `PcMatrixStore`, `PcHvpClass::offsets` | the base walk's S, K and S₁, which the caller holds |
 //! | its footprint | [`hvp_scratch`], [`couplings_hvp_scratch`] with bras |
 
-use std::ops::DerefMut;
+use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -222,7 +244,7 @@ use fb_core_gpu::turn_read;
 use super::integrals::{Counts, MoBlocks};
 use super::pc::{dispatch, relative_cut, shares, sizes, tuples};
 use super::pc_adjoint::{
-    Held, HeldField, adjoint_scratch, class_matrices, class_matrices_scratch, couplings_walk,
+    Held, HeldField, Rows, adjoint_scratch, class_matrices, class_matrices_scratch, couplings_walk,
     matrices_len, pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
 };
 use super::sc::{Batch, Class, EnergyInputs};
@@ -259,7 +281,7 @@ pub enum Rotation {
 /// the shifted inputs (every device field of [`EnergyInputs`] but δ at its
 /// whole length, and the five B blocks), one set of S, K and S₁
 /// ([`matrices_len`]) and the product's d² algebra (the module's "On the
-/// device", 20 `d²` and one) beside the larger of [`adjoint_scratch`]'s
+/// device", 21 `d²` and one) beside the larger of [`adjoint_scratch`]'s
 /// and a build of S, K and S₁; pinned, [`adjoint_scratch`]'s or S, K and
 /// S₁'s.
 ///
@@ -762,7 +784,8 @@ where
     let (mut theta, mut rest) = split_at_mut(&mut rest, d2);
     let (mut theta_u, mut rest) = split_at_mut(&mut rest, d2);
     let (mut u_dot, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut kvu, mut tiles) = split_at_mut(&mut rest, d2);
+    let (mut kvu, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut vu_bar, mut tiles) = split_at_mut(&mut rest, d2);
     put(gpu, host, &mut one, &[1.0])?;
     base.u.onto(gpu, host, &mut part_mut(&mut ub, 0, d * m))?;
     base.v.onto(gpu, host, &mut vb)?;
@@ -781,11 +804,21 @@ where
     // The six fixed walks at the shifted inputs, each at its rung's share
     // of the base multipliers, and the rungs' y and Δ; then S's and K's
     // polarization.
-    let mut dot = Dots {
-        y: vec![0.0; sh * rows],
-        delta: vec![0.0; count],
-        ys: vec![0.0; nbra * rows],
+    // The rows the walks carry from one to the next (the module's "What
+    // it holds"): ẏ of the ket's rows, then of each bra's, then Δ̇, on a
+    // slab of the pool the base walk's report is held on, ġ taking ẏ's
+    // place once the multipliers' tangent forms it.
+    let need = rows_len(class, counts, nbra, m);
+    let mut lent = base.u.lend(need)?;
+    let mut unpooled;
+    let slab: &mut [f64] = match lent.as_deref_mut() {
+        Some(x) => x,
+        None => {
+            unpooled = vec![0.0; need];
+            &mut unpooled
+        }
     };
+    slab.fill(0.0);
     {
         let (mut s_dot, mut rest) = split_at_mut(&mut tiles, d2);
         let (mut k_dot, _) = split_at_mut(&mut rest, d2);
@@ -797,15 +830,18 @@ where
                 let c = sign * w / (2.0 * k * s);
                 scale(gpu, (c, &mb, mi), &mut rm)?;
                 scale(gpu, (c, &mdb, mi), &mut rmd)?;
-                let rung = Held {
-                    y_bar: scaled(c, &base.y_bar),
-                    ys_bar: scaled(c, &base.ys_bar),
-                    ..at_base(
-                        base,
-                        counts,
-                        (ub, vb),
-                        (part(&rm, 0, m * m), part(&rmd, 0, m * m)),
-                    )
+                let rung = at_base(
+                    base,
+                    counts,
+                    (ub, vb),
+                    (part(&rm, 0, m * m), part(&rmd, 0, m * m)),
+                );
+                let mut rows_of = Scaled {
+                    c,
+                    bars: (&base.y_bar, &base.ys_bar),
+                    m,
+                    count,
+                    dots: Some(&mut *slab),
                 };
                 let e_core = moved(inputs.e_core, &along, t, |d| d.e_core);
                 let e_virt = moved(inputs.e_virt, &along, t, |d| d.e_virt);
@@ -851,7 +887,7 @@ where
                     .collect();
                 let at_bras: Vec<(&EnergyInputs<'_>, f64)> =
                     at_bras.iter().zip(&weights).map(|(b, &w)| (b, w)).collect();
-                let (_, _, read) = couplings_walk(
+                couplings_walk(
                     gpu,
                     class,
                     counts,
@@ -859,24 +895,15 @@ where
                     (&at_inputs, weight),
                     &at_bras,
                     (batch, 0.0),
-                    Some((&rung, None)),
+                    (Some((&rung, None)), Some(&mut rows_of)),
                     bars,
                     pair_bars,
                     (&mut *lambda, frozen),
-                    (None, true),
+                    (None, false),
                     (&mut *host, &mut *host_info),
                     &mut work,
                     info,
                 )?;
-                for (to, from) in [
-                    (&mut dot.y, &read.y),
-                    (&mut dot.delta, &read.delta),
-                    (&mut dot.ys, &read.ys),
-                ] {
-                    for (x, v) in to.iter_mut().zip(from) {
-                        *x += c * v;
-                    }
-                }
             }
         }
         // Ṡ and K̇ by their central polarization at the metric step (the
@@ -992,12 +1019,28 @@ where
         with_read(gpu, host, &part(&theta_u, 0, nd * m), |x| {
             theta_host.copy_from_slice(x);
         })?;
+        // Ū's rows' first term, `Vᵀ K U (M + Mᵀ)`; the probe adds the
+        // leak's, `Σ_rows (Vᵀ b) ȳᵀ`, a batch at a time.
+        gpu.geam(OP_N, OP_T, mi, mi, 1.0, &mb, mi, 1.0, &mb, mi, &mut t1, mi)?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            di,
+            mi,
+            mi,
+            1.0,
+            &kvu,
+            di,
+            &t1,
+            mi,
+            0.0,
+            &mut vu_bar,
+            di,
+        )?;
         on.zero(&mut rm)?;
         on.zero(&mut rmd)?;
         let probe = Held {
             lambda: vec![FAR; d],
-            y_bar: vec![0.0; sh * count * d],
-            ys_bar: vec![0.0; nbra * count * d],
             ..at_base(
                 base,
                 counts,
@@ -1005,7 +1048,16 @@ where
                 (part(&rm, 0, d2), part(&rmd, 0, d2)),
             )
         };
-        let (_, _, read) = couplings_walk(
+        let mut rows_of = Probe {
+            class,
+            dims: (d, m, count, nd),
+            theta_u: &theta_host,
+            dots: (&mut *slab, sh * rows),
+            bars: (&base.y_bar, &base.ys_bar),
+            vu_bar: &mut vu_bar,
+            tile: &mut t2,
+        };
+        couplings_walk(
             gpu,
             class,
             counts,
@@ -1013,22 +1065,19 @@ where
             (inputs, weight),
             bras,
             (batch, 0.0),
-            Some((&probe, Some(part(&base_matrices, 0, base_len)))),
+            (
+                Some((&probe, Some(part(&base_matrices, 0, base_len)))),
+                Some(&mut rows_of),
+            ),
             bars,
             pair_bars,
             (&mut *lambda, frozen),
-            (None, true),
+            (None, false),
             (&mut *host, &mut *host_info),
             &mut work,
             info,
         )?;
-        Some(Span {
-            nd,
-            gap,
-            theta_u: theta_host,
-            leak: read.y,
-            leak_bras: read.ys,
-        })
+        Some(Span { nd, gap })
     } else {
         None
     };
@@ -1048,7 +1097,6 @@ where
         }
     }
     if let Some(sp) = &span {
-        sp.onto_dots(m, &mut dot);
         // X + Xᵀ, X = Θ′ᵀ V_nᵀ K U, onto K̇′.
         let ndi = dispatch(class, sp.nd)?;
         gpu.gemm(
@@ -1082,29 +1130,31 @@ where
             mi,
         )?;
     }
-    let tangent_bars = multipliers_tangent(
+    let (core_bar, virt_bar) = multipliers_tangent(
         gpu,
         (class, counts),
         base,
-        &dot,
+        &mut *slab,
         (&part(&s_prime, 0, m * m), &part(&k_prime, 0, m * m)),
         (weight, &weights),
         (&mut rm, &mut rmd),
         (&mut tiles, d2),
         host,
     )?;
-    drop(dot);
     let tangent = Held {
-        y_bar: tangent_bars.y_bar,
-        core_bar: tangent_bars.core_bar,
-        virt_bar: tangent_bars.virt_bar,
-        ys_bar: tangent_bars.ys_bar,
+        core_bar,
+        virt_bar,
         ..at_base(
             base,
             counts,
             (ub, vb),
             (part(&rm, 0, m * m), part(&rmd, 0, m * m)),
         )
+    };
+    let mut rows_of = Tangent {
+        of: Mults::of(base, &*slab, (weight, &weights)),
+        class,
+        counts,
     };
     couplings_walk(
         gpu,
@@ -1114,7 +1164,10 @@ where
         (inputs, weight),
         bras,
         (batch, 0.0),
-        Some((&tangent, Some(part(&base_matrices, 0, base_len)))),
+        (
+            Some((&tangent, Some(part(&base_matrices, 0, base_len)))),
+            Some(&mut rows_of),
+        ),
         bars,
         pair_bars,
         (&mut *lambda, frozen),
@@ -1124,6 +1177,8 @@ where
         info,
     )?;
     drop(tangent);
+    // The rows are spent: the slab goes back to its pool.
+    drop(lent);
     let Some(sp) = span else {
         return Ok(());
     };
@@ -1157,15 +1212,18 @@ where
             )?;
             scale(gpu, (c, &mb, mi), &mut rm)?;
             scale(gpu, (c, &mdb, mi), &mut rmd)?;
-            let at = Held {
-                y_bar: scaled(c, &base.y_bar),
-                ys_bar: scaled(c, &base.ys_bar),
-                ..at_base(
-                    base,
-                    counts,
-                    (part(&at_u, 0, d * m), vb),
-                    (part(&rm, 0, m * m), part(&rmd, 0, m * m)),
-                )
+            let at = at_base(
+                base,
+                counts,
+                (part(&at_u, 0, d * m), vb),
+                (part(&rm, 0, m * m), part(&rmd, 0, m * m)),
+            );
+            let mut rows_of = Scaled {
+                c,
+                bars: (&base.y_bar, &base.ys_bar),
+                m,
+                count,
+                dots: None,
             };
             couplings_walk(
                 gpu,
@@ -1175,7 +1233,10 @@ where
                 (inputs, weight),
                 bras,
                 (batch, 0.0),
-                Some((&at, Some(part(&base_matrices, 0, base_len)))),
+                (
+                    Some((&at, Some(part(&base_matrices, 0, base_len)))),
+                    Some(&mut rows_of),
+                ),
                 bars,
                 pair_bars,
                 (&mut *lambda, frozen),
@@ -1195,62 +1256,12 @@ where
     // 1 with nothing else held (no bra: its T̄ is zero).
     let (v_n, v_k) = (part(&vb, 0, d * nd), part(&vb, d * nd, d * m));
     let (mut t0, mut rest) = split_at_mut(&mut tiles, d2);
-    let (mut vu_bar, mut rest) = split_at_mut(&mut rest, d2);
+    let (_, mut rest) = split_at_mut(&mut rest, d2);
     let (mut t2, mut rest) = split_at_mut(&mut rest, d2);
     let (mut t3, mut rest) = split_at_mut(&mut rest, d2);
     let (mut dk, mut rest) = split_at_mut(&mut rest, d2);
     let (mut dd, mut rest) = split_at_mut(&mut rest, d2);
     let (mut kk, _) = split_at_mut(&mut rest, d2);
-    gpu.geam(OP_N, OP_T, mi, mi, 1.0, &mb, mi, 1.0, &mb, mi, &mut t0, mi)?;
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        di,
-        mi,
-        mi,
-        1.0,
-        &kvu,
-        di,
-        &t0,
-        mi,
-        0.0,
-        &mut vu_bar,
-        di,
-    )?;
-    for (leak, bar) in [(&sp.leak, &base.y_bar), (&sp.leak_bras, &base.ys_bar)] {
-        let rows = leak.len() / d;
-        for r0 in (0..rows).step_by(d) {
-            let r1 = (r0 + d).min(rows);
-            let n = dispatch(class, r1 - r0)?;
-            put(
-                gpu,
-                host,
-                &mut part_mut(&mut t2, 0, d * (r1 - r0)),
-                &leak[d * r0..d * r1],
-            )?;
-            put(
-                gpu,
-                host,
-                &mut part_mut(&mut t3, 0, m * (r1 - r0)),
-                &bar[m * r0..m * r1],
-            )?;
-            gpu.gemm(
-                OP_N,
-                OP_T,
-                di,
-                mi,
-                n,
-                1.0,
-                &t2,
-                di,
-                &t3,
-                mi,
-                1.0,
-                &mut vu_bar,
-                di,
-            )?;
-        }
-    }
     // R = Ū Uᵀ's columns on V_k: (Vᵀ Ū)(Uᵀ V_k), d × m.
     gpu.gemm(
         OP_T, OP_N, mi, mi, di, 1.0, &ub, di, &v_k, di, 0.0, &mut t0, mi,
@@ -1318,8 +1329,6 @@ where
     on.zero(&mut rm)?;
     let inject = Held {
         lambda: vec![FAR; d],
-        y_bar: vec![0.0; sh * count * d],
-        ys_bar: Vec::new(),
         ..at_base(
             base,
             counts,
@@ -1336,7 +1345,16 @@ where
         (inputs, 1.0),
         &[],
         (batch, 0.0),
-        Some((&inject, Some(part(&base_matrices, 0, mats_len)))),
+        (
+            Some((&inject, Some(part(&base_matrices, 0, mats_len)))),
+            Some(&mut Scaled {
+                c: 0.0,
+                bars: (&[], &[]),
+                m: d,
+                count,
+                dots: None,
+            }),
+        ),
         bars,
         &mut no_bars,
         (lambda, frozen),
@@ -1400,10 +1418,10 @@ const FAR: f64 = 1e30;
 
 /// The `d²` slots of the product's d² algebra on the device (the module's
 /// "On the device"): the base walk's U, V, M and M_Δ, the held sets' M and
-/// M_Δ, Ṡ′ and K̇′, the kept span's E, Θ, Θ′, U̇ and `Vᵀ K U`, and seven
-/// tiles, which hold Ṡ and K̇, then the multipliers' and the
-/// span bar's operands.
-const ALGEBRA: usize = 20;
+/// M_Δ, Ṡ′ and K̇′, the kept span's E, Θ, Θ′, U̇, `Vᵀ K U` and Ū's rows
+/// `Vᵀ Ū`, and seven tiles, which hold Ṡ and K̇, then the multipliers' and
+/// the span bar's operands.
+const ALGEBRA: usize = 21;
 
 /// The doubles of the product's d² algebra at a class's `d`: [`ALGEBRA`]
 /// slots of `d²` and the one a sum by gemm reads.
@@ -1425,35 +1443,9 @@ struct Span {
     /// `Γ_nl = σ_l − σ_n`, `nd × m`, 0 where the pair is within σ's
     /// round-off (it rotates nothing).
     gap: Vec<f64>,
-    /// `Θ′ = Θ V_kᵀ U`, `nd × m`.
-    theta_u: Vec<f64>,
-    /// `Vᵀ b` of every row, `d` a row, the rows as `y`'s.
-    leak: Vec<f64>,
-    /// `Vᵀ b_{I←J}` of every bra's row, laid as the bras' `y`.
-    leak_bras: Vec<f64>,
 }
 
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the span's rows on the host, nd × m at most, as the multipliers"
-)]
 impl Span {
-    /// The span's share of ẏ, `U̇ᵀ b = Θ′ᵀ V_nᵀ b` on every row, the ket's
-    /// and each bra's, at `m` kept modes.
-    fn onto_dots(&self, m: usize, dot: &mut Dots) {
-        let nd = self.nd;
-        let d = nd + m;
-        for (leak, y) in [(&self.leak, &mut dot.y), (&self.leak_bras, &mut dot.ys)] {
-            for (r, row) in leak.chunks(d).enumerate() {
-                for k in 0..m {
-                    y[r * m + k] += (0..nd)
-                        .map(|n| self.theta_u[n + nd * k] * row[n])
-                        .sum::<f64>();
-                }
-            }
-        }
-    }
-
     /// `x ⊘ Γ`, `nd × m`, 0 where the pair rotates nothing.
     fn by_gaps(&self, x: &mut [f64]) {
         for (v, g) in x.iter_mut().zip(&self.gap) {
@@ -1462,19 +1454,300 @@ impl Span {
     }
 }
 
-/// The rungs' reads differentiated: y, Δ and each bra's `y_{I←J}`.
-struct Dots {
-    y: Vec<f64>,
-    delta: Vec<f64>,
-    ys: Vec<f64>,
+/// The doubles of the rows [`class_couplings_hvp_at`] carries from one
+/// fixed walk to the next for `class` over `counts` with `bras` bras at
+/// `m` kept modes (the module's "What it holds"): ẏ, then ġ in its place,
+/// of the ket's rows and each bra's, and each tuple's Δ̇.
+pub(super) fn rows_len(class: Class, counts: &Counts, bras: usize, m: usize) -> usize {
+    let count = tuples(class, counts, sizes(class, counts).1);
+    (shares(class) + bras) * count * m + count
 }
 
-/// The host fields of the multipliers' tangent's held set.
-struct HostBars {
-    y_bar: Vec<f64>,
-    ys_bar: Vec<f64>,
-    core_bar: Vec<f64>,
-    virt_bar: Vec<f64>,
+/// The rows of a batch of tuples `ts` within the whole extent's, `n`
+/// sets of them (shares or bras) laid one after another, `rows` a set:
+/// each set's run in the whole and in the batch.
+fn runs(
+    n: usize,
+    rows: usize,
+    (ts, m): (&Range<usize>, usize),
+) -> impl Iterator<Item = (Range<usize>, Range<usize>)> {
+    let nb = ts.len() * m;
+    (0..n).map(move |s| {
+        let at = s * rows + ts.start * m;
+        (at..at + nb, s * nb..(s + 1) * nb)
+    })
+}
+
+/// A fixed walk's rows at the base walk's `ȳ` scaled by `c` (none, zero),
+/// `m` modes over `count` tuples, its reads added at `c` onto the
+/// product's ẏ and Δ̇ (`dots`, [`rows_len`]'s layout) when it is a rung's.
+struct Scaled<'r> {
+    c: f64,
+    bars: (&'r [f64], &'r [f64]),
+    m: usize,
+    count: usize,
+    dots: Option<&'r mut [f64]>,
+}
+
+impl<H> Rows<H> for Scaled<'_> {
+    fn bars(&mut self, ts: Range<usize>, y_bar: &mut [f64], ys_bar: &mut [f64]) {
+        let rows = self.count * self.m;
+        for (from, to) in [(self.bars.0, y_bar), (self.bars.1, ys_bar)] {
+            if from.is_empty() {
+                to.fill(0.0);
+                continue;
+            }
+            for (whole, here) in runs(to.len() / (ts.len() * self.m), rows, (&ts, self.m)) {
+                for (x, v) in to[here].iter_mut().zip(&from[whole]) {
+                    *x = self.c * v;
+                }
+            }
+        }
+    }
+
+    fn read(&mut self, ts: Range<usize>, y: &[f64], ys: &[f64], delta: &[f64]) {
+        let Some(dots) = self.dots.as_deref_mut() else {
+            return;
+        };
+        let (rows, nb) = (self.count * self.m, ts.len() * self.m);
+        let (own, theirs) = (y.len() / nb, ys.len() / nb);
+        let (yd, rest) = dots.split_at_mut(own * rows);
+        let (ysd, dd) = rest.split_at_mut(theirs * rows);
+        for (from, to, n) in [(y, yd, own), (ys, ysd, theirs)] {
+            for (whole, here) in runs(n, rows, (&ts, self.m)) {
+                for (x, v) in to[whole].iter_mut().zip(&from[here]) {
+                    *x += self.c * v;
+                }
+            }
+        }
+        for (x, v) in dd[ts].iter_mut().zip(delta) {
+            *x += self.c * v;
+        }
+    }
+}
+
+/// The kept span's probe walk's rows (the module's "The kept span's
+/// rotation"): its `ȳ` zero; of what it reads, the rows' leak `Vᵀ b` (`d`
+/// a row), the span's share of ẏ, `Θ′ᵀ V_nᵀ b`, added onto `dots` (the
+/// ket's rows, then each bra's from `.1`) on the host, and `Σ_rows (Vᵀ b)
+/// ȳᵀ` onto `vu_bar` on the device, d rows at a time through `tile`, the
+/// base walk's `bars` read by batch slice. `dims` is `(d, m, count, nd)`.
+struct Probe<'r, V, T> {
+    class: Class,
+    dims: (usize, usize, usize, usize),
+    theta_u: &'r [f64],
+    dots: (&'r mut [f64], usize),
+    bars: (&'r [f64], &'r [f64]),
+    vu_bar: &'r mut V,
+    tile: &'r mut T,
+}
+
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the span's share of a batch's rows on the host, nd × m a row"
+)]
+impl<H, V, T> Rows<H> for Probe<'_, V, T>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    V: DeviceSliceMut<f64>,
+    T: DeviceSliceMut<f64>,
+{
+    fn bars(&mut self, _: Range<usize>, y_bar: &mut [f64], ys_bar: &mut [f64]) {
+        y_bar.fill(0.0);
+        ys_bar.fill(0.0);
+    }
+
+    fn read(&mut self, ts: Range<usize>, y: &[f64], ys: &[f64], _: &[f64]) {
+        let (d, m, count, nd) = self.dims;
+        let nb = ts.len();
+        let (dots, theirs) = (&mut *self.dots.0, self.dots.1);
+        for (leak, from) in [(y, 0), (ys, theirs)] {
+            for (r, row) in leak.chunks(d).enumerate() {
+                let at = from + ((r / nb) * count + ts.start + r % nb) * m;
+                for k in 0..m {
+                    dots[at + k] += (0..nd)
+                        .map(|n| self.theta_u[n + nd * k] * row[n])
+                        .sum::<f64>();
+                }
+            }
+        }
+    }
+
+    fn on_device(
+        &mut self,
+        gpu: &GpuResources,
+        host: &mut Option<H>,
+        ts: Range<usize>,
+        (y, ys): (Part<'_, f64>, Part<'_, f64>),
+    ) -> Status {
+        let (d, m, count, _) = self.dims;
+        let nb = ts.len();
+        let (di, mi) = (dispatch(self.class, d)?, dispatch(self.class, m)?);
+        for (leak, bar) in [(y, self.bars.0), (ys, self.bars.1)] {
+            let rows = DeviceSlice::len(&leak) / d;
+            for r0 in (0..rows).step_by(d) {
+                let r1 = (r0 + d).min(rows);
+                let n = dispatch(self.class, r1 - r0)?;
+                put_with(gpu, host, &mut part_mut(self.tile, 0, m * (r1 - r0)), |x| {
+                    for r in r0..r1 {
+                        let at = ((r / nb) * count + ts.start + r % nb) * m;
+                        x[(r - r0) * m..(r - r0 + 1) * m].copy_from_slice(&bar[at..at + m]);
+                    }
+                })?;
+                gpu.gemm(
+                    OP_N,
+                    OP_T,
+                    di,
+                    mi,
+                    n,
+                    1.0,
+                    &part(&leak, d * r0, d * (r1 - r0)),
+                    di,
+                    &*self.tile,
+                    mi,
+                    1.0,
+                    self.vu_bar,
+                    di,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The multipliers and their tangent where they are used, never held
+/// (#4313): the base walk's reads, ġ of the ket's rows then of each bra's
+/// (`dots`, [`rows_len`]'s layout), the ket's weight and each bra's.
+struct Mults<'r> {
+    y: &'r [f64],
+    ys: &'r [f64],
+    lambda: &'r [f64],
+    delta: &'r [f64],
+    dots: &'r [f64],
+    weight: f64,
+    bras: &'r [f64],
+}
+
+impl<'r> Mults<'r> {
+    /// Over `base`'s reads and ġ `dots`.
+    fn of<B>(base: &'r Held<B>, dots: &'r [f64], (weight, bras): (f64, &'r [f64])) -> Mults<'r> {
+        Mults {
+            y: &base.y,
+            ys: &base.ys,
+            lambda: &base.lambda,
+            delta: &base.delta,
+            dots,
+            weight,
+            bras,
+        }
+    }
+
+    /// The kept count and the rows a share or a bra.
+    fn shape(&self) -> (usize, usize) {
+        let m = self.lambda.len();
+        (m, self.delta.len() * m)
+    }
+
+    /// g = y / (λ + Δ) at row `at` of `y` (the ket's, Srsi's exchange
+    /// rows after its own, or the bras' one after another).
+    fn g(&self, y: &[f64], at: usize) -> f64 {
+        let (m, rows) = self.shape();
+        y[at] / (self.lambda[at % m] + self.delta[(at % rows) / m])
+    }
+
+    /// Tuple `t`'s w, ẇ and the tangent of the ket's ȳ on its own row at
+    /// mode k, by its pairing.
+    fn w_of(&self, t: usize, pair: Pair, k: usize) -> (f64, f64, f64) {
+        let (m, rows) = self.shape();
+        let g_dot = self.dots;
+        let at = t * m + k;
+        let (g_t, g_t_dot) = (self.g(self.y, at), g_dot[at]);
+        match pair {
+            Pair::Single(s) => (s * g_t, s * g_t_dot, -2.0 * s * g_t_dot),
+            Pair::Row(p) => {
+                let (gp, gp_dot) = (self.g(self.y, p * m + k), g_dot[p * m + k]);
+                (
+                    2.0 * g_t - gp,
+                    2.0 * g_t_dot - gp_dot,
+                    -(4.0 * g_t_dot - 2.0 * gp_dot),
+                )
+            }
+            Pair::Exchange => {
+                let (gx, gx_dot) = (self.g(self.y, rows + at), g_dot[rows + at]);
+                (
+                    2.0 * g_t - gx,
+                    2.0 * g_t_dot - gx_dot,
+                    -(4.0 * g_t_dot - gx_dot),
+                )
+            }
+        }
+    }
+
+    /// a and ȧ at row `at`, over the ket's and every bra's multipliers.
+    fn a_of(&self, at: usize) -> (f64, f64) {
+        let (_, rows) = self.shape();
+        let own = self.y.len();
+        let mut ak = self.weight * self.g(self.y, at);
+        let mut ak_dot = self.weight * self.dots[at];
+        for (r, &wb) in self.bras.iter().enumerate() {
+            ak += wb * self.g(self.ys, r * rows + at);
+            ak_dot += wb * self.dots[own + r * rows + at];
+        }
+        (ak, ak_dot)
+    }
+
+    /// Bra `r`'s ġ at row `at`.
+    fn gb_dot(&self, r: usize, at: usize) -> f64 {
+        let (_, rows) = self.shape();
+        self.dots[self.y.len() + r * rows + at]
+    }
+}
+
+/// The multipliers' tangent's fixed walk's rows: each batch's `ȳ`, the
+/// ket's and each bra's, from ġ (the module's "PC-QD").
+struct Tangent<'r> {
+    of: Mults<'r>,
+    class: Class,
+    counts: &'r Counts,
+}
+
+impl<H> Rows<H> for Tangent<'_> {
+    fn bars(&mut self, ts: Range<usize>, y_bar: &mut [f64], ys_bar: &mut [f64]) {
+        let of = &self.of;
+        let (m, _) = of.shape();
+        let (t0, nb) = (ts.start, ts.len() * m);
+        y_bar.fill(0.0);
+        ys_bar.fill(0.0);
+        each_tuple(self.class, self.counts, ts, |t, pair, _, _| {
+            let (at, here) = (t * m, (t - t0) * m);
+            for k in 0..m {
+                let (_, wk_dot, bar_dot) = of.w_of(t, pair, k);
+                if let Pair::Exchange = pair {
+                    y_bar[nb + here + k] += of.weight * of.dots[at + k];
+                }
+                y_bar[here + k] += of.weight * bar_dot;
+                // Each bra's coupling −Σ y_I w: its ȳ on y_I, its share
+                // of the ket's ȳ. A partner row is in the batch.
+                for (r, &wb) in of.bras.iter().enumerate() {
+                    let gbk_dot = of.gb_dot(r, at + k);
+                    ys_bar[r * nb + here + k] = -wb * wk_dot;
+                    match pair {
+                        Pair::Single(s) => y_bar[here + k] -= s * wb * gbk_dot,
+                        Pair::Row(p) => {
+                            y_bar[here + k] -= 2.0 * wb * gbk_dot;
+                            y_bar[(p - t0) * m + k] += wb * gbk_dot;
+                        }
+                        Pair::Exchange => {
+                            y_bar[here + k] -= 2.0 * wb * gbk_dot;
+                            y_bar[nb + here + k] += wb * gbk_dot;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    fn read(&mut self, _: Range<usize>, _: &[f64], _: &[f64], _: &[f64]) {}
 }
 
 /// A held set at `base`'s λ and σ over the device's `u`, `v`, `m` and
@@ -1505,11 +1778,6 @@ fn at_base<'a, B>(
         ys: Vec::new(),
         ys_bar: Vec::new(),
     }
-}
-
-/// `c x`.
-fn scaled(c: f64, x: &[f64]) -> Vec<f64> {
-    x.iter().map(|v| c * v).collect()
 }
 
 /// `to = c x`, `x` `m × m`, into the head of `to`.
@@ -1594,90 +1862,63 @@ enum Pair {
     Exchange,
 }
 
-/// Each tuple of `class` (any but Sijrs) over the whole
-/// extent, in [`super::pc`]'s order: its index, its pairing, and the
-/// virtual and core orbitals its Δ reads, `+` and `−`.
-fn each_tuple(class: Class, c: &Counts, mut f: impl FnMut(usize, Pair, &[usize], &[usize])) {
+/// The tuples `ts` of `class` (any but Sijrs), in [`super::pc`]'s order:
+/// each one's index, its pairing, and the virtual and core orbitals its Δ
+/// reads, `+` and `−`.
+fn each_tuple(
+    class: Class,
+    c: &Counts,
+    ts: Range<usize>,
+    mut f: impl FnMut(usize, Pair, &[usize], &[usize]),
+) {
     let (nc, nv) = (c.core, c.virt);
-    match class {
-        Class::Sijr => {
-            for r in 0..nv {
-                for j in 0..nc {
-                    for i in 0..nc {
-                        let partner = (r * nc + i) * nc + j;
-                        f((r * nc + j) * nc + i, Pair::Row(partner), &[r], &[j, i]);
-                    }
-                }
+    for t in ts {
+        match class {
+            Class::Sijr => {
+                let (i, j, r) = (t % nc, (t / nc) % nc, t / (nc * nc));
+                f(t, Pair::Row((r * nc + i) * nc + j), &[r], &[j, i]);
             }
-        }
-        Class::Srsi => {
-            for r in 0..nv {
-                for s in 0..nv {
-                    for i in 0..nc {
-                        f((r * nv + s) * nc + i, Pair::Exchange, &[r, s], &[i]);
-                    }
-                }
+            Class::Srsi => {
+                let (i, s, r) = (t % nc, (t / nc) % nv, t / (nc * nv));
+                f(t, Pair::Exchange, &[r, s], &[i]);
             }
+            Class::Srs => f(t, Pair::Single(0.5), &[t / nv, t % nv], &[]),
+            Class::Sij => f(t, Pair::Single(0.5), &[], &[t / nc, t % nc]),
+            Class::Sir => f(t, Pair::Single(1.0), &[t / nc], &[t % nc]),
+            Class::Sr => f(t, Pair::Single(1.0), &[t], &[]),
+            Class::Si => f(t, Pair::Single(1.0), &[], &[t]),
+            Class::Sijrs => {}
         }
-        Class::Srs => {
-            for r in 0..nv {
-                for s in 0..nv {
-                    f(r * nv + s, Pair::Single(0.5), &[r, s], &[]);
-                }
-            }
-        }
-        Class::Sij => {
-            for i in 0..nc {
-                for j in 0..nc {
-                    f(i * nc + j, Pair::Single(0.5), &[], &[i, j]);
-                }
-            }
-        }
-        Class::Sir => {
-            for r in 0..nv {
-                for i in 0..nc {
-                    f(r * nc + i, Pair::Single(1.0), &[r], &[i]);
-                }
-            }
-        }
-        Class::Sr => {
-            for r in 0..nv {
-                f(r, Pair::Single(1.0), &[r], &[]);
-            }
-        }
-        Class::Si => {
-            for i in 0..nc {
-                f(i, Pair::Single(1.0), &[], &[i]);
-            }
-        }
-        Class::Sijrs => {}
     }
 }
 
-/// The pairing of tuple `t` of `class` (any but Sijrs), as
-/// [`each_tuple`] gives it.
-fn pair_of(class: Class, c: &Counts, t: usize) -> Pair {
-    let nc = c.core;
-    match class {
-        Class::Sijr => {
-            let (i, j, r) = (t % nc, (t / nc) % nc, t / (nc * nc));
-            Pair::Row((r * nc + i) * nc + j)
-        }
-        Class::Srsi => Pair::Exchange,
-        Class::Srs | Class::Sij => Pair::Single(0.5),
-        Class::Sir | Class::Sr | Class::Si | Class::Sijrs => Pair::Single(1.0),
-    }
+/// The tuples of `class` (any but Sijrs) over `c` in batches of at least
+/// `width`, in order, each closed under the pairing [`each_tuple`] gives:
+/// Sijr's are whole runs of a virtual's `n_core²` tuples, so a tuple's
+/// partner row is in its batch; any run of the others' is, Srsi's
+/// exchange row the same tuple's.
+fn pair_closed(class: Class, c: &Counts, width: usize) -> impl Iterator<Item = Range<usize>> {
+    let count = tuples(class, c, sizes(class, c).1);
+    let unit = if class == Class::Sijr {
+        (c.core * c.core).max(1)
+    } else {
+        1
+    };
+    let w = width.div_ceil(unit).max(1) * unit;
+    (0..count).step_by(w).map(move |t0| t0..(t0 + w).min(count))
 }
 
 /// The multipliers' tangent (the module's "The two terms" and "PC-QD") at
-/// the base walk's reads `base` along the rungs' `dot` and the device's
-/// `Ṡ′` and `K̇′` (`m × m`), at the ket's weight and each bra's: Ṁ and
-/// Ṁ_Δ into the heads of `out`, `m × m`, as gemms over `tiles`, seven
-/// tiles of `tile ≥ m` doubles, a run of tuples at a time; the rest, what
-/// the one fixed walk that takes it onto the bars holds on the host.
+/// the base walk's reads `base` along the rungs' ẏ and Δ̇ in `dots`
+/// ([`rows_len`]'s layout) and the device's `Ṡ′` and `K̇′` (`m × m`), at
+/// the ket's weight and each bra's, in one pass over pair-closed batches
+/// of tuples ([`pair_closed`]): ġ in ẏ's place, Ṁ and Ṁ_Δ into the heads
+/// of `out`, `m × m`, as gemms over `tiles`, seven tiles of `tile ≥ m`
+/// doubles, a run of tuples at a time; and the core and virtual orbital
+/// energies' bars, which the one fixed walk that takes it holds.
 #[allow(
     clippy::disallowed_macros,
-    reason = "the multipliers and their tangent, a double a tuple and mode, as the reverse's own"
+    reason = "the orbital energies' bars and a run's R, n_core, n_virt and a tile long"
 )]
 #[allow(
     clippy::too_many_arguments,
@@ -1692,250 +1933,180 @@ fn multipliers_tangent<B, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     (class, c): (Class, &Counts),
     base: &Held<B>,
-    dot: &Dots,
+    dots: &mut [f64],
     (s_dot, k_dot): (&Part<'_, f64>, &Part<'_, f64>),
     (weight, bras): (f64, &[f64]),
     (m_out, m_delta_out): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     (tiles, tile): (&mut impl DeviceSliceMut<f64>, usize),
     host: &mut Option<H>,
-) -> Result<HostBars> {
+) -> Result<(Vec<f64>, Vec<f64>)> {
     let m = base.lambda.len();
     let count = base.delta.len();
     let rows = count * m;
     let sh = base.y.len() / rows;
     let nbra = bras.len();
+    let sets = sh + nbra;
     let mi = dispatch(class, m)?;
     // A run of tuples, `run · m` doubles a tile.
     let run = (tile / m).max(1);
-
-    // g = y / (λ + Δ) of a row of `y` (the ket's, Srsi's exchange rows
-    // after its own, or the bras' one after another), read where it is
-    // used and never held (#4313).
-    let g = |y: &[f64], at: usize| y[at] / (base.lambda[at % m] + base.delta[(at % rows) / m]);
-
-    // ġ of every row, then of each bra's, through the ket's one
-    // factorization: Ȧ g = K̇′ g + Δ Ṡ′ g + Δ̇ g, K̇′ G and Ṡ′ G a run of
-    // tuples at a time on the device.
-    let mut g_dot = vec![0.0; sh * rows];
-    let mut gb_dot = vec![0.0; nbra * rows];
-    let sets = (0..sh)
-        .map(|s| (&base.y, &dot.y, s))
-        .chain((0..nbra).map(|r| (&base.ys, &dot.ys, sh + r)));
-    for (y, y_dot, set) in sets {
-        let (g_dot, r0) = if set < sh {
-            (&mut g_dot, set * rows)
-        } else {
-            (&mut gb_dot, (set - sh) * rows)
-        };
-        let (mut gt, mut rest) = split_at_mut(&mut *tiles, tile);
-        let (mut p, mut rest) = split_at_mut(&mut rest, tile);
-        let (mut q, _) = split_at_mut(&mut rest, tile);
-        for t0 in (0..count).step_by(run) {
-            let t1 = (t0 + run).min(count);
-            let len = (t1 - t0) * m;
-            let n = dispatch(class, t1 - t0)?;
-            put_with(gpu, host, &mut part_mut(&mut gt, 0, len), |x| {
-                for (i, v) in x.iter_mut().enumerate() {
-                    *v = g(y, r0 + t0 * m + i);
-                }
-            })?;
-            gpu.gemm(
-                OP_N, OP_N, mi, n, mi, 1.0, k_dot, mi, &gt, mi, 0.0, &mut p, mi,
-            )?;
-            gpu.gemm(
-                OP_N, OP_N, mi, n, mi, 1.0, s_dot, mi, &gt, mi, 0.0, &mut q, mi,
-            )?;
-            // K̇′ g into ġ, then the rest of Ȧ g and the division.
-            let rows_at = r0 + t0 * m..r0 + t1 * m;
-            with_read(gpu, host, &part(&p, 0, len), |x| {
-                g_dot[rows_at.clone()].copy_from_slice(x);
-            })?;
-            with_read(gpu, host, &part(&q, 0, len), |x| {
-                for t in t0..t1 {
-                    let (delta, delta_dot) = (base.delta[t], dot.delta[t]);
-                    for k in 0..m {
-                        let (at, here) = (r0 + t * m + k, (t - t0) * m + k);
-                        let a_g = g_dot[at] + delta * x[here] + delta_dot * g(y, at);
-                        g_dot[at] = (y_dot[at] - a_g) / (base.lambda[k] + delta);
-                    }
-                }
-            })?;
-        }
-    }
-
-    // A tuple's w, ẇ and the tangent of the ket's ȳ on its own row at
-    // mode k, by its pairing; and its a and ȧ, over the ket's and every
-    // bra's multipliers.
-    let w_of = |t: usize, pair: Pair, k: usize| -> (f64, f64, f64) {
-        let at = t * m + k;
-        let (g_t, g_t_dot) = (g(&base.y, at), g_dot[at]);
-        match pair {
-            Pair::Single(s) => (s * g_t, s * g_t_dot, -2.0 * s * g_t_dot),
-            Pair::Row(p) => {
-                let (gp, gp_dot) = (g(&base.y, p * m + k), g_dot[p * m + k]);
-                (
-                    2.0 * g_t - gp,
-                    2.0 * g_t_dot - gp_dot,
-                    -(4.0 * g_t_dot - 2.0 * gp_dot),
-                )
-            }
-            Pair::Exchange => {
-                let (gx, gx_dot) = (g(&base.y, rows + at), g_dot[rows + at]);
-                (
-                    2.0 * g_t - gx,
-                    2.0 * g_t_dot - gx_dot,
-                    -(4.0 * g_t_dot - gx_dot),
-                )
-            }
-        }
-    };
-    let a_of = |at: usize| -> (f64, f64) {
-        let mut ak = weight * g(&base.y, at);
-        let mut ak_dot = weight * g_dot[at];
-        for (r, &wb) in bras.iter().enumerate() {
-            ak += wb * g(&base.ys, r * rows + at);
-            ak_dot += wb * gb_dot[r * rows + at];
-        }
-        (ak, ak_dot)
-    };
-
-    // Each tuple's ȳ and R's terms but aᵀ Ṡ′ w on the host; then W, Ẇ,
-    // A, Ȧ, A Δ̇ + Ȧ Δ and A Δ a run of tuples at a time through the host
-    // end, Ṁ = Ȧ Wᵀ + A Ẇᵀ, Ṁ_Δ = (A Δ̇ + Ȧ Δ) Wᵀ + A Δ Ẇᵀ and Ṡ′ W on the
-    // device.
-    let mut out = HostBars {
-        y_bar: vec![0.0; sh * rows],
-        ys_bar: vec![0.0; nbra * rows],
-        core_bar: vec![0.0; c.core],
-        virt_bar: vec![0.0; c.virt],
-    };
-    let mut r_dot = vec![0.0; count];
-    each_tuple(class, c, |t, pair, _, _| {
-        let at = t * m;
-        for k in 0..m {
-            let (wk, wk_dot, bar_dot) = w_of(t, pair, k);
-            if let Pair::Exchange = pair {
-                out.y_bar[rows + at + k] += weight * g_dot[at + k];
-            }
-            out.y_bar[at + k] += weight * bar_dot;
-            // Each bra's coupling −Σ y_I w: its ȳ on y_I, its share of
-            // the ket's ȳ, and of a.
-            for (r, &wb) in bras.iter().enumerate() {
-                let gbk_dot = gb_dot[r * rows + at + k];
-                out.ys_bar[r * rows + at + k] = -wb * wk_dot;
-                match pair {
-                    Pair::Single(s) => out.y_bar[at + k] -= s * wb * gbk_dot,
-                    Pair::Row(p) => {
-                        out.y_bar[at + k] -= 2.0 * wb * gbk_dot;
-                        out.y_bar[p * m + k] += wb * gbk_dot;
-                    }
-                    Pair::Exchange => {
-                        out.y_bar[at + k] -= 2.0 * wb * gbk_dot;
-                        out.y_bar[rows + at + k] += wb * gbk_dot;
-                    }
-                }
-            }
-            let (ak, ak_dot) = a_of(at + k);
-            r_dot[t] += ak_dot * wk + ak * wk_dot;
-        }
-    });
+    let (mut core_bar, mut virt_bar) = (vec![0.0; c.core], vec![0.0; c.virt]);
+    let mut r_dot = vec![0.0; run];
     let on = gpu.stream();
     on.zero(m_out)?;
     on.zero(m_delta_out)?;
-    let (mut w, mut rest) = split_at_mut(&mut *tiles, tile);
-    let (mut w_dot, mut rest) = split_at_mut(&mut rest, tile);
-    let (mut a, mut rest) = split_at_mut(&mut rest, tile);
-    let (mut a_dot, mut rest) = split_at_mut(&mut rest, tile);
-    let (mut a1, mut rest) = split_at_mut(&mut rest, tile);
-    let (mut a2, mut rest) = split_at_mut(&mut rest, tile);
-    let (mut z, _) = split_at_mut(&mut rest, tile);
-    for t0 in (0..count).step_by(run) {
-        let t1 = (t0 + run).min(count);
-        let len = (t1 - t0) * m;
-        let n = dispatch(class, t1 - t0)?;
-        for (f, to) in [&mut w, &mut w_dot, &mut a, &mut a_dot, &mut a1, &mut a2]
-            .into_iter()
-            .enumerate()
+    for batch in pair_closed(class, c, run) {
+        // ġ of the batch's rows, the ket's and each bra's, through the
+        // ket's one factorization: Ȧ g = K̇′ g + Δ Ṡ′ g + Δ̇ g, K̇′ G and
+        // Ṡ′ G a run of tuples at a time on the device, side by side in
+        // two tiles and read in one.
         {
-            put_with(gpu, host, &mut part_mut(to, 0, len), |x| {
-                for t in t0..t1 {
-                    let pair = pair_of(class, c, t);
-                    let (delta, delta_dot) = (base.delta[t], dot.delta[t]);
-                    for k in 0..m {
-                        let here = (t - t0) * m + k;
-                        x[here] = if f < 2 {
-                            let (wk, wk_dot, _) = w_of(t, pair, k);
-                            if f == 0 { wk } else { wk_dot }
-                        } else {
-                            let (ak, ak_dot) = a_of(t * m + k);
-                            match f {
-                                2 => ak,
-                                3 => ak_dot,
-                                4 => delta_dot * ak + delta * ak_dot,
-                                _ => delta * ak,
-                            }
-                        };
+            let of = Mults::of(base, &[], (weight, bras));
+            let (mut gt, mut rest) = split_at_mut(&mut *tiles, tile);
+            let (mut pq, _) = split_at_mut(&mut rest, 2 * tile);
+            for set in 0..sets {
+                let y = if set < sh { &base.y } else { &base.ys };
+                let r0 = if set < sh { set } else { set - sh } * rows;
+                let at0 = set * rows;
+                for t0 in batch.clone().step_by(run) {
+                    let t1 = (t0 + run).min(batch.end);
+                    let len = (t1 - t0) * m;
+                    let n = dispatch(class, t1 - t0)?;
+                    put_with(gpu, host, &mut part_mut(&mut gt, 0, len), |x| {
+                        for (i, v) in x.iter_mut().enumerate() {
+                            *v = of.g(y, r0 + t0 * m + i);
+                        }
+                    })?;
+                    {
+                        let (mut p, mut q) = split_at_mut(&mut pq, tile);
+                        gpu.gemm(
+                            OP_N, OP_N, mi, n, mi, 1.0, k_dot, mi, &gt, mi, 0.0, &mut p, mi,
+                        )?;
+                        gpu.gemm(
+                            OP_N, OP_N, mi, n, mi, 1.0, s_dot, mi, &gt, mi, 0.0, &mut q, mi,
+                        )?;
                     }
+                    with_read(gpu, host, &part(&pq, 0, tile + len), |x| {
+                        for t in t0..t1 {
+                            let (delta, delta_dot) = (base.delta[t], dots[sets * rows + t]);
+                            for k in 0..m {
+                                let (at, here) = (r0 + t * m + k, (t - t0) * m + k);
+                                let a_g =
+                                    x[here] + delta * x[tile + here] + delta_dot * of.g(y, at);
+                                let to = &mut dots[at0 + t * m + k];
+                                *to = (*to - a_g) / (base.lambda[k] + delta);
+                            }
+                        }
+                    })?;
                 }
-            })?;
-        }
-        gpu.gemm(
-            OP_N, OP_T, mi, mi, n, 1.0, &a_dot, mi, &w, mi, 1.0, m_out, mi,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, mi, mi, n, 1.0, &a, mi, &w_dot, mi, 1.0, m_out, mi,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            mi,
-            mi,
-            n,
-            1.0,
-            &a1,
-            mi,
-            &w,
-            mi,
-            1.0,
-            m_delta_out,
-            mi,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            mi,
-            mi,
-            n,
-            1.0,
-            &a2,
-            mi,
-            &w_dot,
-            mi,
-            1.0,
-            m_delta_out,
-            mi,
-        )?;
-        // aᵀ Ṡ′ w, each tuple's.
-        gpu.gemm(
-            OP_N, OP_N, mi, n, mi, 1.0, s_dot, mi, &w, mi, 0.0, &mut z, mi,
-        )?;
-        with_read(gpu, host, &part(&z, 0, len), |x| {
-            for t in t0..t1 {
-                r_dot[t] += (0..m)
-                    .map(|k| a_of(t * m + k).0 * x[(t - t0) * m + k])
-                    .sum::<f64>();
             }
-        })?;
+        }
+
+        // Each tuple's W, Ẇ, A, Ȧ, A Δ̇ + Ȧ Δ and A Δ a run of tuples at a
+        // time through the host end, Ṁ = Ȧ Wᵀ + A Ẇᵀ, Ṁ_Δ = (A Δ̇ + Ȧ Δ)
+        // Wᵀ + A Δ Ẇᵀ and Ṡ′ W on the device; R's tangent on the host, onto
+        // the orbital energies' bars.
+        let of = Mults::of(base, dots, (weight, bras));
+        let (mut w, mut rest) = split_at_mut(&mut *tiles, tile);
+        let (mut w_dot, mut rest) = split_at_mut(&mut rest, tile);
+        let (mut a, mut rest) = split_at_mut(&mut rest, tile);
+        let (mut a_dot, mut rest) = split_at_mut(&mut rest, tile);
+        let (mut a1, mut rest) = split_at_mut(&mut rest, tile);
+        let (mut a2, mut rest) = split_at_mut(&mut rest, tile);
+        let (mut z, _) = split_at_mut(&mut rest, tile);
+        for t0 in batch.clone().step_by(run) {
+            let t1 = (t0 + run).min(batch.end);
+            let len = (t1 - t0) * m;
+            let n = dispatch(class, t1 - t0)?;
+            for (f, to) in [&mut w, &mut w_dot, &mut a, &mut a_dot, &mut a1, &mut a2]
+                .into_iter()
+                .enumerate()
+            {
+                put_with(gpu, host, &mut part_mut(to, 0, len), |x| {
+                    each_tuple(class, c, t0..t1, |t, pair, _, _| {
+                        let (delta, delta_dot) = (base.delta[t], dots[sets * rows + t]);
+                        for k in 0..m {
+                            let here = (t - t0) * m + k;
+                            x[here] = if f < 2 {
+                                let (wk, wk_dot, _) = of.w_of(t, pair, k);
+                                if f == 0 { wk } else { wk_dot }
+                            } else {
+                                let (ak, ak_dot) = of.a_of(t * m + k);
+                                match f {
+                                    2 => ak,
+                                    3 => ak_dot,
+                                    4 => delta_dot * ak + delta * ak_dot,
+                                    _ => delta * ak,
+                                }
+                            };
+                        }
+                    });
+                })?;
+            }
+            gpu.gemm(
+                OP_N, OP_T, mi, mi, n, 1.0, &a_dot, mi, &w, mi, 1.0, m_out, mi,
+            )?;
+            gpu.gemm(
+                OP_N, OP_T, mi, mi, n, 1.0, &a, mi, &w_dot, mi, 1.0, m_out, mi,
+            )?;
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                mi,
+                mi,
+                n,
+                1.0,
+                &a1,
+                mi,
+                &w,
+                mi,
+                1.0,
+                m_delta_out,
+                mi,
+            )?;
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                mi,
+                mi,
+                n,
+                1.0,
+                &a2,
+                mi,
+                &w_dot,
+                mi,
+                1.0,
+                m_delta_out,
+                mi,
+            )?;
+            // R's tangent, ȧ·w + a·ẇ + aᵀ Ṡ′ w, each tuple's.
+            gpu.gemm(
+                OP_N, OP_N, mi, n, mi, 1.0, s_dot, mi, &w, mi, 0.0, &mut z, mi,
+            )?;
+            with_read(gpu, host, &part(&z, 0, len), |x| {
+                each_tuple(class, c, t0..t1, |t, pair, _, _| {
+                    let mut rd = 0.0;
+                    for k in 0..m {
+                        let (wk, wk_dot, _) = of.w_of(t, pair, k);
+                        let (ak, ak_dot) = of.a_of(t * m + k);
+                        rd += ak_dot * wk + ak * wk_dot;
+                    }
+                    rd += (0..m)
+                        .map(|k| of.a_of(t * m + k).0 * x[(t - t0) * m + k])
+                        .sum::<f64>();
+                    r_dot[t - t0] = rd;
+                });
+            })?;
+            each_tuple(class, c, t0..t1, |t, _, virt, core| {
+                for &v in virt {
+                    virt_bar[v] += r_dot[t - t0];
+                }
+                for &i in core {
+                    core_bar[i] -= r_dot[t - t0];
+                }
+            });
+        }
     }
-    each_tuple(class, c, |t, _, virt, core| {
-        for &v in virt {
-            out.virt_bar[v] += r_dot[t];
-        }
-        for &i in core {
-            out.core_bar[i] -= r_dot[t];
-        }
-    });
-    Ok(out)
+    Ok((core_bar, virt_bar))
 }
 
 #[cfg(test)]

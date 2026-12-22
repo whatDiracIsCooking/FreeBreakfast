@@ -36,7 +36,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, split_at_mut, syevd_lwork};
 use fb_io::npy::read_npy;
 
-use super::{Rotation, class_couplings_hvp_at, each_tuple, hvp_scratch, pair_of};
+use super::{Pair, Rotation, class_couplings_hvp_at, each_tuple, hvp_scratch, pair_closed};
 use crate::nevpt2::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::{Held, class_energy_walk, matrices_len};
 use crate::nevpt2::sc::{Batch, Class, EnergyInputs};
@@ -349,23 +349,132 @@ fn the_product_makes_no_allocation_past_the_record_at_n_act_8() {
     }
 }
 
-/// `pair_of`, which the multipliers' tangent reads a run of tuples at a
-/// time, is the pairing `each_tuple` gives every tuple, in every class
-/// with a solve.
+/// The counts the host cases run at: two core, so Sijr has partners
+/// other than itself, and more virtuals than core.
+const SMALL: Counts = Counts {
+    aux: 1,
+    core: 3,
+    act: 2,
+    virt: 4,
+};
+
+/// Every tuple of `class` over `c` in [`super::pc`]'s order, as nested
+/// loops over its orbitals: its index, its pairing and the orbitals its Δ
+/// reads, the reference `each_tuple` decodes an index into.
+fn enumerated(class: Class, c: &Counts) -> Vec<(usize, Pair, Vec<usize>, Vec<usize>)> {
+    let (nc, nv) = (c.core, c.virt);
+    let mut out = Vec::new();
+    match class {
+        Class::Sijr => {
+            for r in 0..nv {
+                for j in 0..nc {
+                    for i in 0..nc {
+                        let partner = (r * nc + i) * nc + j;
+                        out.push((
+                            (r * nc + j) * nc + i,
+                            Pair::Row(partner),
+                            vec![r],
+                            vec![j, i],
+                        ));
+                    }
+                }
+            }
+        }
+        Class::Srsi => {
+            for r in 0..nv {
+                for s in 0..nv {
+                    for i in 0..nc {
+                        out.push(((r * nv + s) * nc + i, Pair::Exchange, vec![r, s], vec![i]));
+                    }
+                }
+            }
+        }
+        Class::Srs => {
+            for r in 0..nv {
+                for s in 0..nv {
+                    out.push((r * nv + s, Pair::Single(0.5), vec![r, s], vec![]));
+                }
+            }
+        }
+        Class::Sij => {
+            for i in 0..nc {
+                for j in 0..nc {
+                    out.push((i * nc + j, Pair::Single(0.5), vec![], vec![i, j]));
+                }
+            }
+        }
+        Class::Sir => {
+            for r in 0..nv {
+                for i in 0..nc {
+                    out.push((r * nc + i, Pair::Single(1.0), vec![r], vec![i]));
+                }
+            }
+        }
+        Class::Sr => (0..nv).for_each(|r| out.push((r, Pair::Single(1.0), vec![r], vec![]))),
+        Class::Si => (0..nc).for_each(|i| out.push((i, Pair::Single(1.0), vec![], vec![i]))),
+        Class::Sijrs => {}
+    }
+    out
+}
+
+/// `each_tuple` over any run of tuples is that run of the nested
+/// enumeration, pairing and orbitals included, in every class with a
+/// solve.
 #[test]
-fn pair_of_is_each_tuples_pairing() {
-    let c = Counts {
-        aux: 1,
-        core: 3,
-        act: 2,
-        virt: 4,
-    };
+fn each_tuple_over_a_run_is_the_enumerations() {
     for class in Class::ALL {
         if class == Class::Sijrs {
             continue;
         }
-        each_tuple(class, &c, |t, pair, _, _| {
-            assert_eq!(pair_of(class, &c, t), pair, "{class:?} tuple {t}");
-        });
+        let want = enumerated(class, &SMALL);
+        let count = want.len();
+        for (t0, t1) in [
+            (0, count),
+            (1, count - 1),
+            (count / 2, (count / 2 + 3).min(count)),
+        ] {
+            let mut got = Vec::new();
+            each_tuple(class, &SMALL, t0..t1, |t, pair, virt, core| {
+                got.push((t, pair, virt.to_vec(), core.to_vec()));
+            });
+            assert_eq!(got, want[t0..t1], "{class:?} tuples {t0}..{t1}");
+        }
+    }
+}
+
+/// `pair_closed` gives every tuple once, in order, and each tuple's
+/// partner row in its own batch, at widths of one tuple, a few, and the
+/// whole class (#4564).
+#[test]
+fn pair_closed_batches_hold_every_tuple_once_with_its_partner() {
+    for class in Class::ALL {
+        if class == Class::Sijrs {
+            continue;
+        }
+        let count = enumerated(class, &SMALL).len();
+        for width in [1, 2, 5, 7, count] {
+            let batches: Vec<_> = pair_closed(class, &SMALL, width).collect();
+            let seen: Vec<usize> = batches.iter().flat_map(Clone::clone).collect();
+            assert_eq!(
+                seen,
+                (0..count).collect::<Vec<_>>(),
+                "{class:?} at width {width}: every tuple once, in order"
+            );
+            for batch in &batches {
+                assert!(
+                    batch.len() >= width.min(count) || batch.end == count,
+                    "{class:?} at width {width}: batch {batch:?} is under the width"
+                );
+                each_tuple(class, &SMALL, batch.clone(), |t, pair, _, _| {
+                    if let Pair::Row(p) = pair {
+                        assert!(
+                            batch.contains(&p),
+                            "{class:?} at width {width}: tuple {t}'s partner {p} is outside \
+                             its batch {batch:?}"
+                        );
+                    }
+                });
+            }
+        }
     }
 }
