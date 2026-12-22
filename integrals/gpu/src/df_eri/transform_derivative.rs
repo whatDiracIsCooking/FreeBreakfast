@@ -1,7 +1,9 @@
 //! The fitted derivative of B's orbital block, a run of atoms at a time:
 //! [`EriManager::transform_derivative`], each coordinate's `B^[x]` in the
-//! half gauge between a left and a right block of orbitals, its least
-//! buffer and its plan's question (`docs/mp2_hessian.md`, "The equations").
+//! half gauge between a left and a right block of orbitals, and
+//! [`EriManager::transform_derivative_response`], its `r^x` in the fit's
+//! whole response, one body; their least buffer and their plan's question
+//! (`docs/mp2_hessian.md`, "The equations").
 //! It walks the aux atoms as the derivative J/K does (`jk_derivative.rs`),
 //! and sums over B's rows as the orbital-block transform does
 //! (`transform.rs`).
@@ -362,7 +364,6 @@ impl EriManager {
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
     #[requires(
         le!(1, n_left) && le!(n_left, dims.n_ao) && eq!(left.len(), dims.n_ao * n_left),
         "the left block is n_ao × n_left, n_left at least 1 and at most n_ao"
@@ -414,6 +415,131 @@ impl EriManager {
         (left, n_left): (Part<'_, f64>, usize),
         (right, n_right): (Part<'_, f64>, usize),
         m1: Part<'_, f64>,
+        (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
+        carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
+    ) -> Status {
+        self.derivative_transform(
+            dims,
+            bases,
+            held,
+            scratch,
+            atoms,
+            (left, n_left),
+            (right, n_right),
+            (m1, -0.5),
+            (slab, most),
+            carry,
+        )
+    }
+
+    /// The fitted derivative of B's orbital block at fixed orbitals in
+    /// the fit's whole response, `r^x = L⁻¹ (T^[x] − M^x c) = B^[x] −
+    /// ½ m^x B` (`docs/ccsd_hessian.md`, "Conventions"): the parts'
+    /// gauge, `m^x = L⁻¹ M^x L⁻ᵀ`. Everything else is
+    /// [`Self::transform_derivative`]'s, its body, inputs, slab layout,
+    /// stages, cost, scratch, least and plan's question
+    /// ([`Self::transform_derivative_least`],
+    /// [`Self::transform_derivative_fits`]); its step 2 is `−M^x c`. Over
+    /// two factors of `n_mo` columns each, `C` and `C`, its blocks are the
+    /// three-index integrals' every MO block: the caller's oo, ov and vv
+    /// are its `(q, p)` ranges.
+    ///
+    /// # Errors
+    /// As [`Self::transform_derivative`]'s.
+    ///
+    /// # Panics
+    /// As [`Self::transform_derivative`]'s.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[requires(
+        le!(1, n_left) && le!(n_left, dims.n_ao) && eq!(left.len(), dims.n_ao * n_left),
+        "the left block is n_ao × n_left, n_left at least 1 and at most n_ao"
+    )]
+    #[requires(
+        le!(1, n_right) && le!(n_right, dims.n_ao) && eq!(right.len(), dims.n_ao * n_right),
+        "the right block is n_ao × n_right, n_right at least 1 and at most n_ao"
+    )]
+    #[requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
+    #[requires(
+        le!(1, most) && le!(most, bases.0.natoms() as usize),
+        "a run is at least one atom and at most every atom"
+    )]
+    #[debug_requires(
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        "the atoms are a run of at least one of the molecule's"
+    )]
+    #[requires(
+        fits_i32!((3 * most).checked_mul(n_left * n_right)),
+        "a run's columns, 3 most n_left n_right, are a 32-bit extent"
+    )]
+    #[requires(
+        eq!(
+            Some(slab.len()),
+            (3 * most * dims.n_aux).checked_mul(n_left * n_right)
+        ),
+        "the slab is 3 most blocks of n_aux × n_left × n_right"
+    )]
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[debug_requires(
+        le!(Self::reached(dims, || {
+            Self::transform_derivative_least(dims, bases.1, (n_left, n_right))
+        }).0, self.least.0) && le!(Self::reached(dims, || {
+            Self::transform_derivative_least(dims, bases.1, (n_left, n_right))
+        }).1, self.least.1),
+        "the manager was made at this call's least: its caller declared its demand"
+    )]
+    #[track_caller]
+    pub fn transform_derivative_response(
+        &self,
+        dims: &EriDims,
+        bases: (&BasisSet, &BasisSet),
+        held: &mut Held<'_>,
+        scratch: &mut ResidentScratch<'_>,
+        atoms: Range<usize>,
+        (left, n_left): (Part<'_, f64>, usize),
+        (right, n_right): (Part<'_, f64>, usize),
+        m1: Part<'_, f64>,
+        (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
+        carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
+    ) -> Status {
+        self.derivative_transform(
+            dims,
+            bases,
+            held,
+            scratch,
+            atoms,
+            (left, n_left),
+            (right, n_right),
+            (m1, -1.0),
+            (slab, most),
+            carry,
+        )
+    }
+
+    /// [`Self::transform_derivative`]'s body at the metric term's
+    /// coefficient `alpha`, `−½` in the half gauge and `−1` for the fit's
+    /// whole response; its callers' contracts are its arguments'.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a manager's call, its inputs spelled out"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
+    #[track_caller]
+    fn derivative_transform(
+        &self,
+        dims: &EriDims,
+        bases: (&BasisSet, &BasisSet),
+        held: &mut Held<'_>,
+        scratch: &mut ResidentScratch<'_>,
+        atoms: Range<usize>,
+        (left, n_left): (Part<'_, f64>, usize),
+        (right, n_right): (Part<'_, f64>, usize),
+        (m1, alpha): (Part<'_, f64>, f64),
         (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
         mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
@@ -531,7 +657,7 @@ impl EriManager {
             let stage = scope!("metric");
             metric(
                 gpu,
-                q,
+                (q, alpha),
                 &aux_atoms,
                 &run,
                 (&m1, &cf),
@@ -812,12 +938,13 @@ fn fit(
 
 /// Step 2 of [`EriManager::transform_derivative`] for the run `run`, into
 /// `slab`, its `3 s` blocks of `n_aux` rows (`n_aux = q`), zeroed first:
-/// `−½ M^x c` for each run atom A's aux functions P, `[P on A] M¹_PQ c_Q`
-/// into A's rows and `Σ_(Q on A) M¹_QP c_Q` into every row, from `m1`,
-/// `M¹`, and `cf`, c.
+/// `alpha M^x c` for each run atom A's aux functions P, `[P on A] M¹_PQ
+/// c_Q` into A's rows and `Σ_(Q on A) M¹_QP c_Q` into every row, from
+/// `m1`, `M¹`, and `cf`, c; `alpha` is `−½` in the half gauge and `−1`
+/// for the fit's whole response.
 pub(super) fn metric(
     gpu: &GpuResources,
-    q: usize,
+    (q, alpha): (usize, f64),
     aux_atoms: &[(Range<usize>, Range<usize>)],
     run: &Range<usize>,
     (m1, cf): (&Part<'_, f64>, &DeviceTenant<f64>),
@@ -842,7 +969,7 @@ pub(super) fn metric(
                 qai,
                 lri,
                 qi,
-                -0.5,
+                alpha,
                 &m1k,
                 qi,
                 cf,
@@ -857,7 +984,7 @@ pub(super) fn metric(
                 qi,
                 lri,
                 qai,
-                -0.5,
+                alpha,
                 &m1k,
                 qi,
                 &part(cf, pa.start, blk - pa.start),

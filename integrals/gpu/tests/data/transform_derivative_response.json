@@ -1,0 +1,43 @@
+{
+ "name": "h2o",
+ "atoms": [
+  {
+   "symbol": "O",
+   "coord": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "symbol": "H",
+   "coord": [
+    1.43,
+    0.21,
+    -1.07
+   ]
+  },
+  {
+   "symbol": "H",
+   "coord": [
+    -1.38,
+    0.35,
+    -1.12
+   ]
+  }
+ ],
+ "basis": "cc-pvdz",
+ "aux_basis": "cc-pvdz-jkfit",
+ "nao": 24,
+ "naux": 116,
+ "n_mo": 24,
+ "seed": 4902,
+ "step": 0.001,
+ "coordinates": [
+  0,
+  6
+ ],
+ "kappa_l": 1560.0807746233334,
+ "c": "transform_derivative_response_h2o_c.npy",
+ "rx": "transform_derivative_response_h2o_rx.npy"
+}

@@ -1,7 +1,10 @@
 //! `EriManager::transform_derivative`, the fitted derivative of B's orbital
-//! block in the half gauge (tier 4), on a skew water (no symmetry to hide a
-//! sign) in cc-pVDZ / cc-pVDZ-JKFIT, unscreened, at seeded factors of three
-//! and five columns (`data/transform_derivative_reference.py`). Each run
+//! block in the half gauge, and `EriManager::transform_derivative_response`,
+//! in the fit's whole response (tier 4), on a skew water (no symmetry to
+//! hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT, unscreened, at seeded factors
+//! of three and five columns (`data/transform_derivative_reference.py`)
+//! and at a seeded orthonormal C over every MO
+//! (`data/transform_derivative_response_reference.py`). Each run
 //! is a plan of two steps on GPU 0, or on every GPU of a list, as the
 //! steps run them: one that builds the manager's B from the host's metric,
 //! and a probe that calls the transform, carrying each run's blocks out.
@@ -34,6 +37,14 @@
 //!   its records formed once, against itself. The kernels add their
 //!   sub-cells by atomics, so a call agrees with another to the order of
 //!   those adds, within the bar.
+//! - **The whole response against the central differences.** `r^x` at
+//!   both factors C along the reference's two coordinates against
+//!   `L⁻¹ (ΔT − ΔM c)`, the Richardson differences of the unfitted
+//!   integrals at fixed C and of the metric, not of the fitted B, which is
+//!   in the Cholesky factor's gauge.
+//! - **The narrowest batch and two GPUs** give the plain call's `r^x`.
+//! - **The whole block's ov block is the ov call's**, in either gauge: C's
+//!   first five columns against the rest.
 
 #![allow(
     clippy::disallowed_macros,
@@ -53,36 +64,40 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{DeviceSlice, part};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
-/// The reference's case.
+/// A reference's case.
+#[derive(Clone)]
 struct Case {
     molecule: Molecule,
     blocks: (usize, usize),
     /// κ(L) of the tree's metric.
     kappa: f64,
     /// The factors, `n_ao × n_left` and `n_ao × n_right`, and the blocks,
-    /// `n_aux × n_right × n_left` a coordinate, `3 n_atom` of them.
+    /// `n_aux × n_right × n_left` a coordinate, those of `coords`.
     left: Vec<f64>,
     right: Vec<f64>,
     bx: Vec<f64>,
+    coords: Vec<usize>,
+    /// The fit's whole response, `transform_derivative_response`'s gauge,
+    /// rather than the half gauge.
+    response: bool,
 }
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
 
-/// `transform_derivative.json`'s case.
-fn case() -> Case {
-    let c: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(data().join("transform_derivative.json")).expect("the manifest"),
-    )
-    .expect("the manifest is JSON");
+/// A manifest and its molecule.
+fn manifest(name: &str) -> (serde_json::Value, Molecule) {
+    let c: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(data().join(name)).expect("the manifest"))
+            .expect("the manifest is JSON");
     let atoms = c["atoms"]
         .as_array()
         .expect("atoms")
@@ -104,19 +119,54 @@ fn case() -> Case {
             }
         })
         .collect();
-    let read = |key: &str| {
-        fb_io::npy::read_npy(&data().join(c[key].as_str().expect("a file")))
-            .expect("the array")
-            .data
-    };
-    let width = |key: &str| c[key].as_u64().expect("a width") as usize;
+    (c, Molecule::new(atoms, 0, 1))
+}
+
+/// The array a manifest names under `key`.
+fn read(c: &serde_json::Value, key: &str) -> Vec<f64> {
+    fb_io::npy::read_npy(&data().join(c[key].as_str().expect("a file")))
+        .expect("the array")
+        .data
+}
+
+/// `c[key]` as a count.
+fn count(c: &serde_json::Value, key: &str) -> usize {
+    c[key].as_u64().expect("a count") as usize
+}
+
+/// `transform_derivative.json`'s case, every coordinate.
+fn case() -> Case {
+    let (c, molecule) = manifest("transform_derivative.json");
+    let n_atom = molecule.atoms().len();
     Case {
-        molecule: Molecule::new(atoms, 0, 1),
-        blocks: (width("n_left"), width("n_right")),
+        molecule,
+        blocks: (count(&c, "n_left"), count(&c, "n_right")),
         kappa: c["kappa_l"].as_f64().expect("κ(L)"),
-        left: read("left"),
-        right: read("right"),
-        bx: read("bx"),
+        left: read(&c, "left"),
+        right: read(&c, "right"),
+        bx: read(&c, "bx"),
+        coords: (0..3 * n_atom).collect(),
+        response: false,
+    }
+}
+
+/// `transform_derivative_response.json`'s case: both factors its C, and
+/// its two coordinates' blocks.
+fn response_case() -> Case {
+    let (c, molecule) = manifest("transform_derivative_response.json");
+    let n_mo = count(&c, "n_mo");
+    let mo = read(&c, "c");
+    Case {
+        molecule,
+        blocks: (n_mo, n_mo),
+        kappa: c["kappa_l"].as_f64().expect("κ(L)"),
+        left: mo.clone(),
+        right: mo,
+        bx: read(&c, "rx"),
+        coords: (c["coordinates"].as_array().expect("the coordinates").iter())
+            .map(|x| x.as_u64().expect("a coordinate") as usize)
+            .collect(),
+        response: true,
     }
 }
 
@@ -130,6 +180,8 @@ struct Shared {
     blocks: (usize, usize),
     left: Vec<f64>,
     right: Vec<f64>,
+    /// The fit's whole response rather than the half gauge.
+    response: bool,
     /// `[eri] mem_per_gpu`, unset the default, and the atoms a run.
     mem_per_gpu: Option<u64>,
     most: usize,
@@ -342,26 +394,47 @@ impl Step<Run> for Probe {
         let mut resident = ResidentScratch::new(scratch, (0, 0));
         for atoms in &s.calls {
             let (bx, h_slab, runs) = (&mut out.bx, &mut out.h_slab, &mut out.runs);
-            eri.manager.transform_derivative(
-                &s.dims,
-                (&s.basis, &s.aux),
-                held,
-                &mut resident,
-                atoms.clone(),
-                (part(&out.left, 0, out.left.len()), nl),
-                (part(&out.right, 0, out.right.len()), nr),
-                part(&out.m1, 0, 3 * q * q),
-                (&mut out.slab, s.most),
-                |gpu, atoms, blocks| {
-                    runs.push(atoms.clone());
-                    let h = h_slab.take().expect("the slab's staging is home");
-                    let h = gpu.stream().download(h, &blocks)?.sync()?;
-                    let (at, len) = (3 * atoms.start * blk, 3 * atoms.len() * blk);
-                    bx[at..at + len].copy_from_slice(&h[..len]);
-                    *h_slab = Some(h);
-                    Ok(())
-                },
-            )?;
+            let mut carry = |gpu: &GpuResources, atoms: Range<usize>, blocks: Part<'_, f64>| {
+                runs.push(atoms.clone());
+                let h = h_slab.take().expect("the slab's staging is home");
+                let h = gpu.stream().download(h, &blocks)?.sync()?;
+                let (at, len) = (3 * atoms.start * blk, 3 * atoms.len() * blk);
+                bx[at..at + len].copy_from_slice(&h[..len]);
+                *h_slab = Some(h);
+                Ok(())
+            };
+            let (bases, slab) = ((&s.basis, &s.aux), (&mut out.slab, s.most));
+            let left = (part(&out.left, 0, out.left.len()), nl);
+            let right = (part(&out.right, 0, out.right.len()), nr);
+            let m1 = part(&out.m1, 0, 3 * q * q);
+            let m = &eri.manager;
+            if s.response {
+                m.transform_derivative_response(
+                    &s.dims,
+                    bases,
+                    held,
+                    &mut resident,
+                    atoms.clone(),
+                    left,
+                    right,
+                    m1,
+                    slab,
+                    &mut carry,
+                )?;
+            } else {
+                m.transform_derivative(
+                    &s.dims,
+                    bases,
+                    held,
+                    &mut resident,
+                    atoms.clone(),
+                    left,
+                    right,
+                    m1,
+                    slab,
+                    &mut carry,
+                )?;
+            }
             out.after.push(out.bx.clone());
         }
         Ok(())
@@ -431,6 +504,7 @@ fn calls_on(
             blocks: case.blocks,
             left: case.left.clone(),
             right: case.right.clone(),
+            response: case.response,
             mem_per_gpu,
             most,
             calls: calls.to_vec(),
@@ -592,4 +666,114 @@ fn a_call_a_batch_of_atoms_and_a_call_again_give_one_calls_blocks() {
         again <= bar && off <= bar,
         "a call again: {again:e}, {off:e} over {bar:e}"
     );
+}
+
+/// The bar against the central differences: their truncation at h = 1e-3
+/// bohr under Richardson, 1e-10 (the reference's own check against the
+/// analytic integrals, 1.5e-10), and the fit's solves at the JKFIT set's
+/// conditioning, `n_aux n_ao ε κ(L)` of the largest element, 1e-10 here.
+const DIFFERENCE_BAR: f64 = 1e-8;
+
+/// The bar between two plans of one call: the order of the kernels'
+/// atomic adds and of the GPUs' sum of c, carried through `L⁻¹`.
+const PLAN_BAR: f64 = 1e-12;
+
+/// `blocks`' coordinates `coords`, `blk` elements a block.
+fn picked(blocks: &[f64], blk: usize, coords: &[usize]) -> Vec<f64> {
+    (coords.iter())
+        .flat_map(|&x| blocks[x * blk..(x + 1) * blk].iter().copied())
+        .collect()
+}
+
+/// The fit's whole response at a seeded orthonormal C over every MO, along
+/// two seeded coordinates, against `L⁻¹ (ΔT − ΔM c)`, the central
+/// differences of the unfitted integrals and of the metric.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_whole_responses_blocks_are_the_central_difference() {
+    let case = response_case();
+    let n_atom = case.molecule.atoms().len();
+    let (runs, all) = run_on(&[0], &case, (None, n_atom));
+    assert_eq!(runs, vec![0..n_atom], "every atom in one run");
+    let blk = all.len() / (3 * n_atom);
+    let got = picked(&all, blk, &case.coords);
+    let largest = case.bx.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let off = worst(&got, &case.bx);
+    println!(
+        "coordinates {:?}: max |r^x| = {largest:.3e}, max |against the difference| = {off:.2e}, \
+         bar {DIFFERENCE_BAR:.0e}",
+        case.coords
+    );
+    assert!(largest > 0.1, "the blocks are not empty");
+    assert!(
+        off <= DIFFERENCE_BAR,
+        "against the difference: {off:e} over {DIFFERENCE_BAR:e}"
+    );
+}
+
+/// The fit's whole response one atom a run at the narrowest buffer, and
+/// over two logical GPUs of one card, against the plain call.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_narrowest_batch_and_two_gpus_give_the_plain_responses_blocks() {
+    let case = response_case();
+    let n_atom = case.molecule.atoms().len();
+    let (_, plain) = run_on(&[0], &case, (None, n_atom));
+    let (basis, aux) = bases(&case);
+    let dims = EriDims::count(&basis, Some(&aux));
+    let least = EriManager::transform_derivative_least(&dims, &aux, case.blocks).0 as u64;
+    let narrowest = EriManager::least_mem_per_gpu(&dims, 1, 2).max(least);
+    let (runs, one) = run_on(&[0], &case, (Some(narrowest), 1));
+    let singles: Vec<_> = (0..n_atom).map(|a| a..a + 1).collect();
+    assert_eq!(runs, singles, "one atom a run");
+    let (_, two) = run_on(&[0, 0], &case, (None, n_atom));
+    let (narrow, gpus) = (worst(&one, &plain), worst(&two, &plain));
+    println!(
+        "one atom a run at {narrowest} bytes: {narrow:.2e}; two GPUs: {gpus:.2e}; bar {PLAN_BAR:.0e}"
+    );
+    assert!(
+        narrow <= PLAN_BAR && gpus <= PLAN_BAR,
+        "{narrow:e}, {gpus:e} over {PLAN_BAR:e}"
+    );
+}
+
+/// In either gauge, the whole MO block's occupied-virtual block, `o` the
+/// first five columns of C (water's occupied count), against the call over
+/// those columns and the rest.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_whole_blocks_occupied_virtual_block_is_the_ov_calls() {
+    let whole = response_case();
+    let n_atom = whole.molecule.atoms().len();
+    let (n_mo, o) = (whole.blocks.0, 5);
+    let v = n_mo - o;
+    let n = whole.left.len() / n_mo;
+    for response in [false, true] {
+        let whole = Case {
+            response,
+            ..whole.clone()
+        };
+        let ov = Case {
+            blocks: (o, v),
+            left: whole.left[..n * o].to_vec(),
+            right: whole.left[n * o..].to_vec(),
+            ..whole.clone()
+        };
+        let (_, all) = run_on(&[0], &whole, (None, n_atom));
+        let (_, got) = run_on(&[0], &ov, (None, n_atom));
+        let q = all.len() / (3 * n_atom * n_mo * n_mo);
+        let off = (0..3 * n_atom)
+            .flat_map(|x| (0..o).flat_map(move |i| (0..v).map(move |a| (x, i, a))))
+            .flat_map(|(x, i, a)| {
+                let w = q * ((o + a) + n_mo * (i + n_mo * x));
+                let b = q * (a + v * (i + o * x));
+                (0..q).map(move |r| (w + r, b + r))
+            })
+            .fold(0.0_f64, |m, (w, b)| m.max((all[w] - got[b]).abs()));
+        println!("response {response}: the whole block's ov against the ov call's: {off:.2e}");
+        assert!(
+            off <= PLAN_BAR,
+            "response {response}: {off:e} over {PLAN_BAR:e}"
+        );
+    }
 }

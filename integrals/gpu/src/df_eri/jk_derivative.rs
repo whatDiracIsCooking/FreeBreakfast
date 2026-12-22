@@ -1848,7 +1848,7 @@ impl EriManager {
                 stage.end([gpu.stream()])?;
                 let stage = scope!("b metric");
                 let slab = &mut part_mut(&mut t.slab, 0, 3 * s * q * lr);
-                metric(gpus[GPU0], q, &blocks, &run, (&m1, &c), slab)?;
+                metric(gpus[GPU0], (q, -0.5), &blocks, &run, (&m1, &c), slab)?;
                 stage.end([gpus[GPU0].stream()])?;
             }
             let buf0 = &mut state[GPU0].buf;
