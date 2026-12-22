@@ -32,7 +32,7 @@
 //!   `InvalidConfig` error.
 //! - **A PC state with zeroed RDMs** is a `Numerical` error naming Sr and
 //!   that state; each other state's diagonal alone is taken.
-//! - **The uniform solve** (`pc_effective_hamiltonian_uniform`, #4427) on
+//! - **The uniform solve** (`pc_effective_hamiltonian_uniform`) on
 //!   `h6_631g_sa2` and `h8_sto3g_sa3_polished` at h = diag(E): H_eff and
 //!   each class's coupling against `qd_nevpt2_uniform/`'s `heff` and
 //!   `couplings` within 1e-10 hartree, each dropped count the
@@ -40,7 +40,7 @@
 //!   arithmetic over the same arrays); its block restriction against
 //!   `pc_effective_hamiltonian` on every case within 1e-12, cut counts
 //!   equal; and roots 0 and 1 turned by 30° (every pair's RDMs and h
-//!   turned), H_eff's eigenvalues unmoved within 1e-8, #4330's bar, the
+//!   turned), H_eff's eigenvalues unmoved within 1e-8, the
 //!   metric cut's level.
 //!
 //! And `nevpt2::state::Tenants::quasi_degenerate`, the `[nevpt2]
@@ -843,7 +843,7 @@ const UNIFORM: f64 = 1e-10;
 /// an element by rounding over the cut metric, as the diagonal's
 /// `DIAGONAL` bounds it, with room for the subtraction.
 const BLOCK: f64 = 1e-12;
-/// The rotation's eigenvalues: #4330's bar, the metric cut's level.
+/// The rotation's eigenvalues: the metric cut's level.
 const ROTATION: f64 = 1e-8;
 /// The uniform cases: the prototype's two brute-force ones.
 const UNIFORM_CASES: [&str; 2] = ["h6_631g_sa2", "h8_sto3g_sa3_polished"];
