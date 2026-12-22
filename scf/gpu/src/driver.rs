@@ -60,6 +60,9 @@ pub struct Outcome {
     pub energy: f64,
     /// `‖Xᵀ (F D S - S D F) X‖_F` at that build.
     pub residual: f64,
+    /// The same norm at the last run's first build: of the guess's
+    /// density, or of the orbitals the run was seeded from.
+    pub first_residual: f64,
     /// The Fock builds of the last run.
     pub iterations: usize,
     /// Whether the last run converged.
@@ -385,6 +388,9 @@ impl<'a> Loop<'a> {
                             && change.abs() < options.energy_tolerance
                             && norm < options.commutator_tolerance;
                         (out.energy, out.residual, last_energy) = (energy, norm, energy);
+                        if iteration == 0 {
+                            out.first_residual = norm;
+                        }
                         iteration += 1;
                         out.iterations = iteration;
                         out.fp32_iterations += usize::from(fp32);

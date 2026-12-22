@@ -527,9 +527,10 @@ built-in contractions differing from the tree's documents.
 A case loads from it: `input` the directory and `load = true` on every
 step upstream of the one tested whose files it holds. A load reads sizes
 alone ("Loading"), so the directory is guarded: an SCF over its config
-seeded from its `orbitals.npy` (`[guess] type = "orbitals"`) converges
-within 2 iterations to the energy in its `scf.json`, at 1e-9 Eh, or the
-guard fails naming the command; where it holds the CCSD's amplitudes,
+seeded from its `orbitals.npy` (`[guess] type = "orbitals"`) has a first
+build's residual within ten times the config's `commutator_tolerance` and
+converges to the energy in its `scf.json`, at 1e-9 Eh, or the guard fails
+naming the command; where it holds the CCSD's amplitudes,
 the CCSD iterated afresh from that SCF ends within 1e-9 Eh of
 `ccsd.json`'s energy and 1e-8 of each amplitude, or the guard fails the
 same way; where it holds the CASSCF's, the CASSCF restarted from its

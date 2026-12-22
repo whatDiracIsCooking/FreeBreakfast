@@ -436,41 +436,60 @@ pub fn rewrite_command(case: &str) -> String {
     )
 }
 
-/// The most SCF iterations an SCF seeded from a converged fixture's
-/// `orbitals.npy` takes: the first build's energy is the fixture's, and
-/// the loop's energy test needs a second build to compare it with.
-pub const SEEDED_ITERATIONS: usize = 2;
+/// The bar on the residual of an SCF's first build seeded from a
+/// converged fixture's `orbitals.npy`, in units of the fixture's own
+/// `commutator_tolerance`. The writer stopped at a build whose residual
+/// was under that tolerance, and its orbitals diagonalize that build's
+/// Fock matrix, so the seeded build is the density one step further on:
+/// its residual is the writer's last times the step's amplification at
+/// the stationary point, plus the rebuild's rounding (another summation
+/// order of the J/K call, another card or revision). The amplification is
+/// below 1 where the plain Roothaan step contracts and about 3.5 at
+/// `fecl6_ccpvdz_accd` (a 0.022 Eh gap between its doubly and singly
+/// occupied orbitals), and the rounding is far under the tolerance: at
+/// 1e-10, the fixtures' seeded residuals are 2e-12 to 4e-11 and that
+/// fixture's 1e-10, the writer's 4.5e-11 one step on. Ten covers both. A
+/// stale fixture's orbitals are off the tree's stationary point at first
+/// order: one coefficient moved by 1e-3 gives 8e-5, 8e4 bars.
+pub const SEEDED_RESIDUAL_FACTOR: f64 = 10.0;
 
 /// Why the run directory `dir`, `case`'s or a copy of it, is stale
 /// against the tree, or `None` when it is not: an SCF over `case`'s config,
-/// seeded from `dir`'s `orbitals.npy` (`[guess] type = "orbitals"`),
-/// takes more than [`SEEDED_ITERATIONS`], or ends off `dir`'s `scf.json`
-/// energy by more than [`ENERGY_BAR`]. A change to the basis sets, the
-/// integrals or the SCF moves one or the other; the message names the
-/// regeneration command.
+/// seeded from `dir`'s `orbitals.npy` (`[guess] type = "orbitals"`), has a
+/// first build's residual past [`SEEDED_RESIDUAL_FACTOR`] times the
+/// config's `commutator_tolerance`, or ends off `dir`'s `scf.json` energy
+/// by more than [`ENERGY_BAR`]. A change to the basis sets, the integrals
+/// or the SCF moves one or the other; the message names the regeneration
+/// command. The seeded run's iterations are printed, not judged.
 pub fn stale(case: &str, dir: &Path) -> Option<String> {
     let top = format!("input = \"{}\"\n", dir.display());
     let config = fixture_config(case, &top, "[guess]\ntype = \"orbitals\"\n");
+    let tolerance = config.options::<ScfStep>().commutator_tolerance;
     let seeded = run(config, Backing::Real).expect("the seeded SCF runs");
-    seeded_scf_stale(case, dir, &seeded)
+    seeded_scf_stale(case, dir, &seeded, tolerance)
 }
 
-/// [`stale`]'s check of the seeded run `seeded`'s SCF against `dir`'s
-/// `scf.json`.
-fn seeded_scf_stale(case: &str, dir: &Path, seeded: &Run) -> Option<String> {
+/// [`stale`]'s check of the seeded run `seeded`'s SCF, run at the
+/// commutator tolerance `tolerance`, against `dir`'s `scf.json`.
+fn seeded_scf_stale(case: &str, dir: &Path, seeded: &Run, tolerance: f64) -> Option<String> {
     let scf = seeded.plan.output(ScfStep);
     let recorded: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
     let recorded = recorded["energy"].as_f64().unwrap();
-    let (energy, iterations) = (scf.energy(), scf.iterations());
+    let (energy, iterations, first) = (scf.energy(), scf.iterations(), scf.first_residual());
     let off = (energy - recorded).abs();
-    println!("{case}: seeded, {iterations} iterations, {off:.1e} Eh off the recorded energy");
-    (iterations > SEEDED_ITERATIONS || off > ENERGY_BAR).then(|| {
+    let bar = SEEDED_RESIDUAL_FACTOR * tolerance;
+    println!(
+        "{case}: seeded, first build's residual {first:.1e} ({:.2} of the bar {bar:.0e}), \
+         {iterations} iterations, {off:.1e} Eh off the recorded energy",
+        first / bar
+    );
+    (first > bar || off > ENERGY_BAR).then(|| {
         format!(
-            "{}: the fixture is stale: seeded from its orbitals the SCF took {iterations} \
-             iterations (at most {SEEDED_ITERATIONS}) and ended {off:.1e} Eh off its energy \
-             (at most {ENERGY_BAR:e}); regenerate it with `{}` and record the card and the \
-             revision in runs/provenance.json",
+            "{}: the fixture is stale: seeded from its orbitals the SCF's first build had a \
+             residual of {first:.1e} (at most {bar:.0e}) and the SCF ended {off:.1e} Eh off its \
+             energy (at most {ENERGY_BAR:e}); regenerate it with `{}` and record the card and \
+             the revision in runs/provenance.json",
             dir.display(),
             rewrite_command(case)
         )
@@ -539,9 +558,8 @@ pub fn stale_ccsd(case: &str, dir: &Path) -> Option<String> {
 }
 
 /// The most macro iterations a CASSCF restarted from a converged fixture's
-/// orbitals and CI takes: as [`SEEDED_ITERATIONS`], the first iteration's
-/// energy is the fixture's, and the loop's energy test needs a second to
-/// compare it with.
+/// orbitals and CI takes: the first iteration's energy is the fixture's,
+/// and the loop's energy test needs a second to compare it with.
 pub const RESTART_MACRO_ITERATIONS: usize = 2;
 
 /// The bar on a fixture's CI vectors against the tree's, each element, up
@@ -583,8 +601,9 @@ pub fn stale_casscf(case: &str, dir: &Path) -> Option<String> {
     let casscf = config.options_mut::<CasscfStep>();
     casscf.start = CasscfStart::Input;
     casscf.active.clear();
+    let tolerance = config.options::<ScfStep>().commutator_tolerance;
     let restarted = run(config, Backing::Real).expect("the fixture's CASSCF runs");
-    if let Some(why) = seeded_scf_stale(case, dir, &restarted) {
+    if let Some(why) = seeded_scf_stale(case, dir, &restarted, tolerance) {
         return Some(why);
     }
     let out = restarted.plan.output(CasscfStep);

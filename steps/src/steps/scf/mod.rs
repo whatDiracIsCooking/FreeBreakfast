@@ -103,6 +103,12 @@ impl ScfOutput {
         self.outcome.residual
     }
 
+    /// The residual at the last run's first build (the guess's or seed's density); 0 after a load.
+    #[must_use]
+    pub fn first_residual(&self) -> f64 {
+        self.outcome.first_residual
+    }
+
     /// The Fock builds of the last run.
     #[must_use]
     pub fn iterations(&self) -> usize {
@@ -134,40 +140,37 @@ impl ScfOutput {
         self.outcome.gdm_iterations
     }
 
-    /// The largest rise of a GDM or TRAH turn's energy over its
-    /// reference's, among the accepted turns and the converged one,
-    /// hartree; 0 without either.
+    /// The largest rise of a GDM or TRAH turn's energy over its reference's, among the
+    /// accepted turns and the converged one, hartree; 0 without either.
     #[must_use]
     pub fn largest_rise(&self) -> f64 {
         self.outcome.largest_rise
     }
 
-    /// The macro-iterations of the last run's TRAH (`[scf] algorithm =
-    /// "trah"` or `"diis+trah"`), each a Davidson over the augmented
-    /// Hessian; 0 without it.
+    /// The macro-iterations of the last run's TRAH (`[scf] algorithm = "trah"` or
+    /// `"diis+trah"`), each a Davidson over the augmented Hessian; 0 without it.
     #[must_use]
     pub fn macro_iterations(&self) -> usize {
         self.outcome.macro_iterations
     }
 
-    /// The J/K calls of the last run: its Fock builds' and every orbital
-    /// Hessian product's.
+    /// The J/K calls of the last run: its Fock builds' and every orbital Hessian product's.
     #[must_use]
     pub fn jk_passes(&self) -> usize {
         self.outcome.jk_passes
     }
 
-    /// The last run's follows (`[scf] follow_instability`), each the
-    /// orbital Hessian's lowest eigenvalue it followed and the energy the
-    /// converged solution fell by, hartree; empty without the option.
+    /// The last run's follows (`[scf] follow_instability`), each the orbital Hessian's lowest
+    /// eigenvalue it followed and the energy the converged solution fell by, hartree; empty
+    /// without the option.
     #[must_use]
     pub fn follows(&self) -> &[(f64, f64)] {
         &self.outcome.followed[..self.outcome.follows]
     }
 
-    /// Whether a follow's Davidson did not converge in the last run
-    /// (`[scf] follow_instability`): the follow was skipped, logged at
-    /// `warn`, and the converged solution stands, its stability unchecked.
+    /// Whether a follow's Davidson did not converge in the last run (`[scf] follow_instability`):
+    /// the follow was skipped, logged at `warn`, and the converged solution stands, its
+    /// stability unchecked.
     #[must_use]
     pub fn follow_unconverged(&self) -> bool {
         self.outcome.follow_unconverged
@@ -212,11 +215,10 @@ impl ScfOutput {
         &self.d
     }
 
-    /// An open shell's effective Fock matrix on gpu0, `n_ao²`: PySCF's
-    /// Roothaan matrix at the densities of the last build, whose
-    /// occupation classes are C's columns `[0, n_beta)`, doubly occupied,
-    /// `[n_beta, n_alpha)`, singly, and the rest (`Dims`); `None` for a
-    /// closed shell.
+    /// An open shell's effective Fock matrix on gpu0, `n_ao²`: PySCF's Roothaan matrix at the
+    /// densities of the last build, whose occupation classes are C's columns `[0, n_beta)`,
+    /// doubly occupied, `[n_beta, n_alpha)`, singly, and the rest (`Dims`); `None` for a closed
+    /// shell.
     #[must_use]
     pub fn fock(&self) -> Option<&DeviceBuf<f64>> {
         self.fock.as_ref()
@@ -295,8 +297,7 @@ fn record(out: &ScfOutput, shared: &Shared) -> serde_json::Value {
     serde_json::to_value(record).unwrap_or_default()
 }
 
-/// `record` read back into `outcome`, `gdm_iterations` and
-/// `largest_rise` zero.
+/// `record` read back into `outcome`, `gdm_iterations`, `largest_rise` and `first_residual` zero.
 ///
 /// # Errors
 /// `InvalidConfig`, naming `[scf]` and the file, for a record that does
@@ -333,11 +334,10 @@ fn set_record(outcome: &mut fb_scf::Outcome, shared: &Shared, record: serde_json
         converged: record.converged,
         guess_rank: record.guess_rank,
         fp32_iterations: record.fp32_iterations,
-        gdm_iterations: 0,
-        largest_rise: 0.0,
         macro_iterations: record.macro_iterations,
         jk_passes: record.jk_passes,
         follow_unconverged: record.follow_unconverged,
+        ..fb_scf::Outcome::default()
     };
     Ok(())
 }

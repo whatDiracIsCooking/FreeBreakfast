@@ -194,6 +194,37 @@ fn the_triplet_hydrogen_molecule_with_no_beta_electron_matches_pyscfs() {
     converges_to_pyscf("df_rohf_no_beta.json", "h2_triplet_ccpvdz");
 }
 
+/// High-spin [FeCl₆]³⁻ (⁶A₁g, d⁵), the population cases' probe point:
+/// the fixture `fecl6_ccpvdz_accd`, loaded, against
+/// `tests/data/fecl6_rohf.json`, written by `fecl6_rohf_reference.py`
+/// over the fixture's own geometry. Its energy within 1e-8 Eh, not the
+/// module's 1e-9: the convergence error is second order in the residual,
+/// and what is left is the two codes' fitted integrals' agreement, about
+/// 1e-10 Eh at water's 76 Eh, here scaled by |E| ≈ 4000 Eh to about 5e-9.
+/// The occupations exactly the reference's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn fecl6_rohf_matches_pyscf() {
+    const BAR: f64 = 1e-8;
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(common::data("fecl6_rohf.json")).unwrap())
+            .unwrap();
+    let _card = common::hold_the_card();
+    let run = run(common::loaded("fecl6_ccpvdz_accd", ""), Backing::Real).expect("the chain runs");
+    let dims = &run.plan.bus().shared().dims;
+    let count = |key: &str| reference[key].as_u64().unwrap() as usize;
+    assert_eq!(
+        (dims.n_alpha, dims.n_beta),
+        (count("n_alpha"), count("n_beta")),
+        "the occupations"
+    );
+    let energy = run.plan.output(ScfStep).energy();
+    let expected = reference["energy"].as_f64().unwrap();
+    let miss = (energy - expected).abs();
+    println!("fecl6_ccpvdz_accd: E = {energy:.10} against {expected:.10}, |ΔE| = {miss:.1e}");
+    assert!(miss <= BAR, "|ΔE| = {miss:e}");
+}
+
 /// The water cation on the GPUs `devices`, then replayed: each at the
 /// energy bar against the one-GPU run, the replay from the carried
 /// orbitals in fewer iterations, one J/K call per iteration, and
