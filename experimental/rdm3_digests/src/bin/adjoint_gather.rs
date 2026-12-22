@@ -27,7 +27,6 @@
     reason = "the copies of fb-ci's helpers keep their signatures"
 )]
 
-use fb_ci::rdm::rdm3_adjoint_scratch_len;
 use fb_ci::strings::DeviceStringSet;
 use fb_ci::{
     fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_gather,
@@ -99,6 +98,7 @@ fn gather(
     launched("fb_ci_rdm3_gather", || unsafe {
         fb_ci_rdm3_gather(
             card.gpu.stream().raw(),
+            false,
             false,
             n,
             m,
@@ -703,4 +703,19 @@ fn main() {
         if ok { "all compares ok" } else { "FAIL" }
     );
     std::process::exit(i32::from(!ok));
+}
+
+/// The doubles of scratch this file's replica of `fb_ci::rdm`'s adjoint
+/// lays out at a tile of `width`, `fb_ci`'s `rdm3_adjoint_scratch_len` as
+/// it stood when the replica was written (before #4667): with the f3 bars
+/// the consume, its bar and the two fdm2 bars, the two raw f3 bars, dm3's
+/// whole bar and the resum, and a column's R, L2, their bars and the
+/// consumes'; without them a column's R, L2 and their bars.
+fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
+    let (nn, n4) = (n * n, n.pow(4));
+    if f3 {
+        4 * n4 + 4 * n4 * nn + width * (4 * nn + 2 * n4)
+    } else {
+        width * (2 * nn + 2 * n4)
+    }
 }

@@ -116,16 +116,17 @@ fn sort_blocks(n: usize) -> Vec<(usize, usize, usize)> {
 fn rdm3_width(card: &Card<'_>) -> usize {
     let n = card.set.n_orbitals();
     let len = tiled(card.n_det(), RDM3_TILE_BYTES, |w| {
-        rdm3_scratch_len(n, card.n_det(), w)
+        rdm3_scratch_len(n, card.n_det(), w, Parity::None)
     });
-    ((len - rdm3_scratch_len(n, card.n_det(), 0)) / (2 * n * n + n.pow(4))).min(card.n_det())
+    ((len - rdm3_scratch_len(n, card.n_det(), 0, Parity::None)) / (2 * n * n + n.pow(4)))
+        .min(card.n_det())
 }
 
 /// `trans_rdm3`'s tile width in the same scratch.
 fn trans_width(card: &Card<'_>) -> usize {
     let n = card.set.n_orbitals();
     let len = tiled(card.n_det(), RDM3_TILE_BYTES, |w| {
-        rdm3_scratch_len(n, card.n_det(), w)
+        rdm3_scratch_len(n, card.n_det(), w, Parity::None)
     });
     (len / (n * n + n.pow(4))).min(card.n_det())
 }
@@ -157,6 +158,7 @@ fn gather(
     let launch = || unsafe {
         fb_ci_rdm3_gather(
             card.gpu.stream().raw(),
+            false,
             false,
             n as i32,
             m as i32,
@@ -302,6 +304,7 @@ fn fdm2(
         fb_ci_rdm3_fdm2(
             card.gpu.stream().raw(),
             ac,
+            false,
             n as i32,
             eri.as_ptr(),
             dm3.as_ptr(),
@@ -693,7 +696,9 @@ fn counts(card: &Card<'_>) {
     let n = card.set.n_orbitals();
     let (nn, n4) = (n * n, n.pow(4));
     let n_det = card.n_det();
-    let full = tiled(n_det, RDM3_TILE_BYTES, |w| rdm3_scratch_len(n, n_det, w));
+    let full = tiled(n_det, RDM3_TILE_BYTES, |w| {
+        rdm3_scratch_len(n, n_det, w, Parity::None)
+    });
     let rc = rdm3_counts(n, n_det, full, Parity::None);
     let tc = trans_rdm3_counts(n, n_det, full, (Parity::None, Parity::None));
     let p = wedge_rows(n);

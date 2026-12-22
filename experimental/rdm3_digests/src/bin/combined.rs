@@ -589,6 +589,7 @@ fn build(
                 per,
                 links,
                 per,
+                std::ptr::null(),
                 0,
                 n_det32,
                 bra.as_ptr(),
@@ -823,7 +824,7 @@ fn build(
             for (ac, packed, f3) in [(false, p1, x1), (true, p2, x2)] {
                 // SAFETY: eri n⁴, dm3 n⁶, fdm2 n⁴, apart.
                 launched("fb_ci_rdm3_fdm2", || unsafe {
-                    fb_ci_rdm3_fdm2(raw, ac, n32, eri, x0, fdm2)
+                    fb_ci_rdm3_fdm2(raw, ac, false, n32, eri, x0, fdm2)
                 })?;
                 // SAFETY: the packed f3 T(n²) n², fdm2 n⁴, f3 n⁶.
                 launched("pair_wedge_rebuild", || unsafe {
@@ -838,7 +839,7 @@ fn build(
             for (ac, f3) in [(false, x1), (true, x2)] {
                 // SAFETY: eri n⁴, dm3 n⁶, fdm2 n⁴, f3 n⁶, apart.
                 launched("fb_ci_rdm3_fdm2", || unsafe {
-                    fb_ci_rdm3_fdm2(raw, ac, n32, eri, x0, fdm2)
+                    fb_ci_rdm3_fdm2(raw, ac, false, n32, eri, x0, fdm2)
                 })?;
                 // SAFETY: fdm2 n⁴, f3 n⁶, apart.
                 launched("fb_ci_rdm3_wedge", || unsafe {

@@ -81,7 +81,6 @@
     reason = "the copies of fb-ci's helpers keep their signatures"
 )]
 
-use fb_ci::rdm::rdm3_adjoint_scratch_len;
 use fb_ci::strings::DeviceStringSet;
 use fb_ci::{
     fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint, fb_ci_rdm3_fdm2_adjoint,
@@ -433,7 +432,7 @@ fn gather(
     // folded, the triangle's.
     launch_status("fb_ci_rdm3_gather", || unsafe {
         fb_ci_rdm3_gather(
-            raw, fold, n, m, m, links, p, links, p, b, c, bra, ket, r, l2,
+            raw, fold, false, n, m, m, links, p, links, p, b, c, bra, ket, r, l2,
         )
     })
 }
@@ -1680,6 +1679,7 @@ fn lever3_transpose_test(
                 per_set,
                 links,
                 per_set,
+                std::ptr::null(),
                 0,
                 n_det32,
                 cd.as_ptr(),
@@ -2092,6 +2092,7 @@ fn rdm3_adjoint_phi(
             per_set,
             links,
             per_set,
+            std::ptr::null(),
             0,
             n_det32,
             vector.as_ptr(),
@@ -2726,6 +2727,7 @@ fn trans_rdm3_adjoint_phi(
             per_set,
             links,
             per_set,
+            std::ptr::null(),
             0,
             n_det32,
             bra.as_ptr(),
@@ -3311,4 +3313,19 @@ fn main() {
         if ok { "all checks ok" } else { "FAIL" }
     );
     std::process::exit(i32::from(!ok));
+}
+
+/// The doubles of scratch this file's replica of `fb_ci::rdm`'s adjoint
+/// lays out at a tile of `width`, `fb_ci`'s `rdm3_adjoint_scratch_len` as
+/// it stood when the replica was written (before #4667): with the f3 bars
+/// the consume, its bar and the two fdm2 bars, the two raw f3 bars, dm3's
+/// whole bar and the resum, and a column's R, L2, their bars and the
+/// consumes'; without them a column's R, L2 and their bars.
+fn rdm3_adjoint_scratch_len(n: usize, width: usize, f3: bool) -> usize {
+    let (nn, n4) = (n * n, n.pow(4));
+    if f3 {
+        4 * n4 + 4 * n4 * nn + width * (4 * nn + 2 * n4)
+    } else {
+        width * (2 * nn + 2 * n4)
+    }
 }

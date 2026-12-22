@@ -80,7 +80,10 @@ fb_launch_status fb_ci_rdm_assemble(wwr_stream stream, int32_t n, const double *
 /// string held), and for L2 the intermediate string's links after K's, each
 /// a+_p a_q |K> = s |J'>. One pointer for both is one vector's R and L2,
 /// operation for operation. r is n^2 x width and l2 n^4 x width, row-major
-/// (column K of row tu at tu width + K - begin), both overwritten. bra and
+/// (column K of row tu at tu width + K - begin), both overwritten; with
+/// wedge, l2 is the pair wedge's rows (pq) >= (rs) alone, n^2 (n^2 + 1) / 2
+/// x width, row (pq, rs) at o(rs) + pq - rs with o(rs) = rs n^2 -
+/// rs (rs - 1) / 2, and a term of a pair below it is not taken. bra and
 /// ket are n_alpha n_beta doubles each. Both are zeroed, then one launch
 /// adds K's alpha links' terms and one its beta links', one thread a link of
 /// K's and K, so each column's terms are summed in a fixed order, as one
@@ -101,11 +104,11 @@ fb_launch_status fb_ci_rdm_assemble(wwr_stream stream, int32_t n, const double *
 /// triangle elements that end past the vectors', or a null pointer; nothing
 /// for no width; otherwise the launch's status. Launch errors only: a fault
 /// inside the kernel surfaces at the next synchronization.
-fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, bool folded, int32_t n, int32_t n_alpha,
-                                   int32_t n_beta, const uint64_t *alpha_links, int32_t alpha_per,
-                                   const uint64_t *beta_links, int32_t beta_per, int32_t begin,
-                                   int32_t width, const double *bra, const double *ket, double *r,
-                                   double *l2);
+fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, bool folded, bool wedge, int32_t n,
+                                   int32_t n_alpha, int32_t n_beta, const uint64_t *alpha_links,
+                                   int32_t alpha_per, const uint64_t *beta_links, int32_t beta_per,
+                                   int32_t begin, int32_t width, const double *bra,
+                                   const double *ket, double *r, double *l2);
 
 /// Phi of every determinant of the full-layout vector c, on stream, in
 /// doubles: Phi[J, p n + q] = <c| E_pq |J> = sum s c_I over J's alpha links
@@ -327,7 +330,8 @@ fb_launch_status fb_ci_rdm3_eri_adjoint(wwr_stream stream, int32_t n, const doub
                                         const double *consume_bar, double *eri_bar);
 
 /// fb_ci_rdm3_gather transposed, on stream, in doubles: from r_bar
-/// (n^2 x width) and l2_bar (n^4 x width), the bars on the R and L2 of
+/// (n^2 x width) and l2_bar (n^4 x width, or with wedge the pair wedge's
+/// rows alone, fb_ci_rdm3_gather's layout), the bars on the R and L2 of
 /// determinants begin to begin + width - 1 in the gather's layout, r_bar
 /// added into r_y and l2_bar into l2_y, n_alpha n_beta doubles each: for
 /// every determinant M, r_y(M) gains the sum over the tile's K of
@@ -350,7 +354,7 @@ fb_launch_status fb_ci_rdm3_eri_adjoint(wwr_stream stream, int32_t n, const doub
 /// triangle elements that end past the vectors', or a null pointer; nothing
 /// for no width; otherwise the first failing launch's status. Launch errors
 /// only: a fault inside the kernel surfaces at the next synchronization.
-fb_launch_status fb_ci_rdm3_gather_adjoint(wwr_stream stream, bool folded, int32_t n,
+fb_launch_status fb_ci_rdm3_gather_adjoint(wwr_stream stream, bool folded, bool wedge, int32_t n,
                                            int32_t n_alpha, int32_t n_beta,
                                            const uint64_t *alpha_links, int32_t alpha_per,
                                            const uint64_t *beta_links, int32_t beta_per,
@@ -427,19 +431,60 @@ fb_launch_status fb_ci_rdm3_gather_l2_adjoint(wwr_stream stream, int32_t parity,
                                               int32_t begin, int32_t width, const double *l2_bar,
                                               double *phi_bar);
 
-/// The bar on the one-hop digest's Out over every pair, out_bar, column-major
-/// 3 n^2 x n^4 and overwritten, on stream, in doubles: column pq n^2 + rs,
-/// row tensor n^2 + tu, is the element (pq, rs, tu) of dm3_bar, f3ca_bar or
-/// f3ac_bar (n^6 row-major) for tensor 0, 1 or 2. One thread an element of
-/// the tensors. Every pointer is a device pointer, and out_bar overlaps none
-/// of the others.
+/// fb_ci_rdm3_rebuild transposed, on stream, in doubles: from x_bar, the
+/// bar on the n^6 tensor (row-major), the bar on Out's tensor `tensor` (of
+/// tensors) into out_bar in fb_ci_rdm3_rebuild's layout, that tensor's rows
+/// overwritten and the others' untouched, and on y into y_bar, n^4,
+/// overwritten: Out's (pq, rs, tu), pq >= rs, takes x_bar[pq, rs, tu] plus,
+/// for pq > rs, x_bar[rs, pq, tu]; y_bar[ij, tu] is minus the sum over a of
+/// x_bar[(a j), (i a), tu] where (a j) < (i a), plus the sum over c of
+/// x_bar[(i c), (c j), tu] where (i c) < (c j). One thread an element of
+/// each, Out's first. Every pointer is a device pointer, and out_bar and
+/// y_bar overlap none of the others nor each other.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
-/// or past 16 or a null pointer; otherwise the launch's status. Launch
-/// errors only.
-fb_launch_status fb_ci_rdm3_out_bar(wwr_stream stream, int32_t n, const double *dm3_bar,
-                                    const double *f3ca_bar, const double *f3ac_bar,
-                                    double *out_bar);
+/// or past 16, tensors other than 1 or 3, a tensor outside them, or a null
+/// pointer; otherwise the first failing launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_rebuild_adjoint(wwr_stream stream, int32_t n, int32_t tensors,
+                                            int32_t tensor, const double *x_bar, double *out_bar,
+                                            double *y_bar);
+
+/// fb_ci_rdm3_traced_dm2 transposed, on stream, in doubles, for a ket of
+/// electrons electrons: from dm2_bar, n^4, the trace's bar added onto
+/// tensor 0 of out_bar (fb_ci_rdm3_rebuild's layout), Out's (pq, rs, tt)
+/// gaining (dm2_bar[pq, rs], plus dm2_bar[rs, pq] for pq > rs) / electrons for
+/// every t, and the commutator's onto dm1_bar, n^2, overwritten, as
+/// fb_ci_rdm3_rebuild_adjoint's y_bar over one excitation fewer; for no
+/// electrons, dm2 being zero, nothing added and dm1_bar zeroed. One thread
+/// an element. Every pointer is a device pointer, and out_bar and dm1_bar
+/// overlap none of the others nor each other.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 16, negative electrons, tensors other than 1 or 3, or a null
+/// pointer; otherwise the first failing launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_traced_dm2_adjoint(wwr_stream stream, int32_t n, int32_t electrons,
+                                               int32_t tensors, const double *dm2_bar,
+                                               double *out_bar, double *dm1_bar);
+
+/// The bar dm1_bar (n^2) of dm1[p, q] = <bra| E_pq |ket> carried onto a
+/// vector, on stream, in doubles: y += sum_pq dm1_bar[p, q] E_pq v, or with
+/// transpose dm1_bar[q, p], v and y full-layout n_alpha n_beta doubles, so v
+/// the ket gives the bra's bar and, transposed, v the bra the ket's. One
+/// thread a link of every determinant's own, its alpha links then its beta
+/// links, each a+_p a_q |J> = s |I> adding s dm1_bar[p, q] v_J onto y_I by an
+/// fp64 atomic; a link outside its set or the orbitals is skipped.
+/// alpha_links holds n_alpha alpha_per words and beta_links n_beta beta_per;
+/// every pointer is a device pointer, and y overlaps none of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64, an n_alpha or n_beta below 1, a negative alpha_per or
+/// beta_per, or a null pointer; otherwise the launch's status. Launch errors
+/// only: a fault inside the kernel surfaces at the next synchronization.
+fb_launch_status fb_ci_rdm3_dm1_adjoint(wwr_stream stream, bool transpose, int32_t n,
+                                        int32_t n_alpha, int32_t n_beta,
+                                        const uint64_t *alpha_links, int32_t alpha_per,
+                                        const uint64_t *beta_links, int32_t beta_per,
+                                        const double *dm1_bar, const double *v, double *y);
 
 #ifdef __cplusplus
 }
