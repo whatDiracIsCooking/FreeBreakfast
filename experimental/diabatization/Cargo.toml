@@ -1,0 +1,15 @@
+[package]
+name = "fb-diabatization-toy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Property-based quasi-diabatization in the state space: the functional and its Jacobi maximizer, a host-only toy"
+
+[dependencies]
+# diabatize_batch: many geometries at once on the caller's thread pool.
+rayon = "1"
+
+[dev-dependencies]
+# The tests' seeded stacks, rotations and directions.
+rand = "0.10"
+rand_chacha = "0.10"
