@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 53] = [
+const EXAMPLES: [&str; 54] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -92,6 +92,7 @@ const EXAMPLES: [&str; 53] = [
     "qd_nevpt2_hessian.toml",
     "qd_nevpt2_dw_hessian.toml",
     "qd_nevpt2_uniform.toml",
+    "qd_nevpt2_dw_uniform.toml",
     "nevpt2_hessian.toml",
     "rasci.toml",
     "rasscf.toml",
@@ -1290,7 +1291,9 @@ fn nevpt2_casci_example() {
     }
 }
 
-/// The QD-NEVPT2 examples, fixed and dynamic weights: each SCF energy at
+/// The QD-NEVPT2 examples, fixed and dynamic weights, the second also
+/// over the uniform perturber space (`"perturbers": "uniform"` in its
+/// record alone): each SCF energy at
 /// the DF-RHF's bar, and `nevpt2.json`'s effective Hamiltonian over the two
 /// roots: symmetric exactly (it is ½ (C + Cᵀ) plus the diagonal), its
 /// eigenvalues ascending and their sum its trace (1e-12, the
@@ -1309,8 +1312,11 @@ fn qd_nevpt2_examples() {
     if common::fast_tests() {
         return;
     }
-    for (file, contraction, frozen) in [("qd_nevpt2.toml", "sc", 1), ("qd_nevpt2_dw.toml", "pc", 0)]
-    {
+    for (file, contraction, frozen, perturbers) in [
+        ("qd_nevpt2.toml", "sc", 1, None),
+        ("qd_nevpt2_dw.toml", "pc", 0, None),
+        ("qd_nevpt2_dw_uniform.toml", "pc", 0, Some("uniform")),
+    ] {
         let dir = ran(&format!("example_{file}"), file);
         energy_at_bar(&dir, WATER_ENERGY);
         let text = std::fs::read_to_string(dir.join("nevpt2.json")).unwrap();
@@ -1318,6 +1324,7 @@ fn qd_nevpt2_examples() {
         println!("{file}: nevpt2.json: {text}");
         assert_eq!(json["contraction"], contraction, "{text}");
         assert_eq!(json["frozen_core"], frozen, "{text}");
+        assert_eq!(json["perturbers"].as_str(), perturbers, "{text}");
         let number = |v: &serde_json::Value| v.as_f64().unwrap();
         let rows = |key: &str| -> Vec<Vec<f64>> {
             (json["quasi_degenerate"][key].as_array().unwrap().iter())
