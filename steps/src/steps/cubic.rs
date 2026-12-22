@@ -37,7 +37,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::cubic_response::CubicResponseStep;
 use crate::steps::densities::{Method, Scf};
-use crate::steps::df_cubic::DfCubicStep;
+use crate::steps::df_cubic::DfCubic;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::one_electron_cubic::OneElectronCubicStep;
 use crate::steps::{Entry, GPU0, StepKind, read_record};
@@ -136,7 +136,7 @@ impl Step<MainBus> for Cubic<Scf> {
     type Reads = (
         Hessian<Scf>,
         OneElectronCubicStep,
-        DfCubicStep,
+        DfCubic<Scf>,
         CubicResponseStep,
     );
     type Request = ();
@@ -252,7 +252,7 @@ impl Step<MainBus> for Cubic<Scf> {
 fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Scf>>) {
     let one = view.read(OneElectronCubicStep);
     let response = view.read(CubicResponseStep);
-    let fit = view.read(DfCubicStep);
+    let fit = view.read(DfCubic::<Scf>(PhantomData));
     let x = 3 * view.shared().dims.n_atom;
     (out.parts, out.asymmetry, out.sum_rule) = sum_groups(
         x,

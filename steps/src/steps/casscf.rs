@@ -21,6 +21,7 @@
 //! `rasscf`, the spec beside the space in `rasscf.json`.
 
 mod body;
+pub mod cubic;
 pub mod gradient;
 pub mod hessian;
 pub mod options;

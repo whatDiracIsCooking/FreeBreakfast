@@ -90,7 +90,7 @@ const MARKERS: [&str; 46] = [
     "set_table(\"cubic\"",
     "CubicTable::",
     ".add(OneElectronCubicStep)",
-    ".add(DfCubicStep)",
+    ".add(DfCubic::<",
     ".add(CubicResponseStep)",
     ".add(Cubic::<",
     "[casci]\\n",
@@ -123,7 +123,7 @@ const MISSING: [&str; 4] = [
 /// struct over the method `fb-steps` declares, added as
 /// `.add(Densities::<Scf>(PhantomData))` (`docs/derivatives.md`, "The
 /// property steps").
-const PROPERTY_STEPS: [&str; 9] = [
+const PROPERTY_STEPS: [&str; 10] = [
     "Densities",
     "OneElectronGradient",
     "DfGradient",
@@ -132,11 +132,12 @@ const PROPERTY_STEPS: [&str; 9] = [
     "OneElectronHessian",
     "DfHessian",
     "Hessian",
+    "DfCubic",
     "Cubic",
 ];
 
 /// The downstream steps [`MARKERS`] names, each a type `fb-steps` declares.
-const STEPS: [&str; 15] = [
+const STEPS: [&str; 14] = [
     "LocalizationStep",
     "HessianResponseStep",
     "Mp2PairsStep",
@@ -148,7 +149,6 @@ const STEPS: [&str; 15] = [
     "Mp2HessianAmplitudesStep",
     "Mp2HessianResponseStep",
     "OneElectronCubicStep",
-    "DfCubicStep",
     "CubicResponseStep",
     "CasciStep",
     "CasscfStep",
