@@ -8,7 +8,8 @@ tree's QD-NEVPT2 (Park's, state-specific perturbers) stays the default; this
 is the variant beside it.
 
 Python over PySCF and numpy on the CPU. It needs no GPU and no build of this
-tree. It is not on either gate. Run everything from the repository root with
+tree, but for `binary.py`, which runs the tree's binary on a card. It is not
+on either gate. Run everything from the repository root with
 the `tools` dependency group:
 
 ```bash
@@ -30,6 +31,7 @@ OMP_NUM_THREADS=8 uv run --frozen --group tools python experimental/invariant_ne
 | [`uniform.py`](uniform.py) | The uniform PC-QD-NEVPT2 from RDMs (note, section 3.2): per class the pairs' S, S1 and off-root K stacked to n d x n d, A = K + S (h x 1) cut at `pc_cut(n d)` and solved as one pencil, each bra's right-hand side stacked over the span, C_MN and H_eff = h + (C + C^T) / 2, with the generator's refusals and a per-class kept-count report. A full h gives the frame-covariant form; `block=True` is the conventional theory (`pc_qd`). `test_uniform.py` checks it against the union brute force, `pc_qd` with one root and with the block switch (every miss under 2e-14), and the frame form on H8 (`pytest -rs -s`, 2 minutes on 4 threads). |
 | [`frame.py`](frame.py) | The frame-covariant form (note, Eq. `frame`) over `uniform.py`'s solve: `effective_hamiltonian` with a pole check that skips a mode whose beta^N is at round-off (section 12.4), a per-class report of the union's kept count and smallest kept metric eigenvalue beside each root's own, each root's smallest denominator, and `rotate` (a frame with every transition RDM rebuilt from the rotated CI vectors). `test_frame.py` checks the frame rotation on H8 (eigenvalues 1.8e-15 apart) and the pole check; `test_properties.py` the ordering (Eq. `order`, against `brute_force.whole_space`), the metric bound (Eq. `weyl`) and separability on two non-interacting H4 (`pytest -rs -s`, 1 minute on 2 threads). |
 | [`artifact.py`](artifact.py) | PSB3 at its CASSCF S1/S0 intersection (#4354's point, loops and cuts) from its own PySCF DF-SA3-CASSCF: the rotation test (both theories' eigenvalues as the degenerate pair turns 0 to 90 degrees), both theories at every loop and cut point beside the Rust code's conventional energies, and the report (`systems/fit.py`'s measure per theory, the plots). `results/rotation.*`, `results/loop*.csv`, `results/cut*.csv`, `results/summary.json`. See "The answer (#4331)". |
+| [`binary.py`](binary.py) | The same loops and cuts from the tree's own `free-breakfast` binary, both theories at every point (`perturbers = "uniform"` beside the default), beside the prototype's and #4354's energies, and `systems/fit.py`'s measure per theory. `results/binary/`, `results/fit/binary_*/`. See "From the binary (#4686)". |
 | [`scan.py`](scan.py) | LiF SA-2 CAS(2,2) from 4 to 14 bohr, both theories (`results/lif.csv`); the theories' per-class difference on the brute-force cases and LiF's end points (`results/classes.json`); and the uniform theory's cost per class (`results/cost.json`). Seconds to minutes on one thread. |
 
 ### `checks/`
@@ -445,17 +447,75 @@ the conventional default.**
   f3ca and f3ac and the off-root Dyall rows, both already written and checked
   here.
 
-The port, in four issues filed outside this milestone:
+The port, in four issues filed outside this milestone, has landed on main:
 
-1. #4425: the transition f3ca and f3ac in `fb_ci::rdm`'s `trans_rdm3`.
+1. #4425: the transition f3ca and f3ac in `fb_ci::rdm`'s `trans_rdm3`
+   (`trans_rdm3_f3`).
 2. #4426: the off-root builders' corrected rows in `nevpt2::intermediates`
    (`make_a3`'s row 1 off-root, and the overlap on the delta-only rows).
-3. #4427: the block solve in `pc.rs` and `qd.rs`. It depends on #4425 and
-   #4426.
-4. #4428: the `[nevpt2]` key that selects the uniform perturber space, with
-   the response steps refused until they have their uniform forms. It depends
-   on #4427.
+3. #4427: the block solve in `pc.rs` and `qd.rs`
+   (`pc_effective_hamiltonian_uniform`).
+4. #4428: `[nevpt2] perturbers = "uniform"`, with the response steps refused
+   until they have their uniform forms (`examples/qd_nevpt2_uniform.toml`).
 
 Not shown here: the uniform theory's analytic gradient and couplings, whose
 Lagrangian gains the off-root blocks, and its behaviour at a degeneracy where
 the SA-CASSCF itself does not converge.
+
+## From the binary (#4686)
+
+`binary.py` runs the tree's `free-breakfast` at #4354's point, then at every
+point of both loops and both cuts, twice per point, each run under the
+card's lock:
+
+- `<label>.ss`: the DF-SA3-CASSCF(6,6) started from the point's own
+  (`[casscf] start = "input"`, as #4354's sweep), `conv_tol_grad` 1e-8, then
+  the default PC-QD-NEVPT2 (state-specific perturbers);
+- `<label>.uni`: that run's SCF and CASSCF loaded (`load = true`), then
+  `perturbers = "uniform"`. Both theories read one CASSCF.
+
+```bash
+uv run --frozen --group tools python experimental/invariant_nevpt2/binary.py \
+    run --binary target/cuda/release/free-breakfast --runs RUNS_DIR
+uv run --frozen --group tools python experimental/invariant_nevpt2/binary.py \
+    report --runs RUNS_DIR
+```
+
+One release build at 2f521ef24, CUDA, on one A100-SXM4-40GB, 2026-12-22:
+the 90 points' 180 runs took 1.3 to 2.8 s each, the card's lock and the
+process's start included (the uniform run 1.5 s on average, its
+CASSCF loaded). No run refused. The Sir dropped count is (1, 1, 1) per ket
+state-specific and 3 in the uniform solve, at every point, as the
+prototype's.
+
+| | loop 0.002 Å | loop 0.02 Å | cut g | cut h |
+|---|---|---|---|---|
+| max \|uniform − prototype's uniform\|, three roots (Eh) | 1.4e-7 | 1.4e-7 | 1.3e-7 | 1.2e-7 |
+| max \|state-specific − #4354's\| (Eh) | 3.2e-10 | 3.1e-10 | 3.1e-10 | 2.4e-10 |
+| max \|state-specific − prototype's conventional\| (Eh) | 1.8e-7 | 1.4e-7 | 1.2e-6 | 3.5e-6 |
+| max \|CASSCF − prototype's CASSCF\| (Eh) | 4.3e-8 | 1.0e-7 | 4.6e-8 | 9.7e-8 |
+| uniform gap, min–max (Eh) | 4.8712e-2 – 4.9110e-2 | 4.6934e-2 – 5.0915e-2 | 4.6934e-2 – 5.0915e-2 | 4.8907e-2 – 4.9034e-2 |
+
+- **The binary's uniform energies are the prototype's**, to 1.4e-7 Eh at
+  every point, the two codes' SA-CASSCFs differing by up to 1.0e-7 (the
+  prototype's at `conv_tol_grad` 1e-7).
+- **Its state-specific energies are #4354's** to 3e-10 Eh, from a CUDA
+  build where #4354's were HIP. The cuts' 1.2e-6 and 3.5e-6 against the
+  prototype's conventional theory are at the point itself, where the
+  conventional energy follows the pair's mixing (see "The loops and cuts").
+
+`systems/fit.py` over both loops jointly, per theory (`results/fit/binary_*`;
+`results/binary/summary.json`), the misfit on the 0.002 Å loop in Eh:
+
+| | sum S0+S1 | gap S1−S0 |
+|---|---|---|
+| CASSCF (the binary's) | 1.4e-9 | 7.0e-8 |
+| **state-specific** (the default) | **1.17e-4** | **1.33e-4** |
+| **uniform** | **1.5e-9** | **5.0e-10** |
+
+The state-specific theory reproduces #4354's artifact to its digits. The
+uniform theory's misfit is the CASSCF sum's own, 1.5e-9 against 1.4e-9, and
+below the prototype's 1.1e-7 and 7.3e-8: here both theories read one
+CASSCF at `conv_tol_grad` 1e-8, seeded at the point, so the prototype's
+floor was its orbitals'. The uniform gap, 0.049 Eh and far from a cone,
+takes the fit better than the CASSCF's own near-degenerate gap does.

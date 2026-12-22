@@ -358,6 +358,10 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   `[gradient]`, `[nac]` and `[hessian]` until the response steps have
   their uniform forms: the Lagrangian gains the off-root blocks.
 
+On PSB3's loops the binary's uniform energies equal the prototype's to
+1.4e-7 hartree, and the fitted misfit falls from the default's 1.2e-4 to
+1.5e-9 (#4686).
+
 ## The two references
 
 `[nevpt2]` reads whichever of `[casscf]` and `[casci]` the config has, and

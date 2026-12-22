@@ -57,8 +57,9 @@ Everything from \S\ref{sec:uniform} on is derived here;
 draft left, from the tree's code and notes and the papers at hand. The
 operator-level theory (invariance, ordering, the metric bound,
 separability) and two of the off-root builders have since been checked in
-determinant space (\S\ref{sec:numerics}); the RDM working equations and the
-gradient have not been run.
+determinant space (\S\ref{sec:numerics}); the RDM working equations have
+since been run, on the host and in the tree (\#4686), and the gradient has
+not.
 \end{abstract}
 
 %======================================================================
@@ -107,9 +108,18 @@ gradient have not been run.
   ordering, the Weyl bound, separability), the off-root \code{A3} and
   \code{A25} against explicit inner products, and SC-NEVPT2 under a
   rotation of a degenerate inactive pair.
-\item \textbf{Not done.} No code in the tree, and no numbers of the RDM
-  working equations (Eq.~\eqref{eq:uniform} through the builders) or of
-  the gradient, the coupling and the Hessian.
+\item \textbf{Run, from RDMs and in the tree.} The RDM working equations
+  (Eq.~\eqref{eq:uniform} through the builders) are the host prototype's
+  \code{uniform.py}, and the tree's PC-QD-NEVPT2 under
+  \code{perturbers = "uniform"} (\#4425--\#4428). On PSB3's two loops
+  around its CASSCF intersection the tree's binary equals the prototype to
+  $1.4\times10^{-7}$\,E$_h$ at every point, and the joint fit's misfit on
+  the 0.002\,\AA{} loop is $1.5\times10^{-9}$ in the sum and
+  $5.0\times10^{-10}$ in the gap, against the state-specific theory's
+  $1.2\times10^{-4}$ and $1.3\times10^{-4}$ (\#4686; the README's
+  ``From the binary'').
+\item \textbf{Not done.} No numbers of the gradient, the coupling and the
+  Hessian, and none of them in the tree.
 \item \textbf{Read on 2026-12-16}, the three sources the first revision
   could not reach: Granovsky's note \cite{granovskynote} and Lang et al.\
   \cite{lang2020}, used above and in \S\ref{sec:setting}, and Shiozaki and
