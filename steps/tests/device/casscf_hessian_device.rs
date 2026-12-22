@@ -14,12 +14,16 @@
 //!   `conv_tol_grad`, so the fixture's 1e-8 of the pieces at its own
 //!   orbitals loosens to the loop's first-order bar (the CASSCF Hessian's,
 //!   `docs/casscf_hessian.md`, "The bars").
-//! - **A run of one atom at a time gives a run of all**: the same chain at
-//!   the plan's least `[eri] mem_per_gpu`, where the derivative's runs are
-//!   of one atom, the CASSCF loaded from the first run's files (`[casscf]
-//!   load`, so both are at one solution), against the default's one run of
-//!   every atom, every piece and stack within 1e-10 of its largest
-//!   element: the J/K derivative's summation order is all that differs.
+//! - **A run at the least gives a run of all**: the same chain at the
+//!   plan's least `[eri] mem_per_gpu`, where the derivative's runs are the
+//!   widest whose J/K run fits within it (`DfHessian<Casscf>`'s `atoms`),
+//!   the CASSCF loaded from the first run's files (`[casscf] load`, so
+//!   both are at one solution), against the default's one run of every
+//!   atom, every piece and stack within 1e-10 of its largest element: the
+//!   J/K derivative's summation order is all that differs. Another tenant
+//!   may set the least above a run of one atom's, so the width is not
+//!   asserted to be one; `fb-mcscf`'s `casscf_hessian_roots_device` holds
+//!   a run of one atom.
 //! - **`DfHessian<Casscf>`'s round trip** (`docs/step_files.md`, "The
 //!   round-trip tests"), by hand in that plan: the first run writes the
 //!   step's files, a third plan loads the step and the CASSCF from them,
@@ -88,9 +92,10 @@ use std::sync::Arc;
 
 use fb_basis::molecule::nuclear_repulsion_hessian;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::Backing;
+use fb_core_gpu::budget::{Backing, widest};
 use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
+use fb_integrals::df_eri::EriManager;
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
@@ -106,7 +111,7 @@ use fb_steps::{
 
 /// E_xy against the fixture's, hartree/bohr².
 const EXY_BAR: f64 = 1e-7;
-/// A run of one atom against one of all, of each array's largest.
+/// A run at the least against one of all, of each array's largest.
 const RUNS_BAR: f64 = 1e-10;
 /// The total and the response against the fixture's, hartree/bohr².
 const TOTAL_BAR: f64 = 1e-7;
@@ -357,15 +362,31 @@ fn the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width() {
 
     let least = least(&case, &first);
     let eri = format!("mem_per_gpu = {least}\n");
-    let (ones, atoms, _) = ran(config(&case, &eri, (&first, Mode::Again)));
+    let (runs, atoms, plan) = ran(config(&case, &eri, (&first, Mode::Again)));
+    let shared = plan.bus().shared();
+    let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
+    // One root: the derivative J/K's run alone sets the width, at two
+    // columns, its stacks' `3 s n_ao²` a 32-bit extent.
+    let admissible: Vec<usize> = (1..=dims.n_atom)
+        .filter(|&s| i32::try_from(3 * s * dims.n_ao * dims.n_ao).is_ok())
+        .collect();
+    let fits = widest(&admissible, (least, least), |s| {
+        EriManager::jk_derivative_least(&dims.eri, aux, 2, s)
+    });
+    println!("at the least [eri] mem_per_gpu = {least}: runs of {atoms} atom(s)");
     assert_eq!(
-        atoms, 1,
-        "at the least [eri] mem_per_gpu = {least}, runs of one atom"
+        Some(atoms),
+        fits,
+        "at the least [eri] mem_per_gpu = {least}, the widest run that fits"
     );
-    for ((name, a), (_, b)) in whole.iter().zip(&ones) {
+    drop(plan);
+    for ((name, a), (_, b)) in whole.iter().zip(&runs) {
         let (off, top) = (gap(a, b), largest(a));
-        println!("{name}: runs of one off by {off:.3e} of max {top:.4e}");
-        assert!(off <= RUNS_BAR * top, "{name}: runs of one off by {off:e}");
+        println!("{name}: runs of {atoms} off by {off:.3e} of max {top:.4e}");
+        assert!(
+            off <= RUNS_BAR * top,
+            "{name}: runs of {atoms} off by {off:e}"
+        );
     }
 
     // The round trip: the step loaded beside the CASSCF from the first
