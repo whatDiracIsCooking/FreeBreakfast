@@ -4,9 +4,10 @@ Milestone 69's prototype: the two-electron term of the closed-shell RHF
 nuclear gradient under the conventional (four-index) ERI, built a tile at
 a time on one GPU and contracted by BLAS, with nothing stored. `reference/`
 holds the references and the dense model that settles the conventions
-(its README's "Conventions"). This crate is the host half so far (#3204):
-the pair tables, the cuts and each tile's tasks. The kernels, the device
-loop and the gradient come in the milestone's later issues.
+(its README's "Conventions"). This crate holds the pair tables, the cuts
+and each tile's tasks on the host, and layout A's scatter kernel launched
+into one tile on the device. The device loop and the gradient come in the
+milestone's later issues.
 
 ## What is here
 
@@ -32,7 +33,17 @@ loop and the gradient come in the milestone's later issues.
   classes of `sxeri` through (ff|ff). `xsxeri.h` holds the template and
   its table, and `xsxeri_threads.h` the threads per task. `kernels/emit.py`
   writes them all from `deps/FelizJueves` (#3203); rerun it after a bump.
-  Nothing builds them yet.
+- `xsxeri_launch.cu` and `.h`: `fb_xsxeri_pass`, one class of one pass
+  into one tile, `fb_conventional_eri_pass`'s arguments with a column
+  window, and its refusals as launch statuses. `build.rs` compiles it and
+  every unit of `kernels/` into `libfb_xsxeri.so`.
+- `src/launch.rs`: `xsxeri_pass`, the checked wrapper over it, in
+  `fb_integrals_sys::conventional_eri_pass`'s shape. The tables are
+  checked inside what they index and uploaded by the call. The roles must
+  be a permutation of the block positions, since the kernel picks each
+  value's slot by them. The packed pair index is the crate's own
+  `PairIndex`, a copy of `fb_integrals_sys`', whose device slice is
+  private.
 
 ## Tasks and where their elements go
 
@@ -89,6 +100,18 @@ A pass's tasks are one per target block: `n_sp (n_sp + 1) / 2` in layout
 A over `n_sp` shell pairs (78 and 253), and in layout B twice that less
 the `n_sp` diagonal blocks.
 
+`tests/tile.rs` runs on the device (`#[ignore = "tier 4: needs a GPU"]`).
+It takes the reference's two tiles of water in cc-pVTZ: an H p shell's
+rows by O's f shell's columns, below the diagonal, and the f shell's
+diagonal tile. The basis is placed at the reference's geometry, whose
+bohr coordinates `tests/data/h2o.xyz` rounds differently: at the xyz's
+own, the derivatives move by about 2e-5. Each tile is zeroed, every pass of `G` is launched over every
+class pair's layout A tasks, and the result is compared with the
+reference. Every value is within 1e-10 of the tile's largest reference
+value, the slabs' path bar (`docs/conventional_eri.md`, "The bars"). The
+diagonal tile's l and s rectangles stay zero, and a guard row on each
+side of the tile reads back as written.
+
 ## Build and run
 
 The crate links `fb-integrals-sys`, so it needs the CMake build first,
@@ -98,9 +121,15 @@ CUDA (from the repository root):
 cmake --preset cuda && cmake --build build-cuda
 cd experimental/full_eri_gradient
 cargo test --locked
+cargo test --locked --test tile -- --ignored --test-threads=1
 ```
 
-`build.rs` gives the tests an rpath to WarpWraps' C ABI directory and to
-each `<build>/<module>/kernels`. `FB_RUST_BUILD_DIR` points it at a
-CMake build other than `build-cuda`. The tests need no device and take
-about 30 s unoptimized.
+`build.rs` compiles the kernels with nvcc from the CMake cache, with the
+integrals kernel library's flags, about 40 s at 7 jobs. It refuses a HIP
+build. It gives the tests an rpath to WarpWraps' C ABI directory, to each
+`<build>/<module>/kernels` and to `libfb_xsxeri.so`. `FB_RUST_BUILD_DIR`
+points it at a CMake build other than `build-cuda`. The host tests take
+about 30 s unoptimized. The device test takes the card, so a run by hand
+beside other runs goes through `with_gpu_card` (`devtools/lib.sh`).
+`experimental/` is outside both gates: nothing but a run by hand builds
+or tests this crate.

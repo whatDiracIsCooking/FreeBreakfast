@@ -6,5 +6,6 @@
 //! `reference/README.md`'s.
 
 pub mod cuts;
+pub mod launch;
 pub mod records;
 pub mod tasks;
