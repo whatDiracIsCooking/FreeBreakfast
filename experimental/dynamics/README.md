@@ -27,8 +27,8 @@ the milestone's later issues, with their literature.
 | `electronic::Want`, `Point`, `Error` | N-state: the gradients of the wanted states, the `d_IJ` of the wanted pairs, the overlap with the carried point |
 | `electronic::Surrogate` | The model behind the trait, two states. `Signs::Seeded(seed)` multiplies each eigenvector by a random sign per call, as a real code's states arrive; `Signs::Off` keeps the model's convention. Its `Carried` is the eigenvector matrix |
 | `basis::Basis`, `basis::Coupling` | TBFs and their amplitudes, stepped by the midpoint exponential of `S⁻¹(H − iṠ)` (`note.md` §3, §5 to §8); `add` places a child with zero amplitude; `populations`, `norm`, `record` (largest centroid `|d|`, smallest eigenvalue of `S`); `Coupling::Vector` (`d` at the centroid) or `Coupling::Overlap` (`npi`, norm-preserving interpolation) |
-| `spawn` | Spawning (`note.md` §9): `strength` (`Λ`), `is_maximum`, `child` (the parent's point, `Carried` and signs, momentum `adjust`ed along a `Direction`: `Coupling`, `GradientDifference` or `Momentum`), `OVERLAP_CAP` = 0.6 |
-| `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, going back one step to the maximum to add the children; `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution and average their populations |
+| `spawn` | Spawning (`note.md` §9): `Spawning` (threshold, direction, back-propagation and repeated spawning, both on by `Spawning::new`), `strength` (`Λ`), `is_maximum`, `child` (the parent's point, `Carried` and signs, momentum `adjust`ed along a `Direction`: `Coupling`, `GradientDifference` or `Momentum`), `back_propagate` (with its energy against Verlet's estimate), `OVERLAP_CAP` = 0.6 |
+| `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there; `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution and average their populations |
 
 Conventions: states ascending from 0; `d_IJ = ⟨φ_I|∇φ_J⟩`, so `d_JI = −d_IJ`;
 the overlap is `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`. A coupling is refused at a gap
@@ -69,50 +69,114 @@ excursion is 5.4e-8 at dt = 1 and 2.1e-7 at dt = 2, the `dt²` of the estimate.
 
 ## Spawning on the cut (`cargo run --release --locked --bin cut`)
 
-`src/bin/cut.rs` runs #4961's comparison: the packet of the grid's tests
-(upper state, x = −4, p = 20, α = 0.5), 50 TBFs drawn from its Wigner
-distribution with seed 4961, each run alone (`c = 1`) with spawning, dt = 1,
-`Λ_spawn = 1e-3` a.u.⁻¹, read out at t = 900 (the grid's readout, 500 a.u.
-after the passage; on the cut at k = 0 nothing returns), the lower-state
-populations averaged and set beside the grid's, which the binary computes.
+`src/bin/cut.rs` runs #4961's comparison, with #4991's spawning: the packet
+of the grid's tests (upper state, x = −4, p = 20, α = 0.5), 50 TBFs drawn
+from its Wigner distribution with seed 4961, each run alone (`c = 1`) with
+spawning, dt = 1, `Λ_spawn = 1e-3` a.u.⁻¹, read out at t = 900 (the grid's
+readout, 500 a.u. after the passage; on the cut at k = 0 nothing returns).
+The lower-state populations are averaged and set beside the grid's, which the
+binary computes. Spawning is `Spawning::new`'s default: each coupling
+region's first child is made at the maximum, propagated back on its own
+surface to where the parent's `Λ` first passed the threshold, and the basis
+rebuilt from there. Repeated spawning is also on, but at this threshold it adds no child
+(see below).
 
-Measured (2026-12-22):
+Measured (2026-12-22), direction `d`:
 
-| cut | grid | mode | spawning, `d` | Δ grid | stderr of the mean |
-|---|---|---|---|---|---|
-| wide | 0.5149 | `Vector` | 0.1470 | −0.3679 | 0.0009 |
-| wide | 0.5149 | `Overlap` | 0.1443 | −0.3706 | 0.0010 |
-| narrow | 0.9738 | `Vector` | 0.4150 | −0.5588 | 0.0023 |
-| narrow | 0.9738 | `Overlap` | 0.3910 | −0.5828 | 0.0024 |
+| cut | grid | mode | spawning | Δ grid | stderr | verdict |
+|---|---|---|---|---|---|---|
+| wide | 0.5149 | `Vector` | 0.4296 | −0.0853 | 0.0024 | **FAIL** |
+| wide | 0.5149 | `Overlap` | 0.4293 | −0.0856 | 0.0024 | **FAIL** |
+| narrow | 0.9738 | `Vector` | 0.9649 | −0.0089 | 0.0002 | PASS |
+| narrow | 0.9738 | `Overlap` | 0.9648 | −0.0090 | 0.0002 | PASS |
 
-**The 0.05 bar is not met.** The gated conservation holds: every run made
-one child, its classical energy the parent's within 8.3e-17 (bar 1e-10), and
-the norm within 1.8e-14 (bar 1e-12, #4960's: one TBF per state, so `S = 1`).
-The cause is the spawn time with no back-propagation: the child is placed at
-the coupling's maximum with zero amplitude, so the coupling the parent
-passed before it, half the spike, transfers nothing. On the narrow cut the
-states rotate by π/2 over the spike, and a transfer over its second half
-alone is about `sin²(π/4) = 0.5`, near the 0.39–0.42 measured.
-A probe (release, removed) that back-propagated each child on its own
-surface from the maximum to t = 0 and ran parent and child from there (20
-samples) gave 0.966 narrow (Δ −0.008) and 0.427 wide (Δ −0.088), in both
-modes: with the coupling region whole the narrow cut meets the bar, and the
-wide cut is still under by about the gap between the grid and Landau–Zener's
-0.456.
+The conservation bars hold in every run. Each child's classical energy equals its parent's
+within 8.3e-17 (bar 1e-10). Along its back-propagation the energy stays within
+0.50 of velocity Verlet's leading-order estimate (#4959). The norm holds
+within 1.8e-14 (bar 1e-12: one TBF per state, so `S = 1`).
+
+**The wide cut misses the 0.05 bar by 0.035, and the term responsible is the
+zeroth-order saddle-point (centroid) evaluation** (`note.md` §5).
+
+The grid's
+numbers are Landau–Zener's at the speed at the crossing, `v = 23.66/2000`:
+`exp(−2π(λb)²/(2κv))` gives 0.5150 and 0.9738.
+
+Each candidate, measured
+(the `cut` binary's diagnosis block, direction `d`, both modes within 0.003 of each other):
+
+| change from the gated row | wide | narrow |
+|---|---|---|
+| none (back-propagation, repeated) | 0.430 | 0.965 |
+| #4961's spawning (neither) | 0.147 | 0.415 |
+| back-propagation alone | 0.430 | 0.965 |
+| `Λ_spawn` / 5 | 0.428 | 0.966 |
+| `Λ_spawn` / 25 (wide: 1 to 4 spawns a run) | 0.427 | 0.966 |
+| one TBF at the packet's centre, no sampling | 0.426 | 0.964 |
+
+- **Threshold and spawn count:** these are not the cause. With back-propagation the child overlaps its parent
+  above 0.6 through the whole coupling region, so repeated spawning adds
+  nothing at `Λ_spawn = 1e-3`. At a 25th of it, the children it adds
+  move the result by under 0.003.
+- **Wigner sampling:** this is not the cause either. One TBF that *is* the initial wavefunction gives
+  the same 0.426.
+- **Readout:** this is not the cause. The grid's numbers at t = 900 are already Landau–Zener's
+  final ones to 1e-4, and by t = 600 a TBF's `Λ` is below 4e-4 on either cut.
+- **The centroid evaluation is the cause.** A probe (release, removed) took the
+  packet-centre TBF and its back-propagated child, both with the run's own paths. It integrated their two amplitudes with `S = 1` by the same
+  midpoint exponential. It took `⟨χ_i|E_I(r)|χ_i⟩` and
+  `⟨χ_p|d_10(r) ∂|χ_c⟩` by quadrature over r instead of at the centres and
+  the centroid. With the saddle-point elements it reproduces the run, 0.4258 and
+  0.9645.
+
+  | probe elements | wide | narrow |
+  |---|---|---|
+  | saddle point (the run) | 0.426 | 0.965 |
+  | exact `E` only | 0.342 | 0.930 |
+  | exact coupling only | 0.601 | 0.779 |
+  | both exact | 0.542 | 0.846 |
+  | both exact, child from t = 0 | 0.545 | 0.931 |
+
+  The TBF's density has a 0.71 bohr standard deviation, and the wide spike's
+  half width is 0.5 bohr. The coupling a Gaussian feels is therefore `d` smeared over its
+  width, which is broader and lower than `d` at its centre. With both elements exact and the child joining
+  early enough to see the smeared region, both cuts are within the bar
+  (+0.030 and −0.043). The threshold region read at the TBF's centre is too
+  short for that smearing on the narrow cut: there the child joins at x ≈ −0.75 and gets
+  0.846. So the saddle point is the term. Its error happens to be small on the narrow cut,
+  where the passage is nearly sudden, and 0.12 on the wide one.
+  Closing the gap needs the coupling and energy integrated over the pair's
+  product (a first-order saddle point or a quadrature, Mignolet & Curchod
+  2018), not a different threshold. That is outside this issue: the bar is not
+  met, and the milestone decides by this verdict (#4962).
 
 Not gated, from the same output:
 
-- The three spawn directions agree to every printed digit, as they must:
-  on the cut `d̂`, the gradient difference and `P̂` are all ±x̂, and `β u`
+- **Spawn directions:** the three agree to every printed digit, as they must.
+  On the cut `d̂`, the gradient difference and `P̂` are all ±x̂, and `β u`
   is even in `u` (`note.md` §9). #4962's cone is where they differ.
-- One spawn a run in every run, none refused (frustrated or overlapped).
-- At dt = 50, a step 2.5 times the narrow spike's full width: mode `Vector`
-  0.3252 (Δ −0.6485), mode `Overlap` 0.0362 (Δ −0.9376), one spawn a run,
-  norm within 3.1e-15.
+- **Spawns and refusals:** one spawn per run. The one refusal per run is the child's own maximum.
+  It would spawn back onto the upper state at the parent's point, so it overlaps
+  the parent by 1.0.
+- **Narrow cut at dt = 50,** a step 2.5 times the narrow spike's full width:
+  - Both modes make 0 or 1 spawns per run.
+  - mode `Vector` gives 0.3244 (Δ −0.649). Its `Λ`, read at points on either
+    side of the spike, never sees the spike, and the region it finds is a single point,
+    so back-propagation has nothing to go back over.
+  - mode `Overlap` gives 0.7020 (Δ −0.272). #4961 measured 0.036 here without
+    back-propagation. Its `Λ` is the step's mean, so the maximum is the
+    step that straddles the spike, and that step's *end* is where the child was
+    placed, after the whole coupling. Back-propagation moves it at least one
+    step earlier.
+  - At this step the back-propagation's energy excursion is 2.5 to 3.5 times
+    the leading-order Verlet estimate. The estimate's next term is
+    `(Δt v/ρ)² ≈ 36` times it here, so it no longer bounds the excursion.
 
-`cargo test --locked` checks the conservation bars on a reduced ensemble
-(4 samples, dt = 2, both cuts and modes; `run::tests`) and the child's
-energy at 200 seeded cone points for each direction (`spawn::tests`).
+`cargo test --locked` checks the conservation bars, including the back-propagation's energy against its
+estimate, on a reduced ensemble (4 samples, dt = 2, both cuts and modes;
+`run::tests`). It also checks that repeated spawning adds children at a low threshold, and
+the child's energy at 200 seeded cone points for each direction
+(`spawn::tests`).
 
 ## Build and run
 
@@ -129,8 +193,8 @@ Nothing in either gate builds this package; it is checked by hand only.
 
 ## Checked (2026-12-22)
 
-`cargo test --locked`: 41 tests pass, in debug, in about 15 s on 4 cores
-(#4961). The electronic structure's, from #4956:
+`cargo test --locked`: 42 tests pass, in debug, in about 15 s on 4 cores
+(#4991). The electronic structure's, from #4956:
 
 - `∇E_I` against a central difference of `E_I` (h = 1e-4) within 1e-8
   hartree/bohr, and `d_01` against a central difference of the sign-aligned

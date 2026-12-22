@@ -1,13 +1,17 @@
-//! The 1D cut against the grid (#4961): the wide and the narrow cut, 50 TBFs
+//! The 1D cut against the grid (#4961, #4991): the wide and the narrow cut, 50 TBFs
 //! sampled from the initial wavepacket's Wigner distribution, each run alone
 //! with spawning, the final lower-state population averaged and set beside
 //! the grid's. `cargo run --release --locked --bin cut`.
 
 use fb_dynamics_toy::basis::Coupling;
+use fb_dynamics_toy::electronic::{Eigenvectors, Signs, Surrogate};
+use fb_dynamics_toy::gaussian::Gaussian;
 use fb_dynamics_toy::grid::{Axis, Packet, Wavepacket};
-use fb_dynamics_toy::model::Cut;
-use fb_dynamics_toy::run::{Ensemble, Settings, ensemble};
+use fb_dynamics_toy::model::{Cut, Diabatic};
+use fb_dynamics_toy::run::{Ensemble, Settings, couplings, ensemble, run};
 use fb_dynamics_toy::spawn::{Direction, Spawning};
+use fb_dynamics_toy::trajectory::Tbf;
+use num_complex::Complex64;
 
 /// The issue's sample count and the run's one seed.
 const SAMPLES: usize = 50;
@@ -62,26 +66,61 @@ struct Row {
     refusals: usize,
     norm: f64,
     energy: f64,
+    /// The largest back-propagation energy excursion over its Verlet bar.
+    back: f64,
 }
 
-fn summarize(e: &Ensemble<fb_dynamics_toy::electronic::Eigenvectors>) -> Row {
+fn summarize(e: &Ensemble<Eigenvectors>) -> Row {
     let n = e.outcomes.len() as f64;
     let lower: Vec<f64> = e.outcomes.iter().map(|o| o.populations(2)[LOWER]).collect();
     let mean = e.populations[LOWER];
-    let var = lower.iter().map(|p| (p - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    let var = if n > 1.0 {
+        lower.iter().map(|p| (p - mean).powi(2)).sum::<f64>() / (n - 1.0)
+    } else {
+        0.0
+    };
     let counts = e.outcomes.iter().map(|o| o.spawns.len());
+    let spawns = || e.outcomes.iter().flat_map(|o| o.spawns.iter());
     Row {
         mean,
         stderr: (var / n).sqrt(),
         spawns: (counts.clone().min().unwrap_or(0), counts.max().unwrap_or(0)),
         refusals: e.outcomes.iter().map(|o| o.refusals.len()).sum(),
         norm: e.outcomes.iter().map(|o| o.norm_drift).fold(0.0, f64::max),
-        energy: e
-            .outcomes
-            .iter()
-            .flat_map(|o| o.spawns.iter().map(|s| s.energy_error.abs()))
+        energy: spawns().map(|s| s.energy_error.abs()).fold(0.0, f64::max),
+        back: spawns()
+            .filter(|s| s.back.steps > 0)
+            .map(|s| s.back.energy_excursion / s.back.verlet_bar)
             .fold(0.0, f64::max),
     }
+}
+
+fn settings(mode: Coupling, spawning: Spawning, dt: f64) -> Settings {
+    Settings {
+        mode,
+        spawning,
+        dt,
+        time: TIME,
+    }
+}
+
+const HEADER: &str =
+    "mode     dir      lower  ±stderr   Δ grid   spawns   refused   |Δnorm|      |ΔE|  back/bar";
+
+fn line(mode: Coupling, label: &str, r: &Row, reference: f64) -> String {
+    format!(
+        "{:<8} {:<6} {:>7.4} {:>8.4} {:>+8.4} {:>8} {:>9} {:>9.1e} {:>9.1e} {:>9.2}",
+        format!("{mode:?}"),
+        label,
+        r.mean,
+        r.stderr,
+        r.mean - reference,
+        format!("{}-{}", r.spawns.0, r.spawns.1),
+        r.refusals,
+        r.norm,
+        r.energy,
+        r.back,
+    )
 }
 
 fn main() {
@@ -90,88 +129,116 @@ fn main() {
         (Direction::GradientDifference, "∇ΔE"),
         (Direction::Momentum, "P"),
     ];
+    let modes = [Coupling::Vector, Coupling::Overlap];
+    let cuts = [(Cut::WIDE, "wide"), (Cut::NARROW, "narrow")];
     let mut all = true;
     println!(
-        "{SAMPLES} samples, seed {SEED}, dt = {DT}, readout t = {TIME}, Λ_spawn = {THRESHOLD:e}"
+        "{SAMPLES} samples, seed {SEED}, dt = {DT}, readout t = {TIME}, Λ_spawn = {THRESHOLD:e}, \
+         back-propagation and repeated spawning on"
     );
-    for (cut, name) in [(Cut::WIDE, "wide"), (Cut::NARROW, "narrow")] {
-        let reference = grid(cut);
+    let references: Vec<f64> = cuts.iter().map(|(c, _)| grid(*c)).collect();
+    for ((cut, name), &reference) in cuts.iter().zip(&references) {
         println!(
             "\n{name} cut (gap {}): grid lower-state population {reference:.4}",
             cut.gap()
         );
-        println!(
-            "{:<8} {:<5} {:>7} {:>8} {:>8} {:>8} {:>9} {:>9} {:>9}  verdict",
-            "mode", "dir", "lower", "±stderr", "Δ grid", "spawns", "refused", "|Δnorm|", "|ΔE|"
-        );
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        println!("{HEADER}  verdict");
+        for mode in modes {
             for (direction, dname) in directions {
-                let settings = Settings {
-                    mode,
-                    spawning: Spawning {
-                        threshold: THRESHOLD,
-                        direction,
-                    },
-                    dt: DT,
-                    time: TIME,
-                };
-                let e = ensemble(&cut, &packet(), SAMPLES, SEED, &settings).expect("the run");
-                let r = summarize(&e);
-                let diff = r.mean - reference;
+                let s = settings(mode, Spawning::new(direction), DT);
+                let r = summarize(&ensemble(cut, &packet(), SAMPLES, SEED, &s).expect("the run"));
                 let verdict = if direction == Direction::Coupling {
-                    let pass = diff.abs() <= BAR && r.norm <= 1e-12 && r.energy <= 1e-10;
+                    let pass = (r.mean - reference).abs() <= BAR
+                        && r.norm <= 1e-12
+                        && r.energy <= 1e-10
+                        && r.back <= 1.0;
                     all &= pass;
                     if pass { "PASS" } else { "FAIL" }
                 } else {
                     "(not gated)"
                 };
-                println!(
-                    "{:<8} {:<5} {:>7.4} {:>8.4} {:>+8.4} {:>8} {:>9} {:>9.1e} {:>9.1e}  {verdict}",
-                    format!("{mode:?}"),
-                    dname,
-                    r.mean,
-                    r.stderr,
-                    diff,
-                    format!("{}-{}", r.spawns.0, r.spawns.1),
-                    r.refusals,
-                    r.norm,
-                    r.energy,
-                );
+                println!("{}  {verdict}", line(mode, dname, &r, reference));
             }
         }
     }
 
-    println!("\nnot gated: the narrow cut at dt = {COARSE_DT}, stepping over its spike");
-    let reference = grid(Cut::NARROW);
-    for mode in [Coupling::Vector, Coupling::Overlap] {
-        let settings = Settings {
-            mode,
-            spawning: Spawning {
-                threshold: THRESHOLD,
-                direction: Direction::Coupling,
-            },
-            dt: COARSE_DT,
-            time: TIME,
-        };
-        match ensemble(&Cut::NARROW, &packet(), SAMPLES, SEED, &settings) {
-            Ok(e) => {
-                let r = summarize(&e);
-                println!(
-                    "{:<8} lower {:.4} (Δ grid {:+.4}), spawns {}-{} a run, |Δnorm| {:.1e}",
-                    format!("{mode:?}"),
-                    r.mean,
-                    r.mean - reference,
-                    r.spawns.0,
-                    r.spawns.1,
-                    r.norm
-                );
+    println!("\nnot gated: the diagnosis, direction d (label: what differs from the gated row)");
+    for ((cut, name), &reference) in cuts.iter().zip(&references) {
+        println!("\n{name} cut, grid {reference:.4}");
+        println!("{HEADER}");
+        for mode in modes {
+            let base = Spawning::new(Direction::Coupling);
+            let variants = [
+                (
+                    "4961",
+                    Spawning {
+                        back_propagation: false,
+                        repeated: false,
+                        ..base
+                    },
+                ),
+                (
+                    "back",
+                    Spawning {
+                        repeated: false,
+                        ..base
+                    },
+                ),
+                (
+                    "Λ/5",
+                    Spawning {
+                        threshold: THRESHOLD / 5.0,
+                        ..base
+                    },
+                ),
+                (
+                    "Λ/25",
+                    Spawning {
+                        threshold: THRESHOLD / 25.0,
+                        ..base
+                    },
+                ),
+            ];
+            for (label, spawning) in variants {
+                let s = settings(mode, spawning, DT);
+                let r = summarize(&ensemble(cut, &packet(), SAMPLES, SEED, &s).expect("the run"));
+                println!("{}", line(mode, label, &r, reference));
             }
+            // The initial wavefunction itself: one TBF at the packet's centre.
+            let s = settings(mode, base, DT);
+            let r = summarize(&centre(cut, &s));
+            println!("{}", line(mode, "centre", &r, reference));
+        }
+    }
+
+    println!("\nnot gated: the narrow cut at dt = {COARSE_DT}, stepping over its spike");
+    println!("{HEADER}");
+    for mode in modes {
+        let s = settings(mode, Spawning::new(Direction::Coupling), COARSE_DT);
+        match ensemble(&Cut::NARROW, &packet(), SAMPLES, SEED, &s) {
+            Ok(e) => println!("{}", line(mode, "dt=50", &summarize(&e), references[1])),
             Err(err) => println!("{mode:?}: refused: {err}"),
         }
     }
     println!(
         "\nbar: |Δ grid| <= {BAR} with direction d in both modes, norm within 1e-12, \
-         child energy within 1e-10: {}",
+         child energy within 1e-10, back-propagation within its Verlet bar: {}",
         if all { "PASS" } else { "FAIL" }
     );
+}
+
+/// One TBF with the packet's own centre, momentum and width: the initial
+/// wavefunction exactly, with no sampling.
+fn centre(cut: &Cut, s: &Settings) -> Ensemble<Eigenvectors> {
+    let p = packet();
+    let mut e = Surrogate::new(*cut, Signs::Seeded(SEED));
+    let g = Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone());
+    let c = couplings(p.state, 2, s.mode);
+    let tbf = Tbf::new(&mut e, g, p.state, cut.mass(), c).expect("the TBF");
+    let o = run(&mut e, vec![tbf], vec![Complex64::new(1.0, 0.0)], 2, s).expect("the run");
+    let populations = o.populations(2);
+    Ensemble {
+        outcomes: vec![o],
+        populations,
+    }
 }
