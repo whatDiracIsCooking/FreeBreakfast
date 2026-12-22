@@ -190,6 +190,11 @@ const STAYS: &[(&str, &str)] = &[
          screen's and the default tolerances' cases, beside the gradient's one chain run",
     ),
     (
+        "casscf_start_device",
+        "its subject is the CASSCF step's own start, its extrapolation over two runs' orbitals \
+         (`fb_steps`' carry), no method crate's",
+    ),
+    (
         "guess_orbitals_device",
         "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),

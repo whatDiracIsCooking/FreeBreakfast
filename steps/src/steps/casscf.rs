@@ -29,6 +29,8 @@ pub mod rasscf;
 mod record;
 mod tenants;
 
+use std::path::PathBuf;
+
 use fb_ci::strings::{Space as CiSpace, StringSet};
 use fb_core::error_handling::Result;
 use fb_core::error_handling::Status;
@@ -55,7 +57,8 @@ use record::{record, report, set_record};
 ///
 /// 1. **The start**: the SCF's orbitals, or with `[casscf] start =
 ///    "input"` an earlier run's `casscf_orbitals.npy`, carried to this
-///    geometry, and its `casscf_ci.npy` as the first CI's guess, put in
+///    geometry (with `earlier_input`, extrapolated over it and the run's
+///    before), and its `casscf_ci.npy` as the first CI's guess, put in
 ///    the active space's order (`[casscf] ncas`, `nelecas` and `active`,
 ///    PySCF's `sort_mo`, 0-based), as `[casci]` puts the SCF's;
 /// 2. **the loop**, [`fb_mcscf::solve`]'s, at `[casscf] nroots`,
@@ -109,9 +112,14 @@ pub struct CasscfOutput {
     /// The restricted space's spec, and its space and extended space over
     /// `sets`; `None` for a CAS.
     ras: Option<(ras::Spec, CiSpace, CiSpace)>,
-    /// The roots asked for, and where the loop starts.
+    /// The roots asked for, and where the loop starts: with
+    /// `[casscf] earlier_input`, its directory.
     nroots: usize,
     start: CasscfStart,
+    earlier: Option<PathBuf>,
+    /// ‖g‖ at the start, the first macro iteration's; `None` from a
+    /// record that does not hold it.
+    start_gradient_norm: Option<f64>,
 }
 
 impl CasscfOutput {
@@ -153,6 +161,13 @@ impl CasscfOutput {
     #[must_use]
     pub fn orbital_energies(&self) -> &[f64] {
         &self.orbital_energies
+    }
+
+    /// ‖g‖ at the loop's start, its first macro iteration's: `None` from a
+    /// loaded `casscf.json` written without it.
+    #[must_use]
+    pub fn start_gradient_norm(&self) -> Option<f64> {
+        self.start_gradient_norm
     }
 
     /// The macro iterations run, rejected ones included.
@@ -234,7 +249,7 @@ impl Step<MainBus> for CasscfStep {
             shared,
             budget,
             (space, None),
-            (options.nroots, options.start),
+            (options.nroots, options.start, options.earlier_input.clone()),
         )
     }
 

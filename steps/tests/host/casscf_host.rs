@@ -11,6 +11,9 @@
 //!   of range; `dynamic_weights_beta` beside `weights`, naming both.
 //! - `start = "input"` with no `input`, beside `load`, and with its files
 //!   missing, each `InvalidConfig` naming the key.
+//! - `earlier_input` without `start = "input"`, and with orbitals of
+//!   another basis or CI of other roots than `input`'s, each
+//!   `InvalidConfig` naming the key and both files.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
 //! - A property table under `[casscf]` it does not implement, its
 //!   multipoles, `InvalidConfig` naming the property and the method.
@@ -150,6 +153,63 @@ fn a_start_from_input_is_refused_without_its_files() {
             && error.message.contains("missing"),
         "{error}"
     );
+}
+
+/// `earlier_input` is refused without `start = "input"`, and beside
+/// `input`'s files with orbitals of another basis or CI of other roots,
+/// naming the key and both files; a relative path is the config
+/// directory's.
+#[test]
+fn an_earlier_input_of_another_frame_is_refused() {
+    let space = "[casscf]\nncas = 4\nnelecas = 4\n";
+    let error = refused(
+        "without start",
+        dry("", FITTED, &format!("{space}earlier_input = \"k0\"\n")),
+    );
+    assert!(
+        error.message.contains("[casscf] earlier_input")
+            && error.message.contains("without start = \"input\""),
+        "{error}"
+    );
+    // Water in cc-pVDZ, 24 AOs; CAS(4,4)'s singlet, 36 determinants.
+    let root = common::fresh_output("casscf_earlier");
+    let write = |dir: &str, file: &str, shape: &[usize]| {
+        let dir = root.join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zeros: Vec<f64> = std::iter::repeat_n(0.0, shape.iter().product()).collect();
+        fb_io::npy::write_npy(&dir.join(file), shape, &zeros).unwrap();
+    };
+    write("k1", "casscf_orbitals.npy", &[24, 24]);
+    write("k1", "casscf_ci.npy", &[36, 1]);
+    write("k0", "casscf_orbitals.npy", &[23, 23]);
+    let relative = format!("{space}start = \"input\"\nearlier_input = \"k0\"\n");
+    let mut config = Config::parse(&text("", FITTED, &relative), &common::geometry("")).unwrap();
+    assert_eq!(
+        config.options_mut::<CasscfStep>().earlier_input,
+        Some(common::geometry("").join("k0")),
+        "a relative path is the config directory's"
+    );
+    let start = format!(
+        "{space}start = \"input\"\nearlier_input = \"{}\"\n",
+        root.join("k0").display()
+    );
+    let refused_beside = |file: &str| {
+        let mut config = Config::parse(&text("", FITTED, &start), &common::geometry("")).unwrap();
+        (config.output, config.input) = (None, Some(root.join("k1")));
+        let error = refused(file, run(config, Backing::Dry));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        let (k0, k1) = (root.join("k0").join(file), root.join("k1").join(file));
+        assert!(
+            error.message.contains("[casscf] earlier_input")
+                && error.message.contains(&*k0.to_string_lossy())
+                && error.message.contains(&*k1.to_string_lossy()),
+            "{error}"
+        );
+    };
+    refused_beside("casscf_orbitals.npy");
+    write("k0", "casscf_orbitals.npy", &[24, 24]);
+    write("k0", "casscf_ci.npy", &[36, 2]);
+    refused_beside("casscf_ci.npy");
 }
 
 /// `[eri] mode = "conventional"` is refused `Unsupported`, naming the key:
