@@ -1,6 +1,6 @@
 //! The MainBus and the steps' budget with no device (tier 3): setup's
 //! counts on gly10 in cc-pVDZ / cc-pVDZ-JKFIT as measured
-//! (`docs/programming_model.md`, "What the chain measured"), the dry
+//! (`docs/measured/df_rhf.md`, "The glycine chains on 1, 2 and 4 GPUs"), the dry
 //! budget's exact bytes from them, the orthogonalizer's scratch
 //! apart from every step unordered with it, the config's refusals (an
 //! unknown key, an impossible multiplicity and a value of an optional
@@ -104,8 +104,8 @@ fn a_dry_budget_of_gly10_is_exact() {
     let config = common::config("gly10.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     let dims = plan.bus().shared().dims.clone();
-    // gly10 as measured (`docs/programming_model.md`, "What the chain
-    // measured"; `docs/memory.md`, "Batched only").
+    // gly10 as measured (`docs/measured/df_rhf.md`, "The glycine chains
+    // on 1, 2 and 4 GPUs"; `docs/memory.md`, "Batched only").
     assert_eq!((dims.n_ao, dims.eri.n_aux), (734, 3606));
     assert_eq!(dims.n_ao, dims.eri.n_ao, "one count");
     assert_eq!(dims.eri.n_col, 270_497);

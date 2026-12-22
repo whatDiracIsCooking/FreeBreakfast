@@ -11,7 +11,7 @@ here builds J or K.
 
 `fb-steps`' SCF builds K from C's occupied columns on every pass but the
 first of a fresh run, whose D is the guess and has no factor
-(`docs/programming_model.md`, "What the chain measured"). At gly10 in
+(`docs/measured/df_rhf.md`, "The glycine chains on 1, 2 and 4 GPUs"). At gly10 in
 cc-pVDZ on one GPU that pass is about 12 s of a 58.3 s SCF, against about
 2.6 s for a pass from C. K from a factor costs in proportion to the
 factor's width.

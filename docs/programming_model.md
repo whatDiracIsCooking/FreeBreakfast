@@ -135,372 +135,67 @@ stays in its module's crate.
 
 ### The EriManager
 
-The density-fitted ERI is a shared product with state of its own: a ring
-of buffers on every GPU, each with a `ForkStream` of its own, forked from
-the GPU's stream and joined back into it as a batch goes round. That state lives in one
-object, `fb_integrals::df_eri::EriManager` (the method code's module;
-`fb-steps` holds the step and re-exports it), which is `eri`'s `Output`,
-and its users call its methods. `build_jk(dims, basis, held, d, sums)` is
-the one that works:
-J and K for each density of `d`, summed as each of `sums` (`JkSum`)
-weighs them, on gpu0, into the caller's matrices;
-or on every GPU, for a caller that holds the density on each.
-
-This section is the model's contract with it. Its mechanics are specified
-beside the code, on the items' rustdoc pages, each with its figures
+The density-fitted ERI is a shared product with state of its own, one
+object, `fb_integrals::df_eri::EriManager` (`fb-steps` holds the step and
+re-exports it), which is `eri`'s `Output`, and its users call its methods:
+`build_jk` is the one that works, J and K for a slice of densities into
+the caller's matrices. This section is the model's contract with it; its
+mechanics are on the items' rustdoc pages, each with its figures
 ([`documentation.md`](documentation.md), "Diagrams and animations"):
+`EriManager` (what it holds, the host copy, the ERI buffer, sizing),
+`EriManager::build` (B's build and its screen) and `EriManager::build_jk`
+(a J/K pass), and the `df_eri` module doc lists every other call.
 
-| Page, under the site's `/api/fb_integrals/df_eri/` | Has |
-|---|---|
-| `struct.EriManager.html` | What the manager holds and where, B's two cuts (columns in the build, rows in a pass), the ERI buffer's tenants, and what `[eri] mem_per_gpu` gives |
-| `struct.EriManager.html#method.build_jk` | A J/K pass: the densities' crossing, each GPU's share, the pass's ring, the contractions from D and from C, the reduction |
-| `struct.EriManager.html#method.build` | B's build: the pair batches, the spherical kernel, the screen's bound, the build's ring and its launch order |
-
-- **It is `eri`'s `Output`.** `eri`'s `mem_budget` allocates all of it: the
-  metric's Cholesky factor L on every GPU, B's slab on the host heap, and
-  on every GPU the ERI buffer, its pinned staging and its resident rows
-  of B
-  ([`memory.md`](memory.md), "The budget"). They are summed with every
-  other `Output`, for the whole calculation. `eri`'s `compute` factors the
-  metric, builds B and fills the manager. With a generated aux set
-  (`[eri] aux_basis = "acCD"`) it logs the factor's pivots `L_ii²` at
-  `info`, read off L's diagonal with no second factorization: their
-  ratio, max over min, is a lower bound on the metric's condition
-  number, never the number itself (`EriManager::metric_pivots`).
-- **Its readers declare it, like any `Output`.** The edge comes from the
-  declaration. A reader that calls `build_jk` also declares the manager's
-  lock and every GPU's, and the wrapper takes them, the manager's first.
-  B and L are immutable after `eri`; the per-GPU state changes only under
-  the manager's lock.
-- **It never takes a lock.** The guards it uses come in `held`, taken by
-  the wrapper, and it has no path to a GPU's `Mutex`. Its own state sits
-  behind a `Mutex` that is only ever `try_lock`ed, under the manager's
-  lock: a caller that did not declare that lock panics there, and fails
-  the method's contract first in a debug build.
+- **It is `eri`'s `Output`.** `eri`'s `mem_budget` allocates all of it
+  (`EriManager::new`), summed with every other `Output` for the whole
+  calculation ([`memory.md`](memory.md), "The budget").
+- **Its readers declare it, like any `Output`.** A reader that calls
+  `build_jk` also declares the manager's lock and every GPU's, and the
+  wrapper takes them, the manager's first (`LockId`).
+- **It never takes a lock.** The guards it uses come in `held`; its own
+  state is only ever `try_lock`ed, under the manager's lock.
 - **The caller owns its results.** `build_jk` writes the matrices it is
   passed, reads the densities it is passed, and keeps nothing of the
-  caller's. A caller's own state (its DIIS, its Fock matrix) stays in the
+  caller's; a caller's own state (its DIIS, its Fock matrix) stays in the
   caller's scratch.
-- **It takes a slice of densities.** DF-RHF passes one, and ROHF two,
-  its alpha and beta factors, in one pass. A response solve, a Davidson
-  or a state average would pass many. The buffers are sized for an open
-  shell's two, a closed shell's one, from `Dims`, a contract of
-  `build_jk`.
-- **A density is D, a factor C of D = 2 C Cᵀ, or a left factor L
-  against a right factor R of D = L Rᵀ + R Lᵀ** (`Density::Dense`,
-  `Density::Occupied`, `Density::Shared`, every left factor of a pass
-  against the same R, which B is half-transformed by once). K is cheaper
-  from a factor, by `n_occ / n_ao`, so a caller that has one passes it:
-  the SCF does on every pass, its first the guess's eigen-factor, and the
-  Hessian's response passes its indefinite densities against C_o.
-- **A pass is whole when `build_jk` returns.** Only the matrix given
-  crosses to the other GPUs: downloaded from gpu0 once, and one host end
-  uploaded to each of them under one `Pending`. The pass joins the manager's
+- **It takes a slice of densities**, each D or a factor of it
+  (`Density`), and leaves the weighted sums of their J and K the caller
+  asks for (`JkSum`).
+- **A pass is whole when `build_jk` returns.** It joins the manager's
   streams before it returns: the wrapper does not know them.
 - **The fragments come back through the collectives library, never
-  through the host.** Each GPU contracts each density's J and K straight
-  into each sum the caller asked for, at its weights, on its stream, so
-  it holds one matrix a sum and none a J or a K, and a closed shell's
-  `J - K/2` crosses as one matrix and an open shell's `Fa - H` and
-  `Fb - H` as two, where J and K were two and four. The sums are reduced into the
-  caller's matrices on gpu0 by `fb_core_gpu::device::reduce` (NCCL on
-  CUDA, RCCL on HIP), each GPU's half enqueued on that GPU's stream behind
-  its contractions, with no host wait. It is an unordered reduce: the
-  library fixes the sum's order, so each sum is within
-  `n_gpus × ε × Σ_g |fragment_g|` an element of the sum in GPU order
-  ("Reproducibility across placements"). It holds on three and on four
-  RTX A6000s (NCCL 2.32.6), NVLink pairs (0, 1) and (2, 3) joined across a
-  PCIe host bridge, so each ring mixes the pairs' peer path with shared
-  memory between them: the reduce within its `ranks × ε × Σ|x|` bar onto
-  the first GPU and the last (#2001). The run's clique, one rank per
-  GPU, is made once, by the run's `Locks` when the run's devices are two
-  or more and distinct, and each rank lives in its GPU's `GpuResources`,
-  so a collective is reached only under the GPU locks a step's `Held`
-  already carries; `reduce` takes every GPU's guard and issues every
-  rank's half itself, in one group, so no step can issue one rank's and
-  leave the others waiting. A run on one GPU makes no clique and calls
-  nothing of the library. Logical GPUs sharing a device form none either
-  (the library refuses a device listed twice): their fragments are summed
-  on the host in gpu0's pinned staging, and that one host end uploaded to
-  gpu0 or to every GPU, the tier 4 stand-in.
-- **B is built over pairs and contracted over aux functions.** B's home
-  is the host heap, for the rows that stream: on one GPU the build
-  places the resident rows on the device, and the host never holds or
-  touches them, its slab charged past them by the budget's final node
-  ([`memory.md`](memory.md), "Heap past the placed rows"); on several
-  the fill, which uploads each GPU's resident rows but its own columns
-  from the host, gives their pages back, all of
-  B's when every GPU holds its whole share ([`memory.md`](memory.md),
-  "Heap given back"). Either is the plan's decision, printed in the
-  budget table, and a replay builds into the same slab. With `[eri]
-  write` or `load`, B on disk, neither happens: the slab is whole on any
-  GPU count, charged all of B, the build places nothing on the device and
-  lands every row on the host, the first reader filling the resident rows
-  from it as after a load, and nothing is given back, so `b.npy` is written from the
-  slab as it is and a load reads it there ([`step_files.md`](step_files.md),
-  "B's layout"). No step
-  reads the host B after a pass. `eri` builds it a batch of pair columns at a
-  time, each GPU its own contiguous columns of every row; a J/K pass
-  contracts it a batch of rows at a time, each GPU its own fixed share.
-  No array in the DF-RHF chain has a Cartesian index.
-- **A GPU keeps rows of B resident, as many as its memory leaves.** The
-  first rows of its share, up to all of it, in a device buffer the
-  manager holds for the calculation beside the ERI buffer. With `[eri]
-  mem_per_gpu` set, both are within the one limit and both in `eri`'s
-  row of the budget table: as many rows as the limit leaves beside the
-  buffer. With the key unset, the buffer is within 2 GiB and the rows
-  are the ledger's remainder: as many as the GPU's device cap leaves
-  once every step is budgeted, granted by the budget's final node, the
-  table's `remainder` row ([`memory.md`](memory.md), "The final node").
-  What they take, later steps on that GPU do not get. A pass gathers a
-  resident batch where it lies, with no host copy and no upload, and
-  streams the rest through its ring. The build places each GPU's own
-  columns of its resident rows on the device as it fits each batch, so
-  those never cross the bus, and on one GPU that is the whole of them.
-  On several, where a GPU's rows span columns the others built, the
-  first reader of the resident rows after a build (a J/K pass, a
-  gradient pass or a J/K derivative) fills the others' columns first,
-  a run of each row before the GPU's own and one after, from the host
-  through the GPU's pinned staging, with no peer copy, so a rebuilt B
-  (a replay) is uploaded again, all but each GPU's own columns. Which rows are
-  resident moves J and K only through where the aux batches are cut,
-  rounding of the aux sum's order.
-- **The build is Schwarz-screened.** `[eri] schwarz_threshold`, 1e-12 by
-  default and at least 0, drops a shell pair whose
-  summed record bounds, carried from the Cartesian functions to the
-  spherical ones by a factor of the pair's class (1 through p, above 1
-  from d), are under it: the pair has no cells and its columns of B are
-  zero, each under the threshold unscreened, and every other column is
-  the unscreened one.
-  B and the ring stay at the unscreened bound `Dims` gives
-  ([`memory.md`](memory.md), "Batched only"), so the budget does not
-  depend on the threshold, and 0 is the unscreened build.
-- **No derivative of B is stored.** The gradient, `EriManager::gradient`
-  beside `build_jk` ([`gradient.md`](gradient.md), "The manager's
-  call"), reads B's rows an aux batch at a time as a J/K pass
-  does and solves its fit against the manager's L. It contracts each
-  derivative integral with its weight where it is formed, so only the
-  `n_atom × 3` result and the weights are arrays
-  ([`gradient.md`](gradient.md), "Spherical throughout"). A Hessian is
-  planned, not decided.
-- **B's rows in an orbital basis are the caller's, on the host.**
-  `EriManager::transform(dims, basis, held, left, right, slab)` carries
-  every aux row into a left and a right block of orbital columns,
-  `B_Q,pq = (C_leftᵀ B_Q C_right)_pq`, the blocks `n_ao × n_left` and
-  `n_ao × n_right` on gpu0, and leaves them in a host slab the caller
-  hands in. It is named by its blocks, not by what they are: a DF-MP2
-  passes its active occupied orbitals and its virtuals, and a later
-  method its own. It walks B as a J/K pass does, every GPU over its share
-  of the rows, the resident ones gathered where they lie and the rest
-  streamed from the host copy, an aux batch at a time: the gather into
-  squares, two strided-batched gemms, the batch down and into the slab.
-  The slab holds element `(Q, q, p)` at `Q + n_aux (q + n_right p)`, each
-  left orbital's `n_aux × n_right` matrix one contiguous run, so a block
-  of left orbitals is one slice; the GPUs' rows of it are disjoint, cut
-  by `split_at_mut` before the fan-out. The batch is the widest the ERI
-  buffer holds, and the call's least, `EriManager::transform_least`, is
-  what the plan hands the manager; `EriManager::transform_fits` refuses a
-  plan whose `[eri] mem_per_gpu` is under it, in `mem_budget`, before any
-  device work. It keeps nothing of the caller's and releases nothing of
-  the manager's: the resident rows stay held.
-- **A three-index density meets B on the manager.**
-  `EriManager::lambda(dims, basis, held, (slab, n_l), (factor, n_r), into)`
-  contracts a caller's host slab over two blocks of orbitals with B's
-  rows, one block's index back-transformed by its factor and the other
-  left free: `Λ_ml = Σ_Q Σ_n B_Q,mn (Σ_r G_Q,rl F_nr)`, the slab
-  `n_aux × n_r × n_l` with element `(Q, r, l)` at `Q + n_aux (r + n_r l)`,
-  the factor `n_ao × n_r` on gpu0, and Λ `n_ao × n_l` left on the host.
-  It is named by its blocks, as the transform is: the DF-MP2 Lagrangian
-  calls it twice, with the blocks exchanged over a transposed copy of its
-  slab ([`mp2_gradient.md`](mp2_gradient.md), "The Lagrangian"). It walks
-  B as the transform does, an aux batch at a time: the gather into
-  squares, the batch's rows of the slab up, a strided-batched gemm that
-  back-transforms them and one gemm of the batch's squares against the
-  result, added to the GPU's Λ; each GPU's Λ comes down once and the host
-  adds them in GPU order. `EriManager::lambda_least` is what the plan
-  hands the manager and `EriManager::lambda_fits` its refusal, as the
-  transform's are. It releases nothing of the manager's.
-- **A density's fitted Coulomb vector is the manager's.**
-  `EriManager::coulomb_vector(dims, basis, held, density, into)` leaves
-  `d = L⁻ᵀ B vec D` on the host, `n_aux`, for a density `n_ao × n_ao` on
-  gpu0: the gradient pass's own d at its Coulomb density, and at any
-  other the vector a Coulomb pair of `EriManager::three_center` takes
-  ([`mp2_gradient.md`](mp2_gradient.md), "The store"). It walks B as the
-  transform does, an aux batch at a time: the gather into squares and one
-  gemv against `vec D` into the batch's rows of u; each GPU's rows come
-  down once, the host adds them in GPU order, and gpu0 solves against its
-  L. Its tenants are the ERI buffer's alone, so it takes no scratch of
-  its caller's. `EriManager::coulomb_vector_least` is what the plan hands
-  the manager and `EriManager::coulomb_vector_fits` its refusal. It
-  releases nothing of the manager's.
+  through the host** (`fb_core_gpu::device::reduce`, over the clique
+  `Locks::new` makes): an unordered reduce ("Reproducibility across
+  placements").
+- **B is built over pairs and contracted over aux functions**, its home
+  the host heap and as many rows resident on each GPU as its memory
+  leaves ([`memory.md`](memory.md), "Batched only"). No array in the
+  DF-RHF chain has a Cartesian index.
+- **The build is Schwarz-screened** at `[eri] schwarz_threshold`
+  (`EriTable::schwarz_threshold`), at the unscreened bound's budget.
+- **No derivative of B is stored** (`EriManager::gradient`,
+  [`gradient.md`](gradient.md), "The manager's call").
+- **What else reads B is a call of the manager**: `transform`, `lambda`
+  and `coulomb_vector`, each with the least its plan hands the manager and
+  its refusal (`*_least`, `*_fits`).
 
 ### What the model covers
 
-The layer runs the DF-RHF chain batched on one to four GPUs, with B on
-the host. What follows is the argument that the same model carries the
-rest of the C++ tree: each of its constraints, against what
-`cpp-final:src` needs.
-None of it past the chain is built.
+The same model carries the rest of the C++ tree's methods: every length
+is counted before anything runs, and a size known only at run time is
+allocated at its bound ([`memory.md`](memory.md), "Batched only").
 
-| The model holds | What `cpp-final:src` needs |
-|---|---|
-| Every length is counted before anything runs | Already so: `cpp-final:src/pipeline/shape` and `footprint` size every step from its dimensions at plan time, AVAS included. A size known only at run time is allocated at its bound ([`memory.md`](memory.md), "Batched only") |
-| One config table, one slot, one instance per step | The C++ step contract (`kTable`, `kKeys`). Two states' gradients for an MECI, or a QD pair's, live inside one step |
-| Nothing is allocated in a step's body | Steps sized from footprints already allocate up front |
-| A library-using step holds its GPUs for its whole run | Two heavy steps on one GPU time-slice anyway |
-| Every GPU step is batched and spans every GPU | A cost of each port, not a limit of the model |
+- **Repeated evaluations are replays** (`Run::replay`).
+- **A calculation whose `Dims` change mid-run is a new DAG per segment**:
+  a QM/MM run whose QM region moves, an active space that changes along a
+  trajectory. Each segment pays setup and budget mode.
+- **The sum is bounded by batching.** Every O(N³) tensor is batched under
+  a step limit, so what stays alive as an `Output` is O(N²) matrices and
+  active-space tensors ([`memory.md`](memory.md), "Batched only"). A
+  chain the sum refuses has a remedy within the model: `Output`s packed
+  by the same closure that packs scratch.
 
-**Repeated evaluations are replays.** Finite-difference gradients and
-Hessians, geometry optimization, IRC, and molecular dynamics over a fixed
-atom list, basis and active space run execute mode again at the same
-`Dims`, in the same buffers, each from the orbitals of the evaluation
-before. Displacements run one after another: every heavy step already
-spans every GPU, so a serial replay leaves none idle. Concurrent replays
-would need copies of the chain's buffers and pay only on molecules too
-small to fill the GPUs; none is in scope.
-
-**A calculation whose `Dims` change mid-run is a new DAG per segment**: a
-QM/MM run whose QM region moves, an active space that changes along a
-trajectory. Each segment pays setup and budget mode, seconds against its
-run.
-
-**The sum is bounded by batching.** Every O(N³) tensor is batched under a
-step limit, so what stays alive as an `Output` is O(N²) matrices (32 MB
-each at n_ao = 2000) and active-space tensors (a 3-RDM at 16 orbitals is
-134 MB). A Hessian's per-perturbation response, 3 n_atom × n_ao × n_occ,
-is its step's scratch, batched over perturbations, and does not stack. A
-chain the sum refuses has a remedy within the model: `Output`s packed by
-the same closure that packs scratch.
-
-### What the chain measured
-
-The prototype's numbers, of the design `fb-steps` ports: 4× RTX A6000
-(CUDA), 2026-11-26, a release build, one run each, cc-pVDZ over
-cc-pVDZ-JKFIT. They are measurements, not bars; the steps' tests hold the
-energies ([`testing.md`](testing.md), "The steps' tests"). Since then the
-SCF's first pass is from the guess's factor, not from D, and K's
-update is a syrk ([`gpu_layer.md`](gpu_layer.md), "The runtime"),
-so the `scf` column is an upper bound on today's.
-
-**The glycine chains on 1, 2 and 4 GPUs.** 19 iterations every time, at
-the default `mem_per_gpu` of 2 GiB. PySCF is its DF-RHF over the same two sets. The ERI buffer is what the plan
-charges a GPU for it; the aux batches are 231 rows at gly5 and 62 at gly10,
-what a 128 MiB staging buffer holds.
-
-| Molecule | ERI buffer | GPUs | E, hartree | \|E − PySCF\| | Budget mode | `eri` | `scf` |
-|---|---|---|---|---|---|---|---|
-| gly5: 379 AOs, 1861 aux | 792 MiB | 1 | −1110.135779508227 | 3.9e-11 | 1.0 s | 1.1 s | 5.1 s |
-| | | 2 | −1110.135779508228 | 3.8e-11 | 1.3 s | 0.7 s | 3.0 s |
-| | | 4 | −1110.135779508227 | 3.9e-11 | 1.8 s | 0.5 s | 1.9 s |
-| gly10: 734 AOs, 3606 aux | 881 MiB | 1 | −2144.284111689077 | 5.5e-11 | 5.7 s | 10.2 s | 58.3 s |
-| | | 2 | −2144.284111689077 | 5.5e-11 | 6.0 s | 5.3 s | 29.9 s |
-| | | 4 | −2144.284111689077 | 5.5e-11 | 6.5 s | 2.8 s | 15.6 s |
-
-- **The energy does not depend on the GPU count**: the same to 1e-12 across
-  each molecule's three runs, 5.5e-11 from PySCF at gly10, against the bar
-  of 1e-9.
-- **K from the occupied orbitals is what the SCF's time was.** gly10 has 155
-  occupied orbitals of 734. From D, one GPU took 233.6 s for the 19 passes;
-  from C it takes 58.3 s, of which the guess's pass, still from D, is about
-  12 s.
-- **The SCF scales with the GPUs**: 1.9× on two and 3.7× on four at gly10.
-  At gly5, 1.7× and 2.6×.
-- **The pass's ring hides the copies.** A pass uploads its GPU's whole share
-  of B: at gly10, 7.27 GiB, about 0.45 s of host copy and 0.27 s of upload
-  beside 2.5 s of contraction (timed apart, with a sync after each). Both
-  run under the batch before's contraction, so there the pass took the
-  contraction's time. The copies grow as
-  n_aux × n_ao² and the contraction as that times n_occ, so they hide
-  better as the molecule grows.
-- **Where it does not hide: a contraction faster than the copies.** On two
-  A100s, K from C by syrk, the streamed pass is twice its contraction:
-  each GPU's thread spends most of the pass in the host copy. Resident
-  rows of B take both copies out (`[scf] stage_sync`, now `sync_stages`,
-  release, the `jk` stage a turn, now `contract` and the host's turn
-  bookkeeping before it, the mean of the run's turns with the pass that fills the
-  resident rows among them; gly30 from six turns' log times):
-
-  | Molecule, GPUs | B per GPU | `mem_per_gpu` | Resident rows | `jk` a turn | `scf` |
-  |---|---|---|---|---|---|
-  | gly10, 2 | 3.63 GiB | 2 GiB | 976 of 3606 | 0.237 s | 4.93 s |
-  | | | 32 GiB | all | 0.126 s | 2.80 s |
-  | | | none resident (before) | 0 | 0.289 s | 5.92 s |
-  | gly10, 1 | 7.27 GiB | 32 GiB | all | 0.242 s | 4.81 s |
-  | | | none resident (before) | 0 | 0.512 s | 9.95 s |
-  | gly20, 2 | 27.62 GiB | 32 GiB | all | 1.071 s | 21.24 s |
-  | | | none resident (before) | 0 | 2.275 s | 44.11 s |
-  | gly30, 2 | 91.6 GiB | 32 GiB | 3566 of 10586 | 7.16 s a turn | |
-  | | | none resident (before) | 0 | 8.75 s a turn | |
-
-  The energies are the streamed runs' to every digit printed at gly10
-  and gly20, and within 1.5e-11 hartree (2e-15 of E) at the sixth turn of gly30, not yet converged, where the
-  resident rows end inside an aux batch. Budget mode and the `eri` step
-  take the same time either way (42.7 s and 13.7 s at gly20, against
-  42.9 s and 13.3 s): the first pass fills the resident rows at a
-  streamed pass's cost.
-- **The key unset keeps B on two cards up to gly20.** With `[eri]
-  mem_per_gpu` unset, two RTX A6000s (48 GB, release, 2026-11-30) keep
-  every row of gly10 and gly20 resident, the device cap defaulted or
-  written at 38 GiB (a 40 GB card's less the margin's 2 GiB floor then,
-  4 GiB since #2473), and gly30 in part: 2291 and 2316 of 5293 rows a
-  card at the cap the 2 GiB floor defaulted, 44.62 GiB, 1908 and 1933 at
-  38 GiB. A dry budget at the written cap grants the
-  run's rows wherever every row is resident; at gly30 it grants gpu0 1916,
-  eight rows more, the solver's work buffer it counts as zero
-  ([`memory.md`](memory.md), "The final node").
-- **Where it does not hide: one batch.** A share that fits one aux batch
-  has no batch before it to hide under. Benzene's iteration is 13.4 ms, of
-  which about 2.7 ms is the copy of its 28 MiB of B up.
-- **The build of B was the host's scatter, and now scales**: 1.9× on two and
-  3.7× on four at gly10. Element by element the scatter was 14.2 s of the
-  17.3 s build on one GPU, with the GPU idle behind it; in tiles it is 2.7 s,
-  and the build waits on the device, whose time is the fit.
-- **An aux batch is one upload.** Its width is capped at what the staging
-  buffer holds, so no batch is split across buffers, and the ERI buffer
-  stops growing with the limit: at gly10 the batch is 62 rows and the
-  buffer 881 MiB, at 2 GiB and at any limit above.
-
-**The step-end sync on the SCF iteration.** The loop is one step, so the
-wrapper syncs once after it. `sync_stages`, a run-wide measurement off by
-default, ends each stage of the turn in a sync of the streams it ran on,
-so the stage scopes under the loop's `loop` scope are the device's time
-(`docs/diagnostics.md`, "Scopes"; the binary's `scf: the loop by stage`
-line, and the rows in `timing.json`): the J/K pass's broadcast of the
-densities, its contractions and its reduce, each to the slowest GPU's
-end; then F with its energy and residual, the DIIS step, the Roothaan
-step, the next density on gpu0, and the turn's read. The stages are
-consecutive scopes, so they sum to the loop's time less the host code
-between them. They do not see inside the pass,
-whose host copy, upload, gather and contraction overlap by design. The
-table below was measured when the key's predecessor, `[scf] stage_sync`,
-added three of these syncs, after the
-J/K build, after F with its energy and residual, and after the DIIS step:
-time per iteration, each run listed.
-
-| Run | Iterations | As built | With the three syncs |
-|---|---|---|---|
-| Water | 11 | 3.47, 3.53, 3.51 ms | 3.61, 3.60, 3.58 ms |
-| Ethylene | 54 | 2.98, 2.86, 2.87 ms | 3.10, 2.94, 2.98 ms |
-| Benzene | 11 | 13.74, 13.44, 13.41 ms | 13.68, 13.55, 13.53 ms |
-| gly5 | 19 | 268.4, 269.6, 270.0 ms | 268.3, 270.1, 270.2 ms |
-| gly10 | 19 | 3.066, 3.075 s | 3.070, 3.076 s |
-| gly10, four GPUs | 19 | 825.3, 822.2 ms | 824.2, 824.8 ms |
-
-- **The sync costs nothing that shows above benzene's size**, and at water
-  and ethylene about 0.1 ms of 3 ms: some 30 µs for each of the three, what
-  a sync of an idle stream costs (the wrapper's own, after each step of the
-  chain, took 40 to 110 µs with the lock release).
-- **The iteration already waits for the GPU**, whatever the wrapper does:
-  the pass's ring keeps the host at most two aux batches ahead of the
-  device, the decision reads E and the residual on the host, and the
-  eigensolver's call returns only when the stream has drained. At gly10 the
-  20 stream syncs of the loop as built blocked for 0.13 s of its 58.3 s.
-  With the three syncs, 1.44 s is spent in them, 0.07 s an iteration, and
-  the loop takes the same time: the wait moved, from `syevd`'s call to the
-  sync after the J/K build.
-- **So the host is never far ahead of the device in this loop**, and a sync at
-  a step's end takes nothing from it. A loop whose host work could overlap the
-  device's is where it would cost; none of the DF-RHF chain's is.
+The chain's measurements are in [`measured/df_rhf.md`](measured/df_rhf.md).
 
 ### Vocabulary
 
