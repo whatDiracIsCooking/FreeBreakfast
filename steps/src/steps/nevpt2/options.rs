@@ -1,17 +1,19 @@
-//! `[nevpt2]`, the `nevpt2` step's options ([`Nevpt2Table`]), and its
-//! record, `nevpt2.json`, in a module of their own beside the step.
+//! `[nevpt2]`, the `nevpt2` step's options ([`Nevpt2Table`]), in a
+//! module of their own beside the step; its record is `record`'s.
 
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, Result};
 use fb_mcscf::nevpt2::sc::Class;
 use serde::{Deserialize, Serialize};
 
-use super::{Nevpt2Output, Nevpt2Step};
-use crate::bus::{Config, Dims, Shared};
+use super::Nevpt2Step;
+use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::densities::Nevpt2;
+use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::sum::Gradient;
+use crate::steps::hessian::sum::Hessian;
 use crate::steps::nac::Nac;
 
 /// `[nevpt2]`: the state-specific strongly (SC) or partially (PC)
@@ -27,16 +29,20 @@ use crate::steps::nac::Nac;
 /// naming the two tables; `[casci] load = true`, whose files hold no CI
 /// vectors; `quasi_degenerate = true` beside `[casci]`, naming both,
 /// or over fewer than two `[casscf]` roots;
+/// `perturbers = "uniform"` with `contraction = "sc"` or without
+/// `quasi_degenerate`, `InvalidConfig` naming both keys, and beside
+/// `[gradient]`, `[nac]` or `[hessian]`, `Unsupported` at that table's
+/// line naming it and the key;
 /// a `frozen_core` past the reference's core, `true` resolving past it
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
-/// as parsing refuses them, an unknown `contraction` and an unknown key,
-/// each naming it and its line. `[hessian]` beside it is
+/// as parsing refuses them, an unknown `contraction`, an unknown
+/// `perturbers` and an unknown key, each naming it and its line. `[hessian]` beside it is
 /// [`HessianTable`](crate::HessianTable)'s to refuse.
 ///
 /// ```
 /// use std::path::Path;
-/// use fb_steps::{Config, Contraction, Nevpt2Step};
+/// use fb_steps::{Config, Contraction, Nevpt2Step, Perturbers};
 ///
 /// let base = "[molecule]\nxyz = \"h2o.xyz\"\n\
 ///             [basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
@@ -45,6 +51,7 @@ use crate::steps::nac::Nac;
 /// let table = config.options::<Nevpt2Step>();
 /// assert_eq!(table.contraction, Contraction::Pc);
 /// assert_eq!((table.quasi_degenerate, table.frozen_core), (false, Some(0)));
+/// assert_eq!(table.perturbers, Perturbers::StateSpecific);
 /// let text = format!("{base}[nevpt2]\ncontraction = \"sc\"\n");
 /// let config = Config::parse(&text, Path::new(".")).unwrap();
 /// assert_eq!(config.options::<Nevpt2Step>().contraction, Contraction::Sc);
@@ -63,6 +70,9 @@ pub struct Nevpt2Table {
     /// state-specific result (`docs/nevpt2.md`, "QD-NEVPT2"). Default
     /// false.
     pub quasi_degenerate: bool,
+    /// QD's perturber space ([`Perturbers`]). Default
+    /// `"state_specific"`.
+    pub perturbers: Perturbers,
     /// The lowest core orbitals left uncorrelated, spelled as `[mp2]
     /// frozen_core` is: `true` the chemical core, held as `None`; `false`,
     /// the default, none, `Some(0)`; an integer N, the lowest N. Anything
@@ -82,6 +92,7 @@ impl Default for Nevpt2Table {
         Nevpt2Table {
             contraction: Contraction::Pc,
             quasi_degenerate: false,
+            perturbers: Perturbers::StateSpecific,
             frozen_core: Some(0),
             load: false,
             write: None,
@@ -100,6 +111,21 @@ pub enum Contraction {
     Pc,
     /// Strongly contracted: one perturber an external tuple.
     Sc,
+}
+
+/// `[nevpt2] perturbers`: QD-NEVPT2's perturber space
+/// (`docs/nevpt2.md`, "The uniform perturber space").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Perturbers {
+    /// Each root's own functions, a ket's solve over its own span: Park's
+    /// QD-NEVPT2.
+    #[default]
+    StateSpecific,
+    /// One space for every root, the union of their functions, one solve
+    /// a class: H_eff's eigenvalues do not move under a rotation of the
+    /// roots. PC's QD energy alone.
+    Uniform,
 }
 
 impl Nevpt2Table {
@@ -177,6 +203,27 @@ impl Table for Nevpt2Table {
                  more"
             ));
         }
+        if self.perturbers == Perturbers::Uniform {
+            if self.contraction != Contraction::Pc || !self.quasi_degenerate {
+                return refused(
+                    "perturbers = \"uniform\" needs contraction = \"pc\" and quasi_degenerate = \
+                     true: one perturber space for every root is PC-QD-NEVPT2's",
+                );
+            }
+            let response = [
+                (Gradient::<Scf>::TABLE, config.written::<Gradient<Scf>>()),
+                (Nac::<Nevpt2>::TABLE, config.written::<Nac<Nevpt2>>()),
+                (Hessian::<Scf>::TABLE, config.written::<Hessian<Scf>>()),
+            ];
+            if let Some((table, _)) = response.into_iter().find(|(_, written)| *written) {
+                let line = config.tables.at(table).unwrap_or_default();
+                return Err(Error::unsupported(format!(
+                    "{line}: [{table}] beside [nevpt2] perturbers = \"uniform\": the uniform \
+                     perturber space has the energy alone (implemented by: perturbers = \
+                     \"state_specific\")"
+                )));
+            }
+        }
         let frozen = self.frozen(dims);
         if frozen > space.n_core {
             let spelled = self
@@ -191,194 +238,7 @@ impl Table for Nevpt2Table {
     }
 }
 
-/// `nevpt2.json`'s name.
-pub(super) const RECORD: &str = "nevpt2.json";
-
-/// One class of one root in `nevpt2.json`: SC's norm, or PC's dropped
-/// count, beside its energy.
-#[derive(Serialize, Deserialize)]
-struct ClassRecord {
-    name: String,
-    energy: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    norm: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    dropped: Option<u64>,
-}
-
-/// One root in `nevpt2.json`.
-#[derive(Serialize, Deserialize)]
-struct RootRecord {
-    reference_energy: f64,
-    correlation_energy: f64,
-    energy: f64,
-    classes: Vec<ClassRecord>,
-}
-
-/// `nevpt2.json`: the contraction, the frozen core resolved, and each
-/// root's reference energy, its classes, their sum and the total; a load
-/// reads it all back, refusing a record of another contraction, frozen
-/// count or root count, or one without or with `quasi_degenerate` where
-/// the config differs.
-#[derive(Serialize, Deserialize)]
-struct Record {
-    contraction: Contraction,
-    frozen_core: usize,
-    roots: Vec<RootRecord>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    quasi_degenerate: Option<QdRecord>,
-}
-
-/// QD's part of `nevpt2.json`: H_eff by rows, its eigenvalues ascending
-/// and its eigenvectors, each a list over the roots.
-#[derive(Serialize, Deserialize)]
-struct QdRecord {
-    effective_hamiltonian: Vec<Vec<f64>>,
-    energies: Vec<f64>,
-    vectors: Vec<Vec<f64>>,
-}
-
 /// A class's name, PySCF's.
 pub(super) fn name(class: Class) -> String {
     format!("{class:?}")
-}
-
-/// `nevpt2.json` built from `out`.
-pub(super) fn record(out: &Nevpt2Output, _: &Shared) -> serde_json::Value {
-    let sc = out.contraction == Contraction::Sc;
-    let roots = (0..out.references.len())
-        .map(|r| RootRecord {
-            reference_energy: out.references[r],
-            correlation_energy: out.correlation[r],
-            energy: out.references[r] + out.correlation[r],
-            classes: (Class::ALL.iter().enumerate())
-                .map(|(k, &class)| ClassRecord {
-                    name: name(class),
-                    energy: out.classes[r * 8 + k],
-                    norm: sc.then(|| out.norms[r * 8 + k]),
-                    dropped: (!sc).then(|| out.dropped[r * 8 + k]),
-                })
-                .collect(),
-        })
-        .collect();
-    let n = out.references.len();
-    let rows = |m: &[f64]| m.chunks(n.max(1)).map(<[f64]>::to_vec).collect();
-    let record = Record {
-        contraction: out.contraction,
-        frozen_core: out.frozen,
-        roots,
-        quasi_degenerate: out.qd.as_ref().map(|q| QdRecord {
-            effective_hamiltonian: rows(&q.heff),
-            energies: q.eigenvalues.to_vec(),
-            vectors: rows(&q.eigenvectors),
-        }),
-    };
-    serde_json::to_value(record).expect("the record is plain numbers")
-}
-
-/// `nevpt2.json` read back into `out`: refused, `InvalidConfig` naming
-/// `[nevpt2]` and the file, where its contraction or its roots are not
-/// the config's.
-pub(super) fn set_record(out: &mut Nevpt2Output, _: &Shared, value: serde_json::Value) -> Status {
-    let r: Record = crate::files::read_back::<Nevpt2Step, _>(RECORD, value)?;
-    let roots = out.references.len();
-    let shaped = r.roots.iter().all(|root| root.classes.len() == 8);
-    let same = (r.contraction, r.frozen_core) == (out.contraction, out.frozen);
-    let qd_shaped = match (&r.quasi_degenerate, &out.qd) {
-        (None, None) => true,
-        (Some(q), Some(_)) => {
-            q.energies.len() == roots
-                && (q.effective_hamiltonian.iter().chain(&q.vectors)).all(|row| row.len() == roots)
-                && q.effective_hamiltonian.len() == roots
-                && q.vectors.len() == roots
-        }
-        _ => false,
-    };
-    if !same || r.roots.len() != roots || !shaped || !qd_shaped {
-        return Err(Error::config(format!(
-            "[nevpt2] load = true: '{RECORD}' is the {:?} record of {} roots at {} frozen, not \
-             the config's {:?} of {roots} at {}",
-            r.contraction,
-            r.roots.len(),
-            r.frozen_core,
-            out.contraction,
-            out.frozen
-        )));
-    }
-    if let (Some(q), Some(into)) = (&r.quasi_degenerate, out.qd.as_mut()) {
-        let flat = |m: &[Vec<f64>]| m.iter().flatten().copied().collect::<Vec<f64>>();
-        into.heff.copy_from_slice(&flat(&q.effective_hamiltonian));
-        into.eigenvectors.copy_from_slice(&flat(&q.vectors));
-        into.eigenvalues.copy_from_slice(&q.energies);
-    }
-    for (k, root) in r.roots.iter().enumerate() {
-        out.references[k] = root.reference_energy;
-        out.correlation[k] = root.correlation_energy;
-        for (j, class) in root.classes.iter().enumerate() {
-            out.classes[k * 8 + j] = class.energy;
-            out.norms[k * 8 + j] = class.norm.unwrap_or(0.0);
-            out.dropped[k * 8 + j] = class.dropped.unwrap_or(0);
-        }
-    }
-    Ok(())
-}
-
-/// The step's lines: per root its total and correlation energy, then its
-/// classes.
-pub(super) fn report(out: &Nevpt2Output) -> Vec<String> {
-    let sc = out.contraction == Contraction::Sc;
-    let what = if sc { "SC" } else { "PC" };
-    let mut lines = Vec::new();
-    for r in 0..out.references.len() {
-        lines.push(format!(
-            "nevpt2: {what} root {r}{}: E = {:.10} Eh, E_corr = {:.10} Eh over the reference's \
-             {:.10}, {} core orbitals frozen",
-            if out.qd.is_some() {
-                " (the QD diagonal)"
-            } else {
-                ""
-            },
-            out.references[r] + out.correlation[r],
-            out.correlation[r],
-            out.references[r],
-            out.frozen
-        ));
-        let classes: Vec<String> = (Class::ALL.iter().enumerate())
-            .map(|(k, &class)| {
-                let at = r * 8 + k;
-                match sc {
-                    true => format!(
-                        "{} {:.10} (norm {:.6})",
-                        name(class),
-                        out.classes[at],
-                        out.norms[at]
-                    ),
-                    false => format!(
-                        "{} {:.10} ({} dropped)",
-                        name(class),
-                        out.classes[at],
-                        out.dropped[at]
-                    ),
-                }
-            })
-            .collect();
-        lines.push(format!(
-            "nevpt2: root {r}'s classes: {}",
-            classes.join(", ")
-        ));
-    }
-    if let Some(q) = &out.qd {
-        let n = out.references.len();
-        for k in 0..n {
-            let v: Vec<String> = (q.eigenvectors[k * n..(k + 1) * n].iter())
-                .map(|x| format!("{x:.6}"))
-                .collect();
-            lines.push(format!(
-                "nevpt2: {what}-QD state {k}: E = {:.10} Eh, over the roots [{}]",
-                q.eigenvalues[k],
-                v.join(", ")
-            ));
-        }
-    }
-    lines
 }

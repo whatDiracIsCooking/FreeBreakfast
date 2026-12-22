@@ -47,7 +47,7 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_ci::rdm::{self, Parity, rdm3, rdm3_scratch_len, trans_rdm3};
+use fb_ci::rdm::{self, Parity, rdm3, rdm3_scratch_len, trans_rdm3, trans_rdm3_f3};
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
@@ -186,6 +186,19 @@ struct QdSpans {
     /// H_eff and its eigenvalues up and down.
     h_heff: Span<f64>,
     h_info: Span<i32>,
+    /// The uniform perturber space's ([`Spans::uniform`]), `None` for the
+    /// state-specific perturbers.
+    uniform: Option<UniformSpans>,
+}
+
+/// The uniform perturber space's tenants beside QD's.
+struct UniformSpans {
+    /// Each ordered pair (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and
+    /// f3ac, row-major over the n (n − 1) off-diagonal entries.
+    pairs: Vec<[Span<f64>; 5]>,
+    /// The solve's scratch and its host end.
+    scratch: Span<f64>,
+    host: Span<f64>,
 }
 
 impl Spans {
@@ -360,7 +373,50 @@ impl Spans {
             info: device.span(1),
             h_heff: pinned.span(r * r + r),
             h_info: pinned.span(1),
+            uniform: None,
         });
+        Ok(self)
+    }
+
+    /// QD's tenants for the uniform perturber space (`docs/nevpt2.md`,
+    /// "The uniform perturber space"), after what `device` and `pinned`
+    /// already hold: on gpu0 every ordered pair (I, J ≠ I)'s transition
+    /// dm1, dm2, dm3, f3ca and f3ac, and
+    /// [`super::qd::pc_effective_hamiltonian_uniform`]'s scratch
+    /// ([`pc::uniform_scratch`], each kind the whole solve's capped at
+    /// [`WALK_BYTES`] but never under a batch of one); pinned, its host end.
+    ///
+    /// # Errors
+    /// `lwork`'s, and the solve's refusals at these counts.
+    #[debug_requires(
+        self.pc && self.qd.is_some(),
+        "PC's walks, the tenants laid out by Spans::quasi_degenerate"
+    )]
+    pub fn uniform(
+        mut self,
+        device: &mut Layout,
+        pinned: &mut Layout,
+        mut lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        let (a, r) = (self.shape.a, self.shape.roots);
+        let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
+        let counts = self.shape.counts();
+        let work = syevd_lwork(1..=r * a.pow(3).max(2 * a2), &mut lwork)?;
+        let of = |batch| pc::uniform_scratch(&counts, r, batch, work);
+        let (whole, least) = (of(Batch::Width(0))?, of(Batch::Budget)?);
+        let cap = WALK_BYTES / size_of::<f64>();
+        let bound = |whole: usize, least: usize| whole.min(least.max(cap));
+        let pairs = (0..r * r.saturating_sub(1))
+            .map(|_| [a2, a4, a6, a6, a6].map(|len| device.span(len)))
+            .collect();
+        let uniform = UniformSpans {
+            pairs,
+            scratch: device.span(bound(whole.0, least.0)),
+            host: pinned.span(bound(whole.1, least.1)),
+        };
+        if let Some(qd) = self.qd.as_mut() {
+            qd.uniform = Some(uniform);
+        }
         Ok(self)
     }
 
@@ -571,7 +627,11 @@ impl Tenants<'_> {
     /// `trans_rdm3` and of (J, I) as their indices reversed ([`qd_adjoint::reversed`](super::qd_adjoint)),
     /// and the pair's call with the kets passed back; and
     /// H_eff = E_I δ_IJ + ½ (C_IJ + C_JI), E the reference's `energies`,
-    /// and its eigensolve, into `qd`.
+    /// and its eigensolve, into `qd`. Over [`Spans::uniform`]'s tenants
+    /// the diagonal call and the pairs' are one: every ordered pair
+    /// (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and f3ac by
+    /// `trans_rdm3_f3`, then [`super::qd::pc_effective_hamiltonian_uniform`]
+    /// at h = diag(E), each root's classes its diagonal element's.
     ///
     /// # Errors
     /// [`Self::roots`]', `trans_rdm3`'s, the couplings' (a PC refusal
@@ -753,7 +813,7 @@ impl Tenants<'_> {
                 let own: Vec<[DeviceScratch<'_, f64>; 5]> =
                     q.own.into_iter().map(|o| o.map(dev)).collect();
                 let rest = (q.pair, q.zeros, q.heff, q.eigenvalues, q.work, q.info);
-                (Some(own), Some((rest, (q.h_heff, q.h_info))))
+                (Some(own), Some((rest, (q.h_heff, q.h_info), q.uniform)))
             }
             None => (None, None),
         };
@@ -970,7 +1030,7 @@ impl Tenants<'_> {
             stage.end([gpu.stream()])?;
             drop(root);
         }
-        let (Some((_, energies, out)), Some((spans, (h_heff, h_info))), Some(own)) =
+        let (Some((_, energies, out)), Some((spans, (h_heff, h_info), uniform)), Some(own)) =
             (qd, qd_spans, own)
         else {
             return Ok(());
@@ -1011,93 +1071,161 @@ impl Tenants<'_> {
         let mut c = (0..n_roots * n_roots).map(|_| 0.0).collect::<Vec<f64>>();
         let gpu = held.gpu(GPU0);
         let blocks = source(&counts, &resident, &h_mo, &mut slots, &mut h_stage);
-        let stage = scope!(info, "diagonal");
-        let diagonal = Coupled::of(
-            me.pc,
-            gpu,
-            (&counts, &blocks, &pairs),
-            None,
-            (&mut h_walk, &mut h_walk_info),
-            (&mut walk, &mut walk_info),
-        )?;
-        for k in 0..n_roots {
-            let at = k * 8;
-            match &diagonal {
-                Coupled::Sc(d) => {
-                    let e = d[k * n_roots + k].as_ref().expect("the diagonal's element");
-                    for (j, class) in e.classes.iter().enumerate() {
-                        results.classes[at + j] = class.energy;
-                        results.norms[at + j] = class.norm;
-                    }
-                    (results.correlation[k], c[k * n_roots + k]) = (e.total, e.total);
-                }
-                Coupled::Pc(d) => {
-                    let e = d[k * n_roots + k].as_ref().expect("the diagonal's element");
-                    for (j, class) in e.classes.iter().enumerate() {
-                        results.classes[at + j] = class.energy;
-                        results.dropped[at + j] = class.dropped as u64;
-                    }
-                    (results.correlation[k], c[k * n_roots + k]) = (e.total, e.total);
-                }
-            }
-        }
-        stage.end([gpu.stream()])?;
-        let kets = diagonal.kets(n_roots);
-        let pairs_stage = scope!(info, "pairs");
-        let mut pair: Vec<DeviceScratch<'_, f64>> = pair_spans.into_iter().map(dev).collect();
-        let mut zeros = dev(zeros_span);
-        gpu.stream().zero(&mut zeros)?;
-        for i in 0..n_roots {
-            for j in i + 1..n_roots {
-                let vector = |k: usize| part(&reference.vectors, k * dim, dim);
-                let [d1, d2, d3, e1, e2, e3] = &mut pair[..] else {
-                    unreachable!("six spans")
-                };
-                let stage = scope!(info, "transition rdms");
-                trans_rdm3(
+        let vector = |k: usize| part(&reference.vectors, k * dim, dim);
+        if let Some(u) = uniform {
+            // The uniform perturber space: every ordered pair's transition
+            // RDMs and f3s, then one solve over every pair.
+            let stage = scope!(info, "transition rdms");
+            let mut off: Vec<[DeviceScratch<'_, f64>; 5]> =
+                u.pairs.into_iter().map(|p| p.map(dev)).collect();
+            let ordered = (0..n_roots * n_roots).filter(|at| at / n_roots != at % n_roots);
+            for (at, [d1, d2, d3, ca, ac]) in ordered.clone().zip(off.iter_mut()) {
+                trans_rdm3_f3(
                     gpu,
                     sets,
-                    (&vector(i), &vector(j)),
+                    (&vector(at / n_roots), &vector(at % n_roots)),
                     (reference.parity, reference.parity),
+                    &eri,
                     (d1, d2, d3),
+                    (ca, ac),
                     &mut tile_of(&mut walk, dim, |w| {
                         rdm3_scratch_len(a, dim, w, reference.parity)
                     }),
                 )?;
-                // (J, I)'s as (I, J)'s reversed, through the walk's front.
-                let mut tmp = part_mut(&mut walk, 0, a.pow(6));
-                for (from, to) in [(&*d1, &mut *e1), (&*d2, &mut *e2), (&*d3, &mut *e3)] {
-                    qd_adjoint::reversed(gpu, a, from, &mut tmp, to)?;
-                }
-                stage.end([gpu.stream()])?;
-                let stage = scope!(info, "transition walks");
-                let mut off: Vec<Option<EnergyInputs<'_>>> =
-                    (0..n_roots * n_roots).map(|_| None).collect();
-                let transition = |d1, d2, d3| EnergyInputs {
-                    dm1: d1,
-                    dm2: d2,
-                    dm3: d3,
-                    f3ca: whole(&zeros),
-                    f3ac: whole(&zeros),
-                    ..base
-                };
-                off[i * n_roots + j] = Some(transition(whole(d1), whole(d2), whole(d3)));
-                off[j * n_roots + i] = Some(transition(whole(e1), whole(e2), whole(e3)));
-                let got = Coupled::of(
-                    me.pc,
-                    gpu,
-                    (&counts, &blocks, &off),
-                    Some(&kets),
-                    (&mut h_walk, &mut h_walk_info),
-                    (&mut walk, &mut walk_info),
-                )?;
-                for at in [i * n_roots + j, j * n_roots + i] {
-                    c[at] = got.total(at);
-                }
-                stage.end([gpu.stream()])?;
             }
+            stage.end([gpu.stream()])?;
+            for (at, o) in ordered.zip(&off) {
+                pairs[at] = Some(EnergyInputs {
+                    dm1: whole(&o[0]),
+                    dm2: whole(&o[1]),
+                    dm3: whole(&o[2]),
+                    f3ca: whole(&o[3]),
+                    f3ac: whole(&o[4]),
+                    ..base
+                });
+            }
+            // h = diag(E): the roots' own frame, an eigenframe.
+            let h: Vec<f64> = (0..n_roots * n_roots)
+                .map(|at| match at % (n_roots + 1) {
+                    0 => energies[at / n_roots],
+                    _ => 0.0,
+                })
+                .collect();
+            let stage = scope!(info, "uniform");
+            let mut host = Some(scratch.pinned(GPU0, u.host));
+            let got = super::qd::pc_effective_hamiltonian_uniform(
+                gpu,
+                &counts,
+                &blocks,
+                &pairs,
+                (&h, false),
+                Batch::Budget,
+                0.0,
+                &mut host,
+                &mut h_walk_info,
+                &mut dev(u.scratch),
+                &mut walk_info,
+            )?;
+            for k in 0..n_roots {
+                let e = &got[k * n_roots + k];
+                for (j, class) in e.classes.iter().enumerate() {
+                    results.classes[k * 8 + j] = class.energy;
+                    results.dropped[k * 8 + j] = class.dropped as u64;
+                }
+                results.correlation[k] = e.total;
+            }
+            for (at, e) in got.iter().enumerate() {
+                c[at] = e.total;
+            }
+            stage.end([gpu.stream()])?;
+        } else {
+            let stage = scope!(info, "diagonal");
+            let diagonal = Coupled::of(
+                me.pc,
+                gpu,
+                (&counts, &blocks, &pairs),
+                None,
+                (&mut h_walk, &mut h_walk_info),
+                (&mut walk, &mut walk_info),
+            )?;
+            for k in 0..n_roots {
+                let at = k * 8;
+                match &diagonal {
+                    Coupled::Sc(d) => {
+                        let e = d[k * n_roots + k].as_ref().expect("the diagonal's element");
+                        for (j, class) in e.classes.iter().enumerate() {
+                            results.classes[at + j] = class.energy;
+                            results.norms[at + j] = class.norm;
+                        }
+                        (results.correlation[k], c[k * n_roots + k]) = (e.total, e.total);
+                    }
+                    Coupled::Pc(d) => {
+                        let e = d[k * n_roots + k].as_ref().expect("the diagonal's element");
+                        for (j, class) in e.classes.iter().enumerate() {
+                            results.classes[at + j] = class.energy;
+                            results.dropped[at + j] = class.dropped as u64;
+                        }
+                        (results.correlation[k], c[k * n_roots + k]) = (e.total, e.total);
+                    }
+                }
+            }
+            stage.end([gpu.stream()])?;
+            let kets = diagonal.kets(n_roots);
+            let pairs_stage = scope!(info, "pairs");
+            let mut pair: Vec<DeviceScratch<'_, f64>> = pair_spans.into_iter().map(dev).collect();
+            let mut zeros = dev(zeros_span);
+            gpu.stream().zero(&mut zeros)?;
+            for i in 0..n_roots {
+                for j in i + 1..n_roots {
+                    let [d1, d2, d3, e1, e2, e3] = &mut pair[..] else {
+                        unreachable!("six spans")
+                    };
+                    let stage = scope!(info, "transition rdms");
+                    trans_rdm3(
+                        gpu,
+                        sets,
+                        (&vector(i), &vector(j)),
+                        (reference.parity, reference.parity),
+                        (d1, d2, d3),
+                        &mut tile_of(&mut walk, dim, |w| {
+                            rdm3_scratch_len(a, dim, w, reference.parity)
+                        }),
+                    )?;
+                    // (J, I)'s as (I, J)'s reversed, through the walk's front.
+                    let mut tmp = part_mut(&mut walk, 0, a.pow(6));
+                    for (from, to) in [(&*d1, &mut *e1), (&*d2, &mut *e2), (&*d3, &mut *e3)] {
+                        qd_adjoint::reversed(gpu, a, from, &mut tmp, to)?;
+                    }
+                    stage.end([gpu.stream()])?;
+                    let stage = scope!(info, "transition walks");
+                    let mut off: Vec<Option<EnergyInputs<'_>>> =
+                        (0..n_roots * n_roots).map(|_| None).collect();
+                    let transition = |d1, d2, d3| EnergyInputs {
+                        dm1: d1,
+                        dm2: d2,
+                        dm3: d3,
+                        f3ca: whole(&zeros),
+                        f3ac: whole(&zeros),
+                        ..base
+                    };
+                    off[i * n_roots + j] = Some(transition(whole(d1), whole(d2), whole(d3)));
+                    off[j * n_roots + i] = Some(transition(whole(e1), whole(e2), whole(e3)));
+                    let got = Coupled::of(
+                        me.pc,
+                        gpu,
+                        (&counts, &blocks, &off),
+                        Some(&kets),
+                        (&mut h_walk, &mut h_walk_info),
+                        (&mut walk, &mut walk_info),
+                    )?;
+                    for at in [i * n_roots + j, j * n_roots + i] {
+                        c[at] = got.total(at);
+                    }
+                    stage.end([gpu.stream()])?;
+                }
+            }
+            pairs_stage.end([gpu.stream()])?;
         }
-        pairs_stage.end([gpu.stream()])?;
         drop(couplings);
 
         // H_eff and its eigensolve on gpu0, read once.
