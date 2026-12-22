@@ -103,7 +103,7 @@
 //!   Each seed's walk runs the one-seed call's operations on the same
 //!   inputs but Sijrs's orbital-energy sums, formed once at weight one and
 //!   scaled per seed (SC's, one rounding); 1e-10 is the split's bar,
-//! far past that.
+//!   far past that.
 
 #![allow(
     clippy::disallowed_methods,
