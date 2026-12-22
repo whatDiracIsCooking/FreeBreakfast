@@ -14,3 +14,13 @@ rand_chacha = "0.10"
 # The grid reference's split-operator propagation (src/grid.rs); rustfft
 # re-exports the same num-complex type.
 rustfft = "6"
+# The quasi-diabatic run (src/diabatic.rs): U from the property stack and its
+# tracking along a path, by the diabatization toy; the seeded set on the
+# caller's thread pool.
+fb-diabatization-toy = { path = "../diabatization" }
+rayon = "1"
+
+# The workspace's patch, as the diabatization toy carries it: the tree's
+# crates it pulls in are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }

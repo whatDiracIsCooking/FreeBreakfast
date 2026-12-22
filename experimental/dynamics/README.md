@@ -356,3 +356,66 @@ Nothing in either gate builds this package; it is checked by hand only.
   of every state at 500 seeded pairs (about half of them flipped): aligned by
   the overlap's diagonal, the eigenvectors agree within 1e-2.
 - On both cuts the gap at x = 0 is `2 λ b` within 1e-14.
+
+## The quasi-diabatic coupling against `d·v` (`property`, `diabatic`; #5003)
+
+The model version of the deciding experiment: diabats from a property by
+`fb-diabatization-toy` (a path dependency, `../diabatization`), and the
+coupling they imply, `(U U̇ᵀ)_01`, against the exact `d_01·v` along one TBF's
+passage.
+
+The property (`src/property.rs`) is, in the model's diabatic basis,
+
+`μ(r) = μ₀ σz + ε (g₀(r)·1 + g_x(r) σx)`, `g₀(r) = 1/(1 + |r|²)`,
+`g_x(r) = tanh(r₀/ℓ)`,
+
+with `μ₀ = 1`, `ℓ = 1` bohr, `r₀` the x coordinate; both `g` are smooth and
+bounded by 1. It is handed to the toy in the backend's adiabatic basis of
+each point, `Vᵀ μ V`, with the signs the `Surrogate` drew. At `ε = 0` the
+maximizing diabats are the model's own; for `ε > 0` they are the model's
+turned by `β = ½ atan2(ε g_x, μ₀)` (`g₀` shifts both diagonal elements alike
+and moves nothing).
+
+`src/diabatic.rs` runs a TBF (#4959) on the upper state, maximizes the
+property's one-matrix stack at each point (`U`, column A diabat A on the
+adiabats), aligns the `U`s along the path with `track::track` and the
+backend's state overlap, and carries them into the TBF's sign convention,
+`Ũ = S U`. Exact diabats (`ψ = φ Ũ` constant) give `τ = φᵀφ̇ = Ũ Ũ̇ᵀ`, so
+over each step `(Ũ Ũ̇ᵀ)_01` is taken as the principal generator of
+`Ũ_n Ũ_{n+1}ᵀ` (`track::generator` of the transposes). `d_01·v` is
+integrated along each step's chord by Simpson at a sub-step of 2e-3 bohr.
+`passages` runs a seeded set of initial conditions (x₀ ± 0.25, P = 20 ± 1, a
+sign seed each) on the caller's `rayon::ThreadPool`, collected by index.
+
+The two integrals over the passage, from x = −4 (P = 20, sign seed 5003) for
+400 steps of Δt = 2 a.u., and on the narrow cut also from x = −4.5 for 9
+steps of Δt = 100 (five times the spike's full width; one step turns the
+adiabats by more than 1 rad). "Residual" is the pointwise one, the largest
+over the steps of `|(Ũ Ũ̇ᵀ)_01 − (∫_step d_01·v dt)/Δt|`, in 1/a.u.;
+"estimate" is the first-order bound `½ ε |g_x(x_end) − g_x(x_start)|/μ₀ +
+1e-6 |∫d·v|`.
+
+| run | ε | ∫(UU̇ᵀ)_01 | ∫d_01·v | difference | estimate | residual |
+| --- | --- | --- | --- | --- | --- | --- |
+| wide, Δt = 2 | 0 | 1.4549674594 | 1.4549674594 | −4.5e-14 | 1.5e-6 | 3.5e-13 |
+| wide, Δt = 2 | 0.01 | 1.4649628438 | 1.4549674594 | +9.995e-3 | 9.997e-3 | 5.8e-5 |
+| wide, Δt = 2 | 0.05 | 1.5049044948 | 1.4549674594 | +4.994e-2 | 4.998e-2 | 2.9e-4 |
+| wide, Δt = 2 | 0.2 | 1.6522806570 | 1.4549674594 | +1.973e-1 | 1.999e-1 | 1.2e-3 |
+| narrow, Δt = 2 | 0 | 1.5475684204 | 1.5475684205 | −5.5e-12 | 1.5e-6 | 1.0e-9 |
+| narrow, Δt = 2 | 0.01 | 1.5575638360 | 1.5475684205 | +9.995e-3 | 9.997e-3 | 5.9e-5 |
+| narrow, Δt = 2 | 0.05 | 1.5975056114 | 1.5475684205 | +4.994e-2 | 4.998e-2 | 2.9e-4 |
+| narrow, Δt = 2 | 0.2 | 1.7448822181 | 1.5475684205 | +1.973e-1 | 1.999e-1 | 1.2e-3 |
+| narrow, Δt = 100 | 0 | 1.5505165043 | 1.5505165043 | −7.1e-15 | 1.6e-6 | 4.7e-14 |
+| narrow, Δt = 100 | 0.01 | 1.5605147532 | 1.5505165043 | +9.998e-3 | 1.000e-2 | 4.5e-5 |
+| narrow, Δt = 100 | 0.05 | 1.6004678281 | 1.5505165043 | +4.995e-2 | 4.999e-2 | 2.3e-4 |
+| narrow, Δt = 100 | 0.2 | 1.7478847962 | 1.5505165043 | +1.974e-1 | 2.000e-1 | 9.0e-4 |
+
+At `ε = 0` the integrals agree to rounding on both cuts and at both steps:
+the step generator of exact diabats is the adiabats' exact turn over the
+step, so no time step resolves anything here, and `W = Uᵀ E U` is the
+model's `W` in the tracked diabats within 1e-10 at every point. For `ε > 0`
+the difference is the quasi-diabats' turn `β_end − β_start` (`atan`
+of `ε tanh 4`, about `ε` here), just under its first-order estimate, and the
+pointwise residual equals the tracking's residual diabatic coupling `K_01`.
+The seeded set gives identical results on a 1-thread and a 4-thread pool
+(`diabatic::tests`).

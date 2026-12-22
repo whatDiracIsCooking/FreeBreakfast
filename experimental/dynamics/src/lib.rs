@@ -5,10 +5,12 @@
 //! [`model`]. The working equations are in `note.md`.
 
 pub mod basis;
+pub mod diabatic;
 pub mod electronic;
 pub mod gaussian;
 pub mod grid;
 pub mod model;
+pub mod property;
 pub mod run;
 pub mod spawn;
 pub mod trajectory;
