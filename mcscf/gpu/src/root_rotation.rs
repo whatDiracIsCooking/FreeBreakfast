@@ -54,6 +54,15 @@
 //! work; [`mixing`] holds a rotating pair's Θ^x of λ^x to the same bound,
 //! the rate it turns the two roots too.
 //!
+//! **The cubic's block** (`docs/casscf_cubic.md`, "Root rotations"):
+//! [`Tenants::block`] forms ℍ^x over every two roots of the block, each
+//! root with itself too (eq. elim reads ℍ^x_ss′ and ℍ^x_II), the angles
+//! φ^x_Is = ℍ^x_Is / (E_I − E_s) (eq. phi, θ^x_sI above), and adds eq.
+//! bphi's `2 Σ_s φ^x_Is ∇_λ H_Is` to z^x's right-hand side, ∇_λ H_Is the
+//! coupling's gradient above. Its refusals are the Hessian's, the mixing
+//! rate held to 1 per bohr ("The pair bound"): the cubic's error in a
+//! coupling grows as φ², the Hessian's as φ.
+//!
 //! **Its scratch is the caller's step scratch**, laid out by [`Spans::new`]
 //! in `mem_budget` and carved once a body ([`Spans::carve`]): on gpu0 the
 //! transition RDMs and `trans_rdm12`'s scratch; pinned, F^I, ppaa and papa,
@@ -64,7 +73,7 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::{eq, le};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, part, split_at_mut};
 use fb_core_gpu::flow::Held;
@@ -83,6 +92,9 @@ const GPU0: usize = 0;
 pub(crate) const GAP_FLOOR: f64 = 1e-8;
 /// The most an eliminated pair may mix, per bohr.
 pub(crate) const MAX_ROTATION: f64 = 10.0;
+/// The most an eliminated pair may mix beside the cubic, per bohr
+/// (`docs/casscf_cubic.md`, "The pair bound").
+const MAX_CUBIC_ROTATION: f64 = 1.0;
 
 /// What a layout is for: `(n_mo, n_core, n_act)`, the packed pairs and a
 /// CI vector's length in the full layout.
@@ -129,6 +141,22 @@ pub struct Rotations<'s> {
     pub theta: &'s mut [f64],
     /// ΔH_I(x, y) at `x + n (y + n I)`, symmetric in x and y.
     pub term: &'s mut [f64],
+}
+
+/// The caller's host stacks [`Tenants::block`] writes, n = 3 n_atom
+/// coordinates and R roots.
+pub struct Block<'s> {
+    /// ℍ^x_ss′ at `s + R (s′ + R x)` over every two roots of an
+    /// eliminated pair and each such root with itself, symmetric, zero
+    /// elsewhere; on the diagonal less V_nn^x, as H̃^x's, which eq. elim
+    /// reads only in differences.
+    pub coupling: &'s mut [f64],
+    /// φ^x_sr = ℍ^x_rs / (E_r − E_s) at `s + R (r + R x)`, θ^x's
+    /// layout ([`Rotations::theta`]): the page's φ^x_Is at r = I.
+    pub phi: &'s mut [f64],
+    /// b^x's orbital rows, the packed pairs a coordinate, which eq. bphi's
+    /// source joins.
+    pub source: &'s mut [f64],
 }
 
 impl Spans {
@@ -302,6 +330,76 @@ pub fn term(
     Ok(())
 }
 
+/// The eliminated pairs r < s of `weights`, in pair order.
+fn eliminated(weights: &[f64]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let r = weights.len();
+    (0..r)
+        .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
+        .zip(rotating_pairs(weights))
+        .filter_map(|(pair, rotates)| (!rotates).then_some(pair))
+}
+
+/// ℋ of the pair `(low, high)` of `r` roots into `coupling` (`(r, s)` at
+/// `r + R s + R² x`, both sides) over every perturbation: H̃'s element plus
+/// `packed`, the gradient of its orbital part, dotted with κ.
+fn couple(
+    (low, high): (usize, usize),
+    r: usize,
+    (hamiltonian, kappa): (&[f64], &[f64]),
+    packed: &[f64],
+    coupling: &mut [f64],
+) {
+    let count = packed.len();
+    for (x, column) in kappa.chunks_exact(count).enumerate() {
+        let slab = r * r * x;
+        let orbital: f64 = packed.iter().zip(column).map(|(g, k)| g * k).sum();
+        let value = hamiltonian[low + r * high + slab] + orbital;
+        coupling[low + r * high + slab] = value;
+        coupling[high + r * low + slab] = value;
+    }
+}
+
+/// θ^x from ℋ^x (`(coupling, theta)`, [`Rotations`]' layouts) over the
+/// eliminated pairs of `weights` at the roots' `energies`, each pair's
+/// largest rate held to `bound` per bohr: `Numerical` past it, naming the
+/// pair, the coordinate and the `method` that refuses it.
+fn angles(
+    weights: &[f64],
+    energies: &[f64],
+    (coupling, theta): (&[f64], &mut [f64]),
+    (bound, method): (f64, &str),
+) -> Status {
+    let r = weights.len();
+    let n = coupling.len() / (r * r);
+    for (low, high) in eliminated(weights) {
+        let gap = energies[low] - energies[high];
+        let (mut worst, mut at_x) = (0.0_f64, 0);
+        for x in 0..n {
+            let slab = r * r * x;
+            let value = coupling[low + r * high + slab];
+            // θ^x_sr = ℋ^x_rs / (E_r − E_s): at (s, r) for r = low, and
+            // its mirror.
+            theta[high + r * low + slab] = value / gap;
+            theta[low + r * high + slab] = -value / gap;
+            if (value / gap).abs() > worst {
+                (worst, at_x) = ((value / gap).abs(), x);
+            }
+        }
+        if worst > bound {
+            let axis = ["x", "y", "z"][at_x % 3];
+            return Err(Error::numerical(format!(
+                "the CASSCF {method}'s roots {low} and {high}, of equal weights and {:.3e} \
+                 hartree apart, mix at {worst:.3e} per bohr along atom {}'s {axis}, past \
+                 {bound}: so near an intersection one root's {method} is no smooth function \
+                 of the geometry",
+                gap.abs(),
+                at_x / 3,
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Tenants<'_> {
     /// ℋ (the module's first equation) into `coupling` over any stack of
     /// perturbations, `(r, s)` at `r + R s + R² x`, zero but on the
@@ -342,6 +440,106 @@ impl Tenants<'_> {
         (hamiltonian, kappa): (&[f64], &[f64]),
         coupling: &mut [f64],
     ) -> Status {
+        let r = point.weights.len();
+        coupling.fill(0.0);
+        self.walk(
+            held,
+            sets,
+            point,
+            eliminated(point.weights),
+            |(low, high), packed| {
+                couple((low, high), r, (hamiltonian, kappa), packed, coupling);
+            },
+        )
+    }
+
+    /// The cubic's equal-weight block (`docs/casscf_cubic.md`, "Root
+    /// rotations", eqs. phi and bphi) into `out` over nuclear coordinates,
+    /// root I `root`: ℍ^x over every two roots of an eliminated pair, each
+    /// root with itself among them (its H̃^x_ss plus ∇_κ E_s·κ^x, E_core's
+    /// included), from H̃^x (`hamiltonian`) and κ^x (`kappa`) as
+    /// [`Self::coupling`] takes them; φ^x from it at the roots' `energies`,
+    /// each eliminated pair's mixing rate held to 1 per bohr ("The pair
+    /// bound"); and eq. bphi's `2 Σ_s φ^x_Is ∇_κ H_Is` added to
+    /// `out.source`, b^x's orbital rows. ∇_λ H_Is has no other rows: the
+    /// roots are eigenvectors, so a CI row's ⟨δc|H|c_s⟩ is E_s ⟨δc|c_s⟩ =
+    /// 0, and a rotating pair's Θ moves a root along one ⟨c_t|H|c_s⟩ = 0
+    /// holds against. With no eliminated pair nothing runs; otherwise the
+    /// reads of [`Self::coupling`], a pair and a root of the block each.
+    ///
+    /// # Errors
+    /// `Numerical` for an eliminated pair under 1e-8 hartree apart, before
+    /// anything runs, and for a mixing rate above 1 per bohr, naming the
+    /// pair and the coordinate; [`Self::coupling`]'s.
+    ///
+    /// # Panics
+    /// [`Self::coupling`]'s.
+    #[debug_requires(
+        lt!(root, point.weights.len()) && eq!(energies.len(), point.weights.len()),
+        "root I is one of the roots, and an energy a root"
+    )]
+    #[debug_requires(
+        eq!(hamiltonian.len() * self.shape.count, kappa.len() * point.weights.len().pow(2))
+            && eq!(out.coupling.len(), hamiltonian.len())
+            && eq!(out.phi.len(), hamiltonian.len()),
+        "H̃, κ, ℍ and φ are over the same coordinates"
+    )]
+    #[debug_requires(eq!(out.source.len(), kappa.len()), "b^x's orbital rows are κ^x's")]
+    pub fn block(
+        &mut self,
+        held: &mut Held<'_>,
+        sets: (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        point: &Point<'_>,
+        (energies, root): (&[f64], usize),
+        (hamiltonian, kappa): (&[f64], &[f64]),
+        out: &mut Block<'_>,
+    ) -> Status {
+        let (r, count) = (point.weights.len(), self.shape.count);
+        out.coupling.fill(0.0);
+        out.phi.fill(0.0);
+        gaps(point.weights, energies)?;
+        // The eliminated pairs, then each root of one with itself.
+        let weights = point.weights;
+        let held_by = move |s: usize| eliminated(weights).any(|(low, high)| s == low || s == high);
+        let pairs = eliminated(weights).chain((0..r).filter(move |&s| held_by(s)).map(|s| (s, s)));
+        let Block {
+            coupling, source, ..
+        } = out;
+        self.walk(held, sets, point, pairs, |(low, high), packed| {
+            couple((low, high), r, (hamiltonian, kappa), packed, coupling);
+            let other = match (low == root, high == root) {
+                _ if low == high => return,
+                (true, _) => high,
+                (_, true) => low,
+                _ => return,
+            };
+            let gap = energies[root] - energies[other];
+            for (x, column) in source.chunks_exact_mut(count).enumerate() {
+                let phi = coupling[root + r * (other + r * x)] / gap;
+                (column.iter_mut().zip(packed)).for_each(|(b, g)| *b += 2.0 * phi * g);
+            }
+        })?;
+        angles(
+            point.weights,
+            energies,
+            (out.coupling, out.phi),
+            (MAX_CUBIC_ROTATION, "cubic"),
+        )
+    }
+
+    /// Each of `pairs` in turn, `(low, high)` with `low <= high`: its
+    /// symmetrized transition RDMs on gpu0 and `visit` with the gradient
+    /// over the packed pairs of `⟨c_low|H(κ)|c_high⟩`, E_core's included
+    /// for a root with itself. The three reads of F^I, ppaa and papa
+    /// first, none for no pair.
+    fn walk(
+        &mut self,
+        held: &mut Held<'_>,
+        sets: (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        point: &Point<'_>,
+        pairs: impl Iterator<Item = (usize, usize)>,
+        mut visit: impl FnMut((usize, usize), &[f64]),
+    ) -> Status {
         let Shape {
             m,
             nc,
@@ -350,15 +548,8 @@ impl Tenants<'_> {
             dim,
         } = self.shape;
         let (a2, a4) = (a * a, a.pow(4));
-        let r = point.weights.len();
-        let n = kappa.len() / count;
-        coupling.fill(0.0);
-        let mut eliminated = (0..r)
-            .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
-            .zip(rotating_pairs(point.weights))
-            .filter_map(|(pair, rotates)| (!rotates).then_some(pair))
-            .peekable();
-        if eliminated.peek().is_none() {
+        let mut pairs = pairs.peekable();
+        if pairs.peek().is_none() {
             return Ok(());
         }
 
@@ -384,12 +575,12 @@ impl Tenants<'_> {
             ppaa,
             papa,
         };
-        let pairs = Pairs::new(m, nc, a)?;
+        let packing = Pairs::new(m, nc, a)?;
         let (adjoint, rest) = self.h_work.split_at_mut(m * m);
         let (sym, rest) = rest.split_at_mut(a4);
         let packed = &mut rest[..count];
 
-        for (low, high) in eliminated {
+        for (low, high) in pairs {
             {
                 let (mut g1, mut g2) = split_at_mut(&mut self.rdms, a2);
                 rdm::trans_rdm12(
@@ -408,23 +599,22 @@ impl Tenants<'_> {
             let (gamma, gamma2) = io[..a2 + a4].split_at(a2);
             ints.adjoint(gamma, gamma2, sym, adjoint);
             self.h_io = Some(io);
+            if low == high {
+                // E_core = Σ_i (h + F^I)_ii moves by 4 Σ_pi κ_pi F^I_pi.
+                for i in 0..nc {
+                    for p in 0..m {
+                        adjoint[p + m * i] += 4.0 * fi[p + m * i];
+                    }
+                }
+            }
             for q in 0..m {
                 for p in q + 1..m {
-                    if let Some(at) = pairs.position(p, q) {
+                    if let Some(at) = packing.position(p, q) {
                         packed[at] = adjoint[p + m * q] - adjoint[q + m * p];
                     }
                 }
             }
-            for x in 0..n {
-                let slab = r * r * x;
-                let orbital: f64 = (packed.iter())
-                    .zip(&kappa[x * count..][..count])
-                    .map(|(g, k)| g * k)
-                    .sum();
-                let value = hamiltonian[low + r * high + slab] + orbital;
-                coupling[low + r * high + slab] = value;
-                coupling[high + r * low + slab] = value;
-            }
+            visit((low, high), packed);
         }
         Ok(())
     }
@@ -464,43 +654,17 @@ impl Tenants<'_> {
         (hamiltonian, kappa): (&[f64], &[f64]),
         out: &mut Rotations<'_>,
     ) -> Status {
-        let r = point.weights.len();
-        let n = kappa.len() / self.shape.count;
         out.coupling.fill(0.0);
         out.theta.fill(0.0);
         out.term.fill(0.0);
         gaps(point.weights, energies)?;
         self.coupling(held, sets, point, (hamiltonian, kappa), out.coupling)?;
-        let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
-        for ((low, high), rotates) in pairs.zip(rotating_pairs(point.weights)) {
-            if rotates {
-                continue;
-            }
-            let gap = energies[low] - energies[high];
-            let (mut worst, mut at_x) = (0.0_f64, 0);
-            for x in 0..n {
-                let slab = r * r * x;
-                let value = out.coupling[low + r * high + slab];
-                // θ^x_sr = ℋ^x_rs / (E_r − E_s): at (s, r) for r = low,
-                // and its mirror.
-                out.theta[high + r * low + slab] = value / gap;
-                out.theta[low + r * high + slab] = -value / gap;
-                if (value / gap).abs() > worst {
-                    (worst, at_x) = ((value / gap).abs(), x);
-                }
-            }
-            if worst > MAX_ROTATION {
-                let axis = ["x", "y", "z"][at_x % 3];
-                return Err(Error::numerical(format!(
-                    "the CASSCF Hessian's roots {low} and {high}, of equal weights and \
-                     {:.3e} hartree apart, mix at {worst:.3e} per bohr along atom {}'s {axis}, \
-                     past {MAX_ROTATION}: so near an intersection one root's Hessian is no \
-                     smooth function of the geometry",
-                    gap.abs(),
-                    at_x / 3,
-                )));
-            }
-        }
+        angles(
+            point.weights,
+            energies,
+            (out.coupling, out.theta),
+            (MAX_ROTATION, "Hessian"),
+        )?;
         // ΔH_I = 2 Σ_s ℋ^x_Is ℋ^y_Is / (E_I − E_s) over I's eliminated pairs.
         term(
             point.weights,
@@ -515,7 +679,7 @@ impl Tenants<'_> {
 mod tests {
     use fb_core::error_handling::ErrorKind;
 
-    use super::{gaps, mixing};
+    use super::{MAX_CUBIC_ROTATION, MAX_ROTATION, angles, gaps, mixing};
 
     /// An eliminated pair under 1e-8 hartree apart is refused naming the
     /// pair, and a rotating one at the same gap is not.
@@ -545,5 +709,39 @@ mod tests {
         theta[2 * 4 + 1] = 10.0;
         mixing(&[0.4, 0.4, 0.2], &theta).expect("at the bound");
         mixing(&[0.5, 0.5], &[]).expect("no pair rotates");
+    }
+
+    /// An eliminated pair mixing past 1 per bohr is refused by the cubic
+    /// naming the pair and the coordinate, and the Hessian's 10 per bohr
+    /// passes it.
+    #[test]
+    fn an_eliminated_pair_mixing_past_one_per_bohr_is_refused_by_the_cubic() {
+        // (0.5, 0.5), 0.1 hartree apart: ℋ = 0.15 along atom 1's z,
+        // coordinate 5, mixes at 1.5 per bohr.
+        let (weights, energies) = ([0.5, 0.5], [-1.0, -0.9]);
+        let mut coupling = [0.0; 4 * 6];
+        coupling[4 * 5 + 1] = 0.15;
+        coupling[4 * 5 + 2] = 0.15;
+        let mut theta = [0.0; 4 * 6];
+        let error = angles(
+            &weights,
+            &energies,
+            (&coupling, &mut theta),
+            (MAX_CUBIC_ROTATION, "cubic"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Numerical, "{error}");
+        assert!(
+            error.message.contains("cubic's roots 0 and 1") && error.message.contains("atom 1's z"),
+            "{error}"
+        );
+        angles(
+            &weights,
+            &energies,
+            (&coupling, &mut theta),
+            (MAX_ROTATION, "Hessian"),
+        )
+        .expect("under 10 per bohr");
+        assert!((theta[4 * 5 + 1] + 1.5).abs() < 1e-12, "θ^x_10 = −ℋ / gap");
     }
 }
