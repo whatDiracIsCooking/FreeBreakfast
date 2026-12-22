@@ -1455,8 +1455,9 @@ fit but exchange, whose term is thirty times smaller.
     which needs fewer pairs (the localized pairs: counted by #2701,
     built behind `[df_hessian] cross_pair_threshold` by #2767, its rows
     gathered by #2774, still a row for every column of a batch: 66.6 %
-    of gly10's pairs against 52.7 %); `X C` 60 s at 7 % of the rate, a
-    launch-shape lever (#4520); the explicit pass 52 s, `ssd2eri3` (#2700);
+    of gly10's pairs against 52.7 %); `X C` 4.4 s at 94 % of the rate at
+    012785d4e, and X's transpose before it 6.8 s; the explicit pass
+    52 s, `ssd2eri3` (#2700);
     `Y and Z` 17 s at 21 %, a launch-shape lever (#4521). At gly5 the explicit
     pass leads, 12.5 s, then `X` 11.9 s and `trsm` 7.0 s.
   - **The derivative J/K's launches** at one atom a batch, 214 s at
