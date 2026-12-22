@@ -17,6 +17,9 @@ fb-integrals-host = { path = "../../integrals/host" }
 fb-io = { path = "../../io" }
 # track: the polar factor (SVD) and the principal logarithm (eigendecomposition)
 # of a step's overlap.
+# chain: the dense symmetric eigendecomposition of the PPP Hamiltonian, on
+# one thread (Par::Seq); no default features, which pull a crate outside the
+# milestone's licence list.
 faer = { version = "0.24", default-features = false, features = ["std"] }
 
 [dev-dependencies]

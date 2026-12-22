@@ -267,6 +267,16 @@ test compares up to `P`.
 - G. Knizia, "Intrinsic atomic orbitals: an unbiased bridge between quantum
   theory and chemical concepts", J. Chem. Theory Comput. 9, 4834 (2013):
   the IAOs behind a population projector `N_K`. **To check.**
+- R. Pariser and R. G. Parr, J. Chem. Phys. 21, 466 and 767 (1953); J. A.
+  Pople, Trans. Faraday Soc. 49, 1375 (1953): the PPP model. **To check.**
+- K. Ohno, Theor. Chim. Acta 2, 219 (1964): the interpolation for `γ`.
+  **To check.**
+- C. A. Coulson and G. S. Rushbrooke, Proc. Camb. Phil. Soc. 36, 193
+  (1940); A. D. McLachlan, Mol. Phys. 2, 271 (1959): the alternancy
+  (particle-hole) symmetry and the uniform charge density. **To check.**
+- Z. G. Soos and S. Ramasesha, Phys. Rev. B 29, 5410 (1984): exact PPP
+  polyenes, and the parameters `t = 2.4 eV`, `U = 11.13 eV` and the bond
+  lengths above. **To check.**
 - G. A. Meek and B. G. Levine, diabatized Gaussians in multiple spawning;
   the exact reference is not yet identified. **To check.**
 
@@ -456,3 +466,114 @@ column 1 toward column 0.)
 generator; `track_batch` runs many paths on the caller's `rayon` pool, one
 path per task, collected by index, so its output does not depend on the
 thread count. A refusal names the point where it happened.
+
+## 8. A test system: the PPP chain (#4998)
+
+`src/chain.rs`: a correlated model small enough to diagonalize exactly,
+whose states have a known ionic or covalent character, so the operator
+lists can be tried with no integrals.
+
+**The Hamiltonian.** An open chain of `n` sites, half filled (`N = n`) at
+`S_z = 0`, so `n` is even: **Choice:** `n` = 2, 4, 6, 8, and an odd `n` is
+refused (half filling at `S_z = 0` has no odd-`n` sector). In its
+particle-hole-symmetric form,
+
+```
+H = Σ_K ε_K n_K − Σ_{K,σ} t_K (c†_{Kσ} c_{K+1,σ} + h.c.)
+    + U Σ_K (n_{K↑} − ½)(n_{K↓} − ½) + ½ Σ_{K≠L} γ_KL (n_K − 1)(n_L − 1),
+t_K = t(1 + δ) for even K,  t(1 − δ) for odd K.
+```
+
+The constant terms that the usual form `U n↑n↓ + ½Σγ n_K n_L` differs by
+are absorbed in this form's half-integers: it shifts every energy of a
+fixed-`N` sector equally, and at `ε = 0` it is what commutes with the
+particle-hole transformation below. `γ` is zero (the Hubbard chain) or
+Ohno's,
+
+```
+γ_KL = U / √(1 + (U r_KL / e²)²),    e²/(4πε₀) = 14.399645 eV·Å (CODATA 2018),
+```
+
+with `U` and `t` in eV and the distances `r_KL` in Å. `γ → U` as `r → 0`
+and `→ e²/r` at long range. The site positions are a planar all-trans
+zig-zag (120° bond angles) with bond `K`–`K+1` of length 1.35 Å for even
+`K` and 1.46 Å for odd `K`; the customary polyene parameters, taken here as
+numbers to check against the literature, are `t = 2.4 eV`, `U = 11.13 eV`,
+`δ = 0.07`. The tests draw `t`, `δ`, `U`, `ε` at random instead.
+
+**The determinant basis.** An α string and a β string, each an `n`-bit word
+with `n/2` bits set (bit `K` is site `K`); determinant
+`|a, b⟩ = Π_{K∈a} c†_{Kα} Π_{K∈b} c†_{Kβ} |0⟩`, each product in increasing
+`K`, α before β. The sign of `c_p` or `c†_p` on a determinant is
+`(−1)^(occupied spin orbitals before p)` in that order, so a hop between
+neighbours of one spin has sign `+1`. There are `C(n, n/2)²`
+determinants: 4, 36, 400, 4900. `H` is applied one determinant's row at a
+time (its diagonal and the up to `2(n − 1)` hops that reach it), the rows
+on the caller's pool and collected by index; the dense matrix is built
+from the same rows, and the lowest states come from faer's symmetric
+eigendecomposition of it.
+
+**The two-site closed form.** At `n = 2`, `S_z = 0`, with `t' = t(1 + δ)`
+and `V = γ_12`: the covalent determinants `|↑,↓⟩`, `|↓,↑⟩` have each
+site singly occupied, `(n↑ − ½)(n↓ − ½) = −¼` per site and
+`(n_1 − 1)(n_2 − 1) = 0`, so diagonal `−U/2`; the ionic `|↑↓, 0⟩`,
+`|0, ↑↓⟩` have `+¼` on both sites and `(1)(−1)`, so `U/2 − V`. The hop
+connects each covalent determinant to each ionic one with `±t'` and
+nothing else. The covalent triplet combination and the ionic combination
+odd under the site swap are each annihilated by the hop (the hops' two
+contributions cancel), so
+
+```
+E(triplet, M = 0) = −U/2,        E(ionic, ungerade singlet) = U/2 − V,
+```
+
+and the covalent singlet couples to the gerade ionic singlet with
+`|⟨cov|H|ion⟩| = ½ · 4 t' = 2t'` (four `±t'` entries, each pair normalized by
+`1/√2`), the 2×2 block `[[−U/2, ±2t'], [±2t', U/2 − V]]`:
+
+```
+E± = −V/2 ± √(((U − V)/2)² + 4t'²).
+```
+
+At `V = 0` (the Hubbard dimer) these are `±√(U²/4 + 4t'²)`, `−U/2` and
+`U/2`. The test holds all four to 1e-12, at `V = 0` and at Ohno's `V`.
+
+**Populations, and why they test the code.** `N_K = n_K` is diagonal in
+the determinants, so `⟨A|N_K|B⟩ = Σ_I ψ_A(I) n_K(I) ψ_B(I)`; a fragment's
+is the sum over its sites. By Hellmann-Feynman `⟨A|N_K|A⟩ = ∂E_A/∂ε_K` for
+a non-degenerate state, which the test checks by a central difference at
+`h = 1e-4` (an `h²` error near 1e-9, within its 1e-8 bar for states at least
+0.05 from their neighbours).
+
+**The particle-hole transformation `J`.** `J c_{Kσ} J⁻¹ = (−1)^K c†_{Kσ}`
+for both spins, and `J|0⟩` the full determinant; so
+`J|a, b⟩ = ± |ā, b̄⟩`, the complements. Every term of `H` but the first is
+even under it on a bipartite chain: `n_{Kσ} → 1 − n_{Kσ}` turns
+`n_{Kσ} − ½` and `n_K − 1` to their negatives, and a hop between
+neighbours, `(−1)^(K+L) = −1`, maps `c†_K c_L → −c_K c†_L = c†_L c_K`. So
+at `ε = 0` `[H, J] = 0`, and since `J (n_K − 1) J⁻¹ = −(n_K − 1)`, every
+eigenstate of `J` has `⟨n_K⟩ = 1` exactly: the test's "populations are 1"
+(the Coulson-Rushbrooke uniform density, here for every state). In a
+degenerate level the code turns the states to eigenstates of `J`, `S²` and
+the inversion, so this holds for each state it returns. `J` also commutes
+with `S²` (`S₊ → −S₋`, `S_z → −S_z`) and with the inversion at even `n`.
+
+**The labels.** `S` from `⟨S²⟩ = ‖S₊ψ‖²` (at `S_z = 0`, `S² = S₋S₊`); the
+inversion parity `K → n − 1 − K` (sign `+1` on every determinant: each
+string reversed costs `(−1)^(k(k−1)/2)`, `k = n/2`, once per spin), when
+`ε` and `γ` are symmetric under it; and the `J` parity, at `ε = 0`. On the
+`S_z = 0` member of a multiplet `J` acts like a spin flip times a sign that
+depends on `S`, so the spin-independent label is `J·(−1)^S`. **Choice:** the
+phase of `J` (free, since `J|0⟩` is) is fixed so that the `S = n/2`
+multiplet's `M = 0` member, `(S₋)^(n/2)` on the all-α determinant (a
+covalent state), has `J·(−1)^S = +1`. On the span of the covalent
+determinants, where `J` and `S²` act within it, `J·(−1)^S` is then `+1`
+throughout, and the code names `+` **covalent** and `−` **ionic**. This
+follows the issue's naming (ionic `−`, covalent `+`); Pariser's polyene
+labels carry the opposite sign for singlets (`1¹A_g⁻`, `1¹B_u⁺`). Because
+`J` and `S²` keep the covalent span and its complement apart, a `−` state
+has **no** covalent component (the test checks the weight is under 1e-20);
+a `+` state can still be largely ionic, as the dimer's upper gerade
+singlet is: it shares the ground state's labels and mixes with it. The
+ground state comes out a covalent singlet, and at large `U` the whole
+covalent spin manifold, `C(n, n/2)` states, comes out `+`.
