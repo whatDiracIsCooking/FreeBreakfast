@@ -45,31 +45,13 @@ NEVPT2 Hessian".
 ## The module and its edges
 
 `fb_mcscf::nevpt2` knows nothing of a step and allocates nothing, as the
-energy's and the gradient's modules do. The Hessian adds:
+energy's and the gradient's modules do. Its module doc lists
+the Hessian's modules, each with what it adds.
 
-- **`tangent`** (#3344, #3348): the builders' forward tangent along
-  (ḣ, Ḃ, {ċ_r}) and, over a state average, a weight direction ẇ.
-- **`sc_hvp`** (#3345, #3457, #3349, #3458), **`pc_hvp`** (#3350,
-  #3353, #4040, #4116) and **`qd_hvp`** (#3354, #4033, #4062, #4063, #3357, #4117): the
-  class walks' and the pair walks' second-order halves.
-- **`pc_lift`** (#4041, #4117): PC's Schur lift ("PC"), each class's ℓ
-  and t* along a path of the CI vector, over the base walk's null modes,
-  and in QD their first-order overlap with each bra.
-- **`hessian_product`** (#3355, #3992, #3993, #3994, #4013, #4018,
-  #3358, #3359, #4089, #4090, #4088, #3362): the tangent of the adjoint at fixed z^c, one body for SC, PC
-  and their QD forms.
-- **`hessian_tangents`** (#3351, #3356, #3364): the parameter responses
-  κ_oo and θ, and the total tangent t_x.
-- **`hessian_share`** (#3361): E_ρ's three places' response share, the
-  CP right-hand side at ρ and x H̃_ρ x, x with every pair's rotation.
-- **`hessian`** (#3360, #3364, #3366, #3367, #3369): the
-  assembly's NEVPT2 parts, the closed forms of term (ii), the
-  degenerate pairs' terms and the dynamic corrections.
-
-What it reads of `fb_mcscf`: `adjoint_xy` (#3346), the DF second
+What it reads of `fb_mcscf`: `adjoint_xy`, the DF second
 derivative at an MO adjoint; the z terms at a caller's multipliers, in
-`sa_terms` (#3347, #3460, #3461), and ζ's three shares, in `zeta_terms`
-(#3352); `third_derivative`, `derivative`, `exy`, `relaxed_hessian` and
+`sa_terms`, and ζ's three shares, in `zeta_terms`;
+`third_derivative`, `derivative`, `exy`, `relaxed_hessian` and
 `zvector` as the CASSCF Hessian uses them; `dynamic_weights`' W′ and W″
 and `dynamic_hessian`'s corrections. `fb-steps` holds the steps under
 `steps/src/steps/nevpt2/hessian/` ("Steps").

@@ -366,33 +366,29 @@ A step implements two traits, split by what each may name, and no more.
   `Options`, the file list, the kind, `TABLE` and the report. It is
   `Entry`, in `steps/src/registry.rs`, with `Options`.
 
-**Signatures are the building PR's.** This page fixes each item's name,
-what it is handed and what it promises, and each PR that built one
-amended the page with what it settled: the optional read's
-(`View::read_optional`, "Reads and the optional read"), `demands` and the
-request's ("Demands and requests"), `Options`' ("Options"). An item not
-yet built is settled the same way.
+**Each item's signature and default are its doc comment's**, on
+`flow::Step` and on `Entry`.
 
-| Item | Trait | What it is | Spelled |
-|---|---|---|---|
-| `NAME` | `flow::Step` | The step's name: its node, its lines of the budget table and its entry of `timing.json` |  |
-| `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease |  |
-| `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges |  |
-| `Option<S>` in `Reads` | `flow::Step` | An optional read |  |
-| `Options` | `fb-steps`' | The step's table as a type | `type Options: Table` on `Entry`, `StepTable` for the tables of `load` and `write` alone, every table with keys of its own its step's type |
-| `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default |  |
-| `slot` | `flow::Step` | The step's slot on the bus |  |
-| `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default |  |
-| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | It reads the folded demand and the folded request from its `Budget` |
-| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | The bytes, every reader of `eri` declaring its own; the request |
-| The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | `hessian_response`'s `ResponseRequest`, `df_gradient`'s and `df_hessian`'s `Terms`, `()` every other step's |
-| `compute` | `flow::Step` | The step's work |  |
-| `load` | `flow::Step` | Its files read in place of the work, into the same buffers | With no default |
-| `write` | `flow::Step` | Its files written from its `Output` | With no default |
-| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write |
-| The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning reads `Energy` for the run's method and `Config::writes` reads the kind for the write default |
-| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"`, and `hessian_response`, `"scf.response"` |
-| `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default |  |
+| Item | Trait | What it is |
+|---|---|---|
+| `NAME` | `flow::Step` | The step's name: its node, its lines of the budget table and its entry of `timing.json` |
+| `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease |
+| `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges |
+| `Option<S>` in `Reads` | `flow::Step` | An optional read |
+| `Options` | `fb-steps`' | The step's table as a type |
+| `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default |
+| `slot` | `flow::Step` | The step's slot on the bus |
+| `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default |
+| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks |
+| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default |
+| The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none |
+| `compute` | `flow::Step` | The step's work |
+| `load` | `flow::Step` | Its files read in place of the work, into the same buffers |
+| `write` | `flow::Step` | Its files written from its `Output` |
+| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once |
+| The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate |
+| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one |
+| `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default |
 
 ### The unchanged items
 
@@ -426,15 +422,8 @@ module goes. Every `Options` carries `load` and `write`
 own has those two alone. The table sits in the step's file, beside the
 step.
 
-- **`type Options: Table`** on `Entry`, `Table` the small trait of
-  `steps/src/registry.rs` that gives the registry what every table has:
-  `load(&self) -> bool`, `write(&self) -> Option<bool>` and a defaulted
-  `check(&self, &Config, &Dims) -> Result<()>`, setup's refusal of a
-  value out of range, whose message names the table's line. It requires
-  `DeserializeOwned + Default + Clone + Debug + Send + Sync`; the type
-  itself carries `deny_unknown_fields`. A step with `load` and `write`
-  alone takes the one shared type, `StepTable`, rather than a copy of
-  it.
+- **`type Options: Table`** on `Entry`: `Table`'s doc comment, in
+  `steps/src/registry.rs`, has its bounds and items.
 - **The parse.** `Config` lifts each top-level table a registry row's
   `TABLE` names out of the document before the rest is parsed as
   `Config`'s own, and parses it into the row's `Options` (`Tables`): the
@@ -523,15 +512,8 @@ wanted it, its readers testing for an empty `Output`.
 Every step that calls the ERI manager declares its own bytes. `eri`'s
 `mem_budget` makes the manager at the folded demand alone.
 
-**The signatures.** `fn demands(shared: &B::Shared, gpus: usize, on:
-&mut Demands<'_, B, Self>)`, empty by default, and in it
-`on.bytes(step, device, pinned)` once per producer, `step` the producer
-for a required read and `Some(step)` for an optional one, bound by `Has`
-as `View::read` is. The fold is a `fb_core_gpu::budget::Demand`: the
-largest `device` and `pinned` bytes, each with the reader that set it
-(`device_by`, `pinned_by`, `None` where no reader declared), which
-`mem_budget` reads from `budget.demand()`. `Plan::demands` returns every
-step's fold, for a test.
+**The signatures** are `Step::demands`', `Demands`' and `Demand`'s doc
+comments; `Plan::demands` returns every step's fold, for a test.
 
 **A reader declares its demand.** `demands` is a defaulted item that
 states, for a step in the reader's `Reads`, the least bytes, device and
@@ -568,22 +550,9 @@ request beside its bytes in `demands`; the planner folds the planned
 readers' requests with the type's own fold; the producer reads the result
 from its `Budget`. One request type a producer.
 
-- **`type Request: Request`** on `flow::Step`, `Request` the small trait
-  of `fb_core_gpu::flow`: `Default + Clone + Send + Sync + 'static` and
-  `fn fold(&mut self, other: Self)`, `()` implementing it. `Clone`, beyond
-  this page's bound, because the producer reads its fold by value.
-- **The reader's side**: `on.request(step, value)` in `demands`, `step`
-  named as `on.bytes` names it and bound by `Has` the same way, `value`
-  the producer's `Request`.
-- **The producer's side**: `budget.request::<Self::Request>()` in
-  `mem_budget`, the `Default` where no reader asked; and
-  `on.requested()` in its own `demands`, the fold whole, since the planner
-  calls every reader's `demands` before its producer's (the topological
-  order reversed): a least that depends on what the producer keeps
-  (`hessian_response`'s fitted passes) reads it there.
-- **For a test**: `Plan::request(step)` returns a producer's fold, and
-  `Dag::request(step, value)` adds a request by hand to a plan made by
-  hand that holds the producer without the reader.
+- **The signatures** are `flow::Request`'s, `Demands::request`'s and
+  `Demands::requested`'s, `Budget::request`'s, and for a test
+  `Plan::request`'s and `Dag::request`'s doc comments.
 - **Files a request decides are not in `Entry::files`.** Setup checks a
   load's files before the plan exists, so `hessian_response`'s list is
   the set of no request, and its load and write walk the set of the
@@ -670,21 +639,8 @@ declares them by name and shape too and keeps a `load` and a `write` of
 its own over that list: its load is the manager's, which does the rest
 of the build beside the file, and its write writes each slab whole as
 it lies.
-A `File` is one of: a host array of the `Output` (`File::host`, its two
-accessors and its order, C or Fortran), written as held and read in
-place; a device array (`File::device`, each GPU's copy from gpu0),
-downloaded from gpu0 through the step's pinned staging when written and
-uploaded to every copy when loaded, the staging declared by
-`files::declare_staging` in the step's `mem_budget`; and a JSON record
-(`File::record`, a function building the record from the `Output` and
-the shared setup and one reading the parsed record back into the
-`Output`), checked at setup for its presence alone, a field it lacks or
-a record not the config's an `InvalidConfig` of the load naming the
-step's table and the file; and a text report (`File::text`, a function
-writing it from the `Output` and the shared setup into the generic
-write's temporary file), written and never read back, so neither loaded
-nor checked by a load: the localization's `localization.molden`; the MP2 steps' records are such, and the
-SCF's, the stability check's, the localization's and the multipoles', while `cubic` declares `cubic.json` as its
+A `File`'s kinds are its constructors' doc comments, in
+`steps/src/files.rs`. `cubic` declares `cubic.json` as its
 own beside its arrays and its `load` and `write` read and write it after
 the generic ones. A step whose load forms a part from what it read
 (`mp2_response`'s relaxed density in the MO basis, the MP2 Hessian's
@@ -763,13 +719,8 @@ outside the directory the 400-line cap scans.
 
 **EOM-CCSD's three steps** ([`eom_ccsd.md`](eom_ccsd.md), "Steps")
 join the list after `ccsd` and `ccsd_lambda`,
-in the chain's order `eom`, `eom_left`, `eom_transition`:
-
-| Step | `TABLE` | Kind | Reads |
-|---|---|---|---|
-| `eom` | `eom`, a flat method table above `[ccsd]` (rule 1, no exception) | a method's energy: the run's method is EOM-CCSD | `scf`, `mo_store`, `ccsd` |
-| `eom_left` | `eom_left`, `load` and `write` alone | an intermediate, planned by closure under `[eom] properties = true` | `scf`, `core_hamiltonian`, `mo_store`, `ccsd`, `eom` |
-| `eom_transition` | `eom_transition`, `load` and `write` alone | an intermediate, planned by `[eom] properties = true`'s request | `scf`, `mo_store`, `ccsd`, `ccsd_lambda`, `eom`, `eom_left` |
+in the chain's order `eom`, `eom_left`, `eom_transition`; each one's
+`TABLE`, kind and `Reads` are its impls'.
 
 EOM-CCSD implements no flat property, so `requests`' `match` refuses
 `[gradient]`, `[hessian]`, `[cubic]`, `[multipoles]` and `[nac]` beside

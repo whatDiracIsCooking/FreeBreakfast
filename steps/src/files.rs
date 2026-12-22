@@ -114,7 +114,9 @@ impl<O> File<O> {
     }
 
     /// A device array of the `Output`, its copy on each GPU from gpu0, in
-    /// Fortran order.
+    /// Fortran order: downloaded from gpu0 through the step's pinned
+    /// staging ([`declare_staging`]) when written, and uploaded to every
+    /// copy when loaded.
     pub(crate) fn device(
         name: &'static str,
         shape: Vec<usize>,

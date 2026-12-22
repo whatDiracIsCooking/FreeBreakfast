@@ -369,7 +369,8 @@ impl<O> Deref for Read<'_, O> {
 /// tightened. The planner folds the planned readers' requests of a
 /// producer with [`Request::fold`], from the `Default`, the request of no
 /// reader; `()` is the request of a step with nothing to ask
-/// (`docs/step.md`, "Demands and requests").
+/// (`docs/step.md`, "Demands and requests"). `Clone`, since the producer
+/// reads its fold by value.
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;
