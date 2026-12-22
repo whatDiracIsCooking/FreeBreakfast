@@ -75,30 +75,49 @@ use crate::shells::obara_saika;
 )]
 #[must_use]
 pub fn overlap_gradient(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
+    overlap_gradients(basis, &[m]).swap_remove(0)
+}
+
+/// [`overlap_gradient`] at each of `ms` in one sweep of the shell pairs: a
+/// primitive pair's overlaps are built once and met by every matrix's
+/// block, each matrix's sum taken in the order its own sweep takes it.
+pub(crate) fn overlap_gradients(basis: &BasisSet, ms: &[&[f64]]) -> Vec<Vec<f64>> {
     let n = basis.nao_sphe() as usize;
     let views = SolidHarmonics::through(basis);
     let (shells, atoms) = gradient_shells(basis);
     let ncart = views[views.len() - 1].ncart();
-    let mut out = vec![0.0; 3 * atoms.len()];
+    let len = 3 * atoms.len();
+    let mut out = vec![vec![0.0; len]; ms.len()];
     per_atom(
         &shells,
         &atoms,
         false,
-        out.len(),
-        || vec![0.0; ncart * ncart],
-        |block, g, a, b| {
+        len * ms.len(),
+        || {
+            (
+                vec![0.0; ncart * ncart * ms.len()],
+                vec![[0.0; 3]; ms.len()],
+            )
+        },
+        |(blocks, ds), g, a, b| {
             let (va, vb) = (&views[a.l], &views[b.l]);
-            cartesian_block(m, n, (a, va), (b, vb), block);
+            for (m, block) in ms.iter().zip(blocks.chunks_exact_mut(ncart * ncart)) {
+                cartesian_block(m, n, (a, va), (b, vb), block);
+            }
             // Both orders of the pair: its two atoms differ.
-            let [ds] = bra_derivative([block], 2.0, (a, va), (b, vb));
-            for (k, dsk) in ds.iter().enumerate() {
-                g[3 * a.atom + k] += dsk;
-                g[3 * b.atom + k] -= dsk;
+            bra_derivative((blocks, ncart * ncart), 2.0, (a, va), (b, vb), ds);
+            for (ds, g) in ds.iter().zip(g.chunks_exact_mut(len)) {
+                for (k, dsk) in ds.iter().enumerate() {
+                    g[3 * a.atom + k] += dsk;
+                    g[3 * b.atom + k] -= dsk;
+                }
             }
         },
         |_, g| {
-            for (to, from) in out.iter_mut().zip(g) {
-                *to += from;
+            for (out, g) in out.iter_mut().zip(g.chunks_exact(len)) {
+                for (to, from) in out.iter_mut().zip(g) {
+                    *to += from;
+                }
             }
         },
     );
@@ -154,15 +173,15 @@ pub fn overlap_half_gradient(basis: &BasisSet, a: &[f64]) -> Vec<f64> {
         &atoms,
         true,
         out.len(),
-        || vec![0.0; 2 * ncart * ncart],
-        |blocks, g, sa, sb| {
+        || (vec![0.0; 2 * ncart * ncart], [[0.0; 3]; 2]),
+        |(blocks, ds), g, sa, sb| {
             let (va, vb) = (&views[sa.l], &views[sb.l]);
             let (ab, ba) = blocks.split_at_mut(ncart * ncart);
             // a's block with sa's functions the bra, and aᵀ's: sb's the bra.
             carried_block(|p, q| a[p + n * q], (sa, va), (sb, vb), ab);
             if sa.index == sb.index {
-                let [ds] = bra_derivative([ab], 1.0, (sa, va), (sb, vb));
-                for (k, dsk) in ds.iter().enumerate() {
+                bra_derivative((ab, ncart * ncart), 1.0, (sa, va), (sb, vb), &mut ds[..1]);
+                for (k, dsk) in ds[0].iter().enumerate() {
                     g[3 * sa.atom + k] += dsk;
                 }
                 return;
@@ -170,7 +189,8 @@ pub fn overlap_half_gradient(basis: &BasisSet, a: &[f64]) -> Vec<f64> {
             carried_block(|p, q| a[q + n * p], (sa, va), (sb, vb), ba);
             // ⟨∂sb/∂B | sa⟩ is −⟨∂sa/∂A | sb⟩, the pair's overlap a
             // function of A − B, on one atom as on two.
-            let [d_ab, d_ba] = bra_derivative([ab, ba], 1.0, (sa, va), (sb, vb));
+            bra_derivative((blocks, ncart * ncart), 1.0, (sa, va), (sb, vb), ds);
+            let [d_ab, d_ba] = *ds;
             for k in 0..3 {
                 g[3 * sa.atom + k] += d_ab[k];
                 g[3 * sb.atom + k] -= d_ba[k];
@@ -185,19 +205,20 @@ pub fn overlap_half_gradient(basis: &BasisSet, a: &[f64]) -> Vec<f64> {
     out
 }
 
-/// `scale Σ_ij block_ij ∂⟨i|j⟩/∂A_k` for each of `blocks`, `i` over `a`'s
-/// Cartesian functions and `j` over `b`'s, the derivative by `a`'s centre
-/// alone: each block in [`cartesian_block`]'s layout, summed over the
-/// pair's primitives.
-fn bra_derivative<const B: usize>(
-    blocks: [&[f64]; B],
+/// `scale Σ_ij block_ij ∂⟨i|j⟩/∂A_k` into `ds`, one row a block of
+/// `blocks`, `stride` apart, `i` over `a`'s Cartesian functions and `j`
+/// over `b`'s, the derivative by `a`'s centre alone: each block in
+/// [`cartesian_block`]'s layout, summed over the pair's primitives.
+fn bra_derivative(
+    (blocks, stride): (&[f64], usize),
     scale: f64,
     (a, va): (&GradientShell, &SolidHarmonics),
     (b, vb): (&GradientShell, &SolidHarmonics),
-) -> [[f64; 3]; B] {
+    ds: &mut [[f64; 3]],
+) {
     let ncb = vb.ncart();
     let d = b.l + 1;
-    let mut ds = [[0.0; 3]; B];
+    ds.fill([0.0; 3]);
     for &(ea, ca) in &a.primitives {
         for &(eb, cb) in &b.primitives {
             // The bra one power up, for its derivative.
@@ -208,20 +229,19 @@ fn bra_derivative<const B: usize>(
             let c = scale * ca * cb;
             for (ia, pa) in va.powers().iter().enumerate() {
                 for (ib, pb) in vb.powers().iter().enumerate() {
-                    let mv = blocks.map(|block| block[ia * ncb + ib]);
-                    if mv.iter().all(|&v| v == 0.0) {
+                    let mv = |row: usize| blocks[row * stride + ia * ncb + ib];
+                    if (0..ds.len()).all(|row| mv(row) == 0.0) {
                         continue;
                     }
                     let sv = [0, 1, 2].map(|k| at(k, pa[k], pb[k]));
                     for k in 0..3 {
                         let dk = by_center(ea, pa[k], |i| at(k, i, pb[k]));
-                        for (dsb, &m) in ds.iter_mut().zip(&mv) {
-                            dsb[k] += c * m * dk * sv[(k + 1) % 3] * sv[(k + 2) % 3];
+                        for (row, dsb) in ds.iter_mut().enumerate() {
+                            dsb[k] += c * mv(row) * dk * sv[(k + 1) % 3] * sv[(k + 2) % 3];
                         }
                     }
                 }
             }
         }
     }
-    ds
 }

@@ -66,24 +66,40 @@ use crate::t_kinetic::kinetic_axis;
 )]
 #[must_use]
 pub fn kinetic_gradient(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
+    kinetic_gradients(basis, &[m]).swap_remove(0)
+}
+
+/// [`kinetic_gradient`] at each of `ms` in one sweep of the shell pairs: a
+/// primitive pair's overlaps and kinetic integrals are built once and met
+/// by every matrix's block, each matrix's sum taken in the order its own
+/// sweep takes it.
+pub(crate) fn kinetic_gradients(basis: &BasisSet, ms: &[&[f64]]) -> Vec<Vec<f64>> {
     let n = basis.nao_sphe() as usize;
     let views = SolidHarmonics::through(basis);
     let (shells, atoms) = gradient_shells(basis);
     let ncart = views[views.len() - 1].ncart();
-    let mut out = vec![0.0; 3 * atoms.len()];
+    let len = 3 * atoms.len();
+    let mut out = vec![vec![0.0; len]; ms.len()];
     per_atom(
         &shells,
         &atoms,
         false,
-        out.len(),
-        || vec![0.0; ncart * ncart],
-        |block, g, a, b| {
+        len * ms.len(),
+        || {
+            (
+                vec![0.0; ncart * ncart * ms.len()],
+                vec![[0.0; 3]; ms.len()],
+            )
+        },
+        |(blocks, dts), g, a, b| {
             let (va, vb) = (&views[a.l], &views[b.l]);
-            cartesian_block(m, n, (a, va), (b, vb), block);
+            for (m, block) in ms.iter().zip(blocks.chunks_exact_mut(ncart * ncart)) {
+                cartesian_block(m, n, (a, va), (b, vb), block);
+            }
             let ncb = vb.ncart();
             // The overlaps reach the ket two powers up, T's own.
             let (ds, d) = (b.l + 3, b.l + 1);
-            let mut dt = [0.0; 3];
+            dts.fill([0.0; 3]);
             for &(ea, ca) in &a.primitives {
                 for &(eb, cb) in &b.primitives {
                     // The bra one power up, for its derivative.
@@ -96,35 +112,41 @@ pub fn kinetic_gradient(basis: &BasisSet, m: &[f64]) -> Vec<f64> {
                     let t_at = |k: usize, i: usize, j: usize| t[k][i * d + j];
                     // Both orders of the pair: its two atoms differ.
                     let c = 2.0 * ca * cb;
-                    for (ia, pa) in va.powers().iter().enumerate() {
-                        for (ib, pb) in vb.powers().iter().enumerate() {
-                            let mv = block[ia * ncb + ib];
-                            if mv == 0.0 {
-                                continue;
-                            }
-                            let sv = [0, 1, 2].map(|k| s_at(k, pa[k], pb[k]));
-                            let tv = [0, 1, 2].map(|k| t_at(k, pa[k], pb[k]));
-                            for (k, dtk) in dt.iter_mut().enumerate() {
-                                let (k1, k2) = ((k + 1) % 3, (k + 2) % 3);
-                                let d_s = by_center(ea, pa[k], |i| s_at(k, i, pb[k]));
-                                let d_t = by_center(ea, pa[k], |i| t_at(k, i, pb[k]));
-                                *dtk += c
-                                    * mv
-                                    * (d_t * sv[k1] * sv[k2]
-                                        + d_s * (tv[k1] * sv[k2] + sv[k1] * tv[k2]));
+                    for (block, dt) in blocks.chunks_exact(ncart * ncart).zip(dts.iter_mut()) {
+                        for (ia, pa) in va.powers().iter().enumerate() {
+                            for (ib, pb) in vb.powers().iter().enumerate() {
+                                let mv = block[ia * ncb + ib];
+                                if mv == 0.0 {
+                                    continue;
+                                }
+                                let sv = [0, 1, 2].map(|k| s_at(k, pa[k], pb[k]));
+                                let tv = [0, 1, 2].map(|k| t_at(k, pa[k], pb[k]));
+                                for (k, dtk) in dt.iter_mut().enumerate() {
+                                    let (k1, k2) = ((k + 1) % 3, (k + 2) % 3);
+                                    let d_s = by_center(ea, pa[k], |i| s_at(k, i, pb[k]));
+                                    let d_t = by_center(ea, pa[k], |i| t_at(k, i, pb[k]));
+                                    *dtk += c
+                                        * mv
+                                        * (d_t * sv[k1] * sv[k2]
+                                            + d_s * (tv[k1] * sv[k2] + sv[k1] * tv[k2]));
+                                }
                             }
                         }
                     }
                 }
             }
-            for (k, dtk) in dt.iter().enumerate() {
-                g[3 * a.atom + k] += dtk;
-                g[3 * b.atom + k] -= dtk;
+            for (dt, g) in dts.iter().zip(g.chunks_exact_mut(len)) {
+                for (k, dtk) in dt.iter().enumerate() {
+                    g[3 * a.atom + k] += dtk;
+                    g[3 * b.atom + k] -= dtk;
+                }
             }
         },
         |_, g| {
-            for (to, from) in out.iter_mut().zip(g) {
-                *to += from;
+            for (out, g) in out.iter_mut().zip(g.chunks_exact(len)) {
+                for (to, from) in out.iter_mut().zip(g) {
+                    *to += from;
+                }
             }
         },
     );
