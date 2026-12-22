@@ -914,6 +914,14 @@ pair (observed: off a signed permutation by 0.71, `1/√2`), while the
 neutral list recovers the pair to 1e-14. The covalent state's variance
 falls as `U` grows and the ionic one's stays near 0.8, so `Δ` grows with
 `U/t`; `x` falls, so the bare list's margin narrows with `U/t`, but it
-does not cross within the scan. **Choice:** the scheme's stack is the
-neutral one; the bare products are kept for the check against the dense
-matrices and for this comparison.
+does not cross within the scan. **Choice, against the issue's wording:**
+#5001 asks that the `N_F N_G` list recover the mixed pair. Taken literally
+(the bare products) it cannot, by the `f(θ)` above, because `N_F N_G`
+carries the `J`-odd linear terms `Z_G δN_F + Z_F δN_G`. Those terms connect
+states of opposite `J` parity, and this pair has opposite parities. The
+list that is tested is therefore the `J`-even centred products
+`(N_F − |F|)(N_G − |G|)`, and the scheme's stack is that one. The bare
+products are kept for the check against the dense matrices and for this
+comparison. The same fact explains the one-electron case of #5000: with
+`|x| ≥ 0.14` here, a one-electron list turns this pair by π/4, so the
+labelled states are a minimum of its functional, not a flat direction.
