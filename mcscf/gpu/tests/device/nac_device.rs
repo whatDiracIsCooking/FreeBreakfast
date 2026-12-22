@@ -66,6 +66,14 @@
 //!   is that g, and D^X's orbital response (the functional at its solve,
 //!   P = 0) against the pair's, (h_IJ less its transition terms) / (E_J −
 //!   E_I), to 1e-8.
+//!
+//! **The combination's right-hand side alone**
+//! (`formaldehyde_sa2_combination_rhs_is_its_tangent`, the same plan):
+//! [`nac::Tenants::combination_rhs`] at a seeded antisymmetric δT and a
+//! seeded δD^X against the central difference, at h = 0.1, of
+//! [`nac::Tenants::combination`]'s right-hand side and basis-motion matrix
+//! about a seeded (T, D^X). Both are linear in (T, D^X), so the stencil is
+//! exact and the bar, 1e-12 of the tangent's largest element, is rounding.
 
 #![allow(
     clippy::disallowed_macros,
@@ -146,6 +154,10 @@ const DENSITY_BAR: f64 = 1e-8;
 /// The combination's right-hand side times the gap against g^(IJ), of the
 /// latter's largest element: one fold of the same RDMs.
 const RHS_BAR: f64 = 1e-12;
+/// The tangent's central difference step, and its bar of the tangent's
+/// largest element: the stencil is exact on a linear function, so rounding.
+const TANGENT_STEP: f64 = 0.1;
+const TANGENT_BAR: f64 = 1e-12;
 /// The CI's relative residual and Davidson iterations.
 const CI_TOLERANCE: f64 = 1e-13;
 const CI_ITERATIONS: usize = 200;
@@ -502,6 +514,9 @@ struct Got {
     selves: Vec<(Evaluated, Evaluated)>,
     /// The combinations of couplings, in [`Combined`]'s order.
     combinations: Vec<GotCombination>,
+    /// The combination's right-hand side and basis-motion matrix about the
+    /// seeded point, at its + and − steps, then their tangent.
+    tangent: Option<[(Vec<f64>, Vec<f64>); 3]>,
 }
 
 /// Which combination: T one pair of the file's (its index), a random
@@ -1209,6 +1224,76 @@ impl Step<Run> for Probe {
                 )?;
                 pair.residual = solved.residual;
                 thetas.push(theta);
+            }
+            // The tangent: the combination's right-hand side and motion at
+            // (T ± h δT, D^X ± h δD^X), then `combination_rhs` at (δT,
+            // δD^X). Its solves take the random T's slot, which the list
+            // below fills after it.
+            if s.combination {
+                let antisymmetric = |seed| -> Vec<f64> {
+                    let draws = arbitrary(nroots * nroots, seed);
+                    (0..nroots * nroots)
+                        .map(|at| draws[at] - draws[at / nroots + nroots * (at % nroots)])
+                        .collect()
+                };
+                // D^X at a tenth of T's scale, the lower blocks' g^(IJ) / gap's.
+                let density =
+                    |seed| -> Vec<f64> { arbitrary(m * m, seed).iter().map(|x| 0.1 * x).collect() };
+                let (t0, dt, d0, dd) = (antisymmetric(5), antisymmetric(6), density(7), density(8));
+                let step = |x: &[f64], dx: &[f64], h: f64| -> Vec<f64> {
+                    x.iter().zip(dx).map(|(x, d)| x + h * d).collect()
+                };
+                let slot = combination_slot(r, Combined::Random);
+                let mut ends = Vec::new();
+                for h in [TANGENT_STEP, -TANGENT_STEP] {
+                    let tm = step(&t0, &dt, h);
+                    staging = upload_at(held, &step(&d0, &dd, h), &mut out.d_x, 0, staging)?;
+                    let mut theta = vec![0.0; nroots * (nroots - 1) / 2];
+                    combining.combination(
+                        manager,
+                        (&s.dims, &s.basis),
+                        held,
+                        (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                        (nc, a),
+                        (e_core, &integrals),
+                        (
+                            ((&t.sets.0, &t.sets.1), part(&out.roots, 0, block)),
+                            &got.energies,
+                        ),
+                        (&tm, Some(part(&out.d_x, 0, m * m))),
+                        (&mut relaxed, &diagonal, TOLERANCE),
+                        (
+                            &mut part_mut(&mut out.z_o, slot * count, count),
+                            &mut part_mut(&mut out.z_c, slot * block, block),
+                            &mut theta,
+                        ),
+                        &mut part_mut(&mut out.d, 0, n * n),
+                    )?;
+                    let (rhs, motion);
+                    (rhs, staging) = download_at(held, &combining.rhs(), (0, count), staging)?;
+                    (motion, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+                    ends.push((rhs, motion));
+                }
+                staging = upload_at(held, &dd, &mut out.d_x, 0, staging)?;
+                combining.combination_rhs(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                    (nc, a),
+                    (e_core, &integrals),
+                    (
+                        ((&t.sets.0, &t.sets.1), part(&out.roots, 0, block)),
+                        &got.energies,
+                    ),
+                    (&dt, Some(part(&out.d_x, 0, m * m))),
+                    &mut part_mut(&mut out.d, 0, n * n),
+                )?;
+                let (rhs, motion);
+                (rhs, staging) = download_at(held, &combining.rhs(), (0, count), staging)?;
+                (motion, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+                let [plus, minus] = <[_; 2]>::try_from(ends).expect("two steps");
+                got.tangent = Some([plus, minus, (rhs, motion)]);
             }
             // Each combination through `nac::Tenants::combination`: its
             // right-hand side, its one Z-vector at the caller's tolerance
@@ -1983,6 +2068,35 @@ fn check_combination(plan: &Plan<Run>) {
                 assert!(missed <= DENSITY_BAR, "{label}: D^X's response");
             }
         }
+    }
+}
+
+/// H₂CO SA-2: the combination's right-hand side and basis-motion matrix
+/// alone, by [`nac::Tenants::combination_rhs`] along (δT, δD^X), against
+/// the central difference of [`nac::Tenants::combination`]'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn formaldehyde_sa2_combination_rhs_is_its_tangent() {
+    let plan = shared(0);
+    let name = &plan.bus().shared.reference.name;
+    let probe = plan.output(Probe);
+    let [plus, minus, tangent] = probe.got.tangent.as_ref().expect("the tangent");
+    for (what, plus, minus, tangent) in [
+        ("right-hand side", &plus.0, &minus.0, &tangent.0),
+        ("motion matrix", &plus.1, &minus.1, &tangent.1),
+    ] {
+        let difference: Vec<f64> = (plus.iter().zip(minus))
+            .map(|(p, m)| (p - m) / (2.0 * TANGENT_STEP))
+            .collect();
+        let missed = off(tangent, &difference);
+        println!(
+            "{name}: the {what}'s tangent off its central difference {missed:.2e} (max {:.2e})",
+            largest(tangent)
+        );
+        assert!(
+            largest(tangent) > 0.0 && missed <= TANGENT_BAR * largest(tangent),
+            "{name}: the {what}'s tangent"
+        );
     }
 }
 

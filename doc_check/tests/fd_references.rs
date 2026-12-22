@@ -473,7 +473,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 18] = [
+const EXEMPT: [(&str, &str, &str); 19] = [
     (
         "cc/gpu/tests/hessian_density_device.rs",
         "the_tangent_is_richardsons_central_difference_of_the_densities",
@@ -527,6 +527,13 @@ const EXEMPT: [(&str, &str, &str); 18] = [
         "five_point",
         "term (ii)'s model H(q) = H0 + Σ q_i A_i, a 3 × 3 host Jacobi eigensolve at four \
          steps in microseconds; no step's quantity is differenced (#3366)",
+    ),
+    (
+        "mcscf/gpu/tests/device/nac_device.rs",
+        "formaldehyde_sa2_combination_rhs_is_its_tangent",
+        "the combination's right-hand side and basis motion at (T, D^X) ± h (δT, δD^X), \
+         two calls at the plan's point; both are linear, so the stencil is exact; a \
+         parameter difference at one point, nothing displaced (#5028)",
     ),
     (
         "mcscf/gpu/tests/device/rotation_device.rs",
