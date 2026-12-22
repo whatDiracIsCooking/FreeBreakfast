@@ -46,7 +46,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
         "df_gradient",
         &[
             ("densities", &[]),
-            ("transforms", &[]),
+            ("transforms", &["transform"]),
             ("gamma", &[]),
             ("fit", &["upload", "trsm", "product", "download", "weight"]),
             ("coulomb", &[]),

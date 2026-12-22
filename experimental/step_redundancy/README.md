@@ -18,6 +18,10 @@ It changes no workspace crate.
 | [`redundancy.md`](redundancy.md) | The table, the repeats by what would remove them, and the acceptance lines |
 | [`walks.md`](walks.md) | The class walks backwards inside (#4857): their scopes' rows fixed against a seed, and what #4457, #4661 and #4648 can reach |
 
+`redundancy.md` and `walks.md` were last written by #4981, the
+milestone 95 baseline, from one run of each system at 54bc92f43 with
+`EriManager::transform`'s `trace` scope added.
+
 ## Running it
 
 Build the CMake project (`cmake --preset cuda && cmake --build --preset
@@ -67,8 +71,19 @@ rows together stay under 1 s.
   upper bound, every sub-pass after the step's first counted whole: half
   of run 0's pass plus all of run 1's. The bound also counts run 1's
   host-side `one_electron_gradient`, which is a second sweep over the same
-  derivative integrals at another density. How much a shared pass would
-  really keep per adjoint is not measured here.
+  derivative integrals at another density.
+- **Group (5) opened** (#4981): a table under each system's groups splits
+  the pass into its Γ build (the adjoint's RDMs, its J/K, the host Fock,
+  the store's assembly, the Coulomb vectors, pass two's `rows` and
+  `gamma`), its fit (`EriManager::transform`'s `transform`, which makes
+  the partner T^w = Cᵀ B C that only the fit reads, and the `fit` scope)
+  and its three-centre derivative kernels (pass two's `launches`). The
+  `transform` scope is #4981's: before it the partner's transform was the
+  pass's unscoped time, 4.0 s of L-RSB's run 0. The line under the table
+  is what a shared pass could at most keep: the kernels' generation, the
+  partner's transform and the partner's half of the fit's upload and
+  trsm, each after the step's first sub-pass. `table` checks that the
+  three rows sum to the pass within the same 1 s.
 - **Group (3)** counts the smaller of the two coupling solves' own products
   (the probe aside) as the repeat. It assumes a summed right-hand side
   takes about as many products as the larger of the two, at the same stop.
@@ -84,34 +99,57 @@ rows together stay under 1 s.
 
 ## The verdict (decapentaene, one H100)
 
-From [`redundancy.md`](redundancy.md): the step is 14.98 s of steps' runs
-(9.51 s and 5.16 s wall). 5.05 s of it, 33.7 %, repeats an identical
+From [`redundancy.md`](redundancy.md): the step is 14.63 s of steps' runs
+(9.46 s and 5.15 s wall). 5.05 s of it, 34.5 %, repeats an identical
 input:
 
-- (1) one run for every state and the coupling: 1.73 s, 11.6 %. The CASSCF
+- (1) one run for every state and the coupling: 1.74 s, 11.9 %. The CASSCF
   is most of it (0.81 s).
-- (2) one probe a point: 1.16 s, 7.7 %. Three of the step's four probes,
+- (2) one probe a point: 1.15 s, 7.9 %. Three of the step's four probes,
   11 products each, against 17 to 20 products for each solve itself.
-- (3) the coupling's two solves as one: 0.61 s, 4.1 %.
-- (4) the kets' walk kept for D^PT2: 0.17 s, 1.1 %.
-- (5) one derivative pass for several adjoints: at most 1.39 s, 9.3 %.
+- (3) the coupling's two solves as one: 0.61 s, 4.2 %.
+- (4) the kets' walk kept for D^PT2: 0.17 s, 1.2 %.
+- (5) one derivative pass for several adjoints: at most 1.38 s, 9.4 %.
+  A shared pass could at most keep 0.40 s of the pass's 1.19 s after the
+  step's first sub-pass (kernels 0.20 s, the partner's transform 0.13 s,
+  its fit 0.07 s); 0.73 s if the whole host Fock shared.
 
-The two runs' QD energies agree to 8.0e-13 hartree. The rows sum to each
-run within 0.051 s and 0.028 s.
+The two runs' QD energies agree to 2.8e-13 hartree. The rows sum to each
+run within 0.052 s and 0.028 s, and the derivative pass's three rows to
+the pass within 0.021 s and 0.011 s.
 
 **L-RSB SA(2)-CAS(12,12)**, not gated. It is carried by its MD step
 (`md_step/lrsb_md.xyz`, one 0.5 fs step from the converged
 `261213/02_energy` run), not by one moved atom, at that config's
-`conv_tol_grad` of 1e-7. The step is 345.6 s of steps' runs (222.1 s and
-119.0 s wall), and 102.6 s of it, 29.7 %, is repeats: (1) 34.5 s, 10.0 %,
-with the CASSCF at 17.9 s; (2) 21.9 s, 6.3 %, the probe at 20 products; (3)
-17.7 s, 5.1 %; (4) 0.8 s, 0.2 %; (5) at most 27.7 s, 8.0 %. The QD energies
-agree to 1.5e-12 hartree. The rows sum to each run within 0.85 s and
-0.43 s, almost all of it `E[W] backwards`' own time outside its
+`conv_tol_grad` of 1e-7. The step is 337.6 s of steps' runs (219.7 s and
+117.8 s wall), and 100.4 s of it, 29.8 %, is repeats: (1) 33.6 s, 10.0 %,
+with the CASSCF at 17.5 s; (2) 21.8 s, 6.4 %, the probe at 20 products; (3)
+17.6 s, 5.2 %; (4) 0.8 s, 0.2 %; (5) at most 26.6 s, 7.9 %. The QD
+energies agree to 4.0e-12 hartree. The rows sum to each run within 0.86 s
+and 0.43 s, almost all of it `E[W] backwards`' own time outside its
 nested scopes.
 
-One H100 80GB HBM3 (sm_90, driver 580.196.11, CUDA), the card's lock held,
-the release binary at cfa91686a. HIP was not run.
+**L-RSB's derivative pass** (group (5) opened, #4981): run 0's 24.8 s
+(two sub-passes) and run 1's 12.5 s are the Γ build 14.0 s and 7.1 s,
+the fit 8.1 s and 4.1 s, and the three-centre derivative kernels only
+2.5 s and 1.2 s; the rest is 0.18 s and 0.09 s. The host Fock, F + F_L on
+the host, is the largest single row: 7.8 s and 3.9 s, about 3.9 s an
+adjoint. Then the partner's transform (3.8 s and 1.9 s), the store's
+assembly (3.0 s and 1.5 s) and pass two's rows of the store up (2.7 s
+and 1.3 s). A shared pass could at most keep 7.8 s of the step's 24.8 s
+after its first sub-pass: the kernels' generation 2.5 s, the partner's
+transform 3.8 s and the partner's half of the fit's upload and trsm
+1.5 s. The host Fock's F_A and F̄ (γ̄ and Γ̄'s) share their input as
+well, but no scope splits them from F + F_L: with the whole host Fock the
+bound is 15.6 s. The kernels a shared pass is named for are the smallest
+of the three rows.
+
+One H100 80GB HBM3 (CUDA), the card's lock held with no other process on
+it, the release binary at 54bc92f43 (origin/main when #4981 started) with
+`EriManager::transform`'s `trace` scope added. A run of the same binary
+without the scope, also under the lock, gave the step 336.5 s and the
+pass 24.9 s and 12.8 s, the pass's unscoped rest 4.0 s and 2.0 s. HIP was
+not run.
 
 ## The class walks backwards, inside (#4857)
 
@@ -122,24 +160,21 @@ run 1's seconds, the second seed's increment run 0's less run 1's, and a
 three-seed walk (#4845's one run) is projected at that increment again.
 
 - **The seven classes' reverse leads, and no open lever touches it.** On
-  L-RSB it is 15.3 s at one seed, +10.3 s for the second, 36.0 s projected
-  at three, of the walks' 29.1 s, +19.7 s and 68.4 s. It is `ket
+  L-RSB it is 15.5 s at one seed, +11.0 s for the second, 37.4 s projected
+  at three, of the walks' 32.1 s, +18.0 s and 68.1 s. It is `ket
   backwards`' own time: no scope splits it by class (named in `walks.md`
   as missing).
-- **Then the drain's scatter and the fetch's gather**, host loops: 8.0 s
-  and 6.8 s at three seeds in the kets' walks, 3.9 s and 1.9 s more in
-  Sijrs'.
+- **Then the drain's scatter and the fetch's gather**, host loops: 8.3 s
+  and 6.9 s at three seeds in the kets' walks.
 - The levers' upper bounds at three seeds, projected, which overlap and
-  do not add: #4457 (every gather) 13.2 s, #4661 (every drain and every
-  fetch less its gather, on a side stream) 18.4 s, #4648 (`tile_mib = 512`,
-  calls in proportion to 1 / a slot's columns) 15.8 s. Decapentaene's
+  do not add: #4457 (every gather) 12.4 s, #4661 (every drain and every
+  fetch less its gather, on a side stream) 18.0 s, #4648 (`tile_mib = 512`,
+  calls in proportion to 1 / a slot's columns) 15.2 s. Decapentaene's
   B_cv fits one slot at 256 MiB, so #4648 reaches nothing there.
-- The second seed costs about two thirds of the first (+19.7 s on 29.1 s),
-  since the k seeds split each slot k ways: run 0 made 1707 fetches and
-  1305 drains to run 1's 528 and 305.
+- The second seed costs a little over half the first (+18.0 s on 32.1 s),
+  since the k seeds split each slot k ways: run 0 made 1721 fetches and
+  1332 drains to run 1's 639 and 398.
 
 Decapentaene's acceptance: the rows sum to the walks' scope within
 0.000 s in both runs, and the QD energies equal `redundancy.md`'s within
-3.4e-13 and 1.1e-12 hartree. One H100 80GB HBM3 (CUDA), the card's lock
-held with no other process on it, the release binary at b1c7f2ff0. HIP
-was not run.
+0 hartree. Same card and binary as above. HIP was not run.

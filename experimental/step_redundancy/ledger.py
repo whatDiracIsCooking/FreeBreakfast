@@ -444,6 +444,8 @@ def table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list[str], dic
         f"| | **All five** | **{total:.3f}** | **{100 * total / step_s:.1f} %** |"
     )
     lines.append("")
+    pass_lines, pass_checks = pass_table(timings)
+    lines += pass_lines
     e = [qd_energies(r) for r in runs]
     de = max(abs(x - y) for x, y in zip(*e, strict=True))
     checks = {
@@ -451,8 +453,163 @@ def table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list[str], dic
         "rest": rest_s,
         "energies": e,
         "de": de,
+        **pass_checks,
     }
     return lines, checks
+
+
+# Group (5) opened (#4981): one derivative pass, `df_gradient › pass`, split
+# into its Γ build, its fit and its three-centre derivative kernels. The
+# kernels are pass two's `launches` (their `cells` inside); the fit is the
+# `fit` scope and the `transform` before it, which makes the store's partner
+# T^w = Cᵀ B C that only the fit reads (`EriManager::transform`'s trace
+# scope, added by #4981); the Γ build is every other scope: the adjoint's
+# RDMs, its J/K, the host Fock, the store's assembly, the Coulomb vectors,
+# and pass two's `rows` (the store's rows up) and `gamma` (Γ's gemms).
+PASS = ("pass",)
+PASS_TWO = "pass two"
+PASS_KERNELS = "launches"
+FIT_LABELS = {
+    "transform": "the partner T^w = Cᵀ B C's transform",
+    "fit": "the fit's own scope (`upload`, `trsm`, `product`, `download`)",
+}
+GAMMA_LABELS = {
+    "rdms": "the adjoint's RDMs",
+    "broadcast": "its J/K: broadcast",
+    "contract": "its J/K: contract",
+    "reduce": "its J/K: reduce",
+    "host fock": "the host Fock, F + F_L",
+    "store assembly": "the store's assembly",
+    "coulomb vectors": "the Coulomb vectors",
+    "rows": "pass two's rows of the store up",
+    "gamma": "pass two's Γ gemms",
+}
+
+
+def pass_split(timing: dict) -> dict | None:
+    """One run's `df_gradient › pass` split, in seconds: its count and
+    total, the Γ build's pieces and the fit's, each (name, calls, s), the
+    fit's upload and trsm halved (the partner's half), the kernels, and the
+    rest no scope covers."""
+    step = {s["name"]: s for s in timing["steps"]}.get("df_gradient")
+    here = node(step, PASS) if step else None
+    if here is None:
+        return None
+    kids = {c["name"]: c for c in here.get("scopes", [])}
+    two = kids.get(PASS_TWO, {"scopes": []})
+    two_kids = {c["name"]: c for c in two.get("scopes", [])}
+    pieces = [(n, c) for n, c in kids.items() if n != PASS_TWO]
+    pieces += [(n, c) for n, c in two_kids.items() if n != PASS_KERNELS]
+    unknown = [n for n, _ in pieces if n not in GAMMA_LABELS and n not in FIT_LABELS]
+    if unknown:
+        sys.exit(f"df_gradient › pass: scopes with no row: {unknown}")
+    fit = [(n, c["count"], c["total"] * NS) for n, c in pieces if n in FIT_LABELS]
+    gamma = [(n, c["count"], c["total"] * NS) for n, c in pieces if n in GAMMA_LABELS]
+    fit_kids = {
+        c["name"]: c["total"] * NS for c in kids.get("fit", {}).get("scopes", [])
+    }
+    kernels = two_kids.get(PASS_KERNELS)
+    out = {
+        "count": here["count"],
+        "total": here["total"] * NS,
+        "gamma": gamma,
+        "fit": fit,
+        "partner": (fit_kids.get("upload", 0.0) + fit_kids.get("trsm", 0.0)) / 2,
+        "kernels": (kernels["count"], kernels["total"] * NS) if kernels else (0, 0.0),
+    }
+    named = sum(s for _, _, s in gamma + fit) + out["kernels"][1]
+    out["rest"] = out["total"] - named
+    return out
+
+
+def pass_table(timings: list[dict]) -> tuple[list[str], dict]:
+    splits = [pass_split(t) for t in timings]
+    if any(s is None for s in splits):
+        sys.exit("a run has no df_gradient › pass scope")
+    a, b = splits
+
+    # Run 0's pass is two sub-passes (the state's adjoint and the
+    # coupling's), run 1's one: what comes after the step's first sub-pass
+    # is half of run 0's and all of run 1's.
+    def after(x0: float, x1: float) -> float:
+        return x0 / 2 + x1
+
+    def row(label: str, c0, s0: float, c1, s1: float) -> str:
+        return f"| {label} | {c0} | {s0:.3f} | {c1} | {s1:.3f} | {after(s0, s1):.3f} |"
+
+    def group(label: str, key: str, labels: dict) -> list[str]:
+        total = [sum(s for _, _, s in sp[key]) for sp in splits]
+        out = [row(f"The {label}", "", total[0], "", total[1])]
+        of_b = {n: (c, s) for n, c, s in b[key]}
+        for n, c, s in a[key]:
+            out.append(row(f"  of it, {labels[n]}", c, s, *of_b.get(n, (0, 0.0))))
+        return out
+
+    lines = [
+        "Group (5) opened: one derivative pass, `df_gradient › pass`, an "
+        "adjoint a sub-pass (run 0 two, run 1 one), split into its Γ build, "
+        "its fit and its three-centre derivative kernels (pass two's "
+        "`launches`). Each row is its scopes' totals. The fit holds the "
+        "`transform` that makes its partner T^w = Cᵀ B C, which only the fit "
+        'reads. The "rest" row is the pass\'s time no scope covers: κ and '
+        "the densities' gemms.",
+        "",
+        "| Row | Run 0 calls | Run 0 s | Run 1 calls | Run 1 s | After the step's "
+        "first sub-pass s |",
+        "|---|---|---|---|---|---|",
+    ]
+    lines += group("Γ build", "gamma", GAMMA_LABELS)
+    lines += group("fit", "fit", FIT_LABELS)
+    lines.append(
+        row(
+            "  of the fit's own, the partner's half of its upload and trsm",
+            "",
+            a["partner"],
+            "",
+            b["partner"],
+        )
+    )
+    lines.append(
+        row("The three-centre derivative kernels", *a["kernels"], *b["kernels"])
+    )
+    lines.append(
+        row(
+            "rest: pass, no scope (κ, the densities' gemms)", 1, a["rest"], 1, b["rest"]
+        )
+    )
+    lines.append(
+        f"| **The pass** | {a['count']} | **{a['total']:.3f}** | {b['count']} "
+        f"| **{b['total']:.3f}** | **{after(a['total'], b['total']):.3f}** |"
+    )
+    lines.append("")
+
+    def piece(key: str, name: str) -> float:
+        got = [next((s for n, _, s in sp[key] if n == name), 0.0) for sp in splits]
+        return after(*got)
+
+    kernels = after(a["kernels"][1], b["kernels"][1])
+    transform = piece("fit", "transform")
+    partner = after(a["partner"], b["partner"])
+    keep = kernels + transform + partner
+    fock = piece("gamma", "host fock")
+    lines.append(
+        f"A shared pass could at most keep {keep:.3f} s of the step: the "
+        f"kernels' generation after the step's first sub-pass, {kernels:.3f} s "
+        "(their contraction with each further Γ counted as free), and the "
+        "pieces whose input is the same for every adjoint: the partner's "
+        f"transform, {transform:.3f} s, and the partner's half of the fit's "
+        f"upload and trsm, {partner:.3f} s. Of the Γ build, the host Fock's "
+        "F_A and F̄ (γ̄ and Γ̄'s) share their input too, but no scope splits them "
+        "from the adjoint's own F + F_L: the whole host Fock after the first "
+        f"sub-pass, {fock:.3f} s, would raise the bound to {keep + fock:.3f} s. "
+        "The RDMs past γ̄ and Γ̄, the J/K, the store, the Coulomb vectors, "
+        "Γ's gemms and the fit's product and download are each adjoint's own."
+    )
+    lines.append("")
+    return lines, {
+        "pass_rest": [a["rest"], b["rest"]],
+        "pass": [a["total"], b["total"]],
+    }
 
 
 def acceptance(checks: dict) -> list[str]:
@@ -463,6 +620,14 @@ def acceptance(checks: dict) -> list[str]:
         lines.append(
             f"- run {k}: the named rows sum to the steps' runs within {gap:.3f} s "
             f"(the rest rows), against {SUM_BAR_S} s: {verdict}"
+        )
+    for k in (0, 1):
+        gap = abs(checks["pass_rest"][k])
+        verdict = "pass" if gap <= SUM_BAR_S else "FAIL"
+        lines.append(
+            f"- run {k}: the derivative pass's three rows sum to its "
+            f"{checks['pass'][k]:.3f} s within {gap:.3f} s (its rest row), "
+            f"against {SUM_BAR_S} s: {verdict}"
         )
     de = checks["de"]
     verdict = "pass" if de <= ENERGY_BAR else "FAIL"
