@@ -807,8 +807,9 @@ would walk. These are projected from one seed (29.06 s) and two seeds
   row. **#4856's one sweep (merged, PR 4924)**: nothing on this step. Its
   `[nac] pieces = false` coupling makes one pass, and the ledger rows
   moved within noise. **#4892's one potential sweep across the two steps
-  (PRs 4941 and 4954, open)**: pending. It is about 1.2 s on L-RSB
-  (projected from #4856's sweep) and is not taken off.
+  (merged, PR 4954)**: taken off below. It measured 0.699 → 0.332 s on
+  decapentaene's run 0, and it is about −1.2 s on L-RSB, one potential
+  sweep (projected from #4856's sweep).
 
 ### The projected step
 
@@ -835,11 +836,11 @@ own measured seconds or a measured ratio applied to one.
 | The derivative passes' prelude | 1.02 | 0.51 (p) | 0.51 (p) | #4845 |
 | The derivative pass | 39.27 | 13.42 (p) | 13.42 (p) | #4846 (group 5) |
 | The one-electron gradient, host | 5.69 | 3.85 (p) | 3.85 (p) | #4846 (group 5); #4856 within noise |
-| The host sums (`gradient`'s metric, `nac`'s one-electron) | 6.75 | 6.75 | 6.75 | #4892 pending, about −1.2 s (p), not taken |
+| The host sums (`gradient`'s metric, `nac`'s one-electron) | 6.75 | 6.75 | 5.55 (p) | #4892 (merged), one potential sweep, about −1.2 s (p) |
 | The rest rows | 0.03 | 0.03 | 0.03 | |
-| **The step** | **345.58** | **243.78 (p)** | **195.76 (p)** | |
+| **The step** | **345.58** | **243.78 (p)** | **194.56 (p)** | |
 
-**The distance to 120 s is 75.8 s (p).** The second column keeps group
+**The distance to 120 s is 74.6 s (p).** The second column keeps group
 (4)'s 0.78 s, which milestone 90 judged no port, so it is 243.8 s and not
 243.0 s. The Z-vectors' three ratios compose by multiplication, which
 assumes their savings are independent. They are not quite: a looser
@@ -850,4 +851,4 @@ class walks backwards (71.9 s, half of it the classes' reverse with no
 lever yet, #4951) are the largest row. The Z-vectors' 34.8 s and the
 right-hand sides' 27.6 s come next. The walks' open issues reach at most
 13.2 s (#4457) or 18.4 s (#4661), and their bounds overlap. With #4661's
-bound the step is about 177 s (p).
+bound the step is about 176 s (p).
