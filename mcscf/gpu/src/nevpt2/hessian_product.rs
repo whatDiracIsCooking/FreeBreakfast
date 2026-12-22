@@ -292,7 +292,7 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BUILDS, Built, Dims, Field, From, Functional, Shape, Term, capped, cut, put, read, read_write,
+    BUILDS, Built, Dims, Field, From, Functional, Shape, Term, cut, put, read, read_write,
     sc_adjoint, symmetrize, tile_of, whole,
 };
 use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
@@ -374,9 +374,8 @@ impl Functional {
     ) -> Result<(usize, usize)> {
         let (td, tp) = self.tangent_scratch(n_det)?;
         let (ad, ap) = self.adjoint_scratch(n_det)?;
-        let unfolded = unfolded_adjoint(self.counts.act, n_det);
         Ok((
-            spares_len(&Shape::of(self), n_det) + td.max(ad).max(walks.0).max(unfolded),
+            spares_len(&Shape::of(self), n_det) + td.max(ad).max(walks.0),
             tp.max(ap).max(walks.1),
         ))
     }
@@ -1151,16 +1150,6 @@ fn integrals_back(
 /// [`qd_adjoint_tangent`]'s name in its errors.
 const QD_WHO: &str = "nevpt2::qd_adjoint_tangent";
 
-/// `rdm3_adjoint`'s doubles over `a` active orbitals and `n_det`
-/// determinants with the f3 bars and no parity declared, as this module's
-/// calls make it (the moved vectors `c ± s u` hold none), at a tile capped
-/// as [`Functional::adjoint_scratch`]'s, which declares the roots' parity.
-fn unfolded_adjoint(a: usize, n_det: usize) -> usize {
-    capped(n_det, |w| {
-        rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true)
-    })
-}
-
 /// The head [`qd_adjoint_tangent`] holds over `roots` roots: each ordered
 /// pair's transition bars twice (Ē's, folded, and one direction's Ė, as
 /// the walk hands them over; dm1, dm2 and dm3 each), then
@@ -1203,9 +1192,8 @@ pub fn qd_adjoint_tangent_scratch(
 ) -> Result<(usize, usize)> {
     let (td, tp) = f.tangent_scratch(n_det)?;
     let (ad, ap) = qd_adjoint::adjoint_scratch(f, n_det, walks)?;
-    let unfolded = unfolded_adjoint(f.counts.act, n_det);
     Ok((
-        qd_held_len(&Shape::of(f), roots, n_det) + td.max(ad).max(unfolded),
+        qd_held_len(&Shape::of(f), roots, n_det) + td.max(ad),
         tp.max(ap),
     ))
 }

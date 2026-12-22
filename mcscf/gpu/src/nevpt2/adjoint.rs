@@ -407,8 +407,9 @@ impl Functional {
     /// The `(device, pinned)` doubles of scratch [`sc_adjoint`] takes over
     /// a CI vector of `n_det` determinants beside its walk's, which reuses
     /// the one scratch in turn: the most of [`Self::builders_scratch`]'s,
-    /// each term's adjoint's, `rdm3_adjoint`'s at a tile of every
-    /// determinant capped as the forward's, h2e's adjoint's, and Λ's copy
+    /// each term's adjoint's, `rdm3_adjoint`'s unfolded, as a caller may
+    /// declare no parity, at a tile of every determinant capped as the
+    /// forward's, h2e's adjoint's, and Λ's copy
     /// for its symmetrization, `n_mo²` an aux row, a batch of rows capped
     /// as the tile; and the host end's, the forward's, which holds ε's bars
     /// going up.
@@ -436,7 +437,7 @@ impl Functional {
         let m = s.m();
         let mut device = forward
             .max(capped(n_det, |w| {
-                rdm3_adjoint_scratch_len(s.a, n_det, w, self.parity(n_det), true)
+                rdm3_adjoint_scratch_len(s.a, n_det, w, Parity::None, true)
             }))
             .max(h2e_scratch(s.a))
             .max(rows(m * m, s.q) * m * m)
@@ -553,7 +554,7 @@ impl Functional {
                 rdm3_scratch_len(s.a, n_det, w, self.parity(n_det))
             }))
             .max(capped(n_det, |w| {
-                rdm3_adjoint_scratch_len(s.a, n_det, w, self.parity(n_det), true)
+                rdm3_adjoint_scratch_len(s.a, n_det, w, Parity::None, true)
             }))
             .max(m * m)
             .max(m * q)

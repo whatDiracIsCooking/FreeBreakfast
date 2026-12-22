@@ -46,11 +46,10 @@ fn phi(n: usize, n_det: usize, parity: Parity) -> usize {
 }
 
 /// The doubles `rdm3_adjoint`'s fixed regions with the f3 bars, Φ, Φ̃ and
-/// their bars, hold at `n_det` determinants of `n` orbitals of a vector
-/// declared `parity` past one determinant's: not a tile, so outside the
-/// cap.
-fn adjoint_phi(n: usize, n_det: usize, parity: Parity) -> usize {
-    rdm3_adjoint_scratch_len(n, n_det, 0, parity, true)
+/// their bars, hold at `n_det` determinants of `n` orbitals unfolded past
+/// one determinant's: not a tile, so outside the cap.
+fn adjoint_phi(n: usize, n_det: usize) -> usize {
+    rdm3_adjoint_scratch_len(n, n_det, 0, Parity::None, true)
         - rdm3_adjoint_scratch_len(n, 1, 0, Parity::None, true)
 }
 
@@ -62,9 +61,10 @@ fn choose(n: usize, k: usize) -> usize {
 /// At CAS(12,12), 924² determinants, each declaration past its tile of
 /// one determinant is under the cap (twice it for the QD adjoint, which
 /// holds the hand-off's tile and a root's own at once), beside the CI
-/// vectors it holds and `rdm3`'s Φ and Φ̃ (the adjoint's, Φ, Φ̃ and their
-/// bars), over the triangle's 924 · 925 / 2 rows of the even roots; at CAS(4,4), 36 determinants, the tile is every
-/// determinant's.
+/// vectors it holds and `rdm3`'s Φ and Φ̃, over the triangle's 924 · 925 / 2
+/// rows of the even roots, or the adjoint's Φ, Φ̃ and their bars, over
+/// every determinant, as a caller may declare no parity; at CAS(4,4), 36
+/// determinants, the tile is every determinant's.
 #[test]
 fn the_tiles_are_capped_and_a_small_vector_is_one_tile() {
     let f = lrsb(12);
@@ -79,7 +79,7 @@ fn the_tiles_are_capped_and_a_small_vector_is_one_tile() {
         builders.0 - one.0 <= CAP + held,
         "the builders' tile past the cap"
     );
-    let held = held.max(adjoint_phi(12, n_det, Parity::Even));
+    let held = held.max(adjoint_phi(12, n_det));
     let (adjoint, one) = (
         f.adjoint_scratch(n_det).unwrap(),
         f.adjoint_scratch(1).unwrap(),
@@ -113,7 +113,7 @@ fn the_tiles_are_capped_and_a_small_vector_is_one_tile() {
     );
     assert!(
         f.adjoint_scratch(n_det).unwrap().0
-            >= rdm3_adjoint_scratch_len(4, n_det, n_det, Parity::Even, true)
+            >= rdm3_adjoint_scratch_len(4, n_det, n_det, Parity::None, true)
     );
 }
 
