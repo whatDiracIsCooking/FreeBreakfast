@@ -86,6 +86,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::integrals::mo_blocks_least;
 use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants, state};
 use fb_mcscf::nevpt2::nac::{self, Pair};
@@ -475,7 +476,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                 &mut pinned,
                 &s.dims,
                 (0, w.n_core, w.n_act),
-                (s.dim(), SA3.len()),
+                (s.dim(), SA3.len(), TILE_BYTES),
                 pc,
                 |o| s.lwork(o),
             )?

@@ -27,7 +27,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
-use fb_mcscf::nevpt2::adjoint::{BMo, Functional, builders, with_tile_cap};
+use fb_mcscf::nevpt2::adjoint::{BMo, Functional, TILE_BYTES, builders};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::qd_adjoint;
 
@@ -112,6 +112,7 @@ fn the_builders_from_bs_host_end_in_row_batches_are_bs_whole_bit_for_bit() {
             },
             frozen,
             electrons: ACT,
+            tile_bytes: TILE_BYTES,
         };
         let (device, pinned) = f.builders_scratch(dim).unwrap();
         let whole = AUX * m * m;
@@ -127,7 +128,11 @@ fn the_builders_from_bs_host_end_in_row_batches_are_bs_whole_bit_for_bit() {
             let mut arrays = budget.device::<f64>(0, len);
             let vectors = part(&roots_dev, 0, n * dim);
             let mut run = |b_mo: BMo<'_>| -> (Vec<f64>, Vec<f64>) {
-                with_tile_cap(cap, || {
+                {
+                    let f = Functional {
+                        tile_bytes: cap,
+                        ..f
+                    };
                     let epsilon = match n {
                         1 => builders(
                             &gpu,
@@ -158,7 +163,7 @@ fn the_builders_from_bs_host_end_in_row_batches_are_bs_whole_bit_for_bit() {
                         .to_vec(),
                     };
                     (download(&budget, stream, &part(&arrays, 0, len)), epsilon)
-                })
+                }
             };
             let (from_gpu, eps_gpu) = run(BMo::Device(part(&b_dev, 0, whole)));
             let (from_host, eps_host) = run(BMo::Host(&b));

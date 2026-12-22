@@ -47,7 +47,7 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_mcscf::nevpt2::adjoint::{
-    Functional, builders, builders_streamed, sc_adjoint_rows, sc_adjoint_streamed, with_tile_cap,
+    Functional, TILE_BYTES, builders, builders_streamed, sc_adjoint_rows, sc_adjoint_streamed,
 };
 use fb_mcscf::nevpt2::integrals::{Counts, streamed_scratch};
 use fb_mcscf::nevpt2::qd_adjoint::{self, QdBuilt, qd_adjoint_rows, qd_adjoint_streamed};
@@ -183,6 +183,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
             },
             frozen,
             electrons: ACT,
+            tile_bytes: TILE_BYTES,
         };
         let counts = f.counts;
         let case = format!("{frozen} frozen");
@@ -194,12 +195,26 @@ fn builders_by_core_rows_are_the_resident_builders() {
         let row = (m + 2 * (VIRT + CORE)) * AUX + VIRT;
         let cap = row * size_of::<f64>();
 
-        let (ad, ap) = with_tile_cap(cap, || f.adjoint_scratch(dim)).unwrap();
-        let (sd, sp) = with_tile_cap(cap, || f.streamed_scratch(dim)).unwrap();
+        let (ad, ap) = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
+            f.adjoint_scratch(dim)
+        }
+        .unwrap();
+        let (sd, sp) = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
+            f.streamed_scratch(dim)
+        }
+        .unwrap();
         let (wd, wp) = class_energies_adjoint_scratch(&counts, WIDTH).unwrap();
         let mut scratch = budget.device::<f64>(0, ad.max(sd).max(wd).max(whole));
         let mut host = Some(budget.pinned::<f64>(0, ap.max(sp).max(wp).max(whole)));
-        let slot = with_tile_cap(cap, || streamed_scratch(&counts));
+        let slot = streamed_scratch(&counts, cap);
         assert!(
             slot < counts.lens().cv,
             "{case}: the walk's B_cv streams in runs"
@@ -227,7 +242,11 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 built.epsilon().to_vec(),
             )
         };
-        let want = with_tile_cap(cap, || {
+        let want = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
             let built = builders(
                 gpu,
                 &f,
@@ -240,8 +259,12 @@ fn builders_by_core_rows_are_the_resident_builders() {
             )
             .unwrap();
             outputs(&built)
-        });
-        let got = with_tile_cap(cap, || {
+        };
+        let got = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
             let built = builders_streamed(
                 gpu,
                 &f,
@@ -254,7 +277,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
             )
             .unwrap();
             outputs(&built)
-        });
+        };
         for (k, name) in ["h1e", "h1e_v_sr", "h1e_v_si", "h1e_v_sir"]
             .iter()
             .enumerate()
@@ -267,7 +290,11 @@ fn builders_by_core_rows_are_the_resident_builders() {
         // The reverse: Λ on the host, h̄ and y.
         let (mut h_bar, mut y) = (budget.device::<f64>(0, m * m), budget.device::<f64>(0, dim));
         let mut resident = vec![f64::NAN; whole];
-        let e_want = with_tile_cap(cap, || {
+        let e_want = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
             sc_adjoint_rows(
                 gpu,
                 &f,
@@ -292,7 +319,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 &mut host,
                 &mut scratch,
             )
-        })
+        }
         .unwrap()
         .0
         .total;
@@ -301,7 +328,11 @@ fn builders_by_core_rows_are_the_resident_builders() {
             download(&budget, stream, &part(&y, 0, dim)),
         );
         let mut streamed = vec![f64::NAN; whole];
-        let e_got = with_tile_cap(cap, || {
+        let e_got = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
             sc_adjoint_streamed(
                 gpu,
                 &f,
@@ -330,7 +361,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 ),
                 &mut scratch,
             )
-        })
+        }
         .unwrap()
         .0
         .total;
@@ -353,10 +384,22 @@ fn builders_by_core_rows_are_the_resident_builders() {
         // coupling's.
         let (n, weights) = (2, [0.6, 0.4]);
         let walk = sc_effective_hamiltonian_adjoint_scratch(&counts, WIDTH).unwrap();
-        let (qd_d, qd_p) =
-            with_tile_cap(cap, || qd_adjoint::adjoint_scratch(&f, dim, walk)).unwrap();
-        let (qs_d, qs_p) =
-            with_tile_cap(cap, || qd_adjoint::streamed_scratch(&f, n, 1, dim, walk)).unwrap();
+        let (qd_d, qd_p) = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
+            qd_adjoint::adjoint_scratch(&f, dim, walk)
+        }
+        .unwrap();
+        let (qs_d, qs_p) = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
+            qd_adjoint::streamed_scratch(&f, n, 1, dim, walk)
+        }
+        .unwrap();
         let mut scratch = budget.device::<f64>(0, qd_d.max(qs_d).max(whole));
         let mut host = Some(budget.pinned::<f64>(0, qd_p.max(qs_p).max(whole)));
         let ((len, bars_len), (slen, sbars)) = (
@@ -381,7 +424,11 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 qd.epsilon().to_vec(),
             )
         };
-        let want = with_tile_cap(cap, || {
+        let want = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
             let qd = qd_adjoint::builders(
                 gpu,
                 &f,
@@ -395,8 +442,12 @@ fn builders_by_core_rows_are_the_resident_builders() {
             )
             .unwrap();
             qd_outputs(&qd)
-        });
-        let got = with_tile_cap(cap, || {
+        };
+        let got = {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
             let qd = qd_adjoint::builders_streamed(
                 gpu,
                 &f,
@@ -410,7 +461,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
             )
             .unwrap();
             qd_outputs(&qd)
-        });
+        };
         let case = format!("two roots, {frozen} frozen");
         for (k, name) in ["h1e", "h1e_v_sr", "h1e_v_si", "h1e_v_sir"]
             .iter()
@@ -427,7 +478,11 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 budget.device::<f64>(0, n * dim),
             );
             let mut resident = vec![f64::NAN; whole];
-            let want_qd = with_tile_cap(cap, || {
+            let want_qd = {
+                let f = Functional {
+                    tile_bytes: cap,
+                    ..f
+                };
                 qd_adjoint_rows(
                     gpu,
                     &f,
@@ -455,14 +510,18 @@ fn builders_by_core_rows_are_the_resident_builders() {
                     &mut host,
                     &mut scratch,
                 )
-            })
+            }
             .unwrap();
             let want = (
                 download(&budget, stream, &part(&h_bar, 0, m * m)),
                 download(&budget, stream, &part(&y, 0, n * dim)),
             );
             let mut streamed = vec![f64::NAN; whole];
-            let got_qd = with_tile_cap(cap, || {
+            let got_qd = {
+                let f = Functional {
+                    tile_bytes: cap,
+                    ..f
+                };
                 qd_adjoint_streamed(
                     gpu,
                     &f,
@@ -494,7 +553,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                     ),
                     &mut scratch,
                 )
-            })
+            }
             .unwrap();
             let totals = |e: &[fb_mcscf::nevpt2::sc::ClassEnergies]| -> Vec<f64> {
                 e.iter().map(|c| c.total).collect()

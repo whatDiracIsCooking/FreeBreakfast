@@ -50,6 +50,7 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::integrals::{Counts, mo_blocks_least};
 use fb_mcscf::nevpt2::state::{self, QdResults, Results};
 use fb_mcscf::{casci, solve};
@@ -600,7 +601,7 @@ impl Step<Run> for Nevpt2S {
                 &mut pinned,
                 &s.dims,
                 (v.frozen, nc, a),
-                (dim, roots),
+                (dim, roots, TILE_BYTES),
                 v.pc,
                 |o| s.lwork(o),
             )?;

@@ -103,7 +103,7 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
-use fb_mcscf::nevpt2::adjoint::{Functional, builders};
+use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES, builders};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::tangent::{
     Outputs, QdOutputs, builders_tangent, qd_builders_tangent, qd_outputs_len,
@@ -364,6 +364,7 @@ fn functional(dims: &EriDims, r: &Reference) -> Functional {
         },
         frozen: 0,
         electrons: ELECTRONS.0 + ELECTRONS.1,
+        tile_bytes: TILE_BYTES,
     }
 }
 

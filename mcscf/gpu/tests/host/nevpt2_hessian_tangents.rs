@@ -12,7 +12,7 @@
 #![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::error_handling::ErrorKind;
-use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::hessian_tangents::{Degenerate, kappa_oo, theta};
 use fb_mcscf::nevpt2::integrals::Counts;
 
@@ -25,6 +25,7 @@ const F: Functional = Functional {
     },
     frozen: 0,
     electrons: 2,
+    tile_bytes: TILE_BYTES,
 };
 /// The coordinate the model is along.
 const X: usize = 7;

@@ -33,7 +33,6 @@ use crate::common;
 use common::qd_point::{OnCard, Point, bar_buffers, download, ledger, load, upload};
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, PartMut, part, part_mut, syevd_lwork};
-use fb_mcscf::nevpt2::adjoint::with_tile_cap;
 use fb_mcscf::nevpt2::integrals::{
     BlockSource, Counts, HostBlock, LambdaTarget, Streamed, streamed_scratch,
 };
@@ -122,7 +121,7 @@ struct Staging {
 
 impl Staging {
     fn new(budget: &Budget<'_>, c: &Counts) -> Staging {
-        let len = with_tile_cap(1, || streamed_scratch(c));
+        let len = streamed_scratch(c, 1);
         assert!(len < c.lens().cv, "the slot holds less than B_cv");
         Staging {
             slots: [budget.device::<f64>(0, len), budget.device::<f64>(0, len)],
@@ -379,8 +378,8 @@ fn every_walk_over_streamed_cv_and_vc_is_the_resident_walk() {
         let data = end_data(&budget, &gpu, &p, &card, end);
         let source = staging.source(&card, host_blocks(&c, end, &data));
         let (run_cv, run_vc) = (
-            with_tile_cap(1, || streamed_scratch(&c)) / (c.virt * c.aux),
-            with_tile_cap(1, || streamed_scratch(&c)) / (c.core * c.aux),
+            streamed_scratch(&c, 1) / (c.virt * c.aux),
+            streamed_scratch(&c, 1) / (c.core * c.aux),
         );
         assert!(
             c.core.div_ceil(run_cv) >= 3 && c.virt.div_ceil(run_vc) >= 3,

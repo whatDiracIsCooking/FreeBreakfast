@@ -225,7 +225,7 @@ fn work_len(f: &Functional, n_det: usize) -> Result<usize> {
     let mut work = f
         .builders_scratch(n_det)?
         .0
-        .max(capped(n_det, |w| {
+        .max(capped(f.tile_bytes, n_det, |w| {
             rdm3_scratch_len(s.a, n_det, w, Parity::None)
         }))
         .max(einsum_scratch(H2E, &[aa.s(), aa.s()], &[s.a; 4])?);
@@ -246,13 +246,14 @@ impl Functional {
     /// block, `n_core²`, and its virtual block, `n_virt²`.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
     ///     frozen: 0,
     ///     electrons: 4,
+    ///     tile_bytes: TILE_BYTES,
     /// };
     /// assert_eq!(f.outputs_len(), f.arrays_len() + 2 * 2 + 5 * 5);
     /// ```
@@ -267,18 +268,19 @@ impl Functional {
     /// `2 n_aux n_virt²`, the RDM tangents' second triple, `3 n_act⁶`,
     /// `trans_rdm3`'s dm1 and dm2 and the moved vector, beside the most of
     /// [`Self::builders_scratch`]'s, `rdm3`'s at a tile of every
-    /// determinant capped at 256 MiB but never under one determinant's,
+    /// determinant capped at `tile_bytes` but never under one determinant's,
     /// h2e's product rule's and f's terms'; and the host end, the
     /// builders'.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
     ///     frozen: 0,
     ///     electrons: 4,
+    ///     tile_bytes: TILE_BYTES,
     /// };
     /// let (device, pinned) = f.tangent_scratch(36).unwrap();
     /// assert!(device >= f.builders_scratch(36).unwrap().0 + 3 * 4usize.pow(6));
@@ -570,11 +572,11 @@ fn dm3_tangent(
     (ket, ket_dot): (Part<'_, f64>, Part<'_, f64>),
     out: &mut PartMut<'_, f64>,
     spare: &mut Spare<'_>,
-    work: &mut PartMut<'_, f64>,
+    (work, cap): (&mut PartMut<'_, f64>, usize),
 ) -> Status {
     let (mut e1, _) = split_at_mut(&mut spare.more, a.pow(6));
     let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a * a);
-    let mut tile = tile_of(work, ket.len(), |w| {
+    let mut tile = tile_of(cap, work, ket.len(), |w| {
         rdm3_scratch_len(a, ket.len(), w, Parity::None)
     });
     trans_rdm3(
@@ -613,14 +615,14 @@ fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     [dm3_t, f3ca_t, f3ac_t]: [&mut PartMut<'_, f64>; 3],
     spare: &mut Spare<'_>,
     host: &mut Option<H>,
-    work: &mut PartMut<'_, f64>,
+    (work, cap): (&mut PartMut<'_, f64>, usize),
 ) -> Status {
-    dm3_tangent(gpu, (sets, a), (c, cd), (c, cd), dm3_t, spare, work)?;
+    dm3_tangent(gpu, (sets, a), (c, cd), (c, cd), dm3_t, spare, (work, cap))?;
     let a6 = a.pow(6);
     let (mut e1, mut rest) = split_at_mut(&mut spare.more, a6);
     let (mut e2, mut e3) = split_at_mut(&mut rest, a6);
     let (moved, norm) = (&mut spare.moved, &mut spare.norm);
-    let mut tile = tile_of(work, c.len(), |w| {
+    let mut tile = tile_of(cap, work, c.len(), |w| {
         rdm3_scratch_len(a, c.len(), w, Parity::None)
     });
     gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, norm)?;
@@ -956,7 +958,7 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
                 [dm3_t, f3ca_t, f3ac_t],
                 &mut spare,
                 host,
-                &mut work,
+                (&mut work, f.tile_bytes),
             )?;
         }
         table_tangent(gpu, (&s, f), &get, &hd, (&mut runs, true), &mut work)?;
@@ -1012,7 +1014,7 @@ fn outputs<'a>(
 /// block, `n_virt²`.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::qd_adjoint::arrays_len;
 /// use fb_mcscf::nevpt2::tangent::qd_outputs_len;
@@ -1021,6 +1023,7 @@ fn outputs<'a>(
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
 ///     frozen: 0,
 ///     electrons: 4,
+///     tile_bytes: TILE_BYTES,
 /// };
 /// assert_eq!(qd_outputs_len(&f, 2), arrays_len(&f, 2).0 + 2 * 2 + 5 * 5);
 /// assert_eq!(qd_outputs_len(&f, 1) - f.outputs_len(), arrays_len(&f, 1).0 - f.arrays_len());
@@ -1255,7 +1258,7 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
                 [&mut dm3, &mut f3ca, &mut f3ac],
                 &mut spare,
                 host,
-                &mut work,
+                (&mut work, f.tile_bytes),
             )?;
             traces(
                 gpu,
@@ -1288,7 +1291,7 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
                     (c(ket), cd(ket)),
                     &mut dm3,
                     &mut spare,
-                    &mut work,
+                    (&mut work, f.tile_bytes),
                 )?;
             }
             traces(

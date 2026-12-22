@@ -43,8 +43,9 @@
 //! 1 GiB of each kind and never under one row's. `rdm3` and QD's
 //! `trans_rdm3` tile the determinants in its front, which they leave
 //! before a walk begins, at the widest tile under the gradient path's
-//! tile cap (`adjoint::capped`, 256 MiB): one cap governs every `rdm3`
-//! call of the step, and the walk's span is the larger of the two.
+//! tile cap (`[nevpt2] tile_mib`, `adjoint::TILE_BYTES` unset): one cap
+//! governs every `rdm3` call of the step, and the walk's span is the
+//! larger of the two.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -98,6 +99,9 @@ struct Shape {
     dim: usize,
     /// The roots.
     roots: usize,
+    /// The tile cap in bytes, `rdm3`'s and `trans_rdm3`'s and the
+    /// streamed blocks' slots'.
+    tile: usize,
 }
 
 impl Shape {
@@ -206,8 +210,9 @@ struct UniformSpans {
 
 impl Spans {
     /// The tenants after what `device` and `pinned` already hold, for the
-    /// `roots` roots of CI vectors of `dim` determinants (the full layout)
-    /// over `n_core` core, the lowest `n_frozen` of them frozen, and
+    /// `roots` roots of CI vectors of `dim` determinants (the full layout),
+    /// their RDMs' tiles and the streamed blocks' slots under the tile cap
+    /// of `tile` bytes, over `n_core` core, the lowest `n_frozen` of them frozen, and
     /// `n_act` active orbitals of the manager of `dims`, every AO an
     /// orbital (the module's "The frozen core"); PC's walks where `pc`, else SC's;
     /// `lwork` is `syevd`'s work at an order. On gpu0: the active-space
@@ -233,7 +238,7 @@ impl Spans {
         pinned: &mut Layout,
         dims: &EriDims,
         (n_frozen, n_core, n_act): (usize, usize, usize),
-        (dim, roots): (usize, usize),
+        (dim, roots, tile): (usize, usize, usize),
         pc: bool,
         mut lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Spans> {
@@ -246,6 +251,7 @@ impl Spans {
             v: dims.n_ao - n_core - n_act,
             dim,
             roots,
+            tile,
         };
         let (n, q, nc, a, v) = (s.n, s.q, s.nc, s.a, s.v);
         let (m, a2, a4, a6) = (n, a * a, a.pow(4), a.pow(6));
@@ -269,7 +275,7 @@ impl Spans {
         let (t, fi) = (device.span(m * m), device.span(m * m));
         let lens = counts.lens();
         let blocks = [lens.aa, lens.ca, lens.va].map(|len| device.span(len));
-        let stage = streamed_scratch(&counts);
+        let stage = streamed_scratch(&counts, tile);
         let slots = [device.span(stage), device.span(stage)];
         let (mo_device, mo_pinned) = mo_blocks_scratch(&counts);
         let mo = device.span(mo_device);
@@ -294,7 +300,7 @@ impl Spans {
         let dm3 = [device.span(a6), device.span(a6), device.span(a6)];
         let delta = device.span(a2);
         let (walk_device, walk_pinned) = walk(&counts, pc, &mut lwork)?;
-        let tile = capped(s.dim, |w| rdm3_scratch_len(a, s.dim, w, Parity::None));
+        let tile = capped(tile, s.dim, |w| rdm3_scratch_len(a, s.dim, w, Parity::None));
         // At least dm3's reversal's a⁶ temporary too.
         let walk = device.span(walk_device.max(tile).max(a6));
         let walk_info = device.span(1);
@@ -699,6 +705,7 @@ impl Tenants<'_> {
             v,
             dim,
             roots,
+            tile,
             ..
         } = me.shape;
         let m = n;
@@ -969,7 +976,7 @@ impl Tenants<'_> {
                 dm3_r,
                 f3ca_r,
                 f3ac_r,
-                &mut tile_of(&mut walk, dim, |w| {
+                &mut tile_of(tile, &mut walk, dim, |w| {
                     rdm3_scratch_len(a, dim, w, reference.parity)
                 }),
             )?;
@@ -1104,7 +1111,7 @@ impl Tenants<'_> {
                         &eri,
                         (d1, d2, d3),
                         (ca, ac),
-                        &mut tile_of(&mut walk, dim, |w| {
+                        &mut tile_of(tile, &mut walk, dim, |w| {
                             rdm3_scratch_len(a, dim, w, reference.parity)
                         }),
                     )?;
@@ -1222,7 +1229,7 @@ impl Tenants<'_> {
                         (&vector(i), &vector(j)),
                         (reference.parity, reference.parity),
                         (d1, d2, d3),
-                        &mut tile_of(&mut walk, dim, |w| {
+                        &mut tile_of(tile, &mut walk, dim, |w| {
                             rdm3_scratch_len(a, dim, w, reference.parity)
                         }),
                     )?;

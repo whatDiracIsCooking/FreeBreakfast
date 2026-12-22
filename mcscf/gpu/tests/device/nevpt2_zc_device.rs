@@ -80,7 +80,7 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::canonical;
-use fb_mcscf::nevpt2::adjoint::{BMo, Functional, orbital_source, with_tile_cap};
+use fb_mcscf::nevpt2::adjoint::{BMo, Functional, TILE_BYTES, orbital_source};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
 
@@ -319,6 +319,7 @@ fn functional(dims: &EriDims, r: &Reference) -> Functional {
         },
         frozen: 0,
         electrons: ELECTRONS.0 + ELECTRONS.1,
+        tile_bytes: TILE_BYTES,
     }
 }
 
@@ -948,7 +949,11 @@ fn adjoint_at(
             (&mut out.staging, work),
             &mut out.scratch,
         ),
-        Some((cap, from_host)) => with_tile_cap(cap, || {
+        Some((cap, from_host)) => {
+            let f = Functional {
+                tile_bytes: cap,
+                ..f
+            };
             let b_mo = match from_host {
                 true => BMo::Host(&b[..q * m * m]),
                 false => BMo::Device(integrals.1),
@@ -964,7 +969,7 @@ fn adjoint_at(
                 (&mut out.staging, work),
                 &mut out.scratch,
             )
-        }),
+        }
     }
 }
 

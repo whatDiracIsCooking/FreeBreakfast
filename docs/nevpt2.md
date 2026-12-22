@@ -481,11 +481,11 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 
 | Held on gpu0 | Size |
 |---|---|
-| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act), n_core the correlated core: B_aa, B_ca and B_va whole. B_cv and B_vc stay on the pinned host end the transform leaves B_cv on (n_aux n_core n_virt, pinned). The walks stream them through two slots, a run of X's rows and a tile of Y's at a time; the two slots are together the 256 MiB tile cap, and each holds its block whole where the block is under half of it (`fb_mcscf::nevpt2::integrals::Streamed`) |
+| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act), n_core the correlated core: B_aa, B_ca and B_va whole. B_cv and B_vc stay on the pinned host end the transform leaves B_cv on (n_aux n_core n_virt, pinned). The walks stream them through two slots, a run of X's rows and a tile of Y's at a time; the two slots are together the tile cap (`tile_mib`), and each holds its block whole where the block is under half of it (`fb_mcscf::nevpt2::integrals::Streamed`) |
 | h2e | n_act⁴ |
 | The one-electron blocks, F, R and C_r | a few n_mo² and n_ao n_mo, and the canonicalization's `syevd` work |
 | dm1, dm2; dm3, f3ca, f3ac | n_act², n_act⁴; n_act⁶ each |
-| `rdm3`'s scratch | 2 n_act² r + 2 n_act² C(n_act, ⌊n_act/2⌋) + 3 n_act² P + n_act² + 2 n_act⁴ + width (3 n_act² + P), P = n_act² (n_act² + 1) / 2 the pair wedge's rows: Φ and Φ̃ of r rows, the spin-swap triangle's m (m + 1) / 2 over n_det = m² where the roots are even (N_α = N_β, `Reference::parity_of`) and every determinant's elsewhere, the pair indices, Out, dm1, dm2 and fdm2 fixed (0.95 GiB at CAS(12,12) folded, 1.87 GiB not), then the tile, width the widest tile of determinants under the gradient path's 256 MiB tile cap (`fb_mcscf::nevpt2::adjoint`'s, [`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"), never under one determinant, at most every one: 6 271 determinants at CAS(10,10), 3 086 at CAS(12,12). It is the front of the class walk's scratch, which `rdm3` leaves before a walk begins, so the walk's span is the larger of the two; QD's `trans_rdm3` tiles there too, and one cap governs every `rdm3` call of the step |
+| `rdm3`'s scratch | 2 n_act² r + 2 n_act² C(n_act, ⌊n_act/2⌋) + 3 n_act² P + n_act² + 2 n_act⁴ + width (3 n_act² + P), P = n_act² (n_act² + 1) / 2 the pair wedge's rows: Φ and Φ̃ of r rows, the spin-swap triangle's m (m + 1) / 2 over n_det = m² where the roots are even (N_α = N_β, `Reference::parity_of`) and every determinant's elsewhere, the pair indices, Out, dm1, dm2 and fdm2 fixed (0.95 GiB at CAS(12,12) folded, 1.87 GiB not), then the tile, width the widest tile of determinants under the tile cap (`tile_mib`, [`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"), never under one determinant, at most every one: 6 271 determinants at CAS(10,10), 3 086 at CAS(12,12). It is the front of the class walk's scratch, which `rdm3` leaves before a walk begins, so the walk's span is the larger of the two; QD's `trans_rdm3` tiles there too, and one cap governs every `rdm3` call of the step |
 | The intermediates | n_act⁶ at most two at once, and their n_act⁴ |
 | A class's walk | its slabs at its width (two for Sir and Srsi), the gemm's product and the tables; Srsi's whole (v, v, c) tables |
 | PC's solve | d × d S, K, V, X, U and T, d at most n_act³, through its class's walk |
@@ -510,6 +510,7 @@ what is left of a cap ([`memory.md`](memory.md), "Adaptive widths").
 | `quasi_degenerate` | `false` | The QD-NEVPT2 effective Hamiltonian of the reference's roots, over a `[casscf]` of two or more roots |
 | `perturbers` | `"state_specific"` | QD's perturber space: `"state_specific"`, each root's own, or `"uniform"`, one for every root ("The uniform perturber space") |
 | `frozen_core` | `false` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config"): `true` the chemical core, `false` none, a count the lowest that many core orbitals |
+| `tile_mib` | 256 | The tile cap in MiB of every NEVPT2 step's RDM tiles, aux batches and streamed slots ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"); a card's measured value is set here |
 
 Setup refuses, before anything is allocated: `[eri] mode =
 "conventional"`, `Unsupported` naming the key, when the config is read
@@ -519,7 +520,7 @@ keys, or over fewer than two roots; `perturbers = "uniform"` with
 `contraction = "sc"` or without `quasi_degenerate`, naming both keys,
 and beside `[gradient]`, `[nac]` or `[hessian]`, `Unsupported` naming
 the table and the key; an unknown `perturbers`; a `frozen_core` past the
-reference's core; and an unknown key.
+reference's core; a `tile_mib` of zero; and an unknown key.
 
 ## What a run writes
 

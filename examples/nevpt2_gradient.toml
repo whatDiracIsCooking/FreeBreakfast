@@ -26,6 +26,7 @@ conv_tol_grad = 1e-8   # the Lagrangian's orbital gradient is the CASSCF's: tigh
 
 [nevpt2]               # the run's method; with [gradient] no nevpt2 energy step runs
 contraction = "sc"
+tile_mib = 256         # the RDM tiles' and aux batches' cap in MiB, the default; a card's measured value goes here
 
 [gradient]             # the NEVPT2 gradient's response; root other than 0 is refused here
 

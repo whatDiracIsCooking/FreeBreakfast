@@ -103,7 +103,7 @@ use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 use std::collections::BTreeMap;
 
 use fb_mcscf::nevpt2::adjoint::{
-    Functional, builders, orbital_source, sc_adjoint, sc_energy, with_tile_cap,
+    Functional, TILE_BYTES, builders, orbital_source, sc_adjoint, sc_energy,
 };
 use fb_mcscf::nevpt2::integrals::{
     Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
@@ -334,6 +334,7 @@ fn functional(dims: &EriDims, r: &Reference, frozen: usize) -> Functional {
         },
         frozen,
         electrons: ELECTRONS.0 + ELECTRONS.1,
+        tile_bytes: TILE_BYTES,
     }
 }
 
@@ -1202,7 +1203,11 @@ impl Step<Run> for Probe {
             });
             // The orbital source again over the same h̄ and Λ, Λ down in
             // batches of its columns under the cap, and X's bar.
-            with_tile_cap(TILE_CAP, || {
+            {
+                let f = Functional {
+                    tile_bytes: TILE_CAP,
+                    ..f
+                };
                 orbital_source(
                     manager,
                     (&s.dims, &s.basis),
@@ -1221,13 +1226,17 @@ impl Step<Run> for Probe {
                     &mut out.staging,
                     &mut out.scratch,
                 )
-            })?;
+            }?;
             let x_batched = download(held, &out.x, m2, &mut out.staging)?;
             let whole_lambda = &out.adjoints.last().expect("pushed").lambda;
             let x_bar = source_bar(&s.dims, &s.basis, &b_rows, &r.c, whole_lambda);
             // Again under a cap of seven determinants' adjoint tile.
             let gpu = held.gpu(0);
-            let (energies, _) = with_tile_cap(TILE_CAP, || {
+            let (energies, _) = {
+                let f = Functional {
+                    tile_bytes: TILE_CAP,
+                    ..f
+                };
                 sc_adjoint(
                     gpu,
                     &f,
@@ -1259,7 +1268,7 @@ impl Step<Run> for Probe {
                     &mut out.staging,
                     &mut out.scratch,
                 )
-            })?;
+            }?;
             out.tiled.push(Tiled {
                 x: x_batched,
                 x_bar,

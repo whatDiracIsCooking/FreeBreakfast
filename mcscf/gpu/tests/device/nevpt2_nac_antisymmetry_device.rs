@@ -74,6 +74,7 @@ use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::nac::Combination;
+use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::integrals::mo_blocks_least;
 use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::nevpt2::nac::{
@@ -267,7 +268,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             &mut pinned,
             &s.dims,
             (0, nc, a),
-            (dim, nr),
+            (dim, nr, TILE_BYTES),
             s.extra == Contraction::Pc,
             |o| s.lwork(o),
         )?

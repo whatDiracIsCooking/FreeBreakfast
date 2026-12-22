@@ -43,7 +43,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
-use fb_mcscf::nevpt2::adjoint::{Functional, sc_adjoint, sc_adjoint_rows, with_tile_cap};
+use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES, sc_adjoint, sc_adjoint_rows};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::qd_adjoint::{self, qd_adjoint, qd_adjoint_rows};
 use fb_mcscf::nevpt2::sc::Batch;
@@ -190,6 +190,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
             },
             frozen,
             electrons: ACT,
+            tile_bytes: TILE_BYTES,
         };
         let counts = f.counts;
         let integrals = (part(&h_dev, 0, m * m), part(&b_dev, 0, whole));
@@ -198,7 +199,14 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
         // One root, SC's eight classes.
         {
             let case = format!("one root, {frozen} frozen");
-            let (ad, ap) = with_tile_cap(cap, || f.adjoint_scratch(dim)).unwrap();
+            let (ad, ap) = {
+                let f = Functional {
+                    tile_bytes: cap,
+                    ..f
+                };
+                f.adjoint_scratch(dim)
+            }
+            .unwrap();
             let (wd, wp) = class_energies_adjoint_scratch(&counts, WIDTH).unwrap();
             let mut scratch = budget.device::<f64>(0, ad.max(wd).max(whole));
             let mut host = Some(budget.pinned::<f64>(0, ap.max(wp).max(whole)));
@@ -209,7 +217,11 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
             let mut lambda = budget.device::<f64>(0, whole);
             let vector = part(&roots_dev, 0, dim);
             let gpu = &*gpu;
-            with_tile_cap(cap, || {
+            {
+                let f = Functional {
+                    tile_bytes: cap,
+                    ..f
+                };
                 sc_adjoint(
                     gpu,
                     &f,
@@ -234,7 +246,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                     &mut host,
                     &mut scratch,
                 )
-            })
+            }
             .unwrap();
             let want = (
                 download(&budget, stream, &part(&lambda, 0, whole)),
@@ -242,7 +254,11 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                 download(&budget, stream, &part(&y, 0, dim)),
             );
             let mut on_host = vec![f64::NAN; whole];
-            with_tile_cap(cap, || {
+            {
+                let f = Functional {
+                    tile_bytes: cap,
+                    ..f
+                };
                 sc_adjoint_rows(
                     gpu,
                     &f,
@@ -267,7 +283,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                     &mut host,
                     &mut scratch,
                 )
-            })
+            }
             .unwrap();
             same(&case, "Λ", &want.0, &on_host);
             exactly_symmetric(&case, &on_host, m);
@@ -291,8 +307,14 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
             let n = 2;
             let weights = [0.5, 0.5];
             let walk = sc_effective_hamiltonian_adjoint_scratch(&counts, WIDTH).unwrap();
-            let (ad, ap) =
-                with_tile_cap(cap, || qd_adjoint::adjoint_scratch(&f, dim, walk)).unwrap();
+            let (ad, ap) = {
+                let f = Functional {
+                    tile_bytes: cap,
+                    ..f
+                };
+                qd_adjoint::adjoint_scratch(&f, dim, walk)
+            }
+            .unwrap();
             let mut scratch = budget.device::<f64>(0, ad.max(whole));
             let mut host = Some(budget.pinned::<f64>(0, ap.max(whole)));
             let (arrays_len, bars_len) = qd_adjoint::arrays_len(&f, n);
@@ -307,7 +329,11 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
             let mut lambda = budget.device::<f64>(0, whole);
             let vectors = part(&roots_dev, 0, n * dim);
             let gpu = &*gpu;
-            with_tile_cap(cap, || {
+            {
+                let f = Functional {
+                    tile_bytes: cap,
+                    ..f
+                };
                 qd_adjoint(
                     gpu,
                     &f,
@@ -335,7 +361,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                     &mut host,
                     &mut scratch,
                 )
-            })
+            }
             .unwrap();
             let want = (
                 download(&budget, stream, &part(&lambda, 0, whole)),
@@ -343,7 +369,11 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                 download(&budget, stream, &part(&y, 0, n * dim)),
             );
             let mut on_host = vec![f64::NAN; whole];
-            with_tile_cap(cap, || {
+            {
+                let f = Functional {
+                    tile_bytes: cap,
+                    ..f
+                };
                 qd_adjoint_rows(
                     gpu,
                     &f,
@@ -371,7 +401,7 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                     &mut host,
                     &mut scratch,
                 )
-            })
+            }
             .unwrap();
             same(&case, "Λ", &want.0, &on_host);
             exactly_symmetric(&case, &on_host, m);

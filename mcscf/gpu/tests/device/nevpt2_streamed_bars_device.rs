@@ -45,7 +45,7 @@ use crate::common;
 use common::qd_point::{OnCard, Point, bar_buffers, download, ledger, load, upload};
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut, syevd_lwork};
-use fb_mcscf::nevpt2::adjoint::with_tile_cap;
+use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::integrals::{
     BlockSource, Counts, ExtBlock, HostBlock, LambdaTarget, MoBlocks, Streamed, StreamedBars,
     h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab_adjoint, streamed_scratch,
@@ -303,7 +303,7 @@ fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs() {
     let on = (&c, &p, &card);
 
     // One slot a block, over the resident blocks.
-    let whole_len = streamed_scratch(&c);
+    let whole_len = streamed_scratch(&c, TILE_BYTES);
     assert_eq!(whole_len, c.lens().cv, "a slot holds B_cv whole");
     let mut one = Staging::new(&budget, whole_len);
     for which in [Walk::Sc, Walk::Pc, Walk::H2e] {
@@ -315,7 +315,7 @@ fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs() {
     }
 
     // Three runs or more a block, over a source of the same slots.
-    let len = with_tile_cap(1, || streamed_scratch(&c));
+    let len = streamed_scratch(&c, 1);
     let (run_cv, run_vc) = (len / (c.virt * c.aux), len / (c.core * c.aux));
     assert!(
         c.core.div_ceil(run_cv) >= 3 && c.virt.div_ceil(run_vc) >= 3,
@@ -362,7 +362,7 @@ fn a_run_wider_than_its_slot_is_refused_naming_the_cap() {
     let gpu = gpu.lock().unwrap();
     let (c, p) = load(CASE);
     let card = OnCard::new(&budget, gpu.stream(), &c, &p);
-    let len = with_tile_cap(1, || streamed_scratch(&c));
+    let len = streamed_scratch(&c, 1);
     assert!(
         len / (c.virt * c.aux) < c.core,
         "the slot holds less than B_cv"
@@ -403,7 +403,7 @@ fn a_run_wider_than_its_slot_is_refused_naming_the_cap() {
     .to_string();
     eprintln!("refused: {err}");
     assert!(
-        err.contains("past its slot") && err.contains("tile cap (TILE_BYTES"),
+        err.contains("past its slot") && err.contains("tile cap ([nevpt2] tile_mib"),
         "the refusal names the slot and the cap: {err}"
     );
 }

@@ -58,7 +58,7 @@ use fb_mcscf::canonical;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
-use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
@@ -223,6 +223,7 @@ impl<E> Shared<E> {
             },
             frozen: 0,
             electrons: w.electrons.0 + w.electrons.1,
+            tile_bytes: TILE_BYTES,
         }
     }
 

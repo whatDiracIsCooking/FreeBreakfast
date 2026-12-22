@@ -505,7 +505,8 @@ impl Run {
 /// "What it holds"). One with `[scf.response] kept_pair_threshold` names
 /// the key and each GPU's bytes of the kept exchange's blocks at
 /// `max_kept_pairs` pairs or the all-pairs bound (`docs/hessian.md`, "The
-/// kept exchange").
+/// kept exchange"). One under `[nevpt2]` names `[nevpt2] tile_mib` and its
+/// value (`docs/nevpt2.md`, "Config").
 ///
 /// A dry budget over [`Backing::Dry`] touches no device:
 ///
@@ -564,6 +565,10 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
         if over_a_cap && let Some(kept) = steps::hessian_response::kept_beside_the_cap(bus.shared())
         {
             error = error.with_context(kept);
+        }
+        if over_a_cap && let Some(tile) = steps::nevpt2::options::tile_beside_the_cap(bus.shared())
+        {
+            error = error.with_context(tile);
         }
         error
     })?;
