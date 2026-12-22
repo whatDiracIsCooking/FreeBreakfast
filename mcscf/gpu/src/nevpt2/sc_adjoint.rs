@@ -379,6 +379,47 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     batch: Batch,
     seed: Seed<'_>,
     bars: &mut EnergyBars<'_>,
+    lambda: impl LambdaTarget,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergy> {
+    let kept = !matches!(seed, Seed::Fixed { .. });
+    let mut amplitudes = vec![0.0; usize::from(kept) * perturbers(class, counts)];
+    let mut energy = reverse_into(
+        gpu,
+        class,
+        counts,
+        blocks,
+        (inputs, &mut amplitudes),
+        batch,
+        seed,
+        bars,
+        lambda,
+        host,
+        scratch,
+    )?;
+    energy.amplitudes = amplitudes;
+    Ok(energy)
+}
+
+/// [`reverse`] with the amplitudes (a transition entry's packed norms)
+/// written into `amplitudes`, the class's [`perturbers`] long or empty and
+/// then not written, and none in the energy it returns. Its errors are
+/// [`reverse`]'s, and `InvalidConfig` for `amplitudes` neither.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_adjoint's and the seed"
+)]
+#[track_caller]
+pub(super) fn reverse_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    (inputs, amplitudes): (&EnergyInputs<'_>, &mut [f64]),
+    batch: Batch,
+    seed: Seed<'_>,
+    bars: &mut EnergyBars<'_>,
     mut lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -387,14 +428,12 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         std::slice::from_mut(bars),
         std::slice::from_mut(&mut lambda),
     );
-    let kept = !matches!(seed, Seed::Fixed { .. });
-    let mut amplitudes = vec![0.0; usize::from(kept) * perturbers(class, counts)];
     let mut got = run(
         gpu,
         class,
         counts,
         blocks,
-        (inputs, &mut amplitudes),
+        (inputs, amplitudes, Default::default()),
         batch,
         &[seed],
         bars,
@@ -402,9 +441,7 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         host,
         scratch,
     )?;
-    let mut energy = got.swap_remove(0).0;
-    energy.amplitudes = amplitudes;
-    Ok(energy)
+    Ok(got.swap_remove(0).0)
 }
 
 /// [`reverse`] over `seeds`, one walk: each seed's bars added onto its own
@@ -443,7 +480,7 @@ where
             "nevpt2 {class:?} reverse: fixed multipliers are one seed's, `fixed`'s"
         )));
     }
-    let entry = (inputs, &mut [][..]);
+    let entry = (inputs, &mut [][..], Default::default());
     let got = run(
         gpu, class, counts, blocks, entry, batch, seeds, bars, lambdas, host, scratch,
     )?;
@@ -452,11 +489,14 @@ where
 
 /// [`reverse`] of any class but Sijrs at the fixed multipliers `seed`
 /// ([`Seed::Fixed`]), and what its finish read. Its errors are
-/// [`class_energy_adjoint`]'s, and `InvalidConfig` for Sijrs or another
-/// seed.
+/// [`fixed_into`]'s.
 #[allow(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seed"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the report it hands back, three doubles a perturber"
 )]
 #[track_caller]
 pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -468,14 +508,68 @@ pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     batch: Batch,
     seed: Seed<'_>,
     bars: &mut EnergyBars<'_>,
-    mut lambda: impl LambdaTarget,
+    lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Report> {
+    let count = perturbers(class, counts);
+    let (mut norm, mut h, mut delta) = (vec![0.0; count], vec![0.0; count], vec![0.0; count]);
+    let eta = fixed_into(
+        gpu,
+        class,
+        counts,
+        blocks,
+        (inputs, [&mut norm, &mut h, &mut delta]),
+        batch,
+        seed,
+        bars,
+        lambda,
+        host,
+        scratch,
+    )?;
+    Ok(Report {
+        norm,
+        h,
+        delta,
+        eta,
+    })
+}
+
+/// [`fixed`] with what its finish read written into `read`, each
+/// perturber's packed N, H and Δ, each row the class's [`perturbers`]
+/// long, and a one-function class's ⟨X, Y⟩ and ⟨Y, Y⟩ returned (none for
+/// any other class). Its errors are [`class_energy_adjoint`]'s, and
+/// `InvalidConfig` for Sijrs, another seed, or a row of `read` another
+/// length.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy_adjoint's and the seed"
+)]
+#[track_caller]
+pub(super) fn fixed_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    (inputs, read): (&EnergyInputs<'_>, [&mut [f64]; 3]),
+    batch: Batch,
+    seed: Seed<'_>,
+    bars: &mut EnergyBars<'_>,
+    mut lambda: impl LambdaTarget,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Option<(f64, f64)>> {
     if class == Class::Sijrs || !matches!(seed, Seed::Fixed { .. }) {
         return Err(Error::config(format!(
             "nevpt2 {class:?} reverse: fixed multipliers are any class's but Sijrs's, under a \
              fixed seed"
+        )));
+    }
+    let count = perturbers(class, counts);
+    if let Some(row) = read.iter().find(|r| r.len() != count) {
+        return Err(Error::config(format!(
+            "nevpt2 {class:?} reverse: its {count} perturbers' reads are given {} doubles a row",
+            row.len()
         )));
     }
     let (bars, lambda) = (
@@ -487,7 +581,7 @@ pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         class,
         counts,
         blocks,
-        (inputs, &mut []),
+        (inputs, &mut [], read),
         batch,
         &[seed],
         bars,
@@ -584,14 +678,19 @@ fn along_plan(counts: &Counts, width: usize) -> Result<Plan> {
 }
 
 /// [`reverse_seeds`]'s body, the walk's amplitudes written into
-/// `amplitudes` (a transition entry's packed norms), the class's
-/// [`perturbers`] long or empty and then not written, and what each
-/// seed's finish read (a [`Seed::Fixed`]'s alone; empty for any other).
-/// Its errors are [`reverse_seeds`]', and `InvalidConfig` for
-/// `amplitudes` neither.
+/// `amplitudes` (a transition entry's packed norms) and what the first
+/// seed's finish read into `read` (a [`Seed::Fixed`]'s alone: each
+/// perturber's N, H and Δ), each the class's [`perturbers`] long or empty
+/// and then not written, and each seed's one-function ⟨X, Y⟩ and ⟨Y, Y⟩
+/// (a fixed seed's alone). Its errors are [`reverse_seeds`]', and
+/// `InvalidConfig` for `amplitudes` or a row of `read` neither.
 #[allow(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seeds"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each seed's energy beside its one-function reads"
 )]
 #[track_caller]
 fn run<H, L>(
@@ -599,14 +698,14 @@ fn run<H, L>(
     class: Class,
     counts: &Counts,
     blocks: &impl BlockSource,
-    (inputs, amplitudes): (&EnergyInputs<'_>, &mut [f64]),
+    (inputs, amplitudes, read): (&EnergyInputs<'_>, &mut [f64], [&mut [f64]; 3]),
     batch: Batch,
     seeds: &[Seed<'_>],
     bars: &mut [EnergyBars<'_>],
     lambdas: &mut [L],
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<Vec<(ClassEnergy, Report)>>
+) -> Result<Vec<(ClassEnergy, Option<(f64, f64)>)>>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     L: LambdaTarget,
@@ -627,16 +726,20 @@ where
         )));
     }
     let count = perturbers(class, counts);
-    if !amplitudes.is_empty() && amplitudes.len() != count {
+    let rows = [
+        ("amplitudes", &*amplitudes),
+        ("N", &*read[0]),
+        ("H", &*read[1]),
+        ("Δ", &*read[2]),
+    ];
+    if let Some((what, got)) = rows.iter().find(|(_, r)| !r.is_empty() && r.len() != count) {
         return Err(Error::config(format!(
-            "nevpt2 {class:?} reverse: its {count} perturbers' amplitudes are given {} doubles",
-            amplitudes.len()
+            "nevpt2 {class:?} reverse: its {count} perturbers' {what} are given {} doubles",
+            got.len()
         )));
     }
-    let none = || -> Vec<(ClassEnergy, Report)> {
-        (0..k)
-            .map(|_| (ClassEnergy::none(), Report::default()))
-            .collect()
+    let none = || -> Vec<(ClassEnergy, Option<(f64, f64)>)> {
+        (0..k).map(|_| (ClassEnergy::none(), None)).collect()
     };
     if k == 0 || !walked(class, counts) {
         return Ok(none());
@@ -676,7 +779,7 @@ where
                 })
                 .collect();
             let e = back.sijrs(plan.step, &weights, None, bars, lambdas, scratch)?;
-            Ok((0..k).map(|_| (e.clone(), Report::default())).collect())
+            Ok((0..k).map(|_| (e.clone(), None)).collect())
         }
         // Sijrs reads no RDM: a transition's is ⟨I|J⟩ = 0 times its energy.
         // Its fixed multipliers are `fixed`'s refusal.
@@ -684,7 +787,7 @@ where
         _ => back.class(
             class,
             plan.step,
-            (seeds, amplitudes),
+            (seeds, amplitudes, read),
             bars,
             lambdas,
             scratch,
@@ -1277,7 +1380,7 @@ where
                                     class,
                                     counts,
                                     blocks,
-                                    (&pairs[at(bra, ket)], into),
+                                    (&pairs[at(bra, ket)], into, Default::default()),
                                     batch,
                                     &seeds,
                                     &mut on,
@@ -1829,16 +1932,20 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         clippy::disallowed_macros,
         reason = "the host's multipliers, a double a table entry, as the forward's tables and amplitudes"
     )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "each seed's energy beside its one-function reads"
+    )]
     #[track_caller]
     fn class<L: LambdaTarget>(
         &mut self,
         class: Class,
         step: usize,
-        (seeds, amplitudes): (&[Seed<'_>], &mut [f64]),
+        (seeds, amplitudes, read): (&[Seed<'_>], &mut [f64], [&mut [f64]; 3]),
         bars: &mut [EnergyBars<'_>],
         lambdas: &mut [L],
         scratch: &mut impl DeviceSliceMut<f64>,
-    ) -> Result<Vec<(ClassEnergy, Report)>> {
+    ) -> Result<Vec<(ClassEnergy, Option<(f64, f64)>)>> {
         let gpu = self.gpu;
         let counts = self.counts;
         let (n, nc, nv) = (counts.act, counts.core, counts.virt);
@@ -1904,14 +2011,14 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         }
 
         // The first seed's finish writes the walk's amplitudes, every
-        // seed's the same.
-        let mut amplitudes = Some(amplitudes);
+        // seed's the same, and what a fixed seed read (`fixed`'s one).
+        let mut first_rows = Some((amplitudes, read));
         let mut outs: Vec<Finish<'_, '_>> = seeds
             .iter()
             .map(|&seed| {
-                let mut out = Finish::new(counts, seed, amplitudes.take().unwrap_or_default());
+                let mut out = Finish::new(counts, seed, first_rows.take().unwrap_or_default());
                 out.eta = eta.map(|(e, _)| e);
-                out.report.eta = eta.map(|(e, s)| (e * s, s));
+                out.read_eta = eta.map(|(e, s)| (e * s, s));
                 out
             })
             .collect();
@@ -2172,7 +2279,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                     energy: out.sums.1,
                     amplitudes: Vec::new(),
                 },
-                out.report,
+                out.read_eta,
             ));
         }
         Ok(done)
@@ -2280,7 +2387,11 @@ struct Finish<'s, 'o> {
     /// A one-function class's η, and the bar summed onto it.
     eta: Option<f64>,
     eta_bar: f64,
-    report: Report,
+    /// What a fixed seed's finish read, each perturber's N, H and Δ,
+    /// written where given: the class's perturbers long, or empty.
+    read: [&'o mut [f64]; 3],
+    /// A one-function class's ⟨X, Y⟩ and ⟨Y, Y⟩.
+    read_eta: Option<(f64, f64)>,
 }
 
 impl<'s, 'o> Finish<'s, 'o> {
@@ -2288,7 +2399,11 @@ impl<'s, 'o> Finish<'s, 'o> {
         clippy::disallowed_macros,
         reason = "the orbital energies' bars, a double an orbital"
     )]
-    fn new(counts: &Counts, seed: Seed<'s>, amplitudes: &'o mut [f64]) -> Finish<'s, 'o> {
+    fn new(
+        counts: &Counts,
+        seed: Seed<'s>,
+        (amplitudes, read): (&'o mut [f64], [&'o mut [f64]; 3]),
+    ) -> Finish<'s, 'o> {
         Finish {
             seed,
             at: 0,
@@ -2298,7 +2413,8 @@ impl<'s, 'o> Finish<'s, 'o> {
             virt_bar: vec![0.0; counts.virt],
             eta: None,
             eta_bar: 0.0,
-            report: Report::default(),
+            read,
+            read_eta: None,
         }
     }
 
@@ -2330,9 +2446,16 @@ impl<'s, 'o> Finish<'s, 'o> {
             self.at += 1;
             // What it read, for fixed multipliers' caller alone.
             if matches!(seed, Seed::Fixed { .. }) {
-                self.report.norm.push(n_k);
-                self.report.h.push(s * (h[a] + h[b]));
-                self.report.delta.push(d);
+                let [norm_at, h_at, delta_at] = &mut self.read;
+                for (to, v) in [
+                    (norm_at.get_mut(k), n_k),
+                    (h_at.get_mut(k), s * (h[a] + h[b])),
+                    (delta_at.get_mut(k), d),
+                ] {
+                    if let Some(to) = to {
+                        *to = v;
+                    }
+                }
             }
             let (w, share) = match seed {
                 Seed::Own { weight, a } => (weight, a.get(k).copied().unwrap_or(0.0)),
@@ -3192,3 +3315,6 @@ pub(super) fn term_adjoint(
         ))),
     }
 }
+
+#[cfg(test)]
+mod tests;
