@@ -14,6 +14,11 @@
 //!   worked `‖A⁻¹‖ = 20` and `‖z‖ = 1`, `180 (τ + ‖g‖) max|H|`: τ the CP
 //!   columns' largest unreduced residual, ‖g‖ the CASSCF's, max|H| the
 //!   run's Hessian's largest element. The chain reports no ‖A⁻¹‖.
+//!
+//! Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 35 s on
+//! the A100, the chain from the SCF in cc-pVDZ; `casscf_cubic_device.rs`'
+//! `the_planned_cubic_is_the_harnesss_and_round_trips` is its fast
+//! representative, the planned chain at the harness.
 
 #![allow(
     clippy::disallowed_macros,
@@ -47,6 +52,9 @@ fn largest(a: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_formaldehydes_cubic_is_the_directional_difference() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data");
     let text = std::fs::read_to_string(data.join("casscf_cubic_directional.json")).unwrap();
