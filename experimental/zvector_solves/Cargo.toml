@@ -13,6 +13,10 @@ path = "src/bin/baseline.rs"
 name = "shared_probe"
 path = "src/bin/shared_probe.rs"
 
+[[bin]]
+name = "coupled"
+path = "src/bin/coupled.rs"
+
 [dependencies]
 # The molecule and the two bases, placed as fb-steps places them; the
 # metric and the one-electron integrals on the host.
@@ -30,10 +34,10 @@ fb-integrals = { path = "../../integrals/gpu" }
 fb-io = { path = "../../io" }
 # The Fock, H, H̃, the coupling's right-hand side and the block solve.
 fb-mcscf = { path = "../../mcscf/gpu" }
+# The PCG both solves run their columns by, and its Ritz values.
+fb-recipes = { path = "../../recipes/gpu" }
 # The converged point: a [casscf] run through the step layer.
 fb-steps = { path = "../../steps" }
-# The PCG the shared-probe solve runs its columns by.
-fb-recipes = { path = "../../recipes/gpu" }
 # The probe column's products, said at debug.
 log = { version = "0.4.35", features = ["std"] }
 
