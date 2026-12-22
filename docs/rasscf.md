@@ -288,11 +288,25 @@ PySCF has no RAS, so every reference restricts PySCF's CAS:
   above 1e-5. It also refuses a case whose limits do not bind (the RASSCF
   less than 1e-5 hartree above PySCF's DF-CASSCF over the same active
   orbitals from the same start) and one whose CI's next root is within
-  1e-2 hartree. **The cases** are ammonia in 6-31G distorted to no
-  symmetry, one N–H bond stretched (the generator's `AMMONIA`), one hole
-  and one electron: a singlet and two singlets at [0.5, 0.5] over
-  `ras = [1, 2, 1]`, four electrons in four frontier orbitals, and the
-  cation's doublet over DF-ROHF over `ras = [1, 1, 2]`, three in four.
+  1e-2 hartree. **The uniqueness check** (#4557) refuses a minimum that
+  a converged perturbed start does not reach, naming the case and the
+  spread: the same route from the SCF's orbitals rotated by t along a
+  seeded unit direction over every pair, seeds 1 and 2 at t = 0.05 and 3
+  and 4 at 0.1. A start converges when its end passes the guard above;
+  every converged end must lie within 1e-7 hartree of the minimum ("The
+  bars"), and at least three of the four starts must converge. A minimum
+  the route picks among several is no reference, for the reason water is
+  none: a loop on another route reaches another one. The check is about
+  competing *minima*, and an unconverged end is none: it is printed and
+  counted out, never counted as agreement, and the fixture records the
+  spread among the converged ends and their count.
+  **The cases** are ammonia in 6-31G distorted to no symmetry, one hole
+  and one electron: a singlet, `nh3_str2_631g_ras121`, and two singlets
+  at [0.5, 0.5], `nh3_str2_631g_ras121_sa2`, over `ras = [1, 2, 1]`, four
+  electrons in four frontier orbitals, two N–H bonds stretched to 1.50
+  and 1.80 Å (the generator's `STRETCHED_AMMONIA`); and the cation's
+  doublet over DF-ROHF, `nh3_cation_631g_ras112`, over `ras = [1, 1, 2]`,
+  three in four, one N–H bond stretched to 1.22 Å (`AMMONIA`).
   **Why not water.** Water's `[2, 2, 2]` split at two holes and two
   electrons, #3469's cases, is a saddle of the relaxed energy (least
   eigenvalue −2.3e-4 at the DF-CASSCF natural orbitals, ‖g‖ 2.3e-3
@@ -304,11 +318,26 @@ PySCF has no RAS, so every reference restricts PySCF's CAS:
   minimum a loop reaches is set by rounding (two runs of one case reached
   two minima 9e-4 hartree apart). With no symmetry there is no symmetric
   saddle to start on; a near-symmetric ammonia still offered three nearly
-  equivalent N–H bonds, so one is stretched. Over `[1, 2, 1]` three
+  equivalent N–H bonds, so one is stretched. That left #3541's singlets,
+  `nh3_631g_ras121` and its `_sa2`, minima a route picks between:
+  converged perturbed starts reached others 2.9e-4 and 3.3e-3 hartree
+  away, and the tree's loop from the SCF's orbitals reached minima
+  2.88e-4 and 1.33e-4 above the route's (#4557). With a second bond
+  stretched the RAS1 and RAS3 orbitals are a stretched bond's pair, and
+  every perturbed start of the singlets reaches one minimum; #3541's
+  `nh3_631g_ras121_sa2` keeps its RASCI and start point, which #4556's
+  response at the SCF's orbitals reads, and no minimum. The doublet
+  stays on the one stretched bond: three of its four starts reach its
+  minimum and the fourth does not converge; no doublet split or geometry
+  screened (`[1, 1, 2]` at six distortions and a distorted water cation,
+  `[2, 1, 1]`, `[1, 2, 1]`, `[2, 1, 2]`, `[2, 2, 1]`) did better, each
+  with a second converged minimum 1.2e-3 to 8e-3 away, a soft or zero
+  mode, or (`[1, 1, 1]`) limits that do not bind. Over `[1, 2, 1]` three
   electrons leave the relaxed Hessian an exact zero mode, hence the
-  doublet's `[1, 1, 2]`. `--check-guard` runs the planted case, water's
+  doublet's `[1, 1, 2]`. `--check-guard` runs the planted cases: water's
   `[2, 2, 2]` at the DF-CASSCF natural orbitals, which the guard refuses
-  naming the least eigenvalue.
+  naming the least eigenvalue, and #3541's two singlets over `AMMONIA`,
+  which the uniqueness check refuses naming the spread.
 - **`tools/emit/dw_rasscf_reference.py`** (#3479): that fixed-weight
   RASSCF in the outer loop of `tools/emit/dw_casscf_reference.py`.
 
@@ -335,6 +364,14 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
   mode and not the differences' noise. The asymmetry's bar is ten times
   the per-element bound, past which the analysis does not hold; a case of
   more than 100 pairs scales the eigenvalue's bar with them and says so.
+  No minimum is written that a converged perturbed start of the
+  uniqueness check ends more than 1e-7 hartree from, nor one fewer than
+  three of its four starts converge to: the route converges its energy
+  to 1e-9 (‖g‖ under 1e-10, the energy second order in it), so 1e-7 is
+  two decades over two routes' disagreement at one minimum and three
+  under the 2.88e-4 between the two minima #3541's state-specific
+  ammonia had to choose from (the closest two minima the search for the
+  cases met were 1.2e-4 apart).
   With no restriction and no active–active pair, the RASSCF generator
   returns PySCF's own DF-CASSCF energy at 1e-9 (two convergences at
   `conv_tol` 1e-10).

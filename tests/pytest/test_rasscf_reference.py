@@ -5,7 +5,7 @@ held to their cases, their pairs and their recorded checks and guards
 with the standard library alone, and (the `numeric` group's numpy, no
 PySCF) each stored energy rebuilt from its stored integrals and RDMs; and,
 slow and with the `tools` group's PySCF, the guard refusing its planted
-saddle.
+saddle and its planted route-dependent minimum (#4557).
 """
 
 from __future__ import annotations
@@ -38,6 +38,8 @@ BARS = {
     "asymmetry": 1e-5,
     "own_casscf": 1e-9,
     "binds": 1e-5,
+    "unique": 1e-7,
+    "unique_converged": 3,
 }
 MINIMA = [c["name"] for c in REFERENCE["cases"] if "minimum" in c]
 
@@ -172,15 +174,22 @@ def test_each_minimum_passed_its_guard(name):
     for root in minimum["roots"]:
         assert abs(math.fsum(x * x for x in root["ci"]["values"]) - 1) < 1e-12
     assert minimum["c"]["shape"] == [case["nao"], case["nmo"]]
+    unique = minimum["checks"]["unique"]
+    assert unique["spread"] <= BARS["unique"]
+    assert BARS["unique_converged"] <= unique["converged"] <= 4
     for key, value in minimum["checks"].items():
-        assert value <= BARS[key], (name, key)
+        if key != "unique":
+            assert value <= BARS[key], (name, key)
 
 
 @pytest.mark.slow
-def test_the_guard_refuses_the_planted_saddle():
-    """`--check-guard` (about two minutes at twelve threads): #3469's water
+def test_the_guard_refuses_the_planted_cases():
+    """`--check-guard` (about ten minutes at six threads): #3469's water
     [2, 2, 2] state-specific case at PySCF's DF-CASSCF natural orbitals,
-    which the guard refuses naming the relaxed Hessian's least eigenvalue."""
+    which the guard refuses naming the relaxed Hessian's least eigenvalue;
+    and #3541's `nh3_631g_ras121` and `nh3_631g_ras121_sa2`, whose
+    converged perturbed starts reach other minima, which the uniqueness
+    check refuses naming the spread (#4557)."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     run = rerun(
         GENERATOR,
@@ -191,3 +200,5 @@ def test_the_guard_refuses_the_planted_saddle():
     )
     assert "refused: h2o_631g_ras222: no minimum written" in run.stdout
     assert "least eigenvalue" in run.stdout
+    for name in ["nh3_631g_ras121", "nh3_631g_ras121_sa2"]:
+        assert f"refused: {name}: no minimum written: the converged" in run.stdout

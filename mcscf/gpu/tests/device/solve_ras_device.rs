@@ -10,12 +10,12 @@
 //!   at `conv_tol_grad` 1e-9 (`docs/rasscf.md`, "The bars"), first order
 //!   in ‖g‖ over the relaxed Hessian's least eigenvalue (6e-3 Eh, the
 //!   fixture's guard).
-//! - `nh3_631g_ras121_sa2`, two singlets over `ras = [1, 2, 1]` at [0.5,
-//!   0.5]: the loop's convergence alone. From the SCF's orbitals it stops
-//!   1.33e-4 hartree above the fixture's minimum, a minimum the route sets,
-//!   so its energies are #4559's, after #4557's uniqueness guard.
-//! - `nh3_631g_ras121`, the state-specific singlet, is left out for the
-//!   same reason: #4559's.
+//! - `nh3_str2_631g_ras121_sa2`, two singlets over `ras = [1, 2, 1]` at
+//!   [0.5, 0.5], two N–H bonds stretched (#4557): the loop's convergence
+//!   alone; its energies against the fixture's minimum, which #4557's
+//!   uniqueness check now holds, are #4559's.
+//! - `nh3_str2_631g_ras121`, the state-specific singlet, is left out:
+//!   #4559's.
 //!
 //! Each run's ‖g‖ over every pair is rebuilt from scratch over the
 //! returned orbitals, canonicalized, and CI under `conv_tol_grad`, the
@@ -115,15 +115,16 @@ fn case(name: &str, compared: bool) -> Case {
     }
 }
 
-// `nh3_631g_ras121`, the state-specific singlet, is #4559's: from the
-// SCF's orbitals the loop reaches another minimum than the fixture's.
+// `nh3_str2_631g_ras121`, the state-specific singlet, is #4559's: #3541's
+// `nh3_631g_ras121` reached another minimum than the fixture's from the
+// SCF's orbitals, and #4557 re-picked it under its uniqueness check.
 
 /// Two singlets over `ras = [1, 2, 1]` at [0.5, 0.5]: converged, its
 /// energies #4559's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_ammonia_two_root_average_converges() {
-    let name = "nh3_631g_ras121_sa2";
+    let name = "nh3_str2_631g_ras121_sa2";
     check_case(name, case(name, false), None);
 }
 

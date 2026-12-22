@@ -83,19 +83,34 @@ says why ammonia and why not water):
   at or below 1e-5 hartree, PySCF's DF-CASSCF over the same active
   orbitals from the same start (the limits do not bind); the CI's next
   root within 1e-2 hartree.
+- **The uniqueness check** (#4557) refuses, naming the case and the
+  spread, a minimum a converged perturbed start does not reach: the route
+  from the SCF's orbitals rotated by t along a seeded unit direction over
+  every pair (PERTURBED_STARTS: seeds 1 and 2 at t = 0.05, 3 and 4 at
+  0.1); a start converges when its end passes the guard above. Every
+  converged end must lie within 1e-7 hartree of the minimum, two decades
+  over the 1e-9 the route converges its energy to and three under the
+  2.9e-4 that set #3541's `nh3_631g_ras121`'s minima apart, and at least
+  three of the four starts must converge. An unconverged end is no
+  competing minimum: it is printed and counted out, never counted as
+  agreement.
 - **The own check**: the same route with limits no determinant violates
   and the CASSCF's pairs alone returns that DF-CASSCF energy at 1e-9.
-- `--check-guard` runs the planted case instead of generating: #3469's
+- `--check-guard` runs the planted cases instead of generating: #3469's
   water [2, 2, 2] state-specific case at PySCF's DF-CASSCF natural
   orbitals, a saddle, which the guard must refuse naming the least
-  eigenvalue.
+  eigenvalue; and #3541's `nh3_631g_ras121` and `nh3_631g_ras121_sa2`
+  over AMMONIA, which the uniqueness check must refuse naming the
+  spread.
 
 A minimum case's `minimum` block holds `c` (its orbitals, as `c`),
 `e_core`, `h` and `eri` there, `roots` (as `rasci`'s), the weighted
 `rdm1`, `rdm2` and `energy`, the `pairs`, `gradient_norm`, `g_hessian_g`
 and `hessian_g_norm` at fixed CI (as `start`'s), the guard's
 `relaxed_least_eigenvalue` and `relaxed_asymmetry`, `casscf_energy`,
-`ci_gap` and its `checks`. #3469's water [2, 2, 2] cases carry none.
+`ci_gap` and its `checks` (among them `unique`: the uniqueness check's
+`spread` among the converged starts and their count, `converged`).
+#3469's water [2, 2, 2] cases carry none.
 Arrays are `{"shape", "values"}`, row-major. Hartree; MO indices
 absolute.
 
@@ -179,17 +194,40 @@ ROUTE_CONV_TOL_GRAD = 1e-6
 ROUTE_CYCLES = 200
 POLISH_GRAD = 1e-10
 POLISH_STEPS = 4
+# The uniqueness check: the route from the SCF's orbitals rotated by t
+# along a seeded unit direction over every pair, (seed, t) each, must
+# reach the minimum within UNIQUE hartree: two decades over the 1e-9 the
+# route converges its energy to, three under the 2.9e-4 spread that
+# refused #3541's state-specific ammonia (#4557).
+# A start converges when its end passes the guard; an unconverged end is
+# no competing minimum, so it is counted out, and at least
+# UNIQUE_CONVERGED of the starts must converge.
+PERTURBED_STARTS = [(1, 0.05), (2, 0.05), (3, 0.1), (4, 0.1)]
+UNIQUE = 1e-7
+UNIQUE_CONVERGED = 3
 
 # Ammonia distorted to no symmetry (C1), Angstrom, one N-H bond stretched
-# to 1.22: the minima's molecule. Water's C2v start sits on a symmetric
-# saddle of every tighter split screened, so which broken-symmetry minimum
-# a loop reaches from it is set by rounding; a near-C3v ammonia still
-# offers three nearly equivalent bonds to the RAS3 electron, and reached
-# two minima at two thread counts. One bond set apart leaves one basin.
+# to 1.22: #3541's molecule, the doublet's minimum and --check-guard's
+# planted singlets. Water's C2v start sits on a symmetric saddle of every
+# tighter split screened, so which broken-symmetry minimum a loop reaches
+# from it is set by rounding; a near-C3v ammonia still offers three nearly
+# equivalent bonds to the RAS3 electron. One bond set apart still left the
+# singlets minima a route picks between, converged perturbed starts
+# reaching others 2.9e-4 and 3.3e-3 hartree away (#4557).
 AMMONIA = [
     ["N", 0.0, 0.0, 0.12],
     ["H", 0.0, 1.15, -0.30],
     ["H", 0.85, -0.47, -0.27],
+    ["H", -0.80, -0.50, -0.29],
+]
+# AMMONIA with two N-H bonds stretched, to 1.50 and 1.80 along their own
+# directions: the singlets' molecule (#4557). The RAS1 and RAS3 orbitals
+# become a stretched bond's pair, and every perturbed start reaches one
+# minimum.
+STRETCHED_AMMONIA = [
+    ["N", 0.0, 0.0, 0.12],
+    ["H", 0.0, 1.409, -0.3946],
+    ["H", 1.4618, -0.8083, -0.5507],
     ["H", -0.80, -0.50, -0.29],
 ]
 # The minima's spaces: one hole in RAS1 and one electron in RAS3, a
@@ -198,12 +236,13 @@ MINIMUM_SPACE = {"basis": "6-31g", "max_holes": 1, "max_electrons": 1, "minimum"
 
 # #3469's: water 6-31G, CAS(6,6) over the frontier orbitals, ras [2, 2, 2]
 # at two holes and two electrons: one singlet; two singlets at [0.5, 0.5];
-# the cation's doublet over DF-ROHF. No minimum (a saddle). #3541's: the
-# same three kinds over AMMONIA, each with its minimum: the singlet and
-# the two at [0.5, 0.5] over ras [1, 2, 1], four electrons in four
-# frontier orbitals; the cation's doublet over ras [1, 1, 2], three in
-# four (over [1, 2, 1] three electrons leave the relaxed Hessian an exact
-# zero mode, which the guard refuses).
+# the cation's doublet over DF-ROHF. No minimum (a saddle). The same three
+# kinds over ammonia, each with its minimum: the singlet and the two at
+# [0.5, 0.5] over STRETCHED_AMMONIA (#4557) and ras [1, 2, 1], four
+# electrons in four frontier orbitals; the cation's doublet over AMMONIA
+# (#3541) and ras [1, 1, 2], three in four (over [1, 2, 1] three electrons
+# leave the relaxed Hessian an exact zero mode, which the guard refuses);
+# and #3541's two-root average over AMMONIA, its start alone.
 CASES = [
     {
         "name": "h2o_631g_ras222",
@@ -230,8 +269,8 @@ CASES = [
         "weights": [1.0],
     },
     {
-        "name": "nh3_631g_ras121",
-        "atoms": AMMONIA,
+        "name": "nh3_str2_631g_ras121",
+        "atoms": STRETCHED_AMMONIA,
         "charge": 0,
         "multiplicity": 1,
         "nelecas": 4,
@@ -241,6 +280,20 @@ CASES = [
         **MINIMUM_SPACE,
     },
     {
+        "name": "nh3_str2_631g_ras121_sa2",
+        "atoms": STRETCHED_AMMONIA,
+        "charge": 0,
+        "multiplicity": 1,
+        "nelecas": 4,
+        "weights": [0.5, 0.5],
+        "ncas": 4,
+        "ras": [1, 2, 1],
+        **MINIMUM_SPACE,
+    },
+    {
+        # #3541's two-root average over AMMONIA, kept for its RASCI and
+        # start point (#4556's response at the SCF's orbitals, a triplet
+        # below root 1); its minimum the uniqueness check refuses.
         "name": "nh3_631g_ras121_sa2",
         "atoms": AMMONIA,
         "charge": 0,
@@ -250,6 +303,7 @@ CASES = [
         "ncas": 4,
         "ras": [1, 2, 1],
         **MINIMUM_SPACE,
+        "minimum": False,
     },
     {
         "name": "nh3_cation_631g_ras112",
@@ -582,18 +636,19 @@ def guard(name: str, g, relaxed) -> dict:
     return {"gradient_norm": norm, "least_eigenvalue": least, "asymmetry": asymmetry}
 
 
-def route(case: Case):
+def route(case: Case, start=None):
     """PySCF's DF `mc1step` over the case's pairs and solver from the SCF's
-    orbitals, then Newton steps on the relaxed Hessian while it is
-    positive definite: no step over a soft or negative mode, which the
-    guard then refuses. The orbitals, and g and the relaxed Hessian there."""
+    orbitals (or `start`), then Newton steps on the relaxed Hessian while
+    it is positive definite: no step over a soft or negative mode, which
+    the guard then refuses. The orbitals, and g and the relaxed Hessian
+    there."""
     drive = case.casscf()
     if len(case.weights) > 1:
         drive = drive.state_average_(case.weights)
     drive.conv_tol = ROUTE_CONV_TOL
     drive.conv_tol_grad = ROUTE_CONV_TOL_GRAD
     drive.max_cycle_macro = ROUTE_CYCLES
-    drive.kernel(case.mf.mo_coeff)
+    drive.kernel(case.mf.mo_coeff if start is None else start)
     mo = drive.mo_coeff
     mc = case.casscf()
     for step in range(POLISH_STEPS + 1):
@@ -606,6 +661,59 @@ def route(case: Case):
             break
         mo = rotated(mc, mo, -numpy.linalg.solve(symmetric, g))
     return mo, g, relaxed, step
+
+
+def perturbed_start(case: Case, seed: int, t: float):
+    """The SCF's orbitals rotated by t along the seeded unit direction over
+    every pair."""
+    mc = case.casscf()
+    u = numpy.random.default_rng(seed).uniform(-1.0, 1.0, int(case.mask.sum()))
+    return rotated(mc, case.mf.mo_coeff, t * u / numpy.linalg.norm(u))
+
+
+def uniqueness(case: Case, energy: float) -> dict:
+    """The route from each of PERTURBED_STARTS. A start converges when its
+    end passes the guard (`guard`: ||g||, the least eigenvalue, the
+    asymmetry); every one that does must reach `energy` within UNIQUE
+    hartree, and at least UNIQUE_CONVERGED must. An unconverged end is no
+    competing minimum: it is printed and counted out, never counted as
+    agreement. A Refused naming the case and the spread among the
+    converged ends, or their count, otherwise."""
+    name = case.spec["name"]
+    energies = [energy]
+    for seed, t in PERTURBED_STARTS:
+        mo, g, relaxed, _ = route(case, perturbed_start(case, seed, t))
+        reached, _, _ = relaxed_rdms(case, mo)
+        try:
+            guard(f"{name} seed {seed}", g, relaxed)
+            converged = True
+        except Refused as refused:
+            converged = False
+            print(f"{name}: seed {seed} t {t}: unconverged: {refused}", flush=True)
+        verdict = "converged" if converged else "counted out"
+        print(
+            f"{name}: seed {seed} t {t}: E {reached:.10f}, ||g|| "
+            f"{numpy.linalg.norm(g):.1e}, {verdict}",
+            flush=True,
+        )
+        if converged:
+            energies.append(reached)
+    count = len(energies) - 1
+    spread = float(max(energies) - min(energies))
+    failures = []
+    if spread > UNIQUE:
+        failures.append(
+            f"the converged perturbed starts' spread {spread:.3e} above "
+            f"{UNIQUE:.0e} (energies " + ", ".join(f"{e:.9f}" for e in energies) + ")"
+        )
+    if count < UNIQUE_CONVERGED:
+        failures.append(
+            f"{count} of {len(PERTURBED_STARTS)} perturbed starts converged, "
+            f"under {UNIQUE_CONVERGED}"
+        )
+    if failures:
+        raise Refused(f"{name}: no minimum written: " + "; ".join(failures))
+    return {"spread": spread, "converged": count}
 
 
 def casscf_energy(case: Case) -> float:
@@ -698,6 +806,7 @@ def minimum(case: Case, rows) -> dict:
     mo, relaxed_g, relaxed, steps = route(case)
     quantities = guard(name, relaxed_g, relaxed)
     seconds = time.monotonic() - began
+    unique = uniqueness(case, relaxed_rdms(case, mo)[0])
 
     casscf = casscf_energy(case)
     own = case.unrestricted()
@@ -732,7 +841,9 @@ def minimum(case: Case, rows) -> dict:
         f"eigenvalue {quantities['least_eigenvalue']:.4e} Eh, asymmetry "
         f"{quantities['asymmetry']:.2e}, RASSCF - CASSCF {binds:.4e} "
         f"(CASSCF {casscf:.10f}), CI gap {ci_gap:.3e}, own DF-CASSCF check "
-        f"{own_off:.1e}, {relaxed_g.size} pairs, {seconds:.0f} s",
+        f"{own_off:.1e}, {unique['converged']} perturbed starts converged, "
+        f"their spread {unique['spread']:.1e}, "
+        f"{relaxed_g.size} pairs, {seconds:.0f} s",
         flush=True,
     )
     return {
@@ -752,6 +863,7 @@ def minimum(case: Case, rows) -> dict:
         "checks": {
             **checks,
             "own_casscf": float(own_off),
+            "unique": unique,
         },
     }
 
@@ -804,10 +916,39 @@ def reference(spec: dict, molecule) -> dict:
 
 
 def check_guard(molecule) -> None:
-    """The planted case: #3469's water [2, 2, 2] state-specific case at
+    """The planted cases: #3469's water [2, 2, 2] state-specific case at
     PySCF's DF-CASSCF natural orbitals (descending occupation, so RAS1,
-    RAS2 and RAS3 in turn), a saddle of the relaxed energy; the guard must
-    refuse it, naming the least eigenvalue."""
+    RAS2 and RAS3 in turn), a saddle of the relaxed energy, which the guard
+    must refuse naming the least eigenvalue; and #3541's singlets
+    `nh3_631g_ras121` and `nh3_631g_ras121_sa2` over AMMONIA,
+    minima the route reaches that converged perturbed starts do not, which
+    the uniqueness check must refuse naming the spread."""
+    check_saddle(molecule)
+    for name in ["nh3_631g_ras121", "nh3_631g_ras121_sa2"]:
+        check_route_dependent(molecule, name)
+
+
+def check_route_dependent(molecule, name: str) -> None:
+    """#3541's singlet `name` (this tree's `nh3_str2_` case of the same
+    weights over AMMONIA) through the route, the guard and the
+    uniqueness check, which must refuse it naming the spread."""
+    spec = next(s for s in CASES if s["name"] == name.replace("nh3_", "nh3_str2_"))
+    case = Case({**spec, "name": name, "atoms": AMMONIA}, molecule)
+    began = time.monotonic()
+    mo, g, relaxed, _ = route(case)
+    guard(name, g, relaxed)
+    try:
+        uniqueness(case, relaxed_rdms(case, mo)[0])
+    except Refused as refused:
+        print(f"refused: {refused} ({time.monotonic() - began:.0f} s)", flush=True)
+        assert "spread" in str(refused), "refused, but not for the spread"
+        return
+    raise AssertionError(f"the uniqueness check wrote {name}, route-dependent")
+
+
+def check_saddle(molecule) -> None:
+    """The water saddle, which the guard must refuse naming the least
+    eigenvalue."""
     case = Case(CASES[0], molecule)
     cas = mcscf.CASSCF(case.mf, case.ncas, case.nelec).density_fit(
         auxbasis=case.aux._basis
@@ -843,7 +984,7 @@ def main() -> None:
     parser.add_argument(
         "--check-guard",
         action="store_true",
-        help="run the planted saddle through the guard instead of generating",
+        help="run the planted cases through the guard instead of generating",
     )
     args = parser.parse_args()
     molecule = molecule_module()
@@ -875,6 +1016,8 @@ def main() -> None:
             "asymmetry": ASYMMETRY,
             "own_casscf": OWN_CASSCF,
             "binds": BINDS,
+            "unique": UNIQUE,
+            "unique_converged": UNIQUE_CONVERGED,
         },
         "cases": [reference(spec, molecule) for spec in CASES],
     }
