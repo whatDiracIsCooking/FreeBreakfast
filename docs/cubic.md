@@ -351,7 +351,7 @@ Per kind, `n_mo = n_ao`, `n_vir = n_mo − n_occ`:
 | The four groups' accumulators | `(3 n_atom)³` each | Host heap; E3's kernel's device accumulators on every GPU, Coulomb's and exchange's `2 (3 n_atom)³` beside the Hessian's `2 (3 n_atom)²`, each with its pinned host end, in the caller's step scratch (`EriManager::cubic_scratch`), read back once a pass and summed on the host in GPU order |
 
 The runs' widths come from `[eri] mem_per_gpu`, as the Hessian's batches'
-do, the widest run that fits (`DfCubicStep::mem_per_gpu`, the first-order
+do, the widest run that fits (`DfCubic::<Scf>::mem_per_gpu`, the first-order
 call's least beside gpu0's buffers of a pair of runs); a buffer that
 holds no run of one coordinate is refused when the step is budgeted,
 `Unsupported` naming the key and its value. Unset, the key's default is

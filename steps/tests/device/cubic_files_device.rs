@@ -47,8 +47,8 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Step};
 use fb_steps::{
-    Config, Cubic, CubicResponseStep, DfCubicStep, Hessian, MainBus, OneElectronCubicStep, Run,
-    Scf, run,
+    Config, Cubic, CubicResponseStep, DfCubic, Hessian, MainBus, OneElectronCubicStep, Run, Scf,
+    run,
 };
 use serde_json::Value;
 
@@ -160,7 +160,7 @@ fn waters_loaded_df_cubic_gives_the_same_cubic() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    round_trip::<DfCubicStep>(
+    round_trip::<DfCubic<Scf>>(
         "cubic_files_device_df",
         &[
             "df_cubic_e3_coulomb.npy",
@@ -171,7 +171,7 @@ fn waters_loaded_df_cubic_gives_the_same_cubic() {
             "df_cubic_e1_exchange.npy",
         ],
         |run| {
-            let out = run.plan.output(DfCubicStep);
+            let out = run.plan.output(DfCubic::<Scf>(PhantomData));
             let parts = out.e3().into_iter().chain(out.e2()).chain(out.e1());
             parts.map(<[f64]>::to_vec).collect()
         },

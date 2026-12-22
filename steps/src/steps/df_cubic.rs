@@ -1,4 +1,6 @@
-//! The fit's part of the closed-shell DF-RHF cubic force constants
+//! `DfCubic<M>`, the cubic's integral-side step of method `M`
+//! (`docs/derivatives.md`, "The property steps"), and its SCF impl,
+//! `DfCubic<Scf>`, the fit's part of the closed-shell DF-RHF cubic force constants
 //! (`docs/cubic.md`, "The four groups", "The passes" items 1 to 3 and the
 //! host metric items, "Steps"): E3's three-centre and metric terms, E2's,
 //! and E1's fit terms, each `(3 n_atom)³` in hartree/bohr³ at
@@ -12,7 +14,7 @@
 //! **The run's width** is planned by `fb-scf`'s [`fit_width`], whose
 //! module doc has what it holds, within the Hessian's limit, `[eri]
 //! mem_per_gpu` or its default, which unset holds a run of one coordinate
-//! ([`DfCubicStep::mem_per_gpu`]; "The runs' widths come from `[eri]
+//! ([`DfCubic::mem_per_gpu`]; "The runs' widths come from `[eri]
 //! mem_per_gpu`"). The run logs one line of it before its first group, the width and the bytes it
 //! was sized within, at `info`, or at `warn` for a run of one coordinate
 //! short of every one, as `hessian_response` logs its batch; then a line,
@@ -24,6 +26,9 @@
 //! **Its files** ([`cube_files`]), each a part `(3 n_atom)³` in C order
 //! as held, written by the generic write under `[df_cubic] write` and
 //! read into the parts by the generic load.
+//!
+//! The CASSCF's, `DfCubic<Casscf>`, is an impl of its own beside it, its
+//! one group k = 3 in this `Output` ([`DfCubicOutput::k3`]).
 
 use std::marker::PhantomData;
 
@@ -38,7 +43,7 @@ use fb_scf::cubic::{fit_bytes, fit_width};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::cubes::cube_files;
-use crate::steps::densities::Scf;
+use crate::steps::densities::{Method, Scf};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradient;
 use crate::steps::hessian::eri_limit;
@@ -47,19 +52,31 @@ use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 
-/// The step.
+/// The `df_cubic` step of method `M` (`[df_cubic]`): `DfCubic<Scf>`, this
+/// module's, and `DfCubic<Casscf>`, the CASSCF's
+/// (`docs/casscf_cubic.md`, "Steps"). No other method's is a step:
+///
+/// ```compile_fail,E0277
+/// use fb_steps::{Config, DfCubic, Mp2};
+///
+/// fn write(config: &Config) -> Option<bool> {
+///     config.options::<DfCubic<Mp2>>().write
+/// }
+/// ```
 #[derive(Clone, Copy)]
-pub struct DfCubicStep;
+pub struct DfCubic<M>(pub PhantomData<M>);
 
-/// The three groups' fit parts on the host, each `[coulomb, exchange]`,
-/// `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, hartree/bohr³,
-/// symmetric under every permutation of its indices; and the run's
-/// width.
+/// The SCF's three groups' fit parts on the host, each `[coulomb,
+/// exchange]`, or the CASSCF's group k = 3, each `(3 n_atom)³` at `(x 3
+/// n_atom + y) 3 n_atom + z`, hartree/bohr³, symmetric under every
+/// permutation of its indices; and the run's width. A method's fields are
+/// empty under the other.
 pub struct DfCubicOutput {
-    e3: [HeapBuf<f64>; 2],
-    e2: [HeapBuf<f64>; 2],
-    e1: [HeapBuf<f64>; 2],
-    width: usize,
+    pub(crate) e3: [HeapBuf<f64>; 2],
+    pub(crate) e2: [HeapBuf<f64>; 2],
+    pub(crate) e1: [HeapBuf<f64>; 2],
+    pub(crate) k3: HeapBuf<f64>,
+    pub(crate) width: usize,
 }
 
 impl DfCubicOutput {
@@ -85,7 +102,16 @@ impl DfCubicOutput {
         self.e1.each_ref().map(|s| &s[..])
     }
 
-    /// The coordinates a run of the first-order call took.
+    /// The CASSCF's group k = 3 (`docs/casscf_cubic.md`, "Steps"): eq.
+    /// exyz at the root's density less the moved term
+    /// ([`fb_mcscf::df_cubic::k3`]).
+    #[must_use]
+    pub fn k3(&self) -> &[f64] {
+        &self.k3
+    }
+
+    /// The coordinates a run of the SCF's first-order call took; the atoms
+    /// a run of the CASSCF's walk took.
     #[must_use]
     pub fn width(&self) -> usize {
         self.width
@@ -104,14 +130,14 @@ fn width(shared: &Shared, n_gpus: usize) -> usize {
     fit_width(&dims.eri, aux, at, n_gpus, eri_limit(shared))
 }
 
-impl DfCubicStep {
+impl DfCubic<Scf> {
     /// The `[eri] mem_per_gpu` its runs of `width` coordinates take on
     /// `n_gpus` GPUs, bytes: [`fit_bytes`]. The step's width is the
     /// widest whose bytes the key holds, and unset the key's default holds
     /// a width of one.
     ///
     /// ```
-    /// use fb_steps::DfCubicStep;
+    /// use fb_steps::{DfCubic, Scf};
     ///
     /// let molecule = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59\n", 0, 1).unwrap();
     /// let place = |stamp: fb_basis::BasisStamp| {
@@ -120,8 +146,8 @@ impl DfCubicStep {
     /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
     /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     /// let dims = fb_steps::Dims::count(&molecule, &basis, Some(&aux), (5, 5));
-    /// let one = DfCubicStep::mem_per_gpu(&dims, &aux, 1, 1);
-    /// assert!(one < DfCubicStep::mem_per_gpu(&dims, &aux, 1, 2));
+    /// let one = DfCubic::<Scf>::mem_per_gpu(&dims, &aux, 1, 1);
+    /// assert!(one < DfCubic::<Scf>::mem_per_gpu(&dims, &aux, 1, 2));
     /// ```
     #[must_use]
     pub fn mem_per_gpu(d: &Dims, aux: &BasisSet, n_gpus: usize, width: usize) -> u64 {
@@ -129,7 +155,7 @@ impl DfCubicStep {
     }
 }
 
-impl Step<MainBus> for DfCubicStep {
+impl Step<MainBus> for DfCubic<Scf> {
     const NAME: &'static str = "df_cubic";
     type Output = DfCubicOutput;
     type Reads = (
@@ -220,6 +246,7 @@ impl Step<MainBus> for DfCubicStep {
             e3: std::array::from_fn(|_| budget.heap(terms)),
             e2: std::array::from_fn(|_| budget.heap(terms)),
             e1: std::array::from_fn(|_| budget.heap(terms)),
+            k3: budget.heap(0),
             width: w,
         })
     }
@@ -313,8 +340,9 @@ impl Step<MainBus> for DfCubicStep {
 }
 
 /// Its six parts' files (the module doc's "Its files").
-impl Entry for DfCubicStep {
+impl Entry for DfCubic<Scf> {
     type Options = crate::StepTable;
+    const METHOD: Option<&'static str> = Some(Scf::ENERGY);
     fn files(_: &Config, dims: &Dims) -> Vec<File<DfCubicOutput>> {
         let parts: [(&str, HostArray<DfCubicOutput>); 6] = [
             ("df_cubic_e3_coulomb.npy", (|o| &o.e3[0], |o| &mut o.e3[0])),

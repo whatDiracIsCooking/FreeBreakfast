@@ -120,7 +120,7 @@ pub use steps::cubes::CubicTable;
 pub use steps::cubic::{Cubic, CubicOutput};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
 pub use steps::densities::{Casscf, Ccsd, Densities, DensitiesOutput, Method, Mp2, Nevpt2, Scf};
-pub use steps::df_cubic::{DfCubicOutput, DfCubicStep};
+pub use steps::df_cubic::{DfCubic, DfCubicOutput};
 pub use steps::eom::left::{EomLeftOutput, EomLeftStep};
 pub use steps::eom::options::EomTable;
 pub use steps::eom::transition::{EomTransitionOutput, EomTransitionStep};

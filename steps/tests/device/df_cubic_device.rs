@@ -29,7 +29,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Backing, LockId, ManagerId};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    CoreHamiltonianStep, DfCubicStep, DfGradient, EriStep, GuessStep, HessianResponseStep,
+    CoreHamiltonianStep, DfCubic, DfGradient, EriStep, GuessStep, HessianResponseStep,
     HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Scf,
     ScfStep,
 };
@@ -90,7 +90,7 @@ fn budgeted(
             },
         );
     if cubic {
-        dag.add(DfCubicStep);
+        dag.add(DfCubic::<Scf>(PhantomData));
     }
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = dag.build(MainBus::setup(config, backing)?)?;
@@ -117,7 +117,7 @@ fn wide() -> Wide {
         c.output = Some(written);
         c.options_mut::<HessianResponseStep>().write = Some(true);
     });
-    let out = plan.output(DfCubicStep);
+    let out = plan.output(DfCubic::<Scf>(PhantomData));
     let shared = plan.bus().shared();
     let dims = &shared.dims;
     let x = 3 * dims.n_atom;
@@ -129,7 +129,7 @@ fn wide() -> Wide {
             .map(<[f64]>::to_vec)
             .collect(),
         width: out.width(),
-        widest: DfCubicStep::mem_per_gpu(dims, aux, shared.num_gpus(), x),
+        widest: DfCubic::<Scf>::mem_per_gpu(dims, aux, shared.num_gpus(), x),
         shape: (dims.n_ao, dims.n_beta, x),
         dir,
     }
@@ -307,7 +307,7 @@ fn the_waters_e1_fit_terms_match_the_reference() {
     }
     let start = std::time::Instant::now();
     let narrow = executed(true, edit(dir.clone(), high));
-    let out = narrow.output(DfCubicStep);
+    let out = narrow.output(DfCubic::<Scf>(PhantomData));
     println!(
         "a width of {} at [eri] mem_per_gpu = {high}: {:.1} s",
         out.width(),

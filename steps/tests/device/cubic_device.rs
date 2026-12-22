@@ -111,7 +111,7 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Config, Cubic, CubicResponseStep, CubicTable, DfCubicStep, EriStep, GradientTable, Hessian,
+    Config, Cubic, CubicResponseStep, CubicTable, DfCubic, EriStep, GradientTable, Hessian,
     HessianResponseStep, HessianTable, Scf, ScfStep, run,
 };
 use serde_json::Value;
@@ -295,7 +295,7 @@ fn check(name: &str) {
     let harmonics = kappa_l(highest(&shared.basis)).powi(2) * kappa_l(highest(aux));
     // The device groups' largest elements, each group's adds its own walk.
     let (df, response) = (
-        run.plan.output(DfCubicStep),
+        run.plan.output(DfCubic::<Scf>(PhantomData)),
         run.plan.output(CubicResponseStep),
     );
     let groups: f64 = (df.e3().into_iter().chain(df.e2()).chain(df.e1()))
