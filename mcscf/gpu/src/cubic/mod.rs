@@ -8,6 +8,8 @@
 //!   generator on base RDMs plus transition RDMs.
 //! - [`explicit`]: the third-derivative integrals at a gradient's fixed
 //!   densities and fitted store, `⟨I^(xyz), d⟩`.
+//! - [`exyz`]: eq. exyz's Fock terms against the connection, `2 ⟨F,
+//!   τ^xyz⟩` and `Σ_(xy|z) 2 ⟨F[I^(z)], τ^xy⟩`.
 //! - [`k0`]: the group k = 0's 𝒯 terms, ∇³_λ E on three columns of
 //!   the parameters.
 //! - [`k2`]: the group k = 2, the Hessian's E_xy at a run of weighted
@@ -18,6 +20,7 @@
 
 pub mod densities;
 pub mod explicit;
+pub mod exyz;
 pub mod k0;
 pub mod k2;
 pub mod response;
