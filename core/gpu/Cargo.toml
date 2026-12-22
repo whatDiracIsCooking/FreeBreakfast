@@ -29,7 +29,7 @@ tx = ["wwr-sys/tx"]
 contracts.workspace = true
 # The error value, the value checks of the always-on contracts (le!, lt!,
 # eq!), the panic hook that prints their operands, log_at for a failed
-# destroy, and scratch packed by the DAG's closure, at the final node.
+# destroy, and scratch packed by the DAG's closure, at finish.
 fb-core.workspace = true
 # device: dlsym, to find a linked host OpenBLAS's thread controls
 # (single_thread_host_blas).

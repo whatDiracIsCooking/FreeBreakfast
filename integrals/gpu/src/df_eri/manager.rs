@@ -205,7 +205,7 @@ pub(crate) struct GpuState {
 ///
 /// **On one GPU** that is every column, so the host never holds a
 /// resident row and nothing fills them. Their part of the slab, the first
-/// rows, is never touched either: the budget's final node makes the slab
+/// rows, is never touched either: finish makes the slab
 /// and touches only the rows that stream ([`Resident::Direct`](fb_core_gpu::budget::Resident::Direct)); with
 /// every row resident nothing of B is on the host and nothing of it is
 /// downloaded.
@@ -231,9 +231,8 @@ pub(crate) struct GpuState {
 ///
 /// - **It is the budget's decision, not the run's.** With `[eri]
 ///   mem_per_gpu` set the resident rows are the limit's, known in
-///   `mem_budget`; unset, they are each GPU's grant, known at the final
-///   node. Each GPU claims its share of rows ([`Budget::claim`]), the
-///   limit's as units of no device bytes. On one GPU the final node
+///   `mem_budget`; unset, they are each GPU's grant, known at finish. Each GPU claims its share of rows ([`Budget::claim`]), the
+///   limit's as units of no device bytes. On one GPU finish
 ///   charges `eri`'s heap the streamed rows alone, both precisions; on
 ///   several it charges all of B, and the resident rows the grants make
 ///   are given back by the fill. The table prints either, so a dry budget
@@ -382,7 +381,7 @@ pub(crate) struct GpuState {
 /// never at the limit. Unset, the buffer's limit is
 /// [`DEFAULT_MEM_PER_GPU`], 2 GiB, and the
 /// resident rows are not inside it: the step claims the remainder of each
-/// GPU's device cap ([`Budget::claim`]), and the budget's final node
+/// GPU's device cap ([`Budget::claim`]), and finish
 /// grants it the whole rows the cap leaves once every step is budgeted.
 ///
 /// - **The pair batch width** ([`Self::width`]), in pair columns: the
@@ -535,7 +534,7 @@ impl EriManager {
     /// (`[eri]`'s key unset) the buffer is within
     /// [`DEFAULT_MEM_PER_GPU`] and the resident rows are each GPU's claim
     /// on what its device cap leaves ([`Budget::claim`]), up to its
-    /// share, known at the budget's final node and taken by the first
+    /// share, known at finish and taken by the first
     /// [`Self::build`]; on one GPU B's slab, and its fp32 copy's, are
     /// charged and touched past the resident rows ([`Resident::Direct`](fb_core_gpu::budget::Resident::Direct)).
     /// `ring` is the depth of the build's ring

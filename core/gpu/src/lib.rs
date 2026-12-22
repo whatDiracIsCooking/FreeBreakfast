@@ -8,7 +8,7 @@
 //!   events, copies, device slices, and a GPU's guarded BLAS and solver
 //!   handles, which the recipes (`fb-recipes`) are functions over.
 //! - [`budget`]: the memory budget: the ledger, the caps, the buffers, step
-//!   scratch and the final node.
+//!   scratch and finish.
 //! - [`flow`]: the steps, their slots and declared Views, and the one step
 //!   DAG built twice on rustflow, budget mode and execute mode, inside the
 //!   step wrapper. This crate is the one member that names rustflow.

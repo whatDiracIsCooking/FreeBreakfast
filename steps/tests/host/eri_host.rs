@@ -196,7 +196,7 @@ fn gly10_chain(mem_per_gpu: Option<u64>, cap_mib: Option<u64>) -> Option<(usize,
     config.resources.device_cap_mib = cap_mib;
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     if let Err(error) = plan.budget(&Executor::new(2)) {
-        // The final node's refusal, a value carrying the table.
+        // Finish's refusal, a value carrying the table.
         assert_eq!(error.kind, ErrorKind::Allocation, "{}", error.message);
         assert!(error.message.contains("memory budget: REFUSED"), "{error}");
         return None;

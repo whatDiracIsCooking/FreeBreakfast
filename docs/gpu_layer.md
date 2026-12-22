@@ -212,7 +212,7 @@ backends, so CUDA runs it too. `fb-doc-check` holds it
 per GPU, behind a `Mutex` whose guard a step's body and its `write` are handed,
 never made inside a step; its stream is set once, at creation, and its BLAS workspace,
 which cuBLAS and hipBLAS would otherwise allocate for themselves, is a
-`DeviceBuf` the final node allocates and binds once, kept until the handles
+`DeviceBuf` finish allocates and binds once, kept until the handles
 are destroyed, so a run allocates nothing through a library either
 ([`memory.md`](memory.md), "The budget"; "The runtime" below). A
 step that changes a handle's state (its pointer mode) sets it back before

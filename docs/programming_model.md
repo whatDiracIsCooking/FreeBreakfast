@@ -51,8 +51,8 @@ and the locks"). This section is the layer under them: the graph the
 steps make and how it runs.
 
 **One graph, two modes.** `Plan::budget` runs every step's `mem_budget`
-over the DAG's edges on rustflow's `Executor`, then one final node,
-`Ledger::finish` ([`memory.md`](memory.md), "The final node").
+over the DAG's edges on rustflow's `Executor`, then
+`Ledger::finish` once ([`memory.md`](memory.md), "Finish").
 `Plan::execute` runs every step's wrapper, its `compute` or `load` and
 its `write`, over the same edges, allocates nothing budgeted, and may be
 called again: a replay computes into the same buffers and the same scratch
@@ -220,7 +220,7 @@ Every other word is defined where it lives: a step's in
 | Word | Means |
 |---|---|
 | **kind** | Where bytes live: **device** (a GPU's memory), **pinned** (page-locked host memory) or **heap** (ordinary host memory) |
-| **slab** | One allocation of one kind on one GPU (or the host): a `HeapBuf<T>`, an `Output`'s buffer, or the scratch slab the final node packs |
+| **slab** | One allocation of one kind on one GPU (or the host): a `HeapBuf<T>`, an `Output`'s buffer, or the scratch slab finish packs |
 | **tenant** | One typed piece a region or an `Output`'s buffer holds, carved by a `Span` of a layout. Its type is named by kind, then home: a lease's are `DeviceScratch` and `PinnedScratch`, an `Output` buffer's `DeviceTenant` and `PinnedTenant`. Never called a part: a part is a borrowed run of a device slice (`Part`, `PartMut`) |
 | **sum, fold** | For a calculation: every buffer alive at once (sum), and the peak with bytes reused perfectly (fold) |
 

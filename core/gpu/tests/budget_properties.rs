@@ -3,7 +3,7 @@
 //! `Output` buffer's tenant records with a random sequence of calls, and
 //! asserts nothing of its own. The ledger's postconditions (each counter
 //! its rows' sum, an accepted plan within every cap), a claim's grant
-//! within the cap, the packer's postconditions under the final node,
+//! within the cap, the packer's postconditions under finish,
 //! and the tenant records' invariant are the checks, and the calls'
 //! always-on contracts and panics hold the rest. So the file is compiled
 //! in a debug build alone, where the debug contracts are on. Neither
@@ -137,8 +137,8 @@ fn plan() -> impl Strategy<Value = Plan> {
 }
 
 /// The ledger's contracts over random plans on a dry budget: every call
-/// of a step's `mem_budget`, in a random order of kinds, then the final
-/// node over a random DAG, and the reads of what it decided. A second
+/// of a step's `mem_budget`, in a random order of kinds, then finish
+/// over a random DAG, and the reads of what it decided. A second
 /// claim of a gpu's remainder is a caller's mistake the ledger refuses,
 /// and is not drawn.
 #[test]

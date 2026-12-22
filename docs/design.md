@@ -11,7 +11,7 @@ answer live in seven documents of their own, cited rather than restated:
 | Document | Owns |
 |---|---|
 | [`programming_model.md`](programming_model.md) | Steps, the MainBus and the step DAG on rustflow, the `EriManager`, the vocabulary, threads and capabilities |
-| [`memory.md`](memory.md) | The budget, caps and margins, step scratch, the final node, batching |
+| [`memory.md`](memory.md) | The budget, caps and margins, step scratch, finish, batching |
 | [`gpu_layer.md`](gpu_layer.md) | The C ABI between Rust and the kernels: the launch wrapper, the workspace query, statuses, shared types, the build; the runtime: streams, events, copies and their `Pending`s, a GPU's handles under its lock |
 | [`testing.md`](testing.md) | Contracts, tiers and levels, what runs when, selection, redundancy, regression, fuzzing, sanitizers |
 | [`diagnostics.md`](diagnostics.md) | Timing, logging, errors, panics |

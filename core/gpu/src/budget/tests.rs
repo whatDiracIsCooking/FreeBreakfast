@@ -50,7 +50,7 @@ fn budget_step(ledger: &Ledger, i: usize, heap: u64) -> (DeviceBuf<f64>, HeapBuf
     )
 }
 
-/// Budget every step in `order`, then the final node over the steps named
+/// Budget every step in `order`, then finish over the steps named
 /// in `names_order`: the DAG's own order, which the offsets must not
 /// depend on either.
 fn run(ledger: &Ledger, order: &[usize], names_order: &[usize]) -> Status {
@@ -312,7 +312,7 @@ fn accept_refuse_and_the_offsets_are_the_same_under_any_budget_order() {
 #[test]
 fn over_the_cap_is_a_refusal_with_the_table_not_a_panic() {
     // Over at the first step's charge: every later charge is counted and
-    // allocates nothing, and the final node refuses.
+    // allocates nothing, and finish refuses.
     let ledger = ledger(MIB / 2, ROOMY);
     let (device, _) = budget_step(&ledger, 0, 0);
     assert!(ledger.over());
@@ -448,8 +448,8 @@ fn the_test_fill_is_nan_and_without_it_contents_stay() {
 }
 
 #[test]
-#[should_panic(expected = "budgets after the budget DAG's final node")]
-fn nothing_is_budgeted_after_the_final_node() {
+#[should_panic(expected = "budgets on a sealed ledger")]
+fn nothing_is_budgeted_on_a_sealed_ledger() {
     let ledger = ledger(ROOMY, ROOMY);
     ledger.finish(&[], &[]).unwrap();
     ledger.budget("late").scratch(0, Kind::Device, 8);
@@ -1064,10 +1064,10 @@ fn a_spans_and_a_buffers_length_are_their_elements() {
 /// chemistry, its scratch at a width `w` one layout per kind, `w` rows of
 /// 4 KiB on the device and `w²` of 1 KiB pinned, so the device binds at
 /// one room and the pinned staging at the other. The width kept is the one
-/// whose scratch the final node accepts within caps of the room, and the
+/// whose scratch finish accepts within caps of the room, and the
 /// next admissible width's is refused.
 #[test]
-fn the_widest_width_is_the_widest_the_final_node_accepts() {
+fn the_widest_width_is_the_widest_finish_accepts() {
     let layouts = |w: usize| {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         device.span::<u8>(w << 12);

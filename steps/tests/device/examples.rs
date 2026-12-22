@@ -3028,7 +3028,7 @@ fn the_command_line_is_the_config_and_budget_only() {
 /// `--budget-only` with no card visible (each runtime's visible devices
 /// set to none) still budgets the RHF example and prints its table, which
 /// says it read no card: a defaulted device cap `none`
-/// (`docs/memory.md`, "The final node"). It writes nothing to disk, so it
+/// (`docs/memory.md`, "Finish"). It writes nothing to disk, so it
 /// runs twice in a row against the one config, as a real run could then
 /// follow it (`docs/step_files.md`, "Config").
 #[test]

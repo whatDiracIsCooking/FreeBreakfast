@@ -1,7 +1,7 @@
-//! The ledger: caps, counters, the `over` flag, the per-step table, the
-//! final node and, after it, the scratch slabs. The [`Budget`] handle a
-//! step's `mem_budget` allocates through is `handle`'s, and the table's
-//! text `table`'s.
+//! The ledger: caps, counters, the `over` flag, the per-step table,
+//! [`Ledger::finish`] and, after it, the scratch slabs. The [`Budget`]
+//! handle a step's `mem_budget` allocates through is `handle`'s, and the
+//! table's text `table`'s.
 
 mod handle;
 mod table;
@@ -166,7 +166,7 @@ pub struct RegionInfo {
 }
 
 /// The caps, the counters, the `over` flag, the per-step table and, after
-/// the final node, the scratch slabs: one per run, held by the bus.
+/// finish, the scratch slabs: one per run, held by the bus.
 pub struct Ledger {
     caps: Caps,
     backing: Backing,
@@ -317,7 +317,7 @@ impl Ledger {
     }
 
     /// Whether the host total, the heap with every gpu's pinned bytes, is
-    /// over the host cap: after the final node, whether a refusal is the
+    /// over the host cap: after finish, whether a refusal is the
     /// host cap's, whatever the device caps say.
     ///
     /// ```
@@ -415,7 +415,7 @@ impl Ledger {
         locks
     }
 
-    /// `gpu`'s handle workspace, once the final node has allocated it on
+    /// `gpu`'s handle workspace, once finish has allocated it on
     /// an accepted real plan, moved out for its `GpuResources` to own
     /// (`bind_workspace`); `None` before, after the first take, or on a
     /// host-backed, dry or refused plan.
@@ -436,12 +436,9 @@ impl Ledger {
     }
 
     /// # Panics
-    /// After the final node.
+    /// On a sealed ledger.
     fn assert_open(&self, step: &str) {
-        assert!(
-            !self.sealed(),
-            "step '{step}' budgets after the budget DAG's final node"
-        );
+        assert!(!self.sealed(), "step '{step}' budgets on a sealed ledger");
     }
 
     /// Count `bytes` against the column's cap. Whether to allocate. The
@@ -493,8 +490,8 @@ impl Ledger {
         }
     }
 
-    /// Whether `column`'s counter is what its rows charged and, once the
-    /// final node has made its slabs, what it added: the column's packed
+    /// Whether `column`'s counter is what its rows charged and, once
+    /// finish has made its slabs, what it added: the column's packed
     /// scratch and, on a gpu's device column, the handle workspace and
     /// the remainder granted. Read under the rows' lock, which every
     /// charge holds.
@@ -545,7 +542,7 @@ impl Ledger {
         RawBuf::new(mem, bytes)
     }
 
-    /// The budget DAG's final node, over the steps `names` and, for each,
+    /// The budget DAG's last call, over the steps `names` and, for each,
     /// the steps it reads (`preds[i]`, indices into `names`). Packs each
     /// gpu and kind's scratch rows by the closure and the locks the steps
     /// declared, the managers' and the GPUs', the holders of one lock
@@ -714,10 +711,7 @@ impl Ledger {
                 self.allocations.fetch_add(1, Ordering::AcqRel);
             }
         }
-        assert!(
-            self.slabs.set(slabs).is_ok(),
-            "the budget DAG's final node ran twice"
-        );
+        assert!(self.slabs.set(slabs).is_ok(), "finish ran twice");
         *locked(&self.workspaces) = workspaces;
         if refused {
             // The caps that refused it, by name: a caller tells the host's
@@ -739,7 +733,7 @@ impl Ledger {
         Ok(())
     }
 
-    /// Every step's scratch region, after the final node: by gpu, kind and
+    /// Every step's scratch region, after finish: by gpu, kind and
     /// step name.
     #[must_use]
     pub fn regions(&self) -> Vec<RegionInfo> {
@@ -763,7 +757,7 @@ impl Ledger {
     /// body. The wrapper makes it; a step is handed a reference.
     ///
     /// # Panics
-    /// Before the final node, on a dry or refused budget, or while `step`
+    /// On an open ledger, on a dry or refused budget, or while `step`
     /// already holds a lease.
     #[must_use]
     pub fn lease(&self, step: &str) -> Lease<'_> {

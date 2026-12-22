@@ -38,7 +38,7 @@ fn dims_of(xyz: &str) -> EriDims {
 
 /// The manager's budget of `dims` on two 40 GiB cards with `[eri]
 /// mem_per_gpu` unset, beside a stand-in for every other step's device
-/// memory on each card, and the final node, dry: each GPU's granted rows,
+/// memory on each card, and finish, dry: each GPU's granted rows,
 /// its share of the rows, and the bytes of the card's cap the plan leaves.
 /// The stand-in is what the SCF and its inputs hold on gpu0 at `n` AOs,
 /// 30 `n²` doubles (`docs/memory.md`, "Step scratch"), charged on each
@@ -261,9 +261,9 @@ fn two_gpus_release_the_rows_each_holds() {
 /// Water's manager on a dry budget under a written device cap of
 /// `device` bytes and a host cap of `host` (none when `None`), at `[eri]
 /// mem_per_gpu = mem` or unset, with the fp32 copy or without: `None`
-/// where the final node refuses, else the rows resident (with the key
+/// where finish refuses, else the rows resident (with the key
 /// unset, the whole rows the granted remainder holds, at `unit` bytes a
-/// row), the `Output`s' device bytes before the final node, the
+/// row), the `Output`s' device bytes before finish, the
 /// remainder's bytes, the heap's and the heap given back.
 fn water_plan(
     dims: &EriDims,

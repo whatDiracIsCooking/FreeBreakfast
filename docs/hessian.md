@@ -467,7 +467,7 @@ plan whose batches 2 GiB holds is the plan it was. Past 2 GiB it raises
 only the ERI buffer, which the device cap then admits or refuses as any
 charge: the plan runs on a card with room for it and is refused by the
 budget on one without. B's resident rows stay the remainder the cap
-leaves ([`memory.md`](memory.md), "The final node"). The buffer is not
+leaves ([`memory.md`](memory.md), "Finish"). The buffer is not
 the remainder's: a width is a function of the step's own limit, never
 of what is left ([`memory.md`](memory.md), "Batched only"), and `eri`
 claims each GPU's remainder for B's rows. A set key keeps its refusal.
@@ -560,7 +560,7 @@ paths a run takes.
   columns cross from gpu0 as a J/K pass's densities do and the products
   are summed onto gpu0 by the pass's reduce, where the solver's vectors
   live. No row is resident: a GPU's remainder is `eri`'s, for B's rows
-  ([`memory.md`](memory.md), "The final node"), and a pass streams the
+  ([`memory.md`](memory.md), "Finish"), and a pass streams the
   2.29 GB of gly5's triangle in about the time it computes (the table in
   [`measured/hessian.md`](measured/hessian.md), "What a run measured").
 - **The CPHF in blocks of its own.** A product streams the triangle

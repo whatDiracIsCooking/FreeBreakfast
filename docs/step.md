@@ -790,8 +790,8 @@ Planning is three stages, once:
    name, and the optional steps a planned reader's options request.
 2. **Demands.** Each planned reader's `demands` folded per producer: the
    largest bytes, and the request type's fold.
-3. **The budget.** Every `mem_budget`, then the final node
-   ([`memory.md`](memory.md), "The final node").
+3. **The budget.** Every `mem_budget`, then finish
+   ([`memory.md`](memory.md), "Finish").
 
 **There is no admission retry, and a default may refuse.**
 
