@@ -538,14 +538,23 @@ fn bases(case: &Case) -> (BasisSet, BasisSet) {
     (basis, aux)
 }
 
+/// The bar's unit, `n_aux n_ao ε κ(L)` (module docs).
+fn unit(case: &Case) -> f64 {
+    let (basis, aux) = bases(case);
+    let dims = EriDims::count(&basis, Some(&aux));
+    (dims.n_aux * dims.n_ao) as f64 * f64::EPSILON * case.kappa
+}
+
+/// The largest `|v|` of `values`.
+fn largest(values: &[f64]) -> f64 {
+    values.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
+}
+
 /// The bar, `n_aux n_ao ε κ(L)` of the reference's largest element, and
 /// that element (module docs).
 fn bar(case: &Case) -> (f64, f64) {
-    let (basis, aux) = bases(case);
-    let dims = EriDims::count(&basis, Some(&aux));
-    let largest = case.bx.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-    let unit = (dims.n_aux * dims.n_ao) as f64 * f64::EPSILON * case.kappa;
-    (unit * largest, largest)
+    let largest = largest(&case.bx);
+    (unit(case) * largest, largest)
 }
 
 /// The largest difference of `a` from `b`.
@@ -674,9 +683,20 @@ fn a_call_a_batch_of_atoms_and_a_call_again_give_one_calls_blocks() {
 /// conditioning, `n_aux n_ao ε κ(L)` of the largest element, 1e-10 here.
 const DIFFERENCE_BAR: f64 = 1e-8;
 
-/// The bar between two plans of one call: the order of the kernels'
-/// atomic adds and of the GPUs' sum of c, carried through `L⁻¹`.
-const PLAN_BAR: f64 = 1e-12;
+/// The bar between two plans of one call, `n_aux n_ao ε κ(L)` of the
+/// compared blocks' largest element: the plans differ only in the order
+/// of two sums in each element of `L⁻¹ (T^x − M^x c)`, the `n_ao`-term
+/// contraction into `T^x`, whose sub-cells the kernels add by atomics in
+/// the order their cells land, and the `n_aux`-term sum of c over B's
+/// rows, which a plan over several GPUs sums by its shares. Reordering a
+/// sum of `N` terms moves it by at most `N ε` of its largest partial sum,
+/// here `n_aux n_ao` summands through both, each partial sum bounded by
+/// the largest element as in the module's bar, and the triangular solve
+/// carries the difference through `L⁻¹`, amplifying it by at most κ(L).
+/// It is 9.6e-10 of the largest element, the module's bar.
+fn plan_bar(case: &Case, compared: &[f64]) -> f64 {
+    unit(case) * largest(compared)
+}
 
 /// `blocks`' coordinates `coords`, `blk` elements a block.
 fn picked(blocks: &[f64], blk: usize, coords: &[usize]) -> Vec<f64> {
@@ -728,12 +748,17 @@ fn the_narrowest_batch_and_two_gpus_give_the_plain_responses_blocks() {
     assert_eq!(runs, singles, "one atom a run");
     let (_, two) = run_on(&[0, 0], &case, (None, n_atom));
     let (narrow, gpus) = (worst(&one, &plain), worst(&two, &plain));
+    let bar = plan_bar(&case, &plain);
     println!(
-        "one atom a run at {narrowest} bytes: {narrow:.2e}; two GPUs: {gpus:.2e}; bar {PLAN_BAR:.0e}"
+        "one atom a run at {narrowest} bytes: {narrow:.2e}; two GPUs: {gpus:.2e}; bar {bar:.2e}, \
+         {:.2e} of the largest {:.3e}",
+        unit(&case),
+        largest(&plain)
     );
+    assert!(largest(&plain) > 0.1, "the blocks are not empty");
     assert!(
-        narrow <= PLAN_BAR && gpus <= PLAN_BAR,
-        "{narrow:e}, {gpus:e} over {PLAN_BAR:e}"
+        narrow <= bar && gpus <= bar,
+        "{narrow:e}, {gpus:e} over {bar:e}"
     );
 }
 
@@ -762,18 +787,22 @@ fn the_whole_blocks_occupied_virtual_block_is_the_ov_calls() {
         let (_, all) = run_on(&[0], &whole, (None, n_atom));
         let (_, got) = run_on(&[0], &ov, (None, n_atom));
         let q = all.len() / (3 * n_atom * n_mo * n_mo);
-        let off = (0..3 * n_atom)
+        let (whole_ov, ov_call): (Vec<f64>, Vec<f64>) = (0..3 * n_atom)
             .flat_map(|x| (0..o).flat_map(move |i| (0..v).map(move |a| (x, i, a))))
             .flat_map(|(x, i, a)| {
                 let w = q * ((o + a) + n_mo * (i + n_mo * x));
                 let b = q * (a + v * (i + o * x));
                 (0..q).map(move |r| (w + r, b + r))
             })
-            .fold(0.0_f64, |m, (w, b)| m.max((all[w] - got[b]).abs()));
-        println!("response {response}: the whole block's ov against the ov call's: {off:.2e}");
-        assert!(
-            off <= PLAN_BAR,
-            "response {response}: {off:e} over {PLAN_BAR:e}"
+            .map(|(w, b)| (all[w], got[b]))
+            .unzip();
+        let off = worst(&ov_call, &whole_ov);
+        let bar = plan_bar(&whole, &whole_ov);
+        println!(
+            "response {response}: the whole block's ov against the ov call's: {off:.2e}, bar \
+             {bar:.2e}"
         );
+        assert!(largest(&whole_ov) > 0.1, "response {response}: not empty");
+        assert!(off <= bar, "response {response}: {off:e} over {bar:e}");
     }
 }
