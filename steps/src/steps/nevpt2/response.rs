@@ -22,9 +22,8 @@ mod walks;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
-use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
+use fb_core_gpu::{device::part, scope};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::adjoint::{BMo, Built};
 use fb_mcscf::nevpt2::intermediates::Lowerings;
@@ -32,8 +31,7 @@ use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::Nevpt2Step;
-use super::options::Contraction;
-use super::tenants::space;
+use super::{options::Contraction, tenants::space};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
@@ -325,11 +323,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         h_b = roots.keep(held, h_b, kept)?;
                     }
                 } else {
+                    let (h_mo, mut b) = (integrals.0, Some(h_b));
                     let got = lagrange.lagrangian_rows(
                         manager,
                         (&dims.eri, &shared.basis),
                         held,
-                        (c, h, integrals.0, integrals.1),
+                        (c, h, h_mo, &mut b),
                         (roots.0, (part(&vectors, 0, dim), roots.1.1)),
                         |gpu,
                          built: &Built<'_>,
@@ -350,6 +349,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (&mut h_bar, &mut out.lambda[..], &mut x),
                         (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
                     )?;
+                    h_b = b.take().expect("B's host end is home after the Lagrangian");
                     files::set(out, &got, energies[0], dropped);
                 }
                 let coupling = out.coupling.is_some();

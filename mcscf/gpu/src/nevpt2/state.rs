@@ -63,7 +63,7 @@ use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
 use super::adjoint::{capped, tile_of};
 use super::integrals::{
-    BlockSource, Counts, HostBlock, MoBlocks, Streamed, h2e, h2e_scratch, mo_blocks,
+    BHost, BlockSource, Counts, HostBlock, MoBlocks, Streamed, h2e, h2e_scratch, mo_blocks,
     mo_blocks_scratch, streamed_scratch,
 };
 use super::intermediates::{reversed_f3, reversed_f3_scratch};
@@ -491,18 +491,19 @@ fn source<'s, 'l>(
     let (l0, l1) = (s0.len(), s1.len());
     Streamed::new(
         [whole(aa), whole(ca), whole(va)],
-        [
-            HostBlock {
-                data,
-                at: 0,
-                strides: [nv * q, q],
-            },
-            HostBlock {
-                data,
-                at: 0,
-                strides: [q, nv * q],
-            },
-        ],
+        (
+            BHost::Lent(data),
+            [
+                HostBlock {
+                    at: 0,
+                    strides: [nv * q, q],
+                },
+                HostBlock {
+                    at: 0,
+                    strides: [q, nv * q],
+                },
+            ],
+        ),
         [part_mut(s0, 0, l0), part_mut(s1, 0, l1)],
         h_stage,
     )

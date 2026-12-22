@@ -34,7 +34,7 @@ use common::qd_point::{OnCard, Point, bar_buffers, download, ledger, load, uploa
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::integrals::{
-    BlockSource, Counts, HostBlock, LambdaTarget, Streamed, streamed_scratch,
+    BHost, BlockSource, Counts, HostBlock, LambdaTarget, Streamed, streamed_scratch,
 };
 use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
 use fb_mcscf::nevpt2::sc::{Batch, EnergyInputs};
@@ -61,38 +61,41 @@ enum End {
 }
 
 /// B_cv's and B_vc's host blocks over `data`, `end`'s layout.
-fn host_blocks<'a>(c: &Counts, end: End, data: &'a [f64]) -> [HostBlock<'a>; 2] {
-    let (q, nc, nv) = (c.aux, c.core, c.virt);
-    match end {
-        End::Whole => {
-            let line = (nc + c.act + nv) * q;
-            let at = (nc + c.act) * q;
-            [
+fn host_blocks<'a>(
+    c: &Counts,
+    end: End,
+    data: &'a [f64],
+) -> (BHost<'a, PinnedBuf<f64>>, [HostBlock; 2]) {
+    let blocks = {
+        let (q, nc, nv) = (c.aux, c.core, c.virt);
+        match end {
+            End::Whole => {
+                let line = (nc + c.act + nv) * q;
+                let at = (nc + c.act) * q;
+                [
+                    HostBlock {
+                        at,
+                        strides: [line, q],
+                    },
+                    HostBlock {
+                        at,
+                        strides: [q, line],
+                    },
+                ]
+            }
+            End::Own => [
                 HostBlock {
-                    data,
-                    at,
-                    strides: [line, q],
+                    at: 0,
+                    strides: [nv * q, q],
                 },
                 HostBlock {
-                    data,
-                    at,
-                    strides: [q, line],
+                    at: 0,
+                    strides: [q, nv * q],
                 },
-            ]
+            ],
         }
-        End::Own => [
-            HostBlock {
-                data,
-                at: 0,
-                strides: [nv * q, q],
-            },
-            HostBlock {
-                data,
-                at: 0,
-                strides: [q, nv * q],
-            },
-        ],
-    }
+    };
+    (BHost::Lent(data), blocks)
 }
 
 /// The doubles `end` lays B_cv and B_vc out of.
@@ -133,7 +136,7 @@ impl Staging {
     fn source<'a>(
         &'a mut self,
         card: &'a OnCard,
-        blocks: [HostBlock<'a>; 2],
+        blocks: (BHost<'a, PinnedBuf<f64>>, [HostBlock; 2]),
     ) -> Streamed<'a, PinnedBuf<f64>> {
         let b = &card.blocks;
         let whole = |x: &'a DeviceBuf<f64>| part(x, 0, x.len());
