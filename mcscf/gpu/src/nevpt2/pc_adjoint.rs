@@ -118,10 +118,11 @@
 //! # The held set's storage
 //!
 //! U (`d × m`), V, M and M_Δ (`d × d` at most, `m ≤ d`) are a report's
-//! d²-sized fields, 2 MiB each at n_act = 8 (d = 512), past the
-//! allocation record a step's body is held to, and large host data is a
-//! `HeapBuf` (`docs/memory.md`, "Heap given back"). They are [`Held`]'s type
-//! parameter: a `Vec` by default, what [`class_energy_walk`] and
+//! d²-sized fields, 2 MiB each at n_act = 8 (d = 512), and its rows, y,
+//! Δ, ȳ and each bra's, `shares · tuples · m` a share or a bra, Srsi's
+//! y about 2.7 GiB at L-RSB: past the allocation record a step's body is
+//! held to, and large host data is a `HeapBuf` (`docs/memory.md`, "Heap
+//! given back"). They are [`Held`]'s type parameter: a `Vec` by default, what [`class_energy_walk`] and
 //! [`class_couplings_walk`] report, or [`Pooled`], what
 //! [`class_couplings_walk_pooled`] reports, each field on a slab of a
 //! [`HeldPool`] and back in it when the field drops. The slabs are
@@ -132,7 +133,8 @@
 //! takes a held set of either, or one whose four fields are on the
 //! device, [`Part`]s of its caller's scratch, which it copies from
 //! without a turn through the host ([`HeldField`]): the Hessian-vector
-//! product's ([`super::pc_hvp`]), whose held sets are made on the device.
+//! product's ([`super::pc_hvp`]), whose held sets are made on the device
+//! and take their rows a batch at a time from their caller.
 //!
 //! # PC-QD
 //!
@@ -585,10 +587,11 @@ where
 /// the held set a fixed walk takes in place of its own solve and
 /// multipliers. Rows are the whole extent's, each tuple's `m` modes in
 /// [`super::pc`]'s tuple order, `m` the kept count. Its four d²-sized
-/// fields, U, V, M and M_Δ, are `B`'s: a `Vec` by default, or a
-/// [`HeldPool`]'s slabs, [`Pooled`] (the module's "The held set's
-/// storage"), either read as `[f64]`; a fixed walk also takes them on the
-/// device, as [`Part`]s ([`HeldField`]).
+/// fields, U, V, M and M_Δ, and its rows, y, Δ, ȳ and each bra's, are
+/// `B`'s: a `Vec` by default, or a [`HeldPool`]'s slabs, [`Pooled`] (the
+/// module's "The held set's storage"), either read as `[f64]`; a fixed
+/// walk also takes the four on the device, as [`Part`]s ([`HeldField`]),
+/// and its rows then a batch at a time from its caller.
 #[derive(Clone, Debug)]
 pub struct Held<B = Vec<f64>> {
     /// U, `d × m` column-major. A fixed walk reports it empty: it ran at
@@ -602,12 +605,12 @@ pub struct Held<B = Vec<f64>> {
     /// S's eigenvalues σ, ascending, `d` of them.
     pub sigma: Vec<f64>,
     /// The read `y`, Srsi's exchange rows after its own.
-    pub y: Vec<f64>,
+    pub y: B,
     /// Each tuple's Δ.
-    pub delta: Vec<f64>,
+    pub delta: B,
     /// `ȳ`, laid as `y`. A fixed walk reports it empty: it ran at the
     /// held set's.
-    pub y_bar: Vec<f64>,
+    pub y_bar: B,
     /// `M = Σ_t a_t w_tᵀ`, `m × m` column-major. A fixed walk reports it
     /// empty: it ran at the held set's.
     pub m: B,
@@ -620,11 +623,11 @@ pub struct Held<B = Vec<f64>> {
     pub virt_bar: Vec<f64>,
     /// Each bra's read `y_{I←J}`, laid as `y`'s own rows, one bra after
     /// another (the module's "PC-QD"); empty with no bra.
-    pub ys: Vec<f64>,
+    pub ys: B,
     /// Each bra's `ȳ` on `y_{I←J}`, laid as `ys`: `−W̄_IJ w` at an own
     /// walk; empty with no bra, and from a fixed walk, which ran at the
     /// held set's.
-    pub ys_bar: Vec<f64>,
+    pub ys_bar: B,
 }
 
 impl Default for Held {
@@ -641,15 +644,15 @@ impl<B: Default> Held<B> {
             lambda: Vec::new(),
             v: B::default(),
             sigma: Vec::new(),
-            y: Vec::new(),
-            delta: Vec::new(),
-            y_bar: Vec::new(),
+            y: B::default(),
+            delta: B::default(),
+            y_bar: B::default(),
             m: B::default(),
             m_delta: B::default(),
             core_bar: Vec::new(),
             virt_bar: Vec::new(),
-            ys: Vec::new(),
-            ys_bar: Vec::new(),
+            ys: B::default(),
+            ys_bar: B::default(),
         }
     }
 }
@@ -687,7 +690,7 @@ impl<B: HeldField> Held<B> {
             ("U", self.u.doubles(), d * m),
             ("V", self.v.doubles(), d * d),
             ("σ", self.sigma.len(), d),
-            ("ȳ", self.y_bar.len(), rows),
+            ("ȳ", self.y_bar.host().len(), rows),
             ("M", self.m.doubles(), m * m),
             ("M_Δ", self.m_delta.doubles(), m * m),
             ("the core bar", self.core_bar.len(), counts.core),
@@ -716,10 +719,11 @@ impl<B: HeldField> Held<B> {
     }
 }
 
-/// The heap slabs a walk's report holds its d²-sized fields on (the
-/// module's "The held set's storage"): slabs a step's `mem_budget` made
-/// through its `Budget`, each lent whole to one field and back when the
-/// field drops. Four slabs of `d²` doubles hold one report.
+/// The heap slabs a walk's report holds its d²-sized fields and its rows
+/// on (the module's "The held set's storage"): slabs a step's
+/// `mem_budget` made through its `Budget`, each lent whole to one field,
+/// the shortest free one that holds it, and back when the field drops.
+/// An own walk's report takes four slabs of `d²` and one a row field.
 ///
 /// ```
 /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
@@ -748,18 +752,13 @@ impl HeldPool {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
-    /// `from` on the shortest free slab that holds it, `InvalidConfig`
-    /// naming `what` when none does.
-    fn hold(&self, what: &str, from: &[f64]) -> Result<Pooled> {
-        let mut held = self.lend(what, from.len())?;
-        held.copy_from_slice(from);
-        Ok(held)
-    }
-
     /// The shortest free slab that holds `len` doubles, read as its first
-    /// `len`, its contents unspecified; `InvalidConfig` naming `what` when
-    /// none does.
+    /// `len`, its contents unspecified; none for none; `InvalidConfig`
+    /// naming `what` when no free slab holds them.
     fn lend(&self, what: &str, len: usize) -> Result<Pooled> {
+        if len == 0 {
+            return Ok(Pooled::default());
+        }
         let slab = {
             let mut free = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let at = free
@@ -840,6 +839,10 @@ pub trait HeldField {
     /// The doubles it holds.
     fn doubles(&self) -> usize;
 
+    /// Its doubles on the host, which a walk reads its held rows from
+    /// when given no batch hooks: a device field's none.
+    fn host(&self) -> &[f64];
+
     /// It into the head of `dst`, a host field through `host`, the walk's
     /// host end, which holds `dst`.
     ///
@@ -892,6 +895,10 @@ impl HeldField for Vec<f64> {
         self.as_slice().len()
     }
 
+    fn host(&self) -> &[f64] {
+        self
+    }
+
     #[track_caller]
     fn onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
@@ -906,6 +913,10 @@ impl HeldField for Vec<f64> {
 impl HeldField for Pooled {
     fn doubles(&self) -> usize {
         self.deref().len()
+    }
+
+    fn host(&self) -> &[f64] {
+        self
     }
 
     fn lend(&self, len: usize) -> Result<Option<Pooled>> {
@@ -931,6 +942,10 @@ impl HeldField for Part<'_, f64> {
         DeviceSlice::len(self)
     }
 
+    fn host(&self) -> &[f64] {
+        &[]
+    }
+
     #[track_caller]
     fn onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
@@ -945,14 +960,20 @@ impl HeldField for Part<'_, f64> {
 }
 
 /// Where a walk's report goes: `false` none, `true` a `Vec` each field,
-/// a [`HeldPool`] its d²-sized fields on the pool's slabs.
+/// a [`HeldPool`] its d²-sized fields and its rows on the pool's slabs.
 pub(super) trait Report {
-    /// U's, V's, M's and M_Δ's storage.
-    type Buf: Deref<Target = [f64]> + Default;
+    /// The storage of U, V, M, M_Δ and the rows.
+    type Buf: DerefMut<Target = [f64]> + Default;
     /// Whether the walk reports.
     fn on(&self) -> bool;
+    /// `len` zeros, the field `what`, held.
+    fn lend(&self, what: &str, len: usize) -> Result<Self::Buf>;
     /// `from`, the field `what`, held.
-    fn hold(&self, what: &str, from: &[f64]) -> Result<Self::Buf>;
+    fn hold(&self, what: &str, from: &[f64]) -> Result<Self::Buf> {
+        let mut held = self.lend(what, from.len())?;
+        held.copy_from_slice(from);
+        Ok(held)
+    }
 }
 
 /// A fixed walk's rows a batch at a time, in place of its held set's `ȳ`
@@ -996,6 +1017,14 @@ impl Report for bool {
         *self
     }
 
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the Vec report of the layer's own callers; a step's report is a HeldPool's"
+    )]
+    fn lend(&self, _: &str, len: usize) -> Result<Vec<f64>> {
+        Ok(vec![0.0; len])
+    }
+
     fn hold(&self, _: &str, from: &[f64]) -> Result<Vec<f64>> {
         Ok(from.to_vec())
     }
@@ -1008,8 +1037,10 @@ impl Report for &HeldPool {
         true
     }
 
-    fn hold(&self, what: &str, from: &[f64]) -> Result<Pooled> {
-        HeldPool::hold(self, what, from)
+    fn lend(&self, what: &str, len: usize) -> Result<Pooled> {
+        let mut held = HeldPool::lend(self, what, len)?;
+        held.fill(0.0);
+        Ok(held)
     }
 }
 
@@ -1200,9 +1231,9 @@ where
 }
 
 /// [`class_couplings_walk`] with its report on `pool`'s slabs (the
-/// module's "The held set's storage"): U, V, M and M_Δ each a
-/// [`Pooled`], back in the pool when it drops, every other field a `Vec`
-/// as [`class_couplings_walk`]'s. The same arithmetic, so its report is
+/// module's "The held set's storage"): U, V, M, M_Δ and the rows, y, Δ,
+/// ȳ and the bras', each a [`Pooled`], back in the pool when it drops,
+/// λ, σ and the orbital-energy bars `Vec`s as [`class_couplings_walk`]'s. The same arithmetic, so its report is
 /// [`class_couplings_walk`]'s with `report` to the bit. `held` may be
 /// either storage's.
 ///
@@ -1544,10 +1575,10 @@ where
             (nbra, given),
         )?;
         let rows = tuples(class, counts, extent) * h.lambda.len();
-        if nbra > 0 && !given && h.ys_bar.len() != nbra * rows {
+        if nbra > 0 && !given && h.ys_bar.host().len() != nbra * rows {
             return Err(Error::config(format!(
                 "nevpt2 PC {class:?} fixed walk: the bras' ȳ is {} doubles, not {nbra} bras' {rows}",
-                h.ys_bar.len()
+                h.ys_bar.host().len()
             )));
         }
     }
@@ -1740,13 +1771,14 @@ where
     let rows_all = tuples(class, counts, extent) * m;
     let sh_all = shares(class);
     if report {
-        seen.y = vec![0.0; sh_all * rows_all];
-        seen.ys = vec![0.0; nbra * rows_all];
+        seen.y = rep.lend("y", sh_all * rows_all)?;
+        seen.ys = rep.lend("the bras' y", nbra * rows_all)?;
+        seen.delta = rep.lend("Δ", tuples(class, counts, extent))?;
         // A fixed walk ran at the held set's ȳ: its report leaves them
         // empty, not a row-long copy (#4313).
         if fixed.is_none() {
-            seen.y_bar = vec![0.0; sh_all * rows_all];
-            seen.ys_bar = vec![0.0; nbra * rows_all];
+            seen.y_bar = rep.lend("ȳ", sh_all * rows_all)?;
+            seen.ys_bar = rep.lend("the bras' ȳ", nbra * rows_all)?;
         }
     }
     let on = gpu.stream();
@@ -1961,16 +1993,16 @@ where
         // The batch's rows in the whole extent's, share by share.
         let first = tuples(class, counts, b0) * m;
         let whole = |s: usize| s * rows_all + first..s * rows_all + first + rows;
+        let ts = tuples(class, counts, b0)..tuples(class, counts, b0) + count;
         if report {
             for s in 0..sh {
                 seen.y[whole(s)].copy_from_slice(&yh[s * rows..(s + 1) * rows]);
             }
-            seen.delta.extend(deltas(inputs, class, (b0, b1)));
+            seen.delta[ts.clone()].copy_from_slice(&deltas(inputs, class, (b0, b1)));
             for r in 0..nbra {
                 seen.ys[whole(r)].copy_from_slice(&ysh[r * rows..(r + 1) * rows]);
             }
         }
-        let ts = tuples(class, counts, b0)..tuples(class, counts, b0) + count;
         if let Some(to) = batched.as_deref_mut() {
             to.read(ts.clone(), yh, ysh, &deltas(inputs, class, (b0, b1)));
         }
@@ -2000,10 +2032,11 @@ where
                 }
                 *walk.host = Some(end);
             } else if let Some((h, _)) = &fixed {
-                let y_bar_of = (0..sh).flat_map(|s| h.y_bar[whole(s)].iter().copied());
+                let y_bar_of = (0..sh).flat_map(|s| h.y_bar.host()[whole(s)].iter().copied());
                 walk.put(&mut y_bar, y_bar_of)?;
                 if nbra > 0 {
-                    let ys_bar_of = (0..nbra).flat_map(|r| h.ys_bar[whole(r)].iter().copied());
+                    let ys_bar_of =
+                        (0..nbra).flat_map(|r| h.ys_bar.host()[whole(r)].iter().copied());
                     walk.put(&mut ys_bar, ys_bar_of)?;
                 }
             } else {

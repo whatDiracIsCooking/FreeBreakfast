@@ -1124,23 +1124,20 @@ scratch layout; k = 3 n_atom (charged so under fewer `[hessian] coordinates` too
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_hessian_response` | B_MO and Λ whole, `n_aux n_mo²` each; Q, `k²`; a run's Cartesian ḣ, Ḃ and κ before they are taken into the coordinates, `3 s (n_aux n_mo² + 2 n_mo²)` at s atoms a run, and the CP columns in Cartesians beside the coordinates' ċ and λ_o, `2 k (n_pairs + dim)`; a batch of directions' tangents and the product's scratch at its width, the widest whose footprint is within `[eri] mem_per_gpu` (unset, `DEFAULT_MEM_PER_GPU`, the 2 GiB the ERI's batch widths are chosen within: the step's limit, never what a cap leaves), from one direction and its SC partner, two sets, to every coordinate's, the product taking its directions in chunks of that width (under the least, `Unsupported` naming the key, its value and the least's bytes), PC's one store of matrices beside it; a run of atoms' derivative blocks; the rotation step's four `k n_mo²` stacks, in the one scratch the tangents, the product and the rotation terms take in turn | t's stacks in the coordinates, `k (n_aux n_mo² + 3 n_mo² + n dim + n)`; κ and κ_nr, `2 k n_mo²`; x with every rotation, `k (n_pairs + n dim + n (n − 1) / 2)`; the parts, `k²` each; with dynamic weights ẇ and the per-root scalars, `n (3 k + 1)`; under PC, the product's base walks' U, V, M and M_Δ on the heap, four slabs of `d²` a class with a solve, d its metric's side, and one slab for the rows a class's product carries from one fixed walk to the next, ẏ then ġ of the ket's rows and each bra's and Δ̇, `(shares + n − 1) · tuples · d + tuples` of the largest class (`pc_hessian_product_pool`) |
+| `nevpt2_hessian_response` | B_MO and Λ whole, `n_aux n_mo²` each; Q, `k²`; a run's Cartesian ḣ, Ḃ and κ before they are taken into the coordinates, `3 s (n_aux n_mo² + 2 n_mo²)` at s atoms a run, and the CP columns in Cartesians beside the coordinates' ċ and λ_o, `2 k (n_pairs + dim)`; a batch of directions' tangents and the product's scratch at its width, the widest whose footprint is within `[eri] mem_per_gpu` (unset, `DEFAULT_MEM_PER_GPU`, the 2 GiB the ERI's batch widths are chosen within: the step's limit, never what a cap leaves), from one direction and its SC partner, two sets, to every coordinate's, the product taking its directions in chunks of that width (under the least, `Unsupported` naming the key, its value and the least's bytes), PC's one store of matrices beside it; a run of atoms' derivative blocks; the rotation step's four `k n_mo²` stacks, in the one scratch the tangents, the product and the rotation terms take in turn | t's stacks in the coordinates, `k (n_aux n_mo² + 3 n_mo² + n dim + n)`; κ and κ_nr, `2 k n_mo²`; x with every rotation, `k (n_pairs + n dim + n (n − 1) / 2)`; the parts, `k²` each; with dynamic weights ẇ and the per-root scalars, `n (3 k + 1)`; under PC, the product's base walks' U, V, M and M_Δ on the heap, four slabs of `d²` a class with a solve, d its metric's side, and their rows, y and ȳ `shares · tuples · d` each, each bra's `y_{I←J}` and ȳ `(n − 1) · tuples · d` each and Δ `tuples`, a class and root, held across every direction; and one slab for the rows a class's product carries from one fixed walk to the next, ẏ then ġ of the ket's rows and each bra's and Δ̇, `(shares + n − 1) · tuples · d + tuples` of the largest class (`pc_hessian_product_pool`) |
 | `nevpt2_eigenvector_response` | `df_gradient`'s tenants from the region's start (its pass's manager tenants lie there), `nevpt2_response`'s point past them, each built once; one coupling's Lagrangian and pass at a time in them, as the gradient's coupling's | Every pair's h_PQ, `n (n − 1) / 2 · k`; term (ii) and dR_P, `k² + n k`; pinned, the pass's store and partner, `2 n_aux n_mo²`, and h̄, X and the multipliers of one pair, Λ through B's host end |
 
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
 gpu0; the slabs are never held whole.
 
-**Outside the plan, under PC-QD**: the product's base walks hold their
-rows, y, ȳ and each bra's `y_{I←J}` and ȳ, across every direction,
-O(n_virt² n_core m) on the Rust heap, which no `mem_budget` declares and
-"Batched only" says are batched: at S2's QD-PC 31.6 MiB. Holding them is
-#4565. A direction forms nothing row-long outside the plan (#4564): its
-fixed walks take their ȳ and hand over their y a batch of tuples at a
-time through the walk's pinned host end, and what one walk leaves for
-the next, ẏ then ġ, is the declared slab above, of the heap kind and not
-the device's, since the device's peak at L-RSB is already near a 10 GiB
-card's while the host's is ample (`pc_hvp`'s "What it holds").
+**Rows on the host, under PC.** A direction forms nothing row-long
+outside the plan: its fixed walks take their ȳ and hand over their y a
+batch of tuples at a time through the walk's pinned host end, and what
+one walk leaves for the next, ẏ then ġ, and the base walks' rows they
+read, are the declared heap slabs above, not the device's, since the
+device's peak at L-RSB is already near a 10 GiB card's while the host's
+is ample (`pc_hvp`'s "What it holds").
 
 ## The bars
 

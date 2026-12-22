@@ -190,8 +190,9 @@
 //! in batches each closed under its pairing (`pair_closed`: Sijr's
 //! partner rows and Srsi's exchange rows in one), so a tuple's w and ẇ
 //! read only its own batch's ġ. Nothing else row-long is formed between
-//! the walks (#4564); the base walk's own rows, y, Δ, ȳ and each bra's,
-//! are still the caller's [`Held`]'s, read by batch slice.
+//! the walks; the base walk's own rows, y, Δ, ȳ and each bra's, are the
+//! caller's [`Held`]'s, read by batch slice, on the same pool's slabs
+//! when the base walk reported onto one.
 //!
 //! # PC-QD
 //!
@@ -681,21 +682,21 @@ where
     let count = tuples(class, counts, extent);
     let rows = count * m;
     let sh = shares(class);
-    if base.y.len() != sh * rows || base.delta.len() != count {
+    if base.y.host().len() != sh * rows || base.delta.host().len() != count {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?} Hessian-vector product: its base walk reports {} of y and {} Δ, \
              not {} and {count}: it was walked without its report",
-            base.y.len(),
-            base.delta.len(),
+            base.y.host().len(),
+            base.delta.host().len(),
             sh * rows
         )));
     }
-    if base.ys.len() != nbra * rows || base.ys_bar.len() != nbra * rows {
+    if base.ys.host().len() != nbra * rows || base.ys_bar.host().len() != nbra * rows {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?} Hessian-vector product: its base walk reports {} of the bras' y \
              and {} of their ȳ, not {nbra} bras' {rows}: it was walked without its bras",
-            base.ys.len(),
-            base.ys_bar.len()
+            base.ys.host().len(),
+            base.ys_bar.host().len()
         )));
     }
     let fields = [
@@ -834,11 +835,11 @@ where
                     base,
                     counts,
                     (ub, vb),
-                    (part(&rm, 0, m * m), part(&rmd, 0, m * m)),
+                    (part(&rm, 0, m * m), part(&rmd, 0, m * m), part(&rm, 0, 0)),
                 );
                 let mut rows_of = Scaled {
                     c,
-                    bars: (&base.y_bar, &base.ys_bar),
+                    bars: (base.y_bar.host(), base.ys_bar.host()),
                     m,
                     count,
                     dots: Some(&mut *slab),
@@ -1045,7 +1046,7 @@ where
                 base,
                 counts,
                 (vb, vb),
-                (part(&rm, 0, d2), part(&rmd, 0, d2)),
+                (part(&rm, 0, d2), part(&rmd, 0, d2), part(&rm, 0, 0)),
             )
         };
         let mut rows_of = Probe {
@@ -1053,7 +1054,7 @@ where
             dims: (d, m, count, nd),
             theta_u: &theta_host,
             dots: (&mut *slab, sh * rows),
-            bars: (&base.y_bar, &base.ys_bar),
+            bars: (base.y_bar.host(), base.ys_bar.host()),
             vu_bar: &mut vu_bar,
             tile: &mut t2,
         };
@@ -1148,7 +1149,7 @@ where
             base,
             counts,
             (ub, vb),
-            (part(&rm, 0, m * m), part(&rmd, 0, m * m)),
+            (part(&rm, 0, m * m), part(&rmd, 0, m * m), part(&rm, 0, 0)),
         )
     };
     let mut rows_of = Tangent {
@@ -1216,11 +1217,11 @@ where
                 base,
                 counts,
                 (part(&at_u, 0, d * m), vb),
-                (part(&rm, 0, m * m), part(&rmd, 0, m * m)),
+                (part(&rm, 0, m * m), part(&rmd, 0, m * m), part(&rm, 0, 0)),
             );
             let mut rows_of = Scaled {
                 c,
-                bars: (&base.y_bar, &base.ys_bar),
+                bars: (base.y_bar.host(), base.ys_bar.host()),
                 m,
                 count,
                 dots: None,
@@ -1333,7 +1334,7 @@ where
             base,
             counts,
             (part(&vu_bar, 0, d2), vb),
-            (part(&rm, 0, d2), part(&rmd, 0, d2)),
+            (part(&rm, 0, d2), part(&rmd, 0, d2), part(&rm, 0, 0)),
         )
     };
     let (mut no_bars, mut work) = split_at_mut(&mut work, 0);
@@ -1630,12 +1631,16 @@ struct Mults<'r> {
 
 impl<'r> Mults<'r> {
     /// Over `base`'s reads and ġ `dots`.
-    fn of<B>(base: &'r Held<B>, dots: &'r [f64], (weight, bras): (f64, &'r [f64])) -> Mults<'r> {
+    fn of<B: HeldField>(
+        base: &'r Held<B>,
+        dots: &'r [f64],
+        (weight, bras): (f64, &'r [f64]),
+    ) -> Mults<'r> {
         Mults {
-            y: &base.y,
-            ys: &base.ys,
+            y: base.y.host(),
+            ys: base.ys.host(),
             lambda: &base.lambda,
-            delta: &base.delta,
+            delta: base.delta.host(),
             dots,
             weight,
             bras,
@@ -1751,8 +1756,8 @@ impl<H> Rows<H> for Tangent<'_> {
 }
 
 /// A held set at `base`'s λ and σ over the device's `u`, `v`, `m` and
-/// `m_delta`, its orbital-energy bars zero and its `ȳ` empty, for its
-/// caller to fill.
+/// `m_delta`, its orbital-energy bars zero and its rows `none`, empty:
+/// its walk takes them a batch at a time.
 #[allow(
     clippy::disallowed_macros,
     reason = "the orbital-energy bars on the host, n_core and n_virt long"
@@ -1761,22 +1766,22 @@ fn at_base<'a, B>(
     base: &Held<B>,
     counts: &Counts,
     (u, v): (Part<'a, f64>, Part<'a, f64>),
-    (m, m_delta): (Part<'a, f64>, Part<'a, f64>),
+    (m, m_delta, none): (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
 ) -> Held<Part<'a, f64>> {
     Held {
         u,
         lambda: base.lambda.clone(),
         v,
         sigma: base.sigma.clone(),
-        y: Vec::new(),
-        delta: Vec::new(),
-        y_bar: Vec::new(),
+        y: none,
+        delta: none,
+        y_bar: none,
         m,
         m_delta,
         core_bar: vec![0.0; counts.core],
         virt_bar: vec![0.0; counts.virt],
-        ys: Vec::new(),
-        ys_bar: Vec::new(),
+        ys: none,
+        ys_bar: none,
     }
 }
 
@@ -1929,7 +1934,7 @@ fn pair_closed(class: Class, c: &Counts, width: usize) -> impl Iterator<Item = R
     reason = "the solve's tangent, then M's and R's"
 )]
 #[track_caller]
-fn multipliers_tangent<B, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+fn multipliers_tangent<B: HeldField, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     (class, c): (Class, &Counts),
     base: &Held<B>,
@@ -1941,9 +1946,9 @@ fn multipliers_tangent<B, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
 ) -> Result<(Vec<f64>, Vec<f64>)> {
     let m = base.lambda.len();
-    let count = base.delta.len();
+    let count = base.delta.host().len();
     let rows = count * m;
-    let sh = base.y.len() / rows;
+    let sh = base.y.host().len() / rows;
     let nbra = bras.len();
     let sets = sh + nbra;
     let mi = dispatch(class, m)?;
@@ -1964,7 +1969,11 @@ fn multipliers_tangent<B, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             let (mut gt, mut rest) = split_at_mut(&mut *tiles, tile);
             let (mut pq, _) = split_at_mut(&mut rest, 2 * tile);
             for set in 0..sets {
-                let y = if set < sh { &base.y } else { &base.ys };
+                let y = if set < sh {
+                    base.y.host()
+                } else {
+                    base.ys.host()
+                };
                 let r0 = if set < sh { set } else { set - sh } * rows;
                 let at0 = set * rows;
                 for t0 in batch.clone().step_by(run) {
@@ -1987,7 +1996,7 @@ fn multipliers_tangent<B, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     }
                     with_read(gpu, host, &part(&pq, 0, tile + len), |x| {
                         for t in t0..t1 {
-                            let (delta, delta_dot) = (base.delta[t], dots[sets * rows + t]);
+                            let (delta, delta_dot) = (base.delta.host()[t], dots[sets * rows + t]);
                             for k in 0..m {
                                 let (at, here) = (r0 + t * m + k, (t - t0) * m + k);
                                 let a_g =
@@ -2023,7 +2032,7 @@ fn multipliers_tangent<B, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             {
                 put_with(gpu, host, &mut part_mut(to, 0, len), |x| {
                     each_tuple(class, c, t0..t1, |t, pair, _, _| {
-                        let (delta, delta_dot) = (base.delta[t], dots[sets * rows + t]);
+                        let (delta, delta_dot) = (base.delta.host()[t], dots[sets * rows + t]);
                         for k in 0..m {
                             let here = (t - t0) * m + k;
                             x[here] = if f < 2 {
