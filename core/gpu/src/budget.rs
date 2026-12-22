@@ -228,12 +228,12 @@ impl Caps {
         let mut caps = Vec::with_capacity(physical.len());
         for (&p, &written) in physical.iter().zip(device) {
             caps.push(if backing.reads_cards() {
-                let sharing = physical.iter().filter(|&&q| q == p).count() as u64;
+                let gpus_on_device = physical.iter().filter(|&&q| q == p).count() as u64;
                 let (free, total) = crate::device::memory(p)?;
                 Cap::resolve(
                     written,
-                    Some(free / sharing),
-                    device_margin(total) / sharing,
+                    Some(free / gpus_on_device),
+                    device_margin(total) / gpus_on_device,
                 )
             } else {
                 Cap::resolve(written, None, 0)
