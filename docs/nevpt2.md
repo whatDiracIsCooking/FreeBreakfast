@@ -353,6 +353,8 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   (`pc::uniform_scratch`, about ten (n d)² for d at most n_act³, each
   kind capped at `WALK_BYTES` but never under a batch of one), all
   declared in `mem_budget`'s layout.
+- **Its poles.** A mode whose numerator is at round-off, as one built on
+  another root may be at a pole, is skipped in the pole check and in C.
 - **It is the energy alone.** `perturbers = "uniform"` needs `contraction
   = "pc"` and `quasi_degenerate = true`, and is refused beside
   `[gradient]`, `[nac]` and `[hessian]` until the response steps have
