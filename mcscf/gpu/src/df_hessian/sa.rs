@@ -56,8 +56,8 @@ pub const FIELD_TERMS: [&str; 5] = [
 /// (`docs/casscf_hessian.md`, "The state-averaged Hessian"): the
 /// derivative integrals' walk ([`derivative::Spans`]), the operator at z
 /// ([`third_derivative::Spans`]) and L_xλ's ([`sa_terms::Spans`]), the
-/// first in runs of at most the derivative's atoms, L_xλ in runs of its
-/// own, at most as many, and the eliminated pairs'
+/// walk in L_xλ's runs, the one walk it makes, at most the derivative's
+/// atoms, and the eliminated pairs'
 /// ([`root_rotation::Spans`]); on gpu0 M¹, z and two blocks of `k` columns
 /// of the operator's layout, the columns in and their covectors out;
 /// pinned, M¹'s, S^x's, h^x's and V^x's host ends (every coordinate),
@@ -153,7 +153,7 @@ impl SaSpans {
         let size = count + dim * roots + theta;
         // The field's three columns past the coordinates'.
         let nx = n3 + DIPOLE;
-        let walk = derivative::Spans::new((device, pinned), dims, sigma, orbitals, (roots, most));
+        let walk = derivative::Spans::new((device, pinned), dims, sigma, orbitals, (roots, own));
         let op = third_derivative::Spans::new(
             (device, pinned),
             dims,

@@ -14,9 +14,10 @@
 //!   `casscf_response`, budgets, and so does a dynamically weighted one,
 //!   every root's stacks resident, whose one root's stacks past the host
 //!   cap are refused naming the walk a root at a time.
-//! - A state average of decapentaene's CAS(6,6) walks runs narrower than
-//!   its atoms, `sa_terms`' scratch in `casscf_hessian_response` alone,
-//!   and its plan's device total within a 10 GB card's cap.
+//! - A state average of decapentaene's CAS(6,6) walks runs wider than two
+//!   atoms and narrower than its atoms, `sa_terms`' scratch in
+//!   `casscf_hessian_response` alone, and its plan's device total within
+//!   a 10 GB card's cap.
 //! - `[hessian]` beside `[casscf]` plans `hessian_shell` and the three
 //!   steps after `casscf`, `df_hessian` the CASSCF's, and none of the
 //!   DF-RHF Hessian's others; beside a
@@ -191,9 +192,10 @@ fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refu
 /// laid out in `casscf_hessian_response` alone, which reads it, so the
 /// plan's device total, 5.04e9 bytes with it in `DfHessian<Casscf>` too,
 /// is within 4,200 MiB, under the RTX 3080's default cap. Its
-/// runs are at least two atoms: the connection's R a chunk of the aux
-/// functions at a time and L_xλ's run its own, where both held
-/// it to one.
+/// runs are wider than two atoms, 9 at the default `mem_per_gpu`: the
+/// connection's R a chunk of the aux functions at a time, L_xλ's run its
+/// own, and `casscf_hessian_response`'s walk laid out at L_xλ's run, so
+/// its scratch is the same at any run of the derivative's.
 #[test]
 fn a_state_averages_run_of_atoms_fits_its_scratch() {
     let space = "ncas = 6\nnelecas = 6\nactive = [33, 34, 35, 36, 37, 42]\n";
@@ -209,7 +211,7 @@ fn a_state_averages_run_of_atoms_fits_its_scratch() {
     let device = plan.bus().ledger().device_total(0);
     println!("runs of {atoms} of {n_atom} atoms; gpu0's device total {device} bytes");
     assert!(
-        2 <= atoms && atoms < n_atom,
+        2 < atoms && atoms < n_atom,
         "runs of {atoms} of {n_atom} atoms"
     );
     assert!(device <= 4_200 << 20, "gpu0's device total {device} bytes");
