@@ -15,8 +15,8 @@
 // one block of threads, and two numbers leave it.
 //
 // The workspace's own, with no C++ ancestor: the reduction the deleted
-// prototype (docs/mp2.md, "Measured") ran on the host after bringing every
-// (ia|jb) down, here
+// prototype (docs/measured/mp2.md, "Measured") ran on the host after
+// bringing every (ia|jb) down, here
 // under pair_energies.h's extern "C", enqueue-only launch wrapper
 // (docs/gpu_layer.md, "From bridge to C ABI"), so the status is the C ABI's
 // wwr_get_last_error() and no vendor code crosses.

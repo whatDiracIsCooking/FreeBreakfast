@@ -99,7 +99,7 @@
 //! the block walks forbid it.
 //!
 //! The kernel library has no C++ ancestor. A one-GPU prototype, since
-//! deleted, came first (`docs/mp2.md`, "Measured"): its gemm, block walk
+//! deleted, came first (`docs/measured/mp2.md`, "Measured"): its gemm, block walk
 //! and two regimes are [`PairPhase::run`]'s, and its host reduction of
 //! every `(ia|jb)` is what the kernel replaces.
 

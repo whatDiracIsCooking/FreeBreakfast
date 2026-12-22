@@ -603,7 +603,7 @@ paths a run takes.
   is one pass"), so a cap that holds the two but not the rest is that
   refusal. gly5's run before and after is in [`measured/hessian.md`](measured/hessian.md), "What
   a run measured", gly3's `cphf` scope in
-  [`mp2_hessian.md`](mp2_hessian.md), "What a run measured".
+  [`measured/mp2_hessian.md`](measured/mp2_hessian.md), "What a run measured".
 - **What the plan refuses and reports.** With the key set, the triangle
   and the MO store it is built from past the host cap, `Unsupported`
   naming the key, each one's bytes and the cap's, in budget mode; the MO store's own refusals
