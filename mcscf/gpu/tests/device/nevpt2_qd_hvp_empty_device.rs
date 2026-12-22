@@ -29,6 +29,12 @@
 //!   random symmetric W against the product at their sum, every bar within
 //!   1e-10 of the largest, and `coupling_k6` within 1e-10 of its own (L is
 //!   linear in W, and the populated set does not depend on W).
+//! - **Pooled, to the bit**: `sc_effective_hamiltonian_hvp_pooled` on a
+//!   `HeldPool` of `sc_effective_hamiltonian_hvp_pool`'s slabs against the
+//!   `Vec` form at v vᵀ along u, with 2u its partner (proportional, so
+//!   scored and accepted): every element's norm and energy, every bar and
+//!   the report bitwise equal, the one arithmetic in the one order, and
+//!   every slab back in the pool after the call.
 
 #![allow(
     clippy::disallowed_methods,
@@ -49,8 +55,10 @@ use common::qd_point::{
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
+use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::qd_hvp::{
-    QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
+    QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_pool,
+    sc_effective_hamiltonian_hvp_pooled, sc_effective_hamiltonian_hvp_scratch,
 };
 use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -142,21 +150,24 @@ fn key() -> String {
     format!("{CASE}/projector")
 }
 
-/// The product at `p` and `w` along `d`, no partner: the elements, the
-/// bars laid as `Point`'s fields (the shared fields' from the first
-/// state's set, each state's own RDMs' from its own, each ordered pair's
-/// transition dm1, dm2 and dm3 as handed to the callback) and Λ, and the
-/// direction's report.
+/// The product at `p` and `w` along `d`, with `partner` its partner if
+/// any, its rows on `pool` if given (the pooled form) else `Vec`s: the
+/// elements, the bars laid as `Point`'s fields (the shared fields' from
+/// the first state's set, each state's own RDMs' from its own, each
+/// ordered pair's transition dm1, dm2 and dm3 as handed to the callback)
+/// and Λ, and the direction's report.
 fn product(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,
     (p, w): (&Point, &[f64]),
     d: &Point,
+    (partner, pool): (Option<&Point>, Option<&HeldPool>),
 ) -> (Vec<ClassEnergies>, Bars, QdEmptyReport) {
     let stream = gpu.stream();
     let card = OnCard::new(budget, stream, c, p);
     let dot = OnCard::new(budget, stream, c, d);
+    let other = partner.map(|v| OnCard::new(budget, stream, c, v));
     let n = p.n;
     let mut sets: Vec<(Vec<DeviceBuf<f64>>, Vec<usize>)> =
         (0..n).map(|_| bar_buffers(budget, stream, p)).collect();
@@ -195,29 +206,57 @@ fn product(
         let dot_pairs: Vec<EnergyInputs<'_>> = dot.pairs(d);
         let directions: [(&MoBlocks<DeviceBuf<f64>>, &[EnergyInputs<'_>]); 1] =
             [(&dot.blocks, &dot_pairs[..])];
+        let other_pairs: Option<Vec<EnergyInputs<'_>>> =
+            other.as_ref().zip(partner).map(|(o, v)| o.pairs(v));
+        let partners: Vec<(&MoBlocks<DeviceBuf<f64>>, &[EnergyInputs<'_>])> = other
+            .as_ref()
+            .zip(other_pairs.as_ref())
+            .map(|(o, ps)| (&o.blocks, &ps[..]))
+            .into_iter()
+            .collect();
         let len = p.b.len();
-        sc_effective_hamiltonian_hvp_partnered(
-            gpu,
-            c,
-            &card.blocks,
-            &pairs,
-            w,
-            Batch::Width(0),
-            &directions,
-            &[],
-            &mut bars,
-            (std::slice::from_mut(&mut part_mut(&mut lambda, 0, len)), 0),
-            |_, bra, ket, rdms: [Part<'_, f64>; 3]| {
-                let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
-                assert!(
-                    handed.insert((bra, ket), got).is_none(),
-                    "({bra}, {ket}) twice"
-                );
-                Ok(())
-            },
-            &mut host,
-            &mut work,
-        )
+        let mut lambdas = [part_mut(&mut lambda, 0, len)];
+        let transition = |_, bra, ket, rdms: [Part<'_, f64>; 3]| {
+            let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
+            assert!(
+                handed.insert((bra, ket), got).is_none(),
+                "({bra}, {ket}) twice"
+            );
+            Ok(())
+        };
+        match pool {
+            None => sc_effective_hamiltonian_hvp_partnered(
+                gpu,
+                c,
+                &card.blocks,
+                &pairs,
+                w,
+                Batch::Width(0),
+                &directions,
+                &partners,
+                &mut bars,
+                (&mut lambdas, 0),
+                transition,
+                &mut host,
+                &mut work,
+            ),
+            Some(pool) => sc_effective_hamiltonian_hvp_pooled(
+                gpu,
+                c,
+                &card.blocks,
+                &pairs,
+                w,
+                Batch::Width(0),
+                &directions,
+                &partners,
+                &mut bars,
+                (&mut lambdas, 0),
+                transition,
+                &mut host,
+                &mut work,
+                pool,
+            ),
+        }
         .unwrap()
     };
     let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
@@ -281,7 +320,7 @@ fn the_rays_limit_through_the_couplings_matches_the_second_difference() {
     let u = along_b(&at);
 
     let start = Instant::now();
-    let (_, bars, report) = product(&budget, &gpu, &c, (&at, &w), &u);
+    let (_, bars, report) = product(&budget, &gpu, &c, (&at, &w), &u, (None, None));
     let counts = populated(&report);
     eprintln!(
         "one product: {:.3} s; populated per ket by class {counts:?}, coupling_k6 {:.6e}",
@@ -332,7 +371,7 @@ fn the_product_is_linear_in_w() {
     let u = along_b(&at);
     let [a, b] = weights(at.n);
     let sum: Vec<f64> = a.iter().zip(&b).map(|(x, y)| x + y).collect();
-    let [x, y, z] = [&a, &b, &sum].map(|w| product(&budget, &gpu, &c, (&at, w), &u));
+    let [x, y, z] = [&a, &b, &sum].map(|w| product(&budget, &gpu, &c, (&at, w), &u, (None, None)));
     for (name, r) in [("v vᵀ", &x.2), ("symmetric", &y.2), ("sum", &z.2)] {
         eprintln!(
             "{name}: populated {:?}, coupling_k6 {:.6e}",
@@ -365,6 +404,59 @@ fn the_product_is_linear_in_w() {
         "the product at the sum is {worst:e} off the sum of the products, past {EXACT:e} of \
          {top:e}"
     );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pooled_product_is_the_vec_products_to_the_bit() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = unmoved(CASE);
+    let [w, _] = weights(at.n);
+    let u = along_b(&at);
+    let mut v = along_b(&at);
+    v.fields.iter_mut().flatten().for_each(|x| *x *= 2.0);
+    v.b.iter_mut().for_each(|x| *x *= 2.0);
+    let slabs: Vec<usize> = sc_effective_hamiltonian_hvp_pool(&c, at.n).collect();
+    let pool = HeldPool::new(slabs.iter().map(|&len| budget.heap::<f64>(len)).collect());
+    let (vec_elements, vec_bars, vec_report) =
+        product(&budget, &gpu, &c, (&at, &w), &u, (Some(&v), None));
+    let (elements, bars, report) =
+        product(&budget, &gpu, &c, (&at, &w), &u, (Some(&v), Some(&pool)));
+    eprintln!(
+        "{} slabs, {} doubles; populated per ket by class {:?}, partner defects {:?}",
+        slabs.len(),
+        slabs.iter().sum::<usize>(),
+        populated(&report),
+        report
+            .kets
+            .iter()
+            .map(|k| k.defects.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        populated(&report).iter().flatten().sum::<usize>() > 0,
+        "u populates an empty tuple, so the rays and the partner's scores are walked"
+    );
+    assert_eq!(pool.free(), slabs.len(), "every slab is back in the pool");
+    let bits = |x: f64| x.to_bits();
+    for (k, (a, b)) in elements.iter().zip(&vec_elements).enumerate() {
+        for (class, (x, y)) in a.classes.iter().zip(&b.classes).enumerate() {
+            assert_eq!(
+                (bits(x.norm), bits(x.energy)),
+                (bits(y.norm), bits(y.energy)),
+                "element {k}'s class {class}'s norm and energy"
+            );
+        }
+    }
+    let (got, want): (Vec<u64>, Vec<u64>) =
+        all(&bars).map(bits).zip(all(&vec_bars).map(bits)).unzip();
+    assert_eq!(got.len(), want.len(), "the bars' lengths");
+    let off = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+    assert_eq!(off, 0, "{off} bars differ from the Vec form's");
+    assert_eq!(report, vec_report, "the report");
 }
 
 /// Writes `tests/data/nevpt2_qd_hvp_empty_device_fd.json`
