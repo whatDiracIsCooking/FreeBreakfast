@@ -146,3 +146,36 @@ The stages' own syncs cost about 6 s of `df_hessian` under
 `(∇m n|P)` walk the run's derivative J/K makes over the same aux blocks
 and rows (`jk derivative`'s `walk`, 7.0 s a set of 22 runs), built a
 second time.
+
+## The fitted derivative transform on the derivative J/K's walk
+
+2026-12-22, one RTX A6000 (sm_86, 48 GB, CUDA, driver 580.196.11) under
+its lock, the release binary at e5e7e6e09 and at e5e7e6e09 with
+`EriManager::jk_derivative_and_transform` in `derivative::Tenants::run`,
+one run each, `sync_stages` on. The case is the last entry's:
+decapentaene CAS(6,6), two roots at (0.7, 0.3), root 1's Hessian,
+cc-pVDZ / cc-pVDZ-JKFIT, runs of two of the 22 atoms. Each run of the
+derivative and of z_c now builds each aux block's X once, for the
+active density's derivative J/K and the fitted derivative over
+(C, C_act) together; the rotated F^\[x\] of z_o still calls the two
+apart.
+
+| | before | after |
+|---|---|---|
+| `b derivative`'s `X`, the transform's own walk | 19.32 s (1452 closings, 55 calls) | 6.42 s (484, the rotated F^\[x\]'s 11 calls) |
+| `X` of the shared walk, in `jk derivative`'s `walk` | — | 15.40 s (778) |
+| `jk derivative` | 22.74 s | 26.79 s (the transform's `W`, fit, metric, solve and carry in it) |
+| `b derivative` | 27.23 s | 9.07 s |
+| `derivative`; z_c; z_o | 35.14 s; 35.31 s; 47.72 s | 28.53 s; 28.70 s; 47.73 s |
+| `df_hessian` | 120.54 s | 107.30 s (−11 %) |
+| Execute mode | 269.21 s | 255.08 s |
+
+Each of the two sets of runs saves about 6.6 s. The ERI buffer's least
+is unchanged: the transform's fit takes the run's regions past the
+derivative J/K's D, d and c before its own tenants are carved there,
+and W reads X where it lies, so the shared call's least is the
+derivative J/K's at two factors, 176 991 744 bytes here, the larger of
+the two calls' apart (the transform's alone is 112 042 104); holding
+every aux block's X for a second reader would be 937 MB a run. The
+Hessian is the same: 60 frequencies, −269.89 to 3620.07 cm⁻¹,
+asymmetry 2.17e-11 before and 2.10e-11 after.

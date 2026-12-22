@@ -31,8 +31,8 @@
 //! |---|---|
 //! | h^x, τ^x | the caller's AO stacks (`hessian_shell`'s first derivatives), `Cᵀ X C` on gpu0 |
 //! | `F^I^x = Cᵀ (h^x + J^x[D_c] − ½ K^x[D_c]) C` | [`EriManager::jk_derivative`] at `(C_core, None)` |
-//! | `F^A^x = Cᵀ (J^x[D_a] − ½ K^x[D_a]) C` | [`EriManager::jk_derivative`] at `(C_act, ½ C_act γ)` |
-//! | `A^x_pt = Σ_uvw (pu\|vw)^x Γ_tuvw`, `(tu\|vw)^x` | [`EriManager::transform_derivative`] over (C, C_act), in its half gauge `(pq\|rs)^x = B^xᵀ B + Bᵀ B^x`, against B over (C, C_act) ([`EriManager::transform`]) and `Y = B_aa Γ` by gemms on gpu0 |
+//! | `F^A^x = Cᵀ (J^x[D_a] − ½ K^x[D_a]) C` | [`EriManager::jk_derivative_and_transform`] at `(C_act, ½ C_act γ)`, the next row's transform on its walk |
+//! | `A^x_pt = Σ_uvw (pu\|vw)^x Γ_tuvw`, `(tu\|vw)^x` | the fitted derivative transform over (C, C_act) ([`EriManager::transform_derivative`]'s, on the last row's walk), in its half gauge `(pq\|rs)^x = B^xᵀ B + Bᵀ B^x`, against B over (C, C_act) ([`EriManager::transform`]) and `Y = B_aa Γ` by gemms on gpu0 |
 //! | `F^I[τ] = τ F^I + F^I τ + Cᵀ G[dD_c] C`, F^A\[τ\] alike | [`EriManager::build_jk`] passes over the run's coordinates a block at a time, the widest block whose pass [`EriManager::pass_width`] holds, each coordinate's two densities `dD_c = L_c C_occᵀ + C_occ L_cᵀ`, `L_c = [2 C τ_core, 0]`, and dD_a, `L_a = [0, C τ_act γ]`, `G = J − ½ K` |
 //! | `A[τ] = τ Q + Σ_avw (pa\|vw) R1 + 2 Σ_uaw (pu\|aw) R2` | the host, from ppaa and papa: `Q = F_act − F^I_act γ`, `R1_avw,t = Σ_u τ_au Γ_tuvw`, `R2_uaw,t = Σ_v τ_av Γ_tuvw`; `n_mo² n_act³` a coordinate |
 //! | F^\[x\], F̃^x | the host: core columns `2 (F^I + F^A)`, active `F^I γ + A` |
@@ -86,9 +86,10 @@ const RING: usize = 2;
 /// The `(device, pinned)` bytes of the ERI buffer [`Tenants::run`]'s
 /// manager calls take at their least, at `(n_mo, n_core, n_act)`
 /// orbitals: the larger of the derivative J/K's at a run of one atom (one
-/// column of the core's factor; two, L and R, of the active density's),
-/// the fitted derivative transform's and the transform's over
-/// `(n_mo, n_act)`, and the τ pass's two shared densities at `n_occ`.
+/// column of the core's factor; two, L and R, of the active density's,
+/// with the fitted derivative transform over `(n_mo, n_act)` on its walk),
+/// the transform's over `(n_mo, n_act)`, and the τ pass's two shared
+/// densities at `n_occ`.
 /// What the `eri` step makes the buffer at for a plan that calls it.
 #[must_use]
 pub fn least(
@@ -103,8 +104,7 @@ pub fn least(
     };
     [
         core,
-        EriManager::jk_derivative_least(dims, aux, 2, 1),
-        EriManager::transform_derivative_least(dims, aux, (n_mo, n_act)),
+        EriManager::jk_derivative_and_transform_least(dims, aux, 2, (n_mo, n_act)),
         EriManager::transform_least(dims, (n_mo, n_act)),
         EriManager::jk_least(dims, (Some(n_core + n_act), 1), (2, RING)),
     ]
@@ -975,9 +975,10 @@ impl Tenants<'_> {
     /// The manager is the SCF's, made at a least holding [`least`]'s; its
     /// passes are over every GPU with the GPU guards and the manager's in
     /// `held`, everything else on gpu0's stream and the host. Its scopes,
-    /// under the caller's, are its pieces in order: `to MO`, `jk
-    /// derivative`, `b`, `b derivative` and `g of tau` (stages over gpu0's
-    /// stream, each holding its manager calls' rows), `reads`, then the
+    /// under the caller's, are its pieces in order: `to MO`, `b`, `jk
+    /// derivative` (the fitted derivative transform's rows with the
+    /// active density's) and `g of tau` (stages over gpu0's stream, each
+    /// holding its manager calls' rows), `reads`, then the
     /// host's `assembly` and a coordinate's `sigma`. `g of tau` is
     /// `⌈3 s / k⌉` [`EriManager::build_jk`] passes for the run's `s` atoms,
     /// `k` the most coordinates whose `2 k` densities a pass of the ERI
@@ -1147,7 +1148,25 @@ impl Tenants<'_> {
 
         stage.end([held.gpu(GPU0).stream()])?;
 
-        // 2. The derivative J/K of the core's and the active density's.
+        // 2. B over (C, C_act) and Y = B_aa Γ, which the fitted derivative's
+        // carry reads.
+        let stage = scope!("b");
+        {
+            let mut host = crate::home(h_b, "transform's");
+            manager.transform(dims, bases.0, held, (c, m), (c_act, a), &mut host)?;
+            let gpu = held.gpu(GPU0);
+            let mut to = part_mut(b, 0, q * m * a);
+            *h_b = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+            let b_aa = part(b, q * a * nc, q * a2);
+            gpu.gemm(
+                OP_N, OP_N, qi, a2i, a2i, 1.0, &b_aa, qi, &gamma2, a2i, 0.0, y, qi,
+            )?;
+        }
+        stage.end([held.gpu(GPU0).stream()])?;
+
+        // 3. The derivative J/K of the core's density, then of the active
+        // density's with the fitted derivative over (C, C_act) on its walk:
+        // A^x = B^xᵀ Y + Bᵀ Y^x and (tu|vw)^x's half B^x_aaᵀ B_aa.
         let stage = scope!("jk derivative");
         if nc > 0 {
             manager.jk_derivative(
@@ -1162,47 +1181,17 @@ impl Tenants<'_> {
                 fock_carry((c, n, m, first), fi, (square, half), 1.0),
             )?;
         }
-        manager.jk_derivative(
-            dims,
-            bases,
-            held,
-            records,
-            atoms.clone(),
-            (c_act, Some(part(right, 0, n * a)), a),
-            m1,
-            atoms.len(),
-            fock_carry((c, n, m, first), fa, (square, half), 0.0),
-        )?;
-
-        stage.end([held.gpu(GPU0).stream()])?;
-
-        // 3. B over (C, C_act), Y = B_aa Γ, and the fitted derivative:
-        // A^x = B^xᵀ Y + Bᵀ Y^x and (tu|vw)^x's half B^x_aaᵀ B_aa.
-        let stage = scope!("b");
-        {
-            let mut host = crate::home(h_b, "transform's");
-            manager.transform(dims, bases.0, held, (c, m), (c_act, a), &mut host)?;
-            let gpu = held.gpu(GPU0);
-            let mut to = part_mut(b, 0, q * m * a);
-            *h_b = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
-            let b_aa = part(b, q * a * nc, q * a2);
-            gpu.gemm(
-                OP_N, OP_N, qi, a2i, a2i, 1.0, &b_aa, qi, &gamma2, a2i, 0.0, y, qi,
-            )?;
-        }
-        stage.end([held.gpu(GPU0).stream()])?;
-        let stage = scope!("b derivative");
         let block = q * m * a;
-        manager.transform_derivative(
+        manager.jk_derivative_and_transform(
             dims,
             bases,
             held,
             records,
             atoms.clone(),
-            (c, m),
-            (c_act, a),
-            m1,
-            (&mut part_mut(slab, 0, w * block), atoms.len()),
+            ((c_act, Some(part(right, 0, n * a)), a), m1, atoms.len()),
+            fock_carry((c, n, m, first), fa, (square, half), 0.0),
+            ((c, m), (c_act, a)),
+            &mut part_mut(slab, 0, w * block),
             |gpu, run, blocks| {
                 for local in 0..3 * run.len() {
                     let x = 3 * (run.start - first) + local;
