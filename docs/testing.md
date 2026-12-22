@@ -874,7 +874,7 @@ met by moving cases off it to the nightly, and without this leg a case moved
 off would never run on HIP again.
 
 1. **Check out `origin/main` clean** in `NIGHTLY_WORKTREE`
-   (`.claude/worktrees/nightly` under the primary checkout), after a
+   (`devtools/config.sh`, under the primary checkout), after a
    `git fetch origin`. It is a detached worktree, made on the first night. Each
    later night resets it: tracked changes and untracked files go, in the
    submodules too, and ignored files stay, so the build directories are still
@@ -1031,9 +1031,9 @@ exit 2. An unknown phase is argparse's error, exit 2.
 hours before the CUDA leg, on a box with a HIP card. It is the CUDA leg's
 steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
 
-- **Its own checkout**, `NIGHTLY_WORKTREE` with `-hip` after it
-  (`.claude/worktrees/nightly-hip`), made and reset as step 1's: the two legs
-  may overlap, and one must never reset the other's tree mid-run.
+- **Its own checkout**, `NIGHTLY_WORKTREE` with `-hip` after it, made and
+  reset as step 1's: the two legs may overlap, and one must never reset the
+  other's tree mid-run.
 - **Tier 4 of every crate**, unskipped (no `FREE_BREAKFAST_FAST_TESTS`),
   under the HIP card's lock, each test binary under `devtools/case_runner.py`
   with its deadline and `--report-time` case times, `--no-fail-fast`, its
@@ -1275,8 +1275,8 @@ night's coverage table goes beside them, in `coverage/YYYY-MM.jsonl`, and
 the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
 ("Coverage" and "The mutant round", under "Redundancy").
 
-- **The worktree** is `METRICS_WORKTREE` in `devtools/config.sh`,
-  `.claude/worktrees/metrics` under the primary checkout, so every worktree
+- **The worktree** is `METRICS_WORKTREE` in `devtools/config.sh`, under
+  the primary checkout, so every worktree
   records through the one copy. The first record makes it: on the local
   `metrics` branch, else one tracking `origin/metrics`, else a new orphan.
   `git worktree add` writes under the common git directory and into the new
@@ -2666,7 +2666,7 @@ neither on a schedule. Here they are weekly ("What runs when", above):
 nightly's (`devtools/systemd/free-breakfast-weekly@.timer`, Sundays at 06:00).
 It runs as the nightly does ("The nightly", above): `git fetch origin`,
 `origin/main` checked out clean, then that checkout's own `test.py`. Its
-checkout is `WEEKLY_WORKTREE` (`.claude/worktrees/weekly`), not the
+checkout is `WEEKLY_WORKTREE` (`devtools/config.sh`), not the
 nightly's, so a week that overlaps a night never resets the tree under it;
 the card lock is the gates', so the two runs take the card in turn.
 
