@@ -115,12 +115,12 @@ pub struct Multipliers {
 /// the frozen orbitals the first, and the virtuals.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::zc::multipliers;
 ///
 /// // Two core orbitals, one active, no virtual.
-/// let f = Functional { counts: Counts { aux: 1, core: 2, act: 1, virt: 0 }, frozen: 0, electrons: 2 };
+/// let f = Functional { counts: Counts { aux: 1, core: 2, act: 1, virt: 0 }, frozen: 0, electrons: 2, tile_bytes: TILE_BYTES };
 /// let mut a = [0.0; 9];
 /// (a[1], a[3]) = (0.3, -0.3); // A_10 = −A_01
 /// let mut z = [0.0; 9];
@@ -200,13 +200,13 @@ pub fn multipliers(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::zc::adjoint_scratch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 1, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 1, electrons: 4, tile_bytes: TILE_BYTES };
 /// let (device, host, work) = adjoint_scratch(&f, 3, &sigma);
 /// assert!(device >= 2 * 10 * 12 * 12);
 /// assert!(host >= 12 * 12 && host >= sigma.staging_len());
@@ -553,7 +553,7 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// in two batch-sized runs, its rows of Λ^Φ added onto the caller's and
 /// its terms of f and 𝒲 summed onto theirs. The batch is the widest
 /// `scratch` holds under the tile's cap
-/// ([`super::adjoint::with_tile_cap`]), and with B on the host the host
+/// ([`Functional::tile_bytes`]), and with B on the host the host
 /// end too, never under one row; every element of Λ^Φ is a sum over its
 /// own aux row alone, and f's and 𝒲's take their sums over the rows in the
 /// batches' order.
@@ -706,8 +706,12 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let mut lambda = lambda;
     let mut lambda = lambda.at();
     let width = match (b_mo, &lambda) {
-        (BMo::Device(_), LambdaAt::Device(_)) => rows(2 * mm, q).min(rest.len() / (2 * mm)),
-        _ => rows(2 * mm, q).min(rest.len() / (2 * mm)).min(room / mm),
+        (BMo::Device(_), LambdaAt::Device(_)) => {
+            rows(f.tile_bytes, 2 * mm, q).min(rest.len() / (2 * mm))
+        }
+        _ => rows(f.tile_bytes, 2 * mm, q)
+            .min(rest.len() / (2 * mm))
+            .min(room / mm),
     };
     if width == 0 {
         return Err(Error::config(format!(
@@ -921,7 +925,7 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// The `(device, host end, host work)` doubles [`adjoint_batched`] takes:
 /// [`adjoint_scratch`]'s with its two `n_aux n_mo²` products a batch of
 /// aux rows each, the widest under the tile's cap
-/// ([`super::adjoint::with_tile_cap`]), never under one row. Its host end
+/// ([`Functional::tile_bytes`]), never under one row. Its host end
 /// holds one aux row of B, `n_mo²`; with B on its host end the batch is
 /// also the widest the caller's host end holds.
 ///
@@ -929,17 +933,18 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mcscf::nevpt2::adjoint::{Functional, with_tile_cap};
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::zc::{adjoint_batched_scratch, adjoint_scratch};
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 1, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 1, electrons: 4, tile_bytes: TILE_BYTES };
 /// // Ten rows fit the cap: one batch, the whole products'.
 /// assert_eq!(adjoint_batched_scratch(&f, 3, &sigma), adjoint_scratch(&f, 3, &sigma));
 /// // Two rows' bytes: the products a batch of two rows each.
-/// let (device, ..) = with_tile_cap(2 * 2 * 144 * 8, || adjoint_batched_scratch(&f, 3, &sigma));
+/// let two = Functional { tile_bytes: 2 * 2 * 144 * 8, ..f };
+/// let (device, ..) = adjoint_batched_scratch(&two, 3, &sigma);
 /// assert!(device < adjoint_scratch(&f, 3, &sigma).0);
 /// assert!(device >= 2 * 2 * 144);
 /// ```
@@ -958,7 +963,7 @@ pub fn adjoint_batched_scratch(
             sigma.scratch_len(CiLayout::Full),
             sigma.staging_len(),
         ),
-        rows(2 * m * m, f.counts.aux),
+        rows(f.tile_bytes, 2 * m * m, f.counts.aux),
     )
 }
 

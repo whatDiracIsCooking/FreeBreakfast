@@ -347,3 +347,24 @@ fn a_mem_per_gpu_under_the_widened_pass_is_refused_naming_the_key() {
     );
     dry_eri(&eri, &format!("{CASSCF}[gradient]\n")).unwrap();
 }
+
+/// `[nevpt2] tile_mib`: zero refused as the config is parsed, naming the
+/// key; a plan past gpu0's device cap names the key and its value, the
+/// 256 MiB default unset and the set value otherwise.
+#[test]
+fn a_plan_past_the_device_cap_names_tile_mib_and_zero_is_refused() {
+    let tables =
+        |key: &str, resources: &str| format!("{CASSCF}[nevpt2]\n{key}[gradient]\n{resources}");
+    let error = refused("tile_mib = 0", dry(&tables("tile_mib = 0\n", "")));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(error.message.contains("tile_mib"), "{error}");
+    let cap = "[resources]\ndevice_cap_mib = 8\n";
+    for (key, named) in [
+        ("", "[nevpt2] tile_mib = 256 (unset, the default):"),
+        ("tile_mib = 64\n", "[nevpt2] tile_mib = 64:"),
+    ] {
+        let error = refused("past the device cap", dry(&tables(key, cap)));
+        assert_eq!(error.kind, ErrorKind::Allocation, "{error}");
+        assert!(error.context.iter().any(|c| c.contains(named)), "{error}");
+    }
+}

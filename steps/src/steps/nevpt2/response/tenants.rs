@@ -41,11 +41,10 @@ const WALK_BYTES: usize = 1 << 30;
 /// `[nevpt2] frozen_core` of the core frozen and the rest the walk's
 /// correlated core (`docs/nevpt2_gradient.md`, "Frozen core").
 pub(in crate::steps::nevpt2) fn functional(shared: &Shared, space: &Space) -> Functional {
-    let d = &shared.dims.eri;
-    let (nc, a) = (space.n_core, space.n_act);
-    let (na, nb) = space.electrons;
+    let (d, options) = (&shared.dims.eri, shared.options::<Nevpt2Step>());
+    let ((nc, a), (na, nb)) = ((space.n_core, space.n_act), space.electrons);
     // `Nevpt2Table::check` refuses a count past the reference's core.
-    let frozen = shared.options::<Nevpt2Step>().frozen(&shared.dims).min(nc);
+    let frozen = options.frozen(&shared.dims).min(nc);
     Functional {
         counts: Counts {
             aux: d.n_aux,
@@ -55,6 +54,7 @@ pub(in crate::steps::nevpt2) fn functional(shared: &Shared, space: &Space) -> Fu
         },
         frozen,
         electrons: na + nb,
+        tile_bytes: options.tile_bytes(),
     }
 }
 

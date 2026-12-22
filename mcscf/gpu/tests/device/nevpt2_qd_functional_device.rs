@@ -92,7 +92,7 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
-use fb_mcscf::nevpt2::adjoint::{Functional, sc_adjoint, with_tile_cap};
+use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES, sc_adjoint};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::pc_adjoint::{
@@ -378,6 +378,7 @@ fn functional(dims: &EriDims, r: &Reference, frozen: usize) -> Functional {
         },
         frozen,
         electrons: ELECTRONS.0 + ELECTRONS.1,
+        tile_bytes: TILE_BYTES,
     }
 }
 
@@ -1117,9 +1118,7 @@ fn seeded(
                 .zip(hosts.iter_mut())
                 .map(|((h, y), l)| (h, l.as_mut_slice(), y))
                 .collect();
-            let slot = with_tile_cap(streamed_cap(f), || {
-                fb_mcscf::nevpt2::integrals::streamed_scratch(&counts)
-            });
+            let slot = fb_mcscf::nevpt2::integrals::streamed_scratch(&counts, streamed_cap(f));
             // Each seed's bar sub-slot, half a slot, holds fewer rows than
             // B_cv or B_vc has, so the bars' runs move and flush.
             let sub = slot / ws.len();
@@ -1138,7 +1137,11 @@ fn seeded(
                 ));
             }
             let [end, bars_end] = &mut out.ends;
-            with_tile_cap(streamed_cap(f), || {
+            {
+                let f = &Functional {
+                    tile_bytes: streamed_cap(f),
+                    ..*f
+                };
                 qd_adjoint_streamed_seeds(
                     gpu,
                     f,
@@ -1155,7 +1158,7 @@ fn seeded(
                     (&mut part_mut(&mut out.stage, 0, 4 * slot), [end, bars_end]),
                     &mut out.scratch,
                 )
-            })?
+            }?
         }
     };
     let mut each = Vec::new();
@@ -1199,11 +1202,13 @@ fn streamed_one(
     let vectors = part(&out.vectors, 0, vl);
     let mut lambda = vec![0.0; bq];
     let (host_info, info) = (&mut out.host_info, &mut out.info);
-    let slot = with_tile_cap(streamed_cap(f), || {
-        fb_mcscf::nevpt2::integrals::streamed_scratch(&counts)
-    });
+    let slot = fb_mcscf::nevpt2::integrals::streamed_scratch(&counts, streamed_cap(f));
     let [end, bars_end] = &mut out.ends;
-    let got = with_tile_cap(streamed_cap(f), || {
+    let got = {
+        let f = &Functional {
+            tile_bytes: streamed_cap(f),
+            ..*f
+        };
         qd_adjoint_streamed(
             gpu,
             f,
@@ -1256,7 +1261,7 @@ fn streamed_one(
             (&mut part_mut(&mut out.stage, 0, 4 * slot), [end, bars_end]),
             &mut out.scratch,
         )
-    })?;
+    }?;
     Ok([
         download(held, &out.h_bar, m2, &mut out.staging)?,
         lambda,
@@ -1397,7 +1402,11 @@ impl Step<Run> for Probe {
             arrays = arrays.max(qa).max(f.arrays_len());
             bars = bars.max(2 * qb).max(f.arrays_len());
             // Streamed under the cap, one seed and two.
-            with_tile_cap(streamed_cap(&f), || -> Status {
+            {
+                let f = Functional {
+                    tile_bytes: streamed_cap(&f),
+                    ..f
+                };
                 for seeds in [1, 2] {
                     more(streamed_scratch(
                         &f,
@@ -1416,9 +1425,11 @@ impl Step<Run> for Probe {
                         )?,
                     )?);
                 }
-                slot = slot.max(fb_mcscf::nevpt2::integrals::streamed_scratch(c));
-                Ok(())
-            })?;
+                slot = slot.max(fb_mcscf::nevpt2::integrals::streamed_scratch(
+                    c,
+                    streamed_cap(&f),
+                ));
+            }
             let (sa, sb) = streamed_lens(&f, ROOTS);
             arrays = arrays.max(sa);
             bars = bars.max(2 * sb);

@@ -1,12 +1,15 @@
 //! `[nevpt2]`, the `nevpt2` step's options ([`Nevpt2Table`]), in a
 //! module of their own beside the step; its record is `record`'s.
 
+use std::num::NonZeroUsize;
+
 use fb_core::error_handling::{Error, Result};
+use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::sc::Class;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2Step;
-use crate::bus::{Config, Dims};
+use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
@@ -37,7 +40,8 @@ use crate::steps::nac::Nac;
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
 /// as parsing refuses them, an unknown `contraction`, an unknown
-/// `perturbers` and an unknown key, each naming it and its line. `[hessian]` beside it is
+/// `perturbers`, a `tile_mib` of zero and an unknown key, each naming it
+/// and its line. `[hessian]` beside it is
 /// [`HessianTable`](crate::HessianTable)'s to refuse.
 ///
 /// ```
@@ -52,6 +56,13 @@ use crate::steps::nac::Nac;
 /// assert_eq!(table.contraction, Contraction::Pc);
 /// assert_eq!((table.quasi_degenerate, table.frozen_core), (false, Some(0)));
 /// assert_eq!(table.perturbers, Perturbers::StateSpecific);
+/// assert_eq!(table.tile_bytes(), 256 << 20);
+/// let text = format!("{base}[nevpt2]\ntile_mib = 512\n");
+/// let config = Config::parse(&text, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<Nevpt2Step>().tile_bytes(), 512 << 20);
+/// let text = format!("{base}[nevpt2]\ntile_mib = 0\n");
+/// let error = Config::parse(&text, Path::new(".")).unwrap_err();
+/// assert!(error.message.contains("tile_mib = 0"), "{}", error.message);
 /// let text = format!("{base}[nevpt2]\ncontraction = \"sc\"\n");
 /// let config = Config::parse(&text, Path::new(".")).unwrap();
 /// assert_eq!(config.options::<Nevpt2Step>().contraction, Contraction::Sc);
@@ -79,6 +90,16 @@ pub struct Nevpt2Table {
     /// past the reference's core is refused.
     #[serde(deserialize_with = "crate::steps::mp2::options::frozen_core")]
     pub frozen_core: Option<usize>,
+    /// The tile cap in MiB: every NEVPT2 step's RDM tiles of determinants,
+    /// its `n_aux n_mo²` batches and its streamed blocks' slots are each
+    /// declared and built under it, the energy's, the response's and the
+    /// Hessian's alike, never under one determinant's, row's or column's
+    /// (`docs/nevpt2_gradient.md`, "What it holds"). Unset, 256 MiB
+    /// (`fb_mcscf::nevpt2::adjoint::TILE_BYTES`), a bound that suits many
+    /// cards; a card's measured value is set here. Zero is refused as the
+    /// config is parsed, naming the key.
+    #[serde(deserialize_with = "tile_mib")]
+    pub tile_mib: Option<NonZeroUsize>,
     /// Whether the `nevpt2` step reads `nevpt2.json` from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -94,6 +115,7 @@ impl Default for Nevpt2Table {
             quasi_degenerate: false,
             perturbers: Perturbers::StateSpecific,
             frozen_core: Some(0),
+            tile_mib: None,
             load: false,
             write: None,
         }
@@ -134,6 +156,13 @@ impl Nevpt2Table {
     #[must_use]
     pub fn frozen(&self, dims: &Dims) -> usize {
         self.frozen_core.unwrap_or(dims.n_core)
+    }
+
+    /// The tile cap in bytes: `tile_mib`'s, else [`TILE_BYTES`].
+    #[must_use]
+    pub fn tile_bytes(&self) -> usize {
+        self.tile_mib
+            .map_or(TILE_BYTES, |mib| mib.get().saturating_mul(1 << 20))
     }
 }
 
@@ -236,6 +265,35 @@ impl Table for Nevpt2Table {
         }
         Ok(())
     }
+}
+
+/// The context [`crate::run`] puts on a device cap's refusal of a plan
+/// under `[nevpt2]`: `[nevpt2] tile_mib` and its value, which every NEVPT2
+/// step's tiles and batches are declared under; a narrower value lowers
+/// them, with no promise that it fits. `None` with no `[nevpt2]`.
+pub(crate) fn tile_beside_the_cap(shared: &Shared) -> Option<String> {
+    if !shared.config.written::<Nevpt2Step>() {
+        return None;
+    }
+    let value = match shared.options::<Nevpt2Step>().tile_mib {
+        Some(mib) => format!("{mib}"),
+        None => format!("{} (unset, the default)", TILE_BYTES >> 20),
+    };
+    Some(format!(
+        "[nevpt2] tile_mib = {value}: the NEVPT2 steps declare their RDM tiles, aux batches \
+         and streamed slots under it; a smaller tile_mib lowers them"
+    ))
+}
+
+/// `[nevpt2] tile_mib`'s value, a positive count of MiB; zero is refused
+/// naming the key.
+fn tile_mib<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<NonZeroUsize>, D::Error> {
+    let mib = usize::deserialize(d)?;
+    NonZeroUsize::new(mib).map(Some).ok_or_else(|| {
+        serde::de::Error::custom("[nevpt2] tile_mib = 0: the tile cap is a positive count of MiB")
+    })
 }
 
 /// A class's name, PySCF's.

@@ -10,7 +10,7 @@
 )]
 
 use fb_core::error_handling::ErrorKind;
-use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc::multipliers;
 
@@ -24,6 +24,7 @@ const F: Functional = Functional {
     },
     frozen: 1,
     electrons: 2,
+    tile_bytes: TILE_BYTES,
 };
 const M: usize = 7;
 

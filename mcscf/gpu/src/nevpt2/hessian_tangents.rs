@@ -268,12 +268,12 @@ pub struct Response {
 /// |κ_oo| written.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_tangents::kappa_oo;
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
 /// // Two core orbitals, one active, none virtual: f_core is 2 × 2.
-/// let f = Functional { counts: Counts { aux: 1, core: 2, act: 1, virt: 0 }, frozen: 0, electrons: 2 };
+/// let f = Functional { counts: Counts { aux: 1, core: 2, act: 1, virt: 0 }, frozen: 0, electrons: 2, tile_bytes: TILE_BYTES };
 /// let value = [-1.0, 0.0, 0.0, -0.5];
 /// let tangent = [0.0, 0.2, 0.2, 0.0];
 /// let mut kappa = [0.0; 9];
@@ -389,11 +389,11 @@ pub fn kappa_oo(
 /// down.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_tangents::tangents_scratch;
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let (device, pinned) = tangents_scratch(&f, 36, 3).unwrap();
 /// assert_eq!(device, 4 * 11 * 11 + 4 * f.outputs_len() + f.tangent_scratch(36).unwrap().0);
 /// assert!(pinned >= 3 * 11 * 11);
@@ -815,12 +815,12 @@ pub fn theta(
 /// builders' tangent's, the uploads' and the reads'.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::tangent::qd_outputs_len;
 ///
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let (device, pinned) = qd_tangents_scratch(&f, 36, 3, 2).unwrap();
 /// assert!(device >= 3 * 11 * 11 + 2 * 9 + 3 * qd_outputs_len(&f, 3) + f.tangent_scratch(36).unwrap().0);
 /// assert!(pinned >= tangents_scratch(&f, 36, 2).unwrap().1);

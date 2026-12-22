@@ -77,7 +77,7 @@ pub(super) fn layout(
         &mut pinned,
         &shared.dims.eri,
         (options.frozen(&shared.dims), space.n_core, space.n_act),
-        (sets.0.count() * sets.1.count(), roots),
+        (sets.0.count() * sets.1.count(), roots, options.tile_bytes()),
         options.contraction == Contraction::Pc,
         &mut lwork,
     )?;

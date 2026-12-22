@@ -120,7 +120,7 @@ fn own_lens(a: usize) -> [usize; OWN_RUNS] {
 /// first.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::qd_adjoint::arrays_len;
 ///
@@ -128,6 +128,7 @@ fn own_lens(a: usize) -> [usize; OWN_RUNS] {
 ///     counts: Counts { aux: 10, core: 2, act: 2, virt: 5 },
 ///     frozen: 0,
 ///     electrons: 2,
+///     tile_bytes: TILE_BYTES,
 /// };
 /// let own = 4 + 16 + 3 * 64;
 /// assert_eq!(arrays_len(&f, 1), (f.arrays_len() + own, f.arrays_len() + own));
@@ -148,7 +149,7 @@ pub fn arrays_len(f: &Functional, roots: usize) -> (usize, usize) {
 /// each root's own RDMs and each pair's transition ones as before.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::qd_adjoint::{arrays_len, streamed_lens};
 ///
@@ -156,6 +157,7 @@ pub fn arrays_len(f: &Functional, roots: usize) -> (usize, usize) {
 ///     counts: Counts { aux: 10, core: 2, act: 2, virt: 5 },
 ///     frozen: 1,
 ///     electrons: 2,
+///     tile_bytes: TILE_BYTES,
 /// };
 /// let (shared, shared_bars) = f.streamed_lens();
 /// let (whole, whole_bars) = arrays_len(&f, 2);
@@ -172,24 +174,26 @@ pub fn streamed_lens(f: &Functional, roots: usize) -> (usize, usize) {
     (arrays + own + pairs * transition_len(a), bars + own)
 }
 
-/// The hand-off's doubles over `a` active orbitals and `n_det`
+/// The hand-off's doubles over `f`'s active orbitals and `n_det`
 /// determinants: dm2's and dm3's bars, then [`handoff_work`]'s.
-fn handoff_len(a: usize, n_det: usize) -> Result<usize> {
-    Ok(a.pow(4) + a.pow(6) + handoff_work(a, n_det)?)
+fn handoff_len(f: &Functional, n_det: usize) -> Result<usize> {
+    let a = f.counts.act;
+    Ok(a.pow(4) + a.pow(6) + handoff_work(f, n_det)?)
 }
 
 /// The hand-off's doubles past the bars it folds: the bra's and the
 /// ket's, and the more of the traces' adjoints' and `trans_rdm3_adjoint`'s
 /// at a tile of every determinant, capped as
 /// [`Functional::adjoint_scratch`]'s, that tile [`handoff_tile`]'s.
-fn handoff_work(a: usize, n_det: usize) -> Result<usize> {
-    Ok(2 * n_det + handoff_tile(a, n_det)?)
+fn handoff_work(f: &Functional, n_det: usize) -> Result<usize> {
+    Ok(2 * n_det + handoff_tile(f, n_det)?)
 }
 
 /// The doubles of the hand-off's tile: the more of the traces' adjoints'
 /// and `trans_rdm3_adjoint`'s at a tile of every determinant, capped.
-fn handoff_tile(a: usize, n_det: usize) -> Result<usize> {
-    let tile = capped(n_det, |w| {
+fn handoff_tile(f: &Functional, n_det: usize) -> Result<usize> {
+    let a = f.counts.act;
+    let tile = capped(f.tile_bytes, n_det, |w| {
         rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, false)
     });
     Ok(tile.max(trace_scratch(a)?))
@@ -221,7 +225,7 @@ fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Re
         true => f.streamed_scratch(width)?,
         false => f.adjoint_scratch(width)?,
     };
-    let tile = capped(width, |w| {
+    let tile = capped(f.tile_bytes, width, |w| {
         rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true)
     });
     Ok(adjoint.max(n_det + a.pow(4) + tile))
@@ -232,12 +236,12 @@ fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Re
 /// hand-off, held through the walk, and then the more of the walk's, the
 /// forward's ([`Functional::builders_scratch`]) and the reverse's (the
 /// builders' adjoints and `rdm3_adjoint`'s with its two outputs), each at
-/// a tile of every determinant capped at 256 MiB, never under one
+/// a tile of every determinant capped at the tile cap, never under one
 /// determinant's; pinned, the more of the walk's and
 /// [`Functional::adjoint_scratch`]'s.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::qd_adjoint::adjoint_scratch;
 ///
@@ -245,6 +249,7 @@ fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Re
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
 ///     frozen: 1,
 ///     electrons: 4,
+///     tile_bytes: TILE_BYTES,
 /// };
 /// let (device, pinned) = adjoint_scratch(&f, 36, (1000, 7)).unwrap();
 /// assert!(device >= 1000 + 4usize.pow(6) && pinned >= 7);
@@ -265,7 +270,7 @@ pub fn adjoint_scratch(
         .0
         .max(forward)
         .max(own_scratch(f, n_det, n_det, false)?);
-    Ok((handoff_len(f.counts.act, n_det)? + rest, walk.1.max(pinned)))
+    Ok((handoff_len(f, n_det)? + rest, walk.1.max(pinned)))
 }
 
 /// [`adjoint_scratch`] over the streamed builders ([`qd_adjoint_streamed`],
@@ -284,7 +289,7 @@ pub fn adjoint_scratch(
 /// of seeds.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::qd_adjoint::streamed_scratch;
 ///
@@ -292,6 +297,7 @@ pub fn adjoint_scratch(
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
 ///     frozen: 1,
 ///     electrons: 4,
+///     tile_bytes: TILE_BYTES,
 /// };
 /// let (device, pinned) = streamed_scratch(&f, 2, 1, 36, (1000, 7)).unwrap();
 /// let held = 2 * (4 * 4 + 4usize.pow(4) + 4usize.pow(6));
@@ -318,7 +324,7 @@ pub fn streamed_scratch(
     let a = f.counts.act;
     let (forward, pinned) = f.streamed_scratch(n_det)?;
     let own = own_scratch(f, n_det, n_det, true)?;
-    let walked = seeds * held_len(a, roots) + walk.0.max(handoff_work(a, n_det)?);
+    let walked = seeds * held_len(a, roots) + walk.0.max(handoff_work(f, n_det)?);
     Ok((forward.max(own).max(walked), walk.1.max(pinned)))
 }
 
@@ -861,7 +867,9 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     &mut dm3,
                     &mut f3ca,
                     &mut f3ac,
-                    &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w, parity)),
+                    &mut tile_of(f.tile_bytes, scratch, n_det, |w| {
+                        rdm3_scratch_len(a, n_det, w, parity)
+                    }),
                 )?;
                 traces(
                     gpu,
@@ -896,7 +904,9 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         (&vector(bra), &vector(ket)),
                         (parity, parity),
                         (&mut dm1, &mut dm2, &mut dm3),
-                        &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w, parity)),
+                        &mut tile_of(f.tile_bytes, scratch, n_det, |w| {
+                            rdm3_scratch_len(a, n_det, w, parity)
+                        }),
                     )?;
                 }
                 traces(
@@ -1464,9 +1474,9 @@ fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> 
     "B and Λ are n_aux n_mo²"
 )]
 #[debug_requires(
-    eq!(stage.0.len(), 4 * super::integrals::streamed_scratch(&f.counts))
-        && le!(super::integrals::streamed_scratch(&f.counts), stage.1[0].as_ref().map_or(0, |h| h.len()))
-        && le!(super::integrals::streamed_scratch(&f.counts), stage.1[1].as_ref().map_or(0, |h| h.len())),
+    eq!(stage.0.len(), 4 * super::integrals::streamed_scratch(&f.counts, f.tile_bytes))
+        && le!(super::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
+        && le!(super::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[allow(
@@ -1562,9 +1572,9 @@ where
     "B is n_aux n_mo²"
 )]
 #[debug_requires(
-    eq!(stage.0.len(), 4 * super::integrals::streamed_scratch(&f.counts))
-        && le!(super::integrals::streamed_scratch(&f.counts), stage.1[0].as_ref().map_or(0, |h| h.len()))
-        && le!(super::integrals::streamed_scratch(&f.counts), stage.1[1].as_ref().map_or(0, |h| h.len())),
+    eq!(stage.0.len(), 4 * super::integrals::streamed_scratch(&f.counts, f.tile_bytes))
+        && le!(super::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
+        && le!(super::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[allow(
@@ -1885,11 +1895,11 @@ where
             let (need, pinned) = streamed_scratch(f, n, k, 1, (0, 0))?;
             let need = need
                 .max(own_scratch(f, n_det, 1, true)?)
-                .max(held + handoff_work(a, n_det)?);
+                .max(held + handoff_work(f, n_det)?);
             (held, (need, pinned))
         }
         false => {
-            let handoff = handoff_len(a, n_det)?;
+            let handoff = handoff_len(f, n_det)?;
             let (need, pinned) = adjoint_scratch(f, 1, (0, 0))?;
             let need = need.max(handoff + own_scratch(f, n_det, 1, false)?);
             (handoff, (need, pinned))
@@ -2141,7 +2151,7 @@ impl Reverse<'_, '_, '_> {
             // A pair's bars folded onto ȳ_bra and ȳ_ket: dm1's and dm2's
             // into dm3's (`t2`, `t3`, copies), then dm3's by
             // `trans_rdm3_adjoint`, over `room`'s two vectors and one tile.
-            let tile_len = handoff_tile(a, n_det)?;
+            let tile_len = handoff_tile(f, n_det)?;
             // dm1's and dm2's bars into dm3's, over `room`'s tile.
             let traced = |(bra, ket): (usize, usize),
                           dm1_b: Part<'_, f64>,
@@ -2440,7 +2450,7 @@ impl Reverse<'_, '_, '_> {
                     Some((part(f3ca_b, 0, n6), part(f3ac_b, 0, n6), Some(qd.own(r, 2)))),
                     &mut y_r,
                     &mut eri_r,
-                    &mut tile_of(&mut tile, n_det, |w| {
+                    &mut tile_of(f.tile_bytes, &mut tile, n_det, |w| {
                         rdm3_adjoint_scratch_len(a, n_det, w, parity, true)
                     }),
                 )?;

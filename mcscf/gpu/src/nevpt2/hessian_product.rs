@@ -351,13 +351,14 @@ impl Functional {
     /// turn; and the host end, the most of theirs.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
     ///     frozen: 0,
     ///     electrons: 4,
+    ///     tile_bytes: TILE_BYTES,
     /// };
     /// let (device, pinned) = f.adjoint_tangent_scratch(36, (1 << 20, 64)).unwrap();
     /// assert!(device > (1 << 20) + 4usize.pow(6));
@@ -854,7 +855,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             Some(f3),
             y_k,
             eri_b,
-            &mut tile_of(work, vector.len(), len),
+            &mut tile_of(f.tile_bytes, work, vector.len(), len),
         )?;
         let fixed_f3 = || Some((fixed.get(F::F3ca), fixed.get(F::F3ac), None));
         let Spares {
@@ -872,7 +873,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             fixed_f3(),
             y0,
             eri0,
-            &mut tile_of(work, vector.len(), len),
+            &mut tile_of(f.tile_bytes, work, vector.len(), len),
         )?;
         let along = Block::whole(&[vector.len()]);
         permute(gpu, 1.0, (&*y0, &along), 1.0, (y_k, &along))?;
@@ -886,7 +887,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
                 (&x.get(F::Eri), &fixed.get(F::Dm3), fixed_f3()),
                 ([y0, y1], [eri0, eri1], moved),
                 (y_k, eri_b),
-                work,
+                (work, f.tile_bytes),
             )?;
         }
     }
@@ -920,7 +921,7 @@ fn polarized(
         &mut PartMut<'_, f64>,
     ),
     (y_k, eri_b): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    work: &mut PartMut<'_, f64>,
+    (work, cap): (&mut PartMut<'_, f64>, usize),
 ) -> Status {
     let (n_det, a, a4) = (vector.len(), strings.0.n_orbitals(), eri0.len());
     let len = |w| rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true);
@@ -937,7 +938,7 @@ fn polarized(
             f3,
             y,
             e,
-            &mut tile_of(work, n_det, len),
+            &mut tile_of(cap, work, n_det, len),
         )?;
     }
     let half = 0.5 / step;
@@ -1143,8 +1144,8 @@ fn integrals_back(
     }
 
     // ḣ̄ and each Λ̇_L symmetrized.
-    symmetrize(gpu, h_k, (m, 1), work)?;
-    symmetrize(gpu, lambda_k, (m, q), work)
+    symmetrize(gpu, h_k, (m, 1), work, f.tile_bytes)?;
+    symmetrize(gpu, lambda_k, (m, q), work, f.tile_bytes)
 }
 
 /// [`qd_adjoint_tangent`]'s name in its errors.
@@ -1167,7 +1168,7 @@ fn qd_held_len(s: &Shape, roots: usize, n_det: usize) -> usize {
 /// at the walks', which take the rest in turn; pinned, the more of theirs.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_product::qd_adjoint_tangent_scratch;
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
@@ -1175,6 +1176,7 @@ fn qd_held_len(s: &Shape, roots: usize, n_det: usize) -> usize {
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
 ///     frozen: 0,
 ///     electrons: 4,
+///     tile_bytes: TILE_BYTES,
 /// };
 /// let one = qd_adjoint_tangent_scratch(&f, 1, 36, (1 << 20, 64)).unwrap();
 /// let two = qd_adjoint_tangent_scratch(&f, 2, 36, (1 << 20, 64)).unwrap();
@@ -1819,7 +1821,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
                         (Parity::None, Parity::None),
                         &dm3_bar,
                         (&mut *y0, &mut *y1),
-                        &mut tile_of(work, n_det, tile),
+                        &mut tile_of(f.tile_bytes, work, n_det, tile),
                     )?;
                     add_onto(gpu, &*y0, &mut part_mut(y_k, bra * n_det, n_det))?;
                     add_onto(gpu, &*y1, &mut part_mut(y_k, ket * n_det, n_det))?;
@@ -1885,7 +1887,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
                     Some((part(f3ca_b, 0, a6), part(f3ac_b, 0, a6), None)),
                     &mut *y0,
                     &mut *eri0,
-                    &mut tile_of(work, n_det, len),
+                    &mut tile_of(f.tile_bytes, work, n_det, len),
                 )?;
                 add_onto(gpu, &*y0, &mut y_r)?;
                 add_onto(gpu, &*eri0, &mut shared[Field::Eri as usize])?;
@@ -1900,7 +1902,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
                     fixed_f3(),
                     &mut *y0,
                     &mut *eri0,
-                    &mut tile_of(work, n_det, len),
+                    &mut tile_of(f.tile_bytes, work, n_det, len),
                 )?;
                 add_onto(gpu, &*y0, &mut y_r)?;
                 if let Some(step) = steps[r] {
@@ -1911,7 +1913,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
                         (&x.built.get(F::Eri), &fixed_at(0), fixed_f3()),
                         ([&mut *y0, &mut *y1], [&mut *eri0, &mut *eri1], &mut *moved),
                         (&mut y_r, &mut shared[Field::Eri as usize]),
-                        work,
+                        (work, f.tile_bytes),
                     )?;
                 }
             }
@@ -1933,14 +1935,14 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_product::phi_tangent_scratch;
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::zc::adjoint_scratch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let (device, host, work) = phi_tangent_scratch(&f, &sigma);
 /// let zc = adjoint_scratch(&f, 1, &sigma);
 /// assert!(device > zc.0 + 2 * 10 * 11 * 11);
@@ -2257,11 +2259,11 @@ const UNIT: f64 = 1e-10;
 /// ẏ (`n_det`), Ẋ and Ȧ (`n_mo²` each).
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_product::product_len;
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// assert_eq!(product_len(&f, 36), 3 * 121 + 10 * 121 + 36);
 /// ```
 #[must_use]
@@ -2298,14 +2300,14 @@ pub struct ScHessianProduct {
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_product::{phi_tangent_scratch, sc_hessian_product_scratch};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::sc::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let one = sc_hessian_product_scratch(&f, &sigma, 1, Batch::Width(0)).unwrap();
 /// let two = sc_hessian_product_scratch(&f, &sigma, 2, Batch::Width(0)).unwrap();
 /// assert_eq!(two.0 - one.0, f.outputs_len() + 36);
@@ -2861,14 +2863,14 @@ const QD_SC_WHO: &str = "nevpt2::qd_sc_hessian_product";
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_product::{qd_sc_hessian_product_scratch, sc_hessian_product_scratch};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::sc::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let two = qd_sc_hessian_product_scratch(&f, &sigma, 2, 1, Batch::Width(0)).unwrap();
 /// let more = qd_sc_hessian_product_scratch(&f, &sigma, 2, 3, Batch::Width(0)).unwrap();
 /// let one = sc_hessian_product_scratch(&f, &sigma, 1, Batch::Width(0)).unwrap();
@@ -3608,14 +3610,14 @@ fn qd_pc_product_work(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_product::{pc_hessian_product_scratch, qd_pc_hessian_product_scratch};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::sc::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let two = qd_pc_hessian_product_scratch(&f, &sigma, 2, 1, (Batch::Width(0), 64)).unwrap();
 /// let more = qd_pc_hessian_product_scratch(&f, &sigma, 2, 3, (Batch::Width(0), 64)).unwrap();
 /// let one = pc_hessian_product_scratch(&f, &sigma, 1, (Batch::Width(0), 64)).unwrap();
@@ -4314,14 +4316,14 @@ fn pc_product_work(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian_product::{pc_hessian_product_scratch, phi_tangent_scratch};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::sc::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let one = pc_hessian_product_scratch(&f, &sigma, 1, (Batch::Width(0), 64)).unwrap();
 /// let two = pc_hessian_product_scratch(&f, &sigma, 2, (Batch::Width(0), 64)).unwrap();
 /// assert_eq!(two.0 - one.0, f.outputs_len() + 36);

@@ -92,7 +92,7 @@ use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::nac;
-use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::qd as qd_calls;
 use fb_mcscf::nevpt2::qd::heff;
@@ -305,6 +305,7 @@ fn functional(s: &Shared, v: Variant) -> Functional {
         },
         frozen: v.frozen,
         electrons: y.electrons.0 + y.electrons.1,
+        tile_bytes: TILE_BYTES,
     }
 }
 

@@ -356,26 +356,25 @@ struct Stage<'a, H> {
 /// The doubles of each of a [`Streamed`]'s two device slots and of its
 /// pinned host end, and of a [`StreamedBars`]' the same at one seed (at
 /// k seeds each bar slot is a k-th of one, [`Streamed::runs_within`]'s
-/// cap): B_cv whole where its bytes are under half the tile's
-/// cap (`TILE_BYTES`, 256 MiB, unless `with_tile_cap` sets it), so the two
-/// slots are one tile's, else the most aux rows under that half, never
-/// under one row of B_cv's or B_vc's.
+/// cap), under the tile cap of `cap` bytes: B_cv whole where its bytes
+/// are under half the cap, so the two slots are one tile's, else the most
+/// aux rows under that half, never under one row of B_cv's or B_vc's.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::with_tile_cap;
+/// use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 /// use fb_mcscf::nevpt2::integrals::{Counts, streamed_scratch};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
-/// assert_eq!(streamed_scratch(&counts), counts.lens().cv);
-/// assert_eq!(with_tile_cap(1, || streamed_scratch(&counts)), 40);
+/// assert_eq!(streamed_scratch(&counts, TILE_BYTES), counts.lens().cv);
+/// assert_eq!(streamed_scratch(&counts, 1), 40);
 /// ```
 #[must_use]
-pub fn streamed_scratch(counts: &Counts) -> usize {
+pub fn streamed_scratch(counts: &Counts, cap: usize) -> usize {
     let (nc, nv) = (counts.core, counts.virt);
     let whole = counts.lens().cv;
     let row = counts.aux * nc.max(nv);
     // Aux rows of which two, one a slot, are under the cap.
-    let half = super::adjoint::rows(2 * counts.aux, nc * nv) * counts.aux;
+    let half = super::adjoint::rows(cap, 2 * counts.aux, nc * nv) * counts.aux;
     whole.min(half.max(row))
 }
 
@@ -877,8 +876,8 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> LambdaTarget for StreamedB
         if rows.len() > room {
             return Err(Error::config(format!(
                 "nevpt2 streamed bars: a run of {} rows of {}'s bar is past its slot of {room} \
-                 rows, streamed_scratch's under the tile cap (TILE_BYTES, 256 MiB, unless \
-                 with_tile_cap narrows it)",
+                 rows, streamed_scratch's under the tile cap ([nevpt2] tile_mib, 256 MiB \
+                 unset)",
                 rows.len(),
                 ["B_cv", "B_vc"][k],
             )));

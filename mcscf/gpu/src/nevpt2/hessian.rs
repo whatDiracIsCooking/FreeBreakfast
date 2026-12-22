@@ -555,7 +555,7 @@ pub fn sc_product_terms_scratch(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian::sc_product_terms_direction;
 /// use fb_mcscf::nevpt2::hessian_product::sc_hessian_product_scratch;
 /// use fb_mcscf::nevpt2::integrals::Counts;
@@ -563,7 +563,7 @@ pub fn sc_product_terms_scratch(
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let at = |w| sc_hessian_product_scratch(&f, &sigma, w, Batch::Budget).unwrap().0;
 /// assert_eq!(at(3) - at(2), sc_product_terms_direction(&f, &sigma));
 /// ```
@@ -837,11 +837,11 @@ pub struct RotationTerms {
 /// `n_mo²`, κ Λ (`n_aux n_mo²`) and a Gram matrix; and a host end of k².
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian::rotation_scratch;
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// assert_eq!(rotation_scratch(&f, 3), (2 * 121 + 4 * 3 * 121 + 10 * 121 + 9, 9));
 /// ```
 #[must_use]
@@ -1116,11 +1116,11 @@ pub struct DegenerateTerms {
 /// h̄'s change and the column and takes U and the direction up.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::hessian::degenerate_scratch;
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
-/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4 };
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// assert_eq!(degenerate_scratch(&f, 36, 9), (7 * 121 + 3 * 10 * 121 + 3 * 36 + 9, 2 * 121));
 /// ```
 #[must_use]

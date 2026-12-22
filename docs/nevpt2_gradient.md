@@ -888,9 +888,8 @@ The whole-Λ forms' copy of Λ for its symmetrization on gpu0 is batched
 too, a batch of aux rows at a time; the step's layout declares none, as
 Λ is symmetrized on the host (`Functional::streamed_scratch`). Each, B's
 batches among them, is declared at the whole tensor where that
-is under 256 MiB and else at the widest batch under it, never under one
-row or column, the RDM tiles' cap (`TILE_BYTES`, narrowed by a test's
-`with_tile_cap`) (#3942, #4064). B's batches ride in scratch the
+is under the tile cap and else at the widest batch under it, never under
+one row or column, the RDM tiles' cap (#3942, #4064). B's batches ride in scratch the
 Lagrangian already declares: the builders' in its one scratch (the
 adjoint's share) and the orbital source's host end, z^c's device batch
 in its first product's run and its host batch in the same host end,
@@ -901,10 +900,17 @@ capped.** dm3, f3ca and f3ac and their bars (PC diagonalizes dm3
 regrouped as its `n_act³ × n_act³` metric) are held whole, a root's or a
 pair's at a time as the table says; the tile of determinants that forms
 them or takes their bars back onto a CI vector is scratch, declared at
-every determinant where that is under 256 MiB and else at the widest tile
-under it, never under one determinant's, and the build forms them in
-tiles of that width (`fb_mcscf::nevpt2::adjoint`'s `TILE_BYTES`; a test
-narrows it by `with_tile_cap`). The streamed QD adjoint, the step's,
+every determinant where that is under the tile cap and else at the
+widest tile under it, never under one determinant's, and the build forms
+them in tiles of that width.
+
+**The tile cap is one value, `[nevpt2] tile_mib`** ([`nevpt2.md`](nevpt2.md),
+"Config"), 256 MiB unset (`TILE_BYTES`), a bound and not a tuning. It is
+read once at planning into the functional (`Functional::tile_bytes`) that
+every table and every build is handed, so the plan and the build read one
+cap, the energy's spans, the response's and the Hessian tangent's alike;
+a test builds its functional at a smaller one. A refused plan names the
+key; nothing retries ([`step.md`](step.md), "Planning is one pass"). The streamed QD adjoint, the step's,
 holds one such tile at a time: the walk hands each ordered pair's
 transition bars over, `n_act² + n_act⁴ + n_act⁶` a pair, which it holds
 whole through the walk and folds onto ȳ after it, its transition tile in
@@ -956,7 +962,8 @@ keeps a factor over that.
 | With q and u dropped at β = 10 | the dynamic reference | misses the bar | the correction is what the case tests |
 
 **The RDM adjoint in tiles** (#3941) is held against one tile by `sc_adjoint`
-with `rdm3_adjoint` in two tiles and its forward whole (`with_tile_cap`).
+with `rdm3_adjoint` in two tiles and its forward whole (a narrow
+`tile_bytes`).
 Tiling changes the gemms' shapes, so each element of y, and of (tu|vw)'s bar
 that h2e's adjoint carries onto Λ, sums its products in another order, and
 its rounding is a depth constant times u = 2⁻⁵³ times the sum of the
@@ -978,8 +985,8 @@ sums, carried through the walk's adjoint, which no term scale bounds. The
 forward's tiles are held where they are formed, `rdm3`'s tiles against one
 at 1e-13 (`fb-ci`), and through the class energies here.
 
-**The `n_aux n_mo²` batches** (#3942) are held against the whole under
-`with_tile_cap`. Λ's symmetrization is the same two products an element
+**The `n_aux n_mo²` batches** (#3942) are held against the whole at a
+narrow `tile_bytes`. Λ's symmetrization is the same two products an element
 in any batch, so it is unchanged. Λ read back in batches of columns
 changes the order in which each element of D = Σ_L B^L_AO C Λ_L takes
 its K = n_aux n_ao + n_mo products, and z^c's batches the order of f's

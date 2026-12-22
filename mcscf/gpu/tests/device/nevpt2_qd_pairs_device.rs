@@ -25,7 +25,7 @@ use fb_ci::rdm::{Parity, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
-use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::qd_adjoint::{self, QdBuilt};
 use fb_mcscf::nevpt2::sc::Batch;
@@ -127,6 +127,7 @@ fn each_reversed_pair_is_the_directly_built_one() {
         },
         frozen: 0,
         electrons: ACT,
+        tile_bytes: TILE_BYTES,
     };
     let weights = [0.5, 0.3, 0.2];
     let walk = sc_effective_hamiltonian_adjoint_scratch(&f.counts, Batch::Width(2)).unwrap();

@@ -625,7 +625,7 @@ impl Spans {
                 // Each seed's bar sub-slot holds a row of B_cv's and B_vc's.
                 let c = &f.counts;
                 let row = seeds * c.aux * c.core.max(c.virt);
-                let slot = super::integrals::streamed_scratch(c).max(row);
+                let slot = super::integrals::streamed_scratch(c, f.tile_bytes).max(row);
                 (
                     device.span(4 * slot),
                     [pinned.span(slot), pinned.span(slot)],

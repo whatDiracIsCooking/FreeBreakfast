@@ -174,90 +174,52 @@ use super::sc_adjoint::{
 };
 use crate::{OP_N, OP_T};
 
-/// The most bytes of a tile a declared scratch holds: of determinants for
+/// The compiled default of the tile cap, `[nevpt2] tile_mib` unset: the
+/// most bytes of a tile a declared scratch holds, of determinants for
 /// `rdm3`, its adjoint or the transition one's (the energy step's `rdm3`
 /// and `trans_rdm3` among them, `state`'s), and of aux rows or
 /// orbital columns for an `n_aux n_mo²` tensor's batch, Λ's copy for its
 /// symmetrization, Λ on its way down to the orbital source term, and z^c's
-/// two products: the whole where it is under this, else the widest tile
+/// two products: the whole where it is under the cap, else the widest tile
 /// under it, never under one determinant's, row's or column's
 /// (`docs/nevpt2_gradient.md`, "What it holds"). A quarter of the class
 /// walk's bound, as the QD adjoint holds two tiles at once, the hand-off's
 /// and a root's own, and the cap sits several times in the step's packed
 /// peak: at L-RSB's CAS(12,12) the gradient and coupling then fit a 10 GiB
 /// card's 8000 MiB cap with rows of B resident (`docs/memory.md`, "Caps
-/// and margins"). A bound, not a tuning: the `n_act⁶` arrays beside them
-/// are held whole.
-const TILE_BYTES: usize = 1 << 28;
-
-thread_local! {
-    /// The tile cap on this thread: [`TILE_BYTES`], or what
-    /// [`with_tile_cap`] sets for the length of its call.
-    static CAP: Cell<usize> = const { Cell::new(TILE_BYTES) };
-}
-
-/// Runs `f` with the tile cap at `bytes` on this thread in place of the
-/// 256 MiB, restoring it after, a panic included: the declarations and the
-/// builds inside `f` take tiles of determinants, and batches of aux rows
-/// or orbital columns, under `bytes`, never under one determinant's,
-/// row's or column's. For a test that forms the RDMs in several tiles, and
-/// Λ's copy, its read-back and z^c's products in several batches, against
-/// one (`docs/nevpt2_gradient.md`, "The bars"); a run never sets it.
-///
-/// ```
-/// use fb_mcscf::nevpt2::adjoint::{Functional, with_tile_cap};
-/// use fb_mcscf::nevpt2::integrals::Counts;
-///
-/// let f = Functional {
-///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
-///     frozen: 0,
-///     electrons: 4,
-/// };
-/// let whole = f.builders_scratch(36).unwrap().0;
-/// assert!(with_tile_cap(1, || f.builders_scratch(36).unwrap().0) < whole);
-/// assert_eq!(f.builders_scratch(36).unwrap().0, whole);
-/// ```
-#[doc(hidden)]
-pub fn with_tile_cap<R>(bytes: usize, f: impl FnOnce() -> R) -> R {
-    /// Puts the cap back when dropped.
-    struct Restore(usize);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            CAP.set(self.0);
-        }
-    }
-    let _restore = Restore(CAP.replace(bytes));
-    f()
-}
+/// and margins"). A bound that suits many cards, not a tuning: a card's
+/// measured value is its run's key, and the `n_act⁶` arrays beside the
+/// tiles are held whole.
+pub const TILE_BYTES: usize = 1 << 28;
 
 /// `len(width)` at the widest tile of `n_det` determinants whose share,
-/// `len(width) − len(0)`, is under the cap ([`TILE_BYTES`] unless
-/// [`with_tile_cap`] sets it), at most `n_det` and at least one: the
-/// doubles a scratch length `len` of a tile's width declares.
-pub(super) fn capped(n_det: usize, len: impl Fn(usize) -> usize) -> usize {
+/// `len(width) − len(0)`, is under `cap` bytes, at most `n_det` and at
+/// least one: the doubles a scratch length `len` of a tile's width
+/// declares.
+pub(super) fn capped(cap: usize, n_det: usize, len: impl Fn(usize) -> usize) -> usize {
     let per = len(1) - len(0);
-    let width = CAP.get() / size_of::<f64>() / per.max(1);
+    let width = cap / size_of::<f64>() / per.max(1);
     len(width.clamp(1, n_det.max(1)))
 }
 
 /// The widest batch of `total` rows of `per` doubles each whose bytes are
-/// under the cap ([`TILE_BYTES`] unless [`with_tile_cap`] sets it), at
-/// most `total` and at least one: an `n_aux n_mo²` tensor's batch of aux
-/// rows or orbital columns.
-pub(super) fn rows(per: usize, total: usize) -> usize {
-    (CAP.get() / size_of::<f64>() / per.max(1)).clamp(1, total.max(1))
+/// under `cap`, at most `total` and at least one: an `n_aux n_mo²`
+/// tensor's batch of aux rows or orbital columns.
+pub(super) fn rows(cap: usize, per: usize, total: usize) -> usize {
+    (cap / size_of::<f64>() / per.max(1)).clamp(1, total.max(1))
 }
 
 /// The front of `scratch` an RDM build or adjoint over `n_det`
-/// determinants tiles in: [`capped`]'s length, or all of `scratch` where
-/// that is shorter, so the build refuses a scratch under one determinant's
-/// as it would.
+/// determinants tiles in under `cap` bytes: [`capped`]'s length, or all
+/// of `scratch` where that is shorter, so the build refuses a scratch
+/// under one determinant's as it would.
 pub(super) fn tile_of<'s>(
+    cap: usize,
     scratch: &'s mut impl DeviceSliceMut<f64>,
     n_det: usize,
     len: impl Fn(usize) -> usize,
 ) -> PartMut<'s, f64> {
-    let l = capped(n_det, len).min(scratch.len());
+    let l = capped(cap, n_det, len).min(scratch.len());
     part_mut(scratch, 0, l)
 }
 
@@ -265,13 +227,14 @@ pub(super) fn tile_of<'s>(
 /// front of them, and the active electrons.
 ///
 /// ```
-/// use fb_mcscf::nevpt2::adjoint::Functional;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 ///
 /// let f = Functional {
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
 ///     frozen: 1,
 ///     electrons: 4,
+///     tile_bytes: TILE_BYTES,
 /// };
 /// assert_eq!(f.n_mo(), 12);
 /// ```
@@ -284,6 +247,11 @@ pub struct Functional {
     pub frozen: usize,
     /// The active electrons N, `N_α + N_β`: the traces' divisor.
     pub electrons: usize,
+    /// The tile cap in bytes ([`TILE_BYTES`] by default, `[nevpt2]
+    /// tile_mib` set): every scratch the functional's tables declare and
+    /// every build over that scratch tiles under it, so the plan and the
+    /// build read one value.
+    pub tile_bytes: usize,
 }
 
 impl Functional {
@@ -298,11 +266,11 @@ impl Functional {
     /// module's "The builders", each dense, one after another.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
-    /// let f = |frozen| Functional { counts, frozen, electrons: 4 };
+    /// let f = |frozen| Functional { counts, frozen, electrons: 4, tile_bytes: TILE_BYTES };
     /// assert!(f(1).arrays_len() > f(0).arrays_len());
     /// ```
     #[must_use]
@@ -320,11 +288,11 @@ impl Functional {
     ///
     /// ```
     /// use fb_ci::rdm::Parity;
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
-    /// let f = |electrons| Functional { counts, frozen: 0, electrons };
+    /// let f = |electrons| Functional { counts, frozen: 0, electrons, tile_bytes: TILE_BYTES };
     /// assert_eq!(f(4).parity(36), Parity::Even);
     /// assert_eq!(f(4).parity(16), Parity::None);
     /// assert_eq!(f(3).parity(24), Parity::None);
@@ -346,12 +314,12 @@ impl Functional {
     /// The `(device, pinned)` doubles of scratch [`builders`] takes over a
     /// CI vector of `n_det` determinants: the most of its einsums', h2e's
     /// and `rdm3`'s at a tile of every determinant at the roots'
-    /// [`Self::parity`], capped at 256 MiB but never under one
+    /// [`Self::parity`], capped at `tile_bytes` but never under one
     /// determinant's; and the host end's, the δs going up and ε coming
     /// down.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// use fb_ci::rdm::{Parity, rdm3_scratch_len};
@@ -364,6 +332,7 @@ impl Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 12, virt: 5 },
     ///     frozen: 0,
     ///     electrons: 12,
+    ///     tile_bytes: TILE_BYTES,
     /// };
     /// let (whole, one) = (f.builders_scratch(924 * 924).unwrap(), f.builders_scratch(1).unwrap());
     /// let phi = rdm3_scratch_len(12, 924 * 924, 0, Parity::Even)
@@ -376,7 +345,7 @@ impl Functional {
     pub fn builders_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
         let s = Shape::of(self);
         let parity = self.parity(n_det);
-        let rdm3 = capped(n_det, |w| rdm3_scratch_len(s.a, n_det, w, parity));
+        let rdm3 = capped(s.tile, n_det, |w| rdm3_scratch_len(s.a, n_det, w, parity));
         let mut device = h2e_scratch(s.a).max(rdm3);
         for build in BUILDS {
             for term in build.terms {
@@ -415,13 +384,14 @@ impl Functional {
     /// going up.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
     ///     frozen: 1,
     ///     electrons: 4,
+    ///     tile_bytes: TILE_BYTES,
     /// };
     /// let (device, _) = f.adjoint_scratch(36).unwrap();
     /// assert!(device >= f.builders_scratch(36).unwrap().0);
@@ -436,11 +406,11 @@ impl Functional {
         let (forward, pinned) = self.builders_scratch(n_det)?;
         let m = s.m();
         let mut device = forward
-            .max(capped(n_det, |w| {
+            .max(capped(s.tile, n_det, |w| {
                 rdm3_adjoint_scratch_len(s.a, n_det, w, Parity::None, true)
             }))
             .max(h2e_scratch(s.a))
-            .max(rows(m * m, s.q) * m * m)
+            .max(rows(s.tile, m * m, s.q) * m * m)
             .max(m * m);
         for build in BUILDS {
             for term in build.terms {
@@ -468,20 +438,21 @@ impl Functional {
     /// `EriManager::lambda_least(dims, (n_mo, n_mo))`.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
     ///     frozen: 1,
     ///     electrons: 4,
+    ///     tile_bytes: TILE_BYTES,
     /// };
     /// assert_eq!(f.source_scratch(14), (14 * 12, 10 * 12 * 12 + 14 * 12));
     /// ```
     #[must_use]
     pub fn source_scratch(&self, n_ao: usize) -> (usize, usize) {
         let (m, q) = (self.n_mo(), self.counts.aux);
-        (n_ao * m, rows(q * m, m) * q * m + n_ao * m)
+        (n_ao * m, rows(self.tile_bytes, q * m, m) * q * m + n_ao * m)
     }
 
     /// The doubles of the batch of B's orbital rows [`builders`] takes up
@@ -489,7 +460,7 @@ impl Functional {
     /// end: the widest under the tile's cap, never under one row.
     pub(super) fn b_rows(&self) -> usize {
         let (m, q) = (self.n_mo(), self.counts.aux);
-        rows(m * q, m) * m * q
+        rows(self.tile_bytes, m * q, m) * m * q
     }
 
     /// The doubles of [`builders_streamed`]' arrays and of
@@ -499,12 +470,12 @@ impl Functional {
     /// none on gpu0 beside these.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::Functional;
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let (q, c, v) = (10, 2, 5);
     /// let counts = Counts { aux: q, core: c, act: 4, virt: v };
-    /// let f = Functional { counts, frozen: 1, electrons: 4 };
+    /// let f = Functional { counts, frozen: 1, electrons: 4, tile_bytes: TILE_BYTES };
     /// let (arrays, bars) = f.streamed_lens();
     /// let cw = c + 1;
     /// let cubic = q * (cw * v + v * c + cw * cw) + cw * cw - cw;
@@ -523,21 +494,23 @@ impl Functional {
     /// turn: [`Self::adjoint_scratch`]'s over the streamed layout, but for
     /// Λ's copy, Λ being symmetrized on the host, and for a run of the
     /// whole core's rows (B's, B_cv's and B_cc's and their bars, the
-    /// widest under the tile's cap, [`with_tile_cap`], never under one
+    /// widest under the tile's cap, [`Functional::tile_bytes`], never under one
     /// row); and the host end's, the forward's beside the run's rows of
     /// B going up and a row of Λ coming down.
     ///
     /// ```
-    /// use fb_mcscf::nevpt2::adjoint::{Functional, with_tile_cap};
+    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
     ///     frozen: 1,
     ///     electrons: 4,
+    ///     tile_bytes: TILE_BYTES,
     /// };
     /// let (device, pinned) = f.streamed_scratch(36).unwrap();
-    /// let (one_row, _) = with_tile_cap(1, || f.streamed_scratch(36)).unwrap();
+    /// let one = Functional { tile_bytes: 1, ..f };
+    /// let (one_row, _) = one.streamed_scratch(36).unwrap();
     /// assert!(one_row < device);
     /// assert!(pinned >= 3 * 12 * 10);
     /// ```
@@ -550,10 +523,10 @@ impl Functional {
         let (m, q) = (s.m(), s.q);
         let width = core_run(&s);
         let mut device = h2e_scratch(s.a)
-            .max(capped(n_det, |w| {
+            .max(capped(s.tile, n_det, |w| {
                 rdm3_scratch_len(s.a, n_det, w, self.parity(n_det))
             }))
-            .max(capped(n_det, |w| {
+            .max(capped(s.tile, n_det, |w| {
                 rdm3_adjoint_scratch_len(s.a, n_det, w, Parity::None, true)
             }))
             .max(m * m)
@@ -818,6 +791,8 @@ pub(super) struct Shape {
     /// Which of the `n_aux n_core n_virt` and `n_aux n_core²` runs the
     /// layout holds.
     pub(super) held: Holds,
+    /// The functional's tile cap in bytes.
+    pub(super) tile: usize,
 }
 
 /// The O(N³) runs a layout holds: B_cv, B_vc and B_cc.
@@ -841,6 +816,7 @@ impl Shape {
             a: k.act,
             v: k.virt,
             held: Holds::All,
+            tile: fun.tile_bytes,
         }
     }
 
@@ -1084,7 +1060,7 @@ pub(super) use cut;
 /// end, which each reads a batch at a time, the builders a batch of
 /// orbital rows `[p0, p1)` (one run of the layout) and z^c a batch of aux
 /// rows (gathered on the host), each the widest under the tile's cap
-/// ([`with_tile_cap`]), never under one row. A `Part` is the whole on
+/// ([`Functional::tile_bytes`]), never under one row. A `Part` is the whole on
 /// gpu0, so a caller holding it passes it as it is.
 ///
 /// ```
@@ -1293,7 +1269,7 @@ pub(super) fn frame_streamed<'r, H: HostSliceMut<f64> + DerefMut<Target = [f64]>
 /// `streamed`, over the streamed builders' bars ([`Holds::Streamed`]: no
 /// B_cv's, B_vc's or B_cc's, the walk's flushed onto Λ's host rows
 /// already), each run added onto Λ's rows. The run is the widest the cap
-/// ([`with_tile_cap`]), the scratch and the host end hold.
+/// ([`Functional::tile_bytes`]), the scratch and the host end hold.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under one row of Λ,
@@ -1314,7 +1290,7 @@ pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (m, q) = (f.n_mo(), f.counts.aux);
     let row = m * q;
     let room = host.as_ref().map_or(0, |h| h.len());
-    let width = rows(row, m)
+    let width = rows(f.tile_bytes, row, m)
         .min(scratch.len() / row.max(1))
         .min(room / row.max(1));
     if width == 0 {
@@ -1508,7 +1484,7 @@ fn run_row(s: &Shape) -> usize {
 /// The widest run of the whole core's rows under the tile's cap, never
 /// under one row.
 fn core_run(s: &Shape) -> usize {
-    rows(run_row(s), s.cw)
+    rows(s.tile, run_row(s), s.cw)
 }
 
 /// The doubles a run of `n` core rows takes, forward and backwards: its
@@ -1842,7 +1818,7 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// [`Functional::builders_scratch`]'s doubles and a host end of its pinned
 /// ones. B on the host comes up a batch of orbital rows at a time through
 /// the host end into the front of `scratch` (the widest batch under the
-/// tile's cap, [`with_tile_cap`], that both hold), each block's rows in the
+/// tile's cap, [`Functional::tile_bytes`], that both hold), each block's rows in the
 /// batch permuted out of it: the same copies as from B whole. It waits on
 /// the stream for ε, which it returns on the host with views of the
 /// arrays.
@@ -1906,7 +1882,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// without the three. Every term the table adds over B_cv or B_cc is
 /// added a run of the whole core's rows at a time instead: the run's rows
 /// of B come up through the host end into the front of `scratch` (the
-/// widest run under the tile's cap, [`with_tile_cap`], never under one
+/// widest run under the tile's cap, [`Functional::tile_bytes`], never under one
 /// row), B_cv's and B_cc's rows are permuted out of them, and each term
 /// adds the run's share, its sum over the core's rows split by the runs.
 /// ε_i's `ijl,jil->i` reads the run's rows of B_cc for both operands, B
@@ -1999,7 +1975,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // the cap, the scratch and the host end hold.
     let width = match b_mo {
         BMo::Device(_) => m,
-        BMo::Host(_) => rows(m * q, m)
+        BMo::Host(_) => rows(s.tile, m * q, m)
             .min(scratch.len() / (m * q).max(1))
             .min(room / (m * q).max(1)),
     };
@@ -2151,7 +2127,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             let eri = &front[F::Eri as usize];
             match vector {
                 Some((vector, parity)) => {
-                    let mut tile = tile_of(scratch, vector.len(), |w| {
+                    let mut tile = tile_of(s.tile, scratch, vector.len(), |w| {
                         rdm3_scratch_len(s.a, vector.len(), w, parity)
                     });
                     rdm3(
@@ -2344,16 +2320,17 @@ pub(super) fn whole<'s>(run: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
 
 /// `x = (x + xᵀ) / 2` over its first two axes, `x` `[n][n][rest]`, through
 /// `copy`'s head, a batch of the last axis at a time, as many as `copy`
-/// holds and [`rows`] admits: exactly symmetric, each pair the same two
-/// products summed, so the batches change no element.
+/// holds and [`rows`] admits under `cap` bytes: exactly symmetric, each
+/// pair the same two products summed, so the batches change no element.
 pub(super) fn symmetrize(
     gpu: &GpuResources,
     x: &mut impl DeviceSliceMut<f64>,
     (n, rest): (usize, usize),
     copy: &mut impl DeviceSliceMut<f64>,
+    cap: usize,
 ) -> Status {
     let nn = n * n;
-    let width = rows(nn, rest).min(copy.len() / nn.max(1)).max(1);
+    let width = rows(cap, nn, rest).min(copy.len() / nn.max(1)).max(1);
     let whole = [n, n, rest];
     let mut at = 0;
     while at < rest {
@@ -2516,7 +2493,7 @@ pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// adjoint; then every bar reaches `lambda`, `n_aux n_mo²` on the host in
 /// B_MO's layout, a run of its orbital rows at a time (zeroed on gpu0,
 /// [`mo_blocks_adjoint_rows`]'s, and down through the host end, the widest
-/// run under the tile's cap, [`with_tile_cap`], that the scratch and the
+/// run under the tile's cap, [`Functional::tile_bytes`], that the scratch and the
 /// host end hold), and each Λ_L is symmetrized on the host, the same two
 /// halvings and one add as on gpu0. Everything else is [`sc_adjoint`]'s;
 /// each element of Λ takes the same terms in another order. `scratch` and
@@ -2619,9 +2596,9 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     "arrays and bars hold the streamed layout's"
 )]
 #[debug_requires(
-    eq!(stage.0.len(), 4 * streamed_scratch(&f.counts))
-        && le!(streamed_scratch(&f.counts), stage.1[0].as_ref().map_or(0, |h| h.len()))
-        && le!(streamed_scratch(&f.counts), stage.1[1].as_ref().map_or(0, |h| h.len())),
+    eq!(stage.0.len(), 4 * streamed_scratch(&f.counts, f.tile_bytes))
+        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
+        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[allow(
@@ -2977,7 +2954,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 Some(f3),
                 y,
                 eri_b,
-                &mut tile_of(scratch, vector.len(), |w| {
+                &mut tile_of(s.tile, scratch, vector.len(), |w| {
                     rdm3_adjoint_scratch_len(s.a, vector.len(), w, parity, true)
                 }),
             )
@@ -3229,9 +3206,11 @@ where
     }
 
     // 6. h̄ and each Λ_L symmetrized.
-    symmetrize(gpu, h_bar, (m, 1), scratch)?;
+    symmetrize(gpu, h_bar, (m, 1), scratch, f.tile_bytes)?;
     match lambda {
-        LambdaAt::Device(mut lambda) => symmetrize(gpu, &mut lambda, (m, q), scratch)?,
+        LambdaAt::Device(mut lambda) => {
+            symmetrize(gpu, &mut lambda, (m, q), scratch, f.tile_bytes)?;
+        }
         LambdaAt::Host(lambda) => symmetrize_host(lambda, (m, q)),
     }
     Ok(got)
@@ -3324,7 +3303,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let mut at = 0;
     match lambda {
         BMo::Device(lambda) => {
-            let width = rows(column, m).min((room - nm) / column);
+            let width = rows(f.tile_bytes, column, m).min((room - nm) / column);
             while at < m {
                 let w = width.min(m - at);
                 let len = column * w;
@@ -3338,7 +3317,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             end.copy_within(width * column..width * column + nm, 0);
         }
         BMo::Host(lambda) => {
-            let width = rows(column, m);
+            let width = rows(f.tile_bytes, column, m);
             while at < m {
                 let w = width.min(m - at);
                 let slab = &lambda[column * at..column * (at + w)];
