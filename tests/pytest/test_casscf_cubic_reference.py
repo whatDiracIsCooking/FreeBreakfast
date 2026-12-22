@@ -33,7 +33,14 @@ REGENERATE = (
 )
 
 # name: (root, weights)
-CASES = {"h2o_631g": (0, [1.0]), "h2o_631g_sa2_unequal": (1, [0.7, 0.3])}
+CASES = {
+    "h2o_631g": (0, [1.0]),
+    "h2o_631g_sa2_unequal": (1, [0.7, 0.3]),
+    "h2o_631g_sa2": (1, [0.5, 0.5]),
+    "h2o_631g_sa3_mixed": (0, [0.4, 0.4, 0.2]),
+}
+# The equal-weight block holding each case's root, where it has one.
+BLOCKS = {"h2o_631g_sa2": [0, 1], "h2o_631g_sa3_mixed": [0, 1]}
 # The arrays per weight set at the random parameters, and their shapes in n.
 PER_SET = {
     "g_xy_a": 2,
@@ -53,6 +60,10 @@ TERMS = (
     "thrice",
 )
 CONVERGED = ("e3", "e2", "e1", "e0", "cubic", "hessian_difference")
+# Arrays whose ceiling is relative to their largest element.
+CEILINGS = {"e0": 1e-5, "cubic": 1e-5, "hessian_difference": 1e-4}
+# Eq. elim's three terms, at an eliminated pair.
+ELIMINATION = ("elim_second", "elim_block", "elim_diagonal")
 
 
 def npy_header(path: Path) -> dict:
@@ -74,11 +85,20 @@ def expected(case: dict) -> dict:
         want |= {f"{k}_{name}": (n,) * r or None for k, r in PER_SET.items()}
     want["e4_abc_zeta"] = None
     want |= {k: (n,) * 3 for k in CONVERGED}
+    if "block" in case:
+        nb = len(case["block"])
+        want |= {k: (n,) * 3 for k in ELIMINATION}
+        want |= {
+            "block_h_x": (nb, nb, n),
+            "block_h_xy": (nb - 1, n, n),
+            "phi_x": (nb - 1, n),
+        }
     return want
 
 
 def test_the_cases_are_the_harness_s():
     assert {c["name"]: (c["root"], c["weights"]) for c in CUBIC["cases"]} == CASES
+    assert {c["name"]: c["block"] for c in CUBIC["cases"] if "block" in c} == BLOCKS
     assert CUBIC["provenance"]["command"].endswith(GENERATOR)
 
 
@@ -101,7 +121,11 @@ def test_each_array_has_its_shape_and_error_bar(case):
     assert set(case["arrays"]) == set(want)
     for key, shape in want.items():
         entry = case["arrays"][key]
-        assert 0.0 < entry["error_bar"] < 1e-6, (key, entry["error_bar"])
+        # A sanity ceiling, not a bar (a piece's is twice its error bar): the
+        # mixed case's cubic is eight times the others' (max 1.28), it, its
+        # k = 0 group and its check (a) difference truncation-bound past 1e-6.
+        ceiling = 1e-6 if key not in CEILINGS else CEILINGS[key] * entry["max_abs"]
+        assert 0.0 < entry["error_bar"] < ceiling, (key, entry["error_bar"])
         if "ratio" in entry:
             assert 0.1 < entry["ratio"] < 0.4, key
         if shape is None:
@@ -109,7 +133,8 @@ def test_each_array_has_its_shape_and_error_bar(case):
             continue
         header = npy_header(DATA / entry["file"])
         assert header["descr"] == "<f8", key
-        assert header["fortran_order"] or len(shape) == 1, key
+        # numpy records an array of one non-unit axis as C order.
+        assert header["fortran_order"] or sum(d > 1 for d in shape) <= 1, key
         assert header["shape"] == shape, key
 
 
@@ -128,6 +153,14 @@ def test_the_recorded_checks_pass(case):
     )
     assert case["a_inv_norm"] > 1.0
     assert case["residual"] < 1e-11
+    if "block" in case:
+        # Eq. elim's terms and eq. bphi each seen, and the cubic missing
+        # check (a) without eq. elim.
+        for key in ELIMINATION:
+            entry = case["arrays"][key]
+            assert entry["max_abs"] > 10 * entry["error_bar"], key
+        assert case["bphi_max_abs"] > 10 * case["bphi_error_bar"]
+        assert checks["without_elimination_miss"] > a["bar"]
 
 
 @pytest.mark.parametrize("case", CUBIC["cases"], ids=lambda c: c["name"])
@@ -141,6 +174,8 @@ def test_the_inputs_and_vectors_are_in_the_point_s_layouts(case):
     tails = {"random": (4,), "lambda": (n,)}
     if nroots > 1:
         tails |= {"z": (), "zx": (n,), "b": (n,)}
+    if "block" in case:
+        tails["b_without_bphi"] = (n,)
     files = case["inputs"] | case["vectors"]
     for stem, tail in tails.items():
         for part in parts:
@@ -153,7 +188,7 @@ def test_the_inputs_and_vectors_are_in_the_point_s_layouts(case):
 
 @pytest.mark.slow
 def test_the_generator_reproduces_the_files(tmp_path):
-    """The generator rerun (about seven minutes at eight threads) against the
+    """The generator rerun (about fourteen minutes at seven threads) against the
     committed files: every array within the sum of its two error bars."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     import numpy
