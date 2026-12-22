@@ -1,7 +1,7 @@
 # SCF: what was measured
 
 The measurements [`programming_model.md`](../programming_model.md)'s
-SCF options and paths rest on, append-only and not spec
+SCF options, paths and stability check rest on, append-only and not spec
 ([`documentation.md`](../documentation.md), "What a comment and a page
 hold"). Each entry is as the page carried it on 2026-12-21 at 1f54c97,
 its card named in it; its run's own date is not in this history.
@@ -211,3 +211,12 @@ The fp32 turn is 6.7 times faster than the fp64 one at gly5, all of B
 resident, and 8.2 times at gly10, though the copy holds fewer rows
 resident at 12 bytes an element; the loop is 1.6 and 1.7 times faster,
 half its turns still fp64, one turn more than the fp64 loop's.
+
+## The stability check: the roots and the start
+
+`[scf.stability] roots` defaults to 1: gly10's roots past the lowest
+are a band within 0.9 mEh that the gaps' preconditioner does not
+separate in 100 iterations (#2502). The start's all-pairs vector is
+for F2 at 3.0 Å: from one smallest-gap unit vector its saddle point
+read stable (0.3507 Eh) against its −1.17e-2 Eh mode. As the page
+carried them on 2026-12-22 at a860a6d2a, which named no card for either.

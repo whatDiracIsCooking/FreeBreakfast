@@ -11,7 +11,7 @@
 //! and `passes`, which a load reads, and `stable`; and `stable` (every
 //! check's) and `tolerance`, a report's.
 //!
-//! **Its body** is `fb_scf::stability::check` (#3738): the step declares
+//! **Its body** is `fb_scf::stability::check`: the step declares
 //! its layout in `mem_budget`, carves its lease, calls it, and says the
 //! verdict.
 
@@ -31,9 +31,9 @@ pub mod options;
 mod record;
 use record::{RECORD, Record, check_record, kinds, record, set_record};
 
-/// The RHF solution's stability check (`[scf.stability]`): `stability`, after
-/// the SCF, closed shell only, on gpu0 under the [`EriManager`]'s lock
-/// and every GPU's. The lowest `[scf.stability] roots` eigenvalues of the real
+/// The SCF solution's stability check (`[scf.stability]`): `stability`,
+/// after the SCF, on gpu0 under the [`EriManager`]'s lock and every
+/// GPU's. The lowest `[scf.stability] roots` eigenvalues of the real
 /// singlet orbital Hessian `A + B` at the converged orbitals (RHF → RHF,
 /// `kind = "singlet"`, the default), [`fb_scf::OrbitalHessian`]'s M, the
 /// CPHF's operator, of the real triplet one `M_T` (RHF → UHF, `kind =

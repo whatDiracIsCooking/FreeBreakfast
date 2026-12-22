@@ -60,9 +60,9 @@
 //! block is the doubly occupied `[0, n_beta)`; an open shell's are
 //! `[0, n_beta)` and `[n_beta, n_alpha)`, each localized among itself and
 //! the first left out when it is empty. Its arrays are sized by the
-//! block's width (`docs/programming_model.md`, "The MainBus and its
-//! steps"). `L` before and after and the sweeps are summed over the
-//! blocks.
+//! block's width: an `n_ao` bound would cost `(n_ao / n_occ)²` in the
+//! population tensor, 22 times at gly10. `L` before and after and the
+//! sweeps are summed over the blocks.
 //!
 //! **Inputs.** S, and each block's C and orbital energies, are the
 //! overlap's and the SCF's on gpu0, read in place; under `"ibo"`, the

@@ -72,109 +72,26 @@ every step's `Output` with no dependency cycle; the method code a step calls
 stays in its module's crate.
 
 - **The config is one table per step, and its tables are the request**
-  ([`step.md`](step.md), "Tables"). `[molecule]` and `[basis]`
-  are the system; a method table, `[scf]` or `[mp2]`, requests its
-  method's energy, the top of the chain they form the run's method;
-  `[scf.localization]` the localization of the SCF's occupied orbitals and
-  `[scf.stability]` the SCF's stability check, under any run's method;
-  `[gradient]`, `[hessian]`, `[cubic]` and `[multipoles]` the property of
-  the run's method, `[multipoles]` under `[mp2]` the MP2 relaxed density's
-  moments too: there the plan holds the same step, name, table, file and
-  slot, as a second type whose `Reads` adds `mp2_response`, since a step's
-  reads are its type's ("Steps on rustflow"); `[resources]` the GPUs, the
-  executor's width and the caps. The plan is the requests' closure over
-  `Reads`, so the chain to the SCF needs no table of its own; `[eri]` is
-  required where the ERI is planned, its `aux_basis` having no default.
-  With no method table every table present is a request: `[overlap]`
-  alone is the overlap's run.
-  A relative path a key names (`[molecule] xyz`, and a
-  `[basis] name` or `[eri] aux_basis` that is not a compiled-in set's
-  name) is read against the config file's directory, never the working
-  directory; a compiled-in name is passed on unchanged, and so is
-  `[eri] aux_basis = "acCD"`, which is no file: setup generates that aux
-  basis from the orbital one, element by element, through `fb-stamps`'
-  acCD generator at its defaults, the one that wrote the compiled-in
-  `*-acCD-6-6` sets. The top-level
-  `input` and `output` are read the same way: `output`, default
-  `fbf_output`, is the directory the run writes into, refused at setup if
-  it exists or is `input`, and made only once setup and budget mode have
-  succeeded; `input`, which must be a directory, is where a loading step
-  will read from. Every step may have a table named as it is, holding
-  `load` and `write` (a step's own options too, for the tables above), a
-  table for a step the plan does not hold refused at its line and a
-  spelled table planning nothing. Every step acts on `load` and `write`
-  ([`step_files.md`](step_files.md), "Config").
-- **There is no `calculation` key**: one is refused by name at its line,
-  the message naming the tables that replace its value. A table names no
-  step, a table for a step the plan does not hold, a property the run's
-  method does not implement and a property with no method table are each
-  refused at the table's line (`InvalidConfig`;
-  [`step.md`](step.md), "The four rules"). Setup
-  checks each optional table set, at one point, before anything is
-  allocated: a value of `[guess]`, `[eri]`, `[scf]` or `[scf.localization]`
-  out of range, or `[gradient]` beside an open shell, is
-  refused naming the key, the file and the table's line. The
-  `free-breakfast` binary is `fb-steps`' own: a config through `fb_steps::run`, its
-  record written by `Run::write` and each step's files by the step, its
-  `main` the one boundary
-  ([`diagnostics.md`](diagnostics.md), "The one boundary"). Its command
-  line is the config's path and `--budget-only`, a mode of invocation (a
-  dry budget: no buffer allocated, nothing run and nothing written to disk,
-  the table printed to stdout, on the cards the config names where a card
-  is visible), and nothing else:
-  every option of a run is a key of the config, with one name and
-  no override, so the config is the full record of a run. Any other
-  argument is refused with the usage line (`InvalidConfig`).
-- **`[guess]` chooses the guess's density, the SAD density when absent.**
-  `load = true` reads `guess.npy`, a float64 `n_ao × n_ao` D, from
-  `input` into the guess's staging in place of the SAD stamps, so its
-  budget is the SAD guess's; an external density is loaded the same way,
-  named `guess.npy`. Setup refuses `load = true` beside a spelled `type`
-  (`InvalidConfig`, at the table's line), and a missing or wrong-shaped
-  file as every step's load ([`step_files.md`](step_files.md), "The
-  guess's paths").
+  ([`step.md`](step.md), "Tables"): `Config` and its tables' items, and
+  `fb_steps::plan`, the requests' closure over `Reads`. A relative path
+  a key names is read against the config file's directory, never the
+  working directory (`Config::parse`, `BasisTable::name`,
+  `EriTable::aux_basis`, whose `"acCD"` is no path).
+- **There is no `calculation` key** (`Config`), and every option of a
+  run is a key of the config, with one name and no override, so the
+  config is the full record of a run: the `free-breakfast` binary's
+  command line is the config's path and `--budget-only` (its `main.rs`).
+- **`[guess]` chooses the guess's density, the SAD density when
+  absent**: `GuessTable`.
 - **`[molecule]` sets the charge and the multiplicity, and setup counts
-  the occupations.** `charge` (default 0) and `multiplicity` (default 1)
-  give `Dims`' `n_alpha` and `n_beta`, `n_alpha - n_beta = multiplicity -
-  1`, `n_beta` also the doubly occupied. A multiplicity the
-  electron count cannot have is refused `InvalidConfig`, naming the key,
-  the file and the line ([`documentation.md`](documentation.md),
-  "Configuration: the reference is emitted from the type"); an open
-  shell, `n_alpha > n_beta`, runs ROHF in the SCF. A `mem_budget` over
-  the AO space reads the occupations only for whether the shell is open
-  (the SCF's open-shell scratch, the J/K pass's second density), so its
-  budget for a closed-shell ion is the neutral's. A step whose arrays span
-  the occupied space, the localization, sizes them by its blocks of C's
-  columns, `[0, n_beta)` and `[n_beta, n_alpha)`: an n_ao bound would cost
-  it `(n_ao / n_occ)²`, 22 times at gly10, in its population tensor.
-- **Setup is the unbudgeted host phase, and it counts.**
-  `MainBus::setup` reads the geometry and both bases, fills `Dims` by a
-  walk over the shells that builds no array (`for_each_pair`), makes each
-  GPU's `GpuResources` before it reads the device caps, and returns the bus.
-  Every `mem_budget` is then a function of `Dims`, the step's options and
-  the caps, so a dry budget, with no device behind it, prints exact lengths:
-  only a solver's work buffer, which needs a live handle to query, is
-  counted as zero. A GPU's lock is declared and checked in a dry budget too,
-  against the plan's GPUs rather than the devices behind them; a
-  host-backed plan refuses to run a step that takes one.
-- **A host step builds on the host and uploads.** S, H = T + V, (P|Q) and
-  the SAD density are built on rayon's threads ("CPU workers"), or a
-  loaded guess read from its file, written
-  into the step's pinned scratch and uploaded on the step's own stream,
-  S, H and (P|Q) as their packed lower triangles, half the bytes, into
-  each GPU's device scratch, from which `fb_integrals_sys::unpack_lower`
-  writes the square on the same stream, so no host unpack is on the path;
-  each copy's `Pending` dropped, since the staging is a tenant of the
-  lease and the wrapper's step-end sync covers the copy. A copy's
-  `Pending` holds its host end until its wait, and each later GPU's copy
-  of the same host end joins it (`Pending::and_upload`), so a step that
-  uploads to every GPU stages once. A host step takes no lock and runs beside the GPU work.
+  the occupations**: `MoleculeTable::occupations` and `Dims`.
+- **Setup is the unbudgeted host phase, and it counts**:
+  `MainBus::setup`, `Dims::count` and `fb_core_gpu::budget::Backing`.
+- **A host step builds on the host and uploads**, taking no lock: the
+  overlap's, the core Hamiltonian's, the metric's and the guess's module
+  docs, and `fb_core_gpu::device::Pending::and_upload`.
 - **A library step takes its GPU's lock and enqueues on the guard's
-  stream.** The orthogonalizer, X = S^(-1/2), runs syevd, the inverse
-  square root, a `dgmm` and a `gemm` on gpu0's guarded stream, with no
-  event, its eigenvectors and work buffer in its device scratch; it reads
-  the solver's flag on the host after its last enqueue
-  ([`gpu_layer.md`](gpu_layer.md), "The runtime").
+  stream**: `fb_scf::Orthogonalizer`, the orthogonalizer's.
 - **The SCF is one all-GPU step whose loop is plain code in `compute`.** The
   loop is its own crate's, `fb-scf` at `scf/gpu`, and `ScfStep` a thin
   wrapper over it, as `CoreHamiltonianStep` is over `fb-integrals-host`:
@@ -205,110 +122,16 @@ stays in its module's crate.
   fp64**: `fb_scf`'s crate doc and `ScfTable`'s `fp32_until` and
   `max_fp32_iterations`; the floor their defaults rest on is in [`measured/scf.md`](measured/scf.md).
 - **The localization is a gpu0 step under gpu0's lock whose sweep loop
-  is plain code in `compute`.** It reads the overlap's S and the SCF's C and
-  orbital energies, and rotates each block of occupied columns by
-  Pipek-Mezey sweeps on the population tensor; each turn reads `L`, the
-  turn's orbitals `C U` and the sort key `diag(Uᵀ diag(ε) U)`, each
-  column's `⟨i|F|i⟩`, through their downloads' joined `Pending`, the
-  loop's turn read. The converged turn's columns are stably sorted by the key into
-  the host copy. An open shell's two blocks, the doubly
-  and the singly occupied columns, are each localized among itself and
-  sorted by its own key, one after the other in the step's scratch, and
-  `L` and the sweeps are summed over them. Under `livvo = true` a last
-  block follows, the IAOs' span past the occupied columns, rotated first
-  to diagonalize the Fock matrix within it from the SCF's virtual columns
-  and energies, so the same key is each LIVVO's `⟨l|F|l⟩`; its rows
-  carry the LIVVOs' IAO coefficients under them, so the turn read brings
-  their populations down too, and the canonical virtuals' valence
-  characters come down with the eigensolves' flags.
+  is plain code in `compute`**: `LocalizationStep`'s module doc and
+  `fb_localization`'s crate doc.
 - **`[scf.localization] mode = "ibo"` localizes over the intrinsic atomic
-  orbitals over MINAO** (Knizia's Appendix C, every occupied column's,
-  both blocks of an open shell over one set): S12 and S2 blocks of the
-  host overlap of the basis and MINAO side by side, MINAO's functions
-  normalized, S1⁻¹ as `X X` over the orthogonalizer's X and S2⁻¹ and the
-  two Löwdin roots by one floored eigensolve, then the Pipek-Mezey sweeps
-  over `C_IAO = IAOᵀ S C`'s populations, `C U` written back. An unwritten
-  `exponent` is the mode's, 4 under `"ibo"` and 2 under `"pipek_mezey"`,
-  a written one kept; an element MINAO does not carry, or more occupied
-  orbitals than MINAO functions, is refused `Unsupported` at the budget,
-  naming the element. `livvo = true`, in either mode, also builds the
-  localized intrinsic valence virtual orbitals (Derricotte and
-  Evangelista): the IAOs of every occupied column (MINAO placed under
-  `"pipek_mezey"` too, its refusals `"ibo"`'s), the zero eigenvectors of
-  `P = C_IAO C_IAOᵀ` as the VVOs over the IAOs, rotated to diagonalize
-  `Vᵀ F V`, read off the SCF's virtual columns and energies, then the
-  Pipek-Mezey sweeps at exponent 4 whatever the occupied orbitals' over
-  their IAO populations, sorted by each one's Fock expectation value;
-  held in the `Output`'s `livvo` with each canonical virtual's valence
-  character `t_val` (Y's row norms) and each LIVVO's IAO populations by
-  atom and angular momentum, written as `localization.json`'s `livvo`
-  object and `localization_livvo.molden`.
+  orbitals over MINAO, and `livvo = true` adds the localized intrinsic
+  valence virtual orbitals**: `LocalizationTable`, `fb_localization::iao`
+  and `fb_localization::livvo`.
 - **The stability check is an all-GPU step after the SCF whose Davidson
-  is `fb-scf`'s.** `[scf.stability]` plans `stability` after the SCF, under
-  any run's method. `[scf.stability] kind` picks the operator:
-  `"singlet"` (the default) the real singlet orbital Hessian `A + B` at
-  the SCF's orbitals (RHF → RHF), `fb_scf::OrbitalHessian`'s M, the
-  operator the Hessian's CPHF solves with; `"triplet"` the real triplet
-  one (RHF → UHF), the same product at `OrbitalHessian::triplet_weights`,
-  whose two-electron part is `−½ K` of the response density with no
-  Coulomb term (a spin density has no Coulomb field), PySCF's
-  `stability(external=True)` RHF → UHF product; `"both"` each in turn,
-  the singlet's first, one Davidson after the other in the same scratch.
-  It finds each one's lowest `roots` eigenvalues by
-  `fb_recipes::davidson::Davidson`:
-  M's product a block of `n_vir × n_occ` columns through one J/K pass
-  over their left factors `2 C_v U` against C_o, at most the densities
-  the ERI buffer holds a pass (the fitted manager's, every GPU over its
-  rows of B); the preconditioner `(ε_a − ε_i)⁻¹` above the CPHF's pair
-  floor; the projected eigenproblem on gpu0, by the recipes' one-warp
-  Jacobi kernel at a subspace of at most 64 and by syevd above it (its
-  work buffer and flag in the scratch only there, a nonzero flag
-  `Numerical`; which is fixed by the subspace, not by the vectors it
-  holds), so an iteration is one turn, its scalars (the norms, the
-  corrections' Gram matrix, the Ritz values and that flag) read once
-  after its last enqueue. Its vectors are its
-  step scratch, at a subspace of eight a root and at least 24. `roots`
-  defaults to 1: the verdict rests on the lowest root, and gly10's next
-  roots are a band within 0.9 mEh that the gaps' preconditioner does not
-  separate in 100 iterations (#2502). The Davidson starts from a block,
-  `fb_orbital_opt::follow::davidson_start`'s: the unit vectors of the
-  smallest gaps (the roots, at least three) and one all-pairs vector,
-  `(ε_a − ε_i)⁻¹` off them, normalised. Nonzero on every pair, it
-  overlaps every symmetry block, where unit vectors alone can miss the
-  block of the lowest eigenvector: from one smallest-gap unit vector, F2
-  at 3.0 Å's saddle point read stable (0.3507 Eh) against its −1.17e-2
-  Eh mode. The block's extra pairs are search space, carried in the
-  subspace and never reported or converged. The solution is stable when the
-  lowest eigenvalue is above `−tolerance`, the Davidson's residual
-  tolerance too, and unstable at once when the lowest Ritz value is under
-  it: by Cauchy interlacing a Ritz value bounds the lowest eigenvalue
-  from above, so the Davidson stops there; an unstable one is a warning, not an error, and
-  `stability.json` holds the kind, and each kind's eigenvalues, residuals and verdict
-  ([`step_files.md`](step_files.md), "Files"). The product and the
-  Davidson take the J/K pass and the operator as functions, so the SCF's
-  loop can run them on its own buffers.
-  **At an open shell** `kind = "singlet"` is ROHF → ROHF: the lowest
-  eigenvalues of ROHF's orbital Hessian `M_RO`,
-  `fb_scf::OrbitalHessian::open`, the UHF Hessian restricted to the
-  rotations both spins share, closed → open (beta's), closed → virtual
-  (both spins', summed) and open → virtual (alpha's), PySCF's
-  `newton_ah.gen_g_hop_rohf` product (`stability.rohf_internal`
-  diagonalizes `2 M_RO`), with its gradient terms left out as there. A
-  column is two densities, alpha's and beta's, each a left factor against
-  the alpha orbitals so a pass shares one right factor; its spin Fock
-  matrices are formed once from the SCF's Roothaan matrix and one J/K pass
-  of `−½ K` of the open density; its preconditioner the orbital energies'
-  estimate `fb_scf::open_gaps`. `kind = "triplet"` there is ROHF → UHF:
-  the lowest eigenvalues of UHF's orbital Hessian `M_U` at the ROHF
-  orbitals, `fb_scf::OrbitalHessian::external`, the same two densities a
-  column and spin Fock matrices over every rotation of each spin on its
-  own (alpha's then beta's), PySCF's `gen_g_hop_uhf` product at the
-  solution taken as UHF's (`stability.uhf_internal` diagonalizes `2 M_U`;
-  PySCF's `rohf_external` is not implemented), preconditioned by each
-  spin's gaps, `fb_scf::external_gaps`. Its order differs from `M_RO`'s,
-  so `"both"` there lays out each its own gaps, Ritz vectors and
-  Davidson. UHF's own check waits for a UHF SCF. The same product is
-  what open-shell GDM, TRAH and the follow would need; none is built.
+  is `fb-scf`'s**: `StabilityStep`, `StabilityTable`, `fb_scf::stability`
+  and `fb_recipes::davidson`; the cases behind `roots`' default and the
+  start's all-pairs vector are in [`measured/scf.md`](measured/scf.md).
 
 ### The EriManager
 
