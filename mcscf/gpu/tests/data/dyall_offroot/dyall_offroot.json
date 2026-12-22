@@ -1,0 +1,49 @@
+{
+  "description": "Each class's Dyall block K^(I,J) = <I|mu^+ [H_act, nu]|J> over every ordered pair of roots, as plain inner products; tools/emit/dyall_offroot_reference.py's docstring has the layouts.",
+  "provenance": {
+    "command": "OMP_NUM_THREADS=6 uv run --frozen --group tools python tools/emit/dyall_offroot_reference.py",
+    "pyscf": "2.14.0",
+    "numpy": "2.5.4"
+  },
+  "classes": [
+    "Sr",
+    "Si",
+    "Sijr",
+    "Srsi",
+    "Srs",
+    "Sij",
+    "Sir"
+  ],
+  "tolerances": {
+    "root_vs_pc_dyall": 1e-10,
+    "committed_rdms": 1e-12
+  },
+  "cases": [
+    {
+      "name": "random_4o4e_seed7",
+      "ncas": 4,
+      "nelecas": [
+        2,
+        2
+      ],
+      "nroots": 2,
+      "inputs": "here",
+      "root_miss_vs_pc_dyall": 2.842170943040401e-14,
+      "largest_offroot_k": 16.591090748034517,
+      "committed_rdm_miss": null
+    },
+    {
+      "name": "h8_sto3g_sa3_polished",
+      "ncas": 4,
+      "nelecas": [
+        2,
+        2
+      ],
+      "nroots": 3,
+      "inputs": "qd_nevpt2/h8_sto3g_sa3_polished",
+      "root_miss_vs_pc_dyall": 2.4868995751603507e-14,
+      "largest_offroot_k": 6.085217243769847,
+      "committed_rdm_miss": 1.0658141036401503e-14
+    }
+  ]
+}

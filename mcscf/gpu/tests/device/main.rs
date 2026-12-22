@@ -31,6 +31,7 @@ mod nevpt2_b_host_device;
 mod nevpt2_builders_streamed_device;
 mod nevpt2_coupling_device;
 mod nevpt2_device;
+mod nevpt2_dyall_offroot_device;
 mod nevpt2_gradient_device;
 mod nevpt2_hessian_product_device;
 mod nevpt2_hessian_tangents_device;
