@@ -1,6 +1,6 @@
 //! The [`Budget`] handle a step's `mem_budget` allocates through: each
-//! call charges the ledger's counters and the step's row of the table, or
-//! records a scratch, claim, resident heap or lock row for finish.
+//! call charges the ledger's counters and the step's line of the table, or
+//! records a scratch, claim, resident heap or lock declaration for finish.
 
 use std::any::Any;
 use std::ops::Range;
@@ -113,8 +113,8 @@ impl Budget<'_> {
     }
 
     /// `len` elements of page-locked host memory an `Output` owns, staged
-    /// for `gpu`: charged to that GPU's pinned column and held against the
-    /// host. Filled with `0xFF`.
+    /// for `gpu`: charged to that GPU's pinned column and checked against
+    /// the host cap. Filled with `0xFF`.
     ///
     /// # Panics
     /// On a sealed ledger.
@@ -135,15 +135,15 @@ impl Budget<'_> {
 
     /// `len` elements of host heap that cannot grow, huge pages asked for
     /// and every page touched here: zeroed memory is handed out lazily, so
-    /// an untouched slab would "succeed" without existing and fail at first
-    /// touch mid-run. The host cap is checked before the slab is made, and
-    /// a slab past it is never made: empty.
+    /// an untouched buffer would "succeed" without existing and fail at
+    /// first touch mid-run. The host cap is checked before the buffer is
+    /// made, and one past it is never made: empty.
     ///
     /// # Panics
     /// On a sealed ledger.
     #[requires(
         le!(len, isize::MAX as usize / size_of::<T>().max(1)),
-        "the slab's bytes fit an allocation"
+        "the buffer's bytes fit an allocation"
     )]
     pub fn heap<T: Copy + Default>(&self, len: usize) -> HeapBuf<T> {
         let size = len * size_of::<T>();
@@ -155,8 +155,9 @@ impl Budget<'_> {
     }
 
     /// Declare `bytes` of step scratch on `gpu`: memory the step needs
-    /// during its body and nothing reads afterwards. Records a row,
-    /// rounded up to the slab's alignment; charges and allocates nothing.
+    /// during its body and nothing reads afterwards. Records a line of the
+    /// table, rounded up to a scratch pool's alignment; charges and
+    /// allocates nothing.
     /// Finish packs it, and the body is lent the region. Calls for one
     /// gpu and kind add up.
     ///
@@ -186,8 +187,8 @@ impl Budget<'_> {
     /// of the step's [`Budget::heap_resident`] buffers it makes resident:
     /// finish grants the most leading units whose bytes together the cap
     /// still holds, after every other charge of the gpu, so the grant is
-    /// the same under any budget order and on a dry budget held to the
-    /// run's cap. A unit of no bytes is always granted: rows a limit
+    /// the same under any budget order and on a dry budget checked against
+    /// the run's cap. A unit of no bytes is always granted: rows a limit
     /// already holds on the device. The granted units' elements are a
     /// resident range of each of those buffers, from element `at`, the
     /// first of the gpu's run. Nothing is charged here, so no plan is
@@ -311,15 +312,15 @@ impl Budget<'_> {
                     Resident::Direct => ranges,
                     Resident::ViaHost => &[],
                 };
-                let mut slab = touched::<T>(len, skip);
+                let mut heap = touched::<T>(len, skip);
                 for r in skip {
-                    let part = &mut slab[r.clone()];
+                    let part = &mut heap[r.clone()];
                     // SAFETY: the buffer's own elements, live, anonymous
                     // heap memory nothing else reaches yet, and `T: Plain`
                     // holds zeros.
                     unsafe { release_pages(part.as_mut_ptr().cast(), size_of_val::<[T]>(part)) };
                 }
-                HeapBuf(slab)
+                HeapBuf(heap)
             } else {
                 HeapBuf(Box::default())
             };
@@ -366,34 +367,34 @@ impl Budget<'_> {
 
 /// `len` elements, each `T::default()`, huge pages asked for and every
 /// page outside the ranges `skip` (sorted and apart) touched, by a write
-/// alone: zeroed memory is handed out lazily, so an untouched slab would
+/// alone: zeroed memory is handed out lazily, so an untouched buffer would
 /// "succeed" without existing and fail at first touch mid-run.
 fn touched<T: Copy + Default>(len: usize, skip: &[Range<usize>]) -> Box<[T]> {
-    let mut slab = vec![T::default(); len].into_boxed_slice();
+    let mut buf = vec![T::default(); len].into_boxed_slice();
     #[cfg(any(test, feature = "test-support"))]
-    crate::budget::raw::live::made(crate::budget::raw::Mem::Heap, size_of_val::<[T]>(&slab));
+    crate::budget::raw::live::made(crate::budget::raw::Mem::Heap, size_of_val::<[T]>(&buf));
     let starts = std::iter::once(0).chain(skip.iter().map(|r| r.end));
     let ends = skip.iter().map(|r| r.start).chain([len]);
     for (from, to) in starts.zip(ends).filter(|(from, to)| from < to) {
-        touch(&mut slab, from..to);
+        touch(&mut buf, from..to);
     }
-    slab
+    buf
 }
 
-/// Ask for huge pages over `slab`'s elements `gap` and touch each page of
+/// Ask for huge pages over `buf`'s elements `gap` and touch each page of
 /// them.
-fn touch<T: Copy + Default>(slab: &mut [T], gap: Range<usize>) {
-    let held = &mut slab[gap.clone()];
-    huge_pages(held.as_mut_ptr().cast(), size_of_val::<[T]>(held));
+fn touch<T: Copy + Default>(buf: &mut [T], gap: Range<usize>) {
+    let part = &mut buf[gap.clone()];
+    huge_pages(part.as_mut_ptr().cast(), size_of_val::<[T]>(part));
     let stride = (4096 / size_of::<T>().max(1)).max(1);
     for i in gap.step_by(stride) {
-        let p: *mut T = &raw mut slab[i];
+        let p: *mut T = &raw mut buf[i];
         // A write with no read before it. A read of a page not yet there
         // maps the kernel's shared zero page, the huge one under the
         // advice, and the write behind it then takes the page 4 KiB at a
-        // time, so the slab never got a huge page: gly10's 7.27 GiB B
+        // time, so the buffer never got a huge page: gly10's 7.27 GiB B
         // took 5.7 s so, and 0.7 s written first (#2589).
-        // SAFETY: `p` is element `i` of the slab, in range; the write
+        // SAFETY: `p` is element `i` of `buf`, in range; the write
         // is of the value already there, every element's, volatile so
         // the page is really touched.
         unsafe { std::ptr::write_volatile(p, T::default()) };

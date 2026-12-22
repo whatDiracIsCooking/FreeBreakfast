@@ -5,8 +5,8 @@
 //! Five fake steps: `a`; `b` and `c`, which read `a`; `d`, which reads
 //! `b` and `c`; and `e`, which reads nothing and so is ordered against no
 //! one. Each owns 1 MiB of device `Output` and declares device scratch of
-//! 4, 3, 2, 6 and 1 MiB, and no lock: the holders of one lock share
-//! scratch, so a lock the five held would order every pair.
+//! 4, 3, 2, 6 and 1 MiB, and no lock: the holders of one lock overlap in
+//! scratch, so a lock the five took would order every pair.
 
 use super::*;
 use fb_core::error_handling::{ErrorKind, Status};
@@ -170,7 +170,7 @@ fn a_cgroup_limit_bounds_the_host_reading() {
 fn the_fake_graph_packs_to_its_lower_bound() {
     let ledger = ledger(ROOMY, ROOMY);
     run(&ledger, &[0, 1, 2, 3, 4], &[0, 1, 2, 3, 4]).unwrap();
-    // a, then d, lie on one path and share from offset 0; b and c are
+    // a, then d, lie on one path and overlap from offset 0; b and c are
     // unordered with each other; e is unordered with everyone. The
     // heaviest antichain is {d, e} = 7 MiB, and {b, c, e} = 6.
     let at = |step: &str| {
@@ -196,7 +196,7 @@ fn the_fake_graph_packs_to_its_lower_bound() {
 fn the_holders_of_one_lock_share_scratch_and_no_one_else_does() {
     // The fake graph, b and c declaring the manager's lock, as steps that
     // call the ERI manager do, and d and e gpu0's. Unordered by the DAG, b
-    // and c share from offset 0, and e shares d's bytes. The lock orders
+    // and c overlap from offset 0, and e overlaps d's bytes. The lock orders
     // its holders and nothing they reach: e stays clear of a, b and c,
     // which reach d.
     let shared = ledger(ROOMY, ROOMY);
@@ -235,7 +235,7 @@ fn the_holders_of_one_lock_share_scratch_and_no_one_else_does() {
         [LockId::Gpu(0)],
         "a lock declared twice is held once"
     );
-    // Without the locks, c is placed clear of b and e clear of d.
+    // Without the locks, c is packed clear of b and e clear of d.
     let apart = ledger(ROOMY, ROOMY);
     run(&apart, &[0, 1, 2, 3, 4], &[0, 1, 2, 3, 4]).unwrap();
     let offset = |step: &str| {
@@ -286,7 +286,7 @@ fn accept_refuse_and_the_offsets_are_the_same_under_any_budget_order() {
         assert_eq!(error.message, refusal, "order {order:?}");
     }
     // The whole table, not whichever step crossed the line: every step's
-    // row, the packed scratch, its lower bound, the workspace, the totals.
+    // line, the packed scratch, its lower bound, the workspace, the totals.
     for line in [
         "a ",
         "b ",
@@ -325,12 +325,12 @@ fn over_the_cap_is_a_refusal_with_the_table_not_a_panic() {
 }
 
 #[test]
-fn a_heap_slab_cannot_grow_and_an_over_cap_one_is_never_touched() {
+fn a_heap_buffer_cannot_grow_and_an_over_cap_one_is_never_touched() {
     let ledger = ledger(ROOMY, ROOMY);
-    let (_, slab) = budget_step(&ledger, 0, MIB);
+    let (_, heap) = budget_step(&ledger, 0, MIB);
     // A boxed slice: a length and no capacity, no push, no reserve.
-    let slab: &[f64] = &slab;
-    assert_eq!(slab.len(), MIB as usize / 8);
+    let heap: &[f64] = &heap;
+    assert_eq!(heap.len(), MIB as usize / 8);
     assert_eq!(ledger.heap_total(), MIB);
 
     // The touch writes each page's first element and reads none: what it
@@ -347,11 +347,11 @@ fn a_heap_slab_cannot_grow_and_an_over_cap_one_is_never_touched() {
     let zeros = ledger.budget("c").heap::<f64>(3 * 4096 / 8 + 1);
     assert!(zeros.iter().all(|&z| z.to_bits() == 0));
 
-    // The host cap is checked at the call, before the slab exists: a heap
+    // The host cap is checked at the call, before the buffer exists: one
     // past the cap is charged, flagged, and never allocated.
     let refused = self::ledger(ROOMY, MIB - 1);
-    let (_, slab) = budget_step(&refused, 0, MIB);
-    assert_eq!(slab.len(), 0, "never made, never touched");
+    let (_, heap) = budget_step(&refused, 0, MIB);
+    assert_eq!(heap.len(), 0, "never made, never touched");
     assert_eq!(refused.heap_total(), MIB, "and still counted");
     assert!(refused.over());
 }
@@ -784,7 +784,7 @@ fn one_step_claims_a_gpus_remainder() {
 
 /// A [`Resident::ViaHost`] buffer's resident rows are released by its
 /// body, whether the step claims before or after it declares the buffer;
-/// the heap's sum, held against the host, is the whole buffer, and the
+/// the heap's sum, checked against the host cap, is the whole buffer, and the
 /// table has the total once released. The buffer keeps its length and
 /// reads zero in the released pages.
 #[test]
@@ -848,7 +848,7 @@ fn a_via_host_buffer_releases_its_resident_rows_and_stays_in_the_sum() {
 /// and split at the f64 rows' end into the two copies: the ledger counts
 /// the claim once, at its granted units, releases exactly `granted × unit`
 /// heap bytes of the two buffers, and the two parts are apart, each
-/// reached whole while the other holds a tenant; a cut that leaves the
+/// reached whole while the other has a tenant carved; a cut that leaves the
 /// second part misaligned is refused.
 #[test]
 fn a_remainder_split_in_two_precisions_is_charged_and_released_once() {
@@ -892,25 +892,25 @@ fn a_remainder_split_in_two_precisions_is_charged_and_released_once() {
 }
 
 /// A range released that starts and ends inside a page: the whole pages
-/// inside it read zero, and the pages at its ends and the rest of the slab
-/// keep their values. A slab of 64 KiB, so Miri runs it through its arm of
-/// `release_pages` where the cases of MiB slabs are too slow.
+/// inside it read zero, and the pages at its ends and the rest of the
+/// buffer keep their values. A buffer of 64 KiB, so Miri runs it through
+/// its arm of `release_pages` where the cases of MiB buffers are too slow.
 #[test]
-fn a_slab_released_zeroes_the_whole_pages_inside_the_range_alone() {
+fn a_heap_buffer_released_zeroes_the_whole_pages_inside_the_range_alone() {
     let ledger = ledger(ROOMY, ROOMY);
     let len = 8 << 10;
-    let mut slab = ledger.budget("a").heap::<f64>(len);
-    slab.fill(1.0);
+    let mut heap = ledger.budget("a").heap::<f64>(len);
+    heap.fill(1.0);
     let (start, end) = (100, len - 100);
-    let given = slab.release_pages(start..end);
+    let given = heap.release_pages(start..end);
     #[cfg(target_os = "linux")]
     {
         let page = raw::page_size();
-        let base = slab.as_ptr().addr();
+        let base = heap.as_ptr().addr();
         let first = (base + 8 * start).next_multiple_of(page);
         let last = (base + 8 * end) / page * page;
         assert_eq!(given, last.saturating_sub(first));
-        for (i, &v) in slab.iter().enumerate() {
+        for (i, &v) in heap.iter().enumerate() {
             let inside = (first..last).contains(&(base + 8 * i));
             assert_eq!(v, if inside { 0.0 } else { 1.0 }, "element {i}");
         }
@@ -921,7 +921,7 @@ fn a_slab_released_zeroes_the_whole_pages_inside_the_range_alone() {
 
 /// A [`Resident::Direct`] buffer is charged its streamed rows alone, by
 /// finish: rows a limit holds (units of no bytes), rows the remainder
-/// grants, both, and none. A host cap that holds the streamed rows to the
+/// grants, both, and none. A host cap that fits the streamed rows to the
 /// byte accepts the plan, a byte under refuses it, and a dry budget's heap
 /// is the allocating one's. The buffer is whole, its streamed rows written
 /// and read.
@@ -956,17 +956,21 @@ fn a_direct_buffer_is_charged_its_streamed_rows_by_finish() {
         (ledger, status, wide, narrow)
     };
     for (fixed, units) in [(0, 0), (0, 4), (3, 0), (3, 4), (3, 7), (10, 0)] {
-        let held = (10 - fixed as u64 - units) * row * 3 / 2;
+        let streamed = (10 - fixed as u64 - units) * row * 3 / 2;
         let (ledger, status, mut wide, narrow) = plan(Backing::Host, fixed, units, ROOMY);
         status.unwrap();
-        assert_eq!(ledger.heap_total(), held, "{fixed} fixed, {units} granted");
+        assert_eq!(
+            ledger.heap_total(),
+            streamed,
+            "{fixed} fixed, {units} granted"
+        );
         let resident = fixed as u64 + units;
         assert!(
             ledger.table().contains(&format!(
                 "heap of a: {} bytes, {}, held of a slab of {}, its first {resident} rows on a \
                  device",
-                held * 2 / 3,
-                bytes(held * 2 / 3),
+                streamed * 2 / 3,
+                bytes(streamed * 2 / 3),
                 10 * row
             )),
             "{}",
@@ -979,10 +983,10 @@ fn a_direct_buffer_is_charged_its_streamed_rows_by_finish() {
         assert!(narrow[first..].iter().all(|&v| v == 0.0));
         let (dry, status, ..) = plan(Backing::Dry, fixed, units, ROOMY);
         status.unwrap();
-        assert_eq!(dry.heap_total(), held, "the dry budget's heap");
-        assert!(plan(Backing::Dry, fixed, units, held).1.is_ok());
-        if held > 0 {
-            assert!(plan(Backing::Dry, fixed, units, held - 1).1.is_err());
+        assert_eq!(dry.heap_total(), streamed, "the dry budget's heap");
+        assert!(plan(Backing::Dry, fixed, units, streamed).1.is_ok());
+        if streamed > 0 {
+            assert!(plan(Backing::Dry, fixed, units, streamed - 1).1.is_err());
         }
     }
 }
@@ -1044,10 +1048,10 @@ fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_rows() {
     }
 }
 
-/// A span's length is its tenant's elements, never its bytes, and a
+/// A span's length is its slice's elements, never its bytes, and a
 /// buffer's, through the slice trait every copy takes, its own elements.
 /// Catches a span or a slice that reports its bytes, or calls an empty
-/// tenant full, which every caller sizing a copy by them would trust.
+/// slice full, which every caller sizing a copy by them would trust.
 #[test]
 fn a_spans_and_a_buffers_length_are_their_elements() {
     let mut layout = Layout::new();
@@ -1119,11 +1123,11 @@ fn several_gpus_direct_charge_the_rest_with_the_first_rows_of_each_run_resident(
     const ROW: usize = 100;
     let unit = 12 * ROW;
     let runs = [(0, 10), (10, 6), (16, 4)];
-    let held = [7, 6, 0];
+    let granted = [7, 6, 0];
     for backing in [Backing::Dry, Backing::Host] {
         let ledger = Ledger::new(
             Caps {
-                device: held
+                device: granted
                     .iter()
                     .map(|&n| cap(workspace + (n * unit) as u64))
                     .collect(),
@@ -1146,13 +1150,16 @@ fn several_gpus_direct_charge_the_rest_with_the_first_rows_of_each_run_resident(
         assert_eq!(narrow.ranges(), resident, "{backing:?}");
         assert_eq!(ledger.heap_total(), (12 * 7 * ROW) as u64, "{backing:?}");
         for (g, claim) in claims.iter_mut().enumerate() {
-            assert_eq!(claim.units(), held[g]);
-            assert_eq!(ledger.device_total(g), workspace + (held[g] * unit) as u64);
+            assert_eq!(claim.units(), granted[g]);
+            assert_eq!(
+                ledger.device_total(g),
+                workspace + (granted[g] * unit) as u64
+            );
             let len = claim
                 .take()
                 .map_or(0, |b| crate::device::DeviceSlice::len(&b));
-            let made = backing == Backing::Host && held[g] > 0;
-            assert_eq!(len, if made { held[g] * unit } else { 0 });
+            let made = backing == Backing::Host && granted[g] > 0;
+            assert_eq!(len, if made { granted[g] * unit } else { 0 });
             assert!(claim.take().is_none(), "taken once");
         }
         let made = if backing == Backing::Host {
@@ -1172,21 +1179,21 @@ fn in_core(ptr: *const u8, bytes: usize) -> Vec<bool> {
     let first = ptr.addr().next_multiple_of(page);
     let last = (ptr.addr() + bytes) / page * page;
     let pages = last.saturating_sub(first) / page;
-    let mut held = vec![0u8; pages];
+    let mut pages_in = vec![0u8; pages];
     if pages > 0 {
         let start = ptr.cast_mut().with_addr(first).cast();
         // SAFETY: whole pages of one live allocation, and a vector of a
         // byte per page.
-        let status = unsafe { libc::mincore(start, pages * page, held.as_mut_ptr()) };
+        let status = unsafe { libc::mincore(start, pages * page, pages_in.as_mut_ptr()) };
         assert_eq!(status, 0, "mincore");
     }
-    held.iter().map(|&h| h & 1 == 1).collect()
+    pages_in.iter().map(|&h| h & 1 == 1).collect()
 }
 
 /// An allocating plan makes a [`Resident::Direct`] buffer whole and never
 /// touches its resident ranges' pages, one per gpu's run, so the system
 /// holds none of them and every page of the rest; a [`Resident::ViaHost`]
-/// buffer beside it is held whole until its body releases the same
+/// buffer beside it is touched whole until its body releases the same
 /// ranges. 64 MiB of f64, past the allocator's largest mapping threshold,
 /// so its pages are fresh ones.
 #[test]
@@ -1239,7 +1246,7 @@ fn direct_resident_ranges_are_not_touched_at_creation() {
 
 /// The table names what finish made of a [`Budget::claim`] and a
 /// [`Budget::heap_resident`] buffer: a claim on memory, the `remainder`
-/// row and its units' line; a [`Resident::Direct`] buffer with one
+/// line and its units' line; a [`Resident::Direct`] buffer with one
 /// resident range at its start, its first rows; a [`Resident::ViaHost`]
 /// one, the bytes its body releases. A `Direct` buffer with ranges on
 /// several gpus names them, and a claim of zero-byte units alone prints
@@ -1250,12 +1257,12 @@ fn the_table_shows_each_claim_and_resident_heap_buffer() {
     let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
     let unit = 8 * ROW;
     // Runs of 4 rows of 100 elements, a unit a row, from `at`, each gpu's
-    // cap holding `held` units.
+    // cap holding `granted` units.
     let table = |runs: &[(usize, u64)], zero: bool| {
         let ledger = Ledger::new(
             Caps {
                 device: (runs.iter())
-                    .map(|&(_, held)| cap(workspace + held * unit as u64))
+                    .map(|&(_, granted)| cap(workspace + granted * unit as u64))
                     .collect(),
                 host: cap(ROOMY),
             },

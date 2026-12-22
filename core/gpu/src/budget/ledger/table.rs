@@ -1,7 +1,7 @@
 //! The ledger's table ([`Ledger::table`]): what each step's `Output`s hold,
 //! the packed scratch, the claims and the resident heap buffers, and the
-//! totals
-//! against the caps, as the text a refused plan and a run's report print.
+//! totals against the caps, as the text a refused plan and a run's report
+//! print.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -13,8 +13,8 @@ use crate::budget::raw::live::peak_bytes;
 
 impl Ledger {
     /// Each physical device the gpus are on, in the order of its first gpu:
-    /// the device, the most bytes the budget's buffers have held on it at
-    /// once, and the device bytes charged to its gpus
+    /// the device, the peak of the budget's live bytes on it, and the
+    /// device bytes charged to its gpus
     /// ([`Ledger::device_total`]). The peak is the process's, every plan's
     /// buffers alike, so it is the run's where the process makes one plan,
     /// as the `free-breakfast` binary does; it counts the budget's own
@@ -33,20 +33,25 @@ impl Ledger {
         peaks
     }
 
-    /// The table: one row per step and column for what the `Output`s hold,
-    /// each slab's scratch regions with the packed peak beside the plain
-    /// sum and the lower bound, the handle workspace, the remainder
+    /// The table, as text.
+    ///
+    /// Below its state, a line says whether the caps and the solvers'
+    /// work buffers were read from the cards
+    /// ([`Backing::reads_cards`](crate::budget::Backing::reads_cards)).
+    /// Then a line per step, with a cell per column for what its `Output`s
+    /// hold. Then each scratch pool's packed peak, beside its plain sum and
+    /// its lower bound, and the handle workspace. Then the remainder
     /// granted where a step claimed one
-    /// ([`Budget::claim`](crate::budget::Budget::claim)), the totals against
-    /// the caps, the totals once the bodies have released their
-    /// `ViaHost` buffers' resident ranges (and below, per such step, the
-    /// bytes and how many of them are released, and why the rest are
-    /// streamed; per `Direct` buffer, its streamed bytes and its resident
-    /// rows or ranges (`docs/memory.md`, "One declaration of resident
-    /// rows")), each cap as written beside the value used; below the state, whether
-    /// the caps and the solvers' work buffers were read from the cards
-    /// ([`Backing::reads_cards`](crate::budget::Backing::reads_cards)). Rows in
-    /// step-name order, so the text is the same every run.
+    /// ([`Budget::claim`](crate::budget::Budget::claim)), and the totals
+    /// against the caps. Where a step has `ViaHost` buffers, the totals
+    /// follow once their resident ranges are released, and below them a
+    /// line per such step: its bytes, how many are released, and why the
+    /// rest stream. Each `Direct` buffer has a line of its streamed bytes
+    /// and its resident rows or ranges (`docs/memory.md`, "One
+    /// declaration of resident rows"). Each cap is printed as written
+    /// beside the value used.
+    ///
+    /// Steps are in name order, so the text is the same every run.
     #[must_use]
     pub fn table(&self) -> String {
         let n = self.gpus();
@@ -119,20 +124,20 @@ impl Ledger {
         line(&mut out, "outputs (sum)", &|c| {
             bytes(index(c).map_or(0, |i| outputs[i]))
         });
-        let slab_of = |c: Column| self.slabs.get()?.iter().find(|s| s.column == c);
-        let slab_cell = |c: Column, f: &dyn Fn(&ScratchPool) -> u64| match slab_of(c) {
-            Some(slab) => bytes(f(slab)),
+        let pool_of = |c: Column| self.pools.get()?.iter().find(|s| s.column == c);
+        let pool_cell = |c: Column, f: &dyn Fn(&ScratchPool) -> u64| match pool_of(c) {
+            Some(pool) => bytes(f(pool)),
             None => "-".to_owned(),
         };
         if sealed {
             line(&mut out, "scratch (packed)", &|c| {
-                slab_cell(c, &|s| s.packed.peak)
+                pool_cell(c, &|s| s.packed.peak)
             });
             line(&mut out, "  plain sum", &|c| {
-                slab_cell(c, &|s| s.packed.sum)
+                pool_cell(c, &|s| s.packed.sum)
             });
             line(&mut out, "  lower bound", &|c| {
-                slab_cell(c, &|s| s.packed.bound)
+                pool_cell(c, &|s| s.packed.bound)
             });
             line(&mut out, "blas workspace", &|c| match c {
                 Column::Device(_) => bytes(WORKSPACE),
@@ -192,25 +197,25 @@ impl Ledger {
                 |g| format!("the last execute's peak growth {}", bytes(g))
             )
         );
-        if let Some(slabs) = self.slabs.get() {
-            for slab in slabs.iter().filter(|s| !s.steps.is_empty()) {
+        if let Some(pools) = self.pools.get() {
+            for pool in pools.iter().filter(|s| !s.steps.is_empty()) {
                 // The column's own heading, `device 0` or `pinned 0`.
-                let name = index(slab.column).map_or("", |i| columns[i].0.as_str());
-                let bound: Vec<&str> = slab
+                let name = index(pool.column).map_or("", |i| columns[i].0.as_str());
+                let bound: Vec<&str> = pool
                     .packed
                     .bound_set
                     .iter()
-                    .map(|&i| slab.steps[i].0)
+                    .map(|&i| pool.steps[i].0)
                     .collect();
                 let _ = writeln!(
                     out,
                     "scratch {name}: packed {}, plain sum {}, lower bound {} ({})",
-                    bytes(slab.packed.peak),
-                    bytes(slab.packed.sum),
-                    bytes(slab.packed.bound),
+                    bytes(pool.packed.peak),
+                    bytes(pool.packed.sum),
+                    bytes(pool.packed.bound),
                     bound.join(" + ")
                 );
-                for &(step, size, offset) in &slab.steps {
+                for &(step, size, offset) in &pool.steps {
                     let _ = writeln!(
                         out,
                         "  {step:<20}{:>13} at offset {}",
@@ -275,14 +280,14 @@ impl Ledger {
             for h in heaps.iter().filter(|h| h.resident == Resident::Direct) {
                 let mine = || units.iter().filter(|u| u.step == h.step);
                 // A buffer whose claims make no element resident prints
-                // nothing, as a whole `Budget::heap` slab; one with no
-                // claim is a slab none of whose rows a device holds.
+                // nothing, as a whole `Budget::heap` buffer; one with no
+                // claim is a buffer none of whose rows is resident.
                 if mine().next().is_some() && !can(h.step) {
                     continue;
                 }
                 let whole = (h.len * h.size) as u64;
                 let resident: usize = h.ranges.iter().map(ExactSizeIterator::len).sum();
-                let held = ((h.len - resident) * h.size) as u64;
+                let streamed = ((h.len - resident) * h.size) as u64;
                 if let [] | [Range { start: 0, .. }] = h.ranges[..] {
                     // Its first rows: a row the elements of every unit
                     // where they are equal.
@@ -295,10 +300,10 @@ impl Ledger {
                     };
                     let _ = writeln!(
                         out,
-                        "heap of {}: {held} bytes, {}, held of a slab of {whole}, its first {} \
+                        "heap of {}: {streamed} bytes, {}, held of a slab of {whole}, its first {} \
                          rows on a device",
                         h.step,
-                        bytes(held),
+                        bytes(streamed),
                         resident / row
                     );
                 } else {
@@ -308,10 +313,10 @@ impl Ledger {
                         .join(", ");
                     let _ = writeln!(
                         out,
-                        "heap of {}: {held} bytes, {}, held of a slab of {whole}, its elements \
+                        "heap of {}: {streamed} bytes, {}, held of a slab of {whole}, its elements \
                          [{ranges}] on the devices",
                         h.step,
-                        bytes(held),
+                        bytes(streamed),
                     );
                 }
             }

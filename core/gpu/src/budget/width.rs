@@ -1,5 +1,5 @@
 //! A step's adaptive width: the widest of its admissible widths whose
-//! bytes fit its room in every kind (`docs/memory.md`, "Adaptive widths").
+//! bytes fit its room in both kinds (`docs/memory.md`, "Adaptive widths").
 
 use contracts::debug_requires;
 

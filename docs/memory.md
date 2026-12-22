@@ -1,7 +1,7 @@
 # Rust rebuild: memory
 
 `fb_core_gpu::budget`, over `fb_core::pack` and `fb_core_gpu::device`, counts what
-each step allocates, as it allocates it, against a cap per kind, and packs
+each step allocates, as it allocates it, against a cap per column, and packs
 the steps' scratch by the DAG. A step's `mem_budget` allocates; its body,
 `compute` or `load`, and its `write` are given no `Budget` and allocate nothing
 ([`step.md`](step.md), "The unchanged items").
@@ -20,9 +20,14 @@ is given with today's name beside it.
 | **`release_pages`** | A step's body releasing a range of a heap buffer's pages (`MADV_DONTNEED`), the buffer kept |
 | **`Kind`** | The two kinds of scratch, `Device` and `Pinned`, and nothing else |
 | **column** (`Column`) | Device, pinned or heap: what one counter of the table sums. Never a kind |
-| **scratch**, **tenant** | A slice of a step's `Lease`; a slice of an `Output`'s buffer (`Tenancy`) |
+| **scratch**, **tenant** | A slice of a step's `Lease`, never a tenant; a slice of an `Output`'s buffer (`Tenancy`) |
+| **scratch pool** | One gpu and kind's scratch, packed and allocated by finish. Never a slab |
+| **row**, **line** | A tensor's row (of B, of a slab, of a resident heap buffer); a line of the budget table |
+| **share** | A GPU's partition of a tensor's rows. Packed scratch **overlaps**; a tenant holds its allocation by an `Arc` |
+| **live bytes** | The bytes of the budget's buffers allocated now, on a device or the host (`live_bytes`), and their peak |
 | **finish**; **open**, **sealed** | The ledger's action (`Ledger::finish`); its states before and after it. "Final node" is `flow`'s word for the DAG's sink |
-| **cap**, **limit** | A machine or config ceiling the ledger enforces; a step's own sizing ceiling, never summed |
+| **cap**, **limit** | A machine or config ceiling the ledger enforces, a plan **checked against** it, never "held to" it; a step's own sizing ceiling, never summed |
+| **config table**, **budget table** | A table of the TOML config (`[eri]`); the ledger's printed table (`Ledger::table`, `budget.txt`) |
 | **gpu**, **physical** | A device's logical index in the run; the runtime's device id |
 | **J/K call**, **sweep**, **stage** | In sizing prose: one `build_jk`; one streaming read of a tensor; a numbered part of a derivative method |
 | **exceeds** | The verb for bytes past a cap or a limit |
@@ -33,14 +38,14 @@ A step's `mem_budget` allocates what its `Output` owns through a `Budget`,
 the handle the ledger gives it, and `compute`, `load` and `write` are
 given none, so execute mode allocates nothing. Each call, in order:
 
-1. Adds the bytes to the kind's atomic counter and to the step's row of
-   the table.
+1. Adds the bytes to the column's atomic counter and to the step's line
+   of the budget table.
 2. Checks the counter against the cap. Past it, sets the ledger's `over`
    flag. It does not panic.
 3. Allocates, unless the flag is set. Under the flag, or on a dry budget,
    the buffer is empty: length 0, nothing promised.
 
-| Kind | Counter | What `Budget` hands back | Rule |
+| Charge | Counter | What `Budget` hands back | Rule |
 |---|---|---|---|
 | Device | A sum, per gpu | `DeviceBuf<T>`, a fixed-size device buffer | An `Output`'s: read by other steps, or carried over a replay |
 | Pinned | A sum, per gpu | `PinnedBuf<T>`, page-locked, filled with `0xFF` when made | As device |
@@ -48,7 +53,7 @@ given none, so execute mode allocates nothing. Each call, in order:
 | Scratch | Packed, per gpu and kind | A `Lease` on the step's region for its body, and again for its `write` | "Step scratch" |
 | Handle workspace | `fb_core_gpu::device::HANDLE_WORKSPACE_BYTES`, 128 MiB per gpu | A `DeviceBuf<u8>` the gpu's `GpuResources` takes (`Ledger::take_workspace`) and binds its handle to once | Allocated by finish |
 | Remainder | What a gpu's device cap leaves once every step is budgeted, in whole units of the claim | A `Claim`, which the claiming step's `Output` owns, finish fills with the units granted and their `DeviceBuf<u8>`, and the `Output` takes once (`Claim::take`), whole or split at an exact byte offset into two buffers of one allocation (`DeviceBuf::split_at`, its cut inside the bytes and aligned to each part's type, always on) | Claimed in `mem_budget` (`Budget::claim`), one step a gpu; granted and allocated by finish ("Finish", "One declaration of resident rows") |
-| ERI buffer | The device and pinned sums, per gpu | A `DeviceBuf<u8>` and a `PinnedBuf<u8>` the `EriManager` owns, carved into tenants ("Tenants of an Output's buffers") | Within `[eri] mem_per_gpu` (unset, within 2 GiB, or with a Hessian within the least its steps run at where that is more ([`hessian.md`](hessian.md), "What it holds"), a function of the plan, so the batch widths and accept or refuse need no device), charged at what the build's ring or a J/K pass's uses, whichever is larger, and never under a later call's least the plan hands it, device and pinned each (a Hessian's batch: its derivative J/K run and its pass of response densities at one aux row); the batch widths are the widest that fit, a pinned ring buffer at most 64 MiB (build) or 128 MiB (pass); under the least that holds one batch the plan is refused, naming the key, its value and the bytes needed. What the limit leaves beside the buffer holds the GPU's resident rows of B, a second `DeviceBuf` of the manager's: whole rows, up to the GPU's share of them, charged at their bytes to `eri`'s device column and held for the calculation, so a limit raised to keep B on the GPUs is memory later steps on them do not get. With the key unset the rows are not inside a limit: `eri` claims each gpu's remainder in rows of B, up to its share, and finish grants what the cap leaves, the table's `remainder` row. B is the manager's `HeapBuf`, at the unscreened bound; the pair batches partition its pair columns, checked when the list is made, and each GPU takes a contiguous run of them, so it writes its own columns of every row through slices `split_at_mut` cut, beside the other GPUs, with no shared pointer. On one GPU the host never holds a resident row: the build places those rows on the device by a transposing `geam` of each fitted batch and downloads only the rows that stream, so no resident row crosses the bus and no pass fills them, and B is a `Resident::Direct` buffer, charged, made and touched outside them by finish, which knows the grant ("One declaration of resident rows"), so `eri`'s heap column is the streamed rows' bytes. On several each GPU's build places its own columns of its resident rows by the same `geam` and downloads the rest, so the other GPUs' columns of them land on the host; the fill, the first reader of the resident rows after a build (a J/K pass, a gradient pass or a J/K derivative), uploads them, a run of each row before the GPU's own columns and one after, through the GPU's pinned staging with no peer copy, and then releases the resident rows' host pages, all of B's when every GPU holds its whole share (`Resident::ViaHost`, "One declaration of resident rows"); the heap column stays all of B, the build's peak. With `[eri] fp32_copy` B has an fp32 copy beside it, cast on the GPU in the build, its own `HeapBuf<f32>`, and each resident row is held in both precisions, one allocation split where its f64 rows end: 12 bytes an element where B alone is 8, the same shares, the limit or the remainder holding fewer rows; both slabs' resident rows are held alike, never on the host on one GPU and released alike on several, the copy's resident rows cast on the device from B's after the last batch (on several GPUs the fill uploads both precisions' other columns over them), and the build's staging (each batch's streamed rows transposed, and their cast) is step scratch. An fp32 J/K pass (`build_jk` given `fp32`, with the key) carves the same buffer by its own layout: its batch tenants (packed rows, squares, half-transforms, γ) in `f32`, the densities cast to `f32` once a pass and one batch's J or K in `f32` beside the fp64 sums, which each batch is folded into; with the key the buffer also holds that pass for `new`'s densities at twice the fp64 aux width, never past a share, whenever the limit does. Without the key the plan is the one without it |
+| ERI buffer | The device and pinned sums, per gpu | A `DeviceBuf<u8>` and a `PinnedBuf<u8>` the `EriManager` owns, carved into tenants ("Tenants of an Output's buffers") | Within `[eri] mem_per_gpu` (unset, within 2 GiB, or with a Hessian within the least its steps run at where that is more ([`hessian.md`](hessian.md), "What it holds"), a function of the plan, so the batch widths and accept or refuse need no device), charged at what the build's ring or a J/K call's uses, whichever is larger, and never under a later call's least the plan hands it, device and pinned each (a Hessian's batch: its derivative J/K run and its J/K call on response densities at one aux row); the batch widths are the widest that fit, a pinned ring buffer at most 64 MiB (build) or 128 MiB (J/K call); under the least that holds one batch the plan is refused, naming the key, its value and the bytes needed. What the limit leaves beside the buffer holds the GPU's resident rows of B, a second `DeviceBuf` of the manager's: whole rows, up to the GPU's share of them, charged at their bytes to `eri`'s device column and resident for the calculation, so a limit raised to keep B on the GPUs is memory later steps on them do not get. With the key unset the rows are not inside a limit: `eri` claims each gpu's remainder in rows of B, up to its share, and finish grants what the cap leaves, the budget table's `remainder` line. B is the manager's `HeapBuf`, at the unscreened bound; the pair batches partition its pair columns, checked when the list is made, and each GPU takes a contiguous run of them, so it writes its own columns of every row through slices `split_at_mut` cut, beside the other GPUs, with no shared pointer. On one GPU the host never holds a resident row: the build writes those rows to the device by a transposing `geam` of each fitted batch and downloads only the rows that stream, so no resident row crosses the bus and no J/K call fills them, and B is a `Resident::Direct` buffer, charged, made and touched outside them by finish, which knows the grant ("One declaration of resident rows"), so `eri`'s heap column is the streamed rows' bytes. On several each GPU's build writes its own columns of its resident rows by the same `geam` and downloads the rest, so the other GPUs' columns of them land on the host; the fill, the first reader of the resident rows after a build (a J/K call, a gradient sweep or a J/K derivative), uploads them, a run of each row before the GPU's own columns and one after, through the GPU's pinned staging with no peer copy, and then releases the resident rows' host pages, all of B's when every GPU holds its whole share (`Resident::ViaHost`, "One declaration of resident rows"); the heap column stays all of B, the build's peak. With `[eri] fp32_copy` B has an fp32 copy beside it, cast on the GPU in the build, its own `HeapBuf<f32>`, and each resident row is kept in both precisions, one allocation split where its f64 rows end: 12 bytes an element where B alone is 8, the same shares, the limit or the remainder holding fewer rows; both copies' resident rows are treated alike, never on the host on one GPU and released alike on several, the copy's resident rows cast on the device from B's after the last batch (on several GPUs the fill uploads both precisions' other columns over them), and the build's staging (each batch's streamed rows transposed, and their cast) is step scratch. An fp32 J/K call (`build_jk` given `fp32`, with the key) carves the same buffer by its own layout: its batch tenants (packed rows, squares, half-transforms, γ) in `f32`, the densities cast to `f32` once a call and one batch's J or K in `f32` beside the fp64 sums, which each batch is folded into; with the key the buffer also holds that call for `new`'s densities at twice the fp64 aux width, never past a share, whenever the limit does. Without the key the plan is the one without it |
 
 **The total is a sum and so order-independent.** The steps budget in
 parallel, in whatever order the executor runs them; the counters are
@@ -60,14 +65,15 @@ step crossed the cap first.
 `push`, `reserve` or `extend`, so "no growing" is the type's, and only a
 `Budget` makes a `HeapBuf`. Huge pages are asked for first (`madvise`,
 advice only), then every page is touched: zeroed memory is handed out
-lazily, and an untouched slab would "succeed" and fail at first touch
+lazily, and an untouched buffer would "succeed" and fail at first touch
 mid-run. **The touch is a write with no read before it.** A read of a page
 that is not there yet maps the kernel's shared zero page, the huge one
 under the advice, and the write behind it then takes the memory 4 KiB at
-a time: a slab touched by a read and a write gets no huge page at all
-("What the budget measured"). The host cap is checked at the call, before the slab exists, so a
-slab past it is counted, sets the flag and is never touched. A resident
-heap buffer, whose held part finish decides, is touched there, still
+a time: a buffer touched by a read and a write gets no huge page at all
+("What the budget measured"). The host cap is checked at the call,
+before the buffer exists, so one past it is counted, sets the flag and is
+never touched. A resident heap buffer, whose streamed part finish
+decides, is touched there, still
 before any run ("One declaration of resident rows").
 
 **Only a `Budget` allocates device, pinned and budgeted heap memory.**
@@ -78,7 +84,7 @@ pool; pinned memory takes the default flags, never mapped or
 write-combined; and managed memory is not used, its calls on the same
 list.
 
-**Small host scratch is a policy, not a kind.** A `Vec` or a `HashMap`
+**Small host scratch is a policy, not a column.** A `Vec` or a `HashMap`
 that lives within a step's body or its `write` is assumed small and is outside the budget: it
 stays within O(n_ao²), and large host data is a `HeapBuf` on the bus. Two
 checks hold it. In `fb-steps`, whose `clippy.toml` repeats the
@@ -99,7 +105,7 @@ not a pool's. So a library that returns an O(n_ao²) `Vec`
 is not called from a step: the host integrals and the SAD guess each have
 an `_into` form that writes into a caller's slice, and a host step hands
 them its pinned staging. The budget table prints an execute's peak heap
-growth, as the record saw it, as its unbudgeted row: the largest rise of
+growth, as the record saw it, as its unbudgeted line: the largest rise of
 the heap during the execute above the least it was before that rise, so
 never less than the execute's largest single allocation. The growth is
 the process's, so another thread's allocations meanwhile add to it, but
@@ -113,7 +119,7 @@ fail.** It makes the record report-only first thing
 (`AllocationRecord::report_only`): no step past the 1 MiB threshold
 fails a run, as one fails a test binary's execute, and the run writes
 `budget.txt` again after execute with the execute's heap growth as its
-unbudgeted row. The record sees Rust's heap alone, so a run's host
+unbudgeted line. The record sees Rust's heap alone, so a run's host
 memory past its pinned and heap charge and that row is the driver's and
 the GPU libraries' own (their module loads, their `malloc`), which
 nothing in the budget counts; the host margin covers it ("Caps and
@@ -123,16 +129,16 @@ margins").
 charge.** After execute on devices, the run's table (`budget.txt`, and
 what the binary prints) has a last line per card, `budgeted peak, device
 <n>: <peak> against a charge of <charge>` (`Ledger::device_peaks`): the
-most bytes the budget's own buffers held on the card at once, counted
-as each is made and freed, beside the device bytes charged to its gpus.
+peak of the budget's own live bytes on the card, counted as each buffer
+is made and freed, beside the device bytes charged to its gpus.
 So "a run's device bytes at or under the budget's charge" is read off
 the run, not off the card's tools, which add the context, the handles,
 the modules and the kernels' stack, left to the device margin ("Caps and
 margins"). The peak is the process's, so it is the run's in the binary,
 which makes one plan.
 
-**Host-visible bytes are plain data.** A pinned buffer, a heap slab and
-every tenant of a lease are read as a `Plain` type, sealed to the
+**Host-visible bytes are plain data.** A pinned buffer, a heap buffer, a
+lease's scratch and every tenant are read as a `Plain` type, sealed to the
 primitives every bit pattern of which is a value, so a NaN-filled or
 reused region is still valid to hold. Pinned memory is filled with `0xFF`
 when made, a host-backed plan's zeroed, so nothing the host reads is
@@ -205,10 +211,10 @@ as its `HeapBuf<T>`, and a `Claim`, the units granted and their
   was. The fill logs at `info` the bytes it released; the table's are
   the ranges' bytes.
 - **The plan is the run's.** The grants, the ranges and the charges are
-  the same on a dry budget held to the run's caps, and the same under any
+  the same on a dry budget checked against the run's caps, and the same under any
   budget order.
 - **The table shows both.** A claim on memory prints the `remainder`
-  row and a line of the units granted of its units, named by their
+  line and a line of the units granted of its units, named by their
   bytes where they are equal (a claim of zero-byte units alone, rows a
   limit holds, prints neither). A `Direct` buffer prints its streamed
   bytes and its first rows when its one range is at its start, a row
@@ -224,7 +230,7 @@ as its `HeapBuf<T>`, and a `Claim`, the units granted and their
   resident rows span columns the other GPUs build, which land on the
   host, so B is charged whole and the fill, once it has uploaded those
   columns, releases each GPU's run of resident rows, never part of a
-  row before it; the streamed rows, read on every pass, stay. With
+  row before it; the streamed rows, read on every J/K call, stay. With
   `[eri] write` or `load` its claims make no element resident, so B is
   whole on the host on any GPU count and nothing is released: `b.npy`
   is written from it and a load reads it there
@@ -280,7 +286,7 @@ as its `HeapBuf<T>`, and a `Claim`, the units granted and their
   it.** The runtime gives every kernel a per-thread stack for its locals
   (ROCm calls it scratch, CUDA local memory), sized at the kernel's bytes
   per lane times every lane the card can keep resident, not at the
-  dispatch, and keeps it. No `mem_budget` declares it and no row of the
+  dispatch, and keeps it. No `mem_budget` declares it and no line of the
   table counts it: a library's kernels cannot be asked their size, and
   the bound that is true on HIP is too loose to plan by. "Scratch" in
   this document means only what a step declares, "Step scratch" below.
@@ -333,7 +339,7 @@ as its `HeapBuf<T>`, and a `Claim`, the units granted and their
     environment lowers the queue count. An explicit cap takes no
     margin, so its user leaves the room.
   - **g orbitals with an aux shell of l = 8 take about half the floor
-    on CUDA, or pass it on the largest cards, a known limit of such
+    on CUDA, or exceed it on the largest cards, a known limit of such
     runs.** The energy's `ssperi3` reaches `(gg|8)`,
     and its frames grow with the class: nvcc `-O3` for sm_86 gives
     7,888 bytes a lane at `<3, 3, 6>`, 11,136 at `<3, 4, 6>`, 15,648 at
@@ -376,12 +382,12 @@ as its `HeapBuf<T>`, and a `Claim`, the units granted and their
 Memory a step needs during its body or its `write` and nothing reads afterwards: a
 library call's work buffer, a solver's subspace, build intermediates, the
 records and work lists. A step declares it in `mem_budget`,
-`budget.scratch(gpu, kind, bytes)`, which records a row and charges and
+`budget.scratch(gpu, kind, bytes)`, which records a line and charges and
 allocates nothing; finish packs it, and the body is lent the region,
 and `write` the same region again, nothing carved
 ([`step.md`](step.md), "compute, load and write").
 
-**Two steps share scratch bytes only if they never run at once**: the
+**Two steps' scratch overlaps only if they never run at once**: the
 DAG orders them, one reaching the other, or both declare one lock, a
 manager's or a GPU's (`fb_core::pack`). A finished node is finished
 device work, so a path is a happens-before on the device as on the host,
@@ -390,12 +396,12 @@ wrapper takes it before the NaN fill and the body and releases it only
 after the step-end sync, on every GPU the step has streams on, failed or
 not ([`step.md`](step.md), "The wrapper and the locks"), so
 whichever holder goes first, its device work is finished before the
-next one's begins, and the two may share bytes on every slab, not only
-the locked GPU's. The lock orders its holders and nothing they reach, so
+next one's begins, and the two may overlap in every scratch pool, not
+only the locked GPU's. The lock orders its holders and nothing they reach, so
 a step that follows one holder still keeps apart from the other. Every
 other pair is unordered here. The packer is first
 fit, largest first and then by step name, each region at the lowest
-offset clear of every unordered region already placed, so the offsets
+offset clear of every unordered region already packed, so the offsets
 are the same every run. Its quality is not its safety: any placement
 that keeps unordered regions apart is safe, and a poorer one costs
 bytes. Beside the peak it reports the plain sum and the lower bound, the
@@ -410,25 +416,26 @@ whole: the host writes pinned bytes inside the body or `write`, and the device r
 them through copies done by the time the wrapper's sync returns. Any
 change to the sync is a change to this rule.
 
-**One layout per step.** A step's region holds several tenants. A
-`Layout` places them, each `Span` at the next 64-byte boundary;
+**One layout per step.** A step's region holds several slices of
+scratch. A `Layout` lays them out, each `Span` at the next 64-byte boundary;
 `mem_budget` declares `Layout::bytes` and the body builds the same layout
 and carves its spans from the `Lease`, `device` for a `DeviceScratch` and
 `pinned` for a `PinnedScratch`. A span past what was declared is refused at
 the carve, always on.
 
-**A lease cannot escape, and its tenants never meet.** A lease borrows
-the ledger for one call, the body's or `write`'s, and what it carves borrows the lease, so no
-tenant can be stored in an `Output`. A span is neither `Copy` nor
-`Clone`, each carve is recorded, and one that meets a tenant already
-carved panics, so two layouts over one region cannot hand out one byte
+**A lease cannot escape, and its scratch never overlaps.** A lease
+borrows the ledger for one call, the body's or `write`'s, and what it
+carves borrows the lease, so no scratch can be stored in an `Output`. A
+span is neither `Copy` nor `Clone`, each carve is recorded, and one that
+meets scratch already carved panics, so two layouts over one region cannot hand out one byte
 twice; a step holds one lease at a time.
 
 **A manager call made again carves once.** An ERI manager call whose
-resident tenants are the step's lease (`fit`, `three_center`, `hessian`,
-`transform_derivative`, `jk_derivative`) takes them in a `ResidentScratch`, carved by its
-first call at the offset the step names and reused by every later one,
-which zeroes or writes each tenant before it reads it. So a step that
+scratch is the step's lease and outlives the call (`fit`,
+`three_center`, `hessian`, `transform_derivative`, `jk_derivative`)
+takes it in a `ResidentScratch`, carved by its first call at the offset
+the step names and reused by every later one, which zeroes or writes
+each slice before it reads it. So a step that
 walks a molecule a batch of atoms at a time makes each call once a batch
 from one region, its bytes the call's `*_scratch` at that offset, not a
 batch's count of them, and a call made again gives what it gives once.
@@ -454,14 +461,14 @@ a `DeviceTenant` (a device slice), several live at once.
 
 **Each carve is recorded in the buffer, always on, and a tenant's drop
 clears it.** A carve that meets a live tenant panics at the caller's
-line, so two tenants never share a byte, and the same span is carved again
+line, so no two tenants overlap, and the same span is carved again
 once its tenant is dropped. A pinned tenant moves into its copy's
 `Pending` and comes back by its sync; a `Pending` dropped unsynced leaks it, its
 record stays, and a carve that meets those bytes panics while the copy
 may still read them.
 
-**A tenant shares the allocation, and the whole is not reached beside
-it.** A tenant holds the buffer's allocation alive, so a leaked one leaks
+**A tenant holds the allocation by an `Arc`, and the whole is not
+reached beside it.** A tenant keeps the buffer's allocation alive, so a leaked one leaks
 the memory rather than freeing bytes a copy may use. The carve takes the
 buffer by `&mut`, so no slice of the whole is alive at it (a
 `compile_fail,E0502` doctest), and while a carve is recorded, live or
@@ -482,17 +489,18 @@ records apart.
 each reads:
 
 1. Takes the DAG's transitive closure and packs each gpu and kind's
-   scratch rows into one slab, rows in step-name order. Every region is
-   checked inside its slab, always on, whatever the packer did.
+   scratch into one scratch pool, regions in step-name order. Every
+   region is checked inside its pool, always on, whatever the packer did.
 2. Adds each packed peak to its counter, and the handle workspace to each
-   gpu's device counter, and checks each against its cap again; holds heap
-   and pinned, the packed pinned scratch included, against the host.
+   gpu's device counter, and checks each against its cap again; checks
+   heap and pinned, the packed pinned scratch included, against the host
+   cap.
 3. Seals the ledger: a `Budget` call after it panics, naming the step.
 4. Refuses or accepts. Over any cap, it returns an `Allocation` error
    whose message is the whole table and allocates nothing more: the one
    place in the layer that error is a value
    ([`diagnostics.md`](diagnostics.md), "Allocation is a planning-time
-   error"). Otherwise it allocates the slabs and each gpu's workspace,
+   error"). Otherwise it allocates the scratch pools and each gpu's workspace,
    aborting as every create does if the machine refuses bytes the
    budget accepted, fills each claim and resident heap buffer, and logs
    the table at `info`.
@@ -504,11 +512,11 @@ Step 4 makes those buffers and the claims' device memory on an accepted
 plan.
 
 **What it leaves is its postconditions.** Once it has run, every counter
-is its table rows' sum and what the node added to it (its packed
+is its table lines' sum and what the node added to it (its packed
 scratch, and on a gpu's device column the handle workspace and the
 remainder granted), and an accepted plan has every counter within its
 cap; a claim's grant is its leading units within what the cap leaves,
-the grant's postcondition. Each charge keeps its own column's sum: the row, the counter
+the grant's postcondition. Each charge keeps its own column's sum: the line, the counter
 and the `over` flag move under one lock, so a worker reading them under
 it sees them agree. All are debug contracts of the ledger
 ([`testing.md`](testing.md), "Postconditions and invariants").
@@ -522,8 +530,8 @@ sum and the plan is accepted or refused without it. In step 2, with every
 other charge of the gpu counted (the `Output`s, the packed scratch, the
 handle workspace), finish grants the leading units the cap still
 holds, at most the claim's, and adds them to the counter, which so never
-passes the cap. One step claims a gpu's remainder; a second claim panics,
-naming both. The memory is allocated with the slabs into the claim the
+exceeds the cap. One step claims a gpu's remainder; a second claim panics,
+naming both. The memory is allocated with the scratch pools into the claim the
 claimant's `Output` holds (`Claim::take`); `Ledger::remainder` is the
 grant. Units may be of unequal size (the conventional ERI's shell row
 blocks, each the bytes it grows its batch's rectangles by, so the grant
@@ -533,8 +541,8 @@ the elements of the step's resident heap buffers it makes resident
 
 - **It is exact at plan time.** The grant is a function of the cap used
   and the other charges, so it is the same under any budget order, and a
-  dry budget held to the cap the run uses, with the run's charges, grants
-  the same bytes, row for row of the table (a dry budget on the cards,
+  dry budget checked against the cap the run uses, with the run's
+  charges, grants the same bytes, line for line of the table (a dry budget on the cards,
   below).
 - **What a later step can count on** is what it declared, all of it:
   every step's `Output`s and scratch are charged before the remainder is
@@ -550,19 +558,21 @@ the elements of the step's resident heap buffers it makes resident
   kernels' stack only what the cap's writer left ("Caps and margins");
   `[eri] mem_per_gpu`, set, bounds the rows as before.
 
-**The table**, below its state and its `cards:` line, is one row per
-step and column (device and pinned per gpu, the heap) for what the `Output`s hold, their sum, each slab's packed peak
-beside its plain sum and lower bound, the handle workspace, the remainder
-granted where a step claimed one (and below the slabs' regions, per gpu,
-the claimant, its units granted of its most, and a unit's bytes), the totals,
-the totals once given back where a step declared heap its body gives back
-(and below, per such step, its bytes, exactly, and how many of them are
-given back, with the remainder that is short where some are kept), per
-slab whose first rows a device holds, its bytes held and the rows
-placed, each device cap used beside as written, the host's total against its cap
-used and as written, each slab's regions with their offsets, and the locks
-each step declared. Rows are in step-name order, so the text is the same
-under any budget order.
+**The table** opens with its state and its `cards:` line. Then comes a
+line per step, a cell per column (device and pinned per gpu, the heap),
+for what its `Output`s hold, and their sum. Then each scratch pool's
+packed peak beside its plain sum and lower bound, the handle workspace,
+and the remainder granted where a step claimed one. Then the totals, and
+the totals once given back where a step declared heap its body gives
+back. Each device cap used is beside its cap as written, and the host's
+total is against its cap used and as written. Below these, per gpu with
+a claim, the claimant, its units granted of its most, and a unit's
+bytes. Per step whose body gives heap back, its bytes, exactly, and how
+many of them are given back, with the remainder that is short where some
+are kept. Per `Direct` buffer with resident rows, its streamed bytes and
+its resident rows. Then each scratch pool's regions with their offsets,
+and the locks each step declared. Steps are in name order, so the text
+is the same under any budget order.
 
 **A dry budget reads the cards it names.** `--budget-only` budgets
 with no buffer allocated and nothing run, and where the runtime sees a
@@ -570,12 +580,12 @@ card it does so on the cards `[resources] devices` names
 (`Backing::DryOnCards`): their handles and the clique are made as a run makes
 them, each defaulted device cap is read after them ("Caps and margins")
 and each solver's work buffer is asked of its handle, so its table is the
-run's, the remainder, the resident rows and the heap held or given back with it.
+run's, the remainder, the resident rows and the heap streamed or given back with it.
 With no card visible it reads none (`Backing::Dry`): a defaulted device
 cap is `none`, so the claim is granted its most, and a solver's work
 buffer counts as zero, so a run of a plan that holds one can grant fewer
 units, by at most the buffer's bytes. The table's `cards:` line says
-which, and its `cap used` row is the reading less the margin when cards
+which, and its `cap used` line is the reading less the margin when cards
 were read and the cap defaulted, `none` when none were, and the written
 cap (clamped to the reading where there is one) when written. The
 device-free tests budget over `Backing::Dry` with written caps.
@@ -594,8 +604,8 @@ single GPU.
 | What a step holds | Rule |
 |---|---|
 | Everything O(N²): the n_ao² matrices, the metric and its factor, the records | Resident whole on the GPUs it needs. It fits or the plan is refused: a dense eigensolve at n_ao cannot be batched |
-| The O(N³) tensors: (μν\|P), B, a derivative of B | Built and contracted a batch at a time, and never required resident: every size runs with B on the host heap alone. A GPU keeps rows of B resident only inside the step limit, as many as it leaves beside the batches, or, the limit unset, in the remainder of its device cap; a pass streams the rest |
-| The O(N⁴) slabs of the conventional ERI: `G`, and `X` with an open shell, each a symmetric triangle over AO pairs, about n_ao⁴ bytes in fp64; and the explicit orbital Hessian, a symmetric triangle over the rotations ([`hessian.md`](hessian.md), "The explicit orbital Hessian") | As B: on the host heap in packed rows, built and passed a batch of rows at a time, never required resident. A GPU keeps resident only rows it built itself, inside the step limit, or, the limit unset, in the remainder of its device cap; a pass streams the rest. No GPU's resident rows need another's columns, so nothing is filled ([`conventional_eri.md`](conventional_eri.md), "What it holds") |
+| The O(N³) tensors: (μν\|P), B, a derivative of B | Built and contracted a batch at a time, and never required resident: every size runs with B on the host heap alone. A GPU keeps rows of B resident only inside the step limit, as many as it leaves beside the batches, or, the limit unset, in the remainder of its device cap; a sweep streams the rest |
+| The O(N⁴) slabs of the conventional ERI: `G`, and `X` with an open shell, each a symmetric triangle over AO pairs, about n_ao⁴ bytes in fp64; and the explicit orbital Hessian, a symmetric triangle over the rotations ([`hessian.md`](hessian.md), "The explicit orbital Hessian") | As B: on the host heap in packed rows, built and swept a batch of rows at a time, never required resident. A GPU keeps resident only rows it built itself, inside the step limit, or, the limit unset, in the remainder of its device cap; a sweep streams the rest. No GPU's resident rows need another's columns, so nothing is filled ([`conventional_eri.md`](conventional_eri.md), "What it holds") |
 | The kept exchange's blocks, the inner CPHF operator's ([`hessian.md`](hessian.md), "The kept exchange"): `n_vir²` in `f32` a kept localized occupied pair, with U and the store's `(ai\|Q)` in `f32` | Resident in the caller's device buffer, one a GPU, each GPU a run of the kept pairs and of the aux rows, `EriManager::kept_exchange_len` elements, in a plan made before the localization at `[scf.response] max_kept_pairs` pairs, absent the all-pairs bound: `hessian_response`'s step scratch on every GPU under `[scf.response] kept_pair_threshold`, gpu0's after the response part's own and the localization's, a plan past a device cap refused naming the key and the bytes; a buffer under the run the norms keep is refused, `Unsupported`, before a block is built, naming `max_kept_pairs` where it is set. Never required: the pairs a localization keeps grow as the molecule does, so the blocks are about `n_occ n_vir²`, under the explicit orbital Hessian's `(n_vir n_occ)²` (0.76 GB at gly5 against 2.29 GB, at most 7.4 GB at gly10 against 32.2 GB), and where they do not fit the caller keeps the store's product. Built a batch of pairs and of aux rows at a time, tenants of the ERI buffer |
 | The batch width | The widest whose bytes fit the step limit, and no wider than its staging buffer holds, which bounds a batch by the rows it stages alone: a gradient batch that streams no row of B is past the J/K width ([`gradient.md`](gradient.md), "The batch's width"); none fits: refuse, naming the step's key, its value and its least bytes |
 | The step limit | Covers the batches and their rings and the resident rows of B or of the conventional slabs, not the O(N²) residents, which the cap admits or refuses. A fixed constant by default, for the batches alone; the config overrides it, which is also how a test forces many batches on a small molecule. For `eri`, `[eri] mem_per_gpu`: unset, the batch widths are 2 GiB's and the resident rows are the remainder's ("Finish") |
@@ -605,10 +615,10 @@ single GPU.
   feature is not added until it runs on a single node's GPUs, one GPU
   being the case of one.
 - **`[nevpt2]` is the one exception, by its milestone's decision.** Its
-  class walks run on gpu0 alone; only the transforms and F^I's J/K pass,
+  class walks run on gpu0 alone; only the transforms and F^I's J/K call,
   the manager's, span every GPU, and dealing the walks over the GPUs is a
   later milestone's. Its `n_act⁶` arrays, dm3, f3ca and f3ac and their
-  bars, are held whole. Everything O(N³) is batched as above: B_cv and
+  bars, are kept whole. Everything O(N³) is batched as above: B_cv and
   B_vc on the host, streamed through two slots, and B_aa, B_ca and B_va
   whole on gpu0, `n_aux n_act` times an orbital count; its O(N⁴) slabs a
   batch at a time, never required whole ([`nevpt2.md`](nevpt2.md), "Where
@@ -629,7 +639,7 @@ single GPU.
   every step has budgeted: it changes no width and refuses no plan ("Finish").
 - **The unset `[eri] mem_per_gpu` never costs a plan.** The plan is
   accepted or refused on the ERI buffer at 2 GiB's widths with no resident
-  row. Whenever the plan with the rows 2 GiB would have held fits its cap,
+  row. Whenever the plan with the rows 2 GiB would have kept resident fits its cap,
   the cap leaves at least those rows' bytes, so no fewer are resident; a
   cap the 2 GiB plan did not fit is accepted with the rows it does leave,
   down to none.
@@ -679,8 +689,8 @@ of a batch within a 32-bit index), less any it rules out apart from
 bytes. **Its bytes at a width**, device and pinned, read off the layout
 it allocates at that width, never a second formula beside it, and
 non-decreasing over the admissible widths in each kind. The routine
-bisects and keeps the widest whose bytes are within the room in **every
-kind**; none when the least is not, and the step refuses, as the table
+bisects and keeps the widest whose bytes are within the room in **both
+kinds**; none when the least is not, and the step refuses, as the table
 above has it.
 
 - **The room is the step's own limit**, the same in both kinds where one
@@ -692,8 +702,8 @@ above has it.
 - **Widths need not be an interval.** A step that wants powers of two, or
   any width but those that cost the same as a narrower one, lists those.
 - **Its users**: `hessian_response`'s atom batch (atoms 1 to `n_atom`,
-  admissible where the batch's extents fit a 32-bit index and its pass of
-  response densities fits the buffer made at its least, its bytes
+  admissible where the batch's extents fit a 32-bit index and its J/K
+  call on response densities fits the buffer made at its least, its bytes
   `batch_least`'s), its CPHF's column block over the triangle
   (coordinates `3 s` to `3 n_atom`, its bytes the layout's past the
   batch's block within a fixed 512 MiB room of its own,
@@ -739,7 +749,7 @@ it** ([`step.md`](step.md), "Demands and requests").
   checks its least batch, one atom, one column, one GPU, and nothing
   past the derivative kernels' reach, where it refuses. The
   `ConventionalManager` has no least-batch function: its build and J/K
-  pass are sized at `new` from its own dimensions.
+  call are sized at `new` from its own dimensions.
 
 `mp2_pairs` is the model reader: it declares the transform's least of the
 (active occupied, virtual) blocks. Every other step that calls the
@@ -775,7 +785,7 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   `B_Q C_left`, then `C_rightᵀ (B_Q C_left)`, about `2 n_ao³`
   multiply-adds a row. A transform takes as many left orbitals as the
   chunk holds against the right run their rows read (a triangle's left
-  `p0..p1` against `0..p1`), and the host copies its aux-fastest slab
+  `p0..p1` against `0..p1`), and the host copies its aux-fastest chunk
   into the blocks' rows.
 - **No resident MO row.** A GPU has one remainder claim and `eri` holds
   it for B's rows. The store keeps nothing on a GPU: every reader streams
@@ -783,8 +793,8 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   aux batch at a time through the ERI buffer. The explicit orbital
   Hessian reads the blocks once, in its build, and then streams its own triangle, never
   resident either ([`hessian.md`](hessian.md), "The explicit orbital
-  Hessian"): at gly5 a sweep's pass over the 2.29 GB triangle is short
-  beside the fitted pass it replaces, so the remainder stays B's.
+  Hessian"): at gly5 a sweep over the 2.29 GB triangle is short beside
+  the fitted J/K call it replaces, so the remainder stays B's.
 - **Every block, where it is wanted.** The plan holds `mo_store` exactly
   where `[ccsd]` reads it, a required read of `ccsd`, whose dress phase
   takes the three blocks each turn ([`ccsd.md`](ccsd.md), "The phases";
@@ -807,7 +817,7 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   and `mo_store_vv.npy`, each `n_pair × n_aux` in Fortran order, the
   rows' bytes as they are, so numpy's transpose is PySCF's transformed
   `cderi` and a written store is a direct check against it
-  ([`step_files.md`](step_files.md), "Files"). Its `[mo_store]` table
+  ([`step_files.md`](step_files.md), "Files"). Its `[mo_store]` config table
   holds `write` and `load`, under the Hessians' calculations and
   `[ccsd]`, and is refused where nothing requests the store; it writes
   nothing by default, and a load needs the SCF loaded from the same run,
@@ -842,7 +852,7 @@ measured".
 
 **The budget against the old path's block.** One GPU, the same runs through
 the Rust path the steps replaced, deleted since (#1875), which laid every
-buffer out in one block per kind (`schwarz_threshold = 0`, its blocks as it
+buffer out in one block per column (`schwarz_threshold = 0`, its blocks as it
 logged them) and through the steps, at the default step
 limit of 2 GiB and at the least `mem_per_gpu` each molecule accepts (budget
 mode alone, the solver work buffers added from the default run).
@@ -878,7 +888,7 @@ is 7.27 GiB:
   pages asked for (7.6 s without), about 1.4 GiB/s, and the rest was
   page-locking each GPU's 272 MiB of staging, about 0.3 s a GPU. The touch
   then read each page's first element and wrote it back, and the read is
-  what cost the huge pages ("The budget"): the slab was backed 4 KiB at a
+  what cost the huge pages ("The budget"): B was backed 4 KiB at a
   time whatever the advice (#2589). The same touch on bare metal (a Ryzen
   9 5900X, kernel 6.8, the prototype's
   `experimental/rust/v0.0.4/examples/touch_probe.rs`, removed by
@@ -886,9 +896,9 @@ is 7.27 GiB:
   which read as the VM's cost; it was the touch's.
 - **Written first, B's touch is 0.7 s.** On a 2×A100-40GB VM (kernel 6.8,
   huge pages `madvise`, 2026-12-04, a one-off probe of a fresh 7.27 GiB
-  slab, twice in one process, the second as the first): 5.0 s read then
+  buffer, twice in one process, the second as the first): 5.0 s read then
   written with the advice (no huge page granted, `AnonHugePages` 0) and
-  6.8 s without it; 0.73 s written alone with the advice (the whole slab
+  6.8 s without it; 0.73 s written alone with the advice (the whole buffer
   in huge pages, 10 GiB/s) and 4.4 s without it. Threads do not recover
   what the read loses: 6.6 s on four and 3.4 s on twelve, read then
   written.
@@ -905,7 +915,7 @@ is 7.27 GiB:
 
   On one 40 GB card every row of B is resident, so the host holds none of
   it and budget mode touches none ("One declaration of resident rows"); on two
-  the slab is whole on the host for the build, which
+  B is whole on the host for the build, which
   is why the touch showed as a cost of the second GPU. What a second GPU
   still adds is the libraries': its context and handles, 0.13 to 0.18 s;
   the collectives library's communicator over the two devices, 0.50 to
@@ -914,7 +924,7 @@ is 7.27 GiB:
   272 MiB of staging and its pinned scratch, about 1 GiB/s, 0.25 to
   0.3 s and 0.01 to 0.14 s.
 - **Staging is bounded: 64 MiB a buffer of the build's ring, 128 MiB a
-  buffer of the pass's.** A GPU page-locks two of each, and the larger pair
+  buffer of the J/K call's.** A GPU page-locks two of each, and the larger pair
   is what its pinned buffer holds. The build's time does not move with its
   bound.
 - **Page-locking does not overlap.** With each GPU's staging page-locked on
@@ -930,7 +940,7 @@ is 7.27 GiB:
   covers").
 - **The default step limit for `eri`**: the measured value in place of the
   2 GiB placeholder, now the batches' alone.
-- **Packing quality** on real configs: the table's lower-bound row answers
+- **Packing quality** on real configs: the table's lower-bound line answers
   it on each.
 - **Pinned pages and NUMA**: a pinned buffer is touched by whichever
   worker runs its step's `mem_budget`.
