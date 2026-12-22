@@ -343,9 +343,13 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   entry).
 - **What the step does.** The orbitals, the integrals and each root's
   own RDMs are QD's (steps 1 and 2 above). Then every ordered pair
-  (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and f3ac by
-  `trans_rdm3_f3`, n (n − 1) passes over the integrals, since a class's
-  off-root Dyall block reads the pair's f3s; and one call,
+  (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and f3ac, since a class's
+  off-root Dyall block reads the pair's f3s: (I, J)'s by
+  `trans_rdm3_f3`, n (n − 1) / 2 passes, I < J, and (J, I)'s from
+  them: its RDMs reversed, as QD's are, and its f3ca, Σ (ki|uj)
+  ⟨I|E_ik E_jt E_sr E_qp|J⟩ for real vectors, (I, J)'s f3ac reordered
+  plus commutator terms of (tu|vw) and (I, J)'s dm3; f3ac likewise.
+  And one call,
   `pc_effective_hamiltonian_uniform`, over every pair at h = diag(E),
   the roots' own frame. Per class with an active index it solves one
   pencil of order n d where the state-specific theory solves n of order
@@ -360,7 +364,8 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   uniform space's entry, on one RTX 3080, by stage): the step's run
   1.28× the state-specific one at PSB3's CAS(6,6) SA-3 and 1.15× at
   L-RSB's CAS(12,12) SA-3, its device scratch 2.91× and 1.64×. At
-  L-RSB the six `trans_rdm3_f3` are 4.8× the state-specific pairs' RDMs,
+  L-RSB the three `trans_rdm3_f3` and the reversals are 2.4× the
+  state-specific pairs' RDMs,
   the one walk a class 0.83× the walks it replaces, and the solve's
   scratch, about eleven (n d)², the pencil's three of them, fits the
   plan at the default 2 GiB ERI buffer under an 8.5 GiB cap.

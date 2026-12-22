@@ -198,7 +198,8 @@ struct UniformSpans {
     /// Each ordered pair (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and
     /// f3ac, row-major over the n (n − 1) off-diagonal entries.
     pairs: Vec<[Span<f64>; 5]>,
-    /// The solve's scratch and its host end.
+    /// The solve's scratch, the pairs' f3 reversal's first, and its
+    /// host end.
     scratch: Span<f64>,
     host: Span<f64>,
 }
@@ -386,7 +387,9 @@ impl Spans {
     /// dm1, dm2, dm3, f3ca and f3ac, and
     /// [`super::qd::pc_effective_hamiltonian_uniform`]'s scratch
     /// ([`pc::uniform_scratch`], each kind the whole solve's capped at
-    /// [`WALK_BYTES`] but never under a batch of one); pinned, its host end.
+    /// [`WALK_BYTES`] but never under a batch of one, and never under the
+    /// pairs' f3 reversal's, which runs in it before the solve); pinned,
+    /// its host end.
     ///
     /// # Errors
     /// `lwork`'s, and the solve's refusals at these counts.
@@ -413,7 +416,8 @@ impl Spans {
             .collect();
         let uniform = UniformSpans {
             pairs,
-            scratch: device.span(bound(whole.0, least.0)),
+            // At least the pairs' f3 reversal's, which runs in it first.
+            scratch: device.span(bound(whole.0, least.0).max(reversed_f3_scratch(a)?.max(a6))),
             host: pinned.span(bound(whole.1, least.1)),
         };
         if let Some(qd) = self.qd.as_mut() {
@@ -1086,7 +1090,6 @@ impl Tenants<'_> {
             let mut solve = dev(u.scratch);
             // Each ordered pair's place in `off`, row-major without the diagonal.
             let slot = |i: usize, j: usize| i * (n_roots - 1) + j - usize::from(j > i);
-            let need = reversed_f3_scratch(a)?.max(a.pow(6));
             for i in 0..n_roots {
                 for j in i + 1..n_roots {
                     let (front, back) = off.split_at_mut(slot(j, i));
@@ -1105,16 +1108,11 @@ impl Tenants<'_> {
                             rdm3_scratch_len(a, dim, w, reference.parity)
                         }),
                     )?;
-                    // The reversal's scratch: the walk's front, or the
-                    // solve's, still idle, where the walk is shorter.
-                    let (w, s) = (walk.len(), solve.len());
-                    let mut work = if w >= need {
-                        part_mut(&mut walk, 0, w)
-                    } else {
-                        part_mut(&mut solve, 0, s)
-                    };
+                    // The reversal's scratch: the solve's, idle until the
+                    // solve and declared at least its need.
+                    let work = &mut solve;
                     {
-                        let mut tmp = part_mut(&mut work, 0, a.pow(6));
+                        let mut tmp = part_mut(work, 0, a.pow(6));
                         for (from, to) in [(&*d1, &mut *e1), (&*d2, &mut *e2), (&*d3, &mut *e3)] {
                             qd_adjoint::reversed(gpu, a, from, &mut tmp, to)?;
                         }
@@ -1125,7 +1123,7 @@ impl Tenants<'_> {
                         (whole(&eri), whole(&delta)),
                         (whole(&*d3), whole(&*ca), whole(&*ac)),
                         (eca, eac),
-                        &mut work,
+                        work,
                     )?;
                 }
             }
