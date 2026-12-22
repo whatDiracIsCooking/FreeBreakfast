@@ -4,7 +4,10 @@
 //! beside `[nevpt2] quasi_degenerate`, from `df_gradient`'s passes and
 //! `nevpt2_response`'s basis-motion matrices, by
 //! [`fb_mcscf::nevpt2::nac::coupling`] over `fb_mcscf::nac`'s host terms
-//! and combine, `Nac<Casscf>`'s. Its table is `[nac]`.
+//! and combine, `Nac<Casscf>`'s. With `[gradient]` beside it, the passes'
+//! one-electron terms are `one_electron_gradient`'s, swept there with the
+//! state's, an optional read; without, the step sweeps them. Its table is
+//! `[nac]`.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), on by default where
 //! planned: `nac.npy`, the total d_PQ, `n_atom × 3` in C order, and
@@ -38,6 +41,7 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::{Casscf, Method, Nevpt2};
 use crate::steps::gradient::df::DfGradient;
 use crate::steps::nac::{FILE, Nac, NacOutput, NacTable, RECORD, largest, rows};
+use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::{Entry, StepKind, aux_basis};
 
 /// NEVPT2's part of [`NacOutput`], `Nac<Nevpt2>`'s: the QD-NEVPT2 coupling
@@ -132,7 +136,12 @@ struct Record {
 impl Step<MainBus> for Nac<Nevpt2> {
     const NAME: &'static str = "nac";
     type Output = NacOutput;
-    type Reads = (CasscfStep, Nevpt2ResponseStep, DfGradient<Casscf>);
+    type Reads = (
+        CasscfStep,
+        Nevpt2ResponseStep,
+        DfGradient<Casscf>,
+        Option<OneElectronGradient<Casscf>>,
+    );
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<NacOutput> {
@@ -182,7 +191,8 @@ impl Step<MainBus> for Nac<Nevpt2> {
     }
 
     /// [`fb_mcscf::nevpt2::nac::coupling`] over `df_gradient`'s
-    /// passes and each piece's basis motion, inside the host pool.
+    /// passes, `one_electron_gradient`'s terms of them where it holds
+    /// them, and each piece's basis motion, inside the host pool.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`, or without `nevpt2_response`'s
@@ -214,12 +224,16 @@ impl Step<MainBus> for Nac<Nevpt2> {
         let count = if n.pieces.is_empty() { 1 } else { 3 };
         let first = pass.passes() - count;
         let passes: Vec<_> = (first..first + count).map(|k| pass.pass(k)).collect();
+        let swept = view.read_optional(OneElectronGradient::<Casscf>(PhantomData));
+        let one_electron = swept.as_ref().map(|o| o.coupling());
+        let one_electron = one_electron.as_deref().filter(|t| t.len() == count);
         let into = (&mut out.total[..], &mut out.numerator[..], &mut out.csf[..]);
         let options = (n.record.mult_ediff, n.record.use_etfs);
         shared.host_pool().install(|| {
             coupling(
                 (&shared.basis, aux, &shared.molecule),
                 &passes,
+                one_electron,
                 k.motion.split_at(k.motion.len() / 2),
                 (ediff, options),
                 (into.0, into.1, into.2, &mut n.pieces[..]),

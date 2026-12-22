@@ -58,7 +58,7 @@ and one file set ([`step.md`](step.md), "Targets and intermediates"):
 | Step | Table | What it is |
 |---|---|---|
 | `Densities<M>` | `densities`, `load` and `write` alone | D and W, the contract's zeroth order on the host and gpu0 ("Two slots", below) |
-| `OneElectronGradient<M>` | `one_electron_gradient` | The one-electron terms, `fb_integrals_host::df_gradient::one_electron_terms` at D and W |
+| `OneElectronGradient<M>` | `one_electron_gradient` | The one-electron terms, `fb_integrals_host::df_gradient::one_electron_sweep` at D and W, and in the same sweep at the QD-NEVPT2 coupling's passes where `densities` carries them, for `nac` |
 | `DfGradient<M>` | `df_gradient` | The contract's fitted half and the three-center term |
 | `Gradient<M>` | `gradient` | The sum, the property's target |
 | `OneElectronHessian<M>` | `one_electron_hessian` | The one-electron second derivatives at D and W |
