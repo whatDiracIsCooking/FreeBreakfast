@@ -14,8 +14,9 @@ It changes no workspace crate.
 | `moved.xyz` | That geometry with its first carbon moved +0.02 bohr along x (`docs/measured/casscf.md`'s carried start, #3146) |
 | `step_0.toml` | Run 0 of the step: `[casscf] start = "input"` from `runs/converged`, PC, `quasi_degenerate = true`, `sync_stages = true`, `[gradient] root = 0`, `[nac] states = [0, 1]` |
 | `step_1.toml` | Run 1: the same with `[gradient] root = 1` and no `[nac]` |
-| `ledger.py` | Runs the step (`run`) and writes the table (`table`). Standard library only |
+| `ledger.py` | Runs the step (`run`) and writes the tables (`table`, `walks`). Standard library only |
 | [`redundancy.md`](redundancy.md) | The table, the repeats by what would remove them, and the acceptance lines |
+| [`walks.md`](walks.md) | The class walks backwards inside (#4857): their scopes' rows fixed against a seed, and what #4457, #4661 and #4648 can reach |
 
 ## Running it
 
@@ -27,6 +28,7 @@ cuda`) and the release binary (`cargo build --release --locked -p fb-steps
 bash -c '. devtools/lib.sh && with_gpu_card cuda \
   python3 experimental/step_redundancy/ledger.py run [--lrsb .temp/nevpt2/rsb/sim]'
 python3 experimental/step_redundancy/ledger.py table
+python3 experimental/step_redundancy/ledger.py walks
 ```
 
 `run` runs `converged.toml` when `runs/converged` is missing, and then the
@@ -37,7 +39,8 @@ workstation's `.temp/nevpt2/rsb/sim/`, with `md_step/` (`lrsb_md.xyz`,
 they are gitignored. With `--lrsb`, `run` writes L-RSB's two configs into
 `runs/lrsb/` from `lrsb_carried.toml` and runs them. Without it, L-RSB is
 skipped and the table says so. `table` exits 1 when one of decapentaene's
-acceptance lines fails. `ledger.py tree <run dir>` prints a run's scope tree.
+acceptance lines fails, and `walks` when one of decapentaene's lines in
+`walks.md` does. `ledger.py tree <run dir>` prints a run's scope tree.
 
 ## How the ledger reads a run
 
@@ -55,11 +58,10 @@ rows together stay under 1 s.
   times the probe's share of the call's columns of H̃. Every probe of the
   step after the first is a repeat for group (2): the same H̃ at the same
   point, the same ρ, 11 products each time.
-- **`rdm3`, `trans_rdm3` and their adjoints are enqueued with no sync of
-  their own**, so their rows are only the host's enqueue time. Their device
-  time falls in the next row that syncs, the walks' rows. A row with that
-  caveat is marked "(enqueue)". Giving them device time would need a sync
-  scope in `fb-mcscf`, which this issue does not add.
+- **`rdm3`, `trans_rdm3` and their adjoints are synced stages** (#4851):
+  each ends as a stage (`Scope::end([gpu.stream()])`), so under
+  `sync_stages = true` their rows are the device's time, not the host's
+  enqueue, and none of it falls in the walks' rows after them.
 - **Run 0's derivative pass is one `pass` scope holding two sub-passes**:
   the state's adjoint and the coupling's. Group (5)'s repeat is the
   upper bound, every sub-pass after the step's first counted whole: half
@@ -110,3 +112,34 @@ nested scopes.
 
 One H100 80GB HBM3 (sm_90, driver 580.196.11, CUDA), the card's lock held,
 the release binary at cfa91686a. HIP was not run.
+
+## The class walks backwards, inside (#4857)
+
+[`walks.md`](walks.md), written by `ledger.py walks` from the same two
+runs, opens `redundancy.md`'s row "The class walks backwards" into its
+scopes, each at its own time, and fixes each against a seed: one seed is
+run 1's seconds, the second seed's increment run 0's less run 1's, and a
+three-seed walk (#4845's one run) is projected at that increment again.
+
+- **The seven classes' reverse leads, and no open lever touches it.** On
+  L-RSB it is 15.3 s at one seed, +10.3 s for the second, 36.0 s projected
+  at three, of the walks' 29.1 s, +19.7 s and 68.4 s. It is `ket
+  backwards`' own time: no scope splits it by class (named in `walks.md`
+  as missing).
+- **Then the drain's scatter and the fetch's gather**, host loops: 8.0 s
+  and 6.8 s at three seeds in the kets' walks, 3.9 s and 1.9 s more in
+  Sijrs'.
+- The levers' upper bounds at three seeds, projected, which overlap and
+  do not add: #4457 (every gather) 13.2 s, #4661 (every drain and every
+  fetch less its gather, on a side stream) 18.4 s, #4648 (`tile_mib = 512`,
+  calls in proportion to 1 / a slot's columns) 15.8 s. Decapentaene's
+  B_cv fits one slot at 256 MiB, so #4648 reaches nothing there.
+- The second seed costs about two thirds of the first (+19.7 s on 29.1 s),
+  since the k seeds split each slot k ways: run 0 made 1707 fetches and
+  1305 drains to run 1's 528 and 305.
+
+Decapentaene's acceptance: the rows sum to the walks' scope within
+0.000 s in both runs, and the QD energies equal `redundancy.md`'s within
+3.4e-13 and 1.1e-12 hartree. One H100 80GB HBM3 (CUDA), the card's lock
+held with no other process on it, the release binary at b1c7f2ff0. HIP
+was not run.
