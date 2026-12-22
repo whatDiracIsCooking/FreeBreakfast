@@ -44,6 +44,24 @@
 //! orbitals, one AO S^x, W and an `n_ao × n_mo` product, four `n_mo²`
 //! matrices and one `(3 n_atom)²` Gram matrix; pinned, one end every copy
 //! takes, the host's raw Γ and a Gram matrix. L, W^z and h^(z) are the caller's.
+//! [`Spans::with_rotation`] adds [`Tenants::rotated`]'s: on gpu0 three
+//! `n_mo²` matrices, an `n_ao × n_mo` C, two `n_aux n_mo²` and the h^(z)
+//! and W^z stacks again; pinned K, the F\[I^(z)\] stack and the five pieces.
+//!
+//! **The rotation**, [`Tenants::rotated`]: the pieces' derivative along C
+//! → C (1 + ε K) at fixed MO-basis RDMs, k = 3's share of z's orbital part
+//! at a state average's root (`docs/casscf_cubic.md`, "A state average's
+//! root"), as [`super::explicit::Tenants::rotated`] is the explicit pass's.
+//! Every input but F and F\[I^(z)\] moves with the orbitals alone: S^x
+//! and h through C, and L, h^(z) and W^z as `Xᵀ · X` on each `n_mo²`
+//! block, X = 1 + tK, their AO objects being fixed; F and F\[I^(z)\]
+//! move by the caller's derivatives F′ and F\[I^(z)\]′, as `F + t F′`.
+//! The pieces are then a polynomial of degree at most 10 in t (`thrice`'s
+//! τ^x, L and τ^y of degree two each and Z^z of four), and the derivative
+//! is the central stencil over t = ±h, …, ±5h, exact through degree 10,
+//! of [`Tenants::build`] at inputs moved on gpu0: no integral is formed
+//! again. h = 0.2 / ‖K‖_F keeps ‖5 h K‖ ≤ 1, so the stencil's rounding is
+//! about ten times a build's, relative to the derivative.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -63,6 +81,15 @@ use crate::{OP_N, OP_T, home};
 
 /// The GPU the pieces run on.
 const GPU0: usize = 0;
+/// The central stencil's weights, `f′(0) = Σ_k c_k (f(kh) − f(−kh)) / h`
+/// at k = 1, …, 5: exact through degree 10.
+const STENCIL: [f64; 5] = [
+    5.0 / 6.0,
+    -5.0 / 21.0,
+    5.0 / 84.0,
+    -5.0 / 504.0,
+    1.0 / 1260.0,
+];
 
 /// What the tenants are laid out for: `n_ao`, `n_mo`, the core and active
 /// orbitals, `n_aux` and the atoms.
@@ -104,6 +131,37 @@ pub struct Spans {
     h_raw: Span<f64>,
     h_pair: Span<f64>,
     h_io: Span<f64>,
+    rotation: Option<RotationSpans>,
+}
+
+/// [`Tenants::rotated`]'s own spans past [`Spans::new`]'s.
+struct RotationSpans {
+    eye: Span<f64>,
+    x: Span<f64>,
+    c: Span<f64>,
+    fock: Span<f64>,
+    factor: Span<f64>,
+    work: Span<f64>,
+    h_x: Span<f64>,
+    w_x: Span<f64>,
+    h_kappa: Span<f64>,
+    h_fock_x: Span<f64>,
+    h_pieces: Span<f64>,
+}
+
+/// [`RotationSpans`] carved.
+struct Rotation<'a> {
+    eye: DeviceScratch<'a, f64>,
+    x: DeviceScratch<'a, f64>,
+    c: DeviceScratch<'a, f64>,
+    fock: DeviceScratch<'a, f64>,
+    factor: DeviceScratch<'a, f64>,
+    work: DeviceScratch<'a, f64>,
+    h_x: DeviceScratch<'a, f64>,
+    w_x: DeviceScratch<'a, f64>,
+    h_kappa: Option<PinnedScratch<'a, f64>>,
+    h_fock_x: PinnedScratch<'a, f64>,
+    h_pieces: PinnedScratch<'a, f64>,
 }
 
 impl Spans {
@@ -153,11 +211,36 @@ impl Spans {
             h_raw: pinned.span(o4),
             h_pair: pinned.span(n3 * n3),
             h_io: pinned.span((n * n).max(m * m).max(n3 * n3).max(oo + o4)),
+            rotation: None,
         }
     }
 
+    /// [`Tenants::rotated`]'s own tenants past these in `device` and
+    /// `pinned`, the layouts [`Spans::new`] was given (the module's "What
+    /// it holds"). [`Tenants::build`] is the same in either.
+    #[must_use]
+    pub fn with_rotation(mut self, (device, pinned): (&mut Layout, &mut Layout)) -> Spans {
+        let Shape { n, m, q, atoms, .. } = self.shape;
+        let (mm, n3) = (m * m, 3 * atoms);
+        self.rotation = Some(RotationSpans {
+            eye: device.span(mm),
+            x: device.span(mm),
+            c: device.span(n * m),
+            fock: device.span(mm),
+            factor: device.span(q * mm),
+            work: device.span(q * mm),
+            h_x: device.span(n3 * mm),
+            w_x: device.span(n3 * q * mm),
+            h_kappa: pinned.span(mm),
+            h_fock_x: pinned.span(n3 * mm),
+            h_pieces: pinned.span(5 * n3.pow(3)),
+        });
+        self
+    }
+
     /// The tenants carved from `scratch`, once for the body:
-    /// [`Tenants::build`] runs in them as often as it is called.
+    /// [`Tenants::build`] and [`Tenants::rotated`] run in them as often as
+    /// they are called.
     ///
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
@@ -191,6 +274,19 @@ impl Spans {
             h_raw: scratch.pinned(GPU0, self.h_raw),
             h_pair: scratch.pinned(GPU0, self.h_pair),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
+            rotation: self.rotation.map(|r| Rotation {
+                eye: dev(r.eye),
+                x: dev(r.x),
+                c: dev(r.c),
+                fock: dev(r.fock),
+                factor: dev(r.factor),
+                work: dev(r.work),
+                h_x: dev(r.h_x),
+                w_x: dev(r.w_x),
+                h_kappa: Some(scratch.pinned(GPU0, r.h_kappa)),
+                h_fock_x: scratch.pinned(GPU0, r.h_fock_x),
+                h_pieces: scratch.pinned(GPU0, r.h_pieces),
+            }),
         }
     }
 }
@@ -224,6 +320,7 @@ pub struct Tenants<'a> {
     h_pair: PinnedScratch<'a, f64>,
     /// The end every copy takes and gives back.
     h_io: Option<PinnedScratch<'a, f64>>,
+    rotation: Option<Rotation<'a>>,
 }
 
 /// Where [`Tenants::build`] leaves its pieces, on the host: the caller's
@@ -357,6 +454,42 @@ fn turned(
     gpu.gemm_strided_batched(
         OP_N, OP_N, q, o, m, -0.5, x, q, qm, s, m, 0, 0.0, y, q, qo, m,
     )
+}
+
+/// `to = Xᵀ from X` on each of `blocks` blocks `(Q, p, r)` at `Q + q (p
+/// + n_mo r)`, `q n_mo²` each, through `work`, one block.
+fn congruence(
+    gpu: &GpuResources,
+    (q, m, blocks): (i32, i32, usize),
+    (x, from): (&Part<'_, f64>, &Part<'_, f64>),
+    work: &mut PartMut<'_, f64>,
+    to: &mut PartMut<'_, f64>,
+) -> Status {
+    let (qm, len) = (q * m, (q * m * m) as usize);
+    for b in 0..blocks {
+        let block = part(from, b * len, len);
+        gpu.gemm(OP_N, OP_N, qm, m, m, 1.0, &block, qm, x, m, 0.0, work, qm)?;
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            q,
+            m,
+            m,
+            1.0,
+            &part(work, 0, len),
+            q,
+            i64::from(qm),
+            x,
+            m,
+            0,
+            0.0,
+            &mut part_mut(to, b * len, len),
+            q,
+            i64::from(qm),
+            m,
+        )?;
+    }
+    Ok(())
 }
 
 impl Tenants<'_> {
@@ -807,6 +940,194 @@ impl Tenants<'_> {
         splits(into.thrice, n3);
         splits(into.twice_first, n3);
         *h_io = Some(io);
+        Ok(())
+    }
+
+    /// The pieces' derivative along C → C (1 + ε K) into `into` (the
+    /// module's "The rotation"), every argument [`Self::build`]'s at the
+    /// point but `kappa`, K, `n_mo²` on gpu0 (column-major, C's columns),
+    /// `fock_k` F′, `n_mo²` on gpu0, and `fock_x_k` F\[I^(z)\]′ of every
+    /// coordinate, `3 n_atom n_mo²` on the host: the derivatives along K of
+    /// F and F\[I^(z)\] at the same RDMs. L, h^(z) and W^z are moved here.
+    ///
+    /// # Errors
+    /// An enqueue's, a launch's or a read's failure.
+    ///
+    /// # Panics
+    /// If the spans were laid out without [`Spans::with_rotation`]. If an
+    /// earlier call failed partway, which took a host end of the tenants
+    /// with it.
+    #[debug_requires(
+        eq!(self.shape.n, basis.nao_sphe() as usize)
+            && eq!(self.shape.atoms, basis.natoms() as usize),
+        "the tenants were laid out for this basis"
+    )]
+    #[debug_requires(
+        fits_i32!((3 * self.shape.atoms * self.shape.q * self.shape.m).checked_mul(self.shape.m)),
+        "3 n_atom n_aux n_mo² is a 32-bit extent"
+    )]
+    #[debug_requires(
+        eq!(c.len(), self.shape.n * self.shape.m)
+            && eq!(kappa.len(), self.shape.m * self.shape.m)
+            && eq!(fock.len(), self.shape.m * self.shape.m)
+            && eq!(fock_k.len(), fock.len()),
+        "C is n_ao × n_mo, and K, F and F′ n_mo²"
+    )]
+    #[debug_requires(
+        eq!(fock_x.len(), 3 * self.shape.atoms * self.shape.m * self.shape.m)
+            && eq!(fock_x_k.len(), fock_x.len()),
+        "F[I^(z)] and its derivative are 3 n_atom n_mo²"
+    )]
+    #[debug_requires(
+        eq!(factor.len(), self.shape.q * self.shape.m * self.shape.m)
+            && eq!(h_x.len(), 3 * self.shape.atoms * self.shape.m * self.shape.m)
+            && eq!(w_x.len(), self.shape.q * h_x.len()),
+        "L is n_aux n_mo², h^(z) 3 n_atom n_mo² and W 3 n_atom n_aux n_mo²"
+    )]
+    #[debug_requires(
+        eq!(into.third.len(), (3 * self.shape.atoms).pow(3))
+            && eq!(into.fock_first.len(), (3 * self.shape.atoms).pow(3))
+            && eq!(into.twice_first.len(), (3 * self.shape.atoms).pow(3))
+            && eq!(into.twice_second.len(), (3 * self.shape.atoms).pow(3))
+            && eq!(into.thrice.len(), (3 * self.shape.atoms).pow(3)),
+        "each piece is (3 n_atom)³"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the point and its rotation, the density, the integrals and the pieces"
+    )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the inputs at each t, then the build"
+    )]
+    #[track_caller]
+    pub fn rotated(
+        &mut self,
+        basis: &BasisSet,
+        held: &mut Held<'_>,
+        (c, kappa): (Part<'_, f64>, Part<'_, f64>),
+        (fock, fock_k): (Part<'_, f64>, Part<'_, f64>),
+        rdms: (&[f64], &[f64], f64),
+        (s_x, fock_x, fock_x_k): (&[f64], &[f64], &[f64]),
+        (factor, h, h_x, w_x): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        into: Connection<'_>,
+    ) -> Status {
+        let Shape { n, m, q, atoms, .. } = self.shape;
+        let (n3, mm) = (3 * atoms, m * m);
+        let n33 = n3.pow(3);
+        let (ni, mi, qi) = (n as i32, m as i32, q as i32);
+        let mut rotation = self
+            .rotation
+            .take()
+            .expect("the spans were laid out with the rotation");
+        let Rotation {
+            eye,
+            x,
+            c: c_t,
+            fock: fock_t,
+            factor: factor_t,
+            work,
+            h_x: h_x_t,
+            w_x: w_x_t,
+            h_kappa,
+            h_fock_x,
+            h_pieces,
+        } = &mut rotation;
+        let (mut eye, mut x, mut c_t, mut fock_t) =
+            (whole(eye), whole(x), whole(c_t), whole(fock_t));
+        let (mut factor_t, mut work) = (whole(factor_t), whole(work));
+        let (mut h_x_t, mut w_x_t) = (whole(h_x_t), whole(w_x_t));
+        let Connection {
+            third,
+            fock_first,
+            twice_first,
+            twice_second,
+            thrice,
+        } = into;
+        let mut outs = [third, fock_first, twice_first, twice_second, thrice];
+        for out in &mut outs {
+            out.fill(0.0);
+        }
+
+        // 1. The identity up, K down, and the step h.
+        let step = {
+            let gpu = held.gpu(GPU0);
+            let mut k = home(h_kappa, "K's");
+            k.fill(0.0);
+            for p in 0..m {
+                k[p * (m + 1)] = 1.0;
+            }
+            k = turn_read!(gpu.stream().upload(&mut eye, k)?)?;
+            k = turn_read!(gpu.stream().download(k, &kappa)?)?;
+            let norm = k[..mm].iter().map(|v| v * v).sum::<f64>().sqrt();
+            *h_kappa = Some(k);
+            if norm > 0.0 { 0.2 / norm } else { 1.0 }
+        };
+
+        // 2. At each t, X = 1 + tK, the inputs moved there, and the build.
+        for (k, weight) in (1..).zip(STENCIL) {
+            for sign in [1.0, -1.0] {
+                let t = sign * f64::from(k) * step;
+                {
+                    let gpu = held.gpu(GPU0);
+                    gpu.geam(OP_N, OP_N, mi, mi, t, &kappa, mi, 1.0, &eye, mi, &mut x, mi)?;
+                    gpu.gemm(
+                        OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &x, mi, 0.0, &mut c_t, ni,
+                    )?;
+                    gpu.geam(
+                        OP_N,
+                        OP_N,
+                        mi,
+                        mi,
+                        1.0,
+                        &fock,
+                        mi,
+                        t,
+                        &fock_k,
+                        mi,
+                        &mut fock_t,
+                        mi,
+                    )?;
+                    let xp = part(&x, 0, mm);
+                    congruence(gpu, (qi, mi, 1), (&xp, &factor), &mut work, &mut factor_t)?;
+                    congruence(gpu, (1, mi, n3), (&xp, &h_x), &mut work, &mut h_x_t)?;
+                    congruence(gpu, (qi, mi, n3), (&xp, &w_x), &mut work, &mut w_x_t)?;
+                }
+                for ((f, f0), fk) in h_fock_x.iter_mut().zip(fock_x).zip(fock_x_k) {
+                    *f = f0 + t * fk;
+                }
+                let mut parts = h_pieces.chunks_exact_mut(n33);
+                let mut piece = || parts.next().unwrap_or_default();
+                let (p0, p1, p2, p3, p4) = (piece(), piece(), piece(), piece(), piece());
+                self.build(
+                    basis,
+                    held,
+                    (part(&c_t, 0, n * m), part(&fock_t, 0, mm)),
+                    rdms,
+                    (s_x, &h_fock_x[..n3 * mm]),
+                    (
+                        part(&factor_t, 0, q * mm),
+                        h,
+                        part(&h_x_t, 0, n3 * mm),
+                        part(&w_x_t, 0, n3 * q * mm),
+                    ),
+                    Connection {
+                        third: p0,
+                        fock_first: p1,
+                        twice_first: p2,
+                        twice_second: p3,
+                        thrice: p4,
+                    },
+                )?;
+                let scale = sign * weight / step;
+                for (out, piece) in outs.iter_mut().zip(h_pieces.chunks_exact(n33)) {
+                    for (o, p) in out.iter_mut().zip(piece) {
+                        *o += scale * p;
+                    }
+                }
+            }
+        }
+        self.rotation = Some(rotation);
         Ok(())
     }
 }
