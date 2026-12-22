@@ -10,7 +10,7 @@ answer live in seven documents of their own, cited rather than restated:
 
 | Document | Owns |
 |---|---|
-| [`programming_model.md`](programming_model.md) | Steps, the MainBus and the step DAG on rustflow, the `EriManager`, the vocabulary, threads and capabilities |
+| [`programming_model.md`](programming_model.md) | Steps, the MainBus and the step DAG on rustflow, the `EriManager`, threads and capabilities |
 | [`memory.md`](memory.md) | The budget, caps and margins, step scratch, finish, batching |
 | [`gpu_layer.md`](gpu_layer.md) | The C ABI between Rust and the kernels: the launch wrapper, the workspace query, statuses, shared types, the build; the runtime: streams, events, copies and their `Pending`s, a GPU's handles under its lock |
 | [`testing.md`](testing.md) | Contracts, tiers and levels, what runs when, selection, redundancy, regression, fuzzing, sanitizers |
@@ -47,6 +47,7 @@ own, kept for what spans its pieces:
 A method's page also holds its steps and what each holds, its config and
 its bars. [`crates.md`](crates.md) and [`build.md`](build.md) are
 reference, not design, and the root `README.md` is the front page.
+[`glossary.md`](glossary.md) is the tree's words, one a concept.
 
 ## Where a design lives
 

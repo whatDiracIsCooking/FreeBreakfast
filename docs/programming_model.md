@@ -199,40 +199,7 @@ The chain's measurements are in [`measured/df_rhf.md`](measured/df_rhf.md).
 
 ### Vocabulary
 
-Each word below means one thing in the step layer's sections of these
-documents.
-
-Every other word is defined where it lives: a step's in
-[`step.md`](step.md) and `fb_core_gpu::flow`'s items, the budget's in
-[`memory.md`](memory.md), "Words", a GPU's in
-`fb_core_gpu::device::GpuResources` and [`gpu_layer.md`](gpu_layer.md),
-"The runtime", the ERI's in `fb_integrals::df_eri::EriManager`.
-
-**The calculation**
-
-| Word | Means |
-|---|---|
-| **inner task** | A unit of a step's own work inside its body: one GPU's thread of a fan-out, one turn of its loop. Plain code, not a rustflow task, and not a step |
-| **slot** | A step's `RwLock<Option<Output>>` on the MainBus. Used only in this sense |
-
-**Memory**
-
-| Word | Means |
-|---|---|
-| **column** | Where bytes are counted: **device** (a GPU's memory), **pinned** (page-locked host memory) or **heap** (ordinary host memory), each a column of the budget table. Never a kind: `Kind` is the two kinds of scratch alone ([`memory.md`](memory.md), "Words") |
-| **slab** | One of the ERI tensors, B, G or X, and nothing else. A heap buffer is a `HeapBuf`, and finish packs scratch into scratch pools |
-| **scratch**, **tenant** | One typed piece carved by a `Span` of a layout: of a step's lease, scratch (`DeviceScratch`, `PinnedScratch`); of an `Output`'s buffer, a tenant (`DeviceTenant`, `PinnedTenant`). Never called a part: a part is a borrowed run of a device slice (`Part`, `PartMut`) |
-| **sum, fold** | For a calculation: every buffer alive at once (sum), and the peak with bytes reused perfectly (fold) |
-
-**Density fitting**
-
-| Word | Means |
-|---|---|
-| **aux basis** | The basis density fitting expands in, `[eri] aux_basis`, whose functions P index the metric (P\|Q) and B's rows: the aux functions, shells and primitives. Its partner is the **orbital basis**, `[basis] name`, whose functions are the AOs. "Fitted" is said of B and "the fit" of the solve, never of the basis |
-| **pair column** | One orbital shell-pair function index μν of B, in spherical functions. Not used bare |
-| **J/K pass** | One sweep over all of B building J and K for a set of densities |
-| **records** | Per-primitive input data a kernel reads: centre, exponent, weighted coefficient |
-| **work list** | Indices, one entry per unit of kernel work. `cells` is one of them, by name |
+The tree's words are [`glossary.md`](glossary.md).
 
 ## CPU workers
 
