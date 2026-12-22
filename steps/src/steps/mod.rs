@@ -39,7 +39,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, LockId, ManagerId, staging, triangle_len};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, LockId, ManagerId, staging, triangle_len};
 use fb_core_gpu::device::wwr_blas_operation;
 use fb_core_gpu::flow::Step;
 use serde::de::DeserializeOwned;
@@ -95,7 +95,7 @@ pub(crate) fn host_copy<S: Step<MainBus>>(
     shared: &Shared,
     budget: &Budget<'_>,
     len: usize,
-) -> Option<HeapSlab<f64>> {
+) -> Option<HeapBuf<f64>> {
     shared.config.writes(S::NAME).then(|| budget.heap(len))
 }
 

@@ -5,7 +5,7 @@
 //! `ccsd/buffers.rs` (#3645).
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Lease, PinnedScratch};
+use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Lease, PinnedScratch};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, part, part_mut, split_at_mut,
 };
@@ -23,19 +23,19 @@ use crate::ccsd::Vv;
 /// slab is empty where one GPU holds it ([`Phases::held`]).
 pub struct Work {
     /// `B̃_oo`'s slab.
-    pub oo: HeapSlab<f64>,
+    pub oo: HeapBuf<f64>,
     /// `B̃_vo`'s slab.
-    pub vo: HeapSlab<f64>,
+    pub vo: HeapBuf<f64>,
     /// `B_ov`'s slab, undressed.
-    pub ov: HeapSlab<f64>,
+    pub ov: HeapBuf<f64>,
     /// `B̃_vv`'s slab.
-    pub vv: HeapSlab<f64>,
+    pub vv: HeapBuf<f64>,
     /// The dress batches' shares of F̃.
-    pub shares: HeapSlab<f64>,
+    pub shares: HeapBuf<f64>,
     /// F̃, `n_mo × n_mo` row-major.
-    pub fock: HeapSlab<f64>,
+    pub fock: HeapBuf<f64>,
     /// The ladder's slices of every GPU but gpu0.
-    pub slices: HeapSlab<f64>,
+    pub slices: HeapBuf<f64>,
 }
 
 impl Work {

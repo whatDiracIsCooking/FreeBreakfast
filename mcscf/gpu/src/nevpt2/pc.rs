@@ -1103,7 +1103,7 @@ where
         // (#4349).
         #[allow(
             clippy::disallowed_methods,
-            reason = "the ket's amplitudes, held whole until #4349 decides between a HeapSlab and batches; sized once, not doubled"
+            reason = "the ket's amplitudes, held whole until #4349 decides between a HeapBuf and batches; sized once, not doubled"
         )]
         let mut g = match &ket {
             Ket::Own(_) => Vec::with_capacity(tuples(class, counts, extent) * m),

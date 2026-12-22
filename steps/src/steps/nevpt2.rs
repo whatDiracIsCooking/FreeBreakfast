@@ -19,7 +19,7 @@ pub mod response;
 mod tenants;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -77,16 +77,16 @@ pub struct Nevpt2Output {
     /// The frozen core orbitals, `[nevpt2] frozen_core` resolved.
     frozen: usize,
     /// Root r's reference energy, the CASSCF's.
-    references: HeapSlab<f64>,
+    references: HeapBuf<f64>,
     /// Root r's correlation energy, the eight classes' sum.
-    correlation: HeapSlab<f64>,
+    correlation: HeapBuf<f64>,
     /// Root r's class k's energy at `8 r + k`, in
     /// [`Class::ALL`](fb_mcscf::nevpt2::sc::Class::ALL)'s order.
-    classes: HeapSlab<f64>,
+    classes: HeapBuf<f64>,
     /// SC's norms, in `classes`' layout; 0 under PC.
-    norms: HeapSlab<f64>,
+    norms: HeapBuf<f64>,
     /// PC's dropped counts, in `classes`' layout; 0 under SC.
-    dropped: HeapSlab<u64>,
+    dropped: HeapBuf<u64>,
     /// With `quasi_degenerate`, H_eff and its spectrum.
     qd: Option<Qd>,
 }
@@ -94,11 +94,11 @@ pub struct Nevpt2Output {
 /// QD-NEVPT2's answer over n roots, on the heap.
 struct Qd {
     /// H_eff, `n × n` row-major.
-    heff: HeapSlab<f64>,
+    heff: HeapBuf<f64>,
     /// Its eigenvalues, ascending.
-    eigenvalues: HeapSlab<f64>,
+    eigenvalues: HeapBuf<f64>,
     /// Its eigenvectors, column k at `k n`.
-    eigenvectors: HeapSlab<f64>,
+    eigenvectors: HeapBuf<f64>,
 }
 
 impl Nevpt2Output {

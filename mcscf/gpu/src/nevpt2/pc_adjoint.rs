@@ -116,12 +116,12 @@
 //! U (`d × m`), V, M and M_Δ (`d × d` at most, `m ≤ d`) are a report's
 //! d²-sized fields, 2 MiB each at n_act = 8 (d = 512), past the
 //! allocation record a step's body is held to, and large host data is a
-//! `HeapSlab` (`docs/memory.md`, "Heap given back"). They are [`Held`]'s type
+//! `HeapBuf` (`docs/memory.md`, "Heap given back"). They are [`Held`]'s type
 //! parameter: a `Vec` by default, what [`class_energy_walk`] and
 //! [`class_couplings_walk`] report, or [`Pooled`], what
 //! [`class_couplings_walk_pooled`] reports, each field on a slab of a
 //! [`HeldPool`] and back in it when the field drops. The slabs are
-//! `HeapSlab`s a step's `mem_budget` made through its `Budget`, the heap
+//! `HeapBuf`s a step's `mem_budget` made through its `Budget`, the heap
 //! kind ("The budget" there), owned by its `Output` and lent
 //! to its body, so a report allocates nothing past the record and a
 //! replay reuses the same slabs. Either reads as `[f64]`. A fixed walk
@@ -191,7 +191,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{HeapSlab, widest};
+use fb_core_gpu::budget::{HeapBuf, widest};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut, syevd_lwork,
@@ -718,12 +718,12 @@ impl<B: HeldField> Held<B> {
 /// assert_eq!(pool.free(), 4);
 /// ```
 #[derive(Clone)]
-pub struct HeldPool(Arc<Mutex<Vec<HeapSlab<f64>>>>);
+pub struct HeldPool(Arc<Mutex<Vec<HeapBuf<f64>>>>);
 
 impl HeldPool {
     /// The pool of `slabs`.
     #[must_use]
-    pub fn new(slabs: Vec<HeapSlab<f64>>) -> HeldPool {
+    pub fn new(slabs: Vec<HeapBuf<f64>>) -> HeldPool {
         HeldPool(Arc::new(Mutex::new(slabs)))
     }
 
@@ -765,7 +765,7 @@ impl HeldPool {
 /// `len` doubles, back in the pool when it drops.
 #[derive(Default)]
 pub struct Pooled {
-    slab: Option<HeapSlab<f64>>,
+    slab: Option<HeapBuf<f64>>,
     len: usize,
     home: Option<HeldPool>,
 }

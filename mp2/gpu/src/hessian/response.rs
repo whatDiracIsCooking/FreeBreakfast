@@ -9,7 +9,7 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapSlab, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -71,22 +71,22 @@ pub struct ResponseInputs<'a> {
 /// The response part's host buffers, charged by a caller's `mem_budget`.
 pub struct ResponseBuffers {
     /// The eight terms, `8 × 3 n_atom × 3 n_atom`.
-    pub terms: HeapSlab<f64>,
+    pub terms: HeapBuf<f64>,
     /// The field's terms, `8 × (3 n_atom + 3) × 3`.
-    pub field_terms: HeapSlab<f64>,
+    pub field_terms: HeapBuf<f64>,
     /// U^x, `U^x D̄`, `U^x W`, `U^x P` and `G(P) U^x`, `n_mo² × (3 n_atom +
     /// 3)` each, the field's three columns last; Zns^x and `G^[x](P)`,
     /// `n_mo² × 3 n_atom` each.
-    pub stacks: [HeapSlab<f64>; 7],
+    pub stacks: [HeapBuf<f64>; 7],
     /// F̃^x's active and virtual blocks, `(n_act² + n_vir²) × (3 n_atom +
     /// 3)`.
-    pub fock: HeapSlab<f64>,
+    pub fock: HeapBuf<f64>,
     /// `L⁻ᵀ Γ`, `n_aux n_act n_vir`.
-    pub c_gamma: HeapSlab<f64>,
+    pub c_gamma: HeapBuf<f64>,
     /// The fit's partner of zeros.
-    pub zeros: HeapSlab<f64>,
+    pub zeros: HeapBuf<f64>,
     /// The fit's weight, unread.
-    pub omega: HeapSlab<f64>,
+    pub omega: HeapBuf<f64>,
 }
 
 /// The DF-MP2 Hessian's response part (`docs/mp2_hessian.md`, "The

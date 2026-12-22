@@ -7,7 +7,7 @@
 //! `response_residuals`; in a module of its own beside the weights' solves.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, PinnedScratch};
+use fb_core_gpu::budget::{Budget, HeapBuf, PinnedScratch};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -34,8 +34,8 @@ const ROOTS: [&str; 4] = [
 /// What the step keeps, on the heap: [`Nevpt2ResponseOutput::roots`]'
 /// slabs and [`Nevpt2ResponseOutput::weight_terms`]'.
 pub(in crate::steps::nevpt2::response) struct Kept {
-    roots: [HeapSlab<f64>; 4],
-    weights: [HeapSlab<f64>; 4],
+    roots: [HeapBuf<f64>; 4],
+    weights: [HeapBuf<f64>; 4],
 }
 
 impl Kept {

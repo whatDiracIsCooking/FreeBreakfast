@@ -22,7 +22,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_mcscf::nevpt2::nac::coupling;
@@ -57,13 +57,13 @@ use crate::steps::{Entry, StepKind, aux_basis};
 /// `nac.json` records.
 pub struct Nevpt2NacRecord {
     /// With `pieces` h_PQ, d^CAS and d^PT2, `3 n_atom` each; else empty.
-    pieces: HeapSlab<f64>,
-    eigenvalues: HeapSlab<f64>,
-    eigenvectors: HeapSlab<f64>,
+    pieces: HeapBuf<f64>,
+    eigenvalues: HeapBuf<f64>,
+    eigenvectors: HeapBuf<f64>,
     /// With dynamic weights the converged weights, and h_PQ's mix then
     /// d^CAS's and d^PT2's u, a root each; else empty.
-    weights: HeapSlab<f64>,
-    mix: HeapSlab<f64>,
+    weights: HeapBuf<f64>,
+    mix: HeapBuf<f64>,
     record: Scalars,
 }
 

@@ -17,7 +17,7 @@
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::budget::{DeviceBuf, HeapSlab};
+use fb_core_gpu::budget::{DeviceBuf, HeapBuf};
 use fb_mcscf::nevpt2::sc::Class;
 use fb_mcscf::orbital_pairs::Pairs;
 use serde::{Deserialize, Serialize};
@@ -51,20 +51,20 @@ pub struct Nevpt2ResponseOutput {
     /// z in every root's full layout, side by side, on gpu0.
     pub(super) z_c: DeviceBuf<f64>,
     /// z^c, `n_mo × n_mo` column-major, symmetric.
-    pub(in crate::steps::nevpt2) zc: HeapSlab<f64>,
+    pub(in crate::steps::nevpt2) zc: HeapBuf<f64>,
     /// h̄, `n_mo²`; Λ, `n_aux n_mo²` in B's `[p][q][Q]`; X, `n_mo²`
     /// column-major: E_corr + Φ's, on the host, the derivative pass's
     /// extra MO adjoint.
-    pub(super) h_bar: HeapSlab<f64>,
-    pub(super) lambda: HeapSlab<f64>,
-    pub(super) x: HeapSlab<f64>,
+    pub(super) h_bar: HeapBuf<f64>,
+    pub(super) lambda: HeapBuf<f64>,
+    pub(super) x: HeapBuf<f64>,
     /// Each class's energy, [`Class::ALL`]'s order.
-    pub(super) classes: HeapSlab<f64>,
+    pub(super) classes: HeapBuf<f64>,
     /// PC's dropped counts, 0 under SC.
-    pub(super) dropped: HeapSlab<u64>,
+    pub(super) dropped: HeapBuf<u64>,
     pub(super) report: Report,
     /// Each root's Z-vector's residual with dynamic weights, else empty.
-    pub(super) residuals: HeapSlab<f64>,
+    pub(super) residuals: HeapBuf<f64>,
     /// Of a QD state, what the pass takes beside the one root's; none at
     /// one root.
     pub(super) qd: Option<Qd>,

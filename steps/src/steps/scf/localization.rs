@@ -88,7 +88,7 @@
 //! | [`LocalizationStep`] | gpu0 | gpu0 | `C_local` (`n_ao × n_alpha`) and its columns' `⟨i\|F\|i⟩` on the host, where the step writes the SCF's virtuals and their ε after them, `L` before and after and the sweeps, summed over the blocks; under `livvo`, the LIVVOs' same, each canonical virtual's `t_val` and each LIVVO's populations by atom and l ([`Livvo`]) | under `"ibo"` or `livvo`, first, the IAOs' ([`iao`]); then each block's: `W`, the population tensor and U with their pongs, the angles, the tables, G and T; their pinned ends; under `livvo`, last, the VVOs', P's and G's eigensolves, `[V'; V'_IAO]` and their block's over `n_ao + m` rows, with Y's and the sorted `[L; L_IAO]`'s pinned ends ([`livvo`]) |
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, LockId};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId};
 use fb_core_gpu::device::syevd_lwork;
 use fb_core_gpu::device::{GpuResources, PartMut, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
@@ -118,8 +118,8 @@ pub struct LocalizationStep;
 
 /// The localized orbitals and what the loop measured.
 pub struct LocalizationOutput {
-    c_host: HeapSlab<f64>,
-    energies: HeapSlab<f64>,
+    c_host: HeapBuf<f64>,
+    energies: HeapBuf<f64>,
     before: f64,
     after: f64,
     sweeps: usize,
@@ -492,14 +492,14 @@ pub(crate) mod tests {
     /// The probe's result.
     pub(crate) struct ProbeOutput {
         s: DeviceBuf<f64>,
-        c_host: HeapSlab<f64>,
+        c_host: HeapBuf<f64>,
         info: Option<BlockInfo>,
         minimal: Option<Minimal>,
         /// `C_IAO` of the fixture's C, `m_min × m`.
-        c_iao: HeapSlab<f64>,
+        c_iao: HeapBuf<f64>,
         /// Under `livvo`, the LIVVOs, and the IAOs, `n × m_min`.
         livvo: Option<Box<Livvo>>,
-        iao: HeapSlab<f64>,
+        iao: HeapBuf<f64>,
     }
 
     /// The probe's layout, the step's order: the IAOs' tenants under "ibo"

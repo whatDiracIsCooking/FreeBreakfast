@@ -695,7 +695,7 @@ documents.
 | **flag** | The shared over-budget flag: set by the first over-cap charge, read by the final node |
 | **budget table** | One row per step and kind, plus the packed scratch, the lower bound, the handle workspace and the caps. Logged every run, printed whole on a refusal |
 | **step scratch** | Memory a step uses during its body and nothing reads afterwards |
-| **slab** | One allocation of one kind on one GPU (or the host): a `HeapSlab<T>`, an `Output`'s buffer, or the scratch slab the final node packs |
+| **slab** | One allocation of one kind on one GPU (or the host): a `HeapBuf<T>`, an `Output`'s buffer, or the scratch slab the final node packs |
 | **region** | One step's part of the scratch slab, at an offset fixed by the final node |
 | **layout** | A step's function from `Dims` and its options to the offsets of its **tenants**, the pieces its region holds |
 | **tenant** | One typed piece a region or an `Output`'s buffer holds, carved by a `Span` of a layout. Its type is named by kind, then home: a lease's are `DeviceScratch` and `PinnedScratch`, an `Output` buffer's `DeviceTenant` and `PinnedTenant`. Never called a part: a part is a borrowed run of a device slice (`Part`, `PartMut`) |

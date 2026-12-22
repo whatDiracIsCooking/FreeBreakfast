@@ -5,7 +5,7 @@
 # (docs/memory.md, "The budget"). doc_check's lint_config.rs keeps it a
 # superset of both.
 disallowed-macros = [
-  { path = "std::vec", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
 ]
 disallowed-methods = [
   { path = "std::thread::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
@@ -30,10 +30,10 @@ disallowed-methods = [
   { path = "wwr_sys::wwr_malloc_array", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
   { path = "wwr_sys::wwr_host_alloc", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
   { path = "wwr_sys::wwr_host_register", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::with_capacity", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::reserve", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::reserve_exact", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::resize", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::extend_from_slice", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::string::String::with_capacity", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::with_capacity", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::reserve", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::reserve_exact", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::resize", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::extend_from_slice", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::string::String::with_capacity", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
 ]

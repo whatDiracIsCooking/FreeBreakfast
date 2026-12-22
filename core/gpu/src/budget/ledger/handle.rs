@@ -8,9 +8,9 @@ use std::sync::atomic::Ordering;
 use contracts::{debug_requires, requires};
 use fb_core::{le, lt};
 
-use crate::budget::buffers::{DeviceBuf, HeapSlab, PinnedBuf, Plain};
+use crate::budget::buffers::{DeviceBuf, HeapBuf, PinnedBuf, Plain};
 use crate::budget::ledger::{Column, Give, Ledger, Past, Remainder, Row, locked};
-use crate::budget::raw::{give_back, huge_pages};
+use crate::budget::raw::{huge_pages, release_pages};
 use crate::budget::{ALIGN, Demand, Kind, LockId};
 use crate::flow::Request;
 
@@ -142,13 +142,13 @@ impl Budget<'_> {
         le!(len, isize::MAX as usize / size_of::<T>().max(1)),
         "the slab's bytes fit an allocation"
     )]
-    pub fn heap<T: Copy + Default>(&self, len: usize) -> HeapSlab<T> {
+    pub fn heap<T: Copy + Default>(&self, len: usize) -> HeapBuf<T> {
         let size = len * size_of::<T>();
         if !self.ledger.charge(self.step, Column::Heap, size as u64) {
-            return HeapSlab(Box::default());
+            return HeapBuf(Box::default());
         }
         self.ledger.allocations.fetch_add(1, Ordering::AcqRel);
-        HeapSlab(touched(len, 0))
+        HeapBuf(touched(len, 0))
     }
 
     /// `len` elements of host heap whose first rows a device holds, so the
@@ -198,7 +198,7 @@ impl Budget<'_> {
         &self,
         len: usize,
         (row, rows): (usize, usize),
-    ) -> HeapSlab<T> {
+    ) -> HeapBuf<T> {
         self.ledger.assert_open(self.step);
         locked(&self.ledger.pasts).push(Past {
             step: self.step,
@@ -210,7 +210,7 @@ impl Budget<'_> {
             make: made::<T>,
             slab: None,
         });
-        HeapSlab(Box::default())
+        HeapBuf(Box::default())
     }
 
     /// Declare `bytes` of step scratch on `gpu`: memory the step needs
@@ -365,7 +365,7 @@ impl Budget<'_> {
 
     /// Declare that the step's body gives `bytes` of the heap it charged
     /// back to the system once nothing reads them
-    /// ([`HeapSlab::give_back`]): a build's transient, whose home for the
+    /// ([`HeapBuf::release_pages`]): a build's transient, whose home for the
     /// calculation is elsewhere. Nothing is charged less: the bytes stay
     /// in the heap's sum and against the host cap, since the build holds
     /// them, so no plan is accepted for it. The final node decides how
@@ -442,7 +442,7 @@ impl Budget<'_> {
 fn touched<T: Copy + Default>(len: usize, from: usize) -> Box<[T]> {
     let mut slab = vec![T::default(); len].into_boxed_slice();
     #[cfg(any(test, feature = "test-support"))]
-    crate::budget::raw::live::made(crate::budget::raw::Mem::Host, size_of_val::<[T]>(&slab));
+    crate::budget::raw::live::made(crate::budget::raw::Mem::Heap, size_of_val::<[T]>(&slab));
     let held = &mut slab[from..];
     huge_pages(held.as_mut_ptr().cast(), size_of_val::<[T]>(held));
     let stride = (4096 / size_of::<T>().max(1)).max(1);
@@ -468,6 +468,6 @@ fn made<T: Plain + Default>(len: usize, placed: usize) -> Box<dyn Any + Send> {
     let first = &mut slab[..placed];
     // SAFETY: the slab's own leading elements, live, anonymous heap memory
     // nothing else reaches yet, and `T: Plain` holds zeros.
-    unsafe { give_back(first.as_mut_ptr().cast(), size_of_val::<[T]>(first)) };
-    Box::new(HeapSlab(slab))
+    unsafe { release_pages(first.as_mut_ptr().cast(), size_of_val::<[T]>(first)) };
+    Box::new(HeapBuf(slab))
 }

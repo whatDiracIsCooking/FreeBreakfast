@@ -39,7 +39,7 @@ use std::marker::PhantomData;
 use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, staging};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, staging};
 use fb_core_gpu::flow::{Held, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::r_moment::{components, moment_into};
@@ -99,7 +99,7 @@ pub struct MultipolesOutput {
     moments: Moments,
     /// Every order's moment matrices, `moment_matrices.npy`'s, under
     /// `[multipoles] moment_matrices`.
-    matrices: Option<HeapSlab<f64>>,
+    matrices: Option<HeapBuf<f64>>,
     /// Whether `matrices` are built, by the work or after a load: the
     /// file is held then alone, so the generic load passes it by.
     built: bool,
@@ -117,9 +117,9 @@ impl MultipolesOutput {
 /// [`components`]' order, of each part.
 pub struct Moments {
     max_order: usize,
-    electronic: HeapSlab<f64>,
-    nuclear: HeapSlab<f64>,
-    total: HeapSlab<f64>,
+    electronic: HeapBuf<f64>,
+    nuclear: HeapBuf<f64>,
+    total: HeapBuf<f64>,
 }
 
 impl Moments {

@@ -2,7 +2,7 @@
 //! "Its files"), in a module of their own beside the step.
 
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::budget::HeapSlab;
+use fb_core_gpu::budget::HeapBuf;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2EigenvectorResponseStep;
@@ -32,17 +32,17 @@ pub(super) const RECORD: &str = "nevpt2_eigenvector_response.json";
 /// against those), by [`fb_mcscf::nevpt2::hessian::eigenvector_response`].
 pub struct Nevpt2EigenvectorResponseOutput {
     /// Term (ii), `k × k` at `i + k j`, hartree/bohr², symmetric.
-    pub(super) term: HeapSlab<f64>,
+    pub(super) term: HeapBuf<f64>,
     /// h_PQ of every pair P < Q in row order, `k` a pair at `3 A + x`,
     /// hartree/bohr.
-    pub(super) couplings: HeapSlab<f64>,
+    pub(super) couplings: HeapBuf<f64>,
     /// dR_P, component r of coordinate i at `r + n i`, bohr⁻¹.
-    pub(super) dr: HeapSlab<f64>,
+    pub(super) dr: HeapBuf<f64>,
     /// H_eff's eigenvalues ascending and R, column Q at `Q n`.
-    pub(super) eigenvalues: HeapSlab<f64>,
-    pub(super) eigenvectors: HeapSlab<f64>,
+    pub(super) eigenvalues: HeapBuf<f64>,
+    pub(super) eigenvectors: HeapBuf<f64>,
     /// Each pair's Z-vector's unreduced residual.
-    pub(super) residuals: HeapSlab<f64>,
+    pub(super) residuals: HeapBuf<f64>,
     pub(super) scalars: Scalars,
 }
 

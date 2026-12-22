@@ -12,7 +12,7 @@
 //! `mp2_response_field.npy`, the field's, `8 × (3 n_atom + 3) × 3`.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::hessian::{self, ResponseBuffers};
@@ -115,9 +115,9 @@ pub struct Mp2HessianResponseOutput {
     /// The terms, the field's, the stacks the products read and the fit's
     /// buffers (`fb_mp2::hessian::ResponseBuffers`).
     b: ResponseBuffers,
-    total: HeapSlab<f64>,
+    total: HeapBuf<f64>,
     /// [`Mp2HessianResponseOutput::field`], the field's terms' sum.
-    field: HeapSlab<f64>,
+    field: HeapBuf<f64>,
     /// The run width of the two derivative calls.
     atoms: usize,
 }

@@ -20,7 +20,7 @@
 //! Fortran order.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use super::CcsdLambdaStep;
@@ -71,11 +71,11 @@ pub struct CcsdDensityStep;
 /// F^gᵀ` on the active-occupied and the virtual-virtual blocks, each zero
 /// only at the right Λ.
 pub struct CcsdDensityOutput {
-    d: HeapSlab<f64>,
-    g3: HeapSlab<f64>,
-    fg: HeapSlab<f64>,
-    x: HeapSlab<f64>,
-    rhs: HeapSlab<f64>,
+    d: HeapBuf<f64>,
+    g3: HeapBuf<f64>,
+    fg: HeapBuf<f64>,
+    x: HeapBuf<f64>,
+    rhs: HeapBuf<f64>,
     energy: f64,
     identity: f64,
     asymmetry: (f64, f64),

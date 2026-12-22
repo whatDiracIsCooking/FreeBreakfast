@@ -18,7 +18,7 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapSlab, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     ForkStream, GpuResources, Part, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode,
     wwr_blas_operation, wwr_blas_side_mode,
@@ -449,40 +449,40 @@ pub struct Inputs<'a> {
 /// batch's working slabs.
 pub struct Buffers {
     /// The part, `3 n_atom × 3 n_atom`, row x the perturbation's.
-    pub rows: HeapSlab<f64>,
+    pub rows: HeapBuf<f64>,
     /// P^(x)_ij, `n_act n_act × (3 n_atom + 3)`.
-    pub p_ij: HeapSlab<f64>,
+    pub p_ij: HeapBuf<f64>,
     /// P^(x)_ab, `n_vir n_vir × (3 n_atom + 3)`.
-    pub p_ab: HeapSlab<f64>,
+    pub p_ab: HeapBuf<f64>,
     /// The first-order Y, `n_mo (n_act + n_vir) × (3 n_atom + 3)`.
-    pub y: HeapSlab<f64>,
+    pub y: HeapBuf<f64>,
     /// The rotated stack, `n_mo n_vir × (3 n_atom + 3)`.
-    pub rotated: HeapSlab<f64>,
+    pub rotated: HeapBuf<f64>,
     /// A batch's `B̃^x`, then the R^x the phase leaves, `3 s n_aux n_act
     /// n_vir` each.
-    pub b_tilde: HeapSlab<f64>,
+    pub b_tilde: HeapBuf<f64>,
     /// A batch's R^x, then its `L⁻ᵀ Γ^(x)`.
-    pub gamma_x: HeapSlab<f64>,
+    pub gamma_x: HeapBuf<f64>,
     /// The phase's blocks' shares of P^(x).
-    pub shares: HeapSlab<f64>,
+    pub shares: HeapBuf<f64>,
     /// F̃^x's active blocks then its virtual blocks, a batch's.
-    pub fock: HeapSlab<f64>,
+    pub fock: HeapBuf<f64>,
     /// Γ^(x), then `L⁻ᵀ Γ^(x)`, `n_aux n_act n_vir`.
-    pub store: HeapSlab<f64>,
+    pub store: HeapBuf<f64>,
     /// The two rotations.
-    pub partner: HeapSlab<f64>,
+    pub partner: HeapBuf<f64>,
     /// Γ with its indices exchanged.
-    pub gamma_t: HeapSlab<f64>,
+    pub gamma_t: HeapBuf<f64>,
     /// Γ^(x) with its indices exchanged.
-    pub gamma_x_t: HeapSlab<f64>,
+    pub gamma_x_t: HeapBuf<f64>,
     /// A back-transform's Λ, `n_ao × n_vir` at most.
-    pub lambda: HeapSlab<f64>,
+    pub lambda: HeapBuf<f64>,
     /// Ω^(x), `n_aux²`.
-    pub omega: HeapSlab<f64>,
+    pub omega: HeapBuf<f64>,
     /// The Coulomb pair's vector, zeros.
-    pub zeros: HeapSlab<f64>,
+    pub zeros: HeapBuf<f64>,
     /// The pass's terms, a batch's.
-    pub term: HeapSlab<f64>,
+    pub term: HeapBuf<f64>,
 }
 
 /// The DF-MP2 Hessian's amplitudes' part (`docs/mp2_hessian.md`, "The

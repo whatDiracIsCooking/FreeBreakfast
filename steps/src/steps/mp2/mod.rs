@@ -17,7 +17,7 @@
 //!   takes the pair energies from `mp2_density`'s walk ([`Energy`]).
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab};
+use fb_core_gpu::budget::{Budget, HeapBuf};
 use fb_core_gpu::flow::Step;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -66,7 +66,7 @@ fn orbitals_of<S: Step<MainBus>>(shared: &Shared) -> Result<(usize, usize, usize
 /// their two sums, the SCF's energy and the frozen count, which `mp2`'s
 /// files hold, and the energy's report lines.
 pub(crate) struct Energy {
-    pairs: HeapSlab<f64>,
+    pairs: HeapBuf<f64>,
     opposite_spin: f64,
     same_spin: f64,
     scf: f64,

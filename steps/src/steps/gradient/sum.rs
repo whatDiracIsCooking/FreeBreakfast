@@ -19,7 +19,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_gradient::{sum, two_electron_term};
@@ -136,8 +136,8 @@ impl GradientHook for Ccsd {
 /// each where the method has it; of `Gradient<Casscf>`, the CASSCF's
 /// record in their place ([`CasscfGradientRecord`]).
 pub struct GradientOutput {
-    pub(crate) total: HeapSlab<f64>,
-    pub(crate) terms: Option<HeapSlab<f64>>,
+    pub(crate) total: HeapBuf<f64>,
+    pub(crate) terms: Option<HeapBuf<f64>>,
     pub(crate) residual: f64,
     pub(crate) lambda_update: Option<f64>,
     pub(crate) response_residual: Option<f64>,

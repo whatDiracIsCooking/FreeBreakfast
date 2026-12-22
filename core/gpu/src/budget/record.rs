@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// One allocation inside a watched body or `write` past this many bytes,
-/// 1 MiB, is large host data, which belongs in a `HeapSlab` on the bus:
+/// 1 MiB, is large host data, which belongs in a `HeapBuf` on the bus:
 /// small host scratch, a `Vec` that lives within a body, stays under it.
 pub const RECORD_THRESHOLD: usize = 1 << 20;
 

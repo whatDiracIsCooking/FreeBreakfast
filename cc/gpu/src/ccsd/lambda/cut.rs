@@ -6,7 +6,7 @@
 //! from `fb-steps`' `ccsd/gradient/lambda/cut.rs` (#3677).
 
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 use fb_recipes::diis::DiisRing;
 
 use super::LambdaPhase;
@@ -340,27 +340,27 @@ pub fn gpu0_of<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
 /// in the orbitals.
 pub struct Work {
     /// `B̃_oo`'s slab.
-    pub oo: HeapSlab<f64>,
+    pub oo: HeapBuf<f64>,
     /// `B̃_vo`'s slab.
-    pub vo: HeapSlab<f64>,
+    pub vo: HeapBuf<f64>,
     /// `B_ov`'s slab, undressed.
-    pub ov: HeapSlab<f64>,
+    pub ov: HeapBuf<f64>,
     /// `B̃_vv`'s slab.
-    pub vv: HeapSlab<f64>,
+    pub vv: HeapBuf<f64>,
     /// The dress batches' shares of F̃.
-    pub shares: HeapSlab<f64>,
+    pub shares: HeapBuf<f64>,
     /// F̃, `n_mo × n_mo` row-major.
-    pub fock: HeapSlab<f64>,
+    pub fock: HeapBuf<f64>,
     /// `B̃_vv` with its virtual indices exchanged.
-    pub exchanged: HeapSlab<f64>,
+    pub exchanged: HeapBuf<f64>,
     /// The ladder's slices of every GPU but gpu0.
-    pub slices: HeapSlab<f64>,
+    pub slices: HeapBuf<f64>,
     /// The density phase's ladder part of Γ̃3.
-    pub lad: HeapSlab<f64>,
+    pub lad: HeapBuf<f64>,
     /// The density phase's batches' g1 shares.
-    pub g1: HeapSlab<f64>,
+    pub g1: HeapBuf<f64>,
     /// h in the orbitals, `n_mo × n_mo`.
-    pub h: HeapSlab<f64>,
+    pub h: HeapBuf<f64>,
 }
 
 impl Work {

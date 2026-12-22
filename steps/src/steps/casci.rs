@@ -24,7 +24,7 @@ pub mod rasci;
 
 use fb_ci::strings::{Space as CiSpace, StringSet};
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::ras;
 
@@ -76,12 +76,12 @@ pub struct CasciStep;
 pub struct CasciOutput {
     space: Space,
     core_energy: f64,
-    energies: HeapSlab<f64>,
-    spin_squares: HeapSlab<f64>,
+    energies: HeapBuf<f64>,
+    spin_squares: HeapBuf<f64>,
     /// Root k's γ at `k ncas²`, `ncas × ncas`.
-    rdm1: HeapSlab<f64>,
+    rdm1: HeapBuf<f64>,
     /// Root k's natural occupations at `k ncas`, descending.
-    occupations: HeapSlab<f64>,
+    occupations: HeapBuf<f64>,
     iterations: usize,
     sets: (StringSet, StringSet),
     /// The restricted space's spec, and its space and extended space over

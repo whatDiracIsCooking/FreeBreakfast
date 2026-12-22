@@ -14,7 +14,7 @@
 //! `InvalidConfig` naming `[ccsd] mem_per_gpu` and the bytes.
 
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{Budget, DeviceScratch, HeapSlab, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 
 use super::GPU0;
 use crate::ccsd::dress::DressPhase;
@@ -242,18 +242,18 @@ pub fn tenants(cut: &Cut, p: &Phases) -> Tenants {
 /// counterparts along R1 (`B_ov` has none) and F̃ˣ, and the ladder's
 /// slices of every GPU but gpu0 on their way to gpu0.
 pub struct Work {
-    pub(super) oo: HeapSlab<f64>,
-    pub(super) vo: HeapSlab<f64>,
-    pub(super) ov: HeapSlab<f64>,
-    pub(super) vv: HeapSlab<f64>,
-    pub(super) shares: HeapSlab<f64>,
-    pub(super) fock: HeapSlab<f64>,
-    pub(super) oo_x: HeapSlab<f64>,
-    pub(super) vo_x: HeapSlab<f64>,
-    pub(super) vv_x: HeapSlab<f64>,
-    pub(super) shares_x: HeapSlab<f64>,
-    pub(super) fock_x: HeapSlab<f64>,
-    pub(super) slices: HeapSlab<f64>,
+    pub(super) oo: HeapBuf<f64>,
+    pub(super) vo: HeapBuf<f64>,
+    pub(super) ov: HeapBuf<f64>,
+    pub(super) vv: HeapBuf<f64>,
+    pub(super) shares: HeapBuf<f64>,
+    pub(super) fock: HeapBuf<f64>,
+    pub(super) oo_x: HeapBuf<f64>,
+    pub(super) vo_x: HeapBuf<f64>,
+    pub(super) vv_x: HeapBuf<f64>,
+    pub(super) shares_x: HeapBuf<f64>,
+    pub(super) fock_x: HeapBuf<f64>,
+    pub(super) slices: HeapBuf<f64>,
 }
 
 impl Work {

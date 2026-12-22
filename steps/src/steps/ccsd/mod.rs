@@ -15,7 +15,7 @@
 //! written under `[ccsd] write = true` and read under `load`.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, ScopeTime, Slot, Step, StepStreams, View};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -58,8 +58,8 @@ pub struct CcsdStep;
 /// in hartree, beside the start's, the DF-MP2 correlation energy, and the
 /// iteration's record.
 pub struct CcsdOutput {
-    t1: HeapSlab<f64>,
-    t2: HeapSlab<f64>,
+    t1: HeapBuf<f64>,
+    t2: HeapBuf<f64>,
     scf: f64,
     mp2: f64,
     correlation: f64,

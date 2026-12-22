@@ -20,7 +20,7 @@ mod tenants;
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -83,12 +83,12 @@ pub struct CasscfOutput {
     c: DeviceBuf<f64>,
     /// Root r's CI vector at `[r dim, (r + 1) dim)`, the full layout.
     vectors: DeviceBuf<f64>,
-    orbital_energies: HeapSlab<f64>,
-    energies: HeapSlab<f64>,
-    spin_squares: HeapSlab<f64>,
-    weights: HeapSlab<f64>,
+    orbital_energies: HeapBuf<f64>,
+    energies: HeapBuf<f64>,
+    spin_squares: HeapBuf<f64>,
+    weights: HeapBuf<f64>,
     /// Root k's γ at `k ncas²`, `ncas × ncas`.
-    rdm1: HeapSlab<f64>,
+    rdm1: HeapBuf<f64>,
     energy: f64,
     gradient_norm: f64,
     /// The macro iterations, the Hessian's products and the J/K passes.

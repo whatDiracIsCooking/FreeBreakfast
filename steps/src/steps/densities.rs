@@ -33,7 +33,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::flow::{Step, StepStreams, upload};
 
 use crate::bus::{Dims, MainBus, Shared};
@@ -109,8 +109,8 @@ pub struct Densities<M>(pub PhantomData<M>);
 
 /// D and W, `n_ao²` each, column-major, on the host and on gpu0.
 pub struct DensitiesOutput {
-    d: HeapSlab<f64>,
-    w: HeapSlab<f64>,
+    d: HeapBuf<f64>,
+    w: HeapBuf<f64>,
     d_gpu0: DeviceBuf<f64>,
     w_gpu0: DeviceBuf<f64>,
 }

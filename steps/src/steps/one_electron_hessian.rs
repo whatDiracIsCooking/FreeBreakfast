@@ -32,7 +32,7 @@ use std::marker::PhantomData;
 use std::ops::Range;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_hessian::{SecondDerivatives, one_electron_terms};
@@ -52,10 +52,10 @@ pub struct OneElectronHessian<M>(pub PhantomData<M>);
 /// The four terms on the host, each `3 n_atom × 3 n_atom` at
 /// `(3 A + k) 3 n_atom + 3 B + l`, hartree/bohr², symmetric.
 pub struct OneElectronHessianOutput {
-    kinetic: HeapSlab<f64>,
-    potential: HeapSlab<f64>,
-    overlap: HeapSlab<f64>,
-    nuclear_repulsion: HeapSlab<f64>,
+    kinetic: HeapBuf<f64>,
+    potential: HeapBuf<f64>,
+    overlap: HeapBuf<f64>,
+    nuclear_repulsion: HeapBuf<f64>,
 }
 
 impl OneElectronHessianOutput {

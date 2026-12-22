@@ -14,7 +14,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapSlab, Kind, Lease, PinnedScratch, staging, triangle_len,
+    Budget, DeviceBuf, HeapBuf, Kind, Lease, PinnedScratch, staging, triangle_len,
 };
 use fb_core_gpu::flow::{
     Held, Placement, Slot, Step, StepStreams, View, unpack_lower_in_place, upload_triangle,
@@ -31,7 +31,7 @@ pub struct OverlapStep;
 /// S on gpu0.
 pub struct OverlapOutput {
     s: DeviceBuf<f64>,
-    s_host: Option<HeapSlab<f64>>,
+    s_host: Option<HeapBuf<f64>>,
 }
 
 impl OverlapOutput {

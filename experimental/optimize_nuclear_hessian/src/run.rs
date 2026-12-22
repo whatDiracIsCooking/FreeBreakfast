@@ -13,7 +13,7 @@ use std::time::Instant;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result as FbResult, Status};
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, HeapSlab, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Backing, Budget, Caps, DeviceBuf, HeapBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
@@ -275,11 +275,11 @@ struct Cphf {
     x: DeviceBuf<f64>,
     h_b: Option<PinnedBuf<f64>>,
     vectors: Vectors,
-    oo: HeapSlab<f64>,
-    vo: HeapSlab<f64>,
-    vv: HeapSlab<f64>,
-    chunk: HeapSlab<f64>,
-    triangle: HeapSlab<f64>,
+    oo: HeapBuf<f64>,
+    vo: HeapBuf<f64>,
+    vv: HeapBuf<f64>,
+    chunk: HeapBuf<f64>,
+    triangle: HeapBuf<f64>,
     /// The gemm rates' operands, A and C of `n_ao²` in each precision,
     /// A's fp32 staging and a one-element read.
     a64: DeviceBuf<f64>,
@@ -292,7 +292,7 @@ struct Cphf {
     kept: Option<Buffers>,
     io: Option<outer::Vectors>,
     /// The fp32 triangle, packed, and its build's and pass's buffers.
-    tri32: HeapSlab<f32>,
+    tri32: HeapBuf<f32>,
     bb: Option<BuildBuffers>,
     pb: Option<PassBuffers>,
     measured: Option<Measured>,

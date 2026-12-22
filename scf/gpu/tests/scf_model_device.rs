@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, HeapSlab, Kind, Lease, Ledger, LockId, PinnedBuf,
+    Backing, Budget, Caps, DeviceBuf, HeapBuf, Kind, Lease, Ledger, LockId, PinnedBuf,
 };
 use fb_core_gpu::device::{GpuResources, wwr_blas_operation};
 use fb_core_gpu::flow::{
@@ -160,7 +160,7 @@ struct ModelOutput {
     epsilon: DeviceBuf<f64>,
     d: DeviceBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
-    hosts: [HeapSlab<f64>; 3],
+    hosts: [HeapBuf<f64>; 3],
     layout: Option<ScfLayout>,
     outcome: Outcome,
     error: Option<Error>,

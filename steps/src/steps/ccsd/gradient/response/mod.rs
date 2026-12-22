@@ -17,7 +17,7 @@
 
 use fb_cc::ccsd::relaxation::{frozen_left, frozen_rhs, occupied_scaled, without_z};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
@@ -65,11 +65,11 @@ pub struct CcsdResponseStep;
 /// (`fb_cc::ccsd::relaxation::without_z`), off by half the solve's
 /// residual.
 pub struct CcsdResponseOutput {
-    z: HeapSlab<f64>,
-    d_mo: HeapSlab<f64>,
-    d_ao: HeapSlab<f64>,
-    w_ao: HeapSlab<f64>,
-    g3: HeapSlab<f64>,
+    z: HeapBuf<f64>,
+    d_mo: HeapBuf<f64>,
+    d_ao: HeapBuf<f64>,
+    w_ao: HeapBuf<f64>,
+    g3: HeapBuf<f64>,
     residual: f64,
     sweeps: usize,
     fp32_sweeps: usize,

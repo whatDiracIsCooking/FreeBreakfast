@@ -69,7 +69,7 @@ pub(crate) use options::triangle;
 use std::ops::Range;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, widest};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, widest};
 use fb_core_gpu::device::{ForkStream, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
@@ -126,22 +126,22 @@ pub struct HessianResponseStep;
 /// coordinate, which the closing products read (`response_hessian`).
 pub struct HessianResponseOutput {
     /// U, `n_vir n_occ × 3 n_atom`, `U^x_ai` at `a + n_vir i` of column x.
-    u: HeapSlab<f64>,
+    u: HeapBuf<f64>,
     /// Each column's true residual `‖M U^x − B^x‖`, the `3 n_atom`
     /// coordinates' then the moments' ([`columns`]).
-    residuals: HeapSlab<f64>,
+    residuals: HeapBuf<f64>,
     /// The MO stacks `C_pᵀ X C_o` of S^x, F^(x) and G(D_S^x), `n_ao n_occ`
     /// a coordinate, `X_pi` at `p + n_ao i`, which `response_hessian`
     /// reads; and B, as U.
-    pub(crate) s_po: HeapSlab<f64>,
-    pub(crate) f_po: HeapSlab<f64>,
-    pub(crate) g_po: HeapSlab<f64>,
-    b: HeapSlab<f64>,
+    pub(crate) s_po: HeapBuf<f64>,
+    pub(crate) f_po: HeapBuf<f64>,
+    pub(crate) g_po: HeapBuf<f64>,
+    b: HeapBuf<f64>,
     /// `B̃ = B + r`, as U: the closing products' left factor.
-    pub(crate) stationary: HeapSlab<f64>,
+    pub(crate) stationary: HeapBuf<f64>,
     /// [`HessianResponseOutput::moment_response`] of each order, one
     /// after the other.
-    moment_response: HeapSlab<f64>,
+    moment_response: HeapBuf<f64>,
     /// `[scf.response] moment_derivatives`, the highest order solved.
     highest: usize,
     /// [`HessianResponseOutput::polarizability`].
@@ -149,7 +149,7 @@ pub struct HessianResponseOutput {
     /// The J/K weights of a pass of `3 s + m` densities, m the moments'
     /// columns ([`columns`]), each its own sum:
     /// the identity, then it times −½.
-    weights: HeapSlab<f64>,
+    weights: HeapBuf<f64>,
     atoms: usize,
     /// The coordinates a CPHF block ([`block`]).
     block: usize,
@@ -159,18 +159,18 @@ pub struct HessianResponseOutput {
     /// triangle in packed rows over the rotations `i + n_occ a`, with
     /// `[scf.response] explicit_orbital_hessian` ([`EriManager::orbital_hessian`]);
     /// empty without it.
-    store: HeapSlab<f64>,
+    store: HeapBuf<f64>,
     /// [`HessianResponseOutput::stacks`]: S^x, F^(x) and G(D^x), `n_ao²` a
     /// coordinate, when the plan keeps them; empty otherwise.
-    whole: [HeapSlab<f64>; 3],
+    whole: [HeapBuf<f64>; 3],
     /// [`HessianResponseOutput::frozen_active`].
-    frozen_active: HeapSlab<f64>,
+    frozen_active: HeapBuf<f64>,
     /// [`HessianResponseOutput::field`]: U^F, `Cᵀ μ C` and G(D^F),
     /// `n_ao² × 3` each, when the plan keeps the stacks; empty otherwise.
-    field: [HeapSlab<f64>; 3],
+    field: [HeapBuf<f64>; 3],
     /// [`HessianResponseOutput::first_order`]: S^x and `F^[x]`, `n_ao²` a
     /// coordinate, where the cubic requests them; empty otherwise.
-    first_order: [HeapSlab<f64>; 2],
+    first_order: [HeapBuf<f64>; 2],
     sweeps: usize,
     fp32_sweeps: usize,
     passes: usize,

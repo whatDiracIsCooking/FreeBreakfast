@@ -4,7 +4,7 @@
 //! is `total`'s and `casscf_hessian_response`'s `hessian_files`'.
 
 use fb_ci::strings::StringSet;
-use fb_core_gpu::budget::{Budget, HeapSlab};
+use fb_core_gpu::budget::{Budget, HeapBuf};
 use fb_mcscf::df_hessian::DYNAMIC_TERMS;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 
@@ -34,22 +34,22 @@ use crate::steps::nevpt2::hessian::sum::Nevpt2HessianRecord;
 /// "Dynamic weights") λ^x solves `(A + G W′ Gᵀ) λ^x = −∂_x F` by Woodbury,
 /// and each root's g_s·λ^x is kept.
 pub struct CasscfHessianResponseOutput {
-    pub(super) lambda_orbital: HeapSlab<f64>,
-    pub(super) lambda_ci: HeapSlab<f64>,
-    pub(super) lambda_theta: HeapSlab<f64>,
-    pub(super) response: HeapSlab<f64>,
+    pub(super) lambda_orbital: HeapBuf<f64>,
+    pub(super) lambda_ci: HeapBuf<f64>,
+    pub(super) lambda_theta: HeapBuf<f64>,
+    pub(super) response: HeapBuf<f64>,
     /// The field block at `3 x + c`.
-    pub(super) field: HeapSlab<f64>,
+    pub(super) field: HeapBuf<f64>,
     /// A state average's field block's terms, [`FIELD_TERMS`]' order, each
     /// laid out as `field`; empty for one root.
-    pub(super) field_terms: HeapSlab<f64>,
-    pub(super) terms: HeapSlab<f64>,
-    pub(super) products: HeapSlab<usize>,
-    pub(super) residuals: HeapSlab<f64>,
+    pub(super) field_terms: HeapBuf<f64>,
+    pub(super) terms: HeapBuf<f64>,
+    pub(super) products: HeapBuf<usize>,
+    pub(super) residuals: HeapBuf<f64>,
     /// With dynamic weights g_s·λ^x at `s + nroots x`, and beside a QD
     /// `[nevpt2]` each root's D_x a_r past it, laid out the same; empty at
     /// fixed.
-    pub(super) g_lambda: HeapSlab<f64>,
+    pub(super) g_lambda: HeapBuf<f64>,
     pub(super) rho: f64,
     /// The columns a batch of the solve takes.
     pub(super) columns: usize,
@@ -219,12 +219,12 @@ pub(super) const DW_TERMS: [&str; 7] = [
 /// [`HessianOutput`]: crate::HessianOutput
 pub struct CasscfHessianRecord {
     pub(super) root: usize,
-    pub(super) weights: HeapSlab<f64>,
+    pub(super) weights: HeapBuf<f64>,
     /// `[casscf] dynamic_weights_beta` past one root; none otherwise.
     pub(super) beta: Option<f64>,
     /// With dynamic weights the mix v = e_I + u, a weight a root; empty
     /// otherwise.
-    pub(super) mix: HeapSlab<f64>,
+    pub(super) mix: HeapBuf<f64>,
     /// `casscf_response`'s largest true residual and its products, all of
     /// them; none for one root.
     pub(super) z: Option<(f64, usize)>,

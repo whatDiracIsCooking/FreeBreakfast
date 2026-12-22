@@ -2,14 +2,14 @@
 # for this package: clippy.toml's whole list (doc_check's
 # lint_config.rs keeps this a superset of it), and the plain heap's growers
 # after it. A step's `run` allocates nothing large on the plain heap
-# (docs/memory.md, "The budget"): large host data is a `HeapSlab` its
+# (docs/memory.md, "The budget"): large host data is a `HeapBuf` its
 # `mem_budget` makes, and every `vec!` or presized collection here is an
 # `allow` naming why it is small or outside a `run` (setup, `mem_budget`,
 # a test's reference). The allocation record holds what the lint cannot
 # see: a library's `Vec` and a `collect` (core::flow's wrapper, in the test
 # tiers).
 disallowed-macros = [
-  { path = "std::vec", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
 ]
 disallowed-methods = [
   { path = "std::thread::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
@@ -34,10 +34,10 @@ disallowed-methods = [
   { path = "wwr_sys::wwr_malloc_array", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
   { path = "wwr_sys::wwr_host_alloc", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
   { path = "wwr_sys::wwr_host_register", reason = "device, pinned and budgeted heap memory are allocated only in mem_budget, through fb_core_gpu::budget (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::with_capacity", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::reserve", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::reserve_exact", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::resize", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::vec::Vec::extend_from_slice", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
-  { path = "std::string::String::with_capacity", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapSlab its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::with_capacity", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::reserve", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::reserve_exact", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::resize", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::vec::Vec::extend_from_slice", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
+  { path = "std::string::String::with_capacity", reason = "nothing large is allocated on the plain heap in run: large host data is a HeapBuf its mem_budget makes, and small scratch an allow saying why (docs/memory.md, \"The budget\")" },
 ]

@@ -27,7 +27,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Kind, Lease, LockId};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_scf::cubic::{normal_modes, normal_modes_tenants, sum_groups};
@@ -73,11 +73,11 @@ const FILE: &str = "cubic.npy";
 /// The tensor on the host and what the step found of it: under `[cubic]
 /// terms` its groups, its checks, and its normal-mode constants.
 pub struct CubicOutput {
-    total: HeapSlab<f64>,
-    groups: Option<HeapSlab<f64>>,
-    frequencies: HeapSlab<f64>,
-    modes: HeapSlab<f64>,
-    phi: HeapSlab<f64>,
+    total: HeapBuf<f64>,
+    groups: Option<HeapBuf<f64>>,
+    frequencies: HeapBuf<f64>,
+    modes: HeapBuf<f64>,
+    phi: HeapBuf<f64>,
     n_modes: usize,
     asymmetry: f64,
     sum_rule: f64,

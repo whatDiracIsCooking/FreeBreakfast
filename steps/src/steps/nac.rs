@@ -17,7 +17,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::HeapSlab;
+use fb_core_gpu::budget::HeapBuf;
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims};
@@ -39,9 +39,9 @@ pub struct Nac<M>(pub PhantomData<M>);
 /// numerator and its CSF term apart, each `3 n_atom`, and the method's
 /// record, filled by its impl, the other none.
 pub struct NacOutput {
-    pub(crate) total: HeapSlab<f64>,
-    pub(crate) numerator: HeapSlab<f64>,
-    pub(crate) csf: HeapSlab<f64>,
+    pub(crate) total: HeapBuf<f64>,
+    pub(crate) numerator: HeapBuf<f64>,
+    pub(crate) csf: HeapBuf<f64>,
     pub(crate) casscf: Option<CasscfNacRecord>,
     pub(crate) nevpt2: Option<Nevpt2NacRecord>,
 }

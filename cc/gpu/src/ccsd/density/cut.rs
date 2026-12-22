@@ -7,7 +7,7 @@
 //! (#3678).
 
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{DeviceScratch, HeapSlab, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 
 use super::DensityPhase;
 use crate::ccsd::dress::DressPhase;
@@ -205,21 +205,21 @@ impl<'l> Gpu0<'l> {
 /// matrix's shares; and h in the orbitals.
 pub struct Work {
     /// `B̃_oo`'s slab.
-    pub oo: HeapSlab<f64>,
+    pub oo: HeapBuf<f64>,
     /// `B̃_vo`'s slab.
-    pub vo: HeapSlab<f64>,
+    pub vo: HeapBuf<f64>,
     /// `B_ov`'s slab, undressed.
-    pub ov: HeapSlab<f64>,
+    pub ov: HeapBuf<f64>,
     /// `B̃_vv`'s slab.
-    pub vv: HeapSlab<f64>,
+    pub vv: HeapBuf<f64>,
     /// The dress batches' shares of F̃.
-    pub shares: HeapSlab<f64>,
+    pub shares: HeapBuf<f64>,
     /// The ladder's part of Γ̃3_vv.
-    pub lad: HeapSlab<f64>,
+    pub lad: HeapBuf<f64>,
     /// The generalized Fock matrix's shares.
-    pub fock: HeapSlab<f64>,
+    pub fock: HeapBuf<f64>,
     /// h in the orbitals, `n_mo × n_mo`.
-    pub h: HeapSlab<f64>,
+    pub h: HeapBuf<f64>,
 }
 
 /// Every heap buffer's length at `cut` and `p`: the `Output`'s D, Γ3,

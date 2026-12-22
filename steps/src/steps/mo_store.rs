@@ -20,7 +20,7 @@
 //! transformed `cderi`, `(n_aux, n_pair)`.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -137,10 +137,10 @@ pub struct MoStoreStep;
 /// [`EriManager::mo_store`] lays out: row `Q` of each block one contiguous
 /// run, the triangles packed by rows of the lower triangle.
 pub struct MoStoreOutput {
-    oo: HeapSlab<f64>,
-    vo: HeapSlab<f64>,
-    vv: HeapSlab<f64>,
-    chunk: HeapSlab<f64>,
+    oo: HeapBuf<f64>,
+    vo: HeapBuf<f64>,
+    vv: HeapBuf<f64>,
+    chunk: HeapBuf<f64>,
     width: usize,
 }
 

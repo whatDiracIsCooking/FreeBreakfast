@@ -11,7 +11,7 @@
 //! [`EriManager`]: crate::EriManager
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapSlab, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -35,7 +35,7 @@ pub struct Mp2PairsStep;
 /// block of occupied orbitals is one slice. With it,
 /// `(ia|jb) = Σ_Q B_Q,ia B_Q,jb`.
 pub struct Mp2PairsOutput {
-    b: HeapSlab<f64>,
+    b: HeapBuf<f64>,
     width: usize,
 }
 
