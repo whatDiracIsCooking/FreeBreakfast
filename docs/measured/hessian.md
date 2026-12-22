@@ -1432,3 +1432,45 @@ and only a cheaper count moves them:
 
 `X`, the kernel, is 27 % of gly10's step and 28 % of gly5's; the
 explicit pass is 30 % of gly5's and 6 % of gly10's.
+
+**`X C` after the transpose, on the RTX 3080** (#4520). gly5 and gly10
+as in "The cross terms' gemms against the card's rate" above, the CUDA
+release binary at 012785d4e on the RTX 3080 under the card lock, one
+run a molecule on 2026-12-22, against that table's 29b8e016 as before;
+gly10's CPHF failed after its one sweep as planned, so its rows are the
+scope tree its `log_level = "trace"` run printed, which `timing.json`
+would hold. The gly5 Hessian printed the same (max |H| 0.9703733, sum
+rule 2.90e-4). The cross terms took 27.41 s at gly5 after against
+29.33 s, and 786.2 s at gly10 against 829.6 s.
+
+| Scope | gly5 before | gly5 after | gly10 before | gly10 after |
+|---|---|---|---|---|
+| `X C` (798; 8,541 calls) | 1.62 s, 79 GFLOP/s, 18 % | 0.961 s, 133 GFLOP/s, **31 %** | 60.3 s, 30 GFLOP/s, 7 % | 4.44 s, 408 GFLOP/s, **94 %** |
+| `X^T` (266; 2,847 launches) | | 0.148 s | | 6.85 s |
+| `X C` with `X^T` | | 1.109 s, 115 GFLOP/s, 27 % | | 11.28 s, 160 GFLOP/s, 37 % |
+
+At gly10's 4 columns the one gemm is at the rate, and `X^T`, a copy of
+X, is the larger part. gly5's 12 columns stay at a third of it, so the
+same product was timed by hand in pieces of `w` columns (not
+committed): `cublasDgemm` and `hipblasDgemm` called directly, which
+`GpuResources::gemm` calls, `(nb n) × jb × n`, all three operands
+untransposed, 20 repeats on the RTX 3080 and 5 on the gfx1200 (ROCm),
+each card under its lock, the 4096³ dgemm 437 and 443 GFLOP/s there.
+
+| `n`, `nb`, `jb` | RTX 3080, one gemm | RTX 3080, pieces of 4 | gfx1200, one gemm | gfx1200, pieces of 4 |
+|---|---|---|---|---|
+| 379, 70, 12 | 156 GFLOP/s | 367 GFLOP/s | 70 GFLOP/s | 24 GFLOP/s |
+| 734, 70, 12 | 163 | 464 | 80 | 27 |
+| 379, 14, 12 | 314 | 166 | 62 | 21 |
+| 734, 14, 12 | 123 | 348 | 66 | 22 |
+| 379, 70, 4 | 426 | | 24 | |
+| 734, 70, 4 | 455 | | 27 | |
+
+No width suits both cards. On the gfx1200 a call takes the same time
+at any width to 12 columns, so pieces cost their count, three times the
+one gemm's time at 4; on the RTX 3080 pieces of 4 win 2.4 to 2.8 times
+at `nb` 70 and lose 1.9 times at `n` 379, `nb` 14, and pieces of 6
+fall to 64 to 81 GFLOP/s at three of the four. Nor does `Wᵀ = Cᵀ Xᵀ`, both
+operands transposed: 129 to 163 GFLOP/s at 12 columns and 29 to 54 at 4
+on the RTX 3080, the one gemm's own on the gfx1200. So the walk keeps one
+gemm a coordinate.
