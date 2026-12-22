@@ -15,9 +15,9 @@
 //! own, which the binding's test holds to the same bar.
 //!
 //! Each plan is also budgeted dry on the card (`Backing::Cards`), whose
-//! table must be the run's, text for text, and the run's host heap and
-//! given-back bytes are the slab's packed rows past or less the resident
-//! ones. With the key unset, each GPU's resident rows are every shell
+//! table must be the run's, text for text, and the run's host heap is
+//! the slab's packed rows outside the resident ones on any GPU count,
+//! none given back. With the key unset, each GPU's resident rows are every shell
 //! row block its remainder holds. The screened slabs are within the bound the build reports of the
 //! unscreened ones. A limit a byte under the least is refused, naming the key, its
 //! value and the least (tier 3: a dry budget, no device).
@@ -477,8 +477,9 @@ type Built = (Slab, Vec<f64>, Vec<(usize, f64)>);
 
 /// What a plan left: each slab it holds whole, `G` first, and what the
 /// screen dropped from each, each GPU's batches and resident rows, the
-/// budget table, the host heap and the bytes given back; and the table of
-/// the same plan budgeted dry on the cards.
+/// budget table, the host heap and the bytes given back, the pages of the
+/// slabs' host rows the GPUs hold that the system held after the run; and
+/// the table of the same plan budgeted dry on the cards.
 struct Found {
     slabs: Vec<Built>,
     /// Each slab's fp32 copy whole, in `slabs`' order, with the copies.
@@ -492,6 +493,10 @@ struct Found {
     table: String,
     heap: u64,
     given: u64,
+    /// The whole pages inside every slab's and copy's resident ranges on
+    /// the host the system held once the build and the passes were done,
+    /// before anything read the slabs back: none, as nothing touches them.
+    touched: usize,
     /// Each GPU's device total and the remainder granted in it.
     device: Vec<(u64, u64)>,
     dry_table: String,
@@ -576,6 +581,19 @@ fn run_on(p: Plan<'_>) -> Found {
         false,
     );
     let manager = plan.output(Eri);
+    let touched = (manager.slabs.iter())
+        .map(|h| {
+            let host = h.host.read().unwrap();
+            let wide: usize = (host.ranges().iter())
+                .map(|r| present(&host[r.clone()]))
+                .sum();
+            let narrow: usize = h.host32.as_ref().map_or(0, |h| {
+                let h = h.read().unwrap();
+                (h.ranges().iter()).map(|r| present(&h[r.clone()])).sum()
+            });
+            wide + narrow
+        })
+        .sum();
     let read = reader.budget("read");
     let held = if p.with_x {
         &[Slab::G, Slab::X][..]
@@ -609,11 +627,42 @@ fn run_on(p: Plan<'_>) -> Found {
         table,
         heap: ledger.heap_total(),
         given: ledger.given_back("eri"),
+        touched,
         device: (0..devices.len())
             .map(|g| (ledger.device_total(g), ledger.remainder(g)))
             .collect(),
         dry_table: dry,
     }
+}
+
+/// The whole pages inside `slice` the system holds now, by the present
+/// bit of `/proc/self/pagemap`, a page each of the size
+/// `/proc/self/smaps` names: none of a range nothing has touched since
+/// the budget made it.
+fn present<T>(slice: &[T]) -> usize {
+    use std::io::{Read, Seek, SeekFrom};
+    let smaps = std::fs::read_to_string("/proc/self/smaps").unwrap();
+    let kib: usize = (smaps.lines())
+        .find_map(|l| l.strip_prefix("KernelPageSize:"))
+        .and_then(|l| l.trim().strip_suffix("kB")?.trim().parse().ok())
+        .expect("a page size");
+    let page = 1024 * kib;
+    let start = slice.as_ptr().addr();
+    let (first, last) = (
+        start.next_multiple_of(page),
+        (start + size_of_val(slice)) / page * page,
+    );
+    if last <= first {
+        return 0;
+    }
+    let mut map = std::fs::File::open("/proc/self/pagemap").unwrap();
+    map.seek(SeekFrom::Start((first / page * 8) as u64))
+        .unwrap();
+    let mut entries = vec![0u8; (last - first) / page * 8];
+    map.read_exact(&mut entries).unwrap();
+    (entries.as_chunks::<8>().0.iter())
+        .filter(|&&e| u64::from_le_bytes(e) >> 63 == 1)
+        .count()
 }
 
 /// `G` and `X` of water in cc-pVDZ in packed rows, formed on the host
@@ -674,8 +723,8 @@ fn check(what: &str, got: &[f64], want: &[f64]) {
 /// On one GPU and two logical GPUs of one card, `G` alone and `G` with
 /// `X`, streamed in several batches a GPU and every row resident, each
 /// slab is PySCF's combination within the bar, the dry budget's table is
-/// the run's, and the host holds each slab's packed rows past the resident
-/// ones (one GPU) or gives the resident ones back (two).
+/// the run's, and the host holds each slab's packed rows outside the
+/// resident ones, on either count, and gives nothing back.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
@@ -732,21 +781,12 @@ fn water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident() {
                         "{what}: several batches a GPU"
                     );
                 }
-                // Each slab's packed rows, past the resident ones on one
-                // GPU; whole on two, the resident ones given back.
-                let held = if n_gpus == 1 {
-                    len - pidx(found.resident[0], 0) as u64
-                } else {
-                    len
-                };
+                // Each slab's packed rows outside the resident ones, every
+                // row or none, on any GPU count, and nothing given back.
+                let held = len - pidx(rows, 0) as u64;
                 assert_eq!(found.heap, 8 * held * n_slabs as u64, "{what}: the heap");
-                // Every row resident on two GPUs is every row given back.
-                let given = if n_gpus > 1 && resident { 8 * len } else { 0 };
-                assert_eq!(
-                    found.given,
-                    given * n_slabs as u64,
-                    "{what}: the bytes given back"
-                );
+                assert_eq!(found.given, 0, "{what}: nothing given back");
+                assert_eq!(found.touched, 0, "{what}: the resident rows' host pages");
             }
         }
     }
@@ -853,8 +893,8 @@ fn magnitudes(
 /// host cast of the streamed rows and the GPU's of the resident ones,
 /// both to nearest, ties to even); the slabs are PySCF's at the path bar;
 /// the heap is each slab's packed rows held in both precisions, 12 bytes
-/// an element, past the resident ones on one GPU, and on two the resident
-/// ones given back at 12 bytes; the dry table is the run's; and every
+/// an element, outside the resident ones on either count, none given
+/// back; the dry table is the run's; and every
 /// product of the `jk` step as an fp32 pass is within its bound of the
 /// same product as an fp64 pass, element by element.
 ///
@@ -938,21 +978,14 @@ fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
                     _ => assert_eq!(rows, n_pp, "{what}: every row resident"),
                 }
                 assert_eq!(found.table, found.dry_table, "{what}: the dry table");
-                // Both precisions' packed rows, past the resident ones on
-                // one GPU; whole on two, the resident ones given back.
-                let held = if n_gpus == 1 {
-                    len - pidx(found.resident[0], 0) as u64
-                } else {
-                    len
-                };
+                // Both precisions' packed rows outside the resident ones,
+                // every row or none, on any GPU count, and nothing given
+                // back.
+                let held = len - pidx(rows, 0) as u64;
                 let slabs = n_slabs as u64;
                 assert_eq!(found.heap, 12 * held * slabs, "{what}: the heap");
-                let given = if n_gpus > 1 && rows == n_pp {
-                    12 * len
-                } else {
-                    0
-                };
-                assert_eq!(found.given, given * slabs, "{what}: given back");
+                assert_eq!(found.given, 0, "{what}: nothing given back");
+                assert_eq!(found.touched, 0, "{what}: the resident rows' host pages");
                 // Each copy the slab's cast, bit for bit.
                 let mut wholes = Vec::new();
                 for ((slab, got, _), copy) in found.slabs.iter().zip(&found.copies) {
@@ -1029,6 +1062,8 @@ fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
 /// The build crosses nothing between GPUs (`docs/conventional_eri.md`,
 /// "Every GPU"), so it has no reduce to bound: each slab is PySCF's at the
 /// path bar, as on one GPU, and so is every product ([`run_on`]).
+/// The host holds each slab's rows outside the resident ones and gives
+/// nothing back, and no page of the resident ones is touched.
 ///
 /// **The products' bound against one GPU, by analysis, one run.** Each
 /// element `r` of a product is, on either placement, a sum of `S_s[r, c]
@@ -1101,6 +1136,15 @@ fn tier5_two_devices_build_and_pass_as_one_gpu() {
                 two.table, two.dry_table,
                 "{what}: the dry table is the run's"
             );
+            // Each slab's host rows outside the resident ones, nothing
+            // given back, and no page of the resident ones touched.
+            let held = pidx(n_pp, 0) - pidx(rows, 0);
+            assert_eq!(two.heap, (8 * held * n_slabs) as u64, "{what}: the heap");
+            assert_eq!(
+                (two.given, two.touched),
+                (0, 0),
+                "{what}: given back, touched"
+            );
             let (mut ones, mut deltas) = (Vec::new(), Vec::new());
             for ((slab, got, _), (_, base, _)) in two.slabs.iter().zip(&one.slabs) {
                 check(
@@ -1163,8 +1207,8 @@ fn tier5_two_devices_build_and_pass_as_one_gpu() {
 /// block but its last, the batch cut where they end and its last block's
 /// rows streamed. Each plan's slabs are
 /// PySCF's within the path bar, its dry table is the run's, text for
-/// text, and its heap and the bytes given back are the packed rows the
-/// grant left on the host or took off it.
+/// text, and its heap is the packed rows the grant left on the host,
+/// none given back.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): three caps of each plan;
 /// `water_g_and_x_are_pyscfs_on_one_gpu_and_two_streamed_and_resident` is its
@@ -1267,17 +1311,10 @@ fn with_no_key_the_resident_rows_are_every_row_the_remainder_holds() {
                 let resident: u64 = (units.iter().zip(&found.resident))
                     .map(|(&(s, _, _), &r)| (pidx(s + r, 0) - pidx(s, 0)) as u64)
                     .sum();
-                let (heap, given) = if n_gpus == 1 {
-                    (len - resident, 0)
-                } else {
-                    (len, resident)
-                };
+                let heap = len - resident;
                 assert_eq!(found.heap, 8 * heap * n_slabs as u64, "{what}: the heap");
-                assert_eq!(
-                    found.given,
-                    8 * given * n_slabs as u64,
-                    "{what}: given back"
-                );
+                assert_eq!(found.given, 0, "{what}: nothing given back");
+                assert_eq!(found.touched, 0, "{what}: the resident rows' host pages");
             }
         }
     }

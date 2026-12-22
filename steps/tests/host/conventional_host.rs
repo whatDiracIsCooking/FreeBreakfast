@@ -157,10 +157,10 @@ fn a_loads_g_npy_and_x_npy_are_the_basis_shape() {
 
 /// With `[eri] write` or `load` the slabs are whole on the host, by dry
 /// budgets of the open shell's two slabs at the default limit, which
-/// keeps every row resident: on one GPU the heap is larger than the plan
-/// with neither key's by exactly both slabs' packed rows, which that plan
-/// never charges; on two logical GPUs the heap is the same and nothing is
-/// given back, where that plan gives back both slabs whole.
+/// keeps every row resident: on one GPU and on two logical GPUs alike the
+/// heap is larger than the plan with neither key's by exactly both slabs'
+/// packed rows, which that plan never charges, its table naming each
+/// slab's rows held on a device, and no plan gives anything back.
 #[test]
 fn with_the_slabs_on_disk_they_are_whole_on_the_host() {
     let input = common::fresh_output("conventional_host_whole");
@@ -178,24 +178,29 @@ fn with_the_slabs_on_disk_they_are_whole_on_the_host() {
             }
             let run = run(config, Backing::Dry).expect("budgeted");
             let ledger = run.plan.bus().ledger();
-            (ledger.heap_total(), ledger.given_back("eri"))
+            (
+                ledger.heap_total(),
+                ledger.given_back("eri"),
+                ledger.table(),
+            )
         };
-        let (plain, plain_given) = heap("");
+        let (plain, plain_given, table) = heap("");
+        assert_eq!(plain_given, 0, "neither key: nothing given back");
+        // Each slab's resident rows are the GPUs' runs end to end, every row.
+        let held = format!(
+            "heap of eri: 0 bytes, 0 B, held of a slab of {}, its first {LEN} rows on a device",
+            8 * LEN
+        );
+        assert_eq!(table.matches(&held).count(), 2, "{table}");
         for keys in ["write = true", "load = true"] {
-            let (whole, given) = heap(keys);
+            let (whole, given, _) = heap(keys);
             println!(
                 "{} GPU(s), {keys}: heap {whole} B, given back {given} B; with neither key \
                  {plain} B, {plain_given} B",
                 devices.len()
             );
             assert_eq!(given, 0, "{keys}: nothing given back");
-            if devices.len() == 1 {
-                assert_eq!(whole, plain + both, "{keys}: both slabs on the heap");
-                assert_eq!(plain_given, 0);
-            } else {
-                assert_eq!(whole, plain, "{keys}: the same heap");
-                assert_eq!(plain_given, both, "neither key: both slabs given back");
-            }
+            assert_eq!(whole, plain + both, "{keys}: both slabs on the heap");
         }
     }
     std::fs::remove_dir_all(&input).unwrap();

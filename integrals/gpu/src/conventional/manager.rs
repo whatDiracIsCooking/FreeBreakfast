@@ -7,7 +7,9 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, ManagerId};
+use fb_core_gpu::budget::{
+    Budget, Claim, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, Resident,
+};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_core_gpu::scope;
@@ -54,15 +56,16 @@ impl Slab {
 pub(super) struct Home {
     pub(super) slab: Slab,
     /// The packed rows on the host: written by the build, the resident
-    /// rows only when the slabs are whole (`files.rs`).
-    pub(super) host: RwLock<HeapBuf<f64>>,
+    /// rows only when the slabs are whole (`files.rs`), and otherwise
+    /// never held.
+    pub(super) host: RwLock<HeapResident<f64>>,
     /// Each GPU's resident rows, its resident batches' rectangles back to
     /// back: behind a `Mutex` only ever `try_lock`ed under the manager's
     /// lock, as the density-fitted manager's state.
     pub(super) resident: Mutex<Vec<DeviceBuf<f64>>>,
     /// Its fp32 copy's packed rows on the host, with `[eri] fp32_copy`:
-    /// written by the build beside `host`, read and given back as it is.
-    pub(super) host32: Option<RwLock<HeapBuf<f32>>>,
+    /// written by the build beside `host`, held and read as it is.
+    pub(super) host32: Option<RwLock<HeapResident<f32>>>,
     /// Its fp32 copy's resident rows on each GPU, as `resident`'s: empty
     /// without `[eri] fp32_copy`.
     pub(super) resident32: Mutex<Vec<DeviceBuf<f32>>>,
@@ -73,7 +76,7 @@ pub(super) struct Home {
 
 impl Home {
     /// Its resident rows and packed rows.
-    fn wide(&self) -> (&Mutex<Vec<DeviceBuf<f64>>>, &RwLock<HeapBuf<f64>>) {
+    fn wide(&self) -> (&Mutex<Vec<DeviceBuf<f64>>>, &RwLock<HeapResident<f64>>) {
         (&self.resident, &self.host)
     }
 
@@ -82,7 +85,7 @@ impl Home {
     /// # Panics
     /// Without the copy: an fp32 pass is refused before it reads one
     /// (`ConventionalManager::build_jk`).
-    fn narrow(&self) -> (&Mutex<Vec<DeviceBuf<f32>>>, &RwLock<HeapBuf<f32>>) {
+    fn narrow(&self) -> (&Mutex<Vec<DeviceBuf<f32>>>, &RwLock<HeapResident<f32>>) {
         // INVARIANT: an fp32 pass is refused without the copies.
         let host32 = self.host32.as_ref().expect("the fp32 copies are kept");
         (&self.resident32, host32)
@@ -165,12 +168,10 @@ fn widest_rectangle(
 ///   row `r`'s `r + 1` elements at `r (r + 1) / 2`, `n_pp (n_pp + 1) / 2`
 ///   doubles, a shape the basis alone fixes: neither the threshold, the
 ///   limit nor the GPU count moves it. The rows resident on a GPU are
-///   never written there: on one GPU they are the slab's first rows, and
-///   the budget charges and touches the slab past them alone
-///   ([`Budget::heap_past`]); on several each GPU's are the first of its
-///   run, no slab's first rows, so the slab is charged whole and the
-///   build gives their pages back ([`Budget::give_back`],
-///   [`HeapBuf::release_pages`]).
+///   never written there: each GPU's are the first of its run, one range
+///   of the slab a GPU, and the budget charges and touches the slab
+///   outside them alone, on any GPU count ([`Budget::heap_resident`],
+///   [`Resident::Direct`]).
 /// - **Each GPU's run of rows**, contiguous whole shell row blocks, the
 ///   runs cut so each GPU's share of the triangle's elements is as near
 ///   equal as whole shells allow, a run cut into row batches. Each GPU
@@ -181,7 +182,7 @@ fn widest_rectangle(
 ///   slab, as many as `[eri] mem_per_gpu` leaves beside the ERI buffer,
 ///   split evenly between the slabs, so both hold the same rows; with the
 ///   key unset, as many whole shell row blocks as the GPU's remainder
-///   holds, which the final node grants ([`Budget::remainder_steps`]) and
+///   holds, which the final node grants ([`Budget::claim`]) and
 ///   the first build takes, ending inside a batch it then cuts. The
 ///   rest are on the host.
 /// - **The ERI buffer on every GPU** and its pinned staging, which the
@@ -244,9 +245,8 @@ fn widest_rectangle(
 ///   are one allocation, cut where the f64 rows end, and a remainder's
 ///   every slab's f64 rows and then every slab's f32 ones
 ///   ([`DeviceBuf::split_at`]).
-/// - **The host holds it as it holds the slab**: past the resident rows
-///   on one GPU, whole with the resident rows' pages given back on
-///   several, half again each slab's bytes.
+/// - **The host holds it as it holds the slab**: outside the resident
+///   rows, half again each slab's bytes.
 /// - **The ERI buffer also holds an fp32 pass's tenants**, its vectors
 ///   and one batch's products in `f32`, beside the fp64 pass's.
 /// - **With the slabs whole** (`[eri] write` or `load`) the copy is
@@ -292,6 +292,10 @@ pub struct ConventionalManager {
     /// Where each shell's row block starts, `n_pp` last (`shell_rows`):
     /// a remainder's units.
     cuts: Vec<usize>,
+    /// Each GPU's claim on its remainder, with `[eri] mem_per_gpu` unset
+    /// its resident rows' memory, which the first build takes: none with
+    /// the slabs whole within a limit.
+    claims: Vec<Claim>,
     /// Whether it keeps each slab's fp32 copy, `[eri] fp32_copy`.
     pub(super) fp32: bool,
     /// Each GPU's ERI buffer and pinned staging, bytes.
@@ -351,7 +355,7 @@ impl ConventionalManager {
     /// slab's fp32 copy (`[eri] fp32_copy`, "The fp32 copy", on
     /// [`ConventionalManager`]). With `whole`, for `[eri] write` or
     /// `load`, each slab, and its fp32 copy, is charged whole on any GPU
-    /// count and nothing is given back ("The whole slabs", on
+    /// count ("The whole slabs", on
     /// [`Self::load`]). It declares no lock: the step that owns it does.
     ///
     /// # Errors
@@ -434,32 +438,35 @@ impl ConventionalManager {
             })
             .collect();
         let sl = build_scratch(d, most, depth);
-        // With the key unset each GPU claims its remainder in its shell row
-        // blocks, in order: what a block grows its batch's rectangle by in
-        // every slab on the device, both precisions with the fp32 copy,
-        // home to its packed rows, as elements of each slab past its
-        // placed rows on one GPU, as the bytes of every slab's given back
-        // on several.
-        if mem_per_gpu.is_none() {
-            for (gpu, r) in rows.iter().enumerate() {
-                let units: Vec<(usize, usize)> = (r.blocks(&cuts).into_iter())
-                    .map(|(b, grows)| {
-                        let packed = pidx(b.end, 0) - pidx(b.start, 0);
-                        // With the slabs whole the host holds every row,
-                        // and a unit is home to nothing there.
-                        let home = if whole {
-                            0
-                        } else if n_gpus == 1 {
-                            packed
-                        } else {
-                            element * packed * held.len()
-                        };
-                        (element * grows * held.len(), home)
-                    })
-                    .collect();
-                budget.remainder_steps(gpu, &units);
-            }
-        }
+        // Each GPU claims the resident rows of its run, from the run's
+        // first packed element, each unit the packed elements of its rows
+        // in every slab's home: within a limit one unit of no device bytes,
+        // the rows the limit holds; with the key unset its remainder in its
+        // shell row blocks, in order, a block's bytes what it grows its
+        // batch's rectangle by in every slab on the device, both precisions
+        // with the fp32 copy. With the slabs whole the host holds every
+        // row, and a unit makes none resident there.
+        let home = |packed: usize| if whole { 0 } else { packed };
+        let claims: Vec<Claim> = match mem_per_gpu {
+            Some(_) if whole => Vec::new(),
+            Some(_) => (rows.iter().enumerate())
+                .map(|(gpu, r)| {
+                    let at = pidx(r.run().start, 0);
+                    budget.claim(gpu, at, Vec::from([(0, resident_elements(r))]))
+                })
+                .collect(),
+            None => (rows.iter().enumerate())
+                .map(|(gpu, r)| {
+                    let units = (r.blocks(&cuts).into_iter())
+                        .map(|(b, grows)| {
+                            let packed = pidx(b.end, 0) - pidx(b.start, 0);
+                            (element * grows * held.len(), home(packed))
+                        })
+                        .collect();
+                    budget.claim(gpu, pidx(r.run().start, 0), units)
+                })
+                .collect(),
+        };
         let mut gpus = Vec::new();
         for gpu in 0..n_gpus {
             budget.scratch(gpu, Kind::Device, sl.device.bytes());
@@ -472,16 +479,9 @@ impl ConventionalManager {
                 ring: Vec::new(),
             });
         }
-        // Each slab's home on the host heap: past the resident rows on one
-        // GPU, whose are its first; whole on several, the resident rows'
-        // bytes given back. Its fp32 copy's beside it, alike.
+        // Each slab's home on the host heap, outside the ranges the claims
+        // make resident, and its fp32 copy's beside it alike.
         let len = pidx(n_pp, 0);
-        // The packed elements of every slab's resident rows: those within
-        // the limit, or every row's, the most the remainders can hold.
-        let given: usize = match mem_per_gpu {
-            Some(_) => rows.iter().map(resident_elements).sum(),
-            None => len,
-        };
         let slabs: Vec<Home> = (held.iter())
             .map(|&slab| {
                 // Each GPU's resident rows in both precisions are one
@@ -498,19 +498,8 @@ impl ConventionalManager {
                         }
                     })
                     .unzip();
-                let host = |budget: &Budget<'_>| {
-                    if n_gpus == 1 && !whole {
-                        let placed = pidx(rows[GPU0].resident_rows().end, 0);
-                        let host32 = fp32.then(|| budget.heap_past::<f32>(len, (1, placed)));
-                        (budget.heap_past::<f64>(len, (1, placed)), host32)
-                    } else {
-                        (
-                            budget.heap::<f64>(len),
-                            fp32.then(|| budget.heap::<f32>(len)),
-                        )
-                    }
-                };
-                let (host, host32) = host(budget);
+                let host = budget.heap_resident::<f64>(len, Resident::Direct);
+                let host32 = fp32.then(|| budget.heap_resident::<f32>(len, Resident::Direct));
                 Home {
                     slab,
                     host: RwLock::new(host),
@@ -521,9 +510,6 @@ impl ConventionalManager {
                 }
             })
             .collect();
-        if n_gpus > 1 && given > 0 && !whole {
-            budget.give_back(element * given * held.len());
-        }
         Ok(ConventionalManager {
             n_ao: d.n_ao,
             n_pp,
@@ -531,6 +517,7 @@ impl ConventionalManager {
             most,
             claimed: mem_per_gpu.is_none(),
             cuts,
+            claims,
             fp32,
             room: (buf_bytes, pinned_bytes),
             threshold: schwarz_threshold,
@@ -560,12 +547,10 @@ impl ConventionalManager {
     /// rows are then downloaded into their places too, and cast there into
     /// the copy's ("The whole slabs", on [`Self::load`]).
     ///
-    /// `scratch` is the step's lease, declared by [`Self::new`]; the first
-    /// build on one GPU takes the slabs the final node made from it
-    /// ([`Lease::heap`]), and, with `[eri] mem_per_gpu` unset, each GPU's
-    /// resident rows from its remainder ([`Lease::remainder`]). On several GPUs, where the budget gives the
-    /// resident rows' host bytes back ([`Lease::given_back`]), their pages
-    /// go once every GPU's batches are built. It takes no lock: the step
+    /// `scratch` is the step's lease, declared by [`Self::new`]; with
+    /// `[eri] mem_per_gpu` unset the first build takes each GPU's resident
+    /// rows from the remainder it claimed ([`Claim::take`]). It takes no
+    /// lock: the step
     /// that owns the manager declares its lock and every GPU's, which
     /// `held` holds, and the build calls the library for the fp32 copy's
     /// cast alone. Whoever fans out, joins: every GPU's batches are built
@@ -575,10 +560,8 @@ impl ConventionalManager {
     /// A launch's or a copy's failure.
     ///
     /// # Panics
-    /// If the host bytes the budget gives back are not every slab's
-    /// resident rows' on several GPUs without the slabs whole, or not zero
-    /// otherwise: the ledger and
-    /// the manager disagree on what is resident.
+    /// If a slab's fp32 copy lacks a GPU's resident rows, which
+    /// [`Self::new`] made on every GPU: never.
     #[debug_requires(eq!(streams.gpus().len(), self.rows.len()), "the GPUs it was made on")]
     #[debug_requires(
         streams.gpus().iter().all(|g| g.streams().len() >= self.depth),
@@ -593,30 +576,9 @@ impl ConventionalManager {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let n_gpus = streams.gpus().len();
-        for home in &mut self.slabs {
-            if let Some(made) = scratch.heap::<f64>() {
-                *home.host.get_mut().unwrap_or_else(PoisonError::into_inner) = made;
-            }
-            if let (Some(h32), Some(made)) = (home.host32.as_mut(), scratch.heap::<f32>()) {
-                *h32.get_mut().unwrap_or_else(PoisonError::into_inner) = made;
-            }
-        }
         if self.claimed {
-            self.take_remainders(scratch);
+            self.take_remainders();
         }
-        let given = scratch.given_back();
-        let resident: usize = self.rows.iter().map(resident_elements).sum();
-        let expected = if n_gpus == 1 || self.whole {
-            0
-        } else {
-            element_bytes(self.fp32) * resident * self.slabs.len()
-        };
-        assert!(
-            given == expected as u64,
-            "the budget gives back {given} bytes of the slabs, their resident rows on {n_gpus} \
-             GPUs hold {expected}"
-        );
         // Each GPU's part of each slab: its resident rows, and the packed
         // rows of its run on the host.
         let mut parts: Vec<Vec<GpuSlab<'_>>> = self.rows.iter().map(|_| Vec::new()).collect();
@@ -627,10 +589,10 @@ impl ConventionalManager {
                 .resident
                 .get_mut()
                 .unwrap_or_else(PoisonError::into_inner);
-            let mut rest: &mut [f64] = host;
+            let mut rest: &mut [f64] = &mut host[..];
             // The fp32 copy's, cut the same way.
             let mut copy = home.host32.as_mut().map(|h| {
-                let h: &mut [f32] = h.get_mut().unwrap_or_else(PoisonError::into_inner);
+                let h: &mut [f32] = &mut h.get_mut().unwrap_or_else(PoisonError::into_inner)[..];
                 let r = home
                     .resident32
                     .get_mut()
@@ -688,31 +650,6 @@ impl ConventionalManager {
                 }
             }
         }
-        if given > 0 {
-            // No GPU's resident rows were written to the host: their pages
-            // go, a run per GPU of each slab.
-            let mut freed = 0;
-            for home in &mut self.slabs {
-                let host = home.host.get_mut().unwrap_or_else(PoisonError::into_inner);
-                let mut host32 = (home.host32.as_mut())
-                    .map(|h| h.get_mut().unwrap_or_else(PoisonError::into_inner));
-                for r in &self.rows {
-                    let rows = r.resident_rows();
-                    if !rows.is_empty() {
-                        let range = pidx(rows.start, 0)..pidx(rows.end, 0);
-                        freed += host.release_pages(range.clone());
-                        if let Some(h32) = host32.as_mut() {
-                            freed += h32.release_pages(range);
-                        }
-                    }
-                }
-            }
-            log::info!(
-                "step 'eri': the conventional slabs' resident rows {:?} on the GPUs; {freed} bytes \
-                 of their host copies given back",
-                self.resident_rows()
-            );
-        }
         if self.whole {
             self.copy_resident(streams, true)?;
         }
@@ -727,11 +664,11 @@ impl ConventionalManager {
     /// ([`GpuRows::keep_rows`]), the buffer cut where each slab's ends
     /// ([`DeviceBuf::split_at`]), every slab's f64 rows first and then
     /// every slab's f32 ones, so each part starts aligned. The remainder is
-    /// taken once, so a later build keeps the rows it has.
-    pub(super) fn take_remainders(&mut self, scratch: &Lease<'_>) {
+    /// taken once ([`Claim::take`]), so a later build keeps the rows it has.
+    pub(super) fn take_remainders(&mut self) {
         let (n_slabs, element) = (self.slabs.len(), element_bytes(self.fp32));
-        for (gpu, r) in self.rows.iter_mut().enumerate() {
-            let Some(mut rest) = scratch.remainder::<u8>(gpu) else {
+        for ((gpu, r), claim) in self.rows.iter_mut().enumerate().zip(&mut self.claims) {
+            let Some(mut rest) = claim.take() else {
                 continue;
             };
             let mut held = 0;
@@ -1017,7 +954,7 @@ impl ConventionalManager {
     )]
     fn whole_of<T: fb_core_gpu::budget::Plain>(
         &self,
-        host: &RwLock<HeapBuf<T>>,
+        host: &RwLock<HeapResident<T>>,
         resident: &Mutex<Vec<DeviceBuf<T>>>,
         physical: &[i32],
         budget: &Budget<'_>,
@@ -1056,7 +993,7 @@ impl ConventionalManager {
 /// declare the manager's lock.
 fn pass_over<'h, T: Element>(
     homes: &[&'h Home],
-    of: impl Fn(&'h Home) -> (&'h Mutex<Vec<DeviceBuf<T>>>, &'h RwLock<HeapBuf<T>>),
+    of: impl Fn(&'h Home) -> (&'h Mutex<Vec<DeviceBuf<T>>>, &'h RwLock<HeapResident<T>>),
     (gpus, state): (&mut [&mut GpuResources], &mut [GpuState]),
     (rows, l): (&[GpuRows], &PassLayout),
     x: Part<'_, f64>,

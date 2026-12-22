@@ -155,7 +155,7 @@ impl Step<Run> for Eri {
     ) -> Status {
         let s = view.shared();
         match &s.load {
-            Some(dir) => out.load(streams, scratch, |slab, host| {
+            Some(dir) => out.load(streams, |slab, host| {
                 let len = host.len();
                 fb_io::npy::read_npy_c_into(&dir.join(file(slab)), &[len], host)
             }),

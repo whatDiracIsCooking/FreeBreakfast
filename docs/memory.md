@@ -272,6 +272,19 @@ calls before it (`Budget::remainder`, `remainder_steps`, `heap_past` and
 - **The plan is the run's.** The grants, the ranges and the charges are
   the same on a dry budget held to the run's caps, and the same under any
   budget order.
+- **The table shows both, in the old calls' lines where they say it.**
+  A claim on memory prints the `remainder` row and its units' line as
+  `Budget::remainder` did (a claim of zero-byte units alone, rows a
+  limit holds, prints neither). A `Direct` buffer prints its held bytes
+  and first rows as `Budget::heap_past` did when its one range is at its
+  start, a row the units' elements where they are equal, and its ranges
+  when there are several; none when no claim of its step makes anything
+  resident. `ViaHost` buffers print, a line per step, the bytes their
+  body gives back as `Budget::give_back` did, in the given-back total.
+- **The conventional ERI's slabs are `Direct` on any GPU count.** No
+  GPU's resident rows reach the host, so each slab and its fp32 copy are
+  charged and touched outside every GPU's range, and nothing is given
+  back ([`conventional_eri.md`](conventional_eri.md), "What it holds").
 
 ### Caps and margins
 
@@ -563,9 +576,10 @@ passes the cap. One step claims a gpu's remainder; a second claim panics,
 naming both. The memory is allocated with the slabs and moved out by the
 claimant's first `compute` or `load` (`Lease::remainder`), as a GPU's handles take
 their workspace; `Ledger::remainder` is the grant. A claim whose units
-are of unequal size (`Budget::remainder_steps`, the conventional ERI's
-shell row blocks, each the bytes it grows its batch's rectangles by, so
-the grant may end inside a batch, which the claimant cuts there) is granted its leading units in
+are of unequal size (`Budget::remainder_steps`, and `Budget::claim`'s
+list, as the conventional ERI's shell row blocks, each the bytes it
+grows its batch's rectangles by, so the grant may end inside a batch,
+which the claimant cuts there) is granted its leading units in
 order, as many as the cap holds, and states for each what it is home to
 on the step's heap: rows past a slab's placed rows, or bytes given back,
 where an equal unit is one row and its own bytes. An empty list of

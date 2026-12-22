@@ -268,7 +268,7 @@ impl Step<MainBus> for EriStep {
                     read(FILE, b)
                 })?;
             }
-            Eri::Conventional(m) => m.load(streams, scratch, |slab, h| read(slab_file(slab), h))?,
+            Eri::Conventional(m) => m.load(streams, |slab, h| read(slab_file(slab), h))?,
         }
         say::say(out, shared);
         Ok(())
@@ -287,19 +287,21 @@ impl Step<MainBus> for EriStep {
             return Ok(());
         };
         for file in Self::files(&shared.config, &shared.dims) {
-            let host = match out {
-                Eri::Df(m) => m.b(),
+            let write =
+                |host: &[f64]| fb_io::npy::write_npy_c(&dir.join(file.name), &file.shape, host);
+            let written = match out {
+                Eri::Df(m) => m.b().map(|h| write(&h)),
                 Eri::Conventional(m) => ([Slab::G, Slab::X].into_iter())
                     .find(|&s| slab_file(s) == file.name)
-                    .and_then(|s| m.host(s)),
+                    .and_then(|s| m.host(s))
+                    .map(|h| write(&h)),
             };
-            let host = host.ok_or_else(|| {
+            written.ok_or_else(|| {
                 Error::unsupported(format!(
                     "eri: [eri] write = true and the slab of {} is not whole",
                     file.name
                 ))
-            })?;
-            fb_io::npy::write_npy_c(&dir.join(file.name), &file.shape, &host)?;
+            })??;
         }
         Ok(())
     }

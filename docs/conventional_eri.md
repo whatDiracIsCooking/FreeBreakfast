@@ -206,12 +206,11 @@ By [`memory.md`](memory.md), "Batched only": the slabs are built and
 passed a batch at a time and never required resident.
 
 - **The host heap is each slab's home**, packed rows, about `n_ao⁴`
-  bytes a slab in fp64 (`n_pp² / 2` elements). On one GPU the slab is
-  charged past the resident rows, which never reach the host
-  ([`memory.md`](memory.md), "Heap past the placed rows"); on several the
-  resident rows are no slab's first rows, so the slab is whole and their
-  pages are given back once the build has placed them
-  ([`memory.md`](memory.md), "Heap given back"). With `[eri] write` or
+  bytes a slab in fp64 (`n_pp² / 2` elements). The resident rows never
+  reach the host: each GPU's are the first of its run, a range of the
+  slab a GPU, and on any GPU count the slab is charged and touched
+  outside them alone ([`memory.md`](memory.md), "One declaration of
+  resident rows", `Resident::Direct`). With `[eri] write` or
   `load` the slab is whole on any GPU count and every row lands on it,
   the resident ones too, so `g.npy` and `x.npy` are the slabs' bytes as
   they are, and a load uploads each GPU's resident rows from it.
