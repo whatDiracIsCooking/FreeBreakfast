@@ -98,10 +98,9 @@ system's that every test binary of the steps, and `fb-core-gpu`'s
 each step's body and its `write`, and a step that made one allocation past
 `fb_core_gpu::budget::RECORD_THRESHOLD`, 1 MiB, on the thread running it fails
 the execute, named. The record records and never panics, since unwinding
-out of a global allocator is undefined behaviour; it sees Rust's heap
-alone, not a C library's `malloc`, and the thread running the step and the
-threads of its `fan_out`s, each watched and folded into the step's once joined,
-not a pool's. So a library that returns an O(n_ao²) `Vec`
+out of a global allocator is undefined behaviour; it sees the thread
+running the step and the threads of its `fan_out`s, each watched and folded
+into the step's once joined, not a pool's. So a library that returns an O(n_ao²) `Vec`
 is not called from a step: the host integrals and the SAD guess each have
 an `_into` form that writes into a caller's slice, and a host step hands
 them its pinned staging. The budget table prints an execute's peak heap
@@ -113,6 +112,12 @@ its frees cannot pull the growth under one of the execute's own
 allocations; and a second execute's start does not reset it: an execute
 that starts during another leaves the rise the other reads alone, so
 several executes may share one binary.
+
+**So is a pool thread's scratch.** A host integral gives each pool
+thread one shell pair's buffers at the basis's highest momentum: a call
+grows the heap by its threads times those beside its pair list, and
+keeps nothing. The record watches no pool thread; the unbudgeted line
+holds that growth, the host margin covers it.
 
 **The `free-breakfast` binary installs the record to measure, not to
 fail.** It makes the record report-only first thing
