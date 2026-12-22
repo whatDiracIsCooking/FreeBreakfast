@@ -143,6 +143,15 @@ gradient's and the coupling's, through the builders and the Lagrangian
 (#4434). The Hessian's builders still declare none, and so does
 `nevpt2_response` in a Hessian's run: a PC-QD Hessian whose forward was
 folded and whose builders were not missed its 1e-7 reference by 7.5×.
+The response's tables plan `rdm3` and its adjoint at the parity the call
+will declare, as they plan its tiles under one cap: the streamed
+Lagrangian's (`Functional::streamed_scratch`,
+`qd_adjoint::streamed_scratch`) at the one `nevpt2_response` declares,
+over the triangle alone for even roots, and the resident builders'
+(`Functional::builders_scratch`, `Functional::adjoint_scratch`,
+`qd_adjoint::adjoint_scratch`), whose callers declare none, over every
+determinant. A build checks its scratch at the parity it declares, so a
+declaration of none over a folded plan is refused, never overrun.
 
 **The one-electron blocks**: h1e is F^I's active block (PySCF's
 `h1eff[a, a]`), `h1e_v_sr` (v × a, with Σ_b (vb|ba) subtracted, PySCF's

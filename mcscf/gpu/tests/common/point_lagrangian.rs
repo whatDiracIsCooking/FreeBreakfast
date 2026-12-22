@@ -99,7 +99,7 @@ impl PointLagrangian {
             device,
             pinned,
             &f,
-            (&s.alpha, &s.beta),
+            ((&s.alpha, &s.beta), Parity::None),
             (&s.dims, 1),
             walk,
             (1, true),

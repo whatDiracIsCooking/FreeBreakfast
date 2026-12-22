@@ -132,7 +132,8 @@ fn each_reversed_pair_is_the_directly_built_one() {
     let weights = [0.5, 0.3, 0.2];
     let walk = sc_effective_hamiltonian_adjoint_scratch(&f.counts, Batch::Width(2)).unwrap();
     let (qd_d, qd_p) = qd_adjoint::adjoint_scratch(&f, dim, walk).unwrap();
-    let (qs_d, qs_p) = qd_adjoint::streamed_scratch(&f, ROOTS, 1, dim, walk).unwrap();
+    let (qs_d, qs_p) =
+        qd_adjoint::streamed_scratch(&f, ROOTS, 1, (dim, Parity::None), walk).unwrap();
     let mut scratch = budget.device::<f64>(0, qd_d.max(qs_d).max(whole));
     let mut host = Some(budget.pinned::<f64>(0, qd_p.max(qs_p).max(whole)));
     let ((len, _), (slen, _)) = (

@@ -152,7 +152,6 @@ use fb_basis::BasisSet;
 use fb_ci::rdm::{Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::binomial;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
@@ -278,45 +277,12 @@ impl Functional {
         Shape::of(self).lens().iter().sum()
     }
 
-    /// The swap parity [`Reference::parity_of`](super::state::Reference::parity_of)
-    /// declares of roots over `n_det` determinants of this functional's N
-    /// active electrons, which the tables budget `rdm3` at: [`Parity::Even`]
-    /// at `N_α = N_β`, where `n_det = C(n_act, N/2)²` (any other split of N
-    /// has fewer, the binomials being strictly log-concave), else
-    /// [`Parity::None`]. A caller that declares none there runs `rdm3` over
-    /// every determinant's Φ, in narrower tiles of the same scratch.
-    ///
-    /// ```
-    /// use fb_ci::rdm::Parity;
-    /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mcscf::nevpt2::integrals::Counts;
-    ///
-    /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
-    /// let f = |electrons| Functional { counts, frozen: 0, electrons, tile_bytes: TILE_BYTES };
-    /// assert_eq!(f(4).parity(36), Parity::Even);
-    /// assert_eq!(f(4).parity(16), Parity::None);
-    /// assert_eq!(f(3).parity(24), Parity::None);
-    /// ```
-    #[must_use]
-    pub fn parity(&self, n_det: usize) -> Parity {
-        let (a, n) = (self.counts.act, self.electrons);
-        if n % 2 == 1 || n / 2 > a {
-            return Parity::None;
-        }
-        // C(a, N/2) is exact in a double, and at most C(16, 8) here.
-        let m = binomial(a as i32, (n / 2) as i32) as usize;
-        match m * m == n_det {
-            true => Parity::Even,
-            false => Parity::None,
-        }
-    }
-
     /// The `(device, pinned)` doubles of scratch [`builders`] takes over a
     /// CI vector of `n_det` determinants: the most of its einsums', h2e's
-    /// and `rdm3`'s at a tile of every determinant at the roots'
-    /// [`Self::parity`], capped at `tile_bytes` but never under one
+    /// and `rdm3`'s unfolded, as its callers declare no parity, at a tile of
+    /// every determinant capped at `tile_bytes` but never under one
     /// determinant's; and the host end's, the δs going up and ε coming
-    /// down.
+    /// down. [`Self::streamed_scratch`] plans the parity its caller declares.
     ///
     /// ```
     /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -326,8 +292,7 @@ impl Functional {
     ///
     /// // CAS(12,12), 924² determinants: the tile is capped, not every
     /// // determinant's 164 KiB; past one determinant's, only the tile and
-    /// // `rdm3`'s Φ and Φ̃ over the spin-swap triangle, the roots' parity
-    /// // even at N_α = N_β.
+    /// // `rdm3`'s Φ and Φ̃ over every determinant.
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 12, virt: 5 },
     ///     frozen: 0,
@@ -335,7 +300,7 @@ impl Functional {
     ///     tile_bytes: TILE_BYTES,
     /// };
     /// let (whole, one) = (f.builders_scratch(924 * 924).unwrap(), f.builders_scratch(1).unwrap());
-    /// let phi = rdm3_scratch_len(12, 924 * 924, 0, Parity::Even)
+    /// let phi = rdm3_scratch_len(12, 924 * 924, 0, Parity::None)
     ///     - rdm3_scratch_len(12, 1, 0, Parity::None);
     /// assert!(whole.0 - one.0 <= (1 << 28) / 8 + phi);
     /// ```
@@ -344,8 +309,9 @@ impl Functional {
     /// `InvalidConfig` for an einsum the lowering refuses at these counts.
     pub fn builders_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
         let s = Shape::of(self);
-        let parity = self.parity(n_det);
-        let rdm3 = capped(s.tile, n_det, |w| rdm3_scratch_len(s.a, n_det, w, parity));
+        let rdm3 = capped(s.tile, n_det, |w| {
+            rdm3_scratch_len(s.a, n_det, w, Parity::None)
+        });
         let mut device = h2e_scratch(s.a).max(rdm3);
         for build in BUILDS {
             for term in build.terms {
@@ -376,7 +342,7 @@ impl Functional {
     /// The `(device, pinned)` doubles of scratch [`sc_adjoint`] takes over
     /// a CI vector of `n_det` determinants beside its walk's, which reuses
     /// the one scratch in turn: the most of [`Self::builders_scratch`]'s,
-    /// each term's adjoint's, `rdm3_adjoint`'s unfolded, as a caller may
+    /// each term's adjoint's, `rdm3_adjoint`'s unfolded, as its callers
     /// declare no parity, at a tile of every determinant capped as the
     /// forward's, h2e's adjoint's, and Λ's copy
     /// for its symmetrization, `n_mo²` an aux row, a batch of rows capped
@@ -490,8 +456,11 @@ impl Functional {
 
     /// The `(device, pinned)` doubles of scratch [`builders_streamed`]
     /// and [`sc_adjoint_streamed`] take over a CI vector of `n_det`
-    /// determinants beside the walk's, which reuses the one scratch in
-    /// turn: [`Self::adjoint_scratch`]'s over the streamed layout, but for
+    /// determinants declared `parity` beside the walk's, which reuses the
+    /// one scratch in turn: [`Self::adjoint_scratch`]'s over the streamed
+    /// layout, `rdm3`'s and `rdm3_adjoint`'s at `parity` (folded over the
+    /// spin-swap triangle where it is even or odd, unfolded at
+    /// [`Parity::None`], the declaration of a caller that cannot say), but for
     /// Λ's copy, Λ being symmetrized on the host, and for a run of the
     /// whole core's rows (B's, B_cv's and B_cc's and their bars, the
     /// widest under the tile's cap, [`Functional::tile_bytes`], never under one
@@ -499,6 +468,7 @@ impl Functional {
     /// B going up and a row of Λ coming down.
     ///
     /// ```
+    /// use fb_ci::rdm::Parity;
     /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
     /// use fb_mcscf::nevpt2::integrals::Counts;
     ///
@@ -508,26 +478,28 @@ impl Functional {
     ///     electrons: 4,
     ///     tile_bytes: TILE_BYTES,
     /// };
-    /// let (device, pinned) = f.streamed_scratch(36).unwrap();
+    /// let (device, pinned) = f.streamed_scratch(36, Parity::None).unwrap();
     /// let one = Functional { tile_bytes: 1, ..f };
-    /// let (one_row, _) = one.streamed_scratch(36).unwrap();
+    /// let (one_row, _) = one.streamed_scratch(36, Parity::None).unwrap();
     /// assert!(one_row < device);
     /// assert!(pinned >= 3 * 12 * 10);
+    /// // Even roots fold Φ, Φ̃ and their bars over the triangle.
+    /// assert!(f.streamed_scratch(36, Parity::Even).unwrap().0 <= device);
     /// ```
     ///
     /// # Errors
     /// `InvalidConfig` for an einsum or its adjoint the lowering refuses
     /// at these counts.
-    pub fn streamed_scratch(&self, n_det: usize) -> Result<(usize, usize)> {
+    pub fn streamed_scratch(&self, n_det: usize, parity: Parity) -> Result<(usize, usize)> {
         let s = Shape::of(self).holding(Holds::Streamed);
         let (m, q) = (s.m(), s.q);
         let width = core_run(&s);
         let mut device = h2e_scratch(s.a)
             .max(capped(s.tile, n_det, |w| {
-                rdm3_scratch_len(s.a, n_det, w, self.parity(n_det))
+                rdm3_scratch_len(s.a, n_det, w, parity)
             }))
             .max(capped(s.tile, n_det, |w| {
-                rdm3_adjoint_scratch_len(s.a, n_det, w, Parity::None, true)
+                rdm3_adjoint_scratch_len(s.a, n_det, w, parity, true)
             }))
             .max(m * m)
             .max(m * q)
@@ -1930,7 +1902,7 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Built<'a>> {
-    let need = f.streamed_scratch(1)?;
+    let need = f.streamed_scratch(1, parity)?;
     build(
         gpu,
         (f, Shape::of(f).holding(Holds::Streamed), need),
@@ -2778,7 +2750,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (s, (need, pinned)) = match streamed {
         true => (
             Shape::of(f).holding(Holds::Streamed),
-            f.streamed_scratch(1)?,
+            f.streamed_scratch(1, parity)?,
         ),
         false => (Shape::of(f), f.adjoint_scratch(1)?),
     };

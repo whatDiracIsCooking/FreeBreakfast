@@ -216,17 +216,23 @@ fn trace_scratch(a: usize) -> Result<usize> {
 
 /// A root's own reverse's doubles beyond the hand-off: the more of
 /// [`Functional::adjoint_scratch`]'s (`streamed`,
-/// [`Functional::streamed_scratch`]'s) and of `rdm3_adjoint`'s with its
-/// two outputs, unfolded as a caller may declare no parity, at a tile of `width` determinants of `n_det`, capped as
-/// [`Functional::adjoint_scratch`]'s.
-fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Result<usize> {
+/// [`Functional::streamed_scratch`]'s at `parity`) and of `rdm3_adjoint`'s
+/// with its two outputs at `parity`, at a tile of `width` determinants of
+/// `n_det`, capped as [`Functional::adjoint_scratch`]'s: a build's check
+/// at the parity it declares, and the plan's at the one its caller will.
+fn own_scratch(
+    f: &Functional,
+    n_det: usize,
+    width: usize,
+    (streamed, parity): (bool, Parity),
+) -> Result<usize> {
     let a = f.counts.act;
     let (adjoint, _) = match streamed {
-        true => f.streamed_scratch(width)?,
+        true => f.streamed_scratch(width, parity)?,
         false => f.adjoint_scratch(width)?,
     };
     let tile = capped(f.tile_bytes, width, |w| {
-        rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true)
+        rdm3_adjoint_scratch_len(a, n_det, w, parity, true)
     });
     Ok(adjoint.max(n_det + a.pow(4) + tile))
 }
@@ -237,8 +243,8 @@ fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Re
 /// forward's ([`Functional::builders_scratch`]) and the reverse's (the
 /// builders' adjoints and `rdm3_adjoint`'s with its two outputs), each at
 /// a tile of every determinant capped at the tile cap, never under one
-/// determinant's; pinned, the more of the walk's and
-/// [`Functional::adjoint_scratch`]'s.
+/// determinant's, and unfolded, as its callers declare no parity; pinned,
+/// the more of the walk's and [`Functional::adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -269,14 +275,15 @@ pub fn adjoint_scratch(
     let rest = walk
         .0
         .max(forward)
-        .max(own_scratch(f, n_det, n_det, false)?);
+        .max(own_scratch(f, n_det, n_det, (false, Parity::None))?);
     Ok((handoff_len(f, n_det)? + rest, walk.1.max(pinned)))
 }
 
 /// [`adjoint_scratch`] over the streamed builders ([`qd_adjoint_streamed`],
-/// or [`qd_adjoint_streamed_seeds`] over `seeds` seeds) at `roots` roots:
-/// the forward's and the builders' adjoints'
-/// [`Functional::streamed_scratch`]'s in place of
+/// or [`qd_adjoint_streamed_seeds`] over `seeds` seeds) at `roots` roots,
+/// each declared `parity`: the forward's and the builders' adjoints'
+/// [`Functional::streamed_scratch`]'s at `parity`, and a root's
+/// `rdm3_adjoint` there, in place of
 /// [`Functional::builders_scratch`]'s and [`Functional::adjoint_scratch`]'s,
 /// so without Λ's device symmetrization copy, a run of the whole core's
 /// rows at a time. The hand-off holds only every seed's ordered pairs'
@@ -289,6 +296,7 @@ pub fn adjoint_scratch(
 /// of seeds.
 ///
 /// ```
+/// use fb_ci::rdm::Parity;
 /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mcscf::nevpt2::integrals::Counts;
 /// use fb_mcscf::nevpt2::qd_adjoint::streamed_scratch;
@@ -299,15 +307,16 @@ pub fn adjoint_scratch(
 ///     electrons: 4,
 ///     tile_bytes: TILE_BYTES,
 /// };
-/// let (device, pinned) = streamed_scratch(&f, 2, 1, 36, (1000, 7)).unwrap();
+/// let none = Parity::None;
+/// let (device, pinned) = streamed_scratch(&f, 2, 1, (36, none), (1000, 7)).unwrap();
 /// let held = 2 * (4 * 4 + 4usize.pow(4) + 4usize.pow(6));
 /// assert!(device >= held + 1000 && pinned >= 7);
-/// assert!(device >= f.streamed_scratch(36).unwrap().0);
+/// assert!(device >= f.streamed_scratch(36, none).unwrap().0);
 /// // Two seeds hold each seed's pairs.
-/// let (two, _) = streamed_scratch(&f, 2, 2, 36, (1 << 20, 7)).unwrap();
+/// let (two, _) = streamed_scratch(&f, 2, 2, (36, none), (1 << 20, 7)).unwrap();
 /// assert_eq!(two, 2 * held + (1 << 20));
 /// // One root holds no pair: the walk's room alone, past the reverse's.
-/// let (one, _) = streamed_scratch(&f, 1, 1, 36, (1 << 20, 7)).unwrap();
+/// let (one, _) = streamed_scratch(&f, 1, 1, (36, none), (1 << 20, 7)).unwrap();
 /// assert_eq!(one, 1 << 20);
 /// ```
 ///
@@ -318,12 +327,12 @@ pub fn streamed_scratch(
     f: &Functional,
     roots: usize,
     seeds: usize,
-    n_det: usize,
+    (n_det, parity): (usize, Parity),
     walk: (usize, usize),
 ) -> Result<(usize, usize)> {
     let a = f.counts.act;
-    let (forward, pinned) = f.streamed_scratch(n_det)?;
-    let own = own_scratch(f, n_det, n_det, true)?;
+    let (forward, pinned) = f.streamed_scratch(n_det, parity)?;
+    let own = own_scratch(f, n_det, n_det, (true, parity))?;
     let walked = seeds * held_len(a, roots) + walk.0.max(handoff_work(f, n_det)?);
     Ok((forward.max(own).max(walked), walk.1.max(pinned)))
 }
@@ -831,7 +840,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         // built below, and γ_SA's g and ε after them.
         let shared_scope = scope!("shared builders");
         let need = match streamed {
-            true => f.streamed_scratch(1)?,
+            true => f.streamed_scratch(1, parity)?,
             false => f.builders_scratch(1)?,
         };
         super::adjoint::build(
@@ -1893,16 +1902,16 @@ where
     let (handoff, need) = match streamed {
         true => {
             let held = k * held_len(a, n);
-            let (need, pinned) = streamed_scratch(f, n, k, 1, (0, 0))?;
+            let (need, pinned) = streamed_scratch(f, n, k, (1, parity), (0, 0))?;
             let need = need
-                .max(own_scratch(f, n_det, 1, true)?)
+                .max(own_scratch(f, n_det, 1, (true, parity))?)
                 .max(held + handoff_work(f, n_det)?);
             (held, (need, pinned))
         }
         false => {
             let handoff = handoff_len(f, n_det)?;
             let (need, pinned) = adjoint_scratch(f, 1, (0, 0))?;
-            let need = need.max(handoff + own_scratch(f, n_det, 1, false)?);
+            let need = need.max(handoff + own_scratch(f, n_det, 1, (false, parity))?);
             (handoff, (need, pinned))
         }
     };

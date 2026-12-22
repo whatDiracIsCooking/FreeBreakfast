@@ -1412,14 +1412,14 @@ impl Step<Run> for Probe {
                         &f,
                         ROOTS,
                         seeds,
-                        dim,
+                        (dim, Parity::None),
                         sc_effective_hamiltonian_adjoint_seeds_scratch(c, BATCH, seeds)?,
                     )?);
                     more(streamed_scratch(
                         &f,
                         ROOTS,
                         seeds,
-                        dim,
+                        (dim, Parity::None),
                         pc_effective_hamiltonian_adjoint_seeds_scratch(
                             c, ROOTS, BATCH, s.lwork, seeds,
                         )?,
