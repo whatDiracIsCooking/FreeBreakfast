@@ -35,6 +35,15 @@
 //! table, the pair's two couplings reading the two walks; PC's its own
 //! coupling against the other state's ket.
 //!
+//! **PC's whole call**, the diagonal given with transition entries beside
+//! it (the gradient's forward walk), sums each coupling inside its ket's
+//! own walk instead (#4358): ket J's class walks its slabs once a bra I,
+//! the bra's `y` contracted from the same slabs against T_{I←J}, and
+//! `C_IJ` summed from the batch's amplitudes while they are on the host,
+//! so no amplitude is held past its batch and the diagonal's elements
+//! come back with their amplitudes empty. A diagonal given alone hands
+//! its amplitudes back whole: they are the kets of a later call.
+//!
 //! | C++ (`free_breakfast::nevpt2`) | Here |
 //! |---|---|
 //! | `sc_effective_hamiltonian`, `qd_states`, `qd_omissions` | [`sc_effective_hamiltonian`], its `InvalidConfig` errors |
@@ -295,7 +304,9 @@ pub(super) fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
 /// elements, whose U and amplitudes are the kets.
 ///
 /// Each element is the entry's eight classes: at I = J state I's
-/// [`pc::class_energies`] at `floor`, U and amplitudes included; off it,
+/// [`pc::class_energies`] at `floor`, U included and its amplitudes
+/// where no transition entry is given beside it (empty where one is: the
+/// module's "PC's whole call"); off it,
 /// each class's `energy` the coupling `C_IJ` over pair (J, I)'s
 /// transition RDMs and ket J (the module's "PC's coupling"), its cut ket
 /// J's and its U and amplitudes empty, `total` the classes' sum. `None`
@@ -451,20 +462,31 @@ where
     let mut out: Vec<Option<pc::ClassEnergies>> = vec![None; n * n];
     let mut nearest = f64::INFINITY;
     if own {
+        // Each ket's couplings summed inside its own walk, from its
+        // batches' amplitudes: none held past its batch (#4358). C_IJ
+        // reads pair (J, I) and ket J.
         for j in 0..n {
-            if let Some(inputs) = &pairs[j * n + j] {
-                let (energies, at) = pc::class_energies_nearest(
-                    gpu, counts, blocks, inputs, batch, floor, host, host_info, scratch, info,
-                )
-                .map_err(of_state(j))?;
-                nearest = nearer(nearest, at);
-                out[j * n + j] = Some(energies);
+            let Some(inputs) = &pairs[j * n + j] else {
+                continue;
+            };
+            let bras: Vec<usize> = (0..n)
+                .filter(|&i| i != j && pairs[j * n + i].is_some())
+                .collect();
+            let of: Vec<&EnergyInputs<'_>> = bras.iter().flat_map(|&i| &pairs[j * n + i]).collect();
+            let (energies, at, couplings) = pc::class_energies_coupled(
+                gpu, counts, blocks, inputs, &of, batch, floor, host, host_info, scratch, info,
+            )
+            .map_err(of_state(j))?;
+            nearest = nearer(nearest, at);
+            out[j * n + j] = Some(energies);
+            for (&i, coupling) in bras.iter().zip(couplings) {
+                out[i * n + j] = Some(coupling);
             }
         }
+        return Ok((out, nearest));
     }
-    // The kets read in place, the diagonal's own or the caller's: a copy
-    // would hold every ket's amplitudes twice, n_virt² n_core n_act a state
-    // (#4349).
+    // The kets read in place, the caller's: a copy would hold every ket's
+    // amplitudes twice, n_virt² n_core n_act a state (#4349).
     for j in 0..n {
         for i in 0..j {
             // C_IJ reads pair (J, I) and ket J, C_JI pair (I, J) and ket I.
@@ -472,11 +494,7 @@ where
                 let Some(inputs) = &pairs[ket * n + bra] else {
                     continue;
                 };
-                let of = match (own, &out[ket * n + ket]) {
-                    (true, Some(diagonal)) => diagonal,
-                    (true, None) => continue,
-                    (false, _) => &kets[ket],
-                };
+                let of = &kets[ket];
                 let classes: Vec<pc::ClassEnergy> = Class::ALL
                     .iter()
                     .zip(&of.classes)

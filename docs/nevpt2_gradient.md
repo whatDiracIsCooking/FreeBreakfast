@@ -501,9 +501,11 @@ D^PT2_xy = Σ_MN T_MN ⟨Ψ⁽¹⁾_M|E_xy|N⟩
   orbitals' response, D^X − D^Xᵀ in A's place in the orbital right-hand
   side, no CI or rotation rows. **D^PT2** is nonzero on (t, i), (a, t) and
   (a, i) alone, one class each (Si, Sr, Sir), from the T-weighted
-  transition dm1 and dm2 and the amplitudes the QD walk hands over: SC one
-  more walk of the Sr, Si and Sir slabs, PC two einsums a state and class
-  and no slab (`nevpt2.tex`, "The PT2 transition density"). T is checked
+  transition dm1 and dm2 and the amplitudes: SC one more walk of the Sr,
+  Si and Sir slabs over the amplitudes the QD walk hands over, PC each
+  state's own Sr, Si and Sir walks again, each amplitude read as its walk
+  forms it and none held (#4358) (`nevpt2.tex`, "The PT2 transition
+  density"). T is checked
   antisymmetric to 1e-12 of its largest element.
 - **Two Z-vectors a pair, or three apart**: with `[nac] pieces`, h_PQ's,
   d^CAS's and d^PT2's, each its own right-hand side, so the pieces can be

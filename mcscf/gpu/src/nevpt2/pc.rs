@@ -101,6 +101,16 @@
 //! is not symmetric. Sijrs's is ⟨I|J⟩ = 0 times its energy. The coupling's
 //! cut is the ket's, and its poles were the ket's walk's to refuse. The
 //! QD walk over pairs of states is [`super::qd`]'s.
+//!
+//! **Inside the ket's walk** the same sum needs no held `g_J`
+//! (`class_energies_coupled`, #4358): the ket's own walk contracts each
+//! batch's slabs against a bra's T_{I←J} beside its own T, and the finish
+//! sums `C_IJ` from the batch's own rows, `g_tk = y_tk / (λ_k + Δ_t)`, the
+//! exchange partner's from its own row (Sijr's) or the exchange rows
+//! (Srsi's) over the same Δ. The bras take turns, one T and t1 at a time,
+//! so the ket's class walks once a bra; the state's energy and poles are
+//! the first walk's. A caller that reads every amplitude as it is formed,
+//! D^PT2's (`super::nac`), takes them from `class_energy_each`.
 
 use std::ops::DerefMut;
 
@@ -429,13 +439,16 @@ pub fn scratch(
         Batch::Width(w) => w,
         Batch::Budget => 1,
     };
-    plan(class, counts, width, lwork).map(|p| (p.device, p.pinned))
+    plan(class, counts, width, lwork, 0).map(|p| (p.device, p.pinned))
 }
 
 /// The `(device, pinned)` doubles of scratch [`class_energies`] takes
 /// over `counts` at `batch`: the most of the eight classes' [`scratch`],
-/// since each class takes the one scratch in turn, `lwork` syevd's work
-/// at every order up to the largest basis, `max(n_act³, 2 n_act²)`.
+/// since each class takes the one scratch in turn, each with one bra's T,
+/// t1 and `y` beside it, which a QD diagonal walk takes for the coupling
+/// it sums inside the ket's walk
+/// ([`super::qd::pc_effective_hamiltonian`]); `lwork` syevd's work at
+/// every order up to the largest basis, `max(n_act³, 2 n_act²)`.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::integrals::Counts;
@@ -456,12 +469,24 @@ pub fn class_energies_scratch(
     lwork: usize,
 ) -> Result<(usize, usize)> {
     Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
-        let (cd, cp) = scratch(class, counts, batch, lwork)?;
+        let (cd, cp) = if class == Class::Sijrs {
+            sc::scratch(class, counts, batch)?
+        } else {
+            let width = match batch {
+                Batch::Width(w) => w,
+                Batch::Budget => 1,
+            };
+            let p = plan(class, counts, width, lwork, 1)?;
+            (p.device, p.pinned)
+        };
         Ok((d.max(cd), p.max(cp)))
     })
 }
 
-fn plan(class: Class, counts: &Counts, width: usize, lwork: usize) -> Result<Plan> {
+/// A class's walk at a batch of `width`, 0 the whole extent, with `bras`
+/// (0 or 1) bras' T, t1 and `y` beside its own: a ket's walk takes its
+/// bras one at a time.
+fn plan(class: Class, counts: &Counts, width: usize, lwork: usize, bras: usize) -> Result<Plan> {
     let n = counts.act;
     let (d, extent) = sizes(class, counts);
     let step = if width == 0 {
@@ -484,7 +509,7 @@ fn plan(class: Class, counts: &Counts, width: usize, lwork: usize) -> Result<Pla
         .try_fold(0, |m, b| Ok::<_, Error>(m.max(b.scratch(n)?)))?;
     let work = lwork.max(regroup_scratch(class, n)?);
     let solve = 7 * d * d + 3 * d + d * n1 + work;
-    let y = shares(class) * tuples(class, counts, step) * d;
+    let y = (shares(class) + bras) * tuples(class, counts, step) * d;
     let (h1e_dims, copy) = h1e_v_dims(class, counts, step);
     let y_out = y_dims(class, counts, step, d);
     let (mut slabs_len, mut contract) = (copy, 0);
@@ -502,25 +527,30 @@ fn plan(class: Class, counts: &Counts, width: usize, lwork: usize) -> Result<Pla
     let walk = slabs_len + y + contract;
     Ok(Plan {
         step,
-        device: made + d * d + d * n1 + build.max(solve).max(walk),
+        device: made + (1 + bras) * (d * d + d * n1) + build.max(solve).max(walk),
         pinned: (d * d).max(y),
     })
 }
 
 /// The widest batch whose [`plan`] fits `room`, `(device, pinned)`
 /// doubles (SC's "The batch").
-fn fit(class: Class, counts: &Counts, lwork: usize, room: (usize, usize)) -> Result<usize> {
+fn fit(
+    class: Class,
+    counts: &Counts,
+    (lwork, bras): (usize, usize),
+    room: (usize, usize),
+) -> Result<usize> {
     let extent = sizes(class, counts).1;
     let widths: Vec<usize> = (1..=extent.max(1)).collect();
     let bytes = |d: usize| d.saturating_mul(size_of::<f64>());
     let room_bytes = (bytes(room.0) as u64, bytes(room.1) as u64);
     let fits = widest(&widths, room_bytes, |w| {
-        plan(class, counts, w, lwork).map_or((usize::MAX, usize::MAX), |p| {
+        plan(class, counts, w, lwork, bras).map_or((usize::MAX, usize::MAX), |p| {
             (bytes(p.device), bytes(p.pinned))
         })
     });
     fits.ok_or_else(|| {
-        let least = plan(class, counts, 1, lwork).map_or((0, 0), |p| (p.device, p.pinned));
+        let least = plan(class, counts, 1, lwork, bras).map_or((0, 0), |p| (p.device, p.pinned));
         Error::config(format!(
             "nevpt2 PC {class:?}: a batch of one row takes {} doubles of scratch and {} of its \
              host end, and the budget holds {} and {}",
@@ -645,7 +675,7 @@ where
     if tuples(class, counts, extent) == 0 {
         return Ok((ClassEnergy::none(), f64::INFINITY));
     }
-    let step = step(gpu, class, counts, batch, host, scratch)?;
+    let step = step(gpu, class, counts, batch, host, scratch, 0)?;
     let mut walk = Walk {
         gpu,
         counts,
@@ -653,11 +683,22 @@ where
         host,
         host_info,
     };
-    walk.class(class, blocks, step, floor, None, scratch, info)
+    let (energy, nearest, _) = walk.class(
+        class,
+        blocks,
+        step,
+        floor,
+        None,
+        (&[], Amplitudes::Held),
+        scratch,
+        info,
+    )?;
+    Ok((energy, nearest))
 }
 
-/// The step of `class`'s walk at `batch` over `scratch` and `host`,
-/// [`plan`]'s at syevd's work over the class's orders.
+/// The step of `class`'s walk at `batch` with `bras` (0 or 1) bras beside
+/// it over `scratch` and `host`, [`plan`]'s at syevd's work over the
+/// class's orders.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`scratch`]'s, or a
@@ -669,15 +710,16 @@ fn step<H: HostSliceMut<f64>>(
     batch: Batch,
     host: &Option<H>,
     scratch: &impl DeviceSliceMut<f64>,
+    bras: usize,
 ) -> Result<usize> {
     let d = sizes(class, counts).0;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
     let host_len = host.as_ref().map_or(0, |h| h.len());
     let width = match batch {
         Batch::Width(w) => w,
-        Batch::Budget => fit(class, counts, lwork, (scratch.len(), host_len))?,
+        Batch::Budget => fit(class, counts, (lwork, bras), (scratch.len(), host_len))?,
     };
-    let plan = plan(class, counts, width, lwork)?;
+    let plan = plan(class, counts, width, lwork, bras)?;
     if scratch.len() < plan.device || host_len < plan.pinned {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?}: its scratch is {} doubles and its host end {}, under the {} and \
@@ -748,7 +790,7 @@ where
             ket.g.len()
         )));
     }
-    let step = step(gpu, class, counts, batch, host, scratch)?;
+    let step = step(gpu, class, counts, batch, host, scratch, 0)?;
     let mut walk = Walk {
         gpu,
         counts,
@@ -756,8 +798,9 @@ where
         host,
         host_info,
     };
-    walk.class(class, blocks, step, 0.0, Some(ket), scratch, info)
-        .map(|(energy, _)| energy)
+    let none = (&[][..], Amplitudes::Dropped);
+    walk.class(class, blocks, step, 0.0, Some(ket), none, scratch, info)
+        .map(|(energy, ..)| energy)
 }
 
 /// The eight classes of the state `inputs`, in [`Class::ALL`]'s order,
@@ -803,10 +846,20 @@ where
     Ok(ClassEnergies { classes, total })
 }
 
-/// [`class_energies`] and the smallest denominator its walks form,
-/// `min |λ_k + Δ_t|` over every class's tuples and kept modes, Sijrs's
-/// SC's ([`sc::sijrs_nearest`]); infinite with none, NaN where one is
-/// NaN. QD's diagonal walk
+/// [`class_energies`] of state J, `inputs`, and the couplings of the
+/// bras `bras` against it (the module's "A transition entry"), each bra
+/// the transition entry of a pair (J, I), bra J and ket I, whose coupling
+/// `C_IJ` reads J's solve: each class walks J's slabs once a bra (once
+/// with none), the bra's `y` contracted from the same slabs and its
+/// coupling summed from the batch's amplitudes while they are on the
+/// host, so no amplitude is held past its batch (#4358). With no bra each
+/// class's amplitudes are held in its [`ClassEnergy::g`], the kets a later
+/// [`coupling`] reads; with any, every `g` is empty. Beside them the
+/// smallest denominator J's walks form, `min |λ_k + Δ_t|` over every
+/// class's tuples and kept modes, Sijrs's SC's ([`sc::sijrs_nearest`]);
+/// infinite with none, NaN where one is NaN. Each bra's element is its
+/// eight classes, each `energy` the coupling, its cut the ket's and its U
+/// and amplitudes empty, Sijrs's zero (⟨I|J⟩ = 0). QD's diagonal walk
 /// ([`super::qd::pc_effective_hamiltonian_with_denominator`]).
 ///
 /// # Errors
@@ -814,10 +867,109 @@ where
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(clippy::too_many_arguments, reason = "class_energy's but the class")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy's but the class, and the bras"
+)]
 #[track_caller]
-pub(super) fn class_energies_nearest<H, I>(
+pub(super) fn class_energies_coupled<H, I>(
     gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    inputs: &EnergyInputs<'_>,
+    bras: &[&EnergyInputs<'_>],
+    batch: Batch,
+    floor: f64,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergies, f64, Vec<ClassEnergies>)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let mut nearest = f64::INFINITY;
+    let mut classes = Vec::new();
+    let mut coupled: Vec<Vec<ClassEnergy>> = bras.iter().map(|_| Vec::new()).collect();
+    for &class in &Class::ALL {
+        let extent = sizes(class, counts).1;
+        let (energy, at, couplings) = if class == Class::Sijrs || tuples(class, counts, extent) == 0
+        {
+            let (energy, at) = own_class(
+                gpu, class, counts, blocks, inputs, batch, floor, host, host_info, scratch, info,
+            )?;
+            (energy, at, bras.iter().map(|_| 0.0).collect())
+        } else {
+            let slots = usize::from(!bras.is_empty());
+            let step = step(gpu, class, counts, batch, host, scratch, slots)?;
+            let mut walk = Walk {
+                gpu,
+                counts,
+                inputs,
+                host: &mut *host,
+                host_info: &mut *host_info,
+            };
+            let kept = if bras.is_empty() {
+                Amplitudes::Held
+            } else {
+                Amplitudes::Dropped
+            };
+            walk.class(
+                class,
+                blocks,
+                step,
+                floor,
+                None,
+                (bras, kept),
+                scratch,
+                info,
+            )?
+        };
+        nearest = sc::nearer(nearest, at);
+        for (to, c) in coupled.iter_mut().zip(couplings) {
+            to.push(ClassEnergy {
+                energy: c,
+                dropped: energy.dropped,
+                cut: energy.cut,
+                kept: energy.kept,
+                u: Vec::new(),
+                g: Vec::new(),
+            });
+        }
+        classes.push(energy);
+    }
+    let eight = |classes: Vec<ClassEnergy>| -> Result<ClassEnergies> {
+        let total = classes.iter().map(|c| c.energy).sum();
+        let classes = <[ClassEnergy; 8]>::try_from(classes)
+            .map_err(|_| Error::config("nevpt2 PC: not eight classes"))?;
+        Ok(ClassEnergies { classes, total })
+    };
+    let bras = coupled.into_iter().map(eight).collect::<Result<_>>()?;
+    Ok((eight(classes)?, nearest, bras))
+}
+
+/// `class`'s PC energy for the state `inputs`, as [`class_energy`] gives
+/// it but with its amplitudes handed to `each` as its walk forms them,
+/// `each(U, t, k, g_tk)`, U the class's `d × m` column-major and `t` the
+/// tuple in the module's order, and none held: its `g` empty (#4358).
+/// Sijrs and a class with no tuple form none. Its scratch and host ends
+/// are [`scratch`]'s, as [`class_energy`]'s.
+///
+/// # Errors
+/// [`class_energy`]'s.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    reason = "class_energy's, and the hand-over, U and one amplitude"
+)]
+#[track_caller]
+pub(super) fn class_energy_each<H, I>(
+    gpu: &GpuResources,
+    class: Class,
     counts: &Counts,
     blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
@@ -827,24 +979,41 @@ pub(super) fn class_energies_nearest<H, I>(
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<(ClassEnergies, f64)>
+    each: &mut dyn FnMut(&[f64], usize, usize, f64),
+) -> Result<ClassEnergy>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let mut nearest = f64::INFINITY;
-    let mut classes = Vec::new();
-    for &class in &Class::ALL {
-        let (energy, at) = own_class(
+    let extent = sizes(class, counts).1;
+    if class == Class::Sijrs || tuples(class, counts, extent) == 0 {
+        return class_energy(
             gpu, class, counts, blocks, inputs, batch, floor, host, host_info, scratch, info,
-        )?;
-        nearest = sc::nearer(nearest, at);
-        classes.push(energy);
+        );
     }
-    let total = classes.iter().map(|c| c.energy).sum();
-    let classes = <[ClassEnergy; 8]>::try_from(classes)
-        .map_err(|_| Error::config("nevpt2 PC: not eight classes"))?;
-    Ok((ClassEnergies { classes, total }, nearest))
+    let step = step(gpu, class, counts, batch, host, scratch, 0)?;
+    let mut walk = Walk {
+        gpu,
+        counts,
+        inputs,
+        host,
+        host_info,
+    };
+    let to = (&[][..], Amplitudes::Each(each));
+    walk.class(class, blocks, step, floor, None, to, scratch, info)
+        .map(|(energy, ..)| energy)
+}
+
+/// What a state's own walk does with its amplitudes `g_tk` as its finish
+/// forms them.
+pub(super) enum Amplitudes<'e> {
+    /// Held whole, the class's [`ClassEnergy::g`].
+    Held,
+    /// Dropped with their batch.
+    Dropped,
+    /// Handed over, `(U, t, k, g_tk)`, and dropped.
+    #[allow(clippy::type_complexity, reason = "U and one amplitude")]
+    Each(&'e mut dyn FnMut(&[f64], usize, usize, f64)),
 }
 
 /// Where [`Walk::solve_class`] leaves U in its region, `d × m`
@@ -863,6 +1032,55 @@ pub(super) struct Solved {
     pub(super) kept: f64,
     /// U, `d × m` column-major.
     pub(super) u: Vec<f64>,
+}
+
+/// `built`'s intermediates of `inputs` into the head of `made`, each
+/// after those it reads, a transition entry's (`transition`) without the
+/// terms that read no RDM; `region` their scratch.
+#[track_caller]
+fn make_all(
+    gpu: &GpuResources,
+    n: usize,
+    built: &[Intermediate],
+    inputs: &EnergyInputs<'_>,
+    transition: bool,
+    made: &mut impl DeviceSliceMut<f64>,
+    region: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let mut at = 0;
+    for (k, &which) in built.iter().enumerate() {
+        let (done, mut tail) = split_at_mut(made, at);
+        let earlier: Vec<(Intermediate, Part<'_, f64>)> = built[..k]
+            .iter()
+            .scan(0, |offset, &b| {
+                *offset += b.len(n);
+                Some((b, part(&done, *offset - b.len(n), b.len(n))))
+            })
+            .collect();
+        let mut out = part_mut(&mut tail, 0, which.len(n));
+        make(gpu, which, n, inputs, &earlier, &mut out, region)?;
+        if transition {
+            without_overlap(gpu, which, n, inputs.delta, &mut out, region)?;
+        }
+        at += which.len(n);
+    }
+    Ok(())
+}
+
+/// `which` of `built`'s intermediates, laid in order at the head of
+/// `made` ([`make_all`]'s).
+fn intermediate<'m>(
+    built: &[Intermediate],
+    n: usize,
+    made: &'m impl DeviceSlice<f64>,
+    which: Intermediate,
+) -> Part<'m, f64> {
+    let at: usize = built
+        .iter()
+        .take_while(|b| **b != which)
+        .map(|b| b.len(n))
+        .sum();
+    part(made, at, which.len(n))
 }
 
 /// The ket a walk contracts against: a state's own solve, or of a
@@ -1005,10 +1223,14 @@ where
     /// The class: its intermediates, its solve (or, of a transition
     /// entry, the ket's), then its walk and its poles (of a transition
     /// entry, its coupling); beside it the poles' [`Poles::nearest`],
-    /// infinite of a transition entry.
+    /// infinite of a transition entry, and each bra's coupling against a
+    /// state's own solve. A state's own walk runs once a bra, once with
+    /// none, each bra's T and t1 built in turn from its own inputs and its
+    /// `y` contracted from the walk's slabs beside the state's own; its
+    /// energy, poles and amplitudes are the first pass's.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the class, its walk, its floor or its ket, and its tenants"
+        reason = "the class, its walk, its floor or its ket, its bras, and its tenants"
     )]
     #[track_caller]
     fn class(
@@ -1018,9 +1240,10 @@ where
         step: usize,
         floor: f64,
         ket: Option<&ClassEnergy>,
+        (bras, mut amplitudes): (&[&EnergyInputs<'_>], Amplitudes<'_>),
         scratch: &mut impl DeviceSliceMut<f64>,
         info: &mut impl DeviceSliceMut<i32>,
-    ) -> Result<(ClassEnergy, f64)> {
+    ) -> Result<(ClassEnergy, f64, Vec<f64>)> {
         let gpu = self.gpu;
         let counts = self.counts;
         let (n, nc) = (counts.act, counts.core);
@@ -1033,58 +1256,35 @@ where
         } else {
             transition_matrices(class)
         };
-        let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
-        let made_len: usize = lens.iter().sum();
+        let made_len: usize = built.iter().map(|b| b.len(n)).sum();
+        // A bra's T and t1 at a time.
+        let slots = usize::from(!bras.is_empty());
         let (mut made, mut rest) = split_at_mut(scratch, made_len);
         let (mut t, mut rest) = split_at_mut(&mut rest, d * d);
-        let (mut t1, mut region) = split_at_mut(&mut rest, d * n1);
+        let (mut t1, mut rest) = split_at_mut(&mut rest, d * n1);
+        let (mut bt, mut rest) = split_at_mut(&mut rest, slots * d * d);
+        let (mut bt1, mut region) = split_at_mut(&mut rest, slots * d * n1);
 
-        // The intermediates, each after those it reads; a transition
-        // entry's without the terms that read no RDM.
-        let mut at = 0;
-        for (k, &which) in built.iter().enumerate() {
-            let (done, mut tail) = split_at_mut(&mut made, at);
-            let mut offset = 0;
-            let earlier: Vec<(Intermediate, Part<'_, f64>)> = built[..k]
-                .iter()
-                .zip(&lens)
-                .map(|(&b, &len)| {
-                    offset += len;
-                    (b, part(&done, offset - len, len))
-                })
-                .collect();
-            let mut out = part_mut(&mut tail, 0, lens[k]);
-            make(gpu, which, n, &inputs, &earlier, &mut out, &mut region)?;
-            if !own {
-                without_overlap(gpu, which, n, inputs.delta, &mut out, &mut region)?;
-            }
-            at += lens[k];
-        }
-        let made = part(&made, 0, made_len);
-        let get = |which: Intermediate| -> Part<'_, f64> {
-            let at: usize = built
-                .iter()
-                .zip(&lens)
-                .take_while(|(b, _)| **b != which)
-                .map(|(_, len)| len)
-                .sum();
-            part(&made, at, which.len(n))
-        };
-        let ket = match ket {
-            None => Ket::Own(self.solve_class(
-                class,
-                &get,
-                d,
-                floor,
-                (&mut t, &mut t1),
-                &mut region,
-                true,
-                info,
-            )?),
-            Some(ket) => {
-                let m = ket.u.len() / d;
-                self.transition(class, &get, (d, m), ket, (&mut t, &mut t1), &mut region)?;
-                Ket::Of(ket, m)
+        make_all(gpu, n, built, &inputs, !own, &mut made, &mut region)?;
+        let ket = {
+            let made = part(&made, 0, made_len);
+            let get = |which: Intermediate| intermediate(built, n, &made, which);
+            match ket {
+                None => Ket::Own(self.solve_class(
+                    class,
+                    &get,
+                    d,
+                    floor,
+                    (&mut t, &mut t1),
+                    &mut region,
+                    true,
+                    info,
+                )?),
+                Some(ket) => {
+                    let m = ket.u.len() / d;
+                    self.transition(class, &get, (d, m), &ket.u, (&mut t, &mut t1), &mut region)?;
+                    Ket::Of(ket, m)
+                }
             }
         };
         let m = match &ket {
@@ -1092,83 +1292,175 @@ where
             Ket::Of(_, m) => *m,
         };
 
-        // The walk; a transition entry's reads no exchange rows.
+        // The walk; a transition entry's, and a bra's, reads no exchange
+        // rows.
         let td = t_dims(class, n, m);
-        let t_block = |b: usize| part(&t, b * (d / 2) * m, td.iter().product());
         let t1d = t1_dims(class, n, m);
-        let t1p = part(&t1, 0, n1 * m);
-        let mut energy = 0.0;
-        // The ket's amplitudes, every tuple's m, reserved at their exact
-        // length: grown push by push, the capacity doubles up to twice it
-        // (#4349).
+        let sh = shares(class);
+        // The ket's amplitudes held whole only where asked, reserved at
+        // their exact length: grown push by push, the capacity doubles up
+        // to twice it (#4349).
         #[allow(
             clippy::disallowed_methods,
-            reason = "the ket's amplitudes, held whole until #4349 decides between a HeapBuf and batches; sized once, not doubled"
+            reason = "a ket's amplitudes, held whole only by a lone state's walk whose caller reads them; sized once, not doubled"
         )]
-        let mut g = match &ket {
-            Ket::Own(_) => Vec::with_capacity(tuples(class, counts, extent) * m),
-            Ket::Of(..) => Vec::new(),
+        let mut g = match (&ket, &amplitudes) {
+            (Ket::Own(_), Amplitudes::Held) => {
+                Vec::with_capacity(tuples(class, counts, extent) * m)
+            }
+            _ => Vec::new(),
         };
+        let mut energy = 0.0;
         let mut poles = Poles::new();
-        let mut b0 = 0;
-        while b0 < extent {
-            let b1 = (b0 + step).min(extent);
-            let nb = b1 - b0;
-            let count = tuples(class, counts, nb) * m;
-            let out = y_dims(class, counts, nb, m);
-            let (mut y, mut rest) = split_at_mut(&mut region, shares(class) * count);
-            gpu.stream().zero(&mut y)?;
-            for &(block, spec, share, tb) in walked(class).iter().filter(|w| own || w.2 == 0) {
-                let dims = slab_dims(block, counts, nb);
-                let len = dims.iter().product();
-                let (mut x, mut work) = split_at_mut(&mut rest, len);
-                slab(gpu, counts, blocks, block, b0..b1, &mut x, &mut work)?;
-                let ops = [(part(&x, 0, len), &dims[..]), (t_block(tb), &td[..])];
-                let mut ys = part_mut(&mut y, share * count, count);
-                einsum(gpu, spec, &ops, None, 1.0, (&mut ys, &out), &mut work)?;
-            }
-            if let Some(spec) = one_body(class) {
-                let (h1e_dims, copy) = h1e_v_dims(class, counts, nb);
-                let (mut h1e_copy, mut work) = split_at_mut(&mut rest, copy);
-                // The batch's h1e_v: Si's columns laid dense, the others'
-                // rows.
-                let h1e_v = match class {
-                    Class::Si => {
-                        let from = Block::of(&[n, nc], &[0, b0], &[n, nb]);
-                        let to = Block::whole(&[n, nb]);
-                        permute(
-                            gpu,
-                            1.0,
-                            (&inputs.h1e_v_si, &from),
-                            0.0,
-                            (&mut h1e_copy, &to),
-                        )?;
-                        part(&h1e_copy, 0, copy)
-                    }
-                    Class::Sr => part(&inputs.h1e_v_sr, b0 * n, nb * n),
-                    _ => part(&inputs.h1e_v_sir, b0 * nc, nb * nc),
+        let mut couplings = Vec::new();
+        for pass in 0..bras.len().max(1) {
+            let bra = bras.get(pass).copied();
+            if let Some(bra) = bra {
+                let Ket::Own(solved) = &ket else {
+                    return Err(Error::config(format!(
+                        "nevpt2 PC {class:?}: a transition entry's walk takes no bra"
+                    )));
                 };
-                let ops = [(h1e_v, &h1e_dims[..]), (t1p, &t1d[..])];
-                let mut ys = part_mut(&mut y, 0, count);
-                einsum(gpu, spec, &ops, None, 1.0, (&mut ys, &out), &mut work)?;
-            }
-            let inputs = self.inputs;
-            let ket = &ket;
-            self.read(&part(&y, 0, shares(class) * count), |y| match ket {
-                Ket::Own(solved) => finish(
+                let of = transition_matrices(class);
+                let of_len: usize = of.iter().map(|b| b.len(n)).sum();
+                make_all(gpu, n, of, bra, true, &mut made, &mut region)?;
+                let made = part(&made, 0, of_len);
+                let get = |which: Intermediate| intermediate(of, n, &made, which);
+                let mut of_bra = Walk {
+                    gpu,
                     counts,
-                    inputs,
+                    inputs: bra,
+                    host: &mut *self.host,
+                    host_info: &mut *self.host_info,
+                };
+                of_bra.transition(
                     class,
-                    (b0, b1),
-                    y,
-                    &solved.lambda,
-                    &mut energy,
-                    Some(&mut g),
-                    &mut poles,
-                ),
-                Ket::Of(ket, m) => energy += couple(counts, class, (b0, b1), y, *m, &ket.g),
-            })?;
-            b0 = b1;
+                    &get,
+                    (d, m),
+                    &solved.u,
+                    (&mut bt, &mut bt1),
+                    &mut region,
+                )?;
+            }
+            let by = usize::from(bra.is_some());
+            let first = pass == 0;
+            let (mut skip_energy, mut skip_poles) = (0.0, Poles::new());
+            let mut coupled = 0.0;
+            let mut b0 = 0;
+            while b0 < extent {
+                let b1 = (b0 + step).min(extent);
+                let nb = b1 - b0;
+                let count = tuples(class, counts, nb) * m;
+                let out = y_dims(class, counts, nb, m);
+                // The state's own shares, then the bra's.
+                let (mut y, mut rest) = split_at_mut(&mut region, (sh + by) * count);
+                gpu.stream().zero(&mut y)?;
+                for &(block, spec, share, tb) in walked(class).iter().filter(|w| own || w.2 == 0) {
+                    let dims = slab_dims(block, counts, nb);
+                    let len = dims.iter().product();
+                    let (mut x, mut work) = split_at_mut(&mut rest, len);
+                    slab(gpu, counts, blocks, block, b0..b1, &mut x, &mut work)?;
+                    let x = part(&x, 0, len);
+                    let (t_at, t_len) = (tb * (d / 2) * m, td.iter().product());
+                    let ops = [(x, &dims[..]), (part(&t, t_at, t_len), &td[..])];
+                    let mut ys = part_mut(&mut y, share * count, count);
+                    einsum(gpu, spec, &ops, None, 1.0, (&mut ys, &out), &mut work)?;
+                    if by == 1 && share == 0 {
+                        let ops = [(x, &dims[..]), (part(&bt, t_at, t_len), &td[..])];
+                        let mut ys = part_mut(&mut y, sh * count, count);
+                        einsum(gpu, spec, &ops, None, 1.0, (&mut ys, &out), &mut work)?;
+                    }
+                }
+                if let Some(spec) = one_body(class) {
+                    let (h1e_dims, copy) = h1e_v_dims(class, counts, nb);
+                    let (mut h1e_copy, mut work) = split_at_mut(&mut rest, copy);
+                    // The batch's h1e_v: Si's columns laid dense, the
+                    // others' rows.
+                    let h1e_v = match class {
+                        Class::Si => {
+                            let from = Block::of(&[n, nc], &[0, b0], &[n, nb]);
+                            let to = Block::whole(&[n, nb]);
+                            permute(
+                                gpu,
+                                1.0,
+                                (&inputs.h1e_v_si, &from),
+                                0.0,
+                                (&mut h1e_copy, &to),
+                            )?;
+                            part(&h1e_copy, 0, copy)
+                        }
+                        Class::Sr => part(&inputs.h1e_v_sr, b0 * n, nb * n),
+                        _ => part(&inputs.h1e_v_sir, b0 * nc, nb * nc),
+                    };
+                    for (of, at) in [(&t1, 0)]
+                        .into_iter()
+                        .chain((by == 1).then_some((&bt1, sh)))
+                    {
+                        let ops = [(h1e_v, &h1e_dims[..]), (part(of, 0, n1 * m), &t1d[..])];
+                        let mut ys = part_mut(&mut y, at * count, count);
+                        einsum(gpu, spec, &ops, None, 1.0, (&mut ys, &out), &mut work)?;
+                    }
+                }
+                let inputs = self.inputs;
+                let ket = &ket;
+                let amplitudes = &mut amplitudes;
+                let (energy, poles, g) = match first {
+                    true => (&mut energy, &mut poles, &mut g),
+                    false => (&mut skip_energy, &mut skip_poles, &mut Vec::new()),
+                };
+                let coupled = &mut coupled;
+                self.read(&part(&y, 0, (sh + by) * count), |y| match ket {
+                    Ket::Own(solved) => {
+                        let (yo, yb) = y.split_at(sh * count);
+                        let bra = (by == 1).then_some((yb, coupled));
+                        let base = tuples(class, counts, b0);
+                        let at = (b0, b1);
+                        let energies = (inputs.e_core, inputs.e_virt);
+                        let lambda = &solved.lambda[..];
+                        match amplitudes {
+                            Amplitudes::Held if first => {
+                                let mut push = |_: usize, _: usize, v: f64| g.push(v);
+                                finish_over(
+                                    counts,
+                                    energies,
+                                    class,
+                                    at,
+                                    yo,
+                                    lambda,
+                                    energy,
+                                    Some(&mut push),
+                                    bra,
+                                    poles,
+                                );
+                            }
+                            Amplitudes::Each(each) if first => {
+                                let u = &solved.u[..];
+                                let mut hand = |t: usize, k: usize, v: f64| each(u, base + t, k, v);
+                                finish_over(
+                                    counts,
+                                    energies,
+                                    class,
+                                    at,
+                                    yo,
+                                    lambda,
+                                    energy,
+                                    Some(&mut hand),
+                                    bra,
+                                    poles,
+                                );
+                            }
+                            _ => finish_over(
+                                counts, energies, class, at, yo, lambda, energy, None, bra, poles,
+                            ),
+                        }
+                    }
+                    Ket::Of(ket, m) => *energy += couple(counts, class, (b0, b1), y, *m, &ket.g),
+                })?;
+                b0 = b1;
+            }
+            if bra.is_some() {
+                couplings.push(coupled);
+            }
         }
         match ket {
             Ket::Own(solved) => {
@@ -1181,7 +1473,7 @@ where
                     u: solved.u,
                     g,
                 };
-                Ok((energy, poles.nearest()))
+                Ok((energy, poles.nearest(), couplings))
             }
             Ket::Of(ket, _) => {
                 let energy = ClassEnergy {
@@ -1190,7 +1482,7 @@ where
                     g: Vec::new(),
                     ..*ket
                 };
-                Ok((energy, f64::INFINITY))
+                Ok((energy, f64::INFINITY, couplings))
             }
         }
     }
@@ -1388,9 +1680,10 @@ where
         Ok(())
     }
 
-    /// A transition entry's T and t1 against the ket `ket` (the module's
-    /// "A transition entry"): S and S₁ of the entry, unsymmetrized, from
-    /// its intermediates `get`; U the ket's, `d × m` column-major, put up;
+    /// A transition entry's T and t1 against the ket's U `u_ket` (the
+    /// module's "A transition entry"): S and S₁ of the entry,
+    /// unsymmetrized, from its intermediates `get`; U, `d × m`
+    /// column-major, put up;
     /// `T = Sᵀ U` laid row-major `d × m` (the column-major `m × d`
     /// `Uᵀ S`) and `t1 = S₁ᵀ U` laid row-major `n1 × m`. `region` the
     /// rest of the scratch.
@@ -1400,7 +1693,7 @@ where
         class: Class,
         get: &impl Fn(Intermediate) -> Part<'m, f64>,
         (d, m): (usize, usize),
-        ket: &ClassEnergy,
+        u_ket: &[f64],
         (t, t1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         region: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
@@ -1421,7 +1714,7 @@ where
             &mut tmp,
             &mut work,
         )?;
-        self.put(&mut u, ket.u.iter().copied())?;
+        self.put(&mut u, u_ket.iter().copied())?;
         // S row-major is Sᵀ column-major: Uᵀ S is (OP_T U)(OP_T Sᵀ).
         gpu.gemm(OP_T, OP_T, mi, di, di, 1.0, &u, di, &s, di, 0.0, t, mi)?;
         if n1 > 0 {
@@ -1534,6 +1827,10 @@ pub(super) fn finish(
     poles: &mut Poles,
 ) {
     let energies = (inputs.e_core, inputs.e_virt);
+    let mut push = g.map(|g| move |_: usize, _: usize, v: f64| g.push(v));
+    let push = push
+        .as_mut()
+        .map(|p| p as &mut dyn FnMut(usize, usize, f64));
     finish_over(
         counts,
         energies,
@@ -1542,13 +1839,19 @@ pub(super) fn finish(
         y,
         lambda,
         energy,
-        g,
+        push,
+        None,
         poles,
     );
 }
 
-/// [`finish`] over the orbital energies `(e_core, e_virt)`.
-#[allow(clippy::too_many_arguments, reason = "finish's")]
+/// [`finish`] over the orbital energies `(e_core, e_virt)`, each
+/// amplitude handed to `g` as `(t, k, g_tk)`, `t` the tuple within the
+/// batch, and, with a bra's `y` rows `bra.0` (the module's "A transition
+/// entry"), its coupling `−c Σ_tk y_{bra,tk} g_tk` (Sijr's and Srsi's
+/// `−Σ_tk y_{bra,tk} (2 g_tk − g_t′k)`, the partner's amplitude from its
+/// own row and the tuple's Δ, which it shares) added into `bra.1`.
+#[allow(clippy::too_many_arguments, reason = "finish's, and the bra")]
 fn finish_over(
     counts: &Counts,
     (ec, ev): (&[f64], &[f64]),
@@ -1557,22 +1860,37 @@ fn finish_over(
     y: &[f64],
     lambda: &[f64],
     energy: &mut f64,
-    mut g: Option<&mut Vec<f64>>,
+    mut g: Option<&mut dyn FnMut(usize, usize, f64)>,
+    mut bra: Option<(&[f64], &mut f64)>,
     poles: &mut Poles,
 ) {
     let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
     let row = |t: usize| &y[t * m..(t + 1) * m];
-    let mut add = |own: &[f64], partner: Option<&[f64]>, c: f64, delta: f64| {
+    let mut add = |t: usize, partner: Option<usize>, c: f64, delta: f64| {
+        let own = row(t);
+        let partner = partner.map(row);
+        let mut coupled = 0.0;
         for (k, (&yk, &l)) in own.iter().zip(lambda).enumerate() {
             let den = l + delta;
             *energy -= match partner {
                 Some(p) => (2.0 * yk * yk - yk * p[k]) / den,
                 None => c * yk * yk / den,
             };
+            let gk = yk / den;
             if let Some(g) = g.as_deref_mut() {
-                g.push(yk / den);
+                g(t, k, gk);
             }
-            poles.add(den, yk / den);
+            poles.add(den, gk);
+            if let Some((yb, _)) = &bra {
+                coupled -= yb[t * m + k]
+                    * match partner {
+                        Some(p) => 2.0 * gk - p[k] / den,
+                        None => c * gk,
+                    };
+            }
+        }
+        if let Some((_, sum)) = bra.as_mut() {
+            **sum += coupled;
         }
     };
     match class {
@@ -1581,8 +1899,7 @@ fn finish_over(
             for (r, &e_r) in ev[b0..b1].iter().enumerate() {
                 for (j, &e_j) in ec.iter().enumerate() {
                     for (i, &e_i) in ec.iter().enumerate() {
-                        let partner = Some(row(at(r, i, j)));
-                        add(row(at(r, j, i)), partner, 1.0, e_r - e_j - e_i);
+                        add(at(r, j, i), Some(at(r, i, j)), 1.0, e_r - e_j - e_i);
                     }
                 }
             }
@@ -1593,7 +1910,7 @@ fn finish_over(
                 for (s, &e_s) in ev.iter().enumerate() {
                     for (i, &e_i) in ec.iter().enumerate() {
                         let t = (r * nv + s) * nc + i;
-                        add(row(t), Some(row(exchange + t)), 1.0, e_r + e_s - e_i);
+                        add(t, Some(exchange + t), 1.0, e_r + e_s - e_i);
                     }
                 }
             }
@@ -1601,31 +1918,31 @@ fn finish_over(
         Class::Srs => {
             for (r, &e_r) in ev[b0..b1].iter().enumerate() {
                 for (s, &e_s) in ev.iter().enumerate() {
-                    add(row(r * nv + s), None, 0.5, e_r + e_s);
+                    add(r * nv + s, None, 0.5, e_r + e_s);
                 }
             }
         }
         Class::Sij => {
             for (i, &e_i) in ec[b0..b1].iter().enumerate() {
                 for (j, &e_j) in ec.iter().enumerate() {
-                    add(row(i * nc + j), None, 0.5, -(e_i + e_j));
+                    add(i * nc + j, None, 0.5, -(e_i + e_j));
                 }
             }
         }
         Class::Sr => {
             for (r, &e_r) in ev[b0..b1].iter().enumerate() {
-                add(row(r), None, 1.0, e_r);
+                add(r, None, 1.0, e_r);
             }
         }
         Class::Si => {
             for (i, &e_i) in ec[b0..b1].iter().enumerate() {
-                add(row(i), None, 1.0, -e_i);
+                add(i, None, 1.0, -e_i);
             }
         }
         Class::Sir => {
             for (r, &e_r) in ev[b0..b1].iter().enumerate() {
                 for (i, &e_i) in ec.iter().enumerate() {
-                    add(row(r * nc + i), None, 1.0, e_r - e_i);
+                    add(r * nc + i, None, 1.0, e_r - e_i);
                 }
             }
         }
@@ -1678,7 +1995,67 @@ fn couple(
 
 #[cfg(test)]
 mod tests {
-    use super::{Class, Counts, Poles, finish_over};
+    use super::{Class, Counts, Poles, couple, finish_over, sizes, tuples};
+
+    /// The coupling summed inside the ket's walk (#4358) is the one a
+    /// transition entry's walk sums against the ket's held amplitudes
+    /// (`couple`), at 1e-12 relative, for every class with tuples: Sijr's
+    /// and Srsi's partner amplitudes formed from the ket's own rows and
+    /// Srsi's exchange rows, which the held ones were.
+    #[test]
+    fn a_coupling_in_the_kets_walk_is_the_one_against_its_held_amplitudes() {
+        let counts = Counts {
+            aux: 0,
+            core: 3,
+            act: 2,
+            virt: 2,
+        };
+        let (nc, nv) = (counts.core, counts.virt);
+        let (ec, ev) = ([-1.3, -0.6, -0.2], [0.3, 0.9]);
+        let lambda = [0.45, 0.7, 1.8];
+        let m = lambda.len();
+        let value = |k: usize, salt: f64| ((k as f64 + 1.0) * salt).sin() * 1e-2;
+        for class in Class::ALL.into_iter().filter(|&c| c != Class::Sijrs) {
+            let extent = sizes(class, &counts).1;
+            let rows = tuples(class, &counts, extent) * m;
+            let mut y: Vec<f64> = (0..rows).map(|k| value(k, 0.37)).collect();
+            if class == Class::Srsi {
+                // The exchange rows: at (r, s, i), the direct row of (s, r, i).
+                let exchange: Vec<f64> = (0..rows)
+                    .map(|at| {
+                        let (t, k) = (at / m, at % m);
+                        let (r, s, i) = (t / (nv * nc), (t / nc) % nv, t % nc);
+                        y[((s * nv + r) * nc + i) * m + k]
+                    })
+                    .collect();
+                y.extend(exchange);
+            }
+            let bra: Vec<f64> = (0..rows).map(|k| value(k, 0.91)).collect();
+            let at = (0, extent);
+            let e = (&ec[..], &ev[..]);
+            let (mut energy, mut g, mut poles) = (0.0, Vec::new(), Poles::new());
+            let mut push = |_: usize, _: usize, v: f64| g.push(v);
+            let mut coupled = 0.0;
+            let with = Some((&bra[..], &mut coupled));
+            finish_over(
+                &counts,
+                e,
+                class,
+                at,
+                &y,
+                &lambda,
+                &mut energy,
+                Some(&mut push),
+                with,
+                &mut poles,
+            );
+            let want = couple(&counts, class, at, &bra, m, &g);
+            assert!(
+                (coupled - want).abs() <= 1e-12 * want.abs(),
+                "{class:?}: {coupled:e} in the walk against {want:e}"
+            );
+        }
+    }
 
     /// PC's smallest denominator (#4180's acceptance): the poles' nearest
     /// after the finish equals a host recomputation of `min |λ_k + Δ_t|`
@@ -1701,6 +2078,7 @@ mod tests {
             let (mut energy, mut g, mut poles) = (0.0, Vec::new(), Poles::new());
             let at = (0, counts.virt);
             let (e, l) = ((&ec[..], &ev[..]), &lambda[..]);
+            let mut push = |_: usize, _: usize, v: f64| g.push(v);
             finish_over(
                 &counts,
                 e,
@@ -1709,7 +2087,8 @@ mod tests {
                 &y,
                 l,
                 &mut energy,
-                Some(&mut g),
+                Some(&mut push),
+                None,
                 &mut poles,
             );
             let mut want = f64::INFINITY;

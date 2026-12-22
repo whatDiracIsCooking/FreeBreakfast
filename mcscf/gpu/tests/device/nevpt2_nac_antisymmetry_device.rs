@@ -79,7 +79,7 @@ use fb_mcscf::nevpt2::nac::{
     self, Pieces, pc_pt2_transition_density, pc_scratch, sc_pt2_transition_density, sc_scratch,
 };
 use fb_mcscf::nevpt2::pc;
-use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
+use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
 use fb_mcscf::nevpt2::sc::{Batch, class_energies_scratch};
 use fb_mcscf::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -489,27 +489,20 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                                         scratch, d_pt2,
                                     )
                                 }
-                                Contraction::Pc => {
-                                    let kets: Vec<_> = pc_effective_hamiltonian(
-                                        gpu,
-                                        counts,
-                                        &blocks,
-                                        &diagonal,
-                                        &[],
-                                        batch,
-                                        SA_PC_FLOOR,
-                                        end,
-                                        host_info,
-                                        scratch,
-                                        info,
-                                    )?
-                                    .into_iter()
-                                    .flatten()
-                                    .collect();
-                                    pc_pt2_transition_density(
-                                        gpu, counts, &every, &kets, &pair.t, end, scratch, d_pt2,
-                                    )
-                                }
+                                Contraction::Pc => pc_pt2_transition_density(
+                                    gpu,
+                                    counts,
+                                    &blocks,
+                                    &every,
+                                    &pair.t,
+                                    batch,
+                                    SA_PC_FLOOR,
+                                    end,
+                                    host_info,
+                                    scratch,
+                                    info,
+                                    d_pt2,
+                                ),
                             }
                         },
                     )?;
