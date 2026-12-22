@@ -288,6 +288,17 @@ emit/casscf_hessian_prototype.py
                   mcscf/gpu/tests/data/dw_casscf_hessian_corrections.json,
                   the dynamic cases' per-root scalars and W' and W''
                   terms. Needs PySCF.
+emit/casscf_cubic_prototype.py
+                  Write mcscf/gpu/tests/data/casscf_cubic.json and its
+                  .npy arrays: docs/casscf_cubic.md's physical-point
+                  harness, the dense prototype of the CASSCF cubic over
+                  casscf_hessian_prototype.py's energy at
+                  casscf_hessian.json's points (state-specific, unequal
+                  and equal weights, and an eliminated pair beside
+                  rotating ones), every piece a Richardson difference with
+                  its error bar. Refuses to write unless the cubic meets
+                  the difference of that file's analytic Hessian. Needs
+                  PySCF.
 emit/accd_reference.py
                   Write stamps/tests/data/accd_selection.json: the retired
                   Python tool's uncontracted acCD pivots for C/cc-pVTZ and

@@ -21,12 +21,15 @@ the spread of the same assembly at the R(2h) values plus three times its
 move under the inputs' rounding.
 
 The page's equations keep their names: master, jets, tau3, fit3, skel3,
-exyz, d3, a3, ss, sa, zx. The cases are `casscf_hessian.json`'s points (its
-committed C and roots, the layouts of mcscf/gpu/tests/common/ and of that
-file's lambda_orb, lambda_ci, lambda_theta): the stretched water, 6-31G /
-cc-pVDZ-JKFIT, CAS(4,4), state-specific root 0 (`h2o_631g`) and the state
-average at weights (0.7, 0.3), root 1 (`h2o_631g_sa2_unequal`). `CASES` is
-the list a later case joins.
+exyz, d3, a3, ss, sa, zx, phi, elim, bphi. The cases are
+`casscf_hessian.json`'s points (its committed C and roots, the layouts of
+mcscf/gpu/tests/common/ and of that file's lambda_orb, lambda_ci,
+lambda_theta): the stretched water, 6-31G / cc-pVDZ-JKFIT, CAS(4,4),
+state-specific root 0 (`h2o_631g`), the state average at weights
+(0.7, 0.3), root 1 (`h2o_631g_sa2_unequal`), at (0.5, 0.5), root 1
+(`h2o_631g_sa2`, one eliminated pair) and at (0.4, 0.4, 0.2), root 0
+(`h2o_631g_sa3_mixed`, one eliminated pair beside two rotating ones).
+`CASES` is the list a later case joins.
 
 Per case, at seeded random parameter vectors a, b, c, zeta (unit norm) and
 a seeded random density (gamma, Gamma, omega), no stationarity used:
@@ -50,6 +53,11 @@ At the converged point: A and ||A^-1||, lambda^x, and for a state average
 z, b^x (eq. zx) and z^x; the groups k = 3, 2, 1, 0 (eq. a3's, k = 3 term
 by term at the relaxed density and held to its path difference, k = 2 the
 Hessian's E_xy at the first-order densities d^z), and E^xyz, their sum.
+At an eliminated pair (I, s), the block's matrix H_ss'(delta) along the
+lambda path differenced (H^x over the block, held to the Hessian's analytic
+H^x_Is; H^xy_Is), eq. phi's angles, eq. bphi's term in b^x (b^x recorded
+with it and without), and eq. elim's three terms, which join the sum;
+check (a)'s analytic Hessian then carries that file's eliminated term.
 
 Check (a): E^xyz by eqs. ss and sa against the Richardson difference of
 `casscf_hessian_prototype.py`'s dense analytic Hessian (`fixed_weight_hessian`)
@@ -57,7 +65,8 @@ at geometries re-solved to POLISH_GRADIENT, within twice the two error
 bars plus the residual term S of the page's "The residuals". Nothing is
 written past a failed check; the visibility of each separately coded term
 (its largest element over its error bar) and the translation sums and
-index symmetry are printed and recorded, not gated.
+index symmetry are printed and recorded, not gated, but for eq. elim's
+terms and eq. bphi's, which must clear VISIBLE error bars.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_cubic_prototype.py
@@ -97,6 +106,8 @@ COMMAND = (
 CASES = [
     {"name": "h2o_631g", "root": 0},
     {"name": "h2o_631g_sa2_unequal", "root": 1},
+    {"name": "h2o_631g_sa2", "root": 1},
+    {"name": "h2o_631g_sa3_mixed", "root": 0},
 ]
 SEED = 4733
 
@@ -282,6 +293,11 @@ class Case:
         assert self.residual < 1e-11, ("the committed point's |F|", self.residual)
         self.energies = np.diag(self.ref.hmat())
         assert np.abs(self.energies - rec["energies"]).max() < 1e-9
+        # The equal-weight block holding the root, in the roots' order, and
+        # its other roots s: the eliminated pairs (I, s).
+        self.others = [s for p in m.equal_pairs if self.root in p for s in p]
+        self.others = sorted(set(self.others) - {self.root})
+        self.block = sorted([self.root, *self.others])
 
     def at(self, delta, order=0):
         """The geometry x0 + delta (flat, bohr)."""
@@ -692,8 +708,59 @@ def random_arrays(case: Case, vecs, dens) -> tuple[dict, dict]:
 # --- the converged point ---------------------------------------------------------
 
 
+def block_path(case: Case, lam) -> dict:
+    """The equal-weight block's matrix along the lambda path,
+    H_ss'(delta) = E(I(x0 + delta); e^K(lam delta); c_s, c_s'), differenced:
+    H^x over the block [s, s', x], H^xy_Is [s, x, y] for each other root s,
+    and eq. phi's angles phi^x_Is = H^x_Is / (E_I - E_s) [s, x], with the
+    Hessian's analytic H^x_Is = H_Is[I^x] + grad H_Is . lambda^x they are
+    held to."""
+    ref, n, root, m = case.ref, case.n, case.root, case.model
+    block, others = case.block, case.others
+    rows = [block.index(s) for s in others]
+    at = block.index(root)
+
+    def hmat(delta):
+        return case.path(delta).hmat(lam @ delta)[np.ix_(block, block)]
+
+    hx = gather(
+        [
+            ladder(lambda s, x=x: hmat(s[0] * case.unit(x)), [GEOMETRY_STEP])
+            for x in range(n)
+        ]
+    )
+    hx = Est(np.moveaxis(hx.fine, 0, 2), np.moveaxis(hx.coarse, 0, 2), *hx[2:])
+    hxy = pair_symmetric(
+        n,
+        lambda x, y: ladder(
+            lambda s: hmat(s[0] * case.unit(x) + s[1] * case.unit(y))[at, rows],
+            [GEOMETRY_STEP] * 2,
+        ),
+    )  # [x, y, s]
+    hxy = Est(np.moveaxis(hxy.fine, 2, 0), np.moveaxis(hxy.coarse, 2, 0), *hxy[2:])
+    gap = np.array([case.energies[root] - case.energies[s] for s in others])
+    phi = propagate(lambda h: h[at, rows] / gap[:, None], hx)
+    grad = np.array([ref.gradient(m.one_hot(root, s)) for s in others])  # [s, p]
+    analytic = np.array(
+        [
+            [ref.hmat(ints=i)[root, s] for i in case.ix] + grad[k] @ lam
+            for k, s in enumerate(others)
+        ]
+    )
+    off = float(np.abs(hx.fine[at, rows] - analytic).max())
+    return {
+        "block_h_x": hx,
+        "block_h_xy": hxy,
+        "phi_x": phi,
+        "gap": gap,
+        "grad": grad,
+        "check": {"off": off, "bar": 2 * bar(hx)},
+    }
+
+
 def solve(case: Case) -> dict:
-    """A, lambda^x and, for a state average, z, b^x (eq. zx) and z^x."""
+    """A, lambda^x and, for a state average, z, b^x (eq. zx, with eq. bphi
+    at an eliminated pair) and z^x; at an eliminated pair, block_path's."""
     m, ref, n = case.model, case.ref, case.n
     cols = [
         ladder(
@@ -727,6 +794,15 @@ def solve(case: Case) -> dict:
             [case.gradient_jet(case.w_sa, [z, lam[:, x]]) for x in range(n)]
         )
         b = propagate(lambda *t: sum(t), g_root, a_x_z, a_root_lam, t_z_lam)
+        if case.others:
+            # Eq. bphi: b^x += 2 sum_s phi^x_Is grad H_Is.
+            out["block"] = block_path(case, lam)
+            grad = out["block"]["grad"]
+            out["bphi"] = propagate(
+                lambda phi: 2 * np.einsum("sx,sp->xp", phi, grad), out["block"]["phi_x"]
+            )
+            out["b_without_bphi"] = b
+            b = propagate(lambda b_, t: b_ + t, b, out["bphi"])
         zx = -np.linalg.solve(a, b.fine.T)
         rho = max(
             rho, a_bar * np.abs(z).sum(), a_bar * np.abs(zx).sum(axis=0).max() + bar(b)
@@ -808,10 +884,49 @@ def groups(case: Case, sol: dict, terms_rel: dict) -> dict:
         return out_
 
     out["e0"] = propagate(k0, cells)
-    out["cubic"] = propagate(
-        lambda *g: sum(g), *(out[k] for k in ("e3", "e2", "e1", "e0"))
-    )
+    keys = ["e3", "e2", "e1", "e0"]
+    if "block" in sol:
+        out |= elimination(case, sol["block"])
+        keys += list(ELIMINATION)
+    out["cubic"] = propagate(lambda *g: sum(g), *(out[k] for k in keys))
     return out
+
+
+# Eq. elim's three terms, apart.
+ELIMINATION = ("elim_second", "elim_block", "elim_diagonal")
+
+
+def perms(t: np.ndarray) -> np.ndarray:
+    return sum(np.transpose(t, p) for p in itertools.permutations(range(3)))
+
+
+def elimination(case: Case, blk: dict) -> dict:
+    """Eq. elim at the block's differences, each [x, y, z]: the second-order
+    coupling's splits[2 H^xy_Is H^z_Is / (E_I - E_s)], the block's
+    perms[H^x_Is H^y_ss' H^z_s'I / gaps] and the diagonal's
+    -perms[H^x_II H^y_Is H^z_sI / gap^2]."""
+    at = case.block.index(case.root)
+    rows = [case.block.index(s) for s in case.others]
+    gap = blk["gap"]
+
+    def second(hxy, hx):
+        return splits(2 * np.einsum("sxy,sz,s->xyz", hxy, hx[at, rows], 1 / gap))
+
+    def block(hx):
+        side = hx[at, rows] / gap[:, None]  # [s, x]
+        inner = hx[np.ix_(rows, rows)]  # [s, s', y]
+        return perms(np.einsum("sx,sty,tz->xyz", side, inner, side))
+
+    def diagonal(hx):
+        side = hx[at, rows] / gap[:, None]
+        return -perms(np.einsum("x,sy,sz->xyz", hx[at, at], side, side))
+
+    hx, hxy = blk["block_h_x"], blk["block_h_xy"]
+    return {
+        "elim_second": propagate(second, hxy, hx),
+        "elim_block": propagate(block, hx),
+        "elim_diagonal": propagate(diagonal, hx),
+    }
 
 
 # --- check (a): the difference of the analytic Hessian ----------------------------
@@ -819,7 +934,8 @@ def groups(case: Case, sol: dict, terms_rel: dict) -> dict:
 
 def analytic_hessian(case: Case, point: hp.Point) -> np.ndarray:
     """`casscf_hessian_prototype.py`'s fixed-weight Hessian of the root at a
-    solution, n x n."""
+    solution, n x n, with its eliminated pairs' 2 H^x_Is H^y_Is / (E_I - E_s)
+    as that file's case_run adds them."""
     m, root = case.model, case.root
     point.derivatives()
     wd = case.w_sa
@@ -835,7 +951,17 @@ def analytic_hessian(case: Case, point: hp.Point) -> np.ndarray:
             )
         )
     h = hp.fixed_weight_hessian(point, m, wd, gx, np.array(e2), a, root, case.n + 3)
-    return h[: case.n, : case.n]
+    h = h[: case.n, : case.n]
+    if case.others:
+        lam = -np.linalg.solve(
+            a, np.einsum("r,rxp->xp", np.diag(wd), gx[:, : case.n]).T
+        )
+        energies = np.diag(point.hmat())
+        for s in case.others:
+            hrs = np.array([point.hmat(ints=i)[root, s] for i in point.ix[: case.n]])
+            coupling = hrs + point.gradient(m.one_hot(root, s)) @ lam
+            h = h + 2 * np.outer(coupling, coupling) / (energies[root] - energies[s])
+    return h
 
 
 def hessian_difference(case: Case, a_inv_norm: float) -> Est:
@@ -927,11 +1053,17 @@ def run_case(spec, norms, out: pathlib.Path) -> tuple[dict, bool]:
 
     t1 = time.time()
     sol = solve(case)
+    # A point committed without its CP columns (the mixed case) is held to
+    # none: its lambda^x is checked through check (a) alone.
     lam_off = max(
-        float(np.abs(v - np.load(DATA / case.rec["arrays"][f"lambda_{k}"])).max())
-        for k, v in sr.stack(
-            [sr.vector_out(m, case.ref, col) for col in sol["lambda"].T]
-        ).items()
+        (
+            float(np.abs(v - np.load(DATA / case.rec["arrays"][f"lambda_{k}"])).max())
+            for k, v in sr.stack(
+                [sr.vector_out(m, case.ref, col) for col in sol["lambda"].T]
+            ).items()
+            if f"lambda_{k}" in case.rec["arrays"]
+        ),
+        default=0.0,
     )
     print(
         f"  solves in {time.time() - t1:.0f} s: ||A^-1|| {sol['a_inv_norm']:.1f}, "
@@ -940,6 +1072,14 @@ def run_case(spec, norms, out: pathlib.Path) -> tuple[dict, bool]:
         flush=True,
     )
     ok &= report("lambda^x against the committed CP columns", lam_off, 1e-8)
+    blk = sol.get("block")
+    if blk is not None:
+        print(f"  block {case.block}, gaps {blk['gap']}", flush=True)
+        ok &= report(
+            "H^x_Is's difference vs the Hessian's analytic coupling",
+            blk["check"]["off"],
+            blk["check"]["bar"],
+        )
 
     # The relaxed density, d_I + d_z.
     rel = case.densities(case.w_root, np.zeros(m.npar))
@@ -1002,6 +1142,13 @@ def run_case(spec, norms, out: pathlib.Path) -> tuple[dict, bool]:
         "difference_bar": bar(fd),
         "residual_term": residual_s,
     }
+    if blk is not None:
+        checks["coupling_vs_analytic"] = blk["check"]
+        # Not gated: what eq. elim's terms are worth against check (a).
+        less = cubic - sum(grp[k].fine for k in ELIMINATION)
+        miss = float(np.abs(less - fd.fine).max())
+        print(f"    without eq. elim's terms, check (a) misses by {miss:.1e} (printed)")
+        checks["without_elimination_miss"] = miss
     # Not gated: implied by the Hessian's difference.
     asym = max(
         float(np.abs(cubic - np.transpose(cubic, p)).max())
@@ -1021,15 +1168,27 @@ def run_case(spec, norms, out: pathlib.Path) -> tuple[dict, bool]:
     arrays["hessian_difference"] = fd
     if sol["b"] is not None:
         arrays["b"] = sol["b"]
+    if blk is not None:
+        arrays |= {k: blk[k] for k in ("block_h_x", "block_h_xy", "phi_x")}
+        arrays["bphi"] = sol["bphi"]
     hidden = []
     for key, est in arrays.items():
         size = float(np.abs(est.fine).max())
         if size < VISIBLE * bar(est):
             hidden.append(key)
     print(f"  under {VISIBLE:.0f} error bars: {hidden or 'none'}")
+    # Gated: eq. elim's three terms and eq. bphi each seen.
+    for key in (*ELIMINATION, "bphi") if blk is not None else ():
+        ok &= report(
+            f"{VISIBLE:.0f} error bars of {key} vs its largest element",
+            VISIBLE * bar(arrays[key]),
+            float(np.abs(arrays[key].fine).max()),
+        )
 
     entries = {
-        key: record(out, name, key, est) for key, est in arrays.items() if key != "b"
+        key: record(out, name, key, est)
+        for key, est in arrays.items()
+        if key not in ("b", "bphi")
     }
     rec = {
         "name": name,
@@ -1075,6 +1234,20 @@ def run_case(spec, norms, out: pathlib.Path) -> tuple[dict, bool]:
             out, name, "b", m, case.ref, sol["b"].fine.T, covector=True
         )
         rec["b_error_bar"] = bar(sol["b"])
+    if blk is not None:
+        rec["block"] = case.block
+        rec["gaps"] = blk["gap"].tolist()
+        rec["vectors"] |= vectors(
+            out,
+            name,
+            "b_without_bphi",
+            m,
+            case.ref,
+            sol["b_without_bphi"].fine.T,
+            covector=True,
+        )
+        rec["bphi_error_bar"] = bar(sol["bphi"])
+        rec["bphi_max_abs"] = float(np.abs(sol["bphi"].fine).max())
     print(f"  {name} in {time.time() - t0:.0f} s", flush=True)
     return rec, ok
 

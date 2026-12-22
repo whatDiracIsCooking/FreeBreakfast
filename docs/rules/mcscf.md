@@ -146,7 +146,7 @@ birth").
 | The cubic refuses, in the one shape, a multiplicity above 1, `[rasscf]`, a basis past `EriManager::cubic_reach`, two converged dynamic weights that agree and the Hessian's own refusals | [`casscf_cubic.md`](../casscf_cubic.md), "The decisions", "Config" | **unenforced** (not built: #4750, #4755) |
 | The cubic refuses an eliminated pair under 1e-8 hartree apart and a mixing rate above 1 per bohr, naming the pair and the coordinate | [`casscf_cubic.md`](../casscf_cubic.md), "The pair bound", "Config" | **unenforced** (not built: #4746, #4754) |
 | The cubic's steps request a ceiling of 1e-10 on `[casscf] response_tolerance`, a set value kept | [`casscf_cubic.md`](../casscf_cubic.md), "The residuals", "Config" | **unenforced** (not built: #4750) |
-| Each piece is held to the harness's arrays, and z^x and the total to the references, at the bars of "The bars", each met in one run | [`casscf_cubic.md`](../casscf_cubic.md), "The bars" | **unenforced** (not built: #4729, #4733, #4747) |
+| Each piece is held to the harness's arrays, and z^x and the total to the references, at the bars of "The bars", each met in one run | [`casscf_cubic.md`](../casscf_cubic.md), "The bars" | **unenforced** (not built: #4747) |
 | Equal weights without eq. elim's terms, and dynamic weights with W‴ = 0, miss their references by more than ten times the bar | [`casscf_cubic.md`](../casscf_cubic.md), "The bars" | **unenforced** (not built: #4754, #4755) |
 
 ## RASCI and RASSCF
