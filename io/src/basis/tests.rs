@@ -563,6 +563,9 @@ fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8() {
         ("def2-SVP-acCD-6-6", "def2-SVP"),
         ("def2-TZVP-acCD-6-6", "def2-TZVP"),
         ("6-31G**-acCD-6-6", "6-31G**"),
+        ("6-311++G**-acCD-6-6", "6-311++G**"),
+        ("def2-SVPD-acCD-6-6", "def2-SVPD"),
+        ("d-aug-cc-pVDZ-acCD-6-6", "d-aug-cc-pVDZ"),
     ] {
         let aux = resolve_aux_basis(aux_name).unwrap();
         assert_eq!(aux.name(), aux_name);

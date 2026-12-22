@@ -169,8 +169,9 @@ iterations, drifting toward PySCF's -77.8731835362.
 
 ## The acCD-6-6 sets
 
-Nine sets generated here, not published, one per orbital set this tree
-carries but the minimal two and the two smallest Pople ones: Lehtola's
+Twelve sets generated here, not published, one per orbital set this tree
+carries but the minimal two and the five Pople sets that put only s
+functions on H ([below](#the-diffuse-sets-and-the-three-left-out)): Lehtola's
 automatic acCD with SVD contraction (JCTC 17, 6886 (2021) and 19, 6242
 (2023)) over this tree's own `data/basis/` file, not PySCF's, by `tools/stamps`'
 `free-breakfast-accd` at its defaults, which are this family's setting:
@@ -241,6 +242,42 @@ fits the p-like part of an H–X bond product: CH4's dE was -1.4e-3 Eh
 s x s products give no l = 1 candidate. 6-31G\*\* gives H a p shell and fits
 like the rest.
 
+### The diffuse sets, and the three left out
+
+The diffuse orbital sets of #5015 have sets of their own since #5016:
+`6-311++G**-acCD-6-6`, `def2-SVPD-acCD-6-6` and `d-aug-cc-pVDZ-acCD-6-6`,
+at the same defaults. Water (`examples/water.xyz`), PySCF 2.14.0 on both
+sides over this tree's files, RHF and DF-RHF at `conv_tol` 1e-11; dE is
+E(DF-RHF) - E(RHF) in hartree, and λmin and cond(M) are of the metric
+(P|Q) over water, libcint's `int2c2e`. The nearest carried JKFIT set is the
+one a run over these orbital sets took by name before:
+
+| Orbital set | on C | H2O naux | dE, acCD-6-6 | λmin | cond(M) | nearest JKFIT | its naux | its dE | its cond(M) |
+|---|---|---|---|---|---|---|---|---|---|
+| 6-311++G\*\* | 124 | 168 | +7.9e-6 | 4.0e-5 | 5.6e5 | aug-cc-pVTZ-JKFIT | 196 | +5.0e-6 | 7.0e6 |
+| def2-SVPD | 125 | 210 | -2.3e-6 | 1.3e-7 | 3.0e8 | def2-universal-JKFIT | 113 | +5.0e-5 | 2.5e7 |
+| d-aug-cc-pVDZ | 195 | 305 | +2.8e-6 | 3.5e-8 | 2.1e9 | aug-cc-pVDZ-JKFIT | 150 | +2.0e-5 | 6.6e6 |
+| *aug-cc-pVDZ* | 145 | 219 | +4.0e-7 | 6.4e-7 | 9.1e7 | aug-cc-pVDZ-JKFIT | 150 | +2.0e-5 | 6.6e6 |
+| *aug-cc-pVTZ* | 324 | 600 | -7.5e-9 | 1.3e-8 | 3.8e9 | aug-cc-pVTZ-JKFIT | 196 | +7.0e-6 | 7.0e6 |
+
+The last two rows, in italics, are sets carried before, measured the same
+way for scale. **The conditioning stays inside what the tree already
+carries.** d-aug-cc-pVDZ-acCD-6-6, the worst of the three, is 2.1e9 on
+water, under aug-cc-pVTZ-acCD-6-6's 3.8e9 on the same molecule and its
+1.3e11 at ethylene's C3v MECI ([above](#the-metrics-conditioning)), where
+Cholesky held. These are PySCF's energies: the tree's own GPU DF-RHF over
+the three sets has not been run (the session that added them had no card).
+
+**6-31+G\*, 6-31++G\* and 6-311+G\* have no set here, by the rule that
+leaves out 6-31G and 6-31G\*.** None puts a p on H: 6-31+G\*'s H is two s,
+6-31++G\*'s three and 6-311+G\*'s three, so the generator gives H three or
+six s functions and nothing fits the p-like part of an O–H product. On
+water, over the sets it writes (108, 108 and 124 functions on C), dE is
++8.9e-5, +8.9e-5 and +1.3e-4 Eh, against +1.4e-5, +1.4e-5 and +2.2e-6
+over aug-cc-pVDZ-JKFIT, aug-cc-pVDZ-JKFIT and aug-cc-pVTZ-JKFIT: one
+to two orders worse than the JKFIT set they would replace. Run those three
+orbital sets over that JKFIT set.
+
 `fb-io`'s `every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8`
 holds each file to its orbital set's elements and to l <= 8; `fb-stamps`'
 `every_committed_set_is_the_generator_at_its_defaults` (a slow case) to
@@ -263,6 +300,13 @@ for b in cc-pVDZ cc-pVTZ cc-pCVDZ cc-pCVTZ aug-cc-pVDZ aug-cc-pVTZ \
 done
 cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
     '6-31G**' '6-31G**-acCD-6-6' -o data/aux_basis/6-31gstarstar-acCD-6-6.json
+for b in def2-SVPD d-aug-cc-pVDZ; do
+  cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
+      $b $b-acCD-6-6 -o data/aux_basis/$b-acCD-6-6.json
+done
+cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
+    '6-311++G**' '6-311++G**-acCD-6-6' \
+    -o data/aux_basis/6-311plusplusgstarstar-acCD-6-6.json
 ```
 
 Re-run the JKFIT one after a PySCF bump, and the acCD ones after any change
