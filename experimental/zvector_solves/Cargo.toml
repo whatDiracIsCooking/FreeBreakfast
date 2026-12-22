@@ -1,0 +1,39 @@
+[package]
+name = "fb-zvector-solves"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The harness the Z-vector solve prototypes run in: converged state-averaged CASSCF points through fb-steps, H and H̃ built over them, three right-hand sides a point, and today's BlockTenants::solve as the baseline, its counts and an unreduced residual of the harness's own"
+
+[[bin]]
+name = "baseline"
+path = "src/bin/baseline.rs"
+
+[dependencies]
+# The molecule and the two bases, placed as fb-steps places them; the
+# metric and the one-electron integrals on the host.
+fb-basis = { path = "../../basis" }
+fb-integrals-host = { path = "../../integrals/host" }
+# The string sets, the sigma and the RDMs.
+fb-ci = { path = "../../ci/gpu" }
+# The error value.
+fb-core = { path = "../../core/host" }
+# The ledger, the flow (a bus of two steps), the stream and the meters.
+fb-core-gpu = { path = "../../core/gpu" }
+# The ERI manager: B's build, the active-space integrals, J/K and its count.
+fb-integrals = { path = "../../integrals/gpu" }
+# The run's casscf_orbitals.npy and casscf_ci.npy, and the bases' tables.
+fb-io = { path = "../../io" }
+# The Fock, H, H̃, the coupling's right-hand side and the block solve.
+fb-mcscf = { path = "../../mcscf/gpu" }
+# The converged point: a [casscf] run through the step layer.
+fb-steps = { path = "../../steps" }
+# The probe column's products, said at debug.
+log = { version = "0.4.35", features = ["std"] }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
