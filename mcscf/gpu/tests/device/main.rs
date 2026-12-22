@@ -19,6 +19,7 @@ mod cubic_explicit_device;
 mod cubic_explicit_fit_device;
 mod cubic_explicit_rotated_device;
 mod cubic_exyz_device;
+mod cubic_exyz_rotated_device;
 mod cubic_k0_device;
 mod cubic_k1_device;
 mod cubic_k2_device;
