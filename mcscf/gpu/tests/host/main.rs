@@ -6,6 +6,7 @@
 mod common;
 
 mod dynamic_hessian;
+mod dynamic_weights_third;
 mod exy_spans;
 mod nevpt2_divisions;
 mod nevpt2_dynamic_weights;
