@@ -431,6 +431,7 @@ does not see it.
 | The dense gradient against `mp2_gradient.json`'s Richardson gradient | 1e-7 hartree/bohr | that file's bar | #2623 |
 | The asymmetry of the sum; its sum over atoms per axis | 1e-10 of max \|H\|; 1e-8 | each part's rounding, the amplitudes solved exactly; translational invariance | #2623, #2634 |
 | The device Hessian against #2624's references | 1e-7 hartree/bohr² | the references' own error; the CPHF at 1e-10 through the first-order bound above | #2624, #2634 |
+| The device Hessian's frequencies against #2624's references' | 1e-2 cm⁻¹ | the Hessian's 1e-7 through the mass-weighting | #2624 |
 | The device dipole derivative against #2624's references; on the skew water, against the dense script's analytic one (`mp2_hessian_terms.json`) | 1e-6 e; 1e-8 e | the references' own error, the dense dipole's 1e-10 over h = 1e-3 bohr with the difference's residual truncation; the three solves' tolerances over the gap through dipole integrals of a few bohr, the bar [`hessian.md`](hessian.md) holds the DF-RHF dipole derivative to, the CPHF's first-order 1.2e-11 under it | #2636 |
 | The IR intensities against #2624's | 0.1 km/mol | `2 K ‖∂μ/∂Q‖ δ(∂μ/∂Q)` at the dipole derivative's 1e-6 and the modes' turn by the Hessian's error, [`hessian.md`](hessian.md)'s intensities' row at ten times its Hessian's error | #2636 |
 | The device polarizability on the skew waters against PySCF's (`mp2_polarizability.json`, a Richardson finite field of the DF-MP2 relaxed dipole at 1e-3 and 2e-3 a.u., `mp2_polarizability_reference.py`) | 2e-7 bohr³ | the reference's own error, under the 1e-7 its guards hold (its asymmetry and its gap to the same step at half the field, 8e-9 and 1e-8 measured); the fixtures' SCF commutator of 1e-10 through `16 ‖μ_vo‖² τ / λ_min²`, [`hessian.md`](hessian.md)'s estimate for the DF-RHF polarizability of this water, 2.4e-8; the CPHF and the Z-vector at 1e-10, first order in their residuals, under 1e-9 | #2741 |
@@ -699,7 +700,8 @@ What the tables say:
   cut first, the most atoms whose `B̃^x` fits `[mp2] mem_per_gpu`, and
   the phase got what was left. A task of the phase recomputes every row
   of the zeroth-order amplitudes, shared by its pass's perturbations, so
-  #2743 takes the batch whose phases make the fewest tasks: gly3's phase
+  #2743 takes the batch whose phases make the fewest tasks, the wider on
+  a tie: gly3's phase
   is then 122.9 s, 8.1× less, and the run 3.8× shorter; the extra
   batches' `first-order B_ia` cost 2.0 s. gly5 at the defaults is not
   moved by it: its widest batch, two atoms with the phase streamed, is
