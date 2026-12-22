@@ -54,6 +54,7 @@ pub mod canonical;
 pub mod casci;
 pub mod cubic;
 pub mod derivative;
+pub mod df_cubic;
 pub mod df_hessian;
 pub mod dynamic_hessian;
 pub mod dynamic_response;

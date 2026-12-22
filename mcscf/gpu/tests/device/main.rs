@@ -22,6 +22,7 @@ mod cubic_k1_device;
 mod cubic_k2_device;
 mod cubic_response_device;
 mod derivative_device;
+mod df_cubic_k3_device;
 mod dw_solve_device;
 mod dw_solve_ras_device;
 mod dynamic_response_device;
