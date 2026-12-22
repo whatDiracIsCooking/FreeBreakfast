@@ -84,7 +84,7 @@
 //! that operator's [`ThirdDerivative::apply`], then Λᵀ Y. The operator has
 //! no rotations among one root, so Z is the packed pairs and z_c, `dim`
 //! doubles off the root. Z·∂²g/∂R∂R is [`Tenants::lxy`] at the root's
-//! point; every pair's rotation as a parameter is #3461's.
+//! point; every pair's rotation as a parameter is [`Rotations::Every`]'s.
 //!
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Spans::new`] in `mem_budget` and carved once a body
@@ -100,20 +100,6 @@
 //! `exy`'s and [`hessian_explicit::rotated_least`] (the rotated explicit
 //! pass's shapes, the Lagrangian gradient's, and its base's second pair of
 //! sides), which a plan that holds the step declares for them.
-//!
-//! | C++ (`cpp-final:src/hessian/df_sacasscf_z.cpp`) | Rust |
-//! |---|---|
-//! | `casscf_z_terms`' `lxlambda`: `df_derivatives` at `rhs_weights`, packed, plus `df_integral_derivatives` over the operator | [`Tenants::lxl`]: the caller's stacks at v ([`Rhs`]), packed, plus I^x z |
-//! | `rhs_weights` empty | `rhs` `None`: I^x z alone |
-//! | none: the C++ tree has no CASSCF dipole derivative | [`Tenants::lxf`]: L_λF at h^F, I^F z plus the field's [`Rhs`] |
-//! | Θ packed for every pair when any rotates | Θ for the pairs that rotate at w, [`rotating_pairs`]' rule, as the operator holds them; at [`Rotations::Every`] ([`Spans::with_rotations`]) every pair's, the C++ `equal_rotations` |
-//! | `casscf_z_terms_footprint`'s L_xλ part | [`Spans::new`]'s layout, [`least`] |
-//! | `lxy`, z_o's: `df_casscf_exy` along K_z | [`Tenants::z_o`], the pieces |
-//! | `lxy`, z_c's: half the difference of `df_casscf_exy` at c ± dc | [`Tenants::z_c`], the transition RDMs and F^\[x\] by the same polarization, for the step's one explicit pass |
-//! | `lxy`, the whole z part at a caller's z | [`Tenants::lxy`]: z_c's E_xy at ω = 0, z_o's with no base, the host's terms |
-//! | `third` | [`ThirdDerivative::apply`] |
-//! | `df_casscf_z`, one root: `lxlambda` with no right-hand side, `lxy`, `third` over Λ | [`Tenants::lxl`] at one root of weight 1 with `rhs` `None`; [`Tenants::lxy`] there; [`ThirdDerivative::apply`] over Λ, then Λᵀ Y |
-//! | `df_sacasscf_z`'s two-root check | none: one root of weight 1 is taken |
 
 use std::ops::Range;
 

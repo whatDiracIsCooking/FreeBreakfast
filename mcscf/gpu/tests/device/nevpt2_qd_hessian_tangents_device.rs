@@ -2,7 +2,7 @@
 //! `docs/nevpt2_hessian.md`, "The parameter response and the tangent"):
 //! at one root on `common::water`'s point, and over a state average on
 //! `common::water::Sa`'s committed points, the port of
-//! `cpp-final:test/gtest/df_qd_nevpt2_tangents_gpu.cpp` (#4015).
+//! `cpp-final:test/gtest/df_qd_nevpt2_tangents_gpu.cpp`.
 //!
 //! **At one root**, `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT,
 //! CAS(4,4), its converged one-root CASSCF's orbitals with the core and the
@@ -24,7 +24,7 @@
 //! **Over a state average**, the same water converged at three roots from
 //! the committed `sa_water_sa3` (1/3 each, no pair rotating in the solve)
 //! and `sa_water_sa3_unequal` (0.5, 0.3, 0.2, every pair rotating) in
-//! #3988's gauge ([`water::Sa::gauged`] at [`GAUGE`],
+//! the gauge of [`water::Sa::gauged`] at [`GAUGE`],
 //! `nevpt2_hessian_tangents_device.rs`'s seeds), so the seeded inputs mean
 //! the same on every card. A run of two coordinates of random h^x, τ^x and
 //! W^x as above. The conditions that define the response are each checked
@@ -72,8 +72,8 @@
 //! before anything runs; a scratch a double short and no host end,
 //! `InvalidConfig`; and roots 0 and 1 1e-6 Eh apart, their Eq. `qd-theta`
 //! rotation past 10 per bohr, `Numerical` naming the pair and the
-//! coordinate. The C++ file's `DegeneratePairRule` is the chain's (#4125
-//! for SC's refusal, #3370 for PC's records).
+//! coordinate. The C++ file's `DegeneratePairRule` is the chain's
+//! (SC's refusal, PC's records).
 
 #![allow(
     clippy::disallowed_macros,
@@ -438,7 +438,7 @@ fn at_one_root_the_qd_tangent_is_the_single_state_one() {
 }
 
 /// The state averages' gauge, `nevpt2_hessian_tangents_device.rs`'s
-/// seeds (#3988): the orbitals' and the roots' reference vectors.
+/// seeds: the orbitals' and the roots' reference vectors.
 const GAUGE: [u64; 2] = [35_103, 35_104];
 /// The state averages' inputs' seed.
 const SA_SEED: u64 = 40_150;
@@ -1285,7 +1285,7 @@ fn defining_conditions_at_equal_weights() {
 
 /// The module's doc: `DefiningConditionsUnequalWeights`.
 ///
-/// Slow (#4015): `defining_conditions_at_equal_weights` is its fast representative.
+/// Slow: `defining_conditions_at_equal_weights` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn defining_conditions_at_unequal_weights() {
@@ -1297,9 +1297,9 @@ fn defining_conditions_at_unequal_weights() {
 }
 
 /// The module's doc: the weight slot, κ_oo's condition with ẇ's part a
-/// ẇ-weighted sum of f^SA at the roots' one-hot weights (#4158).
+/// ẇ-weighted sum of f^SA at the roots' one-hot weights.
 ///
-/// Slow (#4158): `defining_conditions_at_equal_weights` is its fast representative.
+/// Slow: `defining_conditions_at_equal_weights` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn kappa_oo_takes_the_weight_slot() {
@@ -1312,7 +1312,7 @@ fn kappa_oo_takes_the_weight_slot() {
 
 /// The module's doc: `Refusals`.
 ///
-/// Slow (#4015): `defining_conditions_at_equal_weights` is its fast representative.
+/// Slow: `defining_conditions_at_equal_weights` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn refusals() {

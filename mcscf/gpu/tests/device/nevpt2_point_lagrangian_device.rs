@@ -1,4 +1,4 @@
-//! `common::point_lagrangian` (tier 4, #4268; `docs/nevpt2_gradient.md`,
+//! `common::point_lagrangian` (tier 4; `docs/nevpt2_gradient.md`,
 //! "The single-state Lagrangian", "The bars"): the SC Lagrangian at the
 //! carried golden `nh3_cs_sto3g`'s reference point (`common::reference_point`,
 //! the one-root DF-CASSCF converged in the test from the committed start

@@ -9,8 +9,7 @@
 //! alone along its three directions (and, on the ring, over all 24
 //! Cartesian components), and `coupling/`'s of h_PQ and of the
 //! zeroth-order coupling d^NEV + d^CAS along its three directions.
-//! Converted from `fb-steps`' `qd_nevpt2_nac_device.rs` (#3754, #3859),
-//! which keeps the ring's SC chain run.
+//! `fb-steps`' `qd_nevpt2_nac_device.rs` keeps the ring's SC chain run.
 //!
 //! - **`h8_ring_sto3g_sa3`** (from `h8_ring_sto3g`), the one case both
 //!   oracles carry: PC, every piece of every pair; and SC's **`pieces =
@@ -33,7 +32,7 @@
 //!   times `brute_force/`'s whole coupling within |ΔE| times its bar. Slow.
 //!
 //! **At dynamic weights** (`docs/nevpt2_gradient.md`, "The coupling", its
-//! dynamically weighted paragraph): #3310's `h2co_skew_ccpvdz_sa3_dw`
+//! dynamically weighted paragraph): `h2co_skew_ccpvdz_sa3_dw`
 //! (`dw_qd_nevpt2/dw_qd_nevpt2.json`, the skew H₂CO SA3, CAS(4,3), from
 //! `h2co_skew_ccpvdz`, the reference's geometry) at β = 3 and β = 10,
 //! every pair P < Q, SC and PC, over the harness's dynamic arm (the
@@ -52,7 +51,7 @@
 //! piece and the total within 1e-8 of the fixed-weight couplings' at equal
 //! weights, each run converging its own CASSCF, up to one sign a pair.
 //!
-//! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"): #3761's
+//! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"): the
 //! `qd` case (`nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json`,
 //! the skew water cation's SA3, a doublet, CAS(5,4) at N_α = 3, N_β = 2,
 //! STO-3G / cc-pVDZ-JKFIT) from `scf.json`'s `water_cation_skew_sto3g`,
@@ -69,8 +68,7 @@
 //!
 //! Slow (`docs/testing.md`, "Slow cases"): β = 3, β = 10, the β → 0 limit
 //! and the doublet at SC beside PC each return at once under
-//! `FREE_BREAKFAST_FAST_TESTS`; the doublet at PC alone is the gate's
-//! (#3911, #4148).
+//! `FREE_BREAKFAST_FAST_TESTS`; the doublet at PC alone is the gate's.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars", its row of the coupling's pieces):
@@ -477,7 +475,7 @@ fn summed_is_the_total(label: &str, k: &Coupling) {
 /// the summed functional (`fb_mcscf::nevpt2::nac::sum_pieces`), the three
 /// passes' at 1e-8 (the module's "pieces = false").
 ///
-/// Slow (#4148): `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast
+/// Slow: `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -493,7 +491,7 @@ fn h8_ring_sc_pieces_false_is_the_pieces_total() {
     }
 }
 
-/// #3310's dynamically weighted reference, `dw_qd_nevpt2/dw_qd_nevpt2.json`
+/// The dynamically weighted reference, `dw_qd_nevpt2/dw_qd_nevpt2.json`
 /// (the data README's row), and its case at `beta`.
 fn dw_case(beta: f64) -> (serde_json::Value, serde_json::Value) {
     let json = nevpt2_reference::json("dw_qd_nevpt2/dw_qd_nevpt2.json");
@@ -558,7 +556,7 @@ fn against_the_directional(
     sign
 }
 
-/// Every pair of #3310's case at `beta`, SC then PC (the module's "At
+/// Every pair of the dynamically weighted case at `beta`, SC then PC (the module's "At
 /// dynamic weights"): the CASSCF's roots and weights, d · h_PQ and
 /// d · (d^NEV + d^CAS), the three mixes summing to 0 at 1e-12 and
 /// `pieces = false`'s total at 1e-8.
@@ -598,9 +596,9 @@ fn dw_pairs_reach_the_differences(beta: f64) {
     }
 }
 
-/// #3310's skew formaldehyde SA3 at β = 3: every pair, SC and PC.
+/// The skew formaldehyde SA3 at β = 3: every pair, SC and PC.
 ///
-/// Slow (#4148): `fb-steps`' `qd_nevpt2_dw_nac_example` is its fast representative.
+/// Slow: `fb-steps`' `qd_nevpt2_dw_nac_example` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_pairs_at_beta_3_are_the_differences() {
@@ -611,7 +609,7 @@ fn dynamically_weighted_pairs_at_beta_3_are_the_differences() {
     dw_pairs_reach_the_differences(3.0);
 }
 
-/// The same at β = 10. Slow: β = 3's is the gate's (#3911).
+/// The same at β = 10. Slow: β = 3's is the gate's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_pairs_at_beta_10_are_the_differences() {
@@ -626,7 +624,7 @@ fn dynamically_weighted_pairs_at_beta_10_are_the_differences() {
 /// every pair's pieces and total the fixed-weight couplings' at equal
 /// weights within 1e-8, up to one sign a pair, each run converging its own
 /// CASSCF. Slow: β = 3's dynamic arm and the ring's fixed weights are the
-/// gate's (#3911).
+/// gate's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_beta_to_zero_every_piece_is_the_fixed_weight_couplings() {
@@ -665,12 +663,12 @@ fn at_beta_to_zero_every_piece_is_the_fixed_weight_couplings() {
     }
 }
 
-/// #3761's open-shell doublet, the skew water cation's SA3 CAS(5,4) at
+/// The open-shell doublet, the skew water cation's SA3 CAS(5,4) at
 /// N_α = 3, N_β = 2 from `scf.json`'s `water_cation_skew_sto3g`, SC then
 /// PC (the module's "Open shells"): every pair P < Q against the
 /// reference's differences, and (Q, P) its negative, every piece. Slow:
 /// [`doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc`] is the
-/// gate's (#3911).
+/// gate's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn doublet_sa3_pairs_are_the_differences_and_antisymmetric() {

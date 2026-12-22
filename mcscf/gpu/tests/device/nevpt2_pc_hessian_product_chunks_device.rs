@@ -1,5 +1,5 @@
 //! `fb_mcscf::nevpt2::hessian_product::pc_hessian_product` taken in chunks
-//! (tier 4, #4201; `docs/nevpt2_hessian.md`, "PC"): every
+//! (tier 4; `docs/nevpt2_hessian.md`, "PC"): every
 //! chunk of directions reads one store of the base walks' S, K and S₁, the
 //! first chunk's base walks filling it and every later chunk's walk
 //! backwards the fixed walk at them. Check (c) on `common::water`'s mixed
@@ -422,7 +422,7 @@ fn checks(got: &Got, (m2, qm2, dim): (usize, usize, usize), what: &str) {
 
 /// PC's checks, over one run (the module's doc).
 ///
-/// Slow (#4201): `nevpt2_pc_hvp_walk_device.rs`'s `the_whole_walk_is_symmetric` is its fast
+/// Slow: `nevpt2_pc_hvp_walk_device.rs`'s `the_whole_walk_is_symmetric` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -621,7 +621,7 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
 
 /// PC-QD's checks, over one run (the module's doc).
 ///
-/// Slow (#4201): `nevpt2_qd_hessian_product_device.rs`'s
+/// Slow: `nevpt2_qd_hessian_product_device.rs`'s
 /// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

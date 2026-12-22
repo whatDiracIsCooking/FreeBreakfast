@@ -1,6 +1,5 @@
 //! A state average's root in the CASSCF's `df_hessian` (`docs/casscf_hessian.md`,
-//! "The state-averaged Hessian"), moved from `fb-steps`'
-//! `casscf/hessian/root.rs` (#3661): its tenants past the step's own
+//! "The state-averaged Hessian"): its tenants past the step's own
 //! ([`RootSpans::new`]), and its passes after the derivative's walk,
 //! `casscf_response`'s z in the operator's layout,
 //! [`sa_terms::Tenants::z_c`] first, the connection at root I's and z_c's

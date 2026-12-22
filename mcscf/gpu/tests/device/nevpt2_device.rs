@@ -7,8 +7,8 @@
 //! and `nevpt2_df_frozen_core.json`'s water and formaldehyde SA2, from
 //! `casscf_start.json`'s starts. PySCF's SC and block2's PC over
 //! cc-pVDZ-JKFIT and the tree's basis JSON, each class and the total
-//! against the goldens. Converted from `fb-steps`' `nevpt2_device.rs`
-//! (#3606), which keeps one chain run a reference and the file's round
+//! against the goldens. `fb-steps`' `nevpt2_device.rs` keeps one chain
+//! run a reference and the file's round
 //! trip.
 //!
 //! **The bar, by analysis, one run** (`docs/nevpt2.md`, "The bars"):

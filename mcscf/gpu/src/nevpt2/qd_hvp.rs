@@ -90,8 +90,8 @@
 //! # Empty perturbers
 //!
 //! **Empty** is the energy's guard, |N| ≤ 1e-14 on ket N's own tables
-//! (`docs/nevpt2_hessian.md`, "SC": a null-norm perturber the guard keeps,
-//! #3430, is not empty). A direction u **populates** one
+//! (`docs/nevpt2_hessian.md`, "SC": a null-norm perturber the guard keeps
+//! is not empty). A direction u **populates** one
 //! by [`super::sc_hvp`]'s rule over ket N's tables: its N^uu, the seven-point
 //! second difference of the ket's six shifted own passes, above
 //! [`POPULATED`] of the ket's population scale ([`EmptyReport::scale`]
@@ -193,26 +193,9 @@
 //! [`PcQdLifts::refused`] gives the first (bra, ket, class) block past
 //! [`LIFT_OVERLAP`] along a direction and its partner, the direction itself
 //! without one, ket-major then bra then class as `cpp-final`'s product
-//! stops at it (#4216); the error that names it is the caller's. The lifts are in
-//! the point's sign gauge (#1203): within one run they repeat, and nothing
+//! stops at it; the error that names it is the caller's. The lifts are in
+//! the point's sign gauge: within one run they repeat, and nothing
 //! committed reads them.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `pc_effective_hamiltonian_hvp`, `pc_couplings_hvp` at n states | [`pc_effective_hamiltonian_hvp`] over the caller's base walks |
-//! | `pc_effective_hamiltonian_hvp_footprint` | [`pc_effective_hamiltonian_hvp_scratch`] |
-//! | `qd_pc_hessian_product`'s `lifts`, `lift_steps` and `overlaps` | [`pc_effective_hamiltonian_lifts`], [`PcQdLifts`], over [`pc_effective_hamiltonian_lifts_scratch`] |
-//! | the lift's block refusal | [`PcQdLifts::refused`], [`LiftBlock`] |
-//! | `sc_effective_hamiltonian_hvp` without partners | [`sc_effective_hamiltonian_hvp`] |
-//! | `ScEffectiveHamiltonianHvp`'s `rounding`, `rounding_at` and `rounding_norm`, `norm_rounding` | each ket's [`EmptyReport::rounding`], [`Rounding`] |
-//! | `sc_effective_hamiltonian_hvp` with `partners`, `ScEffectiveHamiltonianHvp`'s `populated`, `defect`, `coupling_defect` and `coupling_k6` | [`sc_effective_hamiltonian_hvp_partnered`], [`QdEmptyReport`] |
-//! | `empty_defect`, the coupling's first-order scale, `kEmptyDefectTolerance` | [`super::sc_hvp`]'s partner scores, the coupling's share of its first order, 1e-6 |
-//! | `pair_second_tables` | the ordered pairs' shifted norm passes' reads by the seven-point second difference |
-//! | `sc_effective_hamiltonian_hvp_footprint` | [`sc_effective_hamiltonian_hvp_scratch`] |
-//! | `sc_effective_hamiltonian_tangent`'s Ṫ, Ṅ, Ḣ, Δ̇ | the shifted passes' reads, by the exact weights |
-//! | `fixed_adjoint`, `pair_fixed_adjoint` | `Seed::Fixed` and `Seed::Transition` through the reverse's own walks |
-//! | Eq. qd-scfinish's ten second derivatives | the multipliers' tangent above |
-//! | `sijrs_hvp` at Σ_J H̄_JJ | Sijrs's shifted passes at tr W and its analytic walk along tr W ε̇ |
 
 use std::ops::{Deref, DerefMut};
 
@@ -1178,7 +1161,7 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
 /// S₁ each walk kept with its n − 1 bras' S^(J,I) and S₁^(J,I) after
 /// them, ket after ket and class after class, [`matrices_len`] and n − 1
 /// [`transition_matrices_len`] doubles each but Sijrs's: every walk at the
-/// base inputs reads them (#4218). `scratch` and `host` hold
+/// base inputs reads them. `scratch` and `host` hold
 /// [`pc_effective_hamiltonian_hvp_scratch`]'s doubles at syevd's work over
 /// the classes' orders, `info` and `host_info` one `i32` each.
 ///
@@ -1482,7 +1465,7 @@ impl PcQdLifts {
     /// t* (the gradient README's "The refusal"; `cpp-final`'s
     /// `qd_pc_hessian_product` stops at it). One class past the bar is the
     /// block's refusal; the other classes' overlaps stay in the lifts, so
-    /// the refusal names one, as `cpp-final`'s does (#4216). A direction
+    /// the refusal names one, as `cpp-final`'s does. A direction
     /// with no partner is its own: pass `self`. At most one block.
     ///
     /// ```

@@ -1,12 +1,11 @@
-//! `fb_mcscf::nevpt2::hessian_product::pc_hessian_product` (tier 4, #3358;
+//! `fb_mcscf::nevpt2::hessian_product::pc_hessian_product` (tier 4;
 //! `docs/nevpt2_hessian.md`, "The Hessian-vector product"): PC's product of
 //! E_corr + Φ in (h, B, c) at fixed multipliers z (seeded on the host,
 //! symmetric over the core–core and virtual–virtual pairs, as z^c is laid
-//! out), #3355's three checks with PC's adjoint and energy in SC's places,
+//! out), `nevpt2_hessian_product_device.rs`'s three checks with PC's adjoint and energy in SC's places,
 //! at the same bars. The case is `nevpt2_hessian_product_device.rs`'s, not
 //! `n2_ccpvdz_cas44_casscf_df`: that golden commits no C, h_AO, AO B, B_cc
-//! or B_vv, so E(h, B, c) and X cannot be built on it (the issue's "Note
-//! from the split of #3355"). It is `casscf_fock.json`'s water, cc-pVDZ /
+//! or B_vv, so E(h, B, c) and X cannot be built on it. It is `casscf_fock.json`'s water, cc-pVDZ /
 //! cc-pVDZ-JKFIT, CAS(4,4), all-electron, at `nevpt2_adjoint_device.rs`'s
 //! mixed point (`common::water::Water`, `MIXED_SEEDS` [777, 778]), h and B
 //! carried to the mixed C on the host, the root `fb_ci`'s solver's with its
@@ -643,7 +642,7 @@ fn pairing(got: &Got, (a, b): (usize, usize), (m2, qm2, dim): (usize, usize, usi
 
 /// Every check, over one run (the module's doc).
 ///
-/// Slow (#4148): `nevpt2_pc_hvp_walk_device.rs`'s `the_whole_walk_is_symmetric` is its fast
+/// Slow: `nevpt2_pc_hvp_walk_device.rs`'s `the_whole_walk_is_symmetric` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

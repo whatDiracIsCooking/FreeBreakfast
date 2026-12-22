@@ -6,7 +6,7 @@
 //! all-electron, the SA-CASSCF converged in the test from the mixed
 //! orbitals, the core and the virtuals canonicalized over f^SA. Not
 //! `h2co_skew_ccpvdz_sa3`: its fixtures carry no orbitals, CI, h_AO or B,
-//! so E[W] cannot be built on them (#3329's split).
+//! so E[W] cannot be built on them.
 //!
 //! R is H_eff's eigenvectors from the QD energy at the point
 //! (`nevpt2::state::Tenants::quasi_degenerate`, the contraction's own, PC
@@ -39,8 +39,8 @@
 //! off at ω = 0), A the tenants'; b_c,r = Q ȳ_r from the tenants' ȳ + y^c.
 //! The point is taken at ‖g_SA‖ under `water`'s 1e-8
 //! (`water::SA_CONV_TOL_GRAD`), which SA3 at equal weights reaches since
-//! the solve leaves its trust radius at a trial within the energy's noise
-//! (#3744, #3749). L carries Z · g_SA, so it is stationary at whatever
+//! the solve leaves its trust radius at a trial within the energy's noise.
+//! L carries Z · g_SA, so it is stationary at whatever
 //! g_SA the solve stops at. The guard is L and E[W^PQ] at the point within
 //! [`GUARD`] of the stored ones: the SA solve stops anywhere under its
 //! tolerance, moving E[W] at first order through ‖b_o‖. Here L and E[W^PQ]
@@ -49,8 +49,8 @@
 //! SA solve's stopping point through the orbital term, so 2e-7; the guard
 //! is against a gross change, the differences are the check.
 //!
-//! **The step** (`writes_the_difference_references`): h = 2⁻¹², #3533's,
-//! whose analysis holds here: L is the same functional of the orbitals and
+//! **The step** (`writes_the_difference_references`): h = 2⁻¹²,
+//! `nevpt2_qd_lagrangian_stationarity_device.rs`'s, whose analysis holds here: L is the same functional of the orbitals and
 //! the roots at another fixed W, the difference's rounding about 6e-9 at
 //! worst and its truncation about 2e-10. PC is walked at
 //! `water::SA_PC_FLOOR`, 2e-2, with each root's eight dropped counts
@@ -64,14 +64,14 @@
 //! calls are not compared with each other: each solve stops anywhere
 //! under its tolerance, so two agree only to that stop through H̃'s
 //! conditioning (1.2–1.8e-8 relative once `rdm3_adjoint`'s sums took
-//! their order from a schedule, #4233). Each is checked against its own
+//! their order from a schedule). Each is checked against its own
 //! equations instead: its unreduced residual, from a coupled product of
 //! the solve's own, at or under the solve's stopping tolerance,
 //! [`Pair::tolerance`]'s, `[casscf] response_tolerance`'s 1e-10 at P = Q.
 //!
 //! PC's case (`_pc`) is the gate's; the `_sc_and_pc` case runs SC beside
-//! it, the point's SA solve again, and is the nightly's (#3895;
-//! `docs/testing.md`, "Slow cases").
+//! it, the point's SA solve again, and is the nightly's
+//! (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -112,7 +112,8 @@ const TAKEN: fd::Taken = fd::Taken {
 /// L's derivative along a unit direction, of the source's norm.
 const STATIONARY: f64 = 1e-7;
 /// L and E[W^PQ] at the point against the stored ones, hartree: the SA
-/// solve's stopping point through E[W]'s first order (#3533's).
+/// solve's stopping point through E[W]'s first order
+/// (`nevpt2_qd_lagrangian_stationarity_device.rs`'s).
 const GUARD: f64 = 2e-7;
 /// h_PP's W and its outputs left before the Z-vector against the state
 /// form's, of each one's norm.

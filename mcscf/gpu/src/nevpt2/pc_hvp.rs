@@ -143,8 +143,8 @@
 //! scale, the polarization about one. At a class kept near 1e-8 the rungs'
 //! left the product asymmetric by 1e-11 of its largest term,
 //! `h2co_skew_ccpvdz_sa3_weighted`'s state 1 Hessian by 6e-9 of its
-//! largest element against the page's 1e-9; the polarization's by 6e-11
-//! (#4218). Then `Ṡ′ = Uᵀ Ṡ U` and `K̇′`.
+//! largest element against the page's 1e-9; the polarization's by 6e-11.
+//! Then `Ṡ′ = Uᵀ Ṡ U` and `K̇′`.
 //!
 //! Seven fixed walks a direction, and two builds of S, K and S₁ (and the
 //! kept span's rotation's four, below).
@@ -167,7 +167,7 @@
 //! λ + Δ and by the gaps Γ (`nd × m`, a quarter of `d²` at most). The
 //! multipliers g = y / (λ + Δ) are not held but read where they are used,
 //! and each tuple's a and w, with their tangents, go up a run of tuples at
-//! a time through the host end, never a row long on the heap (#4313). The
+//! a time through the host end, never a row long on the heap. The
 //! arithmetic is the host's up to each gemm's order of summation.
 //!
 //! # What it holds
@@ -217,20 +217,8 @@
 //!   derivative reads every bra's rows in `Vᵀ Ū`.
 //!
 //! PC-QD always takes the rotation ([`Rotation::In`]): without it the
-//! one-root product misses by 4e-3 to 7e-2 wherever a real mode is dropped
-//! (#4040), so [`Rotation::Out`] beside a bra is refused.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `pc_couplings_hvp` of one ket and class | [`class_couplings_hvp_at`] |
-//! | `pc_class_energies_hvp` along one direction, one class with a solve | [`class_energy_hvp_at`], [`class_energy_hvp`] at the round-off cut |
-//! | its `span` flag | [`Rotation`] |
-//! | `pc_hvp_keep`'s U̇ and span bar derivative, `pc_span_coefficients` | the private span terms (the module's "The kept span's rotation") |
-//! | `pc_solve_tangent`'s Ṫ, K̇′ and Ṡ′ at no rotation | the rungs' y by the exact weights; S's and K's polarization at its own step |
-//! | `pc_tangent_slab`'s ġ and the multipliers' tangent | from the base walk's report, its matrices' products on the device |
-//! | `pc_fixed_kets`, `pc_hvp_slab`, `pc_fixed_finish` | [`class_energy_walk`](super::pc_adjoint::class_energy_walk) at a [`Held`] |
-//! | `PcMatrixStore`, `PcHvpClass::offsets` | the base walk's S, K and S₁, which the caller holds |
-//! | its footprint | [`hvp_scratch`], [`couplings_hvp_scratch`] with bras |
+//! one-root product misses by 4e-3 to 7e-2 wherever a real mode is dropped,
+//! so [`Rotation::Out`] beside a bra is refused.
 
 use std::ops::{DerefMut, Range};
 
@@ -548,7 +536,7 @@ where
 /// walk at `inputs` and `bras` at `floor`, its report on, and the S, K and
 /// S₁ it kept with each bra's S^(J,I) and S₁^(J,I) after them
 /// ([`transition_matrices_len`] each), which every walk at the base inputs
-/// reads (#4218). A bra's shared fields (the integrals, the `h1e_v` and the
+/// reads. A bra's shared fields (the integrals, the `h1e_v` and the
 /// orbital energies) are its entry's own, each moved along its own
 /// direction, so a caller gives every entry the same shared tangent.
 /// `scratch` and `host` hold [`couplings_hvp_scratch`]'s doubles at the
@@ -1616,8 +1604,8 @@ where
     }
 }
 
-/// The multipliers and their tangent where they are used, never held
-/// (#4313): the base walk's reads, ġ of the ket's rows then of each bra's
+/// The multipliers and their tangent where they are used, never held:
+/// the base walk's reads, ġ of the ket's rows then of each bra's
 /// (`dots`, [`rows_len`]'s layout), the ket's weight and each bra's.
 struct Mults<'r> {
     y: &'r [f64],

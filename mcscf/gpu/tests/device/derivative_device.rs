@@ -40,7 +40,7 @@
 //! - **A run's τ is one pass**: at the default ERI buffer a block of every
 //!   coordinate of a run holds its `2 · 3 s` densities, so each run grows
 //!   `EriManager::passes` by exactly one, where a pass a coordinate took
-//!   `3 s` (#3231).
+//!   `3 s`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -1108,7 +1108,7 @@ fn singlet(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
 
 /// Every check, over one run.
 ///
-/// Slow (#4103): `casscf_hessian_roots_device.rs`' `a_state_averages_root_matches_the_fixture` is its fast representative.
+/// Slow: `casscf_hessian_roots_device.rs`' `a_state_averages_root_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_derivatives_are_the_fixtures() {

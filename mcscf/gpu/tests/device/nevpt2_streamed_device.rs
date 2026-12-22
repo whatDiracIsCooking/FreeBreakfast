@@ -356,7 +356,7 @@ fn onto_whole(
     download(budget, gpu.stream(), &part(&lambda, 0, len))
 }
 
-/// Slow (#4148): `nevpt2_streamed_bars_device.rs`'s
+/// Slow: `nevpt2_streamed_bars_device.rs`'s
 /// `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

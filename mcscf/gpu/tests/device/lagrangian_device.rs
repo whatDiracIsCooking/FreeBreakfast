@@ -29,7 +29,7 @@
 //!   PySCF's `df.grad.sacasscf` to 1e-8 hartree/bohr (the state-specific
 //!   bar; the Z-vector's 1e-10 is under it).
 //!
-//! - **The relaxed dipole** (`casscf_dipole_relaxed.json`, #3382): at
+//! - **The relaxed dipole** (`casscf_dipole_relaxed.json`): at
 //!   `casscf_hessian.json`'s stretched water, state-specific, (0.5, 0.3,
 //!   0.2) and (0.4, 0.4, 0.2), every root's `Σ_A Z_A R_Ac − tr(d r_c)`,
 //!   d the root's Lagrangian [`gradient::Tenants::lagrangian`] leaves at
@@ -1354,7 +1354,7 @@ fn check(plan: &Plan<Run>) {
 /// The stretched water's roots at (0.5, 0.3, 0.2), (0.7, 0.3) and equal
 /// weights against the fixture, and two mixes against the roots'.
 ///
-/// Slow (#4103): `formaldehyde_sa2_roots_match_pyscfs_sacasscf` is its fast representative.
+/// Slow: `formaldehyde_sa2_roots_match_pyscfs_sacasscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn stretched_water_roots_and_mixes_match_the_fixture() {

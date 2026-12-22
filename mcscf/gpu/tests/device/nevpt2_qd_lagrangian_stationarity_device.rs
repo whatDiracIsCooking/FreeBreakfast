@@ -7,7 +7,7 @@
 //! runs at SA2 (0.5, 0.5), whose pair is a ζ pair, and SA3 (0.5, 0.3,
 //! 0.2), whose pairs all rotate. Not `h6_631g_sa2` or
 //! `h2co_ccpvdz_sa2_weighted`: their fixtures carry no orbitals, CI, h_AO
-//! or B, so E[W] cannot be built on them (#3329's split).
+//! or B, so E[W] cannot be built on them.
 //!
 //! ```text
 //! L = E[W] + Z · g_SA + Σ_r 2 w_r z_r · (H − E_r) c_r
@@ -45,10 +45,11 @@
 //! E[W] at a W off the weights moves at first order with the orbitals
 //! (‖b_o‖ about 0.2), 2.6e-9 between two runs.
 //!
-//! **The step** (`writes_the_difference_references`): h = 2⁻¹², #3508's.
+//! **The step** (`writes_the_difference_references`): h = 2⁻¹²,
+//! `nevpt2_lagrangian_stationarity_device.rs`'s.
 //! Each L is rounded to about 1e-14 of its 76 hartree, so the difference to
 //! about 1.5 · 1e-12 / h ≈ 6e-9 at worst. The truncation, h⁴ / 30 times
-//! L's fifth derivative, is #3508's along the orbitals and the CI: SC's CI
+//! L's fifth derivative, is `nevpt2_lagrangian_stationarity_device.rs`'s along the orbitals and the CI: SC's CI
 //! difference fell as h⁴ from 1.6e-5 at 2⁻⁸ to 5.8e-8 at 2⁻¹⁰ there, so
 //! about 2e-10 at 2⁻¹². Along a pair's rotation every term is a
 //! trigonometric polynomial in t of low order over the roots, the same
@@ -61,8 +62,8 @@
 //! which one moved.
 //!
 //! PC's case (`_pc`) is the gate's; the `_sc_and_pc` case runs SC beside
-//! it, both SA solves again, and is the nightly's (#3895;
-//! `docs/testing.md`, "Slow cases").
+//! it, both SA solves again, and is the nightly's
+//! (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,

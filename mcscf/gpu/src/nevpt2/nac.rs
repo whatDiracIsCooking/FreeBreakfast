@@ -57,21 +57,12 @@
 //! is `−Σ_M Σ_k g^M_tk W^M[·, k]`. Each live state's Sr, Si and Sir walk
 //! their own slabs again, as [`pc::class_energy`] does, and each amplitude
 //! adds into its row as the walk's finish forms it: no state's amplitudes
-//! are held past their batch (#4358). S₁(ρ^M) is built on gpu0 and read
+//! are held past their batch. S₁(ρ^M) is built on gpu0 and read
 //! back, and W^M formed on the host from it and the walk's U.
 //!
 //! D is assembled on the host from the three blocks and put up whole,
 //! `n_mo × n_mo` column-major, D_xy at `x + n_mo y`: the layout
 //! `fb_mcscf::nac` takes D^X in.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `sc_pt2_transition_density` | [`sc_pt2_transition_density`], over the kets a diagonal [`super::qd::sc_effective_hamiltonian`] call handed back: no effective Hamiltonian is run again |
-//! | `pc_pt2_transition_density` | [`pc_pt2_transition_density`], over each live state's own Sr, Si and Sir walks, its amplitudes read as they are formed |
-//! | `pt2_states`, `kPt2AntisymmetryTol` | the private T check, its `InvalidConfig` |
-//! | `weighted_rdms` | the private ρ^M, a state's dm1, dm2 and dm2_h |
-//! | `sc_blocks`, `pc_blocks`, `assemble` | the private walks and the host finish |
-//! | `sc_pt2_transition_density_footprint`, `pc_pt2_transition_density_footprint` | [`sc_scratch`], the density's own beside the kets' walks; [`pc_scratch`], its own walks' among them |
 //!
 //! # The interstate coupling h_PQ
 //!
@@ -97,12 +88,6 @@
 //! pairing it with T^PQ takes both from one [`Pair`]; W^PQ is symmetric in
 //! P and Q element by element, so h_QP = h_PQ.
 //!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `qd_sc_coupling`, `qd_pc_coupling` without the fold | [`numerator`], the walk the caller's (SC's or PC's QD walk at W^PQ) |
-//! | `qd_nac`'s `pair_t`, W^PQ in the state form's step 1, the pair's gap refusal | [`pair`] |
-//! | `QdScGradient`'s `heff_gap`, `max_zeta` | [`Pair::heff_gap`], [`Numerator::max_zeta`] |
-//!
 //! # d^CAS and d^PT2
 //!
 //! The coupling's two other functionals (`docs/nevpt2_gradient.md`, "The
@@ -122,12 +107,6 @@
 //! right-hand side is D^PT2's orbital response alone, with no CI and no
 //! rotation rows, and its pair coefficients are zero. T^PQ carries R_P's
 //! sign times R_Q's, as h_PQ does: both come from one [`Pair`].
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `qd_nac`'s d^CAS through `df_nac`'s combination overload | [`pieces`]' first, over [`crate::nac::Tenants::combination`] |
-//! | `qd_nac`'s d^PT2, `df_nac` at the PT2 density | [`pieces`]' second |
-//! | `qd_nac`'s root-gap refusal | [`Pair::root_gap`] |
 //!
 //! # The summed functional
 //!
@@ -824,7 +803,7 @@ fn s1_len(class: Class, c: &Counts) -> Result<usize> {
 /// entry at `floor`), and each amplitude `g^M_tk` adds into its block's
 /// row t as the walk forms it, `−g^M_tk W^M[·, k]` with W^M = S₁(ρ^M)ᵀ U_M
 /// formed on the host from S₁ read back and the walk's U, so no
-/// amplitude is held past its batch (#4358). `scratch` and `host` hold
+/// amplitude is held past its batch. `scratch` and `host` hold
 /// [`pc_scratch`]'s doubles and the walks' (the more of the two and of
 /// [`pc::scratch`]'s for Sr, Si and Sir at `batch`, as
 /// [`pc::class_energies_scratch`]'s are), `info` and `host_info` one

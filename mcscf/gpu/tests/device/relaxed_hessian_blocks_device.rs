@@ -32,7 +32,7 @@
 //!   sigmas of the solve every sweep's active vectors of every root), not
 //!   a solve a root: `docs/rules/mcscf.md`'s row for the batched
 //!   response.
-//! - **At x_o = 0 the coupled product makes no J/K pass** (#3593, the
+//! - **At x_o = 0 the coupled product makes no J/K pass** (the
 //!   block solve's w and gaps): on (0, x_c, Θ) the manager's passes do not
 //!   move, and its orbital rows are (x, x_c, Θ)'s less each column's H x
 //!   alone within the block's 1e-12 of the larger's largest element.

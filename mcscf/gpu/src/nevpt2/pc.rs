@@ -69,18 +69,6 @@
 //! the whole extent, or the widest the scratch and the host end hold
 //! (`fb_core_gpu::budget::widest`), as SC's.
 //!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `solve_class`, `ClassSolve` at one state | the private `solve_class` |
-//! | `pc_sr`, `pc_si`, `pc_sijr`, `pc_srsi`, `pc_srs`, `pc_sij`, `pc_sir` at one state | [`class_energy`] of the class |
-//! | `pc_sr_matrices` … `pc_sir_matrices` with `own` | the class's [`make`] and the solve's regrouping |
-//! | `pc_intruder_check`, `PcDenominators` | the private poles, checked after the walk |
-//! | `pc_class_energies`, `PcClassEnergies` | [`class_energies`], [`ClassEnergies`] |
-//! | `pc_class_energies_footprint` | [`class_energies_scratch`] |
-//! | `EnergyInputs::pc_floor` | `floor`, an argument |
-//! | `PcAmplitudes::Class`' `u` and `g` at one state | [`ClassEnergy::u`], [`ClassEnergy::g`] |
-//! | `pc_kets`' transition T and t1, `Finish::add_cached` | the private `coupling`, of a transition entry |
-//!
 //! # A transition entry
 //!
 //! QD-NEVPT2's coupling `C_IJ = ⟨I|V|Ψ_J⁽¹⁾⟩` of a class reads ket J's
@@ -103,7 +91,7 @@
 //! QD walk over pairs of states is [`super::qd`]'s.
 //!
 //! **Inside the ket's walk** the same sum needs no held `g_J`
-//! (`class_energies_coupled`, #4358): the ket's own walk contracts each
+//! (`class_energies_coupled`): the ket's own walk contracts each
 //! batch's slabs against a bra's T_{I←J} beside its own T, and the finish
 //! sums `C_IJ` from the batch's own rows, `g_tk = y_tk / (λ_k + Δ_t)`, the
 //! exchange partner's from its own row (Sijr's) or the exchange rows
@@ -191,7 +179,7 @@ pub struct ClassEnergy {
     /// U, the eigenbasis of K over S's kept range, `d × m`
     /// column-major: `K U = S U diag(λ)`, `Uᵀ S U = 1`. Empty for Sijrs,
     /// and from a walk backwards (`pc_adjoint`), whose U stays on the
-    /// device (#4120; a reported walk's is its [`Held`](super::pc_adjoint::Held)'s).
+    /// device (a reported walk's is its [`Held`](super::pc_adjoint::Held)'s).
     pub u: Vec<f64>,
     /// The amplitudes `g_tk = y_tk / (λ_k + Δ_t)`, `m` a tuple, the
     /// tuples in the module's order. Empty for Sijrs.
@@ -885,7 +873,7 @@ where
 /// `C_IJ` reads J's solve: each class walks J's slabs once a bra (once
 /// with none), the bra's `y` contracted from the same slabs and its
 /// coupling summed from the batch's amplitudes while they are on the
-/// host, so no amplitude is held past its batch (#4358). With no bra each
+/// host, so no amplitude is held past its batch. With no bra each
 /// class's amplitudes are held in its [`ClassEnergy::g`], the kets a later
 /// [`coupling`] reads; with any, every `g` is empty. Beside them the
 /// smallest denominator J's walks form, `min |λ_k + Δ_t|` over every
@@ -985,7 +973,7 @@ where
 /// `class`'s PC energy for the state `inputs`, as [`class_energy`] gives
 /// it but with its amplitudes handed to `each` as its walk forms them,
 /// `each(U, t, k, g_tk)`, U the class's `d × m` column-major and `t` the
-/// tuple in the module's order, and none held: its `g` empty (#4358).
+/// tuple in the module's order, and none held: its `g` empty.
 /// Sijrs and a class with no tuple form none. Its scratch and host ends
 /// are [`scratch`]'s, as [`class_energy`]'s.
 ///
@@ -1528,7 +1516,7 @@ where
     /// and t1, row-major `n1 × m`; `region` the rest of the scratch. It
     /// reads σ and λ back, and U too with `host_u`; without it the
     /// returned U is empty and U stays in `region` at [`u_at`]`(d)`, the
-    /// d·m doubles a host copy would put on the plain heap (#4120).
+    /// d·m doubles a host copy would put on the plain heap.
     #[allow(
         clippy::too_many_arguments,
         reason = "the class, its matrices, its floor and its tenants"
@@ -1845,7 +1833,7 @@ where
 /// them), each tuple's Δ over the batch `[b0, b1)`, the class's sum
 /// `−c Σ_k y_tk² / (λ_k + Δ_t)` (Sijr's and Srsi's `2 y_t² − y_t y_t′`)
 /// added into `energy`, each amplitude appended to `g` where one is given
-/// (a walk backwards keeps none, #4349) and each mode added to `poles`.
+/// (a walk backwards keeps none) and each mode added to `poles`.
 #[allow(
     clippy::too_many_arguments,
     reason = "the class, its read and what it sums into"
@@ -2639,7 +2627,7 @@ where
 mod tests {
     use super::{Class, Counts, Poles, couple, finish_over, sizes, tuples};
 
-    /// The coupling summed inside the ket's walk (#4358) is the one a
+    /// The coupling summed inside the ket's walk is the one a
     /// transition entry's walk sums against the ket's held amplitudes
     /// (`couple`), at 1e-12 relative, for every class with tuples: Sijr's
     /// and Srsi's partner amplitudes formed from the ket's own rows and
@@ -2699,7 +2687,7 @@ mod tests {
         }
     }
 
-    /// PC's smallest denominator (#4180's acceptance): the poles' nearest
+    /// PC's smallest denominator: the poles' nearest
     /// after the finish equals a host recomputation of `min |λ_k + Δ_t|`
     /// over every tuple and kept mode, at 1e-12 relative, of Sir (Δ =
     /// ε_r − ε_i) and Sijr (Δ = ε_r − ε_j − ε_i, every ordered pair), some

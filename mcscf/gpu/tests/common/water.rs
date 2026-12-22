@@ -1,5 +1,5 @@
-//! The NEVPT2 Lagrangian's test point, shared by its tests (#3326, #3507,
-//! #3508, #3329): `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT,
+//! The NEVPT2 Lagrangian's test point, shared by its tests:
+//! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT,
 //! CAS(4,4), 3 core and 17 virtual orbitals, at its converged one-root
 //! CASSCF's orbitals with the correlated core (orbitals 1 and 2) and the
 //! virtuals each mixed by a fixed random rotation ([`MIXED_SEEDS`], as
@@ -514,7 +514,7 @@ fn read(
 pub const GAUGE_MARGIN: f64 = 1e-6;
 
 /// The sign of `v`'s projection on the fixed random vector of `seed`
-/// (`common::fd::direction`), a gauge's choice (#3988).
+/// (`common::fd::direction`), a gauge's choice.
 ///
 /// # Panics
 /// If the projection is under [`GAUGE_MARGIN`], where it reads no sign.
@@ -1020,8 +1020,8 @@ impl Terms {
     }
 }
 
-/// L's evaluation at a moved point, the multipliers held (#3508; #3329's
-/// QD stationarity extends it): at orbitals C′ and a unit root c′, every
+/// L's evaluation at a moved point, the multipliers held (the QD
+/// stationarity extends it): at orbitals C′ and a unit root c′, every
 /// term rebuilt there. h and B over C′ on the host and up; E_corr by the
 /// builders and the class walk, ε rebuilt; the active space at C′, the
 /// Fock by `fock::build` at c′'s RDMs, so E_cas, g_orb and f = F^I + F^A;
@@ -1376,14 +1376,14 @@ pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
     Ok((sc.0.max(pc.0), sc.1.max(pc.1)))
 }
 
-/// The state-averaged water (#3329; #3532 and #3533 read it): at
+/// The state-averaged water: at
 /// `casscf_fock.json`'s geometry, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4),
 /// all-electron, a state average over `weights` converged in the test by
 /// `fb_mcscf::solve` to ‖g‖ < 1e-8, the roots `fb_ci`'s solver's, from
-/// the committed point [`SA_POINTS`] names for the weights (#3899), or
+/// the committed point [`SA_POINTS`] names for the weights, or
 /// from [`Water`]'s mixed orbitals ([`Sa::full_solve`]); then the core
 /// and the virtuals canonicalized over f^SA = F^I + F^A(γ_SA) by `fb_mcscf::canonical`, explicitly, as
-/// #3507 found the inactive multipliers need; then h, B, the active space,
+/// the inactive multipliers need; then h, B, the active space,
 /// the Fock at γ_SA, its gradient, H and H̃ at the weights there, handed
 /// to the test's closure as an [`SaPoint`].
 pub struct Sa {
@@ -1392,7 +1392,7 @@ pub struct Sa {
     /// [`Sa::converged_to`] sets it.
     conv_tol_grad: f64,
     /// The dynamic weights the solve sets the weights by, when
-    /// [`Sa::dynamic`] gives them (#3727).
+    /// [`Sa::dynamic`] gives them.
     dynamic: Option<DynamicWeights>,
     /// Whether the solve starts from [`Water`]'s mixed orbitals, set by
     /// [`Sa::full_solve`], in place of the committed point.
@@ -1473,7 +1473,7 @@ pub struct SaPoint<'p, 'a, 't> {
 /// is taken at 1e-8: the Lagrangian's multipliers are solved for whatever
 /// g_SA is, and its residual enters a gradient only as g_SA · Z.
 ///
-/// The bar against the solve's floor (#3744): the SA solve converges
+/// The bar against the solve's floor: the SA solve converges
 /// linearly here, every step at TRAH's micro-iteration cap, |g| falling
 /// by about 0.885 a macro iteration (the equal-weight SA3's, 1.8e-7 at 86
 /// to 1.3e-11 at 164). Its stall near 1e-8 (7.9e-9 to 2.0e-8 at 200,
@@ -1492,7 +1492,7 @@ pub struct SaPoint<'p, 'a, 't> {
 pub const SA_CONV_TOL_GRAD: f64 = 1e-8;
 const SA_MAX_CYCLE: usize = 200;
 
-/// The SA solve's committed starts (#3899): each point's file stem under
+/// The SA solve's committed starts: each point's file stem under
 /// `tests/data/`, its weights and its dynamic weights' β (Eh⁻¹, 0 for
 /// fixed weights). `<stem>_c.npy` is the solve's C before the
 /// canonicalization (`n_ao × n_mo`), `<stem>_ci.npy` its roots (`dim ×
@@ -1509,7 +1509,7 @@ pub const SA_POINTS: [(&str, &[f64], f64); 4] = [
 
 /// The committed points' gradient tolerance, which [`SA_CONV_TOL_GRAD`]'s
 /// note puts above the solve's floor: a thousand times under the cases'
-/// 1e-8, so they stop inheriting the solve's run-to-run spread (#3744).
+/// 1e-8, so they stop inheriting the solve's run-to-run spread.
 pub const SA_POINT_TOL_GRAD: f64 = 1e-11;
 
 impl Sa {
@@ -1601,7 +1601,7 @@ impl Sa {
         self
     }
 
-    /// The point converged at its own dynamic weights (#3727): the SA
+    /// The point converged at its own dynamic weights: the SA
     /// solve run with `Options::dynamic_weights` at `dynamic` and no
     /// weights, [`Sa::new`]'s then counting the roots alone, and the
     /// point's weights w(E) of the solve's roots' energies, which the
@@ -1630,14 +1630,14 @@ impl Sa {
         self
     }
 
-    /// The point in a fixed gauge (#3988): each canonical orbital's sign
+    /// The point in a fixed gauge: each canonical orbital's sign
     /// that of its projection on the fixed random AO vector of `seeds[0]`,
     /// and each root's that of its projection on the fixed random vector
     /// of `seeds[1]` over its determinants ([`gauge_sign`]), so what a
     /// test reads off it is the same on every card. The signs are set
     /// before the integrals at the canonical orbitals are taken; an
     /// active orbital's sign is carried into the roots and the RDMs, so
-    /// the point is the solve's (#4060).
+    /// the point is the solve's.
     #[must_use]
     pub fn gauged(mut self, seeds: [u64; 2]) -> Sa {
         self.gauge = Some(seeds);
@@ -2177,7 +2177,7 @@ impl QdTerms {
     }
 }
 
-/// L_QD's evaluation at a moved point, the multipliers held (#3533; the
+/// L_QD's evaluation at a moved point, the multipliers held (the
 /// QD sibling of [`Moved`]): at orbitals C′ and unit roots c′_r, every term
 /// rebuilt there. h and B over C′ on the host and up; the couplings C_MN by
 /// `qd_adjoint::builders` (each root's own dm3 and f3s, each ordered
@@ -2473,7 +2473,7 @@ impl QdMoved {
     }
 
     /// [`QdMoved::lagrangian`] with the weights moving with the roots
-    /// (#3727, `docs/nevpt2_gradient.md`, "Dynamic weights"): the roots'
+    /// (`docs/nevpt2_gradient.md`, "Dynamic weights"): the roots'
     /// energies E_r at C′ first, then w(E) by `dynamic`, then every term
     /// that reads a weight at it (ε and γ_SA in the builders, g_SA and
     /// f^SA, the CI and pair terms); which pairs rotate, Θ's order, is the
@@ -2720,7 +2720,7 @@ impl QdMoved {
 /// at 0.94 of the floor and keeps one at 1.09, and a step of 2⁻¹¹ along its
 /// CI lifts the first over it. So no floor here is an order clear of the
 /// next mode, and the counts' constancy over every stencil, which the
-/// stationarity's generator asserts, is what holds it (#3533). A
+/// stationarity's generator asserts, is what holds it. A
 /// stationarity check differentiates the functional at its floor, so any
 /// floor the counts hold still at serves.
 pub const SA_PC_FLOOR: f64 = 2e-2;

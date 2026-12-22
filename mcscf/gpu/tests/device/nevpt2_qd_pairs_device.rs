@@ -1,7 +1,7 @@
 //! The QD builders' transition pairs (tier 4): `fb_mcscf::nevpt2::qd_adjoint::builders`
 //! and `builders_streamed` build each unordered pair's transition RDMs once
 //! and write the pair (J, I), J > I, as (I, J)'s index reversal,
-//! `⟨J|E_pq E_rs E_tu|I⟩ = ⟨I|E_ut E_sr E_qp|J⟩` for real vectors (#4298).
+//! `⟨J|E_pq E_rs E_tu|I⟩ = ⟨I|E_ut E_sr E_qp|J⟩` for real vectors.
 //!
 //! - **(J, I)'s dm3 is `trans_rdm3(J, I)`'s, built directly**, within 1e-13
 //!   of its largest element: the identity itself, the reversal's four

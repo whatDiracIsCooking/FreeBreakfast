@@ -10,9 +10,8 @@
 //!
 //! **The case.** The issue names `h6_631g_sa2` and
 //! `h2co_ccpvdz_sa2_weighted`, whose goldens commit MO blocks alone, no C,
-//! h_AO or AO B, so E(h, B, c) cannot be built on them: the wall the split
-//! of #3323 names, decided there for this water (#3430's mixing keeps
-//! every perturber's norm off rounding). The run is a plan of two steps,
+//! h_AO or AO B, so E(h, B, c) cannot be built on them; this water's
+//! mixing keeps every perturber's norm off rounding. The run is a plan of two steps,
 //! as `nevpt2_adjoint_device.rs`'s: one builds the manager's B, and a
 //! probe carries B and h to the orbitals on the host, solves the roots
 //! there, and runs the functional and its adjoint.
@@ -45,7 +44,7 @@
 //!   `adjoint::sc_adjoint`'s within 1e-12 of the largest element of each,
 //!   over SC's `class_energies_adjoint` and over PC's, and γ̄_SA's
 //!   ⟨γ̄_SA, γ⟩ is the one weight bar.
-//! - **At two seeds** (#4348), `qd_adjoint_seeds` and
+//! - **At two seeds**, `qd_adjoint_seeds` and
 //!   `qd_adjoint_rows_seeds` over the SC and PC seeds walks at W and a
 //!   fixed random traceless W are two one-seed `qd_adjoint` calls: each
 //!   seed's h̄, Λ, ȳ, weight bars and elements within 1e-10 of the largest
@@ -54,7 +53,7 @@
 //!   formed once and scaled per seed, and the host Λ's own sums and
 //!   symmetrization: a few roundings; 1e-10 is the split's bar.
 //!   `qd_adjoint_streamed_seeds` the same against two one-seed
-//!   `qd_adjoint_streamed` calls (#4348 B1c-2), under a tile cap at which
+//!   `qd_adjoint_streamed` calls, under a tile cap at which
 //!   each seed's bar sub-slot, half a stage slot, holds one of B_cv's 2–3
 //!   rows and 5–8 of B_vc's 17, so the bars move and flush in 2–4 runs a
 //!   block, the one-seed calls' in runs of a whole slot: the adds regroup.
@@ -161,7 +160,7 @@ const ONE_ROOT: f64 = 1e-12;
 /// The elements at the undisplaced point against the stored ones, hartree.
 const GUARD: f64 = 1e-11;
 /// Two seeds in one walk against two one-seed calls, relative to the
-/// largest element of each output: #4348's bar.
+/// largest element of each output.
 const SEEDS: f64 = 1e-10;
 
 /// Where two seeds' Λ is taken: whole on gpu0 (`qd_adjoint_seeds`), on
@@ -1830,7 +1829,7 @@ fn against(what: &str, terms: &[f64], diff: f64) {
     );
 }
 
-/// Slow (#4148): `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its fast
+/// Slow: `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1867,7 +1866,7 @@ fn sc_bars_match_the_difference_of_e_w_with_and_without_a_frozen_core() {
     assert_eq!(seen, FROZEN.len());
 }
 
-/// Slow (#4148): `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its fast
+/// Slow: `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1907,7 +1906,7 @@ fn pc_bars_match_the_difference_of_e_w_along_the_integrals_and_each_root() {
     assert_eq!(seen, FROZEN.len());
 }
 
-/// Slow (#4148): `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its fast
+/// Slow: `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

@@ -67,16 +67,6 @@
 //! (`docs/nevpt2_gradient.md`, "Dynamic weights"). **The frozen core** is
 //! [`super::adjoint`]'s: the builders over the whole core, the walk over
 //! the correlated frame, its Λ at the frame's corner.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `qd_arrays`, `pair_inputs`, `with_qd_inputs` | [`builders`], [`QdBuilt::pairs`] |
-//! | `qd_sc_energy`, `qd_pc_energy` | [`builders`], then the caller's `sc_effective_hamiltonian` or `pc_effective_hamiltonian` |
-//! | `qd_adjoint`, `qd_sc_adjoint`, `qd_pc_adjoint`, `qd_adjoints` | [`qd_adjoint`], the walk passed in, one W a call |
-//! | (none: two W walked twice) | [`qd_adjoint_seeds`], [`qd_adjoint_rows_seeds`] and [`qd_adjoint_streamed_seeds`]: the builders and the walk once over several W, each seed's builders backwards its own (#4348) |
-//! | `check_weights` | none: the functional is defined at any weights, ∂E/∂w_r its derivative off their sum's 1 |
-//! | `QdBuilderBars`, `QdFixedBars` | not ported here: the kept bars of [`super::hessian_product::qd_adjoint_tangent`] |
-//! | the walk's transition callback | the hand-off [`qd_adjoint`] gives the walk |
 
 use std::cell::Cell;
 use std::ops::DerefMut;
@@ -383,8 +373,7 @@ fn reversal_pass(
 /// ket swapped, in another grouping. dm1 and dm2 are one permute each;
 /// dm3, past the permute's rank of four, is four passes
 /// ([`reversal_pass`]) through `tmp` and `to`, each `a⁶` long. The one
-/// reversal of the QD energy (`super::state`), its adjoint and its tangent
-/// (#4004).
+/// reversal of the QD energy (`super::state`), its adjoint and its tangent.
 ///
 /// # Errors
 /// A permute's failure, and `InvalidConfig` for a length none of the three.
@@ -1245,7 +1234,7 @@ where
     )
 }
 
-/// [`qd_adjoint`] at several W̄ in one walk (#4348): the builders once,
+/// [`qd_adjoint`] at several W̄ in one walk: the builders once,
 /// then `walk`, the QD walk backwards over every seed, handed each seed's
 /// bar sets (as [`qd_adjoint`]'s, one a seed), its Λ target at the frame's
 /// corner and the seeded hand-off `(seed, bra, ket, [dm1, dm2, dm3])`, each
@@ -1537,7 +1526,7 @@ where
 }
 
 /// [`qd_adjoint_streamed`] at several W̄ in one walk, as
-/// [`qd_adjoint_rows_seeds`] is [`qd_adjoint_rows`] (#4348): the streamed
+/// [`qd_adjoint_rows_seeds`] is [`qd_adjoint_rows`]: the streamed
 /// builders once, then `walk` over every seed, handed the [`Streamed`]
 /// source, each seed's bar sets and [`StreamedBars`] target, one a seed,
 /// and the seeded hand-off; then each seed's builders backwards onto its
@@ -1790,7 +1779,7 @@ pub(super) type Out<'a> = (PartMut<'a, f64>, LambdaAt<'a>, PartMut<'a, f64>);
 /// onto that seed's ȳ_bra and ȳ_ket.
 pub type SeedHandoff<'h> = dyn FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status + 'h;
 
-/// [`adjoint_in`] over several seeds, one walk (#4348): the builders once,
+/// [`adjoint_in`] over several seeds, one walk: the builders once,
 /// then `walk` handed each seed's bar sets and Λ target, one a seed, and
 /// the seeded hand-off, each seed's pairs folded onto its own ȳ; then each
 /// seed's builders backwards in turn onto its own h̄, Λ and ȳ (`outs`, one

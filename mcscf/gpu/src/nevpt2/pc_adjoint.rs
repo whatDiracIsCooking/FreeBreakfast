@@ -13,7 +13,7 @@
 //! [`pc_effective_hamiltonian_adjoint_scratch`]'s: the same walk, each
 //! ket's with its bras beside it ("PC-QD" below).
 //! [`pc_effective_hamiltonian_adjoint_seeds`] is that walk at several W̄
-//! at once (#4348): each class's intermediates, solve, bras' T, slabs and
+//! at once: each class's intermediates, solve, bras' T, slabs and
 //! `y` and the kept span's basis formed once, each seed's multipliers and
 //! bars its own, over [`pc_effective_hamiltonian_adjoint_seeds_scratch`]'s.
 //!
@@ -46,7 +46,7 @@
 //! core's.
 //!
 //! **The kept span's rotation** (the C++'s `pc_span_bar`; its gradient
-//! README's "The kept span's rotation (#862)"), Y, where the cut drops a
+//! README's "The kept span's rotation"), Y, where the cut drops a
 //! mode. U lies in S's kept span, which moves with S: `S = V σ Vᵀ`, V's
 //! first `n_d` columns `V_n` dropped and the rest `V_k` kept, moves `V_k`
 //! by `V_n Θ`, `Θ_nl = (V_nᵀ dS V_k)_nl / (σ_l − σ_n)`, and so U by
@@ -170,23 +170,6 @@
 //! pairs are handed to the caller after its eight classes, in row-major
 //! pair order, as SC-QD's callback takes them.
 //!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `pc_couplings_adjoint`, `pc_effective_hamiltonian_adjoint` | [`pc_effective_hamiltonian_adjoint`]: each ket's classes with its bras, its row handed over, then Sijrs at tr W̄ |
-//! | `pc_effective_hamiltonian_adjoint_footprint` | [`pc_effective_hamiltonian_adjoint_scratch`] |
-//! | (none: two W̄ walked twice) | [`pc_effective_hamiltonian_adjoint_seeds`], over [`pc_effective_hamiltonian_adjoint_seeds_scratch`] |
-//! | `pc_kets`' transition T and t1, `pc_matrix_bars` of a transition | each bra's T and t1 before the walk, its S̄ and S̄₁ after it |
-//! | `pc_walk_bars`, `PcWalkBars` at one state | T̄, t̄1, M and M_Δ in the class's scratch |
-//! | `pc_slab_reverse` | the walk and the private host multipliers |
-//! | `pc_fixed_kets`, `pc_fixed_adjoint` of a ket with its bras | [`class_couplings_walk`] at a [`Held`] |
-//! | `pc_matrix_bars` of a state's own pair | the gemms after the walk |
-//! | `pc_span_coefficients`, `pc_span_bar`, `by_gaps`, `DroppedModes` | the private span bar, S rediagonalized after the walk |
-//! | `pc_back_sr` … `pc_back_sir` | K̄, S̄ and S̄₁ onto the blocks' bars, then `sweep_blocks`' share as the intermediates backwards |
-//! | `pc_reverse_sr` … `pc_reverse_sir` at one state | [`class_energy_adjoint`] of the class |
-//! | `pc_class_energies_adjoint`, `PcClassEnergiesAdjoint` | [`class_energies_adjoint`], [`ClassEnergies`] |
-//! | `pc_class_energies_adjoint_footprint` | [`class_energies_adjoint_scratch`] |
-//! | `EnergyInputs::pc_floor` | `floor`, an argument |
-//!
 //! The classes' homogeneity sums, which no consumer reads, are not formed.
 
 use std::cell::RefCell;
@@ -295,7 +278,7 @@ fn back_scratch(class: Class, n: usize) -> Result<usize> {
 /// then the larger of the kept span's rotation, the regrouping backwards
 /// and the intermediates' reverse); pinned, U or the largest batch's
 /// host copies, `y` and the multipliers read from it (`ȳ`, `a`, `Δ a`
-/// and `w`), and each bra's `y` and `ȳ` beside them (#4349). Sijrs's
+/// and `w`), and each bra's `y` and `ȳ` beside them. Sijrs's
 /// is [`sc_adjoint::adjoint_scratch`]'s.
 ///
 /// ```
@@ -353,7 +336,7 @@ const PLANS_KEPT: usize = 1 << 10;
 
 thread_local! {
     /// Each [`reverse_plan`] made on this thread, by its arguments: a
-    /// batch's fit asks for the same plans at every walk (#4250).
+    /// batch's fit asks for the same plans at every walk.
     #[allow(clippy::type_complexity, reason = "the plan's arguments, and the plan")]
     static PLANS: RefCell<HashMap<(Class, Counts, usize, usize, usize, usize), Plan>> =
         RefCell::new(HashMap::new());
@@ -1066,7 +1049,7 @@ pub fn matrices_len(class: Class, counts: &Counts) -> usize {
 /// The doubles of one bra's transition metrics a walk with bras keeps
 /// after the ket's [`matrices_len`]: S^(J,I), `d²` unsymmetrized, then
 /// S₁^(J,I), row-major `d × n1`; none for Sijrs. A walk at the base inputs
-/// reads them as it reads the ket's (#4218): a build's atomics differ by
+/// reads them as it reads the ket's: a build's atomics differ by
 /// their rounding, which the solve amplifies by 1 / kept.
 ///
 /// ```
@@ -1160,7 +1143,7 @@ where
 /// held matrices of [`matrices_len`] and a [`transition_matrices_len`] a
 /// bra, the ket's and then each bra's in `bras`' order, as an own walk
 /// keeps them in a `keep` that long (a walk at the base inputs reads the
-/// base walk's, #4218), and else builds them, the bras' rows join Ū for the
+/// base walk's), and else builds them, the bras' rows join Ū for the
 /// kept span's rotation, and each bra's transition dm1, dm2 and dm3 bars
 /// are added onto its set of `pair_bars`, `transition_len` doubles a bra
 /// laid dm1, dm2, dm3, the rest onto `bars` and Λ. It returns the ket's
@@ -1445,7 +1428,7 @@ fn build(
 /// and `lambdas[s]`. The intermediates, the solve, the bras' T and each
 /// batch's slabs and `y` are formed once for every seed; each seed's
 /// multipliers, walk backwards and bars after it are its own, the kept
-/// span's basis shared (#4348). It returns the ket's class energy and each
+/// span's basis shared. It returns the ket's class energy and each
 /// seed's bras' couplings. Its errors are [`class_energy_adjoint`]'s, and
 /// `InvalidConfig` for `bars`, `lambdas` or a bra's weights not one a
 /// seed.
@@ -3492,7 +3475,7 @@ where
     )
 }
 
-/// [`pc_effective_hamiltonian_adjoint`] at several W̄ in one walk (#4348):
+/// [`pc_effective_hamiltonian_adjoint`] at several W̄ in one walk:
 /// seed `s`'s bars of `L_s = Σ_MN W̄^s_MN C_MN` added onto `bars[s]`, n
 /// sets each as the one-seed call's, and onto `lambdas[s]`, and each
 /// ordered pair's transition bars handed to `transition(s, J, I, [dm1,

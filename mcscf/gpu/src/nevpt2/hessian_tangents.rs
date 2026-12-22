@@ -118,22 +118,6 @@
 //! takes as γ̇_SA += Σ_r ẇ^x_r γ_r and the QD product answers with p's
 //! tangent. It refuses a converged weight under [`WEIGHT_FLOOR`], naming β.
 //! This is new: the C++ tree had no dynamically weighted NEVPT2 Hessian.
-//!
-//! | C++ (`free_breakfast::hessian`) | Here |
-//! |---|---|
-//! | `df_nevpt2_tangents` over `df_integral_derivatives`' chunks | [`tangents`], one run of coordinates into the caller's stacks, which it consumes before the next |
-//! | the `consume` callback | the caller's `(h_dot, b_dot, kappa)`, read after the call |
-//! | the κ_oo loop, `kTangentGapFloor`, `kTangentZeroSource`, `kTangentCanonicalTolerance` | [`kappa_oo`], over [`super::zc`]'s `GAP_FLOOR` and `ZERO_SOURCE` and the module's canonical tolerance |
-//! | `DegeneratePair` | [`Degenerate`] |
-//! | `pc_taken_pairs`, `kPcPairReach`, `kPcClusterLimit` | [`taken_pairs`], [`REACH`], [`CLUSTER`] |
-//! | h_MO and B_MO from AO h and B inside the call | the caller's, the point [`builders_tangent`] takes |
-//! | W^x transposed to B's layout by a `geam` | none: the derivative's W^x is in B_MO's layout |
-//! | `nevpt2_tangent_chunk_footprint`, `widest_fitting` | [`tangents_scratch`] at the caller's run |
-//! | `df_qd_nevpt2_tangents` | [`qd_tangents`], over [`qd_tangents_scratch`]'s, one run of coordinates into the caller's four stacks |
-//! | its `rotate` by two axpys a pair | one gemm a coordinate by the rotation matrix |
-//! | Eq. qd-theta's loop and `kSaCasscfMaxRotation` | [`theta`], over `root_rotation`'s 10 per bohr |
-//! | `QdNevpt2Tangents` | [`QdResponse`] |
-//! | `state_averaged_electrons`' root-gap check | the root-gap floor, `root_rotation`'s 1e-8 Eh, first |
 
 use std::ops::DerefMut;
 
@@ -163,7 +147,7 @@ const CANONICAL: f64 = 1e-8;
 /// PC's reach, Eh: a core or virtual pair closer than this is left
 /// unrotated and taken by its off-diagonal f, never divided
 /// (`docs/nevpt2_hessian.md`, "A degenerate inactive pair"; `cpp-final`'s
-/// `kPcPairReach`, #1296). It sits between the two errors a pair can
+/// `kPcPairReach`). It sits between the two errors a pair can
 /// carry: the division's rounding, C / gap² left by its cancelling 1/gap²
 /// parts, past it at most 3e-11 Eh/bohr² on `nh3_near_631g`'s family and
 /// about 6e-9 at the Cope study's C, 200 times that one's; and the pair's
@@ -173,7 +157,7 @@ pub const REACH: f64 = 1e-4;
 
 /// The most orbitals one cluster of pairs under [`REACH`] is taken whole
 /// with (`docs/nevpt2_hessian.md`, "A degenerate inactive pair";
-/// `cpp-final`'s `kPcClusterLimit`, #1314): its m (m − 1) / 2 pairs take
+/// `cpp-final`'s `kPcClusterLimit`): its m (m − 1) / 2 pairs take
 /// three products each and every two sharing an orbital one more, about
 /// m⁴ / 4, some 120 at six.
 pub const CLUSTER: usize = 6;

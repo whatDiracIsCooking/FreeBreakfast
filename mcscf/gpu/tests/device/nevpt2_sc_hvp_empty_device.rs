@@ -242,7 +242,7 @@ fn the_rays_limit_matches_the_second_difference() {
     );
 }
 
-/// Slow (#4148): `the_rays_limit_matches_the_second_difference` is its fast representative.
+/// Slow: `the_rays_limit_matches_the_second_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_walk_at_one_root_takes_the_rays_limit_as_the_one_state_walk() {
@@ -313,7 +313,7 @@ fn the_qd_walk_at_one_root_takes_the_rays_limit_as_the_one_state_walk() {
     assert_eq!(report.coupling_k6, 0.0, "one state has no coupling");
 }
 
-/// Slow (#4148): `the_rays_limit_matches_the_second_difference` is its fast representative.
+/// Slow: `the_rays_limit_matches_the_second_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_proportional_partner_is_accepted_and_a_generic_one_scored() {
@@ -353,7 +353,7 @@ fn a_proportional_partner_is_accepted_and_a_generic_one_scored() {
     }
 }
 
-/// Slow (#4148): `the_rays_limit_matches_the_second_difference` is its fast representative.
+/// Slow: `the_rays_limit_matches_the_second_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_walk_at_one_root_scores_its_partners_as_the_one_state_walk() {
@@ -432,7 +432,7 @@ fn the_qd_walk_at_one_root_scores_its_partners_as_the_one_state_walk() {
     }
 }
 
-/// Slow (#4148): `the_rays_limit_matches_the_second_difference` is its fast representative.
+/// Slow: `the_rays_limit_matches_the_second_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_no_empty_perturber_a_partner_changes_nothing() {

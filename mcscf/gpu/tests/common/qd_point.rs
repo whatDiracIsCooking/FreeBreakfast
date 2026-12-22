@@ -8,7 +8,7 @@
 //!
 //! **The points are moved off their symmetric ones.** At a golden point a
 //! perturber whose slab row a state's own RDMs annihilate has a norm N^J
-//! of rounding size, which the guard keeps (#3430), and where the
+//! of rounding size, which the guard keeps, and where the
 //! transition norm beside it does not vanish the coupling is not
 //! differentiable (`nevpt2_qd_adjoint_device.rs` says what it measured).
 //! So [`load`] mixes each case's correlated core and virtual orbitals by a

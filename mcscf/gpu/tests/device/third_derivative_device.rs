@@ -32,7 +32,7 @@
 //!
 //! Not gated (implied by the difference): T's symmetry in (a, v), printed.
 //!
-//! **Every pair's rotation** ([`Rotations::Every`], #4001), its own plan:
+//! **Every pair's rotation** ([`Rotations::Every`]), its own plan:
 //!
 //! - **Uᵀ T(·, U, z) against `third_every`** at the two cases with an equal
 //!   pair, three equal weights and (0.4, 0.4, 0.2), the fixture's seeded

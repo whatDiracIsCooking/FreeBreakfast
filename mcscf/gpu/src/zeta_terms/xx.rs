@@ -59,14 +59,6 @@
 //! sum. The parts run one after another: the CI block, the orbital–CI
 //! block, then the orbital block. [`least`] and [`fits`] are the ERI
 //! buffer's question for the manager calls the operators make.
-//!
-//! | C++ (`cpp-final:src/hessian/df_qd_zeta.cpp`) | Rust |
-//! |---|---|
-//! | `lxx`'s orbital part, `response::Hessian` at the folded RDMs less at zero | [`Tenants::blocks`]' [`Blocks::orbital`] |
-//! | `lxx`'s CI part, the Gram matrices over X, H X and P | [`Tenants::blocks`]' [`Blocks::ci`] |
-//! | `lxx`'s orbital–CI part, `transition_orbital_gradient` a column | [`Tenants::blocks`]' [`Blocks::orbital_ci`] |
-//! | `lxx`, the three parts summed | [`Tenants::blocks`]' [`Blocks::total`] |
-//! | `qd_zeta_footprint`'s lxx part | [`Spans::new`]'s layout, [`least`] |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;

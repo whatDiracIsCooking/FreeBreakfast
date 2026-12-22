@@ -3,7 +3,8 @@
 //! optimiser's step share (the packed order of
 //! `cpp-final:src/response/README.md`, extended to active subspaces in
 //! `docs/rasscf.md`, "The pairs"), and the two maps between it and the full
-//! `nmo × nmo` column-major matrix on the device.
+//! `nmo × nmo` column-major matrix on the device. The port of
+//! `cpp-final:src/response/orbital_pairs`.
 //!
 //! The orbitals are the core `[0, ncore)`, the active orbitals
 //! `[ncore, nocc)`, `nocc = ncore + ncas`, split in order into one to three
@@ -38,12 +39,6 @@
 //! It is PySCF's `uniq_var_indices` mask read in column-major order, where
 //! PySCF's own packing reads it row-major: a comparison with PySCF matches
 //! pairs by (p, q), not by position ([`Pairs::position`]).
-//!
-//! | C++ (`cpp-final:src/response/orbital_pairs`) | Rust |
-//! |---|---|
-//! | `check_orbital_pairs`'s `InvalidConfig` | [`Pairs::new`] |
-//! | `pack_orbital_pairs` | [`Pairs::pack`] |
-//! | `unpack_orbital_pairs` | [`Pairs::unpack`] |
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};

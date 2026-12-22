@@ -19,9 +19,7 @@
 //! block ([`Sa::split`], [`Sa::rotation_field`]), the five terms at y =
 //! F_c ([`FIELD_TERMS`]), three read out of the terms over every column,
 //! summed into the field block (`docs/casscf_hessian.md`, "The dipole
-//! derivative"). Moved from `fb-steps`' `casscf/hessian/sa_response.rs`
-//! and `sa_field.rs`, with the tenants' layout ([`SaSpans::new`]) lifted
-//! out of `cp.rs`'s (#3686).
+//! derivative"). The tenants' layout is [`SaSpans::new`].
 
 use fb_basis::BasisSet;
 use fb_ci::sigma::SigmaSpans;

@@ -65,12 +65,6 @@
 //! stack, M¹ transposed, the metric's factor, G and two `n_aux²`
 //! scratches, four `n_mo²` matrices, an `n_ao n_mo` product, three `n_ao²`
 //! and the five Gram matrices; pinned, one end for every copy.
-//!
-//! | C++ (`cpp-final:src/hessian/df_adjoint_xy.cpp`) | Rust |
-//! |---|---|
-//! | `df_adjoint_xy` | [`Tenants::build`], the host's four second-derivative integrals at [`Skeleton`]'s AO forms the caller's |
-//! | its `df_integral_derivatives` consumer, a chunk of coordinates | [`EriManager::transform_derivative`]'s carry, a run of atoms, h1^x and τ^x formed before the walk |
-//! | `df_adjoint_xy_footprint`, `max_bytes` | [`Spans`] and [`least`]: the step's layout and the ERI buffer's |
 
 use std::ops::Range;
 

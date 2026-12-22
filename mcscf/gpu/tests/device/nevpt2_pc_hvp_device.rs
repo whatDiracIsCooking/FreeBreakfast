@@ -14,7 +14,7 @@
 //!   within 1e-7 of the contraction's largest term, the field-by-field
 //!   products. **No mode is dropped and none is near the cut**: at the
 //!   point each class's cut drops nothing, so no structural null mode is
-//!   cut and the kept span's rotation (#4040's) is not in the derivative,
+//!   cut and the kept span's rotation is not in the derivative,
 //!   and its smallest kept metric eigenvalue is `KEPT_GAP` above the
 //!   round-off cut. The class energy and the contraction at the
 //!   undisplaced inputs are the guard, within 1e-12.
@@ -627,7 +627,7 @@ pub(crate) fn largest(terms: &[f64]) -> f64 {
     terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
-/// Slow (#4103): `nevpt2_pc_hvp_walk_device.rs`' `the_whole_walk_is_symmetric` is its fast
+/// Slow: `nevpt2_pc_hvp_walk_device.rs`' `the_whole_walk_is_symmetric` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -686,7 +686,7 @@ fn each_classs_product_matches_the_difference_of_its_bars() {
     }
 }
 
-/// Slow (#4103): `nevpt2_pc_hvp_walk_device.rs`' `the_whole_walk_is_symmetric` is its fast
+/// Slow: `nevpt2_pc_hvp_walk_device.rs`' `the_whole_walk_is_symmetric` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

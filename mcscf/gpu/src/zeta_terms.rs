@@ -81,14 +81,6 @@
 //! its calls are [`derivative`]'s, [`fock::build`]'s, `exy`'s and
 //! `hessian_explicit`'s `build`, whose least a plan that holds the share
 //! declares.
-//!
-//! | C++ (`cpp-final:src/hessian/df_qd_zeta.cpp`) | Rust |
-//! |---|---|
-//! | `df_qd_zeta`'s `lxy`: `df_casscf_exy` at the folded RDMs, less at zero | [`Tenants::lxy`]: `exy`'s and `hessian_explicit`'s `build` at ω = 0, the host's terms at the transition densities |
-//! | the roots c ± C S, `mcscf::df_derivatives` at each | [`Tenants::polarized`], every stack halved |
-//! | `lxlambda`: the polarized right-hand sides, the CI rows off the roots, the Θ rows from a third `df_derivatives` at the roots | [`Tenants::lxl`], at [`Tenants::polarized`]'s halves, a column a coordinate on the host |
-//! | `lxx`: the orbital, CI and orbital–CI blocks, summed | [`xx::Tenants::blocks`] (`zeta_terms/xx.rs`) into [`xx::Blocks`] |
-//! | `qd_zeta_footprint`'s lxy part | [`Spans::new`]'s layout |
 
 use std::cmp::Ordering;
 

@@ -1,7 +1,7 @@
 //! `fb_mcscf::zvector::BlockTenants`' Woodbury path (tier 4) past the
 //! roots' Z-vectors, in both orientations: `solve_transposed` at a
-//! coupling's gap-scaled tolerance (#3768) and `solve` with `Some(dynamic)`
-//! at the CP solve's own (#3775). On `common::water`'s state-averaged point
+//! coupling's gap-scaled tolerance and `solve` with `Some(dynamic)`
+//! at the CP solve's own. On `common::water`'s state-averaged point
 //! converged at its own dynamic weights ([`Sa::dynamic`]) at β = 3 Eh⁻¹,
 //! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4),
 //! all-electron, three roots, every pair rotating. G is the roots' own

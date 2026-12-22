@@ -6,7 +6,7 @@
 //! `h8_ring_sto3g_sa3`, SC and PC. The density is evaluated from the
 //! `qd_nevpt2/` goldens of the same states (the H₈ cases' `_polished`):
 //! SC's from the diagonal effective Hamiltonian's kets, PC's over each
-//! state's own walks, which it runs itself (#4358).
+//! state's own walks, which it runs itself.
 //!
 //! - **Each ordered pair** (M, N), M ≠ N: T the one-hot pair, `T_MN = 1`
 //!   and `T_NM = −1`, its transpose's entry given with zeroed RDMs, so the
@@ -26,8 +26,8 @@
 //! - **d^CAS and d^PT2** (`nevpt2::nac::pieces`) on `common::water`'s SA3
 //!   point: `nevpt2_nac_antisymmetry_device.rs`'s `solves`, over that
 //!   file's plan, which computes the pieces at every pair already and is
-//!   built once for the binary (#3895). PC's case and SC beside PC are
-//!   both the nightly's (`docs/testing.md`, "Slow cases"; #4148).
+//!   built once for the binary. PC's case and SC beside PC are
+//!   both the nightly's (`docs/testing.md`, "Slow cases").
 //!
 //! **The bar.** The brute force was written on `cpp-final`'s `qd_nevpt2/`
 //! fixture states, not this tree's goldens: those differ by up to 1.4e-6
@@ -707,7 +707,7 @@ fn a_malformed_t_or_ket_set_is_an_invalid_config_error() {
     assert_eq!(err.kind, ErrorKind::InvalidConfig, "Pc: {err}");
 }
 
-/// Slow (#4148): `nevpt2_coupling_device.rs`'s
+/// Slow: `nevpt2_coupling_device.rs`'s
 /// `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

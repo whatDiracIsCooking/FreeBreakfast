@@ -5,7 +5,7 @@
 //! virtuals mixed by fixed rotations and then canonicalized over f at the
 //! root's γ, as the step's are, all-electron, H̃ built by the caller at the
 //! root's RDMs. Not `n2_ccpvdz_cas44_casscf_df`: that case commits
-//! no C, h_AO or AO B, so E(h, B, c) cannot be built on it (#3323's split).
+//! no C, h_AO or AO B, so E(h, B, c) cannot be built on it.
 //!
 //! - **The Z-vector**
 //!   (`the_zvectors_residual_is_under_the_response_tolerance_sc_and_pc`):

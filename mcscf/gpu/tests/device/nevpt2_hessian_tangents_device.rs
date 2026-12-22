@@ -14,8 +14,8 @@
 //! The inputs are drawn in the test's gauge, not the run's: the canonical
 //! orbitals' signs are the eigensolver's, and the root's its solver's, and
 //! each backend's library picks its own, so inputs fixed over the run's
-//! orbitals would be other inputs on another card and t_x another tangent
-//! (#3988). Each orbital's sign σ_p is read off its projection on a fixed
+//! orbitals would be other inputs on another card and t_x another tangent.
+//! Each orbital's sign σ_p is read off its projection on a fixed
 //! random AO vector, and the root's off its projection on a fixed random
 //! one over the determinants ([`GAUGE`]); an input's (p, q) element is
 //! drawn times σ_p σ_q, z_c times the root's sign, and what the guard and

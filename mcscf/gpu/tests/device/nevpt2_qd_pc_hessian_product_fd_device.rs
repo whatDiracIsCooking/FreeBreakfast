@@ -32,7 +32,7 @@ const TEST: &str = "nevpt2_qd_pc_hessian_product_fd_device";
 
 /// Every check, over one run (the module's doc).
 ///
-/// Slow (#3362): `nevpt2_qd_hessian_product_device.rs`'s
+/// Slow: `nevpt2_qd_hessian_product_device.rs`'s
 /// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

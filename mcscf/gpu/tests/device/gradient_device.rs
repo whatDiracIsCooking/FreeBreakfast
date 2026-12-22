@@ -14,7 +14,7 @@
 //!   and the two-electron term the pass's three-center term plus the
 //!   metric's at its W_PQ, each term and the total by
 //!   `fb_integrals_host::df_gradient` as the CASSCF's `gradient` forms
-//!   them (#3682); the nuclear repulsion's is ω times its derivative, ω = 1.
+//!   them; the nuclear repulsion's is ω times its derivative, ω = 1.
 //! - **The total's sum over atoms under 1e-9 per component**: translation
 //!   invariance, up to the same residuals.
 //!

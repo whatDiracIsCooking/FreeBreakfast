@@ -32,14 +32,14 @@
 //!    its integrals set to (0, h_eff′, (tu|vw)′), applied to the roots.
 //! 3. **δ_r = −(H₀ − E_r)⁻¹ (1 − c_r c_rᵀ) b_r.** Off every root, by
 //!    one `fb_recipes::pcg` over the block's vectors of every root of
-//!    weight (#4188: [`Solver::solve_grouped`], each vector's diagonal its
+//!    weight ([`Solver::solve_grouped`], each vector's diagonal its
 //!    root's and E_r the operator's shift for it, so a sweep's two host
 //!    reads are the block's and not one root's after another's), on
 //!    `P (H₀ − E_r) P`, `P = 1 − Σ_s c_s c_sᵀ`, the
 //!    roots taken as exact (their residuals off them, `P H₀ c_s`, one
 //!    sigma at [`RelaxedHessian::new`], subtracted along the input's part
 //!    on them), preconditioned by `1 / max(|diag(H₀)_i − E_r|, 1e-3)`
-//!    (#4188: the C++ tree's loops were unpreconditioned and took ~95
+//!    (the C++ tree's loops were unpreconditioned and took ~95
 //!    sweeps a solve at CAS(12,12)), x projected off the roots after,
 //!    where the preconditioner moves it and the operator is null;
 //!    deflated for a Z-vector's products from its first on, and for
@@ -80,7 +80,7 @@
 //! ([`fb_ci::solver::penalize`]), which the symmetric layout's sector made
 //! needless: the full layout holds the triplets of a singlet's sector, and
 //! with one below an averaged root and a preconditioner that is not
-//! spin-free, `P (H₀ − E_r) P` is indefinite off the roots (#4556). The
+//! spin-free, `P (H₀ − E_r) P` is indefinite off the roots. The
 //! roots are of spin S and H′ keeps spin, so the response is unchanged.
 //! Every product is fp64: [`Sigma`]'s `apply` takes no precision, so an
 //! operator over it has its fp64 product alone, and asked for fp32 this
@@ -117,7 +117,7 @@
 //! H̃ x_o, the elimination H̃ is. H′(x_o) is step 1's on x_o itself, H_oc
 //! step 4's on `x_c / ‖x_c‖` scaled back, `H₀ − E_r` one sigma of the
 //! block. A block whose x_o is zero throughout makes no J/K pass: H x_o is
-//! zero, and H′ is the host's (#3593: the block solve's w and its gaps). [`RelaxedHessian::at_weights`] moves the products to other
+//! zero, and H′ is the host's (the block solve's w and its gaps). [`RelaxedHessian::at_weights`] moves the products to other
 //! weights, the rotating pairs staying the built ones': at one-hot e_I it
 //! is root I's own parameter Hessian, the state average's sum's.
 //!
@@ -132,19 +132,6 @@
 //! **Its scratch is the caller's step scratch**, laid out by
 //! [`Response::new`] in `mem_budget` and carved once a body
 //! ([`Response::carve`]), with [`fb_recipes::pcg::Pcg`]'s among it.
-//!
-//! | C++ (`cpp-final:src/response/relaxed_hessian`) | Rust |
-//! |---|---|
-//! | `RelaxedHessian::create` | [`RelaxedHessian::new`], over [`Response::carve`]'s tenants |
-//! | `RelaxedHessian::apply`, one column or a block | [`RelaxedHessian`]'s [`LinearOperator::apply`], one solve over a block's roots, H's J/K one pass a block with [`Hessian::block`] |
-//! | `apply_coupled`, with `theta` | [`RelaxedHessian::apply_coupled`], Θ over the rotating pairs alone, the CI rows in the roots' sector by the symmetric layout |
-//! | `couple`, one column or a block | [`RelaxedHessian::respond`], its w alone, to the caller's absolute stop shared over the roots of weight; H_oc w is [`RelaxedHessian::apply_coupled`]'s at x_o = 0, with no J/K pass |
-//! | `RelaxedHessian::delta` | [`RelaxedHessian::delta`], scaled, projected and in the full layout, with its part along the roots |
-//! | `ResponseIntegrals`, `response_integrals`, `response_gradient` | private: the host read and its two maps |
-//! | `response_tolerance` | [`RelaxedHessian::response_tolerance`], 1e-8 by default |
-//! | `response_max_iterations` | fixed at the C++ default, 200 sweeps; the cap is `MaxIterationsExceeded`, not a silent stop |
-//! | `respond`, a column's response and its transition RDMs | private, inside [`LinearOperator::apply`] |
-//! | `coupling`, the mixing flags, `pcg_ci_response` | not ported: a rotation right-hand side (`docs/casscf_gradient.md`, "Out of scope") |
 
 use contracts::debug_requires;
 use fb_ci::rdm;
@@ -178,7 +165,7 @@ const TOLERANCE: f64 = 1e-8;
 const ROUNDOFF: f64 = 1e-12;
 /// The vectors a root a deflated response harvests and deflates by
 /// ([`Response::deflating`]): a round bound, the few lowest of `M A`'s
-/// graded low spectrum (#4288: L-RSB's root 1, 0.0595 0.0991 0.127 0.149
+/// graded low spectrum (L-RSB's root 1, 0.0595 0.0991 0.127 0.149
 /// 0.166 under a largest 2.56), at most a third of the space off the
 /// roots, which the harvest's window of 3m needs.
 const DEFLATION: usize = 4;

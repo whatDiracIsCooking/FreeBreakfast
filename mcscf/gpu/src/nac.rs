@@ -44,13 +44,6 @@
 //! d^CSF_MN. A caller whose density needs those blocks' response carries
 //! their gauge itself (the NEVPT2 gradient's z^c). With T one pair,
 //! `½ (e_I e_Jᵀ − e_J e_Iᵀ)`, the combination is d_IJ.
-//!
-//! | C++ | Rust |
-//! |---|---|
-//! | `transition_orbital_gradient` (`cpp-final:src/mcscf/transition`) | [`transition_gradient`], over [`crate::fock::build`]'s matrices at the transition RDMs |
-//! | `df_transition_gradient` (`cpp-final:src/mcscf/nac`) | [`crate::gradient::Tenants::coupling`] |
-//! | `df_nac`'s tolerance and CSF density | [`tolerance`], [`csf_matrix`] |
-//! | `df_nac`'s combination overload and `nac_combination_terms` | [`Tenants::combination`] over [`pair_coefficients`], [`density_gradient`] and [`motion_matrix`]; [`crate::gradient::Tenants::combination`] |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;

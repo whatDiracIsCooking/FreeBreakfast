@@ -1711,7 +1711,7 @@ fn check(plan: &Plan<Run>) {
 /// The SA-2 (`0`) or the skew SA-3 (`1`) plan with its combinations,
 /// built once for the binary: the solve and the pairs are the cost, the
 /// combinations a superset of the pairs' plan, and both of its cases
-/// ([`check`] and [`check_combination`]) read it (#3911).
+/// ([`check`] and [`check_combination`]) read it.
 fn shared(at: usize) -> &'static Plan<Run> {
     static PLANS: [OnceLock<Plan<Run>>; 2] = [OnceLock::new(), OnceLock::new()];
     PLANS[at].get_or_init(|| run([formaldehyde, skew][at](), true))
@@ -1726,7 +1726,7 @@ fn formaldehyde_sa2_coupling_densities_match_pyscf() {
 
 /// The skew H₂CO SA-3: all six ordered pairs against PySCF's DF couplings.
 ///
-/// Slow (#4103): `fb-steps`' `casscf_nac_device.rs`'
+/// Slow: `fb-steps`' `casscf_nac_device.rs`'
 /// `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` is its fast
 /// representative.
 #[test]
@@ -1996,7 +1996,7 @@ fn formaldehyde_sa2_combination_is_the_pairs_couplings() {
 
 /// The skew H₂CO SA-3: as the SA-2's, T over three roots.
 ///
-/// Slow (#4103): `formaldehyde_sa2_combination_is_the_pairs_couplings` is its fast representative.
+/// Slow: `formaldehyde_sa2_combination_is_the_pairs_couplings` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_combination_is_the_pairs_couplings() {

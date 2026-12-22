@@ -1,5 +1,5 @@
-//! One derivative pass over [`water`](super::water)'s state-averaged point
-//! (#3570): a functional's nuclear gradient at its multipliers, through
+//! One derivative pass over [`water`](super::water)'s state-averaged point:
+//! a functional's nuclear gradient at its multipliers, through
 //! the CASSCF gradient's store, its pairs and one
 //! `EriManager::gradient_stores` pass (`docs/casscf_gradient.md`, "The
 //! store and the pairs"; `docs/nevpt2_gradient.md`, "The derivative

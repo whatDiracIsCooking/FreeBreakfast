@@ -88,20 +88,6 @@
 //! permute. [`Functional::counts`] is the frame's, its core the correlated
 //! one, as [`class_energies`] takes it.
 //!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `ScArrays`, `zeroed_arrays` | the caller's `arrays`, [`Functional::arrays_len`] doubles, and [`Built`] over them |
-//! | `fock_builds`, `trace_builds` | the private table above, one list |
-//! | `shared_arrays`, `sc_arrays` | [`builders`] |
-//! | `ScArrays::inputs`, `walk_blocks` | [`Built::inputs`], [`Built::blocks`] |
-//! | `sc_energy` | [`sc_energy`] |
-//! | `shared_arrays_footprint` | [`Functional::builders_scratch`], [`Functional::sc_energy_scratch`] |
-//! | B_mo from AO B and C inside the call | the caller's B_MO, `[p][q][Q]` over every orbital |
-//! | `builders_adjoint`, `energy_bars` | [`sc_adjoint`], the walk passed in, its bars the caller's `bars` in `arrays`' layout |
-//! | `LambdaBars`, the walk's Λ in its frame and one geam | none: the walk adds at the whole Λ's corner itself |
-//! | `builders_adjoint_footprint` | [`Functional::adjoint_scratch`], beside the walk's |
-//! | `builders_adjoint`'s `x_source` and `a_source`, Λ̃ and D on gpu0 | [`orbital_source`], after the reverse pass, through `EriManager::lambda` |
-//!
 //! # The reverse pass
 //!
 //! [`sc_adjoint`] builds the arrays, runs the class walk it is given

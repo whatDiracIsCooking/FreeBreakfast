@@ -330,7 +330,7 @@ fn key(class: Class, j: usize) -> String {
     format!("ket{j}/{class:?}")
 }
 
-/// Slow (#4103): `fb-steps`' `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast representative.
+/// Slow: `fb-steps`' `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_kets_product_with_its_bra_matches_the_difference_of_its_bars() {

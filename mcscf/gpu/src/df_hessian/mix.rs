@@ -21,8 +21,7 @@
 //! `[nevpt2]` `nevpt2_response`'s, which no sum of the roots' forms. Beside
 //! a QD `[nevpt2]` the columns alone keep each root's D_x a_r = z·g_r^(x) +
 //! z·H_r·λ^x ([`Mix::moved`]), the corrections' being NEVPT2's (`docs/nevpt2_hessian.md`,
-//! "Dynamic weights"). Moved from `fb-steps`' `casscf/hessian/mix.rs`
-//! (#3790): the step lays out [`MixSpans`] in its `mem_budget`, carves
+//! "Dynamic weights"). The step lays out [`MixSpans`] in its `mem_budget`, carves
 //! them, and hands [`Mix`] the response's mix and roots, the stacks'
 //! scalars and the terms it writes.
 

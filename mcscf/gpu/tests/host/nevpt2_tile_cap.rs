@@ -1,11 +1,11 @@
 //! The NEVPT2 response's RDM tiles and aux batches, declared under a cap
-//! (#3941, #3942, `docs/nevpt2_gradient.md`, "What it holds"): the scratch
+//! (`docs/nevpt2_gradient.md`, "What it holds"): the scratch
 //! the builders, their adjoint and the QD adjoint declare holds the
 //! `n_act⁶` arrays whole and the tile of determinants that forms them at
 //! most 512 MiB, never under one determinant's, and the `n_aux n_mo²`
 //! batches of Λ's copy, Λ's read-back and z^c's products at most 512 MiB
 //! each, never under one row's; the builders' tangent's `rdm3` tile the
-//! same (#4037). The host alone: the declarations are
+//! same. The host alone: the declarations are
 //! arithmetic over the counts.
 
 use fb_ci::rdm::{rdm3_adjoint_scratch_len, rdm3_scratch_len};
@@ -36,8 +36,8 @@ fn lrsb(act: usize) -> Functional {
     }
 }
 
-/// The doubles `rdm3`'s fixed regions, Φ and Φ̃ of every determinant
-/// (#4235), hold at `n_det` determinants of `n` orbitals past one's: not a
+/// The doubles `rdm3`'s fixed regions, Φ and Φ̃ of every determinant,
+/// hold at `n_det` determinants of `n` orbitals past one's: not a
 /// tile, so outside the cap.
 fn phi(n: usize, n_det: usize) -> usize {
     rdm3_scratch_len(n, n_det, 0) - rdm3_scratch_len(n, 1, 0)
@@ -100,7 +100,7 @@ fn the_tiles_are_capped_and_a_small_vector_is_one_tile() {
 
 /// At L-RSB's CAS(12,12), every `n_aux n_mo²` tenant the adjoint, the
 /// orbital source and z^c declare is a batch under the cap, never the
-/// whole 5.4 GiB (#3942): Λ's copy for its symmetrization, Λ's columns on
+/// whole 5.4 GiB: Λ's copy for its symmetrization, Λ's columns on
 /// their way down beside D, and z^c's two products beside its held arrays
 /// and the sigma's phases; at counts whose tensors fit the cap, one batch,
 /// the whole tensor's.
@@ -154,7 +154,7 @@ fn the_aux_batches_are_capped_and_a_small_case_is_one_batch() {
 
 /// At L-RSB's CAS(12,12), the builders' tangent (the NEVPT2 Hessian's t_x
 /// run) declares its `rdm3` tile under the cap, as the builders do, not
-/// at every one of the 924² determinants (#4037): past its tile of one
+/// at every one of the 924² determinants: past its tile of one
 /// determinant only the cap, the moved vector and `rdm3`'s Φ and Φ̃, and
 /// the whole
 /// declaration (B_vv and its tangent most of it) under the uncapped tile

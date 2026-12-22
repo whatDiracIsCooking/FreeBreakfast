@@ -87,15 +87,6 @@
 //! `H_act` ones commented out and adds `jkcaa`), so over these pairs it is
 //! not H's diagonal, and the reference's is ([`host_len_with_subspaces`]'s
 //! read brings F^I's active block and those `H_act` elements down too).
-//!
-//! | C++ (`cpp-final:src/response/hessian`) | Rust |
-//! |---|---|
-//! | the density-fitted `Hessian::create` | [`Hessian::new`] |
-//! | `Hessian::apply` | [`Hessian`]'s [`LinearOperator::apply`] |
-//! | `Hessian::size` | [`Pairs::count`] |
-//! | `Hessian::diagonal` | the head of [`Hessian::new`]'s host |
-//! | the block J and K | [`Hessian::block`], over [`Block::carve`]'s tenants: one pass a run of k columns |
-//! | the integral-direct `create`, the screens | not ported: the DF manager alone (`docs/casscf.md`, "The decisions") |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;

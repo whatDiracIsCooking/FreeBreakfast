@@ -54,7 +54,7 @@
 //!   whole** on the three cases: every bar within 1e-13 of the largest bar,
 //!   the same sums reassociated by a gemm's blocking alone; and the
 //!   returned energy against `class_energy`'s within 1e-13. A walk
-//!   backwards keeps no amplitudes (#4349), so none is compared.
+//!   backwards keeps no amplitudes, so none is compared.
 //! - **PC's invariance**: with the orbital energies of the first two core
 //!   orbitals forced equal, and of the first two virtuals, every class is
 //!   invariant to their rotation, so A's entry for each pair, ⟨Λ, ∂B⟩ along
@@ -807,7 +807,7 @@ fn the_whole_calls_bars_match_the_difference_of_the_energy() {
     assert_eq!(seen, 2 * WHOLE.len());
 }
 
-/// Slow (#4148): `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
+/// Slow: `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1164,7 +1164,7 @@ fn walk(
     (got, held, out)
 }
 
-/// **The fixed walk at its own multipliers is the reverse** (#3985): on
+/// **The fixed walk at its own multipliers is the reverse**: on
 /// the CASSCF's CAS(4,4), whose Sijr, Srsi, Srs and Sij drop no mode, and
 /// on CAS(8,8) at the floor's 3.5e-3, where every class but Sijrs drops
 /// real modes and so the fixed walk's span bar, at the held V and σ, is
@@ -1177,7 +1177,7 @@ fn walk(
 /// amplifies it, so the bars move by about ε of the largest. The energy
 /// at the held set is the reverse's.
 ///
-/// Slow (#4148): `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
+/// Slow: `the_whole_calls_bars_match_the_difference_of_the_energy` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

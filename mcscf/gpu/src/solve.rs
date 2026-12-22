@@ -36,7 +36,7 @@
 //!    step's first product harvests each root's few lowest Ritz vectors
 //!    of the preconditioned response, at H₀ and the roots of this macro
 //!    iteration, and every later product of the step is deflated by them,
-//!    to the same stop (#3998); the
+//!    to the same stop; the
 //!    gradient g and H's diagonal, the Davidson's preconditioner
 //!    `(diag − θ)⁻¹` at each iteration's Ritz value θ, its denominator held
 //!    off zero at 1e-8, to a tenth of ‖g‖, or with fixed weights under
@@ -51,7 +51,7 @@
 //!    the energy's noise (a few ulps of E, 1.4e-14 at E −76), so the ratio
 //!    says nothing of the model, and read anyway it collapsed the radius
 //!    from 1 to 3e-6 on the equal-weight SA3 water near |g| 1e-7, which
-//!    then stalled near 1e-8 (#3744).
+//!    then stalled near 1e-8.
 //!
 //! **Dynamic weights are held through a macro iteration**: a trial is
 //! judged at the weights its step was taken at, and an accepted one sets
@@ -89,18 +89,6 @@
 //! ([`Spans::carve`]), the CI solver's, the CI response's and TRAH's among
 //! it; C, the CI vectors, the manager's scratch buffer, the two sigmas and
 //! the strings are the caller's.
-//!
-//! | C++ (`cpp-final:src/mcscf/solve`) | Rust |
-//! |---|---|
-//! | `solve` | [`Tenants::solve`], over [`Spans::carve`]'s tenants |
-//! | `solve_footprint` | [`Spans::new`], the layout `mem_budget` declares |
-//! | `Options`' `conv_tol`, `conv_tol_grad`, `max_cycle` | [`Options`], the C++ defaults |
-//! | `Options`' tuning (`energy_rise_tolerance`, `ci_loosest`, `ci_per_gradient`) | fixed at the C++ defaults |
-//! | `Options`' trust radius, `max_micro` and augmented-Hessian keys | `trah`'s own (`docs/casscf.md`, "The step") |
-//! | `Options`' `negative_curvature_fraction`, `curvature_dominance`, `trust_agreement` | [`Tenants::negative_curvature_cut`], off by default, at the C++ defaults |
-//! | `ci_tolerance_for` | [`ci_tolerance_for`] |
-//! | `Iteration`, `Solution` | [`Iteration`], [`Solution`]; C and the CI vectors in the caller's buffers |
-//! | `DensityFitting`, the integral-direct and approximate-Hessian modes | not ported: the SCF's fitted manager alone (`docs/casscf.md`, "The decisions") |
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -243,7 +231,7 @@ pub struct Iteration {
     pub jk_passes: usize,
     /// Of those, the step's: H's diagonal's and the products'.
     pub step_jk_passes: usize,
-    /// What the step's products cost the CI response (#3751): its block
+    /// What the step's products cost the CI response: its block
     /// solves, their sweeps and the sigmas they and H′ took. Zero when
     /// converged or rejected.
     pub response: ResponseCounts,
@@ -311,7 +299,7 @@ pub fn ci_tolerance_for(conv_tol_grad: f64, energy: f64, tolerance: f64) -> f64 
 /// weighted energy changed by `change` (`docs/casscf.md`, "The step"):
 /// [`updated`] by the ratio to the model's `q`, unless |q| is within
 /// [`ENERGY_RISE`], where the radius stays. There the actual change is the
-/// energy's noise and the ratio says nothing of the model (#3744).
+/// energy's noise and the ratio says nothing of the model.
 fn radius_after(radius: f64, step: &Scaled, change: f64) -> f64 {
     if step.predicted.abs() > ENERGY_RISE {
         updated(radius, step, change / step.predicted)
@@ -411,7 +399,7 @@ pub fn resolved(
     Ok(weights.to_vec())
 }
 
-/// The step's cost at macro iteration `cycle` (#3751): TRAH's micro
+/// The step's cost at macro iteration `cycle`: TRAH's micro
 /// iterations and H̃'s columns, the CI response's stop and block solves, their
 /// sweeps (in all, a solve on average, and the most), the sigma vectors
 /// they and H′ took, the step's J/K passes, and the seconds.
@@ -1755,8 +1743,8 @@ mod tests {
         assert_eq!(micro_norm(1e-3, 1e-10, 1e-9), 1e-10);
     }
 
-    /// The check of `docs/rules/mcscf.md`'s step row's radius (#3744,
-    /// #3749): a trial whose model change is within [`ENERGY_RISE`] leaves
+    /// The check of `docs/rules/mcscf.md`'s step row's radius:
+    /// a trial whose model change is within [`ENERGY_RISE`] leaves
     /// the radius, whatever its actual change; past it the ratio moves the
     /// radius as [`updated`] does.
     #[test]
@@ -1785,7 +1773,7 @@ mod tests {
     /// The schedule: 1e-4 ‖g‖² between the floor and 1e-8, ‖g‖ the last
     /// one unless the last step's model gradient at its trial is larger,
     /// as a step along negative curvature from a near-converged point's
-    /// is (#3235: ‖g‖ 1.0e-6, |μ| ‖x‖ 2.6e-3).
+    /// is (‖g‖ 1.0e-6, |μ| ‖x‖ 2.6e-3).
     #[test]
     fn the_ci_schedule_takes_the_larger_gradient() {
         let floor = 1.44e-13;

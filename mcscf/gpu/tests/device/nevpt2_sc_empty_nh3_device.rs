@@ -1,5 +1,5 @@
 //! SC's empty perturbers along `nh3_cs_sto3g`'s symmetry-adapted
-//! coordinates (tier 4, #3987; `docs/nevpt2_hessian.md`, "SC"): the
+//! coordinates (tier 4; `docs/nevpt2_hessian.md`, "SC"): the
 //! one-root DF-CASSCF at the golden's `active` [3, 5], all-electron,
 //! converged in the test by `common::reference_point` from its committed
 //! start, in its gauge, and the physical total tangent t of each of the
@@ -23,7 +23,7 @@
 //!   Sijrs has no finish.
 //! - **The refused pairs**: `hessian::sc_product_terms` over the twelve
 //!   stacks, every breaking pair taken again as each other's partners, is
-//!   refused in one `Numerical` error, by #816's amended acceptance
+//!   refused in one `Numerical` error
 //!   (`cpp-final:src/hessian/README.md`'s
 //!   `RefusesTheSymmetricFixturesKinkBlock`): the pairs it names (a) hold
 //!   each of the golden's `sc.failing_pairs`, (7, 8), (8, 10) and (8, 11),
@@ -34,7 +34,7 @@
 //!   perturber 2 among others), and the failing and passing pairs' defects
 //!   overlap: no threshold gives the golden's three alone. Sir's perturber
 //!   2's ρ_τ and weighted defect in each pair against the C++ table within
-//!   2%. Whether the elements not refused meet the golden is #4027's.
+//!   2%.
 //! - **The ray's limit** along coordinate `RAY` (H1 y, A″, in every
 //!   failing pair): ½ ⟨t, product(t)⟩ against half the committed
 //!   seven-point second difference of E_corr at (h + s ḣ, B + s Ḃ, ĉ), ĉ =
@@ -487,7 +487,7 @@ fn sir_two(part: &str) -> Option<(f64, f64)> {
 
 /// Every check, over one run (the module's doc).
 ///
-/// Slow (#4148): `nevpt2_sc_hvp_empty_device.rs`'s
+/// Slow: `nevpt2_sc_hvp_empty_device.rs`'s
 /// `the_rays_limit_matches_the_second_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

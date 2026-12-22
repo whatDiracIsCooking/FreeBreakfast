@@ -1,6 +1,5 @@
 //! The CASSCF's `df_hessian`'s body (`docs/casscf_hessian.md`, "Steps", "The
-//! state-specific Hessian", "The state-averaged Hessian"), moved from
-//! `fb-steps`' `casscf/hessian/{body,tenants}.rs` (#3886): its scratch on
+//! state-specific Hessian", "The state-averaged Hessian"): its scratch on
 //! gpu0 ([`BodySpans`]) and the body itself ([`body`]), the active space,
 //! the RDMs and Fock matrices at the weights, the derivative's walk in
 //! runs of atoms, the field's columns, the explicit and connection passes

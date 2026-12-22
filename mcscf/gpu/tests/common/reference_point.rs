@@ -1,5 +1,5 @@
-//! A carried NEVPT2 Hessian golden's reference point (#4031,
-//! `docs/nevpt2_hessian.md`, "The parameter response and the tangent"),
+//! A carried NEVPT2 Hessian golden's reference point
+//! (`docs/nevpt2_hessian.md`, "The parameter response and the tangent"),
 //! with the physical total tangent t of each coordinate: what a test of a
 //! Hessian part along a real nuclear coordinate takes.
 //!
@@ -18,9 +18,9 @@
 //!   each canonical orbital's sign and the root's are read off fixed
 //!   random vectors before the integrals at the canonical orbitals are
 //!   taken, an active orbital's carried into the root and the RDMs so the
-//!   point stays the solve's (#4060), so h_MO, B_MO, λ^x and t are the
+//!   point stays the solve's, so h_MO, B_MO, λ^x and t are the
 //!   same on every card, and a
-//!   consumer's committed reference holds on both (#3988).
+//!   consumer's committed reference holds on both.
 //! - **t per coordinate** ([`Physical::run`]): S^x and h^x of every atom
 //!   on the host, M¹, the derivative's right-hand sides
 //!   (`derivative::Tenants::run`) and its MO integrals' derivatives

@@ -38,13 +38,6 @@
 //! at z = 0: its z terms and `third` are the multipliers', and its
 //! `rotation` the eliminated pairs', which x carries as parameters
 //! instead.
-//!
-//! | C++ (`free_breakfast::hessian`) | Here |
-//! |---|---|
-//! | `df_derivatives` at ρ, `df_casscf_exy` | `fb_mcscf::df_hessian::body` at ρ, the caller's |
-//! | the CP right-hand side at ρ in both orders | [`share`]'s G_ρ^a · x^b + G_ρ^b · x^a |
-//! | `RelaxedHessian::apply_coupled` at ρ | [`share`] over [`RelaxedHessian::apply_coupled_with`] at [`Rotations::Every`] |
-//! | the positive and negative parts' passes of a ρ that is not a mixture | not ported: the crossing forms' |
 
 use std::ops::DerefMut;
 

@@ -59,18 +59,6 @@
 //! is `ε_j − (ε_a + ε_b − ε_i)`), and its energy a second dot; PySCF
 //! applies no guard to it.
 //!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `EnergyInputs` | [`EnergyInputs`], row-major, the orbital energies on the host, the identity δ given |
-//! | `energy_sijrs`, `sijrs_kernel` | [`class_energy`] of [`Class::Sijrs`]: permute, `divide_t1`, two gemm dots |
-//! | `energy_sr`, `energy_si`, `energy_sijr`, `energy_srsi`, `energy_srs`, `energy_sij`, `energy_sir` at one state | [`class_energy`] of the class |
-//! | `class_energies`, `ClassEnergies` | [`class_energies`], [`ClassEnergies`] |
-//! | `class_energies_footprint` | [`class_energies_scratch`], the most of the classes' [`scratch`], which reuse one scratch in turn |
-//! | `norm_to_energy`, `append_sc_amplitudes`, `single_function_*` | the private finish, [`ClassEnergy::amplitudes`] |
-//! | `walk_step`, `batch_step`, `slab_buffer` | [`Batch`]: its width, 0 the whole extent, or the widest the scratch holds |
-//! | `ScAmplitudes`' class lists | [`ClassEnergy::amplitudes`], in the same order |
-//! | `make_hdm1`, `make_hdm2` at `overlap` 0, `sc_couplings`' pair tables | a transition entry's walk, below; the couplings are [`super::qd`]'s |
-//!
 //! **A transition entry** (QD-NEVPT2's (I, J), I ≠ J; [`super::qd`]) walks
 //! the norm table alone, over the pair's transition RDMs: the class's
 //! norm intermediates (each class's below) less what reads δ alone, which
@@ -1385,7 +1373,7 @@ mod tests {
         (got - want).abs() / want.abs()
     }
 
-    /// The smallest denominator the finish reports (#4180's acceptance)
+    /// The smallest denominator the finish reports
     /// equals a host recomputation over every kept perturber's
     /// `|Δ + H / N|`, a dropped one (`|N| ≤ 1e-14`) left out, and of a
     /// one-function class every `|Δ + η|`, at 1e-12 relative; Sijrs's

@@ -14,29 +14,12 @@
 //! long, so a line here is checked against the C++, and the C++ against
 //! the NumPy reference, by reading the two side by side.
 //!
-//! | C++ | Here |
-//! |---|---|
-//! | `make_hdm1(dm1, delta, 1.0)` | [`Intermediate::Hdm1`] |
-//! | `make_a3` | [`Intermediate::A3`] |
-//! | `make_k27` | [`Intermediate::K27`] |
-//! | `make_rm2`, `make_rm3` | [`Intermediate::Rm2`], [`Intermediate::Rm3`] |
-//! | `make_a7`'s a7 (its rm2 and rm3 the two above) | [`Intermediate::A7`] |
-//! | `make_hdm2(dm1, dm2, delta, 1.0)`'s `dm2b`, and hdm2 | [`Intermediate::Dm2b`], [`Intermediate::Hdm2`] |
-//! | `make_hdm3`, `make_a9` | [`Intermediate::Hdm3`], [`Intermediate::A9`] |
-//! | `make_a12`, `make_a13` | [`Intermediate::A12`], [`Intermediate::A13`] |
-//! | `make_a16`, its `diag_a16` | [`Intermediate::A16`], a slice-add |
-//! | `make_a17`'s and `make_a19`'s `h1e_buf` | [`Intermediate::H1eSr`], made once |
-//! | `make_a17`, `make_a19` | [`Intermediate::A17`], [`Intermediate::A19`] |
-//! | `make_a22`, its `diag_a22a` and `diag_a22b` | [`Intermediate::A22`], two slice-adds |
-//! | `make_a23`, `make_a25` | [`Intermediate::A23`], [`Intermediate::A25`] |
-//! | `make_dm3_h`, `make_dm2_h`, Si's `make_hdm1` | [`Intermediate::Dm3H`], [`Intermediate::Dm2H`], [`Intermediate::Hdm1`] |
-//!
 //! # A transition
 //!
 //! [`make_transition`] builds them over a pair's transition RDMs (bra I,
 //! ket J, `make_dm123`'s order, which no row reorders) and their overlap
 //! ⟨I|J⟩, 0 between two roots, 1 on one: each Dyall block is then
-//! K^(I,J) = ⟨I|μ† [H_act, ν]|J⟩ (#4426). Two things set it apart from
+//! K^(I,J) = ⟨I|μ† [H_act, ν]|J⟩. Two things set it apart from
 //! [`make`], a state's own:
 //!
 //! - **A row of δ alone** reads no RDM and carries ⟨I|J⟩, so it is summed
@@ -91,7 +74,7 @@
 //! so each thread keeps the lowerings it made and replays one at each
 //! call: a walk's planning asks the same few strings at every width it
 //! tries, every call, and the lowering's bookkeeping, not the device, was
-//! most of a Hessian product's time (#4250). A call is kept as its axes
+//! most of a Hessian product's time. A call is kept as its axes
 //! and the letters it loops over, never its blocks, so what is kept does
 //! not grow with the extents; each looped call's blocks are formed again
 //! as it is replayed. `quadratic` is the classes' one batch
@@ -114,7 +97,7 @@ use crate::OP_N;
 
 /// The rank of every block `fb_recipes::einsum` takes: six, so the
 /// strings of rank six, the classes' and their Hessian products', run as
-/// one call each, not one a point of a looped letter (#4303).
+/// one call each, not one a point of a looped letter.
 const MAX_RANK: usize = fb_recipes::einsum::FB_RECIPES_PERMUTE_MAX_RANK as usize;
 
 /// The most lowerings [`LOWERED`] keeps on a thread before it starts
@@ -126,7 +109,7 @@ thread_local! {
     /// Each lowering made on this thread, its need and its calls, by its
     /// string, then by its operands' and output's extents, each list led
     /// by its rank (the module's "The einsum"): a string is looked up
-    /// without a copy of it or its extents (#4250).
+    /// without a copy of it or its extents.
     #[allow(clippy::type_complexity, reason = "the string, its extents, and the shared lowering")]
     static LOWERED: RefCell<HashMap<String, Vec<(Vec<usize>, Rc<Lowered>)>>> =
         RefCell::new(HashMap::new());

@@ -1,4 +1,4 @@
-//! `exy::Spans`' pinned end for every copy (#4259): step 2 of
+//! `exy::Spans`' pinned end for every copy: step 2 of
 //! `Tenants::build` holds D and Γ over the occupied orbitals in it at
 //! once, `n_occ² + n_occ⁴`. The host alone: the layout is arithmetic over
 //! the counts.

@@ -6,7 +6,7 @@
 //! CAS(4,4), all-electron, at `nevpt2_adjoint_device.rs`'s mixed point
 //! (`common::water::Water`: the converged orbitals with the correlated
 //! core and the virtuals each mixed by `MIXED_SEEDS`' rotations, on the
-//! host), where no perturber's norm is rounding (#3430). h and B over
+//! host), where no perturber's norm is rounding. h and B over
 //! every orbital are carried to the mixed C on the host from the committed
 //! h and the manager's B (`EriManager::b_whole`); the root is `fb_ci`'s
 //! solver's at the CASCI's own active space, which the mixing leaves
@@ -21,7 +21,7 @@
 //!   (`TAKEN`'s seeds; ḣ symmetric, each Ḃ_L symmetric in its orbital
 //!   pair, both of unit norm), one (0, 0, u) and one (ḣ, Ḃ, u), u a
 //!   singlet orthogonal to the root and of unit norm, the raw functional
-//!   (c + s u unnormalized: the CI slot, #3992), the committed difference
+//!   (c + s u unnormalized: the CI slot), the committed difference
 //!   (`tests/data/nevpt2_hessian_product_device_fd.json`, the generator
 //!   below): ḣ̄, ẏ, Ẋ and Ȧ whole, Λ̇ at `SAMPLES` elements seeded on the host and
 //!   in one contraction with a fixed random weight over all of it. Each
@@ -44,8 +44,8 @@
 //!   overtaken the truncation; the ladder's change is the half step's
 //!   rounding, about twice the step's, so the difference at h is within
 //!   about 2.5e-8 and the bar holds it with a margin of four.
-//! - **`sc_hessian_product` on the sphere** (#3994,
-//!   `the_product_on_the_sphere_is_the_rayleigh_functionals_hessian`):
+//! - **`sc_hessian_product` on the sphere**
+//!   (`the_product_on_the_sphere_is_the_rayleigh_functionals_hessian`):
 //!   three directions (ḣ, Ḃ, 0), (0, 0, ċ) and (ḣ, Ḃ, ċ), each ċ a unit
 //!   singlet orthogonal to the root plus 0.3 c, so the projection takes a
 //!   share along c off, at the same z. Its ẏ against the committed
@@ -59,7 +59,7 @@
 //!   ladder moves by at most 3.3e-9, its rounding about 1e-9); and
 //!   ⟨t_a, product(t_b)⟩ against ⟨t_b, product(t_a)⟩ over every pair,
 //!   within 1e-9 of the pairings' term scale. The guard is the class
-//!   energies and Φ, within 1e-9. In the same run (#4013), with no
+//!   energies and Φ, within 1e-9. In the same run, with no
 //!   committed reference: the product again in chunks of one direction (a
 //!   scratch of `sc_hessian_product_scratch`'s at one, and one double under
 //!   that refused, so the chunks were of one) within 1e-13 of each field's
@@ -742,7 +742,7 @@ fn guard_value(got: &Got) -> Vec<f64> {
 
 /// Every check, over one run (the module's doc).
 ///
-/// Slow (#4148): `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` is its fast
+/// Slow: `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -896,7 +896,7 @@ struct SphereGot {
     difference: Vec<Vec<f64>>,
     half: Vec<Vec<f64>>,
     /// The whole product, and again in chunks of one direction, and with
-    /// each direction's partner the next direction (#4013).
+    /// each direction's partner the next direction.
     whole: Vec<f64>,
     chunked: Vec<f64>,
     partnered: Vec<f64>,
@@ -1296,10 +1296,10 @@ fn pairing(
     (value, scale)
 }
 
-/// `sc_hessian_product` on the sphere (#3994): acceptance lines 1's y, 2
+/// `sc_hessian_product` on the sphere: acceptance lines 1's y, 2
 /// and 3 of `docs/nevpt2_hessian.md`'s product, over one run.
 ///
-/// Slow (#4148): `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` is its fast
+/// Slow: `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1442,7 +1442,7 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
     );
 }
 
-/// The assembly's Cartesian coordinates and its coordinates (#3360): six
+/// The assembly's Cartesian coordinates and its coordinates: six
 /// host-seeded Cartesian tangents taken into three orthonormal rows.
 const N_X: usize = 6;
 const ASSEMBLY_K: usize = 3;
@@ -1452,7 +1452,7 @@ const ASYMMETRY: f64 = 1e-9;
 /// each one's largest element: the same sums in another order.
 const HOST: f64 = 1e-12;
 
-/// The assembly's inputs and outputs on the host (#3360).
+/// The assembly's inputs and outputs on the host.
 #[derive(Default)]
 struct AssemblyGot {
     /// The Cartesian chunks and Q, the coordinates' stacks the device
@@ -1851,7 +1851,7 @@ fn host_rotation(
     ]
 }
 
-/// The assembly's parts on the water mixed point (#3360): the coordinates'
+/// The assembly's parts on the water mixed point: the coordinates'
 /// stacks against Q's sum on the host, the rotation terms against the
 /// host's Gram sums, Σ ⟨t, product t⟩ + τκ + κκ + the κ_oo rows symmetric
 /// before symmetrizing, and the mixing check passing at the inputs' κ_oo.

@@ -11,7 +11,7 @@
 //! `nevpt2_adjoint_device.rs`'s mixed point. It is the water, not
 //! `h6_631g_sa2` or `h2co_ccpvdz_sa2_weighted`, whose fixtures carry no
 //! orbitals, CI, h_AO or AO B, so E\[W\](h, B, {c_r}) cannot be built on
-//! them (the note of #3355's split, decided for the water as #3328 did).
+//! them.
 //! Three directions seeded on the host, each ḣ symmetric and each Ḃ_L
 //! symmetric in its orbital pair, of unit norm: (ḣ, Ḃ, 0), (0, 0, {u_r})
 //! and (ḣ, Ḃ, {u_r}), each u_r a random singlet orthogonal to every root,
@@ -600,7 +600,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
 
 /// The module's doc.
 ///
-/// Slow (#4242): `nevpt2_qd_hessian_product_device.rs`'s
+/// Slow: `nevpt2_qd_hessian_product_device.rs`'s
 /// `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

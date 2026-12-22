@@ -58,15 +58,6 @@
 //! Two runs give the stacks one run of both gives, but for the J/K
 //! derivative's and the walk's summation order. [`least`] and [`fits`] are
 //! the ERI buffer's question for the plan, a run of one atom at the least.
-//!
-//! | C++ (`cpp-final:src/mcscf/derivative`) | Rust |
-//! |---|---|
-//! | `df_derivatives` | [`Tenants::run`], a run of atoms |
-//! | `df_derivatives_footprint` | [`Spans::new`]'s layout, [`least`] |
-//! | `Derivatives::{fock, rhs_orbital, rhs_ci, rhs_theta, hamiltonian}` | [`Stacks`]' fields, `rhs_orbital` packed, `rhs_theta` the rotating pairs |
-//! | the `[P on X]` walk, the block J and K | [`EriManager::jk_derivative`] and [`EriManager::transform_derivative`] |
-//! | `fock_rotated` | [`Tenants::fock_rotated`], its tenants laid out by [`Spans::with_rotation`] |
-//! | `third_derivative`'s `df_integral_derivatives`, I^x over every pair a chunk of coordinates at a time | [`Tenants::integrals`], a run of atoms: h^x, τ^x and the fitted B^x, the connection folded in by the consumer, [`ThirdDerivative::apply_integrals`](crate::third_derivative::ThirdDerivative::apply_integrals) |
 
 use std::ops::Range;
 

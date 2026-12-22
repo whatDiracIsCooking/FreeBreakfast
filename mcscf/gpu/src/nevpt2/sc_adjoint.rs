@@ -13,7 +13,7 @@
 //! [`sc_effective_hamiltonian_adjoint_scratch`]'s: the same walks, a
 //! transition entry's norm walk among them, seeded by the couplings'
 //! bars. [`sc_effective_hamiltonian_adjoint_seeds`] is that walk at
-//! several W̄ at once (#4348): the kets, each class's intermediates, slabs
+//! several W̄ at once: the kets, each class's intermediates, slabs
 //! and tables and Sijrs's slabs formed once, each seed's finish and bars
 //! its own, over [`sc_effective_hamiltonian_adjoint_seeds_scratch`]'s.
 //!
@@ -92,23 +92,6 @@
 //! **The batch** is the forward's ([`super::sc`], "The batch"): a given
 //! width, 0 the whole extent, or the widest the scratch and the host end
 //! hold, fitted by the forward's own fit over the reverse's layout.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `class_energies_adjoint` at one state | [`class_energies_adjoint`], each class in turn over one scratch |
-//! | its footprint | [`class_energies_adjoint_scratch`], the most of the classes' [`adjoint_scratch`] |
-//! | `EnergyBars` | [`EnergyBars`], each field added onto; the orbital energies' on the host; δ takes none |
-//! | `einsum_adjoint` | the private einsum adjoint over `super::intermediates`' lowering, and its table terms' form |
-//! | `reverse_sijrs`, `sijrs_adjoint_kernel` | [`class_energy_adjoint`] of [`Class::Sijrs`]: permutes, `divide_t1`, gemms |
-//! | `reverse_sr`, `reverse_si`, `reverse_sijr`, `reverse_srsi`, `reverse_srs`, `reverse_sij`, `reverse_sir` at one state | [`class_energy_adjoint`] of the class |
-//! | the own walk's finish (P, Q, R), `single_function_eta_bars` | the private host finish backwards |
-//! | `slab_bar_onto_lambda` | [`slab_adjoint`] per slab |
-//! | `sweep_metrics`, `sweep_dyall` (`diag_a16`'s and `diag_a22*`'s gathers among them) | the intermediates' tables and slice-adds backwards |
-//! | `add_orbital_energy_bars` | [`EnergyBars::e_core`], [`EnergyBars::e_virt`] added on the host |
-//! | `sc_couplings_adjoint`, `sc_effective_hamiltonian_adjoint`, `KetTables` | [`sc_effective_hamiltonian_adjoint`]: the kets' forward walks, each ordered pair's norm walk backwards, each state's own walk backwards with the bars on its denominators |
-//! | `sc_effective_hamiltonian_adjoint_footprint` | [`sc_effective_hamiltonian_adjoint_scratch`] |
-//! | (none: two W̄ walked twice) | [`sc_effective_hamiltonian_adjoint_seeds`], over [`sc_effective_hamiltonian_adjoint_seeds_scratch`] |
-//! | `fixed_adjoint`, `ScMultipliers` | the reverse at the private seed's fixed multipliers, for [`super::sc_hvp`], reporting each perturber's N, H and Δ |
 //!
 //! The class's Eq. 40 share, which no consumer reads, is not formed.
 
@@ -208,7 +191,7 @@ const PLANS_KEPT: usize = 1 << 10;
 
 thread_local! {
     /// Each [`reverse_plan`] made on this thread, by its arguments: a
-    /// batch's fit asks for the same plans at every walk (#4250).
+    /// batch's fit asks for the same plans at every walk.
     static PLANS: RefCell<HashMap<(Class, Counts, usize, usize), Plan>> =
         RefCell::new(HashMap::new());
 }

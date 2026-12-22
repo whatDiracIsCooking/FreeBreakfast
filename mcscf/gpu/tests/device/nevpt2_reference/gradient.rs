@@ -1,7 +1,7 @@
 //! The NEVPT2 nuclear gradient over the parent's reference
 //! (`docs/nevpt2_gradient.md`, "Steps"), as `nevpt2_response`,
 //! the CASSCF's `df_gradient` and `gradient` sequence it, from crate
-//! functions alone and with no SCF in the plan (#3663). [`run`] lays out
+//! functions alone and with no SCF in the plan. [`run`] lays out
 //! one step beside the manager's, [`GradientS`], whose body is five
 //! stages, each a function:
 //!
@@ -27,7 +27,7 @@
 //!    its two-electron term at the pass's W_PQ, and their total, as the
 //!    CASSCF's `gradient` sums them.
 //!
-//! **A QD state** at fixed weights ([`qd`], #3684) runs the same stages
+//! **A QD state** at fixed weights ([`qd`]) runs the same stages
 //! but the third, which is [`qd_lagrangians`]: over a state average's
 //! roots, the point at the weights, E\[W\]'s elements forward
 //! (`lagrangian::Tenants::qd_forward` over `nevpt2::qd`'s SC or PC call at
@@ -38,14 +38,14 @@
 //! them to the CASSCF's `df_gradient`. Its tenants are [`lagrangian_spans`]' QD
 //! arm, `Spans::qd` over the QD walks' scratch. The variant's lowest
 //! `frozen` core orbitals are frozen on this arm as on the state-specific
-//! one, through the same [`functional`] (#3794).
+//! one, through the same [`functional`].
 //!
-//! **An open shell** (`docs/nevpt2_gradient.md`, "Open shells"; #3796)
+//! **An open shell** (`docs/nevpt2_gradient.md`, "Open shells")
 //! runs [`run`] and [`qd`] as they are: nothing in the equations changes,
 //! and every stage is over the system's α and β string sets, which
 //! `System::scf` takes apart from an ROHF row's N_α and N_β.
 //!
-//! **At dynamic weights** (#3795, a [`Reference::Casscf`] at `beta`), the
+//! **At dynamic weights** (a [`Reference::Casscf`] at `beta`), the
 //! QD state's third stage takes first, as `nevpt2_response`'s dynamic path
 //! sequences them, G and the roots' Z-vectors ([`roots_solve`]): each
 //! root's orbital gradient g_r at its own RDMs (`rdm12` at e_r, then
@@ -55,7 +55,7 @@
 //! `Tenants::without_q_and_u` set, W′ = 0: q and u dropped and the
 //! Z-vector the fixed-weight solve's.
 //!
-//! **A coupling** at fixed weights ([`couplings`], #3754) is the QD
+//! **A coupling** at fixed weights ([`couplings`]) is the QD
 //! state's stages as `nevpt2_response`, the CASSCF's `df_gradient` and
 //! the NEVPT2's `nac` sequence `[nac]` with `pieces = true`, every pair P < Q of
 //! one run: its third is [`couple`], the forward and H_eff's eigenpairs
@@ -67,7 +67,7 @@
 //! [`piece_pass`]); its fifth `nevpt2::nac::coupling` over the three. The
 //! step is [`CouplingS`], the gradient's buffers and body with the
 //! combination's tenants beside the Lagrangian's. At dynamic weights
-//! (#3859) the roots' Z-vectors come first, as above, h_PQ's Lagrangian
+//! the roots' Z-vectors come first, as above, h_PQ's Lagrangian
 //! is `qd_lagrangian_dynamic` and each piece is moved by its own u
 //! (`dynamic_response::Tenants::correct`), as `nevpt2_response` calls
 //! them. [`couplings_with`] adds `[nac] pieces = false`'s one pass over

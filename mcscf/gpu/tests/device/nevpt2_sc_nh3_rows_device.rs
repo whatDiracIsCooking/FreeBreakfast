@@ -1,11 +1,11 @@
 //! The one-root SC-NEVPT2 Hessian's A′ rows of the carried golden
-//! `nh3_cs_sto3g` at the layer (tier 4, #4262; `docs/nevpt2_hessian.md`,
+//! `nh3_cs_sto3g` at the layer (tier 4; `docs/nevpt2_hessian.md`,
 //! "The single-state assembly", "The bars"), at its reference point
-//! (`common::reference_point`, #4031): the one-root DF-CASSCF at the
+//! (`common::reference_point`): the one-root DF-CASSCF at the
 //! golden's `active` [3, 5], all-electron, converged in the test from the
 //! committed start and gauged.
 //!
-//! The chain refuses the A″ × A″ block (#4049): SC's empty perturbers make
+//! The chain refuses the A″ × A″ block: SC's empty perturbers make
 //! it a kink at the symmetric geometry, no bilinear form. The A′ rows
 //! (coordinates 0–6 of the golden's `coordinates.vectors`) over every
 //! column are the whole chain's sum at one root, composed here as
@@ -709,7 +709,7 @@ fn run(part: Part) -> (Golden, Got) {
 
 /// Every check, over one run of the three plans (the module's doc).
 ///
-/// Slow (#4103): `fb-steps`' `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference` is its fast representative.
+/// Slow: `fb-steps`' `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nh3_sc_hessians_a1_rows_match_the_golden_and_its_a1_a2_block_is_zero() {

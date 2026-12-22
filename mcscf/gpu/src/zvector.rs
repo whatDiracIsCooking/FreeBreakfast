@@ -87,7 +87,7 @@
 //!    w by [`RelaxedHessian::respond`], the coupled product's CI rows at
 //!    x_o = 0 solved with no J/K pass, to half `tolerance` (skipped for a
 //!    batch with no CI rows); H_oc (w + Θ^w) by one coupled product at
-//!    x_o = 0, with no J/K pass (its orbital half is zero, #3593); then `pcg` on H̃'s block product, preconditioned by
+//!    x_o = 0, with no J/K pass (its orbital half is zero); then `pcg` on H̃'s block product, preconditioned by
 //!    `1 / diag(H)` as the single solve is, to half `tolerance` per
 //!    column, each column's products counted and at the relaxed stop
 //!    ("Inexact products") within the bound; λ_c and Θ off the last
@@ -122,14 +122,14 @@
 //!    residual against λ_c, which H̃'s elimination (Θ read off δ's part
 //!    along the roots) does not see: λ_c,r carries y_r / 2 w_r, so at a
 //!    root of small weight the term passes `tolerance` at any weights
-//!    (#4251: skew H₂CO's SA3 at β = 10, its third root at weight 1.3e-4,
+//!    (skew H₂CO's SA3 at β = 10, its third root at weight 1.3e-4,
 //!    a QD Lagrangian's fixed-weight Z-vector at 2.1e-10 against 1e-10,
 //!    all of it on the rotation rows, 5.9e-14 after one refinement). And
 //!    Woodbury's λ is exact only for exact z_r, and the roots' residual
 //!    E_Z = A Z + G, held to the caller's tolerance for them, reaches λ's
 //!    as E_Z W′ᵀ a (E_Z W′ β in [`BlockTenants::solve`]'s), past any
-//!    tolerance of λ₀'s (#3768: skew H₂CO's SA3 at β = 10, 3.1e-11 against
-//!    a coupling's gap-scaled 1.7e-11; #3775: the water's SA3 at β = 3 with
+//!    tolerance of λ₀'s (skew H₂CO's SA3 at β = 10, 3.1e-11 against
+//!    a coupling's gap-scaled 1.7e-11; the water's SA3 at β = 3 with
 //!    the roots at 1e-7, 7.1e-9 against the CP solve's 1e-10). A batch with a
 //!    column above `tolerance` is solved again, steps 3 to 5, for its
 //!    unreduced residual r as the right-hand side (r_o, r_c and r_Θ in the
@@ -176,7 +176,7 @@
 //!
 //! Every product of a Z-vector solves its CI response on one operator a
 //! root, `P (H₀ − E_r) P` preconditioned by its diagonal, whose low
-//! spectrum is graded with no gap (#4288: L-RSB's root 1, 0.0595 0.0991
+//! spectrum is graded with no gap (L-RSB's root 1, 0.0595 0.0991
 //! 0.127 0.149 0.166 under a largest 2.56, κ 43, 46 sweeps a solve), so
 //! vectors found once pay at every later product. When the caller's
 //! tenants are [`Response::deflating`](crate::relaxed_hessian::Response::deflating)'s,
@@ -195,18 +195,6 @@
 //!
 //! Its scratch is laid out by [`BlockSpans::new`] and carved once a body;
 //! w's solve runs in H̃'s own tenants.
-//!
-//! | C++ (`cpp-final:src/response/zvector`) | Rust |
-//! |---|---|
-//! | `zvector` | [`Tenants::solve`], over [`Spans::carve`]'s tenants |
-//! | `ZVector` | the caller's z_o, z_c and Θ, and [`Solved`] |
-//! | `zvector_footprint` | [`Spans::new`] |
-//! | `kRotationWeightTolerance`, `rotating_pairs`, `response_tolerance_for` | [`ROTATION_WEIGHT_TOLERANCE`], [`rotating_pairs`], [`response_tolerance_for`] |
-//! | `zvector`'s `max_iterations` | fixed at the default, 200; the restart's cap is an error too, where the C++ tree's stopped silently |
-//! | `zvectors` with `CpSolver::Schur`, a CI right-hand side y and a rotation one t | [`BlockTenants::solve`], over [`BlockSpans::carve`]'s tenants, with the probe column of `cpp-final:src/hessian` |
-//! | `ZVectors` | the caller's [`Lambda`] stacks |
-//! | `zvectors_footprint` | [`BlockSpans::new`] |
-//! | `CpSolver::PerColumn`, `CpSolver::Coupled`, `couple`, `coupling` | not ported: Schur alone, the C++ tree's default; w's solve is [`RelaxedHessian::respond`] |
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
@@ -596,15 +584,15 @@ const PROBE_BAR: f64 = 1e-8;
 /// weights and in either dynamic orientation (the module's "The block
 /// solve", 6.): each is the solve again for the unreduced residual r,
 /// `λ += Δ`, and removes the rotation rows' share of the roots' own
-/// residual (#4251, all of it in one), and with dynamic weights shrinks
+/// residual (all of it in one), and with dynamic weights shrinks
 /// the roots'
 /// Z-vectors' share of λ's residual by `‖E_Z W′ᵀ (1 + M W′ᵀ)⁻¹ Gᵀ A⁻¹‖`
 /// (W′ in W′ᵀ's place in the CP orientation), about ‖E_Z‖ times
-/// W′'s and G's order (7.0e-9 to 8.6e-12 in one, #3768's water with the
+/// W′'s and G's order (7.0e-9 to 8.6e-12 in one, the water with the
 /// roots at 1e-7); the rest are for a residual the first leaves above the
 /// tolerance.
 const REFINEMENTS: usize = 3;
-/// The probe's seed: s is the same on every run (#978's number).
+/// The probe's seed: s is the same on every run.
 const PROBE_SEED: u64 = 978;
 /// The probe column's stop: its residual at or under this over `√n`, n
 /// the pairs, of its unit s (the module's "The block solve", 2.). From

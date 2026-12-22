@@ -1,7 +1,7 @@
 //! The wall time of `fb_mcscf::hessian::Hessian`'s product at one column
-//! against two over a lent `hessian::Block` (tier 4, #4164): the go/no-go
+//! against two over a lent `hessian::Block` (tier 4): the go/no-go
 //! for folding the Z-vector's probe column into the first batch of the
-//! block solve (#4165). A product's J/K is two `EriManager::build_jk`
+//! block solve. A product's J/K is two `EriManager::build_jk`
 //! passes, the core's and the active's, of a density a column: one
 //! column's product makes two passes of one density each, two columns'
 //! two passes of two. The ratio of a two-column product to a one-column
@@ -478,7 +478,7 @@ fn summary(x: &[f64]) -> (f64, f64, f64) {
     )
 }
 
-/// Slow (#4164): a timing with nothing to check against, run by hand;
+/// Slow: a timing with nothing to check against, run by hand;
 /// `relaxed_hessian_blocks_device.rs`'
 /// `the_block_and_the_coupled_product_are_the_relaxed_hessians`, the block
 /// against its columns alone, covers the path in the gate.

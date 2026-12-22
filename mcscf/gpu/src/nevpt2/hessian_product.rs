@@ -51,8 +51,8 @@
 //! at Ē's dm3 and f3 bars, s = 1 / ‖u‖ so that ‖s u‖ = ‖c‖ = 1 and the
 //! rounding is a few ulps of y, as [`builders_tangent`] takes f3's share.
 //! The (tu|vw) bar's tangent runs back with Ė's. The functional is the raw
-//! one, c unnormalized: the sphere's terms are `sc_hessian_product`'s
-//! (#3994). A direction with u = 0 takes no polarization.
+//! one, c unnormalized: the sphere's terms are `sc_hessian_product`'s.
+//! A direction with u = 0 takes no polarization.
 //!
 //! # What it holds
 //!
@@ -141,8 +141,8 @@
 //! chunk runs the whole product over its directions, the base point's
 //! adjoint again, so a chunk's directions see the same arithmetic as in
 //! one pass, and the class energies, Φ and the reports are the first
-//! chunk's and every chunk's in order. The five parts are #4018's: a call
-//! with `parts` is refused.
+//! chunk's and every chunk's in order. A call with `parts`, the five parts,
+//! is refused.
 //!
 //! # The QD body
 //!
@@ -151,7 +151,7 @@
 //! "The SC-QD Hessian-vector product in (h, B, {c_r})"): the tangent of
 //! [`qd_adjoint()`]'s h̄, Λ and every root's raw ȳ_r, E\[W\]'s adjoint at
 //! any W, along (ḣ, Ḃ, {ċ_r}) and the weight slot, the pair walk backwards
-//! and its second order passed in, so SC-QD's walk and PC-QD's (#3362)
+//! and its second order passed in, so SC-QD's walk and PC-QD's
 //! feed the one body. The kept pass is [`qd_adjoint()`]'s bars (the shared
 //! ones and each root's own RDMs', folded) and each ordered pair's
 //! transition bars, kept as the walk hands them over and folded into dm3's
@@ -220,7 +220,7 @@
 //! leaving the card. At one root, ċ ⊥ c, it is [`sc_hessian_product`]'s y
 //! but along c: the sphere's −c (u·y) is the normalization's, which the
 //! exponential parametrization does not have. A partner is passed to the
-//! walk, which scores it (#4062). The directions are taken in chunks as
+//! walk, which scores it. The directions are taken in chunks as
 //! [`sc_hessian_product`]'s.
 //!
 //! **The weight slot** ẇ rides the QD body and Φ^SA's stencil, whose line
@@ -246,7 +246,7 @@
 //! passes carry ε into each rung's Δ, which no second table and no Ṫ
 //! reads, and Sijrs, the one class whose energy reads ε past Δ, is never
 //! scored; ε's size enters only the line's step, which the tables are
-//! exact over. So a partner's ẇ moves nothing, at any point (#4258).
+//! exact over. So a partner's ẇ moves nothing, at any point.
 //!
 //! # PC
 //!
@@ -270,7 +270,7 @@
 //! builders' tangent's Γ(c, u) + Γ(u, c) and 2 Γ(u, u) − 2 |u|² Γ(c, c): ℓ
 //! and t* in the direction's own units, per direction and class. The
 //! product reports them and refuses nothing on them; the Hessian's refusal
-//! of a t* under 1e-3 bohr is its step's (#3365). A class kept under 1e-10
+//! of a t* under 1e-3 bohr is its step's. A class kept under 1e-10
 //! of its metric's largest eigenvalue is the lift's refusal.
 //!
 //! # PC-QD
@@ -291,33 +291,6 @@
 //! perturbers, so no walk reads them, and they carry no weight slot, as
 //! SC-QD's. At one root the lifts are the same call's, along u = ċ − (c·ċ) c
 //! per |u|², with no bra to overlap or refuse a block with.
-//!
-//! | C++ (`free_breakfast::nevpt2`) | Here |
-//! |---|---|
-//! | `pc_hessian_product`, `PcHessianProduct` | [`pc_hessian_product`], [`PcHessianProduct`] |
-//! | `qd_pc_hessian_product`, `QdPcHessianProduct` | [`qd_pc_hessian_product`], [`QdPcHessianProduct`] |
-//! | `qd_pc_hessian_product`'s `lifts_along` and `check`, `PcMetricLifts` on every model state | `qd_hvp`'s `pc_effective_hamiltonian_lifts` per direction before the walk, its blocks refused, at every n |
-//! | `qd_pc_lifts_footprint`, `qd_pc_hessian_product_footprint` | [`qd_pc_hessian_product_scratch`] |
-//! | `pc_hessian_product`'s `PcMatrixStore` | the store of the base walks' S, K and S₁ in its scratch |
-//! | `pc_metric_lifts` along a direction's u | [`class_lift`], per direction and class |
-//! | `pc_hessian_product_footprint` | [`pc_hessian_product_scratch`], and the base walks' host matrices [`pc_hessian_product_pool`] |
-//! | `hessian_product`'s base pass, `builders_adjoint` with its bars kept | [`sc_adjoint`] into the caller's `bars` |
-//! | `direction_arrays` | [`builders_tangent`] |
-//! | `ProductWalk::adjoint`, `ProductWalk::hvp` | the two closures |
-//! | `bars_tangent`, `one_slot_adjoint` | the private sweep |
-//! | `root_rdms_tangent`, the bra/ket `rdms_adjoint` at (c, u) and (u, c) | the sweep's RDM step, the bra/ket share by polarization |
-//! | `BarsTangent` | the caller's `product` buffers |
-//! | `phi_lambda`, `phi_w`, `phi_sigma` | [`phi_tangent`], the exact stencil over [`zc::adjoint`] |
-//! | `add_source`, `antisymmetric_part` along a direction | [`source_tangent`] |
-//! | `sc_hessian_product`, `ScHessianProduct`, `AdjointTangent` | [`sc_hessian_product`], [`ScHessianProduct`], the caller's `product` in [`product_len`]'s layout |
-//! | `hessian_product`'s projection and normalization terms | [`sc_hessian_product`]'s, the module's "The product on the sphere" |
-//! | `sc_hessian_product_footprint` | [`sc_hessian_product_scratch`] |
-//! | `qd_hessian_product`'s body along (ḣ, Ḃ, {ċ_r}), `QdProductWalk`'s `adjoint` and `hvp`, `QdFixedBars` | [`qd_adjoint_tangent`], the two closures, the kept bars and pairs |
-//! | `qd_rdms_tangent` | the QD sweep's pair and root steps |
-//! | `qd_hessian_product_footprint`'s body | [`qd_adjoint_tangent_scratch`] |
-//! | `qd_sc_hessian_product`, `QdScHessianProduct` | [`qd_sc_hessian_product`], [`QdScHessianProduct`], the caller's `product` in [`product_len`]'s layout at `n n_det` |
-//! | `root_set_projection`, `generator_apply`, `generator_adjoint` | the QD product's u = Π(ċ) and its y's coefficients on the host |
-//! | `qd_sc_hessian_product_footprint` | [`qd_sc_hessian_product_scratch`] |
 
 use std::cell::RefCell;
 use std::ops::DerefMut;
@@ -2414,7 +2387,7 @@ fn product_set(f: &Functional, n_det: usize) -> usize {
 /// `k n_aux n_mo²` and ċ at `k n_det`. `partners` is empty, or one partner
 /// a direction laid out the same way, projected the same way, and handed
 /// to [`class_energies_hvp_partnered`] with its direction (the module's
-/// "Partners"); `parts` must be false (#4018). Per direction the product
+/// "Partners"); `parts` must be false. Per direction the product
 /// goes into `product`, [`product_len`] doubles a direction laid out field
 /// by field over the directions: every ḣ̄ (`n_mo²` each), then every Λ̇,
 /// ẏ, Ẋ and Ȧ, ḣ̄ and Λ̇ in [`sc_adjoint`]'s layouts, ẏ F's (on the
@@ -4293,7 +4266,7 @@ const NO_LIFT: Lift = Lift {
 /// A ket's base walks' S, K and S₁ over `roots` roots held one class after
 /// another, every class with a solve in [`Class::ALL`]'s order
 /// ([`matrices_len`] each), each with its `roots − 1` bras' S^(J,I) and
-/// S₁^(J,I) after it ([`transition_matrices_len`] each, #4218).
+/// S₁^(J,I) after it ([`transition_matrices_len`] each).
 fn store_len(counts: &Counts, roots: usize) -> usize {
     Class::ALL
         .iter()
