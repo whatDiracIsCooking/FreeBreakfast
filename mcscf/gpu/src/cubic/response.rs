@@ -16,15 +16,26 @@
 //! λ^x was solved. State-specific, `g_I = F = 0`: z = z^x = 0 and no
 //! solve.
 //!
-//! At fixed weights. A pair of equal weights holding root I adds eq.
-//! bphi's `2 Σ_s φ^x_Is ∇_λ H_Is` to b^x before the solve
+//! A pair of equal weights holding root I adds eq. bphi's
+//! `2 Σ_s φ^x_Is ∇_λ H_Is` to b^x before the solve
 //! ([`crate::root_rotation::Tenants::block`], "Root rotations"), and
-//! leaves the block's ℍ^x and φ^x for eq. elim. Dynamic weights (eq. bdw)
-//! are refused.
+//! leaves the block's ℍ^x and φ^x for eq. elim. With dynamic weights
+//! (`docs/casscf_cubic.md`, "Dynamic weights") b^x is eq. bdw's,
+//!
+//! ```text
+//! b^x = 𝗀_I^x + Σ_r (w_r h_r^x + w_r^x h_r) + Σ_s (u_s 𝗀_s^x + u_s^x g_s)
+//! ```
+//!
+//! root I's terms at the mix v = e_I + u, each root's ∇²E_s at its
+//! one-hot weights, w^x and u^x by
+//! [`crate::dynamic_hessian::moved_weights`], and z^x solves Jᵀ z^x = −b^x
+//! by the gradient's Woodbury step on z^x_0 = −A⁻¹ b^x
+//! ([`crate::zvector::BlockTenants::solve_transposed`]) over the roots'
+//! g_r and z_r, `casscf_response`'s; no pair is eliminated.
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::flow::Held;
 
@@ -38,8 +49,8 @@ use crate::zvector::Lambda;
 /// solve's, with each column's products and unreduced residual; and the
 /// equal-weight block's ℍ^x and φ^x, `R²` a coordinate each in
 /// [`crate::root_rotation::Block`]'s layouts, zero but on its pairs; and
-/// eq. bdw's per-root scalars, `R` a coordinate at `s + R x`, zero at
-/// fixed weights.
+/// with dynamic weights eq. bdw's per-root scalars, `R` a coordinate at
+/// `s + R x`, zero at fixed weights.
 pub struct Response<'s> {
     /// b^x's three stacks.
     pub b: [&'s mut [f64]; 3],
@@ -64,12 +75,15 @@ pub struct Response<'s> {
 /// [`crate::df_hessian::cp_layout`]'s at the weights, fixed, and batches
 /// of `k` columns, carved from its lease; `first` fills M¹, S^x, h^x and
 /// V^x's host ends ([`crate::df_hessian::Sa::first_derivatives`]) before
-/// L_xλ.
+/// L_xλ. With dynamic weights `t` is laid out dynamic, `x.stacks` holds
+/// E_s^(x) + V_nn^x, z·g_r^(x) and the mix's own right-hand sides, and
+/// `x.z` the mix and the roots' slabs; with `x.corrections` off (the
+/// control, W′ = W″ = 0) the mix is read as e_I and z^x is z^x_0.
 ///
 /// # Errors
-/// `Unsupported` for dynamic weights; `Numerical` for a pair of equal
-/// weights under 1e-8 hartree apart, before any device work, or mixing
-/// above 1 per bohr, naming the pair and the coordinate;
+/// `Numerical` for a pair of equal weights under 1e-8 hartree apart,
+/// before any device work, mixing above 1 per bohr, naming the pair and
+/// the coordinate, or a singular `1 + M W′ᵀ`, naming β;
 /// `InvalidConfig` at a state average with no z; the point's, the terms'
 /// and [`crate::zvector::BlockTenants::solve`]'s failures, the unreduced
 /// residual's `Divergence` among them.
@@ -117,18 +131,14 @@ pub fn solve(
         zx.residuals.fill(0.0);
         return Ok(0.0);
     }
-    if x.dynamic.is_some() {
-        return Err(Error::unsupported(
-            "the CASSCF cubic's z^x at dynamic weights (eq. bdw) is not built",
-        ));
-    }
     gaps(weights, &x.energies[..weights.len()])?; // before any device work
     let Response {
         b,
         zx,
         coupling,
         phi,
-        ..
+        g_lambda,
+        moved,
     } = out;
     let mut rho = 0.0;
     let mut into = CpOutput {
@@ -151,6 +161,7 @@ pub fn solve(
         lambda,
         b: [&mut **b_o, &mut **b_c, &mut **b_t],
         block: [&mut **coupling, &mut **phi],
+        scalars: [&mut **g_lambda, &mut **moved],
     };
     cp_pass(x, held, t, first, &mut into, Mode::Cubic(&mut cubic))?;
     Ok(rho)
