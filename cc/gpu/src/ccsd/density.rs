@@ -15,6 +15,7 @@
 
 mod cut;
 mod run;
+mod tangent;
 
 pub use cut::{Gpu0, OnGpu, Phases, Tenants, Work, layout_of, lens};
 pub use run::{densities, finish};
