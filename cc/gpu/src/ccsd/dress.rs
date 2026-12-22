@@ -8,9 +8,11 @@
 //! carried to the first-order dress along a singles vector
 //! (`docs/eom_ccsd.md`, "The first-order dress"), `B̃ˣ_Q = [B̃_Q, x]` and
 //! F̃ˣ ([`DressPhase::run_first_order_share`],
-//! [`DressPhase::first_order_fock`]); and `B̃_vv`'s host slab up to a
-//! device copy ([`DressPhase::upload_vv`]). Written from the safe wrappers
-//! alone.
+//! [`DressPhase::first_order_fock`]), the body the Hessian's first-order
+//! dress at a first-order B shares
+//! ([`FirstOrderDress`](super::hessian::dress::FirstOrderDress)); and
+//! `B̃_vv`'s host slab up to a device copy ([`DressPhase::upload_vv`]).
+//! Written from the safe wrappers alone.
 
 use std::ops::DerefMut;
 use std::sync::{Mutex, PoisonError};
@@ -77,6 +79,10 @@ pub struct DressPhase {
     n_act: usize,
     n_vir: usize,
     width: usize,
+    /// The batch's `n_mo²` stacks of rows: two, or three for the
+    /// Hessian's first-order dress at a first-order B
+    /// ([`FirstOrderDress`](super::hessian::dress::FirstOrderDress)).
+    stacks: usize,
 }
 
 /// The host's ends of a dress phase, written by every GPU's
@@ -109,11 +115,23 @@ impl DressPhase {
     /// row, a few `n_mo²`; `usize::MAX` past a `usize`.
     #[must_use]
     pub fn least_bytes(n_aux: usize, orbitals: (usize, usize, usize)) -> usize {
+        Self::least(n_aux, orbitals, 2)
+    }
+
+    /// [`least_bytes`](DressPhase::least_bytes) at `stacks` stacks of a
+    /// batch's rows.
+    pub(crate) fn least(n_aux: usize, orbitals: (usize, usize, usize), stacks: usize) -> usize {
         let (n_frz, n_act, n_vir) = orbitals;
-        Self::doubles(1, n_frz + n_act, n_act + n_vir, n_frz + n_act + n_vir)
-            .and_then(|w| w.checked_mul(size_of::<f64>()))
-            .filter(|_| n_aux > 0)
-            .unwrap_or(if n_aux == 0 { 0 } else { usize::MAX })
+        Self::doubles(
+            1,
+            n_frz + n_act,
+            n_act + n_vir,
+            n_frz + n_act + n_vir,
+            stacks,
+        )
+        .and_then(|w| w.checked_mul(size_of::<f64>()))
+        .filter(|_| n_aux > 0)
+        .unwrap_or(if n_aux == 0 { 0 } else { usize::MAX })
     }
 
     /// The phase over `n_aux` aux rows and `orbitals`, `(n_frz, n_act,
@@ -129,11 +147,23 @@ impl DressPhase {
         orbitals: (usize, usize, usize),
         device_bytes: usize,
     ) -> Result<DressPhase> {
+        Self::cut(n_aux, orbitals, device_bytes, 2)
+    }
+
+    /// [`new`](DressPhase::new) at `stacks` stacks of a batch's rows.
+    pub(crate) fn cut(
+        n_aux: usize,
+        orbitals: (usize, usize, usize),
+        device_bytes: usize,
+        stacks: usize,
+    ) -> Result<DressPhase> {
         let (n_frz, n_act, n_vir) = orbitals;
         let (n_occ, n) = (n_frz + n_act, n_frz + n_act + n_vir);
         let words = device_bytes / size_of::<f64>();
-        let fits = |w: usize| Self::doubles(w, n_occ, n_act + n_vir, n).is_some_and(|d| d <= words);
-        let least = Self::least_bytes(n_aux, orbitals);
+        let fits = |w: usize| {
+            Self::doubles(w, n_occ, n_act + n_vir, n, stacks).is_some_and(|d| d <= words)
+        };
+        let least = Self::least(n_aux, orbitals, stacks);
         if device_bytes < least {
             return Err(Error::config(format!(
                 "the dress phase's grant of {device_bytes} bytes is under its least, {least} \
@@ -152,6 +182,7 @@ impl DressPhase {
             n_act,
             n_vir,
             width: lo,
+            stacks,
         })
     }
 
@@ -159,26 +190,37 @@ impl DressPhase {
     /// orbitals, `n_occ` occupied and `active = n_act + n_vir`: `1 + t`,
     /// `1 − t` and the occupied projector; the batch undressed and
     /// dressed, the dressed rows first holding the batch packed as it
-    /// comes up; two `n²` temporaries; the batch's Coulomb sums; its slabs'
+    /// comes up, and with three `stacks` the first-order B's rows dressed;
+    /// two `n²` temporaries; the batch's Coulomb sums; its slabs'
     /// rows and share as they come down; and the exchange's two laid-out
     /// operands.
-    fn doubles(w: usize, n_occ: usize, active: usize, n: usize) -> Option<usize> {
+    fn doubles(w: usize, n_occ: usize, active: usize, n: usize, stacks: usize) -> Option<usize> {
         let sq = n.checked_mul(n)?;
         let rows = w.checked_mul(sq)?;
         let slabs = w.checked_mul(active.checked_mul(active)?)?;
         let exchange = 2usize.checked_mul(w)?.checked_mul(n)?.checked_mul(n_occ)?;
         sq.checked_mul(6)?
-            .checked_add(rows.checked_mul(2)?)?
+            .checked_add(rows.checked_mul(stacks)?)?
             .checked_add(w)?
             .checked_add(slabs)?
             .checked_add(exchange)
+    }
+
+    /// The aux rows, as [`new`](DressPhase::new) took them.
+    pub(crate) fn n_aux(&self) -> usize {
+        self.n_aux
+    }
+
+    /// `(n_frz, n_act, n_vir)`, as [`new`](DressPhase::new) took them.
+    pub(crate) fn orbitals(&self) -> (usize, usize, usize) {
+        (self.n_frz, self.n_act, self.n_vir)
     }
 
     fn n_occ(&self) -> usize {
         self.n_frz + self.n_act
     }
 
-    fn n_mo(&self) -> usize {
+    pub(crate) fn n_mo(&self) -> usize {
         self.n_occ() + self.n_vir
     }
 
@@ -207,6 +249,7 @@ impl DressPhase {
             self.n_occ(),
             self.n_act + self.n_vir,
             self.n_mo(),
+            self.stacks,
         )
         .unwrap_or(usize::MAX)
     }
@@ -302,7 +345,8 @@ impl DressPhase {
             gpu,
             ring,
             staging,
-            (store, t1, None),
+            (store, None),
+            (t1, None),
             scratch,
             out,
             vv,
@@ -381,28 +425,36 @@ impl DressPhase {
             gpu,
             ring,
             staging,
-            (store, t1, Some(r1)),
+            (store, None),
+            (t1, Some(r1)),
             scratch,
             out,
             vv,
         )
     }
 
-    /// The body of [`run_share`](DressPhase::run_share) and, along `r1`,
-    /// of [`run_first_order_share`](DressPhase::run_first_order_share).
+    /// The body of [`run_share`](DressPhase::run_share); along `r1`, of
+    /// [`run_first_order_share`](DressPhase::run_first_order_share); and
+    /// along a first-order store `first`, with or without `r1`, of
+    /// [`FirstOrderDress::run_share`](super::hessian::dress::FirstOrderDress::run_share),
+    /// whose phase holds three stacks.
     #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
-    #[allow(clippy::too_many_lines, reason = "one batch's walk, two ends")]
-    fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    #[allow(clippy::too_many_lines, reason = "one batch's walk, three ends")]
+    pub(crate) fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
         gpu: &GpuResources,
         ring: &ForkStream,
         staging: H,
-        (store, t1, r1): ([&[f64]; 3], &[f64], Option<&[f64]>),
+        (store, first): ([&[f64]; 3], Option<[&[f64]; 3]>),
+        (t1, r1): (&[f64], Option<&[f64]>),
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &Mutex<Dressed<'_>>,
         mut vv: Option<PartMut<'_, f64>>,
     ) -> Result<H> {
+        // INVARIANT: only FirstOrderDress passes a first-order store, and
+        // its phase is cut at three stacks.
+        debug_assert!(first.is_none() || self.stacks == 3);
         let (k, n_gpus) = share;
         let (q, w) = (self.n_aux, self.width);
         let (f, o, v, n_occ, n) = (
@@ -422,6 +474,8 @@ impl DressPhase {
         let mut rest = rest;
         let (mut bt, rest) = split_at_mut(&mut rest, w * sq);
         let mut rest = rest;
+        let (mut btx, rest) = split_at_mut(&mut rest, (self.stacks - 2) * w * sq);
+        let mut rest = rest;
         let (mut x, rest) = split_at_mut(&mut rest, sq);
         let mut rest = rest;
         let (mut g, rest) = split_at_mut(&mut rest, sq);
@@ -431,9 +485,10 @@ impl DressPhase {
         let active = o + v;
         let (mut down, mut laid) = split_at_mut(&mut rest, w * active * active + sq);
 
-        // 1 + t, row-major n × n; then 1 − t and the occupied projector,
-        // or along r1, R at r1's layout, o × v, and x's active columns,
-        // n × o, whose virtual rows are Rᵀ.
+        // 1 + t, row-major n × n; then 1 − t and the occupied projector;
+        // or, at first order, along r1 R at r1's layout, o × v, and x's
+        // active columns, n × o, whose virtual rows are Rᵀ, and the
+        // occupied projector.
         let mut host = staging;
         host[..3 * sq].fill(0.0);
         for p in 0..n {
@@ -444,8 +499,8 @@ impl DressPhase {
                 host[(n_occ + a) * n + f + i] = t1[a + v * i];
             }
         }
-        match r1 {
-            None => {
+        match (r1, first) {
+            (None, None) => {
                 for p in 0..n {
                     host[sq + p * n + p] = 1.0;
                 }
@@ -458,12 +513,17 @@ impl DressPhase {
                     host[2 * sq + p * n + p] = 1.0;
                 }
             }
-            Some(r1) => {
-                host[sq..][..o * v].copy_from_slice(r1);
-                for i in 0..o {
-                    for a in 0..v {
-                        host[sq + o * v + (n_occ + a) * o + i] = r1[a + v * i];
+            (r1, _) => {
+                if let Some(r1) = r1 {
+                    host[sq..][..o * v].copy_from_slice(r1);
+                    for i in 0..o {
+                        for a in 0..v {
+                            host[sq + o * v + (n_occ + a) * o + i] = r1[a + v * i];
+                        }
                     }
+                }
+                for p in 0..n_occ {
+                    host[2 * sq + p * n + p] = 1.0;
                 }
             }
         }
@@ -489,12 +549,32 @@ impl DressPhase {
             // virtual-by-active block.
             let t = part(&consts, n_occ * n + f, (v.max(1) - 1) * n + o);
             dress(gpu, m, (f, o, v), (&t, n), &b, &mut bt)?;
+            // Along a first-order store, its batch's rows up behind B's
+            // into the head of their dressed rows' room, unpacked into the
+            // undressed rows' and dressed by the same blocks.
+            let staging_up = match first {
+                None => staging_up,
+                Some(first) => {
+                    let mut host = staging_up.home()?;
+                    let packed = self.pack(first, q0, m, &mut host);
+                    let up = Ring::upload(
+                        gpu.stream(),
+                        ring,
+                        host,
+                        &mut part_mut(&mut btx, 0, packed),
+                        true,
+                    )?;
+                    self.unpack_batch(gpu, m, &part(&btx, 0, packed), &mut b)?;
+                    dress(gpu, m, (f, o, v), (&t, n), &b, &mut btx)?;
+                    up
+                }
+            };
             let batch = [m, n, n];
             // The slabs that come down, each its index in Dressed's
             // [oo, vo, ov, vv] and its pairs, none for a slab that does
             // not, laid in `down` in turn, and the share after them.
-            let (slabs, at) = match r1 {
-                None => {
+            let (slabs, at) = match (r1, first) {
+                (None, None) => {
                     // The four slabs' rows of the batch, aux-fastest: oo
                     // (i, k, Q), vo (i, a, Q), ov (i, a, Q) undressed, vv
                     // (a, c, Q).
@@ -573,72 +653,193 @@ impl DressPhase {
                     permute(gpu, 1.0, (&x, &square), 1.0, (&mut share_out, &square))?;
                     (slabs, at)
                 }
-                Some(_) => {
-                    let r = part(&consts, sq, o * v);
-                    let columns = part(&consts, sq + o * v, n * o);
-                    let rows = Block::whole(&[m, n, o]);
-                    // Y_Q,pj = Σ_b B̃_Q,pb R_j^b over every row p, into the
-                    // undressed rows' room, which no more is read.
-                    contract(
-                        gpu,
-                        1.0,
-                        "Qpr,rj->Qpj",
-                        (&bt, &Block::whole(&batch)),
-                        (&columns, &Block::whole(&[n, o])),
-                        0.0,
-                        (&mut b, &rows),
-                        &mut part_mut(&mut laid, 0, 0),
-                    )?;
+                _ => {
+                    let projector = part(&consts, 2 * sq, sq);
                     let (oo, vo) = (m * o * o, m * v * o);
-                    // B̃ˣ_oo = Y's active rows; B̃ˣ_vo = Y's virtual rows
-                    // less Σ_k R_k^a B̃_Q,ki.
-                    for (at, len, from) in [
-                        (0, oo, Block::of(&[m, n, o], &[0, f, 0], &[m, o, o])),
-                        (oo, vo, Block::of(&[m, n, o], &[0, n_occ, 0], &[m, v, o])),
-                    ] {
-                        let from = from.permuted(&[2, 1, 0]);
-                        let to = Block::whole(from.dims());
-                        permute(
+                    let ov = if first.is_some() { m * o * v } else { 0 };
+                    // The slabs in `down`: oo, vo, ov along B^x alone, vv
+                    // where it comes down, then the share; a device vv
+                    // past the share, up into the caller's copy at the end.
+                    let on_device = vv.is_some();
+                    let at = oo + vo + ov + if on_device { 0 } else { m * v * v };
+                    let vv_at = if on_device { at + sq } else { oo + vo + ov };
+                    let slabs = [
+                        (0, o * o),
+                        (1, v * o),
+                        (2, if first.is_some() { o * v } else { 0 }),
+                        (3, if on_device { 0 } else { v * v }),
+                    ];
+                    let into = Block::whole(&[v, v, m]);
+                    let whole = Block::whole(&batch);
+                    let sums = Block::whole(&[m]);
+                    // Along t1^x, onto what B^x wrote, or in its place.
+                    let beta = if first.is_some() { 1.0 } else { 0.0 };
+                    if first.is_some() {
+                        // 𝒯(B^x)'s four blocks, its ov block undressed, as
+                        // run_share lays B̃'s.
+                        for (from, at, len) in [
+                            (
+                                Block::of(&batch, &[0, f, f], &[m, o, o]).permuted(&[2, 1, 0]),
+                                0,
+                                oo,
+                            ),
+                            (
+                                Block::of(&batch, &[0, n_occ, f], &[m, v, o]).permuted(&[2, 1, 0]),
+                                oo,
+                                vo,
+                            ),
+                            (
+                                Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
+                                oo + vo,
+                                ov,
+                            ),
+                            (
+                                Block::of(&batch, &[0, n_occ, n_occ], &[m, v, v])
+                                    .permuted(&[1, 2, 0]),
+                                vv_at,
+                                m * v * v,
+                            ),
+                        ] {
+                            let to = Block::whole(from.dims());
+                            permute(
+                                gpu,
+                                1.0,
+                                (&btx, &from),
+                                0.0,
+                                (&mut part_mut(&mut down, at, len), &to),
+                            )?;
+                        }
+                        // The share along B^x: 2 Σ_Q (J̃_Q 𝒯(B^x)_Q +
+                        // J̃^x_Q B̃_Q) − Σ_Q (𝒯(B^x)_Q O B̃_Q + B̃_Q O
+                        // 𝒯(B^x)_Q).
+                        let mut share_out = part_mut(&mut down, at, sq);
+                        for (traced, scaled, beta) in [(&bt, &btx, 0.0), (&btx, &bt, 1.0)] {
+                            contract(
+                                gpu,
+                                1.0,
+                                "Qrs,rs->Q",
+                                (traced, &whole),
+                                (&projector, &square),
+                                0.0,
+                                (&mut j, &sums),
+                                &mut part_mut(&mut laid, 0, 0),
+                            )?;
+                            contract(
+                                gpu,
+                                2.0,
+                                "Q,Qpq->pq",
+                                (&j, &sums),
+                                (scaled, &whole),
+                                beta,
+                                (&mut share_out, &square),
+                                &mut part_mut(&mut laid, 0, 0),
+                            )?;
+                        }
+                        let left = Block::of(&batch, &[0, 0, 0], &[m, n, n_occ]);
+                        let right = Block::of(&batch, &[0, 0, 0], &[m, n_occ, n]);
+                        for (a, c) in [(&btx, &bt), (&bt, &btx)] {
+                            contract(
+                                gpu,
+                                -1.0,
+                                "Qpo,Qoq->pq",
+                                (a, &left),
+                                (c, &right),
+                                1.0,
+                                (&mut share_out, &square),
+                                &mut laid,
+                            )?;
+                        }
+                    }
+                    if r1.is_some() {
+                        let r = part(&consts, sq, o * v);
+                        let columns = part(&consts, sq + o * v, n * o);
+                        let rows = Block::whole(&[m, n, o]);
+                        // Y_Q,pj = Σ_b B̃_Q,pb R_j^b over every row p, into
+                        // the undressed rows' room, which no more is read.
+                        contract(
                             gpu,
                             1.0,
-                            (&b, &from),
+                            "Qpr,rj->Qpj",
+                            (&bt, &whole),
+                            (&columns, &Block::whole(&[n, o])),
                             0.0,
-                            (&mut part_mut(&mut down, at, len), &to),
+                            (&mut b, &rows),
+                            &mut part_mut(&mut laid, 0, 0),
+                        )?;
+                        // B̃ˣ_oo = Y's active rows; B̃ˣ_vo = Y's virtual
+                        // rows less Σ_k R_k^a B̃_Q,ki.
+                        for (at, len, from) in [
+                            (0, oo, Block::of(&[m, n, o], &[0, f, 0], &[m, o, o])),
+                            (oo, vo, Block::of(&[m, n, o], &[0, n_occ, 0], &[m, v, o])),
+                        ] {
+                            let from = from.permuted(&[2, 1, 0]);
+                            let to = Block::whole(from.dims());
+                            permute(
+                                gpu,
+                                1.0,
+                                (&b, &from),
+                                beta,
+                                (&mut part_mut(&mut down, at, len), &to),
+                            )?;
+                        }
+                        contract(
+                            gpu,
+                            -1.0,
+                            "ka,Qki->iaQ",
+                            (&r, &Block::whole(&[o, v])),
+                            (&bt, &Block::of(&batch, &[0, f, f], &[m, o, o])),
+                            1.0,
+                            (&mut part_mut(&mut down, oo, vo), &Block::whole(&[o, v, m])),
+                            &mut laid,
+                        )?;
+                        // B̃ˣ_vv = −Σ_k R_k^a B_Q,kb, B_ov undressed in B̃.
+                        contract(
+                            gpu,
+                            -1.0,
+                            "ak,kbQ->abQ",
+                            (&columns, &Block::of(&[n, o], &[n_occ, 0], &[v, o])),
+                            (
+                                &bt,
+                                &Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
+                            ),
+                            beta,
+                            (&mut part_mut(&mut down, vv_at, m * v * v), &into),
+                            &mut laid,
+                        )?;
+                        // The share: 2 Σ_Q J̃ˣ_Q B̃_Q, J̃ˣ_Q = Σ_kc B_Q,kc
+                        // R_k^c, less Σ_Q Σ_j Y_Q,pj B̃_Q,jq.
+                        let mut share_out = part_mut(&mut down, at, sq);
+                        contract(
+                            gpu,
+                            1.0,
+                            "Qkc,kc->Q",
+                            (&bt, &Block::of(&batch, &[0, f, n_occ], &[m, o, v])),
+                            (&r, &Block::whole(&[o, v])),
+                            0.0,
+                            (&mut j, &sums),
+                            &mut laid,
+                        )?;
+                        contract(
+                            gpu,
+                            2.0,
+                            "Q,Qpq->pq",
+                            (&j, &sums),
+                            (&bt, &whole),
+                            beta,
+                            (&mut share_out, &square),
+                            &mut part_mut(&mut laid, 0, 0),
+                        )?;
+                        contract(
+                            gpu,
+                            -1.0,
+                            "Qpj,Qjq->pq",
+                            (&b, &rows),
+                            (&bt, &Block::of(&batch, &[0, f, 0], &[m, o, n])),
+                            1.0,
+                            (&mut share_out, &square),
+                            &mut laid,
                         )?;
                     }
-                    contract(
-                        gpu,
-                        -1.0,
-                        "ka,Qki->iaQ",
-                        (&r, &Block::whole(&[o, v])),
-                        (&bt, &Block::of(&batch, &[0, f, f], &[m, o, o])),
-                        1.0,
-                        (&mut part_mut(&mut down, oo, vo), &Block::whole(&[o, v, m])),
-                        &mut laid,
-                    )?;
-                    // B̃ˣ_vv = −Σ_k R_k^a B_Q,kb, B_ov undressed in B̃, into
-                    // its slab, or past the share where it stays on the
-                    // device.
-                    let mut slabs = [(0, o * o), (1, v * o), (2, 0), (3, v * v)];
-                    if vv.is_some() {
-                        slabs[3].1 = 0;
-                    }
-                    let at = oo + vo + if vv.is_some() { 0 } else { m * v * v };
-                    let vv_at = if vv.is_some() { at + sq } else { oo + vo };
-                    let into = Block::whole(&[v, v, m]);
-                    contract(
-                        gpu,
-                        -1.0,
-                        "ak,kbQ->abQ",
-                        (&columns, &Block::of(&[n, o], &[n_occ, 0], &[v, o])),
-                        (
-                            &bt,
-                            &Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
-                        ),
-                        0.0,
-                        (&mut part_mut(&mut down, vv_at, m * v * v), &into),
-                        &mut laid,
-                    )?;
                     if let Some(vv) = vv.as_mut() {
                         let to = Block::of(&[v, v, q], &[0, 0, q0], &[v, v, m]);
                         permute(
@@ -649,40 +850,6 @@ impl DressPhase {
                             (vv, &to),
                         )?;
                     }
-                    // The share: 2 Σ_Q J̃ˣ_Q B̃_Q, J̃ˣ_Q = Σ_kc B_Q,kc R_k^c,
-                    // less Σ_Q Σ_j Y_Q,pj B̃_Q,jq.
-                    let mut share_out = part_mut(&mut down, at, sq);
-                    let sums = Block::whole(&[m]);
-                    contract(
-                        gpu,
-                        1.0,
-                        "Qkc,kc->Q",
-                        (&bt, &Block::of(&batch, &[0, f, n_occ], &[m, o, v])),
-                        (&r, &Block::whole(&[o, v])),
-                        0.0,
-                        (&mut j, &sums),
-                        &mut laid,
-                    )?;
-                    contract(
-                        gpu,
-                        2.0,
-                        "Q,Qpq->pq",
-                        (&j, &sums),
-                        (&bt, &Block::whole(&batch)),
-                        0.0,
-                        (&mut share_out, &square),
-                        &mut part_mut(&mut laid, 0, 0),
-                    )?;
-                    contract(
-                        gpu,
-                        -1.0,
-                        "Qpj,Qjq->pq",
-                        (&b, &rows),
-                        (&bt, &Block::of(&batch, &[0, f, 0], &[m, o, n])),
-                        1.0,
-                        (&mut share_out, &square),
-                        &mut laid,
-                    )?;
                     (slabs, at)
                 }
             };
@@ -770,7 +937,7 @@ impl DressPhase {
 
     /// A row's doubles in each of the store's three blocks: the occupied
     /// triangle, the vir-occ block and the virtual triangle.
-    fn packed_rows(&self) -> [usize; 3] {
+    pub(crate) fn packed_rows(&self) -> [usize; 3] {
         let (n_occ, v) = (self.n_occ(), self.n_vir);
         [n_occ * (n_occ + 1) / 2, v * n_occ, v * (v + 1) / 2]
     }
@@ -884,13 +1051,20 @@ impl DressPhase {
         "F̃ n_mo × n_mo, r1 n_act × n_vir, every batch's share and F̃ˣ n_mo × n_mo"
     )]
     pub fn first_order_fock(&self, fock: &[f64], r1: &[f64], shares: &[f64], out: &mut [f64]) {
+        out.fill(0.0);
+        self.add_commutator(fock, r1, out);
+        self.add_shares(shares, out);
+    }
+
+    /// `[F̃, x] = F̃ x − x F̃` added into `out`, `x` along `r1` as
+    /// [`first_order_fock`](DressPhase::first_order_fock)'s.
+    pub(crate) fn add_commutator(&self, fock: &[f64], r1: &[f64], out: &mut [f64]) {
         let (n, f, o, v) = (self.n_mo(), self.n_frz, self.n_act, self.n_vir);
         let n_occ = self.n_occ();
-        out.fill(0.0);
         // F̃ x: x's columns are the active occupied ones.
         for p in 0..n {
             for i in 0..o {
-                out[p * n + f + i] = (0..v)
+                out[p * n + f + i] += (0..v)
                     .map(|a| fock[p * n + n_occ + a] * r1[a + v * i])
                     .sum::<f64>();
             }
@@ -903,6 +1077,11 @@ impl DressPhase {
                     .sum::<f64>();
             }
         }
+    }
+
+    /// Every batch's share added into `out` in batch order.
+    pub(crate) fn add_shares(&self, shares: &[f64], out: &mut [f64]) {
+        let n = self.n_mo();
         for share in shares.chunks_exact(n * n) {
             for (x, s) in out.iter_mut().zip(share) {
                 *x += s;
