@@ -40,7 +40,8 @@ pub(super) fn group_mut<const G: usize>(out: &mut CubicOutput) -> &mut [f64] {
 /// L as `3 n_atom` rows of a value a mode in Da^(−1/2), `phi` and
 /// `phi_cm`, each `n_modes` nested thrice, and `units`), and under
 /// `[cubic] terms` `terms`, each group's Frobenius norm, for E3, E2 and
-/// E1 `df_cubic`'s Coulomb and exchange parts' too.
+/// E1 of the SCF's `df_cubic`'s Coulomb and exchange parts' too; beside
+/// `[casscf]`, `root`.
 pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     let x = 3 * shared.dims.n_atom;
     let m = out.n_modes;
@@ -83,12 +84,15 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
             .enumerate()
         {
             let mut term = json!({ "norm": group.iter().map(|e| e * e).sum::<f64>().sqrt() });
-            if let Some([coulomb, exchange]) = out.parts.get(g) {
+            if let Some([coulomb, exchange]) = out.parts.as_ref().and_then(|p| p.get(g)) {
                 (term["coulomb"], term["exchange"]) = (json!(coulomb), json!(exchange));
             }
             terms.insert((*name).to_owned(), term);
         }
         record["terms"] = terms.into();
+    }
+    if let Some(root) = out.root {
+        record["root"] = json!(root);
     }
     record
 }

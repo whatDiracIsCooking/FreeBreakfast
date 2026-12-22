@@ -336,8 +336,9 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
     );
     // The flat property tables by the run's method: the property's row of
     // that method (`docs/derivatives.md`, "One registry row an
-    // instantiation"), else of the method it is `over`; `None` for a
-    // property the method does not implement, refused
+    // instantiation"), else of the method it is `over` but for the cubic,
+    // which NEVPT2's Hessian does not take (`docs/casscf_cubic.md`, "Out of
+    // scope"); `None` for a property the method does not implement, refused
     // naming the methods that do, read from the same (`docs/derivatives.md`,
     // "The refusal").
     let target = |table: &str, method: &str| {
@@ -346,7 +347,8 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
                 r.kind == StepKind::Property && r.table == table && r.method == Some(method)
             })
         };
-        of(method).or_else(|| registry::over(method).and_then(of))
+        let over = registry::over(method).filter(|_| table != <Cubic<Scf> as Entry>::TABLE);
+        of(method).or_else(|| over.and_then(of))
     };
     let properties = [
         (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),

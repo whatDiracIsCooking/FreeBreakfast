@@ -66,6 +66,7 @@ and one file set ([`step.md`](step.md), "Targets and intermediates"):
 | `Hessian<M>` | `hessian` | The sum, the property's target |
 | `Multipoles<M>` | `multipoles` | The moments of the method's density |
 | `Nac<M>` | `nac` | The nonadiabatic coupling, the property's target |
+| `DfCubic<M>` | `df_cubic` | The cubic's fitted terms, `EriManager::cubic` |
 | `Cubic<M>` | `cubic` | The cubic force constants, the property's target |
 
 - **A blanket impl where the body is one, an impl a method where it is
@@ -96,9 +97,10 @@ and one file set ([`step.md`](step.md), "Targets and intermediates"):
   The unit structs, the property steps and the hooks are `fb-steps`',
   which holds every step; a method crate names no step
   ([`step.md`](step.md), "The step's side and the method crate's").
-- **`Cubic<M>` has one impl, `Cubic<Scf>`.** It is generic so that
-  `[cubic]` under MP2 is refused as every missing property is ("The
-  refusal", below). `Nac<M>` is declared because two methods implement
+- **`Cubic<M>` and `DfCubic<M>` have two impls each, the SCF's and the
+  CASSCF's** ([`casscf_cubic.md`](casscf_cubic.md), "Steps"). They are
+  generic so that `[cubic]` under MP2 is refused as every missing
+  property is ("The refusal", below). `Nac<M>` is declared because two methods implement
   it, `Nac<Casscf>` and `Nac<Nevpt2>` (decided 2026-12-13, replacing "not
   declared until something implements it").
 
@@ -117,7 +119,7 @@ every method), and the report and `of` look a row up the same way; with
 no method table the SCF's (`densities` and
 `one_electron_gradient` under the SCF, MP2 and CCSD). A run of NEVPT2,
 which has no gradient rows of its own, takes the CASSCF's
-(`registry::over`).
+(`registry::over`), but for the cubic, whose NEVPT2 form is out of scope.
 
 **The run's method picks the row.** A flat property table requests the
 instantiation of the run's method, which replaces the `match` on the
@@ -153,7 +155,7 @@ shape:** the table, the method, and the methods that implement it, at
 the table's line, `InvalidConfig`:
 
 ```text
-config:<line>: [cubic]: mp2 has no third derivative (implemented by: scf)
+config:<line>: [cubic]: mp2 has no third derivative (implemented by: scf, casscf)
 ```
 
 **A reference the property does not support is the same shape with the
@@ -267,7 +269,7 @@ step is").
 | Group N − 1 | order-(N − 1) derivatives × the contract at first order, the fit's response included | a shared batch loop over the method's first-order function | MP2's `mp2_hessian_amplitudes`; the SCF's are the cross terms and stage 4's products | E2: the explicit pass at first-order weights |
 | Groups N − 2 to 1 | derivatives × products of first-order quantities, never formed | shared manager calls taking the weights factored | none at second order | E1: `three_center_walk`, `jk_derivative_first_order` |
 | Group 0 | no derivative integral | the method's own term | the SCF's stage 4, `response_hessian`; `mp2_hessian_response` | E0, in `cubic_response` |
-| Sum | the terms, the symmetrized form, the sum rule, the harmonic analysis, the files | shared, over a list of named terms | `Hessian<M>` | `Cubic<Scf>` |
+| Sum | the terms, the symmetrized form, the sum rule, the harmonic analysis, the files | shared, over a list of named terms | `Hessian<M>` | `Cubic<Scf>`, `Cubic<Casscf>` |
 
 **What a method implements:** the contract at zeroth order, on the bus;
 the contract at first order, a function over a batch of perturbations,
@@ -328,7 +330,10 @@ fixed `Reads` on the SCF's steps and their bodies move to `fb-scf`, and
 its first-order contract, `EriManager::cubic_first_order`, stays in the
 manager: its body is the manager's own transforms and fit, in
 closed-shell terms, and lifting it would need public manager calls for a
-contract no second method fills. `Cubic<Scf>` is its target.
+contract no second method fills. `Cubic<Scf>` is its target. The
+CASSCF's cubic is three steps of its own, `DfCubic<Casscf>`,
+`casscf_cubic_response` and `Cubic<Casscf>`, after its Hessian's
+([`casscf_cubic.md`](casscf_cubic.md), "Steps").
 
 ## What a method implements with its own body
 
@@ -341,6 +346,6 @@ contract no second method fills. `Cubic<Scf>` is its target.
 | `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | none | own: `DfHessian<Casscf>`, the walk and E_xy's pieces past the hook; `Hessian<Casscf>`, the root, the weights, a state average's z, the dynamic weights' mix and the CP record in place of `cphf` | as the CASSCF, reading the NEVPT2 Hessian's own steps: `Hessian<Casscf>` behind `nevpt2_response`, NEVPT2's sum and record |
 | `Multipoles<M>` | own | own | none | none | none |
 | `Nac<M>` | none | none | none | own | own: the QD coupling |
-| `Cubic<M>` | own | none | none | none | none |
+| `DfCubic<M>`, `Cubic<M>` | own | none | none | own: k = 3 at the root's density; the four groups' sum at the root, its record's `root` | none |
 
 A "none" is the refusal's ("The refusal", above).

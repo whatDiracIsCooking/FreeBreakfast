@@ -1,0 +1,39 @@
+# The analytic cubic force constants of water's state-specific DF-CASSCF
+# in 6-31G, CAS(4,4) over the two lone pairs and the two O-H antibonding
+# orbitals, over the DF-RHF's own fit in cc-pVDZ-JKFIT: the third nuclear
+# derivative of the root's energy, Cartesian and in the Hessian's normal
+# modes. Writes the SCF's files, casscf.toml's and casscf_hessian.toml's,
+# then cubic.npy ((3 n_atom)^3, hartree/bohr^3, exactly symmetric, the xyz
+# file's atom order) and cubic.json (the root, its asymmetry, its sum
+# rule's residual and the normal-mode constants with their units), beside
+# budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file; RHF orbitals, a singlet only
+
+[basis]
+name = "6-31g"
+
+[eri]                  # required: the cubic reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method, one root: a state average's cubic is refused until it is built
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol_grad = 1e-9   # the cubic is first order in |g|: tighten it past the default 1e-6
+response_tolerance = 1e-10  # default 1e-10: every CP column's unreduced residual, the cubic first order in it
+
+[df_cubic]             # load: read the group k = 3, casscf_df_cubic_e3.npy, from the input; write: it, off by default
+load = false
+write = false
+
+[casscf_cubic_response] # load: read the groups k = 2, 1 and 0, casscf_cubic_response_e2.npy .. _e0.npy, from the input; write: them, off by default
+load = false
+write = false
+
+[cubic]                # requests the CASSCF's cubic: the chain to the CASSCF, the Hessian's steps, then df_cubic, casscf_cubic_response and cubic
+root = 0               # default 0: the root whose cubic is asked for, a [hessian] or [gradient] root beside it the same
+terms = true           # default false: cubic.json holds each group's norm and cubic_e3.npy .. cubic_e0.npy hold the groups
+load = false           # load: read cubic.npy and cubic.json from the input in place of the work (beside terms = false alone)
+write = true           # write them, on by default
