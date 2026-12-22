@@ -80,7 +80,7 @@ fn water(devices: Vec<i32>) -> fb_steps::Run {
 const THREADS: usize = 2;
 const HOST_THREADS: usize = 3;
 /// The collectives library's service threads per rank while the clique
-/// lives (NCCL 2.32.6).
+/// lives (NCCL 2.32.6, on two ranks and on four).
 const PER_RANK: usize = 2;
 /// The library's threads that outlive the clique, kept for the process.
 const KEPT: usize = 1;

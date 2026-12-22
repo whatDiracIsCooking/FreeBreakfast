@@ -147,7 +147,8 @@ pub use fan_out::fan_out;
 /// `log` edge for its scopes.
 pub use log::Level;
 /// rustflow's executor, the one both modes run on: one per process, its
-/// thread count fixed at init from the config. Re-exported so that no
+/// thread count fixed at init from the config, its stealing moving which
+/// worker runs a step, never the GPUs it runs on. Re-exported so that no
 /// member but this one names rustflow (`docs/programming_model.md`, "CPU
 /// workers").
 pub use rustflow::Executor;

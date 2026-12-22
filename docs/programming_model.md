@@ -237,133 +237,59 @@ Every other word is defined where it lives: a step's in
 ## CPU workers
 
 A run's threads are few and fixed, and that is enforced rather than hoped
-for, because the place a thread count gets out of hand is never the one that
-was designed. The step DAG runs on rustflow's executor; the host integrals
-run on one rayon pool; an all-GPU step's inner work runs on `fan_out`'s
-scoped threads. No step opens a pool or a thread of its own.
+for: the step DAG runs on rustflow's executor, the host integrals on one
+rayon pool, and an all-GPU step's inner work on `fan_out`'s scoped
+threads. No step opens a pool or a thread of its own.
 
-**The host integrals run on rayon, and nothing else does.** The one-electron
-matrices S, T and V and the density-fitting metric (P|Q) are built on the
-host, not on a card ("The MainBus and its steps", above): each is a loop over shell pairs, one
-rayon task per center writing a disjoint run of rows of a packed triangle.
-They run on rayon's threads, called from inside one step, a second pool
-beside the executor with a thread count of its own. Stealing there moves
-no work between steps: the rayon tasks start and finish inside one step's
-`compute`, and each integral's
-`the_thread_count_does_not_change_a_bit` holds the triangle bitwise the same
-on one thread as on eight. One crate may name rayon, `fb-integrals-host`
-under `integrals/`, and it splits the work in two. Its `pool` module
-starts the threads: it holds `HostPool`. Its integral modules, `s_overlap`,
-`t_kinetic`, `v_potential_en` and `df_metric`, only submit tasks, which
-run on whichever pool they are called in, and none of them names the pool.
-The crate links no library. A crate above it reaches rayon only through
-it, never by an edge of its own, and no member depends on any other pool
-crate but `fb-core-gpu` on rustflow (below). The integrals need the FMA
-target feature, and so does the Boys function the metric and V call; the
-crate refuses a build without it, and the workspace's
-`.cargo/config.toml` sets it for every member, so a dependent built from
-the repository root gets it. The pool is one `fb_integrals_host::pool::HostPool`, its
-threads named `host-integrals-<i>`, which `fb-steps` ("The MainBus and
-its steps") starts in setup with `[resources] host_compute_threads` threads: by
-default the host's `available_parallelism` less `host_task_threads`,
-floored at one, and 0 refused. Every host integral call
-from a step runs inside its `install`, so rayon's global pool is never
-built, and the pool's threads are joined when the bus drops. A run's
-threads are then the executor's and the pool's beside the main thread,
-which `steps/tests/steps_threads.rs` counts exactly after a device-free
-run and again after the plan drops. Each integral writes its triangle into a
-caller's slice (`overlap_into` and its kin), so a host step builds it in its
-pinned staging and its `compute` allocates nothing of its size
-([`memory.md`](memory.md), "The budget").
-
-**The executor, and its fan-out.** The step DAG runs on rustflow's
-`Executor` ("Steps on rustflow"): one per process, its thread count fixed at init from the config,
-a work-stealing scheduler whose stealing moves which thread runs a step,
-never where it runs, since a step's GPUs are fixed before budget mode,
-and `[resources] host_task_threads + G` workers wide, G the run's GPUs.
-rustflow brings `crossbeam-deque`, the second exception to "no pool crate", after rayon: `fb-core-gpu` is the one member that names rustflow, and its `flow`
-module re-exports `Executor`, so a crate above it reaches the executor only
-through it. A device sync blocks the worker it runs on, so each GPU's
-waiting step has a worker of the G beside the host tasks'
-`host_task_threads`: a handful of threads. A step parked on a lock's
-semaphore holds no worker ("Steps on rustflow"). An all-GPU
-step's inner work across its GPUs is `fb_core_gpu::flow::fan_out`: one scoped
-thread per GPU for the length of the fan-out, each making its device
-current, joined before it returns, run inline for one GPU. Its threads block their
-worker without corunning, which is safe under the semaphores, and they
-stay scoped threads: no step's inner work is a graph of the executor, and
-no step waits by corun ([`step.md`](step.md), "The wrapper and the
-locks"). It is the one
-place a step spawns, and the host integrals' rayon pool, called from a
-step, is the other pool beside the executor. Outside the layer, the host-only
-stamp generator `tools/stamps` runs each element's serial atomic SCF on scoped
-threads of its own in its `compute`, as many as the CPU affinity allows,
-joined before it returns: it has no executor, and no pool crate may serve
-it.
-
-**What is tested.** A run's threads are counted, which is the one check that
-catches what a lint cannot see: a linked host library opening a pool of its
-own at load, as a host BLAS does. One library's threads are known and
-left alone: on a run with a clique ("The EriManager") the collectives
-library keeps two service threads of its own per rank while the clique
-lives, and one more that outlives it, kept for the process however many
-cliques it makes (NCCL 2.32.6, on two ranks and on four); a run on one
-GPU, and a device-free one, has none. `steps/tests/clique_threads.rs`
-counts them exactly, a tier 5 case: water's run over every visible
-device holds the executor's threads, the pool's and two per rank beside
-the baseline and the kept one, twice, and after each run the kept one
-alone. A HIP build links one, ROCm's host
-OpenBLAS, through hipSOLVER: its load-time constructor starts one thread per
-core before `main`, and no call of the tree runs on it. So the steps'
-setup, before it starts a thread of its own, sets it to one thread
-and joins that pool (`fb_core_gpu::device::single_thread_host_blas`, which finds
-OpenBLAS's controls by name in the loaded objects and does nothing on a
-build without one), and `steps/tests/steps_threads.rs`, which reads the `Threads:` line of
-`/proc/self/status` after a device-free run, counts exactly the main
-thread, the executor's and the pool's, and the main thread alone after the
-plan drops, which is what notices when that slips.
+- **The host integrals run on rayon, and nothing else does.** One crate
+  names rayon, `fb-integrals-host`: its `pool` module starts the threads,
+  `fb_integrals_host::pool::HostPool`, which `fb-steps` starts in setup
+  (`ResourcesTable::host_compute_threads`) and every host step calls
+  inside (`Shared::host_pool`); its integral modules only submit tasks,
+  each bitwise the same on any thread count. The crate needs the FMA
+  target feature, which `.cargo/config.toml` sets for every member and
+  its root refuses a build without. A host step writes its triangle into
+  its pinned staging (`overlap_into` and its kin), so its `compute`
+  allocates nothing of its size ([`memory.md`](memory.md), "The budget").
+- **The executor, and its fan-out.** One `fb_core_gpu::flow::Executor` per
+  process, `host_task_threads` workers wide and one more per GPU, since a
+  device sync blocks its worker (`fb_steps::run`); `fb-core-gpu` is the
+  one member that names rustflow. An all-GPU step's inner work is
+  `fb_core_gpu::flow::fan_out`, the one place a step spawns, and no
+  step's inner work is a graph of the executor ([`step.md`](step.md),
+  "The wrapper and the locks"). Outside the layer, the stamp generator
+  `tools/stamps`, which has no executor, runs its atomic SCFs on scoped
+  threads of its own (its `compute`).
+- **What is tested.** A run's threads are counted, which catches what a
+  lint cannot, a linked library's own threads: `steps/tests/steps_threads.rs`
+  a device-free run, a HIP build's host OpenBLAS pool joined in setup
+  (`fb_core_gpu::device::single_thread_host_blas`), and
+  `steps/tests/clique_threads.rs` a run with a clique, beside the
+  collectives library's service threads.
 
 ## Capabilities are enforced by lints
 
 Three things a step may not do are each held by named code: allocating is
 a `Budget`'s, in `mem_budget` ([`memory.md`](memory.md), "The budget"),
-spawning is `fb_core_gpu::flow`'s, and `unsafe` is a listed few crates'. Each is
-a lint, in the manifest's `[lints]` table that
-[`documentation.md`](documentation.md) ("Code: rustdoc") already uses for
-`missing_docs` or at a crate's root, so a violation is a build failure in every invocation, the
-gates and an editor alike, and not a convention a review has to remember.
+spawning is `fb_core_gpu::flow`'s, and `unsafe` is a listed few crates'.
+Each is a lint, in `Cargo.toml`'s `[workspace.lints]` or at a crate's
+root, so a violation is a build failure in every invocation, the gates
+and an editor alike, and not a convention a review has to remember.
 
-**Spawning.** `std::thread` cannot be removed from the standard library, but
-clippy's `disallowed_methods` makes calling it a compile error everywhere but
-the modules with the `allow`:
-
-```toml
-# clippy.toml
-disallowed-methods = [
-  { path = "std::thread::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::scope", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::Builder::spawn", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-  { path = "std::thread::Builder::spawn_scoped", reason = "workers belong to rustflow's executor (core::flow), or to an all-GPU step's fan-out (core::flow::fan_out)" },
-]
-```
-
-The allow is one module, `core::flow`'s `fan_out`, an all-GPU step's one
-scoped thread per GPU ("CPU workers"), beside `fb-integrals-host`'s
-`HostPool::new`, which starts the host integrals' threads once per run, and
-the stamp generator `tools/stamps`' `compute`, which has no executor. rustflow's executor spawns its own
-workers, out of clippy's sight, which is why the manifest holds it. The
-manifest does the rest: rayon is a dependency of `fb-integrals-host`
-alone, rustflow of `fb-core-gpu` alone ("CPU workers"), tokio and
-every other pool crate of none, and a pool crate arriving later is a
-`Cargo.toml` diff a review sees.
+**Spawning.** `clippy.toml`'s `disallowed-methods` bans `std::thread`'s
+spawns everywhere but the items that allow them: `fan_out` ("CPU
+workers"), `HostPool::new`, and `tools/stamps`' `compute`. rustflow's
+executor spawns its own workers, out of clippy's sight, so the manifest
+holds the pool crates: rayon is `fb-integrals-host`'s alone, rustflow
+`fb-core-gpu`'s, and no member reaches another
+(`doc_check/tests/thread_pools.rs`).
 
 **`unsafe`.** The rebuild's `unsafe` is the FFI into `wwr-sys` and the
-kernel libraries, and the code that wraps it. `unsafe_code` is rustc's own
-lint, and `forbid` is the level that cannot be allowed back, so it is set
-per crate: a crate on the list below leaves it at its default, and every
-other crate forbids it with `#![forbid(unsafe_code)]` at its root. That is
-an attribute rather than a manifest line because Cargo refuses a member that
-inherits `[workspace.lints]` and adds a `[lints.rust]` table of its own.
+kernel libraries, and the code that wraps it. A crate on the list below
+leaves rustc's `unsafe_code` at its default, and every other crate forbids
+it with `#![forbid(unsafe_code)]` at its root, an attribute because Cargo
+refuses a member that inherits `[workspace.lints]` and adds a
+`[lints.rust]` table of its own.
 
 An entry names a whole crate by its package name, or one top-level module
 of a crate as `package::module`. A crate with a listed module does not
@@ -371,112 +297,32 @@ forbid `unsafe_code` at its root, since a module cannot allow back what
 its root forbids; instead every other top-level module of it
 (`src/<module>.rs` or `src/<module>/mod.rs`) carries
 `#![forbid(unsafe_code)]` on a line of its own, and no source of the crate
-outside its listed modules, the root included, holds `unsafe`. So `unsafe`
-need not keep a crate of its own: a crate holding it may become a module
-of a neighbour ([`testing.md`](testing.md), "Selection: the workspace
-graph is the selection graph"), and the rest of the merged crate still
-forbids it. The list is in two tiers:
+outside its listed modules, the root included, holds `unsafe`. So a crate
+holding `unsafe` may become a module of a neighbour
+([`testing.md`](testing.md), "Selection: the workspace graph is the
+selection graph"). The list is in two tiers:
 
 - **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`, `fb-core-gpu::bindings`.
 - **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes::bindings`, `fb-recipes::launch`, `fb-mp2::bindings`, `fb-mp2::launch`, `fb-ci::bindings`, `fb-ci::launch`, `fb-cc::bindings`, `fb-cc::launch`.
 
-The core modules hold the wrappers: `fb_core_gpu::device` over the `wwr-sys`
-runtime, BLAS, dense-solver and collectives bindings, with the `unsafe impl Send` of the
-handles a step carries between workers (`Stream` and `Event`, `Sync` as
-well, on the runtime's thread safety; `GpuResources`, `Send` but never
-`Sync`, since the libraries allow a handle on any thread one call at a
-time); `fb_core_gpu::budget` over the raw allocations, with the slices' and
-leases' marker impls; `fb_core_gpu::bindings`, the generated `extern "C"`
-declarations of the runtime's own kernel library, `libfb_core_kernels.so`,
-which `device` calls ([`gpu_layer.md`](gpu_layer.md), "The runtime"); and
-the two `libc` calls in `fb_core::log`. Each impl
-states its argument beside it. The binding crates declare a kernel
-library's `extern "C"` functions, check its version at load, and wrap its
-launches safely beside the bindings, over `fb_core_gpu::device`'s stream and
-slices, each call uploading the indices its kernel trusts itself; the
-recipes' are `fb-recipes`' `launch` module, functions over the guard
-beside its generated `bindings`, the crate's two modules that hold
-`unsafe` ([`gpu_layer.md`](gpu_layer.md), "The runtime"); the DIIS
-solves' launches are a submodule of it, `launch::diis`, and the cursor
-and ring over them, `fb_recipes::diis`, forbid `unsafe` as every other
-top-level module does; the permute-add's launch is `launch::einsum`, and
-the block and the contraction over it, `fb_recipes::einsum`, forbid it
-too. `fb-mp2` is laid out the same way over
-`libfb_mp2_kernels.so`: its generated `bindings` and its `launch`, the
-pair energies' safe call, hold `unsafe`, and the pair phase's block walk
-over them forbids it; and `fb-ci` over `libfb_ci_kernels.so`, its
-generated `bindings` and its `launch`, one submodule a kernel family,
-holding `unsafe`, and its `strings` and `sigma` forbidding it; and
-`fb-cc` over `libfb_cc_kernels.so`, its generated `bindings` and its
-`launch`, the unpack's and the dressing's safe calls, holding `unsafe`,
-and its `ccsd` forbidding it. There
-was a third tier, the method crates, whose `unsafe` was a direct call into
-their kernels' launchers, the BLAS or the solver; each such call has moved
-into a safe wrapper in the core and binding crates, and a method crate that
-needs a new one adds it there rather than joining the list.
-`fb-doc-check`'s `tests/unsafe_code.rs` reads this list: a crate root that
-neither forbids `unsafe_code` nor is listed fails it, and so does a listed
-crate or module with no `unsafe` left, so the list only shrinks. In a
-crate with a listed module it also fails a sibling top-level module that
-lacks the forbid and `unsafe` anywhere outside the listed modules.
+What each listed crate or module holds is its crate's doc. A method crate
+that needs a new library call adds a safe wrapper in a core or binding
+crate rather than joining the list. `doc_check/tests/unsafe_code.rs`
+reads the list, and fails a listed crate or module with no `unsafe` left,
+so the list only shrinks.
 
-Where `unsafe` is
-allowed, clippy's `undocumented_unsafe_blocks` requires a `// SAFETY:`
-comment on every block, which turns the comment the crate already writes into
-a rule and names the blocks that lack one, and
-`multiple_unsafe_ops_per_block` keeps each block to one operation so the
-comment justifies exactly one thing. Miri covers what a lint cannot,
-where it can run: the weekly's Miri leg interprets the link-free crates'
-tests and `fb-core-gpu`'s budget's host-only cases where they are, so it
-reaches the budget's `unsafe` but not `device`'s, nor `fb_core::log`'s
-`atexit`, a foreign call Miri cannot
-make, which is compiled out under Miri; it does reach the logger's
-`gettid`, through the cases that install the logger
-([`testing.md`](testing.md), "Sanitizers"). The budget is not split out
-of `fb-core-gpu` into a link-free crate for Miri (decided 2026-12-03,
-#2448): `RawBuf` holds the device, pinned and host arms in one type and
-the buffers implement `device`'s slice traits, so the seam is not clean,
-and Miri never links, so it runs the budget's host-only cases in the
-crate that links.
+Where `unsafe` is allowed, clippy's `undocumented_unsafe_blocks` requires
+a `// SAFETY:` comment on every block, and `multiple_unsafe_ops_per_block`
+keeps each block to one operation. Miri covers what a lint cannot, where
+it can run ([`testing.md`](testing.md), "Sanitizers").
 
-A library call reaches the crates above `core` through a safe wrapper, not
-`wwr-sys`: `fb_core_gpu::device::GpuResources`' `gemm`, `dgmm` and `syevd`,
-reached through the GPU's `Mutex` guard, take their operands as
-`DeviceSlice`s (device memory with its length, which the budget's buffers
-and leases implement) and check each extent against them in every build
-(syevd's work against the solver's own query), `Stream::zero` zeroes
-one on a stream, and `fb_core_gpu::device::reduce` sums every GPU's slice
-onto one GPU through the collectives library, each length and the
-clique's wholeness an always-on contract. A kernel library's launch is wrapped the same way in its
-binding crate, beside the generated bindings: `fb-integrals-sys`'s
-`mmd_records`, `three_center_spherical_class`,
-`three_center_gradient_class`, `packed_gather` and `unpack_lower` take
-`fb_core_gpu::device`'s slices, assert every length, check every index their
-kernel follows on the host and upload it themselves (`packed_gather`'s
-through the `GatherTables` that `gather_tables` checks and uploads), and map the launch
-status through `fb_core_gpu::device::launch_status`; the recipes' launches are
-`fb-recipes`' functions over the guard, on the same terms. The handle workspace, which
-the library keeps beyond any borrow, is handed over by value instead: the
-final node allocates it and `GpuResources::bind_workspace` owns it until
-the handles are destroyed ([`gpu_layer.md`](gpu_layer.md), "The
-runtime"). Every crate above the core and binding crates has nothing left
-to call raw and forbids `unsafe`: `fb-steps` and `fb-integrals-host`
-among them.
-
-```toml
-[workspace.lints.clippy]            # every member: [lints] workspace = true
-disallowed_methods = "deny"
-undocumented_unsafe_blocks = "deny"
-multiple_unsafe_ops_per_block = "deny"
-missing_panics_doc = "deny"
-```
-
-All four are on. `missing_panics_doc` holds part of the other half of
-the `unsafe` rule: the length an `unsafe` call trusts is checked in every
-build, and where that check is a body `assert!` the lint fails a public
-function whose doc has no `# Panics` naming it. It does not see a
-`#[requires]`, which rustdoc renders in `§ Contracts` instead
-([`testing.md`](testing.md), "Contracts are part of the spec").
+A library call reaches the crates above `core` through a safe wrapper,
+not `wwr-sys` ([`gpu_layer.md`](gpu_layer.md), "The safe wrapper", "The
+runtime"), so every crate above the core and binding crates forbids
+`unsafe`. The clippy lints are in `Cargo.toml`'s
+`[workspace.lints.clippy]`; `missing_panics_doc` among them holds part of
+the always-on half of the `unsafe` rule ([`testing.md`](testing.md),
+"Contracts are part of the spec").
 
 ## Reproducibility across placements
 
