@@ -5,4 +5,5 @@
 //! [`model`]. The working equations are in `note.md`.
 
 pub mod electronic;
+pub mod gaussian;
 pub mod model;
