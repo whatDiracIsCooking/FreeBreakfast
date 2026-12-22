@@ -43,6 +43,17 @@ pub(super) fn passes(config: &Config) -> usize {
     }
 }
 
+/// The coupling's passes after the state's, the QD-NEVPT2 coupling's
+/// where `[gradient]` is beside it ([`passes`] past its first), whose D
+/// and W `densities` carries for `one_electron_gradient`'s one sweep; none
+/// in every other plan.
+pub(in crate::steps) fn after_state(config: &Config) -> usize {
+    match coupling_states(config) {
+        Some(_) if solves_state(config) => passes(config) - 1,
+        _ => 0,
+    }
+}
+
 /// What [`prelude`] leaves on gpu0 for a pass: the inactive and
 /// generalized Fock matrices, ppaa and papa, and the root's γ and Γ.
 pub(in crate::steps) struct Prelude<'l> {

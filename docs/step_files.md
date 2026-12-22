@@ -159,7 +159,7 @@ and fields.
 | `stability` | `stability.json` | yes | none | `scf/stability/record.rs`, its `Record` |
 | `multipoles` | `multipoles.json`; with `[multipoles] moment_matrices` also `moment_matrices.npy` | yes | C (`moment_matrices.npy`) | `multipoles.rs`, `multipoles/record.rs` |
 | `densities` | `density.npy`, `energy_weighted_density.npy` | no | Fortran | `densities.rs` |
-| `one_electron_gradient` | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy` | no | C | `one_electron_gradient.rs` |
+| `one_electron_gradient` | `kinetic_gradient.npy`, `potential_gradient.npy`, `overlap_gradient.npy`, `nuclear_repulsion_gradient.npy`; beside the QD-NEVPT2 coupling also `coupling_one_electron_gradient.npy` | no | C | `one_electron_gradient.rs` |
 | `df_gradient` | `df_gradient.json`, `three_center_gradient.npy`, `metric_weight.npy`, `fitted_pairs.npy` | no | C (`three_center_gradient.npy`); Fortran (`metric_weight.npy`, `fitted_pairs.npy`) | `gradient/df.rs` |
 | `gradient` | `gradient.json`, `gradient.npy` | yes | C | `gradient/mod.rs`, its `Record` |
 | `one_electron_hessian` | `kinetic_hessian.npy`, `potential_hessian.npy`, `overlap_hessian.npy`, `nuclear_repulsion_hessian.npy` | no | C | `one_electron_hessian.rs` |

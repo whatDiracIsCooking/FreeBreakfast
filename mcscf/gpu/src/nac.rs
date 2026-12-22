@@ -296,17 +296,23 @@ pub fn numerator(
     pass: (&[f64], &[f64], &[f64], &[f64]),
     numerator: &mut [f64],
 ) {
-    numerators(sets, &[pass], numerator);
+    numerators(sets, &[pass], None, numerator);
 }
 
 /// [`numerator`] at each of `passes` into its row of `into`, `n_atom × 3`
-/// a pass in their order, the one-electron terms in one sweep of each
-/// integral's derivatives for every pass
-/// (`df_gradient::one_electron_sweep`). The integrals' rayon tasks run in
-/// the pool this is called in.
+/// a pass in their order. With `one_electron` each pass's kinetic,
+/// potential and overlap terms are the caller's, as
+/// `df_gradient::one_electron_sweep` gives them; without, one sweep of
+/// each integral's derivatives for every pass computes them. The
+/// integrals' rayon tasks run in the pool this is called in.
 #[debug_requires(
     passes.iter().all(|p| Some(into.len()) == p.3.len().checked_mul(passes.len())),
     "a row of n_atom × 3 a pass, as its three-center term"
+)]
+#[debug_requires(
+    one_electron.is_none_or(|t| t.len() == passes.len()
+        && t.iter().flatten().all(|x| x.len() * passes.len() == into.len())),
+    "three one-electron terms a pass, each n_atom × 3"
 )]
 #[allow(
     clippy::type_complexity,
@@ -315,15 +321,22 @@ pub fn numerator(
 pub fn numerators(
     (basis, aux, molecule): (&BasisSet, &BasisSet, &Molecule),
     passes: &[(&[f64], &[f64], &[f64], &[f64])],
+    one_electron: Option<&[[&[f64]; 3]]>,
     into: &mut [f64],
 ) {
     let Some(len) = passes.first().map(|pass| pass.3.len()) else {
         return;
     };
-    let densities: Vec<_> = passes.iter().map(|&(d, w, _, _)| (d, w)).collect();
-    let terms = df_gradient::one_electron_sweep(basis, molecule, &densities);
-    for ((&(_, _, w_pq, three_center), [kinetic, potential, overlap, _]), numerator) in
-        passes.iter().zip(&terms).zip(into.chunks_exact_mut(len))
+    let swept = one_electron.is_none().then(|| {
+        let densities: Vec<_> = passes.iter().map(|&(d, w, _, _)| (d, w)).collect();
+        df_gradient::one_electron_sweep(basis, molecule, &densities)
+    });
+    let owned: Vec<[&[f64]; 3]> = (swept.iter().flatten())
+        .map(|[kinetic, potential, overlap, _]| [&kinetic[..], &potential[..], &overlap[..]])
+        .collect();
+    let terms = one_electron.unwrap_or(&owned);
+    for ((&(_, _, w_pq, three_center), &[kinetic, potential, overlap]), numerator) in
+        passes.iter().zip(terms).zip(into.chunks_exact_mut(len))
     {
         let two_electron = df_gradient::two_electron_term(aux, None, three_center, w_pq);
         df_gradient::sum(

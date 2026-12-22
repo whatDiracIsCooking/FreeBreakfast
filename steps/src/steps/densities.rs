@@ -18,7 +18,10 @@
 //! - **`Densities<Casscf>`**: `DfGradient<Casscf>`'s D and W of its first
 //!   pass, which [`fb_mcscf::gradient`]'s body builds with the store, at
 //!   `casscf_response`'s or `nevpt2_response`'s multipliers where planned
-//!   (`docs/casscf_gradient.md`, "The gradient").
+//!   (`docs/casscf_gradient.md`, "The gradient"); with `[gradient]` beside
+//!   the QD-NEVPT2 coupling also the coupling's passes' D and W, after the
+//!   state's, so `one_electron_gradient` sweeps the potential once for
+//!   both and `nac` takes its one-electron terms from there.
 //!
 //! Each is a gpu0 step with no lock: the two products are formed or
 //! copied on the host, into the `Output`'s heap copies, then staged in the
@@ -29,6 +32,8 @@
 //! `n_ao × n_ao` in Fortran order, written from the host copies by the
 //! generic write. The generic load reads them into the host copies in
 //! place of the method's work, and the step uploads them as a run does.
+//! The coupling's D and W are in no file: a load copies them from
+//! `DfGradient<Casscf>`, as a run does.
 
 use std::marker::PhantomData;
 
@@ -113,6 +118,7 @@ pub struct DensitiesOutput {
     w: HeapBuf<f64>,
     d_gpu0: DeviceBuf<f64>,
     w_gpu0: DeviceBuf<f64>,
+    coupling: HeapBuf<f64>,
 }
 
 impl DensitiesOutput {
@@ -126,6 +132,13 @@ impl DensitiesOutput {
     #[must_use]
     pub fn w(&self) -> &[f64] {
         &self.w
+    }
+
+    /// The coupling's passes' D and W on the host, `(D, W)` a pass, with
+    /// `[gradient]` beside the QD-NEVPT2 coupling; none otherwise.
+    pub fn coupling(&self) -> impl Iterator<Item = (&[f64], &[f64])> {
+        let len = self.d.len();
+        (self.coupling.chunks_exact(2 * len.max(1))).map(move |pass| pass.split_at(len))
     }
 
     /// D on gpu0.
@@ -162,6 +175,7 @@ fn budget_of(shared: &Shared, budget: &Budget<'_>) -> DensitiesOutput {
         w: budget.heap(n * n),
         d_gpu0: budget.device(GPU0, n * n),
         w_gpu0: budget.device(GPU0, n * n),
+        coupling: budget.heap(0),
     }
 }
 
