@@ -6,16 +6,17 @@
 //! among them, each from the SCF's orbitals the fixture carries:
 //!
 //! - `nh3_cation_631g_ras112`, the cation's doublet over DF-ROHF, `ras =
-//!   [1, 1, 2]`: its energy against the fixture's minimum at 1e-8 hartree
-//!   at `conv_tol_grad` 1e-9 (`docs/rasscf.md`, "The bars"), first order
-//!   in ‖g‖ over the relaxed Hessian's least eigenvalue (6e-3 Eh, the
-//!   fixture's guard).
-//! - `nh3_str2_631g_ras121_sa2`, two singlets over `ras = [1, 2, 1]` at
-//!   [0.5, 0.5], two N–H bonds stretched (#4557): the loop's convergence
-//!   alone; its energies against the fixture's minimum, which #4557's
-//!   uniqueness check now holds, are #4559's.
-//! - `nh3_str2_631g_ras121`, the state-specific singlet, is left out:
-//!   #4559's.
+//!   [1, 1, 2]`.
+//! - `nh3_str2_631g_ras121`, the state-specific singlet over `ras = [1, 2,
+//!   1]`, two N–H bonds stretched (#4557).
+//! - `nh3_str2_631g_ras121_sa2`, two singlets over the same space and
+//!   geometry at [0.5, 0.5].
+//!
+//! Each root's energy is held to the fixture's minimum at 1e-8 hartree
+//! at `conv_tol_grad` 1e-9 (`docs/rasscf.md`, "The bars"), first order in
+//! ‖g‖ over the relaxed Hessian's least eigenvalue (the fixture's guard);
+//! the singlets' minima are those every converged start of #4557's
+//! uniqueness check reaches within 1e-7.
 //!
 //! Each run's ‖g‖ over every pair is rebuilt from scratch over the
 //! returned orbitals, canonicalized, and CI under `conv_tol_grad`, the
@@ -50,8 +51,8 @@ fn column_major(v: &serde_json::Value) -> Vec<f64> {
 }
 
 /// The case `name` of `rasscf_df.json`: its spec, the SCF's orbitals it
-/// starts from, and, `compared`, the minimum's energies.
-fn case(name: &str, compared: bool) -> Case {
+/// starts from, and the minimum's energies.
+fn case(name: &str) -> Case {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("rasscf_df.json")).expect("the fixture"),
     )
@@ -98,14 +99,12 @@ fn case(name: &str, compared: bool) -> Case {
         molecule,
         basis: entry["basis"].as_str().expect("a basis").to_owned(),
         weights: floats(&entry["weights"]),
-        energies: compared.then(|| {
-            (
-                minimum["energy"].as_f64().expect("the energy"),
-                (minimum["roots"].as_array().expect("roots").iter())
-                    .map(|r| r["energy"].as_f64().expect("an energy"))
-                    .collect(),
-            )
-        }),
+        energies: Some((
+            minimum["energy"].as_f64().expect("the energy"),
+            (minimum["roots"].as_array().expect("roots").iter())
+                .map(|r| r["energy"].as_f64().expect("an energy"))
+                .collect(),
+        )),
         c: column_major(&entry["c"]),
         n_mo: size("nmo"),
         n_core: size("ncore"),
@@ -115,17 +114,20 @@ fn case(name: &str, compared: bool) -> Case {
     }
 }
 
-// `nh3_str2_631g_ras121`, the state-specific singlet, is #4559's: #3541's
-// `nh3_631g_ras121` reached another minimum than the fixture's from the
-// SCF's orbitals, and #4557 re-picked it under its uniqueness check.
-
-/// Two singlets over `ras = [1, 2, 1]` at [0.5, 0.5]: converged, its
-/// energies #4559's.
+/// The state-specific singlet over `ras = [1, 2, 1]`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_ammonia_two_root_average_converges() {
+fn the_ammonia_singlet_reaches_its_minimum() {
+    let name = "nh3_str2_631g_ras121";
+    check_case(name, case(name), None);
+}
+
+/// Two singlets over `ras = [1, 2, 1]` at [0.5, 0.5].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_ammonia_two_root_average_reaches_its_minimum() {
     let name = "nh3_str2_631g_ras121_sa2";
-    check_case(name, case(name, false), None);
+    check_case(name, case(name), None);
 }
 
 /// The cation's doublet over `ras = [1, 1, 2]`, from its DF-ROHF.
@@ -133,5 +135,5 @@ fn the_ammonia_two_root_average_converges() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_ammonia_cation_doublet_reaches_its_minimum() {
     let name = "nh3_cation_631g_ras112";
-    check_case(name, case(name, true), None);
+    check_case(name, case(name), None);
 }
