@@ -86,7 +86,9 @@
 //! its corners). A gemm reads **a run of X's rows** and **a tile of Y's**
 //! a call at a time. Each run or tile is uploaded into one of two device
 //! slots ([`streamed_scratch`]: one tile of the cap between them, never
-//! under one row). The gemm then writes C's block of rows and columns at
+//! under one row): from B's pinned owner in one copy where its rows of Y
+//! are one aux row apart ([`BHost::Owned`]), else gathered into the
+//! pinned end first. The gemm then writes C's block of rows and columns at
 //! C's leading dimension, or adds the bars' share of them through the
 //! [`LambdaTarget`], at `beta = 1`.
 //!
@@ -316,18 +318,37 @@ impl<D: DeviceSlice<f64>> BlockSource for MoBlocks<D> {
 }
 
 /// A block on the host, `[x][y][Q]` at strides: element `(Q, x, y)` at
-/// `at + x strides[0] + y strides[1] + Q` of `data`. The energy's B_cv is
-/// `[n_virt n_aux, n_aux]` from 0 on, and its B_vc the same doubles at
-/// `[n_aux, n_virt n_aux]`; B over every orbital holds both at its
-/// corners at `[n_mo n_aux, n_aux]`.
+/// `at + x strides[0] + y strides[1] + Q` of the doubles a [`Streamed`]'s
+/// [`BHost`] holds. The energy's B_cv is `[n_virt n_aux, n_aux]` from 0
+/// on, and its B_vc the same doubles at `[n_aux, n_virt n_aux]`; B over
+/// every orbital holds both at its corners at `[n_mo n_aux, n_aux]`.
 #[derive(Clone, Copy, Debug)]
-pub struct HostBlock<'a> {
-    /// The doubles it lies in.
-    pub data: &'a [f64],
+pub struct HostBlock {
     /// Element `(0, 0, 0)`'s offset.
     pub at: usize,
     /// The doubles between its rows of `x` and of `y`.
     pub strides: [usize; 2],
+}
+
+/// The host doubles a [`Streamed`]'s two [`HostBlock`]s lie in.
+#[derive(Debug)]
+pub enum BHost<'a, H> {
+    /// Lent: each run is gathered into the pinned end and uploaded from it.
+    Lent(&'a [f64]),
+    /// B's pinned owner, its doubles from the head on: a run whose rows
+    /// of `y` are one aux row apart (`strides[1] = n_aux`) is uploaded
+    /// from it by value in one copy ([`Stream::upload_2d`]), with no
+    /// gather, and comes home at the fetch's wait; any other is gathered
+    /// as a lent one is. Nothing else reads B while the source holds it.
+    ///
+    /// [`Stream::upload_2d`]: fb_core_gpu::device::Stream::upload_2d
+    Owned(&'a mut Option<H>),
+}
+
+impl<'a, H> From<&'a [f64]> for BHost<'a, H> {
+    fn from(data: &'a [f64]) -> Self {
+        BHost::Lent(data)
+    }
 }
 
 /// The MO blocks with B_cv and B_vc on the host (the module's "The block
@@ -339,14 +360,16 @@ pub struct HostBlock<'a> {
 /// ([`Self::runs_within`]), so the source's runs fit a bar slot.
 pub struct Streamed<'a, H> {
     resident: [Part<'a, f64>; 3],
-    host: [HostBlock<'a>; 2],
+    host: [HostBlock; 2],
     stage: RefCell<Stage<'a, H>>,
 }
 
-/// A [`Streamed`]'s staging: its two slots, what each holds, the host
-/// end, and the doubles of a bar slot its runs and tiles are capped at,
-/// the slots' own unless [`Streamed::runs_within`] narrows it.
+/// A [`Streamed`]'s staging: B's host doubles, its two slots, what each
+/// holds, the host end, and the doubles of a bar slot its runs and tiles
+/// are capped at, the slots' own unless [`Streamed::runs_within`] narrows
+/// it.
 struct Stage<'a, H> {
+    b: BHost<'a, H>,
     slots: [PartMut<'a, f64>; 2],
     held: [Option<(Mo, Range<usize>)>; 2],
     host: &'a mut Option<H>,
@@ -379,8 +402,8 @@ pub fn streamed_scratch(counts: &Counts, cap: usize) -> usize {
 }
 
 impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
-    /// B_aa, B_ca and B_va resident on gpu0, B_cv and B_vc on the host,
-    /// over the two `slots` and the host end `host`, each
+    /// B_aa, B_ca and B_va resident on gpu0, B_cv and B_vc on the host in
+    /// `b`, over the two `slots` and the host end `host`, each
     /// [`streamed_scratch`]'s doubles.
     #[debug_requires(
         slots.iter().all(|s| s.len() == slots[0].len())
@@ -390,7 +413,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
     #[must_use]
     pub fn new(
         [aa, ca, va]: [Part<'a, f64>; 3],
-        [cv, vc]: [HostBlock<'a>; 2],
+        (b, [cv, vc]): (BHost<'a, H>, [HostBlock; 2]),
         slots: [PartMut<'a, f64>; 2],
         host: &'a mut Option<H>,
     ) -> Streamed<'a, H> {
@@ -399,6 +422,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
             resident: [aa, ca, va],
             host: [cv, vc],
             stage: RefCell::new(Stage {
+                b,
                 slots,
                 held: [None, None],
                 host,
@@ -428,7 +452,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
     }
 
     /// The host block of a streamed `m`.
-    fn on_host(&self, m: Mo) -> Option<HostBlock<'a>> {
+    fn on_host(&self, m: Mo) -> Option<HostBlock> {
         match m {
             Mo::Cv => Some(self.host[0]),
             Mo::Vc => Some(self.host[1]),
@@ -450,7 +474,7 @@ where
         &mut self,
         gpu: &GpuResources,
         counts: &Counts,
-        (m, b): (Mo, HostBlock<'_>),
+        (m, b): (Mo, HostBlock),
         r: &Range<usize>,
         k: usize,
     ) -> Result<(usize, usize)> {
@@ -481,26 +505,55 @@ where
         }
         let _fetch = scope!(trace, "block fetch");
         self.held[k] = None;
-        let gather = scope!(trace, "gather");
-        let mut end = crate::home(self.host, "nevpt2 streamed blocks'");
         let [sx, sy] = b.strides;
-        let mut to = 0;
-        for x in run.clone() {
-            if sy == q {
-                let from = b.at + x * sx;
-                end[to..to + line].copy_from_slice(&b.data[from..from + line]);
-                to += line;
-            } else {
-                for y in 0..ny {
-                    let from = b.at + x * sx + y * sy;
-                    end[to..to + q].copy_from_slice(&b.data[from..from + q]);
-                    to += q;
+        let mut dst = part_mut(&mut self.slots[k], 0, len);
+        match &mut self.b {
+            BHost::Owned(owner) if sy == q => {
+                // The run's rows, `line` doubles `sx` apart, in one copy.
+                let extent = |what: &str, n: usize| {
+                    i32::try_from(n).map_err(|_| {
+                        Error::config(format!(
+                            "nevpt2 streamed blocks: {what} of {n} doubles is past a 2D copy's \
+                             32-bit extent"
+                        ))
+                    })
+                };
+                let (width, pitch) = (extent("a row", line)?, extent("B's row pitch", sx)?);
+                let rows = extent("a run", run.len())?;
+                let from = (
+                    crate::home(owner, "nevpt2 streamed blocks' B"),
+                    b.at + run.start * sx,
+                );
+                let copy = gpu
+                    .stream()
+                    .upload_2d(&mut dst, width, from, pitch, (width, rows))?;
+                **owner = Some(turn_read!(copy)?);
+            }
+            source => {
+                let gather = scope!(trace, "gather");
+                let data: &[f64] = match source {
+                    BHost::Lent(data) => data,
+                    BHost::Owned(owner) => owner.as_deref().expect("B's host end is home"),
+                };
+                let mut end = crate::home(self.host, "nevpt2 streamed blocks'");
+                let mut to = 0;
+                for x in run.clone() {
+                    if sy == q {
+                        let from = b.at + x * sx;
+                        end[to..to + line].copy_from_slice(&data[from..from + line]);
+                        to += line;
+                    } else {
+                        for y in 0..ny {
+                            let from = b.at + x * sx + y * sy;
+                            end[to..to + q].copy_from_slice(&data[from..from + q]);
+                            to += q;
+                        }
+                    }
                 }
+                drop(gather);
+                *self.host = Some(turn_read!(gpu.stream().upload(&mut dst, end)?)?);
             }
         }
-        drop(gather);
-        let mut dst = part_mut(&mut self.slots[k], 0, len);
-        *self.host = Some(turn_read!(gpu.stream().upload(&mut dst, end)?)?);
         self.held[k] = Some((m, run.clone()));
         Ok((k, (r.start - run.start) * line))
     }
@@ -511,9 +564,12 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> BlockSource for Streamed<'
         let [nx, ny] = m.extents(counts);
         match (self.on_host(m), m) {
             (Some(b), _) => {
+                let len = match &self.stage.borrow().b {
+                    BHost::Lent(data) => data.len(),
+                    BHost::Owned(owner) => owner.as_ref().map_or(0, |h| h.len()),
+                };
                 nx * ny * counts.aux == 0
-                    || b.at + (nx - 1) * b.strides[0] + (ny - 1) * b.strides[1] + counts.aux
-                        <= b.data.len()
+                    || b.at + (nx - 1) * b.strides[0] + (ny - 1) * b.strides[1] + counts.aux <= len
             }
             (None, Mo::Aa) => self.resident[0].len() == counts.lens().aa,
             (None, Mo::Ca) => self.resident[1].len() == counts.lens().ca,

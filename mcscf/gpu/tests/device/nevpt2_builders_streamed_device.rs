@@ -222,6 +222,9 @@ fn builders_by_core_rows_are_the_resident_builders() {
         let mut stage = budget.device::<f64>(0, 4 * slot);
         let mut stage_host = Some(budget.pinned::<f64>(0, slot));
         let mut bars_host = Some(budget.pinned::<f64>(0, slot));
+        // B's own pinned end, which the streamed walk's fetches take by value.
+        let mut b_end = Some(budget.pinned::<f64>(0, b.len()));
+        b_end.as_mut().expect("made").copy_from_slice(&b);
         let (len, (slen, sbars)) = (f.arrays_len(), f.streamed_lens());
         let (mut arrays, mut bars) = (
             budget.device::<f64>(0, len.max(slen)),
@@ -336,7 +339,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
             sc_adjoint_streamed(
                 gpu,
                 &f,
-                (h_mo, &b[..]),
+                (h_mo, &mut b_end),
                 sets,
                 (&vector, Parity::None),
                 |built, source, energy_bars, blocks, host, scratch| {

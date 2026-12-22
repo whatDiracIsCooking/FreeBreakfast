@@ -7,7 +7,7 @@
 //!   builds it (its stage 3): `nevpt2::lagrangian::Tenants::lagrangian_rows`
 //!   over SC's class walk backwards (`sc_adjoint::class_energies_adjoint`
 //!   over the streamed blocks onto Λ's host rows), B on its host end
-//!   (the point's `host_b`), H̃ the point's, at
+//!   (the point's `host_b`, copied into a pinned end of its own), H̃ the point's, at
 //!   `zvector::response_tolerance_for` [`water::TOLERANCE`], the Z-vector
 //!   to [`water::TOLERANCE`]. It leaves z^c, the multipliers (Z, z) and
 //!   the extra MO adjoint (h̄, Λ, X) on the host ([`Multipliers`]), with
@@ -34,13 +34,12 @@ use fb_basis::molecule::Molecule;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager, GradientInto};
 use fb_integrals_host::df_gradient::{one_electron_terms, sum as sum_terms, two_electron_term};
 use fb_mcscf::gradient::{self, MoAdjoint};
-use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::lagrangian::{Lagrangian, Spans};
 use fb_mcscf::nevpt2::sc_adjoint;
 
@@ -50,6 +49,8 @@ use super::water::{self, BATCH, SaPoint, Shared};
 /// The Lagrangian's tenants and its sums' h̄ and X on gpu0.
 pub struct PointLagrangian {
     spans: Option<Spans>,
+    /// B's pinned host end, the walk's fetches' by value.
+    b: Option<Span<f64>>,
     h_bar: DeviceBuf<f64>,
     x: DeviceBuf<f64>,
 }
@@ -106,6 +107,7 @@ impl PointLagrangian {
         )?;
         Ok(PointLagrangian {
             spans: Some(spans),
+            b: Some(pinned.span(f.counts.aux * m * m)),
             h_bar: budget.device(0, m * m),
             x: budget.device(0, m * m),
         })
@@ -134,11 +136,13 @@ impl PointLagrangian {
         let mut tenants = self.spans.take().expect("laid out once").carve(lease);
         let (mut zc, mut z_o, mut z_c) = (vec![0.0; m * m], vec![0.0; count], vec![0.0; dim]);
         let mut lambda = vec![0.0; q * m * m];
+        let mut b = Some(lease.pinned(0, self.b.take().expect("laid out once")));
+        b.as_mut().expect("made").copy_from_slice(p.host_b);
         let report = tenants.lagrangian_rows(
             manager,
             (&s.dims, &s.basis),
             held,
-            (p.c, p.h_ao, p.h_mo, BMo::Host(p.host_b)),
+            (p.c, p.h_ao, p.h_mo, &mut b),
             (p.sets, (part(&p.roots, 0, dim), Parity::None)),
             |gpu, built, source, bars, target, host, scratch| {
                 sc_adjoint::class_energies_adjoint(

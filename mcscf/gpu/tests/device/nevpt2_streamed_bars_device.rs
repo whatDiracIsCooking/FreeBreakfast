@@ -47,8 +47,8 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::integrals::{
-    BlockSource, Counts, ExtBlock, HostBlock, LambdaTarget, MoBlocks, Streamed, StreamedBars,
-    h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab_adjoint, streamed_scratch,
+    BHost, BlockSource, Counts, ExtBlock, HostBlock, LambdaTarget, MoBlocks, Streamed,
+    StreamedBars, h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab_adjoint, streamed_scratch,
 };
 use fb_mcscf::nevpt2::pc_adjoint;
 use fb_mcscf::nevpt2::sc::Batch;
@@ -99,20 +99,21 @@ impl Staging {
 
 /// B_cv's own doubles on the host, `[n_core][n_virt][Q]`, and B_vc the
 /// same read swapped.
-fn host_blocks<'a>(c: &Counts, data: &'a [f64]) -> [HostBlock<'a>; 2] {
+fn host_blocks<'a>(c: &Counts, data: &'a [f64]) -> (BHost<'a, PinnedBuf<f64>>, [HostBlock; 2]) {
     let (q, nv) = (c.aux, c.virt);
-    [
-        HostBlock {
-            data,
-            at: 0,
-            strides: [nv * q, q],
-        },
-        HostBlock {
-            data,
-            at: 0,
-            strides: [q, nv * q],
-        },
-    ]
+    (
+        BHost::Lent(data),
+        [
+            HostBlock {
+                at: 0,
+                strides: [nv * q, q],
+            },
+            HostBlock {
+                at: 0,
+                strides: [q, nv * q],
+            },
+        ],
+    )
 }
 
 /// `which` over `blocks` at `p` onto `target`, its other bars into fresh

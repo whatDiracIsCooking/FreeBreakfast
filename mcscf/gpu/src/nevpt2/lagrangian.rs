@@ -2316,7 +2316,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, b_mo),
+            (c, h_ao, h_mo, (Some(b_mo.into()), None)),
             (strings, (vector, parity)),
             |gpu, built, _, bars, onto, host, scratch| match onto {
                 WalkOnto::Whole(lambda, frozen) => {
@@ -2352,8 +2352,8 @@ impl<'a> Tenants<'a> {
         eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
-        "C is n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
+            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
+        "C is n_ao × n_mo, h_AO n_ao², h n_mo², and B's host end holds B, n_aux n_mo²"
     )]
     #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
     #[debug_requires(eq!(self.roots, 1), "the tenants are laid out for one root")]
@@ -2387,16 +2387,16 @@ impl<'a> Tenants<'a> {
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    pub fn lagrangian_rows<'b>(
+    pub fn lagrangian_rows(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (
+        (c, h_ao, h_mo, b): (
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            impl Into<BMo<'b>> + Copy,
+            &mut Option<PinnedScratch<'a, f64>>,
         ),
         (strings, (vector, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -2431,7 +2431,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, b_mo),
+            (c, h_ao, h_mo, (None, Some(b))),
             (strings, (vector, parity)),
             |gpu, built, source, bars, onto, host, scratch| match (onto, source) {
                 (WalkOnto::Streamed(target), Some(source)) => {
@@ -2461,11 +2461,11 @@ impl<'a> Tenants<'a> {
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (
+        (c, h_ao, h_mo, (b_mo, mut b_host)): (
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            impl Into<BMo<'b>> + Copy,
+            (Option<BMo<'b>>, Option<&mut Option<PinnedScratch<'a, f64>>>),
         ),
         (strings, (vector, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -2505,7 +2505,7 @@ impl<'a> Tenants<'a> {
                 None => reverse(
                     gpu,
                     &f,
-                    (h_mo, b_mo),
+                    (h_mo, b_mo.ok_or_else(on_the_host)?),
                     strings,
                     (&vector, parity),
                     |built, bars, onto, host, scratch| {
@@ -2517,7 +2517,7 @@ impl<'a> Tenants<'a> {
                     &mut self.scratch,
                 )?,
                 Some(stage) => {
-                    let (BMo::Host(b), LambdaAt::Host(at)) = (b_mo.into(), lambda.reborrow())
+                    let (Some(b), LambdaAt::Host(at)) = (b_host.as_deref_mut(), lambda.reborrow())
                     else {
                         return Err(on_the_host());
                     };
@@ -2565,6 +2565,12 @@ impl<'a> Tenants<'a> {
         self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
 
         // 3. Φ backwards, added onto E_corr's: corr + Φ field by field.
+        let b_len = f.counts.aux * mm;
+        let b_mo = match (b_mo, &b_host) {
+            (Some(b_mo), _) => b_mo,
+            (None, Some(b)) => BMo::Host(&b.as_deref().ok_or_else(on_the_host)?[..b_len]),
+            (None, None) => return Err(on_the_host()),
+        };
         let phi = zc::adjoint_batched(
             held.gpu(GPU0),
             &f,
