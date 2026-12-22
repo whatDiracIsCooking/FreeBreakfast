@@ -145,7 +145,16 @@ pub(crate) fn read_file<S: Step<MainBus>>(
     shape: &[usize],
     out: &mut [f64],
 ) -> Status {
-    fb_io::npy::read_npy_into(&input::<S>(shared)?.join(file), shape, out)
+    read_file_in(input::<S>(shared)?, file, shape, out)
+}
+
+/// [`read_file`]'s from `dir`, a directory a step reads beside `input`
+/// (`[casscf] earlier_input`), its file's shape checked at setup.
+///
+/// # Errors
+/// [`read_file`]'s.
+pub(crate) fn read_file_in(dir: &Path, file: &str, shape: &[usize], out: &mut [f64]) -> Status {
+    fb_io::npy::read_npy_into(&dir.join(file), shape, out)
 }
 
 /// Step `S`'s square file `file` of order `n` from `input`, loaded as its

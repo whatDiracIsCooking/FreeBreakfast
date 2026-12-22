@@ -2,6 +2,8 @@
 //! demands, `mem_budget` and `compute`, over a CAS or a restricted space,
 //! in a module of its own beside the steps.
 
+use std::path::PathBuf;
+
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
@@ -22,7 +24,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::selection::Space;
-use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_file};
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_file, read_file_in};
 
 /// A CASSCF step's demands, `[casscf]`'s or `[rasscf]`'s, over the space
 /// its table names, or none where the table is refused:
@@ -47,7 +49,7 @@ pub(super) fn demands<S: Step<MainBus, Reads = CasscfReads>>(
 
 /// The `mem_budget` of the CASSCF step `S`, `[casscf]`'s or `[rasscf]`'s,
 /// over `space` and, for `[rasscf]`, its spec, for `nroots` roots from
-/// `start`: [`CasscfStep::mem_budget`](super::CasscfStep::mem_budget)'s.
+/// `start`, extrapolated with `[casscf] earlier_input`'s where given: [`CasscfStep::mem_budget`](super::CasscfStep::mem_budget)'s.
 ///
 /// # Errors
 /// [`CasscfStep::mem_budget`](super::CasscfStep::mem_budget)'s; [`casci::determinants`]' refusals.
@@ -55,7 +57,7 @@ pub(super) fn mem_budget<S: Step<MainBus> + Entry>(
     shared: &Shared,
     budget: &Budget<'_>,
     (space, spec): (Space, Option<ras::Spec>),
-    (r, start): (usize, CasscfStart),
+    (r, start, earlier): (usize, CasscfStart, Option<PathBuf>),
 ) -> Result<CasscfOutput> {
     if shared.config.conventional() {
         return Err(Error::unsupported(format!(
@@ -98,6 +100,8 @@ pub(super) fn mem_budget<S: Step<MainBus> + Entry>(
         ras,
         nroots: r,
         start,
+        earlier,
+        start_gradient_norm: None,
     };
     let l = layout(shared, &out, |k| shared.syevd_lwork(budget, k))?;
     budget.scratch(GPU0, Kind::Device, l.device.bytes());
@@ -109,7 +113,9 @@ pub(super) fn mem_budget<S: Step<MainBus> + Entry>(
 
 /// The `compute` of the CASSCF step `S`, `[casscf]`'s or `[rasscf]`'s, at
 /// the table's weights and loop options, a start from `input` read from
-/// its orbitals' and CI's files: [`CasscfStep::compute`](super::CasscfStep::compute)'s.
+/// its orbitals' and CI's files, and with `[casscf] earlier_input` from
+/// orbitals extrapolated over two runs' (`Extrapolation`):
+/// [`CasscfStep::compute`](super::CasscfStep::compute)'s.
 ///
 /// # Errors
 /// [`CasscfStep::compute`](super::CasscfStep::compute)'s.
@@ -145,8 +151,21 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
                 // lease, and what reads it is on the same stream.
                 drop(stream.upload(&mut c, h_c)?);
                 out.space.rotate(stream, n, &c, &mut out.c)?;
-                s.carry
-                    .run(gpu, scratch, view.read(OverlapStep).s(), &mut out.c)?;
+                let overlap = view.read(OverlapStep);
+                let overlap = overlap.s();
+                match (s.earlier, &out.earlier) {
+                    (Some((c0, h_c0, extrapolation)), Some(dir)) => {
+                        let mut h_c0 = scratch.pinned(GPU0, h_c0);
+                        read_file_in(dir, orbitals, &[n, n], &mut h_c0)?;
+                        drop(stream.upload(&mut c, h_c0)?);
+                        let mut c0 = scratch.device(GPU0, c0);
+                        out.space.rotate(stream, n, &c, &mut c0)?;
+                        stream.copy_device(&mut c, &out.c)?;
+                        s.carry.run(gpu, scratch, overlap, &mut out.c)?;
+                        extrapolation.run(gpu, scratch, overlap, (&mut c, &mut c0), &mut out.c)?;
+                    }
+                    _ => s.carry.run(gpu, scratch, overlap, &mut out.c)?,
+                }
                 let mut h_ci = scratch.pinned(GPU0, s.h_ci);
                 read_file::<S>(shared, ci_file, &[block / r, r], &mut h_ci)?;
                 let mut ci = scratch.device(GPU0, s.ci);
@@ -188,6 +207,7 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
     out.rdm1.copy_from_slice(&solution.root_gammas);
     (out.energy, out.gradient_norm) = (solution.energy, solution.gradient_norm);
     let records = &solution.iterations;
+    out.start_gradient_norm = records.first().map(|i| i.gradient_norm);
     out.counts = (
         records.len(),
         records.iter().map(|i| i.hessian_products).sum(),

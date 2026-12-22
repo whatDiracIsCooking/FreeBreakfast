@@ -467,8 +467,8 @@ impl Default for ResourcesTable {
 }
 
 impl Config {
-    /// Parse `text`, resolving a relative `input`, `output` and
-    /// `[molecule] xyz` against `dir`, each table absent at its defaults. A
+    /// Parse `text`, resolving a relative `input`, `output`,
+    /// `[molecule] xyz` and `[casscf] earlier_input` against `dir`, each table absent at its defaults. A
     /// refusal, and a later one of `[molecule]`'s spin or of a table,
     /// names the line as `config:<line>`.
     ///
@@ -745,6 +745,11 @@ impl Config {
         .filter(|p| p.is_relative())
         {
             *path = dir.join(&*path);
+        }
+        if let Some(earlier) =
+            (config.options_mut::<CasscfStep>().earlier_input.as_mut()).filter(|p| p.is_relative())
+        {
+            *earlier = dir.join(&*earlier);
         }
         // A compiled-in name, and `[eri] aux_basis = "acCD"`, are passed
         // on; anything else is a path, joined to the config's directory as
