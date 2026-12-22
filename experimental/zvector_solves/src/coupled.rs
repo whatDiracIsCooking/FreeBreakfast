@@ -1170,6 +1170,7 @@ pub fn baseline(
         diagonal,
         column.tolerance,
         None,
+        None,
         &mut Lambda {
             orbital: &mut solved.orbital,
             ci: &mut solved.ci,

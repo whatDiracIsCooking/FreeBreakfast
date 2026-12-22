@@ -88,7 +88,10 @@
 //!    operator, so it hands that ρ back with no product and says so at
 //!    debug; the deflation its first product harvested stays on H̃ too
 //!    ("Deflation"). A new H̃, or one at other weights
-//!    ([`RelaxedHessian::at_weights`]), probes again.
+//!    ([`RelaxedHessian::at_weights`]), probes again, unless the caller
+//!    hands it a ρ ([`RelaxedHessian::probed`]): a dynamics step's last,
+//!    on the H̃ one step away, which ρ moves 1 to 3 % across. Then no
+//!    probe runs, and the columns' first product harvests the deflation.
 //! 3. **The columns in batches** of the layout's k, the last one shorter.
 //!    w by [`RelaxedHessian::respond`], the coupled product's CI rows at
 //!    x_o = 0 solved with no J/K call, to half `tolerance` (skipped for a
@@ -156,6 +159,14 @@
 //!    refinement whenever the CI rows' rounding is under `√3 / 2` of it,
 //!    and no later refinement lowers a rounding. Each pass's largest
 //!    column, its residual and the three rows' parts, is said at debug.
+//!
+//! **A start** λ₀ (the last MD step's λ carried by the MO overlap,
+//! [`crate::transport`]) enters as a refinement's correction: its pass
+//! makes no solve, λ is λ₀ and step 5's coupled product gives its
+//! unreduced residual r₀, of any size, and the passes after it are
+//! step 6's, `A Δ = −r₀` to `tolerance` absolute and `λ = λ₀ + Δ`, one
+//! more than from zero. A start that meets `tolerance` takes no product
+//! of H̃.
 //!
 //! It ports `zvectors` with `CpSolver::Schur`; `CpSolver::PerColumn`,
 //! `Coupled` and `coupling` are not ported.
@@ -988,9 +999,12 @@ impl BlockTenants<'_> {
     /// solve's rows are those over `2 w_r` and `2 (w_r − w_s)`. With
     /// `dynamic` the operator is `A + G W′ Gᵀ`, by Woodbury, and the
     /// refinements also shrink the roots' Z-vectors' share, which may
-    /// stand above `tolerance`. Into `into`'s stacks; the
+    /// stand above `tolerance`. From `start`, λ₀ laid out as `rhs` in the
+    /// solve's coordinates (`into`'s), when given (the module's "The block
+    /// solve", a start). Into `into`'s stacks; the
     /// probe column's Rayleigh quotient ρ back, an earlier solve's on
-    /// `relaxed` with no product (the module's "The block solve", 2.).
+    /// `relaxed`, or the one handed to it, with no product (the module's
+    /// "The block solve", 2.).
     ///
     /// # Errors
     /// `Divergence` for a singular H̃ (the probe's ρ at or under 1e-8 of
@@ -1024,9 +1038,15 @@ impl BlockTenants<'_> {
     )]
     #[debug_requires(le!(self.count, diagonal.len()), "the diagonal holds the pairs")]
     #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        start.is_none_or(|(o, c, t)| o.len() == rhs.0.len()
+            && c.len() == rhs.1.len()
+            && t.len() == rhs.2.len()),
+        "a start is laid out as the right-hand side"
+    )]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the system, its stop, the dynamic weights' term and the results"
+        reason = "the system, its stop, the dynamic weights' term, the start and the results"
     )]
     pub fn solve(
         &mut self,
@@ -1036,10 +1056,19 @@ impl BlockTenants<'_> {
         diagonal: &[f64],
         tolerance: f64,
         dynamic: Option<&Dynamic<'_>>,
+        start: Option<(&[f64], &[f64], &[f64])>,
         into: &mut Lambda<'_>,
     ) -> Result<f64> {
         let oriented = dynamic.map(|d| (d, false));
-        self.oriented(held, relaxed, rhs, (diagonal, tolerance), oriented, into)
+        self.oriented(
+            held,
+            relaxed,
+            rhs,
+            (diagonal, tolerance),
+            oriented,
+            start,
+            into,
+        )
     }
 
     /// [`Self::solve`] with the dynamic weights' term in the gradient's
@@ -1077,9 +1106,15 @@ impl BlockTenants<'_> {
     )]
     #[debug_requires(le!(self.count, diagonal.len()), "the diagonal holds the pairs")]
     #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        start.is_none_or(|(o, c, t)| o.len() == rhs.0.len()
+            && c.len() == rhs.1.len()
+            && t.len() == rhs.2.len()),
+        "a start is laid out as the right-hand side"
+    )]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the system, its stop, the dynamic weights' term and the results"
+        reason = "the system, its stop, the dynamic weights' term, the start and the results"
     )]
     pub fn solve_transposed(
         &mut self,
@@ -1089,15 +1124,29 @@ impl BlockTenants<'_> {
         diagonal: &[f64],
         tolerance: f64,
         dynamic: &Dynamic<'_>,
+        start: Option<(&[f64], &[f64], &[f64])>,
         into: &mut Lambda<'_>,
     ) -> Result<f64> {
         let oriented = Some((dynamic, true));
-        self.oriented(held, relaxed, rhs, (diagonal, tolerance), oriented, into)
+        self.oriented(
+            held,
+            relaxed,
+            rhs,
+            (diagonal, tolerance),
+            oriented,
+            start,
+            into,
+        )
     }
 
     /// [`Self::solve`]'s and [`Self::solve_transposed`]'s body, the
-    /// dynamic weights' term W′ᵀ in W′'s place when `dynamic`'s flag is set.
+    /// dynamic weights' term W′ᵀ in W′'s place when `dynamic`'s flag is
+    /// set, from `start` when given.
     #[allow(clippy::too_many_lines, reason = "the solve, step by step")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the system, its stop, the dynamic weights' term, the start and the results"
+    )]
     fn oriented(
         &mut self,
         held: &mut Held<'_>,
@@ -1105,6 +1154,7 @@ impl BlockTenants<'_> {
         rhs: (&[f64], &[f64], &[f64]),
         (diagonal, tolerance): (&[f64], f64),
         dynamic: Option<(&Dynamic<'_>, bool)>,
+        start: Option<(&[f64], &[f64], &[f64])>,
         into: &mut Lambda<'_>,
     ) -> Result<f64> {
         let BlockTenants {
@@ -1183,13 +1233,33 @@ impl BlockTenants<'_> {
             (&diagonal[..n], tolerance),
             (s, h_io),
         )?;
+        // With ρ handed in no probe product ran: the columns' first
+        // harvests the deflation ("Deflation").
+        relaxed.deflate();
 
-        for start in (0..columns).step_by(k) {
-            let kb = k.min(columns - start);
+        // W′, or W′ᵀ transposed, at the dynamic weights.
+        if let Some((d, transposed)) = dynamic {
+            let jacobian = d.weights.0.jacobian(d.weights.1);
+            for (at, to) in w_prime.iter_mut().enumerate() {
+                let (row, col) = (at % r, at / r);
+                *to = if transposed {
+                    jacobian[col + r * row]
+                } else {
+                    jacobian[at]
+                };
+            }
+        }
+
+        // From a start, its pass makes no solve and the corrections after
+        // it are refinements, one more than from zero.
+        let passes = REFINEMENTS + usize::from(start.is_some());
+        for first in (0..columns).step_by(k) {
+            let kb = k.min(columns - first);
             let (nk, lk, pb) = (n * kb, l * kb, p * kb);
             let kbi = kb as i32;
-            into.products[start..start + kb].fill(0);
-            for pass in 0..=REFINEMENTS {
+            into.products[first..first + kb].fill(0);
+            for pass in 0..=passes {
+                let started = pass == 0 && start.is_some();
                 // b and −y up, t on the host: the caller's rows on the first
                 // pass, the unreduced residual's after it (b = r_o, −y = −r_c,
                 // t = r_Θ, the solve's coordinates); Θ^w = −t / (E_s − E_r).
@@ -1199,7 +1269,7 @@ impl BlockTenants<'_> {
                         h_io,
                         (b, minus_y),
                         rhs,
-                        (start, kb, n, *full),
+                        (first, kb, n, *full),
                         weights,
                         t,
                     )?;
@@ -1230,206 +1300,212 @@ impl BlockTenants<'_> {
                     }
                 }
 
-                // w = −(H₀ − E_r)⁻¹ P y_r: the coupled product's CI rows at
-                // x_o = 0 solved for −y, with no J/K call.
-                let any_ci = pass > 0 || rhs.1[start * l..][..lk].iter().any(|v| *v != 0.0);
-                if any_ci {
-                    relaxed.respond(
-                        held,
-                        kb,
-                        &part(minus_y, 0, lk),
-                        &mut part_mut(w, 0, lk),
-                        UNREDUCED_SHARE * tolerance,
-                    )?;
-                } else {
-                    held.gpu(GPU0).stream().zero(&mut part_mut(w, 0, lk))?;
-                }
-
-                // −b̃ = −(b + H_oc (w + Θ^w)).
-                if any_ci || theta_w[..pb].iter().any(|v| *v != 0.0) {
-                    relaxed.apply_coupled(
-                        held,
-                        kb,
-                        (&part(zeros, 0, nk), &part(w, 0, lk), &theta_w[..pb]),
-                        (
-                            &mut part_mut(y_o, 0, nk),
-                            &mut part_mut(y_c, 0, lk),
-                            &mut y_theta[..pb],
-                        ),
-                    )?;
-                } else {
-                    held.gpu(GPU0).stream().zero(&mut part_mut(y_o, 0, nk))?;
-                }
-                held.gpu(GPU0).geam(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    kbi,
-                    -1.0,
-                    &part(b, 0, nk),
-                    ni,
-                    -1.0,
-                    &part(y_o, 0, nk),
-                    ni,
-                    &mut part_mut(minus, 0, nk),
-                    ni,
-                )?;
-
-                // λ_o: H̃ λ_o = −b̃, each column's products counted, H̃'s
-                // products bounding e_δ meanwhile (the last one's δ is λ_c's).
-                relaxed.bound = INNER_SHARE * tolerance;
-                relaxed.relax(true);
-                let products = &mut into.products[start..start + kb];
-                let mut counted = |held: &mut Held<'_>,
-                                   block: &[usize],
-                                   input: &Part<'_, f64>,
-                                   output: &mut PartMut<'_, f64>,
-                                   fp32: bool|
-                 -> Status {
-                    for &j in block {
-                        products[j] += 1;
-                    }
-                    relaxed.apply(held, block, input, output, fp32)
-                };
-                let solved = solver.solve(
-                    held,
-                    "the CP-CASSCF's columns",
-                    (&part(minus, 0, nk), &*inverse),
-                    &mut part_mut(lambda_o, 0, nk),
-                    (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
-                    &mut residuals[..kb],
-                    &mut counted,
-                );
-                relaxed.bound = f64::INFINITY;
-                relaxed.relax(false);
-                solved?;
-
-                // λ_c = δ + w, and Θ off δ's part along the roots plus Θ^w:
-                // the last product was at λ_o, every column.
-                for j in 0..kb {
-                    relaxed.delta(held, j, &mut part_mut(y_c, j * l, l), along)?;
-                    for (place, (_, low, high)) in rotations(weights).enumerate() {
-                        let at = j * p + place;
-                        theta[at] =
-                            0.5 * (along[high + r * low] - along[low + r * high]) + theta_w[at];
-                    }
-                }
-                held.gpu(GPU0).geam(
-                    OP_N,
-                    OP_N,
-                    li,
-                    kbi,
-                    1.0,
-                    &part(y_c, 0, lk),
-                    li,
-                    1.0,
-                    &part(w, 0, lk),
-                    li,
-                    &mut part_mut(lambda_c, 0, lk),
-                    li,
-                )?;
-
-                // Dynamic weights: λ = λ₀ − Y W′ β, (1 + M W′) β = Gᵀ λ₀, M =
-                // GᵀY, Y = −Z; transposed, W′ᵀ in W′'s place.
-                if let Some((d, transposed)) = dynamic {
-                    let (energies, (z_o, z_c, z_theta)) = (d.weights.1, d.z);
-                    let jacobian = d.weights.0.jacobian(energies);
-                    for (at, to) in w_prime.iter_mut().enumerate() {
-                        let (row, col) = (at % r, at / r);
-                        *to = if transposed {
-                            jacobian[col + r * row]
-                        } else {
-                            jacobian[at]
-                        };
-                    }
-                    let gpu = held.gpu(GPU0);
-                    gpu.gemm(
-                        OP_T,
-                        OP_N,
-                        ri,
-                        kbi,
-                        ni,
-                        1.0,
-                        &d.gradients,
-                        ni,
-                        &part(lambda_o, 0, nk),
-                        ni,
-                        0.0,
-                        &mut part_mut(dots, 0, r * kb),
-                        ri,
-                    )?;
-                    gpu.gemm(
-                        OP_T,
-                        OP_N,
-                        ri,
-                        ri,
-                        ni,
-                        -1.0,
-                        &d.gradients,
-                        ni,
-                        &z_o,
-                        ni,
-                        0.0,
-                        &mut part_mut(dots, r * k, r * r),
-                        ri,
-                    )?;
-                    let host = home(h_io, "block solve's reads");
-                    let host =
-                        turn_read!(gpu.stream().download(host, &part(dots, 0, r * k + r * r))?)?;
-                    gl[..r * kb].copy_from_slice(&host[..r * kb]);
-                    m.copy_from_slice(&host[r * k..][..r * r]);
-                    *h_io = Some(host);
-                    woodbury(
-                        (&*m, &*w_prime),
-                        d.weights.0.beta(),
-                        &gl[..r * kb],
-                        (&mut *lu, &mut *x),
-                        &mut c[..r * kb],
-                    )?;
-                    for j in 0..kb {
-                        let all = r * (r - 1) / 2;
-                        for (place, (pair, _, _)) in rotations(weights).enumerate() {
-                            theta[j * p + place] += (0..r)
-                                .map(|q| z_theta[q * all + pair] * c[j * r + q])
-                                .sum::<f64>();
-                        }
-                    }
+                if started {
+                    // λ = the start, its unreduced residual below.
+                    let (orbital, ci, rotation) = start.expect("a start");
                     let gpu = held.gpu(GPU0);
                     let mut host = home(h_io, "block solve's reads");
-                    host[..r * kb].copy_from_slice(&c[..r * kb]);
-                    host = turn_read!(gpu.stream().upload(&mut part_mut(dots, 0, r * kb), host)?)?;
+                    host[..nk].copy_from_slice(&orbital[first * n..][..nk]);
+                    host = turn_read!(gpu.stream().upload(&mut part_mut(lambda_o, 0, nk), host)?)?;
+                    host[..lk].copy_from_slice(&ci[first * l..][..lk]);
+                    host = turn_read!(gpu.stream().upload(&mut part_mut(lambda_c, 0, lk), host)?)?;
                     *h_io = Some(host);
-                    let correction = part(dots, 0, r * kb);
-                    gpu.gemm(
+                    theta[..pb].copy_from_slice(&rotation[first * p..][..pb]);
+                } else {
+                    // w = −(H₀ − E_r)⁻¹ P y_r: the coupled product's CI rows at
+                    // x_o = 0 solved for −y, with no J/K call.
+                    let any_ci = pass > 0 || rhs.1[first * l..][..lk].iter().any(|v| *v != 0.0);
+                    if any_ci {
+                        relaxed.respond(
+                            held,
+                            kb,
+                            &part(minus_y, 0, lk),
+                            &mut part_mut(w, 0, lk),
+                            UNREDUCED_SHARE * tolerance,
+                        )?;
+                    } else {
+                        held.gpu(GPU0).stream().zero(&mut part_mut(w, 0, lk))?;
+                    }
+
+                    // −b̃ = −(b + H_oc (w + Θ^w)).
+                    if any_ci || theta_w[..pb].iter().any(|v| *v != 0.0) {
+                        relaxed.apply_coupled(
+                            held,
+                            kb,
+                            (&part(zeros, 0, nk), &part(w, 0, lk), &theta_w[..pb]),
+                            (
+                                &mut part_mut(y_o, 0, nk),
+                                &mut part_mut(y_c, 0, lk),
+                                &mut y_theta[..pb],
+                            ),
+                        )?;
+                    } else {
+                        held.gpu(GPU0).stream().zero(&mut part_mut(y_o, 0, nk))?;
+                    }
+                    held.gpu(GPU0).geam(
                         OP_N,
                         OP_N,
                         ni,
                         kbi,
-                        ri,
-                        1.0,
-                        &z_o,
+                        -1.0,
+                        &part(b, 0, nk),
                         ni,
-                        &correction,
-                        ri,
-                        1.0,
-                        &mut part_mut(lambda_o, 0, nk),
+                        -1.0,
+                        &part(y_o, 0, nk),
+                        ni,
+                        &mut part_mut(minus, 0, nk),
                         ni,
                     )?;
-                    gpu.gemm(
+
+                    // λ_o: H̃ λ_o = −b̃, each column's products counted, H̃'s
+                    // products bounding e_δ meanwhile (the last one's δ is λ_c's).
+                    relaxed.bound = INNER_SHARE * tolerance;
+                    relaxed.relax(true);
+                    let products = &mut into.products[first..first + kb];
+                    let mut counted = |held: &mut Held<'_>,
+                                       block: &[usize],
+                                       input: &Part<'_, f64>,
+                                       output: &mut PartMut<'_, f64>,
+                                       fp32: bool|
+                     -> Status {
+                        for &j in block {
+                            products[j] += 1;
+                        }
+                        relaxed.apply(held, block, input, output, fp32)
+                    };
+                    let solved = solver.solve(
+                        held,
+                        "the CP-CASSCF's columns",
+                        (&part(minus, 0, nk), &*inverse),
+                        &mut part_mut(lambda_o, 0, nk),
+                        (UNREDUCED_SHARE * tolerance, MAX_PRODUCTS, false),
+                        &mut residuals[..kb],
+                        &mut counted,
+                    );
+                    relaxed.bound = f64::INFINITY;
+                    relaxed.relax(false);
+                    solved?;
+
+                    // λ_c = δ + w, and Θ off δ's part along the roots plus Θ^w:
+                    // the last product was at λ_o, every column.
+                    for j in 0..kb {
+                        relaxed.delta(held, j, &mut part_mut(y_c, j * l, l), along)?;
+                        for (place, (_, low, high)) in rotations(weights).enumerate() {
+                            let at = j * p + place;
+                            theta[at] =
+                                0.5 * (along[high + r * low] - along[low + r * high]) + theta_w[at];
+                        }
+                    }
+                    held.gpu(GPU0).geam(
                         OP_N,
                         OP_N,
                         li,
                         kbi,
-                        ri,
                         1.0,
-                        &z_c,
+                        &part(y_c, 0, lk),
                         li,
-                        &correction,
-                        ri,
                         1.0,
+                        &part(w, 0, lk),
+                        li,
                         &mut part_mut(lambda_c, 0, lk),
                         li,
                     )?;
+
+                    // Dynamic weights: λ = λ₀ − Y W′ β, (1 + M W′) β = Gᵀ λ₀, M =
+                    // GᵀY, Y = −Z; transposed, W′ᵀ in W′'s place.
+                    if let Some((d, _)) = dynamic {
+                        let (z_o, z_c, z_theta) = d.z;
+                        let gpu = held.gpu(GPU0);
+                        gpu.gemm(
+                            OP_T,
+                            OP_N,
+                            ri,
+                            kbi,
+                            ni,
+                            1.0,
+                            &d.gradients,
+                            ni,
+                            &part(lambda_o, 0, nk),
+                            ni,
+                            0.0,
+                            &mut part_mut(dots, 0, r * kb),
+                            ri,
+                        )?;
+                        gpu.gemm(
+                            OP_T,
+                            OP_N,
+                            ri,
+                            ri,
+                            ni,
+                            -1.0,
+                            &d.gradients,
+                            ni,
+                            &z_o,
+                            ni,
+                            0.0,
+                            &mut part_mut(dots, r * k, r * r),
+                            ri,
+                        )?;
+                        let host = home(h_io, "block solve's reads");
+                        let host = turn_read!(
+                            gpu.stream().download(host, &part(dots, 0, r * k + r * r))?
+                        )?;
+                        gl[..r * kb].copy_from_slice(&host[..r * kb]);
+                        m.copy_from_slice(&host[r * k..][..r * r]);
+                        *h_io = Some(host);
+                        woodbury(
+                            (&*m, &*w_prime),
+                            d.weights.0.beta(),
+                            &gl[..r * kb],
+                            (&mut *lu, &mut *x),
+                            &mut c[..r * kb],
+                        )?;
+                        for j in 0..kb {
+                            let all = r * (r - 1) / 2;
+                            for (place, (pair, _, _)) in rotations(weights).enumerate() {
+                                theta[j * p + place] += (0..r)
+                                    .map(|q| z_theta[q * all + pair] * c[j * r + q])
+                                    .sum::<f64>();
+                            }
+                        }
+                        let gpu = held.gpu(GPU0);
+                        let mut host = home(h_io, "block solve's reads");
+                        host[..r * kb].copy_from_slice(&c[..r * kb]);
+                        host =
+                            turn_read!(gpu.stream().upload(&mut part_mut(dots, 0, r * kb), host)?)?;
+                        *h_io = Some(host);
+                        let correction = part(dots, 0, r * kb);
+                        gpu.gemm(
+                            OP_N,
+                            OP_N,
+                            ni,
+                            kbi,
+                            ri,
+                            1.0,
+                            &z_o,
+                            ni,
+                            &correction,
+                            ri,
+                            1.0,
+                            &mut part_mut(lambda_o, 0, nk),
+                            ni,
+                        )?;
+                        gpu.gemm(
+                            OP_N,
+                            OP_N,
+                            li,
+                            kbi,
+                            ri,
+                            1.0,
+                            &z_c,
+                            li,
+                            &correction,
+                            ri,
+                            1.0,
+                            &mut part_mut(lambda_c, 0, lk),
+                            li,
+                        )?;
+                    }
                 }
 
                 // A refinement's λ is its correction's plus the passes' before,
@@ -1438,7 +1514,7 @@ impl BlockTenants<'_> {
                 if pass > 0 {
                     let gpu = held.gpu(GPU0);
                     let mut host = home(h_io, "block solve's reads");
-                    host[..nk].copy_from_slice(&into.orbital[start * n..][..nk]);
+                    host[..nk].copy_from_slice(&into.orbital[first * n..][..nk]);
                     host = turn_read!(gpu.stream().upload(&mut part_mut(y_o, 0, nk), host)?)?;
                     gpu.geam(
                         OP_N,
@@ -1456,7 +1532,7 @@ impl BlockTenants<'_> {
                     )?;
                     gpu.stream()
                         .copy_device(&mut part_mut(lambda_o, 0, nk), &part(minus, 0, nk))?;
-                    host[..lk].copy_from_slice(&into.ci[start * l..][..lk]);
+                    host[..lk].copy_from_slice(&into.ci[first * l..][..lk]);
                     host = turn_read!(gpu.stream().upload(&mut part_mut(y_c, 0, lk), host)?)?;
                     *h_io = Some(host);
                     gpu.geam(
@@ -1475,7 +1551,7 @@ impl BlockTenants<'_> {
                     )?;
                     gpu.stream()
                         .copy_device(&mut part_mut(lambda_c, 0, lk), &part(w, 0, lk))?;
-                    for (to, before) in theta[..pb].iter_mut().zip(&into.theta[start * p..]) {
+                    for (to, before) in theta[..pb].iter_mut().zip(&into.theta[first * p..]) {
                         *to += before;
                     }
                     rows(
@@ -1483,7 +1559,7 @@ impl BlockTenants<'_> {
                         h_io,
                         (b, minus_y),
                         rhs,
-                        (start, kb, n, *full),
+                        (first, kb, n, *full),
                         weights,
                         t,
                     )?;
@@ -1600,23 +1676,25 @@ impl BlockTenants<'_> {
                 let host = turn_read!(gpu.stream().download(host, &part(dots, 0, 2 * kb))?)?;
                 // The largest column and its rows' parts, orbital, CI and
                 // rotation, for the pass's line.
-                let mut largest = (start, f64::NEG_INFINITY, [0.0; 3]);
+                let mut largest = (first, f64::NEG_INFINITY, [0.0; 3]);
                 for j in 0..kb {
                     let rotation: f64 = (0..p)
                         .map(|q| (y_theta[j * p + q] + t[j * p + q]).powi(2))
                         .sum();
                     let residual = (host[j] + host[kb + j] + rotation).sqrt();
                     if residual > largest.1 {
-                        largest = (start + j, residual, [host[j], host[kb + j], rotation]);
+                        largest = (first + j, residual, [host[j], host[kb + j], rotation]);
                     }
-                    into.residuals[start + j] = residual;
-                    if residual.is_nan() || residual > UNREDUCED_CEILING {
+                    into.residuals[first + j] = residual;
+                    // A start's residual is r₀, the correction's right-hand
+                    // side, of any size.
+                    if residual.is_nan() || (!started && residual > UNREDUCED_CEILING) {
                         *h_io = Some(host);
                         return Err(Error::divergence(format!(
                             "mcscf: the CP-CASSCF's column {}: its unreduced residual {residual:.3e} \
                          is above {UNREDUCED_CEILING:.0e}, H̃'s true residual {:.3e} (a saddle \
                          an inner CI solve stopped on, or a singular H̃)",
-                            start + j,
+                            first + j,
                             residuals[j]
                         )));
                     }
@@ -1624,23 +1702,23 @@ impl BlockTenants<'_> {
 
                 // λ down into the caller's stacks.
                 let host = turn_read!(gpu.stream().download(host, &part(lambda_o, 0, nk))?)?;
-                into.orbital[start * n..][..nk].copy_from_slice(&host[..nk]);
+                into.orbital[first * n..][..nk].copy_from_slice(&host[..nk]);
                 let host = turn_read!(gpu.stream().download(host, &part(lambda_c, 0, lk))?)?;
-                into.ci[start * l..][..lk].copy_from_slice(&host[..lk]);
+                into.ci[first * l..][..lk].copy_from_slice(&host[..lk]);
                 *h_io = Some(host);
-                into.theta[start * p..][..pb].copy_from_slice(&theta[..pb]);
+                into.theta[first * p..][..pb].copy_from_slice(&theta[..pb]);
                 let (column, residual, [orbital_rows, ci_rows, rotation_rows]) = largest;
                 log::debug!(
-                    "the CP-CASSCF's columns {start}..{}, pass {pass}: column {column}'s unreduced \
+                    "the CP-CASSCF's columns {first}..{}, pass {pass}: column {column}'s unreduced \
                      residual {residual:.3e} (orbital rows {:.3e}, CI {:.3e}, rotation {:.3e}) \
                      after {} products, against {tolerance:.3e}",
-                    start + kb,
+                    first + kb,
                     orbital_rows.sqrt(),
                     ci_rows.sqrt(),
                     rotation_rows.sqrt(),
                     into.products[column]
                 );
-                let met = into.residuals[start..start + kb]
+                let met = into.residuals[first..first + kb]
                     .iter()
                     .all(|r| *r <= tolerance);
                 if met {

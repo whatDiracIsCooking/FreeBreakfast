@@ -237,6 +237,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 &p.diagonal,
                 tolerance,
                 &dynamic,
+                None,
                 &mut Lambda {
                     orbital: &mut l_o,
                     ci: &mut l_c,
@@ -254,6 +255,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 &p.diagonal,
                 TOLERANCE,
                 Some(&dynamic),
+                None,
                 &mut Lambda {
                     orbital: &mut l_o,
                     ci: &mut l_c,
