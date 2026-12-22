@@ -2502,7 +2502,7 @@ SCF is the writer's, so a run that loads it times nothing the SCF's code
 changed since. **What it cannot
 give** is any number of the SCF from its usual start: the SCF's wall
 time, its iteration count, `jk_passes`, the run's wall time as a user
-sees it, and a landed row that quotes them, such as `docs/gradient.md`'s
+sees it, and a landed row that quotes them, such as `docs/measured/gradient.md`'s
 gly10 row ("What the gradient measures"). Those start from SAD, at the
 defaults.
 

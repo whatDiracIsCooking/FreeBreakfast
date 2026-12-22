@@ -369,7 +369,7 @@ fn a_grant_cuts_the_width_and_the_regime() {
     let lone = PairPhase::new(q, 1, v, PairPhase::least_bytes(q, 1, v)).unwrap();
     assert_eq!((lone.width(), lone.resident()), (1, true));
 
-    // gly10 and gly5 (`docs/mp2.md`, "Measured"): a grant that holds a
+    // gly10 and gly5 (`docs/measured/mp2.md`, "Measured"): a grant that holds a
     // wider resident block is cut at the cap and the rest left unused.
     let cap = PairPhase::RESIDENT_WIDTH;
     assert_eq!(cap, 32);
