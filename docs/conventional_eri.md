@@ -7,17 +7,11 @@ matrix one BLAS pass over them. It is exact where the density-fitted
 default is fitted, so it is the reference the DF path is held to at the
 size where both run, and the mode a basis with no fitting set needs. This
 page is its design: the packing, the two slabs and how they are built,
-the pass, the split over GPUs, what it holds, what refuses it, and "The
-landing", the issue that builds each piece. Each piece's own answers live
+the pass, the split over GPUs, what it holds, what refuses it, its config
+and files. Each piece's own answers live
 in the artefact they belong in, its doc comment, its contract or its test
 ([`design.md`](design.md), "Where a design lives"), and this page keeps
 only what spans the pieces, as [`gradient.md`](gradient.md) does.
-
-It supersedes the conventional mode of the old layer (#1877): one packed
-`n_pp × n_pp` tensor whole on each card, K's matrix gathered from it by a
-permutation kernel, removed with that layer (`f5bd0689`) because a tensor
-above O(N²) is never resident whole on a card
-([`memory.md`](memory.md), "Batched only").
 
 ## The decisions
 
@@ -298,9 +292,7 @@ Each at planning, before anything runs:
 - **A plan whose slabs do not fit the host cap**, the budget's refusal
   with the whole table ([`memory.md`](memory.md), "The final node").
 
-## The landing
-
-### Config
+## Config
 
 `[eri] mode`, `"df"` by default, or `"conventional"`, with `[eri]
 aux_basis` then left out and refused if given. The other `[eri]` keys
@@ -319,7 +311,7 @@ fp32_copy` keeps the slabs' fp32 copies ("What it holds"), and the
 `scf` step's loop runs its fp32 early iterations over them through the
 same call.
 
-### Files
+## Files
 
 `eri` writes `g.npy` and, with an open shell, `x.npy`: each slab's packed
 rows as float64, `n_pp (n_pp + 1) / 2` long, a shape the basis alone
@@ -328,27 +320,9 @@ fixes. A load into a plan that needs `X` from a directory without
 [`step_files.md`](step_files.md)'s ("Files"), and the layout and the
 whole slabs its "The conventional slabs' layout".
 
-### Where each piece is built
+## The bars
 
-| Piece | Issue |
-|---|---|
-| The class kernels write a row range of the lower triangle, relative to it, with no mirror store and no `N_AO_MAX` | FelizJueves, #2317 |
-| `EriManager`'s slab, staging, resident rows and reduce over a general row axis, a refactor that moves no number | #2319 |
-| Spherical output on four indices | FelizJueves, #2320 |
-| Classes through g, `ERI_L_MAX = 4` | FelizJueves, #2321 |
-| The scatter passes: pairing, scale, an atomic add | FelizJueves, #2322, #2538 |
-| The kernels emitted through f and bound, the batch's `i32` checked in the binding | #2323 |
-| The scatter passes emitted and bound | #2324 |
-| The build of a slab by `G`'s first pass, rows by area, `mem_budget` | #2325 |
-| The triangle pass | #2326 |
-| `G` and `X` by their passes, two slabs under one limit, the screen per pass | #2327 |
-| The kernels re-emitted through g, the planning refusal raised | #2328 |
-| The products: Fock from `G`, the spin term from `X`, J and K apart | #2329 |
-| `[eri] mode`, `eri`, `scf` and `scf_open`, the refusals, the examples | #2330 |
-| `g.npy` and `x.npy`, written and loaded | #2331 |
-| The fp32 copies and the fp32 early iterations | #2332 |
-
-The bars: each slab and product against PySCF's `int2e_sph` and exact
+Each slab and product against PySCF's `int2e_sph` and exact
 `get_jk` over the tree's own basis JSON at 1e-10 of the largest element,
 streamed and resident, on one GPU, two logical GPUs of one card and
 two devices (tier 5, the collectives' reduce), and two devices' products
