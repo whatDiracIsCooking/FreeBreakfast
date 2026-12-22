@@ -294,7 +294,7 @@ impl EriManager {
     /// (the build's scratch, formed again), each pair's fitted vector and
     /// the accumulators, `2 (3 n_atom)²`, for each of the densities an
     /// `ssd2eri3` launch takes (`FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`,
-    /// which [`Self::cubic_first_order`]'s explicit pass shares a launch
+    /// which [`Self::hessian_run`] shares a launch
     /// among), the gradient's `6 n_atom`, and the cross terms'
     /// Gram matrices, `2 (3 n_atom)²`, each with its host end, and their
     /// Coulomb vectors summed, the store's and the partner's, `2 · 3 n_atom
@@ -721,17 +721,7 @@ impl EriManager {
                     .map(|(copy, src)| part(copy, 0, src.len()))
                     .collect()
             };
-            explicit(
-                &p,
-                run,
-                gpu,
-                st,
-                on,
-                &mine,
-                (shape, scale),
-                slab,
-                gradient_too,
-            )
+            explicit(&p, run, gpu, st, on, &mine, &[(slab, scale)], gradient_too)
         })?;
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         drop(p);
@@ -799,11 +789,11 @@ impl EriManager {
 /// `ssd2eri3` into `on.h`, and with `gradient_too` at `ssgeri3` into
 /// `on.g`, at `mine`, the GPU's parts in groups, one a density of the
 /// launch: its pairs' densities, one a pair (`on.pairs` of them), then its
-/// left and right factors, of `shape` columns at `scale`; at the end the
-/// accumulators down into their host ends. One group is one Γ over its
-/// store and pairs; several are [`EriManager::cubic_first_order`]'s
-/// densities, each its own store, pairs and right factor, `p.dens` a
-/// launch.
+/// left and right factors, the group's store's slab and scale in
+/// `slabs`; at the end the accumulators down into their host ends. One
+/// group is one Γ over its store and pairs; several are
+/// [`EriManager::hessian_run`]'s densities, each its own store and pairs,
+/// `p.dens` a launch.
 #[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
 fn explicit(
     p: &Plan<'_>,
@@ -812,8 +802,7 @@ fn explicit(
     st: &mut GpuState,
     on: &mut OnGpu<'_>,
     mine: &[Part<'_, f64>],
-    (shape, scale): ((usize, usize), f64),
-    slab: &[f64],
+    slabs: &[(&[f64], f64)],
     gradient_too: bool,
 ) -> Status {
     let OnGpu {
@@ -850,8 +839,8 @@ fn explicit(
                 .map(move |(j, &density)| (part(dv, q * (pairs * i + j), q), density))
         })
         .collect();
-    let stores: Vec<_> = (groups.iter().zip(slab.chunks(q * shape.0 * shape.1)))
-        .map(|(group, slab)| Store {
+    let stores: Vec<_> = (groups.iter().zip(slabs))
+        .map(|(group, &(slab, scale))| Store {
             slab,
             left: group[pairs],
             right: group[pairs + 1],
@@ -2077,44 +2066,84 @@ fn atoms_of(coordinates: &Range<usize>) -> Range<usize> {
 }
 
 impl EriManager {
-    /// The explicit pass of [`Self::hessian`] over several densities that
-    /// share one left factor, store shape and scale, the first-order
-    /// explicit passes of [`Self::cubic_first_order`]: density z's store is
-    /// `slab`'s z-th run of `n_aux × n_l × k`, its right factor and its two
-    /// Coulomb pairs its own in `densities`, and its term goes to slab z of
-    /// `three_center`, `(3 n_atom)²` each, over its whole Γ or, with
-    /// `exchange`, over its pairs' part there and its store's in
-    /// `exchange`'s slab z. Up to `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`
+    /// The explicit pass of [`Self::hessian`] over a run of densities, each
+    /// its own store and Coulomb pairs: density z's term `Σ Γ^z
+    /// d²(mn|P)/dR_x dR_y`, Γ^z over `run[z]` as [`Self::hessian`] forms it,
+    /// goes to slice z of `three_center`, `(3 n_atom)²` each at `x 3
+    /// n_atom + y`, over its whole Γ^z or, with `exchange`, over its pairs'
+    /// part there and its store's in `exchange`'s slice z, as
+    /// [`HessianInto::exchange`]. The stores may differ in their factors,
+    /// shape and scale; every density takes as many Coulomb pairs as the
+    /// scratch was carved at. Up to `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`
     /// densities share a batch's launches of `ssd2eri3`'s several-density
-    /// form, each density's Γ a slab of the ERI buffer's batch; fewer where
-    /// a batch of one aux shell of more does not fit, one at the least. The
-    /// scratch is the Hessian's, carved at two pairs. A density's term is
-    /// the one [`Self::hessian`] gives at its store and pairs, but for the
-    /// order of the kernels' adds.
+    /// form, the second-derivative integrals formed once for all of them,
+    /// each density's Γ a slab of the ERI buffer's batch; fewer where a
+    /// batch of one aux shell of more does not fit, one at the least, so
+    /// [`Self::three_center_least`] at the widest store is its least. A
+    /// density's slice is the one [`Self::hessian`] gives at its store and
+    /// pairs, but for the order of the kernels' adds. `scratch` is the
+    /// Hessian's ([`Self::hessian_scratch`] at the pairs' count). It takes
+    /// no lock: the GPU guards and the manager's come in `held`. It writes
+    /// the slices and keeps nothing of the caller's. The cubics call it at
+    /// their first-order stores ([`Self::cubic_first_order`]).
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure; `Unsupported` past
-    /// the derivative kernels' reach, or when no batch of one aux shell
-    /// fits the ERI buffer.
+    /// the derivative kernels' reach ([`Self::derivatives_reach`]), or when
+    /// no batch of one aux shell fits the ERI buffer.
+    ///
+    /// # Panics
+    /// If the manager's state is held elsewhere: the caller did not declare
+    /// the manager's lock. If another kind of call carved `scratch`, or a
+    /// pass at another count of Coulomb pairs.
     #[allow(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
-    fn explicit_several(
+    #[debug_requires(
+        held.taken().contains(&LockId::Manager(ManagerId::Eri)),
+        "the caller declared the manager's lock"
+    )]
+    #[debug_requires(lt!(0, run.len()), "the run is at least one density")]
+    #[debug_requires(
+        run.iter().all(|(store, pairs)| {
+            [store.left.len(), store.right.len()].iter().all(|len| {
+                len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
+            }) && store.slab.len() * dims.n_ao * dims.n_ao
+                == dims.n_aux * store.left.len() * store.right.len()
+                && pairs.len() == run[0].1.len()
+                && pairs.iter().all(|(d, density)| {
+                    d.len() == dims.n_aux && density.len() == dims.n_ao * dims.n_ao
+                })
+        }),
+        "each store is n_aux × n_l × k with whole factors, and each density takes as many \
+         pairs as the first, each n_aux against n_ao × n_ao"
+    )]
+    #[debug_requires(
+        eq!(three_center.0.len(), run.len() * Kernel::Hessian.len(bases.0.natoms() as usize))
+            && three_center.1.as_ref().is_none_or(|h| h.len() == three_center.0.len()),
+        "each term is a (3 n_atom)² slice a density"
+    )]
+    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[track_caller]
+    pub fn hessian_run(
         &self,
-        d: &EriDims,
+        dims: &EriDims,
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
-        (slab, left, shape, scale): (&[f64], Part<'_, f64>, (usize, usize), f64),
-        densities: &[([CoulombPair<'_>; 2], Part<'_, f64>)],
-        (three_center, mut exchange): (&mut [f64], Option<&mut [f64]>),
+        run: &[(Store<'_>, &[CoulombPair<'_>])],
+        three_center: (&mut [f64], Option<&mut [f64]>),
     ) -> Status {
+        let d = dims;
         Self::derivatives_reach(d)?;
+        let (three_center, mut exchange) = three_center;
         let n_atom = bases.0.natoms() as usize;
         let (hl, n2) = (Kernel::Hessian.len(n_atom), d.n_ao * d.n_ao);
-        let per = shape.0 * shape.1 * d.n_aux;
+        let pairs = run[0].1.len();
+        let shapes: Vec<(usize, usize)> = (run.iter())
+            .map(|(s, _)| (s.left.len() / d.n_ao, s.right.len() / d.n_ao))
+            .collect();
         let mut state = self
             .state
             .try_lock()
@@ -2128,7 +2157,7 @@ impl EriManager {
             *carved = Carved::Hessian(fan_out(
                 gpus.iter_mut().collect(),
                 |gpu: &mut &mut GpuResources| {
-                    OnGpu::carve(d, bases, threshold, gpu, (lease, past), 2)
+                    OnGpu::carve(d, bases, threshold, gpu, (lease, past), pairs)
                 },
             )?);
         }
@@ -2138,16 +2167,19 @@ impl EriManager {
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         let split = exchange.is_some();
         let mut done = 0;
-        while done < densities.len() {
+        while done < run.len() {
             // The most of the densities left, up to a launch's, whose batch
             // of one aux shell fits; one density when none past it does.
             let st0 = &state[GPU0];
             let room = (st0.buf.len(), st0.pinned.len());
-            let most = (densities.len() - done).min(MAX_DENSITIES);
+            let most = (run.len() - done).min(MAX_DENSITIES);
             let Some(mut p) = (1..=most).rev().find_map(|dens| {
                 let copies = if n_gpus > 1 {
-                    let group = [n2, n2, left.len(), d.n_ao * shape.1];
-                    group.repeat(dens)
+                    (run[done..done + dens].iter())
+                        .flat_map(|(s, _)| {
+                            std::iter::repeat_n(n2, pairs).chain([s.left.len(), s.right.len()])
+                        })
+                        .collect()
                 } else {
                     Vec::new()
                 };
@@ -2155,7 +2187,7 @@ impl EriManager {
                     d,
                     bases,
                     &ons[GPU0].bra,
-                    (&[shape; MAX_DENSITIES][..dens], copies, n_gpus, dens),
+                    (&shapes[done..done + dens], copies, n_gpus, dens),
                     room,
                     (split, false),
                 )
@@ -2165,27 +2197,29 @@ impl EriManager {
                      raise it",
                 ));
             };
-            p.pairs_a_density = 2;
+            p.pairs_a_density = pairs;
             let dens = p.dens;
-            let chunk = &densities[done..done + dens];
-            let coulomb: Vec<CoulombPair<'_>> =
-                chunk.iter().flat_map(|(pairs, _)| *pairs).collect();
+            let chunk = &run[done..done + dens];
+            let coulomb: Vec<CoulombPair<'_>> = chunk
+                .iter()
+                .flat_map(|(_, pairs)| pairs.iter().copied())
+                .collect();
             let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
             fan_out(work, |(gpu, on)| on.prepare(gpu, &coulomb, d.n_aux))?;
             // Each density's pairs' densities and its two factors to the
             // other GPUs through the host.
             let srcs: Vec<Part<'_, f64>> = (chunk.iter())
-                .flat_map(|([a, b], right)| [a.1, b.1, left, *right])
+                .flat_map(|(s, pairs)| (pairs.iter().map(|pair| pair.1)).chain([s.left, s.right]))
                 .collect();
             copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
-            let slabs = &slab[per * done..][..per * dens];
+            let slabs: Vec<(&[f64], f64)> = chunk.iter().map(|(s, _)| (s.slab, s.scale)).collect();
             let stage = fb_core_gpu::scope!("explicit pass");
             let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
                 .zip(ons.iter_mut())
                 .collect();
             fan_out(work, |((gpu, st), on)| {
                 let g = gpu.gpu();
-                let run = share(p.batches.len(), g, n_gpus);
+                let share_of = share(p.batches.len(), g, n_gpus);
                 let copies = copies_of(g, st, &p.gl);
                 let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
                     srcs.clone()
@@ -2194,7 +2228,7 @@ impl EriManager {
                         .map(|(copy, src)| part(copy, 0, src.len()))
                         .collect()
                 };
-                explicit(&p, run, gpu, st, on, &mine, (shape, scale), slabs, false)
+                explicit(&p, share_of, gpu, st, on, &mine, &slabs, false)
             })?;
             stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
             drop(p);
@@ -2417,8 +2451,8 @@ impl EriManager {
     /// 3. **Without the cross terms**, the explicit passes share launches:
     ///    each coordinate's store, right factor and `D^z` fill a
     ///    slot of the work, and once `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`
-    ///    slots are full, or the run ends, one explicit pass takes their
-    ///    Γ^z as the densities of `ssd2eri3`'s several-density form, the
+    ///    slots are full, or the run ends, one [`Self::hessian_run`] takes
+    ///    their Γ^z as the densities of `ssd2eri3`'s several-density form, the
     ///    second-derivative integrals formed once for all of them; each
     ///    coordinate's slice is the one its own [`Self::hessian`] call
     ///    gives, but for the order of the kernels' adds.
@@ -2706,13 +2740,15 @@ impl EriManager {
                     })
                     .collect();
                 let range = slice * z0..slice * (z + 1);
-                self.explicit_several(
+                let run: Vec<_> = (densities.iter().zip(s_e.chunks(2 * blk)))
+                    .map(|((pairs, right), slab)| (Store::new(slab, c_o, *right, -1.0), &pairs[..]))
+                    .collect();
+                self.hessian_run(
                     d,
                     bases,
                     held,
                     h_scratch,
-                    (&s_e[..2 * blk * filled.len()], c_o, (o, 2 * o), -1.0),
-                    &densities,
+                    &run,
                     (
                         &mut three_center[range.clone()],
                         exchange.as_mut().map(|h| &mut h[range]),
