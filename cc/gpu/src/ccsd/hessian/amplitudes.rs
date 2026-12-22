@@ -1,0 +1,394 @@
+//! The first-order amplitudes' solve, `A t^x = −ξ^x` for a batch of
+//! columns (`docs/ccsd_hessian.md`, "The first-order quantities", "What it
+//! holds"): A is EOM's right sigma ([`Sigma`], `docs/eom_ccsd.md`, "The
+//! right sigma") at the converged amplitudes, started once for the batch,
+//! and each column in turn is the amplitudes' Jacobi step with Ω replaced
+//! by `A t^x + ξ^x`, with `fb-recipes`' DIIS ring on gpu0 over `[t2^x,
+//! t1^x]` ([`solve`]).
+//!
+//! **A column's turn**, on gpu0 but the sigma: the residual `r = A t^x +
+//! ξ^x`, at the first turn `t^x = 0` and `r = ξ^x`, with no sigma, so the
+//! first step is the start `t^x = −ξ^x / D`; the Jacobi update `t^x −= r
+//! / D` ([`ResidualPhase::update`]), D the amplitudes' denominators; DIIS
+//! over t^x and the update; and the update and the ring's flag down, the
+//! one host wait a turn beside the sigma's own. The column stops when the
+//! update's largest element is under the tolerance, as Λ does, and t^x
+//! comes down.
+//!
+//! **Its layout** is EOM's sigma's ([`tenants`], cut from the grant by
+//! [`phases`]) with this solve's tenants on gpu0 after it ([`layout`]):
+//! t^x, ξ^x, the residual, the extrapolation, the orbital energies and
+//! the ring, and their pinned ends. Both sit within `[ccsd] mem_per_gpu`,
+//! so the sigma is cut from the limit less gpu0's tenants ([`least`]).
+
+#![forbid(unsafe_code)]
+
+use contracts::debug_requires;
+use fb_core::eq;
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::{DeviceScratch, Layout as Spans, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{ForkStream, part, split_at_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::{scope, turn_read};
+use fb_recipes::diis::{Diis, DiisRing, Spins};
+use fb_recipes::einsum::{Block, permute};
+
+use crate::ccsd::iteration::{Cut, home};
+use crate::ccsd::residual::ResidualPhase;
+use crate::eom::solve::{Context, Gpu0, OnGpu, Phases, Sigma, Tenants, Work, tenants};
+
+/// gpu0, where the columns are solved.
+const GPU0: usize = 0;
+
+/// The solve's stopping rule (`[ccsd_hessian_amplitudes]`' `tolerance`
+/// and `max_iterations`).
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// The bar on a column's last update's largest element.
+    pub tolerance: f64,
+    /// A column's turns before the solve is an error.
+    pub max_iterations: usize,
+}
+
+/// What a converged batch found beside its columns.
+#[derive(Clone, Copy, Debug)]
+pub struct Converged {
+    /// The most turns any column took.
+    pub iterations: usize,
+    /// The largest of the columns' last updates' largest elements.
+    pub update: f64,
+}
+
+/// The device bytes of gpu0's tenants past the sigma's common ones: EOM's
+/// own on gpu0, its sum's landing (a column) and Φᴿ (`v² + o²`), then
+/// this solve's ([`layout`]), from a 64-byte boundary.
+fn gpu0_bytes(cut: &Cut, space: usize) -> u64 {
+    let mut l = Spans::new();
+    let _ = l.span::<f64>(cut.column());
+    let _ = l.span::<f64>(cut.v * cut.v + cut.o * cut.o);
+    let _ = device_spans(cut, space, &mut l);
+    l.bytes() as u64
+}
+
+/// The fewest bytes of each GPU the solve runs at with a DIIS ring of
+/// `space` pairs: the sigma's least ([`Phases::least`]), at a 64-byte
+/// boundary, and gpu0's tenants beside it.
+#[must_use]
+pub fn least(cut: &Cut, space: usize) -> u64 {
+    (Phases::least(cut).next_multiple_of(64)).saturating_add(gpu0_bytes(cut, space))
+}
+
+/// The sigma's phases within `limit` bytes of each GPU with a DIIS ring of
+/// `space` pairs: [`Phases::new`] at the limit less gpu0's tenants, at a
+/// 64-byte boundary, so gpu0's whole layout is within the limit.
+///
+/// # Errors
+/// `InvalidConfig` for a limit under [`least`], naming `[ccsd]
+/// mem_per_gpu`, the limit and the least.
+pub fn phases(cut: &Cut, limit: u64, space: usize) -> Result<Phases> {
+    let least = least(cut, space);
+    if limit < least {
+        return Err(Error::config(format!(
+            "[ccsd] mem_per_gpu = {limit}: the first-order amplitudes' solve takes at least \
+             {least} bytes of each GPU, the EOM-CCSD right sigma's least and gpu0's column, \
+             residual and DIIS ring of {space} pairs"
+        )));
+    }
+    let grant = (limit - gpu0_bytes(cut, space)) / 64 * 64;
+    Phases::new(cut, grant)
+}
+
+/// This solve's device spans on gpu0, into `l`: t^x, ξ^x, the residual,
+/// the extrapolation, the active orbital energies, and the ring's
+/// iterates, residuals, Gram, coefficients and flag.
+fn device_spans(cut: &Cut, space: usize, l: &mut Spans) -> Device {
+    let column = cut.column();
+    Device {
+        t: l.span(column),
+        xi: l.span(column),
+        r: l.span(column),
+        star: l.span(column),
+        eps: l.span(cut.o + cut.v),
+        iterates: l.span(space * column),
+        residuals: l.span(space * column),
+        gram: l.span(space * space),
+        coefficients: l.span(space),
+        singular: l.span(1),
+    }
+}
+
+/// This solve's device spans on gpu0 ([`device_spans`]).
+struct Device {
+    t: Span<f64>,
+    xi: Span<f64>,
+    r: Span<f64>,
+    star: Span<f64>,
+    eps: Span<f64>,
+    iterates: Span<f64>,
+    residuals: Span<f64>,
+    gram: Span<f64>,
+    coefficients: Span<f64>,
+    singular: Span<i32>,
+}
+
+/// The solve's scratch: the sigma's tenants ([`Tenants`], its `device`
+/// and `pinned` layouts holding gpu0's whole), this solve's on gpu0 after
+/// them, and their pinned ends: a column's, the update's and the ring's
+/// flag.
+pub struct Layout {
+    /// The sigma's tenants, this solve's after them.
+    pub tenants: Tenants,
+    device: Device,
+    staging: Span<f64>,
+    step: Span<f64>,
+    flag: Span<i32>,
+    space: usize,
+}
+
+/// The layout at `cut`, the sigma's phases `p` and a DIIS ring of `space`
+/// pairs.
+#[must_use]
+pub fn layout(cut: &Cut, p: &Phases, space: usize) -> Layout {
+    let mut t = tenants(cut, p);
+    let device = device_spans(cut, space, &mut t.device);
+    let column = cut.column();
+    let staging = t.pinned.span(column);
+    let step = t.pinned.span(column);
+    let flag = t.pinned.span(1);
+    Layout {
+        tenants: t,
+        device,
+        staging,
+        step,
+        flag,
+        space,
+    }
+}
+
+impl Layout {
+    /// This solve's tenants on gpu0, carved from `scratch`; the sigma's are
+    /// [`Tenants::carve`]'s and [`Tenants::carve_gpu0`]'s, from [`tenants`]
+    /// at the same cut and phases.
+    #[must_use]
+    pub fn carve<'l>(self, scratch: &'l Lease<'_>) -> Solver<'l> {
+        let d = self.device;
+        Solver {
+            t: scratch.device(GPU0, d.t),
+            xi: scratch.device(GPU0, d.xi),
+            r: scratch.device(GPU0, d.r),
+            star: scratch.device(GPU0, d.star),
+            eps: scratch.device(GPU0, d.eps),
+            ring: DiisRing {
+                iterates: scratch.device(GPU0, d.iterates),
+                residuals: scratch.device(GPU0, d.residuals),
+                gram: scratch.device(GPU0, d.gram),
+                coefficients: scratch.device(GPU0, d.coefficients),
+                singular: scratch.device(GPU0, d.singular),
+                energy: None,
+            },
+            staging: Some(scratch.pinned(GPU0, self.staging)),
+            step: Some(scratch.pinned(GPU0, self.step)),
+            flag: Some(scratch.pinned(GPU0, self.flag)),
+            space: self.space,
+        }
+    }
+}
+
+/// This solve's tenants on gpu0, carved once ([`Layout::carve`]).
+pub struct Solver<'l> {
+    t: DeviceScratch<'l, f64>,
+    xi: DeviceScratch<'l, f64>,
+    r: DeviceScratch<'l, f64>,
+    star: DeviceScratch<'l, f64>,
+    eps: DeviceScratch<'l, f64>,
+    ring: DiisRing<'l>,
+    staging: Option<PinnedScratch<'l, f64>>,
+    step: Option<PinnedScratch<'l, f64>>,
+    flag: Option<PinnedScratch<'l, i32>>,
+    space: usize,
+}
+
+/// The solve at `ctx`, the converged amplitudes': the sigma's start, then
+/// each column of `xi`, `[ξ2, ξ1]` in the amplitudes' `[t2, t1]` layout,
+/// ξ2 with the pair symmetry, solved in turn into the same column of `t`.
+/// `held` holds every GPU, `rings` their ring streams and `gpus` their
+/// sigma's tenants, gpu0 first, with gpu0's own `zero` and this solve's
+/// `solver`, all of one [`layout`] at `ctx`'s cut and phases; `work` the
+/// sigma's host buffers.
+///
+/// # Errors
+/// A phase's, a copy's or a DIIS step's failure; `MaxIterationsExceeded`
+/// for a column past `options.max_iterations`, naming the column and its
+/// last update's largest element.
+#[debug_requires(!rings.is_empty(), "the solve runs on a device")]
+#[debug_requires(eq!(gpus.len(), rings.len()), "a GPU's tenants a GPU")]
+#[debug_requires(
+    eq!(xi.len(), t.len()) && eq!(xi.len() % ctx.cut.column(), 0),
+    "ξ and t are whole columns of o² v² + o v, as many of each"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the start and a column's turn, in order"
+)]
+pub fn solve(
+    ctx: &Context<'_>,
+    held: &mut Held<'_>,
+    rings: &[&ForkStream],
+    (gpus, zero, solver): (Vec<OnGpu<'_>>, Gpu0<'_>, Solver<'_>),
+    work: &mut Work,
+    (xi, t): (&[f64], &mut [f64]),
+    options: &Options,
+) -> Result<Converged> {
+    let cut = ctx.cut;
+    let (f, o, v, l2, column) = (cut.f, cut.o, cut.v, cut.l2(), cut.column());
+    let Solver {
+        t: mut t_x,
+        xi: mut xi_x,
+        mut r,
+        mut star,
+        mut eps,
+        mut ring,
+        mut staging,
+        mut step,
+        mut flag,
+        space,
+    } = solver;
+    let stage = scope!("start");
+    let mut sigma = Sigma::new(ctx, (gpus, zero), work);
+    sigma.start(held, rings)?;
+    // The Jacobi update reads the orbital counts alone; any grant's cut
+    // serves.
+    let jacobi = ResidualPhase::new(cut.q, o, v, usize::MAX)?;
+    {
+        let gpu = held.gpu(GPU0);
+        let mut h = home(&mut staging)?;
+        h[..o + v].copy_from_slice(&ctx.eps[f..f + o + v]);
+        let up = gpu.stream().upload(&mut eps, h)?;
+        staging = Some(turn_read!(up)?);
+        stage.end([gpu.stream()])?;
+    }
+    let whole = Block::whole(&[column]);
+    let mut found = Converged {
+        iterations: 0,
+        update: 0.0,
+    };
+    for (k, (xi, t)) in xi
+        .chunks_exact(column)
+        .zip(t.chunks_exact_mut(column))
+        .enumerate()
+    {
+        let stage = scope!("column");
+        {
+            let gpu = held.gpu(GPU0);
+            let mut h = home(&mut staging)?;
+            h.copy_from_slice(xi);
+            let up = gpu.stream().upload(&mut xi_x, h)?;
+            gpu.stream().zero(&mut t_x)?;
+            staging = Some(turn_read!(up)?);
+        }
+        let mut diis = Diis::new(space);
+        let mut last = f64::NAN;
+        let mut ended = None;
+        for iteration in 1..=options.max_iterations {
+            // r = A t^x + ξ^x; at t^x = 0, ξ^x.
+            if iteration > 1 {
+                sigma.apply(held, rings, &t_x, &mut r)?;
+            }
+            let gpu = held.gpu(GPU0);
+            let _update = scope!("update");
+            if iteration > 1 {
+                permute(gpu, 1.0, (&xi_x, &whole), 1.0, (&mut r, &whole))?;
+            } else {
+                gpu.stream().copy_device(&mut r, &xi_x)?;
+            }
+            {
+                let (mut t2, mut t1) = split_at_mut(&mut t_x, l2);
+                let (e_occ, e_vir) = (part(&eps, 0, o), part(&eps, o, v));
+                jacobi.update(gpu, &e_occ, &e_vir, &mut r, &mut t1, &mut t2)?;
+            }
+            // The update, before the ring reads it.
+            let down = gpu.stream().download(home(&mut step)?, &r)?;
+            let turn = diis.advance();
+            // The ring has no energy half, so the energy it is handed is
+            // not read.
+            let unread = part(&eps, 0, 1);
+            ring.extrapolate(
+                gpu,
+                column,
+                turn,
+                (&t_x, &r),
+                (Spins::Closed(&t_x), &unread),
+                &mut star,
+            )?;
+            gpu.stream().copy_device(&mut t_x, &star)?;
+            let singular = gpu.stream().download(home(&mut flag)?, &ring.singular)?;
+            let (h_step, h_flag) = turn_read!(down.join(singular)?)?;
+            // The update's largest element's magnitude and its 2-norm.
+            let largest = h_step.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+            let norm = h_step.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if h_flag[0] != 0 && norm > 0.0 {
+                // The solve's pivot test is absolute and the Gram is
+                // squares of the updates: restart at the update's scale, as
+                // the amplitudes' ring does.
+                log::info!(
+                    "step 'ccsd_hessian_amplitudes': column {k}: the DIIS subspace is singular; \
+                     restarting it"
+                );
+                diis.reset(1.0 / norm);
+            }
+            (step, flag) = (Some(h_step), Some(h_flag));
+            last = largest;
+            log::debug!(
+                "step 'ccsd_hessian_amplitudes': column {k}, iteration {iteration}: max |dt| = \
+                 {largest:.2e}, |dt| = {norm:.2e}"
+            );
+            if largest < options.tolerance {
+                ended = Some(iteration);
+                break;
+            }
+        }
+        let Some(iterations) = ended else {
+            return Err(Error::max_iterations_exceeded(format!(
+                "ccsd_hessian_amplitudes: column {k} not converged in [ccsd_hessian_amplitudes] \
+                 max_iterations = {}: the last update's largest element is {last:.3e} \
+                 (tolerance {:.1e})",
+                options.max_iterations, options.tolerance
+            )));
+        };
+        let gpu = held.gpu(GPU0);
+        let down = gpu.stream().download(home(&mut staging)?, &t_x)?;
+        let h = turn_read!(down)?;
+        t.copy_from_slice(&h[..column]);
+        staging = Some(h);
+        stage.end([gpu.stream()])?;
+        found.iterations = found.iterations.max(iterations);
+        found.update = found.update.max(last);
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    use super::*;
+
+    /// A limit a byte under the least is refused, naming `[ccsd]
+    /// mem_per_gpu` and the least; at the least the sigma's tenants and
+    /// gpu0's after them are within the limit.
+    #[test]
+    fn a_limit_under_the_least_is_refused_and_the_least_holds_gpu0s_whole() {
+        let cut = Cut::extents(116, (1, 4, 19)).unwrap();
+        let least = least(&cut, 8);
+        let refused = phases(&cut, least - 1, 8).unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::InvalidConfig);
+        let message = refused.to_string();
+        assert!(message.contains("[ccsd] mem_per_gpu"), "{message}");
+        assert!(message.contains(&least.to_string()), "{message}");
+        for limit in [least, least + 4096, u64::MAX / 2] {
+            let p = phases(&cut, limit, 8).unwrap();
+            let gpu0 = layout(&cut, &p, 8).tenants.device.bytes() as u64;
+            assert!(gpu0 <= limit, "{gpu0} bytes on gpu0 at {limit}");
+        }
+    }
+}
