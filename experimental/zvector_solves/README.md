@@ -14,6 +14,7 @@ passes and host waits.
 |---|---|---|
 | [`baseline.md`](baseline.md) | #4797 | Today's three solves a point, and the harness |
 | [`coupled.md`](coupled.md) | #4799 | The coupled orbital–CI PCG over (x, δ) beside the baseline |
+| [`coupled_batched.md`](coupled_batched.md) | #4801 | The coupled PCG at k = 3 columns beside its three single-column calls |
 
 ## The harness (`src/lib.rs`)
 
@@ -163,3 +164,21 @@ binary runs both solves in one plan a point, and is built and run as
 `baseline` is. It prints `coupled.md`'s tables and one `acceptance:`
 line a coupled column, and it exits 1 if a column's residual is over
 its tolerance.
+
+## The coupled PCG at k columns (`coupled_batched`, #4801)
+
+`coupled::solve` takes up to `BLOCK` = 3 columns in one call: one
+`apply_coupled` at k an iteration over the columns still above their
+stops, each column its own recurrence (no shared Krylov space, no
+deflation), and a converged column leaves the products.
+`fb_recipes::pcg` stops every column at one tolerance, so each column's
+−b goes in scaled by the tightest stop over its own, and its λ and true
+residual come back scaled up. At k = 1 the scale is 1, and the `coupled`
+binary's output is unchanged. `coupled::run_blocks` runs a pass of
+coupled solves over the three columns for each block size it is given.
+The `coupled_batched` binary passes `[1, 3]`: #4799's three
+single-column calls, then one call of three, in one plan a point after
+the baseline. It is built and run as `baseline` is, and prints
+[`coupled_batched.md`](coupled_batched.md)'s tables and one
+`acceptance:` line a column of the k = 3 call. It exits 1 if a column's
+residual is over its tolerance.
