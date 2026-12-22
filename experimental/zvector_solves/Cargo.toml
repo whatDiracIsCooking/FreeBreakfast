@@ -29,6 +29,10 @@ path = "src/bin/coupled_batched.rs"
 name = "combined"
 path = "src/bin/combined.rs"
 
+[[bin]]
+name = "path"
+path = "src/bin/path.rs"
+
 [dependencies]
 # The molecule and the two bases, placed as fb-steps places them; the
 # metric and the one-electron integrals on the host.
