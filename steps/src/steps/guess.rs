@@ -30,10 +30,8 @@
 //! upload is the one a run makes; a loaded step writes the bytes it read.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, PinnedScratch, staging,
-};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, upload};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, PinnedScratch};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, staging, upload};
 use fb_io::sad::builtin_sad_density;
 use fb_stamps::SadStampLookup;
 use serde::Deserialize;

@@ -3061,7 +3061,7 @@ fn budget_only_with_no_card_visible_reads_none() {
 }
 
 /// `--budget-only` with the card visible reads it: the binary picks
-/// [`Backing::Cards`](fb_core_gpu::budget::Backing::Cards) when the runtime
+/// [`Backing::DryOnCards`](fb_core_gpu::budget::Backing::DryOnCards) when the runtime
 /// counts a device, and the table says the cards were read, with nothing
 /// run or written. It alone catches the binary's choice of backing going
 /// wrong where a card is seen (a dry table printed as though no card were

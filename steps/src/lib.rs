@@ -620,7 +620,7 @@ impl Run {
 }
 
 /// The run of `config`: setup on `backing`, budget mode, and, unless the
-/// budget is dry ([`Backing::Dry`] or [`Backing::Cards`]), execute mode, over the run's one executor
+/// budget is dry ([`Backing::Dry`] or [`Backing::DryOnCards`]), execute mode, over the run's one executor
 /// of `[resources] host_task_threads` workers and one per GPU of the run, made here and nowhere
 /// else in the layer (`docs/programming_model.md`, "CPU workers"). Before execute mode
 /// it makes [`Config::output`], when set, and writes the record's first

@@ -34,11 +34,11 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
-    staging,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    staging,
 };
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 use fb_mcscf::nevpt2::integrals::{

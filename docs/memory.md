@@ -567,7 +567,7 @@ under any budget order.
 **A dry budget reads the cards it names.** `--budget-only` budgets
 with no buffer allocated and nothing run, and where the runtime sees a
 card it does so on the cards `[resources] devices` names
-(`Backing::Cards`): their handles and the clique are made as a run makes
+(`Backing::DryOnCards`): their handles and the clique are made as a run makes
 them, each defaulted device cap is read after them ("Caps and margins")
 and each solver's work buffer is asked of its handle, so its table is the
 run's, the remainder, the resident rows and the heap held or given back with it.

@@ -14,7 +14,7 @@
 //! element once, as the kernel writes it, so its error is the kernels'
 //! own, which the binding's test holds to the same bar.
 //!
-//! Each plan is also budgeted dry on the card (`Backing::Cards`), whose
+//! Each plan is also budgeted dry on the card (`Backing::DryOnCards`), whose
 //! table must be the run's, text for text, and the run's host heap is
 //! the slab's packed rows outside the resident ones on any GPU count,
 //! none given back. With the key unset, each GPU's resident rows are every shell
@@ -563,7 +563,7 @@ fn run_on(p: Plan<'_>) -> Found {
     let dry = {
         let mut dag = Dag::new();
         dag.add(Jk).add(Eri);
-        let plan = dag.build(bus(p, Backing::Cards)).unwrap();
+        let plan = dag.build(bus(p, Backing::DryOnCards)).unwrap();
         plan.budget(&executor).unwrap();
         plan.bus().ledger().table()
     };

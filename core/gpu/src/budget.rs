@@ -70,7 +70,7 @@ mod width;
 
 pub use buffers::{Claim, DeviceBuf, HeapBuf, HeapResident, PinnedBuf, Plain, Resident};
 pub(crate) use host::host_available;
-pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span, staging, triangle_len};
+pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 pub(crate) use ledger::locked;
 pub use ledger::{Budget, Ledger, RegionInfo};
 #[cfg(any(test, feature = "test-support"))]
@@ -112,7 +112,7 @@ pub enum Backing {
     /// their caps and solvers' work buffers read as [`Backing::Real`]
     /// reads them, so the table is the run's; no buffer allocated and
     /// nothing run, as [`Backing::Dry`].
-    Cards,
+    DryOnCards,
 }
 
 impl Backing {
@@ -130,11 +130,11 @@ impl Backing {
     /// use fb_core_gpu::budget::Backing;
     ///
     /// // `--budget-only` on a card: read like a run, allocated like `Dry`.
-    /// assert!(Backing::Cards.reads_cards() && !Backing::Cards.allocates());
+    /// assert!(Backing::DryOnCards.reads_cards() && !Backing::DryOnCards.allocates());
     /// ```
     #[must_use]
     pub fn reads_cards(self) -> bool {
-        matches!(self, Backing::Real | Backing::Cards)
+        matches!(self, Backing::Real | Backing::DryOnCards)
     }
 }
 
