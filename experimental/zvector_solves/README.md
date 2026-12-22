@@ -19,6 +19,7 @@ passes and host waits.
 | [`coupled_batched.md`](coupled_batched.md) | #4801 | The coupled PCG at k = 3 columns beside its three single-column calls |
 | [`inner_block.md`](inner_block.md) | #4854 | The CI response's inner solves over a block of k columns, a stop a column, and a sigma at 1, 2 and 3 vectors |
 | This file, "The verdict" | #4802 | Every variant in one process (`combined`), the step's ledger, and a verdict a lever |
+| This file, "The verdict, second part" | #4860 | The carried step's variants and inner solves over `path`'s points (`combined`), a verdict a lever, and the projected step |
 | [`path.md`](path.md) | #4853 | Three points along a step at constant velocity, their two physical columns, and λ's transport between them by the MO overlap |
 | [`casscf_start.md`](casscf_start.md) | #4859 | The CASSCF at point 2 from the carried start, extrapolated orbitals, and extrapolated orbitals and CI |
 
@@ -547,3 +548,306 @@ None of the prototypes could reach the NEVPT2 Lagrangian's own rows,
 which `nevpt2_response` builds and solves in one call. Their columns are
 the CASSCF energy's and coupling's on the same H̃. Each port issue names
 that gap.
+
+## The verdict, second part: the carried step (`combined`, #4860)
+
+Milestone 91 asks what a carried MD step can save beyond milestone 90's
+ports. `combined` gained one plan over #4853's points for it. For each
+system, after the first part's two plans, `path::points` converges
+x_k = x₀ + k (x₁ − x₀) for k = 0, 1, 2, with `carried`'s x₀ and x₁ (L-RSB's
+x₀ is the converged run's geometry). At each k, `carried::run` solves the
+two physical columns cold and runs #4858's variants on the same H̃. At
+k = 1 and 2, `inner_block::run` then runs #4854's inner CI solves of the
+harness's three columns on the same point, one at a time and in one block.
+The table at each k has one row a variant, summed over its columns. Its
+products of H̃ include each call's probe column. "This point's probe" is
+the probe that hands ρ to k + 1, and it is no carried row's cost. The inner
+rows count sigma calls and sigma vectors, and take no product of H̃.
+
+The acceptance lines (the issue's Acceptance) check three things. Each
+variant's unreduced residual is at or under its column's tolerance, and
+its λ is within 2 t / ρ of the cold λ (`carried`'s bars). Each inner
+solve's residual is at or under its τ_j. `coupled`'s logger is the one
+installed. It fills the harness's probe lines, which `carried` reads, but
+not `inner_block`'s Ritz lines. So the inner solves' θ, and `inner_block`'s
+own ‖w_3 − w_1‖ bar, are not read here (`inner_block.md` has them). Water
+and decapentaene are gated. L-RSB's lines, in both parts, are printed and
+not gated.
+
+One run, on one NVIDIA H100 80GB HBM3 (driver 580.196.11, preset `cuda`),
+in one process under `with_gpu_card cuda`. When the lock was taken the card
+had no compute process and 0 MiB used. Wall time was 15 min 33 s: water
+1.7 s and 2.0 s (the first part, then the carried step), decapentaene
+18.9 s and 24.1 s, L-RSB 398.8 s and 487.7 s. HIP was not run, and no
+tier-4 gate covers `experimental/`. The command is the first part's. All
+198 `acceptance:` lines are `ok`: 132 gated and 66 L-RSB. In the carried
+step the gated lines' worst ratios are 0.562 of the tolerance, 0.133 of
+2 t / ρ and 0.890 of τ_j. L-RSB's are 0.652, 0.191 and 0.945. The first
+part reproduces milestone 90's counts. Its L-RSB baseline is again 191
+products, 14093 sigmas and 388 J/K passes (66.96 s against 66.88 s), and
+every other row's counts match too.
+
+### The carried step's run
+
+Water's tables are in the run's output only. Its carried ρ and λ take
+50 → 31 products at k = 2, and its inner block 46 → 16 sigma calls.
+
+#### decapentaene SA(2)-CAS(10,10)
+
+k = 0 (no table: nothing is carried into it): CASSCF 6 macro iterations, |g| 5.5e-8, 1.5 s; cold 57 products, 1.81 s; the probe once 11 products, ρ 2.3897e-1 (handed to k = 1)
+
+##### k = 1
+
+CASSCF 4 macro iterations, |g| 4.9e-8, 1.1 s; 6829 pairs, 63504 determinants a root; H̃'s build 16 J/K passes, 0.05 s (carried plan), 16 J/K passes, 0.05 s (inner plan); the probe's ρ 2.1651e-1
+
+| Variant | Products of H̃ | Operator calls | Sigmas | J/K passes | Host waits | Seconds | Against cold | Worst residual / tolerance | Worst ‖λ − λ_cold‖ / (2 t / ρ) |
+|---|---|---|---|---|---|---|---|---|---|
+| cold: two `BlockTenants::solve` calls | 57 | 57 | 4201 | 118 | 5771 | 1.85 |  | 0.397 |  |
+| carried λ | 55 | 55 | 4091 | 114 | 5635 | 1.81 | -2 products, -2.1 % | 0.487 | 0.101 |
+| carried ρ | 35 | 35 | 3106 | 74 | 4145 | 1.29 | -22 products, -30.0 % | 0.397 | 0.002 |
+| carried ρ and λ | 33 | 33 | 2862 | 70 | 3865 | 1.21 | -24 products, -34.4 % | 0.487 | 0.101 |
+| this point's probe, once (no carried row's; a carried step skips it) | 11 | 11 | 794 | 22 | 1096 | 0.35 | | | |
+| inner CI solves (#4854), the three columns' first products', k = 1 | | 175 | 283 | | 350 | 0.073 | | 0.865 | |
+| inner CI solves (#4854), the same, k = 3, one block | | 59 | 283 | | 118 | 0.064 | -116 calls, -12.0 % against k = 1 | 0.865 | |
+
+##### k = 2
+
+CASSCF 5 macro iterations, |g| 4.0e-9, 1.3 s; 6829 pairs, 63504 determinants a root; H̃'s build 16 J/K passes, 0.05 s (carried plan), 16 J/K passes, 0.05 s (inner plan); the probe's ρ 2.2332e-1
+
+| Variant | Products of H̃ | Operator calls | Sigmas | J/K passes | Host waits | Seconds | Against cold | Worst residual / tolerance | Worst ‖λ − λ_cold‖ / (2 t / ρ) |
+|---|---|---|---|---|---|---|---|---|---|
+| cold: two `BlockTenants::solve` calls | 59 | 59 | 4312 | 122 | 5883 | 1.93 |  | 0.141 |  |
+| carried λ | 55 | 55 | 4098 | 114 | 5599 | 1.86 | -4 products, -3.9 % | 0.539 | 0.133 |
+| carried λ, second order | 51 | 51 | 3842 | 106 | 5245 | 1.75 | -8 products, -9.3 % | 0.562 | 0.085 |
+| carried ρ | 37 | 37 | 3280 | 78 | 4377 | 1.41 | -22 products, -27.0 % | 0.141 | 0.002 |
+| carried ρ and λ | 33 | 33 | 2872 | 70 | 3881 | 1.23 | -26 products, -36.4 % | 0.539 | 0.133 |
+| this point's probe, once (no carried row's; a carried step skips it) | 11 | 11 | 791 | 22 | 1076 | 0.36 | | | |
+| inner CI solves (#4854), the three columns' first products', k = 1 | | 177 | 284 | | 354 | 0.073 | | 0.890 | |
+| inner CI solves (#4854), the same, k = 3, one block | | 60 | 284 | | 120 | 0.064 | -117 calls, -12.5 % against k = 1 | 0.890 | |
+
+```text
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 0 / g_1, no CI rows / cold: unreduced residual 1.335e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 0 / coupling g^(01) / cold: unreduced residual 2.733e-12 <= tolerance 1.688e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1, no CI rows / cold: unreduced residual 3.974e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / cold: unreduced residual 6.658e-12 <= tolerance 1.698e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1, no CI rows / carried λ: unreduced residual 4.875e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1, no CI rows / carried λ: ‖λ − λ_cold‖ 9.358e-11 <= 2 t / ρ 9.238e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / carried λ: unreduced residual 8.064e-12 <= tolerance 1.698e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / carried λ: ‖λ − λ_cold‖ 1.389e-11 <= 2 t / ρ 1.568e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1, no CI rows / carried ρ: unreduced residual 3.975e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1, no CI rows / carried ρ: ‖λ − λ_cold‖ 5.961e-13 <= 2 t / ρ 9.238e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / carried ρ: unreduced residual 6.670e-12 <= tolerance 1.698e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / carried ρ: ‖λ − λ_cold‖ 3.562e-13 <= 2 t / ρ 1.568e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1, no CI rows / carried ρ and λ: unreduced residual 4.875e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1, no CI rows / carried ρ and λ: ‖λ − λ_cold‖ 9.358e-11 <= 2 t / ρ 9.238e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / carried ρ and λ: unreduced residual 8.064e-12 <= tolerance 1.698e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / carried ρ and λ: ‖λ − λ_cold‖ 1.388e-11 <= 2 t / ρ 1.568e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1 + random CI rows / inner, k = 1: inner residual 8.467e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / g_1 + random CI rows / inner, k = 3: inner residual 8.467e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / inner, k = 1: inner residual 8.652e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / coupling g^(01) / inner, k = 3: inner residual 8.652e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / random, both kinds / inner, k = 1: inner residual 7.081e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 1 / random, both kinds / inner, k = 3: inner residual 7.081e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / cold: unreduced residual 1.412e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / cold: unreduced residual 2.323e-12 <= tolerance 1.707e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / carried λ: unreduced residual 5.055e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / carried λ: ‖λ − λ_cold‖ 8.181e-11 <= 2 t / ρ 8.956e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / carried λ: unreduced residual 9.207e-12 <= tolerance 1.707e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / carried λ: ‖λ − λ_cold‖ 2.039e-11 <= 2 t / ρ 1.529e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / carried λ, second order: unreduced residual 5.624e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / carried λ, second order: ‖λ − λ_cold‖ 7.461e-11 <= 2 t / ρ 8.956e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / carried λ, second order: unreduced residual 9.085e-12 <= tolerance 1.707e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / carried λ, second order: ‖λ − λ_cold‖ 1.292e-11 <= 2 t / ρ 1.529e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / carried ρ: unreduced residual 1.413e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / carried ρ: ‖λ − λ_cold‖ 5.603e-13 <= 2 t / ρ 8.956e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / carried ρ: unreduced residual 2.340e-12 <= tolerance 1.707e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / carried ρ: ‖λ − λ_cold‖ 3.237e-13 <= 2 t / ρ 1.529e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / carried ρ and λ: unreduced residual 5.055e-11 <= tolerance 1.000e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1, no CI rows / carried ρ and λ: ‖λ − λ_cold‖ 8.181e-11 <= 2 t / ρ 8.956e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / carried ρ and λ: unreduced residual 9.207e-12 <= tolerance 1.707e-11: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / carried ρ and λ: ‖λ − λ_cold‖ 2.038e-11 <= 2 t / ρ 1.529e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1 + random CI rows / inner, k = 1: inner residual 7.213e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / g_1 + random CI rows / inner, k = 3: inner residual 7.213e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / inner, k = 1: inner residual 8.478e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / coupling g^(01) / inner, k = 3: inner residual 8.478e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / random, both kinds / inner, k = 1: inner residual 8.897e-11 <= τ_j 1.0e-10: ok
+acceptance: decapentaene SA(2)-CAS(10,10) / k = 2 / random, both kinds / inner, k = 3: inner residual 8.897e-11 <= τ_j 1.0e-10: ok
+```
+
+#### L-RSB SA(2)-CAS(12,12), one MD step
+
+k = 0 (no table: nothing is carried into it): CASSCF 2 macro iterations, |g| 6.6e-9, 6.6 s; cold 130 products, 45.43 s; the probe once 20 products, ρ 1.9040e-1 (handed to k = 1)
+
+##### k = 1
+
+CASSCF 5 macro iterations, |g| 2.0e-8, 20.2 s; 43713 pairs, 853776 determinants a root; H̃'s build 34 J/K passes, 1.27 s (carried plan), 34 J/K passes, 1.30 s (inner plan); the probe's ρ 1.9298e-1
+
+| Variant | Products of H̃ | Operator calls | Sigmas | J/K passes | Host waits | Seconds | Against cold | Worst residual / tolerance | Worst ‖λ − λ_cold‖ / (2 t / ρ) |
+|---|---|---|---|---|---|---|---|---|---|
+| cold: two `BlockTenants::solve` calls | 130 | 130 | 9484 | 264 | 11756 | 45.27 |  | 0.528 |  |
+| carried λ | 120 | 120 | 8930 | 244 | 11062 | 42.52 | -10 products, -6.1 % | 0.589 | 0.165 |
+| carried ρ | 91 | 91 | 8119 | 188 | 9849 | 34.15 | -39 products, -24.6 % | 0.615 | 0.051 |
+| carried ρ and λ | 80 | 80 | 7163 | 164 | 8702 | 30.08 | -50 products, -33.5 % | 0.588 | 0.165 |
+| this point's probe, once (no carried row's; a carried step skips it) | 20 | 20 | 1450 | 40 | 1799 | 6.86 | | | |
+| inner CI solves (#4854), the three columns' first products', k = 1 | | 170 | 305 | | 340 | 0.395 | | 0.945 | |
+| inner CI solves (#4854), the same, k = 3, one block | | 58 | 305 | | 116 | 0.394 | -112 calls, -0.1 % against k = 1 | 0.945 | |
+
+##### k = 2
+
+CASSCF 5 macro iterations, |g| 1.8e-8, 20.2 s; 43713 pairs, 853776 determinants a root; H̃'s build 34 J/K passes, 1.27 s (carried plan), 34 J/K passes, 1.30 s (inner plan); the probe's ρ 1.8796e-1
+
+| Variant | Products of H̃ | Operator calls | Sigmas | J/K passes | Host waits | Seconds | Against cold | Worst residual / tolerance | Worst ‖λ − λ_cold‖ / (2 t / ρ) |
+|---|---|---|---|---|---|---|---|---|---|
+| cold: two `BlockTenants::solve` calls | 130 | 130 | 9512 | 264 | 11794 | 45.28 |  | 0.526 |  |
+| carried λ | 120 | 120 | 8969 | 244 | 11128 | 42.55 | -10 products, -6.0 % | 0.572 | 0.158 |
+| carried λ, second order | 109 | 109 | 8275 | 222 | 10241 | 38.50 | -21 products, -15.0 % | 0.652 | 0.191 |
+| carried ρ | 91 | 91 | 8129 | 188 | 9865 | 33.87 | -39 products, -25.2 % | 0.623 | 0.045 |
+| carried ρ and λ | 80 | 80 | 7174 | 164 | 8720 | 30.25 | -50 products, -33.2 % | 0.572 | 0.158 |
+| this point's probe, once (no carried row's; a carried step skips it) | 20 | 20 | 1459 | 40 | 1811 | 6.77 | | | |
+| inner CI solves (#4854), the three columns' first products', k = 1 | | 172 | 307 | | 344 | 0.398 | | 0.861 | |
+| inner CI solves (#4854), the same, k = 3, one block | | 58 | 307 | | 116 | 0.397 | -114 calls, -0.3 % against k = 1 | 0.861 | |
+
+### Tables quoted from their own runs
+
+Quoted from their own runs on the same H100, not rerun here.
+
+**The tolerances** (`experimental/step_tolerances/tolerances.md`, #4852 and
+#4927). Decapentaene's run 0 of the ledger's step, the three Z-vectors
+(the state's Lagrangian, h_PQ's, and d^CAS + d^PT2's), at
+`[casscf] response_tolerance`, against the 1e-10 run:
+
+| response_tolerance | max \|Δg\| Eh/bohr | max \|Δd\| / max \|d\| | H̃ products | J/K | Z-vectors s |
+|---|---|---|---|---|---|
+| 1e-10 | 0 | 0 | 88 | 183 | 3.03 to 3.07 |
+| 1e-7 | 6.15e-9 | 1.46e-8 | 73 | 153 | 2.53 |
+| 1e-6 (`symmetry_gate = false`) | 3.45e-8 | 5.53e-8 | 69 | 145 | 2.31 |
+
+Every row is within its bar τ ‖b^x‖ / μ_min (5.18e-6 at 1e-6). At 1e-6 the
+symmetry gate refuses (2.68e-8 > 1e-8), so that row needs
+`[nevpt2_response] symmetry_gate = false` (#4855). With
+`[casscf] conv_tol_grad` at 1e-5 instead of 1e-6, the CASSCF still takes 4
+macro iterations. The L-RSB rows were not run.
+
+**The extrapolated CASSCF start** (`casscf_start.md`, #4859), point k = 2:
+
+| k = 2 | First ‖g‖ | Macro iterations | J/K passes | Response sigmas | Seconds |
+|---|---|---|---|---|---|
+| L-RSB, carried | 7.854e-2 | 5 | 195 | 2176 | 24.4 |
+| L-RSB, extrapolated orbitals | 2.971e-3 | 4 | 147 | 1614 | 16.3 |
+| L-RSB, extrapolated orbitals and CI | 2.971e-3 | 4 | 147 | 1618 | 16.1 |
+| decapentaene, carried | 2.095e-2 | 5 | 91 | 926 | 1.3 |
+| decapentaene, extrapolated orbitals | 5.649e-4 | 3 | 49 | 540 | 1.1 |
+
+**The class walks backwards** (`experimental/step_redundancy/walks.md`,
+#4857). L-RSB, the walks' leading rows at the three seeds #4845's one run
+would walk. These are projected from one seed (29.06 s) and two seeds
+(48.75 s):
+
+| Row, or lever (an upper bound; the levers overlap) | Three seeds s (projected) |
+|---|---|
+| ket backwards' own: the seven classes' reverse | 35.97 |
+| ket backwards › the drain's scatter onto Λ's host rows | 8.00 |
+| ket backwards › block fetch › the gather | 6.84 |
+| **The class walks backwards** | **68.44** |
+| #4457, the fetch gather-free (`upload_2d`) | 13.22 |
+| #4661, fetch and drain on a side stream | 18.39 |
+| #4648, `tile_mib` 512 for 256 | 15.81 |
+
+### A verdict a lever, the second part
+
+- **Carried λ and ρ (#4858): port, #4966.** The port is carried ρ, with
+  the first-order λ on top of it. On L-RSB at k = 2 the two columns take
+  130 → 91 products and 45.3 → 33.9 s with the last point's ρ and no
+  probe. With the carried λ as well they take 80 products and 30.3 s
+  (−33 %). On decapentaene the same rows are 59 → 37 → 33 products. ρ
+  moves 1 to 3 % a point on L-RSB (1.904e-1, 1.930e-1, 1.880e-1). ρ only
+  sets the singularity guard, so that drift costs nothing. The first-order
+  λ alone saves 10 products (−6 %) on L-RSB. On top of the carried ρ it
+  saves 11 products and 3.6 s. After #4842 the step's one remaining probe
+  is 20 products, 6.8 s here and 7.3 s in the ledger. The second-order row
+  (109 products) is not counted, because the points lie on a straight
+  line and a real trajectory curves. #4966 changes
+  `fb_mcscf::zvector::BlockTenants::solve`: it takes a start beside
+  #4842's handed ρ, and both are read from the last step's files.
+- **The tolerances (#4852, #4927): port, #4969.** `response_tolerance`
+  1e-6 with the gate off takes decapentaene's three Z-vectors 88 → 69
+  products and 3.03 → 2.31 s (−24 %), with the gradient 3.45e-8 Eh/bohr
+  off against a 5.18e-6 bar. Turning the gate off also removes the three
+  gates' 10.7 s on L-RSB. With the gate on, 1e-7 is the loosest setting:
+  88 → 73 products, 3.07 → 2.53 s. #4969 runs the L-RSB rows first. It then
+  sets the carried step's `[casscf] response_tolerance` and
+  `[nevpt2_response] symmetry_gate` (`fb_steps::CasscfTable`,
+  `Nevpt2ResponseTable`). No default and no function changes.
+  `conv_tol_grad` is no lever: the CASSCF takes 4 macro iterations at
+  1e-6 and at 1e-5.
+- **The batched inner solves (#4854): no port.** In this run the block of
+  three cuts the inner solves' sigma calls 172 → 58 and their host waits
+  344 → 116 on L-RSB at k = 2, but its seconds stay at 0.398 → 0.397.
+  A CAS(12,12) sigma on the H100 is throughput-bound, about 1.3 ms a
+  vector over 307 vectors either way. Decapentaene saves 12 %, 0.073 →
+  0.064 s. Production's block products already group a block's columns'
+  inner solves.
+- **The extrapolated CASSCF start (#4859): port, #4967.** C =
+  orth(2 C₁′ − C₀′) starts L-RSB's CASSCF at k = 2 26 times closer (first
+  ‖g‖ 7.85e-2 → 2.97e-3). It saves one macro iteration and 48 of 195 J/K
+  passes (−25 %), and the seconds go 24.4 → 16.3 s. On decapentaene it
+  takes 5 → 3 macro iterations and 91 → 49 J/K passes. Extrapolating the
+  CI as well only cuts the first Davidson (43 → 18), so the port carries
+  the orbitals alone. #4967 changes the `casscf` step's
+  `start = "input"` (`steps/src/steps/casscf/record.rs`'s `carried`,
+  `steps/src/steps/carry.rs`).
+- **The walks' leading rows (#4857): no new port.** The classes' reverse
+  is 36.0 s of the 68.4 s at three seeds, and no lever reaches it until a
+  scope a class splits it. That scope is #4951, filed already. The drain's
+  scatter (8.0 s) and the fetch's gather (6.8 s) are what #4457 (the fetch
+  gather-free, on #4933's `Stream::upload_2d`) and #4661 (fetch and drain
+  on a side stream) reach. Both are open. #4648 merged its `tile_mib` key
+  with the default unchanged (PR 4898), so it takes nothing off the step.
+- **#4855's symmetry gate key (merged)**: taken off below with the 1e-6
+  row. **#4856's one sweep (merged, PR 4924)**: nothing on this step. Its
+  `[nac] pieces = false` coupling makes one pass, and the ledger rows
+  moved within noise. **#4892's one potential sweep across the two steps
+  (PRs 4941 and 4954, open)**: pending. It is about 1.2 s on L-RSB
+  (projected from #4856's sweep) and is not taken off.
+
+### The projected step
+
+Milestone 90's ledger (#4809) is the L-RSB step as two runs. Below, each
+row is one of its stages, summed over the two runs. The second column takes
+off milestone 90's ports at their ledger upper bounds. The third column
+then takes off this milestone's levers. **(p)** marks a projected number,
+one that no run measured as a whole. Every removal is either a ledger row's
+own measured seconds or a measured ratio applied to one.
+
+| Stage | Ledger s | After #4842–#4846 | After milestone 91 | What takes it off |
+|---|---|---|---|---|
+| The SCF and B's build | 4.98 | 2.42 (p) | 2.42 (p) | #4845 (group 1) |
+| The CASSCF | 35.32 | 17.41 (p) | 13.12 (p) | #4845; #4967 × 147 / 195 J/K passes |
+| H̃'s point | 6.52 | 3.26 (p) | 3.26 (p) | #4845 |
+| The forward builders and the RDMs | 3.24 | 1.62 (p) | 1.62 (p) | #4845 |
+| E[W]'s walk forward | 16.86 | 8.22 (p) | 8.22 (p) | #4845 |
+| The class walks backwards | 81.25 | 81.25 | 71.87 (p) | #4845's one run at three seeds, −9.38 s (#4857: 77.82 s over two runs, 68.44 s projected) |
+| The builders and RDM adjoints backwards, the rest of E[W] backwards | 7.54 | 7.54 | 7.54 | |
+| The right-hand sides (orbital sources, z^c and Φ) | 27.62 | 27.62 | 27.62 | |
+| The Z-vectors | 98.00 | 58.39 (p) | 34.76 (p) | #4842 −21.93, #4843 −17.68; #4966's ρ −7.35 (the probe's ledger row), #4969 × 2.31 / 3.03, #4966's λ × 30.25 / 33.87 |
+| The symmetry gates | 10.73 | 10.73 | 0 (p) | #4855 `symmetry_gate = false` with #4969's 1e-6 |
+| D^PT2's second walk of the diagonal kets | 0.78 | 0.78 | 0.78 | group (4), no port |
+| The derivative passes' prelude | 1.02 | 0.51 (p) | 0.51 (p) | #4845 |
+| The derivative pass | 39.27 | 13.42 (p) | 13.42 (p) | #4846 (group 5) |
+| The one-electron gradient, host | 5.69 | 3.85 (p) | 3.85 (p) | #4846 (group 5); #4856 within noise |
+| The host sums (`gradient`'s metric, `nac`'s one-electron) | 6.75 | 6.75 | 6.75 | #4892 pending, about −1.2 s (p), not taken |
+| The rest rows | 0.03 | 0.03 | 0.03 | |
+| **The step** | **345.58** | **243.78 (p)** | **195.76 (p)** | |
+
+**The distance to 120 s is 75.8 s (p).** The second column keeps group
+(4)'s 0.78 s, which milestone 90 judged no port, so it is 243.8 s and not
+243.0 s. The Z-vectors' three ratios compose by multiplication, which
+assumes their savings are independent. They are not quite: a looser
+tolerance and a closer start both remove the solve's last decades, so
+34.8 s is optimistic by a few seconds. The coupled PCG (#4844) is not taken
+off, because its harness saving overlaps all three. Of what is left, the
+class walks backwards (71.9 s, half of it the classes' reverse with no
+lever yet, #4951) are the largest row. The Z-vectors' 34.8 s and the
+right-hand sides' 27.6 s come next. The walks' open issues reach at most
+13.2 s (#4457) or 18.4 s (#4661), and their bounds overlap. With #4661's
+bound the step is about 177 s (p).
