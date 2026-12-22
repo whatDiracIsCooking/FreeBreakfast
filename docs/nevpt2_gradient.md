@@ -656,8 +656,11 @@ After `[casscf]` ([`casscf.md`](casscf.md), "The loop"):
 one root, a QD state:  scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
 a QD coupling:         scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ nac
 a QD state and a       scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
-coupling:                                                              └─ nac
+coupling:                                                              └──────────────────────────────────┴─ nac
 ```
+
+Beside `[gradient]`, `nac` takes the coupling's one-electron terms from
+`one_electron_gradient`, which sweeps them with the state's.
 
 `nevpt2_response` takes `casscf_response`'s place, which the plan does not
 hold beside it, and **no `nevpt2` energy step is planned**: the adjoint's
