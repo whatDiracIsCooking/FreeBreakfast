@@ -25,6 +25,8 @@
 //! The last turn's columns are stably sorted by `G_ii`, `⟨i|F|i⟩` where
 //! `C_b` diagonalizes the Fock matrix within the block. The callers are
 //! `fb-steps`' `localization` step and the DF-RHF Hessian's cross terms.
+//! It ports `cpp-final:src/localization/pipek_mezey`'s driver: its sweep
+//! loop and the IBOs' populations.
 //!
 //! **The intrinsic atomic orbitals** ([`iao`]): MINAO placed over the
 //! molecule ([`iao::Minimal`]), the IAOs of the occupied orbitals and

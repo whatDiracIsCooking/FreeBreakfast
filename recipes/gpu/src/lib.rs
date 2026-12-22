@@ -19,6 +19,10 @@
 //! the product an iterative solver on gpu0 is handed, which a closure of
 //! its signature already is.
 //!
+//! Forked: [`inverse_sqrt`] from `cpp-final:src/recipes/orthogonalize`,
+//! [`mirror_triangle`] from `cpp-final:src/recipes/symmetrize`, and
+//! [`cholesky`]'s diagonal-tile kernel from `cpp-final:src/recipes/cholesky`.
+//!
 //! The bindings are generated from `recipes/kernels/fb_recipes.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
 //! and diffs them. Every function is `unsafe`: the C side trusts its device
