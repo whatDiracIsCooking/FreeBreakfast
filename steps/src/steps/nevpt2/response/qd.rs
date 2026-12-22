@@ -14,11 +14,9 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::Part;
-use fb_core_gpu::flow::Held;
-use fb_core_gpu::scope;
+use fb_core_gpu::{device::Part, flow::Held, scope};
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::BMo;
+use fb_mcscf::nevpt2::adjoint::BAt;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
 use fb_mcscf::nevpt2::qd::heff;
@@ -68,14 +66,17 @@ use seeds::{backwards, lagrangian};
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-pub(super) fn solve<'a>(
+pub(super) fn solve<'a: 'r, 'r>(
     out: &mut Nevpt2ResponseOutput,
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
-    ((c, h), integrals, (strings, (vectors, parity)), (weights, energies)): (
+    ((c, h), (h_mo, b), (strings, (vectors, parity)), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, BMo<'_>),
+        (
+            Part<'_, f64>,
+            impl Into<BAt<'r, 'r, PinnedScratch<'a, f64>>>,
+        ),
         (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -99,6 +100,7 @@ pub(super) fn solve<'a>(
         &mut [f64],
     ),
 ) -> Result<Option<QdAdjoint<()>>> {
+    let mut b: BAt<'_, '_, _> = b.into();
     // In a Hessian's run the divisions are refused here, before the
     // Lagrangian or any CP solve: the first point H_eff exists.
     let at_k = (energies, &eigenvalues[..], k);
@@ -126,7 +128,7 @@ pub(super) fn solve<'a>(
             out,
             lagrange,
             held,
-            (integrals, (strings, (vectors, parity)), weights),
+            ((h_mo, b.reborrow()), (strings, (vectors, parity)), weights),
             (&w, (eigenvalues, eigenvectors), mult_ediff),
             (pc, counts, &mut *host_info, &mut *info, &mut *perturbers),
             &mut *adjoint.0,
@@ -137,7 +139,7 @@ pub(super) fn solve<'a>(
         lagrange,
         (manager, at),
         held,
-        (c, h, integrals.0, integrals.1),
+        (c, h, h_mo, b),
         (strings, (vectors, parity)),
         (weights, energies, &w),
         (pc, counts, host_info, info, perturbers),
@@ -176,11 +178,14 @@ pub(super) fn solve<'a>(
     clippy::type_complexity,
     reason = "the point's fields, as the walk takes them"
 )]
-pub(in crate::steps::nevpt2) fn spectrum<'b>(
-    lagrange: &mut Tenants<'_>,
+pub(in crate::steps::nevpt2) fn spectrum<'a: 'r, 'r, 'b>(
+    lagrange: &mut Tenants<'a>,
     held: &mut Held<'_>,
     (integrals, (strings, (vectors, parity)), (weights, energies)): (
-        (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
+        (
+            Part<'_, f64>,
+            impl Into<BAt<'r, 'b, PinnedScratch<'a, f64>>>,
+        ),
         (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),

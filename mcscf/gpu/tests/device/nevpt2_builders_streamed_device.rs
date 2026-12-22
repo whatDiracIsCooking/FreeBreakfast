@@ -405,6 +405,9 @@ fn builders_by_core_rows_are_the_resident_builders() {
         .unwrap();
         let mut scratch = budget.device::<f64>(0, qd_d.max(qs_d).max(whole));
         let mut host = Some(budget.pinned::<f64>(0, qd_p.max(qs_p).max(whole)));
+        // B's own pinned end, which the streamed walk's fetches take by value.
+        let mut b_end = Some(budget.pinned::<f64>(0, b.len()));
+        b_end.as_mut().expect("made").copy_from_slice(&b);
         let ((len, bars_len), (slen, sbars)) = (
             qd_adjoint::arrays_len(&f, n),
             qd_adjoint::streamed_lens(&f, n),
@@ -529,7 +532,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                     gpu,
                     &f,
                     &weights,
-                    (h_mo, &b[..]),
+                    (h_mo, &mut b_end),
                     sets,
                     (&vectors, Parity::None),
                     |qd, source, energy_bars, blocks, transition, host, scratch| {

@@ -191,10 +191,10 @@ use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriMana
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BMo, Built, Functional, LambdaAt, WalkOnto, orbital_source, other_target, reverse,
+    BAt, BMo, Built, Functional, LambdaAt, WalkOnto, lent, orbital_source, other_target, reverse,
     sc_adjoint_streamed, source,
 };
-use super::integrals::{Streamed, StreamedBars};
+use super::integrals::{BHost, Streamed, StreamedBars};
 use super::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 use super::sc::ClassEnergies;
 use super::sc_adjoint::EnergyBars;
@@ -976,8 +976,8 @@ impl<'a> Tenants<'a> {
     #[debug_requires(
         eq!(roots.len(), self.roots * self.dim)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
-        "the roots a CI vector each, h n_mo² and B n_aux n_mo²"
+            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
+        "the roots a CI vector each, h n_mo², and B's host end holds B, n_aux n_mo²"
     )]
     #[allow(
         clippy::type_complexity,
@@ -987,7 +987,7 @@ impl<'a> Tenants<'a> {
     pub fn qd_forward_rows<T>(
         &mut self,
         gpu: &GpuResources,
-        (h_mo, b_mo): (Part<'_, f64>, &[f64]),
+        (h_mo, b): (Part<'_, f64>, &mut Option<PinnedScratch<'a, f64>>),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -1004,7 +1004,8 @@ impl<'a> Tenants<'a> {
         let Some(stage) = self.stage.as_mut() else {
             return Err(not_streamed());
         };
-        let at = inputs_at((h_mo, BMo::Host(b_mo)), strings, roots);
+        let b_len = self.f.counts.aux * self.f.n_mo() * self.f.n_mo();
+        let at = inputs_at((h_mo, BMo::Host(lent(b, b_len)?)), strings, roots);
         let held = (self.forward.as_ref())
             .filter(|was| was.held && was.at == at && was.weights == weights)
             .map(|was| was.epsilon.clone());
@@ -1017,7 +1018,7 @@ impl<'a> Tenants<'a> {
                     gpu,
                     &self.f,
                     weights,
-                    (h_mo, b_mo),
+                    (h_mo, lent(b, b_len)?),
                     strings,
                     (&roots, parity),
                     &mut self.arrays,
@@ -1037,7 +1038,7 @@ impl<'a> Tenants<'a> {
         let len = stage.slots.len() / 2;
         let mut slots = part_mut(&mut stage.slots, 0, len);
         let [end, _] = &mut stage.ends;
-        let source = source(&qd.built.shape, &qd.built, b_mo, &mut slots, end);
+        let source = source(&qd.built.shape, &qd.built, BHost::Owned(b), &mut slots, end);
         let _walk = scope!("walk forward");
         let len = self.scratch.len();
         walk(
@@ -1164,7 +1165,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, b_mo),
+            (c, h_ao, h_mo, BAt::Lent(b_mo.into())),
             (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, _, bars, onto, handoff, host, scratch| match onto {
@@ -1283,7 +1284,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, b_mo),
+            (c, h_ao, h_mo, BAt::Lent(b_mo.into())),
             (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, _, bars, onto, handoff, host, scratch| match onto {
@@ -1328,8 +1329,8 @@ impl<'a> Tenants<'a> {
             && eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
-        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
+            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
+        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo², and B's host end holds B, n_aux n_mo²"
     )]
     #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
     #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
@@ -1362,16 +1363,16 @@ impl<'a> Tenants<'a> {
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    pub fn qd_lagrangian_rows<'b, T>(
+    pub fn qd_lagrangian_rows<T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (
+        (c, h_ao, h_mo, b): (
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            impl Into<BMo<'b>> + Copy,
+            &mut Option<PinnedScratch<'a, f64>>,
         ),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -1410,7 +1411,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, b_mo),
+            (c, h_ao, h_mo, BAt::Owned(b)),
             (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, source, bars, onto, handoff, host, scratch| match (onto, source) {
@@ -1453,11 +1454,11 @@ impl<'a> Tenants<'a> {
     #[debug_requires(
         eq!(roots.len(), self.roots * self.dim)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
-        "the roots a CI vector each, h n_mo² and B n_aux n_mo²"
+            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
+        "the roots a CI vector each, h n_mo², and B's host end holds B, n_aux n_mo²"
     )]
     #[debug_requires(
-        h_bar.len() == self.f.n_mo() * self.f.n_mo() && lambdas.iter().all(|l| l.len() == b_mo.len()),
+        h_bar.len() == self.f.n_mo() * self.f.n_mo() && lambdas.iter().all(|l| l.len() == self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
         "h̄ is n_mo² and each seed's Λ n_aux n_mo²"
     )]
     #[allow(
@@ -1468,7 +1469,7 @@ impl<'a> Tenants<'a> {
     pub fn qd_backwards_rows<T: Clone>(
         &mut self,
         held: &mut Held<'_>,
-        (h_mo, b_mo): (Part<'_, f64>, &[f64]),
+        (h_mo, b): (Part<'_, f64>, &mut Option<PinnedScratch<'a, f64>>),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -1510,7 +1511,7 @@ impl<'a> Tenants<'a> {
         }
         let got = self.backwards(
             held,
-            (h_mo, BMo::Host(b_mo)),
+            (h_mo, BAt::Owned(b)),
             (strings, (roots, parity)),
             weights,
             |gpu, built, source, sets, ontos, handoff, host, scratch| {
@@ -1664,16 +1665,16 @@ impl<'a> Tenants<'a> {
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    fn qd_body<'b, T>(
+    fn qd_body<T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (
+        (c, h_ao, h_mo, mut b): (
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            impl Into<BMo<'b>> + Copy,
+            BAt<'_, '_, PinnedScratch<'a, f64>>,
         ),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -1704,7 +1705,7 @@ impl<'a> Tenants<'a> {
         let mut outs = [(part_mut(h_bar, 0, len), lambda.reborrow())];
         let (walked, epsilon, mut each) = self.backwards(
             held,
-            (h_mo, b_mo.into()),
+            (h_mo, b.reborrow()),
             (strings, (roots, parity)),
             weights,
             |gpu, built, source, sets, ontos, handoff, host, scratch| {
@@ -1723,6 +1724,7 @@ impl<'a> Tenants<'a> {
             gamma_bar,
             weight_bars,
         };
+        let b_mo = b.lent(self.f.counts.aux * self.f.n_mo() * self.f.n_mo())?;
         self.rest(
             manager,
             (dims, basis),
@@ -1749,7 +1751,7 @@ impl<'a> Tenants<'a> {
     fn backwards<T>(
         &mut self,
         held: &mut Held<'_>,
-        (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
+        (h_mo, b): (Part<'_, f64>, BAt<'_, '_, PinnedScratch<'a, f64>>),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -1776,10 +1778,16 @@ impl<'a> Tenants<'a> {
             )));
         }
         let host = |o: &(PartMut<'_, f64>, LambdaAt<'_>)| matches!(o.1, LambdaAt::Host(_));
-        if self.stage.is_some() && !(matches!(b_mo, BMo::Host(_)) && outs.iter().all(host)) {
+        if self.stage.is_some() != matches!(b, BAt::Owned(_))
+            || (self.stage.is_some() && !outs.iter().all(host))
+        {
             return Err(on_the_host());
         }
-        let inputs = inputs_at((h_mo, b_mo), strings, roots);
+        let inputs = inputs_at(
+            (h_mo, b.lent(f.counts.aux * f.n_mo() * f.n_mo())?),
+            strings,
+            roots,
+        );
         let note = (self.forward.take()).filter(|was| was.at == inputs && was.weights == weights);
         let forward = note.as_ref().map(|was| was.epsilon.clone());
         // The walk backwards reads the arrays and writes none: a held note
@@ -1809,7 +1817,15 @@ impl<'a> Tenants<'a> {
             }
             None => (None, None),
         };
-        let stage = slots.as_mut().zip(ends);
+        let (b_mo, owner) = match b {
+            BAt::Lent(b_mo) => (Some(b_mo), None),
+            BAt::Owned(owner) => (None, Some(owner)),
+        };
+        let stage = slots
+            .as_mut()
+            .zip(ends)
+            .zip(owner)
+            .map(|((s, e), b)| (s, e, b));
         qd_adjoint::adjoint_in_seeds(
             gpu,
             &f,

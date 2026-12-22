@@ -9,10 +9,10 @@ use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::Part;
+use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::BMo;
+use fb_mcscf::nevpt2::adjoint::{BAt, BMo};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::pair;
@@ -63,7 +63,12 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
-    point: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, BMo<'_>),
+    (c, h_ao, h_mo, b): (
+        Part<'_, f64>,
+        Part<'_, f64>,
+        Part<'_, f64>,
+        BAt<'_, '_, PinnedScratch<'a, f64>>,
+    ),
     roots: (
         (&DeviceStringSet, &DeviceStringSet),
         (Part<'_, f64>, Parity),
@@ -111,8 +116,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 "nevpt2_response: a seed's rest after E[W] backwards takes Λ on the host",
             ));
         };
-        let (c, h_ao, h_mo, b_mo) = point;
-        let BMo::Host(b_mo) = b_mo else {
+        let BMo::Host(b_mo) = b.lent(counts.aux * h_mo.len())? else {
             return Err(Error::config(
                 "nevpt2_response: a seed's rest after E[W] backwards takes B on the host",
             ));
@@ -135,13 +139,18 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
     }
     let lambda = match lambda {
         LambdaEnd::Host(lambda) => {
+            let BAt::Owned(b) = b else {
+                return Err(Error::config(
+                    "nevpt2_response: the streamed Lagrangian takes B's host end",
+                ));
+            };
             lagrange.without_q_and_u =
                 dynamic.is_some() && crate::steps::casscf::hessian::corrections_off();
             return lagrange.qd_lagrangian_rows(
                 manager,
                 at,
                 held,
-                point,
+                (c, h_ao, h_mo, b),
                 roots,
                 at_w,
                 walk!(source),
@@ -153,7 +162,12 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
         }
         LambdaEnd::Device(lambda) => lambda,
     };
-    let adjoint = (h_bar, lambda, x);
+    let BAt::Lent(b_mo) = b else {
+        return Err(Error::config(
+            "nevpt2_response: the resident Lagrangian takes B lent",
+        ));
+    };
+    let (point, adjoint) = ((c, h_ao, h_mo, b_mo), (h_bar, lambda, x));
     match dynamic {
         Some(d) => {
             lagrange.without_q_and_u = crate::steps::casscf::hessian::corrections_off();
@@ -203,12 +217,12 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-pub(super) fn backwards(
+pub(super) fn backwards<'a>(
     out: &mut Nevpt2ResponseOutput,
-    lagrange: &mut Tenants<'_>,
+    lagrange: &mut Tenants<'a>,
     held: &mut Held<'_>,
     (integrals, roots, weights): (
-        (Part<'_, f64>, BMo<'_>),
+        (Part<'_, f64>, BAt<'_, '_, PinnedScratch<'a, f64>>),
         (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -235,7 +249,7 @@ pub(super) fn backwards(
             "nevpt2_response: both seeds' backwards without the coupling's part",
         ));
     };
-    let (h_mo, BMo::Host(b_mo)) = integrals else {
+    let (h_mo, BAt::Owned(b)) = integrals else {
         return Err(Error::config(
             "nevpt2_response: both seeds' backwards takes B on its host end",
         ));
@@ -245,7 +259,7 @@ pub(super) fn backwards(
     let mut lambdas = [&mut lambda[..], &mut coupling.h_pq.lambda[..]];
     let got = lagrange.qd_backwards_rows(
         held,
-        (h_mo, b_mo),
+        (h_mo, b),
         roots,
         (weights, &ws),
         |gpu, built, source, sets, targets, handoff, host, scratch| {

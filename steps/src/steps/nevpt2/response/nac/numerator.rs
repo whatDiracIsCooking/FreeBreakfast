@@ -13,7 +13,7 @@ use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::BMo;
+use fb_mcscf::nevpt2::adjoint::BAt;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::{Pair, pair};
@@ -55,14 +55,17 @@ pub(in crate::steps::nevpt2) struct Numerator {
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
+pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
     (states, (eigenvalues, eigenvectors)): ((usize, usize), (&[f64], &[f64])),
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
     ((c, h), integrals, (strings, (vectors, parity)), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
+        (
+            Part<'_, f64>,
+            impl Into<BAt<'r, 'b, PinnedScratch<'a, f64>>>,
+        ),
         (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -120,14 +123,17 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-pub(super) fn seeded<'a, 'b, 'x, 'y: 'x>(
+pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
     (states, (eigenvalues, eigenvectors)): ((usize, usize), (&[f64], &[f64])),
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
     ((c, h), integrals, (strings, (vectors, parity)), (weights, energies)): (
         (Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, impl Into<BMo<'b>> + Copy),
+        (
+            Part<'_, f64>,
+            impl Into<BAt<'r, 'b, PinnedScratch<'a, f64>>>,
+        ),
         (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),

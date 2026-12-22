@@ -1072,6 +1072,58 @@ impl<'a> std::convert::From<Part<'a, f64>> for BMo<'a> {
     }
 }
 
+/// B as a reader that may walk the streamed source takes it: lent as a
+/// [`BMo`], or B's pinned host end, B over every orbital from its head,
+/// which the walk's fetches hand to their copies by value
+/// ([`BHost::Owned`]) and which is home
+/// again whenever a fetch returns.
+pub enum BAt<'r, 'b, H> {
+    /// Lent, on gpu0 or the host.
+    Lent(BMo<'b>),
+    /// B's pinned host end.
+    Owned(&'r mut Option<H>),
+}
+
+impl<'b, H: DerefMut<Target = [f64]>> BAt<'_, 'b, H> {
+    /// The same B for a shorter borrow, to hand to one reader after
+    /// another.
+    pub fn reborrow(&mut self) -> BAt<'_, 'b, H> {
+        match self {
+            BAt::Lent(b) => BAt::Lent(*b),
+            BAt::Owned(b) => BAt::Owned(&mut **b),
+        }
+    }
+
+    /// B lent, its first `len` doubles of the host end where it is owned.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a host end away or under `len` doubles.
+    pub fn lent(&self, len: usize) -> Result<BMo<'_>> {
+        match self {
+            BAt::Lent(b) => Ok(*b),
+            BAt::Owned(b) => Ok(BMo::Host(lent(b, len)?)),
+        }
+    }
+}
+
+impl<'b, H> std::convert::From<BMo<'b>> for BAt<'_, 'b, H> {
+    fn from(b: BMo<'b>) -> Self {
+        BAt::Lent(b)
+    }
+}
+
+impl<'r, H> std::convert::From<&'r mut Option<H>> for BAt<'r, '_, H> {
+    fn from(b: &'r mut Option<H>) -> Self {
+        BAt::Owned(b)
+    }
+}
+
+impl<'b, H> std::convert::From<Part<'b, f64>> for BAt<'_, 'b, H> {
+    fn from(b: Part<'b, f64>) -> Self {
+        BAt::Lent(BMo::Device(b))
+    }
+}
+
 /// Where Λ lies, public in a private module so [`LambdaMo`] is this
 /// module's own to implement.
 mod seat {
@@ -2635,7 +2687,7 @@ pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 pub(super) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     s: &Shape,
     built: &'a Built<'_>,
-    b: impl Into<BHost<'a, H>>,
+    b: BHost<'a, H>,
     slots: &'a mut PartMut<'_, f64>,
     end: &'a mut Option<H>,
 ) -> Streamed<'a, H> {
@@ -2650,7 +2702,7 @@ pub(super) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Streamed::new(
         [get(F::Aa, 0), get(F::Ca, s.f * a * q), get(F::Va, 0)],
         (
-            b.into(),
+            b,
             [
                 HostBlock {
                     at: s.f * line + (s.cw + a) * q,
@@ -2716,7 +2768,7 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// B lent from its pinned host end `b`, its first `len` doubles.
-fn lent<H: DerefMut<Target = [f64]>>(b: &Option<H>, len: usize) -> Result<&[f64]> {
+pub(super) fn lent<H: DerefMut<Target = [f64]>>(b: &Option<H>, len: usize) -> Result<&[f64]> {
     match b.as_deref() {
         Some(b) if b.len() >= len => Ok(&b[..len]),
         _ => Err(Error::config(format!(

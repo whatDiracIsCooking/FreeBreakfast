@@ -125,27 +125,27 @@ fn thin_kept(classes: &[pc::ClassEnergy; 8]) -> Status {
 }
 
 /// E\[W\]'s builders and a forward QD walk over the Lagrangian's tenants
-/// `lagrange`: `Tenants::qd_forward` with B whole on gpu0 (the resident
-/// layout, `layout_past`'s), the walk handed the builders' own blocks, or
-/// `Tenants::qd_forward_rows` with B on its host end (the streamed layout,
-/// `layout`'s), handed the streamed source; the walk is spelled once,
+/// `lagrange`: `Tenants::qd_forward` with B lent (the resident layout,
+/// `layout_past`'s), the walk handed the builders' own blocks, or
+/// `Tenants::qd_forward_rows` with B's pinned host end, by value (the
+/// streamed layout, `layout`'s), handed the streamed source; the walk is spelled once,
 /// `|gpu, built, blocks, host, scratch| body`, `blocks` either.
 macro_rules! qd_forward {
     (
         $lagrange:expr, $gpu:expr, $integrals:expr, $roots:expr, $weights:expr,
         |$g:ident, $built:ident, $blocks:ident, $host:ident, $scratch:ident| $body:expr
     ) => {{
-        use fb_mcscf::nevpt2::adjoint::BMo;
-        let (h_mo, b_mo) = $integrals;
-        match Into::<BMo<'_>>::into(b_mo) {
-            BMo::Host(b) => $lagrange.qd_forward_rows(
+        use fb_mcscf::nevpt2::adjoint::BAt;
+        let (h_mo, b) = $integrals;
+        match Into::<BAt<'_, '_, _>>::into(b) {
+            BAt::Owned(b) => $lagrange.qd_forward_rows(
                 $gpu,
                 (h_mo, b),
                 $roots,
                 $weights,
                 |$g, $built, $blocks, $host, $scratch| $body,
             ),
-            BMo::Device(_) => $lagrange.qd_forward(
+            BAt::Lent(b_mo) => $lagrange.qd_forward(
                 $gpu,
                 (h_mo, b_mo),
                 $roots,
