@@ -20,6 +20,7 @@ passes and host waits.
 | [`inner_block.md`](inner_block.md) | #4854 | The CI response's inner solves over a block of k columns, a stop a column, and a sigma at 1, 2 and 3 vectors |
 | This file, "The verdict" | #4802 | Every variant in one process (`combined`), the step's ledger, and a verdict a lever |
 | [`path.md`](path.md) | #4853 | Three points along a step at constant velocity, their two physical columns, and λ's transport between them by the MO overlap |
+| [`casscf_start.md`](casscf_start.md) | #4859 | The CASSCF at point 2 from the carried start, extrapolated orbitals, and extrapolated orbitals and CI |
 
 ## The harness (`src/lib.rs`)
 
@@ -298,6 +299,40 @@ MD step is not that straight, so the verdict weighs the first-order row.
 
 The binary takes `path`'s cases and arguments, and is built and run as
 `baseline` is. It prints [`carried.md`](carried.md)'s tables and the
+`acceptance:` lines, and exits 1 if a gated line fails (L-RSB's are
+printed, not gated).
+
+## Extrapolated CASSCF starts (`src/casscf_start.rs`, `casscf_start`, #4859)
+
+Over `path::points`' three points, the CASSCF at k = 2 is converged from
+three starts, each through `fb_steps::run` with `[casscf] start =
+"input"`. The **carried** start is `points`' own k = 2 run, from point 1's
+files. The other two read files the binary writes:
+
+- **extrapolated orbitals**: C = orth(2 C₁′ − C₀′), with point 1's CI;
+- **extrapolated orbitals and CI**: the same C, and each root's
+  2 c₁′ − s_r c₀′ orthonormalized over the roots by Löwdin. s_r is the sign
+  of c₀′ᵀ c₁′.
+
+`casscf_start::extrapolate` rotates each C_k into a frame F before the
+difference is taken. F is point 1's orbitals carried into S₂ block by
+block, as the step carries a file (`carry`). No C₂ is read, because a real
+start would not have it. The MO overlap is U_k = C_kᵀ S₂ F. The core and
+the virtuals are rotated by U_k's polar factor in their block, the
+rotation nearest F, because a rotation within either block is redundant.
+The active block takes a permutation and signs only: each of F's active
+orbitals is matched to the C_k orbital with its largest |U_k|, so point 1's
+order is kept. C_k's CI vectors follow that relabelling with each
+determinant's phase (`relabel`). The difference is then carried into S₂
+the same way, so the step's own carry of the file is the identity to
+rounding.
+
+The module installs its own logger (`casscf_start::install_logger`). It
+keeps `fb_mcscf::solve`'s info lines, which give the first macro
+iteration's |g| and Davidson iterations and the CI response's sigmas
+(`counts`). The J/K passes come from `casscf.json`. The binary is built
+and run as `baseline` is. It takes `path`'s `--lrsb <dir>` and the same
+x₀ and x₁, prints [`casscf_start.md`](casscf_start.md)'s tables and the
 `acceptance:` lines, and exits 1 if a gated line fails (L-RSB's are
 printed, not gated).
 
