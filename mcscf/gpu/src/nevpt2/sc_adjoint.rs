@@ -1267,7 +1267,13 @@ where
             perturbers.len()
         )));
     }
-    let (mut pair_bars, mut work) = split_at_mut(scratch, k * pair_len);
+    // The walks' room at the scratch's head, where `class_energies_adjoint`
+    // takes its own, and the pairs' bars at its tail: the device sums'
+    // order follows their operands' alignment (an odd double's shift
+    // moves the last bit), so at n = 1 the walks sum as that call's only
+    // from the same start.
+    let room = scratch.len() - k * pair_len;
+    let (mut work, mut pair_bars) = split_at_mut(scratch, room);
     let at = |i: usize, j: usize| i * n + j;
     let walks: Vec<(usize, Class)> = Class::ALL
         .iter()
