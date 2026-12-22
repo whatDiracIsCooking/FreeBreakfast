@@ -2,6 +2,10 @@
 //! the method crate's side of a step whose wrapper is `fb-steps`'
 //! (`docs/step.md`, "The step's side and the method crate's"):
 //!
+//! - `casscf_cubic_response`'s state-specific body, the groups k = 2, 1
+//!   and 0 each into its own accumulator ([`response`](response()), its
+//!   layout [`ResponseSpans`] and its tenants [`ResponseTenants`], and the
+//!   ERI buffer its calls take, [`response_least`]), over:
 //! - `casscf_cubic_response`'s state-specific groups k = 1,
 //!   `Σ_(xy|z) λ^x·𝒜_I^z λ^y`, and k = 0, `𝒯_I(λ^x, λ^y, λ^z)`
 //!   ([`k1`](k1()) and [`k0`](k0()), their layout [`K10Spans`] and its
@@ -19,7 +23,9 @@
 mod k10;
 mod k2;
 mod k3;
+mod response;
 
 pub use k2::{K2Inputs, K2Spans, K2Tenants, k2, k2_least};
 pub use k3::{K3Inputs, K3Spans, k3, k3_least};
 pub use k10::{K10Inputs, K10Spans, K10Tenants, k0, k1, k10_least};
+pub use response::{ResponseSpans, ResponseTenants, response, response_least};
