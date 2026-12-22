@@ -1,0 +1,21 @@
+# The SCF of fecl6_rohf.json's high-spin [FeCl6]3- (6A1g, t2g3 eg2), ROHF
+# from the SAD guess, written into fecl6_ccpvdz_accd/ by
+#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/fecl6_ccpvdz_accd.toml
+# (provenance.json beside it has the card and the revision).
+output = "fecl6_ccpvdz_accd"
+[molecule]
+xyz = "fecl6_ccpvdz_accd.xyz"
+charge = -3
+multiplicity = 6
+[basis]
+name = "cc-pvdz"
+[eri]
+aux_basis = "cc-pvdz-accd-6-6"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 300
+# Not 1e-12: at |E| of about 4000 Eh two builds' energies differ by
+# rounding past 1e-12 (znh2_ccpvtz_accd.toml's note). The commutator,
+# 1e-10 as every fixture's, holds the orbitals.
+energy_tolerance = 1e-10
+commutator_tolerance = 1e-10

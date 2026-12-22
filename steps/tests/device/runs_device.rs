@@ -13,16 +13,18 @@
 //! a fixture's files fails here, naming the command that writes it again,
 //! before it moves a reference case's numbers through a load.
 //!
-//! **The bars, one run, by analysis.** At most
-//! [`common::SEEDED_ITERATIONS`], 2: the fixtures' SCF converged to a
-//! commutator of 1e-10 under the same config, so the first build from its
-//! orbitals reproduces its energy, and the loop's energy test, 1e-12 Eh
-//! between two builds, needs the second to compare it with; an open shell
-//! seeded from C takes 2 as well (`docs/step_files.md`, "The guess's
-//! paths"). The energy within [`common::ENERGY_BAR`], 1e-9 Eh, of the
+//! **The bars, one run, by analysis.** The seeded SCF's first build's
+//! residual within [`common::SEEDED_RESIDUAL_FACTOR`], 10, times the
+//! fixture's own `commutator_tolerance`: the fixture's SCF stopped at a
+//! build under that tolerance under the same config, and its orbitals'
+//! build is one step on from it, plus the rebuild's rounding (the
+//! constant's doc). The iterations the seeded loop takes are printed, not
+//! judged: where the plain Roothaan step amplifies the residual, as at
+//! `fecl6_ccpvdz_accd`'s small gap, the loop takes several builds from a
+//! sound fixture. The energy within [`common::ENERGY_BAR`], 1e-9 Eh, of the
 //! `scf.json` it read: two converged energies of one config. A stale
-//! fixture's orbitals are not this tree's stationary point, and the loop
-//! needs more builds to reach it.
+//! fixture's orbitals are not this tree's stationary point, and its first
+//! build's residual is first order in their distance from it.
 //!
 //! **The CCSD's bars.** Within [`common::ENERGY_BAR`] of `ccsd.json`'s
 //! energy and [`common::AMPLITUDE_BAR`], 1e-8, of its amplitudes in each
@@ -33,7 +35,7 @@
 //! card time per fixture, against one per case that loads it.
 //!
 //! **The CASSCF's bars.** At most [`common::RESTART_MACRO_ITERATIONS`],
-//! 2, as the SCF's: the fixture's CASSCF converged to ‖g‖ < 1e-10 under the
+//! 2: the fixture's CASSCF converged to ‖g‖ < 1e-10 under the
 //! same `[casscf]` table, so the first macro iteration from its orbitals
 //! and CI reproduces its energy, and the loop's energy test needs a second
 //! to compare it with. The energy within [`common::ENERGY_BAR`] of
@@ -48,7 +50,8 @@
 //!
 //! The planted fixture is the skew water's, one orbital coefficient moved
 //! by 1e-3: its density is then off the stationary point at first order,
-//! so the seeded loop takes more than two builds, and the check says so.
+//! so the seeded first build's residual is far past the bar, and the check
+//! says so.
 //! An ordinary assertion on the check's answer, not a trip case.
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
@@ -236,6 +239,13 @@ fn the_water_cation_holds() {
 #[ignore = "tier 4: needs a GPU"]
 fn triplet_methylene_holds() {
     holds("ch2_ccpvdz");
+}
+
+/// High-spin [FeCl₆]³⁻, ROHF, `fecl6_rohf.json`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_iron_chloride_trianion_holds() {
+    holds("fecl6_ccpvdz_accd");
 }
 
 /// The skew water's fixture with one orbital coefficient moved by 1e-3,

@@ -1,0 +1,243 @@
+{
+  "budget": 135037668,
+  "cards": [
+    "NVIDIA GeForce RTX 3080"
+  ],
+  "execute": 4877704407,
+  "profile": "release",
+  "setup": 355798282,
+  "steps": [
+    {
+      "began": 33701,
+      "ended": 511963810,
+      "held": 48801,
+      "loaded": false,
+      "locks": [],
+      "name": "overlap",
+      "released": 511963320,
+      "run": 511898359,
+      "scopes": [],
+      "sync": 3580,
+      "write": 0
+    },
+    {
+      "began": 22761,
+      "ended": 511978800,
+      "held": 33981,
+      "loaded": false,
+      "locks": [],
+      "name": "core_hamiltonian",
+      "released": 511978210,
+      "run": 511933659,
+      "scopes": [],
+      "sync": 4100,
+      "write": 0
+    },
+    {
+      "began": 511969020,
+      "ended": 512054822,
+      "held": 511970480,
+      "loaded": false,
+      "locks": [],
+      "name": "guess",
+      "released": 512054572,
+      "run": 62001,
+      "scopes": [],
+      "sync": 15501,
+      "write": 0
+    },
+    {
+      "began": 3042165747,
+      "ended": 3068691853,
+      "held": 3042168937,
+      "loaded": false,
+      "locks": [
+        "Gpu(0)"
+      ],
+      "name": "orthogonalizer",
+      "released": 3068691063,
+      "run": 26509235,
+      "scopes": [],
+      "sync": 6311,
+      "write": 0
+    },
+    {
+      "began": 29771,
+      "ended": 504116084,
+      "held": 48761,
+      "loaded": false,
+      "locks": [],
+      "name": "metric",
+      "released": 504115284,
+      "run": 504040773,
+      "scopes": [],
+      "sync": 12550,
+      "write": 0
+    },
+    {
+      "began": 504119644,
+      "ended": 3042155837,
+      "held": 504133744,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "eri",
+      "released": 3042154597,
+      "run": 2538000671,
+      "scopes": [],
+      "sync": 8800,
+      "write": 0
+    },
+    {
+      "began": 3068695973,
+      "ended": 4877670937,
+      "held": 3068699613,
+      "loaded": false,
+      "locks": [
+        "Manager(Eri)",
+        "Gpu(0)"
+      ],
+      "name": "scf",
+      "released": 4877669847,
+      "run": 1808216252,
+      "scopes": [
+        {
+          "blocked": 138689049,
+          "count": 1,
+          "level": "debug",
+          "name": "loop",
+          "scopes": [
+            {
+              "blocked": 0,
+              "count": 27,
+              "level": "debug",
+              "name": "broadcast",
+              "scopes": [],
+              "syncs": 0,
+              "total": 475455
+            },
+            {
+              "blocked": 48771,
+              "count": 27,
+              "level": "debug",
+              "name": "contract",
+              "scopes": [
+                {
+                  "blocked": 0,
+                  "count": 27,
+                  "gpu": 0,
+                  "level": "trace",
+                  "name": "rows of B",
+                  "scopes": [],
+                  "syncs": 0,
+                  "total": 2212687
+                },
+                {
+                  "blocked": 0,
+                  "count": 53,
+                  "gpu": 0,
+                  "level": "trace",
+                  "name": "half-transform",
+                  "scopes": [],
+                  "syncs": 0,
+                  "total": 1063313
+                },
+                {
+                  "blocked": 0,
+                  "count": 158,
+                  "gpu": 0,
+                  "level": "trace",
+                  "name": "J",
+                  "scopes": [],
+                  "syncs": 0,
+                  "total": 17484403
+                },
+                {
+                  "blocked": 0,
+                  "count": 53,
+                  "gpu": 0,
+                  "level": "trace",
+                  "name": "K",
+                  "scopes": [],
+                  "syncs": 0,
+                  "total": 1243953
+                }
+              ],
+              "syncs": 27,
+              "total": 42478624
+            },
+            {
+              "blocked": 0,
+              "count": 27,
+              "level": "debug",
+              "name": "reduce",
+              "scopes": [],
+              "syncs": 0,
+              "total": 332126
+            },
+            {
+              "blocked": 0,
+              "count": 27,
+              "level": "debug",
+              "name": "fock",
+              "scopes": [],
+              "syncs": 0,
+              "total": 5339645
+            },
+            {
+              "blocked": 0,
+              "count": 27,
+              "level": "debug",
+              "name": "diis",
+              "scopes": [],
+              "syncs": 0,
+              "total": 61225328
+            },
+            {
+              "blocked": 0,
+              "count": 27,
+              "level": "debug",
+              "name": "eigensolve",
+              "scopes": [],
+              "syncs": 0,
+              "total": 1545676875
+            },
+            {
+              "blocked": 0,
+              "count": 27,
+              "level": "debug",
+              "name": "density",
+              "scopes": [],
+              "syncs": 0,
+              "total": 661207
+            },
+            {
+              "blocked": 138630008,
+              "count": 27,
+              "level": "debug",
+              "name": "read",
+              "scopes": [],
+              "syncs": 27,
+              "total": 140897416
+            },
+            {
+              "blocked": 10270,
+              "count": 1,
+              "level": "debug",
+              "name": "publish",
+              "scopes": [],
+              "syncs": 1,
+              "total": 6691618
+            }
+          ],
+          "syncs": 55,
+          "total": 1803963254
+        }
+      ],
+      "sync": 6000,
+      "write": 738562
+    }
+  ]
+}
