@@ -22,6 +22,7 @@ use fb_integrals_host::pool::HostPool;
 use super::sa::FIELD_TERMS;
 use super::{GPU0, MixSpans, Sa, SaSpans, WoodburySpans, g_lambda, stack_columns};
 use crate::derivative::Point;
+use crate::dynamic_hessian::{moved_weights, right_hand_side};
 use crate::dynamic_weights::DynamicWeights;
 use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
@@ -382,8 +383,9 @@ pub(crate) enum Mode<'m, 's> {
 }
 
 /// The cubic's λ^x in (λ_o, λ_c, Θ) and b^x's three stacks, the energy's
-/// rows, every coordinate's column, and the equal-weight block's ℍ^x and
-/// φ^x ([`root_rotation::Block`]).
+/// rows, every coordinate's column, the equal-weight block's ℍ^x and
+/// φ^x ([`root_rotation::Block`]), and with dynamic weights each root's
+/// g_s·λ^x and D_x a_s, `s + R x`.
 pub(crate) struct Cubic<'s> {
     /// λ^x's parts, a coordinate a column.
     pub lambda: [&'s [f64]; 3],
@@ -391,6 +393,8 @@ pub(crate) struct Cubic<'s> {
     pub b: [&'s mut [f64]; 3],
     /// ℍ^x and φ^x, `R²` a coordinate each.
     pub block: [&'s mut [f64]; 2],
+    /// g_s·λ^x and D_x a_s.
+    pub scalars: [&'s mut [f64]; 2],
 }
 
 /// [`cp_response_with`]'s body, or with `columns_only` [`cp_columns`]':
@@ -399,7 +403,16 @@ pub(crate) struct Cubic<'s> {
 /// average's root at fixed weights: its pass first, b^x's covectors
 /// there with an equal pair's eq. bphi source and block
 /// ([`root_rotation::Tenants::block`]), then the average's pass and z^x's
-/// solve on b^x.
+/// solve on b^x. With dynamic weights (eq. bdw) one pass a root at its
+/// one-hot weights, A_s over Λ and z (z·H_s·λ^x kept) and then over
+/// v_s λ^x + w_s^x z, which sums the mix's A_v λ^x and Σ_s w_s^x h_s;
+/// the operator's terms at the mix's right-hand sides on the first, and
+/// u_s^x g_s on the host after the last ([`moved_weights`]); then the
+/// average's pass and z^x by the gradient's Woodbury step on Jᵀ
+/// ([`BlockTenants::solve_transposed`]), or with the corrections off
+/// (the control, W′ = W″ = 0) by the fixed-weight solve.
+///
+/// [`BlockTenants::solve_transposed`]: crate::zvector::BlockTenants::solve_transposed
 #[allow(
     clippy::too_many_lines,
     reason = "the point's pieces, the solve, then a state average's root's terms"
@@ -451,6 +464,14 @@ pub(crate) fn cp_pass(
     let vectors = part(&vectors, 0, dim * r);
     // The stacks' columns, the field's three past the 3 n_atom.
     let (n3, nx) = (3 * n_atom, out.products.len());
+    // The cubic at dynamic weights: a pass a root, then the solve.
+    let swept = cubic.is_some() && dynamic.is_some();
+    if swept && t.mix.is_none() {
+        return Err(Error::config(
+            "the casscf_cubic_response step: dynamic weights read the mix's \
+             tenants, which its layout did not lay out",
+        ));
+    }
     let point = scope!(info, "hessian");
     let strings = (t.strings).carve(held.gpu(GPU0).stream(), sets, scratch)?;
     let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
@@ -526,16 +547,23 @@ pub(crate) fn cp_pass(
     let (mut mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
     let passes = match (&mix, averaged) {
         (None, _) if columns_only => 1,
+        _ if swept => 1 + r,
         _ if cubic.is_some() => 2,
         (Some(_), _) => 1 + r,
         (None, true) => 2,
         (None, false) => 1,
     };
+    // With dynamic weights the cubic's dE_s/dx and w^x, once.
+    let mut along: Option<(Vec<f64>, Vec<f64>)> = None;
     for pass in 0..passes {
-        // The cubic's root pass is first, its solve second.
-        let solving = pass == usize::from(cubic.is_some());
+        // The cubic's root passes are first, its solve last.
+        let solving = match cubic {
+            Some(_) => pass + 1 == passes,
+            None => pass == 0,
+        };
         let at: &[f64] = match (&hots, pass) {
             _ if solving => weights,
+            (Some(hots), s) if swept => &hots[s * r..(s + 1) * r],
             (Some(hots), s) => &hots[(s - 1) * r..s * r],
             (None, _) => one_hot,
         };
@@ -600,46 +628,139 @@ pub(crate) fn cp_pass(
             // b^x = (G_I^x + I^x z) + (∇²E_I λ^x + T(z, λ^x, ·)), as covectors.
             let [l_o, l_c, l_t] = cubic.lambda;
             let lambda = Columns::new((l_o, l_c, l_t), (count, dim * r), nx);
-            cubic.b.iter_mut().for_each(|stack| stack.fill(0.0));
-            let mut relaxed = relaxed.at_weights(at);
-            sa.root_hessian(
-                held,
-                &mut relaxed,
-                (&lambda, out.columns),
-                (weights, at),
-                &mut [],
-                Some(&mut cubic.b),
-            )?;
-            drop(relaxed);
             let z = z.as_ref().ok_or_else(|| {
                 Error::config(
                     "the casscf_cubic_response step: a state average's root reads \
                      casscf_response's z, which the plan does not hold",
                 )
             })?;
-            let [orbital, ci, theta] = stacks.root_rhs;
-            // Root I's own stacks, its Θ over the one-hot's rotating pairs.
-            let rhs = Rhs {
-                orbital: &orbital[..n3 * count],
-                ci: &ci[..n3 * dim * r],
-                theta: &theta[..n3 * rotating_pairs(one_hot).filter(|&p| p).count()],
-                weights: one_hot,
-            };
-            if let Some(first) = first.take() {
-                first(sa.first_derivatives());
+            if pass == 0 {
+                cubic.b.iter_mut().for_each(|stack| stack.fill(0.0));
             }
-            sa.operator_terms(
-                manager,
-                (dims, (basis, aux)),
-                (pool, origin, n_atom),
-                held,
-                (&z.z_o, &z.z_c, z.theta),
-                (c, h, strings, part(&vectors, 0, dim * r), weights),
-                (&lambda, out.columns),
-                &rhs,
-                (&mut [], &mut [], &mut []),
-                Some(&mut cubic.b),
-            )?;
+            let mut relaxed = relaxed.at_weights(at);
+            match (&mut mix, dynamic) {
+                (Some(mix), Some(beta)) if swept => {
+                    let [g_x, moved] = &mut cubic.scalars;
+                    let g = z.roots[3];
+                    if pass == 0 {
+                        // dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x, and w^x.
+                        mix.fill(held, &lambda, ((&z.z_o, &z.z_c), z.theta))?;
+                        g_lambda(g, l_o, count, g_x);
+                        let total: Vec<f64> = (g_x.iter())
+                            .zip(stacks.energy_x)
+                            .map(|(l, e)| l + e)
+                            .collect();
+                        // R × 3 n_atom each, as the Hessian's corrections hold theirs.
+                        let mut w_x = right_hand_side(beta, &energies[..r], &total);
+                        if !corrections {
+                            w_x.fill(0.0);
+                        }
+                        along = Some((total, w_x));
+                    }
+                    let (total, w_x) = along.as_ref().expect("the first pass's");
+                    let s = pass;
+                    // A_s over Λ and z: z·H_s·λ^x, the row of z, into D_x a_s.
+                    let (both, product) = mix.split();
+                    sa.root_hessian(
+                        held,
+                        &mut relaxed,
+                        (&both, out.columns),
+                        (weights, at),
+                        product,
+                        None,
+                    )?;
+                    for x in 0..nx {
+                        moved[s + r * x] = stacks.z_g_x[s + r * x] + product[nx * (nx + 1) + x];
+                    }
+                    // v_s λ^x + w_s^x z in z^x's slabs, which the solve writes last.
+                    let v_s = if corrections { z.mix[s] } else { one_hot[s] };
+                    let parts = [
+                        (&mut *out.lambda_orbital, l_o, both.orbital, count),
+                        (&mut *out.lambda_ci, l_c, both.ci, dim * r),
+                        (&mut *out.lambda_theta, l_t, both.theta, both.pairs),
+                    ];
+                    for (to, from, with, len) in parts {
+                        let z_part = &with[nx * len..(nx + 1) * len];
+                        for x in 0..nx {
+                            let w = w_x[s + r * x];
+                            for (i, e) in to[x * len..(x + 1) * len].iter_mut().enumerate() {
+                                *e = v_s * from[x * len + i] + w * z_part[i];
+                            }
+                        }
+                    }
+                    let y = Columns::new(
+                        (&*out.lambda_orbital, &*out.lambda_ci, &*out.lambda_theta),
+                        (count, dim * r),
+                        nx,
+                    );
+                    sa.root_hessian(
+                        held,
+                        &mut relaxed,
+                        (&y, out.columns),
+                        (weights, at),
+                        &mut [],
+                        Some(&mut cubic.b),
+                    )?;
+                    if s + 1 == r && corrections {
+                        // u_s^x g_s over the pairs, a_r = z·g_r.
+                        let (both, _) = mix.split();
+                        let z_o = &both.orbital[nx * count..(nx + 1) * count];
+                        let dot = |a: &[f64], b: &[f64]| -> f64 {
+                            a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>()
+                        };
+                        let a_r: Vec<f64> =
+                            (0..r).map(|t| dot(z_o, &g[t * count..][..count])).collect();
+                        let u_x = moved_weights(beta, &energies[..r], (total, &a_r, moved)).u_x;
+                        for x in 0..nx {
+                            let column = &mut cubic.b[0][x * count..(x + 1) * count];
+                            for t in 0..r {
+                                let u = u_x[t + r * x];
+                                let g_t = &g[t * count..][..count];
+                                for (e, v) in column.iter_mut().zip(g_t) {
+                                    *e += u * v;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => sa.root_hessian(
+                    held,
+                    &mut relaxed,
+                    (&lambda, out.columns),
+                    (weights, at),
+                    &mut [],
+                    Some(&mut cubic.b),
+                )?,
+            }
+            drop(relaxed);
+            // The operator's terms once, on the first pass.
+            if pass == 0 {
+                let [orbital, ci, theta] = stacks.root_rhs;
+                // Root I's own stacks, its Θ over the one-hot's rotating pairs;
+                // with dynamic weights the mix v's over every pair.
+                let named = if swept { weights } else { one_hot };
+                let rhs = Rhs {
+                    orbital: &orbital[..n3 * count],
+                    ci: &ci[..n3 * dim * r],
+                    theta: &theta[..n3 * rotating_pairs(named).filter(|&p| p).count()],
+                    weights: named,
+                };
+                if let Some(first) = first.take() {
+                    first(sa.first_derivatives());
+                }
+                sa.operator_terms(
+                    manager,
+                    (dims, (basis, aux)),
+                    (pool, origin, n_atom),
+                    held,
+                    (&z.z_o, &z.z_c, z.theta),
+                    (c, h, strings, part(&vectors, 0, dim * r), weights),
+                    (&lambda, out.columns),
+                    &rhs,
+                    (&mut [], &mut [], &mut []),
+                    Some(&mut cubic.b),
+                )?;
+            }
             // Eq. bphi at an equal pair holding root I, from F^I, ppaa, papa
             // and the roots at the average's weights, which name the pairs.
             let point = Point {
@@ -656,35 +777,52 @@ pub(crate) fn cp_pass(
             };
             let root = one_hot.iter().position(|w| *w == 1.0).unwrap_or(0);
             let [coupling, phi] = &mut cubic.block;
-            sa.rotation.block(
-                held,
-                strings,
-                &point,
-                (&energies[..r], root),
-                (&stacks.hamiltonian[..n3 * r * r], l_o),
-                &mut root_rotation::Block {
-                    coupling,
-                    phi,
-                    source: &mut cubic.b[0][..],
-                },
-            )?;
+            // No pair is eliminated at dynamic weights.
+            if !swept {
+                sa.rotation.block(
+                    held,
+                    strings,
+                    &point,
+                    (&energies[..r], root),
+                    (&stacks.hamiltonian[..n3 * r * r], l_o),
+                    &mut root_rotation::Block {
+                        coupling,
+                        phi,
+                        source: &mut cubic.b[0][..],
+                    },
+                )?;
+            }
         } else if let (Some(cubic), true) = (cubic.as_ref(), solving) {
             let [orbital, ci, theta] = &cubic.b;
-            *out.rho = block.solve(
-                held,
-                &mut relaxed,
-                (&orbital[..], &ci[..], &theta[..]),
-                &host[..count],
-                tolerance,
-                None,
-                &mut Lambda {
-                    orbital: out.lambda_orbital,
-                    ci: out.lambda_ci,
-                    theta: out.lambda_theta,
-                    products: out.products,
-                    residuals: out.residuals,
-                },
-            )?;
+            let rhs = (&orbital[..], &ci[..], &theta[..]);
+            let mut into = Lambda {
+                orbital: out.lambda_orbital,
+                ci: out.lambda_ci,
+                theta: out.lambda_theta,
+                products: out.products,
+                residuals: out.residuals,
+            };
+            // Jᵀ z^x = −b^x, by Woodbury on z^x_0 = −A⁻¹ b^x.
+            *out.rho = match woodbury.as_ref().filter(|_| swept && corrections) {
+                Some(d) => block.solve_transposed(
+                    held,
+                    &mut relaxed,
+                    rhs,
+                    &host[..count],
+                    tolerance,
+                    d,
+                    &mut into,
+                )?,
+                None => block.solve(
+                    held,
+                    &mut relaxed,
+                    rhs,
+                    &host[..count],
+                    tolerance,
+                    None,
+                    &mut into,
+                )?,
+            };
         } else if solving {
             *out.rho = block.solve(
                 held,

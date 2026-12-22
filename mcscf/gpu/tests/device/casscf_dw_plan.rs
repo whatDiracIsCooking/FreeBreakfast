@@ -19,7 +19,8 @@
 //! dynamic weights there, λ^x by the block solve's Woodbury path over the
 //! roots' z and G, each root's g_s·λ^x among its outputs; at a harness's
 //! point ([`fixed_point`]'s `harness`, the dynamic cubic's) [`cp_columns`]
-//! instead, with each root's D_x a_r.
+//! instead, with each root's D_x a_r, and then [`ZxS`] runs
+//! `fb_mcscf::cubic::response::solve` over its λ^x.
 
 #![allow(
     clippy::disallowed_macros,
@@ -53,6 +54,7 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
+use fb_mcscf::cubic::response::{self as cubic_response, Response as CubicResponse};
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, DYNAMIC_TERMS,
     FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_columns, cp_layout,
@@ -65,7 +67,7 @@ use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
-use fb_mcscf::zvector::{Solved, response_tolerance_for, rotating_pairs};
+use fb_mcscf::zvector::{Lambda, Solved, response_tolerance_for, rotating_pairs};
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 
 use crate::common;
@@ -141,6 +143,20 @@ pub(crate) struct Shared {
     pool: HostPool,
     /// Whether [`CpS`] solves the CP columns alone.
     columns_only: bool,
+    /// How [`ZxS`] takes the cubic's z^x, at a harness's point.
+    cubic: Option<Weighting>,
+}
+
+/// How [`ZxS`] takes `casscf_cubic_response`'s b^x and z^x.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Weighting {
+    /// At the dynamic weights, eq. bdw and Woodbury's z^x.
+    Dynamic,
+    /// At the dynamic weights with the corrections off: W′ = W″ = 0, the
+    /// mix e_I, and z^x_0.
+    Control,
+    /// At the converged weights held fixed, eq. zx.
+    Fixed,
 }
 
 impl Shared {
@@ -167,6 +183,7 @@ pub(crate) struct Run {
     z: Slot<Roots>,
     body: Slot<Body>,
     cp: Slot<Cp>,
+    zx: Slot<Zx>,
 }
 
 impl Bus for Run {
@@ -339,7 +356,7 @@ pub(crate) struct Got {
     pub(crate) gradients: Vec<f64>,
     /// Every root's z_o (`count` a root), z_c (`dim · nroots` a root) and
     /// Θ (a rotation a pair of roots a root), at its own g_r.
-    z: [Vec<f64>; 3],
+    pub(crate) z: [Vec<f64>; 3],
     /// Each root's solve.
     pub(crate) solved: Vec<Solved>,
     /// Each root I's mix v = e_I + u and its multipliers Σ_s v_s of the
@@ -919,7 +936,7 @@ impl Step<Run> for BodyS {
 /// column in one batch.
 pub(crate) struct Cp {
     /// λ_o, λ_c, λ_Θ.
-    lambda: [Vec<f64>; 3],
+    pub(crate) lambda: [Vec<f64>; 3],
     response: Vec<f64>,
     field: Vec<f64>,
     field_terms: Vec<f64>,
@@ -1090,6 +1107,177 @@ impl Step<Run> for CpS {
     no_files!();
 }
 
+/// `casscf_cubic_response`'s b^x and z^x over the coordinates' columns,
+/// each root's g_s·λ^x and D_x a_s, each column's products and residual,
+/// and the probe's ρ.
+pub(crate) struct Zx {
+    pub(crate) b: [Vec<f64>; 3],
+    pub(crate) zx: [Vec<f64>; 3],
+    block: [Vec<f64>; 2],
+    pub(crate) scalars: [Vec<f64>; 2],
+    pub(crate) products: Vec<usize>,
+    pub(crate) residuals: Vec<f64>,
+    pub(crate) rho: f64,
+    spans: Option<CpTenants>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ZxS;
+
+impl Step<Run> for ZxS {
+    const NAME: &'static str = "casscf_cubic_response";
+    type Output = Zx;
+    type Reads = (EriS, ZS, BodyS, CpS);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Zx> {
+        &bus.zx
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    /// Every coordinate's column in one batch, every atom in one run, laid
+    /// out dynamic unless the weighting is fixed.
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Zx> {
+        let n_atom = s.n_atom();
+        let (n3, r) = (3 * n_atom, s.roots());
+        let dynamic = s.cubic != Some(Weighting::Fixed);
+        let spans = cp_layout(
+            &s.dims,
+            s.orbitals,
+            &s.sets,
+            (&s.weights, dynamic),
+            (n3, (n_atom, n_atom), n_atom),
+        )?;
+        budget.scratch(0, Kind::Device, spans.device.bytes());
+        budget.scratch(0, Kind::Pinned, spans.pinned.bytes());
+        lock_eri_and_every_gpu(budget);
+        let theta = rotating_pairs(&s.weights).filter(|&p| p).count();
+        let lens = [n3 * s.count(), n3 * s.dim() * r, n3 * theta];
+        Ok(Zx {
+            b: lens.map(|len| vec![0.0; len]),
+            zx: lens.map(|len| vec![0.0; len]),
+            block: [(); 2].map(|()| vec![0.0; n3 * r * r]),
+            scalars: [(); 2].map(|()| vec![0.0; n3 * r]),
+            products: vec![0; n3],
+            residuals: vec![0.0; n3],
+            rho: 0.0,
+            spans: Some(spans),
+        })
+    }
+
+    /// `fb_mcscf::cubic::response::solve` at [`BODY_ROOT`] over [`CpS`]'s
+    /// λ^x and [`ZS`]'s z, mix and roots, as [`Shared`]'s weighting asks.
+    fn compute(
+        out: &mut Zx,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (eri, z, stacks) = (view.read(EriS), view.read(ZS), view.read(BodyS));
+        let cp = view.read(CpS);
+        let (n, n_atom, r) = (s.dims.n_ao, s.n_atom(), s.roots());
+        let (count, block, n3) = (s.count(), s.dim() * r, 3 * n_atom);
+        let mut one_hot = vec![0.0; r];
+        one_hot[BODY_ROOT] = 1.0;
+        let weighting = s.cubic.expect("a harness's point");
+        let (v, [_, _, theta]) = &z.got.mixes[BODY_ROOT];
+        let [_, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = &stacks.stacks;
+        let [z_o, z_c, z_theta] = &z.got.z;
+        let dynamic = match weighting {
+            Weighting::Fixed => None,
+            _ => Some(DynamicWeights::new(s.beta)?),
+        };
+        let x = CpInputs {
+            basis: &s.basis,
+            aux: &s.aux,
+            dims: &s.dims,
+            manager: &eri.manager,
+            e_nuc: nuclear_repulsion_energy(&s.molecule),
+            pool: &s.pool,
+            origin: ORIGIN,
+            n_atom,
+            orbitals: s.orbitals,
+            sets: &s.sets,
+            h: part(&z.h, 0, n * n),
+            c: part(&z.c, 0, n * n),
+            vectors: part(&z.roots, 0, block),
+            energies: &z.got.energies,
+            weights: &z.got.weights,
+            one_hot: &one_hot,
+            tolerance: TOLERANCE,
+            dynamic,
+            corrections: weighting == Weighting::Dynamic,
+            stacks: CpStacks {
+                rhs: [rhs_o, rhs_c, rhs_t],
+                root_rhs: [root_o, root_c, root_t],
+                hamiltonian: &stacks.hamiltonian,
+                energy_x: &stacks.energy_x,
+                z_g_x: &stacks.z_g_x,
+            },
+            z: Some(CpZ {
+                z_o: part(&z.mix_o, 0, count),
+                z_c: part(&z.mix_c, 0, block),
+                theta,
+                mix: v,
+                roots: [z_o, z_c, z_theta, &z.got.gradients],
+            }),
+        };
+        let first = |(m1, s_x, hx, vx): (&mut [f64], &mut [f64], &mut [f64], &mut [f64])| {
+            let built = Built(s);
+            s.pool.install(|| {
+                built.metric_and_overlap(m1, s_x);
+                built.core(&(0..n_atom), hx, vx);
+            });
+        };
+        let Zx {
+            b: [b_o, b_c, b_t],
+            zx: [x_o, x_c, x_t],
+            block: [coupling, phi],
+            scalars: [g_lambda, moved],
+            products,
+            residuals,
+            rho,
+            spans,
+        } = out;
+        let mut into = CubicResponse {
+            b: [b_o, b_c, b_t],
+            zx: Lambda {
+                orbital: x_o,
+                ci: x_c,
+                theta: x_t,
+                products,
+                residuals,
+            },
+            coupling,
+            phi,
+            g_lambda,
+            moved,
+        };
+        // λ^x's coordinates' columns, the field's past them left out.
+        let [l_o, l_c, l_t] = &cp.lambda;
+        let lambda = [
+            &l_o[..n3 * count],
+            &l_c[..n3 * block],
+            &l_t[..n3 * (l_t.len() / stack_columns(n_atom))],
+        ];
+        let spans = spans.take().expect("the spans are home");
+        *rho = cubic_response::solve(x, (lambda, n3), held, (spans, lease), first, &mut into)?;
+        Ok(())
+    }
+
+    no_files!();
+}
+
 /// The plan at the committed fixed point of `name`'s case at `beta`,
 /// budgeted and run, over the orbital set `basis` and cc-pVDZ-JKFIT: the
 /// atoms from `name`, and from its case or, given a `harness`, from that
@@ -1098,11 +1286,12 @@ impl Step<Run> for CpS {
 /// order, and the roots at `arrays.ci` or `point.ci` there, else the
 /// case's inline `ci`, one root's rows after another. At a harness's
 /// point [`CpS`] solves the CP columns alone, each root's D_x a_r among
-/// its outputs.
+/// its outputs, and [`ZxS`] the cubic's z^x at the harness's
+/// [`Weighting`].
 pub(crate) fn fixed_point(
     name: &str,
     beta: f64,
-    (basis, harness): (&str, Option<&str>),
+    (basis, harness): (&str, Option<(&str, Weighting)>),
 ) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     let (file, case) = case_of(name, beta);
@@ -1126,7 +1315,7 @@ pub(crate) fn fixed_point(
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     // The sizes and the point: the harness's case's, else the file's.
     let (sized, case, arrays, from) = match harness {
-        Some(harness) => {
+        Some((harness, _)) => {
             let (_, case) = case_of(harness, beta);
             (case.clone(), case, "point", harness)
         }
@@ -1212,14 +1401,19 @@ pub(crate) fn fixed_point(
             lwork,
             pool: HostPool::new(2).unwrap(),
             columns_only: harness.is_some(),
+            cubic: harness.map(|(_, weighting)| weighting),
         },
         eri: Slot::new(),
         z: Slot::new(),
         body: Slot::new(),
         cp: Slot::new(),
+        zx: Slot::new(),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(ZS).add(BodyS).add(CpS);
+    if harness.is_some() {
+        dag.add(ZxS);
+    }
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
