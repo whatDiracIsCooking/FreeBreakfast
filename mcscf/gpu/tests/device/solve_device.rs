@@ -74,6 +74,7 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::casci::determinants;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::ras;
@@ -88,6 +89,12 @@ const CONV_TOL_GRAD: f64 = 1e-9;
 const REBUILT_BAR: f64 = 1e-10;
 /// ⟨S²⟩ against S(S+1): the CI's own slack.
 const SPIN_BAR: f64 = 1e-6;
+/// Dynamic weights against the reference's: a weight moves by at most β
+/// times a root energy's error, 1e-7 at β = 10, with a decade over it.
+const WEIGHTS_BAR: f64 = 1e-6;
+/// The final dynamic weights against the function of the final energies:
+/// the loop's convergence condition's own bound.
+const FUNCTION_BAR: f64 = 1e-8;
 /// The loop's own: a rise under it is noise, not a rejection.
 const ENERGY_RISE: f64 = 1e-11;
 /// The ring of the manager's passes.
@@ -95,7 +102,7 @@ const RING: usize = 2;
 
 /// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
 /// non-empty and not starting with `0`, as `FBF_SKIP_IF_FAST_TESTS` reads it.
-fn fast_tests() -> bool {
+pub(crate) fn fast_tests() -> bool {
     std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
@@ -125,7 +132,11 @@ const ROHF_STARTS: [(&str, &str); 2] = [
 pub(crate) struct Case {
     pub(crate) molecule: Molecule,
     pub(crate) basis: String,
+    /// The roots' weights: fixed ones, or with `dynamic` the reference's
+    /// final ones, which the solve does not take.
     pub(crate) weights: Vec<f64>,
+    /// The dynamic weights, `None` for fixed ones.
+    pub(crate) dynamic: Option<DynamicWeights>,
     /// The reference's weighted energy and each root's, `None` for a case
     /// held to convergence alone.
     pub(crate) energies: Option<(f64, Vec<f64>)>,
@@ -209,6 +220,7 @@ fn case(name: &str) -> Case {
         molecule: Molecule::new(atoms, charge as i32, multiplicity as i32),
         basis: entry["basis"].as_str().expect("a basis").to_owned(),
         weights: floats(&entry["weights"]),
+        dynamic: None,
         energies: Some((
             entry["casscf"]["energy"].as_f64().expect("the energy"),
             floats(&entry["casscf"]["energies"]),
@@ -604,7 +616,14 @@ impl Step<Run> for SolveS {
         }
         let options = Options {
             conv_tol_grad: CONV_TOL_GRAD,
+            dynamic_weights: r.dynamic,
             ..Options::default()
+        };
+        // Dynamic weights take none: they start equal.
+        let weights = if r.dynamic.is_some() {
+            &[][..]
+        } else {
+            &r.weights[..]
         };
         let started = Instant::now();
         let solution = tenants.solve(
@@ -614,7 +633,7 @@ impl Step<Run> for SolveS {
             (part(&out.h, 0, n * n), s.e_nuc),
             (&mut sigma, &mut response),
             (&sets.0, &sets.1),
-            (&r.weights, &options),
+            (weights, &options),
             None,
             (&mut out.c, &mut out.vectors),
         )?;
@@ -849,6 +868,19 @@ pub(crate) fn check_case(name: &str, case: Case, share: Option<f64>) {
             "{name} root {root}: <S^2> {s2}"
         );
         weighted += sol.weights[root] * e;
+    }
+    // Dynamic weights: the reference's, and the function of the roots'.
+    if let Some(d) = r.dynamic {
+        let function = d.weights(&sol.roots.energies);
+        for (k, w) in sol.weights.iter().enumerate() {
+            let (off, from) = ((w - r.weights[k]).abs(), (w - function[k]).abs());
+            println!("{name} weight {k}: {w:.12}, off {off:.2e}, from the function {from:.2e}");
+            assert!(off <= WEIGHTS_BAR, "{name}: weight {k} is off by {off:e}");
+            assert!(
+                from <= FUNCTION_BAR,
+                "{name}: weight {k} is {from:e} from the function"
+            );
+        }
     }
     assert!(
         (weighted - sol.energy).abs() <= REBUILT_BAR,

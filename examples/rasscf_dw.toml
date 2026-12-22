@@ -1,0 +1,28 @@
+# The dynamically weighted DF-RASSCF of ammonia with two N-H bonds
+# stretched, rasscf_sa.toml's space over its two lowest singlets, their
+# weights set from the roots' energies at beta = 3 per hartree
+# (sech^2(beta (E_r - E_0)), normalized) and reset after each accepted
+# macro iteration until they move by under 1e-8. Writes what rasscf.toml
+# writes, rasscf.json's weights the final ones.
+
+[molecule]
+xyz = "ammonia_stretched.xyz"
+
+[basis]
+name = "6-31g"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[rasscf]
+ras = [1, 2, 1]
+nelecas = 4
+max_holes = 1
+max_electrons = 1
+nroots = 2
+dynamic_weights_beta = 3.0   # default none (fixed weights): beta of the dynamic weights, per hartree, above 0; refused beside weights
+conv_tol_grad = 1e-9

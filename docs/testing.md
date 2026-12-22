@@ -1127,6 +1127,7 @@ RASSCF guard's 338 s, that one on a box at load 30):
 | `test_casscf_nac_reference.py` | `casscf_nac_reference.py` | 123 | 400 |
 | `test_nevpt2_gradient_reference.py` | `nevpt2_gradient_reference.py`, the frozen core | 59 | 420 |
 | `test_rasscf_reference.py` | `rasscf_reference.py --check-guard` | 38 | 1,050 |
+| `test_dw_rasscf_reference.py` | `dw_rasscf_reference.py --check-guard` | 354 (2026-12-22, its own run at two threads, not in the sum) | 1,200 |
 | `test_nevpt2_reference.py`, two cases | `nevpt2_reference.py --only`, one case each | 13, 17 | 60 each |
 | `test_qd_nevpt2_reference.py`, two cases | `qd_nevpt2_reference.py --only`, one case each | 15, 15 | 60 each |
 | `test_casscf_dipole_relaxed_reference.py` | `casscf_dipole_derivative_reference.py --relaxed` | 9 | 60 |
@@ -1607,6 +1608,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/casscf_hessian_roots_device.rs`: `every_state_averages_root_matches_the_fixture`, `every_equal_pairs_root_matches_the_fixture`, `the_body_in_runs_of_one_atom_is_one_run_of_every_atom`, `every_partly_equal_averages_total_matches_the_fixture`, `the_body_at_rho_is_the_roots_exy_and_affine_in_rho`, `the_e_rho_share_is_the_roots_response_at_one_hot_and_linear_in_rho`, `the_body_takes_zetas_shares_and_nothing_else_sees_zeta`; representatives `a_state_averages_root_matches_the_fixture`, `an_equal_pairs_root_matches_the_fixture`, `the_cp_columns_alone_are_the_responses_columns`.
 - `mcscf/gpu/tests/device/derivative_device.rs`: `the_derivatives_are_the_fixtures`; representatives `a_state_averages_root_matches_the_fixture`.
 - `mcscf/gpu/tests/device/dw_solve_device.rs`: `h2co_dynamic_weights_reach_the_reference`; representatives `an_open_shell_triplet_under_dynamic_weights_reaches_the_reference`.
+- `mcscf/gpu/tests/device/dw_solve_ras_device.rs`: `the_ammonia_average_at_beta_3_reaches_the_reference`; representatives `the_ammonia_two_root_average_reaches_its_minimum`.
 - `mcscf/gpu/tests/device/exy_device.rs`: `the_connection_terms_are_the_fixtures`; representatives `a_state_averages_root_matches_the_fixture`.
 - `mcscf/gpu/tests/device/hessian_block_pass_timing_device.rs`: `a_two_column_block_pass_against_one_column_with_b_mostly_streamed`; representatives `the_block_and_the_coupled_product_are_the_relaxed_hessians`.
 - `mcscf/gpu/tests/device/hessian_explicit_device.rs`: `the_explicit_pieces_are_the_fixtures`; representatives `a_state_averages_root_matches_the_fixture`.

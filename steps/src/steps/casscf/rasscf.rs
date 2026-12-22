@@ -5,6 +5,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::solve::{Options, resolved};
 use fb_mcscf::{casci, ras};
 use serde::Deserialize;
@@ -51,7 +52,8 @@ const BESIDE: [&str; 7] = [
 /// spin by class and the CI vectors over the space's blocks in the full
 /// layout, the pairs with the active–active ones across the subspaces
 /// (`docs/rasscf.md`, "The space", "The pairs", "The loop"), state-specific
-/// or state-averaged at fixed weights. Its energies are the DF RASSCF
+/// or state-averaged at fixed weights or dynamic ones (`docs/rasscf.md`,
+/// "Dynamic weights"). Its energies are the DF RASSCF
 /// reference's, PySCF's `mcscf.CASSCF` over a masked `fci.direct_spin1`
 /// at the SCF's density fit (`docs/rasscf.md`, "The bars"). `[eri] mode =
 /// "conventional"` is refused, as `[casscf]` refuses it.
@@ -111,7 +113,7 @@ impl Step<MainBus> for RasscfStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let options = view.shared().options::<Self>();
-        let run = (&options.weights[..], &options.options());
+        let run = (&options.weights[..], &options.options()?);
         compute(out, view, held, scratch, (run, (ORBITALS, CI)))
     }
 
@@ -180,12 +182,12 @@ impl Entry for RasscfStep {
 
 /// `[rasscf]`: the RASSCF from the SCF's orbitals, RHF or ROHF, a
 /// restricted active space named by index ([`RasscfStep`]), the run's
-/// method. `[rasci]`'s keys and `[casscf]`'s `weights`, `conv_tol`,
-/// `conv_tol_grad`, `max_cycle` and `start` (`docs/rasscf.md`, "Config"):
-/// `ras` and `nelecas` are required, and each limit exactly when its
-/// subspace is not empty; every other key has `[casscf]`'s default. A key
-/// out of range is `InvalidConfig` at setup, naming it; there is no
-/// `dynamic_weights_beta` (`docs/rasscf.md`, "Dynamic weights").
+/// method. `[rasci]`'s keys and `[casscf]`'s `weights`,
+/// `dynamic_weights_beta`, `conv_tol`, `conv_tol_grad`, `max_cycle` and
+/// `start` (`docs/rasscf.md`, "Config"): `ras` and `nelecas` are required,
+/// and each limit exactly when its subspace is not empty; every other key
+/// has `[casscf]`'s default. A key out of range is `InvalidConfig` at
+/// setup, naming it.
 ///
 /// ```
 /// use std::path::Path;
@@ -198,10 +200,10 @@ impl Entry for RasscfStep {
 /// let table = config.options::<RasscfStep>();
 /// assert_eq!((table.ras, table.max_holes, table.max_electrons), (Some([1, 2, 1]), Some(1), Some(1)));
 /// assert_eq!((table.conv_tol, table.conv_tol_grad, table.max_cycle), (1e-10, 1e-6, 50));
-/// assert_eq!(table.start, CasscfStart::Scf);
-/// // No dynamic weights over a restricted space yet: an unknown key.
-/// let dynamic = format!("{base}[rasscf]\n{keys}dynamic_weights_beta = 1.0\n");
-/// assert!(Config::parse(&dynamic, Path::new(".")).is_err());
+/// assert_eq!((table.start, table.dynamic_weights_beta), (CasscfStart::Scf, None));
+/// let dynamic = format!("{base}[rasscf]\n{keys}nroots = 2\ndynamic_weights_beta = 3.0\n");
+/// let config = Config::parse(&dynamic, Path::new(".")).unwrap();
+/// assert_eq!(config.options::<RasscfStep>().dynamic_weights_beta, Some(3.0));
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -228,6 +230,10 @@ pub struct RasscfTable {
     /// The roots' weights, as `[casscf] weights`; empty, the default,
     /// equal ones.
     pub weights: Vec<f64>,
+    /// β of the dynamic weights, Eh⁻¹, above 0, as `[casscf]
+    /// dynamic_weights_beta` ([`DynamicWeights`]). Absent, the default,
+    /// the weights are fixed; refused beside `weights`.
+    pub dynamic_weights_beta: Option<f64>,
     /// |ΔE| of the weighted energy at convergence, hartree, above 0, as
     /// `[casscf] conv_tol`. Default 1e-10.
     pub conv_tol: f64,
@@ -261,6 +267,7 @@ impl Default for RasscfTable {
             active: Vec::new(),
             nroots: 1,
             weights: Vec::new(),
+            dynamic_weights_beta: None,
             conv_tol: loop_options.conv_tol,
             conv_tol_grad: loop_options.conv_tol_grad,
             max_cycle: loop_options.max_cycle,
@@ -279,14 +286,21 @@ impl RasscfTable {
         over::<RasscfStep>(config, dims, limits, (self.nelecas, &self.active))
     }
 
-    /// The loop's options: fixed weights.
-    fn options(&self) -> Options {
-        Options {
+    /// The loop's options.
+    ///
+    /// # Errors
+    /// [`DynamicWeights::new`]'s, for a `dynamic_weights_beta` setup
+    /// refuses first.
+    fn options(&self) -> Result<Options> {
+        Ok(Options {
             conv_tol: self.conv_tol,
             conv_tol_grad: self.conv_tol_grad,
             max_cycle: self.max_cycle,
-            dynamic_weights: None,
-        }
+            dynamic_weights: self
+                .dynamic_weights_beta
+                .map(DynamicWeights::new)
+                .transpose()?,
+        })
     }
 }
 
@@ -303,8 +317,9 @@ impl Table for RasscfTable {
     /// a table that reads a CASCI's or a CASSCF's result (`BESIDE`),
     /// naming both tables; a space or a spec that does not fit the SCF
     /// ([`RasscfTable::over`]); `nroots` of 0 or past the space's
-    /// determinants; `weights` not an average ([`resolved`]);
-    /// `conv_tol` or `conv_tol_grad` not above 0 and `max_cycle` of 0; and
+    /// determinants; `weights` not an average or beside
+    /// `dynamic_weights_beta` ([`resolved`]); `dynamic_weights_beta` not
+    /// above 0 ([`DynamicWeights::new`]); `conv_tol` or `conv_tol_grad` not above 0 and `max_cycle` of 0; and
     /// `start = "input"` beside `load`, with no `input` or with a file of
     /// it missing or of another shape, or beside a `rasscf.json` of another
     /// space or spec; `InvalidConfig` naming the key.
@@ -332,7 +347,12 @@ impl Table for RasscfTable {
                 ),
             ));
         }
-        resolved(&self.weights, self.nroots, None)
+        let dynamic = (self
+            .dynamic_weights_beta
+            .map(DynamicWeights::new)
+            .transpose())
+        .map_err(|e| refused("dynamic_weights_beta", format!(": {e}")))?;
+        resolved(&self.weights, self.nroots, dynamic)
             .map_err(|e| refused("weights", format!(": {e}")))?;
         let positive = |x: f64| x.is_finite() && x > 0.0;
         if !positive(self.conv_tol) || !positive(self.conv_tol_grad) || self.max_cycle == 0 {

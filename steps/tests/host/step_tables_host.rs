@@ -831,6 +831,7 @@ fn a_run_is_its_tables() {
         ),
         ("rasci", format!("{scf} rasci")),
         ("rasscf", format!("{scf} rasscf")),
+        ("rasscf_dw", format!("{scf} rasscf")),
         ("rasscf_sa", format!("{scf} rasscf")),
         ("resources", scf.to_owned()),
         ("rhf", scf.to_owned()),

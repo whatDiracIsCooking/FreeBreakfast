@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 51] = [
+const EXAMPLES: [&str; 52] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -95,6 +95,7 @@ const EXAMPLES: [&str; 51] = [
     "rasci.toml",
     "rasscf.toml",
     "rasscf_sa.toml",
+    "rasscf_dw.toml",
 ];
 
 /// `examples/<file>`.
@@ -976,12 +977,15 @@ fn rasci_example() {
     }
 }
 
-/// The RASSCF examples, state-specific and state-averaged: each SCF
-/// energy the reference's at the DF-RHF's bar, and `rasscf.json`'s roots
-/// `fb-mcscf`'s `rasscf_df.json` minima of the same ammonia and space
-/// (`nh3_str2_631g_ras121` and `nh3_str2_631g_ras121_sa2`) at the RASSCF's
-/// bar, 1e-8 hartree a root at `conv_tol_grad` 1e-9 (`docs/rasscf.md`,
-/// "The bars"), with the spec beside the space and ‖g‖ under 1e-9;
+/// The RASSCF examples, state-specific, state-averaged and dynamically
+/// weighted: each SCF energy the reference's at the DF-RHF's bar, and
+/// `rasscf.json`'s roots `fb-mcscf`'s `rasscf_df.json` minima of the same
+/// ammonia and space (`nh3_str2_631g_ras121` and
+/// `nh3_str2_631g_ras121_sa2`), or at β = 3 `dw_rasscf_df.json`'s fixed
+/// point, at the RASSCF's bar, 1e-8 hartree a root at `conv_tol_grad`
+/// 1e-9, and the dynamic weights the fixed point's at 1e-6
+/// (`docs/rasscf.md`, "The bars"), with the spec beside the space and ‖g‖
+/// under 1e-9;
 /// `rasscf_ci.npy` a unit vector a root over the space's determinants
 /// within 1e-10, and `rasscf_rdm1.npy` of trace `nelecas` a root within
 /// 1e-10.
@@ -998,13 +1002,40 @@ fn rasscf_examples() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
     let reference: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for (file, name) in [
-        ("rasscf.toml", "nh3_str2_631g_ras121"),
-        ("rasscf_sa.toml", "nh3_str2_631g_ras121_sa2"),
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/dw_rasscf_df.json");
+    let dynamic: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let floats = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    for (file, name, beta) in [
+        ("rasscf.toml", "nh3_str2_631g_ras121", None),
+        ("rasscf_sa.toml", "nh3_str2_631g_ras121_sa2", None),
+        ("rasscf_dw.toml", "nh3_str2_631g_ras121_sa2", Some(3.0)),
     ] {
         let case = (reference["cases"].as_array().unwrap().iter())
             .find(|c| c["name"] == name)
             .expect("the example's ammonia is in the reference");
+        // The roots' energies and weights: the minimum's at fixed weights,
+        // the fixed point's at β.
+        let (want, weights) = match beta {
+            None => (
+                (case["minimum"]["roots"].as_array().unwrap().iter())
+                    .map(|r| r["energy"].as_f64().unwrap())
+                    .collect(),
+                floats(&case["weights"]),
+            ),
+            Some(beta) => {
+                assert_eq!(dynamic["case"], name);
+                let point = (dynamic["cases"].as_array().unwrap().iter())
+                    .find(|c| c["beta"].as_f64() == Some(beta))
+                    .expect("the example's beta is in the reference");
+                (floats(&point["energies"]), floats(&point["weights"]))
+            }
+        };
         let dir = ran(&format!("example_{file}"), file);
         let scf: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
@@ -1022,15 +1053,17 @@ fn rasscf_examples() {
             (Some(1), Some(1))
         );
         assert!(json["gradient_norm"].as_f64().unwrap() < 1e-9, "{text}");
-        let roots = case["minimum"]["roots"].as_array().unwrap();
-        let energies = json["energies"].as_array().unwrap();
-        assert_eq!(energies.len(), roots.len(), "{text}");
-        for (got, want) in energies.iter().zip(roots) {
-            let miss = (got.as_f64().unwrap() - want["energy"].as_f64().unwrap()).abs();
+        let energies = floats(&json["energies"]);
+        assert_eq!(energies.len(), want.len(), "{text}");
+        for (got, want) in energies.iter().zip(&want) {
+            let miss = (got - want).abs();
             println!("{file}: |dE| = {miss:.1e}");
             assert!(miss <= 1e-8, "{file}: |dE| = {miss:e}: {text}");
         }
-        let n = roots.len();
+        for (got, want) in floats(&json["weights"]).iter().zip(&weights) {
+            assert!((got - want).abs() <= 1e-6, "{file}: weights: {text}");
+        }
+        let n = want.len();
         let ci = fb_io::npy::read_npy(&dir.join("rasscf_ci.npy")).unwrap();
         let dim = ci.shape[0];
         assert_eq!(ci.shape, [dim, n]);

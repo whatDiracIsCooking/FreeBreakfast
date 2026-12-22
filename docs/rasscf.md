@@ -221,8 +221,7 @@ takes `[casci]`'s keys and `[rasscf]` `[casscf]`'s
 `ncas` is not a key of either: it would restate `ras`'s sum. `nelecas`,
 `nroots` and `start` are `[casci]`'s; `[rasscf]` adds `weights`,
 `conv_tol`, `conv_tol_grad` and `max_cycle` at `[casscf]`'s defaults, and
-`dynamic_weights_beta` as `[casscf]`'s once #3479 lands ("Dynamic
-weights"); until then it is refused as an unknown key. `[rasci] start =
+`dynamic_weights_beta` as `[casscf]`'s ("Dynamic weights"). `[rasci] start =
 "input"` takes a `[rasscf]` run's orbitals, `[rasscf] start = "input"` a
 `[rasscf]` run's orbitals and CI and refuses a spec that differs from
 the one written beside them ([`step_files.md`](step_files.md), "The
@@ -239,10 +238,25 @@ naming both tables. `[rasci]` shares `[casci]`'s body and `[rasscf]`
 
 ## Dynamic weights
 
-`[rasscf] dynamic_weights_beta = β`, the CASSCF's dynamic weights
-([`casscf.md`](casscf.md), "Dynamic weights") over a restricted space,
-is built last (#3479), which fills this section. Until it lands the key
-is refused as an unknown one.
+`[rasscf] dynamic_weights_beta = β` is the CASSCF's dynamic weights
+([`casscf.md`](casscf.md), "Dynamic weights") over the restricted
+space: the weight function, `fb_mcscf::dynamic_weights`, and its schedule
+in the loop, the weights held through a macro iteration, set from the
+roots of each accepted one and the weights' largest change under 1e-8 the
+third convergence condition, are the CASSCF's unchanged; the roots they
+are set from are the space's ("The loop"). The solution is the
+fixed-weight average at the held weights, which `rasscf.json` writes,
+and `start = "input"` takes its orbitals and CI as a fixed-weight run's.
+Refused beside `weights`, naming both keys, and at β ≤ 0, naming it, as
+`[casscf]` refuses them.
+
+The reference is `tools/emit/dw_rasscf_reference.py` ("The
+references"), on the two singlets of `nh3_str2_631g_ras121_sa2` at
+β = 3 Eh⁻¹; its fixed point passes its multi-start check and the
+fixed-weight minima's guard and uniqueness check at its final weights.
+A larger β gives that case more than one fixed point ("The references"):
+which one a loop reaches is its route's. The macro iterations the loop
+takes are [`measured/rasscf.md`](measured/rasscf.md)'s.
 
 ## What a run writes
 
@@ -338,8 +352,43 @@ PySCF has no RAS, so every reference restricts PySCF's CAS:
   `[2, 2, 2]` at the DF-CASSCF natural orbitals, which the guard refuses
   naming the least eigenvalue, and #3541's two singlets over `AMMONIA`,
   which the uniqueness check refuses naming the spread.
+  **Several fixed points past β = 3.** Under dynamic weights at β = 10 Eh⁻¹,
+  `nh3_str2_631g_ras121_sa2` has two fixed points, each a minimum of the
+  average at its own weights that passes the guard above: from equal
+  weights the outer loop reaches A, w = (0.97236, 0.02764), roots
+  −56.0320749 and −55.7854547 hartree; from the fixed-weight minimum at
+  A's weights, the one every perturbed start of the uniqueness check
+  reaches there, it reaches B, w = (0.97914, 0.02086), roots −56.0332920
+  and −55.7720807, the roots 1.2e-3 and 1.3e-2 hartree from A's. Which
+  one a loop reaches is its route's, so β = 10 is no reference; the
+  dynamically weighted generator's `--check-guard` plants it, refused by
+  its multi-start check naming the spread. No β past 3 served either: at
+  β = 8 the starts' ends spread 1.45e-2 hartree, w (0.9100, 0.0900)
+  against (0.9281, 0.0719); at β = 6 they agreed, but a perturbed start
+  of the fixed-weight uniqueness check at the final weights reached a
+  second minimum 1.52e-3 hartree away; at β = 5 the generator's three
+  starts agreed, at w (0.69592, 0.30408), roots −56.0248180 and
+  −55.8300603, and the tree's loop, whose weights move every macro
+  iteration, reached a third fixed point, w (0.70906, 0.29094), roots
+  −56.0249286 and −55.8218855. So the dynamically weighted reference is
+  β = 3 alone, w (0.56374, 0.43626), where every route met reaches one
+  fixed point.
 - **`tools/emit/dw_rasscf_reference.py`** (#3479): that fixed-weight
-  RASSCF in the outer loop of `tools/emit/dw_casscf_reference.py`.
+  RASSCF's route in the outer loop of `tools/emit/dw_casscf_reference.py`,
+  the weights set from the roots' energies and the route restarted from
+  the last orbitals until no weight moves by 1e-10. **Its guard** adds the
+  multi-start check to the minima's: the outer loop from three starts,
+  equal weights at the SCF's orbitals, the fixed-weight minimum the route
+  reaches from the SCF's orbitals at the first start's final weights, and
+  the weights of the CI at the SCF's orbitals there (the tree's loop's
+  route), must settle at ends within 1e-7 hartree a root and 1e-6 a
+  weight, the bars the fixed point is held to; and at the final weights
+  the end passes the guard above and the fixed-weight minimum, generated
+  again from the SCF's orbitals under the whole guard and its uniqueness
+  check, lies within 1e-7 hartree a root of it. A refusal names the
+  case, β and the quantity. **The case**: `nh3_str2_631g_ras121_sa2` at
+  β = 3 Eh⁻¹; at β = 5, 6, 8 and 10 it has more than one fixed point
+  (the paragraph "Several fixed points past β = 3" above).
 
 ## The bars
 
@@ -396,8 +445,12 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
   ([`casscf.md`](casscf.md), "Config"), with ‖g‖ over every pair rebuilt
   over the returned orbitals and CI under `conv_tol_grad`; a restart from
   a run's own files within 1e-8 hartree a root of that run.
-- **Dynamic weights**: the CASSCF's bars, each root at 1e-8 hartree and
-  the weights at 1e-6 (#3479).
+- **Dynamic weights**: the CASSCF's bars ([`casscf.md`](casscf.md),
+  "Dynamic weights"), each root at 1e-8 hartree and the weights at 1e-6
+  (a weight moves by at most β times a root energy's error, 1e-7 at
+  β = 10, with a decade over it), and the final weights the weight
+  function of the final energies at 1e-8, the convergence condition's
+  own bound.
 
 A CAS is the one-block case of every piece, so the CASSCF's tests,
 passing unchanged at their bars, are the RAS path's regression.

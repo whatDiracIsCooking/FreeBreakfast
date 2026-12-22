@@ -28,3 +28,20 @@ pairs add rotations the CASSCF's κ leaves out, and the restriction makes
 the energy depend on them, so the step and its CI response have more to
 converge. A restart from a run's own files takes the loop's fewest macro
 iterations, two.
+
+## Dynamic weights: the macro iterations
+
+2026-12-22, one RTX A6000, CUDA, on daffb47fd with #3479's change:
+`fb-mcscf`'s `solve` over `nh3_str2_631g_ras121_sa2` (the two roots
+above) from the SCF's orbitals at `conv_tol_grad` 1e-9
+(`solve_ras_device.rs`, `dw_solve_ras_device.rs`):
+
+| Weights | Macro iterations | Hessian products | J/K passes |
+|---|---|---|---|
+| Fixed, [0.5, 0.5] | 24 | 334 | 784 |
+| β = 3 Eh⁻¹, w → (0.564, 0.436) | 25 | 313 | 767 |
+| β = 5 Eh⁻¹, w → (0.709, 0.291) | 17 | 195 | 489 |
+
+At β = 5 the loop reached a fixed point other than the reference
+generator's ([`rasscf.md`](../rasscf.md), "The references"), so that row
+counts a route, not a reference's solve.
