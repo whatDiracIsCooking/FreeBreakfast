@@ -1,5 +1,5 @@
 //! Where `[nevpt2]`'s time goes, by stage (tier 4, `docs/nevpt2.md`,
-//! "Measured"; `docs/diagnostics.md`, "Scopes"): the H₈ ring's SA-3
+//! "What a run writes"; `docs/diagnostics.md`, "Scopes"): the H₈ ring's SA-3
 //! CASSCF(6e,4o) in STO-3G / cc-pVDZ-JKFIT under `sync_stages`, its SCF and
 //! CASSCF loaded from the `h8_ring_sto3g_sa3` run directory, each root
 //! state-specific and then quasi-degenerate, SC and PC. The step's
