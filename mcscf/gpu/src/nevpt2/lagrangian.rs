@@ -2071,10 +2071,10 @@ impl<'a> Tenants<'a> {
         match dynamic.filter(|_| !self.without_q_and_u) {
             Some(d) => self
                 .block
-                .solve_transposed(held, relaxed, rhs, diagonal, tolerance, d, &mut into)?,
-            None => self
-                .block
-                .solve(held, relaxed, rhs, diagonal, tolerance, None, &mut into)?,
+                .solve_transposed(held, relaxed, rhs, diagonal, tolerance, d, None, &mut into)?,
+            None => self.block.solve(
+                held, relaxed, rhs, diagonal, tolerance, None, None, &mut into,
+            )?,
         };
         drop(solve_scope);
         log_zvector(
@@ -2655,6 +2655,7 @@ impl<'a> Tenants<'a> {
             (b_o, b_c, &[]),
             diagonal,
             tolerance,
+            None,
             None,
             &mut Lambda {
                 orbital: z_o,

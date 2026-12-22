@@ -732,6 +732,19 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         RelaxedHessian { tolerance, ..self }
     }
 
+    /// The same H̃ as if probed, its probe column's Rayleigh quotient
+    /// `rho` handed in: the last MD step's, on the H̃ one step away, so
+    /// that no probe on it runs a product (`crate::zvector`, "The block
+    /// solve", 2.).
+    #[debug_requires(rho > 0.0, "a positive ρ")]
+    #[must_use]
+    pub fn probed(self, rho: f64) -> Self {
+        RelaxedHessian {
+            rho: Some(rho),
+            ..self
+        }
+    }
+
     /// Its products from here at the relaxed stop when `on`
     /// (`crate::zvector`, "Inexact products"), each column's relative
     /// stop `½ √(ν / ‖x‖)` of [`Self::response_tolerance`]'s, ν the

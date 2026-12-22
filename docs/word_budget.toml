@@ -6,7 +6,7 @@
 "build.md" = 2600
 "casscf.md" = 5400
 "casscf_cubic.md" = 4000
-"casscf_gradient.md" = 5300
+"casscf_gradient.md" = 5450
 "casscf_hessian.md" = 9100
 "ccsd.md" = 4400
 "ccsd_gradient.md" = 4600
@@ -47,7 +47,7 @@
 "rules/core.md" = 8100
 "rules/devtools.md" = 2700
 "rules/integrals.md" = 700
-"rules/mcscf.md" = 5100
+"rules/mcscf.md" = 5200
 "rules/mp2.md" = 1700
 "rules/nevpt2.md" = 5600
 "rules/scf.md" = 2700

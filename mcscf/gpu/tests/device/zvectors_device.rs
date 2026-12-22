@@ -893,6 +893,7 @@ impl Step<Run> for Probe {
                 &diagonal,
                 TOLERANCE,
                 None,
+                None,
                 &mut lambda,
             );
             match solved {
@@ -922,6 +923,7 @@ impl Step<Run> for Probe {
                     (&case.rhs.0, &case.rhs.1, &case.rhs.2),
                     &diagonal,
                     TOLERANCE,
+                    None,
                     None,
                     &mut Lambda {
                         orbital: &mut again.orbital,
