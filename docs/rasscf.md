@@ -12,8 +12,8 @@ restricted by them. Everything this page does not restate, the loop, its
 CI schedule, the CI-relaxed Hessian, the step over TRAH, the energy at
 fixed orbitals, is [`casscf.md`](casscf.md)'s as written there. The page
 keeps what spans the pieces: the decisions, the space and its layout,
-the pairs, the refusals, the config, the references and bars, and the
-issue that builds each piece. Each piece's own spec is its rustdoc page
+the pairs, the refusals, the config, the references and the bars. Each
+piece's own spec is its rustdoc page
 ([`design.md`](design.md), "Where a design lives"). Each rule it states
 has a row in [`rules/mcscf.md`](rules/mcscf.md), "RASCI and RASSCF", naming its check.
 Where a milestone issue and this page disagree, the page holds.
@@ -401,49 +401,6 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 
 A CAS is the one-block case of every piece, so the CASSCF's tests,
 passing unchanged at their bars, are the RAS path's regression.
-
-## Measured
-
-The RASSCF's macro iterations, Hessian products and J/K passes on the
-examples' cases (`examples/rasscf.toml` and `rasscf_sa.toml`, ammonia
-with two N–H bonds stretched, 6-31G over cc-pVDZ-JKFIT, `ras = [1, 2,
-1]` at one hole and one electron, `conv_tol_grad` 1e-9, from the RHF),
-beside the CASSCF's over the same four active orbitals, CAS(4, 4), at the
-same tolerances; one run each, CUDA, one RTX A6000:
-
-| Case | Method | Macro iterations | Hessian products | J/K passes | Energy (hartree) |
-|---|---|---|---|---|---|
-| State-specific | RASSCF | 9 | 97 | 237 | −56.0333986390 |
-| State-specific | CASSCF | 7 | 34 | 101 | −56.0344453607 |
-| Two roots at [0.5, 0.5] | RASSCF | 24 | 334 | 784 | −55.9311303606 |
-| Two roots at [0.5, 0.5] | CASSCF | 10 | 63 | 170 | −55.9327601403 |
-
-The RASSCF's roots are the reference's minima within 1e-10 hartree. Its
-loop takes two to five times the CASSCF's products: the active–active
-pairs add rotations the CASSCF's κ leaves out, and the restriction makes
-the energy depend on them, so the step and its CI response have more to
-converge. A restart from a run's own files takes the loop's fewest macro
-iterations, two.
-
-## Where each piece is built
-
-| Piece | Issue |
-|---|---|
-| This page | #3464 |
-| Restricted string sets by class and the determinant blocks | #3465 |
-| `fb_mcscf::ras` and `Pairs` over active subspaces | #3466 |
-| `tools/emit/rasci_reference.py` and its fixture | #3467 |
-| The sigma, diag(H) and the 1-RDM over a space | #3468 |
-| `tools/emit/rasscf_reference.py`: the RASCI references and the start point | #3469 |
-| `tools/emit/rasscf_reference.py`: the RASSCF minima and their relaxed-Hessian guard | #3541 |
-| `rdm12` and the transition RDMs over a space | #3470 |
-| The solver and S² over a space | #3471 |
-| The gradient and the orbital Hessian with active–active pairs | #3472 |
-| `[rasci]` | #3473 |
-| The CI-relaxed Hessian over a space | #3474 |
-| The loop over a space | #3475 |
-| `[rasscf]`, and "Measured" | #3476 |
-| Dynamic weights | #3479 |
 
 ## Out of scope
 

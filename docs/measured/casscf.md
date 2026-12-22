@@ -1,0 +1,309 @@
+# The CASSCF energy: what was measured
+
+The measurements of the CASSCF energy's loop, append-only and not spec
+([`documentation.md`](../documentation.md), "What a comment and a page
+hold"). Each entry is as [`casscf.md`](../casscf.md) carried it on
+2026-12-22 at daffb47fd, its card, commit and its run's date named in
+it where the page named them.
+
+## The preconditioner is shifted
+
+Against it, in one process on the
+same H̃ and g each macro iteration, the shifted one taken (an uncommitted
+harness at f0203e30, the release binary, the RTX 3080, CUDA):
+
+| Example | Products over the run's solves, fixed → shifted | Macro iterations at `MAX_MICRO`, fixed → shifted |
+|---|---|---|
+| `casscf.toml` | 46 → 34 | 1 (the first, 16 → 6) → 0 |
+| `casscf_sa.toml` | 81 → 56 | 2 (the second, 16 → 5; the third, 16 → 9) → 0 |
+| `casscf_dw.toml` | 81 → 65 | 1 (the third, 16 → 6) → 0 |
+| `casscf_gradient.toml` | 53 → 41 | 1 (the first, 16 → 6) → 0 |
+| `casscf_sa_gradient.toml` | 89 → 76 | 1 (the first, 16 → 5) → 0 |
+| `casscf_nac.toml` | 99 → 83 | 1 (the first, 16 → 6) → 0 |
+| `casscf_dw_gradient.toml`, `casscf_dw_nac.toml` | 78 → 67 | 0 → 0 |
+
+Whole solves with either reach the same energy, to 1e-12 (dynamic
+weights' to 2.1e-9, within the 3e-9 that `WEIGHTS_TOL`'s 1e-8 on the
+weights leaves at their roots' 0.30 hartree gap), in the same macro
+iterations but on `casscf_sa_gradient.toml` and `casscf_nac.toml`, where
+the shifted one takes one more (12 against 11, 13 against 12) and still
+fewer products (76 against 94, 83 against 93); and each Z-vector
+converges (`casscf_sa_gradient.toml`'s in 28 products to 9.2e-11,
+`casscf_nac.toml`'s in 19 to 1.2e-11). Near convergence, where diag(H)
+is positive and well above θ, the two take the same products to the
+same μ.
+
+A Davidson from the head's unit vector can still converge on a pair
+above the lowest while θ is above part of the diagonal: `casscf_sa.toml`'s
+second macro iteration converges at μ −6.2e-3, where the fixed one's
+capped Ritz value, an upper bound on the lowest, is −4.3e-2. The trust
+region and the energy's rejection hold the step, and the solve reaches
+the same solution. Of the fixed forms #3215 measured, the signed one
+floored at 1e-2 takes `casscf_sa.toml` to a higher solution,
+−75.952016 hartree against −75.955972 (the same run). The positive
+`1 / max(|diag(H)|, 1e-2)` reaches the same solutions as the shifted one
+on `casscf_sa.toml` and the four Cs examples, in 62, 75, 85 and 83 TRAH
+products against the shifted one's 55, 76, 67 and 83 (`casscf_sa.toml`,
+`casscf_sa_gradient.toml`, the two with dynamic weights, which share a
+CASSCF, and `casscf_nac.toml`), and each Z-vector after it converges.
+#3215 saw that Z-vector's `pcg` meet `p·Ap < 0` on
+`casscf_sa_gradient.toml` and `casscf_dw_gradient.toml`, but those runs
+were at the saddle of `active = [2, 3, 5, 6]` (#3404), where H̃ itself
+is indefinite, so that measurement says nothing of the form and is
+dropped.
+## The response's stop
+
+Against the fixed stop, each pair in one process from the same start
+(an uncommitted harness running the loop at the share 0, then 1e-2;
+DF-CASSCF counts vary from run to run), the release binary, the RTX 3080
+for the L-RSB and decapentaene and the gfx1200 for the water cases:
+
+| Case | Stop | Macro | Micro | Sweeps | Sigmas | J/K passes | CASSCF s |
+|---|---|---|---|---|---|---|---|
+| L-RSB SA(2)-CAS(12,12), carried one 0.5 fs MD step (300 K), to ‖g‖ 1e-7 | 1e-8 | 7 | 38 | 4943 | 5071 | 271 | 309 |
+| | 1e-2 ‖g‖ | 7 | 38 | 4032 | 4160 | 271 | 294 |
+| Decapentaene SA(2)-CAS(10,10), its π, from the SCF, to 1e-6 | 1e-8 | 6 | 18 | 1356 | 1408 | 109 | 5.1 |
+| | 1e-2 ‖g‖ | 6 | 18 | 785 | 837 | 109 | 4.6 |
+| Water SA3 (0.4, 0.4, 0.2), `water_cs.xyz`, to 1e-8 | 1e-8 | 9 | 33 | 579 | 729 | 109 | 0.24 |
+| | 1e-2 ‖g‖ | 9 | 33 | 528 | 678 | 109 | 0.20 |
+| Water SA2 equal, `water_cs.xyz`, to 1e-8 | 1e-8 | 13 | 83 | 1281 | 1565 | 229 | 0.45 |
+| | 1e-2 ‖g‖ | 13 | 83 | 1140 | 1424 | 229 | 0.38 |
+| Water SA2 (0.7, 0.3) at C₂ᵥ over `[2, 3, 5, 6]`, #3579's saddle, to 1e-8 | 1e-8 | 8 | 24 | 341 | 409 | 86 | 0.15 |
+| | 1e-2 ‖g‖ | 8 | 24 | 287 | 355 | 86 | 0.13 |
+
+Sigmas are the step's response's, in its solves and for H′ c. Every pair
+takes the same macro iterations, micro-iterations and J/K passes (the
+L-RSB's and decapentaene's each macro iteration the same micro-iterations
+and the same ‖g‖ to four digits) and reaches the same weighted energy to
+2e-12 hartree; the saddle converges to
+the same point under both. The share saves 9 to 41% of the sigmas and
+none of the J/K passes, which are H's and the Davidson's alone, and 5% of
+the L-RSB's CASSCF: on the 3080 its step is 42 to 47 s of 54 to 58 s a
+macro iteration, and the sweeps fall only from 78 to 42 a solve at 1e-4,
+the conjugate gradients' slow start being most of a solve. The win
+condition was fewer sigmas and fewer J/K passes on the carried-start
+L-RSB, so the default stays; a preconditioned response or a coupled
+orbital and CI step, which can change the micro-iterations, is what is
+left of #3998. These counts are the unpreconditioned response's; the
+preconditioned one (#4192) takes about 46 sweeps a solve on the same
+carried L-RSB at the fixed stop (below, "The step's response").
+
+## Dynamic weights
+
+The fixed-point iteration converges at the rate the weights' response to
+the energies sets, so a large β takes more macro iterations
+(`mcscf/gpu/tests/device/dw_solve_device.rs`, H₂CO CAS(4,3), two singlets,
+cc-pVDZ, `conv_tol_grad` 1e-9, the RTX 3080, CUDA):
+
+| Weights | Macro | Hx | J/K passes |
+|---|---|---|---|
+| Fixed, [0.5, 0.5] | 9 | 25 | 100 |
+| β = 3 Eh⁻¹, w → (0.550, 0.450) | 9 | 25 | 108 |
+| β = 10 Eh⁻¹, w → (0.892, 0.108) | 17 | 60 | 223 |
+
+## Measured
+
+The C++ tree's macro iterations on its five DF cases beside this loop's,
+with the loop's Hessian products and J/K passes: filled by #3066, and
+since #3140 with the micro-iterations tightened under ‖g‖ 1e-3 ("The
+step"), before → after, each pair one binary but the flag, back to back
+on the RTX 3080, CUDA, the card held:
+
+| Case | C++: macro | Macro | Hx | J/K passes |
+|---|---|---|---|---|
+| H₂O CAS(4,4) | 7 | 11 → 8 | 46 → 41 | 145 → 120 |
+| N₂ CAS(6,6) | 8 | 10 → 9 | 34 → 34 | 116 → 111 |
+| H₂CO SA2 [0.5, 0.5] | 6 | 8 → 6 | 23 → 21 | 84 → 70 |
+| H₂CO SA2 [0.7, 0.3] | 6 | 9 → 6 | 25 → 21 | 93 → 70 |
+| H₂O AVAS CAS(8,6) | 8 | 9 → 6 | 38 → 31 | 111 → 85 |
+| N₂ triplet CAS(6,6) | — | 12 → 9 | 44 → 40 | 146 → 123 |
+| H₂O 6-31G CAS(4,4) | — | 10 → 8 | 39 → 38 | 126 → 114 |
+
+At `conv_tol_grad` 1e-9 (`mcscf/gpu/tests/device/solve_device.rs`), the
+debug test binary; counts are the run's own, so they do not depend on
+the card's load. Macro counts the converged iteration; a J/K pass is the
+manager's, the integrals', F^I's, H's diagonal's (one a core orbital) and
+one a product's. Before, past the radius's growth, the loop converged
+linearly, ‖g‖ falling 20 to 40 times an iteration at `trah`'s tenth of
+‖g‖, and H₂O CAS(4,4) and H₂CO at (0.7, 0.3) were more than two macro
+iterations over the C++ tree's (#3140); after, every case is within one
+of it or under it, with fewer J/K passes on every case and fewer or the
+same Hessian products. The same holds on the file's other fixed-weight
+cases, macro iterations, Hx and J/K passes: the ROHF starts, NH₂ 11 → 9,
+46 → 44, 135 → 123 and CH₂ 10 → 8, 35 → 33, 109 → 97; the averages over
+them, NH₂'s 20 → 16, 122 → 110, 323 → 283, at (0.7, 0.3) 16 → 13, 73 →
+71, 209 → 193, and CH₂'s 17 → 15, 66 → 62, 197 → 181. A tail at 1e-2
+took fewer macro iterations on some (N₂ 8, H₂CO at (0.7, 0.3) 5) but one
+Hessian product more on NH₂'s average (123), so 1e-3 is the default.
+Under dynamic weights (`dw_solve_device.rs`) the tightened stop did not
+win on every case: H₂CO at β 3 9 → 6 macro iterations, 101 → 75 J/K
+passes, but at β 10 16 → 16, 58 → 75 Hx and 209 → 243 J/K passes, and
+CH₂'s triplet average 60 → 62 Hx, so with dynamic weights the stop is
+`trah`'s own. The negative-curvature cut ("The step") took the same
+counts as the loop without it on all seven cases, alone and beside the
+tightened stop: it cuts no step.
+
+**The step's response** (#3751). Each macro iteration's log line
+`mcscf: macro N  step: …` and `solve::Iteration`'s `response`,
+`step_jk_passes`, `seconds` and `step_seconds` count what a step costs:
+TRAH's micro-iterations and H̃'s columns, the CI response's block solves
+(one a root of weight each time TRAH applies H̃, which on the L-RSB
+is 15 times for its 16 columns), their `pcg` sweeps in all, on average and the most of one, the
+sigma vectors the solves and H′ c took, the step's J/K passes of the
+iteration's, and the seconds (`RelaxedHessian::counts`). On the RTX
+3080, CUDA, the release binary, the card held:
+
+| Case | Macro | Micro a step | Sweeps a solve, mean (most) | Sigmas a step | Step J/K of all | Step s of macro s |
+|---|---|---|---|---|---|---|
+| L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT, to ‖g‖ 1e-7 | 13 | 16 every step | 69 to 79 (83 to 91) | 2123 to 2415 | 61 of 64 | 74 to 83 of 85 to 94 |
+| Water CAS(4,4) SA3 equal, from the SCF, to 1e-8 | 8 | 3 or 4 | 4.3 to 9.8 (11) | 38 to 86 | 8 to 10 of 11 to 13 | 0.02 of 0.03 |
+| Water CAS(4,4) SA3 equal, from the one-root orbitals and a random CI guess, to 1e-8 | 10 | 4 to 6 | 13 to 14 (16) | 145 to 231 | 10 to 14 of 13 to 17 | 0.02 to 0.04 of 0.03 to 0.06 |
+| Water CAS(4,4) SA2 (0.7, 0.3) (`casscf_sa.toml`), to 1e-8 | 12 | 4 to 8 | 5 to 15 (16) | 42 to 226 | 10 to 18 of 13 to 21 | 0.01 to 0.03 of 0.02 to 0.03 |
+
+The L-RSB's CASSCF is 1106 s of a 1110 s run: 13 macro iterations, 12
+steps, each of 16 micro-iterations: the first converged at its sixteenth,
+the other eleven at TRAH's cap with the Davidson's residual 1.1 to 3.9
+times its tolerance, a tenth of ‖g‖. A step's 16 columns take 30 block
+solves of about 77 sweeps, so the response to 1e-8 is about 77 sigmas a
+root a column (the most 91), plus one for H′ c: the suspicion of about
+90 holds at the most and the mean is 15% under it. In one macro
+iteration's scopes at the debug level, the step is 75.9 s of 87.1 s, of
+which the 61 J/K passes' contractions are 19.7 s (16 the products', 45
+H's setup's and diagonal's), so about 56 s, three quarters of the step,
+is the response's 2123 sigmas and their CG, about 26 ms a sigma; the
+CI's three solves are 8.9 s and the integrals 13.5 s. ‖g‖ falls by 2.6 to
+4 a macro iteration from the fourth on, the linear rate of a step capped
+short of the Newton step. None of the water cases reaches the cap or the
+response's sweeps: their CI is 36 determinants. The SA3 from the
+one-root orbitals reached another solution, −75.732653 hartree against
+the SCF start's −75.808070, its roots from the guess's; neither is the
+linear convergence the tests' mixed start shows (`tests/common/water.rs`,
+`SA_CONV_TOL_GRAD`), which no config reaches. A looser inner
+tolerance tied to ‖g‖ saves sigmas and no J/K pass ("The response's
+stop"); a preconditioned response or a coupled orbital and CI step is
+what is left of #3998.
+
+The table and the paragraph above are the response before its
+preconditioner. Since #4192 it is preconditioned by
+1 / max(|diag(H₀) − E_r|, 1e-3), and since #4188 every root of weight
+is one `pcg` over the product's vectors, so its block solves are one a
+H̃ product and a sweep's two host reads are the product's. On the
+carried L-RSB (one 0.5 fs MD step from the converged orbitals, cap 8000
+MiB, the RTX 3080, the release binary) the CASSCF takes 6 macro
+iterations and 38 products of H̃, 32 block solves of 46 sweeps (the most
+47) and 2685 sigmas in them, 227 s with 22770 host waits (25014 a solve
+a root, the same sigmas); its QD-NEVPT2 S1 gradient's Z-vector takes 43
+products, 64 block solves of 55 sweeps (the most 57) and 6451 sigmas,
+256 s with 10117 host waits (15831 a solve a root, 254 s). The seconds
+do not move: a host wait there is the sigmas queued in front of the
+read, not idle latency, so the sigmas are what is left to cut. With
+the probe column's products at a CI response of 1e-8 (its bar's own
+resolution, `fb_mcscf::zvector`, "The block solve", 2.) the same
+Z-vector takes 3340 sweeps and 6102 sigmas, 253 s with 9737 host waits,
+the gradient within 4.8e-11 of before. A warm start of each product's
+response from the last product's δ was measured and not kept: an outer
+CG direction carries a fresh `M H̃ p` part as large as itself, so the
+last δ saves about no sweeps and its start costs a sigma a vector (the
+water's SA-2 block solve, 14288 sigmas cold, 14831 warm). With each
+`pcg` relaxing its products' CI response to `½ √(ν / ‖p‖)` of the fixed
+stop as its directions shrink (`fb_mcscf::zvector`, "Inexact products")
+the same Z-vector takes 2944 sweeps (the most 59) and 5375 sigmas, 236 s
+with 8945 host waits, its unreduced residual 6.0e-11 as before and the
+gradient within 1.4e-10 of before; the probe's 20 products keep their
+fixed stop, and the CASSCF's own response (TRAH's, `fb_mcscf::solve`) has
+its own and does not move.
+
+The preconditioned response's spectrum (#4288, `fb_recipes::pcg`'s Ritz
+values at the debug level) is graded at its low end with no gap: root
+1's `M A` 0.0595, 0.0991, 0.127, 0.149, 0.166, … under a largest 2.56
+(κ 43), root 0's 0.131, 0.163, … under 2.44 (κ 19), the same in every
+solve of the Z-vector, whose operator is one a root. Since #4293 a
+Z-vector deflates it (`fb_mcscf::zvector`, "Deflation"): its first
+product's response harvests four Ritz vectors a root (a window of 8
+and 9 vectors at the end, their values 0.0595 to 0.150 for root 1),
+AW takes eight sigmas, and every later response is deflated. On the
+gfx1200, the same carried L-RSB S1 gradient, one run each side on one
+binary but the change: 2900 sweeps (mean 46.0, the most 59) and 5301
+sigmas in the solves become 2407 (mean 38.2, the most 49) and 4549, the
+AW's among them; the deflated solves' smallest Ritz value is 0.139 for
+root 1 and 0.194 for root 0, so the harvested fourth vector is not yet
+the exact one and λ₅ lies under the 0.166 the undeflated Lanczos showed.
+The Z-vector's residual is 5.6e-11 (6.0e-11 before), the gradient
+within 3.5e-11 of before, and the seconds 254 against 258.
+
+Since #3998 the CASSCF step's own response is deflated the same way,
+each macro iteration's first product harvesting at that iteration's H₀
+and roots ("The CI-relaxed Hessian"), the stop unchanged. On the
+gfx1200, the release binary, one run each side on binaries differing by
+that alone:
+
+| Case | Macro | Micro | J/K passes | Sweeps, undeflated → deflated | Sigmas, undeflated → deflated | Step s |
+|---|---|---|---|---|---|---|
+| L-RSB SA(2)-CAS(12,12), carried one 0.5 fs MD step, to ‖g‖ 1e-7 | 6 | 38 | 268 | 1468 → 1268 | 2749 → 2486 | 216.9 → 212.4 |
+| Decapentaene SA(2)-CAS(10,10), its π, from the SCF, to 1e-6 | 5 | 18 | 106 | 578 → 520 | 969 → 944 | 4.1 → 4.1 |
+| Water SA2 (0.7, 0.3), `casscf_sa_gradient.toml`, to 1e-8 | 11 | 76 | 207 | 580 → 471 | 1360 → 1176 | 0.3 → 0.3 |
+
+Sigmas count the AW's, m a root a macro iteration. Each pair takes the
+same macro iterations, micro-iterations and J/K passes and reaches the
+same weighted energy to 1e-12 hartree, and the water's root-1 gradient
+is within 5.4e-14 of before. The saving is 3 to 14% of the step's
+sigmas and 2% of the L-RSB's step: a step of six products amortizes its
+harvest and AW over five deflated solves, and the J/K passes, H's and
+the Davidson's, do not move. What is left of #3998's win condition, fewer
+J/K passes, is a coupled orbital and CI step's.
+
+**A start carried from another geometry** (#3146). A `[casscf] start =
+"input"` from a run's files at a geometry 0.02 bohr away (one atom
+moved), against the same geometry's run from its own start, on the RTX
+3080, CUDA, the release binary, the card held; sigmas are the step's
+response's, in its solves and for H′ c, beside the CI's Davidson
+iterations:
+
+| Case | Start | Macro | Hx | J/K passes | CI iterations | Step sigmas | CASSCF s |
+|---|---|---|---|---|---|---|---|
+| Water 6-31G CAS(4,4), to ‖g‖ 1e-6 | its SCF | 8 | 33 | 104 | 67 | 424 | 0.14 |
+| | carried | 5 | 15 | 53 | 34 | 178 | 0.06 |
+| L-RSB SA(2)-CAS(12,12), to ‖g‖ 1e-7 | the π start, carried | 13 | 192 | 771 | 733 | 28144 | 1084 |
+| | converged, carried | 6 | 30 | 223 | 247 | 3969 | 204 |
+
+Each pair's weighted energies agree to 1e-12 hartree. The L-RSB's cold
+start is the π orbitals and CI guess its first run started from, carried
+too, since its SCF's frontier is not the π space. From the carried
+converged orbitals ‖g‖ starts at 2.3e-2, and no step reaches TRAH's
+16-micro-iteration cap.
+
+**An SCF started from another geometry's orbitals** (#4145). `[guess]
+type = "orbitals"` from a run's `orbitals.npy`, carried into this run's
+overlap by the same routine (`docs/step_files.md`, "The guess's paths"),
+against the SAD guess at the same geometry; the release binary, the card
+held, the SCF to its default tolerance. Water in cc-pVDZ over
+cc-pVDZ-JKFIT on the gfx1200 (HIP): at its own geometry, the #2264 cases,
+and with the oxygen moved 0.02 bohr; L-RSB (C24H36N+, 530 AOs) at the MD
+step's geometry (one 0.5 fs step from `LRSB_S1_trans`) from that
+geometry's SCF orbitals:
+
+| Case | Card | Start | SCF iterations | SCF s |
+|---|---|---|---|---|
+| Water, its own geometry | gfx1200 | SAD | 11 | 0.073 |
+| | | carried | 2 | 0.095 |
+| Water, O moved 0.02 bohr | gfx1200 | SAD | 11 | 0.099 |
+| | | carried | 9 | 0.102 |
+| Water cation, its own geometry | gfx1200 | SAD | 12 | 0.078 |
+| | | carried | 2 | 0.085 |
+| Water cation, O moved 0.02 bohr | gfx1200 | SAD | 12 | 0.103 |
+| | | carried | 9 | 0.090 |
+| L-RSB, the MD step, `[scf]` alone | gfx1200 | SAD | 23 | 15.58 |
+| | | carried | 16 | 10.52 |
+| L-RSB, the MD energy step (SCF, CASSCF from the input, PC-QD-NEVPT2) | RTX 3080 | SAD | 23 | 16.19 |
+| | | carried | 16 | 11.06 |
+
+Each pair's energies agree to 1e-12 hartree, at the moved geometries too.
+Water's seconds are latency, about 11 ms a turn after a first pass of
+about 80 ms, and do not order the starts; L-RSB's turn is 0.66 s either
+way, so its seconds follow its iterations. The carried guess's factor has
+the occupied rank, L-RSB's 93, where SAD's has 161. On the RTX 3080 the whole MD
+energy step, `[casscf] start = "input"` beside the SCF, took 422.9 s
+carried against 470.4 s from SAD (#4145's run against 2026-12-15's),
+its CASSCF and NEVPT2 energies and counts unchanged: the SCF saved 5 s,
+and the CASSCF's 41 s gap is the two binaries' commits, not the guess,
+since its start is the input either way.

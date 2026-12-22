@@ -177,7 +177,7 @@ const TRUST_AGREEMENT: f64 = 0.25;
 const CURVATURE_DOMINANCE: f64 = 10.0;
 
 /// The ‖g‖ under which a step's micro-iterations tighten, by default with
-/// fixed weights ([`Tenants::micro_per_gradient`], `docs/casscf.md`,
+/// fixed weights ([`Tenants::micro_per_gradient`], `docs/measured/casscf.md`,
 /// "Measured").
 const MICRO_TAIL: f64 = 1e-3;
 
@@ -854,7 +854,7 @@ impl<'t> Tenants<'t> {
     }
 
     /// The C++ loop's negative-curvature cut in each step from here on, off
-    /// by default (`docs/casscf.md`, "Measured", has it measured): a step
+    /// by default (`docs/measured/casscf.md`, "Measured", has it measured): a step
     /// along negative curvature, `xᵀH̃x < 0`, is searched again in its
     /// subspace at a quarter of the trust radius unless the last accepted
     /// step's change was within a quarter of its model's and `|gᵀx|` is at
@@ -871,7 +871,7 @@ impl<'t> Tenants<'t> {
     /// tail converges quadratically; 1e-3 by default, and 0 is TRAH's own
     /// stop at every step. With dynamic weights the stop is TRAH's own
     /// whatever `tail` is: their tail is the weights' fixed point
-    /// (`docs/casscf.md`, "Measured", has both measured).
+    /// (`docs/measured/casscf.md`, "Measured", has both measured).
     #[debug_requires(le!(0.0, tail) && tail.is_finite(), "a finite ‖g‖, 0 or more")]
     pub fn micro_per_gradient(&mut self, tail: f64) {
         self.micro_tail = tail;
