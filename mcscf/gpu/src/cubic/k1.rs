@@ -11,7 +11,16 @@
 //! connection folded in, so `𝒜_w^z b` is
 //! [`ThirdDerivative::apply_integrals`] of the operator made at b: E″ at
 //! the integrals Ĩ^z along b, whose CI rows keep the projection terms
-//! that an eigenvector of H[Ĩ^z] would drop (c_r is none).
+//! that an eigenvector of H[Ĩ^z] would drop (c_r is none). At a column
+//! ζ the products are instead the third derivative's at Ĩ^z,
+//!
+//! ```text
+//! P[z, i, j] = a_i · 𝒯_w^z(ζ, ·, b_j),   𝒯_w^z = Σ_r w_r ∇³_λ E_r[Ĩ^z]
+//! ```
+//!
+//! the term `λ^x·𝒯^z(z, ·, ·) λ^y` at the multiplier ζ = z and the
+//! average's weights, [`ThirdDerivative::apply_integrals_along`] of the
+//! operator made at ζ.
 //!
 //! **A run of coordinates against every b.** The atoms are walked a run at
 //! a time ([`derivative::Tenants::integrals`]): each run's h^z, τ^z and
@@ -19,7 +28,8 @@
 //! transform of C by C, [`ThirdDerivative::new`]), applied to the run's
 //! coordinates, its covectors read back and dotted with every a_i on the
 //! host. No product `𝒜^z b_j` is held past its run. A run of every atom
-//! makes one walk and one transform a column of b.
+//! makes one walk and one transform a column of b; at ζ, one transform a
+//! run, the operator made at ζ and applied to every b_j.
 //!
 //! A coordinate's `n_a × n_b` block is the matrix [`super::k2::split`]
 //! adds into the group's tensor at its three splits: at a = b = λ^x it is
@@ -163,7 +173,8 @@ impl Tenants<'_> {
     /// least holding [`EriManager::transform_least`] and
     /// [`EriManager::transform_derivative_least`] at `(n_mo, n_mo)`; its
     /// passes are over every GPU with the GPU guards and the manager's in
-    /// `held`, the rest on gpu0's stream.
+    /// `held`, the rest on gpu0's stream. With `zeta`, one column in that
+    /// layout, P is the module's at ζ, `a_i · 𝒯_w^z(ζ, ·, b_j)`.
     ///
     /// # Errors
     /// The walk's (`Unsupported` for a basis past the derivative kernels),
@@ -184,6 +195,10 @@ impl Tenants<'_> {
     #[debug_requires(
         eq!(a.len() % self.shape.size, 0) && eq!(b.len() % self.shape.size, 0),
         "a and b are whole columns"
+    )]
+    #[debug_requires(
+        zeta.is_none_or(|z| z.len() == self.shape.size),
+        "ζ is one column"
     )]
     #[debug_requires(
         eq!(
@@ -213,7 +228,7 @@ impl Tenants<'_> {
             &[f64],
         ),
         (ao, m1): ((&[f64], &[f64]), Part<'_, f64>),
-        (a, b): (&[f64], &[f64]),
+        (a, b, zeta): (&[f64], &[f64], Option<&[f64]>),
         into: &mut [f64],
     ) -> Status {
         let Shape {
@@ -221,7 +236,7 @@ impl Tenants<'_> {
         } = self.shape;
         let n_atom = bases.0.natoms() as usize;
         let (n2, m2) = (n * n, m * m);
-        let (n_a, n_b) = (a.len() / size, b.len() / size);
+        let n_b = b.len() / size;
         let mut start = 0;
         while start < n_atom {
             let run = start..(start + own).min(n_atom);
@@ -241,11 +256,9 @@ impl Tenants<'_> {
                     &mut part_mut(&mut self.w, 0, s * q * m2),
                 ),
             )?;
-            for (j, column) in b.chunks_exact(size).enumerate() {
-                let mut io = home(&mut self.h_io, "column's upload");
-                io[..size].copy_from_slice(column);
-                io = turn_read!(held.gpu(GPU0).stream().upload(&mut self.b, io)?)?;
-                self.h_io = Some(io);
+            let ints = (s * m2, s * q * m2);
+            if let Some(zeta) = zeta {
+                self.upload(held, zeta)?;
                 let mut op = ThirdDerivative::new(
                     manager,
                     (dims, bases.0),
@@ -256,33 +269,88 @@ impl Tenants<'_> {
                     part(&self.b, 0, size),
                     &mut *operator,
                 )?;
-                op.apply_integrals(
-                    held,
-                    s,
-                    (
-                        &part(&self.h, 0, s * m2),
-                        &part(&self.tau, 0, s * m2),
-                        &part(&self.w, 0, s * q * m2),
-                    ),
-                    &mut part_mut(&mut self.y, 0, s * size),
-                )?;
-                let io = home(&mut self.h_io, "covectors' read");
-                let io = turn_read!(
-                    held.gpu(GPU0)
-                        .stream()
-                        .download(io, &part(&self.y, 0, s * size))?
-                )?;
-                for (k, covector) in io[..s * size].chunks_exact(size).enumerate() {
-                    let z = 3 * start + k;
-                    for (i, left) in a.chunks_exact(size).enumerate() {
-                        into[(z * n_a + i) * n_b + j] =
-                            left.iter().zip(covector).map(|(x, y)| x * y).sum();
-                    }
+                for (j, column) in b.chunks_exact(size).enumerate() {
+                    self.upload(held, column)?;
+                    op.apply_integrals_along(
+                        held,
+                        s,
+                        (
+                            &part(&self.h, 0, ints.0),
+                            &part(&self.tau, 0, ints.0),
+                            &part(&self.w, 0, ints.1),
+                        ),
+                        &part(&self.b, 0, size),
+                        &mut part_mut(&mut self.y, 0, s * size),
+                    )?;
+                    self.dot(held, (start, s), (j, n_b), a, into)?;
                 }
-                self.h_io = Some(io);
+            } else {
+                for (j, column) in b.chunks_exact(size).enumerate() {
+                    self.upload(held, column)?;
+                    let mut op = ThirdDerivative::new(
+                        manager,
+                        (dims, bases.0),
+                        held,
+                        (c, h),
+                        sets,
+                        (roots, weights),
+                        part(&self.b, 0, size),
+                        &mut *operator,
+                    )?;
+                    op.apply_integrals(
+                        held,
+                        s,
+                        (
+                            &part(&self.h, 0, ints.0),
+                            &part(&self.tau, 0, ints.0),
+                            &part(&self.w, 0, ints.1),
+                        ),
+                        &mut part_mut(&mut self.y, 0, s * size),
+                    )?;
+                    self.dot(held, (start, s), (j, n_b), a, into)?;
+                }
             }
             start = run.end;
         }
+        Ok(())
+    }
+
+    /// `column` up to the tenants' b.
+    fn upload(&mut self, held: &mut Held<'_>, column: &[f64]) -> Status {
+        let size = self.shape.size;
+        let mut io = home(&mut self.h_io, "column's upload");
+        io[..size].copy_from_slice(column);
+        io = turn_read!(held.gpu(GPU0).stream().upload(&mut self.b, io)?)?;
+        self.h_io = Some(io);
+        Ok(())
+    }
+
+    /// The covectors of the `s` coordinates from `first` read back and
+    /// dotted with every column of `a`, into column `j` of `n_b` of the
+    /// products.
+    fn dot(
+        &mut self,
+        held: &mut Held<'_>,
+        (first, s): (usize, usize),
+        (j, n_b): (usize, usize),
+        a: &[f64],
+        into: &mut [f64],
+    ) -> Status {
+        let size = self.shape.size;
+        let n_a = a.len() / size;
+        let io = home(&mut self.h_io, "covectors' read");
+        let io = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .download(io, &part(&self.y, 0, s * size))?
+        )?;
+        for (k, covector) in io[..s * size].chunks_exact(size).enumerate() {
+            let z = 3 * first + k;
+            for (i, left) in a.chunks_exact(size).enumerate() {
+                into[(z * n_a + i) * n_b + j] = left.iter().zip(covector).map(|(x, y)| x * y).sum();
+            }
+        }
+        self.h_io = Some(io);
         Ok(())
     }
 

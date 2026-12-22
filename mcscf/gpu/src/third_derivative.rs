@@ -95,6 +95,20 @@
 //! the roots, and the pullbacks' pairs (c, A_z c): no density, the
 //! parameters being z's alone.
 //!
+//! **The integrals' third derivative.**
+//! [`ThirdDerivative::apply_integrals_along`] is `T^x(·, v, z)`, the
+//! derivative along the same integrals of `T(·, v, z)`, the k = 1 term
+//! `λ^x·𝒯^z(z, ·, ·) λ^y` (`docs/casscf_cubic.md`, "A state average's
+//! root"). T is linear in h and quadratic in L, so by exact polarization
+//!
+//! ```text
+//! T^x = ½ (T[L + W̃, h + h̃] − T[L − W̃, h − h̃])
+//! ```
+//!
+//! with no truncation: a coordinate is twice the operator's integral
+//! terms and one column's at moved integrals, then the point's once a
+//! call.
+//!
 //! **Its scratch is the caller's step scratch**, laid out by [`Spans::new`]
 //! in `mem_budget` and carved once a body ([`Spans::carve`]): on gpu0, L,
 //! the occupied Γ and D at the point and along z, the pair tensors, the
@@ -201,8 +215,9 @@ pub struct Spans {
 /// The device tenants, by name, and their lengths' kinds: `m²`, `q m o`
 /// (L X), `q o²` (a pair tensor or a Y), `o⁴`, `o²`, `L R` (a block of
 /// roots), `R²`, and the odd ones; `wx` is a coordinate's W̃
-/// ([`ThirdDerivative::apply_integrals`]).
-const DEVICE: [&str; 65] = [
+/// ([`ThirdDerivative::apply_integrals`]), or L ± W̃ with `hw` h ± h̃ and
+/// `minus` the lower covector ([`ThirdDerivative::apply_integrals_along`]).
+const DEVICE: [&str; 67] = [
     // At the point and along z.
     "one", "two_w", "roots", "half", "h_mo", "l", "p0", "gamma0", "gamma_z", "d0", "d_z", "k_z",
     "h_k_z", "d_zp", "theta_z", "rot_z", "l_k_z", "p_k_z", "y0", "y_b", "m1", "m_z", "c1", "c_z",
@@ -210,7 +225,7 @@ const DEVICE: [&str; 65] = [
     "ky", "xm", "hky", "hx", "m_n", "m_y", "t1", "t2", "t3", "t4", "lky", "lx", "pky", "ps", "yc",
     "ya", "gamma_y", "gamma_a", "ints", "d_y", "d_a", "dyp", "rot_y", "rot_yz", "c_y", "c_n", "w1",
     "w2", "v_dy", "v_dz", "g_d", "ov", "ctv", "dtv", "ctm", "theta_y", "x_theta", "g1", "g2",
-    "work", "wx",
+    "work", "wx", "hw", "minus",
 ];
 
 /// Each of [`DEVICE`]'s lengths at `s`, `sigma` the scratch a sigma's
@@ -223,7 +238,7 @@ fn device_len(name: &str, s: &Shape, sigma: usize) -> usize {
         "half" => s.n * m,
         "l" | "wx" => q * m * m,
         "h_mo" | "k_z" | "h_k_z" | "m1" | "m_z" | "ky" | "xm" | "hky" | "hx" | "m_n" | "m_y"
-        | "t1" | "t2" | "t3" | "t4" => m * m,
+        | "t1" | "t2" | "t3" | "t4" | "hw" => m * m,
         "l_k_z" | "lky" | "lx" => q * m * o,
         "p0" | "p_k_z" | "y0" | "y_b" | "pky" | "ps" | "yc" | "ya" => q * o * o,
         "gamma0" | "gamma_z" | "gamma_y" | "gamma_a" | "ints" => o.pow(4),
@@ -231,6 +246,8 @@ fn device_len(name: &str, s: &Shape, sigma: usize) -> usize {
         "theta_z" | "ov" | "ctv" | "dtv" | "ctm" | "theta_y" | "x_theta" => r * r,
         "g1" => a * a,
         "g2" => a.pow(4),
+        // A column's covector, at most every pair, the roots' d and a Θ a pair.
+        "minus" => m * m + l * r + r * r,
         // The RDMs' scratch and a sigma's, never live together.
         "work" => rdm::scratch_len(a, l).max(sigma),
         // "roots", "d_zp", "rot_z", "c1", "c_z" and the column's CI blocks.
@@ -246,8 +263,8 @@ impl Spans {
     /// a coordinate's W̃, `n_aux n_mo²` each; eight pair tensors and Y's, four at the point and
     /// along z and four a column, `n_aux n_occ²` each; three
     /// `n_aux n_mo n_occ`; four occupied Γ and the sigmas' G, `n_occ⁴`;
-    /// fifteen `n_mo²` and one `n_ao n_mo`; fifteen `L R`; three sigmas'
-    /// tables and the larger of a sigma's and the RDMs' scratch. Pinned: the transform's slab,
+    /// sixteen `n_mo²` and one `n_ao n_mo`; fifteen `L R`; one column;
+    /// three sigmas' tables and the larger of a sigma's and the RDMs' scratch. Pinned: the transform's slab,
     /// `n_aux n_mo²`, and the host's RDMs and integrals, `O(n_occ⁴)`.
     ///
     /// # Errors
@@ -527,38 +544,35 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let pairs = Pairs::new(s.m, s.nc, s.a)?;
         let slots = rotations;
         let rotations = slots.slots(weights);
-        let (n, m, q, o, l, r) = (s.n, s.m, s.q, s.o(), s.l, s.r);
+        let (n, m, q, r) = (s.n, s.m, s.q, s.r);
         let mut io = home(&mut t.h_io, "operator's");
 
         // 1. L, `(Q, p, r)` at `Q + n_aux (p + n_mo r)`, up to gpu0.
         manager.transform(dims, basis, held, (c, m), (c, m), &mut io[..q * m * m])?;
         let gpu: &GpuResources = held.gpu(GPU0);
         let Tenants {
-            sigmas: [sigma0, sigma_z, _],
             device,
             h_acc,
             h_raw,
-            h_oo,
-            h_ham,
             ..
         } = &mut *t;
         tenants!(
             device,
             [
-                one, two_w, roots_t, half, h_mo, l_mo, p0, gamma0, gamma_z, d0, d_z, k_z, h_k_z,
-                d_zp, theta_z, rot_z, l_k_z, p_k_z, y0, y_b, m1, m_z, c1, c_z, _ky, _xm, _hky, _hx,
-                _m_n, _m_y, _t1, _t2, _t3, _t4, _lky, _lx, _pky, _ps, _yc, _ya, _gamma_y, _gamma_a,
-                ints, _d_y, _d_a, _dyp, _rot_y, _rot_yz, _c_y, _c_n, w1, _w2, _v_dy, _v_dz, _g_d,
-                ov, ctv, dtv, _ctm, _theta_y, _x_theta, g1, g2, work, _wx,
+                one, two_w, roots_t, half, h_mo, l_mo, _p0, gamma0, gamma_z, d0, d_z, k_z, _h_k_z,
+                d_zp, theta_z, rot_z, _l_k_z, _p_k_z, _y0, _y_b, _m1, _m_z, _c1, _c_z, _ky, _xm,
+                _hky, _hx, _m_n, _m_y, _t1, _t2, _t3, _t4, _lky, _lx, _pky, _ps, _yc, _ya,
+                _gamma_y, _gamma_a, _ints, _d_y, _d_a, _dyp, _rot_y, _rot_yz, _c_y, _c_n, _w1, _w2,
+                _v_dy, _v_dz, _g_d, ov, ctv, dtv, _ctm, _theta_y, _x_theta, g1, g2, work, _wx, _hw,
+                _minus,
             ]
         );
         let sets = (alpha, beta);
         io = turn_read!(gpu.stream().upload(l_mo, io)?)?;
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, oi, qi, li, ri) = (n as i32, m as i32, o as i32, q as i32, l as i32, r as i32);
+        let (ni, mi) = (n as i32, m as i32);
 
-        // 2. The roots, 2 w and 1; h in the MO basis; P_0, L's occupied
-        //    pairs, `(Q, i, j)` at `Q + n_aux (i + n_occ j)`.
+        // 2. The roots, 2 w and 1; h in the MO basis.
         gpu.stream().copy_device(roots_t, &roots)?;
         io[..r]
             .iter_mut()
@@ -571,28 +585,8 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         gpu.gemm(
             OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &*half, ni, 0.0, h_mo, mi,
         )?;
-        gpu.geam(
-            OP_N,
-            OP_N,
-            qi * oi,
-            oi,
-            1.0,
-            &*l_mo,
-            qi * mi,
-            0.0,
-            &*l_mo,
-            qi * mi,
-            p0,
-            qi * oi,
-        )?;
 
-        // 3. H at the point, for the base sigma.
-        io = turn_read!(gpu.stream().download(io, &*h_mo)?)?;
-        occupied_block(&io[..m * m], m, o, h_oo);
-        io = set_hamiltonian(gpu, &s, h_oo, &[(&*p0, &*p0)], ints, h_ham, io, sigma0)?;
-
-        // 4. z: κ_z, d_z off the roots, Θ_z and A_z c; h K_z, L K_z and
-        //    P(K_z).
+        // 3. z: κ_z, d_z off the roots, Θ_z and A_z c.
         io = unpack(
             gpu,
             &s,
@@ -603,13 +597,8 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             (&mut *ov, &mut *ctv, &mut *dtv),
             io,
         )?;
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, 1.0, &*h_mo, mi, &*k_z, mi, 0.0, h_k_z, mi,
-        )?;
-        right_transform(gpu, &s, &*l_mo, &*k_z, l_k_z)?;
-        pair_transform(gpu, &s, &*l_mo, &*k_z, &*l_k_z, p_k_z)?;
 
-        // 5. The averaged densities, half the symmetric transition RDMs of
+        // 4. The averaged densities, half the symmetric transition RDMs of
         //    c with itself, and A_z c's.
         let dev = (&mut *g1, &mut *g2, &mut *work, &mut *ov);
         let host = (&mut **h_acc, &mut **h_raw);
@@ -639,8 +628,93 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             io,
             (&mut *d_z, &mut *gamma_z),
         )?;
+        t.h_io = Some(io);
+        let mut op = ThirdDerivative {
+            t,
+            pairs,
+            sets: (alpha, beta),
+            weights,
+            slots,
+            rotations,
+        };
+        // 5. What the integrals move, at the point's.
+        op.integrals(held, false)?;
+        Ok(op)
+    }
 
-        // 6. Y_0 = P_0 Γ_0 and Y_b = P(K_z) Γ_0 + P_0 Γ_z.
+    /// Everything the columns share that moves with the integrals, at L
+    /// and h, the point's or, `shifted`, `wx` and `hw`: P_0, H, h K_z,
+    /// L K_z, P(K_z), Y_0, Y_b, M_1, M_z, H′[K_z], c_1 and c_z.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the point's quantities, step by step"
+    )]
+    #[allow(
+        clippy::similar_names,
+        reason = "the C++ tree's names, z's beside the point's"
+    )]
+    fn integrals(&mut self, held: &mut Held<'_>, shifted: bool) -> Status {
+        let s = self.t.shape;
+        let (m, q, o, l, r) = (s.m, s.q, s.o(), s.l, s.r);
+        let (alpha, beta) = self.sets;
+        let gpu: &GpuResources = held.gpu(GPU0);
+        let Tenants {
+            sigmas: [sigma0, sigma_z, _],
+            device,
+            h_io,
+            h_oo,
+            h_ham,
+            ..
+        } = &mut *self.t;
+        tenants!(
+            device,
+            [
+                one, two_w, roots_t, _half, h_mo, l_mo, p0, gamma0, gamma_z, d0, d_z, k_z, h_k_z,
+                _d_zp, _theta_z, rot_z, l_k_z, p_k_z, y0, y_b, m1, m_z, c1, c_z, _ky, _xm, _hky,
+                _hx, _m_n, _m_y, _t1, _t2, _t3, _t4, _lky, _lx, _pky, _ps, _yc, _ya, _gamma_y,
+                _gamma_a, ints, _d_y, _d_a, _dyp, _rot_y, _rot_yz, _c_y, _c_n, w1, _w2, _v_dy,
+                _v_dz, _g_d, _ov, _ctv, _dtv, _ctm, _theta_y, _x_theta, _g1, _g2, work, wx, hw,
+                _minus,
+            ]
+        );
+        let (l_at, h_at) = if shifted {
+            (&*wx, &*hw)
+        } else {
+            (&*l_mo, &*h_mo)
+        };
+        let mut io = home(h_io, "operator's");
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (mi, oi, qi, li, ri) = (m as i32, o as i32, q as i32, l as i32, r as i32);
+
+        // 1. P_0, L's occupied pairs, `(Q, i, j)` at `Q + n_aux (i + n_occ j)`.
+        gpu.geam(
+            OP_N,
+            OP_N,
+            qi * oi,
+            oi,
+            1.0,
+            l_at,
+            qi * mi,
+            0.0,
+            l_at,
+            qi * mi,
+            p0,
+            qi * oi,
+        )?;
+
+        // 2. H, for the base sigma.
+        io = turn_read!(gpu.stream().download(io, h_at)?)?;
+        occupied_block(&io[..m * m], m, o, h_oo);
+        io = set_hamiltonian(gpu, &s, h_oo, &[(&*p0, &*p0)], ints, h_ham, io, sigma0)?;
+
+        // 3. h K_z, L K_z and P(K_z).
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 1.0, h_at, mi, &*k_z, mi, 0.0, h_k_z, mi,
+        )?;
+        right_transform(gpu, &s, l_at, &*k_z, l_k_z)?;
+        pair_transform(gpu, &s, l_at, &*k_z, &*l_k_z, p_k_z)?;
+
+        // 4. Y_0 = P_0 Γ_0 and Y_b = P(K_z) Γ_0 + P_0 Γ_z.
         let ooi = oi * oi;
         gpu.gemm(
             OP_N, OP_N, qi, ooi, ooi, 1.0, &*p0, qi, &*gamma0, ooi, 0.0, y0, qi,
@@ -652,20 +726,20 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             OP_N, OP_N, qi, ooi, ooi, 1.0, &*p0, qi, &*gamma_z, ooi, 1.0, y_b, qi,
         )?;
 
-        // 7. M_1 = 2 F at the averaged densities, M_z its derivative along
+        // 5. M_1 = 2 F at the averaged densities, M_z its derivative along
         //    z: 2 (L Y_b + (L K_z) Y_0 + (h K_z) D_0 + h D_z), the occupied
         //    columns.
-        let lo = part(&*l_mo, 0, q * m * o);
+        let lo = part(l_at, 0, q * m * o);
         gpu.stream().zero(m1)?;
         gpu.stream().zero(m_z)?;
         fock_add(gpu, &s, &lo, &*y0, m1)?;
-        h_add(gpu, &s, &*h_mo, &*d0, m1)?;
+        h_add(gpu, &s, h_at, &*d0, m1)?;
         fock_add(gpu, &s, &lo, &*y_b, m_z)?;
         fock_add(gpu, &s, &*l_k_z, &*y0, m_z)?;
         h_add(gpu, &s, &*h_k_z, &*d0, m_z)?;
-        h_add(gpu, &s, &*h_mo, &*d_z, m_z)?;
+        h_add(gpu, &s, h_at, &*d_z, m_z)?;
 
-        // 8. H′[K_z] for its own sigma: h K_z + (h K_z)ᵀ and
+        // 6. H′[K_z] for its own sigma: h K_z + (h K_z)ᵀ and
         //    P(K_z) P_0ᵀ + P_0 P(K_z)ᵀ.
         io = turn_read!(gpu.stream().download(io, &*h_k_z)?)?;
         symmetric_block(&io[..m * m], m, o, h_oo);
@@ -680,7 +754,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             sigma_z,
         )?;
 
-        // 9. c_1 = 2 w H c and c_z = 2 w (H′[K_z] c + H A_z c).
+        // 7. c_1 = 2 w H c and c_z = 2 w (H′[K_z] c + H A_z c).
         let full = CiLayout::Full;
         sigma0.apply(gpu, alpha, beta, full, &*roots_t, w1, work)?;
         gpu.dgmm(RIGHT, li, ri, &*w1, li, &*two_w, c1, li)?;
@@ -689,15 +763,8 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         add(gpu, 1.0, &*w1, &*one, c_z)?;
         gpu.dgmm(RIGHT, li, ri, &*c_z, li, &*two_w, w1, li)?;
         gpu.stream().copy_device(c_z, &*w1)?;
-        t.h_io = Some(io);
-        Ok(ThirdDerivative {
-            t,
-            pairs,
-            sets: (alpha, beta),
-            weights,
-            slots,
-            rotations,
-        })
+        *h_io = Some(io);
+        Ok(())
     }
 
     /// The average's weights the operator was made at.
@@ -727,17 +794,30 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         le!(k * self.size(), v.len()) && le!(k * self.size(), y.len()),
         "v and y hold k columns"
     )]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one column's covectors, step by step"
-    )]
-    #[allow(clippy::similar_names, reason = "the C++ tree's names")]
     pub fn apply(
         &mut self,
         held: &mut Held<'_>,
         k: usize,
         v: &Part<'_, f64>,
         y: &mut PartMut<'_, f64>,
+    ) -> Status {
+        self.columns(held, k, v, Some(y), false)
+    }
+
+    /// [`Self::apply`] at L and h, the point's or, `shifted`, `wx` and
+    /// `hw`, into `y`'s columns or, with none, the one column into `minus`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one column's covectors, step by step"
+    )]
+    #[allow(clippy::similar_names, reason = "the C++ tree's names")]
+    fn columns(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        v: &Part<'_, f64>,
+        mut y: Option<&mut PartMut<'_, f64>>,
+        shifted: bool,
     ) -> Status {
         let s = self.t.shape;
         let (m, q, o, l, r) = (s.m, s.q, s.o(), s.l, s.r);
@@ -763,16 +843,21 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
                 d_zp, theta_z, rot_z, l_k_z, p_k_z, y0, y_b, m1, m_z, c1, c_z, ky, xm, hky, hx,
                 m_n, m_y, t1, t2, t3, t4, lky, lx, pky, ps, yc, ya, gamma_y, gamma_a, ints, d_y,
                 d_a, dyp, rot_y, rot_yz, c_y, c_n, w1, w2, v_dy, v_dz, g_d, ov, ctv, dtv, ctm,
-                theta_y, x_theta, g1, g2, work, _wx,
+                theta_y, x_theta, g1, g2, work, wx, hw, minus,
             ]
         );
+        let (l_at, h_at) = if shifted {
+            (&*wx, &*hw)
+        } else {
+            (&*l_mo, &*h_mo)
+        };
         let sets = (alpha, beta);
         let full = CiLayout::Full;
         let mut io = home(h_io, "operator's");
         // The extents the BLAS takes, each within `new`'s contracts' i32.
         let (mi, oi, qi, li, ri) = (m as i32, o as i32, q as i32, l as i32, r as i32);
         let ooi = oi * oi;
-        let lo = part(&*l_mo, 0, q * m * o);
+        let lo = part(l_at, 0, q * m * o);
         let mm = |alpha: f64,
                   a: &DeviceScratch<'_, f64>,
                   b: &DeviceScratch<'_, f64>,
@@ -817,15 +902,15 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
                 w2,
             )?;
             gpu.geam(OP_N, OP_N, li, ri, 0.5, &*w1, li, 0.5, &*w2, li, rot_yz, li)?;
-            mm(1.0, h_mo, ky, 0.0, hky)?;
-            mm(1.0, h_mo, xm, 0.0, hx)?;
+            mm(1.0, h_at, ky, 0.0, hky)?;
+            mm(1.0, h_at, xm, 0.0, hx)?;
 
             // The integrals: L K_y, L X, P(K_y), and P(X) + P(K_y, K_z),
             // `P(K_y, K_z) = K_yᵀ (L K_z) + K_zᵀ (L K_y)`.
-            right_transform(gpu, &s, &*l_mo, &*ky, lky)?;
-            right_transform(gpu, &s, &*l_mo, &*xm, lx)?;
-            pair_transform(gpu, &s, &*l_mo, &*ky, &*lky, pky)?;
-            pair_transform(gpu, &s, &*l_mo, &*xm, &*lx, ps)?;
+            right_transform(gpu, &s, l_at, &*ky, lky)?;
+            right_transform(gpu, &s, l_at, &*xm, lx)?;
+            pair_transform(gpu, &s, l_at, &*ky, &*lky, pky)?;
+            pair_transform(gpu, &s, l_at, &*xm, &*lx, ps)?;
             for (generator, transformed) in [(&*ky, &*l_k_z), (&*k_z, &*lky)] {
                 gpu.gemm_strided_batched(
                     OP_N,
@@ -920,9 +1005,9 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             h_add(gpu, &s, &*hky, &*d_z, m_n)?;
             h_add(gpu, &s, &*h_k_z, &*d_y, m_n)?;
             h_add(gpu, &s, &*hx, &*d0, m_n)?;
-            h_add(gpu, &s, &*h_mo, &*d_a, m_n)?;
+            h_add(gpu, &s, h_at, &*d_a, m_n)?;
             h_add(gpu, &s, &*hky, &*d0, m_y)?;
-            h_add(gpu, &s, &*h_mo, &*d_y, m_y)?;
+            h_add(gpu, &s, h_at, &*d_y, m_y)?;
 
             // The CI covectors: G2(y) = 2 w (H′[K_y] c + H A_y c) and N_y =
             // 2 w ((H″[K_y, K_z] + H′[X]) c + H′[K_y] A_z c + H′[K_z] A_y c +
@@ -993,7 +1078,10 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             mm(sixth, k_z, t3, 1.0, m_n)?;
             mm(sixth, ky, t4, 1.0, m_n)?;
             gpu.geam(OP_N, OP_T, mi, mi, 1.0, &*m_n, mi, -1.0, &*m_n, mi, t1, mi)?;
-            let mut out = part_mut(y, col * size, size);
+            let mut out = match y.as_deref_mut() {
+                Some(y) => part_mut(y, col * size, size),
+                None => part_mut(&mut *minus, 0, size),
+            };
             self.pairs.pack(gpu, &*t1, &mut out)?;
 
             // The CI pullback, the pairs (M, V) of M · A_a V: with c,
@@ -1118,7 +1206,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
                 d_zp, theta_z, rot_z, l_k_z, p_k_z, y0, y_b, _m1, _m_z, _c1, _c_z, _ky, _xm, hky,
                 hx, m_n, m_y, t1, _t2, _t3, _t4, lky, _lx, pky, ps, yc, ya, _gamma_y, _gamma_a,
                 ints, _d_y, _d_a, _dyp, _rot_y, _rot_yz, c_y, c_n, w1, w2, _v_dy, _v_dz, g_d, _ov,
-                ctv, dtv, ctm, _theta_y, x_theta, _g1, _g2, work, wx,
+                ctv, dtv, ctm, _theta_y, x_theta, _g1, _g2, work, wx, _hw, _minus,
             ]
         );
         let full = CiLayout::Full;
@@ -1290,6 +1378,125 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         }
         *h_io = Some(io);
         Ok(())
+    }
+
+    /// `Y = T^x(·, v, z)` for one column `v` of [`Self::size`], the third
+    /// derivative at the integrals moved along each of `k` coordinates'
+    /// derivatives, into `y`'s `k` columns, on gpu0's stream with its reads
+    /// (the module's "The integrals' third derivative"). `(h, tau, w)` are
+    /// [`Self::apply_integrals`]'. The column's d_r are taken off every
+    /// root first; the covectors' CI rows are off every root.
+    ///
+    /// # Errors
+    /// An enqueue's, a launch's or a read's failure, which leaves the
+    /// operator at moved integrals.
+    ///
+    /// # Panics
+    /// If an earlier call failed partway, which took the host end of the
+    /// tenants with it.
+    #[debug_requires(
+        le!(k * self.t.shape.m * self.t.shape.m, h.len())
+            && le!(k * self.t.shape.m * self.t.shape.m, tau.len())
+            && le!(k * self.t.shape.q * self.t.shape.m * self.t.shape.m, w.len())
+            && le!(self.size(), v.len())
+            && le!(k * self.size(), y.len()),
+        "h, τ, W and y hold k coordinates and v a column"
+    )]
+    pub fn apply_integrals_along(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        (h, tau, w): (&Part<'_, f64>, &Part<'_, f64>, &Part<'_, f64>),
+        v: &Part<'_, f64>,
+        y: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let s = self.t.shape;
+        let (m, q) = (s.m, s.q);
+        let (m2, qm2) = (m * m, q * m * m);
+        let size = self.size();
+        // The extents the BLAS takes, each within `new`'s contracts' i32
+        // (a column is within L R and the n_mo² pairs).
+        let (mi, qi, si) = (m as i32, q as i32, size as i32);
+        let qmi = qi * mi;
+        for col in 0..k {
+            for upper in [true, false] {
+                {
+                    let gpu: &GpuResources = held.gpu(GPU0);
+                    // DEVICE's one, h_mo, L, and its last three.
+                    let [one, _, _, _, h_mo, l_mo, .., wx, hw, _] = self.t.device.each_mut();
+                    if upper {
+                        // h + h̃ and L + W̃, the connection on every index
+                        // as `apply_integrals` takes it.
+                        let tau_x = part(tau, col * m2, m2);
+                        gpu.stream().copy_device(hw, &part(h, col * m2, m2))?;
+                        gpu.gemm(
+                            OP_N, OP_N, mi, mi, mi, 1.0, &tau_x, mi, &*h_mo, mi, 1.0, hw, mi,
+                        )?;
+                        gpu.gemm(
+                            OP_N, OP_N, mi, mi, mi, 1.0, &*h_mo, mi, &tau_x, mi, 1.0, hw, mi,
+                        )?;
+                        gpu.stream().copy_device(wx, &part(w, col * qm2, qm2))?;
+                        gpu.gemm(
+                            OP_N, OP_N, qmi, mi, mi, 1.0, &*l_mo, qmi, &tau_x, mi, 1.0, wx, qmi,
+                        )?;
+                        gpu.gemm_strided_batched(
+                            OP_N,
+                            OP_N,
+                            qi,
+                            mi,
+                            mi,
+                            1.0,
+                            &*l_mo,
+                            qi,
+                            i64::from(qmi),
+                            &tau_x,
+                            mi,
+                            0,
+                            1.0,
+                            wx,
+                            qi,
+                            i64::from(qmi),
+                            mi,
+                        )?;
+                        add(gpu, 1.0, &*h_mo, &*one, hw)?;
+                        add(gpu, 1.0, &*l_mo, &*one, wx)?;
+                    } else {
+                        // h − h̃ and L − W̃, each 2 x − (x + x̃).
+                        for (x, moved) in [(&*h_mo, &mut *hw), (&*l_mo, &mut *wx)] {
+                            let n = moved.len() as i32;
+                            gpu.gemm(OP_N, OP_N, n, 1, 1, 2.0, x, n, &*one, 1, -1.0, moved, n)?;
+                        }
+                    }
+                }
+                self.integrals(held, true)?;
+                if upper {
+                    self.columns(held, 1, v, Some(&mut part_mut(y, col * size, size)), true)?;
+                } else {
+                    self.columns(held, 1, v, None, true)?;
+                }
+            }
+            // Half the difference of the two, exact: T is linear in h and
+            // quadratic in L.
+            let gpu: &GpuResources = held.gpu(GPU0);
+            let [one, .., minus] = self.t.device.each_mut();
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                si,
+                1,
+                1,
+                -0.5,
+                &part(&*minus, 0, size),
+                si,
+                &*one,
+                1,
+                0.5,
+                &mut part_mut(y, col * size, size),
+                si,
+            )?;
+        }
+        // The point's integrals back.
+        self.integrals(held, false)
     }
 }
 
