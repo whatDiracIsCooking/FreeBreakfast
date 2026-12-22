@@ -311,8 +311,8 @@ longer and declares 3.42 GiB more device scratch:
 
 - **`transition rdms`, +47.6 s, 188 % of the extra time**: six ordered
   `trans_rdm3_f3` at 10.0 s each, where the state-specific path makes a
-  pair's three without the f3s and reverses them for (J, I). A lever:
-  one pass a pair for both orders, sharing its gathers.
+  pair's three without the f3s and reverses them for (J, I). A lever
+  (#4789): one pass a pair for both orders, sharing its gathers.
 - **The uniform solve, −18.3 s**: one walk of each class for every root
   replaces the diagonal's and the pairs' walks; its pencil at n d =
   5 184 (Sr and Si, d = n_act³) is 12.5 s. No lever: it is the
@@ -321,8 +321,8 @@ longer and declares 3.42 GiB more device scratch:
   (n d)², 0.20 GiB each at n d = 5 184, the pencil's seven, the stacked
   S, A and B, every root's T and syevd's work, the declaration that
   sets the refusal above. The pairs' RDMs are the rest, n (n − 1)
-  (n_act² + n_act⁴ + 3 n_act⁶), 0.40 GiB. A lever: the solve's matrices
-  over the stacked ones' storage. The pairs' RDMs, 12 % of the
+  (n_act² + n_act⁴ + 3 n_act⁶), 0.40 GiB. A lever (#4790): the solve's
+  matrices over the stacked ones' storage. The pairs' RDMs, 12 % of the
   extra, need no lever of their own: each is read by every class's
   stack, and 0.40 GiB is 5 % of the plan.
 - **The pinned end, +1.0 GiB**: the uniform host end at `WALK_BYTES`'

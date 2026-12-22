@@ -335,9 +335,12 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
 - **Why it is here.** At PSB3's CASSCF S1/S0 intersection, where this
   tree's QD-NEVPT2 shows the rotation artifact, the state-specific
   eigenvalues move by 2.5e-4 hartree as the degenerate pair turns, and
-  the uniform ones by 2e-12. Away from a crossing they differ by about
-  1e-5 hartree, through the classes whose per-root span is partial; at
-  CAS(2,2) they agree to rounding.
+  the uniform ones by 2e-12. Away from PSB3's crossing they differ by
+  about 1e-5 hartree, through the classes whose per-root span is
+  partial; at CAS(2,2) they agree to rounding. At L-RSB's CAS(12,12)
+  SA-3, its roots strongly mixed, state 0's differ by 9.5e-4 hartree
+  ([`measured/nevpt2.md`](measured/nevpt2.md), the uniform space's
+  entry).
 - **What the step does.** The orbitals, the integrals and each root's
   own RDMs are QD's (steps 1 and 2 above). Then every ordered pair
   (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and f3ac by
