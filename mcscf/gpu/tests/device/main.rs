@@ -15,6 +15,7 @@ mod casscf_dw_qd_nevpt2_device;
 mod casscf_hessian_roots_device;
 mod derivative_device;
 mod dw_solve_device;
+mod dw_solve_ras_device;
 mod dynamic_response_device;
 mod exy_device;
 mod fock_device;

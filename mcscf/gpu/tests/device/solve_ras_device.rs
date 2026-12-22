@@ -52,7 +52,7 @@ fn column_major(v: &serde_json::Value) -> Vec<f64> {
 
 /// The case `name` of `rasscf_df.json`: its spec, the SCF's orbitals it
 /// starts from, and the minimum's energies.
-fn case(name: &str) -> Case {
+pub(crate) fn case(name: &str) -> Case {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("rasscf_df.json")).expect("the fixture"),
     )
@@ -99,6 +99,7 @@ fn case(name: &str) -> Case {
         molecule,
         basis: entry["basis"].as_str().expect("a basis").to_owned(),
         weights: floats(&entry["weights"]),
+        dynamic: None,
         energies: Some((
             minimum["energy"].as_f64().expect("the energy"),
             (minimum["roots"].as_array().expect("roots").iter())

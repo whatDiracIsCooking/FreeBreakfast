@@ -1,0 +1,59 @@
+{
+  "description": "Dynamically weighted DF RASSCF of rasscf_df.json's nh3_str2_631g_ras121_sa2: tools/emit/rasscf_reference.py's fixed-weight route in an outer loop setting w_r = sech^2(beta (E_r - E_0)) / sum_s sech^2(beta (E_s - E_0)) from the roots' energies and restarting from the last orbitals until no weight moves by 1e-10, from three starts that must agree, the fixed-weight minimum at the final weights guarded as rasscf_reference.py guards its minima. Hartree",
+  "case": "nh3_str2_631g_ras121_sa2",
+  "aux_basis": "cc-pvdz-jkfit",
+  "provenance": {
+    "pyscf": "2.14.0",
+    "numpy": "2.5.4",
+    "command": "OMP_NUM_THREADS=6 uv run --frozen --group tools python tools/emit/dw_rasscf_reference.py"
+  },
+  "bars": {
+    "weights_move": 1e-10,
+    "spread_energy": 1e-07,
+    "spread_weights": 1e-06,
+    "minimum_gradient": 1e-08,
+    "least_eigenvalue": 0.001,
+    "asymmetry": 1e-05,
+    "own_casscf": 1e-09,
+    "unique": 1e-07,
+    "unique_converged": 3
+  },
+  "cases": [
+    {
+      "beta": 3.0,
+      "energies": [
+        -56.01638125935754,
+        -55.84398271270966
+      ],
+      "weights": [
+        0.5637395983377349,
+        0.43626040166226504
+      ],
+      "energy": -55.94117060015094,
+      "gradient_norm": 3.3700748551780414e-11,
+      "relaxed_least_eigenvalue": 0.005496243972806582,
+      "relaxed_asymmetry": 6.644760931706628e-06,
+      "outer_iterations": 14,
+      "casscf_energy": -55.94387061358718,
+      "ci_gap": 0.11586131231329944,
+      "checks": {
+        "weights_function": 1.0103029524088925e-14,
+        "multi_start": {
+          "energy": 3.568345618987223e-11,
+          "weights": 1.943517569102937e-11,
+          "outer_iterations": {
+            "equal weights": 14,
+            "the fixed-weight minimum": 1,
+            "the SCF's CI weights": 12
+          }
+        },
+        "fixed_weight": 2.006572685786523e-11,
+        "own_casscf": 2.951594524347456e-11,
+        "unique": {
+          "spread": 6.465938895416912e-13,
+          "converged": 4
+        }
+      }
+    }
+  ]
+}

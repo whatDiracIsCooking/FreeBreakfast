@@ -4,11 +4,14 @@
 //!
 //! - The example's ammonia `ras = [1, 2, 1]` plans the chain to the SCF
 //!   and `rasscf`, the run's method, and budgets dry, its scratch on gpu0
-//!   declared (its bytes the example's dry golden's,
-//!   `tests/data/dry/rasscf.budget.txt`).
+//!   declared (its bytes the examples' dry goldens',
+//!   `tests/data/dry/rasscf.budget.txt` and, at `dynamic_weights_beta`,
+//!   `rasscf_dw.budget.txt`).
 //! - Each of `fb_mcscf::ras`'s refusals, `InvalidConfig` naming its key at
-//!   the table's line, as `[rasci]`'s; `ras` missing, and `ncas` and
-//!   `dynamic_weights_beta`, keys `[rasscf]` has not.
+//!   the table's line, as `[rasci]`'s; `ras` missing, and `ncas`, a key
+//!   `[rasscf]` has not.
+//! - `dynamic_weights_beta` beside `weights`, naming both keys, and at
+//!   β ≤ 0, naming it (`docs/rasscf.md`, "Dynamic weights").
 //! - `nroots` past the space's determinants and `weights` not an average,
 //!   `InvalidConfig` naming the key.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
@@ -75,24 +78,27 @@ const RASSCF: &str = "[rasscf]\nras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\nmax
 /// electron, 4 + 2 + 2 + 4 + 2 + 1 + 2 + 1 + 4.
 const DIM: usize = 22;
 
-/// The example's RASSCF plans `rasscf` after the SCF and budgets dry, its
-/// scratch on gpu0 declared, device and pinned.
+/// The examples' RASSCF, at fixed and at dynamic weights, plans `rasscf`
+/// after the SCF and budgets dry, its scratch on gpu0 declared, device
+/// and pinned.
 #[test]
 fn the_ammonia_rasscf_plans_and_budgets() {
-    let run = dry(FITTED, &format!("{RASSCF}nroots = 2\n")).unwrap();
-    for step in ["scf", "eri", "rasscf"] {
-        assert!(run.table.contains(step), "{step}: {}", run.table);
-    }
-    assert!(!run.table.contains("casscf"), "{}", run.table);
-    // A dry budget allocates nothing: the roots are charged, not made.
-    assert!(run.plan.output(RasscfStep).energies().is_empty());
-    let regions = run.plan.bus().ledger().regions();
-    for kind in [Kind::Device, Kind::Pinned] {
-        let region = (regions.iter())
-            .find(|r| r.step == "rasscf" && r.gpu == 0 && r.kind == kind)
-            .expect("rasscf declares its scratch");
-        println!("{kind:?}: {} B", region.bytes);
-        assert!(region.bytes > 0);
+    for weights in ["", "dynamic_weights_beta = 3.0\n"] {
+        let run = dry(FITTED, &format!("{RASSCF}nroots = 2\n{weights}")).unwrap();
+        for step in ["scf", "eri", "rasscf"] {
+            assert!(run.table.contains(step), "{step}: {}", run.table);
+        }
+        assert!(!run.table.contains("casscf"), "{}", run.table);
+        // A dry budget allocates nothing: the roots are charged, not made.
+        assert!(run.plan.output(RasscfStep).energies().is_empty());
+        let regions = run.plan.bus().ledger().regions();
+        for kind in [Kind::Device, Kind::Pinned] {
+            let region = (regions.iter())
+                .find(|r| r.step == "rasscf" && r.gpu == 0 && r.kind == kind)
+                .expect("rasscf declares its scratch");
+            println!("{weights}{kind:?}: {} B", region.bytes);
+            assert!(region.bytes > 0);
+        }
     }
 }
 
@@ -100,8 +106,7 @@ fn the_ammonia_rasscf_plans_and_budgets() {
 /// setup, `InvalidConfig` naming its key at the table's line: a zero
 /// limit, a limit at the most its subspace holds (two holes in RAS1, two
 /// electrons in RAS3), a CAS, a limit missing for a full subspace; and
-/// `ras` missing, and `ncas` and `dynamic_weights_beta`, which are not
-/// keys.
+/// `ras` missing, and `ncas`, which is not a key.
 #[test]
 fn each_refusal_of_the_spec_names_its_key() {
     let cases = [
@@ -137,11 +142,32 @@ fn each_refusal_of_the_spec_names_its_key() {
             "at the table's line: {error}"
         );
     }
-    for key in ["ncas = 4\n", "dynamic_weights_beta = 1.0\n"] {
-        let error = refused(key, dry(FITTED, &format!("{RASSCF}{key}")));
+    let error = refused("ncas", dry(FITTED, &format!("{RASSCF}ncas = 4\n")));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(error.message.contains("ncas"), "{error}");
+}
+
+/// `dynamic_weights_beta` beside `weights` is refused naming both keys,
+/// and at β ≤ 0 naming it, `InvalidConfig` at setup, as `[casscf]`
+/// refuses them (`docs/rasscf.md`, "Dynamic weights").
+#[test]
+fn dynamic_weights_beside_weights_or_at_beta_not_above_0_are_refused() {
+    let beside = format!("{RASSCF}nroots = 2\nweights = [0.5, 0.5]\ndynamic_weights_beta = 3.0\n");
+    let error = refused("weights beside dynamic ones", dry(FITTED, &beside));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error.message.contains("[rasscf] weights")
+            && error.message.contains("dynamic_weights_beta"),
+        "{error}"
+    );
+    for beta in ["0.0", "-3.0"] {
+        let keys = format!("{RASSCF}nroots = 2\ndynamic_weights_beta = {beta}\n");
+        let error = refused(beta, dry(FITTED, &keys));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-        let name = key.split(' ').next().unwrap();
-        assert!(error.message.contains(name), "{error}");
+        assert!(
+            error.message.contains("[rasscf] dynamic_weights_beta"),
+            "{error}"
+        );
     }
 }
 
