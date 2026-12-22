@@ -182,7 +182,7 @@ fn widest_rectangle(
 ///   slab, as many as `[eri] mem_per_gpu` leaves beside the ERI buffer,
 ///   split evenly between the slabs, so both hold the same rows; with the
 ///   key unset, as many whole shell row blocks as the GPU's remainder
-///   holds, which the final node grants ([`Budget::claim`]) and
+///   holds, which finish grants ([`Budget::claim`]) and
 ///   the first build takes, ending inside a batch it then cuts. The
 ///   rest are on the host.
 /// - **The ERI buffer on every GPU** and its pinned staging, which the

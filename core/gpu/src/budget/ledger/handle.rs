@@ -96,7 +96,7 @@ impl Budget<'_> {
     /// the run. Uninitialized on a real plan, zeroed on a host-backed one.
     ///
     /// # Panics
-    /// After the final node.
+    /// On a sealed ledger.
     #[requires(
         le!(len, isize::MAX as usize / size_of::<T>().max(1)),
         "the buffer's bytes fit an allocation"
@@ -117,7 +117,7 @@ impl Budget<'_> {
     /// host. Filled with `0xFF`.
     ///
     /// # Panics
-    /// After the final node.
+    /// On a sealed ledger.
     #[requires(
         le!(len, isize::MAX as usize / size_of::<T>().max(1)),
         "the buffer's bytes fit an allocation"
@@ -140,7 +140,7 @@ impl Budget<'_> {
     /// a slab past it is never made: empty.
     ///
     /// # Panics
-    /// After the final node.
+    /// On a sealed ledger.
     #[requires(
         le!(len, isize::MAX as usize / size_of::<T>().max(1)),
         "the slab's bytes fit an allocation"
@@ -157,11 +157,11 @@ impl Budget<'_> {
     /// Declare `bytes` of step scratch on `gpu`: memory the step needs
     /// during its body and nothing reads afterwards. Records a row,
     /// rounded up to the slab's alignment; charges and allocates nothing.
-    /// The final node packs it, and the body is lent the region. Calls for one
+    /// Finish packs it, and the body is lent the region. Calls for one
     /// gpu and kind add up.
     ///
     /// # Panics
-    /// After the final node.
+    /// On a sealed ledger.
     #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
     pub fn scratch(&self, gpu: usize, kind: Kind, bytes: usize) {
         self.ledger.assert_open(self.step);
@@ -347,7 +347,7 @@ impl Budget<'_> {
     /// that calls a manager's methods declares the manager's.
     ///
     /// # Panics
-    /// After the final node.
+    /// On a sealed ledger.
     #[debug_requires(
         locks.clone().into_iter().all(|l| match l {
             LockId::Gpu(gpu) => gpu < self.gpus(),

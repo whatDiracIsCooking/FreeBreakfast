@@ -99,7 +99,7 @@ rows a card at the cap the 2 GiB floor defaulted, 44.62 GiB, 1908 and
 1933 at 38 GiB. A dry budget at the written cap grants the run's rows
 wherever every row is resident; at gly30 it grants gpu0 1916, eight rows
 more, the solver's work buffer it counts as zero
-([`memory.md`](../memory.md), "The final node").
+([`memory.md`](../memory.md), "Finish").
 
 ## The reduce across NVLink pairs
 

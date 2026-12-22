@@ -1,7 +1,7 @@
 //! `core::budget`: the step layer's memory budget (`docs/memory.md`,
 //! "The budget"). The ledger of caps and counters, the [`Budget`] handle a
 //! step's `mem_budget` allocates through, the buffers it hands back, and
-//! step scratch: declared per step, packed by the final node
+//! step scratch: declared per step, packed by finish
 //! ([`Ledger::finish`]), lent to its body as a [`Lease`].
 //!
 //! The C++ tree's counterpart is pre-flight and the footprints,

@@ -201,7 +201,7 @@ fn a_one_gpu_build_places_the_resident_rows_on_the_card() {
 }
 
 /// With no key set, water's chain on the card keeps every row of B
-/// resident, the remainder the final node granted, and the dry budget of
+/// resident, the remainder finish granted, and the dry budget of
 /// the same config reports the same bytes, and the same heap, which holds
 /// none of B: the build placed it on the card.
 #[test]

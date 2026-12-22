@@ -1,6 +1,6 @@
 //! The budget on a card (tier 4): caps read from device 0, an `Output`'s
 //! device and pinned buffers, a step's scratch of both kinds and the
-//! handle workspace allocated by the final node, and a round trip through
+//! handle workspace allocated by finish, and a round trip through
 //! them on a stream; and tenants of an `Output`'s own buffers in a ring of
 //! two, and one leaked with its copy's `Pending`.
 

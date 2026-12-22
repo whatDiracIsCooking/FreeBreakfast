@@ -63,7 +63,7 @@ meter is zero, since it measures this execution. The run's record:
 printing the table to stdout.
 
 **Memory.** The budget table is the memory diagnostic
-([`memory.md`](memory.md), "The final node"): logged at `info` on every
+([`memory.md`](memory.md), "Finish"): logged at `info` on every
 accepted plan, and the whole of a refusal's message. After an execute it
 carries the plain heap's peak growth as its unbudgeted row. `fb_steps::run`
 writes the table as budget mode left it, before any execute, as
@@ -80,7 +80,7 @@ width of one at `warn`, a skipped step at `debug`.
 
 **Failure.**
 
-- **A plan over budget is a refusal, not a panic.** The final node
+- **A plan over budget is a refusal, not a panic.** Finish
   returns an `Allocation` error whose message is the table, and nothing
   more is allocated ("Allocation is a planning-time error", below). Bytes
   the budget accepted and the machine refused abort at the failing call,
@@ -301,10 +301,10 @@ keeps the backend's code itself too, not just its text:
 - **The numeric code and the backend are kept**, so a caller can branch on them.
 - **Codes are mapped to `ErrorKind`.** A runtime code that fails becomes
   `GpuRuntime`, out-of-memory from either vendor included, in
-  fb_core_gpu::device's statuses. Memory is counted in budget mode, and the
-  final node's refusal is the one `Allocation` value ("Allocation is a
+  fb_core_gpu::device's statuses. Memory is counted in budget mode, and
+  finish's refusal is the one `Allocation` value ("Allocation is a
   planning-time error", below); a create that fails aborts, and an
-  out-of-memory code met after the final node is a runtime fault like any
+  out-of-memory code met after finish is a runtime fault like any
   other. At a kernel launch its message also names the kernel stack, which
   the budget does not count, and what to lower
   ([`gpu_layer.md`](gpu_layer.md), "Statuses").
@@ -321,9 +321,9 @@ A run allocates nothing: a step's `mem_budget` allocates through a
 budget"). So no `Allocation` error is met while a plan executes, and there
 is no retry to attempt there; the C++ tree's rule that a failed create or
 allocation aborts (`CreatePolicy`) carries over unchanged, and the
-allocations the final node makes are under it: a card another process has
+allocations finish makes are under it: a card another process has
 emptied below the accepted budget aborts there. An `Allocation` error is a
-value in one place only: the final node refusing a plan over a cap, before
+value in one place only: finish refusing a plan over a cap, before
 anything is launched. It keeps the kind, and exit code 2, because it is the
 same failure reported earlier. Admission reads it in one place,
 `fb_steps::run`. Given the host cap's refusal of a plan with the MO store

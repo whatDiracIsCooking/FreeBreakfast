@@ -535,8 +535,9 @@ impl<B: Bus> Plan<B> {
     /// handed to its `mem_budget` on its
     /// [`Budget::demand`](crate::budget::Budget::demand) and
     /// [`Budget::request`](crate::budget::Budget::request); then every
-    /// step's `mem_budget` over the same edges, then
-    /// the final node, [`Ledger::finish`](crate::budget::Ledger::finish):
+    /// step's `mem_budget` over the same edges, then, at
+    /// the DAG's final node, the plan runs
+    /// [`Ledger::finish`](crate::budget::Ledger::finish):
     /// the closure, the scratch packing and the handle workspace, accept
     /// or refuse. The totals are order-independent, so accept or refuse is
     /// the same every run, and so are the offsets and the table.

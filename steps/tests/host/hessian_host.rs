@@ -40,7 +40,7 @@ fn hessian(xyz: &str, mem_per_gpu: Option<u64>, cap_mib: Option<u64>) -> Result<
 
 /// gly10 with the key unset holds a batch of an atom or more on the least
 /// card with room for the plan, the device cap at its charges rounded up
-/// to a MiB, and is refused by the final node a MiB under it; with the key
+/// to a MiB, and is refused by finish a MiB under it; with the key
 /// set to 2 or 4 GiB it is refused when budgeted, `Unsupported` naming the
 /// key and its value. The line the run logs names its batch of the 73
 /// atoms, the unset key's bytes and that the key widens the batch.

@@ -674,7 +674,7 @@ pub fn run(config: Config, backing: Backing) -> Result<Run> {
     let plan = plan(MainBus::setup(config, backing)?)?;
     let setup = start.elapsed();
     let start = Instant::now();
-    // The final node's refusal of a plan over a cap says what fits, for
+    // Finish's refusal of a plan over a cap says what fits, for
     // the two keys whose default a cap can refuse (`docs/step.md`,
     // "Planning is one pass").
     plan.budget(&executor).map_err(|mut error| {
