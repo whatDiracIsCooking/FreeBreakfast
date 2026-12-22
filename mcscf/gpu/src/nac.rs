@@ -17,7 +17,7 @@
 //! | Its Z-vector's right-hand side g^(IJ) = g(γ^IJ, Γ^IJ) − g(0, 0), no CI and no rotation part, at any weights | [`transition_gradient`] |
 //! | The Z-vector's tolerance, the caller's times the gap in [1e-2, 1] hartree | [`tolerance`] |
 //! | The CSF term's matrix `C_a (γᵀ − γ) C_aᵀ` at `fb_ci::rdm::trans_rdm1(I, J)`, contracted by the host's overlap half derivative | [`csf_matrix`] |
-//! | The numerator on the host: the DF gradient's one-electron and two-electron terms at the pass's D, W, W_PQ and three-center term, no nuclear repulsion | [`numerator`] |
+//! | The numerator on the host: the DF gradient's one-electron and two-electron terms at the pass's D, W, W_PQ and three-center term, no nuclear repulsion; several passes' in one sweep of the one-electron derivatives | [`numerator`], [`numerators`] |
 //! | The CSF term on the host, `½ G[·]` of the CSF matrix, and d_IJ by `[nac] mult_ediff` and `use_etfs` | [`csf_term`], [`combine`] |
 //!
 //! **A combination of couplings** (`docs/nevpt2_gradient.md`, "The
@@ -288,27 +288,55 @@ fn add_pair(
 /// passes alike. The integrals' rayon tasks run in the pool this is
 /// called in.
 #[debug_requires(
-    eq!(numerator.len(), three_center.len()),
+    eq!(numerator.len(), pass.3.len()),
     "the numerator is n_atom × 3, as the three-center term"
 )]
 pub fn numerator(
-    (basis, aux, molecule): (&BasisSet, &BasisSet, &Molecule),
-    (d, energy_weighted, w_pq, three_center): (&[f64], &[f64], &[f64], &[f64]),
+    sets: (&BasisSet, &BasisSet, &Molecule),
+    pass: (&[f64], &[f64], &[f64], &[f64]),
     numerator: &mut [f64],
 ) {
-    let [kinetic, potential, overlap, _] =
-        df_gradient::one_electron_terms(basis, molecule, d, energy_weighted);
-    let two_electron = df_gradient::two_electron_term(aux, None, three_center, w_pq);
-    df_gradient::sum(
-        &[
-            Some(&kinetic),
-            Some(&potential),
-            Some(&overlap),
-            Some(&two_electron),
-        ],
-        numerator,
-        None,
-    );
+    numerators(sets, &[pass], numerator);
+}
+
+/// [`numerator`] at each of `passes` into its row of `into`, `n_atom × 3`
+/// a pass in their order, the one-electron terms in one sweep of each
+/// integral's derivatives for every pass
+/// (`df_gradient::one_electron_sweep`). The integrals' rayon tasks run in
+/// the pool this is called in.
+#[debug_requires(
+    passes.iter().all(|p| Some(into.len()) == p.3.len().checked_mul(passes.len())),
+    "a row of n_atom × 3 a pass, as its three-center term"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each pass's four arrays, as a derivative pass hands them"
+)]
+pub fn numerators(
+    (basis, aux, molecule): (&BasisSet, &BasisSet, &Molecule),
+    passes: &[(&[f64], &[f64], &[f64], &[f64])],
+    into: &mut [f64],
+) {
+    let Some(len) = passes.first().map(|pass| pass.3.len()) else {
+        return;
+    };
+    let densities: Vec<_> = passes.iter().map(|&(d, w, _, _)| (d, w)).collect();
+    let terms = df_gradient::one_electron_sweep(basis, molecule, &densities);
+    for ((&(_, _, w_pq, three_center), [kinetic, potential, overlap, _]), numerator) in
+        passes.iter().zip(&terms).zip(into.chunks_exact_mut(len))
+    {
+        let two_electron = df_gradient::two_electron_term(aux, None, three_center, w_pq);
+        df_gradient::sum(
+            &[
+                Some(kinetic),
+                Some(potential),
+                Some(overlap),
+                Some(&two_electron),
+            ],
+            numerator,
+            None,
+        );
+    }
 }
 
 /// The CSF term `½ G[M]` into `csf`, `n_atom × 3` at `3 A + k`, bohr⁻¹, of

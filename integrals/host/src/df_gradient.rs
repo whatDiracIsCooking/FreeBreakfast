@@ -15,7 +15,8 @@
 //!
 //! - [`TERMS`]: the six terms' names, in the order a table holds them.
 //! - [`one_electron_terms`]: the kinetic, potential, overlap and nuclear
-//!   repulsion terms at a D and a W.
+//!   repulsion terms at a D and a W, and [`one_electron_sweep`] the same
+//!   at several, each integral's derivatives built once for all of them.
 //! - [`two_electron_term`]: a pass's three-center term plus the metric's
 //!   `Σ W_PQ d(P|Q)/dR` at its W, by the integrals or from a stored M¹.
 //! - [`sum`]: the terms into the total and, where asked, a table of them.
@@ -27,10 +28,10 @@ use fb_core::eq;
 
 use crate::df_metric_gradient::metric_gradient;
 use crate::df_metric_hessian::metric_first_contract;
-use crate::s_overlap_gradient::overlap_gradient;
-use crate::t_kinetic_gradient::kinetic_gradient;
+use crate::s_overlap_gradient::overlap_gradients;
+use crate::t_kinetic_gradient::kinetic_gradients;
 use crate::v_potential_en::point_charges;
-use crate::v_potential_en_gradient::potential_en_gradient;
+use crate::v_potential_en_gradient::potential_en_gradients;
 
 /// The six terms by name, in the order a table of them holds them: each
 /// gradient's `gradient.json` keys, and PySCF's `df.grad.rhf`'s split.
@@ -80,17 +81,61 @@ pub fn one_electron_terms(
     d: &[f64],
     w: &[f64],
 ) -> [Vec<f64>; 4] {
+    one_electron_sweep(basis, molecule, &[(d, w)]).swap_remove(0)
+}
+
+/// [`one_electron_terms`] at each `(D, W)` of `densities`, in their order:
+/// one sweep of the shell pairs an integral, the kinetic's and the
+/// potential's over every D and the overlap's over every W, each pair's
+/// derivative integrals built once and contracted with all of them. Each
+/// pair's terms are bitwise [`one_electron_terms`]' at it alone.
+///
+/// ```
+/// use fb_integrals_host::df_gradient::{one_electron_sweep, one_electron_terms};
+///
+/// let h2 = fb_io::xyz::parse_xyz("2\n\nH 0 0 0\nH 0 0 0.74\n", 0, 1).unwrap();
+/// let basis = fb_io::basis::resolve_basis("sto-3g")
+///     .unwrap()
+///     .primitive_normalized()
+///     .place(&h2)
+///     .unwrap();
+/// let one: (&[f64], &[f64]) = (&[1.0; 4], &[0.5; 4]);
+/// let (d, w): (&[f64], &[f64]) = (&[1.0, 0.5, 0.5, 1.0], &[0.25, -0.5, 0.0, 2.0]);
+/// let both = one_electron_sweep(&basis, &h2, &[one, (d, w)]);
+/// assert_eq!(both[0], one_electron_terms(&basis, &h2, one.0, one.1));
+/// assert_eq!(both[1], one_electron_terms(&basis, &h2, d, w));
+/// ```
+#[debug_requires(
+    eq!(basis.natoms(), molecule.natoms()),
+    "the basis is placed on the molecule"
+)]
+#[debug_requires(
+    densities.iter().all(|(d, w)| {
+        Some(d.len()) == (basis.nao_sphe() as usize).checked_mul(basis.nao_sphe() as usize)
+            && w.len() == d.len()
+    }),
+    "every D and W is nao_sphe × nao_sphe"
+)]
+#[must_use]
+pub fn one_electron_sweep(
+    basis: &BasisSet,
+    molecule: &Molecule,
+    densities: &[(&[f64], &[f64])],
+) -> Vec<[Vec<f64>; 4]> {
     let charges = point_charges(molecule);
-    let mut overlap = overlap_gradient(basis, w);
-    for x in &mut overlap {
-        *x = -*x;
-    }
-    [
-        kinetic_gradient(basis, d),
-        potential_en_gradient(basis, &charges, d),
-        overlap,
-        nuclear_repulsion_gradient(molecule),
-    ]
+    let (d, w): (Vec<&[f64]>, Vec<&[f64]>) = densities.iter().copied().unzip();
+    let kinetic = kinetic_gradients(basis, &d);
+    let potential = potential_en_gradients(basis, &charges, &d);
+    let overlap = overlap_gradients(basis, &w);
+    let nuclear = nuclear_repulsion_gradient(molecule);
+    (kinetic.into_iter().zip(potential).zip(overlap))
+        .map(|((kinetic, potential), mut overlap)| {
+            for x in &mut overlap {
+                *x = -*x;
+            }
+            [kinetic, potential, overlap, nuclear.clone()]
+        })
+        .collect()
 }
 
 /// `three_center + Σ W_PQ d(P|Q)/dR` over the placed `aux`, `n_atom × 3`

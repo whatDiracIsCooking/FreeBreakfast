@@ -1152,7 +1152,7 @@ pub fn pair(
 
 /// The QD-NEVPT2 coupling d_PQ on the host from the CASSCF's `df_gradient`'s
 /// passes (`docs/nevpt2_gradient.md`, "The coupling"), `n_atom × 3` at
-/// `3 A + k`: each pass's terms by [`crate::nac::numerator`] over `sets`
+/// `3 A + k`: the passes' terms by [`crate::nac::numerators`] over `sets`
 /// (the orbital basis, the aux basis and the molecule), each piece's CSF
 /// term by [`crate::nac::csf_term`] at its basis-motion matrix (d^CAS's,
 /// then d^PT2's, `n_ao²` each), and the total by [`crate::nac::combine`]
@@ -1185,16 +1185,17 @@ pub fn coupling(
     (total, numerator, csf, pieces): (&mut [f64], &mut [f64], &mut [f64], &mut [f64]),
 ) {
     let len = total.len();
-    crate::nac::numerator(sets, passes[0], numerator);
+    if pieces.is_empty() {
+        crate::nac::numerators(sets, passes, numerator);
+    } else {
+        crate::nac::numerators(sets, passes, pieces);
+        numerator.copy_from_slice(&pieces[..len]);
+    }
     crate::nac::csf_term(sets.0, motion.0, csf);
     // d^PT2's CSF term in the total, until the combine.
     crate::nac::csf_term(sets.0, motion.1, total);
     if !pieces.is_empty() {
-        let (h, rest) = pieces.split_at_mut(len);
-        let (cas, pt2) = rest.split_at_mut(len);
-        h.copy_from_slice(numerator);
-        crate::nac::numerator(sets, passes[1], cas);
-        crate::nac::numerator(sets, passes[2], pt2);
+        let (cas, pt2) = pieces[len..].split_at_mut(len);
         for i in 0..len {
             numerator[i] += ediff * (cas[i] + pt2[i]);
             cas[i] += csf[i];
