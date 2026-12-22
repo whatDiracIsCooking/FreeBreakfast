@@ -76,10 +76,12 @@
 //! ```
 //!
 //! dm2 and dm3 in `make_dm123(I, J)`'s order, dm1 the transpose of its (in
-//! dm2's order, [`trans_rdm1`](super::trans_rdm1)'s). No f3: QD-NEVPT2 reads
-//! f3ca and f3ac on a root's diagonal alone, which [`rdm3`] gives, so the
-//! transition build has no Φ̃, consume, fdm2 or wedge and reads no
-//! integrals. Its fixed regions are the bra's Φ, the pair indices and Out
+//! dm2's order, [`trans_rdm1`](super::trans_rdm1)'s). No f3: SC- and
+//! PC-QD-NEVPT2 read f3ca and f3ac on a root's diagonal alone, which [`rdm3`]
+//! gives, so this build has no Φ̃, consume, fdm2 or wedge and reads no
+//! integrals; [`trans_rdm3_f3`] is the transition with them, [`rdm3`]'s
+//! build over the ket's Φ̃ and the bra's Φ, for the off-root Dyall blocks
+//! of the uniform PC-QD-NEVPT2 (#4331). [`trans_rdm3`]'s fixed regions are the bra's Φ, the pair indices and Out
 //! (`n² P`), its tile R and L2 alone, `n² + P` doubles a determinant, so [`rdm3_scratch_len`]`(n, n_det,
 //! width)` holds a tile at least `width` wide. At one vector for both, dm3
 //! is [`rdm3`]'s to roundoff.
@@ -111,7 +113,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::binomial;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
     wwr_blas_operation,
 };
 
@@ -205,9 +207,9 @@ fn trans_width(n: usize, columns: usize, scratch: usize) -> usize {
         .min(i32::MAX as usize)
 }
 
-/// What one [`rdm3`] or [`trans_rdm3`] call does, counted from its shape
-/// alone (`docs/nevpt2.md`, "Measured"): counts carry from card to card
-/// where seconds do not. Bytes are the tile's doubles, B (or R) and L2,
+/// What one [`rdm3`], [`trans_rdm3_f3`] or [`trans_rdm3`] call does,
+/// counted from its shape alone (`docs/nevpt2.md`, "Measured"): counts
+/// carry from card to card where seconds do not. Bytes are the tile's doubles, B (or R) and L2,
 /// each operand counted once a launch that writes or reads it, whatever the
 /// library's blocking re-reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -360,45 +362,99 @@ pub fn rdm3(
     f3ac: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<usize> {
+    build(
+        gpu,
+        (alpha, beta),
+        ((vector, vector), (parity, parity)),
+        eri,
+        (None, dm3, f3ca, f3ac),
+        scratch,
+    )
+}
+
+/// [`rdm3`] between the bra and the ket of `vectors`, declared `parity`:
+/// with the transition dm1 and dm2 of `outputs`' first, which then names a
+/// transition, the ket's Φ̃ and R and the bra's Φ and L2, dm1 and dm2 into
+/// the caller's and the ca order's fdm2 over dm3 as it stands; without, one
+/// vector's, the bra, dm1 and dm2 in the scratch.
+#[allow(
+    clippy::type_complexity,
+    reason = "the transition's dm1 and dm2 beside the three n⁶ outputs"
+)]
+fn build(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    ((bra, ket), parity): (
+        (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (Parity, Parity),
+    ),
+    eri: &impl DeviceSlice<f64>,
+    (pair, dm3, f3ca, f3ac): (
+        Option<(PartMut<'_, f64>, PartMut<'_, f64>)>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
     const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
     const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let what = if pair.is_some() {
+        "trans_rdm3_f3"
+    } else {
+        "rdm3"
+    };
     let n = alpha.n_orbitals();
     let (nn, n4, rows) = (n * n, n.pow(4), wedge_rows(n));
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
     let n_det = n_alpha * n_beta;
-    if vector.len() != n_det {
-        return Err(Error::config(format!(
-            "rdm3: the vector holds {} doubles, but {n_alpha} × {n_beta} determinants are {n_det}",
-            vector.len()
-        )));
+    let vectors = if pair.is_some() {
+        [("bra", bra.len()), ("ket", ket.len())]
+    } else {
+        [("vector", bra.len()); 2]
+    };
+    for (which, v) in vectors {
+        if v != n_det {
+            return Err(Error::config(format!(
+                "{what}: the {which} holds {v} doubles, but {n_alpha} × {n_beta} determinants \
+                 are {n_det}"
+            )));
+        }
     }
     if n > ONE_HOP_MAX_ORBITALS {
         return Err(Error::unsupported(format!(
-            "rdm3: {n} orbitals, past the one-hop kernels' {ONE_HOP_MAX_ORBITALS}"
+            "{what}: {n} orbitals, past the one-hop kernels' {ONE_HOP_MAX_ORBITALS}"
         )));
     }
     let least = rdm3_scratch_len(n, n_det, 1);
     if scratch.len() < least {
         return Err(Error::unsupported(format!(
-            "rdm3: a tile of one determinant over {n} orbitals and {n_det} determinants needs \
+            "{what}: a tile of one determinant over {n} orbitals and {n_det} determinants needs \
              {least} doubles of scratch, and the scratch holds {}",
             scratch.len()
         )));
     }
-    let folded = folds(alpha, beta, (parity, parity));
+    let folded = folds(alpha, beta, parity);
     let columns = walked(n_det, folded);
     let width = rdm3_width(n, (n_det, columns), scratch.len());
     let (mut phi, mut rest) = split_at_mut(scratch, nn * n_det);
     let (mut tilde, mut rest) = split_at_mut(&mut rest, nn * n_det);
     let (mut index, mut rest) = split_at_mut(&mut rest, index_len(n));
     let (mut out, mut rest) = split_at_mut(&mut rest, 3 * nn * rows);
-    let (mut dm1, mut rest) = split_at_mut(&mut rest, nn);
-    let (mut dm2, mut rest) = split_at_mut(&mut rest, n4);
+    let (mut own_dm1, mut rest) = split_at_mut(&mut rest, nn);
+    let (mut own_dm2, mut rest) = split_at_mut(&mut rest, n4);
     let (mut fdm2, mut rest) = split_at_mut(&mut rest, n4);
     let (mut b, mut l2) = split_at_mut(&mut rest, 3 * nn * width);
     let (mut alpha_index, mut beta_index) = split_at_mut(&mut index, nn * n_alpha);
+    let transition = pair.is_some();
+    let (mut dm1, mut dm2) = match pair {
+        Some(dms) => dms,
+        None => (part_mut(&mut own_dm1, 0, nn), part_mut(&mut own_dm2, 0, n4)),
+    };
 
-    launch::gather_phi(gpu, n, (alpha, beta), vector, &mut phi)?;
+    // Φ̃ is the ket's and Φ the bra's: a transition gathers the ket's Φ
+    // first, for Φ̃, and then the bra's over it.
+    launch::gather_phi(gpu, n, (alpha, beta), ket, &mut phi)?;
     // The consume's copy lives in Out's region until Φ̃ is written.
     let mut consume = part_mut(&mut out, 0, n4);
     launch::consume_eri(gpu, n, eri, &mut consume)?;
@@ -409,6 +465,9 @@ pub fn rdm3(
     gpu.gemm(
         OP_T, OP_N, nn32, d32, nn32, 1.0, &consume, nn32, &phi, nn32, 0.0, &mut tilde, nn32,
     )?;
+    if transition {
+        launch::gather_phi(gpu, n, (alpha, beta), bra, &mut phi)?;
+    }
     gpu.stream().zero(&mut out)?;
     launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
     if !folded {
@@ -430,7 +489,7 @@ pub fn rdm3(
             n,
             (alpha, beta),
             (begin, count),
-            (vector, &tilde),
+            (ket, &tilde),
             &mut bt,
         )?;
         launch::gather_l2(
@@ -464,18 +523,110 @@ pub fn rdm3(
         )?;
         tiles += 1;
     }
-    // dm1 = Φᵀ c over every determinant, dm2 traced from Out's dm3, then
-    // each tensor rebuilt from Out, its rows (pq) < (rs) through the
-    // commutator with the tensor of one excitation fewer.
-    gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, vector, 0.0, &mut dm1)?;
+    // dm1 = Φᵀ c over every determinant, the bra's Φ and the ket, dm2
+    // traced from Out's dm3, then each tensor rebuilt from Out, its rows
+    // (pq) < (rs) through the commutator with the tensor of one excitation
+    // fewer.
+    gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, ket, 0.0, &mut dm1)?;
     let electrons = alpha.n_electrons() + beta.n_electrons();
     launch::traced_dm2(gpu, n, (electrons, 3), &out, &dm1, &mut dm2)?;
     launch::rebuild(gpu, n, (3, 0), &out, &dm2, dm3)?;
-    launch::fdm2(gpu, false, n, eri, &*dm3, &mut fdm2)?;
+    launch::fdm2(gpu, (false, transition), n, eri, &*dm3, &mut fdm2)?;
     launch::rebuild(gpu, n, (3, 1), &out, &fdm2, f3ca)?;
-    launch::fdm2(gpu, true, n, eri, &*dm3, &mut fdm2)?;
+    launch::fdm2(gpu, (true, transition), n, eri, &*dm3, &mut fdm2)?;
     launch::rebuild(gpu, n, (3, 2), &out, &fdm2, f3ac)?;
     Ok(tiles)
+}
+
+/// [`trans_rdm3`] with f3ca and f3ac, the transition 4-RDM contracted with
+/// the integrals `eri` as [`rdm3`] contracts one vector's: dm1 into `dm1`
+/// (`n²`), dm2 into `dm2` (`n⁴`), and dm3, f3ca and f3ac into `dm3`, `f3ca`
+/// and `f3ac` (`n⁶`), each row-major, between the full-layout unit vectors
+/// `bra` and `ket` over `alpha` and `beta`, on `gpu`'s stream with its BLAS:
+///
+/// ```text
+/// f3ca[p, q, r, s, t, u] = Σ_ijk (ki|uj) ⟨I| E_pq E_rs E_tj E_ki |J⟩
+/// f3ac[p, q, r, s, t, u] = Σ_ijk (ik|jt) ⟨I| E_pq E_rs E_ju E_ik |J⟩
+/// ```
+///
+/// dm1, dm2 and dm3 as [`trans_rdm3`] gives them. It is [`rdm3`]'s build
+/// with the ket's Φ̃, R and W and the bra's Φ and L2: the ket's Φ is
+/// gathered by [`fb_ci_rdm3_gather_phi`](crate::fb_ci_rdm3_gather_phi) for
+/// Φ̃, through [`fb_ci_rdm3_consume_eri`](crate::fb_ci_rdm3_consume_eri)'s
+/// copy, and the bra's over it; per tile
+/// [`fb_ci_rdm3_gather_b`](crate::fb_ci_rdm3_gather_b) over the ket and
+/// [`fb_ci_rdm3_gather_l2`](crate::fb_ci_rdm3_gather_l2) over the bra's Φ
+/// through [`fb_ci_rdm3_pair_index`](crate::fb_ci_rdm3_pair_index); then
+/// dm1's gemv, the bra's Φ against the ket,
+/// [`fb_ci_rdm3_traced_dm2`](crate::fb_ci_rdm3_traced_dm2) and
+/// [`fb_ci_rdm3_rebuild`](crate::fb_ci_rdm3_rebuild), whose ca order's
+/// [`fb_ci_rdm3_fdm2`](crate::fb_ci_rdm3_fdm2) reads the transition dm3 as
+/// it stands, where [`rdm3`]'s reads one vector's as its own reverse. Its
+/// scratch is [`rdm3`]'s, [`rdm3_scratch_len`]`(n, n_det, width)` for a
+/// tile of `width`, and [`rdm3_counts`] counts its tiles; dm1 and dm2's
+/// regions there are left unused. [`trans_rdm3`] gives the three RDMs alone
+/// for a third of the digest's gemm and no integrals. Returns the number of
+/// tiles. It does not synchronize. At one vector for both, dm3, f3ca and
+/// f3ac are [`rdm3`]'s to roundoff.
+///
+/// `parity` as [`trans_rdm3`]'s.
+///
+/// # Errors
+/// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
+/// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
+/// for a scratch under [`rdm3_scratch_len`]`(n, n_α n_β, 1)`, a tile of one
+/// determinant; each before anything is enqueued, the outputs untouched.
+/// Then the failure of an enqueue, a launch, a gemm or the gemv.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
+    "the sets span the same orbitals"
+)]
+#[debug_requires(eq!(eri.len(), alpha.n_orbitals().pow(4)), "eri is n⁴")]
+#[debug_requires(
+    eq!(dm1.len(), alpha.n_orbitals().pow(2))
+        && eq!(dm2.len(), alpha.n_orbitals().pow(4))
+        && eq!(dm3.len(), alpha.n_orbitals().pow(6))
+        && eq!(f3ca.len(), alpha.n_orbitals().pow(6))
+        && eq!(f3ac.len(), alpha.n_orbitals().pow(6)),
+    "dm1 and dm2 are n² and n⁴, dm3, f3ca and f3ac n⁶"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the two sets, the vectors and their parities, the integrals, the five outputs and \
+              the scratch"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the five outputs, the three RDMs' and the two f3s"
+)]
+pub fn trans_rdm3_f3(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (bra, ket): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    parity: (Parity, Parity),
+    eri: &impl DeviceSlice<f64>,
+    (dm1, dm2, dm3): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    (f3ca, f3ac): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    let (n1, n2) = (dm1.len(), dm2.len());
+    build(
+        gpu,
+        (alpha, beta),
+        ((bra, ket), parity),
+        eri,
+        (
+            Some((part_mut(dm1, 0, n1), part_mut(dm2, 0, n2))),
+            dm3,
+            f3ca,
+            f3ac,
+        ),
+        scratch,
+    )
 }
 
 /// The transition dm1 into `dm1` (`n²`), dm2 into `dm2` (`n⁴`) and dm3 into

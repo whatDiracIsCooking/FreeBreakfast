@@ -644,7 +644,7 @@ __global__ void __launch_bounds__(kFourWarps)
 }
 
 __global__ void __launch_bounds__(kFourWarps)
-    rdm3_fdm2_kernel(const bool ac, const int64_t n, const double *const eri,
+    rdm3_fdm2_kernel(const bool ac, const bool transition, const int64_t n, const double *const eri,
                      const double *const dm3, double *const fdm2) {
   const int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
   const int64_t nn = n * n;
@@ -663,6 +663,17 @@ __global__ void __launch_bounds__(kFourWarps)
         for (int64_t f = 0; f < n; ++f) {
           acc += eri[(((k * n + c) * n + e) * n) + f] *
                  dm3[(((((i * n + j) * n + c) * n + l) * n + e) * n) + f];
+        }
+      }
+    }
+  } else if (transition) {
+    // sum_abc (ba|lc) dm3[i, j, k, c, b, a], dm3 as it stands: a transition
+    // dm3 is not its own reverse.
+    for (int64_t c = 0; c < n; ++c) {
+      for (int64_t b = 0; b < n; ++b) {
+        for (int64_t a = 0; a < n; ++a) {
+          acc += eri[(((b * n + a) * n + l) * n) + c] *
+                 dm3[(((((i * n + j) * n + k) * n + c) * n + b) * n) + a];
         }
       }
     }
@@ -1215,7 +1226,8 @@ extern "C" fb_launch_status fb_ci_rdm3_consume_eri(const wwr_stream stream, cons
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 
-extern "C" fb_launch_status fb_ci_rdm3_fdm2(const wwr_stream stream, const bool ac, const int32_t n,
+extern "C" fb_launch_status fb_ci_rdm3_fdm2(const wwr_stream stream, const bool ac,
+                                            const bool transition, const int32_t n,
                                             const double *const eri, const double *const dm3,
                                             double *const fdm2) {
   using namespace free_breakfast::ci::device;
@@ -1224,7 +1236,7 @@ extern "C" fb_launch_status fb_ci_rdm3_fdm2(const wwr_stream stream, const bool 
   }
   const int64_t elements = int64_t{n} * n * n * n;
   rdm3_fdm2_kernel<<<blocks(elements), free_breakfast::kFourWarps, 0,
-                     static_cast<::wwr::wwrStream_t>(stream)>>>(ac, n, eri, dm3, fdm2);
+                     static_cast<::wwr::wwrStream_t>(stream)>>>(ac, transition, n, eri, dm3, fdm2);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 

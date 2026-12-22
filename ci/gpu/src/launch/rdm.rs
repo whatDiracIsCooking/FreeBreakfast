@@ -549,8 +549,9 @@ pub(crate) fn consume_eri(
 }
 
 /// One order's fdm2 into `fdm2`, `n⁴`, from `eri`, `n⁴` chemists', and the
-/// summed `dm3`, `n⁶` (`fb_ci_rdm3_fdm2`; `ac` picks the order).
-/// Enqueue-only.
+/// summed `dm3`, `n⁶` (`fb_ci_rdm3_fdm2`; `ac` picks the order, and
+/// `transition` a dm3 between two vectors, which the ca order then reads as
+/// it stands rather than as its own reverse). Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure.
@@ -562,7 +563,7 @@ pub(crate) fn consume_eri(
 #[track_caller]
 pub(crate) fn fdm2(
     gpu: &GpuResources,
-    ac: bool,
+    (ac, transition): (bool, bool),
     n: usize,
     eri: &impl DeviceSlice<f64>,
     dm3: &impl DeviceSlice<f64>,
@@ -577,6 +578,7 @@ pub(crate) fn fdm2(
         fb_ci_rdm3_fdm2(
             gpu.stream().raw(),
             ac,
+            transition,
             n as i32,
             eri.as_ptr(),
             dm3.as_ptr(),
