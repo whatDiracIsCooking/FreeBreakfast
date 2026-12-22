@@ -10,6 +10,7 @@ within the step, grouped by what would remove them.
 
     ledger.py run [--binary B] [--lrsb DIR]   # under the card's lock
     ledger.py table [--lrsb]                  # writes redundancy.md
+    ledger.py walks                           # writes walks.md
 
 `run` runs `converged.toml` first when `runs/converged` is missing (the
 converged run the step is carried from), then the step's two runs back to
@@ -528,6 +529,314 @@ column has no scope: its seconds are its call's, at its share of the call's
 columns of H̃."""
 
 
+# ---------------------------------------------------------------- walks.md
+
+# The class walks backwards (#4857): the scope `ledger.py table` reads as one
+# row, and the RDM adjoints' synced rows beside it in E[W] backwards.
+WALKS = BW + ("qd walk backwards",)
+BESIDE = (
+    ("`trans_rdm3_adjoint`'s fold of the held pairs", BW + ("hand-off",)),
+    ("`rdm3_adjoint`", BW + ("builders backwards", "own rdms backwards")),
+)
+# What each scope's own time is, by its name.
+OWN = {
+    "ket backwards": "ket backwards' own: the seven classes' reverse",
+    "sijrs backwards": "sijrs backwards' own: Sijrs' reverse",
+    "slab": "the slab's own",
+    "block fetch": "the fetch less its gather: upload and waits",
+    "gather": "the gather, a host loop",
+    "bars drain": "the drain less its scatter: download and waits",
+    "scatter": "the scatter onto Λ's host rows, a host loop",
+    "hand-off": "the pairs' bars copied aside",
+    "bars flush": "the flush's own",
+}
+TILE_MIB = (256, 512)  # adjoint::TILE_BYTES, and the cap #4648's key can set
+
+
+def walk_rows(node_: dict, path: tuple[str, ...] = ()) -> list[dict]:
+    """Every scope under `node_`, a parent before its children: its path,
+    calls, own seconds (its total less its children's) and own waits."""
+    out = []
+    for child in node_.get("scopes", []):
+        here = path + (child["name"],)
+        kids = child.get("scopes", [])
+        out.append(
+            {
+                "path": here,
+                "calls": child["count"],
+                "own": (child["total"] - sum(k["total"] for k in kids)) * NS,
+                "total": child["total"] * NS,
+                "waits": (child["blocked"] - sum(k["blocked"] for k in kids)) * NS,
+            }
+        )
+        out.extend(walk_rows(child, here))
+    return out
+
+
+def counts_of(run: Path, log: Path) -> dict:
+    """The walks' frame from a run's log and orbitals: aux, core, act, virt."""
+    text = log.read_text()
+    aux = int(re.search(r"(\d+) aux functions", text).group(1))
+    core = int(re.search(r"over a core of (\d+)", text).group(1))
+    act = int(re.search(r"CAS\((\d+),", text).group(1))
+    with (run / "casscf_orbitals.npy").open("rb") as f:
+        f.read(8)
+        header = f.read(int.from_bytes(f.read(2), "little")).decode()
+    nmo = int(re.search(r"'shape': \(\d+, (\d+)\)", header).group(1))
+    return {"aux": aux, "core": core, "act": act, "virt": nmo - core - act}
+
+
+def slot_columns(c: dict, mib: int) -> int:
+    """`integrals::streamed_scratch`'s slot in B_cv's columns (aux each)."""
+    nc, nv = c["core"], c["virt"]
+    rows = max(1, min(nc * nv, (mib << 20) // 8 // (2 * c["aux"])))
+    return min(nc * nv, max(rows, max(nc, nv)))
+
+
+def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, dict]:
+    timings = [load(r) for r in runs]
+    steps = [{s["name"]: s for s in t["steps"]}["nevpt2_response"] for t in timings]
+    roots = [node(st, WALKS) for st in steps]
+    if any(r is None for r in roots):
+        sys.exit(f"{name}: a run has no {' > '.join(WALKS)} scope")
+    per = [{row["path"]: row for row in walk_rows(r)} for r in roots]
+    paths = list(per[0]) + [p for p in per[1] if p not in per[0]]
+    none = {"calls": 0, "own": 0.0, "total": 0.0, "waits": 0.0}
+
+    def seed_cells(a: float, b: float) -> list[str]:
+        # One seed is run 1's; the second's increment run 0 less run 1; a
+        # third seed (#4845's one walk) projected at that increment again.
+        return [f"{b:.3f}", f"{a - b:+.3f}", f"{b + 2 * (a - b):.3f}"]
+
+    lines = [f"### {name}", ""]
+    lines.append(
+        "| Row (own time) | Run 0 calls | Run 0 s | Run 0 waits s | Run 1 calls "
+        "| Run 1 s | One seed s | Second seed s | Three seeds s (projected) |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|")
+    rows = []
+    for p in paths:
+        a, b = per[0].get(p, none), per[1].get(p, none)
+        label = " › ".join(p[:-1] + (OWN.get(p[-1], p[-1]),))
+        rows.append((p, label, a, b))
+    walls = [r["total"] * NS for r in roots]
+    rest = [w - sum(row[2 + j]["own"] for row in rows) for j, w in enumerate(walls)]
+    for _, label, a, b in rows:
+        lines.append(
+            f"| {label} | {a['calls']} | {a['own']:.3f} | {a['waits']:.3f} "
+            f"| {b['calls']} | {b['own']:.3f} | "
+            + " | ".join(seed_cells(a["own"], b["own"]))
+            + " |"
+        )
+    lines.append(
+        f"| rest: qd walk backwards, no scope | 1 | {rest[0]:.3f} | | 1 "
+        f"| {rest[1]:.3f} | " + " | ".join(seed_cells(*rest)) + " |"
+    )
+    lines.append(
+        f"| **The class walks backwards** | 1 | **{walls[0]:.3f}** | | 1 "
+        f"| **{walls[1]:.3f}** | " + " | ".join(seed_cells(*walls)) + " |"
+    )
+    lines.append("")
+    lines.append(
+        "Beside it in `E[W] backwards`, outside the walks' scope and its sum, "
+        "#4851's synced RDM rows:"
+    )
+    lines.append("")
+    lines.append(
+        "| Row | Run 0 calls | Run 0 s | Run 1 calls | Run 1 s "
+        "| One seed s | Second seed s | Three seeds s (projected) |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|")
+    for label, path in BESIDE:
+        got = [node(st, path) for st in steps]
+        cs = [g["count"] if g else 0 for g in got]
+        ss = [g["total"] * NS if g else 0.0 for g in got]
+        lines.append(
+            f"| {label} | {cs[0]} | {ss[0]:.3f} | {cs[1]} | {ss[1]:.3f} | "
+            + " | ".join(seed_cells(*ss))
+            + " |"
+        )
+    lines.append("")
+
+    # The levers, each an upper bound on the seconds it can remove.
+    def summed(last: str, key: str, j: int) -> float:
+        return sum(row[2 + j][key] for row in rows if row[0][-1] == last)
+
+    def calls(last: str, j: int) -> int:
+        return sum(row[2 + j]["calls"] for row in rows if row[0][-1] == last)
+
+    gather = [summed("gather", "own", j) for j in (0, 1)]
+    drain = [summed("bars drain", "total", j) for j in (0, 1)]
+    fetch_rest = [summed("block fetch", "own", j) for j in (0, 1)]
+    fetch = [summed("block fetch", "total", j) for j in (0, 1)]
+    device = [
+        summed("ket backwards", "own", j) + summed("sijrs backwards", "own", j)
+        for j in (0, 1)
+    ]
+    side = [min(drain[j] + fetch_rest[j], device[j]) for j in (0, 1)]
+    c = counts_of(runs[0], logs[0])
+    cols = {mib: slot_columns(c, mib) for mib in TILE_MIB}
+    whole = c["core"] * c["virt"]
+    ratio = cols[TILE_MIB[0]] / cols[TILE_MIB[1]]
+    tile = [(fetch[j] + drain[j]) * (1 - ratio) for j in (0, 1)]
+    lines.append(
+        "What each open lever can reach, read off the rows, an upper bound in "
+        "seconds (the three overlap, so they do not add):"
+    )
+    lines.append("")
+    lines.append(
+        "| Lever | What it can remove | Run 0 s | Run 1 s "
+        "| One seed s | Second seed s | Three seeds s (projected) |"
+    )
+    lines.append("|---|---|---|---|---|---|---|")
+    lines.append(
+        "| #4457, the fetch gather-free (`upload_2d`) | every gather "
+        f"| {gather[0]:.3f} | {gather[1]:.3f} | "
+        + " | ".join(seed_cells(*gather))
+        + " |"
+    )
+    lines.append(
+        "| #4661, fetch and drain on a side stream | every drain (its scatter "
+        "and waits) and every fetch less its gather, at most the classes' own "
+        f"time it can hide behind | {side[0]:.3f} | {side[1]:.3f} | "
+        + " | ".join(seed_cells(*side))
+        + " |"
+    )
+    lines.append(
+        f"| #4648, `tile_mib` {TILE_MIB[1]} for {TILE_MIB[0]} | every fetch and "
+        f"drain, at calls in proportion to 1 / columns a slot "
+        f"(1 − {ratio:.2f}) | {tile[0]:.3f} | {tile[1]:.3f} | "
+        + " | ".join(seed_cells(*tile))
+        + " |"
+    )
+    lines.append("")
+    lines.append(
+        f"#4648's counts: the frame is {c['aux']} aux, {c['core']} core, "
+        f"{c['act']} active and {c['virt']} virtual orbitals, so B_cv is "
+        f"{whole} columns of {c['aux']} aux. A slot holds "
+        + ", ".join(
+            f"{cols[m]} columns at {m} MiB"
+            + (" (B_cv whole)" if cols[m] == whole else "")
+            for m in TILE_MIB
+        )
+        + f", and at k seeds the source's runs and each seed's bar slot are a "
+        f"k-th of that: run 0 (k = 2) {cols[TILE_MIB[0]] // 2} columns a fetch "
+        f"at {TILE_MIB[0]} MiB, run 1 (k = 1) {cols[TILE_MIB[0]]}. The walks "
+        f"made {calls('block fetch', 0)} and {calls('block fetch', 1)} fetches "
+        f"and {calls('bars drain', 0)} and {calls('bars drain', 1)} drains. "
+        "The bound counts a fetch's and a drain's whole time as per call; "
+        "#4457's H100 measurement saw the counts fall 3.7× (5773 → 1573) "
+        "from 256 to 512 MiB, more than the columns' 2×, so a cap's real "
+        "saving can pass this row's."
+    )
+    lines.append("")
+    lead = sorted(rows, key=lambda r: r[3]["own"] + 2 * (r[2]["own"] - r[3]["own"]))
+    lead = lead[::-1][:3]
+    levers = {
+        "gather": "#4457 (the gather) and #4648 (fewer fetches)",
+        "scatter": "#4661 (the drain on a side stream) and #4648 (fewer drains)",
+        "bars drain": "#4661 and #4648",
+        "block fetch": "#4661 (hidden on a side stream) and #4648",
+    }
+    lines.append("The three rows that lead, at three seeds projected:")
+    lines.append("")
+    for p, label, a, b in lead:
+        three = b["own"] + 2 * (a["own"] - b["own"])
+        lever = levers.get(p[-1])
+        lines.append(
+            f"- {label}: {three:.3f} s. "
+            + (f"Lever: {lever}." if lever else "No open lever.")
+        )
+    lines.append("")
+    checks = {"rest": rest, "walls": walls, "energies": [qd_energies(r) for r in runs]}
+    return lines, checks
+
+
+def walks_acceptance(checks: dict, reference: list[list[float]] | None) -> list[str]:
+    lines = []
+    for j in (0, 1):
+        r = checks["rest"][j]
+        verdict = "pass" if abs(r) <= SUM_BAR_S else "FAIL"
+        lines.append(
+            f"- run {j}: the named rows sum to the walks' {checks['walls'][j]:.3f} s "
+            f"within {abs(r):.3f} s (the rest row), against {SUM_BAR_S} s: {verdict}"
+        )
+    if reference is None:
+        return lines
+    for j in (0, 1):
+        got, want = checks["energies"][j], reference[j]
+        de = max(abs(x - y) for x, y in zip(got, want, strict=True))
+        verdict = "pass" if de <= ENERGY_BAR else "FAIL"
+        lines.append(
+            f"- run {j}: QD energies {got} against redundancy.md's {want}: "
+            f"max |ΔE| {de:.2e} hartree against {ENERGY_BAR:.0e}: {verdict}"
+        )
+    return lines
+
+
+def redundancy_energies() -> list[list[float]]:
+    """Decapentaene's two runs' QD energies, as redundancy.md quotes them."""
+    text = (HERE / "redundancy.md").read_text()
+    m = re.search(r"QD energies (\[[^\]]*\]) and (\[[^\]]*\])", text)
+    if m is None:
+        sys.exit("redundancy.md quotes no QD energies")
+    return [json.loads(m.group(1)), json.loads(m.group(2))]
+
+
+def cmd_walks(args: argparse.Namespace) -> None:
+    body, checks = walks_table(
+        "Decapentaene π CAS(10,10), SA(2), cc-pVDZ / cc-pVDZ-JKFIT",
+        [RUNS / "step_0", RUNS / "step_1"],
+        [RUNS / "step_0.log", RUNS / "step_1.log"],
+    )
+    acc = walks_acceptance(checks, redundancy_energies())
+    lrsb = RUNS / "lrsb"
+    lacc: list[str] = []
+    if all((lrsb / f"step_{k}" / "timing.json").exists() for k in (0, 1)):
+        lbody, lchecks = walks_table(
+            "L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT (not gated)",
+            [lrsb / "step_0", lrsb / "step_1"],
+            [lrsb / "step_0.log", lrsb / "step_1.log"],
+        )
+        lacc = walks_acceptance(lchecks, None)
+    else:
+        lbody = ["### L-RSB", "", "Skipped: no `--lrsb <dir>` run in `runs/lrsb/`."]
+    text = [WALKS_HEADER, "", *body, "Acceptance (`ledger.py walks`' check):", ""]
+    text += [*acc, "", *lbody]
+    if lacc:
+        text += ["L-RSB's same sum, not gated:", "", *lacc]
+    (HERE / "walks.md").write_text("\n".join(text) + "\n")
+    print("\n".join(acc + lacc))
+    if any("FAIL" in line for line in acc):
+        sys.exit(1)
+
+
+WALKS_HEADER = """# The class walks backwards, fixed against a seed
+
+Written by `ledger.py walks` from `runs/`'s two runs of the step (`README.md`
+says how they were run): the inside of `redundancy.md`'s row "The class walks
+backwards", `nevpt2_response › lagrangian › E[W] backwards › qd walk
+backwards`. One row a scope under it, at its own time (its total less its
+children's), the scope's path written down to it; "rest:" is the walks'
+time no scope under it covers. Run 0 walks two seeds at once (the state's
+and the coupling's, `qd_adjoint_seeds`), run 1 one, over the same two kets.
+So one seed is run 1's seconds, the second seed's increment is run 0's less
+run 1's, and the three-seed walk #4845's one run would make is projected at
+that increment again: projected, not measured. Waits are the host's time
+blocked in a sync inside the row, its own. The walks' fetch, slab and drain
+scopes are `trace` scopes; a run records every level, so the runs'
+`log_level = "debug"` keeps them.
+
+Missing scopes, named and not added here: the seven classes' `reverse` calls
+inside `ket backwards` have no scope each, so the classes other than Sijrs
+are one row, and a ket's walk is not split by class. That row is `ket
+backwards`' own time, every second inside it its fetch, slab, drain and
+hand-off scopes do not cover: the classes' kernels and their host waits,
+and the walk's framing beside them. It is a named row, as `redundancy.md`
+names a step with no scopes by its run, so the walks' own "rest:" row is
+only the time outside the two kets' walks, Sijrs' and the flush."""
+
+
 def walk(node: dict, depth: int = 0, out=None) -> list[str]:
     """The scope tree as indented lines: name, count, total ms."""
     out = [] if out is None else out
@@ -559,6 +868,8 @@ def main() -> None:
     run.set_defaults(func=cmd_run)
     tab = sub.add_parser("table", help="write redundancy.md from runs/")
     tab.set_defaults(func=cmd_table)
+    walks = sub.add_parser("walks", help="write walks.md from runs/")
+    walks.set_defaults(func=cmd_walks)
     tree = sub.add_parser("tree", help="print a run's scope tree")
     tree.add_argument("run")
     tree.set_defaults(func=cmd_tree)
