@@ -20,6 +20,8 @@ fb-io = { path = "../../io" }
 # chain: the dense symmetric eigendecomposition of the PPP Hamiltonian, on
 # one thread (Par::Seq); no default features, which pull a crate outside the
 # milestone's licence list.
+# src/iao.rs: the intrinsic atomic orbitals' overlaps, eigendecompositions
+# and products, each with an explicit sequential Par.
 faer = { version = "0.24", default-features = false, features = ["std"] }
 
 [dev-dependencies]

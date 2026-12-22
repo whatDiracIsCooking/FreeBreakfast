@@ -577,3 +577,111 @@ a `+` state can still be largely ionic, as the dimer's upper gerade
 singlet is: it shares the ground state's labels and mixes with it. The
 ground state comes out a covalent singlet, and at large `U` the whole
 covalent spin manifold, `C(n, n/2)` states, comes out `+`.
+
+## 9. Atomic population projectors from intrinsic atomic orbitals (#5002)
+
+`src/iao.rs` builds the population operators `N_K` of the fragment-charge
+row of §2: one orthogonal projector per atom, independent of the working
+basis, from Knizia's intrinsic atomic orbitals (IAOs). Only the atomic
+projectors are built, never localized orbitals: the rotation the
+functional finds is among states, not orbitals.
+
+**Input.** The molecule and its working basis `B1` (`n` AOs, overlap
+`S1 = S`), and an orbital span `C`, `n×k`, `Cᵀ S1 C = 1` (refused past
+1e-8): in use the state-averaged inactive plus active orbitals, so that
+every model state's (transition) density lies in the span,
+`D = C d Cᵀ`. The minimal basis `B2` is the carried `minao` placed on the
+same centres (`m` functions, overlap `S2`).
+
+**The mixed overlap.** `S12 = ⟨B1|B2⟩` is the off-diagonal block of
+`fb-integrals-host`'s `overlap` over the basis `B1 ⊕ B2`, the two shell
+lists concatenated (`B1`'s AOs first); its diagonal blocks are `S1` and
+`S2`. No new integral is written.
+
+**The construction**, in Knizia's notation (J. Chem. Theory Comput. 9,
+4834 (2013)):
+
+```
+P12 = S1⁻¹ S12                  (B2 projected into B1, B1 coefficients)
+P21 = S2⁻¹ S21
+C̃   = orth(P12 P21 C)            (the span "depolarized" through B2)
+O   = C Cᵀ S1,   Õ = C̃ C̃ᵀ S1      (projectors on B1 coefficient vectors)
+A   = O Õ P12 + (1 − O)(1 − Õ) P12
+    = P12 − O P12 − Õ P12 + 2 O Õ P12
+A   ← A (Aᵀ S1 A)^{-1/2}          (symmetric orthogonalization)
+```
+
+`orth(X) = X (Xᵀ S1 X)^{-1/2}` throughout. Column `i` of `A` is the IAO
+of `minao` function `i`, so it belongs to that function's atom. Why the
+span sits inside the IAOs: `O A = O Õ P12 + O(1 − O)(…) = O Õ P12`, and
+the span's image `O Õ P12` has rank `k` when the projection of the span
+onto `B2` has full rank (below), so `span(C) ⊆ span(A)`; Knizia states
+this as the IAOs representing the occupied orbitals exactly.
+
+**What it needs, and the refusal.** The IAO span has dimension `m`, so
+`k ≤ m`: a span wider than `minao` is refused (`Error::Dimension`). And
+every direction of the span must be seen by `minao`:
+
+```
+Y = P21 C = S2⁻¹ S21 C,      Yᵀ S2 Y = Cᵀ S12 S2⁻¹ S21 C,
+```
+
+whose eigenvalues are the squared singular values `σ_i²` of the span's
+projection onto `B2` (the cosines of the principal angles, in `[0, 1]`).
+**Choice:** the span is refused (`Error::Projection`, naming the
+smallest `σ` and the threshold) when `σ_min < 1e-6`. Then `P12 Y` has
+rank `k`, `C̃` exists, and the construction is well posed. A valence-like
+span (occupied, or occupied plus a valence active space) passes by far;
+Rydberg or diffuse orbitals in the span do not belong in a minimal
+basis's picture and are caught here.
+
+**The projectors.** With `A_K` atom `K`'s IAO columns,
+
+```
+P_K = A_K A_Kᵀ             (row-major n×n, contravariant like a density)
+```
+
+and, since `Aᵀ S1 A = 1`,
+
+```
+P_K S P_L = A_K (A_Kᵀ S A_L) A_Lᵀ = δ_KL P_K,
+Σ_K P_K = A Aᵀ,      (A Aᵀ) S (A Aᵀ) = A Aᵀ,
+```
+
+`A Aᵀ` the `S`-orthogonal projector onto the IAO span, which contains
+`span(C)` (`A Aᵀ S C = C`), and equals `C Cᵀ` exactly when `k = m`.
+**Choice:** "the projector onto the span" in the acceptance is read as
+this: a span narrower than `minao` (`k < m`) has `m` IAOs, and no
+per-atom partition of the narrower span alone is canonical. For the
+populations it is all the same: the population of a (transition)
+density on atom `K` is
+
+```
+q_K(D) = Σ_{i∈K} ⟨a_i|ρ̂_D|a_i⟩ = Tr(D S P_K S),
+```
+
+and for `D = C d Cᵀ` in the span
+
+```
+Σ_K q_K = Tr(D S A Aᵀ S) = Tr(C d Cᵀ S A Aᵀ S) = Tr(C d Cᵀ S) = Tr(D S),
+```
+
+the electron count for a state and zero for a transition density. The
+code hands the operator `S P_K S` (packed, the layout of §6) to §6's
+contraction, so `Tr(D^{AB} (S P_K S))` is one more operator's entry; a
+fragment's projector is the sum of its atoms'.
+
+**Invariances.** `O` depends only on the span. Rotating `C → C R`
+within it, `P12 P21 C R = (P12 P21 C) R` and `orth(X R) = orth(X) R`, so
+`Õ` is unchanged too: `A` and every `P_K` depend on the span alone. A
+rigid rotation of the molecule turns `B1` and `B2` each by a
+block-orthogonal `T` (§6), every matrix above turns with them, and the
+populations of densities that turn with the molecule are unchanged. The
+tests' densities are built from span-only, turn-covariant matrices
+(`O V_K O`, `O (V_K O V_L + V_L O V_K) O`, scaled by the invariant
+`Tr(M S M S)^½`, plus `α O`) for exactly that reason.
+
+**Parallelism.** The concatenated overlap runs on the caller's pool (its
+own per-centre tasks write each value once); the per-atom projectors are
+one task per atom, collected by index. faer is called with `Par::Seq`
+only, so nothing depends on the thread count.

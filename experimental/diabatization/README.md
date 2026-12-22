@@ -144,3 +144,35 @@ within 1e-10 at `ε = 0`; `apply` against `dense · v` within 1e-13, and
 both identical on 1 and 4 threads; ionic states with no covalent weight;
 the `n` = 8 chain (4900 determinants) by hand in release
 (`cargo test --release -- --ignored`).
+
+## Atomic population projectors (`src/iao.rs`, #5002)
+
+Basis-set-independent atomic population operators for the fragment-charge
+stacks: Knizia's intrinsic atomic orbitals of an orbital span `C` against
+the carried `minao`, symmetrically orthogonalized, one projector per atom.
+`note.md` §9 is its working equations. Adds `faer` (default features off,
+`std` on; called with `Par::Seq`).
+
+| Item | What |
+|---|---|
+| `Iao::new` | `Iao::new(pool, ao, c, k, Options)`: the IAOs of the span of `C` (row-major `n×k`, orthonormal in `S`); refused if `k` exceeds `minao`'s size (`Error::Dimension`) or the span's projection onto `minao` has a singular value under `Options::threshold` (1e-6, `Error::Projection`) |
+| `Iao::projectors`, `Iao::fragment` | `P_K = A_K A_Kᵀ` per atom (row-major `n×n`, assembled one task per atom on the caller's pool), and a fragment's sum |
+| `Iao::operator` | A projector as the AO operator `S P S`, packed, for `molecule::contract`: `Tr(D S P S)` is the population |
+| `population_stack` | The `Stack` of a list of fragments' populations, with weights |
+
+Checked (2026-12-22), water and ethylene in cc-pVDZ at seeded geometries
+distorted by up to 0.05 bohr, the span a seeded rotation of the lowest 5
+and 7 (water) and 8 and 12 (ethylene) core-Hamiltonian eigenvectors:
+
+- `P_K S P_L = δ_KL P_K` (worst 2e-12); `Σ_K P_K` an `S`-projector
+  (7e-13) of rank `m` holding the span, `Σ_K P_K S C = C` (4e-11), and
+  `C Cᵀ` itself when `k = m` (1e-13);
+- for seeded densities in the span, `Σ_K Tr(D S P_K S) = Tr(D S)`, 10
+  per state and 0 per transition density, within 1e-10 (2e-12);
+- the populations under a seeded rotation of `C` within its span (1e-13)
+  and a seeded rigid rotation of the molecule (3e-12);
+- identical IAOs and projectors on a 1-thread and a 4-thread pool;
+- the refusals: a span wider than `minao`, a direction outside `minao`
+  (`σ_min` 1e-15), a wrong shape, a non-orthonormal `C`, an atom out of
+  range; and a fragment stack (O against the two H) whose diagonal sums
+  to 10.
