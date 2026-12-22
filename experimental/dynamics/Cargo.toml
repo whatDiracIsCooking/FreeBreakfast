@@ -6,8 +6,11 @@ publish = false
 description = "Adiabatic multiple spawning on a two-state model cone: a host-only toy, its electronic structure behind one trait"
 
 [dependencies]
-# The frozen Gaussians' complex matrix elements.
+# The frozen Gaussians' complex matrix elements, and the grid's wavefunction.
 num-complex = "0.4"
 # The surrogate's eigenvector signs, and the tests' seeded geometries.
 rand = "0.10"
 rand_chacha = "0.10"
+# The grid reference's split-operator propagation (src/grid.rs); rustfft
+# re-exports the same num-complex type.
+rustfft = "6"
