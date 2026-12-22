@@ -12,7 +12,7 @@ use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
 use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::integrals::{BlockSource, Counts, LambdaTarget};
 use fb_mcscf::nevpt2::pc_lift::KEPT;
-use fb_mcscf::nevpt2::qd_adjoint::{Handoff, QdBuilt};
+use fb_mcscf::nevpt2::qd_adjoint::{QdBuilt, SeedHandoff};
 use fb_mcscf::nevpt2::sc::{Batch, Class, ClassEnergies, ClassEnergy};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
@@ -243,10 +243,12 @@ where
     })
 }
 
-/// The QD walk backwards at H̄ = `w` over `built`'s pairs and the blocks
-/// `blocks` (`built`'s own, or the streamed source), SC's (`pc` `None`)
-/// or PC's at the floor `pc` holds, onto the bars, the Λ target and the
-/// hand-off `qd_lagrangian` gives it.
+/// The QD walk backwards at each seed's H̄ = `ws[s]`, one walk over
+/// `built`'s pairs and the blocks `blocks` (`built`'s own, or the streamed
+/// source), SC's (`pc` `None`) or PC's at the floor `pc` holds, onto each
+/// seed's bars and Λ target and the seeded hand-off the Lagrangian gives
+/// it (`sc_effective_hamiltonian_adjoint_seeds`,
+/// `pc_effective_hamiltonian_adjoint_seeds`).
 ///
 /// # Errors
 /// The walk's.
@@ -254,18 +256,18 @@ where
     clippy::type_complexity,
     reason = "the walk's operands, as the Lagrangian hands them"
 )]
-pub(super) fn backwards<'a>(
+pub(super) fn backwards<'a, L: LambdaTarget>(
     pc: Option<f64>,
-    w: &[f64],
+    ws: &[&[f64]],
     (gpu, counts, (built, blocks), bars): (
         &GpuResources,
         &Counts,
         (&QdBuilt<'_>, &impl BlockSource),
-        &mut [EnergyBars<'_>],
+        &mut [&mut [EnergyBars<'_>]],
     ),
-    (lambda, handoff, host, scratch): (
-        impl LambdaTarget,
-        &mut Handoff<'_>,
+    (lambdas, handoff, host, scratch): (
+        &mut [L],
+        &mut SeedHandoff<'_>,
         &mut Option<PinnedScratch<'a, f64>>,
         &mut PartMut<'_, f64>,
     ),
@@ -276,31 +278,31 @@ pub(super) fn backwards<'a>(
 ) -> Result<()> {
     let pairs = built.pairs();
     if let Some(floor) = pc {
-        pc_adjoint::pc_effective_hamiltonian_adjoint(
+        pc_adjoint::pc_effective_hamiltonian_adjoint_seeds(
             gpu,
             counts,
             blocks,
             &pairs,
-            w,
+            ws,
             Batch::Budget,
             floor,
             bars,
-            lambda,
+            lambdas,
             &mut *handoff,
             (host, host_info),
             scratch,
             info,
         )?;
     } else {
-        sc_adjoint::sc_effective_hamiltonian_adjoint(
+        sc_adjoint::sc_effective_hamiltonian_adjoint_seeds(
             gpu,
             counts,
             blocks,
             &pairs,
-            w,
+            ws,
             Batch::Budget,
             bars,
-            lambda,
+            lambdas,
             &mut *handoff,
             host,
             scratch,

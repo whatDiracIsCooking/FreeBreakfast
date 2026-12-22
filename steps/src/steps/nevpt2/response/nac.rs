@@ -22,6 +22,7 @@ use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::Tenants;
 use fb_mcscf::nevpt2::nac::sum_pieces;
+use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 
 use super::coupling::{Coupling, CouplingReport, HPq};
@@ -54,6 +55,12 @@ pub(crate) fn states(config: &Config) -> Option<(usize, usize)> {
 /// (`docs/nevpt2_gradient.md`, "Steps").
 pub(crate) fn solves_state(config: &Config) -> bool {
     states(config).is_none() || config.written::<Gradient<Scf>>()
+}
+
+/// The seeds E\[W\] is walked backwards over at once over `roots` roots: two
+/// beside a state's solve, the state's and h_PQ's (`qd::solve`), else one.
+pub(super) fn seeds(config: &Config, roots: usize) -> usize {
+    1 + usize::from(roots > 1 && states(config).is_some() && solves_state(config))
 }
 
 /// The coupling's tenants of the step's scratch on gpu0: the combination's,
@@ -146,6 +153,9 @@ pub(super) fn budget(
 /// pieces = false` the summed combination's multipliers, Θ, P and u join
 /// h_PQ's (u its mix) at E_Q − E_P (`Nac<Nevpt2>`'s combine divides the
 /// pass by it). The pieces' basis-motion matrices come down through `end`.
+/// With `walked`, h_PQ's answer of E\[W\] backwards over both seeds
+/// (`qd::solve`'s), h_PQ's Lagrangian is its rest alone
+/// ([`numerator::seeded`]), its h̄ in the Lagrangian's tenants.
 ///
 /// # Errors
 /// [`numerator`]'s, the walk's, the root gap's, the
@@ -175,7 +185,11 @@ pub(super) fn solve<'a>(
     ),
     (space, e_core): ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
     (pc, counts, mult_ediff, dynamic): (Option<f64>, &Counts, bool, &mut Option<Weighted<'_, '_>>),
-    ((elements, eigenvalues, eigenvectors), solves_state): (&(Elements, Vec<f64>, Vec<f64>), bool),
+    ((elements, eigenvalues, eigenvectors), solves_state, walked): (
+        &(Elements, Vec<f64>, Vec<f64>),
+        bool,
+        Option<QdAdjoint<()>>,
+    ),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c, mut end): (&mut [f64], &mut [f64], PinnedScratch<'_, f64>),
@@ -211,7 +225,7 @@ pub(super) fn solve<'a>(
         got,
         theta,
         zeta,
-    } = numerator(
+    } = numerator::seeded(
         (k.states, (eigenvalues, eigenvectors)),
         lagrange,
         (manager, at),
@@ -228,6 +242,7 @@ pub(super) fn solve<'a>(
         (adjoint.0, &mut k.h_pq.lambda[..], adjoint.1),
         (&mut k.h_pq.zc[..], &mut *z_o, &mut *z_c),
         (&mut *host_info, &mut *info),
+        walked,
     )?;
     k.h_pq.mix.copy_from_slice(&got.mix);
     let terms = (&mut k.h_pq.pairs[..], &mut k.h_pq.theta[..]);

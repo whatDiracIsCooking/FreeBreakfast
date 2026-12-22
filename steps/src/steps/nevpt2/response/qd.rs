@@ -6,6 +6,8 @@
 //! refused ([`super::edge`]), the state's part of the `Output` ([`set`]),
 //! its record [`super::qd_record`]'s.
 
+pub(super) mod seeds;
+
 use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
@@ -20,6 +22,7 @@ use fb_mcscf::nevpt2::adjoint::BMo;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
 use fb_mcscf::nevpt2::qd::heff;
+use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
 
@@ -36,6 +39,7 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::sum::Hessian;
+use seeds::{backwards, lagrangian};
 
 /// QD state `k`'s Lagrangian into `out` (`docs/nevpt2_gradient.md`,
 /// "Steps") at the QD point's `spectrum`, E\[W\]'s elements and H_eff's
@@ -52,13 +56,16 @@ use crate::steps::hessian::sum::Hessian;
 /// multipliers into the host ends `z_o` and `z_c` and z^c, the sums'
 /// h̄ and X into `adjoint` and Λ into `out`'s, on the host, the mix, ζ's
 /// pair matrix and Θ into the state's ([`multipliers`]), and the rest by
-/// [`set`].
+/// [`set`]. Beside a coupling (`out`'s), at `[nac] mult_ediff`
+/// `mult_ediff`, E\[W\] backwards once over W and h_PQ's W^PQ first
+/// ([`backwards`]), and the state's rest alone after it; h_PQ's answer
+/// back for `nac::solve`.
 ///
 /// # Errors
 /// The walks', [`refuse`]'s (`Numerical` for two roots, or the last and
 /// the edge, under 1e-8 Eh), [`state`]'s (`Numerical` for a state within
 /// 1e-8 of another), [`Roots::solve`](super::dynamic::Roots::solve)'s and [`Tenants::qd_lagrangian`]'s or
-/// [`Tenants::qd_lagrangian_dynamic`]'s.
+/// [`Tenants::qd_lagrangian_dynamic`]'s; beside a coupling [`backwards`]'.
 #[allow(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, the point, the walk and its ends"
@@ -81,7 +88,12 @@ pub(super) fn solve<'a>(
         ),
         (&[f64], &[f64]),
     ),
-    (pc, counts, k, dynamic): (Option<f64>, &Counts, usize, &mut Option<Weighted<'_, '_>>),
+    (pc, counts, (k, mult_ediff), dynamic): (
+        Option<f64>,
+        &Counts,
+        (usize, bool),
+        &mut Option<Weighted<'_, '_>>,
+    ),
     (elements, eigenvalues, eigenvectors): &(Elements, Vec<f64>, Vec<f64>),
     (edge, sigma): (Option<&mut Edge<'_>>, &Sigma<'_>),
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
@@ -91,7 +103,7 @@ pub(super) fn solve<'a>(
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
     ),
-) -> Result<()> {
+) -> Result<Option<QdAdjoint<()>>> {
     // In a Hessian's run the divisions are refused here, before the
     // Lagrangian or any CP solve: the first point H_eff exists.
     let at_k = (energies, &eigenvalues[..], k);
@@ -113,7 +125,20 @@ pub(super) fn solve<'a>(
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
-    let got = super::dynamic::lagrangian(
+    let (mut walked, mut coupling) = (None, None);
+    if out.coupling.is_some() {
+        let [state, pq] = backwards(
+            out,
+            lagrange,
+            held,
+            (integrals, (strings, (vectors, parity)), weights),
+            (&w, (eigenvalues, eigenvectors), mult_ediff),
+            (pc, counts, &mut *host_info, &mut *info),
+            &mut *adjoint.0,
+        )?;
+        (walked, coupling) = (Some((0, state)), Some(pq));
+    }
+    let got = lagrangian(
         lagrange,
         (manager, at),
         held,
@@ -125,6 +150,7 @@ pub(super) fn solve<'a>(
         (adjoint.0, (&mut out.lambda[..]).into(), adjoint.1),
         (&mut out.zc[..], z_o, z_c, &mut theta[..], &mut zeta[..]),
         dynamic.as_ref(),
+        walked,
     )?;
     if let Some(kept) = out.kept.as_mut() {
         kept.set([&got.p, &got.a, &got.q, &got.u]);
@@ -139,7 +165,7 @@ pub(super) fn solve<'a>(
             q.report.edge_gap = g.edge_gap.is_finite().then_some(g.edge_gap);
         }
     }
-    Ok(())
+    Ok(coupling)
 }
 
 /// The QD point every QD functional shares (`docs/nevpt2_gradient.md`,

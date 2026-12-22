@@ -76,23 +76,25 @@ pub(super) fn pc_lwork(
 /// The `(device, pinned)` doubles of the class walk's scratch backwards:
 /// the whole walk's, each kind capped at [`WALK_BYTES`] but never under a
 /// batch of one row's, so [`Batch::Budget`] fits the widest batch it holds.
-/// Over `roots` past one, QD's: the couplings' walk backwards and the
-/// forward one before it ([`fb_mcscf::nevpt2::qd`]), the more of the two,
-/// and of a `coupling` D^PT2's ([`nac::sc_scratch`], [`nac::pc_scratch`]).
+/// Over `roots` past one, QD's: the walk backwards over `seeds` and the
+/// forward one ([`fb_mcscf::nevpt2::qd`]), the more of the two, and of a
+/// `coupling` D^PT2's ([`nac::sc_scratch`], [`nac::pc_scratch`]).
 fn walk(
     counts: &Counts,
     pc: bool,
     work: usize,
-    (roots, coupling): (usize, bool),
+    (roots, coupling, seeds): (usize, bool, usize),
 ) -> Result<(usize, usize)> {
     let qd = |batch| -> Result<(usize, usize)> {
         let (back, forward) = match pc {
             false => (
-                sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(counts, batch)?,
+                sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_scratch(counts, batch, seeds)?,
                 sc::class_energies_scratch(counts, batch)?,
             ),
             true => (
-                pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(counts, roots, batch, work)?,
+                pc_adjoint::pc_effective_hamiltonian_adjoint_seeds_scratch(
+                    counts, roots, batch, work, seeds,
+                )?,
                 pc::class_energies_scratch(counts, batch, work)?,
             ),
         };
@@ -282,20 +284,18 @@ fn lay(
     parts.mark(group, &device, &pinned);
     let work = pc_lwork(&f.counts, pc, &mut lwork)?;
     let coupling = super::nac::states(&shared.config).is_some();
-    let walk = walk(&f.counts, pc, work, (roots, coupling))?;
+    let seeds = [super::nac::seeds(&shared.config, roots), 1][usize::from(on_gpu)];
+    let walk = walk(&f.counts, pc, work, (roots, coupling, seeds))?;
     let walk_info = device.span(1);
     // Λ on gpu0 for `layout_past`'s caller alone; `layout`'s is the `Output`'s.
     let adjoint = [m * m, usize::from(on_gpu) * q * m * m, m * m].map(|len| device.span(len));
     let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(on_gpu)];
     parts.mark(group, &device, &pinned);
-    let lagrangian = [lagrangian::Spans::streamed, lagrangian::Spans::new][usize::from(on_gpu)](
-        &mut device,
-        &mut pinned,
-        &f,
-        (&sets.0, &sets.1),
-        (&dims.eri, roots),
-        walk,
-    )?;
+    let (ab, at) = ((&sets.0, &sets.1), (&dims.eri, roots));
+    let lagrangian = match on_gpu {
+        true => lagrangian::Spans::new(&mut device, &mut pinned, &f, ab, at, walk),
+        false => lagrangian::Spans::streamed(&mut device, &mut pinned, &f, ab, at, walk, seeds),
+    }?;
     parts.mark("the Lagrangian's", &device, &pinned);
     let host = [
         q * a * m,
