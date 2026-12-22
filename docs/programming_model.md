@@ -219,9 +219,9 @@ Every other word is defined where it lives: a step's in
 
 | Word | Means |
 |---|---|
-| **kind** | Where bytes live: **device** (a GPU's memory), **pinned** (page-locked host memory) or **heap** (ordinary host memory) |
-| **slab** | One allocation of one kind on one GPU (or the host): a `HeapBuf<T>`, an `Output`'s buffer, or the scratch slab finish packs |
-| **tenant** | One typed piece a region or an `Output`'s buffer holds, carved by a `Span` of a layout. Its type is named by kind, then home: a lease's are `DeviceScratch` and `PinnedScratch`, an `Output` buffer's `DeviceTenant` and `PinnedTenant`. Never called a part: a part is a borrowed run of a device slice (`Part`, `PartMut`) |
+| **column** | Where bytes are counted: **device** (a GPU's memory), **pinned** (page-locked host memory) or **heap** (ordinary host memory), each a column of the budget table. Never a kind: `Kind` is the two kinds of scratch alone ([`memory.md`](memory.md), "Words") |
+| **slab** | One of the ERI tensors, B, G or X, and nothing else. A heap buffer is a `HeapBuf`, and finish packs scratch into scratch pools |
+| **scratch**, **tenant** | One typed piece carved by a `Span` of a layout: of a step's lease, scratch (`DeviceScratch`, `PinnedScratch`); of an `Output`'s buffer, a tenant (`DeviceTenant`, `PinnedTenant`). Never called a part: a part is a borrowed run of a device slice (`Part`, `PartMut`) |
 | **sum, fold** | For a calculation: every buffer alive at once (sum), and the peak with bytes reused perfectly (fold) |
 
 **Density fitting**

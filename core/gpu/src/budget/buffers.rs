@@ -88,7 +88,7 @@ impl<T: Plain> DeviceBuf<T> {
     }
 
     /// The tenant `span` of the buffer's bytes, typed `U`: carved from a
-    /// [`Layout`](crate::budget::Layout) over them, as a lease's tenants are, and
+    /// [`Layout`](crate::budget::Layout) over them, as a lease's scratch is, and
     /// handed back by dropping it. Several are live at once, and the same
     /// span may be carved again once its tenant is dropped.
     ///
@@ -108,7 +108,7 @@ impl<T: Plain> DeviceBuf<T> {
         DeviceTenant::new(carve(t, &span.shifted(self.offset), "device buffer"))
     }
 
-    /// The buffer cut at byte `at` into two that share its allocation: its
+    /// The buffer cut at byte `at` into two over its one allocation: its
     /// first `at` bytes as `A`, the rest as `B`, each as many whole
     /// elements as its bytes hold. Nothing is allocated, charged or
     /// copied; the allocation is freed with the last of the two and their
@@ -119,7 +119,7 @@ impl<T: Plain> DeviceBuf<T> {
     /// What it is for: one charge holding two element types, such as a
     /// claim's buffer ([`Claim`]) of
     /// rows of B in both precisions, with no padding between them, where
-    /// a [`Layout`](crate::budget::Layout)'s tenants start on 64 bytes.
+    /// a [`Layout`](crate::budget::Layout)'s spans start on 64 bytes.
     ///
     /// ```
     /// use fb_core_gpu::budget::{Backing, Caps, Ledger};
@@ -243,7 +243,7 @@ impl<T: Plain> PinnedBuf<T> {
     }
 
     /// The tenant `span` of the buffer's bytes, typed `U`: carved from a
-    /// [`Layout`](crate::budget::Layout) over them, as a lease's tenants are, and
+    /// [`Layout`](crate::budget::Layout) over them, as a lease's scratch is, and
     /// handed back by dropping it, or by the sync of the copy it moved
     /// into. Several are live at once, and the same span may be carved
     /// again once its tenant is dropped; a copy's `Pending` dropped
@@ -348,7 +348,7 @@ unsafe impl<T: Plain> HostSliceMut<T> for PinnedBuf<T> {
 /// taken by value as a [`PinnedBuf`] is.
 pub struct HeapBuf<T>(pub(crate) Box<[T]>);
 
-/// A slab is uncounted from the live bytes when it goes, in a test build
+/// It is uncounted from the live bytes when it goes, in a test build
 /// alone ([`live_bytes`](crate::budget::live_bytes)).
 #[cfg(any(test, feature = "test-support"))]
 impl<T> Drop for HeapBuf<T> {
@@ -371,8 +371,8 @@ impl<T> DerefMut for HeapBuf<T> {
 }
 
 impl<T: Plain> HeapBuf<T> {
-    /// Give the pages of the slab's elements `range` back to the system
-    /// and keep the slab: its length and addresses hold, every element in
+    /// Give the pages of the buffer's elements `range` back to the system
+    /// and keep the buffer: its length and addresses hold, every element in
     /// a page given back reads zero, and a page is the host's again at its
     /// next write. What a step's body calls on a [`Resident::ViaHost`]
     /// buffer's resident ranges ([`HeapResident::release_resident`])
@@ -387,31 +387,31 @@ impl<T: Plain> HeapBuf<T> {
     /// let cap = Cap { written: Some(1 << 30), used: 1 << 30, reading: None };
     /// let caps = Caps { device: vec![cap], host: cap };
     /// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
-    /// let mut slab = ledger.budget("a").heap::<f64>(1 << 20);
-    /// slab.fill(1.0);
+    /// let mut buf = ledger.budget("a").heap::<f64>(1 << 20);
+    /// buf.fill(1.0);
     /// // The second half's pages; the first half is untouched.
-    /// let given = slab.release_pages(1 << 19..1 << 20);
+    /// let given = buf.release_pages(1 << 19..1 << 20);
     /// assert!(given <= 4 << 20);
-    /// assert_eq!(slab[(1 << 19) - 1], 1.0);
+    /// assert_eq!(buf[(1 << 19) - 1], 1.0);
     /// // On Linux all but the ends' pages went (a page is at most 64 KiB,
-    /// // aarch64's), and read zero; the slab is written again where it was.
+    /// // aarch64's), and read zero; the buffer is written again where it was.
     /// if cfg!(target_os = "linux") {
     ///     assert!(given >= (4 << 20) - 2 * 65536);
-    ///     assert_eq!(slab[3 << 18], 0.0);
+    ///     assert_eq!(buf[3 << 18], 0.0);
     /// }
-    /// let all = slab.len();
-    /// slab.release_pages(0..all);
-    /// slab.fill(2.0);
-    /// assert_eq!(slab.len(), 1 << 20);
+    /// let all = buf.len();
+    /// buf.release_pages(0..all);
+    /// buf.fill(2.0);
+    /// assert_eq!(buf.len(), 1 << 20);
     /// ```
     #[requires(
         le!(range.start, range.end) && le!(range.end, self.len()),
-        "the range is inside the slab"
+        "the range is inside the buffer"
     )]
     pub fn release_pages(&mut self, range: Range<usize>) -> usize {
         let part = &mut self.0[range];
         let bytes = size_of_val::<[T]>(part);
-        // SAFETY: the slab's own bytes, live, anonymous heap memory
+        // SAFETY: the buffer's own bytes, live, anonymous heap memory
         // reached through `&mut self` alone, and `T: Plain` holds zeros.
         unsafe { crate::budget::raw::release_pages(part.as_mut_ptr().cast(), bytes) }
     }

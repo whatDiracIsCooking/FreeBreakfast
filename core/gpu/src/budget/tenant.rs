@@ -2,17 +2,17 @@
 //! [`PinnedBuf`](crate::budget::PinnedBuf) or a [`DeviceBuf`](crate::budget::DeviceBuf),
 //! carved by a [`Span`] of a [`Layout`](crate::budget::Layout) over the buffer's
 //! bytes, as a lease's scratch is carved from a step's region, and handed
-//! back by dropping it, where scratch is held until the body ends. A manager's ring carves the same bytes again on
-//! every turn.
+//! back by dropping it, where scratch is live until the body ends. A
+//! manager's ring carves the same bytes again on every turn.
 //!
 //! **Each carve is recorded in the buffer, always on, and dropping the
-//! tenant clears it.** A carve that meets a live one panics, so two
-//! tenants never share a byte. A pinned tenant is the host end of a copy
+//! tenant clears it.** A carve that meets a live one panics, so no two
+//! tenants overlap. A pinned tenant is the host end of a copy
 //! and moves into the copy's `Pending`; a `Pending` dropped unsynced leaks
 //! it, so its record stays: those bytes are never carved again, and the
 //! buffer is never reached whole again, while the copy may still run.
 //!
-//! **A tenant owns a share of the allocation.** It holds the buffer's
+//! **A tenant holds the allocation by an `Arc`.** It keeps the buffer's
 //! allocation alive beside the buffer, so a leaked tenant leaks the
 //! memory, never freeing bytes a copy may use, and a buffer dropped before
 //! its tenants frees its memory with the last of them.
@@ -36,7 +36,7 @@ use crate::budget::ledger::locked;
 use crate::budget::raw::RawBuf;
 
 /// One allocation of an `Output`'s buffer and the byte ranges carved from
-/// it, shared by the buffer and its tenants.
+/// it, held by an `Arc` in the buffer and in each of its tenants.
 pub(crate) struct Tenancy {
     pub(crate) raw: RawBuf,
     carved: Mutex<CarveSet>,
@@ -103,7 +103,7 @@ impl Tenancy {
     }
 }
 
-/// A carve of `span` from `tenancy`: the pointer, the length and the share.
+/// A carve of `span` from `tenancy`: the pointer, the length and the `Arc`.
 #[track_caller]
 pub(crate) fn carve<U>(tenancy: &Arc<Tenancy>, span: &Span<U>, what: &str) -> Carve<U> {
     let (ptr, range) = tenancy.carve(span, what);
@@ -115,7 +115,7 @@ pub(crate) fn carve<U>(tenancy: &Arc<Tenancy>, span: &Span<U>, what: &str) -> Ca
     }
 }
 
-/// What both tenants hold: their elements and their share of the
+/// What both tenants hold: their elements and their `Arc` of the
 /// allocation, the record cleared on drop.
 pub(crate) struct Carve<U> {
     ptr: *mut U,
@@ -171,7 +171,7 @@ impl<U> DeviceTenant<U> {
 }
 
 // SAFETY: as `&mut [U]` moves when `U: Send`: the tenant's bytes are its
-// alone (the record), and the share of the allocation is an `Arc` of
+// alone (the record), and the allocation is held by an `Arc` of
 // `Send + Sync` parts.
 unsafe impl<U: Send> Send for PinnedTenant<U> {}
 // SAFETY: as `&mut [U]` is shared when `U: Sync`.
@@ -186,7 +186,7 @@ impl<U: Plain> Deref for PinnedTenant<U> {
     type Target = [U];
     fn deref(&self) -> &[U] {
         // SAFETY: `len` plain elements of the buffer's host memory, filled
-        // when made, kept alive by the share, and this tenant's alone while
+        // when made, kept alive by the `Arc`, and this tenant's alone while
         // it lives (the record keeps tenants apart, and the whole buffer is
         // not reached while one is recorded).
         unsafe { std::slice::from_raw_parts(self.0.ptr, self.0.len) }
@@ -203,7 +203,7 @@ impl<U: Plain> DerefMut for PinnedTenant<U> {
 // SAFETY: `len` elements of host memory, reached only through this tenant
 // (the record hands its bytes out once, and the whole buffer refuses to be
 // reached while they are recorded). One never dropped keeps its record
-// and its share, so the bytes stay valid and reached by no one for as long
+// and its `Arc`, so the bytes stay valid and reached by no one for as long
 // as the process lives.
 unsafe impl<U: Plain> HostSlice<U> for PinnedTenant<U> {
     fn as_ptr(&self) -> *const U {
@@ -223,7 +223,7 @@ unsafe impl<U: Plain> HostSliceMut<U> for PinnedTenant<U> {
 }
 
 // SAFETY: `len` elements of the buffer's device memory, kept alive by the
-// share, apart from every other live tenant (the record) and from the
+// `Arc`, apart from every other live tenant (the record) and from the
 // whole buffer, which refuses to be reached while a tenant is recorded;
 // only `as_mut_ptr`, through `&mut self`, writes it.
 unsafe impl<U> DeviceSlice<U> for DeviceTenant<U> {

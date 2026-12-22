@@ -14,7 +14,7 @@ pub(crate) enum Mem {
     Device(i32),
     /// Page-locked host memory, portable.
     Pinned,
-    /// The plain host heap, zeroed: a host-backed plan's every kind.
+    /// The plain host heap, zeroed: a host-backed plan's every column.
     Heap,
 }
 
@@ -42,7 +42,7 @@ impl RawBuf {
     /// filled with `0xFF`, so the host never reads it uninitialised.
     #[allow(
         clippy::disallowed_methods,
-        reason = "the one site of the raw allocators: a Budget's buffer, a slab or a workspace, made in budget mode (docs/memory.md, \"The budget\")"
+        reason = "the one site of the raw allocators: a Budget's buffer, a scratch pool or a workspace, made in budget mode (docs/memory.md, \"The budget\")"
     )]
     #[track_caller]
     pub(crate) fn new(mem: Mem, bytes: usize) -> RawBuf {
@@ -120,9 +120,8 @@ impl Drop for RawBuf {
     }
 }
 
-/// The bytes the budget's allocations hold, by where, and the most each
-/// place has held at once: always counted, since a run's report reads the
-/// devices' peaks ([`Ledger::device_peaks`](crate::budget::Ledger::device_peaks)).
+/// The budget's live bytes, by where, and the peak of each: always
+/// counted, since a run's report reads the devices' peaks ([`Ledger::device_peaks`](crate::budget::Ledger::device_peaks)).
 pub(crate) mod live {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -130,8 +129,8 @@ pub(crate) mod live {
     use super::Mem;
     use crate::budget::locked;
 
-    /// The bytes held and the most held at once, by where: the host (heap
-    /// slabs, pinned and host-backed buffers) under `None`, each physical
+    /// The live bytes and their peak, by where: the host (heap buffers,
+    /// pinned and host-backed buffers) under `None`, each physical
     /// device under its own. Every [`RawBuf`](super::RawBuf), and in a test
     /// build every `HeapBuf`, is counted here when made and uncounted when
     /// dropped, and every budget byte is one of theirs, so a device's count
@@ -147,52 +146,52 @@ pub(crate) mod live {
 
     pub(crate) fn made(mem: Mem, bytes: usize) {
         let mut live = locked(&LIVE);
-        let (held, peak) = live.entry(place(mem)).or_insert((0, 0));
-        *held += bytes as u64;
-        *peak = (*peak).max(*held);
+        let (now, peak) = live.entry(place(mem)).or_insert((0, 0));
+        *now += bytes as u64;
+        *peak = (*peak).max(*now);
     }
 
     /// Never panics: it runs in a drop.
     pub(crate) fn freed(mem: Mem, bytes: usize) {
         let mut live = locked(&LIVE);
-        let (held, _) = live.entry(place(mem)).or_insert((0, 0));
+        let (now, _) = live.entry(place(mem)).or_insert((0, 0));
         // A buffer is freed once, after it was counted made, so the place
         // holds at least its bytes and this never saturates.
-        *held = held.saturating_sub(bytes as u64);
+        *now = now.saturating_sub(bytes as u64);
     }
 
-    /// The most bytes the budget's buffers have held at once on the
-    /// physical device `device`, process wide.
+    /// The peak of the budget's live bytes on the physical device
+    /// `device`, process wide.
     pub(crate) fn peak_bytes(device: i32) -> u64 {
         locked(&LIVE)
             .get(&Some(device))
             .map_or(0, |&(_, peak)| peak)
     }
 
-    /// The bytes the budget's buffers hold now, process wide: on the
-    /// physical device `device`, or with `None` on the host (heap slabs,
-    /// pinned buffers and a host-backed plan's alike), for the leak cases
+    /// The budget's live bytes now, process wide: on the physical device
+    /// `device`, or with `None` on the host (heap buffers, pinned buffers
+    /// and a host-backed plan's alike), for the leak cases
     /// (`docs/testing.md`, "The steps' tests"), in a test build alone, like
     /// the fault seam. Counted as each buffer is made and dropped, so a run
     /// torn down leaves what it found, and a buffer leaked (`mem::forget`,
     /// an `Arc` cycle) stays counted. Another thread's buffers count too, so
     /// a case that reads it twice holds the card between the reads. Read by
     /// the leak cases, `fb-steps`' `tests/leak_device.rs`, whose planted
-    /// leak forgets a buffer of each kind.
+    /// leak forgets a buffer of each column.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn live_bytes(device: Option<i32>) -> u64 {
-        locked(&LIVE).get(&device).map_or(0, |&(held, _)| held)
+        locked(&LIVE).get(&device).map_or(0, |&(now, _)| now)
     }
 }
 
-/// Ask for huge pages under a fresh heap slab, before its pages are
+/// Ask for huge pages under a fresh heap buffer, before its pages are
 /// touched. On a 2×A100 VM, touching gly10's 7.3 GiB B by a write alone
 /// took 4.4 s at 4 KiB a page and 0.7 s with huge pages, by a one-off
 /// touch probe (`docs/memory.md`, "What the budget measured"). The advice
 /// holds only for a page first touched by a write: one read first is
 /// backed by the shared zero page and then taken 4 KiB at a time. Advice
-/// only: where the kernel gives none the slab is touched a small page at a
+/// only: where the kernel gives none the buffer is touched a small page at a
 /// time.
 pub(crate) fn huge_pages(ptr: *mut u8, bytes: usize) {
     // Miri cannot make the call, and the advice changes nothing a program
@@ -206,7 +205,7 @@ pub(crate) fn huge_pages(ptr: *mut u8, bytes: usize) {
         }
         let (first, len) = whole_pages(ptr, bytes, HUGE);
         if len > 0 {
-            // SAFETY: the range is whole pages inside the slab's allocation,
+            // SAFETY: the range is whole pages inside the buffer's allocation,
             // and the advice changes nothing a program can read.
             unsafe { madvise(first.cast(), len, MADV_HUGEPAGE) };
         }

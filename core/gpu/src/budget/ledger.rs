@@ -1,5 +1,5 @@
 //! The ledger: caps, counters, the `over` flag, the per-step table,
-//! [`Ledger::finish`] and, after it, the scratch slabs. The [`Budget`]
+//! [`Ledger::finish`] and, after it, the scratch pools. The [`Budget`]
 //! handle a step's `mem_budget` allocates through is `handle`'s, and the
 //! table's text `table`'s.
 
@@ -41,7 +41,7 @@ impl Column {
         }
     }
 
-    /// A scratch column's gpu and kind: a slab's, a region's, a lease's.
+    /// A scratch column's gpu and kind: a scratch pool's, a region's, a lease's.
     fn gpu_kind(self) -> (usize, Kind) {
         match self {
             Column::Device(gpu) => (gpu, Kind::Device),
@@ -89,7 +89,7 @@ impl UnitClaim {
     }
 }
 
-/// The leading units of `units` whose device bytes together `left` holds.
+/// The leading units of `units` whose device bytes together fit in `left`.
 #[debug_ensures(
     ret <= units.len() && units[..ret].iter().map(|u| u.0).sum::<u64>() <= left,
     "the units granted are the claim's, within what the cap leaves"
@@ -140,7 +140,7 @@ fn resident_ranges(claims: &[UnitClaim], step: &str, len: usize) -> Vec<Range<us
     joined
 }
 
-/// One packed slab: a device or pinned column's scratch.
+/// One packed pool: a device or pinned column's scratch.
 struct ScratchPool {
     column: Column,
     /// The declaring steps, in name order, with their declared bytes and
@@ -150,7 +150,7 @@ struct ScratchPool {
     buf: Option<RawBuf>,
 }
 
-/// One step's region of a slab, for a test or a figure.
+/// One step's region of a scratch pool, for a test or a figure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegionInfo {
     /// The declaring step.
@@ -159,14 +159,14 @@ pub struct RegionInfo {
     pub gpu: usize,
     /// Device or pinned.
     pub kind: Kind,
-    /// The region's first byte in the slab.
+    /// The region's first byte in the scratch pool.
     pub offset: u64,
     /// Its bytes, as declared and aligned.
     pub bytes: u64,
 }
 
 /// The caps, the counters, the `over` flag, the per-step table and, after
-/// finish, the scratch slabs: one per run, held by the bus.
+/// finish, the scratch pools: one per run, owned by the bus.
 pub struct Ledger {
     caps: Caps,
     backing: Backing,
@@ -182,7 +182,7 @@ pub struct Ledger {
     rows: Mutex<Vec<Row>>,
     scratch: Mutex<Vec<Row>>,
     locks: Mutex<Vec<(&'static str, LockId)>>,
-    slabs: OnceLock<Vec<ScratchPool>>,
+    pools: OnceLock<Vec<ScratchPool>>,
     workspaces: Mutex<Vec<Option<DeviceBuf<u8>>>>,
     claims: Mutex<Vec<UnitClaim>>,
     heaps: Mutex<Vec<ResidentHeap>>,
@@ -224,7 +224,7 @@ impl Ledger {
             rows: Mutex::new(Vec::new()),
             scratch: Mutex::new(Vec::new()),
             locks: Mutex::new(Vec::new()),
-            slabs: OnceLock::new(),
+            pools: OnceLock::new(),
             workspaces: Mutex::new(Vec::new()),
             claims: Mutex::new(Vec::new()),
             heaps: Mutex::new(Vec::new()),
@@ -290,8 +290,8 @@ impl Ledger {
         self.pinned[gpu].load(Ordering::Acquire)
     }
 
-    /// The budgeted heap so far: the plan's peak, what is held against the
-    /// host cap, whatever a run releases ([`Ledger::released`]).
+    /// The budgeted heap so far: the plan's peak, what is checked against
+    /// the host cap, whatever a run releases ([`Ledger::released`]).
     #[must_use]
     pub fn heap_total(&self) -> u64 {
         self.heap.load(Ordering::Acquire)
@@ -299,7 +299,7 @@ impl Ledger {
 
     /// The heap bytes `step`'s body releases: its [`Resident::ViaHost`]
     /// buffers' resident ranges ([`HeapResident::release_resident`]). The
-    /// same on a dry budget as on the run held to the same caps; zero
+    /// same on a dry budget as on the run checked against the same caps; zero
     /// while open.
     ///
     /// [`HeapResident::release_resident`]: crate::budget::HeapResident::release_resident
@@ -326,7 +326,7 @@ impl Ledger {
     /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
     /// let caps = Caps { device: vec![cap(1 << 30)], host: cap(1 << 20) };
     /// let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
-    /// let _slab = ledger.budget("a").heap::<u8>(2 << 20);
+    /// let _heap = ledger.budget("a").heap::<u8>(2 << 20);
     /// assert!(ledger.over_host());
     /// ```
     #[must_use]
@@ -337,7 +337,7 @@ impl Ledger {
     /// Run `execute`, an execute of the plan over this ledger, and keep
     /// the plain heap's peak growth during it, as the
     /// [`AllocationRecord`](crate::budget::AllocationRecord) saw it, for the
-    /// table's unbudgeted row: nothing when the binary does not install
+    /// table's unbudgeted line: nothing when the binary does not install
     /// the record. The growth is the largest rise of the heap above the
     /// least it was before that rise, so at least the largest single
     /// allocation made during the execute. Process wide, so another
@@ -379,9 +379,9 @@ impl Ledger {
     ///
     /// // A free during the execute, of a 4 MiB block made before it, does
     /// // not hide a later allocation: the growth is its rise.
-    /// let held = std::hint::black_box(vec![0u8; 4 << 20]);
+    /// let block = std::hint::black_box(vec![0u8; 4 << 20]);
     /// first.measure_execute(|| {
-    ///     drop(held);
+    ///     drop(block);
     ///     drop(std::hint::black_box(vec![0u8; 512 << 10]));
     /// });
     /// assert!(first.heap_growth().unwrap() >= 512 << 10);
@@ -426,7 +426,7 @@ impl Ledger {
 
     /// The bytes of `gpu`'s device cap finish granted the step that
     /// claimed its remainder ([`Budget::claim`]): whole units, the same on
-    /// a dry budget as on the run held to the same cap. Zero while open,
+    /// a dry budget as on the run checked against the same cap. Zero while open,
     /// or with no claim.
     #[must_use]
     pub fn remainder(&self, gpu: usize) -> u64 {
@@ -442,9 +442,9 @@ impl Ledger {
     }
 
     /// Count `bytes` against the column's cap. Whether to allocate. The
-    /// row, the counter and the flag move under the rows' lock, so a
-    /// reader holding it on another worker sees them agree.
-    #[debug_ensures(self.tallies(column), "the column's counter is its rows' sum")]
+    /// step's line, the counter and the flag move under the lines' lock, so
+    /// a reader holding it on another worker sees them agree.
+    #[debug_ensures(self.tallies(column), "the column's counter is its lines' sum")]
     fn charge(&self, step: &'static str, column: Column, bytes: u64) -> bool {
         self.assert_open(step);
         let mut rows = locked(&self.rows);
@@ -490,10 +490,10 @@ impl Ledger {
         }
     }
 
-    /// Whether `column`'s counter is what its rows charged and, once
-    /// finish has made its slabs, what it added: the column's packed
-    /// scratch and, on a gpu's device column, the handle workspace and
-    /// the remainder granted. Read under the rows' lock, which every
+    /// Whether `column`'s counter is what its lines charged and, once
+    /// finish has made its scratch pools, what it added: the column's
+    /// packed scratch and, on a gpu's device column, the handle workspace
+    /// and the remainder granted. Read under the lines' lock, which every
     /// charge holds.
     fn tallies(&self, column: Column) -> bool {
         let rows = locked(&self.rows);
@@ -501,8 +501,8 @@ impl Ledger {
             .filter(|r| r.column == column)
             .map(|r| r.bytes)
             .sum();
-        let added = self.slabs.get().map_or(0, |slabs| {
-            let packed: u64 = (slabs.iter())
+        let added = self.pools.get().map_or(0, |pools| {
+            let packed: u64 = (pools.iter())
                 .filter(|s| s.column == column)
                 .map(|s| s.packed.peak)
                 .sum();
@@ -543,20 +543,21 @@ impl Ledger {
     }
 
     /// The budget DAG's last call, over the steps `names` and, for each,
-    /// the steps it reads (`preds[i]`, indices into `names`). Packs each
-    /// gpu and kind's scratch rows by the closure and the locks the steps
-    /// declared, the managers' and the GPUs', the holders of one lock
-    /// sharing on every slab as an ordered
-    /// pair would ([`fb_core::pack::share_lock`]), adds each packed peak
-    /// and the handle workspace to its counter and makes the same check,
-    /// grants each gpu's claim ([`Budget::claim`]) the leading units its
-    /// device cap then holds, never past the cap, gives each
-    /// [`Budget::heap_resident`] buffer its resident ranges by those
-    /// grants and charges a [`Resident::Direct`] one its streamed
-    /// elements, holds the host total with the packed pinned scratch
-    /// against the host cap, and then either refuses the plan or allocates
-    /// the slabs and each gpu's workspace, fills every claim's and
-    /// resident heap buffer's handle, and logs the table at `info`.
+    /// the steps it reads (`preds[i]`, indices into `names`).
+    ///
+    /// It packs each gpu and kind's scratch by the closure and by the
+    /// locks the steps declared, the managers' and the GPUs'. The holders
+    /// of one lock overlap in every scratch pool as an ordered pair would
+    /// ([`fb_core::pack::share_lock`]). It adds each packed peak and the
+    /// handle workspace to its counter and makes the same check. It grants
+    /// each gpu's claim ([`Budget::claim`]) the leading units its device
+    /// cap then holds, never past the cap. By those grants it gives each
+    /// [`Budget::heap_resident`] buffer its resident ranges, and charges a
+    /// [`Resident::Direct`] one its streamed elements. It checks the host
+    /// total, the packed pinned scratch included, against the host cap.
+    /// Then it either refuses the plan, or allocates the scratch pools and
+    /// each gpu's workspace, fills every claim's and resident heap
+    /// buffer's handle, and logs the table at `info`.
     ///
     /// # Errors
     /// The refusal, an `Allocation` error carrying the whole table, the
@@ -564,11 +565,11 @@ impl Ledger {
     ///
     /// # Panics
     /// If called twice, if a step outside `names` declared scratch, or if
-    /// the packer placed a region past its slab.
+    /// the packer put a region past its scratch pool.
     #[debug_requires(eq!(names.len(), preds.len()), "one predecessor list per step")]
     #[debug_ensures(
         self.columns().all(|c| self.tallies(c)),
-        "every counter is its rows' sum, its packed scratch, its workspace and its grant"
+        "every counter is its lines' sum, its packed scratch, its workspace and its grant"
     )]
     #[debug_ensures(self.over() || self.within(), "an accepted plan is within every cap")]
     #[track_caller]
@@ -576,7 +577,7 @@ impl Ledger {
         let mut reach = pack::closure(preds);
         // A lock's holders, a manager's or a GPU's, never run at once: the
         // wrapper releases a step's locks only after its step-end sync, so
-        // they may share.
+        // their scratch may overlap.
         let declared = locked(&self.locks).clone();
         let mut locks: Vec<LockId> = declared.iter().map(|&(_, l)| l).collect();
         locks.sort_unstable();
@@ -588,7 +589,7 @@ impl Ledger {
             pack::share_lock(&mut reach, &holders);
         }
         let rows = locked(&self.scratch).clone();
-        let mut slabs = Vec::new();
+        let mut pools = Vec::new();
         for gpu in 0..self.gpus() {
             for (column, counter) in [
                 (Column::Device(gpu), &self.device[gpu]),
@@ -610,18 +611,18 @@ impl Ledger {
                     })
                     .collect();
                 let packed = pack::pack(&reach, &regions);
-                // Every region inside its slab, whatever the packer's
+                // Every region inside its scratch pool, whatever the packer's
                 // quality: a lease's slices rest on it.
                 for (r, &offset) in of.iter().zip(&packed.offsets) {
                     let end = offset.checked_add(r.bytes);
                     assert!(
                         end.is_some_and(|end| end <= packed.peak),
-                        "step '{}' was packed past its slab",
+                        "step '{}' was packed past its pool",
                         r.step
                     );
                 }
                 counter.fetch_add(packed.peak, Ordering::AcqRel);
-                slabs.push(ScratchPool {
+                pools.push(ScratchPool {
                     column,
                     steps: of
                         .iter()
@@ -647,7 +648,7 @@ impl Ledger {
         }
         // A resident heap buffer's ranges, by the grants just made: under
         // `Direct` it is charged its streamed elements.
-        let held: Vec<(&'static str, u64)> = {
+        let streamed: Vec<(&'static str, u64)> = {
             let claims = locked(&self.claims);
             let mut heaps = locked(&self.heaps);
             (heaps.iter_mut())
@@ -659,7 +660,7 @@ impl Ledger {
                 })
                 .collect()
         };
-        for (step, bytes) in held {
+        for (step, bytes) in streamed {
             self.charge(step, Column::Heap, bytes);
         }
         if self.over_host() {
@@ -669,11 +670,11 @@ impl Ledger {
         let refused = self.over();
         let mut workspaces = Vec::new();
         if !refused && self.backing.allocates() {
-            for slab in &mut slabs {
-                if slab.packed.peak > 0 {
-                    let peak = usize::try_from(slab.packed.peak).expect("a slab fits the host");
-                    let (gpu, kind) = slab.column.gpu_kind();
-                    slab.buf = Some(self.take(self.mem(gpu, kind), peak));
+            for pool in &mut pools {
+                if pool.packed.peak > 0 {
+                    let peak = usize::try_from(pool.packed.peak).expect("a pool fits the host");
+                    let (gpu, kind) = pool.column.gpu_kind();
+                    pool.buf = Some(self.take(self.mem(gpu, kind), peak));
                 }
             }
             for gpu in 0..self.gpus() {
@@ -686,13 +687,13 @@ impl Ledger {
         }
         // Every claim's and resident heap buffer's handle is filled, its
         // memory made on an accepted plan that allocates, and only where
-        // the handle is still held.
+        // the handle is still alive.
         let make = !refused && self.backing.allocates();
         for claim in locked(&self.claims).iter_mut() {
             let Some(cell) = claim.grant.take().and_then(|g| g.upgrade()) else {
                 continue;
             };
-            // Fits: `Budget::claim` held the units' bytes to an
+            // Fits: `Budget::claim` checked the units' bytes against an
             // allocation's.
             let bytes = claim.bytes() as usize;
             let buf = (make && bytes > 0).then(|| {
@@ -711,7 +712,7 @@ impl Ledger {
                 self.allocations.fetch_add(1, Ordering::AcqRel);
             }
         }
-        assert!(self.slabs.set(slabs).is_ok(), "finish ran twice");
+        assert!(self.pools.set(pools).is_ok(), "finish ran twice");
         *locked(&self.workspaces) = workspaces;
         if refused {
             // The caps that refused it, by name: a caller tells the host's
@@ -738,9 +739,9 @@ impl Ledger {
     #[must_use]
     pub fn regions(&self) -> Vec<RegionInfo> {
         let mut out = Vec::new();
-        for slab in self.slabs.get().map_or(&[][..], Vec::as_slice) {
-            let (gpu, kind) = slab.column.gpu_kind();
-            for &(step, bytes, offset) in &slab.steps {
+        for pool in self.pools.get().map_or(&[][..], Vec::as_slice) {
+            let (gpu, kind) = pool.column.gpu_kind();
+            for &(step, bytes, offset) in &pool.steps {
                 out.push(RegionInfo {
                     step,
                     gpu,
@@ -753,7 +754,7 @@ impl Ledger {
         out
     }
 
-    /// `step`'s lease: its region of every slab, for the length of one
+    /// `step`'s lease: its region of every scratch pool, for the length of one
     /// body. The wrapper makes it; a step is handed a reference.
     ///
     /// # Panics
@@ -761,24 +762,24 @@ impl Ledger {
     /// already holds a lease.
     #[must_use]
     pub fn lease(&self, step: &str) -> Lease<'_> {
-        let slabs = self.slabs.get().expect("a lease is made after budget mode");
+        let pools = self.pools.get().expect("a lease is made after budget mode");
         let mut regions = Vec::new();
-        for slab in slabs {
-            let Some(&(_, bytes, offset)) = slab.steps.iter().find(|(s, ..)| *s == step) else {
+        for pool in pools {
+            let Some(&(_, bytes, offset)) = pool.steps.iter().find(|(s, ..)| *s == step) else {
                 continue;
             };
             if bytes == 0 {
                 continue;
             }
-            let buf = slab
+            let buf = pool
                 .buf
                 .as_ref()
                 .expect("a lease is made on an accepted budget with real bytes");
-            let (gpu, kind) = slab.column.gpu_kind();
+            let (gpu, kind) = pool.column.gpu_kind();
             regions.push(LeaseRegion {
                 gpu,
                 kind,
-                // In range: `finish` checked every region against its slab.
+                // In range: `finish` checked every region against its pool.
                 ptr: buf.ptr.wrapping_add(offset as usize),
                 bytes: bytes as usize,
                 host: buf.is_host(),

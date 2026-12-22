@@ -83,7 +83,7 @@ writes, what it documents). The second table is what a step can exploit.
 | Placement | The host, gpu0 alone, or every GPU | `Step::placement` | A declared lock of a GPU the step does not run on is refused in budget mode |
 | Locks and streams | Which library handles it reaches, so which GPUs' locks and whether the ERI manager's; how many streams of its own per GPU | `Budget::locks` in `mem_budget`; `Step::STREAMS` | The body reaches a handle only through a guard in its `Held`; the lock of a GPU it did not declare panics at the reach |
 | Memory | Per kind, device, pinned and heap: what its `Output` owns and its scratch, each a function of the dimensions, its options and the caps | `mem_budget`, which allocates the `Output` through the `Budget` and declares scratch as one layout the body carves again | Only a `Budget` allocates; a carve past the declaration panics; the allocation record fails a body that takes 1 MiB from the plain heap; a dry budget pins the lengths |
-| Batching | Mandatory over any O(N³) or O(N⁴) tensor: the axis, the limit that picks the width, the least bytes that hold one batch ([`memory.md`](memory.md), "Batched only") | The limit, a key of the step's table; the width in `mem_budget`; the least as the step's demand on the step it calls into ("Demands and requests") | The limit a byte under the least refused; forced batches at the bar; the width and pass count the step logs |
+| Batching | Mandatory over any O(N³) or O(N⁴) tensor: the axis, the limit that picks the width, the least bytes that hold one batch ([`memory.md`](memory.md), "Batched only") | The limit, a key of the step's config table; the width in `mem_budget`; the least as the step's demand on the step it calls into ("Demands and requests") | The limit a byte under the least refused; forced batches at the bar; the width and pass count the step logs |
 | Host threads | Whether it submits to the host integrals' rayon pool; it opens no pool or thread of its own ([`programming_model.md`](programming_model.md), "CPU workers") | The `install` call in the method crate's body | The spawn lints; the run's thread count, counted exactly |
 
 ### What it can exploit
@@ -95,10 +95,10 @@ built, or declined with a reason. A blank is not an answer.
 |---|---|---|---|
 | Other steps beside it | Does it read nothing, or little, so the executor can run it during device work? Independent host work is its own step. `hessian_shell`, which reads nothing and builds beside the SCF, is the model | `Step::Reads`: the fewer it names, the earlier it is ready | The DAG's edges; the two steps' spans in `timing.json` overlapping, read once |
 | Host compute beside its own device work | Is there host work inside the step that can proceed while launches are enqueued? | The body's order: enqueue first, host work after, one wait at the end | The step's time against the sum of its parts, measured once |
-| Transfers beside compute | Can uploads, downloads or the reduce onto gpu0 overlap the next batch on a second stream? The ERI ring is the model | `Step::STREAMS` above 1, and the ring's width in the step's table | A ring of one against the default at the step's bar; the pass's time at both, measured once |
+| Transfers beside compute | Can uploads, downloads or the reduce onto gpu0 overlap the next batch on a second stream? The ERI ring is the model | `Step::STREAMS` above 1, and the ring's width in the step's config table | A ring of one against the default at the step's bar; the pass's time at both, measured once |
 | Disk beside compute | Can its files be written while downstream steps run? Declined for every step: the write stays in the step ("compute, load and write") | Nothing: no step answers otherwise | The wrapper, which writes before it releases |
 | More cards | If it runs on gpu0 alone, is that the algorithm or the first implementation? | `Step::placement`, and the reason in the step's doc comment where it is gpu0 for now | Review |
-| Lower precision | If it iterates, can early turns run in fp32, and what floor forces the switch? The mixed-precision J/K pass is the model | A key of the step's table and the switch rule in the method crate's doc comment | The mixed run against the fp64 one at the step's bar |
+| Lower precision | If it iterates, can early turns run in fp32, and what floor forces the switch? The mixed-precision J/K pass is the model | A key of the step's config table and the switch rule in the method crate's doc comment | The mixed run against the fp64 one at the step's bar |
 | An inner graph | What are the stages of its multi-GPU work? Per-GPU work is `fan_out`, one scoped thread per GPU. Work with stages (broadcast, per-GPU, reduce) is its manager's own code around a fan-out, in order on the step's task: no step's inner work is a graph of the executor, and nothing waits by corun ("The wrapper and the locks"). The fan-out's threads take no lock: the step holds them all. Heavy host work stays on the rayon pool | The `fan_out` call, in the body or its manager's | One GPU against many at the bar; the fan-out's scopes, each tagged with its GPU (`ScopeTime::gpu`) |
 
 Two rules keep the second table honest:
@@ -375,7 +375,7 @@ yet built is settled the same way.
 
 | Item | Trait | What it is | Spelled |
 |---|---|---|---|
-| `NAME` | `flow::Step` | The step's name: its node and its row of the budget table and of `timing.json` |  |
+| `NAME` | `flow::Step` | The step's name: its node, its lines of the budget table and its entry of `timing.json` |  |
 | `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease |  |
 | `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges |  |
 | `Option<S>` in `Reads` | `flow::Step` | An optional read |  |
@@ -745,7 +745,7 @@ report reads, and its table's parse, defaults,
 `Entry::requests` and its `add` into a DAG, which the closure reads:
 `plan` adds the closure's rows in
 the list's order, so the list's order is the DAG's topological order, the
-budget table's rows and the report's lines. The registry's tests hold
+budget table's lines and the report's lines. The registry's tests hold
 every step type of the sources to one row of the list and every planned
 step to its row.
 

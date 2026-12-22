@@ -8,19 +8,19 @@
 //! which this replaces by counting the allocations themselves.
 //!
 //! Each [`Budget`] call for memory a step's `Output` owns, in order: adds
-//! the bytes to the kind's atomic counter and to the step's row of the
+//! the bytes to the column's atomic counter and to the step's line of the
 //! table; checks the counter against the cap, and sets the ledger's `over`
 //! flag past it; allocates, unless the flag is set. [`Budget::scratch`] and
-//! [`Budget::locks`] only record a row. [`Ledger::finish`], the budget
-//! DAG's last node, packs each gpu and kind's scratch rows into one slab by
-//! the DAG's closure ([`fb_core::pack`]), adds each packed peak and the
-//! fixed handle workspace
-//! (`device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, grants
-//! the step that claimed it what a gpu's cap then leaves
-//! ([`Budget::claim`]), charges a [`Resident::Direct`] heap buffer its
-//! streamed elements, outside the ranges the step's claims make resident
-//! ([`Budget::heap_resident`]), and
-//! either refuses the whole plan with the table or allocates the slabs,
+//! [`Budget::locks`] only record a line.
+//!
+//! [`Ledger::finish`] is the budget DAG's last node. It packs each gpu and
+//! kind's scratch into one scratch pool by the DAG's closure
+//! ([`fb_core::pack`]). It adds each packed peak and the fixed handle
+//! workspace (`device::HANDLE_WORKSPACE_BYTES`) to its counter and checks
+//! again. It grants a gpu's claim ([`Budget::claim`]) what the cap then
+//! leaves, and charges a [`Resident::Direct`] heap buffer
+//! ([`Budget::heap_resident`]) its streamed elements. Then it either
+//! refuses the whole plan with the table, or allocates the scratch pools,
 //! the workspaces, the claims' device buffers and the resident heap
 //! buffers.
 //!
@@ -31,7 +31,7 @@
 //! let caps = Caps { device: vec![cap(1 << 30)], host: cap(1 << 30) };
 //! let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
 //!
-//! // Two steps, `b` reading `a`: their scratch may share bytes.
+//! // Two steps, `b` reading `a`: their scratch may overlap.
 //! let mut layout = Layout::new();
 //! let span = layout.span::<f64>(1024);
 //! for step in ["a", "b"] {
@@ -40,11 +40,11 @@
 //! ledger.finish(&["a", "b"], &[vec![], vec![0]]).unwrap();
 //! assert!(ledger.regions().iter().all(|r| r.offset == 0 && r.bytes == 8192));
 //!
-//! // `a`'s run is lent its region, and carves its tenant from it.
+//! // `a`'s run is lent its region, and carves its scratch from it.
 //! let lease = ledger.lease("a");
-//! let mut tenant = lease.pinned(0, span);
-//! tenant.fill(1.0);
-//! assert_eq!(tenant.len(), 1024);
+//! let mut scratch = lease.pinned(0, span);
+//! scratch.fill(1.0);
+//! assert_eq!(scratch.len(), 1024);
 //! ```
 //!
 //! No step holds a `Budget` in execute mode: its body is never given one, and
@@ -52,8 +52,8 @@
 //! module alone calls the raw `wwr-sys` allocators (`clippy.toml`'s ban). What
 //! a body takes from the plain heap is outside the budget, small host
 //! scratch by policy: the [`AllocationRecord`] a test binary installs
-//! holds it under [`RECORD_THRESHOLD`] per allocation, and the table
-//! prints an execute's peak heap growth as its unbudgeted row
+//! keeps it under [`RECORD_THRESHOLD`] per allocation, and the table
+//! prints an execute's peak heap growth as its unbudgeted line
 //! ([`Ledger::measure_execute`]).
 
 mod buffers;
@@ -84,7 +84,7 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::Result;
 
-/// What a scratch slab is aligned to, and every region inside it.
+/// What a scratch pool is aligned to, and every region inside it.
 const ALIGN: u64 = 256;
 
 /// The two kinds of step scratch.
@@ -101,7 +101,7 @@ pub enum Kind {
 pub enum Backing {
     /// Device and pinned memory through wwr.
     Real,
-    /// Everything on the plain host heap, device and pinned kinds included:
+    /// Everything on the plain host heap, device and pinned columns included:
     /// the device-free tests run their steps with it, on no gpu.
     Host,
     /// Nothing is allocated: counted and checked only, every buffer empty.
@@ -138,16 +138,16 @@ impl Backing {
     }
 }
 
-/// A cap as the config wrote it and as the plan is held to it.
+/// A cap as the config wrote it and as the plan is checked against it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cap {
     /// What the config gave; `None` for a defaulted cap.
     pub written: Option<u64>,
-    /// What the plan is held against.
+    /// What the plan is checked against.
     pub used: u64,
     /// The machine's reading it was resolved against, `None` with no
-    /// reading: what a test holds a defaulted cap's arithmetic to, since a
-    /// second reading moves with every other tenant of the card.
+    /// reading: what a test checks a defaulted cap's arithmetic against,
+    /// since a second reading moves with every other user of the card.
     pub reading: Option<u64>,
 }
 
@@ -197,7 +197,7 @@ pub(crate) fn host_margin(available: u64) -> u64 {
     (1 << 30).max(available / 20)
 }
 
-/// The caps the counters are held against.
+/// The caps the counters are checked against.
 #[derive(Clone, Debug)]
 pub struct Caps {
     /// Device memory, per gpu.

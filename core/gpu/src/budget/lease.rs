@@ -1,5 +1,5 @@
-//! A step's scratch for one body: the [`Layout`] `mem_budget` and the
-//! body share, the [`Lease`] the wrapper lends, and the scratch carved from it.
+//! A step's scratch for one body: the [`Layout`] both `mem_budget` and the
+//! body build, the [`Lease`] the wrapper lends, and the scratch carved from it.
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -59,9 +59,9 @@ impl<T> Span<T> {
     }
 }
 
-/// A step's region of one slab, laid out: the one function `mem_budget`
-/// and the body share. `mem_budget` declares [`Layout::bytes`]; the body
-/// carves the spans.
+/// A step's region of one scratch pool, laid out: the one
+/// function both `mem_budget` and the body call. `mem_budget` declares
+/// [`Layout::bytes`]; the body carves the spans.
 #[derive(Debug, Default)]
 pub struct Layout {
     bytes: usize,
@@ -77,7 +77,7 @@ impl Layout {
     /// The next slice: `len` elements of `T`, at the next 64-byte boundary.
     ///
     /// # Panics
-    /// If the layout's end passes `isize::MAX` bytes.
+    /// If the layout's end exceeds `isize::MAX` bytes.
     pub fn span<T>(&mut self, len: usize) -> Span<T> {
         let offset = self.bytes.next_multiple_of(64);
         let end = len
@@ -85,7 +85,7 @@ impl Layout {
             .and_then(|bytes| bytes.checked_add(offset))
             .filter(|&end| isize::try_from(end).is_ok());
         let Some(end) = end else {
-            panic!("a layout of {len} elements past {offset} bytes passes isize::MAX");
+            panic!("a layout of {len} elements past {offset} bytes exceeds isize::MAX");
         };
         self.bytes = end;
         Span {
@@ -102,7 +102,7 @@ impl Layout {
     }
 }
 
-/// One region of a lease: a step's bytes of one slab.
+/// One region of a lease: a step's bytes of one scratch pool.
 pub(crate) struct LeaseRegion {
     pub(crate) gpu: usize,
     pub(crate) kind: Kind,
@@ -113,7 +113,7 @@ pub(crate) struct LeaseRegion {
 }
 
 /// A step's scratch for the length of one body, `compute` or `load`, or
-/// of its `write`: its region of each slab.
+/// of its `write`: its region of each scratch pool.
 /// It borrows from the ledger, and what it carves borrows from it, so
 /// nothing carved can be stored in an `Output`, which is `'static`:
 ///
@@ -291,7 +291,7 @@ impl Lease<'_> {
     }
 }
 
-/// Scratch of a step's device region, held until the body ends.
+/// Scratch of a step's device region, live until the body ends.
 pub struct DeviceScratch<'a, T> {
     ptr: *mut T,
     len: usize,
@@ -335,7 +335,7 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceScratch<'_, T> {
     }
 }
 
-/// Scratch of a step's pinned region, held until the body ends: a
+/// Scratch of a step's pinned region, live until the body ends: a
 /// host slice, and the host end of a copy, taken by value as a
 /// [`PinnedBuf`](crate::budget::PinnedBuf) is. A copy's `Pending` dropped
 /// unsynced leaks it at no cost: its bytes stay carved, so no scratch meets them,
