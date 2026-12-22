@@ -52,6 +52,30 @@ dense script checks.
 | `[ccsd]` with `[gradient]` is the chain to `gradient` through `ccsd_lambda`, `ccsd_density`, `ccsd_response` and CCSD's `df_gradient` | [`ccsd_gradient.md`](../ccsd_gradient.md), "The decisions", "Steps", "Config" | `steps/tests/host/step_tables_host.rs::a_run_is_its_tables`; `steps/tests/host/ccsd_gradient_host.rs::waters_gradient_plans_the_whole_chain`; `steps/tests/host/ccsd_gradient_host.rs::a_gradient_load_is_ccsd_gradients`; `steps/tests/host/ccsd_lambda_host.rs::a_tolerance_that_is_not_positive_or_no_turn_is_refused`; `steps/tests/host/ccsd_response_host.rs::a_tolerance_that_is_not_positive_is_refused`; `steps/tests/device/ccsd_gradient_device.rs::the_gradient_round_trips_through_its_files`; `steps/tests/device/examples.rs::ccsd_gradient_example` |
 | The gradient is held to a committed Richardson difference of PySCF's DF-RHF + DF-CCSD energy over the same fit, at the page's bars | [`ccsd_gradient.md`](../ccsd_gradient.md), "The bars" | `steps/tests/host/ccsd_gradient_reference_host.rs::the_ccsd_gradient_references_hold_their_bars`; `steps/tests/device/ccsd_gradient_device.rs::waters_gradient_matches_the_reference`; `steps/tests/device/ccsd_gradient_device.rs::waters_gradient_with_its_core_frozen_matches_the_reference`; `steps/tests/device/ccsd_gradient_device.rs::ammoniums_gradient_matches_the_reference`; `steps/tests/device/ccsd_gradient_device.rs::carbon_monoxides_gradient_matches_the_reference` |
 
+## The DF-CCSD Hessian
+
+The rows of [`ccsd_hessian.md`](../ccsd_hessian.md), written before its
+code: each waits for the issue it names, but the equations', which the
+dense script checks.
+
+| Rule | Stated | Checked by |
+|---|---|---|
+| The Hessian is the symmetric form at U^x and t^x with the zeroth-order λ, z and W, its first-order quantities, parts and stacks the page's formulas, at its bars | [`ccsd_hessian.md`](../ccsd_hessian.md), "The decisions", "The equations", "The bars", "What the equations were checked against" | `steps/tests/data/ccsd_hessian_dense.py::case` |
+| The derivative three-index integrals `r^x` are fitted with the fit's response on every MO block for a run of atoms, `EriManager`'s | [`ccsd_hessian.md`](../ccsd_hessian.md), "The first-order quantities", "Steps" | **unenforced** (not built: #4902) |
+| The first-order dress takes a first-order B on every block and a first-order t1, with the first-order dressed Fock matrix | [`ccsd_hessian.md`](../ccsd_hessian.md), "The first-order quantities", "Steps" | **unenforced** (not built: #4903) |
+| ξ^x is Ω's tangent in its integrals at fixed t, the undressed ov block first order too | [`ccsd_hessian.md`](../ccsd_hessian.md), "The first-order quantities" | **unenforced** (not built: #4904) |
+| The first-order densities are formed by occupied block, the tangent in t and Γ3[X] returned apart, the ladder's part by row block | [`ccsd_hessian.md`](../ccsd_hessian.md), "The first-order quantities", "The Hessian" | **unenforced** (not built: #4905, #4908) |
+| ζ^x = L_tt t^x is the Λ residual's tangent in t at fixed λ, symmetric at any t and λ | [`ccsd_hessian.md`](../ccsd_hessian.md), "The first-order quantities" | **unenforced** (not built: #4906, #4909) |
+| `A t^x = −ξ^x` is solved by Jacobi with DIIS a column over EOM's right sigma to `[ccsd_hessian_amplitudes] tolerance`, `MaxIterationsExceeded` naming the column | [`ccsd_hessian.md`](../ccsd_hessian.md), "The decisions", "The first-order quantities", "Config" | **unenforced** (not built: #4910, #4911) |
+| `df_hessian` over CCSD is the explicit pass at the store `−½ Γ3_rel` with no cross term, and `one_electron_hessian` over CCSD the blanket impl | [`ccsd_hessian.md`](../ccsd_hessian.md), "The decisions", "The Hessian", "Steps" | **unenforced** (not built: #4907) |
+| The cross term enters once, through the store `S^(x) = Γ3^(x) + ½ Γ3_rel[β^x]` in `K + Kᵀ`, and each part is symmetric alone | [`ccsd_hessian.md`](../ccsd_hessian.md), "The decisions", "The Hessian" | **unenforced** (not built: #4912, #4914) |
+| t^x of every perturbation is held on the host, charged and refused past the host cap naming it, and nothing of `3 n_atom × n_aux n_mo²` is held | [`ccsd_hessian.md`](../ccsd_hessian.md), "The decisions", "What it holds" | **unenforced** (not built: #4911, #4912) |
+| The quadratic term `t^x·L_tt·t^y` is formed after the last batch from the kept t^x | [`ccsd_hessian.md`](../ccsd_hessian.md), "The Hessian", "Steps" | **unenforced** (not built: #4913) |
+| `ccsd_hessian_response` forms every term with U as traces of `n_mo²` stacks | [`ccsd_hessian.md`](../ccsd_hessian.md), "The Hessian", "Steps", "What it holds" | **unenforced** (not built: #4914) |
+| `[ccsd]` with `[hessian]` is the chain to `hessian` through `ccsd_hessian_amplitudes` and `ccsd_hessian_response`, requesting the CPHF at 1e-10, `[ccsd_hessian]` and a `moment_derivatives` other than 1 refused | [`ccsd_hessian.md`](../ccsd_hessian.md), "Steps", "Config" | **unenforced** (not built: #4915) |
+| The device Hessian, its frequencies, asymmetry and sum over atoms are held to the generated references at the page's bars | [`ccsd_hessian.md`](../ccsd_hessian.md), "The bars" | **unenforced** (not built: #4901, #4915) |
+| The dipole derivative takes the three field components as perturbations of the last batch, their t^F solved and kept | [`ccsd_hessian.md`](../ccsd_hessian.md), "The dipole derivative", "The bars" | **unenforced** (not built: #4916) |
+
 ## EOM-CCSD
 
 The rows of [`eom_ccsd.md`](../eom_ccsd.md), written before its code: each
