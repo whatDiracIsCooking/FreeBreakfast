@@ -259,3 +259,77 @@ on this card; the folded `trans_rdm3` at CAS(12,12), 7 258 ms when #4235
 landed, is 4 156 ms. Against the two-hop build (`f56c23685`, the table
 above), `rdm3` at CAS(12,12) goes 42 277 to 19 798 ms declared none and
 `trans_rdm3` 13 548 to 7 623 ms.
+
+**The uniform perturber space against the state-specific one** (#4687),
+2026-12-22, on the workstation's RTX 3080 (10 GiB, CUDA 13.0, driver
+580.126.20, the display holding 0.65 to 0.73 GiB), the card's lock held,
+the release binary at 24a5ce5ee with the uniform solve's `stack`,
+`solve` and `walk` scopes, `sync_stages = true`. Each column is one run
+of `free-breakfast config.toml`, `perturbers` its one change:
+
+- **PSB3**: `examples/qd_nevpt2_uniform.toml` with `output` and
+  `sync_stages` set, `perturbers = "state_specific"` then `"uniform"`,
+  each run its own SCF and SA(3)-CASSCF(6,6).
+- **L-RSB**: the dynamics target's geometry (Gruber 2022 SI, S1 trans),
+  C24H36N+, cc-pVDZ (530 AOs) / cc-pVDZ-JKFIT (2578), SA(3)-CASSCF(12,12)
+  over the π space, every electron correlated, `device_cap_mib = 8704`,
+  `[eri] mem_per_gpu = 536870912`. The state-specific run loads the SCF
+  and starts the CASSCF (`conv_tol_grad` 1e-7) from an SA(2) run's
+  orbitals and CI with a third random singlet column, 6 macro
+  iterations in 338 s; the uniform run loads both from its output.
+
+**The first plan is refused.** At the default `[eri]` (2 GiB batches)
+the uniform plan declares 8.78 GiB on gpu0, all of B streamed: 1.13 GiB
+of `Output`s, `nevpt2`'s 7.53 GiB scratch and the 128 MiB BLAS
+workspace, over the 8.67 GiB the cap leaves on the card (`memory
+budget: REFUSED`, `--budget-only`); the state-specific plan, 4.11 GiB
+of scratch, keeps every row of B resident under the same cap. A 512 MiB
+ERI buffer admits it at 8.28 GiB.
+
+Each time is the stage's total in ms, its `timing.json` row; a ratio
+is the uniform's over the state-specific run's:
+
+| Stage | PSB3 SS | uniform | ratio | L-RSB SS | uniform | ratio |
+|---|---|---|---|---|---|---|
+| `integrals` | 22.9 | 23.2 | 1.01 | 5 735 | 5 771 | 1.01 |
+| `root`: each root's RDMs, `fock`, `mo blocks` | 13.2 | 13.1 | 0.99 | 33 478 | 33 617 | 1.00 |
+| `transition rdms`: SS 3 `trans_rdm3` and the reversal; uniform 6 `trans_rdm3_f3` | 1.6 | 3.7 | 2.40 | 12 516 | 60 121 | 4.80 |
+| SS `diagonal` and `transition walks`; uniform `uniform` | 333.8 | 470.4 | 1.41 | 107 871 | 89 584 | 0.83 |
+| of which `stack`, the pairs' intermediates | | 21.8 | | | 376 | |
+| of which `solve`, the pencil at n d and every root's T | | 88.9 | | | 12 470 | |
+| of which `walk`, the classes but Sijrs | | 346.1 | | | 59 087 | |
+| of which Sijrs's SC walk (its `slab`) | | 1.3 | | | 17 068 | |
+| **The step's `run`** | **398.6** | **511.9** | **1.28** | **163 755** | **189 097** | **1.15** |
+| `nevpt2`'s device scratch, MiB | 106 | 309 | 2.91 | 4 209 | 7 711 | 1.83 |
+| `nevpt2`'s pinned scratch, MiB | 46 | 200 | 4.31 | 2 017 | 3 041 | 1.51 |
+| Device peak; declared, MiB | 1 660; 562 | 1 862; 765 | | 6 114; 4 987 | 9 522; 8 479 | |
+
+The peak is `nvidia-smi`'s used memory, sampled every 100 ms, the
+display's share in it; it is the declaration plus the display and 392
+to 394 MiB of context at L-RSB. At L-RSB the uniform run is 25.3 s
+longer and declares 3.42 GiB more device scratch:
+
+- **`transition rdms`, +47.6 s, 188 % of the extra time**: six ordered
+  `trans_rdm3_f3` at 10.0 s each, where the state-specific path makes a
+  pair's three without the f3s and reverses them for (J, I). A lever:
+  one pass a pair for both orders, sharing its gathers.
+- **The uniform solve, −18.3 s**: one walk of each class for every root
+  replaces the diagonal's and the pairs' walks; its pencil at n d =
+  5 184 (Sr and Si, d = n_act³) is 12.5 s. No lever: it is the
+  cheaper of the two.
+- **The solve's scratch, about 3.0 GiB of the 3.42**: about fifteen
+  (n d)², 0.20 GiB each at n d = 5 184, the pencil's seven, the stacked
+  S, A and B, every root's T and syevd's work, the declaration that
+  sets the refusal above. The pairs' RDMs are the rest, n (n − 1)
+  (n_act² + n_act⁴ + 3 n_act⁶), 0.40 GiB. A lever: the solve's matrices
+  over the stacked ones' storage. The pairs' RDMs, 12 % of the
+  extra, need no lever of their own: each is read by every class's
+  stack, and 0.40 GiB is 5 % of the plan.
+- **The pinned end, +1.0 GiB**: the uniform host end at `WALK_BYTES`'
+  cap. No lever: the host's cap is 111 GiB and the end is bounded.
+
+The QD energies (Eh), state-specific then uniform: PSB3 −248.9245685,
+−248.8756963, −248.7441227 and −248.9247109, −248.8758002,
+−248.7442687; L-RSB −987.6125300, −987.5358140, −987.4983089 and
+−987.6134833, −987.5361285, −987.4982823, Sr's and Si's cut modes 12
+and 36 a root.

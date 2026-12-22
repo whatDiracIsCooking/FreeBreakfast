@@ -353,6 +353,14 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   (`pc::uniform_scratch`, about ten (n d)² for d at most n_act³, each
   kind capped at `WALK_BYTES` but never under a batch of one), all
   declared in `mem_budget`'s layout.
+- **What it costs** ([`measured/nevpt2.md`](measured/nevpt2.md), the
+  uniform space's entry, on one RTX 3080, by stage): the step's run
+  1.28× the state-specific one at PSB3's CAS(6,6) SA-3 and 1.15× at
+  L-RSB's CAS(12,12) SA-3, its device scratch 2.91× and 1.83×. At
+  L-RSB the six `trans_rdm3_f3` are 4.8× the state-specific pairs' RDMs,
+  the one walk a class 0.83× the walks it replaces, and the solve's
+  scratch, about fifteen (n d)², refuses the plan at a 2 GiB ERI buffer
+  under an 8.5 GiB cap; a 512 MiB buffer admits it.
 - **Its poles.** A mode with a round-off numerator (one built on another
   root may sit on a pole) is skipped by the pole check and in C.
 - **It is the energy alone.** `perturbers = "uniform"` needs `contraction
@@ -553,7 +561,11 @@ each a `Scope::end` over gpu0's stream, `rdms` (`rdm12`, then dm2 and
 `mo blocks` (the MO blocks, h2e and the `h1e_v_sr` contraction) and,
 state-specific, `classes`; under `couplings` the `diagonal` and the
 `pairs`, a pair's `transition rdms` and `transition walks`; and PC's
-`solve` of each class under the walk that calls it
+`solve` of each class under the walk that calls it. With `perturbers =
+"uniform"`, under `couplings` every ordered pair's `transition rdms`
+and the `uniform` solve, a class's `stack` (each pair's intermediates
+into the stacked S, A, B and S₁), `solve` (the stacked pencil, every
+root's T and t1) and `walk`
 (`steps/tests/device/nevpt2_scopes_device.rs` keeps them).
 
 ## What the derivative milestones read

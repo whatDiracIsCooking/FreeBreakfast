@@ -2351,6 +2351,7 @@ where
     // `roots × big × n1`, its slab N the stack over M of S₁^(M,N).
     let at = |x: usize, y: usize| Block::of(&[big, big], &[x * d, y * d], &[d, d]);
     let whole = Block::whole(&[d, d]);
+    let stage = scope!(info, "stack");
     for a in 0..roots {
         for b in 0..roots {
             let pair = pairs[a * roots + b];
@@ -2397,6 +2398,8 @@ where
         }
     }
 
+    stage.end([on])?;
+
     // One solve a span, every root's T and t1 against it, then the walk.
     let spans: Vec<(usize, usize)> = if block {
         (0..roots).map(|j| (j, j + 1)).collect()
@@ -2418,6 +2421,7 @@ where
             host_info: &mut *host_info,
         };
         let sub = Block::of(&[big, big], &[s0 * d, s0 * d], &[dim, dim]);
+        let stage = scope!(info, "solve");
         let solved = walk
             .pencil(class, (&s_all, &a_all, &sub), dim, floor, &mut region, info)
             .map_err(of_span)?;
@@ -2450,6 +2454,8 @@ where
                 }
             }
         }
+        stage.end([on])?;
+        let stage = scope!(info, "walk");
         let lambdas: Vec<Vec<f64>> = (0..roots)
             .map(|k| solved.lambda.iter().map(|w| w - e[k]).collect())
             .collect();
@@ -2541,6 +2547,7 @@ where
             })?;
             b0 = b1;
         }
+        stage.end([on])?;
         for ket in s0..s1g {
             poles[ket]
                 .check(class, dim)
