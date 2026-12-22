@@ -985,7 +985,7 @@ impl Tenants<'_> {
     /// passes are over every GPU with the GPU guards and the manager's in
     /// `held`, everything else on gpu0's stream and the host. Its scopes,
     /// under the caller's, are its pieces in order: `to MO`, `jk
-    /// derivative`, `b derivative` and `g of tau` (stages over gpu0's
+    /// derivative`, `b`, `b derivative` and `g of tau` (stages over gpu0's
     /// stream, each holding its manager calls' rows), `reads`, then the
     /// host's `assembly` and a coordinate's `sigma`. `g of tau` is
     /// `⌈3 s / k⌉` [`EriManager::build_jk`] passes for the run's `s` atoms,
@@ -1187,7 +1187,7 @@ impl Tenants<'_> {
 
         // 3. B over (C, C_act), Y = B_aa Γ, and the fitted derivative:
         // A^x = B^xᵀ Y + Bᵀ Y^x and (tu|vw)^x's half B^x_aaᵀ B_aa.
-        let stage = scope!("b derivative");
+        let stage = scope!("b");
         {
             let mut host = crate::home(h_b, "transform's");
             manager.transform(dims, bases.0, held, (c, m), (c_act, a), &mut host)?;
@@ -1199,6 +1199,8 @@ impl Tenants<'_> {
                 OP_N, OP_N, qi, a2i, a2i, 1.0, &b_aa, qi, &gamma2, a2i, 0.0, y, qi,
             )?;
         }
+        stage.end([held.gpu(GPU0).stream()])?;
+        let stage = scope!("b derivative");
         let block = q * m * a;
         manager.transform_derivative(
             dims,
