@@ -1,5 +1,5 @@
 //! The layouts: the ERI buffer and its staging during the build and
-//! during a J/K pass, the build's scratch, the pair batches and each
+//! during a J/K call, the build's scratch, the pair batches and each
 //! GPU's share.
 
 use std::ops::Range;
@@ -134,7 +134,7 @@ pub(crate) fn build_slot(
     })
 }
 
-/// What a J/K pass's layout is sized by: each density's matrix, in
+/// What a J/K call's layout is sized by: each density's matrix, in
 /// doubles, copied to a GPU past gpu0; the most columns a density's
 /// half-transform of an aux row has, `n_ao` from D; the shared right
 /// factor's columns, 0 with none; and the sums.
@@ -228,7 +228,7 @@ pub(crate) fn bd_cols(
         .unwrap_or(0)
 }
 
-/// The ERI buffer and its staging during a J/K pass, at an aux batch width
+/// The ERI buffer and its staging during a J/K call, at an aux batch width
 /// of `w` rows and a ring of `depth`.
 pub(crate) struct JkLayout {
     pub(crate) r: Regions,

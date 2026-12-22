@@ -36,7 +36,7 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The ERI buffer and its staging during a fitted derivative transform, at
 /// aux batches of `rows` rows of B, between blocks of `n_left` and
-/// `n_right` orbitals: the gather weights (the J/K pass's first region,
+/// `n_right` orbitals: the gather weights (the J/K call's first region,
 /// written by the build), the gather tables, a batch's packed rows and its
 /// squares, its half-transform `B_Q C_left`; the fitted block
 /// `c = L⁻ᵀ B_lr` (`n_aux × n_right n_left`); a GPU's copies of the two
@@ -301,9 +301,9 @@ impl EriManager {
     ///
     /// 1. **The fitted block, every GPU.** Each GPU's pass over its share
     ///    of B's rows, its resident rows where they lie (made whole there
-    ///    first on several GPUs if no J/K pass has: "The host copy", on
+    ///    first on several GPUs if no J/K call has: "The host copy", on
     ///    [`EriManager`]) and the rest from the host copy, through the J/K
-    ///    pass's gather: `C_leftᵀ B_Q C_right` into its rows of c, the rest
+    ///    call's gather: `C_leftᵀ B_Q C_right` into its rows of c, the rest
     ///    zero; summed onto gpu0 on the host in GPU order, then
     ///    `c = L⁻ᵀ c` on gpu0. The two blocks cross from gpu0 through the
     ///    host first.
@@ -432,7 +432,7 @@ impl EriManager {
         self.b.fill(&mut state)?;
         let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
-        // Every GPU's share of B's rows, the J/K pass's, whose first rows
+        // Every GPU's share of B's rows, the J/K call's, whose first rows
         // are its resident ones, whole on it once filled; the rest are in
         // the host copy.
         let shares: Vec<(Range<usize>, usize)> = (0..n_gpus)

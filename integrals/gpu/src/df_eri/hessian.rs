@@ -523,7 +523,7 @@ impl EriManager {
     ///    independent, so every GPU takes its run of them, building against
     ///    its own L, with the factors and `M¹` crossing from gpu0 through
     ///    the host on several GPUs. Every GPU's Gram matrix and t are summed
-    ///    onto gpu0 (as a J/K pass's sums are), Coulomb's Gram matrix is
+    ///    onto gpu0 (as a J/K call's sums are), Coulomb's Gram matrix is
     ///    formed there, and both come down. With `into.localized` the
     ///    factors are `C U` and each batch first rotates its columns of the
     ///    store and gathers its rows ([`Localized`]); the walk's `X` and

@@ -1,11 +1,11 @@
 //! The response products from the MO store: `G = J − ½ K` of a response
 //! density, only the blocks the DF-RHF Hessian's CPHF reads, contracted
 //! from the store's blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)`
-//! ([`EriManager::mo_store`]) in place of a J/K pass over AO B
+//! ([`EriManager::mo_store`]) in place of a J/K call over AO B
 //! (`docs/hessian.md`, "The CPHF's product from the MO store"). Each GPU
 //! takes an equal run of the aux rows, streamed from the host a batch at a
 //! time through the manager's ERI buffer and staging; the columns cross
-//! from gpu0 and the fragments are summed onto it as a J/K pass's are.
+//! from gpu0 and the fragments are summed onto it as a J/K call's are.
 //! The rotation's product has an fp32 form, the CPHF's early sweeps'
 //! ([`EriManager::mo_rotation_product`]).
 
@@ -42,7 +42,7 @@ pub(super) enum Kind {
 /// the rotation's fp32 form, whose blocks are cast as they are staged,
 /// its columns cast once a call, and whose batch's two-electron sum is
 /// folded into the fp64 fragment, so an `f32` sum spans one aux batch, as
-/// the fp32 J/K pass's does ([`EriManager::build_jk`]).
+/// the fp32 J/K call's does ([`EriManager::build_jk`]).
 trait Precision: Blas + Plain {
     /// Whether the batch's sums are `f32`, folded into the fragment.
     const FP32: bool;
@@ -293,7 +293,7 @@ impl EriManager {
     /// to squares and `(ab|Q)`'s packed rows laid as columns of the upper
     /// triangle on the host, mirrored on the GPU; the columns cross from
     /// gpu0 and the fragments are summed onto it, gpu0's starting at the
-    /// diagonal's product, as a J/K pass's are ([`Self::build_jk`]). Its
+    /// diagonal's product, as a J/K call's are ([`Self::build_jk`]). Its
     /// batch cuts and GPU count move only rounding. The locks are the
     /// caller's, as for [`Self::build_jk`].
     ///

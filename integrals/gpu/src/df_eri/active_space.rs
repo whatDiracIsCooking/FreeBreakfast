@@ -1,7 +1,7 @@
 //! The active-space integrals over density fitting:
 //! [`EriManager::active_space`], what a CASCI diagonalizes over and a
 //! CASSCF rebuilds each macro iteration, from the manager's own passes, a
-//! J/K pass ([`EriManager::build_jk`]) and the orbital-block transform
+//! J/K call ([`EriManager::build_jk`]) and the orbital-block transform
 //! ([`EriManager::transform`]), and gemms on gpu0. The port of the
 //! density-fitted overload of `cpp-final:src/integrals/active_space`
 //! (`casscf_integrals`), its quantities in its layouts.
@@ -214,10 +214,10 @@ impl EriManager {
     ///
     /// | Quantity | From |
     /// |---|---|
-    /// | `G = 2 J[P] − K[P]` | one J/K pass of the core's factor ([`Density::Occupied`], `D = 2P`, at `J − K/2`); none for `n_core = 0` |
+    /// | `G = 2 J[P] − K[P]` | one J/K call of the core's factor ([`Density::Occupied`], `D = 2P`, at `J − K/2`); none for `n_core = 0` |
     /// | `E_core = E_nuc + 2 tr(P h) + tr(P G)` | `Σ_mi (C_core)_mi ((2h + G) C_core)_mi`, a gemm and a gemv, read on the host |
     /// | h_eff | `C_actᵀ (h + G) C_act`, two gemms |
-    /// | ppaa | one J/K pass of every pair's density `D_uv = (C_u C_vᵀ + C_v C_uᵀ) / 2`, `u <= v`, J alone; `Cᵀ J[D_uv] C` into blocks `(u, v)` and `(v, u)`, two gemms a pair |
+    /// | ppaa | one J/K call of every pair's density `D_uv = (C_u C_vᵀ + C_v C_uᵀ) / 2`, `u <= v`, J alone; `Cᵀ J[D_uv] C` into blocks `(u, v)` and `(v, u)`, two gemms a pair |
     /// | `L_Q,up = (C_actᵀ B_Q C)_up` | the orbital-block transform into the host's `slab`, uploaded to gpu0 |
     /// | papa | block `(u, v)` `L_uᵀ L_v`, one strided-batched gemm over `u` a `v` |
     /// | (tu\|vw) | `γᵀ γ`, one gemm over `γ_Q,(u, t) = L_Q,t,n_core+u`, L's active columns |

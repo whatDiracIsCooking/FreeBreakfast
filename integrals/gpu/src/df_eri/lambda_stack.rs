@@ -32,7 +32,7 @@ const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The ERI buffer and its staging during the call, at aux batches of at
-/// most `rows` rows: the gather weights (the J/K pass's first region,
+/// most `rows` rows: the gather weights (the J/K call's first region,
 /// written by the build), the gather tables, one batch's packed rows, its
 /// squares, its rows of the caller's slab, their half-transform by the
 /// stack `B_Q F`, the GPU's Λ for every factor, and a GPU's copy of the
@@ -167,17 +167,17 @@ impl EriManager {
     ///
     /// # The pass
     ///
-    /// Every GPU takes its share of B's rows, the J/K pass's, in aux
+    /// Every GPU takes its share of B's rows, the J/K call's, in aux
     /// batches of as many rows as the ERI buffer and its staging hold
     /// beside the stack and its Λ, never past [`Self::jk_width`]. One room
     /// on each GPU: a batch's copies wait for the compute before it.
     ///
     /// 0. **The stack crosses through the host**, on several GPUs: it is
     ///    downloaded from gpu0 behind the caller's work and its one host
-    ///    end uploaded to every other GPU, as a J/K pass's densities are.
+    ///    end uploaded to every other GPU, as a J/K call's densities are.
     ///    Each GPU's Λ is zeroed.
     /// 1. **The gather.** A batch's packed rows are spread into squares
-    ///    `B_Q` by the J/K pass's gather on the GPU's first ring stream:
+    ///    `B_Q` by the J/K call's gather on the GPU's first ring stream:
     ///    its rows resident on that GPU ([`Self::resident_rows`], the first
     ///    of its share, made whole there first on several GPUs if no
     ///    reader has, "The host copy", on [`EriManager`]) where they lie,
@@ -298,7 +298,7 @@ impl EriManager {
             broadcast(&mut state, &stack, &device, &host)?;
         }
 
-        // Every GPU's share of B's rows, the J/K pass's, whose first rows
+        // Every GPU's share of B's rows, the J/K call's, whose first rows
         // are its resident ones; the rest are in the host copy.
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
         {

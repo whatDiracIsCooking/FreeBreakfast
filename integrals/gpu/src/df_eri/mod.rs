@@ -8,7 +8,7 @@
 //!
 //! The spec is on the items' pages, each with its figures
 //! (`figures/eri_*.svg`): what the manager holds and how it is sized on
-//! [`EriManager`], B's build on [`EriManager::build`], a J/K pass on
+//! [`EriManager`], B's build on [`EriManager::build`], a J/K call on
 //! [`EriManager::build_jk`]. The model's contract is
 //! `docs/programming_model.md`, "The EriManager"; the streams' and events'
 //! rules are `docs/gpu_layer.md`, "The runtime".
@@ -101,7 +101,7 @@
 //!   (`docs/hessian.md`, "The kept exchange").
 //! - [`EriManager::active_space`]: the active-space integrals of a set of
 //!   orbitals, E_core, h_eff, (tu|vw), ppaa and papa
-//!   ([`ActiveSpaceInto`]), from a J/K pass of the core, one of the
+//!   ([`ActiveSpaceInto`]), from a J/K call of the core, one of the
 //!   active pairs' densities and the transform, with
 //!   [`EriManager::active_space_least`], [`EriManager::active_space_fits`]
 //!   and [`EriManager::active_space_scratch`] the plan's questions.
@@ -194,7 +194,7 @@ pub use active_space::{ActiveSpaceInto, ActiveSpaceScratch};
 pub use cubic::CubicInto;
 pub use dims::{ClassDim, EriDims, for_each_pair};
 // The conventional ERI's pass crosses its vectors and sums its fragments as
-// a J/K pass does (`crate::conventional`).
+// a J/K call does (`crate::conventional`).
 pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, Store};
 pub use hessian::{CrossSide, HessianInto, Localized};
@@ -228,7 +228,7 @@ pub static DROP_THE_FIT_EVENT: std::sync::atomic::AtomicBool =
 /// placeholder for a measured value.
 pub const DEFAULT_MEM_PER_GPU: u64 = 2 << 30;
 
-/// The most one pinned buffer of a J/K pass's ring holds: a batch of a
+/// The most one pinned buffer of a J/K call's ring holds: a batch of a
 /// slab's rows on its way up. Page-locking costs about 0.9 s per GiB, and the
 /// ring page-locks one for each buffer of its depth.
 pub(crate) const PASS_STAGING_BYTES: usize = 128 << 20;
@@ -241,7 +241,7 @@ pub(crate) const BUILD_STAGING_BYTES: usize = 64 << 20;
 pub(crate) const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 pub(crate) const CELL_FIELDS: usize = FB_THREE_CENTER_PACKED_CELL_FIELDS as usize;
 
-/// A density a J/K pass contracts, on gpu0.
+/// A density a J/K call contracts, on gpu0.
 #[derive(Clone, Copy)]
 pub enum Density<'a> {
     /// D itself, `n_ao × n_ao`, symmetric.
@@ -261,7 +261,7 @@ pub enum Density<'a> {
     Shared(Part<'a, f64>, Part<'a, f64>, usize),
 }
 
-/// One matrix a J/K pass leaves, a weighted sum of the J and K of its
+/// One matrix a J/K call leaves, a weighted sum of the J and K of its
 /// densities,
 ///
 /// ```text

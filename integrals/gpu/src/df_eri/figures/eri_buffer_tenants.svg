@@ -1,5 +1,5 @@
 <figure class="fb-fig">
-<svg viewBox="0 0 720 388" role="img" aria-label="The tenants of one GPU's ERI buffer and of its pinned staging, at a ring of two. During eri's run each ring buffer holds its cells and its pair batch on the device, and the fitted batch and the cells of each aux momentum in pinned memory. During a J/K pass the device holds the gather weights, a copy of each density, the J and K fragments, one aux batch's work, gamma, and per ring buffer the gather tables, the packed rows and the gathered squares; pinned memory holds the host ends of D, J and K and per ring buffer the tables and the packed rows.">
+<svg viewBox="0 0 720 388" role="img" aria-label="The tenants of one GPU's ERI buffer and of its pinned staging, at a ring of two. During eri's run each ring buffer holds its cells and its pair batch on the device, and the fitted batch and the cells of each aux momentum in pinned memory. During a J/K call the device holds the gather weights, a copy of each density, the J and K fragments, one aux batch's work, gamma, and per ring buffer the gather tables, the packed rows and the gathered squares; pinned memory holds the host ends of D, J and K and per ring buffer the tables and the packed rows.">
 <style>.fb-fig{margin:1.2em 0}.fb-fig svg{display:block;width:100%;max-width:780px;height:auto}.fb-fig figcaption{font-size:.875em;opacity:.8;max-width:780px}.fb-fig text{font-family:"Fira Sans",Arial,Helvetica,sans-serif;font-size:12px;fill:currentColor}.fb-fig .t{font-weight:600}.fb-fig .sm{font-size:11px}.fb-fig .mt{fill-opacity:.65}.fb-fig .at{fill:var(--link-color,#3873ad)}.fb-fig .ln{stroke:currentColor;fill:none;stroke-width:1.3}.fb-fig .ml{stroke:currentColor;stroke-opacity:.45;fill:none;stroke-width:1}.fb-fig .al{stroke:var(--link-color,#3873ad);fill:none;stroke-width:1.6}.fb-fig .box{fill:var(--code-block-background-color,#f5f5f5);stroke:currentColor;stroke-width:1.2}.fb-fig .row{fill:currentColor;fill-opacity:.1;stroke:currentColor;stroke-width:1}.fb-fig .ab{fill:var(--link-color,#3873ad);fill-opacity:.18;stroke:var(--link-color,#3873ad);stroke-width:1.5}.fb-fig .ah{fill:var(--link-color,#3873ad)}.fb-fig .fh{fill:currentColor}</style>
 <text class="t" x="10" y="18">During eri's run: the build's ring</text>
 <text class="sm mt" x="10" y="52">ERI buffer</text>
@@ -25,7 +25,7 @@
 <text class="sm" x="250" y="136" text-anchor="middle">ring buffer 0</text>
 <text class="sm" x="550" y="136" text-anchor="middle">ring buffer 1</text>
 <line class="ml" x1="10" y1="154" x2="710" y2="154" stroke-dasharray="5 4"/>
-<text class="t" x="10" y="178">During a J/K pass: the same bytes, carved again</text>
+<text class="t" x="10" y="178">During a J/K call: the same bytes, carved again</text>
 <text class="sm mt" x="10" y="212">ERI buffer</text>
 <rect class="box" x="100" y="194" width="62" height="30"/>
 <text class="sm" x="131" y="213" text-anchor="middle">weights</text>

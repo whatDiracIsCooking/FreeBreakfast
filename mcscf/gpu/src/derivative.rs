@@ -33,7 +33,7 @@
 //! | `F^I^x = Cᵀ (h^x + J^x[D_c] − ½ K^x[D_c]) C` | [`EriManager::jk_derivative`] at `(C_core, None)` |
 //! | `F^A^x = Cᵀ (J^x[D_a] − ½ K^x[D_a]) C` | [`EriManager::jk_derivative_and_transform`] at `(C_act, ½ C_act γ)`, the next row's transform on its walk |
 //! | `A^x_pt = Σ_uvw (pu\|vw)^x Γ_tuvw`, `(tu\|vw)^x` | the fitted derivative transform over (C, C_act) ([`EriManager::transform_derivative`]'s, on the last row's walk), in its half gauge `(pq\|rs)^x = B^xᵀ B + Bᵀ B^x`, against B over (C, C_act) ([`EriManager::transform`]) and `Y = B_aa Γ` by gemms on gpu0 |
-//! | `F^I[τ] = τ F^I + F^I τ + Cᵀ G[dD_c] C`, F^A\[τ\] alike | [`EriManager::build_jk`] passes over the run's coordinates a block at a time, the widest block whose pass [`EriManager::pass_width`] holds, each coordinate's two densities `dD_c = L_c C_occᵀ + C_occ L_cᵀ`, `L_c = [2 C τ_core, 0]`, and dD_a, `L_a = [0, C τ_act γ]`, `G = J − ½ K` |
+//! | `F^I[τ] = τ F^I + F^I τ + Cᵀ G[dD_c] C`, F^A\[τ\] alike | [`EriManager::build_jk`] calls over the run's coordinates a block at a time, the widest block whose call [`EriManager::pass_width`] holds, each coordinate's two densities `dD_c = L_c C_occᵀ + C_occ L_cᵀ`, `L_c = [2 C τ_core, 0]`, and dD_a, `L_a = [0, C τ_act γ]`, `G = J − ½ K` |
 //! | `A[τ] = τ Q + Σ_avw (pa\|vw) R1 + 2 Σ_uaw (pu\|aw) R2` | the host, from ppaa and papa: `Q = F_act − F^I_act γ`, `R1_avw,t = Σ_u τ_au Γ_tuvw`, `R2_uaw,t = Σ_v τ_av Γ_tuvw`; `n_mo² n_act³` a coordinate |
 //! | F^\[x\], F̃^x | the host: core columns `2 (F^I + F^A)`, active `F^I γ + A` |
 //! | H̃^x | the host: `E_core = Σ_i (h̃_ii + F̃^I_ii)`, `h̃ = h^x + τ h + h τ`, h_eff the active block of F̃^I, `(tu\|vw)~ = (tu\|vw)^x + Σ_a τ_a· (a·\|··)` on each index from ppaa, 8-fold symmetrized; one sigma of the roots a coordinate on gpu0 |
@@ -980,8 +980,8 @@ impl Tenants<'_> {
     /// active density's) and `g of tau` (stages over gpu0's stream, each
     /// holding its manager calls' rows), `reads`, then the
     /// host's `assembly` and a coordinate's `sigma`. `g of tau` is
-    /// `⌈3 s / k⌉` [`EriManager::build_jk`] passes for the run's `s` atoms,
-    /// `k` the most coordinates whose `2 k` densities a pass of the ERI
+    /// `⌈3 s / k⌉` [`EriManager::build_jk`] calls for the run's `s` atoms,
+    /// `k` the most coordinates whose `2 k` densities one call's ERI
     /// buffer holds ([`EriManager::pass_width`]); [`least`] holds `k = 1`.
     ///
     /// # Errors
@@ -1330,7 +1330,7 @@ impl Tenants<'_> {
             passes += 1;
         }
         log::debug!(
-            "the CASSCF derivative: τ^x of the run's {w} coordinates in {passes} J/K passes of \
+            "the CASSCF derivative: τ^x of the run's {w} coordinates in {passes} J/K calls of \
              at most {k}"
         );
         {

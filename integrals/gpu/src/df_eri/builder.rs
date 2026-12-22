@@ -57,7 +57,7 @@ struct Records<'a> {
 /// pair batches through the ring into its columns of B, and of B's fp32
 /// copy when `rows` has its rows, the rows `placed` of each (the GPU's
 /// resident rows) placed among them on the device and the rest on the
-/// host, and the gather weights a J/K pass reads. Returns the shell pairs the
+/// host, and the gather weights a J/K call reads. Returns the shell pairs the
 /// screen dropped, of all of them, and their bound
 /// (`BraRecords::dropped_bound`), and the factor's pivots
 /// ([`weights_and_flag`]).
@@ -152,7 +152,7 @@ pub(crate) fn gpu_build(
 /// One GPU's part of B's load (`EriManager::load`): what the build does
 /// beside B, with no records, screen or batch. Its manager streams, made
 /// on its first build or load; the metric's factor into `l`; the gather
-/// weights a J/K pass reads; the factor's flag; its pivots
+/// weights a J/K call reads; the factor's flag; its pivots
 /// ([`weights_and_flag`]), returned.
 #[allow(
     clippy::too_many_arguments,
@@ -226,7 +226,7 @@ fn factor<'l>(
     Ok((tile, flag, pivots))
 }
 
-/// The gather weights a J/K pass reads, written once into the ERI
+/// The gather weights a J/K call reads, written once into the ERI
 /// buffer, then the factor's flag and diagonal, `(flag, pivots)`, read on
 /// the host after the GPU's last enqueue, each through its pinned span of
 /// `(h_weights, h_flag, h_pivots)`: a metric that is not positive
@@ -247,7 +247,7 @@ fn weights_and_flag(
     (h_weights, h_flag, h_pivots): (Span<f64>, Span<i32>, Span<f64>),
     (flag, pivots): (&DeviceScratch<'_, i32>, &DeviceScratch<'_, f64>),
 ) -> Result<(f64, f64)> {
-    // The gather weights a J/K pass reads, written once: 1 on a diagonal
+    // The gather weights a J/K call reads, written once: 1 on a diagonal
     // pair's column, 2 on any other.
     // The weights are the pass layout's first region, at any density
     // count and width.
