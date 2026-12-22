@@ -203,6 +203,7 @@ that one on a box at load 30):
 | `test_dw_rasscf_reference.py` | `dw_rasscf_reference.py --check-guard` | 354 (2026-12-22, its own run at two threads, not in the sum) |
 | `test_nevpt2_reference.py`, two cases | `nevpt2_reference.py --only`, one case each | 13, 17 |
 | `test_qd_nevpt2_reference.py`, two cases | `qd_nevpt2_reference.py --only`, one case each | 15, 15 |
+| `test_qd_nevpt2_uniform_reference.py` | `qd_nevpt2_uniform_reference.py --only`, one case | 40 (2026-12-22, its own run at seven threads, not in the sum) |
 | `test_casscf_dipole_relaxed_reference.py` | `casscf_dipole_derivative_reference.py --relaxed` | 9 |
 | `test_sa_terms_one_root_reference.py` | `casscf_hessian_prototype.py --z-terms` | 5 |
 
