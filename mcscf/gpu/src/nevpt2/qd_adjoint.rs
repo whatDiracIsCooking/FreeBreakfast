@@ -213,7 +213,7 @@ fn trace_scratch(a: usize) -> Result<usize> {
 /// A root's own reverse's doubles beyond the hand-off: the more of
 /// [`Functional::adjoint_scratch`]'s (`streamed`,
 /// [`Functional::streamed_scratch`]'s) and of `rdm3_adjoint`'s with its
-/// two outputs, at a tile of `width` determinants of `n_det`, capped as
+/// two outputs, unfolded as a caller may declare no parity, at a tile of `width` determinants of `n_det`, capped as
 /// [`Functional::adjoint_scratch`]'s.
 fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Result<usize> {
     let a = f.counts.act;
@@ -222,7 +222,7 @@ fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Re
         false => f.adjoint_scratch(width)?,
     };
     let tile = capped(width, |w| {
-        rdm3_adjoint_scratch_len(a, n_det, w, f.parity(n_det), true)
+        rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true)
     });
     Ok(adjoint.max(n_det + a.pow(4) + tile))
 }
