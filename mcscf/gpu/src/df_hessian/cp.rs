@@ -340,7 +340,7 @@ pub fn cp_columns(
     t: (CpTenants, &Lease<'_>),
     out: &mut CpOutput<'_>,
 ) -> Status {
-    cp_pass(x, held, t, |_| {}, out, (None, true))
+    cp_pass(x, held, t, |_| {}, out, Mode::Hessian(None, true))
 }
 
 /// [`cp_response`] with `share` called at a state average's root
@@ -362,7 +362,7 @@ pub fn cp_response_with(
     out: &mut CpOutput<'_>,
     share: Option<&mut Share<'_>>,
 ) -> Status {
-    cp_pass(x, held, t, first, out, (share, false))
+    cp_pass(x, held, t, first, out, Mode::Hessian(share, false))
 }
 
 /// A caller's product over a state average's root's operator
@@ -370,22 +370,49 @@ pub fn cp_response_with(
 type Share<'s> =
     dyn FnMut(&mut Held<'_>, &mut RelaxedHessian<'_, '_>, (&[f64], &[f64], &[f64])) -> Status + 's;
 
+/// What [`cp_pass`] is asked for: the Hessian's, with a caller's `share`
+/// or the CP columns alone; or the cubic's z^x
+/// (`crate::cubic::response::solve`).
+pub(crate) enum Mode<'m, 's> {
+    /// The CP columns, then unless the flag is set a root's terms.
+    Hessian(Option<&'m mut Share<'s>>, bool),
+    /// At fixed λ^x, b^x into its stacks, then z^x by the block solve
+    /// into `out`'s λ slabs.
+    Cubic(&'m mut Cubic<'s>),
+}
+
+/// The cubic's λ^x in (λ_o, λ_c, Θ) and b^x's three stacks, the energy's
+/// rows, every coordinate's column.
+pub(crate) struct Cubic<'s> {
+    /// λ^x's parts, a coordinate a column.
+    pub lambda: [&'s [f64]; 3],
+    /// b^x over the pairs, the CI rows and the rotating pairs.
+    pub b: [&'s mut [f64]; 3],
+}
+
 /// [`cp_response_with`]'s body, or with `columns_only` [`cp_columns`]':
 /// the solve's pass, then of a state average its root's pass and terms
-/// unless the columns alone are asked for.
+/// unless the columns alone are asked for. In [`Mode::Cubic`], a state
+/// average's root at fixed weights: its pass first, b^x's covectors
+/// there, then the average's pass and z^x's solve on b^x.
 #[allow(
     clippy::too_many_lines,
     reason = "the point's pieces, the solve, then a state average's root's terms"
 )]
 #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
-fn cp_pass(
+pub(crate) fn cp_pass(
     x: CpInputs<'_>,
     held: &mut Held<'_>,
     (mut t, scratch): (CpTenants, &Lease<'_>),
     first: impl FnOnce((&mut [f64], &mut [f64], &mut [f64], &mut [f64])),
     out: &mut CpOutput<'_>,
-    (mut share, columns_only): (Option<&mut Share<'_>>, bool),
+    mode: Mode<'_, '_>,
 ) -> Status {
+    let (mut share, columns_only, mut cubic) = match mode {
+        Mode::Hessian(share, columns_only) => (share, columns_only, None),
+        Mode::Cubic(cubic) => (None, false, Some(cubic)),
+    };
+    let mut first = Some(first);
     let CpInputs {
         basis,
         aux,
@@ -494,14 +521,16 @@ fn cp_pass(
     let (mut mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
     let passes = match (&mix, averaged) {
         (None, _) if columns_only => 1,
+        _ if cubic.is_some() => 2,
         (Some(_), _) => 1 + r,
         (None, true) => 2,
         (None, false) => 1,
     };
     for pass in 0..passes {
-        let solving = pass == 0;
+        // The cubic's root pass is first, its solve second.
+        let solving = pass == usize::from(cubic.is_some());
         let at: &[f64] = match (&hots, pass) {
-            (_, 0) => weights,
+            _ if solving => weights,
             (Some(hots), s) => &hots[(s - 1) * r..s * r],
             (None, _) => one_hot,
         };
@@ -562,7 +591,68 @@ fn cp_pass(
             &mut responding,
         )?
         .response_tolerance(response_tolerance_for(tolerance));
-        if solving {
+        if let (Some(cubic), Some(sa), false) = (cubic.as_mut(), sa.as_mut(), solving) {
+            // b^x = (G_I^x + I^x z) + (∇²E_I λ^x + T(z, λ^x, ·)), as covectors.
+            let [l_o, l_c, l_t] = cubic.lambda;
+            let lambda = Columns::new((l_o, l_c, l_t), (count, dim * r), nx);
+            cubic.b.iter_mut().for_each(|stack| stack.fill(0.0));
+            let mut relaxed = relaxed.at_weights(at);
+            let into = Some(&mut cubic.b);
+            sa.root_hessian(
+                held,
+                &mut relaxed,
+                (&lambda, out.columns),
+                (weights, at),
+                &mut [],
+                into,
+            )?;
+            drop(relaxed);
+            let z = z.as_ref().ok_or_else(|| {
+                Error::config(
+                    "the casscf_cubic_response step: a state average's root reads \
+                     casscf_response's z, which the plan does not hold",
+                )
+            })?;
+            let [orbital, ci, theta] = stacks.root_rhs;
+            let rhs = Rhs {
+                orbital: &orbital[..n3 * count],
+                ci: &ci[..n3 * dim * r],
+                theta: &theta[..n3 * lambda.pairs],
+                weights: one_hot,
+            };
+            if let Some(first) = first.take() {
+                first(sa.first_derivatives());
+            }
+            sa.operator_terms(
+                manager,
+                (dims, (basis, aux)),
+                (pool, origin, n_atom),
+                held,
+                (&z.z_o, &z.z_c, z.theta),
+                (c, h, strings, part(&vectors, 0, dim * r), weights),
+                (&lambda, out.columns),
+                &rhs,
+                (&mut [], &mut [], &mut []),
+                Some(&mut cubic.b),
+            )?;
+        } else if let (Some(cubic), true) = (cubic.as_ref(), solving) {
+            let [orbital, ci, theta] = &cubic.b;
+            *out.rho = block.solve(
+                held,
+                &mut relaxed,
+                (&orbital[..], &ci[..], &theta[..]),
+                &host[..count],
+                tolerance,
+                None,
+                &mut Lambda {
+                    orbital: out.lambda_orbital,
+                    ci: out.lambda_ci,
+                    theta: out.lambda_theta,
+                    products: out.products,
+                    residuals: out.residuals,
+                },
+            )?;
+        } else if solving {
             *out.rho = block.solve(
                 held,
                 &mut relaxed,
@@ -610,6 +700,7 @@ fn cp_pass(
                     (&both, out.columns),
                     (weights, at),
                     product,
+                    None,
                 )?;
                 mix.add(pass - 1, z.mix[pass - 1], into);
             } else {
@@ -619,6 +710,7 @@ fn cp_pass(
                     (&columns, out.columns),
                     (weights, at),
                     into,
+                    None,
                 )?;
                 if let Some(share) = share.as_mut() {
                     share(held, &mut relaxed, lambda)?;
@@ -627,6 +719,9 @@ fn cp_pass(
         }
         h_hessian = host;
         drop(pass_scope);
+    }
+    if cubic.is_some() {
+        return Ok(());
     }
     if columns_only {
         if let Some(mix) = &mix {
@@ -675,7 +770,9 @@ fn cp_pass(
         }
         None => (lxl, &mut rest[x2..], &mut []),
     };
-    first(sa.first_derivatives());
+    if let Some(first) = first.take() {
+        first(sa.first_derivatives());
+    }
     sa.operator_terms(
         manager,
         (dims, (basis, aux)),
@@ -686,6 +783,7 @@ fn cp_pass(
         (&columns, out.columns),
         &rhs,
         (lxl, third, lxf),
+        None,
     )?;
     // The eliminated pairs' term ("Root rotations"), root I's read out,
     // from F^I, ppaa, papa and the roots at the average's weights, which

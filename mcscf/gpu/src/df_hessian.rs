@@ -38,6 +38,7 @@ pub use cp::{
     CpInputs, CpOutput, CpStacks, CpTenants, CpZ, cp_columns, cp_layout, cp_response,
     cp_response_with,
 };
+pub(crate) use cp::{Cubic, Mode, cp_pass};
 pub use dynamic::{combine, fold_run, mix_rdms};
 pub use field::{Field, FieldSpans, stack_columns};
 pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};
