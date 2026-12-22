@@ -729,7 +729,9 @@ GPUs onto one of them.
   head of a longer destination. `copy_2d`, a column-major matrix copied
   between two leading dimensions, holds each end to the matrix's extent
   at its own leading dimension, each leading dimension to at least the
-  rows.
+  rows; `upload_2d`, the same from an offset into a host end, in one copy
+  with no gather into staging, holds the host end to the extent past
+  its offset.
 - **The host end of a copy is a `HostSlice`, handed over by value, and
   the copy's `Pending` holds it until its wait.** The scope: only the
   host end of a host↔device copy has a `Pending`, and only for that copy.
