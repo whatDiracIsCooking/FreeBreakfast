@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Regenerate Layout A's scatter kernel, `xsxeri`, beside this file.
+"""Regenerate the scatter kernels, Layout A's `xsxeri` and Layout B's
+`rxsxeri`, beside this file.
 
-The kernel is FelizJueves's scatter at first derivative (deps/FelizJueves,
-`gradient/kernel_xsxeri.py`, FelizJueves#811), emitted here and committed,
-so a build never runs Python. Run this after bumping that submodule:
+The kernels are FelizJueves's scatter at first derivative (deps/FelizJueves,
+`gradient/kernel_xsxeri.py`, FelizJueves#811) and its row-pair form, emitted
+here and committed, so a build never runs Python. Run this after bumping
+that submodule:
 
     experimental/full_eri_gradient/kernels/emit.py
 
@@ -23,16 +25,28 @@ whole and the l and s slots are left. Below the diagonal every slot is
 written (the crate's README, "Tasks and where their elements go"; the
 reference README's "Conventions").
 
+Layout B's `rxsxeri` is the same builder's row-pair form (`row_pair=True`,
+FreeBreakfast#3206): the same tasks' arrays and the same parameters, and
+each element adds the 6 values of its derivatives by the centres its roles
+name as the target's m and n alone, at its place as named,
+`(pidx(m, n), pidx(l, s))`, into a window of the whole `n_pp x n_pp`
+square: `out[3 X + k, r - row0, c - col0]`, `X` = m, n, the two rectangles
+`M^m`, `M^n` back to back. No triangle rule: the pair guard alone (`m >=
+n`, `l >= s`), `diag` not read, so a place above the diagonal is its
+mirror task's. Its threads per task are `xsxeri`'s, so the one
+`xsxeri_threads.h` serves both.
+
 The classes are `sxeri`'s, cut at f (`kernel_xsxeri.L_MAX`): every quartet
 of pair classes `la <= lb`, `lc <= ld`, the bra pair class not after the
 ket's in `(la, lb)` order. That is FelizJueves's
 `emit.__main__.eri_classes(3)`, 55 classes, the top one (ff|ff), because
 `pass_tasks` stages no other. Each class takes FelizJueves's one form, the
 low-stack one (one thread per spherical bra row, no accumulator block),
-and is one explicit specialization of the template `xsxeri`. `xsxeri.h`
-declares the primary, every class and `xsxeri_kernels`, the
-[la][lb][lc][ld] table a launcher indexes, null where a class is not
-emitted. `xsxeri_threads.h` is the threads per task,
+and is one explicit specialization of the template `xsxeri` (`rxsxeri`).
+`xsxeri.h` (`rxsxeri.h`) declares the primary, every class and
+`xsxeri_kernels` (`rxsxeri_kernels`), the [la][lb][lc][ld] table a
+launcher indexes, null where a class is not emitted. `xsxeri_threads.h` is
+the threads per task,
 `xsxeri_task_threads[la][lb][lc][ld]`, written from FelizJueves's
 `kernel_xsxeri.task_threads`, `(2 la + 1)(2 lb + 1)`, 0 where a class is
 not emitted.
@@ -74,6 +88,8 @@ from felizjueves.performance.device import by_name  # noqa: E402
 # takes one. sxeri's.
 ARCH = "sm_86"
 NAME = "xsxeri"
+# each template and whether it is the row-pair form
+FORMS = {NAME: False, "rxsxeri": True}
 
 # The record vectors, named as conventional_kernels.py names sxeri's.
 AXES = {
@@ -127,12 +143,13 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     arch = by_name(ARCH)
     classes = eri_classes(L_MAX)
-    for cls in classes:
-        kernel = split_axes(build_xsxeri_kernel(cls), AXES)
-        spec = Specialization(NAME, cls)
-        write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
-    # Any class's kernel spells the primary: one parameter block.
-    write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
+    for template, row_pair in FORMS.items():
+        for cls in classes:
+            kernel = split_axes(build_xsxeri_kernel(cls, row_pair=row_pair), AXES)
+            spec = Specialization(template, cls)
+            write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
+        # Any class's kernel spells the primary: one parameter block.
+        write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
     write(out / f"{NAME}_threads.h", threads_header(classes))
     return 0
 
