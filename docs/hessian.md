@@ -218,7 +218,13 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    on those rows, for every atom A. Y_ji, the swapped half, goes through
    `U[m](P, i) = Σ_n X_mn,P C_ni`, formed once a block whatever A: each
    atom's is then one gemm of C's rows on A against it, where forming it
-   per atom from X was `n_atom` times the arithmetic of Y (#2702). U is
+   per atom from X was `n_atom` times the arithmetic of Y (#2702). The
+   atoms' m cover every m, so B's own block, Z less B's Y, is the other
+   atoms' blocks negated and summed, and neither Z nor B's Y is formed:
+   each other atom's −Y and swapped half go into one buffer of every
+   side's and coordinate's blocks on B's rows, one copy puts it into r,
+   and B's own is that buffer against a vector, one batch a side
+   (#4521). U is
    held over the walks, `3 n_ao n_aux n_occ` doubles a side, formed on a
    GPU's first walk, only where the ERI buffer holds it at no more walks
    than without it; else it is formed again every walk, which already
