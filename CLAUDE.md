@@ -242,8 +242,9 @@ has, via `is_builtin_basis`.
 **Only spherical sets can be carried.** `fb_io::basis` rejects
 `gto_cartesian` at any l by design, and `parse_basis` walks the whole
 document, so one Cartesian shell anywhere makes the entire file unreadable.
-The Pople sets' d shells are Cartesian (6-31G's from K up, 6-31G* and
-6-31G**'s from Li), so all three are carried relabelled spherical (5D) by
+The Pople sets' d shells are Cartesian (6-31G's from K up, 6-31G*,
+6-31G**, 6-31+G* and 6-31++G*'s from Li, 6-311+G* and 6-311++G**'s on
+Na–Ar), so all seven are carried relabelled spherical (5D) by
 `tools/basis/cartesian_to_spherical.py` — different bases from BSE's 6D ones,
 by decision. Check the harmonic types before adding a set; `data/basis/README.md`
 has the detail and the regeneration commands.
