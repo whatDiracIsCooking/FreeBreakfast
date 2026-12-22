@@ -9,7 +9,8 @@
 //! end by default and read in place of the work by its load:
 //! `casci.json`, the space, E_core and each root's energy, ⟨S²⟩ and
 //! natural occupations, and the Davidson's iterations; and
-//! `casci_rdm1.npy`, each root's 1-RDM, `nroots × ncas × ncas`.
+//! `casci_rdm1.npy`, each root's 1-RDM, `nroots × ncas × ncas`. The CI
+//! vectors are in no file.
 //!
 //! **`[rasci]`** ([`RasciStep`], `rasci`) is the same body over a
 //! restricted space (`docs/rasscf.md`, "Config"): its table names the

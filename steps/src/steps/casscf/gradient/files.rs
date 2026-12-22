@@ -233,7 +233,8 @@ const ROOTS: [&str; 4] = [
     "casscf_roots_gradient.npy",
 ];
 
-/// `casscf_response.json`'s fields, every one a load's.
+/// `casscf_response.json`'s fields, every one a load's; a record of
+/// another length of any of them is refused.
 #[derive(Serialize, Deserialize)]
 struct Record {
     residuals: Vec<f64>,

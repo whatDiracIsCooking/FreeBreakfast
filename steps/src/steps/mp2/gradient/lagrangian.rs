@@ -9,7 +9,8 @@
 //! `n_occ × n_occ`; `mp2_unrelaxed_density.npy`, P⁰_AO, and
 //! `mp2_unrelaxed_response.npy`, `G(P⁰_AO)`, `n_ao × n_ao` each;
 //! `mp2_y_oo.npy`, `n_occ × n_act`; `mp2_y_ov.npy`, `n_occ × n_vir`; and
-//! `mp2_y_vv.npy`, `n_vir × n_vir`.
+//! `mp2_y_vv.npy`, `n_vir × n_vir`. Λ°, Λᵛ, Y^vo and the transposed Γ are
+//! in no file, so a loaded step's are not filled.
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease};

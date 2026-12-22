@@ -54,6 +54,7 @@
 //! `weights` and `mix`, and `terms` under `[hessian] terms`, PC's with
 //! `degenerate`, a QD state's with `root_hessian`, `zeta` and `term_ii`,
 //! and with dynamic weights `dynamic_first` and `dynamic_second`.
+//! `nevpt2_hessian_response`'s tangents' stacks and point are in no file.
 
 pub mod eigenvector;
 pub mod files;

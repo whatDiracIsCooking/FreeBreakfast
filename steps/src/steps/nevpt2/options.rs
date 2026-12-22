@@ -218,7 +218,8 @@ struct RootRecord {
 /// `nevpt2.json`: the contraction, the frozen core resolved, and each
 /// root's reference energy, its classes, their sum and the total; a load
 /// reads it all back, refusing a record of another contraction, frozen
-/// count or root count.
+/// count or root count, or one without or with `quasi_degenerate` where
+/// the config differs.
 #[derive(Serialize, Deserialize)]
 struct Record {
     contraction: Contraction,

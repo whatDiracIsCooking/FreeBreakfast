@@ -8,7 +8,8 @@
 //! `n_act × n_act`; and `mp2_density_virtual.npy`, P_ab, `n_vir × n_vir`;
 //! its load reads the three. The energy's `mp2.json` and
 //! `pair_energies.npy` are `mp2`'s, which takes the energy from this
-//! step's `Output`.
+//! step's `Output`. The shapes are the frozen count's, so a load under
+//! another `[mp2] frozen_core` is refused at setup for the shape.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId, Span};
