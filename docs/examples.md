@@ -50,6 +50,7 @@ A run writes its files into `fbf_output`, beside the config.
 | RHF stability check, singlet and triplet | `stability.toml` |
 | Multipole moments of the SCF density through the octupole | `multipoles.toml` |
 | Pipek-Mezey localization of the occupied orbitals | `localization.toml` |
+| Spin-resolved IAO populations and charges of high-spin [FeCl₆]³⁻, and Fe's d-block occupations and oxidation state | `population.toml` |
 | Mixed-precision SCF: fp32 J/K calls first, then fp64 | `mixed.toml` |
 | A run's resources written out: its GPUs, threads, memory caps and the ERI's buffer | `resources.toml` |
 | A run split over two or more GPUs | `two_gpus.toml` |

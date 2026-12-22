@@ -6,81 +6,59 @@
 //! (`docs/gpu_layer.md`, "The runtime"), and sums each atom's α and β
 //! populations, its charge and its spin population there
 //! ([`fb_localization::population`]). No localization: the populations
-//! are invariant under a rotation within either occupied block.
+//! are invariant under a rotation within either occupied block. Each atom
+//! `d_block_atoms` names has its d block too, its two spins' 5 × 5
+//! eigensolves enqueued before that read and read with it.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"): `population.json`,
 //! `alpha_populations`, `beta_populations`, `charges` and
-//! `spin_populations`, one double per atom in atom order each, in its
-//! shortest round-trip form, written at the step's end by default and
-//! read in place of the work by its load. No `.npy`: nothing downstream
-//! reads `C_IAO`. `mem_budget` refuses a `population.json` that is not
-//! the record of the run's atoms, so a dry budget does too.
+//! `spin_populations`, one double per atom in atom order each, then
+//! `d_threshold` and `d_blocks`, one object a requested atom in the
+//! order given ([`DBlock`]'s fields), each double in its shortest
+//! round-trip form, written at the step's end by default and read in
+//! place of the work by its load. No `.npy`: nothing downstream reads
+//! `C_IAO`. `mem_budget` refuses a `population.json` that is not the
+//! record of the run's atoms, d block atoms and threshold, so a dry
+//! budget does too.
 //!
 //! | Step | Runs on | Locks | `Output` | Scratch |
 //! |---|---|---|---|---|
-//! | [`PopulationStep`] | gpu0 | gpu0 | the four per-atom arrays on the host; MINAO over the atoms | the IAOs' at `n_alpha` columns ([`fb_localization::iao`]), then `C_IAO`'s pinned end |
+//! | [`PopulationStep`] | gpu0 | gpu0 | the four per-atom arrays and the d blocks on the host; MINAO over the atoms | the IAOs' at `n_alpha` columns ([`fb_localization::iao`]), the d blocks' ([`fb_localization::population::d_blocks`]), then the pinned ends of `C_IAO`, the eigenvalues and the flags |
 
+use fb_basis::molecule::nuclear_charge;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::{part, syevd_lwork};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_localization::iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
-use fb_localization::population::{Populations, populations};
-use serde::Deserialize;
-use serde_json::json;
+use fb_localization::population::{
+    DBlock, DBlockSpans, Populations, d_block_layout, d_blocks, d_shell, populations,
+};
+use std::array::from_fn;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
-use crate::registry::Table;
 use crate::steps::orthogonalizer::OrthogonalizerStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::scf::localization::{inverse_sqrt, place_minimal};
 use crate::steps::{Entry, GPU0, StepKind, read_record};
 
-/// `[scf.population]`: the SCF solution's IAO populations
-/// ([`PopulationStep`]), its presence planning the step under any run's
-/// method and making `[scf]`.
-///
-/// ```
-/// use std::path::Path;
-/// use fb_steps::{Config, PopulationStep};
-///
-/// let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-///             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf.population]\n";
-/// let config = Config::parse(text, Path::new(".")).unwrap();
-/// assert!(config.written::<PopulationStep>() && config.writes("population"));
-/// ```
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct PopulationTable {
-    /// Whether the `population` step reads `population.json` from the
-    /// run's input instead of doing its work. Default false.
-    pub load: bool,
-    /// Whether the `population` step writes `population.json` at its
-    /// end; absent, the step's default, true ([`Config::writes`]).
-    pub write: Option<bool>,
-}
+mod options;
+mod record;
 
-impl Table for PopulationTable {
-    fn load(&self) -> bool {
-        self.load
-    }
-
-    fn write(&self) -> Option<bool> {
-        self.write
-    }
-}
-
-/// `population.json`'s name.
-const RECORD: &str = "population.json";
+pub use options::PopulationTable;
+use options::THREE_D;
+use record::{RECORD, Record, check, record, set_record};
 
 /// The SCF solution's IAO populations (`[scf.population]`): `population`,
 /// after the SCF, on gpu0 under gpu0's lock, its table's presence planning
 /// it under any run's method. Each atom A's α and β populations over the
 /// IAOs of MINAO, its charge `Z_A − α_A − β_A` and its spin population
 /// `α_A − β_A` ([`fb_localization::population`]); at a closed shell α and
-/// β are the same bits and every spin population is zero.
+/// β are the same bits and every spin population is zero. Each atom of
+/// `d_block_atoms`' d block, its spins' eigenvalues, their counts above
+/// `d_threshold` and its oxidation state.
 #[derive(Clone, Copy)]
 pub struct PopulationStep;
 
@@ -90,6 +68,9 @@ pub struct PopulationOutput {
     beta: HeapBuf<f64>,
     charges: HeapBuf<f64>,
     spin: HeapBuf<f64>,
+    d_blocks: HeapBuf<DBlock>,
+    /// Each d block's first MINAO row.
+    d_rows: HeapBuf<usize>,
     minimal: Minimal,
 }
 
@@ -117,19 +98,44 @@ impl PopulationOutput {
     pub fn spin_populations(&self) -> &[f64] {
         &self.spin
     }
+
+    /// The d blocks of `d_block_atoms`, in its order.
+    #[must_use]
+    pub fn d_blocks(&self) -> &[DBlock] {
+        &self.d_blocks
+    }
 }
 
-/// The IAOs' tenants at the run's `n_ao`, MINAO's `m` and `n_alpha`, at
-/// syevd's `lwork`, then `C_IAO`'s pinned end.
-fn layout(
-    dims: &Dims,
-    m: usize,
-    lwork: usize,
-) -> (Layout, Layout, fb_localization::iao::IaoSpans, Span<f64>) {
+/// The scratch: the IAOs' tenants at the run's `n_ao`, MINAO's `m` and
+/// `n_alpha`, at syevd's `lwork`, the d blocks' at `atoms` and syevd's
+/// `lwork` at order 5, then the pinned ends of `C_IAO`, the eigenvalues
+/// and the flags.
+struct Scratch {
+    dev: Layout,
+    pin: Layout,
+    iao: fb_localization::iao::IaoSpans,
+    d: DBlockSpans,
+    h_c_iao: Span<f64>,
+    h_values: Span<f64>,
+    h_info: Span<i32>,
+}
+
+/// [`Scratch`] at those sizes.
+fn layout(dims: &Dims, m: usize, lwork: usize, (atoms, d_lwork): (usize, usize)) -> Scratch {
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
-    let spans = iao_layout(&mut dev, &mut pin, (dims.n_ao, m, dims.n_alpha), lwork);
+    let iao = iao_layout(&mut dev, &mut pin, (dims.n_ao, m, dims.n_alpha), lwork);
+    let d = d_block_layout(&mut dev, atoms, d_lwork);
     let h_c_iao = pin.span(m * dims.n_alpha);
-    (dev, pin, spans, h_c_iao)
+    let (h_values, h_info) = (pin.span(10 * atoms), pin.span(2 * atoms));
+    Scratch {
+        dev,
+        pin,
+        iao,
+        d,
+        h_c_iao,
+        h_values,
+        h_info,
+    }
 }
 
 impl Step<MainBus> for PopulationStep {
@@ -146,17 +152,31 @@ impl Step<MainBus> for PopulationStep {
         Placement::Gpu0
     }
 
-    /// MINAO over the atoms, the IAOs' scratch and `C_IAO`'s pinned end
-    /// on gpu0, its lock, and the four arrays on the heap.
+    /// MINAO over the atoms, the IAOs' and the d blocks' scratch and
+    /// their pinned ends on gpu0, its lock, and the four arrays and the d
+    /// blocks on the heap.
     ///
     /// # Errors
-    /// `InvalidConfig`, loading, for a `population.json` that is not the
-    /// record of the run's atoms; `Unsupported` with no occupied orbital,
-    /// and [`Minimal::new`]'s refusals, naming `[scf.population]`.
+    /// `InvalidConfig` for a `d_block_atoms` atom outside Sc–Zn, and,
+    /// loading, for a `population.json` that is not the record of the
+    /// run's atoms; `Unsupported` with no occupied orbital, and
+    /// [`Minimal::new`]'s refusals, naming `[scf.population]`.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<PopulationOutput> {
-        let dims = &shared.dims;
-        if shared.options::<Self>().load {
-            check(&read_record::<Self, Record>(shared, RECORD)?, dims)?;
+        let (dims, options) = (&shared.dims, shared.options::<Self>());
+        let atoms = &options.d_block_atoms;
+        let at = (shared.config.tables.at(Self::TABLE)).unwrap_or_default();
+        for &a in atoms {
+            let z = nuclear_charge(&shared.molecule.atoms()[a]);
+            if !THREE_D.contains(&z) {
+                return Err(Error::config(format!(
+                    "{at}: [scf.population] d_block_atoms = {atoms:?}: atom {a} is {} (Z = \
+                     {z}), not one of Sc–Zn (Z 21–30), whose MINAO d shell is the valence 3d",
+                    shared.molecule.atoms()[a].element.symbol()
+                )));
+            }
+        }
+        if options.load {
+            check(&read_record::<Self, Record>(shared, RECORD)?, shared)?;
         }
         if dims.n_alpha == 0 {
             return Err(Error::unsupported(
@@ -166,24 +186,38 @@ impl Step<MainBus> for PopulationStep {
         let minimal = place_minimal(shared, "[scf.population]")?;
         let (m, k) = (minimal.n(), dims.n_alpha);
         let lwork = syevd_lwork([k, m, m - k], |r| shared.syevd_lwork(budget, r))?;
-        let (dev, pin, _, _) = layout(dims, m, lwork);
-        budget.scratch(GPU0, Kind::Device, dev.bytes());
-        budget.scratch(GPU0, Kind::Pinned, pin.bytes());
+        let d_lwork = syevd_lwork(atoms.iter().map(|_| 5), |r| shared.syevd_lwork(budget, r))?;
+        let scratch = layout(dims, m, lwork, (atoms.len(), d_lwork));
+        budget.scratch(GPU0, Kind::Device, scratch.dev.bytes());
+        budget.scratch(GPU0, Kind::Pinned, scratch.pin.bytes());
         budget.locks([LockId::Gpu(GPU0)]);
+        let mut d_rows = budget.heap(atoms.len());
+        for (row, &a) in d_rows.iter_mut().zip(atoms) {
+            *row = d_shell(&minimal.basis, a).ok_or_else(|| {
+                Error::unsupported(format!(
+                    "[scf.population]: MINAO's {} has no one d shell",
+                    shared.molecule.atoms()[a].element.symbol()
+                ))
+            })?;
+        }
         Ok(PopulationOutput {
             alpha: budget.heap(dims.n_atom),
             beta: budget.heap(dims.n_atom),
             charges: budget.heap(dims.n_atom),
             spin: budget.heap(dims.n_atom),
+            d_blocks: budget.heap(atoms.len()),
+            d_rows,
             minimal,
         })
     }
 
-    /// The IAOs of the SCF's `n_alpha` occupied columns, `C_IAO` read on
-    /// the host, and the sums.
+    /// The IAOs of the SCF's `n_alpha` occupied columns, the d blocks'
+    /// eigensolves, `C_IAO`, the eigenvalues and the flags read on the
+    /// host in one wait, and the sums and the counts.
     ///
     /// # Errors
-    /// [`intrinsic_atomic_orbitals`]' failures, and the copy's.
+    /// [`intrinsic_atomic_orbitals`]' and [`d_blocks`]' failures, the
+    /// copies', and `Numerical` for a d block's eigensolve that failed.
     fn compute(
         out: &mut PopulationOutput,
         view: &View<'_, MainBus, Self>,
@@ -201,26 +235,42 @@ impl Step<MainBus> for PopulationStep {
         );
         let gpu = held.gpu(GPU0);
         let lwork = syevd_lwork([k, m, m - k], |r| gpu.syevd_lwork(r))?;
-        let (_, _, spans, h_c_iao) = layout(dims, m, lwork);
+        let atoms = out.d_rows.len();
+        let d_lwork = syevd_lwork((0..atoms).map(|_| 5), |r| gpu.syevd_lwork(r))?;
+        let spans = layout(dims, m, lwork, (atoms, d_lwork));
         let c = part(scf.c_device(), 0, n * k);
         let (_, c_iao) = intrinsic_atomic_orbitals(
             (gpu, &inverse_sqrt),
             shared.host_pool(),
             scratch,
-            spans,
+            spans.iao,
             &out.minimal,
             (overlap.s(), x.x()),
             &c,
             (n, k),
         )?;
-        let read = gpu
-            .stream()
-            .download(scratch.pinned(GPU0, h_c_iao), &c_iao)?;
+        let (values, info) = d_blocks(
+            gpu,
+            scratch,
+            spans.d,
+            (&c_iao, m),
+            &out.d_rows,
+            (dims.n_beta, k),
+        )?;
+        let on = gpu.stream();
+        let read = (on.download(scratch.pinned(GPU0, spans.h_c_iao), &c_iao)?)
+            .join(on.download(scratch.pinned(GPU0, spans.h_values), &values)?)?
+            .join(on.download(scratch.pinned(GPU0, spans.h_info), &info)?)?;
         #[allow(
             clippy::disallowed_methods,
-            reason = "the population step reads C_IAO on the host after its last enqueue, the solver-flag site (docs/gpu_layer.md, \"The runtime\")"
+            reason = "the population step reads C_IAO, the d blocks' eigenvalues and their solver flags on the host after its last enqueue, the solver-flag site (docs/gpu_layer.md, \"The runtime\")"
         )]
-        let c_iao = read.sync()?;
+        let ((c_iao, h_values), flags) = read.sync()?;
+        if let Some(flag) = flags.iter().find(|&&f| f != 0) {
+            return Err(Error::numerical(format!(
+                "[scf.population]: a d block's eigensolve's info = {flag}"
+            )));
+        }
         let into = Populations {
             alpha: &mut out.alpha,
             beta: &mut out.beta,
@@ -229,6 +279,13 @@ impl Step<MainBus> for PopulationStep {
         };
         let over = (&shared.molecule, &out.minimal.basis);
         populations(over, &c_iao, (dims.n_beta, k), into);
+        let threshold = shared.options::<Self>().d_threshold;
+        let atoms = &shared.options::<Self>().d_block_atoms;
+        for ((block, &a), w) in out.d_blocks.iter_mut().zip(atoms).zip(h_values.chunks(10)) {
+            let z = nuclear_charge(&shared.molecule.atoms()[a]);
+            let (alpha, beta) = (from_fn(|i| w[i]), from_fn(|i| w[5 + i]));
+            *block = DBlock::new((a, z), (alpha, beta), threshold);
+        }
         Ok(())
     }
 
@@ -253,72 +310,8 @@ impl Step<MainBus> for PopulationStep {
     }
 }
 
-/// `population.json`, the module doc's "Its file": every field a load
-/// reads.
-#[derive(Deserialize)]
-struct Record {
-    alpha_populations: Vec<f64>,
-    beta_populations: Vec<f64>,
-    charges: Vec<f64>,
-    spin_populations: Vec<f64>,
-}
-
-impl Record {
-    /// The four arrays, in the file's order.
-    fn arrays(&self) -> [&[f64]; 4] {
-        [
-            &self.alpha_populations,
-            &self.beta_populations,
-            &self.charges,
-            &self.spin_populations,
-        ]
-    }
-}
-
-/// Refuse a record whose arrays are not one double an atom.
-///
-/// # Errors
-/// That refusal, `InvalidConfig` naming the table and the file.
-fn check(record: &Record, dims: &Dims) -> Status {
-    if let Some(a) = record.arrays().iter().find(|a| a.len() != dims.n_atom) {
-        return Err(Error::config(format!(
-            "[scf.population] load = true: '{RECORD}' holds {} values an array, not the run's {} \
-             atoms",
-            a.len(),
-            dims.n_atom
-        )));
-    }
-    Ok(())
-}
-
-/// `population.json` read back into `out`, refused as [`check`] refuses.
-fn set_record(out: &mut PopulationOutput, shared: &Shared, record: serde_json::Value) -> Status {
-    let record: Record = serde_json::from_value(record)
-        .map_err(|e| Error::config(format!("[scf.population] load = true: '{RECORD}' {e}")))?;
-    check(&record, &shared.dims)?;
-    let into = [
-        &mut out.alpha,
-        &mut out.beta,
-        &mut out.charges,
-        &mut out.spin,
-    ];
-    for (to, from) in into.into_iter().zip(record.arrays()) {
-        to.copy_from_slice(from);
-    }
-    Ok(())
-}
-
-/// `population.json` built from `out`.
-fn record(out: &PopulationOutput, _: &Shared) -> serde_json::Value {
-    json!({
-        "alpha_populations": out.alpha_populations(),
-        "beta_populations": out.beta_populations(),
-        "charges": out.charges(),
-        "spin_populations": out.spin_populations(),
-    })
-}
-
-/// `population.json`; one line an atom, its charge and spin population.
+/// `population.json`; one line an atom, its charge and spin population,
+/// then one a d block, its counts and oxidation state.
 impl Entry for PopulationStep {
     type Options = PopulationTable;
     const KIND: StepKind = StepKind::Bound;
@@ -338,6 +331,18 @@ impl Entry for PopulationStep {
                     atom.element.symbol()
                 )
             })
+            .chain(out.d_blocks().iter().map(|b| {
+                format!(
+                    "population: atom {} {} d block: {} alpha + {} beta = {} d electrons, \
+                     oxidation state {:+}",
+                    b.atom,
+                    atoms[b.atom].element.symbol(),
+                    b.alpha_count,
+                    b.beta_count,
+                    b.d_count,
+                    b.oxidation_state
+                )
+            }))
             .collect()
     }
 }

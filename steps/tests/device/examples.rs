@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 54] = [
+const EXAMPLES: [&str; 55] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -52,6 +52,7 @@ const EXAMPLES: [&str; 54] = [
     "conventional_rhf.toml",
     "conventional_rohf.toml",
     "localization.toml",
+    "population.toml",
     "stability.toml",
     "gradient.toml",
     "hessian.toml",
@@ -513,6 +514,48 @@ fn localization_example() {
     assert!((1..=64).contains(&sweeps), "{text}");
     let c_local = fb_io::npy::read_npy(&dir.join("localized_orbitals.npy")).unwrap();
     assert_eq!(c_local.shape, [24, 5], "water's AOs by its occupied");
+}
+
+/// The populations example: high-spin [FeCl₆]³⁻'s ROHF from SAD at the
+/// energy of the fixture it shares a config with
+/// (`tests/data/runs/fecl6_ccpvdz_accd`) within the DF-RHF's bar, then
+/// `population.json`: the charges summing to −3, and Fe's d block five α
+/// and no β above 0.8, oxidation state +3 (Knizia 2013, Table 2).
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `population_device.rs`' `the_populations_match_pyscf` is its fast
+/// representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn population_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_population", "population.toml");
+    let json = |path: &Path| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let want = json(&data("runs/fecl6_ccpvdz_accd/scf.json"))["energy"].as_f64();
+    let energy = json(&dir.join("scf.json"))["energy"].as_f64();
+    let miss = (energy.unwrap() - want.unwrap()).abs();
+    println!("E = {energy:?} against the fixture's {want:?}, |dE| = {miss:e}");
+    assert!(miss <= ENERGY_BAR, "|dE| = {miss:e} over {ENERGY_BAR:e}");
+    let text = std::fs::read_to_string(dir.join("population.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("population.json parses");
+    let charge: f64 = (json["charges"].as_array().unwrap().iter())
+        .map(|q| q.as_f64().unwrap())
+        .sum();
+    assert!((charge + 3.0).abs() <= 1e-10, "{text}");
+    let fe = &json["d_blocks"][0];
+    let counts = [
+        "atom",
+        "alpha_count",
+        "beta_count",
+        "d_count",
+        "oxidation_state",
+    ]
+    .map(|key| fe[key].as_i64().unwrap());
+    assert_eq!(counts, [0, 5, 0, 5, 3], "{text}");
 }
 
 /// The stability example: the SCF's products at the DF-RHF's bar, then
@@ -3311,10 +3354,8 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: `[scf.population]`'s `load` and
-/// `write`, which `examples/population.toml` sets when the d-block
-/// analysis adds it.
-const EXAMPLE_TO_COME: [&str; 2] = ["scf.population.load", "scf.population.write"];
+/// does, when its entry is dropped: none today.
+const EXAMPLE_TO_COME: [&str; 0] = [];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

@@ -808,9 +808,6 @@ mod tests {
         let mut configs = example_configs();
         configs.push(("mp2 multipoles".to_owned(), mp2_multipoles.to_owned()));
         configs.push(("nevpt2 hessian".to_owned(), nevpt2_hessian.to_owned()));
-        // The populations' example is #4796's; their table until then.
-        let population = mp2_multipoles.replace("[mp2]\n[multipoles]\n", "[scf.population]\n");
-        configs.push(("population".to_owned(), population));
         // A QD state's, its term (ii) and its sum among them.
         let qd = nevpt2_hessian
             .replace("nelecas = 4\n", "nelecas = 4\nnroots = 2\n")

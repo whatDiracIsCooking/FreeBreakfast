@@ -16,10 +16,19 @@
 //! molecule's −3 and the spin populations to its five unpaired electrons
 //! within 1e-10, the round-off of 69 × 68 squares.
 //!
-//! **The round trip** through `common::round_trip` on H₂O⁺: everything
-//! the loaded `Output` holds is `population.json`'s, serde_json writing
-//! each double in its shortest round-trip form and reading it back
-//! exactly, so bitwise.
+//! **Fe's d block** at the same point, `d_block_atoms = [0]`: its ten
+//! eigenvalues against the reference's `fe_d_block` at its
+//! `eigenvalue_bar` (`5 r / Δ`, the same docstring's), compared sorted,
+//! which the d shell's functions' order and sign cannot move; and Knizia
+//! 2013's Table 2 integer count exactly, five α and no β above 0.8,
+//! oxidation state +3. **Zn's**, a closed shell's (`znh2_ccpvtz_accd`):
+//! its α eigenvalues β's bitwise, one gemm's operands, and every one
+//! above 0.8, Zn²⁺'s d¹⁰, so oxidation state +2.
+//!
+//! **The round trip** through `common::round_trip` on H₂O⁺, then on
+//! [FeCl₆]³⁻ with its d block: everything the loaded `Output` holds is
+//! `population.json`'s, serde_json writing each double in its shortest
+//! round-trip form and reading it back exactly, so bitwise.
 
 use crate::common;
 
@@ -64,6 +73,8 @@ fn populations<T>(case: &str, read: impl Fn(&fb_steps::PopulationOutput) -> T) -
 fn the_populations_match_pyscf() {
     the_open_shells_charges_match();
     the_iron_complexs_populations_match();
+    the_iron_d_block_matches();
+    the_zinc_d_block_is_closed();
 }
 
 /// The open shells' half of [`the_populations_match_pyscf`].
@@ -88,6 +99,7 @@ fn the_iron_complexs_populations_match() {
     let bar = reference["population_bar"].as_f64().unwrap();
     let _card = common::hold_the_card();
     let [alpha, beta, charges, spin] = populations("fecl6_ccpvdz_accd", |out| {
+        assert!(out.d_blocks().is_empty(), "no d_block_atoms, no d block");
         [
             out.alpha_populations().to_vec(),
             out.beta_populations().to_vec(),
@@ -114,24 +126,95 @@ fn the_iron_complexs_populations_match() {
     );
 }
 
-/// H₂O⁺'s populations written, then loaded: the loaded `Output` the run's
-/// bitwise, array for array. Needs a GPU.
+/// The iron complex's d block, a half of [`the_populations_match_pyscf`].
+fn the_iron_d_block_matches() {
+    let reference = data("fecl6_rohf.json");
+    let bar = reference["eigenvalue_bar"].as_f64().unwrap();
+    let config = common::loaded(
+        "fecl6_ccpvdz_accd",
+        "[scf.population]\nd_block_atoms = [0]\n",
+    );
+    let run = run(config, Backing::Real).expect("the run");
+    let out = run.plan.output(PopulationStep);
+    let [fe] = out.d_blocks() else {
+        panic!("one d block: {:?}", out.d_blocks());
+    };
+    println!("fecl6: Fe's d block {fe:?}");
+    for (key, ours) in [
+        ("alpha", fe.alpha_occupations),
+        ("beta", fe.beta_occupations),
+    ] {
+        let mut want = floats(&reference["fe_d_block"][key]);
+        want.sort_by(f64::total_cmp);
+        let miss = common::max_abs_difference(&ours, &want);
+        println!("fecl6: {key} d occupations |d| {miss:.1e}, bar {bar:.1e}");
+        assert!(miss <= bar, "{key}: {ours:?} vs {want:?}");
+    }
+    let counts = (
+        fe.alpha_count,
+        fe.beta_count,
+        fe.d_count,
+        fe.oxidation_state,
+    );
+    assert_eq!(
+        (fe.atom, counts),
+        (0, (5, 0, 5, 3)),
+        "Knizia 2013's Table 2"
+    );
+}
+
+/// The zinc hydride's closed-shell d block, a half of
+/// [`the_populations_match_pyscf`].
+fn the_zinc_d_block_is_closed() {
+    let config = common::loaded(
+        "znh2_ccpvtz_accd",
+        "[scf.population]\nd_block_atoms = [0]\n",
+    );
+    let run = run(config, Backing::Real).expect("the run");
+    let out = run.plan.output(PopulationStep);
+    let [zn] = out.d_blocks() else {
+        panic!("one d block: {:?}", out.d_blocks());
+    };
+    println!("znh2: Zn's d block {zn:?}");
+    let bits = |w: [f64; 5]| w.map(f64::to_bits);
+    assert_eq!(bits(zn.alpha_occupations), bits(zn.beta_occupations));
+    assert!(zn.alpha_occupations.iter().all(|&w| w > 0.8), "{zn:?}");
+    assert_eq!((zn.d_count, zn.oxidation_state), (10, 2), "{zn:?}");
+}
+
+/// H₂O⁺'s populations written, then loaded, and [FeCl₆]³⁻'s with Fe's d
+/// block: each loaded `Output` the run's bitwise, array for array and d
+/// block for d block; H₂O⁺'s `population.json` holding the default
+/// `d_threshold` and no d block. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 fn the_population_files_round_trip() {
-    let text = concat!(
+    let water = concat!(
         "[molecule]\nxyz = \"../../steps/tests/data/runs/h2o_cation_ccpvdz.xyz\"\n",
         "charge = 1\nmultiplicity = 2\n[basis]\nname = \"cc-pvdz\"\n",
         "[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[resources]\nnan_fill = true\n",
         "[scf.population]\n",
     );
-    let (ran, loaded) = common::round_trip::<PopulationStep>(
-        text,
-        Backing::Real,
-        "population_files_device",
-        &["population.json"],
+    let record = round_trip(water, "population_files_device");
+    assert_eq!(record["d_threshold"].as_f64(), Some(0.8), "{record}");
+    let blocks = record["d_blocks"].as_array().map(Vec::len);
+    assert_eq!(blocks, Some(0), "{record}");
+    let iron = concat!(
+        "[molecule]\nxyz = \"../../steps/tests/data/runs/fecl6_ccpvdz_accd.xyz\"\n",
+        "charge = -3\nmultiplicity = 6\n[basis]\nname = \"cc-pvdz\"\n",
+        "[eri]\naux_basis = \"cc-pvdz-accd-6-6\"\n[scf]\nmax_iterations = 300\n",
+        "[resources]\nnan_fill = true\n[scf.population]\nd_block_atoms = [0]\n",
     );
+    let record = round_trip(iron, "population_d_block_files_device");
+    assert_eq!(record["d_blocks"][0]["oxidation_state"], 3, "{record}");
+}
+
+/// The round trip of `text` under `name`, its loaded `Output` the run's
+/// bitwise; the written `population.json`.
+fn round_trip(text: &str, name: &str) -> Value {
+    let (ran, loaded) =
+        common::round_trip::<PopulationStep>(text, Backing::Real, name, &["population.json"]);
     let (a, b) = (
         ran.plan.output(PopulationStep),
         loaded.plan.output(PopulationStep),
@@ -146,4 +229,23 @@ fn the_population_files_round_trip() {
         assert_eq!(bits(x), bits(y), "the loaded {name}");
     }
     assert_eq!(a.charges().len(), ran.plan.bus().shared().dims.n_atom);
+    let blocks = |out: &fb_steps::PopulationOutput| {
+        (out.d_blocks().iter())
+            .map(|d| {
+                let w = [d.alpha_occupations, d.beta_occupations].concat();
+                let counts = (d.alpha_count, d.beta_count, d.d_count, d.oxidation_state);
+                (d.atom, bits(&w), counts)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(blocks(&a), blocks(&b), "the loaded d blocks");
+    let dir = ran
+        .plan
+        .bus()
+        .shared()
+        .config
+        .output
+        .clone()
+        .expect("the run's output");
+    serde_json::from_str(&std::fs::read_to_string(dir.join("population.json")).unwrap()).unwrap()
 }
