@@ -1,0 +1,31 @@
+[package]
+name = "fb-derivative-pass-share"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The DF gradient's three-center kernels at gly5's scale: today's one-adjoint kernel against a k = 3 contraction and the generation alone, three classes"
+
+[[bin]]
+name = "share"
+path = "src/bin/share.rs"
+
+[dependencies]
+# Shells, atoms and spherical harmonics.
+fb-basis = { path = "../../basis" }
+# The error value.
+fb-core = { path = "../../core/host" }
+# The ledger, the budget's buffers and the stream.
+fb-core-gpu = { path = "../../core/gpu" }
+# EriDims and the pair walk, the pass's own.
+fb-integrals = { path = "../../integrals/gpu" }
+# The records, their bounds and today's launcher, for the sweep.
+fb-integrals-sys = { path = "../../integrals/sys" }
+# The molecule and the baked basis sets.
+fb-io = { path = "../../io" }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
