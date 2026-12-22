@@ -597,10 +597,11 @@ impl EriManager {
 
 /// The fitted derivative transform riding a derivative J/K's walk
 /// ([`EriManager::jk_derivative_and_transform`]): its two blocks with their
-/// widths, its slab on gpu0 and its carry.
+/// widths, the caller's B over them, its slab on gpu0 and its carry.
 pub(super) struct Rider<'r, F> {
     pub(super) left: (Part<'r, f64>, usize),
     pub(super) right: (Part<'r, f64>, usize),
+    pub(super) b: Part<'r, f64>,
     pub(super) slab: PartMut<'r, f64>,
     pub(super) carry: F,
 }
@@ -619,7 +620,7 @@ pub(super) struct Rider<'r, F> {
     reason = "the fit's inputs and its regions spelled out"
 )]
 #[allow(clippy::type_complexity, reason = "the pass's reads and the shares")]
-pub(super) fn fit(
+fn fit(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
     (reads, shares): (

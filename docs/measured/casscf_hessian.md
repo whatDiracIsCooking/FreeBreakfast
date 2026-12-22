@@ -245,3 +245,32 @@ in "The derivative walk" above, is nine after it.
 | `df_hessian` | 104.5 s | 81.7 s |
 | `casscf_hessian_response` | 148.5 s | 142.8 s |
 | Execute mode | 272.3 s | 243.9 s |
+
+## The caller's B in the shared walk, and z_o's on it
+
+2026-12-22, the RTX 3080 (sm_86, 10 GB, CUDA, driver 580.126.20) under
+its lock, no other process on the card, the release binary at b5c4f3d60
+and at b5c4f3d60 with this change, one run each, `sync_stages` on. The
+case is the last entry's, in runs of nine atoms. After the change,
+`EriManager::jk_derivative_and_transform` takes the caller's B over
+(C, C_act), so its `b fit` is a copy and one trsm on gpu0, not a pass
+over B's rows on every GPU. The rotated F^\[x\] of z_o takes its walk
+over (C, C_act) onto the active density's derivative J/K, so only its
+walk over (C, C̃_act) is a transform of its own.
+
+| | before | after |
+|---|---|---|
+| `b fit` in `derivative`; in z_c (6 closings each) | 0.084 s; 0.083 s | 0.023 s; 0.023 s |
+| `b` in `derivative`; z_c; z_o's rotated F^\[x\] | 0.360 s; 0.361 s; 0.363 s | 0.369 s; 0.368 s; 0.398 s |
+| z_o's `b derivative`'s `X` | 2.447 s (132 closings) | 1.184 s (66) |
+| z_o's `b derivative`; its `jk derivative` | 4.775 s; 3.409 s | 2.301 s; 4.358 s (the transform's `X`, 0.835 s, and `W` in it) |
+| z_o's rotated F^\[x\] | 15.52 s | 14.14 s |
+| `df_hessian` | 70.73 s | 70.08 s |
+| Execute mode | 232.24 s | 232.70 s |
+
+The Hessians agree to 1.7e-9 in an element (the largest 1.65), the
+frequencies the same 60, −269.89 to 3620.07 cm⁻¹. At runs of nine atoms
+the shared walk's fit was already 6 closings a set of runs, so dropping
+it saves 0.12 s. The larger repeat left is
+`EriManager::transform_derivative`'s own `fit` over (C, C) in
+`casscf_hessian_response`'s `lxl`, 4.26 s over 22 closings.
