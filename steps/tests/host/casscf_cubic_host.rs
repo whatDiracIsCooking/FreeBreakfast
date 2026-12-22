@@ -67,7 +67,16 @@ fn the_casscf_cubic_plans_its_three_steps_after_the_hessians() {
     }
     assert!(!steps.contains(&"casscf_response"), "{steps:?}");
     let (_, reads) = (edges.iter().find(|(n, _)| *n == "cubic")).expect("the cubic");
-    assert_eq!(reads, &["hessian", "df_cubic", "casscf_cubic_response"]);
+    assert_eq!(
+        reads,
+        &[
+            "casscf",
+            "casscf_hessian_response",
+            "hessian",
+            "df_cubic",
+            "casscf_cubic_response"
+        ]
+    );
     let shared = fb_core_gpu::flow::Bus::shared(&**run.plan.bus());
     let tolerance = shared.config.options::<CasscfStep>().response_tolerance;
     assert_eq!(tolerance, 1e-10, "unset: the cubic's ceiling");

@@ -7,7 +7,8 @@
 //! the `hessian` step's harmonic analysis, as `Cubic<Scf>` takes them.
 //!
 //! **Its files** are `Cubic<Scf>`'s, on by default: `cubic.npy`,
-//! `cubic.json` with `root` beside the SCF's fields and, under `[cubic]
+//! `cubic.json` with `root`, `response_residual` and `residual_estimate`
+//! beside the SCF's fields and, under `[cubic]
 //! terms`, `cubic_e3.npy` to `cubic_e0.npy` and each group's norm, whole,
 //! since the CASSCF's groups do not split into Coulomb and exchange.
 
@@ -23,6 +24,7 @@ use super::response::CasscfCubicResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::cubes::CubicTable;
 use crate::steps::cubic::{Cubic, CubicOutput, budgeted, cubic_files, cubic_lines, modes};
 use crate::steps::densities::{Casscf, Method, Scf};
@@ -38,7 +40,13 @@ use crate::steps::{Entry, StepKind};
 impl Step<MainBus> for Cubic<Casscf> {
     const NAME: &'static str = "cubic";
     type Output = CubicOutput;
-    type Reads = (Hessian<Casscf>, DfCubic<Casscf>, CasscfCubicResponseStep);
+    type Reads = (
+        CasscfStep,
+        CasscfHessianResponseStep,
+        Hessian<Casscf>,
+        DfCubic<Casscf>,
+        CasscfCubicResponseStep,
+    );
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<CubicOutput> {
@@ -80,6 +88,7 @@ impl Step<MainBus> for Cubic<Casscf> {
         }
         let _modes = scope!(info, "normal modes");
         let hessian = view.read(Hessian::<Casscf>(PhantomData));
+        out.residuals = Some(residuals(view, hessian.total()));
         modes(out, view.shared(), hessian.total(), held, scratch)
     }
 
@@ -129,6 +138,24 @@ fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) {
     }
     out.asymmetry = symmetrize(&mut out.total, x);
     out.sum_rule = sum_rule(&out.total, x);
+}
+
+/// "The residuals"' worked `‖A⁻¹‖` (`docs/casscf_cubic.md`): the chain
+/// solves no system that would bound it.
+const A_INVERSE_NORM: f64 = 20.0;
+
+/// The largest unreduced residual τ of the solves the cubic is first order
+/// in, state-specific the CP columns', and "The residuals"' estimate
+/// `S = 3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at it, ‖g‖ the CASSCF's, z = 0
+/// state-specific and max|H| `hessian`'s largest element.
+fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> [f64; 2] {
+    let largest = |a: &[f64]| a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let tau = largest(view.read(CasscfHessianResponseStep).residuals());
+    let g = view.read(CasscfStep).gradient_norm();
+    [
+        tau,
+        3.0 * (tau + g) * A_INVERSE_NORM * 2.0 * largest(hessian),
+    ]
 }
 
 /// `[cubic]` beside `[casscf]`, at `at`, `[cubic]`'s line

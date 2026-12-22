@@ -327,15 +327,17 @@ request of `casscf_hessian_response` its λ^x and of `df_hessian` its
 first-order stacks, and the ceiling on `[casscf] response_tolerance`
 ("The residuals"). Refused in the one shape
 ([`derivatives.md`](derivatives.md), "The refusal"), each naming what it
-found: a multiplicity above 1, `[rasscf]`, a basis past
-`EriManager::cubic_reach` (`Unsupported`); an eliminated pair under 1e-8
+found: a multiplicity above 1 and a basis past
+`EriManager::cubic_reach` (`Unsupported`); `[rasscf]`, a method with no
+third derivative (`InvalidConfig`); an eliminated pair under 1e-8
 hartree apart, a mixing rate above 1 per bohr ("The pair bound"), two
 converged dynamic weights that agree, and the Hessian's own refusals.
 `cubic.json` holds `asymmetry`, `sum_rule`, `max_abs`, `normal_modes`
 and, under `terms`, `terms`, as the DF-RHF cubic's
-([`cubic.md`](cubic.md), "What a run writes"), with `root`, the weights,
-z^x's largest unreduced residual and its products, the block's φ and χ
-beside an eliminated pair, and the estimate S of "The residuals".
+([`cubic.md`](cubic.md), "What a run writes"), with `root`,
+`response_residual` (the CP columns' and z^x's largest unreduced
+residual), `residual_estimate` (S at it, ‖A⁻¹‖ = 20), the weights, z^x's
+products, and the block's φ and χ beside an eliminated pair.
 
 ## What it holds
 
