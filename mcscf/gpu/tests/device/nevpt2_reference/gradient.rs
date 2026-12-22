@@ -62,7 +62,7 @@
 //! once, then per pair `nevpt2::nac::pair`, h_PQ's `qd_lagrangian` at W^PQ
 //! and `Pair::tolerance`, D^PT2 at T^PQ (the QD walk forward over the
 //! diagonal pairs, then `nevpt2::nac`'s SC or PC transition density) and
-//! `nevpt2::nac::pieces`, d^CAS's and d^PT2's combinations; its fourth
+//! d^CAS's and d^PT2's combinations (`fb_mcscf::nac::Tenants::combination`); its fourth
 //! h_PQ's pass ([`pass`]) and d^CAS's and d^PT2's (`combination`,
 //! [`piece_pass`]); its fifth `nevpt2::nac::coupling` over the three. The
 //! step is [`CouplingS`], the gradient's buffers and body with the

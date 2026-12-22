@@ -695,8 +695,9 @@ or more roots, so a one-root run's is the single state's, span for span.
 `quasi_degenerate`, fixed weights, every electron), `nevpt2_response`
 runs E[W]'s elements forward, H_eff's eigenpairs and the pair
 (`fb_mcscf::nevpt2::nac::pair`), h_PQ's Lagrangian at W^PQ
-(`nac::numerator`), D^PT2 at T^PQ over a second forward walk of the
-diagonal pairs' kets, then d^CAS's and d^PT2's solves (`nac::pieces`); the
+(`lagrangian::Tenants::qd_lagrangian`), D^PT2 at T^PQ over a second forward walk of the
+diagonal pairs' kets, then d^CAS's and d^PT2's solves
+(`fb_mcscf::nac::Tenants::combination`); the
 forward walk and H_eff are one function, `qd::spectrum`, which a QD
 state's solve runs too. Its
 `Output` holds the coupling's in a part of its own, `Coupling`: h_PQ's

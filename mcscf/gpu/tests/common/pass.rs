@@ -12,10 +12,10 @@
 //!
 //! - [`Functional::Adjoint`], `gradient::Tenants::with_adjoint` at a mix,
 //!   ζ's pair matrix and an extra MO adjoint (h̄, Λ, X): a QD state's or a
-//!   coupling numerator's h_PQ, the sums `nevpt2::nac::numerator` leaves;
+//!   coupling numerator's h_PQ, the sums `nevpt2::lagrangian::Tenants::qd_lagrangian` leaves;
 //! - [`Functional::Combination`], `gradient::Tenants::combination` at the
 //!   pair coefficients P and a zero u: d^CAS's and d^PT2's, the
-//!   multipliers `nevpt2::nac::pieces` leaves.
+//!   multipliers `fb_mcscf::nac::Tenants::combination` leaves.
 //!
 //! The pass's D, W, three-center term and metric weight are contracted on
 //! the host as the gradient steps do (`nac_device.rs`'s `total`), ω V_nn′
