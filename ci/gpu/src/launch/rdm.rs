@@ -18,8 +18,10 @@ use crate::strings::DeviceStringSet;
 use crate::{
     fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint,
     fb_ci_rdm3_fdm2, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_gather, fb_ci_rdm3_gather_adjoint,
-    fb_ci_rdm3_gather_b, fb_ci_rdm3_gather_l2, fb_ci_rdm3_gather_phi, fb_ci_rdm3_mirror,
-    fb_ci_rdm3_pair_index, fb_ci_rdm3_rebuild, fb_ci_rdm3_traced_dm2, fb_ci_rdm3_wedge_adjoint,
+    fb_ci_rdm3_gather_b, fb_ci_rdm3_gather_b_adjoint, fb_ci_rdm3_gather_l2,
+    fb_ci_rdm3_gather_l2_adjoint, fb_ci_rdm3_gather_phi, fb_ci_rdm3_gather_phi_adjoint,
+    fb_ci_rdm3_mirror, fb_ci_rdm3_out_bar, fb_ci_rdm3_pair_index, fb_ci_rdm3_rebuild,
+    fb_ci_rdm3_traced_dm2, fb_ci_rdm3_wedge_adjoint,
 };
 
 /// `D` of rows `[row_begin, row_begin + row_count)` of `c`, column
@@ -363,12 +365,12 @@ pub(crate) fn gather_b(
     launch_status("fb_ci_rdm3_gather_b", launch)
 }
 
-/// The one-hop L2 of columns `[begin, begin + width)` over the pair wedge's
-/// rows `(pq) ≥ (rs)` into `l2`, `width × wedge_rows(n)` row-major, rs-major
-/// within a column, overwritten, from `phi`
-/// ([`gather_phi`]'s) through the two sets' pair indices
-/// ([`pair_index`]'s) (`fb_ci_rdm3_gather_l2`). `parity` as
-/// [`gather_b`]'s. Enqueue-only.
+/// The one-hop L2 of columns `[begin, begin + width)` into `l2`, `width`
+/// rows of [`l2_rows`]`(n, wedge)` row-major, overwritten: with `wedge` the
+/// pair wedge's rows `(pq) ≥ (rs)`, rs-major within a column, and without
+/// every pair's, pq-major, from `phi` ([`gather_phi`]'s) through the two
+/// sets' pair indices ([`pair_index`]'s) (`fb_ci_rdm3_gather_l2`). `parity`
+/// as [`gather_b`]'s. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (columns past the vector's, a fold
@@ -388,12 +390,12 @@ pub(crate) fn gather_b(
     "the indices hold the sets'"
 )]
 #[requires(le!(rows(parity != 0, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
-#[requires(le!(width * wedge_rows(n), l2.len()), "l2 holds the tile's L2")]
+#[requires(le!(width * l2_rows(n, wedge), l2.len()), "l2 holds the tile's L2")]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_l2(
     gpu: &GpuResources,
-    parity: i32,
+    (parity, wedge): (i32, bool),
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (begin, width): (usize, usize),
@@ -412,6 +414,7 @@ pub(crate) fn gather_l2(
         fb_ci_rdm3_gather_l2(
             gpu.stream().raw(),
             parity,
+            wedge,
             n as i32,
             alpha.strings().len() as i32,
             beta.strings().len() as i32,
@@ -430,6 +433,12 @@ pub(crate) fn gather_l2(
 /// `n² (n² + 1) / 2`, a one-hop L2 column's and Out's columns.
 pub(crate) fn wedge_rows(n: usize) -> usize {
     n * n * (n * n + 1) / 2
+}
+
+/// The rows of a one-hop L2 column over `n` orbitals: the pair wedge's
+/// [`wedge_rows`] with `wedge`, and every pair's `n⁴` without.
+pub(crate) fn l2_rows(n: usize, wedge: bool) -> usize {
+    if wedge { wedge_rows(n) } else { n.pow(4) }
 }
 
 /// The `n⁶` tensor `x` of tensor `block` of Out, column-major
@@ -820,4 +829,241 @@ pub(crate) fn mirror(
     // finishes (DeviceSliceMut's promise).
     let launch = || unsafe { fb_ci_rdm3_mirror(gpu.stream().raw(), parity, m as i32, y) };
     launch_status("fb_ci_rdm3_mirror", launch)
+}
+
+/// [`gather_phi`] transposed: `phi_bar`, the bar on Φ in its layout, added
+/// onto `c_bar`, the full-layout vector's, by fp64 atomics
+/// (`fb_ci_rdm3_gather_phi_adjoint`). Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (a fold over two sets of different
+/// counts); a fault inside the kernel surfaces at the next sync.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(fits_i32!(rows(false, alpha, beta)), "the determinants fit a 32-bit index")]
+#[requires(le!(rows(false, alpha, beta), c_bar.len()), "c_bar holds the vector")]
+#[requires(
+    le!(rows(folded, alpha, beta) * n * n, phi_bar.len()),
+    "phi_bar holds Φ's bar"
+)]
+#[track_caller]
+pub(crate) fn gather_phi_adjoint(
+    gpu: &GpuResources,
+    folded: bool,
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    phi_bar: &impl DeviceSlice<f64>,
+    c_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let c_bar = write_address(c_bar);
+    let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    // SAFETY: `c_bar` holds the vector over the two sets' counts and
+    // `phi_bar` its Φ's bar (the contracts); each table holds its count's
+    // lists, and the kernel skips a link outside its set or the n orbitals,
+    // so no index passes those counts. `c_bar` has no other user until the
+    // work enqueued here finishes, so it is apart from what it reads, and
+    // the kernel adds to it by atomics alone.
+    let launch = || unsafe {
+        fb_ci_rdm3_gather_phi_adjoint(
+            gpu.stream().raw(),
+            folded,
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            links_a.as_ptr(),
+            per(alpha),
+            links_b.as_ptr(),
+            per(beta),
+            phi_bar.as_ptr(),
+            c_bar,
+        )
+    };
+    launch_status("fb_ci_rdm3_gather_phi_adjoint", launch)
+}
+
+/// [`gather_b`] transposed over columns `[begin, begin + width)`: `b_bar`,
+/// the bar on the tile's B in its layout, R's part added onto `c_bar`, the
+/// full-layout vector's, and with `with_w` the W parts onto `phi_tilde_bar`,
+/// Φ̃'s bar in its layout, by fp64 atomics (`fb_ci_rdm3_gather_b_adjoint`).
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (columns past the vector's, a fold
+/// over two sets of different counts); a fault inside the kernel surfaces
+/// at the next sync.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(
+    fits_i32!(begin.checked_add(width)),
+    "the columns' end fits a 32-bit index"
+)]
+#[requires(le!(rows(false, alpha, beta), c_bar.len()), "c_bar holds the vector")]
+#[requires(
+    le!(rows(parity != 0, alpha, beta) * n * n, phi_tilde_bar.len()),
+    "phi_tilde_bar holds Φ̃'s bar"
+)]
+#[requires(
+    le!(width * n * n * if with_w { 3 } else { 1 }, b_bar.len()),
+    "b_bar holds the tile's bar"
+)]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub(crate) fn gather_b_adjoint(
+    gpu: &GpuResources,
+    (parity, with_w): (i32, bool),
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (begin, width): (usize, usize),
+    b_bar: &impl DeviceSlice<f64>,
+    c_bar: &mut impl DeviceSliceMut<f64>,
+    phi_tilde_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let c_bar = write_address(c_bar);
+    let phi_tilde_bar = write_address(phi_tilde_bar);
+    let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    // SAFETY: `c_bar` holds the vector, `phi_tilde_bar` its Φ̃'s bar and
+    // `b_bar` the tile's (the contracts); each table holds its count's
+    // lists, and the kernel skips a link outside its set or the n orbitals,
+    // so no index passes those counts. The two targets have no other user
+    // until the work enqueued here finishes, so they are apart from each
+    // other and from what the kernel reads, and it adds to them by atomics
+    // alone.
+    let launch = || unsafe {
+        fb_ci_rdm3_gather_b_adjoint(
+            gpu.stream().raw(),
+            parity,
+            with_w,
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            links_a.as_ptr(),
+            per(alpha),
+            links_b.as_ptr(),
+            per(beta),
+            begin as i32,
+            width as i32,
+            b_bar.as_ptr(),
+            c_bar,
+            phi_tilde_bar,
+        )
+    };
+    launch_status("fb_ci_rdm3_gather_b_adjoint", launch)
+}
+
+/// [`gather_l2`] transposed over columns `[begin, begin + width)`:
+/// `l2_bar`, the bar on the tile's L2 in its layout, added onto `phi_bar`,
+/// Φ's bar in its layout, by fp64 atomics (`fb_ci_rdm3_gather_l2_adjoint`).
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (columns past the vector's, a fold
+/// over two sets of different counts); a fault inside the kernel surfaces
+/// at the next sync.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(
+    fits_i32!(begin.checked_add(width)),
+    "the columns' end fits a 32-bit index"
+)]
+#[requires(
+    le!(alpha.strings().len() * n * n, index.0.len())
+        && le!(beta.strings().len() * n * n, index.1.len()),
+    "the indices hold the sets'"
+)]
+#[requires(
+    le!(rows(parity != 0, alpha, beta) * n * n, phi_bar.len()),
+    "phi_bar holds Φ's bar"
+)]
+#[requires(
+    le!(width * l2_rows(n, wedge), l2_bar.len()),
+    "l2_bar holds the tile's bar"
+)]
+#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[track_caller]
+pub(crate) fn gather_l2_adjoint(
+    gpu: &GpuResources,
+    (parity, wedge): (i32, bool),
+    n: usize,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (begin, width): (usize, usize),
+    index: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    l2_bar: &impl DeviceSlice<f64>,
+    phi_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let phi_bar = write_address(phi_bar);
+    // SAFETY: the indices hold the sets' entries, `phi_bar` the vector's
+    // Φ's bar and `l2_bar` the tile's (the contracts); an entry naming no
+    // string of its set is none, so no index passes the counts. `phi_bar`
+    // has no other user until the work enqueued here finishes, so it is
+    // apart from what the kernel reads, and it adds to it by atomics alone.
+    let launch = || unsafe {
+        fb_ci_rdm3_gather_l2_adjoint(
+            gpu.stream().raw(),
+            parity,
+            wedge,
+            n as i32,
+            alpha.strings().len() as i32,
+            beta.strings().len() as i32,
+            index.0.as_ptr(),
+            index.1.as_ptr(),
+            begin as i32,
+            width as i32,
+            l2_bar.as_ptr(),
+            phi_bar,
+        )
+    };
+    launch_status("fb_ci_rdm3_gather_l2_adjoint", launch)
+}
+
+/// Out's bar over every pair from the three tensors' bars into `out_bar`,
+/// column-major `3 n² × n⁴`, overwritten (`fb_ci_rdm3_out_bar`).
+/// Enqueue-only.
+///
+/// # Errors
+/// The launch's failure.
+#[requires(
+    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    "one to 16 orbitals"
+)]
+#[requires(
+    le!(n.pow(6), bars.0.len()) && le!(n.pow(6), bars.1.len()) && le!(n.pow(6), bars.2.len()),
+    "each bar is n⁶"
+)]
+#[requires(le!(3 * n.pow(6), out_bar.len()), "out_bar holds Out's bar")]
+#[track_caller]
+pub(crate) fn out_bar(
+    gpu: &GpuResources,
+    n: usize,
+    bars: (
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+    ),
+    out_bar: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let out_bar = write_address(out_bar);
+    // SAFETY: each bar holds n⁶ doubles and `out_bar` 3 n⁶ (the contracts),
+    // and `out_bar` has no other user until the work enqueued here
+    // finishes, so it is apart from what the kernel reads.
+    let launch = || unsafe {
+        fb_ci_rdm3_out_bar(
+            gpu.stream().raw(),
+            n as i32,
+            bars.0.as_ptr(),
+            bars.1.as_ptr(),
+            bars.2.as_ptr(),
+            out_bar,
+        )
+    };
+    launch_status("fb_ci_rdm3_out_bar", launch)
 }

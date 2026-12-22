@@ -1279,7 +1279,7 @@ fn rdm3_adjoint_matches_the_difference_along_the_vector() {
                 &eri,
                 &bars[0],
                 f3.then(|| (&bars[1][..], &bars[2][..], None)),
-                rdm3_adjoint_scratch_len(n, n_det, f3),
+                rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, f3),
             );
             let what = format!("n {n}, ({na}, {nb}), f3 {f3}");
             assert_eq!(tiles, Ok(1), "{what}");
@@ -1358,7 +1358,7 @@ fn rdm3_adjoint_matches_the_difference_along_the_integrals() {
                 &eri,
                 &bars[0],
                 Some((&bars[1], &bars[2], given)),
-                rdm3_adjoint_scratch_len(n, n_det, true),
+                rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, true),
             );
             let what = format!("n {n}, ({na}, {nb}), built dm3 {}", given.is_some());
             assert_eq!(tiles, Ok(1), "{what}");
@@ -1374,7 +1374,7 @@ fn rdm3_adjoint_matches_the_difference_along_the_integrals() {
 }
 
 /// Tiled against one tile: on the two spaces, with dm3's bar alone and with
-/// all three, a scratch of `rdm3_adjoint_scratch_len(n, 2, f3) − 1`
+/// all three, a scratch of `rdm3_adjoint_scratch_len(n, n_det, 2, Parity::None, f3) − 1`
 /// doubles gives a tile of one determinant, the count saying so, and
 /// `vector_bar` and `eri_bar` within 1e-13 of the largest element of the
 /// one tile's: the same products, the bars on R and L2 the tile's own and
@@ -1402,7 +1402,7 @@ fn rdm3_adjoint_in_tiles_of_one_matches_one_tile() {
             .collect();
         for f3 in [false, true] {
             let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
-            let whole = rdm3_adjoint_scratch_len(n, n_det, f3);
+            let whole = rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, f3);
             let (_, v_one, e_one) = run_adjoint(
                 &budget,
                 &gpu,
@@ -1413,7 +1413,7 @@ fn rdm3_adjoint_in_tiles_of_one_matches_one_tile() {
                 f3_bars,
                 whole,
             );
-            let narrow = rdm3_adjoint_scratch_len(n, 2, f3) - 1;
+            let narrow = rdm3_adjoint_scratch_len(n, n_det, 2, Parity::None, f3) - 1;
             let (tiles, v, e) = run_adjoint(
                 &budget,
                 &gpu,
@@ -1440,7 +1440,7 @@ fn rdm3_adjoint_in_tiles_of_one_matches_one_tile() {
 
 /// The adjoint's refusals, each before anything is enqueued, the outputs
 /// keeping their NaNs, with dm3's bar alone and with all three: a scratch
-/// of `rdm3_adjoint_scratch_len(n, 1, f3) − 1` doubles is `Unsupported`, a
+/// of `rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, f3) − 1` doubles is `Unsupported`, a
 /// vector one short `InvalidConfig`; and that least scratch runs, one tile
 /// a determinant.
 #[test]
@@ -1465,7 +1465,7 @@ fn rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
         .collect();
     for f3 in [false, true] {
         let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
-        let least = rdm3_adjoint_scratch_len(n, 1, f3);
+        let least = rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, f3);
         for (v, scratch, kind) in [
             (&c[..], least - 1, ErrorKind::Unsupported),
             (&c[..n_det - 1], least, ErrorKind::InvalidConfig),
@@ -1554,7 +1554,7 @@ fn run_trans_adjoint(
 /// bar, `⟨dm3̄, dm3(d, ket)⟩` against `d · bra_bar` and
 /// `⟨dm3̄, dm3(bra, d)⟩` against `d · ket_bar`, dm3 `trans_rdm3`'s, on a
 /// closed shell and a doublet, in one tile and in tiles of one
-/// determinant (a scratch of `rdm3_adjoint_scratch_len(n, 2, false) − 1`
+/// determinant (a scratch of `rdm3_adjoint_scratch_len(n, n_det, 2, Parity::None, false) − 1`
 /// doubles, the count saying so). dm3 is linear in the bra and in the ket,
 /// so each pair is equal in arithmetic and the bar is rounding alone,
 /// 1e-12 of `Σ |bar| |dm3|`, the size the summed roundoff scales with.
@@ -1586,8 +1586,14 @@ fn trans_rdm3_adjoint_is_dual_to_trans_rdm3() {
         let along_bra = contract(std::slice::from_ref(&dm3_bar), &[dm3((&d, &ket))]);
         let along_ket = contract(std::slice::from_ref(&dm3_bar), &[dm3((&bra, &d))]);
         for (scratch, want_tiles) in [
-            (rdm3_adjoint_scratch_len(n, n_det, false), 1),
-            (rdm3_adjoint_scratch_len(n, 2, false) - 1, n_det),
+            (
+                rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, false),
+                1,
+            ),
+            (
+                rdm3_adjoint_scratch_len(n, n_det, 2, Parity::None, false) - 1,
+                n_det,
+            ),
         ] {
             let (tiles, bra_bar, ket_bar) = run_trans_adjoint(
                 &budget,
@@ -1639,7 +1645,7 @@ fn trans_rdm3_adjoint_at_bra_equal_ket_sums_to_rdm3_adjoints() {
         let c = unit(n_det, &mut state);
         let eri = random_tensor(n.pow(4), &mut state);
         let dm3_bar = random_tensor(n.pow(6), &mut state);
-        let scratch = rdm3_adjoint_scratch_len(n, n_det, false);
+        let scratch = rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, false);
         let (tiles, one, _) = run_adjoint(
             &budget,
             &gpu,
@@ -1673,7 +1679,7 @@ fn trans_rdm3_adjoint_at_bra_equal_ket_sums_to_rdm3_adjoints() {
 
 /// The transition adjoint's refusals, each before anything is enqueued,
 /// the outputs keeping their NaNs: a scratch of
-/// `rdm3_adjoint_scratch_len(n, 1, false) − 1` doubles is `Unsupported`,
+/// `rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, false) − 1` doubles is `Unsupported`,
 /// a bra or a ket one short `InvalidConfig`; and that least scratch runs,
 /// one tile a determinant.
 #[test]
@@ -1694,7 +1700,7 @@ fn trans_rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector(
     let bra = unit(n_det, &mut state);
     let ket = unit(n_det, &mut state);
     let dm3_bar = random_tensor(n.pow(6), &mut state);
-    let least = rdm3_adjoint_scratch_len(n, 1, false);
+    let least = rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, false);
     for (b, k, scratch, kind) in [
         (&bra[..], &ket[..], least - 1, ErrorKind::Unsupported),
         (&bra[..n_det - 1], &ket[..], least, ErrorKind::InvalidConfig),
@@ -1776,7 +1782,7 @@ fn the_folded_adjoints_match_the_full_walk() {
             for f3 in [false, true] {
                 let what = format!("rdm3_adjoint {name}, width {width}, f3 {f3}");
                 let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
-                let scratch = rdm3_adjoint_scratch_len(n, width, f3);
+                let scratch = rdm3_adjoint_scratch_len(n, n_det, width, parity, f3);
                 let (_, v_want, e_want) = run_adjoint(
                     &budget,
                     &gpu,
@@ -1785,7 +1791,7 @@ fn the_folded_adjoints_match_the_full_walk() {
                     &eri,
                     &bars[0],
                     f3_bars,
-                    scratch,
+                    rdm3_adjoint_scratch_len(n, n_det, width, Parity::None, f3),
                 );
                 let (got_tiles, v, e) = run_adjoint(
                     &budget,
@@ -1806,7 +1812,7 @@ fn the_folded_adjoints_match_the_full_walk() {
                 }
             }
             let what = format!("trans_rdm3_adjoint {name}, width {width}");
-            let scratch = rdm3_adjoint_scratch_len(n, width, false);
+            let scratch = rdm3_adjoint_scratch_len(n, n_det, width, Parity::None, false);
             let (_, bra_want, ket_want) =
                 run_trans_adjoint(&budget, &gpu, sets, (&c, &c2), none, &bars[0], scratch);
             let (got_tiles, bra_bar, ket_bar) =
@@ -1839,7 +1845,7 @@ fn the_folded_adjoints_match_the_full_walk() {
             &eri,
             &bars[0],
             Some((&bars[1][..], &bars[2][..], None)),
-            rdm3_adjoint_scratch_len(n, n_det, true),
+            rdm3_adjoint_scratch_len(n, n_det, n_det, parity, true),
         );
         let got: f64 = vector_bar.iter().zip(&u).map(|(b, u)| b * u).sum();
         let err = (got - want).abs() / scale;
@@ -1856,7 +1862,7 @@ fn the_folded_adjoints_match_the_full_walk() {
         let dm3_bar = std::slice::from_ref(&bars[0]);
         let along_bra = contract(dm3_bar, &[dm3((&u, &c2))]);
         let along_ket = contract(dm3_bar, &[dm3((&c, &u))]);
-        let scratch = rdm3_adjoint_scratch_len(n, n_det, false);
+        let scratch = rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, false);
         let (_, bra_bar, ket_bar) =
             run_trans_adjoint(&budget, &gpu, sets, (&c, &c2), both, &bars[0], scratch);
         for (bar, (want, scale), which) in [

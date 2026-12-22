@@ -435,7 +435,9 @@ impl Functional {
         let (forward, pinned) = self.builders_scratch(n_det)?;
         let m = s.m();
         let mut device = forward
-            .max(capped(n_det, |w| rdm3_adjoint_scratch_len(s.a, w, true)))
+            .max(capped(n_det, |w| {
+                rdm3_adjoint_scratch_len(s.a, n_det, w, self.parity(n_det), true)
+            }))
             .max(h2e_scratch(s.a))
             .max(rows(m * m, s.q) * m * m)
             .max(m * m);
@@ -550,7 +552,9 @@ impl Functional {
             .max(capped(n_det, |w| {
                 rdm3_scratch_len(s.a, n_det, w, self.parity(n_det))
             }))
-            .max(capped(n_det, |w| rdm3_adjoint_scratch_len(s.a, w, true)))
+            .max(capped(n_det, |w| {
+                rdm3_adjoint_scratch_len(s.a, n_det, w, self.parity(n_det), true)
+            }))
             .max(m * m)
             .max(m * q)
             .max(run_need(&s, width)?);
@@ -2973,7 +2977,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 y,
                 eri_b,
                 &mut tile_of(scratch, vector.len(), |w| {
-                    rdm3_adjoint_scratch_len(s.a, w, true)
+                    rdm3_adjoint_scratch_len(s.a, vector.len(), w, parity, true)
                 }),
             )
         }),

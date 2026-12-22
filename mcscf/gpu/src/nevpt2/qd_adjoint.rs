@@ -189,7 +189,9 @@ fn handoff_work(a: usize, n_det: usize) -> Result<usize> {
 /// The doubles of the hand-off's tile: the more of the traces' adjoints'
 /// and `trans_rdm3_adjoint`'s at a tile of every determinant, capped.
 fn handoff_tile(a: usize, n_det: usize) -> Result<usize> {
-    let tile = capped(n_det, |w| rdm3_adjoint_scratch_len(a, w, false));
+    let tile = capped(n_det, |w| {
+        rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, false)
+    });
     Ok(tile.max(trace_scratch(a)?))
 }
 
@@ -219,7 +221,9 @@ fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Re
         true => f.streamed_scratch(width)?,
         false => f.adjoint_scratch(width)?,
     };
-    let tile = capped(width, |w| rdm3_adjoint_scratch_len(a, w, true));
+    let tile = capped(width, |w| {
+        rdm3_adjoint_scratch_len(a, n_det, w, f.parity(n_det), true)
+    });
     Ok(adjoint.max(n_det + a.pow(4) + tile))
 }
 
@@ -2436,7 +2440,9 @@ impl Reverse<'_, '_, '_> {
                     Some((part(f3ca_b, 0, n6), part(f3ac_b, 0, n6), Some(qd.own(r, 2)))),
                     &mut y_r,
                     &mut eri_r,
-                    &mut tile_of(&mut tile, n_det, |w| rdm3_adjoint_scratch_len(a, w, true)),
+                    &mut tile_of(&mut tile, n_det, |w| {
+                        rdm3_adjoint_scratch_len(a, n_det, w, parity, true)
+                    }),
                 )?;
                 add(gpu, &y_r, &mut part_mut(y, r * n_det, n_det))?;
                 add(gpu, &eri_r, &mut shared[Field::Eri as usize])?;

@@ -179,27 +179,29 @@ fb_launch_status fb_ci_rdm3_gather_b(wwr_stream stream, int32_t parity, bool wit
                                      int32_t beta_per, int32_t begin, int32_t width,
                                      const double *c, const double *phi_tilde, double *b);
 
-/// The one-hop L2 of columns begin to begin + width - 1 over the pair
-/// wedge's rows alone, on stream, in doubles: L2[K, o(rs) + pq - rs] =
-/// <c| E_pq E_rs |K> for pq = p n + q >= rs = r n + s, o(rs) = rs n^2 -
-/// rs (rs - 1) / 2 (rs-major), width x n^2 (n^2 + 1) / 2 row-major,
-/// overwritten, from K's alpha link and then its beta link of the
+/// The one-hop L2 of columns begin to begin + width - 1, on stream, in
+/// doubles: with wedge, over the pair wedge's rows alone,
+/// L2[K, o(rs) + pq - rs] = <c| E_pq E_rs |K> for pq = p n + q >= rs =
+/// r n + s, o(rs) = rs n^2 - rs (rs - 1) / 2 (rs-major), width x
+/// n^2 (n^2 + 1) / 2 row-major; without, over every pair,
+/// L2[K, pq n^2 + rs], width x n^4 row-major (pq-major); overwritten,
+/// from K's alpha link and then its beta link of the
 /// pair (r, s), each J reached with sign s adding s phi[J, pq] (phi
 /// fb_ci_rdm3_gather_phi's of c, n_alpha n_beta x n^2). alpha_index and
 /// beta_index are fb_ci_rdm3_pair_index's over the alpha and the beta set,
 /// n_alpha x n^2 and n_beta x n^2; an entry naming no string of its set is
 /// none. parity folds as fb_ci_rdm3_gather_b's, each off-diagonal row scaled
 /// by sqrt(2), phi the folded Phi read as its phi_tilde is. One thread an
-/// element of the wedge, written once. Every pointer is a device pointer,
-/// and l2 overlaps none of the others.
+/// element, written once. Every pointer is a device pointer, and l2
+/// overlaps none of the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 16, an n_alpha or n_beta below 1, a parity other than -1, 0 or 1,
 /// a fold over n_alpha other than n_beta, a negative begin or width, columns
 /// that end past the vector's, or a null pointer; nothing for no width;
 /// otherwise the launch's status. Launch errors only.
-fb_launch_status fb_ci_rdm3_gather_l2(wwr_stream stream, int32_t parity, int32_t n, int32_t n_alpha,
-                                      int32_t n_beta, const double *alpha_index,
+fb_launch_status fb_ci_rdm3_gather_l2(wwr_stream stream, int32_t parity, bool wedge, int32_t n,
+                                      int32_t n_alpha, int32_t n_beta, const double *alpha_index,
                                       const double *beta_index, int32_t begin, int32_t width,
                                       const double *phi, double *l2);
 
@@ -366,6 +368,78 @@ fb_launch_status fb_ci_rdm3_gather_adjoint(wwr_stream stream, bool folded, int32
 /// other than -1 or 1, an m below 1 or a null y; otherwise the launch's
 /// status. Launch errors only.
 fb_launch_status fb_ci_rdm3_mirror(wwr_stream stream, int32_t parity, int32_t m, double *y);
+
+/// fb_ci_rdm3_gather_phi transposed, on stream, in doubles: from phi_bar,
+/// the bar on Phi in its layout (n_alpha n_beta x n^2 row-major, or with
+/// folded the triangle's rows), added onto c_bar, n_alpha n_beta doubles in
+/// the full layout: each link a+_p a_q |J> = s |I> of row J adds
+/// s phi_bar[J, p n + q] onto I's element of c_bar. One thread a link of a row's own,
+/// every add an fp64 atomic, so the sum's order follows the schedule; a link
+/// outside its set or the orbitals is skipped. Every pointer is a device
+/// pointer, and c_bar overlaps none of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for the shapes
+/// fb_ci_rdm3_gather_phi refuses or a null pointer; otherwise the launch's
+/// status. Launch errors only.
+fb_launch_status fb_ci_rdm3_gather_phi_adjoint(wwr_stream stream, bool folded, int32_t n,
+                                               int32_t n_alpha, int32_t n_beta,
+                                               const uint64_t *alpha_links, int32_t alpha_per,
+                                               const uint64_t *beta_links, int32_t beta_per,
+                                               const double *phi_bar, double *c_bar);
+
+/// fb_ci_rdm3_gather_b transposed over columns begin to begin + width - 1,
+/// on stream, in doubles: from b_bar, the bar on B in its layout (width x
+/// 3 n^2 with with_w, width x n^2 without), R's part added onto c_bar
+/// (n_alpha n_beta, the full layout) and, with with_w, the W parts onto
+/// phi_tilde_bar (Phi~'s layout and rows, a J below the triangle added at
+/// its mirror's row times sigma when parity folds), each add times the
+/// column's weight. One thread a link of a column's own, every add an fp64
+/// atomic, so the sums' order follows the schedule. Nothing is zeroed.
+/// Every pointer is a device pointer, and c_bar and phi_tilde_bar overlap
+/// none of the others nor each other.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for the shapes
+/// and parities fb_ci_rdm3_gather_b refuses or a null pointer
+/// (phi_tilde_bar's only with with_w); nothing for no width; otherwise the
+/// launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_gather_b_adjoint(wwr_stream stream, int32_t parity, bool with_w,
+                                             int32_t n, int32_t n_alpha, int32_t n_beta,
+                                             const uint64_t *alpha_links, int32_t alpha_per,
+                                             const uint64_t *beta_links, int32_t beta_per,
+                                             int32_t begin, int32_t width, const double *b_bar,
+                                             double *c_bar, double *phi_tilde_bar);
+
+/// fb_ci_rdm3_gather_l2 transposed over columns begin to begin + width - 1,
+/// on stream, in doubles: from l2_bar, the bar on L2 in its layout (the
+/// wedge's rows with wedge, every pair's without), added onto phi_bar
+/// (Phi's layout and rows, read as fb_ci_rdm3_gather_l2 reads phi), each
+/// add times the column's weight. One thread an element of l2_bar, every
+/// add an fp64 atomic, so the sum's order follows the schedule. Nothing is
+/// zeroed. Every pointer is a device pointer, and phi_bar overlaps none of
+/// the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for the shapes
+/// and parities fb_ci_rdm3_gather_l2 refuses or a null pointer; nothing for
+/// no width; otherwise the launch's status. Launch errors only.
+fb_launch_status fb_ci_rdm3_gather_l2_adjoint(wwr_stream stream, int32_t parity, bool wedge,
+                                              int32_t n, int32_t n_alpha, int32_t n_beta,
+                                              const double *alpha_index, const double *beta_index,
+                                              int32_t begin, int32_t width, const double *l2_bar,
+                                              double *phi_bar);
+
+/// The bar on the one-hop digest's Out over every pair, out_bar, column-major
+/// 3 n^2 x n^4 and overwritten, on stream, in doubles: column pq n^2 + rs,
+/// row tensor n^2 + tu, is the element (pq, rs, tu) of dm3_bar, f3ca_bar or
+/// f3ac_bar (n^6 row-major) for tensor 0, 1 or 2. One thread an element of
+/// the tensors. Every pointer is a device pointer, and out_bar overlaps none
+/// of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 16 or a null pointer; otherwise the launch's status. Launch
+/// errors only.
+fb_launch_status fb_ci_rdm3_out_bar(wwr_stream stream, int32_t n, const double *dm3_bar,
+                                    const double *f3ca_bar, const double *f3ac_bar,
+                                    double *out_bar);
 
 #ifdef __cplusplus
 }
