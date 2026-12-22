@@ -244,7 +244,8 @@ affects that link (above): their test binaries built in
 `FB_RUST_DOC_ONLY=1` set. `devtools/test.py pr` is
 the same tier 4 by hand, over the uncommitted tree; no gate requires it.
 
-Every gate builds with the image's pinned stable toolchain (`RUST_VERSION`).
+Every gate builds with the image's pinned stable toolchain (`RUST_VERSION`),
+and every workflow's `toolchain:` is that version: a bump moves both.
 The same toolchain carries `cargo llvm-cov` and `cargo mutants` for the
 coverage run and the mutants round. The image also carries the pinned
 nightly toolchain, `$FB_RUST_NIGHTLY`, for the two things stable cannot do:

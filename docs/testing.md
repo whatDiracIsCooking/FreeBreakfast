@@ -490,7 +490,7 @@ nothing; CI does.
 | whitespace, end of file, YAML, TOML, merge markers, large files (pre-commit's own hooks) | mirror | | ✓ `lint` (each hook over every tracked file) |
 | tiers 1 to 3 (`cargo test` over the link-free crates), and `cargo doc -D warnings` over every member (`FB_RUST_DOC_ONLY=1`) | | | ✓ `link-free` |
 | tier 4 (every test of the affected crates that link, on a card) | | ✓ | |
-| fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test (3.11)`, `test (3.13)` |
+| fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test` |
 | the pytest cases that need the `tools` group (PySCF) | | | the nightly (`test.py nightly`, whose virtualenv carries the group); CI skips them |
 | slow pytest, the slow cargo cases, coverage | | | the nightly (`test.py nightly` on this box); `ci.yml`'s `slow` runs the slow pytest tier by hand alone (`workflow_dispatch`), the fallback for a night the box is down |
 | the kernel libraries compile for the other backend (`devtools/cross-backend-check.sh`) | | | the nightly (`test.py nightly` on this box) |
@@ -498,7 +498,7 @@ nothing; CI does.
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
 | `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart, for a single crate's selection; past it, a warning. A push that changes `core/gpu/` is exempt (below) |
-| CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
+| CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set, once, on one Python), each a required check | a hosted runner's minutes |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459); then the other backend's compile (`cross-backend-check.sh`) | none; it has the night |
 
 **The push gate's 300 s covers a single crate's selection** (#2830): the

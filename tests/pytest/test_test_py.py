@@ -957,9 +957,32 @@ def test_ci_runs_tiers_1_to_3() -> None:
     toolchain = 'toolchain: "'
     assert job.split(toolchain)[1][:10] == _ci_job("lint").split(toolchain)[1][:10]
     text = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    assert "`lint`, `link-free`, `test (3.11)` and `test (3.13)` are REQUIRED" in (
-        " ".join(text.split())
-    )
+    assert "`lint`, `link-free` and `test` are REQUIRED" in " ".join(text.split())
+
+
+def test_ci_tests_on_one_python() -> None:
+    """CI's `test` job has no matrix, so its check is named `test`, the
+    name the `main` ruleset requires, and it runs on one named Python."""
+    job = _ci_job("test")
+    keys = [x.strip() for x in job.splitlines() if not x.lstrip().startswith("#")]
+    assert "strategy:" not in keys and "matrix:" not in keys
+    assert job.count("python-version: ") == 1
+    assert '          python-version: "3.12"\n' in job
+
+
+def test_every_workflow_installs_the_images_rust_version() -> None:
+    """A workflow's `toolchain:` is docker/Dockerfile.base's `RUST_VERSION`:
+    changing either alone fails here, not as a clippy the container lacks."""
+    base = (_ROOT / "docker" / "Dockerfile.base").read_text()
+    (image,) = re.findall(r"^ARG RUST_VERSION=(\S+)$", base, re.MULTILINE)
+    pins = {
+        (path.name, pin)
+        for path in sorted((_ROOT / ".github" / "workflows").glob("*.y*ml"))
+        for pin in re.findall(r"^\s*toolchain:\s*(.*)$", path.read_text(), re.MULTILINE)
+    }
+    # lint and link-free in ci.yml, and the rustdoc site's build.
+    assert {name for name, _ in pins} == {"ci.yml", "docs.yml"}
+    assert pins == {("ci.yml", f'"{image}"'), ("docs.yml", f'"{image}"')}
 
 
 def test_ci_syncs_the_numeric_group_and_each_skip_names_its_group() -> None:
