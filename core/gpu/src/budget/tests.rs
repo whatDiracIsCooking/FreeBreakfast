@@ -1490,3 +1490,113 @@ fn one_step_claims_a_gpus_remainder_through_either_call() {
     let _claim = ledger.budget("a").claim(0, 0, vec![(8, 1)]);
     ledger.budget("b").remainder(0, 8, 1);
 }
+
+/// The table names what finish made of a [`Budget::claim`] and a
+/// [`Budget::heap_resident`] buffer in the lines the calls before them
+/// printed wherever those could say it: a claim on memory, the
+/// `remainder` row and its units' line, as [`Budget::remainder`]'s; a
+/// [`Resident::Direct`] buffer with one resident range at its start, its
+/// first rows, as [`Budget::heap_past`]'s; a [`Resident::ViaHost`] one,
+/// the bytes its body gives back, as [`Budget::give_back`]'s. A `Direct`
+/// buffer with ranges on several gpus names them, and a claim of
+/// zero-byte units alone prints nothing of the remainder.
+#[test]
+fn the_table_shows_each_claim_and_resident_heap_buffer() {
+    const ROW: usize = 100;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    let unit = 8 * ROW;
+    // Runs of 4 rows of 100 elements, a unit a row, from `at`, each gpu's
+    // cap holding `held` units.
+    let table = |runs: &[(usize, u64)], zero: bool| {
+        let ledger = Ledger::new(
+            Caps {
+                device: (runs.iter())
+                    .map(|&(_, held)| cap(workspace + held * unit as u64))
+                    .collect(),
+                host: cap(ROOMY),
+            },
+            Backing::Dry,
+            vec![0; runs.len()],
+            false,
+        );
+        let a = ledger.budget("a");
+        let bytes = if zero { 0 } else { unit };
+        let _claims: Vec<Claim> = (runs.iter().enumerate())
+            .map(|(g, &(at, _))| a.claim(g, at * ROW, vec![(bytes, ROW); 4]))
+            .collect();
+        let _direct = a.heap_resident::<f64>(8 * ROW, Resident::Direct);
+        let _via = a.heap_resident::<f32>(8 * ROW, Resident::ViaHost);
+        ledger.finish(&["a"], &[vec![]]).unwrap();
+        ledger.table()
+    };
+    let has = |table: &str, line: &str| assert!(table.contains(line), "{line}\n{table}");
+    let row = |table: &str| {
+        (table.lines())
+            .find(|l| l.starts_with("remainder ") && !l.starts_with("remainder device"))
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+    // One gpu, 3 of its 4 rows granted.
+    let one = table(&[(0, 3)], false);
+    let granted = bytes(3 * unit as u64);
+    has(
+        &one,
+        &format!("remainder device 0: a takes 3 of 4 units of {unit} bytes, {granted}"),
+    );
+    assert_eq!(row(&one), Some(format!("remainder {granted} - -")), "{one}");
+    has(
+        &one,
+        &format!(
+            "heap of a: {0} bytes, {1}, held of a slab of {2}, its first 3 rows on a device",
+            8 * 5 * ROW,
+            bytes((8 * 5 * ROW) as u64),
+            8 * 8 * ROW
+        ),
+    );
+    has(
+        &one,
+        &format!(
+            "heap of a: {0} bytes, {1}, {2} bytes, {3}, given back by its body, the rest kept: \
+             device 0's remainder holds 3 of 4 units",
+            4 * 8 * ROW,
+            bytes((4 * 8 * ROW) as u64),
+            4 * 3 * ROW,
+            bytes((4 * 3 * ROW) as u64)
+        ),
+    );
+    assert!(one.contains("total, given back"), "{one}");
+    // Two gpus, 3 and 1 of their rows granted.
+    let two = table(&[(0, 3), (4, 1)], false);
+    has(
+        &two,
+        &format!(
+            "remainder device 1: a takes 1 of 4 units of {unit} bytes, {}",
+            bytes(unit as u64)
+        ),
+    );
+    has(
+        &two,
+        &format!(
+            "heap of a: {0} bytes, {1}, held of a slab of {2}, its elements [0..{3}, {4}..{5}] \
+             on the devices",
+            8 * 4 * ROW,
+            bytes((8 * 4 * ROW) as u64),
+            8 * 8 * ROW,
+            3 * ROW,
+            4 * ROW,
+            5 * ROW
+        ),
+    );
+    // Rows a limit holds: every row resident, no remainder printed.
+    let limit = table(&[(0, 0)], true);
+    assert_eq!(row(&limit), None, "{limit}");
+    assert!(!limit.contains("remainder device"), "{limit}");
+    has(
+        &limit,
+        &format!(
+            "heap of a: {} bytes, {}, held of a slab of {}, its first 4 rows on a device",
+            8 * 4 * ROW,
+            bytes((8 * 4 * ROW) as u64),
+            8 * 8 * ROW
+        ),
+    );
+}

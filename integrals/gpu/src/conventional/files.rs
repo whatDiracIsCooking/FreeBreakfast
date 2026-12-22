@@ -12,7 +12,7 @@ use std::sync::{PoisonError, RwLockReadGuard};
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{DeviceBuf, HeapBuf, Lease, Plain};
+use fb_core_gpu::budget::{DeviceBuf, HeapResident, Plain};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{GpuStreams, StepStreams, fan_out};
 
@@ -28,7 +28,7 @@ impl ConventionalManager {
     /// slab it does not hold, and whenever it was made without its slabs
     /// whole, whose host rows lack the resident ones.
     #[must_use]
-    pub fn host(&self, slab: Slab) -> Option<RwLockReadGuard<'_, HeapBuf<f64>>> {
+    pub fn host(&self, slab: Slab) -> Option<RwLockReadGuard<'_, HeapResident<f64>>> {
         let home = self.slabs.iter().find(|h| h.slab == slab)?;
         self.whole
             .then(|| home.host.read().unwrap_or_else(PoisonError::into_inner))
@@ -36,8 +36,7 @@ impl ConventionalManager {
 
     /// Each slab it holds read by `read` into its packed rows on the host
     /// instead of built, then, with `[eri] mem_per_gpu` unset, each GPU's
-    /// remainder taken from `scratch` for its resident rows as the first
-    /// build takes it, and each GPU's resident rows of it uploaded from
+    /// remainder taken for its resident rows as the first build takes it, and each GPU's resident rows of it uploaded from
     /// them into their rectangles, on the first stream of each GPU of
     /// `streams`, through the ERI buffer's pinned staging.
     ///
@@ -65,7 +64,6 @@ impl ConventionalManager {
     pub fn load(
         &mut self,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
         mut read: impl FnMut(Slab, &mut [f64]) -> Status,
     ) -> Status {
         for home in &mut self.slabs {
@@ -77,7 +75,7 @@ impl ConventionalManager {
             }
         }
         if self.claimed {
-            self.take_remainders(scratch);
+            self.take_remainders();
         }
         self.copy_resident(streams, false)
     }
@@ -155,7 +153,7 @@ fn resident_parts<'a, T: Plain>(
     rows: &[GpuRows],
     homes: impl Iterator<
         Item = (
-            &'a mut std::sync::RwLock<HeapBuf<T>>,
+            &'a mut std::sync::RwLock<HeapResident<T>>,
             &'a mut std::sync::Mutex<Vec<DeviceBuf<T>>>,
         ),
     >,
@@ -165,7 +163,7 @@ fn resident_parts<'a, T: Plain>(
     for (host, resident) in homes {
         let host = host.get_mut().unwrap_or_else(PoisonError::into_inner);
         let resident = (resident.get_mut()).unwrap_or_else(PoisonError::into_inner);
-        let (mut rest, mut at): (&mut [T], usize) = (host, 0);
+        let (mut rest, mut at): (&mut [T], usize) = (&mut host[..], 0);
         for ((r, resident), part) in rows.iter().zip(resident).zip(&mut parts) {
             let rows = r.resident_rows();
             if rows.is_empty() {
