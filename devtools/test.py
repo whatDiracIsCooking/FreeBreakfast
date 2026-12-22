@@ -2728,12 +2728,7 @@ def nightly_warning(cfg: dict[str, str], tag: str) -> None:
             ),
             (
                 "nightly-hip",
-                stale.check(
-                    reports,
-                    float(cfg["NIGHTLY_STALE_HOURS"]),
-                    primary,
-                    gate="nightly-hip",
-                ),
+                stale.check(reports, stale.HIP_HOURS, primary, gate="nightly-hip"),
             ),
             (
                 "weekly",

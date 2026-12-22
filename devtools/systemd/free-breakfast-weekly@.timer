@@ -5,7 +5,8 @@
 Description=free-breakfast weekly timer for %f
 
 [Timer]
-# Sunday morning, after the night's 02:30 run has usually let the card go;
+# Sunday morning, after the CUDA leg's 02:30 night (Sunday is its,
+# free-breakfast-nightly@.timer) has usually let the card go;
 # when it has not, the weekly waits on the card lock.
 OnCalendar=Sun *-*-* 06:00:00
 # A week missed while the box was off is not caught up at boot: the next

@@ -417,8 +417,8 @@ and **clang `-x hip`** under HIP, and nvcc is the more permissive of the two —
 functor holding a `const` member of class type passes the entire CUDA tier and
 only breaks on a ROCm build. `devtools/cross-backend-check.sh` is the
 answer: it compiles the kernel libraries for the other backend
-(`CROSS_CHECK_BACKEND`). The nightly runs it every night for the backend
-its card is not; run it by hand too whenever a change touches a `.cu`. It
+(`CROSS_CHECK_BACKEND`). The nightly's CUDA leg runs it on each of its
+nights, for HIP; run it by hand too whenever a change touches a `.cu`. It
 exits **2**, not 0, when it cannot run, so a skip is never mistaken for a
 pass, and the nightly prints that as a skip with its reason.
 

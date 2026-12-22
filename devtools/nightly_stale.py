@@ -9,7 +9,8 @@ full run of origin/main, what the timer starts. A `--rev` run (`ref=` on its
 line) and a reduced one (`run=reduced`) say nothing about the timer and are
 passed over.
 
-- **ok**: that line is a PASS, and newer than NIGHTLY_STALE_HOURS.
+- **ok**: that line is a PASS, and newer than NIGHTLY_STALE_HOURS (60: the
+  CUDA leg's timer fires every other day, at most 48 h apart).
 - **warn**: it is older, or it is a FAIL, or there is none and the timer unit
   is installed ("no nightly has run here").
 - **skip**: there is none and no timer unit is installed: a VM or a box that
@@ -18,7 +19,8 @@ passed over.
   from here, never that there is no timer.
 
 `--gate nightly-hip` judges the nightly's HIP leg (#4105), its `test.py
-nightly` lines of `preset=hip`, from a timer of its own, the same way;
+nightly` lines of `preset=hip`, from a timer of its own, the same way but
+over HIP_HOURS (84: its timer's largest gap is 72 h, Sat to Tue);
 `--gate nightly` the others, the CUDA leg's.
 
 `--gate weekly` judges the newest `test.py weekly` line the same way, over
@@ -59,16 +61,19 @@ from pathlib import Path
 # devtools/systemd/<UNIT>@.service and .timer; the instance is the primary
 # checkout's path, `systemd-escape --path`ed.
 UNIT = "free-breakfast-nightly"
-DEFAULT_HOURS = 36.0
+DEFAULT_HOURS = 60.0
 # The weekly's: its unit, and its staleness, a week and a day.
 WEEKLY_UNIT = "free-breakfast-weekly"
 WEEKLY_HOURS = 8 * 24.0
 # The nightly's HIP leg (#4105): `test.py nightly --preset hip`, its lines
-# those of `preset=hip`, on a timer of its own, judged as the nightly is.
+# those of `preset=hip`, on a timer of its own, judged as the nightly is,
+# over its own hours: its timer fires Tue, Thu and Sat, 72 h apart at most
+# (Sat to Tue), and 84 is that and half a day.
 HIP_UNIT = "free-breakfast-nightly-hip"
 HIP_PRESET = "hip"
+HIP_HOURS = 84.0
 UNITS = {"nightly": UNIT, "nightly-hip": HIP_UNIT, "weekly": WEEKLY_UNIT}
-HOURS = {"nightly": DEFAULT_HOURS, "nightly-hip": DEFAULT_HOURS, "weekly": WEEKLY_HOURS}
+HOURS = {"nightly": DEFAULT_HOURS, "nightly-hip": HIP_HOURS, "weekly": WEEKLY_HOURS}
 _FIELD = re.compile(r"(\w[\w-]*)=(\S+)")
 
 
@@ -315,7 +320,7 @@ def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="devtools/nightly_stale.py", description=__doc__)
     p.add_argument("--reports", required=True, help="the SLOW_TIER_REPORTS directory")
     p.add_argument("--gate", choices=sorted(UNITS), default="nightly")
-    p.add_argument("--hours", type=float, help="default: the gate's, 36 or 192")
+    p.add_argument("--hours", type=float, help="default: the gate's, 60, 84 or 192")
     p.add_argument("--primary", default=".", help="the primary checkout")
     p.add_argument("--systemd", action="store_true", help="also the timer's state")
     args = p.parse_args(argv)

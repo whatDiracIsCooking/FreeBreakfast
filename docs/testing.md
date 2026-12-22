@@ -438,8 +438,8 @@ table:
   first case that grows.
 - **A run is one backend.** A build is CUDA or HIP, as today, and a gate runs
   on one card. The other backend's cover is the cross-backend compile
-  check, every night ("The nightly", below), and a HIP nightly when that
-  card is up. Production numbers come from the
+  check, every CUDA night ("The nightly", below), and the HIP leg's
+  nights when that card is up. Production numbers come from the
   CUDA run, since a bare HIP run has no stall watchdog.
 - **Format and lint are CI's `lint` job's, as for the kernel sources and
   Python.** `devtools/test.py cargo-lint` (`cargo fmt --check`, and
@@ -562,7 +562,7 @@ are CUDA and because an unattended HIP run on the gfx1200 can wedge the card
 (#477). `devtools/cross-backend-check.sh` is the cover for the other
 backend: a compile of the kernel libraries through clang `-x hip`, which is
 the one portability hole a single-backend run cannot see. Its home is the
-nightly, which runs it every night ("The nightly"); run it by hand too
+nightly, which runs it on every CUDA night ("The nightly"); run it by hand too
 whenever a change touches a `.cu`, to see it before the night does.
 
 **A workspace path fires the push gate's tier 4**, whatever it is:
@@ -866,12 +866,17 @@ timer, `devtools/systemd/free-breakfast-nightly@.timer`. The weekly,
 `devtools/test.py weekly`, is built the same way, its checkout, card lock,
 issue and timer the nightly's pattern ("Sanitizers", below).
 
-**Both cards run each night (#4105)**, in two legs. The **CUDA leg**, the
-steps below, is the whole night on the 3080 (`--preset default`). The **HIP
-leg** ("The HIP leg", below) is tier 4 of every crate, unskipped, on the
-gfx1200 (`--preset hip`), from a timer of its own: the push gate's budget is
-met by moving cases off it to the nightly, and without this leg a case moved
-off would never run on HIP again.
+**The two cards take alternate nights (#4105)**, in two legs. The **CUDA
+leg**, the steps below, is the whole night on the 3080 (`--preset default`),
+on Monday, Wednesday, Friday and Sunday. The **HIP leg** ("The HIP leg",
+below) is tier 4 of every crate, unskipped, on the gfx1200 (`--preset hip`),
+from a timer of its own, on Tuesday, Thursday and Saturday: the push gate's
+budget is met by moving cases off it to the nightly, and without this leg a
+case moved off would never run on HIP again. The week is split by weekday
+because a calendar timer has no "every other day"; Sunday is the CUDA leg's
+so that the weekly's Sunday morning follows a CUDA night ("The weekly
+run"). A change on main waits at most two nights for the CUDA leg, and
+three for the HIP leg over the weekend.
 
 1. **Check out `origin/main` clean** in `NIGHTLY_WORKTREE`
    (`devtools/config.sh`, under the primary checkout), after a
@@ -1027,13 +1032,13 @@ exit 2. An unknown phase is argparse's error, exit 2.
 ### The HIP leg
 
 `devtools/test.py nightly --preset hip`, fired by
-`devtools/systemd/free-breakfast-nightly-hip@.timer` at 22:30 local time, four
-hours before the CUDA leg, on a box with a HIP card. It is the CUDA leg's
-steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
+`devtools/systemd/free-breakfast-nightly-hip@.timer` at 02:30 local time on
+the nights the CUDA leg does not run, on a box with a HIP card. It is the
+CUDA leg's steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
 
 - **Its own checkout**, `NIGHTLY_WORKTREE` with `-hip` after it, made and
-  reset as step 1's: the two legs may overlap, and one must never reset the
-  other's tree mid-run.
+  reset as step 1's: a leg run by hand, or one past its night, may overlap
+  the other, and one must never reset the other's tree mid-run.
 - **Tier 4 of every crate**, unskipped (no `FREE_BREAKFAST_FAST_TESTS`),
   under the HIP card's lock, each test binary under `devtools/case_runner.py`
   with its deadline and `--report-time` case times, `--no-fail-fast`, its
@@ -1165,8 +1170,13 @@ passes never hide the other's stop. `devtools/doctor.sh` reports it under `night
 `test.py push` and `pr` print it as one `WARNING nightly:` (or
 `WARNING nightly-hip:`) line at the end, and never fail on it; doctor
 reports the HIP leg under `nightly-hip`. It warns when the newest timer night, any result, is older
-than `NIGHTLY_STALE_HOURS` (36, `devtools/config.sh`), or is a FAIL, and says
-"no nightly has run here" when there is none but the timer is installed. Lines
+than its leg's hours, or is a FAIL, and says
+"no nightly has run here" when there is none but the timer is installed. A
+leg's hours are its timer's largest gap between nights and half a day: the
+CUDA leg's `NIGHTLY_STALE_HOURS` (60, `devtools/config.sh`, over Friday to
+Sunday's 48), the HIP leg's `HIP_HOURS` (84, `devtools/nightly_stale.py`,
+over Saturday to Tuesday's 72), so one missed night warns by the next
+working day and an off night never does. Lines
 with `ref=`, or `run=reduced` (a reduced run, `--only`, and the C++ tree's
 old reduced night), do not count. With no line
 and no timer unit, a VM or another box not meant to run the nightly, it is a
@@ -1214,8 +1224,10 @@ systemctl --user list-timers "$unit.timer"
   combined devcontainer instead, `devtools/test.py nightly --only
   coverage,timing` ("A reduced run"): no record, no issue, and the timer's
   next night is still the one the staleness check reads.
-- **It fires at 02:30** local time (`OnCalendar`), the HIP leg at 22:30. A night missed while the box
-  was off is not caught up at boot (`Persistent=false`).
+- **It fires at 02:30** local time (`OnCalendar`) on Monday, Wednesday,
+  Friday and Sunday, the HIP leg at 02:30 on Tuesday, Thursday and Saturday.
+  A night missed while the box was off is not caught up at boot
+  (`Persistent=false`).
 - **The service runs a login shell** (`bash -l`), for the `PATH` that finds
   `npx`, the devcontainer CLI. `TimeoutStartSec=16h` is a backstop only.
 - **Stopping the unit stops the CLI, not the run:** `devcontainer exec` is an
@@ -2022,7 +2034,7 @@ its cargo half.
   a case past about 1.5 s behind `fast_tests()`, and the trims that held
   it there moved some 110 device cases to the nightly, whose lines a
   fast-only run counted as missed (94.8 % over every crate). A line a
-  slow case alone reaches is tested every night, so it counts; adding
+  slow case alone reaches is tested every CUDA night, so it counts; adding
   fast cases to the push gate to reach it would spend the budget the
   trims bought back. It costs the night an hour more: at 08839468f on
   this box's RTX 3080, four build jobs, tier 4 ran 1553 cases in 4521 s
@@ -2907,7 +2919,7 @@ in them, and the run is the proof that a doc-test which ever does is
 wrapped. The week is then about four hours, the 29 minutes beside the
 ASan leg's five, the property leg's two, the Miri leg's eight (#3922) and the
 mutant round's three hours and twenty: inside the service's 16-hour
-`TimeoutStartSec` and done long before the next night's 02:30 timer,
+`TimeoutStartSec` and done long before Monday's 02:30 CUDA night,
 with the card held for some 35 minutes of it.
 
 **ASan takes all of tier 4.** ASan instruments the host code at compile

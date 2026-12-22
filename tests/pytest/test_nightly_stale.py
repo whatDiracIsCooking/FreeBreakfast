@@ -169,6 +169,37 @@ def test_the_default_matches_config() -> None:
     assert float(cfg["NIGHTLY_STALE_HOURS"]) == stale.DEFAULT_HOURS
 
 
+def _fires(unit: str) -> list[float]:
+    """The hours of the week a weekday timer fires at, from its OnCalendar."""
+    week = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    text = (_ROOT / "devtools" / "systemd" / f"{unit}@.timer").read_text()
+    (when,) = [ln for ln in text.splitlines() if ln.startswith("OnCalendar=")]
+    days, _, clock = when.removeprefix("OnCalendar=").split()
+    h, m, _ = (int(x) for x in clock.split(":"))
+    return sorted(week.index(d) * 24 + h + m / 60 for d in days.split(","))
+
+
+@pytest.mark.parametrize("gate", ["nightly", "nightly-hip"])
+def test_each_legs_hours_cover_its_timers_largest_gap(gate: str) -> None:
+    # An off night never warns, and a missed one does within a day more.
+    fires = _fires(stale.UNITS[gate])
+    gaps = [b - a for a, b in zip(fires, fires[1:] + [fires[0] + 7 * 24], strict=True)]
+    assert 12 <= stale.HOURS[gate] - max(gaps) <= 24, (gate, max(gaps))
+
+
+def test_the_gates_judge_the_hip_leg_over_its_own_hours(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    # 70 h: past the CUDA leg's hours, inside the HIP leg's Sat-to-Tue gap.
+    old = time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time() - 70 * 3600))
+    now = time.strftime("%Y%m%d-%H%M%S")
+    _reports(tmp_path, _night("PASS", old), _hip_night("PASS", old), _week("PASS", now))
+    gates.nightly_warning(_cfg(tmp_path, str(stale.DEFAULT_HOURS)), "push")
+    err = capsys.readouterr().err
+    assert err.startswith("push: WARNING nightly: the last nightly ran"), err
+    assert err.count("\n") == 1
+
+
 def test_the_unit_is_the_shipped_one() -> None:
     for kind in ("service", "timer"):
         assert (_ROOT / "devtools" / "systemd" / f"{stale.UNIT}@.{kind}").is_file()
