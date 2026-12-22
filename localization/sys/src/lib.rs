@@ -1,6 +1,7 @@
 //! `libfb_localization_kernels.so`'s C ABI: the launch wrappers the workspace has
 //! forked from `cpp-final:src/localization`, as raw FFI (`docs/gpu_layer.md`,
 //! "Layering"), and the Pipek-Mezey launches that are their safe calls.
+//! The launchers are `cpp-final:src/localization/pipek_mezey`'s.
 //!
 //! The bindings are generated from `localization/kernels/fb_localization.h`
 //! by `devtools/rust-bindings.py` and committed; `fb-device-check`

@@ -7,7 +7,8 @@
 //! steps"): the step reads its table into [`Options`], declares the
 //! [`layout()`]'s bytes in its `mem_budget`, and in its body carves a
 //! [`Loop`] from its scratch and runs it; this crate knows nothing of the
-//! bus, the config or another step.
+//! bus, the config or another step. It ports `cpp-final:src/pipeline/scf`'s
+//! loop, its open-shell steps among them.
 //!
 //! **What it takes.** Device buffers on gpu0 (S, H, X; C, ε and D, which
 //! it leaves; an open shell's published Fock matrix), the guards of the
