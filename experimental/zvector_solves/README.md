@@ -18,6 +18,7 @@ passes and host waits.
 | [`coupled.md`](coupled.md) | #4799 | The coupled orbital–CI PCG over (x, δ) beside the baseline |
 | [`coupled_batched.md`](coupled_batched.md) | #4801 | The coupled PCG at k = 3 columns beside its three single-column calls |
 | This file, "The verdict" | #4802 | Every variant in one process (`combined`), the step's ledger, and a verdict a lever |
+| [`path.md`](path.md) | #4853 | Three points along a step at constant velocity, their two physical columns, and λ's transport between them by the MO overlap |
 
 ## The harness (`src/lib.rs`)
 
@@ -213,6 +214,31 @@ block's `λ_2 + (E_1 − E_0) λ_3`, within `2 t / ρ`, ρ the probe's.
 `src/bin/batched.rs` prints [`batched.md`](batched.md)'s tables, the J/K
 passes a product at each k, and the `acceptance:` lines. It is built and
 run as `shared_probe` is, and it exits 1 if a line fails.
+
+## Points along a step (`src/path.rs`, `path`, #4853)
+
+`path::points` converges three points x_k = x₀ + k (x₁ − x₀), k = 0, 1,
+2, a constant-velocity stand-in for three consecutive MD steps, each by
+the harness's `converge`. k ≥ 1 is carried from k − 1's run
+(`[casscf] start = "input"`, the `active` line dropped). Each `Along`
+keeps its `Point` (C, the CI, the energies) and S at its geometry, the
+overlap step's integral. `path::solve` builds a point's H̃ as the
+harness's point step does, then solves two physical columns by the
+baseline and checks each with `unreduced`: root 1's g_1 with no CI rows,
+and the coupling's g^(01) at `nac::tolerance`. `path::transport(from, to,
+λ, pair)` carries a λ to the next point. The orbital rows go through the
+MO overlap `U = C_kᵀ S_{k+1} C_{k+1}`, `κ' = Uᵀ κ U` at the non-redundant
+pairs. Root r's CI rows take the sign of `c_r^kᵀ c_r^{k+1}` and are then
+projected off every root at k + 1. A column bilinear in two roots (the
+coupling's, `pair = Some((0, 1))`) also takes the product of their signs.
+
+The `path` binary runs skew water (x₁ its first hydrogen +0.02 bohr along
+x), decapentaene (x₁ `experimental/step_redundancy/moved.xyz`) and, with
+`--lrsb <dir>`, L-RSB. L-RSB's x₀ is
+`<dir>/../261213/02_energy/out/LRSB_S1_trans.xyz` and its x₁
+`<dir>/lrsb_md.xyz`. The binary is built and run as `baseline` is. It
+prints [`path.md`](path.md)'s tables and the `acceptance:` lines, and
+exits 1 if a gated line fails (L-RSB's are printed, not gated).
 
 ## The verdict (`combined`, #4802)
 
