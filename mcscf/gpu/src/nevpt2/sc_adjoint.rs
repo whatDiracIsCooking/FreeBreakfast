@@ -2365,11 +2365,13 @@ pub(super) enum Seed<'s> {
 /// What a class's finish read at fixed multipliers, perturber by
 /// perturber in the amplitudes' order: its packed N, H and Δ, and a
 /// one-function class's ⟨X, Y⟩ and ⟨Y, Y⟩ (none for any other class).
+/// Its rows are `B`'s: a `Vec` by default, [`fixed`]'s, or a caller's
+/// rows, what [`fixed_into`] writes.
 #[derive(Default)]
-pub(super) struct Report {
-    pub(super) norm: Vec<f64>,
-    pub(super) h: Vec<f64>,
-    pub(super) delta: Vec<f64>,
+pub(super) struct Report<B = Vec<f64>> {
+    pub(super) norm: B,
+    pub(super) h: B,
+    pub(super) delta: B,
     pub(super) eta: Option<(f64, f64)>,
 }
 
@@ -3323,4 +3325,4 @@ pub(super) fn term_adjoint(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

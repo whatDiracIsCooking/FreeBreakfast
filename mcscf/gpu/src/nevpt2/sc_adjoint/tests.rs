@@ -7,7 +7,8 @@
 //! difference is a bug, not rounding.
 //!
 //! The case is the library's unit test, not one of `tests/device/`: the
-//! two forms are the module's own, not the crate's API.
+//! two forms are the module's own, not the crate's API. Its point and bars
+//! ([`Point`], [`with_bars`]) are `sc_hvp`'s rows test's too.
 
 #![allow(
     clippy::disallowed_methods,
@@ -16,14 +17,14 @@
 )]
 
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
+use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
 
 use super::{EnergyBars, Seed, adjoint_scratch, fixed, fixed_into, reverse, reverse_into};
 use crate::nevpt2::integrals::{Counts, MoBlocks};
 use crate::nevpt2::sc::{Batch, Class, EnergyInputs, perturbers, walked};
 
 /// A small point every class but Sijrs walks at.
-const COUNTS: Counts = Counts {
+pub(in crate::nevpt2) const COUNTS: Counts = Counts {
     aux: 5,
     core: 2,
     act: 2,
@@ -33,7 +34,7 @@ const COUNTS: Counts = Counts {
 const SEED: u64 = 4862;
 
 /// `n` doubles from `seed` (splitmix64, uniform in [-1, 1)).
-fn uniform(seed: u64, n: usize) -> Vec<f64> {
+pub(in crate::nevpt2) fn uniform(seed: u64, n: usize) -> Vec<f64> {
     let mut state = seed;
     (0..n)
         .map(|_| {
@@ -58,7 +59,7 @@ fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64
 }
 
 /// Each double's bits.
-fn bits(x: &[f64]) -> Vec<u64> {
+pub(in crate::nevpt2) fn bits(x: &[f64]) -> Vec<u64> {
     x.iter().map(|v| v.to_bits()).collect()
 }
 
@@ -87,7 +88,7 @@ fn block_lens(c: &Counts) -> [usize; 5] {
 }
 
 /// Zeroed bars and Λ, `run` handed them.
-fn with_bars<R>(
+pub(in crate::nevpt2) fn with_bars<R>(
     budget: &Budget<'_>,
     stream: &Stream,
     run: impl FnOnce(&mut EnergyBars<'_>, &mut DeviceBuf<f64>) -> R,
@@ -121,6 +122,76 @@ fn with_bars<R>(
     run(&mut bars, &mut lambda)
 }
 
+/// A random point over [`COUNTS`] on GPU 0 from `seed`: its fields and
+/// blocks, δ the identity, the core orbital energies below the virtual
+/// ones.
+pub(in crate::nevpt2) struct Point {
+    fields: Vec<DeviceBuf<f64>>,
+    delta: DeviceBuf<f64>,
+    b: Vec<DeviceBuf<f64>>,
+    e_core: Vec<f64>,
+    e_virt: Vec<f64>,
+}
+
+impl Point {
+    pub(in crate::nevpt2) fn new(budget: &Budget<'_>, stream: &Stream, seed: u64) -> Point {
+        let c = &COUNTS;
+        let n = c.act;
+        let fields = field_lens(c)
+            .iter()
+            .zip(0..)
+            .map(|(&l, k)| upload(budget, stream, &uniform(seed + k, l)))
+            .collect();
+        let identity: Vec<f64> = (0..n * n)
+            .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
+            .collect();
+        let b = block_lens(c)
+            .iter()
+            .zip(20..)
+            .map(|(&l, k)| upload(budget, stream, &uniform(seed + k, l)))
+            .collect();
+        Point {
+            fields,
+            delta: upload(budget, stream, &identity),
+            b,
+            e_core: uniform(seed + 30, c.core).iter().map(|x| x - 2.0).collect(),
+            e_virt: uniform(seed + 31, c.virt).iter().map(|x| x + 2.0).collect(),
+        }
+    }
+
+    pub(in crate::nevpt2) fn blocks(&self) -> MoBlocks<Part<'_, f64>> {
+        let lens = block_lens(&COUNTS);
+        let b = |k: usize| part(&self.b[k], 0, lens[k]);
+        MoBlocks {
+            aa: b(0),
+            ca: b(1),
+            va: b(2),
+            cv: b(3),
+            vc: b(4),
+        }
+    }
+
+    pub(in crate::nevpt2) fn inputs(&self) -> EnergyInputs<'_> {
+        let lens = field_lens(&COUNTS);
+        let f = |k: usize| part(&self.fields[k], 0, lens[k]);
+        EnergyInputs {
+            h1e: f(0),
+            h2e: f(1),
+            h1e_v_sr: f(2),
+            h1e_v_si: f(3),
+            h1e_v_sir: f(4),
+            dm1: f(5),
+            dm2: f(6),
+            dm3: f(7),
+            f3ca: f(8),
+            f3ac: f(9),
+            delta: part(&self.delta, 0, COUNTS.act * COUNTS.act),
+            e_core: &self.e_core,
+            e_virt: &self.e_virt,
+        }
+    }
+}
+
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_into_forms_are_the_vec_forms_to_the_bit() {
@@ -133,50 +204,8 @@ fn the_into_forms_are_the_vec_forms_to_the_bit() {
     let gpu = gpu.lock().unwrap();
     let stream = gpu.stream();
     let c = &COUNTS;
-    let n = c.act;
-
-    // The point: random fields and blocks, δ the identity, the core
-    // orbital energies below the virtual ones.
-    let fields: Vec<DeviceBuf<f64>> = field_lens(c)
-        .iter()
-        .zip(0..)
-        .map(|(&l, k)| upload(&budget, stream, &uniform(SEED + k, l)))
-        .collect();
-    let identity: Vec<f64> = (0..n * n)
-        .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
-        .collect();
-    let delta = upload(&budget, stream, &identity);
-    let b: Vec<DeviceBuf<f64>> = block_lens(c)
-        .iter()
-        .zip(20..)
-        .map(|(&l, k)| upload(&budget, stream, &uniform(SEED + k, l)))
-        .collect();
-    let blocks = MoBlocks {
-        aa: part(&b[0], 0, block_lens(c)[0]),
-        ca: part(&b[1], 0, block_lens(c)[1]),
-        va: part(&b[2], 0, block_lens(c)[2]),
-        cv: part(&b[3], 0, block_lens(c)[3]),
-        vc: part(&b[4], 0, block_lens(c)[4]),
-    };
-    let e_core: Vec<f64> = uniform(SEED + 30, c.core).iter().map(|x| x - 2.0).collect();
-    let e_virt: Vec<f64> = uniform(SEED + 31, c.virt).iter().map(|x| x + 2.0).collect();
-    let lens = field_lens(c);
-    let f = |k: usize| part(&fields[k], 0, lens[k]);
-    let inputs = EnergyInputs {
-        h1e: f(0),
-        h2e: f(1),
-        h1e_v_sr: f(2),
-        h1e_v_si: f(3),
-        h1e_v_sir: f(4),
-        dm1: f(5),
-        dm2: f(6),
-        dm3: f(7),
-        f3ca: f(8),
-        f3ac: f(9),
-        delta: part(&delta, 0, n * n),
-        e_core: &e_core,
-        e_virt: &e_virt,
-    };
+    let point = Point::new(&budget, stream, SEED);
+    let (blocks, inputs) = (point.blocks(), point.inputs());
 
     let classes = Class::ALL
         .into_iter()
