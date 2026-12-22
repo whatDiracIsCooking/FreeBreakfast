@@ -221,6 +221,28 @@ stays in its module's crate.
   carry the LIVVOs' IAO coefficients under them, so the turn read brings
   their populations down too, and the canonical virtuals' valence
   characters come down with the eigensolves' flags.
+- **`[scf.localization] mode = "ibo"` localizes over the intrinsic atomic
+  orbitals over MINAO** (Knizia's Appendix C, every occupied column's,
+  both blocks of an open shell over one set): S12 and S2 blocks of the
+  host overlap of the basis and MINAO side by side, MINAO's functions
+  normalized, S1⁻¹ as `X X` over the orthogonalizer's X and S2⁻¹ and the
+  two Löwdin roots by one floored eigensolve, then the Pipek-Mezey sweeps
+  over `C_IAO = IAOᵀ S C`'s populations, `C U` written back. An unwritten
+  `exponent` is the mode's, 4 under `"ibo"` and 2 under `"pipek_mezey"`,
+  a written one kept; an element MINAO does not carry, or more occupied
+  orbitals than MINAO functions, is refused `Unsupported` at the budget,
+  naming the element. `livvo = true`, in either mode, also builds the
+  localized intrinsic valence virtual orbitals (Derricotte and
+  Evangelista): the IAOs of every occupied column (MINAO placed under
+  `"pipek_mezey"` too, its refusals `"ibo"`'s), the zero eigenvectors of
+  `P = C_IAO C_IAOᵀ` as the VVOs over the IAOs, rotated to diagonalize
+  `Vᵀ F V`, read off the SCF's virtual columns and energies, then the
+  Pipek-Mezey sweeps at exponent 4 whatever the occupied orbitals' over
+  their IAO populations, sorted by each one's Fock expectation value;
+  held in the `Output`'s `livvo` with each canonical virtual's valence
+  character `t_val` (Y's row norms) and each LIVVO's IAO populations by
+  atom and angular momentum, written as `localization.json`'s `livvo`
+  object and `localization_livvo.molden`.
 - **The stability check is an all-GPU step after the SCF whose Davidson
   is `fb-scf`'s.** `[scf.stability]` plans `stability` after the SCF, under
   any run's method. `[scf.stability] kind` picks the operator:
