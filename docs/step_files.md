@@ -52,7 +52,7 @@ kind ([`step.md`](step.md), "Targets and intermediates").
   `[multipoles]` hold the step's options too; `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
   `[densities]`, `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
   `[scf.response_hessian]` (`response_hessian`'s), `[scf.population]`,
-  `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`, `[mp2_pairs]`, `[mp2_density]`,
+  `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`, `[casscf_cubic_response]`, `[mp2_pairs]`, `[mp2_density]`,
   `[mp2_lagrangian]` and `[mo_store]` hold `load` and `write` alone,
   each its step's `Options` (`docs/step.md`, "Options"). A property
   step's table is one over every method, its files the run's method's:
@@ -199,6 +199,7 @@ and fields.
 | `df_gradient` under `[casscf]` | `casscf_three_center_gradient.npy`, `casscf_metric_weight.npy`, `casscf_densities.npy`; of a coupling `casscf_csf_matrix.npy` | no | C (`casscf_three_center_gradient.npy`); Fortran (`casscf_metric_weight.npy`, `casscf_densities.npy`, `casscf_csf_matrix.npy`) | `casscf/gradient/df.rs`, `casscf/gradient/files.rs` |
 | `df_hessian` under `[casscf]` | `casscf_explicit_hessian.npy`, `casscf_hessian_metric_weight.npy`, `casscf_hessian_densities.npy`, `casscf_fock_derivative.npy`, `casscf_rhs_orbital.npy`, `casscf_rhs_ci.npy`, `casscf_hamiltonian_derivative.npy`, `casscf_field_connection.npy`; of a state average's root `casscf_rhs_theta.npy`, `casscf_root_rhs_orbital.npy`, `casscf_root_rhs_ci.npy`, `casscf_root_rhs_theta.npy`; with dynamic weights `casscf_roots_fock_derivative.npy`, `casscf_roots_rhs_orbital.npy`, `casscf_roots_rhs_ci.npy`, `casscf_roots_rhs_theta.npy`, `casscf_energy_derivative.npy`, `casscf_roots_z_rhs.npy`; beside a QD `[nevpt2]` `casscf_zeta_skeleton.npy`, `casscf_zeta_mixed.npy` | no | C (`casscf_explicit_hessian.npy`, `casscf_field_connection.npy`, `casscf_zeta_skeleton.npy`); Fortran (the others) | `casscf/hessian/mod.rs` |
 | `casscf_hessian_response` | `casscf_hessian_response.json`, `casscf_response_hessian.npy`, `casscf_lambda_orbital.npy`, `casscf_lambda_ci.npy`, `casscf_response_field.npy`; at a state average also `casscf_lambda_theta.npy`, `casscf_response_terms.npy` and `casscf_response_field_terms.npy`; with dynamic weights also `casscf_g_lambda.npy` | no | C (`casscf_response_hessian.npy`, `casscf_response_field.npy`, `casscf_response_terms.npy`, `casscf_response_field_terms.npy`); Fortran (the λ stacks) | `casscf/hessian/response.rs`, `casscf/hessian/hessian_files.rs`, its `Record` |
+| `casscf_cubic_response` | `casscf_cubic_response_e2.npy`, `casscf_cubic_response_e1.npy`, `casscf_cubic_response_e0.npy` | no | C | `casscf/cubic/response.rs` |
 | `hessian` under `[casscf]` | `hessian.json`, `hessian.npy` | under `[casscf]` with `[hessian]` | Fortran (symmetric, so its rows' order too) | `casscf/hessian/sum.rs` |
 | `nevpt2_hessian_response` | `nevpt2_hessian_response.json`, `nevpt2_hessian_parts.npy` | no | C | `nevpt2/hessian/mod.rs`, `nevpt2/hessian/files.rs` |
 | `nevpt2_hessian_skeleton` | `nevpt2_hessian_skeleton.npy` | no | C | `nevpt2/hessian/skeleton.rs` |

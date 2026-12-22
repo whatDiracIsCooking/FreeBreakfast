@@ -3354,8 +3354,10 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: none today.
-const EXAMPLE_TO_COME: [&str; 0] = [];
+/// does, when its entry is dropped: `[casscf_cubic_response]`'s, whose
+/// step no example plans before the CASSCF cubic's.
+// The CASSCF cubic's example, `examples/casscf_cubic.toml`, is #4750's.
+const EXAMPLE_TO_COME: [&str; 2] = ["casscf_cubic_response.load", "casscf_cubic_response.write"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted
