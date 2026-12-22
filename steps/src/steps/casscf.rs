@@ -12,19 +12,28 @@
 //! diagonal over it; `casscf_ci.npy`, the roots' CI vectors, `dim ×
 //! nroots`; and `casscf_rdm1.npy`, each root's 1-RDM, `nroots × ncas ×
 //! ncas`. The orbitals and the CI are a later run's start.
+//!
+//! **`[rasscf]`** ([`RasscfStep`], `rasscf`) is the same body over a
+//! restricted space (`docs/rasscf.md`, "Config"): its table names the
+//! space by `ras`, `max_holes` and `max_electrons` in `ncas`'s place, the
+//! step's `mem_budget` and `compute` are this module's over the
+//! [`fb_mcscf::ras::Spec`], and it writes `casscf`'s five files named
+//! `rasscf`, the spec beside the space in `rasscf.json`.
 
+mod body;
 pub mod gradient;
 pub mod hessian;
 pub mod options;
+pub mod rasscf;
+mod record;
 mod tenants;
 
-use fb_ci::strings::StringSet;
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease};
-use fb_core_gpu::device::part;
+use fb_ci::strings::{Space as CiSpace, StringSet};
+use fb_core::error_handling::Result;
+use fb_core::error_handling::Status;
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
-use fb_integrals::df_eri::EriManager;
+use fb_mcscf::ras;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -33,13 +42,15 @@ use crate::steps::eri::EriStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::selection::Space;
-use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu, read_file};
-use options::{CI, ORBITAL_ENERGIES, ORBITALS, RDM1, RECORD, dim, record, report, set_record};
-use tenants::layout;
+use crate::steps::{Entry, StepKind};
+use body::{compute, demands, mem_budget};
+use options::{CI, CasscfStart, ORBITAL_ENERGIES, ORBITALS, RDM1, RECORD, dim};
+pub use rasscf::RasscfStep;
+use record::{record, report, set_record};
 
 /// The state-averaged DF-CASSCF (`[casscf]`), the run's method: `casscf`,
 /// after the SCF, RHF or ROHF, an all-GPU step that reaches the other GPUs
-/// through the [`EriManager`] alone, under its lock and every GPU's:
+/// through the [`EriManager`](fb_integrals::df_eri::EriManager) alone, under its lock and every GPU's:
 ///
 /// 1. **The start**: the SCF's orbitals, or with `[casscf] start =
 ///    "input"` an earlier run's `casscf_orbitals.npy`, carried to this
@@ -94,6 +105,12 @@ pub struct CasscfOutput {
     /// The macro iterations, the Hessian's products and the J/K passes.
     counts: (usize, usize, usize),
     sets: (StringSet, StringSet),
+    /// The restricted space's spec, and its space and extended space over
+    /// `sets`; `None` for a CAS.
+    ras: Option<(ras::Spec, CiSpace, CiSpace)>,
+    /// The roots asked for, and where the loop starts.
+    nroots: usize,
+    start: CasscfStart,
 }
 
 impl CasscfOutput {
@@ -155,7 +172,25 @@ impl CasscfOutput {
     pub fn sets(&self) -> (&StringSet, &StringSet) {
         (&self.sets.0, &self.sets.1)
     }
+
+    /// The restricted space the roots are over, `[rasscf]`'s; `None` for
+    /// a CAS.
+    #[must_use]
+    pub fn ras(&self) -> Option<&ras::Spec> {
+        self.ras.as_ref().map(|(spec, _, _)| spec)
+    }
+
+    /// A CI vector's length in the full layout: the space's dimension.
+    fn dim(&self) -> usize {
+        self.ras.as_ref().map_or_else(
+            || self.sets.0.count() * self.sets.1.count(),
+            |(_, space, _)| space.dimension(),
+        )
+    }
 }
+
+/// What a CASSCF step, `[casscf]` or `[rasscf]`, reads.
+type CasscfReads = (EriStep, CoreHamiltonianStep, ScfStep, OverlapStep);
 
 impl Step<MainBus> for CasscfStep {
     const NAME: &'static str = "casscf";
@@ -171,22 +206,12 @@ impl Step<MainBus> for CasscfStep {
         Placement::AllGpus
     }
 
-    /// The larger of [`EriManager::active_space_least`] at the space's
+    /// The larger of [`EriManager::active_space_least`](fb_integrals::df_eri::EriManager::active_space_least) at the space's
     /// `(n_mo, ncas)` and the pass of two densities over the core and the
     /// active space, F^I's and H's products'.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         let space = shared.options::<Self>().space(&shared.config, &shared.dims);
-        if let (Ok(space), Some(_)) = (space, &shared.aux) {
-            let (eri, d, n) = (
-                shared.options::<EriStep>(),
-                &shared.dims.eri,
-                shared.dims.n_ao,
-            );
-            let integrals = EriManager::active_space_least(d, (n, space.n_act), eri.ring);
-            let occupied = Some(space.n_core + space.n_act);
-            let pass = EriManager::jk_least(d, (occupied, 1), (2, eri.ring));
-            on.bytes(EriStep, integrals.0.max(pass.0), integrals.1.max(pass.1));
-        }
+        demands(shared, space, on);
     }
 
     /// Its scratch on gpu0 (the module's `layout`), the manager's lock and every
@@ -197,52 +222,19 @@ impl Step<MainBus> for CasscfStep {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
-    /// extent, and [`EriManager::active_space_fits`]'s, naming `[eri]
+    /// extent, and [`EriManager::active_space_fits`](fb_integrals::df_eri::EriManager::active_space_fits)'s, naming `[eri]
     /// mem_per_gpu`; `InvalidConfig` for the table's refusals and the
     /// loop's ([`fb_ci::sigma::SigmaSpans::new`],
     /// [`fb_mcscf::solve::Spans::new`]).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfOutput> {
-        if shared.config.conventional() {
-            return Err(Error::unsupported(
-                "[eri] mode = \"conventional\": the casscf step is density-fitted alone, over the \
-                 SCF's fitted EriManager; remove the key",
-            ));
-        }
-        aux_basis::<Self>(shared)?;
-        let (options, dims) = (shared.options::<Self>(), &shared.dims);
-        let space = options.space(&shared.config, dims)?;
-        let (n, q, a, r) = (dims.n_ao, dims.eri.n_aux, space.n_act, options.nroots);
-        let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
-        if !(fits(n.checked_mul(n)) && fits(q.checked_mul(n).and_then(|x| x.checked_mul(a)))) {
-            return Err(Error::unsupported(format!(
-                "casscf: {n} AOs and {q} aux functions over {a} active orbitals pass a 32-bit \
-                 extent"
-            )));
-        }
-        let eri = shared.options::<EriStep>();
-        EriManager::active_space_fits(&dims.eri, (n, a), eri.ring, eri.mem_per_gpu)?;
-        let (na, nb) = space.electrons;
-        let sets = (StringSet::new(a, na)?, StringSet::new(a, nb)?);
-        let out = CasscfOutput {
-            c: budget.device(GPU0, n * n),
-            vectors: budget.device(GPU0, dim(&space)? * r),
-            space,
-            orbital_energies: budget.heap(n),
-            energies: budget.heap(r),
-            spin_squares: budget.heap(r),
-            weights: budget.heap(r),
-            rdm1: budget.heap(r * a * a),
-            energy: 0.0,
-            gradient_norm: 0.0,
-            counts: (0, 0, 0),
-            sets,
-        };
-        let l = layout(shared, &out, |k| shared.syevd_lwork(budget, k))?;
-        budget.scratch(GPU0, Kind::Device, l.device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, l.pinned.bytes());
-        files::declare_staging::<Self>(shared, budget);
-        lock_eri_and_every_gpu(budget);
-        Ok(out)
+        let options = shared.options::<Self>();
+        let space = options.space(&shared.config, &shared.dims)?;
+        mem_budget::<Self>(
+            shared,
+            budget,
+            (space, None),
+            (options.nroots, options.start),
+        )
     }
 
     /// The class doc's three stages.
@@ -259,84 +251,9 @@ impl Step<MainBus> for CasscfStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let shared = view.shared();
-        let options = shared.options::<Self>();
-        let n = shared.dims.n_ao;
-        let (scf, h) = (view.read(ScfStep), view.read(CoreHamiltonianStep));
-        let eri = view.read(EriStep);
-        let manager = eri.fitted()?;
-        let l = layout(shared, out, |k| held.gpu(GPU0).syevd_lwork(k))?;
-        let block = dim(&out.space)? * options.nroots;
-
-        // The start in the space's order, and the strings.
-        let mut guess = None;
-        let strings;
-        {
-            let gpu = &*held.gpu(GPU0);
-            let stream = gpu.stream();
-            match l.start {
-                None => out.space.rotate(stream, n, scf.c_device(), &mut out.c)?,
-                Some(s) => {
-                    options::carried(shared, &out.space)?;
-                    let mut h_c = scratch.pinned(GPU0, s.h_c);
-                    read_file::<Self>(shared, ORBITALS, &[n, n], &mut h_c)?;
-                    let mut c = scratch.device(GPU0, s.c);
-                    // Each copy is dropped: its host end is a tenant of the
-                    // lease, and what reads it is on the same stream.
-                    drop(stream.upload(&mut c, h_c)?);
-                    out.space.rotate(stream, n, &c, &mut out.c)?;
-                    s.carry
-                        .run(gpu, scratch, view.read(OverlapStep).s(), &mut out.c)?;
-                    let mut h_ci = scratch.pinned(GPU0, s.h_ci);
-                    let shape = [block / options.nroots, options.nroots];
-                    read_file::<Self>(shared, CI, &shape, &mut h_ci)?;
-                    let mut ci = scratch.device(GPU0, s.ci);
-                    drop(stream.upload(&mut ci, h_ci)?);
-                    guess = Some(ci);
-                }
-            }
-            strings = l.strings.carve(stream, &out.sets, scratch)?;
-        }
-
-        let mut tenants = l.body.carve(scratch);
-        let looped = scope!(info, "loop");
-        let (alpha, beta) = (&strings.0, strings.1.as_ref());
-        let (mut sigma, mut response) = (
-            l.sigmas.0.carve(scratch, GPU0),
-            l.sigmas.1.carve(scratch, GPU0),
-        );
-        let solution = tenants.solve(
-            manager,
-            (&shared.dims.eri, &shared.basis),
-            held,
-            (part(h.h(), 0, n * n), shared.e_nuc),
-            (&mut sigma, &mut response),
-            (alpha, beta.unwrap_or(alpha)),
-            (&options.weights, &options.options()?),
-            guess.as_ref().map(|g| part(g, 0, block)),
-            (&mut out.c, &mut out.vectors),
-        )?;
-        drop(looped);
-        let canonical = scope!(info, "canonicalization");
-        tenants.canonicalize(held, &mut out.c, &mut out.orbital_energies)?;
-        drop(canonical);
-
-        out.energies.copy_from_slice(&solution.roots.energies);
-        out.spin_squares
-            .copy_from_slice(&solution.roots.spin_squares);
-        out.weights.copy_from_slice(&solution.weights);
-        out.rdm1.copy_from_slice(&solution.root_gammas);
-        (out.energy, out.gradient_norm) = (solution.energy, solution.gradient_norm);
-        let records = &solution.iterations;
-        out.counts = (
-            records.len(),
-            records.iter().map(|i| i.hessian_products).sum(),
-            records.iter().map(|i| i.jk_passes).sum(),
-        );
-        for line in report(out) {
-            log::info!("{line}");
-        }
-        Ok(())
+        let options = view.shared().options::<Self>();
+        let run = (&options.weights[..], &options.options()?);
+        compute(out, view, held, scratch, (run, (ORBITALS, CI)))
     }
 
     fn load(
@@ -371,12 +288,12 @@ impl Entry for CasscfStep {
         let (n, r) = (dims.n_ao, table.nroots);
         let space = table.space(config, dims).ok();
         let a = space.as_ref().map_or(0, |s| s.n_act);
-        let length = space.as_ref().and_then(|s| dim(s).ok()).unwrap_or(0);
+        let length = space.as_ref().and_then(|s| dim(s, None).ok()).unwrap_or(0);
         let energies: HostArray<CasscfOutput> =
             (|out| &out.orbital_energies, |out| &mut out.orbital_energies);
         let rdm1: HostArray<CasscfOutput> = (|out| &out.rdm1, |out| &mut out.rdm1);
         Vec::from([
-            File::record(RECORD, record, set_record),
+            File::record(RECORD, record, set_record::<Self>),
             File::device(
                 ORBITALS,
                 Vec::from([n, n]),

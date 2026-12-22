@@ -8,11 +8,11 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, Layout, Span};
 use fb_mcscf::solve;
 
-use super::options::{CasscfStart, dim};
-use super::{CasscfOutput, CasscfStep};
+use super::CasscfOutput;
+use super::options::CasscfStart;
 use crate::bus::Shared;
 use crate::steps::carry::Carry;
-use fb_ci::strings::StringSpans;
+use crate::steps::casci::body::Strings;
 
 /// The start from `input`'s files: the orbitals' and the CI's host ends
 /// and device copies, and the orbitals' carry into this run's overlap.
@@ -27,12 +27,15 @@ pub(super) struct StartSpans {
 /// The step's scratch on gpu0: the start from `input`, the strings, the
 /// two sigmas' tables (H₀'s and the response's H′), then the loop's
 /// ([`solve::Spans`]); pinned, the start's and the strings' staging, then
-/// the loop's.
+/// the loop's. Over a restricted space the strings are its sets, the α
+/// copy with the space's tables, and the sigmas' and the loop's tenants
+/// are over the space ([`SigmaSpans::restricted`],
+/// [`solve::Spans::restricted`]).
 pub(super) struct Tenants {
     pub(super) device: Layout,
     pub(super) pinned: Layout,
     pub(super) start: Option<StartSpans>,
-    pub(super) strings: StringSpans,
+    pub(super) strings: Strings,
     pub(super) sigmas: (SigmaSpans, SigmaSpans),
     pub(super) body: solve::Spans,
 }
@@ -41,17 +44,16 @@ pub(super) struct Tenants {
 /// gpu0.
 ///
 /// # Errors
-/// `lwork`'s, [`SigmaSpans::new`]'s and [`solve::Spans::new`]'s.
+/// `lwork`'s, the sigma's and the loop's refusals.
 pub(super) fn layout(
     shared: &Shared,
     out: &CasscfOutput,
     mut lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
     let (dims, space) = (&shared.dims, &out.space);
-    let options = shared.options::<CasscfStep>();
-    let (n, block) = (dims.n_ao, dim(space)? * options.nroots);
+    let (n, block) = (dims.n_ao, out.dim() * out.nroots);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let start = match options.start {
+    let start = match out.start {
         CasscfStart::Input => Some(StartSpans {
             c: device.span(n * n),
             ci: device.span(block),
@@ -66,18 +68,34 @@ pub(super) fn layout(
         CasscfStart::Scf => None,
     };
     let (na, nb) = space.electrons;
-    let strings = StringSpans::new(&mut device, &mut pinned, &out.sets, na != nb);
-    let sigma = |device: &mut Layout| SigmaSpans::new(device, &out.sets.0, &out.sets.1);
+    let strings = Strings::new(&mut device, &mut pinned, &out.sets, na != nb);
+    let (alpha, beta) = &out.sets;
+    let sigma = |device: &mut Layout| match &out.ras {
+        None => SigmaSpans::new(device, alpha, beta),
+        Some((_, s, e)) => SigmaSpans::restricted(device, alpha, beta, (s, e)),
+    };
     let sigmas = (sigma(&mut device)?, sigma(&mut device)?);
-    let body = solve::Spans::new(
-        &mut device,
-        &mut pinned,
-        &dims.eri,
-        (&sigmas.0, &out.sets.0, &out.sets.1),
-        (n, space.n_core, space.n_act),
-        options.nroots,
-        lwork,
-    )?;
+    let tables = (&sigmas.0, alpha, beta);
+    let body = match &out.ras {
+        None => solve::Spans::new(
+            &mut device,
+            &mut pinned,
+            &dims.eri,
+            tables,
+            (n, space.n_core, space.n_act),
+            out.nroots,
+            lwork,
+        )?,
+        Some((spec, _, _)) => solve::Spans::restricted(
+            &mut device,
+            &mut pinned,
+            &dims.eri,
+            tables,
+            (n, space.n_core, spec),
+            out.nroots,
+            lwork,
+        )?,
+    };
     Ok(Tenants {
         device,
         pinned,

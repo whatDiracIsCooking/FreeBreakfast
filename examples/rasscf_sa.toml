@@ -1,0 +1,25 @@
+# The state-averaged DF-RASSCF of ammonia with two N-H bonds stretched,
+# rasscf.toml's space over its two lowest singlets at equal weights.
+# Writes what rasscf.toml writes, its files holding both roots.
+
+[molecule]
+xyz = "ammonia_stretched.xyz"
+
+[basis]
+name = "6-31g"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[rasscf]
+ras = [1, 2, 1]
+nelecas = 4
+max_holes = 1
+max_electrons = 1
+nroots = 2
+weights = [0.5, 0.5]
+conv_tol_grad = 1e-9

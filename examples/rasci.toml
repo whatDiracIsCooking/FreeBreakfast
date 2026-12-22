@@ -26,6 +26,6 @@ max_holes = 2          # required when RAS1 has orbitals: the most holes in RAS1
 max_electrons = 2      # required when RAS3 has orbitals: the most electrons in RAS3, alpha and beta together
 active = []            # default []: the frontier orbitals; else ras's sum of 0-based indices, RAS1 then RAS2 then RAS3
 nroots = 2             # default 1: the lowest roots of the molecule's spin
-start = "scf"          # default "scf"; "input": a run's casscf_orbitals.npy from input
+start = "scf"          # default "scf"; "input": a [rasscf] run's rasscf_orbitals.npy from input
 load = false           # load: read rasci.json and rasci_rdm1.npy from the input; write: them, on by default
 write = true

@@ -3,7 +3,7 @@
 //! CAS or a restricted space, in a module of its own beside the steps.
 
 use fb_ci::sigma::SigmaSpans;
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space as CiSpace, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
@@ -16,6 +16,7 @@ use super::options::CasciStart;
 use super::options::report;
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::options::ORBITALS;
+use crate::steps::casscf::rasscf::ORBITALS as RAS_ORBITALS;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
@@ -126,7 +127,12 @@ pub(super) fn compute<S: Step<MainBus, Output = CasciOutput, Reads = CiReads>>(
             None => out.space.rotate(stream, n, scf.c_device(), &mut c)?,
             Some((on, staged)) => {
                 let mut h_c = scratch.pinned(GPU0, staged);
-                read_file::<S>(shared, ORBITALS, &[n, n], &mut h_c)?;
+                let file = if out.ras.is_some() {
+                    RAS_ORBITALS
+                } else {
+                    ORBITALS
+                };
+                read_file::<S>(shared, file, &[n, n], &mut h_c)?;
                 let mut start = scratch.device(GPU0, on);
                 // Dropped: its host end is a tenant of the lease, and
                 // what reads the copy is on the same stream.
@@ -134,7 +140,8 @@ pub(super) fn compute<S: Step<MainBus, Output = CasciOutput, Reads = CiReads>>(
                 out.space.rotate(stream, n, &start, &mut c)?;
             }
         }
-        l.strings.carve(stream, out, scratch)?
+        let spaces = out.ras.as_ref().map(|(_, s, e)| (s, e));
+        l.strings.carve(stream, &out.sets, spaces, scratch)?
     };
     let (alpha, beta) = (&strings.0, strings.1.as_ref());
     let mut sigma = l.sigma.carve(scratch, GPU0);
@@ -220,12 +227,13 @@ fn layout(
     })
 }
 
-/// The strings on gpu0 as tenants of the step's scratch: the α set's
-/// device copy, and the β's unless the α copy serves both (`N_α = N_β`),
-/// each with its staging, `fb-ci`'s `StringSpans` over a CAS; over a
-/// restricted space the α copy holds the space's and the extended space's
-/// tables ([`DeviceStringSet::upload_space`]), which every launch reads.
-struct Strings {
+/// The strings on gpu0 as tenants of a CI step's scratch, `[casci]`'s,
+/// `[rasci]`'s, `[casscf]`'s or `[rasscf]`'s: the α set's device copy,
+/// and the β's unless the α copy serves both (`N_α = N_β`), each with its
+/// staging, `fb-ci`'s `StringSpans` over a CAS; over a restricted space
+/// the α copy holds the space's and the extended space's tables
+/// ([`DeviceStringSet::upload_space`]), which every launch reads.
+pub(crate) struct Strings {
     device: (Span<u64>, Option<Span<u64>>),
     staging: (Span<u64>, Option<Span<u64>>),
 }
@@ -233,7 +241,7 @@ struct Strings {
 impl Strings {
     /// The copies of `sets` after what `device` and `pinned` hold; the β
     /// set's own copy where `two`.
-    fn new(
+    pub(crate) fn new(
         device: &mut Layout,
         pinned: &mut Layout,
         (a, b): &(StringSet, StringSet),
@@ -246,26 +254,26 @@ impl Strings {
         }
     }
 
-    /// The copies carved from `scratch` on gpu0 and the uploads of `out`'s
-    /// sets enqueued on `stream`, each dropped: its host end is a tenant
-    /// of the lease, and what reads the copy is on the same stream.
+    /// The copies carved from `scratch` on gpu0 and the uploads of `sets`
+    /// enqueued on `stream`, with `spaces`, the space and its extended
+    /// space over a restricted one, the α copy's tables; each dropped: its
+    /// host end is a tenant of the lease, and what reads the copy is on
+    /// the same stream.
     ///
     /// # Errors
     /// An enqueue's failure.
-    fn carve<'a>(
+    pub(crate) fn carve<'a>(
         self,
         stream: &fb_core_gpu::device::Stream,
-        out: &CasciOutput,
+        (a, b): &(StringSet, StringSet),
+        spaces: Option<(&CiSpace, &CiSpace)>,
         scratch: &'a Lease<'_>,
     ) -> Result<(DeviceStringSet<'a>, Option<DeviceStringSet<'a>>)> {
-        let (a, b) = &out.sets;
         let mut alpha = DeviceStringSet::new(scratch.device(GPU0, self.device.0), a);
         let staging = scratch.pinned(GPU0, self.staging.0);
-        drop(match &out.ras {
+        drop(match spaces {
             None => alpha.upload(stream, a, staging)?,
-            Some((_, space, extended)) => {
-                alpha.upload_space(stream, a, (space, extended), staging)?
-            }
+            Some(spaces) => alpha.upload_space(stream, a, spaces, staging)?,
         });
         let beta = match (self.device.1, self.staging.1) {
             (Some(on), Some(staging)) => {

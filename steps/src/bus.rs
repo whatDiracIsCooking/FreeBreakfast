@@ -1049,6 +1049,7 @@ pub struct MainBus {
     pub(crate) mp2_hessian_response:
         Slot<crate::steps::mp2::hessian::response::Mp2HessianResponseOutput>,
     pub(crate) rasci: Slot<CasciOutput>,
+    pub(crate) rasscf: Slot<CasscfOutput>,
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::scf::localization::tests::ProbeOutput>,
@@ -1154,6 +1155,7 @@ impl MainBus {
             if config.written::<CasciStep>()
                 || config.written::<CasscfStep>()
                 || config.written::<crate::steps::casci::RasciStep>()
+                || config.written::<crate::steps::casscf::RasscfStep>()
             {
                 fb_ci::check_library().map_err(Error::gpu)?;
             }
@@ -1255,6 +1257,7 @@ impl MainBus {
             mp2_hessian_amplitudes: Slot::new(),
             mp2_hessian_response: Slot::new(),
             rasci: Slot::new(),
+            rasscf: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
         }))

@@ -830,6 +830,8 @@ fn a_run_is_its_tables() {
             format!("{scf} casscf nevpt2_response df_gradient nac"),
         ),
         ("rasci", format!("{scf} rasci")),
+        ("rasscf", format!("{scf} rasscf")),
+        ("rasscf_sa", format!("{scf} rasscf")),
         ("resources", scf.to_owned()),
         ("rhf", scf.to_owned()),
         ("rohf", scf.to_owned()),

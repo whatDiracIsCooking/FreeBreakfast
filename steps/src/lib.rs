@@ -96,8 +96,9 @@
 //! With `[casci]`, the run's method, `casci` reads `eri`, `core_hamiltonian`
 //! and `scf`, and implements no property (`docs/casscf.md`), as `rasci`
 //! with `[rasci]` over a restricted space (`docs/rasscf.md`); `casscf`
-//! with `[casscf]` reads the same and implements the gradient and the
-//! coupling:
+//! with `[casscf]` reads the same and `overlap`, and implements the
+//! gradient and the coupling, and `rasscf` with `[rasscf]` reads what
+//! `casscf` reads over a restricted space and implements no property:
 //! `[casscf]` with `[gradient]` plans the CASSCF's `df_gradient`, which
 //! reads `eri`, `core_hamiltonian` and `casscf`, `densities` and
 //! `one_electron_gradient` after it, and its `gradient`, which reads
@@ -166,6 +167,7 @@
 //! | [`CasciStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | each root's energy, ⟨S²⟩, 1-RDM and natural occupations on the host; on gpu0 the strings, the sigma's table and [`EriManager::active_space`]'s scratch | on gpu0: the ordered C, the active-space integrals, ppaa and papa, the CI vectors, γ and its eigensolve, the 1-RDM's and the solver's scratch; pinned, the half-transform's slab and the host ends |
 //! | [`RasciStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | [`CasciStep`]'s, over the restricted space, its spec beside them; on gpu0 the extended space's strings and the α copy's space tables | [`CasciStep`]'s, the CI vectors over the space's determinants and the 1-RDM's and the solver's G and D over the extended space's rows |
 //! | [`CasscfStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | the weighted energy, each root's energy and ⟨S²⟩, the weights, ‖g‖, each root's 1-RDM and the canonical orbital energies on the host; on gpu0 the canonical C, the CI vectors, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch | on gpu0: a start's orbitals and CI and their carry into S's, then [`fb_mcscf::solve::Spans`]' (the CI solver's, the CI response's and TRAH's, the integrals, the Fock matrices, H's store, exp(κ), the canonicalization's); pinned, their host ends and the strings' staging |
+//! | [`RasscfStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | [`CasscfStep`]'s, over the restricted space, its spec beside them | [`CasscfStep`]'s, the CI vectors over the space's determinants, on gpu0 the extended space's strings and the α copy's space tables, the sigmas' and the response's G and D over the extended space's rows, and the pairs across the subspaces |
 //! | [`CasscfResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | on gpu0 z_o and z_c, the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; Θ, each solve's residual and products and with dynamic weights v and every root's z_r and g_r on the heap | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, g_I (with dynamic weights every root's g_r), then [`fb_mcscf::relaxed_hessian::Response`]'s for one column and [`fb_mcscf::zvector::Spans`]' (with dynamic weights [`fb_mcscf::dynamic_response::Spans`]' and every root's z_o and z_c, their Θ and their reads pinned); pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
 //! | [`CasscfHessianResponseStep`] | gpu0, over the [`EriManager`] | the [`EriManager`]'s, every GPU's | λ^x, the packed pairs and `dim` a coordinate, the response, `3 n_atom × 3 n_atom`, each column's products and unreduced residual and the probe's ρ, with dynamic weights each root's g_s·λ^x, on the host | on gpu0 the active-space integrals, γ and Γ, the Fock matrices and their scratch, the RDMs' scratch, H's store, then [`fb_mcscf::relaxed_hessian::Response`]'s and [`fb_mcscf::zvector::BlockSpans`]' for a batch of columns (with dynamic weights every root's g_r, z_o and z_c past them, uploaded through pinned), the strings, the two sigmas' tables and [`EriManager::active_space`]'s scratch; pinned, the strings' staging, the half-transform's slab, the integrals' host ends, the sigma's staging and H's host |
 //! | `Hessian<Casscf>` | gpu0 | gpu0 | the Hessian, `3 n_atom × 3 n_atom`, symmetrized, and under `[hessian] terms` its three parts; its asymmetry and sum rule, the root, the weights, the root's energy and ‖g‖, of a state average z's record, the CP columns' record and the frequencies, on the host | on gpu0, the harmonic analysis's: the mass-weighted Hessian, the rigid motions' basis and products, the eigenvalues and syevd's work and flag; their pinned ends |
@@ -245,7 +247,8 @@ pub use steps::casscf::hessian::sum::CasscfHessianRecord;
 #[cfg(feature = "test-support")]
 pub use steps::casscf::hessian::{DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF};
 pub use steps::casscf::options::{CasscfStart, CasscfTable};
-pub use steps::casscf::{CasscfOutput, CasscfStep};
+pub use steps::casscf::rasscf::RasscfTable;
+pub use steps::casscf::{CasscfOutput, CasscfStep, RasscfStep};
 pub use steps::ccsd::gradient::{
     CcsdDensityOutput, CcsdDensityStep, CcsdLambdaOutput, CcsdLambdaStep, CcsdResponseOutput,
     CcsdResponseStep,

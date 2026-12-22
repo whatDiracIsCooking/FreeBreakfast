@@ -1,0 +1,253 @@
+//! `[rasscf]` with no device (tier 3, `docs/rasscf.md`, "Config"): the
+//! plan, the config's and the plan's refusals, each an `Error` value from
+//! setup or a dry budget, and what the step declares.
+//!
+//! - The example's ammonia `ras = [1, 2, 1]` plans the chain to the SCF
+//!   and `rasscf`, the run's method, and budgets dry, its scratch on gpu0
+//!   declared (its bytes the example's dry golden's,
+//!   `tests/data/dry/rasscf.budget.txt`).
+//! - Each of `fb_mcscf::ras`'s refusals, `InvalidConfig` naming its key at
+//!   the table's line, as `[rasci]`'s; `ras` missing, and `ncas` and
+//!   `dynamic_weights_beta`, keys `[rasscf]` has not.
+//! - `nroots` past the space's determinants and `weights` not an average,
+//!   `InvalidConfig` naming the key.
+//! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
+//! - `[rasscf]` beside `[rasci]`, `[casci]`, `[casscf]`, `[gradient]`,
+//!   `[nac]`, `[hessian]` or `[nevpt2]`, `InvalidConfig` naming both
+//!   tables.
+//! - `start = "input"` with no `input`, and beside a `rasscf.json` of
+//!   another spec over files of this space's shapes, naming the key.
+
+#![allow(
+    clippy::disallowed_macros,
+    reason = "a test's own input files, outside any step's body"
+)]
+
+use crate::common;
+
+use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core_gpu::budget::{Backing, Kind};
+use fb_core_gpu::flow::Bus;
+use fb_steps::{Config, RasscfStep, Run, run};
+
+/// The examples' ammonia, two N–H bonds stretched, in 6-31G over
+/// cc-pVDZ-JKFIT, `eri` the `[eri]` table's keys and `tables` after them.
+fn text(eri: &str, tables: &str) -> String {
+    let xyz =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ammonia_stretched.xyz");
+    format!(
+        "[molecule]\nxyz = {:?}\n[basis]\nname = \"6-31g\"\n[eri]\n{eri}{tables}",
+        xyz.display().to_string()
+    )
+}
+
+/// `text`'s config, its `input` the directory given.
+fn config(eri: &str, tables: &str, input: Option<&std::path::Path>) -> Result<Config> {
+    let mut config = Config::parse(&text(eri, tables), &common::geometry(""))?;
+    config.output = None;
+    config.input = input.map(std::path::Path::to_path_buf);
+    Ok(config)
+}
+
+/// `text`'s run on a dry budget.
+fn dry(eri: &str, tables: &str) -> Result<Run> {
+    run(config(eri, tables, None)?, Backing::Dry)
+}
+
+/// The error of `result`, which is refused.
+fn refused(what: &str, result: Result<Run>) -> Error {
+    let Err(error) = result else {
+        panic!("{what} is refused");
+    };
+    println!("{what}: {error}");
+    error
+}
+
+const FITTED: &str = "aux_basis = \"cc-pvdz-jkfit\"\n";
+
+/// The examples' space: four electrons in RAS1, RAS2 and RAS3 of one, two
+/// and one orbitals, at most one hole and one electron.
+const RASSCF: &str = "[rasscf]\nras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\nmax_electrons = 1\n";
+
+/// The space's determinants: two electrons a spin in four orbitals, six
+/// strings a spin in classes (holes, electrons) of 2, 1, 1 and 2 strings,
+/// (0, 0), (0, 1), (1, 0) and (1, 1); the pairs at most one hole and one
+/// electron, 4 + 2 + 2 + 4 + 2 + 1 + 2 + 1 + 4.
+const DIM: usize = 22;
+
+/// The example's RASSCF plans `rasscf` after the SCF and budgets dry, its
+/// scratch on gpu0 declared, device and pinned.
+#[test]
+fn the_ammonia_rasscf_plans_and_budgets() {
+    let run = dry(FITTED, &format!("{RASSCF}nroots = 2\n")).unwrap();
+    for step in ["scf", "eri", "rasscf"] {
+        assert!(run.table.contains(step), "{step}: {}", run.table);
+    }
+    assert!(!run.table.contains("casscf"), "{}", run.table);
+    // A dry budget allocates nothing: the roots are charged, not made.
+    assert!(run.plan.output(RasscfStep).energies().is_empty());
+    let regions = run.plan.bus().ledger().regions();
+    for kind in [Kind::Device, Kind::Pinned] {
+        let region = (regions.iter())
+            .find(|r| r.step == "rasscf" && r.gpu == 0 && r.kind == kind)
+            .expect("rasscf declares its scratch");
+        println!("{kind:?}: {} B", region.bytes);
+        assert!(region.bytes > 0);
+    }
+}
+
+/// Each of the spec's refusals (`docs/rasscf.md`, "The refusals") at
+/// setup, `InvalidConfig` naming its key at the table's line: a zero
+/// limit, a limit at the most its subspace holds (two holes in RAS1, two
+/// electrons in RAS3), a CAS, a limit missing for a full subspace; and
+/// `ras` missing, and `ncas` and `dynamic_weights_beta`, which are not
+/// keys.
+#[test]
+fn each_refusal_of_the_spec_names_its_key() {
+    let cases = [
+        (
+            "ras = [1, 2, 1]\nmax_holes = 0\nmax_electrons = 1\n",
+            "max_holes = 0",
+        ),
+        (
+            "ras = [1, 2, 1]\nmax_holes = 2\nmax_electrons = 1\n",
+            "max_holes = 2",
+        ),
+        (
+            "ras = [1, 2, 1]\nmax_holes = 1\nmax_electrons = 2\n",
+            "max_electrons = 2",
+        ),
+        ("ras = [0, 4, 0]\n", "use [casscf]"),
+        (
+            "ras = [1, 2, 1]\nmax_holes = 1\n",
+            "max_electrons is required",
+        ),
+        ("max_holes = 1\nmax_electrons = 1\n", "ras: is required"),
+    ];
+    for (keys, names) in cases {
+        let tables = format!("[rasscf]\nnelecas = 4\n{keys}");
+        let error = refused(keys, dry(FITTED, &tables));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(
+            error.message.contains("[rasscf]") && error.message.contains(names),
+            "{names}: {error}"
+        );
+        assert!(
+            error.message.contains("config:"),
+            "at the table's line: {error}"
+        );
+    }
+    for key in ["ncas = 4\n", "dynamic_weights_beta = 1.0\n"] {
+        let error = refused(key, dry(FITTED, &format!("{RASSCF}{key}")));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        let name = key.split(' ').next().unwrap();
+        assert!(error.message.contains(name), "{error}");
+    }
+}
+
+/// Roots past the space's [`DIM`] determinants are refused naming
+/// `nroots`, and weights that are no average naming `weights`.
+#[test]
+fn roots_past_the_space_and_bad_weights_are_refused() {
+    let past = format!("{RASSCF}nroots = {}\n", DIM + 1);
+    let error = refused("roots past the space", dry(FITTED, &past));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error
+            .message
+            .contains(&format!("[rasscf] nroots = {}", DIM + 1))
+            && error.message.contains(&DIM.to_string()),
+        "{error}"
+    );
+    let weights = format!("{RASSCF}nroots = 2\nweights = [0.7, 0.7]\n");
+    let error = refused("weights", dry(FITTED, &weights));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(error.message.contains("[rasscf] weights"), "{error}");
+}
+
+/// `[eri] mode = "conventional"` is refused, `Unsupported` naming the key.
+#[test]
+fn the_conventional_eri_is_refused_naming_the_key() {
+    let error = refused("conventional", dry("mode = \"conventional\"\n", RASSCF));
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    assert!(
+        error.message.contains("[eri] mode = \"conventional\""),
+        "{error}"
+    );
+}
+
+/// `[rasscf]` beside another CI, or a table that reads a CASCI's or a
+/// CASSCF's result, is refused at setup, naming both tables.
+#[test]
+fn a_table_beside_it_is_refused_naming_both() {
+    let space = "ncas = 4\nnelecas = 4\n";
+    let ras = "ras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\nmax_electrons = 1\n";
+    for (other, keys) in [
+        ("rasci", ras),
+        ("casci", space),
+        ("casscf", space),
+        ("gradient", ""),
+        ("nac", ""),
+        ("hessian", ""),
+        ("nevpt2", ""),
+    ] {
+        let tables = format!("{RASSCF}[{other}]\n{keys}");
+        let error = refused(other, dry(FITTED, &tables));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(
+            error.message.contains("[rasscf]") && error.message.contains(&format!("[{other}]")),
+            "{other}: {error}"
+        );
+    }
+}
+
+/// `start = "input"` is refused naming the key with no `input`, and
+/// beside a `rasscf.json` whose spec is not this table's, though the
+/// orbitals and the CI are of this space's shapes (15 AOs, [`DIM`]
+/// determinants): the CI's shape alone need not show a changed spec.
+/// The same files beside the record of this spec pass.
+#[test]
+fn a_start_from_input_is_refused_without_its_input_or_with_another_spec() {
+    let start = format!("{RASSCF}nroots = 2\nstart = \"input\"\n");
+    let error = refused("no input", dry(FITTED, &start));
+    assert!(
+        error.message.contains("[rasscf] start = \"input\"")
+            && error.message.contains("no input is set"),
+        "{error}"
+    );
+    let input = common::fresh_output("rasscf_another_spec");
+    std::fs::create_dir(&input).unwrap();
+    let n = 15;
+    fb_io::npy::write_npy(
+        &input.join("rasscf_orbitals.npy"),
+        &[n, n],
+        &vec![0.0; n * n],
+    )
+    .unwrap();
+    fb_io::npy::write_npy(&input.join("rasscf_ci.npy"), &[DIM, 2], &vec![0.0; DIM * 2]).unwrap();
+    let record = |ras: [usize; 3]| {
+        serde_json::json!({
+            "ncas": 4, "nelecas": 4, "n_core": 3,
+            "ras": ras, "max_holes": 1, "max_electrons": 1,
+            "energy": 0.0, "energies": [0.0, 0.0], "spin_squares": [0.0, 0.0],
+            "weights": [0.5, 0.5], "gradient_norm": 0.0,
+            "macro_iterations": 2, "hessian_products": 0, "jk_passes": 0
+        })
+        .to_string()
+    };
+    std::fs::write(input.join("rasscf.json"), record([1, 1, 2])).unwrap();
+    let error = refused(
+        "another spec",
+        run(config(FITTED, &start, Some(&input)).unwrap(), Backing::Dry),
+    );
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error.message.contains("[rasscf] start = \"input\"")
+            && error.message.contains("ras = [1, 1, 2]")
+            && error.message.contains("ras = [1, 2, 1]"),
+        "{error}"
+    );
+    std::fs::write(input.join("rasscf.json"), record([1, 2, 1])).unwrap();
+    run(config(FITTED, &start, Some(&input)).unwrap(), Backing::Dry)
+        .expect("the record of this spec");
+}

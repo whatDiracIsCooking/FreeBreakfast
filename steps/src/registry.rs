@@ -50,7 +50,7 @@ use crate::steps::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepKind {
     /// A method's energy: `scf`, `mp2`, `casci`, `casscf`, `ccsd`, `nevpt2`,
-    /// `eom`, `rasci`.
+    /// `eom`, `rasci`, `rasscf`.
     Energy,
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`
     /// and `nac`.
@@ -423,6 +423,7 @@ steps! {
     hessian::sum::Hessian<Casscf>,
     nevpt2::Nevpt2Step,
     casci::RasciStep,
+    casscf::RasscfStep,
 }
 
 /// The run's method by its energy step's name ([`Config::method`]), the
@@ -616,7 +617,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 69, "the steps");
+        assert_eq!(steps, 70, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -683,7 +684,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 69, "the step tables the registry parses");
+        assert_eq!(parsed, 70, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -703,9 +704,8 @@ mod tests {
     fn each_step_has_its_kind() {
         for r in STEPS {
             let kind = match r.name {
-                "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" | "rasci" => {
-                    StepKind::Energy
-                }
+                "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" | "rasci"
+                | "rasscf" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "nac" => StepKind::Property,
                 "stability" | "localization" => StepKind::Bound,
                 _ => StepKind::Intermediate,
