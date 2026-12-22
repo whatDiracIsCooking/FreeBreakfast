@@ -27,7 +27,8 @@ use fb_recipes::pcg::{FlexibleCounts, Pcg};
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 /// The outer's absolute tolerance on each column's recurrence `‖r‖`.
 const TOL: f64 = 1e-10;
-/// The inner's stop, relative to its right-hand side's norm: #3190's.
+/// The inner's stop, relative to its right-hand side's norm: the CPHF's
+/// inner-outer solve's.
 const RELATIVE: f64 = 1e-2;
 
 /// What the probe solves: A and Ã, `n × n` column-major, B `n × k`, the

@@ -9,34 +9,6 @@
 //! device. A struct crosses by address, from host memory; the arrays it
 //! points at are device memory.
 //!
-//! | C++ (`cpp-final:src/integrals`) | Here |
-//! |---|---|
-//! | `PrimitivePairClassView`, `PrimitivePairSource`, `PrimitivePairRecords` | [`fb_primitive_pair_class_view`], [`fb_primitive_pair_source`], [`fb_primitive_pair_records`], `#[repr(C)]`, by pointer |
-//! | `mmd_order(stream, n_rec, src, key, key_alt, perm, perm_alt)`, each class sorted into descending ζ | nothing: the records stay in enumeration order, which no reader here needs changed |
-//! | `mmd_records(stream, n_rec, src, perm, out)` | [`fb_mmd_records`]`(stream, n_rec, src, out)`, record r the host's record r; the safe call is [`mmd_records`] |
-//! | `mmd_bound`, the undressed Schwarz bound | nothing: no reader here wanted it, and its launcher and `pair_bound` units are not carried |
-//! | `ordered_pair_bound` | [`fb_ordered_pair_bound`]; the safe call is [`record_bound`] |
-//! | `overlap_class`, `kinetic_class`, `potential_en_class` and `NucleiView` (`cpp-final:src/molecule`) | nothing: the step layer forms S, T and V on the host (`fb-integrals-host`), and the forked launchers nothing called are not carried |
-//! | `kRecordBoundMaxMomentum` (f) | [`FB_RECORD_BOUND_MAX_MOMENTUM`], raised to g with the energy's orbital limit |
-//! | `metric_class` (`cpp-final:src/integrals/eri/density_fitting/metric`), `kMetricMaxMomentum`, `kMetricRecordFields`, `kMetricPairFields` | nothing: the step layer forms the metric on the host (`fb-integrals-host`), and its launcher and units are not carried |
-//! | `three_center_class(stream, la, lb, lp, n_bra_rec, bra, …)`, `three_center_symmetrize` (`.../three_center`) | nothing: the square tensor is not built (#1721), and its kernels and launchers are not carried (#1725) |
-//! | nothing: the C++ (mn\|P) is square and Cartesian in the bra | [`fb_three_center_spherical_class`], the workspace's own launcher over FelizJueves's packed, fully spherical `ssperi3<la, lb, lP>` (#745), each cell's (μν\|Q) block added at its destination column, spherical in all three indices, and [`FB_THREE_CENTER_PACKED_CELL_FIELDS`], with [`FB_THREE_CENTER_PACKED_CELL_TARGET`], the sub-cells a launch is cut toward; the safe call is [`three_center_spherical_class`] |
-//! | `three_center_gradient_class(stream, la, lb, lp, n_bra_rec, bra, …)` (`.../gradient`), Γ Cartesian in the bra | [`fb_three_center_gradient_class`], the launcher over the workspace's fully spherical `ssgeri3<la, lb, lP>`, the bra records a class view, Γ spherical in all three indices, and [`FB_THREE_CENTER_GRADIENT_CELL_FIELDS`], with [`FB_THREE_CENTER_GRADIENT_CELL_TARGET`], the sub-cells a launch is cut toward; the safe call is [`three_center_gradient_class`] |
-//! | `three_center_derivative_class(stream, la, lb, lp, n_bra_rec, bra, …, n_blk, aux0, x)` (`.../gradient`), `X` Cartesian, the cells the gradient's | [`fb_three_center_derivative_class`], the launcher over the workspace's fully spherical, uncontracted `ssxeri3<la, lb, lP>`, `X` spherical in all three indices, each cell's aux offset relative to the block (no `aux0`), over a row window of `X` (`row0`, `n_row`), and [`FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS`], the gradient cell's first seven, with [`FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`], the sub-cells a launch is cut toward; the safe call is [`three_center_derivative_class`] |
-//! | `three_center_hessian_class(stream, la, lb, lp, n_bra_rec, bra, …)` (`.../hessian`), Γ Cartesian in the bra | [`fb_three_center_hessian_class`], the launcher over the workspace's fully spherical `ssd2eri3<la, lb, lP>`, one warp a cell, its arguments and cells the gradient's, the accumulator `3 n_atom × 3 n_atom` a density for each of `n_dens` up to [`FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`] (past one the several-density `ssd2eri3_d6<la, lb, lP>`), and [`FB_THREE_CENTER_HESSIAN_CELL_TARGET`], the sub-cells a launch is cut toward; the safe call is [`three_center_hessian_class`] |
-//! | nothing: the C++ tree has no third derivative | [`fb_three_center_cubic_class`], the launcher over the workspace's fully spherical `ssd3eri3<la, lb, lP>`, its arguments and cells the Hessian's, the accumulator `(3 n_atom)³`, and [`FB_THREE_CENTER_CUBIC_MAX_MOMENTUM`], [`FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM`], its limits, g and l = 8; the safe call is [`three_center_cubic_class`] |
-//! | `kThreeCenterMaxMomentum`, `kThreeCenterAuxMaxMomentum` (f and i) | [`FB_THREE_CENTER_MAX_MOMENTUM`], [`FB_THREE_CENTER_AUX_MAX_MOMENTUM`], the energy's, raised to g and l = 8; [`FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM`], [`FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM`], the gradient's and the Hessian's, raised with them |
-//! | `kThreeCenterAuxFields` | [`FB_THREE_CENTER_AUX_FIELDS`], for the safe layer to size its segments by; `kThreeCenterCellFields`, the square cell's, has nothing (#1725) |
-//! | `kThreeCenterBraFields`, the packed bra records' segment count | nothing: the bra records cross as a class view, a field per pointer |
-//! | `wwrErrorInvalidValue` for a refusal | [`FB_LAUNCH_INVALID_ARGUMENT`] (a count, a null pointer, a short workspace) or [`FB_LAUNCH_UNSUPPORTED`] (no kernel for the class) |
-//! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_integrals_abi_version`] and [`fb_integrals_backend`] against the bindings' |
-//! | nothing: the C++ B is square and resident | [`fb_packed_gather`], the workspace's own gather of packed columns of density fitting's packed shell-pair map back into the square, and [`fb_packed_gather_f32`], the same over floats; the safe call is [`packed_gather`], either element ([`Gathered`]), over [`gather_tables`]' [`GatherTables`] |
-//! | nothing: the C++ tree builds S, T, V and the metric square on the device | [`fb_unpack_lower`], the workspace's own unpack of the host integrals' packed lower triangle into the full symmetric matrix; the safe call is [`unpack_lower`] |
-//! | nothing: the C++ tree contracts X as a strided batch | [`fb_transpose_squares`], the workspace's own in-place transpose of square matrices of short vectors, the Hessian's X put with its contracted index outermost; the safe call is [`transpose_squares`] |
-//! | nothing: the C++ tree has no conventional mode | [`fb_pack_lower`], the workspace's own pack of a square into a packed lower triangle, each pair's two elements summed, the conventional ERI's packed density; the safe call is [`pack_lower`] |
-//! | nothing: the C++ tree has no conventional mode | [`fb_conventional_eri_class`], the workspace's own launcher over FelizJueves's `seri<la, lb, lc, ld>` (#768, #770), one class of the full (mn\|ls), spherical on all four indices, into a row batch of the packed lower triangle, and [`fb_conventional_eri_pass`] over its `sxeri<la, lb, lc, ld>` (#772), one class of a scatter pass of `G` or `X` into one, [`FB_CONVENTIONAL_MAX_MOMENTUM`] (g), [`FB_CONVENTIONAL_PAIR_FIELDS`], [`FB_CONVENTIONAL_TASK_FIELDS`] and [`FB_CONVENTIONAL_ROLE_FIELDS`]; the safe calls are [`conventional_eri_class`] and [`conventional_eri_pass`] |
-//! | the one-electron families (the overlap, the kinetic energy and the nuclear attraction, formed on the host; the dipole, the mixed overlap, the derivatives), J, K, density fitting past the metric and (mn\|P), and the rest | not forked yet |
-//!
 //! **The safe layer.** What a caller uses (`docs/gpu_layer.md`, "The safe
 //! wrapper"), beside the generated bindings rather than in a crate of its
 //! own, since this crate is already where the library's `unsafe` lives.
@@ -96,9 +68,7 @@
 //!   device memory.
 //!
 //! Every launcher here has a safe call; `tests/host/mmd.rs` also holds the mmd
-//! launchers' refusals raw. The old layer's launchers that had none (the
-//! metric's, the packed spherical-aux three-center one's and the undressed
-//! bound's) were removed with their units (#2027).
+//! launchers' refusals raw.
 
 #![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 

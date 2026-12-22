@@ -4,12 +4,6 @@
 //! the text Molden, Jmol, IboView, Multiwfn and PySCF's
 //! `pyscf.tools.molden.load` read. Write-only.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `molden_to_string(atoms, basis, c, energies, occupations)` and `write_molden(path, ...)` | [`write()`]`(out, atoms, basis, c, energies, occupations)`, into any [`Write`]: a caller's file, which it names, or a `Vec<u8>` |
-//! | sizes that disagree, or a basis whose per-atom grouping does not cover the atoms: `InvalidConfig` | the contracts of [`write()`]: the caller's to keep |
-//! | a shell above g: `Unsupported` | the same, before anything is written |
-//!
 //! **What the writer converts.** The orbitals come in this tree's
 //! spherical AO layout, and three things differ from what a Molden reader
 //! expects:

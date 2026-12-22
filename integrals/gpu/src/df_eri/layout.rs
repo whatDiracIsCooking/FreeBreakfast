@@ -147,7 +147,7 @@ pub(crate) struct PassShape {
 
 impl PassShape {
     /// The shape a pass over `densities` into `weights`' sums runs at on
-    /// `n_gpus` GPUs (#4379): [`PassShape::of`]'s, its half-transform's
+    /// `n_gpus` GPUs: [`PassShape::of`]'s, its half-transform's
     /// columns the J's alone where no sum weighs a K ([`bd_cols`]), and
     /// [`PassShape::uncopied`].
     pub(crate) fn of_run(
@@ -162,7 +162,7 @@ impl PassShape {
     }
 
     /// This shape with no copy of a density on one GPU, where gpu0 reads
-    /// the caller's (#4379); an fp32 pass keeps them, its casts' sizes.
+    /// the caller's; an fp32 pass keeps them, its casts' sizes.
     pub(crate) fn uncopied(mut self, n_gpus: usize, fp32: bool) -> PassShape {
         if n_gpus <= 1 && !fp32 {
             self.copies.iter_mut().for_each(|c| *c = 0);

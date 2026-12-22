@@ -29,7 +29,7 @@
 //!   the narrowest aux batches a limit gives, the least `[eri]
 //!   mem_per_gpu`, whose J/K width of three rows caps the batches of pass
 //!   one, which stream B, while pass two's, which read none, take a width
-//!   of their own past it ([`EriManager::gradient_width`], ten rows, #2581):
+//!   of their own past it ([`EriManager::gradient_width`], ten rows):
 //!   many batches of water's 116 rows in both passes. No limit gives one
 //!   aux shell a batch: a J/K width of one row leaves a buffer that holds
 //!   no gradient batch of water's widest aux shell. It is also split into its Coulomb and exchange terms
@@ -37,7 +37,7 @@
 //!   the fused pass at the default limit, one batch: within 1e-11, about
 //!   `√N ε` of the kernels' atomic adds into the accumulator over N of
 //!   them and the aux sum's reassociation across batches.
-//! - **Over resident rows against streamed** (#2102). A plan whose probe
+//! - **Over resident rows against streamed**. A plan whose probe
 //!   makes a J/K pass, which fills the resident rows and gives their pages
 //!   of B's host copy back, then the pass, reading them where they lie,
 //!   against the plan at the same limit whose pass comes first and so
@@ -47,7 +47,7 @@
 //!   rows, its one batch half resident and half streamed), within 1e-11.
 //!   The batches are cut alike, so it is the same arithmetic but for the
 //!   order of the atomic adds, `√N ε` of them.
-//! - **Across GPUs against one** (#2104). The pass over two logical GPUs
+//! - **Across GPUs against one**. The pass over two logical GPUs
 //!   of one card (tier 4), and over two devices, the clique (tier 5),
 //!   against the same plan on one GPU, within 1e-11: streamed (every row
 //!   from the host copy), resident (every row resident, each GPU's share
@@ -56,7 +56,7 @@
 //!   shared out). Each GPU's rows are its own, so it is the same
 //!   arithmetic but for the order of the atomic adds and of the host's
 //!   sums over the GPUs, `√N ε`.
-//! - **From the MO store** (#2583). The pass with A and u from the MO
+//! - **From the MO store**. The pass with A and u from the MO
 //!   store's occupied block (`EriManager::mo_store` over a C whose first
 //!   five columns are C), no pass one, against the pass with it at the
 //!   same D and C, fused on water and on carbon monoxide and split on
@@ -64,13 +64,13 @@
 //!   one's gemms and gemv, the same arithmetic but for the order of the
 //!   sums. The Hessian's plan's pass from the store, and the pass's stages,
 //!   run through the steps, are `fb-steps`' `tests/device/df_gradient_device.rs`.
-//! - **The fit over packed pairs** (#2582). The split pass's `Wᴷ`, a
+//! - **The fit over packed pairs**. The split pass's `Wᴷ`, a
 //!   syrk over the pairs `i ≤ j`, against the host's `Σ c cᵀ` over every
 //!   column of the fitted pairs it left, within `n_aux n_occ² ε` times its
 //!   largest element, at one chunk, many, on two logical GPUs and with the
 //!   product emulated at 53 bits; the pairs mirrored and `Wᴷ` symmetric
 //!   exactly.
-//! - **The fit over a caller's store** (#2596). `EriManager::fit` on a
+//! - **The fit over a caller's store**. `EriManager::fit` on a
 //!   seeded store A (its partner plus a correction) and partner B of `5 ×
 //!   19` columns, the shape of water's
 //!   Γ_ia: `L⁻ᵀ A` against the host's back substitution within `n_aux ε
@@ -78,7 +78,7 @@
 //!   product at that bar times the columns; a chunk of one column, and two
 //!   logical GPUs, against the plain run within `m ε` times the weight's
 //!   largest element (`docs/mp2_gradient.md`, "The store", "The bars").
-//! - **Pass two over a caller's store** (#2595). `EriManager::three_center`
+//! - **Pass two over a caller's store**. `EriManager::three_center`
 //!   on water at a seeded store of `5 × n_mo` columns, the right factor a
 //!   seeded `n_ao × n_mo` whose first five columns are C, and two Coulomb
 //!   pairs: against the sum of its two pieces, the store's occupied block
@@ -92,7 +92,7 @@
 //!   same arithmetic but for the order of the sums and of the kernels'
 //!   atomic adds, `√N ε` (`docs/mp2_gradient.md`, "The store", "The
 //!   bars").
-//! - **Pass two over several densities** (#2780). `EriManager::three_center`
+//! - **Pass two over several densities**. `EriManager::three_center`
 //!   on water at seven seeded stores of `5 × n_mo` columns against the
 //!   same factors and two seeded Coulomb pairs, one call over all seven
 //!   (a launch over six densities, then one over the seventh), against a
@@ -102,13 +102,13 @@
 //!   kernel adds each density's terms as the one-density kernel does, so
 //!   only the order of the atomic adds and the kernels' contractions
 //!   differ, `√N ε`.
-//! - **Pass two with no Coulomb pair** (#2937). `EriManager::three_center`
+//! - **Pass two with no Coulomb pair**. `EriManager::three_center`
 //!   on the several-density input's seven stores and factors with an empty
 //!   list of pairs, against the same call with one all-zero pair, each
 //!   density's term within 1e-11; and split on the first store, its two
 //!   terms the same. The two calls differ only by adding zeros and by the
 //!   order of the atomic adds, `√N ε`.
-//! - **The twin over an unfitted store** (#2938).
+//! - **The twin over an unfitted store**.
 //!   `EriManager::gradient_stores` against the hand sequence it replaces
 //!   (`fit`, the host's weight sum, `three_center`), a step each: on a
 //!   seeded `[S⁰ | T | Γ]` against `[T | 0 | 0]`, the MP2 Hessian's store
@@ -1143,7 +1143,7 @@ fn tier5_two_devices_give_one_gpus_gradient() {
     across_gpus_against_one(&[0, 1]);
 }
 
-/// The fit over packed pairs (#2582): the split pass's `Wᴷ`, summed over
+/// The fit over packed pairs: the split pass's `Wᴷ`, summed over
 /// the pairs `i ≤ j` a syrk at a time, against the host's sum over every
 /// one of the `n_occ²` columns of the fitted pairs the pass left,
 /// `Σ c cᵀ`, within `n_aux n_occ² ε` times its largest element: the same

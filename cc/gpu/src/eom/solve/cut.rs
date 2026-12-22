@@ -1,5 +1,5 @@
 //! The right sigma's cut and layout (`docs/eom_ccsd.md`, "The phases",
-//! "What it holds"), moved from `fb-steps`' `eom/right.rs` (#3676).
+//! "What it holds").
 //!
 //! **Its cut** ([`Phases`]): the three phases from the grant beside the
 //! resident set, the amplitudes' t2, u and `(ia|jb)`, R2, the blocks that

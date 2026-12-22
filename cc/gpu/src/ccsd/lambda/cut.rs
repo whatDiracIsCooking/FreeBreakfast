@@ -2,8 +2,7 @@
 //! the five phases a Λ turn runs, cut from one grant beside the resident
 //! tensors ([`Phases`]); the one layout of each GPU's scratch that a
 //! caller's budget declares and its lease carves ([`Tenants`], [`OnGpu`],
-//! [`Gpu0`]); and the turn's host buffers on the heap ([`Work`]). Moved
-//! from `fb-steps`' `ccsd/gradient/lambda/cut.rs` (#3677).
+//! [`Gpu0`]); and the turn's host buffers on the heap ([`Work`]).
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};

@@ -50,7 +50,7 @@ extern "C" {
 /// pairs are split into sub-pairs until its tasks' work (bra records times
 /// ket records) is about this many sub-tasks' worth, and a split adds at
 /// most this many sub-tasks to it (docs/gpu_layer.md, "Deep
-/// contractions"). Measured on the RTX 3080, ZnH2 in cc-pVDZ (#2538): its
+/// contractions"). Measured on the RTX 3080, ZnH2 in cc-pVDZ: its
 /// Coulomb pass 34.6 s whole, 3.7 s at 10,000, 3.2 s at 30,000 and 3.1 s
 /// at 100,000; each sub-task the bound adds is staged in pinned memory
 /// beside every launch of a batch, so the bound is the knee.
@@ -59,7 +59,7 @@ extern "C" {
 /// Writes class (bra->la, bra->lb | ket->la, ket->lb) of the packed ERI,
 /// every index a real solid harmonic, into the row batch
 /// [row0, row0 + n_row) of eri, n_row x n_col doubles, on stream: the
-/// generated seri<la, lb, lc, ld> (FelizJueves#768, #770), each task's
+/// generated seri<la, lb, lc, ld>, each task's
 /// elements whose row is in the batch, the rest skipped.
 ///
 /// The bra and ket records are bra's and ket's, read in place: each one's
@@ -111,7 +111,7 @@ fb_launch_status fb_conventional_eri_class(wwr_stream stream,
 
 /// One scatter pass of class (bra->la, bra->lb | ket->la, ket->lb) into the
 /// row batch [row0, row0 + n_row) of eri, n_row x n_col doubles, on stream:
-/// the generated sxeri<la, lb, lc, ld> (FelizJueves#772). Each task's whole
+/// the generated sxeri<la, lb, lc, ld>. Each task's whole
 /// shell-quartet block is evaluated, every index a real solid harmonic, and
 /// its element (a, b, c, d) goes to the target ((m n), (l s)) its roles
 /// name, at (max, min) of (pidx(m, n), pidx(l, s)), when m >= n, l >= s,

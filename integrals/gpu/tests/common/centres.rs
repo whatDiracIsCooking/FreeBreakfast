@@ -1,4 +1,4 @@
-//! The kernels' centres' terms (#2835): a probe of `ssd2eri3` and
+//! The kernels' centres' terms: a probe of `ssd2eri3` and
 //! `ssd3eri3` through `fb_integrals_sys` that sends each centre's terms to
 //! an atom of its own, so a test reads off the largest term an element's
 //! atomic adds carry before translational invariance cancels them, and the

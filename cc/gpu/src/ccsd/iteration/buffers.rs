@@ -1,8 +1,7 @@
 //! The iteration's buffers: the turn's host buffers on the heap
 //! ([`Work`]), each GPU's tenants carved once from the caller's lease
 //! ([`OnGpu`], and gpu0's [`Gpu0`]), and the layout of what goes up each
-//! turn ([`up_at`], [`fill_fock`]). Moved from `fb-steps`'
-//! `ccsd/buffers.rs` (#3645).
+//! turn ([`up_at`], [`fill_fock`]).
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Lease, PinnedScratch};
@@ -291,7 +290,7 @@ pub(crate) fn sum_on_gpu0(
 /// orbitals `c_mo`, each `n × n` column-major, through `hc` and `h_dev`,
 /// read into `h` through `staging`, which comes back: `n × n` and
 /// symmetric, so row-major as the density phase takes it. The Λ
-/// iteration's and the densities' one copy (#3678).
+/// iteration's and the densities' one copy.
 ///
 /// # Errors
 /// A product's or the copy's failure.

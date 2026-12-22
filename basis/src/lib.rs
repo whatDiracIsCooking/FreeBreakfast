@@ -18,31 +18,6 @@
 //! as supplied; [`ShellStamp::primitive_normalized`] folds in each
 //! primitive's own normalization and nothing more, as in the C++ tree.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `angular_momentum.h`: `kMaxAngularMomentum` | [`MAX_ANGULAR_MOMENTUM`], raised from 3 to 4 (g) with the density-fitting energy, tested equal to its fork in `device_headers/` |
-//! | `basis.h`: `function_count_cart`, `function_count_sphe` | [`function_count_cart`], [`function_count_sphe`], `const fn` |
-//! | `basis.h`: `Primitive` | [`Primitive`] |
-//! | `:shell`: `Shell(l, primitives, center)` | [`Shell::new`], aborting on the same inputs |
-//! | `:shell`: `Shell(l, exponents, coefficients, center)` | [`Shell::zipped`] |
-//! | `:shell`: `angular_momentum`, `primitives`, `nprimitives`, `center`, `function_count_cart`, `function_count_sphe` | the [`Shell`] methods of those names |
-//! | `:ao`: `cartesian_powers` | [`cartesian_powers`] |
-//! | `:ao`: `AO`, and the basis set's table of them | nothing: no caller reads one AO's powers through the basis |
-//! | `:harmonics`: `solid_harmonic_block` | [`solid_harmonic_block`] |
-//! | nothing: the C++ host modules evaluate no integral | [`SolidHarmonics`], one momentum's scaled block by its nonzeros ([`HarmonicTerm`]), and [`to_spherical`], the dense sandwich: what `fb-integrals-host` reads |
-//! | `:basis_set`: `BasisSet()`, `BasisSet(shells)` | [`BasisSet::default`], [`BasisSet::new`] |
-//! | `:basis_set`: `BasisSet(shells, atom_shell_offsets, name = {})` | [`BasisSet::with_atoms`], the name always given |
-//! | `:basis_set`: `natoms`, `atom_shell_offset`, `atom_shell_count`, `name`, `shells`, `nshells`, `nao_cart`, `ao_offset_cart`, `nao_sphe`, `ao_offset_sphe` | the [`BasisSet`] methods of those names |
-//! | `:basis_set`: `spherical_transform_matrix` | [`spherical_transform_matrix`] |
-//! | `:shell_stamp`: `ShellStamp`, both constructors, its accessors and `primitive_normalized` | [`ShellStamp::new`], [`ShellStamp::zipped`] and the methods of those names |
-//! | `:shell_stamp`: `place(stamp, center)` | [`ShellStamp::place`] |
-//! | `:basis_stamp`: `BasisStamp`, `name`, `element_shells`, `primitive_normalized` | [`BasisStamp`] and the methods of those names |
-//! | `:basis_stamp`: `shells_for`, a pointer or `nullptr` | [`BasisStamp::shells_for`], `Option<&[ShellStamp]>` |
-//! | `:basis_stamp`: `place(stamp, molecule)` | [`BasisStamp::place`] |
-//! | the `free_breakfast::basis::headers` include path, and the re-exports from the global module fragment | nothing: one crate, one definition |
-//! | `cpp-final:src/molecule` and `cpp-final:src/atom`, which `:basis_stamp` imports | the module [`molecule`], and its [`molecule::atom`]: the geometry a stamp is placed onto, in this crate since every reader of a molecule also reads a basis |
-//! | the re-export of `free_breakfast.molecule` | nothing: a dependent names [`molecule`] itself |
-//!
 //! **The two `place` overloads are methods.** Rust has no overloading, and
 //! the receiver says which: `shell_stamp.place(center)` makes a [`Shell`],
 //! `basis_stamp.place(&molecule)` a [`BasisSet`].

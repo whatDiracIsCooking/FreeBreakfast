@@ -6,7 +6,7 @@
 //! dressed densities", "The generalized Fock matrix and the invariance").
 //! Written from the safe wrappers alone.
 //!
-//! And the densities over it ([`densities`], [`finish`], #3678), the
+//! And the densities over it ([`densities`], [`finish`]), the
 //! `ccsd_density` step's body, at the converged t and λ, with its cut and
 //! layout beside it ([`Phases`], [`layout_of`], [`lens`], [`OnGpu`],
 //! [`Gpu0`], [`Work`]).

@@ -1229,8 +1229,8 @@ const MAX_FOLLOW_ROTATION: f64 = std::f64::consts::FRAC_PI_2;
 /// ([`rise_bar`]), where the radius stays. There the actual change is
 /// that rounding and the ratio says nothing of the model: read anyway, a
 /// ratio of −0.000 took water's radius in cc-pVDZ from 1 to 6.5e-9 at
-/// `|e|` 5e-9, and the next step was the radius's (#3750, as the
-/// CASSCF's #3744).
+/// `|e|` 5e-9, and the next step was the radius's (as the
+/// CASSCF's was).
 fn radius_after(radius: f64, step: &Scaled, change: f64, noise: f64) -> f64 {
     let model = 4.0 * step.predicted;
     if model.abs() > noise {
@@ -1274,11 +1274,11 @@ fn not_converged(options: &Options, iteration: usize, change: f64, norm: f64) ->
 mod tests {
     use super::*;
 
-    /// The check of `docs/rules/core.md`'s TRAH row's radius (#3750): a
+    /// The check of `docs/rules/core.md`'s TRAH row's radius: a
     /// trial whose model change is within the energy's rounding leaves
     /// the radius, whatever its actual change; past it the ratio moves
-    /// the radius as [`updated`] does. Water's numbers from #3750's
-    /// trace: at E −76 in 24 AOs the rounding is 4.1e-13.
+    /// the radius as [`updated`] does. Water's numbers from a traced
+    /// run: at E −76 in 24 AOs the rounding is 4.1e-13.
     #[test]
     fn a_trial_within_the_energys_rounding_leaves_the_radius() {
         let noise = rise_bar(24, -76.026_751_140_543);

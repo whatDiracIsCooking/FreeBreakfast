@@ -2,15 +2,6 @@
 //! `free_breakfast.core.error_handling`): the error value, the `Result`
 //! aliases over it, and the abort tier.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `:error`: `ErrorKind` | [`ErrorKind`] |
-//! | `:error`: `Error`, its factories (`Error::io`, ...) | [`Error`], the same factories, `#[track_caller]` |
-//! | `:error`: `Result<T>`, `Status` | [`Result<T>`], [`Status`] |
-//! | `:error`: `to_exit_code` | [`ErrorKind::exit_code`] |
-//! | `:error`: `err`, `LocatedFormat`, the `err_*` helpers | nothing: see below |
-//! | `:abort`: both `check_or_abort` overloads | [`check_or_abort`], one generic function |
-//!
 //! Like the C++ module it does not name WarpWraps: the bridge from a GPU
 //! status, and the log line a failed destroy gets, live in
 //! `fb_core_gpu::device`, which builds on this.

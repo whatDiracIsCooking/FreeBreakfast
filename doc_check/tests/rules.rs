@@ -569,7 +569,7 @@ fn each_split_documents_index_links_its_every_area_file() {
 }
 
 /// A type's row is satisfied at its own path alone: the two crates whose
-/// sealed modules each define a `Launch` (#1900: a row once passed on a
+/// sealed modules each define a `Launch` (a row once passed on a
 /// same-named type of another crate), read from the tree.
 #[test]
 #[cfg_attr(

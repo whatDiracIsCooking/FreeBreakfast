@@ -1,17 +1,6 @@
 //! `cpp-final:src/atom` (module `free_breakfast.atom`): the chemical element
 //! and one atom positioned in space.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `element.h`: `Element`, `enum class : uint8_t`, `Sentinel` = 0, `H` = 1 ... `Og` = 118 | [`Element`], `#[repr(u8)]`, the same values |
-//! | `static_cast<uint8_t>(element)` | [`Element::z`] |
-//! | `static_cast<Element>(z)` | [`Element::from_z`], `None` above 118 |
-//! | `element_symbol` | [`Element::symbol`] |
-//! | `element_from_symbol` | [`Element::from_symbol`] |
-//! | `atom.h`: `Atom` | [`Atom`] |
-//! | nothing: the C++ tree froze no core | [`Element::core_orbital_count`] and [`core_orbital_count`], the frozen-core default of the correlated methods |
-//! | the `free_breakfast::atom::headers` include path, and the re-export from the global module fragment | nothing: one module, one definition |
-//!
 //! **The header-and-module pair has no counterpart.** The C++ defines
 //! `Element` and `Atom` in headers so device code can `#include` the very
 //! entity a module importer names. Here nothing on the device reads an

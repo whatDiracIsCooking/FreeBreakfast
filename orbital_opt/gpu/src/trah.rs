@@ -50,7 +50,7 @@
 //! subspace's: `gᵀx = ĝᵀy / (α u₀)` and `xᵀMx = (yᵀGy − 2 u₀ ĝᵀy) /
 //! (α u₀)²`, with no further product. (Scaling the α = 1 step into the
 //! radius instead, `x = x₁ / α`, took the same macro-iterations and J/K
-//! passes on every case of `tools/scf_hard_cases.py`, #2499.)
+//! passes on every case of `tools/scf_hard_cases.py`.)
 //! A trial is the caller's: the SCF's is one J/K pass at `C_ref exp(K)`
 //! (GDM's exact rotation). A trial whose energy rises above the
 //! reference's by more than its rounding (the SCF's GDM's `rise_bar`) is
@@ -59,8 +59,8 @@
 //! by the ratio `r` of the actual to the predicted change ([`updated`]),
 //! [`SHRINK`] of the step under `POOR`, `GROW` above `GOOD` to at most
 //! `MAX_RADIUS`, and is the next reference. A caller leaves h where the
-//! predicted change is within the energy's rounding, its ratio noise (the
-//! SCF's #3750, the CASSCF's #3744).
+//! predicted change is within the energy's rounding, its ratio noise, as the
+//! SCF and the CASSCF do.
 //!
 //! **Host reads**: a Davidson's one an iteration (its own); and one after
 //! it, of the projected problem the step is searched in

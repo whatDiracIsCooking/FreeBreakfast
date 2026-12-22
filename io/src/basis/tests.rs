@@ -1,6 +1,6 @@
 //! `cpp-final:test/io/basis_host.cpp`'s cases, orbital and fitting
 //! (`IoBasisAux`), and `cpp-final:test/gtest/io_basis_gpu.cpp`'s, which need no
-//! device here, the cases the mutant round keeps (#2309), each named after
+//! device here, the cases the mutant round keeps, each named after
 //! its case; and the checks the C++
 //! build makes by construction: each table's names against the documents, and
 //! every `data/basis/*.json` and `data/aux_basis/*.json` in its table. Unit
@@ -468,7 +468,7 @@ fn covers(aux: &BasisStamp, orbital: &str, lmax: i32) {
 /// raised from i: `tools/stamps`' `free-breakfast-accd` at its defaults, the
 /// thresholds 1e-6 and 1e-6 and the target l capped at the energy's aux
 /// ceiling, l = 8. `cc-pVDZ-acCD`, the one set
-/// at another setting, was retired (#2141): no name resolves to it.
+/// at another setting, was retired: no name resolves to it.
 #[test]
 #[cfg_attr(
     miri,

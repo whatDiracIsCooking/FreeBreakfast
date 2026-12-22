@@ -29,8 +29,8 @@
 //! y is z the symmetrized element also takes the orbitals' motion along
 //! the geometric index that is z, which the difference holds fixed, so
 //! those elements are not compared; the symmetrized sum is the page's,
-//! and it is held whole by `fb-steps`' `cubic_device.rs` against the
-//! references of #2796. The identity holds at any orbitals, so they are
+//! and it is held whole by `fb-steps`' `cubic_device.rs` against its
+//! references. The identity holds at any orbitals, so they are
 //! seeded, as `cubic_first_order_device.rs`' are.
 //!
 //! **The difference.** It is committed (`docs/testing.md`,
@@ -822,7 +822,7 @@ fn max_abs(v: &[f64]) -> f64 {
 /// The call's elements `x, y ≠ z` against the difference of the Hessian's
 /// fit part, Coulomb's and exchange's; the guard.
 ///
-/// Slow (#4103): `fb-steps`' `cubic_device.rs`'
+/// Slow: `fb-steps`' `cubic_device.rs`'
 /// `the_skew_water_matches_the_hessians_difference` is its fast
 /// representative.
 #[test]

@@ -199,8 +199,8 @@ fn stored(op: wwr_blas_operation, rows: i32, cols: i32) -> (i32, i32) {
 const ONE_TILE: i32 = 32;
 
 /// The inner dimension from which [`by_columns`] takes a one-tile product:
-/// past it the gfx1200's one-workgroup walk loses to gemv by over 50×
-/// (#4104), and below it the product is short wherever it runs.
+/// past it the gfx1200's one-workgroup walk loses to gemv by over 50×,
+/// and below it the product is short wherever it runs.
 const LONG_K: i32 = 1024;
 
 /// A gemm `C = alpha op_a(A) op_b(B) + beta C` whose C lies within
@@ -213,7 +213,7 @@ const LONG_K: i32 = 1024;
 /// walks the whole inner dimension alone (`GSU1`, no split of k): on the
 /// gfx1200 a `1 × 1 × 31878` gemm takes 22 ms and a `1 × 1 × 24295041` one
 /// 47 s, where gemv's transposed kernel, which reduces across the device,
-/// takes 0.016 ms and 1.4 ms (#4104). A row of A one element apart (`m` 1,
+/// takes 0.016 ms and 1.4 ms. A row of A one element apart (`m` 1,
 /// `lda` 1) is the same memory as A's column, and a column of B transposed
 /// at `ldb` 1 the same as B's.
 fn by_columns(
@@ -241,7 +241,7 @@ fn by_columns(
 /// (65,536 tiles of 32) rocBLAS's own fp64 solutions on the gfx1200 (ROCm
 /// 7.2.4) compute every column beyond the 2²¹st wrong, with no error: a
 /// `6 × 2200000 × 6` Dgemm misses 617,088 elements by up to 1.9, where
-/// hipBLASLt's and cuBLAS's are right (#4118). Half that limit, a round
+/// hipBLASLt's and cuBLAS's are right. Half that limit, a round
 /// bound any card's grid holds.
 const WIDE: i32 = 1 << 20;
 
@@ -312,11 +312,11 @@ impl GpuResources {
     /// transposed or A one row at `lda` 1, `op_b` plain or B one column at
     /// `ldb` 1), runs as one gemv a column of C, the dot products a gemv
     /// reduces across the device: the library's one-tile gemm walks k in
-    /// one workgroup, over 1000× slower on the gfx1200 (#4104). Its sums
+    /// one workgroup, over 1000× slower on the gfx1200. Its sums
     /// then lie in gemv's order, which moves C by roundoff alone. A C of
     /// more than 2²⁰ columns runs as gemms of 2²⁰ columns at most, each
     /// column's sums unchanged: past 2²¹ the gfx1200's library computes
-    /// the columns wrong (#4118).
+    /// the columns wrong.
     ///
     /// # Errors
     /// The library's refusal.
@@ -482,7 +482,7 @@ impl GpuResources {
     /// [`Self::gemm`]'s does. At `alpha` and `beta` both zero, a C whose
     /// batch lies in one contiguous run (`ldc` m, `stride_c` m n) is zeroed
     /// in one enqueue, A and B unread: the library zeroes it one batch
-    /// matrix at a time, a host launch each (#4010).
+    /// matrix at a time, a host launch each.
     ///
     /// # Errors
     /// The library's refusal, or the zero's enqueue's.

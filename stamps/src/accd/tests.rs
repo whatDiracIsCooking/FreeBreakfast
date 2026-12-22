@@ -44,9 +44,9 @@ fn at_l(shells: &[ShellStamp], l: i32) -> Vec<&ShellStamp> {
 /// of the reference's in the Coulomb norm `√(δᵀ V δ)`, in which each is a
 /// unit vector.
 ///
-/// The bar, from analysis (#2140): both sides orthonormalize under the
+/// The bar, from analysis: both sides orthonormalize under the
 /// unit-diagonal metric and decompose over integrals good to 1e-12
-/// relative (#2138), and a kept function moves by that error over the
+/// relative, and a kept function moves by that error over the
 /// SVD's conditioning above the `s² = ε` cut, which these blocks keep well
 /// inside 1e-8. One run.
 #[test]

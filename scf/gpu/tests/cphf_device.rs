@@ -20,13 +20,13 @@
 //!   columns, and U against PySCF's U at its own converged orbitals
 //!   (`hessian_response_<m>_u.npy`), element by element, each orbital's
 //!   sign aligned to PySCF's (`hessian_response_<m>_c.npy`).
-//! - **The DF-CCSD gradient's Z-vector** (#3783), the water of fb-steps'
+//! - **The DF-CCSD gradient's Z-vector**, the water of fb-steps'
 //!   run directory `h2o_ccpvdz` with its 1s frozen (`tests/data/
 //!   h2o_ccpvdz.xyz`, its orbitals and the frozen-core chain's ℓ³ and x,
 //!   `orbitals_reference.py`'s `h2o_ccpvdz` row): ℓ's two-electron part
 //!   added by one J/K pass of the system, z solved from zero, and z's block
 //!   in the AO basis against `tests/data/ccsd_response.json` within 1e-8.
-//! - **The inner-outer solve against the plain store solve** (#4499),
+//! - **The inner-outer solve against the plain store solve**,
 //!   the skew water and formaldehyde after the response part below (its
 //!   MO store, its B^x and its U on the store's products, at 1e-8): a
 //!   step builds the kept exchange's blocks from that store at a seeded
@@ -41,7 +41,7 @@
 //!   λ_min` with the drift; and both levels ran, the outer's products
 //!   fp64 alone and the inner's fp32 alone. The solve's result does not
 //!   hang on U or τ, which only move the inner's sweeps.
-//! - **The kept exchange's screening on gly5** (#4501, slow): the
+//! - **The kept exchange's screening on gly5** (slow): the
 //!   committed gly5 orbitals in cc-pVDZ / cc-pVDZ-JKFIT (`orbitals.json`'s
 //!   `gly5` row) and their Pipek-Mezey localization (the row's
 //!   `gly5_c_local.npy`, the localization step's maximum at its defaults;
@@ -55,7 +55,7 @@
 //!   every block from one τ = 0 build), plus the `f32` rounding of the
 //!   kept two-electron part, its dot lengths times `u_f32` on the norms of
 //!   its terms, plus the fp64 product's own at `u_f64`, all over `‖M b‖`.
-//!   #3190's harness measured 1.1e-5 to 2.1e-5 on B's first four columns.
+//!   The inner-outer prototype's harness measured 1.1e-5 to 2.1e-5 on B's first four columns.
 //! - **The response part's three phases and its closing products**
 //!   (`fb_scf::hessian_response`, the functions `fb-steps`'
 //!   `hessian_response` and `response_hessian` call), on the same two
@@ -73,22 +73,20 @@
 //!   at PySCF's bars and each true residual within ten times the
 //!   tolerance; and the whole stacks with the oxygen's 1s frozen, their
 //!   `(p, o)` blocks against S_po and F_po, G(D^x)'s symmetry, the
-//!   first-order Brillouin condition and U's frozen-active block. The bars
-//!   are fb-steps' `hessian_response_device`'s, unchanged (#3671): H_resp's
+//!   first-order Brillouin condition and U's frozen-active block. The bars:
+//!   H_resp's
 //!   the two CPHF tolerances through B over the orbital gap, and the SCF's
 //!   commutator through the derivative integrals; a batch width or a
 //!   product moves only the solver's path, which stops within the
 //!   tolerance; the stacks' blocks are the same sums one gemm further.
-//! - **The CPHF's default tolerance against a tight solve** (fb-steps'
-//!   `hessian_device`'s case, moved, #3807): the skew water's H_resp and
+//! - **The CPHF's default tolerance against a tight solve**: the skew water's H_resp and
 //!   dipole derivative, the latter composed by
 //!   `fb_integrals_host::df_hessian::moment_derivative` from the
 //!   response's `d^x`, at 1e-6 against 1e-10, within the two runs'
 //!   residuals' second-order bound over λ_min(M), floored by
 //!   `fb_scf::stability::check`'s lowest singlet eigenvalue less its
-//!   residual, plus the two runs' rounding: the case's bar, unchanged.
-//! - **The skew water's quadrupole and octupole derivatives** (fb-steps'
-//!   `hessian_device`'s case, moved, #4398): the solve taking the moments'
+//!   residual, plus the two runs' rounding.
+//! - **The skew water's quadrupole and octupole derivatives**: the solve taking the moments'
 //!   columns through the octupole at 1e-10, each order's derivative
 //!   composed as the dipole's, against PySCF's
 //!   (`tests/data/dipole_derivative.json`) at the dipole's 1e-8 e scaled
@@ -885,7 +883,7 @@ const CCSD_Z_BAR: f64 = 1e-8;
 /// is in D and Γ3, the unrelaxed density's bar, and M is the SCF's
 /// well-conditioned orbital Hessian, the solve's 1e-10 under it. Moved
 /// from fb-steps' `ccsd_response_device` under its name there, z's part
-/// of it (W4, #3783); D_rel and W are fb-mp2's.
+/// of it (W4); D_rel and W are fb-mp2's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_its_core_frozen_matches_the_dense_relaxation() {
@@ -1833,9 +1831,8 @@ fn moment_derivatives(plan: &fb_core_gpu::flow::Plan<Run>, highest: usize) -> Ve
         .collect()
 }
 
-/// **The CPHF at its default tolerance against a tight solve** (#2484,
-/// #2662, `docs/hessian.md`, "The bars"; fb-steps' `hessian_device`'s
-/// case, moved here, #3807): the skew water's response part H_resp and
+/// **The CPHF at its default tolerance against a tight solve**
+/// (`docs/hessian.md`, "The bars"): the skew water's response part H_resp and
 /// dipole derivative with the CPHF at its default, 1e-6, against the
 /// same at [`TOL`], 1e-10, one run each, at the committed orbitals. They
 /// are what reads the tolerance: the other four terms of the Hessian and
@@ -1939,8 +1936,7 @@ fn flattened(v: &serde_json::Value) -> Vec<f64> {
 /// moment_derivatives = 3`) at the committed orbitals and the CPHF at
 /// [`TOL`], 1e-10, against PySCF's (`tests/data/dipole_derivative.json`,
 /// `dipole_derivative_reference.py`), and their translational sum rule
-/// (`docs/hessian.md`, "Intensities", "The bars"; fb-steps'
-/// `hessian_device`'s case, moved here, #4398). By analysis, one run:
+/// (`docs/hessian.md`, "Intensities", "The bars"). By analysis, one run:
 /// past the dipole the response term reads U at first order, off by
 /// `4 ‖M_e,vo‖ ‖r^x‖ / λ_min(M)`, at the CPHF's tolerance and the
 /// reference's `moment_vo_norms` and `lambda_min` (its M's, the same
@@ -2295,7 +2291,7 @@ fn inner_outer_against_the_store(m: &str, nocc: usize) {
 }
 
 /// The skew water's B^x by the inner-outer solve, at τ = 1e-4 and 0,
-/// against the plain store solve (#4499).
+/// against the plain store solve.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_inner_outer_solve_is_the_store_solves() {
@@ -2309,7 +2305,7 @@ fn formaldehydes_inner_outer_solve_is_the_store_solves() {
     inner_outer_against_the_store("h2co", 8);
 }
 
-/// The kept exchange's threshold on gly5 (#4501), #3190's.
+/// The kept exchange's threshold on gly5, the inner-outer prototype's.
 const SCREEN_TAU: f64 = 1e-4;
 /// The screening case's columns: the dipole's three, then the
 /// quadrupole's xx.
@@ -2598,7 +2594,7 @@ fn product_rect(n: usize, a: &[f64], b: &[f64], p: usize) -> Vec<f64> {
 
 /// gly5's kept exchange at τ = 1e-4 against the MO store's exact product
 /// on four of the response's right-hand sides, each within its bar by
-/// analysis (the module's "kept exchange's screening"; #4501, the check of
+/// analysis (the module's "kept exchange's screening"; the check of
 /// `docs/rules/scf.md`'s gly5 row). Slow: the nightly's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

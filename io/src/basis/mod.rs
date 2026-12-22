@@ -28,18 +28,6 @@
 //! anything else refuses. A refusal anywhere refuses the whole document, so
 //! one Cartesian shell makes a set unreadable, as in the C++.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `parse_basis` | [`parse_basis`] |
-//! | `read_basis` | [`read_basis`] |
-//! | `is_builtin_basis` | [`is_builtin_basis`] |
-//! | `resolve_basis` | [`resolve_basis`] |
-//! | `parse_and_assign_basis(text, molecule)` | nothing: `parse_basis(text)?.place(&molecule)` |
-//! | `is_builtin_aux_basis` | [`is_builtin_aux_basis`] |
-//! | `resolve_aux_basis` | [`resolve_aux_basis`] |
-//! | `builtin_basis.cpp.in` and its CMake generation | the tables `BUILTIN` and `BUILTIN_AUX`, each document `include_str!`'d from `data/basis/` or `data/aux_basis/` |
-//! | `io/base`'s `read_file`, `io/json`'s `parse_json` | [`std::fs::read_to_string`] and [`serde_json`] |
-//!
 //! **Errors.** JSON that does not parse, and a file that cannot be read,
 //! are [`ErrorKind::Io`]. A document
 //! that parses but says something this reader cannot take (a missing field,

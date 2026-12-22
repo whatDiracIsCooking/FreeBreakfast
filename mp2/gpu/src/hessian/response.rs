@@ -3,9 +3,8 @@
 //! over every pair of nuclear coordinates and against the field
 //! ([`response_part`]), its layout ([`response_tenants`],
 //! [`ResponseTenants`]), its inputs ([`ResponseInputs`]) and host buffers
-//! ([`ResponseBuffers`]). Moved from `fb-steps`'
-//! `steps/src/steps/mp2/hessian/response.rs` (#3828); the
-//! `mp2_hessian_response` step calls it.
+//! ([`ResponseBuffers`]). The `fb-steps` step `mp2_hessian_response`
+//! calls it.
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;

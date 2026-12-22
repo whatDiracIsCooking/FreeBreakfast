@@ -1,6 +1,6 @@
 //! `EriManager::coulomb_vector`, the fitted Coulomb vector of a caller's
 //! density, and `EriManager::fit` then `EriManager::three_center` in one
-//! step's scratch (tier 4, #2620), on the skew water of
+//! step's scratch (tier 4), on the skew water of
 //! `data/jk_derivative.json` in cc-pVDZ / cc-pVDZ-JKFIT, unscreened. Each
 //! run is a plan as the steps run them: one step that builds the manager's
 //! B from the host's metric, with the vector's least handed to it
@@ -36,7 +36,7 @@
 //! Both vectors start as NaN, so an element the call did not write fails
 //! the case.
 //!
-//! **One step's scratch, each call twice** (#2696). `fit` over a seeded
+//! **One step's scratch, each call twice**. `fit` over a seeded
 //! store and partner of `5 × n_ao` columns, then `three_center` over the
 //! fitted store with two seeded Coulomb pairs, each made twice in one step
 //! whose scratch is the fit's and, past it, the pass's

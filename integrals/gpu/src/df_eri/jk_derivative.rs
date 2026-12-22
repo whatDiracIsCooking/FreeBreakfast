@@ -526,7 +526,7 @@ pub(super) fn derivative_block(
 /// `nb`, `n_ao / rows` times the largest atom's functions). A block outside
 /// the run is read only on the run's rows, which are linear in its aux
 /// functions, so a joined block is its atoms' blocks side by side, launched
-/// once a class and aux momentum over the row window (#2705).
+/// once a class and aux momentum over the row window.
 fn walk_blocks(
     aux: &BasisSet,
     blocks: &[(Range<usize>, Range<usize>)],
@@ -2311,7 +2311,7 @@ impl EriManager {
     /// the chunks. A chunk costs no flop, every gemm being linear in the
     /// aux functions; at `N_c × N_s` blocks the gemms' flops are about
     /// `2 k n_ao n_aux (3 n_ao N_s (N_c + n_c) + 3 n_c n_s + 4 k n_s N_c)` a
-    /// walk, the U, V and the store side formed again a block (#3045). The
+    /// walk, the U, V and the store side formed again a block. The
     /// sums are the gradient pass's up to the order of the adds.
     ///
     /// # Errors

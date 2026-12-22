@@ -1,6 +1,5 @@
 //! The EOM-CCSD solve (`docs/eom_ccsd.md`, "The solver"), the `eom`
-//! step's body, moved from `fb-steps`' `eom/solve.rs` with the right
-//! sigma's turn, `eom/right.rs` (#3676): `fb-recipes`' nonsymmetric
+//! step's body: `fb-recipes`' nonsymmetric
 //! Davidson on gpu0 with the right sigma ([`Sigma`]) as its product,
 //! after the sigma's start at the converged amplitudes ([`solve`]).
 //!

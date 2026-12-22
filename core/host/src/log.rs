@@ -7,18 +7,6 @@
 //! reach, as spdlog is the one backend behind the C++ module, and nothing
 //! outside it names how a line is written.
 //!
-//! | C++ (`free_breakfast::log`) | Here |
-//! |---|---|
-//! | `LogLevel` | [`LogLevel`], the same seven levels and values |
-//! | `trace` / `debug` / `info` / `warn` / `error` | `log::trace!` ... `log::error!` |
-//! | `critical` | [`critical!`](crate::critical), and [`log_at`] for a location already held |
-//! | `set_level` / `should_log` / `flush` | [`set_level`] / [`should_log`] / [`flush`] |
-//! | `add_file_sink` | [`add_file_sink`], which returns the open's failure |
-//! | `warning_count` / `reset_warning_count` | [`warning_count`] / [`reset_warning_count`] |
-//! | nothing: the C++ `DestroyPolicy` logs a failed destroy and counts nothing | [`error_count`] |
-//! | `get_logger()`'s first-use construction | [`init`], or any function here |
-//! | nothing: the C++ tree has no contracts | [`le!`](crate::le), [`lt!`](crate::lt), [`eq!`](crate::eq), [`fits_i32!`](crate::fits_i32), whose operands the panic hook prints ([`check`]) |
-//!
 //! Output goes to stdout, formatted
 //! `[YYYY-MM-DD HH:MM:SS.mmm] [tid] [level] [file:line] message`, as the C++
 //! pattern `[%Y-%m-%d %H:%M:%S.%e] [%t] [%l] [%s:%#] %v` writes it: local
@@ -254,8 +242,8 @@ impl Logger {
 /// sink that fills flushes before the line, never inside it: `writeln!`
 /// writes a line in pieces, and a flush between them left a stamp on one
 /// line of the binary's stdout and its message lines later, past its
-/// `println!`s (#2510). A line at info or above is then flushed, so a run
-/// killed before its exit handler keeps it (#4100); debug and trace stay
+/// `println!`s. A line at info or above is then flushed, so a run
+/// killed before its exit handler keeps it; debug and trace stay
 /// buffered, being the many lines whose flushes would cost.
 fn put(sink: &mut impl Write, level: LogLevel, line: fmt::Arguments<'_>) -> io::Result<()> {
     sink.write_all(format!("{line}\n").as_bytes())?;

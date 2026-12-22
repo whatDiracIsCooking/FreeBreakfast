@@ -9,21 +9,6 @@
 //! held in device memory (the atoms' AO offsets, a round's orbital pairs and
 //! the partners the pairs give), which no host check can read.
 //!
-//! | C++ (`cpp-final:src/localization/pipek_mezey`) | Here |
-//! |---|---|
-//! | `device::populations(stream, n_atoms, n_occ, ld, c, w, atom_ao_offsets, pops)` | [`fb_pm_populations`], counts below 1 and null pointers refused; the safe call is [`pm_populations`] |
-//! | `device::pair_angles(stream, exponent, …)`, any exponent but 4 taken as 2 | [`fb_pm_pair_angles`], an exponent other than 2 or 4 refused |
-//! | `device::rotate_populations`, `device::rotate_columns` | [`fb_pm_rotate_populations`], [`fb_pm_rotate_columns`] |
-//! | the driver's one sweep: `n_occ - 1` rounds of the three launches above | [`pm_sweep`] |
-//! | `device::functional`, `device::identity` | [`fb_pm_functional`], [`fb_pm_identity`]; the safe calls are [`pm_functional`] and [`pm_identity`] |
-//! | `device::kMaxOccupied` | [`FB_PM_MAX_OCCUPIED`] |
-//! | `pm_fill_round_robin(m, pairs)`, `pm_schedule_size(n_occ)` | [`pm_schedule`], which writes the same tournament into its host end and uploads it into a [`Schedule`], and [`pm_schedule_len`] |
-//! | `pm_atom_ao_offsets(basis)` | the caller's: [`pm_populations`] takes the offsets and checks them |
-//! | `wwrError_t` | [`fb_launch_status`]: 0, a positive `wwr_status`, or a negative refusal ([`FB_LAUNCH_INVALID_ARGUMENT`]) |
-//! | nothing: the C++ tree compiles its kernels into the binary | [`check_library`], the library's [`fb_localization_abi_version`] and [`fb_localization_backend`] against the bindings' |
-//! | `localization/ibo`'s IAOs and IBOs | no kernel of their own: `fb_steps`' localization step, gemms and eigensolves, then [`pm_sweep`] over the IAO populations |
-//! | the rest of `cpp-final:src/localization` (LIVVO) | not forked yet |
-//!
 //! **The safe layer** is the step layer's, for `fb_steps::LocalizationStep`,
 //! over `fb_core_gpu::device`'s stream and slices; the module `sweep`'s doc
 //! comment has why each launch may trust the indices it follows

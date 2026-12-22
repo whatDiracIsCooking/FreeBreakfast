@@ -812,7 +812,7 @@ fn cg_bound(kappa: f64, start: f64, stop: f64) -> usize {
     ((2.0 * root * start / stop).ln() / -q.ln()).ceil() as usize
 }
 
-/// A deflated grouped solve (#4293): two groups, A = H Λ_g H with four
+/// A deflated grouped solve: two groups, A = H Λ_g H with four
 /// eigenvalues of each Λ_g far under the rest, M the identity, W_g the
 /// four eigenvectors H e_i of those and AW_g = W_g Λ. Deflated, each
 /// column meets the CG bound of the spectrum without the four,
@@ -930,7 +930,7 @@ fn a_deflated_solve_meets_the_bound_without_the_deflated_spectrum() {
     assert!(trace.is_empty(), "it refuses before any product");
 }
 
-/// A harvest (#4293): the plain grouped solve of
+/// A harvest: the plain grouped solve of
 /// [`a_deflated_solve_meets_the_bound_without_the_deflated_spectrum`]'s
 /// two groups, each harvesting four Ritz vectors of `M A` (M the
 /// identity) from its first column; then the same solve deflated by the

@@ -4,14 +4,6 @@
 //! Only what those modules, `io/xyz` and `io/basis` name is ported; the rest
 //! waits for the module that first needs it.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `vec.h`: `Vec<double, 3>`, the backend's `double3` | [`Double3`] |
-//! | `vec.h`: `vector_type`, `Vec<T, N>` for any other `T` or `N` | not ported yet: nothing above names one |
-//! | `vec.h`: `make_vec` | nothing: a struct literal, `Double3 { x, y, z }`, converts nothing implicitly |
-//! | `:integral_types`: `int8_t` ... `uint64_t`, `size_t` | nothing: `i8` ... `u64` and `usize` are the language's |
-//! | `:concepts`: `real_fp`, `int_type` | not ported yet: nothing above constrains on them |
-//!
 //! **The fixed-width integers have no counterpart.** The C++ partition
 //! exists to give host and device code one spelling of `std::int32_t`;
 //! Rust's integer types already have one width each, on every target.

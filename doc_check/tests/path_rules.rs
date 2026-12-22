@@ -187,7 +187,7 @@ fn cross_links(module: &str, cmake: &str) -> Vec<String> {
 /// compilation on, its device link resolved, or relocatable device code.
 /// Each `.cu` of a kernel library is its own module, which the runtime
 /// loads alone at its first launch; one device link makes the library one
-/// module, loaded whole at every process's first launch (#2863). And the
+/// module, loaded whole at every process's first launch. And the
 /// library's link must refuse an undefined symbol, which is where a
 /// launcher's specialization that no unit defines shows with no device link:
 /// `requires_no_undefined` says whether `file` is the one that makes the

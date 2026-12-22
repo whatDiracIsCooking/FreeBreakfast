@@ -1,5 +1,4 @@
-//! The right sigma's turn itself (the parent's module doc), moved from
-//! `fb-steps`' `eom/right/sigma.rs` (#3676): the start at the amplitudes
+//! The right sigma's turn itself (the parent's module doc): the start at the amplitudes
 //! and one application, `σ = A R`.
 
 use std::sync::Mutex;

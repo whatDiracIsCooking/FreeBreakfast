@@ -12,25 +12,6 @@
 //! plain `np.load` and an `np.save`d float64 array of either layout reads
 //! back here.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `:shared`: `NpyArray` (`shape`, `data`) | [`NpyArray`], the same two fields |
-//! | `:shared`: `element_count(shape)` | [`element_count`]`(shape)` |
-//! | `:reader`: `parse_npy(string_view)` | [`parse_npy`]`(&[u8])` |
-//! | `:reader`: `read_npy(path)` | [`read_npy`]`(path)` |
-//! | nothing: the C++ reads a whole file | [`read_npy_shape`]`(path)`, a file's shape from its header alone |
-//! | nothing: the C++ returns a new array | [`read_npy_into`]`(path, shape, out)`, a file of a known shape into a buffer already held |
-//! | nothing | [`read_npy_lower_into`]`(path, n, out)`, a square file's lower triangle packed row by row into a buffer already held (a step's pinned staging), no square copy held |
-//! | nothing | [`read_npy_c_into`]`(path, shape, out)` and [`write_npy_c`]`(path, shape, data)`, the pair for a row-major array (`b.npy`): a buffer in C order, read into and written as it is |
-//! | nothing | the private `header_bounds` and `header_fields`, the header's checks, which [`parse_npy`], [`read_npy_shape`] and the readers into a buffer share, the last through `open_payload`; `read_into`, `header_of` and `write_payload`, each pair's body |
-//! | `:writer`: `npy_header(shape)`, a `std::string` | [`npy_header`]`(shape)`, a `Vec<u8>` |
-//! | `:writer`: `npy_to_bytes(array)`, a `std::string` | [`npy_to_bytes`]`(array)`, a `Vec<u8>` |
-//! | `:writer`: `write_npy(path, array)` | [`write_npy`]`(path, shape, data)`, the data borrowed, so a CPU node writes a row of its view in place, under a temporary name then renamed |
-//! | `:format`: `kMagic` | the private `MAGIC` |
-//! | the reader's and writer's private helpers (`read_le`, `value_start`, `quoted_value`, `bool_value`, `shape_value`, `c_to_fortran_order`, `format_shape`, `layouts_differ`) | the private functions of those names here |
-//! | the `static_assert`s of a little-endian IEEE-754 host, which the C++ `memcpy` relies on | nothing: [`f64::from_le_bytes`] and [`f64::to_le_bytes`] are right on any host, and keep every bit, a NaN's payload included |
-//! | `io/base`'s `read_file` / `write_file`, which `read_npy` / `write_npy` go through | [`std::fs::read`] / a buffered [`std::fs::File`], a failure an [`ErrorKind::Io`] error naming the path |
-//!
 //! **The reader** accepts versions 1.0 through 3.0 and both layouts: a
 //! Fortran-order payload is taken as is, a C-order one is reordered into
 //! column-major. Every refusal of a document is an [`ErrorKind::Io`] error,

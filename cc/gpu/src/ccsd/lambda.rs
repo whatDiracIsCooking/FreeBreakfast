@@ -10,7 +10,7 @@
 //! tasks' rows, on the host or onto gpu0. Written from the safe wrappers alone: the
 //! contraction and the permute-add of this crate.
 //!
-//! And the Λ iteration over them ([`iterate`], #3677), the `ccsd_lambda`
+//! And the Λ iteration over them ([`iterate`]), the `ccsd_lambda`
 //! step's body: the start at the converged amplitudes, then the turns, the
 //! sum on gpu0, the Jacobi update and DIIS, over the CCSD iteration's
 //! [`Cut`](crate::ccsd::iteration::Cut) and host helpers; its cut and

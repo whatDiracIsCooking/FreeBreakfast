@@ -1,7 +1,6 @@
 //! The iteration's dress phase and start (`docs/ccsd.md`, "The
 //! phases"): each turn's dressing on every GPU and F̃ on the host, and the
-//! start's MP2 amplitudes, their energy and Φ. Moved from `fb-steps`'
-//! `ccsd/start.rs` (#3645).
+//! start's MP2 amplitudes, their energy and Φ.
 
 use std::sync::Mutex;
 

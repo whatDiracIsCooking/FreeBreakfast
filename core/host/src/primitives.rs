@@ -5,17 +5,6 @@
 //! Only what `atom`, `molecule`, `basis`, `io/xyz` and `io/basis` name is
 //! ported; the rest waits for the module that first needs it.
 //!
-//! | C++ (`free_breakfast::math`) | Here |
-//! |---|---|
-//! | `double_factorial_odd` | [`double_factorial_odd`] |
-//! | `factorial` | [`factorial`] |
-//! | `binomial` | [`binomial`] |
-//! | `align_up` | nothing: `usize::next_multiple_of` |
-//! | `idivup` | nothing: `usize::div_ceil` |
-//! | `sqrt`, `exp`, `log`, `pow`, ..., `isnan`, `fma`, the element-wise rest | nothing: `f64` / `f32` methods |
-//! | `rsqrt` | not ported yet: nothing above calls it |
-//! | nothing: the C++ host modules pack no triangle | [`lower_index`] and [`split_rows`], `fb-integrals-host`'s packed lower triangle |
-//!
 //! There is no `math` module: the C++ namespace exists only because
 //! `free_breakfast::log` is the logging facade's and a function cannot share
 //! its name. Here the crate is the namespace.

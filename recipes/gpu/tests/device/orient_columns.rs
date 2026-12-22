@@ -1,7 +1,7 @@
 //! `fb_recipes::orient_columns` on GPU 0 (tier 4): the sign convention
 //! on a block whose answer is known, and on syevd's eigenvectors of a
 //! symmetry-blocked matrix whose symmetry zeros carry round-off, where
-//! syevd's own signs follow that round-off (#1144).
+//! syevd's own signs follow that round-off.
 
 #![allow(
     clippy::disallowed_methods,

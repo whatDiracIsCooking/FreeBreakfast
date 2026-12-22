@@ -64,7 +64,7 @@ pub struct FollowSpans {
 /// eight vectors a root and at least 24, at most the operator's order (the
 /// stability check's and the follow's). At one root from three unit
 /// vectors, gly10's lowest converged in 71 iterations at 24 against 93 at
-/// 8, of the default 100 (#2502).
+/// 8, of the default 100.
 fn subspace(vo: usize, roots: usize) -> usize {
     (8 * roots).max(24).min(vo)
 }
@@ -238,7 +238,7 @@ pub fn davidson_block(vo: usize, roots: usize) -> usize {
 /// indices, unit norm. That vector is nonzero on every pair, so it
 /// overlaps every symmetry block of the Hessian: the unit vectors of the
 /// smallest gaps can all lie in blocks without the lowest eigenvector,
-/// and a Davidson from them alone never finds it (F2 at 3.0 Å, #2502).
+/// and a Davidson from them alone never finds it (F2 at 3.0 Å).
 ///
 /// ```
 /// let gaps = [3.0, 1.0, 2.0, 1.0, 5.0, 0.5];

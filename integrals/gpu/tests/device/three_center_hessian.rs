@@ -3,7 +3,7 @@
 //! skew water (no symmetry to hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT, and
 //! on a skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, whose ladder holds every
 //! class the kernels have, the f classes and Zn's g orbital and l = 7, 8
-//! aux ones (it replaces the cc-pVTZ water, #2385), at a fixed random `Γ`,
+//! aux ones, at a fixed random `Γ`,
 //! spherical on all three indices.
 //!
 //! The finite-difference references are committed (`docs/testing.md`,
@@ -22,7 +22,7 @@
 //!   cc-pVTZ (the gradient's own test found the energy's third derivative
 //!   about 500 there), so the bar holds the fourth-order difference, whose
 //!   truncation `h⁴ g⁽⁵⁾ / 30` is far below it, as is its rounding, about
-//!   `ε |g| / h`, and the analytic side's. Taken at #2385: 3.4e-10
+//!   `ε |g| / h`, and the analytic side's. Measured: 3.4e-10
 //!   (water), 8.5e-8 (ZnH2, its derivatives larger by Zn's tight
 //!   primitives), the latter the analytic Hessian's and the difference's
 //!   own disagreement: it was the same over whole cells.

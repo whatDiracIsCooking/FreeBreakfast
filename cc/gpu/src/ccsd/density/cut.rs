@@ -3,8 +3,7 @@
 //! amplitudes and multipliers ([`Phases`]); the one layout of each GPU's
 //! scratch that a caller's `mem_budget` declares and its body carves
 //! ([`Tenants`], [`OnGpu`], [`Gpu0`]); and the heap buffers ([`Work`],
-//! [`lens`]). Moved from `fb-steps`' `ccsd/gradient/density/cut.rs`
-//! (#3678).
+//! [`lens`]).
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};

@@ -2,7 +2,7 @@
 //! three `n⁶` tensors SC- and PC-NEVPT2 read of a reference state. The port
 //! of `cpp-final:src/nevpt2/rdm`'s one-vector `rdms` (its README is the
 //! spec), over this crate's two string sets, so any `N_α` and `N_β`, built
-//! through Φ by one-hop gathers and one gemm a tile (#4235, the port of
+//! through Φ by one-hop gathers and one gemm a tile (the port of
 //! milestone 78's `experimental/rdm3_digests`, its `fused.md`).
 //!
 //! **The layout is PySCF's**, `n⁶` row-major, `(p, q, r, s, t, u)` at
@@ -37,7 +37,7 @@
 //! `Σ_pqx (ax|qp) ⟨c|E_pq E_fx|K⟩` (ac, `(a, f)`-major), each link adding a
 //! row of Φ̃; [`fb_ci_rdm3_gather_l2`](crate::fb_ci_rdm3_gather_l2) writes
 //! `L2[K, (pq, rs)] = ⟨c|E_pq E_rs|K⟩` over the pair wedge's rows
-//! `(pq) ≥ (rs)` alone, `P = n² (n² + 1) / 2` of `n⁴` (#4236), from K's
+//! `(pq) ≥ (rs)` alone, `P = n² (n² + 1) / 2` of `n⁴`, from K's
 //! alpha and then its beta link of the pair rs, each adding a row of Φ.
 //! Then one gemm, `Out += B L2ᵀ`, `3 n² × P` over the tile, takes dm3,
 //! f3ca and f3ac's digests at once. After the last tile `dm1 = Φᵀ c` by a
@@ -81,7 +81,7 @@
 //! gives, so this build has no Φ̃, consume, fdm2 or wedge and reads no
 //! integrals; [`trans_rdm3_f3`] is the transition with them, [`rdm3`]'s
 //! build over the ket's Φ̃ and the bra's Φ, for the off-root Dyall blocks
-//! of the uniform PC-QD-NEVPT2 (#4331). [`trans_rdm3`]'s fixed regions are the bra's Φ, the pair indices and Out
+//! of the uniform PC-QD-NEVPT2. [`trans_rdm3`]'s fixed regions are the bra's Φ, the pair indices and Out
 //! (`n² P`), its tile R and L2 alone, `n² + P` doubles a determinant, so [`rdm3_scratch_len`]`(n, n_det,
 //! width)` holds a tile at least `width` wide. At one vector for both, dm3
 //! is [`rdm3`]'s to roundoff.
@@ -93,7 +93,7 @@
 //! [`fb_ci_rdm3_gather`](crate::fb_ci_rdm3_gather), with its R and L2
 //! `[·, K]` at the tile's width.
 //!
-//! **Over the spin-swap triangle** (#4234): with one string set for both
+//! **Over the spin-swap triangle**: with one string set for both
 //! spins (`N_α = N_β`), every spin-summed `E_pq` commutes with the swap of
 //! the two strings, so for vectors of one definite swap parity σ a
 //! determinant's mirror has R, W and L2 equal to its own times σ, and every

@@ -11,9 +11,7 @@
 //! And the densities themselves, `fb_cc::ccsd::density::densities` and
 //! `finish`, on one GPU over the committed MO stores, core Hamiltonians
 //! and orbitals (`tests/common`'s CCSD rows) at the CCSD and Λ
-//! iterations' t and λ (`common::lambda`): moved from `fb-steps`'
-//! `tests/device/ccsd_density_device.rs` (#3678) under their names
-//! there, at its bars, one run each. D against PySCF's
+//! iterations' t and λ (`common::lambda`), one run each. D against PySCF's
 //! `make_rdm1(with_mf=False)` over the same fit, `tests/data/
 //! ccsd_gradient.json`'s `unrelaxed`, the correction `C (D − 2 O) Cᵀ` in
 //! the AO basis, within 1e-8 in the largest element (D is linear in λ and

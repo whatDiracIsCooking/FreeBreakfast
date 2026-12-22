@@ -8,9 +8,8 @@
 //! iteration's amplitudes (`common::ccsd`), at the `[ccsd]` and `[eom]`
 //! keys the case records: `amplitude_tolerance` 1e-10, `tolerance` 1e-9,
 //! 4 roots, the default `space` of 8, on one GPU, a bus of one step
-//! whose body is the solve. Converted from `fb-steps`'
-//! `tests/device/eom_device.rs` with the solve (#3676); the water with
-//! every electron stays there, the chain run.
+//! whose body is the solve. `fb-steps`' `tests/device/eom_device.rs`
+//! keeps the water with every electron, the chain run.
 //!
 //! **Against PySCF, 1e-8 Eh** on each ω: a converged ω is within its
 //! residual times the root's condition of the operator's, 1e-9 times a

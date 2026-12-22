@@ -487,8 +487,7 @@ mod tests {
     }
 
     /// Catches an `l_max` that is not the highest momentum, which only the
-    /// Boys-order contracts read: the prune of #2309 took the trip case
-    /// that alone killed its mutants.
+    /// Boys-order contracts read: no other case kills its mutants.
     #[test]
     fn l_max_is_the_highest_momentum_and_zero_for_none() {
         assert_eq!(l_max(&BasisSet::default()), 0);

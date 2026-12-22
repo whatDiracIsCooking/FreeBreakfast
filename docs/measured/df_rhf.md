@@ -140,3 +140,21 @@ after the DIIS step: time per iteration, each run listed.
 - **So the host is never far ahead of the device in this loop**, and a sync at
   a step's end takes nothing from it. A loop whose host work could overlap the
   device's is where it would cost; none of the DF-RHF chain's is.
+
+## The host copy of a streamed pass
+
+As `EriManager::build_jk`'s doc comment carried it on 2026-12-22 at
+bc8b3e7d7: an RTX A6000 (CUDA), cc-pVDZ over cc-pVDZ-JKFIT, `[eri]
+mem_per_gpu` at 2 GiB, a host load of 4 to 11 on 28 cores. Each row is a
+pass's host thread: the bytes it streamed, its loop, the batches' host
+copies, and its waits on the device.
+
+| Pass | Streamed | Loop | Host copy | Waiting on the device |
+|---|---|---|---|---|
+| gly10, fp64, one GPU | 6.7 GB | 1.92 s | 0.43 s | 1.46 s |
+| gly10, fp32, one GPU | 3.6 GB | 0.24 s | 0.22 s | 0.004 s |
+| gly10, fp32, two GPUs, each | 1.6 GB | 0.13 s | 0.11 s | 0.005 s |
+| gly20, fp32, one GPU | 29 GB | 1.96 s | 1.87 s | 0.009 s |
+
+gly10's fp32 SCF turn took 0.29 s streamed against 0.19 s with every row
+resident.

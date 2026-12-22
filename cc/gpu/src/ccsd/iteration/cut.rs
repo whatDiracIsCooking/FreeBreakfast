@@ -1,8 +1,7 @@
 //! The iteration's cut (`docs/ccsd.md`, "What it holds"): the three
 //! phases cut from one grant beside the resident tensors ([`Cut`],
 //! [`Phases`]), and the one layout of each GPU's scratch that a caller's
-//! budget declares and its lease carves ([`Tenants`]). Moved from
-//! `fb-steps`' `ccsd/cut.rs` (#3645).
+//! budget declares and its lease carves ([`Tenants`]).
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};

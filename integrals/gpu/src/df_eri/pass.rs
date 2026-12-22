@@ -433,8 +433,7 @@ pub(crate) fn gpu_pass<T: Element>(
 /// ([`Density::Shared`]) and no [`Density::Occupied`], whose syrk leaves a
 /// triangle. A folded pass adds `Y Xᵀ` alone, one gemm where `Y Xᵀ + X Yᵀ`
 /// took two, and every symmetric term (J, and K from D) at half its
-/// weight, into each sum, which [`fold`] then adds to its transpose
-/// (#2665).
+/// weight, into each sum, which [`fold`] then adds to its transpose.
 fn folds(dms: &[Density<'_>]) -> bool {
     dms.iter().any(|m| matches!(m, Density::Shared(..)))
         && !dms.iter().any(|m| matches!(m, Density::Occupied(..)))

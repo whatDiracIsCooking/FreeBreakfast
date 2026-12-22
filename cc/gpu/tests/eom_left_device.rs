@@ -27,8 +27,8 @@
 //! `g(L) − g(0)` and zero at `L = 0`, are this crate's `tests/lambda_device.rs`'
 //! and `tests/density_device.rs`'.
 //!
-//! **The adjoint** (`docs/eom_ccsd.md`, "The left sigma", "The bars",
-//! #3490): `⟨L, A R⟩ = ⟨L A, R⟩` at the script's probe pairs, A R by the
+//! **The adjoint** (`docs/eom_ccsd.md`, "The left sigma", "The bars"):
+//! `⟨L, A R⟩ = ⟨L A, R⟩` at the script's probe pairs, A R by the
 //! right sigma's turn over every GPU ([`fb_cc::eom::solve::Sigma`]) and
 //! L A by the left sigma's ([`fb_cc::eom::left::Sigma`]), each a step of
 //! a bus of two on GPU 0, the fixture's h handed to the left sigma as the
@@ -38,7 +38,7 @@
 //! what is left is the two turns' rounding, sums of at most `n_aux`, `o v`
 //! and `v²` products at ε each, over the pairing's `o v + o² v²` terms,
 //! of the products' scale; the scale and not the pairing itself, since
-//! the probes' pairing cancels to some 1e-3 of it (#3700).
+//! the probes' pairing cancels to some 1e-3 of it.
 
 #![allow(
     clippy::disallowed_macros,
