@@ -141,7 +141,8 @@ pub(super) struct Tenants {
 
 /// [`Tenants`] over `space` and its strings `sets`, at the functional `f`,
 /// `lwork` syevd's work at an order on gpu0 (under PC); the derivative's
-/// runs of [`RUN`] atoms.
+/// runs of [`RUN`] atoms. The coordinates' stacks are charged at
+/// `3 n_atom` under fewer `[hessian] coordinates` too, an upper bound.
 ///
 /// # Errors
 /// `Unsupported` past a 32-bit extent; `lwork`'s; [`directions`]'; [`Pairs::new`]'s,

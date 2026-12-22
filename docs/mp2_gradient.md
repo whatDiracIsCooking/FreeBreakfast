@@ -314,15 +314,15 @@ scf ─ mp2_pairs ─ mp2_density ─ mp2_lagrangian ─ mp2_response ─┬ df_
                               └ mp2                            └ densities ─ one_electron_gradient ┘
 ```
 
-| Step | What it does | Its `Output` | Built by |
-|---|---|---|---|
-| `mp2_density` | The density phase of `fb-mp2` on every GPU, under every GPU's lock, cut from `[mp2] mem_per_gpu`: the blocks I dealt as `PairPhase::run_share` deals block pairs, P_ij and P_ab added on the host in block order, the pair energies gathered by pair and summed | Γ_ia, P_ij, P_ab; the pair energies and their sums, which `mp2` takes | #2593, #2597, #2740, #2910 |
-| `mp2_lagrangian` | `fb_mp2::Lagrangian::run`: Λ° and Λᵛ under the manager's lock, the four Y, the frozen-active block, one `build_jk` over P⁰_AO, ℓ | ℓ, P⁰, `G(P⁰_AO)`, Y^oo, Y^ov, Y^vv | #2594, #2597 |
-| `mp2_response` | `fb_mp2::x_without_z` on the host; `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over z's block; P_AO and W by `fb_mp2::relaxed_densities`, P in the MO basis by `fb_mp2::relaxed_mo` | z, P_AO, W, the true residual, the sweeps | #2592, #2598 |
-| `df_gradient` | `DfGradient<Mp2>` ([`derivatives.md`](derivatives.md), "Two slots"), `fb_mp2::DfGradient::run`: the two transforms, S⁰, the fit and `W[S⁰, T]`, d and d_rel, pass two once over the total Γ | The three-center term, W_PQ | #2595, #2596, #2599, #3931 |
-| `densities` | `Densities<Mp2>`, a gpu0 step with no lock: D_rel = D + P_AO and `mp2_response`'s W, on the host and uploaded to gpu0 | D_rel, W | #3930 |
-| `one_electron_gradient` | `OneElectronGradient<Mp2>`, the property's one host step: the one-electron terms at `densities`' D_rel and W, by `fb_integrals_host::df_gradient::one_electron_terms`, beside the DF pass | The four terms | #3930 |
-| `gradient`, `Gradient<Mp2>` | A host step, the blanket sum (`docs/derivatives.md`, "The property steps"): `Σ W_PQ d(P\|Q)` and the sum with `one_electron_gradient`'s terms, by `fb_integrals_host::df_gradient`; its hook the Z-vector's residual | The gradient, its terms | #2599, #3930, #3934 |
+| Step | What it does | Its reference |
+|---|---|---|
+| `mp2_density` | The density phase over every GPU, Γ_ia, P_ij and P_ab | `steps/src/steps/mp2/gradient/density.rs` |
+| `mp2_lagrangian` | ℓ, P⁰ and the four Y | `steps/src/steps/mp2/gradient/lagrangian.rs` |
+| `mp2_response` | The Z-vector, P_AO and W | `steps/src/steps/mp2/gradient/response.rs` |
+| `df_gradient`, `DfGradient<Mp2>` | The three-center term and W_PQ | `steps/src/steps/mp2/gradient/df.rs` |
+| `densities`, `Densities<Mp2>` | D_rel and W on gpu0 | `steps/src/steps/densities/mp2.rs` |
+| `one_electron_gradient`, `OneElectronGradient<Mp2>` | The one-electron terms | `steps/src/steps/one_electron_gradient.rs` |
+| `gradient`, `Gradient<Mp2>` | The sum and its record | `steps/src/steps/gradient/sum.rs` |
 
 The SCF's `DfGradient<Scf>` does not run in this chain: it is the k =
 `n_occ` case.

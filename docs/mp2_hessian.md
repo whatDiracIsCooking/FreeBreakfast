@@ -348,14 +348,14 @@ scf ─ hessian_response ──────────────────�
                                                                                  └─ mp2_hessian_amplitudes ─┴─ mp2_hessian_response ─ mp2_hessian
 ```
 
-| Step | What it does | Its `Output` | Built by |
-|---|---|---|---|
-| `hessian_response` | As in the DF-RHF Hessian, plus, when the plan asks: S^[x], the skeleton F^[x] and G(D^x) whole in the MO basis for every coordinate, the frozen-active block of U^x, and for the three field columns U^F, `Cᵀ μ C` and G(D^F) whole | U^x and the stacks, host | #2625, #2636 |
-| `one_electron_hessian` | `OneElectronHessian<Mp2>`, the one blanket impl: the one-electron second derivatives at `densities`' D_rel and W, and V_nn's, contracted from `hessian_shell`'s store on the host pool | Four of H_explicit's terms | #2632, #3935, #3954 |
-| `df_hessian` | `DfHessian<Mp2>`, the one blanket impl over MP2's hook: the explicit pass over MP2's `df_gradient`'s store and Coulomb pairs `(d, D_rel)` and `(d_rel − d, D)`, D_rel `densities`' gpu0 copy, and the cross terms over the sides `(c = L⁻ᵀT, C_occ, C, (d, D))` and `(L⁻ᵀ T D̄, C_occ, C D̄, (d′, D + 2 P_AO))`, which MP2's `df_gradient` fits beside S⁰ in its one `fit` call and keeps where the Hessian's sum requests them, on every GPU; M¹ gathered from `hessian_shell` | H_explicit's three-center and two cross terms | #2626, #2629, #2632, #3829, #3954 |
-| `mp2_hessian_amplitudes` | For each batch of atoms: `B̃^x` (#2627's fitted derivative integrals plus the rotations, two `EriManager::transform` calls at rotated factors), the response phase (#2628), `− ½ m^x Γ`, then Γ^(x) through `lambda`, the step's fit on gpu0 and `three_center`; after the last, the field's K^F, then its three components' response phase, P^(F) and Y^(F) | H_amplitudes; P^(x)_ij, P^(x)_ab and the first-order Y, host stacks, the field's three columns last | #2627, #2628, #2631, #2741 |
-| `mp2_hessian_response` | #2630's call over the store of Γ alone and the derivative J/K at P (#2711), each a run of atoms at a time and carried to the MO basis on gpu0; each coordinate's U^x against D̄, W, P and `G(P)` by gemms on gpu0; the terms' traces on the host. No linear system | H_response, by term | #2630, #2633, #2711 |
-| `hessian`, `Hessian<Mp2>` | A host step and gpu0's eigensolve, the one Hessian sum over MP2's hook, `HessianHook` ([`derivatives.md`](derivatives.md), "The Hessian's steps"): the metric's term `Σ W_PQ d²(P\|Q)` at `df_gradient`'s W_PQ on the host pool, the sum, its explicit part eight pieces, its asymmetry and symmetrised form (`fb_integrals_host::df_hessian`'s `sum`, `symmetrize` and `sum_rule`, the DF-RHF Hessian's), the dipole derivative (the nuclei's charges, the explicit part at D_rel on the host pool and `mp2_hessian_response`'s field column) and the polarizability (its field rows), both `df_hessian::relaxed_dipole`, the frequencies and intensities | `hessian.npy`, `hessian.json` | #2634, #2636, #2741, #3830, #3937 |
+| Step | What it does | Its reference |
+|---|---|---|
+| `hessian_response` | The DF-RHF Hessian's, with the whole MO stacks MP2 requests | `steps/src/steps/hessian_response.rs` |
+| `one_electron_hessian`, `OneElectronHessian<Mp2>` | Four of H_explicit's terms | `steps/src/steps/one_electron_hessian.rs` |
+| `df_hessian`, `DfHessian<Mp2>` | H_explicit's three-center and two cross terms | `steps/src/steps/hessian/df.rs`, `steps/src/steps/hessian/df/hook.rs` |
+| `mp2_hessian_amplitudes` | H_amplitudes and the first-order stacks | `steps/src/steps/mp2/hessian/amplitudes.rs` |
+| `mp2_hessian_response` | H_response, by term | `steps/src/steps/mp2/hessian/response.rs` |
+| `hessian`, `Hessian<Mp2>` | The sum, the dipole derivative and the polarizability | `steps/src/steps/hessian/sum.rs`, `steps/src/steps/mp2/hessian/sum.rs` |
 
 ## Config
 

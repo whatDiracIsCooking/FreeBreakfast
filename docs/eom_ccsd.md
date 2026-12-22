@@ -316,11 +316,11 @@ scf ─ mo_store ─ ccsd ─ eom                                             [e
 scf ─ mo_store ─ ccsd ─ eom ─ ccsd_lambda ─ eom_left ─ eom_transition    [eom] properties = true
 ```
 
-| Step | What it does | Its `Output` |
+| Step | What it does | Its reference |
 |---|---|---|
-| `eom` | Reads `scf` (the orbital energies the dress and the preconditioner take), `mo_store` and `ccsd`. The Davidson over the right sigma on every GPU under every GPU's lock, a sigma's phases as "The phases": its body `fb_cc::eom::solve::solve`, over the right sigma's turn `fb_cc::eom::solve::Sigma`, the step its layout, carve and files | ω, R1 and R2 a root; the residual norms; the iterations |
-| `eom_left` | Reads `scf` and `core_hamiltonian` (h in the orbitals, which g1 reads, as `ccsd_lambda` does), `mo_store`, `ccsd` and `eom`. The Davidson over the left sigma from each R_k, then `L_k·R_k = 1`, a degenerate group biorthonormalised; a left ω off the right one by more than `10 × [eom] tolerance` is an error naming the root: its body `fb_cc::eom::left::solve` over the left sigma's turn `fb_cc::eom::left::Sigma`, then `fb_cc::eom::left::biorthonormalize` | L1 and L2 a root, the left ω, the pairings `L_j·R_k` and their largest, j ≠ k |
-| `eom_transition` | Reads `scf` (C), `mo_store` (`(ai\|Q)`, r0's `(ia\|jb)`), `ccsd`, `ccsd_lambda`, `eom` and `eom_left`. The dipole matrices built on the host and taken into the orbitals on gpu0; a root at a time its two densities and their moments on gpu0, `fb_cc::eom::transition::TransitionPhase`'s `ground`, `d0k`, `dk0` and `moments`; f on the host | M_0k, M_k0, f and r0 a root |
+| `eom` | The right roots, ω, R1 and R2 | `steps/src/steps/eom/mod.rs` |
+| `eom_left` | The left roots, biorthonormal to the right | `steps/src/steps/eom/left.rs` |
+| `eom_transition` | The transition moments and f | `steps/src/steps/eom/transition.rs` |
 
 By [`step.md`](step.md), "The four rules": the step `eom` is
 named as its table, `[eom]`, with no `TABLE` exception (rule 1);

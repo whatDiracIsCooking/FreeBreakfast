@@ -794,13 +794,13 @@ piece's u, which the CASSCF's `df_gradient`'s pieces' passes take as
 mix at E_Q − E_P. `nac.json` holds `dynamic_weights_beta`, the converged
 `weights` and the three mixes.
 
-| Step | What it does | Its `Output` |
+| Step | What it does | Its reference |
 |---|---|---|
-| `nevpt2_response` | On gpu0 under the manager's lock: the functional's forward and reverse pass (SC or PC, one root or E[W] at the state's or the pair's W), z^c and Φ, τ, ζ and t, the Z-vector by the block solve, the gate; with dynamic weights first one Z-vector a root (`casscf_response`'s dynamic solves, reused, not copied), then q and u; of a coupling the three functionals and D^PT2, beside `[gradient]` after the state's over the one forward walk | (Z, z, Θ), the extra adjoint (h̄, Λ, X), the mix, ζ's pair coefficients, of a coupling each functional's, the class energies, the diagnostics |
-| `df_gradient`, `DfGradient<Casscf>` | As the CASSCF gradient's, with the extra adjoint in D, W and the `n_aux × n_mo × n_mo` store, ζ's combination in the same pass; of a coupling one pass over the summed functional, or three with `pieces`, after the state's where `[gradient]` is beside it | As the CASSCF gradient's; of a coupling each piece's |
-| `densities`, `one_electron_gradient` | As the CASSCF gradient's | D and W; the one-electron terms |
-| `gradient`, `Gradient<Casscf>` | A host step, unchanged; beside `[nevpt2]` its record gains the response's | The gradient, its terms |
-| `nac`, `Nac<Nevpt2>` | A host step: the one-electron, metric and CSF terms, summed by the options | `nac`'s one `Output`, the total, the numerator and the CSF terms, and NEVPT2's record, with `pieces` h_PQ, d^CAS and d^PT2 |
+| `nevpt2_response` | The Lagrangian, its Z-vector and the extra adjoint | `steps/src/steps/nevpt2/response.rs`, `steps/src/steps/nevpt2/response/files.rs` |
+| `df_gradient`, `DfGradient<Casscf>` | As the CASSCF gradient's, with the extra adjoint | `steps/src/steps/casscf/gradient/df.rs` |
+| `densities`, `one_electron_gradient` | As the CASSCF gradient's | `steps/src/steps/densities/casscf.rs`, `steps/src/steps/one_electron_gradient.rs` |
+| `gradient`, `Gradient<Casscf>` | The sum, its record the response's | `steps/src/steps/casscf/gradient/sum.rs` |
+| `nac`, `Nac<Nevpt2>` | The coupling's sum | `steps/src/steps/nevpt2/nac.rs` |
 
 ## Config
 

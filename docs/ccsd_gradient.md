@@ -326,15 +326,15 @@ scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─
                                                                     └ densities ─ one_electron_gradient ┘
 ```
 
-| Step | What it does | Its `Output` |
+| Step | What it does | Its reference |
 |---|---|---|
-| `ccsd_lambda` | `fb-cc`'s Λ phase on every GPU within `[ccsd] mem_per_gpu`, dealt as the amplitudes are: Λ2's ladder by pairs `C ≥ D` over B̃_vv's exchanged copy, the rest by occupied block, g1 from the density phase's oo, vo and vv blocks; Jacobi with `fb-recipes`' DIIS ring: the iteration is `fb_cc::ccsd::lambda::iterate` (#3677), over its `layout_of` layout, which the step declares in `mem_budget` and carves, the step's guards and rings, the converged t, the core Hamiltonian and the SCF's orbitals | λ1, λ2; the iterations and the last update |
-| `ccsd_density` | `fb-cc`'s density phase: D̃ and Γ̃3 by blocks, the ladder's M by virtual row block over every block, then undressed and symmetrized; F^g; the frozen-active block x and ℓ's three-index part | D, Γ3, F^g, x, `−(F^g − F^gᵀ)_vo`; the identity and the invariance, reported |
-| `ccsd_response` | `G(D^x)` by one `build_jk`; `M z = ℓ` on gpu0 under the manager's lock by `fb_recipes::pcg` and the CPHF's operator, one column from zero; one `build_jk` over Dz; Γ3z, D_rel, Γ3_rel and W | z, D_rel, Γ3_rel, W; the true residual, the sweeps |
-| `df_gradient` | `DfGradient<Ccsd>` ([`derivatives.md`](derivatives.md), "Two slots"): the partner unpacked from the MO store, S⁰, `gradient_stores` once | The three-center term, W_PQ |
-| `densities` | `Densities<Ccsd>`, a gpu0 step with no lock: `ccsd_response`'s `D_rel,AO` and `W_AO`, on the host and uploaded to gpu0 | D_rel,AO, W_AO |
-| `one_electron_gradient` | `OneElectronGradient<Ccsd>`, the property's one host step: the one-electron terms at `densities`' D and W, by `fb_integrals_host::df_gradient::one_electron_terms`, beside the DF pass | The four terms |
-| `gradient`, `Gradient<Ccsd>` | A host step, the blanket sum (`docs/derivatives.md`, "The property steps"): `Σ W_PQ d(P\|Q)` and the sum with `one_electron_gradient`'s terms, by `fb_integrals_host::df_gradient`; its hook Λ's last update and the Z-vector's residual | The gradient, its terms |
+| `ccsd_lambda` | λ1 and λ2 | `steps/src/steps/ccsd/gradient/lambda.rs` |
+| `ccsd_density` | D, Γ3, F^g and ℓ's parts | `steps/src/steps/ccsd/gradient/density.rs` |
+| `ccsd_response` | The Z-vector, D_rel, Γ3_rel and W | `steps/src/steps/ccsd/gradient/response/mod.rs` |
+| `df_gradient`, `DfGradient<Ccsd>` | The three-center term and W_PQ | `steps/src/steps/ccsd/gradient/df.rs` |
+| `densities`, `Densities<Ccsd>` | D_rel and W on gpu0 | `steps/src/steps/densities/ccsd.rs` |
+| `one_electron_gradient`, `OneElectronGradient<Ccsd>` | The one-electron terms | `steps/src/steps/one_electron_gradient.rs` |
+| `gradient`, `Gradient<Ccsd>` | The sum and its record | `steps/src/steps/gradient/sum.rs` |
 
 The DF-RHF gradient's `gradient` does not run in this chain.
 
