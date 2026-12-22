@@ -14,6 +14,7 @@ mod deep_contractions;
 mod df_gradient_device;
 mod df_hessian_device;
 mod gradient_device;
+mod hessian_run_device;
 mod jk_derivative_device;
 mod jk_many_device;
 mod lambda_derivative_device;

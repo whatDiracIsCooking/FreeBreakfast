@@ -1174,7 +1174,10 @@ In `fb-integrals`, `integrals/gpu/src/df_eri/`:
   holds the call, its scratch and the walk. `HessianInto::gradient`
   runs `ssgeri3` at the same Γ beside it, the gradient at fixed Γ whose
   difference the explicit term is, and `three_center`'s term at the same
-  store and pairs.
+  store and pairs. `EriManager::hessian_run` is the explicit pass over a
+  run of stores, each with its own factors, scale and Coulomb pairs and
+  its own term, up to `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES` a launch of
+  `ssd2eri3`'s several-density form: the cubics' first-order stores.
 - **`EriManager::jk_derivative`**, J^(x) and K^(x) for a run of atoms
   (`df_eri/jk_derivative.rs`), with its least buffer
   `EriManager::jk_derivative_least` and `jk_derivative_fits`. It takes
