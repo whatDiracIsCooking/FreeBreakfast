@@ -26,7 +26,7 @@
 //! the same config: the dimensions setup counted and the table of what the plan
 //! would allocate. Every length is a count. Where the runtime sees a card it
 //! reads the cards `[resources] devices` names as a run does
-//! ([`Backing::Cards`]): their handles made, each defaulted device cap and
+//! ([`Backing::DryOnCards`]): their handles made, each defaulted device cap and
 //! each solver call's work buffer read, so the table is the run's. With no
 //! card visible it reads none ([`Backing::Dry`]): a defaulted device cap is
 //! `none` and a work buffer zero. The table's `cards:` line says which.
@@ -92,7 +92,7 @@ fn go() -> Status {
     let backing = if args.budget_only {
         // A dry budget: on the cards where the runtime sees one.
         if fb_core_gpu::device::device_count().is_ok_and(|n| n > 0) {
-            Backing::Cards
+            Backing::DryOnCards
         } else {
             Backing::Dry
         }

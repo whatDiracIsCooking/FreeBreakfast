@@ -1015,7 +1015,7 @@ fn a_replay_allocates_nothing_and_keeps_its_addresses_and_nan_fill_shows_stale_r
 /// here), allocates nothing and refuses to execute.
 #[test]
 fn a_dry_budget_counts_and_cannot_run() {
-    for backing in [Backing::Dry, Backing::Cards] {
+    for backing in [Backing::Dry, Backing::DryOnCards] {
         let plan = plan(bus_with(Spec::default(), backing, false));
         let executor = Executor::new(2);
         plan.budget(&executor).unwrap();

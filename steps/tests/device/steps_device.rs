@@ -214,7 +214,7 @@ fn a_device_past_the_visible_count_is_refused_at_setup() {
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"sto-3g\"\n\
                 [resources]\ndevices = [0, 4096]\n";
     let config = fb_steps::Config::parse(text, &dir).unwrap();
-    let Err(error) = MainBus::setup(config, Backing::Cards) else {
+    let Err(error) = MainBus::setup(config, Backing::DryOnCards) else {
         panic!("device 4096 is set up");
     };
     println!("{}", error.message);

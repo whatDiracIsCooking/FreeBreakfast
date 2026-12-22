@@ -29,7 +29,7 @@
 //! names; at a limit that holds about half the rows it has given back
 //! theirs and streamed the rest from the host at the recorded energy; at
 //! the least limit, no row resident, B stays on the host. `--budget-only`'s
-//! budget on the card (`Backing::Cards`) is the run's table, text for
+//! budget on the card (`Backing::DryOnCards`) is the run's table, text for
 //! text, at a written cap that leaves part of B, and allocates nothing.
 
 use crate::common;
@@ -431,7 +431,7 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
     );
 }
 
-/// `--budget-only` on a card ([`Backing::Cards`]): benzene's chain with
+/// `--budget-only` on a card ([`Backing::DryOnCards`]): benzene's chain with
 /// `[eri] mem_per_gpu` unset, at a written device cap that leaves part of
 /// B, budgets to the run's table, text for text, and so to its resident
 /// rows and the host bytes it gives back; the dry budget with no card
@@ -458,7 +458,7 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
         config.resources.device_cap_mib = cap_mib;
         config.resources.host_cap_mib = Some(8 << 10);
         let plan = plan(MainBus::setup(config, backing).unwrap()).unwrap();
-        let before = (backing == Backing::Cards)
+        let before = (backing == Backing::DryOnCards)
             .then(amdgpu_process_vram)
             .flatten();
         plan.budget(&Executor::new(4)).unwrap();
@@ -497,9 +497,9 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
         )
     };
     // The cap: what the plan holds beside B's rows, and 8 MiB more.
-    let (_, _, (all, total), _, (_, all_heap), _) = budgeted(Backing::Cards, None);
+    let (_, _, (all, total), _, (_, all_heap), _) = budgeted(Backing::DryOnCards, None);
     let cap_mib = (total - all).div_ceil(1 << 20) + 8;
-    let cards = budgeted(Backing::Cards, Some(cap_mib));
+    let cards = budgeted(Backing::DryOnCards, Some(cap_mib));
     let run = budgeted(Backing::Real, Some(cap_mib));
     let dry = budgeted(Backing::Dry, Some(cap_mib));
     let (q, row) = cards.3;

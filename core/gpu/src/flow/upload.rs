@@ -6,9 +6,25 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 
-use crate::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, staging, triangle_len};
+use crate::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use crate::device::{ForkStream, Stream, upload_each};
 use crate::flow::StepStreams;
+
+/// A host step's staging, one layout for `mem_budget`'s declaration and
+/// the body's carving: `len` doubles, the host end of its upload
+/// ([`upload`]), or a packed triangle's device end ([`upload_triangle`]).
+#[must_use]
+pub fn staging(len: usize) -> (Layout, Span<f64>) {
+    let mut l = Layout::new();
+    let span = l.span(len);
+    (l, span)
+}
+
+/// The length of the packed lower triangle of order `n`, `n (n + 1) / 2`.
+#[must_use]
+pub fn triangle_len(n: usize) -> usize {
+    n * (n + 1) / 2
+}
 
 /// The packed lower triangle at the front of `full` (`(p, q)`, `q <= p`,
 /// at `p (p + 1) / 2 + q`) written out over it as the full symmetric

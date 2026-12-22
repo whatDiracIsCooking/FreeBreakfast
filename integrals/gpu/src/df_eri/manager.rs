@@ -1240,8 +1240,9 @@ impl EriManager {
     /// contractions; an fp32 pass is the copy's, and so is an fp64 pass on
     /// a card with fast fp64 at the sizes measured (`docs/measured/df_rhf.md`,
     /// "The host copy of a streamed pass").
-    /// Page-locking the streamed rows of B in place and uploading from
-    /// them would take the copy off the host thread.
+    /// Under `Resident::Direct` alone the streamed rows could be a
+    /// `PinnedBuf` the upload reads in place, taking the copy off the host
+    /// thread; that is unmeasured.
     ///
     /// **A batch of resident rows** ([`Self::resident_rows`], the first of
     /// the share) makes neither move 1 nor the upload: its gather reads the rows where they lie on the GPU, into

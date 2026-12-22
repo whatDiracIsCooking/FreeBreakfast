@@ -1064,7 +1064,7 @@ impl MainBus {
     /// handles exist). Not budgeted.
     ///
     /// [`Backing::Real`] runs on the devices `[resources] devices` names.
-    /// [`Backing::Cards`] makes their handles and reads their caps as a
+    /// [`Backing::DryOnCards`] makes their handles and reads their caps as a
     /// run does, and its plan, a dry one, can be budgeted to the run's
     /// table, not run. [`Backing::Host`] and [`Backing::Dry`] touch no
     /// device: a host-backed plan runs its host steps into heap "device"
