@@ -4,6 +4,7 @@
 //! [`electronic::Surrogate`] implements it over the closed-form model of
 //! [`model`]. The working equations are in `note.md`.
 
+pub mod basis;
 pub mod electronic;
 pub mod gaussian;
 pub mod grid;

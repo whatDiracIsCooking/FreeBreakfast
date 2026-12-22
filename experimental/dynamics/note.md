@@ -231,8 +231,10 @@ centroid call's states, which are arbitrary; it has to be expressed in the
 sign convention the two TBFs track (section 4).
 
 **Choice:** the centroid's call carries TBF i's `Carried` and asks for the
-overlap `O = ⟨φ(R_i)|φ(R_c)⟩`. Then `σ_I = sign O_II`, `σ_J = sign O_JJ`, and the
-coupling in TBF i's convention is `σ_I σ_J d_IJ(R_c)`. That fixes the state
+overlap `O = ⟨φ(R_i)|φ(R_c)⟩`, where `φ(R_i)` are the backend's states as it
+returned them at TBF i's point, before TBF i's signs `s_K` (section 4). Then
+`σ_I = s_I sign O_II`, `σ_J = s_J sign O_JJ`, and the coupling in TBF i's
+convention is `σ_I σ_J d_IJ(R_c)`. That fixes the state
 of TBF i directly and the state of TBF j through TBF i's convention for J.
 The two TBFs share one convention when their sign histories agree: a child
 starts with its parent's `Carried` and signs (section 9) and both then track
@@ -282,9 +284,11 @@ uses only the overlaps, so no coupling vector is asked of the backend in this
 mode. For N > 2 states the Meek–Levine expression applies pair by pair; the
 toy has two.
 
-On the narrow cut a step five times the spike's width rotates the states by
-nearly the whole π/2 in one step (section "Scales"), so the off-diagonal of
-`U` exceeds the diagonal there. Sign fixing must then use the diagonal's sign
+On the narrow cut a step five times the spike's width (Δt = 100, about 1 bohr)
+rotates the states, in the step that straddles the spike, by up to
+`π/2 − atan(0.2) ≈ 1.37` rad when the spike is at the step's middle (section
+"Scales"; 1.26 rad in #4960's test, whose step runs from x = −1.05 to 0.17),
+past π/4, so the off-diagonal of `U` exceeds the diagonal there. Sign fixing must then use the diagonal's sign
 alone, as section 4's rule does; a largest-element test would refuse the
 step.
 
@@ -325,12 +329,27 @@ c_{n+1} = exp( −i Δt M_{n+½} ) c_n,        M_{n+½} = ½ ( M_n + M_{n+1} )
 
 `M` is not Hermitian (it is S-self-adjoint up to the `Ṡ` term), so the
 exponential is a general dense one (Padé with scaling and squaring, or
-eigendecomposition of the small matrix). The scheme is second order: the local
+eigendecomposition of the small matrix; the package takes a Taylor series
+with scaling and squaring). The scheme is second order: the local
 error is `O(Δt³ ‖dM/dt‖ ‖M‖)` from the commutator of `M` at different times,
 and the norm `c† S c`, conserved by the exact flow (section 3), drifts by that
-order per step. The step is refused when `S`'s smallest eigenvalue falls below
+order per step. Concretely, with `M` linear over the step the exponential
+misses Magnus's second term `(Δt²/12) [M_n, M_{n+1}]`, and the average of a
+curved `M` misses `(Δt/12)(M_{n+1} − 2M_n + M_{n−1})`; an error `δc` moves
+`c†Sc` by at most `2 ‖S‖ ‖c‖ ‖δc‖`, which bounds the drift to leading
+order. With two TBFs on different states `S = 1` and `M` is Hermitian, so
+the step is unitary and the norm is kept to rounding. The step is refused when `S`'s smallest eigenvalue falls below
 1e-8 (two TBFs nearly the same function), since `S⁻¹` then amplifies rounding
 by more than 1e8.
+
+**Choice:** in mode `Overlap` the coupling `τ̄` belongs to the step, not to
+a point, so the coupling elements at both ends are built from the step's
+`τ̄` (each end with its own `S^χ_ij`), after the TBFs have moved. The
+same-state elements, `S` and `Ṡ` at the step's end are kept and serve as the
+next step's start, unless a TBF has been added since (a spawn), when they are
+assembled afresh. Each run records the largest `|d_IJ(R_c)|` a centroid
+evaluation returned and the smallest eigenvalue of `S`, #4962's measures of
+the near-singular term.
 
 Populations and the energy, for #4961's readout:
 
