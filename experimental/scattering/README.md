@@ -89,17 +89,99 @@ against that average.
 - **Orientation average.** Lebedev quadrature over the directions of **s**.
   Every averaged quantity is even in s, because M(−s) = M(s)* for real
   orbitals, so only half of each centrosymmetric grid is used, with doubled
-  weights. At each magnitude the current degree and the next are compared.
-  When every state's elastic and inelastic signals agree to `--tol` × I_tot
-  (default 1e-6), the finer value is kept, and the next magnitude starts from
-  the coarser degree. The nuclear term ⟨|N|²⟩ = Σ Z_A Z_B j0(s R_AB) is
-  analytic.
+  weights. Each magnitude starts at the degree the geometry sets ("The Lebedev
+  degree", below) and compares it with the next. When every state's elastic
+  and inelastic signals agree to `--tol` × I_tot (default 1e-6), the finer
+  value is kept; otherwise the degree is raised until a pair agrees.
+  `--min-degree` replaces the rule: the first magnitude starts at the degree
+  it names, and each later one at the coarser degree of the one before. The
+  nuclear term ⟨|N|²⟩ = Σ Z_A Z_B j0(s R_AB) is analytic.
 - **Range of s.** The command line takes s in Å⁻¹; internally s is in bohr⁻¹.
   Any range runs, and the full 0.3–10 Å⁻¹ runs ab initio, measured below.
   `--ab-initio-max-s` is an optional cutoff, an argument rather than a
   constant. Above it the IAM signal stands in for the ab initio one, so the
   excited states' beyond-atom part is taken as zero there, and the
   `ab_initio` column flags those rows.
+
+### The Lebedev degree
+
+With s in Å⁻¹, D the largest distance between two nuclei in Å and `--tol` as a
+number, a magnitude starts at the first degree PySCF carries that is at least
+
+```
+0.82 · s · D + 2.5 · (1 − log₁₀ tol)        (+ 17.5 at tol = 1e-6)
+```
+
+The degree depends on the geometry alone, so every direction can be laid out
+before any integral is computed (#4820). It is a fit, not a bound, and the
+comparison with the next degree stays on.
+
+`degree_rule.py` scores it. For each molecule it evaluates 40 magnitudes over
+0.3–10 Å⁻¹ on every grid from degree 3 up. The degree *needed* is the coarser
+of the first pair from which every finer pair agrees too. A *miss* is a
+magnitude where the rule's degree and the next disagree. "Least intercept" is
+the smallest one with no miss, at slope 0.82. All cases are cc-pVDZ, CAS(2,2),
+two roots, except where noted.
+
+At `--tol 1e-6`:
+
+| Case | D (Å) | Needed at 0.3 / 2.5 / 5 / 7.5 / 10 Å⁻¹ | Least intercept | Misses of 40, at + 16 | at the rule | Levels above needed, mean (max) |
+| --- | --- | --- | --- | --- | --- | --- |
+| *The first fit* | | | | | | |
+| NH₃ | 1.62 | 7 / 11 / 15 / 19 / 23 | 9 | 0 | 0 | 4.9 (6) |
+| HC≡CH | 3.33 | 9 / 17 / 27 / 35 / 35 | 12 | 0 | 0 | 3.0 (5) |
+| H(C≡C)₂H | 5.91 | 11 / 23 / 35 / 47 / 59 | 13 | 0 | 0 | 2.1 (5) |
+| H(C≡C)₃H | 8.49 | 11 / 35 / 47 / 65 / 77 | 13.5 | 0 | 0 | 1.9 (5) |
+| H(C≡C)₄H | 11.07 | 13 / 41 / 53 / 77 / 95 | 13.5 | 0 | 0 | 1.8 (4) |
+| benzene | 4.96 | 9 / 21 / 35 / 47 / 53 | 13.5 | 0 | 0 | 1.9 (5) |
+| cyclobutanone | 4.12 | 9 / 21 / 35 / 41 / 47 | 14.5 | 0 | 0 | 2.1 (5) |
+| cyclobutanone, aug-cc-pVDZ, CAS(4,4), 3 roots | 4.12 | 9 / 21 / 35 / 41 / 47 | 14.5 | 0 | 0 | 2.1 (5) |
+| *Outside it* | | | | | | |
+| 2-butanone, aug-cc-pVDZ, CAS(10,8), 3 roots | 5.48 | 9 / 21 / 35 / 47 / 59 | 12 | 0 | 0 | 2.3 (5) |
+| neopentane | 4.29 | 9 / 19 / 31 / 41 / 53 | 14 | 0 | 0 | 2.2 (6) |
+| cubane | 4.90 | 9 / 23 / 35 / 47 / 53 | 13 | 0 | 0 | 1.9 (5) |
+| adamantane | 4.98 | 9 / 23 / 35 / 53 / 59 | 16.5 | 2 | 0 | 1.5 (5) |
+| SF₆ | 3.12 | 9 / 21 / 29 / 35 / 41 | 16 | 0 | 0 | 1.8 (5) |
+| SF₆, rotated | 3.12 | 9 / 19 / 27 / 41 / 47 | 17 | 2 | 0 | 2.0 (5) |
+| CBr₄ | 3.17 | 9 / 21 / 31 / 41 / 53 | 22 | 18 | **9** | 0.8 (5) |
+| *After the refit* | | | | | | |
+| CF₄ | 2.16 | 9 / 17 / 23 / 31 / 41 | 17.5 | 1 | 0 | 2.0 (5) |
+| CCl₄ | 2.89 | 9 / 19 / 29 / 41 / 47 | 20 | 11 | **5** | 1.2 (5) |
+| neopentane, rotated | 4.29 | 9 / 21 / 31 / 41 / 47 | 12 | 0 | 0 | 2.6 (6) |
+| cubane, rotated | 4.90 | 9 / 21 / 35 / 41 / 53 | 11 | 0 | 0 | 2.2 (5) |
+
+- **The first fit** is #4820's: 0.82 s D + 12 through the degrees needed,
+  raised to + 16 so that none of its cases missed. Outside it, + 16 misses on
+  adamantane and rotated SF₆ (twice each) and on CBr₄. The slope is kept and
+  the intercept refitted, over both groups but CBr₄. The last group was
+  computed after that and entered no fit.
+- **Compact shapes need a steeper line.** The least-squares line through the
+  degree needed is 0.81 s D + 12.0 (rms 3.0) over the first group and
+  0.97 s D + 11.5 (rms 3.5) over the second. The one slope is kept because,
+  with the intercept raised until no case but CBr₄ misses, slopes of 0.78 to
+  0.94 cost the same number of vectors to 2%.
+- **Heavy atoms at the ends break it.** With Cl or Br as the outermost atoms
+  the longest distances carry more of the signal, and the rule starts one
+  level short at 5 magnitudes (CCl₄) and 9 (CBr₄). The loop raises them.
+  A batch without the loop needs + 20 for CCl₄ and + 22 for CBr₄.
+- **Tolerance.** The misses of the table's 19 cases, with + 16 at every
+  tolerance and with the rule's own intercept:
+
+  | `--tol` | Rule's intercept | Least intercept, all but CCl₄ and CBr₄ | Misses at + 16 | At the rule |
+  | --- | --- | --- | --- | --- |
+  | 1e-5 | 15 | 15 | CBr₄ 7, CCl₄ 5 | CBr₄ 12, CCl₄ 8 |
+  | 1e-6 | 17.5 | 17.5 | 34, on 5 cases | CBr₄ 9, CCl₄ 5 |
+  | 1e-8 | 22.5 | 22.5 | 165, on 16 cases | CBr₄ 5, CCl₄ 4 |
+
+- **The loop's degree is tight.** Started at degree 3 and never stepping down,
+  it stops above the degree needed at 3 of the 760 magnitudes. At 14 it stops
+  below it: a pair agrees by accident while a finer one still differs, by up
+  to 15 × `--tol`. Starting from the rule avoids those.
+- **What it costs.** The rule is set to miss nowhere, so it sits about two
+  levels above the degree needed, and a run that takes one magnitude at a time
+  evaluates more vectors with it than with the old loop ("Measured", below).
+- **Not covered:** s · D above 111, where the slope is extrapolated;
+  tolerances outside 1e-5 to 1e-8; and any real, unidealised geometry.
 
 ## Files
 
@@ -109,6 +191,7 @@ against that average.
 | `driver.py` | A PySCF state-averaged CASSCF, writing the inputs |
 | `test_scattering.py` | The checks below |
 | `bench.py` | The measurements below |
+| `degree_rule.py` | The Lebedev rule's scores above, about 25 minutes on four cores |
 | `form_factor.py` | The plot above |
 
 ### Inputs
@@ -155,7 +238,7 @@ defaults to the input itself. Between two states at one geometry, the IAM's
 
 ## Checks
 
-`uv run --group tools pytest -rs experimental/scattering` runs 15 cases in
+`uv run --group tools pytest -rs experimental/scattering` runs 16 cases in
 about 10 s on four idle cores.
 
 | Check | What it catches |
@@ -173,6 +256,7 @@ about 10 s on four idle cores.
 | RHF as CAS(4,4) with frontier orbitals active equals RHF as all core, to 1e-12 | the core, mixed and active terms against each other |
 | U = 1 gives each root's own result; a 2×2 rotation gives the rotated CI vectors' γ, Γ and signal | the transition matrices |
 | the rotational average of open-shell O's density gives its directional average's F | `spherical_average` |
+| the rule's start and a loop from degree 3 give water's signal to twice the tolerance | the start, the fallback and the vector count |
 | the command line, with a cutoff and a fraction | the outputs |
 | a BSE JSON cc-pVDZ gives PySCF's cc-pVDZ RHF energy | the basis reader |
 
@@ -183,17 +267,28 @@ SA-CASSCF(10,8) over three singlets. That gives 15 core and 8 active orbitals,
 with energies −231.1102, −230.9424 and −230.9279 Eh. The geometry is
 idealised: planar heavy atoms and tetrahedral hydrogens (`bench.py`).
 
-The runs used one thread (`OMP_NUM_THREADS=1`) on this session's 4-core cloud
-VM, with s at 50 magnitudes. Wall time and peak RSS are the
-`scattering.py` process's own, and include its IAM:
+The runs used one thread (`OMP_NUM_THREADS=1`) on a 4-core cloud VM, with s at
+50 magnitudes. Wall time and peak RSS are the `scattering.py` process's own,
+and include its IAM. "Rule" is the default; "loop" is `--min-degree 11`, the
+default before #4820:
 
-| Run | Wall | Peak RSS | Lebedev degree |
-| --- | --- | --- | --- |
-| butanone, 0.3–3 Å⁻¹ | 7.5 s | 214 MiB | 13 → 25 |
-| butanone, 0.3–10 Å⁻¹ | 30.1 s | 591 MiB | 13 → 65 |
-| ammonia (aug-cc-pVTZ, 115 AOs), 0.3–10 Å⁻¹ | 2.8 s | 171 MiB | 13 → 27 |
+| Run | Start | s vectors | Wall | Peak RSS | Lebedev degree |
+| --- | --- | --- | --- | --- | --- |
+| butanone, 0.3–3 Å⁻¹ | rule | 13,636 | 14.1 s | 244 MiB | 21 → 35 |
+| | loop | 7,240 | 7.7 s | 196 MiB | 13 → 25 |
+| butanone, 0.3–10 Å⁻¹ | rule | 39,754 | 41.2 s | 655 MiB | 21 → 71 |
+| | loop | 30,451 | 32.0 s | 572 MiB | 13 → 65 |
+| ammonia (aug-cc-pVTZ, 115 AOs), 0.3–10 Å⁻¹ | rule | 13,120 | 4.1 s | 179 MiB | 21 → 35 |
+| | loop | 6,323 | 2.4 s | 152 MiB | 13 → 27 |
 
-The degree each magnitude needed, for butanone to 10 Å⁻¹:
+The rule's first pair agreed at every magnitude of all three runs, where the
+loop raised its degree at 5, 12 and 6 of the 50. Butanone's ΔI/I from the two
+starts differs by at most 2.5e-9 to 3 Å⁻¹ and 1.3e-8 to 10 Å⁻¹. The rule
+evaluates 88% and 31% more vectors: what it buys is a set of directions known
+in advance, not fewer of them. For the fewest vectors one magnitude at a time,
+pass `--min-degree 11`.
+
+The degree the loop kept at each magnitude, for butanone to 10 Å⁻¹:
 
 | s (Å⁻¹) | ≤ 0.7 | 0.9 | 1.1 | 1.3–1.7 | 1.9–2.5 | 2.7–3.1 | 3.3–3.5 | 3.7–4.5 | 4.7–5.6 | 5.8–6.8 | 7.0–8.2 | 8.4–9.4 | 9.6–10 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -201,7 +296,8 @@ The degree each magnitude needed, for butanone to 10 Å⁻¹:
 
 The issue estimated minutes on one core, dominated by the AO-pair integrals.
 The measured time is seconds, not minutes. The integrals are half of it but do
-not dominate. Under cProfile the 0.3–3 Å⁻¹ run took 6.9 s:
+not dominate. Under cProfile the 0.3–3 Å⁻¹ run, started from the loop, took
+6.9 s:
 
 - `ft_aopair` took 3.4 s;
 - the (ns, nao, nao) → (ns, nocc, nocc) transform took 2.8 s;
@@ -211,8 +307,8 @@ not dominate. Under cProfile the 0.3–3 Å⁻¹ run took 6.9 s:
 Each magnitude evaluates two grids, the current degree and the next. Producing
 the inputs costs far more: the SA-CASSCF took 488 s on four threads.
 
-At `--tol 1e-9` the 0.3–3 Å⁻¹ run takes 9.9 s and reaches degree 31. Its ΔI/I
-differs from the default run's by at most 2.5e-9, against values near 1e-2.
+At `--tol 1e-9` the loop's 0.3–3 Å⁻¹ run takes 9.9 s and reaches degree 31. Its
+ΔI/I differs from the loop's at 1e-6 by at most 2.5e-9, against values near 1e-2.
 
 On this geometry, butanone's S1 against S0 at full excitation gives ΔI/I of
 −0.65% at 0.3 Å⁻¹, −1.16% at 0.85 Å⁻¹, a crossing near 1.45 Å⁻¹, and +0.95%
