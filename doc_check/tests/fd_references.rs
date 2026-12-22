@@ -473,7 +473,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 14] = [
+const EXEMPT: [(&str, &str, &str); 16] = [
     (
         "basis/src/molecule/tests.rs",
         "the_repulsion_hessian_is_its_gradients_central_difference",
@@ -496,6 +496,19 @@ const EXEMPT: [(&str, &str, &str); 14] = [
         "hessian_matches_the_central_difference_of_the_jacobian",
         "W″ against the difference of W′, the same closed form at a few energies in \
          microseconds; no step's quantity is differenced (#3102)",
+    ),
+    (
+        "mcscf/gpu/tests/host/dynamic_weights_third.rs",
+        "the_third_derivative_matches_the_difference_of_the_hessian",
+        "W‴ against the difference of W″, the sech² closed form at a few energies on a \
+         three-step ladder in microseconds; no step's quantity is differenced (#4730)",
+    ),
+    (
+        "mcscf/gpu/tests/host/dynamic_weights_third.rs",
+        "the_jets_match_the_differences_of_the_weights_along_a_path",
+        "the weights' jets against their mixed differences along a polynomial path in the \
+         energies, the sech² closed form in microseconds; no step's quantity is differenced \
+         (#4730)",
     ),
     (
         "mcscf/gpu/tests/host/nevpt2_eigenvector_response.rs",
