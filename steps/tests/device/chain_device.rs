@@ -642,7 +642,7 @@ fn a_replay_gives_waters_energy_and_allocates_nothing() {
         let eri = eri.fitted().unwrap();
         assert_eq!(eri.resident_rows(), [eri.n_aux()], "every row resident");
         assert!(
-            run.plan.bus().ledger().given_back("eri") == 0 && eri.b().is_none(),
+            run.plan.bus().ledger().released("eri") == 0 && eri.b().is_none(),
             "the host never held B"
         );
     }

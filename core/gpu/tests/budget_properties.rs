@@ -2,8 +2,8 @@
 //! (`docs/testing.md`, "Fuzzing"): each property drives the ledger or an
 //! `Output` buffer's tenant records with a random sequence of calls, and
 //! asserts nothing of its own. The ledger's postconditions (each counter
-//! its rows' sum, an accepted plan within every cap), the remainder
-//! claim's invariant, the packer's postconditions under the final node,
+//! its rows' sum, an accepted plan within every cap), a claim's grant
+//! within the cap, the packer's postconditions under the final node,
 //! and the tenant records' invariant are the checks, and the calls'
 //! always-on contracts and panics hold the rest. So the file is compiled
 //! in a debug build alone, where the debug contracts are on. Neither
@@ -19,7 +19,7 @@
 
 use std::mem::ManuallyDrop;
 
-use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger, widest};
+use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger, Resident, widest};
 use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
 use proptest::prelude::*;
 
@@ -52,13 +52,11 @@ enum Call {
     Pinned(usize, usize),
     Heap(usize),
     Scratch(usize, Kind, usize),
-    Remainder(usize, usize, usize),
-    RemainderSteps(usize, Vec<(usize, usize)>),
-    /// The percentage of the heap the step holds and has not yet declared
-    /// it gives back.
-    GiveBack(u8),
-    /// A slab of `f64`: its elements, a row's elements and the rows placed.
-    HeapPast(usize, usize, usize),
+    /// A claim: its gpu, its run's first element and its units.
+    Claim(usize, usize, Vec<(usize, usize)>),
+    /// A resident heap buffer of `f64`: its elements, and how its resident
+    /// rows reach the device.
+    HeapResident(usize, Resident),
 }
 
 fn call() -> impl Strategy<Value = Call> {
@@ -74,15 +72,19 @@ fn call() -> impl Strategy<Value = Call> {
             bytes()
         )
             .prop_map(|(g, k, b)| Call::Scratch(g, k, b)),
-        (gpu(), 1..16 * MIB, 0usize..64).prop_map(|(g, u, m)| Call::Remainder(g, u, m)),
         (
             gpu(),
-            // An empty list among them: it claims nothing.
-            proptest::collection::vec((1..16 * MIB, 0usize..1000), 0..8)
+            0usize..1 << 20,
+            // Units of no bytes, rows a limit holds, and an empty list
+            // among them.
+            proptest::collection::vec((0..16 * MIB, 0usize..1 << 16), 0..8)
         )
-            .prop_map(|(g, u)| Call::RemainderSteps(g, u)),
-        (0u8..=100).prop_map(Call::GiveBack),
-        (0usize..1 << 20, 1usize..1024, 0usize..64).prop_map(|(l, r, n)| Call::HeapPast(l, r, n)),
+            .prop_map(|(g, at, u)| Call::Claim(g, at, u)),
+        (
+            0usize..1 << 20,
+            prop_oneof![Just(Resident::Direct), Just(Resident::ViaHost)]
+        )
+            .prop_map(|(l, r)| Call::HeapResident(l, r)),
     ]
 }
 
@@ -137,9 +139,8 @@ fn plan() -> impl Strategy<Value = Plan> {
 /// The ledger's contracts over random plans on a dry budget: every call
 /// of a step's `mem_budget`, in a random order of kinds, then the final
 /// node over a random DAG, and the reads of what it decided. A second
-/// claim of a gpu's remainder, and a give-back past what the step holds,
-/// are a caller's mistakes the ledger refuses by contract, and are not
-/// drawn.
+/// claim of a gpu's remainder is a caller's mistake the ledger refuses,
+/// and is not drawn.
 #[test]
 fn a_plan_keeps_its_counters_and_its_caps() {
     check("a_plan_keeps_its_counters_and_its_caps", plan(), |plan| {
@@ -149,35 +150,23 @@ fn a_plan_keeps_its_counters_and_its_caps() {
         };
         let ledger = Ledger::new(caps, Backing::Dry, vec![0; plan.gpus], false);
         let mut claimed = vec![false; plan.gpus];
+        // The handles finish fills, held through it.
+        let (mut claims, mut heaps) = (Vec::new(), Vec::new());
         for (step, (_, calls)) in NAMES.iter().zip(&plan.steps) {
             let budget = ledger.budget(step);
-            // The heap the step holds and has not declared it gives back.
-            let mut kept = 0usize;
             for call in calls {
                 match *call {
                     Call::Device(g, b) => drop(budget.device::<u8>(g % plan.gpus, b)),
                     Call::Pinned(g, b) => drop(budget.pinned::<u8>(g % plan.gpus, b)),
-                    Call::Heap(b) => {
-                        drop(budget.heap::<u8>(b));
-                        kept += b;
-                    }
+                    Call::Heap(b) => drop(budget.heap::<u8>(b)),
                     Call::Scratch(g, kind, b) => budget.scratch(g % plan.gpus, kind, b),
-                    Call::Remainder(g, unit, most) if !claimed[g % plan.gpus] => {
+                    Call::Claim(g, at, ref units) if !claimed[g % plan.gpus] => {
                         claimed[g % plan.gpus] = true;
-                        budget.remainder(g % plan.gpus, unit, most);
+                        claims.push(budget.claim(g % plan.gpus, at, units.clone()));
                     }
-                    Call::RemainderSteps(g, ref units) if !claimed[g % plan.gpus] => {
-                        claimed[g % plan.gpus] = true;
-                        budget.remainder_steps(g % plan.gpus, units);
-                    }
-                    Call::Remainder(..) | Call::RemainderSteps(..) => {}
-                    Call::GiveBack(percent) => {
-                        let bytes = kept / 100 * usize::from(percent);
-                        budget.give_back(bytes);
-                        kept -= bytes;
-                    }
-                    Call::HeapPast(len, row, rows) => {
-                        drop(budget.heap_past::<f64>(len, (row, rows)));
+                    Call::Claim(..) => {}
+                    Call::HeapResident(len, resident) => {
+                        heaps.push(budget.heap_resident::<f64>(len, resident));
                     }
                 }
             }
@@ -190,7 +179,7 @@ fn a_plan_keeps_its_counters_and_its_caps() {
             let _ = ledger.remainder(gpu);
         }
         for step in names {
-            let _ = ledger.given_back(step);
+            let _ = ledger.released(step);
         }
         Ok(())
     });

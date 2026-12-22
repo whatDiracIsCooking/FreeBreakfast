@@ -357,7 +357,7 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, load: Option<PathBuf>, fp32
         resident: manager.resident_rows(),
         jk: plan.output(Jk).jk.clone(),
         heap: ledger.heap_total(),
-        given: ledger.given_back("eri"),
+        given: ledger.released("eri"),
     }
 }
 

@@ -117,7 +117,7 @@ impl<T: Plain> DeviceBuf<T> {
     /// empty ones of those lengths.
     ///
     /// What it is for: one charge holding two element types, such as a
-    /// remainder ([`Lease::remainder`](crate::budget::Lease::remainder)) of
+    /// claim's buffer ([`Claim`]) of
     /// rows of B in both precisions, with no padding between them, where
     /// a [`Layout`](crate::budget::Layout)'s tenants start on 64 bytes.
     ///
@@ -374,9 +374,9 @@ impl<T: Plain> HeapBuf<T> {
     /// Give the pages of the slab's elements `range` back to the system
     /// and keep the slab: its length and addresses hold, every element in
     /// a page given back reads zero, and a page is the host's again at its
-    /// next write. What a step's body calls on bytes its `mem_budget`
-    /// declared ([`Budget::give_back`](crate::budget::Budget::give_back))
-    /// once nothing reads them, so a replay that writes them again
+    /// next write. What a step's body calls on a [`Resident::ViaHost`]
+    /// buffer's resident ranges ([`HeapResident::release_resident`])
+    /// once nothing on the host reads them, so a replay that writes them again
     /// allocates nothing. The bytes given back: the whole pages inside the
     /// range, so up to a page less at each end, and none where the system
     /// has no such call.

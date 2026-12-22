@@ -17,13 +17,12 @@
 //! fixed handle workspace
 //! (`device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, grants
 //! the step that claimed it what a gpu's cap then leaves
-//! ([`Budget::remainder`], [`Budget::claim`]), charges a heap slab whose
-//! first rows a device holds the rest of it by those grants
-//! ([`Budget::heap_past`]), and a [`Resident::Direct`] heap buffer its
-//! elements outside the ranges the step's claims make resident
+//! ([`Budget::claim`]), charges a [`Resident::Direct`] heap buffer its
+//! streamed elements, outside the ranges the step's claims make resident
 //! ([`Budget::heap_resident`]), and
 //! either refuses the whole plan with the table or allocates the slabs,
-//! the workspaces, the remainders and those heap slabs.
+//! the workspaces, the claims' device buffers and the resident heap
+//! buffers.
 //!
 //! ```
 //! use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};

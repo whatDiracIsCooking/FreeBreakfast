@@ -178,11 +178,7 @@ fn with_the_slabs_on_disk_they_are_whole_on_the_host() {
             }
             let run = run(config, Backing::Dry).expect("budgeted");
             let ledger = run.plan.bus().ledger();
-            (
-                ledger.heap_total(),
-                ledger.given_back("eri"),
-                ledger.table(),
-            )
+            (ledger.heap_total(), ledger.released("eri"), ledger.table())
         };
         let (plain, plain_given, table) = heap("");
         assert_eq!(plain_given, 0, "neither key: nothing given back");

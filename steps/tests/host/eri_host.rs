@@ -296,7 +296,7 @@ fn host_b(
         None => (ledger.remainder(0) / row) as usize,
     };
     (
-        ledger.given_back("eri"),
+        ledger.released("eri"),
         row,
         (rows, eri.n_aux()),
         ledger.heap_total(),
@@ -428,7 +428,7 @@ fn heap_of(
             .map(|g| (ledger.remainder(g) / row) as usize)
             .collect(),
     };
-    Ok((ledger.heap_total(), ledger.given_back("eri"), row, rows))
+    Ok((ledger.heap_total(), ledger.released("eri"), row, rows))
 }
 
 /// With B on disk, `[eri] write = true` or `load = true`, `eri`'s slab is

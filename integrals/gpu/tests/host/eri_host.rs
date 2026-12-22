@@ -145,7 +145,7 @@ fn on_two_caps(dims: &EriDims, device: [u64; 2], host: u64) -> (bool, u64, Vec<u
     let row = (dims.n_col * 8) as u64;
     (
         accepted,
-        ledger.given_back("eri"),
+        ledger.released("eri"),
         (0..2).map(|gpu| ledger.remainder(gpu) / row).collect(),
         ledger.table(),
     )
@@ -158,7 +158,7 @@ fn on_two_caps(dims: &EriDims, device: [u64; 2], host: u64) -> (bool, u64, Vec<u
 /// under the plan refuses it, given back or not. Dry budgets of benzene's
 /// dimensions: no two-card run.
 #[test]
-fn two_gpus_give_back_the_rows_each_holds() {
+fn two_gpus_release_the_rows_each_holds() {
     let dims = &dims_of("benzene.xyz");
     let (q, row) = (dims.n_aux as u64, (dims.n_col * 8) as u64);
     let shares = [q / 2 + q % 2, q / 2];
@@ -301,7 +301,7 @@ fn water_plan(
         outputs,
         ledger.remainder(0),
         ledger.heap_total(),
-        ledger.given_back("eri"),
+        ledger.released("eri"),
     ))
 }
 

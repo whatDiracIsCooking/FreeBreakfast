@@ -227,7 +227,7 @@ fn with_no_key_water_is_fully_resident_and_the_dry_budget_says_so() {
             eri.n_aux(),
             eri.n_col(),
             (
-                ledger.given_back("eri"),
+                ledger.released("eri"),
                 ledger.heap_total(),
                 eri.b().is_some(),
             ),
@@ -274,7 +274,7 @@ fn with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so() {
         let eri = eri.fitted().unwrap();
         assert_eq!(eri.resident_rows()[0], 0, "every row is streamed");
         (
-            ledger.given_back("eri"),
+            ledger.released("eri"),
             ledger.heap_total(),
             eri.passes(),
             eri.b().is_some_and(|b| b.iter().any(|&v| v != 0.0)),
@@ -319,7 +319,7 @@ fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
             ledger.device_total(0),
             eri.resident_rows()[0],
             (eri.n_aux(), (eri.n_col() * 8) as u64),
-            (ledger.given_back("eri"), ledger.heap_total()),
+            (ledger.released("eri"), ledger.heap_total()),
         )
     };
     // With no cap, every row; the plan without one is what is left.
@@ -402,14 +402,14 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
     println!(
         "water at {hi} B: {rows} of {q} rows resident, {} bytes given back (dry {}), heap {} \
          (dry {}); {passes} passes, |E - recorded| = {:.1e}",
-        ledger.given_back("eri"),
-        dry.plan.bus().ledger().given_back("eri"),
+        ledger.released("eri"),
+        dry.plan.bus().ledger().released("eri"),
         ledger.heap_total(),
         dry.plan.bus().ledger().heap_total(),
         (e - WATER_ENERGY).abs()
     );
     assert!(0 < rows && rows < q, "part of B is resident: {rows} of {q}");
-    assert_eq!(ledger.given_back("eri"), 0, "nothing given back");
+    assert_eq!(ledger.released("eri"), 0, "nothing given back");
     assert_eq!(
         ledger.heap_total() - whole.plan.bus().ledger().heap_total(),
         (q - rows) as u64 * row,
@@ -417,10 +417,10 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
     );
     assert_eq!(
         (
-            dry.plan.bus().ledger().given_back("eri"),
+            dry.plan.bus().ledger().released("eri"),
             dry.plan.bus().ledger().heap_total()
         ),
-        (ledger.given_back("eri"), ledger.heap_total()),
+        (ledger.released("eri"), ledger.heap_total()),
         "the dry budget's decision and heap are the run's"
     );
     assert!(eri.b().is_none(), "the host copy is no longer all of B");
@@ -492,7 +492,7 @@ fn a_dry_budget_on_the_card_is_the_runs_table_and_allocates_nothing() {
             ledger.allocations(),
             (ledger.remainder(0), ledger.device_total(0)),
             (eri.n_aux() as u64, (eri.n_col() * 8) as u64),
-            (ledger.given_back("eri"), ledger.heap_total()),
+            (ledger.released("eri"), ledger.heap_total()),
             scratch,
         )
     };
