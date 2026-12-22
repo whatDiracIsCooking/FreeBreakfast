@@ -211,7 +211,9 @@ J comes from γ_Q = 2 tr(Lᵀ X_Q) and K from Y_Q X_Qᵀ and its transpose, at t
    alone, so a batch is R^x for every coordinate at the pairs (i, j) of
    its j, `3 n_atom n_aux n_occ` doubles a column. For aux atom B the
    uncontracted derivative kernel gives X = (∇_k m n|P) for B's rows,
-   once a batch; with Y_ij = Σ_{m on A, n} C_mi C_nj X_mn,P and Z the
+   once a batch, and one launch transposes each coordinate's square in
+   place, n outermost, so that `X C`, `W[m](P, j) = Σ_n X_mn,P C_nj`, is
+   one gemm a coordinate (#4520); with Y_ij = Σ_{m on A, n} C_mi C_nj X_mn,P and Z the
    same over every m, `T^x_ij = −(Y_ij + Y_ji) + [P on A] (Z_ij + Z_ji)`
    on those rows, for every atom A. Y_ji, the swapped half, goes through
    `U[m](P, i) = Σ_n X_mn,P C_ni`, formed once a block whatever A: each

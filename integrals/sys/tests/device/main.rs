@@ -9,4 +9,5 @@ mod conventional;
 mod record_bound;
 mod records_and_gather;
 mod three_center_spherical;
+mod transpose_squares;
 mod unpack_lower;

@@ -19,7 +19,7 @@ use fb_core_gpu::device::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::{Held, fan_out};
-use fb_integrals_sys::FB_THREE_CENTER_HESSIAN_MAX_DENSITIES;
+use fb_integrals_sys::{FB_THREE_CENTER_HESSIAN_MAX_DENSITIES, transpose_squares};
 
 use super::fragments::{Fragment, broadcast, reduce};
 use super::gradient::{
@@ -1393,7 +1393,6 @@ fn cross_columns(
         let stage = fb_core_gpu::scope!(trace, "columns up");
         let (j0, jb) = (js.start, js.len());
         let jbi = jb as i32;
-        let nbj = |nb: usize| (nb * jb) as i64;
         // Each side's columns up, a column at a time, behind the GPU's
         // work so far (the last batch's reads of them), and on the first
         // batch the pairs' fitted vectors; localized, the rotated columns
@@ -1481,6 +1480,16 @@ fn cross_columns(
                 &mut x,
             )?;
             stage.end([gpu.stream(), ring.stream()])?;
+            // Each coordinate's X with its contracted index outermost,
+            // X[n][m][P] at P + nb (m + n_ao n), so that `X C` is one gemm.
+            let stage = fb_core_gpu::scope!(trace, "X^T");
+            transpose_squares(
+                gpu.stream(),
+                (3, n, nb),
+                &mut part_mut(&mut x, 0, 3 * n2 * nb),
+            )?;
+            stage.end([gpu.stream()])?;
+            let nni = (nb * n) as i32;
             for kx in 0..3 {
                 let xk = part(&x, kx * n2 * nb, n2 * nb);
                 if coulomb {
@@ -1495,8 +1504,8 @@ fn cross_columns(
                             ni,
                             1.0,
                             &xk,
-                            nbi,
-                            (nb * n) as i64,
+                            nni,
+                            nb as i64,
                             &side.coulomb.1,
                             ni,
                             n as i64,
@@ -1551,25 +1560,9 @@ fn cross_columns(
                     };
                     let stage = fb_core_gpu::scope!(trace, "X C");
                     let cj = part(&rf, n * j0, n * (k - j0));
-                    // W[m](P, jl) = Σ_n X[m][n][P] R_n,j0+jl, at P + nb (jl + jb m).
-                    gpu.gemm_strided_batched(
-                        OP_N,
-                        OP_N,
-                        nbi,
-                        jbi,
-                        ni,
-                        1.0,
-                        &xk,
-                        nbi,
-                        (nb * n) as i64,
-                        &cj,
-                        ni,
-                        0,
-                        0.0,
-                        &mut w,
-                        nbi,
-                        nbj(nb),
-                        ni,
+                    // W[m](P, jl) = Σ_n X[m][n][P] R_n,j0+jl, at P + nb (m + n_ao jl).
+                    gpu.gemm(
+                        OP_N, OP_N, nni, jbi, ni, 1.0, &xk, nni, &cj, ni, 0.0, &mut w, nni,
                     )?;
                     stage.end([gpu.stream()])?;
                     // U[m](P, i) = Σ_n X[m][n][P] L_ni at P + nb (i + uo m):
@@ -1594,8 +1587,8 @@ fn cross_columns(
                             ni,
                             1.0,
                             &xk,
-                            nbi,
-                            (nb * n) as i64,
+                            nni,
+                            nb as i64,
                             &part(&lu, 0, n * cols),
                             ni,
                             0,
@@ -1632,9 +1625,9 @@ fn cross_columns(
                                 obi,
                                 wa as i32,
                                 alpha,
-                                &part(&w, nb * jb * m0, nb * jb * (n - m0)),
-                                nbi * jbi,
-                                nb as i64,
+                                &part(&w, nb * m0, nb * (n * jb - m0)),
+                                nbi,
+                                (nb * n) as i64,
                                 &part(&lr, m0, n * ob - m0),
                                 ni,
                                 0,
