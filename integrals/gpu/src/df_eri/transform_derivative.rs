@@ -19,6 +19,7 @@ use fb_core_gpu::device::{
     wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::{Held, fan_out};
+use fb_core_gpu::scope;
 
 use super::fragments::broadcast;
 use super::gradient::{Carved, GpuRecords, ResidentScratch, records};
@@ -288,6 +289,13 @@ impl EriManager {
     /// next run writes them again. Nothing is held for every coordinate,
     /// and the ERI buffer holds the same at any `most`.
     ///
+    /// **Its stages** are scopes of the caller's step
+    /// (`docs/diagnostics.md`, "Scopes"), each ended as a stage: `fit`,
+    /// step 1 over every GPU's stream; then on gpu0, each run's `metric`
+    /// (step 2), an aux atom's `X` (its cells' launches, the host's tables
+    /// with them) and `W` (its gemms) of step 3, the run's `solve` and its
+    /// `carry`.
+    ///
     /// # The steps
     ///
     /// 1. **The fitted block, every GPU.** Each GPU's pass over its share
@@ -320,12 +328,13 @@ impl EriManager {
     ///
     /// **The cost.** The walk is the derivative J/K's: B's whole block
     /// once, in the run that holds B's atom, and each pair's cells once
-    /// more for each run holding one of its shells' atoms. Each W costs
-    /// about `2 nb n_ao w (n_left + n_right) + 2 nb n_ao n_left n_right`
-    /// flops for `w` rows; summed over a walk, about
-    /// `4 n_aux n_ao² (n_left + n_right)` for the whole blocks and
-    /// `4 n_aux n_ao n_left n_right` a run atom. Step 1 is once a call, a
-    /// pass over B's rows (`2 n_aux n_ao² n_left` flops), so a step that
+    /// more for each run holding one of its shells' atoms. Steps 1 and 3
+    /// take the narrower block of orbitals first, as [`Self::transform`]
+    /// does; with `k` its width and `K` the wider's, each W costs about
+    /// `4 nb n_ao w k + 2 nb (n_ao + w) k K` flops for `w` rows; summed
+    /// over a walk, about `4 n_aux n_ao k (n_ao + K)` for the whole blocks
+    /// and `2 n_aux n_ao k K` a run atom. Step 1 is once a call, a pass
+    /// over B's rows (`2 n_aux n_ao k (n_ao + K)` flops), so a step that
     /// calls it a batch of atoms at a time pays it once a batch; each
     /// run's trsm is `n_aux² · 3 s n_left n_right`.
     ///
@@ -499,6 +508,7 @@ impl EriManager {
         // 1. The two blocks to the other GPUs through the host; then every
         //    GPU's rows of C_leftᵀ B_Q C_right into its rows of c, the
         //    rest zero.
+        let stage = scope!("fit");
         if several {
             for (src, at, cols) in [(left, l.left, n_left), (right, l.right, n_right)] {
                 let (to, h) = (l.r.span(at, n * cols), l.p.span(l.h_x, n * cols));
@@ -539,6 +549,51 @@ impl EriManager {
                 (&l.p, [l.h_tables, l.h_packed]),
                 |gpu, p0, r, sq| {
                     let ri_rows = r as i32;
+                    if n_right < n_left {
+                        // The narrower block first, as the orbital-block
+                        // transform takes it: X_Q = B_Q C_right, n × n_right
+                        // a row, at m + n (q + n_right Q).
+                        gpu.gemm_strided_batched(
+                            OP_N,
+                            OP_N,
+                            ni,
+                            ri,
+                            ni,
+                            1.0,
+                            &sq,
+                            ni,
+                            i64::from(ni) * i64::from(ni),
+                            &right,
+                            ni,
+                            0,
+                            0.0,
+                            &mut part_mut(&mut half, 0, r * n * n_right),
+                            ni,
+                            i64::from(ni) * i64::from(ri),
+                            ri_rows,
+                        )?;
+                        // c_(Q, q), p = Σ_m X_Q(m, q) C_left(m, p) into c's
+                        // rows at Q + n_aux (q + n_right p): a gemm a right
+                        // orbital q, whose columns of c interleave.
+                        for qr in 0..n_right {
+                            gpu.gemm(
+                                OP_T,
+                                OP_N,
+                                ri_rows,
+                                li,
+                                ni,
+                                1.0,
+                                &part(&half, n * qr, r * n * n_right - n * qr),
+                                ni * ri,
+                                &left,
+                                ni,
+                                0.0,
+                                &mut part_mut(&mut *cf, p0 + q * qr, blk - p0 - q * qr),
+                                qi * ri,
+                            )?;
+                        }
+                        return Ok(());
+                    }
                     // X_Q = B_Q C_left, n × n_left a row, at m + n (p + n_left Q).
                     gpu.gemm_strided_batched(
                         OP_N,
@@ -604,6 +659,7 @@ impl EriManager {
         fb_recipes::trsm(
             gpus[GPU0], left_side, lower, OP_T, non_unit, qi, lri, 1.0, l_fac, qi, &mut cf, qi,
         )?;
+        stage.end(gpus.iter().map(|g| g.stream()))?;
 
         let gpu: &GpuResources = &*gpus[GPU0];
         let st = &mut state[GPU0];
@@ -615,6 +671,7 @@ impl EriManager {
             let run = first..(first + most).min(atoms.end);
             let s = run.len();
             let cols = 3 * s * blk;
+            let stage = scope!("metric");
             gpu.stream().zero(&mut part_mut(slab, 0, cols))?;
             // 2. −½ M^x c, for each run atom A's aux functions P:
             //    [P on A] M¹_PQ c_Q into A's rows, and Σ_(Q on A) M¹_QP c_Q
@@ -661,6 +718,7 @@ impl EriManager {
                     )?;
                 }
             }
+            stage.end([gpu.stream()])?;
 
             // 3. The walk over the aux atoms. The run's orbital rows, and the
             //    kept pairs with a shell on them: all an aux atom outside the
@@ -678,6 +736,7 @@ impl EriManager {
                 } else {
                     (&run_kept, rows_of_run.clone())
                 };
+                let stage = scope!("X");
                 derivative_block(
                     gpu,
                     ring,
@@ -688,6 +747,8 @@ impl EriManager {
                     &mut cells_dev,
                     &mut x,
                 )?;
+                stage.end([gpu.stream(), ring.stream()])?;
+                let stage = scope!("W");
                 let p0 = funcs.start;
                 for k in 0..3 {
                     // [P on A]: every row, onto the block's own atom's
@@ -711,9 +772,11 @@ impl EriManager {
                         )?;
                     }
                 }
+                stage.end([gpu.stream()])?;
             }
 
             // 4. L⁻¹ over the run's blocks at once, then the run carried out.
+            let stage = scope!("solve");
             fb_recipes::trsm(
                 gpu,
                 left_side,
@@ -728,7 +791,10 @@ impl EriManager {
                 &mut part_mut(slab, 0, cols),
                 qi,
             )?;
+            stage.end([gpu.stream()])?;
+            let stage = scope!("carry");
             carry(gpu, run.clone(), part(&*slab, 0, cols))?;
+            stage.end([gpu.stream()])?;
             first = run.end;
         }
         drop(host);
@@ -744,7 +810,11 @@ impl EriManager {
 /// `P + nb (n + n_ao m)`, and `L`, `R` the left and right blocks. Each half
 /// is a gemm into `g` and a strided-batched gemm a left orbital out of it:
 /// `G_(P,n),p = Σ_m X_mn,P L_mp` then `Σ_n G_p R_nq`; and
-/// `H_(P,p),m = Σ_n X_mn,P L_np` then `Σ_m H_p R_mq`.
+/// `H_(P,p),m = Σ_n X_mn,P L_np` then `Σ_m H_p R_mq`. With the right
+/// block the narrower, it is taken first, the second gemm of each half a
+/// right orbital: `Y_(P,m),q = Σ_n X_mn,P R_nq` then `Σ_m Y_q L_mp`; and
+/// `Z_(P,n),q = Σ_m X_mn,P R_mq` then `Σ_n Z_q L_np`, `g` holding Y then
+/// Z.
 fn w_rows(
     gpu: &GpuResources,
     (n, q, nb, n_left, n_right): (usize, usize, usize, usize, usize),
@@ -769,6 +839,85 @@ fn w_rows(
         part(right, m0, n * n_right - m0),
     );
     let out_stride = i64::from(qi) * i64::from(ri);
+    if n_right < n_left {
+        // The narrower block first, each half's second gemm a right
+        // orbital q, its columns of the block interleaving. Y at
+        // P + nb (q + n_right m), a row m's X_m (nb × n_ao) against R, then
+        // each Y_q (nb × w) against L's rows.
+        let ny = nb * n_right * w;
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            nbi,
+            ri,
+            ni,
+            1.0,
+            &xr,
+            nbi,
+            i64::from(nbi) * i64::from(ni),
+            right,
+            ni,
+            0,
+            0.0,
+            g,
+            nbi,
+            i64::from(nbi) * i64::from(ri),
+            wi,
+        )?;
+        for qr in 0..n_right {
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                nbi,
+                li,
+                wi,
+                alpha,
+                &part(g, nb * qr, ny - nb * qr),
+                nbi * ri,
+                &lm,
+                ni,
+                1.0,
+                &mut part_mut(into, q * qr, into.len() - q * qr),
+                qi * ri,
+            )?;
+        }
+        // Z at P + nb (n + n_ao q), X's rows (nb n_ao × w) against R's
+        // rows, then each Z_q (nb × n_ao) against L.
+        let nz = nb * n * n_right;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            nbi * ni,
+            ri,
+            wi,
+            1.0,
+            &xr,
+            nbi * ni,
+            &rm,
+            ni,
+            0.0,
+            g,
+            nbi * ni,
+        )?;
+        for qr in 0..n_right {
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                nbi,
+                li,
+                ni,
+                alpha,
+                &part(g, nb * n * qr, nz - nb * n * qr),
+                nbi,
+                left,
+                ni,
+                1.0,
+                &mut part_mut(into, q * qr, into.len() - q * qr),
+                qi * ri,
+            )?;
+        }
+        return Ok(());
+    }
     // G at P + nb (n + n_ao p), then each p's G_p (nb × n_ao) against R.
     gpu.gemm(
         OP_N,

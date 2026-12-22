@@ -36,6 +36,9 @@ type Phase = (&'static str, Count, &'static [&'static str]);
 /// The amplitudes' fit's stages, its weight's product before its solves.
 const FIT: &[&str] = &["upload", "product", "trsm", "download", "weight"];
 
+/// `EriManager::transform_derivative`'s stages.
+const TRANSFORM_DERIVATIVE: &[&str] = &["fit", "metric", "X", "W", "solve", "carry"];
+
 /// Each step's top-level scopes, in order.
 const STEPS: [(&str, &[Phase]); 4] = [
     (
@@ -53,7 +56,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
         "mp2_hessian_amplitudes",
         &[
             ("constants", Count::Times(1), &[]),
-            ("first-order B_ia", Count::Batch, &[]),
+            ("first-order B_ia", Count::Batch, TRANSFORM_DERIVATIVE),
             ("response phase", Count::Batch, &[]),
             ("metric response", Count::Coordinate, &[]),
             ("first-order Y", Count::Coordinate, &[]),

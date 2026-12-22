@@ -109,3 +109,40 @@ Where the time goes:
   (12 s against 6 s) and nothing else past the fixed weights' run.
 - **The ratio to the gradient** is 36 at one root and 20 to 24 at a state
   average, whose gradient carries its CASSCF's 28 to 31 macro iterations.
+
+## The fitted derivative transform, split by its stages
+
+2026-12-22, one RTX A6000 (sm_86, 48 GB, CUDA, driver 580.196.11) under
+its lock, the release binary at e8722f7d5 and at e8722f7d5 with the
+stages and the narrower block first (#4507), one run each. All-trans
+decapentaene (`tests/data/decapentaene.xyz`) in cc-pVDZ / cc-pVDZ-JKFIT,
+CAS(6,6) over `active = [33, 34, 35, 36, 37, 42]`, two roots at
+(0.7, 0.3), root 1's Hessian, `conv_tol_grad` 1e-8, `[resources]` and
+`[eri]` the defaults; the derivative in runs of two of the 22 atoms.
+
+`EriManager::transform_derivative`'s stages under `sync_stages`, summed
+over its 55 calls in `df_hessian` (`derivative`, z_c and the rotated
+F^\[x\]); the left block is C (200 orbitals), the right C_act (6):
+
+| Stage | C_act second | C_act first |
+|---|---|---|
+| `X`: the cells' launches, 1452 | 19.61 s | 19.41 s |
+| `W`: their gemms | 8.38 s | 4.27 s |
+| `fit`: C_leftᵀ B_Q C_right, once a call | 3.43 s | 0.82 s |
+| `solve`, `metric`, `carry` | 1.54 s | 1.54 s |
+| `b derivative` whole | 34.31 s | 27.36 s |
+| `df_hessian` | 129.04 s | 122.00 s |
+
+The stages' own syncs cost about 6 s of `df_hessian` under
+`sync_stages`. Without it, the case before and after:
+
+| | e8722f7d5 | with the change |
+|---|---|---|
+| Execute mode | 265.67 s | 257.85 s |
+| `df_hessian` | 118.84 s | 112.57 s |
+| its `derivative`; z_c; z_o | 35.71 s; 35.58 s; 45.19 s | 33.48 s; 33.48 s; 43.23 s |
+
+`X`, 57 % of the transform before and 71 % after, is the same
+`(∇m n|P)` walk the run's derivative J/K makes over the same aux blocks
+and rows (`jk derivative`'s `walk`, 7.0 s a set of 22 runs), built a
+second time.
