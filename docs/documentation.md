@@ -95,8 +95,8 @@ comment, so a `README.md` beside a module would be a second copy of the same
 spec, and the two would drift. No member has Markdown under `src/`. What the C++ README said about a module goes
 in the module's doc comment, which is also where `missing_docs` can see it.
 [`crates.md`](crates.md), "What is here", lists the area files that hold
-one row for each crate or module, and that row names every export of it, so a reader finds every
-public name there before opening the reference. The root `README.md` is
+one row for each crate or module, one line of what it is and why it is its
+own crate; the reference holds its names. The root `README.md` is
 the front page and holds none of it: what the tree is, what it can run,
 and the shortest path to a build.
 

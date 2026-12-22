@@ -140,7 +140,7 @@ It writes the SCF's and the CASSCF's files, and `nac.json` and `nac.npy`
 
 - [`design.md`](docs/design.md): how the code is designed, and the index of
   the design documents.
-- [`crates.md`](docs/crates.md): every crate and what it exports.
+- [`crates.md`](docs/crates.md): every crate, what it is and why it is one.
 - [`build.md`](docs/build.md) and [`testing.md`](docs/testing.md):
   building by hand, the test tiers and the gates.
 - The API reference is on the

@@ -1,8 +1,7 @@
 //! The items a crate's sources declare, found by walking its modules from
 //! its root, through their `pub use`s (groups, globs, renames) and their
 //! `impl`s: what a path in a `clippy.toml` names (`tests/lint_config.rs`)
-//! and what a module of `docs/crates.md`, "What is here", exports
-//! (`tests/doc_lists.rs`). It reads text, never `rustc`, so a macro that
+//! and a register row's type (`tests/rules.rs`). It reads text, never `rustc`, so a macro that
 //! declares an item hides it.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,95 +69,6 @@ pub fn resolves(path: &[&str], crates: &Crates) -> bool {
     path.split_first().is_some_and(|(krate, rest)| {
         module_at(krate, &[], crates).is_some_and(|root| find(&root, rest, crates, 0))
     })
-}
-
-/// What the module at `path` (a crate of `crates`, then modules) exports by
-/// name: every function, type, trait, constant and static it declares
-/// `pub` (not `pub(…)`), unless `#[doc(hidden)]`, and every name its plain
-/// `pub use`s bring in, a glob's taken from the module it names; or `None`
-/// when no such module is found. A child module is no export of its own: a
-/// module is a row of its own, or its parent's prose. A macro is none
-/// either, since `#[macro_export]` puts it at the crate root wherever it is
-/// written.
-#[must_use]
-pub fn exports(path: &[&str], crates: &Crates) -> Option<BTreeSet<String>> {
-    let (krate, rest) = path.split_first()?;
-    let rest: Vec<String> = rest.iter().map(|&s| s.to_owned()).collect();
-    let module = module_at(krate, &rest, crates)?;
-    let mut out = BTreeSet::new();
-    exports_of(&module, crates, 0, &mut out);
-    Some(out)
-}
-
-/// [`exports`] of `module`, into `out`.
-fn exports_of(module: &Module, crates: &Crates, depth: usize, out: &mut BTreeSet<String>) {
-    if depth > 16 {
-        return;
-    }
-    let code = &module.code;
-    // An `impl`'s or a trait's items are not reached: `top_level` sees no
-    // brace's inside but an `extern` block's.
-    let top = top_level(code);
-    for (i, &(_, kind)) in top.iter().enumerate() {
-        let item = matches!(
-            kind,
-            "fn" | "struct" | "enum" | "union" | "trait" | "type" | "const" | "static"
-        );
-        let Some(&(_, name)) = top.get(i + 1) else {
-            continue;
-        };
-        // `const fn`, `const unsafe fn`: a qualifier, not a constant.
-        if !item || (kind == "const" && matches!(name, "fn" | "unsafe" | "async" | "extern")) {
-            continue;
-        }
-        let name = if kind == "static" && name == "mut" {
-            top.get(i + 2).map_or("", |w| w.1)
-        } else {
-            name
-        };
-        let mut j = i;
-        while j > 0 && matches!(top[j - 1].1, "const" | "unsafe" | "async" | "extern") {
-            j -= 1;
-        }
-        let Some(&(pub_at, word)) = j.checked_sub(1).map(|k| &top[k]) else {
-            continue;
-        };
-        let after = code[pub_at + 3..top[j].0].trim_start();
-        if word != "pub" || after.starts_with('(') || hidden(code, pub_at) {
-            continue;
-        }
-        out.insert(name.to_owned());
-    }
-    for (target, alias, plain) in uses(code) {
-        if !plain {
-            continue;
-        }
-        let (prefix, leaf) = target.split_at(target.len() - 1);
-        match leaf[0].as_str() {
-            "*" => {
-                if let Some(m) = use_target(module, prefix, crates) {
-                    exports_of(&m, crates, depth + 1, out);
-                }
-            }
-            leaf => {
-                let name = alias.unwrap_or_else(|| leaf.to_owned());
-                if name != "_" {
-                    out.insert(name);
-                }
-            }
-        }
-    }
-}
-
-/// Whether the item whose `pub` is at `at` in `code` carries
-/// `#[doc(hidden)]`: in the attributes between it and the item before.
-fn hidden(code: &str, at: usize) -> bool {
-    let before = &code[..at];
-    let from = before.rfind([';', '}']).map_or(0, |e| e + 1);
-    before[from..]
-        .split_whitespace()
-        .collect::<String>()
-        .contains("#[doc(hidden)]")
 }
 
 /// A module of a crate: its path from the crate root, its code

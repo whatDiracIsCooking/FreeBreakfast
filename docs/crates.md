@@ -1,14 +1,14 @@
 # The crates
 
-Every crate of the workspace and every module of one: what it ports from
-the C++ tree, what it exports, and what the workspace reads beyond its own
-directories. [`build.md`](build.md) is how to build and test them, and
+Every crate of the workspace and every module of one: what it is and why
+it is its own crate, and what the workspace reads beyond its own
+directories. An item's reference is its doc comment, which rustdoc renders. [`build.md`](build.md) is how to build and test them, and
 [`design.md`](design.md) indexes the design.
 
 The workspace is free_breakfast's C++23 tree rebuilt in Rust, one layer at
 a time, over WarpWraps' C ABI (`wwr-sys`), keeping each one's contract.
 That tree is retired: it lives on at the git tag **`cpp-final`**, and every
-citation of it here and in the crates is spelled as git spells a path at
+citation of it in the crates is spelled as git spells a path at
 that tag: `cpp-final:src/core/log` is `git show cpp-final:src/core/log`.
 [`build.md`](build.md), "Building the C++ tree", is how to build it.
 
@@ -61,10 +61,9 @@ tree, not inputs to its build.
 ## What is here
 
 One row for each crate or module of one, in one file per area under
-`docs/crates/`, each file's "What is here" its table, and the row names
-every export of it: `fb-doc-check`'s `doc_lists.rs` holds each row to its
-module's sources, so a public name missing from its row fails there. A
-new crate's rows go in the area of the crates beside it.
+`docs/crates/`, each file's "What is here" its table: what it is, and for
+a crate why it is its own. `fb-doc-check`'s `doc_lists.rs` fails a member
+with no row. A new crate's rows go in the area of the crates beside it.
 
 | File | Crates |
 |---|---|
@@ -99,7 +98,7 @@ included) stands on `core/host`, and `io` on `basis` and `core/host`;
 `core/kernel_abi`, `core/gpu`, `integrals/gpu` and `core/host`; `cc/gpu`
 on `core/kernel_abi`, `core/gpu` and `core/host`; and `mcscf/gpu` on `core/gpu` and `core/host`.
 
-Each module's doc comment has the full C++-to-Rust table. Some C++ has no
+A ported module's doc comment cites what it ports. Some C++ has no
 Rust counterpart, because the language already does what that code exists
 to force:
 
