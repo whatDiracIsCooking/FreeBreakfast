@@ -356,3 +356,23 @@ budget's remainder gives to 493 of B's 2 578 rows, resident on the card.
 At 512 MiB the step's run is 2.5 % over the first run's and the solve
 2 %; the change drops two copies and adds no work, so that is one run
 each against the card's run-to-run spread, which was not measured.
+
+**One `trans_rdm3_f3` a pair** (#4789), 2026-12-22, the same card,
+lock and L-RSB uniform config (`[eri] mem_per_gpu = 512` MiB), the
+release binary at 1a63d972f with the change, before #4790's, one run
+of `free-breakfast config.toml` under `with_gpu_card cuda`: (I, J)'s
+transition RDMs and f3s by one `trans_rdm3_f3` a pair I < J, three
+calls where there were six, and (J, I)'s from them over no
+determinant ([`nevpt2.md`](../nevpt2.md), "The uniform perturber
+space"). The energies are the ones above to every printed digit.
+
+| L-RSB uniform | before | after |
+|---|---|---|
+| `transition rdms`, s | 60.1 | 30.4 |
+| `couplings`, s | 149.7 | 133.2 |
+| of which `uniform`'s `walk`, s | 59.1 | 72.1 |
+
+The walk's 13 s is unconfirmed: the change does not touch it, its
+blocked time is the same 9.2 s, so the extra time is on the host, and
+the box's load average was about 13 during this run against about 5
+during the first.
