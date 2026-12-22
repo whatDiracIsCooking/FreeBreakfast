@@ -1,7 +1,9 @@
 //! The SC- and PC-NEVPT2 Hessians' chain on a card (tier 4,
 //! `docs/nevpt2_hessian.md`, "The bars"): `[hessian]` beside `[nevpt2]`
-//! from the config on `tests/data/nevpt2_hessian/`'s fragments, each
-//! `fb-mcscf`'s carried reference of its name, STO-3G / cc-pVDZ-JKFIT.
+//! from the config on `tests/data/nevpt2_hessian/`'s fragments, and
+//! `nevpt2_gradient/`'s for the `h2co_skew_ccpvdz_sa3` cases, each
+//! `fb-mcscf`'s carried reference of its name, in STO-3G, 6-31G or
+//! cc-pVDZ (each fragment's `[basis]`), every one fitted by cc-pVDZ-JKFIT.
 //! Each case's doc comment names its fixture, its frame, its contraction
 //! and whether it is the push gate's; each fixture's space is its config
 //! there, and its reference's origin `fb-mcscf`'s `tests/data/README.md`.

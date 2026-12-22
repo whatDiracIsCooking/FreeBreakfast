@@ -3,8 +3,9 @@
 //! the DF-RHF gradient prototype's device half, one room on each GPU,
 //! every GPU's resident rows of B read where they lie and the rest
 //! streamed from its host copy. Its second pass ([`three_center`]) feeds
-//! a batch's Γ to either kernel ([`Kernel`]): the gradient's here, the
-//! Hessian's explicit pass in `hessian.rs`.
+//! a batch's Γ to any of the three kernels ([`Kernel`]): the gradient's
+//! here, the Hessian's explicit pass in `hessian.rs`, the cubic's in
+//! `cubic.rs`.
 
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -230,8 +231,9 @@ pub(super) fn launches(
 /// The most sub-cells of any launch of one aux batch `shells`: each
 /// class's kept pairs, `bra` the histogram of their bra record counts,
 /// against the batch's shells of one momentum, cut into sub-cells
-/// (`split.rs`) by either kernel ([`Kernel::target`]), since a pass may
-/// launch both over one plan.
+/// (`split.rs`) by any of the three kernels ([`Kernel::target`]), since
+/// a pass may launch two over one plan (the Hessian's with the
+/// gradient's, the cubic's with the Hessian's).
 fn most_sub_cells(aux: &BasisSet, bra: &[Vec<(usize, usize)>], shells: &Range<usize>) -> usize {
     let n: Vec<usize> = bra.iter().map(|h| h.iter().map(|x| x.1).sum()).collect();
     (launches(aux, &n, shells).into_iter())
