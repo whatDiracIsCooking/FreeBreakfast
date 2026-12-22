@@ -960,8 +960,9 @@ pub(super) fn w_block(
 /// `Σ_m H_p R_mq`. With the right block the narrower, it is taken first,
 /// the second gemm of each half a right orbital: `Y_(P,m),q = Σ_n X_mn,P
 /// R_nq` then `Σ_m Y_q L_mp`; and `Z_(P,n),q = Σ_m X_mn,P R_mq` then
-/// `Σ_n Z_q L_np`, `g` holding Y then Z. G and Z, whose rows are `(P, n)`,
-/// are one gemm when `ld` is `nb`, else a gemm an orbital n.
+/// `Σ_n Z_q L_np`, `g` holding Y then Z. G and Z are one gemm at
+/// `P + nb (n + n_ao j)` when `ld` is `nb`, else a batch over the orbitals
+/// n at `P + nb (j + cols n)`, each C apart from the next.
 #[allow(clippy::too_many_lines, reason = "the two orders, gemm by gemm")]
 fn w_rows(
     gpu: &GpuResources,
@@ -987,9 +988,11 @@ fn w_rows(
         part(right, m0, n * n_right - m0),
     );
     let out_stride = i64::from(qi) * i64::from(ri);
-    // X's rows (P, n) against a block's rows m, into g at P + nb (n + n_ao
-    // j) for the block's `cols` columns j: one gemm over X's rows whole,
-    // or one an orbital n when the functions are a run of X's.
+    // X's rows (P, n) against a block's rows m, into g for the block's
+    // `cols` columns j: one gemm over X's rows whole, at P + nb (n + n_ao
+    // j), or, when the functions are a run of X's, a batch over n at
+    // P + nb (j + cols n), whose Cs do not interleave. Hands back the
+    // result's stride over n and its offset a column j.
     let rows_gemm = |block: &Part<'_, f64>, cols: i32, g: &mut DeviceTenant<f64>| {
         if ld == nb {
             gpu.gemm(
@@ -1007,6 +1010,7 @@ fn w_rows(
                 g,
                 nbi * ni,
             )
+            .map(|()| (nbi, nb * n))
         } else {
             gpu.gemm_strided_batched(
                 OP_N,
@@ -1023,10 +1027,11 @@ fn w_rows(
                 0,
                 0.0,
                 g,
-                nbi * ni,
-                i64::from(nbi),
+                nbi,
+                i64::from(nbi) * i64::from(cols),
                 ni,
             )
+            .map(|()| (nbi * cols, nb))
         }
     };
     if n_right < n_left {
@@ -1071,10 +1076,9 @@ fn w_rows(
                 qi * ri,
             )?;
         }
-        // Z at P + nb (n + n_ao q), X's rows against R's rows, then each
-        // Z_q (nb × n_ao) against L.
+        // Z, X's rows against R's rows, then each Z_q (nb × n_ao) against L.
         let nz = nb * n * n_right;
-        rows_gemm(&rm, ri, g)?;
+        let (ldz, at_q) = rows_gemm(&rm, ri, g)?;
         for qr in 0..n_right {
             gpu.gemm(
                 OP_N,
@@ -1083,8 +1087,8 @@ fn w_rows(
                 li,
                 ni,
                 alpha,
-                &part(g, nb * n * qr, nz - nb * n * qr),
-                nbi,
+                &part(g, at_q * qr, nz - at_q * qr),
+                ldz,
                 left,
                 ni,
                 1.0,
@@ -1094,8 +1098,8 @@ fn w_rows(
         }
         return Ok(());
     }
-    // G at P + nb (n + n_ao p), then each p's G_p (nb × n_ao) against R.
-    rows_gemm(&lm, li, g)?;
+    // G, then each p's G_p (nb × n_ao) against R.
+    let (ldg, at_p) = rows_gemm(&lm, li, g)?;
     gpu.gemm_strided_batched(
         OP_N,
         OP_N,
@@ -1104,8 +1108,8 @@ fn w_rows(
         ni,
         alpha,
         &part(g, 0, nb * n * n_left),
-        nbi,
-        i64::from(nbi) * i64::from(ni),
+        ldg,
+        at_p as i64,
         right,
         ni,
         0,

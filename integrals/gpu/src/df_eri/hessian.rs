@@ -1564,7 +1564,7 @@ fn cross_columns(
                     // and read a run of the rows at a time.
                     let uo = if held { o } else { ob };
                     let u0 = if held {
-                        s * 3 * n * q + 3 * n * o * p0 + kx * n * nb * o
+                        (s * q + p0) * 3 * n * o + kx * n * nb * o
                     } else {
                         0
                     };
