@@ -182,3 +182,31 @@ the baseline. It is built and run as `baseline` is, and prints
 [`coupled_batched.md`](coupled_batched.md)'s tables and one
 `acceptance:` line a column of the k = 3 call. It exits 1 if a column's
 residual is over its tolerance.
+
+## Three columns in one block (`src/batched.rs`, `batched`, #4800)
+
+`batched::run` builds a point's H̃ as the harness does, with H lent a
+block of k = 3 columns (`Hessian::block`) and the manager made to hold a
+pass of 2k densities. Then, in one plan on that same H̃, it runs the
+baseline's three calls, the probe once, #4798's three calls after it
+(k = 1), the three columns in one block (k = 3), and the fold (k = 2).
+`shared_probe::together` is the block: #4798's steps 3 to 5 over k
+columns side by side, one `respond`, one `apply_coupled` and one lockstep
+`pcg` on H̃'s block product. Each column keeps its own recurrence (no
+shared Krylov space) and its own stop. `pcg` takes one tolerance, so
+column j's right-hand side is scaled by `t / t_j`, t the block's
+tightest tolerance and t_j its own, and its λ is scaled back. A
+converged column leaves the block's products, and a column still above
+its tolerance after a pass is refined, the columns still above it a
+block again. At k = 1 it is #4798's column, and `shared_probe` runs
+through it.
+
+**The fold.** Columns 2 and 3 stand in for the coupling's two, which are
+only ever summed at the gap. Their sum `g^(01) + (E_1 − E_0) b_3`, the
+coupling's sum times the gap, is solved as one column beside column 1, to
+the tighter of the two tolerances. Its λ is checked against the k = 3
+block's `λ_2 + (E_1 − E_0) λ_3`, within `2 t / ρ`, ρ the probe's.
+
+`src/bin/batched.rs` prints [`batched.md`](batched.md)'s tables, the J/K
+passes a product at each k, and the `acceptance:` lines. It is built and
+run as `shared_probe` is, and it exits 1 if a line fails.
