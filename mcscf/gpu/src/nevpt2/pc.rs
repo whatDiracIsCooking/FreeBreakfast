@@ -135,6 +135,15 @@
 //! it is skipped, in the poles and in C. The walk is the private `uniform_class`'s, its scratch
 //! [`uniform_scratch`]'s; QD's call is
 //! [`super::qd::pc_effective_hamiltonian_uniform`].
+//!
+//! A class's scratch holds every root's T (`d × n d` at most, one (n d)²
+//! in all) and t1, and the stacked S, A and B (three (n d)²) and S₁,
+//! through the solve and the walk; past them the largest of a pair's
+//! build, the pencil's and the walk's. The pencil reads S and A in place,
+//! at the stack's leading dimension, and its matrices are three (n d)² by
+//! their lifetimes: S's eigenvectors, then A X once X is formed, then U
+//! once A′ is; A symmetrized, then A′ and its eigenvectors W; and X, read
+//! to the end. The rest is three vectors and syevd's work at n d.
 
 use std::ops::DerefMut;
 
@@ -2091,7 +2100,7 @@ fn uniform_plan(
         .iter()
         .try_fold(0, |m, b| Ok::<_, Error>(m.max(b.scratch(n)?)))?;
     let pair = made + build.max(3 * d * d + d * n1 + regroup_scratch(class, n)?);
-    let solve = 7 * big * big + 3 * big + lwork;
+    let solve = 3 * big * big + 3 * big + lwork;
     let stacked = 3 * big * big + roots * big * n1;
     let held = roots * (d + n1) * big;
     let y = roots * shares(class) * tuples(class, counts, step) * big;
@@ -2125,7 +2134,7 @@ fn uniform_plan(
 /// classes', each taking the one scratch in turn. A class's is every
 /// root's T and t1 at up to `roots · d` kept modes, the stacked S, A and
 /// right-hand-side metric (`(roots d)²` each) and S₁, then the largest of
-/// one pair's intermediates and regrouping, the solve's (seven
+/// one pair's intermediates and regrouping, the solve's (three
 /// `(roots d)²` matrices, three vectors and the work) and the walk's
 /// (its slabs, every root's `y` and their contraction); pinned, the
 /// larger of `roots d` and every root's `y`. Sijrs's is `sc::scratch`'s.
@@ -2420,10 +2429,10 @@ where
             host: &mut *host,
             host_info: &mut *host_info,
         };
-        let sub = Block::of(&[big, big], &[s0 * d, s0 * d], &[dim, dim]);
+        let sub = (s0 * d * big + s0 * d, big);
         let stage = scope!(info, "solve");
         let solved = walk
-            .pencil(class, (&s_all, &a_all, &sub), dim, floor, &mut region, info)
+            .pencil(class, (&s_all, &a_all, sub), dim, floor, &mut region, info)
             .map_err(of_span)?;
         let m = solved.lambda.len();
         let (di, mi, dimi) = (
@@ -2432,7 +2441,7 @@ where
             dispatch(class, dim)?,
         );
         {
-            let u = part(&region, u_at(dim), dim * m);
+            let u = part(&region, 0, dim * m);
             for r in 0..roots {
                 // T_r = Bᵀ U over the span's rows of B's column block r:
                 // row-major B's column-major view at (s0 d, r d) is that
@@ -2586,43 +2595,45 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     /// The stacked pencil's solve (the module's "The uniform solve"): the
-    /// block `sub` (`dim × dim`) of the row-major stacked `s` and `a`
-    /// symmetrized, S cut at `max(1e-13, 100 ε √dim, floor)` of its
-    /// largest eigenvalue, `A′ = Xᵀ A X = W ω Wᵀ` and `U = X W`, left
-    /// `dim × m` column-major at [`u_at`]`(dim)` of `region`, as
-    /// [`Walk::solve_class`] lays it; ω, ascending, and the cut read back,
-    /// U not.
+    /// `dim × dim` block at `from` of the stacked `s` and `a`, of leading
+    /// dimension `ld`, symmetrized, S cut at `max(1e-13, 100 ε √dim,
+    /// floor)` of its largest eigenvalue, `A′ = Xᵀ A X = W ω Wᵀ` and
+    /// `U = X W`, left `dim × m` column-major at the head of `region`,
+    /// which takes three `dim²` matrices, three vectors and syevd's work;
+    /// ω, ascending, and the cut read back, U not.
     #[track_caller]
     fn pencil(
         &mut self,
         class: Class,
-        (s, a, sub): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>, &Block),
+        (s, a, (from, ld)): (
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            (usize, usize),
+        ),
         dim: usize,
         floor: f64,
         region: &mut impl DeviceSliceMut<f64>,
         info: &mut impl DeviceSliceMut<i32>,
     ) -> Result<Solved> {
         let gpu = self.gpu;
-        let di = dispatch(class, dim)?;
+        let (di, ldi) = (dispatch(class, dim)?, dispatch(class, ld)?);
         let d2 = dim * dim;
-        let (mut s_sym, mut rest) = split_at_mut(region, d2);
+        let (mut v, mut rest) = split_at_mut(region, d2);
         let (mut a_sym, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut v, mut rest) = split_at_mut(&mut rest, d2);
         let (mut x, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut ax, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut w, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut u, mut rest) = split_at_mut(&mut rest, d2);
         let (mut sigma, mut rest) = split_at_mut(&mut rest, dim);
         let (mut omega, mut rest) = split_at_mut(&mut rest, dim);
         let (mut inv, mut work) = split_at_mut(&mut rest, dim);
 
-        let to = Block::whole(&[dim, dim]);
-        permute(gpu, 1.0, (s, sub), 0.0, (&mut v, &to))?;
-        permute(gpu, 1.0, (a, sub), 0.0, (&mut w, &to))?;
-        gpu.geam(OP_N, OP_T, di, di, 0.5, &v, di, 0.5, &v, di, &mut s_sym, di)?;
-        gpu.geam(OP_N, OP_T, di, di, 0.5, &w, di, 0.5, &w, di, &mut a_sym, di)?;
+        // Read in place: the block's column-major view at `ld` is its
+        // transpose, which the symmetrization does not see.
+        let s = part(s, from, s.len() - from);
+        let a = part(a, from, a.len() - from);
+        gpu.geam(OP_N, OP_T, di, di, 0.5, &s, ldi, 0.5, &s, ldi, &mut v, di)?;
+        gpu.geam(
+            OP_N, OP_T, di, di, 0.5, &a, ldi, 0.5, &a, ldi, &mut a_sym, di,
+        )?;
 
-        gpu.stream().copy_device(&mut v, &s_sym)?;
         self.eigensolve(class, dim, &mut v, &mut sigma, &mut work, info)?;
         let sigma = self.eigen(class, "stacked metric", &sigma, info)?;
         let s_max = sigma[dim - 1];
@@ -2646,16 +2657,16 @@ where
         self.put(&mut inv, kept.iter().map(|e| 1.0 / e.sqrt()))?;
         let v_kept = part(&v, dropped * dim, dim * m);
         gpu.dgmm(RIGHT, di, mi, &v_kept, di, &inv, &mut x, di)?;
+        // A X over the eigenvectors, then A′ = W over A's symmetrization,
+        // then U over A X.
         gpu.gemm(
-            OP_N, OP_N, di, mi, di, 1.0, &a_sym, di, &x, di, 0.0, &mut ax, di,
+            OP_N, OP_N, di, mi, di, 1.0, &a_sym, di, &x, di, 0.0, &mut v, di,
         )?;
-        let mut w = part_mut(&mut w, 0, m * m);
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, di, 1.0, &x, di, &ax, di, 0.0, &mut w, mi,
-        )?;
+        let mut w = part_mut(&mut a_sym, 0, m * m);
+        gpu.gemm(OP_T, OP_N, mi, mi, di, 1.0, &x, di, &v, di, 0.0, &mut w, mi)?;
         let mut omega = part_mut(&mut omega, 0, m);
         self.eigensolve(class, m, &mut w, &mut omega, &mut work, info)?;
-        gpu.gemm(OP_N, OP_N, di, mi, mi, 1.0, &x, di, &w, mi, 0.0, &mut u, di)?;
+        gpu.gemm(OP_N, OP_N, di, mi, mi, 1.0, &x, di, &w, mi, 0.0, &mut v, di)?;
         let omega = self.eigen(class, "stacked pencil over the kept metric", &omega, info)?;
         Ok(Solved {
             lambda: omega,
