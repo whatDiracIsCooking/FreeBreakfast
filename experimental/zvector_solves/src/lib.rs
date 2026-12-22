@@ -53,6 +53,7 @@ use fb_mcscf::zvector::{BlockSpans, BlockTenants, Lambda, response_tolerance_for
 
 pub mod batched;
 pub mod coupled;
+pub mod inner_block;
 pub mod path;
 pub mod shared_probe;
 
