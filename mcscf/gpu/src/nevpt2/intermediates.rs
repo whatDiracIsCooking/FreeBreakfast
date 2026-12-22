@@ -43,7 +43,7 @@
 //!   at the overlap times its scale: Hdm1's `2δ` and Hdm2's two `δ ⊗ δ`,
 //!   the C++'s `overlap` argument of `make_hdm1` and `make_hdm2`. Every
 //!   other row reads an RDM.
-//! - **A3's first row** is [`A3_TRANSITION`], `"ia,pi->pa"`:
+//! - **A3's first row** is `A3_TRANSITION`, `"ia,pi->pa"`:
 //!   `[H^(1), a†_a] = Σ_i h_ia a†_i` read as ⟨I|a_p a†_i|J⟩ = Hdm1[p, i].
 //!   The table keeps the C++'s `"ia,ip->pa"`, its transpose, the same only
 //!   where dm1 is symmetric, a state's own: [`make`] and the adjoints that
@@ -496,7 +496,7 @@ pub fn make(
 /// The intermediate `which` of the pair `inputs` and `overlap` = ⟨I|J⟩,
 /// `inputs` the pair's transition RDMs (bra I) and `n_act` its active
 /// orbitals, into `out` on `gpu`'s stream: [`make`]'s rows, a row of δ
-/// alone at `overlap` times its scale and A3's first [`A3_TRANSITION`]
+/// alone at `overlap` times its scale and A3's first `A3_TRANSITION`
 /// (the module's "A transition"). `built` holds the intermediates
 /// it reads (the module's table), each of the same pair, by name. A Dyall
 /// block is then K^(I,J) = ⟨I|μ† [H_act, ν]|J⟩. Enqueue-only.
