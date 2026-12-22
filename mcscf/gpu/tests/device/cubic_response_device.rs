@@ -526,6 +526,8 @@ impl Step<Run> for BodyS {
 /// probe's ρ.
 struct Zx {
     b: [Vec<f64>; 3],
+    /// g_s·λ^x and D_x a_r, zero at fixed weights.
+    scalars: [Vec<f64>; 2],
     zx: [Vec<f64>; 3],
     block: [Vec<f64>; 2],
     products: Vec<usize>,
@@ -579,6 +581,7 @@ impl Step<Run> for ZxS {
             b: lens.map(|len| vec![0.0; len]),
             zx: lens.map(|len| vec![0.0; len]),
             block: [(); 2].map(|()| vec![0.0; n3 * s.job.weights.len().pow(2)]),
+            scalars: [(); 2].map(|()| vec![0.0; n3 * s.job.weights.len()]),
             products: vec![0; n3],
             residuals: vec![0.0; n3],
             rho: 0.0,
@@ -645,6 +648,7 @@ impl Step<Run> for ZxS {
             b: [b_o, b_c, b_t],
             zx: [z_o, z_c, z_t],
             block: [coupling, phi],
+            scalars: [g_lambda, moved],
             products,
             residuals,
             rho,
@@ -663,6 +667,8 @@ impl Step<Run> for ZxS {
             },
             coupling,
             phi,
+            g_lambda,
+            moved,
         };
         let lambda = [&l_o[..], &l_c[..], &l_t[..]];
         *rho = response::solve(

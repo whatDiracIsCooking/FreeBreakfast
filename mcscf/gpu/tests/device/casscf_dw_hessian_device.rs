@@ -95,7 +95,7 @@ fn off(a: &[f64], b: &[f64]) -> f64 {
 /// doc's checks).
 fn each_roots_gradient_matches_the_reference(beta: f64) {
     let (_, reference) = case_of("dw_casscf_hessian.json", beta);
-    let plan = fixed_point("dw_casscf_derivatives.json", beta);
+    let plan = fixed_point("dw_casscf_derivatives.json", beta, ("cc-pvdz", None));
     let got = &plan.output(ZS).got;
     for (r, e) in got.energies.iter().enumerate() {
         let miss = (e - reference["energies"][r].as_f64().expect("an energy")).abs();

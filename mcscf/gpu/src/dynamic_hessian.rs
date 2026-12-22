@@ -28,6 +28,16 @@
 //! The mix's u = W′ᵀ a, the remaining W′ term (the curvature term joined to
 //! root I's), is the Z-vector's ([`crate::dynamic_response`]'s
 //! `Tenants::correction`), solved before any of this.
+//!
+//! 3. **The moved weights** ([`moved_weights`]): the cubic's z^x
+//!    right-hand side (`docs/casscf_cubic.md`, "Dynamic weights", eq. bdw)
+//!    moves the weights and the mix's u along each perturbation, from the
+//!    same totals dE_s/dx and D_x a_r:
+//!
+//! ```text
+//! w_s^x = Σ_t W′_st dE_t/dx
+//! u_s^x = Σ_r (D_x a_r W′_rs + a_r Σ_s′ W″_rss′ dE_s′/dx)
+//! ```
 
 use contracts::debug_requires;
 use fb_core::{eq, le};
@@ -62,6 +72,16 @@ pub struct Corrections {
     pub w_prime: Vec<f64>,
     /// H″, the W″ term.
     pub w_double_prime: Vec<f64>,
+}
+
+/// The weights and the mix's u moved along each perturbation, each
+/// `R × P` at `r + R x`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moved {
+    /// w^x, per bohr.
+    pub w_x: Vec<f64>,
+    /// u^x, per bohr.
+    pub u_x: Vec<f64>,
 }
 
 /// The coefficients the CP right-hand side ∂_x F gains on each root's
@@ -149,6 +169,52 @@ pub fn corrections(weights: DynamicWeights, roots: &Roots<'_>) -> Corrections {
     Corrections {
         w_prime,
         w_double_prime,
+    }
+}
+
+/// w^x and u^x at `weights`, from the roots' `energies` and, each `R × P`
+/// at `r + R x`, their totals dE_s/dx = E_s^(x) + g_s·λ^x (`total`), a_r =
+/// z·g_r (`a`, R of them) and D_x a_r = z·g_r^(x) + z·H_r·λ^x (`moved`).
+///
+/// ```
+/// use fb_mcscf::dynamic_hessian::moved_weights;
+/// use fb_mcscf::dynamic_weights::DynamicWeights;
+/// let dw = DynamicWeights::new(3.0).unwrap();
+/// // Two roots moving together move no weight, and with no multiplier
+/// // the mix stays put.
+/// let m = moved_weights(dw, &[-1.2, -1.0], (&[0.5, 0.5], &[0.0, 0.0], &[0.0, 0.0]));
+/// assert!(m.w_x.iter().chain(&m.u_x).all(|x| x.abs() < 1e-15));
+/// ```
+#[debug_requires(
+    le!(1, energies.len())
+        && eq!(a.len(), energies.len())
+        && eq!(total.len() % energies.len(), 0)
+        && eq!(moved.len(), total.len()),
+    "a root, a_r a root, and the totals a root a perturbation"
+)]
+#[must_use]
+pub fn moved_weights(
+    weights: DynamicWeights,
+    energies: &[f64],
+    (total, a, moved): (&[f64], &[f64], &[f64]),
+) -> Moved {
+    let r = energies.len();
+    let jacobian = weights.jacobian(energies);
+    let transposed: Vec<f64> = (0..r * r)
+        .map(|at| jacobian[at / r + r * (at % r)])
+        .collect();
+    // K_ss′ = Σ_r a_r W″_rss′.
+    let hessian = weights.hessian(energies);
+    let kst: Vec<f64> = (0..r * r)
+        .map(|st| (0..r).map(|k| a[k] * hessian[k + r * st]).sum())
+        .collect();
+    let u_x = (weighted(&transposed, r, moved).into_iter())
+        .zip(weighted(&kst, r, total))
+        .map(|(first, second)| first + second)
+        .collect();
+    Moved {
+        w_x: weighted(&jacobian, r, total),
+        u_x,
     }
 }
 

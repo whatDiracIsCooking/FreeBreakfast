@@ -17,7 +17,9 @@
 //! and mix: every root's E_s^(x) + V_nn^x and the average's right-hand
 //! sides with the W′ term; and [`CpS`] runs [`cp_response_with`] with the
 //! dynamic weights there, λ^x by the block solve's Woodbury path over the
-//! roots' z and G, each root's g_s·λ^x among its outputs.
+//! roots' z and G, each root's g_s·λ^x among its outputs; at a harness's
+//! point ([`fixed_point`]'s `harness`, the dynamic cubic's) [`cp_columns`]
+//! instead, with each root's D_x a_r.
 
 #![allow(
     clippy::disallowed_macros,
@@ -53,8 +55,8 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, DYNAMIC_TERMS,
-    FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_layout, cp_response_with,
-    stack_columns,
+    FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_columns, cp_layout,
+    cp_response_with, stack_columns,
 };
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -124,7 +126,7 @@ pub(crate) struct Shared {
     h: Vec<f64>,
     molecule: Molecule,
     /// `(n_mo, n_core, n_act)`.
-    orbitals: (usize, usize, usize),
+    pub(crate) orbitals: (usize, usize, usize),
     sets: (StringSet, StringSet),
     beta: f64,
     /// The committed C, `n_ao × n_mo` in the tree's AO order, and roots,
@@ -137,6 +139,8 @@ pub(crate) struct Shared {
     /// syevd's work at n_mo, the CI's subspace's.
     lwork: usize,
     pool: HostPool,
+    /// Whether [`CpS`] solves the CP columns alone.
+    columns_only: bool,
 }
 
 impl Shared {
@@ -146,7 +150,7 @@ impl Shared {
     fn dim(&self) -> usize {
         self.sets.0.count() * self.sets.1.count()
     }
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         let (n, nc, a) = self.orbitals;
         Pairs::new(n, nc, a).expect("the space fits").count()
     }
@@ -332,7 +336,7 @@ pub(crate) struct Got {
     pub(crate) energies: Vec<f64>,
     pub(crate) weights: Vec<f64>,
     /// G, the roots' orbital gradients g_r side by side, `count` a root.
-    gradients: Vec<f64>,
+    pub(crate) gradients: Vec<f64>,
     /// Every root's z_o (`count` a root), z_c (`dim · nroots` a root) and
     /// Θ (a rotation a pair of roots a root), at its own g_r.
     z: [Vec<f64>; 3],
@@ -754,7 +758,7 @@ pub(crate) struct Body {
     /// Every root's one-hot F^\[x\], orbital, CI and Θ rows.
     roots: [Vec<f64>; 4],
     /// z·G_s^x and E_s^(x) + V_nn^x, `nroots` a column.
-    z_g_x: Vec<f64>,
+    pub(crate) z_g_x: Vec<f64>,
     pub(crate) energy_x: Vec<f64>,
     field_connection: Vec<f64>,
     pieces: Vec<f64>,
@@ -925,7 +929,10 @@ pub(crate) struct Cp {
     pub(crate) residuals: Vec<f64>,
     /// g_s·λ^x, a root and column, the field's three past the
     /// coordinates.
-    g_lambda: Vec<f64>,
+    pub(crate) g_lambda: Vec<f64>,
+    /// With the columns alone each root's D_x a_r = z·g_r^(x) + z·H_r·λ^x,
+    /// laid out as `g_lambda`; empty otherwise.
+    pub(crate) d_a: Vec<f64>,
     pub(crate) rho: f64,
     spans: Option<CpTenants>,
 }
@@ -977,6 +984,7 @@ impl Step<Run> for CpS {
             products: vec![0; nx],
             residuals: vec![0.0; nx],
             g_lambda: vec![0.0; r * nx],
+            d_a: vec![0.0; if s.columns_only { r * nx } else { 0 }],
             rho: 0.0,
             spans: Some(spans),
         })
@@ -984,7 +992,8 @@ impl Step<Run> for CpS {
 
     /// [`cp_response_with`] at [`BODY_ROOT`] with the dynamic weights:
     /// λ^x by the block solve's Woodbury path over the roots' z and G
-    /// from [`ZS`], and each root's g_s·λ^x.
+    /// from [`ZS`], and each root's g_s·λ^x; with the columns alone
+    /// [`cp_columns`], each root's D_x a_r too.
     fn compute(
         out: &mut Cp,
         view: &View<'_, Run, Self>,
@@ -1045,6 +1054,7 @@ impl Step<Run> for CpS {
             products,
             residuals,
             g_lambda,
+            d_a,
             rho,
             spans,
         } = out;
@@ -1059,7 +1069,7 @@ impl Step<Run> for CpS {
             products,
             residuals,
             g_lambda,
-            d_a: &mut [],
+            d_a,
             rho,
             columns: stack_columns(n_atom),
         };
@@ -1071,6 +1081,9 @@ impl Step<Run> for CpS {
             });
         };
         let spans = spans.take().expect("the spans are home");
+        if s.columns_only {
+            return cp_columns(x, held, (spans, lease), &mut into);
+        }
         cp_response_with(x, held, (spans, lease), first, &mut into, None)
     }
 
@@ -1078,10 +1091,19 @@ impl Step<Run> for CpS {
 }
 
 /// The plan at the committed fixed point of `name`'s case at `beta`,
-/// budgeted and run: the orbitals from the case's `arrays.c` beside the
-/// file, n_ao × n_mo, and the roots from its `arrays.ci` there, else its
-/// inline `ci`, one root's rows after another.
-pub(crate) fn fixed_point(name: &str, beta: f64) -> Plan<Run> {
+/// budgeted and run, over the orbital set `basis` and cc-pVDZ-JKFIT: the
+/// atoms from `name`, and from its case or, given a `harness`, from that
+/// file's case at `beta` the sizes, the weights, the orbitals at
+/// `arrays.c` or `point.c` beside the file, n_ao × n_mo in the tree's AO
+/// order, and the roots at `arrays.ci` or `point.ci` there, else the
+/// case's inline `ci`, one root's rows after another. At a harness's
+/// point [`CpS`] solves the CP columns alone, each root's D_x a_r among
+/// its outputs.
+pub(crate) fn fixed_point(
+    name: &str,
+    beta: f64,
+    (basis, harness): (&str, Option<&str>),
+) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     let (file, case) = case_of(name, beta);
     let atoms = (file["atoms"].as_array().expect("atoms").iter())
@@ -1100,27 +1122,39 @@ pub(crate) fn fixed_point(name: &str, beta: f64) -> Plan<Run> {
     let molecule = Molecule::new(atoms, 0, 1);
     let place =
         |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
-    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let basis = place(fb_io::basis::resolve_basis(basis).unwrap());
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
-    let size = |key: &str| file[key].as_u64().expect("a size") as usize;
+    // The sizes and the point: the harness's case's, else the file's.
+    let (sized, case, arrays, from) = match harness {
+        Some(harness) => {
+            let (_, case) = case_of(harness, beta);
+            (case.clone(), case, "point", harness)
+        }
+        None => (file, case, "arrays", name),
+    };
+    let size = |key: &str| sized[key].as_u64().expect("a size") as usize;
     let orbitals = (size("nmo"), size("ncore"), size("ncas"));
-    // A singlet: half the active electrons of each spin.
-    let electrons = size("nelecas") / 2;
+    // A singlet: half the active electrons of each spin, given as their
+    // count or one count a spin.
+    let electrons = match sized["nelecas"].as_u64() {
+        Some(both) => both as usize / 2,
+        None => floats(&sized["nelecas"])[0] as usize,
+    };
     let sets = (
         StringSet::new(orbitals.2, electrons).unwrap(),
         StringSet::new(orbitals.2, electrons).unwrap(),
     );
     let beside = data()
-        .join(name)
+        .join(from)
         .parent()
         .expect("the file's directory")
         .to_path_buf();
     let array = |key: &str| {
-        let name = case["arrays"][key].as_str().expect("a file");
+        let name = case[arrays][key].as_str().expect("a file");
         fb_io::npy::read_npy(&beside.join(name)).expect(name).data
     };
     let c = array("c");
-    let ci: Vec<f64> = match case["arrays"].get("ci") {
+    let ci: Vec<f64> = match case[arrays].get("ci") {
         Some(_) => array("ci"),
         None => (case["ci"].as_array().expect("roots").iter())
             .flat_map(rows)
@@ -1177,6 +1211,7 @@ pub(crate) fn fixed_point(name: &str, beta: f64) -> Plan<Run> {
             weights: floats(&case["weights"]),
             lwork,
             pool: HostPool::new(2).unwrap(),
+            columns_only: harness.is_some(),
         },
         eri: Slot::new(),
         z: Slot::new(),

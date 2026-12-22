@@ -69,7 +69,7 @@ fn skew_formaldehyde_sa3_at_beta_3_each_roots_derivative_is_the_energies_differe
         return;
     }
     let (file, reference) = case_of(REFERENCE, BETA);
-    let plan = fixed_point(FIXED_POINT, BETA);
+    let plan = fixed_point(FIXED_POINT, BETA, ("cc-pvdz", None));
     let got = &plan.output(ZS).got;
     for (r, e) in got.energies.iter().enumerate() {
         let miss = (e - reference["casscf_energies"][r].as_f64().expect("an energy")).abs();
