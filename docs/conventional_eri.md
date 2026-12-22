@@ -160,7 +160,7 @@ y[start..end] += Q x[start..end]         symv over Q's lower half (symm)
 - **Each GPU passes over its own rows**, the resident ones where they lie
   and the rest streamed through its ring from the host slab, into a whole
   `n_pp` fragment of each `y`.
-- **The vectors cross from gpu0** as a J/K pass's densities do, and the
+- **The vectors cross from gpu0** as a J/K call's densities do, and the
   fragments are summed onto gpu0 by `fb_core_gpu::device::reduce`, none
   on one GPU and a host sum for logical GPUs sharing a card
   ([`programming_model.md`](programming_model.md), "The EriManager").

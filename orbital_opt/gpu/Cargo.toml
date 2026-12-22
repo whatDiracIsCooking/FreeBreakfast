@@ -1,6 +1,6 @@
 [package]
 name = "fb-orbital-opt"
-description = "orbital_opt/gpu: the orbitals' optimisation on gpu0, geometric direct minimisation's rotation, pseudo-canonical frame, L-BFGS history and line search, the trust-region augmented Hessian, the instability follow's Davidson, and the `[scf] algorithm` that selects them; under the SCF's loop, which it knows nothing of, and over no J/K pass"
+description = "orbital_opt/gpu: the orbitals' optimisation on gpu0, geometric direct minimisation's rotation, pseudo-canonical frame, L-BFGS history and line search, the trust-region augmented Hessian, the instability follow's Davidson, and the `[scf] algorithm` that selects them; under the SCF's loop, which it knows nothing of, and over no J/K call"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -341,7 +341,7 @@ load.
   matrix product from C on gpu0 by the routine the loop uses; the ERI's
   fp32 copy, recast from `b.npy`; and the cheap work the ERI's build did
   beside B, the metric's factor on each GPU and the gather weights. The
-  first J/K pass fills the resident rows as after a build with B on disk,
+  first J/K call fills the resident rows as after a build with B on disk,
   every column from the slab, on any GPU count ("B's layout"). The
   conventional slabs need nothing rebuilt: the load uploads each GPU's
   resident rows from the slabs it read ("The conventional slabs'

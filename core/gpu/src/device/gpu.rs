@@ -282,7 +282,7 @@ impl GpuResources {
         &self.stream
     }
 
-    /// Run [`Self::syrk`]'s `f64` products, K's in a J/K pass, emulated
+    /// Run [`Self::syrk`]'s `f64` products, K's in a J/K call, emulated
     /// on the integer tensor cores with at most `bits` mantissa bits (53
     /// is fp64's own), or native again at 0. Each such syrk runs as a
     /// gemm, since the library emulates no syrk, with emulation switched

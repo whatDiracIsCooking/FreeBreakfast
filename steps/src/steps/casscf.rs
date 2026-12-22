@@ -102,7 +102,7 @@ pub struct CasscfOutput {
     rdm1: HeapBuf<f64>,
     energy: f64,
     gradient_norm: f64,
-    /// The macro iterations, the Hessian's products and the J/K passes.
+    /// The macro iterations, the Hessian's products and the J/K calls.
     counts: (usize, usize, usize),
     sets: (StringSet, StringSet),
     /// The restricted space's spec, and its space and extended space over

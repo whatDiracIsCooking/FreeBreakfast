@@ -19,7 +19,7 @@ The runs, in order:
   plan fits the card).
 - `reference`: the SCF from SAD at the commutator tolerance below, with the
   run's `sync_stages` on, so its turn's `contract` stage is the device's
-  time: the fp64 J/K pass's time, its rate by the turn's flop count, and
+  time: the fp64 J/K call's time, its rate by the turn's flop count, and
   the unit of the turn equivalents.
 - `rate32`: the same with `[eri] fp32_copy`: its fp32 turns' `contract`
   gives the fp32 rate (the fp64 turns' share taken out at the reference's

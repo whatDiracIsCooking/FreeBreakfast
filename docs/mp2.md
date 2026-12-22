@@ -40,7 +40,7 @@ nothing here offers.
   leaves `B_ia` in a host slab, element `(Q, a, i)` at
   `Q + n_aux (a + n_vir i)`: each occupied orbital's `n_aux × n_vir`
   matrix is one contiguous run, so a block of occupied orbitals is one
-  slice. It walks B as a J/K pass does, on every GPU, the resident rows
+  slice. It walks B as a J/K call does, on every GPU, the resident rows
   where they lie and the rest streamed, an aux batch at a time.
 - **The pair phase.** `fb-mp2`'s `PairPhase` walks the block pairs
   `I ≥ J` of the active occupied orbitals. One gemm an off-diagonal

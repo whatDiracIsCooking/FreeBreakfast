@@ -166,7 +166,7 @@ pub struct Options {
 /// joined back ahead of the work that reads them. The whole stacks, B and
 /// U are on the host heap; a batch of them is on the device
 /// (`docs/memory.md`, "Batched only"). Every GPU of the run takes its
-/// share of B's rows in the derivative J/K and each J/K pass
+/// share of B's rows in the derivative J/K and each J/K call
 /// (`docs/hessian.md`, "Every GPU"); the rest is gpu0's.
 ///
 /// **What it is handed.** `spans`, carved from `scratch` once; the
@@ -187,7 +187,7 @@ pub struct Options {
 /// caller holds the manager's lock and every GPU's.
 ///
 /// Returns the most sweeps a block's CPHF took, the most of them fp32,
-/// the J/K passes the run made, the products M's solves took
+/// the J/K calls the run made, the products M's solves took
 /// ([`System::products`](crate::System::products)), and, given `inner`,
 /// what the inner-outer solves did, summed over the blocks (the most
 /// outer sweeps a block); all zero otherwise.

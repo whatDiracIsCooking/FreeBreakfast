@@ -65,7 +65,7 @@
 //!
 //! 1. **The gaps** E_s − E_r of the rotating pairs, the rotation rows'
 //!    diagonal, from one [`RelaxedHessian::apply_coupled`] at Θ = 1 and
-//!    x_o, x_c zero, which makes no J/K pass; none when no pair rotates.
+//!    x_o, x_c zero, which makes no J/K call; none when no pair rotates.
 //! 2. **The probe column** (`cpp-final:src/hessian`, "A singular
 //!    H̃"): H̃ u = −s for a fixed unit s over the pairs (splitmix64 from
 //!    seed 978) with no CI part, by the columns' `pcg` from zero to its
@@ -85,9 +85,9 @@
 //!    after it are what they are without it.
 //! 3. **The columns in batches** of the layout's k, the last one shorter.
 //!    w by [`RelaxedHessian::respond`], the coupled product's CI rows at
-//!    x_o = 0 solved with no J/K pass, to half `tolerance` (skipped for a
+//!    x_o = 0 solved with no J/K call, to half `tolerance` (skipped for a
 //!    batch with no CI rows); H_oc (w + Θ^w) by one coupled product at
-//!    x_o = 0, with no J/K pass (its orbital half is zero); then `pcg` on H̃'s block product, preconditioned by
+//!    x_o = 0, with no J/K call (its orbital half is zero); then `pcg` on H̃'s block product, preconditioned by
 //!    `1 / diag(H)` as the single solve is, to half `tolerance` per
 //!    column, each column's products counted and at the relaxed stop
 //!    ("Inexact products") within the bound; λ_c and Θ off the last
@@ -1215,7 +1215,7 @@ impl BlockTenants<'_> {
                 }
 
                 // w = −(H₀ − E_r)⁻¹ P y_r: the coupled product's CI rows at
-                // x_o = 0 solved for −y, with no J/K pass.
+                // x_o = 0 solved for −y, with no J/K call.
                 let any_ci = pass > 0 || rhs.1[start * l..][..lk].iter().any(|v| *v != 0.0);
                 if any_ci {
                     relaxed.respond(

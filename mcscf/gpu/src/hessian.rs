@@ -37,7 +37,7 @@
 //! κ[core, rot] C_rotᵀ` and `D₄ = C_act γ κ[act, :] Cᵀ`, each plus its
 //! transpose, are `update_jk_in_ah`'s transition densities.
 //!
-//! **Two J/K passes a column, each density at its own rank.** The
+//! **Two J/K calls a column, each density at its own rank.** The
 //! core–virtual block of H holds `(ai|bj)`-type integrals over two core
 //! and two non-active indices, which no ppaa or papa carries, so a product
 //! with a core takes the J and K of D₃ and of D₄. Each is
@@ -83,7 +83,7 @@
 //! core row, does not leave zero, at p = n_core + t and q = n_core + u:
 //! `−2 γ_tu F^I_pq − H_act[(p, u), (q, t)] − H_act[(q, t), (p, u)]` beside
 //! the terms of the pairs with one active orbital, and no `jkcaa`, the
-//! J/K passes' term. `gen_g_hop`'s `h_diag` has not those (it leaves the
+//! J/K calls' term. `gen_g_hop`'s `h_diag` has not those (it leaves the
 //! `H_act` ones commented out and adds `jkcaa`), so over these pairs it is
 //! not H's diagonal, and the reference's is ([`host_len_with_subspaces`]'s
 //! read brings F^I's active block and those `H_act` elements down too).
@@ -227,7 +227,7 @@ fn crossing_len(a: usize, crossing: bool) -> usize {
 
 /// The orbital Hessian at fixed CI at one point (the module's doc), and
 /// its product as a [`LinearOperator`] of order [`Pairs::count`]: each
-/// column two [`EriManager::build_jk`] passes of a density each when
+/// column two [`EriManager::build_jk`] calls of a density each when
 /// there is a core, with the GPU guards and the manager's in the `held`
 /// the solver
 /// hands it, and everything else on gpu0's stream.
@@ -259,7 +259,7 @@ impl<'a> Hessian<'a> {
     /// papa are read here and not kept; `fock` is [`fock::build`](crate::fock::build)'s at the
     /// same point, which the products read, as they read `c` and `gamma`.
     ///
-    /// Each J/K pass, here and in every product, is the manager's over
+    /// Each J/K call, here and in every product, is the manager's over
     /// every GPU, as for [`EriManager::build_jk`]: the manager made at a
     /// `least` holding
     /// `EriManager::jk_least(dims, (Some(n_occ), 1), (2, ring))`, a pass of
@@ -674,9 +674,9 @@ impl<'a> Hessian<'a> {
     }
 
     /// The same H with its products over a block of columns: each run of
-    /// at most k columns of a product two [`EriManager::build_jk`] passes
+    /// at most k columns of a product two [`EriManager::build_jk`] calls
     /// of their k densities each, k the columns `block` holds
-    /// ([`Block::new`]), in place of two passes a column. The manager is
+    /// ([`Block::new`]), in place of two calls a column. The manager is
     /// then the one made at a `least` holding
     /// `EriManager::jk_least(dims, (Some(n_occ), 1), (2 k, ring))`, which
     /// holds each of the two. A product of one column stays the column's
@@ -695,7 +695,7 @@ impl<'a> Hessian<'a> {
         Hessian { block, ..self }
     }
 
-    /// `y = H x` for one packed column (the module's table), its J/K pass
+    /// `y = H x` for one packed column (the module's table), its J/K call
     /// its own.
     fn product(
         &mut self,
@@ -815,7 +815,7 @@ impl<'a> Hessian<'a> {
 }
 
 impl LinearOperator for Hessian<'_> {
-    /// `output = H input`: a column alone its own J/K pass of two densities
+    /// `output = H input`: a column alone its own J/K call of two densities
     /// when there is a core; a block of more, with [`Hessian::block`]'s
     /// scratch, one pass a run of at most k columns, and without it a pass
     /// a column. There is no fp32 product.
@@ -935,7 +935,7 @@ impl<'p> Point<'p> {
         }
     }
 
-    /// A column's product up to its J/K pass: κ of `x` into `kappa`, every
+    /// A column's product up to its J/K call: κ of `x` into `kappa`, every
     /// term of X₂ the pass does not take into `x2`, and with a core the
     /// pass's left factors L₃ and L′ into `l3` and `lp`; `w` and `t` the
     /// gemms' scratch, T left in `t`.
@@ -1073,7 +1073,7 @@ impl<'p> Point<'p> {
         Ok(())
     }
 
-    /// A column's product past its J/K passes: with a core, the passes'
+    /// A column's product past its J/K calls: with a core, the calls'
     /// terms of G₃ and G₄ added to `x2`, `t` and `y` the gemms' scratch;
     /// then `H x = 2 (X₂ − X₂ᵀ)` packed into `out` through `kappa`'s place.
     #[allow(clippy::too_many_lines, reason = "the product, term by term")]

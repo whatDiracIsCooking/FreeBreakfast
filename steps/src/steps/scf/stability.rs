@@ -83,7 +83,7 @@ use record::{RECORD, Record, check_record, kinds, record, set_record};
 /// closed → virtual and open → virtual rotations, preconditioned by
 /// [`fb_scf::open_gaps`]' estimate, two densities a column against the
 /// alpha orbitals; its spin Fock matrices formed once from the SCF's
-/// Roothaan matrix by one J/K pass
+/// Roothaan matrix by one J/K call
 /// ([`fb_scf::OrbitalHessian::spin_fock`]), in two more `n²` of the
 /// scratch, the first two sums its own. PySCF's `stability.rohf_internal`
 /// Hessian is `2 M_RO`. An unstable one is a saddle point of ROHF. `kind
@@ -185,7 +185,7 @@ impl StabilityCheck {
         self.iterations
     }
 
-    /// The J/K passes the check made.
+    /// The J/K calls the check made.
     #[must_use]
     pub fn passes(&self) -> usize {
         self.passes
@@ -428,7 +428,7 @@ fn line(name: &str, check: &StabilityCheck) -> String {
         .collect();
     format!(
         "stability: lowest {name} orbital Hessian eigenvalues [{}] Eh, largest residual \
-         {largest:.2e}, {} Davidson iterations, {} J/K passes: {}",
+         {largest:.2e}, {} Davidson iterations, {} J/K calls: {}",
         values.join(", "),
         check.iterations,
         check.passes,

@@ -6,10 +6,10 @@
 //! follow_instability`'s Davidson for the orbital Hessian's lowest pairs
 //! ([`follow`]), with the start and block the stability check shares. The
 //! SCF's loop in `fb-scf` drives them turn by turn, with the energy, the
-//! Fock matrix and the orbitals of its own J/K pass, and hands TRAH and
+//! Fock matrix and the orbitals of its own J/K call, and hands TRAH and
 //! the follow the orbital Hessian's product as a
 //! [`LinearOperator`](fb_recipes::LinearOperator); this crate runs no J/K
-//! pass and knows nothing of the loop, the bus or a step.
+//! call and knows nothing of the loop, the bus or a step.
 //!
 //! **One crate, not a module of `fb-scf`** (`docs/testing.md`,
 //! "Selection: the workspace graph is the selection graph"): its link

@@ -39,7 +39,7 @@ their own (#3077).
   the 2-RDM is a module of it, not a crate, since it shares the kernel
   library, the `unsafe` status and the dependents.
 - **`fb-mcscf`** (`mcscf/gpu`) is the orbital side, over `fb-ci`,
-  `fb-integrals` (the active-space integrals and the J/K passes) and
+  `fb-integrals` (the active-space integrals and the J/K calls) and
   `fb-orbital-opt` (the step): the packed pairs and exp(κ) (#3057), the
   Fock matrices, the energy and the gradient (#3060), the orbital Hessian
   at fixed CI (#3063), the CI-relaxed Hessian (#3065) and the loop
@@ -117,13 +117,13 @@ spin-summed, state-averaged at the weights, in `make_rdm12`'s convention,
 
 Each macro iteration starts from the active-space integrals at the current
 C, `EriManager::active_space`: E_core (V_nn included), h_eff, (tu|vw), ppaa
-= (pq|uv) and papa = (pu|qv), on gpu0, from the manager's J/K passes over
+= (pq|uv) and papa = (pu|qv), on gpu0, from the manager's J/K calls over
 every GPU and its orbital-block transform. The CI is solved over them, γ
 and Γ taken at the weights, and then, with P_c = C_core C_coreᵀ:
 
 | Quantity | From |
 |---|---|
-| F^I = Cᵀ h C + Cᵀ (2 J[P_c] − K[P_c]) C | the manager's J/K pass of the core's factor |
+| F^I = Cᵀ h C + Cᵀ (2 J[P_c] − K[P_c]) C | the manager's J/K call of the core's factor |
 | F^A_pq = Σ_tu γ_tu [(pq\|tu) − ½ (pt\|qu)] | ppaa and papa |
 | F_pq, q core | 2 (F^I + F^A)_pq |
 | F_pt, t active | Σ_v F^I_pv γ_vt + Σ_uvw (pu\|vw) Γ_tuvw |
@@ -276,7 +276,7 @@ eigenvalue, so it descends past a saddle along the negative curvature;
 loop reaches a stationary point of the average that keeps a mirror and
 the curvature along a rotation breaking it is negative, the gradient's
 component along that rotation is zero but for rounding, so the step's
-sign along it, and the image the loop lands on, is the J/K pass's
+sign along it, and the image the loop lands on, is the J/K call's
 rounding's, which differs from run to run. Water cc-pVDZ CAS(4,4) SA-2 at
 (0.7, 0.3) over the default active space is such a case: by its third
 macro iteration the loop is at the C₂ᵥ point, |g| 1.6e-2, and from there
@@ -511,7 +511,7 @@ three roots at β = 3 (#3235) reaches one in 7 macro iterations, at weights
 (0.395, 0.305, 0.300), roots 1 and 2 4 mEh apart. TRAH's Davidson, once
 asked for 0.1 ‖g‖ = 1e-7, finds the negative mode (μ = −2.6e-3), and the
 step leaves along it. The loop then reaches a minimum 8 mEh lower in 30
-macro iterations, 254 Hx and 1808 J/K passes, roots 1 and 2 0.5 mEh apart.
+macro iterations, 254 Hx and 1808 J/K calls, roots 1 and 2 0.5 mEh apart.
 Equal weights reach their minimum in 11, 71 and 704 (RTX 3080, CUDA,
 `conv_tol_grad` 1e-8).
 

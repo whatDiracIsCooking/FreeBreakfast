@@ -144,7 +144,7 @@ mechanics are on the items' rustdoc pages, each with its figures
 ([`documentation.md`](documentation.md), "Diagrams and animations"):
 `EriManager` (what it holds, the host copy, the ERI buffer, sizing),
 `EriManager::build` (B's build and its screen) and `EriManager::build_jk`
-(a J/K pass), and the `df_eri` module doc lists every other call.
+(a J/K call), and the `df_eri` module doc lists every other call.
 
 - **It is `eri`'s `Output`.** `eri`'s `mem_budget` allocates all of it
   (`EriManager::new`), summed with every other `Output` for the whole

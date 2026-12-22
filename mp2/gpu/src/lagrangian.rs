@@ -3,7 +3,7 @@
 //! [`Lagrangian`], its tenants of the caller's step scratch on gpu0 and
 //! the one function that forms it from Γ, the unrelaxed density's two
 //! blocks and the SCF's orbitals, by the manager's two passes and one J/K
-//! pass. Written from the safe wrappers alone.
+//! call. Written from the safe wrappers alone.
 
 #![forbid(unsafe_code)]
 

@@ -1,7 +1,7 @@
 //! The `ccsd_response` step (`docs/ccsd_gradient.md`, "The Z-vector",
 //! "The relaxed densities and W", "Steps"): the DF-CCSD gradient's orbital
 //! relaxation after `ccsd_density`, solved as `mp2_response` solves its
-//! own: the CPHF's system (`Cphf`) at one column on gpu0, one J/K pass
+//! own: the CPHF's system (`Cphf`) at one column on gpu0, one J/K call
 //! over the frozen-active block before it and one over z's block after,
 //! then `fb_mp2::relaxed_densities` over `fb_cc::ccsd::relaxation`'s
 //! parts, and Γ3z on the host.
@@ -181,9 +181,9 @@ impl Step<MainBus> for CcsdResponseStep {
     }
 
     /// P⁰ and X⁰ on the host ([`without_z`]); on gpu0 `G(D^x)` by one J/K
-    /// pass, the left factor `C_frz x` against C_occ, and ℓ from it;
+    /// call, the left factor `C_frz x` against C_occ, and ℓ from it;
     /// `M z = ℓ` from zero through the CPHF's system (`Cphf`), to
-    /// `[ccsd_response] tolerance` within 100 sweeps; one J/K pass over z's
+    /// `[ccsd_response] tolerance` within 100 sweeps; one J/K call over z's
     /// block, the left factor `C_vir z`; then [`relaxed_densities`] with no
     /// read between, z, D_rel,AO and W read once after the last enqueue;
     /// D_rel and Γ3_rel on the host (`record::relax`).
@@ -276,7 +276,7 @@ impl Step<MainBus> for CcsdResponseStep {
             held.gpu(GPU0).stream().zero(&mut g_x)?;
         }
         stage.end([held.gpu(GPU0).stream()])?;
-        // The Z-vector's sweeps, each a J/K pass of the manager's.
+        // The Z-vector's sweeps, each a J/K call of the manager's.
         let stage = scope!("solve");
         let fp32 = shared.options::<EriStep>().fp32_copy;
         (out.sweeps, out.fp32_sweeps) = system.solve(
@@ -289,7 +289,7 @@ impl Step<MainBus> for CcsdResponseStep {
             std::slice::from_mut(&mut out.residual),
         )?;
         stage.end([held.gpu(GPU0).stream()])?;
-        // z's block's J/K pass, D_rel,AO and W, read once at the end.
+        // z's block's J/K call, D_rel,AO and W, read once at the end.
         let stage = scope!("assembly");
         let gpu = held.gpu(GPU0);
         gpu.gemm(

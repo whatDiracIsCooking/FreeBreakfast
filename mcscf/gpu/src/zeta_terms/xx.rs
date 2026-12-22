@@ -82,7 +82,7 @@ use crate::{OP_N, OP_T, home};
 
 /// The GPU the share runs on past the manager's passes.
 const GPU0: usize = 0;
-/// The ring a J/K pass is sized at for [`least`]: the deeper of the two a
+/// The ring a J/K call is sized at for [`least`]: the deeper of the two a
 /// manager takes, so the least holds either.
 const RING: usize = 2;
 

@@ -1,6 +1,6 @@
 //! The SCF's loop on the GPUs: RHF, and ROHF at `n_alpha > n_beta`, with
 //! Pulay DIIS on the Fock matrix (EDIIS blended in with
-//! [`Accelerator::EdiisCdiis`]), over a J/K pass its caller hands it, its
+//! [`Accelerator::EdiisCdiis`]), over a J/K call its caller hands it, its
 //! eigensolve and everything else on gpu0's stream. The `scf` step of
 //! `fb-steps` is a thin wrapper over it, as `core_hamiltonian` is over
 //! `fb-integrals-host` (`docs/programming_model.md`, "The MainBus and its
@@ -14,7 +14,7 @@
 //! it leaves; an open shell's published Fock matrix), the guards of the
 //! run's GPUs ([`Held`](fb_core_gpu::flow::Held)), the step's scratch
 //! ([`Lease`](fb_core_gpu::budget::Lease)), the [`Options`], where the
-//! loop starts ([`Start`]), and the J/K pass as a function: its densities,
+//! loop starts ([`Start`]), and the J/K call as a function: its densities,
 //! whether fp32, the sums to fill and the pass's stage times, the same
 //! call in either ERI mode (`EriManager::build_jk` or
 //! `ConventionalManager::build_jk`, which the caller picks). What it
@@ -50,7 +50,7 @@
 //! on, so its time is the device's; without it the loop adds no sync.
 //!
 //! **K from a factor, every pass.** Every Roothaan step leaves the
-//! orbitals C of its `D = 2 C Cᵀ`, so every J/K pass is given C's occupied
+//! orbitals C of its `D = 2 C Cᵀ`, so every J/K call is given C's occupied
 //! columns but a fresh run's first, whose D is the guess. That one is given
 //! the guess's factor: `D = U diag(w) Uᵀ` by syevd on gpu0, and
 //! `Y = U diag((w/2)^(1/2))` over the eigenvalues above 1e-12 (`GUESS_FLOOR`) of
@@ -64,9 +64,9 @@
 //! still `tr(D (H + F))/2` of the guess's D.
 //!
 //! **An open shell** (`n_alpha > n_beta`, ROHF) changes the iteration's
-//! J/K pass, F and its energy, and the density, and its published
+//! J/K call, F and its energy, and the density, and its published
 //! orbitals' open block; the module `open` has its equations. Its
-//! J/K pass is given C's first `n_alpha` and first `n_beta` columns at
+//! J/K call is given C's first `n_alpha` and first `n_beta` columns at
 //! once, F is the Roothaan effective Fock matrix of the two spin Fock
 //! matrices, and the residual, the DIIS step and the Roothaan step are the
 //! closed shell's on it. Seeded from orbitals (`[guess] type =
@@ -141,7 +141,7 @@
 //!
 //! **The orbital Hessian, and a Davidson over it.** Beside the loop, the
 //! closed shell's orbital Hessian M at converged orbitals, applied to a
-//! block of `n_vir × n_occ` columns by one J/K pass over their left
+//! block of `n_vir × n_occ` columns by one J/K call over their left
 //! factors ([`OrbitalHessian`], the pass a function of the same shape as
 //! the loop's), and a block Davidson for the lowest eigenpairs of any
 //! symmetric operator given as a function, preconditioned by a device
@@ -164,7 +164,7 @@
 //!
 //! **The CPHF's system over it**, `M U = B` on gpu0 ([`Cphf`], RHF's
 //! model of [`LinearOperator`](fb_recipes::LinearOperator)): M's product
-//! the fitted J/K pass of the manager it is handed, or the MO store's or
+//! the fitted J/K call of the manager it is handed, or the MO store's or
 //! the explicit triangle's ([`Product`]), preconditioned by
 //! `(ε_a − ε_i)⁻¹` and solved by `fb_recipes::pcg`, its scratch a step's;
 //! `fb-steps`' `hessian_response` and Z-vector equations solve through it.
@@ -178,7 +178,7 @@
 //! geometric direct minimisation ([`fb_orbital_opt::gdm`]) to convergence, never
 //! back; `"gdm"` switches after the first turn, the guess's Roothaan step.
 //! A GDM turn rotates the reference orbitals, `C = C_ref exp(K)` in the
-//! occupied-virtual rotation κ, and runs one J/K pass at C: F, its energy
+//! occupied-virtual rotation κ, and runs one J/K call at C: F, its energy
 //! and residual as a DIIS turn's, then F's occupied and virtual blocks
 //! diagonalised, which give the gradient `4 F_ai` and the L-BFGS initial
 //! inverse Hessian `1 / 4(ε_a − ε_i)` of the pseudo-canonical orbitals.
@@ -198,18 +198,18 @@
 //! Fock build, finds
 //! the lowest eigenpair of the augmented Hessian `[[0, fᵀ], [f, M]]`,
 //! `f = F_ai` and M the [`OrbitalHessian`] there, by the [`Davidson`]
-//! (each product one J/K pass; its tolerance a tenth of the turn's
+//! (each product one J/K call; its tolerance a tenth of the turn's
 //! `‖e‖`, at most 16 products), preconditioned by the gaps' floored
 //! inverse `(ε_a − ε_i)⁻¹`, formed here on gpu0, and takes the step it
 //! gives, scaled into the trust radius, by GDM's exact rotation: one J/K
-//! pass a trial. A trial whose energy rises above the reference's by more
+//! call a trial. A trial whose energy rises above the reference's by more
 //! than the pass's rounding is rejected and the same step shortened; an
 //! accepted one sets the radius by the ratio of the actual to the model's
 //! energy change, `4 q` of TRAH's model q, unless `4 q` is within the
 //! pass's rounding, where the ratio is noise and the radius stays,
 //! and is the next reference. The convergence tests are the loop's, and the
 //! converged orbitals are published as GDM's. Its macro-iterations are
-//! kept in [`Outcome::macro_iterations`], and every run's J/K passes in
+//! kept in [`Outcome::macro_iterations`], and every run's J/K calls in
 //! [`Outcome::jk_passes`]. fp64, RHF only; its tenants, GDM's and the
 //! augmented Davidson's, are in the [`layout()`] only with the option on.
 //!
@@ -220,7 +220,7 @@
 //! check does ([`Follow`] has its settings, `[scf.stability]`'s). A lowest
 //! eigenvalue λ below `−tolerance` is a rotation that lowers the energy:
 //! the orbitals are rotated along its eigenvector x by GDM's exact
-//! rotation, `C = C_conv exp(t K(x))`, one J/K pass a trial, and the
+//! rotation, `C = C_conv exp(t K(x))`, one J/K call a trial, and the
 //! line search is GDM's backtracking on `½ tr D (H + F)` in `u = t²`, the
 //! variable in which the energy along x is a quadratic at a stationary
 //! point, `E(u) ≈ E₀ + 2λu` (the energy's Hessian in κ is `4M`), from `t`
@@ -293,7 +293,7 @@ pub use orbital_hessian::OrbitalHessian;
 pub use orthogonalizer::{EIGENVALUE_FLOOR, Orthogonalizer};
 pub use roothaan::closed_density;
 
-/// The GPU the loop runs on, but for its J/K passes: the privileged one.
+/// The GPU the loop runs on, but for its J/K calls: the privileged one.
 const GPU0: usize = 0;
 
 /// BLAS's untransposed operand.

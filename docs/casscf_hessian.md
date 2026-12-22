@@ -31,7 +31,7 @@ pairs, Z-vector and dynamic weights' correction it takes as written.
 | Which ERI | The SCF's `EriManager` and its aux set alone, as the energy's and the gradient's; no new kernel | The correlated methods' rule ([`casscf.md`](casscf.md), "The decisions") |
 | The explicit two-electron pass | `EriManager::hessian` over **the gradient's store and Coulomb pairs**: `n_occ × n_occ` state-specific, `n_occ × n_mo` once z_o widens it ("The explicit part") | E_xy is the gradient's functional differentiated once more at fixed parameters: the second-derivative integrals see the same Γ and W_PQ the gradient's pass sees, so the store, its partner and the pairs carry over unchanged (the prototype holds the two against the dense Γ^AO form, "What the equations were checked against") |
 | The fit's cross term | The J pairs and the core-exchange sides as `HessianInto::cross`, the active-Γ term Σ Γ_tuvw r^x_tu·r^y_vw a Gram matrix of `transform_derivative`'s active block, all in the fit's whole-response gauge r^x | [`mp2_hessian.md`](mp2_hessian.md), "The decisions": in r^x every part is of the Hessian's size; the active block is `n_aux n_act²` a coordinate, which no `cross` side's `n_occ × k` shape fits without a Γ-weighted partner of `n_act⁴` |
-| The first-order MO quantities | F^[x], h_eff^x and (tu\|vw)^x from `jk_derivative` at the core's and the active density's two factors and `transform_derivative` over (C, C_act), the last two on one walk of the derivative three-centre blocks (`jk_derivative_and_transform`), a run of atoms at a time, in r^x; I^x's connection part, the one-index transform by τ^x, from ppaa and papa on the host and, for F̃^x's columns, one `build_jk` pass a coordinate of the two τ densities against C_occ, the orbital Hessian product's pass | Every CP right-hand side and every L_xλ term is a contraction of these with the zeroth-order RDMs; nothing past them is formed. F̃^x's core columns hold (pi\|rj)-type integrals over two general indices, which no ppaa or papa carries |
+| The first-order MO quantities | F^[x], h_eff^x and (tu\|vw)^x from `jk_derivative` at the core's and the active density's two factors and `transform_derivative` over (C, C_act), the last two on one walk of the derivative three-centre blocks (`jk_derivative_and_transform`), a run of atoms at a time, in r^x; I^x's connection part, the one-index transform by τ^x, from ppaa and papa on the host and, for F̃^x's columns, one `build_jk` call a coordinate of the two τ densities against C_occ, the orbital Hessian product's call | Every CP right-hand side and every L_xλ term is a contraction of these with the zeroth-order RDMs; nothing past them is formed. F̃^x's core columns hold (pi\|rj)-type integrals over two general indices, which no ppaa or papa carries |
 | Root rotations | Per pair: a pair whose weights differ past 1e-8 of the larger (#3083's `rotating_pairs`) carries Θ in z and λ^x; a pair whose weights agree is eliminated, 2 ℋ^x_Is ℋ^y_Is / (E_I − E_s) | At equal weights E_SA is invariant to the pair's rotation and Θ is no parameter; at unequal ones it is, with curvature 2 (w_r − w_s)(E_s − E_r). The C++ tree handled all-equal and all-unequal weights only; per pair covers the mixed case with no third path ("Root rotations") |
 | Dynamic weights | The fixed-weight machinery at the mix v = e_I + u plus rank-`nroots` corrections from per-root contractions and W′ and W″; the CP operator A + G W′ Gᵀ inverted by Woodbury from the per-root Y_r | The weights' response is rank `nroots`, as in the gradient: the operator is never formed, and every correction is a product of per-root quantities the fixed-weight pieces give at one-hot weights ("Dynamic weights") |
 | Where it runs | The CI, the CP solve and the third derivative on gpu0 in fp64; every J/K and derivative pass through the manager over every GPU; the one-electron terms and the assembly on the host | As the gradient's: a result is the same on any GPU count by construction |
@@ -415,7 +415,7 @@ F^[F] = h^F D, the right-hand sides (the orbital rows 2 (F(I^F) − F(I^F)ᵀ),
 the CI rows 2 w_r Q H(I^F) c_r, the Θ rows 2 (w_r − w_s) H_rs(I^F)) and each
 root's E_r^(F) = ⟨c_r|H(I^F)|c_r⟩, minus its electrons' dipole: the
 `derivative` module's formulas at `h1 = h^F` with every two-electron and
-τ term zero, no `jk_derivative`, `transform_derivative` or `build_jk` pass
+τ term zero, no `jk_derivative`, `transform_derivative` or `build_jk` call
 run for it.
 
 **The field is the second slot**, as in the DF-MP2 Hessian
@@ -547,9 +547,9 @@ by `casscf_hessian_response` ("Root rotations").
 `casscf_hessian_response` solves the CP
 columns in batches, the widest whose scratch is within `[eri]
 mem_per_gpu` (unset, the manager's default), as the derivative's runs
-are, and whose block's J/K pass the same limit holds in the ERI buffer;
+are, and whose block's J/K call the same limit holds in the ERI buffer;
 every column at once on the water. A product of H̃ over a block of k
-columns makes two J/K passes of k densities each
+columns makes two J/K calls of k densities each
 (`fb_mcscf::hessian::Hessian::block`), each within the pass the step
 demands of the `eri` step at its batch, and H's diagonal one pass a run
 of core orbitals. Its response is `G^x_o · λ^y_o +

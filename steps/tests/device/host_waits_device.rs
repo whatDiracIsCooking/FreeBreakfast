@@ -5,7 +5,7 @@
 //! The SCF loop's count, its `loop` scope's, is exact, by its sites, and
 //! without `sync_stages` (the default) its stages add none: each iteration makes one
 //! turn read (its energy, residual and two flags, three copies) and one
-//! J/K pass, whose ring waits on each GPU once per aux batch that made a
+//! J/K call, whose ring waits on each GPU once per aux batch that made a
 //! copy: a streamed batch's rows, every batch's on the pass that fills
 //! the resident rows, and each ring buffer's gather tables at its first
 //! batch, joined with its rows when it has them; on several GPUs the pass also
@@ -26,7 +26,7 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{EriStep, MainBus, ScfStep, run};
 
 /// Each read of several copies is one host wait: water on one GPU with
-/// its J/K passes in several aux batches through a ring of two, then on
+/// its J/K calls in several aux batches through a ring of two, then on
 /// two GPUs of the card with one aux batch each.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

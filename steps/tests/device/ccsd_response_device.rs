@@ -183,7 +183,7 @@ fn water_with_all_electrons_matches_the_dense_relaxation() {
 }
 
 /// Water in cc-pVDZ, oxygen's 1s frozen: the frozen-active block's J/K
-/// pass in ℓ.
+/// call in ℓ.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_its_core_frozen_matches_the_dense_relaxation() {

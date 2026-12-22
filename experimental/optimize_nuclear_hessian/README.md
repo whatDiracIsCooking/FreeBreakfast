@@ -531,7 +531,7 @@ true residuals'.
   its cost there is the fp64 finish. A finish that never reads the MO
   store would remove it. There is no fp64 copy of the triangle to read,
   so it would need an exact product cheaper than the store's: the DF
-  J/K pass in the AO basis is one candidate, unmeasured.
+  J/K call in the AO basis is one candidate, unmeasured.
 
 **What landing it would need from the crates** (none built here):
 
@@ -685,7 +685,7 @@ fp64-strong cards, for runs past the triangle's host cap. Once the solve
 is the triangle's, `df_hessian` leads.
 
 **The measured table.** gly5 in cc-pVDZ / cc-pVDZ-JKFIT, on the RTX 3080.
-A turn equivalent is "Baseline"'s fp64 J/K pass, 0.359 s.
+A turn equivalent is "Baseline"'s fp64 J/K call, 0.359 s.
 
 - **Five rows are #3187's runs:** the two finite differences and the three
   analytic rows.
@@ -909,7 +909,7 @@ or the reason none is.
   - **That is too narrow a band for a second triangle dtype, a key and a
     split operator in the solver.** Revisit only if a run that matters
     sits in it, or if an exact fp64 product cheaper than the store's
-    (the AO J/K pass, unmeasured) removes the finish.
+    (the AO J/K call, unmeasured) removes the finish.
 - **What leads once the solve is cheap: `df_hessian`, #3561.**
   - **At gly5 with the triangle:** `df_hessian` is 40.3 of 88.8 s (45 %).
     In `hessian_response`'s 41.0 s, the triangle's build is 17.8 s, the
@@ -931,7 +931,7 @@ or the reason none is.
   covers what a user would want.
 
 Checked before filing: #3027 (closed: the fp32 products landed), #3134
-(`fb-mcscf`'s J/K passes, not this Hessian), #3478 (the state average's
+(`fb-mcscf`'s J/K calls, not this Hessian), #3478 (the state average's
 `sa_terms`, unrelated), #1088 (Notay's flexible CG for inexact products,
 closed unbuilt; #3558 is the Polak-Ribière outer the probe measured),
 and no open issue on `df_hessian`, the CPHF's atom batch or the triangle's

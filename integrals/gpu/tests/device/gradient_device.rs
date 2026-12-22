@@ -11,7 +11,7 @@
 //! directories), unscreened (`schwarz_threshold = 0`) as their runs were.
 //! Each run is a plan of two steps on GPU 0, as the steps run them: one
 //! that builds the manager's B from the host's metric, and a probe that
-//! makes the guard's J/K pass and then `EriManager::gradient`, split, at
+//! makes the guard's J/K call and then `EriManager::gradient`, split, at
 //! `D = 2 C_o C_oᵀ` and `C_o`. Coulomb's term is the pass's Coulomb
 //! three-center term plus the host's `Σ Wᴶ d(P|Q)/dR`, exchange's its
 //! exchange three-center term plus `Σ Wᴷ d(P|Q)/dR`
@@ -33,7 +33,7 @@
 //! centre is derived on its own (`docs/gradient.md`, "Which centre is
 //! derived").
 //!
-//! **The staleness guard.** Before the pass, one J/K pass at the committed
+//! **The staleness guard.** Before the pass, one J/K call at the committed
 //! C builds `G = J − K/2` of D, and with the host's `H = T + V` and S,
 //! `max |F C − S C ε|`, `F = H + G`, is held under 1e-8, the generator's
 //! own check of the arrays: the SCF stopped at a commutator of 1e-10,

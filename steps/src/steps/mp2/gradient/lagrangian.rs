@@ -1,6 +1,6 @@
 //! The `mp2_lagrangian` step (`docs/mp2_gradient.md`, "Steps"): Γ against
 //! AO B in the manager's two passes, the four projections, the
-//! frozen-active block and one J/K pass over the unrelaxed density, its
+//! frozen-active block and one J/K call over the unrelaxed density, its
 //! `Output` the Z-vector's right-hand side and what the relaxed and the
 //! energy-weighted densities are formed from.
 //!
@@ -165,10 +165,10 @@ impl Step<MainBus> for Mp2LagrangianStep {
 
     /// On the heap: Γ transposed, charged whole, Λ° and Λᵛ, the four Y,
     /// P⁰'s occupied block, P⁰_AO, `G(P⁰_AO)` and ℓ. On gpu0 the scratch
-    /// of the back-transforms beside the J/K pass. The manager's lock and
+    /// of the back-transforms beside the J/K call. The manager's lock and
     /// every GPU's, as any reader of the manager; the passes' batches are
     /// tenants of the ERI buffer, which the `eri` step makes at
-    /// [`EriManager::lambda_least`], and the J/K pass's one
+    /// [`EriManager::lambda_least`], and the J/K call's one
     /// dense density is what the manager's least holds.
     ///
     /// # Errors
@@ -208,7 +208,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
         })
     }
 
-    /// [`Lagrangian::run`] over the manager's two passes and one J/K pass,
+    /// [`Lagrangian::run`] over the manager's two passes and one J/K call,
     /// and the passes' batches logged.
     ///
     /// # Errors

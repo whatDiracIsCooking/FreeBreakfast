@@ -223,10 +223,10 @@ pub struct Iteration {
     /// TRAH's micro-iterations of the step taken from here: 0 when
     /// converged or rejected.
     pub micro_iterations: usize,
-    /// The columns of H̃ applied for that step, each one J/K pass when
+    /// The columns of H̃ applied for that step, each one J/K call when
     /// there is a core.
     pub hessian_products: usize,
-    /// The manager's J/K passes in this iteration: the integrals', the
+    /// The manager's J/K calls in this iteration: the integrals', the
     /// Fock's, H's diagonal's and the products'.
     pub jk_passes: usize,
     /// Of those, the step's: H's diagonal's and the products'.
@@ -402,7 +402,7 @@ pub fn resolved(
 /// The step's cost at macro iteration `cycle`: TRAH's micro
 /// iterations and H̃'s columns, the CI response's stop and block solves, their
 /// sweeps (in all, a solve on average, and the most), the sigma vectors
-/// they and H′ took, the step's J/K passes, and the seconds.
+/// they and H′ took, the step's J/K calls, and the seconds.
 fn log_step(cycle: usize, record: &Iteration) {
     let r = record.response;
     #[allow(clippy::cast_precision_loss, reason = "counts")]
@@ -867,7 +867,7 @@ impl<'t> Tenants<'t> {
 
     /// The state-averaged CASSCF of the roots the tenants were laid out
     /// for, over the manager `manager` of `dims` and `basis` (the SCF's,
-    /// its J/K passes over every GPU, with the GPU guards and the
+    /// its J/K calls over every GPU, with the GPU guards and the
     /// manager's in `held`, as for [`EriManager::build_jk`], made at a
     /// least holding [`EriManager::active_space_least`]'s and
     /// `EriManager::jk_least(dims, (Some(n_core + n_act), 1), (2, ring))`),

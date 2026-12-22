@@ -729,7 +729,7 @@ impl Cas {
 
     /// The manager's `(device, pinned)` bytes the point takes beside
     /// `lambda_least` at every orbital: its active space's and its J/K
-    /// passes'.
+    /// calls'.
     pub fn demands<E>(s: &Shared<E>) -> (usize, usize) {
         let w = &s.water;
         let (m, a) = (w.n_mo, w.n_act);

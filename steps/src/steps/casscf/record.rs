@@ -191,7 +191,7 @@ pub(super) fn report(out: &CasscfOutput) -> Vec<String> {
     let head = format!(
         "{name}: CAS({}, {}){} over a core of {}, {na} alpha and {nb} beta active electrons; \
          E = {:.10} Eh, |g| = {:.3e}; {macro_iterations} macro iterations, {products} Hessian \
-         products, {passes} J/K passes",
+         products, {passes} J/K calls",
         na + nb,
         out.space.n_act,
         spelled(limits),

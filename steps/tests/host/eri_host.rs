@@ -596,7 +596,7 @@ fn a_byte_under_is_refused(case: (&str, &str), ring: usize, tables: &str, least:
 // The plan's other calls of the manager (the orbital-block transform, the
 // Lagrangian's passes, the fitted Coulomb vector, the fit, the MO store and
 // the explicit orbital Hessian) take fewer device bytes at their least than
-// the J/K pass at one aux row, setup's least, on water and benzene in
+// the J/K call at one aux row, setup's least, on water and benzene in
 // cc-pVDZ and water in cc-pVTZ at either ring: no limit setup accepts is
 // under theirs, and a Hessian's own atom batch is sized within the limit.
 

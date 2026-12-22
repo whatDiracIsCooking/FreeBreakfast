@@ -50,7 +50,7 @@ fn least(config: &Config, ring: usize) -> u64 {
     EriStep::least_mem_per_gpu(&bus.shared().dims, ring)
 }
 
-/// `case` on one GPU against its recorded energy, its J/K passes one per
+/// `case` on one GPU against its recorded energy, its J/K calls one per
 /// iteration (exact).
 fn against_the_record((xyz, recorded, pyscf): (&str, f64, f64)) {
     let run = converged(common::chain(xyz));
@@ -58,7 +58,7 @@ fn against_the_record((xyz, recorded, pyscf): (&str, f64, f64)) {
     assert_eq!(
         run.plan.output(EriStep).fitted().unwrap().passes(),
         iterations,
-        "{xyz}: one J/K pass per iteration"
+        "{xyz}: one J/K call per iteration"
     );
     println!(
         "{xyz}: E = {e:.12} in {iterations} iterations, |E - recorded| = {:.1e}, \
@@ -72,7 +72,7 @@ fn against_the_record((xyz, recorded, pyscf): (&str, f64, f64)) {
     );
 }
 
-/// The first J/K pass is given the guess's factor, not its D: on water,
+/// The first J/K call is given the guess's factor, not its D: on water,
 /// benzene and ethylene the factor's rank is below the AOs and at least
 /// the occupied orbitals (the SAD guess holds every electron in its
 /// atoms' occupied shells), and each converges to its recorded energy at
@@ -331,7 +331,7 @@ fn several_gpus_give_benzenes_energy_on_one() {
 /// build; [`STAGE_GAP`] a boundary is five times it. No work waits
 /// between stages: every host wait of the loop, the second GPU's
 /// included, lies in one of its children (`reduce` joins the GPUs'
-/// fragments, the J/K pass's stages end over every GPU's stream, `read`
+/// fragments, the J/K call's stages end over every GPU's stream, `read`
 /// takes the turn's one wait). So the gap is host code alone,
 /// and what else can land in it is the thread runnable but descheduled,
 /// which no wall bar bounds: on a box at a load of eight a core, one
@@ -667,7 +667,7 @@ fn a_replay_gives_waters_energy_and_allocates_nothing() {
     assert_eq!(
         run.plan.output(EriStep).fitted().unwrap().passes(),
         n_again,
-        "the replay's J/K passes, one per iteration"
+        "the replay's J/K calls, one per iteration"
     );
 }
 
@@ -735,7 +735,7 @@ fn waters_b_matches_pyscf() {
 
 /// `xyz`'s chain with `[eri] fp32_copy` and `[scf] fp32_until` at `bar`
 /// against the fp64 loop's, from the SAD start: the fp64 run has no fp32
-/// turn and one J/K pass per iteration, the loop as without the key; the
+/// turn and one J/K call per iteration, the loop as without the key; the
 /// mixed run's first `0 < k < iterations` turns are fp32, so the switch
 /// comes before convergence, and its energy is the fp64 run's within the
 /// run's own `[scf] energy_tolerance`, both converged on fp64 passes to it.
@@ -865,9 +865,9 @@ fn ediis_finds_stretched_f2s_lower_solution() {
 /// default loop's energy within `energy_tolerance` (the loops' two
 /// stationary points are one, each converged to it), and every accepted
 /// GDM turn's energy, and the converged one's, is at most its reference's
-/// plus the J/K pass's rounding: `√N ε |E|` over the `N = n_ao²` terms of
+/// plus the J/K call's rounding: `√N ε |E|` over the `N = n_ao²` terms of
 /// `tr D (H + F)`, `n_ao ε |E|`, 4e-13 Eh for water and 6e-12 Eh for
-/// benzene. A GDM turn is one J/K pass, so the passes are the iterations.
+/// benzene. A GDM turn is one J/K call, so the calls are the iterations.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): water's and benzene's loops under
 /// two accelerators;
@@ -903,7 +903,7 @@ fn gdm_converges_to_the_default_loops_energy() {
             assert_eq!(
                 run.plan.output(EriStep).fitted().unwrap().passes(),
                 n,
-                "{xyz}: one J/K pass per iteration"
+                "{xyz}: one J/K call per iteration"
             );
             assert!(scf.gdm_iterations() > 0, "{xyz}: GDM turns");
             assert!((e - e0).abs() < tolerance, "{xyz}: {e} against {e0}");
@@ -918,7 +918,7 @@ fn gdm_converges_to_the_default_loops_energy() {
 
 /// The cases GDM is for, under `"diis+gdm"` from SAD: ethylene at its
 /// MECI geometry and F2 stretched to 3.0 Å both converge; the turns, J/K
-/// passes and energies are printed (no bar on which F2 solution).
+/// calls and energies are printed (no bar on which F2 solution).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
@@ -930,7 +930,7 @@ fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
         let scf = run.plan.output(ScfStep);
         let passes = run.plan.output(EriStep).fitted().unwrap().passes();
         println!(
-            "{xyz}, diis+gdm: E = {e:.10} in {n} iterations ({} GDM), {passes} J/K passes",
+            "{xyz}, diis+gdm: E = {e:.10} in {n} iterations ({} GDM), {passes} J/K calls",
             scf.gdm_iterations()
         );
         assert!(scf.converged() && scf.gdm_iterations() > 0, "{xyz}");
@@ -940,10 +940,10 @@ fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
 /// `"trah"` and `"diis+trah"` from SAD: water and benzene converge to the
 /// default loop's energy within `energy_tolerance` (one stationary point,
 /// each loop converged to it), every accepted TRAH step's energy, and the
-/// converged one's, is at most its reference's plus the J/K pass's
+/// converged one's, is at most its reference's plus the J/K call's
 /// rounding, `n_ao ε |E|` (GDM's bar, 4e-13 Eh for water and 6e-12 Eh for
 /// benzene), and the passes the step counts are the ERI step's (exact).
-/// The macro-iterations and J/K passes are printed beside the default's.
+/// The macro-iterations and J/K calls are printed beside the default's.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): water's and benzene's loops under
 /// two accelerators; `trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2`
@@ -970,7 +970,7 @@ fn trah_converges_to_the_default_loops_energy() {
             let bar = n_ao as f64 * f64::EPSILON * e.abs();
             println!(
                 "{xyz}, {algorithm:?}: E = {e:.12} in {n} iterations, {} macro-iterations, {} \
-                 J/K passes, against the default's {n0}; |E - default| = {:.1e}; largest rise \
+                 J/K calls, against the default's {n0}; |E - default| = {:.1e}; largest rise \
                  {:.1e} against {bar:.1e}",
                 scf.macro_iterations(),
                 scf.jk_passes(),
@@ -1000,7 +1000,7 @@ fn trah_converges_to_the_default_loops_energy() {
 /// at the result finds no eigenvalue of the orbital Hessian below
 /// `−[scf.stability] tolerance`: TRAH reaches a minimum, where the default
 /// loop's F2 is a saddle point (`stability_device.rs`). The energies,
-/// macro-iterations, J/K passes and lowest eigenvalues are printed.
+/// macro-iterations, J/K calls and lowest eigenvalues are printed.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2() {
@@ -1015,7 +1015,7 @@ fn trah_reaches_a_minimum_at_meci_ethylene_and_stretched_f2() {
         let n_ao = run.plan.bus().shared().dims.n_ao;
         let bar = n_ao as f64 * f64::EPSILON * e.abs();
         println!(
-            "{xyz}, trah: E = {e:.10} in {n} iterations, {} macro-iterations, {} J/K passes; \
+            "{xyz}, trah: E = {e:.10} in {n} iterations, {} macro-iterations, {} J/K calls; \
              largest rise {:.1e} against {bar:.1e}; lowest eigenvalues {:?}",
             scf.macro_iterations(),
             scf.jk_passes(),

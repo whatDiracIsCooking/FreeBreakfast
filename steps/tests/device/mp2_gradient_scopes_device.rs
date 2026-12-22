@@ -4,7 +4,7 @@
 //! SCF loaded from the `h2o_skew_ccpvdz` run directory. Each gradient step
 //! that runs on the device or on the host's pools leaves its phases in
 //! order in `timing.json`'s rows, each closed once on the step's thread,
-//! and a phase that calls the manager's J/K pass or its gradient pass
+//! and a phase that makes the manager's J/K call or its gradient pass
 //! holds that call's stages. No time is held to a bar: the page's table is
 //! the measurement, and this case is what keeps its rows there.
 
@@ -22,7 +22,7 @@ use fb_steps::GradientTable;
 type Phase = (&'static str, &'static [&'static str]);
 
 /// Each step's top-level scopes, in order, and the children each holds by
-/// name: a J/K pass's three stages, the fit's and pass two's of
+/// name: a J/K call's three stages, the fit's and pass two's of
 /// `EriManager`'s gradient calls.
 const STEPS: [(&str, &[Phase]); 4] = [
     (

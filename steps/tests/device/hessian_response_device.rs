@@ -35,7 +35,7 @@
 //!   `R + Rᵀ`, symmetric by construction.
 //! - **The products are the MO store's** (`[scf.response] mo_store_product`,
 //!   on by default, and `explicit_orbital_hessian = false`, whose unset
-//!   default takes the triangle): the step makes no J/K pass, and at the
+//!   default takes the triangle): the step makes no J/K call, and at the
 //!   default limit it takes one batch.
 //! - **S^x, T^x and V^x built a batch at a time past the host cap**
 //!   (`docs/hessian.md`, "The one-electron store"), forced on the skew
@@ -106,7 +106,7 @@ fn array(case: &Value, key: &str) -> Vec<f64> {
 }
 
 /// What a run left: H_resp, the atoms a batch, the sweeps and the J/K
-/// passes.
+/// calls.
 struct Found {
     h: Vec<f64>,
     atoms: usize,
@@ -161,7 +161,7 @@ fn h_against_pyscf(name: &str, case: &Value, found: &Found) {
         .map(|(r, c)| (found.h[r * x + c] - found.h[c * x + r]).abs())
         .fold(0.0, f64::max);
     println!(
-        "{name}: {} atoms a batch, {} sweeps, {} J/K passes; |H - H_pyscf| {h_err:.1e} of \
+        "{name}: {} atoms a batch, {} sweeps, {} J/K calls; |H - H_pyscf| {h_err:.1e} of \
          max {largest:.3}, asymmetry {asymmetry:.1e}",
         found.atoms, found.sweeps, found.passes
     );
@@ -174,7 +174,7 @@ fn h_against_pyscf(name: &str, case: &Value, found: &Found) {
 
 /// The skew water against PySCF: the chain to the SCF and the step, at
 /// the defaults but `explicit_orbital_hessian = false`, the products the
-/// MO store's, one batch, no J/K pass. Then the inner-outer CPHF
+/// MO store's, one batch, no J/K call. Then the inner-outer CPHF
 /// (`[scf.response] kept_pair_threshold`) on the skew water and
 /// formaldehyde against the plain solve (the module's "The inner-outer
 /// CPHF"), in this one chain run: the solve's own numbers are `fb-scf`'s

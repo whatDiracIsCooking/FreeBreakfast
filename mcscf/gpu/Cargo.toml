@@ -14,14 +14,14 @@ contracts.workspace = true
 # The CI-relaxed Hessian's sigmas, string sets and RDMs
 # (`relaxed_hessian`).
 fb-ci.workspace = true
-# The orbital basis the Fock's J/K pass takes.
+# The orbital basis the Fock's J/K call takes.
 fb-basis.workspace = true
 # gpu0's guarded BLAS and eigensolve, the zero, the copies and their
 # `Pending`, the device slices, and the rotation's one read.
 fb-core-gpu.workspace = true
 # The error value, and the value checks of the contracts.
 fb-core.workspace = true
-# The manager whose J/K pass of the core F^I is, and the active-space
+# The manager whose J/K call of the core F^I is, and the active-space
 # integrals the Fock reads (`fock::build`).
 fb-integrals.workspace = true
 # The CP-CASSCF field's dipole integrals on the host pool

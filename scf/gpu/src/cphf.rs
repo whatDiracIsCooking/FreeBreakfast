@@ -13,7 +13,7 @@
 //! in `mem_budget` and again in the body, as [`Pcg::new`] lays out the
 //! solver's, which it holds: on gpu0, for blocks of at most `k` columns,
 //! the product's left factors `2 C_v U` and its half-transformed `G C_o`,
-//! `n_ao n_occ k` each, a J/K pass's `k` sums of `n_ao²` (one, for a
+//! `n_ao n_occ k` each, a J/K call's `k` sums of `n_ao²` (one, for a
 //! system whose products make no pass: [`Cphf::for_store`]), and the
 //! diagonal, `ε_a − ε_i` then its floored inverse, `n_vir n_occ` each, with its
 //! pinned host end; then the solver's. the body carves them once
@@ -77,7 +77,7 @@ pub struct System<'a> {
     pub left: DeviceScratch<'a, f64>,
     /// A product's `G C_o`, `n_ao × n_occ k`: the caller's between solves.
     pub half: DeviceScratch<'a, f64>,
-    /// A J/K pass's `k` sums, `n_ao²` each, or [`Cphf::for_store`]'s one:
+    /// A J/K call's `k` sums, `n_ao²` each, or [`Cphf::for_store`]'s one:
     /// the caller's between solves.
     pub sums: Vec<DeviceScratch<'a, f64>>,
     /// `ε_a − ε_i` at `a + n_vir i`, then its floored inverse, the
@@ -119,7 +119,7 @@ impl Cphf {
     }
 
     /// [`Cphf::new`]'s tenants for a system whose products make no J/K
-    /// pass ([`Product::MoStore`], [`Product::Triangle`]): one sum of
+    /// call ([`Product::MoStore`], [`Product::Triangle`]): one sum of
     /// `n²` in place of `k`, which the caller borrows ([`System::sums`]),
     /// the left factors and the half-transformed block for `k` columns,
     /// which the caller lends to other work, and the solver for blocks of
@@ -150,7 +150,7 @@ impl Cphf {
     /// [`System::solve_inner_outer`], after what `device` already holds:
     /// `5 n_vir n_occ block` doubles more of gpu0's device scratch, `block`
     /// the solver's columns, and no pinned. Made from [`Cphf::for_store`]'s
-    /// layout, whose system makes no J/K pass.
+    /// layout, whose system makes no J/K call.
     #[must_use]
     pub fn flexible(mut self, device: &mut Layout) -> Cphf {
         self.pcg = self.pcg.flexible(device);
@@ -276,10 +276,10 @@ impl System<'_> {
     }
 
     /// [`System::solve`], each product as `product` says: the fitted
-    /// J/K pass, a pass over the explicit orbital Hessian's triangle
+    /// J/K call, a pass over the explicit orbital Hessian's triangle
     /// ([`EriManager::orbital_hessian_product`]), or the product from the
     /// MO store's blocks ([`EriManager::mo_rotation_product`]): the same
-    /// M to the rounding, the last two with no J/K pass. `stop`'s fp32
+    /// M to the rounding, the last two with no J/K call. `stop`'s fp32
     /// sweeps are each product's fp32 form: the fitted pass's fp32 pass,
     /// or the triangle's or the store's product in fp32.
     ///

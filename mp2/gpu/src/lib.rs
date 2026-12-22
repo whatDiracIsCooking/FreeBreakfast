@@ -70,7 +70,7 @@
 //! it is formed from ([`Lagrangian`]; `docs/mp2_gradient.md`, "The
 //! Lagrangian"): Γ against AO B in the manager's two passes
 //! (`EriManager::lambda`), the four projections and the frozen-active
-//! block on the host, `P⁰_AO` and one J/K pass over it
+//! block on the host, `P⁰_AO` and one J/K call over it
 //! (`EriManager::build_jk`) on gpu0, in tenants of its caller's step
 //! scratch, and ℓ. It reads no host integral.
 //!
@@ -78,7 +78,7 @@
 //! (`docs/mp2_gradient.md`, "The Z-vector", "The energy-weighted
 //! density"), in two functions over the caller's buffers: X's part that
 //! holds no z on the host ([`x_without_z`]), and, after the caller's
-//! solve and z's block's J/K pass, P_AO and W on gpu0
+//! solve and z's block's J/K call, P_AO and W on gpu0
 //! ([`relaxed_densities`]), and the relaxed density in the MO basis from
 //! z on the host ([`relaxed_mo`]). The solve, which is the CPHF's, is the
 //! caller's: the crate names neither it nor its operator.

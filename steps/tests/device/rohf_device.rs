@@ -22,7 +22,7 @@
 //! of a few hartree, so a few 1e-7. The published energies are PySCF's
 //! class by class (`ScfOutput`'s module doc), each class ascending.
 //! Beside them, on the same run: the residual under the tolerance, one
-//! J/K pass per iteration (both spins' factors in one), D the spin
+//! J/K call per iteration (both spins' factors in one), D the spin
 //! densities of the published C to `1e-12 max|D|` (two gemms of at most 24
 //! terms), and the effective Fock matrix diagonal in the published
 //! orbitals to the orbital energies' bar: `diag(Cᵀ F C) = ε`.
@@ -125,7 +125,7 @@ fn converges_to_pyscf(file: &str, name: &str) {
     assert_eq!(
         run.plan.output(EriStep).fitted().unwrap().passes(),
         scf.iterations(),
-        "{name}: one J/K pass per iteration, both spins in one"
+        "{name}: one J/K call per iteration, both spins in one"
     );
 
     // D from the published C's columns, on the host.
@@ -196,7 +196,7 @@ fn the_triplet_hydrogen_molecule_with_no_beta_electron_matches_pyscfs() {
 
 /// The water cation on the GPUs `devices`, then replayed: each at the
 /// energy bar against the one-GPU run, the replay from the carried
-/// orbitals in fewer iterations, one J/K pass per iteration, and
+/// orbitals in fewer iterations, one J/K call per iteration, and
 /// allocating nothing.
 fn on_gpus_and_replayed(devices: &[i32]) {
     let name = "h2o_cation_ccpvdz";

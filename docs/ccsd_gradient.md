@@ -271,7 +271,7 @@ At the solution of `M z = ℓ` its occupied-virtual block is
 the form `fb_mp2::relaxed_densities` assembles, with `X⁰ = ½ (F^g +
 F^gᵀ) + ½ (ε_p + ε_q) x` on the other blocks and `2 G(Dz)` on the
 occupied one (`fb_cc::ccsd::relaxation`), so `G(Dz)` is needed there
-alone and is the J/K passes over D^x and z's block.
+alone and is the J/K calls over D^x and z's block.
 
 ### The store
 

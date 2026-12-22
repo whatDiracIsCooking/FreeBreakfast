@@ -320,7 +320,7 @@ The derivative families' tables, the probe and its systems are
 [`measured/hessian.md`](measured/hessian.md), "Deep contractions"; the energy's and the
 conventional ERI's are [`measured/gpu_layer.md`](measured/gpu_layer.md),
 "Deep contractions"; the families' writes and their splits are
-here. The J/K pass reads B through BLAS and has no cell, so
+here. The J/K call reads B through BLAS and has no cell, so
 the cost does not reach it.
 
 **The conventional ERI** gives a task, one bra pair against one ket
@@ -639,7 +639,7 @@ correctness rests on is a contract.
   writes the partners the rotations read, in the caller's slice, on the
   same stream; `fb_integrals_sys::GatherTables`, from `gather_tables`,
   which holds the stream it uploaded on too, so every `packed_gather`
-  through it launches behind the upload, and a J/K pass checks and
+  through it launches behind the upload, and a J/K call checks and
   uploads its tables once a ring buffer rather than once a batch). A raw `fb_primitive_pair_class_view`, which anyone can fill
   with any pointers, never reaches a safe call. A call's view carries the
   record fields its kernel reads and null for the rest.
@@ -822,7 +822,7 @@ GPUs onto one of them.
   own, so the wait covers that ring buffer's copies alone and never a GPU's stream or the device, and it
   joins its streams before the step's body (or a method such as `build_jk`,
   called from a reader's body) returns; what each holder stages and when it waits is its doc comment
-  (`fb_integrals::df_eri::EriManager`, its build's ring and a J/K pass's;
+  (`fb_integrals::df_eri::EriManager`, its build's ring and a J/K call's;
   `fb_mp2::PairPhase::run_share`, `fb_mp2::DensityPhase::run_share`,
   `fb_mp2::ResponsePhase::run_share`,
   `fb_cc::ccsd::ladder::LadderPhase::run`,
@@ -863,7 +863,7 @@ GPUs onto one of them.
   more before it has read them (`fb_steps::ScfStep`'s convergence read:
   its energy, residual norm, DIIS flag and syevd flag; and, before its
   first turn, the guess's eigenvalues and syevd flag, whose count above
-  the floor is the first J/K pass's width). An upload a turn's calls
+  the floor is the first J/K call's width). An upload a turn's calls
   read is no wait of its own: it is enqueued on the GPU's stream ahead of
   them, which orders it, and its `Pending` is joined with the turn's
   downloads, so the turn's one read hands back its host end too
@@ -875,10 +875,10 @@ GPUs onto one of them.
   Ritz values going up joined with it). It stays open across the BLAS
   calls because they take the guard's resources shared ("One handle set
   per GPU, under its lock"); a call that takes the guards mutably, such as
-  a J/K pass, ends it, so a loop puts such a call between turns.
+  a J/K call, ends it, so a loop puts such a call between turns.
   `sync_stages`, a run-wide measurement off by default, syncs the
   streams a stage ran on where that stage ends (`Scope::end`,
-  `docs/diagnostics.md`, "Scopes"): every GPU's behind the J/K pass's
+  `docs/diagnostics.md`, "Scopes"): every GPU's behind the J/K call's
   broadcast, contractions and reduce, and gpu0's behind F and the
   residual, the DIIS step, the Roothaan step and the next density. Each
   such call carries an `allow` naming it; the SCF's read of its converged
@@ -1000,7 +1000,7 @@ GPUs onto one of them.
 - **On HIP, rocBLAS's hipBLASLt routing is off.** Unless
   `ROCBLAS_USE_HIPBLASLT` is `0`, rocBLAS sends every fp64 gemm, and
   every off-diagonal block of a `Dsyrk`, through hipBLASLt, which has no
-  tuned kernel for a J/K pass's shapes and picks one per process: on the
+  tuned kernel for a J/K call's shapes and picks one per process: on the
   gfx1200 usually a slow one (#1575, #2231). At `0` rocBLAS runs its own
   Tensile kernels, fast every time. rocBLAS reads the variable when a
   handle is created, and setting the environment races a read on another
@@ -1014,7 +1014,7 @@ GPUs onto one of them.
   `fb_core_gpu::check_library` is the library's load check. It was measured on the
   gfx1200 alone and applies on every HIP card, since the card is not known
   before the runtime starts.
-- **K's update in a J/K pass from C is a syrk** into the lower triangle,
+- **K's update in a J/K call from C is a syrk** into the lower triangle,
   at half a gemm's flops, mirrored once the pass is done; it is the faster
   on the RTX 3080 and, with the routing off, on the gfx1200
   ([`measured/gpu_layer.md`](measured/gpu_layer.md), "K's product").
@@ -1025,7 +1025,7 @@ GPUs onto one of them.
   integer tensor cores. The library emulates no syrk, so that syrk is the
   equivalent gemm, with the handle's emulated mode switched on around that
   one call and off again: it reads and writes C's other triangle too, and
-  its callers, K's products in a J/K pass, mirror the triangle they keep.
+  its callers, K's products in a J/K call, mirror the triangle they keep.
   The handle's mode is otherwise native, because it is the handle's whole
   fp64 level 2 and 3 that the mode reaches: on the handle it also
   emulated the pass's memory-bound `Dgemv`s, and J was many times slower

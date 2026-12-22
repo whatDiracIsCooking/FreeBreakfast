@@ -143,7 +143,7 @@ const ZETA_BAR: f64 = 1e-7;
 const EXACT: f64 = 1e-12;
 /// Two plans of the same path in one process, each array of the body's
 /// and λ^x against the other's largest element: the run-to-run floor of
-/// the J/K passes' and the CP solve's summation order, measured on the
+/// the J/K calls' and the CP solve's summation order, measured on the
 /// gfx1200 at up to 1e-11 for the body's arrays and 7e-11 for λ^x (a solve
 /// stopped at a 1e-10 residual), with a hundredfold room under
 /// [`LAMBDA_BAR`]'s 1e-7.

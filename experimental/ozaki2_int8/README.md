@@ -515,7 +515,7 @@ on their own cards. The gfx1200 ran what #2231 ships: K by a `syrk`,
 | AOs, aux functions | 734, 3,606 | 734, 3,606 | 1,444, 7,096 | 1,444, 7,096 |
 | rows of B resident | 2,464 of 3,606 | all | 474 of 7,096 | 1,371 of 7,096 |
 | turn | 2.765 s | 2.986 s | 47.60 s | 38.12 s |
-| `jk`, the J/K pass | 2.722 s (98.4%) | 2.872 s (96.2%) | 47.38 s (99.5%) | 37.63 s (98.7%) |
+| `jk`, the J/K call | 2.722 s (98.4%) | 2.872 s (96.2%) | 47.38 s (99.5%) | 37.63 s (98.7%) |
 | `eigensolve`: `X F X`, `syevd`, `C = X C'` | 30.9 ms (1.1%) | 53.5 ms (1.8%) | 134.5 ms (0.3%) | 181.9 ms (0.5%) |
 | `fock` | 7.4 ms | 7.9 ms | 60.1 ms | 59.3 ms |
 | `diis` | 2.5 ms | 49.7 ms | 12.1 ms | 231.5 ms |
@@ -525,7 +525,7 @@ on their own cards. The gfx1200 ran what #2231 ships: K by a `syrk`,
 Every run converges in 19 iterations: gly10 to E = −2144.284111689077
 (076 on the gfx1200), gly20 to −4212.581026009108 (109 on the gfx1200).
 
-- **The J/K pass is the turn.** It is 96 to 99.5% of every turn, and
+- **The J/K call is the turn.** It is 96 to 99.5% of every turn, and
   its share grows with the molecule. Everything outside it together is
   under 4% at gly10 and under 1.3% at gly20.
 - **Diagonalization is not a target at these sizes.** The eigensolve

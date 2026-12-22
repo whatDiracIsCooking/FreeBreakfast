@@ -7,7 +7,7 @@
 //! - **The round trip** through the three steps' files
 //!   (`docs/step_files.md`, "The round-trip tests"), every array bitwise.
 //! - **`[eri] fp32_copy` reaching the Z-vector's solve**: the step's first
-//!   sweeps make fp32 J/K passes, then restart from z and finish in fp64
+//!   sweeps make fp32 J/K calls, then restart from z and finish in fp64
 //!   (`docs/mp2_gradient.md`, "The Z-vector"), and the relaxed density and
 //!   the true residual meet the fp64 solve's bars.
 //!
@@ -290,7 +290,7 @@ fn check_relaxed(name: &str, plan: &Plan<MainBus>) {
 }
 
 /// Water, every electron correlated, with `[eri] fp32_copy`: the Z-vector's
-/// first sweeps make fp32 J/K passes, then restart from z and finish in
+/// first sweeps make fp32 J/K calls, then restart from z and finish in
 /// fp64 (`docs/mp2_gradient.md`, "The Z-vector"), and the relaxed density
 /// and the true residual meet the fp64 solve's bars, 1e-8 and 1e-9: what
 /// the solve stops on and the residual it returns are the fp64

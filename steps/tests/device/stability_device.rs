@@ -113,7 +113,7 @@ fn waters_lowest_eigenvalues_match_pyscf() {
         );
         let orbitals = orbitals(&case, kind);
         println!(
-            "water, {kind}: {} Davidson iterations, {} J/K passes",
+            "water, {kind}: {} Davidson iterations, {} J/K calls",
             check.iterations(),
             check.passes()
         );
@@ -193,7 +193,7 @@ fn rohfs_lowest_eigenvalues_match_pyscf(name: &str) {
         let largest = case[kind]["largest"].as_f64().unwrap();
         let orbitals = 4.0 * largest * (1e-10 + 1e-10) / lowest;
         println!(
-            "{name}, {kind}: {} Davidson iterations, {} J/K passes",
+            "{name}, {kind}: {} Davidson iterations, {} J/K calls",
             check.iterations(),
             check.passes()
         );
@@ -273,7 +273,7 @@ fn waters_nine_roots_take_the_syevd_path() {
     );
     let orbitals = orbitals(&case, "singlet");
     println!(
-        "water at nine roots: {} Davidson iterations, {} J/K passes, {:.1} s with the SCF",
+        "water at nine roots: {} Davidson iterations, {} J/K calls, {:.1} s with the SCF",
         check.iterations(),
         check.passes(),
         started.elapsed().as_secs_f64()
@@ -331,7 +331,7 @@ fn stretched_f2s_triplet_instability_matches_pyscf() {
     );
     let report = |kind: &str, c: &StabilityCheck| {
         println!(
-            "f2, {kind}: eigenvalues {:?}, residuals {:?}, {} iterations, {} J/K passes, \
+            "f2, {kind}: eigenvalues {:?}, residuals {:?}, {} iterations, {} J/K calls, \
              stable {}",
             c.eigenvalues(),
             c.residuals(),

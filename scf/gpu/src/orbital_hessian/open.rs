@@ -187,7 +187,7 @@ impl<'a> OrbitalHessian<'a> {
     /// `fb_scf`'s crate doc), all on gpu0: that matrix is `F_c = (F^α +
     /// F^β)/2` but on its closed–open block, `F^β`'s, and its open–virtual
     /// one, `F^α`'s, so with `δ = (F^α − F^β)/2 = −½ K(C_s C_sᵀ)`, one J/K
-    /// pass by `jk` into `delta`,
+    /// call by `jk` into `delta`,
     ///
     /// ```text
     /// F^α = Cᵀ (F_R + δ) C, its closed–open blocks plus δ's again,
@@ -289,7 +289,7 @@ impl<'a> OrbitalHessian<'a> {
     }
 
     /// [`OrbitalHessian::apply`] in the open or the external mode: each
-    /// column's two left factors, one J/K pass over the `2 m`, then each
+    /// column's two left factors, one J/K call over the `2 m`, then each
     /// column's blocks.
     pub(super) fn apply_open<F>(
         &self,

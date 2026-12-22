@@ -98,7 +98,7 @@ built, or declined with a reason. A blank is not an answer.
 | Transfers beside compute | Can uploads, downloads or the reduce onto gpu0 overlap the next batch on a second stream? The ERI ring is the model | `Step::STREAMS` above 1, and the ring's width in the step's config table | A ring of one against the default at the step's bar; the pass's time at both, measured once |
 | Disk beside compute | Can its files be written while downstream steps run? Declined for every step: the write stays in the step ("compute, load and write") | Nothing: no step answers otherwise | The wrapper, which writes before it releases |
 | More cards | If it runs on gpu0 alone, is that the algorithm or the first implementation? | `Step::placement`, and the reason in the step's doc comment where it is gpu0 for now | Review |
-| Lower precision | If it iterates, can early turns run in fp32, and what floor forces the switch? The mixed-precision J/K pass is the model | A key of the step's config table and the switch rule in the method crate's doc comment | The mixed run against the fp64 one at the step's bar |
+| Lower precision | If it iterates, can early turns run in fp32, and what floor forces the switch? The mixed-precision J/K call is the model | A key of the step's config table and the switch rule in the method crate's doc comment | The mixed run against the fp64 one at the step's bar |
 | An inner graph | What are the stages of its multi-GPU work? Per-GPU work is `fan_out`, one scoped thread per GPU. Work with stages (broadcast, per-GPU, reduce) is its manager's own code around a fan-out, in order on the step's task: no step's inner work is a graph of the executor, and nothing waits by corun ("The wrapper and the locks"). The fan-out's threads take no lock: the step holds them all. Heavy host work stays on the rayon pool | The `fan_out` call, in the body or its manager's | One GPU against many at the bar; the fan-out's scopes, each tagged with its GPU (`ScopeTime::gpu`) |
 
 Two rules keep the second table honest:
@@ -864,7 +864,7 @@ reference's solve between them.
 | The `Output` type and its accessors | The numbers written into the buffers it is handed |
 | The file list, `load` and `write`, every path | Nothing of files |
 | The step's log lines and report | Errors that name the quantity |
-| Wiring: which manager call is the body's J/K pass or operator, handed as a function | The equations, the loop, the launches, the syncs the named exceptions allow |
+| Wiring: which manager call is the body's J/K call or operator, handed as a function | The equations, the loop, the launches, the syncs the named exceptions allow |
 
 **What a body is handed:** the guards (`Held`), the lease or buffers
 carved from it, the manager, the basis, plain dimensions, slices of the

@@ -225,7 +225,7 @@ fn a_gamma_past_the_host_heap_is_refused() {
 
 // No case sets `[eri] mem_per_gpu` under the Lagrangian's passes' least
 // (`EriManager::lambda_fits`, which `mp2_lagrangian`'s `mem_budget` asks):
-// the device bytes of a pass at one aux row are under the J/K pass's, the
+// the device bytes of a pass at one aux row are under the J/K call's, the
 // least setup itself refuses below (18.8 MB against 36.7 MB on gly10), so
 // no config reaches that refusal today. `lambda_fits`' own doc example
 // holds it.

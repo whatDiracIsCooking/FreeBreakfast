@@ -23,7 +23,7 @@
 //! and each ⟨S²⟩ at the solver's own 1e-6.
 //!
 //! **The staleness guard** (`the_committed_scf_orbitals_are_the_trees_scf`):
-//! at every row of `scf.json`, one J/K pass at the committed C builds
+//! at every row of `scf.json`, one J/K call at the committed C builds
 //! F^α and F^β, `H + J(D^α + D^β) − K(D^σ)`, with the host's `H = T + V`
 //! and S, and holds them to the generator's own checks: a closed shell's
 //! `max |F C − S C ε|`, an open shell's Brillouin blocks of `Cᵀ F C`

@@ -194,7 +194,7 @@ fn waters_gradient_matches_the_reference() {
 
 /// The least `[eri] mem_per_gpu` that holds every call of the plan of
 /// `config` on `gpus` GPUs, read from a dry setup: the build's and the J/K
-/// pass's ([`EriStep::least_mem_per_gpu`]), `mp2_pairs`' transform, the
+/// call's ([`EriStep::least_mem_per_gpu`]), `mp2_pairs`' transform, the
 /// Lagrangian's two passes, the store's transforms, the Coulomb vector
 /// and pass two at k = `n_mo`.
 fn least_eri(config: &Config, gpus: usize) -> u64 {

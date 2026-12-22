@@ -5,7 +5,7 @@
 //
 // Why: unless ROCBLAS_USE_HIPBLASLT is 0, rocBLAS sends every fp64 gemm, and
 // every off-diagonal block of a dsyrk, through hipBLASLt, which has no tuned
-// kernel for the J/K pass's shapes and picks one per process, on the gfx1200
+// kernel for the J/K call's shapes and picks one per process, on the gfx1200
 // usually a slow one. With the variable at 0 rocBLAS runs its own Tensile
 // kernels, fast every time: gly10 cc-pVDZ's SCF iteration 2.94 s with K by
 // syrk against 4.19 s as HIP shipped, K by gemm with the routing on (#2233;

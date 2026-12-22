@@ -56,7 +56,7 @@ call**, **sweep** and **stage**, **exceeds**.
 |---|---|
 | **ERI manager** | `eri`'s `Output`: the density-fitted `EriManager` by default, the `ConventionalManager` under `[eri] mode = "conventional"`, whose methods its readers call ([`programming_model.md`](programming_model.md), "The EriManager"; [`conventional_eri.md`](conventional_eri.md), "The mode") |
 | **B** | The fitted three-index tensor of density fitting, built over pairs and contracted over aux functions. "Fitted" is said of B and "the fit" of the solve, never of a basis ([`programming_model.md`](programming_model.md), "The EriManager") |
-| **J/K call** | One `build_jk`: one sweep of the manager's ERI tensors, B or the slabs, building J and K for a slice of densities. The kept word ([`memory.md`](memory.md), "Words") |
+| **J/K call** | One `build_jk`: one sweep of the manager's ERI tensors, B or the slabs, building J and K for a slice of densities. The kept word ([`memory.md`](memory.md), "Words"); the identifiers and the written `jk_passes` key keep the retired one |
 | **sweep** | One streaming read of a tensor ([`memory.md`](memory.md), "Words"). A solver's turn (CPHF, PCG, a CASSCF inner loop) is a second sense, always qualified, "PCG sweep", never bare |
 | **aux basis** | The basis density fitting expands in, `[eri] aux_basis`, whose functions P index the metric (P\|Q) and B's rows. Its partner is the **orbital basis**, `[basis] name`, whose functions are the AOs ([`programming_model.md`](programming_model.md), "The EriManager") |
 | **pair column** | One orbital shell-pair function index μν of B, in spherical functions. Not used bare ([`step_files.md`](step_files.md), "B's layout") |

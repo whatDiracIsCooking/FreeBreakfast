@@ -9,7 +9,7 @@
 //! - At the plan's least it budgets, and a byte under it is refused
 //!   `Unsupported` naming the key, before the SCF runs: the step demands
 //!   its calls' least of the `eri` step. At decapentaene's `[hessian]`
-//!   plan's least the CP batch's block's one J/K pass is within it.
+//!   plan's least the CP batch's block's one J/K call is within it.
 //! - A state average's root at (0.7, 0.3), the chain with
 //!   `casscf_response`, budgets, and so does a dynamically weighted one,
 //!   every root's stacks resident, whose one root's stacks past the host
@@ -294,7 +294,7 @@ fn hessian_beside_casscf_plans_the_three_steps() {
 }
 
 /// At the `[hessian]` plan's least `[eri] mem_per_gpu` the CP batch's
-/// block takes one J/K pass of two densities a column, each a left factor
+/// block takes one J/K call of two densities a column, each a left factor
 /// of `n_occ` columns with its own sum, and the limit holds it: on
 /// decapentaene's CAS(6,6), 69 columns, whose every column's pass the
 /// plan's least holds, all in one batch.

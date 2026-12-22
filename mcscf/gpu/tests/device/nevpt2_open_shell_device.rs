@@ -1,7 +1,7 @@
 //! Open-shell NEVPT2 from an SCF's orbitals (tier 4):
 //! `fb_mcscf::nevpt2::state` over a DF-CASSCF converged in the test from
 //! the tree's own DF-ROHF (`scf.json`'s rows, no SCF in the plan;
-//! `nevpt2_reference/`), at N_α ≠ N_β, so F^I's J/K pass over the
+//! `nevpt2_reference/`), at N_α ≠ N_β, so F^I's J/K call over the
 //! spin-summed γ, F^A, the canonicalization and the RDMs from the CI
 //! vectors are the open shell's. Each against the goldens, PySCF's SC
 //! and block2's PC over cc-pVDZ-JKFIT and the tree's basis JSON:

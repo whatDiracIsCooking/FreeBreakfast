@@ -116,7 +116,7 @@
 //! (E_s − E_r) make the CI and rotation rows vanish and the orbital rows
 //! H̃ x_o, the elimination H̃ is. H′(x_o) is step 1's on x_o itself, H_oc
 //! step 4's on `x_c / ‖x_c‖` scaled back, `H₀ − E_r` one sigma of the
-//! block. A block whose x_o is zero throughout makes no J/K pass: H x_o is
+//! block. A block whose x_o is zero throughout makes no J/K call: H x_o is
 //! zero, and H′ is the host's (the block solve's w and its gaps). [`RelaxedHessian::at_weights`] moves the products to other
 //! weights, the rotating pairs staying the built ones': at one-hot e_I it
 //! is root I's own parameter Hessian, the state average's sum's.
@@ -126,7 +126,7 @@
 //! g, `P (H₀ − E_r) x_c,r = P g_r` a root of weight: step 3's solve, one
 //! preconditioned `pcg` over the block's vectors of the roots of weight
 //! on `P (H₀ − E_r) P` in the
-//! roots' layout, with no H, no H′ and no H_oc, so no J/K pass. The block
+//! roots' layout, with no H, no H′ and no H_oc, so no J/K call. The block
 //! solve's w is it (`crate::zvector`, "The block solve").
 //!
 //! **Its scratch is the caller's step scratch**, laid out by
@@ -543,7 +543,7 @@ impl Response {
 /// What a [`RelaxedHessian`]'s products and its CI rows' solves
 /// ([`RelaxedHessian::respond`]) have cost its CI response since it was
 /// built ([`RelaxedHessian::counts`]): the work of the module's steps 2
-/// and 3, which H's J/K passes are not part of. Each column takes one
+/// and 3, which H's J/K calls are not part of. Each column takes one
 /// product's H′; each product one solve over its columns' vectors of the
 /// roots of weight, those whose right-hand side is not already within its
 /// stop, unless none is, and each `respond` one over its own.
@@ -568,7 +568,7 @@ pub struct ResponseCounts {
 
 /// The CI-relaxed Hessian at one point (the module's doc), its product a
 /// [`LinearOperator`] of order [`Pairs::count`]: [`Hessian`]'s, its J/K
-/// passes over every GPU, and the CI's response on gpu0's stream.
+/// calls over every GPU, and the CI's response on gpu0's stream.
 pub struct RelaxedHessian<'a, 't> {
     hessian: Hessian<'a>,
     pairs: Pairs,
@@ -870,7 +870,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     /// root. One `pcg` solve over the k columns' vectors of the roots of
     /// weight, step 3's, from zero, each vector to `tolerance / √R₊` on its true residual,
     /// R₊ the roots of weight, so that a column's CI rows are within
-    /// `tolerance` over every root. No J/K pass: H, H′ and H_oc are not
+    /// `tolerance` over every root. No J/K call: H, H′ and H_oc are not
     /// taken. It overwrites the response [`RelaxedHessian::delta`] reads,
     /// and [`Self::counts`] counts its solves, sweeps and sigmas.
     ///
@@ -1035,7 +1035,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     /// `c_s · H′(x_o) c_r + (E_s − E_r) Θ_sr`, unscaled. H's products are
     /// its block's ([`Hessian::block`]), and a block whose x_o is zero
     /// throughout takes none, its orbital rows `H_oc x_c` with no J/K
-    /// pass. It overwrites the response
+    /// call. It overwrites the response
     /// [`RelaxedHessian::delta`] reads, which is the last
     /// [`LinearOperator::apply`]'s.
     ///
@@ -1134,7 +1134,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         )]
         let columns: Vec<usize> = (0..k).collect();
         // x_o on the host, for H′ below; a block whose orbital rows are all
-        // zero takes no J/K pass, H x_o being zero (the block solve's w and
+        // zero takes no J/K call, H x_o being zero (the block solve's w and
         // its gaps).
         let mut host = self.t.h_columns.take().expect("the host end is home");
         host = turn_read!(

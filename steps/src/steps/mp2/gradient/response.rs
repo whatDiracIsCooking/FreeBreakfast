@@ -1,6 +1,6 @@
 //! The `mp2_response` step (`docs/mp2_gradient.md`, "Steps"): the
 //! Z-vector's solve through the CPHF's system (`Cphf`) and one more J/K
-//! pass over z's block, its `Output` z, the relaxed density and the
+//! call over z's block, its `Output` z, the relaxed density and the
 //! energy-weighted density.
 //!
 //! **Their files** (the parent's "Their files"): `mp2_z_vector.npy`, z,
@@ -47,7 +47,7 @@ pub struct Mp2ResponseStep;
 ///
 /// P the relaxed density, the correction to the SCF's D with the factor
 /// 1: P⁰, the Lagrangian's, plus z's block. `G(P_AO)` is at the relaxed
-/// density, the Lagrangian's `G(P⁰_AO)` plus one J/K pass over z's block.
+/// density, the Lagrangian's `G(P⁰_AO)` plus one J/K call over z's block.
 /// W is the total, the HF gradient's energy-weighted density in its first
 /// term.
 pub struct Mp2ResponseOutput {
@@ -116,7 +116,7 @@ impl Mp2ResponseOutput {
         self.sweeps
     }
 
-    /// The sweeps whose J/K pass was fp32, before the solve's restart
+    /// The sweeps whose J/K call was fp32, before the solve's restart
     /// (`docs/mp2_gradient.md`, "The Z-vector"): none without `[eri]
     /// fp32_copy`, and none on a load.
     #[must_use]
@@ -225,7 +225,7 @@ impl Step<MainBus> for Mp2ResponseStep {
     /// On the heap z, the relaxed density in the MO and the AO basis, and
     /// W. On gpu0 the CPHF's system at one column and the assembly's
     /// scratch (`ResponseTenants`). The manager's lock and every GPU's,
-    /// as any reader of the manager: each sweep's J/K pass is over one
+    /// as any reader of the manager: each sweep's J/K call is over one
     /// shared-factor density, which the manager's least holds.
     ///
     /// # Errors
@@ -256,7 +256,7 @@ impl Step<MainBus> for Mp2ResponseStep {
 
     /// [`x_without_z`] on the host; `M z = ℓ` from zero through the CPHF's
     /// system (`Cphf`), to `[mp2_response] tolerance` within 100 sweeps,
-    /// `[scf.response] max_iterations`' default; one more J/K pass over z's
+    /// `[scf.response] max_iterations`' default; one more J/K call over z's
     /// block, the left factor `C_vir z` against C_occ; then
     /// [`relaxed_densities`] on gpu0 with no read between. z, P_AO and W
     /// are read once after the last enqueue.
@@ -334,7 +334,7 @@ impl Step<MainBus> for Mp2ResponseStep {
         let mut weights = [0.0; 2];
         OrbitalHessian::weights(&mut weights, 1);
         let orbitals = (c_o, c_v, &weights[..]);
-        // The Z-vector's sweeps, each a J/K pass of the manager's.
+        // The Z-vector's sweeps, each a J/K call of the manager's.
         let stage = scope!("solve");
         let fp32 = shared.options::<EriStep>().fp32_copy;
         (out.sweeps, out.fp32_sweeps) = system.solve(
@@ -347,7 +347,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             std::slice::from_mut(&mut out.residual),
         )?;
         stage.end([held.gpu(GPU0).stream()])?;
-        // z's block's J/K pass, P_AO and W, read once at the end.
+        // z's block's J/K call, P_AO and W, read once at the end.
         let stage = scope!("assembly");
         // G of z's block, `(C_vir z) C_occᵀ + C_occ (C_vir z)ᵀ`: the
         // system's left factor and its first sum.

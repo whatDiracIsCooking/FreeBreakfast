@@ -28,7 +28,7 @@ use crate::bus::Shared;
 use crate::steps::GPU0;
 
 /// The columns of x the operator's coupled product takes at a time: one,
-/// whose block's J/K pass is the least the step already demands
+/// whose block's J/K call is the least the step already demands
 /// (`EriManager::jk_least` at two densities).
 const COLUMNS: usize = 1;
 

@@ -28,7 +28,7 @@ energy", naming its check.
 |---|---|---|
 | Which crate | A module of `fb-mcscf`, `fb_mcscf::nevpt2` (`mcscf/gpu/src/nevpt2/`), safe Rust: it launches no kernel of its own. The 3-RDM kernels are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' (`fb_recipes::einsum`, `fb_recipes::divide_t1`) | The same link footprint, `unsafe` status and dependents as the CASSCF's orbital side it reads (its Fock, its canonicalization), so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused when the config is read | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy"); the C++ tree's integral-direct driver was never written |
-| Where it runs | gpu0, the manager's J/K passes and orbital-block transforms aside; one GPU's walk, not split | The walks are per state over slabs of blocks of B that fit one card at the sizes this milestone runs; a split over GPUs is a later milestone ("Where it runs and what it holds") |
+| Where it runs | gpu0, the manager's J/K calls and orbital-block transforms aside; one GPU's walk, not split | The walks are per state over slabs of blocks of B that fit one card at the sizes this milestone runs; a split over GPUs is a later milestone ("Where it runs and what it holds") |
 | Which contraction | `contraction = "pc"`, the default, or `"sc"`: one per run | PC minimizes the same Hylleraas functional over a span that holds SC's function, so no class of it lies above SC's; one functional a run is what a derivative differentiates, and the C++ tree's both-at-once saved only PC's energy stage over shared inputs |
 | Which reference | `[casscf]` or `[casci]`, whichever the config has; both, or neither, refused when the config is read | A CASCI's orbitals leave couplings that the `h1e_v_*` blocks carry, as PySCF's NEVPT2 over a CASCI does; nothing below assumes optimized orbitals |
 | Quasi-degenerate | `quasi_degenerate = false` by default; `true` needs a `[casscf]` of two or more roots | QD's roots share orbitals canonical over the state-averaged Fock, which a CASCI does not have and one root makes the state-specific result |
@@ -71,7 +71,7 @@ What it reads of other crates:
   hoisted from `fb-cc`, which keeps no copy; and `divide_t1`, Sijrs's
   division.
 - **`fb-integrals`' `EriManager`**: `transform`, the MO blocks' source,
-  and the J/K pass of F^I.
+  and the J/K call of F^I.
 - **`fb-mcscf`'s own** Fock (`fock`) and the core and virtual
   canonicalization over a given Fock (#3289).
 
@@ -262,7 +262,7 @@ Per root r of the reference, `[nevpt2]` builds what the layer reads:
    **The active orbitals are not rotated**: SC and PC are invariant to an
    active rotation (each internal index of S and K carries one U, a
    congruence of the pencil (K, S)), which the references check to 1e-10.
-   F^I reads no RDM and is the same for every root; its J/K pass is
+   F^I reads no RDM and is the same for every root; its J/K call is
    taken once.
 3. **The one-electron blocks** from Rᵀ F^I R, as above.
 4. **The MO blocks** of B over C_r, and h2e from them.
@@ -403,7 +403,7 @@ and `trans_rdm3` take any N_α and N_β. The C++ tree never ran an open
 shell (its step refused N_α ≠ N_β), so the open-shell references, a
 doublet and a triplet, state-specific and QD, are the only check the
 open-shell path has (#3275, #3285, #3710). **Nothing from the orbitals
-on changes**: F^I's J/K pass is over the spin-summed γ, F^A is the same
+on changes**: F^I's J/K call is over the spin-summed γ, F^A is the same
 two gemvs, the core and virtuals are canonicalized over F^I + F^A(γ_r)
 (QD's over F^I + F^A(Σ w_r γ_r)) whatever the SCF's start, and the RDMs
 come from the CI vectors over the (N_α, N_β) string sets the reference
@@ -425,7 +425,7 @@ scope.
 
 ## Where it runs and what it holds
 
-The MO blocks' transforms and F^I's J/K pass are the SCF manager's, over
+The MO blocks' transforms and F^I's J/K call are the SCF manager's, over
 every GPU under the manager's lock and every GPU's
 ([`programming_model.md`](programming_model.md), "The EriManager"). Every
 other piece runs on gpu0: the RDMs, the Fock's gemms, the
@@ -521,7 +521,7 @@ refuses a record of the other space.
 **The step** (#3283) is `fb_steps::Nevpt2Step`, the run's method over a
 `[casscf]`: it reads the manager, H and the CASSCF's canonical C and CI
 vectors, and hands them to `fb_mcscf::nevpt2::state`, which wires "The
-state-specific result" root by root. F^I's J/K pass is taken once, by `fock::build`
+state-specific result" root by root. F^I's J/K call is taken once, by `fock::build`
 over the first root's RDMs, and each root's F^A is two gemvs over the
 active-space integrals' ppaa and papa. A class walk's scratch is the
 whole walk's, capped at 1 GiB of each kind and never under one row's, so

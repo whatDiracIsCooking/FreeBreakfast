@@ -376,7 +376,7 @@ pass at `n_l = n_vir`, the fitted Coulomb vector, the fit's column of the
 store and of its partner, `2 n_aux` doubles, and pass two at k = `n_mo`.
 A set `[eri] mem_per_gpu` under any of them is refused when its step is
 budgeted, `Unsupported` naming the key, unless setup's own least, the J/K
-pass's, is larger and refuses it first, as it does on water.
+call's, is larger and refuses it first, as it does on water.
 
 ## What the HF gradient's issues leave open
 

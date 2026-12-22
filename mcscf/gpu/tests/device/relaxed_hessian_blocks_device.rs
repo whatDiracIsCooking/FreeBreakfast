@@ -14,7 +14,7 @@
 //! - **The roots are the fixture's** (its guard): each energy within 1e-8
 //!   hartree of the committed one, `relaxed_hessian_device.rs`'s bar.
 //! - **The block is the columns' products**: H over a block of three
-//!   pseudo-random unit columns (`fd::direction`) in one J/K pass of six
+//!   pseudo-random unit columns (`fd::direction`) in one J/K call of six
 //!   densities, against the same three columns each alone in its own pass,
 //!   within 1e-12 of the largest element: the same sums, the pass's batch
 //!   order aside.
@@ -32,7 +32,7 @@
 //!   sigmas of the solve every sweep's active vectors of every root), not
 //!   a solve a root: `docs/rules/mcscf.md`'s row for the batched
 //!   response.
-//! - **At x_o = 0 the coupled product makes no J/K pass** (the
+//! - **At x_o = 0 the coupled product makes no J/K call** (the
 //!   block solve's w and gaps): on (0, x_c, Θ) the manager's passes do not
 //!   move, and its orbital rows are (x, x_c, Θ)'s less each column's H x
 //!   alone within the block's 1e-12 of the larger's largest element.
@@ -376,7 +376,7 @@ struct Got {
     y_c: Vec<f64>,
     y_theta: Vec<f64>,
     /// The coupled product's orbital rows at (0, x_c, Θ), and the J/K
-    /// passes it made.
+    /// calls it made.
     zero_y_o: Vec<f64>,
     zero_passes: usize,
     /// Root I's, at the unequal case.
@@ -830,7 +830,7 @@ impl Step<Run> for Probe {
                 (got.y_c, staging) = download(held, &out.y_c, ci, staging)?;
 
                 // The same product at x_o = 0, past the block's columns in
-                // `output`: its orbital rows H_oc x_c, with no J/K pass.
+                // `output`: its orbital rows H_oc x_c, with no J/K call.
                 let mut zero = part_mut(&mut out.output, wide, COUPLED * count);
                 held.gpu(0).stream().zero(&mut zero)?;
                 let mut rows = vec![0.0; COUPLED * n_theta];
@@ -1155,7 +1155,7 @@ fn the_block_and_the_coupled_product_are_the_relaxed_hessians() {
         }
         assert_eq!(
             got.zero_passes, 0,
-            "{name}: the coupled product at x_o = 0 made J/K passes"
+            "{name}: the coupled product at x_o = 0 made J/K calls"
         );
 
         // Root I's one-hot product against the committed difference.

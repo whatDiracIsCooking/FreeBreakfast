@@ -4,7 +4,7 @@
 //! [`relaxed_densities`], the relaxed density's correction P_AO and the
 //! energy-weighted density W on gpu0 from z's left factor and its block's
 //! J/K sum, and [`relaxed_mo`], the relaxed density in the MO basis from
-//! P⁰'s two blocks and z on the host. The solve and z's block's J/K pass
+//! P⁰'s two blocks and z on the host. The solve and z's block's J/K call
 //! between them are the caller's. Written from the safe wrappers alone.
 
 #![forbid(unsafe_code)]

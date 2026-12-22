@@ -94,11 +94,11 @@ The work splits by where each piece is cheap.
   so the result is bitwise the same on any thread count. The Boys
   function is `fb-integrals-host`'s.
 - **On one GPU**: everything that reads the fit, in two passes over **aux
-  batches**, runs of whole aux shells, as the J/K pass takes B's rows
+  batches**, runs of whole aux shells, as the J/K call takes B's rows
   ([`programming_model.md`](programming_model.md), "The EriManager"). B
   and Γ are never whole on the device.
   - *Pass one* reads B. A batch's packed rows go up as they are and are
-    spread into squares B_Q by the J/K pass's `packed_gather`. Then
+    spread into squares B_Q by the J/K call's `packed_gather`. Then
     u_Q = B_Q · D (gemv), X_Q = B_Q C_occ and A_Q = C_occᵀ X_Q
     (strided-batched gemms). A comes down into the host's
     `naux × nocc²` array, rows at the batch's place.
@@ -181,7 +181,7 @@ water. The Hessian's explicit pass runs the same second pass, so
 
 ### The batch's width
 
-**Why the pass's batches stopped at the J/K pass's width.** The J/K
+**Why the pass's batches stopped at the J/K call's width.** The J/K
 width is the widest whose packed rows of B one pinned buffer of the
 pass's ring holds, 128 MiB ([`memory.md`](memory.md), "The budget"): 62
 rows at gly10 and 16 at gly20, far under what the ERI buffer holds. A
@@ -229,7 +229,7 @@ mirrored once at the end, so its multiply-adds halve again.
 
 **The product under emulation** is the run's `[resources]
 fp64_emulation_bits`, which already emulates every `f64` syrk of a run
-(K's products in a J/K pass among them) and so reaches the fit's with no
+(K's products in a J/K call among them) and so reaches the fit's with no
 key of its own; it stays off by default and is CUDA's alone. The int8
 fp64 GEMM of `experimental/ozaki2_int8` is not brought in: on the 3080
 it measured 2.6 to 3.7× faster than cuBLAS's 53-bit emulation at the K
@@ -420,9 +420,9 @@ closed shell's is one factor, s = −1), and leaves on the host the
 three-center term `Σ Γ d(mn|P)/dR`, fused or Coulomb and exchange apart,
 and W_PQ: pass one, the fit and pass two as above, the port of the
 prototype's device half with one room. Its aux batches are carved from
-the ERI buffer and its pinned staging, as a J/K pass's are, so their width
+the ERI buffer and its pinned staging, as a J/K call's are, so their width
 comes from `eri`'s budget: the widest batch the buffer holds, a batch
-that streams rows of B never past the J/K pass's width and one that
+that streams rows of B never past the J/K call's width and one that
 streams none past it ("The batch's width"). What is whole on a GPU beside L (the records formed
 again, Wᴷ, d, the accumulators) is the caller's step scratch on every GPU,
 whose bytes `EriManager::gradient_scratch` gives its `mem_budget`, and the host's
@@ -477,20 +477,20 @@ pass reads B's rows as follows:
   host copy through that GPU's first ring stream.
 - **Resident rows**: a GPU's resident rows are read where they lie,
   whole on it from the build on one GPU and, on several, filled with
-  the other GPUs' columns by the pass itself when no J/K pass has since
+  the other GPUs' columns by the pass itself when no J/K call has since
   the build, and only the rest
   stream, so a run whose every row is resident, B's host copy given back,
   runs too; a batch's rows are gathered into its squares from both, the
   batches cut as when every row streams.
 - **Across every GPU**: pass one over each GPU's share of
-  B's rows, the J/K pass's, so each reads its own resident rows where they
+  B's rows, the J/K call's, so each reads its own resident rows where they
   lie and streams the rest, u's rows summed on the host and solved on
   every GPU against its own L; the fit's packed occupied pairs
   shared out alike; pass two's aux batches in equal runs over the GPUs,
   each reading only c, d and the factors; D and the factors cross from
-  gpu0 as a J/K pass's densities do ([`memory.md`](memory.md), "Batched
+  gpu0 as a J/K call's densities do ([`memory.md`](memory.md), "Batched
   only"). The accumulators and Wᴷ come down from every GPU and are summed
-  on the host in GPU order, not reduced onto gpu0 as the J/K pass's
+  on the host in GPU order, not reduced onto gpu0 as the J/K call's
   fragments are: the terms are the host's, so this moves the bytes a
   reduction and its download would, with no receive buffer of `n_aux²` on
   gpu0 for the clique's sum to land in. A run on one GPU is the same

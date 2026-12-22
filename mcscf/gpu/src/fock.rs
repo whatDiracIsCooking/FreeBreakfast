@@ -9,7 +9,7 @@
 //!
 //! | Quantity | From |
 //! |---|---|
-//! | `F^I = Cᵀ h C + Cᵀ (2 J[P_c] − K[P_c]) C` | one J/K pass of the core's factor, then two gemms; no pass for `n_core = 0` |
+//! | `F^I = Cᵀ h C + Cᵀ (2 J[P_c] − K[P_c]) C` | one J/K call of the core's factor, then two gemms; no pass for `n_core = 0` |
 //! | `F^A_pq = Σ_tu γ_tu [(pq\|tu) − ½ (pt\|qu)]` | two gemvs, ppaa and papa as `n_mo² × n_act²` matrices against γ |
 //! | `F_pq`, q core | `2 (F^I + F^A)_pq`, one `geam` |
 //! | `F_pt`, t active | `Σ_v F^I_pv γ_vt + Σ_uvw (pu\|vw) Γ_tuvw`, two gemms |
@@ -93,7 +93,7 @@ pub fn scratch_len(n_ao: usize, n_mo: usize, n_act: usize) -> usize {
 /// `E = E_core + Σ h_eff γ + ½ Σ (tu|vw) Γ` (`docs/casscf.md`, "Orbitals,
 /// pairs and conventions").
 ///
-/// The core's J/K pass is the manager's, over every GPU, with the GPU
+/// The core's J/K call is the manager's, over every GPU, with the GPU
 /// guards and the manager's in `held`, as for [`EriManager::build_jk`]:
 /// the manager made at a `least` that holds a pass of one density, as
 /// [`EriManager::active_space_least`] does. Everything else is enqueued
