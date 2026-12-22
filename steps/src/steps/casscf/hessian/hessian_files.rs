@@ -234,7 +234,8 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<DfHessianO
     files
 }
 
-/// The fields of `casscf_hessian_response.json` a load reads.
+/// The fields of `casscf_hessian_response.json` a load reads; a record
+/// of another count of columns is refused.
 #[derive(Deserialize)]
 struct Record {
     rho: f64,
