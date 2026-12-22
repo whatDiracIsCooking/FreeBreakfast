@@ -35,6 +35,7 @@ own, kept for what spans its pieces:
 | [`mp2_hessian.md`](mp2_hessian.md) | The DF-MP2 Hessian: the 2n+1 form with no derivative Z-vector, the first-order response |
 | [`ccsd.md`](ccsd.md) | The closed-shell DF-CCSD energy under `[ccsd]`: the residuals over a t1-dressed B, the dress, ladder and residual phases over the GPUs |
 | [`ccsd_gradient.md`](ccsd_gradient.md) | The DF-CCSD gradient: Λ, the densities by block, the Z-vector and the store |
+| [`ccsd_hessian.md`](ccsd_hessian.md) | The DF-CCSD Hessian: the symmetric form at t^x and U^x, the cross term once, the first-order amplitudes over EOM's right sigma |
 | [`eom_ccsd.md`](eom_ccsd.md) | DF-EOM-CCSD singlet excitation energies and oscillator strengths under `[eom]`: the right and left sigmas, the transition densities, the nonsymmetric Davidson |
 | [`casscf.md`](casscf.md) | CASCI and the state-averaged DF-CASSCF energy under `[casci]` and `[casscf]`: the two crates, the orbital order, the loop, the step over the generalized TRAH |
 | [`casscf_gradient.md`](casscf_gradient.md) | The CASSCF gradient and the nonadiabatic coupling under `[nac]`: the one store, the state-averaged Lagrangian, the dynamic weights' correction |
