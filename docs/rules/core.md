@@ -234,6 +234,8 @@ row reads, what checks it and which file holds which area:
 | Rule | Stated | Checked by |
 |---|---|---|
 | A section cited by name is a heading of the file cited | [`documentation.md`](../documentation.md), "Narrative" | `doc_check/tests/section_citations.rs` |
+| A glossary entry is a pointer: it cites the section or names the item that defines its term | [`glossary.md`](../glossary.md), "Glossary" | `doc_check/tests/section_citations.rs` |
+| New prose writes the glossary's kept word, never a retired one, and a word with a second sense qualifies that sense | [`glossary.md`](../glossary.md), "Retired words" | **unenforced** (the tree still holds the retired words' older uses) |
 | Every workspace member has a row in an area file of [`crates.md`](../crates.md), "What is here", but `fb-doc-check`, which its prose names; a row says what its crate or module is and why it is its own crate, and rustdoc holds the rest | [`crates.md`](../crates.md), "What is here", [`documentation.md`](../documentation.md), "Code: rustdoc" | `doc_check/tests/doc_lists.rs::every_member_has_a_row`; `doc_check/tests/doc_lists.rs::a_member_with_no_row_fails` |
 | A rule in these documents has a row here | [`rules.md`](../rules.md), "Reading the register" | `doc_check/tests/rules.rs` |
 | The register's rows and `crates.md`'s live in one file per area, each index linking its every area file, and a citation of a row names its area file | [`rules.md`](../rules.md), "The areas", [`crates.md`](../crates.md), "What is here" | `doc_check/tests/rules.rs::each_split_documents_index_links_its_every_area_file` |
