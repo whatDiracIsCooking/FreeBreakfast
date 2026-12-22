@@ -8,6 +8,7 @@ use fb_core_gpu::device::{DeviceSlice, Part};
 
 pub mod density;
 pub mod dress;
+pub mod hessian;
 pub mod iteration;
 pub mod ladder;
 pub mod lambda;
