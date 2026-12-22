@@ -14,6 +14,10 @@
 //!   (`docs/nevpt2.md`, "The bars").
 //! - **Each diagonal element against `class_energies`** on that state's
 //!   own inputs, within 1e-13: it is that arithmetic.
+//! - **The span's form** (`sc_effective_hamiltonian_with_denominator_into`)
+//!   gives every element and the smallest denominator of the Vec form
+//!   within 1e-13, the same arithmetic, and a span a double short of
+//!   `sc_effective_hamiltonian_host`'s is an `InvalidConfig` error.
 //! - **The diagonal, then each pair's two entries with the kets passed
 //!   back**, at batches of three, against the whole n × n call at the whole
 //!   extent, within 1e-10 of the pair's largest diagonal class energy:
@@ -174,6 +178,8 @@ use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::qd::{
     heff, pc_effective_hamiltonian, pc_effective_hamiltonian_uniform, sc_effective_hamiltonian,
+    sc_effective_hamiltonian_host, sc_effective_hamiltonian_with_denominator,
+    sc_effective_hamiltonian_with_denominator_into,
 };
 use fb_mcscf::nevpt2::sc::{
     Batch, Class, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch,
@@ -479,6 +485,62 @@ fn sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
             }
         }
         eprintln!("{name}: the diagonal within {diagonal:.1e} of class_energies");
+
+        // The span's form against the Vec form, and a short span refused.
+        let (dev, pinned) = class_energies_scratch(&case.counts, Batch::Width(0)).unwrap();
+        let mut work = budget.device::<f64>(0, dev.max(1));
+        let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+        let pairs = case.pairs(|_, _| true);
+        let (vec_form, vec_nearest) = sc_effective_hamiltonian_with_denominator(
+            &gpu,
+            &case.counts,
+            &case.blocks,
+            &pairs,
+            &[],
+            Batch::Width(0),
+            &mut host,
+            &mut work,
+        )
+        .unwrap();
+        let len = sc_effective_hamiltonian_host(&case.counts, n);
+        let mut span = vec![0.0; len];
+        let (into, nearest) = sc_effective_hamiltonian_with_denominator_into(
+            &gpu,
+            &case.counts,
+            &case.blocks,
+            &pairs,
+            Batch::Width(0),
+            &mut span,
+            &mut host,
+            &mut work,
+        )
+        .unwrap();
+        let mut spread = if nearest == vec_nearest {
+            0.0
+        } else {
+            (nearest - vec_nearest).abs()
+        };
+        for (a, b) in into.iter().zip(&vec_form) {
+            let (a, b) = (a.as_ref().unwrap(), b.as_ref().unwrap());
+            for (x, y) in a.classes.iter().zip(&b.classes) {
+                spread = spread.max((x.norm - y.norm).abs().max((x.energy - y.energy).abs()));
+            }
+        }
+        assert!(
+            spread < DIAGONAL,
+            "{name}: the span's form is {spread:e} off the Vec form"
+        );
+        let short = sc_effective_hamiltonian_with_denominator_into(
+            &gpu,
+            &case.counts,
+            &case.blocks,
+            &pairs,
+            Batch::Width(0),
+            &mut span[..len - 1],
+            &mut host,
+            &mut work,
+        );
+        assert_eq!(short.err().map(|e| e.kind), Some(ErrorKind::InvalidConfig));
     }
 }
 

@@ -248,7 +248,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let mut lagrange = t.lagrangian.carve(scratch);
                 let mut info = scratch.device(GPU0, t.walk_info);
                 let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
-                let mut dropped = [0u64; 8];
+                let (mut perturbers, mut dropped) = (scratch.pinned(GPU0, t.h_perturbers), [0; 8]);
                 let counts = f.counts;
                 // A Hessian's run refuses PC's thin kept classes in the walk
                 // before the Lagrangian is solved, and declares no parity.
@@ -275,7 +275,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         held,
                         (integrals, roots, (weights, energies)),
                         (floor, &counts),
-                        (&mut host_info, &mut info),
+                        (&mut host_info, &mut info, &mut perturbers[..]),
                     )?;
                     lagrange.hold_forward(); // h, B and the roots stay put until `roots.keep`
                     let mut coupling = t.coupling;
@@ -295,7 +295,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (&mut relaxed, diagonal, tolerance),
                             (&mut h_bar, &mut x),
                             (&mut h_zo[..], &mut h_zc[..]),
-                            (&mut host_info, &mut info),
+                            (&mut host_info, &mut info, &mut perturbers[..]),
                         )?;
                     }
                     if let (Some(spans), Some(mut staged)) = (coupling, end.take()) {
@@ -317,7 +317,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (&mut relaxed, diagonal, tolerance),
                             (&mut h_bar, &mut x),
                             (&mut h_zo[..], &mut h_zc[..], staged),
-                            (&mut host_info, &mut info),
+                            (&mut host_info, &mut info, &mut perturbers[..]),
                         )?;
                     }
                     // B's host end, read for the last time, stages the roots' solves.

@@ -283,6 +283,35 @@ pub(super) fn walked(class: Class, c: &Counts) -> bool {
     }
 }
 
+/// `class`'s perturbers over `counts`, its amplitudes' count in
+/// [`ClassEnergy::amplitudes`]' order (the module's table): 0 for Sijrs and
+/// for a class with none.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::{Class, perturbers};
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// assert_eq!(perturbers(Class::Srsi, &counts), 4 * 5 / 2 * 2);
+/// assert_eq!(perturbers(Class::Sijrs, &counts), 0);
+/// ```
+pub fn perturbers(class: Class, counts: &Counts) -> usize {
+    let (nc, nv) = (counts.core, counts.virt);
+    if !walked(class, counts) {
+        return 0;
+    }
+    match class {
+        Class::Sijrs => 0,
+        Class::Sijr => nv * nc * (nc + 1) / 2,
+        Class::Srsi => nv * (nv + 1) / 2 * nc,
+        Class::Srs => nv * nv,
+        Class::Sij => nc * nc,
+        Class::Sr => nv,
+        Class::Si => nc,
+        Class::Sir => nv * nc,
+    }
+}
+
 /// The slab block, and its walk's slabs, of a class.
 pub(super) fn slabs(class: Class) -> &'static [ExtBlock] {
     match class {
@@ -637,16 +666,46 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    walk(
-        gpu, class, counts, blocks, inputs, true, batch, host, scratch,
-    )
-    .map(|(energy, _)| energy)
+    let entry = (inputs, true, None);
+    walk(gpu, class, counts, blocks, entry, batch, host, scratch).map(|(energy, _)| energy)
+}
+
+/// [`class_energy`] with its amplitudes written into `amplitudes`, the
+/// class's [`perturbers`] long, and its own left empty.
+///
+/// # Errors
+/// [`class_energy`]'s, and `InvalidConfig`, before anything is enqueued,
+/// for `amplitudes` not the class's perturbers long.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[debug_requires(eq!(inputs.e_core.len(), counts.core), "e_core is n_core long")]
+#[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energy's and the amplitudes"
+)]
+#[track_caller]
+pub fn class_energy_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    inputs: &EnergyInputs<'_>,
+    batch: Batch,
+    amplitudes: &mut [f64],
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ClassEnergy> {
+    let entry = (inputs, true, Some(amplitudes));
+    walk(gpu, class, counts, blocks, entry, batch, host, scratch).map(|(energy, _)| energy)
 }
 
 /// The transition entry `inputs`'s packed norm of each of `class`'s
-/// perturbers, in [`ClassEnergy::amplitudes`]' order (the module's "A
-/// transition entry"); empty for Sijrs. Its scratch and host end are
-/// [`class_energy`]'s, and so are its errors.
+/// perturbers into `into`, its [`perturbers`] long, in
+/// [`ClassEnergy::amplitudes`]' order (the module's "A transition entry");
+/// none for Sijrs. Its scratch and host end are [`class_energy_into`]'s,
+/// and so are its errors.
 ///
 /// # Panics
 /// [`class_energy`]'s.
@@ -659,35 +718,47 @@ pub(super) fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
+    into: &mut [f64],
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<Vec<f64>> {
+) -> Status {
     if class == Class::Sijrs {
-        return Ok(Vec::new());
+        return Ok(());
     }
-    walk(
-        gpu, class, counts, blocks, inputs, false, batch, host, scratch,
-    )
-    .map(|(c, _)| c.amplitudes)
+    let entry = (inputs, false, Some(into));
+    walk(gpu, class, counts, blocks, entry, batch, host, scratch).map(|_| ())
 }
 
 /// [`class_energy`]'s body, of the state's own entry (`own`) or of a
-/// transition's, whose amplitudes are its packed norms; beside it the
+/// transition's, whose amplitudes are its packed norms, written into the
+/// caller's `into` when given and else into its own; beside it the
 /// smallest of the denominators it forms ([`class_energies_nearest`]),
 /// infinite of a transition's.
 #[allow(clippy::too_many_arguments, reason = "class_energy's and the entry")]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the amplitudes the caller did not give a home, a double a perturber"
+)]
 #[track_caller]
 fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
     blocks: &impl BlockSource,
-    inputs: &EnergyInputs<'_>,
-    own: bool,
+    (inputs, own, into): (&EnergyInputs<'_>, bool, Option<&mut [f64]>),
     batch: Batch,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergy, f64)> {
+    let count = perturbers(class, counts);
+    if let Some(into) = &into
+        && into.len() != count
+    {
+        return Err(Error::config(format!(
+            "nevpt2 {class:?}: its {count} perturbers' amplitudes are given {} doubles",
+            into.len()
+        )));
+    }
     if !walked(class, counts) {
         return Ok((ClassEnergy::none(), f64::INFINITY));
     }
@@ -724,7 +795,14 @@ fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         };
         return Ok((walk.sijrs(blocks, plan.step, scratch)?, nearest));
     }
-    walk.class(class, blocks, plan.step, scratch)
+    let mut kept = None;
+    let amplitudes = match into {
+        Some(into) => into,
+        None => &mut kept.insert(vec![0.0; count])[..],
+    };
+    let (mut energy, nearest) = walk.class(class, blocks, plan.step, amplitudes, scratch)?;
+    energy.amplitudes = kept.unwrap_or_default();
+    Ok((energy, nearest))
 }
 
 /// The eight classes of the state `inputs`, in [`Class::ALL`]'s order,
@@ -762,10 +840,14 @@ pub fn class_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// one-function class's `|Δ_t + η|` over every one), Sijrs's
 /// `|ε_a + ε_b − ε_i − ε_j|` over all of its ([`sijrs_nearest`]);
 /// infinite with none kept, NaN where one is NaN. QD's diagonal walk
-/// ([`super::qd::sc_effective_hamiltonian_with_denominator`]).
+/// ([`super::qd::sc_effective_hamiltonian_with_denominator`]). With
+/// `into`, every class's [`perturbers`] long one after another in
+/// [`Class::ALL`]'s order, the amplitudes are written there and the
+/// classes' own left empty.
 ///
 /// # Errors
-/// [`class_energy`]'s, the first class's to fail.
+/// [`class_energy`]'s, the first class's to fail, and `InvalidConfig` for
+/// `into` not the classes' perturbers long.
 ///
 /// # Panics
 /// [`class_energy`]'s.
@@ -777,15 +859,29 @@ pub(super) fn class_energies_nearest<H: HostSliceMut<f64> + DerefMut<Target = [f
     blocks: &impl BlockSource,
     inputs: &EnergyInputs<'_>,
     batch: Batch,
+    mut into: Option<&mut [f64]>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergies, f64)> {
+    let total: usize = Class::ALL.iter().map(|&c| perturbers(c, counts)).sum();
+    if let Some(into) = &into
+        && into.len() != total
+    {
+        return Err(Error::config(format!(
+            "nevpt2: a state's {total} perturbers' amplitudes are given {} doubles",
+            into.len()
+        )));
+    }
     let mut nearest = f64::INFINITY;
     let mut classes = Vec::new();
+    let mut start = 0;
     for &class in &Class::ALL {
-        let (energy, at) = walk(
-            gpu, class, counts, blocks, inputs, true, batch, host, scratch,
-        )?;
+        let count = perturbers(class, counts);
+        let run =
+            (into.as_deref_mut()).map(|i| i.get_mut(start..start + count).unwrap_or_default());
+        start += count;
+        let entry = (inputs, true, run);
+        let (energy, at) = walk(gpu, class, counts, blocks, entry, batch, host, scratch)?;
         nearest = nearer(nearest, at);
         classes.push(energy);
     }
@@ -961,6 +1057,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         class: Class,
         blocks: &impl BlockSource,
         step: usize,
+        amplitudes: &mut [f64],
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<(ClassEnergy, f64)> {
         let gpu = self.gpu;
@@ -1024,7 +1121,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         let extent = extent(class, counts);
         let mut sums = (0.0, 0.0);
         let mut nearest = f64::INFINITY;
-        let mut amplitudes = Vec::new();
+        let mut written = 0;
         let mut b0 = 0;
         while b0 < extent {
             let b1 = (b0 + step).min(extent);
@@ -1105,7 +1202,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
                         tables,
                         eta,
                         (&mut sums, &mut nearest),
-                        &mut amplitudes,
+                        (&mut *amplitudes, &mut written),
                     );
                 })?;
             }
@@ -1123,14 +1220,14 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
                     tables,
                     eta,
                     (&mut sums, &mut nearest),
-                    &mut amplitudes,
+                    (&mut *amplitudes, &mut written),
                 );
             })?;
         }
         let energy = ClassEnergy {
             norm: sums.0,
             energy: sums.1,
-            amplitudes,
+            amplitudes: Vec::new(),
         };
         Ok((energy, nearest))
     }
@@ -1265,14 +1362,16 @@ fn finish(
     (norm, h): (&[f64], &[f64]),
     eta: Option<f64>,
     (sums, nearest): (&mut (f64, f64), &mut f64),
-    amplitudes: &mut Vec<f64>,
+    (amplitudes, at): (&mut [f64], &mut usize),
 ) {
     let (nc, nv) = (counts.core, counts.virt);
     let mut add = |a: usize, b: usize, scale: f64, d: f64| {
         let n_k = scale * (norm[a] + norm[b]);
         sums.0 += n_k;
+        let k = *at;
+        *at += 1;
         if !own {
-            amplitudes.push(n_k);
+            amplitudes[k] = n_k;
             return;
         }
         let h_k = scale * (h[a] + h[b]);
@@ -1286,7 +1385,7 @@ fn finish(
         }
         let c = den.map_or(0.0, |den| -1.0 / den);
         sums.1 += n_k * c;
-        amplitudes.push(c);
+        amplitudes[k] = c;
     };
     let half = |same: bool| if same { 0.5 } else { 1.0 };
     match class {
@@ -1393,7 +1492,8 @@ mod tests {
         let mut norm = spread(count, 3, (0.01, 0.2));
         let h = spread(count, 4, (-0.3, 0.6));
         norm[5] = 1e-15;
-        let (mut sums, mut nearest, mut amplitudes) = ((0.0, 0.0), f64::INFINITY, Vec::new());
+        let (mut sums, mut nearest) = ((0.0, 0.0), f64::INFINITY);
+        let mut amplitudes = [0.0; 16];
         let tables = (&norm[..], &h[..]);
         let at = (0, counts.virt);
         let sir = (Class::Sir, true);
@@ -1406,7 +1506,7 @@ mod tests {
             tables,
             None,
             into,
-            &mut amplitudes,
+            (&mut amplitudes, &mut 0),
         );
         let mut want = f64::INFINITY;
         for (r, e_r) in ev.iter().enumerate() {
@@ -1425,7 +1525,8 @@ mod tests {
         // its norm zero and below the guard.
         let count = counts.virt * counts.virt;
         let (norm, h) = (spread(count, 7, (0.0, 0.0)), spread(count, 8, (0.0, 0.0)));
-        let (mut sums, mut nearest, mut amplitudes) = ((0.0, 0.0), f64::INFINITY, Vec::new());
+        let (mut sums, mut nearest) = ((0.0, 0.0), f64::INFINITY);
+        let mut amplitudes = [0.0; 16];
         let eta = -0.37;
         let tables = (&norm[..], &h[..]);
         let into = (&mut sums, &mut nearest);
@@ -1438,7 +1539,7 @@ mod tests {
             tables,
             Some(eta),
             into,
-            &mut amplitudes,
+            (&mut amplitudes, &mut 0),
         );
         let want = (ev.iter())
             .flat_map(|e_r| ev.iter().map(move |e_s| (e_r + e_s + eta).abs()))

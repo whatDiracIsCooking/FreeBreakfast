@@ -175,8 +175,9 @@ pub(in crate::steps::nevpt2) struct Elements {
 
 /// The QD walk forward over `built`'s pairs and the blocks `blocks`
 /// (`built`'s own, or the streamed source over B's host end), SC's
-/// (`pc` `None`) or PC's at the floor `pc` holds, its widest batch the
-/// scratch holds.
+/// (`pc` `None`), its kets and norms in the span `perturbers`
+/// ([`Tenants::h_perturbers`](super::tenants::Tenants::h_perturbers)), or
+/// PC's at the floor `pc` holds, its widest batch the scratch holds.
 ///
 /// # Errors
 /// The walk's: a PC refusal naming the class and the state among them.
@@ -188,7 +189,7 @@ pub(super) fn forward<H, I>(
     pc: Option<f64>,
     (gpu, counts, built, blocks): (&GpuResources, &Counts, &QdBuilt<'_>, &impl BlockSource),
     (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
-    (host_info, info): (&mut Option<I>, &mut DeviceScratch<'_, i32>),
+    (host_info, info, perturbers): (&mut Option<I>, &mut DeviceScratch<'_, i32>, &mut [f64]),
 ) -> Result<Elements>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -197,13 +198,13 @@ where
     let pairs: Vec<_> = built.pairs().into_iter().map(Some).collect();
     let energies = |e: &[f64; 8]| *e;
     let Some(floor) = pc else {
-        let (got, min_denominator) = qd::sc_effective_hamiltonian_with_denominator(
+        let (got, min_denominator) = qd::sc_effective_hamiltonian_with_denominator_into(
             gpu,
             counts,
             blocks,
             &pairs,
-            &[],
             Batch::Budget,
+            perturbers,
             host,
             scratch,
         )?;
@@ -247,7 +248,8 @@ where
 /// `built`'s pairs and the blocks `blocks` (`built`'s own, or the streamed
 /// source), SC's (`pc` `None`) or PC's at the floor `pc` holds, onto each
 /// seed's bars and Λ target and the seeded hand-off the Lagrangian gives
-/// it (`sc_effective_hamiltonian_adjoint_seeds`,
+/// it (`sc_effective_hamiltonian_adjoint_seeds`, its kets, their bars and
+/// the pairs' norms in the span `perturbers`;
 /// `pc_effective_hamiltonian_adjoint_seeds`).
 ///
 /// # Errors
@@ -271,9 +273,10 @@ pub(super) fn backwards<'a, L: LambdaTarget>(
         &mut Option<PinnedScratch<'a, f64>>,
         &mut PartMut<'_, f64>,
     ),
-    (host_info, info): (
+    (host_info, info, perturbers): (
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
+        &mut [f64],
     ),
 ) -> Result<()> {
     let pairs = built.pairs();
@@ -304,6 +307,7 @@ pub(super) fn backwards<'a, L: LambdaTarget>(
             bars,
             lambdas,
             &mut *handoff,
+            perturbers,
             host,
             scratch,
         )?;

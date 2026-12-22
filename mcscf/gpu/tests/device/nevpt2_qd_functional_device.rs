@@ -111,7 +111,7 @@ use fb_mcscf::nevpt2::sc::{
 use fb_mcscf::nevpt2::sc_adjoint::{
     class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,
     sc_effective_hamiltonian_adjoint_scratch, sc_effective_hamiltonian_adjoint_seeds,
-    sc_effective_hamiltonian_adjoint_seeds_scratch,
+    sc_effective_hamiltonian_adjoint_seeds_host, sc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 
 use crate::common;
@@ -1019,6 +1019,14 @@ fn seeded(
                     $sets,
                     $targets,
                     $handoff,
+                    &mut vec![
+                        0.0;
+                        sc_effective_hamiltonian_adjoint_seeds_host(
+                            &counts,
+                            ROOTS,
+                            w_bars.len()
+                        )
+                    ],
                     $host,
                     $scratch,
                 )

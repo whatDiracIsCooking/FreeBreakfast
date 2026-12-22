@@ -136,6 +136,7 @@ pub(super) fn couplings(
                 adjoint,
                 lagrangian,
                 h_walk_info,
+                h_perturbers,
                 h_zo,
                 h_zc,
                 dynamic,
@@ -181,6 +182,7 @@ pub(super) fn couplings(
             let mut lagrange = lagrangian.carve(scratch);
             let mut info = scratch.device(GPU0, walk_info);
             let mut host_info = Some(scratch.pinned(GPU0, h_walk_info));
+            let mut perturbers = pin(h_perturbers);
             let [mut h_bar_d, mut lambda_d, mut x_d] = adjoint.map(dev);
             let (mut h_zo, mut h_zc) = (pin(h_zo), pin(h_zc));
             let [mut z_o, mut z_c] = z.map(dev);
@@ -229,7 +231,7 @@ pub(super) fn couplings(
                 held,
                 (integrals, ci, (weights, energies)),
                 (floor, &counts),
-                (&mut host_info, &mut info),
+                (&mut host_info, &mut info, &mut perturbers[..]),
             )?;
             out.eigenvalues.copy_from_slice(&eigenvalues);
             out.eigenvectors.copy_from_slice(&eigenvectors);
@@ -251,7 +253,7 @@ pub(super) fn couplings(
                     (&mut relaxed, diagonal, tolerance),
                     (&mut h_bar_d, &mut lambda_d, &mut x_d),
                     (&mut zc[..], &mut h_zo[..], &mut h_zc[..]),
-                    (&mut host_info, &mut info),
+                    (&mut host_info, &mut info, &mut perturbers[..]),
                 )?;
                 {
                     let on = held.gpu(GPU0).stream();

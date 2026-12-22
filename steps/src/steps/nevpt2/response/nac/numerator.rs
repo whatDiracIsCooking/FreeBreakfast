@@ -78,9 +78,10 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
         &mut DeviceScratch<'_, f64>,
     ),
     (zc, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
-    (host_info, info): (
+    (host_info, info, perturbers): (
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
+        &mut [f64],
     ),
 ) -> Result<Numerator> {
     seeded(
@@ -99,7 +100,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a, 'b, 'x, 'y: 'x>(
         (relaxed, diagonal, tolerance),
         (h_bar, lambda, x),
         (zc, z_o, z_c),
-        (host_info, info),
+        (host_info, info, perturbers),
         None,
     )
 }
@@ -142,9 +143,10 @@ pub(super) fn seeded<'a, 'b, 'x, 'y: 'x>(
         &mut DeviceScratch<'_, f64>,
     ),
     (zc, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
-    (host_info, info): (
+    (host_info, info, perturbers): (
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
+        &mut [f64],
     ),
     walked: Option<QdAdjoint<()>>,
 ) -> Result<Numerator> {
@@ -161,7 +163,7 @@ pub(super) fn seeded<'a, 'b, 'x, 'y: 'x>(
         (c, h, integrals.0, integrals.1.into()),
         (strings, (vectors, parity)),
         (weights, energies, &pq.w),
-        (pc, counts, &mut *host_info, &mut *info),
+        (pc, counts, &mut *host_info, &mut *info, &mut *perturbers),
         (&mut *relaxed, diagonal, pq.tolerance(tolerance)),
         (h_bar, lambda.into(), x),
         (zc, z_o, z_c, &mut theta, &mut zeta),

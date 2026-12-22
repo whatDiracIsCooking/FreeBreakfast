@@ -193,9 +193,10 @@ pub(super) fn solve<'a>(
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c, mut end): (&mut [f64], &mut [f64], PinnedScratch<'_, f64>),
-    (host_info, info): (
+    (host_info, info, perturbers): (
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
+        &mut [f64],
     ),
 ) -> Status {
     let Nevpt2ResponseOutput {
@@ -241,7 +242,7 @@ pub(super) fn solve<'a>(
         (&mut *relaxed, diagonal, tolerance),
         (adjoint.0, &mut k.h_pq.lambda[..], adjoint.1),
         (&mut k.h_pq.zc[..], &mut *z_o, &mut *z_c),
-        (&mut *host_info, &mut *info),
+        (&mut *host_info, &mut *info, &mut *perturbers),
         walked,
     )?;
     k.h_pq.mix.copy_from_slice(&got.mix);
