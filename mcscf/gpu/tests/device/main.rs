@@ -14,6 +14,7 @@ mod casscf_dw_plan;
 mod casscf_dw_qd_nevpt2_device;
 mod casscf_hessian_roots_device;
 mod cubic_densities_device;
+mod cubic_densities_second_device;
 mod cubic_explicit_device;
 mod cubic_explicit_fit_device;
 mod cubic_exyz_device;
