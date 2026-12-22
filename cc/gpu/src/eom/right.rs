@@ -4,8 +4,10 @@
 //! phase deals them ([`RightPhase`]); the host's gather of the tasks' rows
 //! ([`RightPhase::gather`]), or on gpu0 ([`RightPhase::gather_rest`]); and
 //! on gpu0 Φᴿ ([`RightPhase::phi`]) and the sum with the ladder's slices,
-//! σ2 exactly symmetric ([`RightPhase::sum`]). Written from the
-//! safe wrappers alone: the contraction and the permute-add.
+//! σ2 exactly symmetric ([`RightPhase::sum`]). Its R1 family, with the
+//! undressed ov block first order and R2 absent, is the DF-CCSD Hessian's
+//! ξ ([`omega`](crate::ccsd::hessian::omega)). Written from the safe
+//! wrappers alone: the contraction and the permute-add.
 
 #![forbid(unsafe_code)]
 
@@ -15,7 +17,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part, part_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, Ring, part, part_mut,
     split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, permute};
@@ -100,6 +102,24 @@ pub struct RightPhase {
 /// A contraction: its spec, its two operands' blocks and its target's, as
 /// [`contract`] takes them.
 type Spec = (&'static str, Block, Block, Block);
+
+/// What a share takes in first order beyond the dressed blocks' `B̃ˣ_oo`,
+/// `B̃ˣ_vo`, `B̃ˣ_vv` and F̃ˣ: the right sigma's R2, or the amplitudes'
+/// tangent's first-order ov block (`docs/ccsd_hessian.md`, "The
+/// first-order quantities"), R2 absent.
+#[derive(Clone, Copy)]
+pub(crate) enum Along<'a> {
+    /// R2, and its partners at t: `F̃_ov`, `F′_oo` and `F′_vv`.
+    R2 {
+        r2: Part<'a, f64>,
+        fock: [Part<'a, f64>; 3],
+    },
+    /// `Bˣ_ov` and `(ia|jb)ˣ`, in `B_ov`'s and `(ia|jb)`'s layouts.
+    Ov {
+        ov_x: Part<'a, f64>,
+        g_x: Part<'a, f64>,
+    },
+}
 
 impl RightPhase {
     /// The device bytes a phase of blocks of `width` occupied orbitals and
@@ -224,6 +244,11 @@ impl RightPhase {
     #[must_use]
     pub fn vir_width(&self) -> usize {
         self.vir_width
+    }
+
+    /// `(n_aux, n_act, n_vir)`.
+    pub(crate) fn dims(&self) -> (usize, usize, usize) {
+        (self.n_aux, self.n_act, self.n_vir)
     }
 
     /// Whether both virtual slabs are held whole on the device, in the
@@ -485,10 +510,6 @@ impl RightPhase {
         clippy::type_complexity,
         reason = "the operands grouped as the page groups them"
     )]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "every term of the page, each in its two families"
-    )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
@@ -522,13 +543,80 @@ impl RightPhase {
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
+        let (t2, u, r2) = amplitudes;
+        let along = Along::R2 {
+            r2: part(r2, 0, r2.len()),
+            fock: [
+                part(fock.0, 0, fock.0.len()),
+                part(fock.1, 0, fock.1.len()),
+                part(fock.2, 0, fock.2.len()),
+            ],
+        };
+        self.run(
+            (share, gpu, ring),
+            staging,
+            vv,
+            (t2, u),
+            integrals,
+            first_order,
+            along,
+            fock_x,
+            scratch,
+            out,
+        )
+    }
+
+    /// [`run_share`](RightPhase::run_share)'s body, its first order beyond
+    /// the dressed blocks `along`'s: R2's terms for the right sigma; for
+    /// the amplitudes' tangent ξ none of R2's, and beside the dressed
+    /// blocks' each term's in the ov block, `Bˣ_ov` in `Z`, `(ki|lc)` and
+    /// `(ai|kc)`, `(ia|jb)ˣ` in W, X and Y's L (Φ's is the caller's, in
+    /// F′ˣ).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the phase's operands and buffers"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the operands grouped as the page groups them"
+    )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "every term of the page, each in its two families"
+    )]
+    pub(crate) fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        (share, gpu, ring): ((usize, usize), &GpuResources, &ForkStream),
+        staging: H,
+        vv: [Vv<'_>; 2],
+        amplitudes: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        integrals: (
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+        ),
+        first_order: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        along: Along<'_>,
+        fock_x: (
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+        ),
+        scratch: &mut impl DeviceSliceMut<f64>,
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<H> {
         let (q, o, v) = (self.n_aux, self.n_act, self.n_vir);
         let (k, n_gpus) = share;
-        let (t2, u, r2) = amplitudes;
+        let (t2, u) = amplitudes;
         let (g, oo, ov, vo) = integrals;
         let (oo_x, vo_x) = first_order;
-        let (f_ov, fp_oo, fp_vv) = fock;
         let (fx_ov, fx_vo, fpx_oo, fpx_vv) = fock_x;
+        let (sigma, tangent) = match along {
+            Along::R2 { r2, fock } => (Some((r2, fock)), None),
+            Along::Ov { ov_x, g_x } => (None, Some((ov_x, g_x))),
+        };
         let [lz, _, lt, lw, _, lx, _, _, _, lvv, _, _] = self.parts();
         let (mut z, mut rest) = split_at_mut(scratch, lz);
         let (mut zr, mut rest) = split_at_mut(&mut rest, lz);
@@ -598,21 +686,33 @@ impl RightPhase {
                 e2b,
             ] = self.task_specs((i0, ni));
 
-            // The singles: D1ˣ, C1ˣ, B1ˣ, Z and Zᴿ, then A1ˣ beside
+            // The singles: D1ˣ, C1ˣ, B1ˣ, Z and Zᴿ (or Zˣ), then A1ˣ beside
             // (ki|ac)~ and (ki|ac)ˣ by virtual block.
             let d1 = Block::of(&[v, o], &[0, i0], &[v, ni]).permuted(&[1, 0]);
             permute(gpu, 1.0, (fx_vo, &d1), 0.0, (&mut r1, &c1.3))?;
-            c!(2.0, c1, r2, f_ov, 1.0, &mut r1);
-            c!(-1.0, c1t, r2, f_ov, 1.0, &mut r1);
+            if let Some((r2, [f_ov, ..])) = sigma {
+                c!(2.0, c1, &r2, &f_ov, 1.0, &mut r1);
+                c!(-1.0, c1t, &r2, &f_ov, 1.0, &mut r1);
+            }
             c!(1.0, c1, u, fx_ov, 1.0, &mut r1);
-            c!(1.0, tki, ov, oo, 0.0, &mut tk);
-            c!(-2.0, b1, &tk, r2, 1.0, &mut r1);
-            c!(1.0, b1t, &tk, r2, 1.0, &mut r1);
+            if let Some((r2, _)) = sigma {
+                c!(1.0, tki, ov, oo, 0.0, &mut tk);
+                c!(-2.0, b1, &tk, &r2, 1.0, &mut r1);
+                c!(1.0, b1t, &tk, &r2, 1.0, &mut r1);
+            }
             c!(1.0, tki, ov, oo_x, 0.0, &mut tk);
+            if let Some((ov_x, _)) = tangent {
+                c!(1.0, tki, &ov_x, oo, 1.0, &mut tk);
+            }
             c!(-1.0, b1, &tk, u, 1.0, &mut r1);
             c!(1.0, zi, u, ov, 0.0, &mut z);
-            c!(2.0, zi, r2, ov, 0.0, &mut zr);
-            c!(-1.0, zit, r2, ov, 1.0, &mut zr);
+            match along {
+                Along::R2 { r2, .. } => {
+                    c!(2.0, zi, &r2, ov, 0.0, &mut zr);
+                    c!(-1.0, zit, &r2, ov, 1.0, &mut zr);
+                }
+                Along::Ov { ov_x, .. } => c!(1.0, zi, u, &ov_x, 0.0, &mut zr),
+            }
             for a0 in (0..v).step_by(nv) {
                 let na = nv.min(v - a0);
                 if !self.resident() {
@@ -632,50 +732,83 @@ impl RightPhase {
                 let [a1, kiac] = self.block_specs((i0, ni), (a0, na));
                 c!(1.0, a1, &rows_x, &z, 1.0, &mut r1);
                 c!(1.0, a1, &rows, &zr, 1.0, &mut r1);
-                c!(1.0, kiac, &rows, oo, 0.0, &mut x);
+                if sigma.is_some() {
+                    c!(1.0, kiac, &rows, oo, 0.0, &mut x);
+                }
                 c!(1.0, kiac, &rows_x, oo, 0.0, &mut xx);
                 c!(1.0, kiac, &rows, oo_x, 1.0, &mut xx);
             }
 
             // Y = 2 (ai|kc)~ − (ki|ac)~ + ½ Σ_ld u_il^ad L_ldkc and
-            // X = (ki|ac)~ − ½ Σ_ld t_li^ad (kd|lc), then their first-order
-            // pairs, for i in I.
+            // X = (ki|ac)~ − ½ Σ_ld t_li^ad (kd|lc), which only R2's terms
+            // read, then their first-order pairs, for i in I.
             let whole_xy = Block::whole(&[ni, o, v, v]);
-            permute(gpu, -1.0, (&x, &whole_xy), 0.0, (&mut y, &whole_xy))?;
+            if sigma.is_some() {
+                permute(gpu, -1.0, (&x, &whole_xy), 0.0, (&mut y, &whole_xy))?;
+            }
             permute(gpu, -1.0, (&xx, &whole_xy), 0.0, (&mut yx, &whole_xy))?;
-            c!(-0.5, xi, t2, g, 1.0, &mut x);
-            c!(-0.5, xi, r2, g, 1.0, &mut xx);
-            c!(2.0, yai, vo, ov, 1.0, &mut y);
+            if let Some((r2, _)) = sigma {
+                c!(-0.5, xi, t2, g, 1.0, &mut x);
+                c!(-0.5, xi, &r2, g, 1.0, &mut xx);
+                c!(2.0, yai, vo, ov, 1.0, &mut y);
+            }
             c!(2.0, yai, vo_x, ov, 1.0, &mut yx);
-            c!(1.0, y1, u, g, 1.0, &mut y);
-            c!(-0.5, y2, u, g, 1.0, &mut y);
-            c!(2.0, y1, r2, g, 1.0, &mut yx);
-            c!(-1.0, y1t, r2, g, 1.0, &mut yx);
-            c!(-1.0, y2, r2, g, 1.0, &mut yx);
-            c!(0.5, y2t, r2, g, 1.0, &mut yx);
+            if let Some((r2, _)) = sigma {
+                c!(1.0, y1, u, g, 1.0, &mut y);
+                c!(-0.5, y2, u, g, 1.0, &mut y);
+                c!(2.0, y1, &r2, g, 1.0, &mut yx);
+                c!(-1.0, y1t, &r2, g, 1.0, &mut yx);
+                c!(-1.0, y2, &r2, g, 1.0, &mut yx);
+                c!(0.5, y2t, &r2, g, 1.0, &mut yx);
+            }
+            if let Some((ov_x, g_x)) = tangent {
+                c!(-0.5, xi, t2, &g_x, 1.0, &mut xx);
+                c!(2.0, yai, vo, &ov_x, 1.0, &mut yx);
+                c!(1.0, y1, u, &g_x, 1.0, &mut yx);
+                c!(-0.5, y2, u, &g_x, 1.0, &mut yx);
+            }
 
-            // W = (ki|lj)~ + Σ_cd t_ij^cd (kc|ld) and Wˣ.
-            c!(1.0, w1, oo, oo, 0.0, &mut wk);
-            c!(1.0, w2, g, t2, 1.0, &mut wk);
+            // W = (ki|lj)~ + Σ_cd t_ij^cd (kc|ld), which only R2's terms
+            // read, and Wˣ.
+            if sigma.is_some() {
+                c!(1.0, w1, oo, oo, 0.0, &mut wk);
+                c!(1.0, w2, g, t2, 1.0, &mut wk);
+            }
             c!(1.0, w1, oo_x, oo, 0.0, &mut wkx);
             c!(1.0, w1, oo, oo_x, 1.0, &mut wkx);
-            c!(1.0, w2, g, r2, 1.0, &mut wkx);
+            match along {
+                Along::R2 { r2, .. } => c!(1.0, w2, g, &r2, 1.0, &mut wkx),
+                Along::Ov { g_x, .. } => c!(1.0, w2, &g_x, t2, 1.0, &mut wkx),
+            }
 
-            // Ŝˣ rows I: ½ (ai|bj)ˣ, ½ B2ˣ, C2ˣ, D2ˣ, E2ˣ.
+            // Ŝˣ rows I: ½ (ai|bj)ˣ, ½ B2ˣ, C2ˣ, D2ˣ, E2ˣ, R2's terms beside
+            // their partners'.
             c!(0.5, sai, vo_x, vo, 0.0, &mut s);
             c!(0.5, sai, vo, vo_x, 1.0, &mut s);
-            c!(0.5, b2, &wk, r2, 1.0, &mut s);
+            if let Some((r2, _)) = sigma {
+                c!(0.5, b2, &wk, &r2, 1.0, &mut s);
+            }
             c!(0.5, b2, &wkx, t2, 1.0, &mut s);
-            c!(-0.5, c2a, &x, r2, 1.0, &mut s);
+            if let Some((r2, _)) = sigma {
+                c!(-0.5, c2a, &x, &r2, 1.0, &mut s);
+            }
             c!(-0.5, c2a, &xx, t2, 1.0, &mut s);
-            c!(-1.0, c2b, &x, r2, 1.0, &mut s);
+            if let Some((r2, _)) = sigma {
+                c!(-1.0, c2b, &x, &r2, 1.0, &mut s);
+            }
             c!(-1.0, c2b, &xx, t2, 1.0, &mut s);
-            c!(1.0, d2, &y, r2, 1.0, &mut s);
-            c!(-0.5, d2t, &y, r2, 1.0, &mut s);
+            if let Some((r2, _)) = sigma {
+                c!(1.0, d2, &y, &r2, 1.0, &mut s);
+                c!(-0.5, d2t, &y, &r2, 1.0, &mut s);
+            }
             c!(0.5, d2, &yx, u, 1.0, &mut s);
-            c!(1.0, e2a, r2, fp_vv, 1.0, &mut s);
+            if let Some((r2, [_, _, fp_vv])) = sigma {
+                c!(1.0, e2a, &r2, &fp_vv, 1.0, &mut s);
+            }
             c!(1.0, e2a, t2, fpx_vv, 1.0, &mut s);
-            c!(-1.0, e2b, r2, fp_oo, 1.0, &mut s);
+            if let Some((r2, [_, fp_oo, _])) = sigma {
+                c!(-1.0, e2b, &r2, &fp_oo, 1.0, &mut s);
+            }
             c!(-1.0, e2b, t2, fpx_oo, 1.0, &mut s);
         }
         staging.home()

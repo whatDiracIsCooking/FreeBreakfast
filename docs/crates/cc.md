@@ -15,3 +15,4 @@ it is its own. The reference is each item's doc comment.
 | `fb_cc::ccsd::lambda` | The Λ phase and the Λ iteration over it, the `ccsd_lambda` step's body |
 | `fb_cc::ccsd::density` | The density phase and the densities over it, the `ccsd_density` step's body |
 | `fb_cc::ccsd::relaxation` | The DF-CCSD gradient's orbital relaxation, where it differs from the DF-MP2 gradient's |
+| `fb_cc::ccsd::hessian::omega` | ξ, the amplitudes' residual's tangent in its integrals, the DF-CCSD Hessian's first-order right-hand side, a share over the EOM right phase |
