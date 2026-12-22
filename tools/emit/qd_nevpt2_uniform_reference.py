@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write mcscf/gpu/tests/data/qd_nevpt2_uniform/: the uniform PC-QD-NEVPT2
-of every closed-shell `qd_nevpt2/` case (`qd_nevpt2.json`'s), the
-reference `tests/device/nevpt2_qd_device.rs`'s
+of every `qd_nevpt2/` case, `qd_nevpt2.json`'s closed shells and
+`qd_nevpt2_open_shell.json`'s doublets and triplets at their
+(N_alpha, N_beta), the reference `tests/device/nevpt2_qd_device.rs`'s
 `the_uniform_heff_is_the_prototypes` holds
 `fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_uniform` to.
 
@@ -27,12 +28,13 @@ Gates, before a case is written:
 - The block restriction reproduces the committed conventional couplings
   `pc_couplings` and `pc_heff2` to `BLOCK`.
 - No class refuses.
-- On the hydrogen cases (`BRUTE_FORCE_CASES`), over the case's state
+- On the hydrogen and open-shell cases (`BRUTE_FORCE_CASES`, each with
+  one or two virtuals), over the case's state
   rebuilt by `qd_nevpt2_reference.build_state`, its own transition RDMs
   and full determinant space: the RDM-level uniform couplings and H_eff
   equal the union brute force to `BRUTE_FORCE`.
 
-Run from the repository root, on the host (about two and a half minutes, the
+Run from the repository root, on the host (about two minutes, the
 H6 brute force's state and solve most of it):
 
     OMP_NUM_THREADS=7 uv run --frozen --group tools python \\
@@ -71,6 +73,8 @@ BRUTE_FORCE_CASES = (
     "h6_631g_sa2",
     "h8_sto3g_sa3_polished",
     "h8_ring_sto3g_sa3_polished",
+    "h2o_skew_cation_sto3g_sa3",
+    "ch2_triplet_sto3g_sa3",
 )
 #: The block restriction against the committed `pc_qd`: the same
 #: arithmetic, K formed as inner products in place of PySCF's einsums;
@@ -81,10 +85,15 @@ BLOCK = ref.BRUTE_FORCE
 BRUTE_FORCE = ref.BRUTE_FORCE
 
 
-def closed_shell_cases() -> dict:
-    """`qd_nevpt2.json`'s cases by name, each with its (n_alpha, n_beta)."""
-    doc = json.loads((QD / ref.MANIFEST_FILE).read_text())
-    return {c["name"]: (c["nelecas"] // 2, c["nelecas"] // 2) for c in doc["cases"]}
+def qd_cases() -> dict:
+    """`qd_nevpt2.json`'s then `qd_nevpt2_open_shell.json`'s cases by name,
+    each with its (n_alpha, n_beta)."""
+    out = {}
+    for manifest in (ref.MANIFEST_FILE, ref.OPEN_FILE):
+        for c in json.loads((QD / manifest).read_text())["cases"]:
+            half = c["nelecas"] // 2
+            out[c["name"]] = tuple(c.get("nelecas_alpha_beta", (half, half)))
+    return out
 
 
 def brute_force_gate(name: str) -> tuple[float, int]:
@@ -157,7 +166,7 @@ def tolerances() -> dict:
 
 
 def main() -> None:
-    cases = closed_shell_cases()
+    cases = qd_cases()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=pathlib.Path, default=OUT, help="directory")
     parser.add_argument("--only", choices=list(cases))
@@ -168,7 +177,7 @@ def main() -> None:
     rows = [emit(name, cases[name], args.out) for name in names]
     doc = {
         "description": "The uniform PC-QD-NEVPT2 (one perturber space for every "
-        "root) over each closed-shell qd_nevpt2/ case's committed arrays at "
+        "root) over each qd_nevpt2/ case's committed arrays at "
         "h = diag(casci_energies): <case>/{heff,couplings,dropped}.npy, "
         "tools/emit/qd_nevpt2_uniform_reference.py's docstring has the "
         "layouts; with each case's measured gate misses. Hartree",

@@ -21,7 +21,12 @@ OUT = DATA / "qd_nevpt2_uniform"
 EMIT = ROOT / "tools" / "emit" / "qd_nevpt2_uniform_reference.py"
 MANIFEST = json.loads((OUT / "qd_nevpt2_uniform.json").read_text())
 CASES = {case["name"]: case for case in MANIFEST["cases"]}
-QD = json.loads((DATA / "qd_nevpt2" / "qd_nevpt2.json").read_text())
+# Every qd_nevpt2/ case, the closed shells' manifest then the open shells'.
+QD_CASES = [
+    case["name"]
+    for manifest in ("qd_nevpt2.json", "qd_nevpt2_open_shell.json")
+    for case in json.loads((DATA / "qd_nevpt2" / manifest).read_text())["cases"]
+]
 # The generator's own gates.
 TOLERANCES = {
     "committed_rdms": 1e-12,
@@ -60,13 +65,13 @@ def test_the_manifest_records_its_generator_and_bars():
     assert MANIFEST["files"] == list(generator_constant("FILES"))
 
 
-def test_every_closed_shell_case_has_a_reference():
-    assert list(CASES) == [case["name"] for case in QD["cases"]]
+def test_every_case_has_a_reference():
+    assert list(CASES) == QD_CASES
     found = {p.name for p in OUT.iterdir() if p.is_dir()}
     assert found == set(CASES)
 
 
-@pytest.mark.parametrize("name", [case["name"] for case in QD["cases"]])
+@pytest.mark.parametrize("name", QD_CASES)
 def test_each_case_has_the_generators_arrays(name):
     n = CASES[name]["nroots"]
     shapes = {"heff": (n, n), "couplings": (n, n, 8), "dropped": (8,)}
@@ -77,7 +82,7 @@ def test_each_case_has_the_generators_arrays(name):
         assert (header["descr"], header["shape"]) == ("<f8", shape), (name, key)
 
 
-@pytest.mark.parametrize("name", [case["name"] for case in QD["cases"]])
+@pytest.mark.parametrize("name", QD_CASES)
 def test_each_case_met_its_gates(name):
     checks = CASES[name]["checks"]
     brute = name in generator_constant("BRUTE_FORCE_CASES")

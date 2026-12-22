@@ -33,7 +33,7 @@
 //! - **A PC state with zeroed RDMs** is a `Numerical` error naming Sr and
 //!   that state; each other state's diagonal alone is taken.
 //! - **The uniform solve** (`pc_effective_hamiltonian_uniform`) on
-//!   every closed-shell case at h = diag(E): H_eff and each class's
+//!   every case, the open shells' (N_α, N_β) among them, at h = diag(E): H_eff and each class's
 //!   coupling against `qd_nevpt2_uniform/`'s `heff` and `couplings`
 //!   within 1e-10 hartree, each dropped count the reference's
 //!   (`tools/emit/qd_nevpt2_uniform_reference.py`, the same arithmetic
@@ -905,9 +905,7 @@ fn the_uniform_heff_is_the_prototypes() {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
-    // The closed shells, `CASES`' first seven: the open shells have no
-    // uniform reference.
-    for &name in &CASES[..7] {
+    for name in CASES {
         let case = Case::load(&budget, &gpu, name);
         let n = case.n;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))

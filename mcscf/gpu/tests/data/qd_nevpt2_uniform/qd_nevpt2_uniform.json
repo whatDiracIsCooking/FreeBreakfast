@@ -1,5 +1,5 @@
 {
- "description": "The uniform PC-QD-NEVPT2 (one perturber space for every root) over each closed-shell qd_nevpt2/ case's committed arrays at h = diag(casci_energies): <case>/{heff,couplings,dropped}.npy, tools/emit/qd_nevpt2_uniform_reference.py's docstring has the layouts; with each case's measured gate misses. Hartree",
+ "description": "The uniform PC-QD-NEVPT2 (one perturber space for every root) over each qd_nevpt2/ case's committed arrays at h = diag(casci_energies): <case>/{heff,couplings,dropped}.npy, tools/emit/qd_nevpt2_uniform_reference.py's docstring has the layouts; with each case's measured gate misses. Hartree",
  "provenance": {
   "command": "OMP_NUM_THREADS=7 uv run --frozen --group tools python tools/emit/qd_nevpt2_uniform_reference.py",
   "pyscf": "2.14.0",
@@ -196,6 +196,56 @@
     "block_vs_pc_qd": 7.681355551625302e-15,
     "union_brute_force": 2.5431046157819992e-14,
     "union_brute_force_tuples": 29
+   }
+  },
+  {
+   "name": "h2o_skew_cation_sto3g_sa3",
+   "nroots": 3,
+   "eigenvalues": [
+    -74.68607491530511,
+    -74.59455668561867,
+    -74.39252233476257
+   ],
+   "dropped": [
+    157,
+    176,
+    0,
+    0,
+    0,
+    10,
+    40,
+    52
+   ],
+   "checks": {
+    "committed_rdms": 3.552713678800501e-15,
+    "block_vs_pc_qd": 1.2415632758000505e-14,
+    "union_brute_force": 1.726049858596923e-15,
+    "union_brute_force_tuples": 17
+   }
+  },
+  {
+   "name": "ch2_triplet_sto3g_sa3",
+   "nroots": 3,
+   "eigenvalues": [
+    -38.462940236716776,
+    -38.07594498112938,
+    -38.05157463255642
+   ],
+   "dropped": [
+    276,
+    325,
+    0,
+    0,
+    0,
+    2,
+    43,
+    31
+   ],
+   "checks": {
+    "committed_rdms": 8.881784197001252e-15,
+    "block_vs_pc_qd": 5.800925494131255e-14,
+    "union_brute_force": 8.571431495733546e-16,
+    "union_brute_force_tuples": 8
    }
   }
  ]
