@@ -17,7 +17,7 @@ are the equations this page names. The page keeps what spans the pieces:
 the decisions, the module and its edges, the conventions, the classes,
 SC against PC, the state-specific and the quasi-degenerate results, the
 references, what runs where, the config, what the derivative milestones
-read, the bars and the issue that builds each piece. Each piece's own spec
+read and the bars. Each piece's own spec
 is its rustdoc page ([`design.md`](design.md), "Where a design lives").
 Each rule it states has a row in [`rules/nevpt2.md`](rules/nevpt2.md), "The NEVPT2
 energy", naming its check.
@@ -126,6 +126,21 @@ which is `make_rdm12`'s), dm3 `make_dm123`'s raw dm3, and f3ca and f3ac
 `n_act⁶` but dm1 and dm2. (tu|vw) is `n_act⁴` row-major chemists',
 `fb_ci::sigma`'s layout. A transition RDM is unsymmetrized,
 dm1[p, q] = ⟨I|E_pq|J⟩, dm2 and dm3 in `make_dm123(I, J)`'s order.
+
+`rdm3` and `trans_rdm3` take each vector's swap parity as their caller
+declares it (`fb_ci::rdm::Parity`) and read nothing back to check it.
+Over one set for both spins, one declared parity, even or odd, walks the
+triangle K_α ≥ K_β alone, each off-diagonal column of R and L2 times √2,
+so every digest of two columns carries the mirror's weight; anything else
+walks every determinant. A caller that declares even or odd holds that
+declaration against its vectors in a test (`max |c − σ cᵀ| / max |c| ≤
+1e-12`, on the host); one that cannot know declares none. The NEVPT2
+energy's callers declare the solver's parity
+(`fb_mcscf::nevpt2::state::Reference::parity_of`, #4402), and so do the
+gradient's and the coupling's, through the builders and the Lagrangian
+(#4434). The Hessian's builders still declare none, and so does
+`nevpt2_response` in a Hessian's run: a PC-QD Hessian whose forward was
+folded and whose builders were not missed its 1e-7 reference by 7.5×.
 
 **The one-electron blocks**: h1e is F^I's active block (PySCF's
 `h1eff[a, a]`), `h1e_v_sr` (v × a, with Σ_b (vb|ba) subtracted, PySCF's
@@ -395,7 +410,8 @@ decapentaene's), and otherwise walks them the widest batch under it,
 never under one row's. **The bound stands, a fixed constant and no
 key**: it bounds the step's scratch, not its time, since the walk's time
 is flat past it (gly5's walk is 4.89 s at 4 GiB, 4.95 s at 1 GiB and
-5.32 s at 256 MiB, "Measured"), as [`memory.md`](memory.md), "Batched
+5.32 s at 256 MiB, [`measured/nevpt2.md`](measured/nevpt2.md),
+"Measured"), as [`memory.md`](memory.md), "Batched
 only", has width stop mattering early; a test forces batches through
 `Batch::Width`, not a key.
 
@@ -482,6 +498,17 @@ H_eff's eigensolve is one `syevd` on gpu0. Its eigenvectors' components
 are over the reference's roots, whose CI phases are the solver's, so a
 comparison across codes holds them by magnitude.
 
+Each stage is one of the step's own scopes, named in the first column of
+[`measured/nevpt2.md`](measured/nevpt2.md)'s tables: `integrals` and
+`root` at the top, and with QD `couplings`; under a root its stages,
+each a `Scope::end` over gpu0's stream, `rdms` (`rdm12`, then dm2 and
+`rdm3`), `fock` (F, the canonicalization and the one-electron blocks),
+`mo blocks` (the MO blocks, h2e and the `h1e_v_sr` contraction) and,
+state-specific, `classes`; under `couplings` the `diagonal` and the
+`pairs`, a pair's `transition rdms` and `transition walks`; and PC's
+`solve` of each class under the walk that calls it
+(`steps/tests/device/nevpt2_scopes_device.rs` keeps them).
+
 ## What the derivative milestones read
 
 No reverse pass, tangent or Hessian-vector product is ported. What the
@@ -538,291 +565,6 @@ on an A6000. So the step's tests hold N₂'s SC classes but Srs, and not
 its SC total, and hold SC whole, every class and the total, on water,
 which has no degenerate orbital (`mcscf/gpu/tests/device/nevpt2_device.rs`'s
 module page).
-
-## Measured
-
-The step's wall time by stage, SC and PC, state-specific and QD, on three
-sizes, with the peak device memory against the declared footprint
-(#3286). Each column is one run of the release binary, `sync_stages =
-true`, on one RTX A6000 (card 1 of a 2× RTX A6000 VM, 48 GiB, CUDA 13.0,
-driver 580.196.11), the card's lock held, nothing else on it, at
-99a0b71f with #3286's share of `without_overlap`. Each stage is one of
-the step's own scopes, named in the tables' first column: `integrals`
-and `root` at the top, and with QD `couplings`; under a root its stages,
-each a `Scope::end` over gpu0's stream, `rdms` (`rdm12`, then dm2 and
-`rdm3`), `fock` (F, the canonicalization and the one-electron blocks),
-`mo blocks` (the MO blocks, h2e and the `h1e_v_sr` contraction) and,
-state-specific, `classes`; under `couplings` the `diagonal` and the
-`pairs`, a pair's `transition rdms` and `transition walks`; and PC's
-`solve` of each class under the walk that calls it
-(`steps/tests/device/nevpt2_scopes_device.rs` keeps them). The configs
-are `examples/nevpt2.toml`'s shape at cc-pVDZ / cc-pVDZ-JKFIT,
-`[resources]` and `[eri]` the defaults, one root state-specific and two
-at equal weights for QD, no frozen core:
-
-| Case | AOs, aux | core, active, virtual | Reference |
-|---|---|---|---|
-| Water (`examples/water.xyz`), the goldens' | 24, 116 | 3, CAS(4,4) `[2, 3, 5, 6]`, 17 | `[casscf]`, `conv_tol_grad` 1e-8 |
-| Decapentaene (`tests/data/decapentaene.xyz`), its π | 200, 976 | 31, CAS(10,10) `[31..=37, 42, 46, 47]`, 159 | `[casscf]`, `conv_tol_grad` default |
-| gly5 (`tests/data/gly5.xyz`) | 379, 1861 | 77, CAS(6,6) frontier, 296 | `[casci]` over the RHF orbitals |
-
-Each time is the stage's total over the step, in ms, its `timing.json`
-row (a QD run's RDMs are its two roots'):
-
-| Stage | Water SC | PC | Decapentaene SC | PC | gly5 SC | PC |
-|---|---|---|---|---|---|---|
-| `integrals`: the active-space integrals and F^I's J/K pass | 4.0 | 3.9 | 161.9 | 161.8 | 853.5 | 854.4 |
-| `rdms`: `rdm12`, `rdm3` | 0.8 | 0.8 | 1390.9 | 1390.6 | 1.8 | 1.7 |
-| `fock`: F and its canonicalization | 0.9 | 1.0 | 8.3 | 6.6 | 13.9 | 13.9 |
-| `mo blocks`: the MO blocks and h2e | 0.4 | 0.5 | 34.1 | 33.4 | 325.4 | 324.0 |
-| `classes`: the class walks | 22.2 | 27.4 | 664.3 | 906.0 | 4945.8 | 5357.8 |
-| of which PC's `solve` | | 10.0 | | 434.6 | | 48.2 |
-| **The step's `run`** | **30.4** | **35.2** | **2262** | **2501** | **6143** | **6553** |
-| Device peak; declared | 570; 132.5 MiB | 572; 133.4 MiB | 2500; 2058 MiB | 2500; 2058 MiB | 4602; 4157 MiB | 4604; 4157 MiB |
-
-| QD stage, two roots | Water SC | PC | Decapentaene SC | PC |
-|---|---|---|---|---|
-| `integrals`: the active-space integrals and F^I's J/K pass | 3.6 | 3.9 | 162.2 | 162.4 |
-| `rdms`: the average's and each root's `rdm12`, each root's `rdm3` | 1.5 | 1.5 | 2851.6 | 2852.2 |
-| `fock`, once | 0.9 | 1.0 | 6.6 | 6.6 |
-| `mo blocks`, once | 0.5 | 0.5 | 33.8 | 33.9 |
-| `diagonal`: each root's classes | 43.7 | 55.7 | 1277.5 | 1985.4 |
-| of which PC's `solve` | | 18.9 | | 876.4 |
-| `transition rdms`: the pair's, two `trans_rdm3` at 99a0b71f | 0.2 | 0.2 | 971.0 | 971.0 |
-| `transition walks`: the pair's two | 13.8 | 11.6 | 250.0 | 390.2 |
-| **The step's `run`** | **66.6** | **76.3** | **5561** | **6593** |
-| Device peak; declared | 572; 133.1 MiB | 572; 134.2 MiB | 2568; 2130 MiB | 2568; 2130 MiB |
-
-The peak is `nvidia-smi`'s used memory on the card, sampled every 100 ms
-over the run; declared is the run's budget total on gpu0 (`budget.txt`:
-every step's `Output`s, the packed scratch, the BLAS workspace and the
-remainder). The peak is the declaration plus 438 to 445 MiB in every
-run, the CUDA context and the loaded kernel modules, which nothing
-budgets: nothing `[nevpt2]` allocates goes past its layout. The step's
-own scratch is 1.6 to 3.6 MiB on water, 750 MiB (820 MiB with QD) on
-decapentaene and 1.88 GiB on gly5, whose walk is capped at `WALK_BYTES`.
-
-- **`rdm3` is a CAS(10,10)'s cost**: 61 % of decapentaene's SC step, and
-  with QD its two roots' `rdm3` and the pair's `trans_rdm3` are 69 % of
-  SC-QD's (#3698).
-- **The class walks are a molecule's cost**: 80 % of gly5's SC step,
-  where the RDMs are nothing. The walk's time is flat in its cap: gly5's
-  SC walk is 4888 ms with `WALK_BYTES` at 4 GiB, 4946 ms at 1 GiB and
-  5320 ms at 256 MiB, PC's 5313, 5358 and 5703 ms, the same energies to
-  the digit, so the 1 GiB bound stands ("Where it runs and what it
-  holds").
-- **PC's solves** are the S and K eigensolves of Sr and Si, `d = n_act³`:
-  48 % of decapentaene's PC walk (1000 × 1000), 1 % of gly5's (216).
-- **The pairs' slabs are rebuilt per entry** (each transition entry walks
-  its own slabs, #3281, #3282), and at two roots that costs little: the
-  pair's two transition walks are 20 % of the SC diagonal's walks on
-  decapentaene and 32 % on water, so sharing one slab walk per pair is
-  not filed.
-- **gly5's QD case was not run.** Its two-root SA-CASSCF over the frontier
-  CAS(6,6) had not converged after nine macro iterations, its gradient
-  rising, so the reference, not the step, would have set the run's
-  length; the QD step's costs scale as the state-specific ones above
-  plus a pair's `trans_rdm3` and transition walks.
-
-**`rdm3` and `trans_rdm3` by phase** (#3698), alone, outside the step:
-one call each at CAS(10,10) and CAS(12,12) with N_α = N_β, a random unit
-vector (and a second for the transition's ket) and random `(tu|vw)`, at
-the step's tile then (64 MiB: 822 determinants at CAS(10,10), 399 at
-CAS(12,12); the 512 MiB cap since, #4237, below the tables), on the RTX 3080 (10 GiB, CUDA 13.0,
-driver 580.126.20, the card's lock held, no other compute process on it;
-it also drives the box's display). Each phase is its kernels' GPU time
-in ms from one `nsys` run; the call is its synced host wall time, the
-mean of three runs at CAS(10,10) and one at CAS(12,12). Before is
-`648b3806f`, after is #3698's tree. The counts are
-`fb_ci::rdm::rdm3_counts` and `trans_rdm3_counts`, which carry to
-another card where the seconds do not:
-
-| `rdm3` | Counts a call, CAS(10,10); CAS(12,12) | (10,10) before | after | (12,12) before | after |
-|---|---|---|---|---|---|
-| The gather of R and L2 | 63 504; 853 776 determinants walked, the tile's 5.23; 144.6 GB written | 156 | 30 | 8 628 | 796 |
-| The digests, `dm3 += L2 Rᵀ` and `f3 += L2 Wᵀ` | 234; 6 420 gemms, each `n² × n⁴ × width` | 1 159 | 1 239 | 39 457 | 40 266 |
-| The consume, both orders | 15 600; 616 320 gemm launches before, 8 580; 333 840 after | 186 | 134 | 11 536 | 10 932 |
-| fdm2 and the wedge, once | 4 launches | 4 | 4 | 9 | 9 |
-| **The call** | the tile's 25.6; 711.1 GB read back | **1 548** | **1 409** | **59 905** | **52 271** |
-
-| `trans_rdm3` | Counts a call, CAS(10,10); CAS(12,12) | (10,10) before | after | (12,12) before | after |
-|---|---|---|---|---|---|
-| The gather of R and L2 | 63 504; 853 776 determinants, 5.13; 142.6 GB written | 154 | 30 | 8 544 | 788 |
-| dm3's digest | 77; 2 119 gemms | 381 | 408 | 13 023 | 13 291 |
-| dm1's and dm2's gemvs | 154; 4 238 | 9 | 10 | 294 | 287 |
-| **The call** | the tile's 10.3; 285.2 GB read back | **534** | **426** | **22 408** | **14 685** |
-
-- **The digests are the cost**: at CAS(10,10) 75 % of `rdm3` and 71 %
-  of `trans_rdm3` before, 88 % and 96 % after (66 % and 58 % before, 77 %
-  and 91 % after, at CAS(12,12)), at 305 to 390 GFLOP/s, 66 to 84 % of
-  the card's 465 GFLOP/s FP64 peak, so nothing short of less work moves
-  them: spin folding, the pair wedge, one fused gemm and column
-  compaction are filed for a prototype (#4003). They are the same kernel
-  before and after; their 2 to 7 % rise is the card's clock between
-  runs, not the change.
-- **The gather was latency-bound**: one thread a determinant gave a
-  tile of 822 seven blocks, each thread's 3 600 dependent
-  read-modify-writes of L2 in series. One thread a link of the
-  determinant's own and the determinant, an alpha launch then a beta
-  one after a zeroing pass, sums every element in the same order, so
-  the results are bitwise the same, 5 to 11 times faster.
-- **The consume is launch-bound**: a gemm of `width × n × n²` takes 12
-  to 19 µs. The ca order's is one strided batch over f a contracted x
-  now, `n` launches a tile for `n²`; the ac order's W blocks interleave,
-  which the wrapper's batch refuses, so it stays `n²` (#4003).
-- **QD's pair builds (J, I) from (I, J)**: for real vectors
-  ⟨J|E_pq|I⟩ = ⟨I|E_qp|J⟩, so the (J, I) dm1, dm2 and dm3 are (I, J)'s
-  indices reversed, `a³ + 2` permutes (2.9 ms at CAS(10,10)) in place of
-  a second `trans_rdm3`, within 2e-17 of it on entries of 3e-2. With the
-  rest, a two-root QD's `rdm3` and transition work at CAS(10,10) goes
-  from 2 × 1 548 + 2 × 534 ms to 2 × 1 409 + 426 + 3 ms on this card,
-  4.2 s to 3.2 s. The response's `qd_adjoint` still builds both orders
-  (#4004).
-
-**The 512 MiB tile** (#4237): the step's `rdm3` and `trans_rdm3` tile
-under the gradient path's cap, in the front of the walk's scratch, in
-place of a 64 MiB span of their own. On the same RTX 3080, in one
-process, one call each at both tiles, the tile alone moved (synced host
-wall time, uploads and read-back included; the results within 8e-15 of
-the largest element of the 64 MiB build's):
-
-| Call | CAS(10,10), decapentaene's CASSCF vector: 64 MiB | 512 MiB | CAS(12,12), random: 64 MiB | 512 MiB |
-|---|---|---|---|---|
-| `rdm3` | 78 tiles, 1 399 ms | 10 tiles, 1 391 ms | 2 140 tiles, 48 824 ms | 268 tiles, 42 599 ms |
-| `trans_rdm3` | 77 tiles, 475 ms | 10 tiles, 461 ms | 2 119 tiles, 14 072 ms | 266 tiles, 13 618 ms |
-
-- **This card's digests are at its FP64 peak**, so the wider tile buys
-  1 % at CAS(10,10) and 13 % of `rdm3` at CAS(12,12), where the consume's
-  launches it cuts are a larger share; an H100 at 64 MiB was launch-bound
-  where this card is not (milestone 78's `experimental/rdm3_digests`
-  measured 111.4 ms to 39.0 ms at CAS(10,10) there).
-- **Decapentaene's SC step** ("Measured"'s case, from its converged
-  CASSCF, `sync_stages = true`): the step's `run` 2 262 ms before,
-  2 228 ms after; its scratch on gpu0 750 to 822 MiB, the walk's span now
-  the tile's, the budget total 2.01 to 2.08 GiB, and the card's peak
-  (`nvidia-smi`, every 100 ms) 2 962 to 3 037 MiB. The energy moved
-  4e-12 hartree.
-- **L-RSB's PC-QD energy plan** (CAS(12,12), the walk's span past the
-  tile) declares less: 3.18 GiB of scratch where it was 3.24, a total of
-  4.85 GiB at the 3080's default cap of 4.86 (433 MiB of B resident where
-  it was 375) and 7.14 GiB at `device_cap_mib = 8704` where it was 7.20.
-  A span of its own would have grown the scratch by the tile, 448 MiB,
-  and the plan at the default cap would have been refused (4.93 GiB).
-
-**Over the spin-swap triangle** (#4234, milestone 78's lever 1):
-`rdm3` and `trans_rdm3` take each vector's swap parity as their caller
-declares it (`fb_ci::rdm::Parity`) and read nothing back to check it.
-Over one set for both spins, one declared parity, even or odd, walks the
-triangle K_α ≥ K_β alone, each off-diagonal column of R and L2 times √2,
-so every digest of two columns carries the mirror's weight; anything else
-walks every determinant. A caller that declares even or odd holds that
-declaration against its vectors in a test (`max |c − σ cᵀ| / max |c| ≤
-1e-12`, on the host); one that cannot know declares none. The NEVPT2
-energy's callers declare the solver's parity
-(`fb_mcscf::nevpt2::state::Reference::parity_of`, #4402), and so do the
-gradient's and the coupling's, through the builders and the Lagrangian
-(#4434). The Hessian's builders still declare none, and so does
-`nevpt2_response` in a Hessian's run: a PC-QD Hessian whose forward was
-folded and whose builders were not missed its 1e-7 reference by 7.5×.
-On the same RTX 3080 (driver 580.126.20, the card's lock held), one call
-each in one process at CAS(12,12), N_α = N_β, random even unit vectors
-and random `(tu|vw)`, the 512 MiB tile, synced host wall time:
-
-| Call | Declared none, today's walk | Declared even, folded |
-|---|---|---|
-| `rdm3` | 268 tiles, 45 040 ms | 134 tiles, 22 835 ms |
-| `trans_rdm3` | 266 tiles, 14 415 ms | 135 tiles, 7 255 ms |
-
-The folded tensors are within 3.9e-15 of the largest element of the full
-walk's; 1.97× and 1.99×, the prototype's H100 ratio.
-
-**Through Φ** (#4235, milestone 78's lever 3): once a vector, Φ[J, pq] =
-⟨c|E_pq|J⟩ by one hop over J's own links and, for `rdm3`, Φ̃ = Φ
-consumeᵀ in one gemm; per tile B = [R | W_ca | W_ac] and L2 each by one
-hop from c, Φ̃ and Φ, and one gemm `Out += B L2ᵀ`, `3 n² × n⁴ × width`, in
-place of the three digests and the consume's `n + n²` gemm launches a
-tile; `trans_rdm3`'s R and L2 the same with no W. Φ and Φ̃ hold a row of
-`n²` a determinant, so the scratch's fixed part grows from `2 n⁴` to
-1.90 GiB at CAS(12,12) (`trans_rdm3`'s, Φ alone, 0.94 GiB). On the same
-RTX 3080 (driver 580.126.20, the card's lock held), one call of each
-build in one process, today's two-hop build (`f56c23685`) then this one,
-N_α = N_β, a random even unit vector (and a second for the transition's
-ket) and random symmetric `(tu|vw)`, each at the 512 MiB tile, synced
-host wall time:
-
-| Call | CAS(10,10), declared none: today | through Φ | declared even: today | through Φ | CAS(12,12), declared none: today | through Φ | declared even: today | through Φ |
-|---|---|---|---|---|---|---|---|---|
-| `rdm3` | 10 tiles, 1 347 ms | 10 tiles, 940 ms | 5 tiles, 666 ms | 5 tiles, 497 ms | 268 tiles, 42 277 ms | 270 tiles, 35 946 ms | 134 tiles, 21 256 ms | 135 tiles, 18 450 ms |
-| `trans_rdm3` | 10 tiles, 435 ms | 9 tiles, 419 ms | 5 tiles, 224 ms | 5 tiles, 243 ms | 266 tiles, 13 548 ms | 91 tiles, 13 563 ms | 135 tiles, 6 765 ms | 46 tiles, 7 258 ms |
-
-Every tensor is within 3.2e-15 of the largest element of today's. On
-this card the fused gemm does the three digests' FP64 work, at its
-peak, so `rdm3` gains 1.15× to 1.43×, the consume's launches and L2's
-re-reads, and `trans_rdm3`, whose digest was one gemm already, none: its
-folded call is 7 % slower, Φ's rows read from memory where the two-hop
-gather read the vector from cache. The prototype's H100, launch- and
-bandwidth-bound, measured 3 156.5 ms to 742.2 ms for `rdm3` at
-CAS(12,12) (`fused.md`). The declarations at L-RSB's CAS(12,12)
-(`fb_mcscf::nevpt2::adjoint::Functional`, every electron correlated):
-the builders' and the adjoint's device scratch 1.44 to 2.40 GiB, the QD
-adjoint's 1.98 to 2.94, the builders' tangent's 8.65 to 9.61; the
-PC-QD energy's walk holds `rdm3`'s 2.40 GiB in its 3.18 GiB span, so
-its plan does not move.
-
-**Over the pair wedge** (#4236, milestone 78's lever 2): L2 is gathered
-over the rows `(pq) ≥ (rs)` alone, P = n² (n² + 1) / 2 of n⁴ (10 440 of
-20 736 at n = 12), the grid over those rows alone, and the one gemm runs
-over them; after the last tile dm1 is one gemv over Φ, dm2 is traced from
-Out's dm3, and every tensor is rebuilt from Out, its rows `(pq) < (rs)`
-from the commutator with the tensor of one excitation fewer (dm2 for
-dm3, each order's fdm2 for its f3, in place of PySCF's wedge
-reconstruction). `trans_rdm3`'s per-tile gemvs and dm2's transpose go.
-On the same RTX 3080, one process, one call each, the #4235 build
-(`e08ab5b1a`) then this one, the inputs as above, each at the 512 MiB tile
-(the wedge's tile twice as wide), synced host wall time:
-
-| Call | CAS(10,10), none: #4235 | wedge | even: #4235 | wedge | CAS(12,12), none: #4235 | wedge | even: #4235 | wedge |
-|---|---|---|---|---|---|---|---|---|
-| `rdm3` | 10 tiles, 1 017 ms | 6 tiles, 536 ms | 5 tiles, 511 ms | 3 tiles, 277 ms | 270 tiles, 37 507 ms | 139 tiles, 19 798 ms | 135 tiles, 18 862 ms | 70 tiles, 9 921 ms |
-| `trans_rdm3` | 9 tiles, 423 ms | 5 tiles, 228 ms | 5 tiles, 228 ms | 3 tiles, 125 ms | 91 tiles, 14 040 ms | 47 tiles, 7 623 ms | 46 tiles, 7 459 ms | 24 tiles, 4 156 ms |
-
-Every tensor is within 4.0e-15 of the largest element of the #4235
-build's. The gemm's FP64 work halves, so every call gains 1.8× to 1.9×
-on this card; the folded `trans_rdm3` at CAS(12,12), 7 258 ms when #4235
-landed, is 4 156 ms. Against the two-hop build (`f56c23685`, the table
-above), `rdm3` at CAS(12,12) goes 42 277 to 19 798 ms declared none and
-`trans_rdm3` 13 548 to 7 623 ms.
-
-## Where each piece is built
-
-| Piece | Issue |
-|---|---|
-| This page | #3269 |
-| `fb_recipes::einsum`: `Block`, `permute`, `contract`, the divisions, hoisted from `fb-cc` | #3270 |
-| The SC and PC references and their guard | #3271 |
-| The QD references, fixed and dynamic weights | #3272 |
-| `fb_ci::rdm::rdm3` | #3273 |
-| `fb_mcscf::nevpt2::integrals` | #3274 |
-| The open-shell references, and the CAS(2,2) one-function case | #3275 |
-| `fb_ci::rdm::trans_rdm3` | #3276 |
-| `rdm3` and `trans_rdm3` over the spin-swap triangle | #4234 |
-| `rdm3` and `trans_rdm3` through Φ, one-hop gathers and one gemm a tile | #4235 |
-| `rdm3` and `trans_rdm3` over the pair wedge, the rest from the commutator | #4236 |
-| `EnergyInputs`, the walk, Sijrs, Sijr, Srsi, Srs and Sij, the einsum lowering | #3277 |
-| Sr, Si and Sir, the `n_act⁶` intermediates, the width from the scratch | #3278 |
-| PC's solve and Sijr, Srsi, Srs and Sij | #3279 |
-| PC's Sr, Si and Sir, the cut and the refusals | #3280 |
-| SC-QD's couplings | #3281 |
-| PC-QD's couplings | #3282 |
-| `[nevpt2]`, state-specific, over `[casscf]` | #3283 |
-| `[nevpt2] frozen_core` | #3499 |
-| `[nevpt2]` over `[casci]`, `[casci]` keeping C and the CI vectors | #3500 |
-| `[nevpt2] quasi_degenerate` | #3284 |
-| Open shells in the layer | #3285 |
-| Open shells from orbitals and through the step | #3710 |
-| "Measured" and the crate docs | #3286 |
-| Open-shell state averages of the CASSCF | #3288 |
-| The core and virtual canonicalization over a given Fock, and the reference's accessors | #3289 |
 
 ## Out of scope
 

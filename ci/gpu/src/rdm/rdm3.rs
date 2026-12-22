@@ -208,7 +208,7 @@ fn trans_width(n: usize, columns: usize, scratch: usize) -> usize {
 }
 
 /// What one [`rdm3`], [`trans_rdm3_f3`] or [`trans_rdm3`] call does,
-/// counted from its shape alone (`docs/nevpt2.md`, "Measured"): counts
+/// counted from its shape alone (`docs/measured/nevpt2.md`, "Measured"): counts
 /// carry from card to card where seconds do not. Bytes are the tile's doubles, B (or R) and L2,
 /// each operand counted once a launch that writes or reads it, whatever the
 /// library's blocking re-reads.
