@@ -121,8 +121,8 @@
 //! d²-sized fields, 2 MiB each at n_act = 8 (d = 512), and its rows, y,
 //! Δ, ȳ and each bra's, `shares · tuples · m` a share or a bra, Srsi's
 //! y about 2.7 GiB at L-RSB: past the allocation record a step's body is
-//! held to, and large host data is a `HeapBuf` (`docs/memory.md`, "Heap
-//! given back"). They are [`Held`]'s type parameter: a `Vec` by default, what [`class_energy_walk`] and
+//! held to, and large host data is a `HeapBuf` (`docs/memory.md`, "The
+//! budget"). They are [`Held`]'s type parameter: a `Vec` by default, what [`class_energy_walk`] and
 //! [`class_couplings_walk`] report, or [`Pooled`], what
 //! [`class_couplings_walk_pooled`] reports, each field on a slab of a
 //! [`HeldPool`] and back in it when the field drops. The slabs are

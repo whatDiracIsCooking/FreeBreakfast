@@ -626,7 +626,7 @@ fn run_on(p: Plan<'_>) -> Found {
         resident: manager.resident_rows(),
         table,
         heap: ledger.heap_total(),
-        given: ledger.given_back("eri"),
+        given: ledger.released("eri"),
         touched,
         device: (0..devices.len())
             .map(|g| (ledger.device_total(g), ledger.remainder(g)))

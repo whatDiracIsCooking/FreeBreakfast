@@ -662,15 +662,15 @@ fn each_stream_write_to_a_carved_buffer_panics_at_its_caller() {
 /// A ledger over `caps`, one gpu each, and the plan of the remainder's
 /// tests on it: on every gpu step `a` owns 8 MiB of device `Output` and
 /// declares 4 MiB of device scratch, and step `b`, which reads it, claims
-/// the remainder in units of `unit` bytes, at most `most`, before or after
-/// `a` budgets. With the handle workspace that is 140 MiB a gpu before
-/// the remainder.
+/// the remainder in `most` units of `unit` bytes, before or after `a`
+/// budgets. With the handle workspace that is 140 MiB a gpu before the
+/// remainder.
 fn remainder_plan(
     caps: &[u64],
     backing: Backing,
     (unit, most): (usize, usize),
     claim_first: bool,
-) -> (Ledger, Status) {
+) -> (Ledger, Vec<Claim>, Status) {
     let ledger = Ledger::new(
         Caps {
             device: caps.iter().map(|&c| cap(c)).collect(),
@@ -680,14 +680,12 @@ fn remainder_plan(
         vec![0; caps.len()],
         false,
     );
-    let claim = || {
-        for gpu in 0..caps.len() {
-            ledger.budget("b").remainder(gpu, unit, most);
-        }
+    let claim = || -> Vec<Claim> {
+        (0..caps.len())
+            .map(|gpu| ledger.budget("b").claim(gpu, 0, vec![(unit, 0); most]))
+            .collect()
     };
-    if claim_first {
-        claim();
-    }
+    let mut claims = if claim_first { claim() } else { Vec::new() };
     let outputs: Vec<DeviceBuf<u8>> = (0..caps.len())
         .map(|gpu| {
             let a = ledger.budget("a");
@@ -696,11 +694,11 @@ fn remainder_plan(
         })
         .collect();
     if !claim_first {
-        claim();
+        claims = claim();
     }
     let status = ledger.finish(&["a", "b"], &[vec![], vec![0]]);
     drop(outputs);
-    (ledger, status)
+    (ledger, claims, status)
 }
 
 /// What the remainder's plan charges a gpu before the remainder.
@@ -722,26 +720,24 @@ fn the_remainder_is_the_whole_units_the_cap_leaves_after_every_other_charge() {
         let mut tables = Vec::new();
         for backing in [Backing::Dry, Backing::Host] {
             for claim_first in [false, true] {
-                let (ledger, status) = remainder_plan(&[cap], backing, (unit, most), claim_first);
+                let (ledger, mut claims, status) =
+                    remainder_plan(&[cap], backing, (unit, most), claim_first);
                 status.expect("a claim refuses no plan");
                 let granted = units * unit as u64;
                 assert_eq!(ledger.remainder(0), granted, "cap {cap}, {backing:?}");
                 assert_eq!(ledger.device_total(0), BEFORE_REMAINDER + granted);
+                assert_eq!(claims[0].units() as u64, units);
                 tables.push(ledger.table());
-                // The memory is the claimant's, once, and only on a plan
-                // with bytes behind it.
+                // The memory is the claim's, once, and only on a plan with
+                // bytes behind it.
+                let len = (claims[0].take()).map_or(0, |b| crate::device::DeviceSlice::len(&b));
                 if backing == Backing::Host {
-                    let lease = ledger.lease("b");
-                    let len = lease
-                        .remainder::<f64>(0)
-                        .map_or(0, |b| crate::device::DeviceSlice::len(&b));
-                    assert_eq!(len as u64 * 8, granted);
-                    assert!(lease.remainder::<f64>(0).is_none(), "taken once");
-                    drop(lease);
-                    assert!(ledger.lease("a").remainder::<f64>(0).is_none(), "b's alone");
+                    assert_eq!(len as u64, granted);
                 } else {
+                    assert_eq!(len, 0);
                     assert_eq!(ledger.allocations(), 0, "a dry budget allocates nothing");
                 }
+                assert!(claims[0].take().is_none(), "taken once");
             }
         }
         // A dry budget's table is the run's, under either budget order.
@@ -760,18 +756,19 @@ fn the_remainder_is_the_whole_units_the_cap_leaves_after_every_other_charge() {
 fn a_claim_on_the_remainder_refuses_no_plan_and_rescues_none() {
     // A byte under what the plan charges without the claim: refused, with
     // the claim or without, and nothing granted.
-    let (ledger, status) = remainder_plan(&[BEFORE_REMAINDER - 1], Backing::Host, (1, 1), false);
+    let (ledger, mut claims, status) =
+        remainder_plan(&[BEFORE_REMAINDER - 1], Backing::Host, (1, 1), false);
     assert_eq!(status.unwrap_err().kind, ErrorKind::Allocation);
     assert_eq!(ledger.remainder(0), 0);
     assert_eq!(ledger.device_total(0), BEFORE_REMAINDER);
-    assert!(ledger.lease("b").remainder::<u8>(0).is_none());
+    assert!(claims[0].take().is_none());
 }
 
 #[test]
 fn each_gpu_grants_its_own_remainder() {
     let unit = MIB as usize;
     let caps = [BEFORE_REMAINDER + 5 * MIB, BEFORE_REMAINDER + 50 * MIB];
-    let (ledger, status) = remainder_plan(&caps, Backing::Dry, (unit, 20), false);
+    let (ledger, _claims, status) = remainder_plan(&caps, Backing::Dry, (unit, 20), false);
     status.unwrap();
     assert_eq!(ledger.remainder(0), 5 * MIB);
     assert_eq!(ledger.remainder(1), 20 * MIB, "the claim's most");
@@ -781,59 +778,47 @@ fn each_gpu_grants_its_own_remainder() {
 #[should_panic(expected = "claims the remainder of gpu 0, which step 'a' claimed")]
 fn one_step_claims_a_gpus_remainder() {
     let ledger = ledger(ROOMY, ROOMY);
-    ledger.budget("a").remainder(0, 8, 1);
-    ledger.budget("b").remainder(0, 8, 1);
+    let _a = ledger.budget("a").claim(0, 0, vec![]);
+    let _b = ledger.budget("b").claim(0, 0, vec![(8, 1)]);
 }
 
-#[test]
-#[should_panic(expected = "as elements of 8 bytes")]
-fn a_remainder_is_taken_in_its_units_element() {
-    let (ledger, status) = remainder_plan(&[ROOMY], Backing::Host, (12, 1), false);
-    status.unwrap();
-    let _ = ledger.lease("b").remainder::<f64>(0);
-}
-
-/// A step's heap bytes are given back when it says so, at most the bytes
-/// its claimed remainder was granted, whether it declares before or after
-/// it claims; the heap's sum, held against the host, is the same, and the
-/// table has the total once given back. A slab given back, whole or a
-/// range of it, keeps its length and reads zero there.
+/// A [`Resident::ViaHost`] buffer's resident rows are released by its
+/// body, whether the step claims before or after it declares the buffer;
+/// the heap's sum, held against the host, is the whole buffer, and the
+/// table has the total once released. The buffer keeps its length and
+/// reads zero in the released pages.
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted, six plans' MiB slabs filled and read"
+    ignore = "miri: over 60 s interpreted, six plans' MiB buffers filled and read"
 )]
-fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
-    // Eight units of a MiB claimed: a cap that holds them beside the
-    // workspace, or one short.
+fn a_via_host_buffer_releases_its_resident_rows_and_stays_in_the_sum() {
+    // Eight units of a MiB, each an eighth of the buffer: a cap that holds
+    // them beside the workspace, or one short.
+    const UNIT: usize = MIB as usize / 8;
     let plan = |claim_first: bool, units: u64| {
         let ledger = ledger(
             crate::device::HANDLE_WORKSPACE_BYTES as u64 + units * MIB,
             ROOMY,
         );
         let a = ledger.budget("a");
-        if claim_first {
-            a.remainder(0, MIB as usize, 8);
-        }
-        let mut slab = a.heap::<f64>(MIB as usize);
-        a.give_back(8 * MIB as usize);
-        if !claim_first {
-            a.remainder(0, MIB as usize, 8);
-        }
-        assert_eq!(ledger.given_back("a"), 0, "undecided before the final node");
+        let claim = || a.claim(0, 0, vec![(MIB as usize, UNIT); 8]);
+        let first = claim_first.then(claim);
+        let mut buf = a.heap_resident::<f64>(MIB as usize, Resident::ViaHost);
+        let _claim = first.unwrap_or_else(claim);
+        assert_eq!(ledger.released("a"), 0, "undecided while open");
         ledger.finish(&["a"], &[vec![]]).unwrap();
-        slab.fill(1.0);
-        // The granted units' share of the slab, as a run gives it back.
-        let home = (ledger.given_back("a") / 8) as usize;
-        let given = slab.release_pages(0..home);
-        assert_eq!(slab.len(), MIB as usize);
-        if cfg!(target_os = "linux") && home > 0 {
+        buf.fill(1.0);
+        let resident = (ledger.released("a") / 8) as usize;
+        let given = buf.release_resident();
+        assert_eq!(buf.len(), MIB as usize);
+        if cfg!(target_os = "linux") && resident > 0 {
             // All but the ends' pages, a page at most 64 KiB (aarch64's).
-            assert!(given + 2 * 65536 >= 8 * home, "{given}");
-            assert_eq!(slab[home / 2], 0.0);
+            assert!(given + 2 * 65536 >= 8 * resident, "{given}");
+            assert_eq!(buf[resident / 2], 0.0);
         }
-        assert!(slab[home..].iter().all(|&v| v == 1.0), "the rest is kept");
-        (ledger.given_back("a"), ledger.heap_total(), ledger.table())
+        assert!(buf[resident..].iter().all(|&v| v == 1.0), "the rest stays");
+        (ledger.released("a"), ledger.heap_total(), ledger.table())
     };
     for claim_first in [false, true] {
         let (given, heap, table) = plan(claim_first, 8);
@@ -861,28 +846,27 @@ fn heap_given_back_stays_in_the_sum_and_is_decided_by_the_final_node() {
 
 /// A remainder claimed in rows of both precisions, 12 bytes an element,
 /// and split at the f64 rows' end into the two copies: the ledger counts
-/// the claim once, at its granted units, gives back exactly `granted ×
-/// unit` heap bytes of the two slabs, and the two parts are apart, each
+/// the claim once, at its granted units, releases exactly `granted × unit`
+/// heap bytes of the two buffers, and the two parts are apart, each
 /// reached whole while the other holds a tenant; a cut that leaves the
 /// second part misaligned is refused.
 #[test]
-fn a_remainder_split_in_two_precisions_is_charged_and_given_back_once() {
+fn a_remainder_split_in_two_precisions_is_charged_and_released_once() {
     const COLS: usize = 1000;
     let unit = 12 * COLS;
     let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
     // Room for seven rows of the claim's ten.
     let ledger = ledger(workspace + 7 * unit as u64 + 5, ROOMY);
     let a = ledger.budget("a");
-    a.remainder(0, unit, 10);
-    let _wide = a.heap::<f64>(10 * COLS);
-    let _narrow = a.heap::<f32>(10 * COLS);
-    a.give_back(10 * unit);
+    let mut claim = a.claim(0, 0, vec![(unit, COLS); 10]);
+    let _wide = a.heap_resident::<f64>(10 * COLS, Resident::ViaHost);
+    let _narrow = a.heap_resident::<f32>(10 * COLS, Resident::ViaHost);
     ledger.finish(&["a"], &[vec![]]).unwrap();
     assert_eq!(ledger.remainder(0), 7 * unit as u64);
     assert_eq!(ledger.device_total(0), workspace + 7 * unit as u64);
-    assert_eq!(ledger.given_back("a"), 7 * unit as u64);
+    assert_eq!(ledger.released("a"), 7 * unit as u64);
 
-    let rows = ledger.lease("a").remainder::<u8>(0).expect("granted");
+    let rows = claim.take().expect("granted");
     assert_eq!(rows.len, 7 * unit);
     let (mut wide, mut narrow) = rows.split_at::<f64, f32>(8 * 7 * COLS);
     assert_eq!((wide.len, narrow.len), (7 * COLS, 7 * COLS));
@@ -907,12 +891,12 @@ fn a_remainder_split_in_two_precisions_is_charged_and_given_back_once() {
     assert!(message.contains("each part starts aligned"), "{message}");
 }
 
-/// A range given back that starts and ends inside a page: the whole pages
+/// A range released that starts and ends inside a page: the whole pages
 /// inside it read zero, and the pages at its ends and the rest of the slab
 /// keep their values. A slab of 64 KiB, so Miri runs it through its arm of
 /// `release_pages` where the cases of MiB slabs are too slow.
 #[test]
-fn a_slab_given_back_zeroes_the_whole_pages_inside_the_range_alone() {
+fn a_slab_released_zeroes_the_whole_pages_inside_the_range_alone() {
     let ledger = ledger(ROOMY, ROOMY);
     let len = 8 << 10;
     let mut slab = ledger.budget("a").heap::<f64>(len);
@@ -935,22 +919,22 @@ fn a_slab_given_back_zeroes_the_whole_pages_inside_the_range_alone() {
     assert_eq!(given, 0);
 }
 
-/// A slab whose first rows a device holds is charged the rest alone, by
-/// the final node: rows placed at the call, rows granted by the step's
-/// remainder, both, and none. A host cap that holds the rest to the byte
-/// accepts the plan, a byte under refuses it, and a dry budget's heap is
-/// the allocating one's. The slab is whole, its held rows written and
-/// read, and a second take finds none.
+/// A [`Resident::Direct`] buffer is charged its streamed rows alone, by
+/// finish: rows a limit holds (units of no bytes), rows the remainder
+/// grants, both, and none. A host cap that holds the streamed rows to the
+/// byte accepts the plan, a byte under refuses it, and a dry budget's heap
+/// is the allocating one's. The buffer is whole, its streamed rows written
+/// and read.
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted, six plans' slabs of 160 Ki elements filled and read"
+    ignore = "miri: over 60 s interpreted, six plans' buffers of 160 Ki elements filled and read"
 )]
-fn a_slab_past_its_placed_rows_is_charged_the_rest_by_the_final_node() {
+fn a_direct_buffer_is_charged_its_streamed_rows_by_finish() {
     const ROW: usize = 1 << 14;
     let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
     let row = 8 * ROW as u64;
-    // Ten rows of f64 and their f32 copy, `fixed` placed at the call and
+    // Ten rows of f64 and their f32 copy, `fixed` a limit holds and
     // `units` granted of a claim for the rest.
     let plan = |backing: Backing, fixed: usize, units: u64, host: u64| {
         let ledger = Ledger::new(
@@ -963,21 +947,23 @@ fn a_slab_past_its_placed_rows_is_charged_the_rest_by_the_final_node() {
             false,
         );
         let a = ledger.budget("a");
-        a.remainder(0, 12 * ROW, 10 - fixed);
-        let _ = a.heap_past::<f64>(10 * ROW, (ROW, fixed));
-        let _ = a.heap_past::<f32>(10 * ROW, (ROW, fixed));
+        let mut each = vec![(0, ROW); fixed];
+        each.extend(vec![(12 * ROW, ROW); 10 - fixed]);
+        let _claim = a.claim(0, 0, each);
+        let wide = a.heap_resident::<f64>(10 * ROW, Resident::Direct);
+        let narrow = a.heap_resident::<f32>(10 * ROW, Resident::Direct);
         let status = ledger.finish(&["a"], &[vec![]]);
-        (ledger, status)
+        (ledger, status, wide, narrow)
     };
     for (fixed, units) in [(0, 0), (0, 4), (3, 0), (3, 4), (3, 7), (10, 0)] {
         let held = (10 - fixed as u64 - units) * row * 3 / 2;
-        let (ledger, status) = plan(Backing::Host, fixed, units, ROOMY);
+        let (ledger, status, mut wide, narrow) = plan(Backing::Host, fixed, units, ROOMY);
         status.unwrap();
-        assert_eq!(ledger.heap_total(), held, "{fixed} placed, {units} granted");
-        let placed = fixed as u64 + units;
+        assert_eq!(ledger.heap_total(), held, "{fixed} fixed, {units} granted");
+        let resident = fixed as u64 + units;
         assert!(
             ledger.table().contains(&format!(
-                "heap of a: {} bytes, {}, held of a slab of {}, its first {placed} rows on a \
+                "heap of a: {} bytes, {}, held of a slab of {}, its first {resident} rows on a \
                  device",
                 held * 2 / 3,
                 bytes(held * 2 / 3),
@@ -986,17 +972,12 @@ fn a_slab_past_its_placed_rows_is_charged_the_rest_by_the_final_node() {
             "{}",
             ledger.table()
         );
-        let lease = ledger.lease("a");
-        let mut wide = lease.heap::<f64>().expect("made");
-        let narrow = lease.heap::<f32>().expect("made");
-        assert!(lease.heap::<f64>().is_none(), "taken once");
         assert_eq!((wide.len(), narrow.len()), (10 * ROW, 10 * ROW));
-        let first = placed as usize * ROW;
+        let first = resident as usize * ROW;
         wide[first..].fill(1.0);
         assert!(wide[first..].iter().all(|&v| v == 1.0));
         assert!(narrow[first..].iter().all(|&v| v == 0.0));
-        drop(lease);
-        let (dry, status) = plan(Backing::Dry, fixed, units, ROOMY);
+        let (dry, status, ..) = plan(Backing::Dry, fixed, units, ROOMY);
         status.unwrap();
         assert_eq!(dry.heap_total(), held, "the dry budget's heap");
         assert!(plan(Backing::Dry, fixed, units, held).1.is_ok());
@@ -1006,23 +987,23 @@ fn a_slab_past_its_placed_rows_is_charged_the_rest_by_the_final_node() {
     }
 }
 
-/// A claim in unequal units ([`Budget::remainder_steps`]) is granted its
-/// leading units whose bytes the cap holds, never a later one past a
-/// unit that does not fit; what the granted units are home to is the
-/// rows placed of a slab past them and the heap bytes given back, and
-/// the table names the units granted of the claim's.
+/// A claim in unequal units is granted its leading units whose bytes the
+/// cap holds, never a later one past a unit that does not fit; the
+/// granted units' elements are the resident rows, charged to no
+/// [`Resident::Direct`] buffer and released from a [`Resident::ViaHost`]
+/// one, and the table names the units granted of the claim's.
 #[test]
-fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_home() {
+fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_rows() {
     // The workspace's 128 MiB, then units of 2, 4 and 1 MiB: 5 MiB holds
     // the first alone, the third fitting but behind the second.
-    let units = [
+    let units = vec![
         (2 * MIB as usize, 10),
         (4 * MIB as usize, 20),
         (MIB as usize, 30),
     ];
     for (left, granted, rows) in [(MIB, 0, 0), (5 * MIB, 1, 10), (7 * MIB, 3, 60)] {
         for backing in [Backing::Host, Backing::Dry] {
-            let plan = |past: bool| {
+            let plan = |resident: Resident| {
                 let ledger = Ledger::new(
                     Caps {
                         device: vec![cap(128 * MIB + left)],
@@ -1033,20 +1014,16 @@ fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_home() {
                     false,
                 );
                 let a = ledger.budget("a");
-                a.remainder_steps(0, &units);
-                if past {
-                    let _ = a.heap_past::<f64>(100, (1, 0));
-                } else {
-                    let _ = a.heap::<u8>(100);
-                    a.give_back(100);
-                }
+                let claim = a.claim(0, 0, units.clone());
+                let _ = a.heap_resident::<f64>(100, resident);
                 ledger.finish(&["a"], &[vec![]]).unwrap();
-                ledger
+                (ledger, claim)
             };
             let what = format!("{left} bytes left, {backing:?}");
             let bytes: u64 = units[..granted].iter().map(|u| u.0 as u64).sum();
-            let ledger = plan(true);
+            let (ledger, mut claim) = plan(Resident::Direct);
             assert_eq!(ledger.remainder(0), bytes, "{what}: the grant");
+            assert_eq!(claim.units(), granted, "{what}: the units");
             assert_eq!(ledger.device_total(0), 128 * MIB + bytes, "{what}");
             assert_eq!(ledger.heap_total(), 8 * (100 - rows), "{what}: the heap");
             assert!(
@@ -1057,43 +1034,14 @@ fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_home() {
                 ledger.table()
             );
             if backing == Backing::Host && granted > 0 {
-                let buf = ledger.lease("a").remainder::<f64>(0).expect("granted");
-                assert_eq!(
-                    crate::device::DeviceSlice::len(&buf) as u64 * 8,
-                    bytes,
-                    "{what}: the lease's take"
-                );
+                let buf = claim.take().expect("granted");
+                let len = crate::device::DeviceSlice::len(&buf) as u64;
+                assert_eq!(len, bytes, "{what}: the claim's take");
             }
-            let ledger = plan(false);
-            assert_eq!(ledger.given_back("a"), rows, "{what}: given back");
+            let (ledger, _claim) = plan(Resident::ViaHost);
+            assert_eq!(ledger.released("a"), 8 * rows, "{what}: released");
         }
     }
-}
-
-/// A claim of no unequal units ([`Budget::remainder_steps`] given an
-/// empty list) claims nothing: the final node grants nothing and divides
-/// by no zero unit, the step gives back as one with no claim, and
-/// another step may still claim the gpu (#2445).
-#[test]
-fn an_empty_claim_in_unequal_units_is_no_claim() {
-    let ledger = Ledger::new(
-        Caps {
-            device: vec![cap(ROOMY)],
-            host: cap(ROOMY),
-        },
-        Backing::Dry,
-        vec![0],
-        false,
-    );
-    let a = ledger.budget("a");
-    a.remainder_steps(0, &[]);
-    let _ = a.heap::<u8>(100);
-    a.give_back(100);
-    ledger.budget("b").remainder(0, 8, 1);
-    ledger.finish(&["a", "b"], &[vec![], vec![]]).unwrap();
-    assert_eq!(ledger.given_back("a"), 100, "a gives back as with no claim");
-    assert_eq!(ledger.remainder(0), 8, "b's claim");
-    assert!(ledger.lease("a").remainder::<u8>(0).is_none());
 }
 
 /// A span's length is its tenant's elements, never its bytes, and a
@@ -1159,202 +1107,8 @@ fn the_widest_width_is_the_widest_the_final_node_accepts() {
     assert_eq!(widest(&widths, ((4 << 10) - 1, MIB), bytes), None);
 }
 
-/// splitmix64 below `below`: each case's numbers its own.
-fn draw(state: &mut u64, below: u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    z % below.max(1)
-}
-
-/// What a dry plan of step `a` decided: each gpu's device and pinned
-/// totals and grant, the heap's total, and whether it was accepted.
-fn planned(ledger: &Ledger, status: &Status) -> (Vec<(u64, u64, u64)>, u64, bool) {
-    let gpus = (0..ledger.gpus())
-        .map(|g| {
-            (
-                ledger.device_total(g),
-                ledger.pinned_total(g),
-                ledger.remainder(g),
-            )
-        })
-        .collect();
-    (gpus, ledger.heap_total(), status.is_ok())
-}
-
-/// [`Budget::heap_resident`] over [`Budget::claim`] plans what the four
-/// calls it replaces plan, wherever they can say it: one gpu's rows
-/// written straight to the device ([`Resident::Direct`]) as
-/// [`Budget::heap_past`] with [`Budget::remainder`] or
-/// [`Budget::remainder_steps`], rows at the call or none, and any gpu
-/// count's rows written through the host ([`Resident::ViaHost`]) as
-/// [`Budget::heap`] with [`Budget::give_back`], over a limit's rows or a
-/// claim in equal or unequal units. Each column's charge, each gpu's
-/// grant, the units granted, the bytes that come back and accept or
-/// refuse are the same, at seeded random caps, rows and units on one to
-/// four gpus, in f64 alone or with an f32 copy.
-#[test]
-fn heap_resident_plans_what_the_old_calls_plan() {
-    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
-    let mut state = 4490;
-    for case in 0..512 {
-        let s = &mut state;
-        let gpus = 1 + draw(s, 4) as usize;
-        let sizes: &[usize] = if draw(s, 2) == 1 { &[8, 4] } else { &[8] };
-        let host_row = |r: usize| r * sizes.iter().sum::<usize>();
-        let r = 1 + draw(s, 64) as usize;
-        let shares: Vec<usize> = (0..gpus).map(|_| draw(s, 12) as usize).collect();
-        let n_row: usize = shares.iter().sum();
-        let len = n_row * r;
-        let at: Vec<usize> = (0..gpus)
-            .map(|g| r * shares[..g].iter().sum::<usize>())
-            .collect();
-        let direct = gpus == 1 && draw(s, 2) == 0;
-        // 0: rows at the call alone; 1: a claim in equal units; 2: in
-        // unequal ones.
-        let kind = draw(s, 3);
-        // Each gpu's new units and its old declaration: rows at the call,
-        // and a claim in equal units (`unit`, `most`) or unequal ones.
-        let mut new_units = Vec::new();
-        let mut old = Vec::new();
-        for &share in &shares {
-            let fixed = if kind == 0 || direct {
-                draw(s, share as u64 + 1) as usize
-            } else {
-                0
-            };
-            let rest = share - fixed;
-            let mut units = vec![(0, r); fixed];
-            let claim = match kind {
-                1 => {
-                    // A ViaHost unit's bytes are what it makes resident on
-                    // the host, as a `give_back` claim's must be.
-                    let unit = if direct {
-                        1 + draw(s, 4 * MIB) as usize
-                    } else {
-                        host_row(r)
-                    };
-                    units.extend(vec![(unit, r); rest]);
-                    Some(Err((unit, rest)))
-                }
-                2 => {
-                    // The rest cut into units of a few rows each, some of
-                    // none.
-                    let mut steps = Vec::new();
-                    let mut left = rest;
-                    while left > 0 {
-                        let rows = (draw(s, 4) as usize).min(left);
-                        left -= rows;
-                        let bytes = 1 + draw(s, 4 * MIB) as usize;
-                        units.push((bytes, rows * r));
-                        steps.push((bytes, if direct { rows } else { rows * host_row(1) * r }));
-                    }
-                    Some(Ok(steps))
-                }
-                _ => None,
-            };
-            let device: u64 = units.iter().map(|u| u.0 as u64).sum();
-            new_units.push(units);
-            old.push((fixed, claim, workspace + draw(s, device + 2)));
-        }
-        let host = if draw(s, 4) == 0 {
-            draw(s, (len * sizes.iter().sum::<usize>()) as u64 + 2)
-        } else {
-            ROOMY
-        };
-        let make = || {
-            Ledger::new(
-                Caps {
-                    device: old.iter().map(|o| cap(o.2)).collect(),
-                    host: cap(host),
-                },
-                Backing::Dry,
-                vec![0; gpus],
-                false,
-            )
-        };
-        let what = format!("case {case}: {gpus} gpus, direct {direct}, kind {kind}");
-
-        let before = make();
-        let a = before.budget("a");
-        for (g, (fixed, claim, _)) in old.iter().enumerate() {
-            match claim {
-                Some(Err((unit, most))) => a.remainder(g, *unit, *most),
-                Some(Ok(steps)) => a.remainder_steps(g, steps),
-                None => {}
-            }
-            for &size in sizes {
-                if direct && size == 8 {
-                    let _ = a.heap_past::<f64>(len, (r, *fixed));
-                } else if direct {
-                    let _ = a.heap_past::<f32>(len, (r, *fixed));
-                }
-            }
-        }
-        if !direct {
-            let _ = a.heap::<f64>(len);
-            if sizes.len() == 2 {
-                let _ = a.heap::<f32>(len);
-            }
-            let declared = match kind {
-                0 => host_row(r) * old.iter().map(|o| o.0).sum::<usize>(),
-                _ => host_row(len),
-            };
-            a.give_back(declared);
-        }
-        let status = before.finish(&["a"], &[vec![]]);
-        let old_plan = planned(&before, &status);
-
-        let after = make();
-        let a = after.budget("a");
-        let claims: Vec<Claim> = (new_units.iter().enumerate())
-            .map(|(g, units)| a.claim(g, at[g], units.clone()))
-            .collect();
-        let resident = if direct {
-            Resident::Direct
-        } else {
-            Resident::ViaHost
-        };
-        let wide = a.heap_resident::<f64>(len, resident);
-        let narrow = (sizes.len() == 2).then(|| a.heap_resident::<f32>(len, resident));
-        let status = after.finish(&["a"], &[vec![]]);
-        assert_eq!(planned(&after, &status), old_plan, "{what}");
-
-        // The units granted: the rows at the call and the claim's.
-        for (g, claim) in claims.iter().enumerate() {
-            let granted = &new_units[g][..claim.units()];
-            let bytes: u64 = granted.iter().map(|u| u.0 as u64).sum();
-            assert_eq!(bytes, after.remainder(g), "{what}: gpu {g}");
-            if let Some(Err((unit, _))) = old[g].1 {
-                let units = before.remainder(g) / unit as u64;
-                assert_eq!(
-                    claim.units() as u64,
-                    old[g].0 as u64 + units,
-                    "{what}: gpu {g}"
-                );
-            }
-        }
-        // Each gpu's resident rows are the first of its run.
-        for range in wide.ranges() {
-            assert!(at.contains(&range.start), "{what}: {:?}", wide.ranges());
-        }
-        // The bytes that come back.
-        let back = |ranges: &[std::ops::Range<usize>], size: usize| match resident {
-            Resident::Direct => 0,
-            Resident::ViaHost => {
-                (ranges.iter().map(ExactSizeIterator::len).sum::<usize>() * size) as u64
-            }
-        };
-        let back = back(wide.ranges(), 8) + narrow.as_ref().map_or(0, |n| back(n.ranges(), 4));
-        assert_eq!(back, before.given_back("a"), "{what}: the bytes back");
-    }
-}
-
-/// What the old calls cannot say: on several gpus each gpu's resident
-/// rows, the first of its run, are a range of one buffer the build never
-/// writes on the host. [`Resident::Direct`] charges the buffer its length
+/// On several gpus each gpu's resident rows, the first of its run, are a
+/// range of one buffer the build never writes on the host. [`Resident::Direct`] charges the buffer its length
 /// less those ranges, both precisions alike, and the plan is the same on a
 /// dry budget as on one that allocates.
 #[test]
@@ -1483,23 +1237,13 @@ fn direct_resident_ranges_are_not_touched_at_creation() {
     assert_eq!(via.len(), 2 * RUN);
 }
 
-#[test]
-#[should_panic(expected = "claims the remainder of gpu 0, which step 'a' claimed")]
-fn one_step_claims_a_gpus_remainder_through_either_call() {
-    let ledger = ledger(ROOMY, ROOMY);
-    let _claim = ledger.budget("a").claim(0, 0, vec![(8, 1)]);
-    ledger.budget("b").remainder(0, 8, 1);
-}
-
 /// The table names what finish made of a [`Budget::claim`] and a
-/// [`Budget::heap_resident`] buffer in the lines the calls before them
-/// printed wherever those could say it: a claim on memory, the
-/// `remainder` row and its units' line, as [`Budget::remainder`]'s; a
-/// [`Resident::Direct`] buffer with one resident range at its start, its
-/// first rows, as [`Budget::heap_past`]'s; a [`Resident::ViaHost`] one,
-/// the bytes its body gives back, as [`Budget::give_back`]'s. A `Direct`
-/// buffer with ranges on several gpus names them, and a claim of
-/// zero-byte units alone prints nothing of the remainder.
+/// [`Budget::heap_resident`] buffer: a claim on memory, the `remainder`
+/// row and its units' line; a [`Resident::Direct`] buffer with one
+/// resident range at its start, its first rows; a [`Resident::ViaHost`]
+/// one, the bytes its body releases. A `Direct` buffer with ranges on
+/// several gpus names them, and a claim of zero-byte units alone prints
+/// nothing of the remainder.
 #[test]
 fn the_table_shows_each_claim_and_resident_heap_buffer() {
     const ROW: usize = 100;

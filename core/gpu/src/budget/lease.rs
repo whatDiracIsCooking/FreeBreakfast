@@ -10,7 +10,7 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, le, lt};
 
 use crate::budget::Kind;
-use crate::budget::buffers::{DeviceBuf, HeapBuf, Plain};
+use crate::budget::buffers::Plain;
 use crate::budget::carve_set::CarveSet;
 use crate::budget::ledger::{Ledger, locked};
 use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
@@ -185,42 +185,6 @@ impl Lease<'_> {
     #[must_use]
     pub fn bytes(&self, gpu: usize, kind: Kind) -> usize {
         self.region(gpu, kind).map_or(0, |r| r.bytes)
-    }
-
-    /// The step's remainder on `gpu`, as elements of `T`: the memory the
-    /// final node granted its claim
-    /// ([`Budget::remainder`](crate::budget::Budget::remainder)), moved
-    /// out for the step's `Output` to own from its first body, as a GPU's
-    /// handles take their workspace. `None` on every later call, with no
-    /// claim, or when the cap left no unit; a body allocates nothing by
-    /// it, the final node did.
-    ///
-    /// # Panics
-    /// If the claim's unit is not a whole number of `T`.
-    #[must_use]
-    pub fn remainder<T: Plain>(&self, gpu: usize) -> Option<DeviceBuf<T>> {
-        self.ledger.take_remainder(&self.step, gpu)
-    }
-
-    /// The step's next heap slab of `T` the final node made, in the order
-    /// it declared them ([`Budget::heap_past`](crate::budget::Budget::heap_past)),
-    /// moved out for its `Output` to own from its first body, as
-    /// [`Lease::remainder`] is. `None` on every later call, with none
-    /// declared, or on a plan that allocates nothing; a body allocates
-    /// nothing by it, the final node did.
-    #[must_use]
-    pub fn heap<T: Plain>(&self) -> Option<HeapBuf<T>> {
-        self.ledger.take_heap(&self.step)
-    }
-
-    /// The heap bytes the final node found the step's body gives back
-    /// ([`Budget::give_back`](crate::budget::Budget::give_back)): what the
-    /// step declared, or the part of it the plan's remainders hold. The body acts
-    /// on this and decides nothing itself, so it does what the budget
-    /// table printed.
-    #[must_use]
-    pub fn given_back(&self) -> u64 {
-        self.ledger.given_back(&self.step)
     }
 
     /// Set every byte of every host-addressable region to `0xFF`: NaN as an
