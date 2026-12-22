@@ -164,14 +164,15 @@ pub(super) fn layout(
         dims.n_atom,
     );
     let m = n;
+    // A 32-bit index reaches one coordinate's column of a stack, B^x's
+    // `n_aux n_mo²` the widest, and ppaa's `n_mo² n_act²`; the stacks
+    // themselves are addressed a column at a time.
     let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
     let x = 3 * n_atom;
-    if !(fits(q.checked_mul(m * m).and_then(|v| v.checked_mul(x)))
-        && fits(m.checked_mul(m * a * a)))
-    {
+    if !(fits(q.checked_mul(m * m)) && fits(m.checked_mul(m * a * a))) {
         return Err(Error::unsupported(format!(
-            "nevpt2_hessian_response: {x} coordinates of {m} orbitals and {q} aux functions \
-             pass a 32-bit extent"
+            "nevpt2_hessian_response: {m} orbitals of {a} active and {q} aux functions pass a \
+             32-bit extent"
         )));
     }
     let count = Pairs::new(m, nc, a)?.count();
