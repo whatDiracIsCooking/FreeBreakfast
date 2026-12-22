@@ -13,8 +13,9 @@
 //! iteration's (`tests/lambda_device.rs`): `ccsd_core`, a row's
 //! core Hamiltonian and orbitals, `lambda`, the iteration over them, and a
 //! case of `ccsd_gradient.json`; the densities': a row's nuclear
-//! repulsion; and the EOM-CCSD solve's (`tests/eom_device.rs`): a
-//! case of `eom_ccsd.json`.
+//! repulsion; the EOM-CCSD solve's (`tests/eom_device.rs`): a
+//! case of `eom_ccsd.json`; and the CCSD Hessian's pieces': a row's
+//! first-order harness (`harness`, `ccsd_hessian_harness_reference.py`).
 
 #![allow(
     dead_code,
@@ -553,4 +554,68 @@ pub fn fock_blocks(
         }
     }
     [f_ov, f_vo, f_oo, f_vv]
+}
+
+/// One coordinate of a row's first-order harness
+/// (`tests/data/ccsd_hessian_harness_reference.py`, whose docstring is
+/// each quantity's definition and layout), in the row's committed
+/// orbitals.
+pub struct FirstOrder {
+    /// `3 A + k`.
+    pub coordinate: usize,
+    /// B^x, the half gauge's, `[oo, vo, vv]` in [`ccsd_store`]'s layouts.
+    pub b: [Vec<f64>; 3],
+    /// β^x, the r-gauge's, as `b`.
+    pub beta: [Vec<f64>; 3],
+    /// U^x, `n_mo × n_mo` column-major.
+    pub u: Vec<f64>,
+    /// h^x, as `u`.
+    pub h: Vec<f64>,
+    /// The SCF's first-order Fock matrix F^x, as `u`.
+    pub fock: Vec<f64>,
+    /// ξ^x, `o v + o² v²`: t1 `[i, a]`, then t2 `[i, j, a, b]`.
+    pub xi: Vec<f64>,
+    /// The dense t^x, as `xi`.
+    pub t: Vec<f64>,
+}
+
+/// The CCSD row `row`'s case of `ccsd_hessian_harness.json`, its frozen
+/// count, counts and found values, and its coordinates' first-order
+/// quantities, each a slab of the row's files.
+pub fn harness(row: &str) -> (Value, Vec<FirstOrder>) {
+    let text = std::fs::read_to_string(data().join("ccsd_hessian_harness.json")).unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    let case = (all["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == row)
+        .unwrap_or_else(|| panic!("no harness row {row}"))
+        .clone();
+    let coordinates: Vec<usize> = (case["coordinates"].as_array().unwrap().iter())
+        .map(|x| x.as_u64().unwrap() as usize)
+        .collect();
+    let slabs = |file: &Value| -> Vec<Vec<f64>> {
+        let path = data().join(file.as_str().expect("a file name"));
+        let array = fb_io::npy::read_npy(&path).unwrap_or_else(|e| {
+            panic!("{e}; write it with tests/data/ccsd_hessian_harness_reference.py")
+        });
+        assert_eq!(array.shape.last(), Some(&coordinates.len()), "{path:?}");
+        let len = array.data.len() / coordinates.len();
+        array.data.chunks_exact(len).map(<[f64]>::to_vec).collect()
+    };
+    let files = &case["files"];
+    let blocks = |key: &str| ["oo", "vo", "vv"].map(|b| slabs(&files[key][b]));
+    let [b, beta] = ["b", "beta"].map(blocks);
+    let [u, h, fock, xi, t] = ["u", "h", "fock", "xi", "t"].map(|key| slabs(&files[key]));
+    let points = (coordinates.iter().enumerate())
+        .map(|(k, &coordinate)| FirstOrder {
+            coordinate,
+            b: [0, 1, 2].map(|i| b[i][k].clone()),
+            beta: [0, 1, 2].map(|i| beta[i][k].clone()),
+            u: u[k].clone(),
+            h: h[k].clone(),
+            fock: fock[k].clone(),
+            xi: xi[k].clone(),
+            t: t[k].clone(),
+        })
+        .collect();
+    (case, points)
 }

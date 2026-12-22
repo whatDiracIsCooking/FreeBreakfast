@@ -1,0 +1,128 @@
+{
+ "generator": "cc/gpu/tests/data/ccsd_hessian_harness_reference.py",
+ "command": "OMP_NUM_THREADS=10 uv run --frozen --group tools python cc/gpu/tests/data/ccsd_hessian_harness_reference.py",
+ "revision": "8d5c93109760",
+ "date": "2026-12-22",
+ "pyscf": "2.14.0",
+ "threads": 10,
+ "inputs": {
+  "files": [
+   "cc/gpu/tests/data/ccsd_hessian_harness_reference.py",
+   "steps/tests/data/ccsd_hessian_dense.py",
+   "steps/tests/data/ccsd_gradient_dense.py",
+   "steps/tests/data/mp2_hessian_dense.py",
+   "data/basis/cc-pVDZ.json",
+   "data/aux_basis/cc-pVDZ-JKFIT.json",
+   "cc/gpu/tests/data/ccsd_h2o_ccpvdz.xyz",
+   "cc/gpu/tests/data/ccsd_h2o_ccpvdz_orbitals.npy",
+   "cc/gpu/tests/data/ccsd_h2o_ccpvdz_orbital_energies.npy",
+   "cc/gpu/tests/data/ccsd_h2o_ccpvdz_mo_store_oo.npy",
+   "cc/gpu/tests/data/ccsd_h2o_ccpvdz_mo_store_vo.npy",
+   "cc/gpu/tests/data/ccsd_h2o_ccpvdz_mo_store_vv.npy",
+   "cc/gpu/tests/data/ccsd_h2co_skew_ccpvdz.xyz",
+   "cc/gpu/tests/data/ccsd_h2co_skew_ccpvdz_orbitals.npy",
+   "cc/gpu/tests/data/ccsd_h2co_skew_ccpvdz_orbital_energies.npy",
+   "cc/gpu/tests/data/ccsd_h2co_skew_ccpvdz_mo_store_oo.npy",
+   "cc/gpu/tests/data/ccsd_h2co_skew_ccpvdz_mo_store_vo.npy",
+   "cc/gpu/tests/data/ccsd_h2co_skew_ccpvdz_mo_store_vv.npy"
+  ],
+  "hash": "ef2bd480211218c4"
+ },
+ "units": "hartree, bohr; coordinates x = 3 A + k",
+ "seed": 4901,
+ "amplitude_step": 1e-05,
+ "tolerance": 1e-12,
+ "bars": {
+  "store_minus_fixture": 1e-10,
+  "energy_minus_reference": 1e-09,
+  "amplitudes_minus_fd": 1e-07
+ },
+ "cases": [
+  {
+   "name": "ccsd_h2o_ccpvdz",
+   "frozen": 0,
+   "n_mo": 24,
+   "n_occ": 5,
+   "n_act": 5,
+   "n_vir": 19,
+   "n_aux": 116,
+   "coordinates": [
+    4,
+    7
+   ],
+   "energy": -76.2401479892322,
+   "energy_reference": "ccsd.json's h2o_ccpvdz",
+   "files": {
+    "b": {
+     "oo": "ccsd_hessian_harness_h2o_ccpvdz_b_oo.npy",
+     "vo": "ccsd_hessian_harness_h2o_ccpvdz_b_vo.npy",
+     "vv": "ccsd_hessian_harness_h2o_ccpvdz_b_vv.npy"
+    },
+    "beta": {
+     "oo": "ccsd_hessian_harness_h2o_ccpvdz_beta_oo.npy",
+     "vo": "ccsd_hessian_harness_h2o_ccpvdz_beta_vo.npy",
+     "vv": "ccsd_hessian_harness_h2o_ccpvdz_beta_vv.npy"
+    },
+    "u": "ccsd_hessian_harness_h2o_ccpvdz_u.npy",
+    "h": "ccsd_hessian_harness_h2o_ccpvdz_h.npy",
+    "fock": "ccsd_hessian_harness_h2o_ccpvdz_fock.npy",
+    "xi": "ccsd_hessian_harness_h2o_ccpvdz_xi.npy",
+    "t": "ccsd_hessian_harness_h2o_ccpvdz_t.npy"
+   },
+   "found": {
+    "scf_minus_fixture": 2.4158453015843406e-13,
+    "orthonormality": 1.9984014443252818e-14,
+    "store_minus_fixture": 1.4597649700863435e-11,
+    "energy_minus_reference": 4.969535893906141e-11,
+    "amplitudes_minus_fd": 1.904065074186112e-08,
+    "asymmetry": 5.481955792351977e-12,
+    "first_order_iterations": 20,
+    "first_order_residual": 1.0082900202230259e-12,
+    "seconds": 3.0
+   }
+  },
+  {
+   "name": "ccsd_h2co_skew_ccpvdz",
+   "frozen": 2,
+   "n_mo": 38,
+   "n_occ": 8,
+   "n_act": 6,
+   "n_vir": 30,
+   "n_aux": 186,
+   "coordinates": [
+    6,
+    9
+   ],
+   "energy": -114.20625254603061,
+   "energy_reference": "eom_ccsd.json's h2co_ccpvdz_fc",
+   "files": {
+    "b": {
+     "oo": "ccsd_hessian_harness_h2co_skew_ccpvdz_b_oo.npy",
+     "vo": "ccsd_hessian_harness_h2co_skew_ccpvdz_b_vo.npy",
+     "vv": "ccsd_hessian_harness_h2co_skew_ccpvdz_b_vv.npy"
+    },
+    "beta": {
+     "oo": "ccsd_hessian_harness_h2co_skew_ccpvdz_beta_oo.npy",
+     "vo": "ccsd_hessian_harness_h2co_skew_ccpvdz_beta_vo.npy",
+     "vv": "ccsd_hessian_harness_h2co_skew_ccpvdz_beta_vv.npy"
+    },
+    "u": "ccsd_hessian_harness_h2co_skew_ccpvdz_u.npy",
+    "h": "ccsd_hessian_harness_h2co_skew_ccpvdz_h.npy",
+    "fock": "ccsd_hessian_harness_h2co_skew_ccpvdz_fock.npy",
+    "xi": "ccsd_hessian_harness_h2co_skew_ccpvdz_xi.npy",
+    "t": "ccsd_hessian_harness_h2co_skew_ccpvdz_t.npy"
+   },
+   "found": {
+    "scf_minus_fixture": 3.979039320256561e-13,
+    "orthonormality": 1.0880185641326534e-14,
+    "store_minus_fixture": 2.5080481634528495e-11,
+    "energy_minus_reference": 2.984279490192421e-13,
+    "amplitudes_minus_fd": 2.0534494358376287e-08,
+    "asymmetry": 1.896416826757758e-11,
+    "first_order_iterations": 28,
+    "first_order_residual": 1.1670690921281996e-12,
+    "seconds": 11.8
+   }
+  }
+ ]
+}
