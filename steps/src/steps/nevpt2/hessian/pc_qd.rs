@@ -66,7 +66,7 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
     work: &mut D,
 ) -> Result<QdTerms> {
     let Some(pc) = pc else {
-        let spans = (tenants.products, pair, tenants.h_hvp, lease);
+        let spans = (tenants.products, pair, tenants.h_hvp, (lease, pool));
         let stacks = (h_dot, b_dot, c_dot, w_dot);
         return qd_product(
             held, f, point_mo, sigma, roots, wz, stacks, spans, ends, work,

@@ -55,6 +55,11 @@
 //!   largest element: the same terms in another order. y's share along c
 //!   is the sphere's normalization −c (u·y), which the root set's
 //!   exponential parametrization does not have.
+//! - **On the step's pool**: every product runs its pair walks' rows on
+//!   a `HeldPool` of `qd_sc_hessian_product_pool`'s slabs at the
+//!   roots, as `nevpt2_hessian_response` declares it, and every slab is
+//!   back in the pool after the products (the pooled walk is the `Vec`
+//!   walk to the bit: `nevpt2_qd_hvp_empty_device.rs`).
 //! - **Symmetric over pairs** of the five directions, the weight slots
 //!   included: ⟨d_a, P d_b⟩ = ⟨d_b, P d_a⟩ over (h, B, every raw ċ_r, ẇ),
 //!   ⟨ẇ_a, ṗ_b⟩ the weight row's share, within 1e-9 of the pairings' term
@@ -115,6 +120,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Spa
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     qd_pc_hessian_product, qd_pc_hessian_product_scratch, qd_sc_hessian_product,
@@ -208,6 +214,9 @@ struct Got {
     /// slot: the product and ṗ.
     partnered: Fields,
     partnered_p_dot: Vec<f64>,
+    /// The step's pool (`qd_sc_hessian_product_pool`'s slabs at
+    /// the roots): its slabs, and those free after every SA2 product.
+    pool: [usize; 2],
     /// PC-QD's (`PcProbe`): the partners of the wrong length refused, and
     /// along the gauge's direction each run's lifts, `[ket][class]` end to
     /// end, and product: at the roots, at root 0 negated with its part of
@@ -778,7 +787,11 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 host: Some(budget.pinned(0, host.max(len))),
                 info: budget.device(0, 1),
                 host_info: Some(budget.pinned(0, 1)),
-                pool: HeldPool::new(Vec::new()),
+                pool: HeldPool::new(
+                    qd_sc_hessian_product_pool(&f.counts, n)
+                        .map(|len| budget.heap(len))
+                        .collect(),
+                ),
             },
             got: Got::default(),
         })
@@ -921,7 +934,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 ),
                 (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
-                (&mut bufs.host, &mut bufs.work),
+                (&mut bufs.host, &mut bufs.work, &bufs.pool),
                 &mut scratch,
             )
             .err()
@@ -944,7 +957,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 ),
                 (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
-                (&mut bufs.host, &mut bufs.work),
+                (&mut bufs.host, &mut bufs.work, &bufs.pool),
                 &mut scratch,
             )?;
             got.reports = result.reports;
@@ -971,11 +984,15 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 (h3, b3, c3, Some(&wd[ALONG_W * n..(ALONG_W + 1) * n])),
                 one(4),
                 &mut part_mut(&mut bufs.product, 0, product_len(&f, ny)),
-                (&mut bufs.host, &mut bufs.work),
+                (&mut bufs.host, &mut bufs.work, &bufs.pool),
                 &mut scratch,
             )?;
             got.reports.extend(result.reports);
             got.partnered_p_dot = result.p_dot;
+            got.pool = [
+                qd_sc_hessian_product_pool(&f.counts, SA2.len()).count(),
+                bufs.pool.free(),
+            ];
             got.partnered = fields(gpu, (&bufs.product, 1), (m2, qm2, ny), &mut bufs.host)?;
 
             // One root of weight 1 at W = [1], root 0, its ċ ⊥ both roots.
@@ -1005,7 +1022,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 (directions.0, directions.1, directions.2, None),
                 (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
-                (&mut bufs.host, &mut bufs.work),
+                (&mut bufs.host, &mut bufs.work, &bufs.pool),
                 &mut scratch,
             )?;
             got.reports.extend(result.reports);
@@ -1488,6 +1505,13 @@ fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
 
     let (kind, message) = got.skewed.clone().expect("skewed roots are refused");
     println!("roots {SKEW:e} off orthonormal: {message}");
+    let [slabs, free] = got.pool;
+    println!("the step's pool: {slabs} slabs, {free} free after the products");
+    assert!(slabs > 0, "SC-QD's pool has slabs");
+    assert_eq!(
+        free, slabs,
+        "every slab is back in the pool after the products"
+    );
     assert_eq!(kind, ErrorKind::InvalidConfig, "{message}");
     assert!(message.contains("orthonormal"), "{message}");
 
