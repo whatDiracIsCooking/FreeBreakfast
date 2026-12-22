@@ -1,17 +1,23 @@
 //! `fb_mcscf::cubic::exyz::Tenants::build` (tier 4) against the CASSCF
 //! cubic's harness (`tests/data/casscf_cubic.json`, written by
 //! `tools/emit/casscf_cubic_prototype.py`): each case's
-//! `exyz_third` (`2 ⟨F, τ^xyz⟩`) and `exyz_fock_first` (`Σ_(xy|z) 2
-//! ⟨F[I^(z)], τ^xy⟩`) at its seeded random density (γ, Γ, ω), on the
-//! stretched water, 6-31G / cc-pVDZ-JKFIT CAS(4,4), at the committed
-//! orbitals of `casscf_hessian.json`'s point the case names.
+//! `exyz_third` (`2 ⟨F, τ^xyz⟩`), `exyz_fock_first` (`Σ_(xy|z) 2
+//! ⟨F[I^(z)], τ^xy⟩`), `exyz_twice_first` (`Σ_(xy|z) ℰ^(2)[I^(z); τ^x,
+//! τ^y]`), `exyz_twice_second` (`Σ_(xy|z) ℰ^(2)[I; τ^xy, τ^z]`) and
+//! `exyz_thrice` (`ℰ^(3)[I; τ^x, τ^y, τ^z]`), and their sum, at its seeded
+//! random density (γ, Γ, ω), on the stretched water, 6-31G /
+//! cc-pVDZ-JKFIT CAS(4,4), at the committed orbitals of
+//! `casscf_hessian.json`'s point the case names. The sum is held to the
+//! five arrays' sum and to the path's own difference less the two terms
+//! `build` leaves out, `exyz − exyz_skeleton − exyz_fock_second`.
 //!
 //! **The density at ω ≠ 1.** F and F\[I^(z)\] are linear in (D, Γ) and
 //! ω enters only the core's part, so each is ω times its value at
 //! `(γ/ω, Γ/ω, 1)`, the density `fock::build` and `derivative` take: one
 //! plan step forms both there, scales them by ω, and runs the pieces.
 //!
-//! **The bar** of an element is twice the array's recorded error bar
+//! **The bar** of an element is twice the array's recorded error bar (the
+//! sum of the bars of a sum)
 //! (`docs/casscf_cubic.md`, "The bars"; the fixture's ratio check is its
 //! own) plus the device side's rounding, `ε κ(M) max|term|`, κ(M) = 2e6
 //! the JKFIT set's metric conditioning, which every fitted F carries
@@ -61,7 +67,15 @@ const RING: usize = 2;
 /// The JKFIT set's metric conditioning, which a fitted F's rounding carries.
 const KAPPA: f64 = 2e6;
 /// The harness's arrays checked, with this module's pieces in that order.
-const KEYS: [&str; 2] = ["exyz_third", "exyz_fock_first"];
+const KEYS: [&str; 5] = [
+    "exyz_third",
+    "exyz_fock_first",
+    "exyz_twice_first",
+    "exyz_twice_second",
+    "exyz_thrice",
+];
+/// The path's whole e^xyz and the two terms `build` leaves out.
+const PATH: [&str; 3] = ["exyz", "exyz_skeleton", "exyz_fock_second"];
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -89,7 +103,9 @@ struct Case {
     gamma2: Vec<f64>,
     omega: f64,
     /// [`KEYS`]' arrays, `[x, y, z]` at `x + n3 (y + n3 z)`, and error bars.
-    want: [(Vec<f64>, f64); 2],
+    want: [(Vec<f64>, f64); 5],
+    /// [`PATH`]'s, alike.
+    path: [(Vec<f64>, f64); 3],
 }
 
 struct Shared {
@@ -265,9 +281,9 @@ fn one_electron(s: &Shared) -> (Vec<f64>, Vec<f64>) {
     (sx, tx)
 }
 
-/// Each case's two pieces, `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`.
+/// Each case's five pieces, `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`.
 struct Probe {
-    got: Vec<[Vec<f64>; 2]>,
+    got: Vec<[Vec<f64>; 5]>,
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
     gamma: DeviceBuf<f64>,
@@ -280,6 +296,11 @@ struct Probe {
     fock_scratch: DeviceBuf<f64>,
     fock: DeviceBuf<f64>,
     roots: DeviceBuf<f64>,
+    factor: DeviceBuf<f64>,
+    h_x: DeviceBuf<f64>,
+    tau_x: DeviceBuf<f64>,
+    w_x: DeviceBuf<f64>,
+    fit: Vec<f64>,
     layouts: Vec<Option<derivative::Spans>>,
     connection: Option<exyz::Spans>,
     tables: Option<common::Tables>,
@@ -308,7 +329,14 @@ impl Step<Run> for ProbeS {
     fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
         let integrals = EriManager::active_space_least(&s.dims, (s.n_mo, s.n_act), RING);
         let calls = derivative::least(&s.dims, &s.aux, (s.n_mo, s.n_core, s.n_act));
-        on.bytes(EriS, integrals.0.max(calls.0), integrals.1.max(calls.1));
+        let m = (s.n_mo, s.n_mo);
+        let fit = EriManager::transform_least(&s.dims, m);
+        let walk = EriManager::transform_derivative_least(&s.dims, &s.aux, m);
+        on.bytes(
+            EriS,
+            integrals.0.max(calls.0).max(fit.0).max(walk.0),
+            integrals.1.max(calls.1).max(fit.1).max(walk.1),
+        );
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Probe> {
@@ -332,7 +360,8 @@ impl Step<Run> for ProbeS {
                 ))
             })
             .collect();
-        let connection = exyz::Spans::new((&mut device, &mut pinned), atoms, (n, m));
+        let connection =
+            exyz::Spans::new((&mut device, &mut pinned), &s.dims, atoms, (m, s.n_core, a));
         let tables = common::Tables::new(&mut device, &s.dims, (&s.alpha, &s.beta), (m, a))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -353,13 +382,18 @@ impl Step<Run> for ProbeS {
             fock_scratch: budget.device(0, fock::scratch_len(n, m, a)),
             fock: budget.device(0, m * m),
             roots: budget.device(0, dim * most),
+            factor: budget.device(0, q * m * m),
+            h_x: budget.device(0, 3 * atoms * m * m),
+            tau_x: budget.device(0, 3 * atoms * m * m),
+            w_x: budget.device(0, 3 * atoms * q * m * m),
+            fit: vec![f64::NAN; q * m * m],
             layouts,
             connection: Some(connection),
             tables: Some(tables),
             staging: Some(
                 budget.pinned(
                     0,
-                    [n * m, n * n, a.pow(4), dim * most]
+                    [n * m, n * n, a.pow(4), dim * most, q * m * m]
                         .into_iter()
                         .max()
                         .unwrap_or(0),
@@ -489,6 +523,25 @@ impl Step<Run> for ProbeS {
             for f in &mut fock_x {
                 *f *= w;
             }
+            tenants.integrals(
+                manager,
+                (&s.dims, (&s.basis, &s.aux)),
+                held,
+                0..n_atom,
+                (&sx, &hx),
+                part(&eri.m1, 0, 3 * q * q),
+                part(&out.c, 0, n * m),
+                (&mut out.h_x, &mut out.tau_x, &mut out.w_x),
+            )?;
+            manager.transform(
+                &s.dims,
+                &s.basis,
+                held,
+                (part(&out.c, 0, n * m), m),
+                (part(&out.c, 0, n * m), m),
+                &mut out.fit,
+            )?;
+            staging = upload(held, &out.fit, &mut out.factor, staging)?;
             // F at the case's ω, back up scaled.
             let gpu = held.gpu(0);
             staging = gpu
@@ -497,15 +550,28 @@ impl Step<Run> for ProbeS {
                 .sync()?;
             let f: Vec<f64> = staging[..m * m].iter().map(|v| v * w).collect();
             staging = upload(held, &f, &mut out.fock, staging)?;
-            let mut got = [vec![f64::NAN; n3.pow(3)], vec![f64::NAN; n3.pow(3)]];
+            let mut got = KEYS.map(|_| vec![f64::NAN; n3.pow(3)]);
             {
-                let [third, fock_first] = &mut got;
+                let [third, fock_first, twice_first, twice_second, thrice] = &mut got;
                 connection.build(
                     &s.basis,
                     held,
                     (part(&out.c, 0, n * m), part(&out.fock, 0, m * m)),
+                    (&case.gamma, &case.gamma2, case.omega),
                     (&sx, &fock_x),
-                    Connection { third, fock_first },
+                    (
+                        part(&out.factor, 0, q * m * m),
+                        part(&out.h, 0, n * n),
+                        part(&out.h_x, 0, 3 * n_atom * m * m),
+                        part(&out.w_x, 0, 3 * n_atom * q * m * m),
+                    ),
+                    Connection {
+                        third,
+                        fock_first,
+                        twice_first,
+                        twice_second,
+                        thrice,
+                    },
                 )?;
             }
             out.got.push(got);
@@ -568,6 +634,12 @@ fn shared() -> Shared {
             }
             let inputs = &rec["inputs"];
             let file = |v: &serde_json::Value| read(v.as_str().expect("a file"));
+            let array = |entry: &serde_json::Value| {
+                (
+                    file(&entry["file"]),
+                    entry["error_bar"].as_f64().expect("an error bar"),
+                )
+            };
             Case {
                 name: rec["name"].as_str().expect("a name").to_owned(),
                 weights: floats(&point["weights"]),
@@ -577,13 +649,8 @@ fn shared() -> Shared {
                 gamma: file(&inputs["gamma"]),
                 gamma2: file(&inputs["gamma2"]),
                 omega: inputs["omega"].as_f64().expect("ω"),
-                want: KEYS.map(|key| {
-                    let entry = &rec["arrays"][key];
-                    (
-                        file(&entry["file"]),
-                        entry["error_bar"].as_f64().expect("an error bar"),
-                    )
-                }),
+                want: KEYS.map(|key| array(&rec["arrays"][key])),
+                path: PATH.map(|key| array(&rec["arrays"][key])),
             }
         })
         .collect();
@@ -647,31 +714,60 @@ fn run() -> Plan<Run> {
     plan
 }
 
-/// Each piece against the harness's array at each case's random density.
+/// The largest gap between `mine`, `[x, y, z]` at `(x n3 + y) n3 + z`, and
+/// `want` at `x + n3 (y + n3 z)`, held to `2 error_bar` plus the fit's
+/// rounding at `want`'s largest element.
+fn held_to(what: &str, mine: &[f64], (want, error_bar): (&[f64], f64), n3: usize) {
+    let largest = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * largest;
+    let mut gap = 0.0_f64;
+    for x in 0..n3 {
+        for y in 0..n3 {
+            for z in 0..n3 {
+                let ours = mine[(x * n3 + y) * n3 + z];
+                gap = gap.max((ours - want[x + n3 * (y + n3 * z)]).abs());
+            }
+        }
+    }
+    println!("{what}: {gap:.2e} of max {largest:.3e} (bar {bar:.2e}, error bar {error_bar:.1e})");
+    assert!(gap <= bar, "{what} is off by {gap:e}");
+}
+
+/// Each piece, and their sum, against the harness's arrays at each case's
+/// random density.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_fock_terms_are_the_harness_arrays() {
+fn the_connection_terms_are_the_harness_arrays() {
     let plan = run();
     let s = &plan.bus().shared;
     let n3 = 3 * s.molecule.natoms() as usize;
     for (case, got) in s.cases.iter().zip(&plan.output(ProbeS).got) {
         for ((key, mine), (want, error_bar)) in KEYS.iter().zip(got).zip(&case.want) {
-            let largest = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-            let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * largest;
-            let mut gap = 0.0_f64;
-            for x in 0..n3 {
-                for y in 0..n3 {
-                    for z in 0..n3 {
-                        let ours = mine[(x * n3 + y) * n3 + z];
-                        gap = gap.max((ours - want[x + n3 * (y + n3 * z)]).abs());
-                    }
-                }
-            }
-            println!(
-                "{} {key}: {gap:.2e} of max {largest:.3e} (bar {bar:.2e}, error bar {error_bar:.1e})",
-                case.name
+            held_to(
+                &format!("{} {key}", case.name),
+                mine,
+                (want, *error_bar),
+                n3,
             );
-            assert!(gap <= bar, "{} {key} is off by {gap:e}", case.name);
         }
+        let sum: Vec<f64> = (0..n3.pow(3))
+            .map(|i| got.iter().map(|piece| piece[i]).sum())
+            .collect();
+        let want: Vec<f64> = (0..n3.pow(3))
+            .map(|i| case.want.iter().map(|(array, _)| array[i]).sum())
+            .collect();
+        let bars = case.want.iter().map(|(_, bar)| bar).sum();
+        held_to(&format!("{} sum", case.name), &sum, (&want, bars), n3);
+        let [(whole, _), (skeleton, _), (fock_second, _)] = &case.path;
+        let rest: Vec<f64> = (0..n3.pow(3))
+            .map(|i| whole[i] - skeleton[i] - fock_second[i])
+            .collect();
+        let bars = case.path.iter().map(|(_, bar)| bar).sum();
+        held_to(
+            &format!("{} sum against the path", case.name),
+            &sum,
+            (&rest, bars),
+            n3,
+        );
     }
 }
