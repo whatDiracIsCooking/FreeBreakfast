@@ -6,6 +6,8 @@ publish = false
 description = "Adiabatic multiple spawning on a two-state model cone: a host-only toy, its electronic structure behind one trait"
 
 [dependencies]
+# The frozen Gaussians' complex matrix elements.
+num-complex = "0.4"
 # The surrogate's eigenvector signs, and the tests' seeded geometries.
 rand = "0.10"
 rand_chacha = "0.10"
