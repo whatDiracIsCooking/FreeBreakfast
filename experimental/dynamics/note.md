@@ -171,19 +171,28 @@ for the difference of two points, bounds the energy's excursion; #4959 takes
 `∇∇E` from the model (a difference of `∇E` will do).
 
 **Sign tracking.** A real code returns each state with an arbitrary sign, and
-so does the surrogate, per call. A TBF keeps the `Carried` of its last point
-and asks each evaluation for the overlap `O = ⟨φ(R_n)|φ(R_{n+1})⟩` against it;
-the sign of state J at the new point is set to `sign(O_JJ)`, and every
-quantity of the new point is re-signed with it (`d_IJ` by `s_I s_J`, the
-`Carried`'s columns by `s_J`). The states then vary continuously along the
-path, which is all the dynamics needs. The rule assumes the step rotates the
-states by less than π/2 (so `O_JJ` keeps a definite sign; for two states
-`O = [[cos θ, −sin θ], [sin θ, cos θ]]` after the fix). A row of `O` whose
-largest element is off the diagonal means a rotation past π/4, which for N
-states is how a root flip shows; for the model's two states, ordered by
-energy, a true reordering cannot happen away from the intersection, and a
-rotation between π/4 and π/2 is a large step, not a flip (see section 7's
-remark on the narrow cut).
+so does the surrogate, per call. A TBF keeps the `Carried` of its last point,
+as the backend returned it, and the signs `s_J` that map the backend's states
+there onto the TBF's convention (`φ_J ← s_J φ_J`). Each evaluation asks for
+the raw overlap `O_IJ = ⟨φ_I(R_n)|φ_J(R_{n+1})⟩` against that `Carried`; the
+sign of state J at the new point is the sign of the diagonal,
+`s'_J = s_J sign(O_JJ)`, and every quantity of the new point is re-signed
+with it (`d_IJ` by `s'_I s'_J`; the step's overlap in the TBF's convention is
+`U_IJ = s_I O_IJ s'_J`, whose diagonal is then positive). The states then
+vary continuously along the path, which is all the dynamics needs, and a
+child that starts from its parent's `Carried` and signs shares its parent's
+convention (section 9). The rule assumes the step rotates each state by
+less than π/2 (so `O_JJ` keeps a definite sign; for two states
+`U = [[cos θ, −sin θ], [sin θ, cos θ]]` after the fix). **Choice:** a
+**root flip** is a diagonal element with `|O_JJ| < 0.1`, a rotation past
+about 84° (`acos 0.1`), where the sign is no longer decided; the step is
+refused with an error, not reordered, and the TBF is left as it was. A row of
+`O` whose largest element is off the diagonal, but whose diagonal passes that
+test, is a rotation between π/4 and 84°: a large step, not a flip, and it is
+accepted. For the model's two states, ordered by energy, a true reordering
+cannot happen away from the intersection, and section 7's narrow cut at a
+coarse step rotates the states by about 1.37 rad in one step, which an
+off-diagonal-largest test would refuse.
 
 ## 5. The saddle-point (centroid) evaluation (#4960)
 
@@ -276,8 +285,8 @@ toy has two.
 On the narrow cut a step five times the spike's width rotates the states by
 nearly the whole π/2 in one step (section "Scales"), so the off-diagonal of
 `U` exceeds the diagonal there. Sign fixing must then use the diagonal's sign
-alone (or, for two states, `det U = +1` with `U_00 + U_11 ≥ 0`), not the
-largest-element test of section 4.
+alone, as section 4's rule does; a largest-element test would refuse the
+step.
 
 **Between two TBFs.** In the coupling term of section 5 write
 `⟨χ_i|∇|χ_j⟩ = S^χ_ij w`. At equal widths

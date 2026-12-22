@@ -8,3 +8,4 @@ pub mod electronic;
 pub mod gaussian;
 pub mod grid;
 pub mod model;
+pub mod trajectory;
