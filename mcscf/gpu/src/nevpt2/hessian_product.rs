@@ -56,14 +56,8 @@
 //!
 //! # What it holds
 //!
-//! All-electron, as [`builders_tangent`] is. The caller's buffers: the
-//! value's and every direction's outputs ([`Functional::outputs_len`]
-//! each), Ē and one direction's Ė in `arrays`' layout
-//! ([`Functional::arrays_len`] each), the base adjoint and the tangents.
-//! The scratch: a held head, dm3's zero bar, two spare bars of y and two
-//! of (tu|vw), the moved vector and ‖ċ‖², then the more of the builders' tangent's, the reverse's and
-//! the walks', which take it in turn
-//! ([`Functional::adjoint_tangent_scratch`]).
+//! All-electron, as [`builders_tangent`] is: [`adjoint_tangent`]'s buffers
+//! and [`Functional::adjoint_tangent_scratch`]'s scratch.
 //!
 //! # Φ's share
 //!
@@ -119,8 +113,7 @@
 //! linear unnormalized c misses; along c itself the product's y is −P y,
 //! Euler's identity for a functional of degree 0. The off-shell extension
 //! is the gradient's, the rank-reduced one: the product differentiates the
-//! same functional `sc_adjoint` and the gradient's multipliers do. `vector`
-//! must be a unit vector, within 1e-10 on |c|².
+//! same functional `sc_adjoint` and the gradient's multipliers do.
 //!
 //! # Partners
 //!
@@ -141,8 +134,7 @@
 //! chunk runs the whole product over its directions, the base point's
 //! adjoint again, so a chunk's directions see the same arithmetic as in
 //! one pass, and the class energies, Φ and the reports are the first
-//! chunk's and every chunk's in order. A call with `parts`, the five parts,
-//! is refused.
+//! chunk's and every chunk's in order.
 //!
 //! # The QD body
 //!
@@ -195,7 +187,7 @@
 //! product in (h, B, {c_r})"): [`qd_adjoint_tangent`] over SC's pair walks,
 //! Φ^SA's share by the same exact stencil at the weights and every root,
 //! and X and A at the summed adjoint, as [`sc_hessian_product`] composes
-//! them. The roots must be orthonormal within 1e-10 on Cᵀ C. A CI
+//! them. A CI
 //! direction moves the root set by c_r(K) = e^K c_r (`nevpt2.tex`, Eq.
 //! `qd-K`), so a raw ċ is first taken to the generators',
 //!
@@ -220,8 +212,7 @@
 //! leaving the card. At one root, ċ ⊥ c, it is [`sc_hessian_product`]'s y
 //! but along c: the sphere's −c (u·y) is the normalization's, which the
 //! exponential parametrization does not have. A partner is passed to the
-//! walk, which scores it. The directions are taken in chunks as
-//! [`sc_hessian_product`]'s.
+//! walk, which scores it.
 //!
 //! **The weight slot** ẇ rides the QD body and Φ^SA's stencil, whose line
 //! is (B + t Ḃ, c + t u, w + t ẇ): Φ^SA is linear in w through γ_SA, so its
@@ -236,17 +227,9 @@
 //! 𝒲̇ the same stencil over [`zc::adjoint`]'s 𝒲, γ_r and γ̇_r the builders'
 //! value and tangent. ⟨ẇ_a, ṗ_b⟩ joins ⟨ḣ_a, ḣ̄_b⟩ + ⟨Ḃ_a, Λ̇_b⟩ + ⟨ċ_a, ẏ_b⟩
 //! in a pairing of two directions, so the product with its weight row is
-//! the Hessian of E\[W\] + Φ^SA in (h, B, K, w). A partner is (ḣ, Ḃ, {ċ_r})
-//! alone, with no weight slot. What the walk reads from it is its
-//! builders' tangent, through the shifted passes along it: ket N's second
-//! tables N^vv and H^vv and, along the sum, N^uv and H^uv, which give η_v,
-//! the mean η and ρ_τ, and each ordered pair's transition tangent Ṫ_v;
-//! Δ is the point's. A partner's ẇ would move γ_SA alone, which reaches
-//! the builders only through ε (G, then ε_core and ε_virt). The shifted
-//! passes carry ε into each rung's Δ, which no second table and no Ṫ
-//! reads, and Sijrs, the one class whose energy reads ε past Δ, is never
-//! scored; ε's size enters only the line's step, which the tables are
-//! exact over. So a partner's ẇ moves nothing, at any point.
+//! the Hessian of E\[W\] + Φ^SA in (h, B, K, w). A partner takes no weight
+//! slot (`docs/nevpt2_hessian.md`, "The Hessian-vector product"): its ẇ
+//! would reach the builders through ε alone (G, then ε_core and ε_virt).
 //!
 //! # PC
 //!
@@ -268,10 +251,8 @@
 //! ([`class_lift`]) along the direction's CI part u, the path c(t) =
 //! cos(t |u|) c + sin(t |u|) u / |u|, whose RDMs' derivatives are the
 //! builders' tangent's Γ(c, u) + Γ(u, c) and 2 Γ(u, u) − 2 |u|² Γ(c, c): ℓ
-//! and t* in the direction's own units, per direction and class. The
-//! product reports them and refuses nothing on them; the Hessian's refusal
-//! of a t* under 1e-3 bohr is its step's. A class kept under 1e-10
-//! of its metric's largest eigenvalue is the lift's refusal.
+//! and t* in the direction's own units, per direction and class, reported
+//! and not refused.
 //!
 //! # PC-QD
 //!

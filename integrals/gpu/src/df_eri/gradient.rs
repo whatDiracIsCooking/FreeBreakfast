@@ -4,12 +4,7 @@
 //! every GPU's resident rows of B read where they lie and the rest
 //! streamed from its host copy. Its second pass ([`three_center`]) feeds
 //! a batch's Γ to either kernel ([`Kernel`]): the gradient's here, the
-//! Hessian's explicit pass in `hessian.rs`. Γ is a list of stores, each
-//! against a left and a right factor, and of Coulomb pairs: the DF-RHF
-//! pass's are its exchange factors' fitted pairs and its one `(d, D)`,
-//! [`EriManager::three_center`] runs the second pass alone over a
-//! caller's, and [`EriManager::gradient_stores`] fits a caller's store
-//! and runs it.
+//! Hessian's explicit pass in `hessian.rs`.
 
 use std::ops::Range;
 use std::sync::atomic::Ordering;

@@ -2,42 +2,10 @@
 //! `docs/nevpt2_hessian.md`, "The bars"): `[hessian]` beside `[nevpt2]`
 //! from the config on `tests/data/nevpt2_hessian/`'s fragments, each
 //! `fb-mcscf`'s carried reference of its name, STO-3G / cc-pVDZ-JKFIT.
-//! SC: `h2co_skew_sto3g` (skewed formaldehyde, CAS(4,4) over
-//! `[6, 7, 8, 9]`) in coordinates turning each atom a quarter about z, a
-//! push gate's case, and in Cartesians, slow; `hcn_sto3g` (CAS(4,4) over
-//! `[5, 6, 7, 8]`) in its golden's symmetry-adapted coordinates, slow.
-//! PC, at the default `[hessian] pc_floor`, 1e-10: `nh3_cs_sto3g` (Cs
-//! ammonia, CAS(2,2) over `[3, 5]`) in Cartesians, every block, the other
-//! push gate's case, the cheapest; `h2co_skew_sto3g` in Cartesians and
-//! `hcn_sto3g` in its coordinates, slow, neither recording a degenerate
-//! pair, so the pairs' path is not entered (the
-//! `degenerate` part identically zero); and the degenerate inactive pairs
-//! (`cpp-final`'s `pc_nevpt2_degenerate` cases, 6-31G / cc-pVDZ-JKFIT):
-//! `nh3_c3v_631g` (C3v ammonia, CAS(8,7), the virtual e pairs (10, 9) and
-//! (12, 11)), in Cartesians, slow, and `ch4_td_631g` (Td methane,
-//! CAS(8,8), two virtual t2 clusters of three pairs each), in Cartesians,
-//! slow, under the allocation record at n_act = 8. SC-QD, `cpp-final`'s
-//! `df_qd_sc_nevpt2_hessian_gpu.cpp` cases: `h2co_skew_ccpvdz_sa3`'s three
-//! states at equal weights and at 0.4/0.2/0.4 (`_w424`), slow; and
-//! `h4_631g_sa2`'s two (6-31G / cc-pVDZ-JKFIT, CAS(2,2)), state 0 the push
-//! gate's QD case, the cheapest; and `h2nb_sto3g_sa2`'s state 0 (C2v,
-//! STO-3G, CAS(4,3)) in its golden's symmetry-adapted coordinates against
-//! `h2nb_sto3g_sa2_hessian`'s laddered block, and its state 1 refused by
-//! SC's conditioning rule on root 1's Si, both slow. PC-QD,
-//! `df_qd_pc_nevpt2_hessian_gpu.cpp`'s cases at its floor for them,
-//! `pc_floor = 0`: `h4_631g_sa2`'s two states, state 0 the push gate's PC-QD
-//! case; `h2co_skew_ccpvdz_sa3`'s states 1 and 2, slow; and, slow, a ket
-//! kept under 1e-10 on `h2co_c2v_sto3g` over two roots, refused; and,
-//! slow, `h2nb_sto3g_sa2`'s two coupled states in its golden's
-//! coordinates, each refused on exactly the golden's blocks, and, slow,
-//! the same two states in the ten coordinates off those blocks and state 0
-//! in its three A1 vibrations, subsets of `[hessian] coordinates`,
-//! each within twice the ladder's bar; and, slow, at the golden's
-//! `pc_floor` of 1e-10, the degenerate inactive pairs:
-//! `qd_nh3_c3v_631g_sa2`'s and `qd_nh3_near_631g_sa2`'s state 1
-//! (SA(2)-CAS(8,7), the virtual e pairs (9, 8) and (11, 10)) within twice
-//! their ladders' bars, and `ne3_h2_d3h_sto3g_sa2`'s state 1, its neon
-//! shells' copies taken as clusters, the sets as recorded. The equal-weight
+//! Each case's doc comment names its fixture, its frame, its contraction
+//! and whether it is the push gate's; each fixture's space is its config
+//! there, and its reference's origin `fb-mcscf`'s `tests/data/README.md`.
+//! The equal-weight
 //! `h2co_skew_ccpvdz_sa3` cases and the `h2nb_sto3g_sa2` cases load their
 //! SCF and CASSCF from those run directories (`common::loaded`); the rest
 //! run their own, their fixtures too cheap for a directory's guard to pay
@@ -45,14 +13,7 @@
 //! is a run of the target, its number the chain's sum, which no
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
-//! `degenerate_pairs` and the `rotation_shift`. PC's refusals on
-//! `cpp-final`'s real inputs at `pc_floor = 0`: a Schur lift within
-//! 1e-3 bohr on `hcn_sto3g`'s geometry at CAS(6,6), slow, and a class
-//! kept under 1e-10 on `h2co_c2v_sto3g`, the push gate's refusal case,
-//! the cheaper. SC-QD's refusal of a degenerate inactive pair:
-//! `nh3_c3v_631g_sa2_degenerate`'s state 1 (6-31G / cc-pVDZ-JKFIT,
-//! SA(2)-CAS(8,7)), its virtual e pair named by `nevpt2_response`'s z^c,
-//! slow.
+//! `degenerate_pairs` and the `rotation_shift`.
 //!
 //! **The bars, by analysis, one run:**
 //! - **Every element within the reference's recorded bar**, `sc.bar[i][j]`
@@ -79,13 +40,6 @@
 //!   canonical one's within 1e-10 hartree**, PC being invariant to the
 //!   turns: the solves' tolerance, past which a turned reading would be of
 //!   another function.
-//!
-//! **The three steps' files round trip** (`docs/step_files.md`, "The
-//! round-trip tests"), a slow case: each through [`common::round_trip`],
-//! its `Output` the writer's bitwise where read from a file, the
-//! frequencies rebuilt at 1e-3 cm⁻¹, and for the two the sum reads the
-//! loading run's Hessian within 1e-10 of its largest element, the
-//! summation's order and the loading run's own CASSCF all that differ.
 //!
 //! Its inputs are the run's own SCF and CASSCF, so the CASSCF's CI phase
 //! and orbital signs are a backend's eigensolver's; the Hessian is
@@ -1032,7 +986,12 @@ fn same_hessian(what: &str, (a, b): (&Run, &Run)) {
 }
 
 /// The round trips of `nevpt2_hessian_response`, `nevpt2_hessian_skeleton`
-/// and `nevpt2_hessian` (the module's list).
+/// and `nevpt2_hessian` (`docs/step_files.md`, "The round-trip tests"), a
+/// slow case: each through [`common::round_trip`], its `Output` the
+/// writer's bitwise where read from a file, the frequencies rebuilt at
+/// 1e-3 cm⁻¹, and for the two the sum reads the loading run's Hessian
+/// within 1e-10 of its largest element, the summation's order and the
+/// loading run's own CASSCF all that differ.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, its first run writing what the second reads.

@@ -3,13 +3,6 @@
 //! needs. The pass's numbers, each against its reference, are
 //! `fb-integrals`' `tests/device/df_gradient_device.rs`; these are what the step
 //! does with it.
-//!
-//! - **From the MO store**. Water's `[scf]` with `[hessian]`,
-//!   whose plan builds the store: `df_gradient`'s rows hold no `pass one`.
-//! - **Its stages**. `[scf]` with `[gradient]` on water through
-//!   the steps, under `sync_stages`: `df_gradient`'s times hold the pass's
-//!   `pass one`, `fit` and `pass two` and, under each on the GPU's thread,
-//!   its stages (`docs/gradient.md`, "What the landed pass measures").
 
 #![allow(
     clippy::disallowed_macros,

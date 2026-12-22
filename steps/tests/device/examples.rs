@@ -16,36 +16,11 @@
 //! `fbf_output` (`docs/step_files.md`, "Config"), so no run writes into
 //! the tree.
 //!
-//! **The bars, by analysis, one run, each the steps' own test's.** S:
-//! `max |S - S_ref| <= 1e-12 max |S_ref|` against the first Rust path's
-//! recorded S of the same water (`tests/data/old_path_h2o_s.npy`, `recorded_device.rs`'s
-//! bar: the same integrals, a few ulps of the largest). The guess:
-//! bitwise, its `guess.npy` against `fb-stamps`' serial density (the same
-//! stamps placed in the same order), and a run loading that file writing
-//! the same bytes, since a `.npy` read and written back is its bytes. The DF-RHF:
-//! `|E - E_ref| <= 1e-9` hartree against `chain_device.rs`'s recorded water
-//! energy, its bar and its analysis; `scf.json` writes E in its shortest
-//! round-trip form, so the file adds nothing to the miss. The DF-ROHF: the
-//! same bar against the C++ tree's PySCF reference of the cation
-//! (`tests/data/df_rohf.json`, `rohf_device.rs`'s), and its orbital
-//! energies at `rohf_device.rs`'s 1e-6 hartree. The conventional RHF and
-//! ROHF: the same bar against PySCF's exact SCF
-//! (`tests/data/conventional_scf.json`, `conventional_device.rs`'s). The localization's
-//! functional is held to PySCF's by `localization_device.rs`; here its
-//! products are read back and its SCF energy held to the DF-RHF's bar. The
-//! gradient is held to PySCF's by `gradient_device.rs`; here its products
-//! are read back, its SCF energy held to the DF-RHF's bar, and
-//! `gradient.npy` to `gradient.json`'s terms summed, bitwise apart from
-//! the sum's reassociation, at 1e-12 hartree/bohr. The Hessian is held to
-//! PySCF's by `hessian_device.rs`; here its products are read back beside
-//! the gradient's, `hessian.npy` symmetric bitwise and `hessian.json`'s
-//! terms summed within half its asymmetry, which symmetrizing splits, and
-//! 1e-12 hartree/bohr² of the sum's reassociation. The MP2 energy is held
-//! to PySCF's by `mp2_device.rs`; here its products are read back, its SCF
-//! energy held to the DF-RHF's bar, `mp2.json`'s E_os + E_ss its E_corr
-//! and its total the SCF's plus that, each the same double sum, and each
-//! spin part of `pair_energies.npy` summed to its energy within 1e-12
-//! hartree, the reassociation of sixteen pair energies.
+//! **The bars, by analysis, one run, each the steps' own test's**, on
+//! each case's doc comment. The DF-RHF's, which most cases hold their SCF
+//! to: `|E - E_ref| <= 1e-9` hartree against `chain_device.rs`'s recorded
+//! water energy, its bar and its analysis; `scf.json` writes E in its
+//! shortest round-trip form, so the file adds nothing to the miss.
 
 use crate::common;
 
@@ -57,7 +32,10 @@ use fb_core::error_handling::ErrorKind;
 
 use common::{ENERGY_BAR, WATER_ENERGY, data, max_abs, max_abs_difference};
 
-/// The bar on S, relative to its largest element (`recorded_device.rs`).
+/// The bar on S, relative to its largest element, against the first Rust
+/// path's recorded S of the same water (`tests/data/old_path_h2o_s.npy`,
+/// `recorded_device.rs`'s bar: the same integrals, a few ulps of the
+/// largest).
 const MATRIX_BAR: f64 = 1e-12;
 
 /// The bar on an ROHF orbital energy, hartree (`rohf_device.rs`).
@@ -268,9 +246,10 @@ fn the_binary_says_whether_a_step_ran_or_loaded() {
     );
 }
 
-/// The guess example: `guess.npy` the serial SAD density bitwise; then a
-/// run loading it, `[guess] load = true` with the first run's output as
-/// `input`, writes the same bytes.
+/// The guess example: `guess.npy` `fb-stamps`' serial SAD density bitwise
+/// (the same stamps placed in the same order); then a run loading it,
+/// `[guess] load = true` with the first run's output as `input`, writes
+/// the same bytes, since a `.npy` read and written back is its bytes.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `guess_device.rs`' `waters_loaded_guess_gives_the_same_energy` is its
@@ -410,8 +389,10 @@ fn resources_example() {
     energy_at_bar(&dir, WATER_ENERGY);
 }
 
-/// The DF-ROHF example: the cation's energy and orbital energies at their
-/// bars against the reference, its occupations 5 and 4.
+/// The DF-ROHF example: the cation's energy at the DF-RHF's bar and its
+/// orbital energies at [`EPSILON_BAR`] against the C++ tree's PySCF
+/// reference (`tests/data/df_rohf.json`, `rohf_device.rs`'s), its
+/// occupations 5 and 4.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `rohf_device.rs`' `the_water_cations_doublet_matches_pyscfs` is its fast
@@ -622,7 +603,8 @@ fn multipoles_example() {
 
 /// The gradient example: the SCF's products at the DF-RHF's bar, then
 /// `gradient.npy`, water's three atoms by three axes, the sum of
-/// `gradient.json`'s six terms, its per-axis sum over the atoms and
+/// `gradient.json`'s six terms, bitwise apart from the sum's
+/// reassociation, at 1e-12 hartree/bohr, its per-axis sum over the atoms and
 /// largest component the file's own, and the commutator the SCF's.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
@@ -672,7 +654,8 @@ fn gradient_example() {
 /// The MP2 example: the SCF's products at the DF-RHF's bar, then
 /// `mp2.json`, its E_os + E_ss its E_corr and its total the SCF's energy
 /// plus that, oxygen's 1s frozen, and `pair_energies.npy`, the four active
-/// occupied orbitals' pairs in two spin parts, each summing to its energy.
+/// occupied orbitals' pairs in two spin parts, each summing to its energy
+/// within 1e-12 hartree, the reassociation of sixteen pair energies.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `mp2_device.rs`' `the_steps_round_trip_through_their_files` is its fast
@@ -2695,7 +2678,8 @@ fn hessian_scopes(dir: &Path) {
 /// The Hessian example: the SCF's products at the DF-RHF's bar and the
 /// gradient's written beside it; then `hessian.npy`, water's nine
 /// coordinates square, symmetric bitwise, `hessian.json`'s five terms
-/// summed within half its `asymmetry` (plus 1e-12 of the sum's
+/// summed within half its `asymmetry`, which symmetrizing splits (plus
+/// 1e-12 hartree/bohr² of the sum's
 /// reassociation) of it, its `sum_rule` the file's own, its CPHF record,
 /// its three frequencies ascending, and its `gradient_max_abs`
 /// `gradient.json`'s `max_abs`; the example's water is not at its

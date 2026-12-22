@@ -60,10 +60,8 @@
 //!     + Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr) ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA⟩
 //! ```
 //!
-//! 1. **W refused or taken**: n² long, finite, symmetric to 1e-12, of
-//!    trace 1 (a state) or 0 (a coupling's numerator) within 1e-12, every
-//!    weight at or over [`ROTATION_WEIGHT_TOLERANCE`]; else `InvalidConfig`.
-//!    ω = tr W, the mix ρ = diag W.
+//! 1. **W refused or taken** ([`Tenants::qd_lagrangian`]'s errors): ω =
+//!    tr W, the mix ρ = diag W.
 //! 2. **E\[W\] backwards**, `qd_adjoint` over the caller's QD walk at W: h̄,
 //!    Λ, every root's raw ȳ_r, and ε_SA. [`Tenants::qd_backwards_rows`]
 //!    runs it once over two W, one walk, and [`Tenants::qd_rest_rows`]
@@ -72,9 +70,8 @@
 //!    added field by field; X and A over the sums.
 //! 4. **τ and ζ**: the overlaps `M_ij = c_i · ȳ_j` (one gemm), τ_sr =
 //!    c_s · ȳ_r − c_r · ȳ_s every pair, ζ_sr = −τ_sr / (E_s − E_r) at a pair
-//!    of equal weights (0 at a rotating one), two equal-weight roots under
-//!    1e-8 hartree apart refused `Numerical` (`fb_mcscf::gradient`'s
-//!    `root_pairs` split).
+//!    of equal weights (0 at a rotating one), `fb_mcscf::gradient`'s
+//!    `root_pairs` split.
 //! 5. **The right-hand sides**, the energy's rows: b_o = pack(A) +
 //!    g^ρ + Σ ζ_sr g^(sr), one [`fock::build`] at γ_ρ + Σ ζ_sr γ^(sr) (the pairs'
 //!    symmetrized transition RDMs, ¼ (γ(c_r + c_s) − γ(c_r − c_s)), Γ alike),
@@ -114,9 +111,7 @@
 //!
 //! With W′ = 0 every step is the fixed weights'.
 //!
-//! **The state form** is [`state`]: QD state K's W = u_K u_Kᵀ from H_eff's
-//! eigenvectors, a state within 1e-8 hartree of another refused, and
-//! H_eff's smallest gap beside it. H_eff is the functional's own:
+//! **The state form** is [`state`]'s W. H_eff is the functional's own:
 //! [`Tenants::qd_forward`] runs E\[W\]'s builders and the caller's forward
 //! QD walk on the same tenants first (`cpp-final`'s `qd_sc_lagrangian`,
 //! its step 1).
@@ -127,9 +122,8 @@
 //!
 //! # The symmetry gate
 //!
-//! L is stationary in every rotation, so its total X^L is symmetric in
-//! every block (`docs/nevpt2_gradient.md`, "The symmetry gate"); its
-//! antisymmetric part, for p > q,
+//! X^L's antisymmetric part (`docs/nevpt2_gradient.md`, "The symmetry
+//! gate"), for p > q,
 //!
 //! ```text
 //! A^L_pq = 2 (F − Fᵀ)_pq + 2 (F′ − F′ᵀ)_pq + A_pq + ½ [κ(Z), G]_pq
@@ -141,10 +135,9 @@
 //!   and z · g_ci's terms.
 //! - **F′** is the derivative of the root's own F along C (1 + ε κ(Z)), κ(Z)
 //!   unpacked over the non-redundant pairs: Z · g_orb's term, by the
-//!   orbital Hessian's symmetry at a stationary point. F is a polynomial
-//!   of degree 4 in C, so the five-point stencil at ±s, ±2s,
-//!   `max |s κ| = 0.1`, is its derivative to the quotient's rounding. Each
-//!   point is `EriManager::active_space` and [`fock::build`] at the moved C.
+//!   orbital Hessian's symmetry at a stationary point, by the page's
+//!   stencil. Each point is `EriManager::active_space` and [`fock::build`]
+//!   at the moved C.
 //! - **A** is the summed E_corr + Φ's.
 //! - **½ [κ(Z), G]**, on the non-redundant pairs alone, is the frame
 //!   term, G = 2 (F − Fᵀ) at the weighted RDMs at C, the orbital gradient
@@ -165,9 +158,7 @@
 //! Each of the six blocks, core–core, active–active, virtual–virtual,
 //! active–core, virtual–core and virtual–active in that order, reports its
 //! largest |A^L_pq|; **a block past 1e-8 is refused**, `Numerical`, naming
-//! it, the first in that order. On the non-redundant blocks A^L is the
-//! Z-vector's residual, on the inactive ones z^c's, on the active one the
-//! gauge identity's, so a wrong factor names its block.
+//! it, the first in that order.
 //!
 //! The bar is the residues' own, with no term in the point's gradient
 //! left: the Z-vector's unreduced residual under `response_tolerance`
