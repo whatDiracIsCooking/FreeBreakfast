@@ -77,9 +77,9 @@
 //! ```
 //!
 //! [`pair`] builds W^PQ and T^PQ on the host, with the gap and the
-//! refusals; [`numerator`] is h_PQ's Lagrangian, the W form
-//! ([`Tenants::qd_lagrangian`]) at W^PQ, the core off (ω = 0), its
-//! Z-vector at `fb_mcscf::nac::tolerance` of the gap. Its multipliers, its
+//! refusals. h_PQ's Lagrangian is the W form
+//! ([`super::lagrangian::Tenants::qd_lagrangian`]) at W^PQ, the core off (ω = 0), its
+//! Z-vector at [`Pair::tolerance`]. Its multipliers, its
 //! extra adjoint (h̄, Λ, X) and ζ's pair coefficients are what the
 //! derivative pass takes for h_PQ; d^NEV = h_PQ / (E_Q − E_P). T^PQ is
 //! d^CAS's and D^PT2's (the next section). At P = Q W^PQ is the state's u_P u_Pᵀ bit
@@ -100,11 +100,11 @@
 //! d^PT2 = Σ_xy D^PT2_xy ⟨φ_x|∇φ_y⟩               the combination at T = 0, D^X = D^PT2
 //! ```
 //!
-//! [`pieces`] runs both at [`Pair::root_gap`]'s tolerance, D^PT2 the
-//! caller's at T^PQ, [`sc_pt2_transition_density`] over a diagonal QD
-//! call's kets or [`pc_pt2_transition_density`] over its own walks. Each
-//! hands back its multipliers (Z, z, Θ), its residual and its basis-motion
-//! matrix; d^PT2's
+//! Both are solved at `fb_mcscf::nac::tolerance` of [`Pair::root_gap`],
+//! D^PT2 the caller's at T^PQ, [`sc_pt2_transition_density`] over a
+//! diagonal QD call's kets or [`pc_pt2_transition_density`] over its own
+//! walks. Each hands back its multipliers (Z, z, Θ), its residual and its
+//! basis-motion matrix; d^PT2's
 //! right-hand side is D^PT2's orbital response alone, with no CI and no
 //! rotation rows, and its pair coefficients are zero. T^PQ carries R_P's
 //! sign times R_Q's, as h_PQ does: both come from one [`Pair`].
@@ -126,27 +126,19 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
 };
-use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
 use super::integrals::{BlockSource, Counts, slab};
 use super::intermediates::{einsum, einsum_scratch};
-use super::lagrangian::{QdLagrangian, Tenants, state};
+use super::lagrangian::state;
 use super::pc;
 use super::qd::states;
-use super::qd_adjoint::{Handoff, QdBuilt};
 use super::sc::{self, Batch, Class, EnergyInputs, Plan, fit, slab_dims};
-use super::sc_adjoint::EnergyBars;
-use crate::nac::Combination;
-use crate::relaxed_hessian::RelaxedHessian;
 
 /// Two CASSCF roots T^PQ couples are refused under this gap, hartree:
 /// `fb_mcscf::nac`'s.
@@ -1016,8 +1008,8 @@ pub struct Pair {
 impl Pair {
     /// The smallest gap |E_N − E_M| over the CASSCF roots' pairs T^PQ
     /// couples (T^PQ_MN ≠ 0), at the roots' `energies`: d^CAS's and
-    /// d^PT2's Z-vectors are solved at `fb_mcscf::nac::tolerance` of it
-    /// ([`pieces`]); infinite when T^PQ couples none (P = Q).
+    /// d^PT2's Z-vectors are solved at `fb_mcscf::nac::tolerance` of it;
+    /// infinite when T^PQ couples none (P = Q).
     ///
     /// ```
     /// use fb_mcscf::nevpt2::nac::pair;
@@ -1155,193 +1147,6 @@ pub fn pair(
         t,
         ediff,
         heff_gap,
-    })
-}
-
-/// What [`numerator`] returns beside the sums and multipliers it leaves.
-#[derive(Clone, Debug)]
-pub struct Numerator<T> {
-    /// The W form's at W^PQ.
-    pub lagrangian: QdLagrangian<T>,
-    /// max |ζ_sr|, `nac.json`'s `max_zeta`.
-    pub max_zeta: f64,
-}
-
-/// h_PQ's Lagrangian (the module's "The interstate coupling h_PQ"):
-/// [`Tenants::qd_lagrangian`] at `pair`'s W^PQ and at its
-/// [`Pair::tolerance`] of `response_tolerance`, every other argument as
-/// that takes it, the QD walk `walk` the caller's at W^PQ. Its sums,
-/// multipliers and ζ are h_PQ's as the derivative pass takes them; at
-/// P = Q a state's.
-///
-/// # Errors
-/// [`Tenants::qd_lagrangian`]'s.
-///
-/// # Panics
-/// [`Tenants::qd_lagrangian`]'s.
-#[debug_requires(eq!(pair.w.len(), weights.len() * weights.len()), "W^PQ is over the roots")]
-#[debug_requires(response_tolerance > 0.0, "a positive tolerance")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "qd_lagrangian's, the pair in W's place"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
-)]
-#[track_caller]
-pub fn numerator<'a, T>(
-    tenants: &mut Tenants<'a>,
-    manager: &EriManager,
-    (dims, basis): (&EriDims, &BasisSet),
-    held: &mut Held<'_>,
-    point: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    roots: (
-        (
-            &fb_ci::strings::DeviceStringSet<'_>,
-            &fb_ci::strings::DeviceStringSet<'_>,
-        ),
-        (Part<'_, f64>, fb_ci::rdm::Parity),
-    ),
-    (weights, energies, pair): (&[f64], &[f64], &Pair),
-    walk: impl FnOnce(
-        &GpuResources,
-        &QdBuilt<'_>,
-        &mut [EnergyBars<'_>],
-        (&mut PartMut<'_, f64>, usize),
-        &mut Handoff<'_>,
-        &mut Option<PinnedScratch<'a, f64>>,
-        &mut PartMut<'_, f64>,
-    ) -> Result<T>,
-    (relaxed, diagonal, response_tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-    sums: (
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
-    (inactive, z_o, z_c, theta, zeta): (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
-) -> Result<Numerator<T>> {
-    let lagrangian = tenants.qd_lagrangian(
-        manager,
-        (dims, basis),
-        held,
-        point,
-        roots,
-        (weights, energies, &pair.w),
-        walk,
-        (relaxed, diagonal, pair.tolerance(response_tolerance)),
-        sums,
-        (inactive, z_o, z_c, theta, &mut *zeta),
-    )?;
-    let max_zeta = zeta.iter().fold(0.0_f64, |m, z| m.max(z.abs()));
-    Ok(Numerator {
-        lagrangian,
-        max_zeta,
-    })
-}
-
-/// What [`pieces`] returns beside the multipliers and matrices it leaves.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Pieces {
-    /// d^CAS's combination, at T^PQ.
-    pub cas: Combination,
-    /// d^PT2's, at T = 0 and D^X = D^PT2.
-    pub pt2: Combination,
-    /// [`Pair::root_gap`].
-    pub root_gap: f64,
-    /// Both Z-vectors' tolerance, `fb_mcscf::nac::tolerance` of the root
-    /// gap.
-    pub tolerance: f64,
-}
-
-/// The coupling's d^CAS and d^PT2 between QD states `pair.states` (the
-/// module's "d^CAS and d^PT2"): [`crate::nac::Tenants::combination`] at
-/// T^PQ, then at T = 0 with D^X = `d_pt2` (`n_mo²`, D^PT2 at T^PQ), each at
-/// `fb_mcscf::nac::tolerance` of `response_tolerance` and
-/// [`Pair::root_gap`]. The point, the roots, H̃ and its diagonal are as
-/// that call takes them; d^CAS's Z, z, Θ and basis-motion matrix go into
-/// `cas`, d^PT2's into `pt2`.
-///
-/// # Errors
-/// [`Pair::root_gap`]'s `Numerical`, before anything is enqueued; the
-/// combination's, d^CAS's first.
-///
-/// # Panics
-/// The combination's.
-#[debug_requires(
-    eq!(pair.t.len(), energies.len() * energies.len()),
-    "T^PQ is over the roots, an energy a root"
-)]
-#[debug_requires(response_tolerance > 0.0, "a positive tolerance")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the combination's point and solve, the pair and D^PT2, and both pieces' results"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "each piece's four results, spelled out once"
-)]
-#[track_caller]
-pub fn pieces(
-    tenants: &mut crate::nac::Tenants<'_>,
-    manager: &EriManager,
-    (dims, basis): (&EriDims, &BasisSet),
-    held: &mut Held<'_>,
-    point: (Part<'_, f64>, Part<'_, f64>, usize),
-    (n_core, n_act): (usize, usize),
-    integrals: (f64, &ActiveSpaceInto<'_>),
-    (roots, energies): (
-        (
-            (
-                &fb_ci::strings::DeviceStringSet<'_>,
-                &fb_ci::strings::DeviceStringSet<'_>,
-            ),
-            Part<'_, f64>,
-        ),
-        &[f64],
-    ),
-    (pair, d_pt2): (&Pair, Part<'_, f64>),
-    (relaxed, diagonal, response_tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-    [cas, pt2]: [(
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut [f64],
-        &mut PartMut<'_, f64>,
-    ); 2],
-) -> Result<Pieces> {
-    let root_gap = pair.root_gap(energies)?;
-    let tolerance = crate::nac::tolerance(response_tolerance, root_gap);
-    #[allow(clippy::disallowed_macros, reason = "d^PT2's T = 0, n_roots² doubles")]
-    let zero = vec![0.0; pair.t.len()];
-    let mut solve = |held: &mut Held<'_>,
-                     (t, d_x): (&[f64], Option<Part<'_, f64>>),
-                     (z_o, z_c, theta, motion): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut [f64],
-        &mut PartMut<'_, f64>,
-    )| {
-        tenants.combination(
-            manager,
-            (dims, basis),
-            held,
-            point,
-            (n_core, n_act),
-            integrals,
-            (roots, energies),
-            (t, d_x),
-            (&mut *relaxed, diagonal, tolerance),
-            (z_o, z_c, theta),
-            motion,
-        )
-    };
-    let cas = solve(held, (&pair.t, None), cas)?;
-    let pt2 = solve(held, (&zero, Some(d_pt2)), pt2)?;
-    Ok(Pieces {
-        cas,
-        pt2,
-        root_gap,
-        tolerance,
     })
 }
 

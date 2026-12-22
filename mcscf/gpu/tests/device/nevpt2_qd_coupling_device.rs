@@ -14,7 +14,7 @@
 //! is positive and each column of R then likewise, so W^PQ does not hang
 //! on the signs the SA solve's run hands back; [`nac::pair`] at each pair
 //! (P, Q) of the three states, P < Q, gives W^PQ, of trace 0, and
-//! [`nac::numerator`] the multipliers
+//! `Tenants::qd_lagrangian` at W^PQ and [`Pair::tolerance`] the multipliers
 //! (Z, z, ζ) and z^c at the point, then held. [`water::QdMoved`] rebuilds
 //! every term of
 //!
@@ -58,8 +58,8 @@
 //!
 //! **One code path**, in the same test at the same point: at P = Q = 0
 //! [`nac::pair`]'s W is `lagrangian::state`'s at 1e-10, and
-//! [`nac::numerator`] there leaves the outputs `Tenants::qd_lagrangian`
-//! leaves at the state's W before its Z-vector, z^c, ζ and the sums h̄, Λ
+//! `Tenants::qd_lagrangian` at the pair's W and [`Pair::tolerance`] there
+//! leaves the outputs it leaves at the state's W before its Z-vector, z^c, ζ and the sums h̄, Λ
 //! and X, each at 1e-10 of its norm. The Z-vector's (Z, z) of the two
 //! calls are not compared with each other: each solve stops anywhere
 //! under its tolerance, so two agree only to that stop through H̃'s
@@ -313,10 +313,9 @@ type Outputs = [Vec<f64>; 7];
 /// before the solve.
 const SOLVED: [usize; 2] = [1, 2];
 
-/// The QD Lagrangian at `w` over the point, through [`nac::numerator`]
-/// when `pair` is given (its W in `w`'s place), else
-/// `Tenants::qd_lagrangian` itself; its outputs and its Z-vector's
-/// unreduced residual.
+/// The QD Lagrangian at `w` over the point, `Tenants::qd_lagrangian` at
+/// `pair`'s [`Pair::tolerance`] when it is given (its W in `w`), else at
+/// [`TOLERANCE`]; its outputs and its Z-vector's unreduced residual.
 #[allow(
     clippy::too_many_arguments,
     reason = "the point, W or the pair, the walk and the buffers"
@@ -344,28 +343,6 @@ fn call(
     let residual;
     {
         let (host_info, info) = (&mut b.host_info, &mut b.info);
-        // The QD walk at W, inline at each call so the closure takes the
-        // callee's signature.
-        macro_rules! walk {
-            () => {
-                |gpu, qd, bars, lambda, handoff, host, scratch| {
-                    water::qd_walk_at(
-                        SA_PC_FLOOR,
-                        contraction,
-                        gpu,
-                        &f,
-                        w,
-                        qd,
-                        bars,
-                        lambda,
-                        handoff,
-                        host,
-                        scratch,
-                        (host_info, info),
-                    )
-                }
-            };
-        }
         let sums = (
             &mut part_mut(&mut b.h_bar, 0, mm),
             &mut part_mut(&mut b.lambda, 0, q * mm),
@@ -379,43 +356,43 @@ fn call(
             &mut zeta[..],
         );
         let point = (p.c, p.h_ao, p.h_mo, p.b_mo);
-        residual = if let Some(pair) = pair {
-            let got = nac::numerator(
-                tenants,
-                manager,
-                (&s.dims, &s.basis),
-                held,
-                point,
-                (p.sets, (p.roots, Parity::None)),
-                (p.weights, &p.energies, pair),
-                walk!(),
-                (&mut *p.relaxed, &p.diagonal, TOLERANCE),
-                sums,
-                outputs,
-            )?;
-            let l = &got.lagrangian;
+        let tolerance = pair.map_or(TOLERANCE, |pair| pair.tolerance(TOLERANCE));
+        let l = tenants.qd_lagrangian(
+            manager,
+            (&s.dims, &s.basis),
+            held,
+            point,
+            (p.sets, (p.roots, Parity::None)),
+            (p.weights, &p.energies, w),
+            |gpu, qd, bars, lambda, handoff, host, scratch| {
+                water::qd_walk_at(
+                    SA_PC_FLOOR,
+                    contraction,
+                    gpu,
+                    &f,
+                    w,
+                    qd,
+                    bars,
+                    lambda,
+                    handoff,
+                    host,
+                    scratch,
+                    (host_info, info),
+                )
+            },
+            (&mut *p.relaxed, &p.diagonal, tolerance),
+            sums,
+            outputs,
+        )?;
+        if let Some(pair) = pair {
+            let max_zeta = zeta.iter().fold(0.0_f64, |m, z| m.max(z.abs()));
             println!(
-                "{contraction:?} at {:?}: ω {}, mix {:?}, ζ {zeta:?}, max |ζ| {:.3e}, Z-vector {} \
-                 products at {:.3e}, the gate {:?}",
-                pair.states, l.omega, l.mix, got.max_zeta, l.products, l.residual, l.asymmetry
+                "{contraction:?} at {:?}: ω {}, mix {:?}, ζ {zeta:?}, max |ζ| {max_zeta:.3e}, \
+                 Z-vector {} products at {:.3e}, the gate {:?}",
+                pair.states, l.omega, l.mix, l.products, l.residual, l.asymmetry
             );
-            l.residual
-        } else {
-            tenants
-                .qd_lagrangian(
-                    manager,
-                    (&s.dims, &s.basis),
-                    held,
-                    point,
-                    (p.sets, (p.roots, Parity::None)),
-                    (p.weights, &p.energies, w),
-                    walk!(),
-                    (&mut *p.relaxed, &p.diagonal, TOLERANCE),
-                    sums,
-                    outputs,
-                )?
-                .residual
-        };
+        }
+        residual = l.residual;
     }
     let outputs = [
         zc,

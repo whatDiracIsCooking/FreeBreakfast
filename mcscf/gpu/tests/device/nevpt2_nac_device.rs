@@ -23,7 +23,7 @@
 //! - **A malformed T or ket set** is `InvalidConfig`: a symmetric T, a T
 //!   of the wrong size, a pair T weighs omitted, SC's kets short of a
 //!   state, PC's live state's own entry omitted.
-//! - **d^CAS and d^PT2** (`nevpt2::nac::pieces`) on `common::water`'s SA3
+//! - **d^CAS and d^PT2** (`fb_mcscf::nac::Tenants::combination`) on `common::water`'s SA3
 //!   point: `nevpt2_nac_antisymmetry_device.rs`'s `solves`, over that
 //!   file's plan, which computes the pieces at every pair already and is
 //!   built once for the binary. PC's case and SC beside PC are
