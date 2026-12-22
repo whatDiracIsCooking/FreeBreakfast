@@ -605,7 +605,7 @@ fn each_refusal_names_its_table_at_its_line() {
     for (tables, want) in [
         (
             "[mp2]\n[cubic]\n",
-            "[cubic]: mp2 has no third derivative (implemented by: scf)",
+            "[cubic]: mp2 has no third derivative (implemented by: scf, casscf)",
         ),
         (
             "[mp2]\n[nac]\n",
@@ -682,6 +682,13 @@ fn a_run_is_its_tables() {
     let recorded = [
         ("casci", format!("{scf} casci")),
         ("casscf", format!("{scf} casscf")),
+        (
+            "casscf_cubic",
+            format!(
+                "{scf} hessian_shell casscf df_hessian casscf_hessian_response hessian \
+                 df_cubic casscf_cubic_response cubic"
+            ),
+        ),
         ("casscf_dw", format!("{scf} casscf")),
         (
             "casscf_dw_gradient",

@@ -1,5 +1,5 @@
 //! The `cubic` step, the property's target (`docs/derivatives.md`, "The
-//! property steps", "The cubic"), and its one impl, `Cubic<Scf>`, the last
+//! property steps", "The cubic"), and the SCF's impl, `Cubic<Scf>`, the last
 //! of `[scf]` with `[cubic]` (`docs/cubic.md`,
 //! "Steps", "What a run writes"): on gpu0 under its lock, the sum of the
 //! four groups E3, E2, E1 and E0 that `one_electron_cubic`, `df_cubic` and
@@ -44,10 +44,10 @@ use crate::steps::{Entry, GPU0, StepKind, read_record};
 
 mod record;
 
-/// The `cubic` step of method `M` (`[cubic]`), one impl, `Cubic<Scf>`:
-/// generic so that `[cubic]` under another method is refused as every
-/// property it does not implement is (`docs/derivatives.md`, "The
-/// refusal"). Its four steps' `Reads` are the SCF's. No other method's
+/// The `cubic` step of method `M` (`[cubic]`), two impls, `Cubic<Scf>`
+/// and the CASSCF's (`casscf::cubic::sum`): generic so that `[cubic]`
+/// under another method is refused as every property it does not
+/// implement is (`docs/derivatives.md`, "The refusal"). No other method's
 /// cubic is a step:
 ///
 /// ```compile_fail,E0277
@@ -73,17 +73,20 @@ const FILE: &str = "cubic.npy";
 /// The tensor on the host and what the step found of it: under `[cubic]
 /// terms` its groups, its checks, and its normal-mode constants.
 pub struct CubicOutput {
-    total: HeapBuf<f64>,
-    groups: Option<HeapBuf<f64>>,
+    pub(crate) total: HeapBuf<f64>,
+    pub(crate) groups: Option<HeapBuf<f64>>,
     frequencies: HeapBuf<f64>,
     modes: HeapBuf<f64>,
     phi: HeapBuf<f64>,
     n_modes: usize,
-    asymmetry: f64,
-    sum_rule: f64,
+    pub(crate) asymmetry: f64,
+    pub(crate) sum_rule: f64,
     /// The Frobenius norms of `df_cubic`'s Coulomb and exchange parts of
-    /// E3, E2 and E1, the groups' parts that split; zero when loaded.
-    parts: [[f64; 2]; 3],
+    /// E3, E2 and E1, the groups' parts that split, the SCF's; zero when
+    /// loaded, `None` under a method whose groups do not split.
+    pub(crate) parts: Option<[[f64; 2]; 3]>,
+    /// Beside `[casscf]`, the root (`[cubic] root`), `cubic.json`'s `root`.
+    pub(crate) root: Option<usize>,
 }
 
 impl CubicOutput {
@@ -160,40 +163,7 @@ impl Step<MainBus> for Cubic<Scf> {
     /// `cubic.json` that is not the record; `Unsupported` for a tensor
     /// past a 32-bit index; syevd's size query's failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
-        let options = shared.options::<Self>();
-        if options.load {
-            if options.terms {
-                return Err(Error::config(
-                    "[cubic] load = true: [cubic] terms = true writes groups no file a load \
-                     reads holds; a load reads the total alone",
-                ));
-            }
-            read_record::<Self, Record>(shared, RECORD)?;
-        }
-        let x = 3 * shared.dims.n_atom;
-        let elements = x.checked_pow(3).filter(|&e| i32::try_from(e).is_ok());
-        let Some(x3) = elements else {
-            return Err(Error::unsupported(format!(
-                "the {} step: the tensor of {x} coordinates is past a 32-bit index",
-                Self::NAME
-            )));
-        };
-        let lwork = shared.syevd_lwork(budget, x)?;
-        let (device, pinned, ..) = normal_modes_tenants(shared.dims.n_atom, lwork);
-        budget.scratch(GPU0, Kind::Device, device.bytes());
-        budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
-        budget.locks([LockId::Gpu(GPU0)]);
-        Ok(CubicOutput {
-            total: budget.heap(x3),
-            groups: options.terms.then(|| budget.heap(GROUPS.len() * x3)),
-            frequencies: budget.heap(x),
-            modes: budget.heap(x * x),
-            phi: budget.heap(x3),
-            n_modes: 0,
-            asymmetry: 0.0,
-            sum_rule: 0.0,
-            parts: [[0.0; 2]; 3],
-        })
+        budgeted(shared, budget, (Some([[0.0; 2]; 3]), None))
     }
 
     /// The groups' sum, its checks and its symmetrized form on the host;
@@ -215,7 +185,8 @@ impl Step<MainBus> for Cubic<Scf> {
             sum(out, view);
         }
         let _modes = scope!(info, "normal modes");
-        modes(out, view, held, scratch)
+        let hessian = view.read(Hessian::<Scf>(PhantomData));
+        modes(out, view.shared(), hessian.total(), held, scratch)
     }
 
     /// The tensor and its two checks read by the generic load in place of
@@ -233,7 +204,8 @@ impl Step<MainBus> for Cubic<Scf> {
     ) -> Status {
         files::load(out, view, held, streams, scratch)?;
         let _modes = scope!(info, "normal modes");
-        modes(out, view, held, scratch)
+        let hessian = view.read(Hessian::<Scf>(PhantomData));
+        modes(out, view.shared(), hessian.total(), held, scratch)
     }
 
     fn write(
@@ -247,6 +219,54 @@ impl Step<MainBus> for Cubic<Scf> {
     }
 }
 
+/// Any method's `cubic` step's `mem_budget` (`Cubic<Scf>`'s doc): its
+/// scratch, its lock and its `Output`, with `parts` the split groups'
+/// norms where they split and `root` the CASSCF's.
+///
+/// # Errors
+/// As `Cubic<Scf>`'s `mem_budget`.
+pub(crate) fn budgeted(
+    shared: &Shared,
+    budget: &Budget<'_>,
+    (parts, root): (Option<[[f64; 2]; 3]>, Option<usize>),
+) -> Result<CubicOutput> {
+    let options = shared.options::<Cubic<Scf>>();
+    if options.load {
+        if options.terms {
+            return Err(Error::config(
+                "[cubic] load = true: [cubic] terms = true writes groups no file a load \
+                 reads holds; a load reads the total alone",
+            ));
+        }
+        read_record::<Cubic<Scf>, Record>(shared, RECORD)?;
+    }
+    let x = 3 * shared.dims.n_atom;
+    let elements = x.checked_pow(3).filter(|&e| i32::try_from(e).is_ok());
+    let Some(x3) = elements else {
+        return Err(Error::unsupported(format!(
+            "the {} step: the tensor of {x} coordinates is past a 32-bit index",
+            Cubic::<Scf>::NAME
+        )));
+    };
+    let lwork = shared.syevd_lwork(budget, x)?;
+    let (device, pinned, ..) = normal_modes_tenants(shared.dims.n_atom, lwork);
+    budget.scratch(GPU0, Kind::Device, device.bytes());
+    budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
+    budget.locks([LockId::Gpu(GPU0)]);
+    Ok(CubicOutput {
+        total: budget.heap(x3),
+        groups: options.terms.then(|| budget.heap(GROUPS.len() * x3)),
+        frequencies: budget.heap(x),
+        modes: budget.heap(x * x),
+        phi: budget.heap(x3),
+        n_modes: 0,
+        asymmetry: 0.0,
+        sum_rule: 0.0,
+        parts,
+        root,
+    })
+}
+
 /// The four groups' sum into `out` by [`sum_groups`], each group under
 /// `[cubic] terms`, its asymmetry, its symmetrized form and its sum rule.
 fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Scf>>) {
@@ -254,37 +274,77 @@ fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Scf>>) {
     let response = view.read(CubicResponseStep);
     let fit = view.read(DfCubic::<Scf>(PhantomData));
     let x = 3 * view.shared().dims.n_atom;
-    (out.parts, out.asymmetry, out.sum_rule) = sum_groups(
+    let parts;
+    (parts, out.asymmetry, out.sum_rule) = sum_groups(
         x,
         (one.third(), one.second()),
         [fit.e3(), fit.e2(), fit.e1()],
         (response.e1(), response.e0()),
         (&mut out.total, out.groups.as_deref_mut()),
     );
+    out.parts = Some(parts);
 }
 
-/// The harmonic analysis of the `hessian` step's total on gpu0 and `Φ` of
-/// `out`'s tensor by [`normal_modes`], into `out`.
+/// The harmonic analysis of the `hessian` step's total `hessian` on gpu0
+/// and `Φ` of `out`'s tensor by [`normal_modes`], into `out`: any method's
+/// `cubic` step's after its sum or its load.
 ///
 /// # Errors
 /// [`normal_modes`]'.
-fn modes(
+pub(crate) fn modes(
     out: &mut CubicOutput,
-    view: &View<'_, MainBus, Cubic<Scf>>,
+    shared: &Shared,
+    hessian: &[f64],
     held: &mut Held<'_>,
     scratch: &Lease<'_>,
 ) -> Status {
-    let shared = view.shared();
     let molecule = &shared.molecule;
     out.n_modes = normal_modes(
         held.gpu(GPU0),
         scratch,
         (&molecule.masses(), &molecule.positions()),
-        (view.read(Hessian::<Scf>(PhantomData)).total(), &out.total),
+        (hessian, &out.total),
         shared.dims.n_atom,
         (&mut out.frequencies, &mut out.modes, &mut out.phi),
     )?;
     Ok(())
+}
+
+/// Any method's `cubic` step's files under `config` (the module doc's "Its
+/// files").
+pub(crate) fn cubic_files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>> {
+    let x = 3 * dims.n_atom;
+    let total: HostArray<CubicOutput> = (|o| &o.total, |o| &mut o.total);
+    let mut files = Vec::from([File::host(FILE, Vec::from([x, x, x]), false, total)]);
+    // The groups are written alone: a load beside `[cubic] terms` is
+    // refused in `mem_budget`, its message naming the two keys.
+    let options = config.options::<Cubic<Scf>>();
+    if options.terms && !options.load {
+        let groups: [(&str, HostArray<CubicOutput>); 4] = [
+            ("cubic_e3.npy", (record::group::<0>, record::group_mut::<0>)),
+            ("cubic_e2.npy", (record::group::<1>, record::group_mut::<1>)),
+            ("cubic_e1.npy", (record::group::<2>, record::group_mut::<2>)),
+            ("cubic_e0.npy", (record::group::<3>, record::group_mut::<3>)),
+        ];
+        let shape = Vec::from([x, x, x]);
+        files.extend(groups.map(|(name, g)| File::host(name, shape.clone(), true, g)));
+    }
+    files.push(File::record(RECORD, record::build, record::set));
+    files
+}
+
+/// Any method's `cubic` step's line: the tensor's largest element and
+/// checks, and the normal-mode constants'; the root's beside `[casscf]`.
+pub(crate) fn cubic_lines(out: &CubicOutput) -> Vec<String> {
+    let largest = out.total.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
+    let phi = out.normal_mode_constants();
+    let largest_phi = phi.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
+    let root = out.root.map(|r| format!("root {r}: ")).unwrap_or_default();
+    Vec::from([format!(
+        "cubic: {root}max |E| = {largest:.6e} hartree/bohr³, asymmetry {:.2e}, sum rule \
+         {:.2e}; {} modes, max |Φ| = {largest_phi:.6e} hartree/(bohr³ Da^(3/2))",
+        out.asymmetry, out.sum_rule, out.n_modes
+    )])
 }
 
 /// `cubic.json` and `cubic.npy` (the module doc's "Its files").
@@ -294,35 +354,11 @@ impl Entry for Cubic<Scf> {
     const METHOD: Option<&'static str> = Some(Scf::ENERGY);
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>> {
-        let x = 3 * dims.n_atom;
-        let total: HostArray<CubicOutput> = (|o| &o.total, |o| &mut o.total);
-        let mut files = Vec::from([File::host(FILE, Vec::from([x, x, x]), false, total)]);
-        // The groups are written alone: a load beside `[cubic] terms` is
-        // refused in `mem_budget`, its message naming the two keys.
-        let options = config.options::<Self>();
-        if options.terms && !options.load {
-            let groups: [(&str, HostArray<CubicOutput>); 4] = [
-                ("cubic_e3.npy", (record::group::<0>, record::group_mut::<0>)),
-                ("cubic_e2.npy", (record::group::<1>, record::group_mut::<1>)),
-                ("cubic_e1.npy", (record::group::<2>, record::group_mut::<2>)),
-                ("cubic_e0.npy", (record::group::<3>, record::group_mut::<3>)),
-            ];
-            let shape = Vec::from([x, x, x]);
-            files.extend(groups.map(|(name, g)| File::host(name, shape.clone(), true, g)));
-        }
-        files.push(File::record(RECORD, record::build, record::set));
-        files
+        cubic_files(config, dims)
     }
 
     fn lines(out: &CubicOutput, _: &Shared) -> Vec<String> {
-        let largest = out.total.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
-        let phi = out.normal_mode_constants();
-        let largest_phi = phi.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
-        Vec::from([format!(
-            "cubic: max |E| = {largest:.6e} hartree/bohr³, asymmetry {:.2e}, sum rule {:.2e}; \
-             {} modes, max |Φ| = {largest_phi:.6e} hartree/(bohr³ Da^(3/2))",
-            out.asymmetry, out.sum_rule, out.n_modes
-        )])
+        cubic_lines(out)
     }
 }
 

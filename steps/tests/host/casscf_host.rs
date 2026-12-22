@@ -13,7 +13,7 @@
 //!   missing, each `InvalidConfig` naming the key.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
 //! - A property table under `[casscf]` it does not implement, its
-//!   Hessian, `InvalidConfig` naming the property and the method.
+//!   multipoles, `InvalidConfig` naming the property and the method.
 
 use crate::common;
 
@@ -172,16 +172,20 @@ fn the_conventional_eri_is_refused_naming_the_key() {
 }
 
 /// A property table under `[casscf]` that it does not implement, its
-/// cubic, is refused naming the property and the method.
+/// multipoles, is refused naming the property and the method.
 #[test]
 fn a_property_of_the_casscf_is_refused() {
     let error = refused(
-        "[cubic]",
-        dry("", FITTED, "[casscf]\nncas = 4\nnelecas = 4\n[cubic]\n"),
+        "[multipoles]",
+        dry(
+            "",
+            FITTED,
+            "[casscf]\nncas = 4\nnelecas = 4\n[multipoles]\n",
+        ),
     );
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(
-        error.message.contains("[cubic]") && error.message.contains("casscf"),
+        error.message.contains("[multipoles]") && error.message.contains("casscf"),
         "{error}"
     );
 }

@@ -1,0 +1,198 @@
+//! `Cubic<Casscf>`, the CASSCF's `cubic`, an impl of its own beside the
+//! SCF's (`docs/casscf_cubic.md`, "Steps", "Config"), on gpu0 under its
+//! lock: the four groups' sum, `df_cubic`'s k = 3 and
+//! `casscf_cubic_response`'s k = 2, 1 and 0, its largest asymmetry, its
+//! symmetrized form and its sum rule (`fb_recipes::harmonic::cubic`'s
+//! [`symmetrize`] and [`sum_rule`]), then the normal-mode constants at
+//! the `hessian` step's harmonic analysis, as `Cubic<Scf>` takes them.
+//!
+//! **Its files** are `Cubic<Scf>`'s, on by default: `cubic.npy`,
+//! `cubic.json` with `root` beside the SCF's fields and, under `[cubic]
+//! terms`, `cubic_e3.npy` to `cubic_e0.npy` and each group's norm, whole,
+//! since the CASSCF's groups do not split into Coulomb and exchange.
+
+use std::marker::PhantomData;
+
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{Budget, Lease};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::scope;
+use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
+
+use super::response::CasscfCubicResponseStep;
+use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File};
+use crate::steps::casscf::CasscfStep;
+use crate::steps::cubes::CubicTable;
+use crate::steps::cubic::{Cubic, CubicOutput, budgeted, cubic_files, cubic_lines, modes};
+use crate::steps::densities::{Casscf, Method, Scf};
+use crate::steps::df_cubic::DfCubic;
+use crate::steps::gradient::sum::Gradient;
+use crate::steps::hessian::sum::Hessian;
+use crate::steps::{Entry, StepKind};
+
+/// The CASSCF's `cubic` step (`[cubic]` beside `[casscf]`): one root's
+/// `E_I^xyz = Σ_k E_k`, k = 3, 2, 1, 0, `(3 n_atom)³` in hartree/bohr³ at
+/// `(x 3 n_atom + y) 3 n_atom + z`, symmetrized, and its constants in the
+/// Hessian's normal modes.
+impl Step<MainBus> for Cubic<Casscf> {
+    const NAME: &'static str = "cubic";
+    type Output = CubicOutput;
+    type Reads = (Hessian<Casscf>, DfCubic<Casscf>, CasscfCubicResponseStep);
+    type Request = ();
+
+    fn slot(bus: &MainBus) -> &Slot<CubicOutput> {
+        &bus.cubic
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::Gpu0
+    }
+
+    /// `Cubic<Scf>`'s: the harmonic analysis's and the transform's scratch
+    /// on gpu0 and its lock; the tensor, the constants, the modes and the
+    /// frequencies and, under `[cubic] terms`, the four groups on the heap.
+    ///
+    /// # Errors
+    /// `Cubic<Scf>`'s.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
+        let root = shared.options::<Self>().root.unwrap_or(0);
+        budgeted(shared, budget, (None, Some(root)))
+    }
+
+    /// The groups' sum, its checks and its symmetrized form on the host;
+    /// then the harmonic analysis of the Hessian and the transform on
+    /// gpu0.
+    ///
+    /// # Errors
+    /// The analysis's failures, its eigensolve's `Numerical`; an
+    /// enqueue's or the read's; the wrapper names the step.
+    fn compute(
+        out: &mut CubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        {
+            let _sum = scope!("sum and symmetrize");
+            sum(out, view);
+        }
+        let _modes = scope!(info, "normal modes");
+        let hessian = view.read(Hessian::<Casscf>(PhantomData));
+        modes(out, view.shared(), hessian.total(), held, scratch)
+    }
+
+    /// The tensor and its two checks read by the generic load, then
+    /// transformed into the normal modes again.
+    ///
+    /// # Errors
+    /// The generic load's; [`Self::compute`]'s of the transform.
+    fn load(
+        out: &mut CubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)?;
+        let _modes = scope!(info, "normal modes");
+        let hessian = view.read(Hessian::<Casscf>(PhantomData));
+        modes(out, view.shared(), hessian.total(), held, scratch)
+    }
+
+    fn write(
+        out: &CubicOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
+    }
+}
+
+/// The four groups' sum into `out`, each group under `[cubic] terms`, its
+/// asymmetry, its symmetrized form and its sum rule.
+fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) {
+    let k3 = view.read(DfCubic::<Casscf>(PhantomData));
+    let response = view.read(CasscfCubicResponseStep);
+    let groups = [k3.k3(), response.e2(), response.e1(), response.e0()];
+    let x = 3 * view.shared().dims.n_atom;
+    for (i, v) in out.total.iter_mut().enumerate() {
+        *v = groups.iter().map(|g| g[i]).sum();
+    }
+    if let Some(slabs) = out.groups.as_deref_mut() {
+        for (slab, group) in slabs.chunks_exact_mut(x * x * x).zip(groups) {
+            slab.copy_from_slice(group);
+        }
+    }
+    out.asymmetry = symmetrize(&mut out.total, x);
+    out.sum_rule = sum_rule(&out.total, x);
+}
+
+/// `[cubic]` beside `[casscf]`, at `at`, `[cubic]`'s line
+/// (`docs/casscf_cubic.md`, "Config"): a `root` past the last root, or
+/// other than a `[hessian] root` or `[gradient] root` beside it,
+/// `InvalidConfig` at `[cubic]`'s line; then a state average, dynamic
+/// weights first, `Unsupported` at `[casscf]`'s line in the one shape of
+/// `docs/derivatives.md`, "The refusal", until its cubic is built.
+///
+/// # Errors
+/// Those refusals.
+pub(crate) fn refused(table: &CubicTable, config: &Config, at: &str) -> Result<()> {
+    let casscf = config.options::<CasscfStep>();
+    let root = table.root.unwrap_or(0);
+    if root >= casscf.nroots {
+        return Err(Error::config(format!(
+            "{at}: [cubic] root = {root}: past the last of [casscf]'s {} roots, 0-based",
+            casscf.nroots
+        )));
+    }
+    let beside = [
+        (
+            "hessian",
+            config.written::<Hessian<Scf>>(),
+            config.options::<Hessian<Scf>>().root,
+        ),
+        (
+            "gradient",
+            config.written::<Gradient<Scf>>(),
+            config.options::<Gradient<Scf>>().root,
+        ),
+    ];
+    for (table, written, other) in beside {
+        let other = other.unwrap_or(0);
+        if written && other != root {
+            return Err(Error::config(format!(
+                "{at}: [cubic] root = {root} beside [{table}] root = {other}: the cubic is of \
+                 the Hessian's root, so the two are one root"
+            )));
+        }
+    }
+    let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
+    let average = match (casscf.dynamic_weights_beta, casscf.nroots) {
+        (Some(beta), _) => format!("dynamic_weights_beta = {beta}"),
+        (None, 1) => return Ok(()),
+        (None, roots) => format!("nroots = {roots}"),
+    };
+    Err(Error::unsupported(format!(
+        "{line}: [cubic]: casscf at {average} has no third derivative (implemented by: casscf \
+         at nroots = 1)"
+    )))
+}
+
+/// `Cubic<Scf>`'s files and record, `root` in it.
+impl Entry for Cubic<Casscf> {
+    type Options = CubicTable;
+    const KIND: StepKind = StepKind::Property;
+    const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
+
+    fn files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>> {
+        cubic_files(config, dims)
+    }
+
+    fn lines(out: &CubicOutput, _: &Shared) -> Vec<String> {
+        cubic_lines(out)
+    }
+}

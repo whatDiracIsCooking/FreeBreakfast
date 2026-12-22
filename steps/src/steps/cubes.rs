@@ -15,6 +15,8 @@ use crate::bus::{Config, Dims};
 use crate::files::{File, HostArray};
 use crate::registry::{STEPS, Table};
 use crate::steps::Entry;
+use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::cubic::sum::refused;
 use crate::steps::cubic::Cubic;
 use crate::steps::densities::Scf;
 use crate::steps::eri::EriStep;
@@ -51,15 +53,19 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 };
 
 /// `[cubic]`: the analytic cubic force constants of the closed-shell
-/// DF-RHF, after the Hessian (`docs/cubic.md`, "Config"), every key at its
-/// default when absent. It requests the cubic of the run's method, the
-/// SCF's, whose plan holds the Hessian, of whose response its steps request the first-order stacks
-/// and a tighter tolerance ([`ResponseRequest`]). Setup refuses, `Unsupported`: an
+/// DF-RHF or of one root of the DF-CASSCF, after the Hessian
+/// (`docs/cubic.md`, "Config"; `docs/casscf_cubic.md`, "Config"), every key
+/// at its default when absent. It requests the cubic of the run's method,
+/// whose plan holds the Hessian; under the SCF its steps request the
+/// response's first-order stacks and a tighter tolerance
+/// ([`ResponseRequest`]). Setup refuses, `Unsupported`: an
 /// open shell, at `[molecule]`'s spin line, in the one shape of a property's
 /// refusal; a basis past the cubic
 /// kernels' reach
 /// ([`EriManager::cubic_reach`](crate::EriManager::cubic_reach)); and `[df_hessian] cross_pair_threshold`,
-/// whose localized pairs the first-order stores do not take.
+/// whose localized pairs the first-order stores do not take. Beside
+/// `[casscf]`, the CASSCF's refusals of `root` and of a state average
+/// (`casscf::cubic::sum`'s `refused`).
 ///
 /// ```
 /// use std::path::Path;
@@ -81,6 +87,11 @@ pub struct CubicTable {
     /// parts', and `cubic_<group>.npy` beside the sum. Default false: the
     /// sum alone.
     pub terms: bool,
+    /// Beside `[casscf]`, the root whose cubic is asked for, 0-based, below
+    /// `[casscf] nroots`, and the root of a `[hessian]` or `[gradient]`
+    /// beside it. Absent, root 0; refused, `InvalidConfig` at the table's
+    /// line, under any other method.
+    pub root: Option<usize>,
     /// Whether the `cubic` step reads `cubic.npy` and `cubic.json` from
     /// the run's input instead of summing the groups. Default false.
     pub load: bool,
@@ -102,7 +113,9 @@ impl Table for CubicTable {
     /// of the reference first; then, under a method of [`Cubic<M>`](Cubic),
     /// an open shell refused, `Unsupported` at `[molecule]`'s spin line, in
     /// the one shape of `docs/derivatives.md`, "The refusal"; `[df_hessian]
-    /// cross_pair_threshold` refused, `Unsupported`; and a basis past
+    /// cross_pair_threshold` refused, `Unsupported`; a `root` beside any
+    /// method but `[casscf]`, `InvalidConfig`, and beside it the CASSCF's
+    /// refusals (`casscf::cubic::sum`'s `refused`); and a basis past
     /// [`EriManager::cubic_reach`]. Under any other method the plan's
     /// refusal of the property is the one.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
@@ -142,8 +155,16 @@ impl Table for CubicTable {
                  stores take every occupied pair"
             )));
         }
+        let at = config.tables.at(Cubic::<Scf>::TABLE).unwrap_or_default();
+        if config.written::<CasscfStep>() {
+            refused(self, config, at)?;
+        } else if let Some(root) = self.root {
+            return Err(Error::config(format!(
+                "{at}: [cubic] root = {root}: a root is the CASSCF's, and the run's method is \
+                 not [casscf]; remove the key"
+            )));
+        }
         if config.written::<EriStep>() && config.options::<EriStep>().mode == EriMode::Df {
-            let at = config.tables.at(Cubic::<Scf>::TABLE).unwrap_or_default();
             EriManager::cubic_reach(&dims.eri)
                 .map_err(|e| e.with_context(format!("{at}: [cubic]")))?;
         }
