@@ -374,11 +374,6 @@ impl<C: Clone> Basis<C> {
         };
         let start_m = assemble(&start, &self.tbfs, tau.as_deref());
         let end_m = assemble(&end, &self.tbfs, tau.as_deref());
-        let generator = |m: &Matrices| {
-            let rhs =
-                m.h.combine(Complex64::new(1.0, 0.0), &m.sdot, Complex64::new(0.0, -1.0));
-            solve(&m.s, rhs)
-        };
         let mid = generator(&start_m).combine(
             Complex64::new(0.0, -0.5 * dt),
             &generator(&end_m),
@@ -436,6 +431,36 @@ impl<C: Clone> Basis<C> {
                     .collect()
             })
             .collect()
+    }
+}
+
+/// `M = S⁻¹ (H − iṠ)` at one end.
+fn generator(m: &Matrices) -> Matrix {
+    let rhs =
+        m.h.combine(Complex64::new(1.0, 0.0), &m.sdot, Complex64::new(0.0, -1.0));
+    solve(&m.s, rhs)
+}
+
+impl Step {
+    /// The step's share of the leading-order bound on the drift of `c†Sc`
+    /// (`note.md` §8), and its `M_n` for the next step's call. The midpoint
+    /// exponential misses Magnus's `(Δt²/12)[M_n, M_{n+1}]` and, given the
+    /// previous step's `M_{n−1}` as `previous`, the trapezoid's
+    /// `(Δt/12)(M_{n+1} − 2M_n + M_{n−1})`; an error `δc` moves `c†Sc` by at
+    /// most `2 ‖S‖ ‖c‖ ‖δc‖`, each norm bounded by the 1-norm. `c2` is `Σ|c_i|²`
+    /// before the step. Pass no `previous` across a change of the basis.
+    pub fn drift_bound(&self, previous: Option<&Matrix>, c2: f64, dt: f64) -> (f64, Matrix) {
+        let (m0, m1) = (generator(&self.start), generator(&self.end));
+        let one = Complex64::new(1.0, 0.0);
+        let commutator = m0.mul(&m1).combine(one, &m1.mul(&m0), -one);
+        let mut local = dt * dt / 12.0 * commutator.norm1();
+        if let Some(p) = previous.filter(|p| p.dim() == m0.dim()) {
+            let curvature = m1
+                .combine(one, &m0, Complex64::new(-2.0, 0.0))
+                .combine(one, p, one);
+            local += dt / 12.0 * curvature.norm1();
+        }
+        (2.0 * self.end.s.norm1() * c2 * local, m0)
     }
 }
 

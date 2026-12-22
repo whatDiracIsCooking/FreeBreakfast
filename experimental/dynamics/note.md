@@ -351,6 +351,10 @@ assembled afresh. Each run records the largest `|d_IJ(R_c)|` a centroid
 evaluation returned and the smallest eigenvalue of `S`, #4962's measures of
 the near-singular term.
 
+`basis::Step::drift_bound` is that bound for one step, and `run` sums it
+over a run as `Outcome::norm_bound` (#4962). It is a 1-norm bound and loose:
+on the cone, drifts of 1e-6 to 4e-5 sit under bounds of 1e-3 to 1e-2.
+
 Populations and the energy, for #4961's readout:
 
 ```

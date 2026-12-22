@@ -28,7 +28,8 @@ the milestone's later issues, with their literature.
 | `electronic::Surrogate` | The model behind the trait, two states. `Signs::Seeded(seed)` multiplies each eigenvector by a random sign per call, as a real code's states arrive; `Signs::Off` keeps the model's convention. Its `Carried` is the eigenvector matrix |
 | `basis::Basis`, `basis::Coupling` | TBFs and their amplitudes, stepped by the midpoint exponential of `S⁻¹(H − iṠ)` (`note.md` §3, §5 to §8); `add` places a child with zero amplitude; `populations`, `norm`, `record` (largest centroid `|d|`, smallest eigenvalue of `S`); `Coupling::Vector` (`d` at the centroid) or `Coupling::Overlap` (`npi`, norm-preserving interpolation) |
 | `spawn` | Spawning (`note.md` §9): `Spawning` (threshold, direction, back-propagation and repeated spawning, both on by `Spawning::new`), `strength` (`Λ`), `is_maximum`, `child` (the parent's point, `Carried` and signs, momentum `adjust`ed along a `Direction`: `Coupling`, `GradientDifference` or `Momentum`), `back_propagate` (with its energy against Verlet's estimate), `OVERLAP_CAP` = 0.6 |
-| `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there; `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution and average their populations |
+| `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there, and sums the integrator's bound on the norm's drift (`Outcome::norm_bound`, from `basis::Step::drift_bound`); `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution and average their populations |
+| `src/bin/` | `cut` (#4961, #4991), `cone` (#4962) and `saddle` (the saddle-point probe): `cargo run --release --locked --bin <name>` |
 
 Conventions: states ascending from 0; `d_IJ = ⟨φ_I|∇φ_J⟩`, so `d_JI = −d_IJ`;
 the overlap is `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`. A coupling is refused at a gap
@@ -122,14 +123,15 @@ Each candidate, measured
   the same 0.426.
 - **Readout:** this is not the cause. The grid's numbers at t = 900 are already Landau–Zener's
   final ones to 1e-4, and by t = 600 a TBF's `Λ` is below 4e-4 on either cut.
-- **The centroid evaluation is the cause.** A probe (release, removed) took the
-  packet-centre TBF and its back-propagated child, both with the run's own paths. It integrated their two amplitudes with `S = 1` by the same
-  midpoint exponential. It took `⟨χ_i|E_I(r)|χ_i⟩` and
+- **The centroid evaluation is the cause.** The probe `cargo run --release --locked --bin saddle`
+  (`src/bin/saddle.rs`, kept since #4962, not gated) takes the
+  packet-centre TBF and its back-propagated child, both with the run's own paths. It integrates their two amplitudes with `S = 1` by the same
+  midpoint exponential. It takes `⟨χ_i|E_I(r)|χ_i⟩` and
   `⟨χ_p|d_10(r) ∂|χ_c⟩` by quadrature over r instead of at the centres and
   the centroid. With the saddle-point elements it reproduces the run, 0.4258 and
   0.9645.
 
-  | probe elements | wide | narrow |
+  | `saddle` elements | wide | narrow |
   |---|---|---|
   | saddle point (the run) | 0.426 | 0.965 |
   | exact `E` only | 0.342 | 0.930 |
@@ -178,6 +180,156 @@ estimate, on a reduced ensemble (4 samples, dt = 2, both cuts and modes;
 the child's energy at 200 seeded cone points for each direction
 (`spawn::tests`).
 
+## Spawning on the cone (`cargo run --release --locked --bin cone`)
+
+`src/bin/cone.rs` runs #4962's comparison on the cone, with the parameters of
+#4956 unchanged (`Cone::STANDARD`: m = 2000, κ = λ = 0.01, k = 0) and #4991's
+spawning (`Spawning::new`: `Λ_spawn = 1e-3`, back-propagation, repeated).
+
+- **Packet:** on the upper state at (−4, b), momentum (20, 0), α = 0.5 on both
+  coordinates. x = −4 is the cut's start, at least 4 bohr from the
+  intersection, so the grid packet's sign jump is under e⁻¹⁶ in density.
+- **Offsets:** b = 0, one width and three widths. "Width" is the density's
+  standard deviation `1/(2√α)` = 0.707 bohr.
+- **Samples:** 50 TBFs, seed 4962, dt = 1.
+- **Readout:** t = 600. The centre crosses x = 0 near t = 360; by t = 600 it is
+  about 3 bohr past, where `|τ|` is under 2e-3.
+- **Grid:** x on [−12, 12) × 320 and y on [−8, 8) × 128, dt = 1. Every run stayed
+  off the edge: `grid::Error::Edge`, which refuses more than 1e-8 in the
+  outer 5% of either axis, never fired.
+- **Run time:** about 4 minutes in release, on one core. The repository's
+  lint keeps threads to its own executor, so the 18 ensembles run serially.
+
+Measured (2026-12-22), lower-state population, direction `d`. The
+population bar is **reported, not gated**: #4991 closed with the wide cut's
+bar unmet.
+
+| offset | grid | `Vector` | Δ | `Overlap` | Δ | ±stderr | within 0.05 |
+|---|---|---|---|---|---|---|---|
+| 0 | 0.5812 | 0.4291 | −0.152 | 0.4285 | −0.153 | 0.051 | no |
+| one width | 0.4234 | 0.3429 | −0.081 | 0.3429 | −0.081 | 0.051 | (not in the bar) |
+| three widths | 0.0344 | 0.0187 | −0.016 | 0.0189 | −0.016 | 0.009 | yes |
+
+The sampling error is large at small offsets. A sample's own y offset decides
+how close it passes, and with it whether it transfers almost all or almost
+none.
+
+**The three spawn directions differ on the cone**, unlike the cut.
+
+| offset | `d` | gradient difference | `P` | grid |
+|---|---|---|---|---|
+| 0 | 0.429 | 0.478 | 0.449 | 0.581 |
+| one width | 0.343 | 0.382 | 0.360 | 0.423 |
+| three widths | 0.019 | 0.029 | 0.022 | 0.034 |
+
+These are `Vector` mode's numbers; `Overlap` mode's are within 0.002 of them. The
+gradient difference comes closest at every offset. The directions also
+differ in the number of spawns a run:
+
+| direction | spawns a run (offset 0) |
+|---|---|
+| `d` | 9 to 39 |
+| gradient difference | 1 to 28 |
+| `P` | 1 to 8 |
+
+Each direction moves the child off its parent differently, so the 0.6
+overlap cap lets repeated spawning make different numbers of children.
+
+**The near-singular term.** Each run records two measures:
+
+- **The largest centroid `|d|`.** Its median over the runs is 0.99, 0.78 and
+  0.28 bohr⁻¹ at the three offsets, and its largest 22.3, 38.0 and 1.04
+  (mode `Vector`; mode `Overlap` makes no centroid coupling evaluation).
+  Near the intersection `|d| = 1/(2ρ)`, so 38 bohr⁻¹ is a centroid 0.013 bohr
+  from it.
+- **The smallest eigenvalue of `S`.** Its median is 0.04 with direction `d`
+  (0.07 to 0.27 with the others), and its smallest 0.015. The repeated
+  children of direction `d` overlap each other most, but nowhere near the
+  1e-8 refusal.
+
+**Conservation** holds in every one of the 900 runs:
+- the child's energy equals its parent's within 1.1e-16;
+- the back-propagation stays within 0.52 of its Verlet estimate;
+- the norm stays within the integrator's bound (`note.md` §8, summed by `run`)
+  plus 1e-12. With several TBFs on a state the drift reaches 3.7e-5, against
+  bounds of 1e-3 to 1e-2 (`run::tests`).
+
+**Opposite sides** (offset 0, direction `d`): the packet's two halves pass the
+intersection on either side. The table gives the density of each state over
+x > 0, integrated over x, at y, each column over its own largest value:
+
+| y | lower, grid | lower, `Vector` | lower, `Overlap` | upper, grid | upper, `Vector` | upper, `Overlap` |
+|---|---|---|---|---|---|---|
+| −1.0 | 0.017 | 0.383 | 0.383 | 0.314 | 0.863 | 0.863 |
+| −0.5 | 0.347 | 0.810 | 0.808 | 1.000 | 0.836 | 0.835 |
+| 0.0 | 1.000 | 1.000 | 1.000 | **0.000** | 0.847 | 0.845 |
+| 0.5 | 0.347 | 0.717 | 0.719 | 1.000 | 0.954 | 0.953 |
+| 1.0 | 0.017 | 0.311 | 0.308 | 0.314 | 0.987 | 0.987 |
+
+- **Upper state:** the grid has a node on the line behind the intersection.
+  There the upper state is the diabat that the halves reach from opposite sides
+  of the intersection, and they meet with opposite signs. This is the
+  geometric phase: in this model the symmetry
+  `σz · (y → −y)` holds it exactly, and the grid's diabatic component that is
+  odd in y vanishes at y = 0. Adiabatic multiple spawning has no node there
+  (0.85 of its largest value). It carries no geometric phase, and its runs, one
+  initial TBF each, are averaged rather than interfered.
+- **Lower state:** both peak on the line. The spawning density is much broader:
+  0.38 at |y| = 1 against the grid's 0.017. Each run's density carries a
+  TBF's own width on top of the Wigner spread of the samples.
+- This disagreement is the expected result and is reported, not gated. It is
+  the baseline for the diabatization milestone that follows.
+- Norm over these runs: drift at most 1.6e-5, all 50 runs within the bound,
+  in both modes.
+
+## Verdict (milestone 94)
+
+Every number below comes from `cargo run --release --locked --bin <cut|cone|saddle>`
+in `experimental/dynamics`, seeded and on the host. `cargo test --locked`
+gates conservation only. The population bars of #4961, #4991 and #4962 are
+estimates, reported against the grid.
+
+**What agreed:**
+- **Narrow cut** (`cut`): 0.965 against the grid's 0.974 (Δ −0.009) in both
+  modes, with back-propagation.
+- **Cone at three widths** (`cone`): 0.019 against 0.034 (Δ −0.016) in both
+  modes.
+- **Coupling modes:** `Vector` and `Overlap` agree with each other within 0.003
+  everywhere at a step that resolves the coupling.
+- **Spawn directions:** on the cut the three give the same child, as they
+  must.
+- **Conservation:** every child's energy equals its parent's to 1e-16, and every
+  back-propagation stays within its Verlet estimate. Every norm stays within
+  1e-12 with one TBF per state, and within the integrator's bound otherwise.
+
+**What did not:**
+- **Wide cut** (`cut`): 0.430 against 0.515 (Δ −0.085).
+- **Cone at offset 0** (`cone`): 0.429 against 0.581 (Δ −0.152).
+- **Cone at one width** (`cone`): 0.343 against 0.423 (Δ −0.081).
+- **Spawn directions on the cone:** they move the cone's numbers by up to
+  0.05, and the gradient difference comes closest.
+- **Geometric phase:** the grid's upper-state node behind the intersection is
+  absent from the spawning density (opposite sides, `cone`).
+- **Coarse step:** at a step that steps over the narrow spike, both modes fall
+  far short (`cut`, dt = 50).
+
+**The identified limit is the zeroth-order saddle-point evaluation** (`note.md`
+§5). It is not the threshold, the spawn count, the Wigner sampling or the
+readout (#4991's diagnosis, `cut`). `saddle` integrates the same two TBFs'
+potential and coupling exactly instead of at the centres and the centroid:
+
+| cut | saddle point | exact | grid |
+|---|---|---|---|
+| wide | 0.426 | 0.542 | 0.515 |
+| narrow, child from t = 0 | 0.966 | 0.931 | 0.974 |
+
+Both exact results are within 0.05 of the grid. The TBF's density, 0.71 bohr wide, is
+as wide as the coupling it crosses: the wide spike's half width is 0.5 bohr,
+and on the cone `|d| = 1/(2ρ)` varies across the TBF wherever it passes
+within a bohr or two. That is where the cone misses most (offsets 0 and one
+width), and least at three widths. The geometric phase is a separate
+limit, of the adiabatic representation itself, and no integration fixes it.
+
 ## Build and run
 
 The toolchain is `~/.cargo` from rustup, or the image's `/opt/rust`.
@@ -193,8 +345,8 @@ Nothing in either gate builds this package; it is checked by hand only.
 
 ## Checked (2026-12-22)
 
-`cargo test --locked`: 42 tests pass, in debug, in about 15 s on 4 cores
-(#4991). The electronic structure's, from #4956:
+`cargo test --locked`: 43 tests pass, in debug, in about 25 s on 4 cores
+(#4962). The electronic structure's, from #4956:
 
 - `∇E_I` against a central difference of `E_I` (h = 1e-4) within 1e-8
   hartree/bohr, and `d_01` against a central difference of the sign-aligned
