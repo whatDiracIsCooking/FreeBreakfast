@@ -109,7 +109,11 @@
 //! T and t1 built from its own transition metrics, unsymmetrized, at the
 //! held U, and each bra's `y_{I←J}` reported. A fixed walk's report
 //! leaves U, V, M, M_Δ, ȳ and the bras' ȳ empty: it ran at the held
-//! set's.
+//! set's. The Hessian-vector product's fixed walks ([`super::pc_hvp`],
+//! "What it holds") hold no row: each takes its `ȳ` and the bras' from
+//! its caller and hands over its y, the bras' and Δ a batch of tuples at
+//! a time, through its own host end, inside its one pass over the batches
+//! (the walk's batch hooks, private to the module tree).
 //!
 //! # The held set's storage
 //!
@@ -185,7 +189,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, Range};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use contracts::debug_requires;
@@ -655,7 +659,13 @@ impl<B: HeldField> Held<B> {
     /// length for `class` over `counts`, and `mats`, the held matrices'
     /// length, [`matrices_len`], or that and `bras` bras'
     /// [`transition_matrices_len`].
-    fn fits(&self, class: Class, counts: &Counts, mats: Option<usize>, bras: usize) -> Status {
+    fn fits(
+        &self,
+        class: Class,
+        counts: &Counts,
+        mats: Option<usize>,
+        (bras, rows_given): (usize, bool),
+    ) -> Status {
         let (d, extent) = sizes(class, counts);
         // The ket's matrices, or the ket's and every bra's.
         let own = matrices_len(class, counts);
@@ -667,7 +677,12 @@ impl<B: HeldField> Held<B> {
             }
         });
         let m = self.lambda.len();
-        let rows = shares(class) * tuples(class, counts, extent) * m;
+        // A walk given its rows a batch at a time holds no ȳ.
+        let rows = if rows_given {
+            0
+        } else {
+            shares(class) * tuples(class, counts, extent) * m
+        };
         let want = [
             ("U", self.u.doubles(), d * m),
             ("V", self.v.doubles(), d * d),
@@ -736,26 +751,33 @@ impl HeldPool {
     /// `from` on the shortest free slab that holds it, `InvalidConfig`
     /// naming `what` when none does.
     fn hold(&self, what: &str, from: &[f64]) -> Result<Pooled> {
-        let mut slab = {
+        let mut held = self.lend(what, from.len())?;
+        held.copy_from_slice(from);
+        Ok(held)
+    }
+
+    /// The shortest free slab that holds `len` doubles, read as its first
+    /// `len`, its contents unspecified; `InvalidConfig` naming `what` when
+    /// none does.
+    fn lend(&self, what: &str, len: usize) -> Result<Pooled> {
+        let slab = {
             let mut free = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let at = free
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.len() >= from.len())
+                .filter(|(_, s)| s.len() >= len)
                 .min_by_key(|(_, s)| s.len())
                 .map(|(k, _)| k)
                 .ok_or_else(|| {
                     Error::config(format!(
-                        "nevpt2 PC report: no free slab of the pool holds {what}'s {} doubles",
-                        from.len()
+                        "nevpt2 PC report: no free slab of the pool holds {what}'s {len} doubles"
                     ))
                 })?;
             free.swap_remove(at)
         };
-        slab[..from.len()].copy_from_slice(from);
         Ok(Pooled {
             slab: Some(slab),
-            len: from.len(),
+            len,
             home: Some(self.clone()),
         })
     }
@@ -787,6 +809,13 @@ impl Deref for Pooled {
 
     fn deref(&self) -> &[f64] {
         self.slab.as_ref().map_or(&[], |s| &s[..self.len])
+    }
+}
+
+impl DerefMut for Pooled {
+    fn deref_mut(&mut self) -> &mut [f64] {
+        let len = self.len;
+        self.slab.as_mut().map_or(&mut [], |s| &mut s[..len])
     }
 }
 
@@ -826,6 +855,19 @@ pub trait HeldField {
         host: &mut Option<H>,
         dst: &mut impl DeviceSliceMut<f64>,
     ) -> Status;
+
+    /// `len` doubles of the heap kind beside a held set of this storage,
+    /// for the rows a Hessian-vector product carries from one fixed walk
+    /// to the next ([`super::pc_hvp`], "What it holds"): a [`Pooled`]'s
+    /// a free slab of its pool, its contents unspecified; `None` of any
+    /// other storage, whose caller holds them itself.
+    ///
+    /// # Errors
+    /// `InvalidConfig` when no free slab of the pool holds `len` doubles.
+    fn lend(&self, len: usize) -> Result<Option<Pooled>> {
+        let _ = len;
+        Ok(None)
+    }
 }
 
 /// `from` into the head of `dst` through the host end `host`.
@@ -866,6 +908,13 @@ impl HeldField for Pooled {
         self.deref().len()
     }
 
+    fn lend(&self, len: usize) -> Result<Option<Pooled>> {
+        self.home
+            .as_ref()
+            .map(|pool| pool.lend("a Hessian-vector product's rows", len))
+            .transpose()
+    }
+
     #[track_caller]
     fn onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
@@ -904,6 +953,40 @@ pub(super) trait Report {
     fn on(&self) -> bool;
     /// `from`, the field `what`, held.
     fn hold(&self, what: &str, from: &[f64]) -> Result<Self::Buf>;
+}
+
+/// A fixed walk's rows a batch at a time, in place of its held set's `ȳ`
+/// and its report's y (the module's "The fixed walk"): the walk asks for
+/// each batch's `ȳ` before it walks the batch back, and hands over what
+/// the batch read, so no row-long copy is formed on either side. A batch
+/// is the tuples `ts`, a run of [`super::pc`]'s tuple order on whole
+/// extent rows, so Sijr's partner rows and Srsi's exchange rows are in
+/// it; its rows are laid as [`Held`]'s, `ts.len() · m` a share or a bra,
+/// `m` the held set's kept count.
+pub(super) trait Rows<H> {
+    /// The batch's `ȳ`, share by share, into `y_bar`, and each bra's,
+    /// bra by bra, into `ys_bar`.
+    fn bars(&mut self, ts: Range<usize>, y_bar: &mut [f64], ys_bar: &mut [f64]);
+
+    /// What the batch read: its y share by share, each bra's `y_{I←J}`
+    /// and each tuple's Δ.
+    fn read(&mut self, ts: Range<usize>, y: &[f64], ys: &[f64], delta: &[f64]);
+
+    /// The same y and each bra's on the device, `y` and `ys`, the walk's
+    /// host end `host` free to use; nothing by default.
+    ///
+    /// # Errors
+    /// A copy's or a gemm's failure.
+    fn on_device(
+        &mut self,
+        gpu: &GpuResources,
+        host: &mut Option<H>,
+        ts: Range<usize>,
+        (y, ys): (Part<'_, f64>, Part<'_, f64>),
+    ) -> Status {
+        let _ = (gpu, host, ts, y, ys);
+        Ok(())
+    }
 }
 
 impl Report for bool {
@@ -1105,7 +1188,7 @@ where
         (inputs, weight),
         bras,
         (batch, floor),
-        held,
+        (held, None),
         bars,
         pair_bars,
         lambda,
@@ -1172,7 +1255,7 @@ where
         (inputs, weight),
         bras,
         (batch, floor),
-        held,
+        (held, None),
         bars,
         pair_bars,
         lambda,
@@ -1199,7 +1282,10 @@ pub(super) fn couplings_walk<B, R, H, I>(
     (inputs, weight): (&EnergyInputs<'_>, f64),
     bras: &[(&EnergyInputs<'_>, f64)],
     (batch, floor): (Batch, f64),
-    held: Option<(&Held<B>, Option<Part<'_, f64>>)>,
+    (held, rows): (
+        Option<(&Held<B>, Option<Part<'_, f64>>)>,
+        Option<&mut dyn Rows<H>>,
+    ),
     bars: &mut EnergyBars<'_>,
     pair_bars: &mut impl DeviceSliceMut<f64>,
     lambda: impl LambdaTarget,
@@ -1257,6 +1343,7 @@ where
         &ket,
         (batch, floor),
         held,
+        rows,
         std::slice::from_mut(bars),
         (pair_bars, plen),
         std::slice::from_mut(&mut lambda),
@@ -1364,6 +1451,7 @@ where
         ket,
         (batch, floor),
         None::<(&Held, _)>,
+        None,
         bars,
         (pair_bars, plen),
         lambdas,
@@ -1407,6 +1495,7 @@ fn walk_back<B, R, H, I, L>(
     ket: &Ket<'_, '_>,
     (batch, floor): (Batch, f64),
     fixed: Option<(&Held<B>, Option<Part<'_, f64>>)>,
+    mut batched: Option<&mut dyn Rows<H>>,
     bars: &mut [EnergyBars<'_>],
     (pair_bars, plen): (&mut impl DeviceSliceMut<f64>, usize),
     lambdas: &mut [L],
@@ -1431,10 +1520,12 @@ where
         || lambdas.len() != k
         || ket.bras.iter().any(|b| b.weights.len() != k)
         || (k > 1 && (fixed.is_some() || report))
+        || (batched.is_some() && fixed.is_none())
     {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?} reverse: {k} seeds take as many bar sets, Λ targets and weights \
-             a bra, and are given {} and {}; a fixed or reported walk is one seed's",
+             a bra, and are given {} and {}; a fixed or reported walk is one seed's, and rows a \
+             batch at a time a fixed walk's",
             bars.len(),
             lambdas.len()
         )));
@@ -1445,9 +1536,15 @@ where
         return Ok((none(), vec![vec![0.0; nbra]; k], Held::empty()));
     }
     if let Some((h, mats)) = &fixed {
-        h.fits(class, counts, mats.as_ref().map(DeviceSlice::len), nbra)?;
+        let given = batched.is_some();
+        h.fits(
+            class,
+            counts,
+            mats.as_ref().map(DeviceSlice::len),
+            (nbra, given),
+        )?;
         let rows = tuples(class, counts, extent) * h.lambda.len();
-        if nbra > 0 && h.ys_bar.len() != nbra * rows {
+        if nbra > 0 && !given && h.ys_bar.len() != nbra * rows {
             return Err(Error::config(format!(
                 "nevpt2 PC {class:?} fixed walk: the bras' ȳ is {} doubles, not {nbra} bras' {rows}",
                 h.ys_bar.len()
@@ -1873,13 +1970,36 @@ where
                 seen.ys[whole(r)].copy_from_slice(&ysh[r * rows..(r + 1) * rows]);
             }
         }
+        let ts = tuples(class, counts, b0)..tuples(class, counts, b0) + count;
+        if let Some(to) = batched.as_deref_mut() {
+            to.read(ts.clone(), yh, ysh, &deltas(inputs, class, (b0, b1)));
+        }
         *walk.host = Some(end);
+        if let Some(to) = batched.as_deref_mut() {
+            let device = (part(&y, 0, sh * rows), part(&ys, 0, nbra * rows));
+            to.on_device(gpu, walk.host, ts.clone(), device)?;
+        }
         // Each seed in turn over the batch's one read: its multipliers, M
         // and M_Δ, and its walk backwards onto its own bars and Λ.
         for (s, (bars, lambda)) in bars.iter_mut().zip(lambdas.iter_mut()).enumerate() {
             let mut mgg = part_mut(&mut mggs, s * d * d, m * m);
             let mut mgg_delta = part_mut(&mut mgg_deltas, s * d * d, m * m);
-            if let Some((h, _)) = &fixed {
+            if let Some(given) = batched.as_deref_mut() {
+                // The batch's ȳ and each bra's from the caller, in the
+                // host end's head, each up from it in turn.
+                let (own, theirs) = (sh * rows, nbra * rows);
+                let mut end = crate::home(walk.host, "nevpt2 PC's");
+                {
+                    let (y_bar_h, rest) = end.split_at_mut(own);
+                    given.bars(ts.clone(), y_bar_h, &mut rest[..theirs]);
+                }
+                end = turn_read!(on.upload(&mut part_mut(&mut y_bar, 0, own), end)?)?;
+                if theirs > 0 {
+                    end.copy_within(own..own + theirs, 0);
+                    end = turn_read!(on.upload(&mut part_mut(&mut ys_bar, 0, theirs), end)?)?;
+                }
+                *walk.host = Some(end);
+            } else if let Some((h, _)) = &fixed {
                 let y_bar_of = (0..sh).flat_map(|s| h.y_bar[whole(s)].iter().copied());
                 walk.put(&mut y_bar, y_bar_of)?;
                 if nbra > 0 {
