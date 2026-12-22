@@ -5,8 +5,8 @@ nuclear gradient under the conventional (four-index) ERI, built a tile at
 a time on one GPU and contracted by BLAS, with nothing stored. `reference/`
 holds the references and the dense model that settles the conventions
 (its README's "Conventions"). This crate holds the pair tables, the cuts
-and each tile's tasks on the host, and layout A's scatter kernel launched
-into one tile on the device. The device loop and the gradient come in the
+and each tile's tasks on the host, and each layout's scatter kernel
+launched into one tile on the device. The device loop and the gradient come in the
 milestone's later issues.
 
 ## What is here
@@ -29,16 +29,19 @@ milestone's later issues.
   layout `conventional_eri_pass` takes, and `Task::targets`, the host's
   model of where each task's elements go.
 - `kernels/`: layout A's scatter kernel `xsxeri<la, lb, lc, ld>`
-  (FelizJueves#811), one explicit specialization per class, for the 55
-  classes of `sxeri` through (ff|ff). `xsxeri.h` holds the template and
-  its table, and `xsxeri_threads.h` the threads per task. `kernels/emit.py`
-  writes them all from `deps/FelizJueves` (#3203); rerun it after a bump.
-- `xsxeri_launch.cu` and `.h`: `fb_xsxeri_pass`, one class of one pass
-  into one tile, `fb_conventional_eri_pass`'s arguments with a column
-  window, and its refusals as launch statuses. `build.rs` compiles it and
-  every unit of `kernels/` into `libfb_xsxeri.so`.
-- `src/launch.rs`: `xsxeri_pass`, the checked wrapper over it, in
-  `fb_integrals_sys::conventional_eri_pass`'s shape. The tables are
+  (FelizJueves#811) and layout B's `rxsxeri<la, lb, lc, ld>`
+  (FelizJueves#813), one explicit specialization per class each, for the
+  55 classes of `sxeri` through (ff|ff). `xsxeri.h` and `rxsxeri.h` hold
+  each template and its table, and `xsxeri_threads.h` the threads per
+  task, the same for both. `kernels/emit.py` writes them all from
+  `deps/FelizJueves` (#3203, #3206); rerun it after a bump.
+- `xsxeri_launch.cu` and `.h`: `fb_xsxeri_pass` and `fb_rxsxeri_pass`,
+  one class of one pass into one tile of layout A or B,
+  `fb_conventional_eri_pass`'s arguments with a column window, and their
+  refusals as launch statuses. `build.rs` compiles it and every unit of
+  `kernels/` into `libfb_xsxeri.so`.
+- `src/launch.rs`: `xsxeri_pass` and `rxsxeri_pass`, the checked wrappers
+  over them, in `fb_integrals_sys::conventional_eri_pass`'s shape. The tables are
   checked inside what they index and uploaded by the call. The roles must
   be a permutation of the block positions, since the kernel picks each
   value's slot by them. The packed pair index is the crate's own
@@ -112,6 +115,13 @@ value, the slabs' path bar (`docs/conventional_eri.md`, "The bars"). The
 diagonal tile's l and s rectangles stay zero, and a guard row on each
 side of the tile reads back as written.
 
+`tests/row_pair_tile.rs` runs on the device too, `rxsxeri_pass` over
+layout B's tasks, the basis placed on the reference JSON's atoms. It takes
+three tiles: `f_b`, the same H p rows by O f columns; its transpose
+above the diagonal, whose `M^m, M^n` are `f_a`'s `T^l, T^s` transposed,
+since `G` is symmetric; and the f shell's diagonal tile, both halves. All
+six rectangles of each are compared at the same bar, with the guard rows.
+
 ## Build and run
 
 The crate links `fb-integrals-sys`, so it needs the CMake build first,
@@ -121,7 +131,7 @@ CUDA (from the repository root):
 cmake --preset cuda && cmake --build build-cuda
 cd experimental/full_eri_gradient
 cargo test --locked
-cargo test --locked --test tile -- --ignored --test-threads=1
+cargo test --locked --test tile --test row_pair_tile -- --ignored --test-threads=1
 ```
 
 `build.rs` compiles the kernels with nvcc from the CMake cache, with the
@@ -129,7 +139,7 @@ integrals kernel library's flags, about 40 s at 7 jobs. It refuses a HIP
 build. It gives the tests an rpath to WarpWraps' C ABI directory, to each
 `<build>/<module>/kernels` and to `libfb_xsxeri.so`. `FB_RUST_BUILD_DIR`
 points it at a CMake build other than `build-cuda`. The host tests take
-about 30 s unoptimized. The device test takes the card, so a run by hand
+about 30 s unoptimized. The device tests take the card, so a run by hand
 beside other runs goes through `with_gpu_card` (`devtools/lib.sh`).
 `experimental/` is outside both gates: nothing but a run by hand builds
 or tests this crate.

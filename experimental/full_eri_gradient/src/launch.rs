@@ -1,6 +1,7 @@
-//! Layout A's scatter pass on the device: [`xsxeri_pass`], one class of
-//! one pass of `G` into one tile through `xsxeri_launch.cu`'s
-//! `fb_xsxeri_pass` (its header has the launch), in the shape of
+//! The scatter passes on the device, one class of one pass of `G` into one
+//! tile: layout A's [`xsxeri_pass`] and layout B's [`rxsxeri_pass`],
+//! through `xsxeri_launch.cu`'s `fb_xsxeri_pass` and `fb_rxsxeri_pass`
+//! (its header has the launches), in the shape of
 //! `fb_integrals_sys::conventional_eri_pass`: the pair, task and role
 //! tables handed in on the host, each index checked inside what it
 //! indexes and uploaded by the call before the launch. The kernel follows
@@ -21,21 +22,41 @@ use fb_integrals_sys::{
     Pass, RECORD_F64_FIELDS, fb_launch_status, fb_primitive_pair_class_view, wwr_stream,
 };
 
-use crate::cuts::{Tile, tri};
+use crate::cuts::{Layout, Tile, tri};
 use crate::records::PAIR_FIELDS;
 use crate::tasks::{ROLE_FIELDS, TASK_FIELDS};
 
 /// The largest momentum of a shell with a kernel, f (`FB_XSXERI_MAX_MOMENTUM`).
 pub const MAX_MOMENTUM: i32 = 3;
-/// The values an element of a tile holds: four slots, three directions
-/// each (`FB_XSXERI_VALUES`).
+/// The values an element of a layout A tile holds: four slots, three
+/// directions each (`FB_XSXERI_VALUES`); layout B's are
+/// [`Layout::Square`]'s `values()` (`FB_RXSXERI_VALUES`).
 pub const VALUES: usize = 12;
-/// The launcher's name, which every refusal here names.
-const KERNEL: &str = "fb_xsxeri_pass";
 
 unsafe extern "C" {
     /// `xsxeri_launch.h`.
     fn fb_xsxeri_pass(
+        stream: wwr_stream,
+        bra: *const fb_primitive_pair_class_view,
+        ket: *const fb_primitive_pair_class_view,
+        n_bpair: i32,
+        bra_pairs: *const i32,
+        n_kpair: i32,
+        ket_pairs: *const i32,
+        n_task: i32,
+        tasks: *const i32,
+        roles: *const i32,
+        n_ao: i32,
+        pidx: *const i32,
+        row0: i32,
+        n_row: i32,
+        col0: i32,
+        n_col: i32,
+        scale: f64,
+        out: *mut f64,
+    ) -> fb_launch_status;
+    /// `xsxeri_launch.h`.
+    fn fb_rxsxeri_pass(
         stream: wwr_stream,
         bra: *const fb_primitive_pair_class_view,
         ket: *const fb_primitive_pair_class_view,
@@ -119,10 +140,10 @@ pub fn pair_index<'s, H: HostSliceMut<i32>, D: DeviceSliceMut<i32>>(
     Ok((PairIndex { stream, dev, n_ao }, uploaded))
 }
 
-/// Class `(la, lb | lc, ld)` of `pass` into `tile`: `tables` uploaded into
-/// the head of `tables_dev`, then one `fb_xsxeri_pass` launch, both on the
-/// stream `pidx` was uploaded on. The upload's [`Pending`] comes back,
-/// holding `tables` until its wait.
+/// Class `(la, lb | lc, ld)` of `pass` into `tile` of layout A: `tables`
+/// uploaded into the head of `tables_dev`, then one `fb_xsxeri_pass`
+/// launch, both on the stream `pidx` was uploaded on. The upload's
+/// [`Pending`] comes back, holding `tables` until its wait.
 ///
 /// - `bra` and `ket` are each class's `n_rec` records, field-major, as
 ///   `fb_integrals_sys::mmd_records` writes them; their first thirteen
@@ -221,6 +242,146 @@ pub fn xsxeri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     tile: &Tile,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Pending<'s, H>> {
+    scatter_pass(
+        Layout::Triangle,
+        pidx,
+        pass,
+        (la, lb, lc, ld),
+        (n_brec, bra),
+        (n_krec, ket),
+        (n_bpair, n_kpair, n_task),
+        tables,
+        tables_dev,
+        tile,
+        out,
+    )
+}
+
+/// [`xsxeri_pass`] in layout B, through `fb_rxsxeri_pass`: the tile
+/// anywhere in the whole `n_pp × n_pp`, above the diagonal too, and `out`
+/// its 6 rectangles, `M^m`'s three directions then `M^n`'s, each
+/// `rows × cols` row-major. Each element a task owns adds at
+/// `(pidx(m, n), pidx(l, s))` as its roles name them
+/// ([`Task::targets`](crate::tasks::Task::targets)), and nowhere outside
+/// the tile; `diag` is not read.
+///
+/// # Errors
+/// As [`xsxeri_pass`].
+///
+/// # Panics
+/// As [`xsxeri_pass`], naming `fb_rxsxeri_pass`.
+#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[requires(
+    le!(1, n_brec) && fits_i32!(n_brec),
+    "fb_rxsxeri_pass: the bra's n_rec is a positive i32"
+)]
+#[requires(
+    le!(RECORD_F64_FIELDS * n_brec, bra.len()),
+    "fb_rxsxeri_pass: the bra records hold 13 fields of n_rec"
+)]
+#[requires(
+    le!(1, n_krec) && fits_i32!(n_krec),
+    "fb_rxsxeri_pass: the ket's n_rec is a positive i32"
+)]
+#[requires(
+    le!(RECORD_F64_FIELDS * n_krec, ket.len()),
+    "fb_rxsxeri_pass: the ket records hold 13 fields of n_rec"
+)]
+#[requires(
+    le!(1, n_bpair) && fits_i32!(n_bpair) && le!(1, n_kpair) && fits_i32!(n_kpair),
+    "fb_rxsxeri_pass: each pair count is a positive i32"
+)]
+#[requires(
+    le!(1, n_task) && fits_i32!(n_task),
+    "fb_rxsxeri_pass: n_task is a positive i32"
+)]
+#[requires(
+    eq!(
+        PAIR_FIELDS * (n_bpair + n_kpair) + (TASK_FIELDS + ROLE_FIELDS) * n_task,
+        tables.len()
+    ),
+    "fb_rxsxeri_pass: tables is the two pair tables, the tasks and their roles"
+)]
+#[requires(
+    le!(tables.len(), tables_dev.len()),
+    "fb_rxsxeri_pass: tables_dev holds tables"
+)]
+#[requires(
+    lt!(tile.rows.start, tile.rows.end) && lt!(tile.cols.start, tile.cols.end),
+    "fb_rxsxeri_pass: the tile has rows and columns"
+)]
+#[requires(
+    le!(tile.rows.end, pidx.n_pp()) && le!(tile.cols.end, pidx.n_pp()),
+    "fb_rxsxeri_pass: the tile is inside the packed pairs"
+)]
+#[requires(
+    fits_i32!(tile.elements().checked_mul(Layout::Square.values())),
+    "fb_rxsxeri_pass: the tile's 6 rows × cols is an i32"
+)]
+#[requires(
+    le!(Layout::Square.values() * tile.elements(), out.len()),
+    "fb_rxsxeri_pass: out holds the tile's 6 rows × cols"
+)]
+// RELEASE: the launcher refuses a class outside its table as
+// FB_LAUNCH_UNSUPPORTED, enqueueing nothing.
+#[debug_requires(
+    0 <= la && la <= lb && lb <= MAX_MOMENTUM && 0 <= lc && lc <= ld && ld <= MAX_MOMENTUM,
+    "both pair classes have a kernel"
+)]
+#[track_caller]
+pub fn rxsxeri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
+    pidx: &PairIndex<'s, D>,
+    pass: Pass,
+    (la, lb, lc, ld): (i32, i32, i32, i32),
+    (n_brec, bra): (usize, &impl DeviceSlice<f64>),
+    (n_krec, ket): (usize, &impl DeviceSlice<f64>),
+    (n_bpair, n_kpair, n_task): (usize, usize, usize),
+    tables: H,
+    tables_dev: &mut impl DeviceSliceMut<i32>,
+    tile: &Tile,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Result<Pending<'s, H>> {
+    scatter_pass(
+        Layout::Square,
+        pidx,
+        pass,
+        (la, lb, lc, ld),
+        (n_brec, bra),
+        (n_krec, ket),
+        (n_bpair, n_kpair, n_task),
+        tables,
+        tables_dev,
+        tile,
+        out,
+    )
+}
+
+/// Either pass's body in `layout`, its arguments checked by the caller's
+/// contracts but for the tables, checked here.
+#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[track_caller]
+fn scatter_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
+    layout: Layout,
+    pidx: &PairIndex<'s, D>,
+    pass: Pass,
+    (la, lb, lc, ld): (i32, i32, i32, i32),
+    (n_brec, bra): (usize, &impl DeviceSlice<f64>),
+    (n_krec, ket): (usize, &impl DeviceSlice<f64>),
+    (n_bpair, n_kpair, n_task): (usize, usize, usize),
+    tables: H,
+    tables_dev: &mut impl DeviceSliceMut<i32>,
+    tile: &Tile,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Result<Pending<'s, H>> {
+    // The two entries' fn items meet in one pointer type.
+    let entry = match layout {
+        Layout::Triangle => fb_xsxeri_pass,
+        Layout::Square => fb_rxsxeri_pass,
+    };
+    let kernel = match layout {
+        Layout::Triangle => "fb_xsxeri_pass",
+        Layout::Square => "fb_rxsxeri_pass",
+    };
     let (stream, n_ao) = (pidx.stream, pidx.n_ao);
     {
         // SAFETY: `len()` elements of host memory reached only through
@@ -229,10 +390,10 @@ pub fn xsxeri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
         let (b, rest) = t.split_at(PAIR_FIELDS * n_bpair);
         let (k, rest) = rest.split_at(PAIR_FIELDS * n_kpair);
         let (tasks, roles) = rest.split_at(TASK_FIELDS * n_task);
-        check_pairs("bra", b, (la, lb), n_brec, n_ao);
-        check_pairs("ket", k, (lc, ld), n_krec, n_ao);
-        check_tasks(tasks, n_bpair, n_kpair);
-        check_roles(roles);
+        check_pairs(kernel, "bra", b, (la, lb), n_brec, n_ao);
+        check_pairs(kernel, "ket", k, (lc, ld), n_krec, n_ao);
+        check_tasks(kernel, tasks, n_bpair, n_kpair);
+        check_roles(kernel, roles);
     }
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
@@ -252,13 +413,13 @@ pub fn xsxeri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     // slot one of the four (check_roles); pidx is the n_ao² indices
     // pair_index wrote below n_pp and uploaded on this stream into device
     // bytes the PairIndex alone holds; every store is guarded inside the
-    // tile's rows and columns, so it lands inside the 12 rows × cols, an
-    // i32, which out holds (the contracts); out and tables_dev have no
-    // other user until the enqueued work finishes (DeviceSliceMut's
-    // promise); the views are host values read before the call returns,
+    // tile's rows and columns, so it lands inside the layout's values()
+    // rows × cols, an i32, which out holds (the callers' contracts); out
+    // and tables_dev have no other user until the enqueued work finishes
+    // (DeviceSliceMut's promise); the views are host values read before the call returns,
     // which only enqueues.
     let launch = || unsafe {
-        fb_xsxeri_pass(
+        entry(
             stream.raw(),
             &bra_view,
             &ket_view,
@@ -279,7 +440,7 @@ pub fn xsxeri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             write_address(out),
         )
     };
-    launch_status(&format!("{KERNEL} ({la}, {lb} | {lc}, {ld})"), launch)?;
+    launch_status(&format!("{kernel} ({la}, {lb} | {lc}, {ld})"), launch)?;
     Ok(uploaded)
 }
 
@@ -325,7 +486,14 @@ fn view(
 /// range inside `[0, n_rec]` and its two shells' spherical blocks, of `la`
 /// and `lb`, inside `[0, n_ao)`: what the kernel indexes by.
 #[track_caller]
-fn check_pairs(side: &str, table: &[i32], (la, lb): (i32, i32), n_rec: usize, n_ao: usize) {
+fn check_pairs(
+    kernel: &str,
+    side: &str,
+    table: &[i32],
+    (la, lb): (i32, i32),
+    n_rec: usize,
+    n_ao: usize,
+) {
     let n = table.len() / PAIR_FIELDS;
     let field = |f: usize, k: usize| i64::from(table[f * n + k]);
     let inside = |lo: i64, hi: i64, end: usize| 0 <= lo && lo <= hi && hi <= end as i64;
@@ -333,13 +501,13 @@ fn check_pairs(side: &str, table: &[i32], (la, lb): (i32, i32), n_rec: usize, n_
         let (r0, r1, a, b) = (field(0, k), field(1, k), field(2, k), field(3, k));
         assert!(
             inside(r0, r1, n_rec),
-            "{KERNEL}: {side} pair {k}'s records [{r0}, {r1}) are not inside [0, {n_rec})"
+            "{kernel}: {side} pair {k}'s records [{r0}, {r1}) are not inside [0, {n_rec})"
         );
         for (off, l) in [(a, la), (b, lb)] {
             let to = off + 2 * i64::from(l) + 1;
             assert!(
                 inside(off, to, n_ao),
-                "{KERNEL}: {side} pair {k}'s shell [{off}, {to}) is not inside {n_ao} AOs"
+                "{kernel}: {side} pair {k}'s shell [{off}, {to}) is not inside {n_ao} AOs"
             );
         }
     }
@@ -348,14 +516,14 @@ fn check_pairs(side: &str, table: &[i32], (la, lb): (i32, i32), n_rec: usize, n_
 /// Asserts that each task (field-major) names a bra pair inside
 /// `[0, n_bpair)` and a ket pair inside `[0, n_kpair)`.
 #[track_caller]
-fn check_tasks(tasks: &[i32], n_bpair: usize, n_kpair: usize) {
+fn check_tasks(kernel: &str, tasks: &[i32], n_bpair: usize, n_kpair: usize) {
     let n = tasks.len() / TASK_FIELDS;
     let below = |i: i32, n: usize| usize::try_from(i).is_ok_and(|i| i < n);
     for k in 0..n {
         let (b, kt) = (tasks[k], tasks[n + k]);
         assert!(
             below(b, n_bpair) && below(kt, n_kpair),
-            "{KERNEL}: task {k} names pairs ({b}, {kt}), outside {n_bpair} and {n_kpair}"
+            "{kernel}: task {k} names pairs ({b}, {kt}), outside {n_bpair} and {n_kpair}"
         );
     }
 }
@@ -364,7 +532,7 @@ fn check_tasks(tasks: &[i32], n_bpair: usize, n_kpair: usize) {
 /// block positions `0..4` and a `diag` of 0 or 1: the kernel selects the
 /// target's four indices, and the slot each derivative goes to, by them.
 #[track_caller]
-fn check_roles(roles: &[i32]) {
+fn check_roles(kernel: &str, roles: &[i32]) {
     for (k, r) in roles.as_chunks::<ROLE_FIELDS>().0.iter().enumerate() {
         let mut seen = [false; 4];
         for &p in &r[..4] {
@@ -376,7 +544,7 @@ fn check_roles(roles: &[i32]) {
         }
         assert!(
             seen.iter().all(|&s| s) && (0..2).contains(&r[4]),
-            "{KERNEL}: task {k}'s roles {r:?} are not a permutation of 0..4 and a diag of 0 or 1"
+            "{kernel}: task {k}'s roles {r:?} are not a permutation of 0..4 and a diag of 0 or 1"
         );
     }
 }
