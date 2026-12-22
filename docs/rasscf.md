@@ -405,8 +405,25 @@ passing unchanged at their bars, are the RAS path's regression.
 ## Measured
 
 The RASSCF's macro iterations, Hessian products and J/K passes on the
-reference's cases beside the CASSCF's over the same active orbitals:
-filled by #3476, all on CUDA on one card.
+examples' cases (`examples/rasscf.toml` and `rasscf_sa.toml`, ammonia
+with two N–H bonds stretched, 6-31G over cc-pVDZ-JKFIT, `ras = [1, 2,
+1]` at one hole and one electron, `conv_tol_grad` 1e-9, from the RHF),
+beside the CASSCF's over the same four active orbitals, CAS(4, 4), at the
+same tolerances; one run each, CUDA, one RTX A6000:
+
+| Case | Method | Macro iterations | Hessian products | J/K passes | Energy (hartree) |
+|---|---|---|---|---|---|
+| State-specific | RASSCF | 9 | 97 | 237 | −56.0333986390 |
+| State-specific | CASSCF | 7 | 34 | 101 | −56.0344453607 |
+| Two roots at [0.5, 0.5] | RASSCF | 24 | 334 | 784 | −55.9311303606 |
+| Two roots at [0.5, 0.5] | CASSCF | 10 | 63 | 170 | −55.9327601403 |
+
+The RASSCF's roots are the reference's minima within 1e-10 hartree. Its
+loop takes two to five times the CASSCF's products: the active–active
+pairs add rotations the CASSCF's κ leaves out, and the restriction makes
+the energy depend on them, so the step and its CI response have more to
+converge. A restart from a run's own files takes the loop's fewest macro
+iterations, two.
 
 ## Where each piece is built
 

@@ -192,8 +192,21 @@ pub(crate) fn read_record<S: Step<MainBus>, R: DeserializeOwned>(
     let Some(input) = &shared.config.input else {
         return Err(refused("no input is set".to_owned()));
     };
-    let path = input.join(file);
-    let text = std::fs::read_to_string(&path)
+    read_json(&input.join(file), refused)
+}
+
+/// The JSON record at `path`, read as `R`: [`read_record`]'s read, for a
+/// record a table's setup reads from the directory its config names
+/// (`[rasscf] start = "input"`'s `rasscf.json`).
+///
+/// # Errors
+/// `Io` for a file that cannot be read; `refused` of why for one that does
+/// not parse as the record.
+pub(crate) fn read_json<R: DeserializeOwned>(
+    path: &Path,
+    refused: impl Fn(String) -> Error,
+) -> Result<R> {
+    let text = std::fs::read_to_string(path)
         .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
     serde_json::from_str(&text).map_err(|e| refused(format!("'{}': {e}", path.display())))
 }

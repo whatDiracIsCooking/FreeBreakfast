@@ -159,26 +159,32 @@ impl Table for CasciTable {
             )));
         }
         if self.start == CasciStart::Input {
-            check_start(&format!("{at}: [casci]"), self.load, config, dims)?;
+            let table = format!("{at}: [casci]");
+            check_start((&table, ORBITALS), self.load, config, dims)?;
         }
         Ok(())
     }
 }
 
-/// `start = "input"` of the table `table` (its line and name), refused
-/// beside `load`, with no `input` or with its file missing or of another
-/// shape, `InvalidConfig` naming the key.
-pub(super) fn check_start(table: &str, load: bool, config: &Config, dims: &Dims) -> Result<()> {
+/// `start = "input"` of the table `table` (its line and name), reading the
+/// orbitals' `file`, refused beside `load`, with no `input` or with the
+/// file missing or of another shape, `InvalidConfig` naming the key.
+pub(super) fn check_start(
+    (table, file): (&str, &str),
+    load: bool,
+    config: &Config,
+    dims: &Dims,
+) -> Result<()> {
     let refused = |why: String| Error::config(format!("{table} start = \"input\": {why}"));
     if load {
         return Err(refused("refused beside load = true".to_owned()));
     }
     let Some(input) = &config.input else {
         return Err(refused(format!(
-            "no input is set, the directory {ORBITALS} is read from"
+            "no input is set, the directory {file} is read from"
         )));
     };
-    check_file(input, ORBITALS, &[dims.n_ao, dims.n_ao], refused)
+    check_file(input, file, &[dims.n_ao, dims.n_ao], refused)
 }
 
 /// `casci.json`'s name.
@@ -284,9 +290,10 @@ pub(super) fn set_record<S: Entry>(
     Ok(())
 }
 
-/// A record's restriction as the refusal spells it: `ras = [n1, n2, n3]`
-/// at its two limits, or nothing for a CAS.
-fn spelled(limits: Option<([usize; 3], (usize, usize))>) -> String {
+/// A record's restriction as a refusal or a report spells it, `[rasci]`'s
+/// and `[rasscf]`'s: `ras = [n1, n2, n3]` at its two limits, or nothing
+/// for a CAS.
+pub(crate) fn spelled(limits: Option<([usize; 3], (usize, usize))>) -> String {
     limits.map_or_else(String::new, |(ras, (h, e))| {
         format!(" restricted to ras = {ras:?}, max_holes = {h}, max_electrons = {e},")
     })

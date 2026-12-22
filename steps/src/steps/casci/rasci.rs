@@ -14,6 +14,7 @@ use super::options::{CasciStart, check_start, record, report};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::registry::Table;
+use crate::steps::casscf::rasscf::ORBITALS as RAS_ORBITALS;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
@@ -29,7 +30,9 @@ const RDM1: &str = "rasci_rdm1.npy";
 /// The tables a `[rasci]` cannot stand beside (`docs/rasscf.md`, "Config",
 /// "Out of scope"): another CI over the same SCF, and every table that
 /// reads a CASCI's or a CASSCF's result.
-const BESIDE: [&str; 6] = ["casci", "casscf", "gradient", "nac", "hessian", "nevpt2"];
+const BESIDE: [&str; 7] = [
+    "casci", "casscf", "rasscf", "gradient", "nac", "hessian", "nevpt2",
+];
 
 /// The RASCI (`[rasci]`), the run's method: [`CasciStep`](super::CasciStep)'s
 /// body, its stages, its scratch and its files, over the restricted space
@@ -181,7 +184,8 @@ pub struct RasciTable {
     /// The lowest roots of the molecule's spin, at least 1 and at most the
     /// space's determinants. Default 1.
     pub nroots: usize,
-    /// Where the orbitals come from, as `[casci] start`. Default `"scf"`.
+    /// Where the orbitals come from, as `[casci] start`, `"input"` a
+    /// `[rasscf]` run's `rasscf_orbitals.npy`. Default `"scf"`.
     pub start: CasciStart,
     /// Whether the `rasci` step reads its files from the run's input
     /// instead of doing its work. Default false; refused beside `start =
@@ -209,31 +213,52 @@ impl Default for RasciTable {
 }
 
 impl RasciTable {
-    /// The active space and its spec the table names over `dims`' SCF, a
-    /// refusal at the table's line naming the key: `ras` missing, or a CAS
-    /// (n1 = n3 = 0); [`Space::new`]'s, its `ncas` the sum of `ras`; and
-    /// [`ras::Spec::new`]'s.
+    /// The active space and its spec the table names over `dims`' SCF
+    /// ([`over`]).
     pub(crate) fn over(&self, config: &Config, dims: &Dims) -> Result<(Space, ras::Spec)> {
-        let at = config.tables.at(RasciStep::TABLE).unwrap_or_default();
-        let refused = |why: &str| Error::config(format!("{at}: [rasci] {why}"));
-        let ras = self.ras.ok_or_else(|| refused("ras: is required"))?;
-        if ras[0] == 0 && ras[2] == 0 {
-            return Err(refused(&format!(
-                "ras = {ras:?} has no RAS1 and no RAS3, so the space is a CAS: use [casci]"
-            )));
-        }
-        let keys = (Some(ras.iter().sum()), self.nelecas, &self.active[..]);
-        let space = Space::new(
-            RasciStep::TABLE,
-            keys,
-            (dims.n_alpha, dims.n_beta, dims.n_ao),
-        )
-        // `ncas` is not a key of [rasci]: the sum of `ras` is.
-        .map_err(|e| refused(&e.message.replace("[rasci] ncas", "ras, whose sum is ncas,")))?;
-        let spec = ras::Spec::new(ras, space.electrons, self.max_holes, self.max_electrons)
-            .map_err(|e| refused(&e.message))?;
-        Ok((space, spec))
+        let limits = (self.ras, self.max_holes, self.max_electrons);
+        over::<RasciStep>(config, dims, limits, (self.nelecas, &self.active))
     }
+}
+
+/// The active space and its spec the table of the RAS step `S`, `[rasci]`
+/// or `[rasscf]`, names over `dims`' SCF from its `ras`, `max_holes` and
+/// `max_electrons`, and its `nelecas` and `active`, a refusal at the
+/// table's line naming the key: `ras` missing, or a CAS (n1 = n3 = 0);
+/// [`Space::new`]'s, its `ncas` the sum of `ras`; and
+/// [`ras::Spec::new`]'s.
+///
+/// # Errors
+/// Those refusals, `InvalidConfig`.
+pub(crate) fn over<S: Entry>(
+    config: &Config,
+    dims: &Dims,
+    (ras, max_holes, max_electrons): (Option<[usize; 3]>, Option<usize>, Option<usize>),
+    (nelecas, active): (Option<usize>, &[usize]),
+) -> Result<(Space, ras::Spec)> {
+    let at = config.tables.at(S::TABLE).unwrap_or_default();
+    let table = S::TABLE;
+    let refused = |why: &str| Error::config(format!("{at}: [{table}] {why}"));
+    let ras = ras.ok_or_else(|| refused("ras: is required"))?;
+    if ras[0] == 0 && ras[2] == 0 {
+        // [rasci]'s CAS is [casci]'s, [rasscf]'s [casscf]'s.
+        let cas = table.replacen("ras", "cas", 1);
+        return Err(refused(&format!(
+            "ras = {ras:?} has no RAS1 and no RAS3, so the space is a CAS: use [{cas}]"
+        )));
+    }
+    let keys = (Some(ras.iter().sum()), nelecas, active);
+    let space = Space::new(table, keys, (dims.n_alpha, dims.n_beta, dims.n_ao))
+        // `ncas` is not a key of a RAS table: the sum of `ras` is.
+        .map_err(|e| {
+            refused(
+                &e.message
+                    .replace(&format!("[{table}] ncas"), "ras, whose sum is ncas,"),
+            )
+        })?;
+    let spec = ras::Spec::new(ras, space.electrons, max_holes, max_electrons)
+        .map_err(|e| refused(&e.message))?;
+    Ok((space, spec))
 }
 
 impl Table for RasciTable {
@@ -272,7 +297,8 @@ impl Table for RasciTable {
             )));
         }
         if self.start == CasciStart::Input {
-            check_start(&format!("{at}: [rasci]"), self.load, config, dims)?;
+            let table = format!("{at}: [rasci]");
+            check_start((&table, RAS_ORBITALS), self.load, config, dims)?;
         }
         Ok(())
     }

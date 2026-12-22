@@ -1,0 +1,38 @@
+# The state-specific DF-RASSCF of ammonia with two N-H bonds stretched, in
+# 6-31G over the frontier orbitals of the DF-RHF's own fit in
+# cc-pVDZ-JKFIT: four electrons in four orbitals split one, two and one,
+# at most one hole in RAS1 and one electron in RAS3, the lowest singlet.
+# Writes scf.json, orbitals.npy and orbital_energies.npy, as rhf.toml does,
+# then rasscf.json (the space and its spec, the energy, <S^2>, |g| and the
+# loop's counts), rasscf_orbitals.npy and rasscf_orbital_energies.npy (the
+# canonical orbitals and their energies), rasscf_ci.npy (the CI vector over
+# the space's blocks) and rasscf_rdm1.npy, beside budget.txt and
+# timing.json.
+
+[molecule]
+xyz = "ammonia_stretched.xyz"   # Angstrom, relative to this file
+
+[basis]
+name = "6-31g"
+
+[eri]                  # required: the RASSCF reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the start's orbitals: a tight SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[rasscf]               # the run's method: the chain to the SCF, then rasscf; RHF or ROHF orbitals
+ras = [1, 2, 1]        # required: the orbitals of RAS1, RAS2 and RAS3; their sum is the active space (no ncas key)
+nelecas = 4            # required: the active electrons; N_alpha - N_beta is the molecule's 2S
+max_holes = 1          # required when RAS1 has orbitals: the most holes in RAS1, alpha and beta together
+max_electrons = 1      # required when RAS3 has orbitals: the most electrons in RAS3, alpha and beta together
+active = []            # default []: the frontier orbitals; else ras's sum of 0-based indices, RAS1 then RAS2 then RAS3
+nroots = 1             # default 1: the lowest roots of the molecule's spin, averaged
+weights = []           # default []: equal weights
+conv_tol = 1e-10       # default 1e-10: |dE| of the weighted energy at convergence, hartree
+conv_tol_grad = 1e-9   # default 1e-6: |g| at convergence; each root's energy is first order in it
+max_cycle = 50         # default 50: macro iterations, rejected ones included
+start = "scf"          # default "scf"; "input": a [rasscf] run's rasscf_orbitals.npy and rasscf_ci.npy from input
+load = false           # load: read the five files from the input; write: them, on by default
+write = true

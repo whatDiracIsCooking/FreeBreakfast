@@ -18,7 +18,7 @@
 //! [`fb_mcscf::ras::Spec`], and it writes `rasci.json` and
 //! `rasci_rdm1.npy`, `casci`'s two files with the spec beside the space.
 
-mod body;
+pub(crate) mod body;
 pub mod options;
 pub mod rasci;
 

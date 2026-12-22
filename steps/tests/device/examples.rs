@@ -65,7 +65,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 49] = [
+const EXAMPLES: [&str; 51] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -115,6 +115,8 @@ const EXAMPLES: [&str; 49] = [
     "qd_nevpt2_dw_hessian.toml",
     "nevpt2_hessian.toml",
     "rasci.toml",
+    "rasscf.toml",
+    "rasscf_sa.toml",
 ];
 
 /// `examples/<file>`.
@@ -988,6 +990,77 @@ fn rasci_example() {
     for k in 0..2 {
         let trace: f64 = (0..6).map(|t| rdm1.data[k + 14 * t]).sum();
         assert!((trace - 6.0).abs() <= 1e-12, "root {k}: tr γ = {trace}");
+    }
+}
+
+/// The RASSCF examples, state-specific and state-averaged: each SCF
+/// energy the reference's at the DF-RHF's bar, and `rasscf.json`'s roots
+/// `fb-mcscf`'s `rasscf_df.json` minima of the same ammonia and space
+/// (`nh3_str2_631g_ras121` and `nh3_str2_631g_ras121_sa2`) at the RASSCF's
+/// bar, 1e-8 hartree a root at `conv_tol_grad` 1e-9 (`docs/rasscf.md`,
+/// "The bars"), with the spec beside the space and ‖g‖ under 1e-9;
+/// `rasscf_ci.npy` a unit vector a root over the space's determinants
+/// within 1e-10, and `rasscf_rdm1.npy` of trace `nelecas` a root within
+/// 1e-10.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `rasscf_device.rs`' `the_rasscf_reaches_the_references_roots_and_restarts_from_its_files`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn rasscf_examples() {
+    if common::fast_tests() {
+        return;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for (file, name) in [
+        ("rasscf.toml", "nh3_str2_631g_ras121"),
+        ("rasscf_sa.toml", "nh3_str2_631g_ras121_sa2"),
+    ] {
+        let case = (reference["cases"].as_array().unwrap().iter())
+            .find(|c| c["name"] == name)
+            .expect("the example's ammonia is in the reference");
+        let dir = ran(&format!("example_{file}"), file);
+        let scf: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("scf.json")).unwrap()).unwrap();
+        let miss = (scf["energy"].as_f64().unwrap() - case["scf_energy"].as_f64().unwrap()).abs();
+        assert!(miss <= ENERGY_BAR, "{file}: the SCF's |dE| = {miss:e}");
+        let text = std::fs::read_to_string(dir.join("rasscf.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).expect("rasscf.json parses");
+        println!("{file}: rasscf.json: {text}");
+        let ras: Vec<u64> = (json["ras"].as_array().unwrap().iter())
+            .map(|n| n.as_u64().unwrap())
+            .collect();
+        assert_eq!(ras, [1, 2, 1], "{text}");
+        assert_eq!(
+            (json["max_holes"].as_u64(), json["max_electrons"].as_u64()),
+            (Some(1), Some(1))
+        );
+        assert!(json["gradient_norm"].as_f64().unwrap() < 1e-9, "{text}");
+        let roots = case["minimum"]["roots"].as_array().unwrap();
+        let energies = json["energies"].as_array().unwrap();
+        assert_eq!(energies.len(), roots.len(), "{text}");
+        for (got, want) in energies.iter().zip(roots) {
+            let miss = (got.as_f64().unwrap() - want["energy"].as_f64().unwrap()).abs();
+            println!("{file}: |dE| = {miss:.1e}");
+            assert!(miss <= 1e-8, "{file}: |dE| = {miss:e}: {text}");
+        }
+        let n = roots.len();
+        let ci = fb_io::npy::read_npy(&dir.join("rasscf_ci.npy")).unwrap();
+        let dim = ci.shape[0];
+        assert_eq!(ci.shape, [dim, n]);
+        for root in ci.data.chunks(dim) {
+            let norm: f64 = root.iter().map(|x| x * x).sum();
+            assert!((norm - 1.0).abs() <= 1e-10, "|c|² = {norm}");
+        }
+        let rdm1 = fb_io::npy::read_npy(&dir.join("rasscf_rdm1.npy")).unwrap();
+        assert_eq!(rdm1.shape, [n, 4, 4]);
+        for k in 0..n {
+            let trace: f64 = (0..4).map(|t| rdm1.data[k + n * 5 * t]).sum();
+            assert!((trace - 4.0).abs() <= 1e-10, "root {k}: tr γ = {trace}");
+        }
     }
 }
 
