@@ -160,6 +160,13 @@
 //! largest |A^L_pq|; **a block past 1e-8 is refused**, `Numerical`, naming
 //! it, the first in that order.
 //!
+//! **The gate is off** in a layout laid without it ([`Spans::streamed`]'s
+//! `gate`, `[nevpt2_response] symmetry_gate`): no block is checked, each
+//! Lagrangian reports six zeros, [`Tenants::gate`] returns them at once,
+//! and [`Spans::carve`] warns once. The layout then plans none of the
+//! gate's own tenants: of the QD layout it keeps those ρ's orbital
+//! gradient shares, the RDM sums and a Fock build.
+//!
 //! The bar is the residues' own, with no term in the point's gradient
 //! left: the Z-vector's unreduced residual under `response_tolerance`
 //! (1e-10) through H̃'s rows, z^c's division to round-off, and F′'s
@@ -263,7 +270,8 @@ pub struct Lagrangian {
     /// Its unreduced residual, at or under the tolerance.
     pub residual: f64,
     /// The gate's largest |A^L_pq| a block: core–core, active–active,
-    /// virtual–virtual, active–core, virtual–core and virtual–active.
+    /// virtual–virtual, active–core, virtual–core and virtual–active;
+    /// zeros with the gate off.
     pub asymmetry: [f64; 6],
 }
 
@@ -331,7 +339,10 @@ pub struct Spans {
     block: BlockSpans,
     host: Span<f64>,
     work: Span<f64>,
-    gate: GateSpans,
+    /// Whether the gate is checked ([`Spans::streamed`]'s `gate`).
+    gated: bool,
+    /// The gate's tenants; none of a single state's layout without it.
+    gate: Option<GateSpans>,
     /// The streamed walk's four stage slots on gpu0 and their two pinned
     /// ends, [`Spans::streamed`]' alone.
     stage: Option<(Span<f64>, [Span<f64>; 2])>,
@@ -411,7 +422,9 @@ pub struct Tenants<'a> {
     block: BlockTenants<'a>,
     host: Option<PinnedScratch<'a, f64>>,
     work: PinnedScratch<'a, f64>,
-    gate: Gate<'a>,
+    /// [`Spans`]' `gated`.
+    gated: bool,
+    gate: Option<Gate<'a>>,
     /// The streamed walk's stage slots and their host ends, the streamed
     /// layout's alone.
     stage: Option<Stage<'a>>,
@@ -468,7 +481,7 @@ impl Spans {
             strings,
             (dims, roots),
             walk,
-            (roots > 1, false, 1),
+            (roots > 1, false, 1, true),
         )
     }
 
@@ -498,7 +511,7 @@ impl Spans {
             strings,
             (dims, roots),
             walk,
-            (true, false, 1),
+            (true, false, 1, true),
         )
     }
 
@@ -521,7 +534,8 @@ impl Spans {
     /// and a ȳ a seed, the second's h̄ (`n_mo²`), slots of at least a row
     /// of B_cv's and B_vc's a seed, and the adjoint's share of the scratch
     /// [`qd_adjoint::streamed_scratch`]'s at `seeds`; `walk` is then the
-    /// walk's at `seeds`.
+    /// walk's at `seeds`. Without `gate` the symmetry gate is off (the
+    /// module's "The symmetry gate") and its own tenants are not laid.
     ///
     /// # Errors
     /// [`Self::new`]'s.
@@ -533,7 +547,7 @@ impl Spans {
         strings: (&StringSet, &StringSet),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
-        seeds: usize,
+        (seeds, gate): (usize, bool),
     ) -> Result<Spans> {
         Self::layout(
             device,
@@ -542,14 +556,14 @@ impl Spans {
             strings,
             (dims, roots),
             walk,
-            (roots > 1, true, seeds),
+            (roots > 1, true, seeds, gate),
         )
     }
 
     /// [`Self::new`]'s, [`Self::qd`]'s and [`Self::streamed`]'s layout, the
     /// QD tenants with `qd`, the streamed builders' with `streamed`, a set
-    /// of bars and a ȳ a seed of `seeds`.
-    #[allow(clippy::too_many_arguments, reason = "new's and the three switches")]
+    /// of bars and a ȳ a seed of `seeds`, the gate's with `gate`.
+    #[allow(clippy::too_many_arguments, reason = "new's and the four switches")]
     fn layout(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -557,7 +571,7 @@ impl Spans {
         (alpha, beta): (&StringSet, &StringSet),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
-        (qd, streamed, seeds): (bool, bool, usize),
+        (qd, streamed, seeds, gate): (bool, bool, usize, bool),
     ) -> Result<Spans> {
         let n_ao = dims.n_ao;
         let (m, act) = (f.n_mo(), f.counts.act);
@@ -619,7 +633,17 @@ impl Spans {
             block: BlockSpans::new(device, pinned, (count, roots, dim), 1),
             host: pinned.span(host),
             work: pinned.span(work),
-            gate: GateSpans::new(device, pinned, f, dims, (dim, count), qd.then_some(roots)),
+            gated: gate,
+            gate: (gate || qd).then(|| {
+                GateSpans::new(
+                    device,
+                    pinned,
+                    f,
+                    dims,
+                    (dim, count),
+                    (qd.then_some(roots), gate),
+                )
+            }),
             overlaps: qd.then(|| device.span(roots * roots)),
             stage: streamed.then(|| {
                 // Each seed's bar sub-slot holds a row of B_cv's and B_vc's.
@@ -660,13 +684,20 @@ impl Spans {
         ]
     }
 
-    /// The tenants carved from `scratch` on gpu0, once for the body.
+    /// The tenants carved from `scratch` on gpu0, once for the body; with
+    /// the gate off, one `warn` line saying so.
     ///
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one run.
     #[must_use]
     pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Tenants<'a> {
+        if !self.gated {
+            log::warn!(
+                "nevpt2 Lagrangian: the symmetry gate is off ([nevpt2_response] symmetry_gate = \
+                 false): X^L's symmetry is not checked"
+            );
+        }
         let dev = |span| scratch.device(GPU0, span);
         Tenants {
             f: self.f,
@@ -688,7 +719,8 @@ impl Spans {
             block: self.block.carve(scratch),
             host: Some(scratch.pinned(GPU0, self.host)),
             work: scratch.pinned(GPU0, self.work),
-            gate: self.gate.carve(scratch),
+            gated: self.gated,
+            gate: self.gate.map(|g| g.carve(scratch)),
             stage: self.stage.map(|(slots, ends)| Stage {
                 slots: dev(slots),
                 ends: ends.map(|end| Some(scratch.pinned(GPU0, end))),
@@ -755,7 +787,8 @@ impl<'a> Tenants<'a> {
     /// and virtual–active. [`Self::lagrangian`] runs it on its own A; a
     /// caller passes another A to check one. The manager holds
     /// `EriManager::active_space_least` and a J/K call of one density, as
-    /// [`fock::build`] takes them.
+    /// [`fock::build`] takes them. With the gate off, six zeros, nothing
+    /// checked.
     ///
     /// # Errors
     /// `Numerical` for a block past 1e-8, naming it, the first in that
@@ -789,6 +822,9 @@ impl<'a> Tenants<'a> {
         a: &[f64],
         (z_o, z_c): (&[f64], &[f64]),
     ) -> Result<[f64; 6]> {
+        let (true, Some(gate)) = (self.gated, self.gate.as_mut()) else {
+            return Ok([0.0; 6]);
+        };
         let over = Over {
             roots: vector,
             dim: self.dim,
@@ -798,7 +834,7 @@ impl<'a> Tenants<'a> {
             zeta: &[],
             theta: &[],
         };
-        let worst = self.gate.residues(
+        let worst = gate.residues(
             manager,
             (dims, basis),
             held,
@@ -1961,7 +1997,8 @@ impl<'a> Tenants<'a> {
             }
         }
         self.host = Some(end);
-        self.gate.rho_gradient(
+        let gate = (self.gate.as_mut()).expect("the tenants are the QD layout, Spans::qd's");
+        gate.rho_gradient(
             manager,
             (dims, basis),
             held,
@@ -2041,25 +2078,28 @@ impl<'a> Tenants<'a> {
 
         // 7. The gate, on the summed A, at the mix's and ζ's RDMs.
         let gate_scope = scope!("gate");
-        let worst = self.gate.residues(
-            manager,
-            (dims, basis),
-            held,
-            &f,
-            (c, h_ao),
-            strings,
-            &Over {
-                roots,
-                dim,
-                weights,
-                mix: &mix,
-                omega,
-                zeta: &*zeta,
-                theta: &*theta,
-            },
-            Source::Device(part(&self.a, 0, mm)),
-            (&*z_o, &*z_c),
-        )?;
+        let worst = match (self.gated, self.gate.as_mut()) {
+            (true, Some(gate)) => gate.residues(
+                manager,
+                (dims, basis),
+                held,
+                &f,
+                (c, h_ao),
+                strings,
+                &Over {
+                    roots,
+                    dim,
+                    weights,
+                    mix: &mix,
+                    omega,
+                    zeta: &*zeta,
+                    theta: &*theta,
+                },
+                Source::Device(part(&self.a, 0, mm)),
+                (&*z_o, &*z_c),
+            )?,
+            _ => [0.0; 6],
+        };
         drop(gate_scope);
         // The control's Lagrangian is not stationary: its gate is reported.
         let asymmetry = match self.without_q_and_u {
@@ -2610,17 +2650,20 @@ impl<'a> Tenants<'a> {
             zeta: &[],
             theta: &[],
         };
-        let worst = self.gate.residues(
-            manager,
-            (dims, basis),
-            held,
-            &f,
-            (c, h_ao),
-            strings,
-            &over,
-            Source::Device(part(&self.a, 0, mm)),
-            (z_o, z_c),
-        )?;
+        let worst = match (self.gated, self.gate.as_mut()) {
+            (true, Some(gate)) => gate.residues(
+                manager,
+                (dims, basis),
+                held,
+                &f,
+                (c, h_ao),
+                strings,
+                &over,
+                Source::Device(part(&self.a, 0, mm)),
+                (z_o, z_c),
+            )?,
+            _ => [0.0; 6],
+        };
         let asymmetry = refuse(&worst)?;
         Ok(Lagrangian {
             energies,
@@ -2637,14 +2680,16 @@ impl<'a> Tenants<'a> {
 impl GateSpans {
     /// The gate's tenants at `f`'s shape over `dims`, the CI's `dim` and
     /// `count` pairs ([`Spans::new`]'s); with `qd`'s roots z every root's
-    /// and a host end holding the roots and z, the QD layout's.
+    /// and a host end holding the roots and z, the QD layout's. Without
+    /// `gate`, those ρ's orbital gradient takes alone: Z, z, κ, the moved C
+    /// and the root's RDMs empty, and two `n_mo²` host arrays.
     fn new(
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
         dims: &EriDims,
         (dim, count): (usize, usize),
-        qd: Option<usize>,
+        (qd, gate): (Option<usize>, bool),
     ) -> GateSpans {
         let (z_len, end) = match qd {
             Some(roots) => (roots * dim, 2 * roots * dim),
@@ -2652,14 +2697,15 @@ impl GateSpans {
         };
         let (n, m, a, q) = (dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
         let (aa, a4) = (a * a, a.pow(4));
+        let own = usize::from(gate);
         let lens = [
-            count,
-            z_len,
+            own * count,
+            own * z_len,
             dim,
-            m * m,
-            n * m,
-            aa,
-            a4,
+            own * m * m,
+            own * n * m,
+            own * aa,
+            own * a4,
             aa,
             a4,
             aa,
@@ -2673,8 +2719,8 @@ impl GateSpans {
             matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
             active: EriManager::active_space_scratch(device, dims, (m, a)),
             slab: pinned.span(q * a * m),
-            end: pinned.span((m * m).max(count).max(end).max(2)),
-            host: pinned.span(4 * m * m),
+            end: pinned.span((m * m).max(count).max(own * end).max(2)),
+            host: pinned.span((2 + 2 * own) * m * m),
         }
     }
 
