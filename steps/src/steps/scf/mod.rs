@@ -12,7 +12,7 @@
 //! `fb-integrals-host`: the step reads its table into [`fb_scf::Options`],
 //! declares [`fb_scf::layout`]'s bytes in `mem_budget`, and in `compute`
 //! carves a [`fb_scf::Loop`] from its scratch and runs it from the guess,
-//! or replays it, with the ERI step's [`Eri::build_jk`] as its J/K pass;
+//! or replays it, with the ERI step's [`Eri::build_jk`] as its J/K call;
 //! its `load` reads its files in the loop's place. What needs the bus stays here: the
 //! table, the `Output`, the files and the step's report.
 //!
@@ -29,7 +29,7 @@
 //! scalars ([`Record`]), each double in its shortest round-trip form;
 //! `orbitals.npy`, C, `n_ao × n_ao`; `orbital_energies.npy`, ε, `n_ao`;
 //! and an open shell's `fock.npy`, its effective Fock matrix, which a load
-//! could not rebuild without a J/K pass. The density is not written. They
+//! could not rebuild without a J/K call. The density is not written. They
 //! are one list ([`Entry::files`]), which the generic write writes at the
 //! step's end when it writes (by default): the record built from the
 //! loop's outcome and the occupations, C and ε from their host copies,
@@ -109,7 +109,7 @@ impl ScfOutput {
         self.outcome.iterations
     }
 
-    /// The rank of the guess's factor, the columns of the first J/K pass of
+    /// The rank of the guess's factor, the columns of the first J/K call of
     /// the last run that started from the guess; for an open shell seeded
     /// from orbitals, which is given no factor, `n_alpha`, its C's alpha
     /// columns. A replay leaves it.
@@ -118,7 +118,7 @@ impl ScfOutput {
         self.outcome.guess_rank
     }
 
-    /// The Fock builds of the last run whose J/K passes were fp32: its
+    /// The Fock builds of the last run whose J/K calls were fp32: its
     /// first ones, before the switch ("Mixed precision"); 0 without
     /// `[eri] fp32_copy`.
     #[must_use]
@@ -127,7 +127,7 @@ impl ScfOutput {
     }
 
     /// The Fock builds of the last run's GDM turns (`[scf] algorithm`),
-    /// each one J/K pass, its line search's rejected trials among them; 0
+    /// each one J/K call, its line search's rejected trials among them; 0
     /// under `"diis"` and after a load.
     #[must_use]
     pub fn gdm_iterations(&self) -> usize {
@@ -150,7 +150,7 @@ impl ScfOutput {
         self.outcome.macro_iterations
     }
 
-    /// The J/K passes of the last run: its Fock builds' and every orbital
+    /// The J/K calls of the last run: its Fock builds' and every orbital
     /// Hessian product's.
     #[must_use]
     pub fn jk_passes(&self) -> usize {
@@ -252,7 +252,7 @@ struct Record {
     /// TRAH's macro-iterations; absent, none.
     #[serde(default)]
     macro_iterations: usize,
-    /// The run's J/K passes; absent, unrecorded (0).
+    /// The run's J/K calls; absent, unrecorded (0).
     #[serde(default)]
     jk_passes: usize,
     /// Whether a follow's Davidson did not converge, the solution's
@@ -407,7 +407,7 @@ impl Entry for ScfStep {
         }
         if scf.fp32_iterations() > 0 {
             lines.push(format!(
-                "scf: the first {} iterations by fp32 J/K passes, the last {} by fp64",
+                "scf: the first {} iterations by fp32 J/K calls, the last {} by fp64",
                 scf.fp32_iterations(),
                 scf.iterations() - scf.fp32_iterations()
             ));
@@ -563,7 +563,7 @@ impl Step<MainBus> for ScfStep {
             None => fb_scf::Start::Replay,
         };
         let o = &mut out.outcome;
-        // The J/K pass is the ERI step's, in either mode.
+        // The J/K call is the ERI step's, in either mode.
         lp.run(
             held,
             scratch,

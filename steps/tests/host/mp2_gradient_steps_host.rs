@@ -196,7 +196,7 @@ fn an_mp2_load_is_mp2s() {
 
 /// A set `[eri] mem_per_gpu` a byte under the largest least of the plan's
 /// calls is refused, naming the key and its value; at that least the plan
-/// budgets. On water the J/K pass's least is the largest, so setup's
+/// budgets. On water the J/K call's least is the largest, so setup's
 /// `InvalidConfig` is what refuses it: the gradient's calls each take
 /// fewer bytes at one aux row or shell, and their own refusals
 /// (`EriManager::transform_fits`, `coulomb_vector_fits`,

@@ -95,7 +95,7 @@ use record::{MOMENTS, RECORD, Record};
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
 /// "The equations", "Steps"): `hessian_response`, after the SCF, on gpu0
 /// under the [`EriManager`]'s lock, every GPU of the run taking its share
-/// of the derivative J/K and each J/K pass. Its body, the equations and
+/// of the derivative J/K and each J/K call. Its body, the equations and
 /// the three phases, is [`fb_scf::hessian_response::run`]; the step is the
 /// wrapper (`docs/step.md`, "The step's side and the method crate's"):
 /// `[scf.response]`, the batch's width and the budget, the files and the
@@ -338,11 +338,11 @@ impl HessianResponseOutput {
         self.inner_outer
     }
 
-    /// The J/K passes the step made: on the fitted passes (`[scf.response]
+    /// The J/K calls the step made: on the fitted passes (`[scf.response]
     /// mo_store_product` off), one a batch for G(D_S^x), and one a sweep
     /// and one for the true residuals for each block's CPHF; keeping the
     /// stacks or the first-order Fock matrix, one more a batch for
-    /// G(D^x). The MO store's products are no J/K pass.
+    /// G(D^x). The MO store's products are no J/K call.
     #[must_use]
     pub fn passes(&self) -> usize {
         self.passes
@@ -396,7 +396,7 @@ pub(crate) fn highest(config: &Config) -> usize {
     config.options::<HessianResponseStep>().moment_derivatives
 }
 
-/// Whether a batch of the run makes fitted J/K passes over its response
+/// Whether a batch of the run makes fitted J/K calls over its response
 /// densities: `[scf.response] mo_store_product` off, whose G(D_S^x) and CPHF
 /// products are such passes, or the whole stacks or the first-order Fock
 /// matrix requested ([`ResponseRequest`]), whose G(D^x) is one. Otherwise both are the MO
@@ -1032,7 +1032,7 @@ impl Entry for HessianResponseStep {
         Vec::from([format!(
             "hessian_response: {} coordinates in batches of {} atoms, CPHF in blocks of {} \
              coordinates at most {} sweeps a block ({} fp32), largest residual {largest:.2e}, {} \
-             J/K passes{}{}",
+             J/K calls{}{}",
             3 * shared.dims.n_atom,
             out.atoms,
             out.block,

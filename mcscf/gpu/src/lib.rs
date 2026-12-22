@@ -3,9 +3,9 @@
 //! between it and the full `nmo × nmo` matrix ([`orbital_pairs`]), the
 //! rotation `exp(κ)` of a full real antisymmetric κ ([`rotation`]), and
 //! the energy, the Fock matrices and the orbital gradient at fixed
-//! orbitals and RDMs ([`fock`]), whose one J/K pass is the SCF's
+//! orbitals and RDMs ([`fock`]), whose one J/K call is the SCF's
 //! `EriManager`'s, and the orbital Hessian at fixed CI, its product a
-//! `fb_recipes::LinearOperator` with a J/K pass a column ([`hessian`]),
+//! `fb_recipes::LinearOperator` with a J/K call a column ([`hessian`]),
 //! and the orbital Hessian with the CI relaxed, H's product plus the CI's
 //! response through `fb-ci`'s sigma and RDMs ([`relaxed_hessian`]); and
 //! the two-step, state-averaged CASSCF loop over them ([`solve`]), its

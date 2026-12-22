@@ -1,4 +1,4 @@
-//! The orbital Hessian's product on gpu0, over a J/K pass its caller
+//! The orbital Hessian's product on gpu0, over a J/K call its caller
 //! hands it: the closed shell's, the CPHF's operator, and the stability
 //! check's, singlet and triplet, and ROHF's and UHF's, the check's at an
 //! open shell (`open`); and its tenants of the loop's layout, TRAH's and the
@@ -31,7 +31,7 @@ use fb_orbital_opt::DENOMINATOR_FLOOR;
 /// `κ_ai`, `M_ai,bj = δ_ab δ_ij (ε_a − ε_i) + 4 (ai|bj) − (ab|ij) −
 /// (aj|bi)` at canonical orbitals; PySCF's `newton_ah.gen_g_hop_rhf`
 /// Hessian is `2 M`. D_U is a left factor against C_o
-/// ([`Density::Shared`]): `L = 2 C_v U`, so one J/K pass over the block's
+/// ([`Density::Shared`]): `L = 2 C_v U`, so one J/K call over the block's
 /// left factors gives every column's G. The CPHF of the Hessian solves
 /// `M U = B` with it, and the stability check finds its lowest
 /// eigenvalues.
@@ -56,7 +56,7 @@ use fb_orbital_opt::DENOMINATOR_FLOOR;
 ///
 /// It borrows what the product reads; the buffers it writes are the
 /// caller's, so one caller may lend them to other work between products.
-/// The J/K pass is a function with `Eri::build_jk`'s shape (densities,
+/// The J/K call is a function with `Eri::build_jk`'s shape (densities,
 /// whether fp32, sums), the caller's manager; it is asked for the fp64
 /// pass unless [`OrbitalHessian::with_fp32`] says otherwise.
 #[derive(Clone, Copy)]
@@ -119,7 +119,7 @@ impl<'a> OrbitalHessian<'a> {
         }
     }
 
-    /// The same M, its J/K pass asked in fp32 when `fp32` (`build_jk`'s
+    /// The same M, its J/K call asked in fp32 when `fp32` (`build_jk`'s
     /// fp32 pass, about `ε_f32` of G off the fp64 one): the Z-vector's
     /// early sweeps' product (`docs/mp2_gradient.md`, "The Z-vector").
     #[must_use]
@@ -153,7 +153,7 @@ impl<'a> OrbitalHessian<'a> {
     }
 
     /// `output = M input` for the `m` columns of `input`, side by side:
-    /// `left = 2 C_v U` (`n × o m`), one J/K pass by `jk` over the `m`
+    /// `left = 2 C_v U` (`n × o m`), one J/K call by `jk` over the `m`
     /// densities `L C_oᵀ + C_o Lᵀ` into the first `m` of `sums` (each
     /// `n²`), `half = G C_o` (`n × o m`), then `(ε_a − ε_i) ∘ U + C_vᵀ
     /// half`, everything on gpu0's stream. In the open mode the product
@@ -248,7 +248,7 @@ impl<'a> OrbitalHessian<'a> {
 
     /// `G = J − ½ K` (`G_T = −½ K` at the triplet weights) of the first
     /// `m` densities `L_c C_oᵀ + C_o L_cᵀ`, `L_c` the `n × o` blocks of
-    /// `left`, into `sums[c]`: one J/K pass by `jk`, each density its own
+    /// `left`, into `sums[c]`: one J/K call by `jk`, each density its own
     /// sum, at the weights' first `m` columns. The product's two-electron
     /// part, and any other left factors' G against C_o (the Hessian's
     /// `C_o S^x_oo`).

@@ -205,10 +205,10 @@ pub type Roots<'a> = (&'a mut [f64], &'a mut [f64]);
 /// doc), at `n` orbitals of which `a` alpha and `o` beta occupied, the
 /// orbital energies `eps`, the orbitals `c` on gpu0, `n × n` column-major,
 /// occupied first, and at an open shell the SCF's Roothaan matrix
-/// `roothaan` on gpu0, through `system`'s J/K passes, every GPU's under
+/// `roothaan` on gpu0, through `system`'s J/K calls, every GPU's under
 /// `held`, in `carved` ([`layout`]'s, of these kinds and `options.roots`);
 /// `weights` holds the pass's J/K weights, `2 w²`. Each kind's Davidson
-/// iterations and J/K passes, the singlet's first, 0 for a kind not
+/// iterations and J/K calls, the singlet's first, 0 for a kind not
 /// checked.
 ///
 /// # Errors

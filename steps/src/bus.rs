@@ -140,7 +140,7 @@ pub struct Config {
     /// `sync_stages`, a measurement off by default: each scope a step
     /// ends as a stage syncs the streams it ran on, so its row's time in
     /// `timing.json` is the device's, not its enqueueing's
-    /// (`docs/diagnostics.md`, "Scopes"): the J/K pass's `broadcast`,
+    /// (`docs/diagnostics.md`, "Scopes"): the J/K call's `broadcast`,
     /// `contract` and `reduce`, every GPU's, and the SCF turn's `fock`,
     /// `diis`, `eigensolve` and `density`, gpu0's. The syncs end the
     /// overlap a turn otherwise has, so the run measured is slower than
@@ -435,7 +435,7 @@ pub struct ResourcesTable {
     /// Test mode: the wrapper fills each scratch lease with NaN before
     /// the body.
     pub nan_fill: bool,
-    /// K's products in a J/K pass, every `f64` syrk of the run, emulated
+    /// K's products in a J/K call, every `f64` syrk of the run, emulated
     /// on the integer tensor cores with at most this many mantissa bits
     /// (53 is fp64's own; [`GpuResources::emulate_fp64`]); every other
     /// call stays native. Absent, native fp64, the default. 0 is refused at its line, ``invalid value:

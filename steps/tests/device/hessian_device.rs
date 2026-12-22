@@ -1004,7 +1004,7 @@ fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
 /// singlet orbital Hessian's lowest eigenvalue less its Davidson
 /// residual, when the run checked its stability; at `[scf.response]
 /// tolerance`. And what the bar's rounding reads: `√(n_aux n_ao²)`, the
-/// length of the J/K pass's sums behind each element of `M U`; `n_vir
+/// length of the J/K call's sums behind each element of `M U`; `n_vir
 /// n_occ`, a column's; the largest `‖U^x‖`; the largest `ε_a − ε_i`, M's
 /// diagonal, which estimates `‖M‖`; and each order's largest `‖M_e,vo‖`.
 struct Solved {
@@ -1186,7 +1186,7 @@ const CARRY_BAR: f64 = 1e-10;
 /// - **The vir-occ block meets the CPHF.** `F^[x]_ai − ε_i S^x_ai +
 ///   (ε_a − ε_i) U^x_ai` is `M U^x − B^x`, the solve's residual `−r^x_ai`,
 ///   whose every element the column's true residual norm bounds; past it,
-///   [`CARRY_BAR`] for the rounding: G(D^x) comes from a fitted J/K pass
+///   [`CARRY_BAR`] for the rounding: G(D^x) comes from a fitted J/K call
 ///   and the solve's `M U` from the MO store's blocks
 ///   (`explicit_orbital_hessian = false`), the same fitted
 ///   tensor, each element a sum of about `√(n_aux n_ao²)` terms of the

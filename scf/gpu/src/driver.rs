@@ -41,7 +41,7 @@ const GUESS_FLOOR: f64 = 1e-12;
 /// Where a run of the loop starts.
 #[derive(Clone, Copy)]
 pub enum Start<'a> {
-    /// A fresh run from a density, the guess's: its first J/K pass is
+    /// A fresh run from a density, the guess's: its first J/K call is
     /// given the density's factor (the crate doc's "K from a factor").
     Density(&'a DeviceBuf<f64>),
     /// A fresh run from orbitals, `n_ao²` column-major: an open shell's
@@ -64,26 +64,26 @@ pub struct Outcome {
     pub iterations: usize,
     /// Whether the last run converged.
     pub converged: bool,
-    /// The rank of the guess's factor, the columns of the first J/K pass of
+    /// The rank of the guess's factor, the columns of the first J/K call of
     /// the last run that started from a density; from orbitals, `n_alpha`.
     /// A replay leaves it.
     pub guess_rank: usize,
-    /// The Fock builds of the last run whose J/K passes were fp32.
+    /// The Fock builds of the last run whose J/K calls were fp32.
     pub fp32_iterations: usize,
-    /// The Fock builds of the last run's GDM turns, each one J/K pass,
+    /// The Fock builds of the last run's GDM turns, each one J/K call,
     /// the rejected trials of its line search among them; 0 under `[scf]
     /// algorithm = "diis"`.
     pub gdm_iterations: usize,
     /// The largest rise of a GDM or TRAH turn's energy over the energy of
     /// the reference it was taken from, among the accepted turns and the
-    /// converged one, hartree: at most the J/K pass's rounding for an
+    /// converged one, hartree: at most the J/K call's rounding for an
     /// accepted one; 0 without either.
     pub largest_rise: f64,
     /// The macro-iterations of the last run's TRAH, `[scf] algorithm =
     /// "trah"` or `"diis+trah"`: its Davidsons over the augmented Hessian,
     /// one at each accepted reference; 0 without it.
     pub macro_iterations: usize,
-    /// The J/K passes of the last run: its Fock builds', and every
+    /// The J/K calls of the last run: its Fock builds', and every
     /// orbital Hessian product's, TRAH's micro-iterations and the
     /// follow's Davidsons.
     pub jk_passes: usize,
@@ -200,7 +200,7 @@ impl<'a> Loop<'a> {
         })
     }
 
-    /// The loop, from `start`, until it converges: each turn's J/K pass by
+    /// The loop, from `start`, until it converges: each turn's J/K call by
     /// `jk` (the caller's manager: the densities and whether fp32, and the
     /// sums it fills),
     /// the rest of the turn on gpu0, and the turn's read on the host
@@ -241,7 +241,7 @@ impl<'a> Loop<'a> {
             dims,
             options,
         } = self;
-        // Every J/K pass, counted.
+        // Every J/K call, counted.
         let passes = Cell::new(0);
         let mut jk = counted(jk, &passes);
         let (n, n_alpha, n_beta) = dims;
@@ -505,7 +505,7 @@ impl<'a> Loop<'a> {
                             let rise = e_ref.map_or(0.0, |_| change);
                             out.largest_rise = out.largest_rise.max(rise);
                             log::info!(
-                                "scf: TRAH converged: {} macro-iterations, {} J/K passes",
+                                "scf: TRAH converged: {} macro-iterations, {} J/K calls",
                                 out.macro_iterations,
                                 passes.get()
                             );
@@ -560,7 +560,7 @@ impl<'a> Loop<'a> {
                             .copy_device(&mut lp.f_star, g.frame().0)?;
                         // M at the reference: its gaps and their floored
                         // inverse, the preconditioner's tail, on gpu0 from
-                        // the frame's ε, and its product, one J/K pass a
+                        // the frame's ε, and its product, one J/K call a
                         // column.
                         let (c_pc, epsilon, gradient, constants) = g.frame();
                         p.device_gaps(held.gpu(GPU0), (epsilon, constants))?;
@@ -1049,7 +1049,7 @@ fn first_spin_densities(
     }
 }
 
-/// A turn's J/K pass by the manager, into gpu0's J and K tenants the
+/// A turn's J/K call by the manager, into gpu0's J and K tenants the
 /// two-electron part of each Fock matrix, each formed on every GPU before
 /// the fragments cross, so one matrix is reduced a Fock matrix: a closed
 /// shell's `J - K/2` of C's first `cols` columns into J's tenant; an open
@@ -1243,7 +1243,7 @@ fn radius_after(radius: f64, step: &Scaled, change: f64, noise: f64) -> f64 {
 /// `jk`, each call counted into `passes`.
 #[allow(
     clippy::type_complexity,
-    reason = "the J/K pass's shape, `Eri::build_jk`'s"
+    reason = "the J/K call's shape, `Eri::build_jk`'s"
 )]
 fn counted<'c, F>(
     mut jk: F,

@@ -5,7 +5,7 @@
 //! over it ([`Run`]): [`EriS`], which builds the manager's B from the
 //! host's metric, unscreened, as the run that wrote the orbitals, and the
 //! file's own probe, which reads it. Every probe holds the committed C to
-//! the tree first ([`guard`], [`check_guard`]): one J/K pass at its
+//! the tree first ([`guard`], [`check_guard`]): one J/K call at its
 //! density and, with the host's H and S, `max |F C − S C ε|` under
 //! [`ROOTHAAN_BAR`], the generator's own check (the SCF's commutator of
 //! 1e-10 times about `‖C⁻¹‖ < 1e2`).
@@ -375,7 +375,7 @@ impl<X: Send + Sync + 'static, P: Send + Sync + 'static> Step<Run<X, P>> for Eri
 }
 
 /// The staleness guard's measure: C uploaded through `staging` into `c`
-/// on gpu0, G of its occupied density by one J/K pass into `g`, and
+/// on gpu0, G of its occupied density by one J/K call into `g`, and
 /// `max |F C − S C ε|`, `F = H + G`; the staging comes home.
 pub fn guard(
     manager: &EriManager,

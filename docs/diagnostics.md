@@ -142,7 +142,7 @@ sync a stage would (`steps/tests/device/host_waits_device.rs` pins the SCF's
 count). The stages are consecutive scopes under one parent, so they sum
 to its time less the host code between them, the bar
 `steps/tests/device/chain_device.rs::sync_stages_times_the_loop_by_stage`
-states: the J/K pass's `broadcast`, `contract` and `reduce` (every GPU's
+states: the J/K call's `broadcast`, `contract` and `reduce` (every GPU's
 stream, so each runs to the slowest GPU's end), and the SCF turn's
 `fock`, `diis`, `eigensolve` and `density` (gpu0's), with its `read` and
 `publish`, plain scopes, between them under the `loop`. The syncs end the
@@ -244,7 +244,7 @@ table:
 | Level | Scope | Example |
 |---|---|---|
 | `info` | A phase of a step someone running a calculation wants | The Hessian's response solve, the cross terms |
-| `debug` | A step's workings; the default | A J/K pass, a metric derivative |
+| `debug` | A step's workings; the default | A J/K call, a metric derivative |
 | `trace` | Inner-loop detail | One batch, one CPHF iteration's pass |
 
 A scope's level decides what is written and never what is recorded: the

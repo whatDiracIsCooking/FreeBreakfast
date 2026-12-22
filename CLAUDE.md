@@ -375,7 +375,7 @@ peer path they will take (NVLink pairs joined by a PCIe host bridge) through
 until `devtools/devcontainer.sh rebuild` on the host; `devtools/doctor.sh`
 warns about it, and `NCCL_P2P_LEVEL=SYS` is the stopgap until then, not the
 fix (`docs/build.md`, "Build and test"). The CMake project builds
-`wwr.capi.ccl`, and `fb-core-gpu` reduces a J/K pass's fragments onto gpu0
+`wwr.capi.ccl`, and `fb-core-gpu` reduces a J/K call's fragments onto gpu0
 through it on a run over two or more devices; a run on one GPU makes no
 communicator.
 

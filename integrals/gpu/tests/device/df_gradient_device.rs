@@ -5,7 +5,7 @@
 //! of two steps on one GPU, or on every GPU of a list, as the steps run
 //! them: one that builds the
 //! manager's B from the host's metric, and a probe that reads the manager
-//! and calls the pass, or a J/K pass, as a reader does.
+//! and calls the pass, or a J/K call, as a reader does.
 //!
 //! Each case's doc comment holds its bar and the bar's derivation.
 
@@ -72,11 +72,11 @@ fn pass_two_least(s: &Shared) -> (usize, usize) {
 /// What a plan computes at its geometry.
 #[derive(Clone, Copy, PartialEq)]
 enum Job {
-    /// `½ tr(D J) − ¼ tr(D K)` from one J/K pass.
+    /// `½ tr(D J) − ¼ tr(D K)` from one J/K call.
     Energy,
     /// The gradient pass, fused or split.
     Gradient { split: bool },
-    /// A J/K pass, which fills the resident rows, then the fused pass
+    /// A J/K call, which fills the resident rows, then the fused pass
     /// over them.
     Resident,
     /// The split pass with every `f64` syrk emulated at fp64's 53 bits
@@ -984,7 +984,7 @@ fn across_gpus_against_one(devices: &[i32]) {
 }
 
 /// On two logical GPUs a gradient pass straight after the build, before
-/// any J/K pass, fills each GPU's resident rows with the other GPU's
+/// any J/K call, fills each GPU's resident rows with the other GPU's
 /// columns itself (each GPU's own columns the build placed): with some of
 /// every GPU's share resident, by a limit, and with every row, by the
 /// grant, each within 1e-11 of one GPU's pass at the least limit, which

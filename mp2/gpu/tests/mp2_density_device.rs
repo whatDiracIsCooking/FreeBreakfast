@@ -14,7 +14,7 @@
 //! ([`PairPhase::run`], `mp2`'s energy), the density phase dealt over the
 //! plan's GPUs ([`DensityPhase::run_share`]), [`Lagrangian::run`], and the
 //! relaxation's two functions ([`x_without_z`], [`relaxed_densities`])
-//! about z's block's J/K pass. The orbitals and z are committed
+//! about z's block's J/K call. The orbitals and z are committed
 //! (`data/mp2_density_<system>_{c,epsilon}.npy`, `data/mp2_density_<case>_z.npy`,
 //! the tree's own converged DF-RHF, 1e-12 Eh and a commutator of 1e-10,
 //! and its own Z-vector at `[mp2_response] tolerance`'s default, written
@@ -22,7 +22,7 @@
 //! here.
 //!
 //! **The staleness guards.** Every case first holds the committed C to
-//! the tree: one J/K pass at its density and, with the host's H and S,
+//! the tree: one J/K call at its density and, with the host's H and S,
 //! `max |F C − S C ε|` under 1e-8, the generator's own check (the SCF's
 //! commutator of 1e-10 times about `‖C⁻¹‖ < 1e2`). The relaxed cases hold
 //! the committed z to this run's ℓ: the true residual `‖M z − ℓ‖`, M the
@@ -53,7 +53,7 @@
 //!   largest element, on water with every electron and with its core
 //!   frozen: the four Y summed on the host from the run's B in the MO
 //!   basis and the phase's Γ, the frozen-active block, J and K of P⁰_AO
-//!   summed from B's squares, and ℓ. The manager's passes and its J/K pass
+//!   summed from B's squares, and ℓ. The manager's passes and its J/K call
 //!   take the same sums over the aux index and an AO index in another
 //!   order, each element's rounding at most that many `ε`. Y^oo, Y^ov,
 //!   Y^vv and P⁰'s occupied block, which the relaxation reads, are held to
@@ -517,7 +517,7 @@ impl Step<Run> for Probe {
             [y_vo, gamma_t, lambda_o, lambda_v],
         )?;
 
-        // X⁰ on the host, then z's left factor and its block's J/K pass,
+        // X⁰ on the host, then z's left factor and its block's J/K call,
         // then P_AO and W on gpu0.
         x_without_z(
             (n, o, frozen),

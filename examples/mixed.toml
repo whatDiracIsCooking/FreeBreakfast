@@ -1,4 +1,4 @@
-# The DF-RHF of water as rhf.toml, its first iterations' J/K passes in
+# The DF-RHF of water as rhf.toml, its first iterations' J/K calls in
 # fp32 and the rest in fp64: the same converged energy. Writes what
 # rhf.toml writes; scf.json's fp32_iterations counts the fp32 ones.
 

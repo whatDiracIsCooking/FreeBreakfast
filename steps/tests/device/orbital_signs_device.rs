@@ -3,7 +3,7 @@
 //! syevd's, which followed round-off from run to run.
 //!
 //! **The bar, by analysis, one run of each.** Two runs of one input differ
-//! by the J/K pass's unordered sums, and each stops within its own
+//! by the J/K call's unordered sums, and each stops within its own
 //! residual `r` of the same stationary point, so their Fock matrices in
 //! the orbitals differ by at most `r_a + r_b`, and orbital `p` of one is
 //! that of the other rotated by `κ_qp`, `|κ_qp| ≤ (r_a + r_b) / |ε_p −

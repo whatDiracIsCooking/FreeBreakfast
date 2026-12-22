@@ -182,7 +182,7 @@ pub fn gather_tables<'s, H: HostSlice<i32>, D: DeviceSliceMut<i32>>(
 /// packed vector.
 ///
 /// **An element no column stands at is left as it was:** the slab is not
-/// zeroed first (a zero of the squares was 2.7% of a J/K pass). A
+/// zeroed first (a zero of the squares was 2.7% of a J/K call). A
 /// map of every shell pair `i <= j`, as `pair_columns` writes, stands on
 /// every element, so its gather writes the whole slab: an off-diagonal
 /// pair's block and its mirror from its columns, a diagonal pair's block

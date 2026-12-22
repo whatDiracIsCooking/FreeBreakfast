@@ -33,7 +33,7 @@ fb-core.workspace = true
 fb-recipes.workspace = true
 # The integrals' check_library, before the first launch of a real run.
 fb-integrals-sys.workspace = true
-# The ERI step's Output, the EriManager: B's build and a J/K pass.
+# The ERI step's Output, the EriManager: B's build and a J/K call.
 fb-integrals.workspace = true
 # The localization step's and the DF-RHF Hessian's block driver.
 fb-localization.workspace = true

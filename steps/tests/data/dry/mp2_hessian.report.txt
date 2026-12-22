@@ -1,6 +1,6 @@
-eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K passes in aux batches of 116
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K calls in aux batches of 116
 scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
-hessian_response: 9 coordinates in batches of 3 atoms, CPHF in blocks of 9 coordinates at most 0 sweeps a block (0 fp32), largest residual 0.00e0, 0 J/K passes
+hessian_response: 9 coordinates in batches of 3 atoms, CPHF in blocks of 9 coordinates at most 0 sweeps a block (0 fp32), largest residual 0.00e0, 0 J/K calls
 mp2_pairs: B_ia is 116 aux x 19 virtual x 4 occupied on the host, transformed in aux batches of at most 0 rows
 mp2: 1 frozen, 4 active occupied and 19 virtual orbitals; pair blocks of 4 occupied, B_ia resident
 mp2: E_os = 0.000000000000, E_ss = 0.000000000000, E_corr = 0.000000000000 hartree

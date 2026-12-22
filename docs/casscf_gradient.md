@@ -453,7 +453,7 @@ The `eri` step makes the ERI buffer at the largest least of the plan's
 calls: the transform at `n_occ` by `n_mo`, the fitted Coulomb vector, the
 fit's column of the store and its partner, and pass two at k = `n_mo`
 (`n_occ` for one root), beside the active-space integrals' and the Fock's
-J/K pass at the solution, so a too-small `[eri] mem_per_gpu` is refused
+J/K call at the solution, so a too-small `[eri] mem_per_gpu` is refused
 naming the key before the SCF runs (the CASSCF's `df_gradient`'s demand, #3087).
 
 ## The bars

@@ -144,7 +144,7 @@ wrapper first. Where c fits on the card whole, it can also stay there
 between the fit and pass two, with no trip through the host.</p>
 
 <h3>4. Widen pass two's batches</h3>
-<p>The batch width is capped at the J/K pass's, 16 rows at gly20 on one
+<p>The batch width is capped at the J/K call's, 16 rows at gly20 on one
 A6000, because resident rows of B fill the ERI buffer. Pass two reads no
 B, and a 16-row batch needs only about 0.5 GB. At that width the pass
 makes roughly 450 batches of 70 classes each, small launches of the size
@@ -194,7 +194,7 @@ the fused launch carries the Coulomb part, which does not.</p>
 <li><strong>Step 6:</strong> whether translational invariance may be
 built into the kernel, with the check kept in a test.</li>
 <li><strong>Step 7:</strong> whether the gradient may read products of
-the SCF's last J/K pass at orbitals one iteration old.</li>
+the SCF's last J/K call at orbitals one iteration old.</li>
 </ul>
 
 <h2>Vocabulary</h2>

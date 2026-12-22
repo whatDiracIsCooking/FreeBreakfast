@@ -89,7 +89,7 @@ const STAYS: &[(&str, &str)] = &[
     (
         "eri_device",
         "measured too small to pay (0.84 s on the gfx1200, 2026-12-17: its three chain runs); \
-         fixture cost: an fb-integrals harness replaying the SCF's J/K passes at a committed C, and committed C and ε for water at tests/data/h2o.xyz \
+         fixture cost: an fb-integrals harness replaying the SCF's J/K calls at a committed C, and committed C and ε for water at tests/data/h2o.xyz \
          and benzene (no run directory: a new generator row kind) (#3833)",
     ),
     (

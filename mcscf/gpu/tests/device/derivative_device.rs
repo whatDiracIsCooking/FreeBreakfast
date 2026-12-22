@@ -396,7 +396,7 @@ struct ProbeOutput {
     strings_staging: Option<PinnedBuf<u64>>,
     slab: Vec<f64>,
     got: Vec<CaseGot>,
-    /// Each run's atoms and the J/K passes it took.
+    /// Each run's atoms and the J/K calls it took.
     passes: Vec<(Range<usize>, usize)>,
 }
 
@@ -1298,9 +1298,9 @@ fn the_derivatives_are_the_fixtures() {
     // A run's τ passes.
     for (atoms, passes) in &plan.output(Probe).passes {
         println!(
-            "run {atoms:?}: {passes} J/K passes for its {} coordinates",
+            "run {atoms:?}: {passes} J/K calls for its {} coordinates",
             3 * atoms.len()
         );
-        assert_eq!(*passes, 1, "run {atoms:?}: τ took {passes} J/K passes");
+        assert_eq!(*passes, 1, "run {atoms:?}: τ took {passes} J/K calls");
     }
 }

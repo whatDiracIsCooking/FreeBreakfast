@@ -69,7 +69,7 @@ mod say;
 pub struct EriStep;
 
 /// The `eri` step's `Output`: the manager `[eri] mode` asks for. The SCF's
-/// J/K passes go through [`Eri::build_jk`], one call in either mode; a step
+/// J/K calls go through [`Eri::build_jk`], one call in either mode; a step
 /// that needs the fitted tensor's derivatives reads
 /// [`Eri::fitted`], and its `mem_budget` refuses the conventional mode.
 pub enum Eri {
@@ -116,7 +116,7 @@ impl Eri {
     }
 }
 
-/// The densities the SCF's J/K pass takes, which the pass's buffers are
+/// The densities the SCF's J/K call takes, which the call's buffers are
 /// sized for at the manager's J/K width: an open shell's two spin factors,
 /// a closed shell's one.
 pub(crate) fn densities(d: &Dims) -> usize {
@@ -125,7 +125,7 @@ pub(crate) fn densities(d: &Dims) -> usize {
 
 impl EriStep {
     /// The least `[eri] mem_per_gpu` holds a batch at, bytes: the build's
-    /// ring at a width of one pair, or a J/K pass's ring at aux batches of
+    /// ring at a width of one pair, or a J/K call's ring at aux batches of
     /// one row, whichever is larger ([`EriManager::least_mem_per_gpu`]). A
     /// byte under it, setup refuses the config.
     #[must_use]
@@ -363,7 +363,7 @@ impl Entry for EriStep {
         };
         let line = format!(
             "eri: B is {} aux x {} pair columns on the host, built in {} pair batches of at \
-             most {} columns; J/K passes in aux batches of {}",
+             most {} columns; J/K calls in aux batches of {}",
             eri.n_aux(),
             eri.n_col(),
             eri.batches(),
@@ -935,7 +935,7 @@ pub(crate) mod tests {
     /// least `mem_per_gpu`, many batches) and ones that hold every row, at
     /// 1 GiB and with the key unset (the remainder, split in two):
     /// the bar is exact, a cast being one correctly rounded conversion an
-    /// element. Its J/K passes then give the plan's J and K without the
+    /// element. Its J/K calls then give the plan's J and K without the
     /// copy, to the bar of [`within`] (the same batches: the same
     /// doubles), both precisions' resident rows placed on the card by the
     /// build (one GPU) and read back here.

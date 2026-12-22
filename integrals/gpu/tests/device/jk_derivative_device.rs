@@ -31,7 +31,7 @@
 //!   4) and two devices (tier 5), each GPU over its share of B's rows,
 //!   against the same plan on one GPU, within 1e-10 of each stack's
 //!   largest element: streamed (every row from the host copy), every row
-//!   resident after a J/K pass (each GPU's share on it, B's host copy
+//!   resident after a J/K call (each GPU's share on it, B's host copy
 //!   given back, the case the one-GPU call refused), and at the least
 //!   `[eri] mem_per_gpu`, a run of one atom and batches of a few rows.
 //!   Each GPU's rows are its own, so the partial sums over B's rows are
@@ -223,7 +223,7 @@ enum Job {
     Derivative(usize),
     /// The derivative J/K a call an atom, every call with one scratch.
     Batches,
-    /// A J/K pass, which fills the resident rows, then the derivative J/K
+    /// A J/K call, which fills the resident rows, then the derivative J/K
     /// over them, at most this many atoms a run.
     Resident(usize),
     /// The gradient pass.
@@ -365,7 +365,7 @@ struct ProbeOutput {
     h_c: Option<PinnedBuf<f64>>,
     h_m1: Option<PinnedBuf<f64>>,
     h_stack: Option<PinnedBuf<f64>>,
-    /// The J/K pass's sum, which fills the resident rows.
+    /// The J/K call's sum, which fills the resident rows.
     jk: DeviceBuf<f64>,
     /// Whether B's host copy was given back before the derivative J/K.
     given_back: bool,
@@ -950,7 +950,7 @@ const BLOCKS_BAR: f64 = 1e-10;
 /// The least `[eri] mem_per_gpu` that holds a run of one atom at a block
 /// of columns narrower than the factors' `k` (`two`: two factors), and
 /// that block's columns a factor: the narrowest block whose run's least is
-/// at least the J/K pass's least limit, so the ERI buffer is that run's
+/// at least the J/K call's least limit, so the ERI buffer is that run's
 /// least and holds no wider block. At least two blocks, the last ragged
 /// where `k` allows it.
 fn column_blocks(dims: &EriDims, aux: &BasisSet, k: usize, two: bool) -> (u64, usize) {

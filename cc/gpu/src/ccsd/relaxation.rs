@@ -7,7 +7,7 @@
 //! of `Dz ⊗ D_HF` with its exchange, added to Γ3's aux rows from the MO
 //! store's blocks, and [`relaxed_mo`] D_rel.
 //!
-//! And ℓ's assembly around the frozen-active block's J/K pass, which the
+//! And ℓ's assembly around the frozen-active block's J/K call, which the
 //! caller runs through the CPHF's system: [`frozen_left`], the
 //! pass's left factor `C_frz x` against C_occ, and [`frozen_rhs`], ℓ's
 //! two-electron part `−2 C_virᵀ G(D^x) C_occ` added to the right-hand
@@ -210,7 +210,7 @@ pub fn separable(
     }
 }
 
-/// The frozen-active block's J/K pass's left factor into `left`, `n ×
+/// The frozen-active block's J/K call's left factor into `left`, `n ×
 /// n_occ` column-major against C_occ: zero over the frozen columns and
 /// `C_frz x` over the active ones, `c_frz` the frozen orbitals' columns of
 /// C (`n × n_frz`) and `x` the block (`n_frz × n_act`), on `gpu`'s stream.

@@ -24,7 +24,7 @@
 //!   run directory `h2o_ccpvdz` with its 1s frozen (`tests/data/
 //!   h2o_ccpvdz.xyz`, its orbitals and the frozen-core chain's ℓ³ and x,
 //!   `orbitals_reference.py`'s `h2o_ccpvdz` row): ℓ's two-electron part
-//!   added by one J/K pass of the system, z solved from zero, and z's block
+//!   added by one J/K call of the system, z solved from zero, and z's block
 //!   in the AO basis against `tests/data/ccsd_response.json` within 1e-8.
 //! - **The inner-outer solve against the plain store solve**,
 //!   the skew water and formaldehyde after the response part below (its
@@ -68,7 +68,7 @@
 //!   (`hessian_response_<m>_response.npy`) within 1e-7 hartree/bohr² and
 //!   its asymmetry within 1e-13 of its largest element; one atom a batch
 //!   and the fitted passes against the plain run within 1e-10 of max |H|,
-//!   the fitted passes one J/K pass for G(D_S^x), one a sweep and one for
+//!   the fitted passes one J/K call for G(D_S^x), one a sweep and one for
 //!   the true residuals; fp32 early sweeps on each product, U and H_resp
 //!   at PySCF's bars and each true residual within ten times the
 //!   tolerance; and the whole stacks with the oxygen's 1s frozen, their
@@ -109,7 +109,7 @@
 //! hartree here), so 2e-10; the committed orbitals' commutator of 1e-10
 //! against PySCF's moves B, and so U, at first order by about as much.
 //!
-//! **The staleness guard.** Before each case's solve, one J/K pass at the
+//! **The staleness guard.** Before each case's solve, one J/K call at the
 //! committed C builds `G = J − K/2` of `D = 2 C_o C_oᵀ`, and with the
 //! host's `H = T + V` and S, `max |F C − S C ε|`, `F = H + G`, is held
 //! under 1e-8, the generator's own check of the arrays: the SCF stopped at
@@ -198,7 +198,7 @@ struct Shared {
 /// `[scf.response]`'s keys pick it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Products {
-    /// One J/K pass a sweep (`mo_store_product = false`).
+    /// One J/K call a sweep (`mo_store_product = false`).
     Fitted,
     /// The MO store's blocks (`mo_store_product`, the default).
     Store,
@@ -225,7 +225,7 @@ struct Setup {
 }
 
 impl Setup {
-    /// Whether a batch makes fitted J/K passes: the fitted products, or
+    /// Whether a batch makes fitted J/K calls: the fitted products, or
     /// the whole stacks' G(D^x).
     fn fitted(&self) -> bool {
         self.products == Products::Fitted || self.stacks.is_some()
@@ -408,7 +408,7 @@ struct Solved {
     residuals: Vec<f64>,
     u: Vec<f64>,
     sweeps: usize,
-    /// The J/K passes the solve made.
+    /// The J/K calls the solve made.
     passes: usize,
     /// The smallest and the largest `ε_a − ε_i`.
     gaps: (f64, f64),
@@ -543,7 +543,7 @@ impl Step<Run> for Probe {
         OrbitalHessian::weights(&mut weights, k);
         if let (Some((f, x)), Some((x_dev, c_g))) = (&s.frozen, &mut out.frozen) {
             // ℓ's two-electron part, `−2 C_virᵀ G(D^x) C_occ`, added to
-            // ℓ³: the left factor `C_frz x` against C_occ, one J/K pass of
+            // ℓ³: the left factor `C_frz x` against C_occ, one J/K call of
             // the system's, and two gemms, as the `ccsd_response` step
             // runs them over `fb_cc::ccsd::relaxation`'s (no fb-cc edge).
             let (f, act) = (*f, o - *f);
@@ -727,7 +727,7 @@ fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
 /// true residual `‖M x − b‖` within the tolerance asked for, 1e-10,
 /// plus the recurrence's drift and the final product's rounding (the
 /// module's bar), in at least one sweep, each sweep's product and the
-/// true residual's one J/K pass. Catches a system only
+/// true residual's one J/K call. Catches a system only
 /// `hessian_response` can drive: scratch its layout does not declare,
 /// a diagonal it does not upload, a product that is not one `build_jk`.
 /// The committed orbitals are first held to the tree (the module's
@@ -750,7 +750,7 @@ fn one_right_hand_side_on_water_solves_with_no_hessian_response() {
     let vo = (n - case.nocc) * case.nocc;
     let bar = TOL + vo as f64 * f64::EPSILON * KAPPA;
     println!(
-        "water: {vo} unknowns, gaps {:.3} to {:.3} hartree, {} sweeps, {} J/K passes, true \
+        "water: {vo} unknowns, gaps {:.3} to {:.3} hartree, {} sweeps, {} J/K calls, true \
          |M x - b| {:.3e} against {bar:.3e}",
         out.gaps.0, out.gaps.1, out.sweeps, out.passes, out.residuals[0]
     );
@@ -761,7 +761,7 @@ fn one_right_hand_side_on_water_solves_with_no_hessian_response() {
     assert_eq!(
         out.passes,
         out.sweeps + 1,
-        "one J/K pass a sweep, and one for the true residual"
+        "one J/K call a sweep, and one for the true residual"
     );
 }
 
@@ -841,7 +841,7 @@ fn against_pyscf(m: &'static str, nocc: usize) {
     }
     let worst = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
     println!(
-        "{m}: {x} columns, {} sweeps, {} J/K passes, largest true |M x - b| {worst:.1e}; \
+        "{m}: {x} columns, {} sweeps, {} J/K calls, largest true |M x - b| {worst:.1e}; \
          |U - U_pyscf| {u_err:.1e}",
         out.sweeps, out.passes
     );
@@ -1429,7 +1429,7 @@ fn h_against_pyscf(what: &str, m: &str, plan: &fb_core_gpu::flow::Plan<Run>) {
         .map(|(r, c)| (response[r * x + c] - response[c * x + r]).abs())
         .fold(0.0, f64::max);
     println!(
-        "{what}: {} sweeps ({} fp32), {} J/K passes; |H - H_pyscf| {h_err:.1e} of max \
+        "{what}: {} sweeps ({} fp32), {} J/K calls; |H - H_pyscf| {h_err:.1e} of max \
          {largest:.3}, asymmetry {asymmetry:.1e}",
         out.sweeps, out.fp32_sweeps, out.passes
     );
@@ -1499,7 +1499,7 @@ fn plain(m: &str) -> Setup {
 
 /// The skew formaldehyde's H_resp against PySCF's, at the committed
 /// orbitals: two heavy atoms, twelve coordinates, one batch, the MO
-/// store's products, so no J/K pass.
+/// store's products, so no J/K call.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehydes_response_matches_pyscf() {
@@ -1514,7 +1514,7 @@ fn formaldehydes_response_matches_pyscf() {
 /// false`), each against the plain run within [`BATCH_BAR`] of max |H|:
 /// the batches and the products change only the solver's path, which
 /// stops within the tolerance, so they differ by the tolerance through B.
-/// On the fitted passes, with one batch, one J/K pass for G(D_S^x), one a
+/// On the fitted passes, with one batch, one J/K call for G(D_S^x), one a
 /// sweep and one for the true residuals.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1700,7 +1700,7 @@ const DEFAULT_TOLERANCE: f64 = 1e-6;
 /// largest coordinate residual and the dipole's columns' largest, the
 /// sweeps, and the singlet's floor under λ_min(M), the stability check's
 /// lowest eigenvalue less its residual, where it ran. And what the bar's
-/// rounding reads: `√(n_aux n_ao²)`, the length of the J/K pass's sums
+/// rounding reads: `√(n_aux n_ao²)`, the length of the J/K call's sums
 /// behind each element of `M U`; `n_vir n_occ`, a column's; the largest
 /// `‖U^x‖`; the largest `ε_a − ε_i`, M's diagonal, which estimates
 /// `‖M‖`; and the largest `‖M_e,vo‖` of the dipole's components.
@@ -1850,7 +1850,7 @@ fn moment_derivatives(plan: &fb_core_gpu::flow::Plan<Run>, highest: usize) -> Ve
 ///   calculations carries twice. The stationary form reads the computed
 ///   `r = B − M U` at first order (`B̃ = B + r`), so the rounding of `M U`
 ///   and of B enters unreduced: each element sums `√(n_aux n_ao²)` terms'
-///   worth through the J/K passes, each about `‖M‖ ‖U‖`, so
+///   worth through the J/K calls, each about `‖M‖ ‖U‖`, so
 ///   `‖δr‖ ≈ 2 √(n_aux n_ao²) ε λ_max ‖U‖`, through `4 ‖U‖` into H_resp;
 ///   the closing product `B̃ᵀ U` adds `4 √(n_vir n_occ) ε λ_max ‖U‖²`. The
 ///   dipole's `Z·r` takes the same δr through `4 ‖Z‖ ≤ 4 ‖μ_vo‖ / λ_min`,

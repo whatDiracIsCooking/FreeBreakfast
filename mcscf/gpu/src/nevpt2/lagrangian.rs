@@ -754,7 +754,7 @@ impl<'a> Tenants<'a> {
     /// core–core, active–active, virtual–virtual, active–core, virtual–core
     /// and virtual–active. [`Self::lagrangian`] runs it on its own A; a
     /// caller passes another A to check one. The manager holds
-    /// `EriManager::active_space_least` and a J/K pass of one density, as
+    /// `EriManager::active_space_least` and a J/K call of one density, as
     /// [`fock::build`] takes them.
     ///
     /// # Errors

@@ -34,7 +34,7 @@ pub struct EriTable {
     /// Each GPU's ERI buffer and resident rows of B, bytes: the step limit
     /// the pair and aux batch widths are chosen within, and what it leaves
     /// beside them keeps that many rows of the GPU's share of B on it, up
-    /// to all of them, which a J/K pass then reads with no host copy and
+    /// to all of them, which a J/K call then reads with no host copy and
     /// no upload. Held for the calculation: later steps on the GPU do not
     /// get it. Under [`EriStep::least_mem_per_gpu`], the plan is refused.
     /// Absent, the batch widths are chosen within [`DEFAULT_MEM_PER_GPU`]
@@ -45,7 +45,7 @@ pub struct EriTable {
     /// [`DEFAULT_MEM_PER_GPU`]: crate::DEFAULT_MEM_PER_GPU
     /// [`EriStep::least_mem_per_gpu`]: crate::EriStep::least_mem_per_gpu
     pub mem_per_gpu: Option<u64>,
-    /// The depth of the build's ring and of a J/K pass's: 2, or 1.
+    /// The depth of the build's ring and of a J/K call's: 2, or 1.
     #[serde(default = "default_ring")]
     pub ring: usize,
     /// The Schwarz screen's threshold: a shell pair whose bound, the sum of
@@ -55,7 +55,7 @@ pub struct EriTable {
     #[serde(default = "default_schwarz_threshold")]
     pub schwarz_threshold: f64,
     /// Whether the step keeps an fp32 copy of B for the calculation, beside
-    /// B, for an fp32 J/K pass to read: each element B's cast to `f32` on the
+    /// B, for an fp32 J/K call to read: each element B's cast to `f32` on the
     /// GPU in the build, once. Its rows are resident where B's are, so a
     /// resident row costs 12 bytes an element of the device instead of 8,
     /// and B's host copy is 1.5 times as large; `mem_per_gpu` and the
@@ -166,7 +166,7 @@ impl Table for EriTable {
         if self.mode == EriMode::Df && needs > limit {
             return Err(Error::config(format!(
                 "{at}: [eri] mem_per_gpu = {limit} holds no batch: the ring at a width of one \
-                 pair and a J/K pass at one aux row need {needs} bytes"
+                 pair and a J/K call at one aux row need {needs} bytes"
             )));
         }
         Ok(())
@@ -174,7 +174,7 @@ impl Table for EriTable {
 }
 
 /// `[eri] mode`: which two-electron integrals the `eri` step builds, and
-/// so which manager the SCF's J/K passes go through
+/// so which manager the SCF's J/K calls go through
 /// ([`Eri`](crate::Eri)).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]

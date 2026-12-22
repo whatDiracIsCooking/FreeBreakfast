@@ -2859,7 +2859,7 @@ fn hessian_example() {
     let cphf = &json["cphf"];
     assert!(cphf["sweeps"].as_u64().unwrap() > 0, "{text}");
     // `[scf.response] mo_store_product`, the default: the products are the MO
-    // store's, no J/K pass.
+    // store's, no J/K call.
     assert_eq!(cphf["passes"].as_u64().unwrap(), 0, "{text}");
     // The example's `[scf.response] tolerance`, the default 1e-6.
     assert!(cphf["residual"].as_f64().unwrap() <= 1e-6, "{text}");

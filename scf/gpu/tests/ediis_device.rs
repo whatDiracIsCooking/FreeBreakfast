@@ -3,7 +3,7 @@
 //! cc-pVDZ / cc-pVDZ-JKFIT, `M` fixed densities `D_i = 2 C_i C_iᵀ` (each
 //! `C_i` `n_ao × 5` of fixed pseudo-random entries, scaled to one
 //! two-electron energy) and a fixed symmetric H, `F_i = H + J_i − K_i/2`
-//! by one J/K pass and `E_i = ½ tr D_i (H + F_i)`; [`fb_recipes::diis::ediis_solve`]
+//! by one J/K call and `E_i = ½ tr D_i (H + F_i)`; [`fb_recipes::diis::ediis_solve`]
 //! minimises `E(c) = Σ cᵢEᵢ − ¼ Σ cᵢcⱼ tr[(Fᵢ−Fⱼ)(Dᵢ−Dⱼ)]` over the
 //! simplex at a residual above `ediis_above`, so its blend is EDIIS's
 //! alone, bitwise. Then `D̃ = Σ cᵢDᵢ` at the solve's c and at a fixed
@@ -904,7 +904,7 @@ impl Step<Run> for OpenProbe {
 /// the water cation's occupations (`Dσ_i = C_i C_iᵀ` over the first 5 and
 /// 4 columns of a fixed pseudo-random `C_i`, each pair scaled to one
 /// two-electron energy) and a fixed symmetric H, `Fσ_i = H + J(Dα_i +
-/// Dβ_i) − K(Dσ_i)` by one J/K pass a pair and `E_i = ½ tr(D_i H + Dα_i
+/// Dβ_i) − K(Dσ_i)` by one J/K call a pair and `E_i = ½ tr(D_i H + Dα_i
 /// Fα_i + Dβ_i Fβ_i)`, are filed through [`fb_recipes::diis::DiisRing::extrapolate`]
 /// as the SCF files an open shell's ([`fb_recipes::diis::Spins::Open`]), at
 /// residuals above `ediis_above`, so its blend is EDIIS's alone, bitwise.

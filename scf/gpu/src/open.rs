@@ -2,7 +2,7 @@
 //! `n_alpha > n_beta`, what it changes in the closed shell's iteration
 //! (the C++ loop's open-shell steps, ported).
 //!
-//! **Two densities, one J/K pass.** The carried orbitals C give the spin
+//! **Two densities, one J/K call.** The carried orbitals C give the spin
 //! densities `Da = Ca Caᵀ` and `Db = Cb Cbᵀ`, `Ca` C's first `n_alpha`
 //! columns and `Cb` its first `n_beta`, and `D = Da + Db`. A pass is given
 //! both factors at once ([`EriManager::build_jk`]), each as the
@@ -171,7 +171,7 @@ impl<'l> Open<'l> {
     }
 }
 
-/// What a J/K pass was given, and so what its sums are.
+/// What a J/K call was given, and so what its sums are.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pass {
     /// One factor of the spinless D, both spins': `Fa - H = Fb - H = J₀ -

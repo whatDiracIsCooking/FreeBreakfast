@@ -34,10 +34,10 @@
 //!
 //! **The line search** is backtracking on the energy `½ tr D (H + F)`: a
 //! trial whose energy rises above its reference's by more than the J/K
-//! pass's rounding ([`rise_bar`]) is rejected, and the step shortened by
+//! call's rounding ([`rise_bar`]) is rejected, and the step shortened by
 //! the quadratic through the reference's energy and slope and the trial's
 //! energy, at least a tenth and at most half of it ([`shortened`]); each
-//! trial is one J/K pass. A step's largest rotation, κ's largest singular
+//! trial is one J/K call. A step's largest rotation, κ's largest singular
 //! value, is at most [`MAX_ROTATION`]. After [`MAX_BACKTRACKS`] rejections
 //! the history is dropped and the step is the preconditioned gradient's;
 //! after as many more, the loop fails.
@@ -126,7 +126,7 @@ const ORDER: usize = 10;
 const SLOTS: usize = 2 + 2 * HISTORY;
 
 /// A rise of an accepted trial's energy over its reference's, hartree:
-/// the J/K pass's rounding of an energy `energy` at `n` AOs, `√N ε |E|`
+/// the J/K call's rounding of an energy `energy` at `n` AOs, `√N ε |E|`
 /// over the `N = n²` terms of `tr D (H + F)`. A trial under it is no
 /// higher than its reference to the energy's rounding.
 #[must_use]
@@ -974,7 +974,7 @@ impl<'p> Minimiser<'p> {
         )
     }
 
-    /// The turn after its J/K pass and its Fock matrix `f` at the trial's
+    /// The turn after its J/K call and its Fock matrix `f` at the trial's
     /// orbitals `c`, on `gpu`'s stream: the pseudo-canonical orbitals and
     /// gradient (`pseudo_canonical`, through `fc`, `n × n`, and syevd's
     /// `work`); about an accepted reference, the history carried into

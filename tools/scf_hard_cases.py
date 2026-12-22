@@ -205,7 +205,7 @@ def cell(row: dict) -> list[str]:
 
 def table(rows: list[dict], label: str) -> str:
     """The markdown table of ``rows``, each labelled by its ``label`` key."""
-    head = ["case", label, "turns", "J/K passes", "SCF s", "E (Eh)", "lowest λ"]
+    head = ["case", label, "turns", "J/K calls", "SCF s", "E (Eh)", "lowest λ"]
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for row in rows:
         cells = [row["case"], row[label], *cell(row)]

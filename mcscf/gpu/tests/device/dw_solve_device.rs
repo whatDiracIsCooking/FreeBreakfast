@@ -548,7 +548,7 @@ fn solved(case: &str, name: &str, weights: &[f64], dynamic: Option<DynamicWeight
     let products: usize = sol.iterations.iter().map(|i| i.hessian_products).sum();
     let passes: usize = sol.iterations.iter().map(|i| i.jk_passes).sum();
     println!(
-        "{name}: {} macro iterations, {products} Hessian products, {passes} J/K passes, {:.2} s",
+        "{name}: {} macro iterations, {products} Hessian products, {passes} J/K calls, {:.2} s",
         sol.iterations.len(),
         out.seconds
     );

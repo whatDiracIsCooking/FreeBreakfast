@@ -116,7 +116,7 @@ pub struct ScfTable {
     /// a multiplicity above 1 and beside `[eri] mode = "conventional"`.
     pub follow_instability: bool,
     /// With `[eri] fp32_copy`, the DIIS error `‖e‖` under which the loop
-    /// leaves its fp32 J/K passes: the turns before it build J and K by
+    /// leaves its fp32 J/K calls: the turns before it build J and K by
     /// the fp32 pass, and the first turn whose residual is under the bar,
     /// or the `max_fp32_iterations`-th fp32 turn if it comes first, resets
     /// the DIIS subspace and runs fp64 passes to convergence, so the
@@ -127,7 +127,7 @@ pub struct ScfTable {
     /// pass's floor and what it bought").
     pub fp32_until: f64,
     /// With `[eri] fp32_copy`, the most fp32 turns: the loop leaves its
-    /// fp32 J/K passes after this many though its residual is not under
+    /// fp32 J/K calls after this many though its residual is not under
     /// `fp32_until`, as it never is with the bar under the fp32 pass's
     /// floor. Without `[eri] fp32_copy` the key is read and moves nothing.
     /// At least 1, and may exceed `max_iterations`. Default 20, twice the

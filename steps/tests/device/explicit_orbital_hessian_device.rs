@@ -150,7 +150,7 @@ fn forced(config: &Config, ring: usize) -> u64 {
 /// mo_store_product` as `product` says, on `devices` on a ring of `ring`,
 /// at the forced limit ([`forced`]) when `at_least`, else with `[eri]
 /// mem_per_gpu` unset: its total, its dipole derivative, the atoms a
-/// batch, the J/K passes `hessian_response` made, and, read from its
+/// batch, the J/K calls `hessian_response` made, and, read from its
 /// report line, the coordinates a CPHF block and the products over the
 /// triangle (0 without it).
 fn skew_water(key: bool, product: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
@@ -206,7 +206,7 @@ struct Found {
 /// The key on, on one GPU, two logical GPUs of one card and one GPU at the
 /// forced limit on a ring of one, against the key off on one GPU: the
 /// total and the dipole derivative within 1e-10 of each one's largest
-/// element; the CPHF's sweeps make no J/K pass, so the key's runs make
+/// element; the CPHF's sweeps make no J/K call, so the key's runs make
 /// fewer. Needs a GPU.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): four Hessians, 1.8 s on
@@ -222,7 +222,7 @@ fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
     let plain = skew_water(false, false, &[0], false, 2);
     let (largest, dipole) = (max_abs(&plain.total), max_abs(&plain.dipole));
     let mut report = format!(
-        "skew water, against the key off ({} J/K passes) of max |H| {largest:.4}:",
+        "skew water, against the key off ({} J/K calls) of max |H| {largest:.4}:",
         plain.passes
     );
     for (what, on, at_least, ring) in [
@@ -234,7 +234,7 @@ fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
         let off = max_abs_difference(&found.total, &plain.total);
         let off_dipole = max_abs_difference(&found.dipole, &plain.dipole);
         report += &format!(
-            " {what} ({} atoms a batch, {} J/K passes) {:.1e}, ∂μ/∂x {:.1e};",
+            " {what} ({} atoms a batch, {} J/K calls) {:.1e}, ∂μ/∂x {:.1e};",
             found.atoms,
             found.passes,
             off / largest,

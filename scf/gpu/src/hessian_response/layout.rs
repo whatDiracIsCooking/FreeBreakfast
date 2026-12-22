@@ -91,7 +91,7 @@ impl ResponseSpans {
     /// `n_atom` atoms and `o` occupied orbitals, for batches of `atoms`
     /// atoms and CPHF blocks of `block` coordinates, the last block
     /// solving the moments' columns through order `highest` beside its
-    /// own. `fitted` is whether a batch makes fitted J/K passes, which
+    /// own. `fitted` is whether a batch makes fitted J/K calls, which
     /// sizes the CPHF's sums ([`Cphf::new`], at the block's columns) or
     /// else takes one ([`Cphf::for_store`]).
     #[debug_requires(

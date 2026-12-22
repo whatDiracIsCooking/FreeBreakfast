@@ -8,7 +8,7 @@
 //!
 //! Once, the active-space integrals (`EriManager::active_space`: h_eff,
 //! (tu|vw), ppaa and papa), and F^I by [`fock::build`] over root 0's
-//! RDMs, whose J/K pass is the one F^I takes. Then per root r:
+//! RDMs, whose J/K call is the one F^I takes. Then per root r:
 //!
 //! 1. γ_r and Γ_r by `rdm12` at weight 1;
 //! 2. F = F^I + F^A(γ_r), F^A two gemvs over ppaa and papa as

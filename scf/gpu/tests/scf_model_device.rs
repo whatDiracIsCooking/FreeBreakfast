@@ -1,4 +1,4 @@
-//! `fb_scf::Loop` over a model J/K pass, on the card: the branches a
+//! `fb_scf::Loop` over a model J/K call, on the card: the branches a
 //! molecule's chain does not reach (the follow's line search, GDM's and
 //! TRAH's backtracking caps, TRAH's Davidson stagnating and at its cap,
 //! GDM's history dropped at negative curvature) driven by a pass whose
@@ -7,7 +7,7 @@
 //! sub-DAG upstream of it).
 //!
 //! **The model.** `n = 9` orthonormal AOs (S = X = I), 3 occupied
-//! orbitals, a fixed symmetric H and no nuclear energy. A J/K pass's sum
+//! orbitals, a fixed symmetric H and no nuclear energy. A J/K call's sum
 //! is `Σ jᵢ J(Dᵢ)` with K zero: J is `s D` of an energy's density (a
 //! factor `D = 2 C Cᵀ`), so `E = tr D H + 2 s n_occ` at an idempotent D,
 //! whose minimum is the aufbau state of H, and `h D` of a Hessian

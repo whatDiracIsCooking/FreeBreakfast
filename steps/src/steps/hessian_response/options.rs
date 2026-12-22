@@ -78,7 +78,7 @@ pub struct HessianResponseTable {
     pub explicit_orbital_hessian: Option<bool>,
     /// The CPHF's products from the MO store: each sweep's `M U` and
     /// G(D_S^x) contracted from its blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)`,
-    /// the vir-occ and occ-occ blocks alone, in place of a J/K pass over
+    /// the vir-occ and occ-occ blocks alone, in place of a J/K call over
     /// the fitted tensor that forms each density's whole `n_ao²` J and K
     /// (`docs/hessian.md`, "The CPHF's product from the MO store"). The
     /// `mo_store` step, which `hessian_response` asks the plan for, builds

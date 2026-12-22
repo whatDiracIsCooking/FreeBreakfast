@@ -1,4 +1,4 @@
-//! The turn on gpu0, after its J/K pass: F and its energy, the residual,
+//! The turn on gpu0, after its J/K call: F and its energy, the residual,
 //! the DIIS step and the Roothaan step; the guess's factor before the
 //! first, and the converged turn's published orbitals after the last.
 
@@ -21,7 +21,7 @@ pub(crate) struct Turn {
     pub(crate) n: usize,
     pub(crate) n_alpha: usize,
     pub(crate) n_beta: usize,
-    /// What the turn's J/K pass was given.
+    /// What the turn's J/K call was given.
     pub(crate) pass: Pass,
     /// The DIIS step's column, held pairs and scale.
     pub(crate) diis: DiisTurn,
@@ -88,7 +88,7 @@ impl Tenants<'_> {
         )
     }
 
-    /// F and its energy after the J/K pass, on gpu0's stream: a closed
+    /// F and its energy after the J/K call, on gpu0's stream: a closed
     /// shell's `F = H + (J − K/2)`, the pass's one sum in J's tenant, and
     /// `tr(D (H + F))/2`; an open shell's spin Fock matrices, their energy
     /// and the Roothaan matrix, its scratch the pass's J and K and what the
@@ -179,7 +179,7 @@ impl Tenants<'_> {
         )
     }
 
-    /// The turn after its J/K pass, on gpu0's stream: F and its energy,
+    /// The turn after its J/K call, on gpu0's stream: F and its energy,
     /// the residual and its norm ([`Self::fock`]), the DIIS step, and the
     /// Roothaan step on the extrapolation, which leaves the next C and D.
     /// Each is a stage of the caller's step, `fock`, `diis`, `eigensolve`

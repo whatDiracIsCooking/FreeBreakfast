@@ -42,7 +42,7 @@ pub struct Follow {
     pub tolerance: f64,
     /// The most Davidson iterations.
     pub max_iterations: usize,
-    /// The densities of one J/K pass of the product, at least 1.
+    /// The densities of one J/K call of the product, at least 1.
     pub width: usize,
 }
 

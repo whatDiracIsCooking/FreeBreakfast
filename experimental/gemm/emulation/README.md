@@ -6,7 +6,7 @@ into cuBLAS fixed-point fp64 emulation. The earlier probe
 3.3× faster that way, yet a gly10 DF-RHF SCF iteration went from 2.81 s to
 6.66 s. This crate finds where the time goes.
 
-**Answer: the emulated math mode also reaches `Dgemv`.** The J/K pass's two
+**Answer: the emulated math mode also reaches `Dgemv`.** The J/K call's two
 gemvs (`integrals/gpu/src/df_eri/pass.rs`: γ_Q = 2 M_Q · C, and J's
 s += Σ_Q γ_Q B_Q) run as emulated GEMMs, 100 to 170 times slower than the
 memory-bound native gemv. J's gemv alone is about 4.1 s of each gly10

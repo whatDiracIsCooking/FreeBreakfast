@@ -1860,7 +1860,7 @@ fn the_hessians_refusals() {
 /// field's U^F, μ and G(D^F), `n_ao² × 3` each; its pinned
 /// scratch is the plain plan's, byte for byte, and its device scratch the
 /// plain plan's and the CPHF's `k − 1` more sums of `n_ao²`, `k = 3 s + 3`:
-/// the kept plan's G(D^x) is a fitted J/K pass of the batch's densities,
+/// the kept plan's G(D^x) is a fitted J/K call of the batch's densities,
 /// and the plain plan, its products from the MO store, makes none and
 /// keeps one sum (`docs/hessian.md`, "What it holds"). The plain plan
 /// charges no stack of them (`the_hessian_calculation_is_the_gradient_then_four_steps`

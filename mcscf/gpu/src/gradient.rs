@@ -54,7 +54,7 @@
 //! | z_c's `(γ_T, Γ_T)` | z rotated by Θ (`z_r + Σ_s Θ_sr c_s`, one gemm of the roots), half the difference of `rdm12` of c + z and of c − z at the weights |
 //! | κ | z_o unpacked; `C̃ = C κ` |
 //! | D_cL, D_aL | left factors `2 C̃_core` and `C̃_act γ̄` against C_occ, each `L C_occᵀ + C_occ Lᵀ` |
-//! | V_cL, V_aL | one [`EriManager::build_jk`] pass of the two |
+//! | V_cL, V_aL | one [`EriManager::build_jk`] call of the two |
 //! | `F + F_L` | on the host from F^I, ppaa and papa: the functional's generalized Fock at ω, and `F_L = F̄ κᵀ + [(F^I + F̄^A) κ + V_cL + V_aL] γ_c + [F^I κ + V_cL] γ̄_a + R` |
 //! | the store | `n_aux × n_occ × n_mo` against T^w = [`EriManager::transform`] of C by C_occ, κ folded into its columns |
 //! | the pairs | four, over D_c, `D_a^L + D_aL`, D_cL and `D_a^SA` |
@@ -62,7 +62,7 @@
 //!
 //! F^A, F̄ and R are the host's from ppaa and papa
 //! (`F^A_pq = Σ_tu γ_tu ((pq|tu) − ½ (pt|qu))`), as the relaxed Hessian's
-//! CI derivative is: `n_mo² n_act³` at most, no J/K pass.
+//! CI derivative is: `n_mo² n_act³` at most, no J/K call.
 //!
 //! **A caller's extra MO adjoint**, [`Tenants::with_adjoint`]: the
 //! Lagrangian plus a functional `E_x(h, B)` at fixed C, given by its
@@ -122,7 +122,7 @@ const GPU0: usize = 0;
 const PAIRS: usize = 2;
 /// The Lagrangian's: over D_c, `D_a^L + D_aL`, D_cL and `D_a^SA`.
 const LAGRANGIAN_PAIRS: usize = 4;
-/// The ring a J/K pass is sized at for [`lagrangian_least`]: the deeper of
+/// The ring a J/K call is sized at for [`lagrangian_least`]: the deeper of
 /// the two a manager takes, so the least holds either.
 const RING: usize = 2;
 /// How far from 1 or 0 a mix's sum may be.
@@ -148,7 +148,7 @@ pub fn least(dims: &EriDims, aux: &BasisSet, n_occ: usize, n_gpus: usize) -> (us
 }
 
 /// [`least`] for [`Tenants::lagrangian`]: the transform into and pass two over
-/// `n_occ × n_mo`, four pairs, and the response's J/K pass of two shared
+/// `n_occ × n_mo`, four pairs, and the response's J/K call of two shared
 /// densities at `n_occ` ([`EriManager::jk_least`], at a ring of two).
 #[must_use]
 pub fn lagrangian_least(
@@ -164,7 +164,7 @@ pub fn lagrangian_least(
 
 /// [`lagrangian_least`] for [`Tenants::with_adjoint`]: the transform into
 /// and pass two over the widened store, `n_mo × n_mo`, beside the same J/K
-/// pass at `n_occ`.
+/// call at `n_occ`.
 #[must_use]
 pub fn adjoint_least(
     dims: &EriDims,
@@ -243,7 +243,7 @@ pub fn fits(
 ///
 /// # Errors
 /// [`fits`]'s at `n_occ × n_mo` and four pairs, and naming
-/// `[eri] mem_per_gpu`, [`lagrangian_least`]'s J/K pass.
+/// `[eri] mem_per_gpu`, [`lagrangian_least`]'s J/K call.
 pub fn lagrangian_fits(
     dims: &EriDims,
     aux: &BasisSet,
@@ -261,13 +261,13 @@ pub fn lagrangian_fits(
     jk_fits(dims, n_occ, mem_per_gpu)
 }
 
-/// The refusal of the Lagrangian's J/K pass of two shared densities at
+/// The refusal of the Lagrangian's J/K call of two shared densities at
 /// `n_occ`, at a ring of two.
 fn jk_fits(dims: &EriDims, n_occ: usize, mem_per_gpu: Option<u64>) -> Status {
     let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING)).0;
     match mem_per_gpu {
         Some(limit) if limit < jk as u64 => Err(Error::unsupported(format!(
-            "[eri] mem_per_gpu = {limit}: the CASSCF Lagrangian's J/K pass of its two response \
+            "[eri] mem_per_gpu = {limit}: the CASSCF Lagrangian's J/K call of its two response \
              densities takes {jk} bytes of the ERI buffer; raise it"
         ))),
         _ => Ok(()),
@@ -1846,7 +1846,7 @@ impl Tenants<'_> {
             ni,
         )?;
 
-        // V_cL and V_aL: one J/K pass of the two, each into the MO basis.
+        // V_cL and V_aL: one J/K call of the two, each into the MO basis.
         manager.build_jk(
             dims,
             bases.0,
