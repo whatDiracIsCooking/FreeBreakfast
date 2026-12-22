@@ -35,7 +35,7 @@
 //! **The plan.** `[hessian]` at dynamic weights beside `[nevpt2]
 //! quasi_degenerate` is budgeted under SC and PC, and the
 //! case holds both on a dry budget first, in the gate. The check then plans the chain to `nevpt2_eigenvector_response`
-//! alone by hand ([`to_term_ii`]), its term (ii) the subject.
+//! by hand ([`to_term_ii`]), its term (ii) the subject.
 //!
 //! The check, `dynamic_term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`,
 //! is slow (`docs/testing.md`, "Slow cases") past its dry budgets; the
@@ -55,7 +55,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
 use fb_steps::{
     CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
-    Nevpt2EigenvectorResponseStep, OrthogonalizerStep, OverlapStep, ScfStep, run,
+    Nevpt2EigenvectorResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    run,
 };
 
 use common::{fast_tests, fd};
@@ -83,7 +84,8 @@ fn config(extra: &str, xyz: Option<&Path>, input: Option<&Path>, output: &Path) 
 
 /// The chain to `nevpt2_eigenvector_response` of `config`, planned by
 /// hand and run in its output directory, made as `run` makes it: the
-/// SCF's, the CASSCF's and the step.
+/// SCF's, the CASSCF's, `nevpt2_response`, which the step reads for the
+/// order alone (`docs/nevpt2_hessian.md`, "Steps"), and the step.
 // FULL CHAIN: the CASSCF at β = 3 is dynamically weighted, another shape
 // than `h2co_skew_ccpvdz_sa3`'s run directory holds, and this slow case is
 // its one reader.
@@ -99,6 +101,7 @@ fn to_term_ii(config: Config) -> Plan<MainBus> {
         .add(EriStep)
         .add(ScfStep)
         .add(CasscfStep)
+        .add(Nevpt2ResponseStep)
         .add(Nevpt2EigenvectorResponseStep);
     let output = config.output.clone();
     let bus = MainBus::setup(config, Backing::Real).expect("the chain's setup");
