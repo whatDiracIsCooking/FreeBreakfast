@@ -18,9 +18,7 @@
 //! (`tests/common`'s `lambda`, over `ccsd_store` and `ccsd_core`) at the
 //! CCSD iteration's amplitudes (`common::ccsd`), its λ's norms against PySCF's
 //! `solve_lambda` over the same fit, `tests/data/ccsd_gradient.json`
-//! (`ccsd_gradient_reference.py`): moved from `fb-steps`'
-//! `tests/device/ccsd_lambda_device.rs` (#3677) under its name there, at
-//! its bar, 1e-8 on each norm, the two solves' stopping points, 1e-9 each
+//! (`ccsd_gradient_reference.py`), at its bar, 1e-8 on each norm, the two solves' stopping points, 1e-9 each
 //! in the update's largest element, times ten. λ is mapped to PySCF's
 //! normalisation by `docs/ccsd_gradient.md`'s "The decisions", `l1 = ½
 //! λ1` and `l2 = (2 λ2 + λ2ᵀ) / 3`, `ᵀ` exchanging a and b.

@@ -7,11 +7,7 @@
 //! in the crate's `launch` module (`docs/programming_model.md`,
 //! "Capabilities are enforced by lints").
 //!
-//! | C++ (`cpp-final:src/recipes/diis`, `cpp-final:src/scf`) | Here |
-//! |---|---|
-//! | `diis_solve(stream, m, ld, newest, gram, coeff, singular_out)`, `kDiisSolveMaxDim` | [`fb_diis_solve`](crate::fb_diis_solve), the C++ doc comment's bounds and null pointers refused; [`FB_DIIS_SOLVE_MAX_DIM`]; the safe call is [`diis_solve`] |
-//! | the SCF driver's DIIS history and its extrapolation | [`Diis`], the host cursor, and [`DiisRing`], the device ring of a step's scratch, whose [`DiisRing::extrapolate`] is one turn's step |
-//! | nothing: the C++ SCF had CDIIS alone | [`fb_ediis_solve`](crate::fb_ediis_solve) and [`FB_EDIIS_SOLVE_MAX_HISTORY`], the EDIIS solve and its blend with the CDIIS coefficients; the safe call is [`ediis_solve`], [`EnergyRing`] the ring's half it solves over, and [`Spins`] what a turn files in it, a closed shell's D or an open shell's spin densities and Fock matrices |
+//! `cpp-final:src/recipes/diis`, and the SCF driver's history of `cpp-final:src/scf`.
 
 #![forbid(unsafe_code)]
 

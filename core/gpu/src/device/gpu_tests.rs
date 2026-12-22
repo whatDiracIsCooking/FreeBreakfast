@@ -61,7 +61,7 @@ fn gpu0() -> std::sync::Mutex<GpuResources> {
 /// Once a GPU's handles exist on HIP, rocBLAS's hipBLASLt routing is off:
 /// `ROCBLAS_USE_HIPBLASLT` is `0` where the runtime's library set it at load,
 /// and a value the process named before that is left as it was. On CUDA the
-/// library sets nothing (#2231).
+/// library sets nothing.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn rocblas_hipblaslt_routing_is_off_on_hip() {
@@ -124,7 +124,7 @@ fn a_short_gemm_operand_panics_before_anything_is_enqueued() {
 }
 
 /// A one-tile product over a long inner dimension, which `gemm` and
-/// `gemm_strided_batched` run as gemvs (#4104), is the gemm's: Aᵀ B at 3 × 2
+/// `gemm_strided_batched` run as gemvs, is the gemm's: Aᵀ B at 3 × 2
 /// with beta, a row of A at `lda` 1 by a column of B (the NEVPT2 Sijrs
 /// dot), a column of B transposed at `ldb` 1, and a batch of dots (the
 /// Davidson's). Each element within `2 k ε Σ |a b| + ε |β c|` of the
@@ -185,7 +185,7 @@ fn a_one_tile_product_over_a_long_inner_dimension_is_the_gemms() {
     }
 }
 
-/// At alpha and beta zero a batch only zeroes C, A and B unread (#4010):
+/// At alpha and beta zero a batch only zeroes C, A and B unread:
 /// 10⁶ one-element products over NaN operands and a NaN C are 10⁶ zeros,
 /// one enqueue in place of the library's memset a batch matrix; and a C
 /// whose batch is not one run (`ldc` past m) the library's, zeros too with
@@ -265,7 +265,7 @@ fn a_batch_at_alpha_and_beta_zero_zeroes_c_reading_nothing() {
 /// A C past 2²¹ columns is the host's product in every column: `C (6 ×
 /// 2²¹ + 64) = A (6 × 6) B + C`, the PC-NEVPT2 Sijr walk's einsum shape at
 /// L-RSB, whose columns past 2²¹ the gfx1200's rocBLAS got wrong by up to
-/// 1.9 (#4118), and the same as a batch of one. Each element within `2 k ε
+/// 1.9, and the same as a batch of one. Each element within `2 k ε
 /// Σ |a b| + ε |c|`, a six-term dot's worst-case rounding.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -513,7 +513,7 @@ fn symv_and_symm_read_one_triangle() {
 }
 
 /// A syr2k is two gemms in its `fill` triangle and leaves the other as it
-/// was (#3151): `C = ½ (op(A) op(B)ᵀ + op(B) op(A)ᵀ) + C`, n = 37 and
+/// was: `C = ½ (op(A) op(B)ᵀ + op(B) op(A)ᵀ) + C`, n = 37 and
 /// k = 11, A and B stored inside wider buffers at leading dimensions past
 /// their rows, under both operations and in both fills, against the same
 /// update by `gemm(op(A), op(B)ᵀ)` then `gemm(op(B), op(A)ᵀ)` onto the same
@@ -581,7 +581,7 @@ fn syr2k_is_two_gemms_in_its_triangle() {
     }
 }
 
-/// fp64 emulation reaches an `f64` syrk and nothing else (#2225), at the
+/// fp64 emulation reaches an `f64` syrk and nothing else, at the
 /// DF K pass's shape (n = 734 AOs, k = 10 000 occupied-by-aux columns) on
 /// the bound workspace. At 24 mantissa bits a gemm and a gemv are bit for
 /// bit what they were before emulation was turned on, the handle's mode

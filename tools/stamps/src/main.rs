@@ -1,6 +1,7 @@
 //! `tools/stamps` (`free-breakfast-sad-stamps`): compute the SAD atomic
 //! density of every element of the compiled-in basis sets it is asked for,
 //! and write each one as `<data>/sad/<basis>/<Z>.npy`.
+//! `cpp-final:tools/sad/main.cpp`.
 //!
 //! ```text
 //! free-breakfast-sad-stamps <repo>/data (<basis>... | --all)
@@ -37,14 +38,6 @@
 //! thread taking the next element not yet started. Each SCF is serial and
 //! independent of the others, so neither the thread count nor the order
 //! changes a bit of a stamp.
-//!
-//! | C++ (`cpp-final:tools/sad/main.cpp`) | Here |
-//! |---|---|
-//! | `main`, `run` | `main`, `run`; the error printed as `error: <message>`, the exit code [`ErrorKind::exit_code`](fb_core::error_handling::ErrorKind::exit_code)'s |
-//! | `Job` | `Job`, its density and time in a `OnceLock` its thread sets |
-//! | `jobs_for(spec)` | `jobs_for(spec)`, which returns the set's canonical name beside its jobs |
-//! | `compute(jobs)`, a taskflow task per element | `compute(jobs)`, the next element to each free scoped thread |
-//! | `every_set(basis_dir)`, each file's stem | `every_set(basis_dir)`, each document's BSE `name` field: a stem is not always a name `resolve_basis` folds to (`6-31gstar.json` is `6-31G*`) |
 
 #![forbid(unsafe_code)]
 
@@ -133,7 +126,8 @@ fn compute(jobs: &[Job]) {
 }
 
 /// The BSE `name` of every `<data>/basis/*.json` document, in file-name
-/// order: what `--all` regenerates.
+/// order: what `--all` regenerates. A stem is not always a name
+/// `resolve_basis` folds to: `6-31gstar.json` is `6-31G*`.
 fn every_set(basis_dir: &Path) -> Result<Vec<String>> {
     let entries = std::fs::read_dir(basis_dir)
         .map_err(|e| Error::io(format!("cannot list {}: {e}", basis_dir.display())))?;

@@ -8,8 +8,7 @@
 //! and two host contractions ([`dot`], [`dot_rows`]); and the
 //! amplitudes' part itself over them ([`amplitudes_part`]), its batch
 //! ([`Sizing`]), its layout ([`tenants`], [`Tenants`]), its inputs
-//! ([`Inputs`]) and host buffers ([`Buffers`]). Moved from `fb-steps`'
-//! `steps/src/steps/mp2/hessian/{mod,amplitudes}.rs` (#3827); the steps
+//! ([`Inputs`]) and host buffers ([`Buffers`]). The `fb-steps` steps
 //! `mp2_hessian_amplitudes` and `mp2_hessian_response` call them.
 
 #![forbid(unsafe_code)]

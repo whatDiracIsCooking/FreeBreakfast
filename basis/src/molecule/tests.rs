@@ -102,7 +102,7 @@ fn skew_water(at_: &[[f64; 3]]) -> Molecule {
 /// Then the Hessian is symmetric to the bit, and each row sums to zero
 /// to `1e-14` of its largest element.
 ///
-/// It takes its difference every run, by decision (#2506), where the
+/// It takes its difference every run, by decision, where the
 /// rest of the tree's differences are committed references
 /// (`docs/testing.md`, "Finite-difference references are generated, not
 /// recomputed"): its 36 gradients are a closed form over three atoms,

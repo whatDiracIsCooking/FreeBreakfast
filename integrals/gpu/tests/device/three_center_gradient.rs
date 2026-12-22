@@ -3,7 +3,7 @@
 //! symmetry to hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT, and on a skew ZnH2
 //! in cc-pVTZ / cc-pVTZ-acCD-6-6, whose ladder holds every class the
 //! kernels have, the f classes and Zn's g orbital and l = 7, 8 aux ones
-//! (it replaces the cc-pVTZ water, #2385), at a fixed random `Γ`,
+//! at a fixed random `Γ`,
 //! spherical on all three indices.
 //!
 //! The finite-difference references are committed (`docs/testing.md`,
@@ -21,7 +21,7 @@
 //!   O(1) entries has a far larger one in cc-pVTZ, about 500, so the bar
 //!   holds the fourth-order difference, whose truncation `h⁴ f⁽⁵⁾ / 30` is
 //!   far below it, as is its rounding, about `ε |f| / h`, and the analytic
-//!   side's. Taken at #2385: 6.3e-9 (water), 6.2e-9 (ZnH2).
+//!   side's. Measured: 6.3e-9 (water), 6.2e-9 (ZnH2).
 //! - Its sum over the atoms, per axis. No centre of (mn|P) is inferred
 //!   from the others (`docs/gradient.md`, "Which centre is derived"), so the
 //!   sum is zero only to the kernel's error in each integral and the

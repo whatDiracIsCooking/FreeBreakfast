@@ -186,7 +186,7 @@ fn unresolved(config: &toml::Table, file: &str, crates: &Crates) -> Vec<String> 
 }
 
 /// Clippy drops a `disallowed-*` entry whose path names nothing, silently:
-/// a crate renamed under a ban switches it off with no warning (#1964).
+/// a crate renamed under a ban switches it off with no warning.
 #[test]
 #[cfg_attr(
     miri,

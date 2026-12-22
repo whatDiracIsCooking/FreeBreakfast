@@ -88,7 +88,7 @@
 //!   1`, so the two-sided products reduce to the DF-RHF ones the
 //!   reference holds; and one column a batch and two logical GPUs against
 //!   one walk on one, within 1e-10 of each term's largest element.
-//! - **No Coulomb pair** (#2937). The explicit pass, split, with the
+//! - **No Coulomb pair**. The explicit pass, split, with the
 //!   gradient's term beside it, with an empty list of pairs against the
 //!   same pass with one all-zero pair, within 1e-11 of the largest
 //!   element: the two differ only by adding zeros and by the order of the
@@ -2081,8 +2081,8 @@ fn rotation(o: usize) -> Vec<f64> {
 ///   pass give the plain run's Gram matrices within 1e-10 of each term's
 ///   largest element: exchange's sum over the pairs and Coulomb's t are
 ///   invariant under U, so only the order of the sums moves them.
-/// - **Local, distant pairs dropped** (U = 1, τ = 3.2e-6, the count's,
-///   #2701): fewer pairs than `n_occ²`, and each element within the bar of
+/// - **Local, distant pairs dropped** (U = 1, τ = 3.2e-6, the count's):
+///   fewer pairs than `n_occ²`, and each element within the bar of
 ///   `docs/hessian.md`, "The bars", 1e-6 hartree/bohr², the first-order
 ///   estimate the count fixed.
 /// - **The same batches shuffled** (U the permutation that interleaves

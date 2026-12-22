@@ -7,17 +7,6 @@
 //! way, so it is the same double bitwise; the masses are PySCF's, not the
 //! C++ tree's, and the tests spot-check them.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `kBohrPerAngstrom<double>` | [`BOHR_PER_ANGSTROM`] |
-//! | `kBohrPerAngstrom<T>` for another `T` | not ported yet: only `double` is named |
-//! | `kAngstromPerBohr`, the other physical constants, `kPi`, `kSqrt2`, `kInvSqrt2`, the SI prefixes | not ported yet: nothing above names them |
-//! | `kElectronMassesPerDalton`, `kWavenumbersPerHartree` (`cpp-final:src/geometry/frequencies.cpp`) | [`ELECTRON_MASSES_PER_DALTON`], [`WAVENUMBERS_PER_HARTREE`] |
-//! | `kAverageMasses` (`cpp-final:src/geometry/masses.cppm`), the isotope-averaged weights | [`ISOTOPE_MASSES`], the most abundant isotope's instead (`docs/hessian.md`, "Frequencies") |
-//! | none: the C++ tree reported no energy in eV | [`EV_PER_HARTREE`], first named by the `eom` step's excitation energies |
-//! | `kOne`, `kZero` | nothing: they exist for BLAS's by-address scalars, and Rust passes the scalars of `fb_core_gpu::device::GpuResources`' BLAS calls by value |
-//! | `kTwo` ... `kNegHalf`, `kImaginaryUnit` | not ported yet: they exist for BLAS's by-address scalars |
-//!
 //! **A constant is an `f64`, not a template.** The C++ variable templates
 //! give each constant every precision through one `static_cast`; a Rust
 //! `const` has one type, and an `f32` one is added beside it when a caller

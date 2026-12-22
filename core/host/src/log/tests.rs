@@ -83,7 +83,7 @@ impl Write for Chunks {
 /// Catches a line written in pieces, which a buffer that fills between
 /// them flushes split: the stamp of gly10's `scf: converged in` on one
 /// line of the binary's stdout and its message after the binary's own
-/// lines (#2510). Through a small buffer, every write it passes on ends
+/// lines. Through a small buffer, every write it passes on ends
 /// at a line's end, the lines of every length about its capacity.
 #[test]
 fn a_full_buffer_flushes_between_lines_never_inside_one() {
@@ -114,8 +114,8 @@ fn a_full_buffer_flushes_between_lines_never_inside_one() {
 }
 
 /// Catches a line at info or above left in the buffer, which a run killed
-/// by a signal or an abort loses since neither runs the exit handler
-/// (#4100), and a debug or trace line flushed, which is a flush per inner
+/// by a signal or an abort loses since neither runs the exit handler,
+/// and a debug or trace line flushed, which is a flush per inner
 /// loop's line: through a buffer far larger than any line, each level's
 /// line reaches the sink with no `flush` exactly when it is info or above.
 #[test]

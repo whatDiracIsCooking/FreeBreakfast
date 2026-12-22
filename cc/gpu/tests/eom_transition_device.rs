@@ -20,7 +20,7 @@
 //! add their own ε each; ten of that and margin. r0 against the host's
 //! `η·R / ω`, two sums of at most `o² v²` products: 1e-13 relative.
 //!
-//! **Against the dense script** (moved from `fb-steps`, #3607):
+//! **Against the dense script**:
 //! `fb_cc::eom::transition`'s densities on a card (tier 4,
 //! `docs/eom_ccsd.md`, "The transition densities", "The bars"): the
 //! frozen-core water of `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`),

@@ -94,7 +94,7 @@ pub const FB_CONVENTIONAL_TASK_FIELDS: i32 = 2;
 /// pairs are split into sub-pairs until its tasks' work (bra records times
 /// ket records) is about this many sub-tasks' worth, and a split adds at
 /// most this many sub-tasks to it (docs/gpu_layer.md, "Deep
-/// contractions"). Measured on the RTX 3080, ZnH2 in cc-pVDZ (#2538): its
+/// contractions"). Measured on the RTX 3080, ZnH2 in cc-pVDZ: its
 /// Coulomb pass 34.6 s whole, 3.7 s at 10,000, 3.2 s at 30,000 and 3.1 s
 /// at 100,000; each sub-task the bound adds is staged in pinned memory
 /// beside every launch of a batch, so the bound is the knee.
@@ -293,7 +293,7 @@ unsafe extern "C" {
     /// Writes class (bra->la, bra->lb | ket->la, ket->lb) of the packed ERI,
     /// every index a real solid harmonic, into the row batch
     /// [row0, row0 + n_row) of eri, n_row x n_col doubles, on stream: the
-    /// generated seri<la, lb, lc, ld> (FelizJueves#768, #770), each task's
+    /// generated seri<la, lb, lc, ld>, each task's
     /// elements whose row is in the batch, the rest skipped.
     ///
     /// The bra and ket records are bra's and ket's, read in place: each one's
@@ -331,7 +331,7 @@ unsafe extern "C" {
     pub fn fb_conventional_eri_class(stream: wwr_stream, bra: *const fb_primitive_pair_class_view, ket: *const fb_primitive_pair_class_view, n_bpair: i32, bra_pairs: *const i32, n_kpair: i32, ket_pairs: *const i32, n_task: i32, tasks: *const i32, n_ao: i32, pidx: *const i32, row0: i32, n_row: i32, n_col: i32, eri: *mut f64) -> fb_launch_status;
     /// One scatter pass of class (bra->la, bra->lb | ket->la, ket->lb) into the
     /// row batch [row0, row0 + n_row) of eri, n_row x n_col doubles, on stream:
-    /// the generated sxeri<la, lb, lc, ld> (FelizJueves#772). Each task's whole
+    /// the generated sxeri<la, lb, lc, ld>. Each task's whole
     /// shell-quartet block is evaluated, every index a real solid harmonic, and
     /// its element (a, b, c, d) goes to the target ((m n), (l s)) its roles
     /// name, at (max, min) of (pidx(m, n), pidx(l, s)), when m >= n, l >= s,
@@ -523,7 +523,7 @@ unsafe extern "C" {
     /// Writes class (cls->la, cls->lb, lp) of the (mu nu|Q) into the packed eri3,
     /// all three indices real solid harmonics, n_col spherical bra columns of
     /// n_aux doubles, n_aux the aux basis's spherical functions, on stream: the
-    /// generated ssperi3<la, lb, lp> (FelizJueves#745), one thread per cell, each
+    /// generated ssperi3<la, lb, lp>, one thread per cell, each
     /// cell's whole block of (2 la + 1)(2 lb + 1)(2 lp + 1) elements at its
     /// destination, element (mu, nu, q) at dst + n_aux (mu (2 lb + 1) + nu) + q,
     /// mu the bra shell's solid harmonic, nu the ket's and q the aux shell's,

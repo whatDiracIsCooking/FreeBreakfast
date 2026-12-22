@@ -57,7 +57,7 @@
 //! another run of atoms, which differ by the order of the kernels' atomic
 //! adds alone.
 //!
-//! **The shared launches** (#2840). Without the cross terms the call's
+//! **The shared launches**. Without the cross terms the call's
 //! explicit passes share `ssd2eri3`'s several-density launches, up to
 //! `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES` coordinates a launch (the
 //! water's nine in a launch of six and one of three): the three-center

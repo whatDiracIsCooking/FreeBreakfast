@@ -1,7 +1,7 @@
 //! `fb_recipes::davidson` on GPU 0 (tier 4) when an indefinite
 //! preconditioner maps a residual into the subspace: the residual extends
 //! it in the correction's place, and the solve converges where it once
-//! stopped as stagnated (#3201, the CASSCF's TRAH, whose `1 / diag(H)` is
+//! stopped as stagnated (the CASSCF's TRAH, whose `1 / diag(H)` is
 //! indefinite at negative curvature). In a step of its own, since the
 //! Davidson runs on a step's guards.
 //!

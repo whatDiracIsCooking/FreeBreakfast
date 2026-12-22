@@ -6,10 +6,9 @@
 //! `ccsd` runs it), its MP2 and CCSD
 //! correlation energies and the total against PySCF's `cc.rccsd.RCCSD`
 //! over the SCF's own fit, `tests/data/ccsd.json` (`ccsd_reference.py`);
-//! and the iteration's refusal at `max_iterations`. Moved from `fb-steps`'
-//! `tests/device/ccsd_device.rs` (#3645), each case under its name there;
-//! the all-electron water's chain run, carbon monoxide's cc-pVTZ case and
-//! the placements stay there. Each runs at the `ccsd` step's widest
+//! and the iteration's refusal at `max_iterations`. `fb-steps`'
+//! `tests/device/ccsd_device.rs` keeps the all-electron water's chain run,
+//! carbon monoxide's cc-pVTZ case and the placements. Each runs at the `ccsd` step's widest
 //! default cut, `energy_tolerance` 1e-11 and `amplitude_tolerance` 1e-9.
 //!
 //! **The bar, by analysis, one run: 1e-9 Eh** on the MP2 and CCSD

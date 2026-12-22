@@ -1,5 +1,5 @@
 //! `cpp-final:test/sad/sad_host.cpp`, tier 3: the cases of its serial form
-//! that the mutant round keeps (#2309), each named after its case, plus the refusals the C++ leaves untested and a
+//! that the mutant round keeps, each named after its case, plus the refusals the C++ leaves untested and a
 //! lookup standing in for an SCF that would fail.
 //!
 //! The PySCF reference is `tests/data/atomic_scf.json` (its README there has

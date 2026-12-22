@@ -31,7 +31,7 @@
 //! X by one gemm a coordinate on gpu0, and `Σ W^z d²(P|Q)` by
 //! [`metric_second_into`] over the run's weights, one walk each kind, into
 //! slice z. The call's cross terms, the Hessian's cross terms
-//! differentiated at fixed integrals, are not E1's fit terms (#2824) and
+//! differentiated at fixed integrals, are not E1's fit terms and
 //! are not asked.
 //!
 //! **E1's fit terms** are formed a pair (c, y) of first orders at a time

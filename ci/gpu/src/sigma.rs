@@ -582,8 +582,8 @@ impl Sigma<'_> {
     /// each `c_I` by, `(e_core − shifts[j]) c_I`, so a shift near H's
     /// eigenvalues takes the constant out before the product rounds. `H
     /// X − E X` from [`Sigma::apply`] then a gemm rounds at about ε |E|
-    /// ‖X‖, the total energy's size, past the difference's own (#4286:
-    /// 3e-11 at E ≈ −113 hartree on a vector of norm 1.3e3).
+    /// ‖X‖, the total energy's size, past the difference's own
+    /// (3e-11 at E ≈ −113 hartree on a vector of norm 1.3e3).
     /// Its scratch is [`Sigma::apply`]'s.
     ///
     /// # Errors

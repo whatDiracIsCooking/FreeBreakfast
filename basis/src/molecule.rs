@@ -7,19 +7,6 @@
 //! a nucleus named by its element (Z). In Hartree atomic units the Coulomb
 //! prefactor is exactly 1, so the repulsion is a bare `Σ Z_A Z_B / R_AB`.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `distance` | [`distance`] |
-//! | `nuclear_charge` | [`nuclear_charge`] |
-//! | `Molecule(res, atoms, charge = 0, multiplicity = 1)` | [`Molecule::new`]`(atoms, charge, multiplicity)`, aborting on the same inputs |
-//! | `atoms`, `natoms`, `charge`, `multiplicity`, `total_nuclear_charge`, `electron_count` | the [`Molecule`] methods of those names |
-//! | the masses and positions `cpp-final:src/geometry/frequencies.cpp` gathers | [`Molecule::masses`], the most abundant isotope's, and [`Molecule::positions`], each a `Vec` in the atoms' order |
-//! | `nuclear_repulsion_energy` | [`nuclear_repulsion_energy`] |
-//! | the nuclear repulsion gradient and Hessian | [`nuclear_repulsion_gradient`] and [`nuclear_repulsion_hessian`] |
-//! | the nuclei on the device (`Molecule`'s `upload`, `view`, `device_stream`), `nuclei_view.h`'s `NucleiView` | nothing: the nuclei stay on the host, below |
-//! | `molecule_footprint` | nothing: there is no device copy to count |
-//! | the re-export of `free_breakfast.atom` and `free_breakfast.core.types` | nothing: a dependent names [`atom`] and `fb_core::types` itself |
-//!
 //! **The nuclei stay on the host.** The C++ `Molecule` uploads Z and the
 //! positions at construction, from buffers it allocates itself, so building
 //! one needs a GPU and the type is movable, not copyable. Here a `Molecule`

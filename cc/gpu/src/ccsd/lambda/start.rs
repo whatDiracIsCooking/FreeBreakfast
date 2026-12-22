@@ -2,8 +2,7 @@
 //! iteration): h in the orbitals on gpu0; the dress phase at the
 //! converged `t1` on every GPU, F̃ and `B̃_vv` exchanged on the host; and
 //! on every GPU `(ia|jb)`, the amplitudes, `u` and `λ = t`, Φ on gpu0, and
-//! F̃'s blocks with `F′ = F̃ ∓ Φ` up. Moved from `fb-steps`'
-//! `ccsd/gradient/lambda/start.rs` (#3677).
+//! F̃'s blocks with `F′ = F̃ ∓ Φ` up.
 
 use std::sync::Mutex;
 

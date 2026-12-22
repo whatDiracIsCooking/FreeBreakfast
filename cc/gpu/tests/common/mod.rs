@@ -6,15 +6,14 @@
 //! `fb-steps`' `tests/eom_mo_store_device.rs`), the dress phase's ends at
 //! the JSON's t1 and along a singles vector, the script's h in its
 //! orbitals, the amplitudes' turn's host blocks, and an array's misses
-//! against the JSON's summary of it. Moved from `fb-steps`'
-//! `tests/common/eom.rs` (#3607). And the CCSD iteration's
-//! (`tests/ccsd_device.rs`, #3645): a case of `ccsd.json` and its
+//! against the JSON's summary of it. And the CCSD iteration's
+//! (`tests/ccsd_device.rs`): a case of `ccsd.json` and its
 //! committed MO store, orbital energies and E_scf (`ccsd_store`, the same
 //! generator's rows), and `ccsd`, the iteration over one; the Λ
-//! iteration's (`tests/lambda_device.rs`, #3677): `ccsd_core`, a row's
+//! iteration's (`tests/lambda_device.rs`): `ccsd_core`, a row's
 //! core Hamiltonian and orbitals, `lambda`, the iteration over them, and a
-//! case of `ccsd_gradient.json`; the densities' (#3678): a row's nuclear
-//! repulsion; and the EOM-CCSD solve's (`tests/eom_device.rs`, #3676): a
+//! case of `ccsd_gradient.json`; the densities': a row's nuclear
+//! repulsion; and the EOM-CCSD solve's (`tests/eom_device.rs`): a
 //! case of `eom_ccsd.json`.
 
 #![allow(

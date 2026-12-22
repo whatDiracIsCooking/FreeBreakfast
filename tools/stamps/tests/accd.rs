@@ -11,9 +11,9 @@
 //! 1e-8 of the committed one in the Coulomb norm
 //! (`fb_stamps::accd::coulomb_distance`), `fb-stamps`'
 //! `every_committed_set_is_the_generator_at_its_defaults` bar and by its
-//! analysis (#2140). Not coefficient-wise: the contraction is
+//! analysis. Not coefficient-wise: the contraction is
 //! ill-conditioned, so a coefficient moves by more than its function does
-//! (Na s, 1.1e-7 relative on aarch64, #2373). One run each.
+//! (Na s, 1.1e-7 relative on aarch64). One run each.
 //!
 //! Each case's directory is its own, under cargo's `CARGO_TARGET_TMPDIR`.
 

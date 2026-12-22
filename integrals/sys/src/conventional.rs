@@ -1,8 +1,8 @@
 //! The conventional ERI on the step layer: one class of the full
 //! four-index `(mn|ls)`, spherical on all four indices, into a row batch
 //! of the packed lower triangle, through FelizJueves's `seri<la, lb, lc,
-//! ld>` (#768, #770), and one class of a scatter pass of `G` or `X` into
-//! one, through its `sxeri<la, lb, lc, ld>` (#772), over
+//! ld>`, and one class of a scatter pass of `G` or `X` into
+//! one, through its `sxeri<la, lb, lc, ld>`, over
 //! `fb_core_gpu::device`'s stream and slices (`docs/conventional_eri.md`,
 //! "The packing", "The layout", "The build").
 //!

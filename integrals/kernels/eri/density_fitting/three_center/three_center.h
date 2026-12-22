@@ -56,7 +56,7 @@ extern "C" {
 /// Writes class (cls->la, cls->lb, lp) of the (mu nu|Q) into the packed eri3,
 /// all three indices real solid harmonics, n_col spherical bra columns of
 /// n_aux doubles, n_aux the aux basis's spherical functions, on stream: the
-/// generated ssperi3<la, lb, lp> (FelizJueves#745), one thread per cell, each
+/// generated ssperi3<la, lb, lp>, one thread per cell, each
 /// cell's whole block of (2 la + 1)(2 lb + 1)(2 lp + 1) elements at its
 /// destination, element (mu, nu, q) at dst + n_aux (mu (2 lb + 1) + nu) + q,
 /// mu the bra shell's solid harmonic, nu the ket's and q the aux shell's,

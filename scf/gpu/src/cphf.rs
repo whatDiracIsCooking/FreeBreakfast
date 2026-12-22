@@ -48,7 +48,7 @@ use fb_recipes::pcg::{FlexibleCounts, Pcg, Solver};
 use crate::{GPU0, OrbitalHessian, gaps};
 
 /// The inner solve's stop in [`System::solve_inner_outer`], a fraction of
-/// each column's outer residual norm: #3190's prototype's
+/// each column's outer residual norm: the inner-outer prototype's
 /// (`experimental/optimize_nuclear_hessian/README.md`, "Inner-outer"),
 /// where 17 inner sweeps over three outer ones reached 1e-6 on gly5.
 const INNER_STOP: f64 = 1e-2;
@@ -389,7 +389,7 @@ impl System<'_> {
     /// store and its localization, its two-electron part `f32` (the
     /// inner's products are counted as fp32). Both levels take the
     /// diagonal's floored inverse; the inner solves each column to 1e-2 of
-    /// its outer residual's norm (#3190's prototype), at most
+    /// its outer residual's norm (the inner-outer prototype's), at most
     /// `max_iterations` sweeps a call, and the outer to `tolerance`, within
     /// `max_iterations` sweeps. The true residuals `‖M x − b‖` by the exact
     /// product land in `residuals`, one a column, and both levels' sweeps

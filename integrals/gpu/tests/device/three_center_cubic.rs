@@ -6,7 +6,7 @@
 //! through i and its hydrogens d and g, so its cells reach the f classes,
 //! and a skew ZnH2, whose zinc carries g orbital shells and aux shells
 //! through l = 8, so its cells reach every class the kernels have,
-//! `la ≤ lb ≤ 4` against `lP ≤ 8`, 135 of them (#2803).
+//! `la ≤ lb ≤ 4` against `lP ≤ 8`, 135 of them.
 //!
 //! **Against a central difference** of the Hessian `three_center_hessian_class`
 //! leaves at the same `Γ`, along two seeded unit directions `v` of all the
@@ -34,12 +34,12 @@
 //! `ε_T = ε √N κ t_T` on a tensor element. `t` is a centres' term, not an
 //! element: the kernels add each centre's component of a cell atomically,
 //! and where an element's indices share an atom translational invariance
-//! cancels those components down to it only after they are added (#2835).
+//! cancels those components down to it only after they are added.
 //! `κ` is the largest `κ_la κ_lb κ_lP` over every triple of atoms, each
 //! atom at its highest orbital and aux momentum, a triple all on one atom
 //! among them: a displacement moves no such triple, but its cells are
-//! launched and their components added and rounded all the same (#2835;
-//! before it, `κ` left them out). The water's is O f, O f and O i, 462;
+//! launched and their components added and rounded all the same.
+//! The water's is O f, O f and O i, 462;
 //! the ZnH2's Zn g, Zn g and Zn l = 8, printed. The two-centre form adds no source: its 109 aux-slot
 //! components are sums of the 56 it contracts, a few roundings of the
 //! terms `t` already bounds.
@@ -84,22 +84,15 @@
 //! rounding more: four. Both are printed in units of `ε √n_add t_T` and
 //! of max |T|. Neither checks the aux centre, which the two-centre form
 //! infers (`docs/cubic.md`, "Translational invariance"); the difference
-//! does. Before #3000 the count was the launches' `n_cell` cells, which
-//! an element on one atom outruns, and the water held too 1e-12 and 1e-10
-//! of max |T|, bars from no analysis: a run's atomics took its asymmetry
-//! to 7.6e-11, 1.0e-12 of max |T| (75.5), 0.31 `ε √n_add t_T` on the
-//! water's `n_add` of 2,411,623 adds against its 191,138 cells.
+//! does.
 //!
-//! Taken at #2798 on the RTX 3080, the 165-component form on the water:
-//! `T v` within 4.4e-8 of the difference against a bar of 2.8e-5, the
-//! tensor 6.3 s against the Hessian's 1.6 s in release. Taken at #2803,
-//! the two-centre form: the water within 4.1e-8 of a bar of 2.8e-5, its
+//! Taken on the RTX 3080: the water within 4.1e-8 of a bar of 2.8e-5, its
 //! asymmetry 0.26 and its sums 0.78 `ε √n_cell t_T` (2.4e-13 and 7.1e-13
 //! of max |T|, 75.5), the tensor 3.5 s against the Hessian's 1.4 s; the
 //! ZnH2 (`κ` 1,666, `√N` 2,503, `t_T` 1.6e5 against max |T| 20) within
 //! 2.4e-7 of a bar of 1.8e-2, its asymmetry 0.04 and its sums 0.20
 //! `ε √n_cell t_T`, the tensor 251 s against the Hessian's 74 s, and
-//! the reference's four Hessians a direction about 300 s. At #2850, `κ`
+//! the reference's four Hessians a direction about 300 s. With `κ`
 //! over every triple, on the RTX 3080 (debug): the water within 4.1e-8 of
 //! a bar of 6.2e-5 (`κ` 462); the ZnH2 within 2.4e-7 of 7.2e-2 (`κ`
 //! 6,629, Zn g, Zn g and Zn l = 8). The water is the

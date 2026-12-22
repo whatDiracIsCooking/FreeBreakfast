@@ -181,14 +181,14 @@ const TAG: &str = "cpp-final:";
 /// gradient case reads beside them; the NEVPT2 Hessian's semi-numerical
 /// ladders, differences of re-converged gradients; and the QD-NEVPT2
 /// coupling's differences of re-converged overlaps and H_eff, with the
-/// brute-force PT2 transition densities beside them (#3309). No test case
+/// brute-force PT2 transition densities beside them. No test case
 /// writes them, so the scan above does not see them; this list does. The
 /// data README beside them names each generator, and a pytest guard holds
 /// each file to its schema and its pinned bytes. A generator ported into the tree since writes a
-/// file of its own beside them, listed with the port's path (#3531), and
+/// file of its own beside them, listed with the port's path, and
 /// so does a whole-calculation generator new to the tree whose references
 /// are no test's `_fd.json` (the dynamically weighted NEVPT2 Hessian's,
-/// #3343, and the doublet's, #4157).
+/// and the doublet's).
 const CARRIED: [(&str, &str); 46] = [
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
@@ -653,7 +653,7 @@ fn a_difference_outside_its_generator_fails() {
 /// `name:line`: a string literal naming `nvidia-smi` or `rocm-smi`. A
 /// reference's `card` is the runtime's name of the card the run used
 /// (`fb_core_gpu::device::name`), never the first vendor tool to answer,
-/// which on a host with both vendors' cards names the other one (#3982).
+/// which on a host with both vendors' cards names the other one.
 fn vendor_tools(name: &str, text: &str) -> Vec<String> {
     let needles = ["nvidia", "rocm"].map(|vendor| format!("\"{vendor}-smi\""));
     text.lines()

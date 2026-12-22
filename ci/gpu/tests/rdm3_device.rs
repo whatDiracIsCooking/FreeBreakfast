@@ -515,7 +515,7 @@ fn of_parity(m: usize, sign: f64, state: &mut u64) -> Vec<f64> {
     c
 }
 
-/// Over the spin-swap triangle (#4234): at CAS(6,6), 20 strings a spin, 400
+/// Over the spin-swap triangle: at CAS(6,6), 20 strings a spin, 400
 /// determinants and a triangle of 210, on random unit vectors of each
 /// parity and random symmetric `(tu|vw)`, [`rdm3`] and [`trans_rdm3`]
 /// declared even or odd against the same calls declared with no parity,

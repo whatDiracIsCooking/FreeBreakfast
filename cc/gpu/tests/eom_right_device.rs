@@ -25,7 +25,7 @@
 //! sums in other gemm shapes: 1e-12. Φᴿ against Φ, the same two sums in
 //! another split: 1e-13.
 //!
-//! **Against the dense script** (moved from `fb-steps`, #3607):
+//! **Against the dense script**:
 //! `fb_cc::eom::right`'s right phase on a card (tier 4,
 //! `docs/eom_ccsd.md`, "The bars"): the frozen-core water of
 //! `tests/data/eom_ccsd_terms.json` (`eom_ccsd_dense.py`), the right sigma's

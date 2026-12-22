@@ -288,7 +288,7 @@ impl GpuResources {
     /// gemm, since the library emulates no syrk, with emulation switched
     /// on around that one call alone: the handle's math mode otherwise
     /// stays native, because the library's emulated mode also reaches its
-    /// memory-bound `Dgemv`, which then runs ~100× slower (#2225). Every
+    /// memory-bound `Dgemv`, which then runs ~100× slower. Every
     /// other routine, and every `f32` one, stays native. Returns whether
     /// the products are emulated: never at 0, nor on a backend with no
     /// emulation (HIP).

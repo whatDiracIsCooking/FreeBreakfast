@@ -7,13 +7,6 @@
 //! the one physical assumption here. XYZ carries no charge or spin, so the
 //! caller supplies both.
 //!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `parse_xyz(res, text, charge = 0, multiplicity = 1)` | [`parse_xyz`]`(text, charge, multiplicity)` |
-//! | `read_xyz(res, path, charge = 0, multiplicity = 1)` | [`read_xyz`]`(path, charge, multiplicity)` |
-//! | the `DeviceResources` both take | nothing: an `fb_basis::molecule::Molecule` is host data |
-//! | `io/base`'s `read_file`, which `read_xyz` reads through | [`std::fs::read_to_string`], its failure an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io) error |
-//!
 //! Every refusal is an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io)
 //! error, as in the C++: fewer than two lines, a count that is not a
 //! positive integer, an atom line short of four fields, an unknown symbol, a

@@ -10,7 +10,7 @@
 //! the two occupied indices), each entry in ±½, the store c against `L = R
 //! = C` at s = −1, and the pair `(d, D)`, `d = 2 Σ_i c_ii`, `D = 2 C Cᵀ`.
 //! The pass is linear in Γ, so any Γ of the pass's form checks it the same;
-//! the SCF's is the step's (#2804).
+//! the SCF's is the step's.
 //!
 //! **Why c is not fitted.** Fitted pairs, `c = L⁻ᵀ (C|B|C)` by
 //! `EriManager::transform` and `EriManager::fit`, are formed again by every
@@ -24,10 +24,7 @@
 //! and translational invariance cancels its centres' terms as it cancels
 //! Γ's. κ(M) is 2.4e6 on the water and 2.1e8 on ZnH2, so that term is
 //! 5e-6 and 4e-3, five to seven orders over every other term here, and a
-//! bar holding it would hold nothing. #2802's floor, `2 ε √N κ t` at κ of
-//! about 100, covered it as measured (the water's guard moved 6.8e-12 on
-//! the gfx1200 against a reference taken on the RTX 3080) but not by
-//! derivation (#2842). Seeded pairs are the same doubles in the generator
+//! bar holding it would hold nothing. Seeded pairs are the same doubles in the generator
 //! and in every check, so the term is zero by construction, and no floor
 //! is kept for it. The fit is held by its own tests.
 //!
@@ -44,17 +41,16 @@
 //!   atomically: the bra's, the ket's, and the aux centre's, which is
 //!   minus the other two. So where two or three of an element's indices
 //!   are on one atom, its adds carry the centres' terms, and translational
-//!   invariance cancels them down to the element. #2802's analysis read t
-//!   off the elements and left this out (#2835).
+//!   invariance cancels them down to the element.
 //!   - In ZnH2's Zn–Zn–Zn block the cubic's centres' terms reach 2.1e5
 //!     against elements of up to 254, and the Hessian's reach 6.5e4
-//!     against 160 (6.4e5 and 1.8e5 at #2835's fitted Γ).
+//!     against 160 (6.4e5 and 1.8e5 at a fitted Γ).
 //!   - t_e is read off one launch per class and aux momentum that sends
 //!     each centre's terms to an atom of its own (`common::centres`), as
 //!     `fb-integrals`' `three_center_cubic.rs` reads its `t_T`. The launch
 //!     runs at the pass's Γ, formed on the host from the same `(c, C, d,
 //!     D)` (`common::centres::gamma`). On ZnH2 its tensor summed over the centres matched
-//!     the manager's to 2.5e-8 of 127 (#2835).
+//!     the manager's to 2.5e-8 of 127.
 //! - **κ_e is taken over the triples of atoms that hold every atom of the
 //!   element's indices.** Those are the only cells that add into it, and
 //!   a triple all on one atom is among them: a displacement moves no such
@@ -73,10 +69,6 @@
 //!   made with the split pass's scratch, so a call made twice with one
 //!   scratch is held too.
 //! - **Symmetry**: the tensor under every permutation of its indices.
-//!
-//! #2835 held these to the larger of that bar and #2802's `2 ε √N κ t`,
-//! at the parts' t, as the only cover of the fit's term. With the fit out,
-//! that floor covers no term, and it is gone.
 //!
 //! **The difference.** The tensor's slice z is the derivative along
 //! coordinate z of `EriManager::hessian`'s explicit pass at the **same**
@@ -104,7 +96,7 @@
 //! Where the Hessian's two indices are both on Zn, its centres' terms make
 //! `ε_f / h` the largest term by far: a bar of up to 9.5e-2 against
 //! elements of up to 144, a check of about a part in a thousand there.
-//! #2802 held every element at the parts' t and missed it. Every other
+//! Every other
 //! element is held at its own bar, at most 6.4e-5 on ZnH2 and 1.4e-6 on
 //! the water. The check names how many elements lie over ten times their
 //! bar, every one of the 81 on both molecules, and fails if none does. A larger h would trade that

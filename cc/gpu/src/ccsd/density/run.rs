@@ -3,8 +3,7 @@
 //! Z-vector"): h in the orbitals on gpu0, the dress phase, the density
 //! phase's three families on every GPU ([`densities`]), and on the host
 //! the right-hand side's three-index part, x and the asymmetries
-//! ([`finish`]). Moved from `fb-steps`' `ccsd/gradient/density/run.rs`
-//! (#3678).
+//! ([`finish`]).
 
 use std::sync::Mutex;
 

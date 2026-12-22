@@ -8,7 +8,7 @@
 //! store's blocks, and [`relaxed_mo`] D_rel.
 //!
 //! And ℓ's assembly around the frozen-active block's J/K pass, which the
-//! caller runs through the CPHF's system (#3679): [`frozen_left`], the
+//! caller runs through the CPHF's system: [`frozen_left`], the
 //! pass's left factor `C_frz x` against C_occ, and [`frozen_rhs`], ℓ's
 //! two-electron part `−2 C_virᵀ G(D^x) C_occ` added to the right-hand
 //! side ℓ³ from `G(D^x)`; and [`occupied_scaled`], `C_occ diag(ε_occ)`,

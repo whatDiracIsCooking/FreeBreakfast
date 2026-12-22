@@ -7,7 +7,7 @@
 //!
 //! Each aux atom's block, added into a zeroed buffer by its cells, cut
 //! into sub-cells toward the launcher's target as the steps cut them
-//! (`common/cut.rs`; the kernel adds, #2535, so a cell's sub-cells sum to
+//! (`common/cut.rs`; the kernel adds, so a cell's sub-cells sum to
 //! it; a slot no cell writes stays zero and moves its component by the
 //! slot's size), is
 //! contracted on the host with a fixed random
@@ -606,7 +606,7 @@ fn assembled_blocks_match_the_contracted_gradient_at_g_and_l_8() {
     check(&zinc_hydride(), ("cc-pvtz", "cc-pvtz-accd-6-6"));
 }
 
-/// The row window (#2705): the oxygen's aux block on each orbital atom's
+/// The row window: the oxygen's aux block on each orbital atom's
 /// rows, the rest of the buffer zero, is the whole block's rows bit for
 /// bit. The oxygen's aux shells hold every momentum the hydrogens' do, and
 /// a window is of orbital rows, the same for any aux atom's block, so one

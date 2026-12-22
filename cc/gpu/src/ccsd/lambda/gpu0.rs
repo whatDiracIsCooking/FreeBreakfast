@@ -1,8 +1,7 @@
 //! The Λ turn's end on gpu0 (`docs/ccsd_gradient.md`, "Λ"): g summed
 //! from every GPU's results, as the CCSD turn's Ω is
 //! (`crate::ccsd::iteration`'s `sum_on_gpu0`); the update, DIIS and λ
-//! read back; and the stopping rule's measure of the update. Moved from
-//! `fb-steps`' `ccsd/gradient/lambda/gpu0.rs` (#3677).
+//! read back; and the stopping rule's measure of the update.
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::PinnedScratch;

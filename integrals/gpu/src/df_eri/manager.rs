@@ -1235,24 +1235,13 @@ impl EriManager {
     /// copy of a batch takes longer than its contraction. The copy is one
     /// `memcpy` on the GPU's one host thread, about 14 to 16 GB/s, against
     /// the 25 GB/s a pinned upload reaches; it binds a pass whose device
-    /// work moves its streamed bytes faster than that (#1999). Measured on
-    /// an RTX A6000 (CUDA, cc-pVDZ over cc-pVDZ-JKFIT, `[eri] mem_per_gpu`
-    /// at 2 GiB, a host load of 4 to 11 on 28 cores), a pass's host
-    /// thread:
-    ///
-    /// | Pass | Streamed | Loop | Host copy | Waiting on the device |
-    /// |---|---|---|---|---|
-    /// | gly10, fp64, one GPU | 6.7 GB | 1.92 s | 0.43 s | 1.46 s |
-    /// | gly10, fp32, one GPU | 3.6 GB | 0.24 s | 0.22 s | 0.004 s |
-    /// | gly10, fp32, two GPUs, each | 1.6 GB | 0.13 s | 0.11 s | 0.005 s |
-    /// | gly20, fp32, one GPU | 29 GB | 1.96 s | 1.87 s | 0.009 s |
-    ///
-    /// An fp64 pass on a card with slow fp64 is the device's, and its copy
-    /// hides under the contractions; an fp32 pass is the copy's, gly10's
-    /// SCF turn 0.29 s streamed against 0.19 s with every row resident,
-    /// and so is an fp64 pass on a card with fast fp64 at these sizes.
+    /// work moves its streamed bytes faster than that. An fp64 pass on a
+    /// card with slow fp64 is the device's, and its copy hides under the
+    /// contractions; an fp32 pass is the copy's, and so is an fp64 pass on
+    /// a card with fast fp64 at the sizes measured (`docs/measured/df_rhf.md`,
+    /// "The host copy of a streamed pass").
     /// Page-locking the streamed rows of B in place and uploading from
-    /// them would take the copy off the host thread (#3051).
+    /// them would take the copy off the host thread.
     ///
     /// **A batch of resident rows** ([`Self::resident_rows`], the first of
     /// the share) makes neither move 1 nor the upload: its gather reads the rows where they lie on the GPU, into
@@ -1307,7 +1296,7 @@ impl EriManager {
     /// and, in a pass with no [`Density::Occupied`], every symmetric term
     /// (J, and K from D) at half its weight, so that once the batches are
     /// done each sum plus its transpose is the sum asked for: `Y Xᵀ + X
-    /// Yᵀ` for one gemm, not two (#2665).
+    /// Yᵀ` for one gemm, not two.
     ///
     /// From [`Density::Dense`]:
     ///

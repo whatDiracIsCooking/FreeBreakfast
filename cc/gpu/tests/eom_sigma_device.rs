@@ -9,8 +9,7 @@
 //! sigma's least, every phase streamed and dealt by task. Each run is a bus of its
 //! own, two probe steps on every GPU: the turn's σ
 //! (`fb_cc::eom::solve::Sigma`), and the CCSD iteration's own residual
-//! turn at `t ± h R`. Moved from `fb-steps`' `eom/right/tests.rs` with the
-//! turn (#3676).
+//! turn at `t ± h R`.
 //!
 //! **The central difference, 1e-7 relative.** `[Ω(t + hR) − Ω(t − hR)] /
 //! 2h` at h = 1e-4 is σ to the truncation `h²`, ~1e-8 of Ω's third

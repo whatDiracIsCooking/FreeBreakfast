@@ -70,33 +70,13 @@
 //! here runs in the C++ order, every expression groups as the C++ one does,
 //! and `pow`, `sqrt` and `hypot` are the C library's, except the Fock
 //! build, which is one unit-stride pass over `(ij|kl) − ½(ik|jl)` rather
-//! than the C++ strided sums (#2137). So the stamps agree with the C++
+//! than the C++ strided sums. So the stamps agree with the C++
 //! generator's to roundoff, not to the bit, and `data/sad/` is checked at
 //! the SCF's stopping tolerance. Two places cannot promise the C++ order by
 //! construction and say so: the eigenvalue sort's ties
 //! (`atomic_scf::eigen`), and floating-point contraction, which neither tree
 //! asks for and which the C++ build gets only on a target with FMA when the
 //! compiler contracts (Rust never contracts).
-//!
-//! | C++ (`free_breakfast`) | Here |
-//! |---|---|
-//! | `SadStampLookup`, a function pointer | [`SadStampLookup`], a `fn` pointer; `Option` for the C++ `nullptr` |
-//! | `sad_density(basis, atoms, baked = nullptr)` | [`sad_density`], `baked` always given |
-//! | `sad_density(flow, basis, atoms, out, baked)`, the task form | not here: the guess step calls [`sad_density_into`] |
-//! | `sad.cpp`: `AtomicDensityStamp`, `StampSites`, `distinct_stamps`, `stamp_density`, `place`, `same_shells`, `stamp_and_place` | the private items of those names here; `stamp_density` takes the basis's name, the one thing of the basis it reads |
-//! | `:aufbau`: `SubshellFill`, `kAufbauOrder`, `subshell_occupation` | `aufbau`'s `SubshellFill`, `AUFBAU_ORDER`, `subshell_occupation` |
-//! | `:hermite`: `one_center_hermite`, `one_center_hermite_coulomb` | `atomic_scf::hermite`'s functions of those names |
-//! | `:one_electron`: `one_center_pair_loop`, `one_center_overlap_1d`, `one_center_overlap`, `one_center_kinetic`, `one_center_nuclear` | `atomic_scf::one_electron`'s functions of those names; the loop takes a closure for the template's functor |
-//! | `:eri`: `one_center_eri` | `one_center::four_center`, over the spherical functions directly (angular times radial, each primitive pair once), with `three_center` and `two_center` beside it |
-//! | `:integrals`: `kMaxAtomicAoCart`, `rotate_transform`, `to_spherical`, `AtomicIntegrals`, `atomic_integrals` | `atomic_scf::integrals`'s `MAX_ATOMIC_AO_CART` and the items of those names |
-//! | `:gemm`: `gemm_tn`, `gemm_nn` | `atomic_scf::gemm`'s functions of those names |
-//! | `:eigen`: `SymmetricEigen`, `jacobi_eigen` | `atomic_scf::eigen`'s items of those names |
-//! | `:diis`: `bordered_solve`, `AtomicDiis` | `atomic_scf::diis`'s items of those names |
-//! | `:angular_block`: `kLinearDependence`, `AngularBlock`, `angular_blocks`, `angular_density` | `atomic_scf::angular_block`'s `LINEAR_DEPENDENCE` and the items of those names |
-//! | `:scf`: `kDiisDepth`, `rhf_fock`, `AtomicScf`, `atomic_scf` | `atomic_scf`'s `DIIS_DEPTH` and the items of those names |
-//! | `AtomicScf::orbital_energies`, and the diagonalization after convergence that fills it | nothing: no caller reads them, and the density is taken before it |
-//! | `AtomicScf::energy`, `iterations` | the same fields, logged at debug when an SCF converges |
-//! | the re-export of `free_breakfast.third_party.taskflow` | nothing: there is no task form here |
 //!
 //! Everything but [`sad_density`], [`SadStampLookup`] and the four items the
 //! task form plans with is private to the crate, as the C++ partitions are to

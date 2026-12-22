@@ -1,6 +1,6 @@
 //! The docs' lists of what the tree holds are the tree's. Each list below
 //! is prose a reader acts on, and each drifted once when the code moved
-//! without it (#1525):
+//! without it:
 //!
 //! - **The ABI versions**: `docs/gpu_layer.md`, "What the port changes",
 //!   names each kernel library's `FB_<MODULE>_ABI_VERSION` with the value
@@ -26,8 +26,8 @@
 //!   span or a `*` family (`FB_LAUNCH_*`); the row of a module that is not
 //!   found fails. Not held: that a method, field or key a row names still
 //!   exists, since a row lists them in prose (`Stream` with `raw`, …) with
-//!   no shape a scan can tell from an argument or a config key (#1969's
-//!   stale `wait(event)`).
+//!   no shape a scan can tell from an argument or a config key (a stale
+//!   `wait(event)`).
 //! - **The rings of one**: `docs/gpu_layer.md`, "The runtime", names every
 //!   place a ring of one may make the host wait: each function of the
 //!   workspace's non-test code outside `fb-core-gpu`, the type's home,
@@ -584,7 +584,7 @@ fn crates_doc_names_every_export_of_each_module_row() {
 }
 
 /// The negative control: the device row as written passes; without
-/// `ForkStream`, the export #1969 found missing, it fails naming it; and
+/// `ForkStream`, an export once found missing, it fails naming it; and
 /// with its module renamed in the first cell it fails as not found, so a
 /// renamed crate cannot pass its row over.
 #[test]

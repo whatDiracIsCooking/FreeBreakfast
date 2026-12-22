@@ -89,7 +89,7 @@
 //! drops a column whose `‖r‖` is at or under the tolerance, and asks the
 //! inner for each column still going. The inner solves `r / ‖r‖`, each
 //! column stopped once its own `‖r‖` is at or under the caller's
-//! fraction of it (1e-2 in #3190's prototype), in the precision the
+//! fraction of it (1e-2 in `experimental/optimize_nuclear_hessian`), in the precision the
 //! caller asks, with no closing product. The scale of `s` is no matter:
 //! α, β and the steps are the same for any positive multiple of it. One
 //! closing product by A over every column gives the true residuals. The
@@ -381,7 +381,7 @@ impl Solver<'_> {
     /// arithmetic it takes in a solve of its group alone, but for the
     /// operator's. It returns the sweeps run with. At the debug level it
     /// says each column's Ritz values of `M A` at the end, from the α
-    /// and β it read (#4288: whether a deflation would cut the sweeps),
+    /// and β it read (whether a deflation would cut the sweeps),
     /// which costs no product and moves nothing.
     ///
     /// With [`Deflation::By`] `(W, AW)` the solve is deflated (the

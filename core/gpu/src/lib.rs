@@ -28,7 +28,7 @@
 //! "Capabilities are enforced by lints").
 //!
 //! The budget is not split out into a link-free crate for Miri (decided
-//! 2026-12-03, #2448): `RawBuf` holds the device, pinned and host arms in
+//! 2026-12-03): `RawBuf` holds the device, pinned and host arms in
 //! one type and the buffers implement `device`'s slice traits, so the seam
 //! is not clean, and Miri never links, so it runs the budget's host-only
 //! cases in this crate (`docs/testing.md`, "Sanitizers").

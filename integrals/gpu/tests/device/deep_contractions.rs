@@ -1,4 +1,4 @@
-//! A probe (#2527), not a check: per-launch time and cell count of
+//! A probe, not a check: per-launch time and cell count of
 //! the three-center kernel families, one launch per class `(la, lb, lP)`,
 //! with each cell whole and with its record ranges split into sub-cells.
 //! Its tables are `docs/measured/hessian.md`, "Deep contractions".
@@ -14,10 +14,10 @@
 //! pairs) and of its aux records (aux primitives). `ssgeri3` and
 //! `ssd2eri3` add into G and H atomically, so a split is exact, and the
 //! probe compares the split pass with the whole one. `ssxeri3` adds into
-//! X atomically too (#2535), so its split is exact as well, but the probe
+//! X atomically too, so its split is exact as well, but the probe
 //! writes every launch into one X it never zeroes and times it alone;
 //! `jk_derivative_device` holds its values. `ssperi3` adds into B
-//! atomically too (#2537), and the probe likewise writes every launch into
+//! atomically too, and the probe likewise writes every launch into
 //! one batch it never zeroes and times it alone; the DF energy's device
 //! tests hold the build's values.
 //!

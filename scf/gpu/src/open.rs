@@ -63,8 +63,7 @@ use crate::{OP_N, OP_T};
 /// coupled through Fb) and an open-virtual one (an alpha electron, through
 /// Fa). On a localized hole `Fc` puts the open orbital below doubly
 /// occupied ones (glycylglycine⁺ in STO-3G), so the minimum is no aufbau
-/// state of PySCF's matrix and the iteration moves the hole (the C++
-/// tree's issue #476); `w = 1` inverts the open-virtual gap instead (NO,
+/// state of PySCF's matrix and the iteration moves the hole; `w = 1` inverts the open-virtual gap instead (NO,
 /// CH₂/cc-pVTZ). Over twenty open shells in PySCF, 0.7 and 0.8 reach
 /// every minimum; 3/4 is the middle. The minimum, the energy and the
 /// residual do not read the diagonal blocks.

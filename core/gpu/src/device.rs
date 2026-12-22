@@ -282,8 +282,8 @@ pub fn fast_tests() -> bool {
 /// process model"), where this never waits; on libtest's default parallel
 /// threads it is what keeps a case that reads this process's VRAM twice
 /// (`fb-steps`' `eri_device.rs` dry budget, on an AMD card) from seeing a
-/// sibling's handles and buffers in between: 32 MiB of them on a GH200
-/// (#2341). No other process takes it, so no case reads the card's free
+/// sibling's handles and buffers in between: 32 MiB of them on a GH200.
+/// No other process takes it, so no case reads the card's free
 /// memory twice. A case that panicked holding it leaves nothing on the
 /// card to guard, so the next one takes it anyway. A dependent's tests
 /// alone (feature `test-support`).

@@ -1,6 +1,6 @@
 //! The fully spherical packed three-center integrals on the step layer:
 //! one class `(la, lb, lP)` of `(μν|Q)`, all three indices real solid
-//! harmonics, through FelizJueves's `ssperi3<la, lb, lP>` (#745), over
+//! harmonics, through FelizJueves's `ssperi3<la, lb, lP>`, over
 //! `fb_core_gpu::device`'s stream and slices ([`three_center_spherical_class`]).
 //!
 //! The kernel follows indices it reads from device memory: each cell's

@@ -1,6 +1,5 @@
 //! The Λ iteration (`docs/ccsd_gradient.md`, "Λ", the iteration), the
-//! `ccsd_lambda` step's body, moved from `fb-steps`'
-//! `ccsd/gradient/lambda/turn.rs` (#3677). Once: h in the orbitals on gpu0; the dress phase at the
+//! `ccsd_lambda` step's body. Once: h in the orbitals on gpu0; the dress phase at the
 //! converged `t1` on every GPU and F̃ on the host; on every GPU `(ia|jb)`,
 //! the amplitudes, `u` and `λ = t`, and on gpu0 Φ, for the host's `F′ =
 //! F̃ ∓ Φ`, then F̃'s blocks up to every GPU. A turn: on every GPU Λ2's

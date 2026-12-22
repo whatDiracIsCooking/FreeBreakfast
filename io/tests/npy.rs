@@ -1,5 +1,5 @@
-//! `cpp-final:test/io/npy_host.cpp`'s cases that the mutant round keeps
-//! (#2309), each named after its case,
+//! `cpp-final:test/io/npy_host.cpp`'s cases that the mutant round keeps,
+//! each named after its case,
 //! and the SAD stamps of `data/sad/STO-3G/` read and written back.
 //!
 //! An integration test rather than unit tests, for `CARGO_TARGET_TMPDIR`,

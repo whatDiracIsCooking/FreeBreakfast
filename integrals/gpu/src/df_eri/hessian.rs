@@ -2395,8 +2395,8 @@ impl EriManager {
     ///      `(d^z, D^z)`, half the derivative: the partner's r is `r'` (its
     ///      second block's zero factor leaves `−L⁻¹ M^x c^z_R`), paired with
     ///      `r` twice. Its cross slices are doubled.
-    /// 3. **Without the cross terms**, the explicit passes share launches
-    ///    (#2840): each coordinate's store, right factor and `D^z` fill a
+    /// 3. **Without the cross terms**, the explicit passes share launches:
+    ///    each coordinate's store, right factor and `D^z` fill a
     ///    slot of the work, and once `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES`
     ///    slots are full, or the run ends, one explicit pass takes their
     ///    Γ^z as the densities of `ssd2eri3`'s several-density form, the

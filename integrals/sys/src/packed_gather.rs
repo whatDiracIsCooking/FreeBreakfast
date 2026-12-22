@@ -11,7 +11,7 @@
 //! through it, and launches on that stream, behind the upload
 //! (`docs/gpu_layer.md`, "The safe wrapper"). So no device table a caller
 //! could fill reaches the launch, and a pass checks and uploads its tables
-//! once, not once a batch (#2008).
+//! once, not once a batch.
 
 use contracts::requires;
 use fb_core::error_handling::{Result, Status};
@@ -182,7 +182,7 @@ pub fn gather_tables<'s, H: HostSlice<i32>, D: DeviceSliceMut<i32>>(
 /// packed vector.
 ///
 /// **An element no column stands at is left as it was:** the slab is not
-/// zeroed first (a zero of the squares was 2.7% of a J/K pass, #1998). A
+/// zeroed first (a zero of the squares was 2.7% of a J/K pass). A
 /// map of every shell pair `i <= j`, as `pair_columns` writes, stands on
 /// every element, so its gather writes the whole slab: an off-diagonal
 /// pair's block and its mirror from its columns, a diagonal pair's block

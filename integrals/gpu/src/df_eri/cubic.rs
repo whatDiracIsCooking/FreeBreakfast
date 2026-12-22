@@ -563,7 +563,7 @@ mod tests {
 
     /// The cubic arm of the derivative kernels' reach (`docs/rules/scf.md`,
     /// "The cubic force constants", E3's three-centre row), within the
-    /// Hessian's and since #2803 equal to it: Zn's g orbital shells in
+    /// Hessian's and equal to it: Zn's g orbital shells in
     /// cc-pVTZ against its l = 8 acCD aux shells, the top of both ladders,
     /// are taken, and the same dimensions with one class an orbital
     /// momentum past g, or one aux shell past l = 8, refused `Unsupported`

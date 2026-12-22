@@ -1,5 +1,5 @@
 //! `cpp-final:test/gtest/io_xyz_gpu.cpp`, with no device: the cases the mutant
-//! round keeps (#2309), each named after its case. A C++ `Molecule` owns its nuclei on the device, so even
+//! round keeps, each named after its case. A C++ `Molecule` owns its nuclei on the device, so even
 //! a refusal there needs a GPU; an `fb_basis::molecule::Molecule` is host data.
 //!
 //! An integration test rather than unit tests, for `CARGO_TARGET_TMPDIR`,

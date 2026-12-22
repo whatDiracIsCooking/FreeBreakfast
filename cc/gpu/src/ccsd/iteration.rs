@@ -13,8 +13,7 @@
 //! carves ([`carve`], [`carve_gpu0`]); [`Work`], the turn's host
 //! buffers. The `ccsd` step of `fb-steps` declares them in its
 //! `mem_budget`, carves its lease and calls [`iterate`]; the Λ iteration
-//! and the EOM solve read [`home`], [`up_at`] and [`fill_fock`]. Moved
-//! from `fb-steps`' `ccsd/{turn,start,buffers,cut}.rs` (#3645).
+//! and the EOM solve read [`home`], [`up_at`] and [`fill_fock`].
 //!
 //! **The host waits** are the page's: each other GPU's slices and
 //! residual rows down before they go up to gpu0, and those copies up
