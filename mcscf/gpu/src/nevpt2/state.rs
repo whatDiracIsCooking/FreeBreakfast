@@ -2,7 +2,8 @@
 //! SCF's `EriManager` (`docs/nevpt2.md`, "The state-specific result"): the
 //! body of `fb-steps`' `[nevpt2]`, which wires this crate's Fock, its
 //! canonicalization, the MO blocks and the class walks with `fb-ci`'s RDMs
-//! root by root, so the step holds its wiring alone. At the reference's
+//! root by root, so the step holds its wiring alone: the body of
+//! `cpp-final:src/pipeline/nevpt2` over density fitting. At the reference's
 //! canonical C and its CI vectors:
 //!
 //! Once, the active-space integrals (`EriManager::active_space`: h_eff,

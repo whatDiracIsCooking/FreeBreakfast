@@ -151,6 +151,9 @@
 //!    and no later refinement lowers a rounding. Each pass's largest
 //!    column, its residual and the three rows' parts, is said at debug.
 //!
+//! It ports `zvectors` with `CpSolver::Schur`; `CpSolver::PerColumn`,
+//! `Coupled` and `coupling` are not ported.
+//!
 //! # Inexact products
 //!
 //! H̃'s product along a direction p is H̃ p + g, g the image under H_oc of

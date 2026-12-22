@@ -8,6 +8,7 @@
 //! Davidson, and S² on a vector; [`rdm`] is the state-averaged γ and Γ of a
 //! block of vectors at given weights, `make_rdm12`'s, and one vector's
 //! 3-RDM with its contracted 4-RDMs, `make_dm123`'s and `_contract4pdm`'s.
+//! It ports `cpp-final:src/ci`, one module at a time.
 //!
 //! **It knows nothing of a basis, the integrals' crates or a step**: it
 //! never depends on `fb-integrals`, `fb-basis` or `fb-io`, and a method
