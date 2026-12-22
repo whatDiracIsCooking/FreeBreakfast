@@ -155,7 +155,7 @@ and fields.
 | `eri` | `b.npy`; with `[eri] mode = "conventional"` `g.npy` and, for an open shell, `x.npy` | no | C | `eri.rs`; layout below ("B's layout", "The conventional slabs' layout") |
 | `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | Fortran | `scf/mod.rs`, its `Record` |
 | `localization` | `localization.json`, `localized_orbitals.npy`, `localization.molden` | yes | Fortran | `scf/localization/record.rs`, its `Record` |
-| `population` | `population.json` | yes | none | `scf/population.rs`, its `Record` |
+| `population` | `population.json` | yes | none | `scf/population/record.rs`, its `Record`: the per-atom arrays, then `d_threshold` and `d_blocks` |
 | `stability` | `stability.json` | yes | none | `scf/stability/record.rs`, its `Record` |
 | `multipoles` | `multipoles.json`; with `[multipoles] moment_matrices` also `moment_matrices.npy` | yes | C (`moment_matrices.npy`) | `multipoles.rs`, `multipoles/record.rs` |
 | `densities` | `density.npy`, `energy_weighted_density.npy` | no | Fortran | `densities.rs` |

@@ -784,6 +784,7 @@ fn a_run_is_its_tables() {
         ),
         ("nevpt2_open_shell", format!("{scf} casscf nevpt2")),
         ("overlap", "overlap".to_owned()),
+        ("population", format!("{scf} population")),
         ("qd_nevpt2", format!("{scf} casscf nevpt2")),
         ("qd_nevpt2_dw", format!("{scf} casscf nevpt2")),
         (

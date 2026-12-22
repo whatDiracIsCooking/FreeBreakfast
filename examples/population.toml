@@ -1,0 +1,30 @@
+# The DF-ROHF of high-spin [FeCl6]3- (6A1g, t2g3 eg2) in cc-pVDZ over
+# cc-pVDZ-acCD-6-6, from the SAD guess, then its spin-resolved IAO
+# populations over MINAO and Fe's d block: each spin's five d-block
+# eigenvalues, the count above d_threshold (five alpha, no beta) and the
+# oxidation state it gives, (26 - 18) - 5 = +3. Writes scf.json,
+# orbitals.npy, orbital_energies.npy and fock.npy, as rohf.toml does, then
+# population.json, beside budget.txt and timing.json.
+
+[molecule]
+xyz = "fecl6.xyz"      # Angstrom, relative to this file
+charge = -3
+multiplicity = 6       # the five unpaired d electrons of Fe(III)
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-accd-6-6"
+schwarz_threshold = 0.0
+
+[scf]
+max_iterations = 300
+energy_tolerance = 1e-10
+commutator_tolerance = 1e-10
+
+[scf.population]           # the IAO populations after the SCF, under any run's method; makes [scf]; every key optional, these are the defaults but d_block_atoms
+d_block_atoms = [0]        # 0-based, each of Sc-Zn, each once; default [], no d block
+d_threshold = 0.8          # a d-block eigenvalue above it is an occupied d spin orbital, in (0, 1)
+load = false               # load: read population.json from the input; write: it, on by default
+write = true
