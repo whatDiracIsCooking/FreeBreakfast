@@ -202,10 +202,19 @@ fn the_triplet_hydrogen_molecule_with_no_beta_electron_matches_pyscfs() {
 /// and what is left is the two codes' fitted integrals' agreement, about
 /// 1e-10 Eh at water's 76 Eh, here scaled by |E| ≈ 4000 Eh to about 5e-9.
 /// The occupations exactly the reference's.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the fixture over the larger
+/// sets, loaded, so the nightly runs it; `runs_device.rs`'
+/// `the_iron_chloride_trianion_holds` holds the tree to the fixture on
+/// the gate, and `the_water_cations_doublet_matches_pyscfs` is its
+/// family's representative against PySCF.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn fecl6_rohf_matches_pyscf() {
     const BAR: f64 = 1e-8;
+    if common::fast_tests() {
+        return;
+    }
     let reference: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(common::data("fecl6_rohf.json")).unwrap())
             .unwrap();

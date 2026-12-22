@@ -68,9 +68,16 @@ fn populations<T>(case: &str, read: impl Fn(&fb_steps::PopulationOutput) -> T) -
 /// or not at all), a charge off `Z − α − β`, the IAOs built over fewer
 /// than every occupied column (the singly occupied d shell lost from α),
 /// and the spins' signs. Needs a GPU.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): four runs, three over the iron
+/// complex's and the zinc hydride's larger sets, so the nightly runs it;
+/// `the_population_files_round_trip` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_populations_match_pyscf() {
+    if common::fast_tests() {
+        return;
+    }
     the_open_shells_charges_match();
     the_iron_complexs_populations_match();
     the_iron_d_block_matches();
