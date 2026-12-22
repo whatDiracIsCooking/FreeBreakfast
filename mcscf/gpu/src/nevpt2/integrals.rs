@@ -357,7 +357,7 @@ struct Stage<'a, H> {
 /// pinned host end, and of a [`StreamedBars`]' the same at one seed (at
 /// k seeds each bar slot is a k-th of one, [`Streamed::runs_within`]'s
 /// cap): B_cv whole where its bytes are under half the tile's
-/// cap (`TILE_BYTES`, 512 MiB, unless `with_tile_cap` sets it), so the two
+/// cap (`TILE_BYTES`, 256 MiB, unless `with_tile_cap` sets it), so the two
 /// slots are one tile's, else the most aux rows under that half, never
 /// under one row of B_cv's or B_vc's.
 ///
@@ -877,7 +877,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> LambdaTarget for StreamedB
         if rows.len() > room {
             return Err(Error::config(format!(
                 "nevpt2 streamed bars: a run of {} rows of {}'s bar is past its slot of {room} \
-                 rows, streamed_scratch's under the tile cap (TILE_BYTES, 512 MiB, unless \
+                 rows, streamed_scratch's under the tile cap (TILE_BYTES, 256 MiB, unless \
                  with_tile_cap narrows it)",
                 rows.len(),
                 ["B_cv", "B_vc"][k],

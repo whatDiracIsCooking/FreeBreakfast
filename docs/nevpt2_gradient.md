@@ -887,7 +887,7 @@ The whole-Λ forms' copy of Λ for its symmetrization on gpu0 is batched
 too, a batch of aux rows at a time; the step's layout declares none, as
 Λ is symmetrized on the host (`Functional::streamed_scratch`). Each, B's
 batches among them, is declared at the whole tensor where that
-is under 512 MiB and else at the widest batch under it, never under one
+is under 256 MiB and else at the widest batch under it, never under one
 row or column, the RDM tiles' cap (`TILE_BYTES`, narrowed by a test's
 `with_tile_cap`) (#3942, #4064). B's batches ride in scratch the
 Lagrangian already declares: the builders' in its one scratch (the
@@ -900,7 +900,7 @@ capped.** dm3, f3ca and f3ac and their bars (PC diagonalizes dm3
 regrouped as its `n_act³ × n_act³` metric) are held whole, a root's or a
 pair's at a time as the table says; the tile of determinants that forms
 them or takes their bars back onto a CI vector is scratch, declared at
-every determinant where that is under 512 MiB and else at the widest tile
+every determinant where that is under 256 MiB and else at the widest tile
 under it, never under one determinant's, and the build forms them in
 tiles of that width (`fb_mcscf::nevpt2::adjoint`'s `TILE_BYTES`; a test
 narrows it by `with_tile_cap`). The streamed QD adjoint, the step's,

@@ -42,7 +42,7 @@
 //! 1 GiB of each kind and never under one row's. `rdm3` and QD's
 //! `trans_rdm3` tile the determinants in its front, which they leave
 //! before a walk begins, at the widest tile under the gradient path's
-//! tile cap (`adjoint::capped`, 512 MiB): one cap governs every `rdm3`
+//! tile cap (`adjoint::capped`, 256 MiB): one cap governs every `rdm3`
 //! call of the step, and the walk's span is the larger of the two.
 
 use contracts::debug_requires;
@@ -278,7 +278,7 @@ impl Spans {
         let dm3 = [device.span(a6), device.span(a6), device.span(a6)];
         let delta = device.span(a2);
         let (walk_device, walk_pinned) = walk(&counts, pc, &mut lwork)?;
-        let tile = capped(s.dim, |w| rdm3_scratch_len(a, s.dim, w));
+        let tile = capped(s.dim, |w| rdm3_scratch_len(a, s.dim, w, Parity::None));
         // At least dm3's reversal's a⁶ temporary too.
         let walk = device.span(walk_device.max(tile).max(a6));
         let walk_info = device.span(1);
@@ -901,7 +901,9 @@ impl Tenants<'_> {
                 dm3_r,
                 f3ca_r,
                 f3ac_r,
-                &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, dim, w)),
+                &mut tile_of(&mut walk, dim, |w| {
+                    rdm3_scratch_len(a, dim, w, reference.parity)
+                }),
             )?;
             stage.end([gpu.stream()])?;
             if qd.is_some() {
@@ -1058,7 +1060,9 @@ impl Tenants<'_> {
                     (&vector(i), &vector(j)),
                     (reference.parity, reference.parity),
                     (d1, d2, d3),
-                    &mut tile_of(&mut walk, dim, |w| rdm3_scratch_len(a, dim, w)),
+                    &mut tile_of(&mut walk, dim, |w| {
+                        rdm3_scratch_len(a, dim, w, reference.parity)
+                    }),
                 )?;
                 // (J, I)'s as (I, J)'s reversed, through the walk's front.
                 let mut tmp = part_mut(&mut walk, 0, a.pow(6));

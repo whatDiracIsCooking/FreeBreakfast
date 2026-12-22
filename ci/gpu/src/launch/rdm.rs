@@ -203,8 +203,8 @@ pub(crate) fn gather_r_l2(
 pub(crate) const ONE_HOP_MAX_ORBITALS: usize = 16;
 
 /// `Φ[J, pq] = ⟨c|E_pq|J⟩` of every determinant of the full-layout `c` into
-/// `phi`, `n_det × n²` row-major, overwritten (`fb_ci_rdm3_gather_phi`).
-/// Enqueue-only.
+/// `phi`, `n_det × n²` row-major, or `folded`, the triangle's rows alone,
+/// overwritten (`fb_ci_rdm3_gather_phi`). Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure; a fault inside the kernel surfaces at the next
@@ -215,10 +215,11 @@ pub(crate) const ONE_HOP_MAX_ORBITALS: usize = 16;
 )]
 #[requires(fits_i32!(rows(false, alpha, beta)), "the determinants fit a 32-bit index")]
 #[requires(le!(rows(false, alpha, beta), c.len()), "c holds the vector")]
-#[requires(le!(rows(false, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
+#[requires(le!(rows(folded, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
 #[track_caller]
 pub(crate) fn gather_phi(
     gpu: &GpuResources,
+    folded: bool,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     c: &impl DeviceSlice<f64>,
@@ -235,6 +236,7 @@ pub(crate) fn gather_phi(
     let launch = || unsafe {
         fb_ci_rdm3_gather_phi(
             gpu.stream().raw(),
+            folded,
             n as i32,
             alpha.strings().len() as i32,
             beta.strings().len() as i32,
@@ -294,8 +296,9 @@ pub(crate) fn pair_index(
 /// row-major, overwritten (`fb_ci_rdm3_gather_b`): with `with_w`,
 /// `[R | W_ca | W_ac]`, `3 n²` a row, through `phi_tilde`,
 /// `Φ̃ = Φ consumeᵀ` (`n_det × n²`), and without, R alone, `n²`, of the
-/// full-layout `c`, `phi_tilde` unread. `folded` as [`gather_r_l2`]'s.
-/// Enqueue-only.
+/// full-layout `c`, `phi_tilde` unread. `parity` 0 walks every
+/// determinant; 1 or −1, the vectors' swap parity, folds as
+/// [`gather_r_l2`] does, over a folded Φ̃ ([`gather_phi`]'s). Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (columns past the vector's, a fold
@@ -311,7 +314,7 @@ pub(crate) fn pair_index(
 )]
 #[requires(le!(rows(false, alpha, beta), c.len()), "c holds the vector")]
 #[requires(
-    le!(rows(false, alpha, beta) * n * n, phi_tilde.len()),
+    le!(rows(parity != 0, alpha, beta) * n * n, phi_tilde.len()),
     "phi_tilde holds Φ̃"
 )]
 #[requires(
@@ -322,7 +325,7 @@ pub(crate) fn pair_index(
 #[track_caller]
 pub(crate) fn gather_b(
     gpu: &GpuResources,
-    (folded, with_w): (bool, bool),
+    (parity, with_w): (i32, bool),
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (begin, width): (usize, usize),
@@ -341,7 +344,7 @@ pub(crate) fn gather_b(
     let launch = || unsafe {
         fb_ci_rdm3_gather_b(
             gpu.stream().raw(),
-            folded,
+            parity,
             with_w,
             n as i32,
             alpha.strings().len() as i32,
@@ -364,8 +367,8 @@ pub(crate) fn gather_b(
 /// rows `(pq) ≥ (rs)` into `l2`, `width × wedge_rows(n)` row-major, rs-major
 /// within a column, overwritten, from `phi`
 /// ([`gather_phi`]'s) through the two sets' pair indices
-/// ([`pair_index`]'s) (`fb_ci_rdm3_gather_l2`). `folded` as
-/// [`gather_r_l2`]'s. Enqueue-only.
+/// ([`pair_index`]'s) (`fb_ci_rdm3_gather_l2`). `parity` as
+/// [`gather_b`]'s. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (columns past the vector's, a fold
@@ -384,13 +387,13 @@ pub(crate) fn gather_b(
         && le!(beta.strings().len() * n * n, index.1.len()),
     "the indices hold the sets'"
 )]
-#[requires(le!(rows(false, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
+#[requires(le!(rows(parity != 0, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
 #[requires(le!(width * wedge_rows(n), l2.len()), "l2 holds the tile's L2")]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_l2(
     gpu: &GpuResources,
-    folded: bool,
+    parity: i32,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (begin, width): (usize, usize),
@@ -408,7 +411,7 @@ pub(crate) fn gather_l2(
     let launch = || unsafe {
         fb_ci_rdm3_gather_l2(
             gpu.stream().raw(),
-            folded,
+            parity,
             n as i32,
             alpha.strings().len() as i32,
             beta.strings().len() as i32,

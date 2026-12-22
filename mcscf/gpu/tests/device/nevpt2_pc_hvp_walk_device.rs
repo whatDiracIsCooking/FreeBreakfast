@@ -211,7 +211,7 @@ fn rdms(
     let dim = ci.c.len();
     let lens = [n.pow(2), n.pow(4), n.pow(6), n.pow(6), n.pow(6)];
     let mut out = lens.map(|len| budget.device::<f64>(0, len));
-    let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, dim, dim));
+    let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, dim, dim, Parity::None));
     let mut sums = lens.map(|len| vec![0.0; len]);
     let add = |sum: &mut Vec<f64>, buf: &DeviceBuf<f64>, w: f64| {
         for (s, x) in sum.iter_mut().zip(download(budget, stream, buf, buf.len())) {

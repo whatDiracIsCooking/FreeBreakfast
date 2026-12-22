@@ -315,7 +315,10 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         water::lock_eri_and_every_gpu(budget);
         let (bd, bp) = f.builders_scratch(dim)?;
-        let (mut scratch, mut host) = (bd.max(rdm3_scratch_len(n, dim, dim)), bp.max(n.pow(6)));
+        let (mut scratch, mut host) = (
+            bd.max(rdm3_scratch_len(n, dim, dim, Parity::None)),
+            bp.max(n.pow(6)),
+        );
         for class in CLASSES {
             let (ad, ap) = adjoint_scratch(class, c, BATCH, s.lwork)?;
             let (ld, lp) = lift_scratch(class, c, s.lwork)?;

@@ -55,10 +55,11 @@
 //! alone.
 //!
 //! **The tile is as wide as the scratch allows**: the scratch the caller
-//! passes is the budget, [`rdm3_scratch_len`]`(n, n_det, width)` doubles for
-//! a tile of `width` determinants, the widest that fits, at most every
-//! determinant; the last tile takes the remainder. Its fixed regions are Φ
-//! and Φ̃, `n²` doubles a determinant each, the two sets' pair indices
+//! passes is the budget, [`rdm3_scratch_len`]`(n, n_det, width, parity)`
+//! doubles for a tile of `width` determinants, the widest that fits, at most
+//! every determinant; the last tile takes the remainder. Its fixed regions
+//! are Φ and Φ̃, `n²` doubles a row each, a row a determinant or, folded, a
+//! triangle element, the two sets' pair indices
 //! (`2 n² C(n, ⌊n/2⌋)`, a bound on any set's strings), Out, `3 n² P`, and
 //! dm1, dm2 and fdm2; the tile's are B and L2, `3 n² + P` a determinant.
 //! The consume's copy sits in Out's front until Φ̃ is written.
@@ -82,8 +83,9 @@
 //! integrals; [`trans_rdm3_f3`] is the transition with them, [`rdm3`]'s
 //! build over the ket's Φ̃ and the bra's Φ, for the off-root Dyall blocks
 //! of the uniform PC-QD-NEVPT2. [`trans_rdm3`]'s fixed regions are the bra's Φ, the pair indices and Out
-//! (`n² P`), its tile R and L2 alone, `n² + P` doubles a determinant, so [`rdm3_scratch_len`]`(n, n_det,
-//! width)` holds a tile at least `width` wide. At one vector for both, dm3
+//! (`n² P`), its tile R and L2 alone, `n² + P` doubles a determinant, so
+//! [`rdm3_scratch_len`]`(n, n_det, width, parity)` holds a tile at least
+//! `width` wide. At one vector for both, dm3
 //! is [`rdm3`]'s to roundoff.
 //!
 //! **Its adjoint**, [`trans_rdm3_adjoint`], gives dm3's bars on the bra and
@@ -102,11 +104,15 @@
 //! [`Layout::Symmetric`](crate::sigma::Layout::Symmetric)'s identity. The
 //! caller declares each vector's [`Parity`], which nothing reads back to
 //! check: [`rdm3`] and [`trans_rdm3`] then gather the triangle's columns
-//! alone, each off-diagonal one scaled by √2, the vectors, Φ and Φ̃ still
-//! over every determinant, and the gemm runs over the folded tile
-//! unchanged, as does everything after it. Half the tiles, launches and seconds; the sums run in
-//! another order, so the result moves by roundoff alone. The adjoints walk
-//! every determinant.
+//! alone, each off-diagonal one scaled by √2, and the gemm runs over the
+//! folded tile unchanged, as does everything after it. Φ and Φ̃ hold the
+//! triangle's rows alone, unweighted: a link's target `J_α < J_β` is read at
+//! its mirror's row times σ, so the Φ̃ gemm runs over the triangle
+//! too, and dm1's product walks Φ's rows a string at a time against the
+//! vector, which stays in the full layout, and against its mirror times σ.
+//! Half the tiles, launches, seconds and Φ bytes; the sums run in another
+//! order, so the result moves by roundoff alone. The adjoints walk every
+//! determinant.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -141,17 +147,16 @@ pub enum Parity {
 /// Whether a build over `alpha` and `beta` of vectors declared `bra` and
 /// `ket` walks the triangle alone: one set for both spins, and one
 /// declared parity, even or odd, for both vectors.
-fn folds(alpha: &DeviceStringSet, beta: &DeviceStringSet, (bra, ket): (Parity, Parity)) -> bool {
-    bra != Parity::None
-        && bra == ket
+fn folds(alpha: &DeviceStringSet, beta: &DeviceStringSet, parity: (Parity, Parity)) -> bool {
+    folded(parity)
         && alpha.n_electrons() == beta.n_electrons()
         && alpha.strings().len() == beta.strings().len()
         && alpha.replacements().len() == beta.replacements().len()
 }
 
-/// The columns a build walks over `n_det` determinants: every one, or
-/// folded over one set of `m` strings, `n_det = m²`, the triangle's
-/// `m (m + 1) / 2`.
+/// The columns a build walks, and the rows of its Φ and Φ̃, over `n_det`
+/// determinants: every one, or folded over one set of `m` strings,
+/// `n_det = m²`, the triangle's `m (m + 1) / 2`.
 fn walked(n_det: usize, folded: bool) -> usize {
     if folded {
         let m = n_det.isqrt();
@@ -169,31 +174,107 @@ fn index_len(n: usize) -> usize {
 }
 
 /// The doubles of scratch [`rdm3`] takes over `n` orbitals and `n_det`
-/// determinants at a tile of `width`: Φ and Φ̃, `n² n_det` each, the pair
-/// indices, `2 n² C(n, ⌊n/2⌋)`, Out, `3 n² P` over the pair wedge's
-/// `P = n² (n² + 1) / 2` rows, dm1, dm2 and fdm2, `n² + 2 n⁴`; and the
-/// tile's B and L2, `3 n² + P` a determinant. A caller budgets
-/// `rdm3_scratch_len(n, n_det, 1)` at least, and
-/// `rdm3_scratch_len(n, n_det, n_det)` for one tile; [`trans_rdm3`] takes a
-/// tile at least as wide from it.
+/// determinants of a vector declared `parity`, at a tile of `width`: Φ and
+/// Φ̃, `n²` a row each, a row a determinant, or with [`Parity::Even`] or
+/// [`Parity::Odd`] a row of the triangle's `m (m + 1) / 2` over `n_det = m²`;
+/// the pair indices, `2 n² C(n, ⌊n/2⌋)`, Out, `3 n² P` over the pair
+/// wedge's `P = n² (n² + 1) / 2` rows, dm1, dm2 and fdm2, `n² + 2 n⁴`; and
+/// the tile's B and L2, `3 n² + P` a column. A caller budgets
+/// `rdm3_scratch_len(n, n_det, 1, parity)` at least, and
+/// `rdm3_scratch_len(n, n_det, n_det, parity)` for one tile; [`trans_rdm3`]
+/// takes a tile at least as wide from it. A build that cannot fold, a
+/// declared parity over two sets, takes [`Parity::None`]'s.
+///
+/// ```
+/// use fb_ci::rdm::{Parity, rdm3_scratch_len};
+///
+/// // CAS(12,12)'s 924² determinants: folded, Φ and Φ̃ hold 924 · 925 / 2
+/// // rows of 144 doubles each, not 924².
+/// let full = rdm3_scratch_len(12, 924 * 924, 0, Parity::None);
+/// let folded = rdm3_scratch_len(12, 924 * 924, 0, Parity::Even);
+/// assert_eq!(full - folded, 2 * 144 * (924 * 924 - 924 * 925 / 2));
+/// ```
+#[debug_requires(
+    parity == Parity::None || n_det.isqrt().pow(2) == n_det,
+    "a declared parity is over one set for both spins, m² determinants"
+)]
 #[must_use]
-pub fn rdm3_scratch_len(n: usize, n_det: usize, width: usize) -> usize {
+pub fn rdm3_scratch_len(n: usize, n_det: usize, width: usize, parity: Parity) -> usize {
     let (nn, n4, rows) = (n * n, n.pow(4), wedge_rows(n));
-    2 * nn * n_det + index_len(n) + 3 * nn * rows + nn + 2 * n4 + width * (3 * nn + rows)
+    let phi = walked(n_det, parity != Parity::None);
+    2 * nn * phi + index_len(n) + 3 * nn * rows + nn + 2 * n4 + width * (3 * nn + rows)
 }
 
 /// [`trans_rdm3`]'s fixed doubles over `n` orbitals and `n_det`
-/// determinants: the bra's Φ, the pair indices and Out, `n² P`.
-fn trans_fixed(n: usize, n_det: usize) -> usize {
-    n * n * n_det + index_len(n) + n * n * wedge_rows(n)
+/// determinants, `folded` or not: the bra's Φ, the pair indices and Out,
+/// `n² P`.
+fn trans_fixed(n: usize, n_det: usize, folded: bool) -> usize {
+    n * n * walked(n_det, folded) + index_len(n) + n * n * wedge_rows(n)
+}
+
+/// The swap parity σ the one-hop kernels read a folded Φ or Φ̃ with, 1 or
+/// −1, or 0 for a build that does not fold.
+fn sigma(folded: bool, parity: Parity) -> i32 {
+    match (folded, parity) {
+        (true, Parity::Even) => 1,
+        (true, Parity::Odd) => -1,
+        _ => 0,
+    }
+}
+
+/// `dm1 = Φᵀ c` over the triangle's rows of a folded Φ, `m (m + 1) / 2 × n²`
+/// row-major, of vectors of swap parity `sigma` over one set of `m`
+/// strings, and the full-layout `ket`, `m²`: string a's rows `(a, 0..=a)`
+/// against `c(a, 0..=a)`, contiguous, then its rows `(a, 0..a)` against the
+/// mirrors `c(0..a, a)` at stride m times σ, which a mirror's row is. Two
+/// BLAS calls a string.
+fn folded_dm1(
+    gpu: &GpuResources,
+    (n, m, sigma): (usize, usize, i32),
+    phi: &impl DeviceSlice<f64>,
+    ket: &impl DeviceSlice<f64>,
+    dm1: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let nn = n * n;
+    // n² is at most 2⁸ and m within the gathers' i32.
+    let (nn32, m32) = (nn as i32, m as i32);
+    for a in 0..m {
+        let row = a * (a + 1) / 2 * nn;
+        let rows = part(phi, row, (a + 1) * nn);
+        let own = part(ket, a * m, a + 1);
+        let beta = if a == 0 { 0.0 } else { 1.0 };
+        gpu.gemv(OP_N, nn32, a as i32 + 1, 1.0, &rows, nn32, &own, beta, dm1)?;
+        if a > 0 {
+            // The mirrors c(b, a), b < a, as the 1 × a matrix at ld m.
+            let mirrors = part(ket, a, (a - 1) * m + 1);
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                nn32,
+                1,
+                a as i32,
+                f64::from(sigma),
+                &part(phi, row, a * nn),
+                nn32,
+                &mirrors,
+                m32,
+                1.0,
+                dm1,
+                nn32,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// The widest tile [`rdm3`] takes over `n` orbitals and `n_det`
-/// determinants, `columns` of them walked, from `scratch` doubles, at least
-/// [`rdm3_scratch_len`]`(n, n_det, 1)`: at most every column, and within
-/// the BLAS's i32.
-fn rdm3_width(n: usize, (n_det, columns): (usize, usize), scratch: usize) -> usize {
-    ((scratch - rdm3_scratch_len(n, n_det, 0)) / (3 * n * n + wedge_rows(n)))
+/// determinants of a vector declared `parity`, `columns` of them walked,
+/// from `scratch` doubles, at least [`rdm3_scratch_len`]`(n, n_det, 1,
+/// parity)`: at most every column, and within the BLAS's i32.
+fn rdm3_width(n: usize, (n_det, columns, parity): (usize, usize, Parity), scratch: usize) -> usize {
+    ((scratch - rdm3_scratch_len(n, n_det, 0, parity)) / (3 * n * n + wedge_rows(n)))
         .min(columns)
         .min(i32::MAX as usize)
 }
@@ -242,16 +323,17 @@ pub struct Rdm3Counts {
 /// use fb_ci::rdm::{Parity, rdm3_counts, rdm3_scratch_len};
 ///
 /// // A CAS(10,10)'s 252² determinants at a tile of 822.
-/// let scratch = rdm3_scratch_len(10, 63_504, 822);
+/// let scratch = rdm3_scratch_len(10, 63_504, 822, Parity::None);
 /// let counts = rdm3_counts(10, 63_504, scratch, Parity::None);
 /// assert_eq!(counts.tiles, 78);
 /// assert_eq!((counts.digest_gemms, counts.consume_gemms), (78, 1));
-/// // Folded, the 31 878 elements of its triangle.
+/// // Folded, the 31 878 elements of its triangle, at the same tile.
+/// let scratch = rdm3_scratch_len(10, 63_504, 822, Parity::Even);
 /// let folded = rdm3_counts(10, 63_504, scratch, Parity::Even);
 /// assert_eq!((folded.tiles, folded.determinants), (39, 31_878));
 /// ```
 #[debug_requires(
-    le!(rdm3_scratch_len(n, n_det, 1), scratch) && le!(1, n_det),
+    le!(rdm3_scratch_len(n, n_det, 1, parity), scratch) && le!(1, n_det),
     "the scratch holds one determinant's tile, and there is one"
 )]
 #[debug_requires(
@@ -262,7 +344,7 @@ pub struct Rdm3Counts {
 pub fn rdm3_counts(n: usize, n_det: usize, scratch: usize, parity: Parity) -> Rdm3Counts {
     let per_det = 3 * n * n + wedge_rows(n);
     let columns = walked(n_det, parity != Parity::None);
-    let tiles = columns.div_ceil(rdm3_width(n, (n_det, columns), scratch));
+    let tiles = columns.div_ceil(rdm3_width(n, (n_det, columns, parity), scratch));
     let bytes = |per_det: usize| (per_det * columns * size_of::<f64>()) as u64;
     Rdm3Counts {
         tiles,
@@ -275,12 +357,19 @@ pub fn rdm3_counts(n: usize, n_det: usize, scratch: usize, parity: Parity) -> Rd
     }
 }
 
+/// Whether a bra and a ket declared `parity` fold, over one set for both
+/// spins: one parity, even or odd, for both.
+fn folded(parity: (Parity, Parity)) -> bool {
+    parity.0 != Parity::None && parity.0 == parity.1
+}
+
 /// [`trans_rdm3`]'s counts over `n` orbitals and `n_det` determinants at a
 /// scratch of `scratch` doubles, as it tiles them, for a bra and a ket
 /// declared `parity`: folded as [`rdm3_counts`] is when they declare one
 /// parity, even or odd.
 #[debug_requires(
-    le!(trans_fixed(n, n_det) + n * n + wedge_rows(n), scratch) && le!(1, n_det),
+    le!(trans_fixed(n, n_det, folded(parity)) + n * n + wedge_rows(n), scratch)
+        && le!(1, n_det),
     "the scratch holds one determinant's tile, and there is one"
 )]
 #[debug_requires(
@@ -295,9 +384,13 @@ pub fn trans_rdm3_counts(
     parity: (Parity, Parity),
 ) -> Rdm3Counts {
     let per_det = n * n + wedge_rows(n);
-    let folded = parity.0 != Parity::None && parity.0 == parity.1;
+    let folded = folded(parity);
     let columns = walked(n_det, folded);
-    let tiles = columns.div_ceil(trans_width(n, columns, scratch - trans_fixed(n, n_det)));
+    let tiles = columns.div_ceil(trans_width(
+        n,
+        columns,
+        scratch - trans_fixed(n, n_det, folded),
+    ));
     let bytes = |per_det: usize| (per_det * columns * size_of::<f64>()) as u64;
     Rdm3Counts {
         tiles,
@@ -333,7 +426,7 @@ pub fn trans_rdm3_counts(
 /// # Errors
 /// `InvalidConfig` for a vector whose length is not `n_α n_β`;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
-/// for a scratch under [`rdm3_scratch_len`]`(n, n_α n_β, 1)`, a tile of one
+/// for a scratch under [`rdm3_scratch_len`]`(n, n_α n_β, 1, parity)`, a tile of one
 /// determinant; each before anything is enqueued, the outputs untouched.
 /// Then the failure of an enqueue, a launch, a gemm or the gemv.
 #[debug_requires(
@@ -426,7 +519,9 @@ fn build(
             "{what}: {n} orbitals, past the one-hop kernels' {ONE_HOP_MAX_ORBITALS}"
         )));
     }
-    let least = rdm3_scratch_len(n, n_det, 1);
+    let folded = folds(alpha, beta, parity);
+    let walks = if folded { parity.0 } else { Parity::None };
+    let least = rdm3_scratch_len(n, n_det, 1, walks);
     if scratch.len() < least {
         return Err(Error::unsupported(format!(
             "{what}: a tile of one determinant over {n} orbitals and {n_det} determinants needs \
@@ -434,11 +529,11 @@ fn build(
             scratch.len()
         )));
     }
-    let folded = folds(alpha, beta, parity);
     let columns = walked(n_det, folded);
-    let width = rdm3_width(n, (n_det, columns), scratch.len());
-    let (mut phi, mut rest) = split_at_mut(scratch, nn * n_det);
-    let (mut tilde, mut rest) = split_at_mut(&mut rest, nn * n_det);
+    let sigma = sigma(folded, parity.0);
+    let width = rdm3_width(n, (n_det, columns, walks), scratch.len());
+    let (mut phi, mut rest) = split_at_mut(scratch, nn * columns);
+    let (mut tilde, mut rest) = split_at_mut(&mut rest, nn * columns);
     let (mut index, mut rest) = split_at_mut(&mut rest, index_len(n));
     let (mut out, mut rest) = split_at_mut(&mut rest, 3 * nn * rows);
     let (mut own_dm1, mut rest) = split_at_mut(&mut rest, nn);
@@ -454,19 +549,19 @@ fn build(
 
     // Φ̃ is the ket's and Φ the bra's: a transition gathers the ket's Φ
     // first, for Φ̃, and then the bra's over it.
-    launch::gather_phi(gpu, n, (alpha, beta), ket, &mut phi)?;
+    launch::gather_phi(gpu, folded, n, (alpha, beta), ket, &mut phi)?;
     // The consume's copy lives in Out's region until Φ̃ is written.
     let mut consume = part_mut(&mut out, 0, n4);
     launch::consume_eri(gpu, n, eri, &mut consume)?;
-    // n_det fits the gathers' i32, and n² at most 2⁸. Φ̃ᵀ = consumeᵀ Φᵀ,
-    // column-major: Φ and Φ̃ are n² × n_det and the consume n² × n²,
+    // Φ's rows fit the gathers' i32, and n² at most 2⁸. Φ̃ᵀ = consumeᵀ Φᵀ,
+    // column-major: Φ and Φ̃ are n² × columns and the consume n² × n²,
     // consume[x a, p q] at (x a) n² + p q.
-    let (nn32, rows32, d32) = (nn as i32, rows as i32, n_det as i32);
+    let (nn32, rows32, d32) = (nn as i32, rows as i32, columns as i32);
     gpu.gemm(
         OP_T, OP_N, nn32, d32, nn32, 1.0, &consume, nn32, &phi, nn32, 0.0, &mut tilde, nn32,
     )?;
     if transition {
-        launch::gather_phi(gpu, n, (alpha, beta), bra, &mut phi)?;
+        launch::gather_phi(gpu, folded, n, (alpha, beta), bra, &mut phi)?;
     }
     gpu.stream().zero(&mut out)?;
     launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
@@ -485,7 +580,7 @@ fn build(
         let mut l2t = part_mut(&mut l2, 0, count * rows);
         launch::gather_b(
             gpu,
-            (folded, true),
+            (sigma, true),
             n,
             (alpha, beta),
             (begin, count),
@@ -494,7 +589,7 @@ fn build(
         )?;
         launch::gather_l2(
             gpu,
-            folded,
+            sigma,
             n,
             (alpha, beta),
             (begin, count),
@@ -527,7 +622,11 @@ fn build(
     // traced from Out's dm3, then each tensor rebuilt from Out, its rows
     // (pq) < (rs) through the commutator with the tensor of one excitation
     // fewer.
-    gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, ket, 0.0, &mut dm1)?;
+    if folded {
+        folded_dm1(gpu, (n, n_alpha, sigma), &phi, ket, &mut dm1)?;
+    } else {
+        gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, ket, 0.0, &mut dm1)?;
+    }
     let electrons = alpha.n_electrons() + beta.n_electrons();
     launch::traced_dm2(gpu, n, (electrons, 3), &out, &dm1, &mut dm2)?;
     launch::rebuild(gpu, n, (3, 0), &out, &dm2, dm3)?;
@@ -562,7 +661,7 @@ fn build(
 /// [`fb_ci_rdm3_rebuild`](crate::fb_ci_rdm3_rebuild), whose ca order's
 /// [`fb_ci_rdm3_fdm2`](crate::fb_ci_rdm3_fdm2) reads the transition dm3 as
 /// it stands, where [`rdm3`]'s reads one vector's as its own reverse. Its
-/// scratch is [`rdm3`]'s, [`rdm3_scratch_len`]`(n, n_det, width)` for a
+/// scratch is [`rdm3`]'s, [`rdm3_scratch_len`]`(n, n_det, width, parity)` for a
 /// tile of `width`, and [`rdm3_counts`] counts its tiles; dm1 and dm2's
 /// regions there are left unused. [`trans_rdm3`] gives the three RDMs alone
 /// for a third of the digest's gemm and no integrals. Returns the number of
@@ -574,7 +673,7 @@ fn build(
 /// # Errors
 /// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
-/// for a scratch under [`rdm3_scratch_len`]`(n, n_α n_β, 1)`, a tile of one
+/// for a scratch under [`rdm3_scratch_len`]`(n, n_α n_β, 1, parity)`, a tile of one
 /// determinant; each before anything is enqueued, the outputs untouched.
 /// Then the failure of an enqueue, a launch, a gemm or the gemv.
 #[debug_requires(
@@ -647,7 +746,7 @@ pub fn trans_rdm3_f3(
 /// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
 /// for a scratch that holds its fixed regions and no tile of one
-/// determinant, which [`rdm3_scratch_len`]`(n, n_α n_β, 1)` does; each
+/// determinant, which [`rdm3_scratch_len`]`(n, n_α n_β, 1, parity)` does; each
 /// before anything is enqueued, the outputs untouched. Then the failure of
 /// an enqueue, a launch, a gemm or the gemv.
 ///
@@ -699,7 +798,8 @@ pub fn trans_rdm3(
     }
     let folded = folds(alpha, beta, parity);
     let columns = walked(n_det, folded);
-    let fixed = trans_fixed(n, n_det);
+    let sigma = sigma(folded, parity.0);
+    let fixed = trans_fixed(n, n_det, folded);
     if scratch.len() < fixed + nn + rows {
         return Err(Error::unsupported(format!(
             "trans_rdm3: a tile of one determinant over {n} orbitals and {n_det} determinants \
@@ -709,14 +809,14 @@ pub fn trans_rdm3(
         )));
     }
     let width = trans_width(n, columns, scratch.len() - fixed);
-    let (mut phi, mut rest) = split_at_mut(scratch, nn * n_det);
+    let (mut phi, mut rest) = split_at_mut(scratch, nn * columns);
     let (mut index, mut rest) = split_at_mut(&mut rest, index_len(n));
     let (mut out, mut rest) = split_at_mut(&mut rest, nn * rows);
     let (mut r, mut l2) = split_at_mut(&mut rest, nn * width);
     let (mut alpha_index, mut beta_index) = split_at_mut(&mut index, nn * n_alpha);
 
     gpu.stream().zero(&mut out)?;
-    launch::gather_phi(gpu, n, (alpha, beta), bra, &mut phi)?;
+    launch::gather_phi(gpu, folded, n, (alpha, beta), bra, &mut phi)?;
     launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
     if !folded {
         launch::pair_index(gpu, n, beta, &mut beta_index)?;
@@ -735,7 +835,7 @@ pub fn trans_rdm3(
         // R alone: Φ stands in for the Φ̃ it does not read.
         launch::gather_b(
             gpu,
-            (folded, false),
+            (sigma, false),
             n,
             (alpha, beta),
             (begin, count),
@@ -744,7 +844,7 @@ pub fn trans_rdm3(
         )?;
         launch::gather_l2(
             gpu,
-            folded,
+            sigma,
             n,
             (alpha, beta),
             (begin, count),
@@ -761,7 +861,11 @@ pub fn trans_rdm3(
     }
     // dm1[pq] = Σ_K ⟨I|E_pq|K⟩ ket[K] over the bra's Φ, dm2 traced from
     // Out's dm3, and dm3 rebuilt from Out with dm2.
-    gpu.gemv(OP_N, nn32, n_det as i32, 1.0, &phi, nn32, ket, 0.0, dm1)?;
+    if folded {
+        folded_dm1(gpu, (n, n_alpha, sigma), &phi, ket, dm1)?;
+    } else {
+        gpu.gemv(OP_N, nn32, n_det as i32, 1.0, &phi, nn32, ket, 0.0, dm1)?;
+    }
     let electrons = alpha.n_electrons() + beta.n_electrons();
     launch::traced_dm2(gpu, n, (electrons, 1), &out, &*dm1, dm2)?;
     launch::rebuild(gpu, n, (1, 0), &out, &*dm2, dm3)?;

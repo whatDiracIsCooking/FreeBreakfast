@@ -228,7 +228,7 @@ fn own_scratch(f: &Functional, n_det: usize, width: usize, streamed: bool) -> Re
 /// hand-off, held through the walk, and then the more of the walk's, the
 /// forward's ([`Functional::builders_scratch`]) and the reverse's (the
 /// builders' adjoints and `rdm3_adjoint`'s with its two outputs), each at
-/// a tile of every determinant capped at 512 MiB, never under one
+/// a tile of every determinant capped at 256 MiB, never under one
 /// determinant's; pinned, the more of the walk's and
 /// [`Functional::adjoint_scratch`]'s.
 ///
@@ -857,7 +857,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     &mut dm3,
                     &mut f3ca,
                     &mut f3ac,
-                    &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w)),
+                    &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w, parity)),
                 )?;
                 traces(
                     gpu,
@@ -892,7 +892,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         (&vector(bra), &vector(ket)),
                         (parity, parity),
                         (&mut dm1, &mut dm2, &mut dm3),
-                        &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w)),
+                        &mut tile_of(scratch, n_det, |w| rdm3_scratch_len(a, n_det, w, parity)),
                     )?;
                 }
                 traces(
