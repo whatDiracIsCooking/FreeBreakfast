@@ -1,5 +1,5 @@
 """The carried step's gradient and coupling against its two solver tolerances
-(milestone 91, #4852).
+(milestone 91, #4852; the τ = 1e-6 row #4927).
 
 Run 0 of `step_redundancy`'s carried step (`[gradient] root = 0`, `[nac]
 states = [0, 1]`, PC, `quasi_degenerate = true`, `sync_stages = true`) at
@@ -8,7 +8,9 @@ own value, and at `conv_tol_grad` 1e-8 to 1e-5, `response_tolerance` at its
 default (1e-10). `table` writes `tolerances.md`: per run the largest |Δ| of
 the gradient and of the coupling against the tightest run of its sweep, the
 QD energies' |Δ|, the Z-vectors' counts, the CASSCF's macro iterations and
-the stages' seconds, and the verdict.
+the stages' seconds, and the verdict. The τ = 1e-6 row runs with
+`[nevpt2_response] symmetry_gate = false` (GATE_OFF), every other row with
+the gate on.
 
     tolerances.py run [--binary B] [--lrsb DIR]   # under the card's lock
     tolerances.py table                           # writes tolerances.md
@@ -48,6 +50,10 @@ H_BX = 0.01
 RESPONSE = (1e-10, 1e-9, 1e-8, 1e-7, 1e-6)
 GRAD = (1e-8, 1e-7, 1e-6, 1e-5)
 RESPONSE_DEFAULT = 1e-10
+# The response_tolerance rows run with `[nevpt2_response] symmetry_gate =
+# false`: at 1e-6 the Lagrangian's symmetry gate refuses X^L (2.68e-8 past
+# its 1e-8, #4921), so the row has no gradient to compare with the gate on.
+GATE_OFF = (1e-6,)
 
 # The verdict's bars (#4852): the gradient's error in hartree/bohr, a chosen
 # stand-in for what a 0.5 fs integrator needs, and the coupling's relative.
@@ -154,6 +160,13 @@ def lrsb(sim: Path) -> System:
 
 
 STEP_HEAD = 'log_level = "debug"\nsync_stages = true\n\n'
+GATE_OFF_TABLE = "[nevpt2_response]\nsymmetry_gate = false\n\n"
+
+
+def gate_off(tau: float, grad: float, system: System) -> bool:
+    """Whether the run at (tau, grad) is a response row run with the
+    Lagrangian's symmetry gate off."""
+    return tau in GATE_OFF and grad == system.carried_grad
 
 
 # ---------------------------------------------------------------- the runs
@@ -232,9 +245,8 @@ def cmd_run(args: argparse.Namespace) -> None:
                 "response_tolerance": f"{tau:.0e}",
                 "conv_tol_grad": f"{grad:.0e}",
             }
-            path.write_text(
-                config(system, str(here / name), system.xyz, casscf, STEP_HEAD)
-            )
+            head = STEP_HEAD + (GATE_OFF_TABLE if gate_off(tau, grad, system) else "")
+            path.write_text(config(system, str(here / name), system.xyz, casscf, head))
             run_one(binary, path)
         if system.name == "decapentaene":
             bx_runs(binary, system, here)
@@ -481,14 +493,16 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
                 if key == "tau"
                 else run_name(RESPONSE_DEFAULT, v)
             )
-            text, r = row(f"{v:.0e}", name, ref)
+            off = key == "tau" and gate_off(v, system.carried_grad, system)
+            label = f"{v:.0e}" + (" (gate off)" if off else "")
+            text, r = row(label, name, ref)
             lines.append(text)
             if (
                 "failed" not in r
                 and r["dg"] <= GRADIENT_BAR
                 and r["dc"] <= COUPLING_BAR
             ):
-                loosest = v
+                loosest = (v, off)
             if key == "tau" and v != RESPONSE[0] and system.name == "decapentaene":
                 if bx is None:
                     acc.append(f"- response_tolerance {v:.0e}: no ‖b^x‖: FAIL")
@@ -506,7 +520,7 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
                 good = r["dg"] <= bar
                 ok &= good
                 acc.append(
-                    f"- response_tolerance {v:.0e}: max |Δg| {fmt(r['dg'])} Eh/bohr "
+                    f"- response_tolerance {label}: max |Δg| {fmt(r['dg'])} Eh/bohr "
                     "against "
                     f"τ ‖b^x‖ / μ_min = {v:.0e} × {bx[0]:.3e} / {ref['rho']:.4e} = "
                     f"{fmt(bar)}: {'pass' if good else 'FAIL'}"
@@ -515,12 +529,13 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
         lines.append("")
     rt, ct = verdict.get("tau"), verdict.get("grad")
     says = (
-        f"the loosest `response_tolerance` is {rt:.0e}"
+        f"the loosest `response_tolerance` is {rt[0]:.0e}"
+        + (" (with `[nevpt2_response] symmetry_gate = false`)" if rt[1] else "")
         if rt
         else "no `response_tolerance` meets them"
     )
     says += (
-        f", and the loosest `conv_tol_grad` {ct:.0e}"
+        f", and the loosest `conv_tol_grad` {ct[0]:.0e}"
         if ct
         else ", and no `conv_tol_grad`"
     )
@@ -570,7 +585,9 @@ H̃, the probes' 11 or 20 each among them and the solves' own in brackets;
 the J/K passes (the `contract` scopes under the three Z-vector scopes); and
 the sigmas of the two solves the log counts (the state's and h_PQ's; the
 d^CAS + d^PT2 solve logs none). ρ is the probe column's Rayleigh quotient,
-μ_min in the bar. The seconds are `timing.json`'s, under `sync_stages`."""
+μ_min in the bar. The seconds are `timing.json`'s, under `sync_stages`.
+"(gate off)" marks a row run with `[nevpt2_response] symmetry_gate = false`,
+the Lagrangian's symmetry gate off; every other row has it on."""
 
 
 def cmd_table(args: argparse.Namespace) -> None:

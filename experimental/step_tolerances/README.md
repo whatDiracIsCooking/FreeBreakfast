@@ -1,12 +1,14 @@
 # `step_tolerances`: the carried step against its solver tolerances
 
-Milestone 91, #4852. A dynamics step needs the QD states' PC-QD-NEVPT2
-gradients and their coupling to the accuracy the integrator uses, not to
-the binary's defaults. This directory runs run 0 of `step_redundancy`'s
+Milestone 91, #4852, and #4927's τ = 1e-6 row. A dynamics step needs the
+QD states' PC-QD-NEVPT2 gradients and their coupling to the accuracy the
+integrator uses, not to the binary's defaults. This directory runs run 0 of `step_redundancy`'s
 carried step (`[gradient] root = 0`, `[nac] states = [0, 1]`, PC,
 `quasi_degenerate = true`, `sync_stages = true`) at five `[casscf]
 response_tolerance` values, 1e-10 to 1e-6 with `conv_tol_grad` at the step's
-own value, and at four `conv_tol_grad` values, 1e-8 to 1e-5 with
+own value (1e-6 with `[nevpt2_response] symmetry_gate = false`, the
+Lagrangian's symmetry gate off, every other row with it on), and at four
+`conv_tol_grad` values, 1e-8 to 1e-5 with
 `response_tolerance` at its default, 1e-10. It shows how far each one
 moves the gradient and the coupling, and what each one saves. It changes no
 workspace crate.
@@ -86,25 +88,37 @@ the seconds.
 
 From [`tolerances.md`](tolerances.md), against the 1e-6 bars:
 
-- **`response_tolerance` 1e-7** is the loosest that holds. The gradient
-  moves by 6.2e-9 hartree/bohr and the coupling by 1.5e-8 relative. The
-  three Z-vectors take 73 products of H̃ instead of 88, and 153 J/K passes
-  instead of 183. That is 0.54 s off the Z-vectors' 3.07 s.
-- **`response_tolerance` 1e-6 is refused by the binary.** The Lagrangian's
-  symmetry gate finds X^L's active–active block asymmetric by 2.7e-8, past
-  its 1e-8, so a solve that loose gives no gradient at all.
+- **`response_tolerance` 1e-6**, run with `[nevpt2_response]
+  symmetry_gate = false`, is the loosest that holds. With the gate on the
+  binary refuses it: the Lagrangian's symmetry gate finds X^L's
+  active–active block asymmetric by 2.7e-8, past its 1e-8 (#4921). With the
+  gate off the gradient moves by 3.5e-8 hartree/bohr and the coupling by
+  5.5e-8 relative. The three Z-vectors take 69 products of H̃ instead of 88,
+  and 145 J/K passes instead of 183: 2.31 s against the 1e-9 row's 3.03 s.
+- **`response_tolerance` 1e-7** is the loosest with the gate on. The
+  gradient moves by 6.2e-9 hartree/bohr and the coupling by 1.5e-8
+  relative, in 73 products and 153 J/K passes (2.53 s). So 1e-6 saves 4
+  products, 8 J/K passes and about 0.2 s more than 1e-7, at the price of
+  the gate.
 - Every response row is far inside its conditioning bar τ ‖b^x‖ / μ_min.
-  That bar is 5.2 τ here (‖b^x‖ 1.13, ρ 0.218), and the error is 0.004 to
-  0.012 of it, since Cauchy–Schwarz on λ · b^x is a loose bound.
+  That bar is 5.2 τ here (‖b^x‖ 1.128, ρ 0.2179), and the error is 0.004
+  to 0.012 of it (0.007 at 1e-6), since Cauchy–Schwarz on λ · b^x is a
+  loose bound.
 - **`conv_tol_grad` 1e-5** holds too, with the gradient 1.3e-8 and the
   coupling 1.8e-7 relative from the 1e-8 run. The carried CASSCF takes 4
   macro iterations at 1e-5, 1e-6 and 1e-7 alike, so the looser value saves
-  only 0.07 s here. At 1e-8 it takes 5.
-- The tightest run's QD energies equal `redundancy.md`'s to 1.1e-12
+  under 0.1 s here. At 1e-8 it takes 5.
+- The tightest run's QD energies equal `redundancy.md`'s to 6.8e-13
   hartree.
+
+The seconds are not gated. The τ = 1e-10 run's Z-vectors took 4.36 s, the
+others 2.3 to 3.1 s. It is the sweep's first run, straight after the
+converged one, and the `conv_tol_grad` 1e-8 run, the same Z-vector work,
+took 3.08 s, so the savings above are read against the 1e-9 row.
 
 L-RSB's rows were not run (about 30 minutes of the card): its inputs are
 on the VM, and `run --lrsb` adds them.
 
-One H100 80GB HBM3 (CUDA), the card's lock held, the release binary at
-0537e4b2e. HIP was not run.
+One H100 80GB HBM3 (CUDA), the card's lock held with no other process on
+it, `[resources] host_compute_threads = 6`, every row and the b^x runs
+from one release binary built at d760125dd. HIP was not run.
