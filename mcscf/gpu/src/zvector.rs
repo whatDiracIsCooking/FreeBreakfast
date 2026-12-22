@@ -140,6 +140,17 @@
 //!    pass's; the residual left is the caller's to judge. A batch whose
 //!    columns all meet `tolerance` on the first pass takes none.
 //!
+//!    What a refinement leaves is its own solve's: the orbital rows at
+//!    H̃'s stop, `tolerance` / 2, the rotation rows at the roots' residual
+//!    against Δ_c, and the CI rows at their rounding, about
+//!    `ε ‖H₀ − E_r‖ ‖λ_c,r‖`, E_r inside the sigma's constant
+//!    (`Sigma::apply_shifted`; outside it the rows rounded at
+//!    `ε |E_r| ‖λ_c,r‖`, past a coupling's gap-scaled `tolerance` at a root
+//!    of small weight). In quadrature that is under `tolerance` after one
+//!    refinement whenever the CI rows' rounding is under `√3 / 2` of it,
+//!    and no later refinement lowers a rounding. Each pass's largest
+//!    column, its residual and the three rows' parts, is said at debug.
+//!
 //! # Inexact products
 //!
 //! H̃'s product along a direction p is H̃ p + g, g the image under H_oc of
@@ -1568,11 +1579,17 @@ impl BlockTenants<'_> {
                 }
                 let host = home(h_io, "block solve's reads");
                 let host = turn_read!(gpu.stream().download(host, &part(dots, 0, 2 * kb))?)?;
+                // The largest column and its rows' parts, orbital, CI and
+                // rotation, for the pass's line.
+                let mut largest = (start, f64::NEG_INFINITY, [0.0; 3]);
                 for j in 0..kb {
                     let rotation: f64 = (0..p)
                         .map(|q| (y_theta[j * p + q] + t[j * p + q]).powi(2))
                         .sum();
                     let residual = (host[j] + host[kb + j] + rotation).sqrt();
+                    if residual > largest.1 {
+                        largest = (start + j, residual, [host[j], host[kb + j], rotation]);
+                    }
                     into.residuals[start + j] = residual;
                     if residual.is_nan() || residual > UNREDUCED_CEILING {
                         *h_io = Some(host);
@@ -1593,6 +1610,17 @@ impl BlockTenants<'_> {
                 into.ci[start * l..][..lk].copy_from_slice(&host[..lk]);
                 *h_io = Some(host);
                 into.theta[start * p..][..pb].copy_from_slice(&theta[..pb]);
+                let (column, residual, [orbital_rows, ci_rows, rotation_rows]) = largest;
+                log::debug!(
+                    "the CP-CASSCF's columns {start}..{}, pass {pass}: column {column}'s unreduced \
+                     residual {residual:.3e} (orbital rows {:.3e}, CI {:.3e}, rotation {:.3e}) \
+                     after {} products, against {tolerance:.3e}",
+                    start + kb,
+                    orbital_rows.sqrt(),
+                    ci_rows.sqrt(),
+                    rotation_rows.sqrt(),
+                    into.products[column]
+                );
                 let met = into.residuals[start..start + kb]
                     .iter()
                     .all(|r| *r <= tolerance);
