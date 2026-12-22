@@ -17,6 +17,7 @@
 //! - [`k2`]: the group k = 2, the Hessian's E_xy at a run of weighted
 //!   first-order densities.
 //! - [`response`]: b^x and z^x, the multiplier's first-order response.
+//! - [`rotation`]: eq. elim's sums over the equal-weight block's ℍ^x.
 
 #![forbid(unsafe_code)]
 
@@ -27,3 +28,4 @@ pub mod k0;
 pub mod k1;
 pub mod k2;
 pub mod response;
+pub mod rotation;

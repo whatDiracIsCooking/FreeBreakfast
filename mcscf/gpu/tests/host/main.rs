@@ -6,6 +6,7 @@
 mod common;
 
 mod casscf_cubic_reference_guard;
+mod cubic_rotation;
 mod dynamic_hessian;
 mod dynamic_weights_third;
 mod exy_spans;
