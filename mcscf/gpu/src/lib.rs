@@ -59,6 +59,7 @@ pub mod dynamic_response;
 pub mod dynamic_weights;
 pub mod exy;
 pub mod fock;
+pub mod fourth_derivative;
 pub mod gradient;
 pub mod hessian;
 pub mod hessian_explicit;
