@@ -93,21 +93,18 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut,
 };
-use fb_core_gpu::{scope, turn_read};
+use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
     BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Holds, LambdaAt, Shape, WalkOnto,
-    bars_onto_rows, capped, frame_bars, frame_streamed, onto_rows, other_target, put, read,
-    read_write, runs_backward, runs_forward, source, split, symmetrize, symmetrize_host, terms,
-    tile_of, whole,
+    builders_backward, capped, frame_bars, frame_streamed, other_target, read, runs_forward,
+    source, split, terms, tile_of, whole,
 };
-use super::integrals::{Counts, MoBlocks, Streamed, StreamedBars, h2e_adjoint, mo_blocks_adjoint};
+use super::integrals::{MoBlocks, Streamed, StreamedBars};
 use super::intermediates::{einsum, quadratic};
 use super::sc::EnergyInputs;
-use super::sc_adjoint::{
-    EnergyBars, einsum_adjoint, einsum_adjoint_scratch, term_adjoint, transition_len,
-};
+use super::sc_adjoint::{EnergyBars, einsum_adjoint, einsum_adjoint_scratch, transition_len};
 use crate::cut;
 
 /// A root's runs of bars: its own dm1, dm2, dm3, f3ca and f3ac, and five
@@ -2362,21 +2359,18 @@ impl Reverse<'_, '_, '_> {
     /// One seed's builders backwards after the walk, over its shared bars
     /// `shared` and its roots' `own`, the walk's orbital energies' bars,
     /// onto its h̄, Λ and ȳ: γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the frame, the table, the roots' own, the blocks and the symmetrization, in order"
-    )]
-    fn back<H>(
+    fn back<H, S>(
         &self,
         (shared, own): (&mut [PartMut<'_, f64>; 27], &mut [PartMut<'_, f64>]),
         (e_core, e_virt): (Vec<f64>, Vec<f64>),
-        (h_bar, mut lambda, y): (&mut PartMut<'_, f64>, LambdaAt<'_>, &mut PartMut<'_, f64>),
+        (h_bar, lambda, y): (&mut PartMut<'_, f64>, LambdaAt<'_>, &mut PartMut<'_, f64>),
         vectors: &impl DeviceSlice<f64>,
         host: &mut Option<H>,
-        scratch: &mut impl DeviceSliceMut<f64>,
+        scratch: &mut S,
     ) -> Result<(Vec<f64>, Vec<f64>)>
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        S: DeviceSliceMut<f64>,
     {
         let Reverse {
             gpu,
@@ -2387,321 +2381,84 @@ impl Reverse<'_, '_, '_> {
             qd,
             b_host,
         } = *self;
-        let s = qd.built.shape;
-        let streamed = b_host.is_some();
-        let (m, q, cw, a) = (s.m(), s.q, s.cw, s.a);
+        let a = qd.built.shape.a;
         let (n2, n4, n6) = (a * a, a.pow(4), a.pow(6));
         let per_electron = 1.0 / f.electrons as f64;
         let vector = |r: usize| part(vectors, r * n_det, n_det);
         let delta = qd.built.get(Field::DeltaA);
         let _builders = scope!("builders backwards");
-        // 1. The frame backwards: the walk's h1e_v columns and ε's elements
-        // at the correlated offsets of the whole core's.
-        for (field, whole_core, rows) in
-            [(Field::Si, Field::SiW, a), (Field::Sir, Field::SirW, s.v)]
-        {
-            let (bar, to) = read_write(shared, field, whole_core)?;
-            let at = Block::of(&[rows, cw], &[0, s.f], &[rows, s.c]);
-            permute(
-                gpu,
-                1.0,
-                (&bar, &Block::whole(&[rows, s.c])),
-                1.0,
-                (to, &at),
-            )?;
-        }
-        let frozen = std::iter::repeat_n(0.0, s.f);
-        put(
-            gpu,
-            host,
-            &mut shared[Field::EpsC as usize],
-            frozen.chain(e_core),
-        )?;
-        put(
-            gpu,
-            host,
-            &mut shared[Field::EpsV as usize],
-            e_virt.into_iter(),
-        )?;
+        // The traces are each root's own: γ̄_SA collects in the shared dm1
+        // bar, and the roots' own take it.
+        let rdms = |shared: &mut [PartMut<'_, f64>; 27],
+                    host: &mut Option<H>,
+                    scratch: &mut S|
+         -> Result<(Vec<f64>, Vec<f64>)> {
+            // γ̄_SA down, and ⟨γ̄_SA, γ_r⟩ a root.
+            let gamma_bar = {
+                let run = &shared[Field::Dm1 as usize];
+                read(gpu, host, &part(run, 0, n2))?
+            };
+            let weight_bars = (0..weights.len())
+                .map(|r| {
+                    let gamma = read(gpu, host, &qd.own(r, 0))?;
+                    Ok(gamma.iter().zip(&gamma_bar).map(|(g, b)| g * b).sum())
+                })
+                .collect::<Result<Vec<f64>>>()?;
 
-        // 2. The table backwards, the last build first, but the traces,
-        // which are each root's own: γ̄_SA collects in the shared dm1 bar.
-        // Streamed, the terms over B_cv and B_cc first, by the core's runs,
-        // their bars on B_cv and B_cc onto Λ's host rows.
-        let built = &qd.built;
-        if let (Some(b), LambdaAt::Host(lambda)) = (b_host, &mut lambda) {
-            let _runs = scope!("core runs backwards");
-            runs_backward(gpu, &s, (b, built), &mut shared[..], lambda, host, scratch)?;
-        }
-        for build in BUILDS
-            .iter()
-            .rev()
-            .filter(|b| !matches!(b.out, Field::Dm1 | Field::Dm2))
-        {
-            let out_dims = s.dims(build.out);
-            for t in terms(build, s.held) {
-                let dims: Vec<Dims> = t.ops.iter().map(|&o| s.dims(o)).collect();
-                let operands: Vec<(Part<'_, f64>, &[usize])> = t
-                    .ops
-                    .iter()
-                    .zip(&dims)
-                    .map(|(&o, d)| (built.get(o), d.s()))
-                    .collect();
-                let scale = match t.per_electron {
-                    true => t.scale * per_electron,
-                    false => t.scale,
-                };
-                let at_delta = t.delta.map_or(delta, |d| built.get(d));
-                for (k, &op) in t.ops.iter().enumerate() {
-                    // The streamed d's ones are no input.
-                    if op == Field::DeltaC {
-                        continue;
-                    }
-                    let (out_bar, to) = read_write(shared, build.out, op)?;
-                    match t.batched {
-                        true => term_adjoint(
-                            gpu,
-                            t.spec,
-                            &operands,
-                            k,
-                            to,
-                            (out_bar, at_delta),
-                            scale,
-                            scratch,
-                        )?,
-                        false => einsum_adjoint(
-                            gpu,
-                            t.spec,
-                            &operands,
-                            k,
-                            to,
-                            (out_bar, out_dims.s()),
-                            at_delta,
-                            scale,
-                            scratch,
-                        )?,
-                    }
+            // Each root's own: w_r γ̄_SA onto its dm1 bar, the traces
+            // backwards, and its RDMs' bars onto ȳ_r and (tu|vw)'s bar.
+            let square = Block::whole(&[a, a]);
+            let _own = scope!("own rdms backwards");
+            for (r, chunk) in own.chunks_mut(OWN_RUNS).enumerate() {
+                let [dm1_b, dm2_b, dm3_b, f3ca_b, f3ac_b, ..] =
+                    <&mut [PartMut<'_, f64>; OWN_RUNS]>::try_from(chunk).map_err(|_| {
+                        Error::config("nevpt2 QD adjoint: a root's bars are not laid out")
+                    })?;
+                {
+                    let gamma = &shared[Field::Dm1 as usize];
+                    let gamma = part(gamma, 0, n2);
+                    permute(gpu, weights[r], (&gamma, &square), 1.0, (dm1_b, &square))?;
                 }
+                traces_adjoint(
+                    gpu,
+                    (a, per_electron),
+                    delta,
+                    (qd.own(r, 1), qd.own(r, 2)),
+                    part(dm1_b, 0, n2),
+                    dm2_b,
+                    dm3_b,
+                    scratch,
+                )?;
+                let (mut y_r, mut rest) = split_at_mut(scratch, n_det);
+                let (mut eri_r, mut tile) = split_at_mut(&mut rest, n4);
+                rdm3_adjoint(
+                    gpu,
+                    strings,
+                    &vector(r),
+                    &qd.built.get(Field::Eri),
+                    &part(dm3_b, 0, n6),
+                    // The root's own dm3, the forward's: read, not summed again.
+                    Some((part(f3ca_b, 0, n6), part(f3ac_b, 0, n6), Some(qd.own(r, 2)))),
+                    &mut y_r,
+                    &mut eri_r,
+                    &mut tile_of(&mut tile, n_det, |w| rdm3_adjoint_scratch_len(a, w, true)),
+                )?;
+                add(gpu, &y_r, &mut part_mut(y, r * n_det, n_det))?;
+                add(gpu, &eri_r, &mut shared[Field::Eri as usize])?;
             }
-            let bar = &shared[build.out as usize];
-            let bar = part(bar, 0, bar.len());
-            match build.from {
-                From::Zero => {}
-                From::H(rows, cols) => {
-                    let ((r0, nr), (k0, nk)) = (s.space(rows), s.space(cols));
-                    let at = Block::of(&[m, m], &[r0, k0], &[nr, nk]);
-                    permute(
-                        gpu,
-                        1.0,
-                        (&bar, &Block::whole(&[nr, nk])),
-                        1.0,
-                        (h_bar, &at),
-                    )?;
-                }
-                From::Diagonal(space) => {
-                    let (p0, len) = s.space(space);
-                    let at = Block::of(&[m, m + 1], &[p0, 0], &[len, 1]);
-                    permute(
-                        gpu,
-                        1.0,
-                        (&bar, &Block::whole(&[len, 1])),
-                        1.0,
-                        (h_bar, &at),
-                    )?;
-                }
-            }
-        }
-
-        // 3. B_cc's diagonal's bar onto B_cc's diagonal; streamed, onto
-        // the host Λ's.
-        match (&mut lambda, streamed) {
-            (LambdaAt::Host(lambda), true) => {
-                let bar = &shared[Field::Ccd as usize];
-                let end = crate::home(host, "nevpt2 QD builders backwards'");
-                let end = turn_read!(gpu.stream().download(end, &part(bar, 0, cw * q))?)?;
-                for i in 0..cw {
-                    let at = (i * m + i) * q;
-                    lambda[at..at + q]
-                        .iter_mut()
-                        .zip(&end[i * q..(i + 1) * q])
-                        .for_each(|(l, b)| *l += b);
-                }
-                *host = Some(end);
-            }
-            _ => {
-                let (bar, to) = read_write(shared, Field::Ccd, Field::Cc)?;
-                let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
-                permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))?;
-            }
-        }
-
-        // γ̄_SA down, and ⟨γ̄_SA, γ_r⟩ a root.
-        let gamma_bar = {
-            let run = &shared[Field::Dm1 as usize];
-            read(gpu, host, &part(run, 0, n2))?
+            Ok((gamma_bar, weight_bars))
         };
-        let weight_bars = (0..weights.len())
-            .map(|r| {
-                let gamma = read(gpu, host, &qd.own(r, 0))?;
-                Ok(gamma.iter().zip(&gamma_bar).map(|(g, b)| g * b).sum())
-            })
-            .collect::<Result<Vec<f64>>>()?;
-
-        // 4. Each root's own: w_r γ̄_SA onto its dm1 bar, the traces
-        // backwards, and its RDMs' bars onto ȳ_r and (tu|vw)'s bar.
-        let square = Block::whole(&[a, a]);
-        let own_scope = scope!("own rdms backwards");
-        for (r, chunk) in own.chunks_mut(OWN_RUNS).enumerate() {
-            let [dm1_b, dm2_b, dm3_b, f3ca_b, f3ac_b, ..] =
-                <&mut [PartMut<'_, f64>; OWN_RUNS]>::try_from(chunk).map_err(|_| {
-                    Error::config("nevpt2 QD adjoint: a root's bars are not laid out")
-                })?;
-            {
-                let gamma = &shared[Field::Dm1 as usize];
-                let gamma = part(gamma, 0, n2);
-                permute(gpu, weights[r], (&gamma, &square), 1.0, (dm1_b, &square))?;
-            }
-            traces_adjoint(
-                gpu,
-                (a, per_electron),
-                delta,
-                (qd.own(r, 1), qd.own(r, 2)),
-                part(dm1_b, 0, n2),
-                dm2_b,
-                dm3_b,
-                scratch,
-            )?;
-            let (mut y_r, mut rest) = split_at_mut(scratch, n_det);
-            let (mut eri_r, mut tile) = split_at_mut(&mut rest, n4);
-            rdm3_adjoint(
-                gpu,
-                strings,
-                &vector(r),
-                &built.get(Field::Eri),
-                &part(dm3_b, 0, n6),
-                // The root's own dm3, the forward's: read, not summed again.
-                Some((part(f3ca_b, 0, n6), part(f3ac_b, 0, n6), Some(qd.own(r, 2)))),
-                &mut y_r,
-                &mut eri_r,
-                &mut tile_of(&mut tile, n_det, |w| rdm3_adjoint_scratch_len(a, w, true)),
-            )?;
-            add(gpu, &y_r, &mut part_mut(y, r * n_det, n_det))?;
-            add(gpu, &eri_r, &mut shared[Field::Eri as usize])?;
-        }
-
-        drop(own_scope);
-        // 5. (tu|vw)'s bar onto h2e's, and h2e's onto Λ.
-        {
-            let (eri_b, h2e_b) = read_write(shared, Field::Eri, Field::H2e)?;
-            let from = Block::whole(&[a; 4]).permuted(&[0, 2, 1, 3]);
-            permute(
-                gpu,
-                1.0,
-                (&eri_b, &from),
-                1.0,
-                (h2e_b, &Block::whole(&[a; 4])),
-            )?;
-            let [
-                aa_b,
-                ca_b,
-                va_b,
-                cv_b,
-                vc_b,
-                ..,
-                h2e_b,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-            ] = shared;
-            let h2e_b = part(&*h2e_b, 0, h2e_b.len());
-            match &mut lambda {
-                LambdaAt::Device(lambda) => h2e_adjoint(
-                    gpu,
-                    &f.counts,
-                    &built.blocks(),
-                    &h2e_b,
-                    (lambda, f.frozen),
-                    scratch,
-                )?,
-                // Streamed, B_cv's and B_vc's runs are empty: no slot.
-                LambdaAt::Host(lambda) if streamed => h2e_adjoint(
-                    gpu,
-                    &f.counts,
-                    &built.blocks(),
-                    &h2e_b,
-                    &mut frame_streamed(
-                        &s,
-                        [aa_b, ca_b, va_b],
-                        [whole(cv_b), whole(vc_b)],
-                        lambda,
-                        Cell::from_mut(host),
-                    ),
-                    scratch,
-                )?,
-                LambdaAt::Host(_) => h2e_adjoint(
-                    gpu,
-                    &f.counts,
-                    &built.blocks(),
-                    &h2e_b,
-                    &mut frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]),
-                    scratch,
-                )?,
-            }
-        }
-
-        // 6. The builders' blocks onto Λ over the whole core; from the
-        // host, a run of Λ's rows at a time, the walk's B_vc bar among them.
-        if let LambdaAt::Host(lambda) = &mut lambda {
-            match streamed {
-                true => onto_rows(gpu, f, &shared[..], lambda, host, scratch, true)?,
-                false => bars_onto_rows(gpu, f, &shared[..], lambda, host, scratch)?,
-            }
-        } else if let LambdaAt::Device(lambda) = &mut lambda {
-            let whole_core = Counts {
-                core: cw,
-                ..f.counts
-            };
-            let get = |field: Field| {
-                let r = &shared[field as usize];
-                part(r, 0, r.len())
-            };
-            let block_bars = MoBlocks {
-                aa: get(Field::Aa),
-                ca: get(Field::Ca),
-                va: get(Field::Va),
-                cv: get(Field::Cv),
-                vc: part(&shared[Field::Vc as usize], 0, 0),
-            };
-            mo_blocks_adjoint(
-                gpu,
-                &whole_core,
-                &block_bars,
-                &get(Field::Cc),
-                &get(Field::Vvd),
-                (lambda, 0),
-            )?;
-        }
-
-        // 7. h̄ and each Λ_L symmetrized.
-        symmetrize(gpu, h_bar, (m, 1), scratch)?;
-        match lambda {
-            LambdaAt::Device(mut lambda) => symmetrize(gpu, &mut lambda, (m, q), scratch)?,
-            LambdaAt::Host(lambda) => symmetrize_host(lambda, (m, q)),
-        }
-        Ok((gamma_bar, weight_bars))
+        builders_backward(
+            gpu,
+            f,
+            (&qd.built, b_host),
+            shared,
+            (e_core, e_virt),
+            (&[Field::Dm1, Field::Dm2], rdms),
+            (h_bar, lambda),
+            host,
+            scratch,
+        )
     }
 }
 

@@ -172,7 +172,7 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
@@ -1255,28 +1255,19 @@ pub(super) fn frame_streamed<'r, H: HostSliceMut<f64> + DerefMut<Target = [f64]>
 /// zeroed at the front of `scratch`, the builders' bars over the whole
 /// core, B_cc's whole and B_vv's diagonal's, then the walk's B_vc bar over
 /// the frame, added onto it by [`mo_blocks_adjoint_rows`], and the run down
-/// through the host end into Λ's rows, which it overwrites. The run is the
-/// widest the cap ([`with_tile_cap`]), the scratch and the host end hold.
+/// through the host end into Λ's rows, which it overwrites; or,
+/// `streamed`, over the streamed builders' bars ([`Holds::Streamed`]: no
+/// B_cv's, B_vc's or B_cc's, the walk's flushed onto Λ's host rows
+/// already), each run added onto Λ's rows. The run is the widest the cap
+/// ([`with_tile_cap`]), the scratch and the host end hold.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under one row of Λ,
 /// `n_mo n_aux`; a permute's, a zero's or a read's failure.
-pub(super) fn bars_onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    f: &Functional,
-    runs: &[PartMut<'_, f64>],
-    lambda: &mut [f64],
-    host: &mut Option<H>,
-    scratch: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    onto_rows(gpu, f, runs, lambda, host, scratch, false)
-}
-
-/// [`bars_onto_rows`], or, `streamed`, over the streamed builders' bars
-/// ([`Holds::Streamed`]: no B_cv's, B_vc's or B_cc's, the walk's flushed
-/// onto Λ's host rows already), each run added onto Λ's rows rather than
-/// overwriting them.
-#[allow(clippy::too_many_arguments, reason = "bars_onto_rows' and the layout")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the bars, Λ, the host end, the scratch and the layout"
+)]
 pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -2744,10 +2735,6 @@ pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "builders', the walk, the bars and the three adjoints"
 )]
 #[allow(
-    clippy::too_many_lines,
-    reason = "the forward, the walk, the frame, the table, the RDMs, the blocks and the symmetrization, in order"
-)]
-#[allow(
     clippy::type_complexity,
     reason = "the walk's closure, its arguments spelled out once"
 )]
@@ -2802,7 +2789,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
-    let (m, q, cw) = (s.m(), s.q, s.cw);
+    let (m, q) = (s.m(), s.q);
     let total: usize = s.lens().iter().sum();
     let stream = gpu.stream();
     stream.zero(h_bar)?;
@@ -2914,10 +2901,106 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         }
     };
 
+    // The builders backwards; the RDMs' bars onto y and (tu|vw)'s.
+    builders_backward(
+        gpu,
+        f,
+        (&built, b_host),
+        &mut runs,
+        (e_core, e_virt),
+        (&[], |runs, _, scratch| {
+            let [
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                eri_b,
+                dm3_b,
+                f3ca_b,
+                f3ac_b,
+                ..,
+            ] = runs;
+            // The builders' dm3 is this vector's: the adjoint reads it in
+            // place of summing it again.
+            let f3 = (
+                part(&*f3ca_b, 0, f3ca_b.len()),
+                part(&*f3ac_b, 0, f3ac_b.len()),
+                Some(built.get(F::Dm3)),
+            );
+            rdm3_adjoint(
+                gpu,
+                strings,
+                vector,
+                &built.get(F::Eri),
+                &part(&*dm3_b, 0, dm3_b.len()),
+                Some(f3),
+                y,
+                eri_b,
+                &mut tile_of(scratch, vector.len(), |w| {
+                    rdm3_adjoint_scratch_len(s.a, w, true)
+                }),
+            )
+        }),
+        (h_bar, lambda),
+        host,
+        scratch,
+    )?;
+    let epsilon = built.epsilon;
+    Ok((energies, epsilon))
+}
+
+/// The builders backwards after the walk, for [`sc_adjoint`] and
+/// `qd_adjoint` alike: over `built` and its bars `runs`, the walk's
+/// orbital energies' bars `(e_core, e_virt)` and, streamed, B on the host
+/// `b_host`, onto h̄ `h_bar` and Λ `lambda`. The frame, the table the last
+/// build first but `skip`'s, B_cc's diagonal, then `rdms`, which takes the
+/// RDMs' bars onto (tu|vw)'s, then that onto h2e's and h2e's onto Λ, the
+/// blocks onto Λ over the whole core, and h̄ and Λ symmetrized. It returns
+/// what `rdms` does.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the builders, their bars, the walk's, the RDMs' step, the adjoints and the scratch"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the frame, the table, B_cc's diagonal, the RDMs, h2e, the blocks and the symmetrization, in order"
+)]
+#[track_caller]
+pub(super) fn builders_backward<H, D, R>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (built, b_host): (&Built<'_>, Option<&[f64]>),
+    runs: &mut [PartMut<'_, f64>; 27],
+    (e_core, e_virt): (Vec<f64>, Vec<f64>),
+    (skip, rdms): (
+        &[Field],
+        impl FnOnce(&mut [PartMut<'_, f64>; 27], &mut Option<H>, &mut D) -> Result<R>,
+    ),
+    (h_bar, mut lambda): (&mut impl DeviceSliceMut<f64>, LambdaAt<'_>),
+    host: &mut Option<H>,
+    scratch: &mut D,
+) -> Result<R>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    D: DeviceSliceMut<f64>,
+{
+    let s = built.shape;
+    let streamed = b_host.is_some();
+    let (m, q, cw, a) = (s.m(), s.q, s.cw, s.a);
+    let per_electron = 1.0 / f.electrons as f64;
+    let delta_a = built.get(F::DeltaA);
+
     // 1. The frame backwards: the walk's h1e_v columns and ε's elements at
     // the correlated offsets of the whole core's.
-    for (field, whole, rows) in [(F::Si, F::SiW, s.a), (F::Sir, F::SirW, s.v)] {
-        let (bar, to) = read_write(&mut runs, field, whole)?;
+    for (field, whole, rows) in [(F::Si, F::SiW, a), (F::Sir, F::SirW, s.v)] {
+        let (bar, to) = read_write(runs, field, whole)?;
         let at = Block::of(&[rows, cw], &[0, s.f], &[rows, s.c]);
         permute(
             gpu,
@@ -2932,16 +3015,14 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     put(gpu, host, &mut runs[F::EpsV as usize], e_virt.into_iter())?;
 
     // 2. The table backwards, the last build first: each term's operands'
-    // bars, then the output's bar onto h̄ where it started.
-    let per_electron = 1.0 / f.electrons as f64;
-    let delta_a = built.get(F::DeltaA);
-    // Streamed, the terms over B_cv and B_cc first, by the core's runs:
-    // their outputs' bars are whole, and d's takes their share before its
-    // own term runs.
+    // bars, then the output's bar onto h̄ where it started. Streamed, the
+    // terms over B_cv and B_cc first, by the core's runs: their outputs'
+    // bars are whole, and d's takes their share before its own term runs.
     if let (Some(b), LambdaAt::Host(lambda)) = (b_host, &mut lambda) {
-        runs_backward(gpu, &s, (b, &built), &mut runs, lambda, host, scratch)?;
+        let _runs = scope!("core runs backwards");
+        runs_backward(gpu, &s, (b, built), &mut runs[..], lambda, host, scratch)?;
     }
-    for build in BUILDS.iter().rev() {
+    for build in BUILDS.iter().rev().filter(|b| !skip.contains(&b.out)) {
         let out_dims = s.dims(build.out);
         for t in terms(build, s.held) {
             let dims: Vec<Dims> = t.ops.iter().map(|&o| s.dims(o)).collect();
@@ -2961,7 +3042,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 if op == F::DeltaC {
                     continue;
                 }
-                let (out_bar, to) = read_write(&mut runs, build.out, op)?;
+                let (out_bar, to) = read_write(runs, build.out, op)?;
                 match t.batched {
                     true => term_adjoint(
                         gpu,
@@ -3016,7 +3097,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (LambdaAt::Host(lambda), true) => {
             let bar = &runs[F::Ccd as usize];
             let end = crate::home(host, "nevpt2 builders backwards'");
-            let end = turn_read!(stream.download(end, &part(bar, 0, cw * q))?)?;
+            let end = turn_read!(gpu.stream().download(end, &part(bar, 0, cw * q))?)?;
             for i in 0..cw {
                 let at = (i * m + i) * q;
                 lambda[at..at + q]
@@ -3027,61 +3108,25 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             *host = Some(end);
         }
         _ => {
-            let (bar, to) = read_write(&mut runs, F::Ccd, F::Cc)?;
+            let (bar, to) = read_write(runs, F::Ccd, F::Cc)?;
             let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
             permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))?;
         }
     }
 
-    // 4. The RDMs' bars onto y and (tu|vw)'s, that onto h2e's, and h2e's
-    // onto Λ.
+    // 4. The RDMs' bars onto (tu|vw)'s, that onto h2e's, and h2e's onto Λ.
+    let got = rdms(runs, host, scratch)?;
     {
-        let [
-            aa_b,
-            ca_b,
-            va_b,
-            cv_b,
-            vc_b,
-            _,
-            _,
-            _,
-            _,
-            _,
-            h2e_b,
-            eri_b,
-            dm3_b,
-            f3ca_b,
-            f3ac_b,
-            ..,
-        ] = &mut runs;
-        // The builders' dm3 is this vector's: the adjoint reads it in
-        // place of summing it again.
-        let f3 = (
-            part(&*f3ca_b, 0, f3ca_b.len()),
-            part(&*f3ac_b, 0, f3ac_b.len()),
-            Some(built.get(F::Dm3)),
-        );
-        rdm3_adjoint(
-            gpu,
-            strings,
-            vector,
-            &built.get(F::Eri),
-            &part(&*dm3_b, 0, dm3_b.len()),
-            Some(f3),
-            y,
-            eri_b,
-            &mut tile_of(scratch, vector.len(), |w| {
-                rdm3_adjoint_scratch_len(s.a, w, true)
-            }),
-        )?;
-        let from = Block::whole(&[s.a; 4]).permuted(&[0, 2, 1, 3]);
+        let (eri_b, h2e_b) = read_write(runs, F::Eri, F::H2e)?;
+        let from = Block::whole(&[a; 4]).permuted(&[0, 2, 1, 3]);
         permute(
             gpu,
             1.0,
-            (&part(&*eri_b, 0, eri_b.len()), &from),
+            (&eri_b, &from),
             1.0,
-            (h2e_b, &Block::whole(&[s.a; 4])),
+            (h2e_b, &Block::whole(&[a; 4])),
         )?;
+        let [aa_b, ca_b, va_b, cv_b, vc_b, _, _, _, _, _, h2e_b, ..] = runs;
         let h2e_b = part(&*h2e_b, 0, h2e_b.len());
         match &mut lambda {
             LambdaAt::Device(lambda) => h2e_adjoint(
@@ -3121,7 +3166,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // 5. The builders' blocks onto Λ over the whole core; from the host, a
     // run of Λ's rows at a time, the walk's B_vc bar among them.
     match &mut lambda {
-        LambdaAt::Host(lambda) => onto_rows(gpu, f, &runs, lambda, host, scratch, streamed)?,
+        LambdaAt::Host(lambda) => onto_rows(gpu, f, &runs[..], lambda, host, scratch, streamed)?,
         LambdaAt::Device(lambda) => {
             let whole_core = Counts {
                 core: cw,
@@ -3155,8 +3200,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         LambdaAt::Device(mut lambda) => symmetrize(gpu, &mut lambda, (m, q), scratch)?,
         LambdaAt::Host(lambda) => symmetrize_host(lambda, (m, q)),
     }
-    let epsilon = built.epsilon;
-    Ok((energies, epsilon))
+    Ok(got)
 }
 
 /// The orbital source term of a functional of (h, B) whose adjoints h̄ and
