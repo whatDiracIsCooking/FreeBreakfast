@@ -46,7 +46,8 @@ use crate::steps::mp2::gradient::Mp2ResponseStep;
 /// assert_eq!(frozen("false").unwrap(), Some(0));
 /// assert_eq!(frozen("2").unwrap(), Some(2));
 /// let error = frozen("-1").unwrap_err();
-/// assert!(error.message.starts_with("config:8: invalid value: integer `-1`"), "{}", error.message);
+/// let at = "config:8: [mp2] frozen_core: invalid value: integer `-1`";
+/// assert!(error.message.starts_with(at), "{}", error.message);
 /// let error = Config::parse(&format!("{base}[mp2]\naux_basis = \"x\"\n"), Path::new("."))
 ///     .unwrap_err();
 /// assert!(error.message.starts_with("config:8: unknown field `aux_basis`"), "{}", error.message);

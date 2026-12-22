@@ -595,7 +595,7 @@ impl Config {
             .parse(row, toml::Spanned::new(span, value), &|_| {
                 "set in code".to_owned()
             }))
-        .map_err(|e| refused(e.message().to_owned()))
+        .map_err(|e| refused(keyed(keys, &e)))
     }
 
     /// Whether the step named `step` (its `NAME`) writes its files: its
@@ -655,7 +655,7 @@ impl Config {
             let at = e
                 .span()
                 .map_or(file.to_owned(), |s| format!("{file}:{}", line(s.start)));
-            Error::config(format!("{at}: {}", e.message().trim_end()))
+            Error::config(format!("{at}: {}", keyed(text, &e)))
         };
         // The steps' tables the registry parses are lifted out of the
         // document, each into its step's options; the rest is `Config`'s,
@@ -841,6 +841,50 @@ const MOVED: [(&str, &str, &str); 8] = [
     ),
     ("mp2", "response_tolerance", "[mp2_response] tolerance"),
 ];
+
+/// `error`'s message led by the key whose value it refuses in `text`,
+/// `[table] key: ` or a top-level `key: `: a type refusal names its key
+/// (`docs/documentation.md`, "Configuration: the reference is emitted from the type").
+/// A refusal of a key itself (an unknown one), of a whole table, or one
+/// already spelling `key = value`, is left as serde gave it.
+fn keyed(text: &str, error: &toml::de::Error) -> String {
+    /// Whether a value under `table` spans `span`, its key's path pushed
+    /// onto `path`. A table's own span is its header's, so each is walked.
+    fn find<'t>(
+        table: &'t toml::de::DeTable<'_>,
+        span: &std::ops::Range<usize>,
+        path: &mut Vec<&'t str>,
+    ) -> bool {
+        for (key, value) in table.iter() {
+            path.push(key.get_ref());
+            let found = match value.get_ref() {
+                toml::de::DeValue::Table(inner) => find(inner, span, path),
+                _ => value.span().start <= span.start && span.end <= value.span().end,
+            };
+            if found {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let message = error.message().trim_end();
+    let (Some(span), Ok(document)) = (error.span(), toml::de::DeTable::parse(text)) else {
+        return message.to_owned();
+    };
+    let mut path = Vec::new();
+    if !find(document.get_ref(), &span, &mut path) {
+        return message.to_owned();
+    }
+    let key = path.pop().unwrap_or_default();
+    if message.contains(&format!("{key} = ")) {
+        message.to_owned()
+    } else if path.is_empty() {
+        format!("{key}: {message}")
+    } else {
+        format!("[{}] {key}: {message}", path.join("."))
+    }
+}
 
 /// `error`, a refusal of `table`: at a moved key's line, where it went
 /// ([`MOVED`]); with why where it refuses a retired key ([`RETIRED`]).
@@ -1368,6 +1412,46 @@ mod tests {
                 let table = table.trim_matches(['[', ']']);
                 assert!(crate::registry::parsed(table).is_some(), "[{table}]");
             }
+        }
+    }
+
+    /// A value of the wrong type is refused naming its key, the file and
+    /// the line: in a step's table and a dotted one, and in `Config`'s own
+    /// tables and its top-level keys (`docs/rules/core.md`, the config
+    /// refusal's row).
+    #[test]
+    fn a_wrong_type_is_refused_naming_its_key_the_file_and_the_line() {
+        let molecule = "[molecule]\nxyz = \"h2o.xyz\"\n";
+        let basis = "[basis]\nname = \"cc-pvdz\"\n";
+        for (text, line, key) in [
+            (
+                format!("{molecule}{basis}[scf]\nwrite = \"yes\"\n"),
+                6,
+                "[scf] write",
+            ),
+            (
+                format!("{molecule}{basis}[scf]\n[scf.stability]\nroots = 1.5\n"),
+                7,
+                "[scf.stability] roots",
+            ),
+            (
+                format!("sync_stages = 1\n{molecule}{basis}"),
+                1,
+                "sync_stages",
+            ),
+            (
+                format!("{molecule}charge = \"one\"\n{basis}"),
+                3,
+                "[molecule] charge",
+            ),
+        ] {
+            let error = Config::parse(&text, Path::new(".")).expect_err("refused");
+            assert_eq!(
+                error.kind,
+                fb_core::error_handling::ErrorKind::InvalidConfig
+            );
+            let at = format!("config:{line}: {key}: invalid type");
+            assert!(error.message.starts_with(&at), "{error}");
         }
     }
 }
