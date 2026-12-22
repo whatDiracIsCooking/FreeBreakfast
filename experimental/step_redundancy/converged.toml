@@ -1,0 +1,23 @@
+# The converged run a step is carried from: decapentaene's SA(2)-CASSCF
+# over its pi CAS(10,10) in cc-pVDZ / cc-pVDZ-JKFIT, two roots at equal
+# weights, at tests/data/decapentaene.xyz's geometry. Not part of the
+# step: its casscf_orbitals.npy and casscf_ci.npy are the step's start.
+output = "runs/converged"
+
+[molecule]
+xyz = "../../tests/data/decapentaene.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 10
+nelecas = 10
+active = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]
+nroots = 2
+
+[resources]
+host_compute_threads = 8

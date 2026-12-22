@@ -1,0 +1,38 @@
+# The carried step's first run: one atom moved 0.02 bohr (moved.xyz) from
+# converged.toml's geometry, the SA(2)-CASSCF started from that run's
+# files, PC-QD-NEVPT2, QD state 0's gradient and the coupling <0|d1/dR>.
+# A plan takes one [gradient] root and one [nac] pair, so state 1's
+# gradient is step_1.toml, a second run of the same input.
+input = "runs/converged"
+output = "runs/step_0"
+log_level = "debug"     # the Z-vectors' probe columns are logged at debug
+sync_stages = true
+
+[molecule]
+xyz = "moved.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 10
+nelecas = 10
+nroots = 2
+start = "input"
+
+[nevpt2]
+contraction = "pc"
+quasi_degenerate = true
+frozen_core = false
+
+[gradient]
+root = 0
+
+[nac]
+states = [0, 1]
+
+[resources]
+host_compute_threads = 8
