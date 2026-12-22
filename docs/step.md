@@ -1039,8 +1039,7 @@ Each item names where its answer is recorded.
     a target. Ship its run directory if a downstream case will load it
     ([`testing.md`](testing.md), "The steps' tests").
 14. **Document it:** the step's and the `Output`'s doc comments, an
-    example config that sets each new key, the step's row in
-    [`crates/steps.md`](crates/steps.md), and a row in its area's file
+    example config that sets each new key, and a row in its area's file
     of the register ([`rules.md`](rules.md), "The areas") with its check
     for each rule the step states
     ([`documentation.md`](documentation.md), "Code: rustdoc").
