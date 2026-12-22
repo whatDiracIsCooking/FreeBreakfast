@@ -17,6 +17,7 @@ use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, wwr_blas_operation,
 };
 use fb_core_gpu::flow::{Held, fan_out};
+use fb_core_gpu::scope;
 use fb_integrals_sys::{gather_tables, packed_gather};
 
 use super::fragments::broadcast;
@@ -219,6 +220,11 @@ impl EriManager {
     /// is the same double sum over `n_ao²` terms, to the rounding of the
     /// gemms' order.
     ///
+    /// **Its stage** is one scope of the caller's step at `trace`,
+    /// `transform` (`docs/diagnostics.md`, "Scopes"), the whole call, ended
+    /// as a stage over every GPU's stream; the scatter has waited on each
+    /// batch's download by then, so its row is the slab's time on the host.
+    ///
     /// # Errors
     /// A launch's, a copy's or the library's failure. `Unsupported`,
     /// naming `[eri] mem_per_gpu` and the bytes, before anything is
@@ -277,6 +283,7 @@ impl EriManager {
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
+        let stage = scope!(trace, "transform");
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
         let Some(width) = batch_width(d, (n_left, n_right), self.jk_width, room) else {
             let least = Self::transform_least(d, (n_left, n_right));
@@ -352,6 +359,7 @@ impl EriManager {
                 cut,
             )
         })?;
+        stage.end(gpus.iter().map(|g| g.stream()))?;
         Ok(width)
     }
 }

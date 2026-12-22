@@ -36,8 +36,9 @@ type Phase = (&'static str, Count, &'static [&'static str]);
 /// The amplitudes' fit's stages, its weight's product before its solves.
 const FIT: &[&str] = &["upload", "product", "trsm", "download", "weight"];
 
-/// `EriManager::transform_derivative`'s stages.
-const TRANSFORM_DERIVATIVE: &[&str] = &["fit", "metric", "X", "W", "solve", "carry"];
+/// `first-order B_ia`'s stages: `EriManager::transform_derivative`'s, then
+/// `EriManager::transform`'s.
+const FIRST_ORDER_B: &[&str] = &["fit", "metric", "X", "W", "solve", "carry", "transform"];
 
 /// Each step's top-level scopes, in order.
 const STEPS: [(&str, &[Phase]); 4] = [
@@ -56,14 +57,18 @@ const STEPS: [(&str, &[Phase]); 4] = [
         "mp2_hessian_amplitudes",
         &[
             ("constants", Count::Times(1), &[]),
-            ("first-order B_ia", Count::Batch, TRANSFORM_DERIVATIVE),
+            ("first-order B_ia", Count::Batch, FIRST_ORDER_B),
             ("response phase", Count::Batch, &[]),
             ("metric response", Count::Coordinate, &[]),
             ("first-order Y", Count::Coordinate, &[]),
             ("fit", Count::Coordinate, FIT),
             ("metric", Count::Coordinate, &[]),
             ("pass two", Count::Batch, &["rows", "gamma", "launches"]),
-            ("the field's first-order amplitudes", Count::Times(1), &[]),
+            (
+                "the field's first-order amplitudes",
+                Count::Times(1),
+                &["transform"],
+            ),
         ],
     ),
     (

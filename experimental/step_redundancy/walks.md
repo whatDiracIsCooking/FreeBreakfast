@@ -27,12 +27,12 @@ only the time outside the two kets' walks, Sijrs' and the flush.
 
 | Row (own time) | Run 0 calls | Run 0 s | Run 0 waits s | Run 1 calls | Run 1 s | One seed s | Second seed s | Three seeds s (projected) |
 |---|---|---|---|---|---|---|---|---|
-| ket backwards' own: the seven classes' reverse | 2 | 1.402 | 0.078 | 2 | 0.893 | 0.893 | +0.510 | 1.912 |
+| ket backwards' own: the seven classes' reverse | 2 | 1.389 | 0.077 | 2 | 0.900 | 0.900 | +0.490 | 1.879 |
 | ket backwards › the slab's own | 18 | 0.001 | 0.000 | 18 | 0.000 | 0.000 | +0.000 | 0.001 |
 | ket backwards › slab › the fetch less its gather: upload and waits | 1 | 0.001 | 0.001 | 1 | 0.001 | 0.001 | -0.000 | 0.001 |
 | ket backwards › slab › block fetch › the gather, a host loop | 1 | 0.004 | 0.000 | 1 | 0.004 | 0.004 | +0.000 | 0.004 |
-| ket backwards › the drain less its scatter: download and waits | 44 | 0.033 | 0.033 | 0 | 0.000 | 0.000 | +0.033 | 0.066 |
-| ket backwards › bars drain › the scatter onto Λ's host rows, a host loop | 44 | 0.058 | 0.000 | 0 | 0.000 | 0.000 | +0.058 | 0.117 |
+| ket backwards › the drain less its scatter: download and waits | 44 | 0.033 | 0.033 | 0 | 0.000 | 0.000 | +0.033 | 0.067 |
+| ket backwards › bars drain › the scatter onto Λ's host rows, a host loop | 44 | 0.059 | 0.000 | 0 | 0.000 | 0.000 | +0.059 | 0.119 |
 | ket backwards › the fetch less its gather: upload and waits | 1 | 0.001 | 0.001 | 1 | 0.001 | 0.001 | -0.000 | 0.001 |
 | ket backwards › block fetch › the gather, a host loop | 1 | 0.004 | 0.000 | 1 | 0.004 | 0.004 | +0.000 | 0.004 |
 | ket backwards › the pairs' bars copied aside | 4 | 0.000 | 0.000 | 2 | 0.000 | 0.000 | +0.000 | 0.000 |
@@ -42,9 +42,9 @@ only the time outside the two kets' walks, Sijrs' and the flush.
 | sijrs backwards › bars drain › the scatter onto Λ's host rows, a host loop | 12 | 0.013 | 0.000 | 0 | 0.000 | 0.000 | +0.013 | 0.026 |
 | the flush's own | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 | -0.000 | 0.000 |
 | bars flush › the drain less its scatter: download and waits | 4 | 0.000 | 0.000 | 2 | 0.001 | 0.001 | -0.001 | -0.001 |
-| bars flush › bars drain › the scatter onto Λ's host rows, a host loop | 4 | 0.000 | 0.000 | 2 | 0.008 | 0.008 | -0.008 | -0.007 |
-| rest: qd walk backwards, no scope | 1 | 0.000 | | 1 | 0.000 | 0.000 | -0.000 | 0.000 |
-| **The class walks backwards** | 1 | **1.550** | | 1 | **0.940** | 0.940 | +0.610 | 2.160 |
+| bars flush › bars drain › the scatter onto Λ's host rows, a host loop | 4 | 0.000 | 0.000 | 2 | 0.008 | 0.008 | -0.007 | -0.007 |
+| rest: qd walk backwards, no scope | 1 | 0.000 | | 1 | 0.000 | 0.000 | -0.000 | -0.000 |
+| **The class walks backwards** | 1 | **1.538** | | 1 | **0.947** | 0.947 | +0.592 | 2.130 |
 
 Beside it in `E[W] backwards`, outside the walks' scope and its sum, #4851's synced RDM rows:
 
@@ -58,75 +58,75 @@ What each open lever can reach, read off the rows, an upper bound in seconds (th
 | Lever | What it can remove | Run 0 s | Run 1 s | One seed s | Second seed s | Three seeds s (projected) |
 |---|---|---|---|---|---|---|
 | #4457, the fetch gather-free (`upload_2d`) | every gather | 0.008 | 0.008 | 0.008 | +0.000 | 0.008 |
-| #4661, fetch and drain on a side stream | every drain (its scatter and waits) and every fetch less its gather, at most the classes' own time it can hide behind | 0.115 | 0.011 | 0.011 | +0.104 | 0.219 |
+| #4661, fetch and drain on a side stream | every drain (its scatter and waits) and every fetch less its gather, at most the classes' own time it can hide behind | 0.116 | 0.011 | 0.011 | +0.105 | 0.222 |
 | #4648, `tile_mib` 512 for 256 | every fetch and drain, at calls in proportion to 1 / columns a slot (1 − 1.00) | 0.000 | 0.000 | 0.000 | +0.000 | 0.000 |
 
 #4648's counts: the frame is 976 aux, 31 core, 10 active and 159 virtual orbitals, so B_cv is 4929 columns of 976 aux. A slot holds 4929 columns at 256 MiB (B_cv whole), 4929 columns at 512 MiB (B_cv whole), and at k seeds the source's runs and each seed's bar slot are a k-th of that: run 0 (k = 2) 2464 columns a fetch at 256 MiB, run 1 (k = 1) 4929. The walks made 2 and 2 fetches and 60 and 2 drains. The bound counts a fetch's and a drain's whole time as per call; #4457's H100 measurement saw the counts fall 3.7× (5773 → 1573) from 256 to 512 MiB, more than the columns' 2×, so a cap's real saving can pass this row's.
 
 The three rows that lead, at three seeds projected:
 
-- ket backwards' own: the seven classes' reverse: 1.912 s. No open lever.
-- ket backwards › bars drain › the scatter onto Λ's host rows, a host loop: 0.117 s. Lever: #4661 (the drain on a side stream) and #4648 (fewer drains).
-- ket backwards › the drain less its scatter: download and waits: 0.066 s. Lever: #4661 and #4648.
+- ket backwards' own: the seven classes' reverse: 1.879 s. No open lever.
+- ket backwards › bars drain › the scatter onto Λ's host rows, a host loop: 0.119 s. Lever: #4661 (the drain on a side stream) and #4648 (fewer drains).
+- ket backwards › the drain less its scatter: download and waits: 0.067 s. Lever: #4661 and #4648.
 
 Acceptance (`ledger.py walks`' check):
 
-- run 0: the named rows sum to the walks' 1.550 s within 0.000 s (the rest row), against 1.0 s: pass
-- run 1: the named rows sum to the walks' 0.940 s within 0.000 s (the rest row), against 1.0 s: pass
-- run 0: QD energies [-386.9621125527887, -386.79677635925844] against redundancy.md's [-386.96211255278905, -386.79677635925833]: max |ΔE| 3.41e-13 hartree against 1e-10: pass
-- run 1: QD energies [-386.96211255278894, -386.79677635925833] against redundancy.md's [-386.96211255279, -386.79677635925856]: max |ΔE| 1.08e-12 hartree against 1e-10: pass
+- run 0: the named rows sum to the walks' 1.538 s within 0.000 s (the rest row), against 1.0 s: pass
+- run 1: the named rows sum to the walks' 0.947 s within 0.000 s (the rest row), against 1.0 s: pass
+- run 0: QD energies [-386.9621125527896, -386.79677635925907] against redundancy.md's [-386.9621125527896, -386.79677635925907]: max |ΔE| 0.00e+00 hartree against 1e-10: pass
+- run 1: QD energies [-386.9621125527899, -386.79677635925884] against redundancy.md's [-386.9621125527899, -386.79677635925884]: max |ΔE| 0.00e+00 hartree against 1e-10: pass
 
 ### L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT (not gated)
 
 | Row (own time) | Run 0 calls | Run 0 s | Run 0 waits s | Run 1 calls | Run 1 s | One seed s | Second seed s | Three seeds s (projected) |
 |---|---|---|---|---|---|---|---|---|
-| ket backwards' own: the seven classes' reverse | 2 | 25.643 | 1.240 | 2 | 15.311 | 15.311 | +10.332 | 35.974 |
-| ket backwards › the slab's own | 76 | 0.016 | 0.000 | 76 | 0.014 | 0.014 | +0.002 | 0.018 |
-| ket backwards › slab › the fetch less its gather: upload and waits | 414 | 0.493 | 0.485 | 222 | 0.491 | 0.491 | +0.002 | 0.495 |
-| ket backwards › slab › block fetch › the gather, a host loop | 414 | 2.693 | 0.000 | 222 | 2.675 | 2.675 | +0.018 | 2.712 |
-| ket backwards › the fetch less its gather: upload and waits | 824 | 1.101 | 1.084 | 192 | 0.455 | 0.455 | +0.646 | 1.747 |
-| ket backwards › block fetch › the gather, a host loop | 824 | 4.535 | 0.000 | 192 | 2.233 | 2.233 | +2.303 | 6.838 |
-| ket backwards › the drain less its scatter: download and waits | 872 | 1.362 | 1.354 | 204 | 0.656 | 0.656 | +0.706 | 2.068 |
-| ket backwards › bars drain › the scatter onto Λ's host rows, a host loop | 872 | 5.354 | 0.000 | 204 | 2.710 | 2.710 | +2.644 | 7.998 |
-| ket backwards › the pairs' bars copied aside | 4 | 0.000 | 0.000 | 2 | 0.000 | 0.000 | +0.000 | 0.001 |
-| sijrs backwards' own: Sijrs' reverse | 1 | 0.834 | 0.062 | 1 | 0.843 | 0.843 | -0.009 | 0.825 |
-| sijrs backwards › the slab's own | 9 | 0.007 | 0.000 | 9 | 0.003 | 0.003 | +0.004 | 0.011 |
-| sijrs backwards › slab › the fetch less its gather: upload and waits | 235 | 0.691 | 0.687 | 61 | 0.554 | 0.554 | +0.137 | 0.828 |
-| sijrs backwards › slab › block fetch › the gather, a host loop | 235 | 1.240 | 0.000 | 61 | 0.668 | 0.668 | +0.573 | 1.813 |
-| sijrs backwards › the fetch less its gather: upload and waits | 234 | 0.289 | 0.284 | 53 | 0.130 | 0.130 | +0.159 | 0.448 |
-| sijrs backwards › block fetch › the gather, a host loop | 234 | 1.234 | 0.000 | 53 | 0.607 | 0.607 | +0.627 | 1.861 |
-| sijrs backwards › the drain less its scatter: download and waits | 429 | 0.657 | 0.652 | 99 | 0.389 | 0.389 | +0.268 | 0.925 |
-| sijrs backwards › bars drain › the scatter onto Λ's host rows, a host loop | 429 | 2.581 | 0.000 | 99 | 1.297 | 1.297 | +1.283 | 3.864 |
+| ket backwards' own: the seven classes' reverse | 2 | 26.434 | 1.239 | 2 | 15.459 | 15.459 | +10.975 | 37.409 |
+| ket backwards › the slab's own | 76 | 0.020 | 0.000 | 76 | 0.014 | 0.014 | +0.006 | 0.027 |
+| ket backwards › slab › the fetch less its gather: upload and waits | 414 | 0.494 | 0.484 | 222 | 0.491 | 0.491 | +0.003 | 0.498 |
+| ket backwards › slab › block fetch › the gather, a host loop | 414 | 2.731 | 0.000 | 222 | 2.696 | 2.696 | +0.035 | 2.766 |
+| ket backwards › the fetch less its gather: upload and waits | 824 | 1.105 | 1.082 | 192 | 0.455 | 0.455 | +0.650 | 1.755 |
+| ket backwards › block fetch › the gather, a host loop | 824 | 4.571 | 0.000 | 192 | 2.271 | 2.271 | +2.300 | 6.871 |
+| ket backwards › the drain less its scatter: download and waits | 872 | 1.366 | 1.356 | 204 | 0.655 | 0.655 | +0.710 | 2.076 |
+| ket backwards › bars drain › the scatter onto Λ's host rows, a host loop | 872 | 5.492 | 0.000 | 204 | 2.733 | 2.733 | +2.760 | 8.252 |
+| ket backwards › the pairs' bars copied aside | 4 | 0.000 | 0.000 | 2 | 0.000 | 0.000 | +0.000 | 0.000 |
+| sijrs backwards' own: Sijrs' reverse | 1 | 0.316 | 0.028 | 1 | 0.316 | 0.316 | -0.000 | 0.315 |
+| sijrs backwards › the slab's own | 18 | 0.012 | 0.000 | 18 | 0.005 | 0.005 | +0.007 | 0.018 |
+| sijrs backwards › slab › the fetch less its gather: upload and waits | 250 | 1.220 | 1.214 | 120 | 1.189 | 1.189 | +0.032 | 1.252 |
+| sijrs backwards › slab › block fetch › the gather, a host loop | 250 | 1.355 | 0.000 | 120 | 1.282 | 1.282 | +0.072 | 1.427 |
+| sijrs backwards › the fetch less its gather: upload and waits | 233 | 0.259 | 0.253 | 105 | 0.250 | 0.250 | +0.009 | 0.268 |
+| sijrs backwards › block fetch › the gather, a host loop | 233 | 1.259 | 0.000 | 105 | 1.225 | 1.225 | +0.034 | 1.293 |
+| sijrs backwards › the drain less its scatter: download and waits | 456 | 0.673 | 0.666 | 192 | 0.601 | 0.601 | +0.071 | 0.744 |
+| sijrs backwards › bars drain › the scatter onto Λ's host rows, a host loop | 456 | 2.800 | 0.000 | 192 | 2.472 | 2.472 | +0.328 | 3.127 |
 | the flush's own | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 | +0.000 | 0.000 |
-| bars flush › the drain less its scatter: download and waits | 4 | 0.003 | 0.003 | 2 | 0.004 | 0.004 | -0.001 | 0.003 |
-| bars flush › bars drain › the scatter onto Λ's host rows, a host loop | 4 | 0.017 | 0.000 | 2 | 0.022 | 0.022 | -0.005 | 0.012 |
+| bars flush › the drain less its scatter: download and waits | 4 | 0.003 | 0.003 | 2 | 0.004 | 0.004 | -0.001 | 0.001 |
+| bars flush › bars drain › the scatter onto Λ's host rows, a host loop | 4 | 0.013 | 0.000 | 2 | 0.022 | 0.022 | -0.009 | 0.005 |
 | rest: qd walk backwards, no scope | 1 | 0.000 | | 1 | 0.000 | 0.000 | -0.000 | 0.000 |
-| **The class walks backwards** | 1 | **48.752** | | 1 | **29.063** | 29.063 | +19.689 | 68.440 |
+| **The class walks backwards** | 1 | **50.122** | | 1 | **32.141** | 32.141 | +17.981 | 68.104 |
 
 Beside it in `E[W] backwards`, outside the walks' scope and its sum, #4851's synced RDM rows:
 
 | Row | Run 0 calls | Run 0 s | Run 1 calls | Run 1 s | One seed s | Second seed s | Three seeds s (projected) |
 |---|---|---|---|---|---|---|---|
-| `trans_rdm3_adjoint`'s fold of the held pairs | 1 | 0.365 | 1 | 0.183 | 0.183 | +0.182 | 0.547 |
-| `rdm3_adjoint` | 2 | 1.184 | 1 | 0.592 | 0.592 | +0.592 | 1.776 |
+| `trans_rdm3_adjoint`'s fold of the held pairs | 1 | 0.365 | 1 | 0.183 | 0.183 | +0.182 | 0.546 |
+| `rdm3_adjoint` | 2 | 1.181 | 1 | 0.591 | 0.591 | +0.590 | 1.770 |
 
 What each open lever can reach, read off the rows, an upper bound in seconds (the three overlap, so they do not add):
 
 | Lever | What it can remove | Run 0 s | Run 1 s | One seed s | Second seed s | Three seeds s (projected) |
 |---|---|---|---|---|---|---|
-| #4457, the fetch gather-free (`upload_2d`) | every gather | 9.703 | 6.182 | 6.182 | +3.521 | 13.224 |
-| #4661, fetch and drain on a side stream | every drain (its scatter and waits) and every fetch less its gather, at most the classes' own time it can hide behind | 12.548 | 6.709 | 6.709 | +5.839 | 18.387 |
-| #4648, `tile_mib` 512 for 256 | every fetch and drain, at calls in proportion to 1 / columns a slot (1 − 0.50) | 11.126 | 6.446 | 6.446 | +4.680 | 15.807 |
+| #4457, the fetch gather-free (`upload_2d`) | every gather | 9.915 | 7.474 | 7.474 | +2.441 | 12.357 |
+| #4661, fetch and drain on a side stream | every drain (its scatter and waits) and every fetch less its gather, at most the classes' own time it can hide behind | 13.425 | 8.872 | 8.872 | +4.553 | 17.978 |
+| #4648, `tile_mib` 512 for 256 | every fetch and drain, at calls in proportion to 1 / columns a slot (1 − 0.50) | 11.671 | 8.174 | 8.174 | +3.497 | 15.168 |
 
-#4648's counts: the frame is 2578 aux, 87 core, 12 active and 431 virtual orbitals, so B_cv is 37497 columns of 2578 aux. A slot holds 6507 columns at 256 MiB, 13015 columns at 512 MiB, and at k seeds the source's runs and each seed's bar slot are a k-th of that: run 0 (k = 2) 3253 columns a fetch at 256 MiB, run 1 (k = 1) 6507. The walks made 1707 and 528 fetches and 1305 and 305 drains. The bound counts a fetch's and a drain's whole time as per call; #4457's H100 measurement saw the counts fall 3.7× (5773 → 1573) from 256 to 512 MiB, more than the columns' 2×, so a cap's real saving can pass this row's.
+#4648's counts: the frame is 2578 aux, 87 core, 12 active and 431 virtual orbitals, so B_cv is 37497 columns of 2578 aux. A slot holds 6507 columns at 256 MiB, 13015 columns at 512 MiB, and at k seeds the source's runs and each seed's bar slot are a k-th of that: run 0 (k = 2) 3253 columns a fetch at 256 MiB, run 1 (k = 1) 6507. The walks made 1721 and 639 fetches and 1332 and 398 drains. The bound counts a fetch's and a drain's whole time as per call; #4457's H100 measurement saw the counts fall 3.7× (5773 → 1573) from 256 to 512 MiB, more than the columns' 2×, so a cap's real saving can pass this row's.
 
 The three rows that lead, at three seeds projected:
 
-- ket backwards' own: the seven classes' reverse: 35.974 s. No open lever.
-- ket backwards › bars drain › the scatter onto Λ's host rows, a host loop: 7.998 s. Lever: #4661 (the drain on a side stream) and #4648 (fewer drains).
-- ket backwards › block fetch › the gather, a host loop: 6.838 s. Lever: #4457 (the gather) and #4648 (fewer fetches).
+- ket backwards' own: the seven classes' reverse: 37.409 s. No open lever.
+- ket backwards › bars drain › the scatter onto Λ's host rows, a host loop: 8.252 s. Lever: #4661 (the drain on a side stream) and #4648 (fewer drains).
+- ket backwards › block fetch › the gather, a host loop: 6.871 s. Lever: #4457 (the gather) and #4648 (fewer fetches).
 
 L-RSB's same sum, not gated:
 
-- run 0: the named rows sum to the walks' 48.752 s within 0.000 s (the rest row), against 1.0 s: pass
-- run 1: the named rows sum to the walks' 29.063 s within 0.000 s (the rest row), against 1.0 s: pass
+- run 0: the named rows sum to the walks' 50.122 s within 0.000 s (the rest row), against 1.0 s: pass
+- run 1: the named rows sum to the walks' 32.141 s within 0.000 s (the rest row), against 1.0 s: pass
