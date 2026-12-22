@@ -86,7 +86,8 @@
 //! for bit (½ (x + x) = x), so a state's Lagrangian and a coupling's are
 //! one code path. h_PQ carries R_P's sign times R_Q's, so a consumer
 //! pairing it with T^PQ takes both from one [`Pair`]; W^PQ is symmetric in
-//! P and Q element by element, so h_QP = h_PQ.
+//! P and Q element by element, so h_QP = h_PQ. This is the pair half of
+//! `cpp-final:src/nevpt2/nac`.
 //!
 //! # d^CAS and d^PT2
 //!

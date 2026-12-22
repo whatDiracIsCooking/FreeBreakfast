@@ -1,7 +1,8 @@
 //! The CASCI at fixed orbitals on gpu0, over the SCF's `EriManager`
 //! (`docs/casscf.md`, "The energy at fixed orbitals"): the body of
 //! `fb-steps`' `[casci]`, beside the loop that `[casscf]` runs
-//! ([`crate::solve`]), so the steps hold their wiring alone. At the
+//! ([`crate::solve`]), so the steps hold their wiring alone: the body of
+//! `cpp-final:src/pipeline/casci` over density fitting. At the
 //! orbitals in `c`, core, active and the rest:
 //!
 //! 1. E_core, h_eff and (tu|vw) by [`EriManager::active_space`], read on
