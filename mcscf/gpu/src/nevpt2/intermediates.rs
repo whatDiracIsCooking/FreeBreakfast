@@ -77,11 +77,15 @@
 //! most of a Hessian product's time. A call is kept as its axes
 //! and the letters it loops over, never its blocks, so what is kept does
 //! not grow with the extents; each looped call's blocks are formed again
-//! as it is replayed. `quadratic` is the classes' one batch
-//! index: `"rpji,raji,pa->rji"`, a contraction and a batched dot.
+//! as it is replayed. What a thread keeps lives within a step: each
+//! step that reaches the einsum holds a [`Lowerings`] through its
+//! `mem_budget` and its body, which forgets them as it drops
+//! (`docs/memory.md`, "The budget"). `quadratic` is the classes' one
+//! batch index: `"rpji,raji,pa->rji"`, a contraction and a batched dot.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::rc::Rc;
 
 use contracts::debug_requires;
@@ -113,6 +117,29 @@ thread_local! {
     #[allow(clippy::type_complexity, reason = "the string, its extents, and the shared lowering")]
     static LOWERED: RefCell<HashMap<String, Vec<(Vec<usize>, Rc<Lowered>)>>> =
         RefCell::new(HashMap::new());
+}
+
+/// This thread's kept lowerings, forgotten, the map's own allocation
+/// with them, when it drops. Held on the thread that made it, never sent.
+#[must_use = "the lowerings are forgotten when it drops"]
+pub struct Lowerings(PhantomData<*const ()>);
+
+impl Lowerings {
+    /// Forget this thread's lowerings when the value drops.
+    pub fn scope() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl Drop for Lowerings {
+    fn drop(&mut self) {
+        // `try_*`: neither a thread's teardown nor a lowering's borrow,
+        // when a panic unwinds through it, may turn a drop into a panic.
+        let _ = LOWERED.try_with(|kept| {
+            kept.try_borrow_mut()
+                .map(|mut kept| std::mem::take(&mut *kept))
+        });
+    }
 }
 
 /// One of the classes' RDM-only intermediates, each `n_act^rank` doubles
@@ -1400,5 +1427,26 @@ impl Quadratic {
             permute_y,
             need: nt * nv * (1 + usize::from(permute_y)) + work,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LOWERED, Lowerings, lowering};
+
+    /// What a thread kept is gone once its scope drops, and a lowering
+    /// made after is kept again.
+    #[test]
+    fn a_dropped_scope_forgets_the_threads_lowerings() {
+        let kept = || LOWERED.with_borrow(|kept| kept.values().map(Vec::len).sum::<usize>());
+        let scope = Lowerings::scope();
+        lowering("ij,jk->ik", &[&[2, 3], &[3, 4]], &[2, 4]).unwrap();
+        lowering("ij->ji", &[&[2, 3]], &[3, 2]).unwrap();
+        assert_eq!(kept(), 2);
+        drop(scope);
+        assert_eq!(kept(), 0);
+        assert_eq!(LOWERED.with_borrow(std::collections::HashMap::capacity), 0);
+        lowering("ij->ji", &[&[2, 3]], &[3, 2]).unwrap();
+        assert_eq!(kept(), 1);
     }
 }

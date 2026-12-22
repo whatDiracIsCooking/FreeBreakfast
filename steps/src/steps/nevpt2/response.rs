@@ -27,6 +27,7 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::adjoint::{BMo, Built};
+use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::orbital_pairs::Pairs;
 
@@ -53,10 +54,9 @@ pub(in crate::steps::nevpt2) use qd::{multipliers, spectrum};
 use tenants::{functional, layout};
 use walks::walk_back as walk;
 
-/// The `nevpt2_response` step, `[gradient]`'s target beside `[nevpt2]`
-/// over a one-root `[casscf]` (`docs/nevpt2_gradient.md`, "Steps"): on
-/// gpu0 under the manager's lock and every GPU's, at the CASSCF's
-/// canonical C and root,
+/// The `nevpt2_response` step, `[gradient]`'s target beside `[nevpt2]` over a
+/// one-root `[casscf]` (`docs/nevpt2_gradient.md`, "Steps"): on gpu0 under
+/// the manager's lock and every GPU's, at the CASSCF's canonical C and root,
 ///
 /// 1. the point as `casscf_response` builds it: the active-space
 ///    integrals and H₀ into the sigma, the root's γ and Γ, the Fock
@@ -153,7 +153,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
         let (space, sets) = space(shared)?;
-        let (d, a, nc) = (&shared.dims, space.n_act, space.n_core);
+        let (d, a, nc, _lowerings) = (&shared.dims, space.n_act, space.n_core, Lowerings::scope());
         let (n, q) = (d.n_ao, d.eri.n_aux);
         let contraction = shared.options::<Nevpt2Step>().contraction;
         let t = layout(shared, &space, &sets, contraction == Contraction::Pc, |k| {
@@ -205,7 +205,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let shared = view.shared();
+        let (shared, _lowerings) = (view.shared(), Lowerings::scope());
         let dims = &shared.dims;
         let (space, sets) = space(shared)?;
         let pc = out.contraction == Contraction::Pc;

@@ -24,6 +24,7 @@ use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::gradient;
 use fb_mcscf::nevpt2::hessian::eigenvector_response;
+use fb_mcscf::nevpt2::intermediates::Lowerings;
 
 pub use files::Nevpt2EigenvectorResponseOutput;
 use files::Scalars;
@@ -124,6 +125,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
     /// extent and [`gradient::adjoint_fits`]'; `InvalidConfig` with no
     /// `[eri]`, `[casscf]`'s refusals, and the layouts'.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2EigenvectorResponseOutput> {
+        let _lowerings = Lowerings::scope();
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, _) = space(shared)?;
@@ -178,6 +180,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
+        let _lowerings = Lowerings::scope();
         let shared = view.shared();
         let aux = aux_basis::<Self>(shared)?;
         let pc = out.scalars.contraction == Contraction::Pc;
