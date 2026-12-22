@@ -2690,6 +2690,82 @@ fn cubic_example() {
     assert_eq!(modes["modes"].as_array().unwrap().len(), 9, "{text}");
 }
 
+/// The state-specific CASSCF cubic's example (`docs/casscf_cubic.md`,
+/// "The bars"), check (a): `cubic.npy` against the total the chain
+/// committed at the same config (`tests/data/casscf_cubic_example.npy`)
+/// within 1e-9 of its largest element, two independently converged solves
+/// at `conv_tol_grad` 1e-9 and τ 1e-10; symmetric bitwise; `cubic.json`'s
+/// `root` 0, `response_residual` within `[casscf] response_tolerance`,
+/// and its asymmetry and sum rule under `residual_estimate`, S of "The
+/// residuals", which bounds each to first order in the solves; the four
+/// groups summing to it within half its asymmetry and 1e-12 of its
+/// largest element; three modes.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `casscf_cubic_device.rs`' `the_planned_cubic_is_the_harnesss_and_round_trips`
+/// is its fast representative, and [`rhf_example`] the gate's run of an
+/// example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_cubic_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_casscf_cubic", "casscf_cubic.toml");
+    let e = fb_io::npy::read_npy(&dir.join("cubic.npy")).unwrap();
+    assert_eq!(e.shape, [9, 9, 9], "water's coordinates cubed");
+    let want = fb_io::npy::read_npy(&data("casscf_cubic_example.npy")).unwrap();
+    let largest = max_abs(&want.data);
+    let worst = max_abs_difference(&e.data, &want.data);
+    println!("cubic.npy against the committed total: {worst:e} of {largest:e}");
+    assert!(
+        largest > 0.0 && worst <= 1e-9 * largest,
+        "check (a): {worst:e}"
+    );
+    let at = |a: usize, b: usize, c: usize| e.data[(a * 9 + b) * 9 + c];
+    for (a, b, c) in (0..729).map(|i| (i / 81, (i / 9) % 9, i % 9)) {
+        for w in [
+            at(a, c, b),
+            at(b, a, c),
+            at(b, c, a),
+            at(c, a, b),
+            at(c, b, a),
+        ] {
+            assert_eq!(at(a, b, c).to_bits(), w.to_bits(), "({a}, {b}, {c})");
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("cubic.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("cubic.json parses");
+    println!("cubic.json: {text}");
+    let number = |key: &str| {
+        json[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    assert_eq!(json["root"], 0, "{text}");
+    let residual = number("response_residual");
+    assert!(residual > 0.0 && residual <= 1e-10, "{text}");
+    let (asymmetry, s) = (number("asymmetry"), number("residual_estimate"));
+    assert!(asymmetry <= s && number("sum_rule") <= s, "{text}");
+    let mut summed = [0.0; 729];
+    for name in ["e3", "e2", "e1", "e0"] {
+        let group = fb_io::npy::read_npy(&dir.join(format!("cubic_{name}.npy"))).unwrap();
+        for (s, g) in summed.iter_mut().zip(&group.data) {
+            *s += g;
+        }
+    }
+    let worst = max_abs_difference(&summed, &e.data);
+    assert!(
+        worst <= 0.5 * asymmetry + 1e-12 * largest,
+        "max |Σ groups − cubic.npy| = {worst:e}"
+    );
+    let modes = &json["normal_modes"];
+    assert_eq!(modes["frequencies"].as_array().unwrap().len(), 3, "{text}");
+    for file in ["casscf.json", "hessian.npy", "hessian.json"] {
+        assert!(dir.join(file).exists(), "{file} is written");
+    }
+}
+
 /// The DF-MP2 Hessian's example writes the gradient's files and both its
 /// own: `hessian.npy`, water's nine coordinates square, symmetric bitwise,
 /// and `hessian.json`, its three parts by name summing to the file within

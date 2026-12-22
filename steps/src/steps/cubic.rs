@@ -87,6 +87,11 @@ pub struct CubicOutput {
     pub(crate) parts: Option<[[f64; 2]; 3]>,
     /// Beside `[casscf]`, the root (`[cubic] root`), `cubic.json`'s `root`.
     pub(crate) root: Option<usize>,
+    /// Beside `[casscf]`, the largest unreduced residual of the solves the
+    /// cubic is first order in and `docs/casscf_cubic.md`'s "The
+    /// residuals" estimate S at it, `cubic.json`'s `response_residual` and
+    /// `residual_estimate`; `None` loaded.
+    pub(crate) residuals: Option<[f64; 2]>,
 }
 
 impl CubicOutput {
@@ -264,6 +269,7 @@ pub(crate) fn budgeted(
         sum_rule: 0.0,
         parts,
         root,
+        residuals: None,
     })
 }
 
