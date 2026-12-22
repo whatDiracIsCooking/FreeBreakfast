@@ -202,83 +202,35 @@ The chain's measurements are in [`measured/df_rhf.md`](measured/df_rhf.md).
 Each word below means one thing in the step layer's sections of these
 documents.
 
+Every other word is defined where it lives: a step's in
+[`step.md`](step.md) and `fb_core_gpu::flow`'s items, the budget's in
+[`memory.md`](memory.md), "Words", a GPU's in
+`fb_core_gpu::device::GpuResources` and [`gpu_layer.md`](gpu_layer.md),
+"The runtime", the ERI's in `fb_integrals::df_eri::EriManager`.
+
 **The calculation**
 
 | Word | Means |
 |---|---|
-| **step** | One node of the outer graph: a type with `mem_budget`, `compute`, `load` and `write`, one config table and one slot; it computes or it loads its files ([`step.md`](step.md), "What a step is") |
-| **load** | Not built yet: a step filling its `Output` from its files in a previous run's `input` directory in place of its work, by its table's `load` ([`step_files.md`](step_files.md), "Loading") |
 | **inner task** | A unit of a step's own work inside its body: one GPU's thread of a fan-out, one turn of its loop. Plain code, not a rustflow task, and not a step |
-| **node** | A node of the outer graph; one per step, plus budget mode's final node |
-| **wrapper** | The one generic function around every step's body: it makes the device current, takes the step's locks, calls `compute` or `load`, then `write`, syncs, and releases ([`step.md`](step.md), "The wrapper and the locks") |
-| **`Output`** | What a step leaves on the MainBus: what other steps read, or what carries over a replay |
-| **MainBus** | The one shared object: the config, `Dims`, the caps and counters, each GPU's `GpuResources`, and one slot per step |
 | **slot** | A step's `RwLock<Option<Output>>` on the MainBus. Used only in this sense |
-| **View** | What the body receives in place of the bus: the shared setup and the `Output`s the step declared it reads, and nothing else |
-| **`Dims`** | Every count setup makes: `n_atom`, `n_ao`, `n_aux`, `n_occ`, and every array length a step needs |
-| **setup** | Before the DAG: parse the config, the geometry and the bases on the host, fill `Dims`, make each GPU's `GpuResources`. Not budgeted |
-| **budget mode** | The DAG run once with each node calling `mem_budget`: count, check, allocate. Then the final node |
-| **dry budget** | Budget mode with no buffer allocated: setup and budget mode, exact lengths and the budget table, and no execute mode. Over `Backing::Cards` the configured cards' handles are made and their caps and solvers' work buffers read, so the table is the run's; over `Backing::Dry` no device is behind it. What `--budget-only` asks for, on the cards where one is visible ([`memory.md`](memory.md), "The final node") |
-| **final node** | The last node of budget mode: packs step scratch, checks the totals, prints the budget table, accepts or refuses |
-| **execute mode** | The same DAG with each node calling `compute` or `load`, then `write`. Allocates nothing |
-| **replay** | Execute mode again at the same `Dims` (a geometry optimization, AIMD), in the same buffers |
 
 **Memory**
 
 | Word | Means |
 |---|---|
 | **kind** | Where bytes live: **device** (a GPU's memory), **pinned** (page-locked host memory) or **heap** (ordinary host memory) |
-| **counter** | The running total of one kind (per GPU for device and pinned), charged as steps allocate |
-| **cap** | The most a kind may hold: from the config, or the machine's reading less a margin, always clamped to the machine |
-| **margin** | What a defaulted cap leaves unpromised, for what the budget does not count |
-| **step limit** | A step's own bound on its batch memory; it picks the batch width. The cap still admits or refuses. For `eri`, `[eri] mem_per_gpu` |
-| **flag** | The shared over-budget flag: set by the first over-cap charge, read by the final node |
-| **budget table** | One row per step and kind, plus the packed scratch, the lower bound, the handle workspace and the caps. Logged every run, printed whole on a refusal |
-| **step scratch** | Memory a step uses during its body and nothing reads afterwards |
 | **slab** | One allocation of one kind on one GPU (or the host): a `HeapBuf<T>`, an `Output`'s buffer, or the scratch slab the final node packs |
-| **region** | One step's part of the scratch slab, at an offset fixed by the final node |
-| **layout** | A step's function from `Dims` and its options to the offsets of its **tenants**, the pieces its region holds |
 | **tenant** | One typed piece a region or an `Output`'s buffer holds, carved by a `Span` of a layout. Its type is named by kind, then home: a lease's are `DeviceScratch` and `PinnedScratch`, an `Output` buffer's `DeviceTenant` and `PinnedTenant`. Never called a part: a part is a borrowed run of a device slice (`Part`, `PartMut`) |
-| **lease** | The borrow of its region that the body receives, for the length of the body |
-| **closure** | The DAG's transitive closure: which steps a path orders. Two regions may overlap only if the closure orders their steps |
-| **lower bound** | The heaviest set of mutually unordered scratch declarations: no packing does better |
 | **sum, fold** | For a calculation: every buffer alive at once (sum), and the peak with bytes reused perfectly (fold) |
-| **allocation record** | The global allocator's record of large heap allocations made during a body, checked in the test tiers and measured, report-only, in the binary |
-
-**GPUs**
-
-| Word | Means |
-|---|---|
-| **GPU** | One device of the run, `gpu0` on: an index into `[resources] devices` |
-| **gpu0** | The GPU that one-GPU steps run on and all-GPU results are reduced onto |
-| **all-GPU step** | A step that uses every GPU, its data split across them |
-| **logical GPU** | One of several GPU indices mapped onto one physical device, a test facility (`[resources] devices = [0, 0]`) |
-| **the run's clique** | The collectives library's communicator over the run's GPUs, one rank per GPU kept in its `GpuResources`, made once by `Locks` on two or more distinct devices; `GpuResources::in_clique` |
-| **`GpuResources`** | Per GPU, a `Mutex` around that GPU's stream, the BLAS and solver handles made on it, and the handle workspace |
-| **the GPU's stream** | The stream inside `GpuResources`, used only by the holder of that GPU's lock |
-| **a step's streams** | `StepStreams`: the `ForkStream`s the wrapper makes for a step, `STREAMS` on each GPU it spans (one by default), a `GpuStreams` per GPU; the step's kernels and copies go there |
-| **guard** | A held lock: on a GPU's `GpuResources`, or on a manager |
-| **handle set** | One GPU's BLAS and solver handles |
-| **handle workspace** | The fixed 128 MiB per GPU the BLAS handle draws on, bound once |
-| **work buffer** | A solver call's `work` argument, sized by its query, a slice of the caller's scratch |
-| **recipe** | The tree's own dense routine in place of a vendor call (the blocked `trsm`, the Cholesky), a function of `fb-recipes` over a GPU's guard and the recipes' kernel library |
-| **binding** | The layer's function over one C ABI call or kernel: it takes slices and checks their lengths before enqueueing |
 
 **Density fitting**
 
 | Word | Means |
 |---|---|
 | **aux basis** | The basis density fitting expands in, `[eri] aux_basis`, whose functions P index the metric (P\|Q) and B's rows: the aux functions, shells and primitives. Its partner is the **orbital basis**, `[basis] name`, whose functions are the AOs. "Fitted" is said of B and "the fit" of the solve, never of the basis |
-| **B** | The fitted three-centre tensor B<sub>μν</sub><sup>P</sup>, built on the host heap; its rows that stream held there for the calculation, the resident rows never held there on one GPU and given back on several |
 | **pair column** | One orbital shell-pair function index μν of B, in spherical functions. Not used bare |
-| **pair batch** | A run of pair columns, the unit the build of B works in |
-| **aux batch** | A run of aux functions P, the unit a J/K pass works in |
 | **J/K pass** | One sweep over all of B building J and K for a set of densities |
-| **`EriManager`** | `eri`'s `Output`: B, the metric's factor, and per GPU the ERI buffer, its streams and their events. Reached by its readers under its lock |
-| **ERI buffer** | One device buffer per GPU within `[eri] mem_per_gpu`, owned by the `EriManager`: the build's ring of pair batches, then a pass's gather tables, a copy of each density's matrix on several GPUs, one matrix a sum, one aux batch's work and the pass's ring of aux batches |
-| **resident rows** | The rows of B a GPU keeps in device memory between passes: the first of its share, each GPU's own columns of them placed by the build, and on several GPUs the other GPUs' columns filled from the host by the first reader after a build. With `[eri] mem_per_gpu` set, as many as it leaves beside the ERI buffer; unset, the ledger's remainder, as many as the GPU's device cap leaves once every step is budgeted ([`memory.md`](memory.md), "The final node"). The rest are streamed |
-| **ring** | The buffers of the batches in flight: two by default (`[eri] ring`), one filling while the other is used. The build has one, of pair batches; a J/K pass has one, of aux batches |
-| **staging buffer** | One pinned buffer that B passes through between a GPU and the host: a fitted pair batch on its way down, of at most 64 MiB, or an aux batch of B's rows on its way up, of at most 128 MiB. One per ring buffer |
 | **records** | Per-primitive input data a kernel reads: centre, exponent, weighted coefficient |
 | **work list** | Indices, one entry per unit of kernel work. `cells` is one of them, by name |
 
