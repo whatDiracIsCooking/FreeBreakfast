@@ -851,7 +851,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 part(&shared, at, l)
             };
             let (eri, delta) = (get(Field::Eri), get(Field::DeltaA));
-            drop(shared_scope);
+            shared_scope.end([gpu.stream()])?;
             // Each root's own RDMs.
             let own_scope = scope!("own rdms");
             for r in 0..n {
@@ -880,11 +880,11 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     scratch,
                 )?;
             }
-            drop(own_scope);
+            own_scope.end([gpu.stream()])?;
             // Each ordered pair's transition RDMs: a pair (J, I) with
             // J > I its (I, J)'s dm3 reversed where the scratch holds the
             // reversal's a⁶, else built; the traces of either.
-            let _pairs = scope!("transition rdms");
+            let pairs_scope = scope!("transition rdms");
             let pair = transition_len(a);
             for (k, (bra, ket)) in off_diagonal(n).enumerate() {
                 let (before, mut from_k) = split_at_mut(&mut rest, n * own + k * pair);
@@ -918,6 +918,7 @@ fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     scratch,
                 )?;
             }
+            pairs_scope.end([gpu.stream()])?;
         }
         // γ_SA in the shared dm1, and g and ε built again over it.
         let lens = s.lens();
@@ -2199,7 +2200,7 @@ impl Reverse<'_, '_, '_> {
             let mut handed: Vec<(usize, (usize, usize))> = Vec::new();
             let mut transition =
                 |seed: usize, bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                    let _handoff = scope!("hand-off");
+                    let handoff = scope!("hand-off");
                     let [dm1_b, dm2_b, dm3_b] = got;
                     if streamed {
                         let k = handed.len();
@@ -2217,14 +2218,15 @@ impl Reverse<'_, '_, '_> {
                         gpu.stream().copy_device(&mut t2, &dm2_b)?;
                         gpu.stream().copy_device(&mut t3, &dm3_b)?;
                         handed.push((seed, (bra, ket)));
-                        return Ok(());
+                        return handoff.end([gpu.stream()]);
                     }
                     let (mut t2, mut rest) = split_at_mut(&mut pass, n4);
                     let (mut t3, mut room) = split_at_mut(&mut rest, n6);
                     gpu.stream().copy_device(&mut t2, &dm2_b)?;
                     gpu.stream().copy_device(&mut t3, &dm3_b)?;
                     traced((bra, ket), dm1_b, (&mut t2, &mut t3), &mut room)?;
-                    folded(seed, (bra, ket), &t3, &mut room)
+                    folded(seed, (bra, ket), &t3, &mut room)?;
+                    handoff.end([gpu.stream()])
                 };
             let walk_scope = scope!("qd walk backwards");
             let mut sets: Vec<&mut [EnergyBars<'_>]> =
@@ -2294,12 +2296,12 @@ impl Reverse<'_, '_, '_> {
                     walk(qd, None, &mut sets, ontos, &mut transition, host, &mut work)?
                 }
             };
-            drop(walk_scope);
+            walk_scope.end([gpu.stream()])?;
             // Streamed, the held pairs folded in the walk's room, in order:
             // each pair's traces, then (J, I)'s dm3 bar reversed onto
             // (I, J)'s where the room holds the reversal's a⁶, so the two
             // take one `trans_rdm3_adjoint` ([`reversed`]).
-            let _fold = scope!("hand-off");
+            let fold = scope!("hand-off");
             let merge = work.len() >= n6;
             for (i, &(seed, pair)) in handed.iter().enumerate() {
                 let partner = handed
@@ -2337,6 +2339,7 @@ impl Reverse<'_, '_, '_> {
                 reverse_dm3_onto(gpu, a, &mut o3, &mut tmp, &mut m3)?;
                 folded(seed, pair, &m3, &mut work)?;
             }
+            fold.end([gpu.stream()])?;
             got
         };
 
@@ -2417,7 +2420,7 @@ impl Reverse<'_, '_, '_> {
             // Each root's own: w_r γ̄_SA onto its dm1 bar, the traces
             // backwards, and its RDMs' bars onto ȳ_r and (tu|vw)'s bar.
             let square = Block::whole(&[a, a]);
-            let _own = scope!("own rdms backwards");
+            let own_scope = scope!("own rdms backwards");
             for (r, chunk) in own.chunks_mut(OWN_RUNS).enumerate() {
                 let [dm1_b, dm2_b, dm3_b, f3ca_b, f3ac_b, ..] =
                     <&mut [PartMut<'_, f64>; OWN_RUNS]>::try_from(chunk).map_err(|_| {
@@ -2457,6 +2460,7 @@ impl Reverse<'_, '_, '_> {
                 add(gpu, &y_r, &mut part_mut(y, r * n_det, n_det))?;
                 add(gpu, &eri_r, &mut shared[Field::Eri as usize])?;
             }
+            own_scope.end([gpu.stream()])?;
             Ok((gamma_bar, weight_bars))
         };
         builders_backward(
