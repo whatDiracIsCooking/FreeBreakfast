@@ -35,7 +35,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part, part_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, Ring, part, part_mut,
     split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, permute};
@@ -117,6 +117,13 @@ use super::residual::{Spec, scratch};
 ///
 /// [`DensityPhase::homogeneous`]: crate::ccsd::density::DensityPhase::homogeneous
 ///
+/// **The tangent** of these rows in their integrals at fixed t and λ,
+/// the DF-CCSD Hessian's
+/// ([`hessian::lambda::run_share`](crate::ccsd::hessian::lambda::run_share)),
+/// is the same walk over first-order blocks, on
+/// [`tangent`](LambdaPhase::tangent)'s phase, whose scratch holds the
+/// first-order adjoints and slab beside the plain ones.
+///
 /// `B̃_vv` comes from its host slab through a pinned staging buffer into
 /// the phase's own scratch, as [`ResidualPhase`]'s does. **Resident** when
 /// the grant holds it whole beside a block of one orbital: uploaded once a
@@ -168,6 +175,19 @@ pub struct LambdaPhase {
     width: usize,
     vir_width: usize,
     homogeneous: bool,
+    tangent: bool,
+}
+
+/// The first-order partners of the integrals a bilinear term of the
+/// phase reads, for its tangent in its integrals
+/// ([`hessian::lambda`](crate::ccsd::hessian::lambda)): `B̃ˣ_oo`, `Bˣ_ov`
+/// and `B̃ˣ_vo` in their slabs' layouts, and the host slab of `B̃ˣ_vv`.
+#[derive(Clone, Copy)]
+pub(crate) struct Partners<'a> {
+    pub(crate) oo_x: Part<'a, f64>,
+    pub(crate) ov_x: Part<'a, f64>,
+    pub(crate) vo_x: Part<'a, f64>,
+    pub(crate) vv_x: &'a [f64],
 }
 
 impl LambdaPhase {
@@ -199,6 +219,34 @@ impl LambdaPhase {
         width: usize,
         vir_width: usize,
     ) -> usize {
+        LambdaPhase::sized((n_aux, n_act, n_vir), width, vir_width, false)
+    }
+
+    /// [`bytes`](LambdaPhase::bytes) of the phase
+    /// [`tangent`](LambdaPhase::tangent) cuts.
+    #[debug_requires(
+        lt!(0, width) && le!(width, n_act) && lt!(0, vir_width) && le!(vir_width, n_vir),
+        "the widths are of one orbital to every orbital"
+    )]
+    #[must_use]
+    pub fn tangent_bytes(
+        n_aux: usize,
+        n_act: usize,
+        n_vir: usize,
+        width: usize,
+        vir_width: usize,
+    ) -> usize {
+        LambdaPhase::sized((n_aux, n_act, n_vir), width, vir_width, true)
+    }
+
+    /// The scratch bytes of the phase at these widths, for the tangent's
+    /// cut or the plain one's.
+    fn sized(
+        (n_aux, n_act, n_vir): (usize, usize, usize),
+        width: usize,
+        vir_width: usize,
+        tangent: bool,
+    ) -> usize {
         LambdaPhase {
             n_aux,
             n_act,
@@ -206,6 +254,7 @@ impl LambdaPhase {
             width,
             vir_width,
             homogeneous: false,
+            tangent,
         }
         .device_len()
         .saturating_mul(size_of::<f64>())
@@ -229,10 +278,50 @@ impl LambdaPhase {
         "an aux function, an active occupied orbital and a virtual"
     )]
     pub fn new(n_aux: usize, n_act: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
+        LambdaPhase::cut((n_aux, n_act, n_vir), device_bytes, false)
+    }
+
+    /// The phase for g2's tangent in its integrals
+    /// ([`hessian::lambda`](crate::ccsd::hessian::lambda)), cut as
+    /// [`new`](LambdaPhase::new) cuts at
+    /// [`tangent_bytes`](LambdaPhase::tangent_bytes): its scratch holds
+    /// `Z̄ˣ` and `V̄ˣ` beside `Z̄` and `V̄`, and the rows of `B̃ˣ_vv` beside
+    /// those of `B̃_vv`.
+    ///
+    /// ```
+    /// use fb_cc::ccsd::lambda::LambdaPhase;
+    ///
+    /// let (q, o, v) = (120, 4, 20);
+    /// let least = 8 * LambdaPhase::resident_len(o, v) + LambdaPhase::tangent_bytes(q, o, v, 1, 1);
+    /// let phase = LambdaPhase::tangent(q, o, v, least).unwrap();
+    /// assert!(phase.width() == 1 && phase.vir_width() == 1);
+    /// assert_eq!(8 * phase.device_len(), LambdaPhase::tangent_bytes(q, o, v, 1, 1));
+    /// assert!(LambdaPhase::tangent(q, o, v, least - 1).is_err());
+    /// // Its scratch is past the plain phase's at the same widths.
+    /// assert!(LambdaPhase::tangent_bytes(q, o, v, 1, 1) > LambdaPhase::bytes(q, o, v, 1, 1));
+    /// ```
+    ///
+    /// # Errors
+    /// [`new`](LambdaPhase::new)'s, at its bytes.
+    #[debug_requires(
+        lt!(0, n_aux) && lt!(0, n_act) && lt!(0, n_vir),
+        "an aux function, an active occupied orbital and a virtual"
+    )]
+    pub fn tangent(n_aux: usize, n_act: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
+        LambdaPhase::cut((n_aux, n_act, n_vir), device_bytes, true)
+    }
+
+    /// [`new`](LambdaPhase::new)'s and [`tangent`](LambdaPhase::tangent)'s
+    /// cut.
+    fn cut(
+        (n_aux, n_act, n_vir): (usize, usize, usize),
+        device_bytes: usize,
+        tangent: bool,
+    ) -> Result<Self> {
+        let dims = (n_aux, n_act, n_vir);
         let resident = LambdaPhase::resident_len(n_act, n_vir).saturating_mul(size_of::<f64>());
-        let fits = |w, nv| {
-            resident.saturating_add(Self::bytes(n_aux, n_act, n_vir, w, nv)) <= device_bytes
-        };
+        let fits =
+            |w, nv| resident.saturating_add(Self::sized(dims, w, nv, tangent)) <= device_bytes;
         let widest = |top: usize, fits: &dyn Fn(usize) -> bool| (1..=top).rev().find(|&w| fits(w));
         let phase = |width, vir_width| LambdaPhase {
             n_aux,
@@ -241,6 +330,7 @@ impl LambdaPhase {
             width,
             vir_width,
             homogeneous: false,
+            tangent,
         };
         if let Some(w) = widest(n_act, &|w| fits(w, n_vir)) {
             return Ok(phase(w, n_vir));
@@ -249,7 +339,7 @@ impl LambdaPhase {
             let nv = widest(n_vir, &|nv| fits(w, nv)).unwrap_or(1);
             return Ok(phase(w, nv));
         }
-        let least = resident.saturating_add(Self::bytes(n_aux, n_act, n_vir, 1, 1));
+        let least = resident.saturating_add(Self::sized(dims, 1, 1, tangent));
         let l2 = (n_act * n_vir)
             .saturating_pow(2)
             .saturating_mul(size_of::<f64>());
@@ -303,6 +393,16 @@ impl LambdaPhase {
         self.vir_width == self.n_vir
     }
 
+    /// Whether [`tangent`](LambdaPhase::tangent) cut the phase.
+    pub(crate) fn takes_tangent(&self) -> bool {
+        self.tangent
+    }
+
+    /// `(n_aux, n_act, n_vir)`.
+    pub(crate) fn dims(&self) -> (usize, usize, usize) {
+        (self.n_aux, self.n_act, self.n_vir)
+    }
+
     /// `n_act² n_vir²`, the doubles' amplitudes.
     fn amplitudes(&self) -> usize {
         let ov = self.n_act * self.n_vir;
@@ -312,8 +412,9 @@ impl LambdaPhase {
     /// The doubles of the scratch's parts, in the order
     /// [`run_share`](LambdaPhase::run_share) cuts it: the adjoints `F̄_vv`,
     /// `F̄_oo`, `X̄`, `Ȳ`, `W̄`, `Z̄` and `V̄`; a task's `W`, `X`, `Y` and
-    /// `ū`; the rows of `B̃_vv`; and the contractions' scratch. Saturating.
-    fn parts(&self) -> [usize; 13] {
+    /// `ū`; the rows of `B̃_vv`; for the tangent `Z̄ˣ`, `V̄ˣ` and the rows of
+    /// `B̃ˣ_vv`, none otherwise; and the contractions' scratch. Saturating.
+    fn parts(&self) -> [usize; 16] {
         let (q, o, v, w, nv) = (
             self.n_aux,
             self.n_act,
@@ -325,6 +426,7 @@ impl LambdaPhase {
         let specs: Vec<Spec> = (self.setup_specs((0, nv)).into_iter())
             .chain(self.task_specs((0, w), (0, nv)))
             .collect();
+        let first = usize::from(self.tangent);
         [
             product(&[v, v]),
             product(&[o, o]),
@@ -338,6 +440,9 @@ impl LambdaPhase {
             product(&[w, o, v, v]),
             product(&[w, o, v, v]),
             product(&[nv, v, q]),
+            product(&[first, o, v, q]),
+            product(&[first, o, v, q]),
+            product(&[first, nv, v, q]),
             scratch(&specs),
         ]
     }
@@ -607,7 +712,6 @@ impl LambdaPhase {
         clippy::type_complexity,
         reason = "the operands grouped as the residual phase groups them"
     )]
-    #[allow(clippy::too_many_lines, reason = "every term of the page, in order")]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
@@ -631,6 +735,59 @@ impl LambdaPhase {
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
+        self.run(
+            (share, gpu, ring),
+            staging,
+            vv,
+            amplitudes,
+            lambda,
+            integrals,
+            fock,
+            None,
+            scratch,
+            out,
+        )
+    }
+
+    /// [`run_share`](LambdaPhase::run_share)'s body, and with `partners`
+    /// its tangent in its integrals: then `integrals`' `(ia|jb)` and
+    /// `fock` are their first-order partners, every term linear in one
+    /// integral reads them in its place, and each term bilinear in two
+    /// blocks (`V̄`, `Z̄`, `(ki|ac)~`, `(ai|kc)~`, `(ki|lj)~` and ū's two
+    /// in `B_ov`) is the sum of the two with one block first order,
+    /// `partners`' beside the zeroth-order one. Without, every sum is the
+    /// residual's, in its order.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the phase's operands and buffers"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the operands grouped as the residual phase groups them"
+    )]
+    #[allow(clippy::too_many_lines, reason = "every term of the page, in order")]
+    pub(crate) fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        (share, gpu, ring): ((usize, usize), &GpuResources, &ForkStream),
+        staging: H,
+        vv: &[f64],
+        amplitudes: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        lambda: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        integrals: (
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+        ),
+        fock: (
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+            &impl DeviceSlice<f64>,
+        ),
+        partners: Option<Partners<'_>>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<H> {
         let (q, v) = (self.n_aux, self.n_vir);
         let (k, n_gpus) = share;
         let (t2, u) = amplitudes;
@@ -644,6 +801,16 @@ impl LambdaPhase {
         if mine.is_empty() {
             return Ok(staging);
         }
+        // A bilinear term's first factor: its partner for the tangent,
+        // the block itself otherwise.
+        let (oo1, ov1, vo1) = match partners {
+            Some(p) => (p.oo_x, p.ov_x, p.vo_x),
+            None => (
+                part(oo, 0, oo.len()),
+                part(ov, 0, ov.len()),
+                part(vo, 0, vo.len()),
+            ),
+        };
         let [
             l_fv,
             l_fo,
@@ -657,6 +824,9 @@ impl LambdaPhase {
             l_y,
             l_u,
             l_vv,
+            l_zbx,
+            l_vbx,
+            l_vvx,
             _,
         ] = self.parts();
         let (mut fv, mut rest) = split_at_mut(scratch, l_fv);
@@ -670,11 +840,27 @@ impl LambdaPhase {
         let (mut x, mut rest) = split_at_mut(&mut rest, l_x);
         let (mut y, mut rest) = split_at_mut(&mut rest, l_y);
         let (mut ub, mut rest) = split_at_mut(&mut rest, l_u);
-        let (mut vv_d, mut cs) = split_at_mut(&mut rest, l_vv);
+        let (mut vv_d, mut rest) = split_at_mut(&mut rest, l_vv);
+        let (mut zbx, mut rest) = split_at_mut(&mut rest, l_zbx);
+        let (mut vbx, mut rest) = split_at_mut(&mut rest, l_vbx);
+        let (mut vvx_d, mut cs) = split_at_mut(&mut rest, l_vvx);
         let (mut s, _) = split_at_mut(out, self.amplitudes());
         let run = v * q;
         let nv = self.vir_width;
         let mut staging = Ring::Home(staging);
+        // Rows A `(a0, na)` of `B̃_vv`, and for the tangent of `B̃ˣ_vv`, up
+        // into the scratch's heads.
+        macro_rules! rows {
+            ($a0:expr, $na:expr) => {
+                for (slab, dst) in
+                    std::iter::once((vv, &mut vv_d)).chain(partners.map(|p| (p.vv_x, &mut vvx_d)))
+                {
+                    let dst = &mut part_mut(dst, 0, run * $na);
+                    let src = &slab[run * $a0..][..run * $na];
+                    staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
+                }
+            };
+        }
 
         // The adjoints, whole, once a share.
         let [fb_vv, fb_oo, xb1, xb2, ybs, wbs, vbs, _] = self.setup_specs((0, nv));
@@ -685,25 +871,23 @@ impl LambdaPhase {
         on(gpu, 1.0, &ybs, (l2, u), 0.0, &mut yb, &mut cs)?;
         on(gpu, 1.0, &wbs, (l2, t2), 0.0, &mut wb, &mut cs)?;
         on(gpu, 1.0, &vbs, (oo, l1), 0.0, &mut vb, &mut cs)?;
+        if partners.is_some() {
+            on(gpu, 1.0, &vbs, (&oo1, l1), 0.0, &mut vbx, &mut cs)?;
+        }
         if self.resident() {
-            let dst = &mut part_mut(&mut vv_d, 0, run * v);
-            staging = Ring::upload(gpu.stream(), ring, staging.fill(vv)?, dst, true)?;
+            rows!(0, v);
         }
         for a0 in (0..v).step_by(nv) {
             let na = nv.min(v - a0);
             if !self.resident() {
-                let dst = &mut part_mut(&mut vv_d, 0, run * na);
-                staging = Ring::upload(
-                    gpu.stream(),
-                    ring,
-                    staging.fill(&vv[run * a0..][..run * na])?,
-                    dst,
-                    true,
-                )?;
+                rows!(a0, na);
             }
             let zbs = &self.setup_specs((a0, na))[7];
             let beta = if a0 == 0 { 0.0 } else { 1.0 };
             on(gpu, 1.0, zbs, (l1, &vv_d), beta, &mut zb, &mut cs)?;
+            if partners.is_some() {
+                on(gpu, 1.0, zbs, (l1, &vvx_d), beta, &mut zbx, &mut cs)?;
+            }
         }
 
         for (k0, nk) in mine {
@@ -713,17 +897,13 @@ impl LambdaPhase {
             for a0 in (0..v).step_by(nv) {
                 let na = nv.min(v - a0);
                 if !self.resident() {
-                    let dst = &mut part_mut(&mut vv_d, 0, run * na);
-                    staging = Ring::upload(
-                        gpu.stream(),
-                        ring,
-                        staging.fill(&vv[run * a0..][..run * na])?,
-                        dst,
-                        true,
-                    )?;
+                    rows!(a0, na);
                 }
                 let kiac = &self.task_specs((k0, nk), (a0, na))[0];
-                on(gpu, 1.0, kiac, (oo, &vv_d), 0.0, &mut x, &mut cs)?;
+                on(gpu, 1.0, kiac, (&oo1, &vv_d), 0.0, &mut x, &mut cs)?;
+                if partners.is_some() {
+                    on(gpu, 1.0, kiac, (oo, &vvx_d), 1.0, &mut x, &mut cs)?;
+                }
             }
             let [
                 _,
@@ -752,10 +932,16 @@ impl LambdaPhase {
             let xy = Block::whole(&[nk, self.n_act, v, v]);
             permute(gpu, -1.0, (&x, &xy), 0.0, (&mut y, &xy))?;
             on(gpu, -0.5, &x2, (t2, g), 1.0, &mut x, &mut cs)?;
-            on(gpu, 2.0, &y1, (vo, ov), 1.0, &mut y, &mut cs)?;
+            on(gpu, 2.0, &y1, (&vo1, ov), 1.0, &mut y, &mut cs)?;
+            if let Some(p) = partners {
+                on(gpu, 2.0, &y1, (vo, &p.ov_x), 1.0, &mut y, &mut cs)?;
+            }
             on(gpu, 1.0, &y2, (u, g), 1.0, &mut y, &mut cs)?;
             on(gpu, -0.5, &y3, (u, g), 1.0, &mut y, &mut cs)?;
-            on(gpu, 1.0, &w1, (oo, oo), 0.0, &mut wk, &mut cs)?;
+            on(gpu, 1.0, &w1, (&oo1, oo), 0.0, &mut wk, &mut cs)?;
+            if let Some(p) = partners {
+                on(gpu, 1.0, &w1, (oo, &p.oo_x), 1.0, &mut wk, &mut cs)?;
+            }
             on(gpu, 1.0, &w2, (g, t2), 1.0, &mut wk, &mut cs)?;
 
             // ½ t̄ into Ŝ^Λ's rows K.
@@ -773,8 +959,17 @@ impl LambdaPhase {
             let rows = tw.3;
             let energy = if self.homogeneous { 0.0 } else { 1.0 };
             permute(gpu, energy, (g, &rows), 0.0, (&mut ub, &xy))?;
-            on(gpu, 1.0, &uz, (ov, &zb), 1.0, &mut ub, &mut cs)?;
-            on(gpu, -1.0, &uv, (&vb, ov), 1.0, &mut ub, &mut cs)?;
+            on(gpu, 1.0, &uz, (&ov1, &zb), 1.0, &mut ub, &mut cs)?;
+            if partners.is_some() {
+                on(gpu, 1.0, &uz, (ov, &zbx), 1.0, &mut ub, &mut cs)?;
+            }
+            match partners {
+                Some(p) => {
+                    on(gpu, -1.0, &uv, (&vbx, ov), 1.0, &mut ub, &mut cs)?;
+                    on(gpu, -1.0, &uv, (&vb, &p.ov_x), 1.0, &mut ub, &mut cs)?;
+                }
+                None => on(gpu, -1.0, &uv, (&vb, ov), 1.0, &mut ub, &mut cs)?,
+            }
             on(gpu, 1.0, &uf, (l1, f_ov), 1.0, &mut ub, &mut cs)?;
             on(gpu, 1.0, &uy, (&y, l2), 1.0, &mut ub, &mut cs)?;
             on(gpu, 1.0, &uyb1, (&yb, g), 1.0, &mut ub, &mut cs)?;

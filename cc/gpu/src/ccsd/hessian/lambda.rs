@@ -1,0 +1,151 @@
+//! The Λ residual's tangent in its integrals at fixed t and λ
+//! (`docs/ccsd_hessian.md`, "The first-order quantities"): g2's, one
+//! GPU's share of every term but the ladder's ([`run_share`]). Fed the
+//! blocks `[B̃, x(t1ˣ)]` and their first-order Fock matrix it is the t1
+//! half of ζˣ's doubles, `L_tt t^x`, at fixed t2.
+//! g1's tangent, the density phase's Λ1 at first-order blocks, is not
+//! here.
+//!
+//! g2's tangent is the Λ phase's rows ([`LambdaPhase`]) at the caller's
+//! first-order blocks, so a share is cut, dealt and gathered as the Λ
+//! phase's own, by [`LambdaPhase::tangent`]'s phase. The rest of it is
+//! the residual's: the ladder's term is the mixed walk over the two
+//! exchanged slabs with λ2 in t2's place
+//! ([`LadderPhase::run_mixed_share`] over [`LambdaPhase::exchange`]'s
+//! copies of `B̃ˣ_vv` and `B̃_vv`), and the sum on gpu0 is
+//! [`LambdaPhase::gather_rest`] and [`ResidualPhase::sum`]'s, as g's.
+//! Written from the safe wrappers alone.
+//!
+//! [`LadderPhase::run_mixed_share`]: crate::ccsd::ladder::LadderPhase::run_mixed_share
+//! [`ResidualPhase::sum`]: crate::ccsd::residual::ResidualPhase::sum
+
+#![forbid(unsafe_code)]
+
+use std::ops::DerefMut;
+
+use contracts::debug_requires;
+use fb_core::error_handling::Result;
+use fb_core::{eq, le, lt};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, part};
+
+use crate::ccsd::lambda::{LambdaPhase, Partners};
+
+/// Enqueue one GPU's share of g2's tangent on `gpu`'s stream, `phase`
+/// dealt as for [`LambdaPhase::run_share`], whose `share`, `ring`,
+/// `staging`, `scratch` and `out` these are: each task writes its rows K
+/// of `out`'s `Ŝ^Λˣ`, and the caller downloads and
+/// [`gather`](LambdaPhase::gather)s them, or places them on gpu0 by
+/// [`gather_rest`](LambdaPhase::gather_rest), as for g.
+///
+/// Every term is the Λ phase's arithmetic (`docs/ccsd_gradient.md`, "Λ")
+/// with one integral first order at a time, at fixed t2, u, λ1 and λ2:
+///
+/// ```text
+/// V̄ˣ_Q,ka = Σ_i B̃ˣ_Q,ki λ_ia             Z̄ˣ_Q,id = Σ_a λ_ia B̃ˣ_Q,ad
+/// (ki|ac)ˣ = Σ_Q (B̃ˣ_Q,ki B̃_Q,ac + B̃_Q,ki B̃ˣ_Q,ac)
+/// (ai|kc)ˣ = Σ_Q (B̃ˣ_Q,ai B_Q,kc + B̃_Q,ai Bˣ_Q,kc)
+/// Wˣ = (ki|lj)ˣ + Σ_cd t_ij^cd (kc|ld)ˣ      Xˣ = (ki|ac)ˣ − ½ Σ_ld t_li^ad (kd|lc)ˣ
+/// Yˣ = 2 (ai|kc)ˣ − (ki|ac)ˣ + ½ Σ_ld u_il^ad Lˣ_ldkc
+/// ūˣ_kicd ∋ Σ_Q (Bˣ_Q,kc Z̄_Q,id + B_Q,kc Z̄ˣ_Q,id)
+/// ūˣ_klac ∋ −Σ_Q (V̄ˣ_Q,ka B_Q,lc + V̄_Q,ka Bˣ_Q,lc)
+/// ```
+///
+/// and each term linear in `(ia|jb)`, F̃_ov or F′ with its first-order
+/// partner in its place, E's `(ia|jb)ˣ` off in the
+/// [`homogeneous`](LambdaPhase::homogeneous) phase.
+///
+/// The operands, each on this GPU, in [`LambdaPhase::run_share`]'s
+/// layouts:
+///
+/// - `amplitudes`: t2 and `u = 2 t2 − t2ᵀ`; `lambda`: λ1 and λ2.
+/// - `integrals`: `B̃_oo`, the undressed `B_ov` and `B̃_vo` at t1.
+/// - `first_order`: `(ia|jb)ˣ = Σ_Q (Bˣ_Q,ia B_Q,jb + B_Q,ia Bˣ_Q,jb)`,
+///   then `B̃ˣ_oo`, `Bˣ_ov` and `B̃ˣ_vo`.
+/// - `fock_x`: `F̃ˣ_ov`, `F′ˣ_oo = F̃ˣ_oo + Φˣ_oo` and `F′ˣ_vv = F̃ˣ_vv −
+///   Φˣ_vv`, F̃ˣ the first-order dressed Fock matrix and Φˣ Φ's at
+///   `(ia|jb)ˣ` and t2.
+///
+/// `vv` is the host slabs `[B̃_vv, B̃ˣ_vv]` in `B̃_vv`'s layout, uploaded
+/// through `staging` on `ring` a slab after the other.
+///
+/// # Errors
+/// [`LambdaPhase::run_share`]'s.
+#[debug_requires(phase.takes_tangent(), "the phase is cut for the tangent")]
+#[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+#[debug_requires(
+    vv.iter().all(|s| {
+        let (q, _, v) = phase.dims();
+        s.len() == v * v * q
+    }),
+    "both virtual slabs are n_vir × n_vir × n_aux"
+)]
+#[debug_requires(
+    eq!(first_order.0.len(), phase.out_len() - phase.dims().1 * phase.dims().2)
+        && eq!(first_order.1.len(), integrals.0.len())
+        && eq!(first_order.2.len(), integrals.1.len())
+        && eq!(first_order.3.len(), integrals.2.len()),
+    "(ia|jb)ˣ is n_act² n_vir², each first-order block its block's shape"
+)]
+#[debug_requires(
+    le!(phase.device_len(), scratch.len())
+        && le!(phase.staging_len(), HostSlice::len(&staging))
+        && le!(phase.out_len(), out.len()),
+    "the scratch, the staging and the result hold what the phase declared"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the phase's operands and buffers"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the operands grouped as the page groups them"
+)]
+pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+    phase: &LambdaPhase,
+    share: (usize, usize),
+    gpu: &GpuResources,
+    ring: &ForkStream,
+    staging: H,
+    vv: [&[f64]; 2],
+    amplitudes: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    lambda: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    integrals: (
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+    ),
+    first_order: (
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+    ),
+    fock_x: (
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+        &impl DeviceSlice<f64>,
+    ),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Result<H> {
+    let (oo, ov, vo) = integrals;
+    let (g_x, oo_x, ov_x, vo_x) = first_order;
+    let partners = Partners {
+        oo_x: part(oo_x, 0, oo_x.len()),
+        ov_x: part(ov_x, 0, ov_x.len()),
+        vo_x: part(vo_x, 0, vo_x.len()),
+        vv_x: vv[1],
+    };
+    phase.run(
+        (share, gpu, ring),
+        staging,
+        vv[0],
+        amplitudes,
+        lambda,
+        (g_x, oo, ov, vo),
+        fock_x,
+        Some(partners),
+        scratch,
+        out,
+    )
+}
