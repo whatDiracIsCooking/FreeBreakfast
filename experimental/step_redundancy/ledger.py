@@ -153,25 +153,25 @@ ROWS = [
         QF + ("builders forward",),
     ),
     (
-        "Each root's `rdm3` (enqueue)",
+        "Each root's `rdm3`",
         "nevpt2_response",
         QF + ("builders forward", "own rdms"),
     ),
     (
-        "The pair's `trans_rdm3` (enqueue)",
+        "The pair's `trans_rdm3`",
         "nevpt2_response",
         QF + ("builders forward", "transition rdms"),
     ),
     ("E[W]'s walk forward", "nevpt2_response", QF + ("walk forward",)),
     ("The class walks backwards", "nevpt2_response", BW + ("qd walk backwards",)),
     (
-        "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off (enqueue)",
+        "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off",
         "nevpt2_response",
         BW + ("hand-off",),
     ),
     ("The builders backwards", "nevpt2_response", BW + ("builders backwards",)),
     (
-        "The RDM adjoints: `rdm3_adjoint` (enqueue)",
+        "The RDM adjoints: `rdm3_adjoint`",
         "nevpt2_response",
         BW + ("builders backwards", "own rdms backwards"),
     ),
@@ -521,10 +521,11 @@ Z-vector's columns of H̃) and seconds a run (`timing.json`, the stage's own
 time, its nested rows taken out), and the seconds that repeat an identical
 input within the step, numbered by what would remove them (the groups under
 each table). A "rest:" row is time inside a scope that no scope of its own
-covers. A row marked "(enqueue)" has no sync of its own: its device time
-lands in the next row that syncs, under `sync_stages = true` the stage's
-end. A probe column has no scope: its seconds are its call's, at its share
-of the call's columns of H̃."""
+covers. Under `sync_stages = true` the RDM rows (`rdm3`, `trans_rdm3` and
+their adjoints) sync at their ends, as do the shared builders and the class
+walks backwards before them, so their seconds are the device's. A probe
+column has no scope: its seconds are its call's, at its share of the call's
+columns of H̃."""
 
 
 def walk(node: dict, depth: int = 0, out=None) -> list[str]:
