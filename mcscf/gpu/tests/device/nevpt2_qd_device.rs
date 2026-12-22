@@ -33,15 +33,15 @@
 //! - **A PC state with zeroed RDMs** is a `Numerical` error naming Sr and
 //!   that state; each other state's diagonal alone is taken.
 //! - **The uniform solve** (`pc_effective_hamiltonian_uniform`) on
-//!   `h6_631g_sa2` and `h8_sto3g_sa3_polished` at h = diag(E): H_eff and
-//!   each class's coupling against `qd_nevpt2_uniform/`'s `heff` and
-//!   `couplings` within 1e-10 hartree, each dropped count the
-//!   prototype's (`tools/emit/qd_nevpt2_uniform_reference.py`, the same
-//!   arithmetic over the same arrays); its block restriction against
+//!   every closed-shell case at h = diag(E): H_eff and each class's
+//!   coupling against `qd_nevpt2_uniform/`'s `heff` and `couplings`
+//!   within 1e-10 hartree, each dropped count the reference's
+//!   (`tools/emit/qd_nevpt2_uniform_reference.py`, the same arithmetic
+//!   over the same arrays); its block restriction against
 //!   `pc_effective_hamiltonian` on every case within 1e-12, cut counts
-//!   equal; and roots 0 and 1 turned by 30° (every pair's RDMs and h
-//!   turned), H_eff's eigenvalues unmoved within 1e-8, the
-//!   metric cut's level.
+//!   equal; and on `h6_631g_sa2` and `h8_sto3g_sa3_polished` roots 0
+//!   and 1 turned by 30° (every pair's RDMs and h turned), H_eff's
+//!   eigenvalues unmoved within 1e-8, the metric cut's level.
 //!
 //! And `nevpt2::state::Tenants::quasi_degenerate`, the `[nevpt2]
 //! quasi_degenerate` step's body, over an SA-CASSCF solved in the test
@@ -845,7 +845,7 @@ const UNIFORM: f64 = 1e-10;
 const BLOCK: f64 = 1e-12;
 /// The rotation's eigenvalues: the metric cut's level.
 const ROTATION: f64 = 1e-8;
-/// The uniform cases: the prototype's two brute-force ones.
+/// The rotation's cases.
 const UNIFORM_CASES: [&str; 2] = ["h6_631g_sa2", "h8_sto3g_sa3_polished"];
 
 /// `pc_effective_hamiltonian_uniform` of `pairs` over `h` (or, with
@@ -905,7 +905,9 @@ fn the_uniform_heff_is_the_prototypes() {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
-    for name in UNIFORM_CASES {
+    // The closed shells, `CASES`' first seven: the open shells have no
+    // uniform reference.
+    for &name in &CASES[..7] {
         let case = Case::load(&budget, &gpu, name);
         let n = case.n;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))

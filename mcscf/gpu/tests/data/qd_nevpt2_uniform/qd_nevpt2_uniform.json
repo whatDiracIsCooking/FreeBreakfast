@@ -1,0 +1,202 @@
+{
+ "description": "The uniform PC-QD-NEVPT2 (one perturber space for every root) over each closed-shell qd_nevpt2/ case's committed arrays at h = diag(casci_energies): <case>/{heff,couplings,dropped}.npy, tools/emit/qd_nevpt2_uniform_reference.py's docstring has the layouts; with each case's measured gate misses. Hartree",
+ "provenance": {
+  "command": "OMP_NUM_THREADS=7 uv run --frozen --group tools python tools/emit/qd_nevpt2_uniform_reference.py",
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4"
+ },
+ "classes": [
+  "Sr",
+  "Si",
+  "Sijrs",
+  "Sijr",
+  "Srsi",
+  "Srs",
+  "Sij",
+  "Sir"
+ ],
+ "files": [
+  "heff",
+  "couplings",
+  "dropped"
+ ],
+ "tolerances": {
+  "committed_rdms": 1e-12,
+  "block_vs_pc_qd": 1e-10,
+  "union_brute_force": 1e-10
+ },
+ "cases": [
+  {
+   "name": "h2co_ccpvdz_sa2",
+   "nroots": 2,
+   "eigenvalues": [
+    -114.19436084745224,
+    -114.0361145863667
+   ],
+   "dropped": [
+    46,
+    51,
+    0,
+    3,
+    0,
+    9,
+    17,
+    27
+   ],
+   "checks": {
+    "committed_rdms": 6.661338147750939e-16,
+    "block_vs_pc_qd": 1.3530843112619095e-15,
+    "union_brute_force": null,
+    "union_brute_force_tuples": null
+   }
+  },
+  {
+   "name": "h2co_ccpvdz_sa2_weighted",
+   "nroots": 2,
+   "eigenvalues": [
+    -114.19464559632658,
+    -114.03593013865839
+   ],
+   "dropped": [
+    46,
+    51,
+    0,
+    3,
+    0,
+    9,
+    17,
+    27
+   ],
+   "checks": {
+    "committed_rdms": 8.881784197001252e-16,
+    "block_vs_pc_qd": 4.6074255521944e-15,
+    "union_brute_force": null,
+    "union_brute_force_tuples": null
+   }
+  },
+  {
+   "name": "h2co_skew_ccpvdz_sa3",
+   "nroots": 3,
+   "eigenvalues": [
+    -114.20863049590669,
+    -114.05398278734349,
+    -113.85552107722675
+   ],
+   "dropped": [
+    73,
+    78,
+    0,
+    6,
+    1,
+    18,
+    26,
+    45
+   ],
+   "checks": {
+    "committed_rdms": 3.552713678800501e-15,
+    "block_vs_pc_qd": 1.2540648044751662e-13,
+    "union_brute_force": null,
+    "union_brute_force_tuples": null
+   }
+  },
+  {
+   "name": "h2co_skew_ccpvdz_sa3_dw",
+   "nroots": 3,
+   "eigenvalues": [
+    -114.19872969343655,
+    -114.04034702151144,
+    -113.85871098930185
+   ],
+   "dropped": [
+    73,
+    78,
+    0,
+    6,
+    1,
+    18,
+    26,
+    45
+   ],
+   "checks": {
+    "committed_rdms": 3.552713678800501e-15,
+    "block_vs_pc_qd": 1.1344147843317387e-11,
+    "union_brute_force": null,
+    "union_brute_force_tuples": null
+   }
+  },
+  {
+   "name": "h6_631g_sa2",
+   "nroots": 2,
+   "eigenvalues": [
+    -3.27786452187992,
+    -2.988033594789138
+   ],
+   "dropped": [
+    51,
+    46,
+    0,
+    0,
+    3,
+    17,
+    9,
+    27
+   ],
+   "checks": {
+    "committed_rdms": 4.440892098500626e-16,
+    "block_vs_pc_qd": 6.418476861114186e-17,
+    "union_brute_force": 4.440892098500626e-16,
+    "union_brute_force_tuples": 215
+   }
+  },
+  {
+   "name": "h8_sto3g_sa3_polished",
+   "nroots": 3,
+   "eigenvalues": [
+    -4.464682813898387,
+    -3.7137662924167145,
+    -3.699874034845397
+   ],
+   "dropped": [
+    172,
+    172,
+    0,
+    0,
+    0,
+    32,
+    32,
+    61
+   ],
+   "checks": {
+    "committed_rdms": 1.7763568394002505e-15,
+    "block_vs_pc_qd": 3.448511008002919e-14,
+    "union_brute_force": 1.2419535885821453e-16,
+    "union_brute_force_tuples": 35
+   }
+  },
+  {
+   "name": "h8_ring_sto3g_sa3_polished",
+   "nroots": 3,
+   "eigenvalues": [
+    -4.1659718106033825,
+    -4.0259253786539695,
+    -4.019919198702207
+   ],
+   "dropped": [
+    172,
+    188,
+    0,
+    8,
+    0,
+    13,
+    47,
+    80
+   ],
+   "checks": {
+    "committed_rdms": 3.552713678800501e-15,
+    "block_vs_pc_qd": 7.681355551625302e-15,
+    "union_brute_force": 2.5431046157819992e-14,
+    "union_brute_force_tuples": 29
+   }
+  }
+ ]
+}
