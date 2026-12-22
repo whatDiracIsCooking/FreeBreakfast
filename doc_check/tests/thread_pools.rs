@@ -78,8 +78,8 @@ const RAYON_MEMBER: &str = "fb-integrals-host";
 
 /// The member that may name rustflow: the core that links, whose `flow`
 /// module is the step layer's step DAG, whose executor runs the outer
-/// graph (`docs/programming_model.md`, "CPU workers": "The step layer's
-/// executor"). `flow` re-exports `Executor`, so a crate above it reaches
+/// graph (`docs/programming_model.md`, "CPU workers": "The executor, and its
+/// fan-out"). `flow` re-exports `Executor`, so a crate above it reaches
 /// rustflow, and the crossbeam deque below it, only through it.
 const RUSTFLOW_MEMBER: &str = "fb-core-gpu";
 
