@@ -117,9 +117,9 @@ use super::intermediates::{
 use super::qd::{eight, states};
 use super::sc::{
     Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Plan, Src, Term,
-    builds, class_energies_scratch, class_energy, extent, fit, h_terms, h1e_v_dims, norm_builds,
-    norm_terms, one_function, reads_state, slab_dims, slabs, src_dims, table_count, walked,
-    whole_count, without_overlap,
+    builds, class_energies_scratch, class_energy_into, extent, fit, h_terms, h1e_v_dims,
+    norm_builds, norm_terms, one_function, perturbers, reads_state, slab_dims, slabs, src_dims,
+    table_count, walked, whole_count, without_overlap,
 };
 use crate::{OP_N, OP_T};
 
@@ -365,6 +365,10 @@ pub fn class_energy_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seed"
 )]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the amplitudes it hands back, a double a perturber, as the forward's"
+)]
 #[track_caller]
 pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -383,12 +387,14 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         std::slice::from_mut(bars),
         std::slice::from_mut(&mut lambda),
     );
+    let kept = !matches!(seed, Seed::Fixed { .. });
+    let mut amplitudes = vec![0.0; usize::from(kept) * perturbers(class, counts)];
     let mut got = run(
         gpu,
         class,
         counts,
         blocks,
-        inputs,
+        (inputs, &mut amplitudes),
         batch,
         &[seed],
         bars,
@@ -396,7 +402,9 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         host,
         scratch,
     )?;
-    Ok(got.swap_remove(0).0)
+    let mut energy = got.swap_remove(0).0;
+    energy.amplitudes = amplitudes;
+    Ok(energy)
 }
 
 /// [`reverse`] over `seeds`, one walk: each seed's bars added onto its own
@@ -404,10 +412,10 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// intermediates and the tables formed once and each seed's finish, terms
 /// and intermediates backwards taken in turn; Sijrs's slab once, its bar
 /// onto each seed's Λ but at a weight of zero. Every seed is of one kind,
-/// [`Seed::Own`] or [`Seed::Transition`], and the walk's norm, energy and
-/// amplitudes come back once for each, the same. Its errors are
-/// [`class_energy_adjoint`]'s, and `InvalidConfig` for no seed, seeds of
-/// two kinds, or `bars` or `lambdas` not one a seed.
+/// [`Seed::Own`] or [`Seed::Transition`], and the walk's norm and energy
+/// come back once for each, the same, their amplitudes empty. Its errors
+/// are [`class_energy_adjoint`]'s, and `InvalidConfig` for no seed, seeds
+/// of two kinds, or `bars` or `lambdas` not one a seed.
 #[allow(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seeds"
@@ -435,8 +443,9 @@ where
             "nevpt2 {class:?} reverse: fixed multipliers are one seed's, `fixed`'s"
         )));
     }
+    let entry = (inputs, &mut [][..]);
     let got = run(
-        gpu, class, counts, blocks, inputs, batch, seeds, bars, lambdas, host, scratch,
+        gpu, class, counts, blocks, entry, batch, seeds, bars, lambdas, host, scratch,
     )?;
     Ok(got.into_iter().map(|(energy, _)| energy).collect())
 }
@@ -478,7 +487,7 @@ pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         class,
         counts,
         blocks,
-        inputs,
+        (inputs, &mut []),
         batch,
         &[seed],
         bars,
@@ -574,8 +583,12 @@ fn along_plan(counts: &Counts, width: usize) -> Result<Plan> {
     Ok(plan)
 }
 
-/// [`reverse_seeds`]'s body, and what each seed's finish read (a
-/// [`Seed::Fixed`]'s alone; empty for any other).
+/// [`reverse_seeds`]'s body, the walk's amplitudes written into
+/// `amplitudes` (a transition entry's packed norms), the class's
+/// [`perturbers`] long or empty and then not written, and what each
+/// seed's finish read (a [`Seed::Fixed`]'s alone; empty for any other).
+/// Its errors are [`reverse_seeds`]', and `InvalidConfig` for
+/// `amplitudes` neither.
 #[allow(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seeds"
@@ -586,7 +599,7 @@ fn run<H, L>(
     class: Class,
     counts: &Counts,
     blocks: &impl BlockSource,
-    inputs: &EnergyInputs<'_>,
+    (inputs, amplitudes): (&EnergyInputs<'_>, &mut [f64]),
     batch: Batch,
     seeds: &[Seed<'_>],
     bars: &mut [EnergyBars<'_>],
@@ -611,6 +624,13 @@ where
              targets, and are given {} and {}",
             bars.len(),
             lambdas.len()
+        )));
+    }
+    let count = perturbers(class, counts);
+    if !amplitudes.is_empty() && amplitudes.len() != count {
+        return Err(Error::config(format!(
+            "nevpt2 {class:?} reverse: its {count} perturbers' amplitudes are given {} doubles",
+            amplitudes.len()
         )));
     }
     let none = || -> Vec<(ClassEnergy, Report)> {
@@ -661,7 +681,14 @@ where
         // Sijrs reads no RDM: a transition's is ⟨I|J⟩ = 0 times its energy.
         // Its fixed multipliers are `fixed`'s refusal.
         (Class::Sijrs, _) => Ok(none()),
-        _ => back.class(class, plan.step, seeds, bars, lambdas, scratch),
+        _ => back.class(
+            class,
+            plan.step,
+            (seeds, amplitudes),
+            bars,
+            lambdas,
+            scratch,
+        ),
     }
 }
 
@@ -806,6 +833,41 @@ pub(super) fn transition_len(n: usize) -> usize {
     n * n + n.pow(4) + n.pow(6)
 }
 
+/// The host doubles [`sc_effective_hamiltonian_adjoint_seeds`]' `perturbers`
+/// takes over `counts` for `states` states at `seeds` seeds, P their
+/// [`perturbers`] over every class: the kets, `states · P`; each seed's
+/// bars on them, `seeds · states · P`; a pair's two norm runs, `2 P`; and
+/// one class's seeds' bars on its norms. None at one state, which has no
+/// pair; past one, never under the forward's
+/// ([`sc_effective_hamiltonian_host`](super::qd::sc_effective_hamiltonian_host)),
+/// so one span serves both walks.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian_host;
+/// use fb_mcscf::nevpt2::sc::{Class, perturbers};
+/// use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let p: usize = Class::ALL.iter().map(|&c| perturbers(c, &counts)).sum();
+/// let one = sc_effective_hamiltonian_adjoint_seeds_host(&counts, 3, 1);
+/// assert!(one >= (3 + 3 + 2) * p && one >= sc_effective_hamiltonian_host(&counts, 3));
+/// assert!(sc_effective_hamiltonian_adjoint_seeds_host(&counts, 3, 2) >= one + 3 * p);
+/// assert_eq!(sc_effective_hamiltonian_adjoint_seeds_host(&counts, 1, 2), 0);
+/// ```
+pub fn sc_effective_hamiltonian_adjoint_seeds_host(
+    counts: &Counts,
+    states: usize,
+    seeds: usize,
+) -> usize {
+    if states < 2 {
+        return 0;
+    }
+    let per = Class::ALL.iter().map(|&c| perturbers(c, counts));
+    let (total, most) = per.fold((0, 0), |(t, m), p| (t + p, m.max(p)));
+    (states * (seeds + 1) + 2) * total + seeds * most
+}
+
 /// SC-QD-NEVPT2's couplings backwards at H̄ = W
 /// (`docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian"):
 /// the raw partial derivatives of `L = Σ_MN W̄_MN C_MN`, `C` the couplings
@@ -845,8 +907,10 @@ pub(super) fn transition_len(n: usize) -> usize {
 /// neither are a transition's h1e, h2e and RDMs' bars beyond dm1–dm3: no
 /// norm term reads them. It returns the forward's n² elements, as
 /// [`sc_effective_hamiltonian`](super::qd::sc_effective_hamiltonian) gives
-/// them. `scratch` and `host` hold
-/// [`sc_effective_hamiltonian_adjoint_scratch`]'s doubles.
+/// them but their amplitudes, which are empty. `scratch` and `host` hold
+/// [`sc_effective_hamiltonian_adjoint_scratch`]'s doubles, and the
+/// perturber-long host vectors are its own,
+/// [`sc_effective_hamiltonian_adjoint_seeds_host`]'s at one seed.
 ///
 /// ```no_run
 /// use fb_core::error_handling::Result;
@@ -895,10 +959,8 @@ pub(super) fn transition_len(n: usize) -> usize {
 /// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n
 /// for any n ≥ 1 or an entry not sharing the first's integrals, δ and
 /// orbital energies, `w_bar` not n² long or `bars` not n, or a `scratch`
-/// under one pair's transition bars; `InvalidConfig` naming the class and
-/// the state when a ket's amplitudes are not its transitions' perturbers;
-/// [`class_energy_adjoint`]'s and [`class_energy`]'s, the first walk's to
-/// fail, and `transition`'s.
+/// under one pair's transition bars; [`class_energy_adjoint`]'s and
+/// [`class_energy_into`]'s, the first walk's to fail, and `transition`'s.
 ///
 /// # Panics
 /// [`class_energy_adjoint`]'s.
@@ -953,6 +1015,12 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Vec<ClassEnergies>> {
+    let len = sc_effective_hamiltonian_adjoint_seeds_host(counts, pairs.len().isqrt(), 1);
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the perturbers' span the one-seed caller does not give, a double a perturber"
+    )]
+    let mut perturbers = vec![0.0; len];
     sc_effective_hamiltonian_adjoint_seeds(
         gpu,
         counts,
@@ -963,6 +1031,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
         &mut [bars],
         std::slice::from_mut(&mut lambda),
         |_, bra, ket, rdms| transition(bra, ket, rdms),
+        &mut perturbers,
         host,
         scratch,
     )
@@ -978,13 +1047,17 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
 /// intermediates backwards and its slab bars onto its Λ are its own, and
 /// a seed of tr W̄ = 0 takes no Sijrs bar. Each class's batch is the
 /// widest its room holds beside every seed's intermediates' bars
-/// ([`sc_effective_hamiltonian_adjoint_seeds_scratch`]). It returns the
+/// ([`sc_effective_hamiltonian_adjoint_seeds_scratch`]). The kets, each
+/// seed's bars on their denominators and the pairs' norms are held in
+/// `perturbers`, at least [`sc_effective_hamiltonian_adjoint_seeds_host`]'s
+/// doubles, so nothing perturber-long is on the heap. It returns the
 /// forward's n² elements once, as the one-seed call does.
 ///
 /// # Errors
 /// [`sc_effective_hamiltonian_adjoint`]'s, and `InvalidConfig`, before
 /// anything is enqueued, for no seed, `bars` or `lambdas` not one a seed,
-/// or a `scratch` under every seed's transition bars.
+/// a `scratch` under every seed's transition bars or a `perturbers` under
+/// its doubles.
 ///
 /// # Panics
 /// [`class_energy_adjoint`]'s.
@@ -1032,7 +1105,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
 )]
 #[allow(
     clippy::disallowed_macros,
-    reason = "the host's kets, denominators' bars and pairs' norms, a double a perturber, as the forward's amplitudes"
+    reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes"
 )]
 #[track_caller]
 pub fn sc_effective_hamiltonian_adjoint_seeds<H, L>(
@@ -1045,6 +1118,7 @@ pub fn sc_effective_hamiltonian_adjoint_seeds<H, L>(
     bars: &mut [&mut [EnergyBars<'_>]],
     lambdas: &mut [L],
     mut transition: impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    perturbers: &mut [f64],
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Vec<ClassEnergies>>
@@ -1082,6 +1156,14 @@ where
             scratch.len()
         )));
     }
+    let wanted = sc_effective_hamiltonian_adjoint_seeds_host(counts, n, k);
+    if perturbers.len() < wanted {
+        return Err(Error::config(format!(
+            "{who}: the perturbers' span is {} doubles, under the {wanted} {n} states at {k} \
+             seeds take",
+            perturbers.len()
+        )));
+    }
     let (mut pair_bars, mut work) = split_at_mut(scratch, k * pair_len);
     let at = |i: usize, j: usize| i * n + j;
     let walks: Vec<(usize, Class)> = Class::ALL
@@ -1090,42 +1172,62 @@ where
         .enumerate()
         .filter(|&(_, class)| class != Class::Sijrs)
         .collect();
+    // Each class's perturbers and where they start in a state's run of
+    // them; none held at one state, which has no pair.
+    let per: Vec<usize> = (Class::ALL.iter())
+        .map(|&class| usize::from(n > 1) * super::sc::perturbers(class, counts))
+        .collect();
+    let start: Vec<usize> = (per.iter())
+        .scan(0, |at, &p| {
+            *at += p;
+            Some(*at - p)
+        })
+        .collect();
+    let (total, most) = (
+        per.iter().sum::<usize>(),
+        per.iter().copied().max().unwrap_or(0),
+    );
+    // The span: the kets, each seed's bars on them, the pair's two norm
+    // runs and one class's seeds' bars on the norms.
+    let (kets, rest) = perturbers.split_at_mut(n * total);
+    let (a, rest) = rest.split_at_mut(k * n * total);
+    let (norms, rest) = rest.split_at_mut(2 * total);
+    let seeded = &mut rest[..k * most];
+    a.fill(0.0);
+    // Class c's run of a state's (or a pair's, or a seed's state's).
+    let of = |state: usize, c: usize| state * total + start[c]..state * total + start[c] + per[c];
 
     // 1. Each state's own amplitudes, the kets every pair with it reads.
-    let mut kets: Vec<Vec<Vec<f64>>> = vec![vec![Vec::new(); 8]; n];
     if n > 1 {
-        for (j, ket) in kets.iter_mut().enumerate() {
+        for j in 0..n {
             let _ket = scope!("ket forward");
             for &(c, class) in &walks {
                 let inputs = &pairs[at(j, j)];
-                ket[c] = class_energy(gpu, class, counts, blocks, inputs, batch, host, &mut work)?
-                    .amplitudes;
+                let to = &mut kets[of(j, c)];
+                class_energy_into(
+                    gpu, class, counts, blocks, inputs, batch, to, host, &mut work,
+                )?;
             }
         }
     }
+    let kets = &*kets;
 
     // 2. Each ordered pair's norm walk backwards against each seed's bar,
     // its transition bars handed over; the bars on the kets' denominators
     // and the off-diagonal elements from the two pairs' mean.
-    let zeros: Vec<Vec<Vec<f64>>> = kets
-        .iter()
-        .map(|ket| ket.iter().map(|c| vec![0.0; c.len()]).collect())
-        .collect();
-    let mut a: Vec<Vec<Vec<Vec<f64>>>> = vec![zeros; k];
     let mut out: Vec<Option<ClassEnergies>> = vec![None; n * n];
     let lens: Vec<usize> = (0..k).flat_map(|_| [n2, n4, pair_len - n2 - n4]).collect();
     for j in 0..n {
         for i in 0..j {
-            let mut norms: [Vec<Vec<f64>>; 2] = [vec![Vec::new(); 8], vec![Vec::new(); 8]];
             for (o, (bra, ket)) in [(i, j), (j, i)].into_iter().enumerate() {
                 let _pair = scope!("pair backwards");
                 gpu.stream().zero(&mut pair_bars)?;
-                norms[o] = crate::cut(
+                let norms = &mut norms[o * total..(o + 1) * total];
+                crate::cut(
                     whole_mut(&mut pair_bars),
                     &lens,
                     Vec::new(),
-                    |runs: &mut [PartMut<'_, f64>]| -> Result<Vec<Vec<f64>>> {
-                        let mut norms = vec![Vec::new(); 8];
+                    |runs: &mut [PartMut<'_, f64>]| -> Status {
                         {
                             let mut each = runs.iter_mut();
                             let mut on = Vec::new();
@@ -1156,46 +1258,33 @@ where
                                 });
                             }
                             for &(c, class) in &walks {
-                                let (c_ket, c_bra) = (&kets[ket][c], &kets[bra][c]);
-                                let seeded: Vec<Vec<f64>> = w_bars
-                                    .iter()
-                                    .map(|w_bar| {
-                                        let (w_in, w_out) =
-                                            (w_bar[at(bra, ket)], w_bar[at(ket, bra)]);
-                                        c_ket
-                                            .iter()
-                                            .zip(c_bra)
-                                            .map(|(cj, ci)| 0.5 * (w_in * cj + w_out * ci))
-                                            .collect()
-                                    })
-                                    .collect();
+                                let (c_ket, c_bra) = (&kets[of(ket, c)], &kets[of(bra, c)]);
+                                let bar = |s: usize| s * most..s * most + per[c];
+                                for (s, w_bar) in w_bars.iter().enumerate() {
+                                    let (w_in, w_out) = (w_bar[at(bra, ket)], w_bar[at(ket, bra)]);
+                                    let to = &mut seeded[bar(s)];
+                                    for ((to, cj), ci) in to.iter_mut().zip(c_ket).zip(c_bra) {
+                                        *to = 0.5 * (w_in * cj + w_out * ci);
+                                    }
+                                }
                                 let seeds: Vec<Seed<'_>> =
-                                    seeded.iter().map(|b| Seed::Transition(b)).collect();
-                                let mut got = reverse_seeds(
+                                    (0..k).map(|s| Seed::Transition(&seeded[bar(s)])).collect();
+                                // `run`, `reverse_seeds`' body, to write
+                                // the norms into the span.
+                                let into = &mut norms[of(0, c)];
+                                run(
                                     gpu,
                                     class,
                                     counts,
                                     blocks,
-                                    &pairs[at(bra, ket)],
+                                    (&pairs[at(bra, ket)], into),
                                     batch,
                                     &seeds,
                                     &mut on,
                                     &mut *lambdas,
                                     &mut *host,
                                     &mut work,
-                                )?
-                                .swap_remove(0);
-                                for (state, kc) in [(ket, c_ket), (bra, c_bra)] {
-                                    if got.amplitudes.len() != kc.len() {
-                                        return Err(Error::config(format!(
-                                            "{who}: state {state}'s {class:?} ket has {} \
-                                             amplitudes, and the class {} perturbers",
-                                            kc.len(),
-                                            got.amplitudes.len()
-                                        )));
-                                    }
-                                }
-                                norms[c] = std::mem::take(&mut got.amplitudes);
+                                )?;
                             }
                         }
                         for (s, dms) in runs.chunks(3).enumerate() {
@@ -1206,24 +1295,22 @@ where
                             })?;
                             transition(s, bra, ket, parts)?;
                         }
-                        Ok(norms)
+                        Ok(())
                     },
                 )?;
             }
             let mut at_ij = Vec::new();
             let mut at_ji = Vec::new();
+            let (ij, ji) = norms.split_at(total);
             for (c, &class) in Class::ALL.iter().enumerate() {
-                let mean: Vec<f64> = norms[0][c]
-                    .iter()
-                    .zip(&norms[1][c])
-                    .map(|(x, y)| 0.5 * (x + y))
-                    .collect();
+                let mean = || (ij[of(0, c)].iter().zip(&ji[of(0, c)])).map(|(x, y)| 0.5 * (x + y));
                 // C_IJ reads ket J, C_JI ket I.
                 for (bra, ket, element) in [(i, j, &mut at_ij), (j, i, &mut at_ji)] {
-                    let kc = &kets[ket][c];
-                    for (seed_a, w_bar) in a.iter_mut().zip(w_bars) {
+                    let kc = &kets[of(ket, c)];
+                    for (s, w_bar) in w_bars.iter().enumerate() {
                         let weight = w_bar[at(bra, ket)];
-                        for ((share, t), cv) in seed_a[ket][c].iter_mut().zip(&mean).zip(kc) {
+                        let share = &mut a[of(s * n + ket, c)];
+                        for ((share, t), cv) in share.iter_mut().zip(mean()).zip(kc) {
                             *share += weight * t * cv * cv;
                         }
                     }
@@ -1231,8 +1318,8 @@ where
                         ClassEnergy::none()
                     } else {
                         ClassEnergy {
-                            norm: mean.iter().sum(),
-                            energy: mean.iter().zip(kc).map(|(t, cv)| t * cv).sum(),
+                            norm: mean().sum(),
+                            energy: mean().zip(kc).map(|(t, cv)| t * cv).sum(),
                             amplitudes: Vec::new(),
                         }
                     });
@@ -1242,6 +1329,7 @@ where
             out[at(j, i)] = Some(eight(at_ji)?);
         }
     }
+    let a = &*a;
 
     // 3. Each state's own walk backwards at each seed's W̄_JJ, with its
     // A^J, onto its own RDMs' bars and the shared ones; Sijrs once, at each
@@ -1262,12 +1350,10 @@ where
                 classes.push(ClassEnergy::none());
                 continue;
             }
-            let seeds: Vec<Seed<'_>> = w_bars
-                .iter()
-                .zip(&a)
-                .map(|(w_bar, a)| Seed::Own {
+            let seeds: Vec<Seed<'_>> = (w_bars.iter().enumerate())
+                .map(|(s, w_bar)| Seed::Own {
                     weight: w_bar[at(j, j)],
-                    a: &a[j][c],
+                    a: &a[of(s * n + j, c)],
                 })
                 .collect();
             let got = reverse_seeds(
@@ -1748,7 +1834,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         &mut self,
         class: Class,
         step: usize,
-        seeds: &[Seed<'_>],
+        (seeds, amplitudes): (&[Seed<'_>], &mut [f64]),
         bars: &mut [EnergyBars<'_>],
         lambdas: &mut [L],
         scratch: &mut impl DeviceSliceMut<f64>,
@@ -1817,10 +1903,13 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
             gpu.stream().zero(&mut tables_whole)?;
         }
 
-        let mut outs: Vec<Finish<'_>> = seeds
+        // The first seed's finish writes the walk's amplitudes, every
+        // seed's the same.
+        let mut amplitudes = Some(amplitudes);
+        let mut outs: Vec<Finish<'_, '_>> = seeds
             .iter()
             .map(|&seed| {
-                let mut out = Finish::new(counts, seed);
+                let mut out = Finish::new(counts, seed, amplitudes.take().unwrap_or_default());
                 out.eta = eta.map(|(e, _)| e);
                 out.report.eta = eta.map(|(e, s)| (e * s, s));
                 out
@@ -2081,7 +2170,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                 ClassEnergy {
                     norm: out.sums.0,
                     energy: out.sums.1,
-                    amplitudes: out.amplitudes,
+                    amplitudes: Vec::new(),
                 },
                 out.report,
             ));
@@ -2178,12 +2267,14 @@ const OWN: Seed<'static> = Seed::Own {
 };
 
 /// The finish backwards' sums over a class's reads.
-struct Finish<'s> {
+struct Finish<'s, 'o> {
     seed: Seed<'s>,
     /// The perturbers finished so far, in the amplitudes' order.
     at: usize,
     sums: (f64, f64),
-    amplitudes: Vec<f64>,
+    /// Each perturber's amplitude, or a transition entry's packed norm,
+    /// written where given: the class's perturbers long, or empty.
+    amplitudes: &'o mut [f64],
     core_bar: Vec<f64>,
     virt_bar: Vec<f64>,
     /// A one-function class's η, and the bar summed onto it.
@@ -2192,17 +2283,17 @@ struct Finish<'s> {
     report: Report,
 }
 
-impl<'s> Finish<'s> {
+impl<'s, 'o> Finish<'s, 'o> {
     #[allow(
         clippy::disallowed_macros,
         reason = "the orbital energies' bars, a double an orbital"
     )]
-    fn new(counts: &Counts, seed: Seed<'s>) -> Finish<'s> {
+    fn new(counts: &Counts, seed: Seed<'s>, amplitudes: &'o mut [f64]) -> Finish<'s, 'o> {
         Finish {
             seed,
             at: 0,
             sums: (0.0, 0.0),
-            amplitudes: Vec::new(),
+            amplitudes,
             core_bar: vec![0.0; counts.core],
             virt_bar: vec![0.0; counts.virt],
             eta: None,
@@ -2265,7 +2356,9 @@ impl<'s> Finish<'s> {
                     return;
                 }
                 Seed::Transition(bar) => {
-                    self.amplitudes.push(n_k);
+                    if let Some(to) = self.amplitudes.get_mut(k) {
+                        *to = n_k;
+                    }
                     // A ket short of a perturber is refused by the caller.
                     let bar = bar.get(k).copied().unwrap_or(0.0);
                     for at in [a, b] {
@@ -2294,12 +2387,16 @@ impl<'s> Finish<'s> {
                     )
                 }
                 None => {
-                    self.amplitudes.push(0.0);
+                    if let Some(to) = self.amplitudes.get_mut(k) {
+                        *to = 0.0;
+                    }
                     return;
                 }
             };
             self.sums.1 += n_k * c;
-            self.amplitudes.push(c);
+            if let Some(to) = self.amplitudes.get_mut(k) {
+                *to = c;
+            }
             for at in [a, b] {
                 p[at] += s * dn;
                 q[at] += s * dh;

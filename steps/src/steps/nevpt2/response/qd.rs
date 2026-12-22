@@ -41,25 +41,19 @@ use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::sum::Hessian;
 use seeds::{backwards, lagrangian};
 
-/// QD state `k`'s Lagrangian into `out` (`docs/nevpt2_gradient.md`,
-/// "Steps") at the QD point's `spectrum`, E\[W\]'s elements and H_eff's
-/// eigenpairs ([`spectrum`]'s, which the caller runs once and a coupling's
-/// `nac::solve` shares): with an `edge` (a
-/// Hessian's run) the divisions refused over H₀'s `sigma` ([`refuse`]), and W =
-/// u_k u_kᵀ ([`state`]), then
-/// [`Tenants::qd_lagrangian`] at W over the walk backwards (with
-/// dynamic weights the `dynamic` roots' G and Z-vectors first, after W,
-/// [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
-/// [`Tenants::qd_lagrangian_dynamic`] over them, its p, a, q and u into
-/// `out`'s kept terms, the roots left in `dynamic` for the caller to
-/// keep), its
-/// multipliers into the host ends `z_o` and `z_c` and z^c, the sums'
-/// h̄ and X into `adjoint` and Λ into `out`'s, on the host, the mix, ζ's
-/// pair matrix and Θ into the state's ([`multipliers`]), and the rest by
-/// [`set`]. Beside a coupling (`out`'s), at `[nac] mult_ediff`
-/// `mult_ediff`, E\[W\] backwards once over W and h_PQ's W^PQ first
-/// ([`backwards`]), and the state's rest alone after it; h_PQ's answer
-/// back for `nac::solve`.
+/// QD state `k`'s Lagrangian into `out` (`docs/nevpt2_gradient.md`, "Steps") at the QD point's
+/// `spectrum`, E\[W\]'s elements and H_eff's eigenpairs ([`spectrum`]'s, which the caller runs once
+/// and a coupling's `nac::solve` shares): with an `edge` (a Hessian's run) the divisions refused
+/// over H₀'s `sigma` ([`refuse`]), and W = u_k u_kᵀ ([`state`]), then [`Tenants::qd_lagrangian`] at
+/// W over the walk backwards (with dynamic weights the `dynamic` roots' G and Z-vectors first,
+/// after W, [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
+/// [`Tenants::qd_lagrangian_dynamic`] over them, its p, a, q and u into `out`'s kept terms, the
+/// roots left in `dynamic` for the caller to keep), its multipliers into the host ends `z_o` and
+/// `z_c` and z^c, the sums' h̄ and X into `adjoint` and Λ into `out`'s, on the host, the mix, ζ's
+/// pair matrix and Θ into the state's ([`multipliers`]), and the rest by [`set`]. Beside a coupling
+/// (`out`'s), at `[nac] mult_ediff` `mult_ediff`, E\[W\] backwards once over W and h_PQ's W^PQ
+/// first ([`backwards`]), and the state's rest alone after it; h_PQ's answer back for `nac::solve`.
+/// SC's walks hold their perturber-long vectors in `perturbers`.
 ///
 /// # Errors
 /// The walks', [`refuse`]'s (`Numerical` for two roots, or the last and
@@ -99,9 +93,10 @@ pub(super) fn solve<'a>(
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c): (&mut [f64], &mut [f64]),
-    (host_info, info): (
+    (host_info, info, perturbers): (
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
+        &mut [f64],
     ),
 ) -> Result<Option<QdAdjoint<()>>> {
     // In a Hessian's run the divisions are refused here, before the
@@ -133,7 +128,7 @@ pub(super) fn solve<'a>(
             held,
             (integrals, (strings, (vectors, parity)), weights),
             (&w, (eigenvalues, eigenvectors), mult_ediff),
-            (pc, counts, &mut *host_info, &mut *info),
+            (pc, counts, &mut *host_info, &mut *info, &mut *perturbers),
             &mut *adjoint.0,
         )?;
         (walked, coupling) = (Some((0, state)), Some(pq));
@@ -145,7 +140,7 @@ pub(super) fn solve<'a>(
         (c, h, integrals.0, integrals.1),
         (strings, (vectors, parity)),
         (weights, energies, &w),
-        (pc, counts, host_info, info),
+        (pc, counts, host_info, info, perturbers),
         (relaxed, diagonal, tolerance),
         (adjoint.0, (&mut out.lambda[..]).into(), adjoint.1),
         (&mut out.zc[..], z_o, z_c, &mut theta[..], &mut zeta[..]),
@@ -193,9 +188,10 @@ pub(in crate::steps::nevpt2) fn spectrum<'b>(
         (&[f64], &[f64]),
     ),
     (pc, counts): (Option<f64>, &Counts),
-    (host_info, info): (
+    (host_info, info, perturbers): (
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
+        &mut [f64],
     ),
 ) -> Result<(Elements, Vec<f64>, Vec<f64>)> {
     let forward_scope = scope!(info, "qd forward");
@@ -210,7 +206,7 @@ pub(in crate::steps::nevpt2) fn spectrum<'b>(
                 pc,
                 (gpu, counts, built, blocks),
                 (host, scratch),
-                (&mut *host_info, &mut *info),
+                (&mut *host_info, &mut *info, &mut *perturbers),
             )
         }
     )?;

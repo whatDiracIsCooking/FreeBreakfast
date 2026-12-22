@@ -72,7 +72,7 @@ use super::integrals::{BlockSource, Counts};
 use super::pc;
 use super::sc::{
     Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, class_energies_nearest, nearer,
-    transition_norms,
+    perturbers, transition_norms,
 };
 
 /// The couplings of `pairs`, n × n entries row-major over the MO blocks
@@ -208,57 +208,181 @@ pub fn sc_effective_hamiltonian_with_denominator<
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(Vec<Option<ClassEnergies>>, f64)> {
+    effective(gpu, counts, blocks, pairs, kets, batch, None, host, scratch)
+}
+
+/// [`sc_effective_hamiltonian_with_denominator`] over every entry, the
+/// diagonal given, with the kets and the transition norms in `span`, at
+/// least [`sc_effective_hamiltonian_host`]'s doubles: the elements' amplitudes
+/// are left empty, so nothing perturber-long is held on the heap.
+///
+/// # Errors
+/// [`sc_effective_hamiltonian`]'s, and `InvalidConfig`, before anything is
+/// enqueued, for the diagonal omitted or a `span` under its doubles.
+///
+/// # Panics
+/// [`sc_effective_hamiltonian`]'s.
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && p.f3ca.len() == n.pow(6)
+            && p.f3ac.len() == n.pow(6)
+    }),
+    "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
+)]
+#[allow(clippy::too_many_arguments, reason = "class_energies' and the span")]
+#[track_caller]
+pub fn sc_effective_hamiltonian_with_denominator_into<
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    batch: Batch,
+    span: &mut [f64],
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(Vec<Option<ClassEnergies>>, f64)> {
+    effective(
+        gpu,
+        counts,
+        blocks,
+        pairs,
+        &[],
+        batch,
+        Some(span),
+        host,
+        scratch,
+    )
+}
+
+/// The host doubles [`sc_effective_hamiltonian_with_denominator_into`]'s
+/// `span` takes over `counts` for `states` states, P their
+/// [`perturbers`] over every class: the kets,
+/// `states · P`, and one class's two transition norm runs.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian_host;
+/// use fb_mcscf::nevpt2::sc::{Class, perturbers};
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let p: usize = Class::ALL.iter().map(|&c| perturbers(c, &counts)).sum();
+/// assert!(sc_effective_hamiltonian_host(&counts, 3) >= 3 * p);
+/// ```
+pub fn sc_effective_hamiltonian_host(counts: &Counts, states: usize) -> usize {
+    let per = Class::ALL.iter().map(|&c| perturbers(c, counts));
+    let (total, most) = per.fold((0, 0), |(t, m), p| (t + p, m.max(p)));
+    states * total + 2 * most
+}
+
+/// [`sc_effective_hamiltonian_with_denominator`]'s body, the kets and the
+/// norms in `span` when it is given ([`sc_effective_hamiltonian_with_denominator_into`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "class_energies' and the kets, or the span"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes; and \
+              without a span one class's two norm runs, a double a perturber"
+)]
+#[track_caller]
+fn effective<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[ClassEnergies],
+    batch: Batch,
+    span: Option<&mut [f64]>,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(Vec<Option<ClassEnergies>>, f64)> {
     let who = "nevpt2::sc_effective_hamiltonian";
     let n = states(who, pairs)?;
     let own = omissions(who, pairs, n, kets.len())?;
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes"
-    )]
+    let per = Class::ALL.map(|c| perturbers(c, counts));
+    let start: Vec<usize> = (per.iter())
+        .scan(0, |at, &p| {
+            *at += p;
+            Some(*at - p)
+        })
+        .collect();
+    let (total, most) = (
+        per.iter().sum::<usize>(),
+        per.iter().copied().max().unwrap_or(0),
+    );
+    let mut local = None;
+    let (mut held, norms) = match span {
+        Some(span) => {
+            let wanted = sc_effective_hamiltonian_host(counts, n);
+            if !own || span.len() < wanted {
+                return Err(Error::config(format!(
+                    "{who}: a span of {} doubles takes every diagonal entry given and {wanted} \
+                     doubles",
+                    span.len()
+                )));
+            }
+            let (held, rest) = span.split_at_mut(n * total);
+            (Some(held), &mut rest[..2 * most])
+        }
+        None => (None, &mut local.insert(vec![0.0; 2 * most])[..]),
+    };
     let mut out: Vec<Option<ClassEnergies>> = vec![None; n * n];
     let mut nearest = f64::INFINITY;
     if own {
         for j in 0..n {
             if let Some(inputs) = &pairs[j * n + j] {
-                let (energies, at) =
-                    class_energies_nearest(gpu, counts, blocks, inputs, batch, host, scratch)?;
+                let into = held
+                    .as_deref_mut()
+                    .map(|h| &mut h[j * total..(j + 1) * total]);
+                let (energies, at) = class_energies_nearest(
+                    gpu, counts, blocks, inputs, batch, into, host, scratch,
+                )?;
                 nearest = nearer(nearest, at);
                 out[j * n + j] = Some(energies);
             }
         }
     }
+    let held = held.as_deref();
     for j in 0..n {
         for i in 0..j {
             let (Some(ij), Some(ji)) = (&pairs[i * n + j], &pairs[j * n + i]) else {
                 continue;
             };
-            // The kets read in place, the diagonal's own or the caller's,
-            // as `pc_effective_hamiltonian_with_denominator` reads them.
-            let ket = |s: usize| {
-                if own {
-                    out[s * n + s].as_ref()
-                } else {
-                    kets.get(s)
+            // The kets read in place: the span's, the diagonal's own or the
+            // caller's, as `pc_effective_hamiltonian_with_denominator` reads
+            // them.
+            let ket = |s: usize, k: usize| -> Option<&[f64]> {
+                match held {
+                    Some(h) => Some(&h[s * total + start[k]..s * total + start[k] + per[k]]),
+                    None if own => out[s * n + s]
+                        .as_ref()
+                        .map(|e| &e.classes[k].amplitudes[..]),
+                    None => kets.get(s).map(|e| &e.classes[k].amplitudes[..]),
                 }
             };
-            let (Some(ket_j), Some(ket_i)) = (ket(j), ket(i)) else {
+            if ket(j, 0).is_none() || ket(i, 0).is_none() {
                 continue;
-            };
+            }
             let mut at_ij = Vec::new();
             let mut at_ji = Vec::new();
             for (k, &class) in Class::ALL.iter().enumerate() {
-                let norms_ij =
-                    transition_norms(gpu, class, counts, blocks, ij, batch, host, scratch)?;
-                let norms_ji =
-                    transition_norms(gpu, class, counts, blocks, ji, batch, host, scratch)?;
-                let mean: Vec<f64> = norms_ij
-                    .iter()
-                    .zip(&norms_ji)
-                    .map(|(a, b)| 0.5 * (a + b))
-                    .collect();
+                let (n_ij, n_ji) = norms.split_at_mut(most);
+                let (n_ij, n_ji) = (&mut n_ij[..per[k]], &mut n_ji[..per[k]]);
+                transition_norms(gpu, class, counts, blocks, ij, batch, n_ij, host, scratch)?;
+                transition_norms(gpu, class, counts, blocks, ji, batch, n_ji, host, scratch)?;
+                let mean = (&*n_ij, &*n_ji);
                 // C_IJ reads ket J's amplitudes, C_JI ket I's.
-                at_ij.push(coupling(class, &mean, &ket_j.classes[k], j)?);
-                at_ji.push(coupling(class, &mean, &ket_i.classes[k], i)?);
+                at_ij.push(coupling(class, mean, ket(j, k).unwrap_or_default(), j)?);
+                at_ji.push(coupling(class, mean, ket(i, k).unwrap_or_default(), i)?);
             }
             out[i * n + j] = Some(eight(at_ij)?);
             out[j * n + i] = Some(eight(at_ji)?);
@@ -268,19 +392,26 @@ pub fn sc_effective_hamiltonian_with_denominator<
 }
 
 /// A transition element of `class`: the norm `Σ_t T̄_t` and the coupling
-/// `Σ_t T̄_t c_t` over the ket `ket` of state `state`; Sijrs's is zero.
-fn coupling(class: Class, mean: &[f64], ket: &ClassEnergy, state: usize) -> Result<ClassEnergy> {
-    if class != Class::Sijrs && mean.len() != ket.amplitudes.len() {
+/// `Σ_t T̄_t c_t` over the ket amplitudes `ket` of state `state`, T̄ the
+/// mean of the two ordered pairs' norms `(ij, ji)`; Sijrs's is zero.
+fn coupling(
+    class: Class,
+    (ij, ji): (&[f64], &[f64]),
+    ket: &[f64],
+    state: usize,
+) -> Result<ClassEnergy> {
+    if class != Class::Sijrs && ij.len() != ket.len() {
         return Err(Error::config(format!(
             "nevpt2::sc_effective_hamiltonian: state {state}'s {class:?} ket has {} amplitudes, \
              and the class {} perturbers",
-            ket.amplitudes.len(),
-            mean.len()
+            ket.len(),
+            ij.len()
         )));
     }
+    let mean = || ij.iter().zip(ji).map(|(a, b)| 0.5 * (a + b));
     Ok(ClassEnergy {
-        norm: mean.iter().sum(),
-        energy: mean.iter().zip(&ket.amplitudes).map(|(t, c)| t * c).sum(),
+        norm: mean().sum(),
+        energy: mean().zip(ket).map(|(t, c)| t * c).sum(),
         amplitudes: Vec::new(),
     })
 }

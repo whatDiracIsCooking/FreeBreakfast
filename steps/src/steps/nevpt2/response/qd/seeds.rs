@@ -69,11 +69,12 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
         (Part<'_, f64>, Parity),
     ),
     (weights, energies, w): (&[f64], &[f64], &[f64]),
-    (pc, counts, host_info, info): (
+    (pc, counts, host_info, info, perturbers): (
         Option<f64>,
         &Counts,
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
+        &mut [f64],
     ),
     solve: (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     (h_bar, lambda, x): (
@@ -96,7 +97,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                     |_: usize, bra: usize, ket: usize, got: [Part<'_, f64>; 3]| handoff(bra, ket, got);
                 let lambdas = std::slice::from_mut(&mut lambda);
                 let handoff: &mut SeedHandoff<'_> = &mut one;
-                let (at, ends) = ((lambdas, handoff, host, scratch), (&mut *host_info, &mut *info));
+                let (at, ends) = ((lambdas, handoff, host, scratch), (&mut *host_info, &mut *info, &mut *perturbers));
                 backwards_walk(pc, &[w], (gpu, counts, (built, blocks), &mut [bars]), at, ends)
             }
         };
@@ -215,11 +216,12 @@ pub(super) fn backwards(
         &[f64],
     ),
     (w, (eigenvalues, eigenvectors), mult_ediff): (&[f64], (&[f64], &[f64]), bool),
-    (pc, counts, host_info, info): (
+    (pc, counts, host_info, info, perturbers): (
         Option<f64>,
         &Counts,
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
+        &mut [f64],
     ),
     h_bar: &mut DeviceScratch<'_, f64>,
 ) -> Result<[QdAdjoint<()>; 2]> {
@@ -252,7 +254,7 @@ pub(super) fn backwards(
                 &ws,
                 (gpu, counts, (built, source), sets),
                 (targets, handoff, host, scratch),
-                (&mut *host_info, &mut *info),
+                (&mut *host_info, &mut *info, &mut *perturbers),
             )
         },
         (h_bar, &mut lambdas),

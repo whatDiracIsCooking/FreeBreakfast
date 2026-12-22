@@ -44,7 +44,8 @@
 //!   against terms of 1.5e-2 and more.
 //! - **At one root and W̄ = 1** the call is `class_energies_adjoint`: on
 //!   each of `h6_631g_sa2`'s roots alone, every bar within 1e-12 of the
-//!   largest of `class_energies_adjoint`'s, and the energies its.
+//!   largest of `class_energies_adjoint`'s, and the energies its (its
+//!   amplitudes aside, which the QD walk does not hand back).
 //! - **At two seeds** `sc_effective_hamiltonian_adjoint_seeds` is two
 //!   one-seed calls: on both cases, at the whole batch and at a batch of
 //!   one row (Srsi's whole multipliers over several batches), at W̄ above
@@ -135,7 +136,8 @@ use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::{
     EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch,
     sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
-    sc_effective_hamiltonian_adjoint_seeds, sc_effective_hamiltonian_adjoint_seeds_scratch,
+    sc_effective_hamiltonian_adjoint_seeds, sc_effective_hamiltonian_adjoint_seeds_host,
+    sc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 
 const TEST: &str = "nevpt2_qd_adjoint_device";
@@ -387,6 +389,7 @@ fn seeded(
                 &mut sets,
                 &mut targets,
                 &mut hand,
+                &mut vec![0.0; sc_effective_hamiltonian_adjoint_seeds_host(c, n, ws.len())],
                 &mut host,
                 &mut work,
             )
@@ -542,7 +545,11 @@ fn at_one_root_and_unit_weight_it_is_class_energies_adjoint() {
             b: at.b.clone(),
         };
         let (got, bars) = adjoint(&budget, &gpu, &c, &one, &[1.0], false);
-        let (want, wanted) = adjoint(&budget, &gpu, &c, &one, &[1.0], true);
+        let (mut want, wanted) = adjoint(&budget, &gpu, &c, &one, &[1.0], true);
+        // The QD walk hands back no amplitudes: its kets are its span's.
+        for class in want.iter_mut().flat_map(|e| e.classes.iter_mut()) {
+            class.amplitudes.clear();
+        }
         assert_eq!(got, want, "root {root}: the energies");
         let all = |b: &Bars| b.fields.concat().into_iter().chain(b.lambda.clone());
         let largest = all(&wanted).fold(0.0_f64, |m, x| m.max(x.abs()));

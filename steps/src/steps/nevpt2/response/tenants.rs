@@ -1,9 +1,8 @@
-//! `nevpt2_response`'s scratch on gpu0 ([`layout`]): the point the
-//! Lagrangian is taken at, as `casscf_response` builds it (the active-space
-//! integrals, the root's RDMs, the Fock matrices, H's store and H̃'s
-//! response), h over every orbital and B's host end, h̄ and X (B and Λ on
-//! gpu0 too for [`layout_past`]'s caller), the class walk's scratch, and
-//! [`lagrangian::Spans`]' (`docs/nevpt2_gradient.md`, "What it holds").
+//! `nevpt2_response`'s scratch on gpu0 ([`layout`]): the point the Lagrangian is taken at, as
+//! `casscf_response` builds it (the active-space integrals, the root's RDMs, the Fock matrices,
+//! H's store and H̃'s response), h over every orbital and B's host end, h̄ and X (B and Λ on
+//! gpu0 too for [`layout_past`]'s caller), the class walk's scratch, SC's QD walks'
+//! perturbers, and [`lagrangian::Spans`]' (`docs/nevpt2_gradient.md`, "What it holds").
 
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
@@ -20,6 +19,7 @@ use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian;
 use fb_mcscf::nevpt2::sc::Batch;
+use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 use fb_mcscf::nevpt2::{nac, pc, pc_adjoint, sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
@@ -32,10 +32,9 @@ use crate::steps::selection::Space;
 use crate::steps::{GPU0, OP_N, OP_T};
 use fb_ci::strings::StringSpans;
 
-/// The most bytes, of each kind, a class walk's scratch takes backwards:
-/// the whole walk's where it is under this, else the widest batch under
-/// it, never under one row's, as the energy's walk is bounded
-/// (`fb_mcscf::nevpt2::state`).
+/// The most bytes, of each kind, a class walk's scratch takes backwards: the
+/// whole walk's where it is under this, else the widest batch under it, never
+/// under one row's, as the energy's walk is bounded (`fb_mcscf::nevpt2::state`).
 const WALK_BYTES: usize = 1 << 30;
 
 /// The functional's shape at `space`: every orbital an AO's, the lowest
@@ -73,12 +72,11 @@ pub(super) fn pc_lwork(
     }
 }
 
-/// The `(device, pinned)` doubles of the class walk's scratch backwards:
-/// the whole walk's, each kind capped at [`WALK_BYTES`] but never under a
-/// batch of one row's, so [`Batch::Budget`] fits the widest batch it holds.
-/// Over `roots` past one, QD's: the walk backwards over `seeds` and the
-/// forward one ([`fb_mcscf::nevpt2::qd`]), the more of the two, and of a
-/// `coupling` D^PT2's ([`nac::sc_scratch`], [`nac::pc_scratch`]).
+/// The `(device, pinned)` doubles of the class walk's scratch backwards: the whole walk's,
+/// each kind capped at [`WALK_BYTES`] but never under a batch of one row's, so
+/// [`Batch::Budget`] fits the widest batch it holds. Over `roots` past one, QD's: the walk
+/// backwards over `seeds` and the forward one ([`fb_mcscf::nevpt2::qd`]), the more of the
+/// two, and of a `coupling` D^PT2's ([`nac::sc_scratch`], [`nac::pc_scratch`]).
 fn walk(
     counts: &Counts,
     pc: bool,
@@ -132,6 +130,7 @@ pub(in crate::steps) struct Tenants {
     pub(in crate::steps) adjoint: [Span<f64>; 3],
     pub(in crate::steps) lagrangian: lagrangian::Spans,
     pub(in crate::steps) h_walk_info: Span<i32>,
+    pub(in crate::steps) h_perturbers: Span<f64>,
     /// Z and z, the Lagrangian's on the host, on their way up.
     pub(in crate::steps) h_zo: Span<f64>,
     pub(in crate::steps) h_zc: Span<f64>,
@@ -199,14 +198,13 @@ pub(in crate::steps) fn layout(
     lay(shared, space, sets, (pc, false), lwork, start)
 }
 
-/// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`,
-/// `lwork` syevd's work at an order on gpu0, laid past `(device, pinned)`
-/// (another step's tenants that must start the region); over `[casscf]
-/// nroots` past one (a QD state) every root's: H̃'s response at the roots,
-/// z every root's, and the Lagrangian's QD layout with the QD walks'
-/// scratch. At one root the layout is the single state's, span for span.
-/// B and Λ are on gpu0 too, so the body may read through `h_b` as a free
-/// end (another step's pair loop takes Λ down there between its solves).
+/// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`, `lwork` syevd's
+/// work at an order on gpu0, laid past `(device, pinned)` (another step's tenants that must
+/// start the region); over `[casscf] nroots` past one (a QD state) every root's: H̃'s
+/// response at the roots, z every root's, the Lagrangian's QD layout with the QD walks'
+/// scratch and SC's perturbers. At one root the layout is the single state's, span for span.
+/// B and Λ are on gpu0 too, so the body may read through `h_b` as a free end (another
+/// step's pair loop takes Λ down there between its solves).
 ///
 /// # Errors
 /// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
@@ -311,6 +309,7 @@ fn lay(
     let h_b = pinned.span(q * m * m);
     parts.mark("B's host end", &device, &pinned);
     let (h_walk_info, h_zo, h_zc) = (pinned.span(1), pinned.span(count), pinned.span(roots * dim));
+    let h_perturbers = pinned.span(usize::from(!pc) * seeds_host(&f.counts, roots, seeds));
     parts.mark("host ends", &device, &pinned);
     let at = (&mut device, &mut pinned);
     let coupling = coupling.then(|| super::nac::Spans::new(at, (n, nc, a), (roots, dim, count)));
@@ -355,6 +354,7 @@ fn lay(
         adjoint,
         lagrangian,
         h_walk_info,
+        h_perturbers,
         h_zo,
         h_zc,
         coupling,
