@@ -209,9 +209,9 @@ struct Found {
 /// element; the CPHF's sweeps make no J/K pass, so the key's runs make
 /// fewer. Needs a GPU.
 ///
-/// Slow (#4250, `docs/testing.md`, "Slow cases"): four Hessians, 1.8 s on
+/// Slow (`docs/testing.md`, "Slow cases"): four Hessians, 1.8 s on
 /// the gfx1200; `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
-/// total over every part, is its family's representative (#4103).
+/// total over every part, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
@@ -311,7 +311,7 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 /// not loaded is refused at setup: the blocks are in the writing run's
 /// orbitals, whose signs another SCF need not share. Needs a GPU.
 ///
-/// Slow (#4103): `hessian_files_device.rs`' `waters_hessian_round_trips_through_its_files` is its fast representative.
+/// Slow: `hessian_files_device.rs`' `waters_hessian_round_trips_through_its_files` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_mo_store_gives_the_same_hessian() {

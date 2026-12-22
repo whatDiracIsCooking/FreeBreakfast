@@ -320,7 +320,7 @@ fn waters_hessian_matches_the_reference() {
 
 /// Water in cc-pVDZ at the skew geometry, oxygen's 1s frozen.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250): the frozen
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): the frozen
 /// core's chain, which `the_three_parts_sum_to_the_total` runs again and
 /// holds to the same reference, is its family's representative.
 #[test]
@@ -658,7 +658,7 @@ fn round_trip_part<S: Step<MainBus>>(name: &str, files: &[&str]) -> (Run, Run) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-/// Slow (#4103): `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
+/// Slow: `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -691,7 +691,7 @@ fn waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-/// Slow (#4103): `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
+/// Slow: `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_mp2_hessian_response_gives_the_same_hessian() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -719,7 +719,7 @@ fn waters_loaded_mp2_hessian_response_gives_the_same_hessian() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-/// Slow (#4103): `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
+/// Slow: `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_df_hessian_gives_the_same_hessian() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

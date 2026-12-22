@@ -121,7 +121,7 @@ fn waters_loaded_scf_gives_the_same_gradient() {
 /// closed shell's, and `fock.npy`, its effective Fock matrix, on gpu0
 /// bitwise.
 ///
-/// Slow (#4103): `waters_loaded_scf_gives_the_same_gradient` is its fast representative.
+/// Slow: `waters_loaded_scf_gives_the_same_gradient` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cations_loaded_scf_holds_its_fock_matrix() {

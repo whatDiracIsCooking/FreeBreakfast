@@ -411,7 +411,7 @@ fn stretched_f2s_higher_solution_is_unstable() {
 /// gly10 (`tests/data/gly10.xyz`) at the `[scf.stability]` defaults, one
 /// root: the Davidson converges its lowest eigenvalue within the default
 /// `max_iterations` (63 iterations on the GH200 from the block of four at
-/// a subspace of 24, #2502; its next roots are a band within 0.9 mEh that
+/// a subspace of 24; its next roots are a band within 0.9 mEh that
 /// converged in none of 100 when three were asked for) and the solution
 /// is stable. A slow case
 /// (`docs/testing.md`, "Slow cases"): about 15 s on the GH200. Needs a

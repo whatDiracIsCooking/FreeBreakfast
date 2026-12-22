@@ -78,7 +78,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    both orders; Λᵀ (Z·∂²g) Λ by its action; and L_AB by
 ///    [`sa_terms::Tenants::lxy`] at the point.
 ///
-/// **A QD state** (`docs/nevpt2_hessian.md`, "The QD Hessian"; #4123)
+/// **A QD state** (`docs/nevpt2_hessian.md`, "The QD Hessian")
 /// takes every root of the average at its weights: γ, Γ and f at the
 /// average's RDMs; stage 2 by
 /// [`qd_tangents`](fb_mcscf::nevpt2::hessian_tangents::qd_tangents) at the
@@ -92,7 +92,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// at (Z, {z_r}, Θ) with every pair's rotation a parameter
 /// ([`Rotations::Every`](fb_mcscf::third_derivative::Rotations::Every)), x
 /// every pair's θ, and no L_AB (`z_lxy` zero: `DfHessian<Casscf>` folds it
-/// into E_ρ's explicit pass, #4122); then ζ's three shares, the
+/// into E_ρ's explicit pass); then ζ's three shares, the
 /// skeleton and mixed ones `DfHessian<Casscf>`'s, the mixed against x in
 /// both orders, and the xx share over the same columns
 /// ([`zeta_terms::xx`](fb_mcscf::zeta_terms::xx)) at ζ's folded
@@ -100,11 +100,10 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// RDMs, max |θ| reported; and E_ρ's L_Ax and L_xx
 /// ([`hessian_share::share`](fb_mcscf::nevpt2::hessian_share::share)
 /// over H̃ at ρ's RDMs and Fock, one column at a time), the right-hand
-/// side at ρ `DfHessian<Casscf>`'s, x the CP columns with every pair's θ
-/// (#3368).
+/// side at ρ `DfHessian<Casscf>`'s, x the CP columns with every pair's θ.
 ///
-/// **At dynamic weights** (`docs/nevpt2_hessian.md`, "Dynamic weights";
-/// #4158) a QD state's roots are at the CASSCF's converged weights; each
+/// **At dynamic weights** (`docs/nevpt2_hessian.md`, "Dynamic weights")
+/// a QD state's roots are at the CASSCF's converged weights; each
 /// root's dE_s/dx is `DfHessian<Casscf>`'s E_s^(x) + V_nn^x plus
 /// `casscf_hessian_response`'s g_s·λ^x, and ẇ^x = W′ dE/dx
 /// ([`weight_tangents`](fb_mcscf::nevpt2::hessian_tangents::weight_tangents),

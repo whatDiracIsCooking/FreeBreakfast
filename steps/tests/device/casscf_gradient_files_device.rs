@@ -171,7 +171,7 @@ fn waters_casscf_response_round_trips_through_its_files() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-/// Slow (#4103): `waters_casscf_response_round_trips_through_its_files` is its fast representative.
+/// Slow: `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_df_gradient_round_trips_through_its_files() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -207,7 +207,7 @@ fn waters_casscf_df_gradient_round_trips_through_its_files() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-/// Slow (#4103): `waters_casscf_response_round_trips_through_its_files` is its fast representative.
+/// Slow: `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_gradient_round_trips_through_its_files() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -276,7 +276,7 @@ fn waters_casscf_gradient_round_trips_through_its_files() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
-/// Slow (#4103): `waters_casscf_response_round_trips_through_its_files` is its fast representative.
+/// Slow: `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_nac_round_trips_through_its_files() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

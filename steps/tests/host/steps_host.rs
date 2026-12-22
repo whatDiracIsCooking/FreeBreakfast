@@ -317,11 +317,11 @@ fn a_relative_basis_path_is_read_against_the_configs_directory() {
 /// contracted function within 1e-8 of the committed one in the Coulomb norm
 /// (`fb_stamps::accd::coulomb_distance`), the bar
 /// `every_committed_set_is_the_generator_at_its_defaults` holds every
-/// element of the seven carried sets to, by #2140's analysis. On the machine
+/// element of the seven carried sets to, by analysis. On the machine
 /// that wrote the set the two are the same bytes; elsewhere the libm's
 /// rounding moves them, and the ill-conditioned contraction moves a
 /// coefficient by more than its function (2e-9 relative in O's first s on
-/// aarch64, #2373), so coefficients are not compared one by one.
+/// aarch64), so coefficients are not compared one by one.
 #[test]
 fn accd_is_generated_from_a_path_read_basis_and_never_read_as_a_path() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");

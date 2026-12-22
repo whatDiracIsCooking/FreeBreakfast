@@ -251,8 +251,8 @@ fn tier5_the_metric_reaches_two_devices() {
 /// [`device_margin`] of the total. That setup reads it after the handles
 /// exist (`Caps::read`) is not asserted: only a second reading of the
 /// card's free memory could show it, and that moves with every other
-/// tenant of the card, 70 MiB once on a GH200 under the gate's card lock
-/// (#2341), and nothing on CUDA counts this process's device memory alone.
+/// tenant of the card, 70 MiB once on a GH200 under the gate's card lock,
+/// and nothing on CUDA counts this process's device memory alone.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_device_cap_is_the_free_memory_after_setup_less_the_margin() {

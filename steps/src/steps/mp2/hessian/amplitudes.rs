@@ -131,7 +131,7 @@ const ROTATED_FILE: &str = "mp2_rotated_gamma.npy";
 ///    ([`EriManager::three_center`]'s several densities, the scale 2, one
 ///    Coulomb pair of zeros), so the derivative integrals are formed once
 ///    a launch for up to `FB_THREE_CENTER_GRADIENT_MAX_DENSITIES`
-///    coordinates (#2780).
+///    coordinates.
 ///
 /// The batch's `B̃^x` and R^x are on the host heap and dropped with it;
 /// nothing of `3 n_atom × n_aux n_act n_vir` is held (`docs/mp2_hessian.md`,
@@ -341,8 +341,8 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
         })
     }
 
-    /// The loop of the struct's doc, `fb_mp2::hessian::amplitudes_part`
-    /// (#3827), over the step's guards, its ring streams, its lease and
+    /// The loop of the struct's doc, `fb_mp2::hessian::amplitudes_part`,
+    /// over the step's guards, its ring streams, its lease and
     /// its readers' outputs.
     ///
     /// # Errors

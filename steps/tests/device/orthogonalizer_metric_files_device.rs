@@ -83,7 +83,7 @@ fn downstream(what: &str, ran: &Run, loaded: &Run) {
 /// run's bitwise, and the SCF energy from it is the run's at the chain's
 /// bar.
 ///
-/// Slow (#4103): `waters_loads_without_a_write_read_into_the_staging` is its fast representative.
+/// Slow: `waters_loads_without_a_write_read_into_the_staging` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_orthogonalizer_gives_the_same_energy() {
@@ -115,7 +115,7 @@ fn waters_loaded_orthogonalizer_gives_the_same_energy() {
 /// each GPU's loaded (P|Q) the run's bitwise, and the SCF energy from it
 /// the run's at the chain's bar.
 ///
-/// Slow (#4103): `waters_loads_without_a_write_read_into_the_staging` is its fast representative.
+/// Slow: `waters_loads_without_a_write_read_into_the_staging` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_metric_gives_the_same_energy() {

@@ -169,7 +169,7 @@ fn ammoniums_gradient_matches_the_reference() {
 
 /// Carbon monoxide in cc-pVTZ, f shells reached, both 1s cores frozen.
 ///
-/// Slow (#4250, `docs/testing.md`, "Slow cases"): cc-pVTZ, 2.2 s on the
+/// Slow (`docs/testing.md`, "Slow cases"): cc-pVTZ, 2.2 s on the
 /// gfx1200; `waters_gradient_matches_the_reference` is its family's
 /// representative.
 #[test]
@@ -234,7 +234,7 @@ fn diagonal(n: usize, n_occ: usize, value: impl Fn(usize) -> f64) -> Vec<f64> {
 /// the SCF's W; the two steps' gradient against the DF-RHF `gradient`
 /// step's on the same run directory at [`BAR`].
 // FULL CHAIN: the load reads files a run of the chain wrote.
-/// Slow (#4103): `waters_gradient_matches_the_reference` is its fast representative.
+/// Slow: `waters_gradient_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_scf_densities_give_the_scfs_gradient() {
@@ -397,7 +397,7 @@ fn bits(a: &[f64]) -> Vec<u64> {
 /// the first run's within [`BAR`], since the loading run's upstream runs
 /// again.
 // FULL CHAIN: the round trip runs the calculation it writes and loads.
-/// Slow (#4103): `the_gradient_round_trips_through_its_files` is its fast representative.
+/// Slow: `the_gradient_round_trips_through_its_files` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_two_electron_terms_round_trip_through_their_files() {

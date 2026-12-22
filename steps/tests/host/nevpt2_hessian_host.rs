@@ -15,9 +15,9 @@
 //!   of them and `nh3_cs_sto3g`'s symmetry-adapted set are accepted, and
 //!   plan the chain.
 //! - Past every refusal, a PC-QD state's Hessian without `pc_floor`, at
-//!   0 (#3370) and at 1e-10 (#4214), or an SC-QD state's at equal
+//!   0 and at 1e-10, or an SC-QD state's at equal
 //!   weights, under `terms` and in
-//!   coordinates too, and at 0.4/0.2/0.4 (#4124), plans the sum,
+//!   coordinates too, and at 0.4/0.2/0.4, plans the sum,
 //!   `Hessian<Casscf>`'s `hessian` behind `nevpt2_response`, with
 //!   `nevpt2_eigenvector_response` and `nevpt2_hessian_response`. A
 //!   one-root SC Hessian, in Cartesians or in coordinates, plans the
@@ -25,7 +25,7 @@
 //!   names `nevpt2` among the Hessian's implementers.
 //! - An open shell beside `[nevpt2]` taken: a doublet's one-root SC and
 //!   PC Hessians and its SA-3's QD states plan the sum; beside `[casscf]`
-//!   alone it is refused `Unsupported` (#3372).
+//!   alone it is refused `Unsupported`.
 //! - The product's charge: its batch of directions the widest whose
 //!   scratch `[eri] mem_per_gpu` holds (unset, `DEFAULT_MEM_PER_GPU`),
 //!   from one direction and its partner to every coordinate's, each
@@ -185,7 +185,7 @@ fn each_refusal_names_its_key_at_the_hessians_line() {
 /// A key with a row short, no rows, more rows than water's 9, holding a
 /// NaN, and a rotation that is not orthonormal by 1e-6 are each refused
 /// naming what failed; the Cartesians, an exact rotation of them and a
-/// subset of three of their rows plan the chain (#4217).
+/// subset of three of their rows plan the chain.
 #[test]
 fn the_coordinates_are_refused_unless_orthonormal_rows_of_three_n_atom() {
     let mut short = identity(9);
@@ -259,9 +259,8 @@ fn nh3_cs_sto3gs_symmetry_adapted_coordinates_are_accepted() {
 }
 
 /// Past every refusal a PC-QD state's Hessian without `pc_floor`, at 0
-/// (#3370) or at 1e-10 (#4214), plans its sum; at equal weights and at
-/// 0.4/0.2/0.4, which #3368 refused
-/// (#4124), a QD state's Hessian plans
+/// or at 1e-10, plans its sum; at equal weights and at 0.4/0.2/0.4 a QD
+/// state's Hessian plans
 /// the sum, `Hessian<Casscf>`'s `hessian` behind `nevpt2_response`, with
 /// `nevpt2_eigenvector_response`, `nevpt2_hessian_response` and
 /// `nevpt2_hessian_skeleton`, under `[hessian] terms`, in coordinates and
@@ -326,7 +325,7 @@ fn the_chain_plans_its_sum_at_fixed_weights() {
 }
 
 /// An open shell beside `[nevpt2]` is taken (`docs/nevpt2_hessian.md`,
-/// "Open shells", #3372): the water cation's doublet, CAS(5,4) at
+/// "Open shells"): the water cation's doublet, CAS(5,4) at
 /// N_α = 3, N_β = 2, plans the chain's sum at one root, SC and PC, and a
 /// QD state's of its SA-3; beside `[casscf]` alone the same doublet is
 /// still refused `Unsupported` at `[molecule]`'s spin line.

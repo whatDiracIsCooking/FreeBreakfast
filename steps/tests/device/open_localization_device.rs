@@ -355,7 +355,7 @@ fn localizes_like_pyscf(name: &str, mode: &str, exponent: i32) {
 
 /// H₂O⁺ at exponent 2: the family's representative. Needs a GPU.
 ///
-/// Slow (#4103): `ch2_triplet_p2_localizes_like_pyscf` is its fast representative.
+/// Slow: `ch2_triplet_p2_localizes_like_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_p2_localizes_like_pyscf() {
@@ -368,7 +368,7 @@ fn water_cation_p2_localizes_like_pyscf() {
 
 /// H₂O⁺ at exponent 4. Needs a GPU.
 ///
-/// Slow (#4103): `ch2_triplet_p2_localizes_like_pyscf` is its fast representative.
+/// Slow: `ch2_triplet_p2_localizes_like_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_p4_localizes_like_pyscf() {
@@ -396,7 +396,7 @@ fn ch2_triplet_p4_localizes_like_pyscf() {
 
 /// H₂O⁺'s IBOs at exponent 2. Needs a GPU.
 ///
-/// Slow (#4103): `ch2_triplet_ibo_p2_localizes_like_pyscf` is its fast representative.
+/// Slow: `ch2_triplet_ibo_p2_localizes_like_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_ibo_p2_localizes_like_pyscf() {
@@ -409,7 +409,7 @@ fn water_cation_ibo_p2_localizes_like_pyscf() {
 
 /// H₂O⁺'s IBOs at exponent 4, Knizia's. Needs a GPU.
 ///
-/// Slow (#4103): `ch2_triplet_ibo_p2_localizes_like_pyscf` is its fast representative.
+/// Slow: `ch2_triplet_ibo_p2_localizes_like_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_ibo_p4_localizes_like_pyscf() {
@@ -430,7 +430,7 @@ fn ch2_triplet_ibo_p2_localizes_like_pyscf() {
 
 /// Triplet CH₂'s IBOs at exponent 4. Needs a GPU.
 ///
-/// Slow (#4103): `ch2_triplet_ibo_p2_localizes_like_pyscf` is its fast representative.
+/// Slow: `ch2_triplet_ibo_p2_localizes_like_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ch2_triplet_ibo_p4_localizes_like_pyscf() {

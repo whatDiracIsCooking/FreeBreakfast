@@ -187,12 +187,12 @@ fn a_state_averages_root_and_a_dynamic_one_budget_and_past_the_host_cap_are_refu
 /// n_aux n_mo²` among it, is within `[eri] mem_per_gpu`, not the
 /// derivative J/K's alone: all-trans decapentaene C₁₀H₁₂ (22 atoms, 200
 /// AOs, 976 aux functions), CAS(6,6) at (0.7, 0.3), whose every-atom run
-/// held 19.2 GiB of it (#3452), walks narrower runs. `sa_terms`' w is
+/// held 19.2 GiB of it, walks narrower runs. `sa_terms`' w is
 /// laid out in `casscf_hessian_response` alone, which reads it, so the
-/// plan's device total, 5.04e9 bytes with it in `DfHessian<Casscf>` too
-/// (#3478), is within 4,200 MiB, under the RTX 3080's default cap. Its
+/// plan's device total, 5.04e9 bytes with it in `DfHessian<Casscf>` too,
+/// is within 4,200 MiB, under the RTX 3080's default cap. Its
 /// runs are at least two atoms: the connection's R a chunk of the aux
-/// functions at a time and L_xλ's run its own (#3595), where both held
+/// functions at a time and L_xλ's run its own, where both held
 /// it to one.
 #[test]
 fn a_state_averages_run_of_atoms_fits_its_scratch() {

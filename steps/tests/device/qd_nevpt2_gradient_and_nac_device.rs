@@ -1,5 +1,5 @@
 //! A QD-NEVPT2 state's gradient and a coupling in one run on a card (tier
-//! 4, #4144, `docs/nevpt2_gradient.md`, "Steps"): `[gradient] root = 1`
+//! 4, `docs/nevpt2_gradient.md`, "Steps"): `[gradient] root = 1`
 //! beside `[nac] states = [0, 1]` over `[nevpt2] quasi_degenerate`, one
 //! plan over one `nevpt2_response`, on `fb-mcscf`'s carried
 //! **`h8_ring_sto3g_sa3`** (SC, `pieces`, the SCF and the CASSCF loaded
@@ -19,7 +19,7 @@
 //! - **Each of the joint run's coupling solves under `[casscf]
 //!   response_tolerance`**, as alone.
 //!
-//! **The joint run's `nevpt2_response` loads** (#4389): written by the
+//! **The joint run's `nevpt2_response` loads**: written by the
 //! joint run and loaded by a third over its output, its d^CAS and d^PT2
 //! multipliers, two device columns of one file each, come back as they
 //! went: the loading run writes `nevpt2_nac_z_orbital.npy` and

@@ -66,8 +66,7 @@ enum Part<O> {
     /// order: gpu0's downloaded through the step's pinned staging when
     /// written ([`declare_staging`]), the file uploaded to every copy
     /// from that staging when loaded. With `columns`, the buffers are not
-    /// copies but the file's columns, each on gpu0, its last axis theirs
-    /// (#4389).
+    /// copies but the file's columns, each on gpu0, its last axis theirs.
     Device {
         get: fn(&O) -> &[DeviceBuf<f64>],
         get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
@@ -138,7 +137,7 @@ impl<O> File<O> {
     /// A device array of the `Output` held as its columns, one buffer each
     /// on gpu0, the file's last axis over them, in Fortran order: each
     /// column downloaded in turn into its place of the pinned staging when
-    /// written, and uploaded in turn from it when loaded (#4389).
+    /// written, and uploaded in turn from it when loaded.
     pub(crate) fn device_columns(
         name: &'static str,
         shape: Vec<usize>,

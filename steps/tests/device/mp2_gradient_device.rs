@@ -11,7 +11,7 @@
 //! with every electron is the target's one chain run; the gradient of
 //! water with its core frozen, the skew ammonium and carbon monoxide are
 //! `fb-mp2`'s (`mp2/gpu/tests/mp2_density_device.rs`), composed from the
-//! crate's functions at its committed orbitals and z (#3681).
+//! crate's functions at its committed orbitals and z.
 //!
 //! **The bars, by analysis, one run.**
 //!
@@ -223,7 +223,7 @@ fn least_eri(config: &Config, gpus: usize) -> u64 {
 /// logical GPUs of one card, each against the plain run within
 /// [`PLACEMENT_BAR`].
 ///
-/// Slow (#4103): `waters_gradient_matches_the_reference` is its fast representative.
+/// Slow: `waters_gradient_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {

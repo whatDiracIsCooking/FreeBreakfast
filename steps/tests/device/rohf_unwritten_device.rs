@@ -14,7 +14,7 @@ use common::ENERGY_BAR;
 
 /// The water cation, writing nothing: converged to PySCF's energy.
 ///
-/// Slow (#4103): `rohf_device.rs`' `the_water_cations_doublet_matches_pyscfs` is its fast representative.
+/// Slow: `rohf_device.rs`' `the_water_cations_doublet_matches_pyscfs` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_writing_nothing_matches_pyscfs() {

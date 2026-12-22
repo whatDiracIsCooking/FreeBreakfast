@@ -29,11 +29,11 @@
 //! ("The bound on the response tolerance"). This is the first caller of
 //! the block solve's `Dynamic` path. The control at λ₀^x, the fixed-weight
 //! solve at the converged weights, is `fb-mcscf`'s
-//! (`casscf_dw_hessian_device.rs` there, #4396). The columns' unreduced
+//! (`casscf_dw_hessian_device.rs` there). The columns' unreduced
 //! residuals, with
 //! `G W′ Gᵀ λ_o`, are each under [`RESPONSE_TOLERANCE`]: the block solve
-//! refines a column for the roots' own residual (#3775,
-//! `docs/casscf_hessian.md`, "The bound on the response tolerance").
+//! refines a column for the roots' own residual
+//! (`docs/casscf_hessian.md`, "The bound on the response tolerance").
 //!
 //! **The Hessian, one run a root and β.** H_I·d along each of the file's
 //! two directions against its `hessian_direction`, within twice its
@@ -63,11 +63,10 @@
 //! and the Hessian equals the all-resident run's within [`WALKED_BAR`] of
 //! its largest element.
 //!
-//! **Beside a QD `[nevpt2]`, at β = 3** (#4229, `docs/nevpt2_hessian.md`,
+//! **Beside a QD `[nevpt2]`, at β = 3** (`docs/nevpt2_hessian.md`,
 //! "Dynamic weights"): `dw_qd_nevpt2.json`'s skew H₂CO SA-3, CAS(4,3),
 //! `[nevpt2] quasi_degenerate` SC, the chain by hand to
-//! `casscf_hessian_response` (the config refuses `[hessian]` there until
-//! #4158), the CASSCF converged from its SCF as the reference's was: each
+//! `casscf_hessian_response`, the CASSCF converged from its SCF as the reference's was: each
 //! root's d · dE_s/dx = d · (E_s^(x) + V_nn^x + g_s·λ^x), λ^x by Woodbury
 //! over `nevpt2_response`'s roots' solves, against
 //! `dw_qd_nevpt2/dw_casscf_root_gradients.json`'s five-point difference of
@@ -76,7 +75,7 @@
 //! [`LOOP_BAR`], what the loop's convergence leaves in the analytic side;
 //! every CP column's unreduced residual under [`RESPONSE_TOLERANCE`]; and
 //! each root's D_x a_r, `nroots × n_x`, there and finite. The control at
-//! λ₀ is `fb-mcscf`'s (`casscf_dw_qd_nevpt2_device.rs`, #4397).
+//! λ₀ is `fb-mcscf`'s (`casscf_dw_qd_nevpt2_device.rs`).
 //!
 //! Each β, the walk and the QD case are slow cases, which return at once
 //! under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").

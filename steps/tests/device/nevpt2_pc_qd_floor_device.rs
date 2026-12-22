@@ -1,5 +1,5 @@
-//! A PC-QD state's Hessian at `[hessian] pc_floor` (#4214,
-//! `docs/nevpt2_hessian.md`, "PC"): the QD Lagrangian's walks, term
+//! A PC-QD state's Hessian at `[hessian] pc_floor`
+//! (`docs/nevpt2_hessian.md`, "PC"): the QD Lagrangian's walks, term
 //! (ii)'s couplings and the product all at one floor, the config's.
 //!
 //! `h4_631g_sa2`'s QD state 0 (6-31G / cc-pVDZ-JKFIT, CAS(2,2), two equal
@@ -14,9 +14,9 @@
 //! **The bar, by analysis, one run:** the two runs take the same modes and
 //! the same arithmetic, the floor a comparison alone; what is left between
 //! them is the two plans' rounding in one process, which on the gfx1200 is
-//! about 1e-10 of the largest element of unchanged code's results (#4127).
+//! about 1e-10 of the largest element of unchanged code's results.
 //! Each part and the total within 1e-9 of the total's largest element,
-//! that rounding's bar (#4127's), and its worst printed.
+//! that rounding's bar, and its worst printed.
 
 #![allow(
     clippy::disallowed_macros,
@@ -31,7 +31,7 @@ use std::marker::PhantomData;
 use fb_steps::{Casscf, Config, Hessian, run};
 
 /// Two plans' rounding of the same arithmetic in one process, relative
-/// to the total's largest element (#4127).
+/// to the total's largest element.
 const SAME: f64 = 1e-9;
 /// The floor PC's `[hessian] pc_floor` defaults to.
 const DEFAULT_FLOOR: f64 = 1e-10;
@@ -88,11 +88,11 @@ fn dropped(record: &serde_json::Value) -> Vec<u64> {
 }
 
 /// `h4_631g_sa2`'s PC-QD state 0 at the default `pc_floor`, 1e-10, is its
-/// run at `pc_floor = 0` where the floor drops nothing (#4214): the
+/// run at `pc_floor = 0` where the floor drops nothing: the
 /// records' `pc_floor` each run's, every ket's class kept 0 or at or past
 /// 1e-10 at floor 0, the same dropped counts at both, and the total and
 /// each part within 1e-9 of the total's largest element.
-/// Slow (#4214): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative, the same chain at floor 0.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

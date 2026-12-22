@@ -10,7 +10,7 @@
 //! amplitudes' batch (`sizing`) and the `[mp2] mem_per_gpu` a device
 //! cap's refusal names ([`fitting_mem_per_gpu`]). The orbital response, the
 //! Fock blocks, the first-order Y, the fit and the response phase's run
-//! both parts call are `fb_mp2::hessian`'s (#3827).
+//! both parts call are `fb_mp2::hessian`'s.
 
 pub mod amplitudes;
 pub mod response;

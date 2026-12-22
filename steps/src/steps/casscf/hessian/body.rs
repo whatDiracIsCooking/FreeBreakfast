@@ -1,10 +1,10 @@
 //! `DfHessian<Casscf>`'s body, its step's `compute`: its inputs read from
 //! the bus, its scratch carved by [`BodySpans`](fb_mcscf::df_hessian::BodySpans)
 //! and its host first derivatives from `hessian_shell`'s store, around
-//! [`fb_mcscf::df_hessian::body`] (#3886); beside a QD `[nevpt2]` its
+//! [`fb_mcscf::df_hessian::body`]; beside a QD `[nevpt2]` its
 //! weights, multipliers and ζ `nevpt2_response`'s, around
-//! [`fb_mcscf::df_hessian::body_with_zeta`] (#4126), and with dynamic
-//! weights its mix v, the walk one-hot on every root (#4229).
+//! [`fb_mcscf::df_hessian::body_with_zeta`], and with dynamic
+//! weights its mix v, the walk one-hot on every root.
 
 use std::ops::Range;
 

@@ -1,5 +1,5 @@
 //! `[scf]` with `[cubic]` on a card (tier 4): the whole DF-RHF cubic
-//! force constants against #2796's generated references, Richardson central
+//! force constants against generated references, Richardson central
 //! differences of this tree's own analytic Hessian
 //! (`tools/emit/rhf_cubic_reference.py`; `tests/data/cubic_reference.json`
 //! and `cubic_reference_{h2o,h2co}.npy`, loaded, never recomputed,
@@ -44,7 +44,7 @@
 //!   the formaldehyde).
 //! - **The fit's rounding.** E1's fit terms are products such as `d^yᵀ M^x
 //!   d^z`, each first-order fit `M⁻¹ (·)`, so a float64 evaluation carries
-//!   `ε κ(M)` times the products' scale before they cancel (#2804):
+//!   `ε κ(M)` times the products' scale before they cancel:
 //!   `tests/data/df_cubic.json` records it on this same water and sets,
 //!   1.0e-8 and 1.4e-8 for Coulomb's and exchange's parts at its `κ(M)` of
 //!   2.4e6. The products' scale per unit `ε κ(M)` is read from it and
@@ -56,7 +56,7 @@
 //!   highest aux l (1.7, 3.9 and 6.9 at d, f and g), the largest over
 //!   every triple of atoms, one all on one atom among them, and t the
 //!   largest term an element's atomic adds carry. That is a centres' term,
-//!   not an element (#2835): the kernels add each centre's component of a
+//!   not an element: the kernels add each centre's component of a
 //!   cell atomically, the bra's, the ket's and the aux centre's, which is
 //!   minus the other two, and where an element's indices share an atom translational
 //!   invariance cancels them down to the element only after they are
@@ -65,8 +65,7 @@
 //!     group's adds a walk of its own: `df_cubic`'s E3, E2 and E1 fit
 //!     parts, Coulomb's and exchange's, and `cubic_response`'s E1 and E0.
 //!     They cancel in the sum, so they are 11 and 22 times `max|E|` (20.9
-//!     on the water, 35.7 on the formaldehyde), where #2807's analysis took
-//!     t at `max|E|` itself.
+//!     on the water, 35.7 on the formaldehyde).
 //!   - ρ, the largest centres' term over the largest element, the larger
 //!     of the Hessian's and the cubic's order (E1's walk is a first
 //!     derivative, one order below both), read off `common::centres` at a
@@ -77,8 +76,7 @@
 //!     has a heavy atom (ZnH2's is 840 at `cubic_explicit_device`'s Γ).
 //!
 //!   About 1.6e-10 an element on the water and 1.3e-8 on the
-//!   formaldehyde, 0.6% and 25% of the analytic side's bound; #2807's
-//!   estimate was about 1e-11 and 5e-10.
+//!   formaldehyde, 0.6% and 25% of the analytic side's bound.
 //!
 //! Along a unit direction the analytic side's element bound grows by
 //! `√(3 n_atom)` (`|Σ_x e_x v_x| ≤ ‖e‖₂`); the reference's is already a

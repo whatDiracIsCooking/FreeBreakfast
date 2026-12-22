@@ -1,10 +1,10 @@
 //! `casscf_hessian_response`'s `compute`: its inputs read off the bus,
-//! `fb_mcscf::df_hessian::cp_response` over them and the step's lease
-//! (#3888), a state average's M¹, S^x and h^x filled from
+//! `fb_mcscf::df_hessian::cp_response` over them and the step's lease,
+//! a state average's M¹, S^x and h^x filled from
 //! `hessian_shell`'s store ([`every_first`]); beside a QD `[nevpt2]`
-//! [`cp_columns`](fb_mcscf::df_hessian::cp_columns) alone (#4126), with
+//! [`cp_columns`](fb_mcscf::df_hessian::cp_columns) alone, with
 //! dynamic weights at `nevpt2_response`'s z, mix and roots' solves, its
-//! Woodbury term, g_s·λ^x and each root's D_x a_r (#4229).
+//! Woodbury term, g_s·λ^x and each root's D_x a_r.
 
 use std::marker::PhantomData;
 

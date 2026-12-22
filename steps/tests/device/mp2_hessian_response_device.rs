@@ -12,7 +12,7 @@
 //! - **The response part against the dense script's
 //!   (`mp2_hessian_terms.json`) within 1e-9 of its largest element**, the
 //!   page's bar on each part (the fit's solves at the JKFIT set's
-//!   conditioning). It holds #2633's 1e-7 hartree/bohr² (the CPHF's and the
+//!   conditioning). It holds 1e-7 hartree/bohr² (the CPHF's and the
 //!   Z-vector's tolerances through right-hand sides of a few
 //!   hartree/bohr, the part first order in U and z) on a part of 0.77.
 //!   Every electron correlated and oxygen's 1s frozen.
@@ -84,7 +84,7 @@ fn dense(frozen: usize, key: &str) -> Vec<f64> {
 /// part within [`PART_BAR`] of the dense script's largest element, and its
 /// sum with the amplitudes' part symmetric.
 ///
-/// Slow (#4103): `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
+/// Slow: `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_response_part_matches_the_dense_script_and_sums_symmetric() {
@@ -140,7 +140,7 @@ fn waters_response_part_matches_the_dense_script_and_sums_symmetric() {
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): the chain three times;
 /// `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
-/// total over every part, is its family's representative (#4103).
+/// total over every part, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_atom_a_batch_and_two_gpus_give_the_plain_response_part() {

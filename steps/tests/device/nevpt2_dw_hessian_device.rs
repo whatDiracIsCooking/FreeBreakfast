@@ -1,12 +1,12 @@
 //! The dynamically weighted SC- and PC-QD-NEVPT2 Hessians' chains on a
-//! card (tier 4, `docs/nevpt2_hessian.md`, "Dynamic weights", "The bars";
-//! #4158, #3371), on **`h2co_skew_ccpvdz_sa3_dw`**: the skew H₂CO SA-3,
+//! card (tier 4, `docs/nevpt2_hessian.md`, "Dynamic weights", "The bars"),
+//! on **`h2co_skew_ccpvdz_sa3_dw`**: the skew H₂CO SA-3,
 //! CAS(4,3), cc-pVDZ / cc-pVDZ-JKFIT, at `[casscf] dynamic_weights_beta =
 //! 3`, `[hessian]` beside `[nevpt2] quasi_degenerate` at `contraction =
 //! "sc"` or `"pc"`, the CASSCF converged from its SCF as the reference's
 //! was.
 //!
-//! **The reference** is #3343's, committed and never recomputed:
+//! **The reference** is committed and never recomputed:
 //! `fb-mcscf`'s `tests/data/nevpt2_hessian_dw/h2co_skew_ccpvdz_sa3_dw.json`,
 //! its `dw` case each SC and PC state's H·d along six seeded unit
 //! directions d, its `full` case PC state 0's along every Cartesian, a
@@ -21,7 +21,7 @@
 //!   error and the solves'; the 2n+1 form is
 //!   first order in the solves' residuals, at `response_tolerance` 3e-12
 //!   far under it. **Under PC, plus the kept span's repeatability**
-//!   ([`repeatability`], #4450): a run's metrics differ from another's by
+//!   ([`repeatability`]): a run's metrics differ from another's by
 //!   η, the GPU sums' order, which a mode kept at σ_k of its class's
 //!   largest turns by η / σ_k in every part the point's multipliers feed
 //!   (`docs/nevpt2_gradient.md`, "The bars": the same modes set the
@@ -36,8 +36,8 @@
 //!   0 and 2 take it through ket 1's share of them, R₁ₚ: 2.1e-8 and
 //!   1.3e-7.
 //! - **The asymmetry before symmetrizing under 1e-9 of max |H|, under PC
-//!   plus ε / kept of it** (a thin kept span's amplification of rounding,
-//!   #4028; PC state 1 keeps Sijr, Srs and Sir at 1.3e-8, 4.2e-9 and 5.7e-9
+//!   plus ε / kept of it** (a thin kept span's amplification of rounding;
+//!   PC state 1 keeps Sijr, Srs and Sir at 1.3e-8, 4.2e-9 and 5.7e-9
 //!   of their largest, so its bar is 5.3e-8 and it measures 4e-10 to
 //!   1.3e-9, at 1.8e-13 with those modes cut), **the sum over the atoms per
 //!   axis under 1e-7 Eh/bohr²** (the page's rows).
@@ -275,8 +275,8 @@ fn worst_ratio(total: &[f64], scheme: &str, state: usize, repeat: f64) -> (f64, 
 /// classes' smallest kept metric eigenvalue over its largest. A rounding of
 /// ε in the metric's entries turns a kept mode at relative σ_k by ε / σ_k,
 /// and H's two triangles, from different directions' products, take it
-/// apart; that mode's share of H is at most max |H| (#4028's
-/// amplification, here PC state 1's Srs at 4.2e-9 of its largest).
+/// apart; that mode's share of H is at most max |H| (here
+/// PC state 1's Srs at 4.2e-9 of its largest).
 fn asymmetry_bar(record: &serde_json::Value) -> f64 {
     match least_kept(&record["kept"]) {
         Some(k) => ASYMMETRY + f64::EPSILON / k,
@@ -293,8 +293,8 @@ fn least_kept(kept: &serde_json::Value) -> Option<f64> {
     least.is_finite().then_some(least)
 }
 
-/// A PC-QD state's repeatability from run to run, Eh/bohr², per element
-/// (#4450): [`SUMS`] times the largest over the kets N of
+/// A PC-QD state's repeatability from run to run, Eh/bohr², per element:
+/// [`SUMS`] times the largest over the kets N of
 /// |R_NP| Σ_M |R_MP| / kept_N, times `largest`, the largest element of
 /// the Hessian's parts; 0 under SC (no `ket_kept`). Ket N's perturbers
 /// reach state P's energy only through H_eff's column N, at R_MP R_NP; a
@@ -400,7 +400,7 @@ fn worst_full_ratio(total: &[f64], repeat: f64) -> (f64, String) {
 
 /// The module's doc: state 0's H·d against the reference.
 ///
-/// Slow (#4158): one cc-pVDZ chain to the dynamically weighted Hessian;
+/// Slow: one cc-pVDZ chain to the dynamically weighted Hessian;
 /// `nevpt2_hessian_device.rs`'s
 /// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
 /// representative.
@@ -417,7 +417,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_zero() {
 
 /// The module's doc: state 1's.
 ///
-/// Slow (#4158): as state 0's.
+/// Slow: as state 0's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_sc_qd_hessian_matches_the_differences_at_state_one() {
@@ -431,7 +431,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_one() {
 
 /// The module's doc: state 2's.
 ///
-/// Slow (#4158): as state 0's.
+/// Slow: as state 0's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_sc_qd_hessian_matches_the_differences_at_state_two() {
@@ -446,7 +446,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_two() {
 /// The module's doc: without the corrections (W′ = W″ = 0) state 0
 /// misses by more than ten bars, both corrections' parts zero.
 ///
-/// Slow (#4158): as state 0's.
+/// Slow: as state 0's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn without_the_corrections_it_misses() {
@@ -476,7 +476,7 @@ fn without_the_corrections_it_misses() {
 /// from the control's CASSCF, within 1e-8, each part and the total; the
 /// corrections' parts, which the fixed-weight chain does not have, zero.
 ///
-/// Slow (#4251): two cc-pVDZ chains to the Hessian;
+/// Slow: two cc-pVDZ chains to the Hessian;
 /// `nevpt2_hessian_device.rs`'s
 /// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
 /// representative.
@@ -537,7 +537,7 @@ fn without_the_corrections_it_is_the_fixed_weight_hessian() {
 /// The module's doc: with ẇ dropped from the product's directions and
 /// the corrections kept, state 0 misses by more than ten bars.
 ///
-/// Slow (#4158): as state 0's.
+/// Slow: as state 0's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn without_the_weight_slot_it_misses() {
@@ -565,7 +565,7 @@ fn without_the_weight_slot_it_misses() {
 /// from the same chain (the `full` case's config is the `dw` case's), its
 /// whole Hessian per element against the `full` case.
 ///
-/// Slow (#3371): one cc-pVDZ chain to the dynamically weighted PC-QD
+/// Slow: one cc-pVDZ chain to the dynamically weighted PC-QD
 /// Hessian; `nevpt2_hessian_device.rs`'s
 /// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
 /// representative.
@@ -588,7 +588,7 @@ fn the_dw_pc_qd_hessian_matches_the_differences_at_state_zero() {
 
 /// The module's doc: PC's state 1.
 ///
-/// Slow (#3371): as PC's state 0's.
+/// Slow: as PC's state 0's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_pc_qd_hessian_matches_the_differences_at_state_one() {
@@ -602,7 +602,7 @@ fn the_dw_pc_qd_hessian_matches_the_differences_at_state_one() {
 
 /// The module's doc: PC's state 2.
 ///
-/// Slow (#3371): as PC's state 0's.
+/// Slow: as PC's state 0's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_pc_qd_hessian_matches_the_differences_at_state_two() {

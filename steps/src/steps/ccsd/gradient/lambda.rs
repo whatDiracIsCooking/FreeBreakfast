@@ -2,7 +2,7 @@
 //! DF-CCSD gradient's multipliers after `ccsd`, `fb-cc`'s Λ phase with
 //! the ladder phase over the exchanged `B̃_vv` and the density phase's Λ1
 //! on every GPU each turn, the Jacobi update and DIIS on gpu0:
-//! `fb_cc::ccsd::lambda::iterate` (#3677), which `turn.rs` calls; its cut
+//! `fb_cc::ccsd::lambda::iterate`, which `turn.rs` calls; its cut
 //! and layout are that module's.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, written

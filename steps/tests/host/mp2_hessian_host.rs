@@ -15,7 +15,7 @@
 //!   `[hessian]`, and a `moment_derivatives` past the dipole, in
 //!   `[scf.response]` and in `[hessian]`, where it no longer is.
 //! - gly5 under a device cap 256 MiB under what its plan takes at the
-//!   defaults (#2757's overage on the RTX 3080): with `[mp2] mem_per_gpu`
+//!   defaults (the overage measured on the RTX 3080): with `[mp2] mem_per_gpu`
 //!   unset the plan is refused, `Allocation`, naming the key and the value
 //!   to set it to, and planned once (`fb_steps::run`); set to that value,
 //!   accepted within the cap or refused naming the key again; set to the

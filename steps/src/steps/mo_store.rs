@@ -619,7 +619,7 @@ mod tests {
     /// `text`, a refusal carrying the budget table, with the host's memory
     /// in use on the table's host line (`against … used`) replaced by
     /// `<used>`: that figure is read from the box when each plan is
-    /// budgeted and moves with its load between two plans (#2731), and it
+    /// budgeted and moves with its load between two plans, and it
     /// is the one figure of the text that does.
     ///
     /// # Panics
@@ -646,8 +646,8 @@ mod tests {
         lines.join("\n")
     }
 
-    /// Two refusals differing only in the host's memory in use, the input
-    /// #2731 failed on, mask to one text; a different heap + pinned
+    /// Two refusals differing only in the host's memory in use mask to
+    /// one text; a different heap + pinned
     /// total, or anything else on the host line, still tells them apart.
     #[test]
     fn masking_hides_the_host_usage_alone() {
@@ -672,7 +672,7 @@ mod tests {
     /// cap unset, the store well inside it: the refusal is the device
     /// cap's, named, the plan with the store (not the fitted passes',
     /// [`masked`] past the host's memory in use), with nothing said of the
-    /// host cap or the key (#2722).
+    /// host cap or the key.
     #[test]
     fn a_device_refusal_names_neither_the_key_nor_the_host_cap() {
         let refusal = |key| {

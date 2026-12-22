@@ -1,6 +1,6 @@
 //! The SCF's orbital signs on a card (tier 4): two SCFs of one input give
 //! one C, each orbital's sign by `fb_recipes::orient_columns`, not
-//! syevd's, which followed round-off from run to run (#1144).
+//! syevd's, which followed round-off from run to run.
 //!
 //! **The bar, by analysis, one run of each.** Two runs of one input differ
 //! by the J/K pass's unordered sums, and each stops within its own

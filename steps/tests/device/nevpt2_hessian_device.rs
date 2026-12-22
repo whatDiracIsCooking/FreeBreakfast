@@ -10,7 +10,7 @@
 //! ammonia, CAS(2,2) over `[3, 5]`) in Cartesians, every block, the other
 //! push gate's case, the cheapest; `h2co_skew_sto3g` in Cartesians and
 //! `hcn_sto3g` in its coordinates, slow, neither recording a degenerate
-//! pair, so the pairs' path is not entered (#3365's numbers, the
+//! pair, so the pairs' path is not entered (the
 //! `degenerate` part identically zero); and the degenerate inactive pairs
 //! (`cpp-final`'s `pc_nevpt2_degenerate` cases, 6-31G / cc-pVDZ-JKFIT):
 //! `nh3_c3v_631g` (C3v ammonia, CAS(8,7), the virtual e pairs (10, 9) and
@@ -23,17 +23,17 @@
 //! gate's QD case, the cheapest; and `h2nb_sto3g_sa2`'s state 0 (C2v,
 //! STO-3G, CAS(4,3)) in its golden's symmetry-adapted coordinates against
 //! `h2nb_sto3g_sa2_hessian`'s laddered block, and its state 1 refused by
-//! SC's conditioning rule on root 1's Si, both slow. PC-QD (#3370),
+//! SC's conditioning rule on root 1's Si, both slow. PC-QD,
 //! `df_qd_pc_nevpt2_hessian_gpu.cpp`'s cases at its floor for them,
 //! `pc_floor = 0`: `h4_631g_sa2`'s two states, state 0 the push gate's PC-QD
 //! case; `h2co_skew_ccpvdz_sa3`'s states 1 and 2, slow; and, slow, a ket
 //! kept under 1e-10 on `h2co_c2v_sto3g` over two roots, refused; and,
 //! slow, `h2nb_sto3g_sa2`'s two coupled states in its golden's
-//! coordinates, each refused on exactly #953's blocks (#4216), and, slow,
+//! coordinates, each refused on exactly the golden's blocks, and, slow,
 //! the same two states in the ten coordinates off those blocks and state 0
-//! in its three A1 vibrations, subsets of `[hessian] coordinates` (#4217),
+//! in its three A1 vibrations, subsets of `[hessian] coordinates`,
 //! each within twice the ladder's bar; and, slow, at the golden's
-//! `pc_floor` of 1e-10, the degenerate inactive pairs (#4215):
+//! `pc_floor` of 1e-10, the degenerate inactive pairs:
 //! `qd_nh3_c3v_631g_sa2`'s and `qd_nh3_near_631g_sa2`'s state 1
 //! (SA(2)-CAS(8,7), the virtual e pairs (9, 8) and (11, 10)) within twice
 //! their ladders' bars, and `ne3_h2_d3h_sto3g_sa2`'s state 1, its neon
@@ -46,7 +46,7 @@
 //! `fb-mcscf` function forms; `hessian.json` holds the key's rows, and
 //! under PC `pc_floor`, each class's `kept`, its `lift_step`, the
 //! `degenerate_pairs` and the `rotation_shift`. PC's refusals on
-//! `cpp-final`'s real inputs (#943) at `pc_floor = 0`: a Schur lift within
+//! `cpp-final`'s real inputs at `pc_floor = 0`: a Schur lift within
 //! 1e-3 bohr on `hcn_sto3g`'s geometry at CAS(6,6), slow, and a class
 //! kept under 1e-10 on `h2co_c2v_sto3g`, the push gate's refusal case,
 //! the cheaper. SC-QD's refusal of a degenerate inactive pair:
@@ -197,7 +197,7 @@ fn the_hessian_matches(
 
 /// [`the_hessian_matches`] with every element within `allowed` times its
 /// bar: twice it for `h2co_neardeg_sto3g` and the degenerate-pair cases
-/// past #3367's (`docs/nevpt2_hessian.md`, "The bars": the 1/gap²
+/// (`docs/nevpt2_hessian.md`, "The bars": the 1/gap²
 /// cancellation spends digits).
 // FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
 // (gfx1200, release), and each has at most two push cases or three slow
@@ -397,7 +397,7 @@ fn the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
     let _ = the_hessian_matches("sc", "hcn_sto3g", Some(&q), "nevpt2_hessian_hcn");
 }
 
-/// `h2co_skew_sto3g` in Cartesians, the key absent: #3363's numbers. A
+/// `h2co_skew_sto3g` in Cartesians, the key absent. A
 /// slow case: the push gate's chain case is the turned one's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -440,7 +440,7 @@ fn the_pc_hessian_of_cs_ammonia_matches_the_reference() {
 
 /// The PC Hessian of `h2co_skew_sto3g` in Cartesians, no pair recorded:
 /// the pairs' path is not entered, its part identically zero, so the
-/// total is #3365's sum. A slow case.
+/// total is the other parts' sum. A slow case.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
@@ -500,7 +500,7 @@ fn the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
 /// Td methane's PC Hessian, its two virtual t2 triples each an exactly
 /// degenerate cluster, so pairs share an orbital, in Cartesians: the
 /// chain at n_act = 8 under the allocation record, d² = 2 MiB a class
-/// matrix of Sr and Si (#4166). A slow case: about 170 s on the gfx1200.
+/// matrix of Sr and Si. A slow case: about 170 s on the gfx1200.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
@@ -520,9 +520,9 @@ fn the_pc_hessian_of_td_methane_takes_its_degenerate_clusters() {
 
 /// `h2co_neardeg_sto3g`, `cpp-final`'s `MatchesTheNearDegenerateFixture`:
 /// a virtual pair 6.0e-3 Eh apart, outside PC's 1e-4 Eh reach, so it is
-/// divided, κ_oo^x past 20, and no pair is taken: #3365's path unchanged,
+/// divided, κ_oo^x past 20, and no pair is taken: the pairs' path not entered,
 /// every element within twice its bar (1.9e-7 at its largest).
-/// Slow (#4245): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// Slow: `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -555,7 +555,7 @@ fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
 /// C3v ammonia with H1 2e-6 bohr off along x, its two virtual e pairs
 /// 7.4e-8 and 1.9e-7 Eh apart, no symmetry left; both taken, every
 /// element within twice the ladder's bar, the pairs' part visible.
-/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// Slow: `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -575,12 +575,12 @@ fn the_pc_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
     );
 }
 
-/// `nh3_split_631g`, `cpp-final`'s `PairsPastTheRuleAreTaken` (#1296): H1
+/// `nh3_split_631g`, `cpp-final`'s `PairsPastTheRuleAreTaken`: H1
 /// 3e-5 bohr off, the e pairs 1.1e-6 and 2.9e-6 Eh apart, past the 1e-6 Eh
 /// floor and inside the reach, so both are taken, not divided: every
 /// element within twice its bar and the asymmetry at round-off (1.2e-7
 /// when they were divided).
-/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// Slow: `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -603,12 +603,12 @@ fn the_pc_hessian_of_split_ammonia_takes_its_pairs_past_the_floor() {
     assert!(gap > 1e-6, "the pairs are under the floor: not the case");
 }
 
-/// `ch4_split_631g`, `cpp-final`'s `NearDegenerateClusterMatchesTheLadder`
-/// (#1314): the Td methane with H1 1e-3 bohr off along (1, 2, 3), one
+/// `ch4_split_631g`, `cpp-final`'s `NearDegenerateClusterMatchesTheLadder`:
+/// the Td methane with H1 1e-3 bohr off along (1, 2, 3), one
 /// virtual triple (13, 14, 15) a cluster inside the reach, its pairs 2.8e-6
 /// to about 7.5e-5 Eh apart, taken whole, and the pair (10, 9), 9.2e-6:
 /// every element within twice the ladder's bar, the pairs' part visible.
-/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// Slow: `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -633,12 +633,12 @@ fn the_pc_hessian_of_split_methane_takes_its_near_degenerate_cluster() {
     );
 }
 
-/// `hexatriene_sto3g`, `cpp-final`'s `DistantEquivalentAtomsMatchTheLadder`
-/// (#1268, #1296): all-trans hexatriene, CAS(6,6), its terminal carbons'
+/// `hexatriene_sto3g`, `cpp-final`'s `DistantEquivalentAtomsMatchTheLadder`:
+/// all-trans hexatriene, CAS(6,6), its terminal carbons'
 /// 1s pair (5, 4) 4.6e-7 Eh apart and the next, (1, 0), 3.7e-6, inside the
 /// reach: the taken set the README's two, every element within twice the
 /// ladder's bar; the pairs' part is a few bars here, visible past one.
-/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// Slow: `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -703,13 +703,13 @@ fn pc_hessian_of_the_family(s: f64, output: &str) -> (Vec<f64>, serde_json::Valu
 }
 
 /// The reach is where the two treatments meet (`cpp-final`'s README,
-/// "Where a pair is taken", #1296's gap curve): on `nh3_near_631g`'s
+/// "Where a pair is taken", its gap curve): on `nh3_near_631g`'s
 /// family the closer e pair just under the reach is taken and just over it
 /// divided, the other pair, 2.6 times as far apart, divided in both, and
 /// the two Hessians, 2e-7 bohr apart, agree within twice the golden's
 /// largest bar: the pair's terms' O(gap) bias and the division's C / gap²
 /// rounding both under it there.
-/// Slow (#3369): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// Slow: `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain with the tangents' rule.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -780,7 +780,7 @@ fn after(message: &str, named: &str) -> Option<f64> {
     message[at..].split([' ', ',', ';']).next()?.parse().ok()
 }
 
-/// The Schur-lift refusal on a real input (#943, `cpp-final`'s
+/// The Schur-lift refusal on a real input (`cpp-final`'s
 /// `NearbyBranchSwitchIsRefused`): `hcn_sto3g`'s geometry with CAS(6,6)
 /// over orbitals 4 to 9, the π space and the σ pair beside it, at
 /// `pc_floor = 0`. An x or y coordinate's CP response mixes σ and π, which
@@ -789,7 +789,7 @@ fn after(message: &str, named: &str) -> Option<f64> {
 /// every x and y coordinate with class Sir and a t* under the stated 1e-3
 /// bohr bound, three orders under the fixtures' least (6.5 bohr), and no z
 /// coordinate.
-/// Slow (#4081): `the_pc_hessian_of_cs_ammonia_matches_the_reference`
+/// Slow: `the_pc_hessian_of_cs_ammonia_matches_the_reference`
 /// is its fast representative, the PC chain through the product whose
 /// lifts it reads.
 #[test]
@@ -825,7 +825,7 @@ fn a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate() {
     assert!(!m.contains("'s z,"), "no z coordinate: {m}");
 }
 
-/// The kept refusal on a real input (#943, `cpp-final`'s
+/// The kept refusal on a real input (`cpp-final`'s
 /// `ThinKeptClassIsRefused`): a C2v formaldehyde, CAS(6,6) over orbitals 5
 /// to 10, at `pc_floor = 0`, where Sr and Si keep 2.9e-12 and 3.8e-12 of
 /// their metrics' largest eigenvalues. Refused `Numerical` by
@@ -917,8 +917,8 @@ fn refused_with(
     error
 }
 
-/// `cpp-final`'s `RefusesBeforeAnythingRuns` (#4181), here before the
-/// Lagrangian, any CP solve and any other step past the CASSCF (#4464):
+/// `cpp-final`'s `RefusesBeforeAnythingRuns`, here before the
+/// Lagrangian, any CP solve and any other step past the CASSCF:
 /// SC-QD on `h2co_c2v_sto3g` over two roots, whose CASSCF (and its SC-QD
 /// energy, for H_eff) one run writes, and a CASCI of three roots at its
 /// orbitals (`[casci] start = "input"`) the edge E_2. The QD Hessian of
@@ -934,7 +934,7 @@ fn refused_with(
 /// vanishes (checked under 1e-10) and its eigenvalues meet ("states 0 and
 /// 1 of H_eff"). Each edited run's SCF and `eri` still run, before
 /// `nevpt2_response`.
-/// Slow (#4245): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative, the QD chain whose table of divisions it
 /// reads, every gap finite and above its floor.
 #[test]
@@ -1174,8 +1174,8 @@ const H4: QdCase = QdCase {
 
 /// QD state `state` of `case` under `contraction` (PC at `pc_floor = 0`)
 /// from the config, its SCF and CASSCF loaded where `case.run` holds them,
-/// in the coordinates `q` when given, into `output`
-/// (#3368, #4124, #3370): the CASSCF's roots the
+/// in the coordinates `q` when given, into `output`:
+/// the CASSCF's roots the
 /// golden's within 1e-8 hartree each; every element of the Cartesian
 /// Hessian within its golden's recorded bar (`sc.states[state].bar`),
 /// the asymmetry under 1e-9 of max |H| and the sum over atoms under
@@ -1438,11 +1438,11 @@ fn the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
 }
 
 /// Every QD state of `h2co_skew_ccpvdz_sa3_w424` in Cartesians
-/// ([`the_qd_state_matches`]), `cpp-final`'s `MatchesTheUnequalWeightFixture`
-/// (#4124): at 0.4/0.2/0.4 the pairs (0, 1) and (1, 2) rotate, their Θ the
+/// ([`the_qd_state_matches`]), `cpp-final`'s `MatchesTheUnequalWeightFixture`:
+/// at 0.4/0.2/0.4 the pairs (0, 1) and (1, 2) rotate, their Θ the
 /// CP solve's, and (0, 2) is a ζ pair, its θ Eq. `qd-theta`'s; each
 /// golden's bar 1.2e-7, 1.6e-7 and 2.9e-7 hartree/bohr² at its largest.
-/// Slow (#4124): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1462,8 +1462,8 @@ fn every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_r
 /// QD state 0 of `h4_631g_sa2` (H4 in 6-31G, CAS(2,2), two equal
 /// weights) in Cartesians ([`the_qd_state_matches`]; its golden's bar
 /// 5.7e-8 hartree/bohr² at its largest), `cpp-final`'s
-/// `MatchesTheH4Fixture` at state 0 and `MatchesTheH4FixtureStateZeroOnABlock`
-/// (#4124): the latter's block, the z of atoms 0, 1 and 2, is printed on
+/// `MatchesTheH4Fixture` at state 0 and `MatchesTheH4FixtureStateZeroOnABlock`:
+/// the latter's block, the z of atoms 0, 1 and 2, is printed on
 /// its own, its elements among the whole's (`[hessian] coordinates` are
 /// `3 n_atom` square, so a block costs the whole run). The push gate's QD
 /// case, the cheapest.
@@ -1483,8 +1483,8 @@ fn the_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
 
 /// QD state 1 of `h4_631g_sa2` in Cartesians ([`the_qd_state_matches`];
 /// its golden's bar 7.0e-8 hartree/bohr² at its largest), `cpp-final`'s
-/// `MatchesTheH4Fixture` at state 1 (#4124).
-/// Slow (#4124): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// `MatchesTheH4Fixture` at state 1.
+/// Slow: `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1505,7 +1505,7 @@ const KEPT: f64 = 1e-10;
 /// The least Schur-lift step, bohr, `cpp-final`'s `kLiftStep`.
 const LIFT_STEP: f64 = 1e-3;
 
-/// A PC-QD state's `hessian.json` over `roots` roots (#3370): `pc_floor`
+/// A PC-QD state's `hessian.json` over `roots` roots: `pc_floor`
 /// 0, the run's; `ket_kept` and
 /// `ket_lift_step` one entry a ket, eight classes each, `kept` and
 /// `lift_step` each class's least over them; every class with a metric
@@ -1554,8 +1554,8 @@ fn pc_qd_record(record: &serde_json::Value, roots: usize) {
 /// QD state 0 of `h4_631g_sa2` under PC in Cartesians
 /// ([`the_qd_state_matches`], [`pc_qd_record`]; its golden's PC bar
 /// 3.5e-9 hartree/bohr² at its largest), `cpp-final`'s
-/// `MatchesTheH4Fixture` at state 0 and `MatchesTheH4FixtureStateZeroOnABlock`
-/// (#3370): the block, the z of atoms 0, 1 and 2, printed on its own,
+/// `MatchesTheH4Fixture` at state 0 and `MatchesTheH4FixtureStateZeroOnABlock`:
+/// the block, the z of atoms 0, 1 and 2, printed on its own,
 /// its elements among the whole's. The push gate's PC-QD case, the
 /// cheapest.
 #[test]
@@ -1574,9 +1574,8 @@ fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
 
 /// QD state 1 of `h4_631g_sa2` under PC in Cartesians
 /// ([`the_qd_state_matches`]; its golden's PC bar 4.4e-9 hartree/bohr²
-/// at its largest), `cpp-final`'s `MatchesTheH4Fixture` at state 1
-/// (#3370).
-/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// at its largest), `cpp-final`'s `MatchesTheH4Fixture` at state 1.
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1599,8 +1598,8 @@ fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_one() {
 /// QD states 1 and 2 of `h2co_skew_ccpvdz_sa3` under PC in Cartesians
 /// ([`the_qd_state_matches`]; the golden's PC bars 5.9e-8 and 3.6e-8
 /// hartree/bohr² at their largest), `cpp-final`'s
-/// `MatchesTheSkewFixtureStateOne` and `StateTwo` (#3370).
-/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// `MatchesTheSkewFixtureStateOne` and `StateTwo`.
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1618,8 +1617,8 @@ fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
 /// QD state 1 of `h2co_skew_ccpvdz_sa3_weighted` (0.4/0.4/0.2) under PC
 /// in Cartesians ([`the_qd_state_matches`]; the golden's PC bar 1.0e-7
 /// hartree/bohr² at its largest), `cpp-final`'s
-/// `MatchesTheUnequalWeightFixture` (#3370).
-/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// `MatchesTheUnequalWeightFixture`.
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1634,13 +1633,13 @@ fn the_pc_qd_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_referen
     the_qd_state_matches((&SKEW_WEIGHTED, "pc"), 1, (None, &[]), output);
 }
 
-/// `cpp-final`'s `RefusesAThinKeptClass` (#3370): `h2co_c2v_sto3g` as a
+/// `cpp-final`'s `RefusesAThinKeptClass`: `h2co_c2v_sto3g` as a
 /// PC-QD state average over two roots, its state 0 at `pc_floor = 0`,
 /// where a ket's class keeps a mode under 1e-10 of its
 /// metric's largest eigenvalue: refused `Numerical` by the product, naming
 /// the state, the class, its kept, under 1e-10, and the `pc_floor` of
 /// 1e-10 that cuts it.
-/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative, the PC-QD chain through the product whose
 /// walks refuse it.
 #[test]
@@ -1688,7 +1687,7 @@ fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
 }
 
 /// `DfHessian<Casscf>` and `casscf_hessian_response` beside a QD
-/// `[nevpt2]` (#4126): QD state 0 of `h2co_skew_ccpvdz_sa3` as the case
+/// `[nevpt2]`: QD state 0 of `h2co_skew_ccpvdz_sa3` as the case
 /// above, both steps writing. The body runs at `nevpt2_response`'s mix ρ
 /// and multipliers, E_ρ's E_xy with the Z terms' L_AB folded in, ζ's
 /// shares from the same pass, the root's Θ stack over every pair, and the
@@ -1796,20 +1795,20 @@ const ROUNDING: f64 = 1e-7;
 
 /// QD state 0 of `h2nb_sto3g_sa2` (H₂N–B, STO-3G, CAS(4,3), SA2 over
 /// 1A1 and 1B2, SC) from its config in its golden's symmetry-adapted
-/// coordinates (#4153), `cpp-final`'s
+/// coordinates, `cpp-final`'s
 /// `CoupledA1B2StateZeroMatchesAlongTheA1Vibrations` and the state-0
 /// halves of `CoupledA1B2RefusesStateOne` and `ScCoupledA1B2FlagsNoPair`:
 /// the CASSCF's roots the golden's within 1e-8 hartree each; no pair of
-/// coordinates partnered nor refused (#953's SC expected-refusal set is
+/// coordinates partnered nor refused (the golden's SC expected-refusal set is
 /// empty: the rigid translations, round-off directions, break no
 /// symmetry) and the defect 0; no element between two irreps past 1e-9;
 /// and every element of `h2nb_sto3g_sa2_hessian`'s SC state-0 block
 /// (every coordinate but B1 1, B2 1 and B2 2, along which SC's surface
-/// crosses over and does not ladder, #1093), the A1 vibrations' among
+/// crosses over and does not ladder), the A1 vibrations' among
 /// them, within twice its bar, in the golden's frame Q H Qᵀ; ρ_t reported
 /// for root 0 and every root W weighs, each under 1e-7, and written to
 /// `hessian.json` as `rounding`.
-/// Slow (#4153): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1944,8 +1943,8 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
     );
 }
 
-/// SC-QD's degenerate inactive pair refused through the steps (#4182,
-/// `cpp-final`'s `RefusesADegenerateInactivePair`): QD state 1 of
+/// SC-QD's degenerate inactive pair refused through the steps
+/// (`cpp-final`'s `RefusesADegenerateInactivePair`): QD state 1 of
 /// `nh3_c3v_631g_sa2_degenerate` (C3v ammonia, 6-31G / cc-pVDZ-JKFIT,
 /// SA(2)-CAS(8,7) at equal weights), whose virtual e pair is exactly
 /// degenerate in the state-averaged Fock (the golden's virtual gap
@@ -1956,7 +1955,7 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
 /// SC's z^c is not determined by the state. Refused `Numerical` from
 /// `zc.rs`, naming two virtual orbitals, their gap under the 1e-6 Eh floor
 /// and |A_pq| past 1e-8.
-/// Slow (#4182): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative, the QD chain through `nevpt2_response`
 /// that refuses here.
 #[test]
@@ -2003,13 +2002,13 @@ fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
     assert!(a > 1e-8, "|A_pq| {a:e}");
 }
 
-/// QD state 1 of `h2nb_sto3g_sa2` (#4185), `cpp-final`'s
+/// QD state 1 of `h2nb_sto3g_sa2`, `cpp-final`'s
 /// `CoupledA1B2RefusesStateOne` and `ScCoupledA1B2FlagsNoPair`'s state 1:
 /// refused `Numerical` by SC's conditioning rule after the product, naming
 /// root 1's class Si, its perturber's N and a ρ_t past 1e-7 (`cpp-final`:
 /// N = 2.9e-11, ρ = 3.84e-6), saying to use PC, with ρ_t reported for
 /// each root W weighs, and no pair of coordinates refused.
-/// Slow (#4185): `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2052,18 +2051,18 @@ fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
     assert!(m.contains("root 1 Si perturber"), "root 1 reported: {m}");
 }
 
-/// `cpp-final`'s `CoupledA1B2RefusesTheExpectedBlocks` (#3370):
+/// `cpp-final`'s `CoupledA1B2RefusesTheExpectedBlocks`:
 /// `h2nb_sto3g_sa2` (C2v, A1/B2 coupled) under PC in its golden's
 /// symmetry-adapted coordinates, each state refused `Numerical` naming
-/// exactly #953's PC blocks (`expected_refusals.pc`: (B2 1, B2 1),
+/// exactly the golden's PC blocks (`expected_refusals.pc`: (B2 1, B2 1),
 /// (B2 1, B2 2) and (B2 2, B2 2), on both states) as the pairs of
 /// coordinates the chunk taken again a direction at a time and in pairs
 /// refuses, each block the coupling (0, 1)'s through ket 1's Sijr, one a
 /// pair (ket 1's Srs and Sir lift past the bar too, and `cpp-final`'s
-/// product names the first class, #4216), with its t* along the direction
+/// product names the first class), with its t* along the direction
 /// and along its partner under 1e-3 bohr, and no coordinate-wise branch
 /// switch beside them.
-/// Slow (#3370): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2161,8 +2160,8 @@ fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
 /// `only` of its golden's symmetry-adapted coordinates, every one of
 /// `h2nb_sto3g_sa2_hessian`'s PC rows where `only` is empty: the rows the
 /// coupling record's refused blocks leave (all but B2 1 and B2 2, along
-/// which the reference's sampler refuses PC, #1093), a subset of
-/// `[hessian] coordinates` (#4217), so nothing is taken along a refused
+/// which the reference's sampler refuses PC), a subset of
+/// `[hessian] coordinates`, so nothing is taken along a refused
 /// block. Each state's run, its reported Cartesian Hessian taken into the
 /// rows, Q H Qᵀ, every element within twice the ladder's bar
 /// (`H2NB_BARS`), the asymmetry under 1e-9 of max |H|, and
@@ -2285,10 +2284,10 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
 }
 
 /// QD states 0 and 1 of `h2nb_sto3g_sa2` under PC in the ten coordinates
-/// off #953's refused blocks ([`the_coupled_pc_qd_states_of_h2nb_match_their_ladder`];
+/// off the golden's refused blocks ([`the_coupled_pc_qd_states_of_h2nb_match_their_ladder`];
 /// the golden's PC bars 8.9e-9 and 2.6e-8 hartree/bohr²), `cpp-final`'s
-/// `CoupledA1B2MatchesOffTheRefusedCoordinates` (#4217).
-/// Slow (#4217): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// `CoupledA1B2MatchesOffTheRefusedCoordinates`.
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2307,9 +2306,8 @@ fn the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates() {
 /// QD state 0 of `h2nb_sto3g_sa2` under PC along its three totally
 /// symmetric vibrations alone, A1 1, A1 2 and A1 3
 /// ([`the_coupled_pc_qd_states_of_h2nb_match_their_ladder`]),
-/// `cpp-final`'s PC `CoupledA1B2StateZeroMatchesAlongTheA1Vibrations`
-/// (#4217).
-/// Slow (#4217): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// `cpp-final`'s PC `CoupledA1B2StateZeroMatchesAlongTheA1Vibrations`.
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2370,7 +2368,7 @@ fn pc_qd_degenerate_run(
 }
 
 /// A PC-QD state's degenerate-pair case (`cpp-final`'s
-/// `expect_degenerate_matches_ladder`, #4215): the carried
+/// `expect_degenerate_matches_ladder`): the carried
 /// `pc_nevpt2_degenerate` ladder `name`'s state from `text` at its
 /// `pc_floor`, Cartesian, the recorded pairs `pairs`; every element within
 /// twice its bar (the page's degenerate-pair cases), the asymmetry under
@@ -2428,13 +2426,13 @@ fn the_pc_qd_degenerate_pairs_match(name: &str, text: &str, pairs: &[[usize; 2]]
     );
 }
 
-/// `cpp-final`'s `ExactlyDegeneratePairsMatchTheLadder` (#4215): PC-QD
+/// `cpp-final`'s `ExactlyDegeneratePairsMatchTheLadder`: PC-QD
 /// state 1 of `qd_nh3_c3v_631g_sa2` (C3v ammonia, 6-31G /
 /// cc-pVDZ-JKFIT, SA(2)-CAS(8,7), both roots A1), its two virtual e pairs
 /// (9, 8) and (11, 10) exactly degenerate at f^SA, taken through the QD
 /// product at W ([`the_pc_qd_degenerate_pairs_match`]; the golden's bar
 /// 4.1e-7 hartree/bohr²).
-/// Slow (#4215): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2456,13 +2454,13 @@ fn the_pc_qd_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
     );
 }
 
-/// `cpp-final`'s `NearDegeneratePairsMatchTheLadder` (#4215): PC-QD
+/// `cpp-final`'s `NearDegeneratePairsMatchTheLadder`: PC-QD
 /// state 1 of `qd_nh3_near_631g_sa2` (the C3v ammonia with H1 2e-6 bohr
 /// off along x, 6-31G / cc-pVDZ-JKFIT, SA(2)-CAS(8,7)), its virtual e
 /// pairs split at f^SA, near-degenerate, no symmetry left, taken through
 /// the QD product at W ([`the_pc_qd_degenerate_pairs_match`]; the golden's
 /// bar 4.1e-7 hartree/bohr²).
-/// Slow (#4215): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2484,7 +2482,7 @@ fn the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
     );
 }
 
-/// `cpp-final`'s `DegenerateClusterIsTaken` (#4215): PC-QD state 1 of
+/// `cpp-final`'s `DegenerateClusterIsTaken`: PC-QD state 1 of
 /// `ne3_h2_d3h_sto3g_sa2` (three neon atoms 8 bohr from a central H₂,
 /// D3h, STO-3G / cc-pVDZ-JKFIT, SA(2)-CAS(2,2) over the H₂'s σ_g and σ_u,
 /// both roots Σ, the QD gap open), each neon shell's copies degenerate at
@@ -2496,7 +2494,7 @@ fn the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
 /// |H| and the sum over atoms under 1e-7. No elements: the neons are so
 /// far off that the pairs' part is about 1e-2 of a ladder's bar, and no
 /// ladder settles at their elements.
-/// Slow (#4215): `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
