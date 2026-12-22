@@ -8,15 +8,16 @@ mod table;
 
 pub use handle::Budget;
 use std::any::Any;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, Weak};
 
 use contracts::{debug_ensures, debug_invariant, debug_requires};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
 use fb_core::pack::{self, Packed, Region};
 
-use crate::budget::buffers::{DeviceBuf, HeapBuf, Plain};
+use crate::budget::buffers::{DeviceBuf, Grant, HeapBuf, Plain, Resident};
 use crate::budget::lease::{Lease, LeaseRegion};
 use crate::budget::raw::{Mem, RawBuf};
 use crate::budget::{Backing, Caps, Kind, LockId};
@@ -164,6 +165,87 @@ pub(crate) struct Past {
     pub(crate) slab: Option<Box<dyn Any + Send>>,
 }
 
+/// A step's claim on a gpu's remainder in a list of units
+/// ([`Budget::claim`]), and the leading units finish granted.
+pub(crate) struct UnitClaim {
+    pub(crate) step: &'static str,
+    pub(crate) gpu: usize,
+    /// The first element of the gpu's run in the step's resident heap
+    /// buffers.
+    pub(crate) at: usize,
+    /// Each unit's device bytes and the heap elements it makes resident,
+    /// in order.
+    pub(crate) units: Vec<(u64, usize)>,
+    pub(crate) granted: usize,
+    /// The claim's handle, until finish fills it.
+    pub(crate) grant: Option<Weak<OnceLock<Grant>>>,
+}
+
+impl UnitClaim {
+    /// The granted units' device bytes.
+    fn bytes(&self) -> u64 {
+        self.units[..self.granted].iter().map(|u| u.0).sum()
+    }
+
+    /// The granted units' resident elements, from `at`, inside `len`.
+    fn range(&self, len: usize) -> Range<usize> {
+        let elements: usize = self.units[..self.granted].iter().map(|u| u.1).sum();
+        self.at.min(len)..self.at.saturating_add(elements).min(len)
+    }
+}
+
+/// The leading units of `units` whose device bytes together `left` holds.
+#[debug_ensures(
+    ret <= units.len() && units[..ret].iter().map(|u| u.0).sum::<u64>() <= left,
+    "the units granted are the claim's, within what the cap leaves"
+)]
+fn fits(units: &[(u64, usize)], left: u64) -> usize {
+    let mut sum = 0u64;
+    (units.iter())
+        .take_while(|u| {
+            sum = sum.saturating_add(u.0);
+            sum <= left
+        })
+        .count()
+}
+
+/// Makes a [`Budget::heap_resident`] buffer, given its resident ranges and
+/// whether to allocate, and fills its handle: whether it allocated.
+type Fill = Box<dyn FnOnce(&[Range<usize>], bool) -> bool + Send>;
+
+/// A heap buffer whose resident rows a device holds
+/// ([`Budget::heap_resident`]): the ranges finish decided by the step's
+/// claims, and what fills its handle.
+pub(crate) struct ResidentHeap {
+    pub(crate) step: &'static str,
+    /// The buffer's elements and an element's bytes.
+    pub(crate) len: usize,
+    pub(crate) size: usize,
+    pub(crate) resident: Resident,
+    /// Sorted and apart: none before finish.
+    pub(crate) ranges: Vec<Range<usize>>,
+    pub(crate) fill: Option<Fill>,
+}
+
+/// The resident ranges of a buffer of `len` elements of `step`'s, from
+/// its granted `claims`: sorted, and those that meet joined.
+fn resident_ranges(claims: &[UnitClaim], step: &str, len: usize) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = (claims.iter())
+        .filter(|c| c.step == step)
+        .map(|c| c.range(len))
+        .filter(|r| !r.is_empty())
+        .collect();
+    ranges.sort_by_key(|r| r.start);
+    let mut joined: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        match joined.last_mut() {
+            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => joined.push(r),
+        }
+    }
+    joined
+}
+
 /// One packed slab: a device or pinned column's scratch.
 struct ScratchPool {
     column: Column,
@@ -211,6 +293,8 @@ pub struct Ledger {
     remainders: Mutex<Vec<Remainder>>,
     gives: Mutex<Vec<Give>>,
     pasts: Mutex<Vec<Past>>,
+    claims: Mutex<Vec<UnitClaim>>,
+    heaps: Mutex<Vec<ResidentHeap>>,
     /// The steps holding a lease now.
     pub(crate) leased: Mutex<Vec<String>>,
     /// The last execute's peak heap growth, `u64::MAX` before one was
@@ -254,6 +338,8 @@ impl Ledger {
             remainders: Mutex::new(Vec::new()),
             gives: Mutex::new(Vec::new()),
             pasts: Mutex::new(Vec::new()),
+            claims: Mutex::new(Vec::new()),
+            heaps: Mutex::new(Vec::new()),
             leased: Mutex::new(Vec::new()),
             heap_growth: AtomicU64::new(u64::MAX),
         }
@@ -450,15 +536,19 @@ impl Ledger {
     }
 
     /// The bytes of `gpu`'s device cap the final node granted the step
-    /// that claimed its remainder ([`Budget::remainder`]): whole units,
-    /// the same on a dry budget as on the run held to the same cap. Zero
-    /// before the final node, or with no claim.
+    /// that claimed its remainder ([`Budget::remainder`],
+    /// [`Budget::claim`]): whole units, the same on a dry budget as on
+    /// the run held to the same cap. Zero before the final node, or with
+    /// no claim.
     #[must_use]
     pub fn remainder(&self, gpu: usize) -> u64 {
-        locked(&self.remainders)
-            .iter()
+        let remainder = (locked(&self.remainders).iter())
             .find(|r| r.gpu == gpu)
-            .map_or(0, |r| r.bytes(r.granted))
+            .map_or(0, |r| r.bytes(r.granted));
+        let claim = (locked(&self.claims).iter())
+            .find(|c| c.gpu == gpu)
+            .map_or(0, UnitClaim::bytes);
+        remainder + claim
     }
 
     /// `step`'s remainder on `gpu`, moved out for its `Output` to own:
@@ -628,15 +718,18 @@ impl Ledger {
     /// sharing on every slab as an ordered
     /// pair would ([`fb_core::pack::share_lock`]), adds each packed peak
     /// and the handle workspace to its counter and makes the same check,
-    /// grants each gpu's claimed remainder ([`Budget::remainder`]) from
-    /// what its device cap then leaves, in whole units and never past the
-    /// cap, charges each slab whose first rows a device holds the rest of
-    /// it, by those grants ([`Budget::heap_past`]), decides which declared
+    /// grants each gpu's claimed remainder ([`Budget::remainder`],
+    /// [`Budget::claim`]) from what its device cap then leaves, in whole
+    /// units and never past the cap, charges each slab whose first rows a
+    /// device holds the rest of it, by those grants ([`Budget::heap_past`]),
+    /// and each resident heap buffer its ranges by them
+    /// ([`Budget::heap_resident`]), decides which declared
     /// heap bytes a run gives back ([`Budget::give_back`]), holds the host
     /// total with the packed pinned scratch against the host cap, and then
     /// either refuses the plan or allocates the slabs, each gpu's
-    /// workspace, each remainder granted and each such heap slab, and logs
-    /// the table at `info`.
+    /// workspace, each remainder granted and each such heap slab, fills
+    /// every claim's and resident heap buffer's handle, and logs the table
+    /// at `info`.
     ///
     /// # Errors
     /// The refusal, an `Allocation` error carrying the whole table, the
@@ -719,10 +812,14 @@ impl Ledger {
             // The remainder, last: every other charge of the gpu is in
             // `total`, so the grant is what the cap leaves and cannot
             // take the gpu over it.
+            let left = self.caps.device[gpu].used.saturating_sub(total);
             if let Some(claim) = locked(&self.remainders).iter_mut().find(|r| r.gpu == gpu) {
-                let left = self.caps.device[gpu].used.saturating_sub(total);
                 claim.granted = claim.fits(left);
                 self.device[gpu].fetch_add(claim.bytes(claim.granted), Ordering::AcqRel);
+            }
+            if let Some(claim) = locked(&self.claims).iter_mut().find(|c| c.gpu == gpu) {
+                claim.granted = fits(&claim.units, left);
+                self.device[gpu].fetch_add(claim.bytes(), Ordering::AcqRel);
             }
         }
         // A slab whose first rows a device holds is charged the rest, by
@@ -740,6 +837,23 @@ impl Ledger {
                     let placed = (p.row as u64).saturating_mul(rows).min(p.len as u64);
                     p.placed = placed as usize;
                     (p.step, ((p.len - p.placed) * p.size) as u64)
+                })
+                .collect()
+        };
+        for (step, bytes) in held {
+            self.charge(step, Column::Heap, bytes);
+        }
+        // A resident heap buffer's ranges, by the grants just made: under
+        // `Direct` it is charged the rest.
+        let held: Vec<(&'static str, u64)> = {
+            let claims = locked(&self.claims);
+            let mut heaps = locked(&self.heaps);
+            (heaps.iter_mut())
+                .filter_map(|h| {
+                    h.ranges = resident_ranges(&claims, h.step, h.len);
+                    let resident: usize = h.ranges.iter().map(ExactSizeIterator::len).sum();
+                    (h.resident == Resident::Direct)
+                        .then(|| (h.step, ((h.len - resident) * h.size) as u64))
                 })
                 .collect()
         };
@@ -801,6 +915,33 @@ impl Ledger {
                 if granted > 0 {
                     claim.buf = Some(self.take(self.mem(claim.gpu, Kind::Device), granted));
                 }
+            }
+        }
+        // Every claim's and resident heap buffer's handle is filled, its
+        // memory made on an accepted plan that allocates, and only where
+        // the handle is still held.
+        let make = !refused && self.backing.allocates();
+        for claim in locked(&self.claims).iter_mut() {
+            let Some(cell) = claim.grant.take().and_then(|g| g.upgrade()) else {
+                continue;
+            };
+            // Fits: `Budget::claim` held the units' bytes to an
+            // allocation's.
+            let bytes = claim.bytes() as usize;
+            let buf = (make && bytes > 0).then(|| {
+                let raw = self.take(self.mem(claim.gpu, Kind::Device), bytes);
+                DeviceBuf::new(Some(raw), bytes)
+            });
+            let _ = cell.set(Grant {
+                units: claim.granted,
+                buf,
+            });
+        }
+        for heap in locked(&self.heaps).iter_mut() {
+            if let Some(fill) = heap.fill.take()
+                && fill(&heap.ranges, make)
+            {
+                self.allocations.fetch_add(1, Ordering::AcqRel);
             }
         }
         assert!(

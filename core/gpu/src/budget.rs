@@ -17,8 +17,11 @@
 //! fixed handle workspace
 //! (`device::HANDLE_WORKSPACE_BYTES`) to its counter, checks again, grants
 //! the step that claimed it what a gpu's cap then leaves
-//! ([`Budget::remainder`]), charges a heap slab whose first rows a device
-//! holds the rest of it by those grants ([`Budget::heap_past`]), and
+//! ([`Budget::remainder`], [`Budget::claim`]), charges a heap slab whose
+//! first rows a device holds the rest of it by those grants
+//! ([`Budget::heap_past`]), and a [`Resident::Direct`] heap buffer its
+//! elements outside the ranges the step's claims make resident
+//! ([`Budget::heap_resident`]), and
 //! either refuses the whole plan with the table or allocates the slabs,
 //! the workspaces, the remainders and those heap slabs.
 //!
@@ -66,7 +69,7 @@ mod tenant;
 mod tests;
 mod width;
 
-pub use buffers::{DeviceBuf, HeapBuf, PinnedBuf, Plain};
+pub use buffers::{Claim, DeviceBuf, HeapBuf, HeapResident, PinnedBuf, Plain, Resident};
 pub(crate) use host::host_available;
 pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span, staging, triangle_len};
 pub(crate) use ledger::locked;
