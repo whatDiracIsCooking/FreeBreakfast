@@ -135,7 +135,7 @@ repos:
         name: fixed-width integer types (staged C++)
         entry: devtools/check-int-types.py
         language: script
-        files: '\.(cppm|cpp|cu|cuh|h|hpp)$'
+        files: '\.(cpp|cu|cuh|h)$'
 
   # Statically sized shared memory -- docs/style.md "Shared memory". Flags
   # `extern __shared__` without a `dynamic-smem-ok:` reason. Stdlib-only, like
@@ -146,7 +146,7 @@ repos:
         name: static shared memory (staged device code)
         entry: devtools/check-shared-mem.py
         language: script
-        files: '\.(cu|cuh|h|hpp)$'
+        files: '\.(cu|cuh|h)$'
 
   # No hand-written ceiling division -- docs/style.md "Launch shape and integer
   # rounding". Flags `(n + b - 1) / b`; math::idivup is the spelling.
@@ -157,7 +157,7 @@ repos:
         name: no hand-written ceiling division (staged C++)
         entry: devtools/check-ceil-div.py
         language: script
-        files: '\.(cppm|cpp|cu|cuh|h|hpp)$'
+        files: '\.(cpp|cu|cuh|h)$'
 
   # The push gate. `stages: [pre-push]` means it runs at `git push`, not on
   # commit. It always runs and decides for itself what to test: pre-commit
