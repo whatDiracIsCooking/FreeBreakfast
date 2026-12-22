@@ -206,11 +206,11 @@ impl EriManager {
     /// 3. **The scatter.** The batch comes down on the ring stream behind
     ///    the gemms, already in the slab's order at the batch's rows, and
     ///    the host copies each orbital pair's run of rows into its place.
-    ///    The GPUs' rows of the slab are disjoint: every column of it is
-    ///    cut at the shares' ends by `split_at_mut` before the fan-out, so
-    ///    each GPU writes its own slices and no pointer is shared. The cut
-    ///    is a slice an orbital pair a GPU, held in one small `Vec` a left
-    ///    orbital.
+    ///    One GPU writes the slab itself. On several the GPUs' rows of the
+    ///    slab are disjoint: every column of it is cut at the shares' ends
+    ///    by `split_at_mut` before the fan-out, so each GPU writes its own
+    ///    slices and no pointer is shared; the cut is a slice an orbital
+    ///    pair a GPU, a GPU's in one `Vec`.
     ///
     /// **Resident rows.** A batch's rows are the same doubles on its GPU
     /// whether they lay there or went up, and a row's block is that row's
@@ -317,24 +317,24 @@ impl EriManager {
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
         let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
-        // Each GPU's rows of the slab: every orbital pair's column cut at
-        // the shares' ends, a left orbital's cuts in one `Vec`, so each
-        // GPU scatters into its own slices.
-        let mut cuts: Vec<Vec<Vec<&mut [f64]>>> = (0..n_gpus).map(|_| Vec::new()).collect();
-        for of_left in slab.chunks_mut(q * n_right) {
-            let mut of_gpu: Vec<Vec<&mut [f64]>> = (0..n_gpus).map(|_| Vec::new()).collect();
-            for column in of_left.chunks_mut(q) {
-                let mut rest = column;
-                for (mine, share) in of_gpu.iter_mut().zip(&shares) {
-                    let (here, after) = rest.split_at_mut(share.len());
-                    mine.push(here);
-                    rest = after;
-                }
+        // Each GPU's rows of the slab: the slab itself on one GPU, else
+        // every orbital pair's column cut at the shares' ends.
+        let cuts: Vec<Rows<'_>> = match n_gpus {
+            1 => std::iter::once(Rows::Whole(slab)).collect(),
+            _ => {
+                let mut columns: Vec<&mut [f64]> = slab.chunks_mut(q).collect();
+                let mut cut = |share: &Range<usize>| -> Vec<&mut [f64]> {
+                    (columns.iter_mut())
+                        .map(|column| {
+                            let (here, after) = std::mem::take(column).split_at_mut(share.len());
+                            *column = after;
+                            here
+                        })
+                        .collect()
+                };
+                shares.iter().map(|share| Rows::Cut(cut(share))).collect()
             }
-            for (cut, mine) in cuts.iter_mut().zip(of_gpu) {
-                cut.push(mine);
-            }
-        }
+        };
 
         let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
             .zip(shares.iter().zip(cuts))
@@ -356,12 +356,20 @@ impl EriManager {
     }
 }
 
+/// One GPU's rows of the slab, an orbital pair's column after another in
+/// the slab's order: the slab itself, its every row, on one GPU; on
+/// several each column's run at the GPU's share.
+enum Rows<'s> {
+    Whole(&'s mut [f64]),
+    Cut(Vec<&'s mut [f64]>),
+}
+
 /// The transform on one GPU, over its `share` of B's rows, the first
 /// `on_card` of them resident on it and the rest read from `b`, the host
 /// copy: batches of `rows_max` rows, each gathered into squares, its
 /// resident rows where they lie and the rest up first, carried into the
 /// blocks by two batched gemms, brought down, and scattered into `cut`,
-/// this GPU's rows of the slab, a left orbital's columns in each `Vec`.
+/// this GPU's rows of the slab.
 /// gpu0 reads the caller's blocks, every other GPU its copies in `l`.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
 #[allow(
@@ -375,7 +383,7 @@ fn gpu_transform(
     gpu: &GpuResources,
     st: &mut GpuState,
     ((left, n_left), (right, n_right)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
-    mut cut: Vec<Vec<&mut [f64]>>,
+    mut cut: Rows<'_>,
 ) -> Status {
     let (n, n_col) = (d.n_ao, d.n_col);
     let (n2, pairs) = (n * n, n_left * n_right);
@@ -506,10 +514,17 @@ fn gpu_transform(
             None => ring_wait!(down)?,
         };
         let at = p0 - share.start;
-        let of_left = block[..rows * pairs].chunks(rows * n_right);
-        for (columns, from) in cut.iter_mut().zip(of_left) {
-            for (column, from) in columns.iter_mut().zip(from.chunks(rows)) {
-                column[at..at + rows].copy_from_slice(from);
+        let from = block[..rows * pairs].chunks(rows);
+        match &mut cut {
+            Rows::Whole(slab) => {
+                for (column, from) in slab.chunks_mut(d.n_aux).zip(from) {
+                    column[at..at + rows].copy_from_slice(from);
+                }
+            }
+            Rows::Cut(columns) => {
+                for (column, from) in columns.iter_mut().zip(from) {
+                    column[at..at + rows].copy_from_slice(from);
+                }
             }
         }
         h_out = Some(block);
