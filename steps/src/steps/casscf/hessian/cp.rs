@@ -1,7 +1,6 @@
 //! `casscf_hessian_response`'s batch of CP columns ([`cp_columns`]) and
 //! its block's J/K pass ([`block_pass_least`]), the step's: they read
-//! `Shared`. The layout they size is `fb_mcscf::df_hessian::cp_layout`
-//! (#3888).
+//! `Shared`. The layout they size is `fb_mcscf::df_hessian::cp_layout`.
 
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_mcscf::df_hessian::cp_layout;

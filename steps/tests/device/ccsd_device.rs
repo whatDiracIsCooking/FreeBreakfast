@@ -7,7 +7,7 @@
 //! `[ccsd] mem_per_gpu` and on two logical GPUs against the widest
 //! one-GPU run; and the amplitudes' round trip. The frozen-core water's
 //! and the ammonium's cases and the refusal at `max_iterations` are
-//! `fb-cc`'s `tests/ccsd_device.rs`, over the iteration itself (#3645). Each case loads its SCF
+//! `fb-cc`'s `tests/ccsd_device.rs`, over the iteration itself. Each case loads its SCF
 //! from the case's committed run directory (`common::loaded`), converged
 //! to 1e-12 Eh and a commutator of 1e-10, and runs the chain to
 //! `mo_store` and `ccsd` with `energy_tolerance` 1e-11 and
@@ -130,7 +130,7 @@ fn water_with_all_electrons_matches_pyscf() {
 
 /// Carbon monoxide in cc-pVTZ, both 1s cores frozen.
 ///
-/// Slow (#4103): `water_with_all_electrons_matches_pyscf` is its fast representative.
+/// Slow: `water_with_all_electrons_matches_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxide_with_its_cores_frozen_matches_pyscf() {
@@ -180,7 +180,7 @@ fn same(what: &str, found: f64, widest: f64) {
 /// grant allows and `B̃_vv` streamed through the residual phase, against
 /// the widest run, every phase in one block and `B̃_vv` resident.
 ///
-/// Slow (#4103): `water_with_all_electrons_matches_pyscf` is its fast representative.
+/// Slow: `water_with_all_electrons_matches_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_least_grant_gives_the_widest_runs_energy() {
@@ -206,7 +206,7 @@ fn the_least_grant_gives_the_widest_runs_energy() {
 /// Water on two logical GPUs of one card against one, at the same
 /// `mem_per_gpu`: the widest's and the least's.
 ///
-/// Slow (#4250, `docs/testing.md`, "Slow cases"): four CCSDs, 1.8 s on the
+/// Slow (`docs/testing.md`, "Slow cases"): four CCSDs, 1.8 s on the
 /// gfx1200; `water_with_all_electrons_matches_pyscf` is its family's
 /// representative.
 #[test]

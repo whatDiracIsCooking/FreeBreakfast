@@ -4,8 +4,8 @@
 //! the first complete pass and after the last. The first pass pays for
 //! what a process keeps once made (the runtime's context, the libraries'
 //! code objects, a static cache), so a later pass that adds to it is a
-//! leak: a buffer an `Output` forgot, a cache that keeps a run's memory
-//! (#1248). Three readings, each against a bar fixed by its source:
+//! leak: a buffer an `Output` forgot, a cache that keeps a run's memory.
+//! Three readings, each against a bar fixed by its source:
 //!
 //! - **The budget's live bytes**, [`live_bytes`], on the host and on every
 //!   device the run used, after the last pass against before the first:

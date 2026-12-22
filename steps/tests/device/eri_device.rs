@@ -446,7 +446,7 @@ fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() 
 /// library allocates behind the budget" of `docs/rules/core.md`), and the
 /// card's free memory moves with every tenant of the card: another
 /// process's allocation in the window failed this case under the gate's
-/// card lock (#2341), and memory the driver freed raised it (#2275). So
+/// card lock, and memory the driver freed raised it. So
 /// there the ledger is the witness. The host cap is written, so the host
 /// line does not move with the machine between the two setups.
 #[test]

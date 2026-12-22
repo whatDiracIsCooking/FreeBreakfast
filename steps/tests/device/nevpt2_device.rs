@@ -6,10 +6,10 @@
 //! basis JSON), each class and the total against the goldens; and the
 //! step's file's round trip over a `[casscf]` (`docs/step_files.md`, "The
 //! round-trip tests"); and one chain run through `[casscf]` at an open
-//! shell (#3710), the water cation's doublet's PC against `fb-mcscf`'s
+//! shell, the water cation's doublet's PC against `fb-mcscf`'s
 //! `nevpt2/h2o_cation_ccpvdz_cas54`. The rest of the numerics, N₂ over its DF-CASSCF,
 //! water's and formaldehyde's SC and PC and their frozen cores, are
-//! `fb-mcscf`'s `nevpt2_device.rs`, over committed orbitals (#3606).
+//! `fb-mcscf`'s `nevpt2_device.rs`, over committed orbitals.
 //!
 //! **The bar, by analysis, one run** (`docs/nevpt2.md`, "The bars"):
 //! **1e-7 hartree** a class and the total. NEVPT2 is linear in the
@@ -140,7 +140,7 @@ fn over_the_casci_sc_is_pyscfs_and_pc_block2s() {
 /// `fb-mcscf`'s open-shell case, the water cation's doublet.
 const OPEN_SHELL_CASE: &str = "h2o_cation_ccpvdz_cas54";
 
-/// An open shell through `[casscf]` (#3710): the water cation's doublet,
+/// An open shell through `[casscf]`: the water cation's doublet,
 /// the run's own DF-ROHF to the frontier CAS(5,4)'s DF-CASSCF at
 /// `conv_tol_grad = 1e-9` (`fb-mcscf`'s `nevpt2_device.rs`' bar
 /// analysis) and `[nevpt2]` at its defaults, the state-specific PC, every
@@ -151,7 +151,7 @@ const OPEN_SHELL_CASE: &str = "h2o_cation_ccpvdz_cas54";
 // FULL CHAIN: the open shell's ROHF and CASSCF are this one push case's;
 // a run directory's guard would set up and iterate them again, costing the
 // push gate about what the load saves.
-/// Slow (#4103): `fb-mcscf`'s `the_doublets_sc_and_pc_are_pyscfs_and_block2s` is its fast representative.
+/// Slow: `fb-mcscf`'s `the_doublets_sc_and_pc_are_pyscfs_and_block2s` is its fast representative.
 fn an_open_shells_pc_over_the_casscf_is_block2s() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

@@ -1,6 +1,6 @@
 //! The `ccsd_density` step's body (`docs/ccsd_gradient.md`, "The dressed
 //! densities", "The generalized Fock matrix and the invariance", "The
-//! Z-vector"): `fb_cc::ccsd::density::densities` and `finish` (#3678)
+//! Z-vector"): `fb_cc::ccsd::density::densities` and `finish`
 //! over the step's guards, rings and lease, and the energy identity; and
 //! `ccsd_density.json`'s record and its read.
 

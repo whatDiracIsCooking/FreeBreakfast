@@ -44,7 +44,7 @@
 //!   tolerance, the field block the sum of its five terms and the dipole
 //!   derivative against `casscf_dipole_derivative.json`'s
 //!   `h2o_631g_sa3_mixed`. Every average's roots, this one's among them
-//!   since its case carries z (#3894), are `fb-mcscf`'s
+//!   since its case carries z, are `fb-mcscf`'s
 //!   `casscf_hessian_roots_device`, composed from the three steps' crate
 //!   functions at the fixture's orbitals, roots and z.
 //! - **The dipole derivative of one root** (`docs/casscf_hessian.md`,
@@ -306,7 +306,7 @@ fn gap(a: &[f64], b: &[f64]) -> f64 {
 
 /// Both checks of the module's list, over two runs.
 ///
-/// Slow (#4103): `the_stretched_waters_hessian_matches_the_fixture` is its fast representative.
+/// Slow: `the_stretched_waters_hessian_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width() {
@@ -1058,7 +1058,7 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
 /// (0.4, 0.4, 0.2)'s root 0 through the steps: the state-averaged
 /// Hessian's one chain run, `casscf_response` planned beside the three
 /// Hessian steps (the module's list). Every root's numbers are
-/// `fb-mcscf`'s `casscf_hessian_roots_device` (#3894).
+/// `fb-mcscf`'s `casscf_hessian_roots_device`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_partly_equal_averages_total_matches_the_fixture() {

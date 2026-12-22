@@ -58,7 +58,7 @@
 //! Beside them, what the run writes holds the frequencies of every
 //! internal mode, `3 n_atom − 6`, whatever the gradient (here not
 //! stationary); and where fb-scf's `tests/data/dipole_derivative.json`
-//! (#4398) has the case, the dipole derivative within 1e-8 e of PySCF's
+//! has the case, the dipole derivative within 1e-8 e of PySCF's
 //! and **the static polarizability within [`polarizability_bar`]** of its
 //! dense solve of the same CPHF (`docs/hessian.md`, "Intensities").
 //!
@@ -178,8 +178,7 @@ const DIPOLE_BAR: f64 = 1e-8;
 /// The bar on each IR intensity against PySCF's, km/mol.
 const INTENSITY_BAR: f64 = 1e-2;
 
-/// The case `name` of fb-scf's `tests/data/dipole_derivative.json`, its
-/// home since its quadrupole and octupole case moved there (#4398).
+/// The case `name` of fb-scf's `tests/data/dipole_derivative.json`.
 fn dipole_case(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../scf/gpu/tests/data/dipole_derivative.json");
@@ -471,7 +470,7 @@ fn the_skew_water_in_cc_pvdz_matches_pyscf() {
 /// The skew formaldehyde in cc-pVDZ / cc-pVDZ-JKFIT: two heavy atoms,
 /// twelve coordinates.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `the_skew_water_in_cc_pvdz_matches_pyscf` is its family's
 /// representative.
 #[test]
@@ -920,7 +919,7 @@ fn waters_frequencies_at_its_minimum_match_pyscfs() {
 /// the terms a derivative J/K element sums.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `the_skew_water_in_cc_pvdz_matches_pyscf` is its representative (#4103).
+/// `the_skew_water_in_cc_pvdz_matches_pyscf` is its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_hessian_and_u_sums_to_zero_over_the_atoms() {
@@ -1100,7 +1099,7 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
 }
 
 /// **The quadrupole's and the octupole's derivatives at the CPHF's
-/// default against a tight solve** (#2699, `docs/hessian.md`,
+/// default against a tight solve** (`docs/hessian.md`,
 /// "Intensities", "The bars"): the skew water's, `[scf.response]
 /// moment_derivatives = 3`, its SCF loaded, at the default `[scf.response]
 /// tolerance` against the same at [`common::TIGHT_CPHF`], one run each.
@@ -1108,7 +1107,7 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
 /// stationary form as the dipole's are, so the bar is the dipole's of
 /// `fb-scf`'s
 /// `the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`
-/// (`scf/gpu/tests/cphf_device.rs`, #3807) at each order's own residuals
+/// (`scf/gpu/tests/cphf_device.rs`) at each order's own residuals
 /// and moment integrals:
 ///
 /// - **the solves' error**, `4 (‖r_Z^e‖ ‖r^x‖ + the tight run's) /
@@ -1120,10 +1119,10 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
 ///   √(n_vir n_occ) ε ‖M_e,vo‖ ‖U‖`, twice.
 ///
 /// The host terms take no U and the same loaded D. U read at first order,
-/// as before #2699, would miss by `4 ‖M_e,vo‖ ‖r^x‖ / λ_min`, about 7e-5
+/// would miss by `4 ‖M_e,vo‖ ‖r^x‖ / λ_min`, about 7e-5
 /// e bohr² for the octupole here, orders over this bar.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250): two runs,
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): two runs,
 /// a tight solve beside the default; `fb-scf`'s
 /// `the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative`,
 /// the same two solves' dipole order, is its family's representative.
@@ -1179,7 +1178,7 @@ const TRANSLATION_BAR: f64 = 1e-9;
 /// column's true residual: the rounding of the carries.
 const CARRY_BAR: f64 = 1e-10;
 
-/// **The first-order Fock matrix kept** (#2797, `docs/hessian.md`, "What
+/// **The first-order Fock matrix kept** (`docs/hessian.md`, "What
 /// it holds"): the skew water, its SCF loaded and the CPHF at
 /// [`common::TIGHT_CPHF`], the response's chain with the first-order
 /// stacks asked of it by hand as the cubic asks them, one run.

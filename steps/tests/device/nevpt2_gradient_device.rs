@@ -6,7 +6,7 @@
 //! directory; and the step's files' round trip
 //! (`docs/step_files.md`, "The round-trip tests"). The gradients against
 //! the Richardson values, the water's, formaldehyde's and the frozen-core
-//! water's, are `fb-mcscf`'s `nevpt2_gradient_device` (#3663, #3792).
+//! water's, are `fb-mcscf`'s `nevpt2_gradient_device`.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):
@@ -116,7 +116,7 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, its first run writing what the second reads.
-/// Slow (#4103): `the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s` is its fast representative.
+/// Slow: `the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s` is its fast representative.
 fn nevpt2_response_files_round_trip() {
     if common::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

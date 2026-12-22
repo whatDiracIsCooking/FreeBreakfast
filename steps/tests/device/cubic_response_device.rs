@@ -130,7 +130,7 @@ fn least_calls(plan: &Plan<MainBus>) -> u64 {
 /// E0 against the reference implementation; both groups at the least
 /// widths against the widest; the manager's lock.
 ///
-/// Slow (#4103): `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is its fast representative.
+/// Slow: `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_waters_response_groups_match_the_reference_and_their_widths() {

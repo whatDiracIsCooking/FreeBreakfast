@@ -6,7 +6,7 @@
 //! PC-QD-NEVPT2 over a polished DF SA-CASSCF, cc-pVDZ-JKFIT and the
 //! tree's basis JSON). The rest, the skew formaldehyde's at fixed and
 //! dynamic weights and its frozen core, are `fb-mcscf`'s
-//! `nevpt2_qd_device.rs`, over committed orbitals (#3606).
+//! `nevpt2_qd_device.rs`, over committed orbitals.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2.md`, "The bars"):
 //! - **The QD energies at 1e-7 hartree**: each is H_eff's eigenvalue, and

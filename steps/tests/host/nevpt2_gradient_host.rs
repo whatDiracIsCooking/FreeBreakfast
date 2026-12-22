@@ -7,23 +7,23 @@
 //!   energy step nor `casscf_response`, at either contraction, every
 //!   electron and with `frozen_core = true`, and budgets dry; `[eri] mem_per_gpu` under the widened pass's least is refused,
 //!   naming the key, where the CASSCF's own gradient fits.
-//! - A QD state's (#3330): water's SA2 with `quasi_degenerate` and
+//! - A QD state's: water's SA2 with `quasi_degenerate` and
 //!   `[gradient] root = 1` plans the same steps and budgets dry, at either
 //!   contraction and with the core frozen.
 //! - Refused at setup, each `InvalidConfig` naming its key: a `[casci]`
 //!   reference; without `quasi_degenerate` a `[casscf]` of two roots and
 //!   `[gradient] root` other than 0; with it one root, and a `[gradient]
 //!   root` past the roots.
-//! - A doublet's (#3335): the water cation's CAS(3,4), one root and a QD
+//! - A doublet's: the water cation's CAS(3,4), one root and a QD
 //!   state of its SA2, plans the same steps and budgets dry, either
 //!   contraction.
-//! - The QD coupling's (#3334): water's SA2 with `quasi_degenerate` and
+//! - The QD coupling's: water's SA2 with `quasi_degenerate` and
 //!   `[nac] states = [0, 1]` plans `nevpt2_response`, the CASSCF's `df_gradient`
 //!   and `nac`, `Nac<Nevpt2>`, not `nevpt2`, `casscf_response` or `Nac<Casscf>`, and
 //!   budgets dry, either contraction and `pieces`, at fixed and dynamic
-//!   weights (#3336), and a doublet's, the water cation's CAS(3,4), the
-//!   same (#3337); refused, `InvalidConfig` naming the key, with
-//!   `frozen_core`, `[nac] pieces` under `[casscf]` alone, and (#3723) over a
+//!   weights, and a doublet's, the water cation's CAS(3,4), the
+//!   same; refused, `InvalidConfig` naming the key, with
+//!   `frozen_core`, `[nac] pieces` under `[casscf]` alone, and over a
 //!   `[casci]`, without `quasi_degenerate`, over one root, `[nac] states`
 //!   missing, equal or past the QD states, and beside `[gradient]`.
 
@@ -128,14 +128,14 @@ fn a_qd_states_gradient_plans_nevpt2_response_and_the_derivative_pass() {
     }
 }
 
-/// The QD-NEVPT2 coupling (#3334): `[nac]` beside `[nevpt2]
+/// The QD-NEVPT2 coupling: `[nac]` beside `[nevpt2]
 /// quasi_degenerate` over water's SA2 plans `nevpt2_response`,
 /// the CASSCF's `df_gradient` and `nac` after `casscf`, `Nac<Nevpt2>`, and
 /// neither `nevpt2`, `casscf_response` nor `Nac<Casscf>`, and budgets dry, at either
 /// contraction and either `[nac] pieces`, and with `[casscf]
-/// dynamic_weights_beta` (#3336); and so does a doublet's (#3337), the
+/// dynamic_weights_beta`; and so does a doublet's, the
 /// water cation's CAS(3,4) from its ROHF. With `[gradient] root = 1`
-/// beside it (#4144) one plan holds both, `gradient` and `nac` over the one
+/// beside it one plan holds both, `gradient` and `nac` over the one
 /// `nevpt2_response`, its `df_gradient` the state's pass and then the
 /// coupling's, one or three.
 #[test]
@@ -272,7 +272,7 @@ fn each_refusal_names_its_key() {
     }
 }
 
-/// A doublet's gradient (#3335), the water cation's CAS(3,4) from its
+/// A doublet's gradient, the water cation's CAS(3,4) from its
 /// ROHF: one root's and a QD state's of the SA2 plan `nevpt2_response`,
 /// the CASSCF's `df_gradient` and `gradient` after `casscf`, and neither
 /// `nevpt2` nor `casscf_response`, and budget dry, at either contraction.

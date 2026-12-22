@@ -152,7 +152,7 @@ fn waters_loaded_one_electron_cubic_gives_the_same_cubic() {
 /// Water's fit parts written, then loaded: the six files each the part's
 /// bytes, the loaded `Output` bitwise, the cubic after it at its bar.
 ///
-/// Slow (#4103): `waters_cubic_round_trips_through_its_files` is its fast representative.
+/// Slow: `waters_cubic_round_trips_through_its_files` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_df_cubic_gives_the_same_cubic() {
@@ -319,7 +319,7 @@ fn waters_cubic_round_trips_through_its_files() {
 /// load beside `[cubic] terms` refused at a dry setup. No load reads the
 /// groups, so this is their whole test.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250): the chain
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain
 /// again with `[cubic] terms`;
 /// `waters_cubic_round_trips_through_its_files`, the cubic's files written
 /// and read back, is its family's representative.

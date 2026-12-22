@@ -17,7 +17,7 @@
 //! shell's adds C, which the SCF starts from instead, as a replay starts
 //! from its own: the spinless D's even split loses the open shell, and the
 //! water cation reseeded from its own orbitals took 12 builds through it,
-//! 2 from C (#2264). Setup refuses it with no `input`, and with
+//! 2 from C. Setup refuses it with no `input`, and with
 //! `orbitals.npy` missing or not square.
 //!
 //! Its file is `guess.npy`, D square, `n_ao × n_ao` float64

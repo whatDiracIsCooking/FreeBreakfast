@@ -277,7 +277,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
     }
 
     /// The calls and products of the struct's doc,
-    /// `fb_mp2::hessian::response_part` (#3828), then the terms' sums.
+    /// `fb_mp2::hessian::response_part`, then the terms' sums.
     ///
     /// # Errors
     /// The manager's, a gemm's, a trsm's or a copy's failure.

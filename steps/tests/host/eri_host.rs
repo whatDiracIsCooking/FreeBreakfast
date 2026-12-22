@@ -618,8 +618,8 @@ fn a_limit_under_the_three_center_derivatives_least_is_refused_by_eri() {
 /// terms' `EriManager::hessian_least` at a column a side among them) is
 /// refused, `Unsupported` naming the key and its value, and the least
 /// itself is accepted: the fold holds every call the plan makes.
-/// Since the derivative J/K at P's least is a block of one column a factor
-/// (#2746), the largest is `hessian_response`'s batch of one atom, whose
+/// Since the derivative J/K at P's least is a block of one column a factor,
+/// the largest is `hessian_response`'s batch of one atom, whose
 /// own budget refuses the byte under before `eri`'s does.
 #[test]
 fn a_limit_under_the_mp2_hessians_least_is_refused() {

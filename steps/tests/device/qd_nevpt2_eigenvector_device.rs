@@ -4,7 +4,7 @@
 //! `nevpt2_hessian` and `nevpt2_hessian_response`, which read it, on
 //! **`h2co_skew_ccpvdz_sa3`** (`fb-mcscf`'s carried case), SC, its every
 //! coupling h_PQ against `qd_nevpt2_nac/coupling/`'s Richardson values of
-//! `sc_h` over all 12 Cartesian components (#3309's carried goldens, the
+//! `sc_h` over all 12 Cartesian components (the carried goldens, the
 //! data README's "`qd_nevpt2_nac/`"), and the step's files read back.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
@@ -25,7 +25,8 @@
 //! - **The files round-trip**: a run that loads the step's files from the
 //!   first run's directory holds the same doubles.
 //!
-//! Term (ii) itself is held to displaced-geometry H_eff by #4039; its
+//! Term (ii) itself is held to displaced-geometry H_eff by
+//! `qd_nevpt2_term_p_device.rs`; its
 //! closed forms are `fb_mcscf::nevpt2::hessian::eigenvector_response`'s.
 
 #![allow(
@@ -114,7 +115,7 @@ fn doubles(value: &serde_json::Value) -> Vec<f64> {
 /// Every pair's h_PQ of QD state 0's eigenvector response on
 /// `h2co_skew_ccpvdz_sa3` at SC against the carried differences, and the
 /// step's files read back. A slow case: each run plans the state's
-/// `nevpt2_hessian_response` too (#4123), whose CP solve and QD product
+/// `nevpt2_hessian_response` too, whose CP solve and QD product
 /// take each run from about 3 s to about 80 s on the gfx1200 in debug.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

@@ -4,9 +4,9 @@
 //! `fb-integrals`' `tests/device/df_gradient_device.rs`; these are what the step
 //! does with it.
 //!
-//! - **From the MO store** (#2583). Water's `[scf]` with `[hessian]`,
+//! - **From the MO store**. Water's `[scf]` with `[hessian]`,
 //!   whose plan builds the store: `df_gradient`'s rows hold no `pass one`.
-//! - **Its stages** (#2580). `[scf]` with `[gradient]` on water through
+//! - **Its stages**. `[scf]` with `[gradient]` on water through
 //!   the steps, under `sync_stages`: `df_gradient`'s times hold the pass's
 //!   `pass one`, `fit` and `pass two` and, under each on the GPU's thread,
 //!   its stages (`docs/gradient.md`, "What the landed pass measures").

@@ -7,7 +7,7 @@
 //! `response_residuals`, each root's Z-vector's true residual; the
 //! multipliers Z (`nevpt2_z_orbital.npy`, over the packed pairs), z
 //! (`nevpt2_z_ci.npy`, every root's full layout, root r's from `r dim`)
-//! and z^c (`nevpt2_inactive.npy`, `n_mo × n_mo`); and the extra MO adjoint #3530's
+//! and z^c (`nevpt2_inactive.npy`, `n_mo × n_mo`); and the extra MO adjoint the
 //! derivative pass reads, h̄ (`nevpt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`nevpt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`nevpt2_adjoint_x.npy`, `n_mo × n_mo`).

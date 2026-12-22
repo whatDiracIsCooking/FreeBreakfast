@@ -19,7 +19,7 @@
 //! - **The amplitudes' part against the dense script's
 //!   (`mp2_hessian_terms.json`) within 1e-9 of its largest element**, the
 //!   page's bar on each part (the fit's solves at the JKFIT set's
-//!   conditioning), which holds #2631's 1e-7 hartree/bohr² (the two CPHF
+//!   conditioning), which holds 1e-7 hartree/bohr² (the two CPHF
 //!   tolerances through the right-hand sides, the part being first order
 //!   in U) a hundredfold on a part of 0.32: both analytic over one fit.
 //! - **One atom a batch at the narrowest buffers, and two logical GPUs,
@@ -159,7 +159,7 @@ fn add_block(
 /// the central difference's, and the amplitudes' part within
 /// [`PART_BAR`] of the dense script's largest element.
 ///
-/// Slow (#4103): `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
+/// Slow: `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_first_order_density_and_amplitudes_part_match_the_references() {
@@ -238,7 +238,7 @@ fn waters_first_order_density_and_amplitudes_part_match_the_references() {
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): the chain three times;
 /// `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
-/// total over every part, is its family's representative (#4103).
+/// total over every part, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_atom_a_batch_and_two_gpus_give_the_plain_amplitudes_part() {

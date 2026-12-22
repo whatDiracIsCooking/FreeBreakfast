@@ -196,7 +196,7 @@ fn the_batch_is_the_one_of_the_fewest_tasks_not_the_widest() {
 /// orbitals and the virtuals) among them, and over setup's: `Unsupported`
 /// naming the key and its value, before the manager is made. The largest
 /// call is `hessian_response`'s batch of one atom since the derivative J/K
-/// at P's least is a block of one column a factor (#2746), so that step's
+/// at P's least is a block of one column a factor, so that step's
 /// own budget refuses it before `eri`'s fold does.
 #[test]
 fn an_eri_limit_under_the_plans_least_is_refused() {

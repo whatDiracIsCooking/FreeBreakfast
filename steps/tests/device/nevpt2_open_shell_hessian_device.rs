@@ -1,10 +1,10 @@
 //! A doublet's NEVPT2 Hessian through the steps on a card (tier 4,
-//! `docs/nevpt2_hessian.md`, "Open shells", "The bars"; #3372), on
+//! `docs/nevpt2_hessian.md`, "Open shells", "The bars"), on
 //! **`h2o_skew_cation_sto3g`**: the skew water cation, CAS(5,4) at
 //! N_α = 3, N_β = 2, STO-3G / cc-pVDZ-JKFIT, `[hessian]` beside `[nevpt2]`,
 //! the CASSCF converged from its ROHF as the reference's was.
 //!
-//! **The reference** is #4157's, committed and never recomputed:
+//! **The reference** is committed and never recomputed:
 //! `fb-mcscf`'s `tests/data/nevpt2_hessian_open_shell/h2o_skew_cation_sto3g.json`,
 //! fourth-order central differences of this tree's analytic open-shell
 //! gradient at h, h/2 and h/4, each element with the ladder's error
@@ -227,7 +227,7 @@ fn the_state_matches(variant: &str, scheme: &str, state: usize) {
 
 /// The module's doc: the one-root SC Hessian, every element.
 ///
-/// Slow (#3372): `nevpt2_hessian_device.rs`'
+/// Slow: `nevpt2_hessian_device.rs`'
 /// `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
 /// is its fast representative.
 #[test]
@@ -244,7 +244,7 @@ fn the_doublets_sc_hessian_matches_the_differences() {
 /// The module's doc: the one-root PC Hessian, every element, the lift not
 /// refused on the spin-null modes.
 ///
-/// Slow (#3372): `nevpt2_hessian_device.rs`'
+/// Slow: `nevpt2_hessian_device.rs`'
 /// `the_pc_hessian_of_cs_ammonia_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -259,7 +259,7 @@ fn the_doublets_pc_hessian_matches_the_differences() {
 
 /// The module's doc: each SC-QD state's H·v along the six directions.
 ///
-/// Slow (#3372): `nevpt2_hessian_device.rs`'
+/// Slow: `nevpt2_hessian_device.rs`'
 /// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -276,7 +276,7 @@ fn the_doublets_sc_qd_states_match_the_differences() {
 
 /// The module's doc: each PC-QD state's H·v along the six directions.
 ///
-/// Slow (#3372): `nevpt2_hessian_device.rs`'
+/// Slow: `nevpt2_hessian_device.rs`'
 /// `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

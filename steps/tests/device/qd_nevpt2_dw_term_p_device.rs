@@ -1,8 +1,8 @@
 //! A QD state's term (ii), term_P, at dynamic weights against a
 //! displaced-geometry difference of H_eff (tier 4, `docs/nevpt2_hessian.md`,
 //! "Dynamic weights", "The bars"), on **`h2co_skew_ccpvdz_sa3_dw`**:
-//! `h2co_skew_ccpvdz_sa3` at `[casscf] dynamic_weights_beta = 3` (#3310's
-//! case), SC, QD state 0 (#4230).
+//! `h2co_skew_ccpvdz_sa3` at `[casscf] dynamic_weights_beta = 3`,
+//! SC, QD state 0.
 //!
 //! **What is differenced** is `qd_nevpt2_term_p_device.rs`'s f(t) =
 //! λ_P(H_eff(R + t v)) − R_Pᵀ D H_eff(R + t v) D R_P at the centre's R_P,
@@ -33,7 +33,7 @@
 //!   1e-8 hartree, each run converged to about 1e-10.
 //!
 //! **The plan.** `[hessian]` at dynamic weights beside `[nevpt2]
-//! quasi_degenerate` is budgeted under SC (#4158) and PC (#3371), and the
+//! quasi_degenerate` is budgeted under SC and PC, and the
 //! case holds both on a dry budget first, in the gate. The check then plans the chain to `nevpt2_eigenvector_response`
 //! alone by hand ([`to_term_ii`]), its term (ii) the subject.
 //!
@@ -115,7 +115,7 @@ fn to_term_ii(config: Config) -> Plan<MainBus> {
 /// budget; then term_P of QD state [`STATE`] at β = [`BETA`] along the
 /// direction against the committed five-point difference of E_P − 𝓔[W]
 /// at fixed W, after the guard on H_eff's eigenvalues.
-/// Slow (#4230): past the dry budgets, one cc-pVDZ chain to the step at
+/// Slow: past the dry budgets, one cc-pVDZ chain to the step at
 /// dynamic weights (`docs/testing.md`, "Slow cases");
 /// `nevpt2_hessian_device.rs`'s
 /// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast

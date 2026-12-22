@@ -236,7 +236,7 @@ fn water_in_cc_pvdz_matches_pyscf() {
 /// derivative leaves out the Gaussian's own shift, `2a (x − P_x)`, so it
 /// dominates only at large `μ R²`.
 ///
-/// Slow (#4103): `water_in_cc_pvdz_matches_pyscf` is its fast representative.
+/// Slow: `water_in_cc_pvdz_matches_pyscf` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_gradient() {
@@ -282,9 +282,9 @@ fn the_default_screen_keeps_the_gradient() {
 /// 1e-10) through the tight run's U; the energy tolerance, 1e-10 between
 /// builds, binds the orbitals less than the commutator does.
 ///
-/// Slow (#4250, `docs/testing.md`, "Slow cases"): two dimer runs and a
+/// Slow (`docs/testing.md`, "Slow cases"): two dimer runs and a
 /// Hessian, 1.7 s on the gfx1200; `water_in_cc_pvdz_matches_pyscf` is its
-/// family's representative (#4103).
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_scf_tolerances_keep_the_gradient() {

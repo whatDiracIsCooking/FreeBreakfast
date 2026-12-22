@@ -8,7 +8,7 @@
 //!
 //! The call's own numbers are `fb-integrals`' (`EriManager::rhf_cubic_fit`,
 //! `tests/device/rhf_cubic_fit_device.rs`): its fit part against the
-//! Hessian's difference along one coordinate (#3818).
+//! Hessian's difference along one coordinate.
 //!
 //! Beside them, the step's placement (`docs/cubic.md`, "Steps"): the
 //! manager's lock. NaN-filled, under the allocation record (`tests/common`).
@@ -211,7 +211,7 @@ const FIRST_ORDER_BAR: f64 = 1e-8;
 ///   their CPHF residuals over M's smallest eigenvalue (the step's at
 ///   `common::TIGHT_CPHF`, 1e-10), both orbitals by their SCF's stopping
 ///   commutator, 1e-10; at O(1) contractions, `1e-8` of the largest
-///   element (#2804's acceptance). A residual of 1e-10 on every column
+///   element. A residual of 1e-10 on every column
 ///   moves the reference's terms by 7e-11, measured.
 /// - **Rounding through the fit**: the terms are products such as
 ///   `d^yᵀ M^x d^c`, each first-order fit `M⁻¹ (·)`, so each float64
@@ -221,7 +221,7 @@ const FIRST_ORDER_BAR: f64 = 1e-8;
 ///   Cholesky solves; the step's solves through L are of the same
 ///   conditioning, so its rounding is counted as the same again.
 ///
-/// #2804's first bar, 1e-8 of the largest element, counted the first term
+/// A bar of 1e-8 of the largest element counts the first term
 /// alone: the step is about 1e-8 off the reference, the size of the
 /// reference's own rounding. A dropped or
 /// mis-signed term moves an element by O(1e-2).
@@ -238,13 +238,13 @@ const FIRST_ORDER_BAR: f64 = 1e-8;
 /// terms carry that rounding through the fit's `M⁻¹`, `ε κ(M)` of their
 /// scale, `κ(M) = κ(L)²`, so every group, Coulomb's and exchange's, is
 /// held to the widest within twice that, `2 ε κ(L)²` of its largest
-/// element: 1.1e-9 here. #2826 asked for 1e-10, which is no bound: one
+/// element: 1.1e-9 here. 1e-10 is no bound: one
 /// run measured 2.3e-10 of E1's Coulomb part and another 2.8e-11.
 ///
-/// Slow (#4250, `docs/testing.md`, "Slow cases"): several runs of the
+/// Slow (`docs/testing.md`, "Slow cases"): several runs of the
 /// chain at bisected widths, 4.9 s on the gfx1200;
 /// `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is
-/// its family's representative (#4103).
+/// its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_waters_e1_fit_terms_match_the_reference() {

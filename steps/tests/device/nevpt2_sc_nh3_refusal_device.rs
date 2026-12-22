@@ -1,5 +1,5 @@
 //! SC-NEVPT2's refusal of `nh3_cs_sto3g`'s A″ × A″ off-diagonal block
-//! through the steps (tier 4, #4049; `docs/nevpt2_hessian.md`, "SC", "The
+//! through the steps (tier 4; `docs/nevpt2_hessian.md`, "SC", "The
 //! bars"): `[hessian]` beside `[nevpt2]` from the config on
 //! `tests/data/nevpt2_hessian/nh3_cs_sto3g.toml` (Cs ammonia, CAS(2,2)
 //! over `[3, 5]`, STO-3G / cc-pVDZ-JKFIT), in the golden's
@@ -9,9 +9,9 @@
 //! `ScSymmetricRefusalNamesTheAPrimePrimeBlock`.
 //!
 //! Its `[hessian] coordinates` key holds all twelve rows
-//! (`docs/nevpt2_hessian.md`, "Config"), so the run meets #3987's
+//! (`docs/nevpt2_hessian.md`, "Config"), so the run meets the
 //! settled refusal (`cpp-final:src/hessian/README.md`'s
-//! `RefusesTheSymmetricFixturesKinkBlock`, #816's amended acceptance): at
+//! `RefusesTheSymmetricFixturesKinkBlock`): at
 //! the symmetric geometry the A″ coordinates populate empty perturbers,
 //! whose energy along a pair of them is a second derivative along every
 //! line but no bilinear form, so the call is `Numerical` and returns no

@@ -188,8 +188,8 @@ fn benzene_triangle(explicit: Option<bool>, cap_mib: Option<u64>) -> Result<(u64
     ))
 }
 
-/// The check of `docs/rules/scf.md`'s row of the unset key's refusal
-/// (#3586): setup turns an unset `explicit_orbital_hessian` on where the
+/// The check of `docs/rules/scf.md`'s row of the unset key's refusal:
+/// setup turns an unset `explicit_orbital_hessian` on where the
 /// triangle and the MO store fit the whole host cap, before the plan's
 /// other host charges exist, so at a cap in the band between the two and
 /// the two with the rest of the plan, benzene's Hessian with

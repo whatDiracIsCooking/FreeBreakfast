@@ -114,7 +114,7 @@ pub struct AtDefaults {
 /// (its gradient the same step's) and a gradient otherwise: run once a
 /// test binary for each set of arguments and shared by the cases that ask
 /// for it, so a binary whose cases compare against the same run pays for
-/// it once (#2830).
+/// it once.
 pub fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> &'static AtDefaults {
     type Runs = Vec<((Option<u64>, bool, bool), &'static AtDefaults)>;
     static RUNS: std::sync::Mutex<Runs> = std::sync::Mutex::new(Vec::new());

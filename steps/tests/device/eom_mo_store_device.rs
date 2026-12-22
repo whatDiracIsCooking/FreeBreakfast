@@ -1,5 +1,5 @@
-//! The staleness guard of `fb-cc`'s committed EOM fixture (tier 4,
-//! #3607): the MO store the chain builds at `fb-cc`'s
+//! The staleness guard of `fb-cc`'s committed EOM fixture (tier 4):
+//! the MO store the chain builds at `fb-cc`'s
 //! `tests/data/eom_ccsd_terms.json`'s frozen-core water orbitals, against
 //! the blocks `eom_mo_store_reference.py` committed beside it, which
 //! `fb-cc`'s EOM phase tests read in place of a chain.

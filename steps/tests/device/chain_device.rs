@@ -88,7 +88,7 @@ fn against_the_record((xyz, recorded, pyscf): (&str, f64, f64)) {
 /// count is no function of the start: from this same factor on one
 /// A100, the order of the J/K sums alone (the aux batch width, one GPU or
 /// two) gives 50, 51, 53 and 54 iterations, each at the same energy to
-/// 1e-13, around the 51 it took from D (#1987).
+/// 1e-13, around the 51 it took from D.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_first_pass_is_the_guesss_factor() {
@@ -350,7 +350,7 @@ fn several_gpus_give_benzenes_energy_on_one() {
 /// every stage, more than the bar. The syncs move no number: each run's
 /// energy is the unmeasured run's at the energy bar.
 ///
-/// Slow (#4103): `waters_energy_matches_the_recorded_one` is its fast representative.
+/// Slow: `waters_energy_matches_the_recorded_one` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sync_stages_times_the_loop_by_stage() {
@@ -916,7 +916,7 @@ fn gdm_converges_to_the_default_loops_energy() {
     }
 }
 
-/// The cases GDM is for, under `"diis+gdm"` from SAD: ethylene at #865's
+/// The cases GDM is for, under `"diis+gdm"` from SAD: ethylene at its
 /// MECI geometry and F2 stretched to 3.0 Å both converge; the turns, J/K
 /// passes and energies are printed (no bar on which F2 solution).
 #[test]
@@ -993,7 +993,7 @@ fn trah_converges_to_the_default_loops_energy() {
     }
 }
 
-/// The cases TRAH is for, under `"trah"` from SAD: ethylene at #865's
+/// The cases TRAH is for, under `"trah"` from SAD: ethylene at its
 /// MECI geometry and F2 stretched to 3.0 Å converge, no accepted step
 /// rises above its reference by more than the pass's rounding (as
 /// `trah_converges_to_the_default_loops_energy`), and the stability check

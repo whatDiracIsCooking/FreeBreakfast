@@ -2,7 +2,7 @@
 //! [`Cut`] at the SCF's fit and `[ccsd]`'s frozen count ([`cut_of`]), and
 //! the context a device cap's refusal names ([`beside_the_grant`]). The
 //! cut's dimensions, its phases and the one layout of each GPU's scratch
-//! are `fb_cc::ccsd::iteration`'s (#3645); `mem_budget` declares that
+//! are `fb_cc::ccsd::iteration`'s; `mem_budget` declares that
 //! layout and the body carves it.
 
 use fb_core::error_handling::{Error, Result};

@@ -11,7 +11,7 @@
 //! `pieces = false` total, H₆, the weighted skew H₂CO, the options, the
 //! dynamically weighted pairs and their β → 0 limit, and the open-shell
 //! doublet, is `fb-mcscf`'s `nevpt2_coupling_device` over the same crate
-//! functions (#3754, #3859).
+//! functions.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars", its row of the coupling's pieces):

@@ -18,7 +18,7 @@
 //!   page's bar on each part, the fit's solves at the JKFIT set's
 //!   conditioning, as `docs/hessian.md`'s explicit terms; the two SCFs'
 //!   densities, converged to a commutator of 1e-10 and 1e-11, move it by
-//!   less. The issue's 1e-7 hartree/bohr² (#2632) is the looser of the
+//!   less. A bar of 1e-7 hartree/bohr² is the looser of the
 //!   two.
 //! - **The narrowest batches and two logical GPUs against the plain run,
 //!   1e-10 of the largest element**: the same arithmetic but for the order
@@ -106,7 +106,7 @@ pub(crate) fn explicit(plan: &Plan<MainBus>) -> Vec<f64> {
 /// rebuilt from its pieces, each within [`REFERENCE_BAR`] of the dense
 /// script's largest element.
 ///
-/// Slow (#4103): `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
+/// Slow: `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_explicit_part_matches_the_dense_script() {
@@ -141,7 +141,7 @@ fn waters_explicit_part_matches_the_dense_script() {
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): the calculation's chain three
 /// times; `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference`, the
-/// total over every part, is its family's representative (#4103).
+/// total over every part, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part() {

@@ -5,7 +5,7 @@
 //! water with every electron (`h2o_ccpvdz`), cc-pVDZ over cc-pVDZ-JKFIT,
 //! the chain run; and the vectors' round trip. Its formaldehyde with the
 //! cores frozen is `fb-cc`'s `tests/eom_device.rs`, the solve over a
-//! committed MO store (#3676). Each case loads its SCF and its CCSD from
+//! committed MO store. Each case loads its SCF and its CCSD from
 //! its committed run directory (`common::loaded`), the CCSD's at the
 //! case's `frozen_core`, its update stopped at 1e-10 as the case's
 //! `amplitude_tolerance` asks, and runs `mo_store` and `eom` at the

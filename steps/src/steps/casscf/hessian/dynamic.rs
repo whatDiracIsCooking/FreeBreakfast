@@ -4,7 +4,7 @@
 //! weights the combination takes ([`weights`]); the fold of each root's
 //! one-hot stacks into the average's and the mix v's, the combination's
 //! E_s^(x) + V_nn^x and W′ term and the mix's RDMs are
-//! `fb_mcscf::df_hessian`'s (`fold_run`, `combine`, `mix_rdms`, #3685).
+//! `fb_mcscf::df_hessian`'s (`fold_run`, `combine`, `mix_rdms`).
 //! Every root's stacks are held where the host cap holds them, and past it
 //! one root's, the walk taking the roots one at a time.
 
@@ -73,7 +73,7 @@ pub(super) fn weights(shared: &Shared) -> Result<Option<DynamicWeights>> {
 /// `Numerical` naming the first root under the floor, its weight and β.
 /// `Unsupported` where two weights agree, by design, naming the pair:
 /// every pair rotates at dynamic weights, and the fixed weights'
-/// eliminated term (#3299) is root I's at e_I, not the mix v's with the W′
+/// eliminated term is root I's at e_I, not the mix v's with the W′
 /// and W″ corrections, for which no derivation exists.
 pub(super) fn refused(weights: &[f64], beta: f64) -> Status {
     if let Some(r) = weights.iter().position(|&w| w < WEIGHT_FLOOR) {

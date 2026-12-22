@@ -101,7 +101,7 @@ const STEPS: [(&str, &[Phase]); 4] = [
 /// holding the stages of the manager's call it makes and their time, and
 /// the phases together no more than the step's `run`.
 ///
-/// Slow (#4103): `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
+/// Slow: `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_hessian_steps_report_their_phases() {

@@ -18,14 +18,13 @@
 //! runs: each file is held to the writer's text of its own run's
 //! columns); each is the writer's (`fb_io::molden::write`) of the localized
 //! orbitals then the SCF's canonical virtuals at occupation 0, its
-//! localized part the bytes of the localized orbitals' file alone (the
-//! file before #3006); the energies, written to 16 significant digits, are
-//! the `Output`'s and the SCF's within `1e-15` relative, the format's
-//! half-unit in the last digit; never read back, it is no file a load
-//! needs. The LIVVOs (`livvo = true`) are the
-//! record's `livvo` object, their coefficients, the virtuals' valence
-//! characters and the LIVVOs' populations among its doubles, so
-//! bitwise too, and `localization_livvo.molden` the same bytes.
+//! localized part the bytes of the localized orbitals' file alone; the
+//! energies, written to 16 significant digits, are the `Output`'s and the
+//! SCF's within `1e-15` relative, the format's half-unit in the last
+//! digit; never read back, it is no file a load needs. The LIVVOs
+//! (`livvo = true`) are the record's `livvo` object, their coefficients,
+//! the virtuals' valence characters and the LIVVOs' populations among its
+//! doubles, so bitwise too, and `localization_livvo.molden` the same bytes.
 
 #![allow(
     clippy::disallowed_macros,

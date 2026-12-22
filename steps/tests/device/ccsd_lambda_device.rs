@@ -1,7 +1,7 @@
 //! `ccsd_lambda` on a card (tier 4, `docs/ccsd_gradient.md`, "The
 //! bars"): the DF-CCSD multipliers of water in cc-pVDZ over cc-pVDZ-JKFIT,
 //! with every electron (the frozen-core water's case is `fb-cc`'s
-//! `tests/lambda_device.rs`, over the iteration itself, #3677), from its committed
+//! `tests/lambda_device.rs`, over the iteration itself), from its committed
 //! run directory (`common::loaded`): the SCF converged to 1e-12 Eh and a
 //! commutator of 1e-10 and the CCSD, its update stopped at 1e-10, tighter
 //! than the cases' `amplitude_tolerance` 1e-9, each loaded (the round

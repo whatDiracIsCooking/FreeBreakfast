@@ -317,7 +317,7 @@ pub(super) fn backwards<'a>(
 /// every pair; PC's at the floor `pc` holds,
 /// [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density`] over every pair,
 /// which walks each state's own Sr, Si and Sir and holds no amplitude
-/// past its batch (#4358).
+/// past its batch.
 ///
 /// # Errors
 /// The walks'.

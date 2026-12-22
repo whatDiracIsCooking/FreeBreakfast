@@ -14,7 +14,7 @@
 //! geometry with `[casscf] start = "input"` from the centre's run, so the
 //! orbitals and the CI follow the reference's.
 //!
-//! **The gauge is fixed on the host, from the values** (#3988): H_eff is
+//! **The gauge is fixed on the host, from the values**: H_eff is
 //! over the CASSCF's roots, whose signs are the solver's. A displaced
 //! H_eff is turned to D H_eff D, D = diag(±1), D_0 = +1, each further
 //! root's sign read off the centre's largest off-diagonal element joining

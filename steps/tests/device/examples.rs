@@ -8,7 +8,7 @@
 //! dynamically weighted CASSCF's and QD-NEVPT2's response and coupling
 //! chains, beside the refusals and the binary's other cases; every other
 //! example is a slow case, the nightly's
-//! (`docs/testing.md`, "Slow cases", #4250), each naming its fast
+//! (`docs/testing.md`, "Slow cases"), each naming its fast
 //! representative, the device case that holds its chain's numbers.
 //!
 //! Each example runs in a copy of `examples/`, a directory of its own
@@ -167,7 +167,7 @@ fn ran(name: &str, file: &str) -> PathBuf {
 /// record written into `fbf_output` beside it, `budget.txt`'s unbudgeted
 /// row the execute's heap growth, measured by the binary's allocation
 /// record, and `timing.json`'s `cards` the runtime's names of the cards,
-/// gpu0's among them (`fb_core_gpu::device::name`; #4350). Returns that
+/// gpu0's among them (`fb_core_gpu::device::name`). Returns that
 /// directory and the run's output.
 fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output) {
     let out = free_breakfast(cwd, config);
@@ -211,7 +211,7 @@ fn overlap_line(out: &Output) -> String {
 /// The overlap example: S against the recorded S, at the bar, and nothing
 /// of the SCF written; and stdout says the step `ran`.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `recorded_device.rs`' `waters_s_h_and_metric_match_the_old_paths` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -272,7 +272,7 @@ fn the_binary_says_whether_a_step_ran_or_loaded() {
 /// run loading it, `[guess] load = true` with the first run's output as
 /// `input`, writes the same bytes.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `guess_device.rs`' `waters_loaded_guess_gives_the_same_energy` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -358,7 +358,7 @@ fn energy_at_bar(dir: &Path, want: f64) -> serde_json::Value {
 /// The DF-RHF example: its energy at the bar of the recorded one, and
 /// stdout says its overlap step `ran`.
 ///
-/// On the gate, beside [`qd_nevpt2_dw_nac_example`] (#4250): the binary end
+/// On the gate, beside [`qd_nevpt2_dw_nac_example`]: the binary end
 /// to end through a real chain, the overlap, the guess, the fitted ERI and
 /// the SCF to a recorded energy, from the config that carries every key at
 /// its default (`README.md`), in under a second. Every other example is a
@@ -376,7 +376,7 @@ fn rhf_example() {
 /// The mixed-precision example: the recorded energy at the same bar, its
 /// first iterations by fp32 passes and its last by fp64.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `chain_device.rs`' `the_mixed_loop_gives_the_fp64_loops_energy` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -397,7 +397,7 @@ fn mixed_example() {
 /// The resources example, the DF-RHF under written caps and a 256 MiB ERI
 /// buffer: the same energy at the same bar.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `chain_device.rs`' `the_worker_count_does_not_move_waters_energy` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -413,7 +413,7 @@ fn resources_example() {
 /// The DF-ROHF example: the cation's energy and orbital energies at their
 /// bars against the reference, its occupations 5 and 4.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `rohf_device.rs`' `the_water_cations_doublet_matches_pyscfs` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -467,7 +467,7 @@ fn conventional_case(name: &str) -> serde_json::Value {
 /// The conventional RHF example: water's energy at the bar of PySCF's
 /// exact RHF (`conventional_device.rs`' reference and bar).
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `conventional_device.rs`' `water_rhf_is_pyscfs_exact_rhf` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -484,7 +484,7 @@ fn conventional_rhf_example() {
 /// The conventional ROHF example: the cation's energy at the bar of
 /// PySCF's exact ROHF, its occupations 5 and 4.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `conventional_device.rs`' `the_water_cations_rohf_is_pyscfs_exact_rohf`
 /// is its fast representative, and [`rhf_example`] the gate's run of an
 /// example.
@@ -508,7 +508,7 @@ fn conventional_rohf_example() {
 /// `localization.json` (L rising, the sweeps within the bound) and
 /// `localized_orbitals.npy`, water's 24 AOs by its five occupied orbitals.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `localization_device.rs`'
 /// `waters_localized_orbitals_are_written_in_fock_order` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
@@ -537,7 +537,7 @@ fn localization_example() {
 /// each), positive, their residuals within the tolerance, and the solution
 /// stable in both.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `stability_device.rs`' `waters_lowest_eigenvalues_match_pyscf` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -577,7 +577,7 @@ fn stability_example() {
 /// zero, every nucleus and the origin on x = 0. The values are held to
 /// PySCF's by `multipoles_device.rs`.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `multipoles_device.rs`' `waters_moments_match_pyscfs_df_rhf` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -625,7 +625,7 @@ fn multipoles_example() {
 /// `gradient.json`'s six terms, its per-axis sum over the atoms and
 /// largest component the file's own, and the commutator the SCF's.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `gradient_device.rs`' `water_in_cc_pvdz_matches_pyscf` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -674,7 +674,7 @@ fn gradient_example() {
 /// plus that, oxygen's 1s frozen, and `pair_energies.npy`, the four active
 /// occupied orbitals' pairs in two spin parts, each summing to its energy.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `mp2_device.rs`' `the_steps_round_trip_through_their_files` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -720,7 +720,7 @@ fn mp2_example() {
 /// and 19 virtual orbitals. Its energies are held to PySCF's by
 /// `ccsd_device.rs`.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `ccsd_device.rs`' `water_with_all_electrons_matches_pyscf` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -763,7 +763,7 @@ fn ccsd_example() {
 /// asks for, `eom_r1.npy` and `eom_r2.npy` at the four active occupied
 /// and 19 virtual orbitals. Its ω are held to PySCF's by `eom_device.rs`.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `eom_device.rs`' `water_with_all_electrons_matches_pyscf` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -807,7 +807,7 @@ fn eom_ccsd_example() {
 /// of them, and r0. Its strengths are held to the reference by
 /// `eom_transition_device.rs`.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `eom_transition_device.rs`' `water_strengths_match_the_dense_hbar` is
 /// its fast representative, and [`rhf_example`] the gate's run of an
 /// example.
@@ -855,7 +855,7 @@ fn eom_ccsd_properties_example() {
 /// `ccsd_lambda_device.rs`, the gradient to the reference by
 /// `ccsd_gradient_device.rs`.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `ccsd_gradient_device.rs`' `waters_gradient_matches_the_reference` is
 /// its fast representative, and [`rhf_example`] the gate's run of an
 /// example.
@@ -901,7 +901,7 @@ fn ccsd_gradient_example() {
 /// the three roots' 1-RDMs, each of trace `nelecas` within 1e-12, the sum
 /// of four diagonal elements.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casci_device.rs`' `a_start_from_a_casscf_runs_orbitals_gives_its_roots`
 /// is its fast representative, and [`rhf_example`] the gate's run of an
 /// example.
@@ -945,7 +945,7 @@ fn casci_example() {
 /// the spec beside the space, and `rasci_rdm1.npy` the two roots' 1-RDMs,
 /// each of trace `nelecas` within 1e-12.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `rasci_device.rs`' `the_rasci_gives_the_references_roots` is its fast
 /// representative.
 #[test]
@@ -1074,7 +1074,7 @@ fn rasscf_examples() {
 /// root within 1e-10 (the CI's residual), and `casscf_rdm1.npy` of trace
 /// `nelecas` a root within 1e-10.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_device.rs`' `a_start_from_its_own_files_reaches_its_energy` is
 /// its fast representative, and [`rhf_example`] the gate's run of an
 /// example.
@@ -1139,7 +1139,7 @@ fn casscf_examples() {
 /// SCF's. The values are `nevpt2_device.rs`'s to check: the example's
 /// water is not a reference's geometry to the digits a 1e-7 bar reads.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `nevpt2_device.rs`' `over_the_casci_sc_is_pyscfs_and_pc_block2s` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -1192,7 +1192,7 @@ fn nevpt2_example() {
 /// the SCF's. The values are `fb-mcscf`'s `nevpt2_open_shell_device.rs`'s
 /// to check.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `fb-mcscf`'s `nevpt2_open_shell_device.rs`'
 /// `the_doublets_sc_and_pc_are_pyscfs_and_block2s` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
@@ -1237,7 +1237,7 @@ fn nevpt2_open_shell_example() {
 /// correlation energy and the two its total (1e-12, the reassociation).
 /// The values are `nevpt2_device.rs`'s to check.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `nevpt2_device.rs`' `over_the_casci_sc_is_pyscfs_and_pc_block2s` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -1282,7 +1282,7 @@ fn nevpt2_casci_example() {
 /// classes beside it, their sum each root's correlation energy (1e-12).
 /// The values are `nevpt2_qd_device.rs`'s to check.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `fb-mcscf`'s `nevpt2_qd_device.rs`'
 /// `the_skew_formaldehydes_qd_energies_and_states_are_the_goldens` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
@@ -1350,7 +1350,7 @@ fn qd_nevpt2_examples() {
 /// `gradient.npy` summing to zero over the atoms within 1e-8. The values
 /// are `nevpt2_gradient_device.rs`'s to check.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `nevpt2_gradient_device.rs`'
 /// `the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
@@ -1410,7 +1410,7 @@ fn nevpt2_gradient_example() {
 /// atoms within 1e-8. The values are `qd_nevpt2_gradient_device.rs`'s to
 /// check.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `qd_nevpt2_gradient_device.rs`'
 /// `h8_ring_sa3_states_are_the_richardson_values` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
@@ -1457,7 +1457,7 @@ fn qd_nevpt2_gradient_example() {
     }
 }
 
-/// Both properties of a dynamics step in one run (#4144), over the Cs
+/// Both properties of a dynamics step in one run, over the Cs
 /// water: its SCF converged; `gradient.json` QD state 1's, its energy
 /// H_eff's second eigenvalue (1e-10) and `gradient.npy` summing to zero
 /// over the atoms within 1e-8, as alone; `nac.json` states [0, 1], PC,
@@ -1543,7 +1543,7 @@ fn qd_nevpt2_gradient_nac_example() {
 /// plus the CSF terms: a reassociation). The values are
 /// `fb-mcscf`'s `nevpt2_coupling_device.rs`'s to check.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `fb-mcscf`'s `nevpt2_coupling_device.rs`'
 /// `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
@@ -1610,7 +1610,7 @@ fn qd_nevpt2_nac_example() {
 /// first eigenvalue, `gradient.npy` summing to zero over the atoms within
 /// 1e-8. The values are `qd_nevpt2_gradient_device.rs`'s to check.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `fb-mcscf`'s `nevpt2_qd_lagrangian_dynamic_device.rs`'
 /// `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative, and
 /// [`rhf_example`] the gate's run of an example.
@@ -1674,7 +1674,7 @@ fn qd_nevpt2_dw_gradient_example() {
 /// atoms; `nac.npy` water's atoms by axes. The values are
 /// `fb-mcscf`'s `nevpt2_coupling_device.rs`'s to check.
 ///
-/// On the gate, beside [`rhf_example`] (#4250): the one example that runs
+/// On the gate, beside [`rhf_example`]: the one example that runs
 /// the DW CASSCF's gradient and coupling chains, the QD coupling's and the
 /// DW QD gradient's and coupling's through the binary, in about 2.4 s.
 #[test]
@@ -1714,7 +1714,7 @@ fn qd_nevpt2_dw_nac_example() {
     assert_eq!(d.shape, [3, 3], "water's atoms by axes");
 }
 
-/// The SC-QD-NEVPT2 Hessian's example (#4124), QD state 1 of H4 over a
+/// The SC-QD-NEVPT2 Hessian's example, QD state 1 of H4 over a
 /// state average at 0.4/0.4/0.2, writes `hessian.npy`, the four atoms'
 /// twelve coordinates square, symmetric bitwise; `hessian.json`, the state,
 /// ρ summing to 1 and W = R_P R_Pᵀ's diagonal within 1e-12, three
@@ -1724,7 +1724,7 @@ fn qd_nevpt2_dw_nac_example() {
 /// default 1e-10, term (ii) twelve square and the three pairs' couplings.
 /// The values are `nevpt2_hessian_device.rs`'s to check (an unequal
 /// weights' QD Hessian against its golden on formaldehyde).
-/// Slow (#4124): `nevpt2_hessian_device.rs`'
+/// Slow: `nevpt2_hessian_device.rs`'
 /// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
 /// representative.
 #[test]
@@ -1791,7 +1791,7 @@ fn qd_nevpt2_hessian_example() {
     assert_eq!(couplings.shape, [3, 4, 3], "the pairs' couplings");
 }
 
-/// The dynamically weighted PC-QD-NEVPT2 Hessian's example (#3371), QD
+/// The dynamically weighted PC-QD-NEVPT2 Hessian's example, QD
 /// state 0 of H4 over a state average at β = 3, writes `hessian.npy`, the
 /// four atoms' twelve coordinates square, symmetric bitwise;
 /// `hessian.json`, PC, the state, `dynamic_weights_beta` 3, two converged
@@ -1800,8 +1800,8 @@ fn qd_nevpt2_hessian_example() {
 /// maxima and term (ii)'s share finite, PC's `kept`, six frequencies; and
 /// `nevpt2_eigenvector_response`'s files, term (ii) twelve square. The
 /// values are `nevpt2_dw_hessian_device.rs`'s to check (formaldehyde's
-/// against #3343's differences).
-/// Slow (#3371): `nevpt2_hessian_device.rs`'
+/// against `h2co_skew_ccpvdz_sa3_dw.json`'s differences).
+/// Slow: `nevpt2_hessian_device.rs`'
 /// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its fast
 /// representative.
 #[test]
@@ -1859,7 +1859,7 @@ fn qd_nevpt2_dw_hessian_example() {
     assert_eq!(term.shape, [12, 12], "term (ii)");
 }
 
-/// The SC-NEVPT2 Hessian's example (#4050), HCN in its symmetry-adapted
+/// The SC-NEVPT2 Hessian's example, HCN in its symmetry-adapted
 /// coordinates, writes `hessian.npy`, the three atoms' nine coordinates
 /// square, symmetric bitwise; `hessian.json`, SC, its `coordinates` the
 /// key's rows exactly, its terms and the linear molecule's four
@@ -1867,7 +1867,7 @@ fn qd_nevpt2_dw_hessian_example() {
 /// and `nevpt2_hessian_skeleton.npy`, nine square. The values are
 /// `nevpt2_hessian_device.rs`'s to check (`hcn_sto3g` in the same
 /// coordinates against its reference).
-/// Slow (#4050): `nevpt2_hessian_device.rs`'
+/// Slow: `nevpt2_hessian_device.rs`'
 /// `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
 /// is its fast representative.
 #[test]
@@ -1924,7 +1924,7 @@ fn nevpt2_hessian_example() {
 /// CASSCF's ‖g‖ under its 1e-8), and the root's energy and ‖g‖ beside
 /// them; the values are `casscf_gradient_device.rs`'s.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_gradient_device.rs`' `h2o_gradient_matches_pyscfs_df_casscf` is
 /// its fast representative, and [`rhf_example`] the gate's run of an
 /// example.
@@ -1971,7 +1971,7 @@ fn casscf_gradient_example() {
 /// `response_tolerance` beside its products; the values are
 /// `casscf_gradient_device.rs`'s.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_gradient_device.rs`'
 /// `formaldehyde_sa2_roots_match_pyscfs_sacasscf` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
@@ -2014,7 +2014,7 @@ fn casscf_sa_gradient_example() {
 /// derivative and an intensity a frequency; the values are
 /// `casscf_hessian_device.rs`'s.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_hessian_device.rs`'
 /// `the_stretched_waters_hessian_matches_the_fixture` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
@@ -2193,7 +2193,7 @@ fn casscf_dipole_and_intensities(json: &serde_json::Value, text: &str) {
 /// fixed-weight examples' (`casscf_dipole_and_intensities`); the values are
 /// `casscf_dw_hessian_device.rs`'s.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `fb-mcscf`'s `casscf_hessian_roots_device.rs`'
 /// `a_state_averages_root_matches_the_fixture` is its fast representative,
 /// and [`rhf_example`] the gate's run of an example.
@@ -2278,7 +2278,7 @@ fn casscf_dw_hessian_example() {
 /// root's Z-vector true residual under its `response_tolerance`; the values
 /// are `casscf_dw_gradient_device.rs`'s.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `fb-mcscf`'s `dynamic_response_device.rs`'
 /// `stretched_water_dynamic_weights_correction` is its fast representative,
 /// and [`rhf_example`] the gate's run of an example.
@@ -2322,7 +2322,7 @@ fn casscf_dw_gradient_example() {
 /// under 1e-8 an axis, and the largest true residual under the
 /// gap-scaled 1e-10; the values are `casscf_dw_gradient_device.rs`'s.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `fb-mcscf`'s `dynamic_response_device.rs`'
 /// `stretched_water_dynamic_weights_correction` is its fast representative,
 /// and [`rhf_example`] the gate's run of an example.
@@ -2373,7 +2373,7 @@ fn casscf_dw_nac_example() {
 /// 1e-8), and the Z-vector's true residual under the gap-scaled 1e-10;
 /// the values are `casscf_nac_device.rs`'s.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_nac_device.rs`'
 /// `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
@@ -2431,7 +2431,7 @@ fn casscf_nac_example() {
 /// the atoms under 1e-8 an axis (`docs/mp2_gradient.md`, "The bars") and
 /// the Z-vector's residual beside the SCF's.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `mp2_gradient_device.rs`' `waters_gradient_matches_the_reference` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -2470,7 +2470,7 @@ fn mp2_gradient_example() {
 /// 1e-12 of its largest element (the reassociation); and the normal modes'
 /// three frequencies, the Hessian's, with `phi` three cubed.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is
 /// its fast representative, and [`rhf_example`] the gate's run of an
 /// example.
@@ -2559,7 +2559,7 @@ fn cubic_example() {
 /// `sum_rule` under 1e-8 (`docs/mp2_hessian.md`, "The bars"), the CPHF's
 /// and the Z-vector's residuals and three frequencies ascending.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -2702,7 +2702,7 @@ fn hessian_scopes(dir: &Path) {
 /// minimum, so the run warns that the frequencies are not those of a
 /// stationary point.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"; #4250):
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `hessian_device.rs`' `the_skew_water_in_cc_pvdz_matches_pyscf` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -3218,7 +3218,7 @@ const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.pc_floor"];
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: none now, `[eom_left]`'s and
 /// `[eom_transition]`'s `load` and `write` set by
-/// `examples/eom_ccsd_properties.toml` (#3491).
+/// `examples/eom_ccsd_properties.toml`.
 const EXAMPLE_TO_COME: [&str; 0] = [];
 
 /// Every key the config accepts is set by an example

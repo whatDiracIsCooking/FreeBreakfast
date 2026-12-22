@@ -2,7 +2,7 @@
 //! bars"): the DF-CCSD gradient's unrelaxed densities of water in cc-pVDZ
 //! over cc-pVDZ-JKFIT with every electron, the chain's one run (the
 //! frozen-core water's and the ammonium cation's cases are `fb-cc`'s
-//! `tests/density_device.rs`, over the densities themselves, #3678), and
+//! `tests/density_device.rs`, over the densities themselves), and
 //! the two-GPU and round-trip cases, each from its committed run directory
 //! (`common::loaded`): the SCF converged to 1e-12 Eh and a commutator of
 //! 1e-10 and the CCSD, its update stopped at 1e-10, tighter than the
@@ -164,7 +164,7 @@ fn water_with_all_electrons_matches_pyscfs_density() {
 /// Two logical GPUs of one card against the plain run, water with its core
 /// frozen: D, ℓ³ and x at [`BAR`].
 ///
-/// Slow (#4103): `the_densities_round_trip_through_their_files` is its fast representative.
+/// Slow: `the_densities_round_trip_through_their_files` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_give_the_plain_runs_densities() {

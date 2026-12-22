@@ -361,8 +361,8 @@ fn the_stretched_water_root_matches_the_fixture() {
 }
 
 /// Water's SA-2 CAS(4,4) at (0.7, 0.3) over `active` [2, 3, 5, 6], from
-/// the RHF: the CASSCF converges to a saddle point of the averaged energy
-/// (#3404), and `[gradient]` is refused by `casscf_response`'s probe
+/// the RHF: the CASSCF converges to a saddle point of the averaged energy,
+/// and `[gradient]` is refused by `casscf_response`'s probe
 /// column, a `Divergence` naming its `p·Ap`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
