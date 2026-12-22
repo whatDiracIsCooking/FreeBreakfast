@@ -15,6 +15,7 @@
 pub mod hessian;
 pub mod nac;
 pub mod options;
+mod record;
 pub mod response;
 mod tenants;
 
@@ -33,7 +34,8 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
-use options::{Contraction, RECORD, record, report, set_record};
+use options::{Contraction, Perturbers};
+use record::{RECORD, record, report, set_record};
 use tenants::{layout, reference, space};
 
 /// The state-specific NEVPT2 (`[nevpt2]`), the run's method over a
@@ -74,6 +76,7 @@ pub struct Nevpt2Step;
 /// run.
 pub struct Nevpt2Output {
     contraction: Contraction,
+    perturbers: Perturbers,
     /// The frozen core orbitals, `[nevpt2] frozen_core` resolved.
     frozen: usize,
     /// Root r's reference energy, the CASSCF's.
@@ -254,6 +257,7 @@ impl Step<MainBus> for Nevpt2Step {
         let (_, r) = reference(&shared.config, &shared.dims)?;
         let out = Nevpt2Output {
             contraction: options.contraction,
+            perturbers: options.perturbers,
             frozen: options.frozen(&shared.dims),
             references: budget.heap(r),
             correlation: budget.heap(r),
@@ -266,9 +270,7 @@ impl Step<MainBus> for Nevpt2Step {
                 eigenvectors: budget.heap(r * r),
             }),
         };
-        let l = layout(shared, (&space, &sets), out.contraction, |k| {
-            shared.syevd_lwork(budget, k)
-        })?;
+        let l = layout(shared, (&space, &sets), |k| shared.syevd_lwork(budget, k))?;
         budget.scratch(GPU0, Kind::Device, l.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, l.pinned.bytes());
         lock_eri_and_every_gpu(budget);
@@ -310,9 +312,7 @@ impl Step<MainBus> for Nevpt2Step {
                 ));
             }
         };
-        let l = layout(shared, (&space, &sets), out.contraction, |k| {
-            held.gpu(GPU0).syevd_lwork(k)
-        })?;
+        let l = layout(shared, (&space, &sets), |k| held.gpu(GPU0).syevd_lwork(k))?;
         let n = shared.dims.n_ao;
         let strings = (l.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
         let reference = Reference {

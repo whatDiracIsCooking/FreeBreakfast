@@ -319,6 +319,43 @@ average and its weights ([`casscf.md`](casscf.md), "Dynamic weights"),
 and nothing here reads β. Fewer than two roots, and `quasi_degenerate`
 over a `[casci]`, are refused when the config is read.
 
+## The uniform perturber space
+
+With `perturbers = "uniform"` PC-QD-NEVPT2 takes **one perturber space
+for every root**, the union of the roots' contracted functions, in place
+of each ket's own ("QD-NEVPT2", PC's couplings). H_eff is then an
+operator on the model space, and its eigenvalues do not move under a
+rotation of the reference roots. Park's state-specific perturbers stay
+the default. The theory and its prototype are
+`experimental/invariant_nevpt2/` (its README's "The answer (#4331)");
+the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
+
+- **Why it is here.** At PSB3's CASSCF S1/S0 intersection, the one case
+  where this tree's QD-NEVPT2 is shown to have the rotation artifact, the
+  state-specific eigenvalues move by 2.5e-4 hartree as the degenerate
+  pair turns, and the uniform ones by 2e-12. Away from a crossing the two
+  differ by about 1e-5 hartree, through the classes whose per-root span
+  is not the whole space, and at CAS(2,2) they are equal to rounding.
+- **What the step does.** The orbitals, the integrals and each root's
+  own RDMs are QD's (steps 1 and 2 above). Then every ordered pair
+  (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and f3ac by
+  `trans_rdm3_f3`, n (n − 1) passes over the integrals, since a class's
+  off-root Dyall block reads the pair's f3s; and one call,
+  `pc_effective_hamiltonian_uniform`, over every pair at h = diag(E),
+  the roots' own frame. Per class with an active index it solves one
+  pencil of order n d where the state-specific theory solves n of order
+  d. Its diagonal elements are each root's classes, its totals C, and
+  H_eff and its eigensolve are QD's step 4.
+- **What it holds** beyond QD's: every ordered pair's RDMs, n (n − 1)
+  (n_act² + n_act⁴ + 3 n_act⁶), and the solve's scratch
+  (`pc::uniform_scratch`, about ten (n d)² for d at most n_act³, each
+  kind capped at `WALK_BYTES` but never under a batch of one), all
+  declared in `mem_budget`'s layout.
+- **It is the energy alone.** `perturbers = "uniform"` needs `contraction
+  = "pc"` and `quasi_degenerate = true`, and is refused beside
+  `[gradient]`, `[nac]` and `[hessian]` until the response steps have
+  their uniform forms: the Lagrangian gains the off-root blocks.
+
 ## The two references
 
 `[nevpt2]` reads whichever of `[casscf]` and `[casci]` the config has, and
@@ -448,14 +485,18 @@ what is left of a cap ([`memory.md`](memory.md), "Adaptive widths").
 |---|---|---|
 | `contraction` | `"pc"` | `"pc"` or `"sc"`, the one contraction a run computes |
 | `quasi_degenerate` | `false` | The QD-NEVPT2 effective Hamiltonian of the reference's roots, over a `[casscf]` of two or more roots |
+| `perturbers` | `"state_specific"` | QD's perturber space: `"state_specific"`, each root's own, or `"uniform"`, one for every root ("The uniform perturber space") |
 | `frozen_core` | `false` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config"): `true` the chemical core, `false` none, a count the lowest that many core orbitals |
 
 Setup refuses, before anything is allocated: `[eri] mode =
 "conventional"`, `Unsupported` naming the key, when the config is read
 and before any SCF runs; both `[casscf]` and `[casci]`, or neither; an
 unknown `contraction`; `quasi_degenerate` beside `[casci]`, naming both
-keys, or over fewer than two roots; a `frozen_core` past the reference's
-core; and an unknown key.
+keys, or over fewer than two roots; `perturbers = "uniform"` with
+`contraction = "sc"` or without `quasi_degenerate`, naming both keys,
+and beside `[gradient]`, `[nac]` or `[hessian]`, `Unsupported` naming
+the table and the key; an unknown `perturbers`; a `frozen_core` past the
+reference's core; and an unknown key.
 
 ## What a run writes
 
@@ -471,7 +512,9 @@ With `quasi_degenerate` the roots' entries are the diagonal, each root's
 classes on the shared orbitals, and `quasi_degenerate` beside them holds
 `effective_hamiltonian` by rows, `energies` (its eigenvalues ascending)
 and `vectors` (its eigenvectors, one list over the roots each, signed so
-its largest-magnitude component is positive).
+its largest-magnitude component is positive). With `perturbers =
+"uniform"` the record says so, `"perturbers": "uniform"`, and a load
+refuses a record of the other space.
 
 **The step** (#3283) is `fb_steps::Nevpt2Step`, the run's method over a
 `[casscf]`: it reads the manager, H and the CASSCF's canonical C and CI
@@ -554,6 +597,8 @@ the C++ tree's numbers.
 | Sr and Srs under a frozen core | unfrozen | 1e-12 | they carry no core index |
 | QD energies; eigenvectors | the goldens | 1e-7 hartree; 1e-6 | the energies' bar over the smallest gap |
 | Open shells, per class; QD couplings | PySCF and block2; the brute force | 1e-7 hartree; 1e-10 | as closed shells |
+| The uniform H_eff, from the golden RDMs | the prototype's (`tools/emit/qd_nevpt2_uniform_reference.py`) | 1e-10 hartree | the same arithmetic |
+| The uniform QD energies at PSB3's point, from a config | the prototype's (`experimental/invariant_nevpt2/results/rotation.csv`, θ = 0) | 1e-6 hartree | two SA-CASSCF convergences at `conv_tol_grad` 1e-8, each energy's error second order in its orbital gradient, and the pair's mixing, which moves the state-specific energies at a 3e-7 gap, a rotation the uniform ones are invariant to |
 
 **N₂'s SC Srs is not a number at 1e-7.** N₂'s degenerate π virtuals are
 split arbitrarily by the canonicalization, a `syevd` over a Fock whose

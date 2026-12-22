@@ -13,6 +13,11 @@
 //!   its C and CI vectors.
 //! - `quasi_degenerate = true` over two roots planned; beside `[casci]`
 //!   refused naming both, and over one root.
+//! - `perturbers = "uniform"` planned over PC-QD, its tenants charged;
+//!   with `contraction = "sc"` or without `quasi_degenerate` refused
+//!   naming both keys; beside `[gradient]`, `[nac]` or `[hessian]`
+//!   `Unsupported` naming the table and the key; an unknown value refused
+//!   by the parse at its line.
 //! - A doublet planned and budgeted dry at either contraction, QD among
 //!   them, over `[casscf]` and over `[casci]`.
 //! - `frozen_core` resolved to a count the run reports, and a count past
@@ -22,7 +27,7 @@ use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, Contraction, Nevpt2Step, Run, run};
+use fb_steps::{Config, Contraction, Nevpt2Step, Perturbers, Run, run};
 
 /// Water in cc-pVDZ, `molecule` appended to `[molecule]`, `eri` the
 /// `[eri]` table's keys and `tables` after them.
@@ -171,6 +176,73 @@ fn quasi_degenerate_plans_over_two_roots_and_is_refused_beside_casci_or_one() {
             assert!(error.message.contains(name), "{name}: {error}");
         }
     }
+}
+
+/// `perturbers = "uniform"` plans and budgets over PC-QD, its pairs'
+/// RDMs and the solve's scratch charged beyond the state-specific
+/// perturbers'; with `contraction = "sc"` or without `quasi_degenerate`
+/// it is refused naming both keys; beside each response table,
+/// `Unsupported` at that table's line naming it and the key; an unknown
+/// value by the parse at its line.
+#[test]
+fn uniform_perturbers_plan_over_pc_qd_and_are_refused_elsewhere() {
+    let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
+    let qd = "[nevpt2]\nquasi_degenerate = true\n";
+    let uniform = format!("{sa2}{qd}perturbers = \"uniform\"\n");
+    let config = Config::parse(&text("", FITTED, &uniform), &common::geometry("")).unwrap();
+    assert_eq!(
+        config.options::<Nevpt2Step>().perturbers,
+        Perturbers::Uniform
+    );
+    // Its row of the device scratch, the first `nevpt2` of the layouts.
+    let nevpt2 = |run: &Run| {
+        let row = (run.table.lines())
+            .find(|l| l.starts_with("  nevpt2 "))
+            .unwrap_or_else(|| panic!("{}", run.table))
+            .to_owned();
+        (row, run.table.clone())
+    };
+    let (state_specific, _) = nevpt2(&dry("", FITTED, &format!("{sa2}{qd}")).unwrap());
+    let run = dry("", FITTED, &uniform).unwrap();
+    assert!(run.plan.output(Nevpt2Step).qd_energies().is_some());
+    let (row, table) = nevpt2(&run);
+    assert_ne!(
+        row, state_specific,
+        "the uniform tenants are charged: {table}"
+    );
+    for (tables, names) in [
+        (
+            format!("{sa2}{qd}perturbers = \"uniform\"\ncontraction = \"sc\"\n"),
+            ["perturbers", "contraction"],
+        ),
+        (
+            format!("{sa2}[nevpt2]\nperturbers = \"uniform\"\n"),
+            ["perturbers", "quasi_degenerate"],
+        ),
+    ] {
+        let error = refused(&tables, dry("", FITTED, &tables));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        for name in names {
+            assert!(error.message.contains(name), "{name}: {error}");
+        }
+    }
+    for (table, keys) in [
+        ("gradient", "root = 1\n"),
+        ("nac", "states = [0, 1]\n"),
+        ("hessian", "root = 1\n"),
+    ] {
+        let tables = format!("{uniform}[{table}]\n{keys}");
+        let error = refused(table, dry("", FITTED, &tables));
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        for name in [format!("[{table}]"), "perturbers".to_owned()] {
+            assert!(error.message.contains(&name), "{name}: {error}");
+        }
+        assert!(error.message.contains("config:"), "at its line: {error}");
+    }
+    let tables = format!("{sa2}{qd}perturbers = \"both\"\n");
+    let error = refused("perturbers = both", dry("", FITTED, &tables));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(error.message.contains("unknown variant `both`"), "{error}");
 }
 
 /// `frozen_core` resolves once to a count the run reports, `true` the

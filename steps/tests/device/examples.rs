@@ -91,6 +91,7 @@ const EXAMPLES: [&str; 52] = [
     "qd_nevpt2_dw_nac.toml",
     "qd_nevpt2_hessian.toml",
     "qd_nevpt2_dw_hessian.toml",
+    "qd_nevpt2_uniform.toml",
     "nevpt2_hessian.toml",
     "rasci.toml",
     "rasscf.toml",
@@ -1355,6 +1356,76 @@ fn qd_nevpt2_examples() {
                 "{text}"
             );
         }
+    }
+}
+
+/// The uniform PC-QD-NEVPT2's QD energies at PSB3's point, hartree: the
+/// prototype's, `experimental/invariant_nevpt2/results/rotation.csv`'s
+/// row at θ = 0, from its own PySCF DF-SA3-CASSCF.
+const PSB3_UNIFORM: [f64; 3] = [-248.924710918015, -248.875800221523, -248.744268736366];
+
+/// The uniform QD energies' bar against the prototype's, hartree
+/// (`docs/nevpt2.md`, "The bars"): two SA-CASSCF convergences at
+/// `conv_tol_grad` 1e-8, each energy's error second order in its orbital
+/// gradient, and the pair's mixing at a 3e-7 gap, which the uniform
+/// energies are invariant to.
+const UNIFORM_BAR: f64 = 1e-6;
+
+/// The uniform PC-QD-NEVPT2 example at PSB3's S1/S0 intersection:
+/// `nevpt2.json` PC, QD and `"perturbers": "uniform"`; its three QD
+/// energies the prototype's within [`UNIFORM_BAR`]; H_eff symmetric
+/// exactly and its eigenvalues' sum its trace (1e-10, the eigensolve's
+/// rounding at 250 hartree); each root's classes summing to its
+/// correlation energy (1e-12).
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): `fb-mcscf`'s
+/// `nevpt2_qd_device.rs`' `the_uniform_heff_is_the_prototypes` is its
+/// fast representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_uniform_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_qd_nevpt2_uniform", "qd_nevpt2_uniform.toml");
+    let text = std::fs::read_to_string(dir.join("nevpt2.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("nevpt2.json parses");
+    println!("nevpt2.json: {text}");
+    assert_eq!(json["contraction"], "pc", "{text}");
+    assert_eq!(json["perturbers"], "uniform", "{text}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let qd = &json["quasi_degenerate"];
+    let energies: Vec<f64> = (qd["energies"].as_array().unwrap().iter())
+        .map(number)
+        .collect();
+    let h: Vec<Vec<f64>> = (qd["effective_hamiltonian"].as_array().unwrap().iter())
+        .map(|r| r.as_array().unwrap().iter().map(number).collect())
+        .collect();
+    assert_eq!((energies.len(), h.len()), (3, 3), "{text}");
+    let mut worst: f64 = 0.0;
+    for (k, (got, want)) in energies.iter().zip(PSB3_UNIFORM).enumerate() {
+        let miss = (got - want).abs();
+        worst = worst.max(miss);
+        assert!(
+            miss <= UNIFORM_BAR,
+            "QD state {k}: {got:.9} against the prototype's {want:.9}, |dE| = {miss:e}"
+        );
+    }
+    println!("the uniform QD energies within {worst:.1e} of the prototype's");
+    for (i, j) in [(1, 0), (2, 0), (2, 1)] {
+        assert_eq!(h[i][j], h[j][i], "{text}");
+    }
+    let trace: f64 = (0..3).map(|k| h[k][k]).sum();
+    let sum: f64 = energies.iter().sum();
+    assert!((sum - trace).abs() <= 1e-10, "{text}");
+    for root in json["roots"].as_array().unwrap() {
+        let sum: f64 = (root["classes"].as_array().unwrap().iter())
+            .map(|c| number(&c["energy"]))
+            .sum();
+        assert!(
+            (sum - number(&root["correlation_energy"])).abs() <= 1e-12,
+            "{text}"
+        );
     }
 }
 

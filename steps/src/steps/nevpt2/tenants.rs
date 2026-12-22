@@ -1,6 +1,7 @@
 //! The `nevpt2` step's scratch on gpu0 ([`layout`]): the strings, then
 //! [`fb_mcscf::nevpt2::state::Spans`]', QD's among them with
-//! `quasi_degenerate`; and the reference's space ([`space`]).
+//! `quasi_degenerate` and the uniform perturber space's with `perturbers
+//! = "uniform"`; and the reference's space ([`space`]).
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
@@ -8,7 +9,7 @@ use fb_core_gpu::budget::Layout;
 use fb_mcscf::nevpt2::state::Spans;
 
 use super::Nevpt2Step;
-use super::options::Contraction;
+use super::options::{Contraction, Perturbers};
 use crate::bus::{Config, Dims, Shared};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
@@ -57,36 +58,36 @@ pub(super) struct Tenants {
 }
 
 /// [`Tenants`] over the space and its strings, PC's or SC's walks by
-/// `contraction`, `lwork` syevd's work at an order on gpu0.
+/// `[nevpt2] contraction`, `lwork` syevd's work at an order on gpu0.
 ///
 /// # Errors
 /// [`Spans::new`]'s.
 pub(super) fn layout(
     shared: &Shared,
     (space, sets): (&Space, &(StringSet, StringSet)),
-    contraction: Contraction,
     mut lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (na, nb) = space.electrons;
     let strings = StringSpans::new(&mut device, &mut pinned, sets, na != nb);
     let (_, roots) = reference(&shared.config, &shared.dims)?;
+    let options = shared.options::<Nevpt2Step>();
     let body = Spans::new(
         &mut device,
         &mut pinned,
         &shared.dims.eri,
-        (
-            shared.options::<Nevpt2Step>().frozen(&shared.dims),
-            space.n_core,
-            space.n_act,
-        ),
+        (options.frozen(&shared.dims), space.n_core, space.n_act),
         (sets.0.count() * sets.1.count(), roots),
-        contraction == Contraction::Pc,
+        options.contraction == Contraction::Pc,
         &mut lwork,
     )?;
-    let body = match shared.options::<Nevpt2Step>().quasi_degenerate {
+    let body = match options.quasi_degenerate {
         true => body.quasi_degenerate(&mut device, &mut pinned, &mut lwork)?,
         false => body,
+    };
+    let body = match options.perturbers {
+        Perturbers::Uniform => body.uniform(&mut device, &mut pinned, &mut lwork)?,
+        Perturbers::StateSpecific => body,
     };
     Ok(Tenants {
         device,

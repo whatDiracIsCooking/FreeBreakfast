@@ -166,7 +166,7 @@ pub use steps::nevpt2::hessian::skeleton::{
 };
 pub use steps::nevpt2::hessian::sum::Nevpt2HessianRecord;
 pub use steps::nevpt2::nac::Nevpt2NacRecord;
-pub use steps::nevpt2::options::{Contraction, Nevpt2Table};
+pub use steps::nevpt2::options::{Contraction, Nevpt2Table, Perturbers};
 pub use steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep, Nevpt2ResponseTable};
 pub use steps::nevpt2::{Nevpt2Output, Nevpt2Step};
 pub use steps::one_electron_cubic::{OneElectronCubicOutput, OneElectronCubicStep};
