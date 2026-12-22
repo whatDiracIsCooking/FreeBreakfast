@@ -3,8 +3,8 @@
 //! on `rasscf_df.json`'s RASSCF minima of ammonia, 6-31G /
 //! cc-pVDZ-JKFIT, three core orbitals and `ras = [1, 2, 1]` at one hole
 //! and one electron, 73 pairs with the active–active ones across the
-//! subspaces among them: `nh3_631g_ras121`, state-specific, and
-//! `nh3_631g_ras121_sa2`, two singlets at equal weights
+//! subspaces among them: `nh3_str2_631g_ras121`, state-specific, and
+//! `nh3_str2_631g_ras121_sa2`, two singlets at equal weights
 //! (`tools/emit/rasscf_reference.py`). The space is five blocks, so the CI
 //! runs in the full layout.
 //!
@@ -60,7 +60,7 @@ const TAKEN: fd::Taken = fd::Taken {
     directions: DIRECTIONS,
 };
 /// The cases: state-specific, then the two-root average.
-const CASES: [&str; 2] = ["nh3_631g_ras121", "nh3_631g_ras121_sa2"];
+const CASES: [&str; 2] = ["nh3_str2_631g_ras121", "nh3_str2_631g_ras121_sa2"];
 
 /// A row-major `{shape, values}` matrix of the fixture, column-major.
 fn column_major(v: &serde_json::Value) -> Vec<f64> {
