@@ -509,10 +509,9 @@ steps they are folded into and the density contract, is
 [`derivatives.md`](derivatives.md)'s: the Hessian's first step is the
 CASSCF's property step `df_hessian`, `DfHessian<Casscf>`, an impl of its
 own beside the blanket one on `df_hessian`'s one slot and `Output`
-("What a method implements with its own body", built, #3939), and its
+("What a method implements with its own body"), and its
 last the property step `hessian`, `Hessian<Casscf>`, an impl of its own
-beside the blanket one on `hessian`'s one slot and `Output` (built,
-#4392).
+beside the blanket one on `hessian`'s one slot and `Output`.
 
 After `[casscf]` ([`casscf.md`](casscf.md), "The loop") and beside it:
 
@@ -525,21 +524,8 @@ scf ─ … ─ casscf ─ casscf_response ─ df_hessian ─ casscf_hessian_res
 and M¹ from its first-derivative store, so it joins any plan that holds
 the step.
 
-The CASSCF's `df_hessian`'s body is the step's sequence of `fb_mcscf` calls; a
-state average's root, its tenants and its passes after the walk, is
-`fb_mcscf::df_hessian`'s `RootSpans` and `Root` (#3661); what dynamic
-weights add to `casscf_hessian_response`'s terms, the mix's, is its `Mix`
-(#3790); where the derivative's runs write, its `Targets` over the
-step's `HessianStacks`, and the field's columns and connection, its `Field`
-(#3791); the dynamic weights' fold of each root's run, their
-combination and the mix's RDMs, its `fold_run`, `combine` and
-`mix_rdms` (#3685). `casscf_hessian_response`'s body is the step's sequence
-of calls; a state average's root past the CP columns, its four response
-terms and its field block, is `fb_mcscf::df_hessian`'s `Sa` (#3686); with dynamic weights the CP
-solve's Woodbury term and each root's g_s·λ^x are its `Woodbury` and
-`g_lambda` (#3687). `casscf_hessian_response`'s body itself, the step's
-`compute` but its reads off the bus, is `fb_mcscf::df_hessian::cp_response`
-with its layout `cp_layout` (#3888).
+Each step's body is a sequence of `fb_mcscf::df_hessian` calls, which
+that module's doc names.
 
 `casscf_response` is the gradient's (a state average's z, and with dynamic
 weights each root's Y_r, M, u and v), which the CASSCF's `df_hessian` requests
@@ -634,13 +620,13 @@ of `n_occ` columns, holds each of the two smaller ones. Cheaper still
 would be a pass that leaves only the rows H̃ reads, `C_occᵀ G C`, in the
 MO basis; that is a new manager call, not built.
 
-| Step | What it does | Its `Output` | Built by |
-|---|---|---|---|
-| `hessian_shell` | The DF-RHF Hessian's ([`hessian.md`](hessian.md), "Steps"): the one-electron second and first derivatives and M¹ by shell pair, on the host, reading nothing | The one-electron store | exists |
-| `casscf_response` | As in the gradient ([`casscf_gradient.md`](casscf_gradient.md), "Steps"): z, and with dynamic weights the per-root solves, M, u and v | z_o, z_c, Θ, v; with dynamic weights every root's z_r = −Y_r and g_r, the Woodbury step's | #3088, #3090, #3411 |
-| `df_hessian`, `DfHessian<Casscf>` | `fb_mcscf::df_hessian::body` over `BodySpans`, under the manager's lock and every GPU's, at one root's RDMs (a state average's root: the walk at the average's weights and again one-hot on root I, `sa_terms`' `z_c`, then the connection at root I's and z_c's densities and `z_o`'s one explicit pass with them as its base; with dynamic weights no run at the average's weights but one one-hot on every root, each root's run of atoms folded as it ends into the average's right-hand sides, their weighted sum plus Σ_rs W′_rs E_s^(x) g_r on the orbital rows, F^[x], root I's own and the base the mix v's, Σ_s v_s of the roots', and z·G_s^x at `casscf_response`'s z, every root's stacks resident under the host cap and past it one root's, the walk taking the roots one at a time and its record saying so; a host cap that cannot hold one root's refused `Unsupported`; a converged weight under 1e-6 refused `Numerical` naming the root and β before any device work): `derivative`'s walk over the atoms, a run at a time (the widest whose derivative J/K the ERI buffer holds, and at a state average the widest whose scratch in this step and in `casscf_hessian_response` at one CP column and L_xλ's run of one atom is within `[eri] mem_per_gpu`; L_xλ's own run then the widest up to it whose `casscf_hessian_response` holds `sa_terms`' w, `3 own n_aux n_mo²`, `casscf_hessian_response`'s alone and the largest of it, within the same limit: `fb_core_gpu::budget::widest` over the layouts, [`memory.md`](memory.md), "Adaptive widths"), I^x's F^[x], h_eff^x and (tu\|vw)^x through `jk_derivative` and `transform_derivative` and the CP right-hand sides; the gradient's store, partner and pairs at the Lagrangian's functional (the mix v's with dynamic weights), one `EriManager::hessian` pass with the J and core-exchange cross sides, and the active block's Gram matrix from `transform_derivative`; `exy`'s connection terms at F^[x]; the field after the walk ("The dipole derivative"): h^F = Cᵀ r_c C, its stacks by `derivative::Tenants::field`, the stacks' last three columns (a state average's at the average's weights and again one-hot on root I; with dynamic weights one-hot on every root, folded as the coordinates' are, E_s^(F) and Σ_rs W′_rs E_s^(F) g_r with them), and its connection −Σ W^F S^x against the pinned S^x, W^F = C sym(F^[F]) Cᵀ, of one root at the field call's F^[F], of a state average's after the passes at h^F γ, γ = Cᵀ S D S C the Lagrangian's relaxed D in the MO basis (no S⁻¹ shortcut) | E_xy's device pieces by term: explicit pass, J, K and active cross terms, the connection's three; W_PQ, D^AO and W for the host's one-electron, overlap and metric terms, which `hessian` contracts with V_nn^xy; F^[x], the right-hand sides and H̃^x, a coordinate each, where the field runs its three components last; the field's connection, `3 n_atom × 3`; at a state average the right-hand sides at the average's weights, Θ's among them, and at root I's one-hot ones, F^[x] root I's; with dynamic weights those at the mix v, Θ over every pair, E_s^(x) + V_nn^x and z·G_s^x (the field's E_s^(F) and z·G_s^F past them), and every root's one-hot stacks where they are resident | #3097, #3098, #3103, #3106, #3266, #3107, #3378, #3410, #3300, #3442, #3443, #3117, #3939 |
-| `casscf_hessian_response` | From the CASSCF's `df_hessian`'s stacks: the 3 n_atom CP columns, with λ^F last (at a state average its Θ rows among them), by the block solve on gpu0 (Woodbury with dynamic weights), I^x z, root I's (or v's) parameter Hessian, T(·, ·, z), the eliminated pairs and the dynamic corrections; at a state average's root the field block's five terms, each the coordinate's at y = F_c, `rotation` by `root_rotation::Tenants::coupling` over the field's H̃^F and λ^F and `root_rotation::term` against the coordinates' ℋ^x, `lambda_lxf` by `sa_terms::Tenants::lxf` at the operator built at z, h^F again from C, and with dynamic weights at the mix v with the corrections' field block, H′ and H″ over every column | λ^x (Θ's at a state average), the response, λ^F and the field block (E_xλ λ^F of one root; of a state average's root its terms by name, `lxlambda_lambda`, `lambda_lxf`, `root_hessian`, `third` and `rotation`, and with dynamic weights `dynamic_first` and `dynamic_second`, summed), and at a state average's root its terms by name (`lxlambda_lambda`, L_xλ λ^y; `root_hessian`; `third`; `rotation`, the eliminated pairs'), the residuals; with dynamic weights each root's g_s·λ^x over every column, the orbital rows' alone (a root's CI gradient vanishes at converged CI), the terms at the mix and `dynamic_first` and `dynamic_second`, H′ and H″ | #3099, #3108, #3100, #3102, #3104, #3105, #3109, #3110, #3379, #3299, #3411, #3412, #3442, #3443, #3301, #3117 |
-| `hessian`, `Hessian<Casscf>` | A host step and gpu0's eigensolve: the host terms at the CASSCF's `df_hessian`'s D, W and W_PQ (`fb_integrals_host::df_hessian::whole_terms`, the DF-RHF Hessian's), the sum, its asymmetry and symmetrized form (`fb_mcscf::df_hessian::total`), the frequencies; the dipole derivative, Σ D h^[xF] at the CASSCF's `df_hessian`'s D^AO (at a state average the Lagrangian's relaxed D, with dynamic weights the mix v's) on the host pool, its field connection and the response's field block with the nuclei's charges ("The dipole derivative", `fb_mcscf::df_hessian::dipole_derivative`), handed to the harmonic analysis for the intensities ("Intensities"), a load forming them again from the `dipole_derivative` it read | `hessian.npy`, `hessian.json` | #3108, #3380, #3111, #3442, #3443, #3116, #3301, #3117 |
+| Step | What it does | Its reference |
+|---|---|---|
+| `hessian_shell` | The DF-RHF Hessian's one-electron store ([`hessian.md`](hessian.md), "Steps") | `steps/src/steps/hessian_shell.rs` |
+| `casscf_response` | The gradient's z ([`casscf_gradient.md`](casscf_gradient.md), "Steps") | `steps/src/steps/casscf/gradient/response.rs` |
+| `df_hessian`, `DfHessian<Casscf>` | E_xy's device pieces and the first-order stacks | `steps/src/steps/casscf/hessian/df.rs`, `DfHessianOutput` |
+| `casscf_hessian_response` | The CP columns and the response | `steps/src/steps/casscf/hessian/response.rs` |
+| `hessian`, `Hessian<Casscf>` | The total, the frequencies and the intensities | `steps/src/steps/casscf/hessian/sum.rs` |
 
 ## Config
 
@@ -668,14 +654,10 @@ step's issue.
 
 ## What it holds
 
-In doubles. `dim` is the CI's determinant count, `n = 3 n_atom`, s a run's
-atoms.
-
-| Step | On the host | On gpu0 |
-|---|---|---|
-| `df_hessian`, `DfHessian<Casscf>` | state-specific, the gradient's store and partner, `n_aux n_occ²` each, charged and refused past the host cap; a state average's, `n_aux n_occ n_mo` each, in `sa_terms`' pinned scratch; the pairs' fitted vectors; the terms, `n²` each; F^[x], the right-hand sides and H̃^x, `n_x (n_mo² + n_pairs + nroots · dim + nroots²)`, `n_x` n and the field's three past it, and its connection, `3 n`; with dynamic weights every root's F^[x] and right-hand sides besides, `nroots n_x (n_mo² + n_pairs + nroots · dim + nroots − 1)`, where the host cap holds them, else one root's, `n_x (n_mo² + n_pairs + nroots · dim + nroots − 1)`, each root's in turn, the walk a root at a time folding each into the sums as its run ends, and E_s^(x) and z·G_s^x, `nroots n_x` each, z·G_s^x at z's orbital and CI parts read down from gpu0 into pinned host ends, `n_pairs + nroots · dim`; pinned, S^x of every coordinate and a run's h^x, `(n + 6 s) n_ao²`, and the field's r_c, h^F, sym(F^[F]) and W^F, `6 (n_ao² + n_mo²)`, at a state average with S and D and the relaxed F^[F], `2 n_ao² + 3 n_mo²` | the pass's batches in the ERI buffer; the field's r_c and W^F (at a state average S, D and a product first), a product and h^F, `3 n_ao² + n_ao n_mo + 3 n_mo²`, at a state average with the relaxed F^[F], `3 n_mo²`; the active block's Gram, `3 s n_aux n_act²`; a run's derivative blocks (`fb_mcscf::derivative`'s), the run's s fitted as "Steps" has it; the connection's B over every MO pair, `n_aux n_mo²`, and its R^x and `R^y Γ` of every coordinate a chunk of the aux functions at a time, `3 s n_aux n_occ²` each, never every coordinate's R whole, at a state average B′ beside B and R′ in R's room; none of `sa_terms`' w, h, τ and covectors, which only `casscf_hessian_response`'s L_xλ and L_λF read |
-| `casscf_hessian_response` | λ^x, `n_x (n_pairs + nroots · dim + n_Θ)`; the terms, `n²` each; the field's block, `3 n`, and at a state average its five terms, `15 n`, seven with dynamic weights, `21 n`; at a state average pinned, the eliminated pairs' ℋ, `n_x nroots²`, and θ^x, `n nroots²`, and every root's term, `n² nroots`, the field's `3 n nroots` in its room, and h^F's tenants (r_c, a product and h^F, pinned r_c and h^F), L_λF, `3 (n_pairs + nroots · dim + n_Θ)`, and the terms over every column, `(n + 2 n_x) n_x`; with dynamic weights g_s·λ^x, `nroots n_x` (beside a QD `[nevpt2]` each root's D_x a_r past it, `nroots n_x` more), and pinned Λ with z past it, `(n_x + 1)(n_pairs + nroots · dim + n_Θ)`, one root's product over them, `(n_x + 1)²`, the one-hot weights, `nroots²`, and the per-root scalars a_r and z·H_r·λ^x, `nroots (1 + n_x)`, and z's host end read down from gpu0, `n_pairs + nroots · dim` | a block of CP columns and their four CG vectors; H's block of them, `k (n_mo² + 2 n_ao n_occ + 2 n_ao²)` at k columns; at a state average `sa_terms`' w, `3 s n_aux n_mo²`, and its h and τ, `3 s n_mo²` each, at the CASSCF's `df_hessian`'s run of s atoms, held in this step alone; one product's scratch ([`casscf.md`](casscf.md), "Where it runs and what it holds"); with dynamic weights G and the roots' z_o and z_c, `nroots (2 n_pairs + nroots · dim)`, uploaded from `casscf_response`'s |
-| `hessian`, `Hessian<Casscf>` | the sum and the modes, `n²` each, the dipole derivative, `3 n`, and the intensities, `n`, the weights, with dynamic weights v, and under `[hessian] terms` the parts, `n²` each (three of one root, five of a state average's, seven with dynamic weights) | the eigensolve |
+Each step's `mem_budget` declares it ([`design.md`](design.md), "What it
+holds"): `DfHessian<Casscf>`'s `Output` and `fb_mcscf::df_hessian::BodySpans`,
+`casscf_hessian_response`'s `fb_mcscf::df_hessian::cp_layout`, and
+`Hessian<Casscf>`'s parts.
 
 ## The bars
 
