@@ -938,7 +938,7 @@ keeps a factor over that.
 |---|---|---|---|
 | Every adjoint (the RDMs', each class walk's, E(h, B, c)'s, E[W]'s, Φ's), ⟨bars, direction⟩ | the five-point difference of its forward along the direction | 1e-7 relative to the largest term | the difference's truncation and rounding |
 | The DF adjoints, the transition `rdm3`'s, (tu\|vw)'s bar | duality against the forward | 1e-12 relative | exact in arithmetic, linear or bilinear |
-| A walk in batches, an adjoint in tiles | whole | 1e-13; for the tiled RDM adjoint's y and Λ, of their term scale (below) | the same sums |
+| A walk in batches, an adjoint in tiles | whole | 1e-13; SC walks' bars, `nevpt2_sc_adjoint_device.rs`'s `batched`; tiled y and Λ, of their term scale (below) | the same sums; SC's tables' through the finish |
 | Λ's copy, its read-back and z^c's products in aux or column batches; Λ formed on the host by row runs | whole; Λ whole on gpu0 | Λ's symmetrization exact, on gpu0 or the host; X, Φ, Λ^Φ, 𝒲 and y^c each element within 2 γ_K of its magnitudes' sum (below); Λ by row runs, h̄ and y 1e-13 of their largest element | the same products, summed in another order |
 | z^c's stationarity; ∂E[W]/∂w_r against ⟨γ̄_SA, γ_r⟩ | the five-point difference | 1e-8 | the difference's truncation |
 | Each Lagrangian's stationarity (orbital, CI, root-pair directions, and the weights moving with the energies at dynamic weights) | zero | 1e-7 of the source's norm | the Z-vector's tolerance through the difference |
