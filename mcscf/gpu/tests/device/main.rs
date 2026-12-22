@@ -19,6 +19,7 @@ mod dw_solve_ras_device;
 mod dynamic_response_device;
 mod exy_device;
 mod fock_device;
+mod fourth_derivative_device;
 mod gradient_device;
 mod hessian_block_pass_timing_device;
 mod hessian_device;
