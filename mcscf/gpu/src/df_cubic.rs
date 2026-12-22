@@ -28,6 +28,6 @@ mod k3;
 mod response;
 
 pub use k2::{K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least};
-pub use k3::{K3Inputs, K3Spans, k3, k3_least};
+pub use k3::{K3Average, K3Inputs, K3Spans, k3, k3_averaged, k3_least};
 pub use k10::{K10Inputs, K10Spans, K10Tenants, k0, k1, k10_least};
 pub use response::{ResponseSpans, ResponseTenants, response, response_least};
