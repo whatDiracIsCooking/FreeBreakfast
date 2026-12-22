@@ -160,12 +160,11 @@ struct Shape {
 /// ([`hessian_explicit::Spans::with_rotation`], first, where its
 /// manager's records go), the walk's ([`derivative::Spans`], runs of
 /// `most` atoms), the connection's with its rotation ([`exy::Spans`]),
-/// [`k2::Spans`], z_c's ([`sa_terms::Spans::with_z`], its column at the
-/// weights' rotating pairs), [`k1::Spans`] and its operator's
-/// ([`third_derivative::Spans`]) and [`k0::Spans`], their columns at
-/// [`Rotations::Every`]; then on the device K = 0 (`n_mo²`), ϑ
-/// and λ (`3 n_atom` columns each); pinned the columns' upload, ϑ and z_c's
-/// column, γ_T, Γ_T,
+/// [`k2::Spans`], z_c's ([`sa_terms::Spans::with_z`]), [`k1::Spans`]
+/// and its operator's ([`third_derivative::Spans`]) and [`k0::Spans`],
+/// their columns at [`Rotations::Every`]; then on the device K = 0
+/// (`n_mo²`), ϑ and λ (`3 n_atom` columns each); pinned the columns'
+/// upload, ϑ, γ_T, Γ_T,
 /// F^\[x\]_T and the zero stack along K (`3 n_atom n_mo²` each), the
 /// explicit pass's store and partner (`n_aux n_occ n_mo` each), e^xy
 /// (`(3 n_atom)²`) and the products (`(3 n_atom)³`). A caller's own
@@ -186,7 +185,6 @@ pub struct Spans {
     lambda: Span<f64>,
     h_io: Span<f64>,
     h_theta: Span<f64>,
-    h_z: Span<f64>,
     h_gamma: Span<f64>,
     h_gamma2: Span<f64>,
     h_fock_t: Span<f64>,
@@ -213,7 +211,6 @@ pub struct Tenants<'a> {
     lambda: DeviceScratch<'a, f64>,
     h_io: Option<PinnedScratch<'a, f64>>,
     h_theta: PinnedScratch<'a, f64>,
-    h_z: PinnedScratch<'a, f64>,
     h_gamma: PinnedScratch<'a, f64>,
     h_gamma2: PinnedScratch<'a, f64>,
     h_fock_t: PinnedScratch<'a, f64>,
@@ -280,12 +277,13 @@ impl Spans {
         )
         .with_rotation(&mut *layouts.0);
         let group = k2::Spans::new((&mut *layouts.0, &mut *layouts.1), dims, n_atom, orbitals);
-        let terms = sa_terms::Spans::new(
+        let terms = sa_terms::Spans::with_rotations(
             (&mut *layouts.0, &mut *layouts.1),
             dims,
             orbitals,
             (dim, weights),
             (most, 0),
+            Rotations::Every,
         )?
         .with_z((&mut *layouts.0, &mut *layouts.1), n_atom);
         let products = k1::Spans::with_rotations(
@@ -336,7 +334,6 @@ impl Spans {
             lambda: device.span(n3 * size),
             h_io: pinned.span(n3 * size),
             h_theta: pinned.span(n3 * size),
-            h_z: pinned.span(count + dim * n_roots + Rotations::Unequal.slots(weights)),
             h_gamma: pinned.span(a * a),
             h_gamma2: pinned.span(a.pow(4)),
             h_fock_t: pinned.span(n3 * m * m),
@@ -387,7 +384,6 @@ impl Spans {
             lambda: dev(self.lambda),
             h_io: Some(pin(self.h_io)),
             h_theta: pin(self.h_theta),
-            h_z: pin(self.h_z),
             h_gamma: pin(self.h_gamma),
             h_gamma2: pin(self.h_gamma2),
             h_fock_t: pin(self.h_fock_t),
@@ -521,7 +517,6 @@ pub fn second(
         lambda: lambda_d,
         h_io,
         h_theta,
-        h_z,
         h_gamma,
         h_gamma2,
         h_fock_t,
@@ -570,20 +565,8 @@ pub fn second(
     h_fock_k.fill(0.0);
     let kappa_z = part(&*kappa, 0, m2);
 
-    // e^xy at each ϑ^z's density. z_c takes ϑ^z at the weights' rotating
-    // pairs, at one-hot weights every pair holding I: ϑ's only Θ.
-    let head = count + dim * r;
-    h_z.fill(0.0);
+    // e^xy at each ϑ^z's density, z_c at the columns' own layout.
     for z in 0..n3 {
-        let every = &columns[z * size + head..(z + 1) * size];
-        let slots = every
-            .iter()
-            .zip(Rotations::Every.pairs(weights))
-            .zip(Rotations::Unequal.pairs(weights))
-            .filter_map(|((theta, _), unequal)| unequal.then_some(*theta));
-        for (to, from) in h_z[head..].iter_mut().zip(slots) {
-            *to = from;
-        }
         terms.z_c(
             manager,
             (dims, bases),
@@ -593,7 +576,7 @@ pub fn second(
             fit.1,
             point,
             active,
-            &h_z[..],
+            &columns[z * size..(z + 1) * size],
             Transition {
                 gamma: &mut h_gamma[..],
                 gamma2: &mut h_gamma2[..],
