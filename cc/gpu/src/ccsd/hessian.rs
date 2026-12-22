@@ -2,5 +2,6 @@
 
 #![forbid(unsafe_code)]
 
+pub mod density;
 pub mod dress;
 pub mod omega;
