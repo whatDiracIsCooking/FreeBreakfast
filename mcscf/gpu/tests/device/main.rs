@@ -121,6 +121,7 @@ mod rotation_device;
 mod sa_points_device;
 mod sa_terms_device;
 mod sa_terms_one_root_device;
+mod sa_terms_z_c_every_device;
 mod solve_device;
 mod solve_ras_device;
 mod third_derivative_device;

@@ -1113,13 +1113,16 @@ impl Tenants<'_> {
             } else {
                 &mut h_fock[..]
             };
+            // The walk's Θ rows are the pairs that rotate at the point's
+            // weights, which the layout's slots hold and may exceed (Every).
+            let rows = rotating_pairs(point.weights).filter(|&p| p).count();
             let mut start = 0;
             while start < n_atom {
                 let run = start..(start + atoms).min(n_atom);
                 let w = 3 * run.len();
                 let (orbital, rest) = h_stacks.split_at_mut(w * count);
                 let (ci, rest) = rest.split_at_mut(w * lr);
-                let (theta_rows, rest) = rest.split_at_mut(w * theta);
+                let (theta_rows, rest) = rest.split_at_mut(w * rows);
                 let mut stacks = Stacks {
                     fock: &mut target[3 * start * m2..3 * run.end * m2],
                     rhs_orbital: orbital,
