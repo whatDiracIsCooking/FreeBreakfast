@@ -8,8 +8,11 @@
 //!   generator on base RDMs plus transition RDMs.
 //! - [`explicit`]: the third-derivative integrals at a gradient's fixed
 //!   densities and fitted store, `⟨I^(xyz), d⟩`.
+//! - [`k2`]: the group k = 2, the Hessian's E_xy at a run of weighted
+//!   first-order densities.
 
 #![forbid(unsafe_code)]
 
 pub mod densities;
 pub mod explicit;
+pub mod k2;
