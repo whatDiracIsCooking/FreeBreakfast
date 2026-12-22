@@ -170,8 +170,14 @@ enum Job {
     /// The explicit pass, fused, and the cross terms over a store and a
     /// partner of every orbital ([`partner_factors`]), the ERI buffer
     /// sized for that many columns a batch; `pairs` the pairs of sides
-    /// the pass takes ([`Crossed`]).
-    Partner { columns: usize, pairs: Crossed },
+    /// the pass takes ([`Crossed`]); `held`, sized to hold both sides' U
+    /// over the walks too (`EriManager::hessian_held_least` at twice the
+    /// left columns, which bounds two sides' U and blocks).
+    Partner {
+        columns: usize,
+        pairs: Crossed,
+        held: bool,
+    },
     /// The cross terms as `Hessian { split: false, cross: Some(n_occ) }`,
     /// the ERI buffer sized to hold U over the walks
     /// (`EriManager::hessian_held_least`).
@@ -276,8 +282,16 @@ impl Step<Run> for EriS {
                 ..
             } => EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, columns),
             // A store with a partner takes twice a column's blocks.
-            Job::Partner { columns, pairs } => {
-                let one = EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, 2 * columns);
+            Job::Partner {
+                columns,
+                pairs,
+                held,
+            } => {
+                let one = if held {
+                    EriManager::hessian_held_least(&s.dims, &s.aux, 2 * s.n_occ, columns)
+                } else {
+                    EriManager::hessian_least(&s.dims, &s.aux, s.n_occ, 2 * columns)
+                };
                 if pairs == Crossed::Both {
                     let two =
                         EriManager::hessian_two_pairs_least(&s.dims, &s.aux, s.n_occ, columns);
@@ -783,6 +797,8 @@ struct Found {
     jk_width: usize,
     /// Localized, the pairs the cross terms kept.
     kept: usize,
+    /// The cross terms' store columns a batch.
+    columns: usize,
 }
 
 /// The plan of `job` on `m` at `mem_per_gpu` and C (`c`, the fixed C of
@@ -858,6 +874,7 @@ fn run_full(
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
+    let columns = plan.output(EriS).manager.hessian_columns();
     let probe = plan.output(Probe);
     Found {
         pairs: probe.pairs.clone(),
@@ -870,6 +887,7 @@ fn run_full(
         cross: probe.cross.clone(),
         jk_width: probe.jk_width,
         kept: probe.kept,
+        columns,
     }
 }
 
@@ -1376,6 +1394,67 @@ fn the_held_u_matches_it_formed_every_walk() {
     }
 }
 
+/// The cross terms over a store and its partner, two sides, with both
+/// sides' U held over the walks against U formed every walk, at the same
+/// batches, on the water, within 1e-12 of each term's largest element: the
+/// same sums in the same order. Each run's `[eri] mem_per_gpu` is its
+/// job's least, so the ERI buffer is that least and the plan the same on
+/// any card: half the water's 24 columns a batch, two walks, the held
+/// run's buffer at `EriManager::hessian_held_least` of twice the left
+/// columns, which holds both sides' U at that width, and the formed run's
+/// at `EriManager::hessian_least` of twice the batch, which holds no U.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_store_and_its_partner_with_u_held_over_two_walks_match_u_formed_every_walk() {
+    let case = case("h2o");
+    let m = &case.molecule;
+    let basis = fb_io::basis::resolve_basis("cc-pvdz")
+        .unwrap()
+        .primitive_normalized()
+        .place(m)
+        .unwrap();
+    let aux = aux_of(m);
+    let dims = EriDims::count(&basis, Some(&aux));
+    let (o, columns) = (case.c.len() / dims.n_ao, dims.n_ao / 2);
+    let floor = EriManager::least_mem_per_gpu(&dims, 1, 2);
+    let fit = run_on(&[0], m, Some(&case.c), None, Job::Gradient, &[]);
+    let run = |held| {
+        let job = Job::Partner {
+            columns,
+            pairs: Crossed::First,
+            held,
+        };
+        let least = if held {
+            EriManager::hessian_held_least(&dims, &aux, 2 * o, columns)
+        } else {
+            EriManager::hessian_least(&dims, &aux, o, 2 * columns)
+        };
+        let mem = floor.max(least.0 as u64);
+        run_on(&[0], m, Some(&case.c), Some(mem), job, &fit.pairs)
+    };
+    let (kept, formed) = (run(true), run(false));
+    assert_eq!(
+        (kept.columns, formed.columns),
+        (columns, columns),
+        "both runs take two walks of {columns} columns"
+    );
+    for (k, what) in [(0, "coulomb"), (1, "exchange")] {
+        let (off, largest) = worst(&kept.cross[k], &formed.cross[k]);
+        println!(
+            "{what}'s cross term over a store and its partner, U held over two walks against \
+             formed every walk: {off:.2e} of {largest:.3e}, {:.2e}",
+            off / largest
+        );
+        assert!(largest > 1e-2, "{what}: not empty");
+        assert!(
+            off <= 1e-12 * largest,
+            "{what}: {:?} against {:?}",
+            kept.cross[k],
+            formed.cross[k]
+        );
+    }
+}
+
 /// The explicit pass and the cross terms on a GPU on each of `devices`
 /// against the same plan on one GPU, at PySCF's C on the skew water, within
 /// 1e-10 of each term's largest element: split at the widest batches (one
@@ -1856,6 +1935,7 @@ fn a_store_and_its_partner_of_every_orbital_match_pyscf() {
     let job = Job::Partner {
         columns: n_ao,
         pairs: Crossed::First,
+        held: false,
     };
     let out = run_on(&[0], m, Some(&case.c), None, job, &fit.pairs);
     for (k, what, scale, bar) in [
@@ -1893,6 +1973,7 @@ fn two_pairs_in_one_pass_are_the_sum_of_two_passes() {
     let job = |pairs| Job::Partner {
         columns: n_ao,
         pairs,
+        held: false,
     };
     let alone = |pairs, devices: &[i32]| {
         run_on(devices, m, Some(&case.c), None, job(pairs), &fit.pairs).cross
@@ -1967,6 +2048,7 @@ fn a_store_and_its_partner_one_column_a_batch_and_on_two_gpus_is_the_plain_run()
         Job::Partner {
             columns: dims.n_ao,
             pairs: Crossed::First,
+            held: false,
         },
         &fit.pairs,
     );
@@ -1975,6 +2057,7 @@ fn a_store_and_its_partner_one_column_a_batch_and_on_two_gpus_is_the_plain_run()
     let job = Job::Partner {
         columns: 1,
         pairs: Crossed::First,
+        held: false,
     };
     for (what, devices) in [("one column a batch", &[0][..]), ("two GPUs", &[0, 0][..])] {
         let got = run_on(devices, m, Some(&case.c), Some(narrow), job, &fit.pairs);
