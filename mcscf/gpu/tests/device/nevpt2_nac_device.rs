@@ -5,7 +5,8 @@
 //! determinant space, on `h6_631g_sa2`, `h8_sto3g_sa3` and
 //! `h8_ring_sto3g_sa3`, SC and PC. The density is evaluated from the
 //! `qd_nevpt2/` goldens of the same states (the H₈ cases' `_polished`):
-//! the diagonal effective Hamiltonian's kets, then the density.
+//! SC's from the diagonal effective Hamiltonian's kets, PC's over each
+//! state's own walks, which it runs itself (#4358).
 //!
 //! - **Each ordered pair** (M, N), M ≠ N: T the one-hot pair, `T_MN = 1`
 //!   and `T_NM = −1`, its transpose's entry given with zeroed RDMs, so the
@@ -20,7 +21,8 @@
 //!   1e-13 of the density's largest element (`docs/nevpt2_gradient.md`,
 //!   "The bars": the same sums).
 //! - **A malformed T or ket set** is `InvalidConfig`: a symmetric T, a T
-//!   of the wrong size, a pair T weighs omitted, kets short of a state.
+//!   of the wrong size, a pair T weighs omitted, SC's kets short of a
+//!   state, PC's live state's own entry omitted.
 //! - **d^CAS and d^PT2** (`nevpt2::nac::pieces`) on `common::water`'s SA3
 //!   point: `nevpt2_nac_antisymmetry_device.rs`'s `solves`, over that
 //!   file's plan, which computes the pieces at every pair already and is
@@ -64,7 +66,7 @@ use fb_mcscf::nevpt2::nac::{
     pc_pt2_transition_density, pc_scratch, sc_pt2_transition_density, sc_scratch,
 };
 use fb_mcscf::nevpt2::pc;
-use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
+use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
 use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs, class_energies_scratch};
 
 use crate::common::water::Contraction;
@@ -341,12 +343,8 @@ fn in_blocks(c: &Counts, x: usize, y: usize) -> bool {
     (active(x) && y < nc) || (virt(x) && active(y)) || (virt(x) && y < nc)
 }
 
-/// The diagonal kets of both schemes.
-fn kets(
-    budget: &Budget<'_>,
-    gpu: &GpuResources,
-    case: &Case,
-) -> (Vec<ClassEnergies>, Vec<pc::ClassEnergies>) {
+/// SC's diagonal kets; PC's density walks its own.
+fn kets(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> Vec<ClassEnergies> {
     let n = case.n;
     let diagonal: Vec<_> = (0..n * n)
         .map(|p| (p / n == p % n).then(|| case.inputs(p / n, p % n, false)))
@@ -365,32 +363,7 @@ fn kets(
         &mut work,
     )
     .unwrap();
-    let a = case.counts.act;
-    let lwork = syevd_lwork(1..=a.pow(3).max(2 * a * a), |k| gpu.syevd_lwork(k)).unwrap();
-    let (dev, pinned) = pc::class_energies_scratch(&case.counts, Batch::Width(0), lwork).unwrap();
-    let mut work = budget.device::<f64>(0, dev.max(1));
-    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
-    let mut info = budget.device::<i32>(0, 1);
-    let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    let pc = pc_effective_hamiltonian(
-        gpu,
-        &case.counts,
-        &case.blocks,
-        &diagonal,
-        &[],
-        Batch::Width(0),
-        0.0,
-        &mut host,
-        &mut host_info,
-        &mut work,
-        &mut info,
-    )
-    .unwrap();
-    let own = |k: usize| k * n + k;
-    (
-        (0..n).map(|k| sc[own(k)].clone().unwrap()).collect(),
-        (0..n).map(|k| pc[own(k)].clone().unwrap()).collect(),
-    )
+    (0..n).map(|k| sc[k * n + k].clone().unwrap()).collect()
 }
 
 /// The tenants and the result of one density call.
@@ -438,7 +411,7 @@ fn density(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     case: &Case,
-    kets: &(Vec<ClassEnergies>, Vec<pc::ClassEnergies>),
+    kets: &[ClassEnergies],
     scheme: Scheme,
     pairs: &[Option<EnergyInputs<'_>>],
     t: &[f64],
@@ -453,7 +426,7 @@ fn density(
                 c,
                 &case.blocks,
                 pairs,
-                &kets.0,
+                kets,
                 t,
                 batch,
                 &mut x.host,
@@ -463,20 +436,51 @@ fn density(
             Ok(x.read(budget, gpu))
         }
         Scheme::Pc => {
-            let mut x = Tenants::new(budget, case, pc_scratch(c).unwrap());
-            pc_pt2_transition_density(
-                gpu,
-                c,
-                pairs,
-                &kets.1,
-                t,
-                &mut x.host,
-                &mut x.scratch,
-                &mut x.out,
-            )?;
-            Ok(x.read(budget, gpu))
+            // Each state's own entry, which PC's density walks.
+            let n = case.n;
+            let with_own: Vec<_> = (pairs.iter().enumerate())
+                .map(|(p, e)| {
+                    e.or_else(|| (p / n == p % n).then(|| case.inputs(p / n, p / n, false)))
+                })
+                .collect();
+            pc_density(budget, gpu, case, &with_own, t, batch)
         }
     }
+}
+
+/// PC's density at T `t` over `pairs` as given, at the round-off cut,
+/// over scratch and a host end of its own and its walks', read back.
+fn pc_density(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    case: &Case,
+    pairs: &[Option<EnergyInputs<'_>>],
+    t: &[f64],
+    batch: Batch,
+) -> fb_core::error_handling::Result<Vec<f64>> {
+    let c = &case.counts;
+    let a = c.act;
+    let lwork = syevd_lwork(1..=a.pow(3).max(2 * a * a), |k| gpu.syevd_lwork(k)).unwrap();
+    let (own, own_pinned) = pc_scratch(c).unwrap();
+    let (walks, walks_pinned) = pc::class_energies_scratch(c, batch, lwork).unwrap();
+    let mut x = Tenants::new(budget, case, (own.max(walks), own_pinned.max(walks_pinned)));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    pc_pt2_transition_density(
+        gpu,
+        c,
+        &case.blocks,
+        pairs,
+        t,
+        batch,
+        0.0,
+        &mut x.host,
+        &mut host_info,
+        &mut x.scratch,
+        &mut info,
+        &mut x.out,
+    )?;
+    Ok(x.read(budget, gpu))
 }
 
 /// T one-hot at (m, k), column-major: `T_mk = 1`, `T_km = −1`.
@@ -683,22 +687,24 @@ fn a_malformed_t_or_ket_set_is_an_invalid_config_error() {
             );
         }
     }
-    let few = (kets.0[..1].to_vec(), kets.1[..1].to_vec());
-    for scheme in [Scheme::Sc, Scheme::Pc] {
-        let t = one_hot(n, 0, 1);
-        let err = density(
-            &budget,
-            &gpu,
-            &case,
-            &few,
-            scheme,
-            &pairs,
-            &t,
-            Batch::Budget,
-        )
-        .expect_err("kets short of a state");
-        assert_eq!(err.kind, ErrorKind::InvalidConfig, "{scheme:?}: {err}");
-    }
+    let few = kets[..1].to_vec();
+    let t = one_hot(n, 0, 1);
+    let err = density(
+        &budget,
+        &gpu,
+        &case,
+        &few,
+        Scheme::Sc,
+        &pairs,
+        &t,
+        Batch::Budget,
+    )
+    .expect_err("kets short of a state");
+    assert_eq!(err.kind, ErrorKind::InvalidConfig, "Sc: {err}");
+    // PC walks each live state's own entry: omitted, it is refused.
+    let err = pc_density(&budget, &gpu, &case, &pairs, &t, Batch::Budget)
+        .expect_err("a live state's own entry omitted");
+    assert_eq!(err.kind, ErrorKind::InvalidConfig, "Pc: {err}");
 }
 
 /// Slow (#4148): `nevpt2_coupling_device.rs`'s

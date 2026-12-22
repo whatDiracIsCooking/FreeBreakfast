@@ -310,11 +310,14 @@ pub(super) fn backwards<'a>(
 }
 
 /// D^PT2 at T `t` into `d_pt2`, `n_mo²` (`docs/nevpt2_gradient.md`, "The
-/// coupling"): the QD walk forward over the diagonal pairs alone and the
-/// blocks `blocks` (`built`'s own, or the streamed source), whose
-/// first-order kets [`fb_mcscf::nevpt2::nac::sc_pt2_transition_density`]
-/// or [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density`] then take over
-/// every pair, SC's (`pc` `None`) or PC's at the floor `pc` holds.
+/// coupling") over the blocks `blocks` (`built`'s own, or the streamed
+/// source): SC's (`pc` `None`), the QD walk forward over the diagonal
+/// pairs alone, whose first-order kets
+/// [`fb_mcscf::nevpt2::nac::sc_pt2_transition_density`] then takes over
+/// every pair; PC's at the floor `pc` holds,
+/// [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density`] over every pair,
+/// which walks each state's own Sr, Si and Sir and holds no amplitude
+/// past its batch (#4358).
 ///
 /// # Errors
 /// The walks'.
@@ -372,21 +375,18 @@ where
             d_pt2,
         );
     };
-    let kets: Vec<_> = qd::pc_effective_hamiltonian(
+    pc_pt2_transition_density(
         gpu,
         counts,
         blocks,
-        &diagonal,
-        &[],
+        &every,
+        t,
         Batch::Budget,
         floor,
         host,
         host_info,
         scratch,
         info,
-    )?
-    .into_iter()
-    .flatten()
-    .collect();
-    pc_pt2_transition_density(gpu, counts, &every, &kets, t, host, scratch, d_pt2)
+        d_pt2,
+    )
 }

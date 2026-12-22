@@ -1737,27 +1737,9 @@ where
                 gpu, counts, &blocks, &every, &kets, t, BATCH, host, scratch, d_pt2,
             )
         }
-        Contraction::Pc => {
-            let kets: Vec<_> = qd_calls::pc_effective_hamiltonian(
-                gpu,
-                counts,
-                &blocks,
-                &diagonal,
-                &[],
-                BATCH,
-                0.0,
-                host,
-                host_info,
-                scratch,
-                info,
-            )?
-            .into_iter()
-            .flatten()
-            .collect();
-            nevpt2_nac::pc_pt2_transition_density(
-                gpu, counts, &every, &kets, t, host, scratch, d_pt2,
-            )
-        }
+        Contraction::Pc => nevpt2_nac::pc_pt2_transition_density(
+            gpu, counts, &blocks, &every, t, BATCH, 0.0, host, host_info, scratch, info, d_pt2,
+        ),
     }
 }
 

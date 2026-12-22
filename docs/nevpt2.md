@@ -415,9 +415,12 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 | PC's solve | d × d S, K, V, X, U and T, d at most n_act³, through its class's walk |
 | With QD | every root's dm3, f3ca and f3ac (3 n n_act⁶), one pair's transition dm3s (2 n_act⁶), and PC's kets U_J, d × m_J a class and root |
 
-The host holds the amplitudes: one double a perturber for SC, tuples ×
-m_J a class and state for PC, the largest Srsi's v² c n_act and Srs's
-v² m. The walk's width is fitted to the scratch the step declares
+The host holds the amplitudes: one double a perturber for SC. PC holds
+them, tuples × m_J a class and state (the largest Srsi's v² c n_act and
+Srs's v² m), only from a diagonal call alone, whose kets a later
+transition call reads; the gradient's forward walk sums each coupling
+inside its ket's walk and D^PT2 reads them as its own walks form them,
+so neither holds one past its batch (#4358). The walk's width is fitted to the scratch the step declares
 ("The classes"), so it is a function of the step's own limit, never of
 what is left of a cap ([`memory.md`](memory.md), "Adaptive widths").
 
