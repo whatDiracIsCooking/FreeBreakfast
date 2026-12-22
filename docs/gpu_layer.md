@@ -1105,8 +1105,8 @@ comment:
   `fb_recipes_divide_t2`;
 - `libfb_integrals_kernels.so`: `fb_mmd_records`, `fb_ordered_pair_bound`,
   `fb_three_center_*`, `fb_packed_gather`, `fb_packed_gather_f32`,
-  `fb_unpack_lower`, `fb_pack_lower`, `fb_conventional_eri_class`,
-  `fb_conventional_eri_pass`;
+  `fb_unpack_lower`, `fb_pack_lower`, `fb_transpose_squares`,
+  `fb_conventional_eri_class`, `fb_conventional_eri_pass`;
 - `libfb_localization_kernels.so`: `fb_pm_*`;
 - `libfb_mp2_kernels.so`: `fb_mp2_*`;
 - `libfb_ci_kernels.so`: `fb_ci_*`;

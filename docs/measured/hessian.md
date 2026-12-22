@@ -1348,11 +1348,39 @@ share is of the card's rate.
 | `Gram` | `(3 n_atom)² q o²` | 0.310 TFLOP | 1.31 s, 236 GFLOP/s, 54 % | 8.31 TFLOP | 29.5 s, 282 GFLOP/s, 65 % |
 | `explicit pass` | `ssd2eri3` | | 12.45 s | | 52.2 s |
 
+**`X C` as one gemm, on the RTX A6000** (#4520). One launch,
+`fb_transpose_squares`, puts each coordinate's X with its contracted
+index n outermost after `ssxeri3`, in the scope `X^T`, and `X C` is
+then one `(nb n) × jb × n` gemm a coordinate. The card's fp64 gemm rate
+is 552 GFLOP/s, one 6144³ dgemm through `GpuResources::gemm` on the RTX
+A6000 under the card lock (543 in a first run, 543 at 4096³), so 40 %
+is 221 GFLOP/s. gly5 as in the table above, the CUDA release binary at
+d857fa10 before and with the change after, one run each on 2026-12-22;
+the Hessian printed the same to its last digit (max |H| 0.9703733,
+sum rule 2.90e-4). `df_hessian` took 35.88 s before and 35.62 s after.
+
+| Scope (gly5, 7 walks × ≤12 columns, 798 calls) | Before | After |
+|---|---|---|
+| `X C`, 0.128 TFLOP | 1.359 s, 94 GFLOP/s, 17 % | 0.749 s, 171 GFLOP/s, **31 %** |
+| `X^T` (266 launches) | | 0.142 s |
+| `X C` with `X^T` | | 0.891 s, 144 GFLOP/s, **26 %** |
+
+gly5 stays under 40 %: at its 12 columns the library's one gemm runs at
+about 200 GFLOP/s, against 560 for the same product in pieces of 4
+columns, by a by-hand bench of the walk's shapes (`n` 379 and 734, `nb`
+70, `jb` 4 and 12; not committed). At gly10's 4 columns the bench's
+one gemm runs at 576 GFLOP/s (104 %) and its transpose at 0.89 ms a
+coordinate, a 734² × 70 square, so `X C` with `X^T` comes to about
+214 GFLOP/s there (39 %), against 37 GFLOP/s for the strided batch.
+gly10 was not run end to end on this card.
+
 Two stages run under 40 % of the rate, and both are launch-shaped
 (#4520, #4521).
-`X C` is a strided batch of `n` products of `nb × jb × n`, `jb` the
+`X C` was a strided batch of `n` products of `nb × jb × n`, `jb` the
 walk's 12 or 4 columns, one call per aux atom, coordinate and walk
-(8,541 at gly10), so its rate falls as the batch narrows. `Y and Z` is,
+(8,541 at gly10), so its rate fell as the batch narrowed; since #4520 it
+is one `(nb n) × jb × n` gemm a coordinate over X transposed in place
+(`X^T`, below). `Y and Z` is,
 for each orbital atom against each aux atom, a small strided batch and
 a gemm a term and a `geam` into r, about 116 launches a call of the
 scope, some 93,000 at gly5. The rest run at 45 to 90 % of the rate,
