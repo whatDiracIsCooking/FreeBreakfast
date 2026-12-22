@@ -3350,9 +3350,10 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 }
 
 /// The keys no example sets, each shown in a comment instead: `input`
-/// names a previous run's directory, which must exist; `[hessian]
-/// pc_floor`, PC's, which neither NEVPT2 Hessian's example, both SC, sets.
-const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.pc_floor"];
+/// names a previous run's directory, which must exist, and `[casscf]
+/// earlier_input` the one before it; `[hessian] pc_floor`, PC's, which
+/// neither NEVPT2 Hessian's example, both SC, sets.
+const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: none today.
