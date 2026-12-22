@@ -193,29 +193,29 @@ fn the_fake_graph_packs_to_its_lower_bound() {
 }
 
 #[test]
-fn the_holders_of_one_lock_share_scratch_and_no_one_else_does() {
+fn the_holders_of_one_lock_overlap_in_scratch_and_no_one_else_does() {
     // The fake graph, b and c declaring the manager's lock, as steps that
     // call the ERI manager do, and d and e gpu0's. Unordered by the DAG, b
     // and c overlap from offset 0, and e overlaps d's bytes. The lock orders
     // its holders and nothing they reach: e stays clear of a, b and c,
     // which reach d.
-    let shared = ledger(ROOMY, ROOMY);
-    let outputs: Vec<_> = (0..N).map(|i| budget_step(&shared, i, 0)).collect();
+    let locked_ledger = ledger(ROOMY, ROOMY);
+    let outputs: Vec<_> = (0..N).map(|i| budget_step(&locked_ledger, i, 0)).collect();
     for i in [1, 2] {
-        shared
+        locked_ledger
             .budget(NAMES[i])
             .locks([LockId::Manager(ManagerId::Eri)]);
     }
     for i in [3, 4] {
-        shared
+        locked_ledger
             .budget(NAMES[i])
             .locks([LockId::Gpu(0), LockId::Gpu(0)]);
     }
     let preds: Vec<Vec<usize>> = PREDS.iter().map(|p| p.to_vec()).collect();
-    shared.finish(&NAMES, &preds).unwrap();
+    locked_ledger.finish(&NAMES, &preds).unwrap();
     drop(outputs);
     let at = |step: &str| {
-        let r = shared
+        let r = locked_ledger
             .regions()
             .into_iter()
             .find(|r| r.step == step)
@@ -223,15 +223,18 @@ fn the_holders_of_one_lock_share_scratch_and_no_one_else_does() {
         (r.offset, r.bytes)
     };
     assert_eq!(at("b"), (0, 3 * MIB));
-    assert_eq!(at("c"), (0, 2 * MIB), "c shares b's bytes under the lock");
+    assert_eq!(at("c"), (0, 2 * MIB), "c overlaps b's bytes under the lock");
     assert_eq!(
         at("e"),
         (4 * MIB, MIB),
-        "e shares d's bytes under gpu0's lock, clear of a's"
+        "e overlaps d's bytes under gpu0's lock, clear of a's"
     );
-    assert_eq!(shared.locks_of("b"), [LockId::Manager(ManagerId::Eri)]);
     assert_eq!(
-        shared.locks_of("d"),
+        locked_ledger.locks_of("b"),
+        [LockId::Manager(ManagerId::Eri)]
+    );
+    assert_eq!(
+        locked_ledger.locks_of("d"),
         [LockId::Gpu(0)],
         "a lock declared twice is held once"
     );
