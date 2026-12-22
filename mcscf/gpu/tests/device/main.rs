@@ -15,6 +15,7 @@ mod casscf_dw_qd_nevpt2_device;
 mod casscf_hessian_roots_device;
 mod cubic_densities_device;
 mod cubic_explicit_device;
+mod cubic_explicit_fit_device;
 mod derivative_device;
 mod dw_solve_device;
 mod dw_solve_ras_device;
