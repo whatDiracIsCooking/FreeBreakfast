@@ -55,7 +55,8 @@ pub enum StepKind {
     /// A property's target: `gradient`, `hessian`, `cubic`, `multipoles`
     /// and `nac`.
     Property,
-    /// A step bound to one method's solution: `stability`, `localization`.
+    /// A step bound to one method's solution: `stability`, `localization`,
+    /// `population`.
     Bound,
     /// Every other step: planned because a planned step reads it.
     Intermediate,
@@ -362,6 +363,7 @@ steps! {
     eri::EriStep,
     scf::ScfStep,
     scf::localization::LocalizationStep,
+    scf::population::PopulationStep,
     scf::stability::StabilityStep,
     multipoles::Multipoles<Scf>,
     multipoles::Multipoles<Mp2>,
@@ -617,7 +619,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 70, "the steps");
+        assert_eq!(steps, 71, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -684,7 +686,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 70, "the step tables the registry parses");
+        assert_eq!(parsed, 71, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -707,7 +709,7 @@ mod tests {
                 "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" | "rasci"
                 | "rasscf" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "nac" => StepKind::Property,
-                "stability" | "localization" => StepKind::Bound,
+                "stability" | "localization" | "population" => StepKind::Bound,
                 _ => StepKind::Intermediate,
             };
             assert_eq!(r.kind, kind, "{}", r.name);
@@ -806,6 +808,9 @@ mod tests {
         let mut configs = example_configs();
         configs.push(("mp2 multipoles".to_owned(), mp2_multipoles.to_owned()));
         configs.push(("nevpt2 hessian".to_owned(), nevpt2_hessian.to_owned()));
+        // The populations' example is #4796's; their table until then.
+        let population = mp2_multipoles.replace("[mp2]\n[multipoles]\n", "[scf.population]\n");
+        configs.push(("population".to_owned(), population));
         // A QD state's, its term (ii) and its sum among them.
         let qd = nevpt2_hessian
             .replace("nelecas = 4\n", "nelecas = 4\nnroots = 2\n")

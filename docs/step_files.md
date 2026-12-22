@@ -39,8 +39,8 @@ kind ([`step.md`](step.md), "Targets and intermediates").
   method; `[gradient]`, `[hessian]`, `[cubic]` and `[multipoles]` request
   the property of the run's method, under `[mp2]` MP2's (`[multipoles]`
   there the MP2 relaxed density's moments, which plan its relaxed
-  density's chain); `[scf.localization]` and `[scf.stability]` request
-  their bound steps. The plan is the requests' closure over `Reads`. With
+  density's chain); `[scf.localization]`, `[scf.population]` and
+  `[scf.stability]` request their bound steps. The plan is the requests' closure over `Reads`. With
   no method table every table present is a request: `[overlap]` alone is
   the overlap's run. A config with no step's table, and a property table
   with no method table, are refused, naming the fix, add `[scf]`.
@@ -51,7 +51,7 @@ kind ([`step.md`](step.md), "Targets and intermediates").
   `[gradient]`, `[hessian]`, `[hessian_shell]`, `[df_hessian]`, `[mp2]`, `[mp2_response]` and
   `[multipoles]` hold the step's options too; `[overlap]`, `[core_hamiltonian]`, `[orthogonalizer]`, `[metric]`,
   `[densities]`, `[one_electron_gradient]`, `[df_gradient]`, `[one_electron_hessian]`,
-  `[scf.response_hessian]` (`response_hessian`'s),
+  `[scf.response_hessian]` (`response_hessian`'s), `[scf.population]`,
   `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`, `[mp2_pairs]`, `[mp2_density]`,
   `[mp2_lagrangian]` and `[mo_store]` hold `load` and `write` alone,
   each its step's `Options` (`docs/step.md`, "Options"). A property
@@ -109,7 +109,7 @@ type = "orbitals"        # reads run1/orbitals.npy
 - **`write` defaults by the step's kind** (`docs/step.md`, "Targets
   and intermediates"): true for a method's energy wherever it is planned
   (`scf`, under `[mp2]` too, `mp2`, `ccsd` and `eom`), for a property's target
-  (`gradient`, `hessian`, `cubic`, `multipoles`) and for a bound step (`localization`, `stability`); and
+  (`gradient`, `hessian`, `cubic`, `multipoles`) and for a bound step (`localization`, `population`, `stability`); and
   for an intermediate only where it is itself the request, in a run with
   no method table, so `[overlap]` alone writes `overlap.npy`. It is what
   other programs keep (PySCF's chkfile, ORCA's `.gbw`).
@@ -155,6 +155,7 @@ and fields.
 | `eri` | `b.npy`; with `[eri] mode = "conventional"` `g.npy` and, for an open shell, `x.npy` | no | C | `eri.rs`; layout below ("B's layout", "The conventional slabs' layout") |
 | `scf` | `scf.json`, `orbitals.npy`, `orbital_energies.npy`; an open shell also `fock.npy` | yes | Fortran | `scf/mod.rs`, its `Record` |
 | `localization` | `localization.json`, `localized_orbitals.npy`, `localization.molden` | yes | Fortran | `scf/localization/record.rs`, its `Record` |
+| `population` | `population.json` | yes | none | `scf/population.rs`, its `Record` |
 | `stability` | `stability.json` | yes | none | `scf/stability/record.rs`, its `Record` |
 | `multipoles` | `multipoles.json`; with `[multipoles] moment_matrices` also `moment_matrices.npy` | yes | C (`moment_matrices.npy`) | `multipoles.rs`, `multipoles/record.rs` |
 | `densities` | `density.npy`, `energy_weighted_density.npy` | no | Fortran | `densities.rs` |

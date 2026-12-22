@@ -49,6 +49,7 @@
 
 pub mod localization;
 pub mod options;
+pub mod population;
 pub mod stability;
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -84,8 +85,7 @@ pub struct ScfOutput {
     c_host: HeapBuf<f64>,
     epsilon_host: HeapBuf<f64>,
     d_host: HeapBuf<f64>,
-    /// With `[scf] follow_instability`, its Davidson, the pass's width
-    /// found by `mem_budget`.
+    /// With `[scf] follow_instability`, its Davidson, at `mem_budget`'s pass width.
     follow: Option<Follow>,
 }
 

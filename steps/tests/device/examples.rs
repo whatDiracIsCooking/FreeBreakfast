@@ -3311,10 +3311,10 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 2] = ["input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: none now, `[eom_left]`'s and
-/// `[eom_transition]`'s `load` and `write` set by
-/// `examples/eom_ccsd_properties.toml`.
-const EXAMPLE_TO_COME: [&str; 0] = [];
+/// does, when its entry is dropped: `[scf.population]`'s `load` and
+/// `write`, which `examples/population.toml` sets when the d-block
+/// analysis adds it.
+const EXAMPLE_TO_COME: [&str; 2] = ["scf.population.load", "scf.population.write"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

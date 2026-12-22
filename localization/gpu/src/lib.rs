@@ -32,6 +32,10 @@
 //! molecule ([`iao::Minimal`]), the IAOs of the occupied orbitals and
 //! their coefficients over them, whose populations the IBOs localize.
 //!
+//! **The IAO populations** ([`population`]): each atom's α and β
+//! populations over the IAOs, its charge and its spin population, host
+//! arithmetic over `C_IAO`.
+//!
 //! **The localized intrinsic valence virtual orbitals** ([`livvo`]): the
 //! IAOs' span past the occupied columns, diagonalizing F there, localized
 //! over the IAOs' populations at exponent 4, with each canonical virtual's
@@ -58,6 +62,7 @@ macro_rules! solver_flag {
 
 pub mod iao;
 pub mod livvo;
+pub mod population;
 
 use contracts::requires;
 use fb_basis::BasisSet;
