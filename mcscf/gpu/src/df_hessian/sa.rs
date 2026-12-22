@@ -241,7 +241,10 @@ impl Sa<'_> {
     /// in batches of `k` columns, each column's rows scaled to the
     /// energy's (CI rows `2 w_r`, Θ rows `2 (w_r − w_s)` at `one_hot`) and
     /// paired with every column of Λ. `weights` are the average's, which
-    /// name Θ's pairs.
+    /// name Θ's pairs. With `covectors` each column's scaled product
+    /// `∇²E_I λ^y`, the energy's rows, is added at column y of its three
+    /// stacks (over the pairs, the CI rows and the rotating pairs) in
+    /// place of the pairing, and `into` is not written.
     ///
     /// # Errors
     /// The product's, an enqueue's or a read's failure.
@@ -255,6 +258,7 @@ impl Sa<'_> {
         (lambda, k): (&Columns<'_>, usize),
         (weights, one_hot): (&[f64], &[f64]),
         into: &mut [f64],
+        mut covectors: Option<&mut [&mut [f64]; 3]>,
     ) -> Status {
         let (o, c, p) = (lambda.count, lambda.rows, lambda.pairs);
         let n3 = lambda.orbital.len() / o;
@@ -270,7 +274,9 @@ impl Sa<'_> {
                 .nth(at)
                 .map_or(0.0, |(low, high)| 2.0 * (one_hot[low] - one_hot[high]))
         };
-        into.fill(0.0);
+        if covectors.is_none() {
+            into.fill(0.0);
+        }
         for first in (0..n3).step_by(k) {
             let kk = k.min(n3 - first);
             let on = held.gpu(GPU0).stream();
@@ -292,6 +298,12 @@ impl Sa<'_> {
                 (&mut y_o, &mut y_c, rows),
             )?;
             for (j, y) in (first..first + kk).enumerate() {
+                if let Some([.., to]) = covectors.as_deref_mut() {
+                    for (at, e) in to[y * p..][..p].iter_mut().enumerate() {
+                        *e += scale(at) * io[j * p + at];
+                    }
+                    continue;
+                }
                 for x in 0..n3 {
                     into[x * n3 + y] += (0..p)
                         .map(|at| lambda.theta[x * p + at] * scale(at) * io[j * p + at])
@@ -302,6 +314,15 @@ impl Sa<'_> {
             io = turn_read!(on.download(io, &part(&self.y, 0, kk * (o + c)))?)?;
             for (j, y) in (first..first + kk).enumerate() {
                 let (y_o, y_c) = (&io[j * o..][..o], &io[kk * o + j * c..][..c]);
+                if let Some([to_o, to_c, _]) = covectors.as_deref_mut() {
+                    for (e, v) in to_o[y * o..][..o].iter_mut().zip(y_o) {
+                        *e += v;
+                    }
+                    for (at, (e, v)) in to_c[y * c..][..c].iter_mut().zip(y_c).enumerate() {
+                        *e += 2.0 * one_hot[at / dim] * v;
+                    }
+                    continue;
+                }
                 for x in 0..n3 {
                     let orbital: f64 = (lambda.orbital[x * o..][..o].iter())
                         .zip(y_o)
@@ -332,7 +353,12 @@ impl Sa<'_> {
     /// I's one-hot stacks (their coordinates' columns), and L_xλ Λ; then
     /// h^F at C on gpu0, its dipole integrals `basis`'s about `origin` on
     /// `pool`, and [`sa_terms::Tenants::lxf`] over the same operator with
-    /// `rhs`' field columns, then λ^x · L_λF; `n_atom` the atoms.
+    /// `rhs`' field columns, then λ^x · L_λF; `n_atom` the atoms. With
+    /// `covectors` the two terms' covectors before their pairing,
+    /// `T(·, λ^y, z)` at column y and L_xλ at column x, the energy's rows,
+    /// are added to its three stacks (as [`Sa::root_hessian`]'s) in place
+    /// of `lxl`, `third` and `lxf`, which are not written, and no field
+    /// term is taken.
     ///
     /// # Errors
     /// The parts' and a read's.
@@ -365,6 +391,7 @@ impl Sa<'_> {
         (lambda, k): (&Columns<'_>, usize),
         rhs: &Rhs<'_>,
         (lxl, third, lxf): (&mut [f64], &mut [f64], &mut [f64]),
+        mut covectors: Option<&mut [&mut [f64]; 3]>,
     ) -> Status {
         let (o, size) = (lambda.count, lambda.size());
         let nx = lambda.orbital.len() / o;
@@ -425,8 +452,13 @@ impl Sa<'_> {
             let on = held.gpu(GPU0).stream();
             io = turn_read!(on.download(io, &part(&self.y, 0, kk * size))?)?;
             for (j, y) in (first..first + kk).enumerate() {
+                let column = &io[j * size..(j + 1) * size];
+                if let Some(to) = covectors.as_deref_mut() {
+                    add_covector(to, y, column, lambda);
+                    continue;
+                }
                 for x in 0..n3 {
-                    third[x * nx + y] = lambda.dot(x, &io[j * size..(j + 1) * size]);
+                    third[x * nx + y] = lambda.dot(x, column);
                 }
             }
             self.h_io = Some(io);
@@ -464,6 +496,12 @@ impl Sa<'_> {
             Some(&coordinates),
             &mut self.h_lxl[..n3 * size],
         )?;
+        if let Some(to) = covectors {
+            for x in 0..n3 {
+                add_covector(to, x, &self.h_lxl[x * size..(x + 1) * size], lambda);
+            }
+            return Ok(());
+        }
         for x in 0..n3 {
             for y in 0..nx {
                 lxl[x * nx + y] = lambda.dot(y, &self.h_lxl[x * size..(x + 1) * size]);
@@ -607,6 +645,22 @@ impl Sa<'_> {
         }
         for (at, e) in field.iter_mut().enumerate() {
             *e = (field_terms.chunks_exact(f2)).map(|term| term[at]).sum();
+        }
+    }
+}
+
+/// The covector `column`, in the operator's layout of `lambda`'s parts,
+/// added at column `x` of the stacks `to` (over the pairs, the CI rows and
+/// the rotating pairs).
+fn add_covector(to: &mut [&mut [f64]; 3], x: usize, column: &[f64], lambda: &Columns<'_>) {
+    let (o, c, p) = (lambda.count, lambda.rows, lambda.pairs);
+    let parts = [(0, o), (o, c), (o + c, p)];
+    for (stack, (from, len)) in to.iter_mut().zip(parts) {
+        for (e, v) in stack[x * len..][..len]
+            .iter_mut()
+            .zip(&column[from..from + len])
+        {
+            *e += v;
         }
     }
 }

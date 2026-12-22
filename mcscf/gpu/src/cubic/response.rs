@@ -1,0 +1,123 @@
+//! z^x, the multiplier's first-order response (`docs/casscf_cubic.md`,
+//! "A state average's root", eq. zx): 3 n_atom more columns on the
+//! operator the Hessian's CP columns λ^x invert,
+//!
+//! ```text
+//! A z^x = −b^x,   b^x = (G_I^x + A^x z) + (𝒜_I λ^x + 𝒯(z, λ^x, ·))
+//! ```
+//!
+//! b^x the Hessian's `L_xλ + L_λλ λ^x` as a covector, before its pairing
+//! with λ^y ([`crate::df_hessian::Sa`]'s three terms): L_xλ by
+//! [`crate::sa_terms::Tenants::lxl`] over root I's own right-hand sides,
+//! `∇²E_I λ^x` by [`crate::df_hessian::Sa::root_hessian`] at root I's
+//! RDMs and Fock, and `T(·, λ^x, z)` by
+//! [`crate::third_derivative::ThirdDerivative::apply`]; then z^x by
+//! [`crate::zvector::BlockTenants::solve`] at the average's weights, as
+//! λ^x was solved. State-specific, `g_I = F = 0`: z = z^x = 0 and no
+//! solve.
+//!
+//! At fixed, distinct weights; an eliminated pair's `b^x` source (eq.
+//! bphi) and dynamic weights (eq. bdw) are refused.
+
+use contracts::debug_requires;
+use fb_core::eq;
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::Lease;
+use fb_core_gpu::flow::Held;
+
+use crate::df_hessian::{CpInputs, CpOutput, CpTenants, Cubic, Mode, cp_pass};
+use crate::zvector::{Lambda, rotating_pairs};
+
+/// What [`solve`] writes, every coordinate's column: b^x in the energy's
+/// rows, over the pairs, the CI rows (`R L`) and the rotating pairs, as
+/// [`crate::derivative::Stacks`] holds a right-hand side; and z^x in the
+/// solve's, with each column's products and unreduced residual.
+pub struct Response<'s> {
+    /// b^x's three stacks.
+    pub b: [&'s mut [f64]; 3],
+    /// z^x.
+    pub zx: Lambda<'s>,
+}
+
+/// b^x and z^x (the module's) for the CP columns `lambda` (λ_o, λ_c, Θ as
+/// [`crate::zvector::BlockTenants::solve`] leaves them, a coordinate a
+/// column), in batches of `k`, at `x`'s point, z and root I's stacks:
+/// z^x's columns to `x.tolerance` as λ^x's are, H̃'s CI responses at
+/// [`crate::zvector::response_tolerance_for`] it; into `out`, the block
+/// solve's probe ρ back (0 for one root). `t` is
+/// [`crate::df_hessian::cp_layout`]'s at the weights, fixed, and batches
+/// of `k` columns, carved from its lease; `first` fills M¹, S^x, h^x and
+/// V^x's host ends ([`crate::df_hessian::Sa::first_derivatives`]) before
+/// L_xλ.
+///
+/// # Errors
+/// `Unsupported` for dynamic weights or a pair of equal weights;
+/// `InvalidConfig` at a state average with no z; the point's, the terms'
+/// and [`crate::zvector::BlockTenants::solve`]'s failures, the unreduced
+/// residual's `Divergence` among them.
+#[debug_requires(
+    eq!(out.zx.products.len(), 3 * x.n_atom)
+        && eq!(out.zx.residuals.len(), out.zx.products.len())
+        && eq!(lambda[0].len(), out.zx.orbital.len())
+        && eq!(lambda[1].len(), out.zx.ci.len())
+        && eq!(lambda[2].len(), out.zx.theta.len())
+        && eq!(out.b[0].len(), out.zx.orbital.len())
+        && eq!(out.b[1].len(), out.zx.ci.len())
+        && eq!(out.b[2].len(), out.zx.theta.len()),
+    "λ^x, b^x and z^x a column a coordinate, in the same parts"
+)]
+pub fn solve(
+    x: CpInputs<'_>,
+    (lambda, k): ([&[f64]; 3], usize),
+    held: &mut Held<'_>,
+    t: (CpTenants, &Lease<'_>),
+    first: impl FnOnce((&mut [f64], &mut [f64], &mut [f64], &mut [f64])),
+    out: &mut Response<'_>,
+) -> Result<f64> {
+    let weights = x.weights;
+    if weights.len() == 1 {
+        out.b.iter_mut().for_each(|stack| stack.fill(0.0));
+        let zx = &mut out.zx;
+        for stack in [&mut *zx.orbital, &mut *zx.ci, &mut *zx.theta] {
+            stack.fill(0.0);
+        }
+        zx.products.fill(0);
+        zx.residuals.fill(0.0);
+        return Ok(0.0);
+    }
+    if x.dynamic.is_some() {
+        return Err(Error::unsupported(
+            "the CASSCF cubic's z^x at dynamic weights (eq. bdw) is not built",
+        ));
+    }
+    if rotating_pairs(weights).any(|rotates| !rotates) {
+        return Err(Error::unsupported(format!(
+            "the CASSCF cubic's z^x beside a pair of equal weights (eq. bphi) is not built: \
+             weights {weights:?}"
+        )));
+    }
+    let Response { b, zx } = out;
+    let mut rho = 0.0;
+    let mut into = CpOutput {
+        lambda_orbital: &mut *zx.orbital,
+        lambda_ci: &mut *zx.ci,
+        lambda_theta: &mut *zx.theta,
+        response: &mut [],
+        field: &mut [],
+        field_terms: &mut [],
+        terms: &mut [],
+        products: &mut *zx.products,
+        residuals: &mut *zx.residuals,
+        g_lambda: &mut [],
+        d_a: &mut [],
+        rho: &mut rho,
+        columns: k,
+    };
+    let [b_o, b_c, b_t] = b;
+    let mut cubic = Cubic {
+        lambda,
+        b: [&mut **b_o, &mut **b_c, &mut **b_t],
+    };
+    cp_pass(x, held, t, first, &mut into, Mode::Cubic(&mut cubic))?;
+    Ok(rho)
+}

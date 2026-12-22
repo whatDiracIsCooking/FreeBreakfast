@@ -10,9 +10,11 @@
 //!   densities and fitted store, `⟨I^(xyz), d⟩`.
 //! - [`k2`]: the group k = 2, the Hessian's E_xy at a run of weighted
 //!   first-order densities.
+//! - [`response`]: b^x and z^x, the multiplier's first-order response.
 
 #![forbid(unsafe_code)]
 
 pub mod densities;
 pub mod explicit;
 pub mod k2;
+pub mod response;
