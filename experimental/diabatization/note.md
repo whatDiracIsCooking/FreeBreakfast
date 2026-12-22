@@ -367,3 +367,92 @@ S⁻¹ V_K S⁻¹,     S⁻¹ (V_K S⁻¹ V_L + V_L S⁻¹ V_K) S⁻¹     (V_K 
 each `Tᵀ (·) T` under a turn since `S⁻¹` is, then shifted by `α S⁻¹`
 (`Tr(S⁻¹ S) = n`) so that `Tr(D^{AA} S) = N_e` and `Tr(D^{AB} S) = 0`. The
 same seeds on the turned molecule give `D' = Tᵀ D T` to rounding.
+
+## 7. Tracking: the signed permutation and the step's rotation (#4997)
+
+`src/track.rs`. §5 leaves `U` open up to a signed permutation `P` at each
+geometry; along a path it is fixed by continuity, point to point, and the
+first point's `U` fixes the path's convention.
+
+**The comparison.** `U_c`, the `U` carried from the last point (already
+aligned), and `U`, a freshly maximized one at the next, give
+
+```
+M = U_cᵀ O U,      O_IJ = ⟨ψ_I(last)|ψ_J(next)⟩,
+```
+
+`M_{A,j} = ⟨φ_A(last)|φ'_j(next)⟩`, the overlap of carried diabat A with
+fresh diabat j. `O` is the adiabatic state overlap between the two points
+(the `Electronic` trait's, `experimental/dynamics`, taken here as a plain
+matrix); it is the identity, and may be left out, when the adiabats already
+carry their signs from point to point. With adiabats of arbitrary signs,
+`ψ'_I = σ_I ψ_I`, both `U` and `O` carry the `σ`s and they cancel in `M`.
+
+**The assignment.** The permutation `π` (fresh column `π(A)` to carried
+state A) maximizes
+
+```
+S(π) = Σ_A |M_{A,π(A)}|,
+```
+
+and column A of the aligned `U` is `sign(M_{A,π(A)})` times fresh column
+`π(A)`, so every matched element is positive. For `N ≤ 6` every one of the
+`N!` permutations is scored (720 at most), in lexicographic order, the first
+of equal scores kept; above, the Hungarian algorithm on the cost `−|M|`,
+written here from its textbook statement (shortest augmenting paths under
+row and column potentials, `O(N³)`). The runner-up is the second-best
+permutation's score: the exhaustive search keeps it as it goes; for the
+Hungarian, the second-best differs from the best in at least one pair, so it
+is the best of the `N` problems that each forbid one of the best's pairs.
+
+**Refusal.** Nothing is reordered silently. A match is refused
+
+- when `S(best) − S(runner-up) ≤ 1e-6` (`Options::margin`): two assignments
+  fit equally, the properties stopped telling the states apart or a root
+  flipped. The error names the carried states the two assignments
+  disagree on. A planted turn of `π/4` between columns A and B gives
+  `M`'s pair block `[[c, −s], [s, c]]` with `c = s = 1/√2`, the identity and
+  the swap score alike, and is refused naming `{A, B}`;
+- when the best assignment's smallest `|M_{A,π(A)}|` is under 0.5
+  (`Options::threshold`): diabat A has no clear partner. The error names
+  the carried state, its fresh column and the element.
+
+The ambiguity is checked first: it is the more specific diagnosis.
+
+**The step's rotation.** Between two aligned points `t` and `t + dt`,
+
+```
+T = U(t)ᵀ O U(t + dt) = M at the aligned U,
+```
+
+and for exact states `T` is orthogonal: `T = exp(K dt)`, `K` skew. Then
+`U(t + dt) = U(t) exp(K dt)` in the adiabatic basis of `t` (with `O` taking
+the basis across), so `K` is the diabatic derivative coupling `Uᵀ U̇` (with
+`U̇` the change of the diabats, not of the adiabats beneath) integrated over
+the step as a rotation at constant rate, exact whatever the step for such a
+rotation, where a finite difference of `U` is exact only to `O(dt²)`.
+
+**Choice:** `T` is replaced by its orthogonal polar factor `Q = W Vᵀ`
+(`T = W Σ Vᵀ`, faer's SVD), the orthogonal matrix nearest `T` in the
+Frobenius norm, so a truncated `O` still gives a skew `K`. `log Q` is the
+principal logarithm through faer's eigendecomposition: `Q = V Λ V⁻¹`, its
+eigenvalues `e^{iφ_j}` on the unit circle, `log Q = V diag(i φ_j) V⁻¹` with
+`φ_j = atan2(Im λ_j, Re λ_j) ∈ (−π, π]`; the real part is kept and
+skew-symmetrized, and `ln|λ_j|`, zero to rounding, dropped. An eigenvalue
+within 1e-6 of −1 is refused: a turn of `π` in one step has no principal
+generator (`φ = ±π` are both logarithms) and its sign is not a property of
+the step. `K = log(Q)/dt`.
+
+For two states, `U(t) = exp(θ(t) J)` with `J_01 = 1`, `J_10 = −1`, i.e.
+`U = [[cos θ, sin θ], [−sin θ, cos θ]]`: `T = exp((θ(t + dt) − θ(t)) J)`,
+so `K_01 dt = θ(t + dt) − θ(t)` exactly while the step's turn is under `π`,
+and the sum over the steps telescopes to `θ(t_end) − θ(t_0)` whatever the
+step. As a rate, `K_01 = (θ(t + dt) − θ(t))/dt` is the central difference of
+`θ` about the step's midpoint, `θ̇(t + dt/2)` to within
+`dt²/24 · max|θ'''|`. (In §3's convention this is `R_10(θ)`, the turn of
+column 1 toward column 0.)
+
+**Paths.** `track` aligns point by point from point 0 and takes each step's
+generator; `track_batch` runs many paths on the caller's `rayon` pool, one
+path per task, collected by index, so its output does not depend on the
+thread count. A refusal names the point where it happened.

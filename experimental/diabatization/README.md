@@ -12,8 +12,8 @@ so the diabats are `φ_A = Σ_I U_IA ψ_I` and `W = Uᵀ E U`. The scheme (Boys,
 goes into the stack. The functional knows nothing of molecules or dynamics;
 the molecular stacks (`src/molecule.rs`) take the tree's device-free crates
 (`fb-basis`, `fb-io`, `fb-core`, `fb-integrals-host`) by path. Otherwise plain
-Rust on crates.io (`rayon`; `rand`, `rand_chacha` in the tests), with no GPU,
-no CMake and no submodule.
+Rust on crates.io (`rayon`, `faer` without its default features; `rand`,
+`rand_chacha` in the tests), with no GPU, no CMake and no submodule.
 
 [`note.md`](note.md) holds the working equations: the functional and its
 operator-list table, the closed-form pair angle in the code's rotation
@@ -96,3 +96,26 @@ distorted by up to 0.05 bohr, N = 3, seeded densities projected to
 - both stacks against a plain double loop over the AO indices within 1e-12
   relative, and identical on a 1-thread and a 4-thread pool;
 - the refusals.
+
+## Tracking along a path (#4997)
+
+`src/track.rs`, `note.md` §7: the signed permutation and sign of each point's
+diabats, fixed by overlap with the last point's, and each step's rotation.
+
+| Item | What |
+|---|---|
+| `track::align` | `align(n, carried, fresh, overlap, options)`: the signed permutation of `fresh`'s columns maximizing `Σ_A |M_{A,π(A)}|`, `M = U_carriedᵀ O U_fresh` (`O` optional, the adiabatic overlap); exhaustive to N = 6, Hungarian above. Refused as `Error::Ambiguous` (runner-up within `Options::margin`, 1e-6; names the states) or `Error::Weak` (a matched element under `Options::threshold`, 0.5) |
+| `track::generator` | `generator(n, earlier, later, overlap, dt)`: `K = log(Q)/dt`, `Q` the polar factor of `U(t)ᵀ O U(t + dt)`, principal logarithm by faer's eigendecomposition; refused as `Error::HalfTurn` within 1e-6 of a turn of π |
+| `track::track`, `track::track_batch` | A `Path` (times, one `U` per point, optional overlaps per step) aligned from point 0, with each step's generator; the batch on the caller's `rayon::ThreadPool`, collected by index. A refusal is a `PathError` naming the point |
+
+Checked by `cargo test --locked`: seeded smooth paths `exp(κ(t))` at N = 2 to
+8 (Hungarian from 7), every point after the first scrambled by a seeded signed
+permutation, recovered within 1e-12 at steps under 0.3 rad (bound 0.24 at
+most); the same through a sign-carrying adiabatic overlap; a planted π/4
+exchange refused naming the two states (N = 2 to 8); a weak match refused;
+the Hungarian against every permutation (N = 1 to 6, best and runner-up);
+the generator inverting `exp(κ dt)` within 1e-12 (N = 1 to 6) and refusing a
+half turn; for two states `Σ K_01 dt = Δθ` within 1e-12 at a resolved step and
+at five times a seeded spike's width, and `K_01` within the central
+difference's `h²/24 · max|θ'''|` of `θ̇` at the midpoint; the batch on a
+1-thread and a 4-thread pool identical.

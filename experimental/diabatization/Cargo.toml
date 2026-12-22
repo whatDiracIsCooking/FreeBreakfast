@@ -15,6 +15,9 @@ fb-basis = { path = "../../basis" }
 fb-core = { path = "../../core/host" }
 fb-integrals-host = { path = "../../integrals/host" }
 fb-io = { path = "../../io" }
+# track: the polar factor (SVD) and the principal logarithm (eigendecomposition)
+# of a step's overlap.
+faer = { version = "0.24", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # The tests' seeded stacks, rotations and directions.
