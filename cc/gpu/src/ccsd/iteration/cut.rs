@@ -30,9 +30,10 @@ pub struct Cut {
 /// The residual phase's occupied block the default grant holds, `B̃_vv`
 /// resident, or every active occupied orbital where there are fewer
 /// (`[ccsd] mem_per_gpu`, [`Cut::wide`]). Blocks of one orbital were 58 %
-/// of tetracene's iteration, every orbital in one block 33 % (`docs/ccsd.md`,
-/// "Measured"); eight is a few tasks on any molecule the page serves, and
-/// its bytes grow as `o v²` beside a resident set that grows as `o² v²`.
+/// of tetracene's iteration, every orbital in one block 33 %
+/// (`docs/measured/ccsd.md`, "Measured"); eight is a few tasks on any
+/// molecule the page serves, and its bytes grow as `o v²` beside a
+/// resident set that grows as `o² v²`.
 pub const RESIDUAL_BLOCK: usize = 8;
 
 /// The density phase's aux batch the default grant holds, or every aux row

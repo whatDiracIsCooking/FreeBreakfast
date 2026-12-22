@@ -1,18 +1,7 @@
 # Rust rebuild: a step
 
-**This page is the step's home.** It was written before its code, as the
-contract the refactor's second milestone (config and `Step`) was built
-against, and states what a step is as built, and how to write one. Each
-item carries its state:
-
-- **built**: the item is on main as described, with the PR or issue that
-  built it.
-- **not built**: the item is not on main, and the page is its
-  specification; the item names what is missing. The property traits and
-  the moves that wait on them ("Targets and intermediates") are such
-  items: the milestone that was to build them stopped short of them
-  (GitHub milestone 63), and they may still be built;
-  [`derivatives.md`](derivatives.md) is their specification.
+**This page is the step's home.** It states what a step is and how to
+write one.
 
 The four pages that described the step before it cite it rather than
 restate it: [`design.md`](design.md), "A step's design", for the questions
@@ -67,7 +56,7 @@ one step.
 - **Not a method.** A method is a means of computing properties: it names
   which properties exist for it and the step each one ends at, and holds
   no data. Everything a run computes lives in step `Output`s. The property
-  traits are not built and no subject of this page; a step needs only two
+  traits are [`derivatives.md`](derivatives.md)'s, no subject of this page; a step needs only two
   facts of a method, given under "Targets and intermediates".
 - **Not a kernel, a launch or a recipe.** Those are below the line: they
   allocate nothing and sync nothing
@@ -124,7 +113,7 @@ Two rules keep the second table honest:
 
 ## Targets and intermediates
 
-State: built (#2924): the kind is `Entry::KIND`, a
+The kind is `Entry::KIND`, a
 `StepKind`, an intermediate unless the step sets another; closure planning
 reads `Energy` for the run's method (`Config::method`), and the write
 default (`Config::writes`) reads the kind.
@@ -153,14 +142,7 @@ Two facts of a method are all a step needs:
   property.** `[gradient]` requests the gradient of the run's method, and
   the method says which step that is. There is one step type a property,
   generic over the method, with one bus slot and one file set, which holds
-  because a run plans the properties of one method. Built for
-  `[multipoles]` (#3933), `[gradient]` under the SCF, MP2 and CCSD
-  (#3934) and the CASSCF and NEVPT2 (#3936, NEVPT2's the CASSCF's row
-  behind `nevpt2_response`), `[nac]` under the CASSCF and NEVPT2
-  (#3938, `Nac<Casscf>` and `Nac<Nevpt2>`), and `[hessian]` under the
-  SCF and MP2 (#3937, `Hessian<Scf>` and `Hessian<Mp2>`) and the CASSCF
-  and NEVPT2 (#4392, #4393, `Hessian<Casscf>`, NEVPT2's behind
-  `nevpt2_response`): the table requests the property's registry row of
+  because a run plans the properties of one method: the table requests the property's registry row of
   the run's method, else of the method it is over
   ([`derivatives.md`](derivatives.md), "One registry row an
   instantiation"). No flat property table maps to a step by hand. Under
@@ -175,8 +157,8 @@ Two facts of a method are all a step needs:
 
 ## Tables
 
-State: built (#2922, #2924). The `calculation` key is
-removed, and one is refused by name at its line, the message naming the
+The `calculation` key is
+refused by name at its line, the message naming the
 tables that replace its value. A config's tables are the request, and
 `fb_steps::plan` is their closure over `Reads`, the tables mapped onto
 requests by one function, `requests` in `steps/src/lib.rs`, with the flat
@@ -232,8 +214,8 @@ load = true
 - **A dotted table is a key of its method's table.** In TOML,
   `[scf.stability]` is the key `stability` inside `[scf]`, so it reads as
   an SCF option and is still the step's own table. `[stability]` and
-  `[localization]` become `[scf.stability]` and `[scf.localization]`
-  (built, #2920), and a top-level `[stability]` or `[localization]` is
+  `[localization]` become `[scf.stability]` and `[scf.localization]`,
+  and a top-level `[stability]` or `[localization]` is
   refused by name, the message giving the new spelling.
 - **A step's table name is `TABLE`, equal to `NAME` unless the step sets
   a dotted one.** `NAME` stays the step's node and its row of the budget
@@ -248,7 +230,7 @@ load = true
   key of it.
 - **A flat property reports the run's method, no more and no less.**
   `[multipoles]` in an MP2 run writes the MP2 relaxed density's moments
-  alone (built, #3933: `Multipoles<Mp2>` holds MP2's record and no
+  alone (`Multipoles<Mp2>` holds MP2's record and no
   SCF one).
 - **ROHF is an option of `[scf]`, not a method.** The SCF is one solver,
   one table, one step and one slot; the molecule's multiplicity picks the
@@ -297,20 +279,17 @@ the last row is.
 
 Rule 1 has no exception: the flat property tables that named a step of
 another name under MP2, the CASSCF and NEVPT2 each request the method's
-row of the property's one step since `Hessian<M>` (#3937),
-`Hessian<Casscf>` (#4392) and NEVPT2's Hessian on it (#4393), their
+row of the property's one step, their
 `load` and `write` that step's.
 
 **Every step has a table.** `one_electron_cubic`, `df_cubic` and
-`cubic_response`, which had none, each have one, `load` and `write`
-(built, #2906).
+`cubic_response` each have one, `load` and `write`.
 
 **A step's own refusals stay the step's.** The conventional mode's
 refusal moves out of `plan`'s list into each step that needs the fitted
 tensor's derivatives, in its `mem_budget`, with one message shape
 ([`conventional_eri.md`](conventional_eri.md), "What refuses the mode").
-The open-shell refusals stay in `fb-steps`' `bus` module until the
-property impls, not built, take them. Built (#2922): `df_gradient`,
+`df_gradient`,
 `df_hessian`, `hessian_response` and MP2's `df_gradient` each return
 `Config::refuse_conventional`'s one message first, and beside the mode
 `hessian_response` asks for no MO store, which holds the fitted tensor's
@@ -335,7 +314,7 @@ three steps before the refactor's second milestone, which moved them:
 | `moment_derivatives` | The response and the sum | `[scf.response]`; the sum reads the response's `Output` |
 | `first_order_fock` | Set by the cubic run for the response | No key: the cubic's kept-parts request ("Demands and requests") |
 | `one_electron_bytes` | `hessian_shell`, whose store it caps | `[hessian_shell]` |
-| `cross_pair_threshold` | `df_hessian` | `[df_hessian]` (built, #3928) |
+| `cross_pair_threshold` | `df_hessian` | `[df_hessian]` |
 | `terms`, `load`, `write` | The sum step | Stay in `[hessian]` |
 
 - **The response's table is `[scf.response]`**, the `TABLE` of the step
@@ -361,7 +340,7 @@ three steps before the refactor's second milestone, which moved them:
   and requests"), and a value the user set is kept. `Options` stays a
   plain `Default`.
 
-**Built (#2923).** The three tables' `Options` are
+The three tables' `Options` are
 `HessianResponseTable` (`[scf.response]`), `HessianShellTable`
 (`[hessian_shell]`) and `Mp2ResponseTable` (`[mp2_response]`), each in
 an `options` module beside its step; the sum reads the moments' order
@@ -385,7 +364,7 @@ A step implements two traits, split by what each may name, and no more.
   and what depends on it").
 - **One trait of `fb-steps`** holds the items that name the config:
   `Options`, the file list, the kind, `TABLE` and the report. It is
-  `Entry`, in `steps/src/registry.rs`, with `Options` (#2906).
+  `Entry`, in `steps/src/registry.rs`, with `Options`.
 
 **Signatures are the building PR's.** This page fixes each item's name,
 what it is handed and what it promises, and each PR that built one
@@ -394,26 +373,26 @@ amended the page with what it settled: the optional read's
 request's ("Demands and requests"), `Options`' ("Options"). An item not
 yet built is settled the same way.
 
-| Item | Trait | What it is | State |
+| Item | Trait | What it is | Spelled |
 |---|---|---|---|
-| `NAME` | `flow::Step` | The step's name: its node and its row of the budget table and of `timing.json` | built |
-| `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease | built |
-| `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges | built |
-| `Option<S>` in `Reads` | `flow::Step` | An optional read | built (#2905, #2910) |
-| `Options` | `fb-steps`' | The step's table as a type | built: `type Options: Table` on `Entry`, `StepTable` for the tables of `load` and `write` alone, every table with keys of its own its step's type, `[mp2]` the last (#2913) |
-| `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default | built |
-| `slot` | `flow::Step` | The step's slot on the bus | built |
-| `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default | built |
-| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | built; it reads the folded demand (#2908) and the folded request (#2919) from its `Budget` |
-| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | the bytes built (#2908), every reader of `eri` declaring its own (#2914); the request built (#2919) |
-| The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | built (#2919): `hessian_response`'s `ResponseRequest`, `df_gradient`'s and `df_hessian`'s `Terms`, `()` every other step's |
-| `compute` | `flow::Step` | The step's work | built (#2907) |
-| `load` | `flow::Step` | Its files read in place of the work, into the same buffers | built (#2907), with no default (#2921) |
-| `write` | `flow::Step` | Its files written from its `Output` | built (#2907), with no default (#2921) |
-| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | built (#2907), `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write (#2921) |
-| The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | built: `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning reads `Energy` for the run's method and `Config::writes` reads the kind for the write default (#2924) |
-| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | built: `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"` (#2920), and `hessian_response`, `"scf.response"` (#2923) |
-| `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default | built |
+| `NAME` | `flow::Step` | The step's name: its node and its row of the budget table and of `timing.json` |  |
+| `Output` | `flow::Step` | What outlives the step: what other steps read, or what carries over a replay. `'static`, so it holds no lease |  |
+| `Reads` | `flow::Step` | The steps whose `Output`s the step reads, a tuple of step types: the DAG's edges |  |
+| `Option<S>` in `Reads` | `flow::Step` | An optional read |  |
+| `Options` | `fb-steps`' | The step's table as a type | `type Options: Table` on `Entry`, `StepTable` for the tables of `load` and `write` alone, every table with keys of its own its step's type |
+| `STREAMS` | `flow::Step` | The streams of its own on each GPU it spans, 1 by default |  |
+| `slot` | `flow::Step` | The step's slot on the bus |  |
+| `placement` | `flow::Step` | Host, gpu0 or every GPU; the host by default |  |
+| `mem_budget` | `flow::Step` | Allocates the `Output`, declares scratch and locks | It reads the folded demand and the folded request from its `Budget` |
+| `demands` | `flow::Step` | The least bytes the step needs of a step it reads, and its request of that step; nothing by default | The bytes, every reader of `eri` declaring its own; the request |
+| The request type | `flow::Step` | `type Request`: what a producer's readers may ask kept or tightened, with its fold; `()` for a producer with none | `hessian_response`'s `ResponseRequest`, `df_gradient`'s and `df_hessian`'s `Terms`, `()` every other step's |
+| `compute` | `flow::Step` | The step's work |  |
+| `load` | `flow::Step` | Its files read in place of the work, into the same buffers | With no default |
+| `write` | `flow::Step` | Its files written from its `Output` | With no default |
+| The file list | `fb-steps`' | Each file's name, shape and accessor, declared once | `Entry::files`, a `File` each, with no default; the `eri` step's slabs declared as its own (`files::own`), every other step's walked by the generic load and write |
+| The kind | `fb-steps`' | A constant: a method's energy, a property's target, a bound step, or an intermediate | `const KIND: StepKind`, `StepKind::Intermediate` by default; closure planning reads `Energy` for the run's method and `Config::writes` reads the kind for the write default |
+| `TABLE` | `fb-steps`' | The step's table name, `NAME` unless the step sets a dotted one | `const TABLE: &'static str`, `Self::NAME` by default, which every step keeps but the bound steps, `"scf.stability"` and `"scf.localization"`, and `hessian_response`, `"scf.response"` |
+| `lines`, `timed` | `fb-steps`' | What the step says after execute mode, from its `Output` and from its scope rows; nothing by default |  |
 
 ### The unchanged items
 
@@ -437,13 +416,6 @@ holds of them:
 
 ### Options
 
-State: built (#2906) for the tables of `load` and `write` alone, the
-three cubic part steps' among them, (#2912) for `[gradient]`,
-`[hessian]` and `[cubic]`, (#2911) for `[guess]`, `[eri]`, `[scf]`,
-`[scf.stability]`, `[scf.localization]` and `[multipoles]`, and (#2913) for
-`[mp2]`: every table is its step's `Options`, and the optional tables'
-registry in `bus` is gone.
-
 `type Options` is the step's table: a serde type whose fields are the
 step's keys, each documented with its default and unit, and whose
 `Default` is the absent table. Rule 1 is then held by the type: a step
@@ -453,8 +425,6 @@ module goes. Every `Options` carries `load` and `write`
 ([`step_files.md`](step_files.md), "Config"); a step with no key of its
 own has those two alone. The table sits in the step's file, beside the
 step.
-
-What #2906 settled:
 
 - **`type Options: Table`** on `Entry`, `Table` the small trait of
   `steps/src/registry.rs` that gives the registry what every table has:
@@ -503,9 +473,6 @@ What #2906 settled:
 
 ### Reads and the optional read
 
-State: built (#2905) for `mo_store` and (#2910) for `mp2`'s read of
-`mp2_density`; the refusal of an unrequested table with the registry.
-
 **An optional read is `Option<S>` in `Reads`.** `view.read_optional(S)`
 reads it and returns an `Option`: the `Output` where `S` is planned,
 `None` where it is not, its slot never budgeted; `view.read(S)` does not
@@ -553,8 +520,7 @@ wanted it, its readers testing for an empty `Output`.
 
 ### Demands and requests
 
-State: the bytes built (#2908), every step that calls the ERI manager
-declaring its own (#2914); the request type built (#2919). `eri`'s
+Every step that calls the ERI manager declares its own bytes. `eri`'s
 `mem_budget` makes the manager at the folded demand alone.
 
 **The signatures.** `fn demands(shared: &B::Shared, gpus: usize, on:
@@ -602,8 +568,6 @@ request beside its bytes in `demands`; the planner folds the planned
 readers' requests with the type's own fold; the producer reads the result
 from its `Budget`. One request type a producer.
 
-What #2919 settled:
-
 - **`type Request: Request`** on `flow::Step`, `Request` the small trait
   of `fb_core_gpu::flow`: `Default + Clone + Send + Sync + 'static` and
   `fn fold(&mut self, other: Self)`, `()` implementing it. `Clone`, beyond
@@ -637,25 +601,11 @@ own options.
 
 ### compute, load and write
 
-State: built (#2907, #2915, #2916, #2917, #2918, #2921). `load` and
-`write` are items with no default (#2921), so a step without them does
+`load` and
+`write` are items with no default, so a step without them does
 not compile, as one without its file list does not; a step that never
 loads or writes, a test's probe, says so in its own two items.
-Converted:
-`overlap`, `metric`, `core_hamiltonian`, `orthogonalizer`, `guess`,
-`hessian_shell`, `one_electron_gradient`, `one_electron_hessian`
-(#2907); `eri`, `scf`, `stability`, `localization`, both `multipoles`
-types and `mo_store` (#2915); the cubic's four, `one_electron_cubic`,
-`df_cubic`, `cubic_response` and `cubic` (#2917), the last's record a
-`File::record` (#2921); MP2's eleven, `mp2_pairs`, `mp2`, the
-gradient's five and the Hessian's four (#2918); and the DF-RHF
-gradient's and Hessian's, `df_gradient`, `gradient`, `df_hessian`,
-`hessian` and `hessian_response` (#2916); and `casci` and `casscf`, born
-so (#3064, #3067), as are the CASSCF gradient's `df_gradient` and
-`gradient` (#3087, folded #3936), `casscf_response` (#3088; its dynamically
-weighted solves #3090) and the coupling (#3091, `Nac<Casscf>` #3938), and the CASSCF
-Hessian's `df_hessian` (#3107, folded #3939), `casscf_hessian_response` and
-`hessian` (#3108, folded #4392). The bus says which
+The bus says which
 step loads and which writes (`Bus::loads`, `Bus::writes`, false by
 default; the `MainBus` answers from `Shared::loads` and
 `Config::writes`), so `flow` names no config.
@@ -712,9 +662,9 @@ a file the blocking write would have saved.
 
 ### The file list
 
-State: built (#2907) for the list, `Entry::files` returning a
+The list is `Entry::files`, returning a
 `steps::files::File` each, and the generic `files::load` and
-`files::write`, which every step uses (#2921). The
+`files::write`, which every step uses. The
 `eri` step's files are its manager's slabs behind their lock, so it
 declares them by name and shape too and keeps a `load` and a `write` of
 its own over that list: its load is the manager's, which does the rest
@@ -788,13 +738,12 @@ step's side and the method crate's") with no ceiling of its own.
 
 ### The registry
 
-State: built (#2904, #2906, #2913, #2922): the step list and the registry's rows, holding each step's
+The step list and the registry's rows hold each step's
 name, `TABLE`, kind, the names it reads, its report, which the run's
-report reads (`REPORTS` is gone), and its table's parse, defaults,
-`load`, `write` and check, which the config reads for the tables of
-`load` and `write` alone (#2906) and every other table (#2913), and its
-`Entry::requests` and its `add` into a DAG, which the closure reads
-(#2922): `plan`'s `add` calls are gone, and it adds the closure's rows in
+report reads, and its table's parse, defaults,
+`load`, `write` and check, which the config reads for every table, and its
+`Entry::requests` and its `add` into a DAG, which the closure reads:
+`plan` adds the closure's rows in
 the list's order, so the list's order is the DAG's topological order, the
 budget table's rows and the report's lines. The registry's tests hold
 every step type of the sources to one row of the list and every planned
@@ -812,8 +761,8 @@ the list, and a step in the list cannot be without its table, its files
 or its report. The list and the registry are in `steps/src/registry.rs`,
 outside the directory the 400-line cap scans.
 
-**EOM-CCSD's three steps** ([`eom_ccsd.md`](eom_ccsd.md), "Steps";
-built by #3546, #3490 and #3491) join the list after `ccsd` and `ccsd_lambda`,
+**EOM-CCSD's three steps** ([`eom_ccsd.md`](eom_ccsd.md), "Steps")
+join the list after `ccsd` and `ccsd_lambda`,
 in the chain's order `eom`, `eom_left`, `eom_transition`:
 
 | Step | `TABLE` | Kind | Reads |
@@ -830,7 +779,7 @@ true.
 
 ## Planning is one pass
 
-State: built (#2905, #2909, #2922): `fb_steps::run` makes setup, the plan
+`fb_steps::run` makes setup, the plan
 and the budget once, the plan the closure of the requests; the refusal under an unset `[mp2] mem_per_gpu` names
 the key and the value `fitting_mem_per_gpu`
 (`steps/src/steps/mp2/hessian/mod.rs`) computes.
@@ -862,8 +811,6 @@ them: [`hessian.md`](hessian.md), "The CPHF's product from the MO store";
 [`diagnostics.md`](diagnostics.md), "Allocation is a planning-time error".
 
 ## The wrapper and the locks
-
-State: built (#2900, #2907).
 
 Every body is entered and left by one function a step cannot skip,
 inside its task's semaphores (`fb_core_gpu::flow`'s wrapper). Its order:
@@ -951,14 +898,6 @@ scoped threads; it does not move onto the executor.
 
 ## The step's side and the method crate's
 
-State: the rule and the SCF's wrapper built, and the bodies the first
-milestone (GitHub milestone 61) moved; `hessian_response`'s body to
-`fb-scf` built (#3927), and the cubic's, `cubic_response` and
-`one_electron_cubic`'s (#3926) and `df_cubic` and the cubic sum's
-(#3929). One step per file
-built (#2901, #2902, #2903), the 400-line cap and the copied-helper
-check built (#2867).
-
 **A step file holds only the wrapper:** `Options`, `Output`, the file
 list, the kind, `mem_budget`, `demands`, and a `compute` that calls one
 function in the method crate. `ScfStep` over `fb_scf::Loop` is the model
@@ -1006,10 +945,6 @@ length and unpack, the solver's work query) live in `fb-core-gpu`; BLAS
 constants are private copies in each crate.
 
 ## What the steps crate tests
-
-State: the split built as a rule; the first milestone (61) moved the
-first numerics tests. Moving the rest, with the source check that holds
-the split, is not built.
 
 **`steps/` tests the step as a wrapper:**
 

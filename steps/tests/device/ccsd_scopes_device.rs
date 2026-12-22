@@ -1,12 +1,12 @@
 //! Where `[ccsd]`'s time goes, by stage (tier 4, `docs/ccsd.md`,
-//! "Measured"; `docs/diagnostics.md`, "Scopes"): water in cc-pVDZ /
+//! "Steps"; `docs/diagnostics.md`, "Scopes"): water in cc-pVDZ /
 //! cc-pVDZ-JKFIT on two logical GPUs of the card under `sync_stages`, its
 //! SCF loaded from the `h2o_ccpvdz` run directory. The `ccsd` step's
 //! top-level rows are its start, its turns and their updates; a turn holds
 //! the dress phase and the host's sum on the step's thread and each GPU's
 //! copies and phases on that GPU's, an update its stages on gpu0's. No
-//! time is held to a bar: the page's table is the measurement, and this
-//! case is what keeps its rows there.
+//! time is held to a bar: `docs/measured/ccsd.md`'s table is the
+//! measurement, and this case is what keeps its rows there.
 
 #![forbid(unsafe_code)]
 
