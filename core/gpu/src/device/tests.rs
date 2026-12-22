@@ -270,6 +270,102 @@ fn a_2d_copy_moves_the_block_and_leaves_the_gaps() {
     }
 }
 
+/// Needs a GPU. `upload_2d` moves the runs of a strided host block, four
+/// runs of 7 elements 11 apart from element 5 of the host end, into the
+/// device bitwise as the host gather of the same runs and a flat upload
+/// of it do (exact: a copy), packed; at a destination leading dimension
+/// of 9 it leaves each column's two-element gap as it was; an empty block
+/// enqueues nothing and hands the host end back.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_2d_upload_is_the_gather_and_the_flat_upload() {
+    let (at, (rows, cols), ld) = (5, (7, 4), 11);
+    let values = awkward(at + ld * cols);
+    let gathered: Vec<f64> = (0..cols)
+        .flat_map(|j| values[at + ld * j..at + ld * j + rows].to_vec())
+        .collect();
+    let stream = Stream::new(0);
+    let (mut flat, mut strided) = (DeviceBuf::new(rows * cols), DeviceBuf::new(rows * cols));
+    let flat_up = stream.upload(&mut flat, Pinned::from(&gathered)).unwrap();
+    let strided_up = stream
+        .upload_2d(
+            &mut strided,
+            rows as i32,
+            (Pinned::from(&values), at),
+            ld as i32,
+            (rows as i32, cols as i32),
+        )
+        .unwrap();
+    let mut gaps = DeviceBuf::<f64>::new(9 * cols);
+    let gaps_up = stream
+        .upload(&mut gaps, Pinned::from(&vec![7.0; 9 * cols]))
+        .unwrap();
+    let wide = stream
+        .upload_2d(
+            &mut gaps,
+            9,
+            (Pinned::from(&values), at),
+            ld as i32,
+            (rows as i32, cols as i32),
+        )
+        .unwrap();
+    let empty = stream
+        .upload_2d(
+            &mut gaps,
+            9,
+            (Pinned::from(&values), at),
+            ld as i32,
+            (0, cols as i32),
+        )
+        .unwrap();
+    let down = [&flat, &strided, &gaps].map(|d| {
+        stream
+            .download(Pinned::from(&vec![0.0; d.len()]), d)
+            .unwrap()
+    });
+    let [flat_back, strided_back, gaps_back] = down;
+    let (((((_, _), _), _), empty), flat_back) = flat_up
+        .join(strided_up)
+        .unwrap()
+        .join(gaps_up)
+        .unwrap()
+        .join(wide)
+        .unwrap()
+        .join(empty)
+        .unwrap()
+        .join(flat_back)
+        .unwrap()
+        .sync()
+        .unwrap();
+    assert_eq!(
+        empty.read().len(),
+        values.len(),
+        "the empty upload hands the host end back"
+    );
+    let flat_back = flat_back.read();
+    let strided_back = strided_back.sync().unwrap().read();
+    let gaps_back = gaps_back.sync().unwrap().read();
+    assert_eq!(
+        bits(&strided_back),
+        bits(&gathered),
+        "the strided upload is the gather"
+    );
+    assert_eq!(
+        bits(&strided_back),
+        bits(&flat_back),
+        "the strided upload is the flat one"
+    );
+    for j in 0..cols {
+        let column = &gaps_back[9 * j..9 * (j + 1)];
+        assert_eq!(
+            bits(&column[..rows]),
+            bits(&gathered[rows * j..rows * (j + 1)]),
+            "column {j}"
+        );
+        assert_eq!(column[rows..], [7.0, 7.0], "column {j}'s gap");
+    }
+}
+
 /// Needs a GPU. A `Pending`'s sync waits for its copy: a 64 MiB download,
 /// queued behind 200 device copies of the same size, synced through its
 /// `Pending` alone with no sync of the stream, hands back every element

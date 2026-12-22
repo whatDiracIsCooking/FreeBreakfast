@@ -658,6 +658,85 @@ impl Stream {
         })
     }
 
+    /// Enqueue the copy of the column-major `rows × cols` matrix at leading
+    /// dimension `ld_src` from element `at` of host `src` into the one at
+    /// `ld_dst` at the head of device `dst`: `cols` columns of `rows`
+    /// contiguous elements in one copy, with no gather into a staging
+    /// end, the elements between them left as they are. The [`Pending`]
+    /// holds `src` until its wait, as [`Self::upload`]'s does.
+    ///
+    /// ```no_run
+    /// use fb_core::error_handling::Result;
+    /// use fb_core_gpu::budget::PinnedBuf;
+    /// use fb_core_gpu::device::{DeviceSliceMut, Stream};
+    ///
+    /// /// Rows [3, 5) of an n × 4 row-major `host`, packed, the host end back.
+    /// fn rows(stream: &Stream, host: PinnedBuf<f64>, packed: &mut impl DeviceSliceMut<f64>) -> Result<PinnedBuf<f64>> {
+    ///     stream.upload_2d(packed, 4, (host, 3 * 4), 4, (4, 2))?.sync()
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    /// The enqueue's failure, when nothing was enqueued and `src` is
+    /// dropped; or the failure of the event's record after the copy, when
+    /// `src` is leaked, since the copy may still run.
+    #[requires(le!(0, rows) && le!(0, cols), "a matrix's sizes are not negative")]
+    #[requires(
+        le!(rows.max(1), ld_dst) && le!(rows.max(1), ld_src),
+        "each leading dimension is at least max(1, rows)"
+    )]
+    #[requires(
+        le!(extent(rows, cols, ld_dst), dst.len() as u64),
+        "dst holds the matrix at ld_dst"
+    )]
+    #[requires(
+        le!(extent(rows, cols, ld_src).saturating_add(at as u64), src.len() as u64),
+        "src holds the matrix at ld_src from at"
+    )]
+    #[track_caller]
+    pub fn upload_2d<T: Copy, H: HostSlice<T>>(
+        &self,
+        dst: &mut impl DeviceSliceMut<T>,
+        ld_dst: i32,
+        (src, at): (H, usize),
+        ld_src: i32,
+        (rows, cols): (i32, i32),
+    ) -> Result<Pending<'_, H>> {
+        if rows > 0 && cols > 0 {
+            // Taken here, not in the closure, which is not `#[track_caller]`.
+            let to = write_address(dst).cast();
+            let _current = ScopedDevice::new(self.physical);
+            // No overflow: each is an `i32` times an element's size, and the
+            // width's bytes are within the slices' memory.
+            let size = size_of::<T>();
+            let (width, height) = (rows as usize * size, cols as usize);
+            let (pitch_dst, pitch_src) = (ld_dst as usize * size, ld_src as usize * size);
+            // In bounds: `at` is within `src` (the contract).
+            let from = src.as_ptr().wrapping_add(at).cast();
+            // SAFETY: `src` holds the matrix's extent from `at` of host
+            // memory that only the value reaches, and the `Pending` keeps the
+            // value, unread and unwritten, until its wait covers the copy, or
+            // leaks it, as an error return after the enqueue does
+            // (`HostSlice`'s promise); `dst` holds the extent at its own
+            // leading dimension with no other user until the work enqueued
+            // here finishes (the contracts and `DeviceSliceMut`'s); the
+            // stream is live.
+            runtime_status("wwr_memcpy2_d_async", || unsafe {
+                wwr_sys::wwr_memcpy2_d_async(
+                    to,
+                    pitch_dst,
+                    from,
+                    pitch_src,
+                    width,
+                    height,
+                    wwr_memcpy_kind::WWR_MEMCPY_HOST_TO_DEVICE,
+                    self.raw,
+                )
+            })?;
+        }
+        self.pending(ManuallyDrop::new(src))
+    }
+
     /// The one `wwr_memcpy_async` of the three copies; nothing is enqueued
     /// for no bytes.
     ///
