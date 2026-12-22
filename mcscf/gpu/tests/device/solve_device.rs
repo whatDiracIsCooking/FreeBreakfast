@@ -30,8 +30,8 @@
 //! - **The record**: each root's γ sums at the weights to the weighted γ
 //!   (1e-10), no accepted iteration rises past the loop's 1e-11, and every
 //!   rejected one did. The macro iterations, the products and the passes
-//!   are printed beside the C++ tree's, not gated (`docs/casscf.md`,
-//!   "Measured").
+//!   are printed beside the C++ tree's, not gated
+//!   (`docs/measured/casscf.md`, "Measured").
 //!
 //! The plan and the checks take a restricted space too, a [`Case`] with a
 //! spec, and a case with no reference energies, held to convergence, ‖g‖
