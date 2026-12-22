@@ -811,6 +811,7 @@ pub(crate) fn cp_pass(
                     &host[..count],
                     tolerance,
                     d,
+                    None,
                     &mut into,
                 )?,
                 None => block.solve(
@@ -819,6 +820,7 @@ pub(crate) fn cp_pass(
                     rhs,
                     &host[..count],
                     tolerance,
+                    None,
                     None,
                     &mut into,
                 )?,
@@ -831,6 +833,7 @@ pub(crate) fn cp_pass(
                 &host[..count],
                 tolerance,
                 woodbury.as_ref().filter(|_| corrections),
+                None,
                 &mut Lambda {
                     orbital: out.lambda_orbital,
                     ci: out.lambda_ci,

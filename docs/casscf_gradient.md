@@ -195,6 +195,17 @@ Z-vector:
   state-averaged Lagrangian"). In one process
   the Z-vectors after it are the same to the bit as without it: `pcg`
   starts from zero and H̃'s products keep no state.
+- **A carried start.** A dynamics step's Z-vectors start from the last
+  step's: its ρ handed to H̃ (`RelaxedHessian::probed`), so no probe
+  runs, ρ moving 1 to 3 % a step, and its λ carried by the MO overlap
+  (`fb_mcscf::transport`: the orbital rows by Cᵀ S C, the CI and
+  rotation rows by the roots' signs, which flip between steps), handed
+  to the block solve as λ₀. One coupled product gives r₀ = b + A λ₀,
+  the solve runs on the correction to the column's own tolerance, and
+  λ = λ₀ + Δ (`fb_mcscf::zvector`, "The block solve"). On the
+  stretched water's SA-3 one step apart, 47 products of H̃ cold to 31.
+  The step trusts the last one's curvature: a saddle reached within it
+  is not probed for.
 - **The rotations among the roots.** At unequal weights each pair r < s
   whose weights differ past 1e-8 of the larger is a parameter of the
   averaged energy, with curvature 2 (w_r − w_s)(E_s − E_r). H̃ eliminates

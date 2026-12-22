@@ -343,6 +343,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         &p.diagonal,
                         TOLERANCE,
                         &dynamic,
+                        None,
                         &mut into,
                     )?;
                 } else {
@@ -353,6 +354,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         &p.diagonal,
                         TOLERANCE,
                         Some(&dynamic),
+                        None,
                         &mut into,
                     )?;
                 }

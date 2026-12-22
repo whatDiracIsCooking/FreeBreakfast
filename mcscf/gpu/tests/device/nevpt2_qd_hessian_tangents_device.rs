@@ -862,6 +862,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
                         &p.diagonal,
                         TOLERANCE,
                         None,
+                        None,
                         &mut Lambda {
                             orbital: &mut l_o,
                             ci: &mut l_c,

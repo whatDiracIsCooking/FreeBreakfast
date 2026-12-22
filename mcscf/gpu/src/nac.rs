@@ -986,6 +986,7 @@ impl Tenants<'_> {
             diagonal,
             tolerance,
             None,
+            None,
             &mut Lambda {
                 orbital: l_o,
                 ci: l_c,

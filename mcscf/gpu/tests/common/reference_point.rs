@@ -420,6 +420,7 @@ impl Physical {
             &p.diagonal,
             water::TOLERANCE,
             None,
+            None,
             &mut Lambda {
                 orbital: &mut got.z_o,
                 ci: &mut got.z_c,

@@ -134,6 +134,7 @@ mod third_derivative_device;
 mod third_derivative_z_device;
 mod zeta_terms_device;
 mod zeta_terms_xx_device;
+mod zvector_carried_device;
 mod zvector_device;
 mod zvector_woodbury_device;
 mod zvectors_device;
