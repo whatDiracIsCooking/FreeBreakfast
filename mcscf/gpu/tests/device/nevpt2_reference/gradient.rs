@@ -792,6 +792,7 @@ fn body(
             nevpt2_nac::coupling(
                 sets,
                 &terms,
+                None,
                 (&got.motion[0], &got.motion[1]),
                 (got.ediff, (false, false)),
                 (&mut total, &mut numerator, &mut csf, &mut pieces),
@@ -822,6 +823,7 @@ fn body(
                     nevpt2_nac::coupling(
                         sets,
                         &one,
+                        None,
                         (&got.motion[0], &got.motion[1]),
                         (got.ediff, (false, false)),
                         (&mut total, &mut numerator, &mut csf, &mut []),
