@@ -967,8 +967,10 @@ impl Tenants<'_> {
     /// C → C (1 + ε K) at fixed MO-basis RDMs into `into`, each where
     /// [`Self::build`] leaves it (`docs/casscf_hessian.md`, "The
     /// state-averaged Hessian": L_xy's z_o part), for the functional at
-    /// ω = 1 and the averaged `(γ̄, Γ̄)`. `kappa` is K, antisymmetric
-    /// `n_mo × n_mo` on gpu0 (column-major, C's columns), and C̃ = C K;
+    /// ω = 1 and the averaged `(γ̄, Γ̄)`. `kappa` is the generator K, any
+    /// `n_mo × n_mo` on gpu0 (column-major, C's columns): antisymmetric
+    /// for a rotation, symmetric for a one-index transformation
+    /// ([`crate::cubic::densities`]); C̃ = C K;
     /// `store` and `partner` are the host's `n_aux × n_occ × n_mo`: on
     /// return T^w, [`EriManager::transform`] of C by C_occ, and the
     /// widened store with K folded into its slab, fitted. Every other
