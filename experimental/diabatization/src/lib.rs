@@ -10,6 +10,7 @@
 
 pub mod chain;
 pub mod functional;
+pub mod iao;
 pub mod molecule;
 pub mod track;
 
