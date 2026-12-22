@@ -1374,16 +1374,48 @@ coordinate, a 734² × 70 square, so `X C` with `X^T` comes to about
 214 GFLOP/s there (39 %), against 37 GFLOP/s for the strided batch.
 gly10 was not run end to end on this card.
 
+**`Y and Z` without Z or a `geam`, on the RTX A6000** (#4521). The
+orbital atoms cover every m, so aux atom B's own block is the other
+atoms' blocks negated and summed, and neither Z nor B's own Y is
+formed: each other atom's −Y (a strided batch over the columns) and
+swapped half (a gemm) go into one buffer of every side's and
+coordinate's blocks on B's rows, one `copy_2d` puts it into r, and B's
+own is that buffer against a vector, one strided batch a side. That
+halves the arithmetic, to `6 q n o²` less B's own m, and takes the
+`geam` and B's own terms out, about 70 launches a call where there were
+116. The buffer is `3 n_atom` times the one it replaces, `sides 3
+n_atom nb o w` doubles at `nb` B's rows and `w` the batch's columns. The
+same card, gly5 and binaries as above, before the binary #4520 timed as
+its after, one run each on 2026-12-22; the Hessian printed the same
+(max |H| 0.9703733, sum rule 2.90e-4). `df_hessian` took 36.00 s before
+and 35.20 s after. The calls are 1,064 after, the coordinates' 798 and
+a closing one a block.
+
+| Scope (gly5) | Before | After |
+|---|---|---|
+| `Y and Z` | 0.929 s | 0.639 s |
+| at `12 q n o²`, 0.108 TFLOP | 116 GFLOP/s, 21 % | 169 GFLOP/s, **31 %** |
+| at the work done, about 0.054 TFLOP | | 85 GFLOP/s, **15 %** |
+
+gly5 stays under 40 % either way: the stage is launch-bound, about
+56,700 launches at some 11 µs each, each a product of `nb × ob × wa` or
+`(nb ob) × jb × wa` at an atom's `wa` of 5 or 14 functions. Fewer
+launches need the atoms folded into one call a coordinate, and the
+atoms' rows are uneven, so that is a grouped or pointer-array batched
+gemm, which `GpuResources` does not wrap, or a kernel of its own.
+gly10 was not run.
+
 Two stages run under 40 % of the rate, and both are launch-shaped
 (#4520, #4521).
 `X C` was a strided batch of `n` products of `nb × jb × n`, `jb` the
 walk's 12 or 4 columns, one call per aux atom, coordinate and walk
 (8,541 at gly10), so its rate fell as the batch narrowed; since #4520 it
 is one `(nb n) × jb × n` gemm a coordinate over X transposed in place
-(`X^T`, below). `Y and Z` is,
+(`X^T`, below). `Y and Z` was,
 for each orbital atom against each aux atom, a small strided batch and
 a gemm a term and a `geam` into r, about 116 launches a call of the
-scope, some 93,000 at gly5. The rest run at 45 to 90 % of the rate,
+scope, some 93,000 at gly5; since #4521 it is two launches for each
+other atom, without Z or the `geam` (above). The rest run at 45 to 90 % of the rate,
 and only a cheaper count moves them:
 
 - **`trsm`**, at the rate, is `L⁻¹` over every pair's `3 n_atom`

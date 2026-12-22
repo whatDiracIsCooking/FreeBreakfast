@@ -900,8 +900,9 @@ fn explicit(
 /// of twos (`n_ao`), each side's fitted columns (`n_aux n_occ` a column),
 /// one aux atom's X (`3 n_ao² nb`), its half-transform W (`n_ao nb` a
 /// column, also a density's contraction), `U = X L` (`n_ao nb n_occ`, or
-/// held, `3 n_ao n_aux n_occ` a side), an atom's T^x on its rows (`nb
-/// n_occ` a column), the cells of the largest launch, then each
+/// held, `3 n_ao n_aux n_occ` a side), each side's T^x on an aux atom's
+/// rows (`3 n_atom nb n_occ` a column), the cells of the largest launch,
+/// then each
 /// side's blocks, r for every coordinate (`3 n_atom n_aux n_occ` a
 /// column), the two Coulomb vectors t (`3 n_atom n_aux` each) and
 /// exchange's Gram matrix (`(3 n_atom)²`), both summed over the GPU's
@@ -969,7 +970,7 @@ fn cross_layout(
         x: r.add::<f64>(3 * n * n * nb),
         w: r.add::<f64>(n * nb * columns),
         u: r.add::<f64>(if held { sides * 3 * n * q } else { n * nb } * n_occ),
-        v: r.add::<f64>(nb * n_occ * columns),
+        v: r.add::<f64>(sides * 3 * n_atom * nb * n_occ * columns),
         cells: r.add::<i32>(CELL_FIELDS * cells),
         blocks: r.add::<f64>(sides * n3 * q * n_occ * columns),
         t: r.add::<f64>(2 * n3 * q),
@@ -1026,7 +1027,7 @@ fn cross_batches(
             (sides, pairs, held),
         );
         [
-            q * n_occ * columns,
+            3 * q * n_occ * columns,
             sides * 3 * n_atom * n_occ * columns,
             3 * d.n_ao * d.n_ao * nb,
         ]
@@ -1342,7 +1343,7 @@ fn cross_columns(
         n * sizes.0
     } * o;
     let mut u = buf.tenant(&l.r.span::<f64>(l.u, u_len));
-    let mut v = buf.tenant(&l.r.span::<f64>(l.v, sizes.0 * o * columns));
+    let mut v = buf.tenant(&l.r.span::<f64>(l.v, n_sides * n3 * sizes.0 * o * columns));
     let mut cells_dev = buf.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
     let mut r = buf.tenant(&l.r.span::<f64>(l.blocks, n_sides * n3 * q * o * columns));
     // Each pair's two Coulomb vectors t and fitted vectors, the second's
@@ -1490,6 +1491,8 @@ fn cross_columns(
             )?;
             stage.end([gpu.stream()])?;
             let nni = (nb * n) as i32;
+            gpu.stream()
+                .zero(&mut part_mut(&mut v, 0, n_sides * n3 * nb * ob * jb))?;
             for kx in 0..3 {
                 let xk = part(&x, kx * n2 * nb, n2 * nb);
                 if coulomb {
@@ -1602,85 +1605,101 @@ fn cross_columns(
                     }
                     let ub = part(&u, u0, n * nb * uo);
                     let stage = fb_core_gpu::scope!(trace, "Y and Z");
+                    // T^x on B's rows at A into V, column (s, A, k, i, p)
+                    // at P + nb (i + ob (p + jb (3 (n_atom s + A) + k))):
+                    // −Y and the swapped half on A's m. The atoms' m cover
+                    // every m, so B's own, [P on A]'s Z and swapped half
+                    // on every m less B's m, is the others' negated sum,
+                    // formed after the coordinates.
                     for (a, ma) in orbital.iter().enumerate() {
-                        let own = a == block_atom;
-                        if ma.is_empty() && !own {
+                        if a == block_atom || ma.is_empty() {
                             continue;
                         }
                         let (m0, wa) = (ma.start, ma.len());
-                        // T^x on B's rows at A, (P, i, p) at P + nb (i + n_occ
-                        // p) in V: −Y and the swapped half on A's m, and
-                        // [P on A] Z and the swapped half on every m.
-                        let terms = [
-                            (wa > 0).then_some((m0, wa, -1.0)),
-                            own.then_some((0, n, 1.0)),
-                        ];
-                        for (t, (m0, wa, alpha)) in terms.into_iter().flatten().enumerate() {
-                            let beta = if t == 0 { 0.0 } else { 1.0 };
-                            // Y_ip: Σ_m L_mi W[m](P, p), a batch over p.
-                            gpu.gemm_strided_batched(
-                                OP_N,
-                                OP_N,
-                                nbi,
-                                obi,
-                                wa as i32,
-                                alpha,
-                                &part(&w, nb * m0, nb * (n * jb - m0)),
-                                nbi,
-                                (nb * n) as i64,
-                                &part(&lr, m0, n * ob - m0),
-                                ni,
-                                0,
-                                beta,
-                                &mut v,
-                                nbi,
-                                (nb * ob) as i64,
-                                jbi,
-                            )?;
-                            // The swapped half: Σ_m U[m](P, i) R_mp, a run of
-                            // rows at a time when U is held, else at once.
-                            let whole = [(0, 0, ob)];
-                            let reads: &[(usize, usize, usize)] = if held { &runs } else { &whole };
-                            for &(g, a, len) in reads {
-                                let us = nb * (uo * m0 + a);
-                                let vg = nb * g;
-                                gpu.gemm(
-                                    OP_N,
-                                    OP_N,
-                                    (nb * len) as i32,
-                                    jbi,
-                                    wa as i32,
-                                    alpha,
-                                    &part(&ub, us, nb * uo * n - us),
-                                    nbi * uo as i32,
-                                    &part(&cj, m0, n * jb - m0),
-                                    ni,
-                                    1.0,
-                                    &mut part_mut(&mut v, vg, nb * ob * jb - vg),
-                                    nbi * obi,
-                                )?;
-                            }
-                        }
-                        // Into r's block at A: B's rows, column (i, p).
-                        let slab = s * n3 * qoj + (3 * a + kx) * qoj + p0;
-                        gpu.geam(
+                        let va = nb * ob * jb * (s * n3 + 3 * a + kx);
+                        // −Y_ip: −Σ_m L_mi W[m](P, p), a batch over p.
+                        gpu.gemm_strided_batched(
                             OP_N,
                             OP_N,
                             nbi,
-                            obi * jbi,
-                            1.0,
-                            &v,
+                            obi,
+                            wa as i32,
+                            -1.0,
+                            &part(&w, nb * m0, nb * (n * jb - m0)),
                             nbi,
+                            nni as i64,
+                            &part(&lr, m0, n * ob - m0),
+                            ni,
+                            0,
                             0.0,
-                            &v,
+                            &mut part_mut(&mut v, va, nb * ob * jb),
                             nbi,
-                            &mut part_mut(&mut r, slab, qoj - p0),
-                            qi,
+                            (nb * ob) as i64,
+                            jbi,
                         )?;
+                        // The swapped half: −Σ_m U[m](P, i) R_mp, a run of
+                        // rows at a time when U is held, else at once.
+                        let whole = [(0, 0, ob)];
+                        let reads: &[(usize, usize, usize)] = if held { &runs } else { &whole };
+                        for &(g, row, len) in reads {
+                            let us = nb * (uo * m0 + row);
+                            let vg = va + nb * g;
+                            gpu.gemm(
+                                OP_N,
+                                OP_N,
+                                (nb * len) as i32,
+                                jbi,
+                                wa as i32,
+                                -1.0,
+                                &part(&ub, us, nb * uo * n - us),
+                                nbi * uo as i32,
+                                &part(&cj, m0, n * jb - m0),
+                                ni,
+                                1.0,
+                                &mut part_mut(&mut v, vg, nb * ob * jb - nb * g),
+                                nbi * obi,
+                            )?;
+                        }
                     }
                     stage.end([gpu.stream()])?;
                 }
             }
+            // V into r's blocks on B's rows, every side's coordinates in
+            // one copy, then B's own: −Σ_A of every atom's block (B's own
+            // zero in V), a batch over its columns of each coordinate.
+            let stage = fb_core_gpu::scope!(trace, "Y and Z");
+            let cols = n_sides * n3 * ob * jb;
+            gpu.stream().copy_2d(
+                &mut part_mut(&mut r, p0, n_sides * n3 * qoj - p0),
+                qi,
+                &part(&v, 0, nb * cols),
+                nbi,
+                nbi,
+                cols as i32,
+            )?;
+            for s in 0..n_sides {
+                let own = s * n3 * qoj + 3 * block_atom * qoj + p0;
+                gpu.gemm_strided_batched(
+                    OP_N,
+                    OP_N,
+                    nbi,
+                    1,
+                    n_atom as i32,
+                    -0.5,
+                    &part(&v, nb * ob * jb * s * n3, nb * ob * jb * n3),
+                    (3 * nb * ob * jb) as i32,
+                    nb as i64,
+                    &part(&twos, 0, n_atom),
+                    n_atom as i32,
+                    0,
+                    0.0,
+                    &mut part_mut(&mut r, own, n_sides * n3 * qoj - own),
+                    qi,
+                    q as i64,
+                    3 * obi * jbi,
+                )?;
+            }
+            stage.end([gpu.stream()])?;
         }
         // − M^x S and on the first batch − M^x d: M¹[k]'s rows on A against
         // the columns, and their transpose against the columns' rows on A.
@@ -2994,9 +3013,9 @@ mod tests {
                 bytes(n * n)
             ]
         );
-        // The first pair's regions but the sides' columns and blocks.
+        // The first pair's regions but the sides' columns, blocks and V.
         for (at, (a, b)) in one.r.0.iter().zip(&two.r.0).enumerate() {
-            let doubled = at == one.cf || at == one.blocks;
+            let doubled = at == one.cf || at == one.blocks || at == one.v;
             assert_eq!(*b, if doubled { 2 * a } else { *a }, "region {at}");
         }
         assert_eq!(one.p.0, two.p.0);

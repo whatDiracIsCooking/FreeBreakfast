@@ -5,7 +5,7 @@ casscf                        608 B            -        232 B
 casscf_hessian_response            -            -    11.18 KiB
 core_hamiltonian              512 B            -            -
 df_hessian                        -            -    95.37 KiB
-eri                      475.06 KiB   256.22 KiB          0 B
+eri                      500.38 KiB   256.22 KiB          0 B
 guess                         512 B            -            -
 hessian                           -            -     2.34 KiB
 hessian_shell                     -            -   135.05 KiB
@@ -17,13 +17,13 @@ nevpt2_response               232 B            -    47.77 KiB
 orthogonalizer                512 B            -            -
 overlap                       512 B            -            -
 scf                        1.06 KiB            -     1.06 KiB
-outputs (sum)            545.07 KiB   256.22 KiB   310.55 KiB
+outputs (sum)            570.38 KiB   256.22 KiB   310.55 KiB
 scratch (packed)           3.93 MiB   810.00 KiB            -
   plain sum                8.61 MiB     2.81 MiB            -
   lower bound              3.93 MiB   810.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 25.88 KiB            -            -
-total                    132.49 MiB     1.04 MiB   310.55 KiB
+total                    132.52 MiB     1.04 MiB   310.55 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
