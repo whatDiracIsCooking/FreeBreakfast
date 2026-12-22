@@ -176,3 +176,28 @@ and 7 (water) and 8 and 12 (ethylene) core-Hamiltonian eigenvectors:
   (`σ_min` 1e-15), a wrong shape, a non-orthonormal `C`, an atom out of
   range; and a fragment stack (O against the two H) whose diagonal sums
   to 10.
+
+## Fragment charges and Coulomb-metric ER on the chain (`chain_schemes`, #5000)
+
+`note.md` §10: two one-electron operator lists on the chain, and where they
+are blind.
+
+| Item | What |
+|---|---|
+| `chain_schemes::populations`, `site_populations` | `⟨A|N_F|B⟩` per fragment (or site), one task per fragment on the caller's `rayon::ThreadPool`, collected by index |
+| `fragment_charge_stack` | the fragment populations of a partition as a `Stack`, unit weights |
+| `coulomb_metric`, `cholesky`, `er_stack` | `γ` with `γ_KK = U`, its `L Lᵀ` (refused if not positive definite), and the ER list `Q_P = Σ_K L_KP N_K`, unit weights |
+| `self_repulsion` | the direct ER sum `Σ_A Σ_KL N^{AA}_K γ_KL N^{AA}_L` after a rotation |
+| `select`, `diabats`, `donor_acceptor` | a subset of `States`; `φ_A = Σ_I U_IA ψ_I` over the determinants; the four-site donor-acceptor chain (two dimers, `t'` between them, acceptor offset `Δ`) |
+
+Checked by `cargo test --locked`: ER's `f` through the list against the
+direct sum after seeded rotations within 1e-12 relative (`n` = 4, 6,
+Hubbard and Ohno, with and without `ε`; worst 8e-16); on the donor-acceptor
+chain at `t' = 1e-4 t_in`, tuned to the neutral/CT crossing so the adiabats
+are strongly mixed, both schemes' diabats within `2t'/g` of the `t' = 0`
+states and of each other (worst 0.48 of the bar); on the symmetric chain
+the diagonal differences of every population under 1e-10, the two lowest
+covalent singlets' every element under 1e-10 with `f` flat in the pair,
+and the covalent-ionic pair's transition populations nonzero (at least 0.45)
+so every one-electron list's pair maximum is `|θ| = π/4`; both stacks
+identical on a 1-thread and a 4-thread pool; the refusals.

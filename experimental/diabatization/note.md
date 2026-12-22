@@ -685,3 +685,107 @@ tests' densities are built from span-only, turn-covariant matrices
 own per-centre tasks write each value once); the per-atom projectors are
 one task per atom, collected by index. faer is called with `Par::Seq`
 only, so nothing depends on the thread count.
+
+## 10. One-electron charge schemes on the chain (#5000)
+
+`src/chain_schemes.rs`: two operator lists for §1, built from the chain's
+populations (§8), and what they can and cannot tell apart.
+
+**Fragment charge** (fragment Pipek-Mezey). For a partition of the sites
+into fragments `F`, the list is `N_F = Σ_{K∈F} N_K`, unit weights. All the
+`N_F` are diagonal in the determinants, so they commute: where the states
+span a space on which every `N_F` has distinct eigenvalue tuples, the
+maximum of §1 is those eigenstates. Since `Σ_F N_F = n`, one fragment of a
+two-fragment partition carries all the information; the second only doubles
+the weight.
+
+**Edmiston-Ruedenberg in the Coulomb metric.** ER maximizes the sum of the
+diabats' self-repulsions, `Σ_A (ρ_AA|ρ_AA)`. On the lattice, with
+zero-differential overlap, state A's charge is the site populations
+`N^{AA}_K = ⟨A|N_K|A⟩` and
+
+```
+(ρ_AA|ρ_AA) = Σ_KL N^{AA}_K γ_KL N^{AA}_L,      γ_KK = U,  γ_KL (K ≠ L) the model's.
+```
+
+With `γ = L Lᵀ` (Cholesky; `L` lower triangular, `n×n`) and
+`Q_P = Σ_K L_KP N_K`, `P = 0 … n−1`,
+
+```
+Σ_P (Q^P_AA)² = Σ_P (Σ_K L_KP N^{AA}_K)² = Σ_KL N^{AA}_K (Σ_P L_KP L_LP) N^{AA}_L
+              = Σ_KL N^{AA}_K γ_KL N^{AA}_L,
+```
+
+and `Q^P_AA = (Uᵀ Q_P U)_AA` is linear in the `N_K`, so `f(U)` with the list
+`{Q_P}` at unit weights is exactly ER's functional after the rotation `U`.
+This is the lattice form of the density-fitted ER, `(ρ_AA|ρ_AA) ≈
+Σ_P (c^{AA}_P)²` with `c^{AA}` the density's coefficients in a metric-
+orthonormal fitting basis: here the "fitting basis" is the sites and `L`
+orthonormalizes them in the Coulomb metric, with no fitting error.
+
+`γ` is positive definite: Hubbard's is `U·1` (`U > 0`), and Ohno's,
+`U (1 + (U r / e²)²)^{−½}` with `U` on the diagonal, is an inverse
+multiquadric kernel over distinct points, which is strictly positive
+definite. **Choice:** a pivot at most `1e-14` of the largest diagonal entry
+is refused (`U ≤ 0` among them). **Choice:** the populations are `N_K`, not
+`N_K − 1`; the difference is a `c·1` shift of each `Q_P`, which by §2 moves
+`f` by a constant and `U` not at all.
+
+**A donor-acceptor chain.** Four sites, two dimers (donor 0, 1; acceptor
+2, 3) with hopping `t_in`, joined by `t'` on the middle bond, the acceptor's
+site energies lowered by `Δ`. In the chain's alternation this is
+`t = (t_in + t')/2`, `δ = (t_in − t')/(t_in + t')`. **Choice:** `n = 4`
+only: the alternation makes the middle bond the weak one only when it is odd
+and the halves' inner bonds even, which is `n = 4`. At `t' = 0` the donor's
+count `N_D` is a good quantum number; the references are the lowest singlet
+with `N_D = 2` (neutral) and with `N_D = 1` (D⁺A⁻), exact products of the
+dimers' states for Hubbard's `γ` and, with Ohno's, eigenstates in their
+`N_D` sector. Within a sector `ε` adds `−Δ N_A`, so their gap is `c₀ − Δ`
+exactly and `Δ` can be set to cross them, which the test does to within
+`±t'/2`: at `t' = 1e-4 t_in` the two lowest singlets are then strongly mixed
+(their best overlap with a reference is as low as 0.72).
+
+The bar, first order in `t'`: the middle bond's hop `V = −t' Σ_σ (c†_{1σ}
+c_{2σ} + h.c.)` has `‖V‖ ≤ 2t'` (each spin's one-bond hop has eigenvalues
+`0, ±1`). `V` keeps `S`, so it couples the pair only to other singlets; with
+`g` the smallest distance from the pair's two `t' = 0` levels to any other
+singlet level, the pair's span moves from the references' by at most
+`‖V‖/g ≤ 2t'/g` to first order. Within the references' span every `N_K` is
+diagonal (the two have disjoint determinant supports, `N_D` differs), so
+both schemes' maximum is the references there. The test holds
+`‖φ_A − ±φ⁰_A‖ ≤ 2t'/g` for both schemes and the two `U`s, aligned to the
+references, within the same bar (worst `0.48` of it).
+
+**Where one-electron schemes are blind: the symmetric chain.** At `ε = 0`
+`J (N_K − 1) J⁻¹ = −(N_K − 1)` (§8), so for eigenstates of `J` with
+parities `p_A`, `p_B`,
+
+```
+⟨A|N_K − 1|B⟩ = ⟨A|J⁻¹ J(N_K − 1)J⁻¹ J|B⟩ = −p_A p_B ⟨A|N_K − 1|B⟩.
+```
+
+- `A = B`: `⟨N_K⟩ = 1`, so every diagonal difference of every population
+  (and of every `Q_P`, `N_F`) is zero.
+- `p_A = p_B` (two singlets of the same character, `J·(−1)^S` equal at equal
+  `S`): every element is zero. The stack on the pair is constant, `f` is
+  flat along its rotation, and no one-electron list can name the two states.
+- `p_A = −p_B` (a covalent and an ionic singlet): nothing forces the
+  transition populations to vanish, and they do not: they are the
+  alternancy rule's allowed transitions, the lowest ionic singlet being the
+  bright one (`B_u`-like). With equal diagonals (`a_k = 0`) and `b_k ≠ 0`,
+  §3 gives `P = −Σ_k w_k b_k² < 0`, `Q = 0`, so the pair's maximum is the
+  equal mixture `θ = π/4`: the one-electron schemes do not leave the
+  labelled ionic and covalent states alone but turn them to the two
+  charge-separated mixtures, which is the one-electron reading of the
+  pair. Either way the ionic/covalent distinction is not a maximum of any
+  one-electron list, and the two-electron terms (#5001) are what can tell
+  them apart.
+
+**Choice, against the issue's wording.** #5000 asked for every population
+element between the lowest ionic and the lowest covalent singlet under
+1e-10; the parity argument above shows only the diagonal differences
+vanish there, and the code finds the transition populations at least 0.45
+in the seeded cases. The test holds what is true: the diagonal differences
+under 1e-10, the transition populations above 1e-3 with the pair angle
+`|θ| = π/4` within 1e-10, and the full blindness (every element under
+1e-10, `f` flat within 1e-12) between the two lowest covalent singlets.
