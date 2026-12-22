@@ -36,6 +36,13 @@
 //!   0), against the solve's to 1e-9 of their largest: the two eliminate
 //!   the same row, one through δ's part along the roots and one through
 //!   the product.
+//! - **One probe an H̃**: each case that solves, solved again on the
+//!   same H̃ (`fb_mcscf::zvector`, "The block solve", 2.): ρ the first
+//!   solve's to the bit, every unreduced residual under the tolerance, λ
+//!   the first's within 1e-7 of each block's largest, and the second's
+//!   products of H̃ (`ResponseCounts::columns`) its columns' alone, the
+//!   first's probe's fewer, counted. The three unequal weights' alone is
+//!   the fast tier's.
 //! - **A state-specific excited root is refused** (`Divergence`): the
 //!   second root of the equal-weight pair at its orbitals, alone. Its CI
 //!   block `H₀ − E_1`, off that root alone, has the first root below it,
@@ -513,6 +520,11 @@ struct Got {
     rho: f64,
     /// What the solve cost H̃'s CI response.
     counts: ResponseCounts,
+    /// The products of H̃ the first solve took, its probe's among them.
+    applied: usize,
+    /// The same columns solved again on the same H̃, after a first solve
+    /// that passed.
+    again: Option<Again>,
     /// The host waits the block solve made, by the process's meter.
     syncs: u64,
     /// `c_s · H′(λ_o) c_r` a rotating pair a column, where eliminated by
@@ -520,6 +532,18 @@ struct Got {
     coupling: Option<Vec<f64>>,
     /// The solve's error, where it refused.
     refused: Option<Error>,
+}
+
+/// A second block solve on the first's H̃: its ρ, λ, each column's
+/// products and unreduced residual, and the products of H̃ it took.
+struct Again {
+    rho: f64,
+    orbital: Vec<f64>,
+    ci: Vec<f64>,
+    theta: Vec<f64>,
+    products: Vec<usize>,
+    residuals: Vec<f64>,
+    applied: usize,
 }
 
 /// The layouts of one case's tenants.
@@ -860,7 +884,9 @@ impl Step<Run> for Probe {
                 residuals: &mut got.residuals,
             };
             let before = fb_core_gpu::device::sync_meter().0;
-            let solved = layouts.block.carve(lease).solve(
+            let applied = relaxed.counts().columns;
+            let mut block_tenants = layouts.block.carve(lease);
+            let solved = block_tenants.solve(
                 held,
                 &mut relaxed,
                 (&case.rhs.0, &case.rhs.1, &case.rhs.2),
@@ -875,6 +901,39 @@ impl Step<Run> for Probe {
             }
             got.syncs = fb_core_gpu::device::sync_meter().0 - before;
             got.counts = relaxed.counts();
+            got.applied = got.counts.columns - applied;
+
+            // The same columns again on the same H̃, which reuses the ρ
+            // the first solve's probe left on it.
+            if got.refused.is_none() {
+                let applied = relaxed.counts().columns;
+                let mut again = Again {
+                    rho: 0.0,
+                    orbital: vec![0.0; case.rhs.0.len()],
+                    ci: vec![0.0; case.rhs.1.len()],
+                    theta: vec![0.0; case.rhs.2.len()],
+                    products: vec![0; columns],
+                    residuals: vec![0.0; columns],
+                    applied: 0,
+                };
+                again.rho = block_tenants.solve(
+                    held,
+                    &mut relaxed,
+                    (&case.rhs.0, &case.rhs.1, &case.rhs.2),
+                    &diagonal,
+                    TOLERANCE,
+                    None,
+                    &mut Lambda {
+                        orbital: &mut again.orbital,
+                        ci: &mut again.ci,
+                        theta: &mut again.theta,
+                        products: &mut again.products,
+                        residuals: &mut again.residuals,
+                    },
+                )?;
+                again.applied = relaxed.counts().columns - applied;
+                got.again = Some(again);
+            }
 
             // c_s · H′(λ_o) c_r by one coupled product at (λ_o, 0, 0).
             if case.name == BY_HAND && got.refused.is_none() {
@@ -1068,6 +1127,39 @@ fn check(what: &str, got: &[f64], want: &[f64], bar: f64) {
     assert!(gap <= bar * scale, "{what} is off by {gap:e}");
 }
 
+/// A second solve on one H̃ (the module's list): ρ the first's, each
+/// column's unreduced residual under the tolerance, and its products of
+/// H̃ only its columns', the first's probe's fewer.
+fn check_again(name: &str, got: &Got) {
+    let again = got.again.as_ref().expect("a second solve");
+    let columns = |products: &[usize]| products.iter().sum::<usize>();
+    let probe = got.applied - columns(&got.products);
+    println!(
+        "{name}, again: ρ {:.3e}; products {:?} ({} of H̃, the first's {} with its probe's {probe}); \
+         unreduced residuals {:?}",
+        again.rho, again.products, again.applied, got.applied, again.residuals
+    );
+    assert_eq!(again.rho.to_bits(), got.rho.to_bits(), "{name}: ρ reused");
+    assert!(probe > 0, "{name}: the first solve probed");
+    assert_eq!(
+        again.applied,
+        columns(&again.products),
+        "{name}: no probe again"
+    );
+    for (x, residual) in again.residuals.iter().enumerate() {
+        assert!(
+            *residual < TOLERANCE,
+            "{name} again, column {x}: {residual:e}"
+        );
+    }
+    let bar = |what: &str, x: &[f64], y: &[f64]| {
+        check(&format!("{name} again, {what}"), x, y, FIXTURE_BAR);
+    };
+    bar("λ_o", &again.orbital, &got.orbital);
+    bar("λ_c", &again.ci, &got.ci);
+    bar("Θ", &again.theta, &got.theta);
+}
+
 /// Every case's checks (the module's list).
 fn check_all(plan: &Plan<Run>) {
     let s = &plan.bus().shared;
@@ -1118,6 +1210,7 @@ fn check_all(plan: &Plan<Run>) {
         if let Some(theta) = theta {
             check(&format!("{name} Θ"), &got.theta, theta, FIXTURE_BAR);
         }
+        check_again(name, got);
         if let Some(coupling) = &got.coupling {
             // Θ_sr = −(t_sr + c_s · H′(λ_o) c_r) / (E_s − E_r).
             let (w, e) = (&case.weights, &got.energies);
@@ -1151,6 +1244,17 @@ fn stretched_water_lambda_matches_the_fixture() {
         return;
     }
     check_all(&run(water()));
+}
+
+/// Two block solves on one H̃, the second reusing the first's ρ
+/// ([`check_again`]), at the three unequal weights, whose columns carry
+/// all three kinds of rows: the fast tier's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_second_solve_on_one_h_reuses_the_probe() {
+    let mut reference = water();
+    reference.cases.retain(|c| c.name == BY_HAND);
+    check_all(&run(reference));
 }
 
 /// HF CAS(4,3) SA-2, this tree's CASSCF: refused as singular.
