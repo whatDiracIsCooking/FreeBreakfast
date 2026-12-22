@@ -913,8 +913,11 @@ __global__ void __launch_bounds__(kFourWarps)
 // an element gains at most, roundoff alone. That is few terms an address
 // spread over a vector, not many lanes on one (docs/style.md, "Atomics").
 // One vector's bar passes its vector as both targets; between two vectors
-// r_y is the ket's bar and l2_y the bra's, one pass for both.
-template <bool Alpha>
+// r_y is the ket's bar and l2_y the bra's, one pass for both. Folded, column
+// k is the triangle element begin + k and every add of an off-diagonal one is
+// scaled by sqrt(2), as the forward's terms are: that is the gradient of the
+// triangle's sum, which rdm3_mirror_kernel turns into the full one.
+template <bool Alpha, bool Folded>
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_gather_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
                                const uint64_t *const alpha_links, const int32_t alpha_per,
@@ -939,19 +942,21 @@ __global__ void __launch_bounds__(kFourWarps)
        item += stride) {
     const int64_t k = item % width;
     const auto e = static_cast<int32_t>(item / width);
-    const int32_t det = begin + static_cast<int32_t>(k);
-    const int32_t ka = det / n_beta;
-    const int32_t kb = det % n_beta;
+    int32_t ka = 0;
+    int32_t kb = 0;
+    const double scale = column_strings<Folded>(begin + static_cast<int32_t>(k), n_beta, ka, kb);
     const uint64_t l = Alpha ? alpha_links[(static_cast<size_t>(ka) * alpha_per) + e]
                              : beta_links[(static_cast<size_t>(kb) * beta_per) + e];
     if (!link_inside(l, Alpha ? n_alpha : n_beta, n)) {
       continue;
     }
+    const double s = scale * sign(l);
     // M, the link's target: (ma, kb) by an alpha link, (ka, mb) by a beta.
     const uint32_t ma = Alpha ? link_target(l) : static_cast<uint32_t>(ka);
     const uint32_t mb = Alpha ? static_cast<uint32_t>(kb) : link_target(l);
-    // R[tu, K] += s ket[M], so ket_bar[M] += s R_bar[tu, K].
-    atomicAdd(r_y + at(ma, mb), sign(l) * r_bar[(swapped(l) * ld) + k]);
+    // R[tu, K] += s ket[M], so ket_bar[M] += s R_bar[tu, K], s the link's
+    // sign times the column's weight.
+    atomicAdd(r_y + at(ma, mb), s * r_bar[(swapped(l) * ld) + k]);
     // L2[pq rs, K] += s s' bra[J] over M's links (p, q) to J, so
     // bra_bar[J] += s s' L2_bar[pq rs, K]: M's alpha string's links, then
     // its beta string's.
@@ -960,17 +965,38 @@ __global__ void __launch_bounds__(kFourWarps)
     for (int32_t f = 0; f < alpha_per; ++f) {
       const uint64_t o = m_alpha[f];
       if (link_inside(o, n_alpha, n)) {
-        atomicAdd(l2_y + at(link_target(o), mb), sign(l) * sign(o) * col[pair(o) * nn * ld]);
+        atomicAdd(l2_y + at(link_target(o), mb), s * sign(o) * col[pair(o) * nn * ld]);
       }
     }
     const uint64_t *const m_beta = beta_links + (static_cast<size_t>(mb) * beta_per);
     for (int32_t f = 0; f < beta_per; ++f) {
       const uint64_t o = m_beta[f];
       if (link_inside(o, n_beta, n)) {
-        atomicAdd(l2_y + at(ma, link_target(o)), sign(l) * sign(o) * col[pair(o) * nn * ld]);
+        atomicAdd(l2_y + at(ma, link_target(o)), s * sign(o) * col[pair(o) * nn * ld]);
       }
     }
   }
+}
+
+// The full-layout bar of a vector of swap parity sigma over one set of m
+// strings, from the gradient y of the triangle's sum in place: y[a, b] and
+// y[b, a], a >= b, both become (y[a, b] + sigma y[b, a]) / 2, times 1 and
+// sigma, so the diagonal counts once. One thread a triangle element, so
+// each pair is read and written by one thread alone.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_mirror_kernel(const int32_t m, const double sigma, double *const y) {
+  const int64_t element = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (element >= static_cast<int64_t>(m) * (m + 1) / 2) {
+    return;
+  }
+  int32_t a = 0;
+  int32_t b = 0;
+  triangle_strings(static_cast<int32_t>(element), a, b);
+  const size_t ab = (static_cast<size_t>(a) * static_cast<size_t>(m)) + static_cast<size_t>(b);
+  const size_t ba = (static_cast<size_t>(b) * static_cast<size_t>(m)) + static_cast<size_t>(a);
+  const double v = 0.5 * (y[ab] + (sigma * y[ba]));
+  y[ab] = v;
+  y[ba] = sigma * v;
 }
 
 // The blocks of a one-thread-per-item launch over items, at most 2^29 for
@@ -1347,33 +1373,61 @@ fb_ci_rdm3_eri_adjoint(const wwr_stream stream, const int32_t n, const double *c
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 
-extern "C" fb_launch_status fb_ci_rdm3_gather_adjoint(
-    const wwr_stream stream, const int32_t n, const int32_t n_alpha, const int32_t n_beta,
-    const uint64_t *const alpha_links, const int32_t alpha_per, const uint64_t *const beta_links,
-    const int32_t beta_per, const int32_t begin, const int32_t width, const double *const r_bar,
-    const double *const l2_bar, double *const r_y, double *const l2_y) {
+extern "C" fb_launch_status
+fb_ci_rdm3_gather_adjoint(const wwr_stream stream, const bool folded, const int32_t n,
+                          const int32_t n_alpha, const int32_t n_beta,
+                          const uint64_t *const alpha_links, const int32_t alpha_per,
+                          const uint64_t *const beta_links, const int32_t beta_per,
+                          const int32_t begin, const int32_t width, const double *const r_bar,
+                          const double *const l2_bar, double *const r_y, double *const l2_y) {
   using namespace free_breakfast::ci::device;
-  if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
-      begin < 0 || width < 0 || int64_t{begin} + width > vector_rows(false, n_alpha, n_beta) ||
-      alpha_links == nullptr || beta_links == nullptr || r_bar == nullptr || l2_bar == nullptr ||
-      r_y == nullptr || l2_y == nullptr) {
+  if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || (folded && n_alpha != n_beta) ||
+      alpha_per < 0 || beta_per < 0 || begin < 0 || width < 0 ||
+      int64_t{begin} + width > vector_rows(folded, n_alpha, n_beta) || alpha_links == nullptr ||
+      beta_links == nullptr || r_bar == nullptr || l2_bar == nullptr || r_y == nullptr ||
+      l2_y == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   if (width == 0) {
     return FB_LAUNCH_SUCCESS;
   }
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
-  rdm3_gather_adjoint_kernel<true>
-      <<<capped(int64_t{width} * alpha_per), free_breakfast::kFourWarps, 0, on>>>(
-          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
-          l2_bar, r_y, l2_y);
+  const uint32_t alpha_blocks = capped(int64_t{width} * alpha_per);
+  const uint32_t beta_blocks = capped(int64_t{width} * beta_per);
+  if (folded) {
+    rdm3_gather_adjoint_kernel<true, true><<<alpha_blocks, free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
+        l2_bar, r_y, l2_y);
+  } else {
+    rdm3_gather_adjoint_kernel<true, false><<<alpha_blocks, free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
+        l2_bar, r_y, l2_y);
+  }
   if (const auto status = static_cast<fb_launch_status>(wwr_get_last_error());
       status != FB_LAUNCH_SUCCESS) {
     return status;
   }
-  rdm3_gather_adjoint_kernel<false>
-      <<<capped(int64_t{width} * beta_per), free_breakfast::kFourWarps, 0, on>>>(
-          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
-          l2_bar, r_y, l2_y);
+  if (folded) {
+    rdm3_gather_adjoint_kernel<false, true><<<beta_blocks, free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
+        l2_bar, r_y, l2_y);
+  } else {
+    rdm3_gather_adjoint_kernel<false, false><<<beta_blocks, free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
+        l2_bar, r_y, l2_y);
+  }
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status fb_ci_rdm3_mirror(const wwr_stream stream, const int32_t parity,
+                                              const int32_t m, double *const y) {
+  using namespace free_breakfast::ci::device;
+  if ((parity != 1 && parity != -1) || m < 1 || y == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t elements = int64_t{m} * (m + 1) / 2;
+  rdm3_mirror_kernel<<<blocks(elements), free_breakfast::kFourWarps, 0,
+                       static_cast<::wwr::wwrStream_t>(stream)>>>(m, static_cast<double>(parity),
+                                                                  y);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }

@@ -2966,7 +2966,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             rdm3_adjoint(
                 gpu,
                 strings,
-                vector,
+                (vector, parity),
                 &built.get(F::Eri),
                 &part(&*dm3_b, 0, dm3_b.len()),
                 Some(f3),

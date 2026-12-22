@@ -18,8 +18,8 @@ use crate::strings::DeviceStringSet;
 use crate::{
     fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_eri_adjoint,
     fb_ci_rdm3_fdm2, fb_ci_rdm3_fdm2_adjoint, fb_ci_rdm3_gather, fb_ci_rdm3_gather_adjoint,
-    fb_ci_rdm3_gather_b, fb_ci_rdm3_gather_l2, fb_ci_rdm3_gather_phi, fb_ci_rdm3_pair_index,
-    fb_ci_rdm3_rebuild, fb_ci_rdm3_traced_dm2, fb_ci_rdm3_wedge_adjoint,
+    fb_ci_rdm3_gather_b, fb_ci_rdm3_gather_l2, fb_ci_rdm3_gather_phi, fb_ci_rdm3_mirror,
+    fb_ci_rdm3_pair_index, fb_ci_rdm3_rebuild, fb_ci_rdm3_traced_dm2, fb_ci_rdm3_wedge_adjoint,
 };
 
 /// `D` of rows `[row_begin, row_begin + row_count)` of `c`, column
@@ -723,12 +723,16 @@ pub(crate) fn eri_adjoint(
 /// `[begin, begin + width)` in its layout, `r_bar` added into `r_y` and
 /// `l2_bar` into `l2_y`, or into `r_y` too when `l2_y` is `None`
 /// (`fb_ci_rdm3_gather_adjoint`). One vector's bar is `r_y` alone; between
-/// two vectors `r_y` is the ket's and `l2_y` the bra's. The adds are
-/// atomic, so their order follows the schedule. Enqueue-only.
+/// two vectors `r_y` is the ket's and `l2_y` the bra's. `folded` as
+/// [`gather_r_l2`]'s, each off-diagonal column's adds scaled by √2: the
+/// targets gain the gradient of the triangle's sum, which [`mirror`] makes
+/// the full layout's. The adds are atomic, so their order follows the
+/// schedule. Enqueue-only.
 ///
 /// # Errors
-/// The launch's failure, or its refusal (determinants past the vectors');
-/// a fault inside the kernel surfaces at the next sync.
+/// The launch's failure, or its refusal (determinants or triangle elements
+/// past the vectors', a fold over two sets of different counts); a fault
+/// inside the kernel surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
     fits_i32!(begin.checked_add(width)),
@@ -747,6 +751,7 @@ pub(crate) fn eri_adjoint(
 #[track_caller]
 pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
+    folded: bool,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     (begin, width): (usize, usize),
@@ -768,6 +773,7 @@ pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
     let launch = || unsafe {
         fb_ci_rdm3_gather_adjoint(
             gpu.stream().raw(),
+            folded,
             n as i32,
             alpha.strings().len() as i32,
             beta.strings().len() as i32,
@@ -784,4 +790,34 @@ pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
         )
     };
     launch_status("fb_ci_rdm3_gather_adjoint", launch)
+}
+
+/// The full-layout bar `y`, `m × m` row-major over one set of `m` strings
+/// for both spins, of a vector of swap parity `parity`, 1 or −1, from the
+/// gradient of the triangle's sum that [`gather_adjoint`]'s folded adds
+/// leave there, in place: `(y + σ S y) / 2`, S the swap of the two strings,
+/// the diagonal counted once (`fb_ci_rdm3_mirror`). Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (a parity of neither sign).
+#[requires(
+    le!(1, m) && fits_i32!(m.checked_mul(m)),
+    "at least one string, the m² determinants within a 32-bit index"
+)]
+#[requires(le!(m * m, y.len()), "y holds the vector")]
+#[track_caller]
+pub(crate) fn mirror(
+    gpu: &GpuResources,
+    parity: i32,
+    m: usize,
+    y: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let y = write_address(y);
+    // SAFETY: `y` holds the m² full-layout vector (the contracts), the
+    // kernel reads and writes `(a, b)` and `(b, a)` for a ≥ b within it
+    // alone, and `y` has no other user until the work enqueued here
+    // finishes (DeviceSliceMut's promise).
+    let launch = || unsafe { fb_ci_rdm3_mirror(gpu.stream().raw(), parity, m as i32, y) };
+    launch_status("fb_ci_rdm3_mirror", launch)
 }
