@@ -298,7 +298,9 @@ fn rdm3_folded(
     let n = card.set.n_orbitals();
     let (nn, n4) = (n * n, n.pow(4));
     let n_tri = triangle(card.set.count());
-    let width = ((scratch.len() - rdm3_scratch_len(n, card.n_det(), 0)) / (2 * nn + n4)).min(n_tri);
+    let width = ((scratch.len() - rdm3_scratch_len(n, card.n_det(), 0, Parity::None))
+        / (2 * nn + n4))
+        .min(n_tri);
     let (mut consume, mut rest) = split_at_mut(scratch, n4);
     let (mut fdm2, mut rest) = split_at_mut(&mut rest, n4);
     let (mut r, mut rest) = split_at_mut(&mut rest, nn * width);
@@ -338,7 +340,15 @@ fn rdm3_folded(
         let out = write_address(&mut fdm2);
         // SAFETY: eri and fdm2 hold n⁴ doubles and dm3 n⁶, fdm2 apart.
         raw("fb_ci_rdm3_fdm2", || unsafe {
-            fb_ci_rdm3_fdm2(stream.raw(), ac, n as i32, eri.as_ptr(), dm3.as_ptr(), out)
+            fb_ci_rdm3_fdm2(
+                stream.raw(),
+                ac,
+                false,
+                n as i32,
+                eri.as_ptr(),
+                dm3.as_ptr(),
+                out,
+            )
         })?;
         // SAFETY: fdm2 holds n⁴ doubles and f3 n⁶, apart.
         raw("fb_ci_rdm3_wedge", || unsafe {
@@ -398,7 +408,7 @@ fn trans_rdm3_folded(
 fn fold_scratch(card: &Card<'_>) -> usize {
     let n = card.set.n_orbitals();
     tiled(triangle(card.set.count()), RDM3_TILE_BYTES, |w| {
-        rdm3_scratch_len(n, card.n_det(), w)
+        rdm3_scratch_len(n, card.n_det(), w, Parity::None)
     })
 }
 
@@ -478,7 +488,9 @@ fn trans_case(card: &Card<'_>, what: &str, bra: &[f64], ket: &[f64]) -> Result<b
 fn counts(card: &Card<'_>) {
     let n = card.set.n_orbitals();
     let (n_det, n_tri) = (card.n_det(), triangle(card.set.count()));
-    let full = tiled(n_det, RDM3_TILE_BYTES, |w| rdm3_scratch_len(n, n_det, w));
+    let full = tiled(n_det, RDM3_TILE_BYTES, |w| {
+        rdm3_scratch_len(n, n_det, w, Parity::None)
+    });
     let fold = fold_scratch(card);
     println!(
         "  rdm3 reference {:?}",

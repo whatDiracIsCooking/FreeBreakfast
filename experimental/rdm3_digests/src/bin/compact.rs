@@ -270,6 +270,7 @@ fn build(
             per,
             links,
             per,
+            std::ptr::null(),
             0,
             n_det32,
             c.as_ptr(),
@@ -397,7 +398,7 @@ fn build(
     for (ac, f3) in [(false, ca_p), (true, ac_p)] {
         // SAFETY: eri n⁴, dm3 n⁶, fdm2 n⁴, f3 n⁶, apart.
         launched("fb_ci_rdm3_fdm2", || unsafe {
-            fb_ci_rdm3_fdm2(raw, ac, n32, eri.as_ptr(), dm3_p, fdm2)
+            fb_ci_rdm3_fdm2(raw, ac, false, n32, eri.as_ptr(), dm3_p, fdm2)
         })?;
         // SAFETY: fdm2 n⁴, f3 n⁶, apart.
         launched("fb_ci_rdm3_wedge", || unsafe {

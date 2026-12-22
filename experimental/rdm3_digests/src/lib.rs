@@ -382,7 +382,7 @@ pub mod reference {
     pub fn rdm3(card: &Card<'_>, vector: &[f64], eri: &[f64], tile_bytes: usize) -> Result<Run> {
         let n = card.set.n_orbitals();
         let len = tiled(card.n_det(), tile_bytes, |w| {
-            rdm::rdm3_scratch_len(n, card.n_det(), w)
+            rdm::rdm3_scratch_len(n, card.n_det(), w, rdm::Parity::None)
         });
         let (c, e) = (card.upload(vector), card.upload(eri));
         let mut out = [0; 3].map(|_| card.zeros(n.pow(6)));
@@ -418,7 +418,7 @@ pub mod reference {
     pub fn trans_rdm3(card: &Card<'_>, bra: &[f64], ket: &[f64]) -> Result<Run> {
         let n = card.set.n_orbitals();
         let len = tiled(card.n_det(), RDM3_TILE_BYTES, |w| {
-            rdm::rdm3_scratch_len(n, card.n_det(), w)
+            rdm::rdm3_scratch_len(n, card.n_det(), w, rdm::Parity::None)
         });
         let (b, k) = (card.upload(bra), card.upload(ket));
         let mut out = [2, 4, 6].map(|p| card.zeros(n.pow(p)));
@@ -457,7 +457,7 @@ pub mod reference {
     ) -> Result<Run> {
         let n = card.set.n_orbitals();
         let len = tiled(card.n_det(), ADJOINT_TILE_BYTES, |w| {
-            rdm::rdm3_adjoint_scratch_len(n, w, true)
+            rdm::rdm3_adjoint_scratch_len(n, card.n_det(), w, rdm::Parity::None, true)
         });
         let (c, e) = (card.upload(vector), card.upload(eri));
         let bars = [dm3_bar, f3ca_bar, f3ac_bar].map(|b| card.upload(b));
@@ -506,7 +506,7 @@ pub mod reference {
     ) -> Result<Run> {
         let n = card.set.n_orbitals();
         let len = tiled(card.n_det(), ADJOINT_TILE_BYTES, |w| {
-            rdm::rdm3_adjoint_scratch_len(n, w, false)
+            rdm::rdm3_adjoint_scratch_len(n, card.n_det(), w, rdm::Parity::None, false)
         });
         let (b, k, bar) = (card.upload(bra), card.upload(ket), card.upload(dm3_bar));
         let (mut b_bar, mut k_bar) = (card.zeros(bra.len()), card.zeros(ket.len()));
