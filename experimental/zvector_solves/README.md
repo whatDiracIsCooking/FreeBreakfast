@@ -278,6 +278,29 @@ takes `pcg`'s Ritz values for the block bar. The binary is built and run
 as `baseline` is. It prints [`inner_block.md`](inner_block.md)'s tables
 and the `acceptance:` lines, and it exits 1 if a line fails.
 
+## λ and ρ carried from the last point (`src/carried.rs`, `carried`, #4858)
+
+`carried::run(along, k, before)` builds point k's H̃ as `path` does and
+solves its two physical columns cold, by the baseline. From k = 1 it
+also solves them from a carried λ: λ₀ is `path::transport` of point
+k − 1's cold λ, one `apply_coupled` gives r₀ = b + A λ₀, the baseline
+solves the correction's column r₀ at the column's own absolute
+tolerance, and λ = λ₀ + δ. From k = 2 it adds the second-order start
+2 T(λ_{k−1}) − T(T(λ_{k−2})). Then it runs the probe once, and #4798's
+reassembled solve with point k − 1's ρ handed over and no probe of its
+own, alone and on the carried λ's correction. Each final λ is checked by
+`unreduced` on the physical column. `before` holds each earlier point's
+`Carry`: its cold λ a column, and its probe's ρ.
+
+The points are on a straight line (`path`'s constant-velocity
+continuation), so the second-order row is kind to extrapolation. A real
+MD step is not that straight, so the verdict weighs the first-order row.
+
+The binary takes `path`'s cases and arguments, and is built and run as
+`baseline` is. It prints [`carried.md`](carried.md)'s tables and the
+`acceptance:` lines, and exits 1 if a gated line fails (L-RSB's are
+printed, not gated).
+
 ## The verdict (`combined`, #4802)
 
 `src/bin/combined.rs` runs every variant over a point's same three columns,

@@ -37,6 +37,10 @@ path = "src/bin/path.rs"
 name = "inner_block"
 path = "src/bin/inner_block.rs"
 
+[[bin]]
+name = "carried"
+path = "src/bin/carried.rs"
+
 [dependencies]
 # The molecule and the two bases, placed as fb-steps places them; the
 # metric and the one-electron integrals on the host.
