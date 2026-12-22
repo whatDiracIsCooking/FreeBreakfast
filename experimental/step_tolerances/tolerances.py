@@ -1,5 +1,6 @@
 """The carried step's gradient and coupling against its two solver tolerances
-(milestone 91, #4852; the τ = 1e-6 row #4927).
+(milestone 91, #4852; the τ = 1e-6 row #4927;
+L-RSB's rows #4969).
 
 Run 0 of `step_redundancy`'s carried step (`[gradient] root = 0`, `[nac]
 states = [0, 1]`, PC, `quasi_degenerate = true`, `sync_stages = true`) at
@@ -10,7 +11,8 @@ the gradient and of the coupling against the tightest run of its sweep, the
 QD energies' |Δ|, the Z-vectors' counts, the CASSCF's macro iterations and
 the stages' seconds, and the verdict. The τ = 1e-6 row runs with
 `[nevpt2_response] symmetry_gate = false` (GATE_OFF), every other row with
-the gate on.
+the gate on. L-RSB (`--lrsb`, #4969) runs response_tolerance 1e-10, 1e-7
+and 1e-6 alone (LRSB_RESPONSE), its ‖b^x‖ over BX_ATOMS atoms' coordinates.
 
     tolerances.py run [--binary B] [--lrsb DIR]   # under the card's lock
     tolerances.py table                           # writes tolerances.md
@@ -54,6 +56,17 @@ RESPONSE_DEFAULT = 1e-10
 # false`: at 1e-6 the Lagrangian's symmetry gate refuses X^L (2.68e-8 past
 # its 1e-8, #4921), so the row has no gradient to compare with the gate on.
 GATE_OFF = (1e-6,)
+# L-RSB's rows (#4969): the issue's three settings, about 30 minutes of the
+# card. No conv_tol_grad sweep: decapentaene's shows it no lever.
+LRSB_RESPONSE = (1e-10, 1e-7, 1e-6)
+# L-RSB's ‖b^x‖ is taken over the coordinates of the BX_ATOMS atoms with the
+# loosest row's largest |Δg|, not all 3N (183 CASSCFs): Δg_x = Δλ · b^x, so
+# they are where b^x is large along Δλ, and a subset's largest is under the
+# whole set's, so its bar is the tighter side.
+BX_ATOMS = 4
+# The Z-vectors' products at the chosen setting against the tightest run's
+# (#4969's acceptance): decapentaene's 69 / 88 = 0.78 less a margin.
+PRODUCTS_RATIO = 0.85
 
 # The verdict's bars (#4852): the gradient's error in hartree/bohr, a chosen
 # stand-in for what a 0.5 fs integrator needs, and the coupling's relative.
@@ -68,7 +81,18 @@ THREADS = 8
 
 
 class System:
-    def __init__(self, name, title, base, converged, xyz, carried_grad, units):
+    def __init__(
+        self,
+        name,
+        title,
+        base,
+        converged,
+        xyz,
+        carried_grad,
+        units,
+        response=RESPONSE,
+        grads=GRAD,
+    ):
         self.name = name  # runs/<name>/
         self.title = title
         self.base = base  # run 0's config text, minus input/output/xyz
@@ -76,15 +100,17 @@ class System:
         self.xyz = xyz  # the step's geometry
         self.carried_grad = carried_grad  # the step's conv_tol_grad
         self.units = units  # the xyz's units: "angstrom" or "bohr"
+        self.response = response  # the response_tolerance sweep
+        self.grads = grads  # the conv_tol_grad sweep, () for none
 
     def runs(self) -> dict[str, tuple[float, float]]:
         """Each distinct run's name and (response_tolerance, conv_tol_grad).
         The response sweep's tightest run is the conv_tol_grad sweep's run
         at the step's value, so the two share it."""
         out = {}
-        for tau in RESPONSE:
+        for tau in self.response:
             out[run_name(tau, self.carried_grad)] = (tau, self.carried_grad)
-        for grad in GRAD:
+        for grad in self.grads:
             out.setdefault(run_name(RESPONSE_DEFAULT, grad), (RESPONSE_DEFAULT, grad))
         return out
 
@@ -108,6 +134,8 @@ def body_of(text: str) -> list[str]:
 def config(system: System, out: str, xyz: Path, casscf: dict, extra: str) -> str:
     lines = []
     for line in body_of(system.base):
+        if line.split("=")[0].strip() in casscf:
+            continue  # the run's own value (L-RSB's step sets max_cycle)
         lines.append(line)
         if line.startswith("[molecule]"):
             lines.append(f'xyz = "{xyz}"')
@@ -156,6 +184,8 @@ def lrsb(sim: Path) -> System:
         (md / "lrsb_md.xyz").resolve(),
         grad,
         "angstrom",
+        LRSB_RESPONSE,
+        (),
     )
 
 
@@ -248,20 +278,26 @@ def cmd_run(args: argparse.Namespace) -> None:
             head = STEP_HEAD + (GATE_OFF_TABLE if gate_off(tau, grad, system) else "")
             path.write_text(config(system, str(here / name), system.xyz, casscf, head))
             run_one(binary, path)
-        if system.name == "decapentaene":
-            bx_runs(binary, system, here)
+        bx_runs(binary, system, here)
 
 
 def bx_runs(binary: Path, system: System, here: Path) -> None:
     """b^x by forward difference, one CASSCF a coordinate (the module's
     docstring), started from the tightest run's files."""
-    tight = here / run_name(RESPONSE[0], system.carried_grad)
+    tight = here / run_name(system.response[0], system.carried_grad)
     if not (tight / "casscf.json").exists():
         print("b^x skipped: the tightest run has no files")
         return
     bx = here / "bx"
     bx.mkdir(exist_ok=True)
     _, symbols, _ = read_xyz(system.xyz)
+    atoms = range(len(symbols))
+    if system.name == "lrsb":
+        atoms = bx_atoms(system, here)
+        if atoms is None:
+            print("b^x skipped: the loosest run has no gradient")
+            return
+        print(f"b^x over atoms {atoms} (the loosest row's largest |Δg|)")
     start = System(
         system.name, system.title, system.base, tight, system.xyz, 1.0, system.units
     )
@@ -274,7 +310,7 @@ def bx_runs(binary: Path, system: System, here: Path) -> None:
     )
     base = base.split("[nevpt2]")[0]
     start.base = base + "\n[resources]\nhost_compute_threads = 8\n"
-    for atom in range(len(symbols)):
+    for atom in atoms:
         for axis in range(3):
             name = f"{atom:02d}{'xyz'[axis]}"
             if (bx / f"{name}.log").exists() and first_gradient(bx / f"{name}.log"):
@@ -284,6 +320,21 @@ def bx_runs(binary: Path, system: System, here: Path) -> None:
             path = bx / f"{name}.toml"
             path.write_text(config(start, str(bx / name), xyz, casscf, "\n"))
             run_one(binary, path)
+
+
+def bx_atoms(system: System, here: Path) -> list[int] | None:
+    """The BX_ATOMS atoms with the largest |Δg| of the loosest response row
+    against the tightest, by their largest component."""
+    tight = here / run_name(system.response[0], system.carried_grad)
+    loose = here / run_name(system.response[-1], system.carried_grad)
+    if not (tight / "gradient.npy").exists() or not (loose / "gradient.npy").exists():
+        return None
+    a, b = npy(loose / "gradient.npy"), npy(tight / "gradient.npy")
+    per = [
+        max(abs(a[3 * i + k] - b[3 * i + k]) for k in range(3))
+        for i in range(len(a) // 3)
+    ]
+    return sorted(sorted(range(len(per)), key=lambda i: -per[i])[:BX_ATOMS])
 
 
 # ---------------------------------------------------------------- reading
@@ -430,14 +481,15 @@ def fmt(x: float) -> str:
 
 def table(system: System) -> tuple[list[str], list[str], bool]:
     """The system's section, its acceptance lines, and whether every gated
-    line passed."""
+    line passed (L-RSB's lines are not gated)."""
     here = RUNS / system.name
     runs = {name: read_run(here / name) for name in system.runs()}
     lines = [f"### {system.title}", ""]
     acc: list[str] = []
     ok = True
-    tight = run_name(RESPONSE[0], system.carried_grad)
-    bx = bx_norm(here) if system.name == "decapentaene" else None
+    tight = run_name(system.response[0], system.carried_grad)
+    bx = bx_norm(here)
+    gated = system.name == "decapentaene"
 
     def row(label: str, name: str, ref: dict) -> tuple[str, dict]:
         r = runs[name]
@@ -466,10 +518,17 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
     )
     rule = "|---" * 13 + "|"
     verdict = {}
-    for sweep, values, ref_name, key in (
-        ("response_tolerance", RESPONSE, tight, "tau"),
-        ("conv_tol_grad", GRAD, run_name(RESPONSE_DEFAULT, GRAD[0]), "grad"),
-    ):
+    sweeps = [("response_tolerance", system.response, tight, "tau")]
+    if system.grads:
+        sweeps.append(
+            (
+                "conv_tol_grad",
+                system.grads,
+                run_name(RESPONSE_DEFAULT, system.grads[0]),
+                "grad",
+            )
+        )
+    for sweep, values, ref_name, key in sweeps:
         ref = runs[ref_name]
         other = (
             f"conv_tol_grad {system.carried_grad:.0e}"
@@ -502,11 +561,11 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
                 and r["dg"] <= GRADIENT_BAR
                 and r["dc"] <= COUPLING_BAR
             ):
-                loosest = (v, off)
-            if key == "tau" and v != RESPONSE[0] and system.name == "decapentaene":
+                loosest = (v, off, name)
+            if key == "tau" and v != system.response[0]:
                 if bx is None:
                     acc.append(f"- response_tolerance {v:.0e}: no ‖b^x‖: FAIL")
-                    ok = False
+                    ok &= not gated
                     continue
                 if "failed" in r:
                     # The binary's own refusal, not a wrong gradient: the
@@ -518,7 +577,7 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
                     continue
                 bar = v * bx[0] / ref["rho"]
                 good = r["dg"] <= bar
-                ok &= good
+                ok &= good or not gated
                 acc.append(
                     f"- response_tolerance {label}: max |Δg| {fmt(r['dg'])} Eh/bohr "
                     "against "
@@ -538,6 +597,8 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
         f", and the loosest `conv_tol_grad` {ct[0]:.0e}"
         if ct
         else ", and no `conv_tol_grad`"
+        if system.grads
+        else ""
     )
     lines.append(
         f"**Verdict:** against a gradient error at or under {GRADIENT_BAR:.0e} "
@@ -545,7 +606,33 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
         f"{says}."
     )
     lines.append("")
-    if system.name == "decapentaene":
+    if rt and not gated and "failed" not in runs[tight]:
+        # #4969: the chosen setting's products against the tightest run's.
+        ref, r = runs[tight], runs[rt[2]]
+        ratio = r["products"] / ref["products"]
+        acc.append(
+            f"- the Z-vectors' H̃ products at {rt[0]:.0e}: {r['products']} against "
+            f"{ref['products']} at {system.response[0]:.0e}, {ratio:.2f} of it, "
+            f"against at most {PRODUCTS_RATIO}: "
+            f"{'pass' if ratio <= PRODUCTS_RATIO else 'FAIL'}"
+        )
+    if bx:
+        what = (
+            f"the largest of {bx[2]} coordinates' forward differences"
+            if gated
+            else f"the largest of the {bx[2]} coordinates of the {BX_ATOMS} atoms "
+            "with the loosest row's largest |Δg|, forward differences"
+        )
+        acc.insert(
+            0,
+            f"- ‖b^x‖: {what} at {H_BX} bohr, {bx[0]:.4e} "
+            f"(atom {int(bx[1][:2])} {bx[1][2]}); "
+            f"μ_min, the probe's ρ, {runs[tight].get('rho', float('nan')):.4e}",
+        )
+    else:
+        acc.insert(0, "- ‖b^x‖: no forward-difference run in runs/: FAIL")
+        ok &= not gated
+    if gated:
         ref = runs[tight]
         if "failed" not in ref:
             want = redundancy_energies()
@@ -558,16 +645,6 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
                 f"run 0 {want}: max |ΔE| {fmt(de)} hartree against {ENERGY_BAR:.0e}: "
                 f"{'pass' if good else 'FAIL'}"
             )
-        if bx:
-            acc.insert(
-                0,
-                f"- ‖b^x‖: the largest of {bx[2]} coordinates' forward differences at "
-                f"{H_BX} bohr, {bx[0]:.4e} (atom {int(bx[1][:2])} {bx[1][2]}); "
-                f"μ_min, the probe's ρ, {ref['rho']:.4e}",
-            )
-        else:
-            acc.insert(0, "- ‖b^x‖: no forward-difference run in runs/: FAIL")
-            ok = False
     return lines, acc, ok
 
 
@@ -605,8 +682,8 @@ def cmd_table(args: argparse.Namespace) -> None:
         sim = Path(args.lrsb) if args.lrsb else None
         if sim is None:
             sys.exit("runs/lrsb exists: name its inputs with --lrsb")
-        lbody, _, _ = table(lrsb(sim))
-        text += lbody
+        lbody, lacc, _ = table(lrsb(sim))
+        text += [*lbody, "Acceptance (#4969's, not gated):", "", *lacc, ""]
     else:
         text += ["### L-RSB", "", "Not run: no `--lrsb <dir>` run in `runs/lrsb/`.", ""]
     (HERE / "tolerances.md").write_text("\n".join(text))

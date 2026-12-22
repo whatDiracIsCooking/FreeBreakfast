@@ -826,7 +826,7 @@ mix at E_Q − E_P. `nac.json` holds `dynamic_weights_beta`, the converged
 | `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket, at fixed or dynamic weights; beside `[gradient]` both properties in one run ("Steps") |
 | `[nac] pieces` | false | true reports h_PQ, d^CAS, d^PT2 and csf beside the total, three derivative passes; false one pass over their sum |
 | `[nac] mult_ediff`, `use_etfs` | false, false | "The coupling" |
-| `[casscf] response_tolerance` | 1e-10 | The Z-vector's, as the CASSCF gradient's |
+| `[casscf] response_tolerance` | 1e-10 | The Z-vector's, as the CASSCF gradient's. A carried dynamics step's is 1e-6 with the gate off, 1e-7 with it on: on L-RSB 1e-6 moves the gradient 2.1e-8 hartree/bohr, under τ ‖b^x‖ / μ_min (6.2e-6) and 1e-6, and the coupling 8.9e-8 relative, in 0.76 of the products (`experimental/step_tolerances/carried_step.toml`) |
 | `[nevpt2_response] symmetry_gate` | true | false skips each Lagrangian's symmetry gate, plans none of its scratch and warns once a run ("The symmetry gate") |
 
 **Refused when the config is read**, each `InvalidConfig` naming the keys:

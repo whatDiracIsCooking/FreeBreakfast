@@ -1,0 +1,54 @@
+# The carried dynamics step's config (#4969): L-RSB's MD step, the
+# PC-QD-NEVPT2 gradient of QD state 0 and the coupling <0|d1/dR>, the
+# SA(2)-CASSCF(12,12) carried from the converged run at the previous
+# geometry. It is .temp/nevpt2/rsb/sim/md_step/lrsb_carried.toml with the
+# step's [gradient] and [nac], and the two solver settings tolerances.md
+# chose from L-RSB's own rows:
+#
+# - [casscf] response_tolerance = 1e-6, the loosest whose gradient (2.1e-8
+#   hartree/bohr) and coupling (8.9e-8 relative) stay under the 1e-6 bars,
+#   each Z-vector's error at or under tau ||b^x|| / mu_min: 156 products of
+#   H~ against 205 at the default 1e-10 (0.76).
+# - [nevpt2_response] symmetry_gate = false, which 1e-6 needs: the gate
+#   refuses a looser solve's X^L past its 1e-8 (decapentaene: 2.68e-8), and
+#   off it saves the three gates' stencils (docs/nevpt2_gradient.md, "The
+#   symmetry gate"). With the gate on, 1e-7 is the loosest (170 products).
+#
+# The paths are relative to this file in the main checkout, where the
+# gitignored L-RSB inputs live.
+
+input = "../../.temp/nevpt2/rsb/sim/261213/02_energy/out"
+
+[molecule]
+xyz = "../../.temp/nevpt2/rsb/sim/md_step/lrsb_md.xyz"
+charge = 1
+multiplicity = 1
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 12
+nelecas = 12
+nroots = 2
+start = "input"
+conv_tol_grad = 1e-7
+max_cycle = 100
+response_tolerance = 1e-6  # the carried step's; the default is 1e-10
+
+[nevpt2]
+contraction = "pc"
+quasi_degenerate = true
+frozen_core = false
+
+[gradient]
+root = 0
+
+[nac]
+states = [0, 1]
+
+[nevpt2_response]
+symmetry_gate = false  # needed at response_tolerance 1e-6

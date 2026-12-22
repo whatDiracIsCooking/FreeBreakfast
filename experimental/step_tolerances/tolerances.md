@@ -48,6 +48,21 @@ Acceptance (`tolerances.py table`'s check):
 - response_tolerance 1e-06 (gate off): max |Δg| 3.45e-08 Eh/bohr against τ ‖b^x‖ / μ_min = 1e-06 × 1.128e+00 / 2.1790e-01 = 5.18e-06: pass
 - the tightest run's QD energies [-386.96211255278894, -386.79677635925765] against redundancy.md's run 0 [-386.96211255278905, -386.79677635925833]: max |ΔE| 6.82e-13 hartree against 1e-10: pass
 
-### L-RSB
+### L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT (not gated)
 
-Not run: no `--lrsb <dir>` run in `runs/lrsb/`.
+`[casscf] response_tolerance`, conv_tol_grad 1e-07, against the rt1e-10_ctg1e-07 run:
+
+| response_tolerance | max \|Δg\| Eh/bohr | max \|Δd\| / max \|d\| | max \|ΔE\| Eh | H̃ products (the solves' own) | J/K | sigmas (two solves) | macro | ρ | CASSCF s | Z-vectors s | nevpt2_response s | steps s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-10 | 0.00e+00 | 0.00e+00 | 0.00e+00 | 205 (43+49+53) | 417 | 9774 | 5 | 1.9300e-01 | 17.73 | 73.89 | 166.57 | 216.40 |
+| 1e-07 | 3.76e-09 | 7.93e-09 | 6.25e-12 | 170 (31+37+42) | 347 | 7781 | 5 | 1.9300e-01 | 17.56 | 61.14 | 154.63 | 204.20 |
+| 1e-06 (gate off) | 2.10e-08 | 8.86e-08 | 9.55e-12 | 156 (26+33+37) | 319 | 6747 | 5 | 1.9300e-01 | 17.58 | 55.55 | 141.87 | 191.46 |
+
+**Verdict:** against a gradient error at or under 1e-06 hartree/bohr and a coupling error at or under 1e-06 relative, the loosest `response_tolerance` is 1e-06 (with `[nevpt2_response] symmetry_gate = false`).
+
+Acceptance (#4969's, not gated):
+
+- ‖b^x‖: the largest of the 12 coordinates of the 4 atoms with the loosest row's largest |Δg|, forward differences at 0.01 bohr, 1.1980e+00 (atom 6 z); μ_min, the probe's ρ, 1.9300e-01
+- response_tolerance 1e-07: max |Δg| 3.76e-09 Eh/bohr against τ ‖b^x‖ / μ_min = 1e-07 × 1.198e+00 / 1.9300e-01 = 6.21e-07: pass
+- response_tolerance 1e-06 (gate off): max |Δg| 2.10e-08 Eh/bohr against τ ‖b^x‖ / μ_min = 1e-06 × 1.198e+00 / 1.9300e-01 = 6.21e-06: pass
+- the Z-vectors' H̃ products at 1e-06: 156 against 205 at 1e-10, 0.76 of it, against at most 0.85: pass
