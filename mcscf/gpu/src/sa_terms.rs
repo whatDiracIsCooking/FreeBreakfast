@@ -60,12 +60,20 @@
 //! - **z_c's** ([`Tenants::z_c`]) is E_xy at the transition RDMs
 //!   `Σ_r w_r (⟨dc_r|E|c_r⟩ + ⟨c_r|E|dc_r⟩)`, `dc_r = d_r + Σ_s Θ_sr c_s`
 //!   with no core weight, and at F^\[x\] there. Both are formed by exact
-//!   polarization, half the difference of `rdm12` and of `derivative`'s
-//!   F^\[x\] at `c_r + dc_r` and `c_r − dc_r`, and handed out as densities
+//!   polarization ([`Tenants::transition`]), the difference of `rdm12` and
+//!   of `derivative`'s F^\[x\] at `c_r + ½ dc_r` and `c_r − ½ dc_r`, and
+//!   handed out as densities
 //!   ([`Transition`]): the step's one explicit pass, [`Tenants::z_o`]'s
 //!   with its base, takes them beside root I's at `(γ_I + γ_T, Γ_I +
 //!   Γ_T)`, and its connection `F^[x]_I + F^[x]_T`, the core once. So the
 //!   step calls `z_c` first.
+//! - **At a caller's orbitals and vectors** ([`Tenants::transition`]), the
+//!   same polarization: `rdm12` at a caller's average v over its vectors
+//!   `p_i` less over `m_i`, `Σ_i v_i (⟨p_i|E|p_i⟩ − ⟨m_i|E|m_i⟩)`, and
+//!   F^\[x\] there at a caller's C′, the active-space integrals and the Fock
+//!   matrices formed at C′. z_c is it at the point's C with `c_r ± ½ dc_r`;
+//!   `cubic::densities`' second-order parts take it at C (1 + s K_λ) and at
+//!   [`ci_rows`](crate::cubic::densities::ci_rows)' `2 R` vectors.
 //!
 //! The host's one-electron, overlap and metric terms are the caller's,
 //! but for **the whole z part** ([`Tenants::lxy`]), the block a caller
@@ -90,8 +98,10 @@
 //! [`Spans::new`] in `mem_budget` and carved once a body
 //! ([`Spans::carve`]): on gpu0 a run's h^x and τ^x (`3 s n_mo²` each), its
 //! B^x (`3 s n_aux n_mo²`) and its covectors (`3 s` columns); pinned,
-//! their read; with [`Spans::with_z`], L_xy's z part's own; and with
-//! [`Spans::with_lxy`], those and [`Tenants::lxy`]'s host ends. The
+//! their read; with [`Spans::with_z`], L_xy's z part's own; with
+//! [`Spans::with_lxy`], those and [`Tenants::lxy`]'s host ends; and with
+//! [`Spans::with_orbitals`], the active space at a caller's orbitals and
+//! its vectors, which [`Tenants::transition`] takes beside `with_z`'s. The
 //! walk's, the operator's, `exy`'s and `hessian_explicit`'s tenants are
 //! their own modules'. [`least`] and [`fits`] are the ERI buffer's
 //! question for L_xλ's two manager calls, the operator's transform and the
@@ -99,7 +109,9 @@
 //! adds none of its own: its calls are its parts', at `derivative`'s,
 //! `exy`'s and [`hessian_explicit::rotated_least`] (the rotated explicit
 //! pass's shapes, the Lagrangian gradient's, and its base's second pair of
-//! sides), which a plan that holds the step declares for them.
+//! sides), which a plan that holds the step declares for them;
+//! [`Tenants::transition`] at the caller's orbitals adds
+//! [`EriManager::active_space_least`]'s.
 
 use std::ops::Range;
 
@@ -114,7 +126,7 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
@@ -208,6 +220,25 @@ pub struct Spans {
     h_io: Span<f64>,
     z: Option<ZSpans>,
     lxy: Option<LxySpans>,
+    orbitals: Option<OrbitalSpans>,
+}
+
+/// [`Spans::with_orbitals`]' tenants: on gpu0 [`EriManager::active_space`]'s
+/// scratch and outputs at the caller's orbitals and the vectors; pinned its
+/// slab.
+struct OrbitalSpans {
+    work: ActiveSpaceScratch<Span<f64>>,
+    integrals: [Span<f64>; 4],
+    vectors: Span<f64>,
+    h_slab: Span<f64>,
+}
+
+/// [`OrbitalSpans`] carved.
+struct Orbitals<'a> {
+    work: ActiveSpaceScratch<DeviceScratch<'a, f64>>,
+    integrals: [DeviceScratch<'a, f64>; 4],
+    vectors: DeviceScratch<'a, f64>,
+    h_slab: PinnedScratch<'a, f64>,
 }
 
 /// [`Spans::with_lxy`]'s host ends of [`Tenants::lxy`], one pinned span:
@@ -258,8 +289,8 @@ struct Z<'a> {
     fock_scratch: DeviceScratch<'a, f64>,
     rdm_scratch: DeviceScratch<'a, f64>,
     h_io: Option<PinnedScratch<'a, f64>>,
-    h_roots: PinnedScratch<'a, f64>,
-    h_dc: PinnedScratch<'a, f64>,
+    /// The roots and dc, then `c ± ½ dc`, z_c's vectors.
+    h_vectors: Option<(PinnedScratch<'a, f64>, PinnedScratch<'a, f64>)>,
     h_rdms: PinnedScratch<'a, f64>,
     h_fock: PinnedScratch<'a, f64>,
     h_stacks: PinnedScratch<'a, f64>,
@@ -290,6 +321,7 @@ pub struct Tenants<'a> {
     h_io: Option<PinnedScratch<'a, f64>>,
     z: Option<Z<'a>>,
     lxy: Option<Lxy<'a>>,
+    orbitals: Option<Orbitals<'a>>,
 }
 
 /// The caller's right-hand side at the weights v: [`derivative`]'s
@@ -401,6 +433,7 @@ impl Spans {
             h_io: pinned.span(s * size),
             z: None,
             lxy: None,
+            orbitals: None,
         })
     }
 
@@ -427,8 +460,10 @@ impl Spans {
                 fock_scratch: scratch.device(GPU0, z.fock_scratch),
                 rdm_scratch: scratch.device(GPU0, z.rdm_scratch),
                 h_io: Some(scratch.pinned(GPU0, z.h_io)),
-                h_roots: scratch.pinned(GPU0, z.h_roots),
-                h_dc: scratch.pinned(GPU0, z.h_dc),
+                h_vectors: Some((
+                    scratch.pinned(GPU0, z.h_roots),
+                    scratch.pinned(GPU0, z.h_dc),
+                )),
                 h_rdms: scratch.pinned(GPU0, z.h_rdms),
                 h_fock: scratch.pinned(GPU0, z.h_fock),
                 h_stacks: scratch.pinned(GPU0, z.h_stacks),
@@ -438,6 +473,12 @@ impl Spans {
             lxy: self.lxy.map(|l| Lxy {
                 n_atom: l.n_atom,
                 host: scratch.pinned(GPU0, l.host),
+            }),
+            orbitals: self.orbitals.map(|o| Orbitals {
+                work: o.work.carve(scratch),
+                integrals: o.integrals.map(|span| scratch.device(GPU0, span)),
+                vectors: scratch.device(GPU0, o.vectors),
+                h_slab: scratch.pinned(GPU0, o.h_slab),
             }),
         }
     }
@@ -507,6 +548,36 @@ impl Spans {
             host: pinned.span(len),
         });
         spans
+    }
+
+    /// These spans with [`Tenants::transition`]'s own at a caller's
+    /// orbitals laid out past them, the next tenants of `device` and
+    /// `pinned`, for `vectors` vectors a sign: on gpu0
+    /// [`EriManager::active_space_scratch`]'s of the manager of `dims`, the
+    /// active space's h_eff (`n_act²`), (tu|vw) (`n_act⁴`), ppaa and papa
+    /// (`n_mo² n_act²` each), and the vectors (`vectors` CI vectors, which
+    /// [`Tenants::z_c`]'s roots then take too, so at least the roots);
+    /// pinned, the active space's slab (`n_aux n_act n_mo`).
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao) && eq!(self.shape.q, dims.n_aux),
+        "the spans were laid out for this manager"
+    )]
+    #[must_use]
+    pub fn with_orbitals(
+        mut self,
+        (device, pinned): (&mut Layout, &mut Layout),
+        dims: &EriDims,
+        vectors: usize,
+    ) -> Spans {
+        let Shape { m, a, q, dim, .. } = self.shape;
+        let work = EriManager::active_space_scratch(device, dims, (m, a));
+        self.orbitals = Some(OrbitalSpans {
+            work,
+            integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(|len| device.span(len)),
+            vectors: device.span(dim * vectors),
+            h_slab: pinned.span(q * a * m),
+        });
+        self
     }
 }
 
@@ -911,25 +982,19 @@ impl Tenants<'_> {
 
     /// L_xy's z_c part's densities (the module's "L_xy's z part") into
     /// `into`: the roots' change `dc_r = d_r + Σ_s Θ_sr c_s`, d_r z's CI
-    /// rows taken off every root and Θ its rotating pairs', then the
-    /// transition RDMs as half the difference of [`rdm::rdm12`] at the
-    /// average's weights over `c_r + dc_r` and `c_r − dc_r`, and F^\[x\]
-    /// there as half the difference of `walk`'s [`derivative::Tenants::run`]
-    /// at the two, each over [`fock::build`] at its RDMs, a run of the
-    /// [`Spans`]' `atoms` at a time. Both are exact: the RDMs are quadratic
-    /// in the roots and F^\[x\] affine in the RDMs at a fixed core, so the
-    /// core's part cancels. `point` is the average's, `active` the
-    /// `(e_core, integrals)` [`EriManager::active_space`] gave at its C,
-    /// `sigma` and `sets` the CI's for `walk`'s run, `z` one column in the
-    /// operator's layout on the host, and `(s_x, h_x)` and `m1` as
-    /// [`Self::z_o`]'s. The step folds them into its one explicit pass
-    /// beside root I's densities (`docs/casscf_hessian.md`, "The
-    /// state-averaged Hessian"). Its scopes, under the caller's: each
-    /// sign's `rdms` and `fock`, then its runs' own.
+    /// rows taken off every root and Θ its rotating pairs', then
+    /// [`Self::transition`] at the point's C and the average's weights over
+    /// `c_r + ½ dc_r` less `c_r − ½ dc_r`, which is
+    /// `Σ_r w_r (⟨dc_r|E|c_r⟩ + ⟨c_r|E|dc_r⟩)` and F^\[x\] there. `point` is
+    /// the average's, `active` the `(e_core, integrals)`
+    /// [`EriManager::active_space`] gave at its C, `sigma` and `sets` the
+    /// CI's for `walk`'s run, `z` one column in the operator's layout on the
+    /// host, and `(s_x, h_x)` and `m1` as [`Self::z_o`]'s. The step folds
+    /// them into its one explicit pass beside root I's densities
+    /// (`docs/casscf_hessian.md`, "The state-averaged Hessian").
     ///
     /// # Errors
-    /// The parts' (`Unsupported` for a basis past the derivative kernels,
-    /// before anything is launched), an enqueue's and a read's.
+    /// [`Self::transition`]'s, and the roots' read's.
     ///
     /// # Panics
     /// If the spans were laid out without [`Spans::with_z`]. If the
@@ -964,10 +1029,6 @@ impl Tenants<'_> {
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the CI, the integrals, the point, the active space, z and where the densities go"
     )]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "dc, then each sign's RDMs, Fock and walk"
-    )]
     #[track_caller]
     pub fn z_c(
         &mut self,
@@ -987,46 +1048,32 @@ impl Tenants<'_> {
         into: Transition<'_>,
     ) -> Status {
         let Shape {
-            n,
-            m,
-            nc,
-            a,
             count,
             dim,
             roots: nr,
             theta,
-            atoms,
             ..
         } = self.shape;
-        let (n2, m2, a2, a4, lr) = (n * n, m * m, a * a, a.pow(4), dim * nr);
-        let n_atom = bases.0.natoms() as usize;
-        let Z {
-            roots,
-            rdms,
-            matrices,
-            fock_scratch,
-            rdm_scratch,
-            h_io,
-            h_roots,
-            h_dc,
-            h_rdms,
-            h_fock,
-            h_stacks,
-            ..
-        } = self
+        let lr = dim * nr;
+        let rotations = self.shape.rotations;
+        let zs = self
             .z
             .as_mut()
             .expect("the spans were laid out with Spans::with_z");
+        let (mut plus, mut minus) = zs
+            .h_vectors
+            .take()
+            .expect("the vectors' host ends are home: no earlier call failed");
         {
             let gpu = held.gpu(GPU0);
-            let io = home(h_io, "roots' read");
+            let io = home(&mut zs.h_io, "roots' read");
             let io = turn_read!(gpu.stream().download(io, &point.roots)?)?;
-            h_roots[..lr].copy_from_slice(&io[..lr]);
-            *h_io = Some(io);
+            plus[..lr].copy_from_slice(&io[..lr]);
+            zs.h_io = Some(io);
         }
         // dc_r = d_r − Σ_s c_s (c_s · d_r) + Σ_s Θ_sr c_s.
-        let c = &h_roots[..lr];
-        let dc = &mut h_dc[..lr];
+        let c = &plus[..lr];
+        let dc = &mut minus[..lr];
         dc.copy_from_slice(&z[count..count + lr]);
         for r in 0..nr {
             for s in 0..nr {
@@ -1043,7 +1090,7 @@ impl Tenants<'_> {
         }
         let rotating = (0..nr)
             .flat_map(|low| (low + 1..nr).map(move |high| (low, high)))
-            .zip(self.shape.rotations.pairs(point.weights))
+            .zip(rotations.pairs(point.weights))
             .filter_map(|(pair, rotates)| rotates.then_some(pair));
         for ((low, high), value) in rotating.zip(&z[count + lr..count + lr + theta]) {
             for i in 0..dim {
@@ -1051,23 +1098,202 @@ impl Tenants<'_> {
                 dc[high * dim + i] -= value * c[low * dim + i];
             }
         }
-        for (k, sign) in [1.0, -1.0].into_iter().enumerate() {
+        // c ± ½ dc, whose RDMs' difference is Σ_r w_r {c_r, dc_r}.
+        for (p, m) in plus[..lr].iter_mut().zip(minus[..lr].iter_mut()) {
+            (*p, *m) = (*p + 0.5 * *m, *p - 0.5 * *m);
+        }
+        let done = self.transition(
+            manager,
+            (dims, bases),
+            held,
+            (walk, sigma, sets),
+            (s_x, h_x),
+            m1,
+            point,
+            (point.c, Some(active)),
+            (point.weights, &plus[..lr], &minus[..lr]),
+            into,
+        );
+        if let Some(zs) = self.z.as_mut() {
+            zs.h_vectors = Some((plus, minus));
+        }
+        done
+    }
+
+    /// A transition's densities by exact polarization into `into`: `rdm12`
+    /// at the average `weights` over `plus`, less over `minus`, each `R`
+    /// vectors of the full layout side by side, `R = weights.len()`, and
+    /// F^\[x\] there, the difference of `walk`'s [`derivative::Tenants::run`]
+    /// at the two, each over [`fock::build`] at its RDMs, at the orbitals
+    /// C′ = `orbitals` (`n_ao × n_mo` on gpu0), a run of the [`Spans`]'
+    /// `atoms` at a time. Both are exact: the RDMs are quadratic in the
+    /// vectors and F^\[x\] affine in the RDMs at a fixed core, so the core's
+    /// part cancels. `active` is the `(e_core, integrals)`
+    /// [`EriManager::active_space`] gave at C′, or `None` to form them
+    /// there in [`Spans::with_orbitals`]' tenants. `point` gives h and the
+    /// walk's roots and weights, whose CI stacks the walk writes and this
+    /// drops; its C, Fock matrices, integrals and RDMs are not read.
+    /// `sigma`, `sets`, `(s_x, h_x)` and `m1` are [`Self::z_c`]'s. The
+    /// vectors go up through [`Spans::with_orbitals`]' device span when it
+    /// is laid out, else [`Spans::with_z`]'s roots. Its scopes, under the
+    /// caller's: `active space` when it forms them, then each sign's `rdms`
+    /// and `fock` and its runs' own.
+    ///
+    /// # Errors
+    /// The parts' (`Unsupported` for a basis past the derivative kernels,
+    /// before anything is launched), an enqueue's and a read's.
+    ///
+    /// # Panics
+    /// If the spans were laid out without [`Spans::with_z`], or `active`
+    /// is `None` and without [`Spans::with_orbitals`]. If the manager's
+    /// state is held elsewhere: the caller did not declare the manager's
+    /// lock. If an earlier read through the tenants failed, which took its
+    /// host end with it.
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao) && eq!(self.shape.q, dims.n_aux),
+        "the spans were laid out for this manager"
+    )]
+    #[debug_requires(
+        eq!(point.weights.len(), self.shape.roots)
+            && eq!(point.roots.len(), self.shape.dim * self.shape.roots)
+            && eq!(orbitals.0.len(), dims.n_ao * self.shape.m),
+        "the point is at the spans' roots and C′ n_ao × n_mo"
+    )]
+    #[debug_requires(
+        le!(1, vectors.0.len())
+            && eq!(vectors.1.len(), self.shape.dim * vectors.0.len())
+            && eq!(vectors.2.len(), vectors.1.len())
+            && le!(vectors.1.len(), self.vectors_len()),
+        "plus and minus are a vector a weight, within the spans' vectors"
+    )]
+    #[debug_requires(
+        eq!(s_x.len(), 3 * bases.0.natoms() as usize * dims.n_ao * dims.n_ao)
+            && eq!(h_x.len(), s_x.len()),
+        "S^x and h^x are every coordinate's AO blocks"
+    )]
+    #[debug_requires(
+        eq!(into.gamma.len(), self.shape.a * self.shape.a)
+            && eq!(into.gamma2.len(), self.shape.a.pow(4))
+            && eq!(
+                into.fock.len(),
+                3 * bases.0.natoms() as usize * self.shape.m * self.shape.m
+            ),
+        "γ_T is n_act², Γ_T n_act⁴ and F^[x]_T 3 n_atom n_mo²"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's passes, the walk and the CI, the integrals, the point, the orbitals, the vectors and where the densities go"
+    )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the active space, then each sign's RDMs, Fock and walk"
+    )]
+    #[track_caller]
+    pub fn transition(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (walk, sigma, sets): (
+            &mut derivative::Tenants<'_>,
+            &mut Sigma<'_>,
+            (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        ),
+        (s_x, h_x): (&[f64], &[f64]),
+        m1: Part<'_, f64>,
+        point: &Point<'_>,
+        orbitals: (Part<'_, f64>, Option<(f64, &ActiveSpaceInto<'_>)>),
+        vectors: (&[f64], &[f64], &[f64]),
+        into: Transition<'_>,
+    ) -> Status {
+        let Shape {
+            n,
+            m,
+            nc,
+            a,
+            count,
+            dim,
+            roots: nr,
+            atoms,
+            ..
+        } = self.shape;
+        let (n2, m2, a2, a4, lr) = (n * n, m * m, a * a, a.pow(4), dim * nr);
+        let n_atom = bases.0.natoms() as usize;
+        let (c, given) = orbitals;
+        let (weights, plus, minus) = vectors;
+        let len = plus.len();
+        let Tenants {
+            z, orbitals: at, ..
+        } = self;
+        let Z {
+            roots,
+            rdms,
+            matrices,
+            fock_scratch,
+            rdm_scratch,
+            h_io,
+            h_rdms,
+            h_fock,
+            h_stacks,
+            ..
+        } = z
+            .as_mut()
+            .expect("the spans were laid out with Spans::with_z");
+        let (vectors, mut formed) = match at.as_mut() {
+            Some(o) => {
+                let [h_eff, eri, ppaa, papa] = &mut o.integrals;
+                let into = ActiveSpaceInto {
+                    h_eff: part_mut(h_eff, 0, a2),
+                    eri: part_mut(eri, 0, a4),
+                    ppaa: part_mut(ppaa, 0, m2 * a2),
+                    papa: part_mut(papa, 0, m2 * a2),
+                };
+                (&mut o.vectors, Some((&mut o.work, &mut o.h_slab[..], into)))
+            }
+            None => (roots, None),
+        };
+        let formed_core;
+        let active: (f64, &ActiveSpaceInto<'_>) = match (given, formed.as_mut()) {
+            (Some(active), _) => active,
+            (None, Some((work, slab, into))) => {
+                let _stage = scope!("active space");
+                formed_core = manager.active_space(
+                    dims,
+                    bases.0,
+                    held,
+                    (point.h, c, m),
+                    (nc, a),
+                    0.0,
+                    (work, slab),
+                    into,
+                )?;
+                (formed_core, &*into)
+            }
+            (None, None) => panic!("the spans were laid out with Spans::with_orbitals"),
+        };
+        for (k, from) in [plus, minus].into_iter().enumerate() {
             {
                 let _stage = scope!("rdms");
                 let gpu = held.gpu(GPU0);
                 let mut io = home(h_io, "uploads'");
-                for ((to, x), d) in io[..lr].iter_mut().zip(c).zip(dc.iter()) {
-                    *to = x + sign * d;
+                let mut start = 0;
+                while start < len {
+                    let piece = io.len().min(len - start);
+                    io[..piece].copy_from_slice(&from[start..start + piece]);
+                    io = turn_read!(
+                        gpu.stream()
+                            .upload(&mut part_mut(vectors, start, piece), io)?
+                    )?;
+                    start += piece;
                 }
-                let io = turn_read!(gpu.stream().upload(&mut part_mut(roots, 0, lr), io)?)?;
                 {
                     let (mut g1, mut g2) = split_at_mut(rdms, a2);
                     rdm::rdm12(
                         gpu,
                         sets,
                         CiLayout::Full,
-                        point.weights,
-                        &part(&*roots, 0, lr),
+                        weights,
+                        &part(&*vectors, 0, len),
                         &mut g1,
                         &mut part_mut(&mut g2, 0, a4),
                         rdm_scratch,
@@ -1090,7 +1316,7 @@ impl Tenants<'_> {
                 manager,
                 (dims, bases.0),
                 held,
-                (point.h, point.c, m),
+                (point.h, c, m),
                 (nc, a),
                 active,
                 (part(&*rdms, 0, a2), part(&*rdms, a2, a4)),
@@ -1100,12 +1326,15 @@ impl Tenants<'_> {
             *h_io = Some(io);
             drop(stage);
             let at = Point {
-                c: point.c,
+                c,
                 h: point.h,
                 fock: &fock_at,
-                integrals: point.integrals,
+                integrals: (
+                    part(&active.1.ppaa, 0, m2 * a2),
+                    part(&active.1.papa, 0, m2 * a2),
+                ),
                 rdms: (part(&*rdms, 0, a2), part(&*rdms, a2, a4)),
-                roots: part(&*roots, 0, lr),
+                roots: part(&point.roots, 0, lr),
                 weights: point.weights,
             };
             let target: &mut [f64] = if k == 0 {
@@ -1148,7 +1377,7 @@ impl Tenants<'_> {
             }
         }
         for (f, minus) in into.fock.iter_mut().zip(h_fock.iter()) {
-            *f = 0.5 * (*f - minus);
+            *f -= minus;
         }
         let (plus, minus) = h_rdms[..2 * (a2 + a4)].split_at(a2 + a4);
         for (i, to) in into
@@ -1157,9 +1386,20 @@ impl Tenants<'_> {
             .chain(into.gamma2.iter_mut())
             .enumerate()
         {
-            *to = 0.5 * (plus[i] - minus[i]);
+            *to = plus[i] - minus[i];
         }
         Ok(())
+    }
+
+    /// The doubles [`Self::transition`]'s vectors may take a sign:
+    /// [`Spans::with_orbitals`]' when laid out, else [`Spans::with_z`]'s
+    /// roots, else none.
+    fn vectors_len(&self) -> usize {
+        match (&self.orbitals, &self.z) {
+            (Some(o), _) => o.vectors.len(),
+            (None, Some(z)) => z.roots.len(),
+            (None, None) => 0,
+        }
     }
 }
 
