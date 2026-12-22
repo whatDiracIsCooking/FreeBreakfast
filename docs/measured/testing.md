@@ -4,7 +4,7 @@ The measurements [`testing.md`](../testing.md)'s gates, budgets and the
 steps' test rule rest on, append-only and not spec
 ([`documentation.md`](../documentation.md), "What a comment and a page
 hold"). Each entry is as the page carried it on 2026-12-22 at 384cd1c9,
-its card named in it.
+its card named in it; from "The nightly's timeouts" on, at ef5122343.
 
 ## The method binaries' budget
 
@@ -150,3 +150,227 @@ in all 31 that touched it, as "Gates" says; the PR bodies that blamed a
 `docs/` edit for selecting every crate that links (#3538, #3542, #3578,
 #3580) selected `fb-steps` or `fb-mcscf` and `fb-steps` by their crate
 edits. Every one of the 31 that ran tier 4 selected `fb-steps`.
+
+## The nightly's timeouts
+
+pytest-timeout's 1,200 s a case: the slowest case that is no generator
+rerun was `test_emit_defaults.py`'s 511 s, the night of 2026-12-09.
+
+`--no-fail-fast` (#4317): on 2026-12-16 one `fb-mcscf` failure left
+`fb-mp2` to `fb-steps` unrun, 1,295 cases counted of about 2,250.
+
+A test binary's two-hour deadline: the slowest binary of the last finished
+night was `fb-steps`' `stability_device`, 1,356 s on 2026-12-09.
+
+## The generator reruns
+
+Unbounded, the reruns held the nights from 2026-12-10 for ten hours and
+more (#3900). One rerun, the Hessian part's first case, takes 15 s at
+eight threads; unbounded alone it did not finish in 300 s, and eight
+unbounded at once did not finish in 340 s.
+
+`test_casscf_hessian_reference.py`'s arrays once missed 1e-8 of each one's
+own largest at four threads (1.3e-8) and met it at eight (9.8e-9), before
+each was held at 1e-8 of its root's Hessian's largest (#3907).
+
+A rerun, its three OpenBLAS pools at eight threads: 1,450% CPU measured.
+
+A case that runs PySCF in its worker, before the pools were set to one
+there, took every core a pool (70 threads on the box's 24 cores): on the
+night of 2026-12-13 `test_rasci_reference.py`'s FCI cases took 107 to 167
+s against under a second alone, and the CASSCF gradient's rerun, beside
+them, missed its 480 s, 186 s alone (#3910); under a by-hand `-n 8`,
+beside each other, 112 to 173 s (#3916).
+
+The reruns' times (#3900), one after the other through the runner at four
+threads a pool (this box, 2026-12-13, load 4 to 17 beside other sessions,
+`-p no:xdist`), and the timeouts set from them and from each generator's
+own time alone at eight threads where it was longer (the CASSCF Hessian's
+237 s, the gradient's two generators' 155 s, the dynamically weighted
+Hessian's 580 s, the frozen core's 135 s and the RASSCF guard's 338 s,
+that one on a box at load 30):
+
+| Test module | Generator (its part) | Seconds |
+|---|---|---|
+| `test_dw_casscf_derivative_reference.py` | `dw_casscf_derivative_reference.py` | 881 |
+| `test_dw_casscf_hessian_reference.py` | `dw_casscf_hessian_reference.py` | 513 |
+| `test_casscf_dipole_derivative_reference.py` | `casscf_dipole_derivative_reference.py`, three cases | 472 |
+| `test_casscf_hessian_reference.py` | `casscf_stretched_reference.py`, `--part hessian --part directional` | 225 |
+| `test_casscf_gradient_reference.py` | `casscf_gradient_reference.py`, then `casscf_stretched_reference.py --part gradient` | 138 |
+| `test_casscf_nac_reference.py` | `casscf_nac_reference.py` | 123 |
+| `test_nevpt2_gradient_reference.py` | `nevpt2_gradient_reference.py`, the frozen core | 59 |
+| `test_rasscf_reference.py` | `rasscf_reference.py --check-guard` | 38 |
+| `test_dw_rasscf_reference.py` | `dw_rasscf_reference.py --check-guard` | 354 (2026-12-22, its own run at two threads, not in the sum) |
+| `test_nevpt2_reference.py`, two cases | `nevpt2_reference.py --only`, one case each | 13, 17 |
+| `test_qd_nevpt2_reference.py`, two cases | `qd_nevpt2_reference.py --only`, one case each | 15, 15 |
+| `test_casscf_dipole_relaxed_reference.py` | `casscf_dipole_derivative_reference.py --relaxed` | 9 |
+| `test_sa_terms_one_root_reference.py` | `casscf_hessian_prototype.py --z-terms` | 5 |
+
+Together 2,524 s at four threads a pool, 42 minutes, at 5.6 cores on
+average (233 CPU-minutes).
+
+## The mutant rounds
+
+**The first round** (2026-12-03, this box, eight threads), every link-free
+crate with a mutant, 6,456 mutants: six at a9907081 (#2298), 1,752 in 43
+minutes, and `fb-stamps` and `fb-integrals-host` at afa863c5 (#2430),
+4,704 in 2 hours 37 minutes:
+
+| Crate | Mutants | Caught | Missed | Timeout | Unviable | Kill rate | Wall |
+|---|---|---|---|---|---|---|---|
+| `fb-kernel-abi` | 17 | 8 | 1 | 0 | 8 | 0.889 | 8 s |
+| `fb-tools-stamps` | 49 | 39 | 3 | 0 | 7 | 0.929 | 37 s |
+| `fb-core` | 241 | 147 | 35 | 1 | 58 | 0.803 | 2 min |
+| `fb-io` | 348 | 289 | 33 | 9 | 17 | 0.873 | 8.5 min |
+| `fb-basis` | 548 | 492 | 27 | 0 | 29 | 0.948 | 5.5 min |
+| `fb-doc-check` | 549 | 398 | 104 | 36 | 11 | 0.740 | 26 min |
+| `fb-stamps` | 1,739 | 1,615 | 77 | 0 | 47 | 0.954 | 25 min |
+| `fb-integrals-host` | 2,965 | 2,862 | 83 | 0 | 20 | 0.972 | 2 h 12 min |
+
+`fb-device-check` has none. The whole round is some three hours and twenty
+minutes of eight threads, 0.6 to 2.8 s a mutant, so it fits the weekly
+beside memcheck.
+
+**The prune and its second round** (#2309, this box, eight threads): a
+fresh round of the six crates that had changed since, at f62906e4 (the
+`fb-stamps` and `fb-integrals-host` rounds at afa863c5 standing, their
+sources unchanged), read by `testing.md`'s "Redundancy". The round again over the
+pruned tree, every crate, caught every mutant it caught before, and the
+prune then met the coverage floors: an inline `#[cfg(test)]` module's
+lines count toward its crate's coverage (`testing.md`'s "Coverage"), so deleting
+a covered unit test lowers the crate's percentage though no line of its
+code is lost. `fb-basis` and `fb-core` fell under their floors that way
+and kept their tests (pruned since, once their unit tests were moved
+into files and their floors measured over code alone: `fb-core`'s 2 by
+#2470, `fb-basis`'s 16 by #4472), `fb-doc-check` and `fb-stamps` each lost a line
+only a deleted case reached and kept those cases (`fb-stamps` one more, its
+floor), so 32 tests and 6 debug
+contracts went:
+
+| Crate | Tests before | Tests the round ran | Tests kept | Kill rate before | Kill rate after |
+|---|---|---|---|---|---|
+| `fb-kernel-abi` | 14 | 12 | 12 | 0.889 | 0.889 |
+| `fb-tools-stamps` | 11 | 11 | 11 | 1.000 | 1.000 |
+| `fb-core` | 42 | 40 | 42 | 0.837 | 0.837 |
+| `fb-io` | 71 | 62 | 62 | 0.885 | 0.885 |
+| `fb-basis` | 66 | 49 | 65 | 0.948 | 0.948 |
+| `fb-doc-check` | 146 | 144 | 146 | 0.740 | 0.740 |
+| `fb-stamps` | 44 | 29 | 32 | 0.954 | 0.954 |
+| `fb-integrals-host` | 70 | 63 | 63 | 0.972 | 0.972 |
+
+The tests counted are the round's, doc-tests included; a test kept that
+the round did not run can only add kills. The round over
+`fb-integrals-host` first found 0.971: `l_max`'s two constant mutants had
+been killed only by the Boys-order trip case the prune deleted, so an
+ordinary case of `l_max` replaced it, and `shells.rs` alone, mutated
+again, caught all 248 it caught before.
+
+## Coverage
+
+The slow cases counted (#4451): at 08839468f on this box's RTX 3080, four
+build jobs, tier 4 ran 1553 cases in 4521 s (375 s fast-only the night
+before) and tiers 1 to 3 536 in 172 s, the total 97.5 % against 94.8 %, an
+hour more of the night.
+
+A child that aborts counts (#4471): at fc220d380 in this box's container
+(`--crate fb-basis`, tiers 1 to 3 alone, no card), fb-basis went from 1270
+to 1298 of 1359 lines (93.5 % to 95.5 %): the 28 lines of its
+`check_or_abort` branches its children reach.
+
+The floors: the first are a run at f77766e9 (#2301, the same card),
+which is the baseline below rounded down in every row but `fb-diis`'s:
+#2409's EDIIS at ROHF took it from 62/65 to 85/97, 87.6 %. Every floor
+was set again from the run at c74f57d6 (#2862), the first to count each
+line once with the lines' exclusions left out; none fell.
+
+**The baseline** (#2295, at 75a14e14 with the run's tooling of the time,
+llvm-cov's own counts with no line left out, 2026-12-03, this box's RTX
+3080, eight build jobs): tiers 1 to 3 passed 424 cases in 43 s, tier 4 386
+in 193 s, and 13 tier-5 cases did not run (one device visible).
+`fb-device-check`'s library target is empty (its checks are its tests), so
+it has no line to count.
+
+| Crate | Covered | Lines | Line coverage |
+|---|---|---|---|
+| `fb-basis` | 1232 | 1268 | 97.2 % |
+| `fb-core` | 512 | 547 | 93.6 % |
+| `fb-core-gpu` | 2632 | 2941 | 89.5 % |
+| `fb-device-check` | 0 | 0 | - |
+| `fb-diis` | 62 | 65 | 95.4 % |
+| `fb-doc-check` | 989 | 1014 | 97.5 % |
+| `fb-integrals` | 5152 | 5272 | 97.7 % |
+| `fb-integrals-host` | 2558 | 2572 | 99.5 % |
+| `fb-integrals-sys` | 387 | 396 | 97.7 % |
+| `fb-io` | 658 | 692 | 95.1 % |
+| `fb-kernel-abi` | 170 | 174 | 97.7 % |
+| `fb-localization-sys` | 53 | 56 | 94.6 % |
+| `fb-recipes-sys` | 5 | 5 | 100.0 % |
+| `fb-stamps` | 1602 | 1643 | 97.5 % |
+| `fb-steps` | 6201 | 6429 | 96.5 % |
+| `fb-tools-stamps` | 320 | 337 | 95.0 % |
+| **total** | 22,533 | 23,411 | **96.2 %** |
+
+## The weekly's legs
+
+Memcheck's `--force-synchronization-limit 1024` (#3943, the 3080,
+2026-12-16): unbounded, `fb-mcscf`'s
+`nevpt2_qd_hessian_product_device::the_qd_product_is_symmetric_and_its_weight_slot_the_difference`
+grew the tool's device memory from 0.7 to 4.6 GiB and its host memory to
+10 GiB in its 139 s alone, against 0.5 GiB for the case without the tool;
+run 184th in its binary, beside the 3 GiB the cases before it had left, it
+took the card past 9 GiB and memcheck tracked none of the binary's
+launches from then on (38,820 internal errors in that case's first
+minute). With a sync forced every 1024 launches the case holds 0.6 GiB of
+device memory and 0.6 GiB of host memory throughout, in 110 s, and the
+whole binary's 298 cases ran in 1,429 s, at most 2.3 GiB on the device and
+0.9 GiB on the host, with no internal error. 64 measured the same.
+
+The Miri leg's budget cases, timed case by case (2026-12-03): 30 of the
+budget's cases run and four are ignored under Miri: three over 60 s
+interpreted, and one that forgets a tenant on purpose. The whole leg then
+took 905 s (290 cases run, 94 ignored, no finding).
+
+Memcheck over tier 4: on the 3080 (2026-12-03), before `fb-steps` was
+timed, the wrapped crates' test binaries took 130 s for `fb-core-gpu` and
+the three binding crates and about 8 minutes for `fb-integrals`' 26 cases,
+40 to 90 s for each device case that reaches a new kernel family, and
+`fb-steps` was left out on an estimate of an hour or more. Timed (#2405,
+the 3080, 2026-12-03, one binary a process under the leg's flags and
+`FREE_BREAKFAST_FAST_TESTS`, each capped at 10 minutes), its 54 test
+binaries took 1,092 s together, none near the cap and none with a memcheck
+error: `df_hessian_device` 244 s, `hessian_device` 145 s,
+`gradient_device` 90 s, `chain_device` 88 s, `jk_derivative_device` 84 s,
+`examples` (the 24 example calculations) 76 s, `hessian_files_device` 61
+s, `df_gradient_device` 42 s, `conventional_device` 40 s, and the other 45
+under 30 s each, 18 of them host-only and under 6 s. So the crate is
+wrapped whole, and `MEMCHECK_LEFT_OUT` and `MEMCHECK_SKIPS` are empty. The
+whole leg, its self-check, every tier-4 crate's test binaries and
+doc-tests and the listing of what it did not wrap, ran in 1,749 s, 29
+minutes on the card (446 cases, 0 errors; 13 cases unwrapped, all
+`tier5_`).
+
+The week, as the page summed it: memcheck's 29 minutes beside the ASan
+leg's five, the property leg's two, the Miri leg's eight (#3922) and the
+mutant round's three hours and twenty, about four hours.
+
+ASan over tier 4: on the 3080 (2026-12-03) the leg ran every tier-4 crate,
+`fb-steps` included, in about 300 s (402 cases, the slow ones returning at
+once; 290 s and 301 s in two runs), after its two self-checks;
+`fb-core-gpu`'s 98 cases took 17 s.
+
+Miri, until #3922: the leg ran every link-free crate but
+`fb-tools-stamps`, each case over 60 s interpreted ignored under Miri by
+hand (#2449, 764 s on 2026-12-03); the first timer week (2026-12-13)
+showed why a hand-kept ignore cannot hold it: a scan of the tree's sources
+added to `fb-doc-check` without the mark, `copied_helpers`'
+`a_helper_is_written_once`, ran from 15:34 until the leg's deadline killed
+it 81 minutes later, and the crates after it never ran.
+
+Miri since #3922: timed in the container (2026-12-13, beside the weekly's
+mutant round, `-j 6`), the leg's commands one by one: the self-check 11 s;
+`fb-core`'s test binaries 279 s, 264 s of it `pack_properties`' six cases
+at `PROPTEST_CASES=16`, every other binary under 5 s; the budget's unit
+cases 48 s (30 run, 5 ignored) and `budget_properties` 84 s; 422 s in all.
+The whole leg by `weekly_miri`, its listings included, then took 453 s (63
+cases run, 12 ignored under Miri or for want of a card, 691 not run and
+listed, no finding), so its deadline is 30 minutes, four times that.

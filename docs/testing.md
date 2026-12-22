@@ -891,12 +891,12 @@ three for the HIP leg over the weekend.
    `FREE_BREAKFAST_FAST_TESTS`. Its PySCF generator reruns take turns,
    each bounded and timed ("The generator reruns", below). A hung case
    fails the night by name, never eats it (#3900):
-   - **Each case has a timeout of its own**, `pyproject.toml`'s
-     `timeout`, pytest-timeout's: 1,200 s, about twice the slowest case
-     that is no generator rerun (`test_emit_defaults.py`'s 511 s, the
-     night of 2026-12-09). A case past it fails as any case does, in
-     the JUnit report and the record, and is named on the summary line
-     (`pytest-timeout=`) and in the issue.
+   - **Each case has a timeout of its own**, `pyproject.toml`'s `timeout`,
+     pytest-timeout's: 1,200 s, about twice the slowest case that is no
+     generator rerun ([a record](measured/testing.md), "The nightly's
+     timeouts"). A case past it fails as any case does, in the JUnit report
+     and the record, and is named on the summary line (`pytest-timeout=`)
+     and in the issue.
    - **Each case's started and finished line** goes to the log as it
      happens, `pytest: started <node id>` and `pytest: finished <outcome>
      <seconds>s <node id>` (`devtools/pytest_plugins/case_lines.py`), so
@@ -912,33 +912,30 @@ three for the HIP leg over the weekend.
      (`pytest-unfinished=`), in the issue, and in the record as a
      `fail` case, the record's pytest cases read from the lines when
      pytest wrote no report.
-4. **Run the cargo half** (#1459), `link-free`'s tiers 1 to 3 and then
-   `pr --all`'s tier 4, but with no `FREE_BREAKFAST_FAST_TESTS`, so the slow cases run
-   ("Slow cases", below): tiers 1 to 3, then every crate's
-   tier 4 (its tests on the night's preset's
-   card, under its lock; a held card is waited for, never shared).
-   Each `cargo test` runs `--no-fail-fast`: a failing binary leaves every
-   later binary and every later crate run, so one failure hides no other
-   case (#4317; on 2026-12-16 one `fb-mcscf` failure left `fb-mp2` to
-   `fb-steps` unrun, 1,295 cases counted of about 2,250). Its counts, per
-   test binary, per crate (tier 4's, a crate with no binary started named
-   `NOT RUN`) and in total, go to the log beside a
-   `slow cases run` line for each `cargo test`; its totals and the count of
-   tier-4 cases that did not run go onto the summary line, those cases each
-   named with its reason just above it; and every case either `cargo test`
-   reported goes into the record (see "Metrics"), timed, with the run's
-   peak RSS and each card's peak memory. Its failure fails the
-   night. **Each test binary has a deadline**, two hours, about five
-   times the slowest binary of the last finished night (`fb-steps`'
-   `stability_device`, 1,356 s on 2026-12-09), kept by
+4. **Run the cargo half** (#1459), `link-free`'s tiers 1 to 3 and then `pr
+   --all`'s tier 4, but with no `FREE_BREAKFAST_FAST_TESTS`, so the slow
+   cases run ("Slow cases", below): tiers 1 to 3, then every crate's tier 4
+   (its tests on the night's preset's card, under its lock; a held card is
+   waited for, never shared). Each `cargo test` runs `--no-fail-fast`: a
+   failing binary leaves every later binary and every later crate run, so
+   one failure hides no other case (#4317; [a record](measured/testing.md),
+   "The nightly's timeouts"). Its counts, per test binary, per crate (tier
+   4's, a crate with no binary started named `NOT RUN`) and in total, go to
+   the log beside a `slow cases run` line for each `cargo test`; its totals
+   and the count of tier-4 cases that did not run go onto the summary line,
+   those cases each named with its reason just above it; and every case
+   either `cargo test` reported goes into the record (see "Metrics"), timed,
+   with the run's peak RSS and each card's peak memory. Its failure fails
+   the night. **Each test binary has a deadline**, two hours, about five
+   times the slowest binary of a finished night
+   ([a record](measured/testing.md), "The nightly's timeouts"), kept by
    `devtools/case_runner.py`, which runs each (#3900): libtest prints a
    case's line when it ends, so a hung binary says nothing. Past it the
-   binary's process group is killed and the runner names each case
-   still running (with one test thread, the case whose line has no
-   outcome yet; with more, every case the binary lists that did not
-   end), each as a libtest failure, so a `fail` case of the record,
-   and named on the summary line (`cargo-unfinished=<binary>::<case>`)
-   and in the issue.
+   binary's process group is killed and the runner names each case still
+   running (with one test thread, the case whose line has no outcome yet;
+   with more, every case the binary lists that did not end), each as a
+   libtest failure, so a `fail` case of the record, and named on the summary
+   line (`cargo-unfinished=<binary>::<case>`) and in the issue.
 5. **Compile the other backend**, `devtools/cross-backend-check.sh` with
    `CROSS_CHECK_BACKEND` the backend the night's card is not (HIP on the
    CUDA night), whatever the cargo half's result: the kernel libraries
@@ -1060,17 +1057,14 @@ CUDA leg's steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
 
 ### The generator reruns
 
-A PySCF reference's test reruns its generator and holds the fresh file
-to the committed one (the casscf, NEVPT2, RASSCF and dipole references
-under `mcscf/gpu/tests/data/`). Their home is the nightly: the PySCF
-cases' home is the box's virtualenv ("Gates"), and each costs seconds to
-minutes alone. They stop the night only when they run unbounded, which
-is what held the nights from 2026-12-10 for ten hours and more (#3900):
-a generator's small matrices with every core's BLAS and OpenMP threads,
-several of them at once under pytest's eight workers. One rerun, the
-Hessian part's first case, takes 15 s at eight threads; unbounded alone
-it did not finish in 300 s, and eight unbounded at once did not finish
-in 340 s.
+A PySCF reference's test reruns its generator and holds the fresh file to
+the committed one (the casscf, NEVPT2, RASSCF and dipole references under
+`mcscf/gpu/tests/data/`). Their home is the nightly: the PySCF cases' home
+is the box's virtualenv ("Gates"), and each costs seconds to minutes alone.
+They stop the night only when they run unbounded, which is what held the
+nights (#3900; [a record](measured/testing.md), "The generator reruns"): a
+generator's small matrices with every core's BLAS and OpenMP threads,
+several of them at once under pytest's eight workers.
 
 So each runs through `tests/pytest/rerun.py`, and none moves to the
 weekly run or to a hand check:
@@ -1079,23 +1073,22 @@ weekly run or to a hand check:
   the temporary directory, whatever the worker count.
 - **Eight threads a pool**, `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and
   `MKL_NUM_THREADS` alike: the generators' own (each module docstring's
-  command), at which the committed files were written, and the count
-  the times below are budgeted at. A rerun at another count agrees to
-  threaded rounding only, which each test's bar covers by its analysis,
-  not by the count: `test_casscf_hessian_reference.py`'s arrays once
-  missed 1e-8 of each one's own largest at four threads (1.3e-8) and met
-  it at eight (9.8e-9), and now each is held at 1e-8 of its root's
-  Hessian's largest, its difference `relaxed_fd` through the Hessian,
-  the bar its comment derives, met at one, four and eight (#3907). A
-  generator carries up to three OpenBLAS copies (numpy's, scipy's and
-  PySCF's), each its own pool, so a rerun keeps up to about fifteen
-  cores busy (1,450% CPU measured).
+  command), at which the committed files were written, and the count the
+  timeouts below are set at. A rerun at another count agrees to threaded
+  rounding only, which each test's bar covers by its analysis, not by the
+  count: `test_casscf_hessian_reference.py`'s arrays are each held at 1e-8
+  of its root's Hessian's largest, its difference `relaxed_fd` through the
+  Hessian, the bar its comment derives, met at one, four and eight (#3907).
+  A generator carries up to three OpenBLAS copies (numpy's, scipy's and
+  PySCF's), each its own pool, so a rerun keeps up to about fifteen cores
+  busy ([a record](measured/testing.md), "The generator reruns").
 - **A timeout of its own**, about three times the longer of its times
-  below; past it the child is killed and the case fails, naming the
-  command. The wait for the lock is not counted, nor in the case's own
-  timeout (step 3, above): the runner stops that clock while it waits,
-  and once it has the lock gives it at least the child's timeout and two
-  minutes, so the child's is the one that fires.
+  ([a record](measured/testing.md), "The generator reruns"); past it the
+  child is killed and the case fails, naming the command. The wait for the
+  lock is not counted, nor in the case's own timeout (step 3, above): the
+  runner stops that clock while it waits, and once it has the lock gives it
+  at least the child's timeout and two minutes, so the child's is the one
+  that fires.
 - **One thread a pool in the workers.** Every pytest process runs with
   each of the runner's pools at one, however it is launched (CI's job,
   the nightly, a by-hand `-n 8`, no xdist): `pyproject.toml`'s addopts
@@ -1105,41 +1098,32 @@ weekly run or to a hand check:
   plugin beside the one config, not a conftest under `tests/pytest/`,
   which stays config-free. A case that runs PySCF in its worker rather
   than in a rerun, as `test_rasci_reference.py`'s FCI cases do,
-  otherwise takes every core a pool (70 threads on the box's 24 cores),
-  and beside a rerun the two oversubscribe each other: on the night of
-  2026-12-13 those cases took 107 to 167 s against under a second alone,
-  and the CASSCF gradient's rerun, beside them, missed its 480 s, 186 s
-  alone (#3910); under a by-hand `-n 8`, beside each other, 112 to
-  173 s (#3916). The workers
+  otherwise takes every core a pool,
+  and beside a rerun the two oversubscribe each other (#3910, #3916;
+  [a record](measured/testing.md), "The generator reruns"). The workers
   are the suite's parallelism: eight at one core and the one rerun's
   fifteen fit the box.
 
-The reruns' times, one after the other through the runner at four
-threads a pool (this box, 2026-12-13, load 4 to 17 beside other
-sessions, `-p no:xdist`), and the timeouts set from them and from each
-generator's own time alone at eight threads where it was longer (the
-CASSCF Hessian's 237 s, the gradient's two generators' 155 s, the
-dynamically weighted Hessian's 580 s, the frozen core's 135 s and the
-RASSCF guard's 338 s, that one on a box at load 30):
+Each rerun's timeout, set from its times ([a record](measured/testing.md),
+"The generator reruns"), a timeout under a minute a minute:
 
-| Test module | Generator (its part) | Seconds | Timeout |
-|---|---|---|---|
-| `test_dw_casscf_derivative_reference.py` | `dw_casscf_derivative_reference.py` | 881 | 2,700 |
-| `test_dw_casscf_hessian_reference.py` | `dw_casscf_hessian_reference.py` | 513 | 1,800 |
-| `test_casscf_dipole_derivative_reference.py` | `casscf_dipole_derivative_reference.py`, three cases | 472 | 1,500 |
-| `test_casscf_hessian_reference.py` | `casscf_stretched_reference.py`, `--part hessian --part directional` | 225 | 750 |
-| `test_casscf_gradient_reference.py` | `casscf_gradient_reference.py`, then `casscf_stretched_reference.py --part gradient` | 138 | 480 |
-| `test_casscf_nac_reference.py` | `casscf_nac_reference.py` | 123 | 400 |
-| `test_nevpt2_gradient_reference.py` | `nevpt2_gradient_reference.py`, the frozen core | 59 | 420 |
-| `test_rasscf_reference.py` | `rasscf_reference.py --check-guard` | 38 | 1,050 |
-| `test_dw_rasscf_reference.py` | `dw_rasscf_reference.py --check-guard` | 354 (2026-12-22, its own run at two threads, not in the sum) | 1,200 |
-| `test_nevpt2_reference.py`, two cases | `nevpt2_reference.py --only`, one case each | 13, 17 | 60 each |
-| `test_qd_nevpt2_reference.py`, two cases | `qd_nevpt2_reference.py --only`, one case each | 15, 15 | 60 each |
-| `test_casscf_dipole_relaxed_reference.py` | `casscf_dipole_derivative_reference.py --relaxed` | 9 | 60 |
-| `test_sa_terms_one_root_reference.py` | `casscf_hessian_prototype.py --z-terms` | 5 | 60 |
+| Test module | Generator (its part) | Timeout |
+|---|---|---|
+| `test_dw_casscf_derivative_reference.py` | `dw_casscf_derivative_reference.py` | 2,700 |
+| `test_dw_casscf_hessian_reference.py` | `dw_casscf_hessian_reference.py` | 1,800 |
+| `test_casscf_dipole_derivative_reference.py` | `casscf_dipole_derivative_reference.py`, three cases | 1,500 |
+| `test_casscf_hessian_reference.py` | `casscf_stretched_reference.py`, `--part hessian --part directional` | 750 |
+| `test_casscf_gradient_reference.py` | `casscf_gradient_reference.py`, then `casscf_stretched_reference.py --part gradient` | 480 |
+| `test_casscf_nac_reference.py` | `casscf_nac_reference.py` | 400 |
+| `test_nevpt2_gradient_reference.py` | `nevpt2_gradient_reference.py`, the frozen core | 420 |
+| `test_rasscf_reference.py` | `rasscf_reference.py --check-guard` | 1,050 |
+| `test_dw_rasscf_reference.py` | `dw_rasscf_reference.py --check-guard` | 1,200 |
+| `test_nevpt2_reference.py`, two cases | `nevpt2_reference.py --only`, one case each | 60 each |
+| `test_qd_nevpt2_reference.py`, two cases | `qd_nevpt2_reference.py --only`, one case each | 60 each |
+| `test_casscf_dipole_relaxed_reference.py` | `casscf_dipole_derivative_reference.py --relaxed` | 60 |
+| `test_sa_terms_one_root_reference.py` | `casscf_hessian_prototype.py --z-terms` | 60 |
 
-Together 2,524 s at four threads a pool, 42 minutes, at 5.6 cores on
-average (233 CPU-minutes); a timeout under a minute is a minute. All but the four NEVPT2 and
+All but the four NEVPT2 and
 QD-NEVPT2 cases are `slow`, and all need the `tools` group, so CI skips
 every one.
 
@@ -1955,60 +1939,10 @@ From a record: a surviving mutant is a `missed` row; a test is redundant
 when the set of rows whose `killed_by` holds it is a subset of another
 test's; a contract is trivial when no row names it.
 
-**The first round** (2026-12-03, this box, eight threads), every
-link-free crate with a mutant, 6,456 mutants: six at a9907081 (#2298),
-1,752 in 43 minutes, and `fb-stamps` and `fb-integrals-host` at afa863c5
-(#2430), 4,704 in 2 hours 37 minutes:
+A whole round is some three hours and twenty minutes of eight threads, so it
+fits the weekly beside memcheck ([a record](measured/testing.md), "The
+mutant rounds"). The round's per-crate wall time is on the weekly's log.
 
-| Crate | Mutants | Caught | Missed | Timeout | Unviable | Kill rate | Wall |
-|---|---|---|---|---|---|---|---|
-| `fb-kernel-abi` | 17 | 8 | 1 | 0 | 8 | 0.889 | 8 s |
-| `fb-tools-stamps` | 49 | 39 | 3 | 0 | 7 | 0.929 | 37 s |
-| `fb-core` | 241 | 147 | 35 | 1 | 58 | 0.803 | 2 min |
-| `fb-io` | 348 | 289 | 33 | 9 | 17 | 0.873 | 8.5 min |
-| `fb-basis` | 548 | 492 | 27 | 0 | 29 | 0.948 | 5.5 min |
-| `fb-doc-check` | 549 | 398 | 104 | 36 | 11 | 0.740 | 26 min |
-| `fb-stamps` | 1,739 | 1,615 | 77 | 0 | 47 | 0.954 | 25 min |
-| `fb-integrals-host` | 2,965 | 2,862 | 83 | 0 | 20 | 0.972 | 2 h 12 min |
-
-`fb-device-check` has none. The whole round is some three hours and
-twenty minutes of eight threads, 0.6 to 2.8 s a mutant, so it fits the
-weekly beside memcheck. The round's per-crate wall time is on the
-weekly's log.
-
-**The prune and its second round** (#2309, this box, eight threads): a
-fresh round of the six crates that had changed since, at f62906e4 (the
-`fb-stamps` and `fb-integrals-host` rounds at afa863c5 standing, their
-sources unchanged), read by "Redundancy" above. The round again over the
-pruned tree, every crate, caught every mutant it caught before, and the
-prune then met the coverage floors: an inline `#[cfg(test)]` module's
-lines count toward its crate's coverage ("Coverage", below), so deleting
-a covered unit test lowers the crate's percentage though no line of its
-code is lost. `fb-basis` and `fb-core` fell under their floors that way
-and kept their tests (pruned since, once their unit tests were moved
-into files and their floors measured over code alone: `fb-core`'s 2 by
-#2470, `fb-basis`'s 16 by #4472), `fb-doc-check` and `fb-stamps` each lost a line
-only a deleted case reached and kept those cases (`fb-stamps` one more, its
-floor), so 32 tests and 6 debug
-contracts went:
-
-| Crate | Tests before | Tests the round ran | Tests kept | Kill rate before | Kill rate after |
-|---|---|---|---|---|---|
-| `fb-kernel-abi` | 14 | 12 | 12 | 0.889 | 0.889 |
-| `fb-tools-stamps` | 11 | 11 | 11 | 1.000 | 1.000 |
-| `fb-core` | 42 | 40 | 42 | 0.837 | 0.837 |
-| `fb-io` | 71 | 62 | 62 | 0.885 | 0.885 |
-| `fb-basis` | 66 | 49 | 65 | 0.948 | 0.948 |
-| `fb-doc-check` | 146 | 144 | 146 | 0.740 | 0.740 |
-| `fb-stamps` | 44 | 29 | 32 | 0.954 | 0.954 |
-| `fb-integrals-host` | 70 | 63 | 63 | 0.972 | 0.972 |
-
-The tests counted are the round's, doc-tests included; a test kept that
-the round did not run can only add kills. The round over
-`fb-integrals-host` first found 0.971: `l_max`'s two constant mutants had
-been killed only by the Boys-order trip case the prune deleted, so an
-ordinary case of `l_max` replaced it, and `shells.rs` alone, mutated again,
-caught all 248 it caught before.
 
 
 ### Coverage
@@ -2021,30 +1955,28 @@ its cargo half.
   per crate. It runs on the stable toolchain the gates build with (the
   image's `RUST_VERSION`, which carries `cargo-llvm-cov`), never the pinned
   nightly, so it describes the compiler that builds the release.
-- **How it runs:** the gates' two test commands, instrumented: `cargo
-  test --locked --no-fail-fast`, under `cargo llvm-cov show-env`'s
-  environment in continuous mode (below), over the link-free
-  crates, then over every crate that links on the card, under its lock,
-  with one test thread and the device cases included as tier 4 includes
-  them. In debug, with `FREE_BREAKFAST_FAST_TESTS` cleared whatever the
-  caller's shell exported, so the slow cases run as the nightly's cargo
-  half runs them, and a `slow cases run` line says so (#4451). The number
-  is what the tree's tests reach, the gate's and the night's together,
-  not what one PR's gate runs: the push gate's budget ("Slow cases") puts
-  a case past about 1.5 s behind `fast_tests()`, and the trims that held
-  it there moved some 110 device cases to the nightly, whose lines a
-  fast-only run counted as missed (94.8 % over every crate). A line a
+- **How it runs:** the gates' two test commands, instrumented: `cargo test
+  --locked --no-fail-fast`, under `cargo llvm-cov show-env`'s environment in
+  continuous mode (below), over the link-free crates, then over every crate
+  that links on the card, under its lock, with one test thread and the
+  device cases included as tier 4 includes them. In debug, with
+  `FREE_BREAKFAST_FAST_TESTS` cleared whatever the caller's shell exported,
+  so the slow cases run as the nightly's cargo half runs them, and a `slow
+  cases run` line says so (#4451). The number is what the tree's tests
+  reach, the gate's and the night's together, not what one PR's gate runs:
+  the push gate's budget ("Slow cases") puts a case past about 1.5 s behind
+  `fast_tests()`, and the trims that held it there moved some 110 device
+  cases to the nightly, whose lines a fast-only run counted as missed (94.8
+  % over every crate, [a record](measured/testing.md), "Coverage"). A line a
   slow case alone reaches is tested every CUDA night, so it counts; adding
-  fast cases to the push gate to reach it would spend the budget the
-  trims bought back. It costs the night an hour more: at 08839468f on
-  this box's RTX 3080, four build jobs, tier 4 ran 1553 cases in 4521 s
-  (375 s fast-only the night before) and tiers 1 to 3 536 in 172 s, the
-  total 97.5 % against 94.8 %. Both build in
+  fast cases to the push gate to reach it would spend the budget the trims
+  bought back. It costs the night an hour more
+  ([a record](measured/testing.md), "Coverage"). Both build in
   `target/coverage-<backend>`, the instrumented builds' own, so neither
-  gate's cache is touched. `--no-fail-fast` runs every binary to its end,
-  so a failing case still leaves every crate measured; it fails the run.
-  One `cargo llvm-cov report` then merges the two runs' profiles into one
-  LCOV report, `<log>.coverage/llvm-cov.lcov`, beside the run's log
+  gate's cache is touched. `--no-fail-fast` runs every binary to its end, so
+  a failing case still leaves every crate measured; it fails the run. One
+  `cargo llvm-cov report` then merges the two runs' profiles into one LCOV
+  report, `<log>.coverage/llvm-cov.lcov`, beside the run's log
   (`coverage-<stamp>-<rev>-<preset>.log` under `SLOW_TIER_REPORTS`, or the
   night's), and the run rewrites it, with the lines below left out, as
   `<log>.coverage/coverage.lcov`, which the table is read from.
@@ -2083,22 +2015,19 @@ its cargo half.
   `cmake`), never a pass.
 - **A child that aborts counts (#4471).** A death test re-runs its own
   binary as a child that ends in `abort()` (`basis/tests/basis_abort.rs`),
-  and LLVM's runtime writes a profile only at a clean exit, so the lines
-  the child reached (each `check_or_abort` branch) counted as missed. The
-  run reads `cargo llvm-cov show-env`'s environment and sets LLVM's
-  continuous mode in it: `%c` in `LLVM_PROFILE_FILE`, which has every
-  process map its counters onto its profile as it runs, and
+  and LLVM's runtime writes a profile only at a clean exit, so the lines the
+  child reached (each `check_or_abort` branch) counted as missed. The run
+  reads `cargo llvm-cov show-env`'s environment and sets LLVM's continuous
+  mode in it: `%c` in `LLVM_PROFILE_FILE`, which has every process map its
+  counters onto its profile as it runs, and
   `-Cllvm-args=-runtime-counter-relocation`, which Linux needs for it,
   appended to the flags cargo-llvm-cov's wrapper gives the workspace's
   crates alone, so the dependencies' builds are left as they were.
-  cargo-llvm-cov 0.9.2 has no flag for either, so the run drives
-  `cargo test` itself under that environment, and a `show-env` it cannot
-  set them on is a run that could not run (exit 2). The line is counted,
-  not left out: an exclusion is for a line no test can reach. At
-  fc220d380 in this box's container (`--crate fb-basis`, tiers 1 to 3
-  alone, no card), fb-basis
-  went from 1270 to 1298 of 1359 lines (93.5 % to 95.5 %): the 28 lines
-  of its `check_or_abort` branches its children reach.
+  cargo-llvm-cov 0.9.2 has no flag for either, so the run drives `cargo
+  test` itself under that environment, and a `show-env` it cannot set them
+  on is a run that could not run (exit 2). The line is counted, not left
+  out: an exclusion is for a line no test can reach. Measured:
+  [a record](measured/testing.md), "Coverage".
 - **Out of the denominator:** what `devtools/coverage_exclude.toml`
   lists, one list, each entry a pattern and its reason. Its files
   (`[[exclude]]`): `experimental/`,
@@ -2171,12 +2100,8 @@ its cargo half.
   it: an instrumented tier 4 does not fit its five minutes.
   - **Set from a run, rounded down:** a floor is a run's number rounded
     down to 0.1 % (`covered * 1000 // lines / 10`), so the run it was read
-    from, and an unchanged tree's rerun, cannot fail it. The first floors
-    are a run at f77766e9 (#2301, the same card), which is the baseline
-    below rounded down in every row but `fb-diis`'s: #2409's EDIIS at
-    ROHF took it from 62/65 to 85/97, 87.6 %. Every floor was set again
-    from the run at c74f57d6 (#2862), the first to count each line once
-    with the lines' exclusions left out; none fell.
+    from, and an unchanged tree's rerun, cannot fail it. The runs
+    the floors were set from: [a record](measured/testing.md), "Coverage".
   - **Only up:** a PR that raises a crate's number raises its floor in the
     same PR, to the number its `test.py coverage` run prints (the review
     holds that; the nightly's `raise` lines say what a floor can rise to).
@@ -2227,33 +2152,6 @@ count, and their counts llvm-cov's own `LF` and `LH`):
 | `crates` | per crate, `count` (lines llvm-cov can count, the lines' exclusions left out: the rewritten report's `DA` lines) and `covered` (those reached); every member is a row, one with no instrumented line `0` and `0` |
 | `skipped` | every case that did not run, `tiers 1-3 …` or `tier 4 …`, the binary, the case and its reason |
 | `result` | `pass`; `fail` when a case failed (the numbers still stand) |
-
-**The baseline** (#2295, at 75a14e14 with the run's tooling of the time,
-llvm-cov's own counts with no line left out, 2026-12-03,
-this box's RTX 3080, eight build jobs): tiers 1 to 3 passed 424 cases in
-43 s, tier 4 386 in 193 s, and 13 tier-5 cases did not run (one device
-visible). `fb-device-check`'s library target is empty (its checks are its
-tests), so it has no line to count.
-
-| Crate | Covered | Lines | Line coverage |
-|---|---|---|---|
-| `fb-basis` | 1232 | 1268 | 97.2 % |
-| `fb-core` | 512 | 547 | 93.6 % |
-| `fb-core-gpu` | 2632 | 2941 | 89.5 % |
-| `fb-device-check` | 0 | 0 | - |
-| `fb-diis` | 62 | 65 | 95.4 % |
-| `fb-doc-check` | 989 | 1014 | 97.5 % |
-| `fb-integrals` | 5152 | 5272 | 97.7 % |
-| `fb-integrals-host` | 2558 | 2572 | 99.5 % |
-| `fb-integrals-sys` | 387 | 396 | 97.7 % |
-| `fb-io` | 658 | 692 | 95.1 % |
-| `fb-kernel-abi` | 170 | 174 | 97.7 % |
-| `fb-localization-sys` | 53 | 56 | 94.6 % |
-| `fb-recipes-sys` | 5 | 5 | 100.0 % |
-| `fb-stamps` | 1602 | 1643 | 97.5 % |
-| `fb-steps` | 6201 | 6429 | 96.5 % |
-| `fb-tools-stamps` | 320 | 337 | 95.0 % |
-| **total** | 22,533 | 23,411 | **96.2 %** |
 
 ### What the C++ tree teaches
 
@@ -2697,41 +2595,31 @@ the card lock is the gates', so the two runs take the card in turn.
    `tests/` targets') of every tier-4 crate, `fb-steps` included, under
    `CARGO_TARGET_<triple>_RUNNER` set to `compute-sanitizer --tool memcheck
    --error-exitcode=1 --require-cuda-init=no --print-limit 100
-   --force-synchronization-limit 1024`, device cases included, one
-   test thread, `--no-fail-fast`, with `FREE_BREAKFAST_FAST_TESTS` set so
-   the slow cases return at once. `--require-cuda-init=no` because a
-   binary that never calls the runtime (one that reads cargo's graph)
-   is otherwise an error. `--force-synchronization-limit 1024` because
-   memcheck holds each launch's record, in host and device memory both,
-   until its stream synchronizes, and a step queues its whole pipeline
-   on its stream: unbounded, `fb-mcscf`'s
-   `nevpt2_qd_hessian_product_device::the_qd_product_is_symmetric_and_its_weight_slot_the_difference`
-   grew the tool's device memory from 0.7 to 4.6 GiB and its host memory
-   to 10 GiB in its 139 s alone, against 0.5 GiB for the case without the
-   tool; run 184th in its binary, beside the 3 GiB the cases before it
-   had left, it took the card past 9 GiB and memcheck tracked none of
-   the binary's launches from then on (#3943; 38,820 internal errors in
-   that case's first minute). With a sync forced every 1024 launches the
-   case holds 0.6 GiB of device memory and 0.6 GiB of host memory
-   throughout, in 110 s, and the whole binary's 298 cases ran in
-   1,429 s, at most 2.3 GiB on the device and 0.9 GiB on the host, with
-   no internal error (the 3080, 2026-12-16). It is a bound, not a
-   tuning: 64 measured the same, and a sync costs a queued pipeline its
-   overlap with the host, never a result. Then the same crates' doc-tests, under the
-   same runner (cargo hands rustdoc its runner, and rustdoc runs the
-   merged doc-test binary under it), with `RUSTDOC_DOCTEST_BIN_PATH` set
-   to `/proc/self/exe`: rustdoc sets that variable only for a merged
-   binary it runs itself, and without it the binary runs every doc-test
-   in one process, where a panic in one takes the rest (the nightly's
-   `devtools/case_runner.py` sets it for the same reason); with it the
-   binary runs each doc-test as a child of its own, which memcheck
-   follows. A binary whose `ERROR SUMMARY` counts any error is named.
-   The summary counts the sanitizer's own failures with the memory
-   errors: an `Internal Sanitizer Error` is a launch it did not track
-   (#3943: out of its own memory, it tracked none of a binary's launches
-   past one case), so the cases after it ran unchecked. The leg counts
-   them apart, per binary, from the memory errors (the summary's count
-   less the internal ones, each of which is printed whatever
+   --force-synchronization-limit 1024`, device cases included, one test
+   thread, `--no-fail-fast`, with `FREE_BREAKFAST_FAST_TESTS` set so the
+   slow cases return at once. `--require-cuda-init=no` because a binary that
+   never calls the runtime (one that reads cargo's graph) is otherwise an
+   error. `--force-synchronization-limit 1024` because memcheck holds each
+   launch's record, in host and device memory both, until its stream
+   synchronizes, and a step queues its whole pipeline on its stream:
+   unbounded, one `fb-mcscf` case took the card past 9 GiB and memcheck
+   tracked none of the binary's launches from then on (#3943;
+   [a record](measured/testing.md), "The weekly's legs"). It is a bound, not
+   a tuning: a sync costs a queued pipeline its overlap with the host, never
+   a result. Then the same crates' doc-tests, under the same runner (cargo
+   hands rustdoc its runner, and rustdoc runs the merged doc-test binary
+   under it), with `RUSTDOC_DOCTEST_BIN_PATH` set to `/proc/self/exe`:
+   rustdoc sets that variable only for a merged binary it runs itself, and
+   without it the binary runs every doc-test in one process, where a panic
+   in one takes the rest (the nightly's `devtools/case_runner.py` sets it
+   for the same reason); with it the binary runs each doc-test as a child of
+   its own, which memcheck follows. A binary whose `ERROR SUMMARY` counts
+   any error is named. The summary counts the sanitizer's own failures with
+   the memory errors: an `Internal Sanitizer Error` is a launch it did not
+   track (#3943: out of its own memory, it tracked none of a binary's
+   launches past one case), so the cases after it ran unchecked. The leg
+   counts them apart, per binary, from the memory errors (the summary's
+   count less the internal ones, each of which is printed whatever
    `--print-limit` says), and fails on any with a `memcheck FAILED: lost
    coverage: <binary>: N launch(es) memcheck did not track` line: lost
    coverage is no pass, and no error in the tree's code either.
@@ -2783,41 +2671,38 @@ the card lock is the gates', so the two runs take the card in turn.
    links, so its file runs against the memcheck leg's `build-cuda` and
    `target/cuda`, though its properties need no device. Each failing
    property is named and fails the leg.
-7. **The Miri leg**, with the card free again: `cargo
-   +$FB_RUST_NIGHTLY miri test` (the toolchain the image names, else
-   `docker/Dockerfile.base`'s `ARG RUST_NIGHTLY`) over the libraries',
-   binaries' and `tests/` targets' test binaries of every link-free crate
-   with a root that does not forbid `unsafe_code` ("Sanitizers", above;
-   `fb-core` today), in `target/miri`, with
-   `MIRIFLAGS=-Zmiri-disable-isolation -Zmiri-deterministic-floats`
+7. **The Miri leg**, with the card free again: `cargo +$FB_RUST_NIGHTLY miri
+   test` (the toolchain the image names, else `docker/Dockerfile.base`'s
+   `ARG RUST_NIGHTLY`) over the libraries', binaries' and `tests/` targets'
+   test binaries of every link-free crate with a root that does not forbid
+   `unsafe_code` ("Sanitizers", above; `fb-core` today), in `target/miri`,
+   with `MIRIFLAGS=-Zmiri-disable-isolation -Zmiri-deterministic-floats`
    (the cases write files and read the clock and the environment; Miri's
-   default noise on transcendental functions fails a case that pins a
-   result exactly, which is no undefined behaviour), `PROPTEST_CASES=16`
-   and `FREE_BREAKFAST_FAST_TESTS`. First its self-check: `fb-core`'s
+   default noise on transcendental functions fails a case that pins a result
+   exactly, which is no undefined behaviour), `PROPTEST_CASES=16` and
+   `FREE_BREAKFAST_FAST_TESTS`. First its self-check: `fb-core`'s
    `tests/planted_ub.rs` reads a byte of a vector's capacity that was never
    written, built only by the `planted-ub` feature, which no gate passes;
-   the leg is refused unless Miri reports it as undefined behaviour and
-   the run exits non-zero. Then the host-only cases of the crates that
-   link which `MIRI_LINKED` names, where they are: `fb-core-gpu`'s
-   `budget::` unit cases and its `tests/budget_properties.rs`, on the
-   plain heap or dry, built with `FB_RUST_DOC_ONLY=1`, which links
-   nothing, since Miri never links and stops only at a foreign call
-   (#2448). The budget's one call Miri cannot make, `madvise` in
-   `release_pages`, is a write of the zeros it leaves under `cfg(miri)`, and
-   its huge-page advice is none there. Timed case by case (2026-12-03),
-   30 of the budget's cases run and four are ignored under Miri: three
-   over 60 s interpreted, and one that forgets a tenant on purpose, a
-   leak Miri reports at exit; a 64 KiB slab's case reaches `release_pages`'s
-   arm in their stead. The whole leg then took 905 s (290 cases run, 94
-   ignored, no finding). Miri stops a test binary at its first finding
-   (undefined behaviour, an operation it cannot do, a leak at exit), so
-   each finding names its binary and fails the leg; the cases after it in
-   that binary do not run. Every case the leg did not run is listed with
-   its reason: a case Miri cannot run carries
-   `#[cfg_attr(miri, ignore = "miri: …")]` with why (a case that re-runs
-   its own binary as a child, which Miri cannot spawn, or one that reaches
-   wwr), the doc-tests, each case of a crate left out, and each case of a
-   crate that links that its selections do not reach.
+   the leg is refused unless Miri reports it as undefined behaviour and the
+   run exits non-zero. Then the host-only cases of the crates that link
+   which `MIRI_LINKED` names, where they are: `fb-core-gpu`'s `budget::`
+   unit cases and its `tests/budget_properties.rs`, on the plain heap or
+   dry, built with `FB_RUST_DOC_ONLY=1`, which links nothing, since Miri
+   never links and stops only at a foreign call (#2448). The budget's one
+   call Miri cannot make, `madvise` in `release_pages`, is a write of the
+   zeros it leaves under `cfg(miri)`, and its huge-page advice is none
+   there. The budget's cases ignored under Miri
+   ([a record](measured/testing.md), "The weekly's legs") are those over 60 s
+   interpreted and one that forgets a tenant on purpose, a leak Miri
+   reports at exit; a 64 KiB slab's case reaches `release_pages`'s arm in
+   their stead. Miri stops a test binary at its first finding (undefined
+   behaviour, an operation it cannot do, a leak at exit), so each finding
+   names its binary and fails the leg; the cases after it in that binary do
+   not run. Every case the leg did not run is listed with its reason: a case
+   Miri cannot run carries `#[cfg_attr(miri, ignore = "miri: …")]` with why
+   (a case that re-runs its own binary as a child, which Miri cannot spawn,
+   or one that reaches wwr), the doc-tests, each case of a crate left out,
+   and each case of a crate that links that its selections do not reach.
 8. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
@@ -2830,35 +2715,33 @@ the card lock is the gates', so the two runs take the card in turn.
    property, each Miri finding, and what each leg past its deadline was
    still running, is a failing case in its body.
 
-**Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: memcheck 3 h,
-ASan 1.5 h, the properties 1 h, Miri 30 min and the mutant round 7 h,
-about three times each leg's measured time (below) with room for a cold
-build, 13 h together, inside the service's 16-hour `TimeoutStartSec`, so
-a hung leg is named before that backstop kills the week unread. A
-deadline is the leg's commands' own seconds, its builds, self-checks,
-runs and listings summed; a wait on the card lock is no command and is
-not counted, so a week that waits out the night's run is not charged for
-it. Each command runs in a process group of its own, its output to the
-log as it comes; past the deadline the group is killed, and the leg's
-line names what was still running: the test binary and the case whose
-`test <name> ... ` line has no outcome yet (memcheck's and ASan's runs
-take one test thread, and Miri reports one CPU, so libtest names a case
-before it runs it), else the binary alone (the properties' threads),
-else, in a build, between binaries or in the mutant round, the command
-and its last line:
-`weekly: miri: past its deadline of 1800 s, killed; still running <binary>: <case>`.
-No later command of the leg starts, the leg fails with status 124
-whatever it made of the kill, the summary line carries
-`deadline=<leg>,…`, and the issue names what was running. The next leg
-runs as usual. The checkout's git calls (the fetch, the checkout, the
-submodules' update), shared with the nightly, are each held to 30 min
-(`GIT_DEADLINE`), past which the run fails at its checkout and files its
-issue. The nightly's #3900 protections, the generator reruns' turns and
-timeouts, pytest-timeout, the pytest phase's deadline and
-`devtools/case_runner.py`, are its inner half's ("The nightly", above):
-the weekly shares only the outer half, `test.py nightly`'s fetch and
-checkout, and runs no pytest and no cargo test under `case_runner.py`, so
-its legs' deadlines are its counterpart.
+**Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: memcheck 3 h, ASan
+1.5 h, the properties 1 h, Miri 30 min and the mutant round 7 h, about three
+times each leg's measured time ([a record](measured/testing.md), "The
+weekly's legs") with room for a cold build, 13 h together, inside the
+service's 16-hour `TimeoutStartSec`, so a hung leg is named before that
+backstop kills the week unread. A deadline is the leg's commands' own
+seconds, its builds, self-checks, runs and listings summed; a wait on the
+card lock is no command and is not counted, so a week that waits out the
+night's run is not charged for it. Each command runs in a process group of
+its own, its output to the log as it comes; past the deadline the group is
+killed, and the leg's line names what was still running: the test binary and
+the case whose `test <name> ... ` line has no outcome yet (memcheck's and
+ASan's runs take one test thread, and Miri reports one CPU, so libtest names
+a case before it runs it), else the binary alone (the properties' threads),
+else, in a build, between binaries or in the mutant round, the command and
+its last line: `weekly: miri: past its deadline of 1800 s, killed; still
+running <binary>: <case>`. No later command of the leg starts, the leg fails
+with status 124 whatever it made of the kill, the summary line carries
+`deadline=<leg>,…`, and the issue names what was running. The next leg runs
+as usual. The checkout's git calls (the fetch, the checkout, the submodules'
+update), shared with the nightly, are each held to 30 min (`GIT_DEADLINE`),
+past which the run fails at its checkout and files its issue. The nightly's
+#3900 protections, the generator reruns' turns and timeouts, pytest-timeout,
+the pytest phase's deadline and `devtools/case_runner.py`, are its inner
+half's ("The nightly", above): the weekly shares only the outer half,
+`test.py nightly`'s fetch and checkout, and runs no pytest and no cargo test
+under `case_runner.py`, so its legs' deadlines are its counterpart.
 
 **A week that has not run is caught** (#3912: the timer was never
 installed after #2291, and for ten days nothing said so). The staleness
@@ -2893,71 +2776,40 @@ the plan. Installing the timer is the nightly's recipe ("Installing the
 timer (host only)", above) with `weekly` for `nightly`; the service file
 has the commands.
 
-**Memcheck takes all of tier 4.** Memcheck instruments each kernel at
-its first launch in a process, and every test binary is a process, so a
-binary pays for every kernel family it touches. On the 3080
-(2026-12-03), before `fb-steps` was timed, the wrapped crates' test
-binaries took 130 s for `fb-core-gpu` and the three binding crates and
-about 8 minutes for `fb-integrals`' 26 cases, 40 to 90 s for each device
-case that reaches a new kernel family, and `fb-steps` was left out on an
-estimate of an hour or more. Timed (#2405, the 3080, 2026-12-03, one
-binary a process under the leg's flags and `FREE_BREAKFAST_FAST_TESTS`,
-each capped at 10 minutes), its 54 test binaries took 1,092 s together,
-none near the cap and none with a memcheck error: `df_hessian_device`
-244 s, `hessian_device` 145 s, `gradient_device` 90 s, `chain_device`
-88 s, `jk_derivative_device` 84 s, `examples` (the 24 example
-calculations) 76 s, `hessian_files_device` 61 s, `df_gradient_device`
-42 s, `conventional_device` 40 s, and the other 45 under 30 s each, 18 of
-them host-only and under 6 s. So the crate is wrapped whole, and
-`MEMCHECK_LEFT_OUT` and `MEMCHECK_SKIPS` are empty. The whole leg, its
-self-check, every tier-4 crate's test binaries and doc-tests and the
-listing of what it did not wrap, ran in 1,749 s, 29 minutes on the card
-(446 cases, 0 errors; 13 cases unwrapped, all `tier5_`). The doc-tests
-cost seconds: they touch no device ([`documentation.md`](documentation.md),
-"Code: rustdoc"), so memcheck sees no CUDA call
-in them, and the run is the proof that a doc-test which ever does is
-wrapped. The week is then about four hours, the 29 minutes beside the
-ASan leg's five, the property leg's two, the Miri leg's eight (#3922) and the
-mutant round's three hours and twenty: inside the service's 16-hour
-`TimeoutStartSec` and done long before Monday's 02:30 CUDA night,
-with the card held for some 35 minutes of it.
+**Memcheck takes all of tier 4.** Memcheck instruments each kernel at its
+first launch in a process, and every test binary is a process, so a binary
+pays for every kernel family it touches. Timed
+([a record](measured/testing.md), "The weekly's legs"), none of `fb-steps`'
+binaries is near its cap or has a memcheck error, so the crate is wrapped
+whole, and `MEMCHECK_LEFT_OUT` and `MEMCHECK_SKIPS` are empty; the whole leg
+takes some 29 minutes on the card. The doc-tests cost seconds: they touch no
+device ([`documentation.md`](documentation.md), "Code: rustdoc"), so
+memcheck sees no CUDA call in them, and the run is the proof that a doc-test
+which ever does is wrapped. The week is then about four hours: inside the
+service's 16-hour `TimeoutStartSec` and done long before Monday's 02:30 CUDA
+night, with the card held for some 35 minutes of it.
 
-**ASan takes all of tier 4.** ASan instruments the host code at compile
-time and costs about twice a plain run; it does not instrument kernels, so
-it pays nothing per kernel family as memcheck does. On the 3080
-(2026-12-03) the leg ran every tier-4 crate, `fb-steps` included, in
-about 300 s (402 cases, the slow ones returning at once; 290 s and 301 s
-in two runs), after its two self-checks; `fb-core-gpu`'s 98 cases took
-17 s. So `ASAN_LEFT_OUT` and
-`ASAN_SKIPS` are empty, and the leg leaves out only the doc-tests and the
-`tier5_` cases.
+**ASan takes all of tier 4.** ASan instruments the host code at compile time
+and costs about twice a plain run; it does not instrument kernels, so it
+pays nothing per kernel family as memcheck does. The leg runs every tier-4
+crate, `fb-steps` included, in some five minutes
+([a record](measured/testing.md), "The weekly's legs"). So `ASAN_LEFT_OUT`
+and `ASAN_SKIPS` are empty, and the leg leaves out only the doc-tests and
+the `tier5_` cases.
 
-**What Miri reaches.** The leg runs `fb-core`, the one link-free crate
-with a root that does not forbid `unsafe_code` ("Sanitizers", above), and
-`fb-core-gpu`'s budget's host-only cases. Until #3922 it ran every
-link-free crate but `fb-tools-stamps`, each case over 60 s interpreted
-ignored under Miri by hand (#2449, 764 s on 2026-12-03); the first timer
-week (2026-12-13) showed why a hand-kept ignore cannot hold it: a scan of
-the tree's sources added to `fb-doc-check` without the mark,
-`copied_helpers`' `a_helper_is_written_once`, ran from 15:34 until the
-leg's deadline killed it 81 minutes later, and the crates after it never
-ran. Those crates forbid `unsafe_code` at every root, so their cases hold
-none of the tree's `unsafe`: `fb-basis`, `fb-device-check`,
-`fb-doc-check`, `fb-integrals-host` (and with it the Tree Borrows run
-that rayon's crossbeam-epoch needed, #2471), `fb-io`, `fb-kernel-abi`,
-`fb-stamps` and `fb-tools-stamps` are left out whole, every case of them
-listed. Timed in the container (2026-12-13, beside the weekly's mutant
-round, `-j 6`), the leg's commands one by one: the self-check 11 s;
-`fb-core`'s test binaries 279 s, 264 s of it `pack_properties`' six cases
-at `PROPTEST_CASES=16`, every other binary under 5 s; the budget's unit
-cases 48 s (30 run, 5 ignored) and `budget_properties` 84 s; 422 s in
-all. The whole leg by `weekly_miri`, its listings included, then took
-453 s (63 cases run, 12 ignored under Miri or for want of a card, 691 not
-run and listed, no finding), so its deadline is 30 minutes, four times
-that. Within the leg, the cases that re-run their own
-binary are ignored under Miri. Of the tree's own `unsafe`, the leg reaches
-`fb_core::log`'s `gettid`, through the cases that install the logger
-(#2447), and not the rest:
+**What Miri reaches.** The leg runs `fb-core`, the one link-free crate with
+a root that does not forbid `unsafe_code` ("Sanitizers", above), and
+`fb-core-gpu`'s budget's host-only cases (the leg before #3922:
+[a record](measured/testing.md), "The weekly's legs"). The other link-free
+crates forbid `unsafe_code` at every root, so their cases hold none of the
+tree's `unsafe`: `fb-basis`, `fb-device-check`, `fb-doc-check`,
+`fb-integrals-host` (and with it the Tree Borrows run that rayon's
+crossbeam-epoch needed, #2471), `fb-io`, `fb-kernel-abi`, `fb-stamps` and
+`fb-tools-stamps` are left out whole, every case of them listed. Its
+deadline, 30 minutes, is about four times the leg's time (the same record).
+Within the leg, the cases that re-run their own binary are ignored under
+Miri. Of the tree's own `unsafe`, the leg reaches `fb_core::log`'s `gettid`,
+through the cases that install the logger (#2447), and not the rest:
 
 - **`fb_core::log`'s `atexit`.** The logger registers its exit flush with
   `atexit` at first use, a foreign call Miri cannot make, so the
