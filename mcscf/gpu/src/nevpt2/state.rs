@@ -65,6 +65,7 @@ use super::integrals::{
     BlockSource, Counts, HostBlock, MoBlocks, Streamed, h2e, h2e_scratch, mo_blocks,
     mo_blocks_scratch, streamed_scratch,
 };
+use super::intermediates::{reversed_f3, reversed_f3_scratch};
 use super::sc::{Batch, EnergyInputs};
 use super::{pc, qd_adjoint, sc};
 use crate::fock::{self, Matrices};
@@ -629,9 +630,11 @@ impl Tenants<'_> {
     /// and the pair's call with the kets passed back; and
     /// H_eff = E_I δ_IJ + ½ (C_IJ + C_JI), E the reference's `energies`,
     /// and its eigensolve, into `qd`. Over [`Spans::uniform`]'s tenants
-    /// the diagonal call and the pairs' are one: every ordered pair
-    /// (I, J ≠ I)'s transition dm1, dm2, dm3, f3ca and f3ac by
-    /// `trans_rdm3_f3`, then [`super::qd::pc_effective_hamiltonian_uniform`]
+    /// the diagonal call and the pairs' are one: per unordered pair I < J
+    /// the transition dm1, dm2, dm3, f3ca and f3ac of (I, J) by
+    /// `trans_rdm3_f3`, and of (J, I) the RDMs reversed and the f3s by
+    /// [`super::intermediates`]' reversal, over no determinant, then
+    /// [`super::qd::pc_effective_hamiltonian_uniform`]
     /// at h = diag(E), each root's classes its diagonal element's.
     ///
     /// # Errors
@@ -1075,26 +1078,59 @@ impl Tenants<'_> {
         let vector = |k: usize| part(&reference.vectors, k * dim, dim);
         if let Some(u) = uniform {
             // The uniform perturber space: every ordered pair's transition
-            // RDMs and f3s, then one solve over every pair.
+            // RDMs and f3s, (I, J)'s built and (J, I)'s reversed from them,
+            // then one solve over every pair.
             let stage = scope!(info, "transition rdms");
             let mut off: Vec<[DeviceScratch<'_, f64>; 5]> =
                 u.pairs.into_iter().map(|p| p.map(dev)).collect();
-            let ordered = (0..n_roots * n_roots).filter(|at| at / n_roots != at % n_roots);
-            for (at, [d1, d2, d3, ca, ac]) in ordered.clone().zip(off.iter_mut()) {
-                trans_rdm3_f3(
-                    gpu,
-                    sets,
-                    (&vector(at / n_roots), &vector(at % n_roots)),
-                    (reference.parity, reference.parity),
-                    &eri,
-                    (d1, d2, d3),
-                    (ca, ac),
-                    &mut tile_of(&mut walk, dim, |w| {
-                        rdm3_scratch_len(a, dim, w, reference.parity)
-                    }),
-                )?;
+            let mut solve = dev(u.scratch);
+            // Each ordered pair's place in `off`, row-major without the diagonal.
+            let slot = |i: usize, j: usize| i * (n_roots - 1) + j - usize::from(j > i);
+            let need = reversed_f3_scratch(a)?.max(a.pow(6));
+            for i in 0..n_roots {
+                for j in i + 1..n_roots {
+                    let (front, back) = off.split_at_mut(slot(j, i));
+                    // (i, j) comes before (j, i), whose slot leads `back`.
+                    let [d1, d2, d3, ca, ac] = &mut front[slot(i, j)];
+                    let [e1, e2, e3, eca, eac] = &mut back[0];
+                    trans_rdm3_f3(
+                        gpu,
+                        sets,
+                        (&vector(i), &vector(j)),
+                        (reference.parity, reference.parity),
+                        &eri,
+                        (d1, d2, d3),
+                        (ca, ac),
+                        &mut tile_of(&mut walk, dim, |w| {
+                            rdm3_scratch_len(a, dim, w, reference.parity)
+                        }),
+                    )?;
+                    // The reversal's scratch: the walk's front, or the
+                    // solve's, still idle, where the walk is shorter.
+                    let (w, s) = (walk.len(), solve.len());
+                    let mut work = if w >= need {
+                        part_mut(&mut walk, 0, w)
+                    } else {
+                        part_mut(&mut solve, 0, s)
+                    };
+                    {
+                        let mut tmp = part_mut(&mut work, 0, a.pow(6));
+                        for (from, to) in [(&*d1, &mut *e1), (&*d2, &mut *e2), (&*d3, &mut *e3)] {
+                            qd_adjoint::reversed(gpu, a, from, &mut tmp, to)?;
+                        }
+                    }
+                    reversed_f3(
+                        gpu,
+                        a,
+                        (whole(&eri), whole(&delta)),
+                        (whole(&*d3), whole(&*ca), whole(&*ac)),
+                        (eca, eac),
+                        &mut work,
+                    )?;
+                }
             }
             stage.end([gpu.stream()])?;
+            let ordered = (0..n_roots * n_roots).filter(|at| at / n_roots != at % n_roots);
             for (at, o) in ordered.zip(&off) {
                 pairs[at] = Some(EnergyInputs {
                     dm1: whole(&o[0]),
@@ -1124,7 +1160,7 @@ impl Tenants<'_> {
                 0.0,
                 &mut host,
                 &mut h_walk_info,
-                &mut dev(u.scratch),
+                &mut solve,
                 &mut walk_info,
             )?;
             for k in 0..n_roots {
