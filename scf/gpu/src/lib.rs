@@ -156,8 +156,10 @@
 //! At an open shell, [`OrbitalHessian::open`] is ROHF's Hessian, the
 //! check's there, preconditioned by [`open_gaps`]' estimate, and
 //! [`OrbitalHessian::external`] UHF's at the same orbitals, the ROHF → UHF
-//! check's, by [`external_gaps`]'. The check itself, the `stability`
-//! step's body, is [`stability::check`], its layout beside it (#3738).
+//! check's, by [`external_gaps`]'. They are the products an open shell's
+//! GDM, TRAH and follow would take, which `[scf]` refuses there; there is
+//! no UHF SCF to check. The check itself, the `stability` step's body, is
+//! [`stability::check`], its layout beside it.
 //!
 //! **The CPHF's system over it**, `M U = B` on gpu0 ([`Cphf`], RHF's
 //! model of [`LinearOperator`](fb_recipes::LinearOperator)): M's product

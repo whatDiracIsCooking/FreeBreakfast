@@ -1,8 +1,7 @@
-//! The SCF solution's stability check (`docs/programming_model.md`, "The
-//! MainBus and its steps"; the spec of the check is `fb_steps`'
-//! `StabilityStep`'s page), the `stability` step's body, moved from
-//! `fb-steps`' `scf/stability.rs` (#3738): each kind's lowest eigenvalues
-//! of its orbital Hessian by [`fb_recipes::davidson::Davidson`] over
+//! The SCF solution's stability check (the spec of the check is
+//! `fb_steps`' `StabilityStep`'s page), the `stability` step's body:
+//! each kind's lowest eigenvalues of its orbital Hessian by
+//! [`fb_recipes::davidson::Davidson`] over
 //! [`OrbitalHessian`]'s product in that mode, the singlet's first; at an
 //! open shell ROHF's, after its spin Fock matrices ([`check`]).
 //!
