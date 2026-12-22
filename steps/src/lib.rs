@@ -97,6 +97,7 @@ pub use fb_integrals::df_eri::{
 pub use steps::casci::options::{CasciStart, CasciTable};
 pub use steps::casci::rasci::RasciTable;
 pub use steps::casci::{CasciOutput, CasciStep, KeepReference, RasciStep};
+pub use steps::casscf::cubic::response::{CasscfCubicResponseOutput, CasscfCubicResponseStep};
 pub use steps::casscf::gradient::nac::CasscfNacRecord;
 pub use steps::casscf::gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf::gradient::sum::CasscfGradientRecord;

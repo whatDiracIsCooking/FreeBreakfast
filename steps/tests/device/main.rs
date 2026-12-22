@@ -6,6 +6,7 @@
 mod common;
 
 mod casci_device;
+mod casscf_cubic_response_device;
 mod casscf_device;
 mod casscf_df_cubic_device;
 mod casscf_dw_gradient_device;

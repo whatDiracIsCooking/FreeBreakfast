@@ -424,6 +424,7 @@ steps! {
     nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep,
     hessian::sum::Hessian<Casscf>,
     df_cubic::DfCubic<Casscf>,
+    casscf::cubic::response::CasscfCubicResponseStep,
     nevpt2::Nevpt2Step,
     casci::RasciStep,
     casscf::RasscfStep,
@@ -620,7 +621,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 72, "the steps");
+        assert_eq!(steps, 73, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -687,7 +688,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 72, "the step tables the registry parses");
+        assert_eq!(parsed, 73, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -826,10 +827,13 @@ mod tests {
                 planned_rows.push(std::ptr::from_ref(found));
             }
         }
-        // The CASSCF cubic's `df_cubic` is planned by `[cubic]` beside
-        // `[casscf]`, which #4930 builds; until then its device test's plan
-        // by hand alone.
-        let unplanned = |r: &super::Row| r.name == "df_cubic" && r.method == Some("casscf");
+        // The CASSCF cubic's `df_cubic` and `casscf_cubic_response` are
+        // planned by `[cubic]` beside `[casscf]`, which #4930 builds; until
+        // then their device tests' plans by hand alone.
+        let unplanned = |r: &super::Row| {
+            (r.name == "df_cubic" && r.method == Some("casscf"))
+                || r.name == "casscf_cubic_response"
+        };
         for r in STEPS.iter().filter(|r| !unplanned(r)) {
             let held = planned_rows.contains(&std::ptr::from_ref(r));
             assert!(held, "step '{}' is planned by no config", r.name);

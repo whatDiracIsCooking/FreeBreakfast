@@ -1,0 +1,223 @@
+//! `casscf_cubic_response` (`docs/casscf_cubic.md`, "Steps"), one root's:
+//! the groups k = 2, 1 and 0 of the state-specific cubic, each `(3
+//! n_atom)³` in hartree/bohr³ at `(x 3 n_atom + y) 3 n_atom + z`, by
+//! [`fb_mcscf::df_cubic::response`]. On gpu0 under the manager's lock and
+//! every GPU's, the J/K and the derivative walks through the manager on
+//! every GPU.
+//!
+//! The body is the method crate's; this step is its wrapper: the root's
+//! point at the CASSCF's orbitals (the active-space integrals, the root's
+//! γ and Γ, F^I, F^A and F), M¹, S^x and h^x from `hessian_shell`'s store,
+//! and `casscf_hessian_response`'s λ^x laid out a column a coordinate, the
+//! packed pairs and then the root's CI part. The walks' runs of atoms are
+//! the widest whose scratch is within `[eri] mem_per_gpu` (unset, the
+//! manager's default), one atom when none is.
+//!
+//! **Its files** (`docs/step_files.md`, "Files"), off by default, each a
+//! group `(3 n_atom)³` in C order as held: `casscf_cubic_response_e2.npy`,
+//! `casscf_cubic_response_e1.npy` and `casscf_cubic_response_e0.npy`,
+//! written under `[casscf_cubic_response] write` and read into the groups
+//! by its load, which makes no pass.
+
+mod body;
+
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_integrals::df_eri::EriManager;
+use fb_mcscf::df_cubic::response_least;
+use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
+
+use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File, HostArray};
+use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::space_of;
+use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
+use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::cubes::cube_files;
+use crate::steps::eri::EriStep;
+use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::metric::MetricStep;
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
+
+/// The step.
+#[derive(Clone, Copy)]
+pub struct CasscfCubicResponseStep;
+
+/// The groups k = 2, 1 and 0 on the host, each `(3 n_atom)³` at `(x 3
+/// n_atom + y) 3 n_atom + z`, hartree/bohr³, and the atoms a run of the
+/// walks took.
+pub struct CasscfCubicResponseOutput {
+    e2: HeapBuf<f64>,
+    e1: HeapBuf<f64>,
+    e0: HeapBuf<f64>,
+    atoms: usize,
+}
+
+impl CasscfCubicResponseOutput {
+    /// k = 2, `Σ_(xy|z) ⟨E^(xy), 𝔡^z⟩` at the first-order densities
+    /// (`docs/casscf_cubic.md`, "The state-specific cubic").
+    #[must_use]
+    pub fn e2(&self) -> &[f64] {
+        &self.e2
+    }
+
+    /// k = 1, `Σ_(xy|z) λ^x·𝒜_I^z λ^y`.
+    #[must_use]
+    pub fn e1(&self) -> &[f64] {
+        &self.e1
+    }
+
+    /// k = 0, `𝒯_I(λ^x, λ^y, λ^z)`.
+    #[must_use]
+    pub fn e0(&self) -> &[f64] {
+        &self.e0
+    }
+
+    /// The atoms a run of the walks took (the module doc's).
+    #[must_use]
+    pub fn atoms(&self) -> usize {
+        self.atoms
+    }
+}
+
+impl Step<MainBus> for CasscfCubicResponseStep {
+    const NAME: &'static str = "casscf_cubic_response";
+    type Output = CasscfCubicResponseOutput;
+    type Reads = (
+        EriStep,
+        MetricStep,
+        CoreHamiltonianStep,
+        CasscfStep,
+        HessianShellStep,
+        CasscfHessianResponseStep,
+    );
+    type Request = ();
+
+    fn slot(bus: &MainBus) -> &Slot<CasscfCubicResponseOutput> {
+        &bus.casscf_cubic_response
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    /// The point's active-space integrals and the Fock's pass of one
+    /// density ([`EriManager::active_space_least`]), and the body's
+    /// ([`response_least`]).
+    fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
+        let (Ok((space, _)), Some(aux)) = (space_of(shared), &shared.aux) else {
+            return;
+        };
+        let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
+        let orbitals = (d.n_ao, space.n_core, space.n_act);
+        let calls = [
+            EriManager::active_space_least(d, (d.n_ao, space.n_act), eri.ring),
+            response_least(d, aux, orbitals, gpus),
+        ];
+        let (device, pinned) = calls
+            .iter()
+            .fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));
+        on.bytes(EriStep, device, pinned);
+    }
+
+    /// The three groups on the heap, `(3 n_atom)³` doubles each; its
+    /// scratch on gpu0 (the body's layout and the point's past it, the
+    /// module doc's), the body's on every other GPU, the manager's lock
+    /// and every GPU's.
+    ///
+    /// # Errors
+    /// `Unsupported` beside `[eri] mode = "conventional"`, for a
+    /// `[casscf]` of more than one root, and the derivative passes'
+    /// refusals (a basis past the derivative kernels and a set `[eri]
+    /// mem_per_gpu` under a call's least, naming the key);
+    /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfCubicResponseOutput> {
+        shared.config.refuse_conventional(Self::NAME)?;
+        let aux = aux_basis::<Self>(shared)?;
+        let roots = shared.options::<CasscfStep>().nroots;
+        if roots > 1 {
+            return Err(Error::unsupported(format!(
+                "the {} step takes one root's cubic, not [casscf] nroots = {roots}",
+                Self::NAME
+            )));
+        }
+        let (space, sets) = space_of(shared)?;
+        let dims = &shared.dims;
+        let (n, nc, a) = (dims.n_ao, space.n_core, space.n_act);
+        let limit = shared.options::<EriStep>().mem_per_gpu;
+        derivative::fits(&dims.eri, aux, (n, nc, a), limit)?;
+        sa_terms::fits(&dims.eri, aux, n, limit)?;
+        exy::fits(&dims.eri, n, limit)?;
+        hessian_explicit::fits(&dims.eri, aux, (nc, a), budget.gpus(), limit)?;
+        let most = body::atoms(shared, (&space, &sets));
+        let t = body::spans(shared, (&space, &sets), most)?;
+        budget.scratch(GPU0, Kind::Device, t.device.bytes());
+        budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
+        let (device, pinned) = t.body.others();
+        for gpu in 1..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        let x = 3 * dims.n_atom;
+        Ok(CasscfCubicResponseOutput {
+            e2: budget.heap(x * x * x),
+            e1: budget.heap(x * x * x),
+            e0: budget.heap(x * x * x),
+            atoms: most,
+        })
+    }
+
+    /// At the CASSCF's C: the active-space integrals, the root's γ and Γ,
+    /// and F^I, F^A, F and g ([`fb_mcscf::fock::build`]); M¹, S^x and h^x from
+    /// `hessian_shell`'s store, or built past its host cap; λ^x a column a
+    /// coordinate; then [`fb_mcscf::df_cubic::response`] into the three groups.
+    ///
+    /// # Errors
+    /// An enqueue's, a copy's or a read's failure, the manager calls' and
+    /// the body's.
+    fn compute(
+        out: &mut CasscfCubicResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        body::compute(out, view, held, scratch)
+    }
+
+    fn load(
+        out: &mut CasscfCubicResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::load(out, view, held, streams, scratch)
+    }
+
+    fn write(
+        out: &CasscfCubicResponseOutput,
+        view: &View<'_, MainBus, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        files::write(out, view, held, streams, scratch)
+    }
+}
+
+/// Its three groups' files (the module doc's "Its files").
+impl Entry for CasscfCubicResponseStep {
+    type Options = crate::StepTable;
+
+    fn files(_: &Config, dims: &Dims) -> Vec<File<CasscfCubicResponseOutput>> {
+        let groups: [(&str, HostArray<CasscfCubicResponseOutput>); 3] = [
+            ("casscf_cubic_response_e2.npy", (|o| &o.e2, |o| &mut o.e2)),
+            ("casscf_cubic_response_e1.npy", (|o| &o.e1, |o| &mut o.e1)),
+            ("casscf_cubic_response_e0.npy", (|o| &o.e0, |o| &mut o.e0)),
+        ];
+        cube_files(dims, groups)
+    }
+}
