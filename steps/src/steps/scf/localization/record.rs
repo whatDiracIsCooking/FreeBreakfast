@@ -204,7 +204,8 @@ impl LocalizationOutput {
 
 /// The SCF's virtuals and their orbital energies, from its host copy, into
 /// the columns of `out` past the localized ones: every column where the
-/// step writes, none where it does not.
+/// step writes, none where it does not. A load fills them from the SCF it
+/// reads, so they are in no file of the step's.
 #[debug_requires(
     out.c_host.len() <= scf.c().len() && out.energies.len() <= scf.epsilon().len(),
     "the SCF holds every column out does"

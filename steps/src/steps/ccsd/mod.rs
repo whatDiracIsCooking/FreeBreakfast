@@ -12,7 +12,8 @@
 //! `iterations`, `energy_change` and `update_norm` a load reads; and the
 //! amplitudes, `ccsd_t1.npy` (`n_act × n_vir`) and `ccsd_t2.npy`
 //! (`n_act × n_act × n_vir × n_vir`), in C order, `t2[i, j, a, b]`,
-//! written under `[ccsd] write = true` and read under `load`.
+//! written under `[ccsd] write = true` and read under `load`. A load
+//! iterates nothing, so its energy is the writer's bit for bit.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId};

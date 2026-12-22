@@ -121,7 +121,8 @@ impl Energy {
 
     /// `mp2.json` at `shared`'s orbitals, the pair phase cut at
     /// `block_width` and `resident`: the energies, the SCS ones, the
-    /// SCF's, and the orbitals and the blocks.
+    /// SCF's, and the orbitals and the blocks, its own pair phase's where
+    /// it takes the energy from `mp2_density`.
     fn record(&self, shared: &Shared, block_width: usize, resident: bool) -> Value {
         let (_, o, v) = orbitals(&shared.config, &shared.dims).unwrap_or_default();
         json!({
