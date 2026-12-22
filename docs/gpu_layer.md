@@ -20,18 +20,10 @@ header, `<name>_bridge.h`, in its global module fragment, and the matching
 `<name>_launch.cu` (or `<name>.cu`) defines what the header declares. The
 header is the single definition of the launcher's signature and of the
 plain-struct views that cross it; `primitive_pair_class_view.h` says so in as
-many words, and the module re-exports the very same struct. Counted on
-2026-11-12:
-
-| | Count |
-|---|---|
-| Bridge headers (`*_bridge.h`) | 42 |
-| Launcher translation units (a `.cu` outside a `kernels/` directory) | 48 |
-| Launch functions the bridges declare | 114 |
-| Launchers that allocate, synchronize, record or wait on an event, or set the device | 0 |
-| Bridges that pass a struct by `const &` | 18 |
-| Bridges that are templates over the element type | 7 (all in `recipes`) |
-| Generated kernel units (`kernels/*.cu` under `integrals`) | 1205 |
+many words, and the module re-exports the very same struct. Its counts,
+the zero launchers that allocate, synchronize, record or wait on an event,
+or set the device among them, are [`measured/gpu_layer.md`](measured/gpu_layer.md),
+"The bridges".
 
 The zero is the finding that matters. "C++ wraps kernels and nothing else" is
 not a rule to impose on the port; it is what the launchers already do. Each
@@ -42,8 +34,8 @@ The port changes the ABI the bridge is spoken in, not what it says.
 
 The C++ tree is where the layer's shape comes from, not what the workspace
 builds on. A port copies the bridges and kernels it needs into the workspace, and the
-copy is what the Rust tree compiles; the counts above are the C++ tree's,
-and they say how much a full port forks. Forked so far: the inverse
+copy is what the Rust tree compiles; the C++ tree's counts say how much
+a full port forks. Forked so far: the inverse
 square root, the symmetrization, the Cholesky diagonal tile and the
 triangular solve's diagonal block and the DIIS solve
 (`recipes/kernels/`), the launchers and emitted units of the
@@ -111,109 +103,10 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_RECIPES_ABI_VERSION` is 20, bumped as the inverse square root,
-the symmetrization, the Cholesky diagonal tile and the DIIS solve joined the
-merge sort, then as the inverse square root took its floor's factor from the
-device, then as the triangular solve's diagonal block joined, then as the
-merge sort and that block's `float` entry left, which nothing called, then
-as the average `(A + Aᵀ)/2`'s launcher left, which nothing called, then
-as the precision casts joined, then as the mixed-precision axpy joined,
-then as the hipBLASLt routing's query joined, then as the DIIS solve left
-for a library of its own, then as that query left for the runtime's own
-library, then as the Jacobi eigensolve joined, then as the DIIS solve came
-back with the EDIIS solve and blend, its library folded in, then as the
-columns' sign convention joined, then as the permute-add and the
-amplitudes' two divisions came from the coupled-cluster library,
-`fb_recipes_permute`, `fb_recipes_divide_t1` and `fb_recipes_divide_t2`,
-then as the nonsymmetric eigensolve and its workspace query joined,
-`fb_hessenberg_qr` and `fb_hessenberg_qr_workspace_bytes`, then as the
-permute's rank rose from four to six, `FB_RECIPES_PERMUTE_MAX_RANK` (#4303);
-`FB_CORE_ABI_VERSION` is 1, that query, `fb_hipblaslt_off`;
-`FB_MP2_ABI_VERSION` is 3, the pair energies' launcher,
-`fb_mp2_pair_energies`, then as the density phase's two in-place passes
-joined, `fb_mp2_amplitudes` and `fb_mp2_density_factors`, then as the
-response phase's general pass joined, `fb_mp2_combine_tiles`;
-`FB_CI_ABI_VERSION` is 17, the sigma's, then as the solver's joined,
-`fb_ci_spin_square`, `fb_ci_spin_diagonal` and `fb_ci_precondition`, then
-as the 2-RDM's joined, `fb_ci_rdm_gather_d` and `fb_ci_rdm_assemble`, then
-as the 3-RDM's joined, `fb_ci_rdm3_gather`, `fb_ci_rdm3_consume_eri`,
-`fb_ci_rdm3_fdm2` and `fb_ci_rdm3_wedge`, then as `fb_ci_rdm3_gather` took
-a bra and a ket for the transition 3-RDM, then as one vector's adjoint
-joined, `fb_ci_rdm3_wedge_adjoint`, `fb_ci_rdm3_fdm2_adjoint`,
-`fb_ci_rdm3_eri_adjoint` and `fb_ci_rdm3_gather_adjoint`, then as
-`fb_ci_rdm3_gather_adjoint` took either bar null for the transition
-3-RDM's adjoint, then as `fb_ci_gather_d`, `fb_ci_sigma_from_g` and
-`fb_ci_diagonal` took a restricted space's tables, an `fb_ci_space`, then
-as `fb_ci_spin_square` and `fb_ci_spin_diagonal` took one too, then as
-`fb_ci_rdm3_gather_adjoint` became the gather run backwards over the
-tile's own links, both bars given and a target for each, then as
-`fb_ci_rdm3_gather` took `folded`, the spin-swap triangle's columns, and
-`fb_ci_rdm3_fold_pack` joined (#4234), then as the one-hop build's
-joined, `fb_ci_rdm3_gather_phi`, `fb_ci_rdm3_pair_index`,
-`fb_ci_rdm3_gather_b`, `fb_ci_rdm3_gather_l2` and `fb_ci_rdm3_scatter`,
-then as `fb_ci_rdm3_scatter`'s count of tensors was renamed off a launch
-shape's word (#4235), then as the pair wedge's `fb_ci_rdm3_rebuild` and
-`fb_ci_rdm3_traced_dm2` replaced `fb_ci_rdm3_scatter` and
-`fb_ci_rdm3_fold_pack`, and `fb_ci_rdm3_gather_l2` took the wedge's
-rows alone (#4236), then as the sigma's string blocks joined,
-`fb_ci_gather_d_strings` and `fb_ci_sigma_from_g_strings` (#3126),
-then as `fb_ci_rdm_gather_d` took a restricted space's tables (#3470),
-then as `fb_ci_rdm3_fdm2` took `transition`, a transition dm3's ca
-order (#4425);
-`FB_CC_ABI_VERSION` is 3, the coupled-cluster permute-add and the
-amplitudes' two divisions, then as the dress phase's unpack of packed
-triangles and its dressing by blocks joined, `fb_cc_unpack` and
-`fb_cc_dress`, then as the permute-add and the divisions left for the
-recipes' library;
-`FB_INTEGRALS_ABI_VERSION` is 35, bumped as the kinetic and
-nuclear-attraction wrappers with `fb_nuclei_view`, then density fitting's
-metric and three-center launchers, joined the overlap, then as the records'
-order left (`fb_mmd_order` and its query removed, `fb_mmd_records` taking
-no permutation), then as `fb_three_center_class` took a class view for its
-bra records instead of a packed buffer, then as the conventional ERI's
-launchers joined, then as the dense conventional ERI's, then as density
-fitting's pack and gather over the packed shell-pair map, then as the
-packed three-center launcher, then as the square three-center launchers,
-their cell field count and the symmetrization left, then as the packed
-three-center launcher's aux index became spherical, its declaration the
-same but its `n_aux` and `dst` another basis's counts, which an older
-library would overrun, then as the fully spherical
-`fb_three_center_spherical_class` joined, then as the conventional ERI's
-launchers, dense and packed, and density fitting's pack left, then as the
-overlap, kinetic and nuclear-attraction wrappers and `fb_nuclei_view` left,
-which nothing called, then as the metric's launcher, the packed
-spherical-aux three-center one (`speri3`'s) and the undressed Schwarz
-bound's left, which nothing called, then as `fb_unpack_lower`, the host
-steps' unpack of a packed lower triangle, joined, then as the
-three-center gradient's `fb_three_center_gradient_class` joined, then as
-its uncontracted first derivative's `fb_three_center_derivative_class`
-joined, then as
-its second derivative's `fb_three_center_hessian_class` joined, then
-as `fb_packed_gather_f32` joined, then as the energy's three-center table
-and the record bound's reached g (and the aux l = 8), the derivatives
-keeping f and i under limits of their own, so an older library would
-refuse a class the bindings promise, then as the conventional ERI's
-`fb_conventional_eri_class` joined again, over a row batch of the
-spherical packed triangle, then as its scatter passes'
-`fb_conventional_eri_pass` joined, then as both reached g, then as
-`ssxeri3` began adding into its slots and its launcher's sub-cell target
-`FB_THREE_CENTER_DERIVATIVE_CELL_TARGET` joined, then as the gradient's
-and the Hessian's (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
-`FB_THREE_CENTER_HESSIAN_CELL_TARGET`) joined, then as
-the conventional pass's `add` left, its kernels adding atomically, and
-`FB_CONVENTIONAL_SPLIT_TARGET` joined (#2538), then as the
-derivatives' tables reached g and l = 8 with the energy's, then as
-`ssperi3` began adding into its slots and
-`FB_THREE_CENTER_PACKED_CELL_TARGET` joined (#2537), then as
-`fb_three_center_derivative_class` took a row window, `row0` and
-`n_row` (#2705), then as `fb_three_center_gradient_class` took `n_dens`
-densities a launch, up to `FB_THREE_CENTER_GRADIENT_MAX_DENSITIES`
-(#2780), then as the third derivative's `fb_three_center_cubic_class`
-joined (#2798), then as its tables reached g and l = 8 (#2803), then
-as `fb_three_center_hessian_class` took `n_dens` densities a launch, up
-to `FB_THREE_CENTER_HESSIAN_MAX_DENSITIES` (#2840), then as the
-conventional ERI's one-launch pack, `fb_pack_lower`, joined (#2358);
-`FB_LOCALIZATION_ABI_VERSION` is 1, the Pipek-Mezey launchers; `fb-doc-check`'s
+reaches (`FB_CORE_ABI_VERSION` is 1, `FB_RECIPES_ABI_VERSION` is 20,
+`FB_INTEGRALS_ABI_VERSION` is 35, `FB_LOCALIZATION_ABI_VERSION` is 1,
+`FB_MP2_ABI_VERSION` is 3, `FB_CI_ABI_VERSION` is 17 and
+`FB_CC_ABI_VERSION` is 3; what each bump changed is git's; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
 version, a digest of the declarations the header reaches (its own, its
@@ -436,30 +329,16 @@ shells at 20 primitives against an acCD aux shell of up to 33, puts
 has few such cells: the slowest launch is 48 threads on a card of 68 SMs.
 The derivative families' tables, the probe and its systems are
 [`measured/hessian.md`](measured/hessian.md), "Deep contractions"; the energy's and the
-conventional ERI's are here, with the families' writes and the
-recommendation. The J/K pass reads B through BLAS and has no cell, so
+conventional ERI's are [`measured/gpu_layer.md`](measured/gpu_layer.md),
+"Deep contractions"; the families' writes and the recommendation are
+here. The J/K pass reads B through BLAS and has no cell, so
 the cost does not reach it.
 
-**The energy's B build, `ssperi3`**, every class's launch over every
-shell pair, unscreened, on the RTX 3080; time only, measured before the
-kernel accumulated (below):
-
-| System | Whole | Budget | Slowest launch whole | Its budget |
-|---|---|---|---|---|
-| ZnH₂, cc-pVDZ / cc-pVDZ-acCD-6-6 | 9.62 s | 0.22 s | `⟨2,2,4⟩`, 48 cells, 0.64 s | 70,656 cells, 0.0043 s |
-| Zn(gly)₂, the same sets | 12.2 s | 2.14 s | `⟨2,2,3⟩`, 2,730 cells, 0.67 s | 97,050 cells, 0.012 s |
-| gly5, cc-pVDZ / cc-pVDZ-JKFIT | 0.52 s | 0.50 s | `⟨0,0,0⟩`, 1,321,334 cells, 0.076 s | unchanged |
-
-**The conventional ERI**, timed through the binary (`[scf]`, `[eri] mode = "conventional"`, the `eri` step's run in
-`timing.json`, which holds the build and its host packing), not a launch
-at a time: ZnH₂ in cc-pVDZ, 53 AOs, 90.7 s; Zn(gly)₂, 223 AOs, 628 s;
-benzene (`tests/data/benzene.xyz`), 114 AOs and no deep contraction,
-5.4 s, the control. A task is one bra pair against one ket pair, a thread
-a spherical bra row, and every thread runs the task's whole bra × ket
-record products: a Zn s–s pair against itself is one thread over
-160,000 primitive quartets. That one thread is a floor no batch width
-moves, which is why ZnH₂'s 231 shell pairs take seventeen times
-benzene's 1,485.
+**The conventional ERI** gives a task, one bra pair against one ket
+pair, to a thread a spherical bra row, and every thread runs the task's
+whole bra × ket record products: a Zn s–s pair against itself is one
+thread over 160,000 primitive quartets. That one thread is a floor no
+batch width moves.
 
 **Which kernels overwrite.** A split is exact only where a cell adds into
 its output; a kernel whose cell zeroes its slots and stores into them
@@ -479,8 +358,7 @@ gains 3 times where the thread families gain 75 to 150: split, it is
 bound by the FP64 pipe, not starved. Every class holds 255 registers a
 thread, so an SM keeps 8 of its one-warp blocks (the register limit, not
 the 16-block one), and its FP64 pipe is 63 to 72% busy
-([`measured/hessian.md`](measured/hessian.md), "Deep contractions"). Its gly5 launches of
-246,030 and 795,497 shallow cells take the 1.7 s a split ZnH₂ launch does.
+([`measured/hessian.md`](measured/hessian.md), "Deep contractions").
 What moved it is fewer FP64 instructions a cell (item 4, #2541).
 
 **The recommendation.** For the user's scope decision, in the order
@@ -516,13 +394,8 @@ there), since its cells are shallow and its launches already wide.
    beside its momentum limits (`FB_THREE_CENTER_GRADIENT_CELL_TARGET`,
    100,000, about the RTX 3080's 104,448 resident threads, and
    `FB_THREE_CENTER_HESSIAN_CELL_TARGET`, 3,125 cells of a warp), and the
-   bindings carry it. Measured: the ZnH₂ gradient's kernels 151.6 s to
-   2.0 s, Zn(gly)₂'s 158.6 s to 10.8 s, agreeing with the whole cells to
-   6e-13 of the largest element; the Hessian's, ZnH₂'s 80 s to 25 s and
-   Zn(gly)₂'s 207 s to 155 s, to 2e-10. No FelizJueves change. PR 2530's
-   ZnH₂ cc-pVTZ gradient should fall from 340 s to tens of seconds (its
-   generator's one-aux-record cells already gave 34 s); its Hessian gains
-   at most the 3 times above until item 4.
+   bindings carry it. No FelizJueves change. Its times are
+   [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions".
 2. **`ssxeri3` accumulates** (FelizJueves, then the workspace).
    `felizjueves/gradient/kernel_xeri3.py`'s `build_xeri3_kernel` drops
    the cell's zeroing of its slots and stores with `atomicAdd`,
@@ -531,12 +404,10 @@ there), since its cells are shallow and its launches already wide.
    (`jk_derivative.rs`'s `derivative_block`, `up.zero` over the block or
    its rows), so the workspace adds only item 1's split there, through
    `block_sizes`'s `launches` for its sizing, which reaches the
-   derivative J/K and the Hessian's cross terms (`hessian.rs`). Measured,
-   time only: ZnH₂'s blocks 204 s to 2.0 s, Zn(gly)₂'s 485 s to 15 s,
-   gly5's 5.8 s to 3.0 s. Built (#2535, FelizJueves#783): the launcher
-   exports `FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`, and with the atomics
-   ZnH₂'s blocks take 2.25 s split and gly5's 2.94 s
-   ([`measured/hessian.md`](measured/hessian.md), "Deep contractions").
+   derivative J/K and the Hessian's cross terms (`hessian.rs`). Built
+   (#2535, FelizJueves#783): the launcher exports
+   `FB_THREE_CENTER_DERIVATIVE_CELL_TARGET`; its times are
+   [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions".
 3. **`ssperi3` accumulates** (FelizJueves, then the workspace).
    `felizjueves/eri/density_fit/kernel_eri3.py`'s packed kernel
    (`_packed_kernel`, `_packed_body`) drops the cell's zeroing, adds with
@@ -546,18 +417,16 @@ there), since its cells are shallow and its launches already wide.
    `tools/emit/packed_three_center_kernels.py`. The build
    (`builder.rs`'s `launch`) then zeroes every batch, not only one with a
    dropped pair, and splits as item 1; `layout.rs`'s `ring_layout` sizes
-   each momentum's `h_cells` region by the sub-cells. Measured, time only:
-   ZnH₂'s B kernels 9.6 s to 0.22 s, Zn(gly)₂'s 12.2 s to 2.1 s, once a
-   calculation. Built (#2537, FelizJueves#785): every packed form adds,
+   each momentum's `h_cells` region by the sub-cells. Built
+   (#2537, FelizJueves#785): every packed form adds,
    and the launcher exports `FB_THREE_CENTER_PACKED_CELL_TARGET`. As in
    item 1, the cells do not size the batch: the pair batch width is cut
    to hold the whole cells (`ring_layout` at a slot of 0), and the build
    then takes the largest run of sub-cells the ERI buffer and its pinned
    staging hold at that width (`build_slot`). Each momentum's launch goes
    in runs of at most that many, its pinned region rewritten once the
-   run before it has gone up. On the RTX 3080 the `eri` step's run takes
-   9.3 s → 0.30 s for ZnH₂ and 1.03 s → 1.00 s for gly5, and the
-   energies agree to 1e-12 hartree.
+   run before it has gone up. Its times are
+   [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions".
 4. **`ssd2eri3`'s mapping: measured, no gain** (#2536). Neither lever
    moves it: the lanes forming a bra record's E tables an axis a lane
    gains 5% at the seven warp-shared classes and nothing on a pass, and
@@ -565,8 +434,9 @@ there), since its cells are shallow and its launches already wide.
    thread hold at 8 warps an SM whatever the block. Every class in the
    warp-shared tower or the spanning windows is slower
    ([`measured/hessian.md`](measured/hessian.md), "Deep contractions"). Item 1 cannot
-   reach this cost either: Zn(gly)₂'s explicit Hessian kernels stay at
-   155 s split, its `⟨1,1,2⟩` 13 s at any split. What could is fewer
+   reach this cost either
+   ([`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions").
+   What could is fewer
    FP64 instructions a cell or fewer registers a thread (#2541, built):
    - **A register cap loses.** `-maxrregcount` 192, 168 or 128 on the
      `ssd2eri3` units alone, for 10, 12 or 16 warps an SM against 8, is
@@ -582,9 +452,9 @@ there), since its cells are shallow and its launches already wide.
      emitter chooses by class, `la ≥ 1` or `lb = 0` among the per-item
      classes, 31 of the 135; nothing in the workspace selects it, and
      the kernels' interface and `FB_INTEGRALS_ABI_VERSION` are unchanged.
-     The split pass on the RTX 3080: ZnH₂ 25.7 s to 17.9 s, Zn(gly)₂
-     152.7 s to 102.0 s, gly5 17.7 s to 17.3 s; the stacks and the
-     classes are [`measured/hessian.md`](measured/hessian.md), "Deep contractions".
+     Its times are [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep
+     contractions"; the stacks and the classes are
+     [`measured/hessian.md`](measured/hessian.md), "Deep contractions".
 5. **The conventional ERI accumulates, then its pairs split**
    (#2538, done). `felizjueves/eri/full_eri/kernel_eri.py`'s `seri` and
    its scatter `sxeri` add every term with `atomicAdd` (FelizJueves's
@@ -606,11 +476,8 @@ there), since its cells are shallow and its launches already wide.
    named once per sub-pair of its bra and of its ket, its roles copied
    (`write_split`). The sub-pairs of a table are so at most `T` more than
    its pairs, and the build's layout sizes each launch's device tables
-   and each batch's pinned ones by that. The probe, the Coulomb pass over
-   ZnH₂'s whole triangle a class pair at a time on the RTX 3080 with the
-   pairs cut toward `T` (time only, before the kernels added): 34.6 s
-   whole, 3.7 s at `T` = 10,000, 3.2 s at 30,000, 3.1 s at 100,000;
-   `(sp|pp)` 1.5 s whole and 0.38 s at 10,000.
+   and each batch's pinned ones by that. The probe's times are
+   [`measured/gpu_layer.md`](measured/gpu_layer.md), "Deep contractions".
 
 ## Scratch: the workspace query
 
@@ -970,44 +837,20 @@ GPUs onto one of them.
   rewrites that ring buffer's host end, each ring buffer on a stream of its
   own, so the wait covers that ring buffer's copies alone and never a GPU's stream or the device, and it
   joins its streams before the step's body (or a method such as `build_jk`,
-  called from a reader's body) returns (`fb_integrals::df_eri::EriManager`, its build's ring
-  and a J/K pass's; `fb_mp2::PairPhase::run_share`, whose one pinned staging
-  buffer is a ring of one on the fork stream its caller hands it: each
-  block of the host's `B_ia` is copied into it and uploaded there, forked
-  from the GPU's stream behind the gemm that last read the block's device
-  end (a resident block's, written once, has no such gemm: the first is
-  forked and the rest go up beside the block pairs before them) and
-  joined back before the next, and the host waits on that copy
-  alone before it rewrites the buffer or returns it; over several GPUs
-  each GPU's share has a staging buffer and a fork stream of its own, and
-  nothing crosses between GPUs: the pair energies come down from each and
-  the host's `PairPhase::gather` lays them out by pair;
-  `fb_mp2::DensityPhase::run_share`, whose staging buffer goes up the same
-  way and whose one pinned landing buffer is a second ring of one on the
-  same fork stream: a row's results come down into it forked from the
-  GPU's stream behind the row's last gemm and joined back before the next
-  row's first write, and the host waits on that copy alone, once the next
-  row is enqueued, before it reads the buffer and hands it to the next
-  download; and the phases built the same way, a staging ring of one and,
-  but for the residual's and the Λ's, a landing on the same fork stream:
+  called from a reader's body) returns; what each holder stages and when it waits is its doc comment
+  (`fb_integrals::df_eri::EriManager`, its build's ring and a J/K pass's;
+  `fb_mp2::PairPhase::run_share`, `fb_mp2::DensityPhase::run_share`,
   `fb_mp2::ResponsePhase::run_share`,
-  `fb_cc::ccsd::ladder::LadderPhase::run` (the body of its `run_share`
-  and of `run_share_into`, which lands nothing and writes `Ω^lad` on the
-  device),
-  `fb_cc::ccsd::dress::DressPhase::run` (the body of its `run_share`
-  and of `run_first_order_share`), whose one buffer goes up and then
-  down, waited on before the host reads what came down,
-  `fb_cc::ccsd::dress::DressPhase::upload_vv`, the same buffer taking
-  `B̃_vv`'s host slab up a run at a time to a GPU that holds it,
+  `fb_cc::ccsd::ladder::LadderPhase::run`,
+  `fb_cc::ccsd::dress::DressPhase::run`,
+  `fb_cc::ccsd::dress::DressPhase::upload_vv`,
   `fb_cc::ccsd::residual::ResidualPhase::run_share`,
   `fb_cc::eom::right::RightPhase::run_share`,
-  `fb_cc::eom::transition::TransitionPhase::d0k`, whose staging takes
-  the occupied diagonal's ones up once and comes home at its end,
-  `fb_cc::ccsd::lambda::LambdaPhase::run_share`, and the CCSD density
-  phase's `fb_cc::ccsd::density::DensityPhase::run_ladder_share`,
-  `fb_cc::ccsd::density::DensityPhase::densities` (the body of its
-  `run_share` and `run_lambda_share`) and
-  `fb_cc::ccsd::density::DensityPhase::run_fock_share`, through
+  `fb_cc::eom::transition::TransitionPhase::d0k`,
+  `fb_cc::ccsd::lambda::LambdaPhase::run_share`,
+  `fb_cc::ccsd::density::DensityPhase::run_ladder_share`,
+  `fb_cc::ccsd::density::DensityPhase::densities`,
+  `fb_cc::ccsd::density::DensityPhase::run_fock_share` and
   `fb_cc::ccsd::density::download`). A ring of one is one type,
   `fb_core_gpu::device::Ring`: its host end home or held by the
   `Pending` of the copy that last used it, `Ring::upload` and
@@ -1185,21 +1028,9 @@ GPUs onto one of them.
   gfx1200 alone and applies on every HIP card, since the card is not known
   before the runtime starts.
 - **K's update in a J/K pass from C is a syrk** into the lower triangle,
-  at half a gemm's flops, mirrored once the pass is done. gly10 cc-pVDZ
-  over cc-pVDZ-JKFIT, release, the SCF's seconds an iteration: on the RTX
-  3080, 3.180 with a gemm and 2.775 with the syrk, one run each (#1858);
-  on the gfx1200, ROCm 7.15, iterations 0 to 18 of three runs each, every
-  one converged in 19 to the same energy (#2233):
-
-  | K's product | `ROCBLAS_USE_HIPBLASLT` unset | `=0` |
-  |---|---|---|
-  | gemm | 3.969, 4.307, 4.293 | 3.385, 3.390, 3.392 |
-  | syrk | 4.666, 4.674, 4.676 | 2.945, 2.936, 2.934 |
-
-  With the routing on, #1858's gemm was the faster on HIP; with it off,
-  the syrk is 13% faster than the gemm and 30% faster than what HIP
-  shipped, and the whole run's wall fell from 94–99 s to 69 s, the run's
-  other GEMMs included.
+  at half a gemm's flops, mirrored once the pass is done; it is the faster
+  on the RTX 3080 and, with the routing off, on the gfx1200
+  ([`measured/gpu_layer.md`](measured/gpu_layer.md), "K's product").
 - **fp64 emulation is K's product alone.** `[resources]
   fp64_emulation_bits` sets, at setup and on every GPU
   (`Locks::emulate_fp64`, `GpuResources::emulate_fp64`), the mantissa
@@ -1209,19 +1040,17 @@ GPUs onto one of them.
   one call and off again: it reads and writes C's other triangle too, and
   its callers, K's products in a J/K pass, mirror the triangle they keep.
   The handle's mode is otherwise native, because it is the handle's whole
-  fp64 level 2 and 3 that the mode reaches: on the handle, as first
-  shipped, it also emulated the pass's memory-bound `Dgemv`s, J's ~170×
-  slower, and a gly10 SCF iteration went from 2.81 s to 6.66 s
-  (`experimental/gemm/emulation`, #2225). Every other call, the
+  fp64 level 2 and 3 that the mode reaches: on the handle it also
+  emulated the pass's memory-bound `Dgemv`s, and J was many times slower
+  ([`measured/gpu_layer.md`](measured/gpu_layer.md), "fp64 emulation").
+  Every other call, the
   Cholesky's trailing update (the library's syrk, whose strict upper
   triangle is the caller's) and every `f32` call stay native. hipBLAS has
   no emulation: the run warns once and is native fp64. At 53 bits it is
-  faster: gly10's SCF loop (RTX 3080, cc-pVDZ/cc-pVDZ-JKFIT, one GPU)
-  2.90 s per iteration native, 2.00 s emulated (1.45×), the energy within
-  1e-12. **It is off by default all the same:** below 53 bits it is a
-  different, less accurate product, and its scratch is outside the budget.
-  K's product at gly10 needs ~192 MiB of it, past the 128 MiB workspace,
-  and cuBLAS then takes all of it from the stream-ordered pool.
+  faster, the energy unchanged (the same entry). **It is off by default
+  all the same:** below 53 bits it is a different, less accurate product,
+  and its scratch is outside the budget: past the 128 MiB workspace,
+  cuBLAS takes all of it from the stream-ordered pool.
 
 ## Build
 
@@ -1260,82 +1089,43 @@ build. `devtools/kernel-compile-watchdog.sh` times a kernel past the cache,
 from the bare line in `compile_commands.json`.
 
 **One shared object per module.** `<module>/kernels/` builds
-`libfb_<module>_kernels.so` at `<build>/<module>/kernels`:
-`libfb_core_kernels.so` (the runtime's own, with no device code: the
-load-time setting of rocBLAS's hipBLASLt routing, queried by
-`fb_hipblaslt_off`),
-`libfb_recipes_kernels.so` (the inverse square root, the
-triangle mirror, the Cholesky diagonal tile, the
-triangular solve's diagonal block, the Jacobi eigensolve of a small
-symmetric matrix, the nonsymmetric eigensolve and its workspace query,
-the sign convention of its columns, the precision
-casts and the mixed-precision axpy:
-`fb_inverse_sqrt`, `fb_mirror_triangle`,
-`fb_cholesky_diagonal`, `fb_trsm_diagonal_f64`, `fb_jacobi`,
-`fb_hessenberg_qr`, `fb_hessenberg_qr_workspace_bytes`,
-`fb_orient_columns`, `fb_cast_f64_f32`, `fb_cast_f32_f64`, `fb_cast_f64_f16`,
-`fb_cast_f16_f64` and `fb_axpy_f32_f64`, the bordered DIIS solve and
-the EDIIS solve and blend: `fb_diis_solve`, `fb_ediis_solve`, and the
-permute-add over a block of rank at most six, one thread an element,
-and the amplitudes' division by their orbital-energy denominators,
-hoisted from the coupled-cluster library: `fb_recipes_permute`,
-`fb_recipes_divide_t1`, `fb_recipes_divide_t2`)
-and `libfb_integrals_kernels.so` (the
-primitive-pair records and their dressed bound, density fitting's fully
-spherical packed three-center integrals, their gradient, their
-uncontracted first derivative, their second derivative and their third,
-density fitting's gather over the packed shell-pair map, the unpack of a
-host-built packed lower triangle, and the conventional ERI's class
-kernels over a row batch: `fb_mmd_records`,
-`fb_ordered_pair_bound`, `fb_three_center_spherical_class`,
-`fb_three_center_gradient_class`,
-`fb_three_center_derivative_class`, `fb_three_center_hessian_class`,
-`fb_three_center_cubic_class`, `fb_packed_gather`, `fb_packed_gather_f32` (the same gather over
-floats, an fp32 J/K pass's),
-`fb_unpack_lower`, `fb_pack_lower`, `fb_conventional_eri_class` and
-`fb_conventional_eri_pass`, the scatter passes of `G` and `X`),
-`libfb_localization_kernels.so` (Pipek-Mezey's populations, pair angles,
-rotations, functional and identity: `fb_pm_*`) and
-`libfb_mp2_kernels.so` (the closed-shell DF-MP2 pair energies of a block
-pair of occupied orbitals, one block of threads reducing each pair's
-`n_vir × n_vir` tile of `(ia|jb)`, which holds its own exchange partner:
-`fb_mp2_pair_energies`; and the density phase's two passes over a row of
-such tiles, each turned in place by one block of threads with no shared
-memory, `(ia|jb)` into `2 t − tᵀ` and that into the unrelaxed density's
-factors: `fb_mp2_amplitudes`, `fb_mp2_density_factors`; and the response
-phase's general pass, any two weights, divided by Δ or by one:
-`fb_mp2_combine_tiles`),
-`libfb_ci_kernels.so` (the determinant CI's sigma, one thread a
-determinant: its gather of D over the replacement lists, its gather of σ
-from G, diag(H), each over a restricted space's blocks too, the 1-RDM's unpacking and the symmetric layout's pack and
-unpack; the solver's S², penalized diagonal and preconditioner, the first
-two over a restricted space's blocks too; the 2-RDM's
-gather of D over every ordered pair and its assembly of Γ; the 3-RDM's
-gather of R and L2, the consume's copy of (tu|vw), fdm2 and the wedge:
-`fb_ci_*`) and
-`libfb_cc_kernels.so` (the coupled-cluster unpack of packed symmetric
-triangles into a dense block, and the t1-dressing of a batch of rows by
-its blocks: `fb_cc_unpack`, `fb_cc_dress`)
-today, each beside
-its two ABI entries; `fb-doc-check`'s `doc_lists.rs` fails a function a
-library's bindings declare that this list does not name. Under CUDA each
+`libfb_<module>_kernels.so` at `<build>/<module>/kernels`, each beside
+its two ABI entries, and what each function does is its binding's doc
+comment:
+
+- `libfb_core_kernels.so`: `fb_hipblaslt_off`;
+- `libfb_recipes_kernels.so`: `fb_inverse_sqrt`, `fb_mirror_triangle`,
+  `fb_cholesky_diagonal`, `fb_trsm_diagonal_f64`, `fb_jacobi`,
+  `fb_hessenberg_qr`, `fb_hessenberg_qr_workspace_bytes`,
+  `fb_orient_columns`, `fb_cast_*`, `fb_axpy_f32_f64`, `fb_diis_solve`,
+  `fb_ediis_solve`, `fb_recipes_permute`, `fb_recipes_divide_t1`,
+  `fb_recipes_divide_t2`;
+- `libfb_integrals_kernels.so`: `fb_mmd_records`, `fb_ordered_pair_bound`,
+  `fb_three_center_*`, `fb_packed_gather`, `fb_packed_gather_f32`,
+  `fb_unpack_lower`, `fb_pack_lower`, `fb_conventional_eri_class`,
+  `fb_conventional_eri_pass`;
+- `libfb_localization_kernels.so`: `fb_pm_*`;
+- `libfb_mp2_kernels.so`: `fb_mp2_*`;
+- `libfb_ci_kernels.so`: `fb_ci_*`;
+- `libfb_cc_kernels.so`: `fb_cc_unpack`, `fb_cc_dress`.
+
+`fb-doc-check`'s `doc_lists.rs` fails a function a library's bindings
+declare that this list does not name. Under CUDA each library
 compiles every `.cu` whole, its own module, with no device link, as a HIP
 build does: a launcher launches a specialization another unit defines through
 the host stub that unit exports (`-static-global-template-stub=false`),
 that unit registers its own code, and the library's link refuses an
 undefined symbol (`--no-undefined`), so a specialization no unit defines
 fails the build as a device link would have. The runtime loads a module whole at its
-first launch in a process, so one device link made the integrals library one
-434 MB sm_86 image that cost 0.9 s, and its first function 0.4 s more, in
-every process's first integral (#2863); a unit's module is 0.17 MB at the
-median and 1.4 MB at most, and loads in milliseconds. The library on disk is
-larger, 360 MB against 128 MB, since the units' small images go uncompressed. Each links the shared vendor runtime, not CMake's static
+first launch in a process, so one device link cost every process's first
+integral the whole library's image, where a unit's module loads in
+milliseconds ([`measured/gpu_layer.md`](measured/gpu_layer.md), "No device
+link"). Each links the shared vendor runtime, not CMake's static
 default, so that the
 launches inside it and the C ABI's `wwr_get_last_error()` read the same
 last error. Under HIP the `.cu` compiles as C++ with `hip::device` private
 to the library. A library links no other, and includes none of another's
-sources (`libfb_integrals_kernels.so` linked the recipes library for the
-records' sort until the fork left that order out), so a file under a
+sources, so a file under a
 module's `kernels/` reaches the crate that links that module's library
 and its dependents alone. What every library shares, its ABI entries, include path, links
 and these per-backend properties, is one CMake function,
@@ -1345,18 +1135,11 @@ The generated units find
 FelizJueves' runtime header with `FJ_WAVEFRONT` set to `WWR_WARP_SIZE`.
 
 One Rust crate per library declaring its `links` key: the `-sys` crates
-`fb-integrals-sys` and `fb-localization-sys`, and
-four crates with no `-sys` crate, each holding its bindings and its safe
-layer together: `fb-recipes` at `recipes/gpu`, with the recipes and the
-DIIS cursor and ring over them (`fb_recipes::diis`),
-`fb-mp2` at `mp2/gpu`, with the DF-MP2 pair phase's block walk over its
-launch (`fb_mp2::PairPhase`) and the gradient's density phase's over its
-two (`fb_mp2::DensityPhase`),
-`fb-ci` at `ci/gpu`, with the occupation strings and the sigma over its
-launches (`fb_ci::sigma::Sigma`),
-and `fb-core-gpu` at `core/gpu`, over the runtime's own
-`libfb_core_kernels.so`,
-which is the workspace graph the test selection runs on. Their `build.rs`
+`fb-integrals-sys` and `fb-localization-sys`, and five crates with no
+`-sys` crate, each holding its bindings and its safe layer together
+(each one's row in [`crates.md`](crates.md), "What is here"):
+`fb-recipes` at `recipes/gpu`, `fb-mp2` at `mp2/gpu`, `fb-ci` at
+`ci/gpu`, `fb-cc` at `cc/gpu` and `fb-core-gpu` at `core/gpu`, which is the workspace graph the test selection runs on. Their `build.rs`
 include `kernel_lib.rs` after `capi_dir.rs`: `link_kernel_lib(module)`
 finds the library in the same `<build>` the C ABI library came from, links
 it and sets the rpaths: its own library's directory, the C ABI's, and every
