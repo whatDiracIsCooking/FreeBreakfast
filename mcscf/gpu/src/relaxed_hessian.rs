@@ -598,6 +598,10 @@ pub struct RelaxedHessian<'a, 't> {
     counts: ResponseCounts,
     /// Where its response's deflation is ([`RelaxedHessian::deflate`]).
     deflation: Deflating,
+    /// The probe column's Rayleigh quotient once a probe on it has
+    /// passed, which every later probe on it reuses
+    /// (`crate::zvector`, "The block solve", 2.).
+    pub(crate) rho: Option<f64>,
     /// The tenants, borrowed for the point and kept by the caller across
     /// points (a loop's macro iterations): F^I, ppaa and papa on their
     /// host ends, which [`RelaxedHessian::new`] reads them into.
@@ -710,6 +714,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             relaxed: false,
             counts: ResponseCounts::default(),
             deflation: Deflating::Off,
+            rho: None,
             t,
         })
     }
@@ -857,6 +862,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     pub fn at_weights(self, weights: &'a [f64]) -> Self {
         RelaxedHessian {
             at: weights,
+            rho: None,
             ..self
         }
     }

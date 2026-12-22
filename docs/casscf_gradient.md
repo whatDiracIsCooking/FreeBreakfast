@@ -188,9 +188,9 @@ Z-vector:
   right-hand side at that point is A₁, an orbital one and a QD-NEVPT2
   one alike (the roots' pair products A₁ too), so a Z-vector's Krylov
   space meets neither mode but by rounding; the probe's s, spread over
-  every pair, does. With dynamic weights the probe runs once before the
-  roots' solves; a coupling's last solve is on the same H̃. Its cost is
-  one more solve's products
+  every pair, does. **One probe an H̃**: a passing probe leaves ρ on
+  H̃, and every later probe on it reuses ρ with no product
+  (`fb_mcscf::zvector`, "The block solve", 2.). Its cost is one solve's products an H̃
   ([`measured/casscf_gradient.md`](measured/casscf_gradient.md), "The
   state-averaged Lagrangian"). In one process
   the Z-vectors after it are the same to the bit as without it: `pcg`

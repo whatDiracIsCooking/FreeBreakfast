@@ -82,7 +82,13 @@
 //!    (`PROBE_RESPONSE`): a tighter one resolves ρ past what its bar
 //!    reads. ρ is returned and its products said at debug; the column
 //!    is in no result, and H̃'s products keep no state, so the solves
-//!    after it are what they are without it.
+//!    after it are what they are without it. **One probe an H̃**: a
+//!    probe that passes leaves ρ on H̃, and every later probe on it, a
+//!    block solve's or [`Tenants::probe`], is the same solve on the same
+//!    operator, so it hands that ρ back with no product and says so at
+//!    debug; the deflation its first product harvested stays on H̃ too
+//!    ("Deflation"). A new H̃, or one at other weights
+//!    ([`RelaxedHessian::at_weights`]), probes again.
 //! 3. **The columns in batches** of the layout's k, the last one shorter.
 //!    w by [`RelaxedHessian::respond`], the coupled product's CI rows at
 //!    x_o = 0 solved with no J/K call, to half `tolerance` (skipped for a
@@ -381,8 +387,10 @@ impl Tenants<'_> {
     /// `tolerance`, each product's CI response at 1e-8 of its right-hand
     /// side or `relaxed`'s own stop if looser, the bar's resolution:
     /// H̃ u = −s for a fixed unit s, its Rayleigh quotient
-    /// `ρ = −u·s / u·u ≥ λ_min(H̃)` back. A Z-vector on H̃ is
-    /// [`Tenants::solve`]'s after it, the caller's to run once an H̃: a
+    /// `ρ = −u·s / u·u ≥ λ_min(H̃)` back, or with no product the ρ an
+    /// earlier probe on `relaxed` left (the module's "The block solve", 2.).
+    /// A Z-vector on H̃ is [`Tenants::solve`]'s after it, the caller's to
+    /// run once an H̃: a
     /// state average's saddle point has an H̃ with a negative direction
     /// the Z-vector's own Krylov space need not meet, and there its PCG
     /// has no convergence guarantee (`docs/casscf_gradient.md`, "The
@@ -656,8 +664,9 @@ fn probe(into: &mut [f64]) {
 /// by `inverse`, to the looser of [`PROBE_RESIDUAL`] over `√n` and
 /// `tolerance`, each product's CI response at [`PROBE_RESPONSE`] or
 /// H̃'s own stop if looser, −s in `minus` and u in `u`, the reads through `h_io`;
-/// ρ = −u·s / u·u back, over `diagonal` H's over the pairs, and its
-/// products said at debug.
+/// ρ = −u·s / u·u back, over `diagonal` H's over the pairs, its
+/// products said at debug and ρ left on `relaxed`; with ρ already there,
+/// that ρ back and no product.
 ///
 /// # Errors
 /// `Divergence` for a singular or saddle H̃: ρ at or under 1e-8 of max
@@ -681,6 +690,11 @@ fn probe_column(
     (s, h_io): (&mut [f64], &mut Option<PinnedScratch<'_, f64>>),
 ) -> Result<f64> {
     let n = s.len();
+    // H̃ probed once already: the same solve on the same operator.
+    if let Some(rho) = relaxed.rho {
+        log::debug!("H̃'s probe column: ρ {rho:.3e} reused, no products");
+        return Ok(rho);
+    }
     probe(s);
     // The probe's first product harvests the response's deflation
     // ("Deflation").
@@ -734,6 +748,7 @@ fn probe_column(
          {stop:.1e}",
         sweeps + 1
     );
+    relaxed.rho = Some(rho);
     Ok(rho)
 }
 
@@ -974,7 +989,8 @@ impl BlockTenants<'_> {
     /// `dynamic` the operator is `A + G W′ Gᵀ`, by Woodbury, and the
     /// refinements also shrink the roots' Z-vectors' share, which may
     /// stand above `tolerance`. Into `into`'s stacks; the
-    /// probe column's Rayleigh quotient ρ back.
+    /// probe column's Rayleigh quotient ρ back, an earlier solve's on
+    /// `relaxed` with no product (the module's "The block solve", 2.).
     ///
     /// # Errors
     /// `Divergence` for a singular H̃ (the probe's ρ at or under 1e-8 of
