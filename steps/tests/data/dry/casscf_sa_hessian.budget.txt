@@ -15,18 +15,18 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.96 MiB     1.38 MiB   631.50 KiB
-scratch (packed)           9.52 MiB     2.38 MiB            -
-  plain sum               17.61 MiB     4.93 MiB            -
-  lower bound              9.52 MiB     2.38 MiB            -
+scratch (packed)           9.53 MiB     2.38 MiB            -
+  plain sum               17.62 MiB     4.93 MiB            -
+  lower bound              9.53 MiB     2.38 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    140.77 MiB     3.76 MiB   631.50 KiB
+total                    140.78 MiB     3.76 MiB   631.50 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 9.52 MiB, plain sum 17.61 MiB, lower bound 9.52 MiB (casscf_hessian_response)
+scratch device 0: packed 9.53 MiB, plain sum 17.62 MiB, lower bound 9.53 MiB (casscf_hessian_response)
   casscf                 644.00 KiB at offset 0 B
-  casscf_hessian_response     9.52 MiB at offset 0 B
+  casscf_hessian_response     9.53 MiB at offset 0 B
   casscf_response        546.25 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   df_hessian               6.35 MiB at offset 0 B
