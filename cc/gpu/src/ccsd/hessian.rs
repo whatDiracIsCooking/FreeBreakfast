@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod amplitudes;
 pub mod density;
 pub mod dress;
 pub mod lambda;

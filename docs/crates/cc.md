@@ -19,3 +19,4 @@ it is its own. The reference is each item's doc comment.
 | `fb_cc::ccsd::hessian::dress` | The DF-CCSD Hessian's first-order dress along B^x and t1^x, and F̃^(x) |
 | `fb_cc::ccsd::hessian::lambda` | g2's tangent in its integrals, a share over the Λ phase |
 | `fb_cc::ccsd::hessian::omega` | ξ, the amplitudes' residual's tangent in its integrals, the DF-CCSD Hessian's first-order right-hand side, a share over the EOM right phase |
+| `fb_cc::ccsd::hessian::amplitudes` | The first-order amplitudes' solve, `A t^x = −ξ^x` a column at a time over EOM's right sigma |
