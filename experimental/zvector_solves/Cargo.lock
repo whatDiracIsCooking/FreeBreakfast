@@ -317,6 +317,7 @@ dependencies = [
  "fb-integrals-host",
  "fb-io",
  "fb-mcscf",
+ "fb-recipes",
  "fb-steps",
  "log",
 ]

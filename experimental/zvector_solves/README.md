@@ -102,3 +102,44 @@ default it is a fresh directory under the system's temporary one, and each
 point's directory in it must not exist yet. The binary prints
 `baseline.md`'s tables and one `acceptance:` line a column, and it exits 1
 if a column's residual is over its tolerance.
+
+## One probe a point (`src/shared_probe.rs`, #4798)
+
+`shared_probe::run` builds a point's H̃ as the harness does. Then, in one
+plan on that same H̃, it runs the baseline's three calls and this
+module's solve. That solve takes the probe column once
+(`zvector::Tenants::probe`) and solves the three columns after it, one at
+a time. Each column is the block solve's steps 3 to 5 at k = 1, rebuilt
+from the public pieces:
+
+- w by `RelaxedHessian::respond`, to half the tolerance;
+- H_oc w by `apply_coupled` at x_o = 0;
+- `fb_recipes::pcg` on H̃, preconditioned by `1 / diag(H)`, to half the
+  tolerance;
+- λ_c by `RelaxedHessian::delta`, plus w;
+- the unreduced residual by one `apply_coupled` at λ.
+
+It also keeps step 6: a column still above its tolerance is solved again
+for its residual, at most three times. `probed` takes a slice of columns.
+The probe's first product harvests the CI response's deflation vectors.
+Nothing after it harvests again, so all three columns use the probe's
+vectors.
+
+**What the public API does not reach.** Two of the production solve's
+controls are crate-private: H̃'s relaxed products
+(`RelaxedHessian::relax`, the module's "Inexact products") and the inner
+responses' bound (`RelaxedHessian::bound`). Here every product runs at
+H̃'s fixed response tolerance, `response_tolerance_for` of the tightest
+column. That is 1e-10, the floor, at both points. The baseline's products
+relax, so the two solves' CI sweeps differ by more than the probe. Their
+products of H̃ and J/K passes are what compare.
+
+`src/bin/shared_probe.rs` prints [`shared_probe.md`](shared_probe.md)'s
+tables and one `acceptance:` line a column (the harness's `unreduced` at
+the column's λ against its tolerance). It also prints the probe's
+products once a point. Run it from the repository root:
+
+```bash
+bash -c '. devtools/lib.sh && with_gpu_card cuda \
+  experimental/zvector_solves/target/release/shared_probe [--lrsb <dir>] [--scratch <dir>]'
+```

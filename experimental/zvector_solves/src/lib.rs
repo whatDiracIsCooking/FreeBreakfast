@@ -51,6 +51,8 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response, ResponseCounts};
 use fb_mcscf::zvector::{BlockSpans, BlockTenants, Lambda, response_tolerance_for};
 
+pub mod shared_probe;
+
 /// Every column's tolerance but the coupling's, the default
 /// `response_tolerance`.
 pub const TOLERANCE: f64 = 1e-10;
