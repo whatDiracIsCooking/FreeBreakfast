@@ -44,6 +44,9 @@ SETS = [
     ("def2-SVP-acCD-6-6", "def2-SVP", 78),
     ("def2-TZVP-acCD-6-6", "def2-TZVP", 221),
     ("6-31gstarstar-acCD-6-6", "6-31gstarstar", 82),
+    ("6-311plusplusgstarstar-acCD-6-6", "6-311plusplusgstarstar", 124),
+    ("def2-SVPD-acCD-6-6", "def2-SVPD", 125),
+    ("d-aug-cc-pVDZ-acCD-6-6", "d-aug-cc-pVDZ", 195),
 ]
 
 

@@ -135,7 +135,7 @@ fn fast_tests() -> bool {
 
 /// Each committed acCD set and its orbital set: `data/aux_basis/README.md`'s
 /// commands, `free-breakfast-accd` at its defaults.
-const COMMITTED_SETS: [(&str, &str); 9] = [
+const COMMITTED_SETS: [(&str, &str); 12] = [
     ("cc-pVDZ-acCD-6-6", "cc-pVDZ"),
     ("cc-pVTZ-acCD-6-6", "cc-pVTZ"),
     ("cc-pCVDZ-acCD-6-6", "cc-pCVDZ"),
@@ -145,6 +145,9 @@ const COMMITTED_SETS: [(&str, &str); 9] = [
     ("def2-SVP-acCD-6-6", "def2-SVP"),
     ("def2-TZVP-acCD-6-6", "def2-TZVP"),
     ("6-31G**-acCD-6-6", "6-31G**"),
+    ("6-311++G**-acCD-6-6", "6-311++G**"),
+    ("def2-SVPD-acCD-6-6", "def2-SVPD"),
+    ("d-aug-cc-pVDZ-acCD-6-6", "d-aug-cc-pVDZ"),
 ];
 
 /// Every element of every committed acCD set is [`contracted_shells`] at the
@@ -161,7 +164,7 @@ const COMMITTED_SETS: [(&str, &str); 9] = [
 /// distance are printed.
 #[test]
 fn every_committed_set_is_the_generator_at_its_defaults() {
-    // Slow: every element of nine sets, a few hundred contractions;
+    // Slow: every element of twelve sets, a few hundred contractions;
     // contraction_matches_the_scaled_reference is its fast representative.
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

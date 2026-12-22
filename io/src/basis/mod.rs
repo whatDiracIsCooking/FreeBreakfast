@@ -57,7 +57,7 @@
 //! orbital basis is one the SAD guess carries stamps for (`data/sad/`), and a
 //! SAD density in an aux basis means nothing, so [`resolve_basis`] never
 //! sees an aux basis and [`resolve_aux_basis`] never sees an orbital one.
-//! They are compiled in, about 16 MB of them, for the reason the orbital
+//! They are compiled in, about 18 MB of them, for the reason the orbital
 //! bases are and the C++ gives: this tree installs nothing, so a data
 //! directory read at run time would need an install rule and a search path
 //! that can work on one machine and not the next, while a name that resolves
@@ -139,10 +139,14 @@ const BUILTIN: [(&str, &str); 19] = [
 /// The aux bases compiled into this crate, from `data/aux_basis/`, in
 /// [`BUILTIN`]'s shape: `kBuiltinAuxBases`.
 /// Reached through [`resolve_aux_basis`] alone; disjoint from [`BUILTIN`].
-const BUILTIN_AUX: [(&str, &str); 14] = [
+const BUILTIN_AUX: [(&str, &str); 17] = [
     (
         "6-31G**-acCD-6-6",
         include_str!("../../../data/aux_basis/6-31gstarstar-acCD-6-6.json"),
+    ),
+    (
+        "6-311++G**-acCD-6-6",
+        include_str!("../../../data/aux_basis/6-311plusplusgstarstar-acCD-6-6.json"),
     ),
     (
         "aug-cc-pVDZ-JKFIT",
@@ -185,8 +189,16 @@ const BUILTIN_AUX: [(&str, &str); 14] = [
         include_str!("../../../data/aux_basis/cc-pVTZ-acCD-6-6.json"),
     ),
     (
+        "d-aug-cc-pVDZ-acCD-6-6",
+        include_str!("../../../data/aux_basis/d-aug-cc-pVDZ-acCD-6-6.json"),
+    ),
+    (
         "def2-SVP-acCD-6-6",
         include_str!("../../../data/aux_basis/def2-SVP-acCD-6-6.json"),
+    ),
+    (
+        "def2-SVPD-acCD-6-6",
+        include_str!("../../../data/aux_basis/def2-SVPD-acCD-6-6.json"),
     ),
     (
         "def2-TZVP-acCD-6-6",
