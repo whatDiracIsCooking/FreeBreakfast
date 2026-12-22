@@ -12,6 +12,8 @@
 //!   τ^xyz⟩` and `Σ_(xy|z) 2 ⟨F[I^(z)], τ^xy⟩`.
 //! - [`k0`]: the group k = 0's 𝒯 terms, ∇³_λ E on three columns of
 //!   the parameters.
+//! - [`k1`]: the products a·𝒜^z b of the Hessian's operator at the
+//!   derivative integrals, the group k = 1's.
 //! - [`k2`]: the group k = 2, the Hessian's E_xy at a run of weighted
 //!   first-order densities.
 //! - [`response`]: b^x and z^x, the multiplier's first-order response.
@@ -22,5 +24,6 @@ pub mod densities;
 pub mod explicit;
 pub mod exyz;
 pub mod k0;
+pub mod k1;
 pub mod k2;
 pub mod response;
