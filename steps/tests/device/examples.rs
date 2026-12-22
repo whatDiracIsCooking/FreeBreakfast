@@ -524,7 +524,7 @@ fn localization_example() {
 /// and no β above 0.8, oxidation state +3 (Knizia 2013, Table 2).
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `population_device.rs`' `the_populations_match_pyscf` is its fast
+/// `population_device.rs`' `the_population_files_round_trip` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
