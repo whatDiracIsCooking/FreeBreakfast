@@ -294,7 +294,13 @@ impl Step<Run> for GroupsS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Groups> {
         let n_atom = s.n_atom();
-        let spans = K10Spans::new((&s.dims, n_atom), s.orbitals, &s.sets, n_atom)?;
+        let spans = K10Spans::new(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, n_atom),
+            s.orbitals,
+            &s.sets,
+            n_atom,
+        )?;
         let (alpha, beta) = &s.sets;
         let mut device = Layout::new();
         let _: Span<u8> = device.span(spans.bytes().0);

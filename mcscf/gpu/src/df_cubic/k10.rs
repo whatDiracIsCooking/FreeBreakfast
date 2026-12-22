@@ -112,8 +112,9 @@ pub struct K10Tenants<'a> {
 impl K10Spans {
     /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals
     /// of the manager of `dims` and the root's strings `sets`, the walk in
-    /// runs of at most `most` atoms: the step's `mem_budget` declares
-    /// [`Self::bytes`] on gpu0.
+    /// runs of at most `most` atoms, the next tenants of `device` and
+    /// `pinned` on gpu0: the step's `mem_budget` declares [`Self::bytes`]
+    /// there.
     ///
     /// # Errors
     /// The operators' and [`SigmaSpans::new`]'s, for spaces past `n_mo`
@@ -123,6 +124,7 @@ impl K10Spans {
         "a run is at least one atom and at most every atom"
     )]
     pub fn new(
+        (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
@@ -130,16 +132,15 @@ impl K10Spans {
     ) -> Result<K10Spans> {
         let n3 = 3 * n_atom;
         let dim = sets.0.count() * sets.1.count();
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let products = k1::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             orbitals,
             (dim, &ROOT),
             most,
         )?;
         let operator = third_derivative::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             (&sets.0, &sets.1),
             orbitals,
@@ -147,14 +148,14 @@ impl K10Spans {
         )?;
         let sizing = SigmaSpans::new(&mut Layout::new(), &sets.0, &sets.1)?;
         let walk = derivative::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             &sizing,
             orbitals,
             (ROOT.len(), most),
         );
         let triple = k0::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             (&sets.0, &sets.1),
             orbitals,
@@ -184,7 +185,8 @@ impl K10Spans {
         Ok(spans)
     }
 
-    /// The `(device, pinned)` bytes on gpu0.
+    /// The `(device, pinned)` bytes on gpu0, the layouts' tenants before
+    /// these included.
     #[must_use]
     pub fn bytes(&self) -> (usize, usize) {
         self.bytes
