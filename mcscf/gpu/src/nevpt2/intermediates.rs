@@ -31,8 +31,30 @@
 //! | `make_a23`, `make_a25` | [`Intermediate::A23`], [`Intermediate::A25`] |
 //! | `make_dm3_h`, `make_dm2_h`, Si's `make_hdm1` | [`Intermediate::Dm3H`], [`Intermediate::Dm2H`], [`Intermediate::Hdm1`] |
 //!
-//! A state's own intermediates alone: the C++'s `overlap` argument, 0 for
-//! a QD transition, is 1 here.
+//! # A transition
+//!
+//! [`make_transition`] builds them over a pair's transition RDMs (bra I,
+//! ket J, `make_dm123`'s order, which no row reorders) and their overlap
+//! ⟨I|J⟩, 0 between two roots, 1 on one: each Dyall block is then
+//! K^(I,J) = ⟨I|μ† [H_act, ν]|J⟩ (#4426). Two things set it apart from
+//! [`make`], a state's own:
+//!
+//! - **A row of δ alone** reads no RDM and carries ⟨I|J⟩, so it is summed
+//!   at the overlap times its scale: Hdm1's `2δ` and Hdm2's two `δ ⊗ δ`,
+//!   the C++'s `overlap` argument of `make_hdm1` and `make_hdm2`. Every
+//!   other row reads an RDM.
+//! - **A3's first row** is [`A3_TRANSITION`], `"ia,pi->pa"`:
+//!   `[H^(1), a†_a] = Σ_i h_ia a†_i` read as ⟨I|a_p a†_i|J⟩ = Hdm1[p, i].
+//!   The table keeps the C++'s `"ia,ip->pa"`, its transpose, the same only
+//!   where dm1 is symmetric, a state's own: [`make`] and the adjoints that
+//!   read the table differentiate the C++'s row, along a direction of dm1
+//!   that need not be symmetric.
+//!
+//! No other row uses an index symmetry a transition RDM lacks, and Sr's
+//! and Si's read the pair's own f3ca and f3ac (`fb_ci::rdm::trans_rdm3_f3`).
+//! Si's one-body block, [`Intermediate::A25`], is the exception: its
+//! `"ap->pa"` row reads h1e alone and its others transcribe A3's
+//! transpose, so [`make_transition`] refuses it; a root's is [`make`]'s.
 //!
 //! **A slice-add** (`a16[:, i, :, :, :, i] += fdm2`, and a22's two), a
 //! diagonal no [`Block`] expresses, is one `permute` an active index into
@@ -189,6 +211,10 @@ use Op::{Built, Delta, Dm1, Dm2, Dm3, F3ac, F3ca, H1e, H2e};
 /// One row: the C++'s subscripts, its operands and its scale.
 pub(super) type Row = (&'static str, &'static [Op], f64);
 
+/// A3's first row over a transition, in place of the C++'s `"ia,ip->pa"`
+/// (the module's "A transition").
+const A3_TRANSITION: Row = ("ia,pi->pa", &[H1e, Built(Hdm1)], 1.0);
+
 /// One slice-add, the C++'s `diag_*` launch: the row index it comes
 /// before, the rows summed into the zeroed `n_act⁴` fdm2, and the add, a
 /// string whose output names one letter twice (`"prab->pirabi"`:
@@ -201,6 +227,8 @@ impl Intermediate {
         match self {
             Hdm1 => &[("ij->ij", &[Delta], 2.0), ("ji->ij", &[Dm1], -1.0)],
             A3 => &[
+                // A transition's is `A3_TRANSITION`, the module's "A
+                // transition".
                 ("ia,ip->pa", &[H1e, Built(Hdm1)], 1.0),
                 ("ijka,pj,ik->pa", &[H2e, Delta, Dm1], 2.0),
                 ("ijka,jpik->pa", &[H2e, Dm2], -1.0),
@@ -462,6 +490,64 @@ pub fn make(
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    build(gpu, which, n_act, (inputs, None), built, out, scratch)
+}
+
+/// The intermediate `which` of the pair `inputs` and `overlap` = ⟨I|J⟩,
+/// `inputs` the pair's transition RDMs (bra I) and `n_act` its active
+/// orbitals, into `out` on `gpu`'s stream: [`make`]'s rows, a row of δ
+/// alone at `overlap` times its scale and A3's first [`A3_TRANSITION`]
+/// (the module's "A transition"). `built` holds the intermediates
+/// it reads (the module's table), each of the same pair, by name. A Dyall
+/// block is then K^(I,J) = ⟨I|μ† [H_act, ν]|J⟩. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` for `scratch` under [`Intermediate::scratch`]'s, an
+/// intermediate it reads missing from `built`, or [`Intermediate::A25`],
+/// which has no transition form; the zero's, a permute's or a gemm's
+/// failure.
+#[debug_requires(eq!(out.len(), which.len(n_act)), "out is the intermediate's length")]
+#[debug_requires(
+    built.iter().all(|(b, p)| p.len() == b.len(n_act)),
+    "each built intermediate is its length"
+)]
+#[track_caller]
+pub fn make_transition(
+    gpu: &GpuResources,
+    which: Intermediate,
+    n_act: usize,
+    (inputs, overlap): (&EnergyInputs<'_>, f64),
+    built: &[(Intermediate, Part<'_, f64>)],
+    out: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    if which == A25 {
+        return Err(Error::config(format!(
+            "nevpt2 A25: Si's one-body block has no transition form (overlap {overlap})"
+        )));
+    }
+    build(
+        gpu,
+        which,
+        n_act,
+        (inputs, Some(overlap)),
+        built,
+        out,
+        scratch,
+    )
+}
+
+/// [`make`]'s body, or [`make_transition`]'s at `Some` overlap.
+#[track_caller]
+fn build(
+    gpu: &GpuResources,
+    which: Intermediate,
+    n_act: usize,
+    (inputs, transition): (&EnergyInputs<'_>, Option<f64>),
+    built: &[(Intermediate, Part<'_, f64>)],
+    out: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
     let need = which.scratch(n_act)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
@@ -482,6 +568,14 @@ pub fn make(
             diagonal(gpu, add, n_act, alpha, part(&fdm2, 0, n4), out)?;
         }
         if let Some(&row) = rows.get(k) {
+            let row = match transition {
+                None => row,
+                Some(_) if which == A3 && k == 0 => A3_TRANSITION,
+                Some(overlap) if row.1.iter().all(|&op| op == Delta) => {
+                    (row.0, row.1, row.2 * overlap)
+                }
+                Some(_) => row,
+            };
             run(gpu, which, row, n_act, inputs, built, out, scratch)?;
         }
     }
