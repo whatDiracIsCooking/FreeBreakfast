@@ -40,3 +40,4 @@ pieces = true          # h_PQ, d^CAS, d^PT2 and csf in nac.json beside the total
 [nevpt2_response]      # load: read its files from the input; write: them, off by default
 load = false
 write = true
+symmetry_gate = true   # false skips each Lagrangian's symmetry check (its scratch too) and warns once

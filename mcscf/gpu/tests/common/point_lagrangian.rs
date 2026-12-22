@@ -102,7 +102,7 @@ impl PointLagrangian {
             (&s.alpha, &s.beta),
             (&s.dims, 1),
             walk,
-            1,
+            (1, true),
         )?;
         Ok(PointLagrangian {
             spans: Some(spans),

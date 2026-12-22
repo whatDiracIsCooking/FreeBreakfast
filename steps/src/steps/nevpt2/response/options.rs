@@ -14,8 +14,8 @@ use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
 
-/// `[nevpt2_response]`: its `load` and `write` alone, the step's other
-/// options being `[nevpt2]`'s and `[casscf]`'s. Where the config asks for
+/// `[nevpt2_response]`: its `load`, `write` and `symmetry_gate`, the
+/// step's other options being `[nevpt2]`'s and `[casscf]`'s. Where the config asks for
 /// `[gradient]` beside `[nevpt2]`, setup refuses, each `InvalidConfig`
 /// naming its key (`docs/nevpt2_gradient.md`, "Config"): a `[casci]`
 /// reference; without `quasi_degenerate`, a `[casscf]` of two or more
@@ -27,7 +27,7 @@ use crate::steps::nevpt2::Nevpt2Step;
 /// `frozen_core` is taken. Where it asks for `[nac]` beside `[nevpt2]
 /// quasi_degenerate`, at fixed or dynamic weights: a `frozen_core` other
 /// than none, naming the key, since the coupling is all-electron.
-#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Nevpt2ResponseTable {
     /// Whether the step reads its files from the run's input instead of
@@ -36,6 +36,21 @@ pub struct Nevpt2ResponseTable {
     /// Whether the step writes its files at its end; absent, the step's
     /// default, true ([`Config::writes`]).
     pub write: Option<bool>,
+    /// Whether each Lagrangian's symmetry gate runs
+    /// (`docs/nevpt2_gradient.md`, "The symmetry gate"). Default true;
+    /// false skips it, plans none of its scratch, reports its six blocks
+    /// as zeros and warns once a run.
+    pub symmetry_gate: bool,
+}
+
+impl Default for Nevpt2ResponseTable {
+    fn default() -> Self {
+        Nevpt2ResponseTable {
+            load: false,
+            write: None,
+            symmetry_gate: true,
+        }
+    }
 }
 
 impl Table for Nevpt2ResponseTable {
@@ -99,4 +114,74 @@ fn coupling(config: &Config, dims: &Dims) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! `symmetry_gate` (tier 3): the key parses, on by default; a value
+    //! that is no boolean is refused naming the value and the key's line; and a dry budget of
+    //! `examples/qd_nevpt2_dw_nac.toml` declares less device scratch for
+    //! `nevpt2_response` with it off than on (the gate's own tenants), and
+    //! no more pinned.
+
+    use fb_core::error_handling::{ErrorKind, Result};
+    use fb_core_gpu::budget::{Backing, Kind};
+    use fb_core_gpu::flow::Bus;
+
+    use crate::bus::Config;
+    use crate::steps::nevpt2::response::Nevpt2ResponseStep;
+
+    const WATER: &str = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 4\n\
+                         nelecas = 4\n[nevpt2]\n[gradient]\n";
+
+    fn parse(text: &str) -> Result<Config> {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        Config::parse(text, &data)
+    }
+
+    #[test]
+    fn the_key_parses_and_a_value_not_a_boolean_is_refused_at_its_line() {
+        let gate = |table: &str| {
+            let config = parse(&format!("{WATER}{table}")).unwrap();
+            config.options::<Nevpt2ResponseStep>().symmetry_gate
+        };
+        assert!(gate(""));
+        assert!(gate("[nevpt2_response]\n"));
+        assert!(gate("[nevpt2_response]\nsymmetry_gate = true\n"));
+        assert!(!gate("[nevpt2_response]\nsymmetry_gate = false\n"));
+        let text = format!("{WATER}[nevpt2_response]\nsymmetry_gate = \"off\"\n");
+        let Err(error) = parse(&text) else {
+            panic!("symmetry_gate = \"off\" is refused");
+        };
+        println!("{error}");
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        // The parser's refusal names the value and the key's line.
+        let line = text.lines().count();
+        assert!(error.message.contains(&format!(":{line}:")), "{error}");
+        assert!(error.message.contains("\"off\""), "{error}");
+    }
+
+    #[test]
+    fn with_the_gate_off_the_step_declares_less_scratch() {
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let text = std::fs::read_to_string(examples.join("qd_nevpt2_dw_nac.toml")).unwrap();
+        let declared = |gate: bool| {
+            let text = text.replace("symmetry_gate = true", &format!("symmetry_gate = {gate}"));
+            let mut config = Config::parse(&text, &examples).unwrap();
+            config.output = None;
+            let run = crate::run(config, Backing::Dry).unwrap();
+            let regions = run.plan.bus().ledger().regions();
+            [Kind::Device, Kind::Pinned].map(|kind| {
+                (regions.iter())
+                    .filter(|r| r.step == "nevpt2_response" && r.kind == kind)
+                    .map(|r| r.bytes)
+                    .sum::<u64>()
+            })
+        };
+        let (on, off) = (declared(true), declared(false));
+        println!("nevpt2_response's scratch, device and pinned bytes: on {on:?}, off {off:?}");
+        assert!(on[0] > 0, "the step declares its scratch");
+        assert!(off[0] < on[0] && off[1] <= on[1], "on {on:?}, off {off:?}");
+    }
 }

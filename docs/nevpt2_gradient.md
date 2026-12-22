@@ -296,6 +296,16 @@ z^c's, on the active pairs the gauge identity's, so a wrong factor names
 its block. For a QD state the CAS part is at the mix's RDMs plus ζ's, z's
 transition RDMs at the weights with Θ folded in, A^Z at the weighted RDMs.
 
+**`[nevpt2_response] symmetry_gate = false` turns the gate off**: it is
+a check, whose stencil costs 3.4 to 3.9 s a Lagrangian on L-RSB
+(`experimental/step_redundancy/redundancy.md`), and a looser
+`response_tolerance` can trip it while the gradient meets its bar
+(decapentaene at 1e-6: 2.68e-8, `experimental/step_tolerances/tolerances.md`).
+Off, the six blocks are zeros, the gate's own scratch is not planned (a QD
+state keeps what ρ's gradient shares) and the step warns once. On or off
+alone: sampling every n steps needs state across runs, so the caller sets
+the key.
+
 ### The derivative pass
 
 `fb_mcscf::gradient`'s Lagrangian ([`casscf_gradient.md`](casscf_gradient.md),
@@ -812,6 +822,7 @@ mix at E_Q − E_P. `nac.json` holds `dynamic_weights_beta`, the converged
 | `[nac] pieces` | false | true reports h_PQ, d^CAS, d^PT2 and csf beside the total, three derivative passes; false one pass over their sum |
 | `[nac] mult_ediff`, `use_etfs` | false, false | "The coupling" |
 | `[casscf] response_tolerance` | 1e-10 | The Z-vector's, as the CASSCF gradient's |
+| `[nevpt2_response] symmetry_gate` | true | false skips each Lagrangian's symmetry gate, plans none of its scratch and warns once a run ("The symmetry gate") |
 
 **Refused when the config is read**, each `InvalidConfig` naming the keys:
 `[gradient]` or `[nac]` beside `[nevpt2]` over a `[casci]`; `[gradient]`

@@ -17,14 +17,14 @@ use fb_mcscf::fock;
 use fb_mcscf::hessian::{self, host_len};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::nevpt2::lagrangian;
+use fb_mcscf::nevpt2::lagrangian::{self, Spans};
 use fb_mcscf::nevpt2::sc::Batch;
 use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 use fb_mcscf::nevpt2::{nac, pc, pc_adjoint, sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 
-use super::parts::Parts;
+use super::{Nevpt2ResponseStep, parts::Parts};
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::nevpt2::Nevpt2Step;
@@ -241,8 +241,7 @@ fn lay(
              pass a 32-bit extent"
         )));
     }
-    let m = n;
-    let count = Pairs::new(m, nc, a)?.count();
+    let (m, count) = (n, Pairs::new(n, nc, a)?.count());
     let dim = sets.0.count() * sets.1.count();
     let roots = shared.options::<CasscfStep>().nroots;
     let f = functional(shared, space);
@@ -290,9 +289,10 @@ fn lay(
     let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(on_gpu)];
     parts.mark(group, &device, &pinned);
     let (ab, at) = ((&sets.0, &sets.1), (&dims.eri, roots));
+    let gate = shared.options::<Nevpt2ResponseStep>().symmetry_gate; // the streamed alone
     let lagrangian = match on_gpu {
-        true => lagrangian::Spans::new(&mut device, &mut pinned, &f, ab, at, walk),
-        false => lagrangian::Spans::streamed(&mut device, &mut pinned, &f, ab, at, walk, seeds),
+        true => Spans::new(&mut device, &mut pinned, &f, ab, at, walk),
+        false => Spans::streamed(&mut device, &mut pinned, &f, ab, at, walk, (seeds, gate)),
     }?;
     parts.mark("the Lagrangian's", &device, &pinned);
     let host = [

@@ -74,8 +74,8 @@ use walks::walk_back as walk;
 ///    [`fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
 ///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's run `[hessian] pc_floor`,
 ///    where a class kept below 1e-10 is refused before the solve): E_corr
-///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf]
-///    response_tolerance` and the symmetry gate, refused past 1e-8.
+///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf] response_tolerance` and the
+///    symmetry gate, refused past 1e-8 (none under `[nevpt2_response] symmetry_gate = false`).
 ///
 /// Of a QD state in a Hessian's run, the table of divisions comes between
 /// H_eff and the Lagrangian (the `edge` module's): the ensemble's edge by
@@ -197,7 +197,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     /// the edge's solve's and the divisions' (`Numerical` naming two roots,
     /// or the last and the edge, under 1e-8 Eh), z^c's (`Numerical` for a
     /// near-degenerate inactive pair), the Z-vector's past its tolerance
-    /// and the gate's, `Numerical` naming the block past 1e-8.
+    /// and the gate's, when on, `Numerical` naming the block past 1e-8.
     fn compute(
         out: &mut Nevpt2ResponseOutput,
         view: &View<'_, MainBus, Self>,

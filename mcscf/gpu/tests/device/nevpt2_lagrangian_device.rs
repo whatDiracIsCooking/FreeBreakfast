@@ -28,6 +28,11 @@
 //!   [`Tenants::gate`] at A built with z^c halved, A^corr + ½ A^Φ (Φ is
 //!   linear in z^c), at the same Z and z, refused `Numerical` naming the
 //!   core–core block.
+//! - **The gate off**
+//!   (`with_the_gate_off_z_c_halved_is_not_refused_and_the_log_says_so_sc_and_pc`):
+//!   the tenants of [`Spans::streamed`] without the gate return six zeros
+//!   for that A, unrefused, and the run's log holds the line saying the
+//!   gate is off.
 
 #![allow(
     clippy::disallowed_macros,
@@ -138,8 +143,9 @@ struct Got {
     /// E_corr's and Φ's, apart, in the same order.
     corr: [Vec<f64>; 5],
     phi: [Vec<f64>; 5],
-    /// The gate at z^c halved.
+    /// The gate at z^c halved, and the gate off's at the same.
     halved: Result<[f64; 6]>,
+    halved_off: Result<[f64; 6]>,
     /// z^c from the apart A^corr, the apart Φ and class energies.
     zc: Vec<f64>,
     phi_value: f64,
@@ -168,6 +174,8 @@ struct Bufs {
 struct ProbeOutput {
     cas: Cas,
     spans: Option<Spans>,
+    /// The streamed layout without the gate.
+    ungated: Option<Spans>,
     bufs: Bufs,
     got: Vec<Got>,
 }
@@ -351,6 +359,15 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             (&s.dims, 1),
             walks,
         )?;
+        let ungated = Spans::streamed(
+            &mut device,
+            &mut pinned,
+            &f,
+            (&s.alpha, &s.beta),
+            (&s.dims, 1),
+            walks,
+            (1, false),
+        )?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
@@ -368,6 +385,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         Ok(ProbeOutput {
             cas,
             spans: Some(spans),
+            ungated: Some(ungated),
             bufs: Bufs {
                 h_bar: dev(m * m),
                 lambda: dev(q * m * m),
@@ -401,6 +419,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         let (m, q, dim) = (f.n_mo(), f.counts.aux, s.dim());
         let mm = m * m;
         let mut tenants = out.spans.take().expect("laid out once").carve(lease);
+        let mut ungated = out.ungated.take().expect("laid out once").carve(lease);
         let (bufs, got) = (&mut out.bufs, &mut out.got);
         out.cas.run(s, manager, held, lease, |held, mut p| {
             for walk in WALKS {
@@ -472,6 +491,15 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     &a_halved,
                     (&multipliers[1], &multipliers[2]),
                 );
+                let halved_off = ungated.gate(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    (p.c, p.h_ao),
+                    (p.sets, p.vector),
+                    &a_halved,
+                    (&multipliers[1], &multipliers[2]),
+                );
                 got.push(Got {
                     walk,
                     lagrangian,
@@ -483,6 +511,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     phi_value,
                     energies,
                     halved,
+                    halved_off,
                 });
             }
             Ok(())
@@ -628,4 +657,30 @@ fn z_c_halved_is_refused_naming_the_core_core_block_sc_and_pc() {
             g.walk
         );
     }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn with_the_gate_off_z_c_halved_is_not_refused_and_the_log_says_so_sc_and_pc() {
+    let log = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("nevpt2_lagrangian_gate.log");
+    let _ = std::fs::remove_file(&log);
+    fb_core::log::add_file_sink(&log).expect("the test's log opens");
+    let plan = run();
+    let got = &plan.output(Probe).got;
+    assert_eq!(got.len(), WALKS.len());
+    for g in got {
+        let worst = g
+            .halved_off
+            .as_ref()
+            .expect("z^c halved is refused with the gate off");
+        assert_eq!(*worst, [0.0; 6], "{:?}: the gate off reports zeros", g.walk);
+    }
+    fb_core::log::flush();
+    let text = std::fs::read_to_string(&log).expect("the test's log reads");
+    let off = text
+        .lines()
+        .filter(|l| l.contains("the symmetry gate is off"))
+        .count();
+    println!("the gate off: {off} warning line(s)");
+    assert!(off >= 1, "no line says the gate is off");
 }
