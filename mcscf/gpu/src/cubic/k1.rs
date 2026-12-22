@@ -56,14 +56,16 @@ use crate::third_derivative::{self, Rotations, ThirdDerivative};
 /// The GPU the operator and the walk's outputs live on.
 const GPU0: usize = 0;
 
-/// What a layout is for: `n_ao`, `n_mo`, `n_aux`, the roots and the Θ
-/// slots at the weights, a column's doubles, and the atoms of a run.
+/// What a layout is for: `n_ao`, `n_mo`, `n_aux`, the roots, the pairs
+/// that rotate and their Θ slots at the weights, a column's doubles, and
+/// the atoms of a run.
 #[derive(Clone, Copy)]
 struct Shape {
     n: usize,
     m: usize,
     q: usize,
     roots: usize,
+    rotations: Rotations,
     theta: usize,
     size: usize,
     own: usize,
@@ -105,10 +107,6 @@ impl Spans {
     /// # Errors
     /// [`Pairs::new`]'s, for spaces past `n_mo` or pairs past a 32-bit
     /// index.
-    #[debug_requires(
-        le!(1, own) && le!(1, weights.len()),
-        "a run's atom and a root"
-    )]
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         dims: &EriDims,
@@ -116,8 +114,37 @@ impl Spans {
         (dim, weights): (usize, &[f64]),
         own: usize,
     ) -> Result<Spans> {
+        Spans::with_rotations(
+            (device, pinned),
+            dims,
+            (n_mo, n_core, n_act),
+            (dim, weights),
+            own,
+            Rotations::Unequal,
+        )
+    }
+
+    /// [`Self::new`] with Θ at `rotations`' pairs ([`Rotations`]): the
+    /// operator's layout at [`ThirdDerivative::with_rotations`]'s same
+    /// choice, which [`Tenants::products`]' columns then take.
+    ///
+    /// # Errors
+    /// [`Pairs::new`]'s, for spaces past `n_mo` or pairs past a 32-bit
+    /// index.
+    #[debug_requires(
+        le!(1, own) && le!(1, weights.len()),
+        "a run's atom and a root"
+    )]
+    pub fn with_rotations(
+        (device, pinned): (&mut Layout, &mut Layout),
+        dims: &EriDims,
+        (n_mo, n_core, n_act): (usize, usize, usize),
+        (dim, weights): (usize, &[f64]),
+        own: usize,
+        rotations: Rotations,
+    ) -> Result<Spans> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
-        let theta = Rotations::Unequal.slots(weights);
+        let theta = rotations.slots(weights);
         let size = count + dim * weights.len() + theta;
         let (m, q, s) = (n_mo, dims.n_aux, 3 * own);
         Ok(Spans {
@@ -126,6 +153,7 @@ impl Spans {
                 m,
                 q,
                 roots: weights.len(),
+                rotations,
                 theta,
                 size,
                 own,
@@ -189,7 +217,7 @@ impl Tenants<'_> {
     )]
     #[debug_requires(
         eq!(weights.len(), self.shape.roots)
-            && eq!(Rotations::Unequal.slots(weights), self.shape.theta),
+            && eq!(self.shape.rotations.slots(weights), self.shape.theta),
         "the weights have the spans' roots and rotating pairs"
     )]
     #[debug_requires(
@@ -232,7 +260,13 @@ impl Tenants<'_> {
         into: &mut [f64],
     ) -> Status {
         let Shape {
-            n, m, q, size, own, ..
+            n,
+            m,
+            q,
+            rotations,
+            size,
+            own,
+            ..
         } = self.shape;
         let n_atom = bases.0.natoms() as usize;
         let (n2, m2) = (n * n, m * m);
@@ -259,7 +293,7 @@ impl Tenants<'_> {
             let ints = (s * m2, s * q * m2);
             if let Some(zeta) = zeta {
                 self.upload(held, zeta)?;
-                let mut op = ThirdDerivative::new(
+                let mut op = ThirdDerivative::with_rotations(
                     manager,
                     (dims, bases.0),
                     held,
@@ -268,6 +302,7 @@ impl Tenants<'_> {
                     (roots, weights),
                     part(&self.b, 0, size),
                     &mut *operator,
+                    rotations,
                 )?;
                 for (j, column) in b.chunks_exact(size).enumerate() {
                     self.upload(held, column)?;
@@ -287,7 +322,7 @@ impl Tenants<'_> {
             } else {
                 for (j, column) in b.chunks_exact(size).enumerate() {
                     self.upload(held, column)?;
-                    let mut op = ThirdDerivative::new(
+                    let mut op = ThirdDerivative::with_rotations(
                         manager,
                         (dims, bases.0),
                         held,
@@ -296,6 +331,7 @@ impl Tenants<'_> {
                         (roots, weights),
                         part(&self.b, 0, size),
                         &mut *operator,
+                        rotations,
                     )?;
                     op.apply_integrals(
                         held,
