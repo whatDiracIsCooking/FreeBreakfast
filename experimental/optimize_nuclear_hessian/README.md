@@ -85,7 +85,7 @@ is one gemm. Operator 2's fp32 product is therefore the cast triangle's,
 the error model of the tree's fp32 triangle product (#3027), not the fp32
 store product's; both are fp32 rounding of the same operator.
 
-**The baseline reproduces the page's counts** (`docs/hessian.md`, "What a
+**The baseline reproduces the page's counts** (`docs/measured/hessian.md`, "What a
 run measured") before any other row is read. Benzene's 18 and gly5's first
 21 were measured at the tolerance before #2484, 1e-10, over the coordinates
 alone: the probe gives 18 and 21. Gly5's 16 is at 1e-6 with the dipole's
@@ -588,7 +588,7 @@ finite-difference Hessian is `plus` times `3 n_atom` (one-sided) and
 **The size: gly5.** gly10's plan at the defaults is refused on the RTX
 3080, 6.22 GiB of device memory (the ERI buffer's 5.32 GiB at one atom a
 batch, with the step scratch) against the card's defaulted cap of 4.69
-GiB, as `docs/hessian.md`, "What a run measured", found. gly5's fits.
+GiB, as `docs/measured/hessian.md`, "What a run measured", found. gly5's fits.
 
 **The step and the SCF's tolerance, by analysis.** The target is 1e-6
 hartree/bohr² on a Hessian element. The central difference

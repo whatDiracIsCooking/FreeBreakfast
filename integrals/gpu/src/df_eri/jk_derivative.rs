@@ -1386,7 +1386,7 @@ impl EriManager {
     /// (`12 n_ao² k n_aux` and about `6 n_ao³ n_aux` flops over every
     /// coordinate). A run also repeats the pass over B's rows for
     /// `Σ_Q B_Q G_Q`, B's rows of c packed for each aux atom, and the
-    /// trsm (`docs/hessian.md`, "The atom batch's width"). Columns in `m`
+    /// trsm (`docs/measured/hessian.md`, "The atom batch's width"). Columns in `m`
     /// blocks repeat a run's walk, its `ssxeri3` launches and X's
     /// transposes, and the fit over B's rows, `m` times; the K terms'
     /// flops are the same in all.

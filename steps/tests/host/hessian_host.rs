@@ -9,7 +9,7 @@
 //! water's, the unset key plans the atom batch the 2 GiB key does. A set
 //! key past the derivative J/K run's least widens gly10's atom batch,
 //! the buffer's staging sized to the batch's pass of response densities
-//! too (`docs/hessian.md`, "The atom batch's width"). The line the run
+//! too (`docs/measured/hessian.md`, "The atom batch's width"). The line the run
 //! logs names the width it chose and, short of every atom, that `[eri]
 //! mem_per_gpu` widens it.
 
@@ -112,7 +112,7 @@ fn where_the_default_holds_the_batches_the_unset_key_keeps_them() {
 /// a buffer sized to the derivative J/K run alone held at every limit
 /// from 6 to 32 GiB, to all 73 atoms in one batch at 12 GiB: the buffer's
 /// staging is sized to the batch's pass of response densities too
-/// (`docs/hessian.md`, "The atom batch's width").
+/// (`docs/measured/hessian.md`, "The atom batch's width").
 #[test]
 fn gly10s_atom_batch_widens_with_the_limit() {
     let gib = 1 << 30;

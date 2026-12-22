@@ -49,7 +49,7 @@
 //! them (`common/cut.rs`). The ZnH2 case is a slow case (`docs/testing.md`,
 //! "Slow cases"), 109 s in release on the RTX 3080, most of it the
 //! Hessian's `ssd2eri3`, which a split speeds only about threefold
-//! (`docs/hessian.md`, "Deep contractions"); the water's, 0.6 s, is its
+//! (`docs/measured/hessian.md`, "Deep contractions"); the water's, 0.6 s, is its
 //! family's representative.
 
 #![allow(
