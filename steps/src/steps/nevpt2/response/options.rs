@@ -119,7 +119,7 @@ fn coupling(config: &Config, dims: &Dims) -> Result<()> {
 #[cfg(test)]
 mod tests {
     //! `symmetry_gate` (tier 3): the key parses, on by default; a value
-    //! that is no boolean is refused naming the value and the key's line; and a dry budget of
+    //! that is no boolean is refused naming the key, its line and the value; and a dry budget of
     //! `examples/qd_nevpt2_dw_nac.toml` declares less device scratch for
     //! `nevpt2_response` with it off than on (the gate's own tenants), and
     //! no more pinned.
@@ -156,9 +156,10 @@ mod tests {
         };
         println!("{error}");
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-        // The parser's refusal names the value and the key's line.
+        // The parser's refusal names the key, its line and the value.
         let line = text.lines().count();
-        assert!(error.message.contains(&format!(":{line}:")), "{error}");
+        let key = format!(":{line}: [nevpt2_response] symmetry_gate: invalid type");
+        assert!(error.message.contains(&key), "{error}");
         assert!(error.message.contains("\"off\""), "{error}");
     }
 

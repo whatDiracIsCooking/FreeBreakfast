@@ -146,7 +146,9 @@ fn an_unknown_key_is_refused() {
         let error = refused(value, dry(&format!("[mp2]\nfrozen_core = {value}\n")));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(
-            error.message.starts_with("config:8: invalid ")
+            error
+                .message
+                .starts_with("config:8: [mp2] frozen_core: invalid ")
                 && error
                     .message
                     .contains("true, false or a count of frozen orbitals"),
