@@ -1,9 +1,10 @@
-/* Layout A's scatter pass on the device: the launch wrapper over the
- * emitted xsxeri<la, lb, lc, ld> (kernels/), one class of one pass of G
- * into one tile, in the shape of fb_conventional_eri_pass
- * (integrals/kernels/eri/conventional/conventional.h), whose arguments it
- * takes with a column window and the 12 rectangles in place of the batch.
- * src/launch.rs declares it and wraps it. Plain C. */
+/* The scatter passes on the device: the launch wrappers over the emitted
+ * xsxeri<la, lb, lc, ld> (layout A) and rxsxeri<la, lb, lc, ld> (layout B)
+ * of kernels/, one class of one pass of G into one tile, in the shape of
+ * fb_conventional_eri_pass
+ * (integrals/kernels/eri/conventional/conventional.h), whose arguments
+ * they take with a column window and the tile's rectangles in place of the
+ * batch. src/launch.rs declares and wraps them. Plain C. */
 #pragma once
 
 #include <stdint.h>
@@ -18,14 +19,18 @@
 extern "C" {
 #endif
 
-/// The largest momentum of a shell fb_xsxeri_pass has a kernel for, f: the
-/// extents of kernels/xsxeri.h's table, which xsxeri_launch.cu
-/// static_asserts against it.
+/// The largest momentum of a shell fb_xsxeri_pass and fb_rxsxeri_pass have
+/// a kernel for, f: the extents of kernels/xsxeri.h's and rxsxeri.h's
+/// tables, which xsxeri_launch.cu static_asserts against it.
 #define FB_XSXERI_MAX_MOMENTUM ((int32_t)3)
 
 /// The values an element of a tile holds: four slots (m, n, l, s), three
 /// directions each.
 #define FB_XSXERI_VALUES ((int32_t)12)
+
+/// The values an element of a layout B tile holds: the row pair's two
+/// slots (m, n), three directions each.
+#define FB_RXSXERI_VALUES ((int32_t)6)
 
 /// One pass of class (bra->la, bra->lb | ket->la, ket->lb) into the tile
 /// of packed rows [row0, row0 + n_row) by columns [col0, col0 + n_col), on
@@ -58,6 +63,23 @@ fb_launch_status fb_xsxeri_pass(wwr_stream stream, const fb_primitive_pair_class
                                 int32_t n_task, const int32_t *tasks, const int32_t *roles,
                                 int32_t n_ao, const int32_t *pidx, int32_t row0, int32_t n_row,
                                 int32_t col0, int32_t n_col, double scale, double *out);
+
+/// fb_xsxeri_pass in layout B: the generated rxsxeri<la, lb, lc, ld>, the
+/// tile's window anywhere in the whole n_pp x n_pp square, above the
+/// diagonal too. Each element its roles own, at (pidx(m, n), pidx(l, s)) as
+/// the roles name m, n, l, s, adds scale times its row pair's 6 values
+/// atomically at out[(3 X + k) n_row n_col + (r - row0) n_col + (c - col0)],
+/// slot X of m and n, axis k, and nowhere outside the tile; the l and s
+/// derivatives are not formed and diag is not read. Its arguments, and its
+/// refusals with FB_RXSXERI_VALUES n_row n_col in place of
+/// FB_XSXERI_VALUES's, are fb_xsxeri_pass's.
+fb_launch_status fb_rxsxeri_pass(wwr_stream stream, const fb_primitive_pair_class_view *bra,
+                                 const fb_primitive_pair_class_view *ket, int32_t n_bpair,
+                                 const int32_t *bra_pairs, int32_t n_kpair,
+                                 const int32_t *ket_pairs, int32_t n_task, const int32_t *tasks,
+                                 const int32_t *roles, int32_t n_ao, const int32_t *pidx,
+                                 int32_t row0, int32_t n_row, int32_t col0, int32_t n_col,
+                                 double scale, double *out);
 
 #ifdef __cplusplus
 }

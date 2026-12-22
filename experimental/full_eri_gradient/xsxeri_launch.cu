@@ -1,12 +1,14 @@
-// The launch wrapper over the emitted xsxeri<la, lb, lc, ld> (kernels/,
-// FelizJueves#811), in the shape of the workspace's conventional_launch.cu:
-// extern "C", enqueue-only, a refusal split into FB_LAUNCH_INVALID_ARGUMENT
-// and FB_LAUNCH_UNSUPPORTED, and the 32-bit extents the kernels index by
-// refused rather than assumed. kernels/xsxeri.h declares every
-// specialization and xsxeri_kernels, their [la][lb][lc][ld] table, so
-// nothing here names a class; each specialization is defined in its own
-// unit, whose host stub nvcc's -static-global-template-stub=false makes
-// visible here (build.rs).
+// The launch wrappers over the emitted xsxeri<la, lb, lc, ld> (kernels/,
+// FelizJueves#811) and rxsxeri<la, lb, lc, ld> (FelizJueves#813), in the
+// shape of the workspace's conventional_launch.cu: extern "C",
+// enqueue-only, a refusal split into FB_LAUNCH_INVALID_ARGUMENT and
+// FB_LAUNCH_UNSUPPORTED, and the 32-bit extents the kernels index by
+// refused rather than assumed. kernels/xsxeri.h and rxsxeri.h declare every
+// specialization and xsxeri_kernels and rxsxeri_kernels, their
+// [la][lb][lc][ld] tables, whose kernels take the same arguments, so one
+// body serves both and nothing here names a class; each specialization is
+// defined in its own unit, whose host stub nvcc's
+// -static-global-template-stub=false makes visible here (build.rs).
 
 // Standard headers, and ours, before the wwr headers below (the
 // workspace's primitives.h has why).
@@ -24,6 +26,7 @@
 
 #include <runtime.h>
 
+#include "rxsxeri.h"
 #include "xsxeri.h"
 #include "xsxeri_threads.h"
 
@@ -54,14 +57,22 @@ static_assert(std::extent_v<decltype(xsxeri_task_threads), 0> == kExtent &&
                   std::extent_v<decltype(xsxeri_task_threads), 3> == kExtent,
               "kernels/xsxeri_threads.h and FB_XSXERI_MAX_MOMENTUM disagree: "
               "rerun kernels/emit.py");
+// One table type, so one body launches either form.
+static_assert(std::is_same_v<decltype(rxsxeri_kernels), decltype(xsxeri_kernels)>,
+              "kernels/rxsxeri.h's table and xsxeri.h's disagree: rerun kernels/emit.py");
 
-extern "C" fb_launch_status
-fb_xsxeri_pass(const wwr_stream stream, const fb_primitive_pair_class_view *bra,
-               const fb_primitive_pair_class_view *ket, const int32_t n_bpair,
-               const int32_t *bra_pairs, const int32_t n_kpair, const int32_t *ket_pairs,
-               const int32_t n_task, const int32_t *tasks, const int32_t *roles, const int32_t n_ao,
-               const int32_t *pidx, const int32_t row0, const int32_t n_row, const int32_t col0,
-               const int32_t n_col, const double scale, double *out) {
+namespace {
+
+// Either entry's whole body: kernels is its form's table and values the
+// doubles an element of its tile holds.
+fb_launch_status scatter_pass(decltype(xsxeri_kernels) &kernels, const int32_t values,
+                              const wwr_stream stream, const fb_primitive_pair_class_view *bra,
+                              const fb_primitive_pair_class_view *ket, const int32_t n_bpair,
+                              const int32_t *bra_pairs, const int32_t n_kpair,
+                              const int32_t *ket_pairs, const int32_t n_task, const int32_t *tasks,
+                              const int32_t *roles, const int32_t n_ao, const int32_t *pidx,
+                              const int32_t row0, const int32_t n_row, const int32_t col0,
+                              const int32_t n_col, const double scale, double *out) {
   if (bra == nullptr || ket == nullptr || bra_pairs == nullptr || ket_pairs == nullptr ||
       tasks == nullptr || roles == nullptr || pidx == nullptr || out == nullptr || n_bpair < 1 ||
       n_kpair < 1 || n_task < 1 || n_ao < 1 || row0 < 0 || n_row < 1 || col0 < 0 || n_col < 1) {
@@ -70,7 +81,7 @@ fb_xsxeri_pass(const wwr_stream stream, const fb_primitive_pair_class_view *bra,
   // Widened, so none of these wraps.
   const int64_t n_pp = int64_t{n_ao} * (int64_t{n_ao} + 1) / 2;
   if (n_pp > INT32_MAX || int64_t{row0} + n_row > n_pp || int64_t{col0} + n_col > n_pp ||
-      int64_t{FB_XSXERI_VALUES} * n_row * n_col > INT32_MAX) {
+      int64_t{values} * n_row * n_col > INT32_MAX) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   const double *const b[kFields] = {bra->zeta, bra->p_x,  bra->p_y,  bra->p_z,  bra->pa_x,
@@ -95,7 +106,7 @@ fb_xsxeri_pass(const wwr_stream stream, const fb_primitive_pair_class_view *bra,
       ld > FB_XSXERI_MAX_MOMENTUM) {
     return FB_LAUNCH_UNSUPPORTED;
   }
-  const auto kernel = xsxeri_kernels[la][lb][lc][ld];
+  const auto kernel = kernels[la][lb][lc][ld];
   const int32_t threads_a_task = xsxeri_task_threads[la][lb][lc][ld];
   if (kernel == nullptr || threads_a_task < 1) {
     return FB_LAUNCH_UNSUPPORTED;
@@ -117,4 +128,30 @@ fb_xsxeri_pass(const wwr_stream stream, const fb_primitive_pair_class_view *bra,
       k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11], k[12], bp(0), bp(1), bp(2), bp(3),
       kp(0), kp(1), kp(2), kp(3), t(0), t(1), roles, pidx, out);
   return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+} // namespace
+
+extern "C" fb_launch_status
+fb_xsxeri_pass(const wwr_stream stream, const fb_primitive_pair_class_view *bra,
+               const fb_primitive_pair_class_view *ket, const int32_t n_bpair,
+               const int32_t *bra_pairs, const int32_t n_kpair, const int32_t *ket_pairs,
+               const int32_t n_task, const int32_t *tasks, const int32_t *roles, const int32_t n_ao,
+               const int32_t *pidx, const int32_t row0, const int32_t n_row, const int32_t col0,
+               const int32_t n_col, const double scale, double *out) {
+  return scatter_pass(xsxeri_kernels, FB_XSXERI_VALUES, stream, bra, ket, n_bpair, bra_pairs,
+                      n_kpair, ket_pairs, n_task, tasks, roles, n_ao, pidx, row0, n_row, col0,
+                      n_col, scale, out);
+}
+
+extern "C" fb_launch_status
+fb_rxsxeri_pass(const wwr_stream stream, const fb_primitive_pair_class_view *bra,
+                const fb_primitive_pair_class_view *ket, const int32_t n_bpair,
+                const int32_t *bra_pairs, const int32_t n_kpair, const int32_t *ket_pairs,
+                const int32_t n_task, const int32_t *tasks, const int32_t *roles,
+                const int32_t n_ao, const int32_t *pidx, const int32_t row0, const int32_t n_row,
+                const int32_t col0, const int32_t n_col, const double scale, double *out) {
+  return scatter_pass(rxsxeri_kernels, FB_RXSXERI_VALUES, stream, bra, ket, n_bpair, bra_pairs,
+                      n_kpair, ket_pairs, n_task, tasks, roles, n_ao, pidx, row0, n_row, col0,
+                      n_col, scale, out);
 }
