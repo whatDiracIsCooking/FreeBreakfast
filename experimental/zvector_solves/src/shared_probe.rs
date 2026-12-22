@@ -44,7 +44,7 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian::Hessian;
+use fb_mcscf::hessian::{Block, Hessian};
 use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response, ResponseCounts};
@@ -73,11 +73,13 @@ const CEILING: f64 = 1e-6;
 /// The refinements past the first pass, at most (`fb_mcscf::zvector`'s).
 const REFINEMENTS: usize = 3;
 
-/// The module's tenants past the harness's: the probe's
-/// (`zvector::Spans`), a `pcg` over the pairs for one column, over the
-/// pairs b, −b̃, λ_o, zeros, a product's rows and the preconditioner, over
-/// the CI rows −y, w, λ_c and a product's rows, and a host end.
+/// The module's tenants past the harness's, for blocks of at most k
+/// columns: the probe's (`zvector::Spans`), a `pcg` over the pairs for k
+/// columns, over the pairs b, −b̃, λ_o, zeros, a product's rows and the
+/// preconditioner (`n k` each), over the CI rows −y, w, λ_c and a
+/// product's rows (`L R k` each), and a host end.
 pub(crate) struct Spans {
+    k: usize,
     probe: zvector::Spans,
     pcg: Pcg,
     orbital: [Span<f64>; 6],
@@ -87,6 +89,7 @@ pub(crate) struct Spans {
 
 /// [`Spans`] carved for the body.
 pub(crate) struct Tenants<'a> {
+    k: usize,
     probe: zvector::Tenants<'a>,
     solver: Solver<'a>,
     orbital: [DeviceScratch<'a, f64>; 6],
@@ -95,9 +98,10 @@ pub(crate) struct Tenants<'a> {
 }
 
 impl Spans {
-    fn carve<'a>(self, lease: &'a Lease<'_>) -> Tenants<'a> {
+    pub(crate) fn carve<'a>(self, lease: &'a Lease<'_>) -> Tenants<'a> {
         let dev = |span| lease.device(0, span);
         Tenants {
+            k: self.k,
             probe: self.probe.carve(lease),
             solver: self.pcg.carve(lease),
             orbital: self.orbital.map(dev),
@@ -107,37 +111,71 @@ impl Spans {
     }
 }
 
-/// The point step's scratch laid out as the harness's `PointS` lays it,
-/// then this module's [`Spans`] after it: the harness's bytes (device,
-/// pinned), the spans, and the whole's bytes.
-#[allow(clippy::type_complexity, reason = "two byte counts and the spans")]
-fn laid(s: &Shared) -> Result<((usize, usize), Spans, (usize, usize))> {
+/// The point step's layouts at blocks of k columns: the harness's tables,
+/// H̃'s response at k columns and the baseline's block spans, H's block of
+/// k columns where k is over 1 (`Hessian::block`), and this module's
+/// [`Spans`] at k.
+pub(crate) struct Laid {
+    pub(crate) layouts: (Tables, Response, BlockSpans),
+    pub(crate) block: Option<Block>,
+    pub(crate) spans: Spans,
+}
+
+/// The harness's layouts with H̃'s response at `k` columns, into `device`
+/// and `pinned`.
+fn harness(
+    s: &Shared,
+    k: usize,
+    device: &mut Layout,
+    pinned: &mut Layout,
+) -> Result<(Tables, Response, BlockSpans)> {
     let (m, nc, a) = s.point.space;
     let count = Pairs::new(m, nc, a)?.count();
     let dim = s.alpha.count() * s.beta.count();
     let roots = s.point.weights.len();
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let tables = Tables::new(&mut device, s)?;
-    let _ = Response::new(
-        &mut device,
-        &mut pinned,
+    let tables = Tables::new(device, s)?;
+    let response = Response::new(
+        device,
+        pinned,
         &tables.sigmas.0,
         (&s.alpha, &s.beta),
         (m, nc, a),
-        (roots, 1),
+        (roots, k),
     )
-    .deflating(&mut device, &mut pinned);
-    let _ = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), 1);
+    .deflating(device, pinned);
+    let block = BlockSpans::new(device, pinned, (count, roots, dim), 1);
+    Ok((tables, response, block))
+}
+
+/// The point step's scratch at blocks of `k` columns ([`Laid`]): the
+/// harness's bytes (device, pinned), as `PointS` lays them at k = 1, the
+/// layouts, and the whole's bytes. At k = 1 the layouts are the
+/// harness's, then the spans after them.
+#[allow(clippy::type_complexity, reason = "two byte counts and the layouts")]
+pub(crate) fn laid(s: &Shared, k: usize) -> Result<((usize, usize), Laid, (usize, usize))> {
+    let (m, nc, a) = s.point.space;
+    let count = Pairs::new(m, nc, a)?.count();
+    let rows = s.alpha.count() * s.beta.count() * s.point.weights.len();
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let _ = harness(s, 1, &mut device, &mut pinned)?;
     let base = (device.bytes(), pinned.bytes());
-    let rows = dim * roots;
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let layouts = harness(s, k, &mut device, &mut pinned)?;
+    let block = (k > 1).then(|| Block::new(&mut device, (s.dims.n_ao, m, nc, a), k));
     let spans = Spans {
-        probe: zvector::Spans::new(&mut device, &mut pinned, count, roots),
-        pcg: Pcg::new(&mut device, &mut pinned, count, 1),
-        orbital: [(); 6].map(|()| device.span(count)),
-        ci: [(); 4].map(|()| device.span(rows)),
-        h_io: pinned.span(count.max(rows)),
+        k,
+        probe: zvector::Spans::new(&mut device, &mut pinned, count, s.point.weights.len()),
+        pcg: Pcg::new(&mut device, &mut pinned, count, k),
+        orbital: [(); 6].map(|()| device.span(count * k)),
+        ci: [(); 4].map(|()| device.span(rows * k)),
+        h_io: pinned.span(count.max(rows) * k),
     };
-    Ok((base, spans, (device.bytes(), pinned.bytes())))
+    let laid = Laid {
+        layouts,
+        block,
+        spans,
+    };
+    Ok((base, laid, (device.bytes(), pinned.bytes())))
 }
 
 /// `len` of `device` down through the host end `host`.
@@ -156,7 +194,7 @@ fn read<'a>(
 }
 
 /// What a call cost, from the meters at its start.
-struct Meter {
+pub(crate) struct Meter {
     counts: ResponseCounts,
     passes: usize,
     waits: u64,
@@ -164,7 +202,7 @@ struct Meter {
 }
 
 impl Meter {
-    fn start(relaxed: &RelaxedHessian<'_, '_>, manager: &EriManager) -> Meter {
+    pub(crate) fn start(relaxed: &RelaxedHessian<'_, '_>, manager: &EriManager) -> Meter {
         Meter {
             counts: relaxed.counts(),
             passes: manager.passes(),
@@ -173,7 +211,12 @@ impl Meter {
         }
     }
 
-    fn read(self, relaxed: &RelaxedHessian<'_, '_>, manager: &EriManager, into: &mut Solved) {
+    pub(crate) fn read(
+        self,
+        relaxed: &RelaxedHessian<'_, '_>,
+        manager: &EriManager,
+        into: &mut Solved,
+    ) {
         into.seconds = self.start.elapsed().as_secs_f64();
         into.waits = sync_meter().0 - self.waits;
         into.passes = manager.passes() - self.passes;
@@ -189,65 +232,46 @@ impl Meter {
     }
 }
 
-/// The probe column once, then each of `columns` solved after it, one at
-/// a time, on `relaxed` (H̃ at equal `weights`) with `diagonal` H's over
-/// the pairs: the probe's costs first (`products` its products, `rho` its
-/// Rayleigh quotient), then a column's each. A column is the block
-/// solve's steps 3 to 5 at k = 1, then refined on its unreduced residual
-/// at most three times while that is above its tolerance.
+/// Each product of H̃ a solve made: its columns, and the J/K passes it
+/// took.
+pub type Products = Vec<(usize, usize)>;
+
+/// The probe column once on `relaxed` (H̃ at equal `weights`) with
+/// `diagonal` H's over the pairs, to `tightest`: its costs, `products` its
+/// products, `rho` its Rayleigh quotient. Then the preconditioner
+/// `1 / diag(H)` and the zeros up, for the solves after it.
 ///
 /// # Errors
 /// `InvalidConfig` at unequal weights; the probe's `Divergence` for a
-/// singular H̃; `pcg`'s; a column's unreduced residual above 1e-6 as a
-/// `Divergence`; a product's, an upload's or a download's failure.
+/// singular H̃; an upload's failure.
 ///
 /// # Panics
 /// If an earlier read through the tenants failed.
-#[allow(clippy::too_many_lines, reason = "the solve, step by step")]
-pub(crate) fn probed(
+pub(crate) fn probe(
     tenants: &mut Tenants<'_>,
     held: &mut Held<'_>,
     relaxed: &mut RelaxedHessian<'_, '_>,
     manager: &EriManager,
-    (columns, diagonal): (&[Column], &[f64]),
+    (diagonal, tightest): (&[f64], f64),
     weights: &[f64],
-) -> Result<Vec<Solved>> {
+) -> Result<Solved> {
     if rotating_pairs(weights).any(|p| p) {
         return Err(Error::config(
             "shared_probe: the prototype is at equal weights, with no rotation rows",
         ));
     }
-    let Tenants {
-        probe,
-        solver,
-        orbital,
-        ci,
-        h_io,
-    } = tenants;
-    let [b, minus, lambda_o, zeros, y_o, inverse] = orbital;
-    let [minus_y, w, lambda_c, y_c] = ci;
-    let n = columns.first().map_or(0, |c| c.orbital.len());
-    let l = columns.first().map_or(0, |c| c.ci.len());
-    let r = weights.len();
-    let dim = l / r;
-    // `Pcg::new`'s contracts held n and the rows within an i32.
-    let (ni, li) = (n as i32, l as i32);
-    let tightest = columns.iter().map(|c| c.tolerance).fold(1.0, f64::min);
-    let mut out = Vec::with_capacity(columns.len() + 1);
-
-    // The probe, once.
     let mut probed = Solved::default();
     crate::PROBE_LINES.lock().unwrap().clear();
     let meter = Meter::start(relaxed, manager);
-    probed.rho = probe.probe(held, relaxed, diagonal, tightest)?;
+    probed.rho = tenants.probe.probe(held, relaxed, diagonal, tightest)?;
     meter.read(relaxed, manager, &mut probed);
     probed.probe = probe_products()?;
     probed.products = probed.probe;
-    out.push(probed);
 
-    // The preconditioner and the zeros, once.
-    let mut host = h_io.take().expect("the host end is home");
-    for (to, d) in host.iter_mut().zip(&diagonal[..n]) {
+    let [_, _, _, zeros, _, inverse] = &mut tenants.orbital;
+    let n = diagonal.len();
+    let mut host = tenants.h_io.take().expect("the host end is home");
+    for (to, d) in host.iter_mut().zip(diagonal) {
         *to = if *d > DIAGONAL_FLOOR { 1.0 / d } else { 1.0 };
     }
     host = held
@@ -256,158 +280,324 @@ pub(crate) fn probed(
         .upload(&mut part_mut(inverse, 0, n), host)?
         .sync()?;
     held.gpu(0).stream().zero(zeros)?;
-    *h_io = Some(host);
-    let mut along = vec![0.0; r * r];
+    tenants.h_io = Some(host);
+    Ok(probed)
+}
 
+/// Each of `columns` solved alone after [`probe`], one call a column
+/// ([`together`] at k = 1), each with its call's costs and `rho`: #4798's
+/// three calls. And every product's columns and J/K passes.
+///
+/// # Errors
+/// [`together`]'s.
+///
+/// # Panics
+/// If an earlier read through the tenants failed.
+pub(crate) fn one_at_a_time(
+    tenants: &mut Tenants<'_>,
+    held: &mut Held<'_>,
+    relaxed: &mut RelaxedHessian<'_, '_>,
+    manager: &EriManager,
+    (columns, rho): (&[Column], f64),
+    weights: &[f64],
+) -> Result<(Vec<Solved>, Products)> {
+    let (mut out, mut products) = (Vec::with_capacity(columns.len()), Vec::new());
     for column in columns {
-        let tolerance = column.tolerance;
-        let mut solved = Solved {
+        let meter = Meter::start(relaxed, manager);
+        let (solved, made) = together(
+            tenants,
+            held,
+            relaxed,
+            manager,
+            std::slice::from_ref(column),
+            weights,
+        )?;
+        let mut solved = solved.into_iter().next().expect("one column");
+        meter.read(relaxed, manager, &mut solved);
+        solved.rho = rho;
+        out.push(solved);
+        products.extend(made);
+    }
+    Ok((out, products))
+}
+
+/// The probe column once, then each of `columns` solved after it, one at
+/// a time, on `relaxed` (H̃ at equal `weights`) with `diagonal` H's over
+/// the pairs: the probe's costs first, then a column's each ([`probe`],
+/// [`one_at_a_time`]).
+///
+/// # Errors
+/// [`probe`]'s and [`together`]'s.
+///
+/// # Panics
+/// If an earlier read through the tenants failed.
+pub(crate) fn probed(
+    tenants: &mut Tenants<'_>,
+    held: &mut Held<'_>,
+    relaxed: &mut RelaxedHessian<'_, '_>,
+    manager: &EriManager,
+    (columns, diagonal): (&[Column], &[f64]),
+    weights: &[f64],
+) -> Result<Vec<Solved>> {
+    let tightest = columns.iter().map(|c| c.tolerance).fold(1.0, f64::min);
+    let probed = probe(
+        tenants,
+        held,
+        relaxed,
+        manager,
+        (diagonal, tightest),
+        weights,
+    )?;
+    let rho = probed.rho;
+    let mut out = vec![probed];
+    let (solved, _) = one_at_a_time(tenants, held, relaxed, manager, (columns, rho), weights)?;
+    out.extend(solved);
+    Ok(out)
+}
+
+/// `columns`, at most the tenants' k, solved in one block after
+/// [`probe`]: the block solve's steps 3 to 5 over the columns side by
+/// side, one `respond`, one `apply_coupled` and one lockstep `pcg` on H̃'s
+/// block product, a column's own recurrence each. Each column stops at
+/// its own tolerance: column j's right-hand side is scaled by `t / t_j`,
+/// t the block's tightest and t_j its own, so `pcg`'s one stop `t / 2` is
+/// `t_j / 2` on the column, and its λ is scaled back. A converged column
+/// leaves the block's products. Then each column is refined on its
+/// unreduced residual at most three times while that is above its
+/// tolerance, the columns still above it a block again. Back: a column's
+/// λ, its own unreduced residual and its products of H̃ (a block product
+/// counts one a column it holds); and every product's columns and J/K
+/// passes. At k = 1 it is #4798's column.
+///
+/// # Errors
+/// `pcg`'s; a column's unreduced residual above 1e-6 as a `Divergence`;
+/// a product's, an upload's or a download's failure.
+///
+/// # Panics
+/// If an earlier read through the tenants failed, or `columns` is more
+/// than the tenants' k.
+#[allow(clippy::too_many_lines, reason = "the solve, step by step")]
+pub(crate) fn together(
+    tenants: &mut Tenants<'_>,
+    held: &mut Held<'_>,
+    relaxed: &mut RelaxedHessian<'_, '_>,
+    manager: &EriManager,
+    columns: &[Column],
+    weights: &[f64],
+) -> Result<(Vec<Solved>, Products)> {
+    assert!(
+        columns.len() <= tenants.k,
+        "together: {} columns past the tenants' k = {}",
+        columns.len(),
+        tenants.k
+    );
+    let Tenants {
+        solver,
+        orbital,
+        ci,
+        h_io,
+        ..
+    } = tenants;
+    let [b, minus, lambda_o, zeros, y_o, inverse] = orbital;
+    let [minus_y, w, lambda_c, y_c] = ci;
+    let n = columns.first().map_or(0, |c| c.orbital.len());
+    let l = columns.first().map_or(0, |c| c.ci.len());
+    let r = weights.len();
+    let dim = l / r;
+    let tightest = columns.iter().map(|c| c.tolerance).fold(1.0, f64::min);
+    // Column j's right-hand side at t / t_j: 1 for the tightest.
+    let scale: Vec<f64> = columns.iter().map(|c| tightest / c.tolerance).collect();
+    let scaled = scale.iter().any(|s| *s != 1.0);
+    let mut solved: Vec<Solved> = (columns.iter())
+        .map(|_| Solved {
             orbital: vec![0.0; n],
             ci: vec![0.0; l],
             ..Solved::default()
-        };
-        let meter = Meter::start(relaxed, manager);
-        // The pass's rows in the energy's: the column's, then its residual's.
-        let (mut b_o, mut b_c) = (column.orbital.clone(), column.ci.clone());
-        let mut products = 0;
-        let mut residual = [0.0];
-        for pass in 0..=REFINEMENTS {
-            // b and −y = −b_c,r / (2 w_r) up.
-            let mut host = h_io.take().expect("the host end is home");
-            host[..n].copy_from_slice(&b_o);
-            host = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(b, 0, n), host)?
-                .sync()?;
-            for (at, (to, v)) in host[..l].iter_mut().zip(&b_c).enumerate() {
-                *to = -v / (2.0 * weights[at / dim]);
-            }
-            host = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(minus_y, 0, l), host)?
-                .sync()?;
-            *h_io = Some(host);
+        })
+        .collect();
+    // A pass's rows in the energy's: the column's, then its residual's.
+    let mut rows: Vec<(Vec<f64>, Vec<f64>)> = (columns.iter())
+        .map(|c| (c.orbital.clone(), c.ci.clone()))
+        .collect();
+    let mut products = vec![0; columns.len()];
+    let mut made = Vec::new();
+    let mut along = vec![0.0; r * r];
+    let mut active: Vec<usize> = (0..columns.len()).collect();
+    for pass in 0..=REFINEMENTS {
+        if active.is_empty() {
+            break;
+        }
+        let k = active.len();
+        // `Pcg::new`'s contracts held n k and the rows k within an i32.
+        let (ni, li, ki) = (n as i32, l as i32, k as i32);
 
-            // w = −(H₀ − E_r)⁻¹ P y_r, and H_oc w by one coupled product at
-            // x_o = 0, with no J/K call.
-            let any_ci = b_c.iter().any(|v| *v != 0.0);
-            if any_ci {
-                relaxed.respond(
-                    held,
-                    1,
-                    &part(minus_y, 0, l),
-                    &mut part_mut(w, 0, l),
-                    SHARE * tolerance,
-                )?;
-                relaxed.apply_coupled(
-                    held,
-                    1,
-                    (&part(zeros, 0, n), &part(w, 0, l), &[]),
-                    (&mut part_mut(y_o, 0, n), &mut part_mut(y_c, 0, l), &mut []),
-                )?;
-            } else {
-                held.gpu(0).stream().zero(&mut part_mut(w, 0, l))?;
-                held.gpu(0).stream().zero(&mut part_mut(y_o, 0, n))?;
+        // b and −y = −b_c,r / (2 w_r) up, each column at its scale.
+        let mut host = h_io.take().expect("the host end is home");
+        for (j, &c) in active.iter().enumerate() {
+            for (to, v) in host[j * n..][..n].iter_mut().zip(&rows[c].0) {
+                *to = v * scale[c];
             }
-            // −b̃ = −(b + H_oc w).
-            held.gpu(0).geam(
-                OP_N,
-                OP_N,
-                ni,
-                1,
-                -1.0,
-                &part(b, 0, n),
-                ni,
-                -1.0,
-                &part(y_o, 0, n),
-                ni,
-                &mut part_mut(minus, 0, n),
-                ni,
-            )?;
+        }
+        host = held
+            .gpu(0)
+            .stream()
+            .upload(&mut part_mut(b, 0, n * k), host)?
+            .sync()?;
+        for (j, &c) in active.iter().enumerate() {
+            let to = &mut host[j * l..][..l];
+            for (at, (to, v)) in to.iter_mut().zip(&rows[c].1).enumerate() {
+                *to = -v / (2.0 * weights[at / dim]) * scale[c];
+            }
+        }
+        host = held
+            .gpu(0)
+            .stream()
+            .upload(&mut part_mut(minus_y, 0, l * k), host)?
+            .sync()?;
+        *h_io = Some(host);
 
-            // H̃ λ_o = −b̃ to half the tolerance, its products counted.
-            let left = MAX_PRODUCTS.saturating_sub(products);
-            let mut counted = |held: &mut Held<'_>,
-                               block: &[usize],
-                               input: &Part<'_, f64>,
-                               output: &mut PartMut<'_, f64>,
-                               fp32: bool|
-             -> Status {
-                products += block.len();
-                relaxed.apply(held, block, input, output, fp32)
-            };
-            solver.solve(
+        // w = −(H₀ − E_r)⁻¹ P y_r, and H_oc w by one coupled product at
+        // x_o = 0, with no J/K call.
+        let any_ci = active.iter().any(|&c| rows[c].1.iter().any(|v| *v != 0.0));
+        if any_ci {
+            relaxed.respond(
                 held,
-                "shared_probe's column",
-                (&part(minus, 0, n), &*inverse),
-                &mut part_mut(lambda_o, 0, n),
-                (SHARE * tolerance, left, false),
-                &mut residual,
-                &mut counted,
+                k,
+                &part(minus_y, 0, l * k),
+                &mut part_mut(w, 0, l * k),
+                SHARE * tightest,
             )?;
-
-            // λ_c = δ + w: the last product was at λ_o.
-            relaxed.delta(held, 0, &mut part_mut(y_c, 0, l), &mut along)?;
-            held.gpu(0).geam(
-                OP_N,
-                OP_N,
-                li,
-                1,
-                1.0,
-                &part(y_c, 0, l),
-                li,
-                1.0,
-                &part(w, 0, l),
-                li,
-                &mut part_mut(lambda_c, 0, l),
-                li,
-            )?;
-
-            // This pass's λ down and onto the column's; the whole λ back up
-            // after a refinement.
-            let host = h_io.take().expect("the host end is home");
-            let (pass_o, host) = read(held, lambda_o, n, host)?;
-            let (pass_c, mut host) = read(held, lambda_c, l, host)?;
-            for (to, v) in solved.orbital.iter_mut().zip(&pass_o) {
-                *to += v;
-            }
-            for (to, v) in solved.ci.iter_mut().zip(&pass_c) {
-                *to += v;
-            }
-            if pass > 0 {
-                host[..n].copy_from_slice(&solved.orbital);
-                host = held
-                    .gpu(0)
-                    .stream()
-                    .upload(&mut part_mut(lambda_o, 0, n), host)?
-                    .sync()?;
-                host[..l].copy_from_slice(&solved.ci);
-                host = held
-                    .gpu(0)
-                    .stream()
-                    .upload(&mut part_mut(lambda_c, 0, l), host)?
-                    .sync()?;
-            }
-
-            // The unreduced equations at λ: one coupled product, then
-            // A λ + b in the solve's coordinates.
             relaxed.apply_coupled(
                 held,
-                1,
-                (&part(lambda_o, 0, n), &part(lambda_c, 0, l), &[]),
-                (&mut part_mut(y_o, 0, n), &mut part_mut(y_c, 0, l), &mut []),
+                k,
+                (&part(zeros, 0, n * k), &part(w, 0, l * k), &[]),
+                (
+                    &mut part_mut(y_o, 0, n * k),
+                    &mut part_mut(y_c, 0, l * k),
+                    &mut [],
+                ),
             )?;
-            let (r_o, host) = read(held, y_o, n, host)?;
-            let (r_c, host) = read(held, y_c, l, host)?;
-            *h_io = Some(host);
-            b_o = r_o
-                .iter()
-                .zip(&column.orbital)
+        } else {
+            held.gpu(0).stream().zero(&mut part_mut(w, 0, l * k))?;
+            held.gpu(0).stream().zero(&mut part_mut(y_o, 0, n * k))?;
+        }
+        // −b̃ = −(b + H_oc w).
+        held.gpu(0).geam(
+            OP_N,
+            OP_N,
+            ni,
+            ki,
+            -1.0,
+            &part(b, 0, n * k),
+            ni,
+            -1.0,
+            &part(y_o, 0, n * k),
+            ni,
+            &mut part_mut(minus, 0, n * k),
+            ni,
+        )?;
+
+        // H̃ λ_o = −b̃ to half the tightest tolerance, its products counted
+        // a column and their J/K passes a product.
+        let most = active.iter().map(|&c| products[c]).max().unwrap_or(0);
+        let left = MAX_PRODUCTS.saturating_sub(most);
+        let mut residual = vec![0.0; k];
+        let mut counted = |held: &mut Held<'_>,
+                           block: &[usize],
+                           input: &Part<'_, f64>,
+                           output: &mut PartMut<'_, f64>,
+                           fp32: bool|
+         -> Status {
+            for &j in block {
+                products[active[j]] += 1;
+            }
+            let passes = manager.passes();
+            relaxed.apply(held, block, input, output, fp32)?;
+            made.push((block.len(), manager.passes() - passes));
+            Ok(())
+        };
+        solver.solve(
+            held,
+            "shared_probe's column",
+            (&part(minus, 0, n * k), &*inverse),
+            &mut part_mut(lambda_o, 0, n * k),
+            (SHARE * tightest, left, false),
+            &mut residual,
+            &mut counted,
+        )?;
+
+        // λ_c = δ + w: the last product was at every column's λ_o.
+        for j in 0..k {
+            relaxed.delta(held, j, &mut part_mut(y_c, j * l, l), &mut along)?;
+        }
+        held.gpu(0).geam(
+            OP_N,
+            OP_N,
+            li,
+            ki,
+            1.0,
+            &part(y_c, 0, l * k),
+            li,
+            1.0,
+            &part(w, 0, l * k),
+            li,
+            &mut part_mut(lambda_c, 0, l * k),
+            li,
+        )?;
+
+        // This pass's λ down, scaled back and onto the column's; the whole
+        // λ back up after a refinement or a scale.
+        let host = h_io.take().expect("the host end is home");
+        let (pass_o, host) = read(held, lambda_o, n * k, host)?;
+        let (pass_c, mut host) = read(held, lambda_c, l * k, host)?;
+        for (j, &c) in active.iter().enumerate() {
+            for (to, v) in solved[c].orbital.iter_mut().zip(&pass_o[j * n..][..n]) {
+                *to += v / scale[c];
+            }
+            for (to, v) in solved[c].ci.iter_mut().zip(&pass_c[j * l..][..l]) {
+                *to += v / scale[c];
+            }
+        }
+        if pass > 0 || scaled {
+            for (j, &c) in active.iter().enumerate() {
+                host[j * n..][..n].copy_from_slice(&solved[c].orbital);
+            }
+            host = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(lambda_o, 0, n * k), host)?
+                .sync()?;
+            for (j, &c) in active.iter().enumerate() {
+                host[j * l..][..l].copy_from_slice(&solved[c].ci);
+            }
+            host = held
+                .gpu(0)
+                .stream()
+                .upload(&mut part_mut(lambda_c, 0, l * k), host)?
+                .sync()?;
+        }
+
+        // The unreduced equations at λ: one coupled product, then
+        // A λ + b in the solve's coordinates, a column each.
+        relaxed.apply_coupled(
+            held,
+            k,
+            (&part(lambda_o, 0, n * k), &part(lambda_c, 0, l * k), &[]),
+            (
+                &mut part_mut(y_o, 0, n * k),
+                &mut part_mut(y_c, 0, l * k),
+                &mut [],
+            ),
+        )?;
+        let (r_o, host) = read(held, y_o, n * k, host)?;
+        let (r_c, host) = read(held, y_c, l * k, host)?;
+        *h_io = Some(host);
+        for (j, &c) in active.iter().enumerate() {
+            let column = &columns[c];
+            let b_o: Vec<f64> = (r_o[j * n..][..n].iter().zip(&column.orbital))
                 .map(|(y, b)| y + b)
                 .collect();
-            b_c = (r_c.iter().zip(&column.ci).enumerate())
+            let b_c: Vec<f64> = (r_c[j * l..][..l].iter().zip(&column.ci).enumerate())
                 .map(|(at, (y, b))| {
                     let twice = 2.0 * weights[at / dim];
                     (y + b / twice) * twice
@@ -418,28 +608,27 @@ pub(crate) fn probed(
                 .sum();
             let total = (norm(&b_o).powi(2) + unreduced_ci).sqrt();
             log::debug!(
-                "shared_probe: {} pass {pass}: unreduced residual {total:.3e} after {products} \
+                "shared_probe: {} pass {pass}: unreduced residual {total:.3e} after {} \
                  products, H̃'s {:.3e}",
                 column.name,
-                residual[0]
+                products[c],
+                residual[j] / scale[c]
             );
-            solved.reported = total;
+            solved[c].reported = total;
             if total.is_nan() || total > CEILING {
                 return Err(Error::divergence(format!(
                     "shared_probe: {}: its unreduced residual {total:.3e} is above {CEILING:.0e}",
                     column.name
                 )));
             }
-            if total <= tolerance {
-                break;
-            }
+            rows[c] = (b_o, b_c);
         }
-        meter.read(relaxed, manager, &mut solved);
-        solved.products = products;
-        solved.rho = out[0].rho;
-        out.push(solved);
+        active.retain(|&c| solved[c].reported > columns[c].tolerance);
     }
-    Ok(out)
+    for (solved, products) in solved.iter_mut().zip(products) {
+        solved.products = products;
+    }
+    Ok((solved, made))
 }
 
 /// The harness's point step with this module's solves after the
@@ -470,7 +659,7 @@ impl Step<Run> for SharedS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<PointOutput> {
         let out = <PointS as Step<Run>>::mem_budget(s, budget)?;
-        let (base, _, whole) = laid(s)?;
+        let (base, _, whole) = laid(s, 1)?;
         budget.scratch(0, Kind::Device, whole.0 - base.0);
         budget.scratch(0, Kind::Pinned, whole.1 - base.1);
         Ok(out)
@@ -691,8 +880,8 @@ impl Step<Run> for SharedS {
             let solved = baseline(&mut block, held, &mut relaxed, manager, column, &diagonal)?;
             out.solved.push(solved);
         }
-        let (_, spans, _) = laid(s)?;
-        let mut tenants = spans.carve(lease);
+        let (_, laid, _) = laid(s, 1)?;
+        let mut tenants = laid.spans.carve(lease);
         let shared = probed(
             &mut tenants,
             held,
