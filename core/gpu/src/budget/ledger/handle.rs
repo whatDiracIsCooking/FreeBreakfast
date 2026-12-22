@@ -1,15 +1,21 @@
 //! The [`Budget`] handle a step's `mem_budget` allocates through: each
 //! call charges the ledger's counters and the step's row of the table, or
-//! records a scratch, remainder, give-back or lock row for the final node.
+//! records a scratch, remainder, claim, resident heap, give-back or lock
+//! row for the final node.
 
 use std::any::Any;
+use std::ops::Range;
 use std::sync::atomic::Ordering;
 
 use contracts::{debug_requires, requires};
 use fb_core::{le, lt};
 
-use crate::budget::buffers::{DeviceBuf, HeapBuf, PinnedBuf, Plain};
-use crate::budget::ledger::{Column, Give, Ledger, Past, Remainder, Row, locked};
+use crate::budget::buffers::{
+    Claim, DeviceBuf, Filled, HeapBuf, HeapResident, PinnedBuf, Plain, Resident,
+};
+use crate::budget::ledger::{
+    Column, Give, Ledger, Past, Remainder, ResidentHeap, Row, UnitClaim, locked,
+};
 use crate::budget::raw::{huge_pages, release_pages};
 use crate::budget::{ALIGN, Demand, Kind, LockId};
 use crate::flow::Request;
@@ -148,7 +154,7 @@ impl Budget<'_> {
             return HeapBuf(Box::default());
         }
         self.ledger.allocations.fetch_add(1, Ordering::AcqRel);
-        HeapBuf(touched(len, 0))
+        HeapBuf(touched(len, &[]))
     }
 
     /// `len` elements of host heap whose first rows a device holds, so the
@@ -280,7 +286,7 @@ impl Budget<'_> {
     )]
     #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
     pub fn remainder(&self, gpu: usize, unit: usize, most: usize) {
-        self.claim(gpu, (unit as u64, most as u64), Vec::new());
+        self.record_remainder(gpu, (unit as u64, most as u64), Vec::new());
     }
 
     /// Claim `gpu`'s remainder as [`Budget::remainder`] does, in units of
@@ -338,20 +344,15 @@ impl Budget<'_> {
             return;
         }
         let steps: Vec<(u64, u64)> = (units.iter()).map(|&(b, h)| (b as u64, h as u64)).collect();
-        self.claim(gpu, (0, steps.len() as u64), steps);
+        self.record_remainder(gpu, (0, steps.len() as u64), steps);
     }
 
     /// Record the step's claim on `gpu`'s remainder: equal units of
     /// `unit` bytes, at most `most`, or the unequal `steps`.
-    fn claim(&self, gpu: usize, (unit, most): (u64, u64), steps: Vec<(u64, u64)>) {
+    fn record_remainder(&self, gpu: usize, (unit, most): (u64, u64), steps: Vec<(u64, u64)>) {
         self.ledger.assert_open(self.step);
         let mut claims = locked(&self.ledger.remainders);
-        if let Some(first) = claims.iter().find(|r| r.gpu == gpu) {
-            panic!(
-                "step '{}' claims the remainder of gpu {gpu}, which step '{}' claimed",
-                self.step, first.step
-            );
-        }
+        self.unclaimed(gpu, &claims, &locked(&self.ledger.claims));
         claims.push(Remainder {
             step: self.step,
             gpu,
@@ -361,6 +362,176 @@ impl Budget<'_> {
             granted: 0,
             buf: None,
         });
+    }
+
+    /// # Panics
+    /// If `gpu`'s remainder is already claimed, by either call. The
+    /// caller holds both lists' locks, the remainders' first, until it
+    /// records its claim.
+    fn unclaimed(&self, gpu: usize, remainders: &[Remainder], claims: &[UnitClaim]) {
+        let first = (remainders.iter())
+            .find(|r| r.gpu == gpu)
+            .map(|r| r.step)
+            .or_else(|| claims.iter().find(|c| c.gpu == gpu).map(|c| c.step));
+        if let Some(first) = first {
+            panic!(
+                "step '{}' claims the remainder of gpu {gpu}, which step '{first}' claimed",
+                self.step
+            );
+        }
+    }
+
+    /// Claim what `gpu`'s device cap leaves once every step is budgeted,
+    /// in `units` taken in order, each its device bytes and the elements
+    /// of the step's [`Budget::heap_resident`] buffers it makes resident:
+    /// finish grants the most leading units whose bytes together the cap
+    /// still holds, after every other charge of the gpu, so the grant is
+    /// the same under any budget order and on a dry budget held to the
+    /// run's cap. A unit of no bytes is always granted: rows a limit
+    /// already holds on the device. The granted units' elements are a
+    /// resident range of each of those buffers, from element `at`, the
+    /// first of the gpu's run. Nothing is charged here, so no plan is
+    /// refused for the claim, and one step claims a gpu's remainder,
+    /// through this call or [`Budget::remainder`]. The returned claim is
+    /// filled by finish, and the `Output` holding it owns the memory.
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, Resident};
+    ///
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
+    /// // The workspace's 128 MiB and 3 MiB beside it, on each of two gpus.
+    /// let caps = Caps { device: vec![cap(131 << 20); 2], host: cap(1 << 30) };
+    /// let ledger = Ledger::new(caps, Backing::Dry, vec![0, 1], false);
+    /// let a = ledger.budget("a");
+    /// // Rows of 100 elements, a MiB each on the device: gpu 0's run is
+    /// // rows 0 to 4, gpu 1's rows 5 to 9.
+    /// let unit = (1 << 20, 100);
+    /// let claims = [a.claim(0, 0, vec![unit; 5]), a.claim(1, 500, vec![unit; 5])];
+    /// let rows = a.heap_resident::<f64>(1000, Resident::Direct);
+    /// ledger.finish(&["a"], &[vec![]]).unwrap();
+    /// assert_eq!(claims.each_ref().map(|c| c.units()), [3, 3]);
+    /// assert_eq!(rows.ranges(), [0..300, 500..800]);
+    /// // The rows no gpu holds, four of ten.
+    /// assert_eq!(ledger.heap_total(), 8 * 400);
+    /// ```
+    ///
+    /// # Panics
+    /// After finish, or if `gpu`'s remainder is already claimed.
+    #[requires(
+        le!(
+            (units.iter()).try_fold(0usize, |s, u| s.checked_add(u.0)).unwrap_or(usize::MAX),
+            isize::MAX as usize
+        ),
+        "the units' bytes fit an allocation"
+    )]
+    #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
+    pub fn claim(&self, gpu: usize, at: usize, units: Vec<(usize, usize)>) -> Claim {
+        self.ledger.assert_open(self.step);
+        let remainders = locked(&self.ledger.remainders);
+        let mut claims = locked(&self.ledger.claims);
+        self.unclaimed(gpu, &remainders, &claims);
+        let (claim, grant) = Claim::new();
+        claims.push(UnitClaim {
+            step: self.step,
+            gpu,
+            at,
+            units: (units.into_iter()).map(|(b, e)| (b as u64, e)).collect(),
+            granted: 0,
+            grant: Some(grant),
+        });
+        claim
+    }
+
+    /// `len` elements of host heap whose resident rows a device holds:
+    /// the ranges the step's claims' granted units make resident
+    /// ([`Budget::claim`]), which finish decides, so it makes the buffer
+    /// and fills the handle. How the build gets those rows onto the
+    /// device decides what the host holds:
+    ///
+    /// - [`Resident::Direct`]: the rest alone, charged by finish once the
+    ///   claims are granted, before the host cap is checked; the resident
+    ///   ranges' pages are never touched, and released should the
+    ///   allocator have touched them, and the buffer keeps its full
+    ///   length and offsets.
+    /// - [`Resident::ViaHost`]: all of it, charged here as
+    ///   [`Budget::heap`] charges, every page touched; the resident
+    ///   ranges' bytes are what comes back once the body releases them
+    ///   ([`HeapResident::release_resident`]).
+    ///
+    /// ```
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, Resident};
+    ///
+    /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
+    /// let caps = Caps { device: vec![cap(1 << 30)], host: cap(1 << 30) };
+    /// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
+    /// let a = ledger.budget("a");
+    /// // Two rows a limit holds on the device, and up to three more.
+    /// let _claim = a.claim(0, 0, vec![(0, 10), (0, 10), (80, 10), (80, 10), (80, 10)]);
+    /// let mut rows = a.heap_resident::<f64>(100, Resident::ViaHost);
+    /// assert!(rows.is_empty(), "made by finish");
+    /// ledger.finish(&["a"], &[vec![]]).unwrap();
+    /// assert_eq!((rows.len(), rows.ranges()), (100, &[0..50][..]));
+    /// assert_eq!(ledger.heap_total(), 800, "charged whole");
+    /// rows.fill(1.0);
+    /// rows.release_resident();
+    /// ```
+    ///
+    /// # Panics
+    /// After finish.
+    #[requires(
+        le!(len, isize::MAX as usize / size_of::<T>().max(1)),
+        "the buffer's bytes fit an allocation"
+    )]
+    pub fn heap_resident<T: Plain + Default>(
+        &self,
+        len: usize,
+        resident: Resident,
+    ) -> HeapResident<T> {
+        let size = len * size_of::<T>();
+        match resident {
+            Resident::Direct => self.ledger.assert_open(self.step),
+            Resident::ViaHost => {
+                self.ledger.charge(self.step, Column::Heap, size as u64);
+            }
+        }
+        let (buf, made) = HeapResident::new();
+        let fill = move |ranges: &[Range<usize>], make: bool| {
+            let Some(cell) = made.upgrade() else {
+                return false;
+            };
+            let buf = if make {
+                let skip = match resident {
+                    Resident::Direct => ranges,
+                    Resident::ViaHost => &[],
+                };
+                let mut slab = touched::<T>(len, skip);
+                for r in skip {
+                    let part = &mut slab[r.clone()];
+                    // SAFETY: the buffer's own elements, live, anonymous
+                    // heap memory nothing else reaches yet, and `T: Plain`
+                    // holds zeros.
+                    unsafe { release_pages(part.as_mut_ptr().cast(), size_of_val::<[T]>(part)) };
+                }
+                HeapBuf(slab)
+            } else {
+                HeapBuf(Box::default())
+            };
+            let _ = cell.set(Filled {
+                buf,
+                ranges: ranges.to_vec(),
+                resident,
+            });
+            make
+        };
+        locked(&self.ledger.heaps).push(ResidentHeap {
+            step: self.step,
+            len,
+            size: size_of::<T>(),
+            resident,
+            ranges: Vec::new(),
+            fill: Some(Box::new(fill)),
+        });
+        buf
     }
 
     /// Declare that the step's body gives `bytes` of the heap it charged
@@ -436,17 +607,28 @@ impl Budget<'_> {
 }
 
 /// `len` elements, each `T::default()`, huge pages asked for and every
-/// page from element `from` on touched, by a write alone: zeroed memory is
-/// handed out lazily, so an untouched slab would "succeed" without
-/// existing and fail at first touch mid-run.
-fn touched<T: Copy + Default>(len: usize, from: usize) -> Box<[T]> {
+/// page outside the ranges `skip` (sorted and apart) touched, by a write
+/// alone: zeroed memory is handed out lazily, so an untouched slab would
+/// "succeed" without existing and fail at first touch mid-run.
+fn touched<T: Copy + Default>(len: usize, skip: &[Range<usize>]) -> Box<[T]> {
     let mut slab = vec![T::default(); len].into_boxed_slice();
     #[cfg(any(test, feature = "test-support"))]
     crate::budget::raw::live::made(crate::budget::raw::Mem::Heap, size_of_val::<[T]>(&slab));
-    let held = &mut slab[from..];
+    let starts = std::iter::once(0).chain(skip.iter().map(|r| r.end));
+    let ends = skip.iter().map(|r| r.start).chain([len]);
+    for (from, to) in starts.zip(ends).filter(|(from, to)| from < to) {
+        touch(&mut slab, from..to);
+    }
+    slab
+}
+
+/// Ask for huge pages over `slab`'s elements `gap` and touch each page of
+/// them.
+fn touch<T: Copy + Default>(slab: &mut [T], gap: Range<usize>) {
+    let held = &mut slab[gap.clone()];
     huge_pages(held.as_mut_ptr().cast(), size_of_val::<[T]>(held));
     let stride = (4096 / size_of::<T>().max(1)).max(1);
-    for i in (from..len).step_by(stride) {
+    for i in gap.step_by(stride) {
         let p: *mut T = &raw mut slab[i];
         // A write with no read before it. A read of a page not yet there
         // maps the kernel's shared zero page, the huge one under the
@@ -458,13 +640,12 @@ fn touched<T: Copy + Default>(len: usize, from: usize) -> Box<[T]> {
         // the page is really touched.
         unsafe { std::ptr::write_volatile(p, T::default()) };
     }
-    slab
 }
 
 /// [`Budget::heap_past`]'s slab, made by the final node: `len` elements,
 /// the first `placed` neither touched nor kept.
 fn made<T: Plain + Default>(len: usize, placed: usize) -> Box<dyn Any + Send> {
-    let mut slab = touched::<T>(len, placed);
+    let mut slab = touched::<T>(len, std::slice::from_ref(&(0..placed)));
     let first = &mut slab[..placed];
     // SAFETY: the slab's own leading elements, live, anonymous heap memory
     // nothing else reaches yet, and `T: Plain` holds zeros.

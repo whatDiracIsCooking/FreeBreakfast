@@ -14,7 +14,7 @@ is given with today's name beside it.
 | Word | Means |
 |---|---|
 | **resident**, **streamed** | Rows held on a device for the run, as many whole units as the remainder grants; rows held on the host and uploaded through the pinned ring on every J/K call. Not "home", "placed" or "held" |
-| **`Resident::Direct`**, **`Resident::ViaHost`** (not built yet) | How a build gets its resident rows onto the device: written straight to it, their host pages never written nor charged; or written to the host, uploaded, then released with `release_pages`, charged in full |
+| **`Resident::Direct`**, **`Resident::ViaHost`** | How a build gets its resident rows onto the device: written straight to it, their host pages never written nor charged; or written to the host, uploaded, then released with `release_pages`, charged in full |
 | **`HeapBuf`** | The heap buffer, beside `DeviceBuf` and `PinnedBuf`. **host** is pinned and heap together |
 | **slab** | One of the ERI tensors, B, G or X, and nothing else |
 | **`release_pages`** | A step's body releasing a range of a heap buffer's pages (`MADV_DONTNEED`), the buffer kept |
@@ -231,6 +231,47 @@ borrowed by the calls that use them and kept alive by the step-end sync.
 A `Pending` dropped unsynced leaks its host end: a
 `PinnedScratch`'s bytes stay carved until the lease drops after the step-end
 sync, and an owned buffer is never freed.
+
+### One declaration of resident rows
+
+**A heap buffer's resident rows are declared once, by how the build gets
+them onto the device.** `Budget::heap_resident::<T>(len, Resident::…)`
+declares a host buffer of `len` elements, and `Budget::claim(gpu, at,
+units)` a gpu's claim on its remainder, a list of units, each its device
+bytes and the buffer elements it makes resident. Each hands back a handle
+the step's `Output` owns and finish fills, a `HeapResident<T>`, reached
+as its `HeapBuf<T>`, and a `Claim`, the units granted and their
+`DeviceBuf<u8>`, so nothing of either comes off the `Lease`. The four
+calls before it (`Budget::remainder`, `remainder_steps`, `heap_past` and
+`give_back`, with `Lease::remainder`, `Lease::heap` and
+`Lease::given_back`) plan the same numbers wherever they can say them.
+
+- **One claim per gpu, many buffers.** Finish grants a claim the most
+  leading units whose bytes the gpu's cap still holds, as it grants a
+  remainder ("The final node"). Every `heap_resident` buffer of the step
+  takes its resident ranges from the step's claims: from each claim's
+  `at`, the first element of its gpu's run, the elements its granted
+  units make resident. On N gpus they are N ranges of one buffer, at the
+  start of each gpu's run.
+- **Units are a list.** Equal units are equal entries. A unit of no
+  device bytes is always granted: rows a limit already holds on the
+  device. An empty list grants nothing and still claims the gpu, and one
+  step claims a gpu's remainder, through `claim` or `Budget::remainder`.
+- **`Resident::Direct`: the build writes the rows straight to the
+  device.** Finish charges the step's heap cell the elements outside the
+  ranges, before the host check. On an accepted plan that allocates it
+  makes the buffer whole, its length and offsets the rows', touches the
+  pages outside the ranges alone, and releases the ranges' pages should
+  the allocator have touched them.
+- **`Resident::ViaHost`: the build writes them to the host, then uploads
+  them.** Charged in full at the call, as `Budget::heap` charges, and
+  every page touched when finish makes it. The bytes that come back are
+  the ranges', what the grants cover, and the body releases exactly
+  those once nothing on the host reads them
+  (`HeapResident::release_resident`, over `HeapBuf::release_pages`).
+- **The plan is the run's.** The grants, the ranges and the charges are
+  the same on a dry budget held to the run's caps, and the same under any
+  budget order.
 
 ### Caps and margins
 

@@ -1158,3 +1158,335 @@ fn the_widest_width_is_the_widest_the_final_node_accepts() {
     // Not even the least: none, which the task refuses.
     assert_eq!(widest(&widths, ((4 << 10) - 1, MIB), bytes), None);
 }
+
+/// splitmix64 below `below`: each case's numbers its own.
+fn draw(state: &mut u64, below: u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    z % below.max(1)
+}
+
+/// What a dry plan of step `a` decided: each gpu's device and pinned
+/// totals and grant, the heap's total, and whether it was accepted.
+fn planned(ledger: &Ledger, status: &Status) -> (Vec<(u64, u64, u64)>, u64, bool) {
+    let gpus = (0..ledger.gpus())
+        .map(|g| {
+            (
+                ledger.device_total(g),
+                ledger.pinned_total(g),
+                ledger.remainder(g),
+            )
+        })
+        .collect();
+    (gpus, ledger.heap_total(), status.is_ok())
+}
+
+/// [`Budget::heap_resident`] over [`Budget::claim`] plans what the four
+/// calls it replaces plan, wherever they can say it: one gpu's rows
+/// written straight to the device ([`Resident::Direct`]) as
+/// [`Budget::heap_past`] with [`Budget::remainder`] or
+/// [`Budget::remainder_steps`], rows at the call or none, and any gpu
+/// count's rows written through the host ([`Resident::ViaHost`]) as
+/// [`Budget::heap`] with [`Budget::give_back`], over a limit's rows or a
+/// claim in equal or unequal units. Each column's charge, each gpu's
+/// grant, the units granted, the bytes that come back and accept or
+/// refuse are the same, at seeded random caps, rows and units on one to
+/// four gpus, in f64 alone or with an f32 copy.
+#[test]
+fn heap_resident_plans_what_the_old_calls_plan() {
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    let mut state = 4490;
+    for case in 0..512 {
+        let s = &mut state;
+        let gpus = 1 + draw(s, 4) as usize;
+        let sizes: &[usize] = if draw(s, 2) == 1 { &[8, 4] } else { &[8] };
+        let host_row = |r: usize| r * sizes.iter().sum::<usize>();
+        let r = 1 + draw(s, 64) as usize;
+        let shares: Vec<usize> = (0..gpus).map(|_| draw(s, 12) as usize).collect();
+        let n_row: usize = shares.iter().sum();
+        let len = n_row * r;
+        let at: Vec<usize> = (0..gpus)
+            .map(|g| r * shares[..g].iter().sum::<usize>())
+            .collect();
+        let direct = gpus == 1 && draw(s, 2) == 0;
+        // 0: rows at the call alone; 1: a claim in equal units; 2: in
+        // unequal ones.
+        let kind = draw(s, 3);
+        // Each gpu's new units and its old declaration: rows at the call,
+        // and a claim in equal units (`unit`, `most`) or unequal ones.
+        let mut new_units = Vec::new();
+        let mut old = Vec::new();
+        for &share in &shares {
+            let fixed = if kind == 0 || direct {
+                draw(s, share as u64 + 1) as usize
+            } else {
+                0
+            };
+            let rest = share - fixed;
+            let mut units = vec![(0, r); fixed];
+            let claim = match kind {
+                1 => {
+                    // A ViaHost unit's bytes are what it makes resident on
+                    // the host, as a `give_back` claim's must be.
+                    let unit = if direct {
+                        1 + draw(s, 4 * MIB) as usize
+                    } else {
+                        host_row(r)
+                    };
+                    units.extend(vec![(unit, r); rest]);
+                    Some(Err((unit, rest)))
+                }
+                2 => {
+                    // The rest cut into units of a few rows each, some of
+                    // none.
+                    let mut steps = Vec::new();
+                    let mut left = rest;
+                    while left > 0 {
+                        let rows = (draw(s, 4) as usize).min(left);
+                        left -= rows;
+                        let bytes = 1 + draw(s, 4 * MIB) as usize;
+                        units.push((bytes, rows * r));
+                        steps.push((bytes, if direct { rows } else { rows * host_row(1) * r }));
+                    }
+                    Some(Ok(steps))
+                }
+                _ => None,
+            };
+            let device: u64 = units.iter().map(|u| u.0 as u64).sum();
+            new_units.push(units);
+            old.push((fixed, claim, workspace + draw(s, device + 2)));
+        }
+        let host = if draw(s, 4) == 0 {
+            draw(s, (len * sizes.iter().sum::<usize>()) as u64 + 2)
+        } else {
+            ROOMY
+        };
+        let make = || {
+            Ledger::new(
+                Caps {
+                    device: old.iter().map(|o| cap(o.2)).collect(),
+                    host: cap(host),
+                },
+                Backing::Dry,
+                vec![0; gpus],
+                false,
+            )
+        };
+        let what = format!("case {case}: {gpus} gpus, direct {direct}, kind {kind}");
+
+        let before = make();
+        let a = before.budget("a");
+        for (g, (fixed, claim, _)) in old.iter().enumerate() {
+            match claim {
+                Some(Err((unit, most))) => a.remainder(g, *unit, *most),
+                Some(Ok(steps)) => a.remainder_steps(g, steps),
+                None => {}
+            }
+            for &size in sizes {
+                if direct && size == 8 {
+                    let _ = a.heap_past::<f64>(len, (r, *fixed));
+                } else if direct {
+                    let _ = a.heap_past::<f32>(len, (r, *fixed));
+                }
+            }
+        }
+        if !direct {
+            let _ = a.heap::<f64>(len);
+            if sizes.len() == 2 {
+                let _ = a.heap::<f32>(len);
+            }
+            let declared = match kind {
+                0 => host_row(r) * old.iter().map(|o| o.0).sum::<usize>(),
+                _ => host_row(len),
+            };
+            a.give_back(declared);
+        }
+        let status = before.finish(&["a"], &[vec![]]);
+        let old_plan = planned(&before, &status);
+
+        let after = make();
+        let a = after.budget("a");
+        let claims: Vec<Claim> = (new_units.iter().enumerate())
+            .map(|(g, units)| a.claim(g, at[g], units.clone()))
+            .collect();
+        let resident = if direct {
+            Resident::Direct
+        } else {
+            Resident::ViaHost
+        };
+        let wide = a.heap_resident::<f64>(len, resident);
+        let narrow = (sizes.len() == 2).then(|| a.heap_resident::<f32>(len, resident));
+        let status = after.finish(&["a"], &[vec![]]);
+        assert_eq!(planned(&after, &status), old_plan, "{what}");
+
+        // The units granted: the rows at the call and the claim's.
+        for (g, claim) in claims.iter().enumerate() {
+            let granted = &new_units[g][..claim.units()];
+            let bytes: u64 = granted.iter().map(|u| u.0 as u64).sum();
+            assert_eq!(bytes, after.remainder(g), "{what}: gpu {g}");
+            if let Some(Err((unit, _))) = old[g].1 {
+                let units = before.remainder(g) / unit as u64;
+                assert_eq!(
+                    claim.units() as u64,
+                    old[g].0 as u64 + units,
+                    "{what}: gpu {g}"
+                );
+            }
+        }
+        // Each gpu's resident rows are the first of its run.
+        for range in wide.ranges() {
+            assert!(at.contains(&range.start), "{what}: {:?}", wide.ranges());
+        }
+        // The bytes that come back.
+        let back = |ranges: &[std::ops::Range<usize>], size: usize| match resident {
+            Resident::Direct => 0,
+            Resident::ViaHost => {
+                (ranges.iter().map(ExactSizeIterator::len).sum::<usize>() * size) as u64
+            }
+        };
+        let back = back(wide.ranges(), 8) + narrow.as_ref().map_or(0, |n| back(n.ranges(), 4));
+        assert_eq!(back, before.given_back("a"), "{what}: the bytes back");
+    }
+}
+
+/// What the old calls cannot say: on several gpus each gpu's resident
+/// rows, the first of its run, are a range of one buffer the build never
+/// writes on the host. [`Resident::Direct`] charges the buffer its length
+/// less those ranges, both precisions alike, and the plan is the same on a
+/// dry budget as on one that allocates.
+#[test]
+fn several_gpus_direct_charge_the_rest_with_the_first_rows_of_each_run_resident() {
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    // Three gpus' runs of 10, 6 and 4 rows of 100 elements, a unit a row
+    // of both precisions; the caps hold 7, 6 and 0 units.
+    const ROW: usize = 100;
+    let unit = 12 * ROW;
+    let runs = [(0, 10), (10, 6), (16, 4)];
+    let held = [7, 6, 0];
+    for backing in [Backing::Dry, Backing::Host] {
+        let ledger = Ledger::new(
+            Caps {
+                device: held
+                    .iter()
+                    .map(|&n| cap(workspace + (n * unit) as u64))
+                    .collect(),
+                host: cap(ROOMY),
+            },
+            backing,
+            vec![0; 3],
+            false,
+        );
+        let a = ledger.budget("a");
+        let mut claims: Vec<Claim> = (runs.iter().enumerate())
+            .map(|(g, &(at, rows))| a.claim(g, at * ROW, vec![(unit, ROW); rows]))
+            .collect();
+        let wide = a.heap_resident::<f64>(20 * ROW, Resident::Direct);
+        let narrow = a.heap_resident::<f32>(20 * ROW, Resident::Direct);
+        assert_eq!(ledger.heap_total(), 0, "charged by finish");
+        ledger.finish(&["a"], &[vec![]]).unwrap();
+        let resident = [0..7 * ROW, 10 * ROW..16 * ROW];
+        assert_eq!(wide.ranges(), resident, "{backing:?}");
+        assert_eq!(narrow.ranges(), resident, "{backing:?}");
+        assert_eq!(ledger.heap_total(), (12 * 7 * ROW) as u64, "{backing:?}");
+        for (g, claim) in claims.iter_mut().enumerate() {
+            assert_eq!(claim.units(), held[g]);
+            assert_eq!(ledger.device_total(g), workspace + (held[g] * unit) as u64);
+            let len = claim
+                .take()
+                .map_or(0, |b| crate::device::DeviceSlice::len(&b));
+            let made = backing == Backing::Host && held[g] > 0;
+            assert_eq!(len, if made { held[g] * unit } else { 0 });
+            assert!(claim.take().is_none(), "taken once");
+        }
+        let made = if backing == Backing::Host {
+            20 * ROW
+        } else {
+            0
+        };
+        assert_eq!((wide.len(), narrow.len()), (made, made), "the full length");
+    }
+}
+
+/// The whole pages strictly inside `bytes` bytes from `ptr`, each whether
+/// the system holds it now.
+#[cfg(target_os = "linux")]
+fn in_core(ptr: *const u8, bytes: usize) -> Vec<bool> {
+    let page = raw::page_size();
+    let first = ptr.addr().next_multiple_of(page);
+    let last = (ptr.addr() + bytes) / page * page;
+    let pages = last.saturating_sub(first) / page;
+    let mut held = vec![0u8; pages];
+    if pages > 0 {
+        let start = ptr.cast_mut().with_addr(first).cast();
+        // SAFETY: whole pages of one live allocation, and a vector of a
+        // byte per page.
+        let status = unsafe { libc::mincore(start, pages * page, held.as_mut_ptr()) };
+        assert_eq!(status, 0, "mincore");
+    }
+    held.iter().map(|&h| h & 1 == 1).collect()
+}
+
+/// An allocating plan makes a [`Resident::Direct`] buffer whole and never
+/// touches its resident ranges' pages, one per gpu's run, so the system
+/// holds none of them and every page of the rest; a [`Resident::ViaHost`]
+/// buffer beside it is held whole until its body releases the same
+/// ranges. 64 MiB of f64, past the allocator's largest mapping threshold,
+/// so its pages are fresh ones.
+#[test]
+#[cfg(target_os = "linux")]
+#[cfg_attr(miri, ignore = "miri: mincore is a foreign call")]
+fn direct_resident_ranges_are_not_touched_at_creation() {
+    const RUN: usize = 4 << 20;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    // Two gpus, each granted half its run: two units of four.
+    let ledger = Ledger::new(
+        Caps {
+            device: vec![cap(workspace + 2 * MIB); 2],
+            host: cap(ROOMY),
+        },
+        Backing::Host,
+        vec![0; 2],
+        false,
+    );
+    let a = ledger.budget("a");
+    let unit = (MIB as usize, RUN / 4);
+    let _claims = [a.claim(0, 0, vec![unit; 4]), a.claim(1, RUN, vec![unit; 4])];
+    let direct = a.heap_resident::<f64>(2 * RUN, Resident::Direct);
+    let mut via = a.heap_resident::<f64>(2 * RUN, Resident::ViaHost);
+    ledger.finish(&["a"], &[vec![]]).unwrap();
+    assert_eq!(direct.ranges(), [0..RUN / 2, RUN..RUN + RUN / 2]);
+    assert_eq!(ledger.heap_total(), 8 * (RUN + 2 * RUN) as u64);
+    let pages = |buf: &[f64], range: std::ops::Range<usize>| {
+        in_core(buf[range.clone()].as_ptr().cast(), 8 * range.len())
+    };
+    for (resident, rest) in [
+        (0..RUN / 2, RUN / 2..RUN),
+        (RUN..RUN + RUN / 2, RUN + RUN / 2..2 * RUN),
+    ] {
+        assert!(
+            pages(&direct, resident.clone()).iter().all(|&h| !h),
+            "{resident:?}"
+        );
+        assert!(pages(&direct, rest.clone()).iter().all(|&h| h), "{rest:?}");
+        assert!(
+            pages(&via, resident).iter().all(|&h| h),
+            "ViaHost holds them"
+        );
+    }
+    assert!(via.release_resident() > 0);
+    for resident in direct.ranges().to_vec() {
+        assert!(pages(&via, resident).iter().all(|&h| !h), "released");
+    }
+    assert_eq!(via.len(), 2 * RUN);
+}
+
+#[test]
+#[should_panic(expected = "claims the remainder of gpu 0, which step 'a' claimed")]
+fn one_step_claims_a_gpus_remainder_through_either_call() {
+    let ledger = ledger(ROOMY, ROOMY);
+    let _claim = ledger.budget("a").claim(0, 0, vec![(8, 1)]);
+    ledger.budget("b").remainder(0, 8, 1);
+}

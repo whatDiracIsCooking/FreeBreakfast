@@ -1,10 +1,12 @@
 //! What a [`Budget`](crate::budget::Budget) hands back for memory an `Output`
-//! owns: a device buffer, a pinned buffer, a heap slab. Fixed size, freed
-//! with the `Output`; only a `Budget` makes one.
+//! owns: a device buffer, a pinned buffer, a heap buffer, and the handles
+//! the ledger's finish fills: a gpu's [`Claim`] on its remainder and a
+//! [`HeapResident`] buffer. Fixed size, freed with the `Output`; only a
+//! `Budget` makes one.
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut, Range};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use contracts::{contract_trait, requires};
 use fb_core::{eq, le};
@@ -431,5 +433,126 @@ unsafe impl<T> HostSlice<T> for HeapBuf<T> {
 unsafe impl<T> HostSliceMut<T> for HeapBuf<T> {
     fn as_mut_ptr(&mut self) -> *mut T {
         self.0.as_mut_ptr()
+    }
+}
+
+/// How a build gets a heap buffer's resident rows onto the device
+/// ([`Budget::heap_resident`](crate::budget::Budget::heap_resident)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resident {
+    /// Written straight to the device: the rows' host ranges are never
+    /// written, touched or charged, and the buffer keeps its full length
+    /// and offsets.
+    Direct,
+    /// Written to the host, then uploaded: charged in full, the rows'
+    /// pages released once the upload is done
+    /// ([`HeapResident::release_resident`]).
+    ViaHost,
+}
+
+/// What finish granted a [`Claim`]: its units, and their memory on an
+/// accepted plan that allocates.
+pub(crate) struct Grant {
+    pub(crate) units: usize,
+    pub(crate) buf: Option<DeviceBuf<u8>>,
+}
+
+/// A gpu's claim on its remainder
+/// ([`Budget::claim`](crate::budget::Budget::claim)), filled by the
+/// ledger's finish: the units granted and their device memory, which the
+/// `Output` holding it owns.
+pub struct Claim {
+    pub(crate) grant: Arc<OnceLock<Grant>>,
+}
+
+impl Claim {
+    /// An unfilled claim, and the ledger's reference to fill it by.
+    pub(crate) fn new() -> (Claim, Weak<OnceLock<Grant>>) {
+        let grant = Arc::new(OnceLock::new());
+        let weak = Arc::downgrade(&grant);
+        (Claim { grant }, weak)
+    }
+
+    /// The leading units finish granted: none before it.
+    #[must_use]
+    pub fn units(&self) -> usize {
+        self.grant.get().map_or(0, |g| g.units)
+    }
+
+    /// The granted units' device memory, their bytes in order, moved out
+    /// once: `None` before finish, on a dry or refused plan, with no unit
+    /// granted, and after the first take.
+    pub fn take(&mut self) -> Option<DeviceBuf<u8>> {
+        Arc::get_mut(&mut self.grant)?.get_mut()?.buf.take()
+    }
+}
+
+/// What finish made of a [`HeapResident`] declaration.
+pub(crate) struct Filled<T> {
+    pub(crate) buf: HeapBuf<T>,
+    pub(crate) ranges: Vec<Range<usize>>,
+    pub(crate) resident: Resident,
+}
+
+/// A heap buffer whose resident rows a device holds
+/// ([`Budget::heap_resident`](crate::budget::Budget::heap_resident)),
+/// filled by the ledger's finish: reached as its [`HeapBuf`], which is
+/// empty before finish and on a dry or refused plan.
+pub struct HeapResident<T> {
+    pub(crate) made: Arc<OnceLock<Filled<T>>>,
+    /// What it reaches while nothing is made.
+    empty: HeapBuf<T>,
+}
+
+impl<T> HeapResident<T> {
+    /// An unfilled buffer, and the ledger's reference to fill it by.
+    pub(crate) fn new() -> (HeapResident<T>, Weak<OnceLock<Filled<T>>>) {
+        let made = Arc::new(OnceLock::new());
+        let weak = Arc::downgrade(&made);
+        let empty = HeapBuf(Box::default());
+        (HeapResident { made, empty }, weak)
+    }
+
+    /// The resident rows' element ranges, sorted and apart, the first of
+    /// each claiming gpu's run: the same on a dry budget, none before
+    /// finish.
+    #[must_use]
+    pub fn ranges(&self) -> &[Range<usize>] {
+        self.made.get().map_or(&[], |f| &f.ranges)
+    }
+}
+
+impl<T: Plain> HeapResident<T> {
+    /// Release the resident ranges' pages ([`HeapBuf::release_pages`])
+    /// once nothing on the host reads them: under [`Resident::ViaHost`],
+    /// after their upload. The bytes released; none under
+    /// [`Resident::Direct`], whose pages the buffer never held, and none
+    /// while nothing is made.
+    pub fn release_resident(&mut self) -> usize {
+        let Some(filled) = Arc::get_mut(&mut self.made).and_then(OnceLock::get_mut) else {
+            return 0;
+        };
+        if filled.resident == Resident::Direct || filled.buf.is_empty() {
+            return 0;
+        }
+        (filled.ranges.iter())
+            .map(|r| filled.buf.release_pages(r.clone()))
+            .sum()
+    }
+}
+
+impl<T> Deref for HeapResident<T> {
+    type Target = HeapBuf<T>;
+    fn deref(&self) -> &HeapBuf<T> {
+        self.made.get().map_or(&self.empty, |f| &f.buf)
+    }
+}
+
+impl<T> DerefMut for HeapResident<T> {
+    fn deref_mut(&mut self) -> &mut HeapBuf<T> {
+        match Arc::get_mut(&mut self.made).and_then(OnceLock::get_mut) {
+            Some(filled) => &mut filled.buf,
+            None => &mut self.empty,
+        }
     }
 }
