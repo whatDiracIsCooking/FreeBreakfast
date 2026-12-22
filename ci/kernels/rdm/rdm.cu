@@ -29,7 +29,11 @@
 // fdm2s' onto dm3, the bar on (tu|vw) from the fdm2s' and the consume's, and
 // the gather's, the gather run backwards over the tile's own links (#4233,
 // the port of experimental/rdm3_digests' adjoint_gather.cu), adding by fp64
-// atomics, so its sum's order follows the schedule.
+// atomics, so its sum's order follows the schedule. With the f3 bars it runs
+// the one-hop build backwards instead (#4667, the port of
+// experimental/rdm3_digests' adjoint_combined.cu, lever 3): Out's bar laid
+// out from the tensors' once, and the one-hop gathers of Φ, B and L2 (over
+// every pair) transposed, each adding onto a link's target by fp64 atomics.
 //
 // The gather of D comes in three shapes, a template on Shape (ci_space.h):
 // the full layout; the symmetric one, where a row is a triangle element
@@ -57,7 +61,7 @@
 // alone (#4236, the port of experimental/rdm3_digests' pair_wedge.cu); after
 // the tiles dm2 is traced from the one gemm's Out and every n⁶ tensor is
 // rebuilt from Out, the rows (pq) < (rs) from the commutator. The two-hop
-// gather stays for the adjoints.
+// gather stays for the adjoints of dm3 alone.
 //
 // Under rdm.h's extern "C", enqueue-only launch wrappers (docs/gpu_layer.md,
 // "From bridge to C ABI"), so the status is the C ABI's wwr_get_last_error()
@@ -528,22 +532,40 @@ __device__ void wedge_pairs(const int64_t nn, const int64_t j, int64_t &pq, int6
   pq = rs + (j - o(rs));
 }
 
-// L2[k, w(pq, rs)] = <c| E_pq E_rs |K> of column begin + k over the wedge's
-// rows alone, pq >= rs (#4236), n² (n² + 1) / 2 doubles a column, rs-major
-// (wedge_row), times its weight: from K's alpha and then its beta link of
+// The pair (pq, rs) of L2's row j: the wedge's, rs-major (wedge_pairs), or
+// every pair, pq-major, j = pq n² + rs.
+template <bool Wedge>
+__device__ void l2_pairs(const int64_t nn, const int64_t j, int64_t &pq, int64_t &rs) {
+  if constexpr (Wedge) {
+    wedge_pairs(nn, j, pq, rs);
+  } else {
+    pq = j / nn;
+    rs = j % nn;
+  }
+}
+
+// The rows of L2 a column: the wedge's n² (n² + 1) / 2, or every pair's n⁴.
+__device__ int64_t l2_rows(const bool wedge, const int64_t nn) {
+  return wedge ? (nn * (nn + 1)) / 2 : nn * nn;
+}
+
+// L2[k, w(pq, rs)] = <c| E_pq E_rs |K> of column begin + k, times its
+// weight, over the wedge's rows alone, pq >= rs (#4236), n² (n² + 1) / 2
+// doubles a column, rs-major (wedge_row), or over every pair, n⁴ a column,
+// pq-major (the adjoint's, #4667): from K's alpha and then its beta link of
 // pair rs (the pair indices), each adding s Φ[J, pq], J's row as phi_row
-// reads it. One thread an
-// element, the grid over the wedge's rows alone, so a warp reads a
-// contiguous run of one of Φ's rows and writes one of L2's; every element
-// is written once.
-template <bool Folded>
+// reads it. One thread an element; over the wedge a warp reads a
+// contiguous run of one of Φ's rows and writes one of L2's, over every pair
+// it writes a run of L2's and reads its column K's link targets' rows,
+// which the cache holds. Every element is written once.
+template <bool Folded, bool Wedge>
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_one_hop_l2_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
                            const double *const alpha_index, const double *const beta_index,
                            const int32_t begin, const int32_t width, const double sigma,
                            const double *const phi, double *const l2) {
   const int64_t nn = static_cast<int64_t>(n) * n;
-  const int64_t rows = (nn * (nn + 1)) / 2;
+  const int64_t rows = l2_rows(Wedge, nn);
   const int64_t items = rows * width;
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
   for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < items;
@@ -551,7 +573,7 @@ __global__ void __launch_bounds__(kFourWarps)
     const int64_t k = at / rows;
     int64_t pq = 0;
     int64_t rs = 0;
-    wedge_pairs(nn, at % rows, pq, rs);
+    l2_pairs<Wedge>(nn, at % rows, pq, rs);
     int32_t ka = 0;
     int32_t kb = 0;
     const double scale = column_strings<Folded>(begin + static_cast<int32_t>(k), n_beta, ka, kb);
@@ -999,6 +1021,151 @@ __global__ void __launch_bounds__(kFourWarps)
   y[ba] = sigma * v;
 }
 
+// The transpose of the one-hop gather of Φ (OneHop::kPhi) over rows
+// [0, rows): a link a+_p a_q |J> = s |I> of row J took s c_I into Φ[J, pq],
+// so it adds s Φ̄[J, pq] onto c̄_I, I in the full layout. One thread a link
+// of a row's own, its alpha links then its beta links, every add an fp64
+// atomic; a link outside its set or the orbitals is skipped.
+template <bool Folded>
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_gather_phi_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                                   const uint64_t *const alpha_links, const int32_t alpha_per,
+                                   const uint64_t *const beta_links, const int32_t beta_per,
+                                   const int64_t rows, const double *const phi_bar,
+                                   double *const c_bar) {
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const int64_t per = static_cast<int64_t>(alpha_per) + beta_per;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t item = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+       item < rows * per; item += stride) {
+    const int64_t j = item / per;
+    const auto e = static_cast<int32_t>(item % per);
+    int32_t ja = 0;
+    int32_t jb = 0;
+    column_strings<Folded>(static_cast<int32_t>(j), n_beta, ja, jb);
+    const bool alpha = e < alpha_per;
+    const uint64_t l = alpha ? alpha_links[(static_cast<int64_t>(ja) * alpha_per) + e]
+                             : beta_links[(static_cast<int64_t>(jb) * beta_per) + e - alpha_per];
+    if (!link_inside(l, alpha ? n_alpha : n_beta, n)) {
+      continue;
+    }
+    const int64_t ia = alpha ? static_cast<int64_t>(link_target(l)) : ja;
+    const int64_t ib = alpha ? jb : static_cast<int64_t>(link_target(l));
+    const int64_t pq = (static_cast<int64_t>(link_p(l)) * n) + link_q(l);
+    atomicAdd(c_bar + (ia * n_beta) + ib,
+              static_cast<double>(link_sign(l)) * phi_bar[(j * nn) + pq]);
+  }
+}
+
+// The transpose of the one-hop gather of B (OneHop::kB with WithW, kR
+// without) over columns [begin, begin + width): a link a+_p a_q |K> = s |J>
+// of column K took s c_J into R[K, qp], s Φ̃[J, p n + a] into W_ca[K, q, a]
+// and s Φ̃[J, q n + a] into W_ac[K, a, p], the row times its weight, so it
+// adds the weight times s B̄[K, R qp] onto c̄_J and its 2 n W terms onto
+// Φ̃̄'s row of J, read as phi_row reads it. One thread a link of a column's
+// own, the column fastest, its alpha links then its beta links, every add
+// an fp64 atomic.
+template <bool Folded, bool WithW>
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_gather_b_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                                 const uint64_t *const alpha_links, const int32_t alpha_per,
+                                 const uint64_t *const beta_links, const int32_t beta_per,
+                                 const int32_t begin, const int32_t width, const double sigma,
+                                 const double *const b_bar, double *const c_bar,
+                                 double *const phi_tilde_bar) {
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const int64_t row_len = WithW ? 3 * nn : nn;
+  const int64_t per = static_cast<int64_t>(alpha_per) + beta_per;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t item = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+       item < width * per; item += stride) {
+    const int64_t k = item % width;
+    const auto e = static_cast<int32_t>(item / width);
+    int32_t ka = 0;
+    int32_t kb = 0;
+    const double scale = column_strings<Folded>(begin + static_cast<int32_t>(k), n_beta, ka, kb);
+    const bool alpha = e < alpha_per;
+    const uint64_t l = alpha ? alpha_links[(static_cast<int64_t>(ka) * alpha_per) + e]
+                             : beta_links[(static_cast<int64_t>(kb) * beta_per) + e - alpha_per];
+    if (!link_inside(l, alpha ? n_alpha : n_beta, n)) {
+      continue;
+    }
+    const auto ja = alpha ? static_cast<int32_t>(link_target(l)) : ka;
+    const auto jb = alpha ? kb : static_cast<int32_t>(link_target(l));
+    const double s = scale * static_cast<double>(link_sign(l));
+    const int64_t p = link_p(l);
+    const int64_t q = link_q(l);
+    const double *const row = b_bar + (k * row_len);
+    atomicAdd(c_bar + (static_cast<int64_t>(ja) * n_beta) + jb, s * row[(q * n) + p]);
+    if constexpr (WithW) {
+      double st = s;
+      double *const tilde = phi_tilde_bar + (phi_row<Folded>(ja, jb, n_beta, sigma, st) * nn);
+      for (int64_t i = 0; i < n; ++i) {
+        atomicAdd(tilde + (p * n) + i, st * row[nn + (q * n) + i]);
+        atomicAdd(tilde + (q * n) + i, st * row[(2 * nn) + (i * n) + p]);
+      }
+    }
+  }
+}
+
+// The transpose of rdm3_one_hop_l2_kernel: element (k, pq, rs) of L2 took
+// the column's weight times s Φ[J, pq] from each of K's links of pair rs,
+// so it adds the weight times s L̄2[k, row] onto Φ̄'s row of J at pq. One
+// thread an element, as the forward's, every add an fp64 atomic.
+template <bool Folded, bool Wedge>
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_gather_l2_adjoint_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                                  const double *const alpha_index, const double *const beta_index,
+                                  const int32_t begin, const int32_t width, const double sigma,
+                                  const double *const l2_bar, double *const phi_bar) {
+  const int64_t nn = static_cast<int64_t>(n) * n;
+  const int64_t rows = l2_rows(Wedge, nn);
+  const int64_t items = rows * width;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < items;
+       at += stride) {
+    const int64_t k = at / rows;
+    int64_t pq = 0;
+    int64_t rs = 0;
+    l2_pairs<Wedge>(nn, at % rows, pq, rs);
+    int32_t ka = 0;
+    int32_t kb = 0;
+    const double v =
+        column_strings<Folded>(begin + static_cast<int32_t>(k), n_beta, ka, kb) * l2_bar[at];
+    double s = 1.0;
+    const int64_t ta = indexed(alpha_index[(static_cast<int64_t>(ka) * nn) + rs], n_alpha, s);
+    if (ta >= 0) {
+      const int64_t j = phi_row<Folded>(static_cast<int32_t>(ta), kb, n_beta, sigma, s);
+      atomicAdd(phi_bar + (j * nn) + pq, s * v);
+    }
+    s = 1.0;
+    const int64_t tb = indexed(beta_index[(static_cast<int64_t>(kb) * nn) + rs], n_beta, s);
+    if (tb >= 0) {
+      const int64_t j = phi_row<Folded>(ka, static_cast<int32_t>(tb), n_beta, sigma, s);
+      atomicAdd(phi_bar + (j * nn) + pq, s * v);
+    }
+  }
+}
+
+// Out̄, column-major 3 n² x n⁴, column pq n² + rs, rows tensor n² + tu,
+// from the three tensors' bars x0, x1 and x2, n⁶ row-major: the transpose
+// of Out's digests over every pair (pq, rs), each element of each a copy.
+// One thread an element of the tensors.
+__global__ void __launch_bounds__(kFourWarps)
+    rdm3_out_bar_kernel(const int64_t n, const double *const x0, const double *const x1,
+                        const double *const x2, double *const out_bar) {
+  const int64_t nn = n * n;
+  const int64_t n6 = nn * nn * nn;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  for (int64_t at = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; at < n6;
+       at += stride) {
+    double *const to = out_bar + ((at / nn) * 3 * nn) + (at % nn);
+    to[0] = x0[at];
+    to[nn] = x1[at];
+    to[2 * nn] = x2[at];
+  }
+}
+
 // The blocks of a one-thread-per-item launch over items, at most 2^29 for
 // the items these wrappers launch over (64^6, or 2^31 rows).
 uint32_t blocks(const int64_t items) {
@@ -1224,11 +1391,13 @@ fb_ci_rdm3_gather_b(const wwr_stream stream, const int32_t parity, const bool wi
                                           beta_links, beta_per, begin, width, sigma, c, nullptr, b);
 }
 
-extern "C" fb_launch_status
-fb_ci_rdm3_gather_l2(const wwr_stream stream, const int32_t parity, const int32_t n,
-                     const int32_t n_alpha, const int32_t n_beta, const double *const alpha_index,
-                     const double *const beta_index, const int32_t begin, const int32_t width,
-                     const double *const phi, double *const l2) {
+extern "C" fb_launch_status fb_ci_rdm3_gather_l2(const wwr_stream stream, const int32_t parity,
+                                                 const bool wedge, const int32_t n,
+                                                 const int32_t n_alpha, const int32_t n_beta,
+                                                 const double *const alpha_index,
+                                                 const double *const beta_index,
+                                                 const int32_t begin, const int32_t width,
+                                                 const double *const phi, double *const l2) {
   using namespace free_breakfast::ci::device;
   const bool folded = parity != 0;
   const auto sigma = static_cast<double>(parity);
@@ -1243,11 +1412,19 @@ fb_ci_rdm3_gather_l2(const wwr_stream stream, const int32_t parity, const int32_
   }
   const int64_t items = int64_t{n} * n * n * n * width;
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
-  if (folded) {
-    rdm3_one_hop_l2_kernel<true><<<capped(items), free_breakfast::kFourWarps, 0, on>>>(
+  const uint32_t grid = capped(items);
+  constexpr auto kBlock = free_breakfast::kFourWarps;
+  if (folded && wedge) {
+    rdm3_one_hop_l2_kernel<true, true><<<grid, kBlock, 0, on>>>(
+        n, n_alpha, n_beta, alpha_index, beta_index, begin, width, sigma, phi, l2);
+  } else if (folded) {
+    rdm3_one_hop_l2_kernel<true, false><<<grid, kBlock, 0, on>>>(
+        n, n_alpha, n_beta, alpha_index, beta_index, begin, width, sigma, phi, l2);
+  } else if (wedge) {
+    rdm3_one_hop_l2_kernel<false, true><<<grid, kBlock, 0, on>>>(
         n, n_alpha, n_beta, alpha_index, beta_index, begin, width, sigma, phi, l2);
   } else {
-    rdm3_one_hop_l2_kernel<false><<<capped(items), free_breakfast::kFourWarps, 0, on>>>(
+    rdm3_one_hop_l2_kernel<false, false><<<grid, kBlock, 0, on>>>(
         n, n_alpha, n_beta, alpha_index, beta_index, begin, width, sigma, phi, l2);
   }
   return static_cast<fb_launch_status>(wwr_get_last_error());
@@ -1429,5 +1606,145 @@ extern "C" fb_launch_status fb_ci_rdm3_mirror(const wwr_stream stream, const int
   rdm3_mirror_kernel<<<blocks(elements), free_breakfast::kFourWarps, 0,
                        static_cast<::wwr::wwrStream_t>(stream)>>>(m, static_cast<double>(parity),
                                                                   y);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+extern "C" fb_launch_status
+fb_ci_rdm3_gather_phi_adjoint(const wwr_stream stream, const bool folded, const int32_t n,
+                              const int32_t n_alpha, const int32_t n_beta,
+                              const uint64_t *const alpha_links, const int32_t alpha_per,
+                              const uint64_t *const beta_links, const int32_t beta_per,
+                              const double *const phi_bar, double *const c_bar) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 ||
+      (folded && n_alpha != n_beta) || alpha_per < 0 || beta_per < 0 ||
+      int64_t{n_alpha} * n_beta > INT32_MAX || alpha_links == nullptr || beta_links == nullptr ||
+      phi_bar == nullptr || c_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t rows = vector_rows(folded, n_alpha, n_beta);
+  const uint32_t grid = capped(rows * (int64_t{alpha_per} + beta_per));
+  const auto on = static_cast<::wwr::wwrStream_t>(stream);
+  if (folded) {
+    rdm3_gather_phi_adjoint_kernel<true><<<grid, free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, rows, phi_bar, c_bar);
+  } else {
+    rdm3_gather_phi_adjoint_kernel<false><<<grid, free_breakfast::kFourWarps, 0, on>>>(
+        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, rows, phi_bar, c_bar);
+  }
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+namespace free_breakfast::ci::device {
+namespace {
+
+// The transposed one-hop gather of B's launch for one fold and one choice
+// of rows.
+template <bool Folded, bool WithW>
+fb_launch_status b_adjoint(const wwr_stream stream, const int32_t n, const int32_t n_alpha,
+                           const int32_t n_beta, const uint64_t *const alpha_links,
+                           const int32_t alpha_per, const uint64_t *const beta_links,
+                           const int32_t beta_per, const int32_t begin, const int32_t width,
+                           const double sigma, const double *const b_bar, double *const c_bar,
+                           double *const phi_tilde_bar) {
+  const uint32_t grid = capped(int64_t{width} * (int64_t{alpha_per} + beta_per));
+  rdm3_gather_b_adjoint_kernel<Folded, WithW>
+      <<<grid, kFourWarps, 0, static_cast<::wwr::wwrStream_t>(stream)>>>(
+          n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, sigma,
+          b_bar, c_bar, phi_tilde_bar);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+// The transposed one-hop gather of L2's launch for one fold and one choice
+// of rows.
+template <bool Folded, bool Wedge>
+fb_launch_status l2_adjoint(const wwr_stream stream, const int32_t n, const int32_t n_alpha,
+                            const int32_t n_beta, const double *const alpha_index,
+                            const double *const beta_index, const int32_t begin,
+                            const int32_t width, const double sigma, const double *const l2_bar,
+                            double *const phi_bar) {
+  const int64_t nn = int64_t{n} * n;
+  const uint32_t grid = capped((Wedge ? (nn * (nn + 1)) / 2 : nn * nn) * width);
+  rdm3_gather_l2_adjoint_kernel<Folded, Wedge>
+      <<<grid, kFourWarps, 0, static_cast<::wwr::wwrStream_t>(stream)>>>(
+          n, n_alpha, n_beta, alpha_index, beta_index, begin, width, sigma, l2_bar, phi_bar);
+  return static_cast<fb_launch_status>(wwr_get_last_error());
+}
+
+} // namespace
+} // namespace free_breakfast::ci::device
+
+extern "C" fb_launch_status
+fb_ci_rdm3_gather_b_adjoint(const wwr_stream stream, const int32_t parity, const bool with_w,
+                            const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                            const uint64_t *const alpha_links, const int32_t alpha_per,
+                            const uint64_t *const beta_links, const int32_t beta_per,
+                            const int32_t begin, const int32_t width, const double *const b_bar,
+                            double *const c_bar, double *const phi_tilde_bar) {
+  using namespace free_breakfast::ci::device;
+  const bool folded = parity != 0;
+  const auto sigma = static_cast<double>(parity);
+  if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 || parity < -1 || parity > 1 ||
+      (folded && n_alpha != n_beta) || alpha_per < 0 || beta_per < 0 || begin < 0 || width < 0 ||
+      int64_t{begin} + width > vector_rows(folded, n_alpha, n_beta) || alpha_links == nullptr ||
+      beta_links == nullptr || b_bar == nullptr || c_bar == nullptr ||
+      (with_w && phi_tilde_bar == nullptr)) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (width == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  const auto args = [&](auto launch) {
+    return launch(stream, n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin,
+                  width, sigma, b_bar, c_bar, phi_tilde_bar);
+  };
+  if (with_w) {
+    return folded ? args(b_adjoint<true, true>) : args(b_adjoint<false, true>);
+  }
+  return folded ? args(b_adjoint<true, false>) : args(b_adjoint<false, false>);
+}
+
+extern "C" fb_launch_status
+fb_ci_rdm3_gather_l2_adjoint(const wwr_stream stream, const int32_t parity, const bool wedge,
+                             const int32_t n, const int32_t n_alpha, const int32_t n_beta,
+                             const double *const alpha_index, const double *const beta_index,
+                             const int32_t begin, const int32_t width, const double *const l2_bar,
+                             double *const phi_bar) {
+  using namespace free_breakfast::ci::device;
+  const bool folded = parity != 0;
+  const auto sigma = static_cast<double>(parity);
+  if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 || parity < -1 || parity > 1 ||
+      (folded && n_alpha != n_beta) || begin < 0 || width < 0 ||
+      int64_t{begin} + width > vector_rows(folded, n_alpha, n_beta) || alpha_index == nullptr ||
+      beta_index == nullptr || l2_bar == nullptr || phi_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (width == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  const auto args = [&](auto launch) {
+    return launch(stream, n, n_alpha, n_beta, alpha_index, beta_index, begin, width, sigma, l2_bar,
+                  phi_bar);
+  };
+  if (wedge) {
+    return folded ? args(l2_adjoint<true, true>) : args(l2_adjoint<false, true>);
+  }
+  return folded ? args(l2_adjoint<true, false>) : args(l2_adjoint<false, false>);
+}
+
+extern "C" fb_launch_status fb_ci_rdm3_out_bar(const wwr_stream stream, const int32_t n,
+                                               const double *const dm3_bar,
+                                               const double *const f3ca_bar,
+                                               const double *const f3ac_bar,
+                                               double *const out_bar) {
+  using namespace free_breakfast::ci::device;
+  if (n < 1 || n > kMaxOneHopOrbitals || dm3_bar == nullptr || f3ca_bar == nullptr ||
+      f3ac_bar == nullptr || out_bar == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  const int64_t elements = int64_t{n} * n * n * n * n * n;
+  rdm3_out_bar_kernel<<<capped(elements), free_breakfast::kFourWarps, 0,
+                        static_cast<::wwr::wwrStream_t>(stream)>>>(n, dm3_bar, f3ca_bar, f3ac_bar,
+                                                                   out_bar);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }

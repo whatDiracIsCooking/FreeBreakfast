@@ -292,7 +292,7 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BUILDS, Built, Dims, Field, From, Functional, Shape, Term, cut, put, read, read_write,
+    BUILDS, Built, Dims, Field, From, Functional, Shape, Term, capped, cut, put, read, read_write,
     sc_adjoint, symmetrize, tile_of, whole,
 };
 use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
@@ -374,8 +374,9 @@ impl Functional {
     ) -> Result<(usize, usize)> {
         let (td, tp) = self.tangent_scratch(n_det)?;
         let (ad, ap) = self.adjoint_scratch(n_det)?;
+        let unfolded = unfolded_adjoint(self.counts.act, n_det);
         Ok((
-            spares_len(&Shape::of(self), n_det) + td.max(ad).max(walks.0),
+            spares_len(&Shape::of(self), n_det) + td.max(ad).max(walks.0).max(unfolded),
             tp.max(ap).max(walks.1),
         ))
     }
@@ -839,7 +840,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             f3ac_b,
             ..,
         ] = &mut runs;
-        let len = |w| rdm3_adjoint_scratch_len(s.a, w, true);
+        let len = |w| rdm3_adjoint_scratch_len(s.a, vector.len(), w, Parity::None, true);
         let f3 = (
             part(&*f3ca_b, 0, f3ca_b.len()),
             part(&*f3ac_b, 0, f3ac_b.len()),
@@ -923,7 +924,7 @@ fn polarized(
     work: &mut PartMut<'_, f64>,
 ) -> Status {
     let (n_det, a, a4) = (vector.len(), strings.0.n_orbitals(), eri0.len());
-    let len = |w| rdm3_adjoint_scratch_len(a, w, true);
+    let len = |w| rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true);
     let along = Block::whole(&[n_det]);
     for (sign, y, e) in [(1.0, &mut *y0, &mut *eri0), (-1.0, &mut *y1, &mut *eri1)] {
         gpu.stream().copy_device(moved, &part(vector, 0, n_det))?;
@@ -1150,6 +1151,16 @@ fn integrals_back(
 /// [`qd_adjoint_tangent`]'s name in its errors.
 const QD_WHO: &str = "nevpt2::qd_adjoint_tangent";
 
+/// `rdm3_adjoint`'s doubles over `a` active orbitals and `n_det`
+/// determinants with the f3 bars and no parity declared, as this module's
+/// calls make it (the moved vectors `c ± s u` hold none), at a tile capped
+/// as [`Functional::adjoint_scratch`]'s, which declares the roots' parity.
+fn unfolded_adjoint(a: usize, n_det: usize) -> usize {
+    capped(n_det, |w| {
+        rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true)
+    })
+}
+
 /// The head [`qd_adjoint_tangent`] holds over `roots` roots: each ordered
 /// pair's transition bars twice (Ē's, folded, and one direction's Ė, as
 /// the walk hands them over; dm1, dm2 and dm3 each), then
@@ -1192,8 +1203,9 @@ pub fn qd_adjoint_tangent_scratch(
 ) -> Result<(usize, usize)> {
     let (td, tp) = f.tangent_scratch(n_det)?;
     let (ad, ap) = qd_adjoint::adjoint_scratch(f, n_det, walks)?;
+    let unfolded = unfolded_adjoint(f.counts.act, n_det);
     Ok((
-        qd_held_len(&Shape::of(f), roots, n_det) + td.max(ad),
+        qd_held_len(&Shape::of(f), roots, n_det) + td.max(ad).max(unfolded),
         tp.max(ap),
     ))
 }
@@ -1806,7 +1818,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
                     &mut slot,
                     work,
                 )?;
-                let tile = |w| rdm3_adjoint_scratch_len(a, w, false);
+                let tile = |w| rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, false);
                 let at = [
                     Some((c(bra), c(ket), part(&slot, a2 + a4, a6))),
                     moves.then(|| (u(bra), u(ket), part(&fixed_pairs, k * tl + a2 + a4, a6))),
@@ -1847,7 +1859,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             // (tu|vw)'s tangent at Ē's f3 bars, dm3's zero, and Ē's bra/ket
             // share at c_r ± s ċ_r by polarization.
             let square = Block::whole(&[a, a]);
-            let len = |w| rdm3_adjoint_scratch_len(a, w, true);
+            let len = |w| rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true);
             for (r, chunk) in owns.chunks_mut(10).enumerate() {
                 let [dm1_b, dm2_b, dm3_b, f3ca_b, f3ac_b, ..] =
                     <&mut [PartMut<'_, f64>; 10]>::try_from(chunk).map_err(|_| {
