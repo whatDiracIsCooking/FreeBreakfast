@@ -1610,6 +1610,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/df_cubic_dynamic_device.rs`: `the_total_matches_the_harness_at_beta_10`, `the_total_matches_the_harness_at_beta_3`; representatives `the_products_match_the_harness_at_beta_10`.
 - `mcscf/gpu/tests/device/df_cubic_k2_z_device.rs`: `k2_at_a_nonzero_z_is_the_harness_e2`; representatives `k2_at_a_nonzero_z_is_the_harness_e2_over_two_atoms`.
 - `mcscf/gpu/tests/device/df_cubic_response_sa_device.rs`: `the_average_roots_groups_are_the_harness_e2_e1_and_e0`, `an_equal_weight_blocks_groups_are_the_harness_with_eq_elim`; representatives `one_root_at_weight_one_is_the_state_specific_response`.
+- `mcscf/gpu/tests/device/df_cubic_z_terms_device.rs`: `the_z_terms_at_two_roots_are_the_harness_arrays`; representatives `the_z_terms_at_one_root_are_the_harness_arrays`.
 - `mcscf/gpu/tests/device/dw_solve_device.rs`: `h2co_dynamic_weights_reach_the_reference`; representatives `an_open_shell_triplet_under_dynamic_weights_reaches_the_reference`.
 - `mcscf/gpu/tests/device/dw_solve_ras_device.rs`: `the_ammonia_average_at_beta_3_reaches_the_reference`; representatives `the_ammonia_two_root_average_reaches_its_minimum`.
 - `mcscf/gpu/tests/device/exy_device.rs`: `the_connection_terms_are_the_fixtures`; representatives `a_state_averages_root_matches_the_fixture`.

@@ -18,6 +18,10 @@
 //!   ([`k2`](k2()) and [`k2_averaged`], their layout [`K2Spans`], their
 //!   inputs [`K2Inputs`] and [`K2Average`], and the ERI buffer their calls
 //!   take, [`k2_least`]);
+//! - the groups' terms that carry the multiplier alone, at a caller's z
+//!   and z^x and any number of roots, one root of weight 1 included
+//!   ([`k2_z`], [`k1_z`] and [`k0_z`]): the NEVPT2 cubic's Z terms and
+//!   its multiplier term (`docs/nevpt2_cubic.md`, "One root, assembled");
 //! - the `df_cubic` step's group k = 3, eq. exyz at a root's density less
 //!   the moved term ([`k3`](k3()), its layout [`K3Spans`], its inputs
 //!   [`K3Inputs`] and the ERI buffer its calls take, [`k3_least`]), and
@@ -38,8 +42,8 @@ mod k3_average;
 mod response;
 
 pub use dynamic::dynamic;
-pub use k2::{K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least};
+pub use k2::{K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least, k2_z};
 pub use k3::{K3Average, K3Inputs, K3Spans, k3, k3_averaged, k3_least};
 pub use k3_average::{K3AverageInputs, K3AverageInto, K3AverageSpans, k3_average};
-pub use k10::{K10Inputs, K10Spans, K10Tenants, k0, k1, k10_least};
+pub use k10::{K10Inputs, K10Spans, K10Tenants, k0, k0_z, k1, k1_z, k10_least};
 pub use response::{ResponseSpans, ResponseTenants, response, response_averaged, response_least};
