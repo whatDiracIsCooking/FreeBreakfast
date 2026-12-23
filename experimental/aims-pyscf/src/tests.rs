@@ -22,7 +22,7 @@ fn backend(test: &str) -> Option<Pyscf> {
 /// The state whose gradient is wanted, and nothing more.
 fn gradient(state: usize) -> Want<'static> {
     Want {
-        gradient: Some(state),
+        gradients: vec![state],
         ..Want::default()
     }
 }
@@ -103,7 +103,7 @@ fn gradient_against_central_difference() {
                 Some(&centre.converged),
             )
             .unwrap();
-        let gradients = [centre.gradient.unwrap(), other.gradient.unwrap()];
+        let gradients = [&centre.gradients[0].1, &other.gradients[0].1];
         for k in 0..x.len() {
             let energy = |step: f64| {
                 let mut moved = x.clone();
@@ -261,4 +261,435 @@ fn overlap_with_itself_is_the_identity() {
         "overlap with itself: {:?}, core–active {:.1e}",
         o.data, overlap.core_active
     );
+}
+
+/// The tests of the trait's backend ([`electronic::SaCasscf`]), through
+/// `fb_aims`' [`Electronic`] alone.
+mod through_the_trait {
+    use fb_aims::electronic::{self as aims, Electronic, Persist};
+    use fb_aims::gaussian::Gaussian;
+    use fb_aims::trajectory::Tbf;
+
+    use super::{backend, settings};
+    use crate::electronic::SaCasscf;
+    use crate::{Calls, Converged, ethylene, hessian};
+
+    fn sa_casscf(test: &str) -> Option<SaCasscf> {
+        let pyscf = backend(test)?;
+        Some(SaCasscf::new(pyscf, ethylene::problem(), settings()))
+    }
+
+    fn calls(s: &SaCasscf) -> Calls {
+        s.pyscf().calls().unwrap()
+    }
+
+    /// The calls `s` made since `before`.
+    fn since(s: &SaCasscf, before: Calls) -> Calls {
+        let now = calls(s);
+        Calls {
+            casscf: now.casscf - before.casscf,
+            gradients: now.gradients - before.gradients,
+            couplings: now.couplings - before.couplings,
+            overlaps: now.overlaps - before.overlaps,
+        }
+    }
+
+    fn only_overlap() -> aims::Want {
+        aims::Want {
+            overlap: true,
+            ..aims::Want::default()
+        }
+    }
+
+    /// (a) Through the trait, at 2 seeded geometries of ethylene twisted 30°
+    /// and displaced up to 0.05 bohr (seeds 5185, 5186): `Point::gradient`
+    /// of each state against a central difference of `Point::energies`,
+    /// every coordinate, h = 1e-3, bar 1e-5 hartree/bohr; and
+    /// `Point::coupling(0, 1)·v` against the overlap's central difference
+    /// along a seeded direction, h = 1e-3, bar `1e-4 |d_01·v| + 1e-6`. Both
+    /// bars are the low-level tests' (`gradient_against_central_difference`,
+    /// `couplings_against_overlap_difference`), whose analysis holds here
+    /// unchanged: the trait adds no arithmetic but the overlap's reshaping.
+    /// The displaced energies are cold (no carried point), as there; the
+    /// overlap's points are warm, each from the point it is taken against.
+    ///
+    /// The central call asks for both gradients and the pair, and the count
+    /// shows exactly those kernels ran; each displaced energy's call asks
+    /// for nothing, and returns and runs no gradient, coupling or overlap.
+    #[test]
+    fn gradients_and_couplings_against_differences() {
+        let Some(mut s) = sa_casscf("gradients_and_couplings_against_differences") else {
+            return;
+        };
+        const H: f64 = 1e-3;
+        const GRADIENT_BAR: f64 = 1e-5;
+        let (mut worst_gradient, mut worst_coupling) = (0.0_f64, 0.0_f64);
+        for seed in [5185, 5186] {
+            let x = ethylene::twisted(30.0, seed, 0.05);
+            let want = aims::Want {
+                gradients: vec![0, 1],
+                couplings: vec![(0, 1)],
+                overlap: false,
+            };
+            let before = calls(&s);
+            let (centre, carried) = s.evaluate(&x, &want, None).unwrap();
+            assert_eq!(
+                since(&s, before),
+                Calls {
+                    casscf: 1,
+                    gradients: 2,
+                    couplings: 1,
+                    overlaps: 0
+                }
+            );
+            assert!(centre.overlap.is_none());
+            let before = calls(&s);
+            for k in 0..x.len() {
+                let mut energy = |step: f64| {
+                    let mut moved = x.clone();
+                    moved[k] += step;
+                    let (p, _) = s.evaluate(&moved, &aims::Want::default(), None).unwrap();
+                    assert!(p.gradients.iter().all(Option::is_none));
+                    assert!(p.couplings.is_empty() && p.overlap.is_none());
+                    p.energies
+                };
+                let (plus, minus) = (energy(H), energy(-H));
+                for state in 0..2 {
+                    let analytic = centre.gradient(state).unwrap()[k];
+                    let difference = (plus[state] - minus[state]) / (2.0 * H);
+                    let error = (difference - analytic).abs();
+                    worst_gradient = worst_gradient.max(error);
+                    assert!(
+                        error <= GRADIENT_BAR,
+                        "seed {seed}, coordinate {k}, state {state}: analytic {analytic}, difference {difference}"
+                    );
+                }
+            }
+            assert_eq!(
+                since(&s, before),
+                Calls {
+                    casscf: 2 * x.len(),
+                    ..Calls::default()
+                }
+            );
+
+            let v = ethylene::direction(seed + 1000);
+            let moved =
+                |step: f64| -> Vec<f64> { x.iter().zip(&v).map(|(x, v)| x + step * v).collect() };
+            let (minus, at_minus) = s
+                .evaluate(&moved(-H), &only_overlap(), Some(&carried))
+                .unwrap();
+            let (plus, _) = s
+                .evaluate(&moved(H), &only_overlap(), Some(&at_minus))
+                .unwrap();
+            let (o_cm, o_mp) = (minus.overlap.unwrap(), plus.overlap.unwrap());
+            let sm = [o_cm[0][0].signum(), o_cm[1][1].signum()];
+            let sp = [o_mp[0][0].signum() * sm[0], o_mp[1][1].signum() * sm[1]];
+            let aligned = |i: usize, j: usize| sm[i] * sp[j] * o_mp[i][j];
+            let estimate = (aligned(0, 1) - aligned(1, 0)) / (4.0 * H);
+            let d = centre.coupling(0, 1).unwrap();
+            let analytic: f64 = d.iter().zip(&v).map(|(d, v)| d * v).sum();
+            let error = (estimate - analytic).abs();
+            let bar = 1e-4 * analytic.abs() + 1e-6;
+            eprintln!(
+                "seed {seed}: d_01·v {analytic:.9e}, difference {estimate:.9e}, error {error:.2e}, bar {bar:.2e}"
+            );
+            worst_coupling = worst_coupling.max(error / bar);
+            assert!(
+                error <= bar,
+                "seed {seed}: analytic {analytic}, difference {estimate}"
+            );
+        }
+        eprintln!(
+            "through the trait: gradient worst {worst_gradient:.2e} hartree/bohr (bar {GRADIENT_BAR:.0e}), \
+             coupling worst {worst_coupling:.2} of its bar"
+        );
+    }
+
+    /// What is not wanted is neither in the `Point` nor computed: an
+    /// energies-only call with a carried point (its start) runs no
+    /// overlap; an overlap-only call no gradient or coupling; a call for
+    /// state 1's gradient returns no state 0 gradient and runs one kernel.
+    #[test]
+    fn unasked_products_are_absent_and_not_computed() {
+        let Some(mut s) = sa_casscf("unasked_products_are_absent_and_not_computed") else {
+            return;
+        };
+        let x = ethylene::twisted(30.0, 5187, 0.05);
+        let (_, carried) = s.evaluate(&x, &aims::Want::default(), None).unwrap();
+        let y = ethylene::twisted(30.0, 5188, 0.05);
+
+        let before = calls(&s);
+        let (p, _) = s
+            .evaluate(&y, &aims::Want::default(), Some(&carried))
+            .unwrap();
+        assert_eq!(p.gradients, vec![None, None]);
+        assert!(p.couplings.is_empty() && p.overlap.is_none());
+        assert_eq!(
+            since(&s, before),
+            Calls {
+                casscf: 1,
+                ..Calls::default()
+            }
+        );
+
+        let before = calls(&s);
+        let (p, _) = s.evaluate(&y, &only_overlap(), Some(&carried)).unwrap();
+        assert_eq!(p.gradients, vec![None, None]);
+        assert!(p.couplings.is_empty());
+        assert_eq!(p.overlap.as_ref().map(Vec::len), Some(2));
+        assert_eq!(
+            since(&s, before),
+            Calls {
+                casscf: 1,
+                overlaps: 1,
+                ..Calls::default()
+            }
+        );
+
+        let before = calls(&s);
+        let want = aims::Want {
+            gradients: vec![1, 1],
+            ..aims::Want::default()
+        };
+        let (p, _) = s.evaluate(&y, &want, None).unwrap();
+        assert!(p.gradient(0).is_none() && p.gradient(1).is_some());
+        assert!(p.couplings.is_empty() && p.overlap.is_none());
+        assert_eq!(
+            since(&s, before),
+            Calls {
+                casscf: 1,
+                gradients: 1,
+                ..Calls::default()
+            }
+        );
+    }
+
+    /// The backend, each result kept.
+    struct Recording<'a> {
+        inner: &'a mut SaCasscf,
+        made: Vec<(aims::Point, Converged)>,
+    }
+
+    impl Electronic for Recording<'_> {
+        type Carried = Converged;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &aims::Want,
+            carried: Option<&Converged>,
+        ) -> Result<(aims::Point, Converged), aims::Error> {
+            let made = self.inner.evaluate(geometry, want, carried)?;
+            self.made.push(made.clone());
+            Ok(made)
+        }
+    }
+
+    const STATE: usize = 1;
+
+    /// The backend whose first call returns `first`, a result it made for
+    /// the same call, with state `STATE`'s sign flipped by hand, as PySCF
+    /// might have returned it: the carried point's CI vector, the couplings
+    /// with that state and the overlap's column for it negated. Later calls
+    /// are the backend's own.
+    struct Flipped<'a> {
+        inner: &'a mut SaCasscf,
+        first: Option<(aims::Point, Converged)>,
+    }
+
+    impl Electronic for Flipped<'_> {
+        type Carried = Converged;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &aims::Want,
+            carried: Option<&Converged>,
+        ) -> Result<(aims::Point, Converged), aims::Error> {
+            let Some((mut point, mut made)) = self.first.take() else {
+                return self.inner.evaluate(geometry, want, carried);
+            };
+            assert_eq!(
+                made.geometry, geometry,
+                "the first call is the recorded one"
+            );
+            made.ci[STATE].data.iter_mut().for_each(|x| *x = -*x);
+            for (i, j, d) in &mut point.couplings {
+                if *i == STATE || *j == STATE {
+                    d.iter_mut().for_each(|x| *x = -*x);
+                }
+            }
+            for row in point.overlap.iter_mut().flatten() {
+                row[STATE] = -row[STATE];
+            }
+            Ok((point, made))
+        }
+    }
+
+    /// A TBF on state 1 at rest at twisted ethylene (seed 5189), dt = 20
+    /// a.u., stepped twice by the backend (`a`) and, from a clone of its
+    /// first point, twice with state 1's sign flipped by hand in the first
+    /// step's result (`b`): so `b`'s second step is taken from a carried
+    /// point whose CI vector was flipped. The flip is recovered: after the
+    /// first step `b`'s `signs()[1]` is `a`'s negated and state 0's is
+    /// `a`'s, and at both steps `b`'s aligned `d_01` and its states as the
+    /// TBF holds them, `signs[J] · c_J`, are `a`'s within 1e-6.
+    ///
+    /// `b`'s first step replays `a`'s first result, flipped: two calls with
+    /// the same inputs can return states of different signs (PySCF's
+    /// states are fixed only up to a sign, and the polish's last rotation
+    /// takes its sign from a near-diagonal 2 × 2 whose off-diagonal is
+    /// rounding), so a second call would mix PySCF's flips into the hand's.
+    /// The signs at the second step, two independent calls, are not
+    /// compared; what the TBF holds is.
+    ///
+    /// The bar: the second steps differ only in their start, the flipped CI
+    /// vector or not. Polished to a gradient of 1e-10
+    /// (`Settings::polish_tol`), the two points differ by about `1e-10 / λ`
+    /// (λ = 0.034, the SA Hessian's smallest eigenvalue), 3e-9 in the CI
+    /// vectors and of that order relative in `d_01`; 1e-6 holds it with
+    /// room, while a missed flip is off by `2 |d_01|` (0.67 here) and by
+    /// twice the CI vector's largest element.
+    #[test]
+    fn tbf_recovers_a_flipped_carried_sign() {
+        let Some(mut s) = sa_casscf("tbf_recovers_a_flipped_carried_sign") else {
+            return;
+        };
+        const DT: f64 = 20.0;
+        const BAR: f64 = 1e-6;
+        let x = ethylene::twisted(30.0, 5189, 0.05);
+        let masses: Vec<f64> = hessian::masses(s.pyscf(), &s.problem().symbols)
+            .unwrap()
+            .into_iter()
+            .flat_map(|m| [m; 3])
+            .collect();
+        // The widths do not enter the motion.
+        let g = Gaussian::new(x.clone(), vec![0.0; x.len()], 0.0, vec![1.0; x.len()]);
+        let first = Tbf::new(&mut s, g, STATE, &masses, vec![(0, 1)]).unwrap();
+        let (mut a, mut b) = (first.clone(), first);
+        let mut recording = Recording {
+            inner: &mut s,
+            made: Vec::new(),
+        };
+        let mut steps = Vec::new();
+        for _ in 0..2 {
+            a.step(&mut recording, DT).unwrap();
+            steps.push(a.clone());
+        }
+        let first = recording.made.swap_remove(0);
+        let mut flipped = Flipped {
+            inner: &mut s,
+            first: Some(first),
+        };
+        for (n, a) in steps.iter().enumerate() {
+            b.step(&mut flipped, DT).unwrap();
+            if n == 0 {
+                assert_eq!(b.signs()[0], a.signs()[0]);
+                assert_eq!(
+                    b.signs()[STATE],
+                    -a.signs()[STATE],
+                    "the flip is not in the signs"
+                );
+            }
+            let (da, db) = (
+                a.point().coupling(0, 1).unwrap(),
+                b.point().coupling(0, 1).unwrap(),
+            );
+            let norm = da.iter().map(|d| d * d).sum::<f64>().sqrt();
+            let off = da
+                .iter()
+                .zip(db)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0, f64::max);
+            let mut states = 0.0_f64;
+            for j in 0..2 {
+                let (ca, cb) = (&a.carried().ci[j].data, &b.carried().ci[j].data);
+                for (x, y) in ca.iter().zip(cb) {
+                    states = states.max((a.signs()[j] * x - b.signs()[j] * y).abs());
+                }
+            }
+            eprintln!(
+                "step {}: signs {:?} against {:?}, |d_01| {norm:.3e}, aligned d_01 off by {off:.1e}, \
+                 states off by {states:.1e}",
+                n + 1,
+                b.signs(),
+                a.signs()
+            );
+            assert!(norm > 1e3 * BAR, "|d_01| = {norm} is too small to tell");
+            assert!(off <= BAR, "step {}: aligned d_01 off by {off}", n + 1);
+            assert!(states <= BAR, "step {}: states off by {states}", n + 1);
+        }
+    }
+
+    /// Each refusal is its named variant, before PySCF is called; a CASSCF
+    /// stopped at its one-macro-iteration cap is `NotConverged`; and the carried
+    /// point reads back to the bit.
+    #[test]
+    fn refusals_and_the_carried_bytes() {
+        let Some(mut s) = sa_casscf("refusals_and_the_carried_bytes") else {
+            return;
+        };
+        let x = ethylene::geometry();
+        let before = calls(&s);
+        let refused =
+            |s: &mut SaCasscf, x: &[f64], want: aims::Want| s.evaluate(x, &want, None).unwrap_err();
+        assert_eq!(
+            refused(&mut s, &x[..17], aims::Want::default()),
+            aims::Error::Geometry {
+                expected: 18,
+                got: 17
+            }
+        );
+        let state = aims::Want {
+            gradients: vec![2],
+            ..aims::Want::default()
+        };
+        assert_eq!(
+            refused(&mut s, &x, state),
+            aims::Error::State {
+                state: 2,
+                states: 2
+            }
+        );
+        let pair = aims::Want {
+            couplings: vec![(1, 1)],
+            ..aims::Want::default()
+        };
+        assert_eq!(refused(&mut s, &x, pair), aims::Error::Pair { state: 1 });
+        assert_eq!(refused(&mut s, &x, only_overlap()), aims::Error::NoCarried);
+        assert_eq!(since(&s, before), Calls::default());
+
+        let (_, carried) = s.evaluate(&x, &aims::Want::default(), None).unwrap();
+        let bytes = s.carried_out(&carried);
+        assert_eq!(s.carried_in(&bytes).unwrap(), carried);
+        assert!(s.carried_in(&bytes[..bytes.len() - 1]).is_err());
+        assert!(s.carried_in(&[bytes.as_slice(), &[0; 8]].concat()).is_err());
+        let other = Converged {
+            geometry: vec![0.0; 3],
+            ..carried.clone()
+        };
+        assert!(matches!(
+            s.evaluate(&x, &aims::Want::default(), Some(&other)),
+            Err(aims::Error::Backend(_))
+        ));
+
+        let pyscf = backend("refusals_and_the_carried_bytes").unwrap();
+        let capped = crate::Settings {
+            max_cycle_macro: 1,
+            ..settings()
+        };
+        let mut short = SaCasscf::new(pyscf, ethylene::problem(), capped);
+        let stopped = short
+            .evaluate(
+                &ethylene::twisted(30.0, 5190, 0.05),
+                &aims::Want::default(),
+                None,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(stopped, aims::Error::NotConverged { .. }),
+            "{stopped:?}"
+        );
+    }
 }

@@ -1,6 +1,7 @@
-//! State-averaged CASSCF energies, one state's gradient, derivative couplings
-//! and the state overlap with a carried point from PySCF, run in-process
-//! through PyO3.
+//! State-averaged CASSCF energies, the asked states' gradients, derivative
+//! couplings and the state overlap with a carried point from PySCF, run
+//! in-process through PyO3; and over them `fb_aims`' `Electronic`
+//! ([`electronic::SaCasscf`]).
 //!
 //! The conventions are `experimental/aims`': states are numbered from 0 in
 //! ascending energy, the derivative coupling is `d_IJ = ⟨φ_I|∇φ_J⟩` (so
@@ -16,12 +17,14 @@
 use std::ffi::CString;
 use std::fmt;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
+pub mod electronic;
 pub mod ethylene;
 pub mod hessian;
 
@@ -32,6 +35,11 @@ const MODULE: &str = include_str!("sa_casscf.py");
 /// process whichever [`Pyscf`] makes them: PySCF releases the GIL inside its
 /// C code, so the GIL alone would let two calls overlap.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// The modules loaded so far: each [`Pyscf`] loads its own, under its own
+/// name, so that its [`Pyscf::calls`] counts its calls alone (a second
+/// load under one name re-executes the first module's object).
+static LOADED: AtomicUsize = AtomicUsize::new(0);
 
 /// The molecule and the state-averaged active space.
 #[derive(Clone, Debug)]
@@ -124,8 +132,8 @@ pub struct Matrix {
 /// energies alone.
 #[derive(Clone, Debug, Default)]
 pub struct Want<'a> {
-    /// The state whose gradient is wanted.
-    pub gradient: Option<usize>,
+    /// The states whose gradients are wanted, one kernel per distinct state.
+    pub gradients: Vec<usize>,
     /// The ordered pairs `(I, J)` whose couplings `d_IJ` are wanted.
     pub couplings: Vec<(usize, usize)>,
     /// The carried point the state overlap is taken against.
@@ -160,8 +168,9 @@ pub struct Converged {
 pub struct Point {
     /// The `nstates` state energies, hartree, ascending.
     pub energies: Vec<f64>,
-    /// The asked state's gradient, hartree/bohr, `3 · natom`, if one was asked.
-    pub gradient: Option<Vec<f64>>,
+    /// `(I, ∇E_I)` for each wanted state, in [`Want::gradients`]' order,
+    /// hartree/bohr, `3 · natom`.
+    pub gradients: Vec<(usize, Vec<f64>)>,
     /// `(I, J, d_IJ)` for each wanted pair, in [`Want::couplings`]' order,
     /// 1/bohr, `3 · natom`.
     pub couplings: Vec<(usize, usize, Vec<f64>)>,
@@ -173,6 +182,20 @@ pub struct Point {
     pub iterations: usize,
     /// The call's wall time, the gradient's included.
     pub wall: Duration,
+}
+
+/// The PySCF calls a [`Pyscf`]'s module has made since [`Pyscf::new`], by
+/// kind: what a test reads to see that nothing unasked was computed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Calls {
+    /// SA-CASSCF solves, one per [`Pyscf::evaluate`] that reached PySCF.
+    pub casscf: usize,
+    /// Gradient kernels, one per distinct wanted state.
+    pub gradients: usize,
+    /// Coupling kernels, one per unordered wanted pair.
+    pub couplings: usize,
+    /// State overlaps with a carried point.
+    pub overlaps: usize,
 }
 
 /// Why a call returned no point.
@@ -244,12 +267,35 @@ impl Pyscf {
                     );
                     py.import("site")?.call_method1("addsitedir", (site,))?;
                 }
-                let module = PyModule::from_code(py, &code, c"sa_casscf.py", c"sa_casscf")?;
+                let name = format!("sa_casscf_{}", LOADED.fetch_add(1, Ordering::Relaxed));
+                let name = CString::new(name).expect("the name holds no NUL");
+                let module = PyModule::from_code(py, &code, c"sa_casscf.py", &name)?;
                 Ok(module.unbind())
             };
             load()
                 .map(|module| Self { module })
                 .map_err(|e| python(py, e))
+        })
+    }
+
+    /// The PySCF calls this interpreter's module has made, by kind.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Python`] if the module's count cannot be read.
+    pub fn calls(&self) -> Result<Calls, Error> {
+        Python::attach(|py| {
+            let read = || -> PyResult<Calls> {
+                let calls = self.module.bind(py).getattr("CALLS")?;
+                let count = |key: &str| -> PyResult<usize> { calls.get_item(key)?.extract() };
+                Ok(Calls {
+                    casscf: count("casscf")?,
+                    gradients: count("gradient")?,
+                    couplings: count("coupling")?,
+                    overlaps: count("overlap")?,
+                })
+            };
+            read().map_err(|e| python(py, e))
         })
     }
 
@@ -283,8 +329,9 @@ impl Pyscf {
         }
         let pairs = want.couplings.iter().flat_map(|&(i, j)| [i, j]);
         if let Some(state) = want
-            .gradient
-            .into_iter()
+            .gradients
+            .iter()
+            .copied()
             .chain(pairs)
             .find(|&s| s >= problem.nstates)
         {
@@ -378,7 +425,7 @@ impl Pyscf {
             problem.nelecas,
             problem.nstates,
             problem.two_s,
-            want.gradient,
+            want.gradients.clone(),
             want.couplings.clone(),
             xyz,
             options,
@@ -399,12 +446,11 @@ impl Pyscf {
                 .as_slice()?
                 .to_vec())
         };
-        let gradient = item("gradient")?;
-        let gradient = if gradient.is_none() {
-            None
-        } else {
-            Some(flat(&gradient)?)
-        };
+        let gradients = item("gradients")?
+            .try_iter()?
+            .zip(&want.gradients)
+            .map(|(g, &state)| Ok((state, flat(&g?)?)))
+            .collect::<PyResult<Vec<_>>>()?;
         let couplings = item("couplings")?
             .try_iter()?
             .zip(&want.couplings)
@@ -427,7 +473,7 @@ impl Pyscf {
         Ok((
             Point {
                 energies,
-                gradient,
+                gradients,
                 couplings,
                 overlap,
                 converged: Converged {

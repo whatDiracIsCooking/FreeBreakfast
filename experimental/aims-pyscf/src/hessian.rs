@@ -117,13 +117,18 @@ pub fn of_state(
 ) -> Result<Differenced, Error> {
     let masses = masses(pyscf, &problem.symbols)?;
     let want = Want {
-        gradient: Some(state),
+        gradients: vec![state],
         ..Want::default()
     };
     let reference = pyscf.evaluate(problem, settings, geometry, &want, None)?;
     let raw = central_differences(geometry, h, |x| {
         let point = pyscf.evaluate(problem, settings, x, &want, Some(&reference.converged))?;
-        Ok::<_, Error>(point.gradient.expect("a gradient was asked for"))
+        let (_, gradient) = point
+            .gradients
+            .into_iter()
+            .next()
+            .expect("a gradient was asked for");
+        Ok::<_, Error>(gradient)
     })?;
     Ok(Differenced::new(
         problem.symbols.clone(),

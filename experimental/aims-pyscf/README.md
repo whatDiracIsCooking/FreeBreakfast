@@ -1,27 +1,30 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
-and as asked the gradient of one state, the derivative couplings of ordered
+and as asked the gradients of some states, the derivative couplings of ordered
 pairs of states, and the state overlap with a carried point; and the
 converged orbitals and CI vectors, which start the next call or are carried
 to a later one. Plain Rust on crates.io (`pyo3`, `numpy`, `rand`,
 `rand_chacha`), with no free-breakfast code, no GPU, no CMake and no
-submodule. Atomic units throughout; every random draw is seeded. It defines
-no `Electronic` implementation (a later issue's); it depends on
-`experimental/aims` by path only for its Hessian file (`hessian`, below).
+submodule. Atomic units throughout; every random draw is seeded. It depends
+on `experimental/aims` by path for its Hessian file (`hessian`, below) and
+for the `Electronic` trait it implements (`electronic::SaCasscf`, "The
+backend", below).
 
 | Item | What |
 |---|---|
 | `src/sa_casscf.py` | The PySCF call sequence, one stateless function, `include_str!`ed and loaded with `PyModule::from_code`. It makes no decision: every setting arrives from Rust |
-| `Pyscf` | The embedded interpreter with the module loaded (`Pyscf::new`); `evaluate(problem, settings, geometry, state, start) -> Point` |
+| `Pyscf` | The embedded interpreter with its own copy of the module loaded (`Pyscf::new`); `evaluate(problem, settings, geometry, want, start) -> Point`; `calls() -> Calls` |
 | `Problem` | Symbols, basis name, `ncas`, `nelecas`, `two_s` (held by PySCF's spin penalty, `fix_spin_`), `nstates` |
 | `Settings` | Every solver setting, the orbital `Carry` and PySCF's thread count, the one thread option (`lib.num_threads`). `Default` is the set below |
-| `Want` | What a call computes beyond the energies: `gradient` (a state), `couplings` (ordered pairs `(I, J)`), `overlap` (a carried `Converged`) |
+| `Want` | What a call computes beyond the energies: `gradients` (states; one kernel per distinct state), `couplings` (ordered pairs `(I, J)`), `overlap` (a carried `Converged`) |
 | `Overlap` | `states`, `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, and `core_active`, the largest core–active MO overlap element |
-| `Point`, `Converged`, `Matrix` | Energies, the gradient (`Option`: `state = None` asks for energies alone), macro iterations and wall time; the converged MOs (AO × MO) and one CI vector per state, row-major `Vec<f64>` with shapes, owned on the Rust side |
+| `Point`, `Converged`, `Matrix` | Energies, `(state, gradient)` per wanted state, macro iterations and wall time; the converged MOs (AO × MO) and one CI vector per state, row-major `Vec<f64>` with shapes, owned on the Rust side |
+| `Calls` | The PySCF calls a `Pyscf`'s module has made, by kind: CASSCF solves, gradient kernels, coupling kernels, overlaps (the module's `CALLS`, its one state, which no call reads) |
 | `Error` | `Python` (the traceback), `NotConverged`, `Input` |
+| `electronic::SaCasscf` | `fb_aims::electronic::Electronic` and `Persist` over `evaluate` ("The backend") |
 | `ethylene` | The probe's and the tests' molecule: SA-2-CASSCF(2,2)/6-31G*, D2h geometry, seeded displacements |
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
 
@@ -139,9 +142,10 @@ the overlap is returned as computed, and the caller aligns.
 
 ## Checked (2026-12-23)
 
-`cargo test --locked`, in debug, about 100 s on 2 of 4 cores
-(`OMP_NUM_THREADS=2`, the tests' `threads = 2`): 7 tests pass (these 4 and
-"The Hessian"'s 3), 1 ignored (`ethylene_s0_hessian`, below).
+`cargo test --locked`, in debug, 161 s on 4 cores
+(`OMP_NUM_THREADS=2`, the tests' `threads = 2`): 11 tests pass (these 4,
+"The Hessian"'s 3 and "The backend"'s 4), 1 ignored (`ethylene_s0_hessian`,
+below).
 
 - **The gradient against a central difference** of the same state's energy,
   h = 1e-3 bohr, at 3 seeded displacements of ethylene (up to 0.05 bohr per
@@ -209,6 +213,69 @@ variable unset, where a missing PySCF cannot pass.
 - `.temp/spawn/` is not in this clone; the method is from PySCF's own
   documentation and the literature on SA-CASSCF couplings (Lengsfield and
   Yarkony; Fatehi and Subotnik, for the ETF term left out).
+
+## The backend (`electronic::SaCasscf`, #5185)
+
+`SaCasscf::new(pyscf, problem, settings)` is `fb_aims`' `Electronic` over
+`Pyscf::evaluate`: the system (atoms, basis, active space, states) and
+every setting, PySCF's threads among them, are its constructor's; the
+trait is not widened for them. `Carried` is `Converged`, the point's
+geometry, MOs and CI vectors as owned arrays (`Clone`), so a TBF's
+previous point can be kept for a rejected step, handed to a child, cached
+by `fb_aims::run` and checkpointed.
+
+- **One `evaluate` is one PySCF call**: the energies always, a gradient
+  kernel per distinct wanted state, a coupling kernel per unordered wanted
+  pair, and the overlap with the carried point only if `Want::overlap`.
+  Nothing unasked is computed, and `Point` holds only what was asked
+  (`gradients[I]` is `None` for an unwanted state). `Pyscf::calls` counts
+  each kind, and the tests read it.
+- **The carried point is the CASSCF's start** whenever one is passed,
+  overlap wanted or not (`Settings::carry` onto the new basis); with none,
+  the start is the RHF. The overlap is taken against that same point.
+- **Signs**: states come back as PySCF gives them, and `fb_aims`' `Tbf`
+  aligns them by the overlap's diagonal, as it does for `Surrogate`.
+  Nothing here aligns. PySCF's signs are not even repeatable: two calls
+  with the same inputs can return a state negated, since the polish's last
+  rotation takes its sign from a near-diagonal 2 × 2.
+- **Errors** map onto `fb_aims::electronic::Error`: a geometry of the
+  wrong length is `Geometry`, a state out of range `State`, a coupling of a
+  state with itself `Pair`, an overlap with no carried point `NoCarried`,
+  each refused before PySCF is called; a CASSCF or polish that stops at its
+  cap is `NotConverged` (which `fb_aims` gained here), and anything PySCF
+  raises, or a carried point of another molecule, `Backend` (gained too),
+  with the traceback or the reason.
+- **`Persist`**: the carried point as little-endian words (lengths, then
+  each float's bits), read back to the bit; the backend has no state of
+  its own.
+
+**Checked (2026-12-23)**, through the trait alone (`tests::through_the_trait`):
+
+- **The gradient and the coupling against differences** at 2 seeded
+  geometries of ethylene twisted 30° (seeds 5185, 5186): each state's
+  `Point::gradient` against a central difference of `Point::energies`
+  (h = 1e-3, all 18 coordinates), worst 2.99e-7 hartree/bohr against the
+  bar of 1e-5; `Point::coupling(0, 1)·v` against the overlap's central
+  difference, errors 1.27e-6 and 4.31e-7 against bars of 1.02e-5 and
+  3.84e-6, worst 0.12 of its bar. The bars and their analysis are the
+  low-level tests' ("Checked", above). The central call ran exactly one
+  CASSCF, 2 gradient kernels and 1 coupling kernel; the 36 displaced
+  energy calls ran CASSCFs alone.
+- **A flipped sign is recovered**: a TBF on state 1 at rest (seed 5189,
+  dt = 20 a.u.) stepped twice, and its clone stepped twice with state 1's
+  sign flipped by hand in its first step's result (the CI vector, the
+  coupling, the overlap's column), so that its second step is taken from a
+  carried point with a flipped CI vector. After the first step the clone's
+  `signs()[1]` is the other's negated, and at both steps its aligned
+  `d_01` (|d_01| = 0.34) and its states `signs[J] · c_J` agree with the
+  other's within 1.5e-13 and 3.4e-13 (bar 1e-6).
+- **Unasked products are absent**: an energies-only call with a carried
+  point, an overlap-only call and a call for state 1's gradient (asked
+  twice) return only what they asked, and the count shows no other kernel
+  ran.
+- **Refusals** are their named variants with no PySCF call; a CASSCF capped
+  at one macro iteration is `NotConverged`; the carried bytes read back to
+  the bit and refuse a truncated or overlong input.
 
 ## The probe (`cargo run --release --locked --bin probe`)
 
