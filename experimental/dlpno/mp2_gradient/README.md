@@ -37,7 +37,7 @@ issue lands.
 
 | Module | What | Checked by | Issue |
 |---|---|---|---|
-| `frozen` | the discrete choices captured at the reference, and the frozen energy in an orbital stage and a pair stage | equality with `dlpno_mp2` at the reference | #5751 |
+| `frozen` | the discrete choices captured at the reference, and the frozen energy in an orbital stage and a pair stage | equality with `dlpno_mp2` at the reference; the stages composed are the one call to the bit | #5751 |
 | `harness` | the canonical gradient goldens and the displaced SCF goldens | the sum rule, `CᵀSC = 1`, `--check` | #5752 |
 | `residual` | the Hylleraas functional's partial derivatives, the whole virtual Fock block's among them | an exact stencil, seeded | #5753 |
 | `pno` | the pair-density chain and the PNO energies; the PNOs' response at a fixed count | central differences, seeded | #5754, #5755 |
