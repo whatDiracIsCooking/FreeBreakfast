@@ -7,3 +7,4 @@ pub mod density;
 pub mod dress;
 pub mod lambda;
 pub mod omega;
+pub mod store;
