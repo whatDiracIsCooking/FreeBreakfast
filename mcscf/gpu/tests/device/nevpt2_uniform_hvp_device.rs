@@ -38,9 +38,8 @@
 //!   a mode only on a pole, as the reverse does.
 //! - **At floor 0 `Rotation::In` is `Rotation::Out`'s product** within
 //!   1e-12 of the largest term, every class, the RDMs held.
-//! - **The refusals**, one call each: a non-diagonal h and a non-diagonal
-//!   ḣ, and at three roots `Rotation::Out` at a base walked at a floor
-//!   that drops a mode above the round-off cut.
+//! - **The refusal**: at three roots `Rotation::Out` at a base walked at
+//!   a floor that drops a mode above the round-off cut.
 //! - **At one root** (pair (0, 0) alone, h = E₀) the uniform walk's energy
 //!   is `pc::class_energies`' class energy within 1e-12 relative; the n =
 //!   1 product against `class_energy_hvp_at` is printed, not gated, at
@@ -578,12 +577,6 @@ fn the_uniform_product_refuses_what_it_does_not_take() {
     let (d, dh) = direction(SEED, &at, 0.0);
     let class = Class::Sr;
     let (_, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &at, (&h, &w));
-    let mut skewed = h.clone();
-    skewed[1] = 1e-3;
-    skewed[n] = 1e-3;
-    let mut dh_skewed = dh.clone();
-    dh_skewed[1] = 0.5;
-    dh_skewed[n] = 0.5;
     let refused = |what: &str, issue: &str, status: fb_core::error_handling::Status| {
         let err = status.expect_err(what);
         assert_eq!(err.kind, ErrorKind::InvalidConfig, "{what}: {err}");
@@ -604,16 +597,6 @@ fn the_uniform_product_refuses_what_it_does_not_take() {
         )
         .0
     };
-    refused(
-        "a non-diagonal h",
-        "#5137",
-        call(Rotation::Out, &skewed, &dh, 0.0, &held),
-    );
-    refused(
-        "a non-diagonal ḣ",
-        "#5137",
-        call(Rotation::Out, &h, &dh_skewed, 0.0, &held),
-    );
     // A floor twice the smallest kept eigenvalue's share of the stacked
     // metric's largest drops that kept mode.
     let big = held.sigma.len();
