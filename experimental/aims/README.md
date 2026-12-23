@@ -320,7 +320,13 @@ on it. The cache keys a step's evaluations by the interval, its level and
 the substep (the interval's start, which every level shares, at level 0),
 and keeps a `NotConverged` refusal too, so a rebuild repeats no call and
 counts its refusals again; the checkpoint holds both, with the settings'
-`refine` and the record.
+`refine` and the record. An interval's end depends on the level it was
+taken at, so the cache keeps the level each interval was last accepted at,
+and an interval accepted at another level (a child's refusal after a
+rebuild) drops what was kept past its end, the children made there
+included; a spawn's key and a child's identity carry the level of the
+interval their point lies within (#5564). Each kept evaluation holds its
+geometry, and a lookup checks it in a debug build.
 
 **The estimate costs no evaluation:** it is `trajectory`'s tests' bound,
 `|H₂| ≤ |vᵀ∇∇E v|/12 + ∇Eᵀ M⁻¹ ∇E/24`, with the curvature along the
@@ -342,8 +348,12 @@ The tests, measured 2026-12-23 (`cargo test --locked`):
   (dt = 2, a step of about 0.02 bohr), mode `Overlap`, spawning on, the
   energy trigger off, over a backend refusing every call further than
   0.012 bohr from its carried point: the run completes, the widest call
-  answered 0.0116, and the record's 854 rejections are the backend's 854
-  refusals; at 0.002 (the floor's step is 0.0025) it stops with
+  answered 0.0116, and it is the uncached run to the bit (the record's 854
+  rejections, its one spawn, both TBFs' Gaussians). The record counts the
+  path taken, a first child's rebuild rolling back what the abandoned path
+  refused: the backend refuses 900 calls cached and 901 uncached (#5564;
+  before it, stale lookups at another geometry made the cached count 854);
+  at 0.002 (the floor's step is 0.0025) it stops with
   "the interval from t = 0 refused at its floor, a substep of 0.25, by the
   backend not converged".
 - `run::tests::the_energy_trigger_refines_the_narrow_cut`: one TBF on the

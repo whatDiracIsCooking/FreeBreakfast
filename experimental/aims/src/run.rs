@@ -301,8 +301,12 @@ type Id = usize;
 /// What a kept evaluation was for; with its place in the scope's calls, the
 /// cache's key. A step's keys name the interval from the grid's `point`,
 /// the level it is taken at (`2^level` substeps, [`Settings::refine`]) and
-/// the substep; a spawn's and a back-propagation's the run's point, on the
-/// grid or a substep's end ([`Tick`]).
+/// the substep; a spawn's the run's point, on the grid or a substep's end
+/// ([`Tick`]), and the level of the interval it lies within; a
+/// back-propagation's the child (whose identity holds both) and the point.
+/// The geometry at the start of an interval is the one the levels its
+/// predecessors were taken at give: [`Memo::taken`] keeps those, and drops
+/// what a retake at another level makes stale (#5564).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     /// TBF `id`'s substep `sub` at `level` of the interval from `point`.
@@ -323,12 +327,14 @@ enum Key {
         level: usize,
         at: usize,
     },
-    /// A spawn onto `state` at the parent's point `point`: the direction's
+    /// A spawn onto `state` at the parent's point `point`, within an
+    /// interval taken at `level` (0 on the grid): the direction's
     /// evaluation and the child's start.
     Spawn {
         parent: Id,
         state: usize,
         point: Tick,
+        level: usize,
     },
     /// A first child's back-propagation from its spawn at `point`.
     Back { child: Id, point: Tick },
@@ -342,7 +348,22 @@ impl Key {
             Key::Spawn { point, .. } | Key::Back { point, .. } => point >= frontier,
         }
     }
+
+    /// Whether its geometry is reached through the end of the interval from `n`.
+    fn after(&self, n: usize) -> bool {
+        match *self {
+            Key::Tbf { point, .. } | Key::Pair { point, .. } => point > n,
+            Key::Spawn { point, .. } | Key::Back { point, .. } => point >= Tick::grid(n + 1),
+        }
+    }
 }
+
+/// A child's identity's key: (parent, state, point made with its
+/// interval's level as in [`Key::Spawn`], point joined).
+type Made = (Id, usize, (Tick, usize), Tick);
+
+/// The kept evaluations by key, each with the geometry it was made at.
+type Store<C> = HashMap<(Key, usize), (Vec<f64>, Point, C)>;
 
 /// The run's cache around its backend: each evaluation made in a named
 /// scope is kept under its [`Key`] and its place among the scope's calls,
@@ -360,12 +381,16 @@ struct Memo<'a, E: Electronic> {
     sub: usize,
     key: Option<Key>,
     calls: usize,
-    kept: HashMap<(Key, usize), (Point, E::Carried)>,
-    /// The calls the backend refused as not converged, with its iterations:
-    /// a refusal is kept too, so that a rebuild repeats none.
-    refused: HashMap<(Key, usize), usize>,
-    /// Each child's identity by (parent, state, point made, point joined).
-    children: HashMap<(Id, usize, Tick, Tick), Id>,
+    kept: Store<E::Carried>,
+    /// The calls the backend refused as not converged, with the geometry
+    /// and its iterations: a refusal is kept too, so that a rebuild repeats
+    /// none.
+    refused: HashMap<(Key, usize), (Vec<f64>, usize)>,
+    /// Each child's identity by [`Made`].
+    children: HashMap<Made, Id>,
+    /// The level each interval from the frontier on was last taken at, the
+    /// kept evaluations past it made after it ([`Memo::taken`]).
+    levels: HashMap<usize, usize>,
     next: Id,
 }
 
@@ -383,6 +408,7 @@ impl<'a, E: Electronic> Memo<'a, E> {
             kept: HashMap::new(),
             refused: HashMap::new(),
             children: HashMap::new(),
+            levels: HashMap::new(),
             next: tbfs,
         }
     }
@@ -393,8 +419,9 @@ impl<'a, E: Electronic> Memo<'a, E> {
         self.calls = 0;
     }
 
-    /// The identity of `parent`'s child on `state` made at `made` and joined at `joined`.
-    fn child(&mut self, parent: Id, state: usize, made: Tick, joined: Tick) -> Id {
+    /// The identity of `parent`'s child on `state` made at `made` (within
+    /// an interval taken at `level`) and joined at `joined`.
+    fn child(&mut self, parent: Id, state: usize, made: (Tick, usize), joined: Tick) -> Id {
         let next = &mut self.next;
         *self
             .children
@@ -405,10 +432,24 @@ impl<'a, E: Electronic> Memo<'a, E> {
             })
     }
 
+    /// The interval from `n` was taken at `level`: if it was last taken at
+    /// another, what was kept past its end was made at other geometries,
+    /// and is dropped, with the identities of the children made there.
+    fn taken(&mut self, n: usize, level: usize) {
+        if self.levels.insert(n, level).is_some_and(|l| l != level) {
+            self.kept.retain(|(k, _), _| !k.after(n));
+            self.refused.retain(|(k, _), _| !k.after(n));
+            self.children
+                .retain(|&(_, _, (made, _), _), _| made < Tick::grid(n + 1));
+            self.levels.retain(|&m, _| m <= n);
+        }
+    }
+
     /// Drops what no rebuild to `frontier` or later asks for.
     fn prune(&mut self, frontier: Tick) {
         self.kept.retain(|(k, _), _| k.reached_from(frontier));
         self.refused.retain(|(k, _), _| k.reached_from(frontier));
+        self.levels.retain(|&n, _| n >= frontier.n);
     }
 }
 
@@ -450,20 +491,37 @@ impl<E: Electronic<Carried: Clone>> Electronic for Memo<'_, E> {
         };
         let at = (key, self.calls);
         self.calls += 1;
-        if let Some(kept) = self.kept.get(&at) {
-            return Ok(kept.clone());
+        if let Some((made_at, point, c)) = self.kept.get(&at) {
+            // INVARIANT: a key names the geometry its evaluation was made
+            // at: its interval's start is fixed by the levels kept in
+            // `levels`, whose change drops what it reaches (#5564).
+            debug_assert_eq!(
+                made_at.as_slice(),
+                geometry,
+                "{at:?} kept at another geometry"
+            );
+            return Ok((point.clone(), c.clone()));
         }
-        if let Some(&iterations) = self.refused.get(&at) {
-            return Err(electronic::Error::NotConverged { iterations });
+        if let Some((made_at, iterations)) = self.refused.get(&at) {
+            // INVARIANT: as a kept evaluation's.
+            debug_assert_eq!(
+                made_at.as_slice(),
+                geometry,
+                "{at:?} refused at another geometry"
+            );
+            return Err(electronic::Error::NotConverged {
+                iterations: *iterations,
+            });
         }
         let made = self.inner.evaluate(geometry, want, carried);
         if self.keep {
             match &made {
-                Ok(m) => {
-                    self.kept.insert(at, m.clone());
+                Ok((point, c)) => {
+                    self.kept
+                        .insert(at, (geometry.to_vec(), point.clone(), c.clone()));
                 }
                 Err(electronic::Error::NotConverged { iterations }) => {
-                    self.refused.insert(at, *iterations);
+                    self.refused.insert(at, (geometry.to_vec(), *iterations));
                 }
                 Err(_) => {}
             }
@@ -738,6 +796,8 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             }
             Ok(None)
         };
+        // The level the interval is taken at.
+        let mut interval_level = watched.unwrap_or(0);
         let (next, h) = match (watched, &settings.refine) {
             (None, None) => {
                 substep(&mut s.basis, &mut s.track, 0, 0, dt)?;
@@ -746,7 +806,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             (None, Some(r)) => {
                 let mut rejections = s.track.rejections;
                 let mut taken = (s.basis.clone(), s.track.clone());
-                refine::interval(
+                let level = refine::interval(
                     r,
                     t,
                     dt,
@@ -760,6 +820,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 })?;
                 (s.basis, s.track) = taken;
                 s.track.rejections = rejections;
+                interval_level = level;
                 (Tick::grid(n + 1), dt)
             }
             (Some(level), refine) => {
@@ -800,6 +861,9 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             s.level = Some(level);
             continue 'steps;
         }
+        if next.on_grid() {
+            memo.taken(n, interval_level);
+        }
 
         // A first child at a maximum at the step's start.
         for (i, w) in s.history.iter().enumerate() {
@@ -824,10 +888,12 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 let at = &s.snapshot(from).0;
                 let parent = &at.tbfs()[i];
                 let parent_id = memo.ids[i];
+                let made_in = if from.on_grid() { 0 } else { interval_level };
                 memo.scope(Some(Key::Spawn {
                     parent: parent_id,
                     state: j,
                     point: from,
+                    level: made_in,
                 }));
                 let made = spawn::child(
                     memo,
@@ -852,7 +918,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     &child.motion().force,
                     &parent.gaussian().width,
                 );
-                let id = memo.child(parent_id, j, from, start);
+                let id = memo.child(parent_id, j, (from, made_in), start);
                 // The run's own steps from `start` to `from`, latest first:
                 // each from its end, at the finer of its two ends' levels.
                 let points: Vec<Tick> = s
@@ -933,6 +999,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                         parent: parent_id,
                         state: j,
                         point: next,
+                        level: s.level.unwrap_or(0),
                     }));
                     let made = spawn::child(
                         memo,
@@ -966,7 +1033,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                             });
                             s.basis.add(child);
                             s.history.push(vec![Watch::default(); states]);
-                            let id = memo.child(parent_id, j, next, next);
+                            let id = memo.child(parent_id, j, (next, s.level.unwrap_or(0)), next);
                             memo.ids.push(id);
                         }
                         // The usual case while the last child is near.
@@ -1343,7 +1410,14 @@ pub fn resume<C: Clone, E: Persist<Carried = C>>(
     output.truncate(lengths).map_err(Error::Checkpoint)?;
     state.output = Some(output);
     let mut memo = Memo::new(electronic, 0, true);
-    (memo.ids, memo.kept, memo.refused, memo.children, memo.next) = kept;
+    (
+        memo.ids,
+        memo.kept,
+        memo.refused,
+        memo.children,
+        memo.levels,
+        memo.next,
+    ) = kept;
     let ended = drive(
         &mut memo,
         &mut state,
@@ -1355,12 +1429,14 @@ pub fn resume<C: Clone, E: Persist<Carried = C>>(
 }
 
 /// The cache's part of a checkpoint: the TBFs' identities, the kept
-/// evaluations and refusals, the children's identities and the next one.
+/// evaluations and refusals, the children's identities, the intervals'
+/// levels and the next identity.
 type Kept<C> = (
     Vec<Id>,
-    HashMap<(Key, usize), (Point, C)>,
-    HashMap<(Key, usize), usize>,
-    HashMap<(Id, usize, Tick, Tick), Id>,
+    Store<C>,
+    HashMap<(Key, usize), (Vec<f64>, usize)>,
+    HashMap<Made, Id>,
+    HashMap<usize, usize>,
     Id,
 );
 
@@ -1401,13 +1477,15 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
     let mut kept: Vec<_> = memo.kept.iter().collect();
     kept.sort_by(|a, b| a.0.cmp(b.0));
     w.field("kept", &kept.len());
-    for ((key, call), (point, c)) in kept {
+    for ((key, call), (geometry, point, c)) in kept {
         w.field("key", &(*key, *call));
+        w.field("geometry", geometry);
         w.field("value", point);
         w.carried(c);
     }
     w.field("refused", &memo.refused);
     w.field("children", &memo.children);
+    w.field("levels", &memo.levels);
     w.field("next", &memo.next);
     w.field("snapshots", &s.snapshots.len());
     for (at, level, (basis, history, first, track, ids)) in &s.snapshots {
@@ -1450,11 +1528,13 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
         let mut kept = HashMap::with_capacity(count);
         for _ in 0..count {
             let key: (Key, usize) = r.field("key")?;
+            let geometry = r.field("geometry")?;
             let point: Point = r.field("value")?;
-            kept.insert(key, (point, r.carried()?));
+            kept.insert(key, (geometry, point, r.carried()?));
         }
         let refused = r.field("refused")?;
         let children = r.field("children")?;
+        let levels = r.field("levels")?;
         let next = r.field("next")?;
         let count: usize = r.field("snapshots")?;
         let mut snapshots = Vec::with_capacity(count);
@@ -1493,7 +1573,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
                 rng,
                 selections,
             },
-            kept: (ids, kept, refused, children, next),
+            kept: (ids, kept, refused, children, levels, next),
             backend,
             lengths,
         })
@@ -1595,9 +1675,10 @@ impl<C> Field<C> for Key {
                 parent,
                 state,
                 point,
+                level,
             } => {
                 w.token("Spawn");
-                (parent, state, point).put(w);
+                (parent, state, point, level).put(w);
             }
             Key::Back { child, point } => {
                 w.token("Back");
@@ -1628,11 +1709,12 @@ impl<C> Field<C> for Key {
                 })
             }
             "Spawn" => {
-                let (parent, state, point) = Field::get(r)?;
+                let (parent, state, point, level) = Field::get(r)?;
                 Ok(Key::Spawn {
                     parent,
                     state,
                     point,
+                    level,
                 })
             }
             "Back" => {
@@ -2820,9 +2902,13 @@ mod tests {
     /// p = 20, dt = 2, a step of about 0.02 bohr), mode `Overlap`, spawning
     /// on (a first child propagated back, its back steps refined too), over
     /// [`Leash`] at 0.012 bohr: the run completes, every call answered is
-    /// within the bound, at least one substep was refused, and the record's
-    /// rejections are the backend's refusals exactly (a rebuild's refusals
-    /// kept, so none is made twice); the energy trigger is off. At 0.002,
+    /// within the bound, at least one substep was refused, and it is the
+    /// uncached run to the bit (the record's rejections, the spawns, every
+    /// TBF's Gaussian): the child's refusals retake an interval at another
+    /// level, and no lookup past it returns the old path's evaluation
+    /// (#5564). The record counts the refusals on the path taken (a first
+    /// child's rebuild rolls back what the abandoned path refused), so it is
+    /// not the backend's total; the energy trigger is off. At 0.002,
     /// below the floor's step of about 0.0025, the run stops at the first
     /// interval with the floor's error, naming it: t = 0, a substep of 0.25.
     #[test]
@@ -2841,7 +2927,7 @@ mod tests {
             }),
             selection: None,
         };
-        let go = |bound: f64| {
+        let go = |bound: f64, keep: bool| {
             let mut s = Leash {
                 inner: Surrogate::new(cut, Signs::Seeded(5422)),
                 bound,
@@ -2850,23 +2936,36 @@ mod tests {
             };
             let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
             let b = alone(&mut s, g, 1, &[cut.mass()], 2, &settings).unwrap();
-            let o = run(&mut s, b, 2, &settings);
+            let o = run_kept(&mut s, b, 2, &settings, keep);
             (o, s.refusals, s.widest)
         };
-        let (o, refusals, widest) = go(0.012);
+        let (o, refusals, widest) = go(0.012, true);
         let o = o.unwrap();
         assert!(widest <= 0.012, "{widest}");
         assert!(refusals > 0);
-        assert_eq!(o.rejections.not_converged, refusals);
-        assert_eq!(o.rejections.total(), refusals);
+        assert!(o.rejections.not_converged > 0);
+        assert_eq!(o.rejections.total(), o.rejections.not_converged);
         assert!(o.spawns.iter().any(|s| s.back.steps > 0), "{:?}", o.spawns);
+        let (u, uncached, _) = go(0.012, false);
+        let u = u.unwrap();
+        assert_eq!(o.rejections, u.rejections);
+        assert_eq!(o.spawns, u.spawns);
+        let gaussians = |o: &Outcome<_>| -> Vec<Gaussian> {
+            o.basis
+                .tbfs()
+                .iter()
+                .map(|t| t.gaussian().clone())
+                .collect()
+        };
+        assert_eq!(gaussians(&o), gaussians(&u));
         println!(
-            "{refusals} refusals, the record's {:?}, widest call {widest:e}, {} spawns",
+            "the record's {:?}; the backend refused {refusals} calls cached, {uncached} \
+             uncached; widest call {widest:e}, {} spawns",
             o.rejections,
             o.spawns.len()
         );
 
-        let (o, _, _) = go(0.002);
+        let (o, _, _) = go(0.002, true);
         let e = o.unwrap_err();
         assert_eq!(
             e,
