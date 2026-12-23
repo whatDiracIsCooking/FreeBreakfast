@@ -49,7 +49,7 @@ own file, its test, its `notes/<module>.md` and its row here.
 | `thresholds` | `CcsdThresholds`: mp2's thresholds and the five of the pair classes and singles spaces, the defaults and `zero()` | every later test uses it (#5731) |
 | `goldens` | the canonical frozen-core DF-CCSD energies of mp2's six molecules, and `h2o`'s and `h2o_dimer`'s amplitudes | `tests/goldens.rs`: shapes against headers and the SCF goldens, the energy expression at the amplitudes (#5731) |
 | `linalg` | what mp2's `linalg` lacks: a Cholesky factor applied one side at a time, a product split over the rayon pool | `tests/linalg.rs`, each against its defining identity (#5731) |
-| `dense` | #5733 | |
+| `dense` | the oracle: T1-dressed DF-CCSD over dense arrays in any orthonormal orbitals, each named term a function (`notes/equations.md`) | `tests/dense.rs`: the goldens' energies in canonical and localized orbitals, the residual at PySCF's amplitudes, covariance (#5733) |
 | `transform_vv` | #5734 | |
 | `pairs` | #5735 | |
 | `pno_integrals` | #5736 | |

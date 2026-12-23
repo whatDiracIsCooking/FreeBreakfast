@@ -309,7 +309,7 @@ fn pair_residual(equations: &Equations, t: &[Vec<f64>], p: usize) -> Vec<f64> {
 /// `c ∝ B⁻¹ 1` for the Gram matrix `B_mn = ⟨R_m, R_n⟩`. A `B` that is not
 /// numerically positive definite loses its oldest vector until it is; one
 /// vector left is its update alone.
-fn extrapolate(history: &mut Vec<(Blocks, Blocks)>) -> Blocks {
+pub fn extrapolate(history: &mut Vec<(Blocks, Blocks)>) -> Blocks {
     while history.len() > 1 {
         let m = history.len();
         let mut gram = vec![0.0; m * m];
