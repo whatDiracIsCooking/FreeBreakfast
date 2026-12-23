@@ -51,7 +51,7 @@ own file, its test, its `notes/<module>.md` and its row here.
 | `linalg` | what mp2's `linalg` lacks: a Cholesky factor applied one side at a time, a product split over the rayon pool | `tests/linalg.rs`, each against its defining identity (#5731) |
 | `dense` | the oracle: T1-dressed DF-CCSD over dense arrays in any orthonormal orbitals, each named term a function (`notes/equations.md`) | `tests/dense.rs`: the goldens' energies in canonical and localized orbitals, the residual at PySCF's amplitudes, covariance (#5733) |
 | `transform_vv` | the sparse `(μ̃ ν̃\|K)` and `(i j\|K)`, packed per aux shell | `tests/transform_vv.rs`, against the dense transformation (#5734) |
-| `pairs` | #5735 | |
+| `pairs` | the crude and fine SC-LMP2 passes: strong, weak and dropped pairs, with the fine pass's state | `tests/pairs.rs`: dense pair energies at zero thresholds, the separated dimer, the classes a partition at random thresholds (#5735) |
 | `pno_integrals` | #5736 | |
 | `dress` | #5737 | |
 | `r2_fock` | #5738 | |
