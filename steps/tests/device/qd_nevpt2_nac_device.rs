@@ -7,7 +7,10 @@
 //! the whole coupling and of d^PT2 alone along its three directions and
 //! over all 24 Cartesian components, and `coupling/`'s of h_PQ and of the
 //! zeroth-order coupling d^NEV + d^CAS along its three directions; and
-//! `nac.json` read back. Every other case, the ring's PC and its
+//! `nac.json` read back; and pair (0, 1)'s `pieces = false`, one folded
+//! solve, against its `pieces = true`, three apart, there and over
+//! `examples/qd_nevpt2_dw_nac.toml`'s dynamically weighted water (PC,
+//! β = 3), whose transposed solve carries d^CAS + d^PT2's u. Every other case, the ring's PC and its
 //! `pieces = false` total, H₆, the weighted skew H₂CO, the options, the
 //! dynamically weighted pairs and their β → 0 limit, and the open-shell
 //! doublet, is `fb-mcscf`'s `nevpt2_coupling_device` over the same crate
@@ -30,6 +33,10 @@
 //!   gap's (`fb_mcscf::nac::tolerance`), both at most the tolerance.
 //! - **`nac.json` round-trips**: a run that loads it holds the same
 //!   doubles.
+//! - **The fold's total within 1e-8 relative of the pieces'** ("The bars"'
+//!   `pieces = false` row): one solve at the tighter tolerance against three
+//!   at theirs, each at most 1e-10 of its right-hand side; and the folded
+//!   residual at or under its own tolerance.
 //!
 //! The CASSCF is converged once, by the first pair's run, held to the
 //! reference's roots at 1e-7 hartree, and loaded by every other.
@@ -45,10 +52,13 @@ use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nac, Nevpt2, ScfStep, run};
+use fb_steps::{CasscfStep, Config, Nac, Nevpt2, Nevpt2ResponseStep, ScfStep, run};
 
 /// A compared value's least bar (the module's "The bars").
 const BAR: f64 = 1e-6;
+/// The folded total against the pieces', relative (the module's "The
+/// bars").
+const FOLD_BAR: f64 = 1e-8;
 /// The CASSCF roots against the reference's, hartree.
 const ENERGY_BAR: f64 = 1e-7;
 /// The case both oracles carry.
@@ -300,4 +310,109 @@ fn h8_ring_sc_coupling_is_the_brute_force_and_the_differences() {
         return;
     }
     every_pair(RING, "sc");
+}
+
+/// Pair (0, 1)'s `pieces = false`, h_PQ's Z-vector folded with d^CAS +
+/// d^PT2's, against `pieces = true`'s three solves apart within
+/// [`FOLD_BAR`] relative, the folded residual at or under its tolerance
+/// (`nevpt2_response.json`'s `coupling`); and that record without its
+/// `tolerances`, as one written before the fold, refused on load naming
+/// the file and the key.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h8_ring_sc_folded_coupling_is_the_pieces_total() {
+    let base = common::fresh_output("qd_nevpt2_nac_fold");
+    let [apart, folded] = [true, false].map(|pieces| {
+        let output = base.join(if pieces { "apart" } else { "folded" });
+        let label = format!("{RING} sc <0|d1> pieces = {pieces}");
+        let mut run = config(RING, &nac("sc", (0, 1), pieces), (None, &output));
+        run.options_mut::<Nevpt2ResponseStep>().write = Some(true);
+        coupling(&label, run)
+    });
+    let norm = apart.total.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let miss = (apart.total.iter().zip(&folded.total))
+        .map(|(a, f)| (a - f).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    println!("the folded total off the pieces' by {miss:.3e} of {norm:.3e}");
+    assert!(
+        miss <= FOLD_BAR * norm,
+        "|Δd| = {miss:e} past {FOLD_BAR:e} of {norm:e}"
+    );
+
+    let path = base.join("folded/nevpt2_response.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let k = &record["coupling"];
+    let (residuals, tolerances) = (doubles(&k["residuals"]), doubles(&k["tolerances"]));
+    println!("the folded solve: residuals {residuals:?}, tolerances {tolerances:?}");
+    assert!(
+        residuals[0] <= tolerances[0],
+        "the folded residual {:e} past its tolerance {:e}",
+        residuals[0],
+        tolerances[0]
+    );
+    assert_eq!(
+        &tolerances[1..],
+        [0.0, 0.0],
+        "the pieces' solves under the fold"
+    );
+
+    record["coupling"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tolerances");
+    std::fs::write(&path, record.to_string()).unwrap();
+    let text = nac("sc", (0, 1), false);
+    let mut before = config(
+        RING,
+        &text,
+        (Some(&base.join("folded")), &base.join("before")),
+    );
+    before.options_mut::<Nevpt2ResponseStep>().load = true;
+    let refused = run(before, Backing::Real)
+        .err()
+        .expect("a record before the fold");
+    println!("refused: {refused}");
+    let said = refused.to_string();
+    assert!(
+        said.contains("nevpt2_response.json") && said.contains("tolerances"),
+        "{said}"
+    );
+}
+
+/// The fold at dynamic weights: `examples/qd_nevpt2_dw_nac.toml`'s pair
+/// (0, 1), PC at β = 3, `pieces = false` against the example's `pieces =
+/// true` within [`FOLD_BAR`] relative, the SCF and the CASSCF of the
+/// latter's run loaded by the former, so both are at one CI phase.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn dw_water_pc_folded_coupling_is_the_pieces_total() {
+    let base = common::fresh_output("qd_nevpt2_nac_fold_dw");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let text = std::fs::read_to_string(examples.join("qd_nevpt2_dw_nac.toml")).unwrap();
+    let configs = [true, false].map(|pieces| {
+        let mut config = Config::parse(&text, &examples).unwrap();
+        config.options_mut::<Nac<Nevpt2>>().pieces = pieces;
+        config.output = Some(base.join(if pieces { "apart" } else { "folded" }));
+        config
+    });
+    let [mut apart, mut folded] = configs;
+    apart.options_mut::<ScfStep>().write = Some(true);
+    apart.options_mut::<CasscfStep>().write = Some(true);
+    folded.input = Some(base.join("apart"));
+    folded.options_mut::<ScfStep>().load = true;
+    folded.options_mut::<CasscfStep>().load = true;
+    let apart = coupling("dw water <0|d1> pieces = true", apart);
+    let folded = coupling("dw water <0|d1> pieces = false", folded);
+    let norm = apart.total.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let miss = (apart.total.iter().zip(&folded.total))
+        .map(|(a, f)| (a - f).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    println!("dw water: the folded total off the pieces' by {miss:.3e} of {norm:.3e}");
+    assert!(
+        miss <= FOLD_BAR * norm,
+        "|Δd| = {miss:e} past {FOLD_BAR:e} of {norm:e}"
+    );
 }

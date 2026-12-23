@@ -2,8 +2,8 @@
 //! and of its files (`docs/nevpt2_gradient.md`, "The coupling"), beside
 //! the solve's module, `nac`: `nevpt2_response.json`'s `coupling` part
 //! (the pair, `pieces`, R, h_PQ's mix, ζ's pair matrix and Θ, d^CAS's and
-//! d^PT2's Θ, P and u, the gaps, `max_zeta`, the three solves' residuals
-//! and products, and h_PQ's Φ, z^c's largest, smallest inactive gap and
+//! d^PT2's Θ, P and u, the gaps, `max_zeta`, the solves' residuals,
+//! products and tolerances, and h_PQ's Φ, z^c's largest, smallest inactive gap and
 //! gate); h_PQ's Z (`nevpt2_hpq_z_orbital.npy`), z
 //! (`nevpt2_hpq_z_ci.npy`), z^c (`nevpt2_hpq_inactive.npy`) and extra
 //! adjoint h̄, Λ and X (`nevpt2_hpq_adjoint_h.npy`,
@@ -24,9 +24,10 @@ use crate::registry::Entry;
 
 /// A coupling's part of the answer, its own beside the QD state's: h_PQ's
 /// Lagrangian ([`HPq`]), and d^CAS's and d^PT2's; with `[nac] pieces =
-/// false` h_PQ's is the summed functional's, h_PQ's plus (E_Q − E_P) times
-/// d^CAS's and d^PT2's, and d^CAS's place here holds the one combination
-/// of their sum, d^PT2's zeros.
+/// false` h_PQ's is the summed functional's, its one folded solve over
+/// h_PQ's right-hand side plus (E_Q − E_P) times d^CAS + d^PT2's, and the
+/// pieces' multipliers, Θ and u here are zeros, d^CAS's place holding the
+/// sum's P and basis motion.
 pub(crate) struct Coupling {
     /// (P, Q), bra and ket.
     pub(crate) states: (usize, usize),
@@ -93,11 +94,13 @@ pub(crate) struct CouplingReport {
     pub(crate) root_gap: f64,
     /// h_PQ's largest |ζ_sr|.
     pub(crate) max_zeta: f64,
-    /// h_PQ's, d^CAS's and d^PT2's unreduced residuals and products; with
-    /// `[nac] pieces = false` d^CAS's are their summed solve's, d^PT2's
-    /// zero.
+    /// h_PQ's, d^CAS's and d^PT2's unreduced residuals, products and
+    /// tolerances; with `[nac] pieces = false` h_PQ's are the one folded
+    /// solve's, the others zero. A record without `tolerances` is one
+    /// written before the fold, and a load refuses it.
     pub(crate) residuals: [f64; 3],
     pub(crate) products: [usize; 3],
+    pub(crate) tolerances: [f64; 3],
     /// h_PQ's Φ = ⟨z^c, f⟩, its largest |z^c_pq|, the smallest inactive
     /// |ε_p − ε_q| and its gate's six blocks: beside a state's solve the
     /// record's top level holds the state's, and these h_PQ's.
@@ -213,7 +216,7 @@ pub(super) fn line(k: &Coupling) -> String {
         if k.pieces {
             "h_PQ's, d^CAS's and d^PT2's Z-vectors, apart,"
         } else {
-            "h_PQ's and d^CAS + d^PT2's Z-vectors, summed,"
+            "h_PQ's Z-vector folded with d^CAS + d^PT2's,"
         },
         r.residuals.iter().fold(0.0_f64, |m, x| m.max(*x)),
         r.products.iter().sum::<usize>(),
