@@ -3,8 +3,9 @@
 //! first-order blocks, ξ^x and the solve of every coordinate, against the
 //! references' dense t^x (`data/ccsd_hessian_reference.py`,
 //! `ccsd_hessian_<case>_first_order_amplitudes.npy`), and the amplitudes'
-//! part `Kᵃ + Kᵃᵀ` against the dense script's (`data/ccsd_hessian_dense.py`,
-//! `data/ccsd_hessian_terms.json`, `amplitudes`).
+//! part `Kᵃ + Kᵃᵀ + Q` and its quadratic term Q against the dense script's
+//! (`data/ccsd_hessian_dense.py`, `data/ccsd_hessian_terms.json`,
+//! `amplitudes` and `quadratic`, the part their sum).
 //!
 //! The chain is planned by hand to the step, `[ccsd]` with `[hessian]`
 //! planning no sum yet. It runs from the geometry, the dense script's
@@ -33,11 +34,21 @@
 //!   and the Z-vector's updates of 1e-10 over gaps of order one move an
 //!   element of order one by about that, under the bar's 3e-10; the
 //!   CPHF's 1e-10 by 3.1e-3 of it. The orbitals' signs do not enter.
+//! - **Q's asymmetry, 1e-10 of its largest element**, check (c) at the
+//!   dense script's point: L_tt is symmetric at any t and λ, so `Q_xy`
+//!   and `Q_yx` are the same sums in other orders, rounding.
+//! - **Q against the dense script's, 1e-8 of its largest element**: first
+//!   order in t^x's error, `δt·ζ^y`, the solve's update of 1e-9 over
+//!   denominators of order 0.1 Eh against ζ of order one
+//!   (`docs/ccsd_hessian.md`, "The bars").
 //! - **One atom a batch against every atom in one, 1e-8 in the largest
 //!   element of t^x and of the part**: the solves stop independently,
 //!   each within its update of 1e-9 times A's condition, the part first
 //!   order in each, and the sigma's and the densities' phases are cut
 //!   narrower.
+//! - **A load of the step's files against the run that wrote them, 0**:
+//!   the part, Q and the stacks are the bytes it wrote, read back with no
+//!   arithmetic between.
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
@@ -65,6 +76,10 @@ const REFERENCE_BAR: f64 = 1e-7;
 const BATCH_BAR: f64 = 1e-8;
 /// The part against the dense script's, of its largest element.
 const PART_BAR: f64 = 1e-9;
+/// Q's asymmetry, of its largest element.
+const ASYMMETRY_BAR: f64 = 1e-10;
+/// Q against the dense script's, of its largest element.
+const QUADRATIC_BAR: f64 = 1e-8;
 /// The part's move an element per unit norm of t^x's residual on every
 /// coordinate (`docs/ccsd_hessian.md`, "The bars").
 const RESIDUAL_COEFFICIENT: f64 = 3.9e-3;
@@ -116,26 +131,46 @@ fn budgeted(config: Config, backing: Backing) -> fb_core::error_handling::Result
     Ok(plan)
 }
 
-/// [`budgeted`] on the card, run, timed.
+/// [`budgeted`] on the card, its output directory made as `run` makes it
+/// once the budget is made, run, timed.
 fn ran(config: Config) -> Plan<MainBus> {
     let start = std::time::Instant::now();
     let executor = Executor::new(config.resources.host_task_threads);
+    let output = config.output.clone();
     let plan = budgeted(config, Backing::Real).expect("the chain plans and budgets");
+    if let Some(dir) = output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
     plan.execute(&executor).expect("the chain runs");
     println!("the chain in {:.1?}", start.elapsed());
     plan
 }
 
-/// The dense script's amplitudes' part of the case `name`, row-major.
-fn part(name: &str) -> Vec<f64> {
+/// The dense script's term `key` of the case `name`, row-major.
+fn term(name: &str, key: &str) -> Vec<f64> {
     let text = std::fs::read_to_string(common::data("ccsd_hessian_terms.json")).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     let case = (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
         .unwrap_or_else(|| panic!("no case {name}"));
-    (case["amplitudes"].as_array().unwrap().iter())
+    (case[key].as_array().unwrap().iter())
         .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
         .collect()
+}
+
+/// The largest `|m_xy − m_yx|` of the square `m`, row-major.
+fn asymmetry(m: &[f64]) -> f64 {
+    let n = m.len().isqrt();
+    (0..n)
+        .flat_map(|x| (0..x).map(move |y| (x, y)))
+        .fold(0.0, |most, (x, y)| {
+            most.max((m[x * n + y] - m[y * n + x]).abs())
+        })
+}
+
+/// Whether `a` and `b` hold the same bits.
+fn bitwise(a: &[f64], b: &[f64]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
 /// The bound on a coordinate's t^x residual norm in `plan` at the solve's
@@ -215,7 +250,9 @@ fn miss(got: &[f64], want: &[f64], (o, v): (usize, usize)) -> f64 {
 /// t^x of every coordinate and the amplitudes' part, every electron and
 /// oxygen's 1s frozen, within [`REFERENCE_BAR`] of the references' and
 /// [`PART_BAR`] of the dense script's largest element plus
-/// [`RESIDUAL_COEFFICIENT`] times t^x's residual ([`residual`]).
+/// [`RESIDUAL_COEFFICIENT`] times t^x's residual ([`residual`]); Q
+/// symmetric within [`ASYMMETRY_BAR`] of its largest element and within
+/// [`QUADRATIC_BAR`] of the dense script's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
@@ -226,8 +263,15 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
         let out = plan.output(CcsdHessianAmplitudesStep);
         let (iterations, update) = out.convergence();
         let found = miss(out.t_x(), &want, (o, v));
-        let dense = part(name);
+        let dense_q = term(name, "quadratic");
+        let dense: Vec<f64> = (term(name, "amplitudes").iter().zip(&dense_q))
+            .map(|(a, q)| a + q)
+            .collect();
         let rows = out.rows();
+        let q = out.quadratic();
+        assert!(q.iter().all(|x| x.is_finite()), "{name}: every Q written");
+        let (skew, q_off) = (asymmetry(q), common::max_abs_difference(q, &dense_q));
+        let q_largest = common::max_abs(&dense_q);
         assert!(
             rows.iter().all(|x| x.is_finite()),
             "{name}: every row written"
@@ -243,7 +287,20 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
             common::max_abs(&dense),
             out.atoms()
         );
+        println!(
+            "{name}: Q's asymmetry {skew:.2e} of its largest {:.2e}; Q off the dense script's by \
+             {q_off:.2e} (its largest {q_largest:.2e})",
+            common::max_abs(q)
+        );
         misses.push((name, found, off, bar));
+        assert!(
+            skew <= ASYMMETRY_BAR * common::max_abs(q),
+            "{name}: Q's asymmetry {skew:e}"
+        );
+        assert!(
+            q_off <= QUADRATIC_BAR * q_largest,
+            "{name}: Q off by {q_off:e}"
+        );
     }
     for (name, found, off, bar) in misses {
         assert!(found <= REFERENCE_BAR, "{name}: t^x off by {found:e}");
@@ -253,16 +310,23 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
 
 /// One atom a batch, at the least `[ccsd] mem_per_gpu` a dry budget of
 /// the chain takes, in steps of 256 KiB, within [`BATCH_BAR`] of every
-/// atom in one batch in t^x and in the part.
+/// atom in one batch in t^x and in the part; and that batch's files
+/// loaded giving its part, Q and stacks bitwise.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn ccsd_hessian_amplitudes_one_atom_a_batch_matches_one_batch() {
+fn ccsd_hessian_amplitudes_one_atom_a_batch_and_a_load_match_one_batch() {
     let narrowest = |limit: u64| water(0, &format!("mem_per_gpu = {limit}\n"));
     let limit = (1..)
         .map(|k: u64| k << 18)
         .find(|&limit| budgeted(narrowest(limit), Backing::Dry).is_ok())
         .unwrap();
-    let plain = ran(water(0, ""));
+    let dir = common::fresh_output("ccsd_hessian_amplitudes_ran");
+    let mut config = water(0, "");
+    config
+        .set_table("ccsd_hessian_amplitudes", "write = true\n")
+        .unwrap();
+    config.output = Some(dir.clone());
+    let plain = ran(config);
     let whole = plain.output(CcsdHessianAmplitudesStep);
     assert_eq!(whole.atoms(), 3, "the default grant holds every atom");
     let narrow = ran(narrowest(limit));
@@ -280,6 +344,24 @@ fn ccsd_hessian_amplitudes_one_atom_a_batch_matches_one_batch() {
     );
     assert!(found <= BATCH_BAR, "{found:e}");
     assert!(rows <= BATCH_BAR, "the part: {rows:e}");
+
+    let mut config = water(0, "");
+    config
+        .set_table("ccsd_hessian_amplitudes", "load = true\n")
+        .unwrap();
+    config.input = Some(dir);
+    let loaded = ran(config);
+    let read = loaded.output(CcsdHessianAmplitudesStep);
+    for (what, got, want) in [
+        ("the part", read.rows(), whole.rows()),
+        ("Q", read.quadratic(), whole.quadratic()),
+        ("Y^(x)", read.stacks()[0], whole.stacks()[0]),
+        ("K^x", read.stacks()[1], whole.stacks()[1]),
+    ] {
+        assert!(bitwise(got, want), "the loaded {what}");
+    }
+    assert_eq!(read.convergence(), whole.convergence(), "the loaded record");
+    println!("the loaded part, Q and stacks bitwise");
 }
 
 /// t^x and the step's host buffers, near 9 MB on the skew water with a
@@ -307,15 +389,14 @@ fn ccsd_hessian_amplitudes_past_the_host_cap_are_refused() {
 }
 
 /// `[ccsd_hessian_amplitudes]`' refusals at setup, `InvalidConfig` naming
-/// the key: a tolerance that is not a positive finite number, a
-/// `max_iterations` of 0, and a load, t^x being in no file.
+/// the key: a tolerance that is not a positive finite number and a
+/// `max_iterations` of 0.
 #[test]
 fn ccsd_hessian_amplitudes_table_refuses_its_out_of_range_keys() {
     for (table, key) in [
         ("tolerance = 0.0\n", "tolerance = 0"),
         ("tolerance = -1e-9\n", "tolerance = -0.000000001"),
         ("max_iterations = 0\n", "max_iterations = 0"),
-        ("load = true\n", "load = true"),
     ] {
         let mut config = water(0, "");
         config.set_table("ccsd_hessian_amplitudes", table).unwrap();

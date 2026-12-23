@@ -15,9 +15,8 @@ use crate::steps::ccsd::options::CcsdTable;
 /// every key at its default when absent (`docs/ccsd_hessian.md`,
 /// "Config"). Its grant is `[ccsd] mem_per_gpu` and its ring `[ccsd]
 /// diis_space`. Setup refuses, `InvalidConfig` naming the key: a
-/// tolerance that is not a positive finite number, a `max_iterations` of
-/// 0, and `load = true`, t^x being in no file and the step's rows not yet
-/// formed. An unknown key is refused as parsing refuses one, naming it and
+/// tolerance that is not a positive finite number and a `max_iterations`
+/// of 0. An unknown key is refused as parsing refuses one, naming it and
 /// its line.
 ///
 /// ```
@@ -41,7 +40,8 @@ pub struct CcsdHessianAmplitudesTable {
     /// coordinate and the last update's largest element. Default 100,
     /// `[ccsd] max_iterations`' default.
     pub max_iterations: usize,
-    /// Refused while t^x is in no file. Default false.
+    /// Whether the step reads its files from `input` rather than runs: the
+    /// part, Q and the stacks, t^x being in none. Default false.
     pub load: bool,
     /// Whether the step writes its record at its end; absent, the step's
     /// default, false ([`Config::writes`]).
@@ -84,12 +84,6 @@ impl Table for CcsdHessianAmplitudesTable {
             return Err(Error::config(format!(
                 "{at}: [ccsd_hessian_amplitudes] max_iterations = 0: a solve takes a turn at \
                  least"
-            )));
-        }
-        if self.load {
-            return Err(Error::config(format!(
-                "{at}: [ccsd_hessian_amplitudes] load = true: t^x is in no file, and the step \
-                 has no rows to resume past it"
             )));
         }
         Ok(())
