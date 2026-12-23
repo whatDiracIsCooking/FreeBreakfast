@@ -1,10 +1,13 @@
 //! `fb_mcscf::df_cubic::k3_averaged` (tier 4, `docs/casscf_cubic.md`,
 //! "A state average's root", "The bars") against the CASSCF cubic's
-//! harness (`casscf_cubic.json`) at its `h2o_631g_sa2_unequal` point:
+//! harness (`casscf_cubic.json`) at three of its points, each
 //! `casscf_hessian.json`'s stretched water, 6-31G / cc-pVDZ-JKFIT CAS(4,4)
-//! over 3 core orbitals, two roots at weights (0.7, 0.3), root 1, its
-//! orbitals (rows into the tree's AO order, `pyscf_rows`), roots and
-//! multipliers z loaded, never solved.
+//! over 3 core orbitals: `h2o_631g_sa2_unequal`, two roots at weights
+//! (0.7, 0.3), root 1; `h2o_631g_sa2`, the equal pair (0.5, 0.5), root 1,
+//! no pair rotating; `h2o_631g_sa3_mixed`, (0.4, 0.4, 0.2), root 0, an
+//! equal-weight block beside a rotating root. Each with its orbitals (rows
+//! into the tree's AO order, `pyscf_rows`), roots and multipliers z
+//! loaded, never solved.
 //!
 //! One plan of five steps on GPU 0. The first builds the manager's B; the
 //! second forms z's share as the step hands it over, `k3_average`: root
@@ -83,8 +86,6 @@ use fb_mcscf::{exy, gradient};
 use crate::common;
 use common::pyscf_rows;
 
-/// The harness's case.
-const CASE: &str = "h2o_631g_sa2_unequal";
 /// The JKFIT set's metric conditioning a fitted term's rounding carries.
 const KAPPA: f64 = 2e6;
 /// The ring of the manager's passes.
@@ -746,8 +747,9 @@ impl Step<Run> for InputsS {
             weights: &one_hot,
         };
 
-        // F[I^(x)] at root I, a walk: the K3Inputs' stack.
-        let n_theta = rotating_pairs(&s.weights).filter(|&p| p).count();
+        // F[I^(x)] at root I, a walk at the one-hot point: the K3Inputs'
+        // stack, its Θ rows the pairs rotating at those weights.
+        let n_theta = rotating_pairs(&one_hot).filter(|&p| p).count();
         let r = s.weights.len();
         let per = [mm, count, s.dim() * r, n_theta, r * r];
         let [mut fock_x, mut orb, mut ci, mut theta, mut ham] = per.map(|p| vec![f64::NAN; n3 * p]);
@@ -1307,10 +1309,10 @@ fn pack(
 }
 
 /// The harness's case at its point, budgeted and run.
-fn run() -> (Plan<Run>, serde_json::Value) {
+fn run(case: &str) -> (Plan<Run>, serde_json::Value) {
     let cubic = json("casscf_cubic.json");
     let harness = (cubic["cases"].as_array().expect("cases").iter())
-        .find(|c| c["name"] == CASE)
+        .find(|c| c["name"] == case)
         .expect("the case")
         .clone();
     let hessian = json("casscf_hessian.json");
@@ -1353,7 +1355,12 @@ fn run() -> (Plan<Run>, serde_json::Value) {
     }
     let weights = floats(&harness["weights"]);
     let dim = size("na") * size("nb");
-    let vector = |key: &str| read(harness["vectors"][key].as_str().expect("a vector's file"));
+    // An equal pair has no Θ, and no file for it.
+    let vector = |key: &str| {
+        (harness["vectors"][key].as_str())
+            .map(read)
+            .unwrap_or_default()
+    };
     let z = pack(
         (&vector("z_orb"), &vector("z_ci"), &vector("z_theta")),
         orbitals,
@@ -1446,11 +1453,31 @@ fn against(harness: &serde_json::Value, key: &str, got: &[f64]) -> (f64, f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k3_averaged_and_its_pieces_are_the_harness_at_the_state_average() {
+    check("h2o_631g_sa2_unequal");
+}
+
+/// As at the state average, at the equal pair: no Θ in z, z_o alone.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn k3_averaged_and_its_pieces_are_the_harness_at_an_equal_pair() {
+    check("h2o_631g_sa2");
+}
+
+/// As at the state average, at an equal-weight block beside a rotating
+/// root: Θ only for the pairs `rotating_pairs` keeps.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn k3_averaged_and_its_pieces_are_the_harness_at_an_equal_block() {
+    check("h2o_631g_sa3_mixed");
+}
+
+/// `case`'s checks (module docs).
+fn check(case: &str) {
     let start = Instant::now();
-    let (plan, harness) = run();
+    let (plan, harness) = run(case);
     let (k3, composed) = (plan.output(K3S), plan.output(PiecesS));
     println!(
-        "{CASE}: the plan {:.2} s, k3_averaged {:.2} s",
+        "{case}: the plan {:.2} s, k3_averaged {:.2} s",
         start.elapsed().as_secs_f64(),
         k3.seconds
     );
