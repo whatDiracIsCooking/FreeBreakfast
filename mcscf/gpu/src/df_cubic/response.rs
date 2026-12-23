@@ -459,7 +459,15 @@ fn body(
         z,
     };
     k1(manager, dims, held, (&mut *k10, sets), &operators, e1)?;
-    k0(manager, dims, held, (&mut *k10, sets), &operators, e0)?;
+    k0(
+        manager,
+        dims,
+        held,
+        (&mut *k10, sets),
+        &operators,
+        0..n3,
+        e0,
+    )?;
     // Eq. elim at an equal-weight block holding root I.
     let Some(p) = pad.as_mut() else {
         return Ok(());

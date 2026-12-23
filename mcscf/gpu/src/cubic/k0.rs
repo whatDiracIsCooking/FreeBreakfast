@@ -15,12 +15,16 @@
 //! Θ at each pair the average's layout leaves out, the two roots of weight
 //! 0 being an equal pair.
 //!
-//! **What it costs**: one operator a slot column, each its
+//! Each fills the entries whose three indices are all in a set of the
+//! columns, the whole `n³` at every column's.
+//!
+//! **What it costs**: one operator a slot column of the set, each its
 //! [`EriManager::transform`] of C by C and the point's sigmas. The triple
-//! is symmetric, so it builds at λ^x and applies to λ^y, y ≥ x, only:
-//! `n (n + 1) / 2` columns of [`ThirdDerivative::apply`] over its n
-//! builds. The slotted applies all n λ a build, n² columns, and adds each
-//! slot's `n × n` matrix at its three splits ([`crate::cubic::k2::split`]).
+//! is symmetric, so it builds at λ^x and applies to λ^y, y ≥ x, only: at
+//! every column, `n (n + 1) / 2` columns of [`ThirdDerivative::apply`]
+//! over its n builds. The slotted applies all n λ a build, n² columns at
+//! every column, and adds each slot's `n × n` matrix at its three splits
+//! ([`crate::cubic::k2::split`]).
 //! Its scratch is the operator's and, on gpu0, a block of n covectors, the
 //! `n × n` of dots and its host end.
 
@@ -35,7 +39,6 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
-use crate::cubic::k2::split;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::{self, Rotations, ThirdDerivative};
 use crate::{OP_N, OP_T, home};
@@ -135,9 +138,10 @@ impl Spans {
 
 impl Tenants<'_> {
     /// 𝒯(λ^x, λ^y, λ^z) added into `into`, `n³` at `(x n + y) n + z`, at
-    /// the orbitals `c` and the roots `roots` at `weights`, as
-    /// [`ThirdDerivative::with_rotations`] takes them; `lambda` the n
-    /// columns on gpu0, side by side.
+    /// the entries whose indices are all in `coordinates` and the others
+    /// left as they are, at the orbitals `c` and the roots `roots` at
+    /// `weights`, as [`ThirdDerivative::with_rotations`] takes them;
+    /// `lambda` the n columns on gpu0, side by side.
     ///
     /// # Errors
     /// The operator's, a gemm's or a read's failure.
@@ -150,9 +154,13 @@ impl Tenants<'_> {
         "the columns are the layout's, n of them"
     )]
     #[debug_requires(eq!(into.len(), self.n.pow(3)), "into is n³")]
+    #[debug_requires(
+        coordinates.clone().is_sorted_by(|a, b| a < b) && coordinates.clone().all(|x| x < self.n),
+        "the coordinates are increasing columns"
+    )]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the operator's point, the columns and the tensor"
+        reason = "the operator's point, the columns, their set and the tensor"
     )]
     #[track_caller]
     pub fn triple(
@@ -164,10 +172,12 @@ impl Tenants<'_> {
         (alpha, beta): (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
         (roots, weights, rotations): (Part<'_, f64>, &[f64], Rotations),
         lambda: Part<'_, f64>,
+        coordinates: impl Iterator<Item = usize> + Clone,
         into: &mut [f64],
     ) -> Status {
         let n = self.n;
         let at = |x: usize, y: usize, z: usize| (x * n + y) * n + z;
+        let set = coordinates.clone();
         self.pencils(
             manager,
             (dims, basis),
@@ -175,12 +185,12 @@ impl Tenants<'_> {
             (c, h),
             (alpha, beta),
             (roots, weights, rotations),
-            (lambda, lambda),
+            ((lambda, coordinates), lambda),
             true,
             |x, dots| {
                 // dots[w + n (y − x)] = 𝒯(λ^x, λ^y, λ^w), y ≥ x, at w ≥ y.
-                for y in x..n {
-                    for w in y..n {
+                for y in set.clone().filter(|&y| y >= x) {
+                    for w in set.clone().filter(|&w| w >= y) {
                         let t = dots[w + n * (y - x)];
                         let mut orderings = [
                             at(x, y, w),
@@ -205,7 +215,8 @@ impl Tenants<'_> {
     }
 
     /// Σ_(xy|z) 𝒯(s^z, λ^x, λ^y) added into `into`, `n³` at
-    /// `(x n + y) n + z`: [`Self::triple`]'s, the z slot at each of the n
+    /// `(x n + y) n + z`, at the entries whose indices are all in
+    /// `coordinates`: [`Self::triple`]'s, the z slot at each of the set's
     /// columns of `slot` in turn.
     ///
     /// # Errors
@@ -220,9 +231,13 @@ impl Tenants<'_> {
         "the columns are the layout's, n of each"
     )]
     #[debug_requires(eq!(into.len(), self.n.pow(3)), "into is n³")]
+    #[debug_requires(
+        coordinates.clone().is_sorted_by(|a, b| a < b) && coordinates.clone().all(|x| x < self.n),
+        "the coordinates are increasing columns"
+    )]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the operator's point, the columns and the tensor"
+        reason = "the operator's point, the columns, their set and the tensor"
     )]
     #[track_caller]
     pub fn slotted(
@@ -234,9 +249,14 @@ impl Tenants<'_> {
         (alpha, beta): (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
         (roots, weights, rotations): (Part<'_, f64>, &[f64], Rotations),
         (slot, lambda): (Part<'_, f64>, Part<'_, f64>),
+        coordinates: impl Iterator<Item = usize> + Clone,
         into: &mut [f64],
     ) -> Status {
-        // dots[x + n y] = 𝒯(s^z, λ^y, λ^x), symmetric in (x, y).
+        let n = self.n;
+        let at = |x: usize, y: usize, w: usize| (x * n + y) * n + w;
+        let set = coordinates.clone();
+        // dots[x + n y] = 𝒯(s^z, λ^y, λ^x), symmetric in (x, y), at
+        // `cubic::k2::split`'s three splits.
         self.pencils(
             manager,
             (dims, basis),
@@ -244,19 +264,33 @@ impl Tenants<'_> {
             (c, h),
             (alpha, beta),
             (roots, weights, rotations),
-            (slot, lambda),
+            ((slot, coordinates), lambda),
             false,
-            |z, dots| split(z, dots, into),
+            |z, dots| {
+                for x in set.clone() {
+                    for y in set.clone() {
+                        let e = dots[x * n + y];
+                        into[at(z, x, y)] += e;
+                        into[at(x, z, y)] += e;
+                        into[at(x, y, z)] += e;
+                    }
+                }
+            },
         )
     }
 
-    /// For each column k of `slot`, `Λᵀ T(·, Λ_(first..), s_k)` handed to
-    /// `take` with k, `n × (n − first)`, `first` k when `upper` and 0
-    /// otherwise: n slot columns for [`Self::slotted`] and
-    /// [`Self::triple`], one for `cubic::rotation`'s ℍ^xy_Is.
+    /// For each column k of `slot` that `columns` names, in turn,
+    /// `Λᵀ T(·, Λ_(first..), s_k)` handed to `take` with k,
+    /// `n × (n − first)`, `first` k when `upper` and 0 otherwise: a set of
+    /// the n slot columns for [`Self::slotted`] and [`Self::triple`], the
+    /// one for `cubic::rotation`'s ℍ^xy_Is.
     #[debug_requires(
         eq!(slot.len() % self.size, 0) && le!(slot.len(), self.n * self.size),
         "the slot is whole columns, at most n"
+    )]
+    #[debug_requires(
+        columns.clone().all(|k| k < slot.len() / self.size),
+        "the columns are the slot's"
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -271,7 +305,10 @@ impl Tenants<'_> {
         (c, h): (Part<'_, f64>, Part<'_, f64>),
         (alpha, beta): (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
         (roots, weights, rotations): (Part<'_, f64>, &[f64], Rotations),
-        (slot, lambda): (Part<'_, f64>, Part<'_, f64>),
+        ((slot, columns), lambda): (
+            (Part<'_, f64>, impl Iterator<Item = usize> + Clone),
+            Part<'_, f64>,
+        ),
         upper: bool,
         mut take: impl FnMut(usize, &[f64]),
     ) -> Status {
@@ -286,7 +323,7 @@ impl Tenants<'_> {
         // Within the operator's and `Spans::new`'s contracts' i32.
         let (ni, si) = (n as i32, size as i32);
         let mut io = home(h_dots, "dots'");
-        for k in 0..slot.len() / size {
+        for k in columns {
             let first = if upper { k } else { 0 };
             let count = n - first;
             let mut op = ThirdDerivative::with_rotations(

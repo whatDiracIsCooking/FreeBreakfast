@@ -644,6 +644,7 @@ pub fn second(
         sets,
         (point.roots, weights, Rotations::Every),
         (part(&*theta, 0, n3 * size), part(&*lambda_d, 0, n3 * size)),
+        0..n3,
         into,
     )
 }
@@ -824,7 +825,10 @@ pub fn coupling(
             (point.c, point.h),
             sets,
             (point.roots, point.weights, Rotations::Every),
-            (part(&*theta, 0, size), part(&*lambda_d, 0, n3 * size)),
+            (
+                (part(&*theta, 0, size), 0..1),
+                part(&*lambda_d, 0, n3 * size),
+            ),
             false,
             |_, dots| exy.iter_mut().zip(dots).for_each(|(e, t)| *e += t),
         )?;

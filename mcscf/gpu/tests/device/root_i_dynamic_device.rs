@@ -13,12 +13,12 @@
 //! (`tools/emit/casscf_cubic_prototype.py`), each entry within twice the
 //! two arrays' error bars plus the harness's `residual_term` plus the
 //! fit's rounding ε κ(M) max|term|, κ(M) = 2e6 for the JKFIT metric. An
-//! entry sums k = 2's three splits, so k = 2 over a set of coordinates
-//! gives every entry whose three indices are in the set.
+//! entry sums k = 2's three splits, so k = 2 and k = 0 over a set of
+//! coordinates give every entry whose three indices are in the set.
 //!
-//! The gate runs β = 10 with k = 2 over coordinates 2 and 4, the carbon's
-//! z and the oxygen's y, and checks the `2³` entries over them; k = 0 is
-//! the whole tensor whatever the run. The whole tensors at β = 3 and 10
+//! The gate runs β = 10 with k = 2 and k = 0 over coordinates 2 and 4,
+//! the carbon's z and the oxygen's y, and checks the `2³` entries over
+//! them. The whole tensors at β = 3 and 10
 //! are slow, the nightly's (`docs/testing.md`, "Slow cases").
 
 #![allow(
