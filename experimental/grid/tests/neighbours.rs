@@ -264,7 +264,7 @@ fn original_scheme_lists_every_nucleus() {
 /// run by `--ignored`, until a geometry wider than the reach, or a list
 /// that screens such products, is the issue's.
 #[test]
-#[ignore = "the bar fails on this lattice: n_max is N at 12, 24 and 36 atoms (doc)"]
+#[ignore = "fails on this lattice, n_max is N at 12, 24 and 36 atoms: #5491 decides"]
 fn lists_are_bounded_by_the_density() {
     let mut n_max = Vec::new();
     for shape in [[3, 2, 2], [4, 3, 2], [4, 3, 3]] {
