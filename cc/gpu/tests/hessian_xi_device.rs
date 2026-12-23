@@ -55,6 +55,7 @@ use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, Span};
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, GpuStreams, Held, Locks, Placement, Slot, Step, StepStreams, View,
@@ -423,9 +424,14 @@ fn assert_symmetric(columns: &[f64], cut: &Cut) {
 /// Each row's ξ on two logical GPUs against Ω's central difference
 /// within 1e-11 of ξ's largest element, and against the harness's ξ
 /// within 1e-6 of it; ξ2 exactly symmetric (the module doc).
+/// Slow (`docs/testing.md`, "Slow cases"): a central difference of Ω over the harness points; `xi_is_omegas_central_difference_in_its_integrals` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn xi_is_omegas_central_difference_and_the_harness_tangent() {
+    if fast_tests() {
+        return;
+    }
     let mut misses = Vec::new();
     for (row, name) in [
         ("ccsd_h2o_ccpvdz", "h2o_ccpvdz"),

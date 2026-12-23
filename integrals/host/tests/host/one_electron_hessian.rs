@@ -245,7 +245,7 @@ fn the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz() {
 
 /// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
 /// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-fn fast_tests() -> bool {
+pub(crate) fn fast_tests() -> bool {
     std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 

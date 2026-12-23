@@ -530,14 +530,26 @@ fn the_uniform_product_is_symmetric_and_the_second_difference() {
     symmetric_and_the_second_difference(CASE, (FLOOR, 0.0), STEP);
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): a product's second difference;
+/// `the_uniform_product_is_symmetric_and_the_second_difference` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_the_cation_the_uniform_product_is_symmetric_and_the_second_difference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     symmetric_and_the_second_difference(CATION, (FLOOR, 0.0), STEP);
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): a product's second difference;
+/// `the_uniform_product_is_symmetric_and_the_second_difference` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_product_moving_the_rdms_is_symmetric_and_the_second_difference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     symmetric_and_the_second_difference(CASE, (RAISED, 1.0), RAISED_STEP);
 }

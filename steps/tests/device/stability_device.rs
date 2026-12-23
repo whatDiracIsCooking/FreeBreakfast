@@ -445,9 +445,16 @@ fn gly10s_check_converges_at_the_defaults() {
 /// in a fresh plan and written again byte for byte, the loaded `Output` the
 /// run's bitwise in both kinds, and the load's refusals. Nothing reads the
 /// step, so no downstream product. Needs a GPU.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain run twice, to write and to
+/// load; `waters_lowest_eigenvalues_match_pyscf` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stability_files_round_trip() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                 [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[scf.stability]\nkind = \"both\"\n";

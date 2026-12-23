@@ -828,9 +828,16 @@ fn run() -> Plan<Run> {
 }
 
 /// Each piece of `rotated` against the stencil of `build`'s.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a difference of the build along the
+/// generator; `the_connection_terms_are_the_harness_arrays` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_rotated_pieces_are_the_difference_of_the_build() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let plan = run();
     let probe = plan.output(ProbeS);
     let got = probe.got.as_ref().expect("the probe ran");

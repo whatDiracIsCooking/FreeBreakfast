@@ -206,9 +206,17 @@ fn its_dry_budget_holds_three_cubes_and_the_managers_lock() {
 }
 
 /// Check (a), then the round trip (the module's list).
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain through the CASSCF Hessian
+/// and the response twice, to write and to load;
+/// `the_planned_cubic_is_the_harnesss_and_round_trips` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_groups_match_the_harness_and_round_trip() {
+    if common::fast_tests() {
+        return;
+    }
     let (hessian, cubic) = (json("casscf_hessian.json"), json("casscf_cubic.json"));
     let case = named(&hessian, CASE);
     let harness = named(&cubic, CASE);

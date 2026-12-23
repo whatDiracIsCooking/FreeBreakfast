@@ -883,9 +883,17 @@ fn worst(got: &[f64], want: &[f64], bar: f64) -> (f64, usize, usize) {
 /// Each rotated tensor against the exact polarization of the plain one
 /// along K
 /// (module docs).
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a difference of the explicit pass
+/// along the generator;
+/// `the_rotated_share_completes_the_harness_relaxed_skeleton` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_rotated_pass_and_fit_are_the_derivative_along_the_generator() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let start = Instant::now();
     let (bus, [(pass_fd, fit_fd), (pass, fit)], seconds) = run(Job::Seeded);
     println!(

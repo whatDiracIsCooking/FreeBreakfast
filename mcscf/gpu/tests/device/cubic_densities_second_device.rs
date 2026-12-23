@@ -1109,9 +1109,16 @@ fn largest(x: &[f64]) -> f64 {
 
 /// The CI rows and the two parts' explicit pass against their paths' st
 /// coefficients, over one run.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the second-order paths over every
+/// coordinate; `the_explicit_pass_is_the_paths_derivative` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_second_order_parts_are_the_paths_st_coefficients() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let shared = shared();
     let devices = [0];
     let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();

@@ -906,9 +906,15 @@ fn b_and_zx_match_the_harness_at_unequal_weights() {
     b_and_zx_match(&run("h2o_631g_sa2_unequal"));
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the equal-weight block's solves;
+/// `b_and_zx_match_the_harness_at_unequal_weights` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_block_b_and_zx_match_the_harness_at_equal_weights() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     for name in ["h2o_631g_sa2", "h2o_631g_sa3_mixed"] {
         let plan = run(name);
         let (s, zx) = (&plan.bus().shared, plan.output(ZxS));

@@ -55,6 +55,7 @@
 //! bound (the module's "V's kept pairs"), an estimate.
 
 use crate::common;
+use crate::one_electron_hessian::fast_tests;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -292,83 +293,104 @@ fn the_store_contracts_to_the_contracted_forms() {
     }
 }
 
-/// The blocks against the committed difference of the derivative
-/// matrices, each element apart, each printed.
+/// The blocks of one case of [`cases`] against the committed difference
+/// of the derivative matrices, each element apart, each printed.
+fn blocks_are_the_difference((key, m, name): (&str, Molecule, &str)) {
+    let basis = orbital(name, &m);
+    let charges = point_charges(&m);
+    let n = basis.nao_sphe() as usize;
+    let n3 = 3 * charges.len();
+    let w = random_symmetric(SEED, n);
+    let pairs = basis
+        .shells()
+        .iter()
+        .map(|s| s.primitives().len())
+        .max()
+        .unwrap_or(0)
+        .pow(2);
+    for op in OPS {
+        let what = format!("{key} {op:?}");
+        let reference = fd::read(TEST, &TAKEN, &what);
+        let dx = derivatives(op, &basis, &charges);
+        let g = match op {
+            Op::S | Op::T => max_abs(&dx),
+            Op::V => (0..charges.len())
+                .map(|c| max_abs(&derivatives(op, &basis, &alone(&charges, c))))
+                .sum(),
+        };
+        let gradient = contract_matrices(&dx, &w);
+        let guard_bar = n as f64 * f64::EPSILON / 2.0 * max_abs(&gradient);
+        let moved_by = fd::guard(TEST, &reference, &gradient, guard_bar);
+        let (layout, x) = store(op, &basis, &charges, 0.0);
+        // V's element sums each primitive pair's Hermite integrals too,
+        // every `t + u + v <= 2 l + 1` of the first derivative.
+        let top = 2 * basis
+            .shells()
+            .iter()
+            .map(|s| s.angular_momentum() as usize)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let terms = match op {
+            Op::S | Op::T => pairs,
+            Op::V => pairs * (top + 1) * (top + 2) * (top + 3) / 6,
+        };
+        let bar = 1.5 * terms as f64 * f64::EPSILON / 2.0 * g / H;
+        let mut worst = 0.0_f64;
+        let mut e = vec![0.0; n * n];
+        let mut at = 0;
+        for p in 0..n {
+            for q in 0..=p {
+                let half = if p == q { 1.0 } else { 0.5 };
+                e[p + n * q] = half;
+                e[q + n * p] = half;
+                let h = contract(op, &layout, &x, &e);
+                e[p + n * q] = 0.0;
+                e[q + n * p] = 0.0;
+                for (&seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
+                    let v = fd::direction(seed, n3);
+                    for r in 0..n3 {
+                        let hv: f64 = (0..n3).map(|c| h[r * n3 + c] * v[c]).sum();
+                        worst = worst.max((hv - want[at * n3 + r]).abs());
+                    }
+                }
+                at += 1;
+            }
+        }
+        println!(
+            "{what}: n {n}, guard moved {moved_by:.2e} of {guard_bar:.2e}, max |dX| {g:.3e}, \
+             max |H v - five-point| = {worst:.2e}, bar {bar:.2e}"
+        );
+        assert!(worst <= bar, "{what}: {worst:e} > {bar:e}");
+    }
+}
+
+/// [`blocks_are_the_difference`] on the ammonia in STO-3G.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-05): the store's blocks against a central difference"
 )]
 fn the_blocks_are_the_derivative_matrices_central_difference() {
-    for (key, m, name) in cases() {
-        let basis = orbital(name, &m);
-        let charges = point_charges(&m);
-        let n = basis.nao_sphe() as usize;
-        let n3 = 3 * charges.len();
-        let w = random_symmetric(SEED, n);
-        let pairs = basis
-            .shells()
-            .iter()
-            .map(|s| s.primitives().len())
-            .max()
-            .unwrap_or(0)
-            .pow(2);
-        for op in OPS {
-            let what = format!("{key} {op:?}");
-            let reference = fd::read(TEST, &TAKEN, &what);
-            let dx = derivatives(op, &basis, &charges);
-            let g = match op {
-                Op::S | Op::T => max_abs(&dx),
-                Op::V => (0..charges.len())
-                    .map(|c| max_abs(&derivatives(op, &basis, &alone(&charges, c))))
-                    .sum(),
-            };
-            let gradient = contract_matrices(&dx, &w);
-            let guard_bar = n as f64 * f64::EPSILON / 2.0 * max_abs(&gradient);
-            let moved_by = fd::guard(TEST, &reference, &gradient, guard_bar);
-            let (layout, x) = store(op, &basis, &charges, 0.0);
-            // V's element sums each primitive pair's Hermite integrals too,
-            // every `t + u + v <= 2 l + 1` of the first derivative.
-            let top = 2 * basis
-                .shells()
-                .iter()
-                .map(|s| s.angular_momentum() as usize)
-                .max()
-                .unwrap_or(0)
-                + 1;
-            let terms = match op {
-                Op::S | Op::T => pairs,
-                Op::V => pairs * (top + 1) * (top + 2) * (top + 3) / 6,
-            };
-            let bar = 1.5 * terms as f64 * f64::EPSILON / 2.0 * g / H;
-            let mut worst = 0.0_f64;
-            let mut e = vec![0.0; n * n];
-            let mut at = 0;
-            for p in 0..n {
-                for q in 0..=p {
-                    let half = if p == q { 1.0 } else { 0.5 };
-                    e[p + n * q] = half;
-                    e[q + n * p] = half;
-                    let h = contract(op, &layout, &x, &e);
-                    e[p + n * q] = 0.0;
-                    e[q + n * p] = 0.0;
-                    for (&seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
-                        let v = fd::direction(seed, n3);
-                        for r in 0..n3 {
-                            let hv: f64 = (0..n3).map(|c| h[r * n3 + c] * v[c]).sum();
-                            worst = worst.max((hv - want[at * n3 + r]).abs());
-                        }
-                    }
-                    at += 1;
-                }
-            }
-            println!(
-                "{what}: n {n}, guard moved {moved_by:.2e} of {guard_bar:.2e}, max |dX| {g:.3e}, \
-                 max |H v - five-point| = {worst:.2e}, bar {bar:.2e}"
-            );
-            assert!(worst <= bar, "{what}: {worst:e} > {bar:e}");
-        }
+    let [_, ammonia] = cases();
+    blocks_are_the_difference(ammonia);
+}
+
+/// [`blocks_are_the_difference`] on the skew water in cc-pVDZ. Slow
+/// (`docs/testing.md`, "Slow cases"): the debug build's integrals over
+/// that basis; `the_blocks_are_the_derivative_matrices_central_difference`
+/// is its family's representative.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-05): the store's blocks against a central difference"
+)]
+fn the_waters_blocks_are_the_derivative_matrices_central_difference() {
+    if fast_tests() {
+        return;
     }
+    let [water, _] = cases();
+    blocks_are_the_difference(water);
 }
 
 /// The generator (`docs/testing.md`, "Finite-difference references are
@@ -498,52 +520,72 @@ fn the_thread_count_does_not_change_a_bit() {
 /// The store built and contracted a run of atoms at a time, each run
 /// into one run's space, against the whole store's contraction (the
 /// module's "A run at a time"): the same bits, each atom folded in the
-/// atoms' order whichever run holds it; on the skew water in cc-pVDZ, an
-/// atom a run, and on the ammonia in STO-3G, runs no longer than its
-/// first two atoms' run.
+/// atoms' order whichever run holds it: an atom a run on a molecule of three
+/// atoms, else runs no longer than its first two atoms' run.
+fn run_at_a_time((label, m, set): (&str, Molecule, &str)) {
+    let basis = orbital(set, &m);
+    let charges = point_charges(&m);
+    let w = random_symmetric(SEED, basis.nao_sphe() as usize);
+    let natom = charges.len();
+    for op in OPS {
+        let (layout, x) = store(op, &basis, &charges, POTENTIAL_PAIR_BOUND);
+        let whole = contract(op, &layout, &x, &w);
+        let run = |atoms: Range<usize>| match op {
+            Op::S | Op::T => layout.invariant_run(atoms),
+            Op::V => layout.potential_run(atoms),
+        };
+        // The limit two atoms' runs reach, or one's past it.
+        let limit = if natom > 3 { run(0..2).len() } else { 0 };
+        let batches = layout.batches(limit);
+        assert!(batches.len() > 1, "{label}: {batches:?}");
+        let space = batches.iter().map(|b| run(b.clone()).len()).max().unwrap();
+        let mut buffer = vec![f64::NAN; space];
+        let mut h = vec![0.0; whole.len()];
+        for atoms in &batches {
+            let part = &mut buffer[..run(atoms.clone()).len()];
+            match op {
+                Op::S => layout.overlap_into(&basis, atoms.clone(), part),
+                Op::T => layout.kinetic_into(&basis, atoms.clone(), part),
+                Op::V => layout.potential_en_into(&basis, &charges, atoms.clone(), part),
+            }
+            assert_eq!(part, &x[run(atoms.clone())], "{label} {op:?} {atoms:?}");
+            contract_into(op, &layout, (part, atoms.clone()), &w, &mut h);
+        }
+        assert!(
+            h.iter()
+                .zip(&whole)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "{label} {op:?}: {batches:?}"
+        );
+    }
+}
+
+/// [`run_at_a_time`] on the ammonia in STO-3G.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-05): the store a run at a time"
 )]
 fn a_run_at_a_time_is_the_whole_stores_contraction() {
-    for (label, m, set) in cases() {
-        let basis = orbital(set, &m);
-        let charges = point_charges(&m);
-        let w = random_symmetric(SEED, basis.nao_sphe() as usize);
-        let natom = charges.len();
-        for op in OPS {
-            let (layout, x) = store(op, &basis, &charges, POTENTIAL_PAIR_BOUND);
-            let whole = contract(op, &layout, &x, &w);
-            let run = |atoms: Range<usize>| match op {
-                Op::S | Op::T => layout.invariant_run(atoms),
-                Op::V => layout.potential_run(atoms),
-            };
-            // The limit two atoms' runs reach, or one's past it.
-            let limit = if natom > 3 { run(0..2).len() } else { 0 };
-            let batches = layout.batches(limit);
-            assert!(batches.len() > 1, "{label}: {batches:?}");
-            let space = batches.iter().map(|b| run(b.clone()).len()).max().unwrap();
-            let mut buffer = vec![f64::NAN; space];
-            let mut h = vec![0.0; whole.len()];
-            for atoms in &batches {
-                let part = &mut buffer[..run(atoms.clone()).len()];
-                match op {
-                    Op::S => layout.overlap_into(&basis, atoms.clone(), part),
-                    Op::T => layout.kinetic_into(&basis, atoms.clone(), part),
-                    Op::V => layout.potential_en_into(&basis, &charges, atoms.clone(), part),
-                }
-                assert_eq!(part, &x[run(atoms.clone())], "{label} {op:?} {atoms:?}");
-                contract_into(op, &layout, (part, atoms.clone()), &w, &mut h);
-            }
-            assert!(
-                h.iter()
-                    .zip(&whole)
-                    .all(|(a, b)| a.to_bits() == b.to_bits()),
-                "{label} {op:?}: {batches:?}"
-            );
-        }
+    let [_, ammonia] = cases();
+    run_at_a_time(ammonia);
+}
+
+/// [`run_at_a_time`] on the skew water. Slow (`docs/testing.md`, "Slow
+/// cases"): the debug build's integrals over cc-pVDZ;
+/// `a_run_at_a_time_is_the_whole_stores_contraction` is its family's
+/// representative.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-05): the store a run at a time"
+)]
+fn the_waters_run_at_a_time_is_the_whole_stores_contraction() {
+    if fast_tests() {
+        return;
     }
+    let [water, _] = cases();
+    run_at_a_time(water);
 }
 
 /// The first derivatives' store on `basis` against `charges` at
@@ -582,50 +624,70 @@ fn gather(op: Op, layout: &HessianLayout, x: &[f64], n: usize, atoms: Range<usiz
 /// coefficient of the solid harmonics' (at most 2 in magnitude through
 /// d) taken in another order on each side, so the bar is `2 · 3 ncart² ·
 /// 2 u G`, `G` the largest store value, with `ncart` the basis's largest.
+fn gathered_first_derivatives((key, m, set): (&str, Molecule, &str)) {
+    let basis = orbital(set, &m);
+    let charges = point_charges(&m);
+    let (n, natom) = (basis.nao_sphe() as usize, charges.len());
+    let (layout, stores) = first_stores(&basis, &charges, 0.0);
+    let lmax = basis
+        .shells()
+        .iter()
+        .map(|s| s.angular_momentum())
+        .max()
+        .unwrap_or(0) as usize;
+    let ncart = ((lmax + 1) * (lmax + 2) / 2) as f64;
+    for atoms in [natom - 1..natom, 0..natom] {
+        for (op, x) in OPS.into_iter().zip(&stores) {
+            let got = gather(op, &layout, x, n, atoms.clone());
+            let mut want = vec![0.0; got.len()];
+            match op {
+                Op::S => overlap_derivative_into(&basis, atoms.clone(), &mut want),
+                Op::T => kinetic_derivative_into(&basis, atoms.clone(), &mut want),
+                Op::V => {
+                    potential_en_derivative_into(&basis, &charges, atoms.clone(), &mut want);
+                }
+            }
+            let worst = got
+                .iter()
+                .zip(&want)
+                .fold(0.0_f64, |a, (g, w)| a.max((g - w).abs()));
+            let bar = match op {
+                Op::S | Op::T => 0.0,
+                Op::V => 12.0 * ncart * ncart * f64::EPSILON * max_abs(x),
+            };
+            println!(
+                "{key} {op:?} atoms {atoms:?}: max |gathered - direct| = {worst:.2e}, bar {bar:.2e}"
+            );
+            assert!(worst <= bar, "{key} {op:?}: {worst:e} > {bar:e}");
+        }
+    }
+}
+
+/// [`gathered_first_derivatives`] on the ammonia in STO-3G.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-05): the gathered first derivatives"
 )]
 fn the_gathered_first_derivatives_are_the_matrices_built_directly() {
-    for (key, m, set) in cases() {
-        let basis = orbital(set, &m);
-        let charges = point_charges(&m);
-        let (n, natom) = (basis.nao_sphe() as usize, charges.len());
-        let (layout, stores) = first_stores(&basis, &charges, 0.0);
-        let lmax = basis
-            .shells()
-            .iter()
-            .map(|s| s.angular_momentum())
-            .max()
-            .unwrap_or(0) as usize;
-        let ncart = ((lmax + 1) * (lmax + 2) / 2) as f64;
-        for atoms in [natom - 1..natom, 0..natom] {
-            for (op, x) in OPS.into_iter().zip(&stores) {
-                let got = gather(op, &layout, x, n, atoms.clone());
-                let mut want = vec![0.0; got.len()];
-                match op {
-                    Op::S => overlap_derivative_into(&basis, atoms.clone(), &mut want),
-                    Op::T => kinetic_derivative_into(&basis, atoms.clone(), &mut want),
-                    Op::V => {
-                        potential_en_derivative_into(&basis, &charges, atoms.clone(), &mut want);
-                    }
-                }
-                let worst = got
-                    .iter()
-                    .zip(&want)
-                    .fold(0.0_f64, |a, (g, w)| a.max((g - w).abs()));
-                let bar = match op {
-                    Op::S | Op::T => 0.0,
-                    Op::V => 12.0 * ncart * ncart * f64::EPSILON * max_abs(x),
-                };
-                println!(
-                    "{key} {op:?} atoms {atoms:?}: max |gathered - direct| = {worst:.2e}, bar {bar:.2e}"
-                );
-                assert!(worst <= bar, "{key} {op:?}: {worst:e} > {bar:e}");
-            }
-        }
+    let [_, ammonia] = cases();
+    gathered_first_derivatives(ammonia);
+}
+
+/// [`gathered_first_derivatives`] on the skew water in cc-pVDZ. Slow
+/// (`docs/testing.md`, "Slow cases"): the debug build's integrals over that
+/// basis; `the_gathered_first_derivatives_are_the_matrices_built_directly` is its family's representative.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-05): the gathered first derivatives"
+)]
+fn the_waters_gathered_first_derivatives_are_the_matrices_built_directly() {
+    if fast_tests() {
+        return;
     }
+    let [water, _] = cases();
+    gathered_first_derivatives(water);
 }
 
 /// `M¹` by shell pair, gathered, against the matrices built directly:
@@ -699,8 +761,8 @@ fn the_map_moves_a_gathered_first_derivative_by_at_most_its_dropped_bound() {
 /// The first derivatives' stores contracted with a random symmetric M
 /// against the contracted forms, `overlap_gradient`, `kinetic_gradient`,
 /// `potential_en_gradient` and `metric_gradient` (with the aux set
-/// cc-pVDZ-JKFIT), on the skew water in cc-pVDZ and cc-pVTZ and the skew
-/// ammonia in STO-3G, every V pair kept, each printed. The same terms
+/// cc-pVDZ-JKFIT), on each case of `keys` (the skew water in cc-pVDZ and
+/// cc-pVTZ, the skew ammonia in STO-3G), every V pair kept, each printed. The same terms
 /// summed in another order: each gradient entry is a sum over the `n²`
 /// entries of M meeting their pairs' derivatives, `n` the set's functions,
 /// so each side's rounding is at most `n u G` by the random-walk estimate
@@ -709,12 +771,7 @@ fn the_map_moves_a_gathered_first_derivative_by_at_most_its_dropped_bound() {
 /// most two, and reaches an entry at most once (S's, T's and M¹'s the
 /// bra's atom, negated the ket's; V's its part's atom), so `G` is
 /// `2 max |M| Σ |X|` over the store.
-#[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-08): the first derivatives' contractions"
-)]
-fn the_first_derivatives_contract_to_the_gradients_contracted_forms() {
+fn first_derivatives_contract(keys: &[&str]) {
     let bar = |n: usize, m: &[f64], x: &[f64]| {
         2.0 * n as f64 * f64::EPSILON / 2.0
             * 2.0
@@ -738,7 +795,7 @@ fn the_first_derivatives_contract_to_the_gradients_contracted_forms() {
         ("water cc-pvtz", skew_water(), "cc-pvtz"),
         ("ammonia sto-3g", skew_ammonia(), "sto-3g"),
     ];
-    for (key, m, set) in cases {
+    for (key, m, set) in cases.into_iter().filter(|c| keys.contains(&c.0)) {
         let basis = orbital(set, &m);
         let charges = point_charges(&m);
         let n = basis.nao_sphe() as usize;
@@ -782,18 +839,52 @@ fn the_first_derivatives_contract_to_the_gradients_contracted_forms() {
     );
 }
 
+/// [`first_derivatives_contract`] on the skew water in cc-pVDZ and the
+/// ammonia in STO-3G.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-08): the first derivatives' contractions"
+)]
+fn the_first_derivatives_contract_to_the_gradients_contracted_forms() {
+    first_derivatives_contract(&["water cc-pvdz", "ammonia sto-3g"]);
+}
+
+/// [`first_derivatives_contract`] on the skew water in cc-pVTZ. Slow
+/// (`docs/testing.md`, "Slow cases"): the debug build's integrals over that
+/// basis; `the_first_derivatives_contract_to_the_gradients_contracted_forms`
+/// is its family's representative.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-08): the first derivatives' contractions"
+)]
+fn the_first_derivatives_in_cc_pvtz_contract_to_the_gradients_contracted_forms() {
+    if fast_tests() {
+        return;
+    }
+    first_derivatives_contract(&["water cc-pvtz"]);
+}
+
 /// V's first derivatives on the stretched dimer, contracted from the
 /// screened store against every pair's: an element a dropped pair leaves
 /// out is at most its bound, which counts the pair's weight in the
 /// contraction and its elements over the nuclei, and meets one entry of
 /// M, so the bar is `max |M|` times the dropped bound summed, an
 /// estimate.
+/// Slow (`docs/testing.md`, "Slow cases"): the debug build's first
+/// derivatives of the dimer over cc-pVDZ;
+/// `the_map_moves_a_gathered_first_derivative_by_at_most_its_dropped_bound`
+/// is its family's representative.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-08): V's contraction's map"
 )]
 fn the_map_moves_a_contracted_first_derivative_by_at_most_its_dropped_bound() {
+    if fast_tests() {
+        return;
+    }
     let dimer = stretched_dimer();
     let basis = orbital("cc-pvdz", &dimer);
     let charges = point_charges(&dimer);

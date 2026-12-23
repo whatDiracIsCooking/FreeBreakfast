@@ -136,9 +136,16 @@ fn water_with_all_electrons_matches_pyscf() {
 
 /// The vectors written, then loaded by a second run, `input` the first's
 /// output: no iteration, and every ω and vector the first's bit for bit.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the EOM chain run twice, to write
+/// and to load; `water_with_all_electrons_matches_pyscf` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_roots_round_trip_with_no_iteration() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let case = case("h2o_ccpvdz");
     let mut writes = config(&case);

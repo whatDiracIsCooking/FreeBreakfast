@@ -32,7 +32,7 @@
 use fb_basis::molecule::Molecule;
 use fb_mcscf::ras::Spec;
 
-use crate::solve_device::{Case, check_case, data, floats};
+use crate::solve_device::{Case, check_case, data, fast_tests, floats};
 
 /// A row-major `{shape, values}` matrix of the fixture, column-major.
 fn column_major(v: &serde_json::Value) -> Vec<f64> {
@@ -132,9 +132,15 @@ fn the_ammonia_two_root_average_reaches_its_minimum() {
 }
 
 /// The cation's doublet over `ras = [1, 1, 2]`, from its DF-ROHF.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a RAS solve;
+/// `the_ammonia_singlet_reaches_its_minimum` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_ammonia_cation_doublet_reaches_its_minimum() {
+    if fast_tests() {
+        return;
+    }
     let name = "nh3_cation_631g_ras112";
     check_case(name, case(name), None);
 }

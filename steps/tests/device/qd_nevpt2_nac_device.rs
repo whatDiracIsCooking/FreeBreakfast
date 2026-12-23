@@ -385,9 +385,16 @@ fn h8_ring_sc_folded_coupling_is_the_pieces_total() {
 /// (0, 1), PC at β = 3, `pieces = false` against the example's `pieces =
 /// true` within [`FOLD_BAR`] relative, the SCF and the CASSCF of the
 /// latter's run loaded by the former, so both are at one CI phase.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): dynamic weights' coupling, folded
+/// and in pieces; `h8_ring_sc_folded_coupling_is_the_pieces_total` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dw_water_pc_folded_coupling_is_the_pieces_total() {
+    if common::fast_tests() {
+        return;
+    }
     let base = common::fresh_output("qd_nevpt2_nac_fold_dw");
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
     let text = std::fs::read_to_string(examples.join("qd_nevpt2_dw_nac.toml")).unwrap();

@@ -72,6 +72,7 @@
 //! debug build.
 
 use crate::common;
+use crate::one_electron_hessian::fast_tests;
 
 use std::collections::BTreeMap;
 
@@ -112,12 +113,6 @@ fn skew_znh2() -> Molecule {
         &m,
         &[[0.0, 0.0, 0.0], [0.31, -0.42, 2.87], [-0.55, 0.38, -2.79]],
     )
-}
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
 /// The fitting set on `m`, primitive-normalized as the DF steps do.

@@ -73,6 +73,7 @@ use fb_core::primitives::binomial;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
 use oracles::{host_rdm3, host_trans_rdm1, host_trans_rdm3};
 use std::path::{Path, PathBuf};
@@ -751,9 +752,14 @@ fn trans_scratch(n: usize, n_det: usize, width: usize) -> usize {
 /// ordered pair (I, J) of its signed roots, the diagonal's among them,
 /// dm1, dm2 and dm3 within 1e-10 of `pair_I_J`'s on each element, in one
 /// tile and at seven determinants a tile.
+/// Slow (`docs/testing.md`, "Slow cases"): every pair of the seven QD goldens, read from their file; `trans_rdm3_over_open_shells_matches_the_host_oracles` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn trans_rdm3_matches_every_pair_of_the_qd_goldens() {
+    if fast_tests() {
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -873,9 +879,14 @@ fn run_trans_f3(
 /// products summed over the determinants and three orbital indices in
 /// another order, at most CAS(4,6)'s 36 determinants and 4³ index terms,
 /// so ~1e-15 a term of an element of the largest's size.
+/// Slow (`docs/testing.md`, "Slow cases"): every pair of the seven QD goldens, read from their file; `trans_rdm3_f3_at_bra_equal_ket_is_rdm3s` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn trans_rdm3_f3_matches_every_pair_of_the_qd_goldens() {
+    if fast_tests() {
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

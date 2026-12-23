@@ -713,9 +713,16 @@ fn largest(x: &[f64]) -> f64 {
 
 /// Check (a) of the term and of ℍ^xy_Is at both cases, and the
 /// symmetry, printed.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): two equal-weight cases' points and
+/// terms; `the_equal_weight_blocks_cubic_records_its_phi_and_products` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_second_order_term_is_the_harnesss_elim_second() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     for name in CASES {
         let (case, point) = cases(name);
         let plan = run(&case, &point);

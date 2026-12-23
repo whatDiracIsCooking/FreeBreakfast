@@ -43,9 +43,16 @@ const CROSS: f64 = 1e-7;
 const EOM_CCSD: &str = "../../../cc/gpu/tests/data/eom_ccsd.json";
 
 /// Water in cc-pVDZ, every electron: the left vectors of its four roots.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the EOM chain through the left
+/// solve; `water_strengths_match_the_dense_hbar`, whose strengths take the left
+/// vectors, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_left_vectors_pair_with_the_right_ones() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let text = std::fs::read_to_string(common::data(EOM_CCSD)).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();

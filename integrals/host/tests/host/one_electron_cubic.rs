@@ -65,6 +65,7 @@
 //! contraction at a random M).
 
 use crate::common;
+use crate::one_electron_hessian::fast_tests;
 
 use std::collections::BTreeMap;
 
@@ -292,21 +293,31 @@ fn the_overlap_cubic_is_the_hessians_central_difference() {
     check(Integral::S);
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the debug build's integrals; `the_overlap_cubic_is_the_hessians_central_difference` is its
+/// family's representative.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted: T's third derivative against its Hessian's central difference"
 )]
 fn the_kinetic_cubic_is_the_hessians_central_difference() {
+    if fast_tests() {
+        return;
+    }
     check(Integral::T);
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the debug build's integrals; `the_overlap_cubic_is_the_hessians_central_difference` is its
+/// family's representative.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted: V's third derivative against its Hessian's central difference"
 )]
 fn the_attraction_cubic_is_the_hessians_central_difference() {
+    if fast_tests() {
+        return;
+    }
     check(Integral::V);
 }
 

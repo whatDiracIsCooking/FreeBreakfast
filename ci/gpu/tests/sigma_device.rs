@@ -25,7 +25,7 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, fast_tests};
 use oracles::{host_diagonal, host_rdm1, host_sigma};
 use std::f64::consts::FRAC_1_SQRT_2;
 
@@ -236,30 +236,15 @@ fn ledger() -> Ledger {
     Ledger::new(caps, Backing::Real, vec![0], false)
 }
 
-/// The full layout on random integrals: σ of a block, diag(H) and each
-/// column's 1-RDM within 1e-12 of the largest element of the oracles',
-/// over open and closed shells, an empty spin, a full one, a single
-/// orbital, CAS(8,8), and 11 orbitals over (5, 4), whose 152,460
-/// determinants span two chunks of D.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_full_layout_matches_the_host_oracles() {
+/// The full layout on random integrals, a block of `k` vectors of each
+/// `(n, N_α, N_β, k)`: σ of the block, diag(H) and each column's 1-RDM
+/// within 1e-12 of the largest element of the oracles'.
+fn full_layout(shapes: &[(usize, usize, usize, usize)]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let shapes = [
-        (4, 2, 2, 3),
-        (6, 3, 2, 2),
-        (5, 0, 2, 2),
-        (5, 5, 3, 2),
-        (1, 1, 0, 2),
-        (1, 1, 1, 1),
-        (8, 4, 4, 2),
-        (8, 5, 3, 2),
-        (11, 5, 4, 1),
-    ];
-    for (n, na, nb, k) in shapes {
+    for &(n, na, nb, k) in shapes {
         let (alpha, beta) = (
             StringSet::new(n, na).unwrap(),
             StringSet::new(n, nb).unwrap(),
@@ -293,6 +278,36 @@ fn the_full_layout_matches_the_host_oracles() {
         );
         assert!(err < 1e-12, "{what}: diagonal off by {err:e}");
     }
+}
+
+/// [`full_layout`] over open and closed shells, an empty spin, a full one,
+/// a single orbital and CAS(8,8).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_full_layout_matches_the_host_oracles() {
+    full_layout(&[
+        (4, 2, 2, 3),
+        (6, 3, 2, 2),
+        (5, 0, 2, 2),
+        (5, 5, 3, 2),
+        (1, 1, 0, 2),
+        (1, 1, 1, 1),
+        (8, 4, 4, 2),
+        (8, 5, 3, 2),
+    ]);
+}
+
+/// [`full_layout`] over 11 orbitals and (5, 4), whose 152,460 determinants
+/// span two chunks of D. Slow (`docs/testing.md`, "Slow cases"): the host
+/// oracles' sums over that space; `the_full_layout_matches_the_host_oracles`
+/// is its family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_full_layout_over_two_chunks_matches_the_host_oracles() {
+    if fast_tests() {
+        return;
+    }
+    full_layout(&[(11, 5, 4, 1)]);
 }
 
 /// The symmetric layout over one set for both spins: σ of a packed block

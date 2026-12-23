@@ -982,18 +982,31 @@ fn the_cc_pvdz_cases_reach_pyscfs_df_casscf() {
 /// among the lowest two (none lies below them in the sector here, nor in
 /// the two cases after it, the record's `other_spin_below`). The loop
 /// passes through the saddle PySCF's mc1step and mc2step stop at, 0.95 mEh
-/// above the minimum, and leaves it; the reference is that minimum. About
-/// 1.5 s on an RTX A6000, as each of the three: fast cases.
+/// above the minimum, and leaves it; the reference is that minimum.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a cc-pVDZ open-shell solve;
+/// `the_ch2_triplet_average_reaches_pyscfs_df_casscf` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_nh2_doublet_average_reaches_pyscfs_df_casscf() {
+    if fast_tests() {
+        return;
+    }
     check("nh2_ccpvdz_rohf_sa2");
 }
 
 /// NH₂'s doublet average at (0.7, 0.3), as the equal one.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a cc-pVDZ open-shell solve;
+/// `the_ch2_triplet_average_reaches_pyscfs_df_casscf` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_nh2_doublet_average_at_unequal_weights_reaches_pyscfs_df_casscf() {
+    if fast_tests() {
+        return;
+    }
     check("nh2_ccpvdz_rohf_sa2_weighted");
 }
 

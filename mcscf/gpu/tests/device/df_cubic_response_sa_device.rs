@@ -9,8 +9,8 @@
 //! z and z^x, loaded and never solved. One step builds the manager's B; a
 //! second forms the point and runs the body.
 //!
-//! - **Path agreement**, at the gate: `h2o_631g` root 0 as an average of
-//!   one root at weight 1, z = z^x = 0, through `response_averaged`, equals
+//! - **Path agreement**, slow ("Slow cases"): `h2o_631g` root 0 as an
+//!   average of one root at weight 1, z = z^x = 0, through `response_averaged`, equals
 //!   the state-specific `response`, each group within 1e-10 of the largest
 //!   element of the three (`docs/testing.md`, "Acceptance criteria").
 //! - **Check (a)**, slow ("Slow cases"): `h2o_631g_sa2_unequal`, root 1 at
@@ -753,9 +753,16 @@ const GROUPS: [&str; 3] = ["e2", "e1", "e0"];
 
 /// Path agreement: one root at weight 1 with z = z^x = 0 through
 /// `response_averaged` is the state-specific `response`.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): both paths' three groups;
+/// `k2_first_order_values_are_the_harness_g_xy_a` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_root_at_weight_one_is_the_state_specific_response() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let (case, point) = cases("h2o_631g");
     let vectors = |packed: Packed<'_>, n3: usize| {
         let lambda = packed("lambda", n3);

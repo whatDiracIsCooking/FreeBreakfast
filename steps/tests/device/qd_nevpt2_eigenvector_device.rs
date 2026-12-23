@@ -255,9 +255,17 @@ fn h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip() {
 /// gradient's, and the step's files read back. Two runs of the plan to
 /// the step alone, no Hessian behind it: about 4 s on a GH200 in debug,
 /// so on the push gate.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): every pair of three states'
+/// couplings and gradients;
+/// `the_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_skew_sa3_every_pair_and_each_states_gradient_are_the_differences() {
+    if common::fast_tests() {
+        return;
+    }
     let reference = carried(&format!("qd_nevpt2_nac/coupling/{CASE}.json"));
     let gradient = carried(&format!("qd_nevpt2_gradient/{CASE}.json"));
     let base = common::fresh_output(&format!("qd_nevpt2_eigenvector_every_pair_{CASE}"));

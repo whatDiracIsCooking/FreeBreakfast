@@ -889,9 +889,14 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
 /// waits until the other's take has found the lock held, so that take is
 /// counted, and the other's task began before the holder's ended, two
 /// steps on gpu0 at once.
+/// Slow (`docs/testing.md`, "Slow cases"): each body holds its lock a whole second; `the_execute_records_each_acquisition_and_no_take_is_contended` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_steps_on_one_gpu_lock_never_run_at_once_and_without_the_semaphores_they_do() {
+    if crate::device::fast_tests() {
+        return;
+    }
     for semaphores in [true, false] {
         let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
         let bus = Arc::new(Pair {

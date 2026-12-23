@@ -259,9 +259,15 @@ fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
 /// each Hessian and dipole derivative against the unforced run's within
 /// 1e-10 of its largest element; the wide block takes fewer products
 /// over the triangle, read from the report line. Needs a GPU.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): two Hessian chains;
+/// `waters_hessian_matches_the_reference` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_cphf_block_past_a_one_atom_batch_gives_the_same_hessian_in_fewer_triangle_passes() {
+    if common::fast_tests() {
+        return;
+    }
     let whole = skew_water(true, true, &[0], false, 2);
     let (largest, dipole) = (max_abs(&whole.total), max_abs(&whole.dipole));
     let wide = skew_water(true, true, &[0], true, 2);

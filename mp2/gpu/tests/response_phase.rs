@@ -15,7 +15,7 @@
 use std::sync::{Mutex, MutexGuard};
 
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
+use fb_core_gpu::device::{ForkStream, GpuResources, Stream, fast_tests};
 use fb_core_gpu::flow::fan_out;
 use fb_mp2::{PairPhase, ResponsePhase};
 
@@ -528,9 +528,14 @@ fn the_first_order_densities_match_the_hosts_resident_streamed_and_ragged() {
 /// whichever GPU runs it, so the two runs differ by no more than a
 /// library's freedom to add a sum in another order. Every buffer starts
 /// as NaN.
+/// Slow (`docs/testing.md`, "Slow cases"): two logical GPUs' runs beside the one-GPU run; `the_first_order_densities_match_the_hosts_resident_streamed_and_ragged` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_gpus_shares_give_the_one_gpu_runs_first_order_densities() {
+    if fast_tests() {
+        return;
+    }
     let (q, o, v) = DIMS;
     let inp = inputs();
     let devices = [0, 0];

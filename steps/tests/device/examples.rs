@@ -3762,8 +3762,15 @@ const USAGE: &str = "usage: free-breakfast <config.toml> [--budget-only]";
 /// `output`, `docs/step_files.md`, "Config"), an unknown flag and a second
 /// path are each refused with the usage line, `InvalidConfig`, before or
 /// after the config, and nothing is read or written.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the binary run once for each refused
+/// line; `budget_only_with_a_card_visible_reads_it` is its family's
+/// representative.
 #[test]
 fn the_command_line_is_the_config_and_budget_only() {
+    if common::fast_tests() {
+        return;
+    }
     let cwd = workdir("refused_arguments");
     for extra in [
         &["--devices", "0,1"][..],

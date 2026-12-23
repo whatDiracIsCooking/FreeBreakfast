@@ -242,9 +242,15 @@ fn triplet_methylene_holds() {
 }
 
 /// High-spin [FeCl₆]³⁻, ROHF, `fecl6_rohf.json`'s.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a sextet iron complex's SCF;
+/// `the_skew_water_in_cc_pvdz_holds` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_iron_chloride_trianion_holds() {
+    if common::fast_tests() {
+        return;
+    }
     holds("fecl6_ccpvdz_accd");
 }
 

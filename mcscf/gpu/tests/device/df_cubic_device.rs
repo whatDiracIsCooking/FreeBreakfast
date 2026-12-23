@@ -968,9 +968,15 @@ fn run() -> Plan<Run> {
 }
 
 /// Check (a): the four groups and their sum against the harness's.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): every group composed over five
+/// steps; `the_k3_group_is_the_harness_e3` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_groups_and_the_cubic_are_the_harness() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let plan = run();
     let s = &plan.bus().shared;
     let (k3, groups) = (plan.output(K3S), plan.output(ResponseS));

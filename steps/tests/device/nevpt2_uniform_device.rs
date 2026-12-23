@@ -191,10 +191,17 @@ fn under_a_frozen_core() {
 /// loaded under `perturbers = "state_specific"`, and a state-specific
 /// record under `"uniform"`, each refused `InvalidConfig` naming the file
 /// and both spaces.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain run twice, to write and to
+/// load; `the_uniform_space_holds_at_dynamic_weights_and_under_a_frozen_core`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, its first run writing what the second reads.
 fn the_uniform_record_round_trips_and_the_other_space_refuses_it() {
+    if common::fast_tests() {
+        return;
+    }
     let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                 [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
                 [casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\nnroots = 2\n\
