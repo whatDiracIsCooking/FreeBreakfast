@@ -60,6 +60,39 @@ def test_apply_h_against_pyscf(nelec):
     assert miss <= 1e-11
 
 
+@pytest.mark.parametrize(
+    "dims",
+    [
+        ((2, 3, 3), (2, 1), None, None),
+        ((2, 3, 3), (2, 2), 1, 1),
+        ((2, 2, 3), (1, 0), 2, 1),
+        ((2, 0, 3), (0, 0), None, None),
+        ((0, 3, 2), (1, 0), None, None),
+        ((1, 2, 0), (2, 2), None, None),
+    ],
+    ids=str,
+)
+def test_apply_h_one_generator_at_a_time(dims):
+    """H|c> is the sum of `apply`'s products, under a cap too and with a kind
+    of orbital or a spin's electrons absent, and `apply_h_cas` is its CAS
+    block on each state of a stack: 1e-12."""
+    (nc, na, nv), nelec, holes, particles = dims
+    rng = numpy.random.default_rng(SEED + 3)
+    space = sp.Space(nc, na, nv, nelec, holes, particles)
+    h, g = sp.random_integrals(space.m, rng)
+    states = [random_state(space, rng) for _ in range(3)]
+    every = range(space.m)
+    for c in states:
+        inner = space.expand(c, every, every)
+        w = 0.5 * numpy.einsum("pqrs,rs...->pq...", g, inner)
+        w += (h - 0.5 * numpy.einsum("prrq->pq", g))[..., None, None] * c
+        miss = numpy.linalg.norm(space.apply_h(c, h, g) - space.gather(w, every, every))
+        assert miss <= 1e-12
+    block = space.apply_h_cas(numpy.stack(states, axis=-1), h, g)
+    for x, c in enumerate(states):
+        assert abs(block[..., x] - space.extract(space.apply_h(c, h, g))).max() <= 1e-12
+
+
 @pytest.mark.parametrize("cap", [None, 2])
 def test_adjoint(cap):
     """<x|E_pq y> = <E_qp x|y> at every (p, q): 1e-13."""

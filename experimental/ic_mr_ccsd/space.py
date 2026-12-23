@@ -117,9 +117,10 @@ class Strings:
 
     @functools.cached_property
     def pairs(self):
-        """E_pq + E_qp (E_pp at p = q) over p >= q, stacked, (pairs n, n)."""
+        """E_pq + E_qp (E_pp at p = q) over the P pairs p >= q, side by side:
+        (n, P n). Each is symmetric, so the transpose is them stacked."""
         e = self.excitation
-        return sparse.vstack(
+        return sparse.hstack(
             [
                 e[(p, q)] + e[(q, p)] if p != q else e[(p, p)]
                 for p in range(self.m)
@@ -127,6 +128,48 @@ class Strings:
             ],
             format="csr",
         )
+
+    @functools.cached_property
+    def pairs_by_string(self) -> list:
+        """`pairs` a string at a time: per string made, (the pairs, the
+        strings they come from, the signs). No pair is there twice."""
+        x = self.pairs
+        cuts = x.indptr[1:-1]
+        columns = numpy.split(x.indices, cuts)
+        return [
+            (*numpy.divmod(column, self.n), sign)
+            for column, sign in zip(columns, numpy.split(x.data, cuts), strict=True)
+        ]
+
+    @functools.cached_property
+    def pair_products(self):
+        """(n^2, P^2): column (x, y) is the pair x times the pair y, row-major."""
+        count = self.m * (self.m + 1) // 2
+        made, sources = self.pairs.tocoo(), self.pairs_by_string
+        size = numpy.array([len(pair) for pair, _, _ in sources], dtype=int)
+        x, middle = numpy.divmod(made.col, self.n)
+        # Every (x, middle) that makes a string, by every (y, k) making middle.
+        inner = [sources[k] for k in middle]
+        y, k, sign = (
+            numpy.concatenate([part[z] for part in inner]) if inner else numpy.zeros(0)
+            for z in range(3)
+        )
+        repeat = size[middle]
+        rows = numpy.repeat(made.row.astype(int), repeat) * self.n + k
+        cols = numpy.repeat(x.astype(int), repeat) * count + y
+        return sparse.csr_matrix(
+            (numpy.repeat(made.data, repeat) * sign, (rows, cols)),
+            shape=(self.n**2, count**2),
+        )
+
+    def same_spin(self, one: numpy.ndarray, two: numpy.ndarray) -> numpy.ndarray:
+        """sum_x one[x] pair_x + 1/2 sum_xy two[x, y] pair_x pair_y, (n, n)."""
+        n = self.n
+        out = 0.5 * (self.pair_products @ two.ravel()).reshape(n, n)
+        x = self.pairs.tocoo()
+        pair, source = numpy.divmod(x.col, n)
+        numpy.add.at(out, (x.row, source), one[pair] * x.data)
+        return out
 
 
 class Space:
@@ -218,16 +261,45 @@ class Space:
         """H|c>, H = sum h_pq E_pq + 1/2 sum (pq|rs) (E_pq E_rs - delta_qr
         E_ps), g[p, q, r, s] = (pq|rs). h must be symmetric and g eightfold
         symmetric (ValueError if not); no constant is added."""
-        m = self.m
+        return self._h_rows(c[..., None], h, g, range(self.alpha.n))[..., 0]
+
+    def apply_h_cas(
+        self, c: numpy.ndarray, h: numpy.ndarray, g: numpy.ndarray
+    ) -> numpy.ndarray:
+        """P_CAS H on k states at once, c of shape (*shape, k): the active CI
+        vectors, (alpha, beta active strings, k). It makes the CAS alpha
+        strings' rows alone."""
+        return self._h_rows(c, h, g, self.alpha.cas)[:, self.beta.cas]
+
+    def _h_rows(self, c, h, g, rows) -> numpy.ndarray:
+        """The alpha strings `rows` of H on the k states (*shape, k).
+
+        H = H^a + H^b + sum_xy (x|y) pair^a_x pair^b_y over the pairs x, y
+        of `Strings.pairs`: a matrix over one spin's strings each, and a
+        contraction, one alpha string of the result at a time."""
         _check_symmetry(h, g)
         hprime = h - 0.5 * numpy.einsum("prrq->pq", g)
-        rows, cols = numpy.tril_indices(m)
-        d = self._column(self.alpha.pairs, self.beta.pairs, c)
-        d = d.reshape(len(rows), self.size)
-        out = (hprime[rows, cols] @ d).reshape(self.shape)
-        w = 0.5 * (g[rows, cols][:, rows, cols] @ d)
-        # E_pq + E_qp is symmetric, so its row form is `pairs`' transpose.
-        return out + self._row(self.alpha.pairs.T, self.beta.pairs.T, w)
+        p, q = numpy.tril_indices(self.m)
+        one, two = hprime[p, q], g[p, q][:, p, q]
+        a = self.alpha.same_spin(one, two)
+        b = a if self.alpha is self.beta else self.beta.same_spin(one, two)
+        (na, nb), k = self.shape, c.shape[2]
+        rows = numpy.asarray(rows)
+        out = (a[rows] @ c.reshape(na, -1)).reshape(len(rows), nb, k)
+        if k == 1:
+            out[..., 0] += c[rows, :, 0] @ b.T
+        else:
+            out += b @ c[rows]
+        live = c.any(axis=(1, 2))
+        for x, row in enumerate(rows):
+            pair, source, sign = self.alpha.pairs_by_string[row]
+            keep = live[source]
+            if not keep.any():
+                continue
+            u = two[:, pair[keep]] * sign[keep]
+            w = u @ c[source[keep]].reshape(-1, nb * k)
+            out[x] += self.beta.pairs @ w.reshape(-1, k)
+        return out
 
     def embed(self, ci: numpy.ndarray) -> numpy.ndarray:
         """An active CI vector (PySCF's, shape (alpha, beta) active strings;
