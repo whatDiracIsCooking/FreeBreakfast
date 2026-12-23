@@ -1,94 +1,198 @@
-"""The redundancy ledger of one carried dynamics step (milestone 90, #4809).
+"""The ledger of one carried dynamics step (milestone 90, #4809; the
+measured step with every port on, milestone 95, #4986).
 
-A step needs two QD states' gradients and their coupling. A run's plan takes
-one `[gradient] root` and one `[nac] states` pair, so the step is two runs of
-the binary over one input: `step_0.toml` (state 0's gradient and the coupling
-<0|d1/dR>) and `step_1.toml` (state 1's gradient). This script runs them and
-reads their `timing.json` and logs into `redundancy.md`: one row a stage, its
-calls and seconds a run, and which of its seconds repeat an identical input
-within the step, grouped by what would remove them.
+A step needs every QD state's gradient and the coupling between them. Since
+#4845 that is one run of the plan (`[gradient] roots = [0, 1]`, `[nac]
+states = [0, 1]`). The carried step is the third point of a path: its
+CASSCF starts from orbitals extrapolated over the two before it (#4967), and
+its response from the last point's (#4983). So `run` makes the path's two
+first points, then the step and the two runs it is read against:
+
+- `earlier`: the CASSCF alone at x₋₁ = 2 x₀ − x₁, from the converged run.
+- `previous`: the whole step at x₀, the converged run's geometry, its
+  response cold and written (`[nevpt2_response] write = true`).
+- `step`: the carried step's config at x₁, from `previous` and `earlier`.
+- `coupled`: the step with `[casscf] response_solve = "coupled"` (#4985),
+  which refuses a carried response, so cold.
+- `cold`: #4981's settings at x₁ in one run: the CASSCF from the converged
+  run, `response_tolerance` 1e-10, the gate on, the block solve, cold. The
+  reference the step's gradients and coupling are held to.
+
+`table` reads their `timing.json` and logs into `redundancy.md`: one row a
+stage, its calls and seconds a run, beside #4981's two-run step
+(`baseline_4981.json`), and what each port took off. `walks` writes
+`walks.md`, the class walks backwards inside.
 
     ledger.py run [--binary B] [--lrsb DIR]   # under the card's lock
-    ledger.py table [--lrsb]                  # writes redundancy.md
+    ledger.py table                           # writes redundancy.md
     ledger.py walks                           # writes walks.md
 
-`run` runs `converged.toml` first when `runs/converged` is missing (the
-converged run the step is carried from), then the step's two runs back to
-back. With `--lrsb DIR` (the workstation's `.temp/nevpt2/rsb/sim/`, its
-`md_step/` and `261213/02_energy/out/`) it also writes and runs L-RSB's two
-configs under `runs/lrsb/`; without it L-RSB is skipped, and the table says
-so. Standard library only.
+Decapentaene's step is `step.toml`, carried from `converged.toml`'s run.
+L-RSB's (`--lrsb DIR`, the inputs' `.temp/nevpt2/rsb/sim/`) is
+`../step_tolerances/carried_step.toml`, carried from `261213/02_energy/out`
+at `261213/LRSB_S1_trans.xyz` to `md_step/lrsb_md.xyz`. A run already in
+`runs/` is not run again. Standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
+import struct
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 RUNS = HERE / "runs"
+CARRIED = ROOT / "experimental" / "step_tolerances" / "carried_step.toml"
+BASELINE = HERE / "baseline_4981.json"
 
-# Acceptance (#4809): each run's rows sum to its steps' run within 1 s (up
-# to 0.4 s of nevpt2_response no scope covers, docs/measured/nevpt2_gradient.md,
-# "What a run measured", doubled), and the two runs' QD energies agree to
-# 1e-10 hartree (the CASSCF's conv_tol_grad 1e-6 squared, with room).
+# Acceptance (#4809, #4986): each run's rows sum to its steps' run within
+# 1 s (up to 0.4 s of nevpt2_response no scope covers,
+# docs/measured/nevpt2_gradient.md, "What a run measured", doubled); the
+# step's and `coupled`'s gradients and coupling are `cold`'s within #4969's
+# bars: max |Δg| 1e-6 hartree/bohr, the coupling's largest |Δ| 1e-6 of its
+# largest component. walks.md's QD energies are redundancy.md's, the same
+# runs', within 1e-10 hartree.
 SUM_BAR_S = 1.0
 ENERGY_BAR = 1e-10
+GRADIENT_BAR = 1e-6
+COUPLING_BAR = 1e-6
+TARGET_S = 120.0  # the carried L-RSB step's target, on an H100
 
 NS = 1e-9
 
-# What would remove a repeat (#4809's Scope, redundancy.md's groups).
-GROUPS = {
-    1: "every state and coupling from one run",
-    2: "one probe and one block of right-hand sides (#4798, #4800)",
-    3: "the coupling's two solves as one, their right-hand sides summed",
-    4: "the kets' walk kept for D^PT2",
-    5: "one derivative pass for several adjoints",
-}
+# The runs `table` reads, in its columns' order (README.md, "The path").
+RUN_NAMES = ("cold", "step", "coupled")
 
 
 # ---------------------------------------------------------------- the runs
 
 
-def lrsb_configs(sim: Path, into: Path) -> list[Path]:
-    """L-RSB's two step configs from `sim`'s carried energy config."""
-    md = sim / "md_step"
-    carried = (md / "lrsb_carried.toml").read_text()
-    start = (sim / "261213" / "02_energy" / "out").resolve()
-    body = []
-    for line in carried.splitlines():
-        if line.startswith("input"):
-            continue
-        if line.startswith("xyz"):
-            line = f'xyz = "{(md / "lrsb_md.xyz").resolve()}"'
-        body.append(line)
-    into.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for k, extra in (
-        (0, "[gradient]\nroot = 0\n\n[nac]\nstates = [0, 1]\n"),
-        (1, "[gradient]\nroot = 1\n"),
-    ):
-        head = (
-            f"# L-RSB's carried step, run {k}: written by ledger.py from "
-            f"{md / 'lrsb_carried.toml'}\n"
-            f'input = "{start}"\noutput = "step_{k}"\nlog_level = "debug"\n'
-            "sync_stages = true\n"
+def read_xyz(path: Path) -> tuple[list[str], list[list[float]]]:
+    lines = path.read_text().splitlines()
+    atoms = [line.split() for line in lines[2 : 2 + int(lines[0])]]
+    return [a[0] for a in atoms], [[float(v) for v in a[1:4]] for a in atoms]
+
+
+def write_earlier(x0: Path, x1: Path, into: Path) -> Path:
+    """x₋₁ = 2 x₀ − x₁, the point before x₀ on a constant velocity."""
+    names, a = read_xyz(x0)
+    names1, b = read_xyz(x1)
+    if names != names1:
+        sys.exit(f"{x0} and {x1} hold other atoms")
+    out = [str(len(names)), f"2 x0 - x1: x0 {x0.name}, x1 {x1.name} (ledger.py)"]
+    for n, p, q in zip(names, a, b, strict=True):
+        out.append(
+            f"{n} " + " ".join(f"{2 * u - v:.10f}" for u, v in zip(p, q, strict=True))
         )
-        text = head + "\n".join(body[_first_table(body) :]) + "\n\n" + extra
-        text += "\n[resources]\nhost_compute_threads = 8\n"
-        path = into / f"step_{k}.toml"
-        path.write_text(text)
-        paths.append(path)
-    return paths
+    path = into / "earlier.xyz"
+    path.write_text("\n".join(out) + "\n")
+    return path
 
 
-def _first_table(lines: list[str]) -> int:
-    return next(i for i, line in enumerate(lines) if line.startswith("["))
+def toml_value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    raise TypeError(v)
+
+
+def toml_text(config: dict, head: str) -> str:
+    out = [head]
+    out += [
+        f"{k} = {toml_value(v)}" for k, v in config.items() if not isinstance(v, dict)
+    ]
+    for k, v in config.items():
+        if isinstance(v, dict):
+            out += ["", f"[{k}]", *(f"{a} = {toml_value(b)}" for a, b in v.items())]
+    return "\n".join(out) + "\n"
+
+
+def path_configs(carried: Path, converged: Path, x0: Path, x1: Path, into: Path):
+    """The path's configs, in run order, from the carried step's config:
+    (name, config) for earlier, previous, step, coupled and cold."""
+    base = tomllib.loads(carried.read_text())
+    for key in ("input", "output", "log_level", "sync_stages"):
+        base.pop(key, None)
+    base["log_level"] = "debug"  # the Z-vectors' products are logged at debug
+    base["sync_stages"] = True
+    base.setdefault("resources", {})["host_compute_threads"] = 8
+    casscf, response = base["casscf"], base.get("nevpt2_response", {})
+    casscf.pop("earlier_input", None)
+    response.pop("start", None)
+    response.pop("write", None)
+    earlier = write_earlier(x0, x1, into)
+
+    def at(xyz: Path, source: Path, name: str, **tables) -> tuple[str, dict]:
+        c = copy.deepcopy(base)
+        c = {"input": str(source), "output": str(into / name), **c}
+        c["molecule"]["xyz"] = str(xyz)
+        for table, edit in tables.items():
+            if edit is None:
+                c.pop(table, None)
+            else:
+                c.setdefault(table, {}).update(edit)
+        return name, c
+
+    def drop(c: dict, table: str, *keys: str) -> dict:
+        for k in keys:
+            c.get(table, {}).pop(k, None)
+        if table in c and not c[table]:
+            del c[table]
+        return c
+
+    carried_in = {"earlier_input": str(into / "earlier")}
+    configs = [
+        at(
+            earlier,
+            converged,
+            "earlier",
+            nevpt2=None,
+            gradient=None,
+            nac=None,
+            nevpt2_response=None,
+        ),
+        at(x0, converged, "previous", nevpt2_response={"write": True}),
+        at(
+            x1,
+            into / "previous",
+            "step",
+            casscf=carried_in,
+            nevpt2_response={"start": "input", "write": True},
+        ),
+        at(
+            x1,
+            into / "previous",
+            "coupled",
+            casscf={**carried_in, "response_solve": "coupled"},
+        ),
+        at(x1, converged, "cold", nevpt2_response=None),
+    ]
+    drop(configs[0][1], "casscf", "response_tolerance", "response_solve")
+    drop(configs[-1][1], "casscf", "response_tolerance", "response_solve")
+    return configs
+
+
+def run_path(binary: Path, configs, into: Path, carried: Path) -> None:
+    for name, config in configs:
+        if (into / name / "timing.json").exists():
+            print(f"{into / name} is in runs/ already: not run again")
+            continue
+        path = into / f"{name}.toml"
+        head = f"# {name}: written by ledger.py from {carried}"
+        path.write_text(toml_text(config, head))
+        run_one(binary, path, into / f"{name}.log")
 
 
 def run_one(binary: Path, config: Path, log: Path) -> None:
@@ -106,16 +210,28 @@ def cmd_run(args: argparse.Namespace) -> None:
     RUNS.mkdir(exist_ok=True)
     if not (RUNS / "converged").exists():
         run_one(binary, HERE / "converged.toml", RUNS / "converged.log")
-    if any((RUNS / f"step_{k}").exists() for k in (0, 1)):
-        print("decapentaene's step is in runs/ already: not run again")
-    else:
-        for k in (0, 1):
-            run_one(binary, HERE / f"step_{k}.toml", RUNS / f"step_{k}.log")
-    if args.lrsb:
-        for config in lrsb_configs(Path(args.lrsb), RUNS / "lrsb"):
-            run_one(binary, config, config.with_suffix(".log"))
-    else:
+    configs = path_configs(
+        HERE / "step.toml",
+        RUNS / "converged",
+        ROOT / "tests" / "data" / "decapentaene.xyz",
+        HERE / "moved.xyz",
+        RUNS,
+    )
+    run_path(binary, configs, RUNS, HERE / "step.toml")
+    if not args.lrsb:
         print("L-RSB skipped: no --lrsb <dir>")
+        return
+    sim = Path(args.lrsb).resolve()
+    into = RUNS / "lrsb"
+    into.mkdir(exist_ok=True)
+    configs = path_configs(
+        CARRIED,
+        sim / "261213" / "02_energy" / "out",
+        sim / "261213" / "LRSB_S1_trans.xyz",
+        sim / "md_step" / "lrsb_md.xyz",
+        into,
+    )
+    run_path(binary, configs, into, CARRIED)
 
 
 # ---------------------------------------------------------------- reading
@@ -204,7 +320,8 @@ ROWS = [
         L + ("D^PT2",),
     ),
     (
-        "The d^CAS + d^PT2 combination's Z-vector",
+        "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's "
+        "Z-vector (#4843)",
         "nevpt2_response",
         L + ("d^CAS and d^PT2",),
     ),
@@ -278,35 +395,189 @@ def measure(timing: dict) -> list[tuple[int, float]]:
     return out
 
 
-def zvector_calls(log: Path) -> list[tuple[int, int]]:
-    """Each Z-vector call's (probe products, own products), in order, from
-    the debug log: the probe's line, then the solve's unreduced residual."""
-    probes, solves = [], []
+ZROWS = ("The Lagrangian's Z-vector", "h_PQ's Z-vector")
+# Since #4843 the combination's scope is its right-hand side, its solve
+# h_PQ's: #4981's row was its own Z-vector.
+COMBINATION = (
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's "
+    "Z-vector (#4843)"
+)
+RENAMED = {COMBINATION: "The d^CAS + d^PT2 combination's Z-vector"}
+PROBE_LINE = re.compile(
+    r"H̃'s probe column: ρ \S+ over the bar \S+ after (\d+) products"
+)
+BLOCK_LINE = re.compile(
+    r"CP-CASSCF's columns (\d+)\.\.\d+, pass (\d+): .* after (\d+) products"
+)
+COUPLED_LINE = re.compile(r"the coupled solve: column (\d+): (\d+) products")
+
+
+def zvector_calls(log: Path) -> tuple[int, list[int]]:
+    """A run's probe products (0 when no probe column ran: a carried ρ, or
+    H̃ probed already) and each Z-vector call's own products, in order, from
+    the debug log. A block solve's call is its run of `CP-CASSCF's columns`
+    lines from columns 0 at pass 0, its products the last line's; a coupled
+    solve's, its `the coupled solve: column` lines from column 0."""
+    probe, calls = 0, []
     for line in log.read_text().splitlines():
-        if m := re.search(r"probe column: .* after (\d+) products", line):
-            probes.append(int(m.group(1)))
-        if m := re.search(r"CP-CASSCF's columns .* after (\d+) products", line):
-            solves.append(int(m.group(1)))
-    if len(probes) != len(solves):
-        sys.exit(f"{log}: {len(probes)} probes but {len(solves)} solves")
-    return list(zip(probes, solves, strict=True))
+        if m := PROBE_LINE.search(line):
+            if probe:
+                sys.exit(f"{log}: a second probe column: H̃ probed twice")
+            probe = int(m.group(1))
+        elif m := BLOCK_LINE.search(line):
+            first, sweep, products = (int(g) for g in m.groups())
+            if first == 0 and sweep == 0:
+                calls.append(0)
+            calls[-1] = max(calls[-1], products)
+        elif m := COUPLED_LINE.search(line):
+            column, products = (int(g) for g in m.groups())
+            if column == 0:
+                calls.append(0)
+            calls[-1] = max(calls[-1], products)
+    return probe, calls
 
 
 def qd_energies(run: Path) -> list[float]:
     return json.loads((run / "gradient.json").read_text())["eigenvalues"]
 
 
-def table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list[str], dict]:
+def read_npy(path: Path) -> list[float]:
+    """A float64 little-endian .npy's values, flat, in its file order."""
+    raw = path.read_bytes()
+    size = struct.unpack("<H", raw[8:10])[0]
+    header = raw[10 : 10 + size].decode()
+    if "'<f8'" not in header:
+        sys.exit(f"{path}: not float64: {header}")
+    body = raw[10 + size :]
+    return list(struct.unpack(f"<{len(body) // 8}d", body))
+
+
+# What took each stage off, and #4860's projection of it
+# (experimental/zvector_solves/README.md, "The projected step"): the
+# milestone 90 ledger's L-RSB seconds (#4809, two runs, 345.58 s), and the
+# step after milestone 91's levers (194.56 s, every number projected).
+# Each stage holds the ledger's rows whose label starts with a prefix.
+STAGES = [
+    ("The SCF and B's build", ("The SCF",), 4.98, 2.42, "#4845, one run"),
+    ("The CASSCF", ("The CASSCF",), 35.32, 13.12, "#4845; #4967's extrapolated start"),
+    ("H̃'s point", ("H̃'s point",), 6.52, 3.26, "#4845"),
+    (
+        "The forward builders and the RDMs",
+        ("rest: QD forward", "The forward builders", "Each root's", "The pair's"),
+        3.24,
+        1.62,
+        "#4845",
+    ),
+    ("E[W]'s walk forward", ("E[W]'s walk",), 16.86, 8.22, "#4845"),
+    (
+        "The class walks backwards",
+        ("The class walks",),
+        81.25,
+        71.87,
+        "#4845's one run, three seeds in two walks; #5068",
+    ),
+    (
+        "The builders and RDM adjoints backwards, the rest of E[W] backwards",
+        ("The RDM adjoints", "The builders backwards", "rest: E[W] backwards"),
+        7.54,
+        7.54,
+        "",
+    ),
+    (
+        "The right-hand sides (orbital sources, z^c and Φ)",
+        ("The state's orbital source", "h_PQ's orbital source"),
+        27.62,
+        27.62,
+        "",
+    ),
+    (
+        "The Z-vectors",
+        (*ZROWS, COMBINATION),
+        98.00,
+        34.76,
+        "#4842 one probe, #4843 the fold, #4969's 1e-6, #4966 and #4983's "
+        "carried ρ and λ",
+    ),
+    (
+        "The symmetry gates",
+        ("The Lagrangian's symmetry gate", "h_PQ's symmetry gate"),
+        10.73,
+        0.0,
+        "#4855's `symmetry_gate = false` with #4969's 1e-6",
+    ),
+    ("D^PT2's second walk of the diagonal kets", ("D^PT2",), 0.78, 0.78, ""),
+    (
+        "The derivative passes' prelude",
+        ("The derivative passes'",),
+        1.02,
+        0.51,
+        "#4845",
+    ),
+    (
+        "The derivative pass",
+        ("The derivative pass,",),
+        39.27,
+        13.42,
+        "#4846 and #4984, one k-adjoint pass",
+    ),
+    (
+        "The one-electron gradient, host",
+        ("The one-electron gradient",),
+        5.69,
+        3.85,
+        "#4845's one sweep",
+    ),
+    ("The host sums", ("The host sum",), 6.75, 5.55, "#4892"),
+    (
+        "The rest rows",
+        (
+            "rest: h_PQ",
+            "rest: lagrangian",
+            "rest: nevpt2",
+            "rest: df",
+            "densities",
+            "rest: gradient",
+            "rest: nac",
+        ),
+        0.03,
+        0.03,
+        "",
+    ),
+]
+
+
+def stage_of(label: str) -> str:
+    hits = [s[0] for s in STAGES if label.startswith(s[1])]
+    if len(hits) != 1:
+        sys.exit(f"row {label!r} is in {len(hits)} stages")
+    return hits[0]
+
+
+def baseline(system: str) -> dict:
+    """#4981's two runs: {label: run 0 s + run 1 s}, its probe rows apart,
+    a renamed row under today's label."""
+    rows = json.loads(BASELINE.read_text())["ledger"][system]
+    out, last = {}, None
+    for label, s0, s1 in rows:
+        if label.startswith("of it"):
+            out[(last, "probe")] = s0 + s1
+            continue
+        out[label] = s0 + s1
+        last = label
+    for now, was in RENAMED.items():
+        out[now] = out.pop(was)
+        if (was, "probe") in out:
+            out[(now, "probe")] = out.pop((was, "probe"))
+    return out
+
+
+def table(name: str, system: str, into: Path) -> tuple[list[str], dict]:
+    runs = [into / n for n in RUN_NAMES]
     timings = [load(r) for r in runs]
     cols = [measure(t) for t in timings]
-    calls = [zvector_calls(log) for log in logs]
-    zrows = [
-        "The Lagrangian's Z-vector",
-        "h_PQ's Z-vector",
-        "The d^CAS + d^PT2 combination's Z-vector",
-    ]
-    # Merge the "" rows into the row above, and split each Z-vector row
-    # into its probe column and the rest by their share of H̃'s columns.
+    calls = [zvector_calls(into / f"{n}.log") for n in RUN_NAMES]
+    base = baseline(system)
+    # Merge the "" rows into the row above.
     rows: list[list] = []  # label, [(calls, s) per run]
     for (label, _, _), *per in zip(ROWS, *cols, strict=True):
         if label == "":
@@ -314,145 +585,146 @@ def table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list[str], dic
                 rows[-1][1][k] = (rows[-1][1][k][0] + c, rows[-1][1][k][1] + sec)
             continue
         rows.append([label, list(per)])
-    out_rows = []
-    first_probe = True
-    repeat = {g: 0.0 for g in GROUPS}
-    hpq_own = None
-    for label, per in rows:
-        splits = None
-        if label in zrows:
-            splits = []
-            for k, (c, sec) in enumerate(per):
-                i = (
-                    [lab for lab, p in rows if lab in zrows and p[k][0]].index(label)
-                    if c
-                    else None
-                )
-                if c:
-                    probe, own = calls[k][i]
-                    share = probe / (probe + own)
-                    splits.append((c, sec * share, sec * (1 - share), probe, own))
-                else:
-                    splits.append(None)
-        if splits:
-            rep = 0.0
-            for sp in splits:
-                if sp is None:
-                    continue
-                if first_probe:
-                    first_probe = False
-                else:
-                    rep += sp[1]
-                    repeat[2] += sp[1]
-            if label == "h_PQ's Z-vector":
-                hpq_own = next(sp for sp in splits if sp)
-            rep3 = 0.0
-            if label.startswith("The d^CAS") and hpq_own:
-                sp = next(sp for sp in splits if sp)
-                rep3 = sp[2] * min(hpq_own[4], sp[4]) / sp[4]
-                repeat[3] += rep3
-            out_rows.append((label, per, rep3, "3" if rep3 else ""))
-            out_rows.append(
-                (
-                    "  " + PROBE,
-                    [(sp[3], sp[1]) if sp else (0, 0.0) for sp in splits],
-                    rep,
-                    "2" if rep else "",
-                )
+    # Each run's Z-vector calls in the rows' order: a row of n calls takes
+    # the next n. The probe column ran inside the first call, so its
+    # seconds are the first row's at its share of that row's products.
+    probe_rows = []
+    for k, (probe, own) in enumerate(calls):
+        counts = [per[k][0] for label, per in rows if label in ZROWS]
+        if sum(counts) != len(own):
+            sys.exit(
+                f"{RUN_NAMES[k]}: {sum(counts)} Z-vector scopes but {len(own)} "
+                "solves in the log"
             )
-            continue
-        rep, group = 0.0, ""
-        identical = label.startswith(
-            (
-                "The SCF",
-                "The CASSCF",
-                "H̃'s point",
-                "rest: QD forward",
-                "The forward builders",
-                "Each root's",
-                "The pair's",
-                "E[W]'s walk",
-                "The derivative passes' prelude",
-            )
-        )
-        if identical and per[1][0]:
-            rep, group = per[1][1], "1"
-            repeat[1] += rep
-        if label.startswith("D^PT2") and per[0][0]:
-            rep, group = per[0][1], "4"
-            repeat[4] += rep
-        if label.startswith("The derivative pass,"):
-            # Run 0's pass holds two sub-passes (the state's and the
-            # coupling's adjoints), run 1's one: every sub-pass after the
-            # step's first, counted whole, a bound.
-            rep = per[0][1] / 2 + per[1][1]
-            group = "5"
-            repeat[5] += rep
-        if label.startswith("The one-electron gradient") and per[1][0]:
-            rep, group = per[1][1], "5"
-            repeat[5] += rep
-        out_rows.append((label, per, rep, group))
+        first, products = 0, []
+        for c in counts:
+            products.append(sum(own[first : first + c]))
+            first += c
+        probe_rows.append((probe, products))
     lines = [f"### {name}", ""]
-    lines.append(
-        "| Stage | Run 0 calls | Run 0 s | Run 1 calls | Run 1 s | Repeat s "
-        "| Removed by |"
-    )
-    lines.append("|---|---|---|---|---|---|---|")
-    for label, per, rep, group in out_rows:
+    head = "| Stage | #4981 s (run 0 + run 1) |"
+    rule = "|---|---|"
+    for n in RUN_NAMES:
+        head += f" `{n}` calls | `{n}` s |"
+        rule += "---|---|"
+    lines += [head, rule]
 
-        def cell(cs):
-            c, sec = cs
-            return ("", "") if not c else (str(c), f"{sec:.3f}")
+    def cells(per) -> str:
+        return "".join(f" {c} | {sec:.3f} |" if c else " | |" for c, sec in per)
 
-        a, b = cell(per[0]), cell(per[1])
+    zi = 0
+    for label, per in rows:
+        was = base.get(label)
         lines.append(
-            f"| {label} | {a[0]} | {a[1]} | {b[0]} | {b[1]} | "
-            f"{f'{rep:.3f}' if rep else ''} | {group} |"
+            f"| {label} | {'' if was is None else f'{was:.3f}'} |" + cells(per)
         )
+        if label in ZROWS:
+            split = []
+            for k, (probe, products) in enumerate(probe_rows):
+                c, sec = per[k]
+                own = products[zi]
+                if probe and zi == next(i for i, p in enumerate(products) if p):
+                    split.append((probe, sec * probe / (probe + own)))
+                else:
+                    split.append((0, 0.0))
+            zi += 1
+            was = base.get((label, "probe"))
+            lines.append(
+                f"|   {PROBE} | {'' if was is None else f'{was:.3f}'} |" + cells(split)
+            )
     run_s = [sum(s["run"] for s in t["steps"]) * NS for t in timings]
-    rows_s = [
-        sum(per[k][1] for label, per, _, _ in out_rows if not label.startswith("  "))
-        for k in (0, 1)
-    ]
+    write_s = [sum(s["write"] for s in t["steps"]) * NS for t in timings]
+    execute = [t["execute"] * NS for t in timings]
     rest_s = [
-        sum(per[k][1] for label, per, _, _ in out_rows if label.startswith("rest:"))
-        for k in (0, 1)
+        sum(per[k][1] for label, per in rows if label.startswith("rest:"))
+        for k in range(len(runs))
     ]
-    named_s = [rows_s[k] - rest_s[k] for k in (0, 1)]
+    rows_s = [sum(per[k][1] for _, per in rows) for k in range(len(runs))]
+    base_total = sum(v for k, v in base.items() if isinstance(k, str))
     lines.append(
-        f"| **The steps' runs, summed** | | **{run_s[0]:.3f}** | "
-        f"| **{run_s[1]:.3f}** | "
-        f"**{sum(repeat.values()):.3f}** | |"
+        f"| **The steps' runs, summed** | **{base_total:.3f}** |"
+        + "".join(f" | **{s:.3f}** |" for s in run_s)
+    )
+    lines.append(
+        "| The steps' writes (`write`, outside their runs) | |"
+        + "".join(f" | {s:.3f} |" for s in write_s)
+    )
+    lines.append(
+        "| **`execute`, the run's wall time** | |"
+        + "".join(f" | **{s:.3f}** |" for s in execute)
     )
     lines.append("")
-    step_s = sum(run_s)
+    # The stages, and what each port took off.
+    step = RUN_NAMES.index("step")
+    got = {s[0]: [0.0, 0.0] for s in STAGES}  # #4981, the step
+    for label, per in rows:
+        st = stage_of(label)
+        got[st][0] += base.get(label, 0.0)
+        got[st][1] += per[step][1]
+    projected = system == "lrsb"
     lines.append(
-        f"The step: {step_s:.3f} s of the steps' runs over its two runs "
-        f"({timings[0]['execute'] * NS:.3f} s and {timings[1]['execute'] * NS:.3f} s "
-        "of wall time, `execute`, the host steps running beside the device's). "
-        "Its repeats, by what would remove them:"
-    )
-    lines.append("")
-    lines.append("| | What would remove them | Repeat s | Share of the step |")
-    lines.append("|---|---|---|---|")
-    for g, what in GROUPS.items():
-        lines.append(
-            f"| ({g}) | {what} | {repeat[g]:.3f} | {100 * repeat[g] / step_s:.1f} % |"
+        "What each port took off, stage by stage: #4981's two runs against "
+        "the step"
+        + (
+            ", and beside them #4860's projection (`experimental/zvector_solves/"
+            'README.md`, "The projected step"): its saving from milestone 90\'s '
+            "ledger (#4809's run, 345.58 s) to the step after milestone 91's "
+            "levers. **(p)** is projected."
+            if projected
+            else ". No projection was made for decapentaene."
         )
-    total = sum(repeat.values())
-    lines.append(
-        f"| | **All five** | **{total:.3f}** | **{100 * total / step_s:.1f} %** |"
     )
     lines.append("")
+    if projected:
+        lines += [
+            "| Stage | #4981 s | The step s | Saving s | #4809 s | Projected s (p) "
+            "| Projected saving s (p) | The step against the projection s | Ports |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+    else:
+        lines += [
+            "| Stage | #4981 s | The step s | Saving s | Ports |",
+            "|---|---|---|---|---|",
+        ]
+    sums = [0.0] * 4
+    for st, _, ledger_s, proj_s, ports in STAGES:
+        was, now = got[st]
+        sums = [a + b for a, b in zip(sums, (was, now, ledger_s, proj_s), strict=True)]
+        row = f"| {st} | {was:.3f} | {now:.3f} | {was - now:+.3f} |"
+        if projected:
+            row += (
+                f" {ledger_s:.2f} | {proj_s:.2f} | {ledger_s - proj_s:+.2f} "
+                f"| {now - proj_s:+.3f} |"
+            )
+        lines.append(row + f" {ports} |")
+    tot = (
+        f"| **The step** | **{sums[0]:.3f}** | **{sums[1]:.3f}** "
+        f"| **{sums[0] - sums[1]:+.3f}** |"
+    )
+    if projected:
+        tot += (
+            f" **{sums[2]:.2f}** | **{sums[3]:.2f}** | **{sums[2] - sums[3]:+.2f}** "
+            f"| **{sums[1] - sums[3]:+.3f}** |"
+        )
+    lines += [tot + " |", ""]
+    lines.append(
+        f"The step: {run_s[step]:.3f} s of its steps' runs, {execute[step]:.3f} s "
+        f"of wall time (`execute`, which holds its writes, {write_s[step]:.3f} s), "
+        f"against the target's {TARGET_S:.0f} s: "
+        f"{execute[step] - TARGET_S:+.3f} s."
+    )
+    lines.append("")
+    lines += left(got, write_s[step], run_s, execute)
     pass_lines, pass_checks = pass_table(timings)
     lines += pass_lines
-    e = [qd_energies(r) for r in runs]
-    de = max(abs(x - y) for x, y in zip(*e, strict=True))
     checks = {
-        "gaps": [abs(run_s[k] - named_s[k]) for k in (0, 1)],
-        "rest": rest_s,
-        "energies": e,
-        "de": de,
+        "gaps": [abs(run_s[k] - (rows_s[k] - rest_s[k])) for k in range(len(runs))],
+        "energies": [qd_energies(r) for r in runs],
+        "gradients": [read_npy(r / "gradient.npy") for r in runs],
+        "couplings": [read_npy(r / "nac.npy") for r in runs],
+        "probes": probe_rows,
+        "stages": got,
+        "execute": execute,
         **pass_checks,
     }
     return lines, checks
@@ -527,176 +799,217 @@ def pass_split(timing: dict) -> dict | None:
     return out
 
 
+# The open issues that touch a stage the step still spends, by stage (none
+# where no open issue does). Read off the tracker at #4986.
+OPEN = {
+    "The class walks backwards": "#4661 (its fetches and drains on a side "
+    "stream, at most walks.md's bound); the seven classes' own reverse, the "
+    "rest, no open issue",
+    "The Z-vectors": "#4878 (milestone 92's uniform QD Lagrangian at equal "
+    "weights, no ζ) reshapes the QD solves; no issue times them",
+    "The derivative pass": "#4663 (`transform_derivative` over the caller's B, "
+    "its own fit dropped) reaches the fit's rows",
+}
+
+
+def left(got: dict, write: float, run_s: list[float], execute: list[float]) -> list:
+    """The closing section: what the step still spends, by stage, largest
+    first, the open issue that touches each, and the step against `cold`
+    and `coupled`."""
+    k = {n: RUN_NAMES.index(n) for n in RUN_NAMES}
+    out = [
+        "What is left, by stage, largest first (the step's seconds), and the "
+        "open issue, if any, that touches each:",
+        "",
+        "| Stage | The step s | Share of its runs | Open issue |",
+        "|---|---|---|---|",
+    ]
+    total = run_s[k["step"]]
+    for st, (_, now) in sorted(got.items(), key=lambda kv: -kv[1][1]):
+        out.append(
+            f"| {st} | {now:.3f} | {100 * now / total:.1f} % | {OPEN.get(st, 'none')} |"
+        )
+    out.append(
+        f"| The step's writes (`[nevpt2_response] write = true`, the next "
+        f"step's start; outside the runs, inside `execute`) | {write:.3f} | | "
+        "none |"
+    )
+    out += [
+        "",
+        f"The step's runs are {run_s[k['step']]:.3f} s against `cold`'s "
+        f"{run_s[k['cold']]:.3f} s and `coupled`'s {run_s[k['coupled']]:.3f} s "
+        f"(`execute` {execute[k['step']]:.3f}, {execute[k['cold']]:.3f} and "
+        f"{execute[k['coupled']]:.3f} s, the step's holding its writes): "
+        + (
+            "the block solve with the carried start is the faster, so it is "
+            "the carried step's config."
+            if run_s[k["step"]] <= run_s[k["coupled"]]
+            else "the coupled solve, cold, is the faster."
+        ),
+        "",
+    ]
+    return out
+
+
 def pass_table(timings: list[dict]) -> tuple[list[str], dict]:
     splits = [pass_split(t) for t in timings]
     if any(s is None for s in splits):
         sys.exit("a run has no df_gradient › pass scope")
-    a, b = splits
 
-    # Run 0's pass is two sub-passes (the state's adjoint and the
-    # coupling's), run 1's one: what comes after the step's first sub-pass
-    # is half of run 0's and all of run 1's.
-    def after(x0: float, x1: float) -> float:
-        return x0 / 2 + x1
+    def row(label: str, per) -> str:
+        return f"| {label} |" + "".join(
+            f" {c} | {s:.3f} |" if c != "" or s else " | |" for c, s in per
+        )
 
-    def row(label: str, c0, s0: float, c1, s1: float) -> str:
-        return f"| {label} | {c0} | {s0:.3f} | {c1} | {s1:.3f} | {after(s0, s1):.3f} |"
-
-    def group(label: str, key: str, labels: dict) -> list[str]:
-        total = [sum(s for _, _, s in sp[key]) for sp in splits]
-        out = [row(f"The {label}", "", total[0], "", total[1])]
-        of_b = {n: (c, s) for n, c, s in b[key]}
-        for n, c, s in a[key]:
-            out.append(row(f"  of it, {labels[n]}", c, s, *of_b.get(n, (0, 0.0))))
-        return out
-
+    head = "| Row |" + "".join(f" `{n}` calls | `{n}` s |" for n in RUN_NAMES)
     lines = [
-        "Group (5) opened: one derivative pass, `df_gradient › pass`, an "
-        "adjoint a sub-pass (run 0 two, run 1 one), split into its Γ build, "
-        "its fit and its three-centre derivative kernels (pass two's "
-        "`launches`). Each row is its scopes' totals. The fit holds the "
-        "`transform` that makes its partner T^w = Cᵀ B C, which only the fit "
-        'reads. The "rest" row is the pass\'s time no scope covers: κ and '
-        "the densities' gemms.",
+        "The derivative pass, `df_gradient › pass`, one pass over every adjoint "
+        "since #4984 (each state's and h_PQ's), split into its Γ build, its fit "
+        "and its three-centre derivative kernels (pass two's `launches`). Each "
+        "row is its scopes' totals. The fit holds the `transform` that makes "
+        'its partner T^w = Cᵀ B C. The "rest" row is the pass\'s time no scope '
+        "covers: κ and the densities' gemms.",
         "",
-        "| Row | Run 0 calls | Run 0 s | Run 1 calls | Run 1 s | After the step's "
-        "first sub-pass s |",
-        "|---|---|---|---|---|---|",
+        head,
+        "|---|" + "---|---|" * len(RUN_NAMES),
     ]
-    lines += group("Γ build", "gamma", GAMMA_LABELS)
-    lines += group("fit", "fit", FIT_LABELS)
+    for label, key, labels in (
+        ("The Γ build", "gamma", GAMMA_LABELS),
+        ("The fit", "fit", FIT_LABELS),
+    ):
+        lines.append(row(label, [("", sum(s for _, _, s in sp[key])) for sp in splits]))
+        names = [n for n, _, _ in splits[0][key]]
+        for n in names:
+            per = []
+            for sp in splits:
+                got = {m: (c, s) for m, c, s in sp[key]}
+                per.append(got.get(n, (0, 0.0)))
+            lines.append(row(f"  of it, {labels[n]}", per))
+    lines.append(
+        row("The three-centre derivative kernels", [sp["kernels"] for sp in splits])
+    )
     lines.append(
         row(
-            "  of the fit's own, the partner's half of its upload and trsm",
-            "",
-            a["partner"],
-            "",
-            b["partner"],
+            "rest: pass, no scope (κ, the densities' gemms)",
+            [(1, sp["rest"]) for sp in splits],
         )
     )
     lines.append(
-        row("The three-centre derivative kernels", *a["kernels"], *b["kernels"])
-    )
-    lines.append(
-        row(
-            "rest: pass, no scope (κ, the densities' gemms)", 1, a["rest"], 1, b["rest"]
-        )
-    )
-    lines.append(
-        f"| **The pass** | {a['count']} | **{a['total']:.3f}** | {b['count']} "
-        f"| **{b['total']:.3f}** | **{after(a['total'], b['total']):.3f}** |"
-    )
-    lines.append("")
-
-    def piece(key: str, name: str) -> float:
-        got = [next((s for n, _, s in sp[key] if n == name), 0.0) for sp in splits]
-        return after(*got)
-
-    kernels = after(a["kernels"][1], b["kernels"][1])
-    transform = piece("fit", "transform")
-    partner = after(a["partner"], b["partner"])
-    keep = kernels + transform + partner
-    average = after(a["average"], b["average"])
-    lines.append(
-        f"A shared pass could at most keep {keep:.3f} s of the step: the "
-        f"kernels' generation after the step's first sub-pass, {kernels:.3f} s "
-        "(their contraction with each further Γ counted as free), and the "
-        "pieces whose input is the same for every adjoint: the partner's "
-        f"transform, {transform:.3f} s, and the partner's half of the fit's "
-        f"upload and trsm, {partner:.3f} s. Of the Γ build, the Fock's "
-        "F̄^A and F̄ (γ̄ and Γ̄'s, `fock › average fock`) share their input too: "
-        f"{average:.3f} s after the first sub-pass, which would raise the bound "
-        f"to {keep + average:.3f} s. "
-        "The RDMs past γ̄ and Γ̄, the J/K, the store, the Coulomb vectors, "
-        "Γ's gemms and the fit's product and download are each adjoint's own."
+        "| **The pass** |"
+        + "".join(f" {sp['count']} | **{sp['total']:.3f}** |" for sp in splits)
     )
     lines.append("")
     return lines, {
-        "pass_rest": [a["rest"], b["rest"]],
-        "pass": [a["total"], b["total"]],
+        "pass_rest": [sp["rest"] for sp in splits],
+        "pass": [sp["total"] for sp in splits],
     }
+
+
+def largest_delta(a: list[float], b: list[float]) -> float:
+    return max(abs(x - y) for x, y in zip(a, b, strict=True))
 
 
 def acceptance(checks: dict) -> list[str]:
     lines = []
-    for k in (0, 1):
+    for k, n in enumerate(RUN_NAMES):
         gap = checks["gaps"][k]
         verdict = "pass" if gap <= SUM_BAR_S else "FAIL"
         lines.append(
-            f"- run {k}: the named rows sum to the steps' runs within {gap:.3f} s "
+            f"- `{n}`: the named rows sum to the steps' runs within {gap:.3f} s "
             f"(the rest rows), against {SUM_BAR_S} s: {verdict}"
         )
-    for k in (0, 1):
+    for k, n in enumerate(RUN_NAMES):
         gap = abs(checks["pass_rest"][k])
         verdict = "pass" if gap <= SUM_BAR_S else "FAIL"
         lines.append(
-            f"- run {k}: the derivative pass's three rows sum to its "
+            f"- `{n}`: the derivative pass's three rows sum to its "
             f"{checks['pass'][k]:.3f} s within {gap:.3f} s (its rest row), "
             f"against {SUM_BAR_S} s: {verdict}"
         )
-    de = checks["de"]
-    verdict = "pass" if de <= ENERGY_BAR else "FAIL"
-    lines.append(
-        f"- the two runs' QD energies {checks['energies'][0]} and "
-        f"{checks['energies'][1]}: max |ΔE| {de:.2e} hartree against "
-        f"{ENERGY_BAR:.0e}: {verdict}"
-    )
+    cold = RUN_NAMES.index("cold")
+    e0, g0, d0 = (checks[key][cold] for key in ("energies", "gradients", "couplings"))
+    scale = max(abs(v) for v in d0)
+    for k, n in enumerate(RUN_NAMES):
+        if k == cold:
+            continue
+        de = largest_delta(checks["energies"][k], e0)
+        # Not gated: the PT2 energy is first order in the orbitals, and the
+        # two runs' CASSCFs stop at two points within conv_tol_grad of each
+        # other from two starts. ENERGY_BAR is walks.md's, the same run's.
+        lines.append(
+            f"- `{n}`'s QD energies {checks['energies'][k]} against `cold`'s "
+            f"{e0}: max |ΔE| {de:.2e} hartree, not gated (the CASSCFs stop "
+            "at two points within conv_tol_grad)"
+        )
+        dg = largest_delta(checks["gradients"][k], g0)
+        verdict = "pass" if dg <= GRADIENT_BAR else "FAIL"
+        lines.append(
+            f"- `{n}`'s gradients, both states, against `cold`'s: max |Δg| "
+            f"{dg:.2e} hartree/bohr against {GRADIENT_BAR:.0e}: {verdict}"
+        )
+        d = checks["couplings"][k]
+        # Each run's CASSCF picks its own roots' signs: the coupling's
+        # overall sign is the run's gauge.
+        sign = 1.0 if sum(x * y for x, y in zip(d, d0, strict=True)) >= 0 else -1.0
+        dd = largest_delta([sign * x for x in d], d0) / scale
+        verdict = "pass" if dd <= COUPLING_BAR else "FAIL"
+        lines.append(
+            f"- `{n}`'s coupling against `cold`'s, its sign aligned "
+            f"({'same' if sign > 0 else 'flipped'}): largest |Δ| {dd:.2e} of "
+            f"`cold`'s largest component, {scale:.4e}, against "
+            f"{COUPLING_BAR:.0e}: {verdict}"
+        )
     return lines
 
 
 def cmd_table(args: argparse.Namespace) -> None:
-    body, checks = table(
-        "Decapentaene π CAS(10,10), SA(2), cc-pVDZ / cc-pVDZ-JKFIT",
-        [RUNS / "step_0", RUNS / "step_1"],
-        [RUNS / "step_0.log", RUNS / "step_1.log"],
-    )
-    acc = acceptance(checks)
-    lrsb = RUNS / "lrsb"
-    if (lrsb / "step_0" / "timing.json").exists() and (
-        lrsb / "step_1" / "timing.json"
-    ).exists():
-        lbody, lchecks = table(
-            "L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT (not gated)",
-            [lrsb / "step_0", lrsb / "step_1"],
-            [lrsb / "step_0.log", lrsb / "step_1.log"],
-        )
-        lacc = acceptance(lchecks)
-    else:
-        lbody, lacc = (
-            ["### L-RSB", "", "Skipped: no `--lrsb <dir>` run in `runs/lrsb/`."],
-            [],
-        )
-    text = [
-        HEADER,
-        "",
-        *body,
-        "Acceptance (`ledger.py table`'s check):",
-        "",
-        *acc,
-        "",
-        *lbody,
-    ]
-    if lacc:
-        text += ["L-RSB's same checks, not gated:", "", *lacc]
-    (HERE / "redundancy.md").write_text("\n".join(text) + "\n")
-    print("\n".join(acc + lacc))
-    if any("FAIL" in line for line in acc):
+    out = [HEADER, ""]
+    fails = False
+    printed = []
+    for system, name, into in SYSTEMS:
+        if not all((into / n / "timing.json").exists() for n in RUN_NAMES):
+            out += [f"### {name}", "", "Not run: `runs/` holds no step of it.", ""]
+            printed.append(f"{name}: not run")
+            if system == "decapentaene":
+                fails = True
+            continue
+        body, checks = table(name, system, into)
+        acc = acceptance(checks)
+        out += [*body, "Acceptance (`ledger.py table`'s check):", "", *acc, ""]
+        printed += [name, *acc]
+        fails |= any("FAIL" in line for line in acc)
+    (HERE / "redundancy.md").write_text("\n".join(out))
+    print("\n".join(printed))
+    if fails:
         sys.exit(1)
 
 
-HEADER = """# The redundancy ledger of one carried step
+SYSTEMS = (
+    ("decapentaene", "Decapentaene π CAS(10,10), SA(2), cc-pVDZ / cc-pVDZ-JKFIT", RUNS),
+    ("lrsb", "L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT", RUNS / "lrsb"),
+)
 
-Written by `ledger.py table` from `runs/`'s two runs of the step (`README.md`
-says how they were run). One row a stage, its calls (a scope's count; a
-Z-vector's columns of H̃) and seconds a run (`timing.json`, the stage's own
-time, its nested rows taken out), and the seconds that repeat an identical
-input within the step, numbered by what would remove them (the groups under
-each table). A "rest:" row is time inside a scope that no scope of its own
-covers. Under `sync_stages = true` the RDM rows (`rdm3`, `trans_rdm3` and
-their adjoints) sync at their ends, as do the shared builders and the class
-walks backwards before them, so their seconds are the device's. A probe
-column has no scope: its seconds are its call's, at its share of the call's
-columns of H̃."""
+
+HEADER = """# The ledger of one carried step, every port on
+
+Written by `ledger.py table` from `runs/` (`README.md` says how they were
+run): for each system, the carried step (`step`) and the two runs it is read
+against, `cold` (#4981's settings in one run) and `coupled` (the step with
+the coupled solve, cold). One row a stage, its calls (a scope's count) and
+seconds a run (`timing.json`, the stage's own time, its nested rows taken
+out), beside #4981's two-run step (`baseline_4981.json`, run 0 and run 1
+summed, on another card: one H100 80GB HBM3 at 54bc92f43). A "rest:" row
+is time inside a scope that no scope of its own covers. Under `sync_stages
+= true` the RDM rows and the class walks backwards sync at their ends, so
+their seconds are the device's. A probe column has no scope: its seconds
+are its call's, at its share of the call's products, and a run whose ρ is
+carried or probed already runs none.
+
+#4986's runs: one GH200 480GB (an H100 96GB HBM3 behind a Grace CPU), the
+card's lock held, the release binary at 5097e8f39. #4981's and #4860's
+numbers are one H100 80GB HBM3 behind an x86 host, so a saving against
+them holds the card's change with the ports'; `cold` is this card's
+like-for-like reference."""
 
 
 # ---------------------------------------------------------------- walks.md
@@ -767,7 +1080,12 @@ def slot_columns(c: dict, mib: int) -> int:
     return min(nc * nv, max(rows, max(nc, nv)))
 
 
-def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, dict]:
+WALK_RUNS = ("cold", "step")
+OLD_KET = "ket backwards' own: the seven classes' reverse"
+
+
+def walks_table(name: str, system: str, into: Path) -> tuple[list, dict]:
+    runs = [into / n for n in WALK_RUNS]
     timings = [load(r) for r in runs]
     steps = [{s["name"]: s for s in t["steps"]}["nevpt2_response"] for t in timings]
     roots = [node(st, WALKS) for st in steps]
@@ -776,39 +1094,74 @@ def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, di
     per = [{row["path"]: row for row in walk_rows(r)} for r in roots]
     paths = list(per[0]) + [p for p in per[1] if p not in per[0]]
     none = {"calls": 0, "own": 0.0, "total": 0.0, "waits": 0.0}
+    old = {
+        label: (s0 + s1, three)
+        for label, s0, s1, three in json.loads(BASELINE.read_text())["walks"][system]
+    }
 
-    def seed_cells(a: float, b: float) -> list[str]:
-        # One seed is run 1's; the second's increment run 0 less run 1; a
-        # third seed (#4845's one walk) projected at that increment again.
-        return [f"{b:.3f}", f"{a - b:+.3f}", f"{b + 2 * (a - b):.3f}"]
+    def was(label: str) -> str:
+        got = old.get(label)
+        return " | |" if got is None else f" {got[0]:.3f} | {got[1]:.3f} |"
 
     lines = [f"### {name}", ""]
-    lines.append(
-        "| Row (own time) | Run 0 calls | Run 0 s | Run 0 waits s | Run 1 calls "
-        "| Run 1 s | One seed s | Second seed s | Three seeds s (projected) |"
-    )
-    lines.append("|---|---|---|---|---|---|---|---|---|")
+    head = "| Row (own time) | #4981 s (run 0 + run 1) | #4981 three seeds s (p) |"
+    for n in WALK_RUNS:
+        head += f" `{n}` calls | `{n}` s | `{n}` waits s |"
+    lines += [head, "|---|---|---|" + "---|---|---|" * len(WALK_RUNS)]
     rows = []
     for p in paths:
-        a, b = per[0].get(p, none), per[1].get(p, none)
         label = " › ".join(p[:-1] + (OWN.get(p[-1], p[-1]),))
-        rows.append((p, label, a, b))
+        rows.append((p, label, [per[j].get(p, none) for j in range(len(runs))]))
     walls = [r["total"] * NS for r in roots]
-    rest = [w - sum(row[2 + j]["own"] for row in rows) for j, w in enumerate(walls)]
-    for _, label, a, b in rows:
+    rest = [w - sum(row[2][j]["own"] for row in rows) for j, w in enumerate(walls)]
+    for _, label, got in rows:
         lines.append(
-            f"| {label} | {a['calls']} | {a['own']:.3f} | {a['waits']:.3f} "
-            f"| {b['calls']} | {b['own']:.3f} | "
-            + " | ".join(seed_cells(a["own"], b["own"]))
-            + " |"
+            f"| {label} |{was(label)}"
+            + "".join(
+                f" {g['calls']} | {g['own']:.3f} | {g['waits']:.3f} |" for g in got
+            )
         )
     lines.append(
-        f"| rest: qd walk backwards, no scope | 1 | {rest[0]:.3f} | | 1 "
-        f"| {rest[1]:.3f} | " + " | ".join(seed_cells(*rest)) + " |"
+        "| rest: qd walk backwards, no scope |"
+        + was("rest: qd walk backwards, no scope")
+        + "".join(f" 1 | {r:.3f} | |" for r in rest)
     )
     lines.append(
-        f"| **The class walks backwards** | 1 | **{walls[0]:.3f}** | | 1 "
-        f"| **{walls[1]:.3f}** | " + " | ".join(seed_cells(*walls)) + " |"
+        "| **The class walks backwards** |"
+        + was("The class walks backwards")
+        + "".join(
+            f" {r['count']} | **{w:.3f}** | |"
+            for r, w in zip(roots, walls, strict=True)
+        )
+    )
+    lines.append("")
+    # #4981's walks had no class scopes: its `ket backwards`' own row held
+    # the seven classes' reverse, which is today's own and classes' rows.
+    ket = []
+    for j in range(len(runs)):
+        ket.append(
+            sum(
+                row[2][j]["own"]
+                for row in rows
+                if row[0] == ("ket backwards",)
+                or (
+                    len(row[0]) == 2
+                    and row[0][0] == "ket backwards"
+                    and row[0][1].removesuffix(" backwards") in CLASSES
+                )
+            )
+        )
+    lines.append(
+        "#4981's `ket backwards`' own row, which had no class scopes, is "
+        "today's `ket backwards`' own row and its seven classes' own rows "
+        "together: "
+        + ", ".join(f"`{n}` {k:.3f} s" for n, k in zip(WALK_RUNS, ket, strict=True))
+        + (
+            f", against #4981's {old[OLD_KET][0]:.3f} s over its two runs "
+            f"({old[OLD_KET][1]:.3f} s projected at three seeds)."
+            if OLD_KET in old
+            else "."
+        )
     )
     lines.append("")
     lines.append(
@@ -816,76 +1169,75 @@ def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, di
         "#4851's synced RDM rows:"
     )
     lines.append("")
-    lines.append(
-        "| Row | Run 0 calls | Run 0 s | Run 1 calls | Run 1 s "
-        "| One seed s | Second seed s | Three seeds s (projected) |"
-    )
-    lines.append("|---|---|---|---|---|---|---|---|")
+    lines.append("| Row |" + "".join(f" `{n}` calls | `{n}` s |" for n in WALK_RUNS))
+    lines.append("|---|" + "---|---|" * len(WALK_RUNS))
     for label, path in BESIDE:
         got = [node(st, path) for st in steps]
-        cs = [g["count"] if g else 0 for g in got]
-        ss = [g["total"] * NS if g else 0.0 for g in got]
         lines.append(
-            f"| {label} | {cs[0]} | {ss[0]:.3f} | {cs[1]} | {ss[1]:.3f} | "
-            + " | ".join(seed_cells(*ss))
-            + " |"
+            f"| {label} |"
+            + "".join(
+                f" {g['count']} | {g['total'] * NS:.3f} |" if g else " | |" for g in got
+            )
         )
     lines.append("")
 
     # The levers, each an upper bound on the seconds it can remove.
     def summed(last: str, key: str, j: int) -> float:
-        return sum(row[2 + j][key] for row in rows if row[0][-1] == last)
+        return sum(row[2][j][key] for row in rows if row[0][-1] == last)
 
     def calls(last: str, j: int) -> int:
-        return sum(row[2 + j]["calls"] for row in rows if row[0][-1] == last)
+        return sum(row[2][j]["calls"] for row in rows if row[0][-1] == last)
 
-    gather = [summed("gather", "own", j) for j in (0, 1)]
-    drain = [summed("bars drain", "total", j) for j in (0, 1)]
-    fetch_rest = [summed("block fetch", "own", j) for j in (0, 1)]
-    fetch = [summed("block fetch", "total", j) for j in (0, 1)]
+    js = range(len(runs))
+    drain = [summed("bars drain", "total", j) for j in js]
+    fetch_rest = [summed("block fetch", "own", j) for j in js]
+    fetch = [summed("block fetch", "total", j) for j in js]
     device = [
         sum(summed(f"{c} backwards", "own", j) for c in CLASSES + ("sijrs",))
-        for j in (0, 1)
+        for j in js
     ]
-    side = [min(drain[j] + fetch_rest[j], device[j]) for j in (0, 1)]
-    c = counts_of(runs[0], logs[0])
+    side = [min(drain[j] + fetch_rest[j], device[j]) for j in js]
+    step = WALK_RUNS.index("step")
+    c = counts_of(runs[step], into / "step.log")
     cols = {mib: slot_columns(c, mib) for mib in TILE_MIB}
     whole = c["core"] * c["virt"]
     ratio = cols[TILE_MIB[0]] / cols[TILE_MIB[1]]
-    tile = [(fetch[j] + drain[j]) * (1 - ratio) for j in (0, 1)]
+    tile = [(fetch[j] + drain[j]) * (1 - ratio) for j in js]
     lines.append(
-        "What each open lever can reach, read off the rows, an upper bound in "
-        "seconds (the three overlap, so they do not add):"
+        "What each lever left can reach, read off the rows, an upper bound in "
+        "seconds (the two overlap, so they do not add). #4457's gather-free "
+        "fetch landed (PR 5007): the walks hold no gather. The tile cap is a "
+        "key (#4648, PR 4898) the step leaves at its default:"
     )
     lines.append("")
     lines.append(
-        "| Lever | What it can remove | Run 0 s | Run 1 s "
-        "| One seed s | Second seed s | Three seeds s (projected) |"
+        "| Lever | What it can remove |" + "".join(f" `{n}` s |" for n in WALK_RUNS)
     )
-    lines.append("|---|---|---|---|---|---|---|")
+    lines.append("|---|---|" + "---|" * len(WALK_RUNS))
+
+    def lever(name_: str, what: str, vals) -> str:
+        return f"| {name_} | {what} |" + "".join(f" {v:.3f} |" for v in vals)
+
     lines.append(
-        "| #4457, the fetch gather-free (`upload_2d`) | every gather "
-        f"| {gather[0]:.3f} | {gather[1]:.3f} | "
-        + " | ".join(seed_cells(*gather))
-        + " |"
-    )
-    lines.append(
-        "| #4661, fetch and drain on a side stream | every drain (its scatter "
-        "and waits) and every fetch less its gather, at most the classes' own "
-        f"time it can hide behind | {side[0]:.3f} | {side[1]:.3f} | "
-        + " | ".join(seed_cells(*side))
-        + " |"
+        lever(
+            "#4661, fetch and drain on a side stream",
+            "every drain (its scatter and waits) and every fetch less its gather, "
+            "at most the classes' own time it can hide behind",
+            side,
+        )
     )
     lines.append(
-        f"| #4648, `tile_mib` {TILE_MIB[1]} for {TILE_MIB[0]} | every fetch and "
-        f"drain, at calls in proportion to 1 / columns a slot "
-        f"(1 − {ratio:.2f}) | {tile[0]:.3f} | {tile[1]:.3f} | "
-        + " | ".join(seed_cells(*tile))
-        + " |"
+        lever(
+            f"`[nevpt2] tile_mib = {TILE_MIB[1]}` for its default {TILE_MIB[0]} "
+            "(#4648's key, PR 4898)",
+            "every fetch and drain, at calls in proportion to 1 / columns a slot "
+            f"(1 − {ratio:.2f})",
+            tile,
+        )
     )
     lines.append("")
     lines.append(
-        f"#4648's counts: the frame is {c['aux']} aux, {c['core']} core, "
+        f"The tile cap's counts: the frame is {c['aux']} aux, {c['core']} core, "
         f"{c['act']} active and {c['virt']} virtual orbitals, so B_cv is "
         f"{whole} columns of {c['aux']} aux. A slot holds "
         + ", ".join(
@@ -893,45 +1245,37 @@ def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, di
             + (" (B_cv whole)" if cols[m] == whole else "")
             for m in TILE_MIB
         )
-        + f", and at k seeds the source's runs and each seed's bar slot are a "
-        f"k-th of that: run 0 (k = 2) {cols[TILE_MIB[0]] // 2} columns a fetch "
-        f"at {TILE_MIB[0]} MiB, run 1 (k = 1) {cols[TILE_MIB[0]]}. The walks "
-        f"made {calls('block fetch', 0)} and {calls('block fetch', 1)} fetches "
-        f"and {calls('bars drain', 0)} and {calls('bars drain', 1)} drains. "
-        "The bound counts a fetch's and a drain's whole time as per call; "
-        "#4457's H100 measurement saw the counts fall 3.7× (5773 → 1573) "
-        "from 256 to 512 MiB, more than the columns' 2×, so a cap's real "
-        "saving can pass this row's."
+        + ", and at k seeds the source's runs and each seed's bar slot are a "
+        "k-th of that. The step's walks made "
+        f"{calls('block fetch', step)} fetches and {calls('bars drain', step)} "
+        "drains."
     )
     lines.append("")
-    lead = sorted(rows, key=lambda r: r[3]["own"] + 2 * (r[2]["own"] - r[3]["own"]))
-    lead = lead[::-1][:3]
+    lead = sorted(rows, key=lambda r: r[2][step]["own"])[::-1][:3]
     levers = {
-        "gather": "#4457 (the gather) and #4648 (fewer fetches)",
-        "scatter": "#4661 (the drain on a side stream) and #4648 (fewer drains)",
-        "bars drain": "#4661 and #4648",
-        "block fetch": "#4661 (hidden on a side stream) and #4648",
+        "scatter": "#4661 (the drain on a side stream) and `tile_mib` (fewer drains)",
+        "bars drain": "#4661 and `tile_mib`",
+        "block fetch": "#4661 (hidden on a side stream) and `tile_mib`",
     }
-    lines.append("The three rows that lead, at three seeds projected:")
+    lines.append("The three rows that lead in the step:")
     lines.append("")
-    for p, label, a, b in lead:
-        three = b["own"] + 2 * (a["own"] - b["own"])
-        lever = levers.get(p[-1])
+    for p, label, got in lead:
+        lever_ = levers.get(p[-1])
         lines.append(
-            f"- {label}: {three:.3f} s. "
-            + (f"Lever: {lever}." if lever else "No open lever.")
+            f"- {label}: {got[step]['own']:.3f} s. "
+            + (f"Lever: {lever_}." if lever_ else "No open lever.")
         )
     lines.append("")
     # `ket backwards`' total against its seven class scopes', its own and
     # its hand-off's (#4951's acceptance).
-    ket = [per[j].get(("ket backwards",), none) for j in (0, 1)]
+    kets = [per[j].get(("ket backwards",), none) for j in js]
     kids = [
         [
-            row
-            for path, row in per[j].items()
+            r
+            for path, r in per[j].items()
             if len(path) == 2 and path[0] == "ket backwards"
         ]
-        for j in (0, 1)
+        for j in js
     ]
     classes = [
         sum(
@@ -939,13 +1283,13 @@ def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, di
             for r in kids[j]
             if r["path"][1].removesuffix(" backwards") in CLASSES
         )
-        for j in (0, 1)
+        for j in js
     ]
-    parts = [ket[j]["own"] + sum(r["total"] for r in kids[j]) for j in (0, 1)]
+    parts = [kets[j]["own"] + sum(r["total"] for r in kids[j]) for j in js]
     checks = {
         "rest": rest,
         "walls": walls,
-        "ket": [(ket[j]["total"], classes[j], ket[j]["own"], parts[j]) for j in (0, 1)],
+        "ket": [(kets[j]["total"], classes[j], kets[j]["own"], parts[j]) for j in js],
         "energies": [qd_energies(r) for r in runs],
     }
     return lines, checks
@@ -953,93 +1297,97 @@ def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, di
 
 def walks_acceptance(checks: dict, reference: list[list[float]] | None) -> list[str]:
     lines = []
-    for j in (0, 1):
+    for j, n in enumerate(WALK_RUNS):
         r = checks["rest"][j]
         verdict = "pass" if abs(r) <= SUM_BAR_S else "FAIL"
         lines.append(
-            f"- run {j}: the named rows sum to the walks' {checks['walls'][j]:.3f} s "
+            f"- `{n}`: the named rows sum to the walks' {checks['walls'][j]:.3f} s "
             f"within {abs(r):.3f} s (the rest row), against {SUM_BAR_S} s: {verdict}"
         )
-    for j in (0, 1):
+    for j, n in enumerate(WALK_RUNS):
         total, classes, own, parts = checks["ket"][j]
         verdict = "pass" if abs(total - parts) <= SUM_BAR_S else "FAIL"
         lines.append(
-            f"- run {j}: `ket backwards`' {total:.3f} s is its seven classes' "
+            f"- `{n}`: `ket backwards`' {total:.3f} s is its seven classes' "
             f"{classes:.3f} s, its own {own:.3f} s and its hand-off's, within "
             f"{abs(total - parts):.3f} s against {SUM_BAR_S} s: {verdict}"
         )
-    if reference is None:
-        return lines
-    for j in (0, 1):
+    for j, n in enumerate(WALK_RUNS):
         got, want = checks["energies"][j], reference[j]
         de = max(abs(x - y) for x, y in zip(got, want, strict=True))
         verdict = "pass" if de <= ENERGY_BAR else "FAIL"
         lines.append(
-            f"- run {j}: QD energies {got} against redundancy.md's {want}: "
+            f"- `{n}`: QD energies {got} against redundancy.md's {want}: "
             f"max |ΔE| {de:.2e} hartree against {ENERGY_BAR:.0e}: {verdict}"
         )
     return lines
 
 
-def redundancy_energies() -> list[list[float]]:
-    """Decapentaene's two runs' QD energies, as redundancy.md quotes them."""
+def redundancy_energies(name: str) -> list[list[float]]:
+    """A system's `step` and `cold` QD energies, as redundancy.md quotes
+    them, in WALK_RUNS' order."""
     text = (HERE / "redundancy.md").read_text()
-    m = re.search(r"QD energies (\[[^\]]*\]) and (\[[^\]]*\])", text)
-    if m is None:
-        sys.exit("redundancy.md quotes no QD energies")
-    return [json.loads(m.group(1)), json.loads(m.group(2))]
+    section = text[text.index(f"### {name}") :]
+    found = {}
+    for m in re.finditer(
+        r"`(\w+)`'s QD energies (\[[^\]]*\]) against `cold`'s (\[[^\]]*\])", section
+    ):
+        found[m.group(1)] = json.loads(m.group(2))
+        found["cold"] = json.loads(m.group(3))
+        if len(found) == 3:
+            break
+    if not all(n in found for n in WALK_RUNS):
+        sys.exit(f"redundancy.md quotes no QD energies for {name}")
+    return [found[n] for n in WALK_RUNS]
 
 
 def cmd_walks(args: argparse.Namespace) -> None:
-    body, checks = walks_table(
-        "Decapentaene π CAS(10,10), SA(2), cc-pVDZ / cc-pVDZ-JKFIT",
-        [RUNS / "step_0", RUNS / "step_1"],
-        [RUNS / "step_0.log", RUNS / "step_1.log"],
-    )
-    acc = walks_acceptance(checks, redundancy_energies())
-    lrsb = RUNS / "lrsb"
-    lacc: list[str] = []
-    if all((lrsb / f"step_{k}" / "timing.json").exists() for k in (0, 1)):
-        lbody, lchecks = walks_table(
-            "L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT (not gated)",
-            [lrsb / "step_0", lrsb / "step_1"],
-            [lrsb / "step_0.log", lrsb / "step_1.log"],
-        )
-        lacc = walks_acceptance(lchecks, None)
-    else:
-        lbody = ["### L-RSB", "", "Skipped: no `--lrsb <dir>` run in `runs/lrsb/`."]
-    text = [WALKS_HEADER, "", *body, "Acceptance (`ledger.py walks`' check):", ""]
-    text += [*acc, "", *lbody]
-    if lacc:
-        text += ["L-RSB's same sum, not gated:", "", *lacc]
-    (HERE / "walks.md").write_text("\n".join(text) + "\n")
-    print("\n".join(acc + lacc))
-    if any("FAIL" in line for line in acc):
+    out = [WALKS_HEADER, ""]
+    fails = False
+    printed = []
+    for system, name, into in SYSTEMS:
+        if not all((into / n / "timing.json").exists() for n in WALK_RUNS):
+            out += [f"### {name}", "", "Not run: `runs/` holds no step of it.", ""]
+            printed.append(f"{name}: not run")
+            if system == "decapentaene":
+                fails = True
+            continue
+        body, checks = walks_table(name, system, into)
+        acc = walks_acceptance(checks, redundancy_energies(name))
+        out += [*body, "Acceptance (`ledger.py walks`' check):", "", *acc, ""]
+        printed += [name, *acc]
+        fails |= any("FAIL" in line for line in acc)
+    (HERE / "walks.md").write_text("\n".join(out))
+    print("\n".join(printed))
+    if fails:
         sys.exit(1)
 
 
-WALKS_HEADER = """# The class walks backwards, fixed against a seed
+WALKS_HEADER = """# The class walks backwards, inside
 
-Written by `ledger.py walks` from `runs/`'s two runs of the step (`README.md`
-says how they were run): the inside of `redundancy.md`'s row "The class walks
-backwards", `nevpt2_response › lagrangian › E[W] backwards › qd walk
-backwards`. One row a scope under it, at its own time (its total less its
-children's), the scope's path written down to it; "rest:" is the walks'
-time no scope under it covers. Run 0 walks two seeds at once (the state's
-and the coupling's, `qd_adjoint_seeds`), run 1 one, over the same two kets.
-So one seed is run 1's seconds, the second seed's increment is run 0's less
-run 1's, and the three-seed walk #4845's one run would make is projected at
-that increment again: projected, not measured. Waits are the host's time
-blocked in a sync inside the row, its own. The walks' fetch, slab and drain
-scopes are `trace` scopes; a run records every level, so the runs'
-`log_level = "debug"` keeps them.
+Written by `ledger.py walks` from `runs/` (`README.md` says how they were
+run): the inside of `redundancy.md`'s row "The class walks backwards",
+`nevpt2_response › lagrangian › E[W] backwards › qd walk backwards`, for the
+carried step (`step`) and `cold`, beside #4981's two runs (run 0 and run 1
+summed, and #4981's projection of #4845's one run at three seeds). One row a
+scope under it, at its own time (its total less its children's), the
+scope's path written down to it; "rest:" is the walks' time no scope under
+it covers. Since #4845 one run walks every seed: the first state's walk one
+seed, the last state's beside the coupling's, two, so the walks' scope is
+two calls and three seeds. Waits are the host's time blocked in a sync
+inside the row, its own. The walks' fetch, slab and drain scopes are
+`trace` scopes; a run records every level, so the runs' `log_level =
+"debug"` keeps them.
 
 Inside `ket backwards` each of the seven classes' `reverse` calls is a scope
 of its own (#4951), `sr backwards` to `sir backwards`, so a ket's walk splits
 by class. A class's own row is every second inside its scope its fetch,
 slab and drain scopes do not cover: its kernels and their host waits.
 `ket backwards`' own row is the walk's framing beside its classes, the pair
-bars' zero and the bras' weights; the pairs' hand-off is a row of its own."""
+bars' zero and the bras' weights; the pairs' hand-off is a row of its own.
+
+#4986's runs: one GH200 480GB, #4981's one H100 80GB HBM3 (`README.md`,
+"The verdict")."""
 
 
 def walk(node: dict, depth: int = 0, out=None) -> list[str]:
@@ -1065,7 +1413,7 @@ def cmd_tree(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    run = sub.add_parser("run", help="run the step's two configs")
+    run = sub.add_parser("run", help="run the path, the step and its two references")
     run.add_argument(
         "--binary", default=str(ROOT / "target" / "release" / "free-breakfast")
     )

@@ -1,0 +1,614 @@
+{
+ "ledger": {
+  "decapentaene": [
+   [
+    "The SCF and B's build (overlap to scf, seven steps)",
+    0.303,
+    0.298
+   ],
+   [
+    "The CASSCF",
+    0.807,
+    0.807
+   ],
+   [
+    "H̃'s point: h, B over every pair, F, the Hessian",
+    0.109,
+    0.109
+   ],
+   [
+    "rest: QD forward, H_eff",
+    0.0,
+    0.0
+   ],
+   [
+    "The forward builders: the shared arrays, the rest",
+    0.067,
+    0.066
+   ],
+   [
+    "Each root's `rdm3`",
+    0.024,
+    0.025
+   ],
+   [
+    "The pair's `trans_rdm3`",
+    0.014,
+    0.014
+   ],
+   [
+    "E[W]'s walk forward",
+    0.401,
+    0.393
+   ],
+   [
+    "The class walks backwards",
+    1.538,
+    0.947
+   ],
+   [
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off",
+    0.012,
+    0.006
+   ],
+   [
+    "The builders backwards",
+    0.145,
+    0.07
+   ],
+   [
+    "The RDM adjoints: `rdm3_adjoint`",
+    0.04,
+    0.02
+   ],
+   [
+    "rest: E[W] backwards",
+    0.046,
+    0.022
+   ],
+   [
+    "The state's orbital source, z^c and Φ, right-hand side",
+    0.417,
+    0.396
+   ],
+   [
+    "The Lagrangian's Z-vector",
+    0.997,
+    0.994
+   ],
+   [
+    "of it, the probe column (columns' share, no scope)",
+    0.392,
+    0.391
+   ],
+   [
+    "The Lagrangian's symmetry gate",
+    0.17,
+    0.17
+   ],
+   [
+    "h_PQ's orbital source, z^c and Φ, right-hand side",
+    0.435,
+    0.0
+   ],
+   [
+    "h_PQ's Z-vector",
+    1.022,
+    0.0
+   ],
+   [
+    "of it, the probe column (columns' share, no scope)",
+    0.388,
+    0.0
+   ],
+   [
+    "h_PQ's symmetry gate",
+    0.194,
+    0.0
+   ],
+   [
+    "rest: h_PQ lagrangian",
+    0.0,
+    0.0
+   ],
+   [
+    "D^PT2's second forward walk of the diagonal pairs' kets",
+    0.171,
+    0.0
+   ],
+   [
+    "The d^CAS + d^PT2 combination's Z-vector",
+    1.051,
+    0.0
+   ],
+   [
+    "of it, the probe column (columns' share, no scope)",
+    0.373,
+    0.0
+   ],
+   [
+    "rest: lagrangian",
+    0.001,
+    0.0
+   ],
+   [
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)",
+    0.005,
+    0.005
+   ],
+   [
+    "The derivative passes' prelude: J/K at the point",
+    0.025,
+    0.026
+   ],
+   [
+    "The derivative pass, an adjoint each",
+    1.194,
+    0.596
+   ],
+   [
+    "rest: df_gradient",
+    0.0,
+    0.0
+   ],
+   [
+    "densities",
+    0.0,
+    0.0
+   ],
+   [
+    "The one-electron gradient, host",
+    0.199,
+    0.184
+   ],
+   [
+    "The host sum: `gradient`'s metric terms",
+    0.006,
+    0.003
+   ],
+   [
+    "rest: gradient",
+    0.0,
+    0.0
+   ],
+   [
+    "The host sum: `nac`'s one-electron terms",
+    0.08,
+    0.0
+   ],
+   [
+    "rest: nac",
+    0.0,
+    0.0
+   ]
+  ],
+  "lrsb": [
+   [
+    "The SCF and B's build (overlap to scf, seven steps)",
+    2.428,
+    2.413
+   ],
+   [
+    "The CASSCF",
+    17.502,
+    17.518
+   ],
+   [
+    "H̃'s point: h, B over every pair, F, the Hessian",
+    3.241,
+    3.257
+   ],
+   [
+    "rest: QD forward, H_eff",
+    0.0,
+    0.0
+   ],
+   [
+    "The forward builders: the shared arrays, the rest",
+    1.139,
+    1.147
+   ],
+   [
+    "Each root's `rdm3`",
+    0.338,
+    0.339
+   ],
+   [
+    "The pair's `trans_rdm3`",
+    0.112,
+    0.112
+   ],
+   [
+    "E[W]'s walk forward",
+    8.322,
+    8.326
+   ],
+   [
+    "The class walks backwards",
+    50.122,
+    32.141
+   ],
+   [
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off",
+    0.365,
+    0.183
+   ],
+   [
+    "The builders backwards",
+    2.638,
+    1.305
+   ],
+   [
+    "The RDM adjoints: `rdm3_adjoint`",
+    1.181,
+    0.591
+   ],
+   [
+    "rest: E[W] backwards",
+    0.843,
+    0.423
+   ],
+   [
+    "The state's orbital source, z^c and Φ, right-hand side",
+    9.006,
+    8.799
+   ],
+   [
+    "The Lagrangian's Z-vector",
+    25.208,
+    23.055
+   ],
+   [
+    "of it, the probe column (columns' share, no scope)",
+    8.003,
+    7.319
+   ],
+   [
+    "The Lagrangian's symmetry gate",
+    3.493,
+    3.416
+   ],
+   [
+    "h_PQ's orbital source, z^c and Φ, right-hand side",
+    9.557,
+    0.0
+   ],
+   [
+    "h_PQ's Z-vector",
+    25.091,
+    0.0
+   ],
+   [
+    "of it, the probe column (columns' share, no scope)",
+    7.273,
+    0.0
+   ],
+   [
+    "h_PQ's symmetry gate",
+    3.908,
+    0.0
+   ],
+   [
+    "rest: h_PQ lagrangian",
+    0.0,
+    0.0
+   ],
+   [
+    "D^PT2's second forward walk of the diagonal pairs' kets",
+    0.803,
+    0.0
+   ],
+   [
+    "The d^CAS + d^PT2 combination's Z-vector",
+    26.214,
+    0.0
+   ],
+   [
+    "of it, the probe column (columns' share, no scope)",
+    7.182,
+    0.0
+   ],
+   [
+    "rest: lagrangian",
+    0.006,
+    0.001
+   ],
+   [
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)",
+    0.007,
+    0.007
+   ],
+   [
+    "The derivative passes' prelude: J/K at the point",
+    0.508,
+    0.509
+   ],
+   [
+    "The derivative pass, an adjoint each",
+    24.765,
+    12.458
+   ],
+   [
+    "rest: df_gradient",
+    0.002,
+    0.002
+   ],
+   [
+    "densities",
+    0.001,
+    0.001
+   ],
+   [
+    "The one-electron gradient, host",
+    2.334,
+    1.806
+   ],
+   [
+    "The host sum: `gradient`'s metric terms",
+    0.047,
+    0.025
+   ],
+   [
+    "rest: gradient",
+    0.0,
+    0.0
+   ],
+   [
+    "The host sum: `nac`'s one-electron terms",
+    0.583,
+    0.0
+   ],
+   [
+    "rest: nac",
+    0.0,
+    0.0
+   ]
+  ]
+ },
+ "walks": {
+  "decapentaene": [
+   [
+    "ket backwards' own: the seven classes' reverse",
+    1.389,
+    0.9,
+    1.879
+   ],
+   [
+    "ket backwards › the slab's own",
+    0.001,
+    0.0,
+    0.001
+   ],
+   [
+    "ket backwards › slab › the fetch less its gather: upload and waits",
+    0.001,
+    0.001,
+    0.001
+   ],
+   [
+    "ket backwards › slab › block fetch › the gather, a host loop",
+    0.004,
+    0.004,
+    0.004
+   ],
+   [
+    "ket backwards › the drain less its scatter: download and waits",
+    0.033,
+    0.0,
+    0.067
+   ],
+   [
+    "ket backwards › bars drain › the scatter onto Λ's host rows, a host loop",
+    0.059,
+    0.0,
+    0.119
+   ],
+   [
+    "ket backwards › the fetch less its gather: upload and waits",
+    0.001,
+    0.001,
+    0.001
+   ],
+   [
+    "ket backwards › block fetch › the gather, a host loop",
+    0.004,
+    0.004,
+    0.004
+   ],
+   [
+    "ket backwards › the pairs' bars copied aside",
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    "sijrs backwards' own: Sijrs' reverse",
+    0.024,
+    0.028,
+    0.02
+   ],
+   [
+    "sijrs backwards › the slab's own",
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    "sijrs backwards › the drain less its scatter: download and waits",
+    0.008,
+    0.0,
+    0.017
+   ],
+   [
+    "sijrs backwards › bars drain › the scatter onto Λ's host rows, a host loop",
+    0.013,
+    0.0,
+    0.026
+   ],
+   [
+    "the flush's own",
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    "bars flush › the drain less its scatter: download and waits",
+    0.0,
+    0.001,
+    -0.001
+   ],
+   [
+    "bars flush › bars drain › the scatter onto Λ's host rows, a host loop",
+    0.0,
+    0.008,
+    -0.007
+   ],
+   [
+    "rest: qd walk backwards, no scope",
+    0.0,
+    0.0,
+    -0.0
+   ],
+   [
+    "The class walks backwards",
+    1.538,
+    0.947,
+    2.13
+   ]
+  ],
+  "lrsb": [
+   [
+    "ket backwards' own: the seven classes' reverse",
+    26.434,
+    15.459,
+    37.409
+   ],
+   [
+    "ket backwards › the slab's own",
+    0.02,
+    0.014,
+    0.027
+   ],
+   [
+    "ket backwards › slab › the fetch less its gather: upload and waits",
+    0.494,
+    0.491,
+    0.498
+   ],
+   [
+    "ket backwards › slab › block fetch › the gather, a host loop",
+    2.731,
+    2.696,
+    2.766
+   ],
+   [
+    "ket backwards › the fetch less its gather: upload and waits",
+    1.105,
+    0.455,
+    1.755
+   ],
+   [
+    "ket backwards › block fetch › the gather, a host loop",
+    4.571,
+    2.271,
+    6.871
+   ],
+   [
+    "ket backwards › the drain less its scatter: download and waits",
+    1.366,
+    0.655,
+    2.076
+   ],
+   [
+    "ket backwards › bars drain › the scatter onto Λ's host rows, a host loop",
+    5.492,
+    2.733,
+    8.252
+   ],
+   [
+    "ket backwards › the pairs' bars copied aside",
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    "sijrs backwards' own: Sijrs' reverse",
+    0.316,
+    0.316,
+    0.315
+   ],
+   [
+    "sijrs backwards › the slab's own",
+    0.012,
+    0.005,
+    0.018
+   ],
+   [
+    "sijrs backwards › slab › the fetch less its gather: upload and waits",
+    1.22,
+    1.189,
+    1.252
+   ],
+   [
+    "sijrs backwards › slab › block fetch › the gather, a host loop",
+    1.355,
+    1.282,
+    1.427
+   ],
+   [
+    "sijrs backwards › the fetch less its gather: upload and waits",
+    0.259,
+    0.25,
+    0.268
+   ],
+   [
+    "sijrs backwards › block fetch › the gather, a host loop",
+    1.259,
+    1.225,
+    1.293
+   ],
+   [
+    "sijrs backwards › the drain less its scatter: download and waits",
+    0.673,
+    0.601,
+    0.744
+   ],
+   [
+    "sijrs backwards › bars drain › the scatter onto Λ's host rows, a host loop",
+    2.8,
+    2.472,
+    3.127
+   ],
+   [
+    "the flush's own",
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    "bars flush › the drain less its scatter: download and waits",
+    0.003,
+    0.004,
+    0.001
+   ],
+   [
+    "bars flush › bars drain › the scatter onto Λ's host rows, a host loop",
+    0.013,
+    0.022,
+    0.005
+   ],
+   [
+    "rest: qd walk backwards, no scope",
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    "The class walks backwards",
+    50.122,
+    32.141,
+    68.104
+   ]
+  ]
+ }
+}

@@ -1,8 +1,8 @@
-# The carried step's first run: one atom moved 0.02 bohr (moved.xyz) from
-# converged.toml's geometry, the SA(2)-CASSCF started from that run's
-# files, PC-QD-NEVPT2, QD state 0's gradient and the coupling <0|d1/dR>.
-# A plan takes one [gradient] root and one [nac] pair, so state 1's
-# gradient is step_1.toml, a second run of the same input.
+# #4981's run 0 of the two-run step, kept for ../step_tolerances/tolerances.py,
+# whose sweeps start from it: one atom moved 0.02 bohr (moved.xyz) from
+# converged.toml's geometry, the SA(2)-CASSCF started from that run's files,
+# PC-QD-NEVPT2, QD state 0's gradient and the coupling <0|d1/dR>. The ledger
+# reads step.toml, the step in one run (#4845), since #4986.
 input = "runs/converged"
 output = "runs/step_0"
 log_level = "debug"     # the Z-vectors' probe columns are logged at debug

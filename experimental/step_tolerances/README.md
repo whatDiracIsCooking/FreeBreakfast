@@ -17,7 +17,7 @@ workspace crate.
 |---|---|
 | `tolerances.py` | Runs the sweeps (`run`) and writes the table (`table`). Standard library only |
 | [`tolerances.md`](tolerances.md) | The table, the verdict and the acceptance lines |
-| [`carried_step.toml`](carried_step.toml) | The carried dynamics step's config, L-RSB's MD step at the setting its rows chose (#4969) |
+| [`carried_step.toml`](carried_step.toml) | The carried dynamics step's config, L-RSB's MD step at the setting its rows chose (#4969), in one run with every port on (#4986) |
 
 The points are `step_redundancy`'s: decapentaene's carried step
 (`converged.toml`, run here into `runs/decapentaene/converged`, then
@@ -83,7 +83,8 @@ against the τ = 1e-10 run, to that bar:
   the largest over the 3N coordinates.
 
 The tightest run's QD energies must also equal `step_redundancy`'s
-`redundancy.md` run 0 within 1e-10 hartree. Not gated: the `conv_tol_grad`
+`redundancy.md` `cold` (run 0's input in one run, #4986) within 1e-10
+hartree. Not gated: the `conv_tol_grad`
 rows (no bound by analysis, since they move the point), the L-RSB rows and
 the seconds.
 
@@ -141,10 +142,13 @@ decapentaene's verdict out, its errors scaling as decapentaene's (1e-7 to
   whole set's, so the bar it gives is the tighter side.
 
 So the carried step runs `[casscf] response_tolerance = 1e-6` with
-`[nevpt2_response] symmetry_gate = false`: `carried_step.toml` is
-`lrsb_carried.toml` with the step's `[gradient]` and `[nac]` and those two
-keys, and `docs/nevpt2_gradient.md`'s config table names the setting. The
-defaults, 1e-10 and the gate on, are unchanged.
+`[nevpt2_response] symmetry_gate = false`, and `docs/nevpt2_gradient.md`'s
+config table names the setting. The defaults, 1e-10 and the gate on, are
+unchanged. `carried_step.toml` is `lrsb_carried.toml` with those two keys
+and, since #4986, the step in one run (`[gradient] roots = [0, 1]` beside
+`[nac] states = [0, 1]`), its CASSCF's start extrapolated (`earlier_input`)
+and its response carried (`[nevpt2_response] start = "input"`, `write =
+true`): `../step_redundancy/README.md`, "The verdict", times it.
 
 One H100 80GB HBM3 (CUDA), the card's lock held with no other process on
 it, `[resources] host_compute_threads = 6`, every row and the b^x runs

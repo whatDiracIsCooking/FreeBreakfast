@@ -1,26 +1,47 @@
-# `step_redundancy`: what one carried dynamics step repeats
+# `step_redundancy`: one carried dynamics step, measured
 
-Milestone 90, #4809. A carried dynamics step needs two QD states'
+Milestone 90 (#4809) counted what one carried dynamics step repeated when
+it was two runs of the binary; milestone 95 (#4986) times the step with
+every port on, one run of the plan. A carried step needs two QD states'
 PC-QD-NEVPT2 gradients and the coupling between them, at a geometry one MD
-step from the last. A run's plan takes one `[gradient] root` and one
-`[nac] states` pair (`docs/nevpt2_gradient.md`, "Steps"). So today the step
-is two runs of the binary over one input, and several stages run twice on
-the same input. This directory counts how much of the step those repeats are.
-It changes no workspace crate.
+step from the last. Since #4845 a plan takes `[gradient] roots = [0, 1]`
+beside `[nac] states = [0, 1]` (`docs/nevpt2_gradient.md`, "Steps"), so the
+step is one run. This directory changes no workspace crate.
 
 | File | What |
 |---|---|
-| `converged.toml` | The converged run the step is carried from: decapentaene's SA(2)-CASSCF over its π CAS(10,10) `[31..=37, 42, 46, 47]`, cc-pVDZ / cc-pVDZ-JKFIT, two roots at equal weights, at `tests/data/decapentaene.xyz` |
+| `converged.toml` | The converged run decapentaene's step is carried from: its SA(2)-CASSCF over its π CAS(10,10) `[31..=37, 42, 46, 47]`, cc-pVDZ / cc-pVDZ-JKFIT, two roots at equal weights, at `tests/data/decapentaene.xyz` |
 | `moved.xyz` | That geometry with its first carbon moved +0.02 bohr along x (`docs/measured/casscf.md`'s carried start, #3146) |
-| `step_0.toml` | Run 0 of the step: `[casscf] start = "input"` from `runs/converged`, PC, `quasi_degenerate = true`, `sync_stages = true`, `[gradient] root = 0`, `[nac] states = [0, 1]` |
-| `step_1.toml` | Run 1: the same with `[gradient] root = 1` and no `[nac]` |
-| `ledger.py` | Runs the step (`run`) and writes the tables (`table`, `walks`). Standard library only |
-| [`redundancy.md`](redundancy.md) | The table, the repeats by what would remove them, and the acceptance lines |
-| [`walks.md`](walks.md) | The class walks backwards inside (#4857): their scopes' rows fixed against a seed, and what #4457, #4661 and #4648 can reach |
+| `step.toml` | Decapentaene's carried step at moved.xyz, every setting `../step_tolerances/carried_step.toml` gives L-RSB's |
+| `../step_tolerances/carried_step.toml` | L-RSB's carried step, the config this directory measures |
+| `step_0.toml` | #4981's run 0 of the two-run step, which `../step_tolerances/tolerances.py` sweeps |
+| `baseline_4981.json` | #4981's rows (`redundancy.md` and `walks.md` at 38de7013b, run 0 and run 1), which the tables print beside today's |
+| `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`). Standard library only |
+| [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
+| [`walks.md`](walks.md) | The class walks backwards inside, the seven classes' rows (#4951) |
 
-`redundancy.md` and `walks.md` were last written by #4981, the
-milestone 95 baseline, from one run of each system at 54bc92f43 with
-`EriManager::transform`'s `trace` scope added.
+## The path
+
+The carried step is the third point of a path: its CASSCF starts from the
+orbitals extrapolated over the two points before it (#4967, `[casscf]
+earlier_input`), and its response from the last point's columns and ρ
+(#4983, `[nevpt2_response] start = "input"`). `ledger.py run` writes each
+run's config from the step's (`step.toml`, `carried_step.toml`) into
+`runs/` (decapentaene) or `runs/lrsb/` and runs them in this order:
+
+| Run | Geometry | Starts from | What it is |
+|---|---|---|---|
+| `earlier` | x₋₁ = 2 x₀ − x₁ (`earlier.xyz`, written) | the converged run | The CASSCF alone: the extrapolation's C₀ |
+| `previous` | x₀, the converged run's | the converged run | The whole step at the carried settings, cold, its response written (`[nevpt2_response] write = true`) |
+| `step` | x₁ | `previous`, `earlier_input` `earlier` | The carried step, its response from `previous`'s and written for the next |
+| `coupled` | x₁ | as `step` | The step with `[casscf] response_solve = "coupled"` (#4985), which refuses `start = "input"`, so its response is cold |
+| `cold` | x₁ | the converged run | #4981's settings in one run: `response_tolerance` 1e-10, the gate on, the block solve, a cold response. The reference the step's gradients and coupling are held to |
+
+x₋₁ puts the path on a constant velocity through x₀ and x₁: for L-RSB x₁
+is the MD step (`md_step/lrsb_md.xyz`, one 0.5 fs step from
+`261213/LRSB_S1_trans.xyz`), for decapentaene `moved.xyz`. Every run is
+at `log_level = "debug"` (the Z-vectors' products are logged there) and
+`sync_stages = true`, with `host_compute_threads = 8`, #4981's.
 
 ## Running it
 
@@ -35,16 +56,15 @@ python3 experimental/step_redundancy/ledger.py table
 python3 experimental/step_redundancy/ledger.py walks
 ```
 
-`run` runs `converged.toml` when `runs/converged` is missing, and then the
-step's two runs back to back. It does not rerun a step that is already in
-`runs/` (gitignored). `--lrsb <dir>` names L-RSB's inputs: the
-workstation's `.temp/nevpt2/rsb/sim/`, with `md_step/` (`lrsb_md.xyz`,
-`lrsb_carried.toml`) and `261213/02_energy/out/`. Copy them by hand, since
-they are gitignored. With `--lrsb`, `run` writes L-RSB's two configs into
-`runs/lrsb/` from `lrsb_carried.toml` and runs them. Without it, L-RSB is
-skipped and the table says so. `table` exits 1 when one of decapentaene's
-acceptance lines fails, and `walks` when one of decapentaene's lines in
-`walks.md` does. `ledger.py tree <run dir>` prints a run's scope tree.
+`run` runs `converged.toml` when `runs/converged` is missing, then
+decapentaene's path. A run already in `runs/` (gitignored) is not run
+again. `--lrsb <dir>` names L-RSB's inputs, the workstation's
+`.temp/nevpt2/rsb/sim/`, with `md_step/lrsb_md.xyz` and
+`261213/02_energy/out/` at `261213/LRSB_S1_trans.xyz`. Copy them by hand,
+since they are gitignored. Without it L-RSB is skipped and the tables say
+so. `table` exits 1 when one of either system's acceptance lines fails, or
+when decapentaene was not run, and `walks` the same for `walks.md`'s.
+`ledger.py tree <run dir>` prints a run's scope tree.
 
 ## How the ledger reads a run
 
@@ -56,125 +76,165 @@ no scope of its own covers is a `rest:` row. The acceptance check is that
 the named rows sum to the steps' runs within 1 s, which means the `rest:`
 rows together stay under 1 s.
 
-- **A Z-vector's probe column has no scope.** The debug log gives each
-  call's probe products and its own (`zvector.rs`'s probe line and its
-  unreduced residual line), so the probe's seconds are the call's seconds
-  times the probe's share of the call's columns of H̃. Every probe of the
-  step after the first is a repeat for group (2): the same H̃ at the same
-  point, the same ρ, 11 products each time.
+- **A Z-vector's probe column has no scope.** Since #4842 H̃ is probed
+  once a run, inside its first Z-vector, and since #4983 a carried ρ runs
+  no probe at all. `zvector_calls` reads the debug log: the probe line's
+  products (`zvector.rs`, "H̃'s probe column: ρ … after N products"), and
+  each Z-vector call's own, a block solve's run of "CP-CASSCF's columns"
+  lines from columns 0 at pass 0 (its products the last line's), a
+  coupled solve's "the coupled solve: column" lines from column 0. The
+  calls fill the Z-vector rows in their order, a row of n scope calls the
+  next n, and `table` exits when the log's calls and the scopes' counts
+  disagree. The probe's seconds are its row's at the probe's share of the
+  row's products.
 - **`rdm3`, `trans_rdm3` and their adjoints are synced stages** (#4851):
   each ends as a stage (`Scope::end([gpu.stream()])`), so under
   `sync_stages = true` their rows are the device's time, not the host's
   enqueue, and none of it falls in the walks' rows after them.
-- **Run 0's derivative pass is one `pass` scope holding two sub-passes**:
-  the state's adjoint and the coupling's. Group (5)'s repeat is the
-  upper bound, every sub-pass after the step's first counted whole: half
-  of run 0's pass plus all of run 1's. The bound also counts run 1's
-  host-side `one_electron_gradient`, which is a second sweep over the same
-  derivative integrals at another density.
-- **Group (5) opened** (#4981): a table under each system's groups splits
-  the pass into its Γ build (the adjoint's RDMs, its J/K, the host Fock,
-  the store's assembly, the Coulomb vectors, pass two's `rows` and
-  `gamma`), its fit (`EriManager::transform`'s `transform`, which makes
-  the partner T^w = Cᵀ B C that only the fit reads, and the `fit` scope)
-  and its three-centre derivative kernels (pass two's `launches`). The
-  `transform` scope is #4981's: before it the partner's transform was the
-  pass's unscoped time, 4.0 s of L-RSB's run 0. The line under the table
-  is what a shared pass could at most keep: the kernels' generation, the
-  partner's transform and the partner's half of the fit's upload and
-  trsm, each after the step's first sub-pass. `table` checks that the
-  three rows sum to the pass within the same 1 s.
-- **Group (3)** counts the smaller of the two coupling solves' own products
-  (the probe aside) as the repeat. It assumes a summed right-hand side
-  takes about as many products as the larger of the two, at the same stop.
-  Here the two stops (the gap-scaled `fb_mcscf::nac::tolerance`) are within
-  3 % of each other.
-- **Group (1)** counts run 1's stages whose input is identical to run 0's:
-  the SCF, B, the CASSCF, H̃'s point, the forward builders, the RDMs, E[W]'s
-  walk forward and the derivative passes' prelude. The CASSCF starts from
-  the same carried input in both runs and takes the same iterations (4
-  macro, 13 Hessian products, 71 J/K calls). Run 1's own Lagrangian, its
-  walk backwards and its pass belong to a different state, so they are not
-  group (1). They are (2) and (5) where those groups apply.
+- **One derivative pass for every adjoint** (#4846, #4984): the step's
+  `df_gradient › pass` takes each state's adjoint and h_PQ's in one
+  `with_adjoints` pass. Its table splits it into its Γ build (the
+  adjoints' RDMs, their J/K, the host Fock, the store's assembly, the
+  Coulomb vectors, pass two's `rows` and `gamma`), its fit
+  (`EriManager::transform`'s `transform` and the `fit` scope) and its
+  three-centre derivative kernels (pass two's `launches`), and `table`
+  checks that the three rows sum to the pass within the same 1 s.
+- **#4981's rows** are `baseline_4981.json`: its two runs' seconds, run 0
+  and run 1 summed in the stage table. A row that is gone (the d^CAS +
+  d^PT2 combination's own Z-vector, folded into h_PQ's by #4843) keeps
+  its #4981 seconds against an empty column. #4981's run was another card
+  (one H100 80GB HBM3, an x86 host) at 54bc92f43.
+- **What each port took off** groups the rows into #4860's stages
+  (`experimental/zvector_solves/README.md`, "The projected step") and
+  prints, for L-RSB, #4860's projection beside the measurement: its
+  ledger (#4809's run, 345.58 s), its step after milestone 91 (194.56 s,
+  projected), and the step against it.
+- **The gradients and coupling** are `gradient.npy` (every state's,
+  `k × n_atom × 3`) and `nac.npy`, held to `cold`'s at #4969's bars. The
+  coupling's overall sign is each run's own roots' gauge, so it is
+  aligned first.
 
-## The verdict (decapentaene, one H100)
+## The verdict (#4986, one GH200)
 
-From [`redundancy.md`](redundancy.md): the step is 14.63 s of steps' runs
-(9.46 s and 5.15 s wall). 5.05 s of it, 34.5 %, repeats an identical
-input:
+From [`redundancy.md`](redundancy.md), one run of each of the five runs a
+system, on the run's one card. **The carried L-RSB SA(2)-CAS(12,12) step,
+both QD states' gradients and their coupling, is 98.4 s of steps' runs and
+107.6 s of wall time (`execute`), against the 120 s target: 12.4 s
+under.** Of its `execute`, 9.4 s is the response's write for the next step
+(`[nevpt2_response] write = true`, Λ among it), outside every stage's run.
+#4981's step was 337.6 s over two runs, and #4860's projection with every
+port on was 194.6 s (p).
 
-- (1) one run for every state and the coupling: 1.74 s, 11.9 %. The CASSCF
-  is most of it (0.81 s).
-- (2) one probe a point: 1.15 s, 7.9 %. Three of the step's four probes,
-  11 products each, against 17 to 20 products for each solve itself.
-- (3) the coupling's two solves as one: 0.61 s, 4.2 %.
-- (4) the kets' walk kept for D^PT2: 0.17 s, 1.2 %.
-- (5) one derivative pass for several adjoints: at most 1.38 s, 9.4 %.
-  A shared pass could at most keep 0.40 s of the pass's 1.19 s after the
-  step's first sub-pass (kernels 0.20 s, the partner's transform 0.13 s,
-  its fit 0.07 s); 0.73 s if the whole host Fock shared.
+The card is not #4981's. This run's is one GH200 480GB (an H100 96GB HBM3
+behind a Grace CPU, 64 cores visible, over NVLink-C2C); #4981's and #4860's numbers
+are one H100 80GB HBM3 behind an x86 host. The host loops (the walks'
+scatter, the host Fock) and every pinned copy run on the other side of
+another link, so a saving against #4981's column holds the card's change
+with the ports'. `cold`, #4981's settings in one run on this card, is the
+like-for-like reference: 127.3 s. The step's own settings take 28.9 s off
+it:
 
-The two runs' QD energies agree to 2.8e-13 hartree. The rows sum to each
-run within 0.052 s and 0.028 s, and the derivative pass's three rows to
-the pass within 0.021 s and 0.011 s.
+- **The CASSCF from the extrapolated start** (#4967): 4 macro iterations,
+  147 J/K calls, 9.7 s, against `cold`'s 5, 195 and 12.7 s. This is the
+  ratio #4860 projected (147 / 195).
+- **The Z-vectors** (#4969's 1e-6, #4983's carried ρ and λ): 14.9 s
+  against 34.7 s. That is 20, 20 and 23 products of H̃ (each state's,
+  then h_PQ's folded one) and no probe column, against `cold`'s 43, 43
+  and 47 and a 20-product probe.
+- **The symmetry gates** (off with 1e-6, #4855): 0 s against 5.7 s.
+- Everything else is within 0.6 s of `cold`. The class walks backwards
+  are 29.3 s in both, and the derivative pass, one pass over the three
+  adjoints (#4846, #4984), is 14.4 s in both.
 
-**L-RSB SA(2)-CAS(12,12)**, not gated. It is carried by its MD step
-(`md_step/lrsb_md.xyz`, one 0.5 fs step from the converged
-`261213/02_energy` run), not by one moved atom, at that config's
-`conv_tol_grad` of 1e-7. The step is 337.6 s of steps' runs (219.7 s and
-117.8 s wall), and 100.4 s of it, 29.8 %, is repeats: (1) 33.6 s, 10.0 %,
-with the CASSCF at 17.5 s; (2) 21.8 s, 6.4 %, the probe at 20 products; (3)
-17.6 s, 5.2 %; (4) 0.8 s, 0.2 %; (5) at most 26.6 s, 7.9 %. The QD
-energies agree to 4.0e-12 hartree. The rows sum to each run within 0.86 s
-and 0.43 s, almost all of it `E[W] backwards`' own time outside its
-nested scopes.
+**The coupled solve** (#4985), selected on the same step, refuses
+`[nevpt2_response] start = "input"`, so it runs cold. Its Z-vectors are
+21.8 s: 39, 40 and 46 coupled products after a 20-product probe. Its runs
+are 105.4 s. The block solve with the carried start is 7.0 s faster, so
+the carried step's config is the block solve
+(`../step_tolerances/carried_step.toml`). `coupled`'s row stays in the
+table.
 
-**L-RSB's derivative pass** (group (5) opened, #4981): run 0's 24.8 s
-(two sub-passes) and run 1's 12.5 s are the Γ build 14.0 s and 7.1 s,
-the fit 8.1 s and 4.1 s, and the three-centre derivative kernels only
-2.5 s and 1.2 s; the rest is 0.18 s and 0.09 s. The host Fock, F + F_L on
-the host, is the largest single row: 7.8 s and 3.9 s, about 3.9 s an
-adjoint. Then the partner's transform (3.8 s and 1.9 s), the store's
-assembly (3.0 s and 1.5 s) and pass two's rows of the store up (2.7 s
-and 1.3 s). A shared pass could at most keep 7.8 s of the step's 24.8 s
-after its first sub-pass: the kernels' generation 2.5 s, the partner's
-transform 3.8 s and the partner's half of the fit's upload and trsm
-1.5 s. The host Fock's F_A and F̄ (γ̄ and Γ̄'s) share their input as
-well, but no scope splits them from F + F_L: with the whole host Fock the
-bound is 15.6 s. The kernels a shared pass is named for are the smallest
-of the three rows.
+**The gradients and the coupling** against `cold`'s (1e-10, cold):
 
-One H100 80GB HBM3 (CUDA), the card's lock held with no other process on
-it, the release binary at 54bc92f43 (origin/main when #4981 started) with
-`EriManager::transform`'s `trace` scope added. A run of the same binary
-without the scope, also under the lock, gave the step 336.5 s and the
-pass 24.9 s and 12.8 s, the pass's unscoped rest 4.0 s and 2.0 s. HIP was
-not run.
+| | Step | Coupled | Bar |
+|---|---|---|---|
+| Max \|Δg\| over both states' gradients | 2.7e-8 hartree/bohr | 8.6e-8 | 1e-6 |
+| The coupling's largest \|Δ\| over its largest component | 7.6e-8 | 7.9e-8 | 1e-6 |
 
-## The class walks backwards, inside (#4857)
+The bars are #4969's. The coupling's sign is aligned first: each run's
+CASSCF picks its own roots' gauge, and `coupled`'s came out flipped. The
+QD energies differ from `cold`'s by 3.6e-10 hartree, which is not gated.
+The PT2 energy is first order in the orbitals, and the two CASSCFs stop at
+two points within `conv_tol_grad` from two starts. The rows sum to each
+run within 0.56 s, and the derivative pass's three rows to the pass within
+0.14 s.
 
-[`walks.md`](walks.md), written by `ledger.py walks` from the same two
-runs, opens `redundancy.md`'s row "The class walks backwards" into its
-scopes, each at its own time, and fixes each against a seed: one seed is
-run 1's seconds, the second seed's increment run 0's less run 1's, and a
-three-seed walk (#4845's one run) is projected at that increment again.
+**Against the projection** (the ports' table): the step beats #4860's
+194.6 s (p) by 96.1 s. The largest gaps:
 
-- **The seven classes' reverse leads, and no open lever touches it.** On
-  L-RSB it is 15.5 s at one seed, +11.0 s for the second, 37.4 s projected
-  at three, of the walks' 32.1 s, +18.0 s and 68.1 s. It is `ket
-  backwards`' own time: no scope splits it by class (named in `walks.md`
-  as missing).
-- **Then the drain's scatter and the fetch's gather**, host loops: 8.3 s
-  and 6.9 s at three seeds in the kets' walks.
-- The levers' upper bounds at three seeds, projected, which overlap and
-  do not add: #4457 (every gather) 12.4 s, #4661 (every drain and every
-  fetch less its gather, on a side stream) 18.0 s, #4648 (`tile_mib = 512`,
-  calls in proportion to 1 / a slot's columns) 15.2 s. Decapentaene's
-  B_cv fits one slot at 256 MiB, so #4648 reaches nothing there.
-- The second seed costs a little over half the first (+18.0 s on 32.1 s),
-  since the k seeds split each slot k ways: run 0 made 1721 fetches and
-  1332 drains to run 1's 639 and 398.
+- The class walks backwards: 29.3 s against 71.9 s (p). #5068 (a seed's
+  multipliers as a sum of the batch's terms) and #4457's gather-free fetch
+  landed after the projection, and the host link changed.
+- The Z-vectors: 15.0 s against 34.8 s (p).
+- The right-hand sides: 12.7 s against 27.6 s (p), which no port was
+  projected to touch. It is the same in `cold`, so the card or a later
+  merge moved it, not this step's settings.
+
+The derivative pass alone came in over its projection: 14.4 s against
+13.4 s (p).
+
+**What is left** is `redundancy.md`'s closing table, by stage, largest
+first:
+
+- The class walks backwards, 29.3 s (29.8 %). #4661, the fetch and drain
+  on a side stream, can reach at most 11.8 s of it (`walks.md`). The
+  seven classes' own reverse, 11.1 s, has no open issue.
+- The Z-vectors, 15.0 s. #4878 (milestone 92) reshapes the QD solves.
+- The derivative pass, 14.4 s. #4663 reaches its fit (5.2 s).
+- The right-hand sides, 12.7 s.
+- The CASSCF, 9.7 s.
+- Every other stage under 6 s.
+- The write, 9.4 s of `execute`, also has no issue. It writes every
+  array of the response, Λ among them, where the next step's start reads
+  only Z, z, Θ and ρ (#4983).
+
+No port of the milestone was closed unlanded. #4846 and #4984's rule
+(close both if #4981's shared-pass bound was under 3 s) did not bind:
+#4981's bound was 7.8 s, and both merged. Measured, the pass over three
+adjoints is 14.4 s, where #4981's three sub-passes over two runs were
+37.2 s on the other card.
+
+**Decapentaene** (gated): the step is 6.29 s of runs and 6.77 s of
+`execute`, against `cold`'s 7.87 s, `coupled`'s 6.67 s and #4981's
+14.62 s over two runs. Its gradients are `cold`'s within 1.7e-7
+hartree/bohr and its coupling within 7.5e-8 relative. The rows sum to
+each run within 0.035 s.
+
+The release binary was built at 5097e8f39 (origin/main when #4986
+started), and every run was under the card's lock (`with_gpu_card cuda`).
+Three sibling agents shared the box and compiled on its CPU while these
+ran, so the host rows carry that load. HIP was not run.
+
+## The class walks backwards, inside
+
+[`walks.md`](walks.md), written by `ledger.py walks` from `cold` and
+`step`, opens the row "The class walks backwards" into its scopes, each
+at its own time. Since #4951 that includes each of the seven classes'
+`reverse`. The rows are beside #4981's two runs.
+
+- **The step's walks are 29.3 s** (`cold` 29.7 s), against #4981's
+  82.3 s over two runs and its 68.1 s projected for one run at three
+  seeds.
+- **The classes' own reverse is 11.1 s of it**, against #4981's 41.9 s
+  for the same rows (its `ket backwards`' own row, which had no class
+  scopes). Srsi's leads at 7.3 s.
+- **Then the drains' scatter onto Λ's host rows**, host loops: Srsi's
+  6.2 s and Sijrs' 4.4 s.
+- #4457's gather-free fetch has landed: no gather is left.
+- #4661's bound (every drain and every fetch, at most the classes' time
+  they hide behind) is 11.8 s. `[nevpt2] tile_mib = 512`'s (#4648's key,
+  which the step leaves at 256) is 8.8 s. The two overlap.
 
 Decapentaene's acceptance: the rows sum to the walks' scope within
 0.000 s in both runs, and the QD energies equal `redundancy.md`'s within
-0 hartree. Same card and binary as above. HIP was not run.
+0 hartree. HIP was not run.
