@@ -58,7 +58,8 @@ pub(super) fn compute(
     let aux = aux_basis::<CasscfCubicResponseStep>(shared)?;
     let dims = &shared.dims;
     let (space, sets) = space_of(shared)?;
-    let average = super::average(shared, <CasscfCubicResponseStep as Step<MainBus>>::NAME)?;
+    let (casscf, core) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
+    let average = super::average(shared, Some(casscf.weights()))?;
     let (n, q, n_atom) = (dims.n_ao, dims.eri.n_aux, dims.n_atom);
     let (m, nc, a) = (n, space.n_core, space.n_act);
     let r = average.as_ref().map_or(1, |s| s.weights.len());
@@ -67,7 +68,6 @@ pub(super) fn compute(
     let Spans { body, point, .. } = spans(shared, (&space, &sets), out.atoms, average.as_ref())?;
     let (eri, metric) = (view.read(EriStep), view.read(MetricStep));
     let manager = eri.fitted()?;
-    let (casscf, core) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
     let (h, c) = (part(core.h(), 0, n * n), part(casscf.c(), 0, n * m));
     let roots = part(casscf.vectors(), 0, dim * r);
     // M¹, and every coordinate's S^x and h^x, on the host.

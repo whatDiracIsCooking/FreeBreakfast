@@ -20,7 +20,11 @@
 //! groups are then [`fb_mcscf::df_cubic::response_averaged`]'s at the
 //! root's and the average's points, `casscf_response`'s z and z^x, and
 //! at an equal-weight block holding the root the solve's ℍ^x and φ^x
-//! for eq. elim.
+//! for eq. elim. At dynamic weights (`docs/casscf_cubic.md`, "Dynamic
+//! weights") z^x is the Woodbury step's on Jᵀ, its right-hand side eq.
+//! bdw's, and the groups, at the converged weights and the mix's z, are
+//! root I's term T_I's past k = 3; the solve's g_s·λ^x and D_x a_s are
+//! kept for each root's scalars.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, each a
 //! group `(3 n_atom)³` in C order as held: `casscf_cubic_response_e2.npy`,
@@ -64,7 +68,8 @@ pub struct CasscfCubicResponseStep;
 /// n_atom + y) 3 n_atom + z`, hartree/bohr³, the atoms a run of the
 /// walks took, and at a state average's root z^x, a column a coordinate
 /// in λ^x's parts (orbital, CI, Θ), its columns' products and unreduced
-/// residuals, ‖z‖, and beside an eliminated pair the block's φ.
+/// residuals, ‖z‖, each root's g_s·λ^x and D_x a_s, and beside an
+/// eliminated pair the block's φ.
 pub struct CasscfCubicResponseOutput {
     e2: HeapBuf<f64>,
     e1: HeapBuf<f64>,
@@ -73,6 +78,8 @@ pub struct CasscfCubicResponseOutput {
     zx: [HeapBuf<f64>; 3],
     zx_products: HeapBuf<usize>,
     zx_residuals: HeapBuf<f64>,
+    g_lambda: HeapBuf<f64>,
+    moved: HeapBuf<f64>,
     z_norm: f64,
     phi: Option<f64>,
 }
@@ -101,6 +108,29 @@ impl CasscfCubicResponseOutput {
     #[must_use]
     pub fn atoms(&self) -> usize {
         self.atoms
+    }
+
+    /// z^x, a column a coordinate in λ^x's parts, the packed pairs, every
+    /// root's CI part and Θ at the rotating pairs; empty for one root, and
+    /// unread when loaded.
+    #[must_use]
+    pub fn zx(&self) -> [&[f64]; 3] {
+        self.zx.each_ref().map(|part| &part[..])
+    }
+
+    /// Each root's g_s·λ^x at `s + nroots x`, from z^x's solve; empty for
+    /// one root, and unread when loaded.
+    #[must_use]
+    pub fn g_lambda(&self) -> &[f64] {
+        &self.g_lambda
+    }
+
+    /// Each root's D_x a_s at `s + nroots x`, a_s = z·g_s's derivative
+    /// along the path (`docs/casscf_cubic.md`, "Dynamic weights"), from
+    /// z^x's solve; empty for one root, and unread when loaded.
+    #[must_use]
+    pub fn moved(&self) -> &[f64] {
+        &self.moved
     }
 
     /// z^x's columns' unreduced residuals, empty for one root and loaded.
@@ -188,15 +218,15 @@ impl Step<MainBus> for CasscfCubicResponseStep {
     /// the body's on every other GPU, the manager's lock and every GPU's.
     ///
     /// # Errors
-    /// `Unsupported` beside `[eri] mode = "conventional"`, for dynamic
-    /// weights, and the derivative passes'
+    /// `Unsupported` beside `[eri] mode = "conventional"`, and the
+    /// derivative passes'
     /// refusals (a basis past the derivative kernels and a set `[eri]
     /// mem_per_gpu` under a call's least, naming the key);
     /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfCubicResponseOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
-        let average = average(shared, Self::NAME)?;
+        let average = average(shared, None)?;
         let (space, sets) = space_of(shared)?;
         let dims = &shared.dims;
         let (n, nc, a) = (dims.n_ao, space.n_core, space.n_act);
@@ -229,6 +259,7 @@ impl Step<MainBus> for CasscfCubicResponseStep {
             }
         };
         let solved = if average.is_some() { x } else { 0 };
+        let roots = average.as_ref().map_or(0, |s| s.weights.len());
         Ok(CasscfCubicResponseOutput {
             e2: budget.heap(x * x * x),
             e1: budget.heap(x * x * x),
@@ -237,6 +268,8 @@ impl Step<MainBus> for CasscfCubicResponseStep {
             zx: columns.map(|rows| budget.heap(x * rows)),
             zx_products: budget.heap(solved),
             zx_residuals: budget.heap(solved),
+            g_lambda: budget.heap(solved * roots),
+            moved: budget.heap(solved * roots),
             z_norm: 0.0,
             phi: None,
         })
@@ -247,7 +280,8 @@ impl Step<MainBus> for CasscfCubicResponseStep {
     /// `hessian_shell`'s store, or built past its host cap; λ^x a column a
     /// coordinate; then [`fb_mcscf::df_cubic::response`] into the three groups.
     /// At a state average's root z^x first, by
-    /// [`fb_mcscf::cubic::response::solve`], then the average's γ, Γ and
+    /// [`fb_mcscf::cubic::response::solve`], at dynamic weights its
+    /// Woodbury step at the converged weights, then the average's γ, Γ and
     /// Fock beside the root's, z and z^x a column a coordinate, and
     /// [`fb_mcscf::df_cubic::response_averaged`].
     ///
@@ -255,7 +289,11 @@ impl Step<MainBus> for CasscfCubicResponseStep {
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
     /// solve's as it gave them (an unreduced residual over the tolerance,
     /// `Divergence`; an eliminated pair under 1e-8 hartree apart or mixing
-    /// past 1 per bohr, `Numerical`) and the body's.
+    /// past 1 per bohr, `Numerical`; at dynamic weights a singular
+    /// 1 + M W′ᵀ, naming β) and the body's; at dynamic weights first
+    /// `df_hessian`'s refusals of the converged weights (`Numerical` for
+    /// one under the floor, naming the root and β; `Unsupported` for two
+    /// alike, naming the pair).
     fn compute(
         out: &mut CasscfCubicResponseOutput,
         view: &View<'_, MainBus, Self>,

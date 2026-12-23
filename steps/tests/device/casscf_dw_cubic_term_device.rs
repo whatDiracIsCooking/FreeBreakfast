@@ -1,0 +1,209 @@
+//! Root I's cubic term at dynamic weights through the chain (tier 4,
+//! `docs/casscf_cubic.md`, "Dynamic weights", "The bars"): T_I = D_xyz E_I +
+//! Σ_r w_r a_{r,xyz}, `df_cubic`'s k = 3 plus `casscf_cubic_response`'s
+//! k = 2, 1 and 0 at the converged weights, the mix's z and the Woodbury
+//! step's z^x, from the config through [`fb_steps::run`] with `[cubic]
+//! root = 0` beside a `[casscf]` with `dynamic_weights_beta`, `[cubic]`'s
+//! refusal lifted by [`DYNAMIC_CUBIC_TERM`]. At `fb-mcscf`'s
+//! `dw_casscf_cubic.json` point, skew H₂CO SA-2 CAS(4,3), STO-3G over
+//! cc-pVDZ-JKFIT, β = 10, the CASSCF started from the harness's orbitals
+//! and CI through `[casscf] start = "input"`.
+//!
+//! **Check (a)**: the sum, unsymmetrized, against the harness's `dw_d +
+//! dw_a` (`tools/emit/casscf_cubic_prototype.py`), each entry within twice
+//! the two arrays' error bars plus the harness's `residual_term`, this
+//! run's S ("The residuals", at "The residuals"' ‖A⁻¹‖ and the run's τ,
+//! ‖g‖, ‖z‖ and max|H|), and the fit's rounding ε κ(M) max|term|, κ(M) =
+//! 2e6 for the JKFIT metric: `fb-mcscf`'s `root_i_dynamic_device.rs` bar,
+//! plus the re-converged point's.
+//!
+//! Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain holds
+//! k = 2 at a nonzero z over every coordinate.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own configs, runs and host sums, outside any step's body"
+)]
+
+use crate::common;
+
+use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
+use fb_steps::{
+    Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config,
+    DYNAMIC_CUBIC_TERM, DfCubic, Hessian, Run, run,
+};
+
+/// The harness.
+const HARNESS: &str = "dw_casscf_cubic.json";
+/// The point's geometry, the harness's.
+const POINT: &str = "dw_casscf_derivatives.json";
+/// The fit's rounding, ε κ(M), κ(M) = 2e6 for the JKFIT metric.
+const FIT: f64 = f64::EPSILON * 2e6;
+/// "The residuals"' worked ‖A⁻¹‖.
+const A_INVERSE_NORM: f64 = 20.0;
+
+fn data() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data")
+}
+
+fn json(file: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(data().join(file)).unwrap()).unwrap()
+}
+
+fn largest(a: &[f64]) -> f64 {
+    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
+}
+
+/// The harness's case at `beta`.
+fn case_of(beta: f64) -> serde_json::Value {
+    (json(HARNESS)["cases"].as_array().unwrap().iter())
+        .find(|c| c["beta"].as_f64() == Some(beta))
+        .expect("the case")
+        .clone()
+}
+
+/// The harness's array `key` and its error bar.
+fn array(case: &serde_json::Value, key: &str) -> (Vec<f64>, f64) {
+    let entry = &case["arrays"][key];
+    let file = data().join(entry["file"].as_str().unwrap());
+    let bar = entry["error_bar"].as_f64().unwrap();
+    (fb_io::npy::read_npy(&file).unwrap().data, bar)
+}
+
+/// The harness's orbitals and CI at `case`'s point as a `[casscf] start =
+/// "input"` directory, both Fortran order as the run writes them.
+fn start(case: &serde_json::Value) -> PathBuf {
+    let input = Path::new(env!("CARGO_TARGET_TMPDIR")).join("casscf_dw_cubic_term_start");
+    std::fs::create_dir_all(&input).unwrap();
+    for (key, to) in [("c", "casscf_orbitals.npy"), ("ci", "casscf_ci.npy")] {
+        let from = data().join(case["point"][key].as_str().unwrap());
+        std::fs::copy(from, input.join(to)).unwrap();
+    }
+    input
+}
+
+/// The chain's config at `case`'s point and β.
+// FULL CHAIN: a warm start: the CASSCF starts from the harness's orbitals
+// and CI, the point its references are at.
+fn config_of(case: &serde_json::Value) -> Config {
+    let point = json(POINT);
+    let reference = serde_json::json!({
+        "name": point["name"],
+        "atoms": point["atoms"],
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "sto-3g",
+        "aux_basis": "cc-pvdz-jkfit",
+    });
+    let mut config = common::reference_config(&reference, "casscf_dw_cubic_term_");
+    let nelecas: u64 = (case["nelecas"].as_array().unwrap().iter())
+        .map(|n| n.as_u64().unwrap())
+        .sum();
+    let casscf = format!(
+        "ncas = {}\nnelecas = {nelecas}\nnroots = 2\ndynamic_weights_beta = {:?}\n\
+         start = \"input\"\nconv_tol = 1e-12\nconv_tol_grad = 1e-9\n",
+        case["ncas"],
+        case["beta"].as_f64().unwrap()
+    );
+    config.set_table("casscf", &casscf).unwrap();
+    config
+        .set_table(
+            "scf",
+            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+        )
+        .unwrap();
+    let root = case["root"].as_u64().unwrap();
+    config
+        .set_table("cubic", &format!("root = {root}\n"))
+        .unwrap();
+    config.input = Some(start(case));
+    config.output = None;
+    config
+}
+
+/// [`DYNAMIC_CUBIC_TERM`] set while it lives.
+struct Term;
+
+impl Term {
+    fn set() -> Term {
+        DYNAMIC_CUBIC_TERM.store(true, Ordering::Relaxed);
+        Term
+    }
+}
+
+impl Drop for Term {
+    fn drop(&mut self) {
+        DYNAMIC_CUBIC_TERM.store(false, Ordering::Relaxed);
+    }
+}
+
+/// The run's S ("The residuals") at its τ, the CP columns' and z^x's
+/// largest unreduced residual.
+fn residual_estimate(run: &Run) -> f64 {
+    let cp = largest(run.plan.output(CasscfHessianResponseStep).residuals());
+    let response = run.plan.output(CasscfCubicResponseStep);
+    let tau = cp.max(largest(response.zx_residuals()));
+    let g = run.plan.output(CasscfStep).gradient_norm();
+    let h = largest(run.plan.output(Hessian::<Casscf>(PhantomData)).total());
+    3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * h
+}
+
+/// T_I at `beta` against the harness's `dw_d + dw_a`.
+fn root_is_term_matches_the_harness(beta: f64) {
+    let _card = common::hold_the_card();
+    let _term = Term::set();
+    let case = case_of(beta);
+    let started = std::time::Instant::now();
+    let run = run(config_of(&case), Backing::Real).unwrap();
+    println!("the chain in {:.1} s", started.elapsed().as_secs_f64());
+    let n3 = 3 * run.plan.bus().shared().dims.n_atom;
+    let k3 = run.plan.output(DfCubic::<Casscf>(PhantomData));
+    let response = run.plan.output(CasscfCubicResponseStep);
+    let n = n3 * n3 * n3;
+    assert_eq!(
+        response.moved().len(),
+        2 * n3,
+        "D_x a_s a root and coordinate"
+    );
+    assert_eq!(
+        response.g_lambda().len(),
+        2 * n3,
+        "g_s·λ^x a root and coordinate"
+    );
+    let got: Vec<f64> = (0..n)
+        .map(|at| k3.k3()[at] + response.e2()[at] + response.e1()[at] + response.e0()[at])
+        .collect();
+    drop((k3, response));
+    let ((d, d_bar), (a, a_bar)) = (array(&case, "dw_d"), array(&case, "dw_a"));
+    let want: Vec<f64> = d.iter().zip(&a).map(|(d, a)| d + a).collect();
+    let s = residual_estimate(&run);
+    let bar =
+        2.0 * (d_bar + a_bar) + case["residual_term"].as_f64().unwrap() + s + FIT * largest(&want);
+    // The harness's x + n (y + n z) against the run's (x n + y) n + z.
+    let off = (0..n).fold(0.0_f64, |l, at| {
+        let (x, y, z) = (at % n3, at / n3 % n3, at / (n3 * n3));
+        l.max((got[(x * n3 + y) * n3 + z] - want[at]).abs())
+    });
+    println!(
+        "T_I at β = {beta}: off {off:.3e} of {:.3e}, bar {bar:.3e} (S {s:.2e}), {:.3} of the bar",
+        largest(&want),
+        off / bar
+    );
+    assert!(off <= bar, "T_I: {:.2} of its bar", off / bar);
+}
+
+/// Slow ("Slow cases").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn root_is_term_through_the_chain_matches_the_harness_at_beta_10() {
+    if common::fast_tests() {
+        return;
+    }
+    root_is_term_matches_the_harness(10.0);
+}

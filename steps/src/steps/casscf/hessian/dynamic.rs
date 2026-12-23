@@ -75,7 +75,7 @@ pub(super) fn weights(shared: &Shared) -> Result<Option<DynamicWeights>> {
 /// every pair rotates at dynamic weights, and the fixed weights'
 /// eliminated term is root I's at e_I, not the mix v's with the W′
 /// and W″ corrections, for which no derivation exists.
-pub(super) fn refused(weights: &[f64], beta: f64) -> Status {
+pub(crate) fn refused(weights: &[f64], beta: f64) -> Status {
     if let Some(r) = weights.iter().position(|&w| w < WEIGHT_FLOOR) {
         return Err(Error::numerical(format!(
             "the {} step: root {r}'s converged weight {:.3e} at [casscf] \

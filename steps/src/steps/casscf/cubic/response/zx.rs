@@ -5,7 +5,11 @@
 //! `casscf_hessian_response` reads, each column's unreduced residual held
 //! under `[casscf] response_tolerance` by the solve's stops. Its scratch
 //! is [`cp_layout`]'s from the region's start, which the body's takes
-//! after it ([`layout`]); z^x itself is the step's `Output`'s.
+//! after it ([`layout`]); z^x itself is the step's `Output`'s. At dynamic
+//! weights (`docs/casscf_cubic.md`, "Dynamic weights") the solve is the
+//! gradient's Woodbury step on Jᵀ at the converged weights, its
+//! right-hand side eq. bdw's, and its g_s·λ^x and D_x a_s are the
+//! `Output`'s too.
 
 use std::marker::PhantomData;
 
@@ -25,7 +29,7 @@ use crate::steps::aux_basis;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
-use crate::steps::casscf::hessian::{atoms, cp_columns, own};
+use crate::steps::casscf::hessian::{atoms, corrections_off, cp_columns, own};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
@@ -33,13 +37,12 @@ use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian::df::DfHessian;
 use crate::steps::selection::Space;
 
-/// The solve's host ends past the step's own, pinned: b^x's three stacks,
-/// the equal-weight block's ℍ^x and φ^x (zero at distinct weights) and the
-/// dynamic weights' per-root scalars (zero at fixed), none for one root.
+/// The solve's host ends past the step's own, pinned: b^x's three stacks
+/// and the equal-weight block's ℍ^x and φ^x (zero at distinct weights),
+/// none for one root.
 pub(super) struct Ends {
     b: [Span<f64>; 3],
     block: [Span<f64>; 2],
-    scalars: [Span<f64>; 2],
 }
 
 /// [`Ends`] carved, for one solve, its ℍ^x and φ^x (`block`) the body's
@@ -47,7 +50,6 @@ pub(super) struct Ends {
 pub(super) struct Carved<'a> {
     b: [PinnedScratch<'a, f64>; 3],
     pub(super) block: [PinnedScratch<'a, f64>; 2],
-    scalars: [PinnedScratch<'a, f64>; 2],
 }
 
 impl Ends {
@@ -63,7 +65,6 @@ impl Ends {
         Ends {
             b: [count, dim * r, theta].map(|l| pinned.span(k * n3 * l)),
             block: [(); 2].map(|()| pinned.span(k * n3 * r * r)),
-            scalars: [(); 2].map(|()| pinned.span(k * n3 * r)),
         }
     }
 
@@ -72,7 +73,6 @@ impl Ends {
         Carved {
             b: self.b.map(|s| scratch.pinned(GPU0, s)),
             block: self.block.map(|s| scratch.pinned(GPU0, s)),
-            scalars: self.scalars.map(|s| scratch.pinned(GPU0, s)),
         }
     }
 }
@@ -96,7 +96,8 @@ pub(super) fn layout(
     let most = atoms(shared);
     let orbitals = (dims.n_ao, space.n_core, space.n_act);
     let at = (columns(shared), (most, own(shared, most)), dims.n_atom);
-    cp_layout(&dims.eri, orbitals, sets, (&average.weights, false), at)
+    let dynamic = average.dynamic.is_some();
+    cp_layout(&dims.eri, orbitals, sets, (&average.weights, dynamic), at)
 }
 
 /// The host M¹, S^x, h^x and V^x the right-hand sides are built from.
@@ -151,8 +152,8 @@ pub(super) fn solve(
         weights: &average.weights,
         one_hot: stacks.one_hot(),
         tolerance: shared.options::<CasscfStep>().response_tolerance,
-        dynamic: None,
-        corrections: true,
+        dynamic: average.dynamic,
+        corrections: !corrections_off(),
         stacks: CpStacks {
             rhs: [stacks.rhs_orbital(), stacks.rhs_ci(), stacks.rhs_theta()],
             root_rhs: stacks.root_rhs(),
@@ -171,7 +172,6 @@ pub(super) fn solve(
     let Carved {
         b: [b_o, b_c, b_t],
         block: [coupling, phi],
-        scalars: [g_lambda, moved],
     } = ends;
     let mut into = Response {
         b: [&mut b_o[..], &mut b_c[..], &mut b_t[..]],
@@ -184,8 +184,8 @@ pub(super) fn solve(
         },
         coupling: &mut coupling[..],
         phi: &mut phi[..],
-        g_lambda: &mut g_lambda[..],
-        moved: &mut moved[..],
+        g_lambda: &mut out.g_lambda,
+        moved: &mut out.moved,
     };
     let (m1, s_x, h_x, v_x) = first;
     let fill = |(to_m1, to_s, to_h, to_v): (&mut [f64], &mut [f64], &mut [f64], &mut [f64])| {

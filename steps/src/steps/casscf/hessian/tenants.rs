@@ -75,7 +75,7 @@ pub(super) fn body_spans(
 ///
 /// # Errors
 /// [`resolved`]'s.
-pub(super) fn layout_weights(shared: &Shared) -> Result<(Vec<f64>, bool)> {
+pub(crate) fn layout_weights(shared: &Shared) -> Result<(Vec<f64>, bool)> {
     let casscf = shared.options::<CasscfStep>();
     let Some(_) = casscf.dynamic_weights_beta.filter(|_| casscf.nroots > 1) else {
         return Ok((resolved(&casscf.weights, casscf.nroots, None)?, false));
