@@ -14,9 +14,11 @@
 #   driver           Python with a shared libpython, which PyO3 links; PySCF
 #                    arrives with `uv sync --group tools`. The driver is
 #                    experimental/aims and experimental/aims-pyscf (and the
-#                    toy, experimental/dynamics): host-only packages outside
-#                    the workspace, each checked by hand with
-#                    `cargo test --locked` and clippy in its own directory.
+#                    toy, experimental/dynamics), and beside it the
+#                    relativistic prototypes, experimental/relativistic:
+#                    host-only packages outside the workspace, each checked
+#                    by hand with `cargo test --locked` and clippy in its
+#                    own directory.
 #
 # What it does NOT install: clang with libc++, CMake, Ninja and the SDK
 # libraries WarpWraps links (cuBLAS, hipBLAS, NCCL, RCCL, ...). So the CMake
