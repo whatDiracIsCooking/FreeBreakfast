@@ -203,8 +203,12 @@
 //! `Σ_c V_bc S̄₁_(c; a)`, each back through the regrouping and
 //! `make_transition`'s reverse onto that pair's bars; h̄′ takes
 //! `Σ_a ⟨Ā_(a,c), S_(a,b)⟩` beside the frame's, and h̄ is h̄′ symmetrized
-//! less its mean diagonal. A mode the pole rule skips for ket N carries
-//! no multiplier of that ket. Sijrs is its SC energy's reverse at
+//! less its mean diagonal. A mode the pole rule skips for ket N, its
+//! numerator at round-off, still carries that ket's multipliers: its term
+//! is nothing in C, but its first order, `a_N` onto `ȳ_N`, is not, since
+//! a bra's numerator need not vanish with the ket's (a symmetry's zero,
+//! the open-shell cation's). On a pole, `ω + Δ − e_N` at round-off of
+//! its terms, it carries none. Sijrs is its SC energy's reverse at
 //! `tr W̄`.
 //!
 //! The classes' homogeneity sums, which no consumer reads, are not formed.
@@ -4820,10 +4824,17 @@ where
                             .chain(partner.into_iter().flatten())
                             .fold(0.0_f64, |a, y| a.max(y.abs()));
                         (aw[ket], ww[ket]) = (0.0, 0.0);
-                        if !dead.live(own[k], partner.map(|p| p[k]), scale) {
+                        let den = lambdas[ket][k] + delta;
+                        // A round-off numerator's term carries nothing in
+                        // C but its first order onto ȳ_N, a_N, whose bra
+                        // numerators need not vanish with it; on a pole,
+                        // λ + Δ − e_N at round-off of its terms, nothing.
+                        let terms = solved.lambda[k].abs() + e[ket].abs() + delta.abs();
+                        if !dead.live(own[k], partner.map(|p| p[k]), scale)
+                            && !dead.live(den, None, terms)
+                        {
                             continue;
                         }
-                        let den = lambdas[ket][k] + delta;
                         let g = own[k] / den;
                         let w = match pair {
                             Pair::Single(c) => c * g,

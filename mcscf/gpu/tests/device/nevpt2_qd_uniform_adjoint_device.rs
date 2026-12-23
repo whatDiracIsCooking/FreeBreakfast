@@ -2,7 +2,8 @@
 //! `pc_effective_hamiltonian_uniform_adjoint` on GPU 0 (tier 4), the
 //! uniform PC-QD-NEVPT2's E[W] = Σ_MN W_MN C_MN run backwards
 //! (`docs/nevpt2.md`, "The uniform perturber space"), at the
-//! `qd_nevpt2_uniform/` golden `h8_sto3g_sa3_polished`'s closed-shell
+//! `qd_nevpt2_uniform/` goldens' states: `h8_sto3g_sa3_polished`'s
+//! closed-shell SA-3 and `h2o_skew_cation_sto3g_sa3`'s open-shell cation
 //! SA-3, CAS(4,4), each root its committed CASCI vector at the committed
 //! weights. The goldens commit MO blocks alone, no h over every orbital
 //! nor B_cc and B_vv, so h and B are seeded around them: B the golden
@@ -19,7 +20,8 @@
 //!   difference of E[W]** along one seeded direction a case, at a seeded
 //!   symmetric W of trace 1 and one of trace 0: ḣ and each Ḃ_L symmetric
 //!   and unit, each root on the curve `(c_r + t d_r) / ‖c_r + t d_r‖`, d_r
-//!   a seeded singlet direction orthogonal to every root, whose tangent at 0 is d_r, so the
+//!   a seeded direction of the roots' spin (the singlet's projector, the
+//!   doublet's) orthogonal to every root, whose tangent at 0 is d_r, so the
 //!   PC metric's annihilated modes stay annihilated to second order and
 //!   the floor `FLOOR` keeps every dropped count constant over the
 //!   stencil, which the test asserts (`nevpt2_qd_functional_device.rs`'s
@@ -35,10 +37,7 @@
 //!   `SAME` hartree, and the weights' bars one a root and finite.
 //! - **The model space's energies**: `active_energies` over the goldens'
 //!   own pair inputs differ root to root as the goldens' CASCI energies do,
-//!   within `ENERGY` hartree: E_r less the shared core energy, at both
-//!   goldens, `h2o_skew_cation_sto3g_sa3`'s open-shell cation SA-3 too.
-//! - **An open-shell reference is refused**: at the cation (N_α = 3, N_β =
-//!   2) the adjoint is `InvalidConfig` before anything is enqueued.
+//!   within `ENERGY` hartree: E_r less the shared core energy.
 
 #![allow(
     clippy::disallowed_macros,
@@ -48,7 +47,7 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::error_handling::{ErrorKind, Result};
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -67,7 +66,7 @@ use crate::common::qd_point::{
 };
 use crate::common::{fd, singlet, spin_square};
 
-/// The goldens' cases, the closed shell's (a) and the open shell's refusal.
+/// The two goldens' cases, closed shell then open shell.
 const CASES: [&str; 2] = ["h8_sto3g_sa3_polished", "h2o_skew_cation_sto3g_sa3"];
 /// The active electrons of each spin, a case's.
 const SPINS: [(usize, usize); 2] = [(2, 2), (3, 2)];
@@ -298,7 +297,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     clippy::too_many_lines,
     reason = "each case's point, its adjoint, its forward and the stencil, in order"
 )]
-fn uniform_e_w_bars_are_the_five_point_difference_at_the_closed_shell_golden() {
+fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
     fb_ci::check_library().unwrap();
     let books = ledger();
     let budget = books.budget("test");
@@ -436,19 +435,6 @@ fn uniform_e_w_bars_are_the_five_point_difference_at_the_closed_shell_golden() {
             let y = download(&budget, stream, &part(&y, 0, vl));
             Ok((got, h_bar, lambda, y))
         };
-
-        if n_alpha != n_beta {
-            // An open shell is refused under the uniform space, before
-            // anything is enqueued.
-            let Err(err) = adjoint(&ws[0]) else {
-                panic!("{case}: an open-shell reference is refused");
-            };
-            assert!(
-                err.kind == ErrorKind::InvalidConfig && err.message.contains("open-shell"),
-                "{case}: refused as an open shell, InvalidConfig: {err:?}"
-            );
-            continue;
-        }
 
         // The forward: E[W] at each W and every class's dropped count.
         let (fd_dev, fd_pinned) = {
