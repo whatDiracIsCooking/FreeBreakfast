@@ -410,6 +410,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                                     &root_theta,
                                 ),
                             },
+                            None,
                         )?;
                         println!(
                             "{key}: mix {:?}, q {:?}, u {:?}, residual {:.1e}",
@@ -428,6 +429,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                             (&mut *p.relaxed, &p.diagonal, TOLERANCE),
                             sums,
                             outputs,
+                            None,
                         )?;
                     }
                     held_multipliers.push((zc, z_o, z_c, theta, zeta));

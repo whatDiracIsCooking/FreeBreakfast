@@ -413,6 +413,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                                 &mut part_mut(&mut b.x, 0, mm),
                             ),
                             (&mut zc, &mut z_o, &mut z_c, &mut theta, &mut zeta),
+                            None,
                         )?;
                     }
 

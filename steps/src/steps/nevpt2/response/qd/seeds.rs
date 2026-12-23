@@ -135,6 +135,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
             (h_bar, lambda, x),
             into,
             dynamic,
+            None,
         );
     }
     let lambda = match lambda {
@@ -158,6 +159,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 (h_bar, lambda, x),
                 into,
                 dynamic,
+                None,
             );
         }
         LambdaEnd::Device(lambda) => lambda,
@@ -183,6 +185,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 adjoint,
                 into,
                 d,
+                None,
             )
         }
         None => lagrange.qd_lagrangian(
@@ -196,6 +199,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
             solve,
             adjoint,
             into,
+            None,
         ),
     }
 }

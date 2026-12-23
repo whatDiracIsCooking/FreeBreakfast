@@ -24,6 +24,18 @@
 //!   (z^c, Z, z, h̄, Λ and X) within 1e-10 of its largest element of
 //!   `Tenants::lagrangian`'s: the same arithmetic, `qd_adjoint` at one root
 //!   being `sc_adjoint`'s and g^ρ the CASSCF's own gradient.
+//! - **The folded solve** (`the_folded_solve_is_the_sum_of_its_two_pc`):
+//!   at SA3 and W₂, a seeded extra orbital right-hand side e over the
+//!   packed pairs at a seeded scale s. (Z, z, Θ) of the folded call
+//!   against W₂'s plus the block solve's λ of s e on the same H̃, within
+//!   3 t / ρ in the 2-norm (t `water::TOLERANCE`, ρ the solve's probe):
+//!   three solves of one linear H̃, each to t on its unreduced residual.
+//! - **A zero extra** (`a_zero_extra_is_no_extra_but_the_gate_pc`): e = 0
+//!   against W₂'s call, (Z, z, Θ) within 2 t / ρ (two solves of one
+//!   system) and every other output within 1e-14 of its largest element
+//!   (the device sums' order is not fixed, so two calls at one W are not
+//!   bitwise one), the gate's six blocks zeros, and the two folded calls
+//!   one warning.
 //!
 //! The W form's refusals are `lagrangian.rs`'s unit test
 //! `a_wrong_w_or_weight_is_refused`.
@@ -50,7 +62,7 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams,
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants, state};
 use fb_mcscf::nevpt2::qd::heff;
-use fb_mcscf::zvector::rotating_pairs;
+use fb_mcscf::zvector::{BlockSpans, Lambda, rotating_pairs};
 
 use crate::common;
 
@@ -66,6 +78,11 @@ const W_SEEDS: [u64; 2] = [33_290, 33_291];
 const LINEAR: f64 = 1e-8;
 /// One root against the single-state Lagrangian, of the largest element.
 const ONE_ROOT: f64 = 1e-10;
+/// A zero extra's outputs but the multipliers against no extra's, of the
+/// largest element: the same arithmetic, the device sums' order not fixed.
+const SUMS: f64 = 1e-14;
+/// The extra right-hand side's seed and its scale's.
+const EXTRA_SEEDS: [u64; 2] = [33_292, 33_293];
 
 /// A seeded symmetric `n × n` W of trace `trace`, column-major.
 fn seeded_w(seed: u64, n: usize, trace: f64) -> Vec<f64> {
@@ -96,6 +113,20 @@ struct Got {
     residuals: [f64; 3],
     /// The gate at each QD state's W.
     states: Vec<[f64; 6]>,
+    /// SA3's folded solves.
+    fold: Option<Fold>,
+}
+
+/// The folded solve at W₂: its call and its zero extra's, the block
+/// solve's λ of s e (Z, z and Θ in turn), its unreduced residual and its
+/// probe's ρ, and the warnings the two folded calls wrote.
+struct Fold {
+    folded: Call,
+    zero: Call,
+    lambda: Vec<f64>,
+    residual: f64,
+    rho: f64,
+    warnings: u64,
 }
 
 /// The one-root identity's results: the single-state's and the QD's.
@@ -121,6 +152,7 @@ struct ProbeOutput {
     cas: Cas,
     sa: [Sa; 2],
     spans: [Option<Spans>; 3],
+    block: Option<BlockSpans>,
     bufs: Bufs,
     got: Vec<Got>,
     one_root: Vec<OneRoot>,
@@ -182,6 +214,7 @@ fn qd_at(
         &[f64],
     ),
     b: &mut Bufs,
+    extra: Option<(&[f64], f64)>,
 ) -> Result<Call> {
     let f = s.functional();
     let (n, m, q, dim, count) = (weights.len(), f.n_mo(), f.counts.aux, s.dim(), s.count());
@@ -226,6 +259,7 @@ fn qd_at(
                 &mut part_mut(&mut b.x, 0, mm),
             ),
             (&mut inactive, &mut z_o, &mut z_c, &mut theta, &mut zeta),
+            extra,
         )?
     };
     println!(
@@ -299,6 +333,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                 (one.0.max(qd.0), one.1.max(qd.1)),
             )?));
         }
+        let block = BlockSpans::new(&mut device, &mut pinned, (s.count(), SA3.len(), s.dim()), 1);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         water::lock_eri_and_every_gpu(budget);
@@ -307,6 +342,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             cas,
             sa,
             spans,
+            block: Some(block),
             bufs: Bufs {
                 h_bar: budget.device(0, m * m),
                 lambda: budget.device(0, q * m * m),
@@ -339,6 +375,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             .map(|sp| sp.take().expect("laid out once").carve(lease))
             .collect();
         let bufs = &mut out.bufs;
+        let mut block = out.block.take().expect("laid out once").carve(lease);
 
         // One root: Tenants::lagrangian against qd_lagrangian at W = [1].
         let one_root = &mut out.one_root;
@@ -393,6 +430,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                 contraction,
                 (&mut *p.relaxed, &p.diagonal),
                 bufs,
+                None,
             )?;
             let [_, _, z_o, z_c, _, h_bar, lambda, x, inactive] = call.outputs;
             one_root.push(OneRoot {
@@ -427,11 +465,69 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         contraction,
                         (&mut *p.relaxed, &p.diagonal),
                         bufs,
+                        None,
                     )?;
                     at.push(call.outputs);
                     residuals[k] = call.residual;
                     couplings = call.couplings;
                 }
+
+                // SA3's folded solves at W₂, and s e's λ on the same H̃.
+                let fold = if n == SA3.len() {
+                    let e = fd::direction(EXTRA_SEEDS[0], count);
+                    let scale = 4.0 * fd::direction(EXTRA_SEEDS[1], 2)[0];
+                    let rotating = rotating_pairs(p.weights).filter(|&r| r).count();
+                    let before = fb_core::log::warning_count();
+                    let mut folds = Vec::new();
+                    let zero = vec![0.0; count];
+                    for extra in [&e, &zero] {
+                        folds.push(qd_at(
+                            tenants,
+                            s,
+                            manager,
+                            held,
+                            ([p.c, p.h_ao, p.h_mo, p.b_mo, p.roots], p.sets),
+                            (p.weights, &p.energies, &w2),
+                            contraction,
+                            (&mut *p.relaxed, &p.diagonal),
+                            bufs,
+                            Some((extra, scale)),
+                        )?);
+                    }
+                    let warnings = fb_core::log::warning_count() - before;
+                    let se: Vec<f64> = e.iter().map(|e| scale * e).collect();
+                    let (mut l_o, mut l_c, mut l_theta) =
+                        (vec![0.0; count], vec![0.0; n * dim], vec![0.0; rotating]);
+                    let (mut products, mut residuals) = ([0], [0.0]);
+                    let (zeros_c, zeros_theta) = (vec![0.0; n * dim], vec![0.0; rotating]);
+                    let rho = block.solve(
+                        held,
+                        &mut *p.relaxed,
+                        (&se, &zeros_c, &zeros_theta),
+                        &p.diagonal,
+                        TOLERANCE,
+                        None,
+                        None,
+                        &mut Lambda {
+                            orbital: &mut l_o,
+                            ci: &mut l_c,
+                            theta: &mut l_theta,
+                            products: &mut products,
+                            residuals: &mut residuals,
+                        },
+                    )?;
+                    let [zero, folded] = [folds.pop(), folds.pop()].map(|c| c.expect("two"));
+                    Some(Fold {
+                        folded,
+                        zero,
+                        lambda: [l_o, l_c, l_theta].concat(),
+                        residual: residuals[0],
+                        rho,
+                        warnings,
+                    })
+                } else {
+                    None
+                };
 
                 // The state form: H_eff = E δ + ½ (C + Cᵀ), its
                 // eigenvectors, each state's W and the gate there.
@@ -451,6 +547,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         contraction,
                         (&mut *p.relaxed, &p.diagonal),
                         bufs,
+                        None,
                     )?;
                     states.push(call.asymmetry);
                 }
@@ -464,6 +561,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     at: at.try_into().unwrap_or_else(|_| unreachable!()),
                     residuals,
                     states,
+                    fold,
                 });
                 Ok(())
             })?;
@@ -617,6 +715,82 @@ fn one_root_gate(contraction: Contraction) {
     }
 }
 
+/// SA3's folded solve against the sum of its two (the module's doc) at
+/// `contraction`.
+fn folded(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    let fold = got.iter().find_map(|g| g.fold.as_ref()).expect("SA3's");
+    let none = &got.iter().find(|g| g.fold.is_some()).expect("SA3's").at[1];
+    // Z, z and Θ in the outputs' order.
+    let (got, sum): (Vec<f64>, Vec<f64>) = (2..5)
+        .flat_map(|k| fold.folded.outputs[k].iter().zip(&none[k]))
+        .zip(&fold.lambda)
+        .map(|((f, n), l)| (*f, n + l))
+        .unzip();
+    let off = got
+        .iter()
+        .zip(&sum)
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum::<f64>()
+        .sqrt();
+    let norm = sum.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let bar = 3.0 * TOLERANCE / fold.rho;
+    println!(
+        "{contraction:?}: the folded (Z, z, Θ) off W₂'s + λ(s e) by {off:.3e} (of ‖·‖ {norm:.3e}), \
+         3 t / ρ {bar:.3e} at ρ {:.4e}; residual {:.3e}, gate {:?}",
+        fold.rho, fold.folded.residual, fold.folded.asymmetry
+    );
+    assert!(
+        fold.folded.residual <= TOLERANCE && fold.residual <= TOLERANCE,
+        "{contraction:?}: the folded solve's residual {:e} or s e's {:e} past the tolerance",
+        fold.folded.residual,
+        fold.residual
+    );
+    assert!(
+        off <= bar,
+        "{contraction:?}: the folded solve is off the sum by {off:e}, past 3 t / ρ {bar:e}"
+    );
+}
+
+/// SA3's zero extra against no extra (the module's doc) at `contraction`.
+fn zero_extra(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    let g = got.iter().find(|g| g.fold.is_some()).expect("SA3's");
+    let fold = g.fold.as_ref().expect("SA3's");
+    let (none, zero) = (&g.at[1], &fold.zero.outputs);
+    // Z, z and Θ: two solves of one system, each to t.
+    let off = (2..5)
+        .flat_map(|k| zero[k].iter().zip(&none[k]))
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum::<f64>()
+        .sqrt();
+    let bar = 2.0 * TOLERANCE / fold.rho;
+    println!(
+        "{contraction:?}: a zero extra's (Z, z, Θ) off W₂'s by {off:.3e}, 2 t / ρ {bar:.3e}; \
+         gates {:?} and {:?}, {} warning(s)",
+        fold.zero.asymmetry, fold.folded.asymmetry, fold.warnings
+    );
+    assert!(
+        off <= bar,
+        "{contraction:?}: a zero extra's (Z, z, Θ) off W₂'s by {off:e}, past {bar:e}"
+    );
+    for k in [0, 1, 5, 6, 7, 8] {
+        let (w, scale) = worst(&zero[k], &none[k]);
+        println!(
+            "{contraction:?}: a zero extra's {} off W₂'s by {w:.1e} of {scale:.3e}",
+            NAMES[k]
+        );
+        assert!(
+            w <= SUMS * scale,
+            "{contraction:?}: a zero extra's {} off W₂'s by {w:e} of {scale:e}",
+            NAMES[k]
+        );
+    }
+    assert_eq!(fold.zero.asymmetry, [0.0; 6], "the gate's blocks");
+    assert_eq!(fold.folded.asymmetry, [0.0; 6], "the gate's blocks");
+    assert_eq!(fold.warnings, 1, "the folded solves' warnings");
+}
+
 // Each `_pc` case below is the gate's; its `_sc_and_pc` twin adds SC's
 // plan, two SA solves and a one-root point again with SC's calls, and is
 // the nightly's, the `_pc` case its fast representative (`docs/testing.md`,
@@ -699,6 +873,32 @@ fn the_gate_holds_at_every_qd_state_sc_and_pc() {
     for contraction in [Contraction::Sc, Contraction::Pc] {
         gate(contraction);
     }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_folded_solve_is_the_sum_of_its_two_pc() {
+    folded(Contraction::Pc);
+}
+
+/// The folded solve and the zero extra, SC beside PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_folded_solve_is_the_sum_of_its_two_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        folded(contraction);
+        zero_extra(contraction);
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_zero_extra_is_no_extra_but_the_gate_pc() {
+    zero_extra(Contraction::Pc);
 }
 
 /// PC's; SC's is `at_one_root_it_is_the_single_state_lagrangian_sc_and_pc`'s,

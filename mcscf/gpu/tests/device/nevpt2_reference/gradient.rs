@@ -1621,6 +1621,7 @@ fn qd_multipliers(
             sums,
             into,
             d,
+            None,
         )?,
         None => tenants.qd_lagrangian(
             manager,
@@ -1633,6 +1634,7 @@ fn qd_multipliers(
             solve,
             sums,
             into,
+            None,
         )?,
     };
     let mut pairs = vec![0.0; n * n];

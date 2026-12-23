@@ -44,6 +44,15 @@
 //!   coupled product of the solve's own, at or under `water::TOLERANCE`,
 //!   `[casscf] response_tolerance`'s 1e-10 (as
 //!   `nevpt2_qd_coupling_device.rs` holds h_PP's).
+//! - **The folded solve** (`the_folded_solve_is_the_sum_of_its_two_at_beta_3_pc`):
+//!   at β = 3, a seeded extra orbital right-hand side e over the packed
+//!   pairs at a seeded scale s. (Z, z, Θ) of the folded call against the
+//!   unfolded one's plus `BlockTenants::solve_transposed`'s λ of s e on
+//!   the same H̃, within 3 t / ρ in the 2-norm (t `water::TOLERANCE`, ρ
+//!   the solve's probe): three solves of one linear operator, each to t
+//!   on its unreduced residual. u against the unfolded u plus
+//!   W′ᵀ Gᵀ λ_o of s e, within ‖W′‖_F ‖G‖_F times that bar: u is linear
+//!   in Z.
 //!
 //! One plan a contraction, each built once for the binary. Each check's
 //! `_pc` case is the gate's and its `_sc_and_pc` case, which adds SC's
@@ -95,6 +104,8 @@ const ORIENTATION: f64 = 1e-8;
 const DISTINCT: f64 = 1e-3;
 /// q and u at β = 3 are this far from 0, so the sums test something.
 const MOVED: f64 = 1e-6;
+/// The extra right-hand side's seed and its scale's.
+const EXTRA_SEEDS: [u64; 2] = [35_331, 35_332];
 
 /// A seeded symmetric `n × n` W of trace 1, column-major.
 fn seeded_w(seed: u64, n: usize) -> Vec<f64> {
@@ -126,14 +137,27 @@ struct Outputs {
     asymmetry: [f64; 6],
     /// The Z-vector's unreduced residual, against its own equations.
     residual: f64,
+    /// Z, z and Θ in turn.
+    multipliers: Vec<f64>,
 }
 
-/// Per contraction: fixed weights, β → 0, β = 3; and the orientation's
-/// three u at β = 3: `dynamic_response`'s, `solve_transposed`'s and
-/// `solve`'s.
+/// The folded solve at β = 3: s e's λ (Z, z and Θ in turn), its u and
+/// unreduced residual, the probe's ρ, and ‖W′‖_F ‖G‖_F.
+#[derive(Default)]
+struct Fold {
+    lambda: Vec<f64>,
+    u: Vec<f64>,
+    residual: f64,
+    rho: f64,
+    reach: f64,
+}
+
+/// Per contraction: fixed weights, β → 0, β = 3, β = 3 folded with s e,
+/// and s e's own solve; and the orientation's three u at β = 3:
+/// `dynamic_response`'s, `solve_transposed`'s and `solve`'s.
 #[derive(Default)]
 struct Got {
-    runs: Vec<(Contraction, [Outputs; 3])>,
+    runs: Vec<(Contraction, [Outputs; 4], Fold)>,
     orientation: [Vec<f64>; 3],
 }
 
@@ -380,10 +404,17 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             println!("the orientation's u: {:?}", got.orientation);
 
             let contraction = s.extra;
-            let mut three: [Outputs; 3] = Default::default();
-            for (slot, beta) in [None, Some(BETA_TO_ZERO), Some(BETA)]
-                .into_iter()
-                .enumerate()
+            let e = fd::direction(EXTRA_SEEDS[0], count);
+            let scale = 4.0 * fd::direction(EXTRA_SEEDS[1], 2)[0];
+            let mut four: [Outputs; 4] = Default::default();
+            for (slot, (beta, extra)) in [
+                (None, None),
+                (Some(BETA_TO_ZERO), None),
+                (Some(BETA), None),
+                (Some(BETA), Some((&e[..], scale))),
+            ]
+            .into_iter()
+            .enumerate()
             {
                 let (mut zc, mut z_o, mut z_c, mut theta, mut zeta) = (
                     vec![0.0; mm],
@@ -441,6 +472,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         (&mut *p.relaxed, &p.diagonal, TOLERANCE),
                         sums,
                         outputs,
+                        extra,
                     )?,
                     Some(beta) => tenants.qd_lagrangian_dynamic(
                         manager,
@@ -462,6 +494,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                                 &root_theta,
                             ),
                         },
+                        extra,
                     )?,
                 };
                 println!(
@@ -469,7 +502,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                      gate {:?}",
                     got.mix, got.q, got.u, got.residual, got.asymmetry
                 );
-                three[slot] = Outputs {
+                four[slot] = Outputs {
                     mix: got.mix,
                     q: got.q,
                     u: got.u,
@@ -480,9 +513,56 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     x: download(held, &bufs.x, mm, &mut bufs.host)?,
                     asymmetry: got.asymmetry,
                     residual: got.residual,
+                    multipliers: [z_o, z_c, theta].concat(),
                 };
             }
-            got.runs.push((contraction, three));
+
+            // s e's λ in the gradient's orientation at β = 3, and its u.
+            let se: Vec<f64> = e.iter().map(|e| scale * e).collect();
+            let (mut l_o, mut l_c, mut l_theta) =
+                (vec![0.0; count], vec![0.0; nr * dim], vec![0.0; rotating]);
+            let (mut products, mut residuals) = ([0], [0.0]);
+            let rho = block.solve_transposed(
+                held,
+                &mut *p.relaxed,
+                (&se, &zeros_c, &zeros_theta),
+                &p.diagonal,
+                TOLERANCE,
+                &Dynamic {
+                    weights: (DynamicWeights::new(BETA)?, &energies),
+                    gradients: part(&bufs.gradients, 0, count * nr),
+                    z: (
+                        part(&bufs.z_o, 0, count * nr),
+                        part(&bufs.z_c, 0, nr * nr * dim),
+                        &root_theta,
+                    ),
+                },
+                None,
+                &mut Lambda {
+                    orbital: &mut l_o,
+                    ci: &mut l_c,
+                    theta: &mut l_theta,
+                    products: &mut products,
+                    residuals: &mut residuals,
+                },
+            )?;
+            let a: Vec<f64> = (0..nr)
+                .map(|r| {
+                    let g = &gradients[r * count..(r + 1) * count];
+                    g.iter().zip(&l_o).map(|(g, l)| g * l).sum()
+                })
+                .collect();
+            let frobenius = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let fold = Fold {
+                u: (0..nr)
+                    .map(|s_| (0..nr).map(|r| w_prime[r + nr * s_] * a[r]).sum())
+                    .collect(),
+                lambda: [l_o, l_c, l_theta].concat(),
+                residual: residuals[0],
+                rho,
+                reach: frobenius(&w_prime) * frobenius(&gradients),
+            };
+            got.runs.push((contraction, four, fold));
             Ok(())
         })
     }
@@ -533,7 +613,7 @@ fn off(a: &[f64], b: &[f64]) -> f64 {
 fn sums(contraction: Contraction) {
     let got = &plan(contraction).output(Probe).got;
     assert_eq!(got.runs.len(), 1);
-    for (contraction, [fixed, _, moved]) in &got.runs {
+    for (contraction, [fixed, _, moved, _], _) in &got.runs {
         let (q, u) = (moved.q.iter().sum::<f64>(), moved.u.iter().sum::<f64>());
         let largest = |x: &[f64]| x.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         println!(
@@ -564,7 +644,7 @@ fn sums(contraction: Contraction) {
 fn beta_to_zero(contraction: Contraction) {
     let got = &plan(contraction).output(Probe).got;
     assert_eq!(got.runs.len(), 1);
-    for (contraction, [fixed, small, _]) in &got.runs {
+    for (contraction, [fixed, small, ..], _) in &got.runs {
         let qu = small
             .q
             .iter()
@@ -603,6 +683,69 @@ fn beta_to_zero(contraction: Contraction) {
                 "{contraction:?}: {name} off {off:e} of its largest"
             );
         }
+    }
+}
+
+/// The folded solve at β = 3 against the sum of its two (the module's
+/// doc) at `contraction`.
+fn folded(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    assert_eq!(got.runs.len(), 1);
+    for (contraction, [.., moved, folded], fold) in &got.runs {
+        let two = |a: &[f64], b: &[f64], c: &[f64]| {
+            assert_eq!(a.len(), b.len());
+            assert_eq!(b.len(), c.len());
+            a.iter()
+                .zip(b)
+                .zip(c)
+                .map(|((a, b), c)| (a - b - c) * (a - b - c))
+                .sum::<f64>()
+                .sqrt()
+        };
+        let off = two(&folded.multipliers, &moved.multipliers, &fold.lambda);
+        let off_u = two(&folded.u, &moved.u, &fold.u);
+        let bar = 3.0 * TOLERANCE / fold.rho;
+        println!(
+            "{contraction:?}: the folded (Z, z, Θ) off the sum by {off:.3e}, u by {off_u:.3e}; \
+             3 t / ρ {bar:.3e} at ρ {:.4e}, ‖W′‖ ‖G‖ {:.3e}; residuals {:.3e} folded, {:.3e} s \
+             e's; gate {:?}",
+            fold.rho, fold.reach, folded.residual, fold.residual, folded.asymmetry
+        );
+        assert!(
+            folded.residual <= TOLERANCE && fold.residual <= TOLERANCE,
+            "{contraction:?}: the folded solve's residual {:e} or s e's {:e} past the tolerance",
+            folded.residual,
+            fold.residual
+        );
+        assert!(
+            off <= bar,
+            "{contraction:?}: the folded (Z, z, Θ) off the sum by {off:e}, past {bar:e}"
+        );
+        assert!(
+            off_u <= fold.reach * bar,
+            "{contraction:?}: the folded u off the sum by {off_u:e}, past {:e}",
+            fold.reach * bar
+        );
+        assert_eq!(folded.asymmetry, [0.0; 6], "the folded solve's gate");
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_folded_solve_is_the_sum_of_its_two_at_beta_3_pc() {
+    folded(Contraction::Pc);
+}
+
+/// The folded solve at β = 3, SC beside PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_folded_solve_is_the_sum_of_its_two_at_beta_3_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        folded(contraction);
     }
 }
 

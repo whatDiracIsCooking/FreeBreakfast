@@ -79,14 +79,18 @@
 //!    the Fock's gradient affine in the RDMs, so its core part is taken
 //!    ω times by subtracting (1 − ω) times the gradient at zero RDMs;
 //!    b_c,r = Q ȳ_r, Q = 1 − Σ_s c_s c_sᵀ, every root; b_Θ,sr = τ_sr on
-//!    each rotating pair, in [`rotating_pairs`]' order.
+//!    each rotating pair, in [`rotating_pairs`]' order. A caller's extra
+//!    orbital right-hand side e at a scale s joins last, b_o += s e: the
+//!    **folded solve** (`docs/nevpt2_gradient.md`, "The coupling").
 //! 6. **The Z-vector**, [`BlockTenants::solve`] at one column on the
 //!    caller's H̃ at the weights, its unreduced residual held to the
-//!    tolerance: (Z, z, Θ) in the solve's coordinates.
+//!    tolerance: (Z, z, Θ) in the solve's coordinates, folded the sum of
+//!    the functional's and s times e's, the solve being linear.
 //! 7. **The gate** (the module's "The symmetry gate") at the mix's and
 //!    ζ's RDMs plus z's transition RDMs at the weights, Θ folded into z
 //!    (z_r += Θ_sr c_s, z_s −= Θ_sr c_r), its core ω times, A^Z at the
-//!    weighted RDMs; its residues are [`QdLagrangian::asymmetry`].
+//!    weighted RDMs; its residues are [`QdLagrangian::asymmetry`]. A
+//!    folded solve skips it: its (Z, z, Θ) are not this Lagrangian's.
 //!
 //! # Dynamic weights
 //!
@@ -102,13 +106,14 @@
 //!   [`zc::adjoint_batched`] adds y^c), then **q = W′ᵀ p**. Σ_s q_s E_s joins the
 //!   functional: b_o's CAS part is taken at the mix ρ + q, g^ρ + Σ_s q_s
 //!   g_s since q sums to 0 and the core is ω's. The CI and rotation rows
-//!   and z^c are the fixed-weight ones.
+//!   and z^c are the fixed-weight ones. A folded solve's s e takes no q.
 //! - **The solve** in the gradient's orientation,
 //!   [`BlockTenants::solve_transposed`] over the caller's G and the roots'
 //!   Z-vectors: `(J + G W′ᵀ Gᵀ) z = −b̃`.
 //! - **u = W′ᵀ a**, a = Gᵀ Z (one gemv), and the mix **ρ + q + u**, which
 //!   the gate is taken at and the derivative pass takes. q and u each sum
-//!   to 0, so the mix sums to tr W.
+//!   to 0, so the mix sums to tr W. u is linear in Z, so a folded solve's
+//!   is the functional's plus s times e's.
 //!
 //! With W′ = 0 every step is the fixed weights'.
 //!
@@ -167,6 +172,12 @@
 //! and [`Spans::carve`] warns once. The layout then plans none of the
 //! gate's own tenants: of the QD layout it keeps those ρ's orbital
 //! gradient shares, the RDM sums and a Fock build.
+//!
+//! **A folded solve skips the gate** (the W form's step 5): the gate
+//! checks one Lagrangian's stationarity from its own A and multipliers,
+//! and the folded multipliers are another functional's too. Its six
+//! blocks are zeros, the first folded solve of the tenants warns, and its
+//! non-redundant block, the Z-vector's residual, is still held (step 6).
 //!
 //! The bar is the residues' own, with no term in the point's gradient
 //! left: the Z-vector's unreduced residual under `response_tolerance`
@@ -425,6 +436,8 @@ pub struct Tenants<'a> {
     work: PinnedScratch<'a, f64>,
     /// [`Spans`]' `gated`.
     gated: bool,
+    /// Whether a folded solve has said it skips the gate.
+    folded: bool,
     gate: Option<Gate<'a>>,
     /// The streamed walk's stage slots and their host ends, the streamed
     /// layout's alone.
@@ -729,6 +742,7 @@ impl Spans {
             host: Some(scratch.pinned(GPU0, self.host)),
             work: scratch.pinned(GPU0, self.work),
             gated: self.gated,
+            folded: false,
             gate: self.gate.map(|g| g.carve(scratch)),
             stage: self.stage.map(|(slots, ends)| Stage {
                 slots: dev(slots),
@@ -1073,7 +1087,9 @@ impl<'a> Tenants<'a> {
     /// rotating one). The manager holds [`Self::lagrangian`]'s and
     /// [`Self::gate`]'s leasts. E\[W\]'s builders are not run again after a
     /// [`Self::qd_forward`] over the same inputs ([`Self::qd_forward`]'s
-    /// note).
+    /// note). With `extra`, (e, s), e over the packed pairs, the solve is
+    /// the folded one (the module's step 5): s e joins b_o, and the gate's
+    /// blocks are zeros, the first such call on the tenants warning.
     ///
     /// # Errors
     /// `InvalidConfig`, before anything is enqueued, for a W not n², not
@@ -1127,6 +1143,10 @@ impl<'a> Tenants<'a> {
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
+    #[debug_requires(
+        extra.is_none_or(|(e, _)| e.len() == self.count),
+        "the extra right-hand side is over the packed pairs"
+    )]
     #[track_caller]
     pub fn qd_lagrangian<'b, T>(
         &mut self,
@@ -1166,6 +1186,7 @@ impl<'a> Tenants<'a> {
             &mut [f64],
             &mut [f64],
         ),
+        extra: Option<(&[f64], f64)>,
     ) -> Result<QdLagrangian<T>> {
         let len = lambda.len();
         self.qd_body(
@@ -1184,7 +1205,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
             (inactive, z_o, z_c, theta, zeta),
-            None,
+            (None, extra),
         )
     }
 
@@ -1245,6 +1266,10 @@ impl<'a> Tenants<'a> {
             && eq!(dynamic.gradients.len(), self.count * self.roots),
         "W′ at the roots' energies, and G a gradient over the pairs a root"
     )]
+    #[debug_requires(
+        extra.is_none_or(|(e, _)| e.len() == self.count),
+        "the extra right-hand side is over the packed pairs"
+    )]
     #[track_caller]
     pub fn qd_lagrangian_dynamic<'b, T>(
         &mut self,
@@ -1285,6 +1310,7 @@ impl<'a> Tenants<'a> {
             &mut [f64],
         ),
         dynamic: &Dynamic<'_>,
+        extra: Option<(&[f64], f64)>,
     ) -> Result<QdLagrangian<T>> {
         let len = lambda.len();
         self.qd_body(
@@ -1303,7 +1329,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
             (inactive, z_o, z_c, theta, zeta),
-            Some(dynamic),
+            (Some(dynamic), extra),
         )
     }
 
@@ -1369,6 +1395,10 @@ impl<'a> Tenants<'a> {
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
+    #[debug_requires(
+        extra.is_none_or(|(e, _)| e.len() == self.count),
+        "the extra right-hand side is over the packed pairs"
+    )]
     #[track_caller]
     pub fn qd_lagrangian_rows<T>(
         &mut self,
@@ -1410,6 +1440,7 @@ impl<'a> Tenants<'a> {
             &mut [f64],
         ),
         dynamic: Option<&Dynamic<'_>>,
+        extra: Option<(&[f64], f64)>,
     ) -> Result<QdLagrangian<T>> {
         if self.stage.is_none() {
             return Err(not_streamed());
@@ -1430,7 +1461,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Host(lambda), x),
             (inactive, z_o, z_c, theta, zeta),
-            dynamic,
+            (dynamic, extra),
         )
     }
 
@@ -1615,6 +1646,10 @@ impl<'a> Tenants<'a> {
         clippy::type_complexity,
         reason = "the point's fields, as the Lagrangian takes them"
     )]
+    #[debug_requires(
+        extra.is_none_or(|(e, _)| e.len() == self.count),
+        "the extra right-hand side is over the packed pairs"
+    )]
     #[track_caller]
     pub fn qd_rest_rows<T>(
         &mut self,
@@ -1639,6 +1674,7 @@ impl<'a> Tenants<'a> {
             &mut [f64],
         ),
         dynamic: Option<&Dynamic<'_>>,
+        extra: Option<(&[f64], f64)>,
     ) -> Result<QdLagrangian<T>> {
         let omega = check_w(w, weights)?;
         if let Some(h_held) = self.h_held.as_ref().filter(|_| seed > 0) {
@@ -1656,7 +1692,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Host(lambda), x),
             (inactive, z_o, z_c, theta, zeta),
-            dynamic,
+            (dynamic, extra),
         )
     }
 
@@ -1705,7 +1741,7 @@ impl<'a> Tenants<'a> {
             &mut impl DeviceSliceMut<f64>,
         ),
         into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
-        dynamic: Option<&Dynamic<'_>>,
+        (dynamic, extra): (Option<&Dynamic<'_>>, Option<(&[f64], f64)>),
     ) -> Result<QdLagrangian<T>> {
         let omega = check_w(w, weights)?;
         let len = h_bar.len();
@@ -1743,7 +1779,7 @@ impl<'a> Tenants<'a> {
             solve,
             (h_bar, lambda, x),
             into,
-            dynamic,
+            (dynamic, extra),
         )
     }
 
@@ -1854,7 +1890,8 @@ impl<'a> Tenants<'a> {
 
     /// Steps 3 to 7 at seed `seed` of the last [`Self::backwards`], its
     /// answer `qd`: z^c, Φ^SA, X and A, τ and ζ, the right-hand sides, the
-    /// Z-vector and the gate, over the seed's h̄, Λ and ȳ.
+    /// Z-vector and the gate, over the seed's h̄, Λ and ȳ; with `extra`'s
+    /// (e, s) the folded solve, s e added to b_o and no gate.
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
@@ -1892,7 +1929,7 @@ impl<'a> Tenants<'a> {
             &mut [f64],
             &mut [f64],
         ),
-        dynamic: Option<&Dynamic<'_>>,
+        (dynamic, extra): (Option<&Dynamic<'_>>, Option<(&[f64], f64)>),
     ) -> Result<QdLagrangian<T>> {
         let f = self.f;
         let n = weights.len();
@@ -2051,6 +2088,11 @@ impl<'a> Tenants<'a> {
             *b += a;
         }
         self.host = Some(end);
+        if let Some((extra, scale)) = extra {
+            for (b, e) in b_o.iter_mut().zip(extra) {
+                *b += scale * e;
+            }
+        }
 
         drop(b_scope);
         // 6. The Z-vector, one column, its unreduced residual held; with
@@ -2103,9 +2145,17 @@ impl<'a> Tenants<'a> {
         }
         let mix: Vec<f64> = (0..n).map(|r| mix[r] + q[r] + u[r]).collect();
 
-        // 7. The gate, on the summed A, at the mix's and ζ's RDMs.
+        // 7. The gate, on the summed A, at the mix's and ζ's RDMs; not of
+        // a folded solve's multipliers.
+        if extra.is_some() && self.gated && !self.folded {
+            log::warn!(
+                "nevpt2 QD Lagrangian: a folded solve's multipliers are not its Lagrangian's: \
+                 its symmetry gate is skipped, its six blocks reported as zeros"
+            );
+            self.folded = true;
+        }
         let gate_scope = scope!("gate");
-        let worst = match (self.gated, self.gate.as_mut()) {
+        let worst = match (self.gated && extra.is_none(), self.gate.as_mut()) {
             (true, Some(gate)) => gate.residues(
                 manager,
                 (dims, basis),
