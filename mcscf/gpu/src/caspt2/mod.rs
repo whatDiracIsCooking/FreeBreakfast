@@ -15,6 +15,9 @@
 //! - **The shifts** ([`Shift`]): the real or imaginary shift of the
 //!   classes' denominators and its correction, the uncoupled classes'
 //!   through [`classes::shifted_class_energy`].
+//! - **The couplings through f_ta** ([`sigma_ta`]): the active–virtual
+//!   Fock block's action between the classes a virtual apart, each way,
+//!   in the classes' bases.
 //! - **XMS's model space** ([`model_dm1`], [`average_dm1`],
 //!   [`model_fock`], [`rotation`], [`rotate`]): the roots' transition
 //!   dm1, the average density at the reference's weights, F_IJ over its
@@ -71,6 +74,7 @@ use crate::{OP_N, OP_T, canonical};
 
 pub mod classes;
 mod shift;
+pub mod sigma_ta;
 mod xms;
 
 pub use shift::Shift;
