@@ -190,6 +190,16 @@ pub(crate) struct Partners<'a> {
     pub(crate) vv_x: &'a [f64],
 }
 
+/// What a run of the phase forms: its rows, their tangent in their
+/// integrals at their first-order partners, or their tangent in t2 at
+/// fixed integrals and λ.
+#[derive(Clone, Copy)]
+pub(crate) enum Along<'a> {
+    Rows,
+    Integrals(Partners<'a>),
+    Amplitudes,
+}
+
 impl LambdaPhase {
     /// The doubles `λ1` and `λ2` take, `n_act n_vir + n_act² n_vir²`: what
     /// the phase adds to the amplitudes' resident set on every GPU, which
@@ -743,20 +753,24 @@ impl LambdaPhase {
             lambda,
             integrals,
             fock,
-            None,
+            Along::Rows,
             scratch,
             out,
         )
     }
 
-    /// [`run_share`](LambdaPhase::run_share)'s body, and with `partners`
-    /// its tangent in its integrals: then `integrals`' `(ia|jb)` and
-    /// `fock` are their first-order partners, every term linear in one
-    /// integral reads them in its place, and each term bilinear in two
-    /// blocks (`V̄`, `Z̄`, `(ki|ac)~`, `(ai|kc)~`, `(ki|lj)~` and ū's two
-    /// in `B_ov`) is the sum of the two with one block first order,
-    /// `partners`' beside the zeroth-order one. Without, every sum is the
-    /// residual's, in its order.
+    /// [`run_share`](LambdaPhase::run_share)'s body, and along
+    /// [`Along::Integrals`] its tangent in its integrals: then
+    /// `integrals`' `(ia|jb)` and `fock` are their first-order partners,
+    /// every term linear in one integral reads them in its place, and each
+    /// term bilinear in two blocks (`V̄`, `Z̄`, `(ki|ac)~`, `(ai|kc)~`,
+    /// `(ki|lj)~` and ū's two in `B_ov`) is the sum of the two with one
+    /// block first order, the partners' beside the zeroth-order one. Along
+    /// [`Along::Amplitudes`] its tangent in t2: `amplitudes` are `t2ˣ` and
+    /// `uˣ`, `fock`'s last two `F′ˣ_oo = Φˣ_oo` and `F′ˣ_vv = −Φˣ_vv`, every
+    /// term holding no t2 is off and no slab is read, the rows being affine
+    /// in t2. Along [`Along::Rows`] every sum is the residual's, in its
+    /// order.
     #[allow(
         clippy::too_many_arguments,
         reason = "the phase's operands and buffers"
@@ -784,11 +798,17 @@ impl LambdaPhase {
             &impl DeviceSlice<f64>,
             &impl DeviceSlice<f64>,
         ),
-        partners: Option<Partners<'_>>,
+        along: Along<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
         let (q, v) = (self.n_aux, self.n_vir);
+        let partners = match along {
+            Along::Integrals(p) => Some(p),
+            Along::Rows | Along::Amplitudes => None,
+        };
+        // The terms holding no t2, off along t2.
+        let fixed = !matches!(along, Along::Amplitudes);
         let (k, n_gpus) = share;
         let (t2, u) = amplitudes;
         let (l1, l2) = lambda;
@@ -870,14 +890,16 @@ impl LambdaPhase {
         on(gpu, -2.0, &xb2, (l2, t2), 1.0, &mut xb, &mut cs)?;
         on(gpu, 1.0, &ybs, (l2, u), 0.0, &mut yb, &mut cs)?;
         on(gpu, 1.0, &wbs, (l2, t2), 0.0, &mut wb, &mut cs)?;
-        on(gpu, 1.0, &vbs, (oo, l1), 0.0, &mut vb, &mut cs)?;
+        if fixed {
+            on(gpu, 1.0, &vbs, (oo, l1), 0.0, &mut vb, &mut cs)?;
+        }
         if partners.is_some() {
             on(gpu, 1.0, &vbs, (&oo1, l1), 0.0, &mut vbx, &mut cs)?;
         }
-        if self.resident() {
+        if fixed && self.resident() {
             rows!(0, v);
         }
-        for a0 in (0..v).step_by(nv) {
+        for a0 in (0..v).step_by(nv).filter(|_| fixed) {
             let na = nv.min(v - a0);
             if !self.resident() {
                 rows!(a0, na);
@@ -894,7 +916,7 @@ impl LambdaPhase {
             // X's (ki|ac)~ by virtual block, then Y = 2 (ai|kc)~ − (ki|ac)~
             // + ½ Σ_ld u_il^ad L_ldkc and X = (ki|ac)~ − ½ Σ_ld t_li^ad
             // (kd|lc), for k in K.
-            for a0 in (0..v).step_by(nv) {
+            for a0 in (0..v).step_by(nv).filter(|_| fixed) {
                 let na = nv.min(v - a0);
                 if !self.resident() {
                     rows!(a0, na);
@@ -930,19 +952,27 @@ impl LambdaPhase {
                 ufo,
             ] = self.task_specs((k0, nk), (0, nv));
             let xy = Block::whole(&[nk, self.n_act, v, v]);
-            permute(gpu, -1.0, (&x, &xy), 0.0, (&mut y, &xy))?;
-            on(gpu, -0.5, &x2, (t2, g), 1.0, &mut x, &mut cs)?;
-            on(gpu, 2.0, &y1, (&vo1, ov), 1.0, &mut y, &mut cs)?;
+            // Along t2 each of X, Y and W starts at its first term in t2.
+            let on_fixed = if fixed { 1.0 } else { 0.0 };
+            if fixed {
+                permute(gpu, -1.0, (&x, &xy), 0.0, (&mut y, &xy))?;
+            }
+            on(gpu, -0.5, &x2, (t2, g), on_fixed, &mut x, &mut cs)?;
+            if fixed {
+                on(gpu, 2.0, &y1, (&vo1, ov), 1.0, &mut y, &mut cs)?;
+            }
             if let Some(p) = partners {
                 on(gpu, 2.0, &y1, (vo, &p.ov_x), 1.0, &mut y, &mut cs)?;
             }
-            on(gpu, 1.0, &y2, (u, g), 1.0, &mut y, &mut cs)?;
+            on(gpu, 1.0, &y2, (u, g), on_fixed, &mut y, &mut cs)?;
             on(gpu, -0.5, &y3, (u, g), 1.0, &mut y, &mut cs)?;
-            on(gpu, 1.0, &w1, (&oo1, oo), 0.0, &mut wk, &mut cs)?;
+            if fixed {
+                on(gpu, 1.0, &w1, (&oo1, oo), 0.0, &mut wk, &mut cs)?;
+            }
             if let Some(p) = partners {
                 on(gpu, 1.0, &w1, (oo, &p.oo_x), 1.0, &mut wk, &mut cs)?;
             }
-            on(gpu, 1.0, &w2, (g, t2), 1.0, &mut wk, &mut cs)?;
+            on(gpu, 1.0, &w2, (g, t2), on_fixed, &mut wk, &mut cs)?;
 
             // ½ t̄ into Ŝ^Λ's rows K.
             on(gpu, 0.5, &tw, (&wk, l2), 0.0, &mut s, &mut cs)?;
@@ -957,21 +987,23 @@ impl LambdaPhase {
             // in the homogeneous phase.
             // Rows K of an amplitude-shaped tensor, Ŝ^Λ's and (ia|jb)'s.
             let rows = tw.3;
-            let energy = if self.homogeneous { 0.0 } else { 1.0 };
-            permute(gpu, energy, (g, &rows), 0.0, (&mut ub, &xy))?;
-            on(gpu, 1.0, &uz, (&ov1, &zb), 1.0, &mut ub, &mut cs)?;
-            if partners.is_some() {
-                on(gpu, 1.0, &uz, (ov, &zbx), 1.0, &mut ub, &mut cs)?;
-            }
-            match partners {
-                Some(p) => {
-                    on(gpu, -1.0, &uv, (&vbx, ov), 1.0, &mut ub, &mut cs)?;
-                    on(gpu, -1.0, &uv, (&vb, &p.ov_x), 1.0, &mut ub, &mut cs)?;
+            if fixed {
+                let energy = if self.homogeneous { 0.0 } else { 1.0 };
+                permute(gpu, energy, (g, &rows), 0.0, (&mut ub, &xy))?;
+                on(gpu, 1.0, &uz, (&ov1, &zb), 1.0, &mut ub, &mut cs)?;
+                if partners.is_some() {
+                    on(gpu, 1.0, &uz, (ov, &zbx), 1.0, &mut ub, &mut cs)?;
                 }
-                None => on(gpu, -1.0, &uv, (&vb, ov), 1.0, &mut ub, &mut cs)?,
+                match partners {
+                    Some(p) => {
+                        on(gpu, -1.0, &uv, (&vbx, ov), 1.0, &mut ub, &mut cs)?;
+                        on(gpu, -1.0, &uv, (&vb, &p.ov_x), 1.0, &mut ub, &mut cs)?;
+                    }
+                    None => on(gpu, -1.0, &uv, (&vb, ov), 1.0, &mut ub, &mut cs)?,
+                }
+                on(gpu, 1.0, &uf, (l1, f_ov), 1.0, &mut ub, &mut cs)?;
             }
-            on(gpu, 1.0, &uf, (l1, f_ov), 1.0, &mut ub, &mut cs)?;
-            on(gpu, 1.0, &uy, (&y, l2), 1.0, &mut ub, &mut cs)?;
+            on(gpu, 1.0, &uy, (&y, l2), on_fixed, &mut ub, &mut cs)?;
             on(gpu, 1.0, &uyb1, (&yb, g), 1.0, &mut ub, &mut cs)?;
             on(gpu, -0.5, &uyb2, (&yb, g), 1.0, &mut ub, &mut cs)?;
             on(gpu, -1.0, &ufv, (&fv, g), 1.0, &mut ub, &mut cs)?;

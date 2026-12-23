@@ -5,7 +5,9 @@
 //! beside B̃'s ([`DensityPhase::run_lambda_x_share`], gathered by
 //! [`DensityPhase::gather_lambda`] as g1's). Fed the blocks `[B̃,
 //! x(t1ˣ)]` and their first-order Fock matrix the two are the t1 half of
-//! ζˣ, `L_tt t^x`, at fixed t2.
+//! ζˣ, `L_tt t^x`, at fixed t2. And g2's tangent in t2 at fixed
+//! integrals and λ ([`run_t2_share`]), the same walk with `t2ˣ` in each
+//! t2 slot: the t2 half's g2.
 //!
 //! g2's tangent is the Λ phase's rows ([`LambdaPhase`]) at the caller's
 //! first-order blocks, so a share is cut, dealt and gathered as the Λ
@@ -31,7 +33,7 @@ use fb_core::error_handling::Result;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, part};
 
-use crate::ccsd::lambda::{LambdaPhase, Partners};
+use crate::ccsd::lambda::{Along, LambdaPhase, Partners};
 
 /// Enqueue one GPU's share of g2's tangent on `gpu`'s stream, `phase`
 /// dealt as for [`LambdaPhase::run_share`], whose `share`, `ring`,
@@ -147,7 +149,81 @@ pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         lambda,
         (g_x, oo, ov, vo),
         fock_x,
-        Some(partners),
+        Along::Integrals(partners),
+        scratch,
+        out,
+    )
+}
+
+/// Enqueue one GPU's share of g2's tangent in t2 at fixed integrals, t1
+/// and λ on `gpu`'s stream, `phase` the plain one dealt as for
+/// [`LambdaPhase::run_share`], whose `share`, `ring`, `staging`,
+/// `scratch` and `out` these are: each task writes its rows K of `out`'s
+/// `Ŝ^Λˣ`, gathered as g's. The rows are affine in t2, so their tangent
+/// is every term holding t2 or u at `t2ˣ` and `uˣ = 2 t2ˣ − t2ˣᵀ`, the
+/// adjoints F̄, X̄, Ȳ and W̄ among them:
+///
+/// ```text
+/// Xˣ = −½ Σ_ld t^x_li^ad (kd|lc)       Yˣ = ½ Σ_ld u^x_il^ad L_ldkc       Wˣ = Σ_cd t^x_ij^cd (kc|ld)
+/// ```
+///
+/// and F′'s through Φˣ, Φ's at `t2ˣ`. Λ2's ladder holds no t2, so g2's
+/// tangent is these rows' sum alone ([`ResidualPhase::sum`] onto zeros in
+/// the ladder's place). No slab is read and nothing is uploaded: the staging
+/// comes back as it went.
+///
+/// The operands, each on this GPU, in [`LambdaPhase::run_share`]'s
+/// layouts: `amplitudes_x` `t2ˣ` and `uˣ`, `lambda` λ1 and λ2, `g` the
+/// undressed `(ia|jb)`, and `phi_x` `F′ˣ_oo = Φˣ_oo` and `F′ˣ_vv =
+/// −Φˣ_vv`.
+///
+/// # Errors
+/// [`LambdaPhase::run_share`]'s.
+///
+/// [`ResidualPhase::sum`]: crate::ccsd::residual::ResidualPhase::sum
+#[debug_requires(!phase.takes_tangent(), "the phase is the plain one")]
+#[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+#[debug_requires(
+    eq!(amplitudes_x.0.len(), g.len())
+        && eq!(amplitudes_x.1.len(), g.len())
+        && eq!(lambda.1.len(), g.len())
+        && eq!(g.len(), phase.out_len() - phase.dims().1 * phase.dims().2),
+    "t2ˣ, uˣ, λ2 and (ia|jb) are n_act² n_vir²"
+)]
+#[debug_requires(
+    le!(phase.device_len(), scratch.len())
+        && le!(phase.staging_len(), HostSlice::len(&staging))
+        && le!(phase.out_len(), out.len()),
+    "the scratch, the staging and the result hold what the phase declared"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the phase's operands and buffers"
+)]
+pub fn run_t2_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
+    phase: &LambdaPhase,
+    share: (usize, usize),
+    gpu: &GpuResources,
+    ring: &ForkStream,
+    staging: H,
+    amplitudes_x: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    lambda: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    g: &impl DeviceSlice<f64>,
+    phi_x: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Result<H> {
+    // Along t2 neither the blocks, F̃_ov nor the slab is read.
+    let whole = part(g, 0, g.len());
+    phase.run(
+        (share, gpu, ring),
+        staging,
+        &[],
+        amplitudes_x,
+        lambda,
+        (g, &whole, &whole, &whole),
+        (&whole, phi_x.0, phi_x.1),
+        Along::Amplitudes,
         scratch,
         out,
     )
