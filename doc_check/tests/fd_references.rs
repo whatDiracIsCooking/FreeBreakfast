@@ -473,7 +473,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 22] = [
+const EXEMPT: [(&str, &str, &str); 23] = [
     (
         "cc/gpu/tests/hessian_g1_tangent_device.rs",
         "central",
@@ -553,6 +553,13 @@ const EXEMPT: [(&str, &str, &str); 22] = [
         "the combination's right-hand side and basis motion at (T, D^X) ± h (δT, δD^X), \
          two calls at the plan's point; both are linear, so the stencil is exact; a \
          parameter difference at one point, nothing displaced (#5028)",
+    ),
+    (
+        "mcscf/gpu/tests/device/nevpt2_dyall_offroot_derivatives_device.rs",
+        "every_class_tangent_is_the_difference_and_its_adjoint_the_transpose",
+        "make_transition's off-root chains at x ± s v on seeded active arrays over four \
+         orbitals, milliseconds; each block is of degree two along a line, so the stencil is \
+         exact; a parameter difference at one point, nothing displaced (#4869)",
     ),
     (
         "mcscf/gpu/tests/device/rotation_device.rs",
