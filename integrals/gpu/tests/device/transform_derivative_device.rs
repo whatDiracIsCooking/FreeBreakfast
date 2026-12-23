@@ -45,6 +45,9 @@
 //! - **The narrowest batch and two GPUs** give the plain call's `r^x`.
 //! - **The whole block's ov block is the ov call's**, in either gauge: C's
 //!   first five columns against the rest.
+//! - **On the derivative J/K's walk** (`jk_derivative_and_transform`) the
+//!   half gauge is the transform alone's, with a joined aux block wider
+//!   than W's scratch takes, so W runs over its functions a run at a time.
 
 #![allow(
     clippy::disallowed_macros,
@@ -87,7 +90,14 @@ struct Case {
     /// The fit's whole response, `transform_derivative_response`'s gauge,
     /// rather than the half gauge.
     response: bool,
+    /// The half gauge on the derivative J/K's walk
+    /// (`EriManager::jk_derivative_and_transform`, at [`JK_FACTORS`] of
+    /// the left block's columns), rather than the transform alone.
+    rider: bool,
 }
+
+/// The rider's derivative J/K's factor: the left block's first columns.
+const JK_FACTORS: usize = 5;
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -147,6 +157,7 @@ fn case() -> Case {
         bx: read(&c, "bx"),
         coords: (0..3 * n_atom).collect(),
         response: false,
+        rider: false,
     }
 }
 
@@ -167,6 +178,7 @@ fn response_case() -> Case {
             .map(|x| x.as_u64().expect("a coordinate") as usize)
             .collect(),
         response: true,
+        rider: false,
     }
 }
 
@@ -182,6 +194,8 @@ struct Shared {
     right: Vec<f64>,
     /// The fit's whole response rather than the half gauge.
     response: bool,
+    /// The half gauge on the derivative J/K's walk ([`Case::rider`]).
+    rider: bool,
     /// `[eri] mem_per_gpu`, unset the default, and the atoms a run.
     mem_per_gpu: Option<u64>,
     most: usize,
@@ -244,7 +258,13 @@ impl Step<Run> for EriS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
-        let least = EriManager::transform_derivative_least(&s.dims, &s.aux, s.blocks);
+        let least = if s.rider {
+            let both = EriManager::jk_derivative_and_transform_least(&s.dims, &s.aux, 1, s.blocks);
+            let b = EriManager::transform_least(&s.dims, s.blocks);
+            (both.0.max(b.0), both.1.max(b.1))
+        } else {
+            EriManager::transform_derivative_least(&s.dims, &s.aux, s.blocks)
+        };
         let manager = EriManager::new(
             &s.dims,
             1,
@@ -317,6 +337,9 @@ struct ProbeOutput {
     h_right: Option<PinnedBuf<f64>>,
     h_m1: Option<PinnedBuf<f64>>,
     h_slab: Option<PinnedBuf<f64>>,
+    /// The rider's B over the blocks, and its staging: none without it.
+    b: Option<DeviceBuf<f64>>,
+    h_b: Option<PinnedBuf<f64>>,
     /// The runs `carry` was handed, in order.
     runs: Vec<Range<usize>>,
     /// Every coordinate's block, `3 n_atom` of them.
@@ -361,6 +384,8 @@ impl Step<Run> for Probe {
             h_right: Some(budget.pinned(0, n * nr)),
             h_m1: Some(budget.pinned(0, 3 * q * q)),
             h_slab: Some(budget.pinned(0, slab)),
+            b: s.rider.then(|| budget.device(0, q * nl * nr)),
+            h_b: s.rider.then(|| budget.pinned(0, q * nl * nr)),
             runs: Vec::new(),
             bx: vec![0.0; 3 * n_atom * q * nl * nr],
             after: Vec::new(),
@@ -408,7 +433,32 @@ impl Step<Run> for Probe {
             let right = (part(&out.right, 0, out.right.len()), nr);
             let m1 = part(&out.m1, 0, 3 * q * q);
             let m = &eri.manager;
-            if s.response {
+            if let Some(b) = out.b.as_mut() {
+                // B over the blocks from the transform, then the transform
+                // on the derivative J/K's walk at the left block's first
+                // columns, whose J and K are not read.
+                let n = s.dims.n_ao;
+                let mut host = out.h_b.take().expect("B's staging is home");
+                m.transform(&s.dims, &s.basis, held, left, right, &mut host)?;
+                out.h_b = Some(held.gpu(0).stream().upload(b, host)?.sync()?);
+                m.jk_derivative_and_transform(
+                    &s.dims,
+                    bases,
+                    held,
+                    &mut resident,
+                    atoms.clone(),
+                    (
+                        (part(&out.left, 0, n * JK_FACTORS), None, JK_FACTORS),
+                        m1,
+                        s.most,
+                    ),
+                    |_, _, _, _| Ok(()),
+                    (left, right),
+                    part(&*b, 0, b.len()),
+                    slab.0,
+                    &mut carry,
+                )?;
+            } else if s.response {
                 m.transform_derivative_response(
                     &s.dims,
                     bases,
@@ -505,6 +555,7 @@ fn calls_on(
             left: case.left.clone(),
             right: case.right.clone(),
             response: case.response,
+            rider: case.rider,
             mem_per_gpu,
             most,
             calls: calls.to_vec(),
@@ -760,6 +811,74 @@ fn the_narrowest_batch_and_two_gpus_give_the_plain_responses_blocks() {
         narrow <= bar && gpus <= bar,
         "{narrow:e}, {gpus:e} over {bar:e}"
     );
+}
+
+/// Each atom's functions in `basis`.
+fn atom_functions(basis: &BasisSet) -> Vec<usize> {
+    let off = |s: u32| {
+        if s == basis.nshells() {
+            basis.nao_sphe()
+        } else {
+            basis.ao_offset_sphe(s)
+        }
+    };
+    (0..basis.natoms())
+        .map(|a| {
+            let first = basis.atom_shell_offset(a);
+            (off(first + basis.atom_shell_count(a)) - off(first)) as usize
+        })
+        .collect()
+}
+
+/// The half gauge on the derivative J/K's walk against the transform
+/// alone, at the response case's C on both sides and one atom a run,
+/// within [`plan_bar`]: the same sums, the rider's X the derivative J/K's
+/// and its c fitted from the transform's B. On the walk, Z's region is W's
+/// scratch, `nb n_ao²` doubles at the largest aux atom's `nb` functions, so
+/// W takes `nb n_ao / min(n_left, n_right)` functions at a time, here `nb`;
+/// the run of the last hydrogen joins the oxygen's and the first
+/// hydrogen's blocks, outside it and consecutive, into one wider than
+/// that, which W takes a run of its functions at a time. The transform
+/// alone walks each atom's block whole, its W's scratch `n_ao n_left` times
+/// it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_transform_on_the_jk_walk_a_run_of_functions_at_a_time_is_the_transform_alone() {
+    let alone = Case {
+        response: false,
+        ..response_case()
+    };
+    let rider = Case {
+        rider: true,
+        ..alone.clone()
+    };
+    let n_atom = alone.molecule.atoms().len();
+    let (basis, aux) = bases(&alone);
+    let (funcs, n) = (atom_functions(&aux), basis.nao_sphe() as usize);
+    let nb = funcs.iter().copied().max().expect("an aux atom");
+    let at_a_time = nb * n / alone.blocks.0.min(alone.blocks.1);
+    let joined = funcs[0] + funcs[1];
+    println!(
+        "aux atoms' functions {funcs:?}: W takes {at_a_time} at a time on the walk, the last \
+         hydrogen's run's joined block {joined}"
+    );
+    assert!(
+        joined > at_a_time,
+        "the joined block of {joined} functions is a run of W's {at_a_time}"
+    );
+    let singles: Vec<_> = (0..n_atom).map(|a| a..a + 1).collect();
+    let (runs, want) = run_on(&[0], &alone, (None, 1));
+    assert_eq!(runs, singles, "one atom a run");
+    let (runs, got) = run_on(&[0], &rider, (None, 1));
+    assert_eq!(runs, singles, "one atom a run on the walk");
+    let (off, bar) = (worst(&got, &want), plan_bar(&alone, &want));
+    println!(
+        "on the walk against alone: {off:.2e}, bar {bar:.2e} ({:.2e} of the largest {:.3e})",
+        unit(&alone),
+        largest(&want)
+    );
+    assert!(largest(&want) > 0.1, "the blocks are not empty");
+    assert!(off <= bar, "on the walk: {off:e} over {bar:e}");
 }
 
 /// In either gauge, the whole MO block's occupied-virtual block, `o` the
