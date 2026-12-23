@@ -9,8 +9,8 @@ description = "Implicit solvation on the host: C-PCM, IEF-PCM and SS(V)PE on a s
 name = "fb_solvation"
 path = "src/lib.rs"
 
-# The whole milestone's dependency set, fixed here (#5665) so that no later
-# module touches this file or Cargo.lock. The versions are
+# Both rounds' dependency set, fixed here (#5665, #5896: the second round
+# adds none) so that no later module touches this file or Cargo.lock. The versions are
 # experimental/host_scf's, whose lock this one started from.
 [dependencies]
 # Each module's preconditions, written with fb-core's value checks.

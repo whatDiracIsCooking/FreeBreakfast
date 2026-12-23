@@ -1,0 +1,58 @@
+# `casscf/`: the CASSCF in the state-averaged solvent field
+
+The Python half of the crate's second round (milestone 117): the CASSCF
+converged in the averaged field of
+[`../README.md`](../README.md#nonequilibrium)'s `nonequilibrium` section,
+each root's nuclear gradient and the coupling between two roots, so that
+each term that section derives is held to a finite difference. Plain Python
+over PySCF and numpy, no GPU, no build. The formulas stay in that README;
+here is what each module does and what it measured.
+
+## Running it
+
+From the repository root:
+
+```bash
+OMP_NUM_THREADS=2 uv run --frozen --group tools pytest -rs -s experimental/solvation/casscf/
+```
+
+The modules import each other by name, so they run from any directory, but
+in a pytest process of their own: other `experimental/` directories have a
+`common.py` too. Nothing here is in `testpaths`, so no gate runs it.
+
+## The cases
+
+| Case | Space | Weights | Vacuum energies, hartree |
+|------|-------|---------|--------------------------|
+| `water` | CAS(4,4) | 1 | −76.0778358 |
+| `formaldehyde` | CAS(4,3) | 0.5, 0.5 | −113.9049289, −113.7550788 |
+
+cc-pVDZ over cc-pVDZ-JKFIT, spherical, at the geometries of
+`tools/emit/casscf_gradient_prototype.py`; C-PCM and IEF-PCM in water
+(ε = 78.3553). `common.frontier_pair(name)` adds the CAS(2,1) of a molecule
+of `../reference/data/scf/`, one determinant, whose energy is the RHF's.
+
+## The modules
+
+Each has its test, `test_<module>.py`. The line under a module's row is
+what it measured; a module that is not built says so there. Each issue
+edits its own line and nothing beside it.
+
+| Module | What | Issue |
+|--------|------|-------|
+| `common` | The cases, their vacuum CASSCF, PySCF's `PCM` over them, and the imports of `tools/emit`'s gradient and coupling generators | #5896 |
+| | Energies within 1.8e-13 hartree of `casscf_gradient.json`'s; 2.5e-12 between two starts (orbitals turned by a seeded κ of norm 0.05); CAS(2,1) at the DF-RHF's orbitals 3.8e-13 from the RHF goldens. 14 tests in 80 s, the formaldehyde CASSCF 35 s of it | |
+| `field` | The state-averaged functional at any orbitals and CI vectors, and its gradients | #5897 |
+| | not built: #5897 | |
+| `explicit` | The field's explicit nuclear derivative, a function of two densities | #5898 |
+| | not built: #5898 | |
+| `solve` | The CASSCF converged in the averaged field; writes `data/`, the points every later module reads | #5900 |
+| | not built: #5900 | |
+| `hessian_vector` | The functional's second derivative on a vector, with the solvent's kernel | #5901 |
+| | not built: #5901 | |
+| `source` | One root's right-hand side, the CI source of every root included | #5902 |
+| | not built: #5902 | |
+| `gradient` | Each root's nuclear gradient | #5903 |
+| | not built: #5903 | |
+| `coupling` | The nonadiabatic coupling between two roots | #5904 |
+| | not built: #5904 | |
