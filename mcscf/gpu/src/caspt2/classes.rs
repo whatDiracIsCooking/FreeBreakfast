@@ -1,6 +1,7 @@
 //! The eight classes (`docs/caspt2.md`, "The classes"): each one's metric
-//! S and Fock block A ([`class_block`]), and its uncoupled energy and
-//! amplitudes ([`class_energy`]), over a state's [`Inputs`].
+//! S and Fock block A ([`class_block`]), its uncoupled energy and
+//! amplitudes ([`class_energy`]), and the paired classes' ± coordinates
+//! ([`paired`]), over a state's [`Inputs`].
 //!
 //! **S, b and the walk are PC-NEVPT2's** (`nevpt2::pc`, "The solve"): the
 //! metric's intermediates by `nevpt2::intermediates::make`, its regrouping,
@@ -10,10 +11,8 @@
 //! its weights (Sijr's and Srsi's `2 direct − exchange`, Srs's and Sij's
 //! ½) are PC's. Only K changes: the solve reads A in its place. The
 //! oracle's metric at a tuple of distinct external indices, its direct
-//! block, is 2 S for Sijr and Srsi and S for the rest; the exchange block
-//! is −½ of the direct one in each paired class, so the ± blocks are
-//! multiples of one S and one solve serves both, which is what PC's
-//! weights sum. The one-body rows h1_t of Sr, Si and Sir are PC's
+//! block S_d, is 2 S for Sijr and Srsi, 4 for Sijrs and S for the rest
+//! ("The ± coordinates" has the exchange blocks). The one-body rows h1_t of Sr, Si and Sir are PC's
 //! `h1e_v_*` out of [`Inputs::inactive`]: F^I's virtual–active block less
 //! `Σ_b (rb|ba)` over B_va and B_aa, and its active–core and virtual–core
 //! blocks.
@@ -54,6 +53,57 @@
 //! range and Δ_t the tuple's virtual less its core orbital energies, the
 //! canonical ones of [`Inputs::canonical`]. The cut is PC's,
 //! `max(1e-13, 100 ε √d)` of S's largest eigenvalue, no further floor.
+//!
+//! # The ± coordinates
+//!
+//! **PC's per-tuple coordinates** are a class's [`ClassEnergy::g`]: m a
+//! tuple over U's columns, the tuples in PC's order, Sijr's `(r, j, i)`
+//! (the function `E_ti E_rj`), Srsi's `(r, s, i)`, Srs's `(r, s)`, Sij's
+//! `(i, j)` and Sir's `(r, i)` over its basis `(κ, t, u)`; Sijrs's, which
+//! has no U, `(i, r, j, s)`, the slab's order, m = 1. Its functions are
+//! the oracle's `Ω_t U` (Sijrs's `E_ri E_sj`), and the uncoupled first
+//! order is `−Σ_t g_t Ω_t U`, Srs's and Sij's `−½ Σ_t g_t Ω_t U`. Their
+//! metric is over-complete: a tuple t and its exchange partner t′ (the
+//! like pair swapped: Sijr's `(r, i, j)`, Srsi's `(s, r, i)`, Srs's
+//! `(s, r)`, Sij's `(j, i)`, Sijrs's `(i, s, j, r)`) overlap by
+//!
+//! ```text
+//! ⟨Ω_t | Ω_t⟩ = S_d,   ⟨Ω_t | Ω_t′⟩ = S_x,   ⟨Ω_t | Ω_t⟩ = S_d + S_x at t = t′
+//! Sijr, Srsi:  S_d = 2 S,  S_x = −S          Sijrs:  S_d = 4,  S_x = −2
+//! Srs, Sij:    S_d = S,    S_x = S P         P the swap of the two active labels
+//! ```
+//!
+//! and Sijrs's `E_ri E_sj = E_sj E_ri`, so `(j, s, i, r)` is `(i, r, j, s)`
+//! again.
+//!
+//! **The ± blocks** ([`Paired`]): over each like pair p ≤ q of the
+//! tuple, the + block, and over p < q the − block, of the functions
+//! `(Ω_t ± Ω_t′) / √2` (`Ω_t` alone where t = t′), whose metric is
+//! `S_± = S_d ± S_x`, solved as PC's solve with S_± and A_± in S's and
+//! A's place: `U_±ᵀ S_± U_± = 1` on S_±'s kept range, H0 − E0 there
+//! `λ_k + Δ`. Sijr's and Srsi's S_± are S and 3 S, so U_± is PC's U over
+//! `√(1, 3)` and λ PC's; Srs's and Sij's are `S (1 ± P)`, each its own
+//! solve over the walk's scratch, cut at `max(1e-13, 100 ε √d)` of the
+//! larger of the two blocks' largest eigenvalues, `2 σ_max(S)`, which is
+//! PC's cut of S; Sijrs's are 2 and 6 at p < q on both pairs, and it has
+//! no U. The pairs run in the per-tuple order of their first tuple
+//! (Sijr's `(r, p ≤ q)`, Srsi's `(r ≤ s, i)`, Srs's `(r ≤ s)`, Sij's
+//! `(i ≤ j)`, Sijrs's `(i ≤ j)` outer and `(r ≤ s)` inner), each
+//! block's `m_±` modes a pair, the + block then the −.
+//!
+//! **T** maps ± coordinates z to per-tuple ones, the same function:
+//! `y_t = c K_± z`, `K_± = Uᵀ S U_±`, c = `1/√2` at the pair's first tuple
+//! and `±1/√2` at its partner, 1 at t = t′; Sijrs's `c` at each of
+//! `(i, r, j, s)`, `(j, s, i, r)`, `(i, s, j, r)` and `(j, r, i, s)` is
+//! `¼ 2^(−δ/2)` for the + block (δ the pair's diagonals, i = j and r = s)
+//! and `±1/(4√3)` for the −. So a per-tuple covariant (`⟨Ω_t U| ·⟩`) is the
+//! ± one by Tᵀ, and a per-tuple σ wraps as `σ_± = Tᵀ σ T`
+//! ([`Paired::to_tuples`], [`Paired::to_pm`]). The ± amplitudes are
+//! `g_± = Tᵀ c_t / (λ_k + Δ)` over PC's covariant right-hand side `c_t`:
+//! `y_t = g_t (λ_k + Δ_t)` for Srs and Sij, `2 y_t − y_t′` for Sijr and
+//! Srsi; Sijrs's `b_+ = 2^(−δ/2) (g_irjs + g_isjr)` and
+//! `b_− = √3 (g_irjs − g_isjr)` over its slab. The uncoupled energy
+//! `−Σ (λ_k + Δ) g_±²` is PC's, the same terms reassociated.
 
 use std::ops::DerefMut;
 
@@ -958,6 +1008,35 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    run(
+        gpu, class, inputs, batch, shift, host, host_info, scratch, info,
+    )
+    .map(|(energy, corrected, _)| (energy, corrected))
+}
+
+/// [`shifted_class_energy`]'s body, and beside its answer the class's λ
+/// (empty for Sijrs and a class with no perturber); its scratch is laid
+/// as [`class_scratch`] says, which [`paired`] reads after it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the class, the state, the batch, the shift and the four tenants"
+)]
+#[track_caller]
+fn run<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+    batch: Batch,
+    shift: Shift,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, f64, Vec<f64>)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
     let c = inputs.space.counts;
     let (n, (d, extent)) = (c.act, pc::sizes(class, &c));
     let zero = ClassEnergy {
@@ -969,7 +1048,7 @@ where
         g: Vec::new(),
     };
     if empty(class, &c) {
-        return Ok((zero, 0.0));
+        return Ok((zero, 0.0, Vec::new()));
     }
     held(class, inputs)?;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
@@ -990,7 +1069,7 @@ where
         } else {
             sijrs_shifted(gpu, &c, &inputs.blocks, energies, shift, host, &mut rest)?
         };
-        return Ok((ClassEnergy { energy, ..zero }, corrected));
+        return Ok((ClassEnergy { energy, ..zero }, corrected, Vec::new()));
     }
 
     let list = metric(class);
@@ -1165,7 +1244,7 @@ where
         g,
     };
     let corrected = energy.energy - correction;
-    Ok((energy, corrected))
+    Ok((energy, corrected, solved.lambda))
 }
 
 /// Sijrs's E_shift and E2 at `shift` over the orbital energies
@@ -1191,23 +1270,9 @@ fn sijrs_shifted<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(f64, f64)> {
-    let (nc, nv) = (c.core, c.virt);
-    let len = nv * nc * nv;
-    let (mut g, mut work) = split_at_mut(scratch, len);
     let (mut energy, mut correction) = (0.0, 0.0);
-    for (i, &e_i) in ec.iter().enumerate() {
-        slab(
-            gpu,
-            c,
-            blocks,
-            ExtBlock::Sijrs,
-            i..i + 1,
-            &mut g,
-            &mut part_mut(&mut work, 0, 0),
-        )?;
-        let end = crate::home(host, "caspt2 Sijrs's");
-        let end = turn_read!(gpu.stream().download(end, &part(&g, 0, len))?)?;
-        let at = |r: usize, j: usize, s: usize| end[(r * nc + j) * nv + s];
+    sijrs_slabs(gpu, c, blocks, host, scratch, |i, at| {
+        let e_i = ec[i];
         for (r, &e_r) in ev.iter().enumerate() {
             for (j, &e_j) in ec.iter().enumerate() {
                 for (s, &e_s) in ev.iter().enumerate() {
@@ -1220,7 +1285,536 @@ fn sijrs_shifted<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 }
             }
         }
+    })?;
+    Ok((energy, energy - correction))
+}
+
+/// A paired class's ± coordinates (the module's "The ± coordinates"),
+/// beside PC's per-tuple ones: each field's index 0 is the + block, 1 the
+/// −, its pairs in the module's order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paired {
+    /// The class: Sijrs, Sijr, Srsi, Srs or Sij.
+    pub class: Class,
+    /// PC's modes a tuple, U's columns; Sijrs's 1.
+    pub m: usize,
+    /// U_±, `d × m_±` column-major, `U_±ᵀ S_± U_± = 1` over S_±'s kept
+    /// range; Sijrs's empty.
+    pub u: [Vec<f64>; 2],
+    /// λ_k, `m_±` of them: H0 − E0 is `λ_k + Δ` on the block's diagonal;
+    /// Sijrs's `[0]`.
+    pub lambda: [Vec<f64>; 2],
+    /// T's block K_± = Uᵀ S U_±, `m × m_±` column-major, S PC's metric
+    /// ([`class_block`]'s); Sijrs's `[1]`.
+    pub t: [Vec<f64>; 2],
+    /// `g = U_±ᵀ b_± / (λ_k + Δ)`, `m_±` a pair: the uncoupled first-order
+    /// amplitudes are −g.
+    pub g: [Vec<f64>; 2],
+    /// The class's uncoupled energy, `−Σ (λ_k + Δ) g²`, hartree.
+    pub energy: f64,
+    /// The correlated core and the virtuals.
+    core: usize,
+    virt: usize,
+}
+
+/// Whether `class` is one of the five paired classes.
+fn pairs_up(class: Class) -> bool {
+    matches!(
+        class,
+        Class::Sijrs | Class::Sijr | Class::Srsi | Class::Srs | Class::Sij
+    )
+}
+
+/// A ± pair's per-tuple entries: up to four `(tuple, coefficient)`, the
+/// rest at coefficient 0.
+type Entries = [(usize, f64); 4];
+
+impl Paired {
+    /// The per-tuple entries of each pair of block `b` (0 +, 1 −), in the
+    /// module's order: the column of T over PC's per-tuple coordinates is
+    /// `Σ coefficient · K_±` at each entry's tuple.
+    fn entries(&self, b: usize) -> Vec<Entries> {
+        let (nc, nv) = (self.core, self.virt);
+        let sign = if b == 0 { 1.0 } else { -1.0 };
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let mut out = Vec::new();
+        let pair = |out: &mut Vec<Entries>, first: usize, partner: usize, same: bool| {
+            if same {
+                if b == 0 {
+                    out.push([(first, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
+                }
+            } else {
+                out.push([(first, half), (partner, sign * half), (0, 0.0), (0, 0.0)]);
+            }
+        };
+        match self.class {
+            Class::Sijr => {
+                let at = |r: usize, p: usize, q: usize| (r * nc + p) * nc + q;
+                for r in 0..nv {
+                    for p in 0..nc {
+                        for q in p..nc {
+                            pair(&mut out, at(r, p, q), at(r, q, p), p == q);
+                        }
+                    }
+                }
+            }
+            Class::Srsi => {
+                let at = |r: usize, s: usize, i: usize| (r * nv + s) * nc + i;
+                for r in 0..nv {
+                    for s in r..nv {
+                        for i in 0..nc {
+                            pair(&mut out, at(r, s, i), at(s, r, i), r == s);
+                        }
+                    }
+                }
+            }
+            Class::Srs | Class::Sij => {
+                let e = if self.class == Class::Srs { nv } else { nc };
+                for p in 0..e {
+                    for q in p..e {
+                        pair(&mut out, p * e + q, q * e + p, p == q);
+                    }
+                }
+            }
+            Class::Sijrs => {
+                let at = |i: usize, r: usize, j: usize, s: usize| ((i * nv + r) * nc + j) * nv + s;
+                for i in 0..nc {
+                    for j in i..nc {
+                        for r in 0..nv {
+                            for s in r..nv {
+                                let diagonal = (i == j) as usize + (r == s) as usize;
+                                if b == 1 && diagonal > 0 {
+                                    continue;
+                                }
+                                let c = if b == 0 {
+                                    0.25 * half.powi(diagonal as i32)
+                                } else {
+                                    0.25 / 3.0_f64.sqrt()
+                                };
+                                out.push([
+                                    (at(i, r, j, s), c),
+                                    (at(j, s, i, r), c),
+                                    (at(i, s, j, r), sign * c),
+                                    (at(j, r, i, s), sign * c),
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// The pairs of block `b` (0 +, 1 −).
+    pub fn pairs(&self, b: usize) -> usize {
+        self.entries(b).len()
+    }
+
+    /// `T z`: ± coordinates `z` (each block's `m_±` a pair) as PC's
+    /// per-tuple ones, `m` a tuple in PC's order, the same first-order
+    /// function over PC's per-tuple functions `Ω_t U`.
+    ///
+    /// ```
+    /// # use fb_mcscf::caspt2::classes::Paired;
+    /// fn twice(p: &Paired, z: [&[f64]; 2]) -> [Vec<f64>; 2] {
+    ///     // Over a per-tuple metric G, Tᵀ G T is 1: the ± basis is
+    ///     // orthonormal; to_pm alone is Tᵀ.
+    ///     p.to_pm(&p.to_tuples(z))
+    /// }
+    /// ```
+    #[debug_requires(
+        (0..2).all(|b| z[b].len() == self.pairs(b) * self.lambda[b].len()),
+        "each block holds m_± a pair"
+    )]
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the coordinates it returns, sized once, as ClassEnergy's g is"
+    )]
+    pub fn to_tuples(&self, z: [&[f64]; 2]) -> Vec<f64> {
+        let m = self.m;
+        let tuples = self.tuples();
+        let mut y = vec![0.0; tuples * m];
+        for (b, z) in z.iter().enumerate() {
+            let mb = self.lambda[b].len();
+            let k = &self.t[b];
+            for (pair, entries) in self.entries(b).iter().enumerate() {
+                let zp = &z[pair * mb..(pair + 1) * mb];
+                for &(t, c) in entries.iter().filter(|e| e.1 != 0.0) {
+                    for row in 0..m {
+                        let v: f64 = (0..mb).map(|l| k[row + m * l] * zp[l]).sum();
+                        y[t * m + row] += c * v;
+                    }
+                }
+            }
+        }
+        y
+    }
+
+    /// `Tᵀ s`: a per-tuple covariant `s` (`m` a tuple, `⟨Ω_t U | ·⟩`) as
+    /// the ± blocks' covariant, which in their orthonormal bases is their
+    /// coordinates: a per-tuple σ wraps as `σ_± = Tᵀ σ T`.
+    #[debug_requires(s.len() == self.tuples() * self.m, "s holds m a tuple")]
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the coordinates it returns, sized once, as ClassEnergy's g is"
+    )]
+    pub fn to_pm(&self, s: &[f64]) -> [Vec<f64>; 2] {
+        let m = self.m;
+        [0, 1].map(|b| {
+            let mb = self.lambda[b].len();
+            let k = &self.t[b];
+            let entries = self.entries(b);
+            let mut z = vec![0.0; entries.len() * mb];
+            for (pair, entries) in entries.iter().enumerate() {
+                for &(t, c) in entries.iter().filter(|e| e.1 != 0.0) {
+                    for l in 0..mb {
+                        let v: f64 = (0..m).map(|row| k[row + m * l] * s[t * m + row]).sum();
+                        z[pair * mb + l] += c * v;
+                    }
+                }
+            }
+            z
+        })
+    }
+
+    /// PC's tuples of the class.
+    fn tuples(&self) -> usize {
+        let (nc, nv) = (self.core, self.virt);
+        match self.class {
+            Class::Sijr => nv * nc * nc,
+            Class::Srsi => nv * nv * nc,
+            Class::Srs => nv * nv,
+            Class::Sij => nc * nc,
+            Class::Sijrs => nc * nv * nc * nv,
+            _ => 0,
+        }
+    }
+}
+
+/// Δ of PC's tuple `t` of `class` over the orbital energies, its pair's.
+fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) -> f64 {
+    let (nc, nv) = (ec.len(), ev.len());
+    match class {
+        Class::Sijr => ev[t / (nc * nc)] - ec[(t / nc) % nc] - ec[t % nc],
+        Class::Srsi => ev[t / (nv * nc)] + ev[(t / nc) % nv] - ec[t % nc],
+        Class::Srs => ev[t / nv] + ev[t % nv],
+        Class::Sij => -ec[t / nc] - ec[t % nc],
+        _ => 0.0,
+    }
+}
+
+/// `class`'s ± coordinates for the state `inputs` (the module's "The ±
+/// coordinates"), beside PC's [`ClassEnergy`] from the one walk, unshifted:
+/// [`class_energy`]'s answer, bitwise, and [`Paired`]. Srs's and Sij's
+/// U_± solve S_± and A_± over the walk's scratch, PC's solve with each in
+/// S's and A's place; Sijr's and Srsi's are PC's U over `√(1, 3)`, λ
+/// PC's; Sijrs's slabs are read back one core orbital at a time, as the
+/// shifted Sijrs is. The tenants are [`class_energy`]'s.
+///
+/// # Errors
+/// [`class_energy`]'s; `Numerical` naming the class for a ± block's failed
+/// eigensolve or a ± metric with no positive eigenvalue.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[debug_requires(pairs_up(class), "the class pairs: Sijrs, Sijr, Srsi, Srs or Sij")]
+#[debug_requires(
+    inputs.dm1.len() == inputs.space.counts.act.pow(2)
+        && inputs.dm2.len() == inputs.space.counts.act.pow(4)
+        && (!needs_dm3(class) || inputs.dm3.len() == inputs.space.counts.act.pow(6)),
+    "dm1 is n_act², dm2 n_act⁴, and dm3, where the class reads it, n_act⁶"
+)]
+#[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the class, the state, the batch and the four tenants"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "the class's ± U, λ, T and amplitudes, returned whole as ClassEnergy's are; sized once"
+)]
+#[track_caller]
+pub fn paired<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+    batch: Batch,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, Paired)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let shift = Shift::None;
+    let (pc_energy, _, lambda) = run(
+        gpu, class, inputs, batch, shift, host, host_info, scratch, info,
+    )?;
+    let c = inputs.space.counts;
+    let (n, d) = (c.act, pc::sizes(class, &c).0);
+    let mut out = Paired {
+        class,
+        m: if class == Class::Sijrs {
+            1
+        } else {
+            lambda.len()
+        },
+        u: [Vec::new(), Vec::new()],
+        lambda: [Vec::new(), Vec::new()],
+        t: [Vec::new(), Vec::new()],
+        g: [Vec::new(), Vec::new()],
+        energy: 0.0,
+        core: c.core,
+        virt: c.virt,
+    };
+    if class != Class::Sijrs && empty(class, &c) {
+        return Ok((pc_energy, out));
+    }
+    // The walk's front, made intermediates, S and A stand where it left
+    // them ([`run`]'s layout).
+    let (front, mut rest) = split_at_mut(scratch, front_len(class, &c));
+    let (of, _) = read_front(class, inputs, &front);
+    let energies = (of.e_core, of.e_virt);
+    if class == Class::Sijrs {
+        out.lambda = [vec![0.0], vec![0.0]];
+        out.t = [vec![1.0], vec![1.0]];
+        let (nc, nv) = (c.core, c.virt);
+        let (ec, ev) = energies;
+        let (mut plus, mut minus) = (Vec::new(), Vec::new());
+        let mut energy = 0.0;
+        let root3 = 3.0_f64.sqrt();
+        sijrs_slabs(gpu, &c, &inputs.blocks, host, &mut rest, |i, at| {
+            for j in i..nc {
+                for r in 0..nv {
+                    for s in r..nv {
+                        let (a, x) = (at(r, j, s), at(s, j, r));
+                        let den = ev[r] + ev[s] - ec[i] - ec[j];
+                        let diagonal = (i == j) as i32 + (r == s) as i32;
+                        let b = std::f64::consts::FRAC_1_SQRT_2.powi(diagonal) * (a + x);
+                        energy -= b * b / den;
+                        plus.push(b / den);
+                        if diagonal == 0 {
+                            let b = root3 * (a - x);
+                            energy -= b * b / den;
+                            minus.push(b / den);
+                        }
+                    }
+                }
+            }
+        })?;
+        out.g = [plus, minus];
+        out.energy = energy;
+        return Ok((pc_energy, out));
+    }
+
+    // PC's y = g (λ + Δ), and the per-tuple covariant right-hand side
+    // `⟨Ω_t U | H | 0⟩`: y itself for Srs and Sij, `2 y_t − y_t′` for Sijr
+    // and Srsi, t′ the exchange partner.
+    let m = lambda.len();
+    let y: Vec<f64> = pc_energy
+        .g
+        .chunks(m)
+        .enumerate()
+        .flat_map(|(t, g)| {
+            let delta = tuple_delta(class, energies, t);
+            g.iter()
+                .zip(&lambda)
+                .map(move |(g, l)| g * (l + delta))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let rhs: Vec<f64> = match class {
+        Class::Sijr | Class::Srsi => {
+            let (nc, nv) = (c.core, c.virt);
+            let partner = |t: usize| match class {
+                Class::Sijr => (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc,
+                _ => {
+                    let (r, s, i) = (t / (nv * nc), (t / nc) % nv, t % nc);
+                    (s * nv + r) * nc + i
+                }
+            };
+            (0..y.len())
+                .map(|k| 2.0 * y[k] - y[partner(k / m) * m + k % m])
+                .collect()
+        }
+        _ => y,
+    };
+
+    if matches!(class, Class::Sijr | Class::Srsi) {
+        // S_± = S_d ± S_x = (2 ∓ 1) S, A_± likewise: one solve, U over
+        // √(1, 3), K_± = Uᵀ S U_± = 1 / √(1, 3).
+        let root3 = 3.0_f64.sqrt();
+        out.u = [
+            pc_energy.u.clone(),
+            pc_energy.u.iter().map(|u| u / root3).collect(),
+        ];
+        out.lambda = [lambda.clone(), lambda];
+        let eye = |scale: f64| {
+            (0..m * m)
+                .map(|k| if k % (m + 1) == 0 { scale } else { 0.0 })
+                .collect()
+        };
+        out.t = [eye(1.0), eye(1.0 / root3)];
+    } else {
+        // Srs and Sij: S_± = S ± S P and A_± = A ± A P, P the swap of the
+        // pair's two active labels, each its own solve over the walk's
+        // scratch: its made metric source, S, A and T, then its region.
+        let list = metric(class);
+        let (made, mut rest) = split_at_mut(&mut rest, made_len(class, n));
+        let (mut s, mut rest) = split_at_mut(&mut rest, d * d);
+        let (mut a, mut rest) = split_at_mut(&mut rest, d * d);
+        let (mut t, mut region) = split_at_mut(&mut rest, d * d);
+        let source = made_part(list, n, &made, *list.last().expect("a metric source"));
+        let mut walk = Walk {
+            gpu,
+            counts: &c,
+            inputs: &of,
+            host,
+            host_info,
+        };
+        let s_host = walk.read(&part(&s, 0, d * d), <[f64]>::to_vec)?;
+        let a_host = walk.read(&part(&a, 0, d * d), <[f64]>::to_vec)?;
+        let whole = Block::whole(&[n; 4]);
+        let swapped = whole.permuted(&[0, 1, 3, 2]);
+        let signs = [(0, 1.0), (1, -1.0)];
+        // Each S_±'s largest eigenvalue: their larger is 2 σ_max(S), so
+        // each block cut at that scale is cut where PC cuts S.
+        let mut largest = [0.0; 2];
+        for (b, sign) in signs {
+            permute(gpu, 1.0, (&s, &whole), 0.0, (&mut t, &whole))?;
+            permute(gpu, sign, (&s, &swapped), 1.0, (&mut t, &whole))?;
+            let (mut sigma, mut work) = split_at_mut(&mut region, d);
+            walk.eigensolve(class, d, &mut t, &mut sigma, &mut work, info)?;
+            largest[b] = walk.eigen(class, "± metric", &sigma, info)?[d - 1];
+        }
+        if largest.iter().any(|l| l.is_nan()) {
+            return Err(Error::numerical(format!(
+                "caspt2 {class:?}: a ± metric's largest eigenvalue is NaN"
+            )));
+        }
+        let joint = largest[0].max(largest[1]);
+        let base = pc::relative_cut(d, 0.0);
+        let mut solved = Vec::new();
+        for (b, sign) in signs {
+            if largest[b] <= base * joint {
+                solved.push(None);
+                continue;
+            }
+            if b == 1 {
+                walk.put(&mut a, a_host.iter().copied())?;
+            }
+            // The metric's source and A, each plus its swap, into t and s.
+            permute(gpu, 1.0, (&source, &whole), 0.0, (&mut t, &whole))?;
+            permute(gpu, sign, (&source, &swapped), 1.0, (&mut t, &whole))?;
+            permute(gpu, 1.0, (&a, &whole), 0.0, (&mut s, &whole))?;
+            permute(gpu, sign, (&a, &swapped), 1.0, (&mut s, &whole))?;
+            let (source, k) = (part(&t, 0, d * d), part(&s, 0, d * d));
+            let get = |which: Intermediate| if which == dyall(class) { k } else { source };
+            let (mut into, mut empty_t1) = split_at_mut(&mut a, d * d);
+            let block = if b == 0 {
+                "caspt2 + block"
+            } else {
+                "caspt2 − block"
+            };
+            let one = walk
+                .solve_class(
+                    class,
+                    &get,
+                    d,
+                    base * joint / largest[b],
+                    (&mut into, &mut empty_t1),
+                    &mut region,
+                    true,
+                    info,
+                )
+                .map_err(|e| e.with_context(block))?;
+            solved.push(Some(one));
+        }
+        let s_sym: Vec<f64> = (0..d * d)
+            .map(|k| 0.5 * (s_host[k] + s_host[(k % d) * d + k / d]))
+            .collect();
+        let u = &pc_energy.u;
+        for (b, one) in solved.into_iter().enumerate() {
+            let Some(one) = one else { continue };
+            let mb = one.lambda.len();
+            // K = Uᵀ S U_±, m × m_± column-major.
+            let mut k = vec![0.0; m * mb];
+            for l in 0..mb {
+                let ul = &one.u[l * d..(l + 1) * d];
+                let su: Vec<f64> = (0..d)
+                    .map(|p| (0..d).map(|q| s_sym[p * d + q] * ul[q]).sum())
+                    .collect();
+                for (row, to) in k[l * m..(l + 1) * m].iter_mut().enumerate() {
+                    *to = (0..d).map(|p| u[p + d * row] * su[p]).sum();
+                }
+            }
+            out.t[b] = k;
+            out.u[b] = one.u;
+            out.lambda[b] = one.lambda;
+        }
+    }
+
+    // g_± = Tᵀ (the covariant right-hand side) over λ_± + Δ.
+    let numerators = out.to_pm(&rhs);
+    for (b, z) in numerators.into_iter().enumerate() {
+        let mb = out.lambda[b].len();
+        let firsts: Vec<usize> = out.entries(b).iter().map(|e| e[0].0).collect();
+        let mut g = Vec::with_capacity(z.len());
+        for (pair, z) in z.chunks(mb.max(1)).enumerate() {
+            let delta = tuple_delta(class, energies, firsts[pair]);
+            for (z, l) in z.iter().zip(&out.lambda[b]) {
+                let den = l + delta;
+                out.energy -= z * z / den;
+                g.push(z / den);
+            }
+        }
+        out.g[b] = g;
+    }
+    Ok((pc_energy, out))
+}
+
+/// Each correlated core orbital i's Sijrs slab `g[i, r, j, s]` built into
+/// `scratch` and read back through `host` (both `n_core n_virt²` doubles,
+/// at least), handed to `each` as `(i, at)`, `at(r, j, s)` its element.
+///
+/// # Errors
+/// A slab's or a copy's failure.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[track_caller]
+fn sijrs_slabs<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    c: &Counts,
+    blocks: &MoBlocks<Part<'_, f64>>,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    mut each: impl FnMut(usize, &dyn Fn(usize, usize, usize) -> f64),
+) -> Result<()> {
+    let (nc, nv) = (c.core, c.virt);
+    let len = nv * nc * nv;
+    let (mut g, mut work) = split_at_mut(scratch, len);
+    for i in 0..nc {
+        slab(
+            gpu,
+            c,
+            blocks,
+            ExtBlock::Sijrs,
+            i..i + 1,
+            &mut g,
+            &mut part_mut(&mut work, 0, 0),
+        )?;
+        let end = crate::home(host, "caspt2 Sijrs's");
+        let end = turn_read!(gpu.stream().download(end, &part(&g, 0, len))?)?;
+        each(i, &|r: usize, j: usize, s: usize| {
+            end[(r * nc + j) * nv + s]
+        });
         *host = Some(end);
     }
-    Ok((energy, energy - correction))
+    Ok(())
 }

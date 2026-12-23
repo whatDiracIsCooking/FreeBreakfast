@@ -11,7 +11,8 @@
 //!   MO blocks of B as `nevpt2::integrals` lays them out, the canonical
 //!   Fock and its energies, F^I, and the RDMs and dm4f.
 //! - **The classes** ([`classes`]): the eight, each one's metric and Fock
-//!   block and its uncoupled energy.
+//!   block and its uncoupled energy, and the paired classes' ± coordinates
+//!   beside PC's per-tuple ones.
 //! - **The shifts** ([`Shift`]): the real or imaginary shift of the
 //!   classes' denominators and its correction, the uncoupled classes'
 //!   through [`classes::shifted_class_energy`].
