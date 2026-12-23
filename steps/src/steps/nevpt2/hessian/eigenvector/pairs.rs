@@ -4,6 +4,7 @@
 //! them, then each pair's multipliers and the pass's host ends
 //! (`docs/nevpt2_hessian.md`, "What it holds").
 
+use fb_basis::molecule::nuclear_repulsion_gradient;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Lease, Span};
 use fb_core_gpu::device::part;
@@ -105,7 +106,10 @@ pub(super) fn layout(
 /// ([`multipliers`]), the pass ([`fb_mcscf::gradient::Tenants::with_adjoint`])
 /// and D and W down ([`passes::download`]), and h_PQ on the host pool
 /// ([`fb_mcscf::nac::numerator`]), every pair in the sign of the one R;
-/// H_eff's spectrum and each pair's residual into `out`.
+/// then where `out` holds the states' gradients
+/// ([`EveryPair`](super::EveryPair)) each state Q's the same way at the
+/// pair (Q, Q), W^Q, plus the nuclear repulsion's gradient; H_eff's
+/// spectrum and each solve's residual into `out`.
 ///
 /// # Errors
 /// The preludes', [`numerator`]'s, the pass's, a copy's or a read's
@@ -236,7 +240,13 @@ pub(super) fn couplings(
                 let worst = residuals.iter().fold(0.0_f64, |m, v| m.max(*v));
                 log::info!("the roots' Z-vectors' largest residual {worst:.1e}");
             }
-            let every = (0..r).flat_map(|p| (p + 1..r).map(move |q| (p, q)));
+            // Every pair, then under the request every state at (Q, Q):
+            // W^QQ is the state's W, its tolerance the state's.
+            let (pairs_of, states) = (r * (r - 1) / 2, out.gradients.len() / k);
+            let every = (0..r)
+                .flat_map(|p| (p + 1..r).map(move |q| (p, q)))
+                .chain((0..states).map(|s| (s, s)));
+            let nuclear = (states > 0).then(|| nuclear_repulsion_gradient(&shared.molecule));
             let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
             // The QD point's spectrum once: every pair's h_PQ is in its R's
             // sign.
@@ -250,7 +260,11 @@ pub(super) fn couplings(
             out.eigenvalues.copy_from_slice(&eigenvalues);
             out.eigenvectors.copy_from_slice(&eigenvectors);
             for (at_pair, (p, q_state)) in every.enumerate() {
-                let label = scope!(info, "h_PQ");
+                let label = if p == q_state {
+                    scope!(info, "h_QQ")
+                } else {
+                    scope!(info, "h_PQ")
+                };
                 let Numerator {
                     got,
                     theta: rotating,
@@ -302,7 +316,10 @@ pub(super) fn couplings(
                     },
                 )?;
                 ends = passes::download(held, (&d, &w), ends, &mut densities[..])?;
-                let h_pq = &mut out.couplings[at_pair * k..(at_pair + 1) * k];
+                let h_pq = match at_pair.checked_sub(pairs_of) {
+                    None => &mut out.couplings[at_pair * k..(at_pair + 1) * k],
+                    Some(s) => &mut out.gradients[s * k..(s + 1) * k],
+                };
                 let (d_ao, w_ao) = densities.split_at(n * n);
                 shared.host_pool().install(|| {
                     fb_mcscf::nac::numerator(
@@ -311,6 +328,10 @@ pub(super) fn couplings(
                         h_pq,
                     );
                 });
+                // At tr W^Q = 1 the numerator and V_nn's gradient are state Q's.
+                if let Some(nuclear) = nuclear.as_ref().filter(|_| p == q_state) {
+                    h_pq.iter_mut().zip(nuclear).for_each(|(h, v)| *h += v);
+                }
                 out.residuals[at_pair] = got.residual;
                 drop(label);
             }

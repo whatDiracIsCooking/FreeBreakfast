@@ -30,6 +30,8 @@ pub(super) const RECORD: &str = "nevpt2_eigenvector_response.json";
 /// path, R signed as the first pair's numerator signs it (each later
 /// pair's h_PQ multiplied by s_P s_Q, the signs of its R_P and R_Q
 /// against those), by [`fb_mcscf::nevpt2::hessian::eigenvector_response`].
+/// Under [`EveryPair`](super::EveryPair) it holds the full h_A too: each
+/// state's gradient h_QQ = G(W^Q) beside the pairs.
 pub struct Nevpt2EigenvectorResponseOutput {
     /// Term (ii), `k × k` at `i + k j`, hartree/bohr², symmetric.
     pub(super) term: HeapBuf<f64>,
@@ -38,10 +40,14 @@ pub struct Nevpt2EigenvectorResponseOutput {
     pub(super) couplings: HeapBuf<f64>,
     /// dR_P, component r of coordinate i at `r + n i`, bohr⁻¹.
     pub(super) dr: HeapBuf<f64>,
+    /// h_QQ of every state Q, `k` a state at `3 A + x`, hartree/bohr;
+    /// empty without [`EveryPair`](super::EveryPair).
+    pub(super) gradients: HeapBuf<f64>,
     /// H_eff's eigenvalues ascending and R, column Q at `Q n`.
     pub(super) eigenvalues: HeapBuf<f64>,
     pub(super) eigenvectors: HeapBuf<f64>,
-    /// Each pair's Z-vector's unreduced residual.
+    /// Each pair's Z-vector's unreduced residual, then under
+    /// [`EveryPair`](super::EveryPair) each state's.
     pub(super) residuals: HeapBuf<f64>,
     pub(super) scalars: Scalars,
 }
@@ -76,6 +82,15 @@ impl Nevpt2EigenvectorResponseOutput {
         &self.couplings
     }
 
+    /// h_QQ of every state Q in H_eff's order, `3 n_atom` a state at
+    /// `3 A + x`, hartree/bohr, the QD gradient of each: with
+    /// [`Nevpt2EigenvectorResponseOutput::couplings`], every element of
+    /// h_A, symmetric. Empty without [`EveryPair`](super::EveryPair).
+    #[must_use]
+    pub fn gradients(&self) -> &[f64] {
+        &self.gradients
+    }
+
     /// dR_P/dR_A in the gauge R_Pᵀ dR_P = 0, component r of coordinate A
     /// at `r + n A`, bohr⁻¹.
     #[must_use]
@@ -89,7 +104,8 @@ impl Nevpt2EigenvectorResponseOutput {
         (&self.eigenvalues, &self.eigenvectors)
     }
 
-    /// Each pair's Z-vector's unreduced residual, row order.
+    /// Each pair's Z-vector's unreduced residual, row order, then under
+    /// [`EveryPair`](super::EveryPair) each state's in H_eff's order.
     #[must_use]
     pub fn residuals(&self) -> &[f64] {
         &self.residuals
@@ -112,6 +128,10 @@ struct Record {
     eigenvalues: Vec<f64>,
     eigenvectors: Vec<f64>,
     dr: Vec<f64>,
+    /// Under [`EveryPair`](super::EveryPair) alone, so a record without it
+    /// is as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gradients: Vec<f64>,
     residuals: Vec<f64>,
 }
 
@@ -122,6 +142,7 @@ fn record(out: &Nevpt2EigenvectorResponseOutput, _: &Shared) -> serde_json::Valu
         eigenvalues: out.eigenvalues.to_vec(),
         eigenvectors: out.eigenvectors.to_vec(),
         dr: out.dr.to_vec(),
+        gradients: out.gradients.to_vec(),
         residuals: out.residuals.to_vec(),
     };
     serde_json::to_value(r).expect("the record is plain numbers")
@@ -129,7 +150,8 @@ fn record(out: &Nevpt2EigenvectorResponseOutput, _: &Shared) -> serde_json::Valu
 
 /// The record read back into `out`: refused, `InvalidConfig` naming the
 /// table and the file, for another state or contraction, or over another
-/// count of states or coordinates.
+/// count of states or coordinates, or with the states' gradients where
+/// the run holds none or without them where it does.
 fn set_record(
     out: &mut Nevpt2EigenvectorResponseOutput,
     _: &Shared,
@@ -141,24 +163,29 @@ fn set_record(
         || r.eigenvalues.len() != out.eigenvalues.len()
         || r.eigenvectors.len() != out.eigenvectors.len()
         || r.dr.len() != out.dr.len()
+        || r.gradients.len() != out.gradients.len()
         || r.residuals.len() != out.residuals.len()
     {
         return Err(Error::config(format!(
             "[{}] load = true: '{RECORD}' is {:?} (state, contraction) over {} states and {} \
-             components of dR, not the run's {:?} over {} and {}",
+             components of dR and {} of the states' gradients, not the run's {:?} over {}, {} \
+             and {}",
             Nevpt2EigenvectorResponseStep::TABLE,
             of(&r.scalars),
             r.eigenvalues.len(),
             r.dr.len(),
+            r.gradients.len(),
             of(&out.scalars),
             out.eigenvalues.len(),
-            out.dr.len()
+            out.dr.len(),
+            out.gradients.len()
         )));
     }
     out.scalars = r.scalars;
     out.eigenvalues.copy_from_slice(&r.eigenvalues);
     out.eigenvectors.copy_from_slice(&r.eigenvectors);
     out.dr.copy_from_slice(&r.dr);
+    out.gradients.copy_from_slice(&r.gradients);
     out.residuals.copy_from_slice(&r.residuals);
     Ok(())
 }

@@ -164,7 +164,7 @@ pub use steps::nac::{Nac, NacOutput, NacTable};
 #[cfg(feature = "test-support")]
 pub use steps::nevpt2::hessian::WEIGHT_SLOT_OFF;
 pub use steps::nevpt2::hessian::eigenvector::{
-    Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep,
+    EveryPair, Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep,
 };
 pub use steps::nevpt2::hessian::files::Report as Nevpt2HessianReport;
 pub use steps::nevpt2::hessian::response::{
