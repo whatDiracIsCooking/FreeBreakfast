@@ -50,8 +50,38 @@
 //! **The weight** `w = P_P / Z`, `Z = Σ_A P_A`, from `d³(w Z) = d³P_P`:
 //! `d³w = (Σ_A (δ_AP − w) d³P_A − S(d²w ⊗ dZ) − S(d²Z ⊗ dw)) / Z`, with
 //! `d²w` and `d²Z` the dense Hessians of [`crate::becke_d2`]'s module doc,
-//! formed first (or, for the contraction, only their products with the
-//! two directions).
+//! formed first. The dense tensor ([`weight_d3`](crate::becke_d3::weight_d3))
+//! adds these sums as written, over every triple of factors of every
+//! atom, which is O(N⁵) a point.
+//!
+//! **The contraction, by running products.** The contraction is the
+//! derivative along each coordinate of the `t_a t_b` coefficient of the
+//! cell products at `R + t_a a + t_b b`. Take each factor of `P_A` as a jet
+//! in two nilpotent units, `ε_a² = ε_b² = 0`:
+//! `J_AB = σ_AB + ε_a α + ε_b β + ε_a ε_b h`, with `α = dσ_AB · a`,
+//! `β = dσ_AB · b` and `h = aᵀ d²σ_AB b`, and `J_AA = 1`. The product of all
+//! but one, `E_AB = Π_{C≠B} J_AC = E⁰ + ε_a E^a + ε_b E^b + ε_a ε_b E^ab`,
+//! is the product of the factors before B times that of those after it:
+//! the N suffix products, formed once, and a running prefix give every
+//! B's in O(1), and no factor is divided out ([`crate::becke_d2`]'s module
+//! doc, in one unit). Its coefficients are the sums above contracted,
+//! `E⁰ = O_AB`, `E^a = Σ_C O_ABC (dσ_AC · a)` and `E^ab = Σ_{C≠D} O_ABCD
+//! (dσ_AC · a)(dσ_AD · b) + Σ_C O_ABC aᵀ d²σ_AC b`, so, the sums over B
+//! and C over nuclei other than A,
+//!
+//! - `dP_A = Σ_B E⁰ dσ_AB`;
+//! - `d²P_A a = Σ_B (E⁰ d²σ_AB a + E^a dσ_AB)`, and the same in b;
+//! - `aᵀ d²P_A b = (Π_B J_AB)^ab`, the full product's last coefficient;
+//! - `d³P_A(a, b) = Σ_B (E⁰ d³σ_AB(a, b) + E^b d²σ_AB a + E^a d²σ_AB b +
+//!   E^ab dσ_AB)`,
+//!
+//! each line of the cell product above contracted, its double and triple
+//! sums gathered into `E`. The pair factor's are its Faà di Bruno lines
+//! contracted, `S(M ⊗ v)(a, b) = (M a)(v · b) + (M b)(v · a) + (aᵀ M b) v`,
+//! and `μ`'s through the riding maps, `J_Yᵀ a = a_P − a_Y`. The weight's
+//! line then needs `d²w` and `d²Z` only as their products with a and b and
+//! `aᵀ M b`. One point's contraction is O(N²): the pair factors, each
+//! O(1), and per atom O(N) for its products.
 
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
@@ -172,8 +202,9 @@ pub fn weight_d3(charges: &[u32], nuclei: &[[f64; 3]], point: Riding) -> Result<
 /// The contraction `T_i(a, b)_p = Σ_qr ∂³w_i/∂p∂q∂r a_q b_r` of every
 /// riding point's third derivatives ([`weight_d3`]) with two 3N-vectors,
 /// point-major: point i's element along coordinate `3 C + k` is
-/// `i * 3 natm + 3 C + k`. Never forms a tensor or a Hessian. Parallel
-/// over points on the caller's rayon pool.
+/// `i * 3 natm + 3 C + k`. Never forms a tensor or a Hessian; one point
+/// is O(N²), by the running products of the module doc. Parallel over
+/// points on the caller's rayon pool.
 ///
 /// # Panics
 ///
@@ -197,25 +228,10 @@ pub fn weight_d3_times(
         return Ok(out);
     }
     out.par_chunks_mut(n3).zip(points).for_each_init(
-        || {
-            let mat = TimesMat {
-                a,
-                b,
-                ma: vec![0.0; n3],
-                mb: vec![0.0; n3],
-                amb: 0.0,
-            };
-            (Scratch::new(natm), [mat.clone(), mat])
-        },
-        |(scratch, mats), (row, point)| {
+        || Scratch::new(natm),
+        |scratch, (row, point)| {
             row.fill(0.0);
-            let mut sink = Times {
-                a,
-                b,
-                out: row,
-                mats,
-            };
-            point_d3(&becke, nuclei, *point, scratch, &mut sink);
+            point_d3_times(&becke, nuclei, *point, [a, b], scratch, row);
         },
     );
     Ok(out)
@@ -232,45 +248,20 @@ fn check_parents(points: &[Riding], natm: usize) {
 /// block index and its 3-vector, blocks possibly repeated (summed).
 type Sparse = [(usize, [f64; 3]); 3];
 
-/// A Hessian being accumulated: densely, or as its products with the two
-/// directions.
-trait Matrix {
-    fn clear(&mut self);
-    /// `+= c x yᵀ`.
-    fn outer(&mut self, c: f64, x: &Sparse, y: &Sparse);
-    /// `+= c M` at block (i, j).
-    fn block(&mut self, c: f64, i: usize, j: usize, m: &[[f64; 3]; 3]);
-    /// `+= c x yᵀ`, both dense.
-    fn dense_outer(&mut self, c: f64, x: &[f64], y: &[f64]);
-}
-
-/// Where one point's third-derivative terms go: added densely, or
-/// contracted with `a` (second index) and `b` (third) as they come.
-trait Sink {
-    type Mat: Matrix;
-    /// `[d²w, d²Z]`.
-    fn mats(&mut self) -> &mut [Self::Mat; 2];
-    /// `+= c x ⊗ y ⊗ z`.
-    fn outer3(&mut self, c: f64, x: &Sparse, y: &Sparse, z: &Sparse);
-    /// `+= c S(M ⊗ z)`, M the 3N × 3N matrix with block m at (i, j).
-    fn sym_block(&mut self, c: f64, i: usize, j: usize, m: &[[f64; 3]; 3], z: &Sparse);
-    /// `+= c t` at block (i, j, k).
-    fn block3(&mut self, c: f64, i: usize, j: usize, k: usize, t: &Block3);
-    /// `+= c S(mats[which] ⊗ v)`, v dense.
-    fn sym_mat(&mut self, c: f64, which: usize, v: &[f64]);
-}
-
+/// A dense 3N × 3N matrix, row-major.
 #[derive(Clone)]
 struct DenseMat {
     n3: usize,
     m: Vec<f64>,
 }
 
-impl Matrix for DenseMat {
+impl DenseMat {
+    /// `= 0`.
     fn clear(&mut self) {
         self.m.fill(0.0);
     }
 
+    /// `+= c x yᵀ`.
     fn outer(&mut self, c: f64, x: &Sparse, y: &Sparse) {
         for &(i, u) in x {
             for &(j, v) in y {
@@ -284,6 +275,7 @@ impl Matrix for DenseMat {
         }
     }
 
+    /// `+= c M` at block (i, j).
     fn block(&mut self, c: f64, i: usize, j: usize, m: &[[f64; 3]; 3]) {
         for (k, mk) in m.iter().enumerate() {
             let row = &mut self.m[(3 * i + k) * self.n3 + 3 * j..][..3];
@@ -293,6 +285,7 @@ impl Matrix for DenseMat {
         }
     }
 
+    /// `+= c x yᵀ`, both dense.
     fn dense_outer(&mut self, c: f64, x: &[f64], y: &[f64]) {
         for (row, &xp) in self.m.chunks_mut(self.n3).zip(x) {
             for (h, &yq) in row.iter_mut().zip(y) {
@@ -302,6 +295,8 @@ impl Matrix for DenseMat {
     }
 }
 
+/// One point's dense tensor, and its `[d²w, d²Z]`, the terms added as
+/// they come.
 struct Dense {
     n3: usize,
     out: Vec<f64>,
@@ -312,15 +307,8 @@ impl Dense {
     fn at(&mut self, p: usize, q: usize, r: usize) -> &mut f64 {
         &mut self.out[(p * self.n3 + q) * self.n3 + r]
     }
-}
 
-impl Sink for Dense {
-    type Mat = DenseMat;
-
-    fn mats(&mut self) -> &mut [DenseMat; 2] {
-        &mut self.mats
-    }
-
+    /// `+= c x ⊗ y ⊗ z`.
     fn outer3(&mut self, c: f64, x: &Sparse, y: &Sparse, z: &Sparse) {
         for &(i, u) in x {
             for &(j, v) in y {
@@ -337,6 +325,7 @@ impl Sink for Dense {
         }
     }
 
+    /// `+= c S(M ⊗ z)`, M the 3N × 3N matrix with block m at (i, j).
     fn sym_block(&mut self, c: f64, i: usize, j: usize, m: &[[f64; 3]; 3], z: &Sparse) {
         for &(zb, zv) in z {
             for (k, mk) in m.iter().enumerate() {
@@ -353,6 +342,7 @@ impl Sink for Dense {
         }
     }
 
+    /// `+= c t` at block (i, j, k).
     fn block3(&mut self, c: f64, i: usize, j: usize, k: usize, t: &Block3) {
         for (l, tl) in t.iter().enumerate() {
             for (m, tlm) in tl.iter().enumerate() {
@@ -363,6 +353,7 @@ impl Sink for Dense {
         }
     }
 
+    /// `+= c S(mats[which] ⊗ v)`, v dense.
     fn sym_mat(&mut self, c: f64, which: usize, v: &[f64]) {
         let n3 = self.n3;
         let m = &self.mats[which].m;
@@ -373,108 +364,6 @@ impl Sink for Dense {
                         c * (m[p * n3 + q] * vr + m[p * n3 + r] * v[q] + m[q * n3 + r] * v[p]);
                 }
             }
-        }
-    }
-}
-
-/// A Hessian M kept as `M a`, `M b` and `aᵀ M b`.
-#[derive(Clone)]
-struct TimesMat<'a> {
-    a: &'a [f64],
-    b: &'a [f64],
-    ma: Vec<f64>,
-    mb: Vec<f64>,
-    amb: f64,
-}
-
-impl Matrix for TimesMat<'_> {
-    fn clear(&mut self) {
-        self.ma.fill(0.0);
-        self.mb.fill(0.0);
-        self.amb = 0.0;
-    }
-
-    fn outer(&mut self, c: f64, x: &Sparse, y: &Sparse) {
-        let xa = sparse_dot(x, self.a);
-        let (ya, yb) = (sparse_dot(y, self.a), sparse_dot(y, self.b));
-        for &(i, u) in x {
-            for (k, uk) in u.iter().enumerate() {
-                self.ma[3 * i + k] += c * uk * ya;
-                self.mb[3 * i + k] += c * uk * yb;
-            }
-        }
-        self.amb += c * xa * yb;
-    }
-
-    fn block(&mut self, c: f64, i: usize, j: usize, m: &[[f64; 3]; 3]) {
-        let (aj, bj) = (&self.a[3 * j..][..3], &self.b[3 * j..][..3]);
-        let ai = &self.a[3 * i..][..3];
-        for (k, mk) in m.iter().enumerate() {
-            let (mka, mkb) = (dot3(*mk, aj), dot3(*mk, bj));
-            self.ma[3 * i + k] += c * mka;
-            self.mb[3 * i + k] += c * mkb;
-            self.amb += c * ai[k] * mkb;
-        }
-    }
-
-    fn dense_outer(&mut self, c: f64, x: &[f64], y: &[f64]) {
-        let ya = dot(y, self.a);
-        let yb = dot(y, self.b);
-        for (k, xk) in x.iter().enumerate() {
-            self.ma[k] += c * xk * ya;
-            self.mb[k] += c * xk * yb;
-        }
-        self.amb += c * dot(x, self.a) * yb;
-    }
-}
-
-struct Times<'a, 'm> {
-    a: &'a [f64],
-    b: &'a [f64],
-    out: &'m mut [f64],
-    mats: &'m mut [TimesMat<'a>; 2],
-}
-
-impl<'a> Sink for Times<'a, '_> {
-    type Mat = TimesMat<'a>;
-
-    fn mats(&mut self) -> &mut [TimesMat<'a>; 2] {
-        self.mats
-    }
-
-    fn outer3(&mut self, c: f64, x: &Sparse, y: &Sparse, z: &Sparse) {
-        let cyz = c * sparse_dot(y, self.a) * sparse_dot(z, self.b);
-        add_sparse(self.out, cyz, x);
-    }
-
-    fn sym_block(&mut self, c: f64, i: usize, j: usize, m: &[[f64; 3]; 3], z: &Sparse) {
-        let (za, zb) = (sparse_dot(z, self.a), sparse_dot(z, self.b));
-        let (aj, bj) = (&self.a[3 * j..][..3], &self.b[3 * j..][..3]);
-        let ai = &self.a[3 * i..][..3];
-        let mut amb = 0.0;
-        for (k, mk) in m.iter().enumerate() {
-            let (mka, mkb) = (dot3(*mk, aj), dot3(*mk, bj));
-            // M_pq z_r and M_pr z_q.
-            self.out[3 * i + k] += c * (mka * zb + mkb * za);
-            amb += ai[k] * mkb;
-        }
-        // M_qr z_p.
-        add_sparse(self.out, c * amb, z);
-    }
-
-    fn block3(&mut self, c: f64, i: usize, j: usize, k: usize, t: &Block3) {
-        let (aj, bk) = (&self.a[3 * j..][..3], &self.b[3 * k..][..3]);
-        for (l, tl) in t.iter().enumerate() {
-            let s: f64 = tl.iter().zip(aj).map(|(tlm, am)| am * dot3(*tlm, bk)).sum();
-            self.out[3 * i + l] += c * s;
-        }
-    }
-
-    fn sym_mat(&mut self, c: f64, which: usize, v: &[f64]) {
-        let m = &self.mats[which];
-        let (va, vb) = (dot(v, self.a), dot(v, self.b));
-        for (p, o) in self.out.iter_mut().enumerate() {
-            *o += c * (m.ma[p] * vb + m.mb[p] * va + m.amb * v[p]);
         }
     }
 }
@@ -491,14 +380,34 @@ struct Pair {
     s3: f64,
 }
 
+/// One canonical pair's `μ` derivatives contracted with the two
+/// directions, through the riding maps: `dμ · a`, `dμ · b`, `d²μ a`,
+/// `d²μ b`, `aᵀ d²μ b` and `d³μ(a, b)`.
+#[derive(Clone, Copy)]
+struct Along {
+    da: f64,
+    db: f64,
+    mua: Sparse,
+    mub: Sparse,
+    amub: f64,
+    t: Sparse,
+}
+
 /// One point's buffers: the offsets `x_X`, the canonical pairs (row-major
-/// `natm × natm`, the entry for a > b used), the products, `dZ` and `dw`.
+/// `natm × natm`, the entry for a > b used) and, for the contraction, each
+/// one's [`Along`]; the products, `dZ` and `dw`; and for the contraction,
+/// one atom's suffix products of its factors' jets (module doc), `natm +
+/// 1`, and `[d²w a, d²w b]` and `[d²Z a, d²Z b]`.
 struct Scratch {
     x: Vec<[f64; 3]>,
     pairs: Vec<Pair>,
+    along: Vec<Along>,
     products: Vec<f64>,
     dz: Vec<f64>,
     dw: Vec<f64>,
+    suffix: Vec<[f64; 4]>,
+    d2w: [Vec<f64>; 2],
+    d2z: [Vec<f64>; 2],
 }
 
 impl Scratch {
@@ -518,12 +427,28 @@ impl Scratch {
             s2: 0.0,
             s3: 0.0,
         };
+        let none = [(0, [0.0; 3]); 3];
+        let n3 = 3 * natm;
         Self {
             x: vec![[0.0; 3]; natm],
             pairs: vec![empty; natm * natm],
+            along: vec![
+                Along {
+                    da: 0.0,
+                    db: 0.0,
+                    mua: none,
+                    mub: none,
+                    amub: 0.0,
+                    t: none,
+                };
+                natm * natm
+            ],
             products: vec![1.0; natm],
-            dz: vec![0.0; 3 * natm],
-            dw: vec![0.0; 3 * natm],
+            dz: vec![0.0; n3],
+            dw: vec![0.0; n3],
+            suffix: vec![[1.0, 0.0, 0.0, 0.0]; natm + 1],
+            d2w: [vec![0.0; n3], vec![0.0; n3]],
+            d2z: [vec![0.0; n3], vec![0.0; n3]],
         }
     }
 }
@@ -584,7 +509,7 @@ impl Cells<'_> {
     }
 
     /// `+= c d²P_a` (module doc of [`crate::becke_d2`]).
-    fn hessian(&self, a: usize, c: f64, mat: &mut impl Matrix) {
+    fn hessian(&self, a: usize, c: f64, mat: &mut DenseMat) {
         for b in (0..self.natm).filter(|&b| b != a) {
             let (q, sign, _) = self.ordered(a, b);
             let cb = c * self.others(a, &[b]) * sign;
@@ -599,7 +524,7 @@ impl Cells<'_> {
     }
 
     /// `+= c d³P_a` (module doc).
-    fn third(&self, a: usize, c: f64, sink: &mut impl Sink) {
+    fn third(&self, a: usize, c: f64, sink: &mut Dense) {
         let natm = self.natm;
         for b in (0..natm).filter(|&b| b != a) {
             let (q, sign, _) = self.ordered(a, b);
@@ -650,15 +575,63 @@ impl Cells<'_> {
     }
 }
 
-/// `d³w_P` of one riding point into `sink`, the module doc's formulas in
-/// order: the pairs, `dZ` and `dw`, then `d²w` and `d²Z`, then the third.
-fn point_d3(
-    becke: &Becke,
-    nuclei: &[[f64; 3]],
-    point: Riding,
-    t: &mut Scratch,
-    sink: &mut impl Sink,
-) {
+/// `d³w_P` of one riding point into `sink`, the module doc's sums as
+/// written, in order: the pairs, `dZ` and `dw`, then `d²w` and `d²Z`, then
+/// the third.
+fn point_d3(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch, sink: &mut Dense) {
+    let natm = nuclei.len();
+    let p = point.parent;
+    fill_pairs(becke, nuclei, point, t);
+    let cells = Cells {
+        pairs: &t.pairs,
+        natm,
+        parent: p,
+    };
+    let z: f64 = t.products.iter().sum();
+    let w = t.products[p] / z;
+    // dZ and dw.
+    t.dz.fill(0.0);
+    t.dw.fill(0.0);
+    for a in 0..natm {
+        for b in (0..natm).filter(|&b| b != a) {
+            let (q, sign, _) = cells.ordered(a, b);
+            let c = cells.others(a, &[b]) * sign * q.s1;
+            for &(blk, g) in &q.dmu {
+                for (k, gk) in g.iter().enumerate() {
+                    t.dz[3 * blk + k] += c * gk;
+                    if a == p {
+                        t.dw[3 * blk + k] += c * gk;
+                    }
+                }
+            }
+        }
+    }
+    for (d, dz) in t.dw.iter_mut().zip(&t.dz) {
+        *d = (*d - w * dz) / z;
+    }
+    let kappa = |a: usize| (f64::from(u8::from(a == p)) - w) / z;
+    // d²w and d²Z.
+    {
+        let [mw, mz] = &mut sink.mats;
+        mw.clear();
+        mz.clear();
+        for a in 0..natm {
+            cells.hessian(a, 1.0, mz);
+            cells.hessian(a, kappa(a), mw);
+        }
+        mw.dense_outer(-1.0 / z, &t.dw, &t.dz);
+        mw.dense_outer(-1.0 / z, &t.dz, &t.dw);
+    }
+    // d³w.
+    for a in 0..natm {
+        cells.third(a, kappa(a), sink);
+    }
+    sink.sym_mat(-1.0 / z, 0, &t.dz);
+    sink.sym_mat(-1.0 / z, 1, &t.dw);
+}
+
+/// One riding point's offsets, canonical pairs and cell products into `t`.
+fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch) {
     let natm = nuclei.len();
     let p = point.parent;
     let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
@@ -691,52 +664,170 @@ fn point_d3(
             t.pairs[a * natm + b] = pair;
         }
     }
-    let cells = Cells {
-        pairs: &t.pairs,
-        natm,
-        parent: p,
-    };
+}
+
+/// `T(a, b)` of one riding point into `row` (`3 natm`, zeroed), by the
+/// running products of the module doc.
+fn point_d3_times(
+    becke: &Becke,
+    nuclei: &[[f64; 3]],
+    point: Riding,
+    [a, b]: [&[f64]; 2],
+    t: &mut Scratch,
+    row: &mut [f64],
+) {
+    let natm = nuclei.len();
+    let p = point.parent;
+    fill_pairs(becke, nuclei, point, t);
+    // Each canonical pair's [`Along`]: with `a_Y' = a_P − a_Y`, the block
+    // X of a contraction is `v_X`, put +v_X at P and −v_X at X.
+    let (a_p, b_p) = (&a[3 * p..][..3], &b[3 * p..][..3]);
+    for x in 0..natm {
+        for y in 0..x {
+            let q = &t.pairs[x * natm + y];
+            let sa = [x, y].map(|c| [0, 1, 2].map(|k| a_p[k] - a[3 * c + k]));
+            let sb = [x, y].map(|c| [0, 1, 2].map(|k| b_p[k] - b[3 * c + k]));
+            let hess = &q.mu.d2.hess;
+            let times = |s: &[[f64; 3]; 2]| {
+                [0, 1].map(|ix| {
+                    [0, 1, 2].map(|k| (0..2).map(|iy| dot3(hess[ix][iy][k], &s[iy])).sum::<f64>())
+                })
+            };
+            let (va, vb) = (times(&sa), times(&sb));
+            let tv = [0, 1].map(|ix| {
+                [0, 1, 2].map(|k| {
+                    let mut sum = 0.0;
+                    for (iy, sy) in sa.iter().enumerate() {
+                        for (iw, sw) in sb.iter().enumerate() {
+                            let block = &q.mu.d3[ix][iy][iw][k];
+                            sum += (0..3).map(|l| sy[l] * dot3(block[l], sw)).sum::<f64>();
+                        }
+                    }
+                    sum
+                })
+            });
+            let riding = |v: [[f64; 3]; 2]| -> Sparse {
+                [
+                    (p, [0, 1, 2].map(|k| v[0][k] + v[1][k])),
+                    (x, v[0].map(|c| -c)),
+                    (y, v[1].map(|c| -c)),
+                ]
+            };
+            t.along[x * natm + y] = Along {
+                da: sparse_dot(&q.dmu, a),
+                db: sparse_dot(&q.dmu, b),
+                mua: riding(va),
+                mub: riding(vb),
+                amub: (0..2).map(|ix| dot3(sa[ix], &vb[ix])).sum(),
+                t: riding(tv),
+            };
+        }
+    }
     let z: f64 = t.products.iter().sum();
     let w = t.products[p] / z;
-    // dZ and dw.
     t.dz.fill(0.0);
     t.dw.fill(0.0);
-    for a in 0..natm {
-        for b in (0..natm).filter(|&b| b != a) {
-            let (q, sign, _) = cells.ordered(a, b);
-            let c = cells.others(a, &[b]) * sign * q.s1;
-            for &(blk, g) in &q.dmu {
-                for (k, gk) in g.iter().enumerate() {
-                    t.dz[3 * blk + k] += c * gk;
-                    if a == p {
-                        t.dw[3 * blk + k] += c * gk;
-                    }
-                }
+    for m in t.d2w.iter_mut().chain(t.d2z.iter_mut()) {
+        m.fill(0.0);
+    }
+    // aᵀ d²w b and aᵀ d²Z b.
+    let (mut wab, mut zab) = (0.0, 0.0);
+    for atom in 0..natm {
+        let kappa = (f64::from(u8::from(atom == p)) - w) / z;
+        // J_ac = σ_ac + ε_a α + ε_b β + ε_a ε_b h, and J_aa = 1.
+        let factor = |c: usize| -> [f64; 4] {
+            if c == atom {
+                return [1.0, 0.0, 0.0, 0.0];
             }
+            let (i, sign, s) = ordered(&t.pairs, natm, atom, c);
+            let (q, u) = (&t.pairs[i], &t.along[i]);
+            [
+                s,
+                sign * q.s1 * u.da,
+                sign * q.s1 * u.db,
+                sign * (q.s2 * u.da * u.db + q.s1 * u.amub),
+            ]
+        };
+        t.suffix[natm] = [1.0, 0.0, 0.0, 0.0];
+        for c in (0..natm).rev() {
+            t.suffix[c] = jet(factor(c), t.suffix[c + 1]);
         }
+        let mut prefix = [1.0, 0.0, 0.0, 0.0];
+        for c in 0..natm {
+            let j = factor(c);
+            if c != atom {
+                let e = jet(prefix, t.suffix[c + 1]);
+                let (i, sign, _) = ordered(&t.pairs, natm, atom, c);
+                let (q, u) = (&t.pairs[i], &t.along[i]);
+                let (s1, s2, s3) = (sign * q.s1, sign * q.s2, sign * q.s3);
+                // dP_a, into dZ and, for the parent, dP_P.
+                let g = s1 * e[0];
+                add_sparse(&mut t.dz, g, &q.dmu);
+                if atom == p {
+                    add_sparse(&mut t.dw, g, &q.dmu);
+                }
+                // d²P_a a and d²P_a b, into d²Z and, weighted, d²w.
+                let ca = s2 * u.da * e[0] + s1 * e[1];
+                let cb = s2 * u.db * e[0] + s1 * e[2];
+                for (m, k) in [(&mut t.d2z, 1.0), (&mut t.d2w, kappa)] {
+                    add_sparse(&mut m[0], k * ca, &q.dmu);
+                    add_sparse(&mut m[0], k * g, &u.mua);
+                    add_sparse(&mut m[1], k * cb, &q.dmu);
+                    add_sparse(&mut m[1], k * g, &u.mub);
+                }
+                // κ_a d³P_a(a, b).
+                let c3 = s1 * e[3]
+                    + s2 * (u.da * e[2] + u.db * e[1])
+                    + (s3 * u.da * u.db + s2 * u.amub) * e[0];
+                add_sparse(row, kappa * c3, &q.dmu);
+                add_sparse(row, kappa * (s1 * e[2] + s2 * u.db * e[0]), &u.mua);
+                add_sparse(row, kappa * (s1 * e[1] + s2 * u.da * e[0]), &u.mub);
+                add_sparse(row, kappa * g, &u.t);
+            }
+            prefix = jet(prefix, j);
+        }
+        zab += prefix[3];
+        wab += kappa * prefix[3];
     }
     for (d, dz) in t.dw.iter_mut().zip(&t.dz) {
         *d = (*d - w * dz) / z;
     }
-    let kappa = |a: usize| (f64::from(u8::from(a == p)) - w) / z;
-    // d²w and d²Z.
-    {
-        let [mw, mz] = sink.mats();
-        mw.clear();
-        mz.clear();
-        for a in 0..natm {
-            cells.hessian(a, 1.0, mz);
-            cells.hessian(a, kappa(a), mw);
-        }
-        mw.dense_outer(-1.0 / z, &t.dw, &t.dz);
-        mw.dense_outer(-1.0 / z, &t.dz, &t.dw);
+    // d²w −= (dw dZᵀ + dZ dwᵀ) / Z, as its products.
+    let (za, zb) = (dot(&t.dz, a), dot(&t.dz, b));
+    let (wa, wb) = (dot(&t.dw, a), dot(&t.dw, b));
+    for (k, (dw, dz)) in t.dw.iter().zip(&t.dz).enumerate() {
+        t.d2w[0][k] -= (dw * za + dz * wa) / z;
+        t.d2w[1][k] -= (dw * zb + dz * wb) / z;
     }
-    // d³w.
-    for a in 0..natm {
-        cells.third(a, kappa(a), sink);
+    wab -= (wa * zb + za * wb) / z;
+    // −(S(d²w ⊗ dZ) + S(d²Z ⊗ dw))(a, b) / Z.
+    for (k, o) in row.iter_mut().enumerate() {
+        *o -= (t.d2w[0][k] * zb + t.d2w[1][k] * za + wab * t.dz[k]) / z
+            + (t.d2z[0][k] * wb + t.d2z[1][k] * wa + zab * t.dw[k]) / z;
     }
-    sink.sym_mat(-1.0 / z, 0, &t.dz);
-    sink.sym_mat(-1.0 / z, 1, &t.dw);
+}
+
+/// The ordered pair (x, y) of `pairs`: its canonical pair's index, the
+/// sign of `σ_xy`'s derivatives against it, and `σ_xy` itself.
+fn ordered(pairs: &[Pair], natm: usize, x: usize, y: usize) -> (usize, f64, f64) {
+    if x > y {
+        let i = x * natm + y;
+        (i, 1.0, pairs[i].s)
+    } else {
+        let i = y * natm + x;
+        (i, -1.0, 1.0 - pairs[i].s)
+    }
+}
+
+/// The product of two jets `x⁰ + ε_a x^a + ε_b x^b + ε_a ε_b x^ab`,
+/// `ε_a² = ε_b² = 0`.
+fn jet(x: [f64; 4], y: [f64; 4]) -> [f64; 4] {
+    [
+        x[0] * y[0],
+        x[1] * y[0] + x[0] * y[1],
+        x[2] * y[0] + x[0] * y[2],
+        x[3] * y[0] + x[1] * y[2] + x[2] * y[1] + x[0] * y[3],
+    ]
 }
 
 /// `δ³(u, d)`, the third derivative of a distance `d` along unit `u`
