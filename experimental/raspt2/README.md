@@ -1,0 +1,131 @@
+# `raspt2/`: CASPT2 over a RAS reference, a host prototype
+
+RASPT2 here is the fully internally contracted CASPT2 of
+[`docs/caspt2.md`](../../docs/caspt2.md) over a RAS reference
+([`docs/rasscf.md`](../../docs/rasscf.md)): the same eight classes, each
+with an external index, built on a RASCI or RASSCF root (milestone 104). A
+RAS CI vector embedded in the CAS determinant layout is a CAS-sector vector
+with zeros, so `tools/emit/caspt2_reference.py`'s determinant-space oracle
+applies to it as written. The milestone settles what that leaves open: which
+H0, how far `fb-ci`'s extended space must reach, what omitting the internal
+excitations costs, and which variant OpenMolcas computes. The working spec
+is [`note/raspt2.md`](note/raspt2.md). It covers energies only.
+
+This is plain Python over PySCF and numpy on the CPU, not Rust: `fb-ci`
+links, so no Rust piece of it would build on the cloud. It needs no GPU and
+no build of this tree, and it is on neither gate. It imports
+`tools/emit/caspt2_reference.py`, `rasci_reference.py` and
+`rasscf_reference.py` as modules and copies nothing out of them, so a
+change in `tools/emit/` may break it, which `experimental/` allows. The
+block order and the spec's field names are `rasscf.json`'s, so a state here
+is what `[caspt2]` would read of a `[rasscf]`. Run everything from the
+repository root with the `tools` dependency group:
+
+```bash
+uv sync --frozen --group tools --python 3.13
+OMP_NUM_THREADS=2 uv run --frozen --group tools python experimental/raspt2/<script>.py
+OMP_NUM_THREADS=2 uv run --frozen --group tools pytest -rs -s experimental/raspt2/test_<module>.py
+```
+
+Importing `caspt2_reference` takes about 40 s, because its
+`nevpt2_reference` imports block2, so every script and test pays that once.
+
+## What is here
+
+One row per module of the milestone. Each module's issue fills its own row.
+
+| Module | Issue | What |
+|--------|-------|------|
+| [`note/raspt2.md`](note/raspt2.md) | #5474 | The working spec: the definition, the argument for the embedding and what it does not cover, and the four questions with the issue that answers each. |
+| [`states.py`](states.py) | #5474 | The six references every later module reads, built with the generators' own functions and cached under `cache/` (gitignored). See "`states.py`" below. `test_states.py` checks the embedding, the energies, the minima against the fixture and the control against PySCF. |
+| `oracle.py` | #5476 | *To be filled by #5476:* the oracle at a RAS reference, with the active Fock whole and block-diagonal. |
+| `rdm.py` | #5477 | *To be filled by #5477:* the RDMs in the block layout, and how far the extended space must reach. |
+| `internal.py` | #5478 | *To be filled by #5478:* the internal space and what omitting it costs. |
+| `metrics.py` | #5479 | *To be filled by #5479:* the classes' metrics and right-hand sides from RDMs at a RAS reference. |
+| `multistate.py` | #5480 | *To be filled by #5480:* XMS, XDW and RMS over the state-averaged RASSCF. |
+| `open_shell.py` | #5481 | *To be filled by #5481:* the cation's doublet. |
+| [`outside/`](outside/), `outside.py` | #5475, #5482 | *To be filled by #5475 and #5482:* OpenMolcas's RASPT2 numbers with provenance, and which variant it computes. |
+
+## `states.py`
+
+`states.load(name)` returns one state as a plain dict, building it and
+every state of its group first if the cache does not have it. Run as a
+script, `states.py` builds each state that is not cached yet (every state
+with `--rebuild`, one with `--only <case>`) and prints each state's
+energies and checks.
+
+| Case | Kind | What |
+|------|------|------|
+| `nh3_str2_631g_ras121` | `rasscf` | The state-specific DF-RASSCF minimum of the stretched ammonia, 6-31G, 3 core / [1, 2, 1] / 8 virtual, one hole and one electron, by `rasscf_reference.route` and its `guard`. The uniqueness check is not run. |
+| `nh3_str2_631g_ras121_sa2` | `rasscf` | The same space, the two-root average at [0.5, 0.5]. |
+| `nh3_cation_631g_ras112` | `rasscf` | The cation's doublet over DF-ROHF, ammonia at no symmetry, [1, 1, 2], N_α = 2, N_β = 1. |
+| `h2o_631g_ras222` | `rasci` | The DF-RASCI at the DF-RHF orbitals, water, [2, 2, 2], two holes and two electrons. It is non-stationary, so f_ia is non-zero. |
+| `nh3_str2_631g_ras121_random` | `random` | `nh3_str2_631g_ras121`'s orbitals, and its root plus 0.1 times a seeded random singlet of the RAS space (seed 5474), normalised. |
+| `nh3_str2_631g_cas44` | `control` | `nh3_str2_631g_ras121`'s orbitals at limits that do not bind (2 holes, 2 electrons over [1, 2, 1]): the CAS(4,4) root, the control the later issues compare against. |
+
+Every state is built over this tree's 6-31G and cc-pVDZ-JKFIT documents
+through `rasscf_reference.Case`. Each two-electron quantity is over that fit.
+
+**The keys.** The oracle's reference dict, as
+`caspt2_reference.reference` returns it, so `caspt2_reference.oracle(state)`
+takes a state as it stands:
+
+| Key | What |
+|-----|------|
+| `h` | h_pq, the core Hamiltonian over every MO, n_mo × n_mo |
+| `b` | B[Q, p, q], the fit's MO three-index blocks over every MO, (pq\|rs) = Σ_Q B[Q,p,q] B[Q,r,s] (`nevpt2_reference.b_blocks`) |
+| `mo` | the MO coefficients, PySCF's AO order, n_ao × n_mo: core, active (RAS1, RAS2, RAS3 in order), virtual |
+| `ci` | the active CI vector the oracle reads, `direct_spin1`'s (n_α strings, n_β strings) array: `cis[0]` |
+| `ncore`, `nact`, `nfrozen` | the core count, the active count and the frozen count (0) |
+| `nelectron`, `nelecas` | the molecule's electron count and the active (N_α, N_β) |
+| `e_nuc` | the nuclear repulsion |
+| `fock` | the generalized Fock over the roots' weighted density, n_mo × n_mo, whose core and virtual blocks are diagonal (`caspt2_reference.canonical`) |
+
+The core and virtual orbitals are canonical over `fock`. For the
+state average that is the Fock of the weighted density, the XMS one. For
+any other state it is the state's own. The active orbitals are the RASSCF's
+(or the SCF's), unrotated.
+
+The RAS spec and the CI in `[rasscf]`'s layout:
+
+| Key | What |
+|-----|------|
+| `ras`, `max_holes`, `max_electrons` | the spec, `rasscf.json`'s names: `[n1, n2, n3]` and the two limits |
+| `kind` | `rasscf`, `rasci`, `random` or `control` |
+| `cis` | every root, `direct_spin1`'s full layout, exactly zero outside the space |
+| `cis_ras` | the same roots in block order (`docs/rasscf.md`, "The space"; `rasci_reference.RasSpace`), as `rasscf_df.json` writes `ci` |
+| `energies` | each root's energy, E_core and E_nuc included |
+| `weights` | the state average's weights; `[1.0]` for one root |
+| `shape` | (n_α strings, n_β strings) of the full layout |
+| `elements` | the embed map: block position k is element `elements[k]` of the flattened full layout |
+| `checks` | the build's own numbers: `gradient_norm`, `least_eigenvalue` and `newton_steps` from the route's guard (`rasscf`); `pyscf_casci`, PySCF's DF-CASCI over the same orbitals (`control`); `overlap_with_root` (`random`) |
+
+`states.embed(state, x)` and `states.extract(state, c)` are the two maps:
+block order to the full layout, and back. `states.space(state)` rebuilds the
+`RasSpace`, with its string sets, its blocks and the extended space's
+blocks.
+
+`test_states.py` holds the issue's checks:
+
+- every vector is exactly zero outside the space, and block order →
+  embedded → block order is exact;
+- ⟨c|H|c⟩ over the embedded vector, by `direct_spin1` from the state's own
+  `h` and `b` (`caspt2_reference.pyscf_energy`), against the generator's
+  root energy, within 1e-10 hartree, and each root's ⟨S²⟩;
+- the RASSCF roots against `mcscf/gpu/tests/data/rasscf_df.json`'s minima
+  within 1e-8 hartree, and ‖g‖ over every pair under 1e-8 (the RASCI root
+  against the fixture's too);
+- the control against PySCF's DF-CASCI over the same orbitals within
+  1e-10.
+
+Measured on 2026-12-23 on the cloud container (4 cores, no GPU,
+`OMP_NUM_THREADS=2`), one run from a cold cache: building every state takes
+80 s (the three RASSCF routes 26 s, 33 s and 20 s, each its SCF and the
+route's Newton polish on the CI-relaxed Hessian; the RASCI and the control
+under a second), and `pytest -rs -s experimental/raspt2/test_states.py`
+passes 18 of 18 in 130 s including that build and the 40 s import, or 49 s
+from a warm cache. The measured misses: ⟨c|H|c⟩ against the generator's
+energy at most 6.4e-14; the RASSCF roots against the fixture's at most
+1.9e-13, ‖g‖ at most 3.4e-11; the RASCI root against the fixture's 8.5e-14,
+|f_ia| 3.2e-3; the control against PySCF's DF-CASCI 1.4e-14; the random
+vector's overlap with the root 0.9955. The cache is 1.5 MB.
