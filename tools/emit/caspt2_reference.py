@@ -25,10 +25,13 @@ densely (`coupled`; MINRES past DENSE amplitudes, its residual gated). The
 real shift adds eps to every denominator, the imaginary
 shift eps^2 / d, each energy corrected by the Hylleraas value at the
 shifted amplitudes (E - eps |t|^2, E - eps^2 sum t^2 / d); the IPEA shift
-adds 1/2 eps s_P S_PP to H0's raw diagonal before the class solve, s_P
-summed over the function's active labels, D_tt for each its operators
-create into and 2 - D_tt for each they annihilate from (docs/caspt2.md,
-"IPEA": OpenMolcas's convention, mkbe.F90 and mkbg.F90).
+adds 1/2 eps s_P S_+-(PP) to H0 before the class solve, on the diagonal of
+each +- block of a paired class (S_+-'s, mkbb/mkbe/mkbf/mkbg/mkbh.F90) and
+on the raw diagonal of every other (Sir's two blocks, mkbd.F90): in the raw
+labels, 1/2 eps s_P S_PQ between each function and the others of its +-
+tuple (`ipea_matrix`). s_P is summed over the function's active labels,
+D_tt for each its operators create into and 2 - D_tt for each they
+annihilate from (docs/caspt2.md, "IPEA": OpenMolcas's convention).
 
 **The cases** (`CASES`), closed-shell singlets over this tree's
 `data/basis` and `data/aux_basis` JSON (`scf_reference.pyscf_basis`), every
@@ -611,7 +614,7 @@ def oracle(
     a_raw = (h_sym - e0 * s_raw).tocsr()
     a_raw.sum_duplicates()
     a_raw.sort_indices()
-    ipea_diag = numpy.array(ipea_weight) * s_raw.diagonal()
+    ipea_terms = ipea_matrix(s_raw, numpy.array(ipea_weight), slices, labels)
     out = {
         "fock": f,
         "e0": e0,
@@ -633,14 +636,14 @@ def oracle(
     }
     basis = class_bases(a_raw, s_raw, slices)
     plain = solve(basis, v_raw, slices)
-    ipea = class_bases(with_ipea(a_raw, SHIFTS["ipea"] * ipea_diag), s_raw, slices)
+    ipea = class_bases(with_ipea(a_raw, SHIFTS["ipea"] * ipea_terms), s_raw, slices)
     out["solutions"] = {
         "none": plain,
         "real": solve(basis, v_raw, slices, real=SHIFTS["real"]),
         "imaginary": solve(basis, v_raw, slices, imaginary=SHIFTS["imaginary"]),
         "ipea": solve(ipea, v_raw, slices),
     }
-    ipea_zero = class_bases(with_ipea(a_raw, 0.0 * ipea_diag), s_raw, slices)
+    ipea_zero = class_bases(with_ipea(a_raw, 0.0 * ipea_terms), s_raw, slices)
     zeros = {
         "real": solve(basis, v_raw, slices, real=0.0),
         "imaginary": solve(basis, v_raw, slices, imaginary=0.0),
@@ -703,12 +706,55 @@ def apply_h(space: Strings, c0, hprime: numpy.ndarray, g: numpy.ndarray):
     return singles, hc0
 
 
-def with_ipea(a_raw, diagonal: numpy.ndarray):
-    """a_raw with `diagonal` added to its diagonal, its stored structure
-    kept (so a zero IPEA is the unshifted arithmetic, bitwise)."""
-    out = a_raw.copy()
-    out.setdiag(out.diagonal() + diagonal)
-    return out
+# The paired classes (OpenMolcas's H, E, G, F, B): each function and its
+# like-external-swapped partner span the class's + and - functions, its two
+# like externals the label's first two axes.
+PAIRED = ("Sijrs", "Sijr", "Srsi", "Srs", "Sij")
+
+
+def ipea_matrix(s_raw, weight: numpy.ndarray, slices: dict, shapes: dict):
+    """IPEA's term per unit eps in the raw labels: 1/2 s_P S_PQ (`weight`
+    the 1/2 s_P) for P and every Q of its +- tuple, Q = P included.
+
+    OpenMolcas adds 1/2 eps s_P S_+-(PP) on each +- block's own diagonal
+    (mkbf.F90's BFP and BFM with SDP and SDM; mkbb, mkbe, mkbg, mkbh the
+    same): over the raw labels that is S_PQ between every two labels whose
+    functions are X or Y of the tuple's X +- Y, X and Y the like externals
+    swapped (and, where the other two axes are alike too, Srs's, Sij's and
+    Sijrs's duplicates E_pq E_rs = E_rs E_pq). s_P is the same across a
+    tuple, so the term is symmetric. Every other class, Sir's two blocks
+    among them (mkbd.F90's SD(tu) and SD(tu + NAS)), keeps the raw
+    diagonal alone."""
+    rows, cols = [], []
+    for name, part in slices.items():
+        kinds = CLASSES[name][1]
+        tuples: dict = {}
+        for k, label in enumerate(numpy.ndindex(*shapes[name])):
+            if name in PAIRED:
+                rest = label[2:4]
+                key = (
+                    tuple(sorted(label[:2])),
+                    tuple(sorted(rest)) if kinds[2] == kinds[3] else rest,
+                )
+            else:
+                key = label
+            tuples.setdefault(key, []).append(part.start + k)
+        for members in tuples.values():
+            r, c = numpy.meshgrid(members, members, indexing="ij")
+            rows.append(r.ravel())
+            cols.append(c.ravel())
+    rows = numpy.concatenate(rows) if rows else numpy.zeros(0, dtype=int)
+    cols = numpy.concatenate(cols) if cols else numpy.zeros(0, dtype=int)
+    values = weight[rows] * numpy.asarray(s_raw[rows, cols]).ravel()
+    terms = sparse.csr_matrix((values, (rows, cols)), shape=s_raw.shape)
+    return 0.5 * (terms + terms.T)
+
+
+def with_ipea(a_raw, terms):
+    """a_raw plus IPEA's `terms`, inside a_raw's stored structure (a term
+    sits where S does, so a zero IPEA is the unshifted arithmetic,
+    bitwise)."""
+    return (a_raw + terms).tocsr()
 
 
 def peak(m) -> float:

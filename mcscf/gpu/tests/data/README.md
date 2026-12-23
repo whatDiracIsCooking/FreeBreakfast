@@ -503,9 +503,12 @@ total solves every class at once in those bases, couplings included, by a
 dense LAPACK solve up to 6000 amplitudes (every case here) and MINRES to
 a relative residual of 1e-13 past it, the residual measured and gated. The shifts and their corrections are `docs/caspt2.md`'s
 ("The shifts", "IPEA"): real D + ε, corrected E − ε⟨Ψ1|Ψ1⟩; imaginary
-D + ε²/D, corrected E − ε² Σ y²/D; IPEA H0_PP += ½ ε s_P S_PP on the raw
-diagonal before the class solve, s_P summed over the function's active
-labels, γ_tt for each label created into and 2 − γ_tt for each
+D + ε²/D, corrected E − ε² Σ y²/D; IPEA ½ ε s_P S_PP on each ± block's
+diagonal, S_±'s, before the class solve (in the raw labels ½ ε s_P S_PQ
+between each function and the others of its ± tuple, Sir's two blocks
+and the unpaired classes on the raw diagonal; the goldens before #5393
+held the raw diagonal for the paired classes too), s_P summed over the
+function's active labels, γ_tt for each label created into and 2 − γ_tt for each
 annihilated from (OpenMolcas's convention; the goldens before #4703 held
 the swap), γ the state's own. Each case has one nonzero value of each:
 `shifts` in the manifest, real 0.2, imaginary 0.2, IPEA 0.25.

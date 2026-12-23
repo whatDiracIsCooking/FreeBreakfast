@@ -252,11 +252,14 @@ A shift of 0 is the unshifted run, bitwise.
 
 ## IPEA
 
-With `ipea` ε ≠ 0 each class's A gains, on its diagonal alone and in the
-non-orthogonal basis before the solve, A_PP += ½ ε s_P S_PP, s_P summed
-over Ω_P's active labels: **γ_tt for each label it creates into,
-2 − γ_tt for each it annihilates from**, OpenMolcas's convention
-(`mkbe.F90`, `mkbg.F90`; `caspt2.tex`, "IPEA"). The active orbitals are
+With `ipea` ε ≠ 0 each class's A gains, in the non-orthogonal basis
+before the solve, ½ ε s_P S_PP **on the diagonal of each ± block, S_±'s**
+(`mkbb.F90` to `mkbh.F90`; Sir's two diagonal blocks, `mkbd.F90`): in the
+raw functions, ½ ε s_P S_PQ between each function and its
+like-external-swapped partner (and Srs's, Sij's and Sijrs's duplicates).
+s_P is summed over Ω_P's active labels: **γ_tt for each
+label it creates into, 2 − γ_tt for each it annihilates from**,
+OpenMolcas's convention (`mkbe.F90`, `mkbg.F90`; `caspt2.tex`, "IPEA"). The active orbitals are
 taken as given: nothing rotates them, to natural orbitals or to a
 diagonal f_tu as OpenMolcas does first, so **an IPEA run is not
 invariant to an active rotation**, and its references hold the orbitals
