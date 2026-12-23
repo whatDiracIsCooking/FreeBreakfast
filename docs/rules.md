@@ -93,7 +93,7 @@ citation of a row names the area file and its section:
 | [`rules/integrals.md`](rules/integrals.md) | The conventional ERI |
 | [`rules/scf.md`](rules/scf.md) | The gradient, The Hessian, The cubic force constants |
 | [`rules/mp2.md`](rules/mp2.md) | The DF-MP2 energy, The DF-MP2 gradient, The DF-MP2 Hessian |
-| [`rules/cc.md`](rules/cc.md) | The DF-CCSD energy, The DF-CCSD gradient, EOM-CCSD |
+| [`rules/cc.md`](rules/cc.md) | The DF-CCSD energy, The DF-CCSD gradient, The DF-CCSD Hessian, EOM-CCSD |
 | [`rules/mcscf.md`](rules/mcscf.md) | The CASSCF energy, The CASSCF gradient and coupling, The CASSCF Hessian, RASCI and RASSCF |
 | [`rules/nevpt2.md`](rules/nevpt2.md) | The NEVPT2 energy, The NEVPT2 gradient and coupling, The NEVPT2 Hessian |
 

@@ -7,6 +7,7 @@ what each method implements with a body of its own. The mathematics stays on eac
 what it shares: [`gradient.md`](gradient.md), [`hessian.md`](hessian.md),
 [`cubic.md`](cubic.md), [`mp2_gradient.md`](mp2_gradient.md),
 [`mp2_hessian.md`](mp2_hessian.md), [`ccsd_gradient.md`](ccsd_gradient.md),
+[`ccsd_hessian.md`](ccsd_hessian.md),
 [`casscf_gradient.md`](casscf_gradient.md),
 [`casscf_hessian.md`](casscf_hessian.md),
 [`nevpt2_gradient.md`](nevpt2_gradient.md) and
@@ -25,7 +26,7 @@ Every method's derivatives call the same `EriManager` entries
 `gradient`, `gradient_stores`, `three_center` and `hessian`, over the same
 argument types ("The argument types", below). What is duplicated is the
 steps around them: five methods each have a gradient step set of their
-own, and three a Hessian's.
+own, and a Hessian's.
 
 | The gradient's piece | SCF | MP2 | CCSD | CASSCF, NEVPT2 |
 |---|---|---|---|---|
@@ -266,9 +267,9 @@ step is").
 |---|---|---|---|---|
 | Reference response | Uˣ and the MO stacks, a batch of perturbations at a time | the reference's, in its method crate | `hessian_response` without its stage 4 | the same step's Uˣ, Sˣ and F[x]; no new solve |
 | Group N, explicit | order-N integral derivatives × the contract at zeroth order | shared | `OneElectronHessian<M>`, `DfHessian<M>` with the cross terms | E3: `one_electron_cubic`, `EriManager::cubic` in `df_cubic` |
-| Group N − 1 | order-(N − 1) derivatives × the contract at first order, the fit's response included | a shared batch loop over the method's first-order function | MP2's `mp2_hessian_amplitudes`; the SCF's are the cross terms and stage 4's products | E2: the explicit pass at first-order weights |
+| Group N − 1 | order-(N − 1) derivatives × the contract at first order, the fit's response included | a shared batch loop over the method's first-order function | MP2's `mp2_hessian_amplitudes`, CCSD's `ccsd_hessian_amplitudes`; the SCF's are the cross terms and stage 4's products | E2: the explicit pass at first-order weights |
 | Groups N − 2 to 1 | derivatives × products of first-order quantities, never formed | shared manager calls taking the weights factored | none at second order | E1: `three_center_walk`, `jk_derivative_first_order` |
-| Group 0 | no derivative integral | the method's own term | the SCF's stage 4, `response_hessian`; `mp2_hessian_response` | E0, in `cubic_response` |
+| Group 0 | no derivative integral | the method's own term | the SCF's stage 4, `response_hessian`; `mp2_hessian_response`; `ccsd_hessian_response` and CCSD's quadratic term in `ccsd_hessian_amplitudes` | E0, in `cubic_response` |
 | Sum | the terms, the symmetrized form, the sum rule, the harmonic analysis, the files | shared, over a list of named terms | `Hessian<M>` | `Cubic<Scf>`, `Cubic<Casscf>` |
 
 **What a method implements:** the contract at zeroth order, on the bus;
