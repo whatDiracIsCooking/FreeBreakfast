@@ -1,0 +1,73 @@
+{"kind":"gamma","blocks":{
+"ia,ia":[
+"2 d[a,a2] d[i,i2]"],
+"ia,Sir0":[
+"2 d[a,r2] d[i,i2] gamma1[t2,u2]"],
+"ia,Sir1":[
+"-1 d[a,r2] d[i,i2] gamma1[t2,u2]"],
+"it,it":[
+"2 d[i,i2] d[t,t2]",
+"-1 d[i,i2] gamma1[t,t2]"],
+"it,Si":[
+"2 d[i,i2] d[t,t2] gamma1[u2,v2]",
+"-1 d[i,i2] d[t,u2] gamma1[t2,v2]",
+"-1 d[i,i2] gamma2[t,t2,v2,u2]"],
+"at,at":[
+"1 d[a,a2] gamma1[t,t2]"],
+"at,Sr":[
+"1 d[a,r2] gamma2[t,t2,u2,v2]"],
+"Sijrs,Sijrs":[
+"4 d[i,i2] d[j,j2] d[r,r2] d[s,s2]",
+"-2 d[i,i2] d[j,j2] d[r,s2] d[r2,s]",
+"-2 d[i,j2] d[i2,j] d[r,r2] d[s,s2]",
+"4 d[i,j2] d[i2,j] d[r,s2] d[r2,s]"],
+"Sijr,Sijr":[
+"4 d[i,i2] d[j,j2] d[r,r2] d[t,t2]",
+"-2 d[i,j2] d[i2,j] d[r,r2] d[t,t2]",
+"-2 d[i,i2] d[j,j2] d[r,r2] gamma1[t,t2]",
+"1 d[i,j2] d[i2,j] d[r,r2] gamma1[t,t2]"],
+"Srsi,Srsi":[
+"2 d[i,i2] d[r,r2] d[s,s2] gamma1[t,t2]",
+"-1 d[i,i2] d[r,s2] d[r2,s] gamma1[t,t2]"],
+"Srs,Srs":[
+"1 d[r,r2] d[s,s2] gamma2[t,t2,u,u2]",
+"1 d[r,s2] d[r2,s] gamma2[t,u2,u,t2]"],
+"Sij,Sij":[
+"4 d[i,i2] d[j,j2] d[t,t2] d[u,u2]",
+"-2 d[i,i2] d[j,j2] d[t,u2] d[t2,u]",
+"-2 d[i,j2] d[i2,j] d[t,t2] d[u,u2]",
+"4 d[i,j2] d[i2,j] d[t,u2] d[t2,u]",
+"-2 d[i,i2] d[j,j2] d[t,t2] gamma1[u,u2]",
+"1 d[i,i2] d[j,j2] d[t,u2] gamma1[t2,u]",
+"1 d[i,i2] d[j,j2] d[t2,u] gamma1[t,u2]",
+"-2 d[i,i2] d[j,j2] d[u,u2] gamma1[t,t2]",
+"1 d[i,j2] d[i2,j] d[t,t2] gamma1[u,u2]",
+"-2 d[i,j2] d[i2,j] d[t,u2] gamma1[t2,u]",
+"-2 d[i,j2] d[i2,j] d[t2,u] gamma1[t,u2]",
+"1 d[i,j2] d[i2,j] d[u,u2] gamma1[t,t2]",
+"1 d[i,i2] d[j,j2] gamma2[t,t2,u,u2]",
+"1 d[i,j2] d[i2,j] gamma2[t,u2,u,t2]"],
+"Sir0,Sir0":[
+"2 d[i,i2] d[r,r2] d[t,t2] gamma1[u,u2]",
+"2 d[i,i2] d[r,r2] gamma2[t,u,u2,t2]"],
+"Sir0,Sir1":[
+"-1 d[i,i2] d[r,r2] d[t,t2] gamma1[u,u2]",
+"-1 d[i,i2] d[r,r2] gamma2[t,u,u2,t2]"],
+"Sir1,Sir0":[
+"-1 d[i,i2] d[r,r2] d[t,t2] gamma1[u,u2]",
+"-1 d[i,i2] d[r,r2] gamma2[t,u,u2,t2]"],
+"Sir1,Sir1":[
+"2 d[i,i2] d[r,r2] d[t,t2] gamma1[u,u2]",
+"-1 d[i,i2] d[r,r2] gamma2[t,t2,u2,u]"],
+"Sr,Sr":[
+"1 d[r,r2] d[u,u2] gamma2[t,t2,v,v2]",
+"1 d[r,r2] gamma3[t,t2,u2,v2,v,u]"],
+"Si,Si":[
+"2 d[i,i2] d[t,t2] d[u,u2] gamma1[v,v2]",
+"-1 d[i,i2] d[t,u2] d[t2,u] gamma1[v,v2]",
+"2 d[i,i2] d[t,t2] gamma2[u,v,v2,u2]",
+"-1 d[i,i2] d[t,u2] gamma2[t2,v2,v,u]",
+"-1 d[i,i2] d[t2,u] gamma2[t,v,v2,u2]",
+"-1 d[i,i2] d[u,u2] gamma2[t,t2,v2,v]",
+"-1 d[i,i2] gamma3[t,t2,u,v,v2,u2]"]
+}}
