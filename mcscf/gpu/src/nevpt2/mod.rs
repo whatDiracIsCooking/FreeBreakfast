@@ -65,6 +65,10 @@
 //!   Hessian-vector product, SC's and PC's, the tangent of the QD reverse
 //!   pass's bars along directions of every pair's inputs, forward over it
 //!   at fixed multipliers, for the QD Hessian.
+//! - **SC-QD-NEVPT2's third order** ([`qd_second`]): the couplings' bars'
+//!   second tangent along a line of every pair's inputs, forward over
+//!   forward over the QD reverse pass, the finish's multipliers' second
+//!   tangent analytic, for a QD state's cubic.
 //! - **The QD Hessian's divisions** ([`divisions`]): two CASSCF roots and
 //!   the ensemble's edge under 1e-8 Eh refused, the QD gap, the smallest
 //!   inactive gap and the smallest denominator reported, on the host
@@ -138,6 +142,7 @@ pub mod pc_second;
 pub mod qd;
 pub mod qd_adjoint;
 pub mod qd_hvp;
+pub mod qd_second;
 pub mod sc;
 pub mod sc_adjoint;
 pub mod sc_hvp;
