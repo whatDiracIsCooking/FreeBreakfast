@@ -101,7 +101,7 @@ fn run_least(shared: &Shared, aux: &BasisSet, s: usize) -> (usize, usize) {
 /// fastest: the derivative J/K walks the aux atoms once a run.
 /// `casscf_hessian_response`'s scratch ([`cp_layout`]) walks L_xλ's runs
 /// ([`own`]), not these, so no `s` changes it.
-pub(super) fn atoms(shared: &Shared) -> usize {
+pub(crate) fn atoms(shared: &Shared) -> usize {
     let Some(aux) = shared.aux.as_ref() else {
         return 1;
     };
@@ -135,7 +135,7 @@ pub(super) fn atoms(shared: &Shared) -> usize {
 /// within `[eri] mem_per_gpu`, `sa_terms`' `3 own n_aux n_mo²`, the
 /// largest of it, a 32-bit extent; 1 when none is. One root has no L_xλ,
 /// and takes `most`.
-pub(super) fn own(shared: &Shared, most: usize) -> usize {
+pub(crate) fn own(shared: &Shared, most: usize) -> usize {
     let casscf = shared.options::<CasscfStep>();
     let (Ok((space, sets)), Ok((weights, dynamic))) = (space_of(shared), layout_weights(shared))
     else {

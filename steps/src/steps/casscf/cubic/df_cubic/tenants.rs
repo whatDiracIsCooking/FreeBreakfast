@@ -1,0 +1,149 @@
+//! The step's scratch on gpu0 and the host's first derivatives `k3`
+//! reads.
+
+use std::ops::Range;
+
+use fb_basis::BasisSet;
+use fb_ci::rdm;
+use fb_ci::strings::{StringSet, StringSpans};
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{Layout, Span};
+use fb_integrals_host::df_metric_hessian::metric_first_gather;
+use fb_integrals_host::one_electron_derivative::{
+    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
+};
+use fb_integrals_host::v_potential_en::PointCharge;
+use fb_mcscf::df_cubic::{K3AverageSpans, K3Spans};
+use fb_mcscf::df_hessian::FirstDerivatives;
+use fb_mcscf::orbital_pairs::Pairs;
+
+use super::super::Average;
+use crate::bus::Shared;
+use crate::steps::hessian_shell::HessianShellOutput;
+use crate::steps::selection::Space;
+
+/// The step's scratch on gpu0: [`K3Spans`]' first (at a state average's
+/// root [`K3AverageSpans`]' past them, carved before them),
+/// then the root's strings, γ, Γ and the RDMs' work on the device and γ's
+/// and Γ's host ends; at a state average's root also K on the device and
+/// z's share's host ends: the transition's γ and Γ, the average's,
+/// F\[I^(x)\] at the transition, at the average and along K, and z, its
+/// orbital and CI parts read back.
+pub(super) struct Tenants {
+    pub(super) k3: K3Spans,
+    pub(super) former: Option<K3AverageSpans>,
+    pub(super) strings: StringSpans,
+    pub(super) gamma: Span<f64>,
+    pub(super) gamma2: Span<f64>,
+    pub(super) rdm: Span<f64>,
+    pub(super) h_gamma: Span<f64>,
+    pub(super) h_gamma2: Span<f64>,
+    pub(super) kappa: Span<f64>,
+    pub(super) share: [Span<f64>; 7],
+    pub(super) z: [Span<f64>; 3],
+    pub(super) bytes: (usize, usize),
+}
+
+/// [`Tenants`] at the space and its strings, the walk a run of every atom:
+/// a narrower run holds no less, k = 3's every-coordinate S^x and W^z
+/// being its largest tenants.
+///
+/// # Errors
+/// [`K3Spans::new`]'s or [`K3Spans::averaged`]'s, [`K3AverageSpans::new`]'s
+/// and [`Pairs::new`]'s.
+pub(super) fn tenants(
+    shared: &Shared,
+    (space, sets): (&Space, &(StringSet, StringSet)),
+    average: Option<&Average>,
+) -> Result<Tenants> {
+    let dims = &shared.dims;
+    let (n, nc, a) = (dims.n_ao, space.n_core, space.n_act);
+    let dim = sets.0.count() * sets.1.count();
+    let at = (&dims.eri, dims.n_atom);
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let (k3, former) = match average {
+        None => {
+            let k3 = K3Spans::new(at, (n, nc, a), sets, dims.n_atom)?;
+            let _: Span<u8> = device.span(k3.bytes().0);
+            let _: Span<u8> = pinned.span(k3.bytes().1);
+            (k3, None)
+        }
+        // z's share's body past k3's, both carved from the one lease.
+        Some(s) => {
+            let layouts = (&mut device, &mut pinned);
+            let k3 = K3Spans::averaged(layouts, at, (n, nc, a), sets, dims.n_atom)?;
+            let layouts = (&mut device, &mut pinned);
+            let former =
+                K3AverageSpans::new(layouts, at, (n, nc, a), sets, &s.weights, dims.n_atom)?;
+            (k3, Some(former))
+        }
+    };
+    let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
+    // z's share, past one root alone.
+    let (k, r) = average.map_or((0, 1), |s| (1, s.weights.len()));
+    let (m, n3) = (n, 3 * dims.n_atom);
+    let count = Pairs::new(m, nc, a)?.count();
+    let size = count + dim * r + r * (r - 1) / 2;
+    let stack = k * n3 * m * m;
+    let mut t = Tenants {
+        k3,
+        former,
+        strings,
+        gamma: device.span(a * a),
+        gamma2: device.span(a.pow(4)),
+        rdm: device.span(rdm::scratch_len(a, dim)),
+        h_gamma: pinned.span(a * a),
+        h_gamma2: pinned.span(a.pow(4)),
+        kappa: device.span(k * m * m),
+        share: [
+            k * a * a,
+            k * a.pow(4),
+            k * a * a,
+            k * a.pow(4),
+            stack,
+            stack,
+            stack,
+        ]
+        .map(|l| pinned.span(l)),
+        z: [k * size, k * count, k * dim * r].map(|l| pinned.span(l)),
+        bytes: (0, 0),
+    };
+    t.bytes = (device.bytes(), pinned.bytes());
+    Ok(t)
+}
+
+/// The host's first derivatives from `hessian_shell`'s store, or built
+/// past its host cap (`charges` given), as [`k3`](fb_mcscf::df_cubic::k3) reads them.
+pub(super) struct FromStore<'a> {
+    pub(super) shared: &'a Shared,
+    pub(super) aux: &'a BasisSet,
+    pub(super) store: &'a HessianShellOutput,
+    pub(super) charges: Option<Vec<PointCharge>>,
+}
+
+impl FirstDerivatives for FromStore<'_> {
+    fn metric_and_overlap(&self, m1: &mut [f64], s_x: &mut [f64]) {
+        let atoms = 0..self.shared.dims.n_atom;
+        metric_first_gather(self.aux, self.store.metric_first(), m1);
+        match self.charges {
+            Some(_) => overlap_derivative_into(&self.shared.basis, atoms, s_x),
+            None => (self.store.layout()).gather_invariant(self.store.overlap_first(), atoms, s_x),
+        }
+    }
+
+    fn core(&self, atoms: &Range<usize>, hx: &mut [f64], vx: &mut [f64]) {
+        let basis = &self.shared.basis;
+        match &self.charges {
+            Some(charges) => {
+                kinetic_derivative_into(basis, atoms.clone(), hx);
+                potential_en_derivative_into(basis, charges, atoms.clone(), vx);
+            }
+            None => {
+                let layout = self.store.layout();
+                layout.gather_invariant(self.store.kinetic_first(), atoms.clone(), hx);
+                layout.gather_potential_en(self.store.potential_first(), atoms.clone(), vx);
+            }
+        }
+        hx.iter_mut().zip(vx.iter()).for_each(|(t, v)| *t += v);
+    }
+}

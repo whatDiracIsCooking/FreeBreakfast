@@ -1,0 +1,312 @@
+//! `Cubic<Casscf>` at a state average's root whose weights all differ
+//! (tier 4, `docs/casscf_cubic.md`, "A state average's root", "The
+//! residuals", "The bars"), planned by the registry: `casscf_response`'s
+//! z, then `df_cubic` at the relaxed density and `casscf_cubic_response`'s
+//! z^x and groups.
+//!
+//! - **The record and the round trip**, at the gate: LiH at 3.2 bohr in
+//!   STO-3G / def2-universal-JKFIT (cc-pVDZ-JKFIT carries no Li), SA-2
+//!   CAS(2,2) over a core of one at (0.7, 0.3), root 1, the smallest
+//!   average whose core pairs rotate, `[casscf] response_tolerance` set
+//!   looser than the cubic's 1e-10 ceiling, at 1e-8: the planner keeps it,
+//!   every z^x column's unreduced residual is under it, and `cubic.json`
+//!   records the CP columns' and z^x's largest as `response_residual`
+//!   beside S at it, `3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|`, ‖A⁻¹‖ = 20,
+//!   with the root and the weights. A second run loads every step past
+//!   the SCF from the first's files (`docs/step_files.md`, "The
+//!   round-trip tests"), and its tensor is the writer's bitwise.
+//! - **Check (a) at the harness**, slow: `casscf_cubic.json`'s
+//!   `h2o_631g_sa2_unequal`, 6-31G / cc-pVDZ-JKFIT CAS(4,4), root 1 at
+//!   (0.7, 0.3), the CASSCF started from the fixture's orbitals and CI:
+//!   the total against the harness's `cubic` within twice its error bar,
+//!   the fit's rounding `ε κ(M) max|e|` (κ(M) = 2e6) and the convergence
+//!   term, the harness's `residual_term` plus this run's S at the
+//!   harness's ‖A⁻¹‖ and the root's Hessian.
+//!
+//! The harness's case is the nightly's (`docs/testing.md`, "Slow cases"):
+//! k = 2 at a nonzero z holds eight active-space builds and Fock walks a
+//! coordinate, about 20 s of the harness's water; the gate's case is its
+//! fast representative. `casscf_sa_cubic_directional_device.rs` holds the
+//! total against the directional reference.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own configs, runs and host sums, outside any step's body"
+)]
+
+use crate::common;
+
+use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
+
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::{Bus, Read};
+use fb_steps::{
+    Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config, Cubic,
+    CubicOutput, Hessian, Run, run,
+};
+
+/// The JKFIT set's metric conditioning, which a fitted term's rounding carries.
+const KAPPA: f64 = 2e6;
+/// "The residuals"' worked ‖A⁻¹‖.
+const A_INVERSE_NORM: f64 = 20.0;
+/// The gate case's `[casscf] response_tolerance`, looser than the ceiling.
+const LOOSE: f64 = 1e-8;
+/// The tables past the SCF that the gate case's first run writes and its
+/// second loads.
+const TABLES: [&str; 7] = [
+    "casscf",
+    "casscf_response",
+    "df_hessian",
+    "casscf_hessian_response",
+    "hessian",
+    "df_cubic",
+    "casscf_cubic_response",
+];
+
+fn mcscf_data(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data")
+        .join(file)
+}
+
+fn json(file: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(mcscf_data(file)).unwrap()).unwrap()
+}
+
+fn read(file: &str) -> Vec<f64> {
+    fb_io::npy::read_npy(&mcscf_data(file)).unwrap().data
+}
+
+fn largest(a: &[f64]) -> f64 {
+    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
+}
+
+fn cubic(run: &Run) -> Read<'_, CubicOutput> {
+    run.plan.output(Cubic::<Casscf>(PhantomData))
+}
+
+/// The run's τ, the CP columns' and z^x's largest unreduced residual, and
+/// S at it ("The residuals").
+fn residuals(run: &Run) -> (f64, f64) {
+    let cp = largest(run.plan.output(CasscfHessianResponseStep).residuals());
+    let response = run.plan.output(CasscfCubicResponseStep);
+    let tau = cp.max(largest(response.zx_residuals()));
+    let g = run.plan.output(CasscfStep).gradient_norm();
+    let h = largest(run.plan.output(Hessian::<Casscf>(PhantomData)).total());
+    let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * h;
+    (tau, s)
+}
+
+/// The gate case's config writing into `output`, or with `load` reading
+/// every step past the SCF from it.
+// FULL CHAIN: the SCF's guess, the case's small system: the record and
+// the round trip are the steps' own, with no reference to start from.
+fn gate_config(output: &Path, load: bool) -> Config {
+    // In bohr.
+    let reference = serde_json::json!({
+        "name": "lih_sto3g",
+        "atoms": [
+            {"symbol": "Li", "coord": [0.0, 0.0, 0.0]},
+            {"symbol": "H", "coord": [0.0, 0.0, 3.2]},
+        ],
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "sto-3g",
+        "aux_basis": "def2-universal-jkfit",
+    });
+    let mut config = common::reference_config(&reference, "casscf_sa_cubic_");
+    let files = if load {
+        "load = true\n"
+    } else {
+        "write = true\n"
+    };
+    let casscf = format!(
+        "ncas = 2\nnelecas = 2\nnroots = 2\nweights = [0.7, 0.3]\nconv_tol = 1e-12\n\
+         conv_tol_grad = 1e-9\nresponse_tolerance = {LOOSE:e}\n{files}"
+    );
+    config.set_table("casscf", &casscf).unwrap();
+    config
+        .set_table(
+            "scf",
+            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+        )
+        .unwrap();
+    for table in &TABLES[1..] {
+        // A `[hessian]` table is at the cubic's root.
+        let root = if *table == "hessian" {
+            "root = 1\n"
+        } else {
+            ""
+        };
+        config.set_table(table, &format!("{files}{root}")).unwrap();
+    }
+    config.set_table("cubic", "root = 1\n").unwrap();
+    config.input = load.then(|| output.to_path_buf());
+    config.output = (!load).then(|| output.to_path_buf());
+    config
+}
+
+/// The record and the round trip (the module's first item).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_trips() {
+    let _card = common::hold_the_card();
+    let output = common::fresh_output("casscf_sa_cubic_ran");
+    let started = std::time::Instant::now();
+    let first = run(gate_config(&output, false), Backing::Real).unwrap();
+    println!("the chain in {:.2} s", started.elapsed().as_secs_f64());
+    let shared = first.plan.bus().shared();
+    let tolerance = shared.config.options::<CasscfStep>().response_tolerance;
+    assert_eq!(tolerance, LOOSE, "a set tolerance is kept past the ceiling");
+    let n3 = 3 * shared.dims.n_atom;
+    let zx = first.plan.output(CasscfCubicResponseStep);
+    let zx_residuals = zx.zx_residuals().to_vec();
+    drop(zx);
+    assert_eq!(zx_residuals.len(), n3, "a z^x column a coordinate");
+    assert!(
+        zx_residuals.iter().all(|r| *r <= LOOSE),
+        "every z^x column under the set tolerance: {zx_residuals:?}"
+    );
+    let (tau, s) = residuals(&first);
+    let text = std::fs::read_to_string(output.join("cubic.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    println!("cubic.json: τ {tau:.2e}, S {s:.2e}; {text}");
+    assert_eq!(record["root"], 1, "{text}");
+    assert_eq!(record["weights"], serde_json::json!([0.7, 0.3]), "{text}");
+    let number = |key: &str| {
+        record[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    assert_eq!(
+        number("response_residual"),
+        tau,
+        "the record's τ is the run's"
+    );
+    assert!(tau <= LOOSE, "τ {tau:e} under the set tolerance");
+    assert!(
+        (number("residual_estimate") - s).abs() <= 1e-12 * s,
+        "S at the run's τ, ‖g‖, ‖z‖ and max|H|"
+    );
+    let total = cubic(&first).total().to_vec();
+    drop(first);
+
+    let second = run(gate_config(&output, true), Backing::Real).unwrap();
+    let loaded = cubic(&second);
+    let bitwise = (loaded.total().iter().zip(&total)).all(|(a, b)| a.to_bits() == b.to_bits());
+    assert!(
+        loaded.total().len() == total.len() && bitwise,
+        "the loaded tensor is the writer's"
+    );
+}
+
+/// Check (a) at the harness (the module's second item).
+// FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+// fixture's orbitals and CI, the start the harness's point took.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_averaged_cubic_is_the_harnesss() {
+    if common::fast_tests() {
+        return;
+    }
+    const CASE: &str = "h2o_631g_sa2_unequal";
+    let _card = common::hold_the_card();
+    let (hessian, harness) = (json("casscf_hessian.json"), json("casscf_cubic.json"));
+    let named = |file: &serde_json::Value| {
+        (file["cases"].as_array().unwrap().iter())
+            .find(|c| c["name"] == CASE)
+            .expect("the case")
+            .clone()
+    };
+    let (case, harness) = (named(&hessian), named(&harness));
+    assert_eq!(harness["root"], 1);
+    let reference = serde_json::json!({
+        "name": CASE,
+        "atoms": case["atoms"],
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": "6-31g",
+        "aux_basis": "cc-pvdz-jkfit",
+    });
+    let mut config = common::reference_config(&reference, "casscf_sa_cubic_");
+    let array = |key: &str| {
+        let file = case["arrays"][key].as_str().unwrap();
+        fb_io::npy::read_npy(&mcscf_data(file)).unwrap()
+    };
+    let (c, ci) = (array("c"), array("ci"));
+    let n = c.shape[0];
+    // The tree keeps the BSE document's shells, PySCF sorts each atom's by
+    // l: 6-31G O is 1s 2s 2p 3s 3p here, 1s 2s 3s 2p 3p there.
+    let tree = [0, 1, 3, 4, 5, 2, 6, 7, 8, 9, 10, 11, 12];
+    assert_eq!(n, tree.len(), "6-31G water's AOs");
+    let mut start = vec![0.0; n * n];
+    for (to, &from) in tree.iter().enumerate() {
+        for k in 0..n {
+            start[to + n * k] = c.data[from + n * k];
+        }
+    }
+    let input = Path::new(env!("CARGO_TARGET_TMPDIR")).join("casscf_sa_cubic_start");
+    std::fs::create_dir_all(&input).unwrap();
+    fb_io::npy::write_npy(&input.join("casscf_orbitals.npy"), &[n, n], &start).unwrap();
+    fb_io::npy::write_npy(&input.join("casscf_ci.npy"), &ci.shape, &ci.data).unwrap();
+    config.input = Some(input);
+    config.output = None;
+    config
+        .set_table(
+            "casscf",
+            "ncas = 4\nnelecas = 4\nnroots = 2\nweights = [0.7, 0.3]\nstart = \"input\"\n\
+             conv_tol = 1e-12\nconv_tol_grad = 1e-9\n",
+        )
+        .unwrap();
+    config
+        .set_table(
+            "scf",
+            "energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n",
+        )
+        .unwrap();
+    config
+        .set_table("cubic", "root = 1\nwrite = false\n")
+        .unwrap();
+    let started = std::time::Instant::now();
+    let ran = run(config, Backing::Real).unwrap();
+    println!(
+        "{CASE}: the chain in {:.2} s",
+        started.elapsed().as_secs_f64()
+    );
+    let n3 = 3 * ran.plan.bus().shared().dims.n_atom;
+    let number = |key: &str| harness[key].as_f64().expect("a number");
+    let (tau, _) = residuals(&ran);
+    let g = ran.plan.output(CasscfStep).gradient_norm();
+    let z = ran.plan.output(CasscfCubicResponseStep).z_norm();
+    let h_max = largest(&read(
+        case["roots"][1]["arrays"]["hessian"].as_str().unwrap(),
+    ));
+    let term = number("residual_term");
+    let s = 3.0 * (tau + g) * number("a_inv_norm") * (2.0 + z) * h_max;
+    let entry = &harness["arrays"]["cubic"];
+    let want = read(entry["file"].as_str().unwrap());
+    let error_bar = entry["error_bar"].as_f64().unwrap();
+    let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * largest(&want) + term + s;
+    let out = cubic(&ran);
+    let total = out.total();
+    let mut gap = 0.0_f64;
+    for x in 0..n3 {
+        for y in 0..n3 {
+            for z in 0..n3 {
+                let got = total[(x * n3 + y) * n3 + z];
+                gap = gap.max((got - want[x + n3 * (y + n3 * z)]).abs());
+            }
+        }
+    }
+    println!(
+        "{CASE} cubic: {gap:.2e} of max {:.3e} (bar {bar:.2e}: error bar {error_bar:.1e}, \
+         residual term {term:.1e}, S {s:.1e} at τ {tau:.1e})",
+        largest(&want)
+    );
+    assert!(
+        largest(&want) > 0.0 && gap <= bar,
+        "check (a): off by {gap:e} (bar {bar:e})"
+    );
+}

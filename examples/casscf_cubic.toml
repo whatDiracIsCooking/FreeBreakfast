@@ -17,7 +17,7 @@ name = "6-31g"
 [eri]                  # required: the cubic reads the SCF's fitted ERI, with no aux set of its own
 aux_basis = "cc-pvdz-jkfit"
 
-[casscf]               # the run's method, one root: a state average's cubic is refused until it is built
+[casscf]               # the run's method, one root: casscf_sa_cubic.toml is a state average's
 ncas = 4
 nelecas = 4
 active = [2, 3, 5, 6]

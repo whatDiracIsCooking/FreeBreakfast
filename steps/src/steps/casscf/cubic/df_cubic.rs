@@ -4,36 +4,36 @@
 //! GPU under the manager's lock. The body is [`fb_mcscf::df_cubic::k3`],
 //! over `DfHessian<Casscf>`'s store, its partner, W_PQ, D, W and F^\[x\],
 //! and `hessian_shell`'s first derivatives; this step forms the root's γ
-//! and Γ on gpu0 for it and is its wrapper.
+//! and Γ on gpu0 for it and is its wrapper. At a state average's root
+//! whose weights all differ it is [`fb_mcscf::df_cubic::k3_averaged`] at
+//! the relaxed density `𝔡_I + 𝔡_z`, z's share formed from
+//! `casscf_response`'s z by [`fb_mcscf::df_cubic::k3_average`].
 //!
 //! **Its file**, off by default under `[df_cubic]`:
 //! `casscf_df_cubic_e3.npy`, the group, `(3 n_atom)³` in C order as held
 //! (`docs/step_files.md`, "Files").
 
 use std::marker::PhantomData;
-use std::ops::Range;
 
-use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
-use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, Span};
-use fb_core_gpu::device::part;
+use fb_core_gpu::budget::{Budget, Kind, Lease};
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::EriManager;
-use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_integrals_host::one_electron_derivative::{
-    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
+use fb_integrals_host::v_potential_en::point_charges;
+use fb_mcscf::df_cubic::{
+    K3Average, K3AverageInputs, K3AverageInto, K3Inputs, k3, k3_average, k3_averaged, k3_least,
 };
-use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
-use fb_mcscf::df_cubic::{K3Inputs, K3Spans, k3, k3_least};
-use fb_mcscf::df_hessian::FirstDerivatives;
+use fb_mcscf::orbital_pairs::Pairs;
 
+use super::{average, no_z};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::cubes::cube_files;
@@ -41,92 +41,15 @@ use crate::steps::densities::{Casscf, Method};
 use crate::steps::df_cubic::{DfCubic, DfCubicOutput};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::df::DfHessian;
-use crate::steps::hessian_shell::{HessianShellOutput, HessianShellStep, holds_first_derivatives};
+use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
-use crate::steps::selection::Space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
+
+mod tenants;
+use tenants::{FromStore, tenants};
 
 /// The step's file (the module doc's "Its file").
 const FILE: &str = "casscf_df_cubic_e3.npy";
-
-/// The step's scratch on gpu0: [`K3Spans`]' first, then the root's
-/// strings, γ, Γ and the RDMs' work on the device and γ's and Γ's host
-/// ends.
-struct Tenants {
-    k3: K3Spans,
-    strings: StringSpans,
-    gamma: Span<f64>,
-    gamma2: Span<f64>,
-    rdm: Span<f64>,
-    h_gamma: Span<f64>,
-    h_gamma2: Span<f64>,
-    bytes: (usize, usize),
-}
-
-/// [`Tenants`] at the space and its strings, the walk a run of every atom:
-/// a narrower run holds no less, k = 3's every-coordinate S^x and W^z
-/// being its largest tenants.
-///
-/// # Errors
-/// [`K3Spans::new`]'s.
-fn tenants(shared: &Shared, space: &Space, sets: &(StringSet, StringSet)) -> Result<Tenants> {
-    let dims = &shared.dims;
-    let (n, nc, a) = (dims.n_ao, space.n_core, space.n_act);
-    let dim = sets.0.count() * sets.1.count();
-    let k3 = K3Spans::new((&dims.eri, dims.n_atom), (n, nc, a), sets, dims.n_atom)?;
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let _: Span<u8> = device.span(k3.bytes().0);
-    let _: Span<u8> = pinned.span(k3.bytes().1);
-    let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
-    let mut t = Tenants {
-        k3,
-        strings,
-        gamma: device.span(a * a),
-        gamma2: device.span(a.pow(4)),
-        rdm: device.span(rdm::scratch_len(a, dim)),
-        h_gamma: pinned.span(a * a),
-        h_gamma2: pinned.span(a.pow(4)),
-        bytes: (0, 0),
-    };
-    t.bytes = (device.bytes(), pinned.bytes());
-    Ok(t)
-}
-
-/// The host's first derivatives from `hessian_shell`'s store, or built
-/// past its host cap (`charges` given), as [`k3`] reads them.
-struct FromStore<'a> {
-    shared: &'a Shared,
-    aux: &'a BasisSet,
-    store: &'a HessianShellOutput,
-    charges: Option<Vec<PointCharge>>,
-}
-
-impl FirstDerivatives for FromStore<'_> {
-    fn metric_and_overlap(&self, m1: &mut [f64], s_x: &mut [f64]) {
-        let atoms = 0..self.shared.dims.n_atom;
-        metric_first_gather(self.aux, self.store.metric_first(), m1);
-        match self.charges {
-            Some(_) => overlap_derivative_into(&self.shared.basis, atoms, s_x),
-            None => (self.store.layout()).gather_invariant(self.store.overlap_first(), atoms, s_x),
-        }
-    }
-
-    fn core(&self, atoms: &Range<usize>, hx: &mut [f64], vx: &mut [f64]) {
-        let basis = &self.shared.basis;
-        match &self.charges {
-            Some(charges) => {
-                kinetic_derivative_into(basis, atoms.clone(), hx);
-                potential_en_derivative_into(basis, charges, atoms.clone(), vx);
-            }
-            None => {
-                let layout = self.store.layout();
-                layout.gather_invariant(self.store.kinetic_first(), atoms.clone(), hx);
-                layout.gather_potential_en(self.store.potential_first(), atoms.clone(), vx);
-            }
-        }
-        hx.iter_mut().zip(vx.iter()).for_each(|(t, v)| *t += v);
-    }
-}
 
 impl Step<MainBus> for DfCubic<Casscf> {
     const NAME: &'static str = "df_cubic";
@@ -138,6 +61,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
         CasscfStep,
         HessianShellStep,
         DfHessian<Casscf>,
+        Option<CasscfResponseStep>,
     );
     type Request = ();
 
@@ -161,13 +85,13 @@ impl Step<MainBus> for DfCubic<Casscf> {
     }
 
     /// The group on the heap, `(3 n_atom)³` doubles; its scratch on gpu0
-    /// ([`K3Spans`]' and the root's RDMs past it), the passes' resident
-    /// scratch on every other GPU ([`K3Spans::others`]), and the file's
+    /// ([`K3Spans`](fb_mcscf::df_cubic::K3Spans)' and the root's RDMs past it), the passes' resident
+    /// scratch on every other GPU ([`K3Spans::others`](fb_mcscf::df_cubic::K3Spans::others)), and the file's
     /// staging; the manager's lock and every GPU's.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, first; for a
-    /// multiplicity above 1, for a `[casscf]` of more than one root, and
+    /// multiplicity above 1, for dynamic weights or two weights alike, and
     /// for a basis past the cubic or the derivative kernels
     /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]).
     /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
@@ -183,17 +107,11 @@ impl Step<MainBus> for DfCubic<Casscf> {
                 dims.n_beta
             )));
         }
-        let roots = shared.options::<CasscfStep>().nroots;
-        if roots > 1 {
-            return Err(Error::unsupported(format!(
-                "the {} step takes one root's cubic, not [casscf] nroots = {roots}'s",
-                Self::NAME
-            )));
-        }
+        let average = average(shared, Self::NAME)?;
         EriManager::cubic_reach(&dims.eri)?;
         EriManager::derivatives_reach(&dims.eri)?;
         let (space, sets) = space_of(shared)?;
-        let t = tenants(shared, &space, &sets)?;
+        let t = tenants(shared, (&space, &sets), average.as_ref())?;
         budget.scratch(GPU0, Kind::Device, t.bytes.0);
         budget.scratch(GPU0, Kind::Pinned, t.bytes.1);
         let (device, pinned) = t.k3.others();
@@ -217,7 +135,10 @@ impl Step<MainBus> for DfCubic<Casscf> {
     /// ([`rdm12`](fb_ci::rdm::rdm12)), read to the host; then [`k3`] over
     /// `DfHessian<Casscf>`'s products and `hessian_shell`'s M¹, S^x and
     /// h^x (built here past its host cap), into the group. Its scopes
-    /// `rdms` and `k3`.
+    /// `rdms` and `k3`. At a state average's root, z's share by
+    /// [`k3_average`] from `casscf_response`'s z (its scope `z's share`),
+    /// then [`k3_averaged`] at root I's γ and Γ, the Hessian's F\[I^(x)\]
+    /// root I's.
     ///
     /// # Errors
     /// An enqueue's, a launch's or a read's failure, and [`k3`]'s.
@@ -232,7 +153,8 @@ impl Step<MainBus> for DfCubic<Casscf> {
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let (space, sets) = space_of(shared)?;
-        let t = tenants(shared, &space, &sets)?;
+        let average = average(shared, Self::NAME)?;
+        let t = tenants(shared, (&space, &sets), average.as_ref())?;
         let (n, q) = (dims.n_ao, dims.eri.n_aux);
         let (m, n3) = (n, 3 * dims.n_atom);
         let dim = sets.0.count() * sets.1.count();
@@ -245,6 +167,102 @@ impl Step<MainBus> for DfCubic<Casscf> {
         let rdms = scope!(info, "rdms");
         let strings = (t.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
         let on = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
+        let first = FromStore {
+            shared,
+            aux,
+            store: &store,
+            charges: (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule)),
+        };
+        let (h_c, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
+        if let (Some(s), Some(former)) = (&average, t.former) {
+            drop(rdms);
+            let share = scope!(info, "z's share");
+            let z = view.read_optional(CasscfResponseStep);
+            let z = z.as_deref().ok_or_else(|| no_z(Self::NAME))?;
+            let r = s.weights.len();
+            let count = Pairs::new(m, space.n_core, space.n_act)?.count();
+            let (z_o, z_c) = z.z();
+            let [mut column, h_o, h_ci] = t.z.map(|span| scratch.pinned(GPU0, span));
+            let stream = held.gpu(GPU0).stream();
+            let read = (stream.download(h_o, &part(z_o, 0, count))?)
+                .join(stream.download(h_ci, &part(z_c, 0, dim * r))?)?;
+            let (h_o, h_ci) = turn_read!(read)?;
+            let (orbital, rest) = column.split_at_mut(count);
+            let (ci, theta) = rest.split_at_mut(dim * r);
+            orbital.copy_from_slice(&h_o);
+            ci.copy_from_slice(&h_ci);
+            theta.copy_from_slice(&z.theta()[..theta.len()]);
+            let [mut gamma, mut gamma2] =
+                [t.h_gamma, t.h_gamma2].map(|sp| scratch.pinned(GPU0, sp));
+            let [
+                mut g_t,
+                mut g2_t,
+                mut g_avg,
+                mut g2_avg,
+                mut f_t,
+                mut f_avg,
+                mut f_along,
+            ] = t.share.map(|span| scratch.pinned(GPU0, span));
+            let mut kappa = scratch.device(GPU0, t.kappa);
+            let input = K3AverageInputs {
+                basis: (&shared.basis, aux),
+                h_c: (h_c, c),
+                e_nuc: shared.e_nuc,
+                sets: on,
+                roots: part(casscf.vectors(), 0, dim * r),
+                weights: &s.weights,
+                root: s.root,
+                z: &column,
+            };
+            let into = K3AverageInto {
+                root: (&mut gamma, &mut gamma2),
+                transition: (&mut g_t, &mut g2_t),
+                fock_x_transition: &mut f_t,
+                average: (&mut g_avg, &mut g2_avg),
+                fock_x: (&mut f_avg, &mut f_along),
+                kappa: part_mut(&mut kappa, 0, m * m),
+            };
+            let pool = shared.host_pool();
+            k3_average(
+                manager,
+                &dims.eri,
+                held,
+                (former, scratch),
+                (pool, &first),
+                &input,
+                into,
+            )?;
+            drop(share);
+            let _k3 = scope!(info, "k3");
+            let input = K3Inputs {
+                basis: (&shared.basis, aux),
+                molecule: &shared.molecule,
+                h_c: (h_c, c),
+                metric: part(&metric.gpus()[GPU0], 0, q * q),
+                rdms: (&gamma, &gamma2, 1.0),
+                store: (&[], &[]),
+                w_pq: &[],
+                densities: &[],
+                fock_x: &hessian.fock()[..n3 * m * m],
+            };
+            let relaxed = K3Average {
+                transition: (&g_t, &g2_t),
+                fock_x_transition: &f_t,
+                rdms: (&g_avg, &g2_avg),
+                kappa: part(&kappa, 0, m * m),
+                fock_x: (&f_avg, &f_along),
+            };
+            return k3_averaged(
+                manager,
+                &dims.eri,
+                held,
+                (t.k3, scratch),
+                (pool, &first),
+                &input,
+                &relaxed,
+                &mut out.k3,
+            );
+        }
         let (mut gamma, mut gamma2) = (
             scratch.device(GPU0, t.gamma),
             scratch.device(GPU0, t.gamma2),
@@ -267,16 +285,10 @@ impl Step<MainBus> for DfCubic<Casscf> {
         drop(rdms);
 
         let _k3 = scope!(info, "k3");
-        let first = FromStore {
-            shared,
-            aux,
-            store: &store,
-            charges: (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule)),
-        };
         let input = K3Inputs {
             basis: (&shared.basis, aux),
             molecule: &shared.molecule,
-            h_c: (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m)),
+            h_c: (h_c, c),
             metric: part(&metric.gpus()[GPU0], 0, q * q),
             rdms: (&h_gamma, &h_gamma2, 1.0),
             store: (&hessian.store, &hessian.partner),
