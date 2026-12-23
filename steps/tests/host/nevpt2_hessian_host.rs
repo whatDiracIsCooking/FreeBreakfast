@@ -312,14 +312,18 @@ fn the_chain_plans_its_sum_at_fixed_weights() {
         }
         assert!(!steps.contains(&"nevpt2"), "{steps:?}");
     }
-    let config = text_of("h2o.xyz", "cc-pvdz", "[ccsd]\n[hessian]\n");
+    let config = text_of(
+        "h2o.xyz",
+        "cc-pvdz",
+        "[casci]\nncas = 4\nnelecas = 4\n[hessian]\n",
+    );
     let Err(error) = dry_in(&common::geometry(""), &config) else {
-        panic!("[ccsd] has no Hessian");
+        panic!("[casci] has no Hessian");
     };
     assert!(
-        error
-            .message
-            .contains("[hessian]: ccsd has no Hessian (implemented by: scf, mp2, casscf, nevpt2)"),
+        error.message.contains(
+            "[hessian]: casci has no Hessian (implemented by: scf, mp2, ccsd, casscf, nevpt2)"
+        ),
         "{error}"
     );
 }

@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 59] = [
+const EXAMPLES: [&str; 60] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -62,6 +62,7 @@ const EXAMPLES: [&str; 59] = [
     "mp2_hessian.toml",
     "ccsd.toml",
     "ccsd_gradient.toml",
+    "ccsd_hessian.toml",
     "eom_ccsd.toml",
     "eom_ccsd_properties.toml",
     "resources.toml",
@@ -927,6 +928,78 @@ fn ccsd_gradient_example() {
         lambda < 1e-9 && response < 1e-9 && json["residual"].is_number(),
         "{text}"
     );
+}
+
+/// The DF-CCSD Hessian's example writes the gradient's files and both its
+/// own: `hessian.npy`, water's nine coordinates square, symmetric bitwise,
+/// and `hessian.json`, its three parts by name summing to the file within
+/// half its `asymmetry` (plus 1e-12 of the sum's reassociation), its
+/// `sum_rule` under 1e-8 (`docs/ccsd_hessian.md`, "The bars"), the CPHF's
+/// residual under the chain's request of 1e-10, Λ's and the first-order
+/// amplitudes' last updates under their 1e-9, the Z-vector's residual
+/// under its 1e-10, and three frequencies ascending.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `ccsd_hessian_device.rs`' `ccsd_hessian_matches_the_richardson_references`
+/// is its representative, and [`rhf_example`] the gate's run of an
+/// example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ccsd_hessian_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_ccsd_hessian", "ccsd_hessian.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    for file in ["gradient.npy", "gradient.json", "ccsd.json"] {
+        assert!(dir.join(file).exists(), "{file} is written");
+    }
+    let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
+    assert_eq!(h.shape, [9, 9], "water's coordinates square");
+    let at = |r: usize, c: usize| h.data[r + 9 * c];
+    for r in 0..9 {
+        for c in 0..9 {
+            assert_eq!(at(r, c).to_bits(), at(c, r).to_bits(), "({r}, {c})");
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("hessian.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("hessian.json parses");
+    println!("hessian.json: {text}");
+    let terms = json["terms"].as_object().expect("terms = true writes them");
+    let names: BTreeSet<&str> = terms.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        BTreeSet::from(["amplitudes", "explicit", "response"]),
+        "{text}"
+    );
+    let mut summed = [0.0; 81];
+    for term in terms.values() {
+        for (r, row) in term.as_array().unwrap().iter().enumerate() {
+            for (c, v) in row.as_array().unwrap().iter().enumerate() {
+                summed[9 * r + c] += v.as_f64().unwrap();
+            }
+        }
+    }
+    let asymmetry = json["asymmetry"].as_f64().unwrap();
+    let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
+    assert!(worst <= 0.5 * asymmetry + 1e-12, "{worst:e}");
+    assert!(json["sum_rule"].as_f64().unwrap() < 1e-8, "{text}");
+    let number = |key: &str| json[key].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        json["cphf"]["residual"].as_f64().unwrap() <= 1e-10
+            && number("lambda_update") < 1e-9
+            && number("response_residual") <= 1e-10
+            && number("first_order_update") < 1e-9,
+        "{text}"
+    );
+    let frequencies: Vec<f64> = json["frequencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_f64().unwrap())
+        .collect();
+    assert_eq!(frequencies.len(), 3, "{text}");
+    assert!(frequencies.windows(2).all(|w| w[0] <= w[1]), "{text}");
 }
 
 /// The CASCI example: its SCF energy at the DF-RHF's bar, `casci.json`'s
@@ -3609,18 +3682,8 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: `[ccsd_hessian_amplitudes]`' and
-/// `[ccsd_hessian_response]`', planned by no config until `[ccsd]` with
-/// `[hessian]` lands, its example with it.
-// The issue that lands them: #4915.
-const EXAMPLE_TO_COME: [&str; 6] = [
-    "ccsd_hessian_amplitudes.tolerance",
-    "ccsd_hessian_amplitudes.max_iterations",
-    "ccsd_hessian_amplitudes.load",
-    "ccsd_hessian_amplitudes.write",
-    "ccsd_hessian_response.load",
-    "ccsd_hessian_response.write",
-];
+/// does, when its entry is dropped: none today.
+const EXAMPLE_TO_COME: [&str; 0] = [];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

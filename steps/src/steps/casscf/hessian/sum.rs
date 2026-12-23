@@ -163,6 +163,7 @@ impl Step<MainBus> for Hessian<Casscf> {
             passes: 0,
             residual: 0.0,
             z_vector: None,
+            ccsd: None,
             casscf: Some(CasscfHessianRecord {
                 root: root(&shared.config),
                 weights: budget.heap(roots),

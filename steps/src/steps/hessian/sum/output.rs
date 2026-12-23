@@ -36,6 +36,11 @@ pub struct HessianOutput {
     pub(crate) residual: f64,
     /// MP2's Z-vector's sweeps and true residual; none under the SCF.
     pub(crate) z_vector: Option<(usize, f64)>,
+    /// CCSD's solves: Λ's last update's largest element, `ccsd_response`'s
+    /// true residual and the first-order amplitudes' largest last update,
+    /// `hessian.json`'s `lambda_update`, `response_residual` and
+    /// `first_order_update`; none under the others.
+    pub(crate) ccsd: Option<[f64; 3]>,
     /// The CASSCF's record, `Hessian<Casscf>`'s; none under the others.
     pub(crate) casscf: Option<CasscfHessianRecord>,
 }
@@ -53,7 +58,7 @@ impl HessianOutput {
     /// `nuclear_repulsion`, `coulomb` and `exchange` (each its
     /// three-center term, its cross term and its metric term, exchange's
     /// that of `−¼ tr(D K)`) and `response`; MP2's `explicit`,
-    /// `amplitudes` and `response`; the CASSCF's of one root `explicit`
+    /// `amplitudes` and `response`; CCSD's the same three; the CASSCF's of one root `explicit`
     /// (E_xy's one-electron, nuclear, three-center, metric and three cross
     /// terms), `connection` (E_xy's connection terms, `−Σ W S^xy` among
     /// them) and `response` (E_xλ λ^y), of a state average's root `exy`

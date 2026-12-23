@@ -1,10 +1,10 @@
 //! `hessian` on gpu0 (`docs/derivatives.md`, "The Hessian's steps";
 //! `docs/hessian.md`, "Steps"): [`Hessian<M>`], one blanket impl over
-//! every method with a [`HessianHook`], the SCF's and MP2's. It forms the
-//! metric's `Σ W d²(P|Q)` at the pass's W, sums the method's terms, takes
-//! the sum's asymmetry, its symmetrized form and its sum rule, warns off a
-//! stationary point, forms the method's moment or dipole derivatives and
-//! runs the harmonic analysis with the IR intensities.
+//! every method with a [`HessianHook`], the SCF's, MP2's and CCSD's. It
+//! forms the metric's `Σ W d²(P|Q)` at the pass's W, sums the method's
+//! terms, takes the sum's asymmetry, its symmetrized form and its sum
+//! rule, warns off a stationary point, forms the method's moment or dipole
+//! derivatives and runs the harmonic analysis with the IR intensities.
 //!
 //! **Its files** (the parent module's "Their files"), on by default:
 //! `hessian.npy`, the symmetrized total, and `hessian.json`, whose
@@ -28,6 +28,8 @@ use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
+use crate::steps::ccsd::hessian::amplitudes::CcsdHessianAmplitudesStep;
+use crate::steps::ccsd::hessian::response::CcsdHessianResponseStep;
 use crate::steps::densities::{Densities, DensitiesOutput};
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput};
 use crate::steps::gradient::sum::{Gradient, GradientOutput};
@@ -101,6 +103,8 @@ where
         Option<Mp2ResponseStep>,
         Option<Mp2HessianAmplitudesStep>,
         Option<Mp2HessianResponseStep>,
+        Option<CcsdHessianAmplitudesStep>,
+        Option<CcsdHessianResponseStep>,
     );
     type Request = ();
 
@@ -176,6 +180,7 @@ where
             passes: 0,
             residual: 0.0,
             z_vector: None,
+            ccsd: None,
             casscf: None,
         })
     }
@@ -359,6 +364,11 @@ fn record(out: &HessianOutput, shared: &Shared) -> Value {
     });
     if let Some((sweeps, residual)) = out.z_vector {
         record["z_vector"] = json!({ "sweeps": sweeps, "residual": residual });
+    }
+    if let Some([lambda, response, first_order]) = out.ccsd {
+        record["lambda_update"] = json!(lambda);
+        record["response_residual"] = json!(response);
+        record["first_order_update"] = json!(first_order);
     }
     for (order, key) in [(2, "quadrupole_derivative"), (3, "octupole_derivative")] {
         let derivative = out.moment_derivative(order);

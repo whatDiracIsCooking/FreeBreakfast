@@ -14,6 +14,7 @@ mod casscf_nac_host;
 mod ccsd_density_host;
 mod ccsd_gradient_host;
 mod ccsd_gradient_reference_host;
+mod ccsd_hessian_host;
 mod ccsd_hessian_reference_host;
 mod ccsd_host;
 mod ccsd_lambda_host;

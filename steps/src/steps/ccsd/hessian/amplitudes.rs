@@ -8,8 +8,8 @@
 //!
 //! It requests `hessian_response`'s whole stacks at the CPHF's ceiling of
 //! 1e-10 ([`REQUEST`]) and demands the least of the `eri` step its
-//! calls take: the derivative transforms, the fit and pass two. No config
-//! plans it yet: `[ccsd]` with `[hessian]` is refused until its sum lands.
+//! calls take: the derivative transforms, the fit and pass two.
+//! `[ccsd]` with `[hessian]` plans it.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default:
 //! `ccsd_hessian_amplitudes.json`, the solves' `iterations` and worst

@@ -1,0 +1,16 @@
+eri: B is 116 aux x 322 pair columns on the host, built in 6 pair batches of at most 90 columns; J/K calls in aux batches of 116
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 24 AOs
+hessian_response: 9 coordinates in batches of 3 atoms, CPHF in blocks of 9 coordinates at most 0 sweeps a block (0 fp32), largest residual 0.00e0, 0 J/K calls
+ccsd: 1 frozen, 4 active occupied and 19 virtual orbitals; dress batches of 116 aux rows, ladder blocks of 4 virtuals (B_vv held), residual blocks of 4 occupied (B_vv held)
+ccsd: E_corr(MP2) = 0.000000000000, E_corr = 0.000000000000 hartree after 0 iterations (|dE| = 0.0e0, |dt| = 0.0e0)
+ccsd: E = 0.000000000000 hartree, E_scf = 0.000000000000; T1 diagnostic 0.000000
+ccsd_lambda: Λ blocks of 4 occupied (B_vv resident), ladder blocks of 4 virtuals, density batches of 116 aux rows
+ccsd_lambda: |l1| = 0.000000000000, |l2| = 0.000000000000 after 0 iterations (max |dl| = 0.0e0, |dl| = 0.0e0)
+ccsd_density: dress batches of 116 aux rows, ladder rows of 4 virtuals (B_vv resident), density batches of 116 aux rows
+ccsd_density: tr D = 0.000000000000, E_el = 0.000000000000 hartree; identity 0.0e0 Eh, max |F^g - F^gT| = 0.0e0 (occupied), 0.0e0 (virtual)
+ccsd_response: the Z-vector in 0 sweeps (0 fp32), true residual NaN; max |z| = 0.000000e0
+df_gradient: aux batches of at most 0 of 116 rows, fused
+gradient: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr
+ccsd_hessian_amplitudes: batches of 3 of 3 atoms; the first-order amplitudes in at most 0 iterations (max |dt| = 0.0e0); max |amplitudes' part| = 0.000000e0, max |Q| = 0.000000e0 hartree/bohr²
+ccsd_hessian_response: derivative runs of 3 of 3 atoms; max |response part| = 0.000000e0 hartree/bohr²
+hessian: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest

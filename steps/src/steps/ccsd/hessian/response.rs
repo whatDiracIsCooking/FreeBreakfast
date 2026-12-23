@@ -7,8 +7,7 @@
 //! It requests `hessian_response`'s whole stacks at the CPHF's ceiling
 //! of 1e-10, as the amplitudes' step does, and demands its one call's
 //! least of the `eri` step, the relaxed store against the derivative
-//! integrals. No config plans it yet: `[ccsd]` with `[hessian]` is
-//! refused until its sum lands.
+//! integrals. `[ccsd]` with `[hessian]` plans it.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), off by default:
 //! `ccsd_hessian_response.npy`, the terms, `6 × 3 n_atom × 3 n_atom` in C
