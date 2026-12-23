@@ -815,8 +815,11 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             memo.ids.clone(),
         ));
         // A rebuild goes back to the start of a region whose first child is
-        // not made yet, or to a point not yet reached: the points before it
-        // are final.
+        // not made yet, or to a point not yet reached. One to point p
+        // restores p's regions, so it reopens every region decided after p
+        // (a refused first child is decided where it was refused, not at
+        // its region's entry, #5484), whose replay goes back to its entry in
+        // turn: the points before the earliest of these are final.
         let first = &s.first;
         let open = s
             .history
@@ -825,7 +828,16 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             .flat_map(|(i, h)| h.iter().enumerate().map(move |(j, w)| (i, j, w.entry)))
             .filter_map(|(i, j, entry)| entry.filter(|&e| !first.contains(&(i, j, e))))
             .min();
-        let frontier = open.unwrap_or(n + 1);
+        let mut frontier = open.unwrap_or(n + 1);
+        while let Some(e) = s
+            .first
+            .difference(&s.snapshot(frontier).2)
+            .map(|&(_, _, e)| e)
+            .filter(|&e| e < frontier)
+            .min()
+        {
+            frontier = e;
+        }
         memo.prune(frontier);
         settle(s, frontier)?;
         s.n += 1;
@@ -2714,6 +2726,61 @@ mod tests {
             "{refined} of {} intervals refined, {:?}, the largest accepted |ΔE| {worst:.3} of its estimate",
             (settings.time / settings.dt).round(),
             o.rejections
+        );
+    }
+
+    /// #5484: a refused first child is decided at the point it is refused,
+    /// not at its region's entry, so a rebuild to a point before that
+    /// reopens the region, and the replay asks again from its entry. The
+    /// `cone` binary's sample 18 (seed 4962, offset 0, mode `Overlap`
+    /// along `∇ΔE`, dt = 1, repeated spawning) refuses two first children
+    /// as frustrated, at t = 370 (entered at 307) and t = 371 (entered at
+    /// 359), then
+    /// makes one entered at 371 and rebuilds from there: the snapshots
+    /// before 371 had been dropped, and the replayed region asked for 359.
+    /// It runs to t = 600, its norm within [`Outcome::norm_bound`].
+    #[test]
+    fn a_rebuild_past_a_refused_first_child_keeps_its_entry() {
+        const SAMPLE: usize = 18;
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0, 0.0],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let settings = Settings {
+            mode: Coupling::Overlap,
+            spawning: Spawning::new(Direction::GradientDifference),
+            dt: 1.0,
+            time: 600.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: None,
+            selection: None,
+        };
+        let cone = crate::model::Cone::STANDARD;
+        // As `ensemble`'s sample 18.
+        let mut rng = ChaCha8Rng::seed_from_u64(4962);
+        let g = (0..=SAMPLE)
+            .map(|_| wigner(&mut rng, &packet))
+            .last()
+            .unwrap();
+        let mut s = Surrogate::new(cone, Signs::Seeded(4962 + 1 + SAMPLE as u64));
+        let masses = vec![cone.mass(); cone.dim()];
+        let basis = alone(&mut s, g, packet.state, &masses, 2, &settings).unwrap();
+        let o = run(&mut s, basis, 2, &settings).unwrap();
+        assert!(
+            o.norm_drift <= o.norm_bound + 1e-12,
+            "drift {:e}, bound {:e}",
+            o.norm_drift,
+            o.norm_bound
+        );
+        println!(
+            "{} spawns, refusals {:?}, drift {:e} within {:e}",
+            o.spawns.len(),
+            o.refusals,
+            o.norm_drift,
+            o.norm_bound
         );
     }
 }
