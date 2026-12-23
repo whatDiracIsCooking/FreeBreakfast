@@ -420,8 +420,10 @@ pub struct K3Average<'a> {
     /// K, z's orbital part unpacked, `n_mo²` on gpu0 (column-major, C's
     /// columns).
     pub kappa: Part<'a, f64>,
-    /// F\[I^(x)\] at the average's RDMs and its derivative along K
-    /// ([`derivative::Tenants::fock_rotated`]'s), `3 n_atom n_mo²` each.
+    /// F\[I^(x)\] at the average's RDMs and its derivative along K with
+    /// both indices moved, `3 n_atom n_mo²` each: a coordinate's block is
+    /// [`derivative::Tenants::fock_rotated`]'s, which holds the outer index,
+    /// plus `F[I^(x)] K − K F[I^(x)]`.
     pub fock_x: (&'a [f64], &'a [f64]),
 }
 
