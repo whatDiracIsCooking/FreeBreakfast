@@ -7,6 +7,9 @@
 //! - against PySCF's DF-RHF gradient with the fitting set's response
 //!   (`reference/rhf_gradient.py`): 1e-7 hartree/bohr;
 //! - the net force and the net torque: 1e-9, the SCF's residual.
+//!
+//! And at exchange fractions of 0 and 0.2 (#5885), the first two at the
+//! same bars. Invariance there is implied by the difference.
 
 mod common;
 
@@ -21,11 +24,12 @@ use fb_integrals_host::df_gradient::TERMS;
 const BAR: f64 = 1e-7;
 const INVARIANCE_BAR: f64 = 1e-9;
 
-fn converged(test: &TestMolecule) -> Scf {
+fn converged(test: &TestMolecule, exchange: f64) -> Scf {
     let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
     let core = core_hamiltonian(&basis, &test.molecule);
     let options = Options {
         tolerance: 1e-10,
+        exchange,
         ..Options::default()
     };
     rhf(&test.molecule, &basis, &aux, &core, None, &options).unwrap()
@@ -34,13 +38,13 @@ fn converged(test: &TestMolecule) -> Scf {
 #[test]
 fn the_gradient_is_the_energys_derivative_and_pyscfs() {
     for test in molecules::all().unwrap() {
-        let scf = converged(&test);
+        let scf = converged(&test, 1.0);
         let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
         let start = Instant::now();
         let got = rhf_gradient(&test.molecule, &basis, &aux, &scf, None);
         let seconds = start.elapsed().as_secs_f64();
 
-        let (five, three) = differences(&test, |test| converged(test).energy);
+        let (five, three) = differences(&test, |test| converged(test, 1.0).energy);
         let difference = distance(&got.total, &five);
         let golden = molecules::read_reference(&format!("rhf_gradient/{}", test.name)).unwrap();
         let reference = distance(&got.total, &golden.data);
@@ -63,5 +67,36 @@ fn the_gradient_is_the_energys_derivative_and_pyscfs() {
             "{}: {invariance:e}",
             test.name
         );
+    }
+}
+
+#[test]
+fn the_gradient_at_an_exchange_fraction_is_the_energys_derivative_and_pyscfs() {
+    for test in molecules::all().unwrap() {
+        let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
+        let len = 3 * test.molecule.atoms().len();
+        let golden =
+            molecules::read_reference(&format!("rhf_gradient/{}_exchange", test.name)).unwrap();
+        assert_eq!(golden.shape, [len, 2]);
+        // The columns' fractions, `rhf.py`'s `EXCHANGE_FRACTIONS`.
+        for (exchange, want) in [0.0, 0.2].into_iter().zip(golden.data.chunks_exact(len)) {
+            let scf = converged(&test, exchange);
+            let got = rhf_gradient(&test.molecule, &basis, &aux, &scf, None);
+            let (five, three) = differences(&test, |test| converged(test, exchange).energy);
+            let difference = distance(&got.total, &five);
+            let reference = distance(&got.total, want);
+            let term = largest(got.terms[4].iter().copied());
+            println!(
+                "{:13} x {exchange}  |g|∞ {:.6}  exchange |g|∞ {term:.6}  difference \
+                 {difference:.1e} (three-point {:.1e})  PySCF {reference:.1e}",
+                test.name,
+                largest(got.total.iter().copied()),
+                distance(&got.total, &three)
+            );
+            assert_eq!(TERMS[4], "exchange");
+            assert_eq!(term == 0.0, exchange == 0.0, "{}", test.name);
+            assert!(difference <= BAR, "{}: {difference:e}", test.name);
+            assert!(reference <= BAR, "{}: {reference:e}", test.name);
+        }
     }
 }
