@@ -1,12 +1,14 @@
-//! The single-state SC Lagrangian at a carried golden's reference point
+//! The single-state SC or PC Lagrangian at a one-root reference point
 //! (`docs/nevpt2_gradient.md`, "The single-state Lagrangian"), and
 //! the derivative pass and the host's sum a nuclear gradient takes from
 //! it.
 //!
 //! - **The Lagrangian** ([`PointLagrangian::run`]), as `nevpt2_response`
 //!   builds it (its stage 3): `nevpt2::lagrangian::Tenants::lagrangian_rows`
-//!   over SC's class walk backwards (`sc_adjoint::class_energies_adjoint`
-//!   over the streamed blocks onto Λ's host rows), B on its host end
+//!   over the contraction's class walk backwards
+//!   (`sc_adjoint::class_energies_adjoint`, or [`PointLagrangian::under`]
+//!   PC's `pc_adjoint::class_energies_adjoint` at its floor, over the
+//!   streamed blocks onto Λ's host rows), B on its host end
 //!   (the point's `host_b`, copied into a pinned end of its own), H̃ the point's, at
 //!   `zvector::response_tolerance_for` [`water::TOLERANCE`], the Z-vector
 //!   to [`water::TOLERANCE`]. It leaves z^c, the multipliers (Z, z) and
@@ -41,10 +43,11 @@ use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager, GradientInto
 use fb_integrals_host::df_gradient::{one_electron_terms, sum as sum_terms, two_electron_term};
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::nevpt2::lagrangian::{Lagrangian, Spans};
-use fb_mcscf::nevpt2::sc_adjoint;
+use fb_mcscf::nevpt2::sc::{ClassEnergies, ClassEnergy};
+use fb_mcscf::nevpt2::{pc_adjoint, sc_adjoint};
 
 use super::pass::{download, upload};
-use super::water::{self, BATCH, SaPoint, Shared};
+use super::water::{self, BATCH, Contraction, SaPoint, Shared};
 
 /// The Lagrangian's tenants and its sums' h̄ and X on gpu0.
 pub struct PointLagrangian {
@@ -55,6 +58,10 @@ pub struct PointLagrangian {
     b: Option<Span<f64>>,
     h_bar: DeviceBuf<f64>,
     x: DeviceBuf<f64>,
+    /// The walk's contraction and PC's floor.
+    contraction: (Contraction, f64),
+    /// PC's eigensolver statuses, host and device.
+    info: (Option<PinnedBuf<i32>>, DeviceBuf<i32>),
 }
 
 /// What [`PointLagrangian::run`] leaves on the host: z^c (`n_mo²`
@@ -93,11 +100,31 @@ impl PointLagrangian {
     pub fn new<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
+        layouts: (&mut Layout, &mut Layout),
+    ) -> Result<PointLagrangian> {
+        Self::under(s, budget, layouts, (Contraction::Sc, 0.0))
+    }
+
+    /// [`PointLagrangian::new`]'s under `contraction`'s walk, PC's at
+    /// `floor` (of each metric's largest eigenvalue; 0 is the energy's
+    /// round-off cut).
+    ///
+    /// # Errors
+    /// [`PointLagrangian::new`]'s.
+    pub fn under<E>(
+        s: &Shared<E>,
+        budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
+        contraction: (Contraction, f64),
     ) -> Result<PointLagrangian> {
         let f = s.functional();
         let m = f.n_mo();
-        let walk = sc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH)?;
+        let walk = match contraction.0 {
+            Contraction::Sc => sc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH)?,
+            Contraction::Pc => {
+                pc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH, s.lwork)?
+            }
+        };
         let spans = Spans::streamed(
             device,
             pinned,
@@ -115,10 +142,12 @@ impl PointLagrangian {
             b: Some(pinned.span(f.counts.aux * m * m)),
             h_bar: budget.device(0, m * m),
             x: budget.device(0, m * m),
+            contraction,
+            info: (Some(budget.pinned(0, 1)), budget.device(0, 1)),
         })
     }
 
-    /// The SC Lagrangian at the one-root point `p` (the module's doc),
+    /// The Lagrangian at the one-root point `p` (the module's doc),
     /// its tenants carved from `lease` once.
     ///
     /// # Errors
@@ -144,14 +173,16 @@ impl PointLagrangian {
         let mut lambda = vec![0.0; q * m * m];
         let mut b = Some(lease.pinned(0, self.b.take().expect("laid out once")));
         b.as_mut().expect("made").copy_from_slice(p.host_b);
+        let (contraction, floor) = self.contraction;
+        let (host_info, info) = (&mut self.info.0, &mut self.info.1);
         let report = tenants.lagrangian_rows(
             manager,
             (&s.dims, &s.basis),
             held,
             (p.c, p.h_ao, p.h_mo, &mut b),
             (p.sets, (part(&p.roots, 0, dim), Parity::None)),
-            |gpu, built, source, bars, target, host, scratch| {
-                sc_adjoint::class_energies_adjoint(
+            |gpu, built, source, bars, target, host, scratch| match contraction {
+                Contraction::Sc => sc_adjoint::class_energies_adjoint(
                     gpu,
                     &counts,
                     source,
@@ -161,7 +192,29 @@ impl PointLagrangian {
                     target,
                     host,
                     scratch,
+                ),
+                Contraction::Pc => pc_adjoint::class_energies_adjoint(
+                    gpu,
+                    &counts,
+                    source,
+                    &built.inputs(),
+                    BATCH,
+                    floor,
+                    bars,
+                    target,
+                    host,
+                    host_info,
+                    scratch,
+                    info,
                 )
+                .map(|e| ClassEnergies {
+                    classes: e.classes.map(|c| ClassEnergy {
+                        norm: 0.0,
+                        energy: c.energy,
+                        amplitudes: Vec::new(),
+                    }),
+                    total: e.total,
+                }),
             },
             (&mut *p.relaxed, &p.gradient, &p.diagonal, water::TOLERANCE),
             (
