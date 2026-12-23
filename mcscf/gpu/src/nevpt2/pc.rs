@@ -1103,7 +1103,7 @@ fn make_all(
 
 /// `which` of `built`'s intermediates, laid in order at the head of
 /// `made` ([`make_all`]'s).
-fn intermediate<'m>(
+pub(super) fn intermediate<'m>(
     built: &[Intermediate],
     n: usize,
     made: &'m impl DeviceSlice<f64>,
@@ -1149,7 +1149,7 @@ impl Poles {
 
     /// The uniform walk's over a span of `dim` (the module's "The uniform
     /// solve"): a mode whose numerators are at round-off is skipped.
-    fn uniform(dim: usize) -> Poles {
+    pub(super) fn uniform(dim: usize) -> Poles {
         Poles {
             dead: Some(NOISE * f64::EPSILON * (dim as f64).sqrt()),
             ..Poles::new()
@@ -1160,7 +1160,7 @@ impl Poles {
     /// partner's where the class pairs, counts in a tuple whose largest
     /// numerator is `scale`: always but in the uniform walk, where both at
     /// round-off of `scale` make it carry nothing.
-    fn live(&self, y: f64, partner: Option<f64>, scale: f64) -> bool {
+    pub(super) fn live(&self, y: f64, partner: Option<f64>, scale: f64) -> bool {
         self.dead.is_none_or(|dead| {
             let floor = dead * scale;
             y.abs() > floor || partner.is_some_and(|p| p.abs() > floor) || y.is_nan()
@@ -1175,7 +1175,7 @@ impl Poles {
 
     /// One mode of one tuple: its denominator and its amplitude, a NaN
     /// taken as the nearest and the strongest, so it is refused.
-    fn add(&mut self, den: f64, g: f64) {
+    pub(super) fn add(&mut self, den: f64, g: f64) {
         if den.is_nan() || den.abs() < self.nearest.0.abs() {
             self.nearest = (den, g);
         }
@@ -1915,7 +1915,7 @@ pub(super) fn finish(
 /// mode `poles` holds dead ([`Poles::uniform`]) adds nothing, its
 /// amplitude 0.
 #[allow(clippy::too_many_arguments, reason = "finish's, and the bra")]
-fn finish_over(
+pub(super) fn finish_over(
     counts: &Counts,
     (ec, ev): (&[f64], &[f64]),
     class: Class,
@@ -2227,7 +2227,7 @@ fn uniform_step<H: HostSliceMut<f64>>(
 /// head of `made` by [`make_transition`], each after those it reads;
 /// `region` their scratch.
 #[track_caller]
-fn make_pair(
+pub(super) fn make_pair(
     gpu: &GpuResources,
     n: usize,
     class: Class,
@@ -2253,11 +2253,163 @@ fn make_pair(
     Ok(())
 }
 
-/// h's eigenframe, `(e, V)`, V column-major `n × n` with column k the
-/// eigenvector of `e[k]`: `(diag h, 1)` when h is diagonal.
-fn frame(h: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+/// Each pair's S, K and S₁ of `class` (`pairs[M n + N]` bra M, ket N, at
+/// ⟨M|N⟩ = δ) into the stacked S, A = K + S (h ⊗ 1), B = S (V ⊗ 1) and
+/// S₁ (V ⊗ 1) (the module's "The uniform solve"), each `n d × n d`
+/// row-major but S₁, row-major `n × n d × n1`, its slab N the stack over
+/// M of `Σ_M′ V_M′N S₁^(M,M′)`; `h` is h′ and `v` its eigenvectors
+/// ([`frame`]'s), `region` a pair's build, its regrouping and a `d²`
+/// temporary. Enqueue-only.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the pairs, h′ and V, the four stacked matrices, the region and the host ends"
+)]
+#[track_caller]
+pub(super) fn stack<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    pairs: &[&EnergyInputs<'_>],
+    (h, v): (&[f64], &[f64]),
+    (s_all, a_all, b_all, s1_all): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    region: &mut impl DeviceSliceMut<f64>,
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let roots = pairs.len().isqrt();
+    let n = counts.act;
+    let d = sizes(class, counts).0;
+    let n1 = n1(class, n);
+    let big = roots * d;
+    let made_len: usize = matrices(class).iter().map(|b| b.len(n)).sum();
+    let on = gpu.stream();
+    on.zero(&mut *a_all)?;
+    on.zero(&mut *b_all)?;
+    if n1 > 0 {
+        on.zero(&mut *s1_all)?;
+    }
+
+    // Each pair's S, K and S₁ into the stacked S, A = K + S (h ⊗ 1),
+    // B = S (V ⊗ 1) and S₁ (V ⊗ 1), the last one row-major
+    // `roots × big × n1`, its slab N the stack over M of S₁^(M,N).
+    let at = |x: usize, y: usize| Block::of(&[big, big], &[x * d, y * d], &[d, d]);
+    let whole = Block::whole(&[d, d]);
+    for a in 0..roots {
+        for b in 0..roots {
+            let pair = pairs[a * roots + b];
+            let overlap = if a == b { 1.0 } else { 0.0 };
+            let (mut made, mut tail) = split_at_mut(&mut *region, made_len);
+            make_pair(gpu, n, class, (pair, overlap), &mut made, &mut tail)?;
+            let made = part(&made, 0, made_len);
+            let get = |which: Intermediate| intermediate(matrices(class), n, &made, which);
+            let (mut s, mut tail) = split_at_mut(&mut tail, d * d);
+            let (mut k, mut tail) = split_at_mut(&mut tail, d * d);
+            let (mut s1, mut tail) = split_at_mut(&mut tail, d * n1);
+            let (mut tmp, mut work) = split_at_mut(&mut tail, d * d);
+            let walk = Walk {
+                gpu,
+                counts,
+                inputs: pair,
+                host: &mut *host,
+                host_info: &mut *host_info,
+            };
+            walk.regroup(
+                class,
+                &get,
+                true,
+                (&mut s, &mut k, &mut s1),
+                &mut tmp,
+                &mut work,
+            )?;
+            permute(gpu, 1.0, (&s, &whole), 0.0, (&mut *s_all, &at(a, b)))?;
+            permute(gpu, 1.0, (&k, &whole), 1.0, (&mut *a_all, &at(a, b)))?;
+            for c in 0..roots {
+                let (hbc, vbc) = (h[b * roots + c], v[c * roots + b]);
+                if hbc != 0.0 {
+                    permute(gpu, hbc, (&s, &whole), 1.0, (&mut *a_all, &at(a, c)))?;
+                }
+                if vbc != 0.0 {
+                    permute(gpu, vbc, (&s, &whole), 1.0, (&mut *b_all, &at(a, c)))?;
+                    if n1 > 0 {
+                        let to = Block::of(&[roots, big, n1], &[c, a * d, 0], &[1, d, n1]);
+                        let from = Block::whole(&[1, d, n1]);
+                        permute(gpu, vbc, (&s1, &from), 1.0, (&mut *s1_all, &to))?;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Every root's right-hand side against the span's solve U (`dim × m`
+/// column-major, its rows the stack's from `s0 d`, `dim` its rows' count):
+/// `T_r = Bᵀ U` over B's column block r and `t1_r = S₁ᵀ U` over S₁'s slab
+/// r, the stacked `b_all` and `s1_all` of [`stack`], into `ts` (`d × m`
+/// row-major a root, one after another) and `t1s` (`n1 × m` a root).
+/// Enqueue-only.
+#[track_caller]
+pub(super) fn right_sides(
+    gpu: &GpuResources,
+    class: Class,
+    (d, roots): (usize, usize),
+    (u, s0, m): (Part<'_, f64>, usize, usize),
+    (b_all, s1_all): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    (ts, t1s): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+) -> Status {
+    let big = roots * d;
+    let dim = u.len() / m.max(1);
+    let n1 = s1_all.len() / big.max(1) / roots.max(1);
+    let (di, mi, dimi, bigi) = (
+        dispatch(class, d)?,
+        dispatch(class, m)?,
+        dispatch(class, dim)?,
+        dispatch(class, big)?,
+    );
+    for r in 0..roots {
+        // T_r = Bᵀ U over the span's rows of B's column block r:
+        // row-major B's column-major view at (s0 d, r d) is that
+        // block's transpose, of leading dimension `big`.
+        let from = s0 * d * big + r * d;
+        let b = part(b_all, from, b_all.len() - from);
+        let mut t = part_mut(ts, r * d * m, d * m);
+        gpu.gemm(
+            OP_T, OP_T, mi, di, dimi, 1.0, &u, dimi, &b, bigi, 0.0, &mut t, mi,
+        )?;
+        if n1 > 0 {
+            let n1i = dispatch(class, n1)?;
+            let from = (r * big + s0 * d) * n1;
+            let s1 = part(s1_all, from, dim * n1);
+            let mut t1 = part_mut(t1s, r * n1 * m, n1 * m);
+            gpu.gemm(
+                OP_T, OP_T, mi, n1i, dimi, 1.0, &u, dimi, &s1, n1i, 0.0, &mut t1, mi,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// h less its mean diagonal, h′, and its eigenframe, `(h′, e, V)`, V
+/// column-major `n × n` with column k the eigenvector of `e[k]`:
+/// `(diag h′, 1)` when h is diagonal. The shift moves ω and every E_N by
+/// the same constant, so ω − E_N does not, and A's S h term rounds at the
+/// roots' spread, not at their total energies.
+pub(super) fn frame(h: &[f64], n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let shift = (0..n).map(|k| h[k * (n + 1)]).sum::<f64>() / n as f64;
+    let h: Vec<f64> = (0..n * n)
+        .map(|at| h[at] - if at % (n + 1) == 0 { shift } else { 0.0 })
+        .collect();
     let diagonal = (0..n * n).all(|at| at % (n + 1) == 0 || h[at] == 0.0);
-    let mut a = h.to_vec();
+    let mut a = h.clone();
     let mut v: Vec<f64> = (0..n * n).map(|_| 0.0).collect();
     if diagonal {
         for k in 0..n {
@@ -2266,7 +2418,8 @@ fn frame(h: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     } else {
         jacobi(&mut a, &mut v, n);
     }
-    ((0..n).map(|k| a[k * (n + 1)]).collect(), v)
+    let e = (0..n).map(|k| a[k * (n + 1)]).collect();
+    (h, e, v)
 }
 
 /// The uniform couplings of `class` over the n × n `pairs` (`pairs[M n +
@@ -2332,16 +2485,7 @@ where
     let (n, nc) = (counts.act, counts.core);
     let n1 = n1(class, n);
     let big = roots * d;
-    let bigi = dispatch(class, big)?;
-    // h less its mean diagonal: ω and every E_N move by the same
-    // constant, so ω − E_N does not, and A's S h term rounds at the
-    // roots' spread, not at their total energies.
-    let shift = (0..roots).map(|k| h[k * (roots + 1)]).sum::<f64>() / roots as f64;
-    let h: Vec<f64> = (0..roots * roots)
-        .map(|at| h[at] - if at % (roots + 1) == 0 { shift } else { 0.0 })
-        .collect();
-    let (e, v) = frame(&h, roots);
-    let made_len: usize = matrices(class).iter().map(|b| b.len(n)).sum();
+    let (h, e, v) = frame(h, roots);
     let (mut ts, mut rest) = split_at_mut(scratch, roots * d * big);
     let (mut t1s, mut rest) = split_at_mut(&mut rest, roots * n1 * big);
     let (mut s_all, mut rest) = split_at_mut(&mut rest, big * big);
@@ -2349,64 +2493,17 @@ where
     let (mut b_all, mut rest) = split_at_mut(&mut rest, big * big);
     let (mut s1_all, mut region) = split_at_mut(&mut rest, roots * big * n1);
     let on = gpu.stream();
-    on.zero(&mut a_all)?;
-    on.zero(&mut b_all)?;
-    if n1 > 0 {
-        on.zero(&mut s1_all)?;
-    }
-
-    // Each pair's S, K and S₁ into the stacked S, A = K + S (h ⊗ 1),
-    // B = S (V ⊗ 1) and S₁ (V ⊗ 1), the last one row-major
-    // `roots × big × n1`, its slab N the stack over M of S₁^(M,N).
-    let at = |x: usize, y: usize| Block::of(&[big, big], &[x * d, y * d], &[d, d]);
-    let whole = Block::whole(&[d, d]);
     let stage = scope!(info, "stack");
-    for a in 0..roots {
-        for b in 0..roots {
-            let pair = pairs[a * roots + b];
-            let overlap = if a == b { 1.0 } else { 0.0 };
-            let (mut made, mut tail) = split_at_mut(&mut region, made_len);
-            make_pair(gpu, n, class, (pair, overlap), &mut made, &mut tail)?;
-            let made = part(&made, 0, made_len);
-            let get = |which: Intermediate| intermediate(matrices(class), n, &made, which);
-            let (mut s, mut tail) = split_at_mut(&mut tail, d * d);
-            let (mut k, mut tail) = split_at_mut(&mut tail, d * d);
-            let (mut s1, mut tail) = split_at_mut(&mut tail, d * n1);
-            let (mut tmp, mut work) = split_at_mut(&mut tail, d * d);
-            let walk = Walk {
-                gpu,
-                counts,
-                inputs: pair,
-                host: &mut *host,
-                host_info: &mut *host_info,
-            };
-            walk.regroup(
-                class,
-                &get,
-                true,
-                (&mut s, &mut k, &mut s1),
-                &mut tmp,
-                &mut work,
-            )?;
-            permute(gpu, 1.0, (&s, &whole), 0.0, (&mut s_all, &at(a, b)))?;
-            permute(gpu, 1.0, (&k, &whole), 1.0, (&mut a_all, &at(a, b)))?;
-            for c in 0..roots {
-                let (hbc, vbc) = (h[b * roots + c], v[c * roots + b]);
-                if hbc != 0.0 {
-                    permute(gpu, hbc, (&s, &whole), 1.0, (&mut a_all, &at(a, c)))?;
-                }
-                if vbc != 0.0 {
-                    permute(gpu, vbc, (&s, &whole), 1.0, (&mut b_all, &at(a, c)))?;
-                    if n1 > 0 {
-                        let to = Block::of(&[roots, big, n1], &[c, a * d, 0], &[1, d, n1]);
-                        let from = Block::whole(&[1, d, n1]);
-                        permute(gpu, vbc, (&s1, &from), 1.0, (&mut s1_all, &to))?;
-                    }
-                }
-            }
-        }
-    }
-
+    stack(
+        gpu,
+        class,
+        counts,
+        pairs,
+        (&h, &v),
+        (&mut s_all, &mut a_all, &mut b_all, &mut s1_all),
+        &mut region,
+        (&mut *host, &mut *host_info),
+    )?;
     stage.end([on])?;
 
     // One solve a span, every root's T and t1 against it, then the walk.
@@ -2435,34 +2532,14 @@ where
             .pencil(class, (&s_all, &a_all, sub), dim, floor, &mut region, info)
             .map_err(of_span)?;
         let m = solved.lambda.len();
-        let (di, mi, dimi) = (
-            dispatch(class, d)?,
-            dispatch(class, m)?,
-            dispatch(class, dim)?,
-        );
-        {
-            let u = part(&region, 0, dim * m);
-            for r in 0..roots {
-                // T_r = Bᵀ U over the span's rows of B's column block r:
-                // row-major B's column-major view at (s0 d, r d) is that
-                // block's transpose, of leading dimension `big`.
-                let from = s0 * d * big + r * d;
-                let b = part(&b_all, from, b_all.len() - from);
-                let mut t = part_mut(&mut ts, r * d * m, d * m);
-                gpu.gemm(
-                    OP_T, OP_T, mi, di, dimi, 1.0, &u, dimi, &b, bigi, 0.0, &mut t, mi,
-                )?;
-                if n1 > 0 {
-                    let n1i = dispatch(class, n1)?;
-                    let from = (r * big + s0 * d) * n1;
-                    let s1 = part(&s1_all, from, dim * n1);
-                    let mut t1 = part_mut(&mut t1s, r * n1 * m, n1 * m);
-                    gpu.gemm(
-                        OP_T, OP_T, mi, n1i, dimi, 1.0, &u, dimi, &s1, n1i, 0.0, &mut t1, mi,
-                    )?;
-                }
-            }
-        }
+        right_sides(
+            gpu,
+            class,
+            (d, roots),
+            (part(&region, 0, dim * m), s0, m),
+            (&b_all, &s1_all),
+            (&mut ts, &mut t1s),
+        )?;
         stage.end([on])?;
         let stage = scope!(info, "walk");
         let lambdas: Vec<Vec<f64>> = (0..roots)
@@ -2602,7 +2679,7 @@ where
     /// which takes three `dim²` matrices, three vectors and syevd's work;
     /// ω, ascending, and the cut read back, U not.
     #[track_caller]
-    fn pencil(
+    pub(super) fn pencil(
         &mut self,
         class: Class,
         (s, a, (from, ld)): (
