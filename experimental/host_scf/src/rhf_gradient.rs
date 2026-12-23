@@ -26,8 +26,10 @@
 //!   `Ω_PQ = x tr(D C_P D C_Q) = −½ Σ_μν Γ_P,μν C_Q,μν`. A closed shell is
 //!   `x = ¼` at the total density.
 //!
-//! **What it assumes.** The SCF ran on [`crate::rhf::core_hamiltonian`] and
-//! no hook: the derivative of another one-electron term is not in it.
+//! **A caller's term** adds one number per coordinate, its
+//! [`GradientHook`]'s at the converged `D` ([`crate::hook`], "The gradient's
+//! term"). The one-electron part here is [`crate::rhf::core_hamiltonian`]'s
+//! alone, so an SCF that ran with a hook, or on another `core`, needs it.
 
 use contracts::debug_requires;
 use faer::MatRef;
@@ -38,6 +40,7 @@ use fb_core::primitives::lower_index;
 use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use rayon::prelude::*;
 
+use crate::hook::GradientHook;
 use crate::jk::Fit;
 use crate::rhf::{Scf, to_vec, view};
 use crate::three_center::pair_count;
@@ -53,11 +56,38 @@ pub struct NuclearGradient {
     /// [`fb_integrals_host::df_gradient::TERMS`]: kinetic, potential,
     /// overlap, Coulomb, exchange, nuclear repulsion, each signed as it adds.
     pub terms: [Vec<f64>; 6],
+    /// The caller's term, if one was given; in `total` too.
+    pub hook: Option<Vec<f64>>,
+}
+
+impl NuclearGradient {
+    /// Adds the `hook`'s term at `density`, if there is one.
+    pub(crate) fn with_hook(
+        mut self,
+        hook: Option<&mut GradientHook<'_>>,
+        density: &[f64],
+    ) -> NuclearGradient {
+        self.hook = hook.map(|hook| hook(density));
+        if let Some(term) = &self.hook {
+            assert_eq!(term.len(), self.total.len(), "the hook's term is 3 natoms");
+            for (total, term) in self.total.iter_mut().zip(term) {
+                *total += term;
+            }
+        }
+        self
+    }
 }
 
 /// The nuclear gradient of `scf`, [`crate::rhf::rhf`]'s of `molecule` in
-/// `basis` and `aux` over `core_hamiltonian` and with no hook. Its error is
-/// first order in the SCF's residual.
+/// `basis` and `aux`. Its error is first order in the SCF's residual.
+///
+/// `hook` is called once, with the converged density: the derivative of
+/// whatever the SCF ran with beside `core_hamiltonian` ([`crate::hook`]'s
+/// contract), `None` if nothing.
+///
+/// # Panics
+///
+/// If `hook` returns another length than `3 natoms`.
 #[debug_requires(eq!(scf.fit.nao(), basis.nao_sphe() as usize), "basis is the SCF's")]
 #[debug_requires(eq!(scf.fit.naux(), aux.nao_sphe() as usize), "aux is the SCF's")]
 #[debug_requires(eq!(basis.natoms(), molecule.natoms()), "basis is placed on the molecule")]
@@ -67,6 +97,7 @@ pub fn rhf_gradient(
     basis: &BasisSet,
     aux: &BasisSet,
     scf: &Scf,
+    hook: Option<&mut GradientHook<'_>>,
 ) -> NuclearGradient {
     let mut weighted = sandwich(&scf.density, &scf.fock);
     weighted.iter_mut().for_each(|w| *w *= 0.5);
@@ -76,7 +107,9 @@ pub fn rhf_gradient(
         aux,
         fit: &scf.fit,
     };
-    system.gradient(&scf.density, &weighted, &[&scf.density], 0.25)
+    system
+        .gradient(&scf.density, &weighted, &[&scf.density], 0.25)
+        .with_hook(hook, &scf.density)
 }
 
 /// What every DF-SCF gradient on one geometry reads.
@@ -110,7 +143,11 @@ impl System<'_> {
             &mut total,
             None,
         );
-        NuclearGradient { total, terms }
+        NuclearGradient {
+            total,
+            terms,
+            hook: None,
+        }
     }
 
     /// The Coulomb term, from the fitting coefficients `c`.

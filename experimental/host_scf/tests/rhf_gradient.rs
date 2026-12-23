@@ -37,7 +37,7 @@ fn the_gradient_is_the_energys_derivative_and_pyscfs() {
         let scf = converged(&test);
         let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
         let start = Instant::now();
-        let got = rhf_gradient(&test.molecule, &basis, &aux, &scf);
+        let got = rhf_gradient(&test.molecule, &basis, &aux, &scf, None);
         let seconds = start.elapsed().as_secs_f64();
 
         let (five, three) = differences(&test, |test| converged(test).energy);
