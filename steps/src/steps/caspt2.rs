@@ -19,7 +19,7 @@ use fb_ci::rdm::{Parity, rdm3_scratch_len, rdm4_f_scratch_len};
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::EriManager;
@@ -33,8 +33,9 @@ use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
+use crate::steps::nevpt2::response::tenants::integrals;
 use crate::steps::selection;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, aux_basis, lock_eri_and_every_gpu};
+use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
 use record::{RECORD, record, report, set_record};
 
 /// The state-specific CASPT2 (`[caspt2]`), the run's method over a
@@ -43,10 +44,12 @@ use record::{RECORD, record, report, set_record};
 /// rest on gpu0 (`docs/caspt2.md`, "Where it runs and what it holds").
 /// It builds the reference's `(h, B)` in the CASSCF's canonical orbitals
 /// once, `Cᵀ h C` by two gemms and B by one [`EriManager::transform`] of
-/// C by C, and hands them with the CI vectors to
-/// [`fb_mcscf::caspt2::state`], which per root builds its RDMs, its Fock
-/// with the core and the virtuals canonical over it, its MO blocks,
-/// dm4f, the classes at `ipea` and the coupled solve at the shifts. Root
+/// C by C, and hands them with the CI vectors and `frozen_core`'s count
+/// to [`fb_mcscf::caspt2::state`], which per root builds its RDMs, its
+/// Fock with the core and the virtuals canonical over it, its MO blocks,
+/// dm4f, the classes at `ipea` and the coupled solve at the shifts, the
+/// lowest canonical core orbitals frozen (`docs/caspt2.md`, "Frozen
+/// core"). Root
 /// r's total is the CASSCF's `energies[r]` plus E2. A class's refusal is
 /// the step's error, naming the root.
 ///
@@ -66,6 +69,8 @@ pub struct Caspt2Step;
 pub struct Caspt2Output {
     /// `shift`, `imaginary_shift` and `ipea`, as the config sets them.
     settings: (f64, f64, f64),
+    /// The frozen core orbitals, `frozen_core`'s count.
+    frozen: usize,
     /// Root r's reference energy, the CASSCF's.
     references: HeapBuf<f64>,
     /// Root r's result.
@@ -154,14 +159,16 @@ fn layout(
         pinned.span(n * n * q),
     );
     let (nc, a) = (space.n_core, space.n_act);
+    // `Caspt2Table::check` refuses a count past the reference's core.
+    let frozen = shared.options::<Caspt2Step>().frozen(&shared.dims).min(nc);
     let body_space = Space {
         counts: Counts {
             aux: q,
-            core: nc,
+            core: nc - frozen,
             act: a,
             virt: n - nc - a,
         },
-        frozen: 0,
+        frozen,
     };
     let dim = sets.0.count() * sets.1.count();
     let roots = shared.config.options::<CasscfStep>().nroots;
@@ -234,6 +241,7 @@ impl Step<MainBus> for Caspt2Step {
         let roots = shared.config.options::<CasscfStep>().nroots;
         let out = Caspt2Output {
             settings: (options.shift, options.imaginary_shift, options.ipea),
+            frozen: options.frozen(&shared.dims),
             references: budget.heap(roots),
             results: budget.heap(roots),
         };
@@ -271,40 +279,11 @@ impl Step<MainBus> for Caspt2Step {
         let (n, q) = (shared.dims.n_ao, shared.dims.eri.n_aux);
         let strings = (l.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
         let (mut h_mo, mut b_mo) = (scratch.device(GPU0, l.h), scratch.device(GPU0, l.b));
-        let mut slab = scratch.pinned(GPU0, l.slab);
         let c = part(casscf.c(), 0, n * n);
-        {
-            // h C into B's room, then Cᵀ (h C); within an i32, as
-            // mem_budget refuses n² past one.
-            let (gpu, ni) = (held.gpu(GPU0), n as i32);
-            let mut hc = part_mut(&mut b_mo, 0, n * n);
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                ni,
-                ni,
-                1.0,
-                h.h(),
-                ni,
-                &c,
-                ni,
-                0.0,
-                &mut hc,
-                ni,
-            )?;
-            gpu.gemm(
-                OP_T, OP_N, ni, ni, ni, 1.0, &c, ni, &hc, ni, 0.0, &mut h_mo, ni,
-            )?;
-        }
-        (eri.fitted()?).transform(
-            &shared.dims.eri,
-            &shared.basis,
-            held,
-            (c, n),
-            (c, n),
-            &mut slab[..n * n * q],
-        )?;
+        // h C goes into B's room, which the upload then fills.
+        let at = (&shared.dims.eri, &shared.basis);
+        let into = (&mut b_mo, &mut h_mo, None, scratch.pinned(GPU0, l.slab));
+        let slab = integrals(eri.fitted()?, at, held, (part(h.h(), 0, n * n), c, n), into)?;
         let gpu = held.gpu(GPU0);
         let _slab = turn_read!(gpu.stream().upload(&mut b_mo, slab)?)?;
         let vectors = casscf.vectors();

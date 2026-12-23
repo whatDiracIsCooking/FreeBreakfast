@@ -28,6 +28,6 @@ multistate = "none"    # default "none": state-specific; "xms", "xdw" and "rms" 
 shift = 0.0            # default 0.0: the real shift, hartree
 imaginary_shift = 0.0  # default 0.0: the imaginary shift, hartree; not both nonzero
 ipea = 0.0             # default 0.0: the IPEA shift, hartree; nonzero breaks active-rotation invariance
-frozen_core = false    # default false: all-electron; true or a count is #4719's
+frozen_core = false    # default false: all-electron; true, the chemical core (O's 1s); a count, the lowest N
 load = false           # load: read caspt2.json from the input; write: it, on by default
 write = true
