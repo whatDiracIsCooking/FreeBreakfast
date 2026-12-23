@@ -83,14 +83,57 @@ pub const fn index(a: usize, b: usize) -> usize {
 )]
 #[must_use]
 pub fn components(basis: &BasisSet, charges: &[PointCharge]) -> [Vec<f64>; 9] {
+    pass(basis, charges, None, NINE)
+}
+
+/// The nine derivative pairs `(a, b)`, at [`index`]`(a, b)`.
+pub(crate) const NINE: [(usize, usize); 9] = [
+    (0, 0),
+    (0, 1),
+    (0, 2),
+    (1, 0),
+    (1, 1),
+    (1, 2),
+    (2, 0),
+    (2, 1),
+    (2, 2),
+];
+
+/// The axis of a side that is not differentiated: `(UNDIFFERENTIATED,
+/// UNDIFFERENTIATED)` is V itself.
+pub(crate) const UNDIFFERENTIATED: usize = 3;
+
+/// The pass behind [`components`]: for each `(a, b)` of `derivatives`
+/// (an axis in `0..3`, or [`UNDIFFERENTIATED`]), the matrix
+/// `sum_C -Z_C <∂_a μ| v_C |∂_b ν>`, column-major `n × n`. With `zeta`
+/// `None` each `v_C` is the point charge's `1/|r - C|`; with
+/// `Some(zeta)` it is the potential of charge `C`'s normalized Gaussian
+/// `(ζ_C/π)^{3/2} exp(-ζ_C |r - C|²)`, `zeta[C]` its exponent: the Boys
+/// argument's and the prefactor's exponent `p` becomes `p ζ / (p + ζ)`
+/// (`crate::gaussian_nucleus`). Point charges take exactly the arithmetic
+/// [`components`] always has.
+#[debug_requires(
+    le!(highest_momentum(basis), MAX_MOMENTUM),
+    "no shell is past MAX_MOMENTUM"
+)]
+#[debug_requires(
+    zeta.is_none_or(|zeta| zeta.len() == charges.len()),
+    "one exponent per charge"
+)]
+pub(crate) fn pass<const K: usize>(
+    basis: &BasisSet,
+    charges: &[PointCharge],
+    zeta: Option<&[f64]>,
+    derivatives: [(usize, usize); K],
+) -> [Vec<f64>; K] {
     let n = basis.nao_sphe() as usize;
     let shells = basis.shells();
     let views = SolidHarmonics::through(basis);
-    let rows: Vec<[Vec<f64>; 9]> = (0..shells.len())
+    let rows: Vec<Vec<Vec<f64>>> = (0..shells.len())
         .into_par_iter()
-        .map(|sa| bra_rows(basis, sa, &views, charges))
+        .map(|sa| bra_rows(basis, sa, &views, charges, zeta, &derivatives))
         .collect();
-    let mut g: [Vec<f64>; 9] = std::array::from_fn(|_| vec![0.0; n * n]);
+    let mut g: [Vec<f64>; K] = std::array::from_fn(|_| vec![0.0; n * n]);
     for (sa, block) in rows.iter().enumerate() {
         let row0 = basis.ao_offset_sphe(sa as u32) as usize;
         for (matrix, rows) in g.iter_mut().zip(block) {
@@ -140,25 +183,28 @@ fn highest_momentum(basis: &BasisSet) -> usize {
         .unwrap_or(0)
 }
 
-/// Bra shell `sa`'s rows of the nine matrices: each `nsph_a × n`, row
+/// Bra shell `sa`'s rows of [`pass`]' matrices: each `nsph_a × n`, row
 /// `ia`, column `ν` at `ia n + ν`.
 fn bra_rows(
     basis: &BasisSet,
     sa: usize,
     views: &[SolidHarmonics],
     charges: &[PointCharge],
-) -> [Vec<f64>; 9] {
+    zeta: Option<&[f64]>,
+    derivatives: &[(usize, usize)],
+) -> Vec<Vec<f64>> {
     let n = basis.nao_sphe() as usize;
     let shells = basis.shells();
     let a = &shells[sa];
     let la = a.angular_momentum() as usize;
     let nsa = 2 * la + 1;
-    let mut rows: [Vec<f64>; 9] = std::array::from_fn(|_| vec![0.0; nsa * n]);
-    let mut pair = PairScratch::new(highest_momentum(basis));
+    let mut rows: Vec<Vec<f64>> = vec![vec![0.0; nsa * n]; derivatives.len()];
+    let mut pair = PairScratch::new(highest_momentum(basis), derivatives.len());
     for (sb, b) in shells.iter().enumerate() {
         let lb = b.angular_momentum() as usize;
         let col0 = basis.ao_offset_sphe(sb as u32) as usize;
-        let cartesian = pair.shell_pair(a, b, &views[la], &views[lb], charges);
+        let cartesian =
+            pair.shell_pair(a, b, (&views[la], &views[lb]), (charges, zeta), derivatives);
         let size = views[la].ncart() * views[lb].ncart();
         for (rows, block) in rows.iter_mut().zip(cartesian) {
             let spherical = to_spherical(&block[..size], &views[la], &views[lb]);
@@ -186,14 +232,15 @@ struct PairScratch {
     r: Vec<f64>,
     /// The Boys values of one separation.
     f: Vec<f64>,
-    /// The nine contracted Cartesian blocks, `ncart_a × ncart_b` at
-    /// `ia ncart_b + ib`.
-    cartesian: [Vec<f64>; 9],
+    /// The contracted Cartesian blocks, one per derivative pair,
+    /// `ncart_a × ncart_b` at `ia ncart_b + ib`.
+    cartesian: Vec<Vec<f64>>,
 }
 
 impl PairScratch {
-    /// Scratch for shells up to momentum `l_max`.
-    fn new(l_max: usize) -> PairScratch {
+    /// Scratch for shells up to momentum `l_max` and `blocks` derivative
+    /// pairs.
+    fn new(l_max: usize, blocks: usize) -> PairScratch {
         let side = l_max + 2;
         let d = 2 * l_max + 3;
         let ncart = (l_max + 1) * (l_max + 2) / 2;
@@ -203,21 +250,22 @@ impl PairScratch {
             w: vec![0.0; d * d * d],
             r: vec![0.0; d * d * d * d],
             f: vec![0.0; d],
-            cartesian: std::array::from_fn(|_| vec![0.0; ncart * ncart]),
+            cartesian: vec![vec![0.0; ncart * ncart]; blocks],
         }
     }
 
-    /// The nine contracted Cartesian blocks of shells `a`, `b`, each
-    /// `ncart_a × ncart_b` at `ia ncart_b + ib`, the first
-    /// `ncart_a ncart_b` values of each vector.
+    /// The contracted Cartesian blocks of shells `a`, `b`, one per pair
+    /// of `derivatives`, each `ncart_a × ncart_b` at `ia ncart_b + ib`,
+    /// the first `ncart_a ncart_b` values of each vector; the charges and
+    /// their exponents as [`pass`] takes them.
     fn shell_pair(
         &mut self,
         a: &Shell,
         b: &Shell,
-        va: &SolidHarmonics,
-        vb: &SolidHarmonics,
-        charges: &[PointCharge],
-    ) -> &[Vec<f64>; 9] {
+        (va, vb): (&SolidHarmonics, &SolidHarmonics),
+        (charges, zeta): (&[PointCharge], Option<&[f64]>),
+        derivatives: &[(usize, usize)],
+    ) -> &[Vec<f64>] {
         let (la, lb) = (va.l(), vb.l());
         let (nca, ncb) = (va.ncart(), vb.ncart());
         let at_a = point(a);
@@ -243,14 +291,13 @@ impl PairScratch {
                     hermite_expansion(la + 1, lb + 1, p, at[k] - at_a[k], at[k] - at_b[k], e);
                     derivative_tables(la, lb, alpha, beta, e, &mut self.tables[k]);
                 }
-                self.potential(order, p, at, charges);
+                self.potential(order, p, at, charges, zeta);
                 let w = &self.w;
                 let [tx, ty, tz] = &self.tables;
                 for (ia, &[i, j, k]) in va.powers().iter().enumerate() {
                     for (ib, &[l, m, nn]) in vb.powers().iter().enumerate() {
                         let (x, y, z) = ((i * db + l) * d, (j * db + m) * d, (k * db + nn) * d);
-                        for (c, block) in self.cartesian.iter_mut().enumerate() {
-                            let (da, dbk) = (c / 3, c % 3);
+                        for (block, &(da, dbk)) in self.cartesian.iter_mut().zip(derivatives) {
                             // Each axis's table: bit 0 the bra's derivative,
                             // bit 1 the ket's.
                             let kind = |axis: usize| {
@@ -283,14 +330,33 @@ impl PairScratch {
     }
 
     /// `W_tuv = -sum_C Z_C R_tuv(p, P - C)`, `t + u + v <= order`, into
-    /// `self.w` at side `order + 1`.
-    fn potential(&mut self, order: usize, p: f64, at: [f64; 3], charges: &[PointCharge]) {
+    /// `self.w` at side `order + 1`; for a Gaussian charge of exponent
+    /// `ζ`, `-Z_C sqrt(q / p) R_tuv(q, P - C)` at `q = p ζ / (p + ζ)`,
+    /// which the `2 pi / p` of the pair's weight makes the Gaussian's
+    /// `2 pi / p sqrt(ζ / (p + ζ))`.
+    fn potential(
+        &mut self,
+        order: usize,
+        p: f64,
+        at: [f64; 3],
+        charges: &[PointCharge],
+        zeta: Option<&[f64]>,
+    ) {
         let d = order + 1;
         self.w[..d * d * d].fill(0.0);
-        for charge in charges {
+        for (c, charge) in charges.iter().enumerate() {
             let r = sub(at, charge.position);
-            self.hermite_coulomb(order, p, r);
-            let z = -charge.charge;
+            let z = match zeta {
+                None => {
+                    self.hermite_coulomb(order, p, r);
+                    -charge.charge
+                }
+                Some(zeta) => {
+                    let q = p * zeta[c] / (p + zeta[c]);
+                    self.hermite_coulomb(order, q, r);
+                    -charge.charge * (q / p).sqrt()
+                }
+            };
             for t in 0..=order {
                 for u in 0..=order - t {
                     let row = (t * d + u) * d;
