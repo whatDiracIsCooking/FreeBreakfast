@@ -7,7 +7,8 @@
 //! Hessian file, refuses a mode with `ω² ≤ 0` by name, and draws sample
 //! `index`; [`run`] runs it over [`SaCasscf`], from the start or resumed
 //! from its checkpoint. Atomic units; the draw is seeded by
-//! `sampling.seed` on stream `index` (`fb_aims::initial`).
+//! `sampling.seed` on stream `index` (`fb_aims::initial`), and so are a
+//! selection's draws ([`Config::selection`]).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -19,6 +20,7 @@ use fb_aims::hessian::Hessian;
 use fb_aims::initial::{NormalModes, Widths};
 use fb_aims::refine::Refine;
 use fb_aims::run::{self, Counted, Ended, Files, Resumed};
+use fb_aims::selection::Selection;
 use fb_aims::spawn::{CAP, Direction, Spawning};
 use serde::{Deserialize, Deserializer};
 
@@ -93,6 +95,14 @@ pub struct Dynamics {
     /// refused (`fb_aims::refine`, #5420); absent, none.
     #[serde(default)]
     pub refine: Option<Refinement>,
+    /// The stochastic selection, `"none"` (by default), `"energy"` or
+    /// `"decoherence"` (`spawning::selection`, #5431).
+    #[serde(default = "no_selection")]
+    pub selection: String,
+    /// The selection's `ε`, a.u. of energy (`spawning::SELECTION_EPSILON`
+    /// by default).
+    #[serde(default = "selection_epsilon")]
+    pub selection_epsilon: f64,
 }
 
 /// `[dynamics.refine]`, each key `fb_aims::refine::Refine`'s and its
@@ -193,6 +203,12 @@ fn least() -> usize {
 fn coupling_level() -> usize {
     Refine::default().coupling
 }
+fn no_selection() -> String {
+    "none".into()
+}
+fn selection_epsilon() -> f64 {
+    spawning::SELECTION_EPSILON
+}
 
 /// Why a configuration was refused or its run stopped.
 #[derive(Debug)]
@@ -285,6 +301,8 @@ impl Config {
         if let Some(r) = d.refine {
             spawning::refine(r.into()).map_err(|e| format!("dynamics.refine.{e}"))?;
         }
+        spawning::selection(&d.selection, d.selection_epsilon, 0, 0)
+            .map_err(|e| format!("dynamics.{e}"))?;
         Ok(())
     }
 
@@ -303,7 +321,12 @@ impl Config {
 
     /// The run's settings: the file's mode, the elements at the centroid,
     /// `Spawning::new` along the file's direction at its threshold and cap,
-    /// and the file's refinement.
+    /// and the file's refinement and selection (sample `sampling.index`'s,
+    /// [`Config::selection`]).
+    ///
+    /// # Panics
+    ///
+    /// As [`Config::selection`].
     pub fn settings(&self) -> run::Settings {
         let d = &self.dynamics;
         run::Settings {
@@ -318,8 +341,22 @@ impl Config {
             elements: Elements::Centroid,
             substeps: 1,
             refine: d.refine.map(Refine::from),
-            selection: None,
+            selection: self.selection(self.sampling.index),
         }
+    }
+
+    /// Sample `index`'s selection: `dynamics.selection` at
+    /// `selection_epsilon`, its draws seeded by `sampling.seed` on stream
+    /// `index`, so that a sample's selections depend on those two alone.
+    ///
+    /// # Panics
+    ///
+    /// If `dynamics.selection` or `selection_epsilon` is one
+    /// [`Config::parse`] refuses.
+    pub fn selection(&self, index: u64) -> Option<Selection> {
+        let d = &self.dynamics;
+        spawning::selection(&d.selection, d.selection_epsilon, self.sampling.seed, index)
+            .expect("a selection Config::parse took")
     }
 
     /// Sample `index`'s directory, `output.dir/sample-<index>`.
@@ -394,7 +431,10 @@ pub fn run(
         every: config.output.every,
         stop,
     };
-    let s = config.settings();
+    let s = run::Settings {
+        selection: config.selection(index),
+        ..config.settings()
+    };
     let states = config.system.states;
     let (ended, resumed) = match begin {
         Begin::Resume => {
