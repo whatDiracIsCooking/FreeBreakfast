@@ -33,17 +33,17 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// σ are on gpu0, one `o² v² + o v` vector each, `[R2, R1]` in the
 /// amplitudes' `[t2, t1]` order.
 pub struct Sigma<'a, 'l> {
-    cut: Cut,
-    p: Phases,
-    n: usize,
+    pub(super) cut: Cut,
+    pub(super) p: Phases,
+    pub(super) n: usize,
     /// Every orbital's energy, the MO store's three blocks, t1 and t2.
     eps: &'a [f64],
-    store: [&'a [f64]; 3],
-    t1: &'a [f64],
-    t2: &'a [f64],
-    work: &'a mut Work,
-    gpus: Vec<OnGpu<'l>>,
-    zero: Gpu0<'l>,
+    pub(super) store: [&'a [f64]; 3],
+    pub(super) t1: &'a [f64],
+    pub(super) t2: &'a [f64],
+    pub(super) work: &'a mut Work,
+    pub(super) gpus: Vec<OnGpu<'l>>,
+    pub(super) zero: Gpu0<'l>,
 }
 
 impl<'a, 'l> Sigma<'a, 'l> {
@@ -245,64 +245,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             h_r
         };
         let (r2, r1) = (&h_r[..l2], &h_r[l2..column]);
-        // The first-order dress at t1 and R1 on every GPU, then F̃ˣ.
-        let stage = scope!("first order");
-        let Work {
-            oo_x,
-            vo_x,
-            vv_x,
-            shares_x,
-            fock,
-            fock_x,
-            ..
-        } = &mut *self.work;
-        let dressed = Mutex::new(Dressed {
-            oo: oo_x,
-            vo: vo_x,
-            ov: &mut [],
-            vv: vv_x,
-            shares: &mut shares_x[..p.dress.host_lens()[4]],
-        });
-        let (store, t1) = (self.store, self.t1);
-        let in_place = p.held && n == 1;
-        let items: Vec<_> = (held.all_gpus().into_iter())
-            .zip(rings)
-            .zip(self.gpus.iter_mut())
-            .collect();
-        fan_out(items, |((gpu, its), on)| {
-            let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
-            let staging = home(&mut on.h_dress)?;
-            let len = on.vv_x.len();
-            let vv_x = in_place.then(|| part_mut(&mut on.vv_x, 0, len));
-            let back = (p.dress).run_first_order_share(
-                (gpu.gpu(), n),
-                gpu,
-                its,
-                staging,
-                store,
-                (t1, r1),
-                &mut s,
-                &dressed,
-                vv_x,
-            )?;
-            on.h_dress = Some(back);
-            Ok(())
-        })?;
-        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
-        if p.held && !in_place {
-            let vv_x: &[f64] = vv;
-            let items: Vec<_> = (held.all_gpus().into_iter())
-                .zip(rings)
-                .zip(self.gpus.iter_mut())
-                .collect();
-            fan_out(items, |((gpu, its), on)| {
-                let staging = home(&mut on.h_dress)?;
-                on.h_dress = Some((p.dress).upload_vv(gpu, its, staging, vv_x, &mut on.vv_x)?);
-                Ok(())
-            })?;
-        }
-        p.dress.first_order_fock(fock, r1, shares, fock_x);
-        stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))?;
+        self.dress_along(held, rings, r1, p.held)?;
         // The ladder's and the right phase's shares on every GPU.
         let Work {
             vv,
@@ -459,6 +402,81 @@ impl<'a, 'l> Sigma<'a, 'l> {
         let star = &mut self.zero.star;
         p.right.sum(gpu, &self.gpus[GPU0].out, star, sigma)?;
         stage.end([gpu.stream()])
+    }
+
+    /// The first-order dress at t1 and `r1` on every GPU into the host
+    /// slabs `oo_x`, `vo_x` and `vv_x`, its batches dealt, then F̃ˣ on the
+    /// host: [`apply`](Sigma::apply)'s second stage. `on_device` puts
+    /// `B̃ˣ_vv` onto every GPU instead where [held](Phases::held), as
+    /// `apply` reads it; otherwise it stays in its host slab.
+    ///
+    /// # Errors
+    /// A phase's or a copy's failure.
+    pub(super) fn dress_along(
+        &mut self,
+        held: &mut Held<'_>,
+        rings: &[&ForkStream],
+        r1: &[f64],
+        on_device: bool,
+    ) -> Status {
+        let (p, n) = (self.p, self.n);
+        let stage = scope!("first order");
+        let Work {
+            oo_x,
+            vo_x,
+            vv_x,
+            shares_x,
+            fock,
+            fock_x,
+            ..
+        } = &mut *self.work;
+        let dressed = Mutex::new(Dressed {
+            oo: oo_x,
+            vo: vo_x,
+            ov: &mut [],
+            vv: vv_x,
+            shares: &mut shares_x[..p.dress.host_lens()[4]],
+        });
+        let (store, t1) = (self.store, self.t1);
+        let in_place = on_device && n == 1;
+        let items: Vec<_> = (held.all_gpus().into_iter())
+            .zip(rings)
+            .zip(self.gpus.iter_mut())
+            .collect();
+        fan_out(items, |((gpu, its), on)| {
+            let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
+            let staging = home(&mut on.h_dress)?;
+            let len = on.vv_x.len();
+            let vv_x = in_place.then(|| part_mut(&mut on.vv_x, 0, len));
+            let back = (p.dress).run_first_order_share(
+                (gpu.gpu(), n),
+                gpu,
+                its,
+                staging,
+                store,
+                (t1, r1),
+                &mut s,
+                &dressed,
+                vv_x,
+            )?;
+            on.h_dress = Some(back);
+            Ok(())
+        })?;
+        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        if on_device && !in_place {
+            let vv_x: &[f64] = vv;
+            let items: Vec<_> = (held.all_gpus().into_iter())
+                .zip(rings)
+                .zip(self.gpus.iter_mut())
+                .collect();
+            fan_out(items, |((gpu, its), on)| {
+                let staging = home(&mut on.h_dress)?;
+                on.h_dress = Some((p.dress).upload_vv(gpu, its, staging, vv_x, &mut on.vv_x)?);
+                Ok(())
+            })?;
+        }
+        p.dress.first_order_fock(fock, r1, shares, fock_x);
+        stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))
     }
 
     /// ξ into `xi` on gpu0, the amplitudes' residual Ω's tangent in its

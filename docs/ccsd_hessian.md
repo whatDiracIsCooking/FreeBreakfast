@@ -269,8 +269,9 @@ first-order dress at a first-order B on every block and a t1^x (#4903);
 `omega`, ξ^x's share (#4904), over every GPU by EOM's sigma,
 `Sigma::xi` (#5035); `density`, 𝒟^(x) and Γ3[X], the two families apart
 (#4905, #4908); `store`, a coordinate's D^(x), Γ3^(x) and Γ3_rel[X]
-over every GPU from one start at t and λ (#5092); `lambda`, ζ^x (#4906,
-#4909); `amplitudes`, the solve (#4910); `response`, the traces (#4914). r^x on every block is
+over every GPU from one start at t and λ (#5092); `lambda`, ζ^x's shares
+(#4906, #4909, #5086), over every GPU by EOM's sigma, `Sigma::zeta`
+(#5113); `amplitudes`, the solve (#4910); `response`, the traces (#4914). r^x on every block is
 `EriManager`'s (#4902).
 
 ## Config
