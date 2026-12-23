@@ -13,6 +13,7 @@
   "ncas": 3,
   "ncore": 10,
   "operators": [
+    "amfi",
     "pnucxp",
     "random"
   ],

@@ -133,6 +133,15 @@ byte: only the new `pnucxp` files and the `operators` list of
 `<case>.json` were added (a rerun reproduces the rest to about 1e-12,
 not bitwise, as below). #5459 and #5460 use the same slot.
 
+#5459 adds `amfi`, the atomic mean-field operator: `pnucxp` plus, on each
+atom's diagonal block, `(α²/2) [J − 3/2 (K1 + K2)]` of the one-centre
+`int2e_p1vxp1` at the element's baked SAD stamp (`reference/amfi.py`'s
+`operator`, `notes/amfi.md`). It writes `<case>_amfi_*` and adds `amfi`
+to `<case>.json`'s `operators`; every other committed file was kept byte
+for byte. Its checks: Hermitian 5.2e-19, singlet–singlet zero 6.8e-21,
+rotation invariance 1.1e-19, `h^k` antisymmetric 8.7e-19; the run took
+2.7 s and `--check` (2.6 s) held every committed file to 6.2e-13.
+
 ## The files
 
 Under `reference/data/spin_states/`. Every `.npy` is float64 written

@@ -31,7 +31,8 @@ the case's `TreeMole` returning `(h^x, h^y, h^z)`, three real
 antisymmetric AO matrices in the tree's order and normalization; every
 registered operator is run over every case and written under its name.
 `random` (seeded) is #5450's; #5457 adds `pnucxp`, the one-electron
-Breit-Pauli operator `(α²/2) int1e_pnucxp` with the bare charges.
+Breit-Pauli operator `(α²/2) int1e_pnucxp` with the bare charges; #5459
+adds `amfi`, `pnucxp` plus each atom's mean-field block (`amfi.py`).
 
 From the worktree root:
 
@@ -235,7 +236,21 @@ def operator_pnucxp(tree) -> tuple[np.ndarray, ...]:
     return tuple(scale * hk for hk in pnucxp)
 
 
-OPERATORS = {"random": operator_random, "pnucxp": operator_pnucxp}
+def operator_amfi(tree) -> tuple[np.ndarray, ...]:
+    """The atomic mean-field operator (#5459): `pnucxp` plus, on each atom's
+    diagonal block, `(α²/2) [J − 3/2 (K1 + K2)]` of the one-centre
+    `int2e_p1vxp1` at the element's baked SAD stamp (`amfi.py`,
+    `notes/amfi.md`)."""
+    import amfi
+
+    return amfi.operator(tree)
+
+
+OPERATORS = {
+    "random": operator_random,
+    "pnucxp": operator_pnucxp,
+    "amfi": operator_amfi,
+}
 
 
 # ---------------------------------------------------------------------------
