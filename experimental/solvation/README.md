@@ -319,7 +319,7 @@ and nothing beside them.
 | `surface_hessian` | The second derivatives of S and of the areas, contracted | #5912 |
 | | 1.4e-8 of the difference, symmetric to 3.9e-16 | |
 | `double_layer_hessian` | The second derivative of D, contracted | #5913 |
-| | not built: #5913 | |
+| | 3.3e-11 of the difference, symmetric to 2.2e-16 | |
 | `esp_derivative` | The derivative of the potential at every point, and of the Fock term as matrices | #5914 |
 | | not built: #5914 | |
 | `esp_hessian` | The second derivative of the potential, contracted | #5915 |
@@ -886,7 +886,27 @@ the difference's and not the derivative's:
 
 ### `double_layer_hessian`
 
-Not built: #5913.
+`d(molecule, &surface, a, b)`: `Σ a_P b_Q ∂²D_PQ`, a symmetric
+`3 natoms × 3 natoms` matrix laid out as `surface_hessian`'s. With
+`D_PQ = g d·n_Q`, `d = r_P − r_Q` and the normal fixed, a pair's block is
+
+```text
+γ (d nᵀ + n dᵀ + d·n 1) + (γ'/r) (d·n) d dᵀ,   γ = g'/r
+```
+
+on the two owners' diagonal blocks and negated between them. D is not
+symmetric in P and Q, so every ordered pair is taken. The diagonal is
+constant and D has no switching function, so there is no other term.
+
+`tests/double_layer_hessian.rs`, seeded random vectors scaled by `F_P`, 1.5 s
+in debug on two threads:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the difference of `SurfaceGradient::d`, five-point at 1e-4 bohr | 1e-6 | 3.3e-11 |
+| symmetry | 1e-10 | 2.2e-16 |
+| translation: each row's sum over the atoms | 1e-10 | 2.0e-14 |
+| one atom's surface: the matrix is zero | exact | 0 |
 
 ### `esp_derivative`
 
