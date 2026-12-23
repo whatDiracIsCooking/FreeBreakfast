@@ -1,0 +1,56 @@
+# `ic_mr_ccsd/`: internally contracted multireference CCSD, a host prototype
+
+icMRCCSD here is |Ψ⟩ = e^T |0⟩ over a CAS reference |0⟩, T the spin-free
+singles and doubles in the eight classes of
+[`docs/caspt2.md`](../../docs/caspt2.md), orthogonalised, with the
+reference's CI vector relaxed (milestone 115). It is state-specific and a
+singlet, and it covers the energy only. The spec is
+[`note/ic_mr_ccsd.md`](note/ic_mr_ccsd.md).
+
+It is built twice. An oracle in determinants is exact at every order of the
+commutator series and checks the second layer: generated terms over the
+active space's RDMs, the form a port would take. The milestone settles
+which truncation, threshold and operators to build, and what they cost.
+
+This is plain Python over PySCF and numpy on the CPU. It needs no GPU and
+no build of this tree, and neither gate runs it. It imports
+`tools/emit/caspt2_reference.py` and copies nothing out of it, so a change
+in `tools/emit/` may break it, which `experimental/` allows. Run everything
+from the repository root with the `tools` dependency group:
+
+```bash
+uv sync --frozen --group tools --python 3.13
+OMP_NUM_THREADS=2 uv run --frozen --group tools pytest -rs -s experimental/ic_mr_ccsd/test_<module>.py
+```
+
+Importing `caspt2_reference` takes about 40 s, because its
+`nevpt2_reference` imports block2.
+
+## What is here
+
+One row per module of the milestone; each module's issue fills its own.
+
+| Module | Issue | What |
+|--------|-------|------|
+| [`note/ic_mr_ccsd.md`](note/ic_mr_ccsd.md) | #5802 | The working spec: the state, the operators and their labels, the metric and its cut, the equations, the truncation order and where the series ends, the solve, the exact limits, the RDM layouts, the names the modules share. |
+| [`space.py`](space.py) | #5802 | The determinant space: strings over core, active and virtual orbitals with no cap (or one), E_pq, H, the CAS embedding, in PySCF's order and signs. Against `caspt2_reference.Strings` at the cap: equal entry for entry; H\|c⟩ against PySCF's: at most 2.2e-15 of the norm. H on 245,025 determinants: 0.4 s, 0.6 GB. |
+| `outside/` | #5803 | not built yet |
+| `states.py` | #5804 | not built yet |
+| `operators.py` | #5805 | not built yet |
+| `rdm.py` | #5806 | not built yet |
+| `wick.py` | #5807 | not built yet |
+| `metric.py` | #5808 | not built yet |
+| `hbar.py` | #5809 | not built yet |
+| `terms/metric.py`, `terms/energy.py` | #5810 | not built yet |
+| `solve.py`, the amplitudes | #5811 | not built yet |
+| `terms/residual.py`, orders 0 and 1 | #5812 | not built yet |
+| `solve.py`, the relaxation | #5813 | not built yet |
+| `terms/residual.py`, order 2 | #5814 | not built yet |
+| `terms/heff.py` | #5815 | not built yet |
+| `truncation.py` | #5816 | not built yet |
+| `threshold.py` | #5817 | not built yet |
+| `extensivity.py` | #5819 | not built yet |
+| `benchmark.py` | #5820 | not built yet |
+| `contracted.py` | #5821 | not built yet |
+| `cost.py` | #5823 | not built yet |
+| `note/verdict.md`, `note/design.md` | #5824 | not built yet |
