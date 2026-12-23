@@ -1,8 +1,9 @@
 //! Spawning on ethylene over [`SaCasscf`](crate::electronic::SaCasscf):
-//! `fb_aims`' [`run`] in mode `Vector` at the centroid, from one TBF
-//! (README, "Spawning on ethylene").
+//! `fb_aims`' [`run`] at the centroid, from one TBF (README, "Spawning on
+//! ethylene").
 //!
-//! [`settings`] is the run's, [`basis`] its one initial TBF (refusing
+//! [`settings`] is the run's, in a mode and along a direction [`mode`] and
+//! [`direction`] read by name, [`basis`] its one initial TBF (refusing
 //! [`Elements::Quadrature`] by name), and [`beside_seam`] the start the
 //! gated test and the `spawn` binary take: a geometry beside the
 //! twisted-pyramidalised intersection and a momentum toward it. Atomic
@@ -58,20 +59,51 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The run's settings at `dt` to `time`: mode [`Coupling::Vector`],
-/// [`Spawning::new`] along [`Direction::Coupling`] (`Λ_spawn = 1e-3`,
-/// back-propagation, repeated spawning, at most 20 TBFs), the elements at
-/// the centroid.
-pub fn settings(dt: f64, time: f64) -> Settings {
+/// The run's settings at `dt` to `time` in `mode`: [`Spawning::new`] along
+/// `direction` (`Λ_spawn = 1e-3`, back-propagation, repeated spawning, at
+/// most 20 TBFs), the elements at the centroid.
+pub fn settings(dt: f64, time: f64, mode: Coupling, direction: Direction) -> Settings {
     Settings {
-        mode: Coupling::Vector,
-        spawning: Spawning::new(Direction::Coupling),
+        mode,
+        spawning: Spawning::new(direction),
         dt,
         time,
         elements: Elements::Centroid,
         substeps: 1,
         refine: None,
         selection: None,
+    }
+}
+
+/// The mode named `name`: `"vector"` [`Coupling::Vector`], `"overlap"`
+/// [`Coupling::Overlap`].
+///
+/// # Errors
+///
+/// Any other name, the message naming it and the names allowed.
+pub fn mode(name: &str) -> Result<Coupling, String> {
+    match name {
+        "vector" => Ok(Coupling::Vector),
+        "overlap" => Ok(Coupling::Overlap),
+        _ => Err(format!("{name:?}: not one of \"vector\", \"overlap\"")),
+    }
+}
+
+/// The direction named `name`: `"coupling"` [`Direction::Coupling`],
+/// `"gradient-difference"` [`Direction::GradientDifference`], `"momentum"`
+/// [`Direction::Momentum`].
+///
+/// # Errors
+///
+/// Any other name, the message naming it and the names allowed.
+pub fn direction(name: &str) -> Result<Direction, String> {
+    match name {
+        "coupling" => Ok(Direction::Coupling),
+        "gradient-difference" => Ok(Direction::GradientDifference),
+        "momentum" => Ok(Direction::Momentum),
+        _ => Err(format!(
+            "{name:?}: not one of \"coupling\", \"gradient-difference\", \"momentum\""
+        )),
     }
 }
 
