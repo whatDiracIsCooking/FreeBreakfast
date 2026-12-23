@@ -32,6 +32,10 @@
 //!   smaller, at `RAISED_STEP`; the run prints the miss at 2h beside it,
 //!   the truncation's estimate, and asserts the kept counts constant over
 //!   the stencil.
+//! - **(c) Both at floor 0 at `h2o_skew_cation_sto3g_sa3`**, the open-shell
+//!   cation, whose Cs-symmetric transitions leave modes with a ket's
+//!   numerators at round-off where a bra's are not: the product skips such
+//!   a mode only on a pole, as the reverse does.
 //! - **At floor 0 `Rotation::In` is `Rotation::Out`'s product** within
 //!   1e-12 of the largest term, every class, the RDMs held.
 //! - **The refusals**, one call each: a non-diagonal h and a non-diagonal
