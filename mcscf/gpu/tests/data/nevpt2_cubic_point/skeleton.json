@@ -1,0 +1,110 @@
+{
+  "guard": {
+    "adjoint_pc": [
+      -0.44925860729324074
+    ],
+    "adjoint_sc": [
+      -0.4804249432000078
+    ],
+    "relaxed_pc": [
+      -85.29821991238961
+    ],
+    "relaxed_sc": [
+      -85.29821991238951
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/k3_adjoint_pc.npy": "7d55cd7715f96c95c20c5f15d198973522f0d5cad74b5a635e23d7c4893aa747",
+    "tests/data/nevpt2_cubic_point/k3_adjoint_sc.npy": "bd960c0041254e348448ea3144d413907aea988c26280903c66bb188b181e6cd",
+    "tests/data/nevpt2_cubic_point/k3_relaxed_moved_pc.npy": "2a3f1839dd68a48d2e60937a8ea111b220e82ce636e0a1274629b37b393f47cb",
+    "tests/data/nevpt2_cubic_point/k3_relaxed_moved_sc.npy": "d545d5322edd5cc5ac09c5e6a12c16f3802380c08430f63f9d5defa27979b7d5",
+    "tests/data/nevpt2_cubic_point/k3_relaxed_pc.npy": "75fb18a655d32953c46c05068cd7e6142a761ea7dc552acce9346b32594225ff",
+    "tests/data/nevpt2_cubic_point/k3_relaxed_sc.npy": "2e239bedc0bb261e29b340ec6be2320f440aba48a70bba3cd816d02aa43c7037",
+    "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_skeleton_device::writes_the_difference_references --test-threads=1",
+    "revision": "31a20cc725d0-dirty"
+  },
+  "record": {
+    "adjoint_pc": {
+      "directional": {
+        "bar": 0.0038674781649105537,
+        "value": 24.302443007628124
+      },
+      "h": 0.000244140625,
+      "resolved": 192,
+      "sigma": 3.7096861702838796e-14,
+      "visible": 726,
+      "worst_ratio": 4.1204658991752305
+    },
+    "adjoint_sc": {
+      "directional": {
+        "bar": 0.004292097849079208,
+        "value": 42.42854938904444
+      },
+      "h": 0.000244140625,
+      "resolved": 201,
+      "sigma": 3.9045073597216506e-14,
+      "visible": 717,
+      "worst_ratio": 4.09470763961773
+    },
+    "geometries": 6622,
+    "gradient_over_its_bar": [
+      0.45216162239584895,
+      0.4511492048160856
+    ],
+    "layout": "[5][3 n_atom]³ C order: R(h), its bar, D(h), D(2h), D(4h); (x 3 n_atom + y) 3 n_atom + z",
+    "relaxed_moved_pc": {
+      "directional": {
+        "bar": 0.000020561581486942488,
+        "value": 7.693286734477927
+      },
+      "h": 0.0078125,
+      "resolved": 702,
+      "sigma": 1.2121606106403194e-12,
+      "visible": 729,
+      "worst_ratio": 3.85600140139122
+    },
+    "relaxed_moved_sc": {
+      "directional": {
+        "bar": 0.000019965767868944054,
+        "value": 7.692701481437932
+      },
+      "h": 0.0078125,
+      "resolved": 702,
+      "sigma": 1.212160610640318e-12,
+      "visible": 729,
+      "worst_ratio": 3.8578720193497857
+    },
+    "relaxed_pc": {
+      "directional": {
+        "bar": 0.0003273610041348817,
+        "value": -14.936323268183818
+      },
+      "h": 0.0078125,
+      "resolved": 651,
+      "sigma": 2.4243212212806387e-12,
+      "visible": 729,
+      "worst_ratio": 3.214072470543765
+    },
+    "relaxed_sc": {
+      "directional": {
+        "bar": 0.00032807445543469807,
+        "value": -14.957098443837216
+      },
+      "h": 0.0078125,
+      "resolved": 657,
+      "sigma": 2.424321221280636e-12,
+      "visible": 729,
+      "worst_ratio": 3.267679630585128
+    },
+    "seconds": 1003.0,
+    "seeds": [
+      52720,
+      52721,
+      52722
+    ]
+  }
+}

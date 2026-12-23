@@ -318,7 +318,7 @@ fn antisymmetric(f: &[f64], m: usize) -> Vec<f64> {
 }
 
 /// `a b`, both `n × n`, column-major.
-fn product(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
+pub(super) fn product(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
     let mut out = vec![0.0; n * n];
     for j in 0..n {
         for k in 0..n {
