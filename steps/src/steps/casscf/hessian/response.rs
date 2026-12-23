@@ -33,7 +33,7 @@
 //! another CASSCF need not share.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, Kind, Lease};
+use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::df_hessian::{DYNAMIC_TERMS, cp_layout};
@@ -159,7 +159,14 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         let orbitals = (dims.n_ao, space.n_core, space.n_act);
         let most = atoms(shared);
         let at = (columns, (most, own(shared, most)), dims.n_atom);
-        let t = cp_layout(&dims.eri, orbitals, &sets, (&weights, dynamic), at)?;
+        let t = cp_layout(
+            (&mut Layout::new(), &mut Layout::new()),
+            &dims.eri,
+            orbitals,
+            &sets,
+            (&weights, dynamic),
+            at,
+        )?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         files::declare_staging::<Self>(shared, budget);

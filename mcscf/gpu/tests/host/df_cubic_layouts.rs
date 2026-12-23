@@ -3,7 +3,8 @@
 //! (`docs/memory.md`, "Step scratch"): `df_cubic` [`K3Spans::averaged`]
 //! and [`K3AverageSpans`], `casscf_cubic_response` z^x's [`cp_layout`]
 //! and [`ResponseSpans::averaged`], and `casscf_cubic_roots` a root's
-//! [`BodySpans::new`], [`K3Spans::new`] and [`ResponseSpans::averaged`].
+//! [`BodySpans::new`], [`K3Spans::new`] and [`ResponseSpans::averaged`],
+//! then its path's [`cp_layout`].
 //! The host alone: a heap-backed ledger,
 //! carved and never launched on.
 
@@ -106,6 +107,7 @@ fn k3_average_lays_past_the_averaged_k3() {
 fn the_averaged_response_lays_past_the_cp_layout() {
     let s = case();
     let mut cp = cp_layout(
+        (&mut Layout::new(), &mut Layout::new()),
         &s.dims,
         s.orbitals,
         &s.sets,
@@ -204,4 +206,44 @@ fn a_roots_body_k3_and_response_lay_past_one_another() {
     let _held_device = lease.device(0, Layout::new().span::<u8>(held.0));
     let _held_pinned = lease.pinned(0, Layout::new().span::<u8>(held.1));
     let _tenants = response.carve(&lease);
+}
+
+/// `casscf_cubic_roots`' path at a root: [`cp_layout`] past a
+/// [`BodySpans::new`] in the same layouts, which then hold both.
+#[test]
+fn a_roots_cp_layout_lays_past_its_body() {
+    let s = case();
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let body = BodySpans::new(
+        (&mut device, &mut pinned),
+        (&s.dims, s.atoms),
+        (s.orbitals.1, s.orbitals.2),
+        &s.sets,
+        s.atoms,
+        (&s.weights, false),
+    )
+    .unwrap()
+    .bytes();
+    let at = (2 * 3 * s.atoms, (s.atoms, s.atoms), s.atoms);
+    let lay = |layouts| {
+        cp_layout(
+            layouts,
+            &s.dims,
+            s.orbitals,
+            &s.sets,
+            (&s.weights, false),
+            at,
+        )
+    };
+    let cp = lay((&mut device, &mut pinned)).unwrap();
+    let alone = lay((&mut Layout::new(), &mut Layout::new())).unwrap();
+    let (past, alone) = (
+        (cp.device.bytes(), cp.pinned.bytes()),
+        (alone.device.bytes(), alone.pinned.bytes()),
+    );
+    assert_eq!(past, (device.bytes(), pinned.bytes()));
+    assert!(
+        past.0 >= body.0 + alone.0 && past.1 >= body.1 + alone.1,
+        "the CP tenants' {alone:?} bytes lie past the body's {body:?}, to {past:?}"
+    );
 }

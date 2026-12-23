@@ -161,9 +161,9 @@ pub struct CpOutput<'a> {
 /// and with dynamic weights the Woodbury step's ([`WoodburySpans`]) and
 /// the mix's ([`MixSpans`]).
 pub struct CpTenants {
-    /// Every device tenant.
+    /// Every device tenant, past what the caller's layout held.
     pub device: Layout,
-    /// Every pinned tenant.
+    /// Every pinned tenant, past what the caller's layout held.
     pub pinned: Layout,
     h_eff: Span<f64>,
     eri: Span<f64>,
@@ -202,12 +202,15 @@ pub struct CpTenants {
 /// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past one
 /// root [`SaSpans`], its walk in runs of at most `most` atoms of `n_atom`
 /// and L_xλ in runs of `own` (at most `most`), and with `dynamic` weights [`WoodburySpans`] and [`MixSpans`].
+/// They are the next tenants of `device` and `pinned` on gpu0, which then
+/// hold the tenants' [`CpTenants::device`] and [`CpTenants::pinned`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
 /// [`SigmaSpans::new`]'s.
 #[allow(clippy::too_many_lines, reason = "one tenant a line")]
 pub fn cp_layout(
+    layouts: (&mut Layout, &mut Layout),
     dims: &EriDims,
     (n, nc, a): (usize, usize, usize),
     sets: &(StringSet, StringSet),
@@ -219,7 +222,7 @@ pub fn cp_layout(
     let roots = weights.len();
     let dim = sets.0.count() * sets.1.count();
     let count = Pairs::new(m, nc, a)?.count();
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let (mut device, mut pinned) = (std::mem::take(layouts.0), std::mem::take(layouts.1));
     let (m2a2, a4) = (m * m * a * a, a.pow(4));
     let h_eff = device.span(a * a);
     let eri = device.span(a4);
@@ -269,7 +272,7 @@ pub fn cp_layout(
     } else {
         None
     };
-    Ok(CpTenants {
+    let t = CpTenants {
         h_slab: pinned.span(q * a * m),
         h_energy: pinned.span(2),
         h_h_eff: pinned.span(a * a),
@@ -297,7 +300,10 @@ pub fn cp_layout(
         root,
         dynamic,
         mix,
-    })
+    };
+    let _: Span<u8> = layouts.0.span(t.device.bytes());
+    let _: Span<u8> = layouts.1.span(t.pinned.bytes());
+    Ok(t)
 }
 
 /// The step's `compute` (the module doc), from the layout `t`

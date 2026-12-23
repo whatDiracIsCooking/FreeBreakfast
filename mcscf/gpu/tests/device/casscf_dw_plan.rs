@@ -1024,6 +1024,7 @@ impl Step<Run> for CpS {
         let n_atom = s.n_atom();
         let (nx, n3, r) = (stack_columns(n_atom), 3 * n_atom, s.roots());
         let spans = cp_layout(
+            (&mut Layout::new(), &mut Layout::new()),
             &s.dims,
             s.orbitals,
             &s.sets,
@@ -1192,6 +1193,7 @@ impl Step<Run> for ZxS {
         let (n3, r) = (3 * n_atom, s.roots());
         let dynamic = s.cubic != Some(Weighting::Fixed);
         let spans = cp_layout(
+            (&mut Layout::new(), &mut Layout::new()),
             &s.dims,
             s.orbitals,
             &s.sets,
@@ -1528,6 +1530,7 @@ impl<const S: usize> Step<Run> for RootPathS<S> {
         let n_atom = s.n_atom();
         let n3 = 3 * n_atom;
         let spans = cp_layout(
+            (&mut Layout::new(), &mut Layout::new()),
             &s.dims,
             s.orbitals,
             &s.sets,

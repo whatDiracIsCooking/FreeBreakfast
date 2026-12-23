@@ -666,6 +666,7 @@ impl Step<Run> for CpS {
         let n_atom = s.n_atom();
         let (nx, n3, j) = (stack_columns(n_atom), 3 * n_atom, &s.job);
         let spans = cp_layout(
+            (&mut Layout::new(), &mut Layout::new()),
             &s.dims,
             s.orbitals,
             &s.sets,

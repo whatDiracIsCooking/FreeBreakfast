@@ -155,6 +155,7 @@ pub(crate) fn own(shared: &Shared, most: usize) -> usize {
     let orbitals = (n, space.n_core, space.n_act);
     fb_core_gpu::budget::widest(&admissible, (limit, limit), |own| {
         cp_layout(
+            (&mut Layout::new(), &mut Layout::new()),
             &dims.eri,
             orbitals,
             &sets,
