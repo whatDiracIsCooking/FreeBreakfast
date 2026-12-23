@@ -12,6 +12,7 @@ mod df_cubic_layouts;
 mod dynamic_hessian;
 mod dynamic_weights_third;
 mod exy_spans;
+mod nevpt2_cubic_koo;
 mod nevpt2_cubic_reference_guard;
 mod nevpt2_divisions;
 mod nevpt2_dynamic_weights;

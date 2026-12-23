@@ -7,5 +7,8 @@
 //! - [`rotation`]: eq. rot3, t's parts with κ and no second- or
 //!   third-derivative integral, at N's adjoint and at each coordinate's
 //!   first-order adjoint, and the CI vectors' jets.
+//! - [`koo`]: eq. koo3, the κ_oo rows, what κ_oo adds to Ψ's third path
+//!   derivative and the multiplier term past their parts along (κ_nr, c).
 
+pub mod koo;
 pub mod rotation;
