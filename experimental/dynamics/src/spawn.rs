@@ -7,8 +7,14 @@
 //! that), and a momentum changed along a [`Direction`] so that the classical
 //! energy is the parent's ([`adjust`]). The run loop that applies them is
 //! [`crate::run`].
+//!
+//! In mode [`Coupling::Hybrid`] (`note.md` §10, §11) the coupling watched is
+//! the parent's quasi-diabatic `|G_IJ|`, `G = Ũ Ũ̇ᵀ` of its last step, and a
+//! child, placed in its parent's convention, takes the parent's `U` at the
+//! spawn point ([`back_propagate`] carries it along the child's way back).
 
 use crate::basis::{Coupling, npi};
+use crate::diabatic::{self, Diabats, Frame};
 use crate::electronic::{Electronic, Want};
 use crate::gaussian::{Gaussian, Pair};
 use crate::trajectory::{self, Tbf};
@@ -20,11 +26,13 @@ pub const OVERLAP_CAP: f64 = 0.6;
 /// The direction along which a child's momentum is changed (`note.md` §9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
-    /// `d̂_IJ(R)`, from one extra evaluation at the spawn.
+    /// `d̂_IJ(R)`, from one extra evaluation at the spawn, the one that asks
+    /// for a coupling vector.
     Coupling,
-    /// `(∇E_J − ∇E_I) / |·|`, from the same extra evaluation.
+    /// `(∇E_J − ∇E_I) / |·|`: `∇E_I` is the parent's at its point and `∇E_J`
+    /// the child's start's, so no extra evaluation.
     GradientDifference,
-    /// `P̂`: a rescaling of the momentum.
+    /// `P̂`: a rescaling of the momentum, no extra evaluation.
     Momentum,
 }
 
@@ -104,19 +112,30 @@ pub enum Refusal {
 
 /// `Λ_IJ` of `tbf` (on I) towards `state` J at its current point
 /// (`note.md` §9): `|τ̄_IJ|` over the step that ended there in mode
-/// [`Coupling::Overlap`], `|d_IJ · P/m|` in mode [`Coupling::Vector`].
-/// `None` where the point does not carry it: in mode `Overlap` a point with
-/// no step behind it, in mode `Vector` a TBF that does not store `d_IJ`;
-/// always in mode [`Coupling::Hybrid`], whose coupling is the basis's
-/// (`Basis::frames`), not the TBF's: its criterion is #5005's.
-pub fn strength<C>(tbf: &Tbf<C>, state: usize, mode: Coupling, dt: f64) -> Option<f64> {
+/// [`Coupling::Overlap`], `|d_IJ · P/m|` in mode [`Coupling::Vector`], and
+/// in mode [`Coupling::Hybrid`] `|G_IJ|`, `G = Ũ Ũ̇ᵀ` of the step that ended
+/// there, from `frame`, the TBF's tracked diabats (`Basis::frames`;
+/// `note.md` §11). `None` where the point does not carry it: in modes
+/// `Overlap` and `Hybrid` a point with no step behind it (or, `Hybrid`, no
+/// frame), in mode `Vector` a TBF that does not store `d_IJ`.
+pub fn strength<C>(
+    tbf: &Tbf<C>,
+    frame: Option<&Frame>,
+    state: usize,
+    mode: Coupling,
+    dt: f64,
+) -> Option<f64> {
     let i = tbf.state();
     match mode {
         Coupling::Overlap => {
             let u = tbf.point().overlap.as_ref()?;
             Some(npi(u, i, state, dt).abs())
         }
-        Coupling::Hybrid => None,
+        Coupling::Hybrid => {
+            let g = frame?.generator.as_ref()?;
+            let n = tbf.signs().len();
+            Some(g[i * n + state].abs())
+        }
         Coupling::Vector => {
             let d = tbf.point().coupling(i, state)?;
             let m = tbf.mass();
@@ -163,9 +182,16 @@ fn unit(v: &[f64]) -> Option<Vec<f64>> {
 /// reason, when frustrated or when one of `others` (the TBFs already on
 /// `state`) overlaps it above [`OVERLAP_CAP`].
 ///
+/// The child's start is one evaluation at the centre, sign-fixed against the
+/// parent's point (`Tbf::continuing`). With [`Direction::GradientDifference`]
+/// and [`Direction::Momentum`] it is made first: it gives `E_J` and `∇E_J`,
+/// and the parent's point `E_I` and `∇E_I`, so nothing more is asked of the
+/// backend. [`Direction::Coupling`] first makes one extra evaluation for
+/// `d_IJ` (and the energies), and the start only once the child is made.
+///
 /// # Panics
 ///
-/// If the backend does not return what the spawn evaluation asked for.
+/// If the backend does not return what an evaluation asked for.
 pub fn child<C, E: Electronic<Carried = C>>(
     electronic: &mut E,
     parent: &Tbf<C>,
@@ -176,29 +202,55 @@ pub fn child<C, E: Electronic<Carried = C>>(
 ) -> Result<Result<Tbf<C>, Refusal>, trajectory::Error> {
     let i = parent.state();
     let g = parent.gaussian();
-    // The spawn's one extra evaluation; the direction's sign does not
-    // matter (`β u` is even in `u`), so no carried point is needed.
-    let want = Want {
-        gradients: vec![i, state],
-        couplings: vec![(i, state)],
-        overlap: false,
+    let mass = parent.mass();
+    let place = |electronic: &mut E, couplings: Vec<(usize, usize)>| {
+        Tbf::continuing(
+            electronic,
+            g.clone(),
+            state,
+            mass,
+            couplings,
+            parent.carried(),
+            parent.signs(),
+        )
     };
-    let (point, _) = electronic.evaluate(&g.centre, &want, None)?;
-    let u = match direction {
-        Direction::Coupling => unit(point.coupling(i, state).expect("the wanted coupling")),
-        Direction::GradientDifference => {
-            let gi = point.gradient(i).expect("the wanted gradient");
-            let gj = point.gradient(state).expect("the wanted gradient");
-            let diff: Vec<f64> = gj.iter().zip(gi).map(|(a, b)| a - b).collect();
-            unit(&diff)
+    let (u, excess, start) = match direction {
+        Direction::Coupling => {
+            // The direction's sign does not matter (`β u` is even in `u`),
+            // so no carried point is needed.
+            let want = Want {
+                couplings: vec![(i, state)],
+                ..Want::default()
+            };
+            let (point, _) = electronic.evaluate(&g.centre, &want, None)?;
+            let d = point.coupling(i, state).expect("the wanted coupling");
+            let excess = point.energies[i] - point.energies[state];
+            (unit(d), excess, None)
         }
-        Direction::Momentum => unit(&g.momentum),
+        Direction::GradientDifference | Direction::Momentum => {
+            let start = place(electronic, couplings.clone())?;
+            let u = if direction == Direction::Momentum {
+                unit(&g.momentum)
+            } else {
+                let gi = parent
+                    .point()
+                    .gradient(i)
+                    .expect("a TBF stores its gradient");
+                let gj = start
+                    .point()
+                    .gradient(state)
+                    .expect("a TBF stores its gradient");
+                let diff: Vec<f64> = gj.iter().zip(gi).map(|(a, b)| a - b).collect();
+                unit(&diff)
+            };
+            let excess = parent.potential() - start.potential();
+            (u, excess, Some(start))
+        }
     };
-    let excess = point.energies[i] - point.energies[state];
-    let Some(momentum) = u.and_then(|u| adjust(&g.momentum, &u, parent.mass(), excess)) else {
+    let Some(momentum) = u.and_then(|u| adjust(&g.momentum, &u, mass, excess)) else {
         return Ok(Err(Refusal::Frustrated));
     };
-    let gaussian = Gaussian::new(g.centre.clone(), momentum, g.phase, g.width.clone());
+    let gaussian = Gaussian::new(g.centre.clone(), momentum.clone(), g.phase, g.width.clone());
     let largest = others
         .iter()
         .map(|o| Pair::new(o, &gaussian).overlap().norm())
@@ -206,16 +258,11 @@ pub fn child<C, E: Electronic<Carried = C>>(
     if largest > OVERLAP_CAP {
         return Ok(Err(Refusal::Overlapped(largest)));
     }
-    let tbf = Tbf::continuing(
-        electronic,
-        gaussian,
-        state,
-        parent.mass(),
-        couplings,
-        parent.carried(),
-        parent.signs(),
-    )?;
-    Ok(Ok(tbf))
+    let start = match start {
+        Some(start) => start,
+        None => place(electronic, couplings)?,
+    };
+    Ok(Ok(start.with_momentum(momentum)))
 }
 
 /// Velocity Verlet's `|H₂|` at `tbf`'s point (`note.md` §4).
@@ -252,20 +299,61 @@ fn shadow_term<C, E: Electronic<Carried = C>>(
     Ok(curvature.abs() / (12.0 * m * m) + g2 / (24.0 * m))
 }
 
+/// A TBF's tracked diabats on its way back: where they come from, and the frame.
+pub type Carry<'a, C> = Option<(&'a Diabats<C>, Frame)>;
+
+/// Why a back-propagation stopped.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BackError {
+    /// The TBF could not be stepped.
+    Trajectory(trajectory::Error),
+    /// Its frame could not be carried (mode [`Coupling::Hybrid`]).
+    Diabats(diabatic::Error),
+}
+
+impl std::fmt::Display for BackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BackError::Trajectory(e) => write!(f, "{e}"),
+            BackError::Diabats(e) => write!(f, "diabats: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for BackError {}
+
+impl From<trajectory::Error> for BackError {
+    fn from(e: trajectory::Error) -> Self {
+        BackError::Trajectory(e)
+    }
+}
+
 /// `tbf` propagated back `steps` steps of `dt` on its own surface (velocity
 /// Verlet with `−dt`, its phase and sign convention tracked as forward), and
-/// its classical energy along the way against the estimate.
+/// its classical energy along the way against the estimate. With `frame`
+/// (mode [`Coupling::Hybrid`]) its tracked diabats are carried along the same
+/// steps by the alignment a forward step makes (`Frame::continuing`), and
+/// returned with no generator: the run's next forward step makes the first.
 pub fn back_propagate<C, E: Electronic<Carried = C>>(
     electronic: &mut E,
     mut tbf: Tbf<C>,
+    frame: Carry<'_, C>,
     steps: usize,
     dt: f64,
-) -> Result<(Tbf<C>, Back), trajectory::Error> {
+) -> Result<(Tbf<C>, Back, Option<Frame>), BackError> {
     let e0 = tbf.energy();
     let mut h2 = shadow_term(electronic, &tbf)?;
     let mut excursion = 0.0_f64;
+    let (diabats, mut frame) = match frame {
+        Some((d, f)) => (Some(d), Some(f)),
+        None => (None, None),
+    };
     for _ in 0..steps {
+        let before = tbf.signs().to_vec();
         tbf.step(electronic, -dt)?;
+        if let (Some(d), Some(f)) = (diabats, &frame) {
+            frame = Some(Frame::continuing(d, f, &before, &tbf).map_err(BackError::Diabats)?);
+        }
         excursion = excursion.max((tbf.energy() - e0).abs());
         h2 = h2.max(shadow_term(electronic, &tbf)?);
     }
@@ -274,7 +362,7 @@ pub fn back_propagate<C, E: Electronic<Carried = C>>(
         energy_excursion: excursion,
         verlet_bar: 2.0 * dt * dt * h2,
     };
-    Ok((tbf, back))
+    Ok((tbf, back, frame))
 }
 
 #[cfg(test)]

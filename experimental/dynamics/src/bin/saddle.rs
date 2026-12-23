@@ -7,10 +7,11 @@
 //! centroid (`note.md` §5, what the package does) or by quadrature over x.
 //! `cargo run --release --locked --bin saddle`.
 
-use fb_dynamics_toy::basis::Coupling;
+use fb_dynamics_toy::basis::{Basis, Coupling};
 use fb_dynamics_toy::electronic::{Electronic, Signs, Surrogate, Want};
 use fb_dynamics_toy::gaussian::{Gaussian, Pair};
 use fb_dynamics_toy::model::{Cut, Diabatic};
+use fb_dynamics_toy::property::Property;
 use fb_dynamics_toy::run::{Settings, run};
 use fb_dynamics_toy::spawn::{self, Direction, Spawning};
 use fb_dynamics_toy::trajectory::Tbf;
@@ -124,15 +125,14 @@ fn main() {
             spawning: Spawning::new(Direction::Coupling),
             dt: DT,
             time: STEPS as f64 * DT,
+            property: Property::standard(0.0),
         };
-        let out = run(
-            &mut s,
+        let basis = Basis::new(
             vec![parent.clone()],
             vec![Complex64::new(1.0, 0.0)],
-            2,
-            &settings,
-        )
-        .expect("the run");
+            settings.mode,
+        );
+        let out = run(&mut s, basis, 2, &settings).expect("the run");
         let spawn = &out.spawns[0];
         let at = (spawn.time / DT).round() as usize;
         let joined = (spawn.joined / DT).round() as usize;
@@ -146,7 +146,7 @@ fn main() {
             .expect("the evaluation")
             .expect("a downward spawn is made");
         // The child from t = 0: back to the start, then forward.
-        let (child, _) = spawn::back_propagate(&mut s, child, at, DT).expect("back");
+        let (child, _, _) = spawn::back_propagate(&mut s, child, None, at, DT).expect("back");
         let mut cpath = vec![child];
         for _ in 0..STEPS {
             let mut t = cpath.last().expect("a point").clone();

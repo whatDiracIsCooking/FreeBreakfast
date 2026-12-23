@@ -12,7 +12,8 @@ use fb_dynamics_toy::electronic::Eigenvectors;
 use fb_dynamics_toy::gaussian::Gaussian;
 use fb_dynamics_toy::grid::{Axis, Packet, Wavepacket};
 use fb_dynamics_toy::model::Cone;
-use fb_dynamics_toy::run::{Ensemble, Settings, ensemble};
+use fb_dynamics_toy::property::Property;
+use fb_dynamics_toy::run::{Ensemble, Settings, ensemble, pool};
 use fb_dynamics_toy::spawn::{Direction, Spawning};
 use num_complex::Complex64;
 
@@ -204,6 +205,7 @@ fn marginal_ensemble(e: &Ensemble<Eigenvectors>, state: usize) -> Vec<f64> {
 }
 
 fn main() {
+    let pool = pool(0);
     let modes = [Coupling::Vector, Coupling::Overlap];
     let directions = [
         (Direction::Coupling, "d"),
@@ -237,7 +239,7 @@ fn main() {
             .iter()
             .flat_map(|&m| directions.iter().map(move |&(d, n)| (m, d, n)))
             .collect();
-        // Serial: the repository's lint keeps threads to its executor.
+        // Each ensemble's samples at once on the pool, collected by index.
         let grid_result = grid(offset);
         let ensembles: Vec<_> = settings
             .iter()
@@ -252,7 +254,9 @@ fn main() {
                         spawning: Spawning::new(direction),
                         dt: DT,
                         time: TIME,
+                        property: Property::standard(0.0),
                     },
+                    &pool,
                 )
                 .expect("the run")
             })

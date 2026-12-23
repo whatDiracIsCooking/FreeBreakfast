@@ -166,6 +166,14 @@ impl<C> Tbf<C> {
         Ok(())
     }
 
+    /// The same TBF with its momentum replaced: its point, which does not
+    /// depend on the momentum, is kept (a spawned child's momentum is
+    /// adjusted after its start's evaluation, `note.md` §9).
+    pub fn with_momentum(mut self, momentum: Vec<f64>) -> Self {
+        self.gaussian.momentum = momentum;
+        self
+    }
+
     /// The frozen Gaussian: centre, momentum, phase and widths.
     pub fn gaussian(&self) -> &Gaussian {
         &self.gaussian
