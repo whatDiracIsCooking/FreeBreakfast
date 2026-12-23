@@ -407,10 +407,15 @@ a count past the reference's core is refused naming
 Every root has the molecule's spin, N_α − N_β = 2S, and every statement
 here holds over spin-summed RDMs at the reference's parity: the classes,
 couplings and solve are spin-free, and F is the spin-averaged Fock of the
-spin-summed γ. A reference whose roots do not all have the molecule's spin
-is refused naming it. The open-shell references, a doublet and a triplet
-state-specific and a two-root XMS doublet, are the only check of the
-path (#4704, #4718, #4722).
+spin-summed γ. **Nothing from the orbitals on changes**, as NEVPT2's
+([`nevpt2.md`](nevpt2.md), "Open shells"): the string sets are the
+reference's (N_α, N_β), and S is theirs, |N_α − N_β| / 2. Each root's
+⟨S²⟩ = N − N²/4 − ½ (Σ_pq ⟨E_pq E_qp⟩ − n N), from its dm2 over the n
+active orbitals and N electrons; a root more than 1e-6 off S(S+1), the
+CI solver's own slack, is `Unsupported` naming the root and its ⟨S²⟩.
+The open-shell references, a doublet and a triplet state-specific and a
+two-root XMS doublet, are the only check of the path (#4704, #4718,
+#4722).
 
 ## Where it runs and what it holds
 

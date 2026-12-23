@@ -15,6 +15,7 @@ mod caspt2_classes_device;
 mod caspt2_fock_device;
 mod caspt2_heff_device;
 mod caspt2_ipea_device;
+mod caspt2_open_shell_device;
 mod caspt2_shift_device;
 mod caspt2_sigma_ia_device;
 mod caspt2_sigma_it_device;
