@@ -30,6 +30,7 @@ use crate::gaussian::Gaussian;
 use crate::grid::Packet;
 use crate::model::Diabatic;
 use crate::refine::{self, Floor, Halt, Refine, Rejections, Trigger};
+use crate::selection::{self, Selected, Selection};
 use crate::spawn::{self, Spawn, Spawning};
 use crate::trajectory::{self, Tbf};
 
@@ -56,6 +57,9 @@ pub struct Settings {
     /// ([`refine`], #5420); `None`, never: every step is taken whole and
     /// the first refused one stops the run.
     pub refine: Option<Refine>,
+    /// How the basis is selected at a point where no coupling region is
+    /// open ([`selection`], #5424); `None`, never.
+    pub selection: Option<Selection>,
 }
 
 /// Why a run stopped.
@@ -120,6 +124,8 @@ pub struct Outcome<C> {
     /// steps and the back-propagations of the run as it stands (a rebuild
     /// counts again what it retakes).
     pub rejections: Rejections,
+    /// Every selection that drew ([`Settings::selection`]), in order.
+    pub selections: Vec<Selected>,
 }
 
 /// The norm's drift and its bound so far, the last step's `M_n`, the
@@ -475,6 +481,11 @@ struct State<C> {
     /// The points before this are final, and in the output if there is one.
     written: usize,
     output: Option<Output>,
+    /// The generator of [`Settings::selection`]'s draws, and its selections so
+    /// far. A rebuild never goes back past a selection, made only where no
+    /// region is open, so neither is in the snapshots.
+    rng: Option<ChaCha8Rng>,
+    selections: Vec<Selected>,
 }
 
 impl<C: Clone> State<C> {
@@ -526,6 +537,8 @@ impl<C: Clone> State<C> {
             snapshots,
             written: 0,
             output,
+            rng: settings.selection.as_ref().map(Selection::generator),
+            selections: vec![],
         }
     }
 
@@ -556,6 +569,8 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         let n = s.n;
         let t = n as f64 * dt;
         let n0 = s.n0;
+        // The matrices at the last accepted substep's end, for the selection.
+        let mut at_end: Option<basis::Matrices> = None;
         // One substep of `h`, its norm's drift and bound in `track`; under
         // refinement, the trigger that refused it.
         let mut substep = |basis: &mut Basis<C>,
@@ -589,6 +604,9 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             track.bound += local;
             track.previous = Some(m0);
             track.drift = track.drift.max((basis.norm() - n0).abs());
+            if settings.selection.is_some() {
+                at_end = Some(step.end);
+            }
             Ok(None)
         };
         match &settings.refine {
@@ -775,6 +793,9 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 }
             }
         }
+        if let (Some(rule), Some(m)) = (&settings.selection, &at_end) {
+            select(s, memo, rule, m, (n + 1) as f64 * dt);
+        }
         s.snapshots.push((
             s.basis.clone(),
             s.history.clone(),
@@ -813,7 +834,46 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         norm_drift: s.track.drift,
         norm_bound: s.track.bound,
         rejections: s.track.rejections,
+        selections: s.selections.clone(),
     })))
+}
+
+/// [`selection::select`] at `time`, if no TBF's coupling to any state is in
+/// a region (so that no rebuild goes back past it): the dropped TBFs leave
+/// the watches, the regions, the identities, and the last step's `M_n`.
+fn select<C: Clone, E: Electronic>(
+    s: &mut State<C>,
+    memo: &mut Memo<'_, E>,
+    rule: &Selection,
+    end: &basis::Matrices,
+    time: f64,
+) {
+    if s.history.iter().flatten().any(|w| w.entry.is_some()) {
+        return;
+    }
+    let rng = s.rng.as_mut().expect("a generator with a selection");
+    let Some(selected) = selection::select(rule, &mut s.basis, &end.h, &end.s, time, rng) else {
+        return;
+    };
+    let new: HashMap<usize, usize> = selected
+        .kept
+        .iter()
+        .enumerate()
+        .map(|(k, &i)| (i, k))
+        .collect();
+    s.history = selected
+        .kept
+        .iter()
+        .map(|&i| s.history[i].clone())
+        .collect();
+    memo.ids = selected.kept.iter().map(|&i| memo.ids[i]).collect();
+    s.first = s
+        .first
+        .iter()
+        .filter_map(|&(i, j, e)| Some((*new.get(&i)?, j, e)))
+        .collect();
+    s.track.previous = None;
+    s.selections.push(selected);
 }
 
 /// The points before `frontier` are final: written out, and their snapshots dropped.
@@ -1148,6 +1208,8 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
         w.field("track", track);
         w.field("ids", ids);
     }
+    w.field("rng", &s.rng);
+    w.field("selections", &s.selections);
     checkpoint::save(dir, &w.finish()).map_err(Error::Checkpoint)
 }
 
@@ -1194,6 +1256,8 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
                 r.field("ids")?,
             ));
         }
+        let rng = r.field("rng")?;
+        let selections = r.field("selections")?;
         r.end()?;
         Ok(Loaded {
             state: State {
@@ -1211,6 +1275,8 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
                 snapshots,
                 written,
                 output: None,
+                rng,
+                selections,
             },
             kept: (ids, kept, refused, children, next),
             backend,
@@ -1229,6 +1295,7 @@ impl<C> Field<C> for Settings {
         w.field("elements", &self.elements);
         w.field("substeps", &self.substeps);
         w.field("refine", &self.refine);
+        w.field("selection", &self.selection);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Settings {
@@ -1239,6 +1306,7 @@ impl<C> Field<C> for Settings {
             elements: r.field("elements")?,
             substeps: r.field("substeps")?,
             refine: r.field("refine")?,
+            selection: r.field("selection")?,
         })
     }
 }
@@ -1513,6 +1581,17 @@ pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
             .into_par_iter()
             .enumerate()
             .map(|(k, g)| {
+                // Sample k's selections draw on stream k.
+                let settings = &Settings {
+                    selection: settings.selection.map(
+                        |Selection::Energy { epsilon, seed, .. }| Selection::Energy {
+                            epsilon,
+                            seed,
+                            stream: k as u64,
+                        },
+                    ),
+                    ..*settings
+                };
                 let surrogate = Surrogate::new(model.clone(), Signs::Seeded(seed + 1 + k as u64));
                 let mut s = Counted::new(surrogate);
                 let basis = alone(&mut s, g, packet.state, &masses, STATES, settings)?;
@@ -1589,6 +1668,7 @@ mod tests {
                 elements,
                 substeps: 1,
                 refine: None,
+                selection: None,
             };
             let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
             for o in &e.outcomes {
@@ -1643,6 +1723,7 @@ mod tests {
                 elements: Elements::Centroid,
                 substeps: 1,
                 refine: None,
+                selection: None,
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
             let g = Gaussian::new(
@@ -1694,6 +1775,7 @@ mod tests {
                 elements: Elements::Centroid,
                 substeps: 1,
                 refine: None,
+                selection: None,
             };
             let e = ensemble(
                 &crate::model::Cone::STANDARD,
@@ -1754,6 +1836,7 @@ mod tests {
                 elements: Elements::Centroid,
                 substeps,
                 refine: None,
+                selection: None,
             };
             let mut s = Surrogate::new(model, Signs::Seeded(4963));
             let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
@@ -1966,6 +2049,7 @@ mod tests {
                 elements,
                 substeps: 1,
                 refine,
+                selection: None,
             };
             let steps = (settings.time / settings.dt).round() as usize;
             let per = 1 << refine.map_or(0, |r| r.least);
@@ -2051,6 +2135,7 @@ mod tests {
                 elements,
                 substeps: 1,
                 refine: None,
+                selection: None,
             };
             sampled(&Cut::WIDE, &cut, 4961, &settings, true)
         };
@@ -2099,6 +2184,7 @@ mod tests {
             elements: Elements::Centroid,
             substeps: 1,
             refine: None,
+            selection: None,
         };
         let go = |settings: &Settings, screen: f64| {
             let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(4963)));
@@ -2227,6 +2313,7 @@ mod tests {
                 elements,
                 substeps,
                 refine,
+                selection: None,
             };
             let fresh = || Surrogate::new(model, Signs::Seeded(4963));
             let begin =
@@ -2375,6 +2462,7 @@ mod tests {
                         least: k,
                         ..Refine::default()
                     }),
+                    selection: None,
                 };
                 let fine = Settings {
                     dt: coarse.dt / f64::from(1 << k),
@@ -2493,6 +2581,7 @@ mod tests {
                 energy: f64::INFINITY,
                 ..Refine::default()
             }),
+            selection: None,
         };
         let go = |bound: f64| {
             let mut s = Leash {
@@ -2555,6 +2644,7 @@ mod tests {
             elements: Elements::Centroid,
             substeps: 1,
             refine: Some(refine),
+            selection: None,
         };
         let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
         let mut s = Surrogate::new(cut, Signs::Seeded(5423));

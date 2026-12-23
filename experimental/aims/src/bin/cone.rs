@@ -83,6 +83,7 @@ fn settings(mode: Coupling, direction: Direction, dt: f64) -> Settings {
         elements: Elements::Centroid,
         substeps: 1,
         refine: None,
+        selection: None,
     }
 }
 

@@ -25,11 +25,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use num_complex::Complex64;
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
 
 use crate::basis::{self, Basis, Coupling, Elements, Matrix, Pieces, Quad, Record};
 use crate::electronic::Point;
 use crate::gaussian::Gaussian;
 use crate::refine::{Refine, Rejections, Trigger};
+use crate::selection::{Selected, Selection};
 use crate::spawn::{Back, Direction, Refusal, Spawn, Spawning};
 use crate::trajectory::Tbf;
 
@@ -508,6 +511,68 @@ fields!(Rejections {
     overlap,
     energy
 });
+
+fields!(Selected {
+    time,
+    kept,
+    dropped,
+    probability
+});
+
+impl<C> Field<C> for Selection {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        let Selection::Energy {
+            epsilon,
+            seed,
+            stream,
+        } = self;
+        w.token("Energy");
+        w.field("epsilon", epsilon);
+        w.field("seed", seed);
+        w.field("stream", stream);
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        match r.token()? {
+            "Energy" => Ok(Selection::Energy {
+                epsilon: r.field("epsilon")?,
+                seed: r.field("seed")?,
+                stream: r.field("stream")?,
+            }),
+            t => Err(format!("unknown Selection {t:?}")),
+        }
+    }
+}
+
+/// The generator as its 32-byte seed (four little-endian words), its stream
+/// and its word position (high and low words).
+impl<C> Field<C> for ChaCha8Rng {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        let seed: Vec<u64> = self
+            .get_seed()
+            .chunks_exact(8)
+            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        let word = self.get_word_pos();
+        w.field("seed", &seed);
+        w.field("stream", &self.get_stream());
+        w.field("word", &((word >> 64) as u64, word as u64));
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        let words: Vec<u64> = r.field("seed")?;
+        if words.len() != 4 {
+            return Err(format!("a seed of {} words, not 4", words.len()));
+        }
+        let mut seed = [0u8; 32];
+        for (b, x) in seed.chunks_exact_mut(8).zip(&words) {
+            b.copy_from_slice(&x.to_le_bytes());
+        }
+        let mut rng = ChaCha8Rng::from_seed(seed);
+        rng.set_stream(r.field("stream")?);
+        let (high, low): (u64, u64) = r.field("word")?;
+        rng.set_word_pos((u128::from(high) << 64) | u128::from(low));
+        Ok(rng)
+    }
+}
 
 /// A struct written as its fields, by name, some of them the backend's `C`.
 macro_rules! carrying {

@@ -128,6 +128,7 @@ fn main() {
             elements: Elements::Centroid,
             substeps: 1,
             refine: None,
+            selection: None,
         };
         let basis = Basis::new(
             vec![parent.clone()],

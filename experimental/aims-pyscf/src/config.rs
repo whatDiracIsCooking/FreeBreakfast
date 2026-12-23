@@ -242,6 +242,7 @@ impl Config {
             elements: Elements::Centroid,
             substeps: 1,
             refine: None,
+            selection: None,
         }
     }
 

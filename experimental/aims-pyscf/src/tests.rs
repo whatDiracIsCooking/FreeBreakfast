@@ -1203,6 +1203,7 @@ mod the_aims_binary {
             elements: fb_aims::basis::Elements::Centroid,
             substeps: 1,
             refine: None,
+            selection: None,
         };
         let mut finals = vec![];
         let mut dirs = vec![];
