@@ -1,0 +1,341 @@
+//! `fb_grid::ks` in the tree's cc-pVDZ: `lda,vwn`'s E_xc, V_xc and N
+//! against `ks`'s `nr_rks` goldens (`tests/data/README.md`, "`ks`") on
+//! water and formaldehyde at SSF levels 1 and 3; V exactly symmetric and
+//! independent of the thread count; check (a), at a seeded random
+//! `D = C Cᵀ` and seeded random symmetric δD on a seeded random molecule,
+//! `⟨V, δD⟩` against a central difference of E_xc along δD; and a GGA
+//! refused by a typed error.
+
+use std::path::{Path, PathBuf};
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_core::error_handling::ErrorKind;
+use fb_core::types::Double3;
+use fb_grid::ao::Ao;
+use fb_grid::becke::Scheme;
+use fb_grid::ks::{chunk, vxc};
+use fb_grid::molecule::MolecularGrid;
+use fb_grid::xc::Functional;
+use rand::{RngExt, SeedableRng};
+use rand_xorshift::XorShiftRng;
+use serde_json::Value;
+
+fn data(file: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(file)
+}
+
+fn header() -> Value {
+    let text = std::fs::read_to_string(data("ks.json")).expect("the header reads");
+    serde_json::from_str(&text).expect("the header is JSON")
+}
+
+fn npy(file: &Value) -> fb_io::npy::NpyArray {
+    let name = file.as_str().expect("a file name");
+    fb_io::npy::read_npy(Path::new(&data(name))).expect("the golden reads")
+}
+
+fn count(v: &Value) -> usize {
+    v.as_u64().expect("a count") as usize
+}
+
+/// A case's charges and nuclei (bohr), from its header.
+fn molecule(case: &Value) -> (Vec<u32>, Vec<[f64; 3]>) {
+    let charges = case["z"]
+        .as_array()
+        .expect("z")
+        .iter()
+        .map(|z| z.as_u64().expect("a charge") as u32)
+        .collect();
+    let nuclei = case["coords_bohr"]
+        .as_array()
+        .expect("coords")
+        .iter()
+        .map(|c| {
+            let c = |i: usize| c[i].as_f64().expect("a coordinate");
+            [c(0), c(1), c(2)]
+        })
+        .collect();
+    (charges, nuclei)
+}
+
+/// The tree's cc-pVDZ placed on the nuclei, primitive-normalised as the
+/// tree places it.
+fn basis(charges: &[u32], nuclei: &[[f64; 3]]) -> BasisSet {
+    let atoms = charges
+        .iter()
+        .zip(nuclei)
+        .map(|(&charge, &[x, y, z])| Atom {
+            position: Double3 { x, y, z },
+            element: Element::from_z(charge as u8).expect("an element"),
+        })
+        .collect();
+    fb_io::basis::resolve_basis("cc-pVDZ")
+        .expect("cc-pVDZ is compiled in")
+        .primitive_normalized()
+        .place(&Molecule::new(atoms, 0, 1))
+        .expect("the basis places")
+}
+
+/// The largest `|a_i − b_i|`.
+fn worst(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max)
+}
+
+/// `lda,vwn` (`Functional::SlaterVwn5`) at each case's D on the SSF grid at
+/// levels 1 and 3: E_xc against the golden's `exc` to 1e-10 E_h, V_xc
+/// against its file to 1e-10 in the largest element difference, N against
+/// its `electrons` to 1e-10 N; V exactly symmetric.
+///
+/// **The bar.** Ours and `nr_rks` are the same sums over the same points
+/// and weights (`n_points` checked), in another order, of pointwise values
+/// that agree to rounding: AOs within 6.1e-16 of their scale (`tests/ao.rs`),
+/// ρ within some `2 nao ε` of `Σ |D φ φ|` (`tests/ks_density.rs`), the
+/// functional within libxc's rounding (`tests/xc_lda.rs`, whose 1e-12 is a
+/// bar over eleven decades, not the agreement at these densities). The
+/// order alone moves a sum of `n` terms by at most `n ε Σ |terms|`: for
+/// E_xc, with `e < 0` at every point so `Σ |w e| = |E_xc| <= 13.8`, and
+/// `n <= 47816` (formaldehyde, level 3), 7.3e-11 in the worst order and
+/// some `sqrt(n) ε |E_xc|` ≈ 3e-13 in practice; for an element of V,
+/// `Σ_g w |vrho φ_μ φ_ν|`, of the size of the largest diagonal element, the
+/// same. libxc's density threshold (1e-24, under `cutoffs`) drops at most
+/// the header's `below_threshold_bound`, 5.2e-30 E_h, from E_xc, and from
+/// V at most `w |vrho| φ²` at those points, `vrho ~ ρ^{1/3} < 1e-8` times a
+/// ρ-sized `φ²`: far below the rounding. 1e-10 is above both, and a wrong
+/// term anywhere (a missing factor, a transposed D, a point dropped) is off
+/// by orders more.
+#[test]
+fn lda_matches_nr_rks() {
+    const BAR: f64 = 1e-10;
+    let h = header();
+    for case in h["cases"].as_array().expect("cases") {
+        let name = case["name"].as_str().expect("a name");
+        let (charges, nuclei) = molecule(case);
+        let basis = basis(&charges, &nuclei);
+        let ao = Ao::new(&basis);
+        let nao = ao.nao();
+        let dm = npy(&case["dm_file"]);
+        assert_eq!(dm.shape, [nao, nao]);
+        let total: f64 = charges.iter().map(|&z| f64::from(z)).sum();
+        for row in case["energies"].as_array().expect("energies") {
+            if row["functional"] != "lda_vwn" {
+                continue;
+            }
+            let level = count(&row["level"]);
+            let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf).expect("the grid");
+            assert_eq!(grid.points.len(), count(&row["n_points"]), "{name}");
+            let ours = vxc(&grid, &ao, &dm.data, Functional::SlaterVwn5).expect("an LDA");
+
+            let want = row["exc"].as_f64().expect("exc");
+            let exc_error = (ours.exc - want).abs();
+            assert!(
+                exc_error <= BAR,
+                "{name} level {level}: E_xc {:.15} against {want:.15}, off {exc_error:e}",
+                ours.exc
+            );
+            let want = row["electrons"].as_f64().expect("electrons");
+            let n_error = (ours.electrons - want).abs();
+            assert!(
+                n_error <= BAR * total,
+                "{name} level {level}: N {:.15} against {want:.15}, off {n_error:e}",
+                ours.electrons
+            );
+            let golden = npy(&row["file"]);
+            assert_eq!(golden.shape, [nao, nao]);
+            let v_error = worst(&ours.matrix, &golden.data);
+            let largest = golden.data.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            assert!(
+                v_error <= BAR,
+                "{name} level {level}: V_xc off {v_error:e} in its worst element"
+            );
+            for mu in 0..nao {
+                for nu in 0..mu {
+                    assert_eq!(
+                        ours.matrix[mu + nao * nu],
+                        ours.matrix[nu + nao * mu],
+                        "{name} level {level}: V_{mu}{nu}"
+                    );
+                }
+            }
+            println!(
+                "{name} level {level}: {} points, E_xc off {exc_error:.1e}, N off {n_error:.1e}, \
+                 V off {v_error:.1e} (largest |V| {largest:.3})",
+                grid.points.len()
+            );
+        }
+    }
+}
+
+/// One thread and the caller's pool give the same N, E_xc and V to the
+/// bit (water, level 1): the chunks are added in point order whatever runs
+/// them.
+#[test]
+fn the_result_does_not_depend_on_the_thread_count() {
+    let h = header();
+    let case = &h["cases"][0];
+    let (charges, nuclei) = molecule(case);
+    let basis = basis(&charges, &nuclei);
+    let ao = Ao::new(&basis);
+    let dm = npy(&case["dm_file"]).data;
+    let grid = MolecularGrid::new(&charges, &nuclei, 1, Scheme::Ssf).expect("the grid");
+    let pooled = vxc(&grid, &ao, &dm, Functional::SlaterVwn5).expect("an LDA");
+    let single = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("a pool")
+        .install(|| vxc(&grid, &ao, &dm, Functional::SlaterVwn5))
+        .expect("an LDA");
+    assert_eq!(pooled, single);
+}
+
+/// A GGA is refused, `Unsupported`, naming it; an LDA alone is not.
+#[test]
+fn a_gga_is_refused_by_name() {
+    let h = header();
+    let case = &h["cases"][0];
+    let (charges, nuclei) = molecule(case);
+    let basis = basis(&charges, &nuclei);
+    let ao = Ao::new(&basis);
+    let dm = npy(&case["dm_file"]).data;
+    let grid = MolecularGrid::new(&charges, &nuclei, 0, Scheme::Ssf).expect("the grid");
+    for functional in [Functional::PbeX, Functional::PbeC, Functional::Pbe] {
+        let error = vxc(&grid, &ao, &dm, functional).expect_err("a GGA");
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+        assert!(
+            error.message.contains(&format!("{functional:?}")),
+            "{}",
+            error.message
+        );
+    }
+    for functional in [Functional::Slater, Functional::Vwn5, Functional::Pw92] {
+        vxc(&grid, &ao, &dm, functional).expect("an LDA");
+    }
+}
+
+/// A seeded random H/C/O molecule of `natm` atoms in a 4-bohr box, no two
+/// nuclei nearer than 1.8 bohr (`tests/ks_density.rs`'s).
+fn system(seed: u64, natm: usize) -> (Vec<u32>, Vec<[f64; 3]>) {
+    let mut rng = XorShiftRng::seed_from_u64(seed);
+    let z: Vec<u32> = (0..natm)
+        .map(|_| [1, 6, 8][rng.random_range(0..3)])
+        .collect();
+    let dist = |a: [f64; 3], b: [f64; 3]| -> f64 {
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+    };
+    let nuclei = loop {
+        let nuclei: Vec<[f64; 3]> = (0..natm)
+            .map(|_| [0; 3].map(|_| rng.random_range(-2.0..2.0)))
+            .collect();
+        if (0..natm).all(|a| (0..a).all(|b| dist(nuclei[a], nuclei[b]) >= 1.8)) {
+            break nuclei;
+        }
+    };
+    (z, nuclei)
+}
+
+/// Check (a): `⟨V, δD⟩ = Σ_μν V_μν δD_μν` against the central difference
+/// of E_xc along δD, at `D = C Cᵀ` and a symmetric δD, both seeded random,
+/// on a seeded random molecule's level-1 SSF grid, `lda,vwn`.
+///
+/// **The inputs.** C is `nao × 2 nao`, entries uniform in [−1, 1] over
+/// `sqrt(2 nao)`: D is then positive definite with its eigenvalues roughly
+/// in [0.06, 1] (Marchenko-Pastur at ratio 1/2, variance 1/3), so
+/// `ρ >= λ_min |φ|² > 0` wherever an AO does not underflow, and the
+/// functional's zero at ρ <= 0 is never reached. δD's entries are uniform
+/// in [−1, 1] over `sqrt(nao)`, so `||δD|| ≲ 2`: `|δρ| / ρ <= ||δD|| / λ_min
+/// ≈ 30` at every point.
+///
+/// **The step and the bar.** `D(h) = (E(D + h δD) − E(D − h δD)) / 2h` is
+/// `⟨V, δD⟩ + C h² + Q h⁴ + …`, so `D(2h) − D(h) = 3 C h² + 15 Q h⁴`
+/// bounds `|D(h) − ⟨V, δD⟩|` but where the two cancel to below rounding.
+/// Each term of C is `e'''(ρ) δρ³ / 6` with `e ∝ ρ^{4/3}`, a relative
+/// `(h δρ / ρ)²` of e's: at h = 1e-4, at most about 1e-5 of E_xc, and Q's
+/// a further `(h δρ / ρ)²` below it, so the bar's estimate holds. The
+/// rounding of one E is that of its sum, at most `n ε Σ_g w |e|`, plus that
+/// of each ρ, `2 nao ε M_g` with `M_g = Σ |D_μν φ_μ φ_ν|`, carried by
+/// `|vrho|`: `δE = ε (n Σ w |e| + 2 nao Σ w |vrho| M)`, and over `2h`, twice,
+/// `δE / h`. The bar is `|D(2h) − D(h)| + δE / h`; a wrong V (a missing
+/// factor 2, the upper triangle left out, a transposed product) is off by
+/// O(|⟨V, δD⟩|).
+#[test]
+fn v_is_the_derivative_of_e_xc() {
+    const H: f64 = 1e-4;
+    let functional = Functional::SlaterVwn5;
+    let (charges, nuclei) = system(55930, 3);
+    let basis = basis(&charges, &nuclei);
+    let ao = Ao::new(&basis);
+    let nao = ao.nao();
+    let grid = MolecularGrid::new(&charges, &nuclei, 1, Scheme::Ssf).expect("the grid");
+    let mut rng = XorShiftRng::seed_from_u64(55931);
+    let m = 2 * nao;
+    let c: Vec<f64> = (0..nao * m)
+        .map(|_| rng.random_range(-1.0..1.0) / (m as f64).sqrt())
+        .collect();
+    let mut dm = vec![0.0; nao * nao];
+    for mu in 0..nao {
+        for nu in 0..nao {
+            dm[mu + nao * nu] = (0..m).map(|i| c[mu + nao * i] * c[nu + nao * i]).sum();
+        }
+    }
+    let mut delta = vec![0.0; nao * nao];
+    for mu in 0..nao {
+        for nu in 0..=mu {
+            let d = rng.random_range(-1.0..1.0) / (nao as f64).sqrt();
+            delta[mu + nao * nu] = d;
+            delta[nu + nao * mu] = d;
+        }
+    }
+
+    let at = vxc(&grid, &ao, &dm, functional).expect("an LDA");
+    let want: f64 = at.matrix.iter().zip(&delta).map(|(v, d)| v * d).sum();
+    let energy = |t: f64| {
+        let shifted: Vec<f64> = dm.iter().zip(&delta).map(|(d, e)| d + t * e).collect();
+        vxc(&grid, &ao, &shifted, functional).expect("an LDA").exc
+    };
+    let d1 = (energy(H) - energy(-H)) / (2.0 * H);
+    let d2 = (energy(2.0 * H) - energy(-2.0 * H)) / (4.0 * H);
+
+    // δE, from the per-point values at D: the whole grid as one chunk.
+    let n = grid.points.len();
+    let phi = ao.eval(&grid.points, 0);
+    let mut phi_d = vec![0.0; n * nao];
+    let (density, xc) = chunk(&phi, n, nao, &dm, functional, &mut phi_d);
+    assert!(
+        density.rho.iter().all(|&r| r >= 0.0),
+        "D = C Cᵀ keeps ρ >= 0"
+    );
+    let (mut sum_e, mut sum_v) = (0.0, 0.0);
+    for p in 0..n {
+        let f = |mu: usize| phi[p + n * mu].abs();
+        let magnitude: f64 = (0..nao)
+            .map(|nu| {
+                f(nu)
+                    * (0..nao)
+                        .map(|mu| dm[mu + nao * nu].abs() * f(mu))
+                        .sum::<f64>()
+            })
+            .sum();
+        sum_e += grid.weights[p] * xc[p].e.abs();
+        sum_v += grid.weights[p] * xc[p].vrho.abs() * magnitude;
+    }
+    let delta_e = f64::EPSILON * (n as f64 * sum_e + 2.0 * nao as f64 * sum_v);
+    let bar = (d2 - d1).abs() + delta_e / H;
+    let error = (want - d1).abs();
+    assert!(
+        error <= bar,
+        "⟨V, δD⟩ = {want:e} against {d1:e} (2h: {d2:e}), {error:e} over a bar of {bar:e}"
+    );
+    println!(
+        "{charges:?}: {nao} AOs, {n} points, E_xc {:.6}, ⟨V, δD⟩ {want:.12}, off {error:.1e}, \
+         bar {bar:.1e} (truncation {:.1e}, rounding {:.1e})",
+        at.exc,
+        (d2 - d1).abs(),
+        delta_e / H
+    );
+}
