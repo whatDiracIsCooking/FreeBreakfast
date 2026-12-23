@@ -473,7 +473,14 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 19] = [
+const EXEMPT: [(&str, &str, &str); 20] = [
+    (
+        "cc/gpu/tests/hessian_lambda_device.rs",
+        "the_whole_gs_tangent_is_the_second_difference_of_l_omega",
+        "the left sigma, the Λ phase and the density phase's Λ1, at t1 ± h t1^x and t1 ± 2h \
+         t1^x on seeded blocks, four evaluations in milliseconds; a parameter difference at \
+         one point, nothing displaced (#4994)",
+    ),
     (
         "cc/gpu/tests/hessian_density_device.rs",
         "the_tangent_is_richardsons_central_difference_of_the_densities",
