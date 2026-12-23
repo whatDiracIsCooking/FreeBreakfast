@@ -47,7 +47,7 @@ issue lands.
 | `boys` | the Foster–Boys gradient, Hessian-vector product and solve | symmetry, differences of the functional, and the solve's residual at converged LMOs | #5759 |
 | `fock_gradient` | a matrix contracted with the Fock matrix's derivative at fixed density | central differences over geometries | #5760 |
 | `localize` | the adjoint through the Foster–Boys maximum, `(C_val, dipoles, F_ao) → (C_loc, F_ij)` | central differences at converged LMOs | #5761 |
-| `pairs` | the pair stage backwards | central differences of `frozen`'s pair stage | #5762 |
+| `pairs` | the pair stage backwards | central differences of `frozen`'s pair stage, which the PNO response left out fails | #5762 |
 | `orbitals` | the orbital stage backwards | central differences in the orbitals and the Fock matrix | #5763 |
 | `explicit` | the integrals' adjoints contracted with their derivatives | central differences over geometries | #5764 |
 | `gradient` | the orbital response and the total | the two gates | #5765 |
