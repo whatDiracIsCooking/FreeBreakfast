@@ -319,6 +319,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `three_center_gradient` | Its nuclear derivatives, contracted | #5660 |
 | `jk` | The fitted J and K of a symmetric density | #5659 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
+| `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
 | `uhf` | The open-shell DF-UHF | #5677 |
 | `hook` | The Fock hook | #5662 |
 | `cphf` | The coupled-perturbed solver and the polarizability | #5663 |
@@ -560,6 +561,50 @@ The orbital energies, `|D S D / 2 − D|` (1.1e-14 at worst) and
 is an error, and the water cation (doublet) is refused. Times are debug
 on the 4-core cloud container, the tests' own clock, the `Fit` included;
 the whole test file runs in 0.14 s.
+
+### `rhf_gradient`
+
+`rhf_gradient(molecule, basis, aux, &scf) -> NuclearGradient`: the nuclear
+gradient of a converged `rhf` over `core_hamiltonian`. The SCF is variational
+in `D`, so there is no response beyond the energy-weighted density
+`W = ½ D F D`:
+
+```text
+dE/dR = Σ D ∂T + Σ D ∂V − Σ W ∂S + ∂E_nuc + Σ Γ_μν,P ∂(μν|P) + Σ Ω_PQ ∂(P|Q)
+```
+
+`NuclearGradient` holds the `total` and the six `terms`, in the order and by
+the names of `fb_integrals_host::df_gradient::TERMS`, each `3 natoms` values
+at `3 A + k` in hartree/bohr. That module's `one_electron_terms`,
+`two_electron_term` and `sum` are the assembly. With the fitting coefficients
+`C_P,μν = Σ_Q (P|Q)⁻¹ (Q|μν)`, which `Fit::fitting_coefficients` gives from
+the factor the `Fit` now keeps:
+
+| Term | `Γ` | `Ω` |
+|------|-----|-----|
+| Coulomb | the product `D_μν c_P`, `c_P = Σ C_P,μν D_μν` | `−½ c_P c_Q` |
+| exchange | `−½ (D C_P D)_μν` | `−½ Σ_μν Γ_P,μν C_Q,μν` |
+
+The fitting functions move with their atoms, so PySCF's
+`auxbasis_response = True` is the same quantity.
+
+**The checks** (`tests/rhf_gradient.rs`, at SCFs converged to 1e-10, against
+`reference/rhf_gradient.py`, 1.2 s; hartree/bohr):
+
+| Molecule | largest component | vs the central difference (bar 1e-7) | vs PySCF (bar 1e-7) | net force, torque (bar 1e-9) | time |
+|----------|-------------------|--------------------------------------|---------------------|------------------------------|------|
+| water | 0.011557 | 2.8e-10 | 2.0e-12 | 2.7e-15, 2.6e-15 | 0.05 s |
+| formaldehyde | 0.029218 | 7.3e-10 | 7.0e-12 | 3.8e-14, 2.3e-14 | 0.21 s |
+| h2s | 0.003660 | 1.8e-9 | 6.7e-12 | 2.4e-14, 1.9e-14 | 0.26 s |
+
+The difference is of `rhf`'s energy at a step of 1e-3 bohr, by the five-point
+stencil. The three-point one's `h²` truncation at that step is past the bar
+on two of the three (2.7e-7, 1.7e-7, 8.8e-8), as `three_center_gradient`'s
+is. The times are debug, one run each. The test file is 9.4 s, the
+differences' 120 SCFs nearly all of it.
+
+`tests/common/mod.rs` holds what the gradients' tests share: the displaced
+molecule, the central difference and the invariances.
 
 ### `uhf`
 
