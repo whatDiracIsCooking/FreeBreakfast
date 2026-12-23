@@ -41,6 +41,12 @@ From the worktree root:
 Without `--check` it runs the checks and writes `data/soc_harness/`; with
 it, it writes nothing, runs the checks, holds every committed file to the
 recomputation and exits nonzero on any failure.
+
+With `--adjoint` (#5653) it computes only the reference point and the
+transposed solves: it reads `soc_adjoint`'s right-hand sides from
+`data/soc_adjoint/<m>_rhs.json` (written by `tests/soc_adjoint.rs`), solves
+the CI and CPHF Z-vector equations, contracts the two-electron derivative,
+and writes the multipliers to `data/soc_adjoint/` (`notes/soc_adjoint.md`).
 """
 
 from __future__ import annotations
@@ -465,7 +471,13 @@ def responses(tree, ref: dict, ao: AoDerivatives, d: np.ndarray, checks) -> dict
             y = -vo @ ((vo.T @ r) / (w[others] - w[k]))
             dci[label] = y.reshape(ci.shape)
             checks.bar("<c_I, dc_I/dt>", abs(x @ y), BAR_CI_ORTHO)
-    return {"u": u, "c_t": spin_states.coefficients_to_tree(tree, c_t), "dci": dci}
+    return {
+        "u": u,
+        "c_t": spin_states.coefficients_to_tree(tree, c_t),
+        "dci": dci,
+        "h1_t": h1_t,
+        "eri_act_t": eri_act_t,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -628,6 +640,387 @@ def build(name: str, checks) -> tuple[dict, dict]:
     return arrays, meta
 
 
+# ---------------------------------------------------------------------------
+# The adjoint (#5653): the transposed solves applied to `soc_adjoint`'s
+# right-hand sides. The Rust side owns the right-hand sides, the explicit
+# terms and the contraction of the multipliers with S, T and V; this part
+# solves, and contracts the two-electron derivative.
+
+ADJOINT_OUT = "soc_adjoint"
+BAR_SOLVE = 1e-10  # each transposed solve's residual, of its right-hand side
+BAR_DOT = 1e-9  # the adjoint vs the forward responses along a direction
+BAR_RDM = 1e-12  # <z|H|c> vs its transition RDMs' contraction, relative
+BAR_STATE = 1e-6  # measured: dE_I here vs PySCF's CASCI gradient, of the largest
+
+
+def symmetric(m: np.ndarray) -> np.ndarray:
+    return 0.5 * (m + m.T)
+
+
+def eightfold(g: np.ndarray) -> np.ndarray:
+    """The part of a 4-index array with the real (pq|rs) symmetries."""
+    g = 0.5 * (g + g.transpose(1, 0, 2, 3))
+    g = 0.5 * (g + g.transpose(0, 1, 3, 2))
+    return 0.5 * (g + g.transpose(2, 3, 0, 1))
+
+
+def pair_density(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """`Γ` with `Σ eri ⊙ Γ = ⟨a, J[b] − ½ K[b]⟩` (`coulomb_exchange`)."""
+    return np.einsum("mn,ls->mnls", a, b) - 0.5 * np.einsum("ad,bc->abcd", a, b)
+
+
+def transform(eri: np.ndarray, cs) -> np.ndarray:
+    return np.einsum("mnls,mp,nq,lr,st->pqrt", eri, *cs, optimize=True)
+
+
+def packed(m: np.ndarray) -> np.ndarray:
+    """The lower triangle, row by row: `linalg::unpack_lower`'s layout."""
+    return m[np.tril_indices(m.shape[0])]
+
+
+class Adjoint:
+    """What every right-hand side's solve shares at the reference point.
+
+    The scalar's dependence on the responses is `½ ⟨g, U⟩ + Σ_I ⟨r_I,
+    dc_I/dt⟩ + Σ_I w_I dE_I/dt` (`notes/soc_adjoint.md`). The CI part is
+    `−Σ_I ⟨z_I, H^t c_I⟩` with `z_I` the CI Z-vector, `(H − E_I) z_I = r_I`
+    off `c_I`; `w_I dE_I/dt = w_I (⟨c_I, H^t c_I⟩ + e_core^t)`. Both are
+    contracted through transition RDMs with `H^t`'s orbital and integral
+    derivatives, which gives the orbital source; the orbital part `⟨X, U⟩`
+    is then reduced by `responses`' blocks to the vo block, whose CPHF is
+    solved transposed (the matrix is symmetric) once."""
+
+    def __init__(self, tree, ref: dict, ao: AoDerivatives, checks):
+        from pyscf.fci import direct_spin1
+
+        self.ref, self.ao, self.fci = ref, ao, direct_spin1
+        mf, c = ref["mf"], ref["c"]
+        self.c = c
+        self.nmo = nmo = c.shape[1]
+        self.nocc, self.ncore = nocc, ncore = ref["nocc"], ref["ncore"]
+        self.e = mf.mo_energy
+        self.act = np.arange(ncore, ncore + NCAS)
+        self.ca, self.cc = c[:, ncore : ncore + NCAS], c[:, :ncore]
+        self.co, self.cv = c[:, :nocc], c[:, nocc:]
+        self.dc = 2 * self.cc @ self.cc.T
+        self.d_rhf = 2 * self.co @ self.co.T
+        self.fc = mf.get_hcore() + self.g(self.dc)
+        self.s_ao = tree.mol.intor("int1e_ovlp")
+        self.eri_xaaa = transform(ao.eri, [c, self.ca, self.ca, self.ca])
+        self.grad_nuc = mf.nuc_grad_method().grad_nuc()
+        # The CPHF matrix over the vo block, row (a, i):
+        # δ (ε_a − ε_i) + 4 (ai|bj) − (ab|ij) − (aj|bi).
+        vovo = transform(ao.eri, [self.cv, self.co, self.cv, self.co])
+        vvoo = transform(ao.eri, [self.cv, self.cv, self.co, self.co])
+        nv = nmo - nocc
+        a = 4 * vovo - vvoo.transpose(0, 2, 1, 3) - vovo.transpose(0, 3, 2, 1)
+        self.cphf = a.reshape(nv * nocc, nv * nocc)
+        gap = (self.e[nocc:, None] - self.e[None, :nocc]).ravel()
+        self.cphf[np.diag_indices_from(self.cphf)] += gap
+        # It is the forward solve's map: Δ m + Cvᵀ G[D(m)] Co.
+        m = np.random.default_rng(SEED).standard_normal((nv, nocc))
+        dm = 2 * self.cv @ m @ self.co.T
+        want = gap.reshape(nv, nocc) * m + self.cv.T @ self.g(dm + dm.T) @ self.co
+        got = (self.cphf @ m.ravel()).reshape(nv, nocc)
+        checks.bar(
+            "adjoint: dense CPHF matrix vs its map, relative",
+            np.abs(got - want).max() / np.abs(want).max(),
+            BAR_RDM,
+        )
+        self.sectors = {}
+        rng = np.random.default_rng(SEED + 1)
+        h1 = symmetric(rng.standard_normal((NCAS, NCAS)))
+        eri = eightfold(rng.standard_normal((NCAS,) * 4))
+        for _, _, nelec, _ in KINDS:
+            ham = sector_matrix(ref["h1"], ref["eri"], nelec)
+            self.sectors[nelec] = (ham, *np.linalg.eigh(ham))
+            # The transition RDMs' convention: <z|H|c> = Σ h γ + ½ Σ (pq|rs) Γ.
+            probe = sector_matrix(h1, eri, nelec)
+            x, y = rng.standard_normal((2, probe.shape[0]))
+            shape = next(ci.shape for _, _, n, _, ci in ref["states"] if n == nelec)
+            d1, d2 = self.transition(x.reshape(shape), y.reshape(shape), nelec)
+            want = x @ probe @ y
+            got = np.sum(h1 * d1) + 0.5 * np.sum(eri * d2)
+            checks.bar(
+                "adjoint: <z|H|c> vs transition RDMs, relative",
+                abs(got - want) / abs(want),
+                BAR_RDM,
+            )
+
+    def g(self, dm: np.ndarray) -> np.ndarray:
+        return coulomb_exchange(self.ao.eri, dm)
+
+    def transition(self, bra, ket, nelec):
+        """The bra-ket symmetrized transition RDMs of `bra` and `ket`."""
+        a1, a2 = self.fci.trans_rdm12(bra, ket, NCAS, nelec)
+        b1, b2 = self.fci.trans_rdm12(ket, bra, NCAS, nelec)
+        return 0.5 * (a1 + b1), 0.5 * (a2 + b2)
+
+    def masks(self):
+        """`responses`' blocks of `U`: the invariant ones and the diagonal
+        (`−½ Cᵀ S^t C`), the vo block (the CPHF solution), the rest
+        (canonical)."""
+        n, nocc, ncore = self.nmo, self.nocc, self.ncore
+        fixed = np.eye(n, dtype=bool)
+        fixed[:ncore, :ncore] = True
+        fixed[ncore + NCAS :, ncore + NCAS :] = True
+        vo = np.zeros((n, n), dtype=bool)
+        vo[nocc:, :nocc] = True
+        return fixed, vo, ~(fixed | vo)
+
+    def solve(self, orbital: np.ndarray, ci_rhs: dict, weights: dict, checks) -> dict:
+        """The multipliers of one right-hand side: `orbital` is `g`'s active
+        columns (nmo × ncas), `ci_rhs` each state's `r_I`, `weights` its
+        `w_I`."""
+        n, nocc, ncore, act = self.nmo, self.nocc, self.ncore, self.act
+        c, ca, cc, co, cv, e = self.c, self.ca, self.cc, self.co, self.cv, self.e
+        g = np.zeros((n, n))
+        g[:, act] = orbital
+        g[act, :] = -orbital.T
+        assert np.abs(orbital[act] + orbital[act].T).max() <= 1e-14 * max(
+            np.abs(orbital).max(), 1e-300
+        )
+        x = 0.5 * g
+        gamma = np.zeros((NCAS, NCAS))
+        big_gamma = np.zeros((NCAS,) * 4)
+        wsum = 0.0
+        for label, _, nelec, _, ci in self.ref["states"]:
+            r = ci_rhs[label].ravel()
+            ham, values, vectors = self.sectors[nelec]
+            v = ci.ravel()
+            k = int(np.argmax(np.abs(vectors.T @ v)))
+            if np.any(r):
+                others = [j for j in range(len(values)) if j != k]
+                vo = vectors[:, others]
+                z = vo @ ((vo.T @ r) / (values[others] - values[k]))
+                residual = (ham - values[k] * np.eye(len(v))) @ z - (r - v * (v @ r))
+                checks.bar(
+                    "adjoint: CI Z-vector residual, relative",
+                    np.linalg.norm(residual) / np.linalg.norm(r),
+                    BAR_SOLVE,
+                )
+                d1, d2 = self.transition(z.reshape(ci.shape), ci, nelec)
+                gamma -= d1
+                big_gamma -= d2
+            w = weights[label]
+            if w:
+                d1, d2 = self.fci.make_rdm12(ci, NCAS, nelec)
+                gamma += w * d1
+                big_gamma += w * d2
+                wsum += w
+        gamma = symmetric(gamma)
+        big_gamma = eightfold(big_gamma)
+        p_gamma = ca @ gamma @ ca.T
+        # The CI part's orbital source, through C^t = C U: h1eff's two ca_t,
+        # the core density's response, and the four ca_t of (pq|rs).
+        x[:, act] += 2 * c.T @ self.fc @ ca @ gamma
+        x[:, act] += 2 * np.einsum("xqrs,pqrs->xp", self.eri_xaaa, big_gamma)
+        x[:, :ncore] += 4 * c.T @ (self.g(p_gamma) + wsum * self.fc) @ cc
+        fixed, vo, canonical = self.masks()
+        denominator = e[None, :] - e[:, None]
+        np.fill_diagonal(denominator, 1.0)
+        q = np.where(canonical, x / denominator, 0.0)
+        m_q = symmetric(c @ q @ c.T)
+        y = x[nocc:, :nocc] + 4 * cv.T @ self.g(m_q) @ co
+        z = np.linalg.solve(self.cphf, y.ravel())
+        checks.bar(
+            "adjoint: CPHF Z-vector residual, relative",
+            np.linalg.norm(self.cphf @ z - y.ravel()) / np.linalg.norm(y),
+            BAR_SOLVE,
+        )
+        z = z.reshape(y.shape)
+        r_f = m_q - symmetric(cv @ z @ co.T)
+        w_mo = np.zeros((n, n))
+        w_mo[fixed] = -0.5 * x[fixed]
+        w_mo[canonical] = -(q * e[None, :])[canonical]
+        w_mo[nocc:, :nocc] += z * e[None, :nocc]
+        w_mo[:nocc, :nocc] += -2 * co.T @ self.g(r_f) @ co
+        r_h = r_f + p_gamma + wsum * self.dc
+        gamma_ao = (
+            pair_density(r_f, self.d_rhf)
+            + pair_density(p_gamma, self.dc)
+            + 0.5 * wsum * pair_density(self.dc, self.dc)
+            + 0.5 * transform(big_gamma, [ca.T] * 4)
+        )
+        cs = self.s_ao @ c
+        return {
+            "x": x,
+            "r_h": r_h,
+            "w_mo": symmetric(w_mo),
+            "density": cs.T @ r_h @ cs,
+            "generator": self.two_electron(gamma_ao) + wsum * self.grad_nuc.ravel(),
+            "z": z,
+        }
+
+    def two_electron(self, gamma_ao: np.ndarray) -> np.ndarray:
+        """`Σ (μν|λσ)^{A x} Γ_μνλσ`, `3 natm`, the four centres moving."""
+        g = (
+            gamma_ao
+            + gamma_ao.transpose(1, 0, 2, 3)
+            + gamma_ao.transpose(2, 3, 0, 1)
+            + gamma_ao.transpose(3, 2, 0, 1)
+        )
+        per_ao = -np.einsum("xmnls,mnls->xm", self.ao.ip1, g)
+        natm = self.ref["mf"].mol.natm
+        out = np.zeros((natm, 3))
+        for atom in range(natm):
+            out[atom] = per_ao[:, self.ao.atom_of == atom].sum(axis=1)
+        return out.ravel()
+
+    def one_electron(self, r_h: np.ndarray, w_mo: np.ndarray) -> np.ndarray:
+        """`Σ R_h ⊙ ∂h + Σ W ⊙ ∂S` over PySCF's integrals, `3 natm`: the
+        Rust side's contraction, for the checks here."""
+        mol = self.ref["mf"].mol
+        w_ao = self.c @ w_mo @ self.c.T
+        out = np.zeros((mol.natm, 3))
+        for atom in range(mol.natm):
+            out[atom] = np.einsum("xmn,mn->x", self.ao.hcore(atom), r_h)
+            aos = self.ao.atom_of == atom
+            out[atom] -= 2 * np.einsum("xmn,mn->x", self.ao.ipovlp[:, aos], w_ao[aos])
+        return out.ravel()
+
+    def forward(self, rhs: dict, resp: dict, d: np.ndarray) -> float:
+        """The scalar's response part along `d` from `responses`' `U` and
+        `dc_I/dt`: `½ ⟨g, U⟩ + Σ ⟨r_I, dc_I⟩ + Σ w_I dE_I/dt`."""
+        u = resp["u"]
+        n, act, ncore = self.nmo, self.act, self.ncore
+        g = np.zeros((n, n))
+        g[:, act] = rhs["orbital"]
+        g[act, :] = -rhs["orbital"].T
+        total = 0.5 * np.sum(g * u)
+        wsum = 0.0
+        for label, _, nelec, _, ci in self.ref["states"]:
+            total += np.sum(rhs["ci"][label] * resp["dci"][label])
+            w = rhs["weights"][label]
+            if w:
+                ham_t = sector_matrix(resp["h1_t"], resp["eri_act_t"], nelec)
+                total += w * (ci.ravel() @ ham_t @ ci.ravel())
+                wsum += w
+        if wsum:
+            cc_t = self.c @ u[:, :ncore]
+            dc_t = 2 * (cc_t @ self.cc.T + self.cc @ cc_t.T)
+            e_core_t = (
+                self.grad_nuc.ravel() @ d
+                + np.sum(self.dc * self.ao.hcore_t(d))
+                + 0.5 * np.sum(self.dc * coulomb_exchange(self.ao.eri_t(d), self.dc))
+                + np.sum(dc_t * self.fc)
+            )
+            total += wsum * e_core_t
+        return float(total)
+
+    def along(self, solved: dict, d: np.ndarray) -> float:
+        """The multipliers' contraction along `d`."""
+        s_mo = self.c.T @ self.ao.overlap(d) @ self.c
+        return float(
+            np.sum(solved["r_h"] * self.ao.hcore_t(d))
+            + np.sum(solved["w_mo"] * s_mo)
+            + solved["generator"] @ d
+        )
+
+
+def state_gradient(ref: dict, label: str) -> np.ndarray:
+    """PySCF's CASCI gradient of one state, `3 natm`."""
+    from pyscf import fci, lib, mcscf
+
+    _, _, nelec, _, ci = next(st for st in ref["states"] if st[0] == label)
+    mc = mcscf.CASCI(ref["mf"], NCAS, nelec)
+    mc.fcisolver = fci.direct_spin1.FCI()
+    mc.mo_coeff = ref["c"]
+    mc.ci = ci
+    with lib.with_omp_threads(1):
+        out = mc.nuc_grad_method().kernel(mo_coeff=ref["c"], ci=ci)
+    return np.asarray(out).ravel()
+
+
+def adjoint_build(name: str, checks) -> tuple[dict, dict]:
+    """Every array of `data/soc_adjoint/` for molecule `name`, from the
+    committed right-hand sides `soc_adjoint/<name>_rhs.json`."""
+    t0 = time.perf_counter()
+    tree = common.mole(name, "contracted")
+    blocks = amfi.atomic_blocks(tree)
+    ref = point(tree, blocks)
+    committed = np.load(common.DATA / f"{OUT}/{name}_mo_coeff.npy")
+    checks.bar(
+        "adjoint: the point vs the harness's C, of the largest",
+        np.abs(ref["c_tree"] - committed).max() / np.abs(committed).max(),
+        BAR_POINT,
+    )
+    ao = AoDerivatives(ref["mf"])
+    adj = Adjoint(tree, ref, ao, checks)
+    meta = common.load_json(f"{ADJOINT_OUT}/{name}_rhs.json")
+    labels = meta["states"]
+    assert labels == [st[0] for st in ref["states"]]
+    assert meta["nmo"] == adj.nmo and meta["ncore"] == adj.ncore
+    shapes = {st[0]: st[4].shape for st in ref["states"]}
+    t1 = time.perf_counter()
+    rhs_list, solved = [], {}
+    for target in meta["targets"]:
+        rhs = {
+            "orbital": np.array(target["orbital"]).reshape((adj.nmo, NCAS), order="F"),
+            "ci": {
+                label: np.array(r).reshape(shapes[label], order="F")
+                for label, r in zip(labels, target["ci"], strict=True)
+            },
+            "weights": dict(zip(labels, target["weights"], strict=True)),
+        }
+        rhs_list.append((target["name"], rhs))
+        solved[target["name"]] = adj.solve(
+            rhs["orbital"], rhs["ci"], rhs["weights"], checks
+        )
+    t_solve = time.perf_counter() - t1
+
+    # The dot-product check: along each of the harness's directions, the
+    # multipliers' contraction against the forward responses' (`responses`).
+    dirs = directions(tree.mol.atom_coords())
+    t1 = time.perf_counter()
+    rows = {}
+    for k in range(NDIRECTIONS):
+        d = dirs[:, k]
+        resp = responses(tree, ref, ao, d, Checks())
+        for tname, rhs in rhs_list:
+            rows.setdefault(tname, []).append(
+                (adj.along(solved[tname], d), adj.forward(rhs, resp, d))
+            )
+    for pairs in rows.values():
+        got, want = np.array(pairs).T
+        checks.bar(
+            "adjoint vs forward responses, of the largest",
+            float(np.abs(got - want).max() / np.abs(want).max()),
+            BAR_DOT,
+        )
+    t_dot = time.perf_counter() - t1
+
+    # dE_I through the same solve (w_I = 1) against PySCF's CASCI gradient.
+    t1 = time.perf_counter()
+    zero = {label: np.zeros(shapes[label]) for label in labels}
+    for label in labels:
+        weights = {other: float(other == label) for other in labels}
+        mine = adj.solve(np.zeros((adj.nmo, NCAS)), zero, weights, Checks())
+        mine = adj.one_electron(mine["r_h"], mine["w_mo"]) + mine["generator"]
+        pyscf_grad = state_gradient(ref, label)
+        checks.measure(
+            "adjoint: dE_I vs PySCF's CASCI gradient",
+            float(np.abs(mine - pyscf_grad).max() / np.abs(pyscf_grad).max()),
+            BAR_STATE,
+        )
+    t_state = time.perf_counter() - t1
+
+    arrays = {}
+    for tname, out in solved.items():
+        pre = f"{ADJOINT_OUT}/{name}_{tname}"
+        arrays[f"{pre}_density"] = packed(symmetric(out["density"]))
+        arrays[f"{pre}_overlap"] = packed(out["w_mo"])
+        arrays[f"{pre}_generator"] = out["generator"]
+        arrays[f"{pre}_z"] = out["z"]
+    print(
+        f"{name}: {len(solved)} solves {t_solve:.2f} s, the dot-product check"
+        f" {t_dot:.2f} s, the state gradients {t_state:.2f} s, total"
+        f" {time.perf_counter() - t0:.2f} s",
+        flush=True,
+    )
+    return arrays, {}
+
+
 def amfi_atom_of(tree) -> np.ndarray:
     """Each tree AO's atom."""
     atom_of = np.zeros(tree.mol.nao, dtype=int)
@@ -643,11 +1036,20 @@ def main() -> int:
         action="store_true",
         help="write nothing; assert the bars and that the committed files are current",
     )
+    parser.add_argument(
+        "--adjoint",
+        action="store_true",
+        help="only the transposed solves of soc_adjoint's right-hand sides (#5653)",
+    )
     args = parser.parse_args()
     start = time.perf_counter()
     checks = Checks()
     arrays, metas = {}, {}
     for name in CASES:
+        if args.adjoint:
+            a, _ = adjoint_build(name, checks)
+            arrays.update(a)
+            continue
         a, m = build(name, checks)
         arrays.update(a)
         metas[f"{OUT}/{name}.json"] = m

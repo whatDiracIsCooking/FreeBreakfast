@@ -28,6 +28,11 @@
 //! is the norm of [`crate::soc::block`] itself, not this form, so the
 //! tests' differences of it check the form too.
 //!
+//! **A weight.** [`Coupling::weighted`] replaces each `2 w v_k` by a
+//! caller's `β_k`, and the three partials become those of the linear
+//! `Σ_k β_k v_k` (#5653): a level's `v† H^SO v` is such a sum over the
+//! pairs, `β` from the level's vector ([`crate::soc_adjoint`]).
+//!
 //! **The orbitals** are all of them, `C` column-major `nao × nmo`, the
 //! active ones the `ncas` columns after the first `ncore` (the CI vectors'
 //! `norb`). With `H^k = Cᵀ h^k_AO C` and `D̃` the density in the active
@@ -150,8 +155,10 @@ pub struct Coupling {
     density: Vec<f64>,
     /// `v_k`.
     contraction: [f64; 3],
-    /// `w` of the module's doc.
-    weight: f64,
+    /// Each partial's factor on `∂v_k`: `2 w v_k` (`w` of the module's
+    /// doc), or a
+    /// [`Coupling::weighted`] `β_k`.
+    scale: [f64; 3],
 }
 
 impl Coupling {
@@ -228,8 +235,27 @@ impl Coupling {
             op,
             density,
             contraction,
-            weight,
+            scale: contraction.map(|v| 2.0 * weight * v),
         }
+    }
+
+    /// The same pair with its partials those of `Σ_k weight_k v_k`
+    /// instead of `s_IJ`'s: [`Coupling::orbital_gradient`],
+    /// [`Coupling::ci_gradient`] and [`Coupling::operator_gradient`] take
+    /// `weight_k` where they took `2 w v_k`. [`Coupling::value`] is still
+    /// `s_IJ`.
+    #[must_use]
+    pub fn weighted(mut self, weight: [f64; 3]) -> Self {
+        self.scale = weight;
+        self
+    }
+
+    /// `v_k = Σ_pq h^k_pq D_pq`, k = x, y, z, of the pair as it is taken
+    /// (the higher spin on the bra): the bilinear the partials
+    /// differentiate.
+    #[must_use]
+    pub fn contraction(&self) -> [f64; 3] {
+        self.contraction
     }
 
     /// `s_IJ = Σ_{M,M'} |⟨I,M| H^SO |J,M'⟩|²`, from [`crate::soc::block`].
@@ -300,7 +326,8 @@ impl Coupling {
         if self.swapped { [ket, bra] } else { [bra, ket] }
     }
 
-    /// `∂s_IJ/∂h^k_μν` for k = x, y, z: `P^k = 2 w v_k C_a D C_aᵀ`, each
+    /// `∂s_IJ/∂h^k_μν` for k = x, y, z: `P^k = 2 w v_k C_a D C_aᵀ` (`β_k`
+    /// for `2 w v_k`, weighted), each
     /// column-major `nao × nao`, the triple
     /// [`crate::soc_integral_gradient::soc_integral_gradient`] contracts.
     /// It is not antisymmetrized: only its antisymmetric part meets an
@@ -328,10 +355,8 @@ impl Coupling {
                 }
             }
         }
-        self.contraction.map(|v| {
-            let scale = 2.0 * self.weight * v;
-            folded.iter().map(|x| scale * x).collect()
-        })
+        self.scale
+            .map(|scale| folded.iter().map(|x| scale * x).collect())
     }
 
     /// The number of active orbitals.
@@ -339,11 +364,10 @@ impl Coupling {
         self.bra.norb()
     }
 
-    /// `Σ_k 2 w v_k m^k`.
+    /// `Σ_k 2 w v_k m^k` (or `Σ_k β_k m^k`, weighted).
     fn combine(&self, m: &[Vec<f64>; 3]) -> Vec<f64> {
         let mut out = vec![0.0; m[0].len()];
-        for (mk, v) in m.iter().zip(self.contraction) {
-            let scale = 2.0 * self.weight * v;
+        for (mk, scale) in m.iter().zip(self.scale) {
             out.iter_mut().zip(mk).for_each(|(o, x)| *o += scale * x);
         }
         out
@@ -527,7 +551,8 @@ mod tests {
             let bra = random_vector(&mut rng, n, bra_sector);
             let ket = random_vector(&mut rng, n, ket_sector);
             let pair = Coupling::new(&orbitals, nao, 1, &h, &bra, &ket);
-            let closed = pair.weight * pair.contraction.iter().map(|v| v * v).sum::<f64>();
+            // Σ_k (2 w v_k) v_k / 2 = w Σ_k v_k².
+            let closed = 0.5 * dot(&pair.scale, &pair.contraction);
             let value = pair.value();
             assert!(
                 (closed - value).abs() <= 1e-13 * value.max(1.0),
