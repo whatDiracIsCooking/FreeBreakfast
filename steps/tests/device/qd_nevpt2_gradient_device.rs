@@ -135,7 +135,7 @@ fn state_gradient(label: &str, config: Config) -> (Vec<f64>, f64, Vec<f64>) {
     drop(response);
     let roots = ran.plan.output(CasscfStep).energies().to_vec();
     let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
-    let energy = out.casscf().expect("the CASSCF's record").energy();
+    let energy = out.casscf().expect("the CASSCF's record").energy(0);
     (roots, energy, out.total().to_vec())
 }
 

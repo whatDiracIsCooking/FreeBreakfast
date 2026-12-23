@@ -665,7 +665,8 @@ taking the CASSCF's rows ("One registry row an instantiation", built,
 After `[casscf]` ([`casscf.md`](casscf.md), "The loop"):
 
 ```text
-one root, a QD state:  scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
+one root, a QD state,  scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
+or several QD states:
 a QD coupling:         scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ nac
 a QD state and a       scf ─ … ─ casscf ─ nevpt2_response ─ df_gradient ─ densities ─ one_electron_gradient ─ gradient
 coupling:                                                              └──────────────────────────────────┴─ nac
@@ -722,8 +723,8 @@ plus an `n_mo²` host end), the `Output` one entry a state. The CASSCF's `df_gra
 makes one pass a state in the list's order, then a coupling's;
 `densities` carries every pass's D and W past the first, and
 `one_electron_gradient` sweeps them once, each state's terms apart in its
-`Output`, a state's after another's. `gradient`'s sum of several states
-is not built, refused `Unsupported` naming the key.
+`Output`, a state's after another's, and `gradient` sums each state's, its
+total `k × n_atom × 3` in the list's order (#4845).
 
 **Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
 `quasi_degenerate`, fixed weights, every electron), `nevpt2_response`
@@ -868,7 +869,11 @@ and the energy's own refusals, fewer than two roots with
 gate's six `asymmetry` blocks and PC's `dropped`; a QD state's `state`,
 H_eff's `eigenvalues`, `max_zeta`, `root_gap` and `heff_gap`; with dynamic
 weights `dynamic_weights_beta`, `weights`, `mix` and each solve's residual;
-a load beside `[nevpt2]` requires the NEVPT2 fields (#3971).
+a load beside `[nevpt2]` requires the NEVPT2 fields (#3971). Of several
+`[gradient] roots` it gains `roots`, and each state's field is a list in
+their order, `gradient_norm`, `weights`, `contraction` and `eigenvalues`
+once; a load at other `roots` is refused naming the key and the file,
+and `[gradient] terms` beside `roots` is refused naming both.
 `nac.json` holds `states`, the eigenvalues and R, the gaps, `max_zeta`,
 each solve's residual, with `pieces` the four pieces, and with dynamic
 weights `dynamic_weights_beta`, `weights` and the three functionals'

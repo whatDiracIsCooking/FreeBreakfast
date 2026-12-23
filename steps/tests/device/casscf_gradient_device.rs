@@ -146,10 +146,10 @@ fn matches_pyscf(name: &str, fixture: &str) {
     let casscf = out.casscf().expect("the CASSCF's record");
     let root = &case["roots"][0];
     let energy = root["energy"].as_f64().unwrap();
-    let miss = (casscf.energy() - energy).abs();
+    let miss = (casscf.energy(0) - energy).abs();
     println!(
         "{name}: E = {:.12}, |dE| = {miss:.1e}, |g| = {:.1e}",
-        casscf.energy(),
+        casscf.energy(0),
         casscf.gradient_norm()
     );
     assert!(miss <= ENERGY_BAR, "{name}: |dE| = {miss:e}");
@@ -236,12 +236,12 @@ fn state_average(
     );
     let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
     let casscf = out.casscf().expect("the CASSCF's record");
-    let miss = (casscf.energy() - energy).abs();
+    let miss = (casscf.energy(0) - energy).abs();
     let (residual, products) = casscf.response().expect("a state average's Z-vector");
     println!(
         "{name} root {root}: E = {:.12}, |dE| = {miss:.1e}, |g| = {:.1e}, Z-vector residual \
          {residual:.1e} in {products} products",
-        casscf.energy(),
+        casscf.energy(0),
         casscf.gradient_norm()
     );
     assert!(miss <= ENERGY_BAR, "{name} root {root}: |dE| = {miss:e}");
