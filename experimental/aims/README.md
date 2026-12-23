@@ -441,6 +441,64 @@ the same same-state form, made 3.8 to 5.1 times fewer than `Overlap` for
 0.007 to 0.009 in population (`experimental/dynamics/README.md`, "The
 hybrid mode on the cone").
 
+## Stochastic selection by coupled blocks (`selection`, `run::Settings::selection`)
+
+The number of TBFs is the cost of a run, and a spawned child that has moved
+off its parent costs a step and a centroid per pair for the rest of it
+(#5424). `Settings::selection` is `Option<Selection>`, `None` by default
+(the run as before, to the bit). `Selection::Energy { epsilon, seed,
+stream }` is SSAIMS, the stochastic-selection AIMS of pySpawn17 and
+openfms's energy-based selection (B. F. E. Curchod, W. J. Glover and
+T. J. Martínez, "SSAIMS: stochastic-selection ab initio multiple
+spawning", J. Phys. Chem. A 124, 6133 (2020)):
+
+- **When:** once after each accepted grid step, at a point where no TBF's
+  coupling to any state is in a region (no watched `Λ` above the spawn
+  threshold, so no first child still to be made), so a rebuild never goes
+  back past a selection and neither the generator nor the record is in the
+  snapshots.
+- **Blocks:** TBFs `i` and `j` are coupled when `|H_ij − Ē S_ij| ≥
+  epsilon`, `Ē = Re(c†Hc) / c†Sc`, with `S` and `H` the last accepted
+  substep's end; the blocks are the graph's connected components
+  (`selection::blocks`). With one block nothing is drawn.
+- **The draw:** block `α` is kept with probability `c_α† S_αα c_α` over the
+  blocks' sum, one uniform draw from ChaCha8 seeded by `seed` on `stream`
+  (`run::ensemble` puts sample k on stream k); the kept amplitudes are
+  scaled by `√(c†Sc / c_α† S_αα c_α)`, so `c†Sc` is what it was.
+- **After:** the other TBFs leave the basis with their pairs' centroid
+  histories, their watches and regions, and the last step's `M_n`; the
+  basis is assembled again at its next step as after a spawn, each kept
+  pair's start taken from its centroid history with no call. Their
+  identities stay in the cache until its cut passes them.
+- **The record and the checkpoint:** `Outcome::selections` lists each
+  selection that drew (`Selected`: the time, the TBFs kept and dropped by
+  their index before it, the probability); the checkpoint holds the
+  settings' `selection`, the generator's seed, stream and word position,
+  and the record.
+
+The tests, measured 2026-12-23 (`cargo test --locked`):
+
+- `selection::tests::each_block_is_kept_with_its_probability`: four TBFs on
+  the cone in three blocks (`{0, 1}`, `{2}`, `{3}` at `epsilon` 1e-6),
+  20000 draws from one generator: kept 0.4870, 0.3350, 0.1780 against
+  `p_α` 0.4813, 0.3412, 0.1774 (1.61, −1.86 and 0.21 standard errors, the
+  bar 5), `|Δ c†Sc|` at most 2.2e-16 (the bar 1e-12).
+- `selection::tests::epsilon_zero_is_no_selection`: on the cone at an
+  offset of one width (seed 4962, dt = 2 to t = 600), both modes, `epsilon`
+  0 is the run with none to the bit, its evaluations' count included (5681
+  in `Vector`, 2534 in `Overlap`), with no selection recorded.
+- `selection::tests::a_selected_run_repeats_no_evaluation`: the same run at
+  `epsilon` 1e-4 makes no call twice and keeps its norm within its bound;
+  it selects four times, all after the passage (t = 568 to 584 in `Vector`,
+  570 to 584 in `Overlap`, each keeping a block of probability 0.991 or
+  more), and ends with 1 TBF and 4400 evaluations in `Vector` (14 and 5681
+  with none) and 1 TBF and 2008 in `Overlap` (12 and 2534).
+- `selection::tests::a_resumed_selected_run_is_the_uninterrupted_one`: that
+  run stopped between two selections (point 285 in `Vector`, 286 in
+  `Overlap`) and resumed by a surrogate seeded otherwise is the
+  uninterrupted one to the bit, its selections included, and the output
+  files are byte for byte the same.
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path

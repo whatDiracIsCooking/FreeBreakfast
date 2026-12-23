@@ -106,6 +106,7 @@ fn settings(mode: Coupling, spawning: Spawning, dt: f64, elements: Elements) -> 
         elements,
         substeps: 1,
         refine: None,
+        selection: None,
     }
 }
 
