@@ -497,6 +497,13 @@ const EXEMPT: [(&str, &str, &str); 38] = [
          parameter difference at one point, nothing displaced (#4883)",
     ),
     (
+        "mcscf/gpu/tests/device/nevpt2_qd_pc_uniform_hessian_product_device.rs",
+        "the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient",
+        "the uniform E[W] + Φ^SA gradient at six points of three seeded lines of (h, B, c, w) \
+         on the STO-3G cation SA-3, and h's off-diagonal at four points of nine lines, seconds; \
+         a parameter difference at one point, nothing displaced (#5368)",
+    ),
+    (
         "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
         "at_one_root_make_and_make_transition_move_alike_along_h",
         "every intermediate of one root at h ± step along h1e and h2e, each affine in them, \
