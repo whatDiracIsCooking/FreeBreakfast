@@ -130,9 +130,13 @@ pair, $i \ge j$ for $+$ and $i > j$ for $-$, it is block diagonal,
   S_\pm = S_d \pm S_x ,
 \end{equation}
 with $S_x$ the direct block with the pair's active labels swapped (Sij,
-Srs, Sijrs) or the external factor's swap eigenvalue (Sijr, Srsi: $S_x =
--\tfrac12 S_d$, so $S_+ = \tfrac12 S_d$ and $S_- = \tfrac32 S_d$). The
-$+$ block of a diagonal pair $i = j$ is normalized by its own $\tfrac12$.
+Srs: $S_x = S_d P$, so $S_\pm = S_d (1 \pm P)$, each its own solve) or
+the external factor's swap eigenvalue (Sijr, Srsi and Sijrs, whose
+$E_{ai}E_{bj}$ has no active label: $S_x = -\tfrac12 S_d$, so $S_+ =
+\tfrac12 S_d$ and $S_- = \tfrac32 S_d$, one solve for both). The $+$
+block of a diagonal pair $i = j$ is the pair's one function alone, whose
+metric is $S_d + S_x$; Sijrs's $E_{ai}E_{bj} = E_{bj}E_{ai}$ adds the
+duplicate's terms, its doubly diagonal $E_{ai}E_{ai}$ of metric $S_d$.
 Every solve, coupling and energy below acts on the $\pm$ amplitudes.
 
 \paragraph{The right-hand side.}

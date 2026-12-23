@@ -173,7 +173,7 @@ const NOISE: f64 = 100.0;
 
 /// The cut (the module's "The cut") of a basis of `d` at `floor`,
 /// relative to S's largest eigenvalue: `max(1e-13, 100 ε √d, floor)`.
-pub(super) fn relative_cut(d: usize, floor: f64) -> f64 {
+pub(crate) fn relative_cut(d: usize, floor: f64) -> f64 {
     TAU.max(NOISE * f64::EPSILON * (d as f64).sqrt()).max(floor)
 }
 
@@ -1255,7 +1255,7 @@ where
     /// An eigensolve's values `src` read back with its flag `info`, a
     /// failed one `Numerical` naming the class and `what` it solved.
     #[track_caller]
-    pub(super) fn eigen(
+    pub(crate) fn eigen(
         &mut self,
         class: Class,
         what: &str,
@@ -1282,7 +1282,7 @@ where
 
     /// `values`, `dst.len()` of them, up into `dst` through the host end.
     #[track_caller]
-    pub(super) fn put(
+    pub(crate) fn put(
         &mut self,
         dst: &mut impl DeviceSliceMut<f64>,
         values: impl Iterator<Item = f64>,
@@ -1872,7 +1872,7 @@ where
     /// `a = V diag(w) Vᵀ` in place at order `order`, its work checked
     /// against the solver's query first.
     #[track_caller]
-    pub(super) fn eigensolve(
+    pub(crate) fn eigensolve(
         &self,
         class: Class,
         order: usize,

@@ -138,8 +138,13 @@ to an active rotation, since H0 keeps f_tu whole.
 
 A class's **metric** S, its **right-hand side** b_t = ⟨Ω_t\|H\|0⟩ and its
 basis order are PC-NEVPT2's, read through `nevpt2::pc` under their own
-names ([`nevpt2.md`](nevpt2.md), "SC and PC"); the ± blocks are PC's S and
-its pair-swapped partner, S_± = S_d ± S_x (`caspt2.tex`, "The classes").
+names ([`nevpt2.md`](nevpt2.md), "SC and PC"). **The ± coordinates** of
+the paired classes (`classes`' "The ± coordinates" has the orders and
+T): each like pair p ≤ q, p < q for −, has the blocks (Ω_t ± Ω_t′)/√2 of
+metric S_± = S_d ± S_x (`caspt2.tex`, "The classes") and basis
+U_±ᵀ S_± U_± = 1, cut where PC cuts S; Sijrs's pairs run (i ≤ j) outer,
+(r ≤ s) inner, + then −. T maps them to PC's per-tuple coordinates, so a
+per-tuple σ wraps as σ_± = Tᵀ σ T.
 **A class's Fock block** (`caspt2.tex`, "The Fock block of a class") is
 
 ```text
@@ -150,17 +155,13 @@ A_PQ = ⟨Ω_P† Ω_Q F⟩ − E0^act S_PQ + Σ_λ s_λ Σ_w f_{q_λ w} S_{P, Q
 the sum over the active labels q_λ of Ω_Q, s_λ = +1 where Ω_Q creates
 into the label and −1 where it annihilates from it. ⟨Ω_P† Ω_Q F⟩ is S's
 own RDM expression with each ⟨X⟩ replaced by ⟨X F⟩ and each constant by
-E0^act: dm1 → dm2f, dm2 → dm3f, dm3 → dm4f. Sijrs's A is 0. A is
-symmetric in exact arithmetic and symmetrized before the solve.
+E0^act: dm1 → dm2f, dm2 → dm3f, dm3 → dm4f. Sijrs's A is 0.
 
-**Each class block is solved once**, PC's solve with K replaced by A:
-S = V σ Vᵀ, the cut at max(1e-13, 100 ε √d) of σ's largest, X = V_kept
-σ_kept^−½, Xᵀ A X = W λ Wᵀ, U = X W. The amplitudes of tuple t are y_t
-over U's columns, the diagonal of H0 − E0 there λ_k + Δ_t. **The
+**Each class block is solved once**, PC's solve with K replaced by A,
+cut at max(1e-13, 100 ε √d) of S's largest eigenvalue, U A's eigenbasis
+there, H0 − E0 there λ_k + Δ_t. **The
 uncoupled energy** of a class is PC's finish with A for K,
-E_t = −c Σ_k (Uᵀ b_t)_k² / (λ_k + Δ_t), c the class's weight in the ±
-basis. A class none of whose blocks has a positive σ is a `Numerical`
-error naming it, as PC's is.
+E_t = −c Σ_k (Uᵀ b_t)_k² / (λ_k + Δ_t), c PC's weight.
 
 ## The couplings
 
