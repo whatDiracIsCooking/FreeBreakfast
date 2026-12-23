@@ -5,7 +5,8 @@
 //!
 //! [`Functional`](crate::xc::Functional) names each functional and each sum of them a calculation
 //! takes, and [`Functional::eval`](crate::xc::Functional::eval) is the one entry point; each functional's
-//! formula and derivative is its module's doc ([`crate::xc::lda`]).
+//! formula and derivative is its module's doc ([`crate::xc::lda`],
+//! [`crate::xc::pbe`]).
 //!
 //! **A density at or below 0 gives zeros.** A grid point may carry a zero
 //! or a tiny negative density (the density matrix's rounding, far from
@@ -15,6 +16,9 @@
 
 /// The LDA functionals: Slater exchange, VWN5 and PW92 correlation.
 pub mod lda;
+
+/// The PBE GGA: exchange and correlation, over Slater and PW92.
+pub mod pbe;
 
 /// One point's value of a functional: the energy density and its first
 /// partials, libxc's `zk × ρ`, `vrho` and `vsigma`.
@@ -51,18 +55,26 @@ pub enum Functional {
     Pw92,
     /// `lda,vwn`: Slater exchange plus VWN5 correlation.
     SlaterVwn5,
+    /// PBE exchange, libxc's `GGA_X_PBE`.
+    PbeX,
+    /// PBE correlation, libxc's `GGA_C_PBE`.
+    PbeC,
+    /// `pbe,pbe`: PBE exchange plus PBE correlation.
+    Pbe,
 }
 
 impl Functional {
-    /// The functional at one point's `rho` and `sigma = |∇ρ|²` (an LDA
-    /// ignores `sigma`); zeros at `rho <= 0`.
+    /// The functional at one point's `rho` and `sigma = |∇ρ|² >= 0` (an
+    /// LDA ignores `sigma`); zeros at `rho <= 0`.
     pub fn eval(self, rho: f64, sigma: f64) -> Xc {
-        let _ = sigma;
         match self {
             Functional::Slater => lda::slater(rho),
             Functional::Vwn5 => lda::vwn5(rho),
             Functional::Pw92 => lda::pw92(rho),
             Functional::SlaterVwn5 => lda::slater(rho) + lda::vwn5(rho),
+            Functional::PbeX => pbe::exchange(rho, sigma),
+            Functional::PbeC => pbe::correlation(rho, sigma),
+            Functional::Pbe => pbe::exchange(rho, sigma) + pbe::correlation(rho, sigma),
         }
     }
 }

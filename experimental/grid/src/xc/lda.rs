@@ -39,8 +39,10 @@
 //!
 //! `dε/dr_s = −2A α₁ ln(1 + 1/D) + 2A (1 + α₁ r_s) D' / (D (D + 1))`.
 //!
-//! PBE correlation is built on PW92's `ε` and its `ρ`-derivative,
-//! `pw92_eps` (crate-visible).
+//! **PW92, modified** (`lda_c_pw.c`, `LDA_C_PW_MOD`): the same `G` with
+//! `A = 0.0310907`, the digits PBE correlation (`gga_c_pbe.c`) builds on;
+//! [`pw92_mod`](crate::xc::lda::pw92_mod) is it, and `pw92_eps` (crate-visible) its `ε` and
+//! `ρ`-derivative at either `A`.
 
 use std::f64::consts::PI;
 
@@ -107,41 +109,54 @@ pub fn vwn5(rho: f64) -> Xc {
     from_rs(rho, eps, deps_dx / (2.0 * x), rs)
 }
 
-// lda_c_pw.c, LDA_C_PW's paramagnetic column (pp = 1).
+// lda_c_pw.c, LDA_C_PW's paramagnetic column (pp = 1), and LDA_C_PW_MOD's
+// A (its other parameters are LDA_C_PW's).
 const PW_A: f64 = 0.031091;
+pub(crate) const PW_MOD_A: f64 = 0.0310907;
 const PW_ALPHA1: f64 = 0.21370;
 const PW_BETA: [f64; 4] = [7.5957, 3.5876, 1.6382, 0.49294];
 
-/// PW92's paramagnetic `ε_c(r_s)` and `dε_c/dr_s`.
-fn pw92_rs(rs: f64) -> (f64, f64) {
+/// PW92's paramagnetic `ε_c(r_s)` and `dε_c/dr_s` at the fit's `A` (`pw_a`).
+fn pw92_rs(rs: f64, pw_a: f64) -> (f64, f64) {
     let [b1, b2, b3, b4] = PW_BETA;
     let r12 = rs.sqrt();
-    let d = 2.0 * PW_A * (b1 * r12 + b2 * rs + b3 * rs * r12 + b4 * rs * rs);
-    let dd = 2.0 * PW_A * (b1 / (2.0 * r12) + b2 + 1.5 * b3 * r12 + 2.0 * b4 * rs);
+    let d = 2.0 * pw_a * (b1 * r12 + b2 * rs + b3 * rs * r12 + b4 * rs * rs);
+    let dd = 2.0 * pw_a * (b1 / (2.0 * r12) + b2 + 1.5 * b3 * r12 + 2.0 * b4 * rs);
     // libxc's own form, log(1 + 1/D), not ln_1p(1/D): at ρ = 1e-8
     // (D ≈ 3e3) the two differ by libxc's rounding, 1.5e-13 relative, and
     // PBE correlation, built on this ε, meets libxc's PBE the closer.
     let log = (1.0 + 1.0 / d).ln();
     let pre = 1.0 + PW_ALPHA1 * rs;
-    let eps = -2.0 * PW_A * pre * log;
-    let deps = -2.0 * PW_A * PW_ALPHA1 * log + 2.0 * PW_A * pre * dd / (d * (d + 1.0));
+    let eps = -2.0 * pw_a * pre * log;
+    let deps = -2.0 * pw_a * PW_ALPHA1 * log + 2.0 * pw_a * pre * dd / (d * (d + 1.0));
     (eps, deps)
 }
 
-/// PW92's `ε_c` per particle and its `∂ε_c/∂ρ` at `rho > 0`, the pieces
-/// PBE correlation is built on.
-pub(crate) fn pw92_eps(rho: f64) -> (f64, f64) {
+/// PW92's `ε_c` per particle and its `∂ε_c/∂ρ` at `rho > 0` and the
+/// fit's `A` (`pw_a`, `PW_MOD_A` for the pieces PBE correlation is built on).
+pub(crate) fn pw92_eps(rho: f64, pw_a: f64) -> (f64, f64) {
     let rs = wigner_seitz(rho);
-    let (eps, deps_drs) = pw92_rs(rs);
+    let (eps, deps_drs) = pw92_rs(rs, pw_a);
     (eps, -rs / (3.0 * rho) * deps_drs)
 }
 
 /// PW92 correlation, libxc's `LDA_C_PW`; zeros at `rho <= 0`.
 pub fn pw92(rho: f64) -> Xc {
+    pw92_at(rho, PW_A)
+}
+
+/// Modified PW92 correlation, libxc's `LDA_C_PW_MOD`, the LDA PBE
+/// correlation reduces to at `σ = 0`; zeros at `rho <= 0`.
+pub fn pw92_mod(rho: f64) -> Xc {
+    pw92_at(rho, PW_MOD_A)
+}
+
+/// PW92 at the fit's `A`; zeros at `rho <= 0`.
+fn pw92_at(rho: f64, pw_a: f64) -> Xc {
     if rho <= 0.0 {
         return Xc::default();
     }
-    let (eps, deps_drho) = pw92_eps(rho);
+    let (eps, deps_drho) = pw92_eps(rho, pw_a);
     Xc {
         e: rho * eps,
         vrho: eps + rho * deps_drho,
