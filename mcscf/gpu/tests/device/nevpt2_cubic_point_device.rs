@@ -170,12 +170,21 @@ fn the_point_is_stationary_and_its_tangents_are_the_difference() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let manifest = Manifest::read(SET);
     let (sc, pc) = points();
-    let moved = manifest.hold(&guard(&sc, &pc), &BARS);
+    stationary_and_the_difference(SET, &sc, &pc);
+}
+
+/// The module's checks over a case's two points, against the set `set`'s
+/// manifest and its `<set>_fd.npy`.
+///
+/// # Panics
+/// If one fails.
+pub(crate) fn stationary_and_the_difference(set: &str, sc: &Point, pc: &Point) {
+    let manifest = Manifest::read(set);
+    let moved = manifest.hold(&guard(sc, pc), &BARS);
     println!("the guard moved {moved:.2e}");
 
-    for p in [&sc, &pc] {
+    for p in [sc, pc] {
         let r = &p.multipliers.report;
         println!(
             "{:?}: E_cas {:.12}, E_corr {:.12}, ‖g‖ {:.1e}; the Z-vector: {} products, residual \
@@ -205,12 +214,12 @@ fn the_point_is_stationary_and_its_tangents_are_the_difference() {
         }
     }
 
-    let fd_path = nevpt2_cubic::path("point_fd.npy");
+    let fd_path = nevpt2_cubic::path(&format!("{set}_fd.npy"));
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
             "{}: {e}; write it with `{}`",
             fd_path.display(),
-            nevpt2_cubic::command(SET)
+            nevpt2_cubic::command(set)
         )
     };
     let shape = fb_io::npy::read_npy_shape(&fd_path).unwrap_or_else(|e| again(&e));
@@ -263,7 +272,16 @@ fn the_guard_fails_on_a_changed_input() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         "FIPS 180-4's example"
     );
-    let manifest = Manifest::read(SET);
+    the_guard_holds_and_fails_on_a_changed_input(SET);
+}
+
+/// The set `set`'s guard holds its committed manifest and fails it on a
+/// changed energy and a changed input's digest.
+///
+/// # Panics
+/// If it does not.
+pub(crate) fn the_guard_holds_and_fails_on_a_changed_input(set: &str) {
+    let manifest = Manifest::read(set);
     manifest.stale().unwrap();
     let recorded: BTreeMap<String, Vec<f64>> = (manifest.doc["guard"].as_object().unwrap().iter())
         .map(|(k, v)| {
@@ -277,7 +295,7 @@ fn the_guard_fails_on_a_changed_input() {
         })
         .collect();
     assert_eq!(manifest.moved(&recorded, &BARS), Ok(0.0));
-    let command = nevpt2_cubic::command(SET);
+    let command = nevpt2_cubic::command(set);
 
     let mut changed = recorded.clone();
     changed.get_mut("e_cas").unwrap()[0] += 2e-9;
@@ -297,7 +315,7 @@ fn the_guard_fails_on_a_changed_input() {
         .clone();
     doc["inputs"][&first] = json!("0".repeat(64));
     let e = Manifest {
-        set: SET.to_owned(),
+        set: set.to_owned(),
         doc,
     }
     .stale()
@@ -317,24 +335,41 @@ fn writes_the_difference_references() {
         return;
     }
     let (sc, pc) = points();
+    write(SET, &sc, &pc, serde_json::Map::new());
+}
+
+/// The set `set`'s generator over a case's two points: the difference
+/// along each direction into `<set>_fd.npy` and the manifest into
+/// `<set>.json`, `more` in its record beside the module's.
+///
+/// # Panics
+/// If a file cannot be written.
+pub(crate) fn write(
+    set: &str,
+    sc: &Point,
+    pc: &Point,
+    more: serde_json::Map<String, serde_json::Value>,
+) {
     let n3 = sc.coordinates();
     let mut all = Vec::new();
     for seed in DIRECTIONS {
         let start = std::time::Instant::now();
-        all.extend(difference(&sc, &fd::direction(seed, n3)));
+        all.extend(difference(sc, &fd::direction(seed, n3)));
         println!("direction {seed}: {:.1} s", start.elapsed().as_secs_f64());
     }
-    let fd_path = nevpt2_cubic::path("point_fd.npy");
+    let fd_file = format!("{set}_fd.npy");
+    let fd_path = nevpt2_cubic::path(&fd_file);
     let shape = [DIRECTIONS.len(), all.len() / DIRECTIONS.len()];
     fb_io::npy::write_npy_c(&fd_path, &shape, &all).unwrap();
     println!("wrote {}", fd_path.display());
     let r = (&sc.multipliers.report, &pc.multipliers.report);
-    let record = json!({
-        "case": point::CASE,
-        "start": point::START,
-        "bases": [point::BASES.0, point::BASES.1],
+    let case = sc.case;
+    let mut record = json!({
+        "case": case.name,
+        "start": case.start,
+        "bases": [case.bases.0, case.bases.1],
         "pc_floor": point::PC_FLOOR,
-        "difference": {"file": "point_fd.npy", "h": H, "directions": DIRECTIONS, "layout": ["h_mo", "b_mo", "root"]},
+        "difference": {"file": fd_file, "h": H, "directions": DIRECTIONS, "layout": ["h_mo", "b_mo", "root"]},
         "projections": {"seed": WEIGHTS, "of": ["h_dot", "b_dot", "kappa", "c_dot"]},
         "products": {"sc": r.0.products, "pc": r.1.products},
         "max_zc": {"sc": r.0.multipliers.max_z, "pc": r.1.multipliers.max_z},
@@ -342,7 +377,8 @@ fn writes_the_difference_references() {
         "max_kappa_oo": sc.tangents.max_kappa_oo,
         "nuclear_gradient": {"sc": sc.nuclear_gradient, "pc": pc.nuclear_gradient},
     });
-    let mut files = point::inputs();
+    record.as_object_mut().expect("an object").extend(more);
+    let mut files = case.inputs();
     files.push(fd_path);
-    Manifest::write(SET, &files, &guard(&sc, &pc), record);
+    Manifest::write(set, &files, &guard(sc, pc), record);
 }
