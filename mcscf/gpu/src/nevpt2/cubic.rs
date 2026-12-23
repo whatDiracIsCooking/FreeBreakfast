@@ -11,7 +11,10 @@
 //!   derivative and the multiplier term past their parts along (κ_nr, c).
 //! - [`eigenvalue`]: eq. qd3, a QD state's eigenvalue terms past term (i)
 //!   from the couplings and the gaps, with its gap and mixing refusals.
+//! - [`skeleton_second`]: k = 2 of N, `adjoint_xy`'s build at each
+//!   coordinate's first-order adjoint and its one-index term.
 
 pub mod eigenvalue;
 pub mod koo;
 pub mod rotation;
+pub mod skeleton_second;
