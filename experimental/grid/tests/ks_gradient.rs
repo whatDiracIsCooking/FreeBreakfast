@@ -1,24 +1,23 @@
-//! `fb_grid::ks_gradient` in the tree's cc-pVDZ, `lda,vwn`: against
-//! `ks`'s `grid_response=True` gradient golden (`tests/data/README.md`,
-//! "`ks`") on water and formaldehyde under SSF, its weight term and its
-//! total; check (a), on `tests/response.rs`'s seeded random molecules at a
-//! seeded random `D = C Cᵀ`, under both partition schemes at level 1, the
-//! full gradient against the five-point central difference of E_xc, the
-//! grid and the AOs rebuilt at every displaced geometry and D's elements
-//! unchanged, and the gradient's translation invariance to the same bar;
-//! the result independent of the thread count; and a GGA refused by a
-//! typed error naming it.
+//! `fb_grid::ks_gradient` in the tree's cc-pVDZ, `lda,vwn` and `pbe,pbe`:
+//! against `ks`'s `grid_response=True` gradient golden
+//! (`tests/data/README.md`, "`ks`") on water and formaldehyde under SSF,
+//! its weight term and its total; check (a), on `tests/response.rs`'s
+//! seeded random molecules at a seeded random `D = C Cᵀ`, under both
+//! partition schemes at level 1, the full gradient against the five-point
+//! central difference of E_xc, the grid and the AOs rebuilt at every
+//! displaced geometry and D's elements unchanged, and the gradient's
+//! translation invariance to the same bar; and the result independent of
+//! the thread count.
 
 use std::path::{Path, PathBuf};
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
-use fb_core::error_handling::ErrorKind;
 use fb_core::types::Double3;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
-use fb_grid::ks::{chunk, vxc};
+use fb_grid::ks::{chunk, order, vxc};
 use fb_grid::ks_gradient::gradient;
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
@@ -32,14 +31,22 @@ use common::{five_point, system};
 
 const LEVEL: usize = 1;
 
-/// `lda,vwn`, the functional every case takes.
+/// `lda,vwn`, the LDA every case takes.
 const LDA: Functional = Functional::SlaterVwn5;
+
+/// `pbe,pbe`, the GGA every case takes.
+const PBE: Functional = Functional::Pbe;
 
 /// The partitions check (a) runs under.
 const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf];
 
 /// `tests/response.rs`'s seeded random systems: (seed, atoms).
 const SYSTEMS: [(u64, usize); 4] = [(52900, 3), (52901, 3), (52902, 4), (52903, 4)];
+
+/// The systems `pbe,pbe`'s check (a) takes: [`SYSTEMS`] but its last,
+/// whose four atoms put the case past 3 minutes in debug (all four took
+/// 186 s); these three keep H, C and O and both sizes.
+const PBE_SYSTEMS: [(u64, usize); 3] = [(52900, 3), (52901, 3), (52902, 4)];
 
 fn data(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -114,6 +121,30 @@ fn basis(charges: &[u32], nuclei: &[[f64; 3]]) -> BasisSet {
 /// more. The worst difference measured is 4.3e-15 (printed).
 #[test]
 fn matches_the_grid_response_golden() {
+    golden_check("lda_vwn", LDA);
+}
+
+/// The golden's `pbe,pbe` rows against ours, as
+/// [`matches_the_grid_response_golden`] and to its bar: the same sums over
+/// the same points, each term now carrying `u = 2 vsigma ∇ρ` contracted
+/// with the AOs' second derivatives and `∇φ D` beside `vrho`, whose
+/// pointwise values agree to rounding (`tests/ks.rs`'s `pbe,pbe` bar, 1e-10
+/// on V_xc, the same per-point `vsigma`). libxc's density threshold drops
+/// the same points as for the LDA and σ's is off (`cutoffs`); at a
+/// dropped point (ρ < 1e-24) `u = 2 vsigma ∇ρ` stays bounded (PBE
+/// exchange's is `ρ^{4/3}` times `F'(s) ∂s/∂∇ρ`, `s ∝ |∇ρ| / ρ^{4/3}`, so
+/// of the size of `F'(s)`, at most about 0.3), and `d∇ρ` there is of the
+/// AO products' size, as ρ is, so `w u · d∇ρ` is far below the bar as `w
+/// vrho ∇ρ` is. The σ terms are large: with `u` set to 0, water's total is
+/// off by 5.9e-2 (measured once by hand).
+#[test]
+fn pbe_matches_the_grid_response_golden() {
+    golden_check("pbe", PBE);
+}
+
+/// The golden's row `key` against `functional`'s gradient on each case
+/// (the bar: [`matches_the_grid_response_golden`]).
+fn golden_check(key: &str, functional: Functional) {
     const BAR: f64 = 1e-9;
     let h = header();
     assert_eq!(h["gradient_scheme"], "gen_grid.stratmann");
@@ -127,12 +158,12 @@ fn matches_the_grid_response_golden() {
             .as_array()
             .expect("gradients")
             .iter()
-            .find(|g| g["functional"] == "lda_vwn")
-            .expect("an lda_vwn gradient");
+            .find(|g| g["functional"] == key)
+            .expect("the functional's gradient");
         let level = row["level"].as_u64().expect("a level") as usize;
         assert_eq!(level, LEVEL);
         let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf).expect("the grid");
-        let ours = gradient(&grid, &basis, &dm, LDA).expect("an LDA");
+        let ours = gradient(&grid, &basis, &dm, functional).expect("the gradient");
         let total = ours.total();
         // (natm, 6), columns weight_x..z then xc_x..z, column c at natm c.
         let table = npy(&row["file"]);
@@ -147,12 +178,12 @@ fn matches_the_grid_response_golden() {
                 );
                 assert!(
                     dw <= BAR,
-                    "{name}, atom {a}, axis {k}: weight term {:e} against {w:e}, off {dw:e}",
+                    "{key}, {name}, atom {a}, axis {k}: weight term {:e} against {w:e}, off {dw:e}",
                     ours.weight[3 * a + k]
                 );
                 assert!(
                     dx <= BAR,
-                    "{name}, atom {a}, axis {k}: total {:e} against {x:e}, off {dx:e}",
+                    "{key}, {name}, atom {a}, axis {k}: total {:e} against {x:e}, off {dx:e}",
                     total[3 * a + k]
                 );
                 weight_off = weight_off.max(dw);
@@ -160,15 +191,15 @@ fn matches_the_grid_response_golden() {
             }
         }
         println!(
-            "{name}: {} points, weight term off {weight_off:.1e}, total off {total_off:.1e}",
+            "{key}, {name}: {} points, weight term off {weight_off:.1e}, total off {total_off:.1e}",
             grid.points.len()
         );
     }
 }
 
 /// One thread and the caller's pool give the same three terms to the bit
-/// (water, the golden's D): the chunks are added in point order whatever
-/// runs them.
+/// (water, the golden's D), for the LDA and the GGA: the chunks are added
+/// in point order whatever runs them.
 #[test]
 fn the_result_does_not_depend_on_the_thread_count() {
     let h = header();
@@ -177,36 +208,15 @@ fn the_result_does_not_depend_on_the_thread_count() {
     let basis = basis(&charges, &nuclei);
     let dm = npy(&case["dm_file"]).data;
     let grid = MolecularGrid::new(&charges, &nuclei, LEVEL, Scheme::Ssf).expect("the grid");
-    let pooled = gradient(&grid, &basis, &dm, LDA).expect("an LDA");
-    let single = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .expect("a pool")
-        .install(|| gradient(&grid, &basis, &dm, LDA))
-        .expect("an LDA");
-    assert_eq!(pooled, single);
-}
-
-/// A GGA is refused, `Unsupported`, naming it; an LDA alone is not.
-#[test]
-fn a_gga_is_refused_by_name() {
-    let h = header();
-    let case = &h["cases"][0];
-    let (charges, nuclei) = molecule(case);
-    let basis = basis(&charges, &nuclei);
-    let dm = npy(&case["dm_file"]).data;
-    let grid = MolecularGrid::new(&charges, &nuclei, 0, Scheme::Ssf).expect("the grid");
-    for functional in [Functional::PbeX, Functional::PbeC, Functional::Pbe] {
-        let error = gradient(&grid, &basis, &dm, functional).expect_err("a GGA");
-        assert_eq!(error.kind, ErrorKind::Unsupported);
-        assert!(
-            error.message.contains(&format!("{functional:?}")),
-            "{}",
-            error.message
-        );
-    }
-    for functional in [Functional::Slater, Functional::Vwn5, Functional::Pw92] {
-        gradient(&grid, &basis, &dm, functional).expect("an LDA");
+    for functional in [LDA, PBE] {
+        let pooled = gradient(&grid, &basis, &dm, functional).expect("the gradient");
+        let single = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a pool")
+            .install(|| gradient(&grid, &basis, &dm, functional))
+            .expect("the gradient");
+        assert_eq!(pooled, single, "{functional:?}");
     }
 }
 
@@ -228,23 +238,38 @@ fn density_matrix(seed: u64, nao: usize) -> Vec<f64> {
     dm
 }
 
-/// E_xc at fixed `dm` with the grid by `scheme` and the basis both rebuilt
-/// at `nuclei`.
-fn energy_at(scheme: Scheme, z: &[u32], nuclei: &[[f64; 3]], dm: &[f64]) -> f64 {
+/// E_xc of `functional` at fixed `dm` with the grid by `scheme` and the
+/// basis both rebuilt at `nuclei`.
+fn energy_at(
+    functional: Functional,
+    scheme: Scheme,
+    z: &[u32],
+    nuclei: &[[f64; 3]],
+    dm: &[f64],
+) -> f64 {
     let grid = MolecularGrid::new(z, nuclei, LEVEL, scheme).expect("H, C, O at level 1");
     let basis = basis(z, nuclei);
-    vxc(&grid, &Ao::new(&basis), dm, LDA).expect("an LDA").exc
+    vxc(&grid, &Ao::new(&basis), dm, functional)
+        .expect("E_xc")
+        .exc
 }
 
-/// The rounding of one E_xc on `grid` at `dm` (the check's doc):
-/// `ε (sqrt(n) Σ_g w |e| + sqrt(2 nao) Σ_g w |vrho| M_g)`,
-/// `M_g = Σ_μν |D_μν φ_μ φ_ν|`.
-fn energy_rounding(grid: &MolecularGrid, basis: &BasisSet, dm: &[f64]) -> f64 {
+/// The rounding of one E_xc of `functional` on `grid` at `dm` (the
+/// check's doc): `ε (sqrt(n) Σ_g w |e| + sqrt(2 nao) Σ_g w (|vrho| M_g +
+/// |vsigma| 4 |∇ρ_g| G_g))`, `M_g = Σ_μν |D_μν φ_μ φ_ν|` and `G_g =
+/// Σ_μν |D_μν| |φ_μ| |∇φ_ν|` (an LDA's vsigma is 0).
+fn energy_rounding(
+    functional: Functional,
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    dm: &[f64],
+) -> f64 {
     let ao = Ao::new(basis);
     let (n, nao) = (grid.points.len(), ao.nao());
-    let phi = ao.eval(&grid.points, 0);
+    let gga = order(functional) > 0;
+    let phi = ao.eval(&grid.points, order(functional));
     let mut phi_d = vec![0.0; n * nao];
-    let (_, xc) = chunk(&phi, n, nao, dm, LDA, &mut phi_d);
+    let (density, xc) = chunk(&phi, n, nao, dm, functional, &mut phi_d);
     let (mut sum_e, mut sum_v) = (0.0, 0.0);
     for p in 0..n {
         let f = |mu: usize| phi[p + n * mu].abs();
@@ -258,6 +283,25 @@ fn energy_rounding(grid: &MolecularGrid, basis: &BasisSet, dm: &[f64]) -> f64 {
             .sum();
         sum_e += grid.weights[p] * xc[p].e.abs();
         sum_v += grid.weights[p] * xc[p].vrho.abs() * magnitude;
+        if gga {
+            // |∇φ_ν| at p, components 1..=3 of the order-1 block.
+            let g = |nu: usize| {
+                (1..4)
+                    .map(|k| phi[p + n * (nu + nao * k)].powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+            };
+            let pair: f64 = (0..nao)
+                .map(|nu| {
+                    g(nu)
+                        * (0..nao)
+                            .map(|mu| dm[mu + nao * nu].abs() * f(mu))
+                            .sum::<f64>()
+                })
+                .sum();
+            let norm = density.grad[p].iter().map(|x| x * x).sum::<f64>().sqrt();
+            sum_v += grid.weights[p] * xc[p].vsigma.abs() * 4.0 * norm * pair;
+        }
     }
     f64::EPSILON * ((n as f64).sqrt() * sum_e + (2.0 * nao as f64).sqrt() * sum_v)
 }
@@ -302,24 +346,50 @@ fn energy_rounding(grid: &MolecularGrid, basis: &BasisSet, dm: &[f64]) -> f64 {
 /// is off by four hundred bars or more.
 #[test]
 fn gradient_matches_central_difference() {
+    central_difference_check(LDA, &SYSTEMS);
+}
+
+/// Check (a) of [`gradient_matches_central_difference`] for `pbe,pbe`.
+///
+/// **The step and the bar** are the LDA's, derived the same way: PBE's e
+/// is smooth in ρ > 0 and σ >= 0 (`tests/ks.rs`'s check (a)), D stays
+/// positive definite, so the difference's series in h is the LDA's, and
+/// δE ([`energy_rounding`]) gains σ's rounding carried by `|vsigma|`.
+/// Measured (on all four of [`SYSTEMS`], h = 2e-3): wherever `|g − fd|`
+/// is past 3e-12, above the rounding floor, `|D(2h) − D(h)|` is 6.8 to 16
+/// times it (h⁴'s 15 over `K h⁴`), and at most 1.1e-10; the bars are
+/// 1.4e-10 to 4.0e-10 against residuals of at
+/// most 1.6e-11 (under SSF; 2.7e-12 under the original scheme), and
+/// `|Σ_C g|` at most 1.2e-15 (printed). The grid response is 2.9e-4 to
+/// 1.6e-3 on these systems (the explicit term's distance from the
+/// difference, printed), so a response term left out or mis-signed is off
+/// by five hundred thousand bars or more.
+#[test]
+fn pbe_gradient_matches_central_difference() {
+    central_difference_check(PBE, &PBE_SYSTEMS);
+}
+
+/// Check (a) for `functional` on `systems` (the step and the bar:
+/// [`gradient_matches_central_difference`]).
+fn central_difference_check(functional: Functional, systems: &[(u64, usize)]) {
     let h: f64 = 2e-3;
     for scheme in SCHEMES {
-        for (seed, natm) in SYSTEMS {
+        for &(seed, natm) in systems {
             let (z, nuclei) = system(seed, natm);
             let basis = basis(&z, &nuclei);
             let nao = Ao::new(&basis).nao();
             let dm = density_matrix(seed, nao);
             let grid = MolecularGrid::new(&z, &nuclei, LEVEL, scheme).expect("H, C, O at level 1");
-            let terms = gradient(&grid, &basis, &dm, LDA).expect("an LDA");
+            let terms = gradient(&grid, &basis, &dm, functional).expect("the gradient");
             let total = terms.total();
-            let delta_e = energy_rounding(&grid, &basis, &dm);
+            let delta_e = energy_rounding(functional, &grid, &basis, &dm);
             let (mut worst, mut worst_explicit, mut largest, mut least_bar) =
                 (0.0f64, 0.0f64, 0.0f64, f64::INFINITY);
             for c in 0..3 * natm {
                 let moved = |step: f64| {
                     let mut at = nuclei.clone();
                     at[c / 3][c % 3] += step;
-                    energy_at(scheme, &z, &at, &dm)
+                    energy_at(functional, scheme, &z, &at, &dm)
                 };
                 // E at t h for t = ±1, ±2, ±4, each energy once, read back
                 // by the stencils at h and 2h.
@@ -336,7 +406,7 @@ fn gradient_matches_central_difference() {
                 let error = (total[c] - fd).abs();
                 assert!(
                     error <= bar,
-                    "{scheme:?}, seed {seed}, coordinate {c}: |g − fd| = {error:e} over bar \
+                    "{functional:?}, {scheme:?}, seed {seed}, coordinate {c}: |g − fd| = {error:e} over bar \
                      {bar:e} (g = {:e}, fd = {fd:e})",
                     total[c]
                 );
@@ -350,13 +420,13 @@ fn gradient_matches_central_difference() {
                 let sum: f64 = (0..natm).map(|c| total[3 * c + k]).sum();
                 assert!(
                     sum.abs() <= least_bar,
-                    "{scheme:?}, seed {seed}, direction {k}: Σ = {sum:e} over bar {least_bar:e}"
+                    "{functional:?}, {scheme:?}, seed {seed}, direction {k}: Σ = {sum:e} over bar {least_bar:e}"
                 );
                 drift = drift.max(sum.abs());
             }
             // Not gated: how far a gradient that ignores the grid is.
             println!(
-                "{scheme:?}, seed {seed} ({z:?}, {nao} AOs, {} points): max |fd| = \
+                "{functional:?}, {scheme:?}, seed {seed} ({z:?}, {nao} AOs, {} points): max |fd| = \
                  {largest:.3e}, max |g − fd| = {worst:.1e} (least bar {least_bar:.1e}, δE \
                  {delta_e:.1e}), |Σ_C g| {drift:.1e}, without the grid response {worst_explicit:.2e}",
                 grid.points.len()
