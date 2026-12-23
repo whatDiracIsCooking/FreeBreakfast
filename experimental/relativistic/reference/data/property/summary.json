@@ -1,0 +1,59 @@
+{
+  "hbr_contracted": {
+    "dlu": {
+      "dipole": 0.43538908,
+      "efg_principal": 5.626483
+    },
+    "nonrelativistic": {
+      "dipole": 0.4422458,
+      "efg_principal": 6.442987
+    },
+    "pyscf_picture_change_dipole_relative": 5.2e-16,
+    "untransformed": {
+      "dipole": 0.43538767,
+      "efg_principal": 5.781228
+    },
+    "x2c": {
+      "dipole": 0.43538857,
+      "efg_principal": 5.626478
+    }
+  },
+  "hbr_x2c-svpall_contracted": {
+    "dlu": {
+      "dipole": 0.42033699,
+      "efg_principal": 7.532133
+    },
+    "nonrelativistic": {
+      "dipole": 0.48225566,
+      "efg_principal": 8.463657
+    },
+    "pyscf_picture_change_dipole_relative": 3.3e-16,
+    "untransformed": {
+      "dipole": 0.42033622,
+      "efg_principal": 7.76283
+    },
+    "x2c": {
+      "dipole": 0.42033709,
+      "efg_principal": 7.532114
+    }
+  },
+  "hi_x2c-svpall_contracted": {
+    "dlu": {
+      "dipole": 0.25406547,
+      "efg_principal": 10.915793
+    },
+    "nonrelativistic": {
+      "dipole": 0.63889415,
+      "efg_principal": 15.327503
+    },
+    "pyscf_picture_change_dipole_relative": 2.8e-16,
+    "untransformed": {
+      "dipole": 0.25406439,
+      "efg_principal": 11.805803
+    },
+    "x2c": {
+      "dipole": 0.2540649,
+      "efg_principal": 10.915881
+    }
+  }
+}
