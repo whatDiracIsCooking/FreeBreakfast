@@ -2,7 +2,7 @@ memory budget: accepted
 cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
 casscf                     1.88 KiB            -        408 B
-casscf_cubic_response             -            -    26.16 KiB
+casscf_cubic_response             -            -    26.44 KiB
 casscf_hessian_response            -            -    16.52 KiB
 casscf_response              1008 B            -         40 B
 core_hamiltonian           1.32 KiB            -            -
@@ -17,13 +17,13 @@ metric                   105.12 KiB            -            -
 orthogonalizer             1.32 KiB            -            -
 overlap                    1.32 KiB            -            -
 scf                        2.74 KiB            -     2.74 KiB
-outputs (sum)              1.33 MiB   523.84 KiB   467.67 KiB
+outputs (sum)              1.33 MiB   523.84 KiB   467.95 KiB
 scratch (packed)          12.71 MiB     5.06 MiB            -
   plain sum               33.09 MiB    11.45 MiB            -
   lower bound             12.71 MiB     5.06 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 87.91 KiB            -            -
-total                    142.13 MiB     5.57 MiB   467.67 KiB
+total                    142.13 MiB     5.57 MiB   467.95 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
