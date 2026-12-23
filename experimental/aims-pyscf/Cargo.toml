@@ -14,6 +14,9 @@ numpy = "0.30"
 # The probe's and the tests' seeded displacements.
 rand = "0.10"
 rand_chacha = "0.10"
+# The Hessian file's format and writer (src/hessian.rs), and the tests'
+# normal modes.
+fb-aims = { path = "../aims" }
 
 [build-dependencies]
 # The interpreter PyO3 links against: its library directory becomes the

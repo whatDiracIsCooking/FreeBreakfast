@@ -16,6 +16,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 pub mod ethylene;
+pub mod hessian;
 
 /// The PySCF call sequence, compiled in.
 const MODULE: &str = include_str!("sa_casscf.py");
