@@ -703,9 +703,13 @@ BESIDE = (
     ("`trans_rdm3_adjoint`'s fold of the held pairs", BW + ("hand-off",)),
     ("`rdm3_adjoint`", BW + ("builders backwards", "own rdms backwards")),
 )
+# The seven classes `ket backwards` scopes one each (#4951), pc_adjoint's
+# names, in `Class::ALL`'s order less Sijrs.
+CLASSES = ("sr", "si", "sijr", "srsi", "srs", "sij", "sir")
 # What each scope's own time is, by its name.
 OWN = {
-    "ket backwards": "ket backwards' own: the seven classes' reverse",
+    "ket backwards": "ket backwards' own: the framing beside its classes",
+    **{f"{c} backwards": f"{c} backwards' own: its reverse" for c in CLASSES},
     "sijrs backwards": "sijrs backwards' own: Sijrs' reverse",
     "slab": "the slab's own",
     "block fetch": "the fetch less its gather: upload and waits",
@@ -835,7 +839,7 @@ def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, di
     fetch_rest = [summed("block fetch", "own", j) for j in (0, 1)]
     fetch = [summed("block fetch", "total", j) for j in (0, 1)]
     device = [
-        summed("ket backwards", "own", j) + summed("sijrs backwards", "own", j)
+        sum(summed(f"{c} backwards", "own", j) for c in CLASSES + ("sijrs",))
         for j in (0, 1)
     ]
     side = [min(drain[j] + fetch_rest[j], device[j]) for j in (0, 1)]
@@ -913,7 +917,32 @@ def walks_table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list, di
             + (f"Lever: {lever}." if lever else "No open lever.")
         )
     lines.append("")
-    checks = {"rest": rest, "walls": walls, "energies": [qd_energies(r) for r in runs]}
+    # `ket backwards`' total against its seven class scopes', its own and
+    # its hand-off's (#4951's acceptance).
+    ket = [per[j].get(("ket backwards",), none) for j in (0, 1)]
+    kids = [
+        [
+            row
+            for path, row in per[j].items()
+            if len(path) == 2 and path[0] == "ket backwards"
+        ]
+        for j in (0, 1)
+    ]
+    classes = [
+        sum(
+            r["total"]
+            for r in kids[j]
+            if r["path"][1].removesuffix(" backwards") in CLASSES
+        )
+        for j in (0, 1)
+    ]
+    parts = [ket[j]["own"] + sum(r["total"] for r in kids[j]) for j in (0, 1)]
+    checks = {
+        "rest": rest,
+        "walls": walls,
+        "ket": [(ket[j]["total"], classes[j], ket[j]["own"], parts[j]) for j in (0, 1)],
+        "energies": [qd_energies(r) for r in runs],
+    }
     return lines, checks
 
 
@@ -925,6 +954,14 @@ def walks_acceptance(checks: dict, reference: list[list[float]] | None) -> list[
         lines.append(
             f"- run {j}: the named rows sum to the walks' {checks['walls'][j]:.3f} s "
             f"within {abs(r):.3f} s (the rest row), against {SUM_BAR_S} s: {verdict}"
+        )
+    for j in (0, 1):
+        total, classes, own, parts = checks["ket"][j]
+        verdict = "pass" if abs(total - parts) <= SUM_BAR_S else "FAIL"
+        lines.append(
+            f"- run {j}: `ket backwards`' {total:.3f} s is its seven classes' "
+            f"{classes:.3f} s, its own {own:.3f} s and its hand-off's, within "
+            f"{abs(total - parts):.3f} s against {SUM_BAR_S} s: {verdict}"
         )
     if reference is None:
         return lines
@@ -992,14 +1029,12 @@ blocked in a sync inside the row, its own. The walks' fetch, slab and drain
 scopes are `trace` scopes; a run records every level, so the runs'
 `log_level = "debug"` keeps them.
 
-Missing scopes, named and not added here: the seven classes' `reverse` calls
-inside `ket backwards` have no scope each, so the classes other than Sijrs
-are one row, and a ket's walk is not split by class. That row is `ket
-backwards`' own time, every second inside it its fetch, slab, drain and
-hand-off scopes do not cover: the classes' kernels and their host waits,
-and the walk's framing beside them. It is a named row, as `redundancy.md`
-names a step with no scopes by its run, so the walks' own "rest:" row is
-only the time outside the two kets' walks, Sijrs' and the flush."""
+Inside `ket backwards` each of the seven classes' `reverse` calls is a scope
+of its own (#4951), `sr backwards` to `sir backwards`, so a ket's walk splits
+by class. A class's own row is every second inside its scope its fetch,
+slab and drain scopes do not cover: its kernels and their host waits.
+`ket backwards`' own row is the walk's framing beside its classes, the pair
+bars' zero and the bras' weights; the pairs' hand-off is a row of its own."""
 
 
 def walk(node: dict, depth: int = 0, out=None) -> list[str]:
