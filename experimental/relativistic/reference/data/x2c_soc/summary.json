@@ -1,0 +1,22 @@
+{
+  "br_contracted": {
+    "mo_energy": -0.392583,
+    "mo_occ": 1.666666667,
+    "scf_energy": -2596.84902466,
+    "splitting_cm": {
+      "breit_pauli": 3344.66,
+      "x2c": 3166.81,
+      "x2c_snso": 2985.85
+    }
+  },
+  "br_uncontracted": {
+    "mo_energy": -0.390854,
+    "mo_occ": 1.666666667,
+    "scf_energy": -2604.22263921,
+    "splitting_cm": {
+      "breit_pauli": 3886.41,
+      "x2c": 3648.3,
+      "x2c_snso": 3439.82
+    }
+  }
+}
