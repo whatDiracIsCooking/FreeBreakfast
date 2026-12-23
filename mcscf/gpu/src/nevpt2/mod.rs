@@ -91,6 +91,8 @@
 //! - **E_ρ's share of the QD Hessian** ([`hessian_share`]): the CP
 //!   right-hand side at ρ against x and x's coupled product at ρ, x with
 //!   every pair's rotation, for the Hessian.
+//! - **The cubic's own parts** ([`cubic`]): the NEVPT2 cubic force
+//!   constants' pieces, one submodule each, for the steps to assemble.
 //! - **The inactive multipliers** ([`zc`]): z^c, one division a core or
 //!   virtual pair from A and ε under the degenerate-pair rule, and
 //!   Φ = ⟨z^c, f⟩ over the generalized Fock at γ_SA with its adjoints, for
@@ -117,6 +119,7 @@
 //! guard's.
 
 pub mod adjoint;
+pub mod cubic;
 pub mod cubic_product;
 pub mod divisions;
 pub mod hessian;
