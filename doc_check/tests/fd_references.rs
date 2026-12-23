@@ -615,6 +615,13 @@ const EXEMPT: [(&str, &str, &str); 36] = [
          in milliseconds; a parameter difference at one point, nothing displaced (#5356)",
     ),
     (
+        "mcscf/gpu/tests/host/nevpt2_cubic_dynamic.rs",
+        "richardson",
+        "eq. dw3's three-root weighted quartic model of the page, a Newton solve of its four \
+         parameters at eight steps a direction in milliseconds; no step's quantity is \
+         differenced (#5217)",
+    ),
+    (
         "mcscf/gpu/tests/host/nevpt2_eigenvector_response.rs",
         "five_point",
         "term (ii)'s model H(q) = H0 + Σ q_i A_i, a 3 × 3 host Jacobi eigensolve at four \

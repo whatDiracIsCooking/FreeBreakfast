@@ -13,7 +13,10 @@
 //!   from the couplings and the gaps, with its gap and mixing refusals.
 //! - [`skeleton_second`]: k = 2 of N, `adjoint_xy`'s build at each
 //!   coordinate's first-order adjoint and its one-index term.
+//! - [`dynamic`]: eq. dw3, the dynamic weights' W′, W″ and W‴ products
+//!   and μ^C's, from per-root scalars.
 
+pub mod dynamic;
 pub mod eigenvalue;
 pub mod koo;
 pub mod rotation;
