@@ -10,7 +10,7 @@
 "casscf_hessian.md" = 9100
 "ccsd.md" = 4400
 "ccsd_gradient.md" = 4600
-"ccsd_hessian.md" = 3800
+"ccsd_hessian.md" = 3900
 "conventional_eri.md" = 3300
 "crates.md" = 1100
 "crates/basis.md" = 300
@@ -43,7 +43,7 @@
 "programming_model.md" = 3100
 "rasscf.md" = 5100
 "rules.md" = 1000
-"rules/cc.md" = 2420
+"rules/cc.md" = 2500
 "rules/core.md" = 8200
 "rules/devtools.md" = 2700
 "rules/integrals.md" = 700

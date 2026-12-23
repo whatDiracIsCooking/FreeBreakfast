@@ -473,12 +473,18 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 21] = [
+const EXEMPT: [(&str, &str, &str); 22] = [
     (
         "cc/gpu/tests/hessian_g1_tangent_device.rs",
         "central",
         "the density phase's Λ1 at t ± h t^x and t ± 2h t^x on seeded blocks, runs in \
          milliseconds; a parameter difference at one point, nothing displaced (#5085)",
+    ),
+    (
+        "cc/gpu/tests/hessian_store_device.rs",
+        "ccsd_store_densities_are_the_central_differences_of_the_densities",
+        "the gradient's densities at t ± h t^x, t ± 2h t^x and B ± h X on seeded blocks, six \
+         runs in milliseconds; a parameter difference at one point, nothing displaced (#5092)",
     ),
     (
         "cc/gpu/tests/hessian_lambda_device.rs",
