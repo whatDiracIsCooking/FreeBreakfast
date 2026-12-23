@@ -15,10 +15,11 @@
 //! `ccsd_hessian_amplitudes.json`, the solves' `iterations` and worst
 //! `update` and the batch's `atoms`, which a load reads but `atoms`;
 //! `ccsd_amplitudes_hessian.npy`, `ccsd_quadratic_hessian.npy`,
-//! `ccsd_first_order_y.npy` and `ccsd_rotated_stack.npy`, the part, Q and
-//! the stacks Y^(x) and K^x, float64 in C order as held. t^x is in none: a
-//! loaded step's is unread, and what reads the step reads the part and the
-//! stacks.
+//! `ccsd_amplitudes_field.npy`, `ccsd_first_order_y.npy` and
+//! `ccsd_rotated_stack.npy`, the part, Q, the field's block and the
+//! stacks Y^(x) and K^x, float64 in C order as held. t^x is in none: a
+//! loaded step's is unread, and what reads the step reads the part, the
+//! field's block and the stacks.
 
 use fb_cc::ccsd::hessian::store;
 use fb_cc::eom::solve::{Work, zeta};
@@ -59,9 +60,11 @@ const RECORD: &str = "ccsd_hessian_amplitudes.json";
 const PART: &str = "ccsd_amplitudes_hessian.npy";
 /// Q, `3 n_atom × 3 n_atom`.
 const QUADRATIC: &str = "ccsd_quadratic_hessian.npy";
-/// Y^(x), `3 n_atom × n_mo × n_mo`.
+/// The field's block, `3 n_atom × 3`.
+const FIELD: &str = "ccsd_amplitudes_field.npy";
+/// Y^(x), `(3 n_atom + 3) × n_mo × n_mo`.
 const FIRST_ORDER_Y: &str = "ccsd_first_order_y.npy";
-/// K^x, `3 n_atom × n_mo × n_mo`.
+/// K^x, `(3 n_atom + 3) × n_mo × n_mo`.
 const ROTATED: &str = "ccsd_rotated_stack.npy";
 
 /// What the step requests of `hessian_response`: the whole stacks, U's
@@ -132,18 +135,30 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 ///    stores `−½ S^(x)` and `−¼ Γ3_rel[β^x]` against B, the sum of their
 ///    weights Ω^(x), and pass two over the first alone.
 ///
+/// **The field** (`docs/ccsd_hessian.md`, "The dipole derivative"):
+/// after the last batch, the three components F_c are one more batch with
+/// no derivative integrals, `B^[F] = r^F = 0` and `h^[F] = μ_c`, at
+/// `hessian_response`'s U^F and μ
+/// ([`HessianResponseOutput::field`](crate::HessianResponseOutput::field)):
+/// steps 2, 3 and 5 as a coordinate's, `B^F = β^F = U^Fᵀ B + B U^F`, t^F
+/// kept with the coordinates' t^x, its row `Kᵃ_(F_c, x)` and its stacks
+/// Y^(F) and K^F. A coordinate's `Kᵃ_(x, F_c)` is `Σ D^(x) μ_c`, taken
+/// at its densities.
+///
 /// After the last batch, for each coordinate y, ζ^y on every GPU from
 /// its t^y and `store::start`'s `B̃_vv` and ladder part, and column y of Q
-/// on the host from every kept t^x. The part is `Kᵃ + Kᵃᵀ + Q`. Nothing of `3
-/// n_atom × n_aux n_mo²` is held (`docs/ccsd_hessian.md`, "What it
-/// holds").
+/// on the host from every kept t^x, and of the field's block from every
+/// t^F. The part is `Kᵃ + Kᵃᵀ + Q`, the field's block `Kᵃ_(F_c, x) +
+/// Kᵃ_(x, F_c) + t^F·ζ^x`. Nothing of `3 n_atom × n_aux n_mo²` is held
+/// (`docs/ccsd_hessian.md`, "What it holds").
 #[derive(Clone, Copy)]
 pub struct CcsdHessianAmplitudesStep;
 
-/// t^x of every coordinate, the part and the stacks on the host, and the
-/// loop's working slabs.
+/// t^x of every coordinate and t^F of every field component, the part,
+/// the field's block and the stacks on the host, and the loop's working
+/// slabs.
 pub struct CcsdHessianAmplitudesOutput {
-    /// t^x, a column a coordinate.
+    /// t^x, a column a coordinate, then t^F.
     t_x: HeapBuf<f64>,
     /// ξ^x of a coordinate, then ζ^y.
     xi: HeapBuf<f64>,
@@ -174,7 +189,9 @@ pub struct CcsdHessianAmplitudesOutput {
     /// `Kᵃ`, then the part; and Q.
     rows: HeapBuf<f64>,
     quadratic: HeapBuf<f64>,
-    /// Y^(x) and K^x.
+    /// The field's block, and its rows `Kᵃ_(F_c, x)` at `c 3 n_atom + x`.
+    field: [HeapBuf<f64>; 2],
+    /// Y^(x) and K^x, then the field's.
     stacks: [HeapBuf<f64>; 2],
     cut: Cut,
     sizing: Sizing,
@@ -183,8 +200,9 @@ pub struct CcsdHessianAmplitudesOutput {
 }
 
 impl CcsdHessianAmplitudesOutput {
-    /// t^x, `(o² v² + o v) × 3 n_atom` column-major: column x
-    /// `[t2^x, t1^x]` in the amplitudes' layout, `t2^x[i, j, a, b]` then
+    /// t^x and t^F, `(o² v² + o v) × (3 n_atom + 3)` column-major, the
+    /// field's components last: column x `[t2^x, t1^x]` in the amplitudes'
+    /// layout, `t2^x[i, j, a, b]` then
     /// `t1^x[i, a]`, each row-major over the active occupied orbitals and
     /// the virtuals, in the SCF's orbitals' gauge.
     #[must_use]
@@ -207,9 +225,17 @@ impl CcsdHessianAmplitudesOutput {
         &self.quadratic
     }
 
+    /// The field's block of the amplitudes' part, `H_(x, F_c)`, `3 n_atom ×
+    /// 3` hartree/(bohr · field) at `3 x + c`, Q's `t^F·ζ^x` in it.
+    #[must_use]
+    pub fn field(&self) -> &[f64] {
+        &self.field[0]
+    }
+
     /// The stacks `[Y^(x), K^x]`, `Y^(x) = h D^(x) + Σ_Q B_Q S^(x)_Q` and
-    /// `K^x = Σ_Q B_Q U^x Γ3_rel,Q`, each `n_mo² × 3 n_atom` column-major,
-    /// column x `n_mo × n_mo` row-major in the SCF's orbitals.
+    /// `K^x = Σ_Q B_Q U^x Γ3_rel,Q`, each `n_mo² × (3 n_atom + 3)`
+    /// column-major, the field's components last, column x `n_mo × n_mo`
+    /// row-major in the SCF's orbitals.
     #[must_use]
     pub fn stacks(&self) -> [&[f64]; 2] {
         [&self.stacks[0], &self.stacks[1]]
@@ -284,13 +310,14 @@ impl Step<MainBus> for CcsdHessianAmplitudesStep {
     /// every GPU the sigma's tenants, the densities' and ζ's; on gpu0
     /// beside them the solve's, ξ^x's column, the batch's `B^[x]`, M¹ and
     /// their host ends with h's, then the transform's records; then on every GPU
-    /// the fit's and pass two's, at the same bytes. On the heap t^x, `3
-    /// n_atom (o² v² + o v)` doubles, a batch's `B^[x]`, `3 s n_aux
+    /// the fit's and pass two's, at the same bytes. On the heap t^x and t^F,
+    /// `(3 n_atom + 3) (o² v² + o v)` doubles, a batch's `B^[x]`, `3 s n_aux
     /// n_mo²`, and its T^x and V^x, a coordinate's B^x in the store's
     /// layouts and ξ^x (then ζ^y), seven `n_mo²` squares, the sigma's and the
     /// densities' host buffers, a coordinate's densities, its two stores
-    /// and their partner, `6 n_aux n_mo²` with them, the part and the two
-    /// stacks, ζ's host buffers and Q. The manager's lock and every GPU's.
+    /// and their partner, `6 n_aux n_mo²` with them, the part, the two
+    /// stacks of `3 n_atom + 3` columns, ζ's host buffers, Q and the
+    /// field's block and rows. The manager's lock and every GPU's.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`, and for a set `[ccsd] mem_per_gpu`
@@ -367,14 +394,20 @@ impl Entry for CcsdHessianAmplitudesStep {
                 (|o| &o.quadratic, |o| &mut o.quadratic),
             ),
             File::host(
+                FIELD,
+                Vec::from([x, 3]),
+                true,
+                (|o| &o.field[0], |o| &mut o.field[0]),
+            ),
+            File::host(
                 FIRST_ORDER_Y,
-                Vec::from([x, n, n]),
+                Vec::from([x + 3, n, n]),
                 true,
                 (|o| &o.stacks[0], |o| &mut o.stacks[0]),
             ),
             File::host(
                 ROTATED,
-                Vec::from([x, n, n]),
+                Vec::from([x + 3, n, n]),
                 true,
                 (|o| &o.stacks[1], |o| &mut o.stacks[1]),
             ),

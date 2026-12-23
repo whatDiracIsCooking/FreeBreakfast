@@ -2,7 +2,9 @@
 //! "The Hessian", "The bars"): the response part, every term with U^x as
 //! traces of the stacks, against the dense script's
 //! (`data/ccsd_hessian_dense.py`, `data/ccsd_hessian_terms.json`,
-//! `response`), and its symmetry.
+//! `response`), and its symmetry; the field's block against the
+//! references' dense one (`data/ccsd_hessian_reference.py`,
+//! `data/ccsd_hessian.json`, `dipole_response`).
 //!
 //! The chain is planned by hand to the step, `[ccsd]` with `[hessian]`
 //! planning no sum yet. It runs from the geometry, the dense script's
@@ -22,6 +24,11 @@
 //!   reads t^x through D^(x) and S^(x). The CPHF's 1e-10 moves an element
 //!   by 3.1e-3 of it, under the bar. The orbitals' signs do not enter: each
 //!   term is a trace.
+//! - **The field's block against the references', 1e-9 of its largest
+//!   element plus 3.5e-3 × t^x's residual**: the part's bar, at the
+//!   dense dipole derivative's measured coefficient of a t^x and t^F
+//!   residual (`docs/ccsd_hessian.md`, "What the equations were checked
+//!   against"), Y^(F) reading t^F through D^(F) and S^(F).
 //! - **The part's asymmetry, 1e-10 of max |H|**, the dense Hessian's
 //!   largest element: each term is symmetric by its form, so the
 //!   asymmetry is rounding.
@@ -56,6 +63,10 @@ const ASYMMETRY_BAR: f64 = 1e-10;
 /// The Hessian's move an element per unit norm of t^x's residual on every
 /// coordinate (`docs/ccsd_hessian.md`, "The bars").
 const RESIDUAL_COEFFICIENT: f64 = 3.9e-3;
+/// The dense dipole derivative's move an element per unit norm of t^x's
+/// and t^F's residual (`docs/ccsd_hessian.md`, "What the equations were
+/// checked against").
+const FIELD_RESIDUAL_COEFFICIENT: f64 = 3.5e-3;
 
 /// The dense script's skew water from its geometry at `frozen` orbitals
 /// frozen, its SCF, CCSD, Λ and Z-vector at the fixtures' tolerances,
@@ -114,7 +125,12 @@ fn ran(config: Config) -> Plan<MainBus> {
 
 /// The dense script's array `key` of the case `name`, row-major.
 fn dense(name: &str, key: &str) -> Vec<f64> {
-    let text = std::fs::read_to_string(common::data("ccsd_hessian_terms.json")).unwrap();
+    dense_in("ccsd_hessian_terms.json", name, key)
+}
+
+/// The array `key` of the case `name` in the data file `file`, row-major.
+fn dense_in(file: &str, name: &str, key: &str) -> Vec<f64> {
+    let text = std::fs::read_to_string(common::data(file)).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     let case = (all["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
@@ -140,7 +156,8 @@ fn residual(plan: &Plan<MainBus>, frozen: usize) -> f64 {
 /// [`PART_BAR`] of the dense script's largest element plus
 /// [`RESIDUAL_COEFFICIENT`] times t^x's residual ([`residual`]), and
 /// symmetric within [`ASYMMETRY_BAR`] of the dense Hessian's largest
-/// element.
+/// element; its field's block within [`PART_BAR`] of the references'
+/// largest plus [`FIELD_RESIDUAL_COEFFICIENT`] times t^x's residual.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_response_part_matches_the_dense_script_and_is_symmetric() {
@@ -152,8 +169,25 @@ fn ccsd_hessian_response_part_matches_the_dense_script_and_is_symmetric() {
         assert!(got.iter().all(|x| x.is_finite()), "{name}: every element");
         let want = dense(name, "response");
         let off = common::max_abs_difference(got, &want);
-        let bar =
-            PART_BAR * common::max_abs(&want) + RESIDUAL_COEFFICIENT * residual(&plan, frozen);
+        let tau = residual(&plan, frozen);
+        let bar = PART_BAR * common::max_abs(&want) + RESIDUAL_COEFFICIENT * tau;
+        let dense_field = dense_in("ccsd_hessian.json", name, "dipole_response");
+        let field = out.field();
+        assert!(
+            field.iter().all(|x| x.is_finite()),
+            "{name}: every field element"
+        );
+        let field_off = common::max_abs_difference(field, &dense_field);
+        let field_bar = PART_BAR * common::max_abs(&dense_field) + FIELD_RESIDUAL_COEFFICIENT * tau;
+        println!(
+            "{name}: the field's block off the references' by {field_off:.2e} (its largest \
+             {:.2e}, the bar {field_bar:.2e})",
+            common::max_abs(&dense_field)
+        );
+        assert!(
+            field_off <= field_bar,
+            "{name}: the field's block off by {field_off:e}, past {field_bar:e}"
+        );
         let x = (got.len() as f64).sqrt() as usize;
         let asymmetry = (0..x * x)
             .map(|at| (got[at] - got[at % x * x + at / x]).abs())

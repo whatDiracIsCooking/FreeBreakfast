@@ -66,7 +66,7 @@ pub(super) fn mem_budget(
     let [d_x, g3_x, g3_beta, found @ ..] = store::lens(&cut, &z.densities);
     let (column, coords, blk) = (cut.column(), 3 * n_atom, q * n * n);
     let words = [
-        3 * n_atom * column,
+        (coords + 3) * column,
         column,
         3 * s * blk,
         store.iter().sum(),
@@ -78,7 +78,7 @@ pub(super) fn mem_budget(
         d_x + g3_x + g3_beta,
         3 * blk,
         coords + 2 * q * q,
-        2 * coords * coords + 2 * n * n * coords,
+        2 * coords * coords + 6 * coords + 2 * n * n * (coords + 3),
     ]
     .iter()
     .try_fold(0_usize, |sum, len| sum.checked_add(*len));
@@ -94,7 +94,7 @@ pub(super) fn mem_budget(
     }
     let [oo, vo, ov, vv, shares, vv_x, lad, lad_x] = found.map(|len| budget.heap(len));
     Ok(CcsdHessianAmplitudesOutput {
-        t_x: budget.heap(3 * n_atom * column),
+        t_x: budget.heap((coords + 3) * column),
         xi: budget.heap(column),
         fixed: budget.heap(3 * s * blk),
         first: store.map(|len| budget.heap(len)),
@@ -119,7 +119,8 @@ pub(super) fn mem_budget(
         w: budget.heap(2 * q * q),
         rows: budget.heap(coords * coords),
         quadratic: budget.heap(coords * coords),
-        stacks: [(); 2].map(|()| budget.heap(n * n * coords)),
+        field: [(); 2].map(|()| budget.heap(3 * coords)),
+        stacks: [(); 2].map(|()| budget.heap(n * n * (coords + 3))),
         cut,
         sizing: z,
         iterations: 0,

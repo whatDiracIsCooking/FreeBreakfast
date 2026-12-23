@@ -124,7 +124,7 @@ pub(super) fn compute(
     let manager_out = view.read(EriStep);
     let manager = manager_out.fitted()?;
     let CcsdHessianResponseOutput {
-        stacks: [u_stack, f_stack],
+        stacks: [u_stack, f_stack, s_wide],
         products: [hud, uw],
         squares: [h, w, half],
         one: [kinetic, potential],
@@ -299,10 +299,27 @@ pub(super) fn compute(
     )?;
     drop(stage);
 
-    // 4. U^x on the host, row-major; the products and traces.
+    // 4. U^x on the host, row-major; the field's U^F, F^[F] = μ_c D_rel
+    // and S^[F] = 0 after the coordinates'; the products and traces.
     let _stage = scope!("traces");
     let [s_stack, _, _] = response.stacks();
-    for x in 0..3 * n_atom {
+    let coords = 3 * n_atom;
+    s_wide.fill(0.0);
+    s_wide[..coords * n2].copy_from_slice(s_stack);
+    let [u_field, mu, _] = response.field();
+    let d_rel = relaxed.d_mo();
+    for c_f in 0..3 {
+        let x = coords + c_f;
+        let u = &mut u_stack[x * n2..][..n2];
+        u.fill(0.0);
+        rows(n, &u_field[c_f * n2..][..n2], u);
+        let mu_c = &mu[c_f * n2..][..n2];
+        for (pq, f_pq) in f_stack[x * n2..][..n2].iter_mut().enumerate() {
+            let (p, q) = (pq / n, pq % n);
+            *f_pq = (0..n).map(|r| mu_c[p + n * r] * d_rel[r * n + q]).sum();
+        }
+    }
+    for x in 0..coords {
         orbital_response(
             (n, n_occ, nf),
             x,
@@ -319,7 +336,7 @@ pub(super) fn compute(
     traces(
         n,
         [&h[..], relaxed.d_mo(), &w[..]],
-        [&u_stack[..], &f_stack[..], s_stack, y, k],
+        [&u_stack[..], &f_stack[..], &s_wide[..], y, k],
         [&mut hud[..], &mut uw[..]],
         &mut half[..],
         &mut terms[..],

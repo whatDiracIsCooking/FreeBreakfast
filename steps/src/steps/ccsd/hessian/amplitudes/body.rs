@@ -106,6 +106,7 @@ pub(super) fn compute(
         w,
         rows: k_a,
         quadratic,
+        field: [field, field_rows],
         stacks: [y, k],
         cut,
         sizing: z,
@@ -201,51 +202,73 @@ pub(super) fn compute(
     };
     let [s_stack, _, _] = response.stacks();
     let (u_all, frozen_active) = (response.u(), response.frozen_active());
+    let [u_field, mu, _] = response.field();
+    // U^x of a coordinate, U^F of the field's component x − 3 n_atom.
     let u_of = |x: usize, u: &mut [f64]| {
-        orbital_response((n, n_occ, f), x, u_all, s_stack, frozen_active, u);
+        if let Some(c_f) = x.checked_sub(coords) {
+            u.copy_from_slice(&u_field[c_f * n2..][..n2]);
+        } else {
+            orbital_response((n, n_occ, f), x, u_all, s_stack, frozen_active, u);
+        }
     };
-    for batch in 0..n_atom.div_ceil(s) {
+    field.fill(0.0);
+    // The batches of atoms, then the field's three components as one more
+    // with no derivative integrals: B^[F] = r^F = 0, h^[F] = μ_c.
+    let batches = n_atom.div_ceil(s);
+    for batch in 0..=batches {
+        let is_field = batch == batches;
         let atoms = batch * s..((batch + 1) * s).min(n_atom);
-        let (x0, width) = (3 * atoms.start, 3 * atoms.len());
+        let (x0, width) = if is_field {
+            (coords, 3)
+        } else {
+            (3 * atoms.start, 3 * atoms.len())
+        };
         let m1 = part(&m1, 0, 3 * q * q);
         let bases = (&shared.basis, aux);
-
-        // 1. B^[x] of the batch, carried to the host; T^x + V^x.
-        let stage = scope!("first-order blocks");
-        eri.transform_derivative(
-            &dims.eri,
-            bases,
-            held,
-            &mut records,
-            atoms.clone(),
-            (c_device, n),
-            (c_device, n),
-            m1,
-            (&mut slab, s),
-            carry(fixed, &mut h_slab, (atoms.start, blk)),
-        )?;
         let [kinetic, potential] = one;
-        let len = width * n2;
-        shared.host_pool().install(|| {
-            kinetic_derivative_into(&shared.basis, atoms.clone(), &mut kinetic[..len]);
-            potential_en_derivative_into(
-                &shared.basis,
-                &charges,
+        if is_field {
+            fixed[..3 * blk].fill(0.0);
+        } else {
+            // 1. B^[x] of the batch, carried to the host; T^x + V^x.
+            let stage = scope!("first-order blocks");
+            eri.transform_derivative(
+                &dims.eri,
+                bases,
+                held,
+                &mut records,
                 atoms.clone(),
-                &mut potential[..len],
-            );
-        });
-        for (t, v) in kinetic[..len].iter_mut().zip(&potential[..len]) {
-            *t += v;
+                (c_device, n),
+                (c_device, n),
+                m1,
+                (&mut slab, s),
+                carry(fixed, &mut h_slab, (atoms.start, blk)),
+            )?;
+            let len = width * n2;
+            shared.host_pool().install(|| {
+                kinetic_derivative_into(&shared.basis, atoms.clone(), &mut kinetic[..len]);
+                potential_en_derivative_into(
+                    &shared.basis,
+                    &charges,
+                    atoms.clone(),
+                    &mut potential[..len],
+                );
+            });
+            for (t, v) in kinetic[..len].iter_mut().zip(&potential[..len]) {
+                *t += v;
+            }
+            drop(stage);
         }
-        drop(stage);
 
         for c_at in 0..width {
             let x = x0 + c_at;
             // 2. U^x, h^x and B^x on the host.
             let stage = scope!("rotation");
             u_of(x, u);
-            transform(n, c, &kinetic[c_at * n2..][..n2], product, h_x);
+            if is_field {
+                h_x.copy_from_slice(&mu[c_at * n2..][..n2]);
+            } else {
+                transform(n, c, &kinetic[c_at * n2..][..n2], product, h_x);
+            }
             rotate(n, u, h, h_x);
             let fixed_x = &fixed[c_at * blk..][..blk];
             first_order((n_occ, n, q), fixed_x, u, blocks, (row, product), first);
@@ -274,27 +297,35 @@ pub(super) fn compute(
                     ..options
                 },
             )
-            .map_err(|e| e.with_context(format!("coordinate {x}, atom {atom}'s axis {axis}")))?;
+            .map_err(|e| {
+                e.with_context(if is_field {
+                    format!("the field's component {c_at}")
+                } else {
+                    format!("coordinate {x}, atom {atom}'s axis {axis}")
+                })
+            })?;
             *iterations = (*iterations).max(ended.iterations);
             *update = update.max(ended.update);
             drop(stage);
         }
 
         // 4. r^x of the batch into B^[x]'s slab and host buffer.
-        let stage = scope!("first-order rows");
-        eri.transform_derivative_response(
-            &dims.eri,
-            bases,
-            held,
-            &mut records,
-            atoms.clone(),
-            (c_device, n),
-            (c_device, n),
-            m1,
-            (&mut slab, s),
-            carry(fixed, &mut h_slab, (atoms.start, blk)),
-        )?;
-        drop(stage);
+        if !is_field {
+            let stage = scope!("first-order rows");
+            eri.transform_derivative_response(
+                &dims.eri,
+                bases,
+                held,
+                &mut records,
+                atoms.clone(),
+                (c_device, n),
+                (c_device, n),
+                m1,
+                (&mut slab, s),
+                carry(fixed, &mut h_slab, (atoms.start, blk)),
+            )?;
+            drop(stage);
+        }
 
         for c_at in 0..width {
             let x = x0 + c_at;
@@ -318,6 +349,18 @@ pub(super) fn compute(
                 (d_x, g3_x, g3_beta),
             )?;
             drop(stage);
+            // Kᵃ_(x, F_c) = Σ D^(x) μ_c, the field's only derivative
+            // integral.
+            if !is_field {
+                for (c_f, mu_c) in mu.chunks_exact(n2).enumerate() {
+                    field[3 * x + c_f] += d_x.iter().zip(mu_c).map(|(d, m)| d * m).sum::<f64>();
+                }
+            }
+            let row = if is_field {
+                &mut field_rows[c_at * coords..][..coords]
+            } else {
+                &mut k_a[x * coords..][..coords]
+            };
             rows::coordinate(
                 eri,
                 (&dims.eri, shared.host_pool()),
@@ -337,10 +380,7 @@ pub(super) fn compute(
                         w,
                     },
                 ),
-                (
-                    &mut k_a[x * coords..][..coords],
-                    [&mut y[x * n2..][..n2], &mut k[x * n2..][..n2]],
-                ),
+                (row, [&mut y[x * n2..][..n2], &mut k[x * n2..][..n2]]),
                 [h_x, a, b],
             )?;
         }
@@ -360,7 +400,11 @@ pub(super) fn compute(
             xi,
         )?;
         for (x, t) in t_x.chunks_exact(column).enumerate() {
-            quadratic[x * coords + y] = t.iter().zip(&**xi).map(|(a, b)| a * b).sum();
+            let q_xy: f64 = t.iter().zip(&**xi).map(|(a, b)| a * b).sum();
+            match x.checked_sub(coords) {
+                Some(c_f) => field[3 * y + c_f] += q_xy,
+                None => quadratic[x * coords + y] = q_xy,
+            }
         }
     }
     drop(stage);
@@ -374,6 +418,12 @@ pub(super) fn compute(
     }
     for (part, q) in k_a.iter_mut().zip(&**quadratic) {
         *part += q;
+    }
+    // The field's block, Kᵃ_(F_c, x) + Kᵃ_(x, F_c) + t^F_c·ζ^x.
+    for (c_f, row) in field_rows.chunks_exact(coords).enumerate() {
+        for (x, k_fx) in row.iter().enumerate() {
+            field[3 * x + c_f] += k_fx;
+        }
     }
     Ok(())
 }
