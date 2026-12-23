@@ -26,6 +26,8 @@ pub mod rhf_gradient;
 
 pub mod uhf;
 
+pub mod uhf_gradient;
+
 pub mod hook;
 
 pub mod cphf;
