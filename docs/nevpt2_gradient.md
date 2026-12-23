@@ -308,6 +308,12 @@ state keeps what ρ's gradient shares) and the step warns once. On or off
 alone: sampling every n steps needs state across runs, so the caller sets
 the key.
 
+**A folded solve skips it**: h_PQ's Z-vector over its right-hand side plus
+(E_Q − E_P) times the combination's ("The coupling") is not h_PQ's own,
+so its six blocks are zeros and the Lagrangian warns once; the state's
+gate, and h_PQ's under `[nac] pieces = true`, stand, and the folded
+residual is still held to its tolerance.
+
 ### The derivative pass
 
 `fb_mcscf::gradient`'s Lagrangian ([`casscf_gradient.md`](casscf_gradient.md),

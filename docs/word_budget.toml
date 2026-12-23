@@ -38,7 +38,7 @@
 "mp2_gradient.md" = 5100
 "mp2_hessian.md" = 5400
 "nevpt2.md" = 7100
-"nevpt2_gradient.md" = 11000
+"nevpt2_gradient.md" = 11050
 "nevpt2_hessian.md" = 12400
 "programming_model.md" = 3100
 "rasscf.md" = 5100
@@ -49,7 +49,7 @@
 "rules/integrals.md" = 700
 "rules/mcscf.md" = 5200
 "rules/mp2.md" = 1700
-"rules/nevpt2.md" = 5600
+"rules/nevpt2.md" = 5650
 "rules/scf.md" = 2750
 "rules/steps.md" = 5000
 "step.md" = 9900
