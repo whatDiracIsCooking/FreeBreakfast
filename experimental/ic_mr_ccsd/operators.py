@@ -248,8 +248,8 @@ def _collect(space, one: numpy.ndarray, two: numpy.ndarray) -> dict:
 # ------------------------------------------------------------- T on states
 
 
-class _Cluster:
-    """T at fixed amplitudes."""
+class Cluster:
+    """T at fixed amplitudes, for a caller that applies it many times."""
 
     def __init__(self, space, amps: dict):
         self.alpha, self.beta = _generators(space)
@@ -266,40 +266,43 @@ class _Cluster:
         return flat.reshape(spin.n, spin.n)
 
     def apply(self, c: numpy.ndarray) -> numpy.ndarray:
-        """T|c>."""
-        out = self.a @ c + c @ self.b.T
-        return self._add_mixed(out, self.alpha.up[0], self.beta.up[1], c)
+        """T|c>, c one state or k of them, (*shape, k)."""
+        return self._apply(self.a, self.b, self.alpha.up[0], self.beta.up[1], c)
 
     def apply_adjoint(self, c: numpy.ndarray) -> numpy.ndarray:
-        """T^+|c>."""
-        out = self.a.T @ c + c @ self.b
-        return self._add_mixed(out, self.alpha.down[0], self.beta.down[1], c)
+        """T^+|c>, c as `apply`'s."""
+        return self._apply(self.a.T, self.b.T, self.alpha.down[0], self.beta.down[1], c)
 
-    def _add_mixed(self, out, alpha: list, beta, c):
-        live = c.any(axis=1)
+    def _apply(self, a, b, alpha: list, beta, c):
+        n = len(c)
+        flat = c.reshape(n, -1)
+        out = (a @ flat).reshape(c.shape)
+        out += c @ b.T if c.ndim == 2 else b @ c
+        live = flat.any(axis=1)
         for k, (pair, origin, sign) in enumerate(alpha):
             keep = live[origin]
             if not keep.any():
                 continue
             u = self.mixed[pair[keep]] * sign[keep, None]
-            out[k] += beta @ (u.T @ c[origin[keep]]).ravel()
+            w = u.T @ flat[origin[keep]]
+            out[k] += beta @ w.reshape(-1, *c.shape[2:])
         return out
 
 
 def apply_t(space, amps: dict, c: numpy.ndarray) -> numpy.ndarray:
     """T|c>."""
-    return _Cluster(space, amps).apply(c)
+    return Cluster(space, amps).apply(c)
 
 
 def apply_t_adjoint(space, amps: dict, c: numpy.ndarray) -> numpy.ndarray:
     """T^+|c>."""
-    return _Cluster(space, amps).apply_adjoint(c)
+    return Cluster(space, amps).apply_adjoint(c)
 
 
 def exp_t(space, amps: dict, c: numpy.ndarray, sign: int = 1) -> numpy.ndarray:
     """e^(sign T)|c>, the whole series: it ends at the first term that is
     exactly zero, after at most `max_terms`."""
-    cluster = _Cluster(space, amps)
+    cluster = Cluster(space, amps)
     out, term = c.copy(), c
     for k in range(1, max_terms(space) + 1):
         term = cluster.apply(term) * (sign / k)
