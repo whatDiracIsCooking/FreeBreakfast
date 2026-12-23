@@ -1,11 +1,11 @@
 //! Spawning on ethylene over [`SaCasscf`](crate::electronic::SaCasscf):
-//! `fb_aims`' [`run`] at the centroid, from one TBF (README, "Spawning on
-//! ethylene").
+//! `fb_aims`' [`run`], from one TBF (README, "Spawning on ethylene").
 //!
 //! [`settings`] is the run's, in a mode and along a direction [`mode`] and
-//! [`direction`] read by name, [`basis`] its one initial TBF (refusing
-//! [`Elements::Quadrature`] by name), and [`beside_seam`] the start the
-//! gated test and the `spawn` binary take: a geometry beside the
+//! [`direction`] read by name, its elements at the centroid or, by
+//! [`elements`], at the TBFs' centres; [`basis`] its one initial TBF
+//! (refusing [`Elements::Quadrature`] by name), and [`beside_seam`] the
+//! start the gated tests and the `spawn` binary take: a geometry beside the
 //! twisted-pyramidalised intersection and a momentum toward it. Atomic
 //! units.
 
@@ -86,6 +86,27 @@ pub fn mode(name: &str) -> Result<Coupling, String> {
         "vector" => Ok(Coupling::Vector),
         "overlap" => Ok(Coupling::Overlap),
         _ => Err(format!("{name:?}: not one of \"vector\", \"overlap\"")),
+    }
+}
+
+/// The elements named `name` (#5425): `"centroid"` [`Elements::Centroid`],
+/// `"centres"` [`Elements::Centres`]. `"quadrature"` is refused, as
+/// [`basis`] refuses [`Elements::Quadrature`]: one CASSCF a node is not
+/// affordable.
+///
+/// # Errors
+///
+/// `"quadrature"`, and any other name, the message naming it and the names
+/// allowed.
+pub fn elements(name: &str) -> Result<Elements, String> {
+    match name {
+        "centroid" => Ok(Elements::Centroid),
+        "centres" => Ok(Elements::Centres),
+        "quadrature" => Err(format!(
+            "{name:?}: refused with the SA-CASSCF backend (one CASSCF a node is not \
+             affordable); one of \"centroid\", \"centres\""
+        )),
+        _ => Err(format!("{name:?}: not one of \"centroid\", \"centres\"")),
     }
 }
 

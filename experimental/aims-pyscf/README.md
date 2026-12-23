@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423, #5425): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
@@ -29,7 +29,7 @@ backend", below).
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
 | `trajectory` | One TBF on one state over `SaCasscf`: `momentum` (the seeded start), `begin`, `advance`, each giving a `Record` ("One TBF") |
 | `src/bin/trajectory.rs` | One TBF on ethylene, a line per step ("One TBF") |
-| `spawning` | `fb_aims::run` over `SaCasscf`: `settings` (in a mode, along a direction, `mode` and `direction` reading them by name), `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
+| `spawning` | `fb_aims::run` over `SaCasscf`: `settings` (in a mode, along a direction, `mode` and `direction` reading them by name; `elements` reading the elements), `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
 | `ethylene::pyramidalised` | The twisted and pyramidalised geometry the start is beside |
 | `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene") |
 | `config` | The `aims` binary's TOML file, `Config` (`parse`, `load`, `start`: sample `index` from the Hessian file), and `run`, one sample over `SaCasscf`, started or resumed ("The `aims` binary") |
@@ -683,12 +683,12 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | Table | Keys |
 |---|---|
 | `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
-| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
+| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it) |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 
 The run is #5190's (`spawning::settings`): the file's mode (`Vector` by
-default), the elements at the centroid, `Spawning::new` along the file's
+default), its elements (at the centroid by default, "At the centres"), `Spawning::new` along the file's
 direction (`d` by default) at its threshold and cap, one TBF on `initial_state` with `c = 1`. Its start is
 `Config::start(index)`: the Hessian's normal modes, sample `index` of
 their 0 K Wigner distribution (`NormalModes::sample(seed, index)`), the
@@ -800,10 +800,10 @@ driver, unchanged.
 - **One directory per sample**, `output.dir/sample-<i>`, for the
   checkpoint and the output together: `fb_aims::run::Files` keeps them
   in one directory, and the ensemble's samples cannot then collide.
-- **The run's form is fixed** (centroid elements, spawning with
+- **The run's form is fixed** (spawning with
   back-propagation and repeated spawns), #5190's; the file sets its
-  threshold, screen and cap, and since #5423 its mode and direction
-  ("Mode `Overlap`"). More keys can join as a run needs
+  threshold, screen and cap, since #5423 its mode and direction
+  ("Mode `Overlap`"), and since #5425 its elements ("At the centres"). More keys can join as a run needs
   them; an unknown one is refused, so none is silently ignored.
 - **Masses from the Hessian file**, the ones its normal modes were
   sampled with; `system.atoms` must equal its symbols.
