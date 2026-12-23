@@ -20,6 +20,12 @@
 //!   orbitals, at equal weights: each one within [`TURN_BAR`] of its value
 //!   at the point, the uniform E\[W\]'s own bar, rounding ~ ε |E|, 6e-14 at
 //!   PSB3's 250 hartree, far under it.
+//! - **Each pair's d · h_PQ** by [`gradient::uniform_couplings`],
+//!   `Tenants::qd_lagrangian_uniform_rows` at W^PQ (`docs/nevpt2_gradient.md`,
+//!   "The coupling"), against the case's `heff_coupling` within the same
+//!   bar, at the sign s_P s_Q of R's phases against the reference's
+//!   `vectors` (Σ_r R_Pr R_Qr R′_Pr R′_Qr, which a root's phase leaves
+//!   alone), its Z-vector's residual within its gap-scaled tolerance.
 
 #![allow(
     clippy::disallowed_macros,
@@ -46,13 +52,13 @@ fn doubles(v: &serde_json::Value) -> Vec<f64> {
     }
 }
 
-/// The case `variant` of `qd_nevpt2_uniform_gradient/<file>.json` from
-/// `scf.json`'s row `row`: each state's gradient along the direction, its
-/// τ and, at equal weights, the eigenvalues' rotation, against their bars.
-fn every_state_is_the_reference(file: &str, variant: &str, row: &str) {
+/// The case `variant` of `qd_nevpt2_uniform_gradient/<file>.json`: the
+/// file, the case and the ask from `scf.json`'s row `row`.
+fn case_of(file: &str, variant: &str, row: &str) -> (serde_json::Value, serde_json::Value, Ask) {
     let json = nevpt2_reference::json(&format!("qd_nevpt2_uniform_gradient/{file}.json"));
     let case = (json["cases"].as_array().expect("cases").iter())
         .find(|c| c["variant"] == variant)
+        .cloned()
         .expect("the case");
     let size = |key: &str| json[key].as_u64().expect("a size") as usize;
     // An open shell's (N_α, N_β), a closed shell's count.
@@ -65,8 +71,7 @@ fn every_state_is_the_reference(file: &str, variant: &str, row: &str) {
         system = system.full_solve();
     }
     let beta = case["beta"].as_f64();
-    let started = std::time::Instant::now();
-    let got = gradient::uniform_gradient(Ask {
+    let ask = Ask {
         system,
         reference: Reference::Casscf {
             roots: size("nroots"),
@@ -81,7 +86,18 @@ fn every_state_is_the_reference(file: &str, variant: &str, row: &str) {
             frozen: case["n_frozen"].as_u64().map_or(0, |n| n as usize),
         }],
         qd: true,
-    });
+    };
+    (json, case, ask)
+}
+
+/// The case `variant` of `qd_nevpt2_uniform_gradient/<file>.json` from
+/// `scf.json`'s row `row`: each state's gradient along the direction, its
+/// τ and, at equal weights, the eigenvalues' rotation, against their bars.
+fn every_state_is_the_reference(file: &str, variant: &str, row: &str) {
+    let (json, case, ask) = case_of(file, variant, row);
+    let beta = case["beta"].as_f64();
+    let started = std::time::Instant::now();
+    let got = gradient::uniform_gradient(ask);
     let label = format!("{file} {variant}");
     println!(
         "{label}: the run in {:.1} s",
@@ -171,4 +187,88 @@ fn psb3_at_its_intersection_is_the_reference() {
         return;
     }
     every_state_is_the_reference("psb3_meci_ccpvdz_sa3", "equal", "psb3_meci_ccpvdz");
+}
+
+/// The case `variant` of `qd_nevpt2_uniform_gradient/<file>.json` from
+/// `scf.json`'s row `row`: each pair P < Q's d · h_PQ at the sign s_P s_Q
+/// against the case's `heff_coupling`, within max([`GRADIENT_BAR`], twice
+/// its error estimate).
+fn every_pair_is_the_reference(file: &str, variant: &str, row: &str) {
+    let (json, case, ask) = case_of(file, variant, row);
+    let started = std::time::Instant::now();
+    let got = gradient::uniform_couplings(ask);
+    let label = format!("{file} {variant}");
+    println!(
+        "{label}: the run in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    let direction = doubles(&json["direction"]);
+    let theirs: Vec<Vec<f64>> = (case["pc"]["vectors"].as_array().expect("a state each"))
+        .iter()
+        .map(doubles)
+        .collect();
+    let n = theirs.len();
+    let references = case["pc"]["heff_coupling"].as_array().expect("a pair each");
+    assert_eq!(
+        got.couplings.len(),
+        references.len(),
+        "{label}: a pair each"
+    );
+    for (k, reference) in got.couplings.iter().zip(references) {
+        let (p, q) = k.states;
+        let label = format!("{label} <{p}|d{q}>");
+        assert_eq!(
+            (reference["bra"].as_u64(), reference["ket"].as_u64()),
+            (Some(p as u64), Some(q as u64)),
+            "{label}"
+        );
+        let ours = |state: usize, r: usize| got.vectors[r + n * state];
+        let phase: f64 = (0..n)
+            .map(|r| ours(p, r) * ours(q, r) * theirs[p][r] * theirs[q][r])
+            .sum();
+        let value: f64 = (k.h_pq.iter().zip(&direction))
+            .map(|(g, d)| g * d)
+            .sum::<f64>()
+            * if phase < 0.0 { -1.0 } else { 1.0 };
+        let want = reference["directional"].as_f64().expect("a value");
+        let error = reference["error_estimate"].as_f64().expect("an estimate");
+        let bar = GRADIENT_BAR.max(2.0 * error);
+        let miss = (value - want).abs();
+        println!(
+            "{label}: d · h_PQ {value:.10} against {want:.10}, |d| {miss:.1e} (bar {bar:.1e}); \
+             phase product {phase:.1e}, residual {:.1e} at {:.1e}",
+            k.residual, k.tolerance
+        );
+        assert!(miss <= bar, "{label}: d · h_PQ misses by {miss:e}");
+        assert!(
+            k.residual <= k.tolerance,
+            "{label}: residual {:e} past {:e}",
+            k.residual,
+            k.tolerance
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h2co_at_equal_weights_couples_as_the_reference() {
+    every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "equal", "h2co_skew_ccpvdz");
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h2co_at_beta_3_couples_as_the_reference() {
+    every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "beta3", "h2co_skew_ccpvdz");
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn h2co_with_a_frozen_core_couples_as_the_reference() {
+    every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "frozen", "h2co_skew_ccpvdz");
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_water_cation_couples_as_the_reference() {
+    every_pair_is_the_reference("h2o_skew_cation_sto3g_sa3", "qd", "water_cation_skew_sto3g");
 }
