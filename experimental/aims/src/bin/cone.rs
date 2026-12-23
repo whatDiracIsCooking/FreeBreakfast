@@ -12,6 +12,12 @@
 //! zeroth-order rows; and direction d in both modes with the pair elements
 //! from the TBFs' own centres (#5421, rows `d ctr`), not gated.
 //! `cargo run --release --locked --bin cone`.
+//!
+//! `cone --substeps n` runs instead the amplitude step's cost (#5427):
+//! mode `Vector` along d at offsets 0 and one width, at `n` amplitude
+//! substeps (`Settings::substeps`), the lower population and the norm's
+//! drift, mean and largest over the samples (README, "What the amplitude
+//! step costs").
 
 use fb_aims::basis::{Coupling, Elements};
 use fb_aims::electronic::Eigenvectors;
@@ -272,7 +278,65 @@ fn thread_check(samples: usize, s: &Settings) -> bool {
     identical(&run(1), &run(4))
 }
 
+/// The `--substeps n` rows: mode `Vector` along d at offsets 0 and one
+/// width, the amplitude step in `n` substeps.
+fn substeps_rows(n: usize) {
+    let pool = pool(0);
+    println!(
+        "{SAMPLES} samples, seed {SEED}, dt = {DT}, readout t = {TIME}, mode Vector, direction d, \
+         #4991's spawning (repeated), {n} amplitude substeps"
+    );
+    println!(
+        "{:<10} {:>3} {:>9} {:>8} {:>10} {:>10} {:>10} {:>8}",
+        "offset", "n", "lower", "±stderr", "drift mean", "drift max", "bound max", "seconds"
+    );
+    for (offset, name) in [(0.0, "0"), (WIDTH, "one width")] {
+        let start = std::time::Instant::now();
+        let e = ensemble(
+            &Cone::STANDARD,
+            &packet(offset),
+            SAMPLES,
+            SEED,
+            &Settings {
+                substeps: n,
+                ..settings(Coupling::Vector, Direction::Coupling, DT)
+            },
+            &pool,
+        )
+        .expect("the run");
+        let r = summarize(&e);
+        let drifts = e.outcomes.iter().map(|o| o.norm_drift);
+        println!(
+            "{name:<10} {n:>3} {:>9.7} {:>8.4} {:>10.3e} {:>10.3e} {:>10.3e} {:>8.0}",
+            r.mean,
+            r.stderr,
+            drifts.clone().sum::<f64>() / e.outcomes.len() as f64,
+            r.norm,
+            e.outcomes.iter().map(|o| o.norm_bound).fold(0.0, f64::max),
+            start.elapsed().as_secs_f64()
+        );
+    }
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => {}
+        [flag, n] if flag == "--substeps" => {
+            match n.parse::<usize>() {
+                Ok(n) if n >= 1 => substeps_rows(n),
+                _ => {
+                    eprintln!("cone: --substeps {n}: not a positive integer");
+                    std::process::exit(2);
+                }
+            }
+            return;
+        }
+        _ => {
+            eprintln!("usage: cone [--substeps N]");
+            std::process::exit(2);
+        }
+    }
     let pool = pool(0);
     let directions = [
         (Direction::Coupling, "d"),

@@ -1206,6 +1206,28 @@ mod the_aims_binary {
         );
     }
 
+    /// `[dynamics] substeps` (#5427): 4 by default, the count given into
+    /// the settings, and 0 or a value that is not a count refused naming
+    /// the key.
+    #[test]
+    fn a_config_s_substeps_are_at_least_one() {
+        let text = example();
+        let c = Config::parse(&text, &examples()).unwrap();
+        assert_eq!(c.settings().substeps, 4);
+        let one = text.replace("dt = 10.0", "dt = 10.0\nsubsteps = 1");
+        let s = Config::parse(&one, &examples()).unwrap().settings();
+        assert_eq!(s.substeps, 1);
+        let zero = text.replace("dt = 10.0", "dt = 10.0\nsubsteps = 0");
+        let m = refusal(&zero);
+        assert!(m.contains("dynamics.substeps = 0"), "{m}");
+        let bad = text.replace("dt = 10.0", "dt = 10.0\nsubsteps = \"four\"");
+        let m = refusal(&bad);
+        assert!(m.contains("substeps"), "{m}");
+        let typo = text.replace("dt = 10.0", "dt = 10.0\nsubstep = 4");
+        let m = refusal(&typo);
+        assert!(m.contains("unknown field `substep`"), "{m}");
+    }
+
     /// The example's Hessian with its mode 3 turned imaginary
     /// (`H − 2ω² M^½ l lᵀ M^½`): sampling it is refused naming the file
     /// and the mode, now the lowest, 0.

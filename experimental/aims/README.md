@@ -295,6 +295,48 @@ levels off near 1.5e-5: what is left is the curvature term's, which no
 substep count reaches. `run::tests::a_resumed_run_is_the_uninterrupted_one`
 runs at 1 and 4 substeps, both modes, and resumes to the uninterrupted run
 to the bit at each.
+## What the amplitude step costs (`cone --substeps n`, #5427)
+
+`cargo run --release --locked --bin cone -- --substeps n` runs, in place
+of the binary's rows, mode `Vector` along d at offsets 0 and one width,
+50 samples, seed 4962, dt = 1 to t = 600, #4991's spawning (repeated),
+with the amplitude step in `n` substeps (`Settings::substeps`); it prints
+the lower population over the samples and the norm's drift, mean and
+largest over them, with the largest bound and the row's wall time. A
+count that is not at least 1 is refused by name. Measured 2026-12-23 on
+the 4-core cloud container, one command per `n`, the four after one
+another:
+
+| offset | n | lower | ± stderr | drift, mean | drift, largest | bound, largest | wall (s) |
+|---|---|---|---|---|---|---|---|
+| 0 | 1 | 0.4291498 | 0.0509 | 1.77e-6 | 1.57e-5 | 0.185 | 6 |
+| 0 | 4 | 0.4291509 | 0.0509 | 8.07e-7 | 6.95e-6 | 0.177 | 8 |
+| 0 | 16 | 0.4291510 | 0.0509 | 7.47e-7 | 6.40e-6 | 0.177 | 15 |
+| 0 | 64 | 0.4291510 | 0.0509 | 7.43e-7 | 6.36e-6 | 0.177 | 47 |
+| one width | 1 | 0.3429021 | 0.0514 | 2.13e-6 | 3.67e-5 | 0.549 | 6 |
+| one width | 4 | 0.3429032 | 0.0514 | 9.64e-7 | 1.69e-5 | 0.522 | 9 |
+| one width | 16 | 0.3429033 | 0.0514 | 8.91e-7 | 1.57e-5 | 0.520 | 16 |
+| one width | 64 | 0.3429033 | 0.0514 | 8.86e-7 | 1.56e-5 | 0.520 | 51 |
+
+No row came near 30 minutes, so the sample count is the issue's 50.
+
+- **The population does not move.** n = 1 is 1.2e-6 under n = 64 at both
+  offsets, four orders under the samples' standard error; n = 4 is within
+  1e-7 of it.
+- **Substeps remove 58% of the norm's mean drift** at both offsets
+  (1.77e-6 to 7.43e-7 at offset 0, 2.13e-6 to 8.86e-7 at one width), and
+  57–60% of the largest; all of it by n = 4, within 9% of n = 64. What
+  is left is the trapezoid's curvature term ("Amplitude substeps"), which
+  no count reaches.
+- **The cost is the amplitude step's alone** on the cone, whose
+  electronic structure is a closed form: 6 s a row at n = 1, 8 to 9 at 4,
+  15 to 16 at 16 and 47 to 51 at 64, so past 4 it grows about linearly
+  in n. On
+  ethylene, where an evaluation is seconds of CASSCF, substeps add no
+  evaluation, so the same counts cost nothing measurable there
+  (`experimental/aims-pyscf/README.md`, "What the amplitude step
+  costs").
+
 ## Refused steps retried finer (`refine`, `run::Settings::refine`)
 
 A step a real backend cannot take whole is retaken in smaller pieces

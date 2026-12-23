@@ -103,6 +103,10 @@ pub struct Dynamics {
     /// by default).
     #[serde(default = "selection_epsilon")]
     pub selection_epsilon: f64,
+    /// The amplitude step's substeps, at least 1 (4 by default, #5427's
+    /// rule; README, "What the amplitude step costs").
+    #[serde(default = "substeps")]
+    pub substeps: usize,
 }
 
 /// `[dynamics.refine]`, each key `fb_aims::refine::Refine`'s and its
@@ -209,6 +213,9 @@ fn no_selection() -> String {
 fn selection_epsilon() -> f64 {
     spawning::SELECTION_EPSILON
 }
+fn substeps() -> usize {
+    4
+}
 
 /// Why a configuration was refused or its run stopped.
 #[derive(Debug)]
@@ -303,6 +310,9 @@ impl Config {
         }
         spawning::selection(&d.selection, d.selection_epsilon, 0, 0)
             .map_err(|e| format!("dynamics.{e}"))?;
+        if d.substeps == 0 {
+            return Err("dynamics.substeps = 0: not at least 1".into());
+        }
         Ok(())
     }
 
@@ -339,7 +349,7 @@ impl Config {
             dt: d.dt,
             time: d.time,
             elements: Elements::Centroid,
-            substeps: 1,
+            substeps: d.substeps,
             refine: d.refine.map(Refine::from),
             selection: self.selection(self.sampling.index),
         }
