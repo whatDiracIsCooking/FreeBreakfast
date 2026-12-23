@@ -19,7 +19,7 @@ use crate::steps::selection::Space;
 /// ([`block_pass_least`]) the same limit holds in the ERI buffer; 1 when
 /// none is, the least, which the device cap then accepts or refuses. None
 /// before setup's refusals of the space or the weights.
-pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
+pub(crate) fn cp_columns(shared: &Shared) -> Option<usize> {
     let (space, sets) = space_of(shared).ok()?;
     let (weights, dynamic) = layout_weights(shared).ok()?;
     let dims = &shared.dims;
@@ -51,7 +51,7 @@ pub(super) fn cp_columns(shared: &Shared) -> Option<usize> {
 /// H's one pass of `2 k` densities, a left factor of `n_occ` columns
 /// each with its own sum ([`hessian::Hessian::block`]), which the step
 /// demands of the `eri` step at its batch.
-pub(super) fn block_pass_least(
+pub(crate) fn block_pass_least(
     dims: &Dims,
     space: &Space,
     k: usize,

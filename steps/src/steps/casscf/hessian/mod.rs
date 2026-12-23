@@ -61,7 +61,8 @@ mod total;
 
 pub(crate) use fb_mcscf::df_hessian::stack_columns;
 
-pub(crate) use tenants::{nevpt2_refused, refused};
+pub(crate) use cp::{block_pass_least, cp_columns};
+pub(crate) use tenants::{atoms, nevpt2_refused, own, refused};
 
 use fb_core_gpu::budget::Budget;
 

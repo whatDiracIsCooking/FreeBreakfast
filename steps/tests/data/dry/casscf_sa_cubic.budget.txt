@@ -1,0 +1,63 @@
+memory budget: accepted
+cards: none read, a defaulted device cap none and a solver work buffer 0
+step                       device 0     pinned 0         heap
+casscf                     1.88 KiB            -        408 B
+casscf_cubic_response             -            -    26.16 KiB
+casscf_hessian_response            -            -    16.52 KiB
+casscf_response              1008 B            -         40 B
+core_hamiltonian           1.32 KiB            -            -
+cubic                             -            -    34.88 KiB
+df_cubic                          -            -     5.70 KiB
+df_hessian                        -            -   152.45 KiB
+eri                        1.22 MiB   523.84 KiB          0 B
+guess                      1.32 KiB            -            -
+hessian                           -            -     1.00 KiB
+hessian_shell                     -            -   227.79 KiB
+metric                   105.12 KiB            -            -
+orthogonalizer             1.32 KiB            -            -
+overlap                    1.32 KiB            -            -
+scf                        2.74 KiB            -     2.74 KiB
+outputs (sum)              1.33 MiB   523.84 KiB   467.67 KiB
+scratch (packed)          12.71 MiB     5.06 MiB            -
+  plain sum               33.09 MiB    11.45 MiB            -
+  lower bound             12.71 MiB     5.06 MiB            -
+blas workspace           128.00 MiB            -            -
+remainder                 87.91 KiB            -            -
+total                    142.13 MiB     5.57 MiB   467.67 KiB
+cap used                       none            -            -
+cap as written              default            -            -
+heap, unbudgeted: not measured (no execute yet, or no allocation record)
+scratch device 0: packed 12.71 MiB, plain sum 33.09 MiB, lower bound 12.71 MiB (casscf_cubic_response)
+  casscf                 290.75 KiB at offset 0 B
+  casscf_cubic_response    12.71 MiB at offset 0 B
+  casscf_hessian_response     3.88 MiB at offset 0 B
+  casscf_response        234.00 KiB at offset 0 B
+  core_hamiltonian            768 B at offset 147.75 KiB
+  cubic                   26.75 KiB at offset 0 B
+  df_cubic                11.94 MiB at offset 0 B
+  df_hessian               3.78 MiB at offset 0 B
+  eri                    147.75 KiB at offset 0 B
+  hessian                  3.00 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer           3.00 KiB at offset 53.25 KiB
+  overlap                     768 B at offset 148.50 KiB
+  scf                     33.00 KiB at offset 0 B
+scratch pinned 0: packed 5.06 MiB, plain sum 11.45 MiB, lower bound 5.06 MiB (df_cubic)
+  casscf                 128.75 KiB at offset 0 B
+  casscf_cubic_response     3.88 MiB at offset 0 B
+  casscf_hessian_response   923.50 KiB at offset 0 B
+  casscf_response        117.25 KiB at offset 0 B
+  core_hamiltonian         1.50 KiB at offset 53.25 KiB
+  cubic                   15.25 KiB at offset 0 B
+  df_cubic                 5.06 MiB at offset 0 B
+  df_hessian               1.29 MiB at offset 0 B
+  eri                      7.75 KiB at offset 0 B
+  guess                    1.50 KiB at offset 54.75 KiB
+  hessian                  2.25 KiB at offset 0 B
+  metric                  53.25 KiB at offset 0 B
+  orthogonalizer              256 B at offset 56.25 KiB
+  overlap                     768 B at offset 54.75 KiB
+  scf                      3.25 KiB at offset 0 B
+remainder device 0: eri takes 116 of 116 units of 776 bytes, 87.91 KiB
+heap of eri: 0 bytes, 0 B, held of a slab of 90016, its first 116 rows on a device
+locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_cubic_response: Gpu(0), casscf_cubic_response: Manager(Eri), casscf_hessian_response: Gpu(0), casscf_hessian_response: Manager(Eri), casscf_response: Gpu(0), casscf_response: Manager(Eri), cubic: Gpu(0), df_cubic: Gpu(0), df_cubic: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian: Gpu(0), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

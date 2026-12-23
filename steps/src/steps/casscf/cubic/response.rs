@@ -13,6 +13,13 @@
 //! the widest whose scratch is within `[eri] mem_per_gpu` (unset, the
 //! manager's default), one atom when none is.
 //!
+//! At a state average's root whose weights all differ (`docs/casscf_cubic.md`,
+//! "A state average's root") it first solves z^x, 3 n_atom more columns
+//! of the Hessian's block solve on the same operator, each column's
+//! unreduced residual under `[casscf] response_tolerance` ([`zx`]); the
+//! groups are then [`fb_mcscf::df_cubic::response_averaged`]'s at the
+//! root's and the average's points, `casscf_response`'s z and z^x.
+//!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, each a
 //! group `(3 n_atom)³` in C order as held: `casscf_cubic_response_e2.npy`,
 //! `casscf_cubic_response_e1.npy` and `casscf_cubic_response_e0.npy`,
@@ -20,22 +27,29 @@
 //! by its load, which makes no pass.
 
 mod body;
+mod zx;
 
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::df_cubic::response_least;
+use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 
+use super::{Average, average, no_z};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::space_of;
+use crate::steps::casscf::hessian::block_pass_least;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::cubes::cube_files;
+use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
@@ -45,13 +59,19 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 pub struct CasscfCubicResponseStep;
 
 /// The groups k = 2, 1 and 0 on the host, each `(3 n_atom)³` at `(x 3
-/// n_atom + y) 3 n_atom + z`, hartree/bohr³, and the atoms a run of the
-/// walks took.
+/// n_atom + y) 3 n_atom + z`, hartree/bohr³, the atoms a run of the
+/// walks took, and at a state average's root z^x, a column a coordinate
+/// in λ^x's parts (orbital, CI, Θ), its columns' products and unreduced
+/// residuals, and ‖z‖.
 pub struct CasscfCubicResponseOutput {
     e2: HeapBuf<f64>,
     e1: HeapBuf<f64>,
     e0: HeapBuf<f64>,
     atoms: usize,
+    zx: [HeapBuf<f64>; 3],
+    zx_products: HeapBuf<usize>,
+    zx_residuals: HeapBuf<f64>,
+    z_norm: f64,
 }
 
 impl CasscfCubicResponseOutput {
@@ -79,6 +99,18 @@ impl CasscfCubicResponseOutput {
     pub fn atoms(&self) -> usize {
         self.atoms
     }
+
+    /// z^x's columns' unreduced residuals, empty for one root and loaded.
+    #[must_use]
+    pub fn zx_residuals(&self) -> &[f64] {
+        &self.zx_residuals
+    }
+
+    /// ‖z‖, the gradient's multiplier's norm, 0 for one root and loaded.
+    #[must_use]
+    pub fn z_norm(&self) -> f64 {
+        self.z_norm
+    }
 }
 
 impl Step<MainBus> for CasscfCubicResponseStep {
@@ -90,7 +122,9 @@ impl Step<MainBus> for CasscfCubicResponseStep {
         CoreHamiltonianStep,
         CasscfStep,
         HessianShellStep,
+        DfHessian<Casscf>,
         CasscfHessianResponseStep,
+        Option<CasscfResponseStep>,
     );
     type Request = ();
 
@@ -104,16 +138,26 @@ impl Step<MainBus> for CasscfCubicResponseStep {
 
     /// The point's active-space integrals and the Fock's pass of one
     /// density ([`EriManager::active_space_least`]), and the body's
-    /// ([`response_least`]).
+    /// ([`response_least`]); at a state average's root z^x's, H̃'s pass a
+    /// block of the Hessian's batch and [`sa_terms::least`].
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let (Ok((space, _)), Some(aux)) = (space_of(shared), &shared.aux) else {
             return;
         };
         let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
         let orbitals = (d.n_ao, space.n_core, space.n_act);
+        let averaged = shared.options::<CasscfStep>().nroots > 1;
+        let solve = |least: (usize, usize)| if averaged { least } else { (0, 0) };
         let calls = [
             EriManager::active_space_least(d, (d.n_ao, space.n_act), eri.ring),
             response_least(d, aux, orbitals, gpus),
+            solve(block_pass_least(
+                &shared.dims,
+                &space,
+                zx::columns(shared),
+                eri.ring,
+            )),
+            solve(sa_terms::least(d, aux, d.n_ao)),
         ];
         let (device, pinned) = calls
             .iter()
@@ -121,27 +165,22 @@ impl Step<MainBus> for CasscfCubicResponseStep {
         on.bytes(EriStep, device, pinned);
     }
 
-    /// The three groups on the heap, `(3 n_atom)³` doubles each; its
-    /// scratch on gpu0 (the body's layout and the point's past it, the
-    /// module doc's), the body's on every other GPU, the manager's lock
-    /// and every GPU's.
+    /// The three groups on the heap, `(3 n_atom)³` doubles each, and at a
+    /// state average's root z^x, `n_param` doubles a coordinate, with its
+    /// columns' records; its scratch on gpu0 (the body's layout or z^x's
+    /// solve's, the larger, and the point's past it, the module doc's),
+    /// the body's on every other GPU, the manager's lock and every GPU's.
     ///
     /// # Errors
-    /// `Unsupported` beside `[eri] mode = "conventional"`, for a
-    /// `[casscf]` of more than one root, and the derivative passes'
+    /// `Unsupported` beside `[eri] mode = "conventional"`, for dynamic
+    /// weights or two weights alike, and the derivative passes'
     /// refusals (a basis past the derivative kernels and a set `[eri]
     /// mem_per_gpu` under a call's least, naming the key);
     /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfCubicResponseOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
-        let roots = shared.options::<CasscfStep>().nroots;
-        if roots > 1 {
-            return Err(Error::unsupported(format!(
-                "the {} step takes one root's cubic, not [casscf] nroots = {roots}",
-                Self::NAME
-            )));
-        }
+        let average = average(shared, Self::NAME)?;
         let (space, sets) = space_of(shared)?;
         let dims = &shared.dims;
         let (n, nc, a) = (dims.n_ao, space.n_core, space.n_act);
@@ -150,8 +189,8 @@ impl Step<MainBus> for CasscfCubicResponseStep {
         sa_terms::fits(&dims.eri, aux, n, limit)?;
         exy::fits(&dims.eri, n, limit)?;
         hessian_explicit::fits(&dims.eri, aux, (nc, a), budget.gpus(), limit)?;
-        let most = body::atoms(shared, (&space, &sets));
-        let t = body::spans(shared, (&space, &sets), most)?;
+        let most = body::atoms(shared, (&space, &sets), average.as_ref());
+        let t = body::spans(shared, (&space, &sets), most, average.as_ref())?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         let (device, pinned) = t.body.others();
@@ -161,11 +200,25 @@ impl Step<MainBus> for CasscfCubicResponseStep {
         }
         lock_eri_and_every_gpu(budget);
         let x = 3 * dims.n_atom;
+        // z^x a column a coordinate in λ^x's parts, past one root alone.
+        let columns = match &average {
+            None => [0; 3],
+            Some(Average { weights, .. }) => {
+                let r = weights.len();
+                let count = Pairs::new(n, nc, a)?.count();
+                [count, sets.0.count() * sets.1.count() * r, r * (r - 1) / 2]
+            }
+        };
+        let solved = if average.is_some() { x } else { 0 };
         Ok(CasscfCubicResponseOutput {
             e2: budget.heap(x * x * x),
             e1: budget.heap(x * x * x),
             e0: budget.heap(x * x * x),
             atoms: most,
+            zx: columns.map(|rows| budget.heap(x * rows)),
+            zx_products: budget.heap(solved),
+            zx_residuals: budget.heap(solved),
+            z_norm: 0.0,
         })
     }
 
@@ -173,10 +226,15 @@ impl Step<MainBus> for CasscfCubicResponseStep {
     /// and F^I, F^A, F and g ([`fb_mcscf::fock::build`]); M¹, S^x and h^x from
     /// `hessian_shell`'s store, or built past its host cap; λ^x a column a
     /// coordinate; then [`fb_mcscf::df_cubic::response`] into the three groups.
+    /// At a state average's root z^x first, by
+    /// [`fb_mcscf::cubic::response::solve`], then the average's γ, Γ and
+    /// Fock beside the root's, z and z^x a column a coordinate, and
+    /// [`fb_mcscf::df_cubic::response_averaged`].
     ///
     /// # Errors
-    /// An enqueue's, a copy's or a read's failure, the manager calls' and
-    /// the body's.
+    /// An enqueue's, a copy's or a read's failure, the manager calls', the
+    /// solve's (an unreduced residual over the tolerance, `Divergence`)
+    /// and the body's.
     fn compute(
         out: &mut CasscfCubicResponseOutput,
         view: &View<'_, MainBus, Self>,

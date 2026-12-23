@@ -7,8 +7,9 @@
 //! the `hessian` step's harmonic analysis, as `Cubic<Scf>` takes them.
 //!
 //! **Its files** are `Cubic<Scf>`'s, on by default: `cubic.npy`,
-//! `cubic.json` with `root`, `response_residual` and `residual_estimate`
-//! beside the SCF's fields and, under `[cubic]
+//! `cubic.json` with `root`, at a state average `weights`,
+//! `response_residual` and `residual_estimate` beside the SCF's fields
+//! and, under `[cubic]
 //! terms`, `cubic_e3.npy` to `cubic_e0.npy` and each group's norm, whole,
 //! since the CASSCF's groups do not split into Coulomb and exchange.
 
@@ -18,6 +19,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_mcscf::zvector::rotating_pairs;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
 use super::response::CasscfCubicResponseStep;
@@ -145,25 +147,30 @@ fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) {
 const A_INVERSE_NORM: f64 = 20.0;
 
 /// The largest unreduced residual τ of the solves the cubic is first order
-/// in, state-specific the CP columns', and "The residuals"' estimate
-/// `S = 3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at it, ‖g‖ the CASSCF's, z = 0
-/// state-specific and max|H| `hessian`'s largest element.
+/// in, the CP columns' and at a state average's root z^x's too, and "The
+/// residuals"' estimate `S = 3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at it,
+/// ‖g‖ the CASSCF's, z = 0 state-specific and max|H| `hessian`'s largest
+/// element.
 fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> [f64; 2] {
     let largest = |a: &[f64]| a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-    let tau = largest(view.read(CasscfHessianResponseStep).residuals());
+    let response = view.read(CasscfCubicResponseStep);
+    let cp = largest(view.read(CasscfHessianResponseStep).residuals());
+    let tau = cp.max(largest(response.zx_residuals()));
     let g = view.read(CasscfStep).gradient_norm();
+    let z = response.z_norm();
     [
         tau,
-        3.0 * (tau + g) * A_INVERSE_NORM * 2.0 * largest(hessian),
+        3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + z) * largest(hessian),
     ]
 }
 
 /// `[cubic]` beside `[casscf]`, at `at`, `[cubic]`'s line
 /// (`docs/casscf_cubic.md`, "Config"): a `root` past the last root, or
 /// other than a `[hessian] root` or `[gradient] root` beside it,
-/// `InvalidConfig` at `[cubic]`'s line; then a state average, dynamic
-/// weights first, `Unsupported` at `[casscf]`'s line in the one shape of
-/// `docs/derivatives.md`, "The refusal", until its cubic is built.
+/// `InvalidConfig` at `[cubic]`'s line; then dynamic weights and a state
+/// average with two weights alike, `Unsupported` at `[casscf]`'s line in
+/// the one shape of `docs/derivatives.md`, "The refusal", until their
+/// cubics are built.
 ///
 /// # Errors
 /// Those refusals.
@@ -198,14 +205,17 @@ pub(crate) fn refused(table: &CubicTable, config: &Config, at: &str) -> Result<(
         }
     }
     let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
-    let average = match (casscf.dynamic_weights_beta, casscf.nroots) {
+    let r = casscf.nroots;
+    let average = match (casscf.dynamic_weights_beta, &casscf.weights[..]) {
         (Some(beta), _) => format!("dynamic_weights_beta = {beta}"),
-        (None, 1) => return Ok(()),
-        (None, roots) => format!("nroots = {roots}"),
+        _ if r == 1 => return Ok(()),
+        (None, []) => format!("nroots = {r} with equal weights"),
+        (None, weights) if rotating_pairs(weights).all(|rotates| rotates) => return Ok(()),
+        (None, weights) => format!("weights = {weights:?}"),
     };
     Err(Error::unsupported(format!(
         "{line}: [cubic]: casscf at {average} has no third derivative (implemented by: casscf \
-         at nroots = 1)"
+         at nroots = 1, casscf at weights that all differ)"
     )))
 }
 

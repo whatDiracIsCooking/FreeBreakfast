@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::{Cubic, CubicOutput, GROUPS, RECORD, Record};
 use crate::bus::Shared;
 use crate::files;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 
 /// `a`, `rows × cols` row by row, as nested rows.
@@ -41,8 +42,8 @@ pub(super) fn group_mut<const G: usize>(out: &mut CubicOutput) -> &mut [f64] {
 /// `phi_cm`, each `n_modes` nested thrice, and `units`), and under
 /// `[cubic] terms` `terms`, each group's Frobenius norm, for E3, E2 and
 /// E1 of the SCF's `df_cubic`'s Coulomb and exchange parts' too; beside
-/// `[casscf]`, `root`, and computed, `response_residual` and
-/// `residual_estimate`.
+/// `[casscf]`, `root`, at a state average `weights`, and computed,
+/// `response_residual` and `residual_estimate`.
 pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     let x = 3 * shared.dims.n_atom;
     let m = out.n_modes;
@@ -94,6 +95,10 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     }
     if let Some(root) = out.root {
         record["root"] = json!(root);
+        let weights = &shared.options::<CasscfStep>().weights;
+        if !weights.is_empty() {
+            record["weights"] = json!(weights);
+        }
     }
     if let Some([residual, estimate]) = out.residuals {
         record["response_residual"] = json!(residual);
