@@ -85,8 +85,9 @@ use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 ///   the host adds the shares in task order
 ///   ([`gather_lambda`](DensityPhase::gather_lambda)). Its tangent in
 ///   the integrals, the Hessian's, is
-///   [`run_lambda_x_share`](DensityPhase::run_lambda_x_share)'s, over the
-///   same tasks.
+///   [`run_lambda_x_share`](DensityPhase::run_lambda_x_share)'s, and its
+///   tangent in t [`run_lambda_t_share`](DensityPhase::run_lambda_t_share)'s,
+///   over the same tasks.
 ///
 /// [`homogeneous`](DensityPhase::homogeneous)'s phase drops the terms that
 /// do not hold λ, the reference's and E's, from every family, so Λ1's
@@ -1829,10 +1830,111 @@ impl DensityPhase {
         )
     }
 
+    /// The device scratch [`run_lambda_t_share`](DensityPhase::run_lambda_t_share)
+    /// takes, in doubles: every slot of a batch with its twin, and the
+    /// largest of the tangent's contractions' scratch.
+    #[must_use]
+    pub fn lambda_t_len(&self) -> usize {
+        self.lambda_tangent_len(self.batch)
+    }
+
+    /// Enqueue one GPU's share of g1's tangent in t at fixed integrals and
+    /// λ on `gpu`'s stream and bring its shares down
+    /// (`docs/ccsd_hessian.md`, "The first-order quantities"),
+    /// `∂g1/∂t · (t1ˣ, t2ˣ)`, ζˣ's singles: each op of
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s with its
+    /// forward-mode twin, as [`Tangent`](crate::ccsd::hessian::density::Tangent)'s
+    /// for Γ3, `t2ˣ` and `uˣ` in each t2 slot and `t1ˣ` through `xˣ = −t1ˣ`
+    /// and `yˣ = t1ˣ` in every dressed block, the frozen rows' included,
+    /// and in 𝒯(h). [`gather_lambda`](DensityPhase::gather_lambda) adds the
+    /// shares, as g1's.
+    ///
+    /// `lad` is the ladder's part at t and its tangent, both in `lad`'s
+    /// layout of [`run_lambda_share`](DensityPhase::run_lambda_share), the
+    /// tangent [`run_ladder_x_share`](DensityPhase::run_ladder_x_share)'s
+    /// at `B̃_vv`'s tangent with t2ˣ; `t1x` and `t2x` are t1's and t2's
+    /// layouts, `t2x` with the pair symmetry; the scratch is
+    /// [`lambda_t_len`](DensityPhase::lambda_t_len) doubles. The rest are
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s.
+    ///
+    /// # Errors
+    /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
+    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(
+        eq!(store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
+            && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
+            && eq!(store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
+        "the MO store's three blocks, every occupied orbital's"
+    )]
+    #[debug_requires(
+        eq!(h.len(), self.n_mo() * self.n_mo())
+            && eq!(lad.0.len(), self.n_aux * self.n_vir * self.n_vir)
+            && eq!(lad.1.len(), lad.0.len()),
+        "h is n_mo × n_mo, lad and its tangent n_vir × n_vir × n_aux"
+    )]
+    #[debug_requires(
+        eq!(t1.len(), self.n_act * self.n_vir)
+            && eq!(l1.len(), t1.len())
+            && eq!(t1x.len(), t1.len())
+            && eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(l2.len(), t2.len())
+            && eq!(t2x.len(), t2.len()),
+        "t1, λ1 and t1ˣ are n_act × n_vir, t2, λ2 and t2ˣ n_act × n_act × n_vir × n_vir"
+    )]
+    #[debug_requires(
+        le!(self.lambda_t_len(), scratch.len())
+            && le!(self.staging_len(), HostSlice::len(&staging))
+            && le!(self.landing_len(), HostSlice::len(&landing)),
+        "the scratch, the staging and the landing hold what the phase declared"
+    )]
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    pub fn run_lambda_t_share<S, L>(
+        &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: S,
+        landing: L,
+        store: [&[f64]; 3],
+        lad: (&[f64], &[f64]),
+        h: &[f64],
+        (t1, t2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (l1, l2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (t1x, t2x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        scratch: &mut impl DeviceSliceMut<f64>,
+        tasks: &mut [&mut [f64]],
+    ) -> Result<(S, L)>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+        L: HostSliceMut<f64> + Deref<Target = [f64]>,
+    {
+        let inputs = [
+            part(t1, 0, t1.len()),
+            part(t2, 0, t2.len()),
+            part(l1, 0, l1.len()),
+            part(l2, 0, l2.len()),
+            part(t1x, 0, t1x.len()),
+            part(t2x, 0, t2x.len()),
+        ];
+        self.twins(
+            share,
+            gpu,
+            ring,
+            (staging, landing),
+            store,
+            lad,
+            Some(h),
+            inputs,
+            scratch,
+            None,
+            tasks,
+        )
+    }
+
     /// g1 into `g1`, `n_act × n_vir` row-major, from every batch's share as
     /// [`deal_lambda`](DensityPhase::deal_lambda) cut them and
-    /// [`run_lambda_share`](DensityPhase::run_lambda_share) filled them,
-    /// added in batch order, so the same whatever the GPU count.
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share) (or a tangent's
+    /// run) filled them, added in batch order, so the same whatever the GPU count.
     #[debug_requires(
         eq!(g1.len(), self.n_act * self.n_vir)
             && eq!(shares.len(), self.batch_tasks() * g1.len()),
