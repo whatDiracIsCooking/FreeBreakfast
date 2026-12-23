@@ -13,6 +13,9 @@
 //! - **The classes** ([`classes`]): the eight, each one's metric and Fock
 //!   block and its uncoupled energy, and the paired classes' ± coordinates
 //!   beside PC's per-tuple ones.
+//! - **The couplings through f_ia** ([`sigma_ia`]): Si–Sijr, Sr–Srsi
+//!   and Sir–Sijrs, each block on one class's amplitudes into the
+//!   other's σ.
 //! - **The shifts** ([`Shift`]): the real or imaginary shift of the
 //!   classes' denominators and its correction, the uncoupled classes'
 //!   through [`classes::shifted_class_energy`].
@@ -75,6 +78,7 @@ use crate::{OP_N, OP_T, canonical};
 
 pub mod classes;
 mod shift;
+pub mod sigma_ia;
 pub mod sigma_it;
 pub mod sigma_ta;
 mod xms;

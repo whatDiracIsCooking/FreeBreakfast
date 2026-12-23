@@ -208,6 +208,7 @@ Srsi–Sijrs are not built yet.
 - **Sir–Sijr**: C[(ijr,t),(k r′ κ xy)] = δ_rr′ Σ_w (δ_ik f_jw K_κ +
   δ_jk f_iw K′_κ)[t,w,x,y], K_0 = Γ[w,t,x,y] − 2δ_tw γ_xy,
   K_1 = Γ[x,t,w,y] − 2δ_tx γ_wy, K′_0 = −2K_0, K′_1 = K_0.
+
 ### The couplings through f_ta
 
 Of F̂_ta only E_ya maps a class into the one with a virtual fewer, and
@@ -222,6 +223,20 @@ metric's order (`caspt2.tex`, "The couplings through f_ta";
   z[i,t′u′v′] = Σ_r f_t′r x[i,r,0,u′v′] + Σ_r f_u′r x[i,r,1,t′v′];
   σ_Sir[i,r,0,uv] = Σ_y f_yr (S_Si x)[i,yuv],
   σ_Sir[i,r,1,tv] = Σ_y f_yr (S_Si x)[i,tyv].
+
+### The couplings through f_ia
+
+Each block is f_ia times an active factor (`caspt2.tex`, "The couplings
+through f_ia"), over the oracle's labels:
+
+| Pair | C^PQ |
+|---|---|
+| Sijr (i, j, r, x), Si (k, t, u, v) | (2 δ_ik f_jr − δ_jk f_ir)(2 δ_xt γ_uv − Γ_txuv) |
+| Srsi (r, s, i, x), Sr (a, t, u, v) | (2 δ_sa f_ir − δ_ra f_is) Γ_xtuv |
+| Sijrs (i, j, r, s), Sir (l, a, κ, t, u) | c_κ γ_tu (2 δ_sa δ_jl f_ir − δ_sa δ_il f_jr + 2 δ_ra δ_il f_js − δ_ra δ_jl f_is), c = (2, −1) |
+
+The external factor is the larger class's metric pattern, 2 direct less
+exchange, and Sir's second coupling −½ its first, as in its metric.
 
 ## The coupled solve
 
