@@ -263,3 +263,60 @@ cd ../.. && bash -c '. devtools/lib.sh && with_gpu_card cuda \
 
 With no arguments it runs at L-RSB's dimensions. It needs about 30 GB on the
 card and about 24 GB of host memory.
+
+## `fit`: the fit on device arrays (#5747)
+
+Milestone 100, from #5416's split. `src/bin/fit.rs` builds L-RSB's
+manager (cc-pVDZ / cc-pVDZ-JKFIT, 530 AOs, 2578 aux functions, `[eri]`'s
+defaults, the ERI buffer at least the gradient pass's calls' least) and
+seeds, uniform in [-1, 1), three adjoints' widened stores and their
+partner T^w, `n_aux × n_ao²` each: 23.17 GB, held whole on the card. In one
+process, on one bus, it runs:
+
+- **before**: `EriManager::fit` over host copies of the same arrays, one
+  call for the three stores against the one partner, as `mcscf`'s
+  `with_adjoints` calls it. Its rows are its own scopes.
+- **after**, on the device arrays: the partner and each store solved in
+  place by one `fb_recipes::trsm` each against L (the build's
+  `fb_recipes::cholesky` of the same metric), X_z = Ã_z B̃ᵀ by one gemm,
+  W_z = ½(X_z + X_zᵀ) by one geam, and the three W down. Nothing goes up:
+  the stores are made on the device (`store`) and stay there for pass two.
+- **a variant of the product**: each store's gemm cut along its m columns
+  into gemms of 16384, summed in X.
+
+Every stage syncs (`sync_stages`), so each row is the device's time. One
+run, on an NVIDIA H100 PCIe 80 GB (x86), the card's lock held, the release
+binary. Seconds:
+
+| Row | before, `EriManager::fit` | after, device arrays |
+|---|---|---|
+| `upload` | 2.782 (204 chunks) | none |
+| `trsm` | 1.320 | 0.843 |
+| `product` | 0.361 | 0.759 (one gemm a store); 0.455 in cuts of 16384 |
+| `download` | 2.009 | 0.101 (the three W) |
+| `weight` | 0.003 | (in `download`) |
+| **the fit** | **6.477** | **1.703** |
+
+- The 204 chunks are 68 a store of about 4131 columns: the ERI buffer at
+  the default limit and the pass's least. Upload and download, the host's
+  copies through the staging and the PCIe transfers, are 4.79 s of the
+  6.48 s, and the device arrays drop all of it but W's 0.10 s.
+- The trsm is faster whole (0.84 against 1.32 s). The product is not: one
+  gemm with k = 280 900 runs at about 15 TFLOP/s, against 31 in
+  production's chunks of about 4131 columns, and cuts of 16384 land
+  between (0.455 s). A port cuts the product along k.
+
+**The check.** κ₂(L) = 1.2073e4, from the eigenvalues of L Lᵀ (8.9655e-6
+to 1.3067e3). The bar is ‖Δ‖_F ≤ 10 · n_aux · u · κ₂(L) · ‖·‖_F =
+3.4236e-8 ‖·‖_F, the fp64 forward-error bound of a triangular solve of
+length n_aux with 10× margin. Each fitted store equals production's to
+the bit (‖Δ‖_F = 0 against a bar of 1.21e-2). Each W is within
+‖Δ‖_F / ‖W‖_F ≤ 1.76e-14 (4.5e-15 in cuts), the largest ‖Δ‖_F 3.01e-6
+against its bar of 5.97: every compare `ok`.
+
+```bash
+cargo build --locked --release --bin fit
+cd ../.. && bash -c '. devtools/lib.sh && with_gpu_card cuda \
+    experimental/derivative_pass_share/target/release/fit \
+    .temp/nevpt2/rsb/sim/261213/LRSB_S1_trans.xyz 1'
+```
