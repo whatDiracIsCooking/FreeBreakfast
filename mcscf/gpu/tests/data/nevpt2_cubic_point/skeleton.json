@@ -1,106 +1,160 @@
 {
   "guard": {
     "adjoint_pc": [
-      -0.44925860729324074
+      -0.4492586072934285
     ],
     "adjoint_sc": [
-      -0.4804249432000078
+      -0.48042494320001805
     ],
     "relaxed_pc": [
-      -85.29821991238961
+      -76.07782489318686
     ],
     "relaxed_sc": [
-      -85.29821991238951
+      -76.07782489318664
+    ],
+    "root_pc": [
+      -76.07782489318694
+    ],
+    "root_sc": [
+      -76.07782489318686
     ]
   },
   "inputs": {
-    "tests/data/nevpt2_cubic_point/k3_adjoint_pc.npy": "7d55cd7715f96c95c20c5f15d198973522f0d5cad74b5a635e23d7c4893aa747",
-    "tests/data/nevpt2_cubic_point/k3_adjoint_sc.npy": "bd960c0041254e348448ea3144d413907aea988c26280903c66bb188b181e6cd",
-    "tests/data/nevpt2_cubic_point/k3_relaxed_moved_pc.npy": "2a3f1839dd68a48d2e60937a8ea111b220e82ce636e0a1274629b37b393f47cb",
-    "tests/data/nevpt2_cubic_point/k3_relaxed_moved_sc.npy": "d545d5322edd5cc5ac09c5e6a12c16f3802380c08430f63f9d5defa27979b7d5",
-    "tests/data/nevpt2_cubic_point/k3_relaxed_pc.npy": "75fb18a655d32953c46c05068cd7e6142a761ea7dc552acce9346b32594225ff",
-    "tests/data/nevpt2_cubic_point/k3_relaxed_sc.npy": "2e239bedc0bb261e29b340ec6be2320f440aba48a70bba3cd816d02aa43c7037",
+    "tests/data/nevpt2_cubic_point/k3_adjoint_pc.npy": "c19c86666a66ae14e4db1d6438d3c3ab09d863a3f7be71cec66e5f2a016ae95c",
+    "tests/data/nevpt2_cubic_point/k3_adjoint_sc.npy": "3bb8a659d7b0fbc5dad50205529d3deb59177c823a30c5b675b08e268e14ffd4",
+    "tests/data/nevpt2_cubic_point/k3_relaxed_moved_pc.npy": "c6a52dcbafaa3f4290128e279f96c5118fc48b2f4f4b15cabd9cf6fd835baf50",
+    "tests/data/nevpt2_cubic_point/k3_relaxed_moved_sc.npy": "d38df6e1e53f376bfb88ee416b9d5030b8b33067e9847a38c52bebf8b75024e4",
+    "tests/data/nevpt2_cubic_point/k3_relaxed_pc.npy": "35349d8a270559c6299f8365c47dc342af10f9b6b8f4bca177e95b37f1893bf7",
+    "tests/data/nevpt2_cubic_point/k3_relaxed_sc.npy": "f2acab44acf745524b72ce2e59d9341dfbbe0e29e231ad26651ba5311f5f2377",
+    "tests/data/nevpt2_cubic_point/k3_root_moved_pc.npy": "cec8d08b26816016fb23779404a64fd96cc139dfef0f6ec8c89e7c61431c6b35",
+    "tests/data/nevpt2_cubic_point/k3_root_moved_sc.npy": "2d4cfac71a74e299240cde0dd3bed882cffc303389c614670c888449204ce773",
+    "tests/data/nevpt2_cubic_point/k3_root_pc.npy": "330ea1e1320fbdece578b8b81e043ac81721227771a47580c6626848bb9ebc72",
+    "tests/data/nevpt2_cubic_point/k3_root_sc.npy": "8147ada53d34d59d3f7439c8b6431cbade6da8cbe4d2de70ada766ae2a6941dc",
     "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d"
   },
   "provenance": {
     "card": "NVIDIA GH200 480GB",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_skeleton_device::writes_the_difference_references --test-threads=1",
-    "revision": "31a20cc725d0-dirty"
+    "revision": "8271f01904bd-dirty"
   },
   "record": {
     "adjoint_pc": {
       "directional": {
-        "bar": 0.0038674781649105537,
-        "value": 24.302443007628124
+        "bar": 0.003558013332766447,
+        "value": 24.302115261554718
       },
       "h": 0.000244140625,
       "resolved": 192,
-      "sigma": 3.7096861702838796e-14,
+      "sigma": 3.7096861702894086e-14,
       "visible": 726,
-      "worst_ratio": 4.1204658991752305
+      "worst_ratio": 4.125470796404253
     },
     "adjoint_sc": {
       "directional": {
-        "bar": 0.004292097849079208,
-        "value": 42.42854938904444
+        "bar": 0.004371742072135729,
+        "value": 42.428641537825264
       },
       "h": 0.000244140625,
       "resolved": 201,
-      "sigma": 3.9045073597216506e-14,
+      "sigma": 3.904507359721549e-14,
       "visible": 717,
-      "worst_ratio": 4.09470763961773
+      "worst_ratio": 4.107171260470104
     },
     "geometries": 6622,
     "gradient_over_its_bar": [
-      0.45216162239584895,
-      0.4511492048160856
+      0.4615088946169719,
+      0.44765187316497834
     ],
     "layout": "[5][3 n_atom]³ C order: R(h), its bar, D(h), D(2h), D(4h); (x 3 n_atom + y) 3 n_atom + z",
     "relaxed_moved_pc": {
       "directional": {
-        "bar": 0.000020561581486942488,
-        "value": 7.693286734477927
+        "bar": 0.00002098510962911462,
+        "value": 7.693286681702982
       },
       "h": 0.0078125,
       "resolved": 702,
-      "sigma": 1.2121606106403194e-12,
+      "sigma": 1.3431903046749787e-12,
       "visible": 729,
-      "worst_ratio": 3.85600140139122
+      "worst_ratio": 3.8563419593429225
     },
     "relaxed_moved_sc": {
       "directional": {
-        "bar": 0.000019965767868944054,
-        "value": 7.692701481437932
+        "bar": 0.000020630508559717945,
+        "value": 7.6927012333956855
       },
       "h": 0.0078125,
       "resolved": 702,
-      "sigma": 1.212160610640318e-12,
+      "sigma": 1.3431903046749754e-12,
       "visible": 729,
-      "worst_ratio": 3.8578720193497857
+      "worst_ratio": 3.8586882696617195
     },
     "relaxed_pc": {
       "directional": {
-        "bar": 0.0003273610041348817,
-        "value": -14.936323268183818
-      },
-      "h": 0.0078125,
-      "resolved": 651,
-      "sigma": 2.4243212212806387e-12,
-      "visible": 729,
-      "worst_ratio": 3.214072470543765
-    },
-    "relaxed_sc": {
-      "directional": {
-        "bar": 0.00032807445543469807,
-        "value": -14.957098443837216
+        "bar": 0.0003277415842264418,
+        "value": -12.823769973901411
       },
       "h": 0.0078125,
       "resolved": 657,
-      "sigma": 2.424321221280636e-12,
+      "sigma": 2.6863806093499573e-12,
       "visible": 729,
-      "worst_ratio": 3.267679630585128
+      "worst_ratio": 3.2166489936327296
     },
-    "seconds": 1003.0,
+    "relaxed_sc": {
+      "directional": {
+        "bar": 0.00032820006656831136,
+        "value": -12.844544951648762
+      },
+      "h": 0.0078125,
+      "resolved": 657,
+      "sigma": 2.686380609349951e-12,
+      "visible": 729,
+      "worst_ratio": 3.266761243971584
+    },
+    "root_moved_pc": {
+      "directional": {
+        "bar": 0.00002153827643392106,
+        "value": 7.60683289822191
+      },
+      "h": 0.0078125,
+      "resolved": 702,
+      "sigma": 1.3431903046749799e-12,
+      "visible": 729,
+      "worst_ratio": 3.8405722106062035
+    },
+    "root_moved_sc": {
+      "directional": {
+        "bar": 0.00002165438131429767,
+        "value": 7.606832787549744
+      },
+      "h": 0.0078125,
+      "resolved": 702,
+      "sigma": 1.3431903046749787e-12,
+      "visible": 729,
+      "worst_ratio": 3.8402660706873415
+    },
+    "root_pc": {
+      "directional": {
+        "bar": 0.0003252669825348818,
+        "value": -12.657994806145629
+      },
+      "h": 0.0078125,
+      "resolved": 657,
+      "sigma": 2.6863806093499598e-12,
+      "visible": 729,
+      "worst_ratio": 3.33944542700986
+    },
+    "root_sc": {
+      "directional": {
+        "bar": 0.0003250840746611459,
+        "value": -12.657994634471834
+      },
+      "h": 0.0078125,
+      "resolved": 657,
+      "sigma": 2.6863806093499573e-12,
+      "visible": 729,
+      "worst_ratio": 3.338937986189284
+    },
+    "seconds": 1008.0,
     "seeds": [
       52720,
       52721,
