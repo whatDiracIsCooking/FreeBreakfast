@@ -23,6 +23,7 @@ passes and host waits.
 | [`path.md`](path.md) | #4853 | Three points along a step at constant velocity, their two physical columns, and λ's transport between them by the MO overlap |
 | [`casscf_start.md`](casscf_start.md) | #4859 | The CASSCF at point 2 from the carried start, extrapolated orbitals, and extrapolated orbitals and CI |
 | [`coupled_carried.md`](coupled_carried.md) | #5415 | The coupled PCG from a carried (x, δ) beside the block solve's carried start and the coupled PCG cold, at `response_tolerance` 1e-6 (`src/coupled_carried.rs`, `coupled_carried`) |
+| [`extrapolated.md`](extrapolated.md) | #5414 | The block solve's start extrapolated over two points, 2 λ₁′ − λ₀′, beside the carried start at 1e-6 (`src/extrapolated.rs`, `extrapolated`) |
 
 ## The harness (`src/lib.rs`)
 
