@@ -65,29 +65,29 @@ The step: 14.627 s of the steps' runs over its two runs (9.462 s and 5.147 s of 
 | (5) | one derivative pass for several adjoints | 1.378 | 9.4 % |
 | | **All five** | **5.048** | **34.5 %** |
 
-Group (5) opened: one derivative pass, `df_gradient › pass`, an adjoint a sub-pass (run 0 two, run 1 one), split into its Γ build, its fit and its three-centre derivative kernels (pass two's `launches`). Each row is its scopes' totals. The fit holds the `transform` that makes its partner T^w = Cᵀ B C, which only the fit reads. The "rest" row is the pass's time no scope covers: κ and the densities' gemms.
+Group (5) opened (rewritten by #5025, its Fock on gpu0): one derivative pass, `df_gradient › pass`, an adjoint a sub-pass (run 0 two, run 1 one), split into its Γ build, its fit and its three-centre derivative kernels (pass two's `launches`). Each row is its scopes' totals. The fit holds the `transform` that makes its partner T^w = Cᵀ B C, which only the fit reads. The "rest" row is the pass's time no scope covers: κ and the densities' gemms.
 
 | Row | Run 0 calls | Run 0 s | Run 1 calls | Run 1 s | After the step's first sub-pass s |
 |---|---|---|---|---|---|
-| The Γ build |  | 0.648 |  | 0.317 | 0.641 |
-|   of it, the adjoint's RDMs | 2 | 0.016 | 1 | 0.007 | 0.015 |
+| The Γ build |  | 0.303 |  | 0.150 | 0.302 |
+|   of it, the adjoint's RDMs | 2 | 0.014 | 1 | 0.006 | 0.014 |
 |   of it, its J/K: broadcast | 2 | 0.000 | 1 | 0.000 | 0.000 |
 |   of it, its J/K: contract | 2 | 0.004 | 1 | 0.002 | 0.004 |
 |   of it, its J/K: reduce | 2 | 0.000 | 1 | 0.000 | 0.000 |
-|   of it, the host Fock, F + F_L | 2 | 0.338 | 1 | 0.164 | 0.333 |
-|   of it, the store's assembly | 2 | 0.178 | 1 | 0.088 | 0.177 |
-|   of it, the Coulomb vectors | 2 | 0.011 | 1 | 0.005 | 0.011 |
-|   of it, pass two's rows of the store up | 4 | 0.098 | 2 | 0.048 | 0.097 |
+|   of it, the Fock, F + F_L | 2 | 0.001 | 1 | 0.000 | 0.001 |
+|   of it, the store's assembly | 2 | 0.172 | 1 | 0.086 | 0.172 |
+|   of it, the Coulomb vectors | 2 | 0.010 | 1 | 0.005 | 0.011 |
+|   of it, pass two's rows of the store up | 4 | 0.096 | 2 | 0.048 | 0.096 |
 |   of it, pass two's Γ gemms | 4 | 0.005 | 2 | 0.002 | 0.005 |
-| The fit |  | 0.329 |  | 0.166 | 0.330 |
-|   of it, the partner T^w = Cᵀ B C's transform | 2 | 0.129 | 1 | 0.065 | 0.129 |
-|   of it, the fit's own scope (`upload`, `trsm`, `product`, `download`) | 2 | 0.200 | 1 | 0.101 | 0.201 |
-|   of the fit's own, the partner's half of its upload and trsm |  | 0.067 |  | 0.034 | 0.067 |
-| The three-centre derivative kernels | 4 | 0.195 | 2 | 0.103 | 0.201 |
-| rest: pass, no scope (κ, the densities' gemms) | 1 | 0.021 | 1 | 0.011 | 0.021 |
-| **The pass** | 1 | **1.194** | 1 | **0.596** | **1.193** |
+| The fit |  | 0.321 |  | 0.160 | 0.321 |
+|   of it, the partner T^w = Cᵀ B C's transform | 2 | 0.127 | 1 | 0.063 | 0.126 |
+|   of it, the fit's own scope (`upload`, `trsm`, `product`, `download`) | 2 | 0.194 | 1 | 0.098 | 0.195 |
+|   of the fit's own, the partner's half of its upload and trsm |  | 0.066 |  | 0.033 | 0.066 |
+| The three-centre derivative kernels | 4 | 0.198 | 2 | 0.105 | 0.204 |
+| rest: pass, no scope (κ, the densities' gemms) | 1 | 0.018 | 1 | 0.009 | 0.018 |
+| **The pass** | 1 | **0.840** | 1 | **0.424** | **0.844** |
 
-A shared pass could at most keep 0.397 s of the step: the kernels' generation after the step's first sub-pass, 0.201 s (their contraction with each further Γ counted as free), and the pieces whose input is the same for every adjoint: the partner's transform, 0.129 s, and the partner's half of the fit's upload and trsm, 0.067 s. Of the Γ build, the host Fock's F_A and F̄ (γ̄ and Γ̄'s) share their input too, but no scope splits them from the adjoint's own F + F_L: the whole host Fock after the first sub-pass, 0.333 s, would raise the bound to 0.730 s. The RDMs past γ̄ and Γ̄, the J/K, the store, the Coulomb vectors, Γ's gemms and the fit's product and download are each adjoint's own.
+A shared pass could at most keep 0.396 s of the step: the kernels' generation after the step's first sub-pass, 0.204 s (their contraction with each further Γ counted as free), and the pieces whose input is the same for every adjoint: the partner's transform, 0.126 s, and the partner's half of the fit's upload and trsm, 0.066 s. Of the Γ build, the Fock's F̄^A and F̄ (γ̄ and Γ̄'s, `fock › average fock`) share their input too: 0.000 s after the first sub-pass, which would raise the bound to 0.396 s. The RDMs past γ̄ and Γ̄, the J/K, the store, the Coulomb vectors, Γ's gemms and the fit's product and download are each adjoint's own.
 
 Acceptance (`ledger.py table`'s check):
 
@@ -150,29 +150,29 @@ The step: 337.598 s of the steps' runs over its two runs (219.675 s and 117.801 
 | (5) | one derivative pass for several adjoints | 26.647 | 7.9 % |
 | | **All five** | **100.441** | **29.8 %** |
 
-Group (5) opened: one derivative pass, `df_gradient › pass`, an adjoint a sub-pass (run 0 two, run 1 one), split into its Γ build, its fit and its three-centre derivative kernels (pass two's `launches`). Each row is its scopes' totals. The fit holds the `transform` that makes its partner T^w = Cᵀ B C, which only the fit reads. The "rest" row is the pass's time no scope covers: κ and the densities' gemms.
+Group (5) opened (rewritten by #5025, its Fock on gpu0): one derivative pass, `df_gradient › pass`, an adjoint a sub-pass (run 0 two, run 1 one), split into its Γ build, its fit and its three-centre derivative kernels (pass two's `launches`). Each row is its scopes' totals. The fit holds the `transform` that makes its partner T^w = Cᵀ B C, which only the fit reads. The "rest" row is the pass's time no scope covers: κ and the densities' gemms.
 
 | Row | Run 0 calls | Run 0 s | Run 1 calls | Run 1 s | After the step's first sub-pass s |
 |---|---|---|---|---|---|
-| The Γ build |  | 14.010 |  | 7.057 | 14.062 |
-|   of it, the adjoint's RDMs | 2 | 0.235 | 1 | 0.104 | 0.222 |
+| The Γ build |  | 6.192 |  | 3.212 | 6.308 |
+|   of it, the adjoint's RDMs | 2 | 0.235 | 1 | 0.104 | 0.221 |
 |   of it, its J/K: broadcast | 2 | 0.000 | 1 | 0.000 | 0.000 |
 |   of it, its J/K: contract | 2 | 0.089 | 1 | 0.045 | 0.089 |
 |   of it, its J/K: reduce | 2 | 0.000 | 1 | 0.000 | 0.000 |
-|   of it, the host Fock, F + F_L | 2 | 7.819 | 1 | 3.935 | 7.845 |
-|   of it, the store's assembly | 2 | 2.966 | 1 | 1.507 | 2.990 |
+|   of it, the Fock, F + F_L | 2 | 0.003 | 1 | 0.002 | 0.003 |
+|   of it, the store's assembly | 2 | 2.974 | 1 | 1.564 | 3.051 |
 |   of it, the Coulomb vectors | 2 | 0.106 | 1 | 0.053 | 0.106 |
-|   of it, pass two's rows of the store up | 52 | 2.662 | 26 | 1.346 | 2.677 |
-|   of it, pass two's Γ gemms | 52 | 0.132 | 26 | 0.066 | 0.133 |
-| The fit |  | 8.115 |  | 4.078 | 8.136 |
-|   of it, the partner T^w = Cᵀ B C's transform | 2 | 3.812 | 1 | 1.920 | 3.826 |
-|   of it, the fit's own scope (`upload`, `trsm`, `product`, `download`) | 2 | 4.303 | 1 | 2.158 | 4.310 |
-|   of the fit's own, the partner's half of its upload and trsm |  | 1.513 |  | 0.759 | 1.515 |
-| The three-centre derivative kernels | 52 | 2.458 | 26 | 1.232 | 2.461 |
-| rest: pass, no scope (κ, the densities' gemms) | 1 | 0.182 | 1 | 0.092 | 0.183 |
-| **The pass** | 1 | **24.765** | 1 | **12.458** | **24.841** |
+|   of it, pass two's rows of the store up | 52 | 2.653 | 26 | 1.377 | 2.704 |
+|   of it, pass two's Γ gemms | 52 | 0.132 | 26 | 0.067 | 0.133 |
+| The fit |  | 8.087 |  | 4.117 | 8.161 |
+|   of it, the partner T^w = Cᵀ B C's transform | 2 | 3.806 | 1 | 1.922 | 3.825 |
+|   of it, the fit's own scope (`upload`, `trsm`, `product`, `download`) | 2 | 4.282 | 1 | 2.195 | 4.336 |
+|   of the fit's own, the partner's half of its upload and trsm |  | 1.504 |  | 0.765 | 1.517 |
+| The three-centre derivative kernels | 52 | 2.571 | 26 | 1.342 | 2.627 |
+| rest: pass, no scope (κ, the densities' gemms) | 1 | 0.153 | 1 | 0.078 | 0.155 |
+| **The pass** | 1 | **17.004** | 1 | **8.749** | **17.251** |
 
-A shared pass could at most keep 7.802 s of the step: the kernels' generation after the step's first sub-pass, 2.461 s (their contraction with each further Γ counted as free), and the pieces whose input is the same for every adjoint: the partner's transform, 3.826 s, and the partner's half of the fit's upload and trsm, 1.515 s. Of the Γ build, the host Fock's F_A and F̄ (γ̄ and Γ̄'s) share their input too, but no scope splits them from the adjoint's own F + F_L: the whole host Fock after the first sub-pass, 7.845 s, would raise the bound to 15.646 s. The RDMs past γ̄ and Γ̄, the J/K, the store, the Coulomb vectors, Γ's gemms and the fit's product and download are each adjoint's own.
+A shared pass could at most keep 7.969 s of the step: the kernels' generation after the step's first sub-pass, 2.627 s (their contraction with each further Γ counted as free), and the pieces whose input is the same for every adjoint: the partner's transform, 3.825 s, and the partner's half of the fit's upload and trsm, 1.517 s. Of the Γ build, the Fock's F̄^A and F̄ (γ̄ and Γ̄'s, `fock › average fock`) share their input too: 0.001 s after the first sub-pass, which would raise the bound to 7.970 s. The RDMs past γ̄ and Γ̄, the J/K, the store, the Coulomb vectors, Γ's gemms and the fit's product and download are each adjoint's own.
 
 L-RSB's same checks, not gated:
 

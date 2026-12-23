@@ -464,7 +464,7 @@ def table(name: str, runs: list[Path], logs: list[Path]) -> tuple[list[str], dic
 # `fit` scope and the `transform` before it, which makes the store's partner
 # T^w = Cᵀ B C that only the fit reads (`EriManager::transform`'s trace
 # scope, added by #4981); the Γ build is every other scope: the adjoint's
-# RDMs, its J/K, the host Fock, the store's assembly, the Coulomb vectors,
+# RDMs, its J/K, the Fock, the store's assembly, the Coulomb vectors,
 # and pass two's `rows` (the store's rows up) and `gamma` (Γ's gemms).
 PASS = ("pass",)
 PASS_TWO = "pass two"
@@ -478,7 +478,7 @@ GAMMA_LABELS = {
     "broadcast": "its J/K: broadcast",
     "contract": "its J/K: contract",
     "reduce": "its J/K: reduce",
-    "host fock": "the host Fock, F + F_L",
+    "fock": "the Fock, F + F_L",
     "store assembly": "the store's assembly",
     "coulomb vectors": "the Coulomb vectors",
     "rows": "pass two's rows of the store up",
@@ -516,6 +516,11 @@ def pass_split(timing: dict) -> dict | None:
         "fit": fit,
         "partner": (fit_kids.get("upload", 0.0) + fit_kids.get("trsm", 0.0)) / 2,
         "kernels": (kernels["count"], kernels["total"] * NS) if kernels else (0, 0.0),
+        "average": sum(
+            c["total"] * NS
+            for c in kids.get("fock", {}).get("scopes", [])
+            if c["name"] == "average fock"
+        ),
     }
     named = sum(s for _, _, s in gamma + fit) + out["kernels"][1]
     out["rest"] = out["total"] - named
@@ -591,17 +596,17 @@ def pass_table(timings: list[dict]) -> tuple[list[str], dict]:
     transform = piece("fit", "transform")
     partner = after(a["partner"], b["partner"])
     keep = kernels + transform + partner
-    fock = piece("gamma", "host fock")
+    average = after(a["average"], b["average"])
     lines.append(
         f"A shared pass could at most keep {keep:.3f} s of the step: the "
         f"kernels' generation after the step's first sub-pass, {kernels:.3f} s "
         "(their contraction with each further Γ counted as free), and the "
         "pieces whose input is the same for every adjoint: the partner's "
         f"transform, {transform:.3f} s, and the partner's half of the fit's "
-        f"upload and trsm, {partner:.3f} s. Of the Γ build, the host Fock's "
-        "F_A and F̄ (γ̄ and Γ̄'s) share their input too, but no scope splits them "
-        "from the adjoint's own F + F_L: the whole host Fock after the first "
-        f"sub-pass, {fock:.3f} s, would raise the bound to {keep + fock:.3f} s. "
+        f"upload and trsm, {partner:.3f} s. Of the Γ build, the Fock's "
+        "F̄^A and F̄ (γ̄ and Γ̄'s, `fock › average fock`) share their input too: "
+        f"{average:.3f} s after the first sub-pass, which would raise the bound "
+        f"to {keep + average:.3f} s. "
         "The RDMs past γ̄ and Γ̄, the J/K, the store, the Coulomb vectors, "
         "Γ's gemms and the fit's product and download are each adjoint's own."
     )
