@@ -34,8 +34,9 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The tests read only committed files, this crate's `reference/data/` and
-mp2's; they need no Python. `reference/data/README.md` has the goldens'
+The suite is about 8 minutes on 4 cores, butane at zero thresholds most of it.
+It reads only committed files, this crate's `reference/data/` and
+mp2's; it needs no Python. `reference/data/README.md` has the goldens'
 layout, how each integral class was checked to be fitted, and the commands
 that regenerate or check them.
 
@@ -58,7 +59,7 @@ own file, its test, its `notes/<module>.md` and its row here.
 | `r2_ladder` | the particle–particle ladder | `tests/r2_ladder.rs`, against the oracle's `ladder_term` (#5739) |
 | `r2_ring` | the two ring terms | `tests/r2_ring.rs`, against the oracle's `ring_term` (#5740) |
 | `r1` | the singles residual | `tests/r1.rs`, against the oracle's `singles_residual` (#5741) |
-| `energy` | #5742 | |
+| `energy` | the pipeline end to end: the amplitude iterations and the energy's parts | `tests/energy.rs`: zero thresholds equal canonical DF-CCSD, octane's recovery at the defaults, the separated dimer's gap (#5742) |
 
 ## The thresholds
 
@@ -92,6 +93,10 @@ cloud box):
 | `h2o_dimer_60` | 8 / 38 | −0.4225146687 |
 | `butane` | 13 / 89 | −0.6508819405 |
 | `octane` | 25 / 169 | −1.2748739407 |
+
+At the default thresholds octane recovers 99.85% of its canonical energy
+(`notes/energy.md`). `tests/energy.rs`' band for it,
+99.7% to 100.1%, is an estimate: paper II reports 99.91% on average.
 
 ## Conventions
 
