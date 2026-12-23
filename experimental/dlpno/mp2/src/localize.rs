@@ -7,14 +7,16 @@
 //! Boys functional `Σ_i |⟨i|r − O|i⟩|²` by Jacobi sweeps of 2×2 rotations,
 //! each at its closed-form angle, until a sweep's largest angle is below
 //! [`Options::tolerance`]. The start is the canonical orbitals
-//! ([`Start::Canonical`]) or a seeded random orthogonal mix of them
-//! ([`Start::Random`]). The frozen core is not passed, so it is never mixed
-//! in.
+//! ([`Start::Canonical`]), a seeded random orthogonal mix of them
+//! ([`Start::Random`]) or a caller's ([`Start::Given`]). The frozen core is
+//! not passed, so it is never mixed in.
 //!
 //! The result ([`Localized`]) is the orthogonal `U`, the LMOs `C_loc =
 //! C_occ U`, each LMO's centroid `R_i = ⟨i|r|i⟩` (absolute, bohr) and the
-//! Fock matrix in the LMOs, `F_ij = (Uᵀ ε U)_ij`. `notes/localize.md` is the
-//! account: the angle, the stopping rule and the stationarity bar it buys.
+//! Fock matrix in the LMOs, `F_ij = (Uᵀ ε U)_ij`. [`localize_from_fock`]
+//! takes the AO Fock matrix in place of the energies, `F_ij = (C_locᵀ F_ao
+//! C_loc)_ij`, so the orbitals need not be canonical (#5750).
+//! `notes/localize.md` is the account: the angle, the stopping rule and the stationarity bar it buys.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -56,31 +58,37 @@ pub fn dipole_integrals(basis: &BasisSet, origin: [f64; 3]) -> Vec<f64> {
 }
 
 /// Where the Jacobi sweeps start.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Start {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Start<'a> {
     /// The canonical orbitals as given.
     #[default]
     Canonical,
     /// A random orthogonal mix of them, from this seed: the Löwdin
     /// orthonormalization of a matrix of uniform draws in `[-1, 1)`.
     Random(u64),
+    /// The caller's orthogonal `U`, `n × n`, column-major: LMO i starts as
+    /// its column i in the orbitals as given. Started at a nearby
+    /// geometry's LMOs, the sweeps take small rotations, so the result keeps
+    /// their maximum, order and signs.
+    Given(&'a [f64]),
 }
 
 /// The solver's settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Options {
+pub struct Options<'a> {
     /// Stop after the first sweep whose largest rotation angle, in radians,
-    /// is below this.
+    /// is below this. 1e-12 is reached (`notes/localize.md`, "A tighter
+    /// tolerance").
     pub tolerance: f64,
     /// Fail after this many sweeps.
     pub max_sweeps: usize,
     /// The start.
-    pub start: Start,
+    pub start: Start<'a>,
 }
 
-impl Default for Options {
+impl Default for Options<'_> {
     /// A tolerance of 1e-10 rad, 1000 sweeps, the canonical start.
-    fn default() -> Options {
+    fn default() -> Self {
         Options {
             tolerance: 1e-10,
             max_sweeps: 1000,
@@ -101,7 +109,8 @@ pub struct Localized {
     pub coefficients: Vec<f64>,
     /// Each LMO's centroid `⟨i|r|i⟩`, bohr, absolute (the origin added back).
     pub centroids: Vec<[f64; 3]>,
-    /// `F = Uᵀ diag(ε) U`, `n × n`, hartree.
+    /// `F = Uᵀ diag(ε) U` ([`localize`]) or `C_locᵀ F_ao C_loc`
+    /// ([`localize_from_fock`]), `n × n`, hartree.
     pub fock: Vec<f64>,
     /// The dipole integrals' origin, bohr.
     pub origin: [f64; 3],
@@ -131,6 +140,7 @@ impl Localized {
 /// `options.max_sweeps`, or a random start's draw is singular.
 #[debug_requires(eq!(c_occ.len(), nao * energies.len()), "c_occ is nao × n")]
 #[debug_requires(eq!(dipoles.len(), 3 * nao * nao), "dipoles are three nao × nao")]
+#[debug_requires(is_orthogonal(options.start, energies.len()), "a given start is orthogonal, n × n")]
 pub fn localize(
     dipoles: &[f64],
     nao: usize,
@@ -140,9 +150,60 @@ pub fn localize(
     options: &Options,
 ) -> Result<Localized> {
     let n = energies.len();
+    maximize(dipoles, nao, c_occ, n, origin, options, |u, _| {
+        let mut eps_u = u.to_vec();
+        for col in eps_u.chunks_exact_mut(n) {
+            col.iter_mut().zip(energies).for_each(|(x, e)| *x *= e);
+        }
+        symmetrized(&matmul(u, (n, n), true, &eps_u, (n, n), false), n)
+    })
+}
+
+/// [`localize`] of any orbitals `c_occ` (`nao × n`, column-major), with the
+/// LMO Fock matrix from the symmetric AO one `f_ao` (`nao × nao`): the map
+/// `(C_occ, dipoles, F_ao) → (C_loc, F_ij)`, each a free argument. `c_occ`
+/// need not diagonalize `f_ao`, nor be orthonormal: the functional is
+/// maximized over `C_loc = C_occ U`, U orthogonal, as written.
+///
+/// # Errors
+///
+/// As [`localize`].
+#[debug_requires(eq!(c_occ.len() % nao.max(1), 0), "c_occ is nao × n")]
+#[debug_requires(eq!(dipoles.len(), 3 * nao * nao), "dipoles are three nao × nao")]
+#[debug_requires(eq!(f_ao.len(), nao * nao), "f_ao is nao × nao")]
+#[debug_requires(
+    is_orthogonal(options.start, c_occ.len() / nao.max(1)),
+    "a given start is orthogonal, n × n"
+)]
+pub fn localize_from_fock(
+    dipoles: &[f64],
+    nao: usize,
+    c_occ: &[f64],
+    f_ao: &[f64],
+    origin: [f64; 3],
+    options: &Options,
+) -> Result<Localized> {
+    let n = c_occ.len() / nao.max(1);
+    maximize(dipoles, nao, c_occ, n, origin, options, |_, c_loc| {
+        sandwich(f_ao, nao, c_loc, n)
+    })
+}
+
+/// The sweeps over the `n` orbitals `c_occ`, and the LMO Fock matrix from
+/// `fock(U, C_loc)`.
+fn maximize(
+    dipoles: &[f64],
+    nao: usize,
+    c_occ: &[f64],
+    n: usize,
+    origin: [f64; 3],
+    options: &Options,
+    fock: impl FnOnce(&[f64], &[f64]) -> Vec<f64>,
+) -> Result<Localized> {
     let mut u = match options.start {
         Start::Canonical => identity(n),
         Start::Random(seed) => random_orthogonal(n, seed)?,
+        Start::Given(u) => u.to_vec(),
     };
     let start = matmul(c_occ, (nao, n), false, &u, (n, n), false);
     let mut d: Vec<Vec<f64>> = (0..3)
@@ -192,11 +253,7 @@ pub fn localize(
             })
         })
         .collect();
-    let mut eps_u = u.clone();
-    for col in eps_u.chunks_exact_mut(n) {
-        col.iter_mut().zip(energies).for_each(|(x, e)| *x *= e);
-    }
-    let fock = symmetrized(&matmul(&u, (n, n), true, &eps_u, (n, n), false), n);
+    let fock = fock(&u, &coefficients);
     Ok(Localized {
         n,
         unitary: u,
@@ -206,6 +263,17 @@ pub fn localize(
         origin,
         sweeps,
     })
+}
+
+/// A [`Start::Given`] is `n × n` and orthogonal to 1e-10; the other starts
+/// are by construction.
+fn is_orthogonal(start: Start, n: usize) -> bool {
+    let Start::Given(u) = start else { return true };
+    u.len() == n * n
+        && matmul(u, (n, n), true, u, (n, n), false)
+            .iter()
+            .zip(&identity(n))
+            .all(|(a, b)| (a - b).abs() <= 1e-10)
 }
 
 /// The `n × n` identity, column-major.

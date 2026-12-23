@@ -35,13 +35,17 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::lower_index;
 
 /// The eigenvalues, ascending, and eigenvectors (column `j` for value `j`,
-/// column-major `n × n`) of the symmetric column-major `a`.
+/// column-major `n × n`) of the symmetric column-major `a`; both empty for
+/// `n` = 0, which faer does not take.
 ///
 /// # Errors
 ///
 /// [`Error::numerical`] if faer's decomposition does not converge.
 #[debug_requires(eq!(a.len(), n * n), "a is n × n")]
 pub fn eigh(a: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>)> {
+    if n == 0 {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let view = MatRef::from_column_major_slice(a, n, n);
     let decomposition = view
         .self_adjoint_eigen(Side::Lower)

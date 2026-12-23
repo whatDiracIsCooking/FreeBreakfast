@@ -41,6 +41,19 @@ the PAO energies ε (the domain's, so the PAO Fock is `diag(ε)`); `F_ii`,
   returning the PNOs, `dᵀ K d` (the residual's input), `ε_ij[PAO]` and
   `ΔE_PNO(ij)`. This is what `energy` (#5534) calls per pair.
 
+## At a given count (#5750)
+
+`Pnos::at_count(density, ε, count)` and `pair_at_count(k, ε, F_ii, F_jj,
+diagonal, count)` keep the natural orbitals of the `count` largest
+occupations, whatever their values: the map a gradient differentiates,
+with the discrete choice frozen. Eigenvalues ascend, so a cutoff keeps a
+suffix of them and is itself a count; `Pnos::new` and `pair` are that count
+handed to the same body, and the two agree to the bit (`tests/pno.rs`, 200
+seeded pairs at four cutoffs, one of them above every occupation). A count
+that splits a degenerate pair of occupations is taken as given: which of
+the two is kept is then the eigensolver's choice, and the caller's to
+avoid.
+
 ## Decisions
 
 - **A zero cutoff keeps every natural orbital**, a rounding-negative

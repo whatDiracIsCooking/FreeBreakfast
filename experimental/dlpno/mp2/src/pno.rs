@@ -16,11 +16,13 @@
 //!   carry energies of their own;
 //! - [`Pnos::correction`]: `ΔE_PNO(ij) = ε_ij[PAO] − ε_ij[PNO]`.
 //!
-//! [`pair`] runs them in order for one pair. `notes/pno.md` is the account.
+//! [`pair`] runs them in order for one pair. [`Pnos::at_count`] and
+//! [`pair_at_count`] keep a given number of PNOs instead of cutting at
+//! `t_cut_pno` (#5750). `notes/pno.md` is the account.
 
 use contracts::debug_requires;
-use fb_core::eq;
 use fb_core::error_handling::Result;
+use fb_core::{eq, le};
 
 use crate::linalg::{eigh, matmul};
 
@@ -98,11 +100,12 @@ pub struct Pnos {
     /// The PNOs' energies, ascending, hartree: column a of `transform` has
     /// energy a.
     pub energies: Vec<f64>,
-    /// The occupations kept, descending: every one at least the cutoff.
+    /// The occupations kept, descending: every one at least the cutoff
+    /// ([`Pnos::new`]), or the `count` largest ([`Pnos::at_count`]).
     /// Recanonicalization mixes the kept natural orbitals, so these name
     /// the space, not a column of `transform`.
     pub occupations: Vec<f64>,
-    /// The occupations dropped, descending: every one below the cutoff.
+    /// The occupations dropped, descending: the rest.
     pub dropped: Vec<f64>,
 }
 
@@ -118,21 +121,40 @@ impl Pnos {
     /// eigendecomposition does not converge.
     #[debug_requires(eq!(density.len(), paos.len() * paos.len()), "density is n × n")]
     pub fn new(density: &[f64], paos: &[f64], t_cut_pno: f64) -> Result<Pnos> {
+        Pnos::keeping(density, paos, |occupations| {
+            occupations
+                .iter()
+                .filter(|&&n| t_cut_pno <= 0.0 || n >= t_cut_pno)
+                .count()
+        })
+    }
+
+    /// [`Pnos::new`] with the number of PNOs given in place of the cutoff:
+    /// the natural orbitals of the `count` largest occupations, whatever
+    /// their values.
+    ///
+    /// # Errors
+    ///
+    /// As [`Pnos::new`].
+    #[debug_requires(eq!(density.len(), paos.len() * paos.len()), "density is n × n")]
+    #[debug_requires(le!(count, paos.len()), "count is within the PAOs")]
+    pub fn at_count(density: &[f64], paos: &[f64], count: usize) -> Result<Pnos> {
+        Pnos::keeping(density, paos, |_| count)
+    }
+
+    /// The PNOs of the largest occupations, as many as `count` says of all
+    /// `n`, ascending.
+    fn keeping(density: &[f64], paos: &[f64], count: impl FnOnce(&[f64]) -> usize) -> Result<Pnos> {
         let n = paos.len();
         let (values, vectors) = eigh(density, n)?;
-        let mut occupations = Vec::new();
-        let mut dropped = Vec::new();
-        let mut natural = Vec::with_capacity(n * n);
+        let kept = count(&values);
         // Descending: eigh's values ascend.
-        for j in (0..n).rev() {
-            if t_cut_pno <= 0.0 || values[j] >= t_cut_pno {
-                occupations.push(values[j]);
-                natural.extend_from_slice(&vectors[j * n..(j + 1) * n]);
-            } else {
-                dropped.push(values[j]);
-            }
+        let mut occupations: Vec<f64> = values.iter().rev().copied().collect();
+        let dropped = occupations.split_off(kept);
+        let mut natural = Vec::with_capacity(n * kept);
+        for j in (n - kept..n).rev() {
+            natural.extend_from_slice(&vectors[j * n..(j + 1) * n]);
         }
-        let kept = occupations.len();
         // Recanonicalize: the PNO Fock Uᵀ diag(ε) U = W e Wᵀ, d = U W.
         let mut scaled = natural.clone();
         for column in scaled.chunks_exact_mut(n.max(1)) {
@@ -233,10 +255,45 @@ pub fn pair(
     diagonal: bool,
     t_cut_pno: f64,
 ) -> Result<Pair> {
+    pair_with(k, paos, f_ii, f_jj, diagonal, |density| {
+        Pnos::new(density, paos, t_cut_pno)
+    })
+}
+
+/// [`pair`] with the number of PNOs given in place of the cutoff
+/// ([`Pnos::at_count`]).
+///
+/// # Errors
+///
+/// As [`pair`].
+#[debug_requires(eq!(k.len(), paos.len() * paos.len()), "k is n × n")]
+#[debug_requires(le!(count, paos.len()), "count is within the PAOs")]
+pub fn pair_at_count(
+    k: &[f64],
+    paos: &[f64],
+    f_ii: f64,
+    f_jj: f64,
+    diagonal: bool,
+    count: usize,
+) -> Result<Pair> {
+    pair_with(k, paos, f_ii, f_jj, diagonal, |density| {
+        Pnos::at_count(density, paos, count)
+    })
+}
+
+/// [`pair`], its PNOs chosen by `pnos` from the pair density.
+fn pair_with(
+    k: &[f64],
+    paos: &[f64],
+    f_ii: f64,
+    f_jj: f64,
+    diagonal: bool,
+    pnos: impl FnOnce(&[f64]) -> Result<Pnos>,
+) -> Result<Pair> {
     let n = paos.len();
     let t = amplitudes(k, paos, f_ii, f_jj);
     let energy_pao = pair_energy(k, &t, n, diagonal);
-    let pnos = Pnos::new(&pair_density(&t, n, diagonal), paos, t_cut_pno)?;
+    let pnos = pnos(&pair_density(&t, n, diagonal))?;
     let exchange = pnos.exchange(k);
     let correction = pnos.correction(k, energy_pao, f_ii, f_jj, diagonal);
     Ok(Pair {

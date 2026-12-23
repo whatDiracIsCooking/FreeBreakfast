@@ -6,6 +6,8 @@
 //! normalized to `S̃_μ̃μ̃ = 1`. PAO μ̃ sits on its AO's atom ([`ao_atoms`]).
 //! It also holds the PAO overlap `S̃ = P̃ᵀ S P̃` and Fock `F̃ = P̃ᵀ F P̃`, with
 //! the AO Fock `F = S C ε Cᵀ S` rebuilt from the canonical orbitals.
+//! [`Paos::from_fock`] takes the AO Fock itself, and so any occupied
+//! orbitals (#5750).
 //!
 //! [`Paos::domain`] takes a list of atoms, hence of PAOs: the domain block
 //! of `S̃` is diagonalized, its eigenvectors below `s_cut` relative to the
@@ -13,13 +15,14 @@
 //! the Fock block diagonalized in that basis. The result is the
 //! transformation from the domain's redundant PAOs to its quasi-canonical
 //! non-redundant PAOs and their energies ([`Domain`]); each domain has
-//! energies of its own. `notes/pao.md` is
-//! the account.
+//! energies of its own. [`Paos::domain_at_rank`] keeps a given number of
+//! overlap eigenvectors instead of cutting at `s_cut` (#5750).
+//! `notes/pao.md` is the account.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
+use fb_core::{eq, le};
 
 use crate::linalg::{eigh, inverse_sqrt, matmul};
 
@@ -104,7 +107,47 @@ impl Paos {
     ) -> Result<Paos> {
         let n = atoms.len();
         let nmo = mo_energy.len();
-        let c_occ = &c[..n * n_occupied];
+        Paos::projected(s, &c[..n * n_occupied], atoms, |_, s_p| {
+            // F̃ = P̃ᵀ S C ε Cᵀ S P̃ = Mᵀ ε M with M = Cᵀ S P̃.
+            let m = matmul(c, (n, nmo), true, s_p, (n, n), false);
+            let mut eps_m = m.clone();
+            for col in eps_m.chunks_exact_mut(nmo) {
+                col.iter_mut().zip(mo_energy).for_each(|(x, e)| *x *= e);
+            }
+            matmul(&m, (nmo, n), true, &eps_m, (nmo, n), false)
+        })
+    }
+
+    /// The PAOs of the occupied orbitals `c_occ` (`nao × n_occupied`, core
+    /// included) with AO overlap `s` and AO Fock matrix `f_ao` (each `nao ×
+    /// nao` and symmetric): the map `(C_occ, S, F_ao) → (P̃, S̃, F̃)`, each a
+    /// free argument. `c_occ` need not diagonalize `f_ao`, nor be
+    /// orthonormal in `s`: `P̃` is `1 − C_occ C_occᵀ S`, normalized, as
+    /// written. `atoms` is as [`Paos::new`]'s.
+    ///
+    /// # Errors
+    ///
+    /// As [`Paos::new`].
+    #[debug_requires(eq!(s.len(), atoms.len() * atoms.len()), "s is nao × nao")]
+    #[debug_requires(eq!(f_ao.len(), atoms.len() * atoms.len()), "f_ao is nao × nao")]
+    #[debug_requires(eq!(c_occ.len() % atoms.len().max(1), 0), "c_occ is nao × n_occupied")]
+    pub fn from_fock(s: &[f64], c_occ: &[f64], f_ao: &[f64], atoms: Vec<usize>) -> Result<Paos> {
+        let n = atoms.len();
+        Paos::projected(s, c_occ, atoms, |p, _| {
+            let f_p = matmul(f_ao, (n, n), false, p, (n, n), false);
+            matmul(p, (n, n), true, &f_p, (n, n), false)
+        })
+    }
+
+    /// The PAOs of `c_occ`, their Fock `F̃` from `fock(P̃, S P̃)`.
+    fn projected(
+        s: &[f64],
+        c_occ: &[f64],
+        atoms: Vec<usize>,
+        fock: impl FnOnce(&[f64], &[f64]) -> Vec<f64>,
+    ) -> Result<Paos> {
+        let n = atoms.len();
+        let n_occupied = c_occ.len() / n.max(1);
         // P̃ = 1 − C_occ (S C_occ)ᵀ, S symmetric.
         let s_c_occ = matmul(s, (n, n), false, c_occ, (n, n_occupied), false);
         let mut p = matmul(
@@ -137,13 +180,7 @@ impl Paos {
         }
         let s_p = matmul(s, (n, n), false, &p, (n, n), false);
         let overlap = matmul(&p, (n, n), true, &s_p, (n, n), false);
-        // F̃ = P̃ᵀ S C ε Cᵀ S P̃ = Mᵀ ε M with M = Cᵀ S P̃.
-        let m = matmul(c, (n, nmo), true, &s_p, (n, n), false);
-        let mut eps_m = m.clone();
-        for col in eps_m.chunks_exact_mut(nmo) {
-            col.iter_mut().zip(mo_energy).for_each(|(x, e)| *x *= e);
-        }
-        let fock = matmul(&m, (nmo, n), true, &eps_m, (nmo, n), false);
+        let fock = fock(&p, &s_p);
         Ok(Paos {
             nao: n,
             coefficients: p,
@@ -170,21 +207,53 @@ impl Paos {
     ///
     /// [`Error::numerical`] if an eigendecomposition does not converge.
     pub fn domain(&self, atoms: &[usize], s_cut: f64) -> Result<Domain> {
+        self.domain_keeping(atoms, |values| {
+            let largest = values.last().copied().unwrap_or(0.0);
+            values
+                .iter()
+                .filter(|&&lambda| lambda >= s_cut * largest && lambda > 0.0)
+                .count()
+        })
+    }
+
+    /// [`Paos::domain`] with the number of non-redundant PAOs given in
+    /// place of the cutoff: the overlap eigenvectors of the `rank` largest
+    /// eigenvalues, whatever their values.
+    ///
+    /// # Errors
+    ///
+    /// As [`Paos::domain`], and if one of the `rank` largest eigenvalues is
+    /// not positive.
+    #[debug_requires(le!(rank, self.on_atoms(atoms).len()), "rank is within the domain's PAOs")]
+    pub fn domain_at_rank(&self, atoms: &[usize], rank: usize) -> Result<Domain> {
+        self.domain_keeping(atoms, |_| rank)
+    }
+
+    /// The domain of the overlap eigenvectors of the largest eigenvalues,
+    /// as many as `rank` says of all of them, ascending.
+    fn domain_keeping(
+        &self,
+        atoms: &[usize],
+        rank: impl FnOnce(&[f64]) -> usize,
+    ) -> Result<Domain> {
         let paos = self.on_atoms(atoms);
         let d = paos.len();
         let overlap = self.block(&self.overlap, &paos);
         let fock = self.block(&self.fock, &paos);
         let (values, vectors) = eigh(&overlap, d)?;
-        let largest = values.last().copied().unwrap_or(0.0);
+        let kept = rank(&values);
         // X = U_kept λ^{-1/2}: an orthonormal basis of the span.
-        let mut x = Vec::with_capacity(d * d);
-        for (j, &lambda) in values.iter().enumerate() {
-            if lambda >= s_cut * largest && lambda > 0.0 {
-                let factor = lambda.sqrt().recip();
-                x.extend(vectors[j * d..(j + 1) * d].iter().map(|v| v * factor));
+        let mut x = Vec::with_capacity(d * kept);
+        for (j, &lambda) in values.iter().enumerate().skip(d - kept) {
+            if lambda <= 0.0 {
+                return Err(Error::numerical(format!(
+                    "a domain of {d} PAOs has no rank {kept}: its overlap eigenvalue {j}, \
+                     {lambda:e}, is not positive"
+                )));
             }
+            let factor = lambda.sqrt().recip();
+            x.extend(vectors[j * d..(j + 1) * d].iter().map(|v| v * factor));
         }
-        let kept = x.len() / d.max(1);
         // One Löwdin step, X ← X G^{-1/2} with G = Xᵀ S̃_D X: an eigenvector's
         // own error is amplified by λ^{-1/2}, so a kept direction near
         // `s_cut` leaves G − 1 near 1e-10; one step takes it back towards

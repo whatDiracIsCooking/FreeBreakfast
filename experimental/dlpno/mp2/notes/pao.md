@@ -21,6 +21,15 @@ overlap, canonical orbitals and energies and the atom of each AO
 A PAO with no norm left (its AO inside the occupied space) is an error;
 cc-pVDZ has none.
 
+`Paos::from_fock(s, c_occ, f_ao, atoms)` (#5750) is the same map with the AO
+Fock given, `F̃ = P̃ᵀ F_ao P̃`, for occupied orbitals that need not
+diagonalize it nor be orthonormal: the formula for `P̃` is taken as
+written. `P̃` and `S̃` come from one body and agree with `Paos::new`'s to the
+bit; with `F_ao = S C ε Cᵀ S` the two `F̃` agree for any C, by algebra, and
+`tests/pao.rs` holds them to 1e-12 of the largest element (1.8e-15,
+3.2e-15 and 4.7e-14 on `h2o`, `h2o_dimer` and `butane`; 1.5e-15 at worst
+over 100 seeded C, ε and S).
+
 ## Inside a domain
 
 `Paos::domain(atoms, s_cut)` takes any list of atoms (order and repeats do
@@ -43,6 +52,18 @@ diag(ε)`: the domain's quasi-canonical non-redundant PAOs and their own
 energies. In the full domain the null space of `S̃` is exactly the
 occupied space (`n_occ` eigenvalues zero to rounding), so the count is
 the canonical virtuals' and the energies are the canonical virtual ε.
+
+## At a given rank (#5750)
+
+`Paos::domain_at_rank(atoms, rank)` keeps the `rank` largest overlap
+eigenvalues' directions in step 2, whatever their size, and is otherwise
+the same body: `domain` hands it the number of eigenvalues at or above the
+cutoff. At that rank the two agree to the bit (`tests/pao.rs`, on the
+goldens' domains and on 100 seeded overlaps whose spectra span twelve
+decades, truncated and not). A rank that reaches an eigenvalue that is not
+positive is an `Error::numerical`: it has no `λ^{-1/2}`. An empty domain,
+or a rank of zero, has no PAOs; `linalg::eigh` returns nothing for n = 0,
+where faer underflows, a panic under overflow checks.
 
 ## Orthonormality near the cutoff
 
