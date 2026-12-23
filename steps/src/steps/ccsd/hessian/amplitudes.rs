@@ -1,23 +1,25 @@
 //! The DF-CCSD Hessian's amplitudes' step (`docs/ccsd_hessian.md`,
-//! "Steps", "The first-order quantities"): `ccsd_hessian_amplitudes`, the
-//! loop over batches of atoms from the first-order blocks to t^x. This
+//! "Steps", "The first-order quantities", "The Hessian"):
+//! `ccsd_hessian_amplitudes`, the loop over batches of atoms from the
+//! first-order blocks to t^x, each coordinate's first-order densities and
+//! its row of the amplitudes' part. This
 //! module is private, so rustdoc publishes no page for this header; the
 //! spec is on [`CcsdHessianAmplitudesStep`]'s page.
 //!
 //! It requests `hessian_response`'s whole stacks at the CPHF's ceiling of
-//! 1e-10 ([`REQUEST`]) and demands the derivative transform's least of
-//! the `eri` step. No config plans it yet: `[ccsd]` with `[hessian]` is
-//! refused until its sum lands.
+//! 1e-10 ([`REQUEST`]) and demands the least of the `eri` step its
+//! calls take: the derivative transforms, the fit and pass two. No config
+//! plans it yet: `[ccsd]` with `[hessian]` is refused until its sum lands.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), off by default:
 //! `ccsd_hessian_amplitudes.json`, the solves' `iterations` and worst
-//! `update` and the batch's `atoms`. t^x is in no file, so a load is
-//! refused at setup until the step's rows are formed
-//! ([`CcsdHessianAmplitudesTable`]).
+//! `update` and the batch's `atoms`. t^x, the part and the stacks are in
+//! no file, so a load is refused at setup ([`CcsdHessianAmplitudesTable`]).
 
-use fb_cc::eom::solve::{Phases, Work};
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
+use fb_cc::ccsd::hessian::store;
+use fb_cc::eom::solve::Work;
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use serde::Deserialize;
@@ -25,22 +27,27 @@ use serde_json::{Value, json};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, read_back};
+use crate::steps::Entry;
 use crate::steps::ccsd::CcsdStep;
-use crate::steps::ccsd::cut::{Cut, cut_of};
+use crate::steps::ccsd::cut::Cut;
+use crate::steps::ccsd::gradient::{CcsdDensityStep, CcsdLambdaStep, CcsdResponseStep};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::ResponseRequest;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::mo_store::MoStoreStep;
+use crate::steps::mp2::gradient::fit_least;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod body;
+mod budget;
 mod cut;
+mod host;
 pub(crate) mod options;
+mod rows;
 
-use cut::{layout, sizing};
+use cut::Sizing;
 use options::CcsdHessianAmplitudesTable;
 
 /// The step's record.
@@ -60,7 +67,8 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 
 /// The `ccsd_hessian_amplitudes` step: all-GPU under the manager's lock,
 /// reading the manager, the SCF, its core Hamiltonian, the MO store, the
-/// amplitudes, `hessian_shell`'s M¹ and `hessian_response`'s U and whole
+/// amplitudes, Λ, `ccsd_density`'s frozen-active block x, `ccsd_response`'s
+/// z and Γ3_rel, `hessian_shell`'s M¹ and `hessian_response`'s U and whole
 /// stacks.
 ///
 /// With x a nuclear coordinate `3 A + k`, U^x the orbitals' first-order
@@ -74,51 +82,84 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 /// h^x = h^[x] + U^xᵀ h + h U^x        h^[x] = Cᵀ (T^x + V^x) C
 /// ξ^x                                 Ω's tangent in (h^x, B^x) at t
 /// A t^x = −ξ^x                        A EOM's right sigma at t
+/// β^x = r^x + U^xᵀ B + B U^x          r^x = L⁻¹ (T^[x] − M^x c), every MO pair
+/// D^(x), Γ3^(x), Γ3_rel[β^x]          the densities' tangent along t^x, at β^x
 /// ```
 ///
-/// (`docs/ccsd_hessian.md`, "Conventions", "The first-order
-/// quantities"), B^x packed in the MO store's `[oo, vo, vv]` layouts.
+/// and from them row x of `Kᵃ` and the stacks Y^(x) and K^x
+/// (`docs/ccsd_hessian.md`, "Conventions", "The first-order quantities",
+/// "The Hessian"), B^x and β^x packed in the MO store's `[oo, vo, vv]`
+/// layouts.
 /// One sigma over every GPU ([`Sigma`](fb_cc::eom::solve::Sigma)) is started once at the converged
 /// amplitudes and serves every coordinate's ξ^x ([`Sigma::xi`](fb_cc::eom::solve::Sigma::xi)) and its
 /// solve ([`fb_cc::ccsd::hessian::amplitudes::solve`]), a column at a time to
 /// `[ccsd_hessian_amplitudes] tolerance`.
 ///
-/// **A batch of atoms at a time**, s of them, `3 s` coordinates: the
-/// widest whose first-order blocks on gpu0, `3 s n_aux n_mo²` doubles,
-/// leave the solve its least within `[ccsd] mem_per_gpu`, the sigma's
-/// phases cut from the rest. For each batch:
+/// One start of the densities over every GPU
+/// ([`fb_cc::ccsd::hessian::store::start`]) at t and λ serves every
+/// coordinate's ([`fb_cc::ccsd::hessian::store::coordinate`]).
+///
+/// **A batch of atoms at a time**, s of them, `3 s` coordinates. `[ccsd]
+/// mem_per_gpu` is cut in turn: the sigma and the solve their least; the
+/// widest batch whose first-order blocks on gpu0, `3 s n_aux n_mo²`
+/// doubles, leave the densities their least; the densities' widest phases
+/// within the rest; and what those leave, the sigma's. For each batch:
 ///
 /// 1. `B^[x]`, [`EriManager::transform_derivative`] over the batch's
 ///    atoms at C on both sides, carried to the host, and T^x + V^x on the
 ///    host pool;
 /// 2. for each coordinate, U^x from the stacks, h^x and the rotation of
 ///    B, a row Q of the store at a time, on the host;
-/// 3. ξ^x on every GPU, down, and t^x's solve, kept on the host.
+/// 3. ξ^x on every GPU, down, and t^x's solve, kept on the host;
+/// 4. `r^x` by [`EriManager::transform_derivative_response`] into the same
+///    slab and host buffer, `B^[x]` dead once the batch's ξ^x are formed;
+/// 5. for each coordinate, β^x on the host, its densities at t^x and
+///    `X = β^x`, and its row and stacks on the host, the fit of the two
+///    stores `−½ S^(x)` and `−¼ Γ3_rel[β^x]` against B, the sum of their
+///    weights Ω^(x), and pass two over the first alone.
 ///
-/// Nothing of `3 n_atom × n_aux n_mo²` is held (`docs/ccsd_hessian.md`,
-/// "What it holds").
+/// The part is `Kᵃ + Kᵃᵀ`, formed after the last batch. Nothing of `3
+/// n_atom × n_aux n_mo²` is held (`docs/ccsd_hessian.md`, "What it
+/// holds").
 #[derive(Clone, Copy)]
 pub struct CcsdHessianAmplitudesStep;
 
-/// t^x of every coordinate on the host, and the loop's working slabs.
+/// t^x of every coordinate, the part and the stacks on the host, and the
+/// loop's working slabs.
 pub struct CcsdHessianAmplitudesOutput {
     /// t^x, a column a coordinate.
     t_x: HeapBuf<f64>,
     /// ξ^x of a coordinate.
     xi: HeapBuf<f64>,
-    /// A batch's `B^[x]`, `3 s n_aux n_mo²`, the transform's layout.
+    /// A batch's `B^[x]`, then its `r^x`, `3 s n_aux n_mo²`, the
+    /// transform's layout.
     fixed: HeapBuf<f64>,
-    /// A coordinate's B^x in the store's three layouts.
+    /// A coordinate's B^x, then its β^x, in the store's three layouts.
     first: [HeapBuf<f64>; 3],
     /// A batch's T^x, then `T^x + V^x`; and its V^x: `3 s n_ao²` each.
     one: [HeapBuf<f64>; 2],
-    /// U^x, h, h^x, a row of B and its product with U^x: `n_mo²` each.
-    squares: [HeapBuf<f64>; 5],
+    /// U^x, h, h^x, a row of B, its product with U^x and two more working
+    /// squares: `n_mo²` each.
+    squares: [HeapBuf<f64>; 7],
     /// The sigma's host buffers.
     work: Work,
+    /// The densities' host buffers.
+    densities: store::Work,
+    /// A coordinate's D^(x), Γ3^(x) (then S^(x)) and `Γ3_rel[β^x]`.
+    found: [HeapBuf<f64>; 3],
+    /// The fit's two stores, `2 n_aux n_mo²`, and their partner B.
+    stores: HeapBuf<f64>,
+    partner: HeapBuf<f64>,
+    /// A coordinate's three-center term, `3 n_atom`, and the fit's two
+    /// weights, `2 n_aux²`.
+    three_center: HeapBuf<f64>,
+    w: HeapBuf<f64>,
+    /// `Kᵃ`, then the part.
+    rows: HeapBuf<f64>,
+    /// Y^(x) and K^x.
+    stacks: [HeapBuf<f64>; 2],
     cut: Cut,
-    phases: Phases,
-    atoms: usize,
+    sizing: Sizing,
     iterations: usize,
     update: f64,
 }
@@ -133,10 +174,26 @@ impl CcsdHessianAmplitudesOutput {
         &self.t_x
     }
 
+    /// The amplitudes' part `Kᵃ + Kᵃᵀ`, `3 n_atom × 3 n_atom`
+    /// hartree/bohr², element `(x, y)` at `x 3 n_atom + y`, symmetric
+    /// (`docs/ccsd_hessian.md`, "The Hessian"): Q is not in it.
+    #[must_use]
+    pub fn rows(&self) -> &[f64] {
+        &self.rows
+    }
+
+    /// The stacks `[Y^(x), K^x]`, `Y^(x) = h D^(x) + Σ_Q B_Q S^(x)_Q` and
+    /// `K^x = Σ_Q B_Q U^x Γ3_rel,Q`, each `n_mo² × 3 n_atom` column-major,
+    /// column x `n_mo × n_mo` row-major in the SCF's orbitals.
+    #[must_use]
+    pub fn stacks(&self) -> [&[f64]; 2] {
+        [&self.stacks[0], &self.stacks[1]]
+    }
+
     /// The atoms a batch.
     #[must_use]
     pub fn atoms(&self) -> usize {
-        self.atoms
+        self.sizing.atoms
     }
 
     /// The most iterations a coordinate's solve took and the largest of
@@ -151,7 +208,7 @@ impl CcsdHessianAmplitudesOutput {
         json!({
             "iterations": self.iterations,
             "update": self.update,
-            "atoms": self.atoms,
+            "atoms": self.sizing.atoms,
         })
     }
 
@@ -185,6 +242,9 @@ impl Step<MainBus> for CcsdHessianAmplitudesStep {
         CoreHamiltonianStep,
         MoStoreStep,
         CcsdStep,
+        CcsdLambdaStep,
+        CcsdDensityStep,
+        CcsdResponseStep,
         HessianShellStep,
         HessianResponseStep,
     );
@@ -198,107 +258,53 @@ impl Step<MainBus> for CcsdHessianAmplitudesStep {
         Placement::AllGpus
     }
 
-    /// The derivative transform's least of the ERI buffer at C on both
-    /// sides, and of `hessian_response` its whole stacks and a tighter
-    /// tolerance (`REQUEST`).
-    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+    /// Its calls' least of the ERI buffer at C on both sides, the
+    /// derivative transforms', the fit's column of the stores and their
+    /// partner, and pass two's at no Coulomb pair; and of
+    /// `hessian_response` its whole stacks and a tighter tolerance
+    /// (`REQUEST`).
+    fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         let (Some(aux), Ok(())) = (&shared.aux, EriManager::derivatives_reach(&d.eri)) else {
             return;
         };
-        let (device, pinned) =
-            EriManager::transform_derivative_least(&d.eri, aux, (d.n_ao, d.n_ao));
+        let n = d.n_ao;
+        let fit = fit_least(d);
+        let (device, pinned) = [
+            EriManager::transform_derivative_least(&d.eri, aux, (n, n)),
+            EriManager::three_center_least(&d.eri, aux, (n, n), 0, gpus),
+            (fit, fit),
+        ]
+        .into_iter()
+        .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
         on.bytes(EriStep, device, pinned);
         on.request(HessianResponseStep, REQUEST);
     }
 
-    /// The batch and the sigma's phases from `[ccsd] mem_per_gpu`
-    /// (`sizing`). On every GPU the sigma's tenants; on gpu0 beside them
-    /// the solve's, ξ^x's column, the batch's `B^[x]`, M¹ and their host
-    /// ends with h's, then the transform's records. On the heap t^x, `3
+    /// The batch and the phases from `[ccsd] mem_per_gpu` (`sizing`). On
+    /// every GPU the sigma's tenants and the densities'; on gpu0 beside
+    /// them the solve's, ξ^x's column, the batch's `B^[x]`, M¹ and their
+    /// host ends with h's, then the transform's records; then on every GPU
+    /// the fit's and pass two's, at the same bytes. On the heap t^x, `3
     /// n_atom (o² v² + o v)` doubles, a batch's `B^[x]`, `3 s n_aux
     /// n_mo²`, and its T^x and V^x, a coordinate's B^x in the store's
-    /// layouts and ξ^x, five `n_mo²` squares and the sigma's host buffers.
-    /// The manager's lock and every GPU's.
+    /// layouts and ξ^x, seven `n_mo²` squares, the sigma's and the
+    /// densities' host buffers, a coordinate's densities, its two stores
+    /// and their partner, `6 n_aux n_mo²` with them, the part and the two
+    /// stacks. The manager's lock and every GPU's.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`, and for a set `[ccsd] mem_per_gpu`
-    /// under one atom's spans and the solve's least. `Unsupported`: a
-    /// basis past the derivative kernels
+    /// under one atom's spans, the solve's and the densities' least.
+    /// `Unsupported`: a basis past the derivative kernels
     /// ([`EriManager::derivatives_reach`]); a set `[eri] mem_per_gpu`
-    /// under the transform's least batch
-    /// ([`EriManager::transform_derivative_fits`]); dimensions past the
-    /// 32-bit extents; the heap past the host cap, naming its bytes and
-    /// the cap's.
+    /// under the transform's least batch, pass two's or the fit's column
+    /// ([`EriManager::transform_derivative_fits`],
+    /// [`EriManager::three_center_fits`]); dimensions past the 32-bit
+    /// extents; the heap past the host cap, naming its bytes and the
+    /// cap's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CcsdHessianAmplitudesOutput> {
-        let dims = &shared.dims;
-        let aux = aux_basis::<Self>(shared)?;
-        let (n, q, n_atom) = (dims.n_ao, dims.eri.n_aux, dims.n_atom);
-        EriManager::derivatives_reach(&dims.eri)?;
-        let eri = shared.options::<EriStep>();
-        EriManager::transform_derivative_fits(&dims.eri, aux, (n, n), eri.mem_per_gpu)?;
-        let cut = cut_of(shared)?;
-        let (s, phases) = sizing(shared, &cut)?;
-        let space = shared.options::<CcsdStep>().diis_space;
-        let (l, _) = layout(&cut, &phases, space, (q, n, s));
-        let t = &l.tenants;
-        let past = (t.device.bytes(), t.pinned.bytes());
-        let records = EriManager::transform_derivative_scratch(&dims.eri, past);
-        for gpu in 0..budget.gpus() {
-            let (device, pinned) = if gpu == GPU0 {
-                records
-            } else {
-                (t.device_common, t.pinned_common)
-            };
-            budget.scratch(gpu, Kind::Device, device);
-            budget.scratch(gpu, Kind::Pinned, pinned);
-        }
-        lock_eri_and_every_gpu(budget);
-        let [oo, vo, vv, _] = EriManager::mo_store_lens(q, (dims.n_beta, n - dims.n_beta))
-            .ok_or_else(|| {
-                Error::unsupported(format!(
-                    "the {} step's MO store is past a usize",
-                    Self::NAME
-                ))
-            })?;
-        let store = [oo, vo, vv];
-        let lens = Work::lens(&cut, &phases);
-        let column = cut.column();
-        let words = [
-            3 * n_atom * column,
-            column,
-            3 * s * q * n * n,
-            store.iter().sum(),
-            6 * s * n * n,
-            5 * n * n,
-            lens.iter().sum(),
-        ]
-        .iter()
-        .try_fold(0_usize, |sum, len| sum.checked_add(*len));
-        let bytes = words.and_then(|w| w.checked_mul(size_of::<f64>()));
-        if !bytes.is_some_and(|b| b as u64 <= shared.host_cap) {
-            return Err(Error::unsupported(format!(
-                "the {} step's t^x and host buffers take {} bytes of the host heap, past the \
-                 host cap's {}",
-                Self::NAME,
-                bytes.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
-                shared.host_cap
-            )));
-        }
-        Ok(CcsdHessianAmplitudesOutput {
-            t_x: budget.heap(3 * n_atom * column),
-            xi: budget.heap(column),
-            fixed: budget.heap(3 * s * q * n * n),
-            first: store.map(|len| budget.heap(len)),
-            one: [budget.heap(3 * s * n * n), budget.heap(3 * s * n * n)],
-            squares: [(); 5].map(|()| budget.heap(n * n)),
-            work: Work::budget(lens, budget),
-            cut,
-            phases,
-            atoms: s,
-            iterations: 0,
-            update: 0.0,
-        })
+        budget::mem_budget(shared, budget)
     }
 
     /// The loop of the struct's doc.
@@ -339,8 +345,8 @@ impl Step<MainBus> for CcsdHessianAmplitudesStep {
     }
 }
 
-/// The record (the module doc's "Its file"). Its report: the batch and
-/// the solves' end.
+/// The record (the module doc's "Its file"). Its report: the batch, the
+/// solves' end and the part's largest element.
 impl Entry for CcsdHessianAmplitudesStep {
     type Options = CcsdHessianAmplitudesTable;
 
@@ -353,10 +359,12 @@ impl Entry for CcsdHessianAmplitudesStep {
     }
 
     fn lines(out: &CcsdHessianAmplitudesOutput, shared: &Shared) -> Vec<String> {
+        let largest = out.rows.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         Vec::from([format!(
             "ccsd_hessian_amplitudes: batches of {} of {} atoms; the first-order amplitudes in \
-             at most {} iterations (max |dt| = {:.1e})",
-            out.atoms, shared.dims.n_atom, out.iterations, out.update
+             at most {} iterations (max |dt| = {:.1e}); max |amplitudes' part| = \
+             {largest:.6e} hartree/bohr²",
+            out.sizing.atoms, shared.dims.n_atom, out.iterations, out.update
         )])
     }
 }

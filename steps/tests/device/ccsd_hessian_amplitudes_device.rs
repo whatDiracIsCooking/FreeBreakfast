@@ -1,14 +1,18 @@
 //! `ccsd_hessian_amplitudes` on a card (tier 4, `docs/ccsd_hessian.md`,
-//! "The first-order quantities", "The bars"): the first-order blocks, ξ^x
-//! and the solve of every coordinate, against the references' dense t^x
-//! (`data/ccsd_hessian_reference.py`, `ccsd_hessian_<case>_first_order_amplitudes.npy`).
+//! "The first-order quantities", "The Hessian", "The bars"): the
+//! first-order blocks, ξ^x and the solve of every coordinate, against the
+//! references' dense t^x (`data/ccsd_hessian_reference.py`,
+//! `ccsd_hessian_<case>_first_order_amplitudes.npy`), and the amplitudes'
+//! part `Kᵃ + Kᵃᵀ` against the dense script's (`data/ccsd_hessian_dense.py`,
+//! `data/ccsd_hessian_terms.json`, `amplitudes`).
 //!
 //! The chain is planned by hand to the step, `[ccsd]` with `[hessian]`
 //! planning no sum yet. It runs from the geometry, the dense script's
 //! skew water (`experimental/ccsd/water_skew.xyz`) in cc-pVDZ /
 //! cc-pVDZ-JKFIT with the Schwarz screen off, the SCF to 1e-12 Eh and a
-//! commutator of 1e-10, the CCSD to an update of 1e-10, the CPHF at the
-//! step's request of 1e-10 and the solve at its default 1e-9.
+//! commutator of 1e-10, the CCSD, Λ and the Z-vector to an update of
+//! 1e-10, the CPHF at the step's request of 1e-10 and the solve at its
+//! default 1e-9.
 //!
 //! **The bars, by analysis, one run.**
 //!
@@ -19,9 +23,21 @@
 //!   amplitudes' 1e-10 at first order through A's condition, under it.
 //!   The orbitals' signs are the SCF's: each active and virtual orbital's
 //!   is read off t1^x against the reference's before the comparison.
+//! - **The part against the dense script's, 1e-9 of its largest element
+//!   plus 3.9e-3 × t^x's residual**, every electron and oxygen's 1s
+//!   frozen: the page's bar, the fit's solves at the JKFIT set's
+//!   conditioning, and the page's measured coefficient of a t^x residual
+//!   of norm τ on every coordinate, τ bounded by the solve's tolerance: an
+//!   update of at most 1e-9 an element times a denominator of at most
+//!   `2 (ε_max − ε_act,min)`, over `sqrt(o² v² + o v)` elements. Λ's
+//!   and the Z-vector's updates of 1e-10 over gaps of order one move an
+//!   element of order one by about that, under the bar's 3e-10; the
+//!   CPHF's 1e-10 by 3.1e-3 of it. The orbitals' signs do not enter.
 //! - **One atom a batch against every atom in one, 1e-8 in the largest
-//!   element**: the solves stop independently, each within its update of
-//!   1e-9 times A's condition, and the sigma's phases are cut narrower.
+//!   element of t^x and of the part**: the solves stop independently,
+//!   each within its update of 1e-9 times A's condition, the part first
+//!   order in each, and the sigma's and the densities' phases are cut
+//!   narrower.
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
@@ -37,9 +53,9 @@ use crate::common;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
 use fb_steps::{
-    CcsdHessianAmplitudesStep, CcsdStep, Config, CoreHamiltonianStep, EriStep, GuessStep,
-    HessianResponseStep, HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep,
-    OverlapStep, ScfStep,
+    CcsdDensityStep, CcsdHessianAmplitudesStep, CcsdLambdaStep, CcsdResponseStep, CcsdStep, Config,
+    CoreHamiltonianStep, EriStep, GuessStep, HessianResponseStep, HessianShellStep, MainBus,
+    MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
 
@@ -47,10 +63,15 @@ use serde_json::Value;
 const REFERENCE_BAR: f64 = 1e-7;
 /// One atom a batch against one batch, absolute.
 const BATCH_BAR: f64 = 1e-8;
+/// The part against the dense script's, of its largest element.
+const PART_BAR: f64 = 1e-9;
+/// The part's move an element per unit norm of t^x's residual on every
+/// coordinate (`docs/ccsd_hessian.md`, "The bars").
+const RESIDUAL_COEFFICIENT: f64 = 3.9e-3;
 
 /// The dense script's skew water from its geometry at `frozen` orbitals
-/// frozen, its SCF and CCSD at the fixtures' tolerances, with `tables`,
-/// writing nothing.
+/// frozen, its SCF, CCSD, Λ and Z-vector at the fixtures' tolerances, with
+/// `tables` in `[ccsd]`, writing nothing.
 // FULL CHAIN: the dense script's skew water takes a second to its CCSD on the card, a cost a run directory's guard would not repay.
 fn water(frozen: usize, tables: &str) -> Config {
     let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -60,7 +81,8 @@ fn water(frozen: usize, tables: &str) -> Config {
          aux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\n\
          energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n\
          [ccsd]\nfrozen_core = {frozen}\nenergy_tolerance = 1e-12\n\
-         amplitude_tolerance = 1e-10\n{tables}[hessian]\n",
+         amplitude_tolerance = 1e-10\n{tables}[ccsd_lambda]\ntolerance = 1e-10\n\
+         [ccsd_response]\ntolerance = 1e-10\n[hessian]\n",
         xyz.display()
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
@@ -83,6 +105,9 @@ fn budgeted(config: Config, backing: Backing) -> fb_core::error_handling::Result
         .add(ScfStep)
         .add(MoStoreStep)
         .add(CcsdStep)
+        .add(CcsdLambdaStep)
+        .add(CcsdDensityStep)
+        .add(CcsdResponseStep)
         .add(HessianShellStep)
         .add(HessianResponseStep)
         .add(CcsdHessianAmplitudesStep);
@@ -99,6 +124,28 @@ fn ran(config: Config) -> Plan<MainBus> {
     plan.execute(&executor).expect("the chain runs");
     println!("the chain in {:.1?}", start.elapsed());
     plan
+}
+
+/// The dense script's amplitudes' part of the case `name`, row-major.
+fn part(name: &str) -> Vec<f64> {
+    let text = std::fs::read_to_string(common::data("ccsd_hessian_terms.json")).unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    let case = (all["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no case {name}"));
+    (case["amplitudes"].as_array().unwrap().iter())
+        .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+        .collect()
+}
+
+/// The bound on a coordinate's t^x residual norm in `plan` at the solve's
+/// default tolerance, 1e-9: an element's update times the largest
+/// denominator, `2 (ε_max − ε_act,min)`, over `sqrt(o² v² + o v)` elements.
+fn residual(plan: &Plan<MainBus>, frozen: usize, (o, v): (usize, usize)) -> f64 {
+    let scf = plan.output(ScfStep);
+    let eps = scf.epsilon();
+    let denominator = 2.0 * (eps[eps.len() - 1] - eps[frozen]);
+    ((o * o * v * v + o * v) as f64).sqrt() * 1e-9 * denominator
 }
 
 /// The reference's case `name`: its active and virtual counts and t^x,
@@ -165,11 +212,13 @@ fn miss(got: &[f64], want: &[f64], (o, v): (usize, usize)) -> f64 {
     most
 }
 
-/// t^x of every coordinate, every electron and oxygen's 1s frozen, within
-/// [`REFERENCE_BAR`] of the references'.
+/// t^x of every coordinate and the amplitudes' part, every electron and
+/// oxygen's 1s frozen, within [`REFERENCE_BAR`] of the references' and
+/// [`PART_BAR`] of the dense script's largest element plus
+/// [`RESIDUAL_COEFFICIENT`] times t^x's residual ([`residual`]).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn ccsd_hessian_amplitudes_match_the_dense_first_order_amplitudes() {
+fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
     let mut misses = Vec::new();
     for (frozen, name) in [(0, "h2o_ccpvdz"), (1, "h2o_ccpvdz_fc")] {
         let (o, v, want) = reference(name);
@@ -177,22 +226,34 @@ fn ccsd_hessian_amplitudes_match_the_dense_first_order_amplitudes() {
         let out = plan.output(CcsdHessianAmplitudesStep);
         let (iterations, update) = out.convergence();
         let found = miss(out.t_x(), &want, (o, v));
+        let dense = part(name);
+        let rows = out.rows();
+        assert!(
+            rows.iter().all(|x| x.is_finite()),
+            "{name}: every row written"
+        );
+        let off = common::max_abs_difference(rows, &dense);
+        let bar = PART_BAR * common::max_abs(&dense)
+            + RESIDUAL_COEFFICIENT * residual(&plan, frozen, (o, v));
         println!(
-            "{name}: t^x off the reference's by {found:.2e} (its largest {:.2e}); batches of {} \
-             atoms, at most {iterations} iterations, max |dt| {update:.1e}",
+            "{name}: t^x off the reference's by {found:.2e} (its largest {:.2e}); the part off \
+             the dense script's by {off:.2e} (its largest {:.2e}, the bar {bar:.2e}); batches \
+             of {} atoms, at most {iterations} iterations, max |dt| {update:.1e}",
             common::max_abs(&want),
+            common::max_abs(&dense),
             out.atoms()
         );
-        misses.push((name, found));
+        misses.push((name, found, off, bar));
     }
-    for (name, found) in misses {
+    for (name, found, off, bar) in misses {
         assert!(found <= REFERENCE_BAR, "{name}: t^x off by {found:e}");
+        assert!(off <= bar, "{name}: the part off by {off:e}, past {bar:e}");
     }
 }
 
 /// One atom a batch, at the least `[ccsd] mem_per_gpu` a dry budget of
 /// the chain takes, in steps of 256 KiB, within [`BATCH_BAR`] of every
-/// atom in one batch.
+/// atom in one batch in t^x and in the part.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_amplitudes_one_atom_a_batch_matches_one_batch() {
@@ -212,11 +273,16 @@ fn ccsd_hessian_amplitudes_one_atom_a_batch_matches_one_batch() {
         "[ccsd] mem_per_gpu = {limit} holds one atom a batch"
     );
     let found = common::max_abs_difference(one.t_x(), whole.t_x());
-    println!("one atom a batch at {limit} bytes off one batch by {found:.2e}");
+    let rows = common::max_abs_difference(one.rows(), whole.rows());
+    println!(
+        "one atom a batch at {limit} bytes off one batch by {found:.2e} in t^x and {rows:.2e} \
+         in the part"
+    );
     assert!(found <= BATCH_BAR, "{found:e}");
+    assert!(rows <= BATCH_BAR, "the part: {rows:e}");
 }
 
-/// t^x and the step's host buffers, near 6 MB on the skew water with a
+/// t^x and the step's host buffers, near 9 MB on the skew water with a
 /// batch's `B^[x]` its most, past a host cap of 4 MiB the chain's other
 /// steps are under: the step's `mem_budget` refuses them, `Unsupported`,
 /// naming t^x and the cap, on a dry budget.
