@@ -21,6 +21,9 @@ fb-stamps = { path = "../../stamps" }
 rayon = "1"
 
 [dev-dependencies]
+# The SCF E_xc and V_xc are put through (tests/kohn_sham.rs, #5788), and the
+# one-electron integrals beside it; neither links anything.
+fb-host-scf = { path = "../host_scf" }
 # The goldens' JSON headers (tests/data/), each float read back to the bit
 # Python wrote.
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -29,3 +32,13 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 rand = { version = "0.10", default-features = false }
 rand_xorshift = "0.5"
 proptest = "1"
+
+# The dependencies optimized, contracts still on, so a debug test's SCF and
+# J/K run in milliseconds (experimental/host_scf/Cargo.toml has the
+# measurements).
+[profile.dev.package."*"]
+opt-level = 3
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
