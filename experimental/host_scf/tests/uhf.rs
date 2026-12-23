@@ -109,3 +109,21 @@ fn an_impossible_multiplicity_is_refused() {
         assert!(error.to_string().contains("multiplicity"), "{error}");
     }
 }
+
+/// The exchange fraction is the closed-shell SCF's alone: another than 1 is
+/// refused by name, not run at the whole exchange.
+#[test]
+fn an_exchange_fraction_is_refused() {
+    let test = molecules::load("water").unwrap();
+    let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
+    let core = core_hamiltonian(&basis, &test.molecule);
+    let options = Options {
+        exchange: 0.2,
+        ..Options::default()
+    };
+    let error = uhf(&test.molecule, &basis, &aux, &core, None, &options).unwrap_err();
+    assert!(
+        error.to_string().contains("exchange fraction of 0.2"),
+        "{error}"
+    );
+}

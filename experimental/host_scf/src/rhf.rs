@@ -2,7 +2,9 @@
 //!
 //! [`rhf`] solves the Roothaan equations `F C = S C ε` of a closed-shell
 //! molecule with `F = h + J − K/2` of `D = 2 C_occ C_occᵀ`, `J` and `K`
-//! fitted ([`crate::jk`]), and returns the converged [`Scf`]. The
+//! fitted ([`crate::jk`]), and returns the converged [`Scf`]; with
+//! [`Options::exchange`] = x the exchange is `−(x/2) K`, the fraction a
+//! Kohn-Sham functional keeps of it, the default 1. The
 //! one-electron Hamiltonian `h` is the caller's matrix: [`core_hamiltonian`]
 //! gives `T + V` from `fb-integrals-host`, and a prototype that replaces it
 //! (X2C, a fixed external field) passes its own.
@@ -47,6 +49,10 @@
 //! second addend there, so `F = h + J − K/2 + V[D]`,
 //! `E = tr(D h) + ½ tr(D G) + E_term[D] + E_nuc`, and the residual and the
 //! DIIS are over the full `F` ([`crate::hook`] is the contract).
+//!
+//! **The exchange fraction** x enters `G` alone: `G = J − (x/2) K`, so the
+//! energy is `tr(D h) + ½ tr(D J) − (x/4) tr(D K) + E_term + E_nuc`. At
+//! x = 0, a pure functional's, no K is built.
 
 use contracts::debug_requires;
 use faer::{Mat, MatRef};
@@ -61,7 +67,7 @@ use fb_io::sad::builtin_sad_density;
 use fb_stamps::{SadStampLookup, sad_density};
 
 use crate::hook::Hook;
-use crate::jk::{Fit, jk};
+use crate::jk::{Fit, coulomb, jk};
 use crate::linalg::{eigh, unpack_lower};
 
 /// The eigenvalues of S at or below which a direction is dropped:
@@ -84,6 +90,9 @@ pub struct Options {
     /// The DIIS subspace's size. Default 8, the tree's `[scf]
     /// diis_history`.
     pub diis_history: usize,
+    /// The fraction x of exact exchange in `F = h + J − (x/2) K` and its
+    /// energy. Default 1, Hartree-Fock; at 0 no K is built.
+    pub exchange: f64,
 }
 
 impl Default for Options {
@@ -92,6 +101,7 @@ impl Default for Options {
             tolerance: 1e-9,
             max_iterations: 100,
             diis_history: 8,
+            exchange: 1.0,
         }
     }
 }
@@ -115,6 +125,9 @@ pub struct Scf {
     pub occupied: usize,
     /// The Fock builds taken, the last the converged one.
     pub iterations: usize,
+    /// The fraction of exact exchange `F` and the energy were built with,
+    /// [`Options::exchange`].
+    pub exchange: f64,
     /// The fit `F` was built through, for a later response.
     pub fit: Fit,
 }
@@ -166,6 +179,7 @@ pub fn core_hamiltonian(basis: &BasisSet, molecule: &Molecule) -> Vec<f64> {
     "core is nao × nao"
 )]
 #[debug_requires(options.diis_history >= 1, "the DIIS keeps one pair at least")]
+#[debug_requires(options.exchange.is_finite(), "the exchange fraction is finite")]
 pub fn rhf(
     molecule: &Molecule,
     basis: &BasisSet,
@@ -176,7 +190,7 @@ pub fn rhf(
 ) -> Result<Scf> {
     let fit = Fit::new(basis, aux)?;
     let mut turn = |d: &[f64]| {
-        let (mut g, mut energy) = two_electron(&fit, d);
+        let (mut g, mut energy) = two_electron(&fit, d, options.exchange);
         if let Some(hook) = hook.as_mut() {
             let (v, term) = hook(d);
             assert_eq!(v.len(), g.len(), "the hook's matrix is nao × nao");
@@ -188,7 +202,7 @@ pub fn rhf(
         (g, energy)
     };
     let solved = solve(molecule, basis, core, options, &mut turn)?;
-    Ok(solved.with_fit(fit))
+    Ok(solved.with_fit(fit, options.exchange))
 }
 
 /// A turn's two-electron part and the hook's: from `D`, their Fock
@@ -196,15 +210,20 @@ pub fn rhf(
 /// `tr(D h)`.
 type Turn<'a> = dyn FnMut(&[f64]) -> (Vec<f64>, f64) + 'a;
 
-/// `G = J − K/2` of `D` and its energy `½ tr(D G)`.
-fn two_electron(fit: &Fit, d: &[f64]) -> (Vec<f64>, f64) {
-    let (j, k) = jk(fit, d);
-    let g: Vec<f64> = j.iter().zip(&k).map(|(j, k)| j - 0.5 * k).collect();
+/// `G = J − (x/2) K` of `D`, `x` the exchange fraction, and its energy
+/// `½ tr(D G)`; at `x = 0` `G = J` and K is not built.
+fn two_electron(fit: &Fit, d: &[f64], x: f64) -> (Vec<f64>, f64) {
+    let g: Vec<f64> = if x == 0.0 {
+        coulomb(fit, d)
+    } else {
+        let (j, k) = jk(fit, d);
+        j.iter().zip(&k).map(|(j, k)| j - 0.5 * x * k).collect()
+    };
     let energy = 0.5 * trace_product(d, &g);
     (g, energy)
 }
 
-/// [`Scf`] less its fit, which [`rhf`] adds.
+/// [`Scf`] less its fit and exchange fraction, which [`rhf`] adds.
 struct Solved {
     energy: f64,
     c: Vec<f64>,
@@ -216,7 +235,7 @@ struct Solved {
 }
 
 impl Solved {
-    fn with_fit(self, fit: Fit) -> Scf {
+    fn with_fit(self, fit: Fit, exchange: f64) -> Scf {
         Scf {
             energy: self.energy,
             c: self.c,
@@ -225,6 +244,7 @@ impl Solved {
             fock: self.fock,
             occupied: self.occupied,
             iterations: self.iterations,
+            exchange,
             fit,
         }
     }
