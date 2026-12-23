@@ -1,10 +1,11 @@
 """mcscf/gpu/tests/data/caspt2/, the CASPT2 references of the
-determinant-space oracle (`tools/emit/caspt2_reference.py`, #4699): the
-manifest held to its generator's cases, bars and recorded gate misses, each
-case's arrays to the README's names and shapes, with the standard library
-alone; and (the `tools` group, so CI's fast tier skips it) the generator
-rerun on the smallest case against the committed energies, every one to
-1e-9 hartree.
+determinant-space oracle (`tools/emit/caspt2_reference.py`, #4699, and the
+multistate forms, #4703): both manifests strict JSON (no `Infinity`) and
+held to their generator's cases, bars and recorded gate misses, each case's
+arrays to the README's names and shapes, with the standard library alone;
+and (the `tools` group, so CI's fast tier skips it) the generator rerun on
+the smallest state-specific and the smallest two-root case against the
+committed energies, every one to 1e-9 hartree.
 """
 
 from __future__ import annotations
@@ -20,7 +21,19 @@ from rerun import rerun
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "caspt2"
 EMIT = ROOT / "tools" / "emit" / "caspt2_reference.py"
-MANIFEST = json.loads((DATA / "caspt2_cases.json").read_text())
+
+
+def strict(text: str) -> dict:
+    """JSON as serde reads it: NaN and the infinities refused."""
+
+    def refuse(token):
+        raise ValueError(f"not JSON: {token}")
+
+    return json.loads(text, parse_constant=refuse)
+
+
+MANIFEST = strict((DATA / "caspt2_cases.json").read_text())
+MULTI = strict((DATA / "caspt2_multistate.json").read_text())
 
 # name: (ncore, nfrozen, nact, nvirt, naux)
 CASES = {
@@ -46,6 +59,39 @@ TOLERANCES = {
     "coupled_residual": 1e-11,
 }
 SHIFTS = ("none", "real", "imaginary", "ipea")
+# name: (ncore, nfrozen, nact, nvirt, naux, nroots, dynamic)
+MULTI_CASES = {
+    "h2o_skew_631g_cas44_sa2": (3, 0, 4, 6, 116, 2, False),
+    "h2o_skew_631g_cas44_sa2_dw": (3, 0, 4, 6, 116, 2, True),
+    "h2o_skew_631g_cas44_sa2_fc": (3, 1, 4, 6, 116, 2, False),
+    "lih_631g_cas22_sa3": (1, 0, 2, 8, 69, 3, False),
+    "lih_631g_cas22_sa3_dw": (1, 0, 2, 8, 69, 3, True),
+}
+FORMS = {
+    "xms": {"form": "xms", "zeta": None},
+    "xdw50": {"form": "xdw", "zeta": 50.0},
+    "xdw5": {"form": "xdw", "zeta": 5.0},
+    "rms": {"form": "rms", "zeta": None},
+}
+# The multistate gates (hartree; rms_limit is exact).
+MULTI_TOLERANCES = {
+    "h0_symmetry": 1e-12,
+    "reference_energy": 1e-10,
+    "e0_determinants": 1e-12,
+    "cross_class_metric": 1e-14,
+    "uncoupled_h0": 1e-14,
+    "cas_projection": 1e-14,
+    "coupled_residual": 1e-11,
+    "xdw_zeta0": 1e-10,
+    "xms_rotation": 1e-9,
+    "one_state": 1e-12,
+    "casscf_roots": 1e-8,
+    "weights_vs_energies": 1e-9,
+    "reference_block": 1e-10,
+    "xms_e0": 1e-12,
+    "rms_limit": 0.0,
+}
+MULTI_SMALLEST = "h2o_skew_631g_cas44_sa2"
 # A regeneration's bar: the dense solve's conditioning over the kept range.
 ENERGY_BAR = 1e-9
 SMALLEST = "h2o_631g_cas22_casscf"
@@ -73,6 +119,29 @@ def energies(record: dict) -> dict:
         for part in ("uncoupled", "uncoupled_corrected"):
             for name, value in solution[part].items():
                 out[f"{kind}/{part}/{name}"] = value
+    return out
+
+
+def multi_energies(record: dict) -> dict:
+    """Every energy a multistate case records, by a flat key: the roots,
+    F_IJ's eigenvalues and per form and shift each state's energies, the
+    couplings, H_eff and its eigenvalues."""
+    out = {f"root/{k}": e for k, e in enumerate(record["casscf_energies"])}
+    out |= {f"phi/{k}": e for k, e in enumerate(record["model_fock_eigenvalues"])}
+    for form, result in record["forms"].items():
+        for kind, shift in result["shifts"].items():
+            key = f"{form}/{kind}"
+            for k, state in enumerate(shift["states"]):
+                out[f"{key}/{k}/total"] = state["total"]
+                out[f"{key}/{k}/corrected"] = state["corrected"]
+                for name, value in state["uncoupled"].items():
+                    out[f"{key}/{k}/uncoupled/{name}"] = value
+            for matrix in ("coupling", "heff"):
+                for i, row in enumerate(shift[matrix]):
+                    for j, value in enumerate(row):
+                        out[f"{key}/{matrix}/{i}{j}"] = value
+            for k, value in enumerate(shift["energies"]):
+                out[f"{key}/energy/{k}"] = value
     return out
 
 
@@ -146,9 +215,88 @@ def test_the_generator_reproduces_the_smallest_case(tmp_path):
     pytest.importorskip("block2", reason="needs the `tools` dependency group")
     pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
     rerun(EMIT, "--only", SMALLEST, "--out", tmp_path, seconds=180)
-    new = json.loads((tmp_path / "caspt2_cases.json").read_text())["cases"][SMALLEST]
+    new = strict((tmp_path / "caspt2_cases.json").read_text())["cases"][SMALLEST]
     old = energies(MANIFEST["cases"][SMALLEST])
     fresh = energies(new)
+    assert set(fresh) == set(old)
+    worst = max(abs(fresh[k] - old[k]) for k in old)
+    print(f"regeneration's largest energy difference: {worst:.1e}")
+    assert worst < ENERGY_BAR
+
+
+def test_the_multistate_manifest_records_its_generator_and_bars():
+    assert "caspt2_reference.py" in MULTI["provenance"]["command"]
+    assert MULTI["tolerances"] == MULTI_TOLERANCES
+    assert list(MULTI["cases"]) == list(MULTI_CASES)
+    assert MULTI["forms"] == FORMS
+
+
+@pytest.mark.parametrize("name", MULTI_CASES)
+def test_each_multistate_case_met_its_gates(name):
+    *_, n, dynamic = MULTI_CASES[name]
+    record = MULTI["cases"][name]
+    checks = dict(record["checks"])
+    assert checks.pop("zero_shift_bitwise") is True
+    assert ("weights_vs_energies" in checks) == dynamic
+    assert ("beta" in record) == dynamic
+    # XDW at zeta = 0 is XMS only at equal weights.
+    assert ("xdw_zeta0" in checks) != dynamic
+    for key, miss in checks.items():
+        bar = MULTI_TOLERANCES[key]
+        assert miss < bar or miss == bar == 0.0, (name, key, miss)
+    assert math.isclose(sum(record["weights"]), 1.0, abs_tol=1e-12)
+    assert set(record["forms"]) == set(FORMS)
+    for form, result in record["forms"].items():
+        omega = result["omega"]
+        if form == "xms":
+            assert omega is None
+        else:
+            assert len(omega) == n
+            for row in omega:
+                assert math.isclose(sum(row), 1.0, abs_tol=1e-12)
+        if form == "rms":
+            assert omega == [[float(i == j) for j in range(n)] for i in range(n)]
+        assert set(result["shifts"]) == set(SHIFTS)
+        for shift in result["shifts"].values():
+            heff = shift["heff"]
+            for i in range(n):
+                for j in range(n):
+                    assert heff[i][j] == heff[j][i], (name, form, i, j)
+            assert shift["energies"] == sorted(shift["energies"])
+
+
+@pytest.mark.parametrize("name", MULTI_CASES)
+def test_each_multistate_case_has_the_readme_arrays(name):
+    c, nf, a, v, naux, n, _ = MULTI_CASES[name]
+    record = MULTI["cases"][name]
+    assert (record["ncore"], record["nfrozen"], record["nact"]) == (c, nf, a)
+    assert (record["nvirt"], record["naux"], record["nroots"]) == (v, naux, n)
+    nmo = c + a + v
+    want = {f"fock_{form}": (n, nmo, nmo) for form in FORMS}
+    if "inputs_of" not in record:
+        nci = strings(a, record["nelecas"][0])
+        want |= {"h1": (nmo, nmo), "b": (naux, nmo, nmo), "ci": (n, nci, nci)}
+    found = {p.stem for p in (DATA / name).glob("*.npy")}
+    assert found == set(want)
+    for key, shape in want.items():
+        header = npy_header(DATA / name / f"{key}.npy")
+        assert header["descr"] == "<f8", key
+        assert header["shape"] == shape, key
+        assert header["fortran_order"], key
+
+
+def test_the_generator_reproduces_the_smallest_two_root_case(tmp_path):
+    """The generator rerun on h2o_skew_631g_cas44_sa2 (about three minutes)
+    against the committed multistate manifest: every energy it records,
+    each form's, shift's and rotated state's, H_eff and its eigenvalues."""
+    pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
+    pytest.importorskip("block2", reason="needs the `tools` dependency group")
+    pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
+    rerun(EMIT, "--only", MULTI_SMALLEST, "--out", tmp_path, seconds=900)
+    text = (tmp_path / "caspt2_multistate.json").read_text()
+    new = strict(text)["cases"][MULTI_SMALLEST]
+    old = multi_energies(MULTI["cases"][MULTI_SMALLEST])
+    fresh = multi_energies(new)
     assert set(fresh) == set(old)
     worst = max(abs(fresh[k] - old[k]) for k in old)
     print(f"regeneration's largest energy difference: {worst:.1e}")

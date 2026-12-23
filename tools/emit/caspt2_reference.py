@@ -26,9 +26,9 @@ real shift adds eps to every denominator, the imaginary
 shift eps^2 / d, each energy corrected by the Hylleraas value at the
 shifted amplitudes (E - eps |t|^2, E - eps^2 sum t^2 / d); the IPEA shift
 adds 1/2 eps s_P S_PP to H0's raw diagonal before the class solve, s_P
-summed over the function's active labels, 2 - D_tt for each its operators
-create into and D_tt for each they annihilate from (docs/caspt2.md,
-"IPEA").
+summed over the function's active labels, D_tt for each its operators
+create into and 2 - D_tt for each they annihilate from (docs/caspt2.md,
+"IPEA": OpenMolcas's convention, mkbe.F90 and mkbg.F90).
 
 **The cases** (`CASES`), closed-shell singlets over this tree's
 `data/basis` and `data/aux_basis` JSON (`scf_reference.pyscf_basis`), every
@@ -46,6 +46,26 @@ metric between classes and H0 between classes no Fock block couples zero;
 a shift of 0 the unshifted energy bitwise; and the whole oracle rerun with
 the active orbitals mixed by a seeded rotation (the CI carried along), every
 energy without IPEA invariant. CAS(0,0)'s total against PySCF's DF-MP2.
+
+**The multistate forms** (`MULTI_CASES`, `multistate`, docs/caspt2.md "The
+multistate forms"): a state average over the DF-RHF (singlets, at equal
+fixed weights or at dw_casscf_reference's dynamic weights at BETA), its
+roots the lowest singlets over its orbitals by a dense solve. XMS: the
+Fock of the weights' average density, the core and virtuals canonical over
+it, F_IJ = <I|F|J> diagonalized, U's columns signed by their largest
+component, the rotated states; each rotated state is one oracle pass at
+that Fock, which also gives <J|H|Psi1_I> from its amplitudes and
+Phi^T H|J>. XDW at zeta = 50 and 5: omega over the rotated states' <I|H|I>,
+each state's Fock of D_I = sum_J omega_IJ gamma_J, its own core and
+virtuals canonical; RMS: omega the identity. H_eff = <I|H|J> + 1/2 (C_IJ +
+C_JI), each state's corrected E2 on its diagonal, at every shift. Cases:
+the skewed water's 6-31G CAS(4,4) SA-2 (equal, dynamic, and frozen O 1s)
+and LiH's 6-31G CAS(2,2) SA-3 near its ionic-covalent crossing (equal,
+dynamic). Its gates, besides every pass's own: the reference block against
+U^T diag(E) U, each XMS E0 against F's eigenvalue, XDW at zeta = 0 against
+XMS at equal weights, omega the identity past 800 / gap^2 (RMS the limit),
+XMS's eigenvalues under a seeded rotation of the input roots, and one
+state through the multistate path against the single-state oracle.
 """
 
 from __future__ import annotations
@@ -68,7 +88,15 @@ from scipy.sparse import csgraph
 from scipy.sparse import linalg as sparse_linalg
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from casscf_gradient_reference import AUX, casscf, check_aux, optimize  # noqa: E402
+import dw_casscf_reference as dw  # noqa: E402
+from casscf_gradient_reference import (  # noqa: E402
+    AUX,
+    WATER_SKEW,
+    casscf,
+    check_aux,
+    optimize,
+    spin_roots,
+)
 from nevpt2_reference import (  # noqa: E402
     RESIDUAL,
     b_blocks,
@@ -101,9 +129,85 @@ CASES = {
 SMALLEST = "h2o_631g_cas22_casscf"
 # A frozen-core case shares its all-electron twin's orbitals, CI and
 # integrals, and writes none of them again.
-INPUTS_OF = {"h2o_631g_cas44_casscf_fc": "h2o_631g_cas44_casscf"}
-# Water (scf_reference's, bohr, C2v): atoms, unit, point group.
-MOLECULES = {"water": (WATER, "Bohr", "C2v")}
+INPUTS_OF = {
+    "h2o_631g_cas44_casscf_fc": "h2o_631g_cas44_casscf",
+    "h2o_skew_631g_cas44_sa2_fc": "h2o_skew_631g_cas44_sa2",
+}
+# LiH's bond length (bohr), stretched toward the ionic-covalent crossing of
+# its two lowest singlets.
+LIH_R = 6.0
+# Water (scf_reference's, bohr, C2v), the skewed water of
+# casscf_gradient_reference (bohr, no symmetry, so every root mixes) and
+# LiH along z: atoms, unit, point group (None: C1).
+MOLECULES = {
+    "water": (WATER, "Bohr", "C2v"),
+    "water_skew": (WATER_SKEW, "Bohr", None),
+    "lih": ([("Li", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, LIH_R))], "Bohr", None),
+}
+# The fitting sets, by name: their files under data/basis. Li is in
+# def2-universal-JKFIT and not cc-pVDZ-JKFIT.
+AUX_SETS = {
+    AUX[0]: AUX[1],
+    "def2-universal-JKFIT": "../aux_basis/def2-universal-JKFIT.json",
+}
+
+# The multistate cases: a state average of `weights` (equal and fixed, or
+# with `beta` dynamic, dw_casscf_reference's sech^2 weights, from equal),
+# its roots the lowest singlets over its orbitals, densely.
+BETA = 3.0
+MULTI_CASES = {
+    "h2o_skew_631g_cas44_sa2": {
+        "molecule": "water_skew",
+        "basis": "6-31g.json",
+        "aux": AUX[0],
+        "cas": (4, 4),
+        "weights": [0.5, 0.5],
+        "nfrozen": 0,
+    },
+    "h2o_skew_631g_cas44_sa2_dw": {
+        "molecule": "water_skew",
+        "basis": "6-31g.json",
+        "aux": AUX[0],
+        "cas": (4, 4),
+        "weights": [0.5, 0.5],
+        "beta": BETA,
+        "nfrozen": 0,
+    },
+    "h2o_skew_631g_cas44_sa2_fc": {
+        "molecule": "water_skew",
+        "basis": "6-31g.json",
+        "aux": AUX[0],
+        "cas": (4, 4),
+        "weights": [0.5, 0.5],
+        "nfrozen": 1,
+    },
+    "lih_631g_cas22_sa3": {
+        "molecule": "lih",
+        "basis": "6-31g.json",
+        "aux": "def2-universal-JKFIT",
+        "cas": (2, 2),
+        "weights": [1 / 3, 1 / 3, 1 / 3],
+        "nfrozen": 0,
+    },
+    "lih_631g_cas22_sa3_dw": {
+        "molecule": "lih",
+        "basis": "6-31g.json",
+        "aux": "def2-universal-JKFIT",
+        "cas": (2, 2),
+        "weights": [1 / 3, 1 / 3, 1 / 3],
+        "beta": BETA,
+        "nfrozen": 0,
+    },
+}
+MULTI_SMALLEST = "h2o_skew_631g_cas44_sa2"
+MULTI_MANIFEST_FILE = "caspt2_multistate.json"
+# The forms each multistate case runs: (form, zeta). RMS reads no zeta.
+FORMS = {
+    "xms": ("xms", None),
+    "xdw50": ("xdw", 50.0),
+    "xdw5": ("xdw", 5.0),
+    "rms": ("rms", None),
+}
 
 # The eight classes, in the milestone's order, with Molcas's letter: the
 # kinds of their labels (c core, v virtual, a active), and per function the
@@ -168,6 +272,21 @@ E0 = 1e-12
 # The metric between classes, H0 between classes no Fock block couples, and
 # the CAS-space part projected off: exact zeros, so round-off at most.
 ZERO = 1e-14
+# The multistate gates: XDW at zeta = 0 against XMS at equal weights, in
+# H_eff (the same Fock, other arithmetic); XMS's eigenvalues under a seeded
+# rotation of the input roots (the coupled solve's rounding, the issue's
+# bar); one state through the multistate path against the single-state
+# oracle; the SA-CASSCF's roots against the dense ones; the dynamic weights
+# against the function of the final roots.
+XDW_XMS = 1e-10
+XMS_ROTATION = 1e-9
+ONE_STATE = 1e-12
+ROOTS = 1e-8
+WEIGHTS = 1e-9
+# The spin penalty (hartree) of the state average's CI solver.
+SPIN_SHIFT = 2.0
+# The seed of the multistate rotation gate's n x n rotation.
+MODEL_SEED = 4703
 # The kept range's floor (PC-NEVPT2's cut, docs/nevpt2.md "SC and PC").
 EPS = numpy.finfo(float).eps
 FLOOR = 1e-13
@@ -180,6 +299,16 @@ SOLVE_RTOL = 1e-13
 COUPLED_RESIDUAL = 1e-11
 # Functions a chunk of F Phi holds at once.
 CHUNK = 512
+# Each oracle pass's own gates.
+STATE_BARS = {
+    "e0_determinants": E0,
+    "h0_symmetry": SYMMETRY,
+    "cross_class_metric": ZERO,
+    "uncoupled_h0": ZERO,
+    "cas_projection": ZERO,
+    "reference_energy": REFERENCE,
+    "coupled_residual": COUPLED_RESIDUAL,
+}
 
 
 # --------------------------------------------------------------- strings
@@ -287,13 +416,17 @@ def nelec_of(ci: numpy.ndarray, nact: int) -> tuple[int, int]:
     raise AssertionError(f"no electron count gives {ci.shape[0]} strings")
 
 
-def canonical(ref: dict) -> dict:
+def canonical(ref: dict, d: numpy.ndarray | None = None) -> dict:
     """The reference with its core and virtual orbitals over the
     generalized Fock's eigenvectors, each ascending (the active ones and
-    the CI as given): h, B, the MO coefficients and f rotated with them."""
+    the CI as given): h, B, the MO coefficients and f rotated with them.
+    The Fock is that of `d` (the reference's own density when None), and
+    `fock` in the result is too."""
     nc, na = ref["ncore"], ref["nact"]
     nmo = ref["h"].shape[0]
-    f = fock(ref["h"], ref["b"], density(ref["ci"], nc, na, nmo))
+    if d is None:
+        d = density(ref["ci"], nc, na, nmo)
+    f = fock(ref["h"], ref["b"], d)
     u = numpy.eye(nmo)
     for block in (slice(0, nc), slice(nc + na, nmo)):
         _, u[block, block] = numpy.linalg.eigh(f[block, block])
@@ -301,7 +434,9 @@ def canonical(ref: dict) -> dict:
     out["h"] = u.T @ ref["h"] @ u
     out["b"] = numpy.einsum("Qpq,pr,qs->Qrs", ref["b"], u, u, optimize=True)
     out["mo"] = ref["mo"] @ u
-    out["fock"] = fock(out["h"], out["b"], density(ref["ci"], nc, na, nmo))
+    # d is 2 on the core, 0 on the virtuals and zero between the blocks,
+    # so u leaves it unchanged.
+    out["fock"] = fock(out["h"], out["b"], d)
     return out
 
 
@@ -324,18 +459,27 @@ def rotated_active(ref: dict, seed: int) -> dict:
 # --------------------------------------------------------------- the oracle
 
 
-def oracle(ref: dict, probes: dict | None = None) -> dict:
+def oracle(
+    ref: dict,
+    probes: dict | None = None,
+    fock_density: numpy.ndarray | None = None,
+    others: tuple = (),
+) -> dict:
     """The determinant-space CASPT2 of one canonical reference: its Fock,
     E0, each class's functions, metric, H0 and right-hand side, and the
     solutions at every shift. `probes` (class -> label-shaped amplitudes)
-    are taken through each coupled pair's H0 block."""
+    are taken through each coupled pair's H0 block. H0's Fock is that of
+    `fock_density` (the state's own density when None); E0 is <0|F|0>.
+    For each CI vector of `others` (over the same active space), its
+    <J|H|0> and Phi^T H|J>, the raw right-hand side of the coupling
+    <J|H|Psi1> (the multistate forms)."""
     h, b, ci = ref["h"], ref["b"], ref["ci"]
     nc_all, na, nf = ref["ncore"], ref["nact"], ref["nfrozen"]
     nmo = h.shape[0]
     nc, nv = nc_all - nf, nmo - nc_all - na
     m = nmo - nf
     d_full = density(ci, nc_all, na, nmo)
-    f = fock(h, b, d_full)
+    f = fock(h, b, d_full if fock_density is None else fock_density)
     e0 = float(numpy.einsum("pq,pq", f, d_full))
     corr = slice(nf, nmo)
     fz = slice(0, nf)
@@ -353,41 +497,18 @@ def oracle(ref: dict, probes: dict | None = None) -> dict:
     n_el = (ref["nelectron"] - 2 * nf) // 2
     space = Strings(nc, na, nv, n_el)
     n = space.n
-    c0 = sparse.lil_matrix((n, n))
-    if na:
-        act = [
-            space.index[((1 << nc) - 1) | (x << nc)]
-            for x in fci.cistring.make_strings(range(na), n_el - nc)
-        ]
-        for x, ia in enumerate(act):
-            for y, ib in enumerate(act):
-                c0[ia, ib] = ci[x, y]
-    else:
-        (only,) = space.cas
-        c0[only, only] = 1.0
-    c0 = c0.tocsr()
+    c0 = embed(space, ci, nc, na, n_el)
     f_str = space.one_body(fc)
     fc0 = f_str @ c0 + c0 @ f_str.T
     e0_det = float((c0.multiply(fc0)).sum()) + f_frozen
 
-    # H|0> = sum_pq h'_pq E_pq|0> + 1/2 sum_pq E_pq W_pq,
-    # W_pq = sum_rs (pq|rs) E_rs|0>, h' = heff - 1/2 sum_r (pr|rq).
-    singles = {(p, q): space.apply(p, q, c0) for p in range(m) for q in range(m)}
-    keys = list(singles)
     hprime = hc - 0.5 * numpy.einsum("prrq->pq", g)
-    support = numpy.unique(numpy.concatenate([flat(singles[k], n)[0] for k in keys]))
-    y = numpy.zeros((support.size, len(keys)))
-    for col, k in enumerate(keys):
-        idx, val = flat(singles[k], n)
-        y[numpy.searchsorted(support, idx), col] = val
-    w = y @ g.reshape(m * m, m * m).T
-    rows, cols = support // n, support % n
-    hc0 = sparse.csr_matrix((n, n))
-    for col, (p, q) in enumerate(keys):
-        hc0 = hc0 + hprime[p, q] * singles[(p, q)]
-        wpq = sparse.csr_matrix((w[:, col], (rows, cols)), shape=(n, n))
-        hc0 = hc0 + 0.5 * space.apply(p, q, wpq)
+    singles, hc0 = apply_h(space, c0, hprime, g)
     e_ref = float(c0.multiply(hc0).sum()) + e_frozen + ref["e_nuc"]
+    h_others = [
+        (c, apply_h(space, c, hprime, g)[1])
+        for c in (embed(space, x, nc, na, n_el) for x in others)
+    ]
 
     # The functions, class by class, in label order.
     ranges = {"c": range(nc), "a": range(nc, nc + na), "v": range(nc + na, m)}
@@ -417,9 +538,11 @@ def oracle(ref: dict, probes: dict | None = None) -> dict:
                         n,
                     )
                 )
+                # OpenMolcas's: gamma_tt for a label created into (role 0,
+                # E_pq's p), 2 - gamma_tt for one annihilated from.
                 ipea_weight.append(
                     sum(
-                        0.5 * (2.0 - dm1[x]) if role == 0 else 0.5 * dm1[x]
+                        0.5 * dm1[x] if role == 0 else 0.5 * (2.0 - dm1[x])
                         for pair in ((p, q), (r, s))
                         for role, x in enumerate(pair)
                         if nc <= x < nc + na
@@ -462,6 +585,14 @@ def oracle(ref: dict, probes: dict | None = None) -> dict:
     pos, val = restricted(*flat(hc0, n))
     hc0_flat[pos] = val
     v_raw = phi_t @ hc0_flat
+    coupling_rhs = []
+    for c, hc in h_others:
+        flat_hc = numpy.zeros(rows_all.size)
+        pos, val = restricted(*flat(hc, n))
+        flat_hc[pos] = val
+        coupling_rhs.append(
+            {"h": float(c.multiply(hc0).sum()), "phi_h": phi_t @ flat_hc}
+        )
 
     h_sym = 0.5 * (h_raw + h_raw.T)
     slices, start = {}, 0
@@ -490,6 +621,7 @@ def oracle(ref: dict, probes: dict | None = None) -> dict:
         "h_raw": h_sym,
         "v_raw": v_raw,
         "counts": {k: int(numpy.prod(labels[k])) for k in CLASSES},
+        "others": coupling_rhs,
         "checks": {
             "e0_determinants": abs(e0_det - e0),
             "h0_symmetry": peak(h_raw - h_raw.T),
@@ -527,6 +659,47 @@ def oracle(ref: dict, probes: dict | None = None) -> dict:
                     sigma = block @ probes[ket].ravel()
                     out["sigma"][(bra, ket)] = sigma.reshape(labels[bra])
     return out
+
+
+def embed(space: Strings, ci: numpy.ndarray, nc: int, na: int, n_el: int):
+    """An active CI vector (PySCF's strings) as a state over `space`'s
+    (alpha, beta) strings, the correlated core doubly occupied."""
+    n = space.n
+    c0 = sparse.lil_matrix((n, n))
+    if na:
+        act = [
+            space.index[((1 << nc) - 1) | (x << nc)]
+            for x in fci.cistring.make_strings(range(na), n_el - nc)
+        ]
+        for x, ia in enumerate(act):
+            for y, ib in enumerate(act):
+                c0[ia, ib] = ci[x, y]
+    else:
+        (only,) = space.cas
+        c0[only, only] = 1.0
+    return c0.tocsr()
+
+
+def apply_h(space: Strings, c0, hprime: numpy.ndarray, g: numpy.ndarray):
+    """E_pq|c> for every (p, q), and H|c> = sum_pq h'_pq E_pq|c> + 1/2
+    sum_pq E_pq W_pq, W_pq = sum_rs (pq|rs) E_rs|c>, h' = heff - 1/2
+    sum_r (pr|rq)."""
+    n, m = space.n, space.m
+    singles = {(p, q): space.apply(p, q, c0) for p in range(m) for q in range(m)}
+    keys = list(singles)
+    support = numpy.unique(numpy.concatenate([flat(singles[k], n)[0] for k in keys]))
+    y = numpy.zeros((support.size, len(keys)))
+    for col, k in enumerate(keys):
+        idx, val = flat(singles[k], n)
+        y[numpy.searchsorted(support, idx), col] = val
+    w = y @ g.reshape(m * m, m * m).T
+    rows, cols = support // n, support % n
+    hc0 = sparse.csr_matrix((n, n))
+    for col, (p, q) in enumerate(keys):
+        hc0 = hc0 + hprime[p, q] * singles[(p, q)]
+        wpq = sparse.csr_matrix((w[:, col], (rows, cols)), shape=(n, n))
+        hc0 = hc0 + 0.5 * space.apply(p, q, wpq)
+    return singles, hc0
 
 
 def with_ipea(a_raw, diagonal: numpy.ndarray):
@@ -647,10 +820,12 @@ def solve(basis: dict, v_raw, slices, real=None, imaginary=None) -> dict:
         "norm": float(amp @ amp),
         "residual": residual,
         "kept": {k: int(b.shape[1]) for k, b in zip(slices, bases, strict=True)},
+        # null (None) for a class with no kept function: JSON has no inf.
         "least_denominator": {
-            k: float(numpy.abs(d).min(initial=numpy.inf))
+            k: float(numpy.abs(d).min()) if d.size else None
             for k, d in zip(slices, denominators, strict=True)
         },
+        "raw": basis["t_all"] @ amp,
     }
 
 
@@ -703,18 +878,18 @@ def energies(solution: dict) -> list[float]:
 
 
 @functools.cache
-def scf_of(molecule: str, basis: str):
+def scf_of(molecule: str, basis: str, aux: str = AUX[0]):
     atoms, unit, group = MOLECULES[molecule]
     symbols = {s for s, _ in atoms}
     mol = gto.M(
         atom=[[s, c] for s, c in atoms],
         unit=unit,
         basis=pyscf_basis(basis, symbols),
-        symmetry=group,
+        symmetry=group or False,
         cart=False,
         verbose=0,
     )
-    auxbasis = pyscf_basis(AUX[1], symbols)
+    auxbasis = pyscf_basis(AUX_SETS[aux], symbols)
     mf = scf.RHF(mol).density_fit(auxbasis=auxbasis)
     mf.conv_tol = 1e-14
     mf.conv_tol_grad = 1e-11
@@ -848,23 +1023,7 @@ def case(name: str) -> tuple[dict, dict]:
     dims["v"] = ref["h"].shape[0] - ref["ncore"] - ref["nact"]
     probes = {k: rng.uniform(-1, 1, label_shape(k, dims)) for k in CLASSES}
     result = oracle(ref, probes)
-    checks = dict(result["checks"])
-    checks["reference_energy"] = abs(result["e_ref"] - pyscf_energy(ref))
-    checks["coupled_residual"] = max(
-        x["residual"] for x in result["solutions"].values()
-    )
-    assert checks["zero_shift_bitwise"], f"{name}: a zero shift moved an energy"
-    bars = {
-        "e0_determinants": E0,
-        "h0_symmetry": SYMMETRY,
-        "cross_class_metric": ZERO,
-        "uncoupled_h0": ZERO,
-        "cas_projection": ZERO,
-        "reference_energy": REFERENCE,
-        "coupled_residual": COUPLED_RESIDUAL,
-    }
-    for key, bar in bars.items():
-        assert checks[key] < bar, f"{name}: {key} {checks[key]}"
+    checks = state_checks(name, ref, result)
     if ref["nact"]:
         turned = oracle(canonical(rotated_active(ref, ROTATION_SEED)))
         miss = max(
@@ -931,8 +1090,343 @@ def case(name: str) -> tuple[dict, dict]:
     return arrays, record
 
 
+def state_checks(name: str, ref: dict, result: dict) -> dict:
+    """One oracle pass's gate misses, each asserted under its bar."""
+    checks = dict(result["checks"])
+    checks["reference_energy"] = abs(result["e_ref"] - pyscf_energy(ref))
+    checks["coupled_residual"] = max(
+        x["residual"] for x in result["solutions"].values()
+    )
+    assert checks["zero_shift_bitwise"], f"{name}: a zero shift moved an energy"
+    for key, bar in STATE_BARS.items():
+        assert checks[key] < bar, f"{name}: {key} {checks[key]}"
+    return checks
+
+
 def nc_of(ref: dict) -> int:
     return ref["ncore"] - ref["nfrozen"]
+
+
+# --------------------------------------------------------------- multistate
+
+
+def signed(vectors: numpy.ndarray) -> numpy.ndarray:
+    """Each column signed so its largest-magnitude component is positive."""
+    top = numpy.argmax(numpy.abs(vectors), axis=0)
+    signs = numpy.sign(vectors[top, numpy.arange(vectors.shape[1])])
+    return vectors * signs
+
+
+def dynamic_omega(zeta: float | None, h_diag) -> numpy.ndarray:
+    """XDW's weights over the rotated states, omega_IJ = exp(-zeta (H_II -
+    H_JJ)^2) / sum_K exp(-zeta (H_II - H_KK)^2); the identity (RMS) at
+    zeta None."""
+    h = numpy.asarray(h_diag)
+    if zeta is None:
+        return numpy.eye(h.size)
+    e = numpy.exp(-zeta * (h[:, None] - h[None, :]) ** 2)
+    return e / e.sum(axis=1, keepdims=True)
+
+
+@functools.cache
+def sa_reference(name: str) -> tuple:
+    """A multistate case's state average over the DF-RHF, its weights
+    fixed or dynamic (the fixed-weight solve from the last orbitals, the
+    weights reset from its roots until none moves by dw.WEIGHTS_MOVE); the
+    reference (in the SA-CASSCF's orbitals), its roots by a dense solve,
+    each signed by its largest component, their energies, the weights and
+    the record."""
+    case = MULTI_CASES[name]
+    nelecas, ncas = case["cas"]
+    mol, auxbasis, mf = scf_of(case["molecule"], case["basis"], case["aux"])
+    mo = mf.mo_coeff
+    w = numpy.asarray(case["weights"], dtype=float)
+    record = {}
+    for outer in range(1, dw.OUTER_CYCLES + 1):
+        mc = casscf(mf, ncas, nelecas, [1.0])
+        # Singlets alone: at fix_spin's default shift (0.2) LiH's average
+        # takes its triplet as a third root.
+        mc.fix_spin_(shift=SPIN_SHIFT, ss=0)
+        mc = mc.state_average_(list(w))
+        assert mc.with_df is mf.with_df, f"{name}: two fitting objects"
+        optimize(mc, mc.kernel, mo)
+        assert mc.converged, f"{name}: mc1step did not converge"
+        mo = mc.mo_coeff
+        if "beta" not in case:
+            break
+        new = dw.weights(case["beta"], mc.e_states)
+        move = float(numpy.abs(new - w).max())
+        print(f"{name}: outer {outer}: w {w.tolist()} move {move:.1e}", flush=True)
+        if move < dw.WEIGHTS_MOVE:
+            record |= {"beta": case["beta"], "outer_iterations": outer}
+            break
+        w = new
+    else:
+        raise AssertionError(f"{name}: the weights did not settle")
+    energies, vectors, _ = spin_roots(mc, mo, len(w))
+    checks = {
+        "casscf_roots": float(numpy.abs(numpy.subtract(energies, mc.e_states)).max())
+    }
+    if "beta" in case:
+        checks["weights_vs_energies"] = float(
+            numpy.abs(dw.weights(case["beta"], energies) - w).max()
+        )
+        assert checks["weights_vs_energies"] < WEIGHTS, f"{name}: {checks}"
+    assert checks["casscf_roots"] < ROOTS, f"{name}: {checks}"
+    cis = [
+        signed(v.reshape(-1, 1)).reshape(v.shape)
+        for v in (numpy.asarray(x) for x in vectors)
+    ]
+    ncore = (mol.nelectron - nelecas) // 2
+    ref = {
+        "h": mo.T @ mf.get_hcore() @ mo,
+        "b": b_blocks(mf, mo),
+        "mo": mo,
+        "ci": cis[0],
+        "ncore": ncore,
+        "nact": ncas,
+        "nfrozen": 0,
+        "nelectron": mol.nelectron,
+        "e_nuc": float(mol.energy_nuc()),
+    }
+    record |= {
+        "molecule": case["molecule"],
+        "basis": case["basis"].removesuffix(".json"),
+        "aux_basis": case["aux"],
+        "ncore": ncore,
+        "nact": ncas,
+        "nelecas": [nelecas // 2, nelecas // 2],
+        "nvirt": mo.shape[1] - ncore - ncas,
+        "naux": int(ref["b"].shape[0]),
+        "nroots": len(w),
+        "e_nuc": ref["e_nuc"],
+        "weights": [float(x) for x in w],
+        "casscf_energies": [float(e) for e in energies],
+    }
+    return ref, cis, [float(e) for e in energies], [float(x) for x in w], record, checks
+
+
+def model_fock(base: dict, cis: list) -> numpy.ndarray:
+    """F_IJ = <I|F|J> = 2 sum_i f_ii delta_IJ + sum_tu f_tu gamma^IJ_tu over
+    the roots, f base's Fock, from the transition dm1."""
+    nc, na = base["ncore"], base["nact"]
+    f = base["fock"]
+    act = slice(nc, nc + na)
+    nel = nelec_of(cis[0], na)
+    core = 2.0 * float(numpy.trace(f[:nc, :nc]))
+    n = len(cis)
+    out = numpy.empty((n, n))
+    for i, j in itertools.product(range(n), repeat=2):
+        t = fci.direct_spin1.trans_rdm1(cis[i], cis[j], na, nel)
+        out[i, j] = (core if i == j else 0.0) + float(
+            numpy.einsum("tu,tu", f[act, act], t)
+        )
+    return 0.5 * (out + out.T)
+
+
+def multistate(ref, cis, weights, forms, d=None) -> dict:
+    """The multistate CASPT2 of `cis` (CI vectors over ref's orbitals): the
+    XMS Fock of d (the weights' average density when None), the core and
+    virtuals canonical over it, F_IJ, its signed eigenvectors U and the
+    rotated states; then per form of `forms` (name -> (form, zeta)) each
+    rotated state's Fock (XMS: the average's; XDW, RMS: its own of
+    D_I = sum_J omega_IJ gamma_J, its core and virtuals canonical over it),
+    its oracle pass with the couplings <J|H|Psi1_I>, and per shift H_eff,
+    its eigenvalues and signed eigenvectors (docs/caspt2.md, "The
+    multistate forms")."""
+    nc, na = ref["ncore"], ref["nact"]
+    nmo = ref["h"].shape[0]
+    n = len(cis)
+    if d is None:
+        d = sum(w * density(c, nc, na, nmo) for w, c in zip(weights, cis, strict=True))
+    base = canonical(ref | {"ci": cis[0]}, d)
+    model = model_fock(base, cis)
+    phi, u = numpy.linalg.eigh(model)
+    u = signed(u)
+    if n > 1:
+        gap = float(numpy.diff(phi).min())
+        assert gap > 100 * EPS * n * numpy.abs(phi).max(), f"F_IJ degenerate: {gap}"
+    rotated = [sum(u[j, i] * cis[j] for j in range(n)) for i in range(n)]
+    gammas = [density(c, nc, na, nmo) for c in rotated]
+    h_diag = [pyscf_energy(base | {"ci": c}) for c in rotated]
+    out = {
+        "model_fock": model,
+        "rotation": u,
+        "phi": phi,
+        "h_diag": h_diag,
+        "rotated": rotated,
+        "forms": {},
+        "fock": {},
+        "passes": [],
+    }
+    for name, (form, zeta) in forms.items():
+        omega = None if form == "xms" else dynamic_omega(zeta, h_diag)
+        states, focks = [], []
+        for i in range(n):
+            if omega is None:
+                d_i, ref_i = d, base | {"ci": rotated[i]}
+            else:
+                d_i = sum(omega[i, j] * gammas[j] for j in range(n))
+                ref_i = canonical(base | {"ci": rotated[i]}, d_i)
+            focks.append(fock(base["h"], base["b"], d_i))
+            states.append(oracle(ref_i, fock_density=d_i, others=tuple(rotated)))
+            out["passes"].append((ref_i, states[-1]))
+        out["fock"][name] = numpy.array(focks)
+        out["forms"][name] = assemble(states, omega, zeta, u)
+    return out
+
+
+def assemble(states: list, omega, zeta, u) -> dict:
+    """One form's results from its rotated states' passes: per shift each
+    state's energies, the couplings C_IJ = <I|H|Psi1_J>, H_eff = <I|H|J> +
+    1/2 (C_IJ + C_JI) with each state's corrected E2 on the diagonal, its
+    eigenvalues ascending and its eigenvectors signed over the rotated
+    states (and carried to the original roots, U v)."""
+    n = len(states)
+    h_ref = numpy.empty((n, n))
+    for i, j in itertools.product(range(n), repeat=2):
+        # states[j] is the pass of ket J: others[i] holds <I|H|J>.
+        h_ref[i, j] = states[j]["e_ref"] if i == j else states[j]["others"][i]["h"]
+    h_ref = 0.5 * (h_ref + h_ref.T)
+    out = {
+        "zeta": zeta,
+        "omega": None if omega is None else omega.tolist(),
+        "e0": [s["e0"] for s in states],
+        "h_ref": h_ref.tolist(),
+        "shifts": {},
+    }
+    for kind in states[0]["solutions"]:
+        c = numpy.empty((n, n))
+        for i, j in itertools.product(range(n), repeat=2):
+            sol = states[j]["solutions"][kind]
+            c[i, j] = float(sol["raw"] @ states[j]["others"][i]["phi_h"])
+        heff = h_ref + 0.5 * (c + c.T)
+        for i in range(n):
+            heff[i, i] = h_ref[i, i] + states[i]["solutions"][kind]["corrected"]
+        values, vectors = numpy.linalg.eigh(heff)
+        vectors = signed(vectors)
+        out["shifts"][kind] = {
+            "states": [summary(s["solutions"][kind]) for s in states],
+            "coupling": c.tolist(),
+            "heff": heff.tolist(),
+            "energies": values.tolist(),
+            "vectors": vectors.tolist(),
+            "vectors_original": (u @ vectors).tolist(),
+        }
+    return out
+
+
+def heff_miss(x: dict, y: dict, key: str = "heff") -> float:
+    """The largest difference of two forms' `key` over every shift."""
+    return max(
+        float(numpy.abs(numpy.subtract(x["shifts"][k][key], y["shifts"][k][key])).max())
+        for k in x["shifts"]
+    )
+
+
+def multi_case(name: str) -> tuple[dict, dict]:
+    """One multistate case's arrays and manifest record, its gates applied."""
+    case = MULTI_CASES[name]
+    ref, cis, energies, w, record, checks = sa_reference(INPUTS_OF.get(name, name))
+    ref = ref | {"nfrozen": case["nfrozen"]}
+    record = dict(record) | {"nfrozen": case["nfrozen"]}
+    checks = dict(checks)
+    n = len(cis)
+    equal = "beta" not in case
+    forms = dict(FORMS)
+    if equal:
+        forms["xdw0"] = ("xdw", 0.0)
+    result = multistate(ref, cis, w, forms)
+
+    # Every pass's own gates, the largest miss of each kept.
+    for k, (ref_i, res) in enumerate(result["passes"]):
+        for key, miss in state_checks(f"{name} pass {k}", ref_i, res).items():
+            if key != "zero_shift_bitwise":
+                checks[key] = max(checks.get(key, 0.0), miss)
+    checks["zero_shift_bitwise"] = True
+    xms = result["forms"]["xms"]
+    u = result["rotation"]
+    checks["reference_block"] = float(
+        numpy.abs(numpy.array(xms["h_ref"]) - u.T @ numpy.diag(energies) @ u).max()
+    )
+    checks["xms_e0"] = float(numpy.abs(numpy.subtract(xms["e0"], result["phi"])).max())
+    assert checks["reference_block"] < REFERENCE, f"{name}: {checks}"
+    assert checks["xms_e0"] < E0, f"{name}: {checks}"
+    if equal:
+        checks["xdw_zeta0"] = heff_miss(result["forms"].pop("xdw0"), xms)
+        result["fock"].pop("xdw0")
+        assert checks["xdw_zeta0"] < XDW_XMS, f"{name}: {checks}"
+    # RMS is XDW's zeta -> infinity: past 800 / (least gap)^2 every
+    # off-diagonal exp underflows to 0, so omega is the identity exactly.
+    h = numpy.asarray(result["h_diag"])
+    gaps = (h[:, None] - h[None, :])[~numpy.eye(n, dtype=bool)] ** 2
+    big = 800.0 / gaps.min()
+    checks["rms_limit"] = float(numpy.abs(dynamic_omega(big, h) - numpy.eye(n)).max())
+    assert checks["rms_limit"] == 0.0, f"{name}: {checks}"
+
+    # XMS under a seeded rotation of the input roots, the Fock held.
+    rng = numpy.random.default_rng(MODEL_SEED)
+    q, _ = numpy.linalg.qr(rng.standard_normal((n, n)))
+    turned_cis = [sum(q[j, i] * cis[j] for j in range(n)) for i in range(n)]
+    nc, na, nmo = ref["ncore"], ref["nact"], ref["h"].shape[0]
+    d = sum(x * density(c, nc, na, nmo) for x, c in zip(w, cis, strict=True))
+    turned = multistate(ref, turned_cis, w, {"xms": FORMS["xms"]}, d=d)
+    checks["xms_rotation"] = max(
+        heff_miss(turned["forms"]["xms"], xms, "energies"),
+        float(numpy.abs(turned["phi"] - result["phi"]).max()),
+    )
+    assert checks["xms_rotation"] < XMS_ROTATION, f"{name}: {checks}"
+
+    # One state through the multistate path against the single-state oracle.
+    single = oracle(canonical(ref | {"ci": cis[0]}))
+    one = multistate(ref, cis[:1], [1.0], {"xms": FORMS["xms"]})
+    checks["one_state"] = max(
+        abs(
+            one["forms"]["xms"]["shifts"][k]["heff"][0][0]
+            - (single["e_ref"] + single["solutions"][k]["corrected"])
+        )
+        for k in single["solutions"]
+    )
+    assert checks["one_state"] < ONE_STATE, f"{name}: {checks}"
+
+    record |= {
+        "shifts": SHIFTS,
+        "model_fock": result["model_fock"].tolist(),
+        "rotation": u.tolist(),
+        "model_fock_eigenvalues": result["phi"].tolist(),
+        "h_rotated_diagonal": list(result["h_diag"]),
+        "forms": result["forms"],
+        "checks": checks,
+    }
+    print(f"{name}: XMS {xms['shifts']['none']['energies']}, checks {checks}")
+    # Every array in the case's orbitals: the SA-CASSCF's, the core and
+    # virtuals canonical over the XMS Fock (the h1 and b here), the roots
+    # the dense ones over them.
+    arrays = {}
+    if name not in INPUTS_OF:
+        base = canonical(ref | {"ci": cis[0]}, d)
+        arrays |= {"h1": base["h"], "b": base["b"], "ci": numpy.array(cis)}
+    for form, focks in result["fock"].items():
+        arrays[f"fock_{form}"] = focks
+    return arrays, record
+
+
+def geometry(molecules) -> dict:
+    return {
+        key: [
+            [s, [float(x) for x in xyz]]
+            for s, xyz in zip(
+                [s for s, _ in MOLECULES[key][0]],
+                gto.M(
+                    atom=[[s, c] for s, c in MOLECULES[key][0]],
+                    unit=MOLECULES[key][1],
+                    basis="sto-3g",
+                ).atom_coords(),
+                strict=True,
+            )
+        ]
+        for key in molecules
+    }
 
 
 def provenance() -> dict:
@@ -961,11 +1455,22 @@ def tolerances() -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=pathlib.Path, default=DATA, help="directory")
-    parser.add_argument("--only", choices=list(CASES))
+    parser.add_argument("--only", choices=list(CASES) + list(MULTI_CASES))
     args = parser.parse_args()
     if args.only and args.out.resolve() == DATA.resolve():
         raise SystemExit("one case alone: pass --out, not the reference")
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.only is None or args.only in CASES:
+        single(args)
+    if args.only is None or args.only in MULTI_CASES:
+        multi(args)
+
+
+def write_manifest(path: pathlib.Path, manifest: dict) -> None:
+    path.write_text(json.dumps(manifest, indent=1, allow_nan=False) + "\n")
+
+
+def single(args) -> None:
     manifest = {
         "description": "Closed-shell CASPT2 of one reference by the "
         "determinant-space oracle (tools/emit/caspt2_reference.py): per case "
@@ -974,19 +1479,7 @@ def main() -> None:
         "energy at each shift (hartree) and the generator's measured gate "
         "misses",
         "provenance": provenance(),
-        "geometry_bohr": {
-            key: [
-                [s, [float(x) for x in xyz]]
-                for s, xyz in zip(
-                    [s for s, _ in atoms],
-                    gto.M(
-                        atom=[[s, c] for s, c in atoms], unit=unit, basis="sto-3g"
-                    ).atom_coords(),
-                    strict=True,
-                )
-            ]
-            for key, (atoms, unit, _) in MOLECULES.items()
-        },
+        "geometry_bohr": geometry(["water"]),
         "classes": {k: {"molcas": v[0], "labels": v[1]} for k, v in CLASSES.items()},
         "couplings": {k: [list(p) for p in v] for k, v in COUPLINGS.items()},
         "seeds": {
@@ -1005,7 +1498,47 @@ def main() -> None:
             record["inputs_of"] = INPUTS_OF[name]
         write_case(args.out, name, arrays)
         manifest["cases"][name] = record
-    (args.out / MANIFEST_FILE).write_text(json.dumps(manifest, indent=1) + "\n")
+    write_manifest(args.out / MANIFEST_FILE, manifest)
+
+
+def multi(args) -> None:
+    manifest = {
+        "description": "Closed-shell multistate CASPT2 (XMS, XDW, RMS) of a "
+        "state average by the determinant-space oracle "
+        "(tools/emit/caspt2_reference.py): per case the directory of .npy "
+        "arrays the README lists, and here its space, weights, roots, F_IJ, "
+        "the rotation, and per form and shift each rotated state's "
+        "energies, the couplings, H_eff, its eigenvalues and eigenvectors "
+        "(hartree), and the generator's measured gate misses",
+        "provenance": provenance(),
+        "geometry_bohr": geometry(
+            sorted({c["molecule"] for c in MULTI_CASES.values()})
+        ),
+        "forms": {k: {"form": f, "zeta": z} for k, (f, z) in FORMS.items()},
+        "seeds": {"model_rotation": MODEL_SEED},
+        "tolerances": multi_tolerances(),
+        "cases": {},
+    }
+    for name in [args.only] if args.only else list(MULTI_CASES):
+        arrays, record = multi_case(name)
+        if name in INPUTS_OF:
+            record["inputs_of"] = INPUTS_OF[name]
+        write_case(args.out, name, arrays)
+        manifest["cases"][name] = record
+    write_manifest(args.out / MULTI_MANIFEST_FILE, manifest)
+
+
+def multi_tolerances() -> dict:
+    return {k: tolerances()[k] for k in STATE_BARS} | {
+        "xdw_zeta0": XDW_XMS,
+        "xms_rotation": XMS_ROTATION,
+        "one_state": ONE_STATE,
+        "casscf_roots": ROOTS,
+        "weights_vs_energies": WEIGHTS,
+        "reference_block": REFERENCE,
+        "xms_e0": E0,
+        "rms_limit": 0.0,
+    }
 
 
 if __name__ == "__main__":
