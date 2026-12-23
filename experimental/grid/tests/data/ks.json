@@ -1,0 +1,557 @@
+{
+ "pyscf_version": "2.14.0",
+ "libxc_version": "7.0.0",
+ "basis_file": "data/basis/cc-pVDZ.json",
+ "becke_scheme": "gen_grid.stratmann",
+ "gradient_scheme": "gen_grid.stratmann",
+ "point_level": 1,
+ "xc_levels": [
+  1,
+  3
+ ],
+ "grad_level": 1,
+ "scf": {
+  "xc_code": "pbe,pbe",
+  "level": 3,
+  "conv_tol": 1e-12
+ },
+ "functionals": {
+  "lda_vwn": "lda,vwn",
+  "pbe": "pbe,pbe"
+ },
+ "derivatives": [
+  "",
+  "x",
+  "y",
+  "z",
+  "xx",
+  "xy",
+  "xz",
+  "yy",
+  "yz",
+  "zz"
+ ],
+ "rho_columns": [
+  "rho",
+  "drho_dx",
+  "drho_dy",
+  "drho_dz",
+  "sigma"
+ ],
+ "grad_columns": [
+  "weight_x",
+  "weight_y",
+  "weight_z",
+  "xc_x",
+  "xc_y",
+  "xc_z"
+ ],
+ "cutoffs": {
+  "grids.cutoff": 1e-300,
+  "ni.cutoff": 1e-300,
+  "non0tab": null,
+  "make_mask_cutoff": 1e-300,
+  "libxc_density_threshold": 1e-24,
+  "libxc_sigma_threshold": 1e-300,
+  "lieb_oxford": 2.273
+ },
+ "bars": {
+  "ao": 1e-13,
+  "trace_ds": 1e-10,
+  "translation": 1e-10,
+  "fd_step": 0.0001,
+  "fd": 1e-07
+ },
+ "cases": [
+  {
+   "name": "water",
+   "z": [
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.0,
+     0.0,
+     0.22166487441148175
+    ],
+    [
+     0.0,
+     1.4309006215206648,
+     -0.886659497645927
+    ],
+    [
+     0.0,
+     -1.4309006215206648,
+     -0.886659497645927
+    ]
+   ],
+   "nao": 24,
+   "shells": [
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 0,
+     "norm": 0.9999996475092889
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 1,
+     "norm": 0.9999999038760716
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 2,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 3,
+     "norm": 1.0000001761907755
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 6,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 2,
+     "first_ao": 9,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 14,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 15,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 1,
+     "first_ao": 16,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 19,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 20,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 1,
+     "first_ao": 21,
+     "norm": 1.0
+    }
+   ],
+   "trace_ds": 10.000000000000025,
+   "dm_file": "ks_water_dm.npy",
+   "dm_shape": [
+    24,
+    24
+   ],
+   "points_file": "ks_water_points.npy",
+   "points_shape": [
+    200,
+    3
+   ],
+   "point_stride": 50,
+   "ao_file": "ks_water_ao.npy",
+   "ao_shape": [
+    10,
+    200,
+    24
+   ],
+   "ao_closed_form_worst": 6.056427874906773e-16,
+   "rho_file": "ks_water_rho.npy",
+   "rho_shape": [
+    200,
+    5
+   ],
+   "energies": [
+    {
+     "functional": "lda_vwn",
+     "xc_code": "lda,vwn",
+     "level": 1,
+     "n_points": 10124,
+     "electrons": 9.999890079076126,
+     "exc": -8.800109148005408,
+     "dense_exc_difference": 0.0,
+     "dense_vxc_difference": 3.4235296958147033e-16,
+     "below_threshold_points": 3,
+     "below_threshold_bound": 1.8914823236625657e-30,
+     "file": "ks_water_vxc_lda_vwn_level1.npy",
+     "shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "lda_vwn",
+     "xc_code": "lda,vwn",
+     "level": 3,
+     "n_points": 33698,
+     "electrons": 9.99999983356146,
+     "exc": -8.80016743890749,
+     "dense_exc_difference": 0.0,
+     "dense_vxc_difference": 7.607843807399463e-16,
+     "below_threshold_points": 198,
+     "below_threshold_bound": 3.188065624435363e-32,
+     "file": "ks_water_vxc_lda_vwn_level3.npy",
+     "shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "pbe",
+     "xc_code": "pbe,pbe",
+     "level": 1,
+     "n_points": 10124,
+     "electrons": 9.999890079076126,
+     "exc": -9.279571090477454,
+     "dense_exc_difference": 0.0,
+     "dense_vxc_difference": 1.584120621797664e-15,
+     "below_threshold_points": 3,
+     "below_threshold_bound": 1.8914823236625657e-30,
+     "file": "ks_water_vxc_pbe_level1.npy",
+     "shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "pbe",
+     "xc_code": "pbe,pbe",
+     "level": 3,
+     "n_points": 33698,
+     "electrons": 9.99999983356146,
+     "exc": -9.279622541605544,
+     "dense_exc_difference": 0.0,
+     "dense_vxc_difference": 5.76047177670765e-16,
+     "below_threshold_points": 198,
+     "below_threshold_bound": 3.188065624435363e-32,
+     "file": "ks_water_vxc_pbe_level3.npy",
+     "shape": [
+      24,
+      24
+     ]
+    }
+   ],
+   "gradients": [
+    {
+     "functional": "lda_vwn",
+     "xc_code": "lda,vwn",
+     "level": 1,
+     "file": "ks_water_grad_lda_vwn.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 1.4155343563970746e-15,
+     "fd_atom": 0,
+     "fd_axis": 2,
+     "fd_error": -2.1279867867818325e-09
+    },
+    {
+     "functional": "pbe",
+     "xc_code": "pbe,pbe",
+     "level": 1,
+     "file": "ks_water_grad_pbe.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 2.6922908347160046e-15,
+     "fd_atom": 0,
+     "fd_axis": 2,
+     "fd_error": -2.1502858382760337e-09
+    }
+   ]
+  },
+  {
+   "name": "formaldehyde",
+   "z": [
+    6,
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     2.2771199801008994
+    ],
+    [
+     1.7843375761908096,
+     0.0,
+     -1.1063361700307908
+    ],
+    [
+     -1.7843375761908096,
+     0.0,
+     -1.1063361700307908
+    ]
+   ],
+   "nao": 38,
+   "shells": [
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 0,
+     "norm": 0.99999974094513
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 1,
+     "norm": 0.9999995600866948
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 2,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 3,
+     "norm": 0.9999994418484384
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 6,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 2,
+     "first_ao": 9,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 14,
+     "norm": 0.9999996475092889
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 15,
+     "norm": 0.9999999038760716
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 16,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 1,
+     "first_ao": 17,
+     "norm": 1.0000001761907755
+    },
+    {
+     "atom": 1,
+     "l": 1,
+     "first_ao": 20,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 2,
+     "first_ao": 23,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 28,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 29,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 1,
+     "first_ao": 30,
+     "norm": 1.0
+    },
+    {
+     "atom": 3,
+     "l": 0,
+     "first_ao": 33,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 3,
+     "l": 0,
+     "first_ao": 34,
+     "norm": 1.0
+    },
+    {
+     "atom": 3,
+     "l": 1,
+     "first_ao": 35,
+     "norm": 1.0
+    }
+   ],
+   "trace_ds": 16.000000000000014,
+   "dm_file": "ks_formaldehyde_dm.npy",
+   "dm_shape": [
+    38,
+    38
+   ],
+   "points_file": "ks_formaldehyde_points.npy",
+   "points_shape": [
+    200,
+    3
+   ],
+   "point_stride": 76,
+   "ao_file": "ks_formaldehyde_ao.npy",
+   "ao_shape": [
+    10,
+    200,
+    38
+   ],
+   "ao_closed_form_worst": 5.942903452723044e-16,
+   "rho_file": "ks_formaldehyde_rho.npy",
+   "rho_shape": [
+    200,
+    5
+   ],
+   "energies": [
+    {
+     "functional": "lda_vwn",
+     "xc_code": "lda,vwn",
+     "level": 1,
+     "n_points": 15304,
+     "electrons": 16.000062298304574,
+     "exc": -13.78905362979321,
+     "dense_exc_difference": 0.0,
+     "dense_vxc_difference": 9.127648385981784e-16,
+     "below_threshold_points": 165,
+     "below_threshold_bound": 5.106502437449309e-30,
+     "file": "ks_formaldehyde_vxc_lda_vwn_level1.npy",
+     "shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "lda_vwn",
+     "xc_code": "lda,vwn",
+     "level": 3,
+     "n_points": 47816,
+     "electrons": 16.00000149378882,
+     "exc": -13.789053958834074,
+     "dense_exc_difference": 0.0,
+     "dense_vxc_difference": 1.2170191992984525e-15,
+     "below_threshold_points": 622,
+     "below_threshold_bound": 1.4815661027319044e-30,
+     "file": "ks_formaldehyde_vxc_lda_vwn_level3.npy",
+     "shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "pbe",
+     "xc_code": "pbe,pbe",
+     "level": 1,
+     "n_points": 15304,
+     "electrons": 16.000062298304574,
+     "exc": -14.575007990887421,
+     "dense_exc_difference": 0.0,
+     "dense_vxc_difference": 4.319557323683992e-16,
+     "below_threshold_points": 165,
+     "below_threshold_bound": 5.106502437449309e-30,
+     "file": "ks_formaldehyde_vxc_pbe_level1.npy",
+     "shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "pbe",
+     "xc_code": "pbe,pbe",
+     "level": 3,
+     "n_points": 47816,
+     "electrons": 16.00000149378882,
+     "exc": -14.57501580084314,
+     "dense_exc_difference": 0.0,
+     "dense_vxc_difference": 7.199301996683623e-16,
+     "below_threshold_points": 622,
+     "below_threshold_bound": 1.4815661027319044e-30,
+     "file": "ks_formaldehyde_vxc_pbe_level3.npy",
+     "shape": [
+      38,
+      38
+     ]
+    }
+   ],
+   "gradients": [
+    {
+     "functional": "lda_vwn",
+     "xc_code": "lda,vwn",
+     "level": 1,
+     "file": "ks_formaldehyde_grad_lda_vwn.npy",
+     "shape": [
+      4,
+      6
+     ],
+     "translation": 1.8457457784393227e-15,
+     "fd_atom": 0,
+     "fd_axis": 2,
+     "fd_error": 6.360144633177356e-10
+    },
+    {
+     "functional": "pbe",
+     "xc_code": "pbe,pbe",
+     "level": 1,
+     "file": "ks_formaldehyde_grad_pbe.npy",
+     "shape": [
+      4,
+      6
+     ],
+     "translation": 1.5543122344752192e-15,
+     "fd_atom": 0,
+     "fd_axis": 2,
+     "fd_error": 6.738352098523137e-10
+    }
+   ]
+  }
+ ]
+}
