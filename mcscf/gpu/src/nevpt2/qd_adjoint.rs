@@ -67,6 +67,41 @@
 //! (`docs/nevpt2_gradient.md`, "Dynamic weights"). **The frozen core** is
 //! [`super::adjoint`]'s: the builders over the whole core, the walk over
 //! the correlated frame, its Λ at the frame's corner.
+//!
+//! # The uniform perturber space
+//!
+//! Under `perturbers = "uniform"` (`docs/nevpt2.md`, "The uniform
+//! perturber space") a class's off-root Dyall block reads every ordered
+//! pair's transition f3ca and f3ac, and the solve the model-space h =
+//! diag(E). The forward is the builders as above, then [`uniform_f3s`],
+//! the energy step's: (I, J), I < J, by `trans_rdm3_f3` and (J, I) by the
+//! f3 reversal from them, over the shared (tu|vw) and (I, J)'s dm3
+//! ([`QdBuilt::uniform_pairs`] the walk's inputs). **E_r is root r's active
+//! energy** over its own entry ([`active_energies`]): the CASCI energy less the core energy every
+//! root shares, which the solve's h less its mean diagonal drops, so the
+//! couplings are the step's at its CASCI energies and E's bars, h̄'s
+//! diagonal, reach (h, B, c) through the same arrays as every other bar:
+//! onto the shared h1eff's and h2e's bars and each root's own dm1's and
+//! dm2's ([`pc_effective_hamiltonian_uniform_adjoint`]).
+//!
+//! **The reverse** ([`qd_adjoint_uniform_streamed`]) holds, through the
+//! walk, every ordered pair's f3s and one bar set a pair, h1eff, h2e,
+//! dm1, dm2, dm3, f3ca and f3ac, which the walk adds onto in place of the
+//! hand-off, and every other root's h1eff and h2e bars, all summed onto
+//! the shared ones after it. Then
+//! each unordered pair I < J is folded: both orders' dm1 and dm2 bars
+//! into their dm3's by the traces' adjoint, (J, I)'s f3 bars by
+//! [`reversed_f3_adjoint`] onto (I, J)'s dm3, f3ca and f3ac bars and
+//! (tu|vw)'s, (J, I)'s dm3 bar reversed onto (I, J)'s, and (I, J)'s three
+//! by `fb_ci::rdm::trans_rdm3_f3_adjoint` onto ȳ_I, ȳ_J and (tu|vw)'s
+//! bar, which goes onto h2e's before the builders run backwards as above.
+//! **Closed shells only**: an open-shell reference (N_α ≠ N_β) is
+//! refused, `InvalidConfig`, its classes' bars not yet checked against
+//! their differences. Only the streamed form is built: at L-RSB's
+//! CAS(12,12) SA-3 the resident one would hold Λ (`n_aux n_mo²`, 5.4 GiB)
+//! and B_cv and B_vc whole on gpu0 beside the uniform solve's scratch,
+//! over the card's cap (`docs/measured/nevpt2.md`, the uniform space's
+//! entry).
 
 use std::cell::Cell;
 use std::ops::DerefMut;
@@ -74,7 +109,7 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_ci::rdm::{
     Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
-    trans_rdm3_adjoint,
+    trans_rdm3_adjoint, trans_rdm3_f3, trans_rdm3_f3_adjoint,
 };
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -88,14 +123,16 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
     BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Holds, LambdaAt, Shape, WalkOnto,
-    builders_backward, capped, frame_bars, frame_streamed, lent, other_target, read, runs_forward,
-    source, split, terms, tile_of, whole,
+    builders_backward, capped, frame_bars, frame_streamed, lent, other_target, put, read,
+    runs_forward, source, split, terms, tile_of, whole,
 };
-use super::integrals::{BHost, MoBlocks, Streamed, StreamedBars};
+use super::integrals::{BHost, BlockSource, LambdaTarget, MoBlocks, Streamed, StreamedBars};
 use super::intermediates::{
-    F3AC_REVERSED, F3CA_REVERSED, Op, einsum, quadratic, reversed_f3_scratch,
+    F3AC_REVERSED, F3CA_REVERSED, Op, einsum, quadratic, reversed_f3, reversed_f3_scratch,
 };
-use super::sc::EnergyInputs;
+use super::pc;
+use super::pc_adjoint::uniform_class_adjoint;
+use super::sc::{Batch, Class, EnergyInputs};
 use super::sc_adjoint::{EnergyBars, einsum_adjoint, einsum_adjoint_scratch, transition_len};
 use crate::cut;
 
@@ -802,6 +839,21 @@ impl QdBuilt<'_> {
                 }
             })
             .collect()
+    }
+
+    /// [`Self::pairs`] under the uniform perturber space (the module's
+    /// "The uniform perturber space"): each transition entry's f3ca and
+    /// f3ac its pair's, from `f3s` as [`uniform_f3s`] writes them.
+    #[must_use]
+    pub fn uniform_pairs<'s>(&'s self, f3s: &'s impl DeviceSlice<f64>) -> Vec<EnergyInputs<'s>> {
+        let (n, a6) = (self.roots, self.built.shape.a.pow(6));
+        let mut pairs = self.pairs();
+        for (p, (bra, ket)) in off_diagonal(n).enumerate() {
+            let entry = &mut pairs[bra * n + ket];
+            entry.f3ca = part(f3s, 2 * p * a6, a6);
+            entry.f3ac = part(f3s, (2 * p + 1) * a6, a6);
+        }
+        pairs
     }
 }
 
@@ -2693,6 +2745,717 @@ impl Reverse<'_, '_, '_> {
             scratch,
         )
     }
+}
+
+/// The doubles of every ordered pair's transition f3ca and f3ac over `a`
+/// active orbitals and `roots` roots, [`uniform_f3s`]' output.
+fn pairs_f3s_len(a: usize, roots: usize) -> usize {
+    roots * roots.saturating_sub(1) * 2 * a.pow(6)
+}
+
+/// The doubles of one ordered pair's bars under the uniform space: its
+/// h1eff's and h2e's, which a pair's walk adds onto, and its dm1's, dm2's,
+/// dm3's, f3ca's and f3ac's.
+fn uniform_pair_len(a: usize) -> usize {
+    2 * (a * a + a.pow(4)) + 3 * a.pow(6)
+}
+
+/// The front of [`qd_adjoint_uniform_streamed`]'s scratch, held through
+/// its walk: the pairs' share of ȳ, their f3s, their bars, every root's
+/// but the first's h1eff and h2e bars, and the integrals' bar they
+/// collect.
+fn uniform_front(a: usize, roots: usize, n_det: usize) -> usize {
+    let pairs = roots * roots.saturating_sub(1);
+    let others = roots.saturating_sub(1) * (a * a + a.pow(4));
+    roots * n_det + pairs_f3s_len(a, roots) + pairs * uniform_pair_len(a) + others + a.pow(4)
+}
+
+/// The doubles of [`uniform_f3s`]' scratch over `n_det` determinants at
+/// `parity`, a tile under `f`'s cap: a pair's dm1, dm2 and dm3, which it
+/// drops, beside `trans_rdm3_f3`'s tile, or the f3 reversal's.
+///
+/// # Errors
+/// `InvalidConfig` for an f3 reversal row the lowering refuses: none of
+/// the tables' is.
+fn uniform_f3s_scratch(f: &Functional, n_det: usize, parity: Parity) -> Result<usize> {
+    let a = f.counts.act;
+    let tile = capped(f.tile_bytes, n_det, |w| {
+        rdm3_scratch_len(a, n_det, w, parity)
+    });
+    Ok((a * a + a.pow(4) + a.pow(6) + tile).max(reversed_f3_scratch(a)?))
+}
+
+/// The doubles of the pairs' fold after the uniform walk over `n_det`
+/// determinants at `parity`: the more of the traces' adjoints', the f3
+/// reversal's adjoint's, the dm3 reversal's `a⁶` and, beside the bra's,
+/// the ket's and the integrals' bars, `trans_rdm3_f3_adjoint`'s tile
+/// under `f`'s cap.
+///
+/// # Errors
+/// `InvalidConfig` for a trace's or an f3 reversal row's adjoint the
+/// lowering refuses.
+fn uniform_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -> Result<usize> {
+    let a = f.counts.act;
+    let tile = capped(f.tile_bytes, n_det, |w| {
+        rdm3_adjoint_scratch_len(a, n_det, w, parity, true)
+    });
+    Ok((2 * n_det + a.pow(4) + tile)
+        .max(a.pow(6))
+        .max(trace_scratch(a)?)
+        .max(reversed_f3_adjoint_scratch(a)?))
+}
+
+/// The `(device, pinned)` doubles of scratch [`qd_adjoint_uniform_streamed`]
+/// takes over `roots` roots of `n_det` determinants at `parity`, the
+/// uniform walk's `walk` beside it (`pc_adjoint::uniform_adjoint_scratch`'s):
+/// its front, held through the walk, every ordered pair's f3s and their
+/// bars, h1eff's and h2e's among them (`n (n − 1) (2 n_act² + 2 n_act⁴ +
+/// 5 n_act⁶)`), every other root's h1eff and h2e bars, the pairs' share of
+/// ȳ and the integrals' bar they collect, then [`streamed_scratch`]'s at one
+/// seed, its walk's room the more of the walk's, the f3s' build and the
+/// pairs' fold; pinned, the more of the walk's, [`streamed_scratch`]'s and
+/// the model space's energies' read of h2e.
+///
+/// ```
+/// use fb_ci::rdm::Parity;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd_adjoint::{streamed_scratch, uniform_streamed_scratch};
+///
+/// let f = Functional {
+///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+///     frozen: 0,
+///     electrons: 4,
+///     tile_bytes: TILE_BYTES,
+/// };
+/// let none = Parity::None;
+/// let (device, pinned) = uniform_streamed_scratch(&f, 3, (36, none), (1 << 22, 7)).unwrap();
+/// let (rest, _) = streamed_scratch(&f, 3, 1, (36, none), (1 << 22, 7)).unwrap();
+/// // Six ordered pairs' f3s and bars, two roots' h1eff and h2e bars, three
+/// // roots' vectors, (tu|vw)'s bar.
+/// let a6 = 4usize.pow(6);
+/// assert_eq!(device, rest + 6 * (2 * (16 + 256) + 5 * a6) + 2 * (16 + 256) + 3 * 36 + 256);
+/// assert!(pinned >= 256);
+/// ```
+///
+/// # Errors
+/// [`streamed_scratch`]'s, and `InvalidConfig` for an f3 reversal row's
+/// adjoint the lowering refuses.
+pub fn uniform_streamed_scratch(
+    f: &Functional,
+    roots: usize,
+    (n_det, parity): (usize, Parity),
+    walk: (usize, usize),
+) -> Result<(usize, usize)> {
+    let a = f.counts.act;
+    let room = walk
+        .0
+        .max(uniform_f3s_scratch(f, n_det, parity)?)
+        .max(uniform_fold_scratch(f, n_det, parity)?);
+    let (device, pinned) = streamed_scratch(f, roots, 1, (n_det, parity), (room, walk.1))?;
+    Ok((
+        uniform_front(a, roots, n_det) + device,
+        pinned.max(a.pow(4)),
+    ))
+}
+
+/// Every ordered pair's transition f3ca and f3ac over the roots `vectors`
+/// (root r at `[r n_det, (r + 1) n_det)`, of the swap `parity`) into
+/// `f3s`, pair after pair in [`QdBuilt::pairs`]' order without its
+/// diagonal, over `qd`'s (tu|vw), the energy step's arithmetic
+/// (`docs/nevpt2.md`, "The uniform perturber space"): (I, J), I < J, by
+/// `trans_rdm3_f3`, its dm1, dm2 and dm3 dropped, and (J, I) by the f3
+/// reversal from (I, J)'s, over `qd`'s dm3 of (I, J). `scratch` holds a
+/// pair's dm1, dm2 and dm3 beside `trans_rdm3_f3`'s tile of one
+/// determinant, and the reversal's. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for `vectors` not one
+/// vector a root or `f3s` under the pairs' `2 n (n − 1) n_act⁶`;
+/// `trans_rdm3_f3`'s and the f3 reversal's.
+#[track_caller]
+pub fn uniform_f3s(
+    gpu: &GpuResources,
+    f: &Functional,
+    qd: &QdBuilt<'_>,
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
+    f3s: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (a, n) = (qd.built.shape.a, qd.roots);
+    let n_det = strings.0.strings().len() * strings.1.strings().len();
+    let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
+    if vectors.len() != n * n_det || f3s.len() < pairs_f3s_len(a, n) {
+        return Err(Error::config(format!(
+            "nevpt2 uniform f3s: {n} roots take a vector of {n_det} determinants each and {} \
+             doubles of f3s, and are given {} and {}",
+            pairs_f3s_len(a, n),
+            vectors.len(),
+            f3s.len()
+        )));
+    }
+    let vector = |r: usize| part(vectors, r * n_det, n_det);
+    let (eri, delta) = (qd.built.get(Field::Eri), qd.built.get(Field::DeltaA));
+    // (I, J)'s place among the ordered pairs, I < J: (J, I)'s mirror.
+    let mirror = |bra: usize, ket: usize| ket * (n - 1) + bra - 1;
+    for (p, (bra, ket)) in off_diagonal(n).enumerate() {
+        let (before, mut from_p) = split_at_mut(f3s, 2 * p * a6);
+        let (mut ca, mut rest) = split_at_mut(&mut from_p, a6);
+        let mut ac = part_mut(&mut rest, 0, a6);
+        if bra > ket {
+            let at = mirror(bra, ket);
+            let from = (
+                qd.pair(ket, bra)[2],
+                part(&before, 2 * at * a6, a6),
+                part(&before, (2 * at + 1) * a6, a6),
+            );
+            reversed_f3(gpu, a, (eri, delta), from, (&mut ca, &mut ac), scratch)?;
+        } else {
+            let (mut j1, mut rest) = split_at_mut(scratch, a2);
+            let (mut j2, mut rest) = split_at_mut(&mut rest, a4);
+            let (mut j3, mut work) = split_at_mut(&mut rest, a6);
+            trans_rdm3_f3(
+                gpu,
+                strings,
+                (&vector(bra), &vector(ket)),
+                (parity, parity),
+                &eri,
+                (&mut j1, &mut j2, &mut j3),
+                (&mut ca, &mut ac),
+                &mut tile_of(f.tile_bytes, &mut work, n_det, |w| {
+                    rdm3_scratch_len(a, n_det, w, parity)
+                }),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The model space's energies of the n × n `pairs`' roots, each root r's
+/// active energy over its own entry, `⟨h1eff − ½ K, dm1⟩ + ½ ⟨(tu|vw),
+/// dm2⟩`, `K_ps = Σ_k (pk|ks)` and dm2 `make_dm123`'s ⟨E_pq E_rs⟩, on the
+/// host through the host end: E_r less the core energy every root
+/// shares, which the uniform solve's h less its mean diagonal drops
+/// (`pc`'s "The uniform solve"), so the uniform couplings at `diag(E)`
+/// are the energy step's. It waits on the stream.
+///
+/// # Errors
+/// `InvalidConfig` for `pairs` not n × n for any n ≥ 1, or a host end
+/// under `n_act⁴`; a copy's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[track_caller]
+pub fn active_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    pairs: &[EnergyInputs<'_>],
+    host: &mut Option<H>,
+) -> Result<Vec<f64>> {
+    let n = pairs.len().isqrt();
+    let a4 = pairs.first().map_or(0, |p| p.h2e.len());
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if n == 0 || n * n != pairs.len() || room < a4 {
+        return Err(Error::config(format!(
+            "nevpt2 uniform energies: {} pair inputs and a host end of {room} doubles, for n × n \
+             and the {a4} of h2e",
+            pairs.len()
+        )));
+    }
+    let a = pairs[0].h1e.len().isqrt();
+    let h1e = read(gpu, host, &pairs[0].h1e)?;
+    let h2e = read(gpu, host, &pairs[0].h2e)?;
+    (0..n)
+        .map(|r| {
+            let own = &pairs[r * (n + 1)];
+            let dm1 = read(gpu, host, &own.dm1)?;
+            let dm2 = read(gpu, host, &own.dm2)?;
+            let k = exchange(&h2e, a);
+            let one: f64 = (h1e.iter().zip(&k))
+                .zip(&dm1)
+                .map(|((h, k), d)| (h - 0.5 * k) * d)
+                .sum();
+            // (tu|vw) = h2e[t, v, u, w].
+            let two: f64 = (0..a.pow(4))
+                .map(|k| {
+                    let (t, u, v, w) = (k / a.pow(3), (k / (a * a)) % a, (k / a) % a, k % a);
+                    h2e[((t * a + v) * a + u) * a + w] * dm2[k]
+                })
+                .sum();
+            Ok(one + 0.5 * two)
+        })
+        .collect()
+}
+
+/// `K_ps = Σ_k (pk|ks) = Σ_k h2e[p, k, k, s]`, `a × a` row-major.
+fn exchange(h2e: &[f64], a: usize) -> Vec<f64> {
+    (0..a * a)
+        .map(|ps| {
+            let (p, s) = (ps / a, ps % a);
+            (0..a).map(|k| h2e[((p * a + k) * a + k) * a + s]).sum()
+        })
+        .collect()
+}
+
+/// PC's uniform couplings backwards at H̄ = W (`docs/nevpt2.md`, "The
+/// uniform perturber space"): the raw partial derivatives of `Σ_MN W̄_MN
+/// C_MN`, C the couplings
+/// [`pc_effective_hamiltonian_uniform`](super::qd::pc_effective_hamiltonian_uniform)
+/// gives for `pairs` (n × n row-major over `blocks` on gpu0, every entry
+/// given, a transition entry's f3ca and f3ac its pair's) at h = diag(E),
+/// E [`active_energies`]' over the same `pairs`, and `w_bar` n × n
+/// symmetric: each class by `pc_adjoint::uniform_class_adjoint`, its bars
+/// onto every pair's `bars` (n², the shared fields' and the orbital
+/// energies' onto the first's) and onto Λ (`lambda`), then E's, h̄'s
+/// diagonal, through each root's active energy onto the first's h1e and
+/// h2e bars and the root's own dm1 and dm2 bars. Every bar is added onto.
+/// It returns the forward's n² elements. `scratch` and `host` hold
+/// `pc_adjoint::uniform_adjoint_scratch`'s doubles, and `host` `n_act⁴`
+/// besides; `info` and `host_info` one `i32` each.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n,
+/// `w_bar` not n² long or `bars` not one a pair; [`active_energies`]',
+/// `uniform_class_adjoint`'s, the first class's to fail, and a permute's
+/// failure.
+///
+/// # Panics
+/// If `host` or `host_info` is not home: an earlier read failed and took
+/// it.
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc_effective_hamiltonian_adjoint's but the hand-off"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian_uniform_adjoint<H, I>(
+    gpu: &GpuResources,
+    counts: &super::integrals::Counts,
+    blocks: &impl BlockSource,
+    pairs: &[EnergyInputs<'_>],
+    w_bar: &[f64],
+    batch: Batch,
+    floor: f64,
+    bars: &mut [EnergyBars<'_>],
+    mut lambda: impl LambdaTarget,
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<Vec<pc::ClassEnergies>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let n = pairs.len().isqrt();
+    if n == 0 || n * n != pairs.len() || w_bar.len() != pairs.len() || bars.len() != pairs.len() {
+        return Err(Error::config(format!(
+            "nevpt2 PC uniform reverse: {} pairs, {} of W̄ and {} bar sets, for n × n each",
+            pairs.len(),
+            w_bar.len(),
+            bars.len()
+        )));
+    }
+    let energies = active_energies(gpu, pairs, host)?;
+    let h: Vec<f64> = (0..n * n)
+        .map(|at| {
+            if at % (n + 1) == 0 {
+                energies[at / n]
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let given: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
+    #[allow(clippy::disallowed_macros, reason = "h̄, n² doubles on the host")]
+    let mut h_bar = vec![0.0; n * n];
+    let mut columns: Vec<Vec<pc::ClassEnergy>> = Vec::new();
+    for &class in &Class::ALL {
+        columns.push(uniform_class_adjoint(
+            gpu,
+            class,
+            counts,
+            blocks,
+            &given,
+            (&h, w_bar),
+            batch,
+            floor,
+            bars,
+            &mut h_bar,
+            &mut lambda,
+            host,
+            host_info,
+            scratch,
+            info,
+        )?);
+    }
+    // E's bars, h̄'s diagonal, through E_r = ⟨h1e − ½ K, dm1_r⟩ + ½ Σ
+    // h2e[t, v, u, w] dm2_r[t, u, v, w].
+    let a = counts.act;
+    let k = exchange(&read(gpu, host, &pairs[0].h2e)?, a);
+    let square = Block::whole(&[a, a]);
+    let four = Block::whole(&[a; 4]);
+    let swapped = four.permuted(&[0, 2, 1, 3]);
+    for r in 0..n {
+        let e_bar = h_bar[r * (n + 1)];
+        let own = &pairs[r * (n + 1)];
+        let first = &mut bars[0];
+        permute(
+            gpu,
+            e_bar,
+            (&own.dm1, &square),
+            1.0,
+            (&mut first.h1e, &square),
+        )?;
+        permute(
+            gpu,
+            0.5 * e_bar,
+            (&own.dm2, &swapped),
+            1.0,
+            (&mut first.h2e, &four),
+        )?;
+        let mine = &mut bars[r * (n + 1)];
+        permute(
+            gpu,
+            e_bar,
+            (&own.h1e, &square),
+            1.0,
+            (&mut mine.dm1, &square),
+        )?;
+        permute(
+            gpu,
+            0.5 * e_bar,
+            (&own.h2e, &swapped),
+            1.0,
+            (&mut mine.dm2, &four),
+        )?;
+        // −½ ⟨K, dm1_r⟩: onto dm1_r's bar and h2e's, on the host.
+        let dm1 = read(gpu, host, &own.dm1)?;
+        let mut bar = read(gpu, host, &mine.dm1)?;
+        for (b, k) in bar.iter_mut().zip(&k) {
+            *b -= 0.5 * e_bar * k;
+        }
+        put(gpu, host, &mut mine.dm1, bar.into_iter())?;
+        let first = &mut bars[0];
+        let mut bar = read(gpu, host, &first.h2e)?;
+        for (at, b) in bar.iter_mut().enumerate() {
+            let (p, q, r, s) = (at / a.pow(3), (at / (a * a)) % a, (at / a) % a, at % a);
+            if q == r {
+                *b -= 0.5 * e_bar * dm1[p * a + s];
+            }
+        }
+        put(gpu, host, &mut first.h2e, bar.into_iter())?;
+    }
+    (0..n * n)
+        .map(|at| {
+            let classes: Vec<pc::ClassEnergy> = columns.iter().map(|of| of[at].clone()).collect();
+            let total = classes.iter().map(|c| c.energy).sum();
+            let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+                .map_err(|_| Error::config("nevpt2 PC uniform reverse: not eight classes"))?;
+            Ok(pc::ClassEnergies { classes, total })
+        })
+        .collect()
+}
+
+/// [`qd_adjoint_streamed`] under the uniform perturber space
+/// (`docs/nevpt2.md`, "The uniform perturber space"): after the streamed
+/// builders, every ordered pair's f3s by [`uniform_f3s`] in the scratch's
+/// front, then `walk` over the n × n [`QdBuilt::uniform_pairs`] and one
+/// [`EnergyBars`] a pair (root r's own at `(r, r)`, the shared fields' on
+/// `(0, 0)`'s, each transition pair's dm1, dm2, dm3, f3ca and f3ac zeroed
+/// in the front with empty shared fields), with the [`Streamed`] source
+/// and the [`StreamedBars`] target; its walk is
+/// [`pc_effective_hamiltonian_uniform_adjoint`], `info` and `host_info`
+/// captured. Then each unordered pair I < J folded: both orders' dm1 and
+/// dm2 bars into their dm3's by the traces' adjoint, (J, I)'s f3 bars by
+/// the f3 reversal's adjoint and its dm3 bar by the dm3 reversal onto
+/// (I, J)'s, and (I, J)'s by `trans_rdm3_f3_adjoint` onto ȳ_I, ȳ_J and
+/// (tu|vw)'s bar, which goes onto h2e's; then [`qd_adjoint_streamed`]'s
+/// builders backwards. The outputs and the result are
+/// [`qd_adjoint_streamed`]'s; `scratch` and the host end hold
+/// [`uniform_streamed_scratch`]'s doubles at the walk's.
+///
+/// # Errors
+/// [`qd_adjoint_streamed`]'s; `InvalidConfig`, before anything is
+/// enqueued, for an open-shell reference (N_α ≠ N_β) or a scratch under
+/// the front; and [`uniform_f3s`]', `trans_rdm3_f3_adjoint`'s and the
+/// reversals' adjoints'.
+///
+/// # Panics
+/// [`qd_adjoint`]'s.
+#[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
+#[debug_requires(
+    eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux)
+        && le!(lambda.len(), b.as_ref().map_or(0, |h| h.len())),
+    "B and Λ are n_aux n_mo²"
+)]
+#[allow(clippy::too_many_arguments, reason = "qd_adjoint_streamed's")]
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's closure, its arguments spelled out once"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the front, the walk over every pair's bars, then the pairs' fold, in order"
+)]
+#[track_caller]
+pub fn qd_adjoint_uniform_streamed<H, T>(
+    gpu: &GpuResources,
+    f: &Functional,
+    weights: &[f64],
+    (h_mo, b): (Part<'_, f64>, &mut Option<H>),
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
+    walk: impl FnOnce(
+        &QdBuilt<'_>,
+        &[EnergyInputs<'_>],
+        &Streamed<'_, H>,
+        &mut [EnergyBars<'_>],
+        &mut StreamedBars<'_, H>,
+        &mut Option<H>,
+        &mut PartMut<'_, f64>,
+    ) -> Result<T>,
+    buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (h_bar, lambda, y): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut [f64],
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    stage: (&mut PartMut<'_, f64>, [&mut Option<H>; 2]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<QdAdjoint<T>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let (n, a) = (weights.len(), f.counts.act);
+    let n_det = strings.0.strings().len() * strings.1.strings().len();
+    let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
+    let (n_alpha, n_beta) = (strings.0.n_electrons(), strings.1.n_electrons());
+    if n_alpha != n_beta {
+        return Err(Error::config(format!(
+            "nevpt2 QD uniform adjoint: an open-shell reference, {n_alpha} α and {n_beta} β \
+             active electrons, is refused under the uniform perturber space until #5150"
+        )));
+    }
+    let front = uniform_front(a, n, n_det);
+    if scratch.len() < front || y.len() != n * n_det {
+        return Err(Error::config(format!(
+            "nevpt2 QD uniform adjoint: the scratch is {} doubles and ȳ {}, under the {front} \
+             held through the walk, or not the {} of {n} roots",
+            scratch.len(),
+            y.len(),
+            n * n_det
+        )));
+    }
+    let per_electron = 1.0 / f.electrons as f64;
+    let plen = uniform_pair_len(a);
+    let (mut y_pairs, mut rest) = split_at_mut(scratch, n * n_det);
+    let (mut f3s, mut rest) = split_at_mut(&mut rest, pairs_f3s_len(a, n));
+    let others = n.saturating_sub(1) * (a2 + a4);
+    let pairs_len = n * n.saturating_sub(1) * plen + others;
+    let (mut held, mut rest) = split_at_mut(&mut rest, pairs_len);
+    let (mut eri_bar, mut rest) = split_at_mut(&mut rest, a4);
+    let got = qd_adjoint_streamed(
+        gpu,
+        f,
+        weights,
+        (h_mo, b),
+        strings,
+        (vectors, parity),
+        |qd, source, bars, target, _, host, work| {
+            let stream = gpu.stream();
+            {
+                let _f3s = scope!("uniform f3s");
+                uniform_f3s(gpu, f, qd, strings, (vectors, parity), &mut f3s, work)?;
+            }
+            for run in [&mut y_pairs, &mut held, &mut eri_bar] {
+                stream.zero(run)?;
+            }
+            let pairs = qd.uniform_pairs(&f3s);
+            // Each transition pair's bars: five empty shared fields, then
+            // its dm1, dm2, dm3, f3ca and f3ac.
+            let lens: Vec<usize> = (0..n * n.saturating_sub(1))
+                .flat_map(|_| [a2, a4, 0, 0, 0, a2, a4, a6, a6, a6])
+                .chain((1..n).flat_map(|_| [a2, a4]))
+                .collect();
+            let walked = cut(
+                part_mut(&mut held, 0, pairs_len),
+                &lens,
+                Vec::new(),
+                |runs: &mut [PartMut<'_, f64>]| -> Result<T> {
+                    let (runs, extra) = runs.split_at_mut(n * n.saturating_sub(1) * 10);
+                    let walked = {
+                        let mut chunks = runs.chunks_mut(10);
+                        let mut extras = extra.chunks_mut(2);
+                        let mut own = bars.iter_mut();
+                        let mut sets: Vec<EnergyBars<'_>> = Vec::new();
+                        for at in 0..n * n {
+                            if at % (n + 1) == 0 {
+                                let b = own.next().ok_or_else(other_target)?;
+                                // Root r > 0's own h1eff and h2e bars, held
+                                // here: its set's are empty.
+                                let (h1e, h2e) = match at {
+                                    0 => (whole(&mut b.h1e), whole(&mut b.h2e)),
+                                    _ => {
+                                        let [h1e, h2e] = <&mut [PartMut<'_, f64>; 2]>::try_from(
+                                            extras.next().ok_or_else(other_target)?,
+                                        )
+                                        .map_err(|_| other_target())?;
+                                        (whole(h1e), whole(h2e))
+                                    }
+                                };
+                                sets.push(EnergyBars {
+                                    h1e,
+                                    h2e,
+                                    h1e_v_sr: whole(&mut b.h1e_v_sr),
+                                    h1e_v_si: whole(&mut b.h1e_v_si),
+                                    h1e_v_sir: whole(&mut b.h1e_v_sir),
+                                    dm1: whole(&mut b.dm1),
+                                    dm2: whole(&mut b.dm2),
+                                    dm3: whole(&mut b.dm3),
+                                    f3ca: whole(&mut b.f3ca),
+                                    f3ac: whole(&mut b.f3ac),
+                                    e_core: &mut b.e_core[..],
+                                    e_virt: &mut b.e_virt[..],
+                                });
+                            } else {
+                                let chunk = chunks.next().ok_or_else(other_target)?;
+                                let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] =
+                                    <&mut [PartMut<'_, f64>; 10]>::try_from(chunk)
+                                        .map_err(|_| other_target())?;
+                                sets.push(EnergyBars {
+                                    h1e: whole(h1e),
+                                    h2e: whole(h2e),
+                                    h1e_v_sr: whole(sr),
+                                    h1e_v_si: whole(si),
+                                    h1e_v_sir: whole(sir),
+                                    dm1: whole(dm1),
+                                    dm2: whole(dm2),
+                                    dm3: whole(dm3),
+                                    f3ca: whole(f3ca),
+                                    f3ac: whole(f3ac),
+                                    e_core: &mut [],
+                                    e_virt: &mut [],
+                                });
+                            }
+                        }
+                        walk(qd, &pairs, source, &mut sets, target, host, work)?
+                    };
+                    // Every other set's h1eff and h2e bars onto the first's.
+                    {
+                        let first = bars.first_mut().ok_or_else(other_target)?;
+                        let held = runs.chunks(10).map(|c| (&c[0], &c[1]));
+                        for (h1e, h2e) in held.chain(extra.chunks(2).map(|c| (&c[0], &c[1]))) {
+                            add(gpu, h1e, &mut first.h1e)?;
+                            add(gpu, h2e, &mut first.h2e)?;
+                        }
+                    }
+
+                    // Each unordered pair I < J folded onto ȳ_I, ȳ_J and
+                    // (tu|vw)'s bar.
+                    let _fold = scope!("uniform pairs backwards");
+                    let (eri, delta) = (qd.built.get(Field::Eri), qd.built.get(Field::DeltaA));
+                    let vector = |r: usize| part(vectors, r * n_det, n_det);
+                    let index =
+                        |bra: usize, ket: usize| bra * (n - 1) + ket - usize::from(ket > bra);
+                    for (bra, ket) in off_diagonal(n).filter(|(i, j)| i < j) {
+                        let (lo, hi) = (index(bra, ket), index(ket, bra));
+                        let (front, back) = runs.split_at_mut(hi * 10);
+                        let [.., m1, m2, m3, mca, mac] = <&mut [PartMut<'_, f64>; 10]>::try_from(
+                            &mut front[lo * 10..lo * 10 + 10],
+                        )
+                        .map_err(|_| other_target())?;
+                        let [.., o1, o2, o3, oca, oac] =
+                            <&mut [PartMut<'_, f64>; 10]>::try_from(&mut back[..10])
+                                .map_err(|_| other_target())?;
+                        for (pair, d1, d2, d3) in [
+                            ((bra, ket), m1, &mut *m2, &mut *m3),
+                            ((ket, bra), o1, &mut *o2, &mut *o3),
+                        ] {
+                            let [_, dm2, dm3] = qd.pair(pair.0, pair.1);
+                            traces_adjoint(
+                                gpu,
+                                (a, per_electron),
+                                delta,
+                                (dm2, dm3),
+                                part(d1, 0, a2),
+                                d2,
+                                d3,
+                                work,
+                            )?;
+                        }
+                        let [_, _, dm3] = qd.pair(bra, ket);
+                        reversed_f3_adjoint(
+                            gpu,
+                            a,
+                            (eri, delta),
+                            dm3,
+                            (part(oca, 0, a6), part(oac, 0, a6)),
+                            (
+                                &mut whole(&mut eri_bar),
+                                &mut whole(m3),
+                                &mut whole(mca),
+                                &mut whole(mac),
+                            ),
+                            work,
+                        )?;
+                        {
+                            let mut tmp = part_mut(work, 0, a6);
+                            reverse_dm3_onto(gpu, a, o3, &mut tmp, m3)?;
+                        }
+                        let (mut bra_bar, mut rest) = split_at_mut(work, n_det);
+                        let (mut ket_bar, mut rest) = split_at_mut(&mut rest, n_det);
+                        let (mut eri_one, mut tile) = split_at_mut(&mut rest, a4);
+                        trans_rdm3_f3_adjoint(
+                            gpu,
+                            strings,
+                            (&vector(bra), &vector(ket)),
+                            (parity, parity),
+                            &eri,
+                            &*m3,
+                            (part(mca, 0, a6), part(mac, 0, a6), Some(dm3)),
+                            (&mut bra_bar, &mut ket_bar),
+                            &mut eri_one,
+                            &mut tile_of(f.tile_bytes, &mut tile, n_det, |w| {
+                                rdm3_adjoint_scratch_len(a, n_det, w, parity, true)
+                            }),
+                        )?;
+                        add(
+                            gpu,
+                            &bra_bar,
+                            &mut part_mut(&mut y_pairs, bra * n_det, n_det),
+                        )?;
+                        add(
+                            gpu,
+                            &ket_bar,
+                            &mut part_mut(&mut y_pairs, ket * n_det, n_det),
+                        )?;
+                        add(gpu, &eri_one, &mut eri_bar)?;
+                    }
+                    Ok(walked)
+                },
+            )?;
+            // (tu|vw)'s bar onto h2e's, h2e[t, u, v, w] = (tv|uw).
+            let first = bars.first_mut().ok_or_else(other_target)?;
+            let swapped = Block::whole(&[a; 4]).permuted(&[0, 2, 1, 3]);
+            permute(
+                gpu,
+                1.0,
+                (&eri_bar, &swapped),
+                1.0,
+                (&mut first.h2e, &Block::whole(&[a; 4])),
+            )?;
+            Ok(walked)
+        },
+        buffers,
+        (h_bar, lambda, &mut *y),
+        host,
+        stage,
+        &mut rest,
+    )?;
+    add(gpu, &y_pairs, y)?;
+    Ok(got)
 }
 
 #[cfg(test)]
