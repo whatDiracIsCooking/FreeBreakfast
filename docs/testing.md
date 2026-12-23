@@ -1670,6 +1670,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_nac_device.rs`: `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_sc_and_pc`, `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_pc`; representatives `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_pc_adjoint_device.rs`: `each_class_in_batches_of_three_is_itself_whole`, `the_fixed_walk_at_its_own_multipliers_is_the_reverse`; representatives `the_whole_calls_bars_match_the_difference_of_the_energy`.
 - `mcscf/gpu/tests/device/nevpt2_pc_couplings_hvp_device.rs`: `a_kets_product_with_its_bra_matches_the_difference_of_its_bars`; representatives `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`.
+- `mcscf/gpu/tests/device/nevpt2_pc_couplings_second_device.rs`: `a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first`; representatives `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`.
 - `mcscf/gpu/tests/device/nevpt2_pc_device.rs`: `eight_classes_are_block2s_whole_and_in_batches_of_three`; representatives `pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies`.
 - `mcscf/gpu/tests/device/nevpt2_pc_hessian_product_chunks_device.rs`: `every_chunk_reads_one_store`, `every_qd_chunk_reads_one_store`; representatives `the_whole_walk_is_symmetric`, `the_qd_product_is_symmetric_and_its_weight_slot_the_difference`.
 - `mcscf/gpu/tests/device/nevpt2_pc_hessian_product_device.rs`: `pcs_product_is_the_difference_of_its_adjoint_and_symmetric`; representatives `the_whole_walk_is_symmetric`.

@@ -417,7 +417,7 @@ pub fn couplings_hvp_scratch(
 
 /// The fields of [`shift`]'s layout an entry holds, before the five B
 /// blocks: a bra's shifted entry is these alone.
-const ENTRY: usize = 10;
+pub(super) const ENTRY: usize = 10;
 
 /// [`class_energy_hvp_at`] at the round-off cut, floor 0, with the kept
 /// span's rotation left out ([`Rotation::Out`]): `base` walked at floor 0.
@@ -2288,7 +2288,7 @@ where
 /// The entry [`shift`] laid in `held` from `offset` over `lens` from
 /// `of`, each field `of`'s own length, with the moved orbital energies
 /// `e`; δ is `of`'s.
-fn laid<'h>(
+pub(super) fn laid<'h>(
     (held, offset): (&'h impl DeviceSlice<f64>, usize),
     lens: &[usize; 15],
     of: &EnergyInputs<'h>,
@@ -2673,7 +2673,7 @@ pub(super) fn rows_len(class: Class, counts: &Counts, bras: usize, m: usize) -> 
 /// The rows of a batch of tuples `ts` within the whole extent's, `n`
 /// sets of them (shares or bras) laid one after another, `rows` a set:
 /// each set's run in the whole and in the batch.
-fn runs(
+pub(super) fn runs(
     n: usize,
     rows: usize,
     (ts, m): (&Range<usize>, usize),
