@@ -384,4 +384,3 @@ in all; the largest is 100 KB (`hi_x2c-svpall_uncontracted_*_h?_ao`, 112 ×
 112), under pre-commit's 3 MB. `git status` after the write shows only new
 files: milestone 103's 108 files, the formaldehyde and thioformaldehyde
 `so_matrix`/`so_levels` aside (new), are byte for byte as committed.
-
