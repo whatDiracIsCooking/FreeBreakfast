@@ -1,8 +1,8 @@
 //! `fb_mcscf::caspt2::sigma_it` on GPU 0 (tier 4; `docs/caspt2.md`, "The
-//! bars"): the f_it couplings it applies, both ways, at the oracle's cases of
+//! bars"): the five f_it couplings, both ways, at the oracle's cases of
 //! `tests/data/caspt2/` that have a core and an active orbital, each
 //! class's basis its own `class_energy`'s, a paired class's ± blocks its
-//! `paired`'s.
+//! `paired`'s, Sijrs's functions their own.
 //!
 //! - **Against the oracle** (`sigma_matches_the_oracle`): the oracle's
 //!   `sigma_<P>_<Q>`, its dense H0 block on its seeded probe, taken into
@@ -54,7 +54,8 @@ const ORACLE: f64 = 1e-10;
 const SYMMETRY: f64 = 1e-12;
 
 /// A class's basis in the oracle's run: its basis size `d`, S row-major
-/// `d × d`, U `d × m` column-major and `m`, and a paired class's ± blocks.
+/// `d × d`, U `d × m` column-major and `m`, and a paired class's ± blocks;
+/// Sijrs's `1`, `[1]`, `[1]`, 1, its functions their own.
 struct Basis {
     class: Class,
     d: usize,
@@ -67,20 +68,27 @@ struct Basis {
 fn basis(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<'_>) -> Basis {
     let c = inputs.space.counts;
     let d = pc_basis(class, c.act);
-    let on = gpu.stream();
-    let mut s = budget.device::<f64>(0, d * d);
-    let mut a = budget.device::<f64>(0, d * d);
-    let mut work = budget.device::<f64>(0, block_scratch(class, &c).unwrap());
-    let mut host = Some(budget.pinned::<f64>(0, d * d));
-    class_block(gpu, class, inputs, &mut host, &mut s, &mut a, &mut work).unwrap();
-    let s = read(budget, on, &s);
+    let s = if class == Class::Sijrs {
+        vec![1.0]
+    } else {
+        let on = gpu.stream();
+        let mut s = budget.device::<f64>(0, d * d);
+        let mut a = budget.device::<f64>(0, d * d);
+        let mut work = budget.device::<f64>(0, block_scratch(class, &c).unwrap());
+        let mut host = Some(budget.pinned::<f64>(0, d * d));
+        class_block(gpu, class, inputs, &mut host, &mut s, &mut a, &mut work).unwrap();
+        read(budget, on, &s)
+    };
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k)).unwrap();
     let (device, pinned) = class_scratch(class, &c, Batch::Width(0), lwork).unwrap();
     let mut work = budget.device::<f64>(0, device.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let mut info = budget.device::<i32>(0, 1);
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    let (solved, pm) = if matches!(class, Class::Sij | Class::Sijr) {
+    let (solved, pm) = if matches!(
+        class,
+        Class::Sij | Class::Sijr | Class::Srs | Class::Srsi | Class::Sijrs
+    ) {
         let (solved, pm) = paired(
             gpu,
             class,
@@ -107,12 +115,17 @@ fn basis(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<
         .unwrap_or_else(|e| panic!("{class:?}: {e}"));
         (solved, None)
     };
-    let m = solved.u.len() / d;
+    let u = if class == Class::Sijrs {
+        vec![1.0]
+    } else {
+        solved.u
+    };
+    let m = u.len() / d;
     Basis {
         class,
         d,
         s,
-        u: solved.u,
+        u,
         m,
         pm,
     }
@@ -123,7 +136,8 @@ fn pc_basis(class: Class, n: usize) -> usize {
     match class {
         Class::Sr | Class::Si => n.pow(3),
         Class::Sir => 2 * n * n,
-        Class::Sij => n * n,
+        Class::Sij | Class::Srs => n * n,
+        Class::Sijrs => 1,
         _ => n,
     }
 }
@@ -133,7 +147,7 @@ fn pc_basis(class: Class, n: usize) -> usize {
 /// R PC's basis index.
 fn to_pc(class: Class, case: &Case, raw: &[f64]) -> Vec<f64> {
     let c = case.space.counts;
-    let (nc, n) = (c.core, c.act);
+    let (nc, n, nv) = (c.core, c.act, c.virt);
     let labels: Vec<usize> = case.record["labels"][format!("{class:?}")]
         .as_array()
         .expect("labels")
@@ -152,7 +166,9 @@ fn to_pc(class: Class, case: &Case, raw: &[f64]) -> Vec<f64> {
         let (t, r) = match class {
             Class::Sr | Class::Si => (l[0], relabel(class, n, (l[1] * n + l[2]) * n + l[3])),
             Class::Sir => (l[1] * nc + l[0], (l[2] * n + l[3]) * n + l[4]),
-            Class::Sij => (l[0] * nc + l[1], l[2] * n + l[3]),
+            Class::Sij | Class::Srs => (l[0] * labels[1] + l[1], l[2] * n + l[3]),
+            Class::Srsi => ((l[0] * nv + l[1]) * nc + l[2], l[3]),
+            Class::Sijrs => (((l[0] * nv + l[2]) * nc + l[1]) * nv + l[3], 0),
             _ => ((l[2] * nc + l[1]) * nc + l[0], l[3]),
         };
         out[t * d + r] = v;
@@ -161,14 +177,36 @@ fn to_pc(class: Class, case: &Case, raw: &[f64]) -> Vec<f64> {
 }
 
 /// The exchange partner of a paired class's tuple `t`: Sij's `(j, i)`,
-/// Sijr's `(a, i, j)`.
+/// Srs's `(b, a)`, Sijr's `(a, i, j)`, Srsi's `(b, a, i)`.
 fn partner(class: Class, c: &Counts, t: usize) -> usize {
-    let nc = c.core;
-    if class == Class::Sij {
-        (t % nc) * nc + t / nc
-    } else {
-        (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc
+    let (nc, nv) = (c.core, c.virt);
+    match class {
+        Class::Sij | Class::Srs => {
+            let e = if class == Class::Sij { nc } else { nv };
+            (t % e) * e + t / e
+        }
+        Class::Srsi => ((t / nc) % nv * nv + t / (nv * nc)) * nc + t % nc,
+        _ => (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc,
     }
+}
+
+/// Sijrs's covariant over its raw functions `(i, a, j, b)`:
+/// `4 (x_iajb + x_jbia) − 2 (x_ibja + x_jaib)`, its metric's δ's.
+fn sijrs_covariant(c: &Counts, x: &[f64]) -> Vec<f64> {
+    let (nc, nv) = (c.core, c.virt);
+    let at = |i: usize, a: usize, j: usize, b: usize| ((i * nv + a) * nc + j) * nv + b;
+    let mut out = vec![0.0; x.len()];
+    for i in 0..nc {
+        for a in 0..nv {
+            for j in 0..nc {
+                for b in 0..nv {
+                    out[at(i, a, j, b)] = 4.0 * (x[at(i, a, j, b)] + x[at(j, b, i, a)])
+                        - 2.0 * (x[at(i, b, j, a)] + x[at(j, a, i, b)]);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `Uᵀ M x` a tuple over `[tuple][R]` rows `x`, M PC's S row-major
@@ -205,11 +243,14 @@ fn project(b: &Basis, x: &[f64]) -> Vec<f64> {
 
 /// The per-tuple covariant `⟨Ω_t U | x⟩` of raw `[tuple][R]` amplitudes
 /// over the whole metric: `Uᵀ S x` a tuple, and of a paired class
-/// `Uᵀ (S_d x_t + S_x x_t′)` (`classes`' "The ± blocks": Sij's S and S P,
-/// Sijr's 2 S and −S).
+/// `Uᵀ (S_d x_t + S_x x_t′)` (`classes`' "The ± blocks": Sij's and Srs's
+/// S and S P, Sijr's and Srsi's 2 S and −S, Sijrs's [`sijrs_covariant`]).
 fn covariant(b: &Basis, c: &Counts, x: &[f64]) -> Vec<f64> {
     if b.pm.is_none() {
         return into_basis(b, true, x);
+    }
+    if b.class == Class::Sijrs {
+        return sijrs_covariant(c, x);
     }
     let (d, n) = (b.d, c.act);
     let mut out = Vec::with_capacity(x.len() / d * b.m);
@@ -218,7 +259,7 @@ fn covariant(b: &Basis, c: &Counts, x: &[f64]) -> Vec<f64> {
             let p = partner(b.class, c, t);
             &x[p * d..(p + 1) * d]
         });
-        let mixed: Vec<f64> = if b.class == Class::Sij {
+        let mixed: Vec<f64> = if matches!(b.class, Class::Sij | Class::Srs) {
             (0..d)
                 .map(|r| own[r] + other[(r % n) * n + r / n])
                 .collect()

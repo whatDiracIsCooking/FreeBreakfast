@@ -196,8 +196,8 @@ moves are, each block is δ's over the tuples times f_lw times an active
 factor G at the table's order (`caspt2.tex`, "The couplings through
 f_it"; `fb_mcscf::caspt2::sigma_it`). U_Pᵀ G U_Q is built once a state.
 Labels are the oracle's, γ dm1, Γ dm2 and D dm3, every ordered tuple its
-own; a paired class's side wraps as σ_± = Tᵀ σ T. Srs–Srsi and
-Srsi–Sijrs are not built yet.
+own (Sijrs's its functions E_ri E_sj); a paired class's side wraps as
+σ_± = Tᵀ σ T.
 
 - **Sr–Sir**: C[(i,r,0,tu),(r′,xyz)] = −δ_rr′ Σ_w f_iw D[u,t,w,x,y,z];
   C[(i,r,1,tu),(r′,xyz)] = δ_rr′ Σ_w f_iw (2δ_tw Γ[u,x,y,z] −
@@ -208,6 +208,10 @@ Srsi–Sijrs are not built yet.
 - **Sir–Sijr**: C[(ijr,t),(k r′ κ xy)] = δ_rr′ Σ_w (δ_ik f_jw K_κ +
   δ_jk f_iw K′_κ)[t,w,x,y], K_0 = Γ[w,t,x,y] − 2δ_tw γ_xy,
   K_1 = Γ[x,t,w,y] − 2δ_tx γ_wy, K′_0 = −2K_0, K′_1 = K_0.
+- **Srs–Srsi**: C[(rsi,t),(r′s′,xy)] = Σ_w f_iw (δ_rr′δ_ss′ K[t,w,x,y] +
+  δ_rs′δ_sr′ K[t,w,y,x]), K = δ_tx γ_wy − Γ[w,x,t,y].
+- **Srsi–Sijrs**: C[(ijrs),(r′s′k,x)] = −Σ_w γ_wx (δ_ik f_jw
+  (2δ_rr′δ_ss′ − δ_rs′δ_sr′) + δ_jk f_iw (2δ_rs′δ_sr′ − δ_rr′δ_ss′)).
 
 ### The couplings through f_ta
 
