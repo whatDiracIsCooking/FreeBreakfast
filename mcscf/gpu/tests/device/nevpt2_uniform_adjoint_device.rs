@@ -27,6 +27,19 @@
 //!   `pc::class_energies`' class energy within 1e-12 relative: the
 //!   stacked solve at n = 1 is the conventional one, h′ = 0, the same
 //!   arithmetic but A3's transition row, equal on a root to rounding.
+//! - **(c) The block restriction, backwards**: at one root, h = E₀ and
+//!   W̄ = 1, every class's `uniform_class_adjoint` against
+//!   `class_energy_adjoint`, its energy within 1e-12 relative and
+//!   ⟨bars, d⟩ within `ε d² κ^½` of the largest term, κ the class's
+//!   kept metric's condition (`ClassEnergy::kept`'s reciprocal), along
+//!   (a)'s curve with h1e and h2e moved within their symmetry groups, and
+//!   along h1e and h2e alone (`docs/nevpt2.md`, "The uniform perturber
+//!   space", the bar's derivation).
+//! - **(d) The forward chains at one root**: every intermediate with a
+//!   transition form, `make` against `make_transition` at ⟨M|M⟩ = 1, by
+//!   the central difference of each along a seeded direction of h1e and
+//!   h2e in their symmetry groups, within 1e-12 of its largest element:
+//!   the two are one function of h at a root's RDMs.
 
 #![allow(
     clippy::disallowed_macros,
@@ -40,7 +53,9 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc::{
     ClassEnergies, class_energies, class_energies_scratch, uniform_scratch,
 };
-use fb_mcscf::nevpt2::pc_adjoint::{uniform_adjoint_scratch, uniform_class_adjoint};
+use fb_mcscf::nevpt2::pc_adjoint::{
+    adjoint_scratch, class_energy_adjoint, uniform_adjoint_scratch, uniform_class_adjoint,
+};
 use fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_uniform;
 use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -59,6 +74,10 @@ const DIFFERENCE: f64 = 1e-7;
 /// The reverse's ⟨W̄, C⟩ against the forward's, and the block restriction
 /// against the conventional class energies, relative.
 const BLOCK: f64 = 1e-12;
+/// The step of (d)'s central difference along h1e and h2e: each
+/// intermediate is affine in them, so the difference is exact but for its
+/// rounding, `~ ε |value| / step`.
+const STEP_H: f64 = 1e-3;
 /// The direction's, W̄'s and h's seeds.
 const SEED: u64 = 4872;
 /// h's off-diagonal part, hartree, before its unit direction's scale.
@@ -360,6 +379,106 @@ fn uniform(
     (energies, Bars { fields, lambda }, h_bar)
 }
 
+/// The conventional reverse of `class` at pair (0, 0) of `p`, alone: its
+/// energy, its smallest kept metric eigenvalue over its largest, and its
+/// bars.
+fn conventional(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (c, class): (&Counts, Class),
+    p: &Point,
+) -> (f64, f64, Bars) {
+    let stream = gpu.stream();
+    let card = OnCard::new(budget, stream, c, p);
+    let (mut bufs, lens) = bar_buffers(budget, stream, p);
+    let (mut e_core, mut e_virt) = (vec![0.0; c.core], vec![0.0; c.virt]);
+    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let batch = Batch::Width(0);
+    let (dev, pinned) = adjoint_scratch(class, c, batch, lwork(gpu, c, 1)).unwrap();
+    let mut work = budget.device::<f64>(0, dev.max(1));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    let got = {
+        let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] = &mut bufs[..] else {
+            unreachable!()
+        };
+        let mut bars = EnergyBars {
+            h1e: part_mut(h1e, 0, lens[0]),
+            h2e: part_mut(h2e, 0, lens[1]),
+            h1e_v_sr: part_mut(sr, 0, lens[2]),
+            h1e_v_si: part_mut(si, 0, lens[3]),
+            h1e_v_sir: part_mut(sir, 0, lens[4]),
+            dm1: part_mut(dm1, 0, lens[5]),
+            dm2: part_mut(dm2, 0, lens[6]),
+            dm3: part_mut(dm3, 0, lens[7]),
+            f3ca: part_mut(f3ca, 0, lens[8]),
+            f3ac: part_mut(f3ac, 0, lens[9]),
+            e_core: &mut e_core,
+            e_virt: &mut e_virt,
+        };
+        let len = p.b.len();
+        let mut lambda = part_mut(&mut lambda, 0, len);
+        class_energy_adjoint(
+            gpu,
+            class,
+            c,
+            &card.blocks,
+            &card.inputs(p, 0, 0),
+            batch,
+            0.0,
+            &mut bars,
+            (&mut lambda, 0),
+            &mut host,
+            &mut host_info,
+            &mut work,
+            &mut info,
+        )
+        .unwrap()
+    };
+    let all: Vec<Vec<f64>> = bufs
+        .iter()
+        .zip(&lens)
+        .map(|(b, &l)| download(budget, stream, &part(b, 0, l)))
+        .collect();
+    let mut fields = all[..5].to_vec();
+    fields.push(e_core);
+    fields.push(e_virt);
+    fields.extend(all[5..].iter().cloned());
+    let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
+    (got.energy, got.kept, Bars { fields, lambda })
+}
+
+/// h1e's and h2e's index symmetry groups in their stored layout, as axis
+/// permutations (`numpy.transpose`'s): h1e symmetric, h2e under the real
+/// orbitals' eight.
+const H1E_GROUP: [&[usize]; 2] = [&[0, 1], &[1, 0]];
+const H2E_GROUP: [&[usize]; 8] = [
+    &[0, 1, 2, 3],
+    &[0, 3, 2, 1],
+    &[1, 0, 3, 2],
+    &[1, 2, 3, 0],
+    &[2, 1, 0, 3],
+    &[2, 3, 0, 1],
+    &[3, 0, 1, 2],
+    &[3, 2, 1, 0],
+];
+
+/// `a`, of rank `axes.len()` over `n` a side, with its axes permuted as
+/// `numpy.transpose(a, axes)`.
+fn transposed(a: &[f64], n: usize, axes: &[usize]) -> Vec<f64> {
+    let rank = axes.len();
+    let stride = |k: usize| n.pow((rank - 1 - k) as u32);
+    (0..a.len())
+        .map(|at| {
+            let from: usize = (0..rank)
+                .map(|k| ((at / stride(k)) % n) * stride(axes[k]))
+                .sum();
+            a[from]
+        })
+        .collect()
+}
+
 /// `p` at one root, pair (0, 0) alone.
 fn one_root(p: &Point) -> Point {
     let mut fields = p.fields[..SHARED.len()].to_vec();
@@ -490,4 +609,168 @@ fn at_one_root_the_uniform_couplings_are_the_conventional_class_energies() {
             "{class:?}: the uniform coupling at one root {a:e} against the class energy {b:e}"
         );
     }
+}
+
+/// `a` averaged over `group`'s permutations of its axes.
+fn symmetrized(a: &[f64], n: usize, group: &[&[usize]]) -> Vec<f64> {
+    let mut out = vec![0.0; a.len()];
+    for g in group {
+        for (o, x) in out.iter_mut().zip(transposed(a, n, g)) {
+            *o += x / group.len() as f64;
+        }
+    }
+    out
+}
+
+/// A direction of `p` along h1e and h2e alone, each seeded and in its
+/// symmetry group.
+fn along_h(p: &Point, n_act: usize) -> Point {
+    let mut d = p.moved(p, -1.0);
+    d.fields[0] = symmetrized(&fd::direction(SEED + 7, n_act.pow(2)), n_act, &H1E_GROUP);
+    d.fields[1] = symmetrized(&fd::direction(SEED + 8, n_act.pow(4)), n_act, &H2E_GROUP);
+    d
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_one_root_the_uniform_reverse_is_the_conventional_one_to_its_metrics_conditioning() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = load(CASE);
+    let e0 = must(&case_dir(CASE), "casci_energies").1[0];
+    let one = one_root(&at);
+    let h_only = along_h(&one, c.act);
+    let (mut curve, _) = tangent(&one, c.act);
+    curve.fields[..2].clone_from_slice(&h_only.fields[..2]);
+    let mut misses = Vec::new();
+    for class in Class::ALL {
+        let (energies, uni, _) = uniform(
+            &budget,
+            &gpu,
+            (&c, class, Batch::Width(0)),
+            &one,
+            (&[e0], &[1.0]),
+        );
+        let (energy, kept, conv) = conventional(&budget, &gpu, (&c, class), &one);
+        // ε d² κ^½ (the module's (c)); Sijrs has no metric.
+        let kappa = if kept > 0.0 { kept.recip() } else { 1.0 };
+        let bar = f64::EPSILON * basis(&c, class).pow(2).max(1) as f64 * kappa.sqrt();
+        for (name, d) in [("curve", &curve), ("h", &h_only)] {
+            let (tu, tc) = (terms(&uni, d), terms(&conv, d));
+            let largest = tc.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+            let off = (tu.iter().sum::<f64>() - tc.iter().sum::<f64>()).abs();
+            eprintln!(
+                "{class:?} along {name}: ⟨bars, d⟩ {off:.2e} off of {largest:.2e}, {:.2e} \
+                 relative against the bar {bar:.2e} (kept {kept:.2e})",
+                off / largest.max(f64::MIN_POSITIVE)
+            );
+            if off > bar * largest {
+                misses.push(format!(
+                    "{class:?} along {name}: {off:e} off of {largest:e}"
+                ));
+            }
+        }
+        if (energies[0] - energy).abs() > BLOCK * energy.abs() {
+            misses.push(format!(
+                "{class:?}: energy {} against {energy}",
+                energies[0]
+            ));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_one_root_make_and_make_transition_move_alike_along_h() {
+    use fb_mcscf::nevpt2::intermediates::{Intermediate as I, make, make_transition};
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = load(CASE);
+    let one = one_root(&at);
+    let n = c.act;
+    let d = along_h(&one, n);
+    // Every intermediate with a transition form, each after those it reads.
+    let chain = [
+        I::Hdm1,
+        I::A3,
+        I::K27,
+        I::Rm2,
+        I::Rm3,
+        I::A7,
+        I::Dm2b,
+        I::Hdm2,
+        I::Hdm3,
+        I::A9,
+        I::A12,
+        I::A13,
+        I::A16,
+        I::H1eSr,
+        I::A17,
+        I::A19,
+        I::A22,
+        I::A23,
+        I::Dm3H,
+        I::Dm2H,
+    ];
+    let need = chain.iter().map(|w| w.scratch(n).unwrap()).max().unwrap();
+    let build = |p: &Point, transition: bool| -> Vec<Vec<f64>> {
+        let card = OnCard::new(&budget, gpu.stream(), &c, p);
+        let inputs = card.inputs(p, 0, 0);
+        let mut work = budget.device::<f64>(0, need);
+        let mut made: Vec<DeviceBuf<f64>> = Vec::new();
+        for &w in &chain {
+            let mut out = budget.device::<f64>(0, w.len(n));
+            let built: Vec<_> = chain
+                .iter()
+                .zip(&made)
+                .map(|(&b, m)| (b, part(m, 0, b.len(n))))
+                .collect();
+            if transition {
+                make_transition(&gpu, w, n, (&inputs, 1.0), &built, &mut out, &mut work).unwrap();
+            } else {
+                make(&gpu, w, n, &inputs, &built, &mut out, &mut work).unwrap();
+            }
+            made.push(out);
+        }
+        chain
+            .iter()
+            .zip(&made)
+            .map(|(&w, m)| download(&budget, gpu.stream(), &part(m, 0, w.len(n))))
+            .collect()
+    };
+    let central = |transition: bool| -> Vec<Vec<f64>> {
+        let (minus, plus) = (
+            build(&one.moved(&d, -STEP_H), transition),
+            build(&one.moved(&d, STEP_H), transition),
+        );
+        minus
+            .iter()
+            .zip(&plus)
+            .map(|(m, p)| {
+                p.iter()
+                    .zip(m)
+                    .map(|(p, m)| (p - m) / (2.0 * STEP_H))
+                    .collect()
+            })
+            .collect()
+    };
+    let (own, pair) = (central(false), central(true));
+    let mut misses = Vec::new();
+    for ((w, a), b) in chain.iter().zip(&own).zip(&pair) {
+        let top = a.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let off = a
+            .iter()
+            .zip(b)
+            .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        eprintln!("{w:?}: make's difference against make_transition's {off:.1e} of {top:.1e}");
+        if off > BLOCK * top {
+            misses.push(format!("{w:?}: {off:e} of {top:e}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }

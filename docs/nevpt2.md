@@ -369,15 +369,9 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   (`pc::uniform_scratch`, about eleven (n d)² for d at most n_act³, each
   kind capped at `WALK_BYTES` but never under a batch of one), all
   declared in `mem_budget`'s layout.
-- **What it costs** ([`measured/nevpt2.md`](measured/nevpt2.md), the
-  uniform space's entry, on one RTX 3080, by stage): the step's run
-  1.28× the state-specific one at PSB3's CAS(6,6) SA-3 and 1.15× at
-  L-RSB's CAS(12,12) SA-3, its device scratch 2.91× and 1.64×. At
-  L-RSB the three `trans_rdm3_f3` and the reversals are 2.4× the
-  state-specific pairs' RDMs,
-  the one walk a class 0.83× the walks it replaces, and the solve's
-  scratch, about eleven (n d)², the pencil's three of them, fits the
-  plan at the default 2 GiB ERI buffer under an 8.5 GiB cap.
+- **What it costs** is [`measured/nevpt2.md`](measured/nevpt2.md)'s,
+  the uniform space's entry, stage by stage on one RTX 3080 at PSB3's
+  CAS(6,6) SA-3 and L-RSB's CAS(12,12) SA-3.
 - **Its poles.** A mode with a round-off numerator (one built on another
   root may sit on a pole) is skipped by the pole check and in C.
 - **It is the energy alone.** `perturbers = "uniform"` needs `contraction
@@ -387,6 +381,12 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
 
 On PSB3's loops the binary's uniform energies match the prototype's to
 1.4e-7 hartree; the fitted misfit falls from 1.2e-4 to 1.5e-9 (#4686).
+
+**At one root** `make_transition` is `make` and the uniform couplings are
+the class energies, to rounding. Their reverses agree to `ε d² κ^½` of
+⟨bars, d⟩'s largest term, κ the kept metric's condition: the uniform
+reverse takes S's bar unsymmetrized, and a near-null kept mode's column
+of U is κ^½ long.
 
 ## The two references
 
