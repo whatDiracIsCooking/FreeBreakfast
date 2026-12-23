@@ -177,6 +177,108 @@
     "vrho",
     "vsigma"
    ]
+  },
+  {
+   "code": "GGA_X_B88",
+   "libxc_id": 106,
+   "libxc_name": "Becke 88",
+   "family": "gga",
+   "dens_threshold": 1e-15,
+   "sigma_threshold": 1.0000000000000027e-20,
+   "n_rho": 45,
+   "n_s": 21,
+   "file": "xc_gga_x_b88.npy",
+   "shape": [
+    945,
+    5
+   ],
+   "columns": [
+    "rho",
+    "sigma",
+    "e",
+    "vrho",
+    "vsigma"
+   ]
+  },
+  {
+   "code": "GGA_C_LYP",
+   "libxc_id": 131,
+   "libxc_name": "Lee, Yang & Parr",
+   "family": "gga",
+   "dens_threshold": 1e-14,
+   "sigma_threshold": 2.1544346900318888e-19,
+   "n_rho": 45,
+   "n_s": 21,
+   "file": "xc_gga_c_lyp.npy",
+   "shape": [
+    945,
+    5
+   ],
+   "columns": [
+    "rho",
+    "sigma",
+    "e",
+    "vrho",
+    "vsigma"
+   ]
+  },
+  {
+   "code": "LDA_C_VWN_RPA",
+   "libxc_id": 8,
+   "libxc_name": "Vosko, Wilk & Nusair (VWN5_RPA)",
+   "family": "lda",
+   "dens_threshold": 1e-15,
+   "sigma_threshold": 1.0000000000000027e-20,
+   "n_rho": 45,
+   "n_s": 1,
+   "file": "xc_lda_c_vwn_rpa.npy",
+   "shape": [
+    45,
+    3
+   ],
+   "columns": [
+    "rho",
+    "e",
+    "vrho"
+   ]
+  },
+  {
+   "code": "B3LYP",
+   "components": [
+    [
+     0.08,
+     "LDA_X"
+    ],
+    [
+     0.72,
+     "GGA_X_B88"
+    ],
+    [
+     0.19,
+     "LDA_C_VWN_RPA"
+    ],
+    [
+     0.81,
+     "GGA_C_LYP"
+    ]
+   ],
+   "family": "gga",
+   "dens_threshold": 1e-14,
+   "sigma_threshold": 2.1544346900318888e-19,
+   "n_rho": 45,
+   "n_s": 21,
+   "file": "xc_b3lyp.npy",
+   "shape": [
+    945,
+    5
+   ],
+   "columns": [
+    "rho",
+    "sigma",
+    "e",
+    "vrho",
+    "vsigma"
+   ]
   }
  ]
 }

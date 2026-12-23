@@ -1,0 +1,104 @@
+//! Becke 88 exchange, unpolarised: a function of `ρ` and `σ = |∇ρ|²`,
+//! returning `e`, `vrho = ∂e/∂ρ` and `vsigma = ∂e/∂σ` in closed form, zeros
+//! at `ρ <= 0` ([`crate::xc`]). `σ` is a squared gradient, so never
+//! negative.
+//!
+//! The constants are libxc 7.0.0's (`gga_x_b88.c`, `GGA_X_B88`,
+//! `β = 0.0042`, `γ = 6`), so its values are met to rounding
+//! (`tests/xc_b3lyp.rs`).
+//!
+//! **The formula.** Becke's is a sum over spins, each channel's
+//! `−C ρ_σ^{4/3} − β ρ_σ^{4/3} x² / (1 + γ β x asinh x)` in its own reduced
+//! gradient `x = |∇ρ_σ| / ρ_σ^{4/3}`. Closed-shell, `ρ_σ = ρ/2` and
+//! `|∇ρ_σ| = √σ/2`, so both channels have
+//!
+//! `x = 2^{1/3} √σ / ρ^{4/3}`,
+//!
+//! the first terms sum to Slater's `e_x(ρ)` ([`crate::xc::lda`]), and since
+//! `2 (ρ/2)^{4/3} x = √σ`,
+//!
+//! `e = e_x(ρ) − β √σ x / D`,  `D = 1 + A`,  `A = γ β x asinh x`.
+//!
+//! **The partials.** With `R = γ β x² / √(1 + x²)`, `x dA/dx = A + R`, so
+//!
+//! `x d(x/D)/dx = (x/D) (1 − R) / D`.
+//!
+//! At fixed `σ`, `∂x/∂ρ = −(4/3) x / ρ`; at fixed `ρ`, `∂x/∂σ = x / (2σ)`,
+//! and `√σ` adds `1/(2σ)` of its own, `(1 − R)/D + 1 = (2 + A − R)/D`:
+//!
+//! `vrho = e_x'(ρ) + (4/3) β (√σ/ρ) x (1 − R) / D²`,
+//! `vsigma = −β (2^{1/3} / ρ^{4/3}) (2 + A − R) / (2 D²)`
+//!
+//! (`√σ x / σ = 2^{1/3} / ρ^{4/3}`). `A >= R`, so `vsigma < 0`.
+//!
+//! **The σ → 0 limit** is Slater's, and no term is a 0/0: every gradient
+//! term of `e` and `vrho` is a product with `√σ`, exactly zero, so both are
+//! Slater's to the bit, and `vsigma = −β 2^{1/3} / ρ^{4/3}`, its finite
+//! limit. Once `ρ^{4/3}` leaves the normal range (`ρ ≲ 2e-231`) no f64
+//! holds that limit and it is returned as 0, as PBE's is
+//! ([`crate::xc::pbe`], "Far from the nuclei").
+//!
+//! **Far from the nuclei**, `x > 1`, the forms are taken in `y = 1/x`, which
+//! underflows to 0 where `x` overflows. With `L = asinh x`,
+//! `P = y + γ β L` (so `D = P/y`) and `q = 1/√(1 + y²)`,
+//!
+//! `e = e_x − β √σ / P`,
+//! `vrho = e_x' + (4/3) β (√σ/ρ) (y − γ β q) / P²`,
+//! `vsigma = −β (2y + γ β (L − q)) / (2 √σ P²)`,
+//!
+//! and `L = ln(1 + √(1 + y²)) + ln x` takes `ln x` as
+//! `(ln 2)/3 + (ln σ)/2 − (4/3) ln ρ`, so it is finite at every `ρ > 0` and
+//! `σ > 0`. Every value is then finite wherever its magnitude is an f64:
+//! `e` and `vsigma` always, and `vrho`, which grows as `√σ/ρ` over a
+//! squared logarithm, short of `√σ/ρ` itself overflowing.
+
+use std::f64::consts::LN_2;
+
+use super::{Xc, lda};
+
+// gga_x_b88.c, b88_values.
+const B88_BETA: f64 = 0.0042;
+const B88_GAMMA: f64 = 6.0;
+
+/// Becke 88 exchange, libxc's `GGA_X_B88`; zeros at `rho <= 0`.
+pub fn exchange(rho: f64, sigma: f64) -> Xc {
+    if rho <= 0.0 {
+        return Xc::default();
+    }
+    let lda = lda::slater(rho);
+    let gb = B88_GAMMA * B88_BETA;
+    let c13 = 2f64.cbrt();
+    let root = sigma.sqrt();
+    // ρ^{4/3}, which may underflow.
+    let r43 = rho * rho.cbrt();
+    if c13 * root <= r43 {
+        // x <= 1; past ρ^{4/3}'s underflow only σ = 0 is here, and x = 0.
+        let x = if sigma == 0.0 { 0.0 } else { c13 * root / r43 };
+        let a = gb * x * x.asinh();
+        let r = gb * x * x / (1.0 + x * x).sqrt();
+        let d = 1.0 + a;
+        // Past ρ^{4/3}'s underflow, σ = 0's ρ^{−4/3} is no f64 (module doc).
+        let vsigma = if r43 < f64::MIN_POSITIVE {
+            0.0
+        } else {
+            -B88_BETA * c13 / r43 * (2.0 + a - r) / (2.0 * d * d)
+        };
+        Xc {
+            e: lda.e - B88_BETA * root * x / d,
+            vrho: lda.vrho + 4.0 / 3.0 * B88_BETA * (root / rho) * x * (1.0 - r) / (d * d),
+            vsigma,
+        }
+    } else {
+        // x > 1: in y = 1/x < 1; σ > 0 here.
+        let y = r43 / (c13 * root);
+        let h = (1.0 + y * y).sqrt();
+        let l = (1.0 + h).ln() + (LN_2 / 3.0 + 0.5 * sigma.ln() - 4.0 / 3.0 * rho.ln());
+        let p = y + gb * l;
+        let q = 1.0 / h;
+        Xc {
+            e: lda.e - B88_BETA * root / p,
+            vrho: lda.vrho + 4.0 / 3.0 * B88_BETA * (root / rho) * (y - gb * q) / (p * p),
+            vsigma: -B88_BETA * (2.0 * y + gb * (l - q)) / (2.0 * root * p * p),
+        }
+    }
+}

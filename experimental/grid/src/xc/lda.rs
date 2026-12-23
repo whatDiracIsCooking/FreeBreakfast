@@ -28,6 +28,14 @@
 //!
 //! and `dε/dr_s = (dε/dx) / (2x)`.
 //!
+//! **VWN's RPA parametrisation** (`lda_c_vwn_rpa.c`, `LDA_C_VWN_RPA`, the
+//! paramagnetic fit to the random-phase energies): VWN5's form and `A`,
+//! `b = 13.0720`, `c = 42.7198`, `x₀ = −0.409286`. Its `Q² = 4c − b²` is
+//! 2.0e-3, so the subtraction leaves `Q` about 5 digits short of an f64's;
+//! `(2/Q) atan(Q/(2x + b))` depends on `Q` only through
+//! `Q²/(3 (2x + b)²) < 4e-6` relative, and `Q²` in the derivative is beside
+//! `(2x + b)² > 170`, so neither carries the loss.
+//!
 //! **PW92 correlation** (`lda_c_pw.c`, `LDA_C_PW`, the paramagnetic
 //! `G(r_s; A, α₁, β₁..β₄)` with `p = 1`):
 //!
@@ -77,18 +85,32 @@ pub fn slater(rho: f64) -> Xc {
     }
 }
 
-// lda_c_vwn.c, the paramagnetic column of VWN5's fit.
+// vwn.mpl, the paramagnetic A of both fits.
 const VWN_A: f64 = 0.0310907;
-const VWN_B: f64 = 3.72744;
-const VWN_C: f64 = 12.9352;
-const VWN_X0: f64 = -0.10498;
+
+// lda_c_vwn.c, the paramagnetic (b, c, x₀) of VWN5's fit.
+const VWN5_FIT: [f64; 3] = [3.72744, 12.9352, -0.10498];
+
+// lda_c_vwn_rpa.c, the paramagnetic (b, c, x₀) of the RPA fit.
+const VWN_RPA_FIT: [f64; 3] = [13.0720, 42.7198, -0.409286];
 
 /// VWN5 correlation, libxc's `LDA_C_VWN`; zeros at `rho <= 0`.
 pub fn vwn5(rho: f64) -> Xc {
+    vwn_at(rho, VWN5_FIT)
+}
+
+/// VWN's RPA parametrisation, libxc's `LDA_C_VWN_RPA`, B3LYP's local
+/// correlation; zeros at `rho <= 0`.
+pub fn vwn_rpa(rho: f64) -> Xc {
+    vwn_at(rho, VWN_RPA_FIT)
+}
+
+/// VWN's form at one fit's `(b, c, x₀)`; zeros at `rho <= 0`.
+fn vwn_at(rho: f64, [b, c, x0]: [f64; 3]) -> Xc {
     if rho <= 0.0 {
         return Xc::default();
     }
-    let (a, b, c, x0) = (VWN_A, VWN_B, VWN_C, VWN_X0);
+    let a = VWN_A;
     let rs = wigner_seitz(rho);
     let x = rs.sqrt();
     let big_x = x * x + b * x + c;

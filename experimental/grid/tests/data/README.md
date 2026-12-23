@@ -185,7 +185,7 @@ is `P_A / Σ_B P_B`. Header keys: `becke_scheme`, `a`, `row_sum_bar`,
 
 ### `xc`: `xc.json`, `xc_<code>.npy`
 
-libxc's pointwise values of the five functionals `fb-grid` hand-writes, written
+libxc's pointwise values of the functionals `fb-grid` hand-writes, written
 by their own generator, `tools/grid/reference_xc.py`, never by
 `reference.py` (whose `--check` skips every `xc*` file; this one's compares
 only them, each element at 1e-12 relative to itself, the ladder spanning
@@ -200,8 +200,13 @@ Each is `pyscf.dft.libxc.eval_xc(<code>, ..., spin=0, deriv=1)` with the
 functional alone, passed by its libxc name: `LDA_X` (Slater), `LDA_C_VWN`
 (**VWN5**, which PySCF 2.14.0's alias `VWN` is too: `parse_xc('lda,vwn')`
 resolves to libxc ids 1 and 7; VWN_RPA, id 8, is its `vwn3` or `vwn_rpa`),
-`LDA_C_PW` (PW92), `GGA_X_PBE` and `GGA_C_PBE`. Unpolarised, in libxc's
-conventions: `e = ρ ε_xc` (an energy density, bohr⁻³ hartree),
+`LDA_C_PW` (PW92), `GGA_X_PBE`, `GGA_C_PBE`, `GGA_X_B88` (Becke 88),
+`GGA_C_LYP` and `LDA_C_VWN_RPA`. The last case, `B3LYP`, is a sum, B3LYP's
+semilocal part (its 0.2 of exact exchange is no pointwise value), passed as
+its components, `0.08*LDA_X + 0.72*GGA_X_B88 + 0.19*LDA_C_VWN_RPA +
+0.81*GGA_C_LYP`; the generator checks it to be libxc's `HYB_GGA_XC_B3LYP`,
+1e-12 relative at every ladder point. Unpolarised, in libxc's conventions:
+`e = ρ ε_xc` (an energy density, bohr⁻³ hartree),
 `vrho = ∂e/∂ρ`, and for the GGAs `vsigma = ∂e/∂σ` with σ = |∇ρ|².
 
 `xc.json`: `pyscf_version` and `libxc_version` (2.14.0 and 7.0.0 at the
@@ -212,6 +217,8 @@ case each in the order above: `code`, `libxc_id`, `libxc_name` (libxc's own
 description), `family` (`lda` or `gga`), `dens_threshold` and
 `sigma_threshold` (libxc's defaults for it, read off the initialised
 functional), `n_rho`, `n_s` (1 for an LDA), `file`, `shape`, `columns`.
+`B3LYP` has `components`, its `[coefficient, code]` pairs, in place of
+`libxc_id` and `libxc_name`, and the largest of its components' thresholds.
 
 `xc_<code>.npy` (code lower-cased, e.g. `xc_gga_x_pbe.npy`) is
 (`n_rho` × `n_s`, columns): an LDA's columns `rho`, `e`, `vrho`, one row per
@@ -223,9 +230,10 @@ Two of libxc's cuts shape the rows. Below `dens_threshold` it writes zeros
 (an exchange functional compares ρ/2, a spin channel's density, so its
 zeros reach 2 `dens_threshold`): a ladder density is kept only past twice the
 threshold, never written as zeros, so `n_rho` counts the kept ones (all 45
-at these thresholds, 1e-15 and, for `GGA_C_PBE`, 1e-12). And it evaluates
+at these thresholds, 1e-15 and, for `GGA_C_PBE`, 1e-12, for `GGA_C_LYP`
+and so `B3LYP`, 1e-14). And it evaluates
 at max(σ, `sigma_threshold`²): the s = 0 rows store σ = 0 and are libxc's
-values at σ = `sigma_threshold`² (1e-40, 1e-32), off σ = 0's by `vsigma` × σ, far
+values at σ = `sigma_threshold`² (1e-40, 1e-32, 5e-38), off σ = 0's by `vsigma` × σ, far
 below 1e-12 relative.
 
 ### `ks`: `ks.json`, `ks_<name>_*.npy`

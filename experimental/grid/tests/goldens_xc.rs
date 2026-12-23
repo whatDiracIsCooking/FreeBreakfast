@@ -41,7 +41,17 @@ fn every_functional_matches_its_header() {
         .collect();
     assert_eq!(
         codes,
-        ["LDA_X", "LDA_C_VWN", "LDA_C_PW", "GGA_X_PBE", "GGA_C_PBE"]
+        [
+            "LDA_X",
+            "LDA_C_VWN",
+            "LDA_C_PW",
+            "GGA_X_PBE",
+            "GGA_C_PBE",
+            "GGA_X_B88",
+            "GGA_C_LYP",
+            "LDA_C_VWN_RPA",
+            "B3LYP",
+        ]
     );
     for f in functionals {
         let family = f["family"].as_str().expect("a family");
