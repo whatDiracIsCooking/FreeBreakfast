@@ -236,3 +236,29 @@ zero only where `X S` is symmetric: true of the continuous operators, not
 of the matrices. At a seeded random `v` the charges are 6 to 8 % of the
 largest off C-PCM's. #5667 asked for equality to 1e-8, which no
 implementation of PySCF's SS(V)PE meets; the test holds the identity.
+
+### `esp`
+
+| Function | What |
+|----------|------|
+| `aux_set(&surface)` | the all-s auxiliary `BasisSet`, one unit-charge Gaussian of exponent ζ² per point |
+| `nuclear(molecule, &surface)` | the nuclei's potential, closed form |
+| `electronic(basis, &aux, d)` | `−Σ (μν\|P) D_μν` through `three_center::contract_density` |
+| `fock(basis, &aux, q)` | `−Σ (μν\|P) q_P` through `three_center::contract_aux` |
+
+The potential is `nuclear + electronic`; `fock` is `electronic`'s adjoint,
+sign included. The shell's coefficient is the unit charge's `(α/π)^{3/2}`
+and must not be primitive-normalized, which is a unit self-overlap.
+
+`tests/esp.rs`, against `reference/esp.py` (0.7 s) at two seeded random
+densities and charge vectors per molecule:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the nuclei's potential, of the largest element | 1e-10 | 6.9e-16 |
+| the total potential | 1e-10 | 2.9e-14 |
+| the Fock term | 1e-10 | 1.5e-13 |
+| `⟨q, v_el(D)⟩ = ⟨D, F(q)⟩`, relative | 1e-12 | 1.6e-15 |
+
+One contraction over a default surface, debug, 4 threads: 0.02 s (water) to
+0.05 s (formaldehyde, 672 points).
