@@ -278,7 +278,12 @@ first build; the orthogonalizer over S's eigenvalues above `fb-scf`'s
 floor, here canonical (`X = U λ^{-1/2}`, `nao × nmo`) where the tree's is
 symmetric; Pulay's DIIS on `e = Xᵀ (F D S − S D F) X` over the last 8
 pairs, the guess's kept, by the bordered solve, the newest `F` alone at a
-pivot under 1e-14 (`fb_recipes::diis_solve`'s). The loop stops when the
+pivot under 1e-14 (`fb_recipes::diis_solve`'s) of the Gram over its
+largest diagonal. That scale is #5663's: the coefficients do not move
+with it, but an absolute pivot read every subspace as singular once
+`‖e‖²` fell under 1e-14, so the DIIS went off near a 1e-9 residual and
+the overlap toy's SCF stalled at a 9e-3 residual short of 1e-10 on
+formaldehyde (the build counts below are after it). The loop stops when the
 residual's largest element is under `tolerance`; then `D`, `F` and the
 energy are the last build's (`F = F[D]`), `C` and `ε` that `F`'s own
 eigenpairs. A run that does not converge is `MaxIterationsExceeded`, an
@@ -296,12 +301,12 @@ DIIS see the full `F`.
 
 | Molecule | ΔE (bar 1e-8 Eh) | D, of its largest (bar 1e-6) | ε, largest | builds (PySCF's cycles) | time |
 |----------|------------------|------------------------------|-----------|-------------------------|------|
-| water | 1.3e-13 | 4.4e-10 | 9.2e-10 | 16 (30) | 0.019 s |
-| formaldehyde | 3.4e-13 | 6.4e-10 | 1.5e-9 | 16 (37) | 0.056 s |
-| h2s | 2.3e-13 | 1.3e-9 | 7.6e-11 | 14 (33) | 0.037 s |
+| water | 2.6e-13 | 3.2e-10 | 1.7e-10 | 14 (30) | 0.016 s |
+| formaldehyde | 5.1e-13 | 6.5e-10 | 3.9e-10 | 15 (37) | 0.053 s |
+| h2s | 1.4e-12 | 6.6e-10 | 5.7e-11 | 13 (33) | 0.043 s |
 
-The orbital energies, `|D S D / 2 − D|` (1.7e-14 at worst) and
-`|Cᵀ S C − 1|` (2.7e-14) are printed, not gated. A run held to 3 builds
+The orbital energies, `|D S D / 2 − D|` (1.1e-14 at worst) and
+`|Cᵀ S C − 1|` (2.8e-14) are printed, not gated. A run held to 3 builds
 is an error, and the water cation (doublet) is refused. Times are debug
 on the 4-core cloud container, the tests' own clock, the `Fit` included;
 the whole test file runs in 0.14 s.
@@ -367,26 +372,98 @@ which runs in 0.6 s):
 
 | Check | Bar | Largest seen |
 |-------|-----|--------------|
-| the embedded energy of each molecule, `core + V` route and hook route, vs the golden | 1e-8 Eh | 2.2e-12 (h2s) |
-| the two routes against each other | 1e-10 Eh | 1.4e-12 (h2s) |
+| the embedded energy of each molecule, `core + V` route and hook route, vs the golden | 1e-8 Eh | 1.9e-12 (h2s) |
+| the two routes against each other | 1e-10 Eh | 1.1e-12 (h2s) |
 | `F = h + J − K/2 + V[D]` of the returned `D`, both toys | 1e-12 | 1.4e-14 |
-| `Cᵀ (F D S − S D F) C`, both toys (nmo × the SCF's tolerance: an orthogonal turn of the SCF's residual) | 2.4e-8 to 3.8e-8 | 1.6e-9 (h2s, potential term) |
-| the central difference (step 1e-4) of the energy along a seeded unit occupied-virtual rotation `C exp(tK)`, overlap toy λ = 0.1 | 1e-7 | 3.4e-9 (h2s) |
-| the same, `quadratic` in the charges' potential, λ = 0.05 | 1e-7 | 7.1e-9 (h2s) |
+| `Cᵀ (F D S − S D F) C`, both toys (nmo × the SCF's tolerance: an orthogonal turn of the SCF's residual) | 2.4e-8 to 3.8e-8 | 1.5e-9 (formaldehyde, overlap toy) |
+| the central difference (step 1e-4) of the energy along a seeded unit occupied-virtual rotation `C exp(tK)`, overlap toy λ = 0.1 | 1e-7 | 8.8e-9 (h2s) |
+| the same, `quadratic` in the charges' potential, λ = 0.05 | 1e-7 | 2.0e-9 (formaldehyde) |
 | the overlap toy's `E_term − λ N`; `E − E_plain − λ N` | 1e-10; 1e-8 | 0 to print precision |
-| the potential term's slope at the plain SCF's orbitals (the check bites) | > 1e-5 | 1.0e-4 to 7.1e-3 |
+| the potential term's slope at the plain SCF's orbitals (the check bites) | > 1e-5 | 3.4e-3 to 5.0e-3 |
 
 | Molecule | E embedded | E_nuc,mm | builds (both routes; PySCF's cycles) |
 |----------|-----------|----------|--------------------------------------|
-| water | −76.021565981087 | +2.943050 | 17 (41) |
-| formaldehyde | −113.876185031259 | +0.767902 | 18 (55) |
+| water | −76.021565981087 | +2.943050 | 15 (41) |
+| formaldehyde | −113.876185031259 | +0.767902 | 17 (55) |
 | h2s | −398.708082183372 | −5.782348 | 15 (41) |
 
 The whole test file runs in 0.8 s in debug on the 4-core cloud container.
 
 ### `cphf`
 
-Filled by #5663.
+The closed-shell coupled-perturbed equations of a converged `Scf`. A
+symmetric one-electron perturbation `h¹` turns the occupied orbitals into
+the virtual ones, `δC_occ = C_vir U` (`U` column-major `nvir × nocc`),
+with the response density `δD = 2 (C_vir U C_occᵀ + C_occ Uᵀ C_virᵀ)`
+(symmetric, not positive: what `jk` already takes), and
+
+```text
+H U = −C_virᵀ h¹ C_occ,   H U = (ε_a − ε_i) U + C_virᵀ (J − K/2 + k)[δD] C_occ
+```
+
+`k` the caller's `Kernel`, `δD -> δF`, the linear response of the hook
+term the SCF ran with (`λ M δD M` for `hook::quadratic`, the same
+closure's matrix); without a hook there is none.
+
+| Item | What |
+|------|------|
+| `Kernel<'a>` | `dyn FnMut(&[f64]) -> Vec<f64>`: `δD -> δF`, each `nao × nao` |
+| `Options` | `tolerance` 1e-8 (the true residual's largest element), `max_iterations` 100 (products per right-hand side) |
+| `product(scf, u, kernel)` | `H U` |
+| `response_density(scf, u)` | `δD` of `U` |
+| `solve(scf, perturbations, kernel, &options) -> Result<Response>` | `Response`: `solutions` (each `U`), `densities` (each `δD`), `iterations` |
+| `dipole_matrices(basis)` | `fb_integrals_host::r_moment`'s dipole matrices about the origin, x, y, z |
+| `polarizability(scf, basis, kernel, &options)` | `α[k][l] = −tr(M_k δD_l)`, `δD_l` the response to `h¹ = M_l` (a field `E` enters as `h + E · r`) |
+
+**The solver** is a conjugate gradient per right-hand side, all stepped
+together, preconditioned by `ε_a − ε_i`. A right-hand side is done when
+its residual, recomputed as the true `b − H x`, is under the tolerance; a
+recurrence that claims more restarts from the true residual. Not
+converging is `MaxIterationsExceeded`; a non-positive `ε_a − ε_i` or
+curvature `pᵀ H p` (not a minimum) `Numerical`. The moments are about the
+origin; `tr(S δD) = 0`, so `α` does not depend on it.
+
+**The checks** (`tests/cphf.rs`, against `reference/cphf.py`: PySCF's
+DF-RHF converged as `rhf.py`'s, its dipole integrals and
+`mf.gen_response`'s fitted response, the equations solved densely over
+the orbital Hessian built from that response, residual 3e-16; PySCF's
+own iterative `scf.cphf.solve` agrees to 3e-7, which its Krylov solver
+does not tighten past a 1e-5 residual, so it is a check in the script,
+not the golden; 2.2 s). Each with no kernel (the plain SCF), with the
+overlap toy (`hook::overlap_toy` in the SCFs, its kernel `λ S δD S`,
+λ = 0.1), and with `hook::quadratic` in #5662's charges' potential over
+its largest element (λ = 0.05), a term that moves `D`:
+
+| Check | Bar | Largest seen: plain, toy, quadratic |
+|-------|-----|--------------------------------------|
+| `⟨a, H b⟩ − ⟨b, H a⟩` at seeded random `a`, `b`, relative | 1e-10 | 5.4e-16, 6.3e-16, 7.8e-16 |
+| `α` against the five-point central difference of `μ_k = −tr(D M_k)` in a finite field `h + E M_l`, step 1e-3 a.u., the SCFs to 1e-10 | 1e-5 a.u. | 1.4e-7, 3.2e-7, 2.6e-7 (h2s) |
+| the same `α` without the kernel (the check bites) | > 1e-3 | —, 2.5 to 9.4, 0.87 to 3.5 |
+| the plain `α` against the golden, per element | 1e-6 a.u. | 2.3e-8 (h2s) |
+
+**The finite difference is the five-point one**, `(8 (μ(h) − μ(−h)) −
+(μ(2h) − μ(−2h))) / 12h` at the issue's step. The three-point one's
+error is `γ h² / 6`, `γ` the second hyperpolarizability, and on these
+molecules it is past the bar: 3.8e-5 (water), 1.5e-4 (formaldehyde),
+5.6e-5 (H2S) at h = 1e-3, scaling as h² (1.5e-4, 3.8e-5, 9.4e-6 on water
+at 2e-3, 1e-3, 5e-4), so `γ` reaches about 900 a.u. The test prints it
+beside the five-point one, whose truncation is `h⁴` and whose error is
+the SCFs' convergence.
+
+The toy shifts the occupied orbital energies by `2λ` and its kernel adds
+`2λ U` back, so its `α` is the plain one (the same to the six printed
+figures); without the kernel it is off by up to 9.4 a.u. A solver held
+to two products is an error.
+
+| Molecule | α_xx | α_yy | α_zz | products (x, y, z) | solve |
+|----------|------|------|------|--------------------|-------|
+| water | 4.445810 | 6.727071 | 3.857515 | 13, 13, 13 | 0.018 s |
+| formaldehyde | 13.526933 | 13.164179 | 11.375707 | 15, 14, 15 | 0.063 s |
+| h2s | 13.909006 | 17.895791 | 12.207289 | 13, 13, 13 | 0.023 s |
+
+(In the molecules' turned frames, so `α` is full; atomic units.) The
+whole test file runs in 6 s in debug on the 4-core cloud container, the
+finite differences' 108 SCFs nearly all of it.
 
 ## The molecules and the harness
 
