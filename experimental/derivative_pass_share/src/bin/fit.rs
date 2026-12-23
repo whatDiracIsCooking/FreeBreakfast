@@ -58,6 +58,7 @@ use fb_core_gpu::flow::{
     View,
 };
 use fb_core_gpu::scope;
+use fb_derivative_pass_share::seed;
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 
 /// The adjoints whose stores share the partner.
@@ -348,8 +349,8 @@ impl Step<Run> for FitS {
         let t = Instant::now();
         let mut h_stores = vec![0.0; STORES * len];
         let mut h_partner = vec![0.0; len];
-        seed(SEEDS[0], &mut h_stores);
-        seed(SEEDS[1], &mut h_partner);
+        seed(SEEDS[0], &mut h_stores, THREADS);
+        seed(SEEDS[1], &mut h_partner, THREADS);
         lines.push(format!(
             "seeded on the host in {:.3} s",
             t.elapsed().as_secs_f64()
@@ -612,26 +613,6 @@ fn report(lines: &mut Vec<String>, what: &str, (dd, rr, most): (f64, f64, f64), 
         if ok { "ok" } else { "FAIL" }
     ));
     ok
-}
-
-/// `into[i]` uniform in [-1, 1), a pure function of `seed` and `i`, drawn on
-/// [`THREADS`] threads.
-fn seed(seed: u64, into: &mut [f64]) {
-    let each = into.len().div_ceil(THREADS).max(1);
-    std::thread::scope(|scope| {
-        for (t, chunk) in into.chunks_mut(each).enumerate() {
-            scope.spawn(move || {
-                for (i, x) in chunk.iter_mut().enumerate() {
-                    let mut z = seed
-                        .wrapping_add(((t * each + i) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-                    z ^= z >> 31;
-                    *x = (z >> 11) as f64 * (2.0 / (1u64 << 53) as f64) - 1.0;
-                }
-            });
-        }
-    });
 }
 
 /// `host` up into `dev` through the pinned `stage`, a chunk at a time.

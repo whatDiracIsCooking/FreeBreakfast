@@ -320,3 +320,90 @@ cd ../.. && bash -c '. devtools/lib.sh && with_gpu_card cuda \
     experimental/derivative_pass_share/target/release/fit \
     .temp/nevpt2/rsb/sim/261213/LRSB_S1_trans.xyz 1'
 ```
+
+## `pass_two`: pass two from the device store, and the pass's total (#5748)
+
+Milestone 100, the last piece of #5416's split. Today's pass two
+(`EriManager::three_center_run`) reads the fitted stores from the host:
+for each aux batch it gathers the batch's rows of every store into pinned
+memory and uploads them (the ledger's "pass two's rows of the store up",
+2.69 s over 61 batches on its GH200, for scale only). `src/bin/pass_two.rs`
+builds L-RSB's manager as `fit` does and seeds, uniform in [-1, 1), three
+adjoints' fitted stores (`n_aux × n_mo²`, 17.38 GB, held whole on the
+card), the factor C (left and right, scale −1, as `with_adjoints` hands
+them) and each adjoint's four Coulomb pairs. In one process it runs:
+
+- **before**: `three_center_run` over the host copies of the stores, one
+  run of the three densities. Its rows are its own scopes.
+- **after**, `device pass two`, at the same aux batches (the manager's
+  `gradient_width()` after its run, cut into whole aux shells as its
+  `aux_batches` cuts them):
+  - `rows`: each store's rows of the batch copied into the batch's block
+    by one geam with lda = n_aux. The copy is exact, with no host round
+    trip.
+  - `gamma`: Γᴷ = 2s (S Cᵀ) C and each pair's Γᴶ += d ⊗ vec D, the same
+    gemms today's pass makes, density by density.
+  - `launches`: `fb_integrals_sys::three_center_gradient_class` over
+    every class and aux momentum of the batch, the three densities in one
+    launch. The pass's own loop is `pub(super)`, so it is rebuilt here
+    over the crate's records (`share`'s, now in `src/lib.rs`). Its cells
+    (`cells`, the host's write) are cut as `split.rs` cuts them, one
+    launch a class and momentum, not cut into `slot`s.
+
+Every stage syncs (`sync_stages`). One run, on an NVIDIA H100 PCIe 80 GB
+(x86), the card's lock held, the release binary. 80 batches of at most 34
+rows, 23 665 kept pairs over 6 classes, 1314 launches. Seconds:
+
+| Row, H100 PCIe (x86) | calls | before, `three_center_run` | after, device store |
+|---|---|---|---|
+| `rows` (the store's rows up / the geam) | 80 | 5.556 | **0.028** |
+| `gamma` (the Γᴶ and Γᴷ gemms) | 80 | 0.305 | 0.297 |
+| `launches` (the three-centre kernels) | 80 | 3.022 | 2.855 |
+| &nbsp;&nbsp;of it, `cells` (the host's write) | 1314 | 1.319 | 1.864 |
+| **pass two** | 1 | **8.885** | **3.179** |
+
+- The row upload goes, 5.56 s to 0.03 s. Γ's gemms are the same calls.
+  The kernels are the same launches. This run's `cells` writer is slower
+  than production's `CellRun` (1.86 against 1.32 s), and a port keeps
+  production's.
+- 80 batches, not the ledger's 61: the ERI buffer here is the default
+  limit raised to the pass's least, not the real plan's (#5747's caveat).
+
+**The check.** For each density, ‖Δg‖_∞ ≤ 1e-10 ‖g‖_∞ against
+`three_center_run` over the same seeded store. The bar comes from fp64
+rounding: the copy is exact and the gemms are the same calls, so what is
+left is the kernels' order of adds onto each atom, at most about 10⁵ to
+10⁶ cell contributions at L-RSB, so N · u ≲ 1e-10. Seen: 2.5e-14,
+1.2e-14 and 1.2e-14 (‖Δg‖_∞ at most 9.3e-10 against ‖g‖_∞ near 3.8e4),
+all `ok`.
+
+### The derivative pass's three pieces, before and after
+
+Each piece's rows come from its own run on this H100 PCIe (x86), so the
+sums are projections (p):
+
+| Piece, H100 PCIe (x86) | before, s | after, s | run |
+|---|---|---|---|
+| The store's assembly, 3 adjoints | 5.892 | 0.036 | `store` (#5746) |
+| The fit | 6.477 | 1.703 | `fit` (#5747) |
+| Pass two | 8.885 | 3.179 | `pass_two` (this) |
+| **The three, summed** | **21.254 (p)** | **4.918 (p)** | |
+
+- The saving is 16.34 s (p) over the three pieces on this card.
+- Λ's upload (1.983 s, `store`) is not in "after": it goes only if Λ is
+  made on the card (#5413 found it fits). With Λ still from the host,
+  "after" is 6.901 s (p).
+- The pass's other rows were not measured on this box and do not change:
+  the adjoints' RDMs, J/K and Fock, the Coulomb vectors, T^w's
+  transform and the rest. They are 1.82 s on the ledger's GH200.
+- Not here: the absolute 1e-10 hartree/bohr check on the real step's
+  inputs. That belongs to the port.
+
+```bash
+FB_RUST_BUILD_DIR=$PWD/../../build-cuda cargo build --locked --release --bin pass_two
+cd ../.. && bash -c '. devtools/lib.sh && with_gpu_card cuda \
+    experimental/derivative_pass_share/target/release/pass_two \
+    .temp/nevpt2/rsb/sim/261213/LRSB_S1_trans.xyz 1'
+```
+
+It needs about 25 GB on the card and about 18 GB of host memory.

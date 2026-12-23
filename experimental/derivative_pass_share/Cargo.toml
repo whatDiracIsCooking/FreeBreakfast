@@ -41,3 +41,7 @@ debug = 1
 [[bin]]
 name = "store"
 path = "src/bin/store.rs"
+
+[[bin]]
+name = "pass_two"
+path = "src/bin/pass_two.rs"
