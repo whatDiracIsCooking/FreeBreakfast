@@ -2,5 +2,6 @@
 //! 2n+1 form"): b^A, z^c,A, ζ^A, (Z, z)^A and μ^A, one submodule a piece.
 
 pub mod n_share;
+pub mod source;
 pub mod z_share;
 pub mod zc_response;

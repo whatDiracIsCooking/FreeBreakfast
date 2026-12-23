@@ -117,7 +117,8 @@ fn n_share_is_the_harnesss_b_n_sc_and_pc() {
     for contraction in [Contraction::Sc, Contraction::Pc] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let (rows, koo) = straight::n_share_at(&p);
+        let share = straight::n_share_at(&p);
+        let (rows, koo) = (&share.rows, &share.koo);
         println!(
             "{contraction:?}: the point and the share, {:.1} s",
             start.elapsed().as_secs_f64()
