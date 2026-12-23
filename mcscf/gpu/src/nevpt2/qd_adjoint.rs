@@ -95,9 +95,7 @@
 //! (tu|vw)'s, (J, I)'s dm3 bar reversed onto (I, J)'s, and (I, J)'s three
 //! by `fb_ci::rdm::trans_rdm3_f3_adjoint` onto ȳ_I, ȳ_J and (tu|vw)'s
 //! bar, which goes onto h2e's before the builders run backwards as above.
-//! **Closed shells only**: an open-shell reference (N_α ≠ N_β) is
-//! refused, `InvalidConfig`, its classes' bars not yet checked against
-//! their differences. Only the streamed form is built: at L-RSB's
+//! Only the streamed form is built: at L-RSB's
 //! CAS(12,12) SA-3 the resident one would hold Λ (`n_aux n_mo²`, 5.4 GiB)
 //! and B_cv and B_vc whole on gpu0 beside the uniform solve's scratch,
 //! over the card's cap (`docs/measured/nevpt2.md`, the uniform space's
@@ -3177,8 +3175,7 @@ where
 ///
 /// # Errors
 /// [`qd_adjoint_streamed`]'s; `InvalidConfig`, before anything is
-/// enqueued, for an open-shell reference (N_α ≠ N_β) or a scratch under
-/// the front; and [`uniform_f3s`]', `trans_rdm3_f3_adjoint`'s and the
+/// enqueued, for a scratch under the front; and [`uniform_f3s`]', `trans_rdm3_f3_adjoint`'s and the
 /// reversals' adjoints'.
 ///
 /// # Panics
@@ -3231,13 +3228,6 @@ where
     let (n, a) = (weights.len(), f.counts.act);
     let n_det = strings.0.strings().len() * strings.1.strings().len();
     let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
-    let (n_alpha, n_beta) = (strings.0.n_electrons(), strings.1.n_electrons());
-    if n_alpha != n_beta {
-        return Err(Error::config(format!(
-            "nevpt2 QD uniform adjoint: an open-shell reference, {n_alpha} α and {n_beta} β \
-             active electrons, is refused under the uniform perturber space until #5150"
-        )));
-    }
     let front = uniform_front(a, n, n_det);
     if scratch.len() < front || y.len() != n * n_det {
         return Err(Error::config(format!(
