@@ -4,8 +4,9 @@
 //! pass of [`super::pc_adjoint`], one order past [`super::pc_hvp`], for the
 //! cubic (`docs/nevpt2_cubic.md`, "The second line tangent"). One class's is
 //! [`class_energy_second`], over
-//! [`hvp_scratch`](super::pc_hvp::hvp_scratch)'s scratch, for Sijr, Srsi,
-//! Srs and Sij, at the kept span held.
+//! [`hvp_scratch`](super::pc_hvp::hvp_scratch)'s scratch, for every class
+//! with a solve (Sijr, Srsi, Srs, Sij, Sir, Sr and Si), at the kept span
+//! held, at the caller's floor.
 //!
 //! # The three terms
 //!
@@ -69,8 +70,12 @@
 //!
 //! U is held at the base walk's, as [`Rotation::Out`] holds it: exact where
 //! the dropped modes stay null along the line, every structural null mode
-//! along any line and every mode where the cut drops none. The kept span's
-//! rotation at second order is not taken here.
+//! along any line, every null mode along a line at the RDMs held, which
+//! moves no metric, and every mode where the cut drops none. The kept
+//! span's rotation at second order is not taken here. A class kept below
+//! [`KEPT`] of its metric's largest eigenvalue has no second derivative
+//! and is refused before the walk, as the Hessian's product refuses it
+//! (`docs/nevpt2_hessian.md`, "PC").
 //!
 //! # On the device, and what it holds
 //!
@@ -86,6 +91,7 @@
 //! time, as each walk takes its rows.
 //!
 //! [`Rotation::Out`]: super::pc_hvp::Rotation::Out
+//! [`KEPT`]: super::pc_lift::KEPT
 
 use std::ops::{DerefMut, Range};
 
@@ -103,6 +109,7 @@ use super::pc_adjoint::{Held, HeldField, Rows, class_matrices, couplings_walk, m
 use super::pc_hvp::{
     Pair, add, algebra_len, at_base, each_tuple, put_with, rows_len, scale, with_read,
 };
+use super::pc_lift::kept_refusal;
 use super::sc::{Batch, Class, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
 use super::sc_hvp::{LINE, line_step, metric_step, moved, shift, shifted_lens};
@@ -128,15 +135,16 @@ use crate::{OP_N, OP_T};
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`hvp_scratch`]'s, a
 /// `base` without its report, with bras, or whose kept count is not the
-/// cut's at `floor`, or matrices not its own; the fixed walk's errors.
+/// cut's at `floor`, or matrices not its own; `Numerical` for a `base`
+/// kept below [`KEPT`] of its metric's largest eigenvalue; the fixed
+/// walk's errors.
+///
+/// [`KEPT`]: super::pc_lift::KEPT
 ///
 /// # Panics
 /// If `host` or `host_info` is not home: an earlier read failed and took
 /// it.
-#[debug_requires(
-    matches!(class, Class::Sijr | Class::Srsi | Class::Srs | Class::Sij),
-    "the class is one of Sijr, Srsi, Srs and Sij"
-)]
+#[debug_requires(class != Class::Sijrs, "the class has a solve: Sijrs's is sc_second's")]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(
     [line.0, line.1].iter().all(|(b, d)| {
@@ -219,6 +227,7 @@ where
             d - dropped
         )));
     }
+    kept_refusal(class, base, None)?;
     let count = tuples(class, counts, extent);
     let rows = count * m;
     let sh = shares(class);
