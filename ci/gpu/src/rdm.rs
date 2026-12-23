@@ -85,7 +85,10 @@
 //! backwards onto the bra's and the ket's apart, and
 //! [`trans_rdm3_f3_adjoint`] [`trans_rdm3_f3`] run backwards onto the bra's,
 //! the ket's and `(tu|vw)`'s. Their own conventions are
-//! in their own docs.
+//! in their own docs. [`rdm4_f`] is one vector's 4-RDM contracted with a
+//! symmetric one-body f in its last generator, CASPT2's dm4f
+//! (`docs/caspt2.md`, "Conventions and layouts"): [`trans_rdm3`]'s dm3
+//! between the vector and F|c⟩, tiled as it is ([`rdm4_f_scratch_len`]).
 
 #![forbid(unsafe_code)]
 
@@ -95,6 +98,8 @@ pub use rdm3::{
     rdm3_scratch_len, trans_rdm3, trans_rdm3_adjoint, trans_rdm3_counts, trans_rdm3_f3,
     trans_rdm3_f3_adjoint,
 };
+mod rdm4_f;
+pub use rdm4_f::{rdm4_f, rdm4_f_scratch_len};
 
 use contracts::debug_requires;
 use fb_core::error_handling::Status;

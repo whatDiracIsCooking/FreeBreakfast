@@ -162,7 +162,11 @@ pub enum Parity {
 /// Whether a build over `alpha` and `beta` of vectors declared `bra` and
 /// `ket` walks the triangle alone: one set for both spins, and one
 /// declared parity, even or odd, for both vectors.
-fn folds(alpha: &DeviceStringSet, beta: &DeviceStringSet, parity: (Parity, Parity)) -> bool {
+pub(super) fn folds(
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
+    parity: (Parity, Parity),
+) -> bool {
     folded(parity)
         && alpha.n_electrons() == beta.n_electrons()
         && alpha.strings().len() == beta.strings().len()
@@ -172,7 +176,7 @@ fn folds(alpha: &DeviceStringSet, beta: &DeviceStringSet, parity: (Parity, Parit
 /// The columns a build walks, and the rows of its Φ and Φ̃, over `n_det`
 /// determinants: every one, or folded over one set of `m` strings,
 /// `n_det = m²`, the triangle's `m (m + 1) / 2`.
-fn walked(n_det: usize, folded: bool) -> usize {
+pub(super) fn walked(n_det: usize, folded: bool) -> usize {
     if folded {
         let m = n_det.isqrt();
         m * (m + 1) / 2
@@ -223,13 +227,13 @@ pub fn rdm3_scratch_len(n: usize, n_det: usize, width: usize, parity: Parity) ->
 /// [`trans_rdm3`]'s fixed doubles over `n` orbitals and `n_det`
 /// determinants, `folded` or not: the bra's Φ, the pair indices and Out,
 /// `n² P`.
-fn trans_fixed(n: usize, n_det: usize, folded: bool) -> usize {
+pub(super) fn trans_fixed(n: usize, n_det: usize, folded: bool) -> usize {
     n * n * walked(n_det, folded) + index_len(n) + n * n * wedge_rows(n)
 }
 
 /// The swap parity σ the one-hop kernels read a folded Φ or Φ̃ with, 1 or
 /// −1, or 0 for a build that does not fold.
-fn sigma(folded: bool, parity: Parity) -> i32 {
+pub(super) fn sigma(folded: bool, parity: Parity) -> i32 {
     match (folded, parity) {
         (true, Parity::Even) => 1,
         (true, Parity::Odd) => -1,
