@@ -1,21 +1,23 @@
-# `device_lambda`: Λ on the device, sized against 80 and 96 GB
+# `device_lambda`: Λ on the device, sized, and the bars' drain as a device add
 
-Milestone 100, #5413. The class walks backwards drain their bars on B_cv and
+Milestone 100. The class walks backwards drain their bars on B_cv and
 B_vc onto Λ's host rows (`docs/nevpt2_gradient.md`, "Λ is formed on the host
-and is never whole on gpu0"): at L-RSB 11.5 s of host scatter loops and about
+and is never whole on gpu0"): at L-RSB, on a GH200, 11.5 s of host scatter loops and about
 6 s of transfer waits (`../step_redundancy/walks.md`), Srsi's and Sijrs' 10.6 s
-of the 11.5 s. Before a prototype keeps Λ on the card (#5417), this sizes it:
-Λ's bytes a seed and at the step's three seeds, the walks' source and slots,
-the step's declared device peak today and with Λ resident, against an 80 GB
-and a 96 GB card, and what holds device memory beside the walks, by tenant.
-It changes no workspace crate.
+of the 11.5 s. #5413 sized Λ on the card (`sizing.py`, [`sizing.md`](sizing.md):
+GO at 80 GB, Λ whole at three seeds, a 49.29 GiB margin). #5417 prototypes
+the drain of the two classes that lead, Srsi and Sijrs, as a device add onto
+Λ's rows held on gpu0 (`src/bin/scatter.rs`, [`scatter.md`](scatter.md)). It
+changes no workspace crate.
 
 | File | What |
 |---|---|
-| `sizing.py` | Reads the carried step's plan (`free-breakfast --budget-only`, no card) and writes the table. Standard library only |
-| [`sizing.md`](sizing.md) | The table, the verdict and the acceptance lines |
+| `sizing.py` | #5413: reads the carried step's plan (`free-breakfast --budget-only`, no card) and writes the table. Standard library only |
+| [`sizing.md`](sizing.md) | #5413: the table, the verdict and the acceptance lines |
+| `src/bin/scatter.rs` | #5417: Srsi's and Sijrs' drains at a frame's shapes, today's download and host scatter against the device add, in one process, and the check |
+| [`scatter.md`](scatter.md) | #5417: the timings at L-RSB's and decapentaene's shapes on one H100 PCIe (x86), the check and the verdict |
 
-## Running it
+## Running the sizing
 
 ```sh
 FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked -p fb-steps --bin free-breakfast
@@ -52,3 +54,69 @@ stand-ins change no line of the table. `--into` also keeps each plan's text,
   of the plan's printed `n_ao` and `n_aux` and the config's frame (core from
   the xyz's electrons, the charge and the active space). The plan prints no
   per-tensor line, so these are named as products in the table.
+
+## Running the drain prototype
+
+After the CMake build (`cmake --preset cuda && cmake --build --preset cuda`,
+or a warm `build-cuda/`), CUDA:
+
+```sh
+cd experimental/device_lambda
+FB_RUST_BUILD_DIR=$PWD/../../build-cuda cargo build --release --locked
+cd ../..
+bash -c '. devtools/lib.sh && with_gpu_card cuda \
+    experimental/device_lambda/target/release/scatter both'
+```
+
+`lrsb`, `decapentaene` or `both` (decapentaene's, then L-RSB's). No input
+files: the frames' counts are typed in from `walks.md` (aux, core, active,
+virtual, and each class's drains over the step), and the bars and Λ's
+starting rows are seeded. It prints `scatter.md`'s tables. It holds 2.9 GiB
+of device memory and as much heap at L-RSB, Λ's core rows at three seeds.
+
+## How the drains are made
+
+Regenerated at seeded random inputs of the walks' shapes, not captured from
+a production walk: capturing would mean a hook in `StreamedBars`, a crate
+edit. What sets a drain's cost is its shape, and the shapes are the walk's
+own:
+
+- **The slot.** A seed's bar slot is `streamed_scratch`'s doubles at the
+  256 MiB tile cap, a third of them at the step's three seeds (6507 columns
+  of B_cv a slot at L-RSB, so 2169 a seed's bar slot; 4929 and 1643 at
+  decapentaene). `StreamedBars::open` moves it onto a run's rows from the
+  run's start, as many first-orbital rows as it holds (every row where it
+  holds the block), and a drain takes what it held: 24 rows of B_vc (87 core
+  each) or 5 of B_cv (431 virtual each) at L-RSB.
+- **Which slot.** Srsi's walk (`ExtBlock::Srsi`, the pair `[Vc, Va]`, Va
+  resident) drains B_vc's slot alone; Sijrs' (`[Cv, Cv]`) B_cv's alone, its
+  X's and Y's runs moving the one slot in turn.
+- **How many.** Each class's count of drains in `walks.md`'s step (Srsi 963,
+  Sijrs 648 at L-RSB; 34 and 12 at decapentaene), dealt round the three
+  seeds, each seed's slot sweeping its block's rows from 0, a run at a time,
+  and round again.
+- **What is in them.** Four seeded slots a class, cycled; Λ's core rows
+  (every row the two corners write: B_cv's `(i, r)` and B_vc's `(r, i)` at
+  it) from one seeded start, a copy a seed on the host and on gpu0.
+
+## What is timed
+
+Each drain is played twice from the same device slot, all of the host path
+first, then the device path:
+
+- **Before**, `StreamedBars::drain` as it is: the slot down into a pinned
+  end and synced (the drain's download and wait), then its own scatter loop
+  onto Λ's host rows (the scatter), each timed by the host's clock.
+- **After**, the add on gpu0: one `GpuResources::gemm_strided_batched` with
+  beta 1 against an identity, onto Λ's device rows. B_cv's run is a batch
+  over its rows of one `n_virt n_aux` column (B = [1]), which the wrapper
+  runs as gemvs; B_vc's, a batch over its core index of an
+  `n_aux × run` block at the slot's leading dimension `n_core n_aux`
+  (B = I_run), a block contiguous in Λ's rows. The enqueue and a stream
+  sync after each drain are timed apart; no download is left, so the
+  drain's wait is gone, and the sync is the add's device time, which a
+  stream-ordered walk would not wait on.
+
+A product by 1 and the identity's adds of zero are exact, so each element
+gets the host's one rounded add: the device rows should equal the host's
+bitwise, and the check holds them to 1e-10 of Λ's largest element.
