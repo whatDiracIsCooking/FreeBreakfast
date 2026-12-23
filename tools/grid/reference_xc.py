@@ -2,13 +2,16 @@
 """Write fb-grid's pointwise XC goldens (experimental/grid/tests/data/xc*).
 
 Every file is libxc's unpolarised evaluation, through PySCF's
-`pyscf.dft.libxc.eval_xc` at `deriv=1`, of one of the five functionals the
+`pyscf.dft.libxc.eval_xc` at `deriv=1`, of one of the functionals the
 hand-written Rust ones are held to: Slater exchange (`LDA_X`), VWN5
-(`LDA_C_VWN`; PySCF's alias `VWN` is VWN_RPA, so each functional is passed
-by its libxc name, never an alias), PW92 (`LDA_C_PW`), PBE exchange
-(`GGA_X_PBE`) and PBE correlation (`GGA_C_PBE`). Each is evaluated alone, on
-a fixed ladder of densities rho, log-spaced from 1e-8 to 1e3, and, for the
-GGAs, at each rho a ladder of reduced gradients s from 0 to 10, where
+(`LDA_C_VWN`), PW92 (`LDA_C_PW`), PBE exchange (`GGA_X_PBE`), PBE correlation
+(`GGA_C_PBE`), Becke 88 exchange (`GGA_X_B88`), Lee-Yang-Parr correlation
+(`GGA_C_LYP`) and VWN's RPA fit (`LDA_C_VWN_RPA`), each evaluated alone and
+passed by its libxc name, never a PySCF alias; and of B3LYP's semilocal part,
+spelled as the sum of its components and checked here to be
+`HYB_GGA_XC_B3LYP`'s. Each is on a fixed ladder of densities rho, log-spaced
+from 1e-8 to 1e3, and, for the GGAs, at each rho a ladder of reduced
+gradients s from 0 to 10, where
 
     s = |grad rho| / (2 (3 pi^2)^(1/3) rho^(4/3)),   sigma = |grad rho|^2,
 
@@ -56,7 +59,20 @@ FUNCTIONALS = [
     ("LDA_C_PW", "lda"),
     ("GGA_X_PBE", "gga"),
     ("GGA_C_PBE", "gga"),
+    ("GGA_X_B88", "gga"),
+    ("GGA_C_LYP", "gga"),
+    ("LDA_C_VWN_RPA", "lda"),
 ]
+
+# B3LYP's semilocal part, and libxc's own functional for it: the 0.2 of exact
+# exchange is no pointwise value, and `eval_xc` leaves it out of the latter.
+B3LYP = [
+    (0.08, "LDA_X"),
+    (0.72, "GGA_X_B88"),
+    (0.19, "LDA_C_VWN_RPA"),
+    (0.81, "GGA_C_LYP"),
+]
+B3LYP_LIBXC = "HYB_GGA_XC_B3LYP"
 
 # rho from 1e-8 to 1e3, four points a decade; s from 0 to 10 by 0.5.
 RHO_LADDER = np.logspace(-8.0, 3.0, 45)
@@ -169,6 +185,48 @@ def write_json(path: pathlib.Path, doc: dict) -> None:
     path.write_text(json.dumps(doc, indent=1) + "\n")
 
 
+def write_case(out: pathlib.Path, code: str, family: str, spec: str, header: dict):
+    """Write `code`'s array, `spec` evaluated over the ladder; its header."""
+    kept = RHO_LADDER[RHO_LADDER > CUT_FACTOR * header["dens_threshold"]]
+    if family == "lda":
+        rho, s = kept, np.zeros_like(kept)
+        columns = ["rho", "e", "vrho"]
+    else:
+        rho = np.repeat(kept, len(S_LADDER))
+        s = np.tile(S_LADDER, len(kept))
+        columns = ["rho", "sigma", "e", "vrho", "vsigma"]
+    sigma = sigma_of(rho, s)
+    e, vrho, vsigma = evaluate(spec, family, rho, sigma)
+    if family == "lda":
+        data = np.stack([rho, e, vrho], axis=1)
+    else:
+        data = np.stack([rho, sigma, e, vrho, vsigma], axis=1)
+    file = f"{PREFIX}_{code.lower()}.npy"
+    np.save(out / file, data)
+    return {
+        "code": code,
+        **header,
+        "n_rho": len(kept),
+        "n_s": 1 if family == "lda" else len(S_LADDER),
+        "file": file,
+        "shape": list(data.shape),
+        "columns": columns,
+    }
+
+
+def check_b3lyp(spec: str) -> None:
+    """The components' sum is libxc's own B3LYP, 0.2 of exact exchange."""
+    if libxc.hybrid_coeff(B3LYP_LIBXC) != 0.2:
+        raise RuntimeError(f"{B3LYP_LIBXC}: not 0.2 of exact exchange")
+    rho = np.repeat(RHO_LADDER, len(S_LADDER))
+    sigma = sigma_of(rho, np.tile(S_LADDER, len(RHO_LADDER)))
+    ours = evaluate(spec, "gga", rho, sigma)
+    theirs = evaluate(B3LYP_LIBXC, "gga", rho, sigma)
+    for a, b in zip(ours, theirs, strict=True):
+        if (np.abs(a - b) > CHECK_RTOL * np.abs(b)).any():
+            raise RuntimeError(f"{spec} is not {B3LYP_LIBXC}")
+
+
 def write_all(out: pathlib.Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     cases = []
@@ -176,37 +234,25 @@ def write_all(out: pathlib.Path) -> None:
         xc_id = int(libxc.XC_CODES[code])
         dens, sigma_threshold, name = thresholds(xc_id)
         check_threshold(code, family, dens)
-        kept = RHO_LADDER[RHO_LADDER > CUT_FACTOR * dens]
-        if family == "lda":
-            rho, s = kept, np.zeros_like(kept)
-            columns = ["rho", "e", "vrho"]
-        else:
-            rho = np.repeat(kept, len(S_LADDER))
-            s = np.tile(S_LADDER, len(kept))
-            columns = ["rho", "sigma", "e", "vrho", "vsigma"]
-        sigma = sigma_of(rho, s)
-        e, vrho, vsigma = evaluate(code, family, rho, sigma)
-        if family == "lda":
-            data = np.stack([rho, e, vrho], axis=1)
-        else:
-            data = np.stack([rho, sigma, e, vrho, vsigma], axis=1)
-        file = f"{PREFIX}_{code.lower()}.npy"
-        np.save(out / file, data)
-        cases.append(
-            {
-                "code": code,
-                "libxc_id": xc_id,
-                "libxc_name": name,
-                "family": family,
-                "dens_threshold": dens,
-                "sigma_threshold": sigma_threshold,
-                "n_rho": len(kept),
-                "n_s": 1 if family == "lda" else len(S_LADDER),
-                "file": file,
-                "shape": list(data.shape),
-                "columns": columns,
-            }
-        )
+        header = {
+            "libxc_id": xc_id,
+            "libxc_name": name,
+            "family": family,
+            "dens_threshold": dens,
+            "sigma_threshold": sigma_threshold,
+        }
+        cases.append(write_case(out, code, family, code, header))
+    # Each component cuts at its own thresholds; the sum's are the largest.
+    spec = " + ".join(f"{c}*{code}" for c, code in B3LYP) + ","
+    check_b3lyp(spec)
+    parts = [thresholds(int(libxc.XC_CODES[code])) for _, code in B3LYP]
+    header = {
+        "components": [[c, code] for c, code in B3LYP],
+        "family": "gga",
+        "dens_threshold": max(dens for dens, _, _ in parts),
+        "sigma_threshold": max(sigma for _, sigma, _ in parts),
+    }
+    cases.append(write_case(out, "B3LYP", "gga", spec, header))
     write_json(
         out / f"{PREFIX}.json",
         {

@@ -6,7 +6,11 @@
 //! [`Functional`](crate::xc::Functional) names each functional and each sum of them a calculation
 //! takes, and [`Functional::eval`](crate::xc::Functional::eval) is the one entry point; each functional's
 //! formula and derivative is its module's doc ([`crate::xc::lda`],
-//! [`crate::xc::pbe`]).
+//! [`crate::xc::pbe`], [`crate::xc::b88`], [`crate::xc::lyp`]).
+//!
+//! **A hybrid** ([`Functional::B3lyp`](crate::xc::Functional::B3lyp)) evaluates to its semilocal part alone;
+//! [`Functional::exact_exchange`](crate::xc::Functional::exact_exchange) is the fraction of exact exchange the
+//! calculation adds.
 //!
 //! **A density at or below 0 gives zeros.** A grid point may carry a zero
 //! or a tiny negative density (the density matrix's rounding, far from
@@ -14,8 +18,14 @@
 //! functional returns `e = vrho = vsigma = 0` there. Above 0 no threshold
 //! cuts, unlike libxc's `dens_threshold` (1e-15): a caller screens.
 
-/// The LDA functionals: Slater exchange, VWN5 and PW92 correlation.
+/// Becke 88 exchange, over Slater.
+pub mod b88;
+
+/// The LDA functionals: Slater exchange, VWN5, VWN_RPA and PW92 correlation.
 pub mod lda;
+
+/// Lee-Yang-Parr correlation, closed-shell.
+pub mod lyp;
 
 /// The PBE GGA: exchange and correlation, over Slater and PW92.
 pub mod pbe;
@@ -30,6 +40,18 @@ pub struct Xc {
     pub vrho: f64,
     /// `∂e/∂σ`, `σ = |∇ρ|²`; 0 for an LDA.
     pub vsigma: f64,
+}
+
+impl std::ops::Mul<Xc> for f64 {
+    type Output = Xc;
+
+    fn mul(self, xc: Xc) -> Xc {
+        Xc {
+            e: self * xc.e,
+            vrho: self * xc.vrho,
+            vsigma: self * xc.vsigma,
+        }
+    }
 }
 
 impl std::ops::Add for Xc {
@@ -61,6 +83,16 @@ pub enum Functional {
     PbeC,
     /// `pbe,pbe`: PBE exchange plus PBE correlation.
     Pbe,
+    /// Becke 88 exchange, libxc's `GGA_X_B88`.
+    B88,
+    /// Lee-Yang-Parr correlation, libxc's `GGA_C_LYP`.
+    Lyp,
+    /// VWN's RPA parametrisation, libxc's `LDA_C_VWN_RPA`.
+    VwnRpa,
+    /// B3LYP's semilocal part, libxc's `HYB_GGA_XC_B3LYP`:
+    /// `0.08 Slater + 0.72 B88 + 0.19 VWN_RPA + 0.81 LYP`. The other 0.2 of
+    /// its exchange is exact ([`Functional::exact_exchange`]).
+    B3lyp,
 }
 
 impl Functional {
@@ -75,6 +107,36 @@ impl Functional {
             Functional::PbeX => pbe::exchange(rho, sigma),
             Functional::PbeC => pbe::correlation(rho, sigma),
             Functional::Pbe => pbe::exchange(rho, sigma) + pbe::correlation(rho, sigma),
+            Functional::B88 => b88::exchange(rho, sigma),
+            Functional::Lyp => lyp::correlation(rho, sigma),
+            Functional::VwnRpa => lda::vwn_rpa(rho),
+            Functional::B3lyp => {
+                0.08 * lda::slater(rho)
+                    + 0.72 * b88::exchange(rho, sigma)
+                    + 0.19 * lda::vwn_rpa(rho)
+                    + 0.81 * lyp::correlation(rho, sigma)
+            }
+        }
+    }
+
+    /// The fraction `x` of exact exchange the functional is used with, the
+    /// SCF's `F = h + J − (x/2) K` beside `V_xc`: 0.2 for
+    /// [`Functional::B3lyp`], 0 for every other. [`Functional::eval`] leaves
+    /// it out.
+    #[must_use]
+    pub const fn exact_exchange(self) -> f64 {
+        match self {
+            Functional::B3lyp => 0.2,
+            Functional::Slater
+            | Functional::Vwn5
+            | Functional::Pw92
+            | Functional::SlaterVwn5
+            | Functional::PbeX
+            | Functional::PbeC
+            | Functional::Pbe
+            | Functional::B88
+            | Functional::Lyp
+            | Functional::VwnRpa => 0.0,
         }
     }
 }

@@ -76,8 +76,17 @@ pub struct Vxc {
 #[must_use]
 pub const fn order(functional: Functional) -> usize {
     match functional {
-        Functional::Slater | Functional::Vwn5 | Functional::Pw92 | Functional::SlaterVwn5 => 0,
-        Functional::PbeX | Functional::PbeC | Functional::Pbe => 1,
+        Functional::Slater
+        | Functional::Vwn5
+        | Functional::Pw92
+        | Functional::SlaterVwn5
+        | Functional::VwnRpa => 0,
+        Functional::PbeX
+        | Functional::PbeC
+        | Functional::Pbe
+        | Functional::B88
+        | Functional::Lyp
+        | Functional::B3lyp => 1,
     }
 }
 
