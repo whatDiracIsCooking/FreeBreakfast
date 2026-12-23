@@ -83,6 +83,58 @@ coordinate's mass after the sum, so that at one mass in one coordinate the
 arithmetic is the toy's operation for operation: the `cut` binary's 78
 printed lines are identical to its run before the change.
 
+## Evaluations kept across a rebuild
+
+A coupling region's first child goes back to the region's start, and the
+run rebuilds the basis from there (`run::run`). On the surrogate that is
+free; with a real backend it would repeat every electronic call of the
+window. So `run` keeps what it evaluated (#5186): each TBF's step, each
+centroid's evaluation, each spawn's two (the direction `d`'s and the
+child's start) and each back-propagation's, the returned `Point` and
+`Carried` by the TBFs' identities and the point. A TBF's identity is its
+initial index, or for a child its parent's identity, its state and the
+points it was made at and joined; an index is not one, since a rebuild
+drops the children made after it and the next child takes their index. The
+rebuilt basis looks each call up and evaluates only what involves the new
+child. A lookup returns the stored value, so the run is the uncached one to
+the bit, even with the surrogate's random signs (every stored quantity is
+fixed to its TBF's convention, and a sign flip is exact). What lies before
+the earliest open region's start (a region whose first child is not made
+yet), where no rebuild can go back, is dropped after each step.
+
+The cache lives in `run`, around any `Electronic`; `Basis::step` names to it
+the TBF or pair of each call through a crate-private trait, and is
+unchanged for its callers. A quadrature's node evaluations are not kept. A
+repeated spawn refused as overlapped is now counted, `Outcome::overlapped`,
+since it costs the direction's evaluation and the count needs it.
+
+`run::tests::kept_evaluations_are_not_repeated` holds it on the wide cut and
+on the cone at an offset of one width, both modes, spawning on: no call is
+made twice (the same geometry, request and carried point), the count under
+`Counted` is exactly the one the run's record gives, and the outcome equals
+the uncached run's exactly. On one sample each, at dt = 2 to t = 600:
+
+| model | mode | spawns | back steps | evaluations | uncached |
+|---|---|---|---|---|---|
+| wide cut | `Vector` | 1 | 71 | 1046 | 1119 |
+| cone, one width | `Vector` | 13 | 37 | 5681 | 6303 |
+| wide cut | `Overlap` | 1 | 70 | 884 | 956 |
+| cone, one width | `Overlap` | 11 | 35 | 2534 | 2775 |
+
+In the `cone` binary (50 samples, dt = 1, t = 600, direction `d`,
+centroid elements), the mean evaluations a run fall from the toy's
+(experimental/dynamics/README.md, the same code path without the cache) and
+the populations are unchanged to the printed digits; its `evals` column is
+the one of the binary's output that moves. Measured on 2026-12-23, the run
+stopped after the second offset:
+
+| offset | mode | lower | evals, toy | evals, kept |
+|---|---|---|---|---|
+| 0 | `Vector` | 0.4291 | 71863.6 | 67097.3 |
+| 0 | `Overlap` | 0.4285 | 39733.0 | 36880.6 |
+| one width | `Vector` | 0.3429 | 83397.5 | 77364.8 |
+| one width | `Overlap` | 0.3429 | 46412.4 | 42833.7 |
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path
@@ -99,6 +151,8 @@ and seeds (seed 4961, 50 samples, dt = 1, readout t = 900,
 The zeroth-order rows (`d, c0`: 0.4296, 0.4293, 0.9649, 0.9648) and the
 binary's other rows are the toy's too: the whole printed table, all 78
 lines, is identical to the toy's `cut` run at 58b1064 on the same day.
+With #5186's cache it is unchanged: the 78 lines are identical to the run
+of the crate before it.
 
 ## Build and run
 
@@ -113,11 +167,12 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 59 pass (58 in the library, the `cone` binary's
-one), none ignored, in about 40 s in debug on 2 cores. Three of the 50 are
+`cargo test --locked`: 60 pass (59 in the library, the `cone` binary's
+one), none ignored, in about 40 s in debug on 2 cores. Three of the 59 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
-child's energy within 1e-12 of its parent's along each direction.
+child's energy within 1e-12 of its parent's along each direction. One is
+#5186's, `run::tests::kept_evaluations_are_not_repeated`.
 
 ## Initial conditions from normal modes (`hessian`, `initial`)
 

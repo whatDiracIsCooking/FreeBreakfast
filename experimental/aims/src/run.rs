@@ -7,8 +7,10 @@
 //! loop keeps the basis of every point. On a coupling region's first spawn
 //! it goes back to where the region began (or to `t_n` without
 //! back-propagation), adds the child there with zero amplitude, and runs on.
+//! What it evaluated before going back is kept, by TBF and point, so that
+//! the rebuilt basis evaluates only what involves the child ([`run`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -18,7 +20,7 @@ use rand_chacha::ChaCha8Rng;
 use rayon::ThreadPool;
 use rayon::prelude::*;
 
-use crate::basis::{self, Basis, Coupling, Elements};
+use crate::basis::{self, Basis, Coupling, Elements, End, Named, Scope};
 use crate::electronic::{self, Eigenvectors, Electronic, Point, Signs, Surrogate, Want};
 use crate::gaussian::Gaussian;
 use crate::grid::Packet;
@@ -81,6 +83,10 @@ pub struct Outcome<C> {
     pub spawns: Vec<Spawn>,
     /// Maxima that made no child: frustrated, or overlapped by a TBF already there.
     pub refusals: Vec<(f64, spawn::Refusal)>,
+    /// Repeated spawns refused because a TBF on the state already overlaps
+    /// the would-be child ([`spawn::Refusal::Overlapped`]): not listed in
+    /// `refusals`, the usual case while the last child is near.
+    pub overlapped: usize,
     /// The largest `|c†Sc − c†Sc(0)|` at any step's end.
     pub norm_drift: f64,
     /// The integrator's leading-order bound on that drift, summed over the
@@ -90,12 +96,14 @@ pub struct Outcome<C> {
     pub norm_bound: f64,
 }
 
-/// The norm's drift and its bound so far, and the last step's `M_n`.
+/// The norm's drift and its bound so far, the last step's `M_n`, and the
+/// overlapped repeated spawns so far.
 #[derive(Clone, Debug, Default)]
 struct Track {
     drift: f64,
     bound: f64,
     previous: Option<basis::Matrix>,
+    overlapped: usize,
 }
 
 impl<C: Clone> Outcome<C> {
@@ -172,8 +180,144 @@ fn record<C: Clone>(history: &mut History, basis: &Basis<C>, k: usize, settings:
 /// The coupling regions whose first child is made: (parent, state, entry).
 type Regions = HashSet<(usize, usize, usize)>;
 
-/// The basis, the watches and the regions at one point, after that point's spawns.
-type Snapshot<C> = (Basis<C>, History, Regions, Track);
+/// The basis, the watches, the regions and the TBFs' identities at one
+/// point, after that point's spawns.
+type Snapshot<C> = (Basis<C>, History, Regions, Track, Vec<Id>);
+
+/// A TBF's identity within one run, across its rebuilds: an initial TBF's
+/// index, or the number [`Memo::child`] gave a child.
+type Id = usize;
+
+/// What a kept evaluation was for; with its place in the scope's calls, the
+/// cache's key. Every `point` is a step index, `t = point · dt`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    /// TBF `id`'s step to `point`.
+    Tbf { id: Id, point: usize },
+    /// The centroid of the TBFs `bra` and `ket` (`bra` the lower index) at `point`.
+    Pair { bra: Id, ket: Id, point: usize },
+    /// A spawn onto `state` at the parent's point `point`: the direction's
+    /// evaluation and the child's start.
+    Spawn {
+        parent: Id,
+        state: usize,
+        point: usize,
+    },
+    /// A first child's back-propagation from its spawn at `point`.
+    Back { child: Id, point: usize },
+}
+
+impl Key {
+    fn point(&self) -> usize {
+        match *self {
+            Key::Tbf { point, .. }
+            | Key::Pair { point, .. }
+            | Key::Spawn { point, .. }
+            | Key::Back { point, .. } => point,
+        }
+    }
+}
+
+/// The run's cache around its backend: each evaluation made in a named
+/// scope is kept under its [`Key`] and its place among the scope's calls,
+/// and the same call again is answered from it (`keep` off: never kept, the
+/// uncached run the tests compare against). A call in no scope (a
+/// quadrature's nodes) is passed through.
+struct Memo<'a, E: Electronic> {
+    inner: &'a mut E,
+    keep: bool,
+    /// The identity of each TBF of the current basis, by index.
+    ids: Vec<Id>,
+    /// The point the basis's next step starts from.
+    point: usize,
+    key: Option<Key>,
+    calls: usize,
+    kept: HashMap<(Key, usize), (Point, E::Carried)>,
+    /// Each child's identity by (parent, state, point made, point joined).
+    children: HashMap<(Id, usize, usize, usize), Id>,
+    next: Id,
+}
+
+impl<'a, E: Electronic> Memo<'a, E> {
+    fn new(inner: &'a mut E, tbfs: usize, keep: bool) -> Self {
+        Memo {
+            inner,
+            keep,
+            ids: (0..tbfs).collect(),
+            point: 0,
+            key: None,
+            calls: 0,
+            kept: HashMap::new(),
+            children: HashMap::new(),
+            next: tbfs,
+        }
+    }
+
+    /// The evaluations that follow are `key`'s, until `None`.
+    fn scope(&mut self, key: Option<Key>) {
+        self.key = key;
+        self.calls = 0;
+    }
+
+    /// The identity of `parent`'s child on `state` made at `made` and joined at `joined`.
+    fn child(&mut self, parent: Id, state: usize, made: usize, joined: usize) -> Id {
+        let next = &mut self.next;
+        *self
+            .children
+            .entry((parent, state, made, joined))
+            .or_insert_with(|| {
+                *next += 1;
+                *next - 1
+            })
+    }
+
+    /// Drops what was evaluated before `point`.
+    fn prune(&mut self, point: usize) {
+        self.kept.retain(|(k, _), _| k.point() >= point);
+    }
+}
+
+impl<E: Electronic> Named for Memo<'_, E> {
+    fn name(&mut self, scope: Option<Scope>) {
+        let key = scope.map(|s| match s {
+            Scope::Tbf(i) => Key::Tbf {
+                id: self.ids[i],
+                point: self.point + 1,
+            },
+            Scope::Pair(i, j, end) => Key::Pair {
+                bra: self.ids[i],
+                ket: self.ids[j],
+                point: self.point + usize::from(end == End::Next),
+            },
+        });
+        self.scope(key);
+    }
+}
+
+impl<E: Electronic<Carried: Clone>> Electronic for Memo<'_, E> {
+    type Carried = E::Carried;
+
+    fn evaluate(
+        &mut self,
+        geometry: &[f64],
+        want: &Want,
+        carried: Option<&Self::Carried>,
+    ) -> Result<(Point, Self::Carried), electronic::Error> {
+        let Some(key) = self.key else {
+            return self.inner.evaluate(geometry, want, carried);
+        };
+        let at = (key, self.calls);
+        self.calls += 1;
+        if let Some(kept) = self.kept.get(&at) {
+            return Ok(kept.clone());
+        }
+        let made = self.inner.evaluate(geometry, want, carried)?;
+        if self.keep {
+            self.kept.insert(at, made.clone());
+        }
+        Ok(made)
+    }
+}
 
 /// The TBFs of `basis` on `state`.
 fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
@@ -199,14 +343,37 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 /// same region where no TBF on the state overlaps the would-be child above
 /// [`spawn::OVERLAP_CAP`], the child joining there.
 ///
+/// Going back repeats no evaluation: the run keeps each TBF's step, each
+/// centroid's evaluation, each spawn's and each back-propagation's, by the
+/// TBFs' identities (an initial TBF, or a child by its parent, state and
+/// points) and the point, and the rebuilt basis looks them up; only what
+/// involves the new child reaches `electronic`. A lookup returns the
+/// stored `Point` and `Carried`, so the run is the one it would be with
+/// every call made again (a backend whose signs are random per call, as
+/// [`Surrogate`]'s, ends at the same values: every stored quantity is fixed
+/// to the TBF's sign convention). What lies before the earliest open
+/// coupling region's start, where no rebuild can go back, is dropped. A
+/// quadrature's node evaluations are not kept.
+///
 /// # Panics
 ///
 /// If `settings.mode` is not `basis`'s.
 pub fn run<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
+    basis: Basis<C>,
+    states: usize,
+    settings: &Settings,
+) -> Result<Outcome<C>, Error> {
+    run_kept(electronic, basis, states, settings, true)
+}
+
+/// [`run`], its evaluations kept or (`keep` false) all made again on a rebuild.
+fn run_kept<C: Clone, E: Electronic<Carried = C>>(
+    electronic: &mut E,
     mut basis: Basis<C>,
     states: usize,
     settings: &Settings,
+    keep: bool,
 ) -> Result<Outcome<C>, Error> {
     let Settings {
         mode,
@@ -229,20 +396,28 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
         basis: basis.clone(),
         spawns: vec![],
         refusals: vec![],
+        overlapped: 0,
         norm_drift: 0.0,
         norm_bound: 0.0,
     };
     let mut first = Regions::new();
     let mut track = Track::default();
-    let mut snapshots: Vec<Snapshot<C>> =
-        vec![(basis.clone(), history.clone(), first.clone(), track.clone())];
+    let mut memo = Memo::new(electronic, basis.tbfs().len(), keep);
+    let mut snapshots: Vec<Snapshot<C>> = vec![(
+        basis.clone(),
+        history.clone(),
+        first.clone(),
+        track.clone(),
+        memo.ids.clone(),
+    )];
     let steps = (time / dt).round() as usize;
     let mut n = 0;
     'steps: while n < steps {
         let t = n as f64 * dt;
         let c2: f64 = basis.amplitudes().iter().map(|c| c.norm_sqr()).sum();
+        memo.point = n;
         let step = basis
-            .step(electronic, dt)
+            .step_named(&mut memo, dt)
             .map_err(|error| Error::Basis { time: t, error })?;
         record(&mut history, &basis, n + 1, settings);
 
@@ -258,15 +433,22 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                 }
                 let at = &snapshots[n].0;
                 let parent = &at.tbfs()[i];
+                let parent_id = memo.ids[i];
+                memo.scope(Some(Key::Spawn {
+                    parent: parent_id,
+                    state: j,
+                    point: n,
+                }));
                 let made = spawn::child(
-                    electronic,
+                    &mut memo,
                     parent,
                     j,
                     spawning.direction,
                     couplings(j, states, mode),
                     &on(at, j),
-                )
-                .map_err(|error| Error::Spawn { time: t, error })?;
+                );
+                memo.scope(None);
+                let made = made.map_err(|error| Error::Spawn { time: t, error })?;
                 let child = match made {
                     Ok(child) => child,
                     Err(r) => {
@@ -280,10 +462,18 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                 } else {
                     n
                 };
-                let (child, back) = spawn::back_propagate(electronic, child, n - start, dt)
-                    .map_err(|error| Error::Back { time: t, error })?;
+                let id = memo.child(parent_id, j, n, start);
+                memo.scope(Some(Key::Back {
+                    child: id,
+                    point: n,
+                }));
+                let back = spawn::back_propagate(&mut memo, child, n - start, dt);
+                memo.scope(None);
+                let (child, back) = back.map_err(|error| Error::Back { time: t, error })?;
                 let joined = start as f64 * dt;
-                (basis, history, first, track) = snapshots[start].clone();
+                let ids;
+                (basis, history, first, track, ids) = snapshots[start].clone();
+                memo.ids = ids;
                 first.insert((i, j, entry));
                 snapshots.truncate(start + 1);
                 out.spawns.retain(|s| s.joined <= joined);
@@ -299,7 +489,14 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                 });
                 basis.add(child);
                 history.push(vec![Watch::default(); states]);
-                snapshots[start] = (basis.clone(), history.clone(), first.clone(), track.clone());
+                memo.ids.push(id);
+                snapshots[start] = (
+                    basis.clone(),
+                    history.clone(),
+                    first.clone(),
+                    track.clone(),
+                    memo.ids.clone(),
+                );
                 n = start;
                 continue 'steps;
             }
@@ -316,15 +513,22 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                         continue;
                     }
                     let parent = basis.tbfs()[i].clone();
+                    let parent_id = memo.ids[i];
+                    memo.scope(Some(Key::Spawn {
+                        parent: parent_id,
+                        state: j,
+                        point: n + 1,
+                    }));
                     let made = spawn::child(
-                        electronic,
+                        &mut memo,
                         &parent,
                         j,
                         spawning.direction,
                         couplings(j, states, mode),
                         &on(&basis, j),
-                    )
-                    .map_err(|error| Error::Spawn { time: t1, error })?;
+                    );
+                    memo.scope(None);
+                    let made = made.map_err(|error| Error::Spawn { time: t1, error })?;
                     match made {
                         Ok(child) => {
                             out.spawns.push(Spawn {
@@ -342,9 +546,11 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                             });
                             basis.add(child);
                             history.push(vec![Watch::default(); states]);
+                            let id = memo.child(parent_id, j, n + 1, n + 1);
+                            memo.ids.push(id);
                         }
                         // The usual case while the last child is near.
-                        Err(spawn::Refusal::Overlapped(_)) => {}
+                        Err(spawn::Refusal::Overlapped(_)) => track.overlapped += 1,
                         Err(r) => out.refusals.push((t1, r)),
                     }
                 }
@@ -354,10 +560,26 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
         track.bound += local;
         track.previous = Some(m0);
         track.drift = track.drift.max((basis.norm() - n0).abs());
-        snapshots.push((basis.clone(), history.clone(), first.clone(), track.clone()));
+        snapshots.push((
+            basis.clone(),
+            history.clone(),
+            first.clone(),
+            track.clone(),
+            memo.ids.clone(),
+        ));
+        // A rebuild goes back to the start of a region whose first child is
+        // not made yet, or to a point not yet reached.
+        let open = history
+            .iter()
+            .enumerate()
+            .flat_map(|(i, h)| h.iter().enumerate().map(move |(j, w)| (i, j, w.entry)))
+            .filter_map(|(i, j, entry)| entry.filter(|&e| !first.contains(&(i, j, e))))
+            .min();
+        memo.prune(open.unwrap_or(n + 1));
         n += 1;
     }
     out.basis = basis;
+    out.overlapped = track.overlapped;
     out.norm_drift = track.drift;
     out.norm_bound = track.bound;
     Ok(out)
@@ -710,6 +932,184 @@ mod tests {
                     o.spawns.len(),
                     o.norm_drift,
                     o.norm_bound
+                );
+            }
+        }
+    }
+
+    /// One call: the geometry's bits, the request, and the carried point's bits.
+    type Call = (Vec<u64>, Want, Option<[u64; 4]>);
+
+    /// A backend that logs every call.
+    struct Logged<E> {
+        inner: E,
+        calls: Vec<Call>,
+    }
+
+    impl<E: Electronic<Carried = Eigenvectors>> Electronic for Logged<E> {
+        type Carried = Eigenvectors;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &Want,
+            carried: Option<&Self::Carried>,
+        ) -> Result<(Point, Self::Carried), electronic::Error> {
+            let bits = geometry.iter().map(|x| x.to_bits()).collect();
+            let c = carried
+                .map(|Eigenvectors(m)| [m[0][0], m[0][1], m[1][0], m[1][1]].map(f64::to_bits));
+            self.calls.push((bits, want.clone(), c));
+            self.inner.evaluate(geometry, want, carried)
+        }
+    }
+
+    /// The evaluations a cached run makes, from its own record: the initial
+    /// TBF's; each TBF's steps from the point it joined; each centroid
+    /// evaluated (same-state pairs, and in mode `Vector` the others too) at
+    /// every point from the later of its two TBFs' joins, if one is left to
+    /// step from; and per spawn the direction's evaluation and the child's
+    /// start, with, for a first child (the only ones back-propagated, so the
+    /// only ones with a Verlet estimate), the estimate's two at the spawn and
+    /// one step and two a step back. Every refusal, the overlapped ones
+    /// included, cost the direction's evaluation (direction `d`), but one:
+    /// a first child propagated back is met again by its parent's repeated
+    /// spawn at the same point, refused as overlapped by the child, whose
+    /// direction's evaluation is the first child's own, looked up (the
+    /// settings' spawning repeats).
+    fn derived(o: &Outcome<Eigenvectors>, steps: usize, dt: f64, mode: Coupling) -> usize {
+        let tbfs = o.basis.tbfs();
+        let mut joined = vec![0; tbfs.len()];
+        for s in &o.spawns {
+            joined[s.child] = (s.joined / dt).round() as usize;
+        }
+        let tbf_steps: usize = joined.iter().map(|&j| steps - j).sum();
+        let mut centroids = 0;
+        for a in 0..tbfs.len() {
+            for b in a + 1..tbfs.len() {
+                let p = joined[a].max(joined[b]);
+                let evaluated = mode == Coupling::Vector || tbfs[a].state() == tbfs[b].state();
+                if evaluated && p < steps {
+                    centroids += steps - p + 1;
+                }
+            }
+        }
+        let spawns: usize = o
+            .spawns
+            .iter()
+            .map(|s| match (s.back.verlet_bar > 0.0, s.back.steps) {
+                (false, _) => 2,
+                (true, 0) => 4,
+                (true, back) => 3 + 3 * back,
+            })
+            .sum();
+        1 + tbf_steps + centroids + spawns + o.refusals.len() + o.overlapped
+    }
+
+    /// One TBF drawn from `packet` with `seed` (as [`ensemble`]'s first
+    /// sample), run with spawning on, its evaluations kept or not: the
+    /// outcome, the counts, and the calls' log.
+    fn sampled<M: Diabatic + Clone>(
+        model: &M,
+        packet: &Packet,
+        seed: u64,
+        settings: &Settings,
+        keep: bool,
+    ) -> (Outcome<Eigenvectors>, Evaluations, Vec<Call>) {
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(seed), packet);
+        let surrogate = Surrogate::new(model.clone(), Signs::Seeded(seed + 1));
+        let logged = Logged {
+            inner: surrogate,
+            calls: vec![],
+        };
+        let mut s = Counted::new(logged);
+        let masses = vec![model.mass(); model.dim()];
+        let basis = alone(&mut s, g, packet.state, &masses, 2, settings).unwrap();
+        let o = run_kept(&mut s, basis, 2, settings, keep).unwrap();
+        (o, s.count, s.inner.calls)
+    }
+
+    /// #5186: on the wide cut and on the cone at an offset of one width,
+    /// both modes, spawning on (direction `d`, back-propagation and repeated
+    /// spawning), the cached run makes no call twice, the same geometry with
+    /// the same request against the same carried point (so no TBF's point,
+    /// no centroid at a point, no spawn and no back-propagation twice; a
+    /// child's forward step may land on a point of its back-propagation to
+    /// the bit, velocity Verlet being reversible, but it carries another
+    /// point and is another evaluation), its count is exactly the one its record
+    /// gives ([`derived`]), and it is the uncached run's to the bit: the
+    /// spawns, the populations, the norm and its drift, and every TBF's
+    /// Gaussian and point at the readout. The uncached run, for contrast,
+    /// repeats evaluations whenever a first child is propagated back.
+    #[test]
+    fn kept_evaluations_are_not_repeated() {
+        let cut = Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        };
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+                elements: Elements::Centroid,
+            };
+            let steps = (settings.time / settings.dt).round() as usize;
+            let runs = |keep| {
+                [
+                    sampled(&Cut::WIDE, &cut, 4961, &settings, keep),
+                    sampled(&crate::model::Cone::STANDARD, &cone, 4962, &settings, keep),
+                ]
+            };
+            for ((o, count, calls), (u, uncounted, _)) in runs(true).into_iter().zip(runs(false)) {
+                let mut seen = HashSet::new();
+                for (bits, want, carried) in &calls {
+                    let key = (
+                        bits,
+                        &want.gradients,
+                        &want.couplings,
+                        want.overlap,
+                        carried,
+                    );
+                    assert!(seen.insert(key), "{mode:?}: evaluated twice: {key:?}");
+                }
+                assert_eq!(
+                    count.total,
+                    derived(&o, steps, settings.dt, mode),
+                    "{mode:?} {:?} {:?} {}",
+                    o.spawns,
+                    o.refusals,
+                    o.overlapped
+                );
+                assert_eq!(o.spawns, u.spawns);
+                assert_eq!(o.refusals, u.refusals);
+                assert_eq!(o.overlapped, u.overlapped);
+                assert_eq!(o.populations(2), u.populations(2));
+                assert_eq!(o.basis.norm(), u.basis.norm());
+                assert_eq!(o.norm_drift, u.norm_drift);
+                assert_eq!(o.basis.amplitudes(), u.basis.amplitudes());
+                for (a, b) in o.basis.tbfs().iter().zip(u.basis.tbfs()) {
+                    assert_eq!(a.gaussian(), b.gaussian());
+                    assert_eq!(a.point(), b.point());
+                }
+                let back: usize = o.spawns.iter().map(|s| s.back.steps).sum();
+                assert!(back > 0, "{mode:?}: {:?}", o.spawns);
+                assert!(uncounted.total > count.total);
+                println!(
+                    "{mode:?}: {} spawns, {} overlapped, {} back steps; {} evaluations, {} uncached",
+                    o.spawns.len(),
+                    o.overlapped,
+                    back,
+                    count.total,
+                    uncounted.total
                 );
             }
         }
