@@ -29,7 +29,7 @@ the milestone's later issues, with their literature.
 | `basis::Basis`, `basis::Coupling` | TBFs and their amplitudes, stepped by the midpoint exponential of `S⁻¹(H − iṠ)` (`note.md` §3, §5 to §8); `add` places a child with zero amplitude; `populations`, `norm`, `record` (largest centroid `|d|`, smallest eigenvalue of `S`); `Coupling::Vector` (`d` at the centroid) or `Coupling::Overlap` (`npi`, norm-preserving interpolation), or `Coupling::Hybrid` (`note.md` §10: built by `Basis::hybrid` on a caller's `rayon::ThreadPool`, its TBFs' tracked diabats in `frames`, a TBF continuing another's convention by `add_from`) |
 | `spawn` | Spawning (`note.md` §9, §11): `Spawning` (threshold, direction, back-propagation and repeated spawning, both on by `Spawning::new`), `strength` (`Λ`; in mode `Hybrid` `|G_IJ|` of the TBF's frame), `is_maximum`, `child` (the parent's point, `Carried` and signs, momentum `adjust`ed along a `Direction`: `Coupling`, at one extra evaluation, `GradientDifference` or `Momentum`, at none), `back_propagate` (with its energy against Verlet's estimate, and in mode `Hybrid` the child's frame carried back), `OVERLAP_CAP` = 0.6 |
 | `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there, and sums the integrator's bound on the norm's drift (`Outcome::norm_bound`, from `basis::Step::drift_bound`); `alone` builds one TBF's basis in any mode; `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution, run them at once on a caller's `rayon::ThreadPool` (`pool`) and average their populations; `Counted` counts a backend's evaluations |
-| `src/bin/` | `cut` (#4961, #4991), `cone` (#4962), `saddle` (the saddle-point probe) and `hybrid` (#5005): `cargo run --release --locked --bin <name>` |
+| `src/bin/` | `cut` (#4961, #4991), `cone` (#4962, #5006: all three modes), `saddle` (the saddle-point probe) and `hybrid` (#5005): `cargo run --release --locked --bin <name>` |
 
 Conventions: states ascending from 0; `d_IJ = ⟨φ_I|∇φ_J⟩`, so `d_JI = −d_IJ`;
 the overlap is `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`. A coupling is refused at a gap
@@ -200,7 +200,9 @@ spawning (`Spawning::new`: `Λ_spawn = 1e-3`, back-propagation, repeated).
 - **Run time:** about 4 minutes in release on one core when the 18
   ensembles ran serially; since #5005 each ensemble's samples run at once on
   a `rayon::ThreadPool` (`run::pool`), about 80 s on 4 cores, with the same
-  numbers.
+  numbers. Since #5006 the binary also runs mode `Hybrid` (section "The
+  hybrid mode on the cone") and its seeded set on a 1-thread pool, about
+  3 minutes on 4 cores; the numbers below are unchanged by it.
 
 Measured (2026-12-22), lower-state population, direction `d`. The
 population bar is **reported, not gated**: #4991 closed with the wide cut's
@@ -347,8 +349,8 @@ Nothing in either gate builds this package; it is checked by hand only.
 
 ## Checked (2026-12-23)
 
-`cargo test --locked`: 58 tests pass, in debug, in about 34 s on 4 cores
-(#5005). The electronic structure's, from #4956:
+`cargo test --locked`: 59 tests pass, in debug, in about 50 s on 4 cores
+(58 in the library, #5005; the `cone` binary's thread-count check, #5006). The electronic structure's, from #4956:
 
 - `∇E_I` against a central difference of `E_I` (h = 1e-4) within 1e-8
   hartree/bohr, and `d_01` against a central difference of the sign-aligned
@@ -389,7 +391,9 @@ integrated along each step's chord by Simpson at a sub-step of 2e-3 bohr.
 `passages` runs a seeded set of initial conditions (x₀ ± 0.25, P = 20 ± 1, a
 sign seed each) on the caller's `rayon::ThreadPool`, collected by index.
 
-The two integrals over the passage, from x = −4 (P = 20, sign seed 5003) for
+The two integrals over the passage (`cargo test --locked
+difference_is_under_the_first_order_estimate -- --nocapture`, which prints
+every row below with its estimate), from x = −4 (P = 20, sign seed 5003) for
 400 steps of Δt = 2 a.u., and on the narrow cut also from x = −4.5 for 9
 steps of Δt = 100 (five times the spike's full width; one step turns the
 adiabats by more than 1 rad). "Residual" is the pointwise one, the largest
@@ -566,3 +570,111 @@ Not gated, from the same output:
 - the seeded set on a 1-thread and a 4-thread pool, which give the same bits;
 - the population bar in the run above, on the narrow cut (the wide cut's row
   is printed: the bar is unmet there, as in mode `Overlap`).
+
+## The hybrid mode on the cone (`cargo run --release --locked --bin cone`; #5006)
+
+`src/bin/cone.rs` runs #5005's hybrid mode through the same call as the other
+two modes (`run::ensemble`, `Settings::mode = Hybrid`, `Settings::property`).
+It uses milestone 94's run unchanged: the grid reference's packet at each
+offset, 50 samples, seed 4962, dt = 1, readout t = 600. In one run it prints
+mode `Hybrid` at `ε = 0` along the three directions, and at `ε = 0.05` along
+the gradient difference, beside modes `Vector` and `Overlap`. The modes'
+rows of milestone 94 come out of it to every printed digit.
+
+Measured (2026-12-23), lower-state population against the grid. "TBFs" is
+the final count over the runs. "evals" and "d-evals" are the
+electronic-structure evaluations a run, and those asking for a coupling
+vector, means over the 50 runs.
+
+| offset | grid | mode | ε | direction | lower | Δ grid | ±stderr | TBFs | evals | d-evals |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.5812 | `Vector` | – | d | 0.4291 | −0.1520 | 0.051 | 10–40 | 71863.6 | 41102.4 |
+| 0 | | `Overlap` | – | d | 0.4285 | −0.1526 | 0.051 | 10–41 | 39733.0 | 2097.5 |
+| 0 | | `Hybrid` | 0 | d | 0.4271 | **−0.1540** | 0.051 | 10–41 | 9667.0 | 2097.5 |
+| 0 | | `Vector` | – | ∇ΔE | 0.4783 | −0.1028 | 0.049 | 2–29 | 37628.5 | 21994.3 |
+| 0 | | `Overlap` | – | ∇ΔE | 0.4768 | −0.1043 | 0.049 | 2–29 | 22946.9 | 0 |
+| 0 | | `Hybrid` | 0 | ∇ΔE | 0.4680 | **−0.1131** | 0.049 | 2–29 | 5965.1 | 0 |
+| 0 | | `Hybrid` | 0.05 | ∇ΔE | 0.4676 | −0.1136 | 0.049 | 2–30 | 5900.7 | 0 |
+| 0 | | `Hybrid` | 0 | P | 0.4494 | −0.1318 | 0.051 | 2–9 | 3627.9 | 0 |
+| one width | 0.4234 | `Vector` | – | d | 0.3429 | −0.0805 | 0.051 | 10–45 | 83397.5 | 46855.0 |
+| one width | | `Overlap` | – | d | 0.3429 | −0.0805 | 0.051 | 10–44 | 46412.4 | 2352.6 |
+| one width | | `Hybrid` | 0 | d | 0.3417 | −0.0817 | 0.051 | 10–44 | 10495.5 | 2352.6 |
+| one width | | `Overlap` | – | ∇ΔE | 0.3824 | −0.0409 | 0.052 | 2–36 | 29575.7 | 0 |
+| one width | | `Hybrid` | 0 | ∇ΔE | 0.3753 | −0.0480 | 0.051 | 2–36 | 6839.7 | 0 |
+| one width | | `Hybrid` | 0.05 | ∇ΔE | 0.3804 | −0.0430 | 0.052 | 2–29 | 6471.3 | 0 |
+| three widths | 0.0344 | `Vector` | – | d | 0.0187 | −0.0157 | 0.009 | 18–45 | 118103.9 | 63527.9 |
+| three widths | | `Overlap` | – | d | 0.0189 | −0.0155 | 0.009 | 18–45 | 66314.8 | 3198.1 |
+| three widths | | `Hybrid` | 0 | d | 0.0188 | −0.0155 | 0.009 | 18–45 | 13292.4 | 3198.1 |
+| three widths | | `Overlap` | – | ∇ΔE | 0.0285 | −0.0059 | 0.012 | 17–38 | 47816.8 | 0 |
+| three widths | | `Hybrid` | 0 | ∇ΔE | 0.0271 | −0.0073 | 0.012 | 17–38 | 9429.0 | 0 |
+| three widths | | `Hybrid` | 0.05 | ∇ΔE | 0.0289 | −0.0055 | 0.012 | 17–33 | 8394.4 | 0 |
+
+The binary prints every mode and direction at every offset. The rows left
+out above are in its output.
+
+**The bar** (the bold rows: `ε = 0`, offset 0). Milestone 94's cone
+estimate, `|lower − grid| ≤ 0.05`, is reported, not gated: #4991 closed with
+the wide cut's bar unmet, and mode `Overlap` misses this one on the cone by
+−0.153 (section "Spawning on the cone"). The hybrid mode is reported against
+the same estimate, in the same run, and it misses it by the same margin:
+- **Direction d:** −0.1540, against −0.1526 for `Overlap`.
+- **Gradient difference:** −0.1131, against −0.1043 for `Overlap`.
+
+The cause is milestone 94's: the zeroth-order saddle-point evaluation, of
+which the hybrid mode's bra-ket average of `W` is another zeroth-order form
+(`note.md` §10). Along the gradient difference the hybrid mode stays 0.007
+to 0.009 below `Overlap` at offsets 0 and one width. That is under a fifth
+of the sampling error, but the samples are the same ones, so the difference
+is the two zeroth-order forms of the same-state block. These runs carry up to
+29 TBFs, and the hybrid mode averages the two centres' energies where the
+other modes take the centroid's. The difference does not show on the cuts,
+which keep one TBF per state.
+
+**Evaluations.** The hybrid mode makes no centroid evaluation, for a
+same-state pair as much as for a cross-state one. On the cone, along d and
+the gradient difference, that is 3.8 to 5.1 times fewer evaluations than
+mode `Overlap` and 6.3 to 8.9 times fewer than `Vector`. Along `P`, with
+fewer TBFs, it is 1.3 to 1.6 times fewer than `Overlap`. Along the gradient difference it asks for no coupling vector at
+all. On the cuts its count equals `Overlap`'s, since each cut run keeps one
+TBF per state.
+
+**Alignment.** #4997's alignment (`track::align` in each TBF's
+`diabatic::Frame`, and the step generator) refused nowhere. The binary
+reports any refusal as its row ("alignment and other refusals: 0").
+
+**The tracked `U` through the intersection** (offset 0, `ε = 0`, directions
+d and gradient difference). For each run's initial TBF the binary forms
+`R = D Ũ(600)ᵀ Ũ(0) Dᵀ`, where `D = V U` is the TBF's tracked diabats on the
+model's basis. `R` is the rotation that takes the TBF's adiabats at t = 0 to
+those at the readout. It is free of the backend's signs, of the TBF's
+convention and of the diabats' signs.
+- **Diabats:** `D(600) = D(0)` within 2.2e-16 on every run. The tracking
+  carried the diabats through unchanged, sign included.
+- **Turn:** `U` turns by `±π/2` (`det R = 1` within 1.1e-15). The turn falls
+  short of `π/2` by up to 0.38, the adiabats' remaining mixing at the
+  readout point.
+- **The geometric phase:** the sign of the turn is opposite to the side of
+  the intersection the centre passed on all 50 runs (25 each way; the
+  closest pass is at |y| = 0.012). So the tracked sign carries it. The two
+  halves of the packet end on the same diabat with opposite signs in their
+  TBFs' conventions.
+- **What the hybrid mode does with it:** the runs are averaged rather than
+  interfered, one initial TBF each, so this sign does not reach the density.
+  The opposite-sides table has the hybrid mode's columns too, and it has no
+  node behind the intersection (0.851 of its largest value at y = 0, beside
+  `Vector`'s 0.847 and the grid's 0.000).
+
+**Conservation** holds on every run of every row:
+- each child's energy equals its parent's within 1.1e-16;
+- the back-propagation stays within 0.52 of its Verlet estimate;
+- every norm stays within the integrator's bound plus 1e-12. The hybrid
+  mode's drift reaches 2.3e-4 (one width, direction d), the integrator's,
+  since `S` couples the states in this mode.
+
+**Thread count.** The binary runs the hybrid mode's seeded set (offset 0,
+`ε = 0`, the gradient difference, all 50 samples at dt = 1) on a 1-thread and
+a 4-thread pool, and compares populations, evaluations, spawns, amplitudes,
+frames and norm drifts bit for bit. It prints "identical" and asserts it. In
+debug, `cargo test --locked` checks the same thing on a reduced set (the first
+3 of the 50 samples, dt = 2; the cone binary's
+`hybrid_cone_seeded_set_is_independent_of_thread_count`).
