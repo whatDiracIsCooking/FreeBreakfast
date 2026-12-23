@@ -391,3 +391,23 @@ Three things the check had to settle:
 share of `G` is of order `v² F`, under 1e-14 hartree. The energy's step is
 below rounding, and the gradient's (`∂F ~ x²`, x near 6e-6) is under
 1e-9. No molecule here has a point within a factor 1e6 of the threshold.
+
+### `esp_gradient`
+
+`potential_gradient(molecule, basis, &surface, &aux, d, q)`: `Σ_P q_P ∂v_P`,
+`3 natoms` values, `v` the potential of nuclei and electrons. The electrons'
+part is host_scf's `three_center_gradient::contract_product` over the all-s
+set, each point's shell naming its owning atom, so its derivative lands
+there with no folding here; the nuclei's is closed form. The switching
+function is not in `v`.
+
+`tests/esp_gradient.rs`, seeded random `D` and `q` (6 s in debug, all of it
+the difference's integrals):
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the difference of `esp`'s `⟨q, v(D)⟩`, of the largest element | 1e-7 | 7.5e-12 |
+| translation | 1e-11 | 2.2e-14 |
+
+The difference is host_scf's five-point one at 1e-3 bohr (its
+`three_center_gradient` section has why).
