@@ -111,6 +111,7 @@ use crate::orbital_pairs::Pairs;
 use crate::zvector::rotating_pairs;
 
 pub mod xx;
+pub mod xxl;
 pub mod xyz;
 
 /// The GPU the share runs on past the manager's passes.

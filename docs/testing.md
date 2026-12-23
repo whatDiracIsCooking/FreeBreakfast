@@ -1688,6 +1688,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/solve_device.rs`: `the_cc_pvdz_cases_reach_pyscfs_df_casscf`; representatives `h2o_631g_reaches_pyscfs_df_casscf`.
 - `mcscf/gpu/tests/device/zeta_terms_device.rs`: `zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
 - `mcscf/gpu/tests/device/zeta_terms_xyz_device.rs`: `lxyz_is_the_five_point_difference_of_lxy_on_the_lowdin_path`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
+- `mcscf/gpu/tests/device/zeta_terms_xxl_device.rs`: `lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
 - `mcscf/gpu/tests/device/zvector_woodbury_device.rs`: `reaches_the_gap_scaled_bar_past_the_roots_z_vectors`; representatives `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors`.
 - `mcscf/gpu/tests/device/zvectors_device.rs`: `stretched_water_lambda_matches_the_fixture`; representatives `a_state_averages_root_matches_the_fixture`.
 - `mp2/gpu/tests/density_phase.rs`: `gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged`; representatives `two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities`.

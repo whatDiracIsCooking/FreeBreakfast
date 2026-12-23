@@ -489,6 +489,13 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          along each of three seeded directions on the stretched water, seconds (#5380)",
     ),
     (
+        "mcscf/gpu/tests/device/zeta_terms_xxl_device.rs",
+        "lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path",
+        "a difference at one point at seeded inputs: ζ's lxl along a seeded column at four \
+         Löwdin-carried geometries along each of three seeded directions on the stretched \
+         water, seconds (#5381)",
+    ),
+    (
         "mcscf/gpu/tests/device/nevpt2_cubic_skeleton_second_device.rs",
         "against_the_builds_and_the_difference",
         "the skeleton at N's adjoint turned by e^{±hκ^C}, a linear functional of the adjoint, \
