@@ -1,0 +1,43 @@
+# A dynamics step's every property in one run: the PC-QD-NEVPT2 gradients
+# of both of water's QD states and the coupling <0|d1/dR> between them, in
+# cc-pVDZ, one O-H bond stretched (water_cs.xyz), over the two lowest
+# singlets' state-averaged DF-CASSCF at equal weights, CAS(4,4) over the
+# RHF's frontier orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT, every
+# electron correlated. One ERI, SCF, CASSCF and nevpt2_response serve all
+# three: it walks forward and builds H_eff once, solves each state's
+# Lagrangian in the list's order, then the coupling's Z-vector;
+# df_gradient runs one derivative pass a state and then the coupling's
+# one (pieces = false), and gradient and nac each sum theirs
+# (docs/nevpt2_gradient.md, "Steps"). Writes the SCF's and the CASSCF's
+# files, as casscf_sa.toml does; gradient.npy, 2 x n_atom x 3 with the
+# states leading, and gradient.json, its roots and each state's field a
+# list in their order; nac.npy and nac.json, as qd_nevpt2_nac.toml writes
+# them alone; beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water_cs.xyz"    # Angstrom, relative to this file
+                        # not water.xyz: at C2v the CASSCF may stop at the saddle, which nevpt2_response refuses (docs/casscf.md, "The step")
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: a [casscf] of two roots or more
+ncas = 4
+nelecas = 4
+nroots = 2             # fixed weights: roots is refused beside dynamic_weights_beta
+conv_tol_grad = 1e-8   # the Lagrangians' orbital gradient is the CASSCF's: tighten it
+
+[nevpt2]               # the run's method; with [gradient] and [nac] no nevpt2 energy step runs
+contraction = "pc"     # the default
+quasi_degenerate = true  # required beside [nac] and by roots
+frozen_core = false    # the default, and the only one beside [nac]: the coupling is all-electron
+
+[gradient]             # several QD states' gradients, beside the coupling in the same run
+roots = [0, 1]         # two or more distinct QD states, H_eff's eigenvalues ascending, in this order; one state is root
+
+[nac]                  # the coupling between them
+states = [0, 1]        # [P, Q], bra and ket, QD states: d_PQ = <P|dQ/dR>
+pieces = false         # default false: one derivative pass over h_PQ + (E_Q - E_P)(d^CAS + d^PT2)

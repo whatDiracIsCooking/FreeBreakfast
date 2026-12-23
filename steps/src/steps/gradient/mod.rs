@@ -184,21 +184,6 @@ impl GradientTable {
     }
 }
 
-/// Step `step`'s refusal of `[gradient] roots`, `Unsupported` naming the
-/// key: the gradient of several states is not built.
-///
-/// # Errors
-/// That refusal, where the config has the key.
-pub(crate) fn refuse_roots(config: &Config, step: &str) -> Result<()> {
-    match &config.options::<Gradient<Scf>>().roots {
-        Some(roots) => Err(Error::unsupported(format!(
-            "{step}: [gradient] roots = {roots:?}: the sum and record of several states are \
-             not built (implemented by: [gradient] root)"
-        ))),
-        None => Ok(()),
-    }
-}
-
 /// Setup's checks of step `S`'s load beyond the files' sizes: none beside
 /// `[gradient] terms`, whose exchange parts no file holds, and its record
 /// `file` parsing; the record parsed, for the step's own checks, where the
@@ -396,8 +381,8 @@ pub(crate) fn record<'a>(
 mod tests {
     //! `[gradient] roots` (tier 3, `docs/nevpt2_gradient.md`, "Config"):
     //! each refusal at setup, `InvalidConfig` naming the key, and the
-    //! QD-NEVPT2 gradient's plan of two states refused by `gradient`,
-    //! `Unsupported` naming it, until its sum of several states is built.
+    //! QD-NEVPT2 gradient's plan of two states budgeted dry, its terms
+    //! apart refused by `gradient`, naming both keys.
 
     use fb_core::error_handling::{ErrorKind, Result};
     use fb_core_gpu::budget::Backing;
@@ -490,19 +475,25 @@ mod tests {
         );
     }
 
-    /// Two QD states' gradient plans `nevpt2_response` and a derivative
-    /// pass a state, and `gradient` refuses it, naming the key.
+    /// Two QD states' gradient plans `nevpt2_response`, a derivative pass
+    /// a state and `gradient`'s sum of both, and `gradient` refuses
+    /// `terms` beside it, naming both keys.
     #[test]
-    fn the_gradient_of_two_states_is_refused_by_the_sum() {
-        let Err(error) = dry("", &format!("{QD}[gradient]\nroots = [0, 2]\n")) else {
-            panic!("two states' sum is refused");
+    fn the_gradient_of_two_states_is_planned_without_its_terms() {
+        let run = dry("", &format!("{QD}[gradient]\nroots = [0, 2]\n")).expect("two states' plan");
+        assert!(run.table.contains("gradient"), "{}", run.table);
+        let Err(error) = dry(
+            "",
+            &format!("{QD}[gradient]\nroots = [0, 2]\nterms = true\n"),
+        ) else {
+            panic!("two states' terms are refused");
         };
         println!("{error}");
-        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         assert!(
             error
                 .message
-                .contains("gradient: [gradient] roots = [0, 2]: the sum"),
+                .contains("[gradient] terms = true beside roots = [0, 2]"),
             "{error}"
         );
     }

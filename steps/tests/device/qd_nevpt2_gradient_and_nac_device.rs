@@ -60,7 +60,7 @@ type State = (f64, Vec<f64>, (f64, [f64; 6]));
 /// `ran`'s [`State`].
 fn state(ran: &Run) -> State {
     let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
-    let energy = out.casscf().expect("the CASSCF's record").energy();
+    let energy = out.casscf().expect("the CASSCF's record").energy(0);
     let response = ran.plan.output(Nevpt2ResponseStep);
     let top = (response.correlation_energy(0), response.asymmetry(0));
     (energy, out.total().to_vec(), top)

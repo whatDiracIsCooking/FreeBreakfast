@@ -227,7 +227,7 @@ fn waters_casscf_gradient_round_trips_through_its_files() {
     );
     assert_eq!(bits(b.total()), bits(a.total()), "the gradient");
     let (a, b) = (a.casscf().unwrap(), b.casscf().unwrap());
-    assert_eq!(b.energy().to_bits(), a.energy().to_bits(), "the energy");
+    assert_eq!(b.energy(0).to_bits(), a.energy(0).to_bits(), "the energy");
     assert_eq!(
         b.gradient_norm().to_bits(),
         a.gradient_norm().to_bits(),

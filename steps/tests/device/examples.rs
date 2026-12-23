@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 58] = [
+const EXAMPLES: [&str; 59] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -92,6 +92,7 @@ const EXAMPLES: [&str; 58] = [
     "qd_nevpt2_dw_gradient.toml",
     "qd_nevpt2_nac.toml",
     "qd_nevpt2_gradient_nac.toml",
+    "qd_nevpt2_roots_nac.toml",
     "qd_nevpt2_dw_nac.toml",
     "qd_nevpt2_hessian.toml",
     "qd_nevpt2_dw_hessian.toml",
@@ -1671,6 +1672,68 @@ fn qd_nevpt2_gradient_nac_example() {
     }
     let d = fb_io::npy::read_npy(&dir.join("nac.npy")).unwrap();
     assert_eq!(d.shape, [3, 3], "water's atoms by axes");
+}
+
+/// Every property of a dynamics step in one run, over the Cs water: its
+/// SCF converged; `gradient.json` the states [0, 1] in `roots`, `state`
+/// and `root`, each `energy` H_eff's eigenvalue of its state (1e-10), and
+/// `gradient.npy` two states by water's atoms by axes, each state's
+/// summing to zero over the atoms within 1e-8; `nac.json` states [0, 1],
+/// its eigenvalues `gradient.json`'s, each solve's residual under 1e-10.
+/// The values are `qd_nevpt2_roots_sum_device.rs`'s to check, against the
+/// joint runs.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): that file's
+/// `a_roots_plans_gradient_json_loads_back_byte_for_byte` is its fast
+/// representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_roots_nac_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_qd_nevpt2_roots_nac", "qd_nevpt2_roots_nac.toml");
+    scf_json(&dir);
+    let read = |file: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        println!("{file}: {text}");
+        serde_json::from_str(&text).expect(file)
+    };
+    let (gradient, nac) = (read("gradient.json"), read("nac.json"));
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let states = |v: &serde_json::Value| -> Option<Vec<u64>> {
+        v.as_array()
+            .map(|a| a.iter().filter_map(serde_json::Value::as_u64).collect())
+    };
+    for key in ["roots", "state", "root"] {
+        assert_eq!(
+            states(&gradient[key]),
+            Some(Vec::from([0, 1])),
+            "{key}: {gradient}"
+        );
+    }
+    for k in 0..2 {
+        let energy = number(&gradient["energy"][k]);
+        let eigenvalue = number(&gradient["eigenvalues"][k]);
+        assert!((energy - eigenvalue).abs() <= 1e-10, "{gradient}");
+    }
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    assert_eq!(g.shape, [2, 3, 3], "two states by water's atoms by axes");
+    // Column-major as read: (state, atom, axis) at state + 2 (atom + 3 axis).
+    for (state, axis) in (0..2).flat_map(|s| (0..3).map(move |x| (s, x))) {
+        let sum: f64 = (0..3)
+            .map(|atom| g.data[state + 2 * (atom + 3 * axis)])
+            .sum();
+        assert!(sum.abs() <= 1e-8, "state {state}, axis {axis}: {sum:e}");
+    }
+    assert_eq!(states(&nac["states"]), Some(Vec::from([0, 1])), "{nac}");
+    assert_eq!(
+        nac["eigenvalues"], gradient["eigenvalues"],
+        "H_eff's eigenvalues"
+    );
+    for residual in nac["residuals"].as_array().unwrap() {
+        assert!(number(residual) <= 1e-10, "{nac}");
+    }
 }
 
 /// The QD-NEVPT2 coupling's example, over the Cs water: its SCF converged;
@@ -3548,18 +3611,15 @@ const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: `[ccsd_hessian_amplitudes]`' and
 /// `[ccsd_hessian_response]`', planned by no config until `[ccsd]` with
-/// `[hessian]` lands, its example with it; `[gradient] roots`, whose run
-/// the derivative pass refuses until several states' passes land, their
-/// example with them.
-// The issues that land them: #4915, #4845.
-const EXAMPLE_TO_COME: [&str; 7] = [
+/// `[hessian]` lands, its example with it.
+// The issue that lands them: #4915.
+const EXAMPLE_TO_COME: [&str; 6] = [
     "ccsd_hessian_amplitudes.tolerance",
     "ccsd_hessian_amplitudes.max_iterations",
     "ccsd_hessian_amplitudes.load",
     "ccsd_hessian_amplitudes.write",
     "ccsd_hessian_response.load",
     "ccsd_hessian_response.write",
-    "gradient.roots",
 ];
 
 /// Every key the config accepts is set by an example
