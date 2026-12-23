@@ -10,6 +10,8 @@
 //! - **A state's inputs** ([`Inputs`]): everything a class reads, the
 //!   MO blocks of B as `nevpt2::integrals` lays them out, the canonical
 //!   Fock and its energies, and the RDMs.
+//! - **The classes** ([`classes`]): Sijrs, Sijr, Srsi, Srs and Sij, each
+//!   one's metric and Fock block and its uncoupled energy.
 //!
 //! # The Fock
 //!
@@ -59,6 +61,8 @@ use fb_recipes::einsum::Block;
 
 use crate::nevpt2::integrals::{Counts, MoBlocks};
 use crate::{OP_N, OP_T, canonical};
+
+pub mod classes;
 
 /// The orbital spaces: the correlated frame of the classes, and the
 /// frozen core in front of it.

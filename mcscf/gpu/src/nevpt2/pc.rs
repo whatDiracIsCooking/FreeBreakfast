@@ -236,7 +236,7 @@ struct Plan {
 
 /// The class's basis size `d` and the extent of its batch axis; Sijrs,
 /// SC's, has none.
-pub(super) fn sizes(class: Class, counts: &Counts) -> (usize, usize) {
+pub(crate) fn sizes(class: Class, counts: &Counts) -> (usize, usize) {
     let n = counts.act;
     let d = match class {
         Class::Sr | Class::Si => n.pow(3),
@@ -303,10 +303,10 @@ pub(super) fn dispatch(class: Class, x: usize) -> Result<i32> {
 /// with T into `y`, the share of `y` it writes (Srsi's exchange rows the
 /// second) and the block of T it reads (Sir's second spin coupling the
 /// second).
-pub(super) type Walked = (ExtBlock, &'static str, usize, usize);
+pub(crate) type Walked = (ExtBlock, &'static str, usize, usize);
 
 /// The slabs a class walks.
-pub(super) fn walked(class: Class) -> &'static [Walked] {
+pub(crate) fn walked(class: Class) -> &'static [Walked] {
     match class {
         Class::Sr => &[(ExtBlock::Sr, "ipqr,pqrk->ik", 0, 0)],
         Class::Si => &[(ExtBlock::Si, "qpir,pqrk->ik", 0, 0)],
@@ -326,7 +326,7 @@ pub(super) fn walked(class: Class) -> &'static [Walked] {
 }
 
 /// The shares of `y` a class's walk writes.
-pub(super) fn shares(class: Class) -> usize {
+pub(crate) fn shares(class: Class) -> usize {
     if class == Class::Srsi { 2 } else { 1 }
 }
 
@@ -351,7 +351,7 @@ pub(super) fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], us
 }
 
 /// A slab's extents over a batch of `nb`.
-pub(super) fn slab_dims(block: ExtBlock, counts: &Counts, nb: usize) -> [usize; 4] {
+pub(crate) fn slab_dims(block: ExtBlock, counts: &Counts, nb: usize) -> [usize; 4] {
     let mut shape = block.shape(counts);
     shape[block.batch_axis()] = nb;
     shape
@@ -359,7 +359,7 @@ pub(super) fn slab_dims(block: ExtBlock, counts: &Counts, nb: usize) -> [usize; 
 
 /// `y`'s extents at a batch of `nb` and `m` kept modes: the tuples', then
 /// `m`.
-pub(super) fn y_dims(class: Class, c: &Counts, nb: usize, m: usize) -> Vec<usize> {
+pub(crate) fn y_dims(class: Class, c: &Counts, nb: usize, m: usize) -> Vec<usize> {
     match class {
         Class::Sijr => [nb, c.core, c.core, m].to_vec(),
         Class::Srsi => [nb, c.virt, c.core, m].to_vec(),
@@ -371,13 +371,13 @@ pub(super) fn y_dims(class: Class, c: &Counts, nb: usize, m: usize) -> Vec<usize
 }
 
 /// The tuples of a batch of `nb`.
-pub(super) fn tuples(class: Class, c: &Counts, nb: usize) -> usize {
+pub(crate) fn tuples(class: Class, c: &Counts, nb: usize) -> usize {
     y_dims(class, c, nb, 1).iter().product()
 }
 
 /// The extents of one block of T, row-major: its active indices, then
 /// `m`.
-pub(super) fn t_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
+pub(crate) fn t_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
     match class {
         Class::Sijr | Class::Srsi => [n, m].to_vec(),
         Class::Sr | Class::Si => [n, n, n, m].to_vec(),
@@ -410,7 +410,7 @@ pub(super) const SIR_S22: [(&str, f64); 3] = [
 
 /// The doubles of scratch the regrouping of a class's S, K and S₁ takes
 /// beside the solve's matrices.
-pub(super) fn regroup_scratch(class: Class, n: usize) -> Result<usize> {
+pub(crate) fn regroup_scratch(class: Class, n: usize) -> Result<usize> {
     let all = [n; 6];
     Ok(match class {
         Class::Srs => einsum_scratch(SRS_METRIC, &[&all[..4]], &all[..4])?,
@@ -1074,14 +1074,14 @@ pub(super) const fn u_at(d: usize) -> usize {
 
 /// A class's solve, on the host: λ, the cut, and U (empty where the solve
 /// left it on the device alone).
-pub(super) struct Solved {
+pub(crate) struct Solved {
     /// K′'s eigenvalues, ascending, `m` of them.
-    pub(super) lambda: Vec<f64>,
-    pub(super) dropped: usize,
-    pub(super) cut: f64,
-    pub(super) kept: f64,
+    pub(crate) lambda: Vec<f64>,
+    pub(crate) dropped: usize,
+    pub(crate) cut: f64,
+    pub(crate) kept: f64,
     /// U, `d × m` column-major.
-    pub(super) u: Vec<f64>,
+    pub(crate) u: Vec<f64>,
 }
 
 /// `built`'s intermediates of `inputs` into the head of `made`, each
@@ -1145,7 +1145,7 @@ enum Ket<'k> {
 /// `(λ + Δ, g)`, the largest `|λ + Δ|`, and in the uniform walk the
 /// round-off level `100 ε √(n d)` of a numerator, relative to its tuple's
 /// largest, at or below which a mode is skipped.
-pub(super) struct Poles {
+pub(crate) struct Poles {
     nearest: (f64, f64),
     strongest: (f64, f64),
     largest: f64,
@@ -1154,7 +1154,7 @@ pub(super) struct Poles {
 
 impl Poles {
     /// A state's own walk's: every mode counts.
-    pub(super) fn new() -> Poles {
+    pub(crate) fn new() -> Poles {
         Poles {
             nearest: (f64::INFINITY, 0.0),
             strongest: (0.0, 0.0),
@@ -1204,7 +1204,7 @@ impl Poles {
     /// The C++'s `pc_intruder_check` over a basis of `d`: a denominator at
     /// round-off, at most `100 ε √d` of the largest, or an amplitude past
     /// 1 in magnitude, is `Numerical` naming the class.
-    pub(super) fn check(&self, class: Class, d: usize) -> Status {
+    pub(crate) fn check(&self, class: Class, d: usize) -> Status {
         let floor = NOISE * f64::EPSILON * (d as f64).sqrt() * self.largest;
         let (den, g) = self.nearest;
         if den.is_nan() || den.abs() <= floor {
@@ -1225,12 +1225,12 @@ impl Poles {
 }
 
 /// What every step of a walk reads.
-pub(super) struct Walk<'w, 'a, H, I> {
-    pub(super) gpu: &'w GpuResources,
-    pub(super) counts: &'w Counts,
-    pub(super) inputs: &'w EnergyInputs<'a>,
-    pub(super) host: &'w mut Option<H>,
-    pub(super) host_info: &'w mut Option<I>,
+pub(crate) struct Walk<'w, 'a, H, I> {
+    pub(crate) gpu: &'w GpuResources,
+    pub(crate) counts: &'w Counts,
+    pub(crate) inputs: &'w EnergyInputs<'a>,
+    pub(crate) host: &'w mut Option<H>,
+    pub(crate) host_info: &'w mut Option<I>,
 }
 
 impl<H, I> Walk<'_, '_, H, I>
@@ -1240,7 +1240,7 @@ where
 {
     /// `f` of `src` read back through the host end.
     #[track_caller]
-    pub(super) fn read<R>(
+    pub(crate) fn read<R>(
         &mut self,
         src: &impl DeviceSlice<f64>,
         f: impl FnOnce(&[f64]) -> R,
@@ -1586,7 +1586,7 @@ where
         reason = "the class, its matrices, its floor and its tenants"
     )]
     #[track_caller]
-    pub(super) fn solve_class<'m>(
+    pub(crate) fn solve_class<'m>(
         &mut self,
         class: Class,
         get: &impl Fn(Intermediate) -> Part<'m, f64>,
@@ -1941,7 +1941,7 @@ pub(super) fn finish(
 /// mode `poles` holds dead ([`Poles::uniform`]) adds nothing, its
 /// amplitude 0.
 #[allow(clippy::too_many_arguments, reason = "finish's, and the bra")]
-pub(super) fn finish_over(
+pub(crate) fn finish_over(
     counts: &Counts,
     (ec, ev): (&[f64], &[f64]),
     class: Class,
