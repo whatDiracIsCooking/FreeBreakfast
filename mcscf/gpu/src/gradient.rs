@@ -55,14 +55,18 @@
 //! | κ | z_o unpacked; `C̃ = C κ` |
 //! | D_cL, D_aL | left factors `2 C̃_core` and `C̃_act γ̄` against C_occ, each `L C_occᵀ + C_occ Lᵀ` |
 //! | V_cL, V_aL | one [`EriManager::build_jk`] call of the two |
-//! | `F + F_L` | on the host from F^I, ppaa and papa: the functional's generalized Fock at ω, and `F_L = F̄ κᵀ + [(F^I + F̄^A) κ + V_cL + V_aL] γ_c + [F^I κ + V_cL] γ̄_a + R` |
+//! | `F + F_L` | on gpu0 from F^I, ppaa and papa: the functional's generalized Fock at ω, and `F_L = F̄ κᵀ + [(F^I + F̄^A) κ + V_cL + V_aL] γ_c + [F^I κ + V_cL] γ̄_a + R`; the average's F̄^A and F̄ scoped apart from the adjoint's own (`average fock`, `adjoint fock`) |
 //! | the store | `n_aux × n_occ × n_mo` against T^w = [`EriManager::transform`] of C by C_occ, κ folded into its columns |
 //! | the pairs | four, over D_c, `D_a^L + D_aL`, D_cL and `D_a^SA` |
 //! | the pass | [`EriManager::gradient_stores`]' two halves, [`EriManager::fit`] then [`EriManager::three_center`], in the [`Tenants`]' own resident scratch, so a body calls it root after root |
 //!
-//! F^A, F̄ and R are the host's from ppaa and papa
-//! (`F^A_pq = Σ_tu γ_tu ((pq|tu) − ½ (pt|qu))`), as the relaxed Hessian's
-//! CI derivative is: `n_mo² n_act³` at most, no J/K call.
+//! F^A, F̄ and R are gemms over ppaa and papa
+//! (`F^A_pq = Σ_tu γ_tu ((pq|tu) − ½ (pt|qu))`), no J/K call: ppaa and
+//! papa as `n_mo² × n_act²` against γ for F^A, and as `n_mo × n_mo
+//! n_act²` against an `n_mo n_act² × n_act` factor for the Γ terms: F's
+//! and R's first in one product with ppaa (`κ_act Γ̄ + E_act Γ_L`, E_act
+//! the identity's active columns), R's other two in one with papa
+//! (`κ_act (Γ̄_tαyβ + Γ̄_tαβy)`).
 //!
 //! **A caller's extra MO adjoint**, [`Tenants::with_adjoint`]: the
 //! Lagrangian plus a functional `E_x(h, B)` at fixed C, given by its
@@ -102,7 +106,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -379,10 +383,11 @@ pub struct Spans {
 
 /// [`Tenants::lagrangian`]'s own tenants on gpu0, past [`build`]'s: `(n_core,
 /// n_roots, dim)` it was laid out at, the response's AO densities, factors
-/// and J/K sums, `F + F_L`, Γ and the RDMs' scratch, the rotated z_c, c ± z,
-/// Θ's matrix, and the widened store's `n_aux × n_occ²` product and chunk
-/// ([`widened_rows`]) on the device; an upload and download end, the
-/// chunk's end and the host's work ([`work_len`]) pinned.
+/// and J/K sums, `F + F_L`, its inputs and work ([`fock_len`]), Γ and the
+/// RDMs' scratch, the rotated z_c, c ± z, Θ's matrix, and the widened
+/// store's `n_aux × n_occ²` product and chunk ([`widened_rows`]) on the
+/// device; an upload and download end, the chunk's end and the host's work
+/// ([`work_len`]) pinned.
 struct Lagrange {
     shape: (usize, usize, usize),
     /// The fit's bytes at the regions' start, which pass two's follow.
@@ -394,6 +399,8 @@ struct Lagrange {
     jk_core: Span<f64>,
     jk_act: Span<f64>,
     fock: Span<f64>,
+    fock_in: Span<f64>,
+    fock_work: Span<f64>,
     gamma2: Span<f64>,
     rdm: Span<f64>,
     z: Span<f64>,
@@ -401,8 +408,6 @@ struct Lagrange {
     theta: Span<f64>,
     wide: Span<f64>,
     chunk: Span<f64>,
-    h_ppaa: Span<f64>,
-    h_papa: Span<f64>,
     h_io: Span<f64>,
     h_chunk: Span<f64>,
     h_work: Span<f64>,
@@ -417,20 +422,25 @@ fn chunk_len((m, q, o): (usize, usize, usize)) -> usize {
 }
 
 /// The host work [`Tenants::lagrangian`] takes, in doubles, at `(n_mo, n_core,
-/// n_act, n_aux)`: F^I; γ̄, Γ̄, γ_L and Γ_L; the two left factors
-/// (`n_mo × n_occ`); κ, F^A, F̄, the two V and `F + F_L` (`n_mo²` each);
-/// R's intermediate (`n_mo n_act³`); the store's scratch (`n_aux n_occ²`);
-/// six fitted vectors; a one-hot mix of `n_roots`.
+/// n_act, n_aux)`: γ̄, Γ̄, γ_L and Γ_L; the two left factors (`n_mo ×
+/// n_occ`); κ (`n_mo²`); the store's scratch (`n_aux n_occ²`); six fitted
+/// vectors; a one-hot mix of `n_roots`.
 fn work_len((m, nc, a, q): (usize, usize, usize, usize), n_roots: usize) -> usize {
     let o = nc + a;
-    m * m
-        + 2 * (a * a + a.pow(4))
-        + 2 * m * o
-        + 6 * m * m
-        + m * a.pow(3)
-        + q * o * o
-        + 6 * q
-        + n_roots
+    2 * (a * a + a.pow(4)) + 2 * m * o + m * m + q * o * o + 6 * q + n_roots
+}
+
+/// The doubles of `F + F_L`'s device upload and work at `(n_mo, n_act)`.
+/// The upload ([`stage_fock`]): κ (`n_mo²`); `[κ_act | E_act]` (`n_mo × 2
+/// n_act`, E_act the identity's active columns); Γ̄'s and Γ_L's `Γ_tuvw`
+/// at row u of column `v + n_act (w + n_act t)`, stacked (`2 n_act ×
+/// n_act³`); Γ̄'s `Γ_tαyβ + Γ_tαβy` at row y of column `α + n_act (β +
+/// n_act t)` (`n_act⁴`); γ̄ beside γ_L (`n_act² × 2`). The work: F^A(γ̄),
+/// F^A(γ_L) and F̄ (`n_mo²` each), `F^I κ_act + V_cL,act` (`n_mo ×
+/// n_act`), and the Γ contractions' `n_mo n_act² × n_act` factor.
+fn fock_len((m, a): (usize, usize)) -> (usize, usize) {
+    let upload = m * m + 2 * m * a + 3 * a.pow(4) + 2 * a * a;
+    (upload, 3 * m * m + m * a + m * a.pow(3))
 }
 
 impl Spans {
@@ -502,6 +512,8 @@ impl Spans {
             jk_core: device.span(n * n),
             jk_act: device.span(n * n),
             fock: device.span(m * m),
+            fock_in: device.span(fock_len((m, a)).0),
+            fock_work: device.span(fock_len((m, a)).1),
             gamma2: device.span(a.pow(4)),
             rdm: device.span(rdm::scratch_len(a, dim)),
             z: device.span(n_roots * dim),
@@ -509,13 +521,17 @@ impl Spans {
             theta: device.span(n_roots * n_roots),
             wide: device.span(q * o * o),
             chunk: device.span(chunk_len((m, q, o))),
-            h_ppaa: pinned.span(m * m * a * a),
-            h_papa: pinned.span(m * m * a * a),
             h_io: pinned.span(
-                [m * m, a.pow(4), m * o, n_roots * n_roots]
-                    .into_iter()
-                    .max()
-                    .unwrap_or(0),
+                [
+                    m * m,
+                    a.pow(4),
+                    m * o,
+                    n_roots * n_roots,
+                    fock_len((m, a)).0,
+                ]
+                .into_iter()
+                .max()
+                .unwrap_or(0),
             ),
             h_chunk: pinned.span(chunk_len((m, q, o))),
             h_work: pinned.span(work_len((m, n_core, a, q), n_roots)),
@@ -585,14 +601,14 @@ impl Spans {
             jk_core: dev(l.jk_core),
             jk_act: dev(l.jk_act),
             fock: dev(l.fock),
+            fock_in: dev(l.fock_in),
+            fock_work: dev(l.fock_work),
             rdm: dev(l.rdm),
             z: dev(l.z),
             plus_minus: dev(l.plus_minus),
             theta: dev(l.theta),
             wide: dev(l.wide),
             chunk: dev(l.chunk),
-            h_ppaa: Some(scratch.pinned(GPU0, l.h_ppaa)),
-            h_papa: Some(scratch.pinned(GPU0, l.h_papa)),
             h_io: Some(scratch.pinned(GPU0, l.h_io)),
             h_chunk: Some(scratch.pinned(GPU0, l.h_chunk)),
             h_work: scratch.pinned(GPU0, l.h_work),
@@ -622,16 +638,15 @@ pub struct Tenants<'a> {
     jk_core: DeviceScratch<'a, f64>,
     jk_act: DeviceScratch<'a, f64>,
     fock: DeviceScratch<'a, f64>,
+    fock_in: DeviceScratch<'a, f64>,
+    fock_work: DeviceScratch<'a, f64>,
     rdm: DeviceScratch<'a, f64>,
     z: DeviceScratch<'a, f64>,
     plus_minus: DeviceScratch<'a, f64>,
     theta: DeviceScratch<'a, f64>,
     wide: DeviceScratch<'a, f64>,
     chunk: DeviceScratch<'a, f64>,
-    /// ppaa's and papa's host ends, the uploads' and reads', and the
-    /// widened store's chunk's.
-    h_ppaa: Option<PinnedScratch<'a, f64>>,
-    h_papa: Option<PinnedScratch<'a, f64>>,
+    /// The uploads' and reads' host end, and the widened store's chunk's.
     h_io: Option<PinnedScratch<'a, f64>>,
     h_chunk: Option<PinnedScratch<'a, f64>>,
     h_work: PinnedScratch<'a, f64>,
@@ -1621,14 +1636,14 @@ impl Tenants<'_> {
             jk_core,
             jk_act,
             fock,
+            fock_in,
+            fock_work,
             rdm: rdm_scratch,
             z,
             plus_minus,
             theta: theta_device,
             wide,
             chunk,
-            h_ppaa,
-            h_papa,
             h_io,
             h_chunk,
             h_work,
@@ -1651,6 +1666,8 @@ impl Tenants<'_> {
         let mut jk_core = whole(jk_core);
         let mut jk_act = whole(jk_act);
         let mut fock = whole(fock);
+        let mut fock_in = whole(fock_in);
+        let mut fock_work = whole(fock_work);
         let mut rdm_scratch = whole(rdm_scratch);
         let mut z = whole(z);
         let mut plus_minus = whole(plus_minus);
@@ -1663,40 +1680,18 @@ impl Tenants<'_> {
         let c_act = part(&c, n * nc, n * a);
         let c_occ = part(&c, 0, n * o);
 
-        let (fi, rest) = h_work.split_at_mut(m * m);
-        let (gbar, rest) = rest.split_at_mut(a * a);
+        let (gbar, rest) = h_work.split_at_mut(a * a);
         let (g2bar, rest) = rest.split_at_mut(a.pow(4));
         let (gl, rest) = rest.split_at_mut(a * a);
         let (g2l, rest) = rest.split_at_mut(a.pow(4));
         let (lc, rest) = rest.split_at_mut(m * o);
         let (la, rest) = rest.split_at_mut(m * o);
         let (kappa, rest) = rest.split_at_mut(m * m);
-        let (fa, rest) = rest.split_at_mut(m * m);
-        let (fbar, rest) = rest.split_at_mut(m * m);
-        let (vc, rest) = rest.split_at_mut(m * m);
-        let (va, rest) = rest.split_at_mut(m * m);
-        let (ftot, rest) = rest.split_at_mut(m * m);
-        let (y, rest) = rest.split_at_mut(m * a.pow(3));
         let (tmp, rest) = rest.split_at_mut(q * o * o);
         let (vectors, one_hot) = rest.split_at_mut(6 * q);
         let one_hot = &mut one_hot[..n_roots];
 
-        // F^I, ppaa and papa on the host.
         let gpu = held.gpu(GPU0);
-        io = turn_read!(gpu.stream().download(io, &inactive)?)?;
-        fi.copy_from_slice(&io[..m * m]);
-        let pp = h_ppaa.take().expect("the host end is home");
-        let pp = turn_read!(gpu.stream().download(pp, &ppaa)?)?;
-        let pa = h_papa.take().expect("the host end is home");
-        let pa = turn_read!(gpu.stream().download(pa, &papa)?)?;
-        let host = Host {
-            m,
-            nc,
-            a,
-            fi,
-            pp: &pp,
-            pa: &pa,
-        };
 
         // γ̄ and Γ̄ at the weights; γ_v and Γ_v from each root's one-hot RDMs.
         let rdms = scope!(debug, "rdms");
@@ -1871,27 +1866,217 @@ impl Tenants<'_> {
                 },
             ],
         )?;
+        // F + F_L on gpu0 from F^I, ppaa and papa where they live, each a
+        // matrix the BLAS takes: ppaa and papa n_mo² × n_act² for F^A, and
+        // n_mo × n_mo n_act² for their contractions with Γ.
         let gpu = held.gpu(GPU0);
-        for (from, into) in [(&jk_core, &mut *vc), (&jk_act, &mut *va)] {
+        let fock_scope = scope!(debug, "fock");
+        stage_fock(&mut io, (m, nc, a), kappa, (gbar, g2bar), (gl, g2l));
+        io = turn_read!(gpu.stream().upload(&mut fock_in, io)?)?;
+        let (mm, aa) = ((m * m) as i32, (a * a) as i32);
+        let (ma2, a3) = ((m * a * a) as i32, a.pow(3) as i32);
+        let (k_at, g1_at) = (m * m, m * m + 2 * m * a);
+        let (g23_at, gammas_at) = (g1_at + 2 * a.pow(4), g1_at + 3 * a.pow(4));
+        let kappa_device = part(&fock_in, 0, m * m);
+        let kappa_act = part(&fock_in, m * nc, m * a);
+        let k_ext = part(&fock_in, k_at, 2 * m * a);
+        let e_act = part(&fock_in, k_at + m * a, m * a);
+        let gamma1 = part(&fock_in, g1_at, 2 * a.pow(4));
+        let gamma23 = part(&fock_in, g23_at, a.pow(4));
+        let gamma_bar = part(&fock_in, gammas_at, a * a);
+        let gamma_l = part(&fock_in, gammas_at + a * a, a * a);
+        let fi = part(&inactive, 0, m * m);
+        let fi_act = part(&inactive, m * nc, m * a);
+        let (mut fa_bar, mut work) = split_at_mut(&mut fock_work, m * m);
+        let (mut fa_l, mut work) = split_at_mut(&mut work, m * m);
+        let (mut fbar, mut work) = split_at_mut(&mut work, m * m);
+        let (mut z_act, mut g) = split_at_mut(&mut work, m * a);
+        // F^A(γ) = (ppaa − ½ papa) γ.
+        let fock_active = |gamma: &Part<'_, f64>, into: &mut PartMut<'_, f64>| -> Status {
+            gpu.gemm(
+                OP_N, OP_N, mm, 1, aa, 1.0, &ppaa, mm, gamma, aa, 0.0, into, mm,
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, mm, 1, aa, -0.5, &papa, mm, gamma, aa, 1.0, into, mm,
+            )
+        };
+        // The generalized Fock but its Γ term: 2 (ω F^I + F^A) in the core
+        // columns, F^I_act γ in the active ones.
+        let generalized = |fa: &PartMut<'_, f64>,
+                           (gamma, omega): (&Part<'_, f64>, f64),
+                           into: &mut PartMut<'_, f64>|
+         -> Status {
+            gpu.stream().zero(into)?;
+            if nc > 0 {
+                let mut core = part_mut(into, 0, m * nc);
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    mi,
+                    ci,
+                    2.0 * omega,
+                    &fi,
+                    mi,
+                    2.0,
+                    fa,
+                    mi,
+                    &mut core,
+                    mi,
+                )?;
+            }
+            let mut act = part_mut(into, m * nc, m * a);
+            gpu.gemm(
+                OP_N, OP_N, mi, ai, ai, 1.0, &fi_act, mi, gamma, ai, 1.0, &mut act, mi,
+            )
+        };
+
+        // The average's F̄^A and F̄ = F(γ̄, Γ̄; 1), the same for every adjoint
+        // at these weights: F̄_pt += Σ_uvw (pu|vw) Γ̄_tuvw, ppaa against
+        // E_act Γ̄.
+        let average = scope!(debug, "average fock");
+        fock_active(&gamma_bar, &mut fa_bar)?;
+        generalized(&fa_bar, (&gamma_bar, 1.0), &mut fbar)?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            a3,
+            ai,
+            1.0,
+            &e_act,
+            mi,
+            &gamma1,
+            2 * ai,
+            0.0,
+            &mut g,
+            mi,
+        )?;
+        let mut fbar_act = part_mut(&mut fbar, m * nc, m * a);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            ai,
+            ma2,
+            1.0,
+            &ppaa,
+            mi,
+            &g,
+            ma2,
+            1.0,
+            &mut fbar_act,
+            mi,
+        )?;
+        average.end([gpu.stream()])?;
+
+        // The adjoint's F(γ_L, Γ_L; ω) + F_L. Its Γ terms are two products:
+        // ppaa against κ_act Γ̄ + E_act Γ_L, F's and R's first term of
+        // Y_puvw, and papa against κ_act (Γ̄_tαyβ + Γ̄_tαβy), R's other two.
+        let adjoint = scope!(debug, "adjoint fock");
+        fock_active(&gamma_l, &mut fa_l)?;
+        generalized(&fa_l, (&gamma_l, omega), &mut fock)?;
+        for (left, k, right, integrals) in [
+            (&k_ext, 2 * ai, &gamma1, &ppaa),
+            (&kappa_act, ai, &gamma23, &papa),
+        ] {
+            gpu.gemm(
+                OP_N, OP_N, mi, a3, k, 1.0, left, mi, right, k, 0.0, &mut g, mi,
+            )?;
+            let mut fock_act = part_mut(&mut fock, m * nc, m * a);
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                mi,
+                ai,
+                ma2,
+                1.0,
+                integrals,
+                mi,
+                &g,
+                ma2,
+                1.0,
+                &mut fock_act,
+                mi,
+            )?;
+        }
+        // F̄ κᵀ, then (F^I + F̄^A) κ_core twice into the core columns,
+        // F^I + F̄^A in F^A(γ_L)'s place, which F(γ_L) has read.
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &fbar,
+            mi,
+            &kappa_device,
+            mi,
+            1.0,
+            &mut fock,
+            mi,
+        )?;
+        gpu.geam(
+            OP_N, OP_N, mi, mi, 1.0, &fi, mi, 1.0, &fa_bar, mi, &mut fa_l, mi,
+        )?;
+        if nc > 0 {
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                mi,
+                ci,
+                mi,
+                2.0,
+                &fa_l,
+                mi,
+                &kappa_device,
+                mi,
+                1.0,
+                &mut fock,
+                mi,
+            )?;
+        }
+        // V_cL and V_aL into the MO basis: 2 (V_cL + V_aL) onto the core
+        // columns, and V_cL's active ones into F^I κ_act + V_cL, which
+        // then takes γ̄ into the active columns.
+        for (from, core) in [(&jk_core, true), (&jk_act, false)] {
             gpu.gemm(
                 OP_N, OP_N, ni, mi, ni, 1.0, from, ni, &c, ni, 0.0, &mut half, ni,
             )?;
-            gpu.gemm(
-                OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &half, ni, 0.0, &mut sym, mi,
-            )?;
-            io = turn_read!(gpu.stream().download(io, &part(&sym, 0, m * m))?)?;
-            into.copy_from_slice(&io[..m * m]);
+            if nc > 0 {
+                gpu.gemm(
+                    OP_T, OP_N, mi, ci, ni, 2.0, &c, ni, &half, ni, 1.0, &mut fock, mi,
+                )?;
+            }
+            if core {
+                let half_act = part(&half, n * nc, n * a);
+                gpu.gemm(
+                    OP_T, OP_N, mi, ai, ni, 1.0, &c, ni, &half_act, ni, 0.0, &mut z_act, mi,
+                )?;
+            }
         }
-
-        // F + F_L on the host, then W = C sym(F + F_L) Cᵀ.
-        let host_fock = scope!(debug, "host fock");
-        fock_active(fa, &host, gbar);
-        generalized(fbar, &host, (gbar, g2bar, 1.0));
-        generalized(ftot, &host, (gl, g2l, omega));
-        add_response(ftot, &host, (fa, fbar), (vc, va), kappa, (gbar, g2bar), y);
-        drop(host_fock);
-        io[..m * m].copy_from_slice(ftot);
-        io = turn_read!(gpu.stream().upload(&mut fock, io)?)?;
+        gpu.gemm(
+            OP_N, OP_N, mi, ai, mi, 1.0, &fi, mi, &kappa_act, mi, 1.0, &mut z_act, mi,
+        )?;
+        let mut fock_act = part_mut(&mut fock, m * nc, m * a);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            ai,
+            ai,
+            1.0,
+            &z_act,
+            mi,
+            &gamma_bar,
+            ai,
+            1.0,
+            &mut fock_act,
+            mi,
+        )?;
+        adjoint.end([gpu.stream()])?;
+        fock_scope.end([gpu.stream()])?;
+        // W = C sym(F + F_L) Cᵀ.
         gpu.geam(
             OP_N, OP_T, mi, mi, 0.5, &fock, mi, 0.5, &fock, mi, &mut sym, mi,
         )?;
@@ -2056,8 +2241,6 @@ impl Tenants<'_> {
         drop(vectors_scope);
         let (d_c, d_l, d_cl, d_sa, v1, v3) = (&*d_c, &*d_l, &*d_cl, &*d_sa, &*v1, &*v3);
         *h_io = Some(io);
-        *h_ppaa = Some(pp);
-        *h_papa = Some(pa);
         // `EriManager::gradient_stores` over the tenants' resident scratch,
         // which a body calls once: the fit in place with Wᴷ, then Wᴶ =
         // −¼ Σ_i (v_i e_iᵀ + e_i v_iᵀ) onto it, then pass two.
@@ -2259,142 +2442,45 @@ fn add_read<'a>(
     Ok(io)
 }
 
-/// F^I, ppaa and papa on the host, column-major as on the device:
-/// `(pq|uv)` at `p + m (q + m (u + a v))`, `(pu|qv)` at the same.
-struct Host<'h> {
-    m: usize,
-    nc: usize,
-    a: usize,
-    fi: &'h [f64],
-    pp: &'h [f64],
-    pa: &'h [f64],
-}
-
-impl Host<'_> {
-    fn at(&self, p: usize, q: usize, u: usize, v: usize) -> usize {
-        p + self.m * (q + self.m * (u + self.a * v))
-    }
-}
-
-/// `F^A(γ)_pq = Σ_tu γ_tu ((pq|tu) − ½ (pt|qu))` into `into`, `n_mo²`.
-fn fock_active(into: &mut [f64], h: &Host<'_>, gamma: &[f64]) {
-    let (m, a) = (h.m, h.a);
-    for q in 0..m {
-        for p in 0..m {
-            let mut sum = 0.0;
-            for u in 0..a {
-                for t in 0..a {
-                    let at = h.at(p, q, t, u);
-                    sum += gamma[t + a * u] * (h.pp[at] - 0.5 * h.pa[at]);
-                }
-            }
-            into[p + m * q] = sum;
-        }
-    }
-}
-
-/// The generalized Fock of `E_ω(γ, Γ)` into `into` (`docs/casscf_gradient.md`,
-/// "The functional"): `F_pi = 2 (ω F^I + F^A)_pi`, `F_pt = Σ_v F^I_pv γ_vt
-/// + Σ_uvw (pu|vw) Γ_tuvw`, `F_pa = 0`.
-fn generalized(into: &mut [f64], h: &Host<'_>, (gamma, gamma2, omega): (&[f64], &[f64], f64)) {
-    let (m, nc, a) = (h.m, h.nc, h.a);
-    into.fill(0.0);
-    for i in 0..nc {
-        for p in 0..m {
-            let mut active = 0.0;
-            for u in 0..a {
-                for t in 0..a {
-                    let at = h.at(p, i, t, u);
-                    active += gamma[t + a * u] * (h.pp[at] - 0.5 * h.pa[at]);
-                }
-            }
-            into[p + m * i] = 2.0 * (omega * h.fi[p + m * i] + active);
-        }
-    }
-    for t in 0..a {
-        for p in 0..m {
-            let mut sum: f64 = (0..a)
-                .map(|v| h.fi[p + m * (nc + v)] * gamma[v + a * t])
-                .sum();
-            for w in 0..a {
-                for v in 0..a {
-                    for u in 0..a {
-                        sum += h.pp[h.at(p, nc + u, v, w)] * gamma2[t + a * (u + a * (v + a * w))];
-                    }
-                }
-            }
-            into[p + m * (nc + t)] = sum;
-        }
-    }
-}
-
-/// `F_L` added into `into` (`docs/casscf_gradient.md`, "The state-averaged
-/// Lagrangian"): `F̄ κᵀ + [(F^I + F̄^A) κ + V_cL + V_aL] γ_c + [F^I κ +
-/// V_cL] γ̄_a + R`, R through `y`, `n_mo n_act³`.
-fn add_response(
-    into: &mut [f64],
-    h: &Host<'_>,
-    (fa, fbar): (&[f64], &[f64]),
-    (vc, va): (&[f64], &[f64]),
+/// `F + F_L`'s upload ([`fock_len`]'s layout) into `io` at `(n_mo, n_core,
+/// n_act)`, from κ and the average's and the functional's RDMs, `Γ_tuvw`
+/// at `t + n_act (u + n_act (v + n_act w))`.
+fn stage_fock(
+    io: &mut [f64],
+    (m, nc, a): (usize, usize, usize),
     kappa: &[f64],
-    (gamma, gamma2): (&[f64], &[f64]),
-    y: &mut [f64],
+    (gbar, g2bar): (&[f64], &[f64]),
+    (gl, g2l): (&[f64], &[f64]),
 ) {
-    let (m, nc, a) = (h.m, h.nc, h.a);
-    for q in 0..m {
-        for p in 0..m {
-            into[p + m * q] += (0..m)
-                .map(|r| fbar[p + m * r] * kappa[q + m * r])
-                .sum::<f64>();
-        }
+    let (into, rest) = io.split_at_mut(m * m);
+    into.copy_from_slice(kappa);
+    let (k_ext, rest) = rest.split_at_mut(2 * m * a);
+    let (gamma1, rest) = rest.split_at_mut(2 * a.pow(4));
+    let (gamma23, rest) = rest.split_at_mut(a.pow(4));
+    k_ext.fill(0.0);
+    for u in 0..a {
+        k_ext[m * u..m * (u + 1)].copy_from_slice(&kappa[m * (nc + u)..m * (nc + u + 1)]);
+        k_ext[nc + u + m * (a + u)] = 1.0;
     }
-    for i in 0..nc {
-        for p in 0..m {
-            let rotated: f64 = (0..m)
-                .map(|r| (h.fi[p + m * r] + fa[p + m * r]) * kappa[r + m * i])
-                .sum();
-            into[p + m * i] += 2.0 * (rotated + vc[p + m * i] + va[p + m * i]);
-        }
-    }
+    let at = |t: usize, u: usize, v: usize, w: usize| t + a * (u + a * (v + a * w));
     for t in 0..a {
-        for p in 0..m {
-            let mut sum = 0.0;
-            for u in 0..a {
-                let rotated: f64 = (0..m)
-                    .map(|r| h.fi[p + m * r] * kappa[r + m * (nc + u)])
-                    .sum();
-                sum += (rotated + vc[p + m * (nc + u)]) * gamma[u + a * t];
-            }
-            into[p + m * (nc + t)] += sum;
-        }
-    }
-    // R_pt = Σ_uvw Y_puvw Γ_tuvw, Y_puvw = Σ_x κ_xu (px|vw) + κ_xv (pu|xw)
-    // + κ_xw (pu|vx).
-    let k = |x: usize, u: usize| kappa[x + m * (nc + u)];
-    for w in 0..a {
-        for v in 0..a {
-            for u in 0..a {
-                for p in 0..m {
-                    y[p + m * (u + a * (v + a * w))] = (0..m)
-                        .map(|x| {
-                            k(x, u) * h.pp[h.at(p, x, v, w)]
-                                + k(x, v) * h.pa[h.at(p, x, u, w)]
-                                + k(x, w) * h.pa[h.at(p, x, u, v)]
-                        })
-                        .sum();
+        for w in 0..a {
+            for v in 0..a {
+                for u in 0..a {
+                    // Γ_tuvw at row u of column v + a (w + a t), Γ̄ over Γ_L.
+                    let column = v + a * (w + a * t);
+                    gamma1[u + 2 * a * column] = g2bar[at(t, u, v, w)];
+                    gamma1[a + u + 2 * a * column] = g2l[at(t, u, v, w)];
+                    // Γ̄_tαyβ + Γ̄_tαβy at row y = v of column α + a (β + a t),
+                    // α = u and β = w.
+                    gamma23[v + a * (u + a * (w + a * t))] =
+                        g2bar[at(t, u, v, w)] + g2bar[at(t, u, w, v)];
                 }
             }
         }
     }
-    for t in 0..a {
-        for p in 0..m {
-            let mut sum = 0.0;
-            for uvw in 0..a * a * a {
-                sum += y[p + m * uvw] * gamma2[t + a * uvw];
-            }
-            into[p + m * (nc + t)] += sum;
-        }
-    }
+    rest[..a * a].copy_from_slice(gbar);
+    rest[a * a..2 * a * a].copy_from_slice(gl);
 }
 
 /// The Lagrangian's unfitted store, `n_aux × n_occ × n_mo` at `(Q, x, p)`
