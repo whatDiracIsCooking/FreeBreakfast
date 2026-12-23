@@ -37,10 +37,6 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 rand = { version = "0.10", default-features = false }
 rand_xorshift = "0.5"
 
-[dev-dependencies]
-# The property tests' runner (pairs), the workspace's.
-proptest = "1"
-
 # The end-to-end cases run the host integrals and the CCSD iterations.
 [profile.test]
 opt-level = 3

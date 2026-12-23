@@ -6,7 +6,7 @@
 
 use fb_dlpno_ccsd::dense::{Amplitudes, Integrals};
 use fb_dlpno_ccsd::linalg::{eigh, inverse_sqrt, matmul};
-use fb_dlpno_mp2::molecules::TestMolecule;
+use fb_dlpno_mp2::molecules::{Golden, TestMolecule};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -65,7 +65,11 @@ pub fn diagonal(values: &[f64]) -> Vec<f64> {
 
 /// `molecule`'s undressed integrals in the golden's canonical orbitals.
 pub fn canonical(molecule: &TestMolecule) -> Integrals {
-    let golden = molecule.golden().unwrap();
+    canonical_of(molecule, &molecule.golden().unwrap())
+}
+
+/// The same in `golden`'s, which may be an SCF computed here.
+pub fn canonical_of(molecule: &TestMolecule, golden: &Golden) -> Integrals {
     Integrals::new(
         molecule,
         golden.valence(),
