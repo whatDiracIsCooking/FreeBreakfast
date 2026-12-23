@@ -36,6 +36,7 @@ mod df_cubic_k2_z_device;
 mod df_cubic_k3_device;
 mod df_cubic_k3_sa_device;
 mod df_cubic_k3_sa_harness_device;
+mod df_cubic_response_sa_device;
 mod dw_solve_device;
 mod dw_solve_ras_device;
 mod dynamic_response_device;
