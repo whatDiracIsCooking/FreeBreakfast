@@ -85,6 +85,24 @@
 //! line then needs `d²w` and `d²Z` only as their products with a and b and
 //! `aᵀ M b`. One point's contraction is O(N²): the pair factors, each
 //! O(1), and per atom O(N) for its products.
+//!
+//! **Over a neighbour list.** Under SSF a point's weight depends, near the
+//! geometry, only on the nuclei of its list ([`crate::neighbours`]): every
+//! nucleus off it is dead, its product 0 with every derivative, and meets
+//! every live nucleus in a factor of exactly 1 with no derivative; every
+//! listed dead nucleus keeps a listed witness, so its product over the list
+//! is still 0. So the contraction over the n listed nuclei, every sum
+//! above taken over the list alone, is the dense one's at the listed
+//! coordinates and the dense one is 0 elsewhere, and `T(a, b)` reads only
+//! the listed blocks of a and b. One per-point routine computes it over a
+//! list of nuclei, ascending, the parent at a recorded position: the local
+//! function, [`weight_d3_times_local`](crate::becke_d3::weight_d3_times_local),
+//! gives it each point's neighbour list and writes the list's `3n` values
+//! in [`crate::neighbours`]'s layout, O(n²) a point; the dense
+//! [`weight_d3_times`](crate::becke_d3::weight_d3_times) gives it every
+//! nucleus, the reference its central-difference tests check. Under the
+//! original scheme every list is every nucleus, and the two are the same
+//! floats.
 
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
@@ -92,6 +110,7 @@ use rayon::prelude::*;
 use crate::becke::{Becke, Scheme, cell, nu, polynomial};
 use crate::becke_d1::{Riding, cell_d1, nu_d1, polynomial_d1};
 use crate::becke_d2::{MuD2, cell_d2, mu_d2, polynomial_d2};
+use crate::neighbours::Neighbours;
 use crate::ssf;
 
 /// `d³s/dν³`, the third derivative of [`cell`], `s = ½(1 − p(p(p(ν))))`:
@@ -204,7 +223,15 @@ pub fn weight_d3(
         }),
     };
     if natm > 0 {
-        point_d3(&becke, nuclei, point, &mut Scratch::new(natm), &mut sink);
+        let every: Vec<usize> = (0..natm).collect();
+        point_d3(
+            &becke,
+            nuclei,
+            point,
+            &every,
+            &mut Scratch::new(natm),
+            &mut sink,
+        );
     }
     Ok(sink.out)
 }
@@ -238,14 +265,80 @@ pub fn weight_d3_times(
     if natm == 0 {
         return Ok(out);
     }
+    let every: Vec<usize> = (0..natm).collect();
     out.par_chunks_mut(n3).zip(points).for_each_init(
         || Scratch::new(natm),
         |scratch, (row, point)| {
-            row.fill(0.0);
-            point_d3_times(&becke, nuclei, *point, [a, b], scratch, row);
+            let list = Listed {
+                nuclei: &every,
+                parent: point.parent,
+            };
+            point_d3_times(&becke, nuclei, *point, list, [a, b], scratch, row);
         },
     );
     Ok(out)
+}
+
+/// [`weight_d3_times`] over each point's neighbour list (module doc):
+/// point i's `T_i(a, b)` along the coordinates of its listed nuclei only,
+/// in [`Neighbours`]' layout, its value along coordinate k of its j-th
+/// listed nucleus at `3 (offsets[i] + j) + k`; a and b are 3N-vectors, of
+/// which a point reads its listed nuclei's blocks. `neighbours` is
+/// [`Neighbours::new`] of the same nuclei, scheme and points. One point is
+/// O(n²) in its list's length n. Parallel over points on the caller's
+/// rayon pool.
+///
+/// # Panics
+///
+/// As [`weight_d3_times`]; and if `neighbours` is not one list per point,
+/// or a point's recorded parent in its list is not its parent.
+pub fn weight_d3_times_local(
+    charges: &[u32],
+    nuclei: &[[f64; 3]],
+    scheme: Scheme,
+    points: &[Riding],
+    neighbours: &Neighbours,
+    a: &[f64],
+    b: &[f64],
+) -> Result<Vec<f64>> {
+    let becke = Becke::new(charges, nuclei, scheme)?;
+    let natm = nuclei.len();
+    check_parents(points, natm);
+    assert_eq!(a.len(), 3 * natm, "a is one value per nuclear coordinate");
+    assert_eq!(b.len(), 3 * natm, "b is one value per nuclear coordinate");
+    assert_eq!(neighbours.points(), points.len(), "one list per point");
+    let offsets = neighbours.offsets();
+    let mut out = vec![0.0; 3 * offsets[points.len()]];
+    let mut rows = Vec::with_capacity(points.len());
+    let mut rest = out.as_mut_slice();
+    for w in offsets.windows(2) {
+        let (row, tail) = rest.split_at_mut(3 * (w[1] - w[0]));
+        rows.push(row);
+        rest = tail;
+    }
+    rows.into_par_iter().enumerate().for_each_init(
+        || Scratch::new(neighbours.n_max()),
+        |scratch, (i, row)| {
+            let list = Listed {
+                nuclei: neighbours.list(i),
+                parent: neighbours.parent(i),
+            };
+            assert_eq!(
+                list.nuclei[list.parent], points[i].parent,
+                "point {i}'s listed parent"
+            );
+            point_d3_times(&becke, nuclei, points[i], list, [a, b], scratch, row);
+        },
+    );
+    Ok(out)
+}
+
+/// The nuclei one point's routine runs over, ascending, and the parent's
+/// position among them.
+#[derive(Clone, Copy)]
+struct Listed<'a> {
+    nuclei: &'a [usize],
+    parent: usize,
 }
 
 fn check_parents(points: &[Riding], natm: usize) {
@@ -404,11 +497,14 @@ struct Along {
     t: Sparse,
 }
 
-/// One point's buffers: the offsets `x_X`, the canonical pairs (row-major
-/// `natm × natm`, the entry for a > b used) and, for the contraction, each
-/// one's [`Along`]; the products, `dZ` and `dw`; and for the contraction,
-/// one atom's suffix products of its factors' jets (module doc), `natm +
-/// 1`, and `[d²w a, d²w b]` and `[d²Z a, d²Z b]`.
+/// One point's buffers over its n listed nuclei (every index local, a
+/// position in the list): the offsets `x_X`, the canonical pairs
+/// (row-major `n × n`, the entry for a > b used) and, for the contraction,
+/// each one's [`Along`]; the products, `dZ` and `dw`; and for the
+/// contraction, the listed blocks of a and b, one atom's suffix products
+/// of its factors' jets (module doc), `n + 1`, and `[d²w a, d²w b]` and
+/// `[d²Z a, d²Z b]`. Allocated for the longest list, and fitted to each
+/// point's.
 struct Scratch {
     x: Vec<[f64; 3]>,
     pairs: Vec<Pair>,
@@ -416,6 +512,7 @@ struct Scratch {
     products: Vec<f64>,
     dz: Vec<f64>,
     dw: Vec<f64>,
+    ab: [Vec<f64>; 2],
     suffix: Vec<[f64; 4]>,
     d2w: [Vec<f64>; 2],
     d2z: [Vec<f64>; 2],
@@ -423,6 +520,25 @@ struct Scratch {
 
 impl Scratch {
     fn new(natm: usize) -> Self {
+        let mut t = Self {
+            x: Vec::with_capacity(natm),
+            pairs: Vec::with_capacity(natm * natm),
+            along: Vec::with_capacity(natm * natm),
+            products: Vec::with_capacity(natm),
+            dz: Vec::with_capacity(3 * natm),
+            dw: Vec::with_capacity(3 * natm),
+            ab: [0, 1].map(|_| Vec::with_capacity(3 * natm)),
+            suffix: Vec::with_capacity(natm + 1),
+            d2w: [0, 1].map(|_| Vec::with_capacity(3 * natm)),
+            d2z: [0, 1].map(|_| Vec::with_capacity(3 * natm)),
+        };
+        t.fit(natm);
+        t
+    }
+
+    /// Every buffer at its length for `natm` listed nuclei, within the
+    /// capacity of the longest list; the values are each user's to set.
+    fn fit(&mut self, natm: usize) {
         let empty = Pair {
             mu: MuD3 {
                 d2: MuD2 {
@@ -439,28 +555,28 @@ impl Scratch {
             s3: 0.0,
         };
         let none = [(0, [0.0; 3]); 3];
+        let along = Along {
+            da: 0.0,
+            db: 0.0,
+            mua: none,
+            mub: none,
+            amub: 0.0,
+            t: none,
+        };
         let n3 = 3 * natm;
-        Self {
-            x: vec![[0.0; 3]; natm],
-            pairs: vec![empty; natm * natm],
-            along: vec![
-                Along {
-                    da: 0.0,
-                    db: 0.0,
-                    mua: none,
-                    mub: none,
-                    amub: 0.0,
-                    t: none,
-                };
-                natm * natm
-            ],
-            products: vec![1.0; natm],
-            dz: vec![0.0; n3],
-            dw: vec![0.0; n3],
-            suffix: vec![[1.0, 0.0, 0.0, 0.0]; natm + 1],
-            d2w: [vec![0.0; n3], vec![0.0; n3]],
-            d2z: [vec![0.0; n3], vec![0.0; n3]],
+        self.x.resize(natm, [0.0; 3]);
+        self.pairs.resize(natm * natm, empty);
+        self.along.resize(natm * natm, along);
+        self.products.resize(natm, 1.0);
+        for v in [&mut self.dz, &mut self.dw]
+            .into_iter()
+            .chain(&mut self.ab)
+            .chain(&mut self.d2w)
+            .chain(&mut self.d2z)
+        {
+            v.resize(n3, 0.0);
         }
+        self.suffix.resize(natm + 1, [1.0, 0.0, 0.0, 0.0]);
     }
 }
 
@@ -589,10 +705,21 @@ impl Cells<'_> {
 /// `d³w_P` of one riding point into `sink`, the module doc's sums as
 /// written, in order: the pairs, `dZ` and `dw`, then `d²w` and `d²Z`, then
 /// the third.
-fn point_d3(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch, sink: &mut Dense) {
+fn point_d3(
+    becke: &Becke,
+    nuclei: &[[f64; 3]],
+    point: Riding,
+    every: &[usize],
+    t: &mut Scratch,
+    sink: &mut Dense,
+) {
     let natm = nuclei.len();
     let p = point.parent;
-    fill_pairs(becke, nuclei, point, t);
+    let list = Listed {
+        nuclei: every,
+        parent: p,
+    };
+    fill_pairs(becke, nuclei, point, list, t);
     let cells = Cells {
         pairs: &t.pairs,
         natm,
@@ -641,23 +768,26 @@ fn point_d3(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch, 
     sink.sym_mat(-1.0 / z, 1, &t.dw);
 }
 
-/// One riding point's offsets, canonical pairs and cell products into `t`.
-fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch) {
-    let natm = nuclei.len();
+/// One riding point's offsets, canonical pairs and cell products over the
+/// listed nuclei into `t`, fitted to the list, local indices throughout.
+fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, list: Listed, t: &mut Scratch) {
+    let natm = list.nuclei.len();
+    t.fit(natm);
     let [cell, cell_d1, cell_d2, cell_d3]: [fn(f64) -> f64; 4] = match becke.scheme() {
         Scheme::OriginalBecke => [cell, cell_d1, cell_d2, cell_d3],
         Scheme::Ssf => [ssf::cell, ssf::cell_d1, ssf::cell_d2, ssf::cell_d3],
     };
-    let p = point.parent;
-    let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
-    for (x, nucleus) in t.x.iter_mut().zip(nuclei) {
-        *x = [0, 1, 2].map(|k| r[k] - nucleus[k]);
+    let p = list.parent;
+    let r = [0, 1, 2].map(|k| nuclei[point.parent][k] + point.offset[k]);
+    for (x, &c) in t.x.iter_mut().zip(list.nuclei) {
+        *x = [0, 1, 2].map(|k| r[k] - nuclei[c][k]);
     }
     t.products.fill(1.0);
     for a in 0..natm {
         for b in 0..a {
-            let m = mu_d3(t.x[a], t.x[b], becke.distance(a, b));
-            let adj = becke.adjust(a, b);
+            let (ga, gb) = (list.nuclei[a], list.nuclei[b]);
+            let m = mu_d3(t.x[a], t.x[b], becke.distance(ga, gb));
+            let adj = becke.adjust(ga, gb);
             let v = nu(m.d2.mu, adj);
             let (v1, v2) = (nu_d1(m.d2.mu, adj), -2.0 * adj);
             let (c1, c2, c3) = (cell_d1(v), cell_d2(v), cell_d3(v));
@@ -681,19 +811,28 @@ fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch
     }
 }
 
-/// `T(a, b)` of one riding point into `row` (`3 natm`, zeroed), by the
-/// running products of the module doc.
+/// `T(a, b)` of one riding point over its listed nuclei into `row`, `3n`
+/// in list order, by the running products of the module doc; a and b are
+/// 3N-vectors, read at the listed blocks.
 fn point_d3_times(
     becke: &Becke,
     nuclei: &[[f64; 3]],
     point: Riding,
+    list: Listed,
     [a, b]: [&[f64]; 2],
     t: &mut Scratch,
     row: &mut [f64],
 ) {
-    let natm = nuclei.len();
-    let p = point.parent;
-    fill_pairs(becke, nuclei, point, t);
+    let natm = list.nuclei.len();
+    let p = list.parent;
+    fill_pairs(becke, nuclei, point, list, t);
+    row.fill(0.0);
+    for (v, full) in t.ab.iter_mut().zip([a, b]) {
+        for (block, &c) in v.chunks_mut(3).zip(list.nuclei) {
+            block.copy_from_slice(&full[3 * c..][..3]);
+        }
+    }
+    let [a, b] = [&t.ab[0][..], &t.ab[1][..]];
     // Each canonical pair's [`Along`]: with `a_Y' = a_P − a_Y`, the block
     // X of a contraction is `v_X`, put +v_X at P and −v_X at X.
     let (a_p, b_p) = (&a[3 * p..][..3], &b[3 * p..][..3]);

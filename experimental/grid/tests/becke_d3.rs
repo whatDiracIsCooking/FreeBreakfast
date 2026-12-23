@@ -1,12 +1,16 @@
 //! `fb_grid::becke_d3` against a central difference of `fb_grid::becke_d2`
 //! at seeded random riding points (the geometry and points of
 //! `tests/becke_d1.rs`), its symmetry and its translation invariance,
-//! under each `Scheme`.
+//! under each `Scheme`; and the contraction over each point's neighbour
+//! list against the dense one, at those points and on `grid_timings`'
+//! 24-atom lattice.
 
+use fb_grid::atomic::AtomicGrid;
 use fb_grid::becke::{Scheme, mu, nu, treutler_adjust};
 use fb_grid::becke_d1::Riding;
 use fb_grid::becke_d2::weight_d2_times;
-use fb_grid::becke_d3::{weight_d3, weight_d3_times};
+use fb_grid::becke_d3::{weight_d3, weight_d3_times, weight_d3_times_local};
+use fb_grid::neighbours::Neighbours;
 use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -258,6 +262,135 @@ fn translation_invariance() {
                     "{scheme:?}, point {i}, (p, q) {pq}, direction {k}: Σ = {sum:e}"
                 );
             }
+        }
+    }
+}
+
+/// `grid_timings`' generated molecule (its module doc), as
+/// `tests/neighbours.rs` writes it out: `nx × ny × nz` atoms on a simple
+/// cubic lattice of spacing 2.8 bohr, each displaced by up to 0.3 bohr per
+/// component, H, C and O drawn 2 : 1 : 1, from a SplitMix64 stream seeded
+/// 5291.
+fn lattice([nx, ny, nz]: [usize; 3]) -> (Vec<u32>, Vec<[f64; 3]>) {
+    let mut state: u64 = 5291;
+    let mut uniform = |lo: f64, hi: f64| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut x = state;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        lo + (hi - lo) * (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut z, mut nuclei) = (Vec::new(), Vec::new());
+    for i in 0..nx {
+        for j in 0..ny {
+            for k in 0..nz {
+                let site = [i, j, k].map(|n| n as f64 * 2.8);
+                nuclei.push(site.map(|x| x + uniform(-0.3, 0.3)));
+                z.push([1, 1, 6, 8][(uniform(0.0, 4.0) as usize).min(3)]);
+            }
+        }
+    }
+    (z, nuclei)
+}
+
+/// Every `stride`-th point of the atoms' level-1 stamps, riding on its
+/// atom, atom by atom: a molecular grid's points in its order, strided.
+fn strided_riding(z: &[u32], stride: usize) -> Vec<Riding> {
+    let mut stamps: Vec<AtomicGrid> = Vec::new();
+    let mut out = Vec::new();
+    for (parent, &charge) in z.iter().enumerate() {
+        if !stamps.iter().any(|s| s.z == charge) {
+            stamps.push(AtomicGrid::new(charge, 1).expect("H, C, O at level 1"));
+        }
+        let stamp = stamps.iter().find(|s| s.z == charge).expect("built");
+        out.extend(stamp.points.iter().map(|&offset| Riding { parent, offset }));
+    }
+    out.into_iter().step_by(stride).collect()
+}
+
+/// A seeded random unit vector of length `n`.
+fn unit(rng: &mut XorShiftRng, n: usize) -> Vec<f64> {
+    let v: Vec<f64> = (0..n).map(|_| rng.random_range(-1.0..1.0)).collect();
+    let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    v.into_iter().map(|x| x / norm).collect()
+}
+
+/// The local contraction, scattered to `3N`, against the dense
+/// `weight_d3_times(a, b)`: under SSF to 1e-11 of the dense row's largest
+/// element, under the original scheme to the bit. At the seeded molecules
+/// of this file (seeds 5285 and 52851, 16 points an atom) and on the
+/// 24-atom lattice at level 1, every 113th of its 86408 points, so the
+/// test stays under a minute in debug.
+///
+/// The bars, by analysis. Off a point's list every nucleus is dead and
+/// meets every live one in a factor of exactly 1 with zero derivatives,
+/// and every listed dead nucleus has a listed witness (`fb_grid::neighbours`'s
+/// module doc): the dense routine's extra terms are each a product with an
+/// exact 0, or a jet times the exact unit jet `(1, 0, 0, 0)`, so it adds
+/// exact zeros to the same sums in the same order, and the two are
+/// expected to agree to the bit; the dense row is then exactly 0 at every
+/// unlisted nucleus, which the scattered comparison checks with it. The
+/// SSF bar is the issue's, 1e-11, which leaves room for a reordering
+/// should one ever be made. Under the original scheme every list is every
+/// nucleus and the routine is the same one on the same inputs, so the
+/// floats are the same.
+#[test]
+fn local_contraction_matches_dense() {
+    let mut cases: Vec<_> = [5285, 52851]
+        .into_iter()
+        .map(|seed| {
+            let (z, nuclei, points) = system(seed, 16);
+            (format!("seed {seed}"), z, nuclei, points)
+        })
+        .collect();
+    let (z, nuclei) = lattice([4, 3, 2]);
+    let points = strided_riding(&z, 113);
+    cases.push(("lattice, 24 atoms".to_string(), z, nuclei, points));
+    let mut rng = XorShiftRng::seed_from_u64(54390);
+    for (name, z, nuclei, points) in &cases {
+        let n3 = 3 * nuclei.len();
+        let (a, b) = (unit(&mut rng, n3), unit(&mut rng, n3));
+        for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+            let lists = Neighbours::new(z, nuclei, scheme, points).expect("H, C, O");
+            let dense = weight_d3_times(z, nuclei, scheme, points, &a, &b).expect("H, C, O");
+            let local =
+                weight_d3_times_local(z, nuclei, scheme, points, &lists, &a, &b).expect("H, C, O");
+            assert_eq!(local.len(), 3 * lists.offsets()[points.len()]);
+            let (mut worst, mut short) = (0.0f64, 0usize);
+            for (i, row) in dense.chunks(n3).enumerate() {
+                let list = lists.list(i);
+                short += usize::from(list.len() < nuclei.len());
+                let block = &local[3 * lists.offsets()[i]..3 * lists.offsets()[i + 1]];
+                let mut scattered = vec![0.0; n3];
+                for (j, &c) in list.iter().enumerate() {
+                    scattered[3 * c..][..3].copy_from_slice(&block[3 * j..][..3]);
+                }
+                let largest = row.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+                for (p, (&l, &d)) in scattered.iter().zip(row).enumerate() {
+                    match scheme {
+                        Scheme::OriginalBecke => assert_eq!(
+                            l.to_bits(),
+                            d.to_bits(),
+                            "{name}, {scheme:?}: point {i}, coordinate {p}: {l:e} against {d:e}"
+                        ),
+                        Scheme::Ssf => assert!(
+                            (l - d).abs() <= 1e-11 * largest,
+                            "{name}, {scheme:?}: point {i}, coordinate {p}, listed {list:?}: \
+                             {l:e} against {d:e}, row max {largest:e}"
+                        ),
+                    }
+                    if largest > 0.0 {
+                        worst = worst.max((l - d).abs() / largest);
+                    }
+                }
+            }
+            println!(
+                "{name}, {scheme:?}: {} points, {short} with a list shorter than N, \
+                 n_max {}, worst |local − dense| / row max {worst:.1e}",
+                points.len(),
+                lists.n_max()
+            );
         }
     }
 }
