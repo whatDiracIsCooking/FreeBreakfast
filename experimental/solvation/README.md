@@ -345,3 +345,49 @@ the dipole's length in atomic units, and "builds" the Fock builds:
 
 `G` is larger than ΔE: the solute pays about a tenth of it back in its own
 polarization.
+
+### `surface_gradient`
+
+`SurfaceGradient::new(molecule, &surface, &Options)`, then contractions of
+surface vectors `a`, `b` to `3 natoms` values, never a derivative array:
+
+| Function | What |
+|----------|------|
+| `s(a, b)`, `d(a, b)`, `area(a)` | `Σ a_P b_Q ∂S_PQ`, `Σ a_P b_Q ∂D_PQ`, `Σ a_P ∂A_P` |
+| `k(&matrices, method, ε, a, b)` | `aᵀ ∂K b`, from the three by the product rule |
+| `r(&matrices, method, ε, a, b)` | `aᵀ ∂R b`; zero for C-PCM and COSMO |
+
+A pair on one sphere keeps its distance and is skipped. The switching
+function enters as `∂ ln F_P`: `∂A_P = A_P ∂ ln F_P`, and on S's diagonal
+`∂S_PP = −S_PP ∂ ln F_P`. SS(V)PE's `∂K` is IEF-PCM's with `a` and `b`
+exchanged and averaged, so each of its two triple products costs one.
+
+`tests/surface_gradient.rs`, eight contractions on each molecule at seeded
+random vectors, 2.7 s in debug:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) each contraction against the difference of `matrices`' output | 1e-7 | 2.0e-8 (K, IEF-PCM, water) |
+| translation | 1e-11 | 3.2e-14 |
+| the atoms and the points turned together | 1e-11 | 4.8e-14 |
+
+Three things the check had to settle:
+
+- **The vectors are `F_P` times a uniform number**, as a surface charge
+  is. S's diagonal is `1/F`, so with unscaled vectors one point at
+  F = 3e-8 is the whole of the contraction (5e11 on water) and its `1/x³`
+  has no usable difference: 5e-4 off even at the step below.
+- **The step is 1e-4 bohr, five-point.** The three-point difference at the
+  issue's 1e-3 is 4e-6 to 2e-4 off, because the switching function's third
+  derivative is about `60/R_sw³` and jumps at both ends, and its
+  displacements move one or two points in or out of the kept set.
+- **Turning the atoms alone is no symmetry.** The Lebedev directions are
+  fixed in the laboratory, so `Σ R_A × g_A` of a contraction is not zero
+  (it is of the gradient's own size at random vectors). Turned with their
+  points, the contractions turn with them.
+
+**What the drop threshold costs.** A point leaves the kept set where
+`w F = 1e-16`, F near 2e-15; its charge there is about `v F/ζ`, so its
+share of `G` is of order `v² F`, under 1e-14 hartree. The energy's step is
+below rounding, and the gradient's (`∂F ~ x²`, x near 6e-6) is under
+1e-9. No molecule here has a point within a factor 1e6 of the threshold.

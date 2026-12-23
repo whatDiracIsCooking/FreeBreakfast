@@ -69,17 +69,16 @@ impl Matrices {
     #[must_use]
     pub fn new(surface: &Surface) -> Matrices {
         let n = surface.len();
-        let diagonal = |p: usize| surface.zetas[p] * FRAC_2_PI.sqrt();
         let s = Mat::from_fn(n, n, |p, q| {
             if p == q {
-                return diagonal(p) / surface.switching[p];
+                return surface.self_interaction(p);
             }
             let pair = Pair::new(surface, p, q);
             erf(pair.x) / pair.r
         });
         let d = Mat::from_fn(n, n, |p, q| {
             if p == q {
-                return -diagonal(p) / (2.0 * surface.radii[p]);
+                return -surface.zetas[p] * FRAC_2_PI.sqrt() / (2.0 * surface.radii[p]);
             }
             let pair = Pair::new(surface, p, q);
             pair.field() * pair.along(surface.normals[q])
@@ -122,17 +121,17 @@ impl Matrices {
 }
 
 /// One off-diagonal pair of smeared charges.
-struct Pair {
+pub(crate) struct Pair {
     /// `r_P − r_Q`.
-    d: [f64; 3],
+    pub(crate) d: [f64; 3],
     /// `|r_P − r_Q|`.
-    r: f64,
+    pub(crate) r: f64,
     /// `ζ_PQ r`, `ζ_PQ = ζ_P ζ_Q / √(ζ_P² + ζ_Q²)`.
-    x: f64,
+    pub(crate) x: f64,
 }
 
 impl Pair {
-    fn new(surface: &Surface, p: usize, q: usize) -> Pair {
+    pub(crate) fn new(surface: &Surface, p: usize, q: usize) -> Pair {
         let (a, b) = (surface.points[p], surface.points[q]);
         let (zp, zq) = (surface.zetas[p], surface.zetas[q]);
         let r = distance(a, b);
@@ -146,13 +145,13 @@ impl Pair {
 
     /// `g(r) = −(dS/dr)/r = erf(ζr)/r³ − 2ζ exp(−ζ²r²)/(√π r²)`: `D` is
     /// `g (r_P − r_Q)·n_Q`, and `∂S/∂r_P` is `−g (r_P − r_Q)`.
-    fn field(&self) -> f64 {
+    pub(crate) fn field(&self) -> f64 {
         let gauss = FRAC_2_SQRT_PI * self.x * (-self.x * self.x).exp();
         (erf(self.x) - gauss) / (self.r * self.r * self.r)
     }
 
     /// `(r_P − r_Q)·n`.
-    fn along(&self, n: [f64; 3]) -> f64 {
+    pub(crate) fn along(&self, n: [f64; 3]) -> f64 {
         self.d[0] * n[0] + self.d[1] * n[1] + self.d[2] * n[2]
     }
 }
