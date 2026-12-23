@@ -939,8 +939,9 @@ beside the walk's. No tenant grows as `n_act⁴ n_det` (#3941).
 (`log_level = "debug"`, `--budget-only` too) gpu0's device and pinned
 scratch by group of tenants, each the bytes its layout grew by, so the
 groups sum to what the budget table declares; the Lagrangian's builders'
-arrays and their bars by name, and its one scratch by the four users it
-is the most of (`fb_mcscf::nevpt2::lagrangian::Spans::parts`).
+arrays and their bars by name, and its one scratch by the five users it
+is the most of (`fb_mcscf::nevpt2::lagrangian::Spans::parts`), the
+gate's Fock builds among them, as it is idle while the gate runs.
 
 ## The bars
 
