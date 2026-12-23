@@ -5,19 +5,23 @@
 //! ```text
 //! cargo run --release --locked --bin spawn -- [--dt 10] [--time 100]
 //!     [--mode vector] [--direction coupling] [--threads 2] [--out spawn-run]
-//!     [--every 10] [--resume]
+//!     [--every 10] [--resume] [--refine-levels 3] [--refine-energy 1]
+//!     [--refine-least 0]
 //! ```
 //!
 //! `--mode` is `vector` or `overlap`, `--direction` `coupling`,
 //! `gradient-difference` or `momentum` (`spawning::mode`,
-//! `spawning::direction`); a resumed run takes its checkpoint's.
+//! `spawning::direction`); a resumed run takes its checkpoint's. Any
+//! `--refine-*` flag refines each step (`fb_aims::refine`, #5426), the
+//! flags not given at `Refine::default()`'s values (`spawning::refine`).
 //!
 //! The run writes into `--out`: `populations.txt` (per point `t`, the norm
 //! and each state's population over it), `tbfs.txt` (per point and TBF) and
 //! a checkpoint every `--every` points; `--resume` continues the run there.
 //! At the end it prints the spawns and refusals, the norm against its bound,
 //! the populations, the evaluations made (`fb_aims::run::Counted`), the
-//! warm starts retried cold, and the wall time per step.
+//! warm starts retried cold, the substeps refused by trigger, and the wall
+//! time per step.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,6 +30,7 @@ use std::time::Instant;
 use fb_aims::basis::Coupling;
 use fb_aims::gaussian::Gaussian;
 use fb_aims::initial::Widths;
+use fb_aims::refine::Refine;
 use fb_aims::run::{self, Counted, Ended, Files};
 use fb_aims::spawn::Direction;
 use fb_aims_pyscf::electronic::SaCasscf;
@@ -42,11 +47,12 @@ struct Args {
     out: PathBuf,
     every: usize,
     resume: bool,
+    refine: Option<Refine>,
 }
 
 const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap] \
     [--direction coupling|gradient-difference|momentum] [--threads N] [--out DIR] [--every N] \
-    [--resume]";
+    [--resume] [--refine-levels N] [--refine-energy F] [--refine-least K]";
 
 fn parse() -> Result<Args, String> {
     let mut args = Args {
@@ -58,6 +64,7 @@ fn parse() -> Result<Args, String> {
         out: PathBuf::from("spawn-run"),
         every: 10,
         resume: false,
+        refine: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -77,6 +84,15 @@ fn parse() -> Result<Args, String> {
             "--threads" => args.threads = value.parse().map_err(|e| bad(&e))?,
             "--out" => args.out = PathBuf::from(value),
             "--every" => args.every = value.parse().map_err(|e| bad(&e))?,
+            "--refine-levels" => {
+                args.refine.get_or_insert_default().levels = value.parse().map_err(|e| bad(&e))?;
+            }
+            "--refine-energy" => {
+                args.refine.get_or_insert_default().energy = value.parse().map_err(|e| bad(&e))?;
+            }
+            "--refine-least" => {
+                args.refine.get_or_insert_default().least = value.parse().map_err(|e| bad(&e))?;
+            }
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -85,6 +101,9 @@ fn parse() -> Result<Args, String> {
         || !(args.time.is_finite() && args.time >= 0.0)
     {
         return Err("threads and dt must be positive, time not negative".to_owned());
+    }
+    if let Some(r) = args.refine {
+        spawning::refine(r).map_err(|e| format!("--refine-{e}"))?;
     }
     Ok(args)
 }
@@ -111,7 +130,10 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let pyscf = Pyscf::new()?;
     let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols)?);
     let widths = Widths::default().per_coordinate(&problem.symbols)?;
-    let settings = spawning::settings(args.dt, args.time, args.mode, args.direction);
+    let settings = run::Settings {
+        refine: args.refine,
+        ..spawning::settings(args.dt, args.time, args.mode, args.direction)
+    };
     let backend = SaCasscf::new(
         pyscf,
         problem,
@@ -129,7 +151,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
          pyramidalisation {}°, at {} and {} °/a.u.), mode {:?}, direction {:?}, dt {} a.u. to \
-         t = {}, {} PySCF threads, into {}",
+         t = {}, refinement {:?}, {} PySCF threads, into {}",
         spawning::TWIST,
         spawning::PYRAMIDALISATION,
         spawning::TWIST_RATE,
@@ -138,6 +160,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         args.direction,
         args.dt,
         args.time,
+        args.refine,
         args.threads,
         args.out.display()
     );
@@ -201,6 +224,11 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         counted.count.total,
         counted.count.coupling,
         counted.inner.retries()
+    );
+    let r = outcome.rejections;
+    println!(
+        "substeps refused: {} not converged, {} by an overlap, {} by the energy",
+        r.not_converged, r.overlap, r.energy
     );
     println!("wall: {wall:.1} s, {:.2} s per step", wall / steps);
     Ok(())

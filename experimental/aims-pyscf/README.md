@@ -32,6 +32,7 @@ backend", below).
 | `spawning` | `fb_aims::run` over `SaCasscf`: `settings` (in a mode, along a direction, `mode` and `direction` reading them by name), `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
 | `ethylene::pyramidalised` | The twisted and pyramidalised geometry the start is beside |
 | `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene") |
+| `spawning::refine` | A step refinement checked, for `[dynamics.refine]` and `spawn --refine-*` ("Step refinement") |
 | `config` | The `aims` binary's TOML file, `Config` (`parse`, `load`, `start`: sample `index` from the Hessian file), and `run`, one sample over `SaCasscf`, started or resumed ("The `aims` binary") |
 | `ensemble` | `average`: an ensemble's populations per point, mean and standard error ("The `aims` binary") |
 | `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`; the ethylene config and its S0 Hessian ("The `aims` binary") |
@@ -684,6 +685,7 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 |---|---|
 | `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
 | `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
+| `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it) |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 
@@ -703,7 +705,9 @@ and restart" in its README), `SaCasscf`'s `Persist` the backend's part.
 - **`aims run`**: `--threads` is PySCF's (2 by default), `--stop P` stops
   at point `P` after its checkpoint, `--resume` continues from it. At the
   readout it writes `outcome.txt` (the final populations, norm, drift and
-  its bound, TBFs, spawns, refusals, evaluations, cold retries, wall time).
+  its bound, TBFs, spawns, refusals, evaluations, cold retries, the
+  substeps refused by trigger, `rejected_not_converged`,
+  `rejected_overlap` and `rejected_energy`, wall time).
 - **`aims ensemble`**: samples `I .. I + N`, each an `aims run` process,
   `K` at a time with `C / K` PySCF threads and `OMP_NUM_THREADS` each (`C`
   the machine's cores by default), each one's output in its directory's
