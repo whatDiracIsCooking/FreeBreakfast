@@ -8,14 +8,17 @@ several amplitudes a block has every order of its classes, which are named
 once, in the class order. A block with no term is kept, empty.
 
 `raw_residual` sums the blocks into `operators.py`'s dict of classes. Run
-as a script it writes `data/residual_<n>`, one file an order, and prints
-the census.
+as a script it writes the lists, `data/residual_<n>` for orders 0 and 1 and
+`data/residual2_<projection>` for order 2, and `results/census/`: per
+projection class and order the count, the highest RDM rank and the highest
+power of core, active and virtual in a term's naive cost.
 """
 
 from __future__ import annotations
 
 import functools
 import itertools
+import json
 import math
 import pathlib
 import sys
@@ -30,7 +33,15 @@ import wick  # noqa: E402
 
 from terms import lists  # noqa: E402
 
-ORDERS = (0, 1)
+ORDERS = (0, 1, 2)
+CENSUS = pathlib.Path(__file__).resolve().parents[1] / "results" / "census"
+
+
+def files(order: int) -> dict:
+    """An order's list files: name -> the projections in it."""
+    if order < 2:
+        return {f"residual_{order}": lists.OPERATORS}
+    return {f"residual{order}_{lists.key(*bra)}": (bra,) for bra in lists.OPERATORS}
 
 
 @functools.cache
@@ -64,7 +75,7 @@ def load(order: int) -> dict:
     """The committed blocks of one order."""
     if order not in ORDERS:
         raise ValueError(f"order {order}: the lists have {ORDERS}")
-    return lists.read(f"residual_{order}")
+    return {k: v for name in files(order) for k, v in lists.read(name).items()}
 
 
 @functools.cache
@@ -108,15 +119,38 @@ def by_projection(blocks: dict) -> dict:
     return out
 
 
+def census() -> dict:
+    """The committed lists' census: order -> projection class ("all" too)
+    -> `lists.census`, `Sir`'s two operators together."""
+    out = {}
+    for n in ORDERS:
+        joined: dict = {}
+        for name, terms in by_projection(load(n)).items():
+            joined.setdefault(name.rstrip("01"), []).extend(terms)
+        joined["all"] = [t for terms in joined.values() for t in terms]
+        out[str(n)] = {cls: lists.census(terms) for cls, terms in joined.items()}
+    return out
+
+
 def main() -> None:
     for n in ORDERS:
         start = time.perf_counter()
-        blocks = generate(n)
+        made = {name: generate(n, bras) for name, bras in files(n).items()}
         print(f"order {n}: {time.perf_counter() - start:.2f} s")
-        print(lists.write(f"residual_{n}", blocks))
-        lists.print_census({k: v for k, v in blocks.items() if v})
-        if n:
-            lists.print_census(by_projection(blocks))
+        for name, blocks in made.items():
+            print(lists.write(name, blocks).name)
+        lists.print_census(
+            by_projection({k: v for x in made.values() for k, v in x.items()})
+        )
+    load.cache_clear()
+    CENSUS.mkdir(parents=True, exist_ok=True)
+    rows = (
+        f'"{n}":{{\n'
+        + ",\n".join(f'"{cls}":{json.dumps(row)}' for cls, row in table.items())
+        + "}"
+        for n, table in census().items()
+    )
+    (CENSUS / "residual.json").write_text("{" + ",\n".join(rows) + "}\n")
 
 
 if __name__ == "__main__":
