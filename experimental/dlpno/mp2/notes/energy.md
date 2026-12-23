@@ -31,6 +31,25 @@ that order, the adapters between their surfaces and the sums.
    element).
 9. `E = E_iterated + ΔE_PNO + ΔE_DIP` (`Energy::correlation`).
 
+## The stages (#5732)
+
+Each step is a public function that returns its state, and `dlpno_mp2` is
+their composition: the same operations in the same order, so the same bits.
+CCSD (`../../ccsd`) calls them itself, steps 4 to 6 twice.
+
+| Function | Steps | Returns |
+|---|---|---|
+| `orbitals(molecule)` | 1, 2, and step 5's metric | `Orbitals`: the golden, both bases, the LMOs with `F_ij`, the PAOs with `S̃` and `F̃`, both DOI matrices, the packed metric. No threshold enters |
+| `pairs(orbitals, thresholds)` | 3 | `prescreen::PairList`: `L(i→j)`, `ΔE_DIP` |
+| `domains(orbitals, pair_list, thresholds)` | 4 | `Domains`, at any symmetric pair list holding the diagonal |
+| `half_transform(orbitals, domains)` | 5 | `transform::Transformed`: the `(i μ̃\|K)` slabs |
+| `pair_states(orbitals, domains, transformed, thresholds)` | 6 | one `PairState` per pair: its domain, `K^ij` in the quasi-canonical PAOs, the PNOs with `ΔE_PNO`, `Q` |
+| `equations(orbitals, domains, states, thresholds)` | 7 | `residual::Equations` |
+| `assemble(...)` | 9 | `Energy`, its timings zero |
+
+`PairState` keeps no amplitudes: they are `pno::amplitudes` of the
+exchange block and the energies beside it, in the PAOs or the PNOs.
+
 ## Decisions
 
 - **Adapted at the call, no surface changed.** `localize` returns
