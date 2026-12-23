@@ -19,7 +19,7 @@ overlap                       512 B            -            -
 scf                        1.06 KiB            -     1.06 KiB
 outputs (sum)            570.32 KiB   256.22 KiB   367.26 KiB
 scratch (packed)           4.01 MiB   782.00 KiB            -
-  plain sum                8.66 MiB     2.76 MiB            -
+  plain sum                8.66 MiB     2.75 MiB            -
   lower bound              4.01 MiB   782.00 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 25.88 KiB            -            -
@@ -35,14 +35,14 @@ scratch device 0: packed 4.01 MiB, plain sum 8.66 MiB, lower bound 4.01 MiB (nev
   eri                    105.75 KiB at offset 0 B
   hessian                  4.00 KiB at offset 0 B
   metric                  33.50 KiB at offset 0 B
-  nevpt2_eigenvector_response   501.25 KiB at offset 0 B
+  nevpt2_eigenvector_response   504.50 KiB at offset 0 B
   nevpt2_hessian_response     4.01 MiB at offset 0 B
   nevpt2_hessian_skeleton     1.11 MiB at offset 0 B
   nevpt2_response        209.75 KiB at offset 0 B
   orthogonalizer           1.25 KiB at offset 33.50 KiB
   overlap                     512 B at offset 106.25 KiB
   scf                     12.75 KiB at offset 0 B
-scratch pinned 0: packed 782.00 KiB, plain sum 2.76 MiB, lower bound 782.00 KiB (nevpt2_hessian_response)
+scratch pinned 0: packed 782.00 KiB, plain sum 2.75 MiB, lower bound 782.00 KiB (nevpt2_hessian_response)
   casscf                  24.50 KiB at offset 0 B
   casscf_hessian_response   384.00 KiB at offset 0 B
   core_hamiltonian            768 B at offset 33.50 KiB
@@ -51,7 +51,7 @@ scratch pinned 0: packed 782.00 KiB, plain sum 2.76 MiB, lower bound 782.00 KiB 
   guess                       512 B at offset 34.25 KiB
   hessian                  3.25 KiB at offset 0 B
   metric                  33.50 KiB at offset 0 B
-  nevpt2_eigenvector_response   415.00 KiB at offset 0 B
+  nevpt2_eigenvector_response   408.00 KiB at offset 0 B
   nevpt2_hessian_response   782.00 KiB at offset 0 B
   nevpt2_hessian_skeleton   377.00 KiB at offset 0 B
   nevpt2_response        136.50 KiB at offset 0 B
