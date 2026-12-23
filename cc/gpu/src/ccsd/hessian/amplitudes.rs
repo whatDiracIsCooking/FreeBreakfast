@@ -1,10 +1,10 @@
 //! The first-order amplitudes' solve, `A t^x = −ξ^x` for a batch of
 //! columns (`docs/ccsd_hessian.md`, "The first-order quantities", "What it
 //! holds"): A is EOM's right sigma ([`Sigma`], `docs/eom_ccsd.md`, "The
-//! right sigma") at the converged amplitudes, started once for the batch,
-//! and each column in turn is the amplitudes' Jacobi step with Ω replaced
-//! by `A t^x + ξ^x`, with `fb-recipes`' DIIS ring on gpu0 over `[t2^x,
-//! t1^x]` ([`solve`]).
+//! right sigma") at the converged amplitudes, started once by the caller
+//! for every batch, and each column in turn is the amplitudes' Jacobi step
+//! with Ω replaced by `A t^x + ξ^x`, with `fb-recipes`' DIIS ring on gpu0
+//! over `[t2^x, t1^x]` ([`solve`]).
 //!
 //! **A column's turn**, on gpu0 but the sigma: the residual `r = A t^x +
 //! ξ^x`, at the first turn `t^x = 0` and `r = ξ^x`, with no sigma, so the
@@ -35,7 +35,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use crate::ccsd::iteration::{Cut, home};
 use crate::ccsd::residual::ResidualPhase;
-use crate::eom::solve::{Context, Gpu0, OnGpu, Phases, Sigma, Tenants, Work, tenants};
+use crate::eom::solve::{Context, Phases, Sigma, Tenants, tenants};
 
 /// gpu0, where the columns are solved.
 const GPU0: usize = 0;
@@ -208,63 +208,60 @@ pub struct Solver<'l> {
     space: usize,
 }
 
-/// The solve at `ctx`, the converged amplitudes': the sigma's start, then
-/// each column of `xi`, `[ξ2, ξ1]` in the amplitudes' `[t2, t1]` layout,
-/// ξ2 with the pair symmetry, solved in turn into the same column of `t`.
-/// `held` holds every GPU, `rings` their ring streams and `gpus` their
-/// sigma's tenants, gpu0 first, with gpu0's own `zero` and this solve's
-/// `solver`, all of one [`layout`] at `ctx`'s cut and phases; `work` the
-/// sigma's host buffers.
+/// The solve at `ctx`, the converged amplitudes': each column of `xi`,
+/// `[ξ2, ξ1]` in the amplitudes' `[t2, t1]` layout, ξ2 with the pair
+/// symmetry, solved in turn into the same column of `t`, by `sigma`,
+/// started at `ctx` ([`Sigma::start`]), and `solver`, of one [`layout`]
+/// at `ctx`'s cut and phases. `held` holds every GPU and `rings` their
+/// ring streams, gpu0 first. One start serves every call, and the
+/// columns' [`Sigma::xi`] between them.
 ///
 /// # Errors
 /// A phase's, a copy's or a DIIS step's failure; `MaxIterationsExceeded`
 /// for a column past `options.max_iterations`, naming the column and its
 /// last update's largest element.
 #[debug_requires(!rings.is_empty(), "the solve runs on a device")]
-#[debug_requires(eq!(gpus.len(), rings.len()), "a GPU's tenants a GPU")]
 #[debug_requires(
     eq!(xi.len(), t.len()) && eq!(xi.len() % ctx.cut.column(), 0),
     "ξ and t are whole columns of o² v² + o v, as many of each"
 )]
 #[allow(
     clippy::too_many_lines,
-    reason = "the start and a column's turn, in order"
+    reason = "the orbital energies' upload and a column's turn, in order"
 )]
 pub fn solve(
     ctx: &Context<'_>,
     held: &mut Held<'_>,
     rings: &[&ForkStream],
-    (gpus, zero, solver): (Vec<OnGpu<'_>>, Gpu0<'_>, Solver<'_>),
-    work: &mut Work,
+    (sigma, solver): (&mut Sigma<'_, '_>, &mut Solver<'_>),
     (xi, t): (&[f64], &mut [f64]),
     options: &Options,
 ) -> Result<Converged> {
     let cut = ctx.cut;
     let (f, o, v, l2, column) = (cut.f, cut.o, cut.v, cut.l2(), cut.column());
     let Solver {
-        t: mut t_x,
-        xi: mut xi_x,
-        mut r,
-        mut star,
-        mut eps,
-        mut ring,
-        mut staging,
-        mut step,
-        mut flag,
+        t: t_x,
+        xi: xi_x,
+        r,
+        star,
+        eps,
+        ring,
+        staging,
+        step,
+        flag,
         space,
     } = solver;
+    let space = *space;
     let stage = scope!("start");
-    let mut sigma = Sigma::new(ctx, (gpus, zero), work);
-    sigma.start(held, rings)?;
     // The Jacobi update reads the orbital counts alone; any grant's cut
     // serves.
     let jacobi = ResidualPhase::new(cut.q, o, v, usize::MAX)?;
     {
         let gpu = held.gpu(GPU0);
-        let mut h = home(&mut staging)?;
+        let mut h = home(staging)?;
         h[..o + v].copy_from_slice(&ctx.eps[f..f + o + v]);
-        let up = gpu.stream().upload(&mut eps, h)?;
-        staging = Some(turn_read!(up)?);
+        let up = gpu.stream().upload(&mut *eps, h)?;
+        *staging = Some(turn_read!(up)?);
         stage.end([gpu.stream()])?;
     }
     let whole = Block::whole(&[column]);
@@ -280,11 +277,11 @@ pub fn solve(
         let stage = scope!("column");
         {
             let gpu = held.gpu(GPU0);
-            let mut h = home(&mut staging)?;
+            let mut h = home(staging)?;
             h.copy_from_slice(xi);
-            let up = gpu.stream().upload(&mut xi_x, h)?;
-            gpu.stream().zero(&mut t_x)?;
-            staging = Some(turn_read!(up)?);
+            let up = gpu.stream().upload(&mut *xi_x, h)?;
+            gpu.stream().zero(&mut *t_x)?;
+            *staging = Some(turn_read!(up)?);
         }
         let mut diis = Diis::new(space);
         let mut last = f64::NAN;
@@ -292,36 +289,36 @@ pub fn solve(
         for iteration in 1..=options.max_iterations {
             // r = A t^x + ξ^x; at t^x = 0, ξ^x.
             if iteration > 1 {
-                sigma.apply(held, rings, &t_x, &mut r)?;
+                sigma.apply(held, rings, &*t_x, &mut *r)?;
             }
             let gpu = held.gpu(GPU0);
             let _update = scope!("update");
             if iteration > 1 {
-                permute(gpu, 1.0, (&xi_x, &whole), 1.0, (&mut r, &whole))?;
+                permute(gpu, 1.0, (&*xi_x, &whole), 1.0, (&mut *r, &whole))?;
             } else {
-                gpu.stream().copy_device(&mut r, &xi_x)?;
+                gpu.stream().copy_device(&mut *r, &*xi_x)?;
             }
             {
-                let (mut t2, mut t1) = split_at_mut(&mut t_x, l2);
-                let (e_occ, e_vir) = (part(&eps, 0, o), part(&eps, o, v));
-                jacobi.update(gpu, &e_occ, &e_vir, &mut r, &mut t1, &mut t2)?;
+                let (mut t2, mut t1) = split_at_mut(&mut *t_x, l2);
+                let (e_occ, e_vir) = (part(&*eps, 0, o), part(&*eps, o, v));
+                jacobi.update(gpu, &e_occ, &e_vir, &mut *r, &mut t1, &mut t2)?;
             }
             // The update, before the ring reads it.
-            let down = gpu.stream().download(home(&mut step)?, &r)?;
+            let down = gpu.stream().download(home(step)?, &*r)?;
             let turn = diis.advance();
             // The ring has no energy half, so the energy it is handed is
             // not read.
-            let unread = part(&eps, 0, 1);
+            let unread = part(&*eps, 0, 1);
             ring.extrapolate(
                 gpu,
                 column,
                 turn,
-                (&t_x, &r),
-                (Spins::Closed(&t_x), &unread),
-                &mut star,
+                (&*t_x, &*r),
+                (Spins::Closed(&*t_x), &unread),
+                &mut *star,
             )?;
-            gpu.stream().copy_device(&mut t_x, &star)?;
-            let singular = gpu.stream().download(home(&mut flag)?, &ring.singular)?;
+            gpu.stream().copy_device(&mut *t_x, &*star)?;
+            let singular = gpu.stream().download(home(flag)?, &ring.singular)?;
             let (h_step, h_flag) = turn_read!(down.join(singular)?)?;
             // The update's largest element's magnitude and its 2-norm.
             let largest = h_step.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
@@ -336,7 +333,7 @@ pub fn solve(
                 );
                 diis.reset(1.0 / norm);
             }
-            (step, flag) = (Some(h_step), Some(h_flag));
+            (*step, *flag) = (Some(h_step), Some(h_flag));
             last = largest;
             log::debug!(
                 "step 'ccsd_hessian_amplitudes': column {k}, iteration {iteration}: max |dt| = \
@@ -356,10 +353,10 @@ pub fn solve(
             )));
         };
         let gpu = held.gpu(GPU0);
-        let down = gpu.stream().download(home(&mut staging)?, &t_x)?;
+        let down = gpu.stream().download(home(staging)?, &*t_x)?;
         let h = turn_read!(down)?;
         t.copy_from_slice(&h[..column]);
-        staging = Some(h);
+        *staging = Some(h);
         stage.end([gpu.stream()])?;
         found.iterations = found.iterations.max(iterations);
         found.update = found.update.max(last);

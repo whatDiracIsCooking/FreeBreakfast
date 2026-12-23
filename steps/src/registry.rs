@@ -406,6 +406,7 @@ steps! {
     gradient::sum::Gradient<Ccsd>,
     one_electron_hessian::OneElectronHessian<Ccsd>,
     hessian::df::DfHessian<Ccsd>,
+    ccsd::hessian::amplitudes::CcsdHessianAmplitudesStep,
     eom::EomStep,
     eom::left::EomLeftStep,
     eom::transition::EomTransitionStep,
@@ -625,7 +626,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 76, "the steps");
+        assert_eq!(steps, 77, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -692,7 +693,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 76, "the step tables the registry parses");
+        assert_eq!(parsed, 77, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -831,9 +832,9 @@ mod tests {
                 planned_rows.push(std::ptr::from_ref(found));
             }
         }
-        // CCSD's explicit Hessian steps wait for its sum: no config plans
-        // them while `[ccsd]` with `[hessian]` is refused, its `hessian`
-        // row absent; once that row lands, they are held like the rest.
+        // CCSD's Hessian steps wait for its sum: no config plans them
+        // while `[ccsd]` with `[hessian]` is refused, its `hessian` row
+        // absent; once that row lands, they are held like the rest.
         let ccsd = Some(<Ccsd as Method>::ENERGY);
         let waits = |r: &super::Row| {
             r.method == ccsd
@@ -841,6 +842,10 @@ mod tests {
                     .iter()
                     .any(|s| s.name == "hessian" && s.method == ccsd)
                 && ["one_electron_hessian", "df_hessian"].contains(&r.name)
+                || r.name == "ccsd_hessian_amplitudes"
+                    && !STEPS
+                        .iter()
+                        .any(|s| s.name == "hessian" && s.method == ccsd)
         };
         for r in STEPS.iter().filter(|r| !waits(r)) {
             let held = planned_rows.contains(&std::ptr::from_ref(r));

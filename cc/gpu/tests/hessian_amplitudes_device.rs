@@ -176,14 +176,16 @@ impl Step<Run> for Solve {
         let n = streams.gpus().len();
         let gpus = (0..n).map(|k| tenants(&c, &p).carve(scratch, k)).collect();
         let zero = tenants(&c, &p).carve_gpu0(scratch);
-        let solver = amplitudes::layout(&c, &p, SPACE).carve(scratch);
+        let mut solver = amplitudes::layout(&c, &p, SPACE).carve(scratch);
         let rings = rings(streams)?;
+        let ctx = case.context(p);
+        let mut sigma = Sigma::new(&ctx, (gpus, zero), &mut out.work);
+        sigma.start(held, &rings)?;
         let ended = amplitudes::solve(
-            &case.context(p),
+            &ctx,
             held,
             &rings,
-            (gpus, zero, solver),
-            &mut out.work,
+            (&mut sigma, &mut solver),
             (&case.xi, &mut out.columns),
             &case.options,
         );
