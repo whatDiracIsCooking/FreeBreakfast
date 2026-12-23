@@ -638,7 +638,13 @@ impl Step<Run> for AveragedS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<K3> {
         let n_atom = s.n_atom();
-        let spans = K3Spans::averaged((&s.dims, n_atom), s.orbitals, &s.sets, n_atom)?;
+        let spans = K3Spans::averaged(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, n_atom),
+            s.orbitals,
+            &s.sets,
+            n_atom,
+        )?;
         let (device, pinned) = spans.bytes();
         budget.scratch(0, Kind::Device, kappa_span(device, s.orbitals.0).0);
         budget.scratch(0, Kind::Pinned, pinned);

@@ -333,8 +333,14 @@ impl Step<Run> for ProbeS {
         let atoms = s.molecule.natoms() as usize;
         let orbitals = (m, nc, a);
         let sets = (&s.alpha, &s.beta);
-        let spans =
-            df_cubic::K2Spans::averaged((&s.dims, atoms), orbitals, sets, (&s.weights, s.root), 1)?;
+        let spans = df_cubic::K2Spans::averaged(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, atoms),
+            orbitals,
+            sets,
+            (&s.weights, s.root),
+            1,
+        )?;
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(spans.bytes().0);
         let _: Span<u8> = pinned.span(spans.bytes().1);

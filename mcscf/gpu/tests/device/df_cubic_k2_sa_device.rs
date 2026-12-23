@@ -332,7 +332,14 @@ impl Step<Run> for ProbeS {
         let orbitals = (m, nc, a);
         let sets = (&s.alpha, &s.beta);
         let spans = if s.averaged {
-            df_cubic::K2Spans::averaged((&s.dims, atoms), orbitals, sets, (&s.weights, s.root), 1)?
+            df_cubic::K2Spans::averaged(
+                (&mut Layout::new(), &mut Layout::new()),
+                (&s.dims, atoms),
+                orbitals,
+                sets,
+                (&s.weights, s.root),
+                1,
+            )?
         } else {
             df_cubic::K2Spans::new((&s.dims, atoms), orbitals, sets, 1)?
         };

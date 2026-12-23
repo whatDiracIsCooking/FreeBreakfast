@@ -422,8 +422,14 @@ impl Step<Run> for FormS {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Form> {
         let (m, _, a) = s.orbitals;
         let n_atom = s.n_atom();
-        let spans =
-            K3AverageSpans::new((&s.dims, n_atom), s.orbitals, &s.sets, &s.weights, n_atom)?;
+        let spans = K3AverageSpans::new(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, n_atom),
+            s.orbitals,
+            &s.sets,
+            &s.weights,
+            n_atom,
+        )?;
         let (alpha, beta) = &s.sets;
         let mut device = Layout::new();
         let _: Span<u8> = device.span(spans.bytes().0);
@@ -922,7 +928,13 @@ impl Step<Run> for K3S {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<K3> {
         let (n_atom, m) = (s.n_atom(), s.orbitals.0);
-        let spans = K3Spans::averaged((&s.dims, n_atom), s.orbitals, &s.sets, n_atom)?;
+        let spans = K3Spans::averaged(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, n_atom),
+            s.orbitals,
+            &s.sets,
+            n_atom,
+        )?;
         let (device, pinned) = spans.bytes();
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);

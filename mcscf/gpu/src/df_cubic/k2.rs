@@ -133,8 +133,8 @@ struct Shape {
     most: usize,
 }
 
-/// [`k2`]'s scratch on gpu0, the first tenants of the step's lease: the
-/// rotated explicit pass's ([`hessian_explicit::Spans::with_rotation`],
+/// [`k2`]'s scratch on gpu0, the first tenants of the step's lease
+/// ([`Self::averaged`]'s past a caller's): the rotated explicit pass's ([`hessian_explicit::Spans::with_rotation`],
 /// first, where its manager's records go), the walk's with its rotation
 /// ([`derivative::Spans`], runs of `most` atoms), the connection's with
 /// its rotation ([`exy::Spans`]), [`cubic::k2::Spans`] and z_c's
@@ -268,11 +268,20 @@ impl K2Spans {
         sets: (&StringSet, &StringSet),
         most: usize,
     ) -> Result<K2Spans> {
-        K2Spans::lay((dims, n_atom), orbitals, sets, (&ROOT, 0, false), most)
+        K2Spans::lay(
+            (&mut Layout::new(), &mut Layout::new()),
+            (dims, n_atom),
+            orbitals,
+            sets,
+            (&ROOT, 0, false),
+            most,
+        )
     }
 
     /// [`Self::new`]'s layout at root `root` of a state average at
-    /// `weights` over the roots of `sets`, with the average's tenants.
+    /// `weights` over the roots of `sets`, with the average's tenants, the
+    /// next tenants of `device` and `pinned` on gpu0: the manager's passes
+    /// start past what those hold, on every GPU.
     ///
     /// # Errors
     /// As [`Self::new`]'s.
@@ -282,17 +291,27 @@ impl K2Spans {
     )]
     #[debug_requires(lt!(root, weights.len()), "the root is one of the average's")]
     pub fn averaged(
+        layouts: (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         orbitals: (usize, usize, usize),
         sets: (&StringSet, &StringSet),
         (weights, root): (&[f64], usize),
         most: usize,
     ) -> Result<K2Spans> {
-        K2Spans::lay((dims, n_atom), orbitals, sets, (weights, root, true), most)
+        K2Spans::lay(
+            layouts,
+            (dims, n_atom),
+            orbitals,
+            sets,
+            (weights, root, true),
+            most,
+        )
     }
 
-    /// The two constructors' layout, the average's tenants when `averaged`.
+    /// The two constructors' layout past `device` and `pinned`, the
+    /// average's tenants when `averaged`.
     fn lay(
+        (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         (n_mo, n_core, n_act): (usize, usize, usize),
         sets: (&StringSet, &StringSet),
@@ -311,44 +330,46 @@ impl K2Spans {
         )]
         let mut one_hot = vec![0.0; roots];
         one_hot[root] = 1.0;
-        let explicit = hessian_explicit::Spans::new(dims, n_atom, orbitals, most).with_rotation();
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(explicit.gpu0().0);
-        let _: Span<u8> = pinned.span(explicit.gpu0().1);
+        let start = (device.bytes(), pinned.bytes());
+        let explicit =
+            hessian_explicit::Spans::past(start, dims, n_atom, orbitals, most).with_rotation();
+        let _: Span<u8> = device.span(explicit.gpu0().0 - start.0);
+        let _: Span<u8> = pinned.span(explicit.gpu0().1 - start.1);
         let sizing = SigmaSpans::new(&mut Layout::new(), sets.0, sets.1)?;
         let walk = derivative::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             &sizing,
             orbitals,
             (roots, most),
         )
-        .with_rotation((&mut device, &mut pinned));
-        let connection = exy::Spans::new((&mut device, &mut pinned), dims, n_atom, orbitals, most)
-            .with_rotation(&mut device);
-        let group = cubic::k2::Spans::new((&mut device, &mut pinned), dims, n_atom, orbitals);
+        .with_rotation((&mut *device, &mut *pinned));
+        let connection =
+            exy::Spans::new((&mut *device, &mut *pinned), dims, n_atom, orbitals, most)
+                .with_rotation(&mut *device);
+        let group = cubic::k2::Spans::new((&mut *device, &mut *pinned), dims, n_atom, orbitals);
         let terms = sa_terms::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             orbitals,
             (dim, &one_hot),
             (most, 0),
         )?
-        .with_z((&mut device, &mut pinned), n_atom);
+        .with_z((&mut *device, &mut *pinned), n_atom);
         let lr = dim * roots;
         let ga = a * a + a.pow(4);
         let average = if averaged {
             let halves = weights.iter().chain(weights).map(|w| 0.5 * w).collect();
             Some(AverageSpans {
                 terms: sa_terms::Spans::new(
-                    (&mut device, &mut pinned),
+                    (&mut *device, &mut *pinned),
                     dims,
                     orbitals,
                     (dim, weights),
                     (most, 0),
                 )?
-                .with_z((&mut device, &mut pinned), n_atom)
-                .with_orbitals((&mut device, &mut pinned), dims, 2 * roots),
+                .with_z((&mut *device, &mut *pinned), n_atom)
+                .with_orbitals((&mut *device, &mut *pinned), dims, 2 * roots),
                 kappa: device.span(m * m),
                 h_gamma: pinned.span(a * a),
                 h_gamma2: pinned.span(a.pow(4)),
