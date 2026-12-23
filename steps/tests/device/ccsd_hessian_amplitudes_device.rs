@@ -1,11 +1,13 @@
 //! `ccsd_hessian_amplitudes` on a card (tier 4, `docs/ccsd_hessian.md`,
 //! "The first-order quantities", "The Hessian", "The bars"): the
 //! first-order blocks, ξ^x and the solve of every coordinate, against the
-//! references' dense t^x (`data/ccsd_hessian_reference.py`,
-//! `ccsd_hessian_<case>_first_order_amplitudes.npy`), and the amplitudes'
-//! part `Kᵃ + Kᵃᵀ + Q` and its quadratic term Q against the dense script's
-//! (`data/ccsd_hessian_dense.py`, `data/ccsd_hessian_terms.json`,
-//! `amplitudes` and `quadratic`, the part their sum).
+//! references' dense t^x and t^F (`data/ccsd_hessian_reference.py`,
+//! `ccsd_hessian_<case>_{first_order,field}_amplitudes.npy`), the
+//! amplitudes' part `Kᵃ + Kᵃᵀ + Q` and its quadratic term Q against the
+//! dense script's (`data/ccsd_hessian_dense.py`,
+//! `data/ccsd_hessian_terms.json`, `amplitudes` and `quadratic`, the part
+//! their sum), and the field's block against the references' dense one
+//! (`data/ccsd_hessian.json`, `dipole_amplitudes`, Q's share in it).
 //!
 //! The chain is planned by hand to the step, `[ccsd]` with `[hessian]`
 //! planning no sum yet. It runs from the geometry, the dense script's
@@ -17,7 +19,7 @@
 //!
 //! **The bars, by analysis, one run.**
 //!
-//! - **t^x against the references', 1e-7 in the largest element**, every
+//! - **t^x and t^F against the references', 1e-7 in the largest element**, every
 //!   electron and oxygen's 1s frozen: the references' own bar against the
 //!   amplitudes' central difference; the solve's update of 1e-9 over a
 //!   denominator of order 0.1 Eh, and the CPHF's 1e-10 and the
@@ -34,6 +36,12 @@
 //!   and the Z-vector's updates of 1e-10 over gaps of order one move an
 //!   element of order one by about that, under the bar's 3e-10; the
 //!   CPHF's 1e-10 by 3.1e-3 of it. The orbitals' signs do not enter.
+//! - **The field's block against the references', 1e-9 of its largest
+//!   element plus 3.5e-3 × t^x's residual**: the part's bar, at the
+//!   dense dipole derivative's measured coefficient of a t^x and t^F
+//!   residual of norm τ (`docs/ccsd_hessian.md`, "What the equations
+//!   were checked against"); the CPHF's 1e-10 moves it by 1.2e-2 of
+//!   that, under the bar.
 //! - **Q's asymmetry, 1e-10 of its largest element**, check (c) at the
 //!   dense script's point: L_tt is symmetric at any t and λ, so `Q_xy`
 //!   and `Q_yx` are the same sums in other orders, rounding.
@@ -47,7 +55,7 @@
 //!   order in each, and the sigma's and the densities' phases are cut
 //!   narrower.
 //! - **A load of the step's files against the run that wrote them, 0**:
-//!   the part, Q and the stacks are the bytes it wrote, read back with no
+//!   the part, Q, the field's block and the stacks are the bytes it wrote, read back with no
 //!   arithmetic between.
 //!
 //! NaN-filled, under the allocation record every test binary of the steps
@@ -83,6 +91,10 @@ const QUADRATIC_BAR: f64 = 1e-8;
 /// The part's move an element per unit norm of t^x's residual on every
 /// coordinate (`docs/ccsd_hessian.md`, "The bars").
 const RESIDUAL_COEFFICIENT: f64 = 3.9e-3;
+/// The dense dipole derivative's move an element per unit norm of t^x's
+/// and t^F's residual (`docs/ccsd_hessian.md`, "What the equations were
+/// checked against").
+const FIELD_RESIDUAL_COEFFICIENT: f64 = 3.5e-3;
 
 /// The dense script's skew water from its geometry at `frozen` orbitals
 /// frozen, its SCF, CCSD, Λ and Z-vector at the fixtures' tolerances, with
@@ -183,8 +195,8 @@ fn residual(plan: &Plan<MainBus>, frozen: usize, (o, v): (usize, usize)) -> f64 
     ((o * o * v * v + o * v) as f64).sqrt() * 1e-9 * denominator
 }
 
-/// The reference's case `name`: its active and virtual counts and t^x,
-/// `[t1, t2]` a column, Fortran order.
+/// The reference's case `name`: its active and virtual counts and t^x
+/// then t^F, `[t1, t2]` a column, Fortran order.
 fn reference(name: &str) -> (usize, usize, Vec<f64>) {
     let text = std::fs::read_to_string(common::data("ccsd_hessian.json")).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
@@ -192,11 +204,27 @@ fn reference(name: &str) -> (usize, usize, Vec<f64>) {
         .find(|c| c["name"] == name)
         .unwrap_or_else(|| panic!("no case {name}"));
     let count = |key: &str| case[key].as_u64().unwrap() as usize;
-    let path = common::data(case["first_order_amplitudes"].as_str().unwrap());
-    let shape = fb_io::npy::read_npy_shape(&path).unwrap();
-    let mut t = vec![0.0; shape.iter().product()];
-    fb_io::npy::read_npy_into(&path, &shape, &mut t).unwrap();
+    let mut t = Vec::new();
+    for key in ["first_order_amplitudes", "field_amplitudes"] {
+        let path = common::data(case[key].as_str().unwrap());
+        let shape = fb_io::npy::read_npy_shape(&path).unwrap();
+        let mut columns = vec![0.0; shape.iter().product()];
+        fb_io::npy::read_npy_into(&path, &shape, &mut columns).unwrap();
+        t.extend(columns);
+    }
     (count("n_act"), count("n_vir"), t)
+}
+
+/// The references' dense array `key` of the case `name`, row-major.
+fn dense_reference(name: &str, key: &str) -> Vec<f64> {
+    let text = std::fs::read_to_string(common::data("ccsd_hessian.json")).unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    let case = (all["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no case {name}"));
+    (case[key].as_array().unwrap().iter())
+        .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
+        .collect()
 }
 
 /// The largest miss of the step's t^x `got` (`[t2, t1]` a column) against
@@ -247,10 +275,12 @@ fn miss(got: &[f64], want: &[f64], (o, v): (usize, usize)) -> f64 {
     most
 }
 
-/// t^x of every coordinate and the amplitudes' part, every electron and
-/// oxygen's 1s frozen, within [`REFERENCE_BAR`] of the references' and
-/// [`PART_BAR`] of the dense script's largest element plus
-/// [`RESIDUAL_COEFFICIENT`] times t^x's residual ([`residual`]); Q
+/// t^x of every coordinate and t^F of every field component, and the
+/// amplitudes' part, every electron and oxygen's 1s frozen, within
+/// [`REFERENCE_BAR`] of the references' and [`PART_BAR`] of the dense
+/// script's largest element plus [`RESIDUAL_COEFFICIENT`] times t^x's
+/// residual ([`residual`]); the field's block within [`PART_BAR`] of the
+/// references' largest plus [`FIELD_RESIDUAL_COEFFICIENT`] times it; Q
 /// symmetric within [`ASYMMETRY_BAR`] of its largest element and within
 /// [`QUADRATIC_BAR`] of the dense script's.
 #[test]
@@ -277,10 +307,27 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
             "{name}: every row written"
         );
         let off = common::max_abs_difference(rows, &dense);
-        let bar = PART_BAR * common::max_abs(&dense)
-            + RESIDUAL_COEFFICIENT * residual(&plan, frozen, (o, v));
+        let tau = residual(&plan, frozen, (o, v));
+        let bar = PART_BAR * common::max_abs(&dense) + RESIDUAL_COEFFICIENT * tau;
+        let dense_field = dense_reference(name, "dipole_amplitudes");
+        let field = out.field();
+        assert!(
+            field.iter().all(|x| x.is_finite()),
+            "{name}: every field element written"
+        );
+        let field_off = common::max_abs_difference(field, &dense_field);
+        let field_bar = PART_BAR * common::max_abs(&dense_field) + FIELD_RESIDUAL_COEFFICIENT * tau;
         println!(
-            "{name}: t^x off the reference's by {found:.2e} (its largest {:.2e}); the part off \
+            "{name}: the field's block off the references' by {field_off:.2e} (its largest \
+             {:.2e}, the bar {field_bar:.2e})",
+            common::max_abs(&dense_field)
+        );
+        assert!(
+            field_off <= field_bar,
+            "{name}: the field's block off by {field_off:e}, past {field_bar:e}"
+        );
+        println!(
+            "{name}: t^x and t^F off the reference's by {found:.2e} (its largest {:.2e}); the part off \
              the dense script's by {off:.2e} (its largest {:.2e}, the bar {bar:.2e}); batches \
              of {} atoms, at most {iterations} iterations, max |dt| {update:.1e}",
             common::max_abs(&want),
@@ -355,13 +402,14 @@ fn ccsd_hessian_amplitudes_one_atom_a_batch_and_a_load_match_one_batch() {
     for (what, got, want) in [
         ("the part", read.rows(), whole.rows()),
         ("Q", read.quadratic(), whole.quadratic()),
+        ("the field's block", read.field(), whole.field()),
         ("Y^(x)", read.stacks()[0], whole.stacks()[0]),
         ("K^x", read.stacks()[1], whole.stacks()[1]),
     ] {
         assert!(bitwise(got, want), "the loaded {what}");
     }
     assert_eq!(read.convergence(), whole.convergence(), "the loaded record");
-    println!("the loaded part, Q and stacks bitwise");
+    println!("the loaded part, Q, the field's block and stacks bitwise");
 }
 
 /// t^x and the step's host buffers, near 9 MB on the skew water with a

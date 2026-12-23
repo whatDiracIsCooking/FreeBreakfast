@@ -10,8 +10,8 @@
 //! integrals. `[ccsd]` with `[hessian]` plans it.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), off by default:
-//! `ccsd_hessian_response.npy`, the terms, `6 × 3 n_atom × 3 n_atom` in C
-//! order, which a load reads.
+//! `ccsd_hessian_response.npy`, the terms, `6 × (3 n_atom + 3) × (3 n_atom
+//! + 3)` in C order, the field's components last, which a load reads.
 
 use fb_cc::ccsd::hessian::response::TERMS;
 use fb_core::error_handling::{Error, Result, Status};
@@ -36,7 +36,8 @@ mod body;
 
 use body::tenants;
 
-/// The step's file, the terms `6 × 3 n_atom × 3 n_atom` in C order.
+/// The step's file, the terms `6 × (3 n_atom + 3) × (3 n_atom + 3)` in C
+/// order.
 const RESPONSE_FILE: &str = "ccsd_hessian_response.npy";
 
 /// The `ccsd_hessian_response` step: all-GPU under the manager's lock,
@@ -73,15 +74,23 @@ const RESPONSE_FILE: &str = "ccsd_hessian_response.npy";
 /// 4. on the host, U^x from the stacks
 ///    ([`fb_mp2::hessian::orbital_response`]) and the products and traces
 ///    of [`fb_cc::ccsd::hessian::response::part`].
+///
+/// **The field** (`docs/ccsd_hessian.md`, "The dipole derivative"): its
+/// three components F_c join the traces after the coordinates, at
+/// `hessian_response`'s U^F and μ, `F^[F] = μ_c D_rel` (`T^[F]` zero, so
+/// no Z^F), `S^[F] = 0`, and the amplitudes' step's Y^(F) and K^F; the
+/// part's block `H_response(x, F_c)` is kept beside the part.
 #[derive(Clone, Copy)]
 pub struct CcsdHessianResponseStep;
 
-/// The response part's terms and their sum on the host, each `3 n_atom ×
-/// 3 n_atom`, element `(x, y)` at `x 3 n_atom + y`; and the stacks the
-/// traces read.
+/// The response part's terms over the coordinates and the field's
+/// components, `X = 3 n_atom + 3` with the field last, each `X × X` at `x
+/// X + y`; the part, `3 n_atom × 3 n_atom`, and the field's block; and
+/// the stacks the traces read.
 pub struct CcsdHessianResponseOutput {
-    /// U^x and `F^[x]`, `n_mo² × 3 n_atom` each, row-major a coordinate.
-    stacks: [HeapBuf<f64>; 2],
+    /// U^x, `F^[x]` and `S^[x]`, `n_mo² × X` each, row-major a
+    /// perturbation.
+    stacks: [HeapBuf<f64>; 3],
     /// `h U^x D_rel` and `U^x W`, the traces' products.
     products: [HeapBuf<f64>; 2],
     /// h and W in the orbitals, and a working square: `n_mo²` each.
@@ -92,21 +101,30 @@ pub struct CcsdHessianResponseOutput {
     zeros: HeapBuf<f64>,
     terms: HeapBuf<f64>,
     total: HeapBuf<f64>,
+    field: HeapBuf<f64>,
     /// The run width of the call and of `h^[x]`.
     atoms: usize,
 }
 
 impl CcsdHessianResponseOutput {
-    /// The response part, the terms' sum, symmetric.
+    /// The response part, the terms' sum over the coordinates, `3 n_atom ×
+    /// 3 n_atom` at `x 3 n_atom + y`, symmetric.
     #[must_use]
     pub fn total(&self) -> &[f64] {
         &self.total
     }
 
+    /// The field's block of the part, `H_response(x, F_c)`, `3 n_atom × 3`
+    /// at `3 x + c`.
+    #[must_use]
+    pub fn field(&self) -> &[f64] {
+        &self.field
+    }
+
     /// Each term by name, as [`fb_cc::ccsd::hessian::response::TERMS`]
-    /// orders them.
+    /// orders them, `X × X` with the field's components last.
     pub fn terms(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
-        let len = self.total.len().max(1);
+        let len = (self.terms.len() / TERMS.len()).max(1);
         TERMS.into_iter().zip(self.terms.chunks_exact(len))
     }
 
@@ -155,8 +173,9 @@ impl Step<MainBus> for CcsdHessianResponseStep {
         on.request(HessianResponseStep, REQUEST);
     }
 
-    /// On the heap the terms and their sum, `7 (3 n_atom)²` doubles, the
-    /// stacks and their products, `4 n_mo² 3 n_atom`, three squares, a
+    /// On the heap the terms, `6 (3 n_atom + 3)²` doubles, the part and the
+    /// field's block, the stacks and their products, `5 n_mo² (3 n_atom +
+    /// 3)`, three squares, a
     /// run's T^x and V^x, `6 s n_ao²`, and the pair's zeros, `n_aux`; on
     /// gpu0, past the call's records, `S C`, D_rel, a working square, a run's
     /// slab and its image in the orbitals, `3 s n_mo²` each, and the host
@@ -191,14 +210,16 @@ impl Step<MainBus> for CcsdHessianResponseStep {
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         lock_eri_and_every_gpu(budget);
+        let wide = x + 3;
         Ok(CcsdHessianResponseOutput {
-            stacks: [(); 2].map(|()| budget.heap(n * n * x)),
-            products: [(); 2].map(|()| budget.heap(n * n * x)),
+            stacks: [(); 3].map(|()| budget.heap(n * n * wide)),
+            products: [(); 2].map(|()| budget.heap(n * n * wide)),
             squares: [(); 3].map(|()| budget.heap(n * n)),
             one: [(); 2].map(|()| budget.heap(3 * s * n * n)),
             zeros: budget.heap(q),
-            terms: budget.heap(TERMS.len() * x * x),
+            terms: budget.heap(TERMS.len() * wide * wide),
             total: budget.heap(x * x),
+            field: budget.heap(3 * x),
             atoms: s,
         })
     }
@@ -242,13 +263,19 @@ impl Step<MainBus> for CcsdHessianResponseStep {
     }
 }
 
-/// The terms' sum, the part: the run's last work, and a load's, which
-/// reads the terms alone.
+/// The terms' sum, the part and the field's block: the run's last work,
+/// and a load's, which reads the terms alone.
 fn sum(out: &mut CcsdHessianResponseOutput) {
-    let len = out.total.len().max(1);
+    let x = out.field.len() / 3;
+    let wide = x + 3;
     out.total.fill(0.0);
-    for term in out.terms.chunks_exact(len) {
-        out.total.iter_mut().zip(term).for_each(|(s, t)| *s += t);
+    out.field.fill(0.0);
+    for term in out.terms.chunks_exact(wide * wide) {
+        for (row, terms) in term.chunks_exact(wide).take(x).enumerate() {
+            let (part, field) = terms.split_at(x);
+            (out.total[row * x..][..x].iter_mut().zip(part)).for_each(|(s, t)| *s += t);
+            (out.field[3 * row..][..3].iter_mut().zip(field)).for_each(|(s, t)| *s += t);
+        }
     }
 }
 
@@ -259,7 +286,7 @@ impl Entry for CcsdHessianResponseStep {
     type Options = crate::StepTable;
 
     fn files(_: &Config, dims: &Dims) -> Vec<File<CcsdHessianResponseOutput>> {
-        let x = 3 * dims.n_atom;
+        let x = 3 * dims.n_atom + 3;
         Vec::from([File::<CcsdHessianResponseOutput>::host(
             RESPONSE_FILE,
             Vec::from([TERMS.len(), x, x]),
