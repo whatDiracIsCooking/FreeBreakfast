@@ -133,6 +133,7 @@ mod nevpt2_qd_uniform_gradient_device;
 mod nevpt2_qd_uniform_hvp_device;
 mod nevpt2_qd_uniform_lifts_device;
 mod nevpt2_qd_uniform_point_device;
+mod nevpt2_qd_uniform_tangent_device;
 mod nevpt2_reference_point_device;
 mod nevpt2_reference_point_hcn_device;
 mod nevpt2_reversed_f3_device;
