@@ -19,7 +19,10 @@ PySCF's defaults (`pyscf.dft.gen_grid`):
 - PySCF's **levels 0 to 9** (`gen_grid.RAD_GRIDS`, `ANG_ORDER`), by period;
 - the **original Becke** partition, `gen_grid.original_becke`, with
   Treutler's radius adjustment, `radi.treutler_atomic_radii_adjust`, over
-  `radi.BRAGG_RADII`.
+  `radi.BRAGG_RADII`; or, by `fb_grid::becke::Scheme`, spelled at every
+  `Becke::new` and `MolecularGrid::new`, the same partition with
+  Stratmann-Scuseria-Frisch's pair factor, `gen_grid.stratmann`
+  (milestone 102).
 
 The atomic grid is a stamp keyed by **(Z, level)**: a standard grid does not
 depend on the orbital basis.
@@ -33,10 +36,11 @@ derivation:
 |---|---|---|
 | `lebedev` | the 32 Lebedev-Laikov rules of PySCF's `LEBEDEV_ORDER` | `tests/lebedev.rs`, PySCF's points |
 | `radial` | the Treutler-Ahlrichs rule, the Bragg radii, the level table | `tests/radial.rs`, PySCF's |
-| `becke` | the Becke cell function and partition weights | `tests/becke.rs`, PySCF's |
+| `becke` | the partition weights, under either `Scheme`: Becke's cell function or SSF's | `tests/becke.rs`, PySCF's under both |
+| `ssf` | SSF's pair factor and its first three derivatives | `tests/ssf.rs` |
 | `density` | the spherically averaged SAD density of an atom, and its sum | `tests/density.rs` |
 | `atomic` | one element's pruned grid, the stamp per (Z, level) | `tests/atomic.rs`, PySCF's; `tests/atom_count.rs` |
-| `molecule` | the stamps placed and partitioned | `tests/molecule.rs`, PySCF's |
+| `molecule` | the stamps placed and partitioned by a `Scheme` | `tests/molecule.rs`, PySCF's under both |
 | `becke_d1`, `becke_d2`, `becke_d3` | the weights' first, second and third nuclear derivatives, the points riding on their atoms; the second and third as products with one or two 3N-vectors | each `tests/becke_d<n>.rs`, a central difference of the order below |
 | `response` | a model functional's gradient, Hessian-vector product and cubic contraction, every grid-response term included | `tests/response.rs`, central differences of the energy, the gradient and the Hessian product |
 

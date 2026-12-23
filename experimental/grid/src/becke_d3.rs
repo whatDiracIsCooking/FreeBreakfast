@@ -86,7 +86,7 @@
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::becke::{Becke, cell, nu, polynomial};
+use crate::becke::{Becke, Scheme, cell, nu, polynomial};
 use crate::becke_d1::{Riding, cell_d1, nu_d1, polynomial_d1};
 use crate::becke_d2::{MuD2, cell_d2, mu_d2, polynomial_d2};
 
@@ -181,7 +181,7 @@ pub fn mu_d3(x_a: [f64; 3], x_b: [f64; 3], r_ab: f64) -> MuD3 {
 ///
 /// As [`Becke::new`]; and if the point's parent is not one of the nuclei.
 pub fn weight_d3(charges: &[u32], nuclei: &[[f64; 3]], point: Riding) -> Result<Vec<f64>> {
-    let becke = Becke::new(charges, nuclei)?;
+    let becke = Becke::new(charges, nuclei, Scheme::OriginalBecke)?;
     let natm = nuclei.len();
     check_parents(&[point], natm);
     let n3 = 3 * natm;
@@ -217,7 +217,7 @@ pub fn weight_d3_times(
     a: &[f64],
     b: &[f64],
 ) -> Result<Vec<f64>> {
-    let becke = Becke::new(charges, nuclei)?;
+    let becke = Becke::new(charges, nuclei, Scheme::OriginalBecke)?;
     let natm = nuclei.len();
     check_parents(points, natm);
     let n3 = 3 * natm;

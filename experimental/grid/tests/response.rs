@@ -5,6 +5,7 @@
 //! product; the Hessian's symmetry; and the gradient's and the Hessian's
 //! translation invariance.
 
+use fb_grid::becke::Scheme;
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::response::{cubic_times, energy, gradient, hessian_times};
 use rand::{RngExt, SeedableRng};
@@ -50,7 +51,7 @@ fn grid_along(z: &[u32], nuclei: &[[f64; 3]], d: &[f64], t: f64) -> MolecularGri
         .enumerate()
         .map(|(c, n)| [0, 1, 2].map(|k| n[k] + t * d[3 * c + k]))
         .collect();
-    MolecularGrid::new(z, &at, LEVEL).expect("H, C, O at level 1")
+    MolecularGrid::new(z, &at, LEVEL, Scheme::OriginalBecke).expect("H, C, O at level 1")
 }
 
 /// The largest `|x_i − fd_i|` over the elements, `fd` the five-point
@@ -72,7 +73,8 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
 
 /// `F` with the grid rebuilt from its stamps at `nuclei`.
 fn energy_at(z: &[u32], nuclei: &[[f64; 3]]) -> f64 {
-    let grid = MolecularGrid::new(z, nuclei, LEVEL).expect("H, C, O at level 1");
+    let grid =
+        MolecularGrid::new(z, nuclei, LEVEL, Scheme::OriginalBecke).expect("H, C, O at level 1");
     energy(&grid).expect("H, C, O")
 }
 
@@ -106,7 +108,8 @@ fn gradient_matches_central_difference() {
     let h: f64 = 1e-3;
     for (seed, natm) in SYSTEMS {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL).expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
+            .expect("H, C, O at level 1");
         let f = energy(&grid).expect("H, C, O");
         let terms = gradient(&grid).expect("H, C, O");
         let total = terms.total();
@@ -148,7 +151,8 @@ fn gradient_matches_central_difference() {
 fn translation_invariance() {
     for (seed, natm) in SYSTEMS {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL).expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
+            .expect("H, C, O at level 1");
         let f = energy(&grid).expect("H, C, O");
         let total = gradient(&grid).expect("H, C, O").total();
         for k in 0..3 {
@@ -205,7 +209,8 @@ fn hessian_matches_central_difference_of_gradient() {
     let mut rng = XorShiftRng::seed_from_u64(52910);
     for (seed, natm) in SYSTEMS {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL).expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
+            .expect("H, C, O at level 1");
         let f = energy(&grid).expect("H, C, O");
         for along in 0..2 {
             let b = direction(&mut rng, 3 * natm);
@@ -238,7 +243,8 @@ fn hessian_is_symmetric() {
     let mut rng = XorShiftRng::seed_from_u64(52911);
     for (seed, natm) in SYSTEMS {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL).expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
+            .expect("H, C, O at level 1");
         for pair in 0..2 {
             let (a, b) = (direction(&mut rng, 3 * natm), direction(&mut rng, 3 * natm));
             let ha = hessian_times(&grid, &a).expect("H, C, O");
@@ -262,7 +268,8 @@ fn hessian_translation_invariance() {
     let mut rng = XorShiftRng::seed_from_u64(52912);
     for (seed, natm) in SYSTEMS {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL).expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
+            .expect("H, C, O at level 1");
         let f = energy(&grid).expect("H, C, O");
         let hb = hessian_times(&grid, &direction(&mut rng, 3 * natm)).expect("H, C, O");
         for k in 0..3 {
@@ -297,7 +304,8 @@ fn cubic_matches_central_difference_of_hessian() {
     let mut rng = XorShiftRng::seed_from_u64(52913);
     for (seed, natm) in SYSTEMS {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL).expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
+            .expect("H, C, O at level 1");
         let f = energy(&grid).expect("H, C, O");
         let (a, b) = (direction(&mut rng, 3 * natm), direction(&mut rng, 3 * natm));
         let c = cubic_times(&grid, &a, &b).expect("H, C, O");

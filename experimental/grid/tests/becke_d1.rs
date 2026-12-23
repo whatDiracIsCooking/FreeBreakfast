@@ -1,7 +1,7 @@
 //! `fb_grid::becke_d1` against a central difference of `fb_grid::becke`'s
 //! weights at seeded random riding points, and its translation invariance.
 
-use fb_grid::becke::Becke;
+use fb_grid::becke::{Becke, Scheme};
 use fb_grid::becke_d1::{Riding, weight_d1};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -48,7 +48,9 @@ fn riding_weights(z: &[u32], nuclei: &[[f64; 3]], points: &[Riding]) -> Vec<f64>
         .iter()
         .map(|q| [0, 1, 2].map(|k| nuclei[q.parent][k] + q.offset[k]))
         .collect();
-    let w = Becke::new(z, nuclei).expect("H, C, O").weights(&at);
+    let w = Becke::new(z, nuclei, Scheme::OriginalBecke)
+        .expect("H, C, O")
+        .weights(&at);
     points
         .iter()
         .enumerate()

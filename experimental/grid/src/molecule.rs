@@ -2,7 +2,8 @@
 //! `Grids.build` sorts and pads it: each atom's
 //! [`AtomicGrid`](crate::atomic::AtomicGrid) moved onto its nucleus, each
 //! point's weight its stamp weight times its parent's Becke weight
-//! `w_A(r) = P_A(r) / Σ_B P_B(r)` ([`Becke`](crate::becke::Becke)).
+//! `w_A(r) = P_A(r) / Σ_B P_B(r)` ([`Becke`](crate::becke::Becke)), the cell
+//! products by the grid's [`Scheme`](crate::becke::Scheme).
 //!
 //! One stamp is built per distinct element, as the SAD stamps are: a
 //! molecule pays for its elements, not its atoms. The atoms are in input
@@ -17,13 +18,15 @@ use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::atomic::AtomicGrid;
-use crate::becke::{Becke, cell_sum};
+use crate::becke::{Becke, Scheme, cell_sum};
 
 /// A molecule's grid at one level, the points of atom A at `ranges[A]`.
 #[derive(Clone, Debug)]
 pub struct MolecularGrid {
     /// The level, 0 to 9.
     pub level: usize,
+    /// The partition's pair factor.
+    pub scheme: Scheme,
     /// The nuclei's charges, in input order.
     pub charges: Vec<u32>,
     /// The nuclei in bohr, in input order.
@@ -42,8 +45,9 @@ pub struct MolecularGrid {
 }
 
 impl MolecularGrid {
-    /// The grid at `level` of nuclei `charges` at `nuclei` (bohr), each
-    /// element's stamp as [`AtomicGrid::new`] builds it.
+    /// The grid at `level` of nuclei `charges` at `nuclei` (bohr),
+    /// partitioned by `scheme`, each element's stamp as [`AtomicGrid::new`]
+    /// builds it.
     ///
     /// # Errors
     ///
@@ -53,8 +57,8 @@ impl MolecularGrid {
     /// # Panics
     ///
     /// As [`Becke::new`]: if the two lengths differ or two nuclei coincide.
-    pub fn new(charges: &[u32], nuclei: &[[f64; 3]], level: usize) -> Result<Self> {
-        let becke = Becke::new(charges, nuclei)?;
+    pub fn new(charges: &[u32], nuclei: &[[f64; 3]], level: usize, scheme: Scheme) -> Result<Self> {
+        let becke = Becke::new(charges, nuclei, scheme)?;
         let mut stamps: Vec<AtomicGrid> = Vec::new();
         let mut stamp_of = Vec::with_capacity(charges.len());
         for &z in charges {
@@ -112,6 +116,7 @@ impl MolecularGrid {
 
         Ok(Self {
             level,
+            scheme,
             charges: charges.to_vec(),
             nuclei: nuclei.to_vec(),
             points,

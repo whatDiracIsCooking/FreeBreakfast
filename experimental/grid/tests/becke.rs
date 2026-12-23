@@ -1,9 +1,10 @@
-//! `fb_grid::becke` against PySCF's own partition (`tests/data/becke.json`,
-//! `tests/data/README.md`), and its sum rule and range at random points.
+//! `fb_grid::becke` against PySCF's own partition under both schemes
+//! (`tests/data/becke.json` and `ssf.json`'s `becke`, `tests/data/README.md`),
+//! and its sum rule and range at random points.
 
 use std::path::PathBuf;
 
-use fb_grid::becke::{Becke, cell, treutler_adjust};
+use fb_grid::becke::{Becke, Scheme, cell, treutler_adjust};
 use fb_grid::radial::MAX_Z;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -22,14 +23,13 @@ fn rows3(array: &fb_io::npy::NpyArray) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// The weights equal PySCF's at the golden's points to 1e-12 absolute: both
-/// are the same few dozen flops on values in [0, 1], so they differ by
-/// rounding alone, some 1e-15.
-#[test]
-fn matches_pyscf_golden() {
-    let text = std::fs::read_to_string(data("becke.json")).expect("the header reads");
-    let h: Value = serde_json::from_str(&text).expect("the header is JSON");
-    for case in h["cases"].as_array().expect("cases") {
+/// Every case's weights against PySCF's at the case's points, to 1e-12
+/// absolute: both are the same few dozen flops on values in [0, 1], so they
+/// differ by rounding alone, some 1e-15. SSF's pair factor is a degree-7
+/// polynomial in place of Becke's three nested cubics, the same few dozen
+/// flops, so the bar is the same.
+fn matches_golden(cases: &Value, scheme: Scheme) {
+    for case in cases.as_array().expect("cases") {
         let name = case["name"].as_str().expect("a name");
         let z: Vec<u32> = case["z"]
             .as_array()
@@ -51,20 +51,41 @@ fn matches_pyscf_golden() {
         let golden = fb_io::npy::read_npy(&file("weights_file")).expect("weights read");
         let points = rows3(&points);
         let (n, natm) = (points.len(), z.len());
-        let weights = Becke::new(&z, &nuclei).expect("H to Kr").weights(&points);
+        let weights = Becke::new(&z, &nuclei, scheme)
+            .expect("H to Kr")
+            .weights(&points);
         let mut worst = 0.0f64;
         for i in 0..n {
             for a in 0..natm {
                 worst = worst.max((weights[i * natm + a] - golden.data[i + a * n]).abs());
             }
         }
-        assert!(worst <= 1e-12, "{name}: worst |Δw| = {worst:e}");
+        assert!(worst <= 1e-12, "{scheme:?} {name}: worst |Δw| = {worst:e}");
     }
 }
 
-/// At a seeded random 4-atom geometry and seeded random points, the weights
-/// sum to 1 over the atoms to 1e-14 (the division by Σ P rounds each of
-/// four weights by an ulp) and each lies in [0, 1].
+fn header(file: &str) -> Value {
+    let text = std::fs::read_to_string(data(file)).expect("the header reads");
+    serde_json::from_str(&text).expect("the header is JSON")
+}
+
+/// The original scheme against `becke.json`'s cases.
+#[test]
+fn matches_pyscf_golden() {
+    matches_golden(&header("becke.json")["cases"], Scheme::OriginalBecke);
+}
+
+/// SSF against `ssf.json`'s `becke` cases, the same three at the same
+/// points.
+#[test]
+fn ssf_matches_pyscf_golden() {
+    matches_golden(&header("ssf.json")["becke"]["cases"], Scheme::Ssf);
+}
+
+/// At a seeded random 4-atom geometry and seeded random points, under
+/// either scheme, the weights sum to 1 over the atoms to 1e-14 (the
+/// division by Σ P rounds each of four weights by an ulp) and each lies in
+/// [0, 1].
 #[test]
 fn sum_to_one_and_in_range() {
     let mut rng = XorShiftRng::seed_from_u64(5282);
@@ -86,14 +107,21 @@ fn sum_to_one_and_in_range() {
     let points: Vec<[f64; 3]> = (0..2000)
         .map(|_| [0; 3].map(|_| rng.random_range(-5.0..5.0)))
         .collect();
-    let weights = Becke::new(&z, &nuclei).expect("H to Kr").weights(&points);
-    for (i, row) in weights.chunks(4).enumerate() {
-        let sum: f64 = row.iter().sum();
-        assert!((sum - 1.0).abs() <= 1e-14, "point {i}: Σ w = {sum}");
-        assert!(
-            row.iter().all(|w| (0.0..=1.0).contains(w)),
-            "point {i}: {row:?}"
-        );
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+        let weights = Becke::new(&z, &nuclei, scheme)
+            .expect("H to Kr")
+            .weights(&points);
+        for (i, row) in weights.chunks(4).enumerate() {
+            let sum: f64 = row.iter().sum();
+            assert!(
+                (sum - 1.0).abs() <= 1e-14,
+                "{scheme:?} point {i}: Σ w = {sum}"
+            );
+            assert!(
+                row.iter().all(|w| (0.0..=1.0).contains(w)),
+                "{scheme:?} point {i}: {row:?}"
+            );
+        }
     }
 }
 
