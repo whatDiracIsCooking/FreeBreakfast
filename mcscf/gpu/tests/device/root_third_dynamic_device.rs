@@ -35,7 +35,7 @@ use std::time::Instant;
 use fb_core_gpu::device::fast_tests;
 
 use crate::casscf_dw_plan::{
-    AVERAGED_ROOT, BODY_ROOT, CpS, RootCubicS, RootThirdS, TOLERANCE, case_of, thirds_at,
+    AVERAGED_ROOT, BODY_ROOT, CpS, RootCubicS, RootThirdS, TOLERANCE, Thirds, case_of, thirds_at,
 };
 
 /// The harness.
@@ -57,17 +57,17 @@ fn largest(x: impl IntoIterator<Item = f64>) -> f64 {
     x.into_iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
-/// [`AVERAGED_ROOT`]'s D_xyz E_s, and with `every_root` [`BODY_ROOT`]'s,
+/// [`AVERAGED_ROOT`]'s D_xyz E_s, and at [`Thirds::Every`] [`BODY_ROOT`]'s,
 /// at `beta` over the entries whose indices are all in `coordinates`,
 /// against the harness, and k = 3's two paths.
-fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, every_root): (&[usize], bool)) {
+fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, which): (&[usize], Thirds)) {
     let (_, h) = case_of(HARNESS, beta);
     let start = Instant::now();
     let plan = thirds_at(
         "dw_casscf_derivatives.json",
         beta,
         ("sto-3g", HARNESS),
-        (coordinates, every_root),
+        (coordinates, which),
     );
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
     let s = &plan.bus().shared;
@@ -88,7 +88,7 @@ fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, every_root): (&[u
         plan.output(RootThirdS::<AVERAGED_ROOT, false>),
         plan.output(RootCubicS::<AVERAGED_ROOT>),
     )];
-    if every_root {
+    if which == Thirds::Every {
         roots.push((
             BODY_ROOT,
             plan.output(RootThirdS::<BODY_ROOT, false>),
@@ -142,7 +142,7 @@ fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, every_root): (&[u
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_second_roots_third_matches_the_harness_at_beta_10_over_two_coordinates() {
-    the_roots_thirds_match_the_harness(10.0, (&[2, 4], false));
+    the_roots_thirds_match_the_harness(10.0, (&[2, 4], Thirds::One));
 }
 
 /// Slow ("Slow cases"): the gate runs β = 10 over two coordinates, at
@@ -153,7 +153,7 @@ fn the_roots_thirds_match_the_harness_at_beta_10() {
     if fast_tests() {
         return;
     }
-    the_roots_thirds_match_the_harness(10.0, (&(0..12).collect::<Vec<_>>(), true));
+    the_roots_thirds_match_the_harness(10.0, (&(0..12).collect::<Vec<_>>(), Thirds::Every));
 }
 
 /// Slow ("Slow cases").
@@ -163,5 +163,5 @@ fn the_roots_thirds_match_the_harness_at_beta_3() {
     if fast_tests() {
         return;
     }
-    the_roots_thirds_match_the_harness(3.0, (&(0..12).collect::<Vec<_>>(), true));
+    the_roots_thirds_match_the_harness(3.0, (&(0..12).collect::<Vec<_>>(), Thirds::Every));
 }
