@@ -97,6 +97,32 @@
 //! side's `2 Σ_j E_ij² / (σ_i − σ_j)`, which divides within a side and is
 //! not taken: a degenerate cluster's trace has none of its own pairs.
 //!
+//! The span bar's second derivative at fixed R, `span_bar_second`'s, is
+//! the line derivative of [`super::pc_hvp`]'s first order Ẏ along `Ṡ(s) =
+//! Ṡ + s S̈`, taken in the same frame. There Ψ solves the Sylvester
+//! equation `Ψ B − A Ψ = R_nk` of the blocks A and B of S(s) in the
+//! frame, and Ẏ's `(E_nn Ψ − Ψ E_kk − Θ R_kk) ⊘ Γ` is X of `X B − A X =
+//! C`, so with `Ȧ = E_nn` and `Ḃ = E_kk` every divided difference is a
+//! cross-cut one, R' = Vᵀ R V:
+//!
+//! ```text
+//! Ψ̇ = (C + R'_nn Θ) ⊘ Γ,      C = E_nn Ψ − Ψ E_kk − Θ R'_kk,   X = C ⊘ Γ
+//! Ẋ = (Ġ_nn Ψ + E_nn Ψ̇ − Ψ̇ E_kk − Ψ Ġ_kk − Z̈ R'_kk − Θ Ṙ'_kk + E_nn X − X E_kk) ⊘ Γ
+//! Ġ_nn = F_nn − Θ E_nkᵀ − E_nk Θᵀ,   Ġ_kk = F_kk + Θᵀ E_nk + E_nkᵀ Θ,   Ṙ'_kk = Θᵀ R'_nk + R'_kn Θ
+//! ```
+//!
+//! Θ's own tangent in the frame is Z̈, and the frame's turn Q̇ moves the
+//! blocks of `[[Ψ Θᵀ, X], [0, −Θᵀ Ψ]]`, so
+//!
+//! ```text
+//! Ÿ = V [[Ψ̇ Θᵀ + Ψ Z̈ᵀ + X Θᵀ,  Ẋ − Θ Θᵀ Ψ − Ψ Θᵀ Θ], [−2 Θᵀ Ψ Θᵀ,  −Z̈ᵀ Ψ − Θᵀ Ψ̇ − Θᵀ X]] Vᵀ
+//! ```
+//!
+//! No pair within a side divides, nor needs σ̈ or Q̈'s blocks within a side.
+//! It is Ẏ's derivative as Ẏ ships, which reads R only on the kept columns:
+//! along a line that keeps R V_n = 0 the true one adds `V_n [(Ṙ'_nn Θ) ⊘
+//! Γ] V_kᵀ` at the R tangent's `Ṙ'_nn = V_nᵀ Ṙ V_n`, the caller's.
+//!
 //! # On the device, and what it holds
 //!
 //! The product's d² algebra is [`super::pc_hvp`]'s twenty-one slots: the
@@ -1085,6 +1111,295 @@ fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         di,
     )?;
     Ok(sigma_ddot)
+}
+
+/// The span bar's second derivative in V and σ at fixed R = Ū Uᵀ along a
+/// line whose metric's second tangent is `s_ddot` (the module's "The kept
+/// span"), from `Vᵀ Ū` (`vu_bar`, `d × m`), V and U, E and Θ as
+/// [`span_turn`](super::pc_hvp::span_turn) left them and Q̈ as
+/// `span_turn_second` left it: Ÿ into `out` (`d × d`), through six tiles of
+/// `d²`.
+#[debug_requires(le!(1, sp.nd), "the cut drops a mode")]
+#[debug_requires(le!(sp.nd, sp.gap.len()), "the cut keeps a mode")]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "Ψ, Ψ̇, X and Ẋ's divided differences on the host, nd × m each"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "span_bar_dot's, the line's second tangent and Q̈ beside it"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the one body: R′, Ġ, the four divided differences and Ÿ's blocks"
+)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the second line tangent's kept span takes it")
+)]
+#[track_caller]
+fn span_bar_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T: DeviceSliceMut<f64>>(
+    gpu: &GpuResources,
+    class: Class,
+    host: &mut Option<H>,
+    sp: &Span,
+    (s_ddot, v, u, vu_bar): (
+        &impl DeviceSlice<f64>,
+        Part<'_, f64>,
+        Part<'_, f64>,
+        Part<'_, f64>,
+    ),
+    (e, theta, q_ddot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    [ta, tb, tc, psi_t, x_t, psi_dot_t]: [&mut T; 6],
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let nd = sp.nd;
+    let m = sp.gap.len() / nd;
+    let d = nd + m;
+    let (di, mi, ndi) = (
+        dispatch(class, d)?,
+        dispatch(class, m)?,
+        dispatch(class, nd)?,
+    );
+    // The blocks of a d × d at leading dimension d.
+    let block = |at: usize, rows: usize, cols: usize| (at, d * (cols - 1) + rows);
+    let (nn, kn, nk, kk) = (
+        block(0, nd, nd),
+        block(nd, m, nd),
+        block(d * nd, nd, m),
+        block(nd + d * nd, m, m),
+    );
+    // An nd × m block's host copy, from its d × m columns.
+    let rows = |x: &[f64]| -> Vec<f64> { x.chunks(d).flat_map(|c| c[..nd].to_vec()).collect() };
+    let (e_nk, e_kk, z_ddot) = (
+        part(&e, nk.0, nk.1),
+        part(&e, kk.0, kk.1),
+        part(&q_ddot, nk.0, nk.1),
+    );
+    // R' = (Vᵀ Ū)(Uᵀ V) into tb, F = Vᵀ S̈ V into tc.
+    gpu.gemm(OP_T, OP_N, mi, di, di, 1.0, &u, di, &v, di, 0.0, ta, mi)?;
+    gpu.gemm(
+        OP_N, OP_N, di, di, mi, 1.0, &vu_bar, di, &*ta, mi, 0.0, tb, di,
+    )?;
+    gpu.gemm(OP_N, OP_N, di, di, di, 1.0, s_ddot, di, &v, di, 0.0, ta, di)?;
+    gpu.gemm(OP_T, OP_N, di, di, di, 1.0, &v, di, &*ta, di, 0.0, tc, di)?;
+    let (r_nn, r_kn, r_nk, r_kk) = (
+        part(&*tb, nn.0, nn.1),
+        part(&*tb, kn.0, kn.1),
+        part(&*tb, nk.0, nk.1),
+        part(&*tb, kk.0, kk.1),
+    );
+    // Ψ = R'_nk ⊘ Γ.
+    let mut psi = with_read(gpu, host, &part(&*tb, d * nd, d * m), rows)?;
+    sp.by_gaps(&mut psi);
+    put(gpu, host, psi_t, &psi)?;
+    // C = E_nn Ψ − Ψ E_kk − Θ R'_kk, X = C ⊘ Γ and Ψ̇ = (C + R'_nn Θ) ⊘ Γ.
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, ndi, 1.0, &e, di, &*psi_t, ndi, 0.0, ta, ndi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, -1.0, &*psi_t, ndi, &e_kk, di, 1.0, ta, ndi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &r_kk, di, 1.0, ta, ndi,
+    )?;
+    let mut x = with_read(gpu, host, &part(&*ta, 0, nd * m), <[f64]>::to_vec)?;
+    sp.by_gaps(&mut x);
+    put(gpu, host, x_t, &x)?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, ndi, 1.0, &r_nn, di, &theta, ndi, 1.0, ta, ndi,
+    )?;
+    let mut psi_dot = with_read(gpu, host, &part(&*ta, 0, nd * m), <[f64]>::to_vec)?;
+    sp.by_gaps(&mut psi_dot);
+    put(gpu, host, psi_dot_t, &psi_dot)?;
+    // Ġ's diagonal blocks onto F's: F_nn − Θ E_nkᵀ − E_nk Θᵀ and F_kk +
+    // Θᵀ E_nk + E_nkᵀ Θ.
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        ndi,
+        ndi,
+        mi,
+        -1.0,
+        &theta,
+        ndi,
+        &e_nk,
+        di,
+        1.0,
+        &mut part_mut(tc, nn.0, nn.1),
+        di,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        ndi,
+        ndi,
+        mi,
+        -1.0,
+        &e_nk,
+        di,
+        &theta,
+        ndi,
+        1.0,
+        &mut part_mut(tc, nn.0, nn.1),
+        di,
+    )?;
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        mi,
+        mi,
+        ndi,
+        1.0,
+        &theta,
+        ndi,
+        &e_nk,
+        di,
+        1.0,
+        &mut part_mut(tc, kk.0, kk.1),
+        di,
+    )?;
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        mi,
+        mi,
+        ndi,
+        1.0,
+        &e_nk,
+        di,
+        &theta,
+        ndi,
+        1.0,
+        &mut part_mut(tc, kk.0, kk.1),
+        di,
+    )?;
+    // Ṙ'_kk = Θᵀ R'_nk + R'_kn Θ into ta.
+    gpu.gemm(
+        OP_T, OP_N, mi, mi, ndi, 1.0, &theta, ndi, &r_nk, di, 0.0, ta, mi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, mi, mi, ndi, 1.0, &r_kn, di, &theta, ndi, 1.0, ta, mi,
+    )?;
+    // Ẋ ⊙ Γ into out's head.
+    let (g_nn, g_kk) = (part(&*tc, nn.0, nn.1), part(&*tc, kk.0, kk.1));
+    let (psi_d, x_d, psi_dot_d) = (
+        part(&*psi_t, 0, nd * m),
+        part(&*x_t, 0, nd * m),
+        part(&*psi_dot_t, 0, nd * m),
+    );
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, ndi, 1.0, &g_nn, di, &psi_d, ndi, 0.0, out, ndi,
+    )?;
+    for right in [&psi_dot_d, &x_d] {
+        gpu.gemm(
+            OP_N, OP_N, ndi, mi, ndi, 1.0, &e, di, right, ndi, 1.0, out, ndi,
+        )?;
+    }
+    for (left, right) in [(&psi_dot_d, &e_kk), (&psi_d, &g_kk), (&x_d, &e_kk)] {
+        gpu.gemm(
+            OP_N, OP_N, ndi, mi, mi, -1.0, left, ndi, right, di, 1.0, out, ndi,
+        )?;
+    }
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, -1.0, &z_ddot, di, &r_kk, di, 1.0, out, ndi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &*ta, mi, 1.0, out, ndi,
+    )?;
+    let mut x_dot = with_read(gpu, host, &part(&*out, 0, nd * m), <[f64]>::to_vec)?;
+    sp.by_gaps(&mut x_dot);
+    // Ÿ's blocks in the frame into tc, ΘᵀΨ and ΨΘᵀ in ta.
+    let mm = m * m;
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        mi,
+        mi,
+        ndi,
+        1.0,
+        &theta,
+        ndi,
+        &psi_d,
+        ndi,
+        0.0,
+        &mut part_mut(ta, 0, mm),
+        mi,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        ndi,
+        ndi,
+        mi,
+        1.0,
+        &psi_d,
+        ndi,
+        &theta,
+        ndi,
+        0.0,
+        &mut part_mut(ta, mm, nd * nd),
+        ndi,
+    )?;
+    let (th_psi, psi_th) = (part(&*ta, 0, mm), part(&*ta, mm, nd * nd));
+    {
+        let mut at = part_mut(tc, nn.0, nn.1);
+        for (k, (left, right)) in [(&psi_dot_d, &theta), (&x_d, &theta)]
+            .into_iter()
+            .enumerate()
+        {
+            let beta = if k == 0 { 0.0 } else { 1.0 };
+            gpu.gemm(
+                OP_N, OP_T, ndi, ndi, mi, 1.0, left, ndi, right, ndi, beta, &mut at, di,
+            )?;
+        }
+        gpu.gemm(
+            OP_N, OP_T, ndi, ndi, mi, 1.0, &psi_d, ndi, &z_ddot, di, 1.0, &mut at, di,
+        )?;
+    }
+    {
+        put(gpu, host, tb, &x_dot)?;
+        let mut at = part_mut(tc, nk.0, nk.1);
+        gpu.geam(
+            OP_N, OP_N, ndi, mi, 1.0, &*tb, ndi, 0.0, &*tb, ndi, &mut at, di,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &th_psi, mi, 1.0, &mut at, di,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, ndi, mi, ndi, -1.0, &psi_th, ndi, &theta, ndi, 1.0, &mut at, di,
+        )?;
+    }
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        mi,
+        ndi,
+        mi,
+        -2.0,
+        &th_psi,
+        mi,
+        &theta,
+        ndi,
+        0.0,
+        &mut part_mut(tc, kn.0, kn.1),
+        di,
+    )?;
+    {
+        let mut at = part_mut(tc, kk.0, kk.1);
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, ndi, -1.0, &z_ddot, di, &psi_d, ndi, 0.0, &mut at, di,
+        )?;
+        for right in [&psi_dot_d, &x_d] {
+            gpu.gemm(
+                OP_T, OP_N, mi, mi, ndi, -1.0, &theta, ndi, right, ndi, 1.0, &mut at, di,
+            )?;
+        }
+    }
+    // Ÿ = V (the frame's blocks) Vᵀ.
+    gpu.gemm(OP_N, OP_N, di, di, di, 1.0, &v, di, &*tc, di, 0.0, tb, di)?;
+    gpu.gemm(OP_N, OP_T, di, di, di, 1.0, &*tb, di, &v, di, 0.0, out, di)?;
+    Ok(())
 }
 
 #[cfg(test)]
