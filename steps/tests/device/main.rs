@@ -6,6 +6,7 @@
 mod common;
 
 mod casci_device;
+mod casscf_coupled_device;
 mod casscf_cubic_device;
 mod casscf_cubic_directional_device;
 mod casscf_cubic_response_device;
@@ -92,6 +93,7 @@ mod orbital_signs_device;
 mod orthogonalizer_metric_files_device;
 mod population_device;
 mod qd_nevpt2_carried_start_device;
+mod qd_nevpt2_coupled_device;
 mod qd_nevpt2_dw_term_p_device;
 mod qd_nevpt2_eigenvector_device;
 mod qd_nevpt2_gradient_and_nac_device;

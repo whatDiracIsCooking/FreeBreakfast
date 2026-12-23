@@ -269,6 +269,18 @@ const STAYS: &[(&str, &str)] = &[
          cost: a ROHF start row and a state-averaged response harness in fb-mcscf (#3812)",
     ),
     (
+        "casscf_coupled_device",
+        "its subject is `[casscf] response_solve`, the steps' choice of `casscf_response`'s \
+         solve (`fb_steps`' casscf gradient `coupled`), no method crate's: the gradient and the \
+         coupling beside the block solve's runs at their references",
+    ),
+    (
+        "qd_nevpt2_coupled_device",
+        "its subject is `[casscf] response_solve` beside QD-NEVPT2, the steps' choice of the QD \
+         Lagrangians' solve at `lagrangian::Spans::streamed`, no method crate's: a state's \
+         gradient and the folded coupling at their references",
+    ),
+    (
         "casscf_dw_gradient_device",
         "measured too small to pay (~0 s: all four cases are slow cases); fixture cost: an \
          fb-mcscf harness arm converging the dynamically weighted CASSCF and its fixed-weight \

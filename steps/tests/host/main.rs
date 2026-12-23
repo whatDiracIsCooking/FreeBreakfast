@@ -6,6 +6,7 @@
 mod common;
 
 mod casci_host;
+mod casscf_coupled_host;
 mod casscf_cubic_host;
 mod casscf_gradient_host;
 mod casscf_hessian_host;

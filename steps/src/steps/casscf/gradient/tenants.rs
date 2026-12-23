@@ -23,6 +23,7 @@ use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use super::dynamic::{self, Solves};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::options::ResponseSolve;
 use crate::steps::eri::EriStep;
 use crate::steps::selection::Space;
 use fb_ci::strings::StringSpans;
@@ -237,6 +238,9 @@ pub(super) fn response_layout(
             &mut pinned,
             (count, weights, coupling),
             (roots, dim * roots),
+        )),
+        None if casscf.response_solve == ResponseSolve::Coupled => Solves::Coupled(Box::new(
+            super::coupled::Spans::new(&mut device, &mut pinned, (count, roots, dim)),
         )),
         None => Solves::One(zvector::Spans::new(&mut device, &mut pinned, count, roots)),
     };
