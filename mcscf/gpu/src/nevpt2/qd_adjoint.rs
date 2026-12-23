@@ -92,7 +92,9 @@ use super::adjoint::{
     source, split, terms, tile_of, whole,
 };
 use super::integrals::{BHost, MoBlocks, Streamed, StreamedBars};
-use super::intermediates::{einsum, quadratic};
+use super::intermediates::{
+    F3AC_REVERSED, F3CA_REVERSED, Op, einsum, quadratic, reversed_f3_scratch,
+};
 use super::sc::EnergyInputs;
 use super::sc_adjoint::{EnergyBars, einsum_adjoint, einsum_adjoint_scratch, transition_len};
 use crate::cut;
@@ -442,6 +444,203 @@ fn reverse_dm3_onto(
     reversal_pass(gpu, a, 1, &*tmp, 0.0, from)?;
     reversal_pass(gpu, a, 2, &*from, 0.0, tmp)?;
     reversal_pass(gpu, a, 3, &*tmp, 1.0, to)
+}
+
+/// The tangent of [`reversed_f3`] at (I, J)'s `eri` and dm3 along
+/// `dot`, the directions of `eri`, dm3, f3ca and f3ac in that order: (J,
+/// I)'s f3ca and f3ac moved, into `to`, on `gpu`'s stream. The map is
+/// linear in the f3s and bilinear in `eri` and dm3, so each of its rows
+/// is summed once per operand, that operand's direction in its place and
+/// the point's in the others'; the f3s at the point are not read.
+/// `delta` is the `n_act²` identity; `scratch` holds
+/// [`reversed_f3_scratch`]'s doubles, the forward's rows'. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` for `scratch` under its need; a zero's, a permute's or
+/// a gemm's failure.
+#[debug_requires(
+    eq!(eri.len(), n_act.pow(4)) && eq!(delta.len(), n_act.pow(2)) && eq!(dm3.len(), n_act.pow(6)),
+    "eri is n_act⁴, delta n_act² and dm3 n_act⁶"
+)]
+#[debug_requires(
+    eq!(dot.0.len(), n_act.pow(4))
+        && eq!(dot.1.len(), n_act.pow(6))
+        && eq!(dot.2.len(), n_act.pow(6))
+        && eq!(dot.3.len(), n_act.pow(6))
+        && eq!(to.0.len(), n_act.pow(6))
+        && eq!(to.1.len(), n_act.pow(6)),
+    "eri's direction is n_act⁴, the rest and the reversals' n_act⁶"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the four inputs' directions beside the two outputs"
+)]
+#[track_caller]
+pub fn reversed_f3_tangent<T: DeviceSliceMut<f64>>(
+    gpu: &GpuResources,
+    n_act: usize,
+    (eri, delta): (Part<'_, f64>, Part<'_, f64>),
+    dm3: Part<'_, f64>,
+    dot: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    to: (&mut T, &mut T),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let need = reversed_f3_scratch(n_act)?;
+    if scratch.len() < need {
+        return Err(Error::config(format!(
+            "nevpt2 f3 reversal's tangent: its scratch is {} doubles, under the {need} it takes",
+            scratch.len()
+        )));
+    }
+    let all = [n_act; 6];
+    for (rows, out) in [(F3CA_REVERSED, &mut *to.0), (F3AC_REVERSED, &mut *to.1)] {
+        gpu.stream().zero(out)?;
+        for &(spec, ops, alpha) in rows {
+            for (k, &moved) in ops.iter().enumerate() {
+                if moved == Op::Delta {
+                    continue;
+                }
+                let operands = ops
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &op)| match (op, j == k) {
+                        (Op::Delta, _) => Ok((delta, &all[..2])),
+                        (Op::H2e, false) => Ok((eri, &all[..4])),
+                        (Op::H2e, true) => Ok((dot.0, &all[..4])),
+                        (Op::Dm3, false) => Ok((dm3, &all[..])),
+                        (Op::Dm3, true) => Ok((dot.1, &all[..])),
+                        (Op::F3ca, true) => Ok((dot.2, &all[..])),
+                        (Op::F3ac, true) => Ok((dot.3, &all[..])),
+                        _ => Err(Error::config(format!(
+                            "nevpt2 f3 reversal's tangent: {spec} reads {op:?} at the point"
+                        ))),
+                    })
+                    .collect::<Result<Vec<(Part<'_, f64>, &[usize])>>>()?;
+                einsum(
+                    gpu,
+                    spec,
+                    &operands,
+                    Some(delta),
+                    alpha,
+                    (&mut *out, &all[..]),
+                    scratch,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The adjoint of [`reversed_f3`] at (I, J)'s `eri` and dm3: the bars
+/// `bar` of (J, I)'s f3ca and f3ac carried onto `onto`, the bars of
+/// (I, J)'s `eri`, dm3, f3ca and f3ac in that order, each added to, raw
+/// (`eri`'s unsymmetrized), on `gpu`'s stream. Each row's bar goes onto
+/// each of its operands but δ by the einsum's adjoint; the f3s at the
+/// point are not read. `delta` is the `n_act²` identity; `scratch` holds
+/// [`reversed_f3_adjoint_scratch`]'s doubles. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig` for `scratch` under its need; a zero's, a permute's or
+/// a gemm's failure.
+#[debug_requires(
+    eq!(eri.len(), n_act.pow(4)) && eq!(delta.len(), n_act.pow(2)) && eq!(dm3.len(), n_act.pow(6)),
+    "eri is n_act⁴, delta n_act² and dm3 n_act⁶"
+)]
+#[debug_requires(
+    eq!(bar.0.len(), n_act.pow(6))
+        && eq!(bar.1.len(), n_act.pow(6))
+        && eq!(onto.0.len(), n_act.pow(4))
+        && eq!(onto.1.len(), n_act.pow(6))
+        && eq!(onto.2.len(), n_act.pow(6))
+        && eq!(onto.3.len(), n_act.pow(6)),
+    "the reversals' bars are n_act⁶, eri's n_act⁴ and the rest n_act⁶"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the two outputs' bars beside the four inputs'"
+)]
+#[track_caller]
+pub fn reversed_f3_adjoint<T: DeviceSliceMut<f64>>(
+    gpu: &GpuResources,
+    n_act: usize,
+    (eri, delta): (Part<'_, f64>, Part<'_, f64>),
+    dm3: Part<'_, f64>,
+    bar: (Part<'_, f64>, Part<'_, f64>),
+    onto: (&mut T, &mut T, &mut T, &mut T),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let need = reversed_f3_adjoint_scratch(n_act)?;
+    if scratch.len() < need {
+        return Err(Error::config(format!(
+            "nevpt2 f3 reversal's adjoint: its scratch is {} doubles, under the {need} it takes",
+            scratch.len()
+        )));
+    }
+    let all = [n_act; 6];
+    let (eri_bar, dm3_bar, f3ca_bar, f3ac_bar) = onto;
+    for (rows, out_bar) in [(F3CA_REVERSED, bar.0), (F3AC_REVERSED, bar.1)] {
+        for &(spec, ops, alpha) in rows {
+            // An f3 is the one operand of its row: its bar's adjoint reads
+            // its extents alone, which dm3's are.
+            let operands = ops
+                .iter()
+                .map(|&op| match op {
+                    Op::Delta => Ok((delta, &all[..2])),
+                    Op::H2e => Ok((eri, &all[..4])),
+                    Op::Dm3 => Ok((dm3, &all[..])),
+                    Op::F3ca | Op::F3ac if ops.len() == 1 => Ok((dm3, &all[..])),
+                    _ => Err(Error::config(format!(
+                        "nevpt2 f3 reversal's adjoint: {spec} reads {op:?} beside another"
+                    ))),
+                })
+                .collect::<Result<Vec<(Part<'_, f64>, &[usize])>>>()?;
+            for (k, &op) in ops.iter().enumerate() {
+                let to = match op {
+                    Op::H2e => &mut *eri_bar,
+                    Op::Dm3 => &mut *dm3_bar,
+                    Op::F3ca => &mut *f3ca_bar,
+                    Op::F3ac => &mut *f3ac_bar,
+                    _ => continue,
+                };
+                einsum_adjoint(
+                    gpu,
+                    spec,
+                    &operands,
+                    k,
+                    to,
+                    (out_bar, &all[..]),
+                    delta,
+                    alpha,
+                    scratch,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The doubles of scratch [`reversed_f3_adjoint`] takes over `n_act`
+/// active orbitals: the most any of its rows' adjoints takes, onto any
+/// operand.
+///
+/// # Errors
+/// A row whose adjoint the lowering refuses, `InvalidConfig`: none of the
+/// tables' is.
+pub fn reversed_f3_adjoint_scratch(n_act: usize) -> Result<usize> {
+    let all = [n_act; 6];
+    F3CA_REVERSED
+        .iter()
+        .chain(F3AC_REVERSED)
+        .try_fold(0, |most, &(spec, ops, _)| {
+            let (ins, out) = super::intermediates::terms(spec)?;
+            let dims: Vec<&[usize]> = ins.iter().map(|t| &all[..t.len()]).collect();
+            ops.iter()
+                .enumerate()
+                .filter(|&(_, &op)| op != Op::Delta)
+                .try_fold(most, |most, (k, _)| {
+                    Ok(most.max(einsum_adjoint_scratch(spec, &dims, k, &all[..out.len()])?))
+                })
+        })
 }
 
 /// `onto += from`, both `from.len()` long.

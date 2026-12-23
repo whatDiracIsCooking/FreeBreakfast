@@ -108,6 +108,7 @@ mod nevpt2_qd_partner_weight_device;
 mod nevpt2_qd_pc_hessian_product_fd_device;
 mod nevpt2_reference_point_device;
 mod nevpt2_reference_point_hcn_device;
+mod nevpt2_reversed_f3_device;
 mod nevpt2_sc_adjoint_device;
 mod nevpt2_sc_device;
 mod nevpt2_sc_empty_nh3_device;

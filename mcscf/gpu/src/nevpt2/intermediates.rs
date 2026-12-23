@@ -994,7 +994,7 @@ fn diagonal(
 
 /// (J, I)'s f3ca by [`reversed_f3`]: (I, J)'s f3ac permuted, then the
 /// commutators' rows over (I, J)'s dm3, `eri` named [`H2e`].
-const F3CA_REVERSED: &[Row] = &[
+pub(super) const F3CA_REVERSED: &[Row] = &[
     ("srqput->pqrstu", &[F3ac], 1.0),
     ("kiuk,srqpit->pqrstu", &[H2e, Dm3], 1.0),
     ("ktuj,srqpjk->pqrstu", &[H2e, Dm3], -1.0),
@@ -1010,7 +1010,7 @@ const F3CA_REVERSED: &[Row] = &[
 
 /// (J, I)'s f3ac by [`reversed_f3`], as [`F3CA_REVERSED`] from (I, J)'s
 /// f3ca.
-const F3AC_REVERSED: &[Row] = &[
+pub(super) const F3AC_REVERSED: &[Row] = &[
     ("srqput->pqrstu", &[F3ca], 1.0),
     ("ukjt,srqpkj->pqrstu", &[H2e, Dm3], 1.0),
     ("ijjt,srqpui->pqrstu", &[H2e, Dm3], -1.0),
@@ -1031,7 +1031,7 @@ const F3AC_REVERSED: &[Row] = &[
 /// `Σ (ki|uj) ⟨I|E_ik E_jt E_sr E_qp|J⟩`; swapping `E_ik E_jt` makes the
 /// operator f3ac's, and moving it past `E_sr E_qp` leaves commutators of
 /// one excitation fewer, each `eri` contracted with (I, J)'s dm3: the
-/// rows of [`F3CA_REVERSED`] and, f3ac's from f3ca, [`F3AC_REVERSED`].
+/// rows of `F3CA_REVERSED` and, f3ac's from f3ca, `F3AC_REVERSED`.
 /// `delta` is the `n_act²` identity; `scratch` holds
 /// [`reversed_f3_scratch`]'s doubles. Enqueue-only.
 ///
@@ -1055,7 +1055,7 @@ const F3AC_REVERSED: &[Row] = &[
     reason = "(I, J)'s three n⁶ tensors beside (J, I)'s two"
 )]
 #[track_caller]
-pub(super) fn reversed_f3<T: DeviceSliceMut<f64>>(
+pub fn reversed_f3<T: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
     n_act: usize,
     (eri, delta): (Part<'_, f64>, Part<'_, f64>),
@@ -1107,7 +1107,7 @@ pub(super) fn reversed_f3<T: DeviceSliceMut<f64>>(
 ///
 /// # Errors
 /// A row refused by the lowering, `InvalidConfig`: none of the tables' is.
-pub(super) fn reversed_f3_scratch(n_act: usize) -> Result<usize> {
+pub fn reversed_f3_scratch(n_act: usize) -> Result<usize> {
     Ok(rows_scratch(F3CA_REVERSED, n_act)?.max(rows_scratch(F3AC_REVERSED, n_act)?))
 }
 
