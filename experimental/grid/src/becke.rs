@@ -1,1 +1,189 @@
-// Empty until its milestone issue lands (experimental/grid/README.md).
+//! Becke's partition of space among a molecule's atoms (Becke, J. Chem.
+//! Phys. 88, 2547 (1988)), with Treutler's heteronuclear radius adjustment
+//! (Treutler and Ahlrichs, J. Chem. Phys. 102, 346 (1995)), as PySCF's
+//! `gen_grid.get_partition` computes it with `original_becke` and
+//! `radi.treutler_atomic_radii_adjust` over `radi.BRAGG_RADII`: the C
+//! routine `VXCgen_grid`.
+//!
+//! For atoms A ≠ B, a point r at distances `d_A = |r − R_A|` and
+//! `d_B = |r − R_B|`:
+//!
+//! - the confocal coordinate `μ_AB = (d_A − d_B) / R_AB` ([`mu`](crate::becke::mu));
+//! - its adjustment `ν_AB = μ_AB + a_AB (1 − μ_AB²)` ([`nu`](crate::becke::nu)), with `a_AB`
+//!   PySCF's Treutler factor ([`treutler_adjust`](crate::becke::treutler_adjust));
+//! - the cell function `s(ν) = ½ (1 − p(p(p(ν))))`, `p(x) = ½ x (3 − x²)`
+//!   ([`cell`](crate::becke::cell), [`polynomial`](crate::becke::polynomial));
+//! - the cell product `P_A = Π_{B≠A} s(ν_AB)` ([`Becke::cell_products`](crate::becke::Becke::cell_products));
+//! - the weight `w_A = P_A / Σ_B P_B` ([`cell_sum`](crate::becke::cell_sum), [`Becke::weights`](crate::becke::Becke::weights)).
+//!
+//! `ν_BA = −ν_AB` exactly (`μ` and `a` are both antisymmetric), so
+//! `s(ν_BA) = 1 − s(ν_AB)`, which is how PySCF updates both atoms of a pair
+//! from one evaluation.
+
+use fb_core::error_handling::Result;
+use rayon::prelude::*;
+
+use crate::radial::bragg_radius;
+
+/// Becke's polynomial `p(x) = ½ x (3 − x²)`, one of the three iterations
+/// of the cell function.
+pub fn polynomial(x: f64) -> f64 {
+    (3.0 - x * x) * x * 0.5
+}
+
+/// The cell function `s(ν) = ½ (1 − p(p(p(ν))))`: atom A's share of a
+/// point against atom B, at the adjusted coordinate `ν = ν_AB`.
+pub fn cell(nu: f64) -> f64 {
+    0.5 - 0.5 * polynomial(polynomial(polynomial(nu)))
+}
+
+/// The confocal elliptical coordinate `μ_AB = (d_A − d_B) / R_AB` of a point
+/// at distances `d_a`, `d_b` from nuclei A and B, which are `r_ab` apart.
+pub fn mu(d_a: f64, d_b: f64, r_ab: f64) -> f64 {
+    (d_a - d_b) / r_ab
+}
+
+/// The heteronuclear adjustment `ν_AB = μ_AB + a_AB (1 − μ_AB²)`, with
+/// `a = a_AB` from [`treutler_adjust`].
+pub fn nu(mu: f64, a: f64) -> f64 {
+    mu + a * (1.0 - mu * mu)
+}
+
+/// PySCF's Treutler factor `a_AB` for nuclear charges `z_a` and `z_b`: with
+/// `χ = √(R_A / R_B)` over the Bragg radii ([`crate::radial::BRAGG_RADII`]),
+/// `a_AB = ¼ (1/χ − χ)`, clamped to `[−½, ½]`
+/// (`radi.treutler_atomic_radii_adjust`, each `√R` taken `+ 1e-200` as it
+/// takes them). Antisymmetric: `a_BA = −a_AB`. A charge past the radii
+/// table is [`crate::radial::bragg_radius`]'s error.
+pub fn treutler_adjust(z_a: u32, z_b: u32) -> Result<f64> {
+    let ra = bragg_radius(z_a)?.sqrt() + 1e-200;
+    let rb = bragg_radius(z_b)?.sqrt() + 1e-200;
+    Ok((0.25 * (rb / ra - ra / rb)).clamp(-0.5, 0.5))
+}
+
+/// `Σ_B P_B`, the normaliser of one point's cell products.
+pub fn cell_sum(products: &[f64]) -> f64 {
+    products.iter().sum()
+}
+
+/// A molecule's nuclei, with what the partition derives from them alone:
+/// the internuclear distances and the pairs' adjustment factors.
+#[derive(Clone, Debug)]
+pub struct Becke {
+    nuclei: Vec<[f64; 3]>,
+    /// `R_AB`, row-major `natm × natm`.
+    distance: Vec<f64>,
+    /// `a_AB`, row-major `natm × natm`.
+    adjust: Vec<f64>,
+}
+
+impl Becke {
+    /// The partition of nuclei `charges` at `nuclei` (bohr); a charge past
+    /// the radii table is [`treutler_adjust`]'s error.
+    ///
+    /// # Panics
+    ///
+    /// If the two lengths differ or two nuclei coincide.
+    pub fn new(charges: &[u32], nuclei: &[[f64; 3]]) -> Result<Self> {
+        assert_eq!(charges.len(), nuclei.len(), "one charge per nucleus");
+        let natm = nuclei.len();
+        let mut distance = vec![0.0; natm * natm];
+        let mut adjust = vec![0.0; natm * natm];
+        for a in 0..natm {
+            for b in 0..natm {
+                adjust[a * natm + b] = treutler_adjust(charges[a], charges[b])?;
+                if a != b {
+                    let r = norm(sub(nuclei[a], nuclei[b]));
+                    assert!(r > 0.0, "nuclei {a} and {b} coincide");
+                    distance[a * natm + b] = r;
+                }
+            }
+        }
+        Ok(Self {
+            nuclei: nuclei.to_vec(),
+            distance,
+            adjust,
+        })
+    }
+
+    /// The number of nuclei.
+    pub fn natm(&self) -> usize {
+        self.nuclei.len()
+    }
+
+    /// `R_AB`.
+    pub fn distance(&self, a: usize, b: usize) -> f64 {
+        self.distance[a * self.natm() + b]
+    }
+
+    /// `a_AB`, [`treutler_adjust`] of the two nuclei's charges.
+    pub fn adjust(&self, a: usize, b: usize) -> f64 {
+        self.adjust[a * self.natm() + b]
+    }
+
+    /// `d_A = |r − R_A|` for every nucleus A, into `out`.
+    ///
+    /// # Panics
+    ///
+    /// If `out` is not one value per nucleus.
+    pub fn distances(&self, point: [f64; 3], out: &mut [f64]) {
+        assert_eq!(out.len(), self.natm(), "one distance per nucleus");
+        for (d, &nucleus) in out.iter_mut().zip(&self.nuclei) {
+            *d = norm(sub(point, nucleus));
+        }
+    }
+
+    /// Every atom's cell product `P_A` at a point whose distances to the
+    /// nuclei are `distances` ([`Becke::distances`]), into `out`.
+    ///
+    /// # Panics
+    ///
+    /// If either slice is not one value per nucleus.
+    pub fn cell_products(&self, distances: &[f64], out: &mut [f64]) {
+        let natm = self.natm();
+        assert_eq!(distances.len(), natm, "one distance per nucleus");
+        assert_eq!(out.len(), natm, "one product per nucleus");
+        out.fill(1.0);
+        for a in 0..natm {
+            for b in 0..a {
+                let s = cell(nu(
+                    mu(distances[a], distances[b], self.distance(a, b)),
+                    self.adjust(a, b),
+                ));
+                out[a] *= s;
+                out[b] *= 1.0 - s;
+            }
+        }
+    }
+
+    /// The weights `w_A(r)` of every atom at every point, point-major: atom
+    /// A at point i is element `i * natm + A`. Parallel over points on the
+    /// caller's rayon pool.
+    pub fn weights(&self, points: &[[f64; 3]]) -> Vec<f64> {
+        let natm = self.natm();
+        let mut out = vec![0.0; points.len() * natm];
+        if natm == 0 {
+            return out;
+        }
+        out.par_chunks_mut(natm).zip(points).for_each_init(
+            || vec![0.0; natm],
+            |distances, (row, &point)| {
+                self.distances(point, distances);
+                self.cell_products(distances, row);
+                let sum = cell_sum(row);
+                for w in row.iter_mut() {
+                    *w /= sum;
+                }
+            },
+        );
+        out
+    }
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn norm(v: [f64; 3]) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
