@@ -9,7 +9,9 @@
 //! the two states' plan declares the scratch of the one state's. Its files
 //! (`docs/step_files.md`, "Files") hold each state's slab on a trailing
 //! axis, checked against the `Output` and loaded back byte for byte, a
-//! file being bytes, with no bar.
+//! file being bytes, with no bar; and so do H̃'s ρ, once in the record,
+//! and each column's carried start read back from the load
+//! (`Nevpt2ResponseOutput::carried`).
 //!
 //! **The bars, by analysis, one run.** One functional a state over one
 //! loaded CASSCF, each Z-vector solved apart to `[casscf]
@@ -32,7 +34,8 @@ use crate::common;
 use std::path::PathBuf;
 
 use fb_core::error_handling::{ErrorKind, Status};
-use fb_core_gpu::budget::{Backing, Kind};
+use fb_core_gpu::budget::{Backing, Caps, Kind, Ledger};
+use fb_core_gpu::device::{DeviceSlice, Part, Stream};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     CasscfStep, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, Nevpt2ResponseStep,
@@ -115,6 +118,30 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
     (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
+/// `part`, on gpu0, brought back on a stream of the test's own
+/// (`common::download`'s, of a part).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test's read of an Output, outside any step's body"
+)]
+fn fetch(part: &Part<'_, f64>) -> Vec<f64> {
+    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let host = ledger.budget("test").pinned::<f64>(0, part.len());
+    let host = Stream::new(0).download(host, part).unwrap().sync().unwrap();
+    host.to_vec()
+}
+
+/// `out`'s carried start at the CASSCF's `weights`, on the host: ρ and
+/// each column's (Z, z, Θ).
+fn carried(out: &fb_steps::Nevpt2ResponseOutput, weights: &[f64]) -> (f64, Vec<[Vec<f64>; 3]>) {
+    let (rho, columns) = out.carried(weights).expect("a carried start");
+    let columns = (columns.iter())
+        .map(|(z_o, z_c, theta)| [fetch(z_o), fetch(z_c), theta.clone()])
+        .collect();
+    (rho, columns)
+}
+
 /// `nevpt2_response`'s arrays of two states, a state each on their
 /// trailing axis.
 const ARRAYS: [&str; 6] = [
@@ -132,8 +159,10 @@ const ARRAYS: [&str; 6] = [
 /// solve under `[casscf] response_tolerance`. Its files, written under
 /// `[nevpt2_response] write`: each state's slab of each array the
 /// `Output`'s for that state exactly (z^c's by its largest |z^c|, the one
-/// the `Output` says of it); a second run loading them writes the record
-/// and every array again byte for byte; and they are refused loaded at
+/// the `Output` says of it); the record's `rho` H̃'s, once, and each
+/// column's carried start the λ its entry returned, exactly; a second run
+/// loading them writes the record and every array again byte for byte, its
+/// carried start the first's; and they are refused loaded at
 /// `roots = [0, 1]`, naming the key and the file. A file is bytes: no bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -235,6 +264,57 @@ fn two_states_and_the_coupling_are_each_one_states() {
             );
         }
     }
+    // H̃'s ρ once in the record, and each column's start as its entry
+    // returned it: a state's Z and z its slab of the multipliers, uploaded
+    // from the entry's host ends as they are, its Θ the record's at the
+    // rotating pairs; h_PQ's its files'.
+    let weights = written.output(CasscfStep).weights().to_vec();
+    let rho = both.rho().expect("H̃'s probe ran");
+    let text = std::fs::read_to_string(base.join("written").join("nevpt2_response.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(record["rho"].as_f64(), Some(rho), "the record's rho");
+    assert_eq!(text.matches("\"rho\"").count(), 1, "rho, once");
+    // A pair rotates where its weights differ (the ring's are equal, or
+    // apart by far more than the rotation's tolerance), Θ's (r, s) order.
+    let n = weights.len();
+    let pairs = (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
+    let rotates: Vec<bool> = pairs.map(|(r, s)| weights[r] != weights[s]).collect();
+    let rotating = |theta: &serde_json::Value| -> Vec<f64> {
+        let theta = theta.as_array().expect("Θ, every pair r < s");
+        (rotates.iter().zip(theta))
+            .filter(|&(rotates, _)| *rotates)
+            .map(|(_, t)| t.as_f64().unwrap())
+            .collect()
+    };
+    let start = carried(&both, &weights);
+    println!("ρ = {rho:e}; {} columns carried", start.1.len());
+    assert_eq!(start.0, rho, "the carried ρ");
+    assert_eq!(start.1.len(), 3, "two states' columns, then h_PQ's");
+    let (o, c) = (z_o.len() / 2, z_c.len() / 2);
+    for (k, root) in [0, 2].into_iter().enumerate() {
+        let [got_o, got_c, got_theta] = &start.1[k];
+        assert!(
+            *got_o == z_o[k * o..(k + 1) * o],
+            "state {root}'s carried Z"
+        );
+        assert!(
+            *got_c == z_c[k * c..(k + 1) * c],
+            "state {root}'s carried z"
+        );
+        let theta = rotating(&record["quasi_degenerate"]["theta"][k]);
+        assert!(*got_theta == theta, "state {root}'s carried Θ");
+    }
+    let [got_o, got_c, got_theta] = &start.1[2];
+    assert!(
+        got_o == &read("nevpt2_hpq_z_orbital.npy").data,
+        "h_PQ's carried Z"
+    );
+    assert!(
+        got_c == &read("nevpt2_hpq_z_ci.npy").data,
+        "h_PQ's carried z"
+    );
+    let theta = rotating(&record["coupling"]["numerator"][2]);
+    assert!(*got_theta == theta, "h_PQ's carried Θ");
     drop(both);
     drop(written);
 
@@ -243,8 +323,21 @@ fn two_states_and_the_coupling_are_each_one_states() {
         to_response(&keys, dirs, Backing::Real)
     };
     status.expect("the loading run");
+    let again = carried(&loaded.output(Nevpt2ResponseStep), &weights);
+    assert!(again == start, "the carried start read back from the load");
     drop(loaded);
-    for file in ARRAYS.into_iter().chain(["nevpt2_response.json"]) {
+    let coupling = [
+        "nevpt2_hpq_z_orbital.npy",
+        "nevpt2_hpq_z_ci.npy",
+        "nevpt2_hpq_inactive.npy",
+        "nevpt2_hpq_adjoint_h.npy",
+        "nevpt2_hpq_adjoint_lambda.npy",
+        "nevpt2_hpq_adjoint_x.npy",
+        "nevpt2_nac_z_orbital.npy",
+        "nevpt2_nac_z_ci.npy",
+        "nevpt2_nac_motion.npy",
+    ];
+    for file in (ARRAYS.into_iter().chain(coupling)).chain(["nevpt2_response.json"]) {
         let bytes = |dir: &str| std::fs::read(base.join(dir).join(file)).unwrap();
         assert!(
             bytes("written") == bytes("loaded"),
