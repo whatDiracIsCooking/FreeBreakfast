@@ -20,6 +20,9 @@ the digest's "The pipeline", step 6 (`../../README.md`).
   `L_ext(i→μ̃)` and `aux` is `L_ext(i→K)`, taken as the inverse of
   `L(K→i)`. `integrals` counts every `(μν|K)` `Eri3::block` computed;
   `fraction()` is it over `nao² naux`, the close-out's scaling column.
+- `function_shells`, `shells_covering`: the block's AO shells and functions
+  from a map's row, public for `../mp2_gradient`'s adjoint, which gathers
+  the same block.
 
 ## What is summed
 

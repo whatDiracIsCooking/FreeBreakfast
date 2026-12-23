@@ -43,7 +43,7 @@ issue lands.
 | `pno` | the pair-density chain and the PNO energies; the PNOs' response at a fixed count | central differences, seeded | #5754, #5755 |
 | `pao` | the projector's adjoint and the fixed-rank domain's, complete and, for a rotation-invariant energy, with no energy denominator | central differences, seeded | #5756 |
 | `local_fit` | the exchange block's adjoint, to the slabs and the packed metric | central differences, seeded | #5757 |
-| `transform` | the sparse transformation's adjoint and the three-index density | exact stencils, seeded | #5758 |
+| `transform` | the sparse transformation's adjoint, to the LMO and PAO coefficients and the packed three-index density | exact stencils, seeded | #5758 |
 | `boys` | the Foster–Boys gradient, Hessian-vector product and solve | symmetry, differences of the functional, and the solve's residual at converged LMOs | #5759 |
 | `fock_gradient` | a matrix contracted with the Fock matrix's derivative at fixed density | central differences over geometries | #5760 |
 | `localize` | the adjoint through the Foster–Boys maximum, `(C_val, dipoles, F_ao) → (C_loc, F_ij)` | central differences at converged LMOs | #5761 |
