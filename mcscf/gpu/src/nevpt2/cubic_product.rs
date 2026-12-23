@@ -4,7 +4,8 @@
 //! derivative at s = 0 of E_corr + Φ's adjoint at fixed multipliers z^c and
 //! of the orbital source term, one order past [`super::hessian_product`],
 //! for the cubic's N‴ by polarization. [`sc_cubic_product`] is SC's, over
-//! [`sc_cubic_product_scratch`]'s scratch.
+//! [`sc_cubic_product_scratch`]'s scratch, and [`pc_cubic_product`] PC's,
+//! over [`pc_cubic_product_scratch`]'s and [`pc_cubic_product_pool`]'s.
 //!
 //! # The line on the bars
 //!
@@ -84,15 +85,35 @@
 //! [`EmptyReport`] along the line (each empty perturber's population, the
 //! scale and each kept perturber's ρ_t) and each class's empty perturbers'
 //! N̈ along it.
+//!
+//! # PC
+//!
+//! PC's is SC's walk for walk, as
+//! [`pc_hessian_product`](super::hessian_product::pc_hessian_product) is
+//! [`sc_hessian_product`](super::hessian_product::sc_hessian_product)'s:
+//! the walk backwards at the caller's floor, each class with a solve
+//! walked with its report on the pool and its S, K and S₁ kept; Ė by
+//! [`class_energy_hvp_at`] over those base walks; and Ë by
+//! [`pc_second::class_energy_second`] over them, the solve's second
+//! tangent in SC's finish's place, both with the kept span's rotation
+//! taken ([`Rotation::In`]). Sijrs, with no solve, is SC's throughout. The
+//! passes, Φ's share, X and A and the sphere are SC's, the bars' Taylor
+//! line being the class walks' alone. A class whose base walk is kept
+//! below [`KEPT`](super::pc_lift::KEPT) of its metric's largest eigenvalue
+//! has no second derivative and is refused right after that walk, as
+//! [`pc_second::class_energy_second`] would refuse it later. It reports,
+//! as the Hessian's product reports a direction, each class's Schur lift
+//! along the line's CI part u, and PC has no empty perturbers.
 
+use std::cell::RefCell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
-use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut,
@@ -101,14 +122,19 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{Built, Field, Functional, Shape, cut, read, sc_adjoint, symmetrize};
 use super::hessian_product::{
-    adjoint_tangent, phi_tangent, phi_tangent_scratch, product_len, source_tangent,
+    adjoint_tangent, class_lifts, pc_hessian_product_pool, pc_walks, phi_tangent,
+    phi_tangent_scratch, product_len, source_tangent, store_len,
 };
-use super::sc::{Batch, Class, ClassEnergies, ClassEnergy};
+use super::integrals::{Counts, MoBlocks};
+use super::pc_adjoint::{Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len};
+use super::pc_hvp::{Rotation, class_energy_hvp_at};
+use super::pc_lift::{Lift, kept_refusal};
+use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch};
 use super::sc_hvp::{EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch};
 use super::sc_second::{class_energy_second, second_scratch};
 use super::tangent::{builders_second, builders_tangent};
-use super::zc;
+use super::{pc, pc_adjoint, pc_second, sc_hvp, zc};
 use crate::OP_T;
 
 /// [`sc_cubic_product`]'s name in its errors.
@@ -184,6 +210,33 @@ fn held_len(f: &Functional, n_det: usize) -> usize {
         + 1
 }
 
+/// The `(device, pinned, host work)` doubles of the line's scratch at `f`'s
+/// shape over the sigma `sigma` lays out: the held head beside the most of
+/// [`adjoint_tangent`]'s at the walks' `walks`, [`builders_tangent`]'s, the
+/// bars' second tangent's `second`, [`sc_adjoint`]'s, [`zc::adjoint`]'s and
+/// [`phi_tangent`]'s, which take the rest in turn; the host end the most of
+/// theirs, and the host work [`zc::adjoint`]'s.
+fn line_scratch(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    walks: (usize, usize),
+    second: (usize, usize),
+) -> Result<(usize, usize, usize)> {
+    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    let at = f.adjoint_tangent_scratch(n_det, walks)?;
+    let tangent = f.tangent_scratch(n_det)?;
+    let adjoint = f.adjoint_scratch(n_det)?;
+    let zc = zc::adjoint_scratch(f, 1, sigma);
+    let phi = phi_tangent_scratch(f, sigma);
+    let device = [at.0, tangent.0, second.0, adjoint.0, zc.0, phi.0]
+        .into_iter()
+        .fold(0, usize::max);
+    let pinned = [at.1, tangent.1, second.1, adjoint.1, zc.1, phi.1]
+        .into_iter()
+        .fold(0, usize::max);
+    Ok((held_len(f, n_det) + device, pinned, zc.2.max(phi.2)))
+}
+
 /// The `(device, pinned, host work)` doubles of scratch [`sc_cubic_product`]
 /// takes at `f`'s shape over the sigma `sigma` lays out, the walks at
 /// `batch`: the held head beside the most of [`adjoint_tangent`]'s at SC's
@@ -219,25 +272,13 @@ pub fn sc_cubic_product_scratch(
     sigma: &SigmaSpans,
     batch: Batch,
 ) -> Result<(usize, usize, usize)> {
-    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
     let (ad, ap) = class_energies_adjoint_scratch(&f.counts, batch)?;
     let (hd, hp) = class_energies_hvp_scratch(&f.counts, batch)?;
-    let (sd, sp) = Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
+    let second = Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
         let (cd, cp) = second_scratch(class, &f.counts, batch)?;
         Ok::<_, Error>((d.max(cd), p.max(cp)))
     })?;
-    let at = f.adjoint_tangent_scratch(n_det, (ad.max(hd), ap.max(hp)))?;
-    let tangent = f.tangent_scratch(n_det)?;
-    let adjoint = f.adjoint_scratch(n_det)?;
-    let zc = zc::adjoint_scratch(f, 1, sigma);
-    let phi = phi_tangent_scratch(f, sigma);
-    let device = [at.0, tangent.0, sd, adjoint.0, zc.0, phi.0]
-        .into_iter()
-        .fold(0, usize::max);
-    let pinned = [at.1, tangent.1, sp, adjoint.1, zc.1, phi.1]
-        .into_iter()
-        .fold(0, usize::max);
-    Ok((held_len(f, n_det) + device, pinned, zc.2.max(phi.2)))
+    line_scratch(f, sigma, (ad.max(hd), ap.max(hp)), second)
 }
 
 /// SC-NEVPT2's second line tangent of E_corr + Φ's adjoint in (h, B, c) at
@@ -293,12 +334,8 @@ pub fn sc_cubic_product_scratch(
     reason = "the integrals, the strings and sigma, the root, z, the batch, the line, the product and the three scratches"
 )]
 #[allow(
-    clippy::too_many_lines,
-    reason = "the curve, the first tangents, the bars' second tangent, the passes, Φ's, X and A, and the sphere's terms, in order"
-)]
-#[allow(
     clippy::disallowed_macros,
-    reason = "the orbital energies' bars and the class's empty perturbers, a double or a row each"
+    reason = "the class's empty perturbers, a row each"
 )]
 #[track_caller]
 pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -314,21 +351,536 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ScCubicProduct> {
+    let counts = f.counts;
+    let mut empty: [Vec<(usize, f64)>; 8] = std::array::from_fn(|_| vec![]);
+    let (energies, phi, report) = line_product(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (sigma, strings),
+        (vector, z, WHO),
+        line,
+        product,
+        (host, work),
+        scratch,
+        (
+            |x: &Built<'_>, bars: &mut EnergyBars<'_>, lambda, host: &mut Option<H>, scratch| {
+                class_energies_adjoint(
+                    gpu,
+                    &counts,
+                    &x.blocks(),
+                    &x.inputs(),
+                    batch,
+                    bars,
+                    lambda,
+                    host,
+                    scratch,
+                )
+            },
+            |x: &Built<'_>,
+             dot: &Built<'_>,
+             _: Option<Part<'_, f64>>,
+             bars: &mut EnergyBars<'_>,
+             lambda,
+             host: &mut Option<H>,
+             scratch| {
+                class_energies_hvp_partnered(
+                    gpu,
+                    &counts,
+                    &x.blocks(),
+                    &x.inputs(),
+                    (&dot.blocks(), &dot.inputs()),
+                    &[],
+                    batch,
+                    bars,
+                    lambda,
+                    host,
+                    scratch,
+                )
+                .map(|(_, report)| report)
+            },
+            |(blocks, inputs): At<'_, '_>,
+             line,
+             bars: &mut EnergyBars<'_>,
+             lambda: (&mut PartMut<'_, f64>, usize),
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                for (k, &class) in Class::ALL.iter().enumerate() {
+                    let (_, got) = class_energy_second(
+                        gpu,
+                        class,
+                        &counts,
+                        blocks,
+                        inputs,
+                        line,
+                        batch,
+                        bars,
+                        (&mut *lambda.0, lambda.1),
+                        host,
+                        scratch,
+                    )?;
+                    empty[k] = got;
+                }
+                Ok(())
+            },
+        ),
+    )?;
+    Ok(ScCubicProduct {
+        energies,
+        phi,
+        report,
+        empty,
+    })
+}
+
+/// What [`pc_cubic_product`] returns beside the product.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PcCubicProduct {
+    /// PC's class energies at the point, as
+    /// [`pc_hessian_product`](super::hessian_product::pc_hessian_product)'s.
+    pub energies: pc::ClassEnergies,
+    /// Φ = ⟨z, f⟩ at the point.
+    pub phi: f64,
+    /// Each class's Schur lift in [`Class::ALL`]'s order along the line's CI
+    /// part, as [`pc_hessian_product`](super::hessian_product::pc_hessian_product)
+    /// reports a direction's.
+    pub lifts: [Lift; 8],
+}
+
+/// [`pc_cubic_product`]'s name in its errors.
+const PC_WHO: &str = "nevpt2::pc_cubic_product";
+
+/// The `(device, pinned, host work)` doubles of scratch [`pc_cubic_product`]
+/// takes at `f`'s shape over the sigma `sigma` lays out, the walks at
+/// `batch` and `lwork` syevd's work, as
+/// [`pc_hessian_product_scratch`](super::hessian_product::pc_hessian_product_scratch)
+/// takes them: the base walks' S, K and S₁ (one store, every class with a
+/// solve) before [`sc_cubic_product_scratch`]'s with PC's walks in SC's
+/// places, Sijrs's second tangent [`second_scratch`]'s. The caller adds
+/// one `i32` on the device and one pinned.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mcscf::nevpt2::cubic_product::pc_cubic_product_scratch;
+/// use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::Batch;
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
+/// let cubic = pc_cubic_product_scratch(&f, &sigma, (Batch::Width(0), 64)).unwrap();
+/// let hessian = pc_hessian_product_scratch(&f, &sigma, 2, (Batch::Width(0), 64)).unwrap();
+/// assert!(cubic.0 > hessian.0);
+/// assert_eq!(cubic.2, hessian.2);
+/// ```
+///
+/// # Errors
+/// The walks' scratch's, [`Functional::adjoint_tangent_scratch`]'s,
+/// [`Functional::tangent_scratch`]'s and [`Functional::adjoint_scratch`]'s.
+pub fn pc_cubic_product_scratch(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    (batch, lwork): (Batch, usize),
+) -> Result<(usize, usize, usize)> {
+    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    let walks = pc_walks(&f.counts, n_det, batch, lwork)?;
+    let second = second_scratch(Class::Sijrs, &f.counts, batch)?;
+    let (device, pinned, work) = line_scratch(f, sigma, walks, second)?;
+    Ok((store_len(&f.counts, 1) + device, pinned, work))
+}
+
+/// The slabs, in doubles, of the [`HeldPool`] [`pc_cubic_product`] holds
+/// its base walks' reports on over `counts`:
+/// [`pc_hessian_product_pool`]'s at one root, and a second of its last,
+/// the rows a class's second tangent carries ([`pc_second`]'s "On the
+/// device, and what it holds") two of. A step's `mem_budget` makes each
+/// through its `Budget`; every call hands them back by its return.
+///
+/// ```
+/// use fb_mcscf::nevpt2::cubic_product::pc_cubic_product_pool;
+/// use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
+/// let hessian: Vec<usize> = pc_hessian_product_pool(&counts, 1).collect();
+/// let cubic: Vec<usize> = pc_cubic_product_pool(&counts).collect();
+/// assert_eq!(cubic.len(), hessian.len() + 1);
+/// assert_eq!(cubic[cubic.len() - 2..], [2 * 50 * 4 + 50; 2]);
+/// ```
+pub fn pc_cubic_product_pool(counts: &Counts) -> impl Iterator<Item = usize> {
+    let rows = pc_hessian_product_pool(counts, 1).last();
+    pc_hessian_product_pool(counts, 1).chain(rows)
+}
+
+/// PC-NEVPT2's second line tangent of E_corr + Φ's adjoint, as
+/// [`sc_cubic_product`]'s with PC's walks in SC's places (the module's
+/// "PC"), at the conditioning floor `floor` (`[hessian] pc_floor`):
+/// `vector`, `sigma`, the line and `product` are as there. It returns PC's class energies, Φ and the line's
+/// lifts. The host end and `work` hold [`pc_cubic_product_scratch`]'s, and
+/// so does `scratch`; `info` and `host_info` one `i32` each, and `pool`
+/// [`pc_cubic_product_pool`]'s slabs, every one back in it by the return.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for a scratch under the
+/// base walks' store and its held head or an extent past the BLAS's 32-bit
+/// dispatch, and before the adjoint runs for a `vector` whose |c|² is more
+/// than 1e-10 from 1; `Numerical` for a class whose base walk is kept
+/// below [`KEPT`](super::pc_lift::KEPT) of its metric's largest
+/// eigenvalue, before any walk past it; then [`sc_cubic_product`]'s, the
+/// walks' in SC's (`InvalidConfig` for a `pool` with no free slab to hold
+/// a field) and the lifts'.
+///
+/// # Panics
+/// [`adjoint_tangent`]'s and [`class_energy_second`]'s; if the host end is
+/// not home: an earlier read failed and took it.
+#[debug_requires(eq!(f.frozen, 0), "the product is all-electron")]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(z.len(), f.n_mo() * f.n_mo()),
+    "h and z are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()),
+    "B is n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(line.0.len(), h_mo.len()) && eq!(line.1.len(), b_mo.len()) && eq!(line.2.len(), vector.len()),
+    "ḣ, Ḃ and ċ are h's, B's and the vector's lengths"
+)]
+#[debug_requires(
+    eq!(product.len(), product_len(f, vector.len())),
+    "product is one direction's"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "sc_cubic_product's, with the floor, the pool and the solver's flag"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the three walks' closures: the walk backwards, its second order and the bars' second tangent"
+)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "eight class energies and their base walks"
+)]
+#[track_caller]
+pub fn pc_cubic_product<H, I>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    vector: Part<'_, f64>,
+    z: Part<'_, f64>,
+    (batch, floor): (Batch, f64),
+    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    product: &mut impl DeviceSliceMut<f64>,
+    (host, host_info, work, pool): (&mut Option<H>, &mut Option<I>, &mut [f64], &HeldPool),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<PcCubicProduct>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let counts = f.counts;
+    let held = store_len(&counts, 1);
+    if scratch.len() < held {
+        return Err(Error::config(format!(
+            "{PC_WHO}: the scratch is {} doubles, under the {held} the base walks' store holds",
+            scratch.len()
+        )));
+    }
+    let (store, mut rest) = split_at_mut(scratch, held);
+    let walks = RefCell::new((
+        store,
+        Vec::<Held<Pooled>>::with_capacity(Class::ALL.len()),
+        None::<pc::ClassEnergies>,
+        part_mut(info, 0, 1),
+        host_info,
+    ));
+    let (_, phi, lifts) = line_product(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (sigma, strings),
+        (vector, z, PC_WHO),
+        line,
+        product,
+        (host, work),
+        &mut rest,
+        (
+            |x: &Built<'_>,
+             bars: &mut EnergyBars<'_>,
+             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let mut held = walks.borrow_mut();
+                let (store, bases, energies, info, host_info) = &mut *held;
+                let (blocks, inputs) = (x.blocks(), x.inputs());
+                let mut classes = Vec::with_capacity(Class::ALL.len());
+                let mut at = 0;
+                for &class in &Class::ALL {
+                    if class == Class::Sijrs {
+                        classes.push(pc_adjoint::class_energy_adjoint(
+                            gpu,
+                            class,
+                            &counts,
+                            &blocks,
+                            &inputs,
+                            batch,
+                            floor,
+                            bars,
+                            (&mut *lambda, frozen),
+                            host,
+                            host_info,
+                            scratch,
+                            info,
+                        )?);
+                        bases.push(Held::empty());
+                        continue;
+                    }
+                    let len = matrices_len(class, &counts);
+                    let (mut no_bras, mut scratch) = split_at_mut(scratch, 0);
+                    let (energy, _, base) = class_couplings_walk_pooled(
+                        gpu,
+                        class,
+                        &counts,
+                        &blocks,
+                        (&inputs, 1.0),
+                        &[],
+                        (batch, floor),
+                        None::<(&Held, _)>,
+                        bars,
+                        &mut no_bras,
+                        (&mut *lambda, frozen),
+                        (Some(&mut part_mut(store, at, len)), pool),
+                        (host, host_info),
+                        &mut scratch,
+                        info,
+                    )?;
+                    // A class kept too thin has no second derivative:
+                    // refused before any walk past its own.
+                    kept_refusal(class, &base, None).map_err(|e| e.with_context(PC_WHO))?;
+                    bases.push(base);
+                    at += len;
+                    classes.push(energy);
+                }
+                let total = classes.iter().map(|c| c.energy).sum();
+                let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+                    .map_err(|_| Error::config(format!("{PC_WHO}: not eight classes")))?;
+                let sc = classes.clone().map(|c| ClassEnergy {
+                    norm: 0.0,
+                    energy: c.energy,
+                    amplitudes: Vec::new(),
+                });
+                *energies = Some(pc::ClassEnergies { classes, total });
+                Ok(ClassEnergies { classes: sc, total })
+            },
+            |x: &Built<'_>,
+             dot: &Built<'_>,
+             u: Option<Part<'_, f64>>,
+             bars: &mut EnergyBars<'_>,
+             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let mut held = walks.borrow_mut();
+                let (store, bases, _, info, host_info) = &mut *held;
+                let (blocks, inputs) = (x.blocks(), x.inputs());
+                let direction = (&dot.blocks(), &dot.inputs());
+                let mut at = 0;
+                for (&class, base) in Class::ALL.iter().zip(&*bases) {
+                    if class == Class::Sijrs {
+                        sc_hvp::class_energy_hvp(
+                            gpu,
+                            class,
+                            &counts,
+                            &blocks,
+                            &inputs,
+                            direction,
+                            batch,
+                            bars,
+                            (&mut *lambda, frozen),
+                            host,
+                            scratch,
+                        )?;
+                        continue;
+                    }
+                    let len = matrices_len(class, &counts);
+                    class_energy_hvp_at(
+                        gpu,
+                        class,
+                        &counts,
+                        &blocks,
+                        &inputs,
+                        direction,
+                        (batch, floor, Rotation::In),
+                        (base, part(&*store, at, len)),
+                        bars,
+                        (&mut *lambda, frozen),
+                        (host, host_info),
+                        scratch,
+                        info,
+                    )?;
+                    at += len;
+                }
+                u.map(|u| {
+                    class_lifts(
+                        gpu,
+                        (&counts, strings),
+                        (&inputs, direction.1, u),
+                        (bases, floor),
+                        (host, host_info),
+                        scratch,
+                        info,
+                    )
+                })
+                .transpose()
+            },
+            |(blocks, inputs): At<'_, '_>,
+             line,
+             bars: &mut EnergyBars<'_>,
+             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let mut held = walks.borrow_mut();
+                let (store, bases, _, info, host_info) = &mut *held;
+                let mut at = 0;
+                for (&class, base) in Class::ALL.iter().zip(&*bases) {
+                    if class == Class::Sijrs {
+                        class_energy_second(
+                            gpu,
+                            class,
+                            &counts,
+                            blocks,
+                            inputs,
+                            line,
+                            batch,
+                            bars,
+                            (&mut *lambda, frozen),
+                            host,
+                            scratch,
+                        )?;
+                        continue;
+                    }
+                    let len = matrices_len(class, &counts);
+                    pc_second::class_energy_second(
+                        gpu,
+                        class,
+                        &counts,
+                        blocks,
+                        inputs,
+                        line,
+                        (batch, floor, Rotation::In),
+                        (base, part(&*store, at, len)),
+                        bars,
+                        (&mut *lambda, frozen),
+                        (host, host_info),
+                        scratch,
+                        info,
+                    )?;
+                    at += len;
+                }
+                Ok(())
+            },
+        ),
+    )?;
+    let (_, _, energies, _, _) = walks.into_inner();
+    match (energies, lifts) {
+        (Some(energies), Some(lifts)) => Ok(PcCubicProduct {
+            energies,
+            phi,
+            lifts,
+        }),
+        _ => Err(Error::config(format!("{PC_WHO}: the line took no walk"))),
+    }
+}
+
+/// The builders' value at a point or along a line, as the class walks
+/// take it: its MO blocks and its energy inputs.
+type At<'b, 'i> = (&'b MoBlocks<Part<'b, f64>>, &'b EnergyInputs<'i>);
+
+/// The second line tangent's one body over the walks `walks` (the module's
+/// "The line on the bars"): the class walk backwards, its second order
+/// (given the line's CI part u along the line, none along the curve's
+/// (0, 0, ĉ″)) and every class's bars' second tangent along the builders'
+/// first and second tangents, onto the bars and Λ̈. It returns the walk's
+/// energies, Φ and the second order's along the line; `who` names the
+/// product in its errors.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the public products', and the walks"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the curve, the first tangents, the bars' second tangent, the passes, Φ's, X and A, and the sphere's terms, in order"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the three walks' closures, their arguments spelled out once"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the orbital energies' bars, a double an orbital"
+)]
+#[track_caller]
+fn line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (vector, z, who): (Part<'_, f64>, Part<'_, f64>, &str),
+    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    product: &mut impl DeviceSliceMut<f64>,
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    (walk, mut hvp, mut second): (
+        impl FnOnce(
+            &Built<'_>,
+            &mut EnergyBars<'_>,
+            (&mut PartMut<'_, f64>, usize),
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<ClassEnergies>,
+        impl FnMut(
+            &Built<'_>,
+            &Built<'_>,
+            Option<Part<'_, f64>>,
+            &mut EnergyBars<'_>,
+            (&mut PartMut<'_, f64>, usize),
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<R>,
+        impl FnMut(
+            At<'_, '_>,
+            (At<'_, '_>, At<'_, '_>),
+            &mut EnergyBars<'_>,
+            (&mut PartMut<'_, f64>, usize),
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Status,
+    ),
+) -> Result<(ClassEnergies, f64, R)> {
     let s = Shape::of(f);
     let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
     let (m2, bq, n_det) = (m * m, q * m * m, vector.len());
-    let (outputs, arrays, walk) = (f.outputs_len(), f.arrays_len(), walk_len(&s));
+    let (outputs, arrays, walk_set) = (f.outputs_len(), f.arrays_len(), walk_len(&s));
     let held = held_len(f, n_det);
     if scratch.len() < held {
         return Err(Error::config(format!(
-            "{WHO}: the scratch is {} doubles, under the {held} its head holds",
+            "{who}: the scratch is {} doubles, under the {held} its head holds",
             scratch.len()
         )));
     }
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
-                "{WHO}: {what} of {extent} is past the BLAS's 32-bit dispatch"
+                "{who}: {what} of {extent} is past the BLAS's 32-bit dispatch"
             ))
         })
     };
@@ -352,9 +904,9 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut h_t, mut rest) = split_at_mut(&mut rest, 2 * m2);
     let (mut lambda_t, mut rest) = split_at_mut(&mut rest, 2 * bq);
     let (mut y_t, mut rest) = split_at_mut(&mut rest, 2 * n_det);
-    let (mut e0, mut rest) = split_at_mut(&mut rest, walk);
-    let (mut e1, mut rest) = split_at_mut(&mut rest, walk);
-    let (mut e2, mut rest) = split_at_mut(&mut rest, walk);
+    let (mut e0, mut rest) = split_at_mut(&mut rest, walk_set);
+    let (mut e1, mut rest) = split_at_mut(&mut rest, walk_set);
+    let (mut e2, mut rest) = split_at_mut(&mut rest, walk_set);
     let (mut h_s, mut rest) = split_at_mut(&mut rest, m2);
     let (mut b_s, mut rest) = split_at_mut(&mut rest, bq);
     let (mut c_s, mut rest) = split_at_mut(&mut rest, n_det);
@@ -374,7 +926,7 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let norm2 = inner(&vector, &vector, ni, host)?;
     if (norm2 - 1.0).abs() > UNIT {
         return Err(Error::config(format!(
-            "{WHO}: |c|² is {norm2:.17}: the vector must be a unit vector within {UNIT:e}"
+            "{who}: |c|² is {norm2:.17}: the vector must be a unit vector within {UNIT:e}"
         )));
     }
     let (h_dot, b_dot, c_dot) = line;
@@ -411,13 +963,9 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     // E_corr's adjoint and its first tangents along both, the walk's bars
     // Ē and the line's Ė kept as they are handed over.
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "the orbital energies' bars, a double an orbital"
-    )]
     let mut energy_host = [0, 1, 2].map(|_| (vec![0.0; s.c], vec![0.0; s.v]));
-    let (counts, mut next) = (f.counts, 0);
-    let mut report = None;
+    let mut next = 0;
+    let mut along = None;
     let (energies, _) = {
         let [h0, h1, _] = &mut energy_host;
         adjoint_tangent(
@@ -436,18 +984,8 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                  bars: &mut EnergyBars<'_>,
                  lambda,
                  host: &mut Option<H>,
-                 scratch| {
-                    let energies = class_energies_adjoint(
-                        gpu,
-                        &counts,
-                        &x.blocks(),
-                        &x.inputs(),
-                        batch,
-                        bars,
-                        lambda,
-                        host,
-                        scratch,
-                    )?;
+                 scratch: &mut PartMut<'_, f64>| {
+                    let energies = walk(x, bars, lambda, host, scratch)?;
                     keep(gpu, &s, bars, &mut e0, h0)?;
                     Ok(energies)
                 },
@@ -456,25 +994,14 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                  bars: &mut EnergyBars<'_>,
                  lambda,
                  host: &mut Option<H>,
-                 scratch| {
-                    let (_, got) = class_energies_hvp_partnered(
-                        gpu,
-                        &counts,
-                        &x.blocks(),
-                        &x.inputs(),
-                        (&dot.blocks(), &dot.inputs()),
-                        &[],
-                        batch,
-                        bars,
-                        lambda,
-                        host,
-                        scratch,
-                    )?;
-                    if next == 0 {
-                        keep(gpu, &s, bars, &mut e1, h1)?;
-                        report = Some(got);
-                    }
+                 scratch: &mut PartMut<'_, f64>| {
+                    let first = next == 0;
                     next += 1;
+                    let got = hvp(x, dot, first.then_some(u), bars, lambda, host, scratch)?;
+                    if first {
+                        keep(gpu, &s, bars, &mut e1, h1)?;
+                        along = Some(got);
+                    }
                     Ok(())
                 },
             ),
@@ -485,7 +1012,7 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             &mut work_d,
         )?
     };
-    let report = report.ok_or_else(|| Error::config(format!("{WHO}: the line took no walk")))?;
+    let along = along.ok_or_else(|| Error::config(format!("{who}: the line took no walk")))?;
 
     // Φ's adjoint onto E_corr's and its first tangents onto theirs.
     let phi = zc::adjoint(
@@ -520,8 +1047,6 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut x_out, mut a_out) = split_at_mut(&mut rest, m2);
     stream.zero(&mut lambda_out)?;
     stream.zero(&mut e2)?;
-    #[allow(clippy::disallowed_macros, reason = "a class's empty perturbers")]
-    let mut empty: [Vec<(usize, f64)>; 8] = std::array::from_fn(|_| vec![]);
     {
         let (mut first_set, mut second_set) = split_at_mut(&mut tangents, outputs);
         let (v, firsts) = builders_tangent(
@@ -547,13 +1072,13 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             host,
             &mut work_d,
         )?;
-        let (first, second) = (&firsts[0].built, &seconds[0].built);
+        let (first, second_built) = (&firsts[0].built, &seconds[0].built);
         let (dot_blocks, dot_inputs) = (first.blocks(), first.inputs());
-        let (ddot_blocks, ddot_inputs) = (second.blocks(), second.inputs());
+        let (ddot_blocks, ddot_inputs) = (second_built.blocks(), second_built.inputs());
         let (blocks, inputs) = (v.built.blocks(), v.built.inputs());
         let [_, _, (core, virt)] = &mut energy_host;
         let mut lens = runs(&s).map(|r| r.1).into_iter();
-        let mut rest = part_mut(&mut e2, 0, walk);
+        let mut rest = part_mut(&mut e2, 0, walk_set);
         cut!(rest, lens; h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac);
         let mut bars2 = EnergyBars {
             h1e,
@@ -569,22 +1094,14 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             e_core: core,
             e_virt: virt,
         };
-        for (k, &class) in Class::ALL.iter().enumerate() {
-            let (_, got) = class_energy_second(
-                gpu,
-                class,
-                &f.counts,
-                &blocks,
-                &inputs,
-                ((&dot_blocks, &dot_inputs), (&ddot_blocks, &ddot_inputs)),
-                batch,
-                &mut bars2,
-                (&mut lambda_out, f.frozen),
-                host,
-                &mut work_d,
-            )?;
-            empty[k] = got;
-        }
+        second(
+            (&blocks, &inputs),
+            ((&dot_blocks, &dot_inputs), (&ddot_blocks, &ddot_inputs)),
+            &mut bars2,
+            (&mut lambda_out, f.frozen),
+            host,
+            &mut work_d,
+        )?;
     }
     symmetrize(gpu, &mut lambda_out, (m, q), &mut work_d, f.tile_bytes)?;
 
@@ -738,12 +1255,7 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     ] {
         permute(gpu, scale, (&from, &whole_c), 1.0, (&mut y_out, &whole_c))?;
     }
-    Ok(ScCubicProduct {
-        energies,
-        phi,
-        report,
-        empty,
-    })
+    Ok((energies, phi, along))
 }
 
 /// ⟨x, v⟩ over `n` doubles, through `dot` and the host end.
