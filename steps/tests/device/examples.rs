@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 62] = [
+const EXAMPLES: [&str; 63] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -100,6 +100,7 @@ const EXAMPLES: [&str; 62] = [
     "qd_nevpt2_dw_hessian.toml",
     "qd_nevpt2_uniform.toml",
     "qd_nevpt2_uniform_gradient.toml",
+    "qd_nevpt2_uniform_nac.toml",
     "qd_nevpt2_dw_uniform.toml",
     "nevpt2_hessian.toml",
     "rasci.toml",
@@ -1645,6 +1646,95 @@ fn qd_nevpt2_uniform_gradient_example() {
             let sum: f64 = (0..atoms).map(|a| at(k, a, axis)).sum();
             assert!(sum.abs() <= 1e-8, "state {k}, axis {axis}: {sum:e}");
         }
+    }
+}
+
+/// The uniform PC-QD-NEVPT2 coupling's example, skew formaldehyde's
+/// states 0 and 2 over a CASSCF at β = 3, end to end from the config:
+/// `nevpt2_response.json` PC and `"perturbers": "uniform"`; `nac.json`
+/// with `pieces`, its weights the `beta3` case's of `fb-mcscf`'s
+/// `qd_nevpt2_uniform_gradient/h2co_skew_ccpvdz_sa3.json` within 1e-6
+/// (two convergences at `conv_tol_grad` 1e-8), each solve's residual under
+/// `[casscf] response_tolerance`'s default 1e-10; and up to the sign
+/// s_P s_Q, read off the latter, d · h_PQ against the case's
+/// `heff_coupling` and d · (d^NEV + d^CAS) against its `overlap_coupling`,
+/// each within max(1e-6, twice its error estimate), `docs/nevpt2_gradient.md`'s
+/// "The bars" coupling row.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `qd_nevpt2_uniform_nac_device.rs`'
+/// `the_uniform_coupling_is_the_differences_and_folds_to_its_pieces` is its
+/// fast representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_uniform_nac_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let doubles = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .flat_map(|x| match x.as_array() {
+                Some(row) => row.iter().map(|y| y.as_f64().unwrap()).collect(),
+                None => Vec::from([x.as_f64().unwrap()]),
+            })
+            .collect()
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/qd_nevpt2_uniform_gradient/h2co_skew_ccpvdz_sa3.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["variant"] == "beta3")
+        .expect("the β = 3 case");
+    let dir = ran(
+        "example_qd_nevpt2_uniform_nac",
+        "qd_nevpt2_uniform_nac.toml",
+    );
+    let read = |file: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        println!("{file}: {text}");
+        serde_json::from_str(&text).expect(file)
+    };
+    let (response, nac) = (read("nevpt2_response.json"), read("nac.json"));
+    assert_eq!(
+        (&response["contraction"], &response["perturbers"]),
+        (&"pc".into(), &"uniform".into())
+    );
+    assert_eq!(doubles(&nac["states"]), [0.0, 2.0]);
+    for (got, want) in doubles(&nac["weights"])
+        .iter()
+        .zip(doubles(&case["weights"]))
+    {
+        println!("a weight {got:.10} against {want:.10}");
+        assert!((got - want).abs() <= 1e-6, "a weight {got}, not {want}");
+    }
+    assert!(doubles(&nac["residuals"]).iter().all(|r| *r <= 1e-10));
+    let direction = doubles(&json["direction"]);
+    let along = |piece: &str| -> f64 {
+        (doubles(&nac[piece]).iter().zip(&direction))
+            .map(|(x, d)| x * d)
+            .sum()
+    };
+    let ediff = nac["ediff"].as_f64().unwrap();
+    let reference = |family: &str| -> (f64, f64) {
+        let at = (case["pc"][family].as_array().unwrap().iter())
+            .find(|r| r["bra"] == 0 && r["ket"] == 2)
+            .expect("the pair");
+        let bar = 1e-6_f64.max(2.0 * at["error_estimate"].as_f64().unwrap());
+        (at["directional"].as_f64().unwrap(), bar)
+    };
+    let zeroth = along("numerator") / ediff + along("cas");
+    let (want, bar) = reference("overlap_coupling");
+    let sign = (zeroth * want).signum();
+    println!("s_P s_Q = {sign}");
+    let h = sign * along("numerator");
+    for (label, got, (want, bar)) in [
+        ("d^NEV + d^CAS", sign * zeroth, (want, bar)),
+        ("h_PQ", h, reference("heff_coupling")),
+    ] {
+        let miss = (got - want).abs();
+        println!("{label}: {got:.10} against {want:.10}, |d| {miss:.1e} (bar {bar:.1e})");
+        assert!(miss <= bar, "{label}: |d| = {miss:e} past {bar:e}");
     }
 }
 

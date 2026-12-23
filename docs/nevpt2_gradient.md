@@ -605,6 +605,14 @@ D^PT2 depends on the weights through ε over γ_SA, but it multiplies
 ⟨φ_x|∇φ_y⟩ and is not differentiated, so the weights reach d^PT2 only
 through the orbitals' response, which u carries; no q.
 
+**Under the uniform perturber space** ("The uniform perturber space")
+h_PQ is the uniform W form at W^PQ; d^CAS is unchanged, so two CASSCF
+roots within 1e-8 that T^PQ couples are still refused. D^PT2 is over the
+union space's Ψ⁽¹⁾_M, `nac::uniform_pt2_transition_density`: each of
+Sr, Si and Sir walks its stacked span once at the model space's h whole,
+each amplitude added into its block's row t as the walk forms it. The
+pieces, the fold and the dynamic weights are as above.
+
 ## Frozen core
 
 The gradients take `[nevpt2] frozen_core` ([`nevpt2.md`](nevpt2.md),
@@ -774,6 +782,8 @@ uniform space's ("The uniform perturber space"): the streamed tenants at
 and `pc_effective_hamiltonian_uniform` at h whole, then
 `qd_lagrangian_uniform_rows` at W. The record says `"perturbers":
 "uniform"` and each state's `tau`; a load of the other space is refused.
+A coupling beside it (#4881) takes h_PQ's Lagrangian at W^PQ the same
+way, one seed a walk, and D^PT2 over the same forward's f3s.
 
 **Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
 `quasi_degenerate`, fixed weights, every electron), `nevpt2_response`
@@ -894,7 +904,7 @@ the fold's u in h_PQ's mix and `Roots::correct` not called. `nac.json` holds `dy
 | `[nevpt2]` with `[gradient]` | | The SC- or PC-NEVPT2 gradient (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[gradient] root` of a state average, at fixed or dynamic weights; `frozen_core` taken |
 | `[gradient] root` | 0 | Without `quasi_degenerate`, 0 alone; with it, the QD state K, H_eff's eigenvalues ascending; past the last is `InvalidConfig` naming the key |
 | `[gradient] roots` | | With `quasi_degenerate` at fixed weights, two or more distinct QD states, H_eff's eigenvalues ascending, `nevpt2_response` solving each in the list's order ("Steps"); one state is `root` |
-| `[nevpt2] perturbers = "uniform"` with `[gradient]` | | Each PC-QD state's over the uniform space ("Steps") |
+| `[nevpt2] perturbers = "uniform"` with `[gradient]` or `[nac]` | | Each PC-QD state's, or the pair's coupling, over the uniform space ("Steps") |
 | `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket, at fixed or dynamic weights; beside `[gradient]` both properties in one run ("Steps") |
 | `[nac] pieces` | false | true reports h_PQ, d^CAS, d^PT2 and csf beside the total, three derivative passes; false one pass over their sum |
 | `[nac] mult_ediff`, `use_etfs` | false, false | "The coupling" |

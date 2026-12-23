@@ -1186,6 +1186,7 @@ fn uniform_multipliers<'a>(
         ),
         dynamic,
         None,
+        None,
     )?;
     let sums = (
         download(held, end, h_bar, m * m)?,

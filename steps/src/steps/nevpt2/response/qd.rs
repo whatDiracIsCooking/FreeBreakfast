@@ -151,10 +151,10 @@ pub(super) fn solve<'a: 'r, 'r>(
         (weights, energies, &w),
         (pc, counts, host_info, info, perturbers),
         (relaxed, diagonal, tolerance),
-        (adjoint.0, &mut out.lambda[lambda], adjoint.1),
+        (adjoint.0, (&mut out.lambda[lambda]).into(), adjoint.1),
         (&mut out.zc[zc], z_o, z_c, &mut theta[..], &mut zeta[..]),
         dynamic.as_ref(),
-        (walked, start),
+        (walked, None, start),
     )?;
     if let Some(kept) = out.kept.as_mut() {
         kept.set([&got.p, &got.a, &got.q, &got.u]);

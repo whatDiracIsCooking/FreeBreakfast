@@ -273,9 +273,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         .or(t.end)
                         .map(|span| scratch.pinned(GPU0, span));
                     let mut walked = None;
-                    // Each state on the same tenants, the last's walk beside h_PQ's seed.
+                    // Each state on the same tenants, the last's walk beside h_PQ's seed
+                    // (the uniform space's walks a seed alone).
                     for (at, &k) in states.iter().enumerate().filter(|_| solves_state) {
-                        let pq = out.coupling.is_some() && at == last;
+                        let pq = out.coupling.is_some() && at == last && !uniform;
                         walked = qd::solve(
                             out,
                             &mut lagrange,
@@ -305,7 +306,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             held,
                             ((c, h), (h_mo, &mut b), roots, (weights, energies)),
                             ((nc, a), (e_core, into)),
-                            (floor, &counts, mult_ediff, &mut dynamic),
+                            (floor, &f, mult_ediff, &mut dynamic),
                             (&spectrum, solves_state, walked.take()),
                             (
                                 &mut relaxed,

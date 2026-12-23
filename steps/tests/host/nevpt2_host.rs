@@ -183,8 +183,9 @@ fn quasi_degenerate_plans_over_two_roots_and_is_refused_beside_casci_or_one() {
 /// perturbers'; beside `[gradient]` too, the response's uniform tenants
 /// charged beyond the state-specific response's; with `contraction =
 /// "sc"` or without `quasi_degenerate` it is refused naming both keys;
-/// beside `[nac]` or `[hessian]`, `Unsupported` at that table's line
-/// naming it and the key; an unknown value by the parse at its line.
+/// beside `[nac]` it plans, the coupling's tenants charged too; beside
+/// `[hessian]`, `Unsupported` at that table's line naming it and the key;
+/// an unknown value by the parse at its line.
 #[test]
 fn uniform_perturbers_plan_over_pc_qd_and_are_refused_elsewhere() {
     let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
@@ -243,15 +244,25 @@ fn uniform_perturbers_plan_over_pc_qd_and_are_refused_elsewhere() {
         "the uniform response's tenants are charged: {}",
         run.table
     );
-    for (table, keys) in [("nac", "states = [0, 1]\n"), ("hessian", "root = 1\n")] {
-        let tables = format!("{uniform}[{table}]\n{keys}");
-        let error = refused(table, dry("", FITTED, &tables));
-        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-        for name in [format!("[{table}]"), "perturbers".to_owned()] {
-            assert!(error.message.contains(&name), "{name}: {error}");
-        }
-        assert!(error.message.contains("config:"), "at its line: {error}");
+    // Beside `[nac]`, at pieces and folded: the coupling's walks are charged too.
+    for pieces in [true, false] {
+        let nac = format!("[nac]\nstates = [0, 1]\npieces = {pieces}\n");
+        let state_specific = response(&dry("", FITTED, &format!("{sa2}{qd}{nac}")).unwrap());
+        let run = dry("", FITTED, &format!("{uniform}{nac}")).unwrap();
+        assert_ne!(
+            response(&run),
+            state_specific,
+            "the uniform coupling's tenants are charged: {}",
+            run.table
+        );
     }
+    let tables = format!("{uniform}[hessian]\nroot = 1\n");
+    let error = refused("hessian", dry("", FITTED, &tables));
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    for name in ["[hessian]", "perturbers"] {
+        assert!(error.message.contains(name), "{name}: {error}");
+    }
+    assert!(error.message.contains("config:"), "at its line: {error}");
     let tables = format!("{sa2}{qd}perturbers = \"both\"\n");
     let error = refused("perturbers = both", dry("", FITTED, &tables));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
