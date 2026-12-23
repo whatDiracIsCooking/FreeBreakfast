@@ -123,9 +123,11 @@ impl Step<MainBus> for Gradient<Casscf> {
     /// # Errors
     /// `InvalidConfig` for a load beside `[gradient] terms`, or of a
     /// `gradient.json` that is not the record or lacks a field the plan
-    /// writes (`record::read`).
+    /// writes (`record::read`); `Unsupported` for `[gradient] roots`,
+    /// naming it: several states' sum and record are not built.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<GradientOutput> {
         let (config, options) = (&shared.config, shared.options::<Self>());
+        crate::steps::gradient::refuse_roots(config, Self::NAME)?;
         if let Some(record) = check_record::<Self, Value>(shared, options.terms, RECORD)? {
             read::<Self>(shared, record)?;
         }

@@ -43,10 +43,10 @@ use crate::steps::hessian::sum::Hessian;
 impl DfGradientOutput {
     /// Pass `k`'s D, W, W_PQ and three-center term, `n_ao²`, `n_ao²`,
     /// `n_aux²` and `n_atom × 3`, as `Nac<Casscf>`'s host terms take them:
-    /// of the QD-NEVPT2 coupling with `[nac] pieces`, h_PQ's, d^CAS's and
-    /// d^PT2's in that order, after QD state K's where `[gradient]` is
-    /// beside it ([`Self::passes`]), of every other plan the one pass. The
-    /// CASSCF's.
+    /// one a QD state of `[gradient] roots` in its order, then of the
+    /// QD-NEVPT2 coupling with `[nac] pieces` h_PQ's, d^CAS's and d^PT2's
+    /// in that order, after the states' where `[gradient]` is beside it
+    /// ([`Self::passes`]), of every other plan the one pass. The CASSCF's.
     #[must_use]
     pub fn pass(&self, k: usize) -> (&[f64], &[f64], &[f64], &[f64]) {
         let at = |x: &[f64]| x.len() / self.passes;

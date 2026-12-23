@@ -1,5 +1,7 @@
 //! `Densities<Casscf>`: `DfGradient<Casscf>`'s D and W of its first pass
-//! (the parent's module doc).
+//! (the parent's module doc), and every pass's past it that
+//! `one_electron_gradient` sweeps: the other states' of `[gradient] roots`,
+//! then the coupling's.
 
 use std::marker::PhantomData;
 
@@ -11,7 +13,7 @@ use super::{Casscf, Densities, DensitiesOutput, Method, budget_of, files_of, upl
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::{self, File};
 use crate::steps::Entry;
-use crate::steps::casscf::gradient::passes::after_state;
+use crate::steps::casscf::gradient::passes::{after_state, states};
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput};
 
 impl Step<MainBus> for Densities<Casscf> {
@@ -29,17 +31,18 @@ impl Step<MainBus> for Densities<Casscf> {
     }
 
     /// D and W on the heap and on gpu0, and their staging, pinned; the
-    /// coupling's passes' D and W on the heap, `2 n_ao²` a pass.
+    /// other states' and the coupling's passes' D and W on the heap,
+    /// `2 n_ao²` a pass.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DensitiesOutput> {
         let n = shared.dims.n_ao;
         Ok(DensitiesOutput {
-            coupling: budget.heap(2 * n * n * after_state(&shared.config)),
+            coupling: budget.heap(2 * n * n * past_first(&shared.config)),
             ..budget_of(shared, budget)
         })
     }
 
-    /// `df_gradient`'s D and W of the root's functional, its first pass,
-    /// and the coupling's after it.
+    /// `df_gradient`'s D and W of the first state's functional, its first
+    /// pass, and the other states' and the coupling's after it.
     fn compute(
         out: &mut DensitiesOutput,
         view: &View<'_, MainBus, Self>,
@@ -78,7 +81,14 @@ impl Step<MainBus> for Densities<Casscf> {
     }
 }
 
-/// The coupling's passes' D and W from `pass`, those after the state's.
+/// The passes past the first `one_electron_gradient` sweeps: the other
+/// states', then the coupling's where `[gradient]` is beside it.
+fn past_first(config: &Config) -> usize {
+    states(config) - 1 + after_state(config)
+}
+
+/// The passes' D and W from `pass` past the first, the last
+/// [`past_first`] of them.
 fn coupling(out: &mut DensitiesOutput, pass: &DfGradientOutput) {
     let len = 2 * out.d.len();
     let first = pass.passes() - out.coupling.len() / len.max(1);

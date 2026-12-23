@@ -715,8 +715,12 @@ or more roots, so a one-root run's is the single state's, span for span.
 With `[gradient] roots` (#5095) the point, the forward walk and H_eff run
 once, then each state's Lagrangian in order on the same tenants, the last's
 walk beside a coupling's seed: the scratch is one state's (with no coupling,
-plus an `n_mo²` host end), the `Output` one entry a state. Several states'
-files and derivative pass are not built, refused `Unsupported`.
+plus an `n_mo²` host end), the `Output` one entry a state. The CASSCF's `df_gradient`
+makes one pass a state in the list's order, then a coupling's;
+`densities` carries every pass's D and W past the first, and
+`one_electron_gradient` sweeps them once, each state's terms apart in its
+`Output`, a state's after another's. `gradient`'s sum of several states
+is not built, refused `Unsupported` naming the key.
 
 **Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
 `quasi_degenerate`, fixed weights, every electron), `nevpt2_response`

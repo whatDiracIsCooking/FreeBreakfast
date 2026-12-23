@@ -7,8 +7,10 @@
 //! multipliers and the root's one-hot mix in their place (v = e_I + u with
 //! dynamic weights, "Dynamic weights"), the store `n_occ × n_mo`; beside
 //! `[nevpt2]` `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ, of a
-//! QD coupling at h_PQ's (its `Coupling::h_pq`), with `[gradient]` beside
-//! the coupling the state's pass first and the coupling's after it; of a CASSCF
+//! QD coupling at h_PQ's (its `Coupling::h_pq`); one pass a state of
+//! `[gradient] roots`, in its order, at the state's multipliers, adjoint
+//! and mix; with `[gradient]` beside the coupling the states' passes
+//! first and the coupling's after them; of a CASSCF
 //! coupling (`[nac] states`), [`fb_mcscf::gradient::Tenants::coupling`]'s
 //! at the pair and u (zero at fixed weights), then the CSF term's matrix
 //! ([`fb_mcscf::nac::csf_matrix`]).
@@ -95,11 +97,9 @@ impl Step<MainBus> for DfGradient<Casscf> {
     /// `Unsupported`: [`gradient::fits`]'s (of a state average
     /// [`gradient::lagrangian_fits`]'s), a basis past the derivative
     /// kernels and a set `[eri] mem_per_gpu` under its calls' least,
-    /// naming the key; the store and its partner past the host cap; and
-    /// `[gradient] roots`, naming it: one pass a state is not built.
+    /// naming the key; and the store and its partner past the host cap.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
-        crate::steps::gradient::refuse_roots(&shared.config, Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
         let dims = &shared.dims;
@@ -268,46 +268,13 @@ impl Step<MainBus> for DfGradient<Casscf> {
         } else if let Some(nevpt2) = &nevpt2 {
             let mut body = t.body.carve(scratch)?;
             let at = (&dims.eri, (&shared.basis, aux));
-            // A coupling's passes past the first block: beside the state's
-            // h_PQ's first, then the pieces'.
-            if let Some(k) = nevpt2.coupling() {
-                let (mut rest_t, mut rest_w, mut rest_d) = (rest_t, rest_w, rest_d);
-                if state {
-                    let h = &k.h_pq;
-                    let (t_pq, t_rest) = rest_t.split_at_mut(atoms);
-                    let (w_pq, w_rest) = rest_w.split_at_mut(q * q);
-                    let (d_pq, d_rest) = rest_d.split_at_mut(2 * n * n);
-                    body.with_adjoint(
-                        manager,
-                        at,
-                        held,
-                        (c, m),
-                        (nc, a),
-                        solution,
-                        (&h.mix, Some(&h.pairs[..])),
-                        (part(&h.z_o, 0, count), part(&h.z_c, 0, r * dim), &h.theta),
-                        fock,
-                        &h.adjoint(),
-                        (&mut out.store[..], &mut out.partner[..]),
-                        (&mut d, &mut w),
-                        GradientInto {
-                            three_center: t_pq,
-                            w: w_pq,
-                            exchange: None,
-                        },
-                    )?;
-                    ends = passes::download(held, (&d, &w), ends, d_pq)?;
-                    (rest_t, rest_w, rest_d) = (t_rest, w_rest, d_rest);
-                }
-                if k.pieces {
-                    ends = passes::pieces(
-                        (&mut body, manager, at, held),
-                        (((c, m), (nc, a)), solution, fock, k),
-                        ((&mut out.store[..], &mut out.partner[..]), (&mut d, &mut w)),
-                        (ends, (rest_t, rest_w, rest_d)),
-                    )?;
-                }
-            }
+            let others = passes::states(&shared.config) - 1;
+            ends = passes::rest(
+                (&mut body, manager, at, held),
+                (((c, m), (nc, a)), solution, fock, (nevpt2, (others, state))),
+                ((&mut out.store[..], &mut out.partner[..]), (&mut d, &mut w)),
+                (ends, (rest_t, rest_w, rest_d)),
+            )?;
             // The first block's: of a coupling alone h_PQ's, else the state's.
             let (z_o, z_c, pairs, theta, adjoint) = match nevpt2.coupling().filter(|_| !state) {
                 Some(k) => {
