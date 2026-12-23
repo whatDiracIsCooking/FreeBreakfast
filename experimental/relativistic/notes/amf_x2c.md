@@ -188,3 +188,117 @@ Cloud container, 2 threads, one run each, `cargo test` in debug:
 - The generator: O 0.6 s, S 3.1 s, Br 40.6 s, I 162.7 s; Br⁻ X2C 55.9 s
   and DHF 31.9 s, I⁻ X2C 151.9 s and DHF 199.7 s (since dropped); the
   whole 10 min 47 s.
+
+# The molecule's correction (#5654)
+
+## What was built
+
+`amf_x2c::correction(basis, molecule, c) -> Result<Vec<f64>>`: over
+`basis`'s AOs, each atom's `block` at the atom's SAD density on its
+diagonal block, zero between atoms, `nao × nao` column-major, hartree,
+symmetric: `amfi::operator`'s layout and density
+(`fb_stamps::sad_density`, the baked `fb_io::sad` stamp in a compiled-in
+set), one block per distinct element. It is a fixed, density-independent
+one-electron term, added to a one-electron X2C or DLU `h`.
+`amf_x2c::correction_at(basis, molecule, density, c)` is the same at a
+given guess density (its atom diagonal blocks), which `correction` calls:
+the x2c-SVPall cases need it, since that set carries no baked stamp and
+the tree's own atomic SCF is not PySCF's to 1e-12.
+
+**The energy counts twice.** `Δ` in `h` gives the right Fock term (the
+derivative of the picture-change energy `½⟨D, ΔG[D]⟩` at the atoms'
+densities), but `E[h + Δ]` counts `⟨D, Δ⟩`, twice that energy. So the
+summary carries, beside the issue's `E[h + Δ] − E[h]`, the consistent
+shift `E[h + Δ] − ½⟨D_Δ, Δ⟩ − E[h]` (`D_Δ` the corrected SCF's density),
+exactly half to six figures. A port that adds `Δ` to `h` subtracts
+`½⟨D, Δ⟩` from the energy, as amfX2C does with its fixed terms.
+
+## The reference and the bars
+
+`reference/amf_x2c_molecule.py` assembles `Δ` in numpy from #5651's
+committed atom blocks (O, S, Br in contracted cc-pVDZ, I in contracted
+x2c-SVPall) and, where none is committed, `amf_x2c.delta_g` of the atom
+(H in both sets, Br in x2c-SVPall) at the same model density: the baked
+stamp in cc-pVDZ, PySCF's spherically averaged atomic RHF
+(`amf_x2c.atomic_density`, rounded to 1e-10) in x2c-SVPall, committed as
+the molecule's `<case>_guess_density.npy`. Then PySCF's RHF over
+`sfx2c1e`'s `h` and over `h + Δ` (`from_tree`), and its X2C density.
+Written under `data/amf_x2c_molecule/` (148 kB).
+
+`tests/amf_x2c_molecule.rs`, one run each (`correction` in cc-pVDZ,
+`correction_at` at the committed guess in x2c-SVPall); the assembly bar
+is relative to the atoms' largest `|J[D] − ½K[D]|`, #5651's scale:
+
+| Case | n | `\|Δ\|` | `\|J − K/2\|` | vs assembly (bar 1e-12) | `⟨D, Δ⟩` | `E[h+Δ] − E[h]` | ratio (bar 1 ± 0.05) |
+|------|---|--------|--------------|-------------------------|----------|-----------------|-------|
+| water, cc-pVDZ | 24 | 3.11e-3 | 11.1 | 4.2e-15 | −6.715795e-3 | −6.715854e-3 | 0.999991 |
+| H2S, cc-pVDZ | 28 | 2.71e-2 | 35.8 | 2.3e-15 | −6.622656e-2 | −6.622686e-2 | 0.999995 |
+| HBr, cc-pVDZ | 32 | 0.283 | 122.2 | 4.9e-15 | −0.7926868 | −0.7926886 | 0.999998 |
+| HBr, x2c-SVPall | 37 | 0.440 | 169.7 | 4.1e-15 | −0.8839438 | −0.8839474 | 0.999996 |
+| HI, x2c-SVPall | 41 | 1.21 | 238.9 | 2.4e-13 | −3.495402 | −3.495410 | 0.999998 |
+
+The assembly errors are #5651's Rust-against-numpy block errors (I's
+2.4e-13 is its `ε · cond` size), the assembly itself adding none. The
+ratio's departure from 1 is second order in `Δ`: the SCF's relaxation
+under `Δ`, a few µEh against a shift of 3.5 Eh at HI.
+
+## Not gated: how large, and does it move a bond
+
+`summary.json`, contracted sets, RHF, hartree:
+
+| | HBr, cc-pVDZ | HBr, x2c-SVPall | HI, x2c-SVPall |
+|---|---|---|---|
+| one-electron relativistic shift, `E_X2C − E_NR` | −24.656749 | −46.334818 | −387.509274 |
+| DLU error, `E_DLU − E_X2C` (milestone 103) | 3.07e-5 | — | — |
+| consistent picture-change shift | −0.396343 | −0.441972 | −1.747701 |
+| bond `r_min`, X2C (bohr) | 2.659005 | 2.653286 | 3.022600 |
+| its shift under `h + Δ`, consistent energy | −1.06e-4 | −2.1e-5 | −6.8e-5 |
+| its shift under `h + Δ`, `E[h + Δ]` as is | −2.13e-4 | −4.3e-5 | −1.39e-4 |
+
+Water's and H2S's consistent shifts are −3.358e-3 and −3.311e-2. The
+two-electron scalar picture-change error is four orders above the DLU
+error (0.40 hartree at Br against 30 µEh) and 1.6 % (cc-pVDZ) or 1.0 % (x2c-SVPall) of the
+one-electron relativistic shift at Br, 0.45 % at I (water's 6.9 %, H2S's
+3.4 %: the ratio falls with Z). It is an atomic
+constant: HBr's consistent shift equals Br's `½⟨D, ΔG⟩` at the stamp
+(−0.396, #5651's table) to the three figures that table gives. It does
+not move a bond: the three-point fits (`r0 ± 0.02` bohr about the
+table's geometry) shift `r_min` by 2–11e-5 bohr (under 6e-5 Å), within
+what a three-point fit 0.014 bohr off the minimum resolves.
+
+**So**: it earns a port as a per-element stamp beside the AMFI blocks
+only for what reads absolute energies and the core (total energies
+against a four-component reference, core-level properties): one
+`n_A × n_A` block per element at the SAD density, density-independent,
+as cheap to bake as the AMFI blocks. For structures and valence energies
+it is a constant and need not be ported.
+
+## Not gated: the four-component comparison
+
+Neither DHF the issue names gave an energy. HBr's in uncontracted
+cc-pVDZ does not converge, wandering near −2110 to −2115 hartree, some
+490 above the X2C RHF in the same set (−2604.999743), from the `minao`
+guess (50 cycles), the `atom` guess (100 cycles) and with a 0.5 level
+shift (68 cycles, 400 s), though Br⁻'s in the same set converges (#5651,
+−2604.991625). HI's in uncontracted x2c-SVPall had not converged after
+612 s on two threads, timed first as the issue asks, and I⁻'s in that
+set converges to no DHF energy of iodine (#5651): dropped, not
+investigated. What is kept, HBr in uncontracted cc-pVDZ (84 functions,
+`Δ` at the atoms' own spherically averaged densities in that set):
+X2C RHF −2604.999743, over `h + Δ` −2605.835924, consistent
+−2605.417755. HI's uncontracted sizes are not given either: PySCF's
+spherically averaged atomic RHF there, the uncontracted `Δ`'s density,
+does not converge.
+
+## Run times
+
+Cloud container, 2 threads, one run each:
+
+- The whole `cargo test --locked` 8 min 1 s (91 passed, 0 ignored).
+- `tests/amf_x2c_molecule.rs` alone, debug, its five tests at once:
+  water 6.5 s, H2S 40.8 s, HBr 86.7 s, HBr x2c-SVPall 86.8 s, HI 108.3 s
+  (the cores shared among the five); 1 min 49 s with the build.
+- The generator: 83 s, under the issue's 15 minutes (the contracted
+  cases 36 s, HBr x2c-SVPall's Br block 33 s of it; the bond fits 5 s;
+  HBr's uncontracted X2C 42 s). The DHF trials, outside it: HI 612 s
+  (stopped), HBr 50 + 100 + 68 cycles.

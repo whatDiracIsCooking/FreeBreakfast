@@ -20,12 +20,19 @@
 //! angular-times-radial route as [`crate::scalar2e`]), `G = (SS|LL)` and
 //! `H = (SS|SS)` of [`crate::scalar2e::contract`]. No SCF, no Gaunt or
 //! Breit term.
+//!
+//! **The molecule's correction** ([`correction`], #5654) is each atom's
+//! `ΔG` at its SAD density on its diagonal block, zero between atoms, in
+//! [`crate::amfi::operator`]'s layout: a fixed, density-independent
+//! one-electron term added to a one-electron X2C or DLU `h`. One block per
+//! distinct element.
 
 use std::f64::consts::PI;
 
 use contracts::debug_requires;
 use faer::{Mat, MatRef};
-use fb_basis::{Primitive, Shell, ShellStamp, SolidHarmonics};
+use fb_basis::molecule::Molecule;
+use fb_basis::{BasisSet, Primitive, Shell, ShellStamp, SolidHarmonics};
 use fb_core::eq;
 use fb_core::error_handling::Result;
 use fb_core::primitives::{double_factorial_odd, factorial};
@@ -82,6 +89,79 @@ pub fn block(z: i32, shells: &[Shell], density: &[f64], c: f64) -> Result<Vec<f6
     let folded = &f_ll + f_sl.transpose() * &x + x.transpose() * &f_sl + x.transpose() * &f_ss * &x;
     let delta = r.transpose() * folded * &r - (&two.0 - &two.1 * faer::Scale(0.5));
     Ok(to_vec(&(p.transpose() * delta * p)))
+}
+
+/// The molecule's picture-change correction over `basis`'s AOs: on each
+/// atom's diagonal block its element's [`block`] at the atom's SAD density
+/// (`fb_stamps::sad_density`, the baked stamp of `fb_io::sad` when `basis`
+/// is a compiled-in set, as [`crate::amfi::operator`] takes it), zero
+/// between atoms. `nao × nao`, column-major, hartree, symmetric.
+///
+/// `basis` is placed over `molecule`'s atoms, in order.
+///
+/// # Errors
+///
+/// [`fb_stamps::sad_density`]'s (the basis is not placed over these atoms,
+/// or an atomic SCF fails) and [`block`]'s.
+#[debug_requires(c > 0.0, "c is a speed")]
+pub fn correction(basis: &BasisSet, molecule: &Molecule, c: f64) -> Result<Vec<f64>> {
+    let density = fb_stamps::sad_density(
+        basis,
+        molecule.atoms(),
+        Some(fb_io::sad::builtin_sad_density),
+    )?;
+    correction_at(basis, molecule, &density, c)
+}
+
+/// [`correction`] at a given guess `density` (`nao × nao` column-major,
+/// spin-summed): each atom's block is [`block`] at `density`'s diagonal
+/// block on that atom, the first atom of each element standing for every
+/// atom of it.
+///
+/// # Errors
+///
+/// [`block`]'s.
+#[debug_requires(eq!(basis.natoms() as usize, molecule.atoms().len()), "basis is placed over the molecule's atoms")]
+#[debug_requires(eq!(density.len(), (basis.nao_sphe() as usize).pow(2)), "density is nao × nao")]
+#[debug_requires(c > 0.0, "c is a speed")]
+pub fn correction_at(
+    basis: &BasisSet,
+    molecule: &Molecule,
+    density: &[f64],
+    c: f64,
+) -> Result<Vec<f64>> {
+    let nao = basis.nao_sphe() as usize;
+    let mut out = vec![0.0; nao * nao];
+    // Every atom of an element wears the same shells (`BasisStamp::place`),
+    // so Z is the key.
+    let mut blocks: Vec<(u8, Vec<f64>)> = Vec::new();
+    for (a, atom) in (0..basis.natoms()).zip(molecule.atoms()) {
+        let count = basis.atom_shell_count(a) as usize;
+        if count == 0 {
+            continue;
+        }
+        let first = basis.atom_shell_offset(a) as usize;
+        let shells = &basis.shells()[first..first + count];
+        let offset = basis.ao_offset_sphe(first as u32) as usize;
+        let n = function_count(shells);
+        let z = atom.element.z();
+        let at = if let Some(i) = blocks.iter().position(|(e, _)| *e == z) {
+            i
+        } else {
+            let d: Vec<f64> = (0..n * n)
+                .map(|ij| density[(offset + ij % n) + nao * (offset + ij / n)])
+                .collect();
+            blocks.push((z, block(i32::from(z), shells, &d, c)?));
+            blocks.len() - 1
+        };
+        let b = &blocks[at].1;
+        for j in 0..n {
+            for i in 0..n {
+                out[(offset + i) + nao * (offset + j)] = b[i + n * j];
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `Σ (2l + 1)` over the shells.
