@@ -166,7 +166,7 @@ fn weight_slot_off() -> bool {
 /// v_x)`, `3 n_aux²` and `3 n_atom n_ao²` each, on the host pool: gathered
 /// from `hessian_shell`'s store, or built where it holds M¹ alone, past
 /// its host cap.
-pub(super) fn first_derivatives(
+pub(crate) fn first_derivatives(
     shared: &Shared,
     aux: &BasisSet,
     store: &HessianShellOutput,

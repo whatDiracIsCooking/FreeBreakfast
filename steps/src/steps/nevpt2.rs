@@ -11,6 +11,7 @@
 //! root's reference energy, its eight classes (SC's norms or PC's dropped
 //! counts beside their energies), their sum and the total.
 
+pub mod cubic;
 pub mod hessian;
 pub mod nac;
 pub mod options;
@@ -71,8 +72,7 @@ use tenants::{layout, reference, space};
 #[derive(Clone, Copy)]
 pub struct Nevpt2Step;
 
-/// Every root's NEVPT2 on the host: it holds nothing on a GPU past its
-/// run.
+/// Every root's NEVPT2 on the host: it holds nothing on a GPU past its run.
 pub struct Nevpt2Output {
     contraction: Contraction,
     perturbers: Perturbers,

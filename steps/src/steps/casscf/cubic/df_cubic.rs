@@ -8,7 +8,10 @@
 //! is [`fb_mcscf::df_cubic::k3_averaged`] at the relaxed density
 //! `𝔡_I + 𝔡_z`, z's share formed from `casscf_response`'s z by
 //! [`fb_mcscf::df_cubic::k3_average`]; at dynamic weights z is the mix's
-//! and the weights the converged ones, root I's share of T_I.
+//! and the weights the converged ones, root I's share of T_I. Beside
+//! `[nevpt2]` (`docs/nevpt2_cubic.md`, "Steps") it is the same path at one
+//! root of weight 1, the Lagrangian's relaxed density `𝔡_I + 𝔡_Z`,
+//! `nevpt2_response`'s (Z, z) in `casscf_response`'s place.
 //!
 //! **Its file**, off by default under `[df_cubic]`:
 //! `casscf_df_cubic_e3.npy`, the group, `(3 n_atom)³` in C order as held
@@ -19,7 +22,7 @@ use std::marker::PhantomData;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
@@ -30,7 +33,7 @@ use fb_mcscf::df_cubic::{
 };
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::{average, no_z, root_fock};
+use super::{no_z, root_fock};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
@@ -44,9 +47,11 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod tenants;
+use tenants::relaxed;
 pub(super) use tenants::{FromStore, Tenants, tenants};
 
 /// The step's file (the module doc's "Its file").
@@ -63,6 +68,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
         HessianShellStep,
         DfHessian<Casscf>,
         Option<CasscfResponseStep>,
+        Option<Nevpt2ResponseStep>,
     );
     type Request = ();
 
@@ -95,7 +101,8 @@ impl Step<MainBus> for DfCubic<Casscf> {
     /// multiplicity above 1 and
     /// for a basis past the cubic or the derivative kernels
     /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]).
-    /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
+    /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals;
+    /// [`relaxed`]'s.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfCubicOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
@@ -108,7 +115,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
                 dims.n_beta
             )));
         }
-        let average = average(shared, None)?;
+        let average = relaxed(shared, None)?;
         EriManager::cubic_reach(&dims.eri)?;
         EriManager::derivatives_reach(&dims.eri)?;
         let (space, sets) = space_of(shared)?;
@@ -165,7 +172,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
         let dims = &shared.dims;
         let (space, sets) = space_of(shared)?;
         let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
-        let average = average(shared, Some(casscf.weights()))?;
+        let average = relaxed(shared, Some(casscf.weights()))?;
         let t = tenants(
             shared,
             (&space, &sets),
@@ -194,11 +201,18 @@ impl Step<MainBus> for DfCubic<Casscf> {
             let fock_x = root_fock(&hessian, s, n3 * m * m, Self::NAME)?;
             drop(rdms);
             let share = scope!(info, "z's share");
-            let z = view.read_optional(CasscfResponseStep);
-            let z = z.as_deref().ok_or_else(|| no_z(Self::NAME))?;
+            let (lagrangian, response) = (
+                view.read_optional(Nevpt2ResponseStep),
+                view.read_optional(CasscfResponseStep),
+            );
+            let (z_o, z_c, z_theta): (&DeviceBuf<f64>, &DeviceBuf<f64>, &[f64]) =
+                match (lagrangian.as_deref(), response.as_deref()) {
+                    (Some(l), _) => (l.multipliers().0, l.multipliers().1, &[]),
+                    (None, Some(z)) => (z.z().0, z.z().1, z.theta()),
+                    (None, None) => return Err(no_z(Self::NAME)),
+                };
             let r = s.weights.len();
             let count = Pairs::new(m, space.n_core, space.n_act)?.count();
-            let (z_o, z_c) = z.z();
             let [mut column, h_o, h_ci] = t.z.map(|span| scratch.pinned(GPU0, span));
             let stream = held.gpu(GPU0).stream();
             let read = (stream.download(h_o, &part(z_o, 0, count))?)
@@ -210,7 +224,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
             ci.copy_from_slice(&h_ci);
             theta
                 .iter_mut()
-                .zip(s.rotating(z.theta()))
+                .zip(s.rotating(z_theta))
                 .for_each(|(to, t)| *to = t);
             let [mut gamma, mut gamma2] =
                 [t.h_gamma, t.h_gamma2].map(|sp| scratch.pinned(GPU0, sp));
