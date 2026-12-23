@@ -21,6 +21,15 @@ redundancy.md's 12.7 s for L-RSB's step is #4986's GH200's, and the
 acceptance applies its form, the rows summing to the total within the rest
 row's 1 s, to this card's total.
 
+The row that scales with `[nevpt2] tile_mib` is `orbital source › D, Λ
+back-transformed against B`. On a host Λ, each `EriManager::lambda` call
+takes `tile_mib` of Λ's columns (`adjoint::rows(tile_bytes, n_aux n_mo,
+n_mo)`). The ERI buffer then holds fewer aux rows a batch beside the
+wider slab, and the host's staging loop reads every column's run of those
+rows, so a wider tile means more batches and shorter contiguous runs over
+the same bytes. #4896 measured that row 2.2–2.6× slower at 512 MiB and up
+than at 256.
+
 ### Decapentaene π CAS(10,10), SA(2), cc-pVDZ / cc-pVDZ-JKFIT
 
 | Row (own time) | What it is | `cold` calls | `cold` s | `cold` waits s | `step` calls | `step` s | `step` waits s |

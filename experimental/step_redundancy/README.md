@@ -329,6 +329,11 @@ the card's lock held, the release binary at b9527b899 with the scopes.
   the 11.6 GB Λ is bound by memory latency, and siblings shared the box's
   CPU. Its own split, inside `EriManager::lambda`, is outside this
   milestone's partition and is #5878.
+- **It is also the row that scales with `[nevpt2] tile_mib`.** On a host
+  Λ, each `EriManager::lambda` call takes a tile's worth of Λ's columns,
+  so a wider tile leaves fewer aux rows a batch, and the staging loop
+  makes more, shorter strided runs over the same bytes. #4896 measured the
+  orbital sources 2.2–2.6× slower at 512 MiB and up than at 256.
 
 Decapentaene: 1.46 s in both runs, its rows within 0.02 s. HIP was not
 run.
