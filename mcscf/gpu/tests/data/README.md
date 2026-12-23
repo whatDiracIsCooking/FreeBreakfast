@@ -470,17 +470,20 @@ the run takes about 10 s at eight threads.
 
 ## `caspt2/`
 
-The closed-shell CASPT2 references `fb_mcscf::caspt2`'s tests read
-([`docs/caspt2.md`](../../../../docs/caspt2.md), "The bars"), written by
-`tools/emit/caspt2_reference.py` and never hand-edited:
+The CASPT2 references `fb_mcscf::caspt2`'s tests read, closed and open
+shells ([`docs/caspt2.md`](../../../../docs/caspt2.md), "The bars"),
+written by `tools/emit/caspt2_reference.py` and never hand-edited:
 
 ```bash
 OMP_NUM_THREADS=6 uv run --frozen --group tools python tools/emit/caspt2_reference.py
 ```
 
+`--document <manifest>` writes one of the four manifests and its cases
+alone, the others untouched (the open-shell ones were written so, #4704);
 `--only <case> --out <dir>` writes one case elsewhere (never here);
 `tests/pytest/test_caspt2_reference.py` holds the files to this section and
-reruns `h2o_631g_cas22_casscf` and `h2o_skew_631g_cas44_sa2` against them.
+reruns `h2o_631g_cas22_casscf`, `h2o_skew_631g_cas44_sa2` and
+`nh2_631g_cas33_casscf` against them.
 This section is that directory's README.
 
 ### The oracle
@@ -512,6 +515,10 @@ function's active labels, γ_tt for each label created into and 2 − γ_tt for 
 annihilated from (OpenMolcas's convention; the goldens before #4703 held
 the swap), γ the state's own. Each case has one nonzero value of each:
 `shifts` in the manifest, real 0.2, imaginary 0.2, IPEA 0.25.
+
+The determinants are an alpha and a beta string set, of N_α and N_β
+electrons, a state an (alpha, beta) matrix; a closed shell's two sets are
+equal, so it takes the open shells' path (below).
 
 ### Orbitals and conventions
 
@@ -698,6 +705,43 @@ identity, exactly; `xms_rotation`, XMS's eigenvalues and F's under a
 seeded rotation of the input roots (seed 4703, the Fock held) (1e-9);
 `one_state`, one root through the multistate path against the
 state-specific oracle's E_ref + E2 at every shift (1e-12).
+
+### The open-shell cases
+
+`caspt2_open_shell.json` (state-specific) and
+`caspt2_open_shell_multistate.json` (multistate), laid out as
+`caspt2_cases.json` and `caspt2_multistate.json` and their directories,
+array for array: docs/caspt2.md's "Open shells", spin-free at M_S = S,
+N_α − N_β = 2S (`nelecas` [N_α, N_β] active, `two_s` and `charge` in each
+record), the classes, the metric, H0 and b over the determinants as
+above, f the Fock of the spin-summed γ, IPEA's γ_tt the spin-summed. `ci`
+is n_α × n_β strings (n_roots × n_α × n_β multistate). Each reference is
+from its DF-ROHF over cc-pVDZ-JKFIT or def2-universal-JKFIT, no symmetry;
+the multistate roots the lowest of the molecule's spin, densely.
+
+| case | molecule, basis, fit | orbitals and CI | ncore | CAS, [N_α, N_β] | nvirt | naux |
+|---|---|---|---:|---|---:|---:|
+| `nh2_631g_cas33_casscf` | NH2 ²B1 (`scf_reference.py`'s `AMIDOGEN`), 6-31G, cc-pVDZ-JKFIT | DF-CASSCF, its CASCI vector | 3 | (3, 3), [2, 1] | 7 | 116 |
+| `ch2_631g_cas44_casscf` | CH2 ³B1 (its `METHYLENE`, skewed), 6-31G, cc-pVDZ-JKFIT | DF-CASSCF, its CASCI vector | 2 | (4, 4), [3, 1] | 7 | 116 |
+| `lih_cation_631g_cas12_sa2` | LiH⁺ at 4.0 bohr along z, 6-31G, def2-universal-JKFIT | DF-SA-CASSCF, 2 doublets, equal weights | 1 | (1, 2), [1, 0] | 8 | 69 |
+
+LiH⁺'s two roots, Li⁺ + H and Li + H⁺ in character, are both σ and lie
+0.37 Eh apart, so F_IJ couples them (H_eff's off-diagonal 0.024 Eh); its
+four forms are the closed shells'.
+
+**The gates**, besides the closed shells' (the same bars): `s2`, each
+root's ⟨S²⟩ against S(S+1) (1e-8); `ms_rdms`, a state-specific root's
+spin-summed dm1 to dm3 against the M_S = S − 1 component's (1e-10,
+`nevpt2_reference.spin_gate`); `ms_component`, the oracle at the
+M_S = S − 1 component (S₋ applied to the CI) against M_S = S's, E_ref,
+E0 and every energy but IPEA's (1e-10, the invariance bar), IPEA's
+difference recorded as `ms_component_ipea`, no bar: its term, S's entries
+masked to each ± tuple, does not vanish on S's near-null directions, and
+the kept range's σ^−½ amplifies their rounding (5e-11 in CH2's Srs). And
+`closed_shell_path` in `caspt2_open_shell.json`'s `checks`: every
+closed-shell case that writes h1, b and ci (`closed_shell_path_cases`)
+rerun through this path from those committed arrays, each energy against
+`caspt2_cases.json`'s (1e-12).
 
 ## `nevpt2/`
 

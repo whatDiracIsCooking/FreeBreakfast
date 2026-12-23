@@ -70,6 +70,24 @@ U^T diag(E) U, each XMS E0 against F's eigenvalue, XDW at zeta = 0 against
 XMS at equal weights, omega the identity past 800 / gap^2 (RMS the limit),
 XMS's eigenvalues under a seeded rotation of the input roots, and one
 state through the multistate path against the single-state oracle.
+
+**The open shells** (`OPEN_CASES`, `OPEN_MULTI_CASES`, docs/caspt2.md
+"Open shells"): the same oracle at M_S = S, its determinants an alpha and
+a beta `Strings` of N_alpha and N_beta electrons (`Space`; a closed shell's
+two are equal, so every case takes this one path), the classes spin-free,
+the Fock and IPEA's gamma the spin-summed dm1's. Each from its DF-ROHF:
+NH2's 2B1 doublet in 6-31G at CAS(3,3) and CH2's 3B1 triplet in 6-31G at
+CAS(4,4), each at its DF-CASSCF, state-specific; LiH+'s two lowest
+doublets in 6-31G at CAS(1,2), SA-2, through every multistate form. Their
+gates, besides the closed shells': each root's <S^2> against S(S+1) and
+its spin-summed RDMs against the M_S = S - 1 component's
+(`nevpt2_reference.spin_gate`); every energy but IPEA's of the oracle at
+the M_S = S - 1 component (S_- applied) against M_S = S's, to the
+invariance bar; and the closed shells' path: every case writing h1, b and
+ci rerun from those committed arrays, each energy against the committed
+caspt2_cases.json to CLOSED_PATH (1e-12). Each set is its own document
+(`DOCUMENTS`); `--document` writes one alone and leaves the others as they
+are.
 """
 
 from __future__ import annotations
@@ -103,13 +121,16 @@ from casscf_gradient_reference import (  # noqa: E402
     spin_roots,
 )
 from nevpt2_reference import (  # noqa: E402
+    MS_RDMS,
     RESIDUAL,
+    SPIN,
     b_blocks,
     fitted_casci,
     refine,
+    spin_gate,
     write_case,
 )
-from scf_reference import WATER, pyscf_basis  # noqa: E402
+from scf_reference import AMIDOGEN, METHYLENE, WATER, pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "caspt2"
@@ -141,6 +162,10 @@ INPUTS_OF = {
 # LiH's bond length (bohr), stretched toward the ionic-covalent crossing of
 # its two lowest singlets.
 LIH_R = 6.0
+# LiH+'s (bohr): its two lowest doublets, Li+ + H(1s) and Li(2s) + H+ in
+# character, 0.37 Eh apart, both sigma, so F_IJ couples them (U mixes by
+# 0.06, H_eff's off-diagonal 0.024 Eh).
+LIH_CATION_R = 4.0
 # Water (scf_reference's, bohr, C2v), the skewed water of
 # casscf_gradient_reference (bohr, no symmetry, so every root mixes) and
 # LiH along z: atoms, unit, point group (None: C1).
@@ -148,7 +173,18 @@ MOLECULES = {
     "water": (WATER, "Bohr", "C2v"),
     "water_skew": (WATER_SKEW, "Bohr", None),
     "lih": ([("Li", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, LIH_R))], "Bohr", None),
+    "nh2": (AMIDOGEN, "Bohr", None),
+    "ch2": (METHYLENE, "Bohr", None),
+    "lih_cation": (
+        [("Li", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, LIH_CATION_R))],
+        "Bohr",
+        None,
+    ),
 }
+# The open shells' (charge, 2S = N_alpha - N_beta), each from its DF-ROHF,
+# the CI at M_S = S; a molecule not here is a neutral singlet from its
+# DF-RHF.
+OPEN_SHELLS = {"nh2": (0, 1), "ch2": (0, 2), "lih_cation": (1, 1)}
 # The fitting sets, by name: their files under data/basis. Li is in
 # def2-universal-JKFIT and not cc-pVDZ-JKFIT.
 AUX_SETS = {
@@ -206,6 +242,28 @@ MULTI_CASES = {
 }
 MULTI_SMALLEST = "h2o_skew_631g_cas44_sa2"
 MULTI_MANIFEST_FILE = "caspt2_multistate.json"
+
+# The open shells (#4704), docs/caspt2.md "Open shells": spin-free, the
+# reference at M_S = S, its RDMs spin-summed, the Fock spin-averaged. Laid
+# out as CASES and MULTI_CASES, each in its own document. NH2 (scf_reference's
+# AMIDOGEN, 2B1) and CH2 (its METHYLENE, 3B1, skewed), C1.
+OPEN_CASES = {
+    "nh2_631g_cas33_casscf": ("nh2", "6-31g.json", (3, 3), "casscf", 0),
+    "ch2_631g_cas44_casscf": ("ch2", "6-31g.json", (4, 4), "casscf", 0),
+}
+OPEN_SMALLEST = "nh2_631g_cas33_casscf"
+OPEN_MANIFEST_FILE = "caspt2_open_shell.json"
+OPEN_MULTI_CASES = {
+    "lih_cation_631g_cas12_sa2": {
+        "molecule": "lih_cation",
+        "basis": "6-31g.json",
+        "aux": "def2-universal-JKFIT",
+        "cas": (1, 2),
+        "weights": [0.5, 0.5],
+        "nfrozen": 0,
+    },
+}
+OPEN_MULTI_MANIFEST_FILE = "caspt2_open_shell_multistate.json"
 # The forms each multistate case runs: (form, zeta). RMS reads no zeta.
 FORMS = {
     "xms": ("xms", None),
@@ -288,6 +346,9 @@ ZERO = 1e-14
 XDW_XMS = 1e-10
 XMS_ROTATION = 1e-9
 ONE_STATE = 1e-12
+# The open-shell path on a closed-shell case's committed inputs against its
+# committed energies (#4704): the same arithmetic over the same arrays.
+CLOSED_PATH = 1e-12
 ROOTS = 1e-8
 WEIGHTS = 1e-9
 # The spin penalty (hartree) of the state average's CI solver.
@@ -384,13 +445,32 @@ class Strings:
                 out = out + f[p, q] * e
         return out.tocsr()
 
+
+class Space:
+    """The determinants: an alpha and a beta `Strings`, nc + nelec[0] and
+    nc + nelec[1] electrons, a state a sparse (alpha, beta) matrix. A closed
+    shell's two spins are two equal `Strings`, so its arithmetic is the
+    open shell's at N_alpha = N_beta."""
+
+    def __init__(self, nc: int, na: int, nv: int, nelec: tuple[int, int]):
+        self.alpha = Strings(nc, na, nv, nc + nelec[0])
+        self.beta = Strings(nc, na, nv, nc + nelec[1])
+        self.m = self.alpha.m
+        self.shape = (self.alpha.n, self.beta.n)
+        # A flat index is alpha * n + beta (`flat`).
+        self.n = self.beta.n
+
+    def one_body(self, f: numpy.ndarray) -> tuple:
+        """sum_pq f_pq E^sigma_pq, each spin's."""
+        return self.alpha.one_body(f), self.beta.one_body(f)
+
     def apply(self, p: int, q: int, c):
-        """E_pq C, both spins: E C + C E^T (E_pq^T = E_qp)."""
-        return self.excitation[(p, q)] @ c + c @ self.excitation[(q, p)]
+        """E_pq C, both spins: E^a C + C E^b^T (E_pq^T = E_qp)."""
+        return self.alpha.excitation[(p, q)] @ c + c @ self.beta.excitation[(q, p)]
 
 
 def flat(c, n: int) -> tuple[numpy.ndarray, numpy.ndarray]:
-    """A state's (alpha * n + beta, value) pairs."""
+    """A state's (alpha * n + beta, value) pairs, n the beta count."""
     c = c.tocoo()
     return c.row.astype(numpy.int64) * n + c.col, c.data
 
@@ -405,22 +485,25 @@ def fock(h: numpy.ndarray, b: numpy.ndarray, d: numpy.ndarray) -> numpy.ndarray:
     return h + j - 0.5 * k
 
 
-def density(ci: numpy.ndarray, ncore: int, nact: int, nmo: int) -> numpy.ndarray:
+def density(ci: numpy.ndarray, ncore: int, nact: int, nmo: int, nelec) -> numpy.ndarray:
+    """The spin-summed dm1 of `ci` (`nelec` its active (alpha, beta))."""
     d = numpy.zeros((nmo, nmo))
     d[numpy.arange(ncore), numpy.arange(ncore)] = 2.0
     if nact:
-        n = nelec_of(ci, nact)
         a = slice(ncore, ncore + nact)
-        d[a, a] = fci.direct_spin1.make_rdm1(ci, nact, n)
+        d[a, a] = fci.direct_spin1.make_rdm1(ci, nact, tuple(nelec))
     return d
 
 
-def nelec_of(ci: numpy.ndarray, nact: int) -> tuple[int, int]:
-    """The (alpha, alpha) count of a closed-shell CI array's strings."""
-    for k in range(nact + 1):
-        if fci.cistring.num_strings(nact, k) == ci.shape[0]:
-            return k, k
-    raise AssertionError(f"no electron count gives {ci.shape[0]} strings")
+def nelec_of(ref: dict) -> tuple[int, int]:
+    """A reference's active (alpha, beta) electron counts."""
+    return tuple(ref["nelecas"])
+
+
+def nelec_spin(nelec) -> float:
+    """S(S+1) at 2S = N_alpha - N_beta."""
+    two_s = nelec[0] - nelec[1]
+    return two_s * (two_s + 2) / 4
 
 
 def canonical(ref: dict, d: numpy.ndarray | None = None) -> dict:
@@ -432,7 +515,7 @@ def canonical(ref: dict, d: numpy.ndarray | None = None) -> dict:
     nc, na = ref["ncore"], ref["nact"]
     nmo = ref["h"].shape[0]
     if d is None:
-        d = density(ref["ci"], nc, na, nmo)
+        d = density(ref["ci"], nc, na, nmo, nelec_of(ref))
     f = fock(ref["h"], ref["b"], d)
     u = numpy.eye(nmo)
     for block in (slice(0, nc), slice(nc + na, nmo)):
@@ -459,7 +542,7 @@ def rotated_active(ref: dict, seed: int) -> dict:
     out["h"] = u.T @ ref["h"] @ u
     out["b"] = numpy.einsum("Qpq,pr,qs->Qrs", ref["b"], u, u, optimize=True)
     out["mo"] = ref["mo"] @ u
-    out["ci"] = addons.transform_ci(ref["ci"], nelec_of(ref["ci"], na), u_act)
+    out["ci"] = addons.transform_ci(ref["ci"], nelec_of(ref), u_act)
     return out
 
 
@@ -485,7 +568,8 @@ def oracle(
     nmo = h.shape[0]
     nc, nv = nc_all - nf, nmo - nc_all - na
     m = nmo - nf
-    d_full = density(ci, nc_all, na, nmo)
+    nelec = nelec_of(ref)
+    d_full = density(ci, nc_all, na, nmo, nelec)
     f = fock(h, b, d_full if fock_density is None else fock_density)
     e0 = float(numpy.einsum("pq,pq", f, d_full))
     corr = slice(nf, nmo)
@@ -501,12 +585,12 @@ def oracle(
     hc, bc, fc = heff[corr, corr], b[:, corr, corr], f[corr, corr]
     g = numpy.einsum("Qpq,Qrs->pqrs", bc, bc, optimize=True)
 
-    n_el = (ref["nelectron"] - 2 * nf) // 2
-    space = Strings(nc, na, nv, n_el)
-    n = space.n
-    c0 = embed(space, ci, nc, na, n_el)
-    f_str = space.one_body(fc)
-    fc0 = f_str @ c0 + c0 @ f_str.T
+    assert ref["nelectron"] == 2 * nc_all + sum(nelec), "the electron count"
+    space = Space(nc, na, nv, nelec)
+    n, shape = space.n, space.shape
+    c0 = embed(space, ci, nc, na, nelec)
+    f_a, f_b = space.one_body(fc)
+    fc0 = f_a @ c0 + c0 @ f_b.T
     e0_det = float((c0.multiply(fc0)).sum()) + f_frozen
 
     hprime = hc - 0.5 * numpy.einsum("prrq->pq", g)
@@ -514,14 +598,14 @@ def oracle(
     e_ref = float(c0.multiply(hc0).sum()) + e_frozen + ref["e_nuc"]
     h_others = [
         (c, apply_h(space, c, hprime, g)[1])
-        for c in (embed(space, x, nc, na, n_el) for x in others)
+        for c in (embed(space, x, nc, na, nelec) for x in others)
     ]
 
     # The functions, class by class, in label order.
     ranges = {"c": range(nc), "a": range(nc, nc + na), "v": range(nc + na, m)}
     dims = {"c": nc, "a": na, "v": nv}
     dm1 = numpy.diag(d_full[corr, corr])
-    cas = numpy.array(space.cas)
+    cas_a, cas_b = numpy.array(space.alpha.cas), numpy.array(space.beta.cas)
     labels, phis, ipea_weight = {}, [], []
     removed = 0.0
     for name in CLASSES:
@@ -531,13 +615,13 @@ def oracle(
             phi = space.apply(p, q, singles[(r, s)]).tocoo()
             # Projected off the CAS space (exactly zero there: every
             # function carries an external index).
-            on_cas = numpy.isin(phi.row, cas) & numpy.isin(phi.col, cas)
+            on_cas = numpy.isin(phi.row, cas_a) & numpy.isin(phi.col, cas_b)
             removed = max(removed, float(numpy.abs(phi.data[on_cas]).max(initial=0)))
             phis.append(
                 flat(
                     sparse.csr_matrix(
                         (phi.data[~on_cas], (phi.row[~on_cas], phi.col[~on_cas])),
-                        shape=(n, n),
+                        shape=shape,
                     ),
                     n,
                 )
@@ -581,8 +665,8 @@ def oracle(
     for start in range(0, len(phis), CHUNK):
         f_cols = []
         for idx, val in phis[start : start + CHUNK]:
-            phi = sparse.csr_matrix((val, (idx // n, idx % n)), shape=(n, n))
-            f_cols.append(flat(f_str @ phi + phi @ f_str.T, n))
+            phi = sparse.csr_matrix((val, (idx // n, idx % n)), shape=shape)
+            f_cols.append(flat(f_a @ phi + phi @ f_b.T, n))
         chunks.append(phi_t @ matrix(f_cols))
     h_raw = sparse.hstack(chunks).tocsr() + f_frozen * s_raw
     hc0_flat = numpy.zeros(rows_all.size)
@@ -665,26 +749,29 @@ def oracle(
     return out
 
 
-def embed(space: Strings, ci: numpy.ndarray, nc: int, na: int, n_el: int):
-    """An active CI vector (PySCF's strings) as a state over `space`'s
-    (alpha, beta) strings, the correlated core doubly occupied."""
-    n = space.n
-    c0 = sparse.lil_matrix((n, n))
+def embed(space: Space, ci: numpy.ndarray, nc: int, na: int, nelec):
+    """An active CI vector (PySCF's strings, `nelec` its (alpha, beta)) as
+    a state over `space`'s (alpha, beta) strings, the correlated core
+    doubly occupied."""
+    c0 = sparse.lil_matrix(space.shape)
     if na:
-        act = [
-            space.index[((1 << nc) - 1) | (x << nc)]
-            for x in fci.cistring.make_strings(range(na), n_el - nc)
-        ]
-        for x, ia in enumerate(act):
-            for y, ib in enumerate(act):
+        act_a, act_b = (
+            [
+                spin.index[((1 << nc) - 1) | (x << nc)]
+                for x in fci.cistring.make_strings(range(na), k)
+            ]
+            for spin, k in zip((space.alpha, space.beta), nelec, strict=True)
+        )
+        for x, ia in enumerate(act_a):
+            for y, ib in enumerate(act_b):
                 c0[ia, ib] = ci[x, y]
     else:
-        (only,) = space.cas
-        c0[only, only] = 1.0
+        ((only_a,), (only_b,)) = space.alpha.cas, space.beta.cas
+        c0[only_a, only_b] = 1.0
     return c0.tocsr()
 
 
-def apply_h(space: Strings, c0, hprime: numpy.ndarray, g: numpy.ndarray):
+def apply_h(space: Space, c0, hprime: numpy.ndarray, g: numpy.ndarray):
     """E_pq|c> for every (p, q), and H|c> = sum_pq h'_pq E_pq|c> + 1/2
     sum_pq E_pq W_pq, W_pq = sum_rs (pq|rs) E_rs|c>, h' = heff - 1/2
     sum_r (pr|rq)."""
@@ -698,10 +785,10 @@ def apply_h(space: Strings, c0, hprime: numpy.ndarray, g: numpy.ndarray):
         y[numpy.searchsorted(support, idx), col] = val
     w = y @ g.reshape(m * m, m * m).T
     rows, cols = support // n, support % n
-    hc0 = sparse.csr_matrix((n, n))
+    hc0 = sparse.csr_matrix(space.shape)
     for col, (p, q) in enumerate(keys):
         hc0 = hc0 + hprime[p, q] * singles[(p, q)]
-        wpq = sparse.csr_matrix((w[:, col], (rows, cols)), shape=(n, n))
+        wpq = sparse.csr_matrix((w[:, col], (rows, cols)), shape=space.shape)
         hc0 = hc0 + 0.5 * space.apply(p, q, wpq)
     return singles, hc0
 
@@ -942,22 +1029,25 @@ def energies(solution: dict) -> list[float]:
 @functools.cache
 def scf_of(molecule: str, basis: str, aux: str = AUX[0]):
     atoms, unit, group = MOLECULES[molecule]
+    charge, two_s = OPEN_SHELLS.get(molecule, (0, 0))
     symbols = {s for s, _ in atoms}
     mol = gto.M(
         atom=[[s, c] for s, c in atoms],
         unit=unit,
         basis=pyscf_basis(basis, symbols),
         symmetry=group or False,
+        charge=charge,
+        spin=two_s,
         cart=False,
         verbose=0,
     )
     auxbasis = pyscf_basis(AUX_SETS[aux], symbols)
-    mf = scf.RHF(mol).density_fit(auxbasis=auxbasis)
+    mf = (scf.ROHF if two_s else scf.RHF)(mol).density_fit(auxbasis=auxbasis)
     mf.conv_tol = 1e-14
     mf.conv_tol_grad = 1e-11
     mf.max_cycle = 200
     mf.kernel()
-    assert mf.converged, f"{molecule}: the DF-RHF did not converge"
+    assert mf.converged, f"{molecule}: the DF-(RO)HF did not converge"
     return mol, auxbasis, mf
 
 
@@ -979,9 +1069,11 @@ def random_singlet(ci_shape, nact: int, nelec, rng) -> numpy.ndarray:
 @functools.cache
 def reference(name: str) -> tuple[dict, dict]:
     """A case's canonical reference and its record."""
-    molecule, basis, (nelecas, ncas), orbitals, nfrozen = CASES[name]
+    molecule, basis, (nelecas, ncas), orbitals, nfrozen = (CASES | OPEN_CASES)[name]
     mol, auxbasis, mf = scf_of(molecule, basis)
     ncore = (mol.nelectron - nelecas) // 2
+    # PySCF's split by mol.spin, N_alpha - N_beta = 2S: M_S = S.
+    nelec = ((nelecas + mol.spin) // 2, (nelecas - mol.spin) // 2)
     mo = mf.mo_coeff
     record = {"orbitals": orbitals}
     if orbitals in ("casscf", "random"):
@@ -1006,6 +1098,9 @@ def reference(name: str) -> tuple[dict, dict]:
         assert residual < RESIDUAL, f"{name}: the CASCI's residual {residual}"
         record["casci_residual"] = residual
         ci = casci.ci
+        assert tuple(casci.nelecas) == nelec, f"{name}: {casci.nelecas}"
+        if mol.spin:
+            record["spin"] = spin_gate(name, casci, mo, [ci])
     else:
         ci = numpy.ones((1, 1))
     ref = {
@@ -1017,6 +1112,7 @@ def reference(name: str) -> tuple[dict, dict]:
         "nact": ncas,
         "nfrozen": nfrozen,
         "nelectron": mol.nelectron,
+        "nelecas": nelec,
         "e_nuc": float(mol.energy_nuc()),
     }
     ref = canonical(ref)
@@ -1027,11 +1123,13 @@ def reference(name: str) -> tuple[dict, dict]:
         "ncore": ncore,
         "nfrozen": nfrozen,
         "nact": ncas,
-        "nelecas": [nelecas // 2, nelecas // 2],
+        "nelecas": list(nelec),
         "nvirt": mo.shape[1] - ncore - ncas,
         "naux": int(ref["b"].shape[0]),
         "e_nuc": ref["e_nuc"],
     }
+    if mol.spin:
+        record |= {"charge": mol.charge, "two_s": mol.spin}
     return ref, record
 
 
@@ -1050,7 +1148,7 @@ def pyscf_energy(ref: dict) -> float:
     h1 = h[a, a] + 2 * numpy.einsum("Qpq,Qii->pq", b[:, a, a], b[:, core, core])
     h1 -= numpy.einsum("Qpi,Qiq->pq", b[:, a, core], b[:, core, a])
     h2 = numpy.einsum("Qpq,Qrs->pqrs", b[:, a, a], b[:, a, a])
-    nelec = nelec_of(ref["ci"], na)
+    nelec = nelec_of(ref)
     return float(e + fci.direct_spin1.energy(h1, h2, ref["ci"], na, nelec))
 
 
@@ -1103,6 +1201,10 @@ def case(name: str) -> tuple[dict, dict]:
         )
         checks["ipea_rotation_moves"] = ipea
         assert miss < INVARIANCE, f"{name}: an active rotation moves E by {miss}"
+        if two_s_of(ref):
+            checks |= record.pop("spin")
+            checks["ms_component"], checks["ms_component_ipea"] = ms_miss(ref, result)
+            assert checks["ms_component"] < INVARIANCE, f"{name}: {checks}"
     else:
         checks["mp2"] = mp2_miss(name, result["solutions"]["none"])
         assert checks["mp2"] < MP2, f"{name}: off DF-MP2 by {checks['mp2']}"
@@ -1152,6 +1254,57 @@ def case(name: str) -> tuple[dict, dict]:
     return arrays, record
 
 
+def two_s_of(ref: dict) -> int:
+    nelec = nelec_of(ref)
+    return nelec[0] - nelec[1]
+
+
+def lowered(ci: numpy.ndarray, nact: int, nelec) -> tuple[numpy.ndarray, tuple]:
+    """S_- ci = sum_t b+_t a_t ci, normalized: the M_S = S - 1 component of
+    the same multiplet, and its (alpha, beta)."""
+    out = sum(
+        addons.cre_b(
+            addons.des_a(ci, nact, nelec, t), nact, (nelec[0] - 1, nelec[1]), t
+        )
+        for t in range(nact)
+    )
+    return out / numpy.linalg.norm(out), (nelec[0] - 1, nelec[1] + 1)
+
+
+def ms_miss(ref: dict, result: dict) -> tuple[float, float]:
+    """The oracle at the M_S = S - 1 component (`lowered`) against
+    `result`, M_S = S's: the largest difference over E_ref, E0 and every
+    energy at no shift and the real and imaginary ones, and IPEA's apart.
+    The classes are spin-free, so S, H0 and b are spin-summed RDMs' and the
+    same numbers at either component, up to rounding; IPEA's term, S's
+    entries masked to each +- tuple, does not vanish on S's near-null
+    directions, so the kept range's sigma^-1/2 amplifies that rounding
+    (5e-11 in CH2's Srs, 1e-14 elsewhere), and it is recorded, not gated.
+    Its <S^2> is asserted S(S+1) first."""
+    ci, nelec = lowered(ref["ci"], ref["nact"], nelec_of(ref))
+    s2, _ = fci.spin_op.spin_square0(ci, ref["nact"], nelec)
+    assert abs(s2 - nelec_spin(nelec_of(ref))) < SPIN, f"S_- gave <S^2> {s2}"
+    other = oracle(ref | {"ci": ci, "nelecas": nelec})
+
+    def miss(kinds) -> float:
+        return max(
+            abs(x - y)
+            for kind in kinds
+            for x, y in zip(
+                energies(result["solutions"][kind]),
+                energies(other["solutions"][kind]),
+                strict=True,
+            )
+        )
+
+    plain = max(
+        miss(("none", "real", "imaginary")),
+        abs(result["e_ref"] - other["e_ref"]),
+        abs(result["e0"] - other["e0"]),
+    )
+    return plain, miss(("ipea",))
+
+
 def state_checks(name: str, ref: dict, result: dict) -> dict:
     """One oracle pass's gate misses, each asserted under its bar."""
     checks = dict(result["checks"])
@@ -1198,17 +1351,18 @@ def sa_reference(name: str) -> tuple:
     reference (in the SA-CASSCF's orbitals), its roots by a dense solve,
     each signed by its largest component, their energies, the weights and
     the record."""
-    case = MULTI_CASES[name]
+    case = (MULTI_CASES | OPEN_MULTI_CASES)[name]
     nelecas, ncas = case["cas"]
     mol, auxbasis, mf = scf_of(case["molecule"], case["basis"], case["aux"])
+    nelec = ((nelecas + mol.spin) // 2, (nelecas - mol.spin) // 2)
     mo = mf.mo_coeff
     w = numpy.asarray(case["weights"], dtype=float)
     record = {}
     for outer in range(1, dw.OUTER_CYCLES + 1):
         mc = casscf(mf, ncas, nelecas, [1.0])
-        # Singlets alone: at fix_spin's default shift (0.2) LiH's average
-        # takes its triplet as a third root.
-        mc.fix_spin_(shift=SPIN_SHIFT, ss=0)
+        # The molecule's spin alone: at fix_spin's default shift (0.2)
+        # LiH's average takes its triplet as a third root.
+        mc.fix_spin_(shift=SPIN_SHIFT, ss=mol.spin * (mol.spin + 2) / 4)
         mc = mc.state_average_(list(w))
         assert mc.with_df is mf.with_df, f"{name}: two fitting objects"
         optimize(mc, mc.kernel, mo)
@@ -1256,15 +1410,23 @@ def sa_reference(name: str) -> tuple:
         "nact": ncas,
         "nfrozen": 0,
         "nelectron": mol.nelectron,
+        "nelecas": nelec,
         "e_nuc": float(mol.energy_nuc()),
     }
+    if mol.spin:
+        record |= {"charge": mol.charge, "two_s": mol.spin}
+        checks["s2"] = max(
+            float(abs(fci.spin_op.spin_square0(c, ncas, nelec)[0] - nelec_spin(nelec)))
+            for c in cis
+        )
+        assert checks["s2"] < SPIN, f"{name}: {checks}"
     record |= {
         "molecule": case["molecule"],
         "basis": case["basis"].removesuffix(".json"),
         "aux_basis": case["aux"],
         "ncore": ncore,
         "nact": ncas,
-        "nelecas": [nelecas // 2, nelecas // 2],
+        "nelecas": list(nelec),
         "nvirt": mo.shape[1] - ncore - ncas,
         "naux": int(ref["b"].shape[0]),
         "nroots": len(w),
@@ -1281,7 +1443,7 @@ def model_fock(base: dict, cis: list) -> numpy.ndarray:
     nc, na = base["ncore"], base["nact"]
     f = base["fock"]
     act = slice(nc, nc + na)
-    nel = nelec_of(cis[0], na)
+    nel = nelec_of(base)
     core = 2.0 * float(numpy.trace(f[:nc, :nc]))
     n = len(cis)
     out = numpy.empty((n, n))
@@ -1307,7 +1469,10 @@ def multistate(ref, cis, weights, forms, d=None) -> dict:
     nmo = ref["h"].shape[0]
     n = len(cis)
     if d is None:
-        d = sum(w * density(c, nc, na, nmo) for w, c in zip(weights, cis, strict=True))
+        d = sum(
+            w * density(c, nc, na, nmo, nelec_of(ref))
+            for w, c in zip(weights, cis, strict=True)
+        )
     base = canonical(ref | {"ci": cis[0]}, d)
     model = model_fock(base, cis)
     phi, u = numpy.linalg.eigh(model)
@@ -1316,7 +1481,7 @@ def multistate(ref, cis, weights, forms, d=None) -> dict:
         gap = float(numpy.diff(phi).min())
         assert gap > 100 * EPS * n * numpy.abs(phi).max(), f"F_IJ degenerate: {gap}"
     rotated = [sum(u[j, i] * cis[j] for j in range(n)) for i in range(n)]
-    gammas = [density(c, nc, na, nmo) for c in rotated]
+    gammas = [density(c, nc, na, nmo, nelec_of(ref)) for c in rotated]
     h_diag = [pyscf_energy(base | {"ci": c}) for c in rotated]
     out = {
         "model_fock": model,
@@ -1395,7 +1560,7 @@ def heff_miss(x: dict, y: dict, key: str = "heff") -> float:
 
 def multi_case(name: str) -> tuple[dict, dict]:
     """One multistate case's arrays and manifest record, its gates applied."""
-    case = MULTI_CASES[name]
+    case = (MULTI_CASES | OPEN_MULTI_CASES)[name]
     ref, cis, energies, w, record, checks = sa_reference(INPUTS_OF.get(name, name))
     ref = ref | {"nfrozen": case["nfrozen"]}
     record = dict(record) | {"nfrozen": case["nfrozen"]}
@@ -1438,7 +1603,9 @@ def multi_case(name: str) -> tuple[dict, dict]:
     q, _ = numpy.linalg.qr(rng.standard_normal((n, n)))
     turned_cis = [sum(q[j, i] * cis[j] for j in range(n)) for i in range(n)]
     nc, na, nmo = ref["ncore"], ref["nact"], ref["h"].shape[0]
-    d = sum(x * density(c, nc, na, nmo) for x, c in zip(w, cis, strict=True))
+    d = sum(
+        x * density(c, nc, na, nmo, nelec_of(ref)) for x, c in zip(w, cis, strict=True)
+    )
     turned = multistate(ref, turned_cis, w, {"xms": FORMS["xms"]}, d=d)
     checks["xms_rotation"] = max(
         heff_miss(turned["forms"]["xms"], xms, "energies"),
@@ -1490,6 +1657,8 @@ def geometry(molecules) -> dict:
                     atom=[[s, c] for s, c in MOLECULES[key][0]],
                     unit=MOLECULES[key][1],
                     basis="sto-3g",
+                    charge=OPEN_SHELLS.get(key, (0, 0))[0],
+                    spin=OPEN_SHELLS.get(key, (0, 0))[1],
                 ).atom_coords(),
                 strict=True,
             )
@@ -1524,15 +1693,24 @@ def tolerances() -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=pathlib.Path, default=DATA, help="directory")
-    parser.add_argument("--only", choices=list(CASES) + list(MULTI_CASES))
+    parser.add_argument(
+        "--only", choices=[name for d in DOCUMENTS.values() for name in d[0]]
+    )
+    parser.add_argument(
+        "--document",
+        choices=list(DOCUMENTS),
+        help="write this manifest and its cases alone (the others untouched)",
+    )
     args = parser.parse_args()
     if args.only and args.out.resolve() == DATA.resolve():
         raise SystemExit("one case alone: pass --out, not the reference")
     args.out.mkdir(parents=True, exist_ok=True)
-    if args.only is None or args.only in CASES:
-        single(args)
-    if args.only is None or args.only in MULTI_CASES:
-        multi(args)
+    for document, (cases, writer) in DOCUMENTS.items():
+        if args.only is not None and args.only not in cases:
+            continue
+        if args.document is not None and args.document != document:
+            continue
+        writer(args)
 
 
 def write_manifest(path: pathlib.Path, manifest: dict) -> None:
@@ -1597,6 +1775,109 @@ def multi(args) -> None:
     write_manifest(args.out / MULTI_MANIFEST_FILE, manifest)
 
 
+def closed_path_miss(name: str) -> float:
+    """The oracle, the open-shell path every case now takes, rerun on a
+    closed-shell case from its committed h1, b and ci (in the oracle's
+    orbitals already, so not re-canonicalized), against every energy the
+    committed caspt2_cases.json records for it: the largest difference."""
+    record = json.loads((DATA / MANIFEST_FILE).read_text())["cases"][name]
+    arrays = {k: numpy.load(DATA / name / f"{k}.npy") for k in ("h1", "b", "ci")}
+    nelec = tuple(record["nelecas"])
+    ref = {
+        "h": arrays["h1"],
+        "b": arrays["b"],
+        "ci": arrays["ci"],
+        "ncore": record["ncore"],
+        "nact": record["nact"],
+        "nfrozen": record["nfrozen"],
+        "nelectron": 2 * record["ncore"] + sum(nelec),
+        "nelecas": nelec,
+        "e_nuc": record["e_nuc"],
+    }
+    result = oracle(ref)
+    pairs = [(result["e_ref"], record["e_ref"]), (result["e0"], record["e0"])]
+    for kind, solution in result["solutions"].items():
+        old = record["energies"][kind]
+        for key in ("total", "corrected", "norm"):
+            pairs.append((solution[key], old[key]))
+        for part in ("uncoupled", "uncoupled_corrected"):
+            pairs += [(solution[part][k], old[part][k]) for k in CLASSES]
+    miss = max(abs(x - y) for x, y in pairs)
+    print(f"{name} through the open-shell path: {miss:.1e}")
+    return miss
+
+
+def open_single(args) -> None:
+    """caspt2_open_shell.json: CASES' layout for OPEN_CASES, its gates
+    theirs, the spin's (s2, ms_rdms) and the closed-shell path's besides."""
+    manifest = {
+        "description": "Open-shell CASPT2 of one reference, spin-free at "
+        'M_S = S over spin-summed RDMs (docs/caspt2.md, "Open shells"), by '
+        "the determinant-space oracle (tools/emit/caspt2_reference.py), as "
+        "caspt2_cases.json's: per case the directory of .npy arrays the "
+        "README lists, and here its space, each class's function count and "
+        "label shape, E_ref, E0, every energy at each shift (hartree) and "
+        "the generator's measured gate misses",
+        "provenance": provenance()
+        | {"command": COMMAND + f" --document {OPEN_MANIFEST_FILE}"},
+        "geometry_bohr": geometry(sorted({OPEN_CASES[k][0] for k in OPEN_CASES})),
+        "classes": {k: {"molcas": v[0], "labels": v[1]} for k, v in CLASSES.items()},
+        "couplings": {k: [list(p) for p in v] for k, v in COUPLINGS.items()},
+        "seeds": {"rotation": ROTATION_SEED, "probe": PROBE_SEED},
+        "tolerances": open_tolerances(),
+        "cases": {},
+    }
+    if args.only is None:
+        miss = max(closed_path_miss(name) for name in CLOSED_PATH_CASES)
+        assert miss < CLOSED_PATH, f"the open-shell path off the goldens by {miss}"
+        manifest["checks"] = {
+            "closed_shell_path": miss,
+            "closed_shell_path_cases": list(CLOSED_PATH_CASES),
+        }
+    for name in [args.only] if args.only else list(OPEN_CASES):
+        arrays, record = case(name)
+        write_case(args.out, name, arrays)
+        manifest["cases"][name] = record
+    write_manifest(args.out / OPEN_MANIFEST_FILE, manifest)
+
+
+def open_multi(args) -> None:
+    """caspt2_open_shell_multistate.json: MULTI_CASES' layout for
+    OPEN_MULTI_CASES, the roots' <S^2> gated besides."""
+    manifest = {
+        "description": "Open-shell multistate CASPT2 (XMS, XDW, RMS) of a "
+        "state average, spin-free at M_S = S over spin-summed RDMs, by the "
+        "determinant-space oracle (tools/emit/caspt2_reference.py), as "
+        "caspt2_multistate.json's: per case the directory of .npy arrays "
+        "the README lists, and here its space, weights, roots, F_IJ, the "
+        "rotation, and per form and shift each rotated state's energies, "
+        "the couplings, H_eff, its eigenvalues and eigenvectors (hartree), "
+        "and the generator's measured gate misses",
+        "provenance": provenance()
+        | {"command": COMMAND + f" --document {OPEN_MULTI_MANIFEST_FILE}"},
+        "geometry_bohr": geometry(
+            sorted({c["molecule"] for c in OPEN_MULTI_CASES.values()})
+        ),
+        "forms": {k: {"form": f, "zeta": z} for k, (f, z) in FORMS.items()},
+        "seeds": {"model_rotation": MODEL_SEED},
+        "tolerances": multi_tolerances() | {"s2": SPIN},
+        "cases": {},
+    }
+    for name in [args.only] if args.only else list(OPEN_MULTI_CASES):
+        arrays, record = multi_case(name)
+        write_case(args.out, name, arrays)
+        manifest["cases"][name] = record
+    write_manifest(args.out / OPEN_MULTI_MANIFEST_FILE, manifest)
+
+
+def open_tolerances() -> dict:
+    return tolerances() | {
+        "s2": SPIN,
+        "ms_rdms": MS_RDMS,
+        "closed_shell_path": CLOSED_PATH,
+    }
+
+
 def multi_tolerances() -> dict:
     return {k: tolerances()[k] for k in STATE_BARS} | {
         "xdw_zeta0": XDW_XMS,
@@ -1608,6 +1889,19 @@ def multi_tolerances() -> dict:
         "xms_e0": E0,
         "rms_limit": 0.0,
     }
+
+
+# The closed-shell cases the open-shell path reruns from their committed
+# h1, b and ci (every one that writes them), every energy against the
+# committed manifest to CLOSED_PATH.
+CLOSED_PATH_CASES = tuple(k for k in CASES if k not in INPUTS_OF)
+# Each manifest: its cases and its writer.
+DOCUMENTS = {
+    MANIFEST_FILE: (CASES, single),
+    MULTI_MANIFEST_FILE: (MULTI_CASES, multi),
+    OPEN_MANIFEST_FILE: (OPEN_CASES, open_single),
+    OPEN_MULTI_MANIFEST_FILE: (OPEN_MULTI_CASES, open_multi),
+}
 
 
 if __name__ == "__main__":

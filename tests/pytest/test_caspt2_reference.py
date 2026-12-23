@@ -1,11 +1,12 @@
 """mcscf/gpu/tests/data/caspt2/, the CASPT2 references of the
 determinant-space oracle (`tools/emit/caspt2_reference.py`, #4699, and the
-multistate forms, #4703): both manifests strict JSON (no `Infinity`) and
-held to their generator's cases, bars and recorded gate misses, each case's
-arrays to the README's names and shapes, with the standard library alone;
-and (the `tools` group, so CI's fast tier skips it) the generator rerun on
-the smallest state-specific and the smallest two-root case against the
-committed energies, every one to 1e-9 hartree.
+multistate forms, #4703, and the open shells, #4704): the four manifests
+strict JSON (no `Infinity`) and held to their generator's cases, bars and
+recorded gate misses, each case's arrays to the README's names and shapes,
+with the standard library alone; and (the `tools` group, so CI's fast tier
+skips it) the generator rerun on the smallest state-specific case, the
+smallest two-root case and the doublet against the committed energies,
+every one to 1e-9 hartree.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ def strict(text: str) -> dict:
 
 MANIFEST = strict((DATA / "caspt2_cases.json").read_text())
 MULTI = strict((DATA / "caspt2_multistate.json").read_text())
+OPEN = strict((DATA / "caspt2_open_shell.json").read_text())
+OPEN_MULTI = strict((DATA / "caspt2_open_shell_multistate.json").read_text())
 
 # name: (ncore, nfrozen, nact, nvirt, naux)
 CASES = {
@@ -59,6 +62,27 @@ TOLERANCES = {
     "coupled_residual": 1e-11,
 }
 SHIFTS = ("none", "real", "imaginary", "ipea")
+# The open shells (name: ncore, nfrozen, nact, nvirt, naux, (N_alpha,
+# N_beta) active), at M_S = S; their bars the closed shells' and the spin's.
+OPEN_CASES = {
+    "nh2_631g_cas33_casscf": (3, 0, 3, 7, 116, (2, 1)),
+    "ch2_631g_cas44_casscf": (2, 0, 4, 7, 116, (3, 1)),
+}
+OPEN_SMALLEST = "nh2_631g_cas33_casscf"
+OPEN_TOLERANCES = TOLERANCES | {
+    "s2": 1e-8,
+    "ms_rdms": 1e-10,
+    "closed_shell_path": 1e-12,
+}
+# The closed shells' path is rerun on every case that writes h1, b and ci.
+CLOSED_PATH_CASES = [
+    "h2o_631g_cas00_rhf",
+    "h2o_631g_cas22_casscf",
+    "h2o_631g_cas22_random",
+    "h2o_631g_cas44_casscf",
+    "h2o_631g_cas44_random",
+    "h2o_631g_cas44_casci",
+]
 # name: (ncore, nfrozen, nact, nvirt, naux, nroots, dynamic)
 MULTI_CASES = {
     "h2o_skew_631g_cas44_sa2": (3, 0, 4, 6, 116, 2, False),
@@ -92,6 +116,11 @@ MULTI_TOLERANCES = {
     "rms_limit": 0.0,
 }
 MULTI_SMALLEST = "h2o_skew_631g_cas44_sa2"
+# name: (ncore, nfrozen, nact, nvirt, naux, nroots, dynamic, (N_alpha, N_beta))
+OPEN_MULTI_CASES = {
+    "lih_cation_631g_cas12_sa2": (1, 0, 2, 8, 69, 2, False, (1, 0)),
+}
+OPEN_MULTI_TOLERANCES = MULTI_TOLERANCES | {"s2": 1e-8}
 # A regeneration's bar: the dense solve's conditioning over the kept range.
 ENERGY_BAR = 1e-9
 SMALLEST = "h2o_631g_cas22_casscf"
@@ -152,9 +181,8 @@ def test_the_manifest_records_its_generator_and_bars():
     assert list(MANIFEST["classes"]) == list(CLASSES)
 
 
-@pytest.mark.parametrize("name", CASES)
-def test_each_case_met_its_gates(name):
-    record = MANIFEST["cases"][name]
+def check_gates(name: str, record: dict, tolerances: dict) -> None:
+    """A state-specific case's recorded misses under its bars."""
     checks = dict(record["checks"])
     assert checks.pop("zero_shift_bitwise") is True
     moved = checks.pop("ipea_rotation_moves", None)
@@ -164,7 +192,7 @@ def test_each_case_met_its_gates(name):
     else:
         assert "invariance" not in checks
     for key, miss in checks.items():
-        assert miss < TOLERANCES[key], (name, key, miss)
+        assert miss < tolerances[key], (name, key, miss)
     assert set(record["energies"]) == set(SHIFTS)
     for solution in record["energies"].values():
         total = sum(solution["uncoupled"].values())
@@ -172,27 +200,40 @@ def test_each_case_met_its_gates(name):
 
 
 @pytest.mark.parametrize("name", CASES)
+def test_each_case_met_its_gates(name):
+    record = MANIFEST["cases"][name]
+    assert record["nelecas"][0] == record["nelecas"][1]
+    check_gates(name, record, TOLERANCES)
+
+
+@pytest.mark.parametrize("name", CASES)
 def test_each_case_has_the_readme_arrays(name):
     c, nf, a, v, naux = CASES[name]
-    record = MANIFEST["cases"][name]
+    check_arrays(MANIFEST, name, (c, nf, a, v, naux))
+
+
+def check_arrays(manifest: dict, name: str, space: tuple) -> None:
+    """A state-specific case's directory against the README's arrays."""
+    c, nf, a, v, naux = space
+    record = manifest["cases"][name]
     assert (record["ncore"], record["nfrozen"], record["nact"]) == (c, nf, a)
     assert (record["nvirt"], record["naux"]) == (v, naux)
     nmo = c + a + v
     labels = {k: tuple(record["labels"][k]) for k in CLASSES}
     want = {"fock": (nmo, nmo)}
     if "inputs_of" not in record:
-        nci = strings(a, record["nelecas"][0])
-        want |= {"h1": (nmo, nmo), "b": (naux, nmo, nmo), "ci": (nci, nci)}
+        nci = tuple(strings(a, k) for k in record["nelecas"])
+        want |= {"h1": (nmo, nmo), "b": (naux, nmo, nmo), "ci": nci}
     for k in CLASSES:
         want[f"rhs_{k}"] = labels[k]
         if 0 in labels[k]:
             continue
         want[f"probe_{k}"] = labels[k]
-        d = a ** MANIFEST["classes"][k]["labels"].count("a")
+        d = a ** manifest["classes"][k]["labels"].count("a")
         d *= 2 if k == "Sir" else 1
         want[f"metric_{k}"] = (d, d)
         want[f"h0_{k}"] = (d, d)
-    for pairs in MANIFEST["couplings"].values():
+    for pairs in manifest["couplings"].values():
         for x, y in pairs:
             for bra, ket in ((x, y), (y, x)):
                 if 0 not in labels[bra] and 0 not in labels[ket]:
@@ -234,7 +275,12 @@ def test_the_multistate_manifest_records_its_generator_and_bars():
 @pytest.mark.parametrize("name", MULTI_CASES)
 def test_each_multistate_case_met_its_gates(name):
     *_, n, dynamic = MULTI_CASES[name]
-    record = MULTI["cases"][name]
+    check_multi_gates(name, MULTI["cases"][name], n, dynamic, MULTI_TOLERANCES)
+
+
+def check_multi_gates(name, record, n, dynamic, tolerances) -> None:
+    """A multistate case's recorded misses under its bars, its forms'
+    weights and H_eff's shape."""
     checks = dict(record["checks"])
     assert checks.pop("zero_shift_bitwise") is True
     assert ("weights_vs_energies" in checks) == dynamic
@@ -242,7 +288,7 @@ def test_each_multistate_case_met_its_gates(name):
     # XDW at zeta = 0 is XMS only at equal weights.
     assert ("xdw_zeta0" in checks) != dynamic
     for key, miss in checks.items():
-        bar = MULTI_TOLERANCES[key]
+        bar = tolerances[key]
         assert miss < bar or miss == bar == 0.0, (name, key, miss)
     assert math.isclose(sum(record["weights"]), 1.0, abs_tol=1e-12)
     assert set(record["forms"]) == set(FORMS)
@@ -268,14 +314,19 @@ def test_each_multistate_case_met_its_gates(name):
 @pytest.mark.parametrize("name", MULTI_CASES)
 def test_each_multistate_case_has_the_readme_arrays(name):
     c, nf, a, v, naux, n, _ = MULTI_CASES[name]
-    record = MULTI["cases"][name]
+    check_multi_arrays(MULTI["cases"][name], name, (c, nf, a, v, naux, n))
+
+
+def check_multi_arrays(record: dict, name: str, space: tuple) -> None:
+    """A multistate case's directory against the README's arrays."""
+    c, nf, a, v, naux, n = space
     assert (record["ncore"], record["nfrozen"], record["nact"]) == (c, nf, a)
     assert (record["nvirt"], record["naux"], record["nroots"]) == (v, naux, n)
     nmo = c + a + v
     want = {f"fock_{form}": (n, nmo, nmo) for form in FORMS}
     if "inputs_of" not in record:
-        nci = strings(a, record["nelecas"][0])
-        want |= {"h1": (nmo, nmo), "b": (naux, nmo, nmo), "ci": (n, nci, nci)}
+        nci = tuple(strings(a, k) for k in record["nelecas"])
+        want |= {"h1": (nmo, nmo), "b": (naux, nmo, nmo), "ci": (n, *nci)}
     found = {p.stem for p in (DATA / name).glob("*.npy")}
     assert found == set(want)
     for key, shape in want.items():
@@ -301,3 +352,83 @@ def test_the_generator_reproduces_the_smallest_two_root_case(tmp_path):
     worst = max(abs(fresh[k] - old[k]) for k in old)
     print(f"regeneration's largest energy difference: {worst:.1e}")
     assert worst < ENERGY_BAR
+
+
+def test_the_open_shell_manifest_records_its_generator_and_bars():
+    command = OPEN["provenance"]["command"]
+    assert "caspt2_reference.py" in command
+    assert "--document caspt2_open_shell.json" in command
+    assert OPEN["tolerances"] == OPEN_TOLERANCES
+    assert list(OPEN["cases"]) == list(OPEN_CASES)
+    assert list(OPEN["classes"]) == list(CLASSES)
+    assert OPEN["couplings"] == MANIFEST["couplings"]
+    # The open-shell path on the closed shells' committed inputs.
+    checks = OPEN["checks"]
+    assert checks["closed_shell_path_cases"] == CLOSED_PATH_CASES
+    assert checks["closed_shell_path"] < OPEN_TOLERANCES["closed_shell_path"]
+
+
+@pytest.mark.parametrize("name", OPEN_CASES)
+def test_each_open_shell_case_met_its_gates(name):
+    *space, nelec = OPEN_CASES[name]
+    record = OPEN["cases"][name]
+    assert tuple(record["nelecas"]) == nelec and nelec[0] > nelec[1]
+    assert record["two_s"] == nelec[0] - nelec[1]
+    checks = dict(record["checks"])
+    # Recorded, no bar: IPEA's term amplifies S's rounding (the generator's
+    # `ms_miss`).
+    assert math.isfinite(checks.pop("ms_component_ipea"))
+    assert checks["ms_component"] < TOLERANCES["invariance"]
+    for key in ("s2", "ms_rdms", "invariance"):
+        assert key in checks, key
+    check_gates(
+        name,
+        record | {"checks": checks},
+        OPEN_TOLERANCES | {"ms_component": TOLERANCES["invariance"]},
+    )
+
+
+@pytest.mark.parametrize("name", OPEN_CASES)
+def test_each_open_shell_case_has_the_readme_arrays(name):
+    *space, _ = OPEN_CASES[name]
+    check_arrays(OPEN, name, tuple(space))
+
+
+def test_the_generator_reproduces_the_doublet(tmp_path):
+    """The generator rerun on nh2_631g_cas33_casscf (about half a minute)
+    against the committed open-shell manifest: every energy it records."""
+    pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
+    pytest.importorskip("block2", reason="needs the `tools` dependency group")
+    pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
+    rerun(EMIT, "--only", OPEN_SMALLEST, "--out", tmp_path, seconds=180)
+    text = (tmp_path / "caspt2_open_shell.json").read_text()
+    new = strict(text)["cases"][OPEN_SMALLEST]
+    old = energies(OPEN["cases"][OPEN_SMALLEST])
+    fresh = energies(new)
+    assert set(fresh) == set(old)
+    worst = max(abs(fresh[k] - old[k]) for k in old)
+    print(f"regeneration's largest energy difference: {worst:.1e}")
+    assert worst < ENERGY_BAR
+
+
+def test_the_open_shell_multistate_manifest_records_its_generator_and_bars():
+    command = OPEN_MULTI["provenance"]["command"]
+    assert "--document caspt2_open_shell_multistate.json" in command
+    assert OPEN_MULTI["tolerances"] == OPEN_MULTI_TOLERANCES
+    assert list(OPEN_MULTI["cases"]) == list(OPEN_MULTI_CASES)
+    assert OPEN_MULTI["forms"] == FORMS
+
+
+@pytest.mark.parametrize("name", OPEN_MULTI_CASES)
+def test_each_open_shell_multistate_case_met_its_gates(name):
+    *_, n, dynamic, nelec = OPEN_MULTI_CASES[name]
+    record = OPEN_MULTI["cases"][name]
+    assert tuple(record["nelecas"]) == nelec and nelec[0] > nelec[1]
+    assert "s2" in record["checks"]
+    check_multi_gates(name, record, n, dynamic, OPEN_MULTI_TOLERANCES)
+
+
+@pytest.mark.parametrize("name", OPEN_MULTI_CASES)
+def test_each_open_shell_multistate_case_has_the_readme_arrays(name):
+    c, nf, a, v, naux, n, *_ = OPEN_MULTI_CASES[name]
+    check_multi_arrays(OPEN_MULTI["cases"][name], name, (c, nf, a, v, naux, n))
