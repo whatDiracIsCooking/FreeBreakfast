@@ -1,0 +1,103 @@
+{
+  "cases": {
+    "cas44_casscf_mixed/Sij/tangent": {
+      "difference": [
+        [
+          -6141.055928438514
+        ]
+      ],
+      "value": [
+        -0.004607686010566595,
+        -4.838081639646408
+      ]
+    },
+    "cas44_casscf_mixed/Sij/third": {
+      "difference": [
+        [
+          -1.8164090396525958,
+          -1.8164113716144736
+        ]
+      ],
+      "value": [
+        -0.004607686010566595
+      ]
+    },
+    "cas44_casscf_mixed/Sijr/tangent": {
+      "difference": [
+        [
+          -0.04691450879393718
+        ]
+      ],
+      "value": [
+        -0.007643457698761533,
+        -0.005664048919673563
+      ]
+    },
+    "cas44_casscf_mixed/Sijr/third": {
+      "difference": [
+        [
+          -0.0017829840077638436,
+          -0.0017829840564833907
+        ]
+      ],
+      "value": [
+        -0.007643457698761533
+      ]
+    },
+    "cas44_casscf_mixed/Srs/tangent": {
+      "difference": [
+        [
+          656.6634167450708
+        ]
+      ],
+      "value": [
+        -0.018862293441906902,
+        -0.06833044306896531
+      ]
+    },
+    "cas44_casscf_mixed/Srs/third": {
+      "difference": [
+        [
+          0.5854157276296367,
+          0.5854165480239317
+        ]
+      ],
+      "value": [
+        -0.018862293441906902
+      ]
+    },
+    "cas44_casscf_mixed/Srsi/tangent": {
+      "difference": [
+        [
+          -0.022538594540956563
+        ]
+      ],
+      "value": [
+        -0.025666784599818093,
+        0.00024116726746297568
+      ]
+    },
+    "cas44_casscf_mixed/Srsi/third": {
+      "difference": [
+        [
+          -0.001613196188911085,
+          -0.0016131962193592622
+        ]
+      ],
+      "value": [
+        -0.025666784599818093
+      ]
+    }
+  },
+  "directions": [
+    52121,
+    52122
+  ],
+  "h": 9.5367431640625e-7,
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_pc_second_device::writes_the_difference_references --test-threads=1",
+    "revision": "2954b6b75b56-dirty"
+  },
+  "seed": 5212
+}

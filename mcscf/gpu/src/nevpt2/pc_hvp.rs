@@ -2291,7 +2291,7 @@ const ALGEBRA: usize = 21;
 
 /// The doubles of the product's d² algebra at a class's `d`: [`ALGEBRA`]
 /// slots of `d²` and the one a sum by gemm reads.
-fn algebra_len(d: usize) -> usize {
+pub(super) fn algebra_len(d: usize) -> usize {
     ALGEBRA * d * d + 1
 }
 
@@ -2912,7 +2912,7 @@ impl<H> Rows<H> for Tangent<'_> {
     clippy::disallowed_macros,
     reason = "the orbital-energy bars on the host, n_core and n_virt long"
 )]
-fn at_base<'a, B>(
+pub(super) fn at_base<'a, B>(
     base: &Held<B>,
     counts: &Counts,
     (u, v): (Part<'a, f64>, Part<'a, f64>),
@@ -2938,7 +2938,7 @@ fn at_base<'a, B>(
 
 /// `to = c x`, `x` `m × m`, into the head of `to`.
 #[track_caller]
-fn scale(
+pub(super) fn scale(
     gpu: &GpuResources,
     (c, x, m): (f64, &impl DeviceSlice<f64>, i32),
     to: &mut impl DeviceSliceMut<f64>,
@@ -2949,7 +2949,7 @@ fn scale(
 /// `y += c x`, `n` long, as the gemm `c x · 1 + y` over `one`, which holds
 /// 1.
 #[track_caller]
-fn add(
+pub(super) fn add(
     gpu: &GpuResources,
     (c, x, n): (f64, &impl DeviceSlice<f64>, i32),
     one: &impl DeviceSlice<f64>,
@@ -2981,7 +2981,7 @@ fn put<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// `dst` filled on the host end by `fill`, then up.
 #[track_caller]
-fn put_with<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn put_with<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     host: &mut Option<H>,
     dst: &mut impl DeviceSliceMut<f64>,
@@ -2995,7 +2995,7 @@ fn put_with<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// `f` of `src` read back through the host end.
 #[track_caller]
-fn with_read<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
+pub(super) fn with_read<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     gpu: &GpuResources,
     host: &mut Option<H>,
     src: &impl DeviceSlice<f64>,
@@ -3012,7 +3012,7 @@ fn with_read<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
 /// terms"): nothing, at its scale `c`; its partner's row (Sijr's); or its
 /// exchange row (Srsi's).
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Pair {
+pub(super) enum Pair {
     Single(f64),
     Row(usize),
     Exchange,
@@ -3021,7 +3021,7 @@ enum Pair {
 /// The tuples `ts` of `class` (any but Sijrs), in [`super::pc`]'s order:
 /// each one's index, its pairing, and the virtual and core orbitals its Δ
 /// reads, `+` and `−`.
-fn each_tuple(
+pub(super) fn each_tuple(
     class: Class,
     c: &Counts,
     ts: Range<usize>,
