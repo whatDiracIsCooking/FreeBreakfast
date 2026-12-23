@@ -73,8 +73,8 @@ impl Default for CasciTable {
 }
 
 /// What a reader asks `[casci]` to keep past its run: its C and its CI
-/// vectors on gpu0, which `[nevpt2]` reads (`docs/casscf.md`, "The energy
-/// at fixed orbitals"). Folded by union; absent, nothing is kept.
+/// vectors on gpu0, which `[nevpt2]` and `[caspt2]` read
+/// (`docs/casscf.md`, "The energy at fixed orbitals"). Folded by union; absent, nothing is kept.
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;

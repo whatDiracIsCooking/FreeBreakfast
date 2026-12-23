@@ -1,6 +1,6 @@
 //! The `caspt2` step (`docs/caspt2.md`, "The state-specific result",
 //! "Where it runs and what it holds"): the state-specific CASPT2 of every
-//! root of a `[casscf]`, over the SCF's fitted ERI, its body
+//! root of a `[casscf]` or a `[casci]`, over the SCF's fitted ERI, its body
 //! `fb_mcscf::caspt2::state`'s. This module is private, so rustdoc
 //! publishes no page for this header; the spec is on [`Caspt2Step`]'s
 //! page.
@@ -30,6 +30,7 @@ use fb_mcscf::nevpt2::integrals::Counts;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
+use crate::steps::casci::{CasciStep, KeepReference};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
@@ -39,27 +40,26 @@ use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
 use record::{RECORD, record, report, set_record};
 
 /// The state-specific CASPT2 (`[caspt2]`), the run's method over a
-/// `[casscf]`: `caspt2`, an all-GPU step that reaches the other GPUs
-/// through the [`EriManager`] alone, under its lock and every GPU's, the
-/// rest on gpu0 (`docs/caspt2.md`, "Where it runs and what it holds").
-/// It builds the reference's `(h, B)` in the CASSCF's canonical orbitals
-/// once, `Cᵀ h C` by two gemms and B by one [`EriManager::transform`] of
+/// `[casscf]` or a `[casci]` (`docs/caspt2.md`, "The two references"):
+/// `caspt2`, an all-GPU step that reaches the other GPUs through the
+/// [`EriManager`] alone, under its lock and every GPU's, the rest on gpu0
+/// (`docs/caspt2.md`, "Where it runs and what it holds"). It builds the
+/// reference's `(h, B)` in its orbitals once, `Cᵀ h C` by two gemms and B by one [`EriManager::transform`] of
 /// C by C, and hands them with the CI vectors and `frozen_core`'s count
 /// to [`fb_mcscf::caspt2::state`], which per root builds its RDMs, its
 /// Fock with the core and the virtuals canonical over it, its MO blocks,
 /// dm4f, the classes at `ipea` and the coupled solve at the shifts, the
 /// lowest canonical core orbitals frozen (`docs/caspt2.md`, "Frozen
-/// core"). Root
-/// r's total is the CASSCF's `energies[r]` plus E2. A class's refusal is
-/// the step's error, naming the root.
+/// core"). Root r's total is the reference's `energies[r]` plus E2. A
+/// class's refusal is the step's error, naming the root.
 ///
 /// | Exploit | Answer |
 /// |---|---|
-/// | Other steps beside it | declined: it reads the CASSCF's solution, so it runs after it |
+/// | Other steps beside it | declined: it reads the reference's solution, so it runs after it |
 /// | Host compute beside its device work | declined: the host work is each class's finish and the solve's scalars, which read what the device just wrote |
 /// | Transfers beside compute | declined: B's transform is the manager's, which rings its own |
 /// | More cards | the manager's transform spans every GPU; the body is gpu0's (`docs/caspt2.md`, "The decisions") |
-/// | Lower precision | declined: fp64 alone, as the CASSCF it reads |
+/// | Lower precision | declined: fp64 alone, as the reference it reads |
 /// | An inner graph | the manager's |
 #[derive(Clone, Copy)]
 pub struct Caspt2Step;
@@ -71,14 +71,14 @@ pub struct Caspt2Output {
     settings: (f64, f64, f64),
     /// The frozen core orbitals, `frozen_core`'s count.
     frozen: usize,
-    /// Root r's reference energy, the CASSCF's.
+    /// Root r's reference energy, the reference's.
     references: HeapBuf<f64>,
     /// Root r's result.
     results: HeapBuf<Results>,
 }
 
 impl Caspt2Output {
-    /// Each root's result, in the CASSCF's order.
+    /// Each root's result, in the reference's order.
     #[must_use]
     pub fn results(&self) -> &[Results] {
         &self.results
@@ -100,19 +100,32 @@ struct Tenants {
     body: Spans,
 }
 
-/// The CASSCF's space and its strings.
+/// The reference's space, its strings and its roots: `[casci]`'s where
+/// the config writes it, else `[casscf]`'s.
 ///
 /// # Errors
 /// [`selection::Space::new`]'s and [`StringSet::new`]'s, which setup
 /// refuses first.
-fn space(config: &Config, dims: &Dims) -> Result<(selection::Space, (StringSet, StringSet))> {
-    let space = config.options::<CasscfStep>().space(config, dims)?;
+fn space(
+    config: &Config,
+    dims: &Dims,
+) -> Result<(selection::Space, (StringSet, StringSet), usize)> {
+    let (space, roots) = match config.written::<CasciStep>() {
+        true => {
+            let table = config.options::<CasciStep>();
+            (table.space(config, dims)?, table.nroots)
+        }
+        false => {
+            let table = config.options::<CasscfStep>();
+            (table.space(config, dims)?, table.nroots)
+        }
+    };
     let (na, nb) = space.electrons;
     let sets = (
         StringSet::new(space.n_act, na)?,
         StringSet::new(space.n_act, nb)?,
     );
-    Ok((space, sets))
+    Ok((space, sets, roots))
 }
 
 /// The widest RDM tile, in determinants of `dim`, whose `rdm3` and
@@ -146,7 +159,7 @@ fn tile(a: usize, dim: usize) -> usize {
 /// [`Spans::new`]'s.
 fn layout(
     shared: &Shared,
-    (space, sets): (&selection::Space, &(StringSet, StringSet)),
+    (space, sets, roots): (&selection::Space, &(StringSet, StringSet), usize),
     lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
@@ -171,7 +184,6 @@ fn layout(
         frozen,
     };
     let dim = sets.0.count() * sets.1.count();
-    let roots = shared.config.options::<CasscfStep>().nroots;
     let body = Spans::new(
         &mut device,
         &mut pinned,
@@ -193,7 +205,12 @@ fn layout(
 impl Step<MainBus> for Caspt2Step {
     const NAME: &'static str = "caspt2";
     type Output = Caspt2Output;
-    type Reads = (EriStep, CoreHamiltonianStep, CasscfStep);
+    type Reads = (
+        EriStep,
+        CoreHamiltonianStep,
+        Option<CasscfStep>,
+        Option<CasciStep>,
+    );
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Caspt2Output> {
@@ -204,12 +221,16 @@ impl Step<MainBus> for Caspt2Step {
         Placement::AllGpus
     }
 
-    /// [`EriManager::transform_least`] of every orbital by every orbital.
+    /// [`EriManager::transform_least`] of every orbital by every orbital;
+    /// of a `[casci]`, its C and CI vectors kept ([`KeepReference`]).
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
         if shared.aux.is_some() {
             let d = &shared.dims.eri;
             let (device, pinned) = EriManager::transform_least(d, (d.n_ao, d.n_ao));
             on.bytes(EriStep, device, pinned);
+        }
+        if shared.config.written::<CasciStep>() {
+            on.request(Some(CasciStep), KeepReference(true));
         }
     }
 
@@ -219,8 +240,8 @@ impl Step<MainBus> for Caspt2Step {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, and past a
-    /// 32-bit extent; `InvalidConfig` with no `[eri]`, for `[casscf]`'s
-    /// refusals, and for the body's at these counts.
+    /// 32-bit extent; `InvalidConfig` with no `[eri]`, for the
+    /// reference's refusals, and for the body's at these counts.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Caspt2Output> {
         if shared.config.conventional() {
             return Err(Error::unsupported(
@@ -229,7 +250,7 @@ impl Step<MainBus> for Caspt2Step {
             ));
         }
         aux_basis::<Self>(shared)?;
-        let (space, sets) = space(&shared.config, &shared.dims)?;
+        let (space, sets, roots) = space(&shared.config, &shared.dims)?;
         let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
         let (n, a) = (shared.dims.n_ao, space.n_act);
         if !(fits(n.checked_mul(n)) && fits(a.checked_pow(6))) {
@@ -238,21 +259,22 @@ impl Step<MainBus> for Caspt2Step {
             )));
         }
         let options = shared.options::<Self>();
-        let roots = shared.config.options::<CasscfStep>().nroots;
         let out = Caspt2Output {
             settings: (options.shift, options.imaginary_shift, options.ipea),
             frozen: options.frozen(&shared.dims),
             references: budget.heap(roots),
             results: budget.heap(roots),
         };
-        let l = layout(shared, (&space, &sets), |k| shared.syevd_lwork(budget, k))?;
+        let l = layout(shared, (&space, &sets, roots), |k| {
+            shared.syevd_lwork(budget, k)
+        })?;
         budget.scratch(GPU0, Kind::Device, l.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, l.pinned.bytes());
         lock_eri_and_every_gpu(budget);
         Ok(out)
     }
 
-    /// `(h, B)` in the CASSCF's orbitals, then
+    /// `(h, B)` in the reference's orbitals, then
     /// [`fb_mcscf::caspt2::state`]'s stages.
     ///
     /// # Errors
@@ -269,32 +291,47 @@ impl Step<MainBus> for Caspt2Step {
         let shared = view.shared();
         let options = shared.options::<Self>();
         let shift = options.denominators()?;
-        let (space, sets) = space(&shared.config, &shared.dims)?;
-        let (h, casscf, eri) = (
-            view.read(CoreHamiltonianStep),
-            view.read(CasscfStep),
-            view.read(EriStep),
+        let (space, sets, roots) = space(&shared.config, &shared.dims)?;
+        let (h, eri) = (view.read(CoreHamiltonianStep), view.read(EriStep));
+        let (casscf, casci) = (
+            view.read_optional(CasscfStep),
+            view.read_optional(CasciStep),
         );
-        let l = layout(shared, (&space, &sets), |k| held.gpu(GPU0).syevd_lwork(k))?;
+        let unkept = || Error::config("caspt2: the [casci] reference kept no C or CI vectors");
+        let (c, vectors, energies) = match (&casscf, &casci) {
+            (Some(o), _) => (o.c(), o.vectors(), o.energies()),
+            (None, Some(o)) => (
+                o.c().ok_or_else(unkept)?,
+                o.vectors().ok_or_else(unkept)?,
+                o.energies(),
+            ),
+            (None, None) => {
+                return Err(Error::config(
+                    "caspt2: neither [casscf] nor [casci] was planned",
+                ));
+            }
+        };
+        let l = layout(shared, (&space, &sets, roots), |k| {
+            held.gpu(GPU0).syevd_lwork(k)
+        })?;
         let (n, q) = (shared.dims.n_ao, shared.dims.eri.n_aux);
         let strings = (l.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
         let (mut h_mo, mut b_mo) = (scratch.device(GPU0, l.h), scratch.device(GPU0, l.b));
-        let c = part(casscf.c(), 0, n * n);
+        let c = part(c, 0, n * n);
         // h C goes into B's room, which the upload then fills.
         let at = (&shared.dims.eri, &shared.basis);
         let into = (&mut b_mo, &mut h_mo, None, scratch.pinned(GPU0, l.slab));
         let slab = integrals(eri.fitted()?, at, held, (part(h.h(), 0, n * n), c, n), into)?;
         let gpu = held.gpu(GPU0);
         let _slab = turn_read!(gpu.stream().upload(&mut b_mo, slab)?)?;
-        let vectors = casscf.vectors();
         let reference = Reference {
             h: part(&h_mo, 0, n * n),
             b: part(&b_mo, 0, n * n * q),
             vectors: part(vectors, 0, vectors.len()),
             parity: fb_mcscf::nevpt2::state::Reference::parity_of((&sets.0, &sets.1)),
-            energies: casscf.energies(),
+            energies,
         };
-        out.references.copy_from_slice(casscf.energies());
+        out.references.copy_from_slice(energies);
         let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
         (l.body.carve(scratch)).roots(
             gpu,
@@ -335,6 +372,15 @@ impl Step<MainBus> for Caspt2Step {
 impl Entry for Caspt2Step {
     type Options = options::Caspt2Table;
     const KIND: StepKind = StepKind::Energy;
+
+    /// The reference the config writes, `casscf` or `casci`: an optional
+    /// read each, since a run has one.
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        match shared.config.written::<CasciStep>() {
+            true => Vec::from([CasciStep::NAME]),
+            false => Vec::from([CasscfStep::NAME]),
+        }
+    }
 
     fn files(_: &Config, _: &Dims) -> Vec<File<Caspt2Output>> {
         Vec::from([File::record(RECORD, record, set_record)])

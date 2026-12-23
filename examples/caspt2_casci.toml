@@ -1,0 +1,37 @@
+# The state-specific CASPT2 of water's three lowest singlets in cc-pVDZ
+# over a DF-CASCI of the DF-RHF's orbitals, CAS(4,4) over the frontier
+# orbitals, fitted in cc-pVDZ-JKFIT. Writes the SCF's files, as rhf.toml
+# does, the CASCI's, as casci.toml does, then caspt2.json (the frozen
+# core, the shifts and IPEA, and each root's reference energy, E0, its
+# eight class shares, E_shift, E2, the total, the weight, the solve's
+# iterations and residual and the smallest denominator), beside budget.txt
+# and timing.json. The CASCI keeps its orbitals and CI vectors on the GPU
+# for the step, which casci.toml's run does not.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: CASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # CASPT2 over a CASCI is first order in the orbitals' error: tighten the SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[casci]                # the reference; load = true is refused here, its files hold no CI vectors
+ncas = 4
+nelecas = 4
+nroots = 3
+
+[caspt2]               # the run's method, over every root of the [casci]
+multistate = "none"    # default "none": state-specific; "xms", "xdw" and "rms" are #4715's and #4716's
+# zeta = 50.0          # default 50.0: XDW's exponent, read with multistate = "xdw" alone
+shift = 0.0            # default 0.0: the real shift, hartree
+imaginary_shift = 0.0  # default 0.0: the imaginary shift, hartree; not both nonzero
+ipea = 0.0             # default 0.0: the IPEA shift, hartree; nonzero breaks active-rotation invariance
+frozen_core = true     # default false: all-electron; true, the chemical core (O's 1s); a count, the lowest N
+load = false           # load: read caspt2.json from the input; write: it, on by default
+write = true

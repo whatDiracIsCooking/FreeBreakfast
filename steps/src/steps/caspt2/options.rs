@@ -13,12 +13,13 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
 
 /// `[caspt2]`: the state-specific, fully internally contracted CASPT2 of
-/// every root of a `[casscf]`, over the SCF's fitted ERI
+/// every root of a `[casscf]` or a `[casci]`, over the SCF's fitted ERI
 /// (`docs/caspt2.md`, "Config"), every key at its default when absent.
 /// Setup refuses, each before anything is allocated and before any SCF
 /// runs, naming its key at the table's line: `[eri] mode =
-/// "conventional"`, `Unsupported`; a `[casci]` reference, `Unsupported`,
-/// and no `[casscf]`, `InvalidConfig`; `multistate` other than `"none"`,
+/// "conventional"`, `Unsupported`; both references or neither, and
+/// `[casci] load = true`, whose files hold no CI vectors,
+/// `InvalidConfig`; `multistate` other than `"none"`,
 /// `Unsupported`, its steps not built; `zeta` given beside `"none"`; a
 /// `frozen_core` past the reference's core, `true` resolving past it
 /// among them (a 1s active); a negative or non-finite `shift`,
@@ -149,13 +150,24 @@ impl Table for Caspt2Table {
         }
         let unbuilt = |why: &str| Err(Error::unsupported(format!("{at}: [caspt2] {why}")));
         let refused = |why: &str| Err(Error::config(format!("{at}: [caspt2] {why}")));
-        if config.written::<CasciStep>() {
-            return unbuilt(
-                "over a [casci]: its reference is a [casscf] until the CASCI's is built",
-            );
+        match (
+            config.written::<CasscfStep>(),
+            config.written::<CasciStep>(),
+        ) {
+            (true, true) => {
+                return refused("beside both [casscf] and [casci]: it reads one reference");
+            }
+            (false, false) => {
+                return refused(
+                    "needs a reference, [casscf] or [casci], and the config has neither",
+                );
+            }
+            _ => (),
         }
-        if !config.written::<CasscfStep>() {
-            return refused("needs a reference, [casscf], and the config has none");
+        if config.written::<CasciStep>() && config.options::<CasciStep>().load {
+            return refused(
+                "over [casci] load = true: casci's files hold no C or CI vectors, which it reads",
+            );
         }
         if self.multistate != Multistate::None {
             let spelled = serde_json::to_value(self.multistate).unwrap_or_default();

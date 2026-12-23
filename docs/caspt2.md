@@ -460,13 +460,13 @@ budget with the bytes it needs, before anything is allocated.
 | `frozen_core` | `false` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config") |
 
 Setup refuses, before anything is allocated: `[eri] mode =
-"conventional"`; both references or neither; an unknown `multistate`;
+"conventional"`; both references or neither; `[casci] load = true`,
+whose files hold no CI vectors; an unknown `multistate`;
 a multistate form over one root; `zeta` given with `"none"`, `"xms"` or
 `"rms"`; `shift` and `imaginary_shift` both nonzero; a negative shift,
 imaginary shift or IPEA; a `frozen_core` past the core; and an unknown
-key, each naming its key. Until their pieces land, a `[casci]` reference
-and a `multistate` other than `"none"` are refused `Unsupported`, naming
-the key.
+key, each naming its key. Until its pieces land, a `multistate` other
+than `"none"` is refused `Unsupported`, naming the key.
 
 ## What a run writes
 
