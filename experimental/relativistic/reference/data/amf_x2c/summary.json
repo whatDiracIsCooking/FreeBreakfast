@@ -1,0 +1,39 @@
+{
+  "br_anion_cc-pvdz_uncontracted": {
+    "dhf": -2604.991625,
+    "half_d_delta_g": -0.442289,
+    "nao": 77,
+    "x2c_1e_rhf": -2604.468619,
+    "x2c_1e_rhf_plus_half_d_delta_g": -2604.910909
+  },
+  "br_contracted": {
+    "half_d_delta_g": -0.3962179,
+    "largest_delta_g": 0.2826136,
+    "largest_two_component": 122.2008,
+    "nao": 27
+  },
+  "i_anion_x2c-svpall_uncontracted": {
+    "half_d_delta_g": -1.751126,
+    "nao": 105,
+    "x2c_1e_rhf": -7112.429148,
+    "x2c_1e_rhf_plus_half_d_delta_g": -7114.180274
+  },
+  "i_x2c-svpall_contracted": {
+    "half_d_delta_g": -1.744119,
+    "largest_delta_g": 1.207348,
+    "largest_two_component": 238.9368,
+    "nao": 36
+  },
+  "o_contracted": {
+    "half_d_delta_g": -0.003365693,
+    "largest_delta_g": 0.003108576,
+    "largest_two_component": 11.13064,
+    "nao": 14
+  },
+  "s_contracted": {
+    "half_d_delta_g": -0.0331028,
+    "largest_delta_g": 0.02709495,
+    "largest_two_component": 35.81897,
+    "nao": 18
+  }
+}
