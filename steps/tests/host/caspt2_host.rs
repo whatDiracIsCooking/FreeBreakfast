@@ -3,10 +3,12 @@
 //! the parse, before anything is allocated and before any SCF runs, each
 //! naming its key.
 //!
-//! - Water's CAS(4,4) under `[casscf]` plans the chain to the CASSCF and
-//!   `caspt2`, the run's method, and budgets dry.
+//! - Water's CAS(4,4) under `[casscf]`, and under `[casci]`, plans the
+//!   chain to the reference and `caspt2`, the run's method, and budgets
+//!   dry.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
-//! - A `[casci]` reference, `Unsupported`, and none, `InvalidConfig`.
+//! - Both references, none, and `[casci] load = true`, `InvalidConfig`
+//!   naming the tables.
 //! - `multistate` past its default, `Unsupported` naming it; `zeta`
 //!   beside `"none"`, a `frozen_core` past the reference's core (a count,
 //!   or `true` over a 1s active), a negative `shift`, `imaginary_shift`
@@ -48,20 +50,24 @@ fn refused(key: &str, kind: ErrorKind, result: Result<Run>) -> Error {
 
 const FITTED: &str = "aux_basis = \"cc-pvdz-jkfit\"\n";
 const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
+const CASCI: &str = "[casci]\nncas = 4\nnelecas = 4\nnroots = 3\n";
 
-/// The CAS(4,4) plans `caspt2` after the CASSCF and budgets dry.
+/// The CAS(4,4) plans `caspt2` after the CASSCF, and after the CASCI
+/// (over three roots), and budgets dry.
 #[test]
 fn waters_caspt2_plans_and_budgets() {
-    let run = dry(FITTED, &format!("{CASSCF}[caspt2]\n")).unwrap();
-    for step in ["scf", "eri", "casscf", "caspt2"] {
-        assert!(run.table.contains(step), "{step}: {}", run.table);
+    for (reference, step) in [(CASSCF, "casscf"), (CASCI, "casci")] {
+        let run = dry(FITTED, &format!("{reference}[caspt2]\n")).unwrap();
+        for step in ["scf", "eri", step, "caspt2"] {
+            assert!(run.table.contains(step), "{step}: {}", run.table);
+        }
+        // A dry budget allocates nothing: the roots are charged, not made.
+        assert!(run.plan.output(Caspt2Step).results().is_empty());
     }
-    // A dry budget allocates nothing: the roots are charged, not made.
-    assert!(run.plan.output(Caspt2Step).results().is_empty());
 }
 
-/// The conventional ERI, naming `[eri] mode`; a `[casci]` reference and
-/// none, naming the tables.
+/// The conventional ERI, naming `[eri] mode`; both references, none,
+/// and `[casci] load = true`, naming the tables.
 #[test]
 fn the_conventional_eri_and_the_references_are_refused() {
     let conventional = "mode = \"conventional\"\n";
@@ -71,12 +77,20 @@ fn the_conventional_eri_and_the_references_are_refused() {
         ErrorKind::Unsupported,
         dry(conventional, &tables),
     );
-    let casci = "[casci]\nncas = 4\nnelecas = 4\n[caspt2]\n";
-    refused("[casci]", ErrorKind::Unsupported, dry(FITTED, casci));
-    refused(
-        "[casscf]",
+    let both = format!("{CASSCF}{CASCI}[caspt2]\n");
+    let error = refused("[casci]", ErrorKind::InvalidConfig, dry(FITTED, &both));
+    assert!(error.message.contains("[casscf]"), "{error}");
+    let error = refused(
+        "[casci]",
         ErrorKind::InvalidConfig,
         dry(FITTED, "[caspt2]\n"),
+    );
+    assert!(error.message.contains("[casscf]"), "{error}");
+    let loaded = format!("{CASCI}load = true\n[caspt2]\n");
+    refused(
+        "load = true",
+        ErrorKind::InvalidConfig,
+        dry(FITTED, &loaded),
     );
 }
 

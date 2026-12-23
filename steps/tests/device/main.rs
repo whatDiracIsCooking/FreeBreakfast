@@ -6,6 +6,7 @@
 mod common;
 
 mod casci_device;
+mod caspt2_casci_device;
 mod caspt2_device;
 mod casscf_coupled_device;
 mod casscf_cubic_device;

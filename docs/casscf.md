@@ -415,9 +415,9 @@ layout ([`memory.md`](memory.md), "Step scratch"):
 **`[casci]`'s `CasciOutput`** holds the roots' energies, ⟨S²⟩, 1-RDMs and
 natural occupations on the host, and on gpu0 C (`n_ao × n_ao`, in the
 space's order) and the roots' CI vectors (`nroots` · dim) only where a
-reader asks them kept: `[nevpt2]` over a `[casci]`, through `casci`'s
-request (`KeepReference`, #3500). A `[casci]` that no `[nevpt2]` reads
-keeps neither, and its budget is as before.
+reader asks them kept: `[nevpt2]` or `[caspt2]` over a `[casci]`,
+through `casci`'s request (`KeepReference`, #3500). A `[casci]` that
+neither reads keeps neither, and its budget is as before.
 
 The host holds F^I, ppaa and papa for the H′ map. At a fixed active space
 every one of these is O(n_mo²) in the molecule, so none is batched

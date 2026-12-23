@@ -5,7 +5,7 @@
 
 "build.md" = 2600
 "caspt2.md" = 5500
-"casscf.md" = 5400
+"casscf.md" = 5600
 "casscf_cubic.md" = 4000
 "casscf_gradient.md" = 5720
 "casscf_hessian.md" = 9100

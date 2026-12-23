@@ -684,6 +684,7 @@ fn a_run_is_its_tables() {
     let recorded = [
         ("casci", format!("{scf} casci")),
         ("caspt2", format!("{scf} casscf caspt2")),
+        ("caspt2_casci", format!("{scf} casci caspt2")),
         ("casscf", format!("{scf} casscf")),
         (
             "casscf_cubic",
