@@ -174,6 +174,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             kept: dynamic::kept::Kept::budget(&shared.config, budget, (r, dim, count)),
             qd,
             coupling,
+            rho: None,
         })
     }
 
@@ -344,6 +345,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     )?;
                     files::set(out, &got, energies[0], dropped);
                 }
+                out.rho = relaxed.rho();
                 let (coupling, h_b) = (out.coupling.is_some(), b.take().expect("B is home"));
                 keep((out, last), coupling, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
                 drop(solve);

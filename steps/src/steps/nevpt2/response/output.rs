@@ -4,6 +4,8 @@
 use contracts::debug_requires;
 use fb_core::lt;
 use fb_core_gpu::budget::{DeviceBuf, HeapBuf};
+use fb_core_gpu::device::{DeviceSlice, Part, part};
+use fb_mcscf::zvector::rotating_pairs;
 use serde::{Deserialize, Serialize};
 
 use super::coupling::Coupling;
@@ -51,6 +53,9 @@ pub struct Nevpt2ResponseOutput {
     pub(super) coupling: Option<Coupling>,
     /// Of a QD state with dynamic weights, [`Kept`]; none otherwise.
     pub(super) kept: Option<Kept>,
+    /// H̃'s ρ after the step's last solve, every solve's on it; none
+    /// where no probe ran, or loaded from a record without it.
+    pub(super) rho: Option<f64>,
 }
 
 /// The run's scalars.
@@ -172,6 +177,69 @@ impl Nevpt2ResponseOutput {
                 [r.residuals, r.tolerances],
             )
         })
+    }
+
+    /// H̃'s ρ, its probe column's Rayleigh quotient, which every solve of
+    /// the step shares (`docs/casscf_gradient.md`, "The state-averaged Lagrangian").
+    #[must_use]
+    pub fn rho(&self) -> Option<f64> {
+        self.rho
+    }
+
+    /// The start a later step's solves take back
+    /// ([`fb_mcscf::nevpt2::lagrangian::Tenants::qd_lagrangian`]'s
+    /// `start`): ρ, and each QD column's (Z, z, Θ) as its entry returned
+    /// them, each state's in `[gradient] roots`' order, then of a coupling
+    /// h_PQ's (with `[nac] pieces = false` the folded column's); Z and z
+    /// on gpu0, Θ over the rotating pairs of `weights`, the CASSCF's
+    /// ([`rotating_pairs`]). None without ρ or a QD state.
+    #[must_use]
+    #[debug_requires(
+        self.qd.as_ref().is_none_or(|q| weights.len() == q.mix.len() / q.states.len()),
+        "a weight a root"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "ρ and each column's start, as the entries take them"
+    )]
+    pub fn carried(
+        &self,
+        weights: &[f64],
+    ) -> Option<(f64, Vec<(Part<'_, f64>, Part<'_, f64>, Vec<f64>)>)> {
+        let (rho, q) = (self.rho?, self.qd.as_ref()?);
+        let rotating = |theta: &[f64]| -> Vec<f64> {
+            (rotating_pairs(weights).zip(theta))
+                .filter_map(|(rotates, t)| rotates.then_some(*t))
+                .collect()
+        };
+        // A coupling alone holds no state's multipliers.
+        let states = if self.z_o.is_empty() {
+            0
+        } else {
+            q.states.len()
+        };
+        let (o, c) = (
+            self.z_o.len() / q.states.len(),
+            self.z_c.len() / q.states.len(),
+        );
+        let mut columns: Vec<_> = (0..states)
+            .map(|k| {
+                (
+                    part(&self.z_o, k * o, o),
+                    part(&self.z_c, k * c, c),
+                    rotating(&q.theta[self.at(&q.theta, k)]),
+                )
+            })
+            .collect();
+        columns.extend(self.coupling.as_ref().map(|k| {
+            let h = &k.h_pq;
+            (
+                part(&h.z_o, 0, h.z_o.len()),
+                part(&h.z_c, 0, h.z_c.len()),
+                rotating(&h.theta),
+            )
+        }));
+        Some((rho, columns))
     }
 
     /// Of a QD state, Θ every pair r < s; empty at one root.

@@ -16,7 +16,12 @@
 //! `[gradient]` after QD state K's; with dynamic weights, `kept`'s. Of
 //! several `[gradient] roots`, each state's array a trailing axis over
 //! them, and the record their `states` beside each state's field as a
-//! list ([`join`]).
+//! list ([`join`]). H̃'s ρ is the record's `rho`, once. Each QD column's
+//! start ([`Nevpt2ResponseOutput::carried`]) is these files': a state's Z
+//! and z its slab of `nevpt2_z_*`, its Θ the record's
+//! `quasi_degenerate.theta` at the rotating pairs, and h_PQ's the
+//! coupling's `nevpt2_hpq_z_*` and `numerator`'s Θ (with `[nac] pieces =
+//! false` the folded column's).
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
@@ -71,13 +76,18 @@ struct Record {
     coupling: Option<CouplingRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dynamic: Option<WeightTerms>,
+    /// H̃'s ρ ([`Nevpt2ResponseOutput::rho`]); a record without it loads
+    /// as one no later step can start from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rho: Option<f64>,
 }
 
 /// The fields a record of several states holds once, by their path; each
 /// other holds a list, a state each in `[gradient] roots`' order, and
 /// `quasi_degenerate` an object of such lists.
-const ONCE: [&str; 7] = [
+const ONCE: [&str; 8] = [
     "states",
+    "rho",
     "contraction",
     "frozen_core",
     "response_residuals",
@@ -108,6 +118,7 @@ fn of(out: &Nevpt2ResponseOutput, k: usize) -> serde_json::Value {
         response_residuals: out.residuals.to_vec(),
         coupling: out.coupling.as_ref().map(coupling::record),
         dynamic: out.kept.as_ref().map(kept::record),
+        rho: out.rho,
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
@@ -200,6 +211,7 @@ fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Val
         if k == 0 {
             kept::read_back((r.response_residuals, r.dynamic), out)?;
             coupling::read_back(r.coupling, out.coupling.as_mut())?;
+            out.rho = r.rho;
         }
         out.report[k] = r.report;
         let (classes, dropped) = (out.at(&out.classes, k), out.at(&out.dropped, k));
