@@ -463,10 +463,11 @@ Setup refuses, before anything is allocated: `[eri] mode =
 "conventional"`; both references or neither; `[casci] load = true`,
 whose files hold no CI vectors; an unknown `multistate`;
 a multistate form over one root; `zeta` given with `"none"`, `"xms"` or
-`"rms"`; `shift` and `imaginary_shift` both nonzero; a negative shift,
-imaginary shift or IPEA; a `frozen_core` past the core; and an unknown
-key, each naming its key. Until its pieces land, a `multistate` other
-than `"none"` is refused `Unsupported`, naming the key.
+`"rms"`, or negative or not finite; `shift` and `imaginary_shift` both
+nonzero; a negative shift, imaginary shift or IPEA; a `frozen_core` past
+the core; and an unknown key, each naming its key. With `multistate`
+the step's body is `fb_mcscf::caspt2::multistate`'s, the state-specific
+stages once a rotated state.
 
 ## What a run writes
 

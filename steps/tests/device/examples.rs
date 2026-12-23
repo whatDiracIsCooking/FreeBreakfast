@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 66] = [
+const EXAMPLES: [&str; 68] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -87,6 +87,8 @@ const EXAMPLES: [&str; 66] = [
     "nevpt2.toml",
     "caspt2.toml",
     "caspt2_casci.toml",
+    "xms_caspt2.toml",
+    "xdw_caspt2_dw.toml",
     "nevpt2_gradient.toml",
     "nevpt2_casci.toml",
     "nevpt2_open_shell.toml",
@@ -1383,6 +1385,99 @@ fn caspt2_casci_example() {
         assert!(0.0 < weight && weight < 1.0, "{json}");
         assert!(number(&root["residual"]) <= 1e-8, "{json}");
     }
+}
+
+/// A multistate CASPT2 example's `caspt2.json` at `dir` of `form`: two
+/// rotated states, each its reference energy plus E2 (1e-12), U
+/// orthogonal (1e-12), H_eff symmetric, its eigenvalues ascending and
+/// each H_eff's own over its vector (1e-10, one 2 × 2 eigensolve), and
+/// with `zeta` ω's rows each summing to 1 (1e-15). The values are
+/// `caspt2_xms_device.rs`' and `caspt2_xdw_device.rs`' to check.
+fn multistate_record(dir: &Path, form: &str, zeta: Option<f64>) {
+    let text = std::fs::read_to_string(dir.join("caspt2.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("caspt2.json parses");
+    println!("caspt2.json: {text}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let matrix = |v: &serde_json::Value| -> Vec<Vec<f64>> {
+        (v.as_array().unwrap().iter())
+            .map(|r| r.as_array().unwrap().iter().map(number).collect())
+            .collect()
+    };
+    let roots = json["roots"].as_array().unwrap();
+    assert_eq!(roots.len(), 2, "{text}");
+    for root in roots {
+        let (e, reference) = (number(&root["energy"]), number(&root["reference_energy"]));
+        assert!(
+            (e - reference - number(&root["e2"])).abs() <= 1e-12,
+            "{text}"
+        );
+    }
+    let m = &json["multistate"];
+    assert_eq!(m["form"], form, "{text}");
+    assert_eq!(m["zeta"].as_f64(), zeta, "{text}");
+    let u = matrix(&m["rotation"]);
+    for i in 0..2 {
+        for j in 0..2 {
+            let dot: f64 = (0..2).map(|k| u[k][i] * u[k][j]).sum();
+            let want = f64::from(u8::from(i == j));
+            assert!((dot - want).abs() <= 1e-12, "UᵀU: {text}");
+        }
+    }
+    let (heff, energies) = (matrix(&m["heff"]), m["energies"].as_array().unwrap());
+    let vectors = matrix(&m["vectors"]);
+    assert_eq!(heff[0][1], heff[1][0], "H_eff is symmetric: {text}");
+    assert!(number(&energies[0]) < number(&energies[1]), "{text}");
+    for (k, e) in energies.iter().enumerate() {
+        for i in 0..2 {
+            let hv: f64 = (0..2).map(|j| heff[i][j] * vectors[j][k]).sum();
+            assert!((hv - number(e) * vectors[i][k]).abs() <= 1e-10, "{text}");
+        }
+    }
+    match zeta {
+        Some(_) => {
+            for row in matrix(&m["omega"]) {
+                assert!((row.iter().sum::<f64>() - 1.0).abs() <= 1e-15, "{text}");
+            }
+        }
+        None => assert!(m["omega"].is_null(), "{text}"),
+    }
+}
+
+/// The XMS-CASPT2 example: its SCF energy at the DF-RHF's bar, and
+/// `caspt2.json`'s two rotated states and H_eff ([`multistate_record`]).
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `caspt2_xms_device.rs`' `xms_over_the_casscf_is_the_oracles` is
+/// its fast representative, and [`rhf_example`] the gate's run of an
+/// example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn xms_caspt2_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_xms_caspt2", "xms_caspt2.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    multistate_record(&dir, "xms", None);
+}
+
+/// The XDW-CASPT2 example over the dynamically weighted CASSCF: its SCF
+/// energy at the DF-RHF's bar, and `caspt2.json`'s two rotated states,
+/// H_eff and ω at ζ = 50 ([`multistate_record`]).
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `caspt2_xdw_device.rs`' `xdw_over_the_dynamic_casscf_is_the_oracles`
+/// is its fast representative, and [`rhf_example`] the gate's run of an
+/// example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn xdw_caspt2_dw_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_xdw_caspt2_dw", "xdw_caspt2_dw.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    multistate_record(&dir, "xdw", Some(50.0));
 }
 
 /// The NEVPT2 example: its SCF energy at the DF-RHF's bar, and
@@ -4116,14 +4211,8 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// The keys no example sets, each shown in a comment instead: `input`
 /// names a previous run's directory, which must exist, and `[casscf]
 /// earlier_input` the one before it; `[hessian] pc_floor`, PC's, which
-/// neither NEVPT2 Hessian's example, both SC, sets; `[caspt2] zeta`,
-/// read with `multistate = "xdw"` alone, which is not built.
-const SHOWN_IN_A_COMMENT: [&str; 4] = [
-    "input",
-    "casscf.earlier_input",
-    "hessian.pc_floor",
-    "caspt2.zeta",
-];
+/// neither NEVPT2 Hessian's example, both SC, sets.
+const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: `[casscf_cubic_roots]`', planned

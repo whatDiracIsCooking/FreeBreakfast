@@ -19,8 +19,9 @@ use crate::steps::eri::EriStep;
 /// runs, naming its key at the table's line: `[eri] mode =
 /// "conventional"`, `Unsupported`; both references or neither, and
 /// `[casci] load = true`, whose files hold no CI vectors,
-/// `InvalidConfig`; `multistate` other than `"none"`,
-/// `Unsupported`, its steps not built; `zeta` given beside `"none"`; a
+/// `InvalidConfig`; a `multistate` form over one root, and `zeta` given
+/// beside `"none"`, `"xms"` or `"rms"`, which read none, or negative or
+/// non-finite, `InvalidConfig`; a
 /// `frozen_core` past the reference's core, `true` resolving past it
 /// among them (a 1s active); a negative or non-finite `shift`,
 /// `imaginary_shift` or `ipea`, and both shifts nonzero. As parsing
@@ -38,7 +39,9 @@ use crate::steps::eri::EriStep;
 /// let table = config.options::<Caspt2Step>();
 /// assert_eq!(table.multistate, Multistate::None);
 /// assert_eq!((table.shift, table.imaginary_shift, table.ipea), (0.0, 0.0, 0.0));
-/// assert_eq!((table.zeta(), table.frozen_core), (50.0, Some(0)));
+/// assert_eq!((table.zeta(), table.frozen_core), (None, Some(0)));
+/// let xdw = format!("{base}nroots = 2\n[caspt2]\nmultistate = \"xdw\"\n");
+/// assert_eq!(Config::parse(&xdw, Path::new(".")).unwrap().options::<Caspt2Step>().zeta(), Some(50.0));
 /// let text = format!("{base}[caspt2]\nmultistate = \"ms\"\n");
 /// let error = Config::parse(&text, Path::new(".")).unwrap_err();
 /// assert!(error.message.contains("unknown variant `ms`"), "{}", error.message);
@@ -110,10 +113,15 @@ impl Caspt2Table {
         self.frozen_core.unwrap_or(dims.n_core)
     }
 
-    /// XDW's ζ: `zeta`'s, else 50.
+    /// The multistate form's ζ: XDW's `zeta`, else 50; RMS's
+    /// `f64::INFINITY`; none for XMS and the state-specific result.
     #[must_use]
-    pub fn zeta(&self) -> f64 {
-        self.zeta.unwrap_or(50.0)
+    pub fn zeta(&self) -> Option<f64> {
+        match self.multistate {
+            Multistate::Xdw => Some(self.zeta.unwrap_or(50.0)),
+            Multistate::Rms => Some(f64::INFINITY),
+            Multistate::None | Multistate::Xms => None,
+        }
     }
 
     /// The shift of `shift` and `imaginary_shift`.
@@ -148,7 +156,6 @@ impl Table for Caspt2Table {
                 config.tables.at(EriStep::TABLE).unwrap_or_default()
             )));
         }
-        let unbuilt = |why: &str| Err(Error::unsupported(format!("{at}: [caspt2] {why}")));
         let refused = |why: &str| Err(Error::config(format!("{at}: [caspt2] {why}")));
         match (
             config.written::<CasscfStep>(),
@@ -169,20 +176,26 @@ impl Table for Caspt2Table {
                 "over [casci] load = true: casci's files hold no C or CI vectors, which it reads",
             );
         }
-        if self.multistate != Multistate::None {
-            let spelled = serde_json::to_value(self.multistate).unwrap_or_default();
-            return unbuilt(&format!(
-                "multistate = {spelled}: the multistate forms are not built; set multistate = \
-                 \"none\""
+        let (space, _, roots) = super::tenants::space(config, dims)?;
+        let spelled = serde_json::to_value(self.multistate).unwrap_or_default();
+        if self.multistate != Multistate::None && roots < 2 {
+            return refused(&format!(
+                "multistate = {spelled} over one root: the multistate forms take a reference of \
+                 two roots or more; set nroots, or multistate = \"none\""
             ));
         }
-        if let Some(zeta) = self.zeta {
+        if let (Some(zeta), false) = (self.zeta, self.multistate == Multistate::Xdw) {
             return refused(&format!(
-                "zeta = {zeta} beside multistate = \"none\": XDW's exponent is read with \"xdw\" \
+                "zeta = {zeta} beside multistate = {spelled}: XDW's exponent is read with \"xdw\" \
                  alone"
             ));
         }
-        let (frozen, core) = (self.frozen(dims), super::space(config, dims)?.0.n_core);
+        if let Some(zeta) = self.zeta.filter(|z| !z.is_finite() || *z < 0.0) {
+            return refused(&format!(
+                "zeta = {zeta}: XDW's exponent is finite and at least 0"
+            ));
+        }
+        let (frozen, core) = (self.frozen(dims), space.n_core);
         if frozen > core {
             let spelled = self
                 .frozen_core
