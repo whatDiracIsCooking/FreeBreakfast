@@ -15,6 +15,121 @@ A cargo package of its own outside the workspace (`fb-solvation`, lib
 CMake target. It is developed in the `gpu-combined` cloud environment
 (`devtools/gpu-combined.sh`), which carries cargo and PySCF.
 
+## The verdict (#5676)
+
+Every prototype met its bar, on three molecules, three methods and two
+solvents. The surface charges are an all-s auxiliary set, so the port needs
+no new integral kernel, only new calls over the tree's three-centre ones.
+What is new at molecule scale is size: the surface is three times
+the fitting set, so its three-centre integrals are walked and not held.
+Every number here is quoted from the module's section below; none is new.
+Times are `cargo test` in debug on a 4-core cloud container, no GPU.
+
+### The prototypes, their checks and their errors
+
+| Module | The check | Bar | Largest seen | Time |
+|--------|-----------|-----|--------------|------|
+| [`surface`](#surface) | every array vs `gen_surface` | 1e-12 | 1.2e-15 | under 0.1 s |
+| [`matrices`](#matrices) | S, D, K, R and their products; the solve; IEF-PCM at ε = 1e12 vs C-PCM | 1e-10; 1e-9; 1e-8 | 2.2e-15; 1.3e-15; 9.3e-13 | 0.5 s |
+| [`esp`](#esp) | the potential and the Fock term vs PySCF; their adjointness | 1e-10; 1e-12 | 1.5e-13; 1.6e-15 | 0.8 s |
+| [`energy`](#energy) | `q`, `G` vs `PCM._get_vind`; (a) `F = ∂G/∂D` | 1e-9; 1e-11 | 2.7e-12; 5.1e-15 | 2.1 s |
+| [`scf`](#scf) | the total energy, `G` (hartree) and the dipole (a.u.) vs PySCF | 1e-8; 1e-6 | 3.4e-11; 1.6e-9 | 1.7 s |
+| [`surface_gradient`](#surface_gradient) | (a) each contraction vs its difference; invariances | 1e-7; 1e-11 | 2.0e-8; 4.8e-14 | 2.7 s |
+| [`esp_gradient`](#esp_gradient) | (a) vs the difference of `⟨q, v(D)⟩`; translation | 1e-7; 1e-11 | 7.5e-12; 2.2e-14 | 6 s |
+| [`gradient`](#gradient) | (a) vs the difference of `G`; vs `PCM.grad` (hartree/bohr); invariances | 1e-7; 1e-7; 1e-10 | 7.8e-10; 2.2e-15; 5.1e-14 | 26 s |
+| [`response`](#response) | (c) symmetry; (a) vs the difference of `F`; the polarizability vs PySCF (a.u.) | 1e-10; 1e-11; 1e-6 | 7.1e-15; 9.9e-16; 4.4e-8 | 4 s |
+| [`nonequilibrium`](#nonequilibrium) | the two limits; (a) the Fock term; one state; PySCF's TDA share (hartree) | 1e-10; 1e-11; 1e-12; 1e-8 | 1.2e-15; 1.1e-14; 0; 8.0e-16 | 3.6 s |
+
+Two acceptance lines were false of the scheme rather than of the code, and
+are recorded where they arose with what is tested instead: SS(V)PE does not
+reach the conductor limit on a discretized surface (`matrices`), and turning
+the atoms alone is no symmetry of a surface whose Lebedev directions stay in
+the laboratory (`surface_gradient`, `gradient`). The surface's differences are
+also five-point at 1e-4 bohr, where the issues asked for 1e-3
+(`surface_gradient` has why). No bar moved.
+
+### What the solvent does
+
+IEF-PCM; the other methods are in the sections (`scf`, `gradient`,
+`response`). ΔE is the SCF energy's change, |∂G| the norm of the solvent's
+own gradient term, α the mean polarizability.
+
+| Molecule | Solvent | ΔE, mEh | dipole, a.u. | \|∂G\|, Eh/bohr | α, a.u. | Fock builds |
+|----------|---------|---------|--------------|----------------|---------|-------------|
+| water | water | −9.955 | 0.8091 → 0.9075 | 0.01368 | 5.010 → 5.390 | 14 → 14 |
+| | toluene | −4.699 | → 0.8558 | 0.00648 | → 5.195 | → 14 |
+| formaldehyde | water | −8.155 | 1.0555 → 1.3053 | 0.01473 | 12.689 → 14.617 | 15 → 15 |
+| | toluene | −3.804 | → 1.1726 | 0.00664 | → 13.602 | → 15 |
+| H2S | water | −4.972 | 0.5114 → 0.6600 | 0.01002 | 14.671 → 17.810 | 13 → 13 |
+| | toluene | −2.260 | → 0.5781 | 0.00470 | → 16.077 | → 13 |
+
+- **The solvent costs no iterations**: at most one build more than vacuum.
+- **It is not a small term**: 5 to 10 mEh in water, dipoles up 12 to 29 %,
+  polarizabilities up 8 to 21 %, and a gradient term of 0.010 to 0.015
+  hartree/bohr, which a geometry optimization cannot leave out.
+- **The method matters only in the weak solvent.** In water the three agree
+  to 0.12 mEh. In toluene C-PCM is 0.5 to 0.9 mEh (16 to 22 %) below
+  IEF-PCM, and SS(V)PE is within 0.03 mEh of it.
+
+So **IEF-PCM is the method to port first beside C-PCM**; SS(V)PE comes with
+it for one more term in K, and is no better here. C-PCM alone has a
+symmetric K, a Cholesky factor and no transpose solve.
+
+### The port plan
+
+| Piece | Where it lands | On what | Waits on | Issue |
+|-------|----------------|---------|----------|-------|
+| `surface`, `matrices` | a link-free crate, `fb-solvation`; K factored once a geometry | host pool; `fb_recipes::cholesky` on gpu0 for C-PCM, an LU for the others | — | #5848 |
+| `esp` | a manager's call beside `build_jk`, over every GPU | `three_center_spherical_class` at `lp = 0`, walked in batches, no fit | #5848 | #5849 |
+| `energy`, `scf` | the SCF's Fock build and energy; the `[solvent]` table | two triangular solves an iteration on gpu0 | #5848, #5849 | #5850 |
+| `surface_gradient` | `fb-solvation` | host pool, O(n²) pairs | #5848 | #5851 |
+| `esp_gradient`, `gradient` | a term of the gradient's sum step | the DF gradient's three-centre pass (`ssgeri3` at `lp = 0`), one Coulomb pair `(q_sym, D)`, no store and no metric term | #5850, #5851 | #5852 |
+| `response` | `Cphf`'s product, so the CPHF and the DF-MP2 Z-vector | `esp`'s call over a block of densities | #5850 | #5853 |
+| `nonequilibrium` | the CASSCF energy in the averaged field; `vertical` as an energy | `h + F̄` in the orbital gradient and the CI | #5853 | #5854 |
+| its Lagrangian terms | the CASSCF gradient and coupling | the terms in its section, derived and not coded | #5852, #5854 | #5855 |
+
+Host-side: the surface, S, D, A, K and R and their contracted derivatives,
+the nuclei's potential and its derivative, and the assembly of `G`. On the
+GPUs: everything with a density in it, and the factored solves.
+
+**What the surface costs as an auxiliary set** (`surface`, "At molecule
+scale"). About 145 points an atom survive at 302 a sphere, 2.9 to 3.0 times
+the cc-pVDZ-JKFIT set:
+
+- Its `(μν|P)` over packed pairs would be 23 GB at gly10 and 173 GB at
+  gly20, against a B a third of that, so it is generated and contracted at
+  each iteration. All of it is in the cheapest classes, l_P = 0 with one
+  primitive.
+- K is 0.85 GiB at gly10, 3.2 GiB at gly20 and 7.1 GiB at gly30, on one
+  GPU, and its factorization `n³/3` (Cholesky) or `2n³/3` (LU) once a
+  geometry. Past gly30 that is the limit: K with its diagonal scaled to one
+  has κ under 80 on these molecules (`matrices`), so an iterative solve is
+  the way on.
+- 110 points a sphere is 2.4 times fewer. What it costs in energy was not
+  measured.
+
+**The `[solvent]` table** would hold:
+
+| Key | What | Default |
+|-----|------|---------|
+| `model` | `"cpcm"`, `"iefpcm"`, `"ssvpe"` (`"cosmo"` is C-PCM's `f` alone) | required |
+| `epsilon` | the static dielectric constant | required: no solvent table, so no number the config does not show |
+| `optical_epsilon` | ε∞, read by the vertical energy alone (#5854) | none; required by what reads it |
+| `points_per_sphere` | a Lebedev count that has a ξ | 302 |
+| `radii_scale` | the scale on the Bondi radii | 1.2 |
+
+### What was not done, and stays out
+
+- The total solvated gradient against a difference of the SCF energy: it is
+  #5681, in milestone 110.
+- The Hessian in solvent: no second derivative of the surface was written.
+- Non-electrostatic terms (SMD's CDS), ddCOSMO, and a general rotation of
+  the Lebedev directions with the molecule.
+- The state-averaged field's gradient terms are derived and unchecked, and
+  NEVPT2's follow #5855 unfiled.
+- Open shells: the terms read the total density alone, so nothing but the
+  SCF's side changes, but no case here is one.
+
 ## The scheme
 
 What the locked PySCF (2.14.0) does, read from its source at #5665. Every
@@ -179,8 +294,8 @@ owning atom, as plain arrays. `Options` is the points per sphere (302) and
 the radii's scale (1.2). An element without a radius, or a point count
 PySCF has no ξ for, is an error.
 
-`tests/surface.rs`, against `reference/surface.py` (0.6 s), at 302 points a
-sphere and at 50 (the size `matrices`' whole goldens are at):
+`tests/surface.rs`, against `reference/surface.py` (0.6 s; the test is
+under 0.1 s), at 302 points a sphere and at 50 (the size `matrices`' whole goldens are at):
 
 | Check | Bar | Largest seen |
 |-------|-----|--------------|
@@ -191,6 +306,23 @@ sphere and at 50 (the size `matrices`' whole goldens are at):
 The smallest `F` kept is 3.2e-8 (water), 4.0e-7 (formaldehyde) and 1.2e-5
 (H2S) at 302 points; PySCF's threshold itself (`w F > 1e-16`, so F near
 2e-15) is far below any of them.
+
+**At molecule scale** (`gen_surface` on `tests/data/gly*.xyz`; the sets
+cc-pVDZ and cc-pVDZ-JKFIT, spherical), the points kept, by hand and in no
+test:
+
+| Molecule | Atoms | AOs | JKFIT | 110 a sphere | 194 | 302 | an `n × n` matrix at 302 |
+|----------|-------|-----|-------|------|------|------|------|
+| gly5 | 38 | 379 | 1861 | 2353 | 3852 | 5652 | 0.24 GiB |
+| gly10 | 73 | 734 | 3606 | 4459 | 7297 | 10683 | 0.85 GiB |
+| gly20 | 143 | 1444 | 7096 | 8680 | 14188 | 20747 | 3.21 GiB |
+| gly30 | 213 | 2154 | 10586 | 12907 | 21079 | 30805 | 7.07 GiB |
+
+Just under half of each sphere's points survive, about 145 an atom at 302,
+2.9 to 3.0 times the JKFIT set. Whole, `(μν|P)` over the packed pairs is
+`n nao (nao + 1)/2` doubles, 23 GB at gly10 and 173 GB at gly20. The smallest `F` is
+6.9e-13 (1.1e-14 in gly30), so at this size points do sit within a factor
+10 of the threshold.
 
 ### `matrices`
 
@@ -210,7 +342,7 @@ nothing about the solve: `1/F` is a diagonal scaling, and K with its
 diagonal scaled to one has κ under 40 at 50 points a sphere (under 80 at
 302). A nearly switched-off point carries a charge that vanishes with F.
 
-`tests/matrices.rs`, against `reference/matrices.py` (1.3 s): whole matrices
+`tests/matrices.rs`, against `reference/matrices.py` (1.3 s; the test is 0.5 s): whole matrices
 at 50 points a sphere; at the default 302, where one matrix passes the
 repository's 3 MB file limit, each matrix's product with a seeded vector
 from both sides, every element against the sum of its terms' magnitudes.
@@ -250,7 +382,7 @@ The potential is `nuclear + electronic`; `fock` is `electronic`'s adjoint,
 sign included. The shell's coefficient is the unit charge's `(α/π)^{3/2}`
 and must not be primitive-normalized, which is a unit self-overlap.
 
-`tests/esp.rs`, against `reference/esp.py` (0.7 s) at two seeded random
+`tests/esp.rs`, against `reference/esp.py` (0.7 s; the test is 0.8 s) at two seeded random
 densities and charge vectors per molecule:
 
 | Check | Bar | Largest seen |
@@ -390,7 +522,8 @@ Three things the check had to settle:
 `w F = 1e-16`, F near 2e-15; its charge there is about `v F/ζ`, so its
 share of `G` is of order `v² F`, under 1e-14 hartree. The energy's step is
 below rounding, and the gradient's (`∂F ~ x²`, x near 6e-6) is under
-1e-9. No molecule here has a point within a factor 1e6 of the threshold.
+1e-9. No molecule here has a point within a factor 1e6 of the threshold; a
+large one does (`surface`, "At molecule scale").
 
 ### `esp_gradient`
 
@@ -435,6 +568,14 @@ reasons given there. A general turn of the molecule is no exact symmetry
 (the Lebedev directions stay in the laboratory); the quarter turn is, the
 octahedral group mapping a Lebedev rule onto itself.
 
+|∂G| at the converged densities, hartree/bohr:
+
+| Molecule | C-PCM, water / toluene | IEF-PCM | SS(V)PE |
+|----------|------------------------|---------|---------|
+| water | 0.01376 / 0.00752 | 0.01368 / 0.00648 | 0.01322 / 0.00634 |
+| formaldehyde | 0.01482 / 0.00780 | 0.01473 / 0.00664 | 0.01449 / 0.00657 |
+| h2s | 0.01007 / 0.00534 | 0.01002 / 0.00470 | 0.00971 / 0.00460 |
+
 ### `response`
 
 `kernel(&pcm, delta)`: the Fock term a symmetric `δD` induces, `energy`'s
@@ -456,6 +597,14 @@ relative, for IEF-PCM and SS(V)PE. Without the kernel the polarizability is
 0.4 to 4.7 a.u. off. PySCF's `gen_response` leaves the solvent out unless
 `with_solvent.equilibrium_solvation` is set, which the golden sets: a static
 field gives the solvent time to relax.
+
+The mean polarizability, a.u. (vacuum: host_scf's `cphf` goldens):
+
+| Molecule | vacuum | C-PCM, water / toluene | IEF-PCM | SS(V)PE |
+|----------|--------|------------------------|---------|---------|
+| water | 5.010 | 5.392 / 5.231 | 5.390 / 5.195 | 5.384 / 5.193 |
+| formaldehyde | 12.689 | 14.629 / 13.780 | 14.617 / 13.602 | 14.586 / 13.592 |
+| h2s | 14.671 | 17.832 / 16.378 | 17.810 / 16.077 | 17.769 / 16.065 |
 
 ### `nonequilibrium`
 
