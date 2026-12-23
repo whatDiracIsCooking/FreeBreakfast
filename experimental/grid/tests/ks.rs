@@ -1,21 +1,20 @@
-//! `fb_grid::ks` in the tree's cc-pVDZ: `lda,vwn`'s E_xc, V_xc and N
-//! against `ks`'s `nr_rks` goldens (`tests/data/README.md`, "`ks`") on
-//! water and formaldehyde at SSF levels 1 and 3; V exactly symmetric and
-//! independent of the thread count; check (a), at a seeded random
-//! `D = C Cᵀ` and seeded random symmetric δD on a seeded random molecule,
-//! `⟨V, δD⟩` against a central difference of E_xc along δD; and a GGA
-//! refused by a typed error.
+//! `fb_grid::ks` in the tree's cc-pVDZ: `lda,vwn`'s and `pbe,pbe`'s E_xc,
+//! V_xc and N against `ks`'s `nr_rks` goldens (`tests/data/README.md`,
+//! "`ks`") on water and formaldehyde at SSF levels 1 and 3; V exactly
+//! symmetric and independent of the thread count; and check (a) for each,
+//! at a seeded random `D = C Cᵀ` and seeded random symmetric δD on a
+//! seeded random molecule, `⟨V, δD⟩` against a central difference of E_xc
+//! along δD.
 
 use std::path::{Path, PathBuf};
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
-use fb_core::error_handling::ErrorKind;
 use fb_core::types::Double3;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
-use fb_grid::ks::{chunk, vxc};
+use fb_grid::ks::{chunk, order, vxc};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
 use rand::{RngExt, SeedableRng};
@@ -88,8 +87,8 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// `lda,vwn` (`Functional::SlaterVwn5`) at each case's D on the SSF grid at
-/// levels 1 and 3: E_xc against the golden's `exc` to 1e-10 E_h, V_xc
+/// `functional`, the golden rows named `key`, at each case's D on the SSF
+/// grid at levels 1 and 3: E_xc against the golden's `exc` to 1e-10 E_h, V_xc
 /// against its file to 1e-10 in the largest element difference, N against
 /// its `electrons` to 1e-10 N; V exactly symmetric.
 ///
@@ -110,8 +109,7 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 /// ρ-sized `φ²`: far below the rounding. 1e-10 is above both, and a wrong
 /// term anywhere (a missing factor, a transposed D, a point dropped) is off
 /// by orders more.
-#[test]
-fn lda_matches_nr_rks() {
+fn matches_nr_rks(key: &str, functional: Functional) {
     const BAR: f64 = 1e-10;
     let h = header();
     for case in h["cases"].as_array().expect("cases") {
@@ -124,13 +122,13 @@ fn lda_matches_nr_rks() {
         assert_eq!(dm.shape, [nao, nao]);
         let total: f64 = charges.iter().map(|&z| f64::from(z)).sum();
         for row in case["energies"].as_array().expect("energies") {
-            if row["functional"] != "lda_vwn" {
+            if row["functional"] != key {
                 continue;
             }
             let level = count(&row["level"]);
             let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf).expect("the grid");
             assert_eq!(grid.points.len(), count(&row["n_points"]), "{name}");
-            let ours = vxc(&grid, &ao, &dm.data, Functional::SlaterVwn5).expect("an LDA");
+            let ours = vxc(&grid, &ao, &dm.data, functional).expect("V_xc");
 
             let want = row["exc"].as_f64().expect("exc");
             let exc_error = (ours.exc - want).abs();
@@ -164,7 +162,7 @@ fn lda_matches_nr_rks() {
                 }
             }
             println!(
-                "{name} level {level}: {} points, E_xc off {exc_error:.1e}, N off {n_error:.1e}, \
+                "{key} {name} level {level}: {} points, E_xc off {exc_error:.1e}, N off {n_error:.1e}, \
                  V off {v_error:.1e} (largest |V| {largest:.3})",
                 grid.points.len()
             );
@@ -172,9 +170,31 @@ fn lda_matches_nr_rks() {
     }
 }
 
+/// `lda,vwn` (`Functional::SlaterVwn5`) against its rows: the bar is
+/// [`matches_nr_rks`]'s.
+#[test]
+fn lda_matches_nr_rks() {
+    matches_nr_rks("lda_vwn", Functional::SlaterVwn5);
+}
+
+/// `pbe,pbe` (`Functional::Pbe`) against its rows. The bar is
+/// [`matches_nr_rks`]'s, by the same argument: `e < 0` at every point
+/// (PBE exchange and correlation each are), so `Σ |w e| = |E_xc| <= 14.6`
+/// (formaldehyde's `pbe` rows), and each element of V a sum of
+/// `w |vrho φ_μ φ_ν|` and `2 w |vsigma ∇ρ · (∇φ_μ φ_ν + φ_μ ∇φ_ν)|`, of
+/// the size of V's largest elements; the functional is within libxc's
+/// rounding (`tests/xc_pbe.rs`). libxc's density threshold drops the same
+/// points as for the LDA, and σ's threshold is off (`cutoffs`). A wrong σ
+/// term (a missing 2, ∇φ_μ φ_ν without its mirror, vsigma's sign) is off by
+/// orders more: V's σ term is a sizeable part of V.
+#[test]
+fn pbe_matches_nr_rks() {
+    matches_nr_rks("pbe", Functional::Pbe);
+}
+
 /// One thread and the caller's pool give the same N, E_xc and V to the
-/// bit (water, level 1): the chunks are added in point order whatever runs
-/// them.
+/// bit (water, level 1), for an LDA and a GGA: the chunks are added in
+/// point order whatever runs them.
 #[test]
 fn the_result_does_not_depend_on_the_thread_count() {
     let h = header();
@@ -184,37 +204,16 @@ fn the_result_does_not_depend_on_the_thread_count() {
     let ao = Ao::new(&basis);
     let dm = npy(&case["dm_file"]).data;
     let grid = MolecularGrid::new(&charges, &nuclei, 1, Scheme::Ssf).expect("the grid");
-    let pooled = vxc(&grid, &ao, &dm, Functional::SlaterVwn5).expect("an LDA");
     let single = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
-        .expect("a pool")
-        .install(|| vxc(&grid, &ao, &dm, Functional::SlaterVwn5))
-        .expect("an LDA");
-    assert_eq!(pooled, single);
-}
-
-/// A GGA is refused, `Unsupported`, naming it; an LDA alone is not.
-#[test]
-fn a_gga_is_refused_by_name() {
-    let h = header();
-    let case = &h["cases"][0];
-    let (charges, nuclei) = molecule(case);
-    let basis = basis(&charges, &nuclei);
-    let ao = Ao::new(&basis);
-    let dm = npy(&case["dm_file"]).data;
-    let grid = MolecularGrid::new(&charges, &nuclei, 0, Scheme::Ssf).expect("the grid");
-    for functional in [Functional::PbeX, Functional::PbeC, Functional::Pbe] {
-        let error = vxc(&grid, &ao, &dm, functional).expect_err("a GGA");
-        assert_eq!(error.kind, ErrorKind::Unsupported);
-        assert!(
-            error.message.contains(&format!("{functional:?}")),
-            "{}",
-            error.message
-        );
-    }
-    for functional in [Functional::Slater, Functional::Vwn5, Functional::Pw92] {
-        vxc(&grid, &ao, &dm, functional).expect("an LDA");
+        .expect("a pool");
+    for functional in [Functional::SlaterVwn5, Functional::Pbe] {
+        let pooled = vxc(&grid, &ao, &dm, functional).expect("V_xc");
+        let alone = single
+            .install(|| vxc(&grid, &ao, &dm, functional))
+            .expect("V_xc");
+        assert_eq!(pooled, alone, "{functional:?}");
     }
 }
 
@@ -241,7 +240,7 @@ fn system(seed: u64, natm: usize) -> (Vec<u32>, Vec<[f64; 3]>) {
 
 /// Check (a): `⟨V, δD⟩ = Σ_μν V_μν δD_μν` against the central difference
 /// of E_xc along δD, at `D = C Cᵀ` and a symmetric δD, both seeded random,
-/// on a seeded random molecule's level-1 SSF grid, `lda,vwn`.
+/// on a seeded random molecule's level-1 SSF grid, of `functional`.
 ///
 /// **The inputs.** C is `nao × 2 nao`, entries uniform in [−1, 1] over
 /// `sqrt(2 nao)`: D is then positive definite with its eigenvalues roughly
@@ -260,13 +259,16 @@ fn system(seed: u64, natm: usize) -> (Vec<u32>, Vec<[f64; 3]>) {
 /// rounding of one E is that of its sum, at most `n ε Σ_g w |e|`, plus that
 /// of each ρ, `2 nao ε M_g` with `M_g = Σ |D_μν φ_μ φ_ν|`, carried by
 /// `|vrho|`: `δE = ε (n Σ w |e| + 2 nao Σ w |vrho| M)`, and over `2h`, twice,
-/// `δE / h`. The bar is `|D(2h) − D(h)| + δE / h`; a wrong V (a missing
-/// factor 2, the upper triangle left out, a transposed product) is off by
+/// `δE / h`. A GGA's e moves with σ too: ∇ρ's component k, `2 Σ_ν ∂_k φ_ν
+/// (φD)_ν`, rounds by at most `2 nao ε · 2 G_g` with
+/// `G_g = Σ |D_μν| |φ_μ| |∇φ_ν|`, so σ by `2 |∇ρ| · 4 nao ε G` to first
+/// order, carried by `|vsigma|`: δE gains `ε · 2 nao Σ w |vsigma| 4 |∇ρ| G`
+/// (0 for an LDA, whose vsigma is 0). The bar is `|D(2h) − D(h)| + δE / h`;
+/// a wrong V (a missing factor 2, the upper triangle left out, a
+/// transposed product, the σ term's mirror half dropped) is off by
 /// O(|⟨V, δD⟩|).
-#[test]
-fn v_is_the_derivative_of_e_xc() {
+fn derivative_check(functional: Functional) {
     const H: f64 = 1e-4;
-    let functional = Functional::SlaterVwn5;
     let (charges, nuclei) = system(55930, 3);
     let basis = basis(&charges, &nuclei);
     let ao = Ao::new(&basis);
@@ -292,18 +294,19 @@ fn v_is_the_derivative_of_e_xc() {
         }
     }
 
-    let at = vxc(&grid, &ao, &dm, functional).expect("an LDA");
+    let at = vxc(&grid, &ao, &dm, functional).expect("V_xc");
     let want: f64 = at.matrix.iter().zip(&delta).map(|(v, d)| v * d).sum();
     let energy = |t: f64| {
         let shifted: Vec<f64> = dm.iter().zip(&delta).map(|(d, e)| d + t * e).collect();
-        vxc(&grid, &ao, &shifted, functional).expect("an LDA").exc
+        vxc(&grid, &ao, &shifted, functional).expect("V_xc").exc
     };
     let d1 = (energy(H) - energy(-H)) / (2.0 * H);
     let d2 = (energy(2.0 * H) - energy(-2.0 * H)) / (4.0 * H);
 
     // δE, from the per-point values at D: the whole grid as one chunk.
     let n = grid.points.len();
-    let phi = ao.eval(&grid.points, 0);
+    let gga = order(functional) > 0;
+    let phi = ao.eval(&grid.points, order(functional));
     let mut phi_d = vec![0.0; n * nao];
     let (density, xc) = chunk(&phi, n, nao, &dm, functional, &mut phi_d);
     assert!(
@@ -313,16 +316,30 @@ fn v_is_the_derivative_of_e_xc() {
     let (mut sum_e, mut sum_v) = (0.0, 0.0);
     for p in 0..n {
         let f = |mu: usize| phi[p + n * mu].abs();
-        let magnitude: f64 = (0..nao)
-            .map(|nu| {
-                f(nu)
-                    * (0..nao)
-                        .map(|mu| dm[mu + nao * nu].abs() * f(mu))
-                        .sum::<f64>()
-            })
-            .sum();
+        // |∇φ_μ| at p: components 1..=3 of the order-1 block.
+        let g = |mu: usize| {
+            (1..4)
+                .map(|k| phi[p + n * (mu + nao * k)].powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        let pair = |a: &dyn Fn(usize) -> f64, b: &dyn Fn(usize) -> f64| -> f64 {
+            (0..nao)
+                .map(|nu| {
+                    b(nu)
+                        * (0..nao)
+                            .map(|mu| dm[mu + nao * nu].abs() * a(mu))
+                            .sum::<f64>()
+                })
+                .sum()
+        };
         sum_e += grid.weights[p] * xc[p].e.abs();
-        sum_v += grid.weights[p] * xc[p].vrho.abs() * magnitude;
+        sum_v += grid.weights[p] * xc[p].vrho.abs() * pair(&f, &f);
+        if gga {
+            let grad = density.grad[p];
+            let norm = grad.iter().map(|x| x * x).sum::<f64>().sqrt();
+            sum_v += grid.weights[p] * xc[p].vsigma.abs() * 4.0 * norm * pair(&f, &g);
+        }
     }
     let delta_e = f64::EPSILON * (n as f64 * sum_e + 2.0 * nao as f64 * sum_v);
     let bar = (d2 - d1).abs() + delta_e / H;
@@ -332,10 +349,26 @@ fn v_is_the_derivative_of_e_xc() {
         "⟨V, δD⟩ = {want:e} against {d1:e} (2h: {d2:e}), {error:e} over a bar of {bar:e}"
     );
     println!(
-        "{charges:?}: {nao} AOs, {n} points, E_xc {:.6}, ⟨V, δD⟩ {want:.12}, off {error:.1e}, \
+        "{functional:?} {charges:?}: {nao} AOs, {n} points, E_xc {:.6}, ⟨V, δD⟩ {want:.12}, off {error:.1e}, \
          bar {bar:.1e} (truncation {:.1e}, rounding {:.1e})",
         at.exc,
         (d2 - d1).abs(),
         delta_e / H
     );
+}
+
+/// Check (a) for `lda,vwn`: [`derivative_check`].
+#[test]
+fn v_is_the_derivative_of_e_xc() {
+    derivative_check(Functional::SlaterVwn5);
+}
+
+/// Check (a) for `pbe,pbe`: [`derivative_check`], whose truncation estimate
+/// holds as for the LDA: PBE's e is smooth in ρ > 0 and σ >= 0 (its
+/// enhancement factors are rational in `s² ∝ σ / ρ^{8/3}`, PW92's `r_s`
+/// terms smooth), so `D(h)`'s series is the LDA's, its terms carrying σ's
+/// variation `δσ = 2 ∇ρ · δ∇ρ + h |δ∇ρ|²` beside ρ's.
+#[test]
+fn pbe_v_is_the_derivative_of_e_xc() {
+    derivative_check(Functional::Pbe);
 }
