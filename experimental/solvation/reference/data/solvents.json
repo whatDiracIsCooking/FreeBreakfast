@@ -1,0 +1,12 @@
+{
+  "solvents": [
+    {
+      "epsilon": 78.3553,
+      "name": "water"
+    },
+    {
+      "epsilon": 2.3741,
+      "name": "toluene"
+    }
+  ]
+}

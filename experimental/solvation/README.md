@@ -1,0 +1,172 @@
+# solvation — PCM on a smooth surface over the host SCF
+
+The implicit-solvation milestone's crate (milestone 109): C-PCM, IEF-PCM
+and SS(V)PE (and COSMO, C-PCM under another scaling) on a
+switching/Gaussian cavity surface, as `pyscf.solvent.pcm` discretizes them,
+over [`experimental/host_scf`](../host_scf/README.md). A smeared surface
+charge is an s-type auxiliary function, so the surface potential and the
+Fock term are three-centre contractions, the ones the tree's
+density-fitting kernels already do. Energy, solvated SCF, gradient, the
+response kernel and the non-equilibrium split; no SMD non-electrostatics
+and no ddCOSMO.
+
+A cargo package of its own outside the workspace (`fb-solvation`, lib
+`fb_solvation`), so neither gate builds it: no GPU, no kernel library, no
+CMake target. It is developed in the `gpu-combined` cloud environment
+(`devtools/gpu-combined.sh`), which carries cargo and PySCF.
+
+## The scheme
+
+What the locked PySCF (2.14.0) does, read from its source at #5665. Every
+golden is its output, so every module implements this section, not its own
+reading of the papers. Files are under `pyscf/`; the papers PySCF names are
+Lange and Herbert, J. Chem. Phys. 133, 244111 (2010) (the surface and the
+matrices) and J. Chem. Phys. 122, 194110 (2005) (the exponents). Where the
+module offers a choice, the default is taken. Bohr and hartree throughout.
+
+**The cavity** (`solvent/pcm.py`, `PCM.__init__`, `PCM.build`,
+`gen_surface`). Atom `J` is a sphere of radius `R_J = 1.2 r_J`:
+
+- `r_J` is `modified_Bondi`, `data/radii.py`'s `VDW` with hydrogen at
+  1.10 Å instead of 1.20; `vdw_scale` 1.2, `r_probe` 0. Here C 1.70,
+  O 1.52, S 1.80 Å. The table is in angstrom and is divided by PySCF's own
+  Bohr radius, `data/nist.py`'s `BOHR` 0.52917721092 Å, not the tree's
+  (3.2e-11 apart, relative). An element PySCF marks `unknown`
+  (it takes 1.999999 Å) is refused here.
+- Each sphere carries the `n = 302` Lebedev points of order 29
+  (`dft/gen_grid.py`, `MakeAngularGrid`, which `fb_grid::lebedev::rule`
+  reproduces point by point), turned by nothing: the directions `n_P` are
+  fixed in the laboratory frame, `r_P = R_I + R_I n_P` (centre plus radius
+  times direction). `w_P` is the rule's weight times 4π.
+
+**The switching function** (`gen_surface`, `switch_h`; the `SWIG` default,
+not `ISWIG`). For each other sphere `J`:
+
+```text
+R_sw,J = R_J √(14 / n)
+α_J    = 1/2 + R_J/R_sw,J − √((R_J/R_sw,J)² − 1/28)
+R_in,J = R_J − α_J R_sw,J
+x_PJ   = (|r_P − R_J| − R_in,J) / R_sw,J,   0 where it is under 1e-8
+h(x)   = x³ (10 − 15 x + 6 x²),   0 under 0, 1 over 1
+F_P    = Π_{J ≠ I} h(x_PJ)
+```
+
+A point is kept where `w_P F_P > 1e-16`, in the order atom by atom, each
+sphere's points in the rule's order.
+
+**What a point carries** (`gen_surface`, `get_F_A`): its area
+`A_P = w_P R_I² F_P`; its charge's width `ζ_P = ξ_n / (R_I √w_P)`, `ξ_n`
+from the table `XI` by the sphere's point count (4.90498088169 at 302). The
+smeared charge is the unit s Gaussian of **exponent `ζ_P²`** (`PCM._get_v`
+passes `charge_exp**2` to `fakemol_for_charges`): `charge_exp` is ζ, not
+the exponent.
+
+**The matrices** (`get_D_S`), with `ζ_PQ = ζ_P ζ_Q / √(ζ_P² + ζ_Q²)`,
+`r = |r_P − r_Q|`:
+
+```text
+S_PQ = erf(ζ_PQ r) / r                         S_PP = ζ_P √(2/π) / F_P
+D_PQ = [erf(ζ_PQ r)/r³ − 2 ζ_PQ exp(−ζ_PQ² r²) / (√π r²)] (r_P − r_Q)·n_Q
+                                               D_PP = −ζ_P √(2/π) / (2 R_I)
+A    = diag(A_P)
+```
+
+**The methods** (`PCM.build`): the charges solve `K q = R v`.
+
+| Method | `f` | `K` | `R` |
+|--------|-----|-----|-----|
+| C-PCM | `(ε − 1)/ε` | `S` | `−f` |
+| COSMO | `(ε − 1)/(ε + 1/2)` | `S` | `−f` |
+| IEF-PCM | `(ε − 1)/(ε + 1)` | `S − f/(2π) D A S` | `−f (1 − D A/(2π))` |
+| SS(V)PE | `(ε − 1)/(ε + 1)` | `S − f/(4π) (D A S + S A Dᵀ)` | `−f (1 − D A/(2π))` |
+
+`f = 1` at `ε = ∞`.
+
+**The potential** (`PCM.build`'s `v_grids_n`, `_get_v`):
+`v_P = Σ_A Z_A erf(ζ_P |r_P − R_A|)/|r_P − R_A| − Σ_μν D_μν (μν|P)`, the
+electrostatic potential of the whole solute, the nuclei positive.
+
+**The energy and the Fock term** (`PCM._get_vind`, `_get_vmat`). With
+`Q = K⁻¹ R`,
+
+```text
+q     = Q v          qᵀ    = Qᵀ v = Rᵀ K⁻ᵀ v
+q_sym = (q + qᵀ)/2
+G     = ½ q_sym · v = ½ q · v
+F_μν  = −Σ_P (μν|P) q_sym,P
+```
+
+`G` is quadratic in `v` through `Q`'s symmetric part alone, so the Fock term
+that is its derivative carries `q_sym`. `Q` is symmetric for C-PCM and
+COSMO; for IEF-PCM and SS(V)PE it is not (SS(V)PE symmetrizes `K`, not
+`R`), so both need the transpose solve. The SCF adds `F` to the Fock matrix
+and `G`, not `tr(D F)`, to the energy (`solvent/_attach_solvent.py`,
+`SCFWithSolvent`).
+
+**The gradient** (`solvent/grad/pcm.py`, `grad_qv`, `grad_nuc`,
+`grad_solver`). At fixed `D`, with `p = K⁻ᵀ v`,
+
+```text
+∂G = q_sym · ∂v + ½ (pᵀ ∂R v − pᵀ ∂K q)
+```
+
+so C-PCM, where `p = −q/f`, needs the charges alone, and the other two
+need `p` as well. The kept set is taken as fixed; the points move rigidly
+with their atom.
+
+## Running it
+
+In this directory:
+
+```bash
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo fmt --check
+```
+
+The tests read only committed files, under `reference/data/` here and in
+`experimental/host_scf`. The references are regenerated from the worktree
+root:
+
+```bash
+uv sync --frozen --group tools --python 3.13
+uv run --group tools python experimental/solvation/reference/harness.py
+```
+
+Every generator writes the same bytes on a rerun. The debug build is
+optimized (`Cargo.toml`'s profiles, host_scf's), its contracts on.
+
+## The modules
+
+`src/lib.rs`, `Cargo.toml` and `Cargo.lock` are fixed for the milestone by
+its first issue (#5665). Each module below fills its own
+`src/<module>.rs`, its test, its generator and its section here.
+
+| Module | What | Issue |
+|--------|------|-------|
+| `reference` | The solvents and the reference readers | #5665 |
+| `surface` | The cavity's points, areas, widths and owners | #5666 |
+| `matrices` | S, D, A, and K and R of each method | #5667 |
+| `esp` | The surface potential and the Fock term of charges | #5668 |
+| `energy` | The charges, `G` and its Fock term at a fixed density | #5669 |
+| `scf` | The solvated Hartree-Fock | #5670 |
+| `surface_gradient` | Derivatives of the surface side, contracted | #5671 |
+| `esp_gradient` | Derivatives of the potential, contracted | #5672 |
+| `gradient` | The solvent term of the nuclear gradient | #5673 |
+| `response` | `δD -> δF`, and the polarizability in solvent | #5674 |
+| `nonequilibrium` | Vertical processes and the state-averaged field | #5675 |
+
+### The molecules, the solvents and the harness
+
+The molecules are host_scf's three (water, formaldehyde, H2S; cc-pVDZ,
+cc-pVDZ-JKFIT), read from its `molecules.json`. The solvents are water,
+ε = 78.3553, and toluene, ε = 2.3741, in `reference/data/solvents.json`.
+`reference/common.py` loads host_scf's by path for its `Mole` builder and
+the AO map, and adds PySCF's `PCM` built with every default.
+`reference/harness.py` (0.5 s) records each default surface:
+
+| Molecule | Points of 302 a sphere | Under the switching function | Area, bohr² |
+|----------|------------------------|------------------------------|-------------|
+| water | 556 of 906 | 240 | 164.402 |
+| formaldehyde | 672 of 1208 | 336 | 231.725 |
+| h2s | 553 of 906 | 213 | 224.004 |

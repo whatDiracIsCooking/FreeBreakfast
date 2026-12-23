@@ -17,7 +17,8 @@
 #                    toy, experimental/dynamics), and beside it the
 #                    relativistic prototypes, experimental/relativistic,
 #                    and the host DF-RHF other prototypes are written
-#                    against, experimental/host_scf:
+#                    against, experimental/host_scf, and the implicit
+#                    solvation over it, experimental/solvation:
 #                    host-only packages outside the workspace, each checked
 #                    by hand with `cargo test --locked` and clippy in its
 #                    own directory.
