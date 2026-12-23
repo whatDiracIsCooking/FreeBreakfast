@@ -169,36 +169,48 @@ central difference of `H b` along a to at most 9e-14 (against `max |C|` of
 
 ## Host timings
 
-`cargo run --release --bin grid_timings`, on a cloud container, 4 vCPU
-Intel Xeon @ 2.10GHz, host only, no card. The molecule is generated (the
-binary's doc): 24 atoms, 14 H, 4 C and 6 O on a jittered 4 × 3 × 2 lattice
-of spacing 2.8 bohr, at level 1, 86408 points, 3N = 72. One call each;
+`cargo run --release --bin grid_timings`, on a claude.ai cloud container,
+4 vCPU Intel Xeon @ 2.10GHz, host only, no card; sibling builds may have
+shared the box during the run. The molecule is generated (the binary's
+doc): 24 atoms, 14 H, 4 C and 6 O on a jittered 4 × 3 × 2 lattice of
+spacing 2.8 bohr, at level 1, 86408 points, 3N = 72. One call each;
 `weight_d3_times` over every 64th point, times 64.
 
 | | 1 thread (s) | 4 threads (s) | speed-up |
 |---|---:|---:|---:|
-| molecular grid, `MolecularGrid::new` (its three stamps included) | 0.13 | 0.03 | 4.2 |
-| `weight_d1`, dense `points × 3N` | 2.05 | 0.57 | 3.6 |
-| `weight_d2_times(b)` | 84.6 | 25.4 | 3.3 |
-| `weight_d3_times(a, b)`, every 64th point × 64 | 2764 | 752 | 3.7 |
+| molecular grid, `MolecularGrid::new` (its three stamps included) | 0.15 | 0.03 | 4.6 |
+| `weight_d1`, dense `points × 3N` | 3.03 | 0.65 | 4.7 |
+| `weight_d2_times(b)` | 5.10 | 1.62 | 3.2 |
+| `weight_d3_times(a, b)`, every 64th point × 64 | 32.6 | 12.9 | 2.5 |
 
 One point's cost as the molecule grows (the same lattice, 256 strided
 points each, 1 thread, level 1):
 
 | atoms | points | d1 (µs/point) | d2·b (µs/point) | d3(a, b) (µs/point) |
 |---:|---:|---:|---:|---:|
-| 6 | 22956 | 1.1 | 12 | 105 |
-| 12 | 43204 | 5.9 | 80 | 1660 |
-| 24 | 86408 | 31.7 | 966 | 26148 |
-| 36 | 129612 | 79.6 | 3652 | 149563 |
+| 6 | 22956 | 1.0 | 4 | 23 |
+| 12 | 43204 | 3.8 | 13 | 116 |
+| 24 | 86408 | 38.2 | 79 | 619 |
+| 36 | 129612 | 81.2 | 117 | 966 |
 
-From 24 to 36 atoms one point's d1 grows as N^2.3, d2·b as N^3.3 and
-d3(a, b) as N^4.3, so the whole grid's as one power more (the points grow
-as N). The grid itself is cheap: a stamp is 0.04 to 0.15 ms (H, C and O
-at levels 1 and 3, release, one thread) and the weights O(N²) per point. At 24 atoms the second derivatives are 40 times
-the first and the third 30 times the second; the third over the whole
-grid is 46 minutes on one thread. The model functional's `hessian_times`
-and `cubic_times` cost their weight derivatives plus O(N) per point.
+`weight_d2_times` and `weight_d3_times` take a cell product's derivatives
+by running products over its factors (the module docs of `becke_d2` and
+`becke_d3`), so one point's d2·b and d3(a, b) are O(N²), the order of its
+pair factors. From 6 to 36 atoms d2·b grows as N^1.9 and d3(a, b) as
+N^2.1; the steps between rows are uneven (d1, whose code is unchanged
+from the run before, measured 5.9 and 31.7 µs at 12 and 24 atoms then),
+so the end-to-end exponent is the one to read. Against the explicit sums
+over every pair and triple of factors that came before, at 24 atoms one
+point's d2·b is 12 times cheaper (966 µs then) and its d3(a, b) 42 times
+(26148 µs); at 36 atoms 31 and 155 times (3652 and 149563 µs), where
+those grew as N^3.3 and N^4.3. `weight_d1`, still a product over every
+factor but one per pair, is O(N³) a point (N^2.5 from 6 to 36 atoms here,
+N^1.9 from 24 to 36) and now as dear as d2·b at 24 atoms. The grid itself
+is cheap: a stamp is 0.04 to 0.15 ms (H, C and O at levels 1 and 3,
+release, one thread) and the weights O(N²) per point. The third over the
+whole 24-atom grid is 33 s on one thread, where it was 46 minutes. The
+model functional's `hessian_times` and `cubic_times` cost their weight
+derivatives plus O(N) per point.
 
 ## The port plan
 
