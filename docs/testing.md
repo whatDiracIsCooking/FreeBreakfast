@@ -1689,6 +1689,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/sa_points_device.rs`: `the_equal_weight_sa3_reaches_its_committed_point`; representatives `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`.
 - `mcscf/gpu/tests/device/solve_device.rs`: `the_cc_pvdz_cases_reach_pyscfs_df_casscf`; representatives `h2o_631g_reaches_pyscfs_df_casscf`.
 - `mcscf/gpu/tests/device/zeta_terms_device.rs`: `zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
+- `mcscf/gpu/tests/device/zeta_terms_xx_r_device.rs`: `the_blocks_at_the_derivative_integrals_are_the_five_point_difference_of_xx`; representatives `k1_products_are_the_harness_a_z_b_a`, `zeta_xx_blocks_on_sa2_are_ts_mixed_differences`.
 - `mcscf/gpu/tests/device/zeta_terms_xyz_device.rs`: `lxyz_is_the_five_point_difference_of_lxy_on_the_lowdin_path`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
 - `mcscf/gpu/tests/device/zeta_terms_xxl_device.rs`: `lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
 - `mcscf/gpu/tests/device/zvector_woodbury_device.rs`: `reaches_the_gap_scaled_bar_past_the_roots_z_vectors`; representatives `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors`.

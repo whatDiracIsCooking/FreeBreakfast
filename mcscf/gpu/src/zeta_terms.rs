@@ -111,6 +111,7 @@ use crate::orbital_pairs::Pairs;
 use crate::zvector::rotating_pairs;
 
 pub mod xx;
+pub mod xx_r;
 pub mod xxl;
 pub mod xyz;
 
