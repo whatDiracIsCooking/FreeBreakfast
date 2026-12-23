@@ -48,7 +48,7 @@ issue lands.
 | `fock_gradient` | a density's fitted Fock matrix, and a matrix contracted with its derivative at that density | the goldens' `S C ε Cᵀ S`; central differences over geometries, seeded | #5760 |
 | `localize` | the adjoint through the Foster–Boys maximum, `(C_val, dipoles, F_ao) → (C_loc, F_ij)` | central differences at converged LMOs | #5761 |
 | `pairs` | the pair stage backwards | central differences of `frozen`'s pair stage, which the PNO response left out fails | #5762 |
-| `orbitals` | the orbital stage backwards | central differences in the orbitals and the Fock matrix | #5763 |
+| `orbitals` | the orbital stage backwards, and `frozen_adjoint`, the whole reverse pass | differences of the frozen energy in the orbitals and the Fock matrix, and of the orbital stage alone | #5763 |
 | `explicit` | the integrals' adjoints contracted with their derivatives | central differences over geometries | #5764 |
 | `gradient` | the orbital response and the total | the two gates | #5765 |
 | `src/bin/` | the close-out's tables | run to completion | #5766 |
