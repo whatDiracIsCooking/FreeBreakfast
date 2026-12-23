@@ -262,3 +262,41 @@ densities and charge vectors per molecule:
 
 One contraction over a default surface, debug, 4 threads: 0.02 s (water) to
 0.05 s (formaldehyde, 672 points).
+
+### `energy`
+
+`Pcm::new(molecule, &basis, method, ε, &Options)` owns the surface, the
+factored equations, the auxiliary set and the nuclei's potential;
+`Pcm::term(D) -> (F, G)` is exactly what an `fb_host_scf::hook::Hook`
+returns, the ½ and the nuclei's share in `G`. `Pcm::potential`, `fock` and
+`symmetric_charges(&solver, v)` are its pieces.
+
+**It holds the tensor `(μν|P)`** over the surface (4 MB for formaldehyde)
+and contracts it by a matrix product, where `esp`'s direct contractions
+rebuild the integrals: 0.1 s a term against a few milliseconds, and an SCF
+or a response takes many. A test holds the two to 1e-12 of each other.
+
+**Which charges the Fock term carries**: `q_sym = ½ (K⁻¹R + RᵀK⁻ᵀ) v`, half
+the charges and half the transpose solve's, for every method. For C-PCM the
+two are the same. With `K⁻¹ R v` alone the Fock term is not `G`'s
+derivative for IEF-PCM or for SS(V)PE, whose `K` is symmetric and `K⁻¹ R`
+is not.
+
+`tests/energy.rs`, against `reference/energy.py` (5.2 s) at `esp`'s two
+seeded densities and the vacuum RHF's; every molecule, method and solvent,
+2.1 s in debug:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| `q` and `q_sym`, of the largest | 1e-9 | 2.7e-12 |
+| `G`, relative | 1e-9 | 2.6e-13 |
+| (a) `⟨F, δD⟩` against the central difference of `G`, relative | 1e-11 | 5.1e-15 |
+| the same with `K⁻¹ R v` alone, IEF-PCM and SS(V)PE (the check bites) | > 1e-9 | 3.0e-6 to 6.1e-3 |
+
+`G` at the vacuum density, millihartree:
+
+| Molecule | C-PCM, water / toluene | IEF-PCM | SS(V)PE |
+|----------|------------------------|---------|---------|
+| water | −9.092 / −5.330 | −9.040 / −4.484 | −9.000 / −4.470 |
+| formaldehyde | −6.722 / −3.941 | −6.693 / −3.452 | −6.643 / −3.433 |
+| h2s | −4.376 / −2.566 | −4.348 / −2.120 | −4.321 / −2.110 |
