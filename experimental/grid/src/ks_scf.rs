@@ -1,5 +1,5 @@
 //! The self-consistent closed-shell Kohn-Sham energy of a pure functional
-//! or a hybrid, density-fitted: [`fb_host_scf::rhf::rhf`] with [`ks::vxc`] through its
+//! or a hybrid, and its nuclear gradient, density-fitted: [`fb_host_scf::rhf::rhf`] with [`ks::vxc`] through its
 //! Fock hook, PySCF's `dft.RKS(mol).density_fit()`.
 //!
 //! **The equations.** With `D = 2 C_occ C_occᵀ`, `h = T + V`, J and K
@@ -30,16 +30,35 @@
 //! `Scf` is that build's (`density` the D it was given, `fock` and
 //! `energy` its own), so the last hook call's E_xc and electron count
 //! belong to the same D.
+//!
+//! **The gradient** ([`gradient`](crate::ks_scf::gradient)) is the derivative of that energy with the
+//! grid, the AOs and the fitting set all moving with the nuclei. The energy
+//! is stationary in D, so D's own response enters only through the
+//! orbitals' orthonormality, `−Σ W ∂S` with `W = ½ D F D` over the full F,
+//! V_xc in it:
+//!
+//! ```text
+//! dE/dR = dE_DF-RHF/dR (at x, W over F) + ∂E_xc/∂R |_D,
+//! ```
+//!
+//! [`fb_host_scf::rhf_gradient::rhf_gradient`] at the SCF's exchange
+//! fraction with [`ks_gradient::gradient`](crate::ks_gradient::gradient) as
+//! its hook's term, whose three terms carry the whole of the grid's
+//! response. So the gradient is the derivative of the energy `rks` returns,
+//! not of the grid-free one, and its sum over the atoms is zero.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
+use fb_host_scf::rhf_gradient::rhf_gradient;
 
 use crate::ao::Ao;
 use crate::becke::Scheme;
 use crate::ks;
+use crate::ks_gradient;
 use crate::molecule::MolecularGrid;
+use crate::response;
 use crate::xc::Functional;
 
 /// A converged closed-shell Kohn-Sham SCF.
@@ -57,6 +76,24 @@ pub struct Rks {
     pub electrons: f64,
     /// The grid every build took.
     pub grid: MolecularGrid,
+    /// The molecule, and the two bases placed on it, it ran on.
+    pub molecule: Molecule,
+    pub basis: BasisSet,
+    pub aux: BasisSet,
+}
+
+/// The nuclear gradient of a converged [`Rks`] and its terms, hartree/bohr,
+/// each `3 natoms` values, `3 A + k`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    /// `dE/dR`, every term's sum.
+    pub total: Vec<f64>,
+    /// [`fb_host_scf::rhf_gradient::NuclearGradient::terms`]'s: kinetic,
+    /// potential, overlap, Coulomb, exact exchange (zero for a pure
+    /// functional) and nuclear repulsion.
+    pub terms: [Vec<f64>; 6],
+    /// The semilocal E_xc's, at fixed D: explicit, riding and weight.
+    pub xc: response::Gradient,
 }
 
 /// The self-consistent Kohn-Sham energy of the closed-shell `molecule` in
@@ -114,6 +151,29 @@ pub fn rks(
         exc,
         electrons,
         grid,
+        molecule: molecule.clone(),
+        basis: basis.clone(),
+        aux: aux.clone(),
+    })
+}
+
+/// The nuclear gradient of `rks`'s energy, every response of the grid and
+/// of the fitting set in it (module doc). Its error is first order in the
+/// SCF's residual.
+///
+/// # Errors
+///
+/// [`ks_gradient::gradient`]'s.
+pub fn gradient(rks: &Rks) -> Result<Gradient> {
+    let scf = &rks.scf;
+    let xc = ks_gradient::gradient(&rks.grid, &rks.basis, &scf.density, rks.functional)?;
+    // The hook is called at `scf.density`, the D `xc` is at.
+    let mut hook = |_: &[f64]| xc.total();
+    let rest = rhf_gradient(&rks.molecule, &rks.basis, &rks.aux, scf, Some(&mut hook));
+    Ok(Gradient {
+        total: rest.total,
+        terms: rest.terms,
+        xc,
     })
 }
 
