@@ -13,12 +13,14 @@
 //! the widest whose scratch is within `[eri] mem_per_gpu` (unset, the
 //! manager's default), one atom when none is.
 //!
-//! At a state average's root whose weights all differ (`docs/casscf_cubic.md`,
+//! At a state average's root at fixed weights (`docs/casscf_cubic.md`,
 //! "A state average's root") it first solves z^x, 3 n_atom more columns
 //! of the Hessian's block solve on the same operator, each column's
 //! unreduced residual under `[casscf] response_tolerance` ([`zx`]); the
 //! groups are then [`fb_mcscf::df_cubic::response_averaged`]'s at the
-//! root's and the average's points, `casscf_response`'s z and z^x.
+//! root's and the average's points, `casscf_response`'s z and z^x, and
+//! at an equal-weight block holding the root the solve's ℍ^x and φ^x
+//! for eq. elim.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, each a
 //! group `(3 n_atom)³` in C order as held: `casscf_cubic_response_e2.npy`,
@@ -62,7 +64,7 @@ pub struct CasscfCubicResponseStep;
 /// n_atom + y) 3 n_atom + z`, hartree/bohr³, the atoms a run of the
 /// walks took, and at a state average's root z^x, a column a coordinate
 /// in λ^x's parts (orbital, CI, Θ), its columns' products and unreduced
-/// residuals, and ‖z‖.
+/// residuals, ‖z‖, and beside an eliminated pair the block's φ.
 pub struct CasscfCubicResponseOutput {
     e2: HeapBuf<f64>,
     e1: HeapBuf<f64>,
@@ -72,6 +74,7 @@ pub struct CasscfCubicResponseOutput {
     zx_products: HeapBuf<usize>,
     zx_residuals: HeapBuf<f64>,
     z_norm: f64,
+    phi: Option<f64>,
 }
 
 impl CasscfCubicResponseOutput {
@@ -110,6 +113,19 @@ impl CasscfCubicResponseOutput {
     #[must_use]
     pub fn z_norm(&self) -> f64 {
         self.z_norm
+    }
+
+    /// z^x's columns' products of H̃, empty for one root and loaded.
+    #[must_use]
+    pub fn zx_products(&self) -> &[usize] {
+        &self.zx_products
+    }
+
+    /// The block's φ, the largest `|φ^x_Is|` (`docs/casscf_cubic.md`,
+    /// "The pair bound"), beside an eliminated pair; `None` loaded.
+    #[must_use]
+    pub fn phi(&self) -> Option<f64> {
+        self.phi
     }
 }
 
@@ -173,7 +189,7 @@ impl Step<MainBus> for CasscfCubicResponseStep {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, for dynamic
-    /// weights or two weights alike, and the derivative passes'
+    /// weights, and the derivative passes'
     /// refusals (a basis past the derivative kernels and a set `[eri]
     /// mem_per_gpu` under a call's least, naming the key);
     /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
@@ -203,10 +219,13 @@ impl Step<MainBus> for CasscfCubicResponseStep {
         // z^x a column a coordinate in λ^x's parts, past one root alone.
         let columns = match &average {
             None => [0; 3],
-            Some(Average { weights, .. }) => {
-                let r = weights.len();
+            Some(s) => {
                 let count = Pairs::new(n, nc, a)?.count();
-                [count, sets.0.count() * sets.1.count() * r, r * (r - 1) / 2]
+                [
+                    count,
+                    sets.0.count() * sets.1.count() * s.weights.len(),
+                    s.slots(),
+                ]
             }
         };
         let solved = if average.is_some() { x } else { 0 };
@@ -219,6 +238,7 @@ impl Step<MainBus> for CasscfCubicResponseStep {
             zx_products: budget.heap(solved),
             zx_residuals: budget.heap(solved),
             z_norm: 0.0,
+            phi: None,
         })
     }
 
@@ -233,8 +253,9 @@ impl Step<MainBus> for CasscfCubicResponseStep {
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
-    /// solve's (an unreduced residual over the tolerance, `Divergence`)
-    /// and the body's.
+    /// solve's as it gave them (an unreduced residual over the tolerance,
+    /// `Divergence`; an eliminated pair under 1e-8 hartree apart or mixing
+    /// past 1 per bohr, `Numerical`) and the body's.
     fn compute(
         out: &mut CasscfCubicResponseOutput,
         view: &View<'_, MainBus, Self>,

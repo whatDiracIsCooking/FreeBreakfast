@@ -4,8 +4,8 @@
 //! GPU under the manager's lock. The body is [`fb_mcscf::df_cubic::k3`],
 //! over `DfHessian<Casscf>`'s store, its partner, W_PQ, D, W and F^\[x\],
 //! and `hessian_shell`'s first derivatives; this step forms the root's γ
-//! and Γ on gpu0 for it and is its wrapper. At a state average's root
-//! whose weights all differ it is [`fb_mcscf::df_cubic::k3_averaged`] at
+//! and Γ on gpu0 for it and is its wrapper. At a state average's root at
+//! fixed weights it is [`fb_mcscf::df_cubic::k3_averaged`] at
 //! the relaxed density `𝔡_I + 𝔡_z`, z's share formed from
 //! `casscf_response`'s z by [`fb_mcscf::df_cubic::k3_average`].
 //!
@@ -91,7 +91,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, first; for a
-    /// multiplicity above 1, for dynamic weights or two weights alike, and
+    /// multiplicity above 1, for dynamic weights, and
     /// for a basis past the cubic or the derivative kernels
     /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]).
     /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
@@ -191,7 +191,10 @@ impl Step<MainBus> for DfCubic<Casscf> {
             let (ci, theta) = rest.split_at_mut(dim * r);
             orbital.copy_from_slice(&h_o);
             ci.copy_from_slice(&h_ci);
-            theta.copy_from_slice(&z.theta()[..theta.len()]);
+            theta
+                .iter_mut()
+                .zip(s.rotating(z.theta()))
+                .for_each(|(to, t)| *to = t);
             let [mut gamma, mut gamma2] =
                 [t.h_gamma, t.h_gamma2].map(|sp| scratch.pinned(GPU0, sp));
             let [

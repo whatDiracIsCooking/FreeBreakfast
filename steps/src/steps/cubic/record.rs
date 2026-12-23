@@ -43,7 +43,8 @@ pub(super) fn group_mut<const G: usize>(out: &mut CubicOutput) -> &mut [f64] {
 /// `[cubic] terms` `terms`, each group's Frobenius norm, for E3, E2 and
 /// E1 of the SCF's `df_cubic`'s Coulomb and exchange parts' too; beside
 /// `[casscf]`, `root`, at a state average `weights`, and computed,
-/// `response_residual` and `residual_estimate`.
+/// `response_residual` and `residual_estimate`, at a state average's root
+/// `response_products` and beside an eliminated pair `phi`.
 pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     let x = 3 * shared.dims.n_atom;
     let m = out.n_modes;
@@ -103,6 +104,12 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     if let Some([residual, estimate]) = out.residuals {
         record["response_residual"] = json!(residual);
         record["residual_estimate"] = json!(estimate);
+    }
+    if let Some((products, phi)) = out.averaged {
+        record["response_products"] = json!(products);
+        if let Some(phi) = phi {
+            record["phi"] = json!(phi);
+        }
     }
     record
 }

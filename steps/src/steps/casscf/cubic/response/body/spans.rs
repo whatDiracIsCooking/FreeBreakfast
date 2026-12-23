@@ -97,7 +97,7 @@ pub(in super::super) fn spans(
     let r = average.map_or(1, |s| s.weights.len());
     let dim = alpha.count() * beta.count();
     let count = Pairs::new(m, nc, a)?.count();
-    let theta = r * (r - 1) / 2;
+    let theta = average.map_or(0, Average::slots);
     let size = count + dim * r + theta;
     let n3 = 3 * dims.n_atom;
     // The average's point, z and z^x past one root alone.

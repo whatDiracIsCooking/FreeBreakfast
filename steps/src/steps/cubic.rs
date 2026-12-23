@@ -92,6 +92,10 @@ pub struct CubicOutput {
     /// residuals" estimate S at it, `cubic.json`'s `response_residual` and
     /// `residual_estimate`; `None` loaded.
     pub(crate) residuals: Option<[f64; 2]>,
+    /// At a state average's root, z^x's products, `cubic.json`'s
+    /// `response_products`, and beside an eliminated pair the block's φ,
+    /// its `phi`; `None` loaded.
+    pub(crate) averaged: Option<(usize, Option<f64>)>,
 }
 
 impl CubicOutput {
@@ -270,6 +274,7 @@ pub(crate) fn budgeted(
         parts,
         root,
         residuals: None,
+        averaged: None,
     })
 }
 

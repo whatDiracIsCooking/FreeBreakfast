@@ -80,10 +80,10 @@ pub(super) fn tenants(
     };
     let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
     // z's share, past one root alone.
-    let (k, r) = average.map_or((0, 1), |s| (1, s.weights.len()));
+    let (k, r, theta) = average.map_or((0, 1, 0), |s| (1, s.weights.len(), s.slots()));
     let (m, n3) = (n, 3 * dims.n_atom);
     let count = Pairs::new(m, nc, a)?.count();
-    let size = count + dim * r + r * (r - 1) / 2;
+    let size = count + dim * r + theta;
     let stack = k * n3 * m * m;
     let mut t = Tenants {
         k3,

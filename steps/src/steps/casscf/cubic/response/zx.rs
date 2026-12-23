@@ -42,10 +42,11 @@ pub(super) struct Ends {
     scalars: [Span<f64>; 2],
 }
 
-/// [`Ends`] carved, for one solve.
+/// [`Ends`] carved, for one solve, its ℍ^x and φ^x (`block`) the body's
+/// past it.
 pub(super) struct Carved<'a> {
     b: [PinnedScratch<'a, f64>; 3],
-    block: [PinnedScratch<'a, f64>; 2],
+    pub(super) block: [PinnedScratch<'a, f64>; 2],
     scalars: [PinnedScratch<'a, f64>; 2],
 }
 
@@ -103,7 +104,7 @@ type First<'a> = (&'a [f64], &'a [f64], &'a [f64], &'a [f64]);
 
 /// z^x into `out`'s columns, their products and unreduced residuals, at
 /// `average`'s root, `first` the host's M¹, S^x, h^x and V^x the step
-/// filled, `ends` the solve's own host ends.
+/// filled, `ends` the solve's own host ends, ℍ^x and φ^x left in them.
 ///
 /// # Errors
 /// [`response::solve`]'s, its unreduced residual's `Divergence` among
@@ -113,7 +114,7 @@ pub(super) fn solve(
     view: &View<'_, MainBus, CasscfCubicResponseStep>,
     held: &mut Held<'_>,
     (average, (space, sets), scratch): (&Average, (&Space, &(StringSet, StringSet)), &Lease<'_>),
-    (first, ends): (First<'_>, Carved<'_>),
+    (first, ends): (First<'_>, &mut Carved<'_>),
 ) -> Status {
     let shared = view.shared();
     let dims = &shared.dims;
@@ -172,10 +173,8 @@ pub(super) fn solve(
         block: [coupling, phi],
         scalars: [g_lambda, moved],
     } = ends;
-    let (mut b_o, mut b_c, mut b_t) = (b_o, b_c, b_t);
-    let (mut coupling, mut phi, mut g_lambda, mut moved) = (coupling, phi, g_lambda, moved);
     let mut into = Response {
-        b: [&mut b_o, &mut b_c, &mut b_t],
+        b: [&mut b_o[..], &mut b_c[..], &mut b_t[..]],
         zx: Lambda {
             orbital: o,
             ci: c,
@@ -183,10 +182,10 @@ pub(super) fn solve(
             products: &mut out.zx_products,
             residuals: &mut out.zx_residuals,
         },
-        coupling: &mut coupling,
-        phi: &mut phi,
-        g_lambda: &mut g_lambda,
-        moved: &mut moved,
+        coupling: &mut coupling[..],
+        phi: &mut phi[..],
+        g_lambda: &mut g_lambda[..],
+        moved: &mut moved[..],
     };
     let (m1, s_x, h_x, v_x) = first;
     let fill = |(to_m1, to_s, to_h, to_v): (&mut [f64], &mut [f64], &mut [f64], &mut [f64])| {

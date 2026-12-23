@@ -22,7 +22,7 @@ name = "6-31g"
 [eri]                  # required: the cubic reads the SCF's fitted ERI, with no aux set of its own
 aux_basis = "cc-pvdz-jkfit"
 
-[casscf]               # the run's method: weights that all differ; two alike, or dynamic weights, are refused until their cubic is built
+[casscf]               # the run's method: fixed weights, here all different (casscf_sa_equal_cubic.toml has two alike); dynamic weights are refused until their cubic is built
 ncas = 4
 nelecas = 4
 nroots = 2

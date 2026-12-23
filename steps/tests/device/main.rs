@@ -19,6 +19,7 @@ mod casscf_hessian_device;
 mod casscf_nac_device;
 mod casscf_sa_cubic_device;
 mod casscf_sa_cubic_directional_device;
+mod casscf_sa_equal_cubic_device;
 mod casscf_start_device;
 mod ccsd_density_device;
 mod ccsd_device;

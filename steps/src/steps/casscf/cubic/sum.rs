@@ -19,7 +19,6 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_mcscf::zvector::rotating_pairs;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
 use super::response::CasscfCubicResponseStep;
@@ -91,6 +90,9 @@ impl Step<MainBus> for Cubic<Casscf> {
         let _modes = scope!(info, "normal modes");
         let hessian = view.read(Hessian::<Casscf>(PhantomData));
         out.residuals = Some(residuals(view, hessian.total()));
+        let response = view.read(CasscfCubicResponseStep);
+        out.averaged = (!response.zx_products().is_empty())
+            .then(|| (response.zx_products().iter().sum(), response.phi()));
         modes(out, view.shared(), hessian.total(), held, scratch)
     }
 
@@ -167,10 +169,9 @@ fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> [f64; 
 /// `[cubic]` beside `[casscf]`, at `at`, `[cubic]`'s line
 /// (`docs/casscf_cubic.md`, "Config"): a `root` past the last root, or
 /// other than a `[hessian] root` or `[gradient] root` beside it,
-/// `InvalidConfig` at `[cubic]`'s line; then dynamic weights and a state
-/// average with two weights alike, `Unsupported` at `[casscf]`'s line in
-/// the one shape of `docs/derivatives.md`, "The refusal", until their
-/// cubics are built.
+/// `InvalidConfig` at `[cubic]`'s line; then dynamic weights,
+/// `Unsupported` at `[casscf]`'s line in the one shape of
+/// `docs/derivatives.md`, "The refusal", until their cubic is built.
 ///
 /// # Errors
 /// Those refusals.
@@ -204,18 +205,13 @@ pub(crate) fn refused(table: &CubicTable, config: &Config, at: &str) -> Result<(
             )));
         }
     }
-    let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
-    let r = casscf.nroots;
-    let average = match (casscf.dynamic_weights_beta, &casscf.weights[..]) {
-        (Some(beta), _) => format!("dynamic_weights_beta = {beta}"),
-        _ if r == 1 => return Ok(()),
-        (None, []) => format!("nroots = {r} with equal weights"),
-        (None, weights) if rotating_pairs(weights).all(|rotates| rotates) => return Ok(()),
-        (None, weights) => format!("weights = {weights:?}"),
+    let Some(beta) = casscf.dynamic_weights_beta else {
+        return Ok(());
     };
+    let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
     Err(Error::unsupported(format!(
-        "{line}: [cubic]: casscf at {average} has no third derivative (implemented by: casscf \
-         at nroots = 1, casscf at weights that all differ)"
+        "{line}: [cubic]: casscf at dynamic_weights_beta = {beta} has no third derivative \
+         (implemented by: casscf at nroots = 1, casscf at fixed weights)"
     )))
 }
 
