@@ -38,7 +38,7 @@ One row per module of the milestone; each module's issue fills its own.
 | `states.py` | #5804 | not built yet |
 | [`operators.py`](operators.py) | #5805 | The manifold (classes, labels, weights), every τ_ρ\|c⟩, T, T† and e^(±T) on a state, and all ⟨c\|τ_ρ†\|x⟩ at once (`project_t`), the raw residual's form. T is split by spin into two matrices over strings and one contraction over generator pairs. On 245,025 determinants T takes 0.02 to 0.04 s, a whole e^T 0.2 to 0.4 s and `project_t` 0.01 to 0.02 s; the functions equal `caspt2_reference`'s bit for bit after `Sr`'s δ term. |
 | [`rdm.py`](rdm.py) | #5806 | The active RDMs to rank 6 in both layouts, each one product of half-rank vectors, and the map between them. PySCF's to 1.4e-14 at ranks 1 to 4, every identity of ranks 5 and 6 to 2.2e-13. Γ5 and Γ6 of CAS(6,4) take 9 ms and 0.10 s; Γn is zero past the electron count, so both are at CAS(4,4). |
-| `wick.py` | #5807 | not built yet |
+| [`wick.py`](wick.py) | #5807 | The spin-free generator algebra: products, commutators, and `reduce` to merged terms over the normal-ordered RDMs, or with `operator=True` over active operators; `evaluate` computes a list. Against determinants, up to ⟨0\|τ† [[H, T], T]\|0⟩: at most 3e-15 of the norm. Every projection class with every pair of T classes generates in 8 s, and the highest rank at order 2 is 5. |
 | `metric.py` | #5808 | not built yet |
 | `hbar.py` | #5809 | not built yet |
 | `terms/metric.py`, `terms/energy.py` | #5810 | not built yet |
