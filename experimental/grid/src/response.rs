@@ -13,7 +13,8 @@
 //! over every point i, which rides on its parent P: `r_i = R_P + s_i`, the
 //! offset fixed ([`Riding`](crate::becke_d1::Riding)), and
 //! `w_i = v_i W_P(r_i; R)`, its stamp volume `v_i` times its parent's Becke
-//! weight. Integrated exactly, `ρ^{4/3}` of overlapping Gaussians still
+//! weight, under the grid's [`Scheme`](crate::becke::Scheme), which every
+//! function here passes to the weight derivatives. Integrated exactly, `ρ^{4/3}` of overlapping Gaussians still
 //! varies with the geometry, as an exchange energy does.
 //!
 //! **The gradient** has the three terms of a real one. With
@@ -69,7 +70,7 @@
 use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
-use crate::becke_d1::{Riding, weight_d1};
+use crate::becke_d1::weight_d1;
 use crate::becke_d2::weight_d2_times;
 use crate::becke_d3::weight_d3_times;
 use crate::molecule::MolecularGrid;
@@ -169,8 +170,8 @@ pub fn gradient(grid: &MolecularGrid) -> Result<Gradient> {
     let model = Model::new(grid)?;
     let natm = grid.nuclei.len();
     let n3 = 3 * natm;
-    let (riding, volumes) = riding_points(grid);
-    let d1 = weight_d1(&grid.charges, &grid.nuclei, &riding)?;
+    let (riding, volumes) = grid.riding();
+    let d1 = weight_d1(&grid.charges, &grid.nuclei, grid.scheme, &riding)?;
 
     let parts: Vec<Gradient> = chunks(grid.points.len())
         .into_par_iter()
@@ -245,9 +246,9 @@ pub fn hessian_times(grid: &MolecularGrid, b: &[f64]) -> Result<Vec<f64>> {
     let natm = grid.nuclei.len();
     let n3 = 3 * natm;
     assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
-    let (riding, volumes) = riding_points(grid);
-    let d1 = weight_d1(&grid.charges, &grid.nuclei, &riding)?;
-    let d2b = weight_d2_times(&grid.charges, &grid.nuclei, &riding, b)?;
+    let (riding, volumes) = grid.riding();
+    let d1 = weight_d1(&grid.charges, &grid.nuclei, grid.scheme, &riding)?;
+    let d2b = weight_d2_times(&grid.charges, &grid.nuclei, grid.scheme, &riding, b)?;
 
     let parts: Vec<Vec<f64>> = chunks(grid.points.len())
         .into_par_iter()
@@ -299,12 +300,12 @@ pub fn cubic_times(grid: &MolecularGrid, a: &[f64], b: &[f64]) -> Result<Vec<f64
     let n3 = 3 * natm;
     assert_eq!(a.len(), n3, "a is one value per nuclear coordinate");
     assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
-    let (riding, volumes) = riding_points(grid);
-    let (charges, nuclei) = (&grid.charges, &grid.nuclei);
-    let d1 = weight_d1(charges, nuclei, &riding)?;
-    let d2a = weight_d2_times(charges, nuclei, &riding, a)?;
-    let d2b = weight_d2_times(charges, nuclei, &riding, b)?;
-    let d3 = weight_d3_times(charges, nuclei, &riding, a, b)?;
+    let (riding, volumes) = grid.riding();
+    let (charges, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
+    let d1 = weight_d1(charges, nuclei, scheme, &riding)?;
+    let d2a = weight_d2_times(charges, nuclei, scheme, &riding, a)?;
+    let d2b = weight_d2_times(charges, nuclei, scheme, &riding, b)?;
+    let d3 = weight_d3_times(charges, nuclei, scheme, &riding, a, b)?;
 
     let parts: Vec<Vec<f64>> = chunks(grid.points.len())
         .into_par_iter()
@@ -366,24 +367,6 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
 
 fn dot3(x: [f64; 3], y: [f64; 3]) -> f64 {
     x[0] * y[0] + x[1] * y[1] + x[2] * y[2]
-}
-
-/// Every point of `grid` as it rides on its parent, and its stamp volume
-/// `v_i`, in the grid's order.
-fn riding_points(grid: &MolecularGrid) -> (Vec<Riding>, Vec<f64>) {
-    let mut riding = Vec::with_capacity(grid.points.len());
-    let mut volumes = Vec::with_capacity(grid.points.len());
-    for parent in 0..grid.ranges.len() {
-        let stamp = grid.stamp(parent);
-        for (offset, &v) in stamp.points.iter().zip(&stamp.weights) {
-            riding.push(Riding {
-                parent,
-                offset: *offset,
-            });
-            volumes.push(v);
-        }
-    }
-    (riding, volumes)
 }
 
 /// The points `0..n` in consecutive chunks of [`CHUNK`].

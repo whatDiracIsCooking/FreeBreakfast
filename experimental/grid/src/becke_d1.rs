@@ -26,11 +26,14 @@
 //! - the riding total, `dμ_AB/dR_C = ∂μ_AB/∂R_C + δ_CP ∂μ_AB/∂r`, so the
 //!   parent's column gathers the point's own motion;
 //! - the adjustment ([`nu_d1`](crate::becke_d1::nu_d1)): `dν/dμ = 1 − 2 a_AB μ_AB`;
-//! - the cell function ([`cell_d1`](crate::becke_d1::cell_d1),
-//!   [`polynomial_d1`](crate::becke_d1::polynomial_d1)): with `p₁ = p(ν)`,
+//! - the pair factor, by the partition's
+//!   [`Scheme`](crate::becke::Scheme): Becke's cell function
+//!   ([`cell_d1`](crate::becke_d1::cell_d1),
+//!   [`polynomial_d1`](crate::becke_d1::polynomial_d1)), with `p₁ = p(ν)`,
 //!   `p₂ = p(p₁)` and `p'(x) = (3/2)(1 − x²)`,
-//!   `ds/dν = −½ p'(p₂) p'(p₁) p'(ν)`; and `s(ν_BA) = 1 − s(ν_AB)`, so
-//!   `d s(ν_BA) = −d s(ν_AB)`;
+//!   `ds/dν = −½ p'(p₂) p'(p₁) p'(ν)`, or SSF's [`crate::ssf::cell_d1`],
+//!   whose module doc is its derivation; under either,
+//!   `s(ν_BA) = 1 − s(ν_AB)`, so `d s(ν_BA) = −d s(ν_AB)`;
 //! - the cell product, each factor's derivative times the others, never a
 //!   quotient by a factor that may vanish:
 //!   `dP_A = Σ_{B≠A} (Π_{C≠A,B} s(ν_AC)) d s(ν_AB)`;
@@ -39,12 +42,17 @@
 //!
 //! Only the nuclei A, B and P enter one pair's derivative, which is what a
 //! kernel's sparse accumulation (and the second and third derivatives,
-//! through the same pieces) rests on.
+//! through the same pieces) rests on. Only the pair factor and its
+//! derivatives depend on the scheme; every line above and below them is
+//! the same under both. Under SSF a pair at `|ν_AB| >= a` has `s` exactly
+//! 0 or 1 and `ds` exactly 0 ([`crate::ssf`]), so it contributes nothing
+//! to any derivative.
 
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::becke::{Becke, Scheme, cell, mu, nu, polynomial};
+use crate::ssf;
 
 /// A grid point riding on its parent atom: it sits at
 /// `R_parent + offset` (bohr), and moves with that nucleus.
@@ -92,7 +100,8 @@ pub fn mu_d1(x_a: [f64; 3], x_b: [f64; 3], r_ab: f64) -> [[f64; 3]; 3] {
 }
 
 /// The derivative of every riding point's weight `w_parent` with respect to
-/// every nuclear coordinate of nuclei `charges` at `nuclei` (bohr), dense
+/// every nuclear coordinate of nuclei `charges` at `nuclei` (bohr), the
+/// partition by `scheme` ([`Becke::new`]'s three arguments), dense
 /// and point-major: point i's derivative along coordinate k of nucleus C is
 /// element `i * 3 * natm + 3 * C + k`. Parallel over points on the caller's
 /// rayon pool. A charge past the radii table is [`Becke::new`]'s error.
@@ -100,8 +109,13 @@ pub fn mu_d1(x_a: [f64; 3], x_b: [f64; 3], r_ab: f64) -> [[f64; 3]; 3] {
 /// # Panics
 ///
 /// As [`Becke::new`]; and if a point's parent is not one of the nuclei.
-pub fn weight_d1(charges: &[u32], nuclei: &[[f64; 3]], points: &[Riding]) -> Result<Vec<f64>> {
-    let becke = Becke::new(charges, nuclei, Scheme::OriginalBecke)?;
+pub fn weight_d1(
+    charges: &[u32],
+    nuclei: &[[f64; 3]],
+    scheme: Scheme,
+    points: &[Riding],
+) -> Result<Vec<f64>> {
+    let becke = Becke::new(charges, nuclei, scheme)?;
     let natm = nuclei.len();
     assert!(
         points.iter().all(|q| q.parent < natm),
@@ -143,6 +157,10 @@ impl Scratch {
 /// formulas in order.
 fn point_d1(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch, row: &mut [f64]) {
     let natm = nuclei.len();
+    let [cell, cell_d1]: [fn(f64) -> f64; 2] = match becke.scheme() {
+        Scheme::OriginalBecke => [cell, cell_d1],
+        Scheme::Ssf => [ssf::cell, ssf::cell_d1],
+    };
     let p = point.parent;
     let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
     for (x, nucleus) in t.x.iter_mut().zip(nuclei) {

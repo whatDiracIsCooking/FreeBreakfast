@@ -1,9 +1,12 @@
 //! `fb_grid::becke_d2` against a central difference of `fb_grid::becke_d1`
 //! at seeded random riding points (the geometry and points of
-//! `tests/becke_d1.rs`), its symmetry and its translation invariance.
+//! `tests/becke_d1.rs`), its symmetry and its translation invariance,
+//! under each `Scheme`.
 
+use fb_grid::becke::{Scheme, mu, nu, treutler_adjust};
 use fb_grid::becke_d1::{Riding, weight_d1};
 use fb_grid::becke_d2::{weight_d2, weight_d2_times};
+use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -43,6 +46,49 @@ fn system(seed: u64, per_atom: usize) -> (Vec<u32>, Vec<[f64; 3]>, Vec<Riding>) 
     (z, nuclei, points)
 }
 
+/// `tests/becke_d1.rs`'s `clear_of_switch`: the points a difference
+/// stencil that moves each nucleus by at most `reach` may take under
+/// `scheme`, and how many have a pair inside SSF's switching region. Under
+/// [`Scheme::Ssf`], a point is dropped if for any pair
+/// `||ν_AB| − a| <= 16 reach / (R_AB − 2 reach)`, the most `ν_AB` can
+/// move on the stencil (that file's doc derives it), so no pair crosses
+/// `|ν| = a`, where the weight is only C³.
+fn clear_of_switch(
+    scheme: Scheme,
+    z: &[u32],
+    nuclei: &[[f64; 3]],
+    points: &[Riding],
+    reach: f64,
+) -> (Vec<Riding>, usize) {
+    if scheme == Scheme::OriginalBecke {
+        return (points.to_vec(), points.len());
+    }
+    let dist = |a: [f64; 3], b: [f64; 3]| -> f64 {
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+    };
+    let (mut kept, mut switching) = (Vec::new(), 0);
+    for q in points {
+        let r = [0, 1, 2].map(|k| nuclei[q.parent][k] + q.offset[k]);
+        let pairs: Vec<(f64, f64)> = (0..NATM)
+            .flat_map(|a| (0..a).map(move |b| (a, b)))
+            .map(|(a, b)| {
+                let r_ab = dist(nuclei[a], nuclei[b]);
+                let m = mu(dist(r, nuclei[a]), dist(r, nuclei[b]), r_ab);
+                let adjust = treutler_adjust(z[a], z[b]).expect("H, C, O");
+                (nu(m, adjust), 16.0 * reach / (r_ab - 2.0 * reach))
+            })
+            .collect();
+        if pairs
+            .iter()
+            .all(|&(v, margin)| (v.abs() - A).abs() > margin)
+        {
+            switching += usize::from(pairs.iter().any(|&(v, _)| v.abs() < A));
+            kept.push(*q);
+        }
+    }
+    (kept, switching)
+}
+
 /// A seeded random unit 3N-vector.
 fn direction(rng: &mut XorShiftRng) -> Vec<f64> {
     let v: Vec<f64> = (0..N3).map(|_| rng.random_range(-1.0..1.0)).collect();
@@ -79,20 +125,47 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 /// is `8.5e-12 max |H b|` and the rounding 3.75e-12. The bar is their
 /// sum on every element, about 8e-12, against a residual of about 1.5e-12
 /// (the rounding at its measured δg plus the truncation at its measured K).
+///
+/// Under SSF the same stencil, step and bar, at the points
+/// [`clear_of_switch`] keeps for a reach of `2h`.
 #[test]
 fn product_matches_central_difference_of_d1() {
-    let (z, nuclei, points) = system(5285, 16);
-    let mut rng = XorShiftRng::seed_from_u64(52880);
+    let (z, nuclei, all) = system(5285, 16);
     let h = 4e-4;
     let rounding = 1.5 * 1e-15 / h;
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+        let (points, switching) = clear_of_switch(scheme, &z, &nuclei, &all, 2.0 * h);
+        assert!(
+            switching > 0,
+            "{scheme:?}: no kept point has a switching pair, the margin is wrong"
+        );
+        eprintln!(
+            "{scheme:?}: {} of {} points kept, {switching} with a switching pair",
+            points.len(),
+            all.len()
+        );
+        product(scheme, &z, &nuclei, &points, h, rounding);
+    }
+}
+
+/// [`product_matches_central_difference_of_d1`] under one scheme.
+fn product(
+    scheme: Scheme,
+    z: &[u32],
+    nuclei: &[[f64; 3]],
+    points: &[Riding],
+    h: f64,
+    rounding: f64,
+) {
+    let mut rng = XorShiftRng::seed_from_u64(52880);
     for along in 0..8 {
         let b = direction(&mut rng);
-        let hb = weight_d2_times(&z, &nuclei, &points, &b).expect("H, C, O");
+        let hb = weight_d2_times(z, nuclei, scheme, points, &b).expect("H, C, O");
         let moved = |step: f64| -> Vec<f64> {
             let at: Vec<[f64; 3]> = (0..NATM)
                 .map(|c| [0, 1, 2].map(|k| nuclei[c][k] + step * b[3 * c + k]))
                 .collect();
-            weight_d1(&z, &at, &points).expect("H, C, O")
+            weight_d1(z, &at, scheme, points).expect("H, C, O")
         };
         let (p2, p1, m1, m2) = (moved(2.0 * h), moved(h), moved(-h), moved(-2.0 * h));
         let largest = hb.iter().fold(0.0f64, |m, t| m.max(t.abs()));
@@ -104,7 +177,7 @@ fn product_matches_central_difference_of_d1() {
         }
         assert!(
             worst <= bar,
-            "direction {along}: worst |Hb − fd| = {worst:e} over bar {bar:e}"
+            "{scheme:?}, direction {along}: worst |Hb − fd| = {worst:e} over bar {bar:e}"
         );
     }
 }
@@ -114,27 +187,32 @@ fn product_matches_central_difference_of_d1() {
 /// the products are formed without the matrix, and the two cross blocks
 /// of `μ`'s Hessian from their own formulas, so the symmetry is not built
 /// in. The dense Hessian is the same matrix, `H_i b` to 1e-13 of
-/// `‖H_i‖_F`.
+/// `‖H_i‖_F`. Under each scheme, at every point: no difference is taken.
 #[test]
 fn symmetric_and_dense_agrees_with_product() {
     let (z, nuclei, points) = system(5285, 16);
-    let mut rng = XorShiftRng::seed_from_u64(52881);
-    let dense = weight_d2(&z, &nuclei, &points).expect("H, C, O");
-    for _ in 0..4 {
-        let (a, b) = (direction(&mut rng), direction(&mut rng));
-        let ha = weight_d2_times(&z, &nuclei, &points, &a).expect("H, C, O");
-        let hb = weight_d2_times(&z, &nuclei, &points, &b).expect("H, C, O");
-        for (i, hess) in dense.chunks(N3 * N3).enumerate() {
-            let frob = hess.iter().map(|x| x * x).sum::<f64>().sqrt();
-            let (ra, rb) = (&ha[i * N3..][..N3], &hb[i * N3..][..N3]);
-            let asym = (dot(&a, rb) - dot(&b, ra)).abs();
-            assert!(
-                asym <= 1e-12 * frob,
-                "point {i}: |⟨a,Hb⟩ − ⟨b,Ha⟩| = {asym:e}, ‖H‖ = {frob:e}"
-            );
-            for (p, row) in hess.chunks(N3).enumerate() {
-                let diff = (dot(row, &b) - rb[p]).abs();
-                assert!(diff <= 1e-13 * frob, "point {i}, row {p}: {diff:e}");
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+        let mut rng = XorShiftRng::seed_from_u64(52881);
+        let dense = weight_d2(&z, &nuclei, scheme, &points).expect("H, C, O");
+        for _ in 0..4 {
+            let (a, b) = (direction(&mut rng), direction(&mut rng));
+            let ha = weight_d2_times(&z, &nuclei, scheme, &points, &a).expect("H, C, O");
+            let hb = weight_d2_times(&z, &nuclei, scheme, &points, &b).expect("H, C, O");
+            for (i, hess) in dense.chunks(N3 * N3).enumerate() {
+                let frob = hess.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let (ra, rb) = (&ha[i * N3..][..N3], &hb[i * N3..][..N3]);
+                let asym = (dot(&a, rb) - dot(&b, ra)).abs();
+                assert!(
+                    asym <= 1e-12 * frob,
+                    "{scheme:?}, point {i}: |⟨a,Hb⟩ − ⟨b,Ha⟩| = {asym:e}, ‖H‖ = {frob:e}"
+                );
+                for (p, row) in hess.chunks(N3).enumerate() {
+                    let diff = (dot(row, &b) - rb[p]).abs();
+                    assert!(
+                        diff <= 1e-13 * frob,
+                        "{scheme:?}, point {i}, row {p}: {diff:e}"
+                    );
+                }
             }
         }
     }
@@ -144,19 +222,21 @@ fn symmetric_and_dense_agrees_with_product() {
 /// Cartesian direction to 1e-11: the first derivative is invariant under
 /// moving every nucleus, and so every point, by one vector. The parents'
 /// blocks are computed directly, so the sum checks them against the
-/// others.
+/// others. Under each scheme, at every point.
 #[test]
 fn translation_invariance() {
     let (z, nuclei, points) = system(52851, 64);
-    let dense = weight_d2(&z, &nuclei, &points).expect("H, C, O");
-    for (i, hess) in dense.chunks(N3 * N3).enumerate() {
-        for (p, row) in hess.chunks(N3).enumerate() {
-            for k in 0..3 {
-                let sum: f64 = (0..NATM).map(|c| row[3 * c + k]).sum();
-                assert!(
-                    sum.abs() <= 1e-11,
-                    "point {i}, row {p}, direction {k}: Σ = {sum:e}"
-                );
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+        let dense = weight_d2(&z, &nuclei, scheme, &points).expect("H, C, O");
+        for (i, hess) in dense.chunks(N3 * N3).enumerate() {
+            for (p, row) in hess.chunks(N3).enumerate() {
+                for k in 0..3 {
+                    let sum: f64 = (0..NATM).map(|c| row[3 * c + k]).sum();
+                    assert!(
+                        sum.abs() <= 1e-11,
+                        "{scheme:?}, point {i}, row {p}, direction {k}: Σ = {sum:e}"
+                    );
+                }
             }
         }
     }

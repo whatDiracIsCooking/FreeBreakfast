@@ -11,6 +11,12 @@
 //! build is parallel over atoms and over each atom's points on the caller's
 //! rayon pool, and each point's weight is computed alone, with nothing
 //! reduced across threads, so the grid does not depend on the thread count.
+//!
+//! A grid can be cut down to a subset of its points
+//! ([`MolecularGrid::restricted`]), each kept point riding on its parent
+//! with its own stamp offset and volume: what the SSF difference tests of
+//! `tests/response.rs` integrate on, the subset fixed at the reference
+//! geometry and taken unchanged at every displaced one.
 
 use std::ops::Range;
 
@@ -19,6 +25,7 @@ use rayon::prelude::*;
 
 use crate::atomic::AtomicGrid;
 use crate::becke::{Becke, Scheme, cell_sum};
+use crate::becke_d1::Riding;
 
 /// A molecule's grid at one level, the points of atom A at `ranges[A]`.
 #[derive(Clone, Debug)]
@@ -42,6 +49,8 @@ pub struct MolecularGrid {
     stamps: Vec<AtomicGrid>,
     /// Each atom's index into `stamps`.
     stamp_of: Vec<usize>,
+    /// Each point's index into its parent's stamp.
+    index: Vec<usize>,
 }
 
 impl MolecularGrid {
@@ -81,6 +90,7 @@ impl MolecularGrid {
         }
         let mut points = vec![[0.0; 3]; next];
         let mut weights = vec![0.0; next];
+        let index = ranges.iter().flat_map(|r| 0..r.len()).collect();
 
         // Each atom's block of the two outputs, split off in input order.
         let mut blocks = Vec::with_capacity(charges.len());
@@ -124,12 +134,65 @@ impl MolecularGrid {
             ranges,
             stamps,
             stamp_of,
+            index,
         })
+    }
+
+    /// The grid of the points `i` with `keep[i]`, in order: each kept
+    /// point's position, weight, parent and stamp offset are its own, and
+    /// each atom's kept points are again contiguous at `ranges[A]`. The
+    /// points of two grids of the same charges and level correspond by
+    /// index, whatever the nuclei, so one `keep` restricts every displaced
+    /// grid of a difference to the same points: what the SSF difference
+    /// tests of `tests/response.rs` integrate on.
+    ///
+    /// # Panics
+    ///
+    /// If `keep` is not one flag per point.
+    pub fn restricted(&self, keep: &[bool]) -> Self {
+        assert_eq!(keep.len(), self.points.len(), "one flag per point");
+        let mut out = Self {
+            points: Vec::new(),
+            weights: Vec::new(),
+            ranges: Vec::with_capacity(self.ranges.len()),
+            index: Vec::new(),
+            ..self.clone()
+        };
+        for range in &self.ranges {
+            let start = out.points.len();
+            for i in range.clone().filter(|&i| keep[i]) {
+                out.points.push(self.points[i]);
+                out.weights.push(self.weights[i]);
+                out.index.push(self.index[i]);
+            }
+            out.ranges.push(start..out.points.len());
+        }
+        out
+    }
+
+    /// Every point as it rides on its parent, and its stamp volume, in the
+    /// grid's order.
+    pub(crate) fn riding(&self) -> (Vec<Riding>, Vec<f64>) {
+        let mut riding = Vec::with_capacity(self.points.len());
+        let mut volumes = Vec::with_capacity(self.points.len());
+        for (parent, range) in self.ranges.iter().enumerate() {
+            let stamp = self.stamp(parent);
+            for &j in &self.index[range.clone()] {
+                riding.push(Riding {
+                    parent,
+                    offset: stamp.points[j],
+                });
+                volumes.push(stamp.weights[j]);
+            }
+        }
+        (riding, volumes)
     }
 
     /// Atom `atom`'s stamp: point `ranges[atom].start + j` is
     /// `nuclei[atom] + stamp(atom).points[j]`, so the stamp's points are the
-    /// offsets the points were built from, each from its parent.
+    /// offsets the points were built from, each from its parent (of a grid
+    /// [`MolecularGrid::new`] built; a [`restricted`](Self::restricted)
+    /// one keeps a subset of them).
     pub fn stamp(&self, atom: usize) -> &AtomicGrid {
         &self.stamps[self.stamp_of[atom]]
     }
