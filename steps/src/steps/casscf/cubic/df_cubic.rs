@@ -100,9 +100,9 @@ impl Step<MainBus> for DfCubic<Casscf> {
     /// `Unsupported` beside `[eri] mode = "conventional"`, first; for a
     /// multiplicity above 1 and
     /// for a basis past the cubic or the derivative kernels
-    /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]).
-    /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals;
-    /// [`relaxed`]'s.
+    /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]);
+    /// beside `[nevpt2]` over two or more roots, a QD state's k = 3 not
+    /// built. `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfCubicOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
