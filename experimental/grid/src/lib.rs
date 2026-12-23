@@ -1,7 +1,10 @@
 //! Per-atom DFT grids on the host: PySCF's default scheme (Treutler-Ahlrichs
 //! radial rule, Lebedev angular rules, NWChem pruning, levels 0 to 9) and
-//! the original Becke partition with Treutler's radius adjustment, with its
-//! nuclear derivatives (README.md).
+//! the Stratmann-Scuseria-Frisch partition with Treutler's radius
+//! adjustment, PySCF's `gen_grid.stratmann` (or the original Becke one,
+//! the reference), with each point's neighbour list and the partition's
+//! nuclear derivatives through third order over those lists, fused into a
+//! model functional's gradient, Hessian product and cubic (README.md).
 //!
 //! Each module is its own file, so the milestone's issues never edit the
 //! same one; `tests/data/` holds the PySCF goldens they compare against.
