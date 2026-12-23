@@ -6,7 +6,10 @@
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
-use super::{cholesky, eigh, eigh_generalized, inverse_sqrt, solve_lower, sqrt, unpack_lower};
+use super::{
+    cholesky, eigh, eigh_generalized, inverse_sqrt, solve_lower, solve_lower_transpose, sqrt,
+    unpack_lower,
+};
 
 const N: usize = 50;
 
@@ -165,6 +168,9 @@ fn cholesky_factors_and_solve_lower_inverts_it() {
     let mut x = l.clone();
     solve_lower(&l, N, &mut x, N);
     assert!(distance_from_identity(&x, N) <= 1e-12);
+    // L⁻ᵀ Lᵀ = 1.
+    solve_lower_transpose(&l, N, &mut lt, N);
+    assert!(distance_from_identity(&lt, N) <= 1e-12);
     let mut column = l[..N].to_vec();
     solve_lower(&l, N, &mut column, 1);
     assert!((column[0] - 1.0).abs() <= 1e-14 && column[1..].iter().all(|v| v.abs() <= 1e-14));

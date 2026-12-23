@@ -41,7 +41,7 @@ use fb_core::primitives::lower_index;
 use fb_integrals_host::df_metric::metric;
 use rayon::prelude::*;
 
-use crate::linalg::{cholesky, solve_lower, unpack_lower};
+use crate::linalg::{cholesky, solve_lower, solve_lower_transpose, unpack_lower};
 use crate::three_center::{pair_count, tensor_into};
 
 /// The fitting functions one task of [`jk`]'s exchange sums.
@@ -54,6 +54,8 @@ pub struct Fit {
     nao: usize,
     naux: usize,
     b: Vec<f64>,
+    /// The metric's lower Cholesky factor, `naux × naux`.
+    l: Vec<f64>,
 }
 
 impl Fit {
@@ -77,7 +79,7 @@ impl Fit {
             ))
         })?;
         solve_lower(&l, naux, &mut b, npairs);
-        Ok(Fit { nao, naux, b })
+        Ok(Fit { nao, naux, b, l })
     }
 
     /// The orbital functions, `nao`.
@@ -98,6 +100,15 @@ impl Fit {
     #[must_use]
     pub fn coefficients(&self) -> &[f64] {
         &self.b
+    }
+
+    /// The fitting coefficients `C = (P|Q)⁻¹ (Q|μν) = L⁻ᵀ B`, in `B`'s
+    /// layout: what a derivative of the fitted integrals contracts with.
+    #[must_use]
+    pub fn fitting_coefficients(&self) -> Vec<f64> {
+        let mut c = self.b.clone();
+        solve_lower_transpose(&self.l, self.naux, &mut c, pair_count(self.nao));
+        c
     }
 
     fn matrix(&self) -> MatRef<'_, f64> {

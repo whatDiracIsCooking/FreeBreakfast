@@ -102,6 +102,16 @@ pub fn solve_lower(l: &[f64], n: usize, b: &mut [f64], ncols: usize) {
     solve_lower_triangular_in_place(l, b, Par::Seq);
 }
 
+/// `B ← L⁻ᵀ B` in place, [`solve_lower`]'s arguments: after it,
+/// `B ← A⁻¹ B` of `A = L Lᵀ`.
+#[debug_requires(eq!(l.len(), n * n), "l is n × n")]
+#[debug_requires(eq!(b.len(), n * ncols), "b is n × ncols")]
+pub fn solve_lower_transpose(l: &[f64], n: usize, b: &mut [f64], ncols: usize) {
+    let l = MatRef::from_column_major_slice(l, n, n);
+    let b = faer::MatMut::from_column_major_slice_mut(b, n, ncols);
+    solve_upper_triangular_in_place(l.transpose(), b, Par::Seq);
+}
+
 /// `S^{-1/2}`, column-major `n × n`, of the symmetric positive-definite
 /// column-major `s`: `U diag(λ^{-1/2}) Uᵀ`.
 ///
