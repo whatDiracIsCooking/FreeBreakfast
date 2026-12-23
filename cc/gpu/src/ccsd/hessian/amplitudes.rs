@@ -41,13 +41,16 @@ use crate::eom::solve::{Context, Phases, Sigma, Tenants, tenants};
 const GPU0: usize = 0;
 
 /// The solve's stopping rule (`[ccsd_hessian_amplitudes]`' `tolerance`
-/// and `max_iterations`).
+/// and `max_iterations`), and the caller's index of its first column.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// The bar on a column's last update's largest element.
     pub tolerance: f64,
     /// A column's turns before the solve is an error.
     pub max_iterations: usize,
+    /// The caller's index of `xi`'s first column, which the DIIS log line
+    /// and the error name a column by: a coordinate's for the step.
+    pub first: usize,
 }
 
 /// What a converged batch found beside its columns.
@@ -275,6 +278,7 @@ pub fn solve(
         .enumerate()
     {
         let stage = scope!("column");
+        let k = options.first + k;
         {
             let gpu = held.gpu(GPU0);
             let mut h = home(staging)?;

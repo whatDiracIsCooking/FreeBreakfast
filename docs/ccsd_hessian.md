@@ -182,8 +182,8 @@ Kᵃ_xy = Σ D^(x) h^[y] + Σ (L⁻ᵀ S^(x))·T^[y] + Σ M^y·Ω^(x)
 ```
 
 Row x is the gradient's store pass at `S⁰ = −½ S^(x)` for the
-three-center term (`EriManager::gradient_stores` at `n_mo × n_mo`, a
-call a coordinate), `fb-integrals-host`'s one-electron gradient at the AO
+three-center term (`EriManager::gradient_stores`' fit and pass two at
+`n_mo × n_mo`, once a coordinate), `fb-integrals-host`'s one-electron gradient at the AO
 D^(x), and Ω^(x), `n_aux²`, against M^y: not the store's own metric
 weight, which would be `S^(x)`'s, since `r^y = K T^[y] − m^y B` brings
 the store's metric term and the mixed term's ½ m^y with it. Kᵃ is not
@@ -310,7 +310,7 @@ field's components.
 |---|---|---|
 | `hessian_response` | As under `[mp2]` with `[hessian]`: S^[x], F^[x] and G(D^x), `3 n_mo² n`; the field's U^F, μ and G(D^F) | A batch's stacks |
 | `df_hessian` | `df_gradient`'s store and partner, `n_aux n_mo²` each, read; its terms, `n²` each | The explicit pass's batches in the ERI buffer |
-| `ccsd_hessian_amplitudes` | t^x, `n′ (o v + o² v²)`, charged and refused past the host cap naming it; the rows, `n²` and `n′ n`; Y^(x) and K^x, `n_mo² n′` each; one coordinate's S^(x) and Γ3_rel[β^x], `n_aux n_mo²` each, dropped once its row and stacks are formed | Within `[ccsd] mem_per_gpu`: the amplitudes', Λ's and the density phase's resident sets at t and λ, a column's t^x, its update and its DIIS ring on gpu0; a batch's first-order blocks, `3 s n_aux n_mo²`, within the ERI buffer; the store pass's batches |
+| `ccsd_hessian_amplitudes` | t^x, `n′ (o v + o² v²)`, charged and refused past the host cap naming it; the rows, `n²` and `n′ n`; Y^(x) and K^x, `n_mo² n′` each; one coordinate's S^(x) and Γ3_rel[β^x], `n_aux n_mo²` each, dropped once its row and stacks are formed | Within `[ccsd] mem_per_gpu`, cut in turn: the sigma's and the solve's least, a column's t^x, its update and its DIIS ring on gpu0; a batch's first-order blocks on gpu0, `3 s n_aux n_mo²` (B^[x], then r^x in the same slab), in the step's scratch; the density phases' resident sets at t and λ and their widest cut, carved beside the sigma's and the solve's on every GPU; what they leave, the sigma's. The store pass's batches in the ERI buffer |
 | `ccsd_hessian_response` | U^x, F^[x], `U^x D_rel` and `U^x W`, `n_mo² n′` each; the terms, `n²` each | The `lambda_derivative` calls' batches in the ERI buffer |
 | `hessian` | The sum and the dipole derivative, `n²` and `3 n` | The harmonic analysis's eigensolve on gpu0 |
 

@@ -401,6 +401,7 @@ fn case(row: &str, name: &str, options: Options) -> (Case, Vec<f64>) {
 const OPTIONS: Options = Options {
     tolerance: 1e-9,
     max_iterations: 100,
+    first: 0,
 };
 
 /// The largest magnitude of `a − b`, every element of `a` finite.

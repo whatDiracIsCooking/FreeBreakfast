@@ -1,12 +1,16 @@
 //! `ccsd_hessian_amplitudes`' body, the loop of [`CcsdHessianAmplitudesStep`]'s
 //! doc over the step's guards, its ring streams, its lease and its readers'
-//! outputs, with the host's rotations of h and B.
+//! outputs, with the host's rotations of h and B and each coordinate's row
+//! (`rows.rs`).
+
+use std::ops::Range;
 
 use fb_cc::ccsd::hessian::amplitudes::{self, Options};
+use fb_cc::ccsd::hessian::store;
 use fb_cc::eom::solve::{Context, OnGpu, Sigma, tenants};
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{HeapBuf, Lease};
-use fb_core_gpu::device::{ForkStream, part};
+use fb_core_gpu::budget::{Lease, PinnedScratch};
+use fb_core_gpu::device::{ForkStream, GpuResources, Part, part};
 use fb_core_gpu::flow::{Held, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ResidentScratch;
@@ -17,10 +21,13 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mp2::hessian::orbital_response;
 
-use super::cut::layout;
+use super::cut::{layout, manager};
+use super::host::{first_order, partner, rotate, transform};
+use super::rows::{self, Constants, Coordinate};
 use super::{CcsdHessianAmplitudesOutput, CcsdHessianAmplitudesStep};
 use crate::bus::MainBus;
 use crate::steps::ccsd::CcsdStep;
+use crate::steps::ccsd::gradient::{CcsdDensityStep, CcsdLambdaStep, CcsdResponseStep};
 use crate::steps::ccsd::turn::ring_of;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
@@ -29,6 +36,24 @@ use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{GPU0, aux_basis};
+
+/// The transform's carry: each run's `3 len` blocks of `blk` down through
+/// `staged` into `carried` at the run's place in the batch from `start`.
+fn carry<'a, 'l: 'a>(
+    carried: &'a mut [f64],
+    staged: &'a mut Option<PinnedScratch<'l, f64>>,
+    (start, blk): (usize, usize),
+) -> impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status + 'a {
+    move |gpu, run, of| {
+        let len = 3 * run.len() * blk;
+        let at = 3 * (run.start - start) * blk;
+        let h = staged.take().expect("the slab's host end is home");
+        let h = turn_read!(gpu.stream().download(h, &of)?)?;
+        carried[at..at + len].copy_from_slice(&h[..len]);
+        *staged = Some(h);
+        Ok(())
+    }
+}
 
 /// The loop of the step's doc into `out`.
 ///
@@ -57,8 +82,13 @@ pub(super) fn compute(
         view.read(HessianShellStep),
         view.read(HessianResponseStep),
     );
-    let manager = view.read(EriStep);
-    let manager = manager.fitted()?;
+    let (lambda, density, relaxed) = (
+        view.read(CcsdLambdaStep),
+        view.read(CcsdDensityStep),
+        view.read(CcsdResponseStep),
+    );
+    let manager_out = view.read(EriStep);
+    let eri = manager_out.fitted()?;
     let CcsdHessianAmplitudesOutput {
         t_x,
         xi,
@@ -67,24 +97,36 @@ pub(super) fn compute(
         one,
         squares,
         work,
+        densities,
+        found,
+        stores,
+        partner: b_partner,
+        three_center,
+        w,
+        rows: k_a,
+        stacks: [y, k],
         cut,
-        phases: p,
-        atoms: s,
+        sizing: z,
         iterations,
         update,
     } = out;
-    let (cut, p, s) = (*cut, *p, *s);
+    let (cut, z) = (*cut, *z);
     let (n, q, n_atom) = (dims.n_ao, dims.eri.n_aux, dims.n_atom);
-    let (f, n_occ, column) = (cut.f, cut.f + cut.o, cut.column());
+    let (f, n_occ, column, s) = (cut.f, cut.f + cut.o, cut.column(), z.atoms);
+    let (n2, blk, coords) = (n * n, q * n * n, 3 * n_atom);
     let rings: Vec<&ForkStream> = streams.gpus().iter().map(ring_of).collect::<Result<_>>()?;
 
     // The tenants, carved once.
     let on: Vec<OnGpu<'_>> = (0..rings.len())
-        .map(|k| tenants(&cut, &p).carve(scratch, k))
+        .map(|g| tenants(&cut, &z.sigma).carve(scratch, g))
         .collect();
-    let zero = tenants(&cut, &p).carve_gpu0(scratch);
-    let (l, at) = layout(&cut, &p, space, (q, n, s));
+    let zero = tenants(&cut, &z.sigma).carve_gpu0(scratch);
+    let mut on_store: Vec<store::OnGpu<'_>> = (0..rings.len())
+        .map(|g| layout(&cut, &z, space, (q, n)).2.carve(scratch, g))
+        .collect();
+    let (l, at, _) = layout(&cut, &z, space, (q, n));
     let past = (l.tenants.device.bytes(), l.tenants.pinned.bytes());
+    let [records_end, fit_end, _] = manager(&dims.eri, n_atom, past);
     let mut solver = l.carve(scratch);
     let mut xi_x = scratch.device(GPU0, at.xi);
     let mut slab = scratch.device(GPU0, at.slab);
@@ -94,8 +136,10 @@ pub(super) fn compute(
     let mut h_m1 = scratch.pinned(GPU0, at.h_m1);
     let h_h = scratch.pinned(GPU0, at.h_h);
     let mut records = ResidentScratch::new(scratch, past);
+    let mut fit = ResidentScratch::new(scratch, records_end);
+    let mut pass = ResidentScratch::new(scratch, fit_end);
 
-    // M¹ up and h down; h in the orbitals.
+    // M¹ up and h down; h in the orbitals; B in the store's layout.
     let stage = scope!("constants");
     shared
         .host_pool()
@@ -107,58 +151,76 @@ pub(super) fn compute(
         drop(gpu.stream().upload(&mut m1, h_m1)?);
         turn_read!(gpu.stream().download(h_h, core.h())?)?
     };
-    let [u, h, h_x, row, product] = squares;
+    let [u, h, h_x, row, product, a, b] = squares;
     let c = scf.c();
     transform(n, c, &h_ao, product, h);
+    let blocks = [store.oo(), store.vo(), store.vv()];
+    partner((n_occ, n, q), blocks, row, b_partner);
     drop(stage);
 
     let ctx = Context {
         cut,
-        phases: p,
+        phases: z.sigma,
         eps: scf.epsilon(),
-        store: [store.oo(), store.vo(), store.vv()],
+        store: blocks,
         t1: ccsd.t1(),
         t2: ccsd.t2(),
     };
     let mut sigma = Sigma::new(&ctx, (on, zero), work);
     sigma.start(held, &rings)?;
+    let p = (&cut, &z.densities);
+    store::start(
+        p,
+        (&mut held.all_gpus(), &rings),
+        &mut on_store,
+        densities,
+        blocks,
+        (ccsd.t1(), ccsd.t2()),
+        (lambda.l1(), lambda.l2()),
+    )?;
     let options = Options {
         tolerance: table.tolerance,
         max_iterations: table.max_iterations,
+        first: 0,
     };
     let charges = point_charges(&shared.molecule);
-    let c_device = part(scf.c_device(), 0, n * n);
+    let c_device = part(scf.c_device(), 0, n2);
+    let constants = Constants {
+        bases: (&shared.basis, aux),
+        metric_first: shell.metric_first(),
+        charges: &charges,
+        c: (c_device, c),
+        h,
+        store: blocks,
+        g3_rel: relaxed.gamma3(),
+    };
     let [s_stack, _, _] = response.stacks();
-    let blk = q * n * n;
+    let (u_all, frozen_active) = (response.u(), response.frozen_active());
+    let u_of = |x: usize, u: &mut [f64]| {
+        orbital_response((n, n_occ, f), x, u_all, s_stack, frozen_active, u);
+    };
     for batch in 0..n_atom.div_ceil(s) {
         let atoms = batch * s..((batch + 1) * s).min(n_atom);
-        let (x0, k) = (3 * atoms.start, 3 * atoms.len());
+        let (x0, width) = (3 * atoms.start, 3 * atoms.len());
+        let m1 = part(&m1, 0, 3 * q * q);
+        let bases = (&shared.basis, aux);
 
         // 1. B^[x] of the batch, carried to the host; T^x + V^x.
         let stage = scope!("first-order blocks");
-        let carried = &mut fixed[..];
-        manager.transform_derivative(
+        eri.transform_derivative(
             &dims.eri,
-            (&shared.basis, aux),
+            bases,
             held,
             &mut records,
             atoms.clone(),
             (c_device, n),
             (c_device, n),
-            part(&m1, 0, 3 * q * q),
+            m1,
             (&mut slab, s),
-            |gpu, run, of| {
-                let len = 3 * run.len() * blk;
-                let at = 3 * (run.start - atoms.start) * blk;
-                let staged = h_slab.take().expect("the slab's host end is home");
-                let staged = turn_read!(gpu.stream().download(staged, &of)?)?;
-                carried[at..at + len].copy_from_slice(&staged[..len]);
-                h_slab = Some(staged);
-                Ok(())
-            },
+            carry(fixed, &mut h_slab, (atoms.start, blk)),
         )?;
         let [kinetic, potential] = one;
-        let len = 3 * atoms.len() * n * n;
+        let len = width * n2;
         shared.host_pool().install(|| {
             kinetic_derivative_into(&shared.basis, atoms.clone(), &mut kinetic[..len]);
             potential_en_derivative_into(
@@ -173,36 +235,20 @@ pub(super) fn compute(
         }
         drop(stage);
 
-        for c_at in 0..k {
+        for c_at in 0..width {
             let x = x0 + c_at;
             // 2. U^x, h^x and B^x on the host.
             let stage = scope!("rotation");
-            orbital_response(
-                (n, n_occ, f),
-                x,
-                response.u(),
-                s_stack,
-                response.frozen_active(),
-                u,
-            );
-            transform(n, c, &kinetic[c_at * n * n..][..n * n], product, h_x);
+            u_of(x, u);
+            transform(n, c, &kinetic[c_at * n2..][..n2], product, h_x);
             rotate(n, u, h, h_x);
-            let [oo, vo, vv] = first;
-            for r in 0..q {
-                // B^[x]_Q,pq at Q + n_aux (q + n p), then the rotation of
-                // B_Q.
-                let b = &fixed[c_at * blk..][..blk];
-                for (pq, y) in product.iter_mut().enumerate() {
-                    *y = b[r + q * (pq % n + n * (pq / n))];
-                }
-                unpack(n_occ, n, [store.oo(), store.vo(), store.vv()], r, row);
-                rotate(n, u, row, product);
-                pack(n_occ, n, product, r, [&mut *oo, &mut *vo, &mut *vv]);
-            }
+            let fixed_x = &fixed[c_at * blk..][..blk];
+            first_order((n_occ, n, q), fixed_x, u, blocks, (row, product), first);
             drop(stage);
 
             // 3. ξ^x on every GPU and its solve.
             let stage = scope!("first-order amplitudes");
+            let [oo, vo, vv] = &*first;
             sigma.xi(held, &rings, [oo, vo, vv], h_x, &mut xi_x)?;
             {
                 let gpu = held.gpu(GPU0);
@@ -218,90 +264,89 @@ pub(super) fn compute(
                 &rings,
                 (&mut sigma, &mut solver),
                 (xi, &mut t_x[x * column..][..column]),
-                &options,
+                &Options {
+                    first: x,
+                    ..options
+                },
             )
             .map_err(|e| e.with_context(format!("coordinate {x}, atom {atom}'s axis {axis}")))?;
             *iterations = (*iterations).max(ended.iterations);
             *update = update.max(ended.update);
             drop(stage);
         }
+
+        // 4. r^x of the batch into B^[x]'s slab and host buffer.
+        let stage = scope!("first-order rows");
+        eri.transform_derivative_response(
+            &dims.eri,
+            bases,
+            held,
+            &mut records,
+            atoms.clone(),
+            (c_device, n),
+            (c_device, n),
+            m1,
+            (&mut slab, s),
+            carry(fixed, &mut h_slab, (atoms.start, blk)),
+        )?;
+        drop(stage);
+
+        for c_at in 0..width {
+            let x = x0 + c_at;
+            // 5. β^x on the host; the coordinate's densities at t^x and
+            // X = β^x on every GPU; its row and stacks.
+            let stage = scope!("first-order densities");
+            u_of(x, u);
+            let fixed_x = &fixed[c_at * blk..][..blk];
+            first_order((n_occ, n, q), fixed_x, u, blocks, (row, product), first);
+            let (t2x, t1x) = t_x[x * column..][..column].split_at(cut.l2());
+            let [d_x, g3_x, g3_beta] = found;
+            let [oo, vo, vv] = &*first;
+            store::coordinate(
+                p,
+                (&mut held.all_gpus(), &rings),
+                &mut on_store,
+                densities,
+                (blocks, [oo, vo, vv]),
+                (ccsd.t1(), (t1x, t2x)),
+                (density.x(), relaxed.z()),
+                (d_x, g3_x, g3_beta),
+            )?;
+            drop(stage);
+            rows::coordinate(
+                eri,
+                (&dims.eri, shared.host_pool()),
+                held,
+                (&mut fit, &mut pass),
+                &constants,
+                (n_occ, n, q),
+                (
+                    u,
+                    Coordinate {
+                        d_x,
+                        g3_x,
+                        g3_beta,
+                        stores,
+                        partner: b_partner,
+                        three_center,
+                        w,
+                    },
+                ),
+                (
+                    &mut k_a[x * coords..][..coords],
+                    [&mut y[x * n2..][..n2], &mut k[x * n2..][..n2]],
+                ),
+                [h_x, a, b],
+            )?;
+        }
+    }
+    // The part, Kᵃ + Kᵃᵀ.
+    for x in 0..coords {
+        for x2 in 0..x {
+            let sum = k_a[x * coords + x2] + k_a[x2 * coords + x];
+            (k_a[x * coords + x2], k_a[x2 * coords + x]) = (sum, sum);
+        }
+        k_a[x * coords + x] *= 2.0;
     }
     Ok(())
-}
-
-/// `Cᵀ M C` into `out`, `n × n` row-major, M and C column-major, through
-/// `half`.
-fn transform(n: usize, c: &[f64], m: &[f64], half: &mut [f64], out: &mut [f64]) {
-    // half = M C, column-major.
-    for q in 0..n {
-        for mu in 0..n {
-            half[mu + n * q] = (0..n).map(|nu| m[mu + n * nu] * c[nu + n * q]).sum();
-        }
-    }
-    for p in 0..n {
-        for q in 0..n {
-            out[p * n + q] = (0..n).map(|mu| c[mu + n * p] * half[mu + n * q]).sum();
-        }
-    }
-}
-
-/// `x += Uᵀ m + m U` for m symmetric, `n × n`, U column-major, `x` and
-/// `m` either order.
-fn rotate(n: usize, u: &[f64], m: &[f64], x: &mut [f64]) {
-    for p in 0..n {
-        for q in 0..n {
-            // (m U)_pq + (m U)_qp, m symmetric.
-            let mu = |p: usize, q: usize| (0..n).map(|t| m[p * n + t] * u[t + n * q]).sum::<f64>();
-            x[p * n + q] += mu(p, q) + mu(q, p);
-        }
-    }
-}
-
-/// Row `r` of the MO store's `[oo, vo, vv]` into `out`, the symmetric
-/// `n × n` block over `n_occ` occupied orbitals first.
-fn unpack(n_occ: usize, n: usize, [oo, vo, vv]: [&[f64]; 3], r: usize, out: &mut [f64]) {
-    let v = n - n_occ;
-    let (n_oo, n_vo, n_vv) = (n_occ * (n_occ + 1) / 2, v * n_occ, v * (v + 1) / 2);
-    let (oo, vo, vv) = (
-        &oo[r * n_oo..][..n_oo],
-        &vo[r * n_vo..][..n_vo],
-        &vv[r * n_vv..][..n_vv],
-    );
-    for p in 0..n {
-        for q in 0..=p {
-            let x = match (p < n_occ, q < n_occ) {
-                (true, true) => oo[p * (p + 1) / 2 + q],
-                (false, true) => vo[(p - n_occ) + v * q],
-                _ => {
-                    let (a, b) = (p - n_occ, q - n_occ);
-                    vv[a * (a + 1) / 2 + b]
-                }
-            };
-            (out[p * n + q], out[q * n + p]) = (x, x);
-        }
-    }
-}
-
-/// The symmetric `x`, `n × n`, into row `r` of the store's three layouts.
-fn pack(n_occ: usize, n: usize, x: &[f64], r: usize, [oo, vo, vv]: [&mut HeapBuf<f64>; 3]) {
-    let v = n - n_occ;
-    let (n_oo, n_vo, n_vv) = (n_occ * (n_occ + 1) / 2, v * n_occ, v * (v + 1) / 2);
-    let (oo, vo, vv) = (
-        &mut oo[r * n_oo..][..n_oo],
-        &mut vo[r * n_vo..][..n_vo],
-        &mut vv[r * n_vv..][..n_vv],
-    );
-    for p in 0..n {
-        for q in 0..=p {
-            let y = x[p * n + q];
-            match (p < n_occ, q < n_occ) {
-                (true, true) => oo[p * (p + 1) / 2 + q] = y,
-                (false, true) => vo[(p - n_occ) + v * q] = y,
-                _ => {
-                    let (a, b) = (p - n_occ, q - n_occ);
-                    vv[a * (a + 1) / 2 + b] = y;
-                }
-            }
-        }
-    }
 }
