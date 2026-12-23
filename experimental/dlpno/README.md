@@ -133,6 +133,177 @@ and the energy is canonical DF-MP2 over the same fitting set.
    pairs coupled through `F_ik` and the PNO–PNO overlaps, by Jacobi
    updates with DIIS; the energy (Eq. 14) plus `ΔE_PNO` plus `ΔE_DIP`.
 
+## The gradient
+
+`mp2_gradient/` (milestone 113, `fb-dlpno-mp2-gradient`) is the analytic
+nuclear gradient of the DLPNO-MP2 correlation energy, the pipeline above
+differentiated in reverse. The reference is P. Pinski, F. Neese,
+J. Chem. Phys. 148, 031101 (2018) and 150, 164102 (2019); the papers are
+not in the repository, and what follows is derived from this tree's
+forward code, in its symbols.
+
+**Notation.** `X̄` is the adjoint of X, `dE = ⟨X̄, dX⟩ = Σ_pq X̄_pq dX_pq`,
+symmetric when X is; `sym(A) = (A + Aᵀ)/2`. `T̃` and `D` are `pno`'s
+`contravariant` and `pair_density`: `T̃ = (4T − 2Tᵀ)/(1 + δ_ij)`,
+`D[T] = T̃ᵀ T + T̃ Tᵀ`. `D^x`, with a Cartesian superscript, is a dipole
+matrix.
+
+### What is differentiated
+
+`E = E_iterated + ΔE_PNO`, as a function of the geometry x, the occupied
+orbitals `C_core`, `C_val` and the AO Fock matrix `F_ao`. Everything
+discrete is **frozen at the reference geometry**: every sparse map, the
+pair list, the residual's partner lists (`f_cut`'s choice, so the frozen
+equations run at `f_cut = 0` over those lists), each pair's PNO count and
+each domain's `s_cut` rank. The gradient is the exact derivative of that
+frozen energy. `ΔE_DIP` is left out: it is below `t_cut_pre` per dropped
+pair. The SCF's own gradient is not included either; it is the
+correlation energy's gradient alone.
+
+### The amplitudes
+
+At `R(T) = 0` the Hylleraas functional `E_H` equals `E_iterated` and is
+stationary in T (`mp2/notes/residual.md`, "The Hylleraas functional and
+its gradient"), so the amplitudes need no multiplier and the derivatives
+are `E_H`'s partials at fixed T. Per stored pair, i ≤ j:
+
+- `K̄^ij = 2 T̃^ij`;
+- the virtual Fock block in the pair's PNOs, `f^ij = dᵀ diag(ε) d`:
+  `f̄^ij = D[T^ij]`, the **whole** matrix; the PNO energies' adjoint
+  `ē_a` is its diagonal;
+- `F̄_ii` and `F̄_jj`: `−⟨T̃^ij, T^ij⟩` each (twice into `F̄_ii` for i = j);
+- a partner term `−F_ik S T^kj Sᵀ`, `S = S^{ij,kj}` and `T^kj` oriented:
+  `F̄_ik −= ⟨T̃^ij, S T^kj Sᵀ⟩` and
+  `S̄ = −F_ik (T̃^ij S T^kjᵀ + T̃^ijᵀ S T^kj)`; an ik partner likewise with
+  `F_kj`. `F̄` is symmetrized at the end.
+
+The semicanonical pair energy has the same partials at its own
+amplitudes, in the PAOs and in the PNOs, so
+`ΔE_PNO(ij) = ε_ij[PAO] − ε_ij[PNO]` adds `2 T̃`, `D[T]` and `−⟨T̃, T⟩` of
+the PAO amplitudes and subtracts those of the PNO ones.
+
+### The PNOs
+
+`d = U W`: U the kept eigenvectors of the pair density D, occupations
+`n_a`, and W the recanonicalization. Two rotations respond to `dD`:
+
+- **Kept-dropped**, a real response: `u_a` moves along a dropped `u_x` by
+  `u_xᵀ dD u_a / (n_a − n_x)`.
+- **Kept-kept**, W's: the energy is invariant to it **when the PNOs' K,
+  overlaps and Fock block rotate together**. The forward code holds only
+  the block's diagonal e, so at fixed e the energy is not invariant to a
+  rotation of d: `(dᵀ d̄)_ab − (dᵀ d̄)_ba = 2 (e_b − e_a) f̄_ab`, not zero,
+  because the converged `D[T]` and the semicanonical one that `ΔE_PNO`
+  subtracts differ off the diagonal wherever `F_ij` couples pairs.
+  Carrying the whole `f̄` instead of its diagonal takes that rotation in
+  full, with no `1/(e_a − e_b)`:
+
+      d̄ ← d̄ + 2 diag(ε) d f̄,    ε̄_μ += (d f̄ dᵀ)_μμ,    ē ← 0.
+
+  After it `dᵀ d̄` is symmetric to the residual's tolerance (the check
+  that nothing is missing), and only the kept-dropped rotation is left.
+  Taking `ē` alone, the off-diagonal of `f̄` dropped, is an error at first
+  order, and `dᵀ d̄` is not symmetric before this step.
+
+So `D̄ = sym(Σ_{a kept, x dropped} u_x [u_xᵀ d̄ Wᵀ]_a (n_a − n_x)⁻¹ u_aᵀ)`,
+which is zero when nothing is dropped. (The `f̄` step is not part of that
+response: switching the PNO response off keeps it.) Then through the
+semicanonical amplitudes, `Δ_ab = ε_a + ε_b − F_ii − F_jj`:
+
+    T̄ = 2 (T̃ D̄ + D̄ T̃),   K̄_ab −= T̄_ab / Δ_ab,   w_ab = T̄_ab T_ab / Δ_ab,
+    ε̄_a −= Σ_b (w_ab + w_ba),   F̄_ii, F̄_jj += Σ_ab w_ab each.
+
+### The domain, the local fit and the PAOs
+
+Each in closed form:
+
+- The PNOs in the redundant PAOs, `Q = T_D d`, `T_D` the domain's
+  transform; `S^{ij,kl} = Q^ijᵀ S̃ Q^kl` gives `Q̄^ij += S̃ Q^kl S̄ᵀ`,
+  `Q̄^kl += S̃ Q^ij S̄`, `S̃̄ += Q^ij S̄ Q^klᵀ`; then `d̄ += T_Dᵀ Q̄`,
+  `T̄_D += Q̄ dᵀ`.
+- The domain's quasi-canonical PAOs at a fixed rank, `S̃_D = V s Vᵀ`: the
+  kept-dropped rotation carries `1/(s_a − s_x)`, the normalization
+  `s_a^{-1/2}`, the Fock rediagonalization `1/(ε_a − ε_b)`. The code's
+  Löwdin step is the identity in exact arithmetic and has no derivative.
+- The local fit `K = B^i V⁻¹ B^jᵀ`, with `X_i = V⁻¹ B^iᵀ` (aux × PAO):
+  `B̄^i = K̄ X_jᵀ`, `B̄^j = K̄ᵀ X_iᵀ`, `V̄ = −sym(X_i K̄ X_jᵀ)`.
+- The transformation is linear in `C_loc`, in `P̃` and in `(μν|K)`; its
+  adjoint gives both coefficients' and the three-index density `Γ_{μν,K}`.
+- The projector: `P̃ = (1 − C_occ C_occᵀ S) N`, N the columns'
+  normalization `(pᵀ S p)^{-1/2}`, `S̃ = P̃ᵀ S P̃`, `F̃ = P̃ᵀ F_ao P̃`, with
+  C not assumed orthonormal. `C_occ` holds the core too.
+
+### The localization
+
+Foster–Boys stationarity `Q_ij = 0` is a constraint on the rotation U in
+`C_loc = C_val U`. With `mp2/notes/localize.md`'s angle (`i → i + θ_ij j`,
+`j → j − θ_ij i`, i < j) the functional's first derivative is
+`g_ij = 4 Q_ij`, `Q_ij = Σ_x D^x_ij (D^x_ii − D^x_jj)`, and H, its second
+derivative, is symmetric and negative definite at a maximum (its diagonal
+is `−16 P_ij`). First the Fock matrix folds in,
+`C̄_loc += 2 F_ao C_loc F̄` and `F̄_ao += C_loc F̄ C_locᵀ`. Then, with
+`Λ = C_locᵀ C̄_loc`, one linear solve
+
+    H z = −(Λ_ji − Λ_ij)
+
+and the energy's change is `Σ_{i<j} z_ij dg_ij` at fixed U: with
+`D̄^x_ij = 4 z_ij (D^x_ii − D^x_jj)`, `D̄^x_ii += 4 z_ij D^x_ij`,
+`D̄^x_jj −= 4 z_ij D^x_ij`, symmetrized, the AO dipoles' adjoint is
+`C_loc D̄^x C_locᵀ`, `C̄_loc += 2 M^x C_loc D̄^x` (`M^x` the AO dipoles) and
+`C̄_val = C̄_loc Uᵀ`. The origin is frozen: it moves the functional by a
+constant over a fixed span.
+
+### The SCF
+
+What the reverse pass leaves is `C̄_core`, `C̄_val`, `F̄_ao` and the
+integrals' adjoints. The orbitals obey `Cᵀ S C = 1`, Brillouin's condition
+`F_ai = 0`, and `F_ci = 0` between the core c and the valence i, which the
+frozen core leaves non-redundant; a rotation inside the core or inside the
+valence changes nothing. With `G[X] = J[X] − ½ K[X]`, fitted,
+`F_ao = h + G[D]`, `D = 2 C_occ C_occᵀ` the SCF's density, and
+`A = Cᵀ [C̄_core, C̄_val]`:
+
+1. core-valence, closed form: `z_ci = (A_ci − A_ic) / (ε_c − ε_i)` and
+   `F̄ ← F̄_ao − sym(C_core z C_valᵀ)`;
+2. occupied-virtual, the z-vector equation: with
+   `Y = A + 4 Cᵀ G[F̄] C_occ`,
+
+       (ε_a − ε_i) z_ai + (C_virᵀ G[δD(z)] C_occ)_ai = Y_ai,
+       δD(z) = 2 (C_vir z C_occᵀ + h.c.),
+
+   the coupled-perturbed operator of `experimental/host_scf`'s `cphf`
+   (its `solve` takes an AO perturbation `h¹` and solves
+   `H z = −C_virᵀ h¹ C_occ`, so `h¹ = −S (C_vir Y C_occᵀ + h.c.) S`), and
+   `F̄ ← F̄ − ¼ δD(z)`;
+3. the energy-weighted density, `Y` re-evaluated at this final `F̄`:
+   `W̄_pq = −½ Y_pq` in the core-core and valence-valence blocks,
+   `W̄_ci = ε_i z_ci − Y_ic`, `W̄_ai = ε_i z_ai`, contracted with
+   `Cᵀ S^x C`.
+
+### The final contraction
+
+    dE/dx = ⟨S̄, S^x⟩ + Σ_k ⟨M̄^k, (M^k)^x⟩ + Σ Γ_{μν,K} (μν|K)^x + ⟨V̄, V^x⟩
+          + ⟨F̄, F^(x)⟩ + ⟨C W̄ Cᵀ, S^x⟩
+
+`S̄` is the projector's, the dipoles' term is the Boys condition's (at the
+frozen origin), `V = (K|L)`, and `F^(x)` is the Fock matrix's derivative
+at fixed D, itself through `T^x`, `V_ne^x`, `(μν|K)^x` and `(K|L)^x`.
+A packed adjoint contracted over pairs stored once (`Γ` in
+`three_center_gradient::contract_gamma`, the metric's lower triangle)
+holds the sum of both orders off the diagonal.
+
+### The hazards
+
+- **A near-degenerate cut.** A kept and a dropped occupation close
+  together make `1/(n_a − n_x)` large (and a domain's overlap eigenvalues
+  across its rank, `1/(s_a − s_x)`). The derivative is then of a frozen
+  energy that really is that steep; a gap at rounding is an error, not a
+  number.
+- **Smooth only between map changes.** The frozen energy is smooth, but
+  the DLPNO surface steps when a map, a pair, a count or a rank changes:
+  a finite difference is taken of the frozen energy, not of
+  `dlpno_mp2`'s.
+
 ## PNO → TNO → QNO
 
 The hierarchy each higher method extends. Each excitation level gets its

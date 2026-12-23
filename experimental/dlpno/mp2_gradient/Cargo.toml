@@ -1,0 +1,57 @@
+[package]
+name = "fb-dlpno-mp2-gradient"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Analytic nuclear gradient of the closed-shell DLPNO-MP2 correlation energy on the host, checked against finite differences: the DLPNO gradient milestone's crate"
+
+[lib]
+name = "fb_dlpno_mp2_gradient"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#5749) so that no later
+# module touches this file or Cargo.lock. A binary under src/bin/ is found
+# by cargo and needs no entry.
+[dependencies]
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The forward pass this crate reverses: every stage of the energy, its
+# thresholds, its molecules and goldens, and the dense linear algebra
+# (`fb_dlpno_mp2::linalg`) every module here uses.
+fb-dlpno-mp2 = { path = "../mp2" }
+# The fitted J and K (`jk::Fit`), the three-centre derivative of a packed
+# density (`three_center_gradient::contract_gamma`) and the
+# coupled-perturbed solver (`cphf`) of the orbital response.
+fb-host-scf = { path = "../../host_scf" }
+# The tree's device-free crates: the molecule and its shells, the errors,
+# value checks and packed indices, the host S, T, V, dipoles and metric with
+# their nuclear derivatives, and the .npy reader of the displaced goldens.
+# None links wwr or a kernel library.
+fb-basis = { path = "../../../basis" }
+fb-core = { path = "../../../core/host" }
+fb-integrals-host = { path = "../../../integrals/host" }
+fb-io = { path = "../../../io" }
+# A decomposition or a solve `fb_dlpno_mp2::linalg` does not wrap; no
+# default features, as ../mp2 takes it.
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# Every module's parallel loops (pairs, aux shells), on the caller's pool.
+rayon = "1.12"
+# harness: the gradient goldens and their headers, each float read back to
+# the bit Python wrote.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs and directions, in the tests and the library.
+rand = { version = "0.10", default-features = false }
+rand_xorshift = "0.5"
+
+[dev-dependencies]
+# A property test's runner, as in ../mp2.
+proptest = "1"
+
+# The end-to-end cases run the host integrals, the residual iterations and
+# finite differences of both.
+[profile.test]
+opt-level = 3
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../../vendor/contracts" }
