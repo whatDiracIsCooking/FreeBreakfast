@@ -300,3 +300,48 @@ seeded densities and the vacuum RHF's; every molecule, method and solvent,
 | water | −9.092 / −5.330 | −9.040 / −4.484 | −9.000 / −4.470 |
 | formaldehyde | −6.722 / −3.941 | −6.693 / −3.452 | −6.643 / −3.433 |
 | h2s | −4.376 / −2.566 | −4.348 / −2.120 | −4.321 / −2.110 |
+
+### `scf`
+
+`solvated_rhf(molecule, &basis, &aux, core, &pcm, &rhf::Options) ->
+Result<Solvated>`: `Pcm::term` as host_scf's hook. `Solvated` is the `Scf`
+(its energy and Fock matrix include the solvent's), `G` and the charges.
+
+`tests/scf.rs`, against `reference/scf.py` (68 s, PySCF's `RHF` with
+`density_fit` and `PCM`, converged as host_scf's goldens), 1.7 s in debug:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the total energy, every molecule, method and solvent | 1e-8 Eh | 2.6e-12 |
+| `G` | 1e-8 Eh | 3.4e-11 |
+| the dipole moment | 1e-6 a.u. | 1.6e-9 |
+
+ΔE is the total energy's change from the vacuum SCF, in millihartree, `μ`
+the dipole's length in atomic units, and "builds" the Fock builds:
+
+| Molecule | Case | E, hartree | ΔE | G | μ | builds |
+|----------|------|-----------|----|---|---|--------|
+| water | vacuum | −76.026778 | | | 0.8091 | 14 |
+| | C-PCM, water | −76.036795 | −10.017 | −11.034 | 0.9081 | 14 |
+| | C-PCM, toluene | −76.032414 | −5.636 | −5.959 | 0.8650 | 14 |
+| | IEF-PCM, water | −76.036733 | −9.955 | −10.959 | 0.9075 | 14 |
+| | IEF-PCM, toluene | −76.031477 | −4.699 | −4.924 | 0.8558 | 14 |
+| | SS(V)PE, water | −76.036681 | −9.903 | −10.893 | 0.9067 | 14 |
+| | SS(V)PE, toluene | −76.031461 | −4.683 | −4.906 | 0.8555 | 14 |
+| formaldehyde | vacuum | −113.876224 | | | 1.0555 | 15 |
+| | C-PCM, water | −113.884422 | −8.198 | −9.986 | 1.3066 | 15 |
+| | C-PCM, toluene | −113.880631 | −4.407 | −4.927 | 1.1912 | 15 |
+| | IEF-PCM, water | −113.884380 | −8.155 | −9.925 | 1.3053 | 15 |
+| | IEF-PCM, toluene | −113.880028 | −3.804 | −4.191 | 1.1726 | 15 |
+| | SS(V)PE, water | −113.884303 | −8.079 | −9.813 | 1.3028 | 16 |
+| | SS(V)PE, toluene | −113.880006 | −3.781 | −4.164 | 1.1719 | 16 |
+| h2s | vacuum | −398.694504 | | | 0.5114 | 13 |
+| | C-PCM, water | −398.699511 | −5.007 | −5.776 | 0.6610 | 13 |
+| | C-PCM, toluene | −398.697269 | −2.765 | −2.987 | 0.5913 | 13 |
+| | IEF-PCM, water | −398.699476 | −4.972 | −5.731 | 0.6600 | 13 |
+| | IEF-PCM, toluene | −398.696764 | −2.260 | −2.413 | 0.5781 | 13 |
+| | SS(V)PE, water | −398.699436 | −4.932 | −5.674 | 0.6582 | 13 |
+| | SS(V)PE, toluene | −398.696752 | −2.248 | −2.400 | 0.5776 | 13 |
+
+`G` is larger than ΔE: the solute pays about a tenth of it back in its own
+polarization.
