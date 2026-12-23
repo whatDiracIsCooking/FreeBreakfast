@@ -13,6 +13,7 @@ mod exy_spans;
 mod nevpt2_divisions;
 mod nevpt2_dynamic_weights;
 mod nevpt2_eigenvector_response;
+mod nevpt2_gate_scratch;
 mod nevpt2_hessian_references;
 mod nevpt2_hessian_share;
 mod nevpt2_hessian_tangents;

@@ -43,7 +43,8 @@
 //! host end, B_cv, B_vc and B_cc never on gpu0, the rows forms') in
 //! `mem_budget` and carved once a body ([`Spans::carve`]). It holds the
 //! builders' arrays and their bars, y, A, z^c, 𝒲, the packed A, one
-//! scratch the walk, the orbital source and Φ's adjoint reuse in turn, Φ's
+//! scratch the walk, the orbital source, Φ's adjoint and the gate's Fock
+//! builds reuse in turn, Φ's
 //! own sigma tables (H̃ holds the caller's two), the block solve's tenants
 //! at one column, and a host end. H̃ and its tenants are the caller's, built
 //! at the root's RDMs as `casscf_response` builds them.
@@ -333,8 +334,8 @@ pub struct Spans {
     /// The second seed's h̄ until its rest, [`Spans::streamed`]' at two.
     h_held: Option<Span<f64>>,
     scratch: Span<f64>,
-    /// What `scratch` is the most of, [`Spans::parts`]' last four.
-    users: [usize; 4],
+    /// What `scratch` is the most of, [`Spans::parts`]' last five.
+    users: [usize; 5],
     sigma: SigmaSpans,
     block: BlockSpans,
     host: Span<f64>,
@@ -350,13 +351,13 @@ pub struct Spans {
 
 /// The gate's tenants (the module's "The symmetry gate"): on gpu0 Z and z,
 /// the shifted root, κ and the moved C, the root's RDMs, the Lagrangian's
-/// and one more pair, `rdm12`'s scratch, and a Fock build's; pinned the
+/// and one more pair, `rdm12`'s scratch, and a Fock build's matrices and
+/// active-space scratch, its integrals and [`fock::build`]'s scratch in
+/// the front of the Lagrangian's one scratch ([`fock_at_len`]); pinned the
 /// active space's slab, a host end, and F, F′, one point's F and A on the
 /// host.
 struct GateSpans {
     device: [Span<f64>; 12],
-    fock_scratch: Span<f64>,
-    integrals: [Span<f64>; 4],
     matrices: [Span<f64>; 4],
     active: ActiveSpaceScratch<Span<f64>>,
     slab: Span<f64>,
@@ -371,13 +372,13 @@ struct Gate<'a> {
     host: PinnedScratch<'a, f64>,
 }
 
-/// The tenants of one generalized Fock at given orbitals and RDMs: the
-/// active-space integrals, [`fock::build`]'s matrices and scratch, the
-/// active space's scratch and slab, and the gate's host end.
+/// The tenants of one generalized Fock at given orbitals and RDMs:
+/// [`fock::build`]'s matrices, the active space's scratch and slab, and the
+/// gate's host end; the active-space integrals and [`fock::build`]'s
+/// scratch are the front of the Lagrangian's one scratch, lent to each
+/// [`FockAt::run`].
 struct FockAt<'a> {
-    integrals: [DeviceScratch<'a, f64>; 4],
     matrices: [DeviceScratch<'a, f64>; 4],
-    scratch: DeviceScratch<'a, f64>,
     active: ActiveSpaceScratch<DeviceScratch<'a, f64>>,
     slab: PinnedScratch<'a, f64>,
     end: Option<PinnedScratch<'a, f64>>,
@@ -453,14 +454,16 @@ impl Spans {
     /// (`n_mo²` each), 𝒲 (`n_act²`), the packed pairs, one scratch the most
     /// of [`Functional::adjoint_scratch`]'s, unfolded as the Hessian's builders over it
     /// declare no parity, beside the walk's,
-    /// [`Functional::source_scratch`]'s and [`zc::adjoint_batched_scratch`]'s, Φ's
+    /// [`Functional::source_scratch`]'s, [`zc::adjoint_batched_scratch`]'s and,
+    /// where the gate's tenants are laid, its Fock builds' (the active-space
+    /// integrals at the moved C and [`fock::build`]'s scratch), Φ's
     /// sigma tables, and [`BlockSpans::new`]'s at one root and one column.
     /// Pinned: a host end the most of theirs and of A's and y's reads, and
     /// a host work the more of Φ's and the right-hand sides'. Then the
     /// gate's: on gpu0 Z, z and the shifted root, κ (`n_mo²`), the moved C
     /// (`n_ao n_mo`), three pairs of RDMs (`n_act²` and `n_act⁴`),
-    /// `rdm12`'s scratch, the active-space integrals, [`fock::build`]'s
-    /// matrices and scratch, and `EriManager::active_space_scratch`'s;
+    /// `rdm12`'s scratch, [`fock::build`]'s matrices and
+    /// `EriManager::active_space_scratch`'s;
     /// pinned the active space's slab (`n_aux n_act n_mo`), a host end and
     /// four `n_mo²` host arrays.
     ///
@@ -611,7 +614,8 @@ impl Spans {
         // adjoint's share (the builders run inside it); its host end is
         // the source's batch's size, in `sp`.
         let ad = ad.max(f.b_rows());
-        let scratch = ad.max(walk.0).max(sd).max(zd);
+        let gd = usize::from(gate || qd) * fock_at_len(f, n_ao);
+        let scratch = ad.max(walk.0).max(sd).max(zd).max(gd);
         let host = [ap, walk.1, sp, zp, m * m, roots * dim, count, roots * roots]
             .into_iter()
             .max()
@@ -631,7 +635,7 @@ impl Spans {
             packed: device.span(count),
             h_held: (seeds > 1).then(|| device.span(m * m)),
             scratch: device.span(scratch),
-            users: [ad, walk.0, sd, zd],
+            users: [ad, walk.0, sd, zd, gd],
             sigma,
             block: BlockSpans::new(device, pinned, (count, roots, dim), 1),
             host: pinned.span(host),
@@ -665,14 +669,15 @@ impl Spans {
     /// a breakdown of the caller's scratch: the builders' arrays and their
     /// bars (dm3's, f3ca's and f3ac's, `n_act⁶` each, among them), the
     /// streamed walk's stage slots ([`Self::streamed`]'s, else 0), then the
-    /// four users of the one scratch, which is the most of them: the
+    /// five users of the one scratch, which is the most of them: the
     /// adjoint's ([`Functional::adjoint_scratch`]'s, with QD
     /// [`qd_adjoint::adjoint_scratch`]'s; streamed, their
-    /// `streamed_scratch` twins'), the class walk's, the orbital source's
-    /// and z^c's ([`zc::adjoint_batched_scratch`]'s).
+    /// `streamed_scratch` twins'), the class walk's, the orbital source's,
+    /// z^c's ([`zc::adjoint_batched_scratch`]'s) and the gate's Fock
+    /// builds' (0 where its tenants are not laid).
     #[must_use]
-    pub fn parts(&self) -> [(&'static str, usize); 7] {
-        let [adjoint, walk, source, zc] = self.users;
+    pub fn parts(&self) -> [(&'static str, usize); 8] {
+        let [adjoint, walk, source, zc, gate] = self.users;
         [
             ("the builders' arrays", self.arrays.len()),
             ("their bars", self.bars.len()),
@@ -684,6 +689,7 @@ impl Spans {
             ("the walk's", walk),
             ("the source's", source),
             ("z^c's", zc),
+            ("the gate's", gate),
         ]
     }
 
@@ -847,6 +853,7 @@ impl<'a> Tenants<'a> {
             &over,
             Source::Host(a),
             (z_o, z_c),
+            &mut self.scratch,
         )?;
         refuse(&worst)
     }
@@ -2034,6 +2041,7 @@ impl<'a> Tenants<'a> {
                 theta: &[],
             },
             b_o,
+            &mut self.scratch,
         )?;
         let gpu = held.gpu(GPU0);
         Pairs::new(m, nc, f.counts.act)?.pack(gpu, &self.a, &mut self.packed)?;
@@ -2116,6 +2124,7 @@ impl<'a> Tenants<'a> {
                 },
                 Source::Device(part(&self.a, 0, mm)),
                 (&*z_o, &*z_c),
+                &mut self.scratch,
             )?,
             _ => [0.0; 6],
         };
@@ -2686,6 +2695,7 @@ impl<'a> Tenants<'a> {
                 &over,
                 Source::Device(part(&self.a, 0, mm)),
                 (z_o, z_c),
+                &mut self.scratch,
             )?,
             _ => [0.0; 6],
         };
@@ -2739,8 +2749,6 @@ impl GateSpans {
         ];
         GateSpans {
             device: lens.map(|len| device.span(len)),
-            fock_scratch: device.span(fock::scratch_len(n, m, a)),
-            integrals: [aa, a4, m * m * aa, m * m * aa].map(|len| device.span(len)),
             matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
             active: EriManager::active_space_scratch(device, dims, (m, a)),
             slab: pinned.span(q * a * m),
@@ -2754,9 +2762,7 @@ impl GateSpans {
         Gate {
             device: self.device.map(dev),
             fock: FockAt {
-                integrals: self.integrals.map(dev),
                 matrices: self.matrices.map(dev),
-                scratch: dev(self.fock_scratch),
                 active: self.active.carve(scratch),
                 slab: scratch.pinned(GPU0, self.slab),
                 end: Some(scratch.pinned(GPU0, self.end)),
@@ -2766,14 +2772,25 @@ impl GateSpans {
     }
 }
 
+/// The doubles of the Lagrangian's one scratch each [`FockAt::run`]
+/// takes at `f`'s shape over `n_ao` AO functions: the active-space
+/// integrals at the moved C (`n_act²`, `n_act⁴` and two `n_mo² n_act²`)
+/// and [`fock::build`]'s scratch.
+fn fock_at_len(f: &Functional, n_ao: usize) -> usize {
+    let (m, a) = (f.n_mo(), f.counts.act);
+    a * a + a.pow(4) + 2 * m * m * a * a + fock::scratch_len(n_ao, m, a)
+}
+
 impl FockAt<'_> {
     /// The generalized Fock at the orbitals `c` and the RDMs `rdms`, into
     /// `into` (`n_mo²`, column-major), and with `gradient_into` its orbital
     /// gradient over the packed pairs: the active space at `c` and
-    /// [`fock::build`] over it.
+    /// [`fock::build`] over it, its integrals and the build's scratch in
+    /// the front of `room`, the Lagrangian's one scratch, idle while the
+    /// gate runs ([`fock_at_len`]).
     #[allow(
         clippy::too_many_arguments,
-        reason = "the manager's call, the orbitals, the RDMs and the output"
+        reason = "the manager's call, the orbitals, the RDMs, the output and the room"
     )]
     fn run(
         &mut self,
@@ -2784,21 +2801,25 @@ impl FockAt<'_> {
         (nc, act): (usize, usize),
         (gamma, gamma2): (Part<'_, f64>, Part<'_, f64>),
         (into, gradient_into): (&mut [f64], Option<&mut [f64]>),
+        room: &mut impl DeviceSliceMut<f64>,
     ) -> Result<()> {
         let FockAt {
-            integrals,
             matrices,
-            scratch,
             active,
             slab,
             end,
         } = self;
-        let [h_eff, eri, ppaa, papa] = integrals;
+        let (aa, a4, ma) = (act * act, act.pow(4), m * m * act * act);
+        let (h_eff, mut rest) = split_at_mut(room, aa);
+        let (eri, mut rest) = split_at_mut(&mut rest, a4);
+        let (ppaa, mut rest) = split_at_mut(&mut rest, ma);
+        let (papa, mut rest) = split_at_mut(&mut rest, ma);
+        let scratch = &mut part_mut(&mut rest, 0, fock::scratch_len(dims.n_ao, m, act));
         let mut out = ActiveSpaceInto {
-            h_eff: part_mut(h_eff, 0, act * act),
-            eri: part_mut(eri, 0, act.pow(4)),
-            ppaa: part_mut(ppaa, 0, m * m * act * act),
-            papa: part_mut(papa, 0, m * m * act * act),
+            h_eff,
+            eri,
+            ppaa,
+            papa,
         };
         let e_core = manager.active_space(
             dims,
@@ -2970,10 +2991,11 @@ impl Gate<'_> {
     /// `over` its roots over `strings`, A from `a` and the multipliers Z
     /// (`z_o`) and z (`z_c`, every root's), unrefused: F at the mix's and
     /// ζ's RDMs plus z's transition RDMs at the weights, Θ folded into z,
-    /// its core ω times; F′ at the weighted RDMs.
+    /// its core ω times; F′ at the weighted RDMs. Each Fock in `room`
+    /// ([`FockAt::run`]'s).
     #[allow(
         clippy::too_many_arguments,
-        reason = "the manager's call, the point, the Lagrangian, A and the multipliers"
+        reason = "the manager's call, the point, the Lagrangian, A, the multipliers and the room"
     )]
     #[allow(clippy::too_many_lines, reason = "the gate, term by term")]
     fn residues(
@@ -2987,6 +3009,7 @@ impl Gate<'_> {
         over: &Over<'_>,
         a: Source<'_>,
         (z_o, z_c): (&[f64], &[f64]),
+        room: &mut impl DeviceSliceMut<f64>,
     ) -> Result<[f64; 6]> {
         let (n, m, nc, act) = (dims.n_ao, f.n_mo(), f.frozen + f.counts.core, f.counts.act);
         let (mm, aa, a4, count) = (m * m, act * act, act.pow(4), z_o.len());
@@ -3092,6 +3115,7 @@ impl Gate<'_> {
             (nc, act),
             (part(gamma_l, 0, aa), part(gamma2_l, 0, a4)),
             (f_l, None),
+            room,
         )?;
         // The core ω times: F is affine in the RDMs, F(0) the core's.
         if over.omega != 1.0 {
@@ -3106,6 +3130,7 @@ impl Gate<'_> {
                 (nc, act),
                 (part(tmp, 0, aa), part(tmp2, 0, a4)),
                 (f_k, None),
+                room,
             )?;
             for (l, z) in f_l.iter_mut().zip(&*f_k) {
                 *l += (over.omega - 1.0) * z;
@@ -3143,6 +3168,7 @@ impl Gate<'_> {
                     (nc, act),
                     (part(gamma, 0, aa), part(gamma2, 0, a4)),
                     (f_k, None),
+                    room,
                 )?;
                 for (p, v) in f_prime.iter_mut().zip(&*f_k) {
                     *p += weight * v / (12.0 * step);
@@ -3158,6 +3184,7 @@ impl Gate<'_> {
                 (nc, act),
                 (part(gamma, 0, aa), part(gamma2, 0, a4)),
                 (f_k, None),
+                room,
             )?;
         }
 
@@ -3197,10 +3224,10 @@ impl Gate<'_> {
     /// b_o's Fock part, g^ρ + Σ ζ_sr g^(sr), into `into` over the packed
     /// pairs (the module's "The QD Lagrangian in the W form", step 5): one
     /// [`FockAt::run`] at γ_ρ + Σ ζ_sr γ^(sr) and Γ alike, less (1 − ω)
-    /// times one at zero RDMs.
+    /// times one at zero RDMs, each in `room` ([`FockAt::run`]'s).
     #[allow(
         clippy::too_many_arguments,
-        reason = "the manager's call, the point, the Lagrangian and the output"
+        reason = "the manager's call, the point, the Lagrangian, the output and the room"
     )]
     fn rho_gradient(
         &mut self,
@@ -3212,6 +3239,7 @@ impl Gate<'_> {
         strings: (&DeviceStringSet, &DeviceStringSet),
         over: &Over<'_>,
         into: &mut [f64],
+        room: &mut impl DeviceSliceMut<f64>,
     ) -> Result<()> {
         let (m, nc, act) = (f.n_mo(), f.frozen + f.counts.core, f.counts.act);
         let (mm, aa, a4) = (m * m, act * act, act.pow(4));
@@ -3248,6 +3276,7 @@ impl Gate<'_> {
             (nc, act),
             (part(gamma_l, 0, aa), part(gamma2_l, 0, a4)),
             (f_host, Some(into)),
+            room,
         )?;
         if over.omega != 1.0 {
             let stream = held.gpu(GPU0).stream();
@@ -3261,6 +3290,7 @@ impl Gate<'_> {
                 (nc, act),
                 (part(tmp, 0, aa), part(tmp2, 0, a4)),
                 (f_host, Some(g0)),
+                room,
             )?;
             for (g, z) in into.iter_mut().zip(&*g0) {
                 *g -= (1.0 - over.omega) * z;
