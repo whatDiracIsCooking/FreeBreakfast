@@ -69,10 +69,10 @@ own file, its test and its `notes/<module>.md`.
 | `thresholds` | paper I's thresholds, its defaults and `zero()` | `tests/goldens.rs` reads none; every later test uses it (#5522) |
 | `sparse_map` | the sparse map and its operations: inversion, union, intersection, chaining, groups | `tests/sparse_map.rs`, property tests against dense boolean matrices (#5523) |
 | `eri3` | `(μν\|K)` on the host, one aux shell over AO shell lists | `tests/eri3.rs`, against PySCF's `int3c2e` (#5524) |
-| `localize` | Foster–Boys localization of the valence orbitals | `tests/localize.rs`: orthogonality, span, stationarity (#5525) |
-| `pao` | PAOs, and their quasi-canonical non-redundant form in a domain | `tests/pao.rs`: the full domain's energies are the virtuals' (#5526) |
+| `localize` | Foster–Boys localization of the valence orbitals, from a given start or an AO Fock too | `tests/localize.rs`: orthogonality, span, stationarity (#5525); the canonical run to the bit (#5750) |
+| `pao` | PAOs, and their quasi-canonical non-redundant form in a domain | `tests/pao.rs`: the full domain's energies are the virtuals' (#5526); a domain at a given rank is the cutoff's to the bit (#5750) |
 | `doi` | AO values on a grid, the differential overlap integrals | `tests/doi.rs`, against PySCF's `eval_gto` and a numpy DOI (#5527) |
-| `pno` | a pair's semicanonical amplitudes, PNOs and truncation correction | `tests/pno.rs`, seeded identities (#5528) |
+| `pno` | a pair's semicanonical amplitudes, PNOs and truncation correction | `tests/pno.rs`, seeded identities (#5528); PNOs at a given count are the cutoff's to the bit (#5750) |
 | `residual` | the PNO residual, the energy, the Jacobi–DIIS solver | `tests/residual.rs`: the Hylleraas stencil, a dense solve (#5529) |
 | `domains` | every sparse map of the method | `tests/domains.rs`, against brute force on dense matrices (#5530) |
 | `transform` | the sparse transformation to `(i μ̃\|K)` | `tests/transform.rs`, against the dense transformation (#5531) |

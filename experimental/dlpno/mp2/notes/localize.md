@@ -20,8 +20,17 @@ this is what the module decided.
   by default; `Start::Random(seed)` is the Löwdin orthonormalization
   `A (AᵀA)^{-1/2}` of an `n × n` matrix of uniform draws in `[-1, 1)` from
   an `XorShiftRng`: orthogonal and seeded (not Haar-distributed, which the
-  test does not need). Not converging within `max_sweeps` is an
-  `Error::numerical`.
+  test does not need); `Start::Given(&u)` is the caller's own orthogonal
+  matrix (a `debug_requires`, to 1e-10). Not converging within `max_sweeps`
+  is an `Error::numerical`.
+- `localize_from_fock(dipoles, nao, c_occ, f_ao, origin, &Options)` (#5750):
+  the same sweeps, and `fock` as `C_locᵀ F_ao C_loc`, symmetrized, so the
+  orbitals need not be canonical. Nor need they be orthonormal: the
+  functional is maximized over `C_loc = C_occ U`, U orthogonal, whatever
+  `C_occ` is, which lets a finite difference move every argument alone.
+  With `F_ao = S C ε Cᵀ S` it gives `localize`'s U, LMOs and centroids to
+  the bit and its `F_ij` to 6.4e-15, 1.7e-14 and 1.0e-14 of the largest
+  element on `h2o`, `h2o_dimer` and `butane` (bar 1e-12).
 
 The functional depends on the origin only by a constant over a fixed span
 (`Σ_i R_i` is the trace of the dipole in the occupied space), so the origin
@@ -58,7 +67,7 @@ whose angles are all below τ
 The factor is the squared centroid separation: at most 2.4, 39.7 and 88.4 bohr²
 on water, the dimer and butane (PySCF's LMOs, the same maximum), so τ =
 1e-10 gives under 1e-8, the issue's bar.
-The sweeps converge quadratically at the end, so the run lands far below:
+The run lands below it:
 
 | Molecule | n | Sweeps | Boys `Σ\|R_i − O\|²`, bohr² | max `\|Q_ij\|` | `\|UᵀU − 1\|` | `\|C_locᵀSC_loc − 1\|` | projector | Fock |
 |---|---|---|---|---|---|---|---|---|
@@ -68,6 +77,27 @@ The sweeps converge quadratically at the end, so the run lands far below:
 
 (`cargo test --test localize -- --nocapture`; "Fock" is `max |F −
 C_locᵀ S C ε Cᵀ S C_loc|`, the canonical Fock in the LMOs.)
+
+## A tighter tolerance (#5750)
+
+`Options::tolerance` goes to 1e-12 and below: the angle is a ratio of two
+quantities of the pair's own dipoles, so its rounding floor is that of
+`Q / 4P`, and 1e-15 still converges on all three. At 1e-12, from three
+starts: the canonical orbitals; the LMOs turned by 1e-3 rad in every
+plane; and the LMOs' own U over a C whose every element has moved by up to
+1e-4, so not orthonormal.
+
+| Molecule | Sweeps | max `\|Q_ij\|` | turned start: max `\|ΔC_loc\|` | moved C: max `\|ΔC_loc\|` |
+|---|---|---|---|---|
+| `h2o` | 20 / 18 / 16 | 1.5e-13 / 1.0e-13 / 2.7e-13 | 4.9e-14 | 2.6e-4 |
+| `h2o_dimer` | 24 / 17 / 18 | 1.1e-13 / 1.1e-13 / 7.3e-14 | 3.8e-13 | 6.3e-4 |
+| `butane` | 13 / 9 / 9 | 1.6e-14 / 1.8e-13 / 2.1e-14 | 2.8e-14 | 3.3e-4 |
+
+Convergence is linear, not quadratic: a start 1e-3 from the maximum still
+takes 16 to 18 sweeps on the waters. A start beside a maximum turns by
+small angles only, so it comes back to the same LMOs in the same order and
+with the same signs, which is what a frozen map needs of a displaced
+geometry.
 
 ## Two starts on butane
 

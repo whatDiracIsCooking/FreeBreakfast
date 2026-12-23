@@ -8,9 +8,11 @@
 //! margin. `ΔE_PNO` at zero cutoff is zero because the pair energy is
 //! invariant to a rotation of the PAOs that keeps the Fock diagonal,
 //! which recanonicalization restores.
+//!
+//! PNOs at a given count (#5750) are the cutoff's own, to the bit: one body.
 
 use fb_dlpno_mp2::linalg::matmul;
-use fb_dlpno_mp2::pno::{Pnos, amplitudes, pair, pair_density, pair_energy};
+use fb_dlpno_mp2::pno::{Pair, Pnos, amplitudes, pair, pair_at_count, pair_density, pair_energy};
 use fb_dlpno_mp2::thresholds::Thresholds;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -278,6 +280,56 @@ fn a_one_by_one_pair_energy_is_the_closed_form() {
                 (energy - closed).abs() <= 4.0 * f64::EPSILON * closed.abs(),
                 "case {case}, diagonal {diagonal}: {energy:e} against {closed:e}"
             );
+        }
+    }
+}
+
+/// Every array and number of the two, to the bit.
+fn assert_same_pnos(a: &Pnos, b: &Pnos, what: &str) {
+    assert_eq!(a.n, b.n, "{what}: n");
+    assert_eq!(bits(&a.transform), bits(&b.transform), "{what}: d");
+    assert_eq!(bits(&a.energies), bits(&b.energies), "{what}: energies");
+    assert_eq!(bits(&a.occupations), bits(&b.occupations), "{what}: kept");
+    assert_eq!(bits(&a.dropped), bits(&b.dropped), "{what}: dropped");
+}
+
+fn bits(a: &[f64]) -> Vec<u64> {
+    a.iter().map(|x| x.to_bits()).collect()
+}
+
+#[test]
+fn the_cutoffs_count_gives_the_cutoffs_pnos_to_the_bit() {
+    let mut rng = XorShiftRng::seed_from_u64(5750);
+    for case in 0..CASES {
+        let diagonal = case % 4 == 0;
+        let x = input(&mut rng, diagonal);
+        let t = amplitudes(&x.k, &x.paos, x.f_ii, x.f_jj);
+        let density = pair_density(&t, x.n, diagonal);
+        let all = Pnos::new(&density, &x.paos, 0.0).unwrap();
+        let m = rng.random_range(0..x.n - 1);
+        let between = (all.occupations[m] * all.occupations[m + 1]).sqrt();
+        // The last cutoff is above every occupation: no PNO.
+        for cutoff in [0.0, 1e-8, between, 2.0 * all.occupations[0]] {
+            let what = format!("case {case}, cutoff {cutoff:e}");
+            let cut = Pnos::new(&density, &x.paos, cutoff).unwrap();
+            let counted = Pnos::at_count(&density, &x.paos, cut.len()).unwrap();
+            assert_same_pnos(&counted, &cut, &what);
+
+            let run = |p: Pair| {
+                (
+                    p.pnos,
+                    bits(&p.exchange),
+                    bits(&[p.energy_pao, p.correction]),
+                )
+            };
+            let (cut, k_cut, e_cut) =
+                run(pair(&x.k, &x.paos, x.f_ii, x.f_jj, diagonal, cutoff).unwrap());
+            let count = cut.len();
+            let (counted, k_counted, e_counted) =
+                run(pair_at_count(&x.k, &x.paos, x.f_ii, x.f_jj, diagonal, count).unwrap());
+            assert_same_pnos(&counted, &cut, &what);
+            assert_eq!(k_counted, k_cut, "{what}: exchange");
+            assert_eq!(e_counted, e_cut, "{what}: energies");
         }
     }
 }
