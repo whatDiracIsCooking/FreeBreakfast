@@ -16,9 +16,10 @@ step is one run. This directory changes no workspace crate.
 | `../step_tolerances/carried_step.toml` | L-RSB's carried step, the config this directory measures |
 | `step_0.toml` | #4981's run 0 of the two-run step, which `../step_tolerances/tolerances.py` sweeps |
 | `baseline_4981.json` | #4981's rows (`redundancy.md` and `walks.md` at 38de7013b, run 0 and run 1), which the tables print beside today's |
-| `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`). Standard library only |
+| `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`). Standard library only |
 | [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
 | [`walks.md`](walks.md) | The class walks backwards inside, the seven classes' rows (#4951) |
+| [`write.md`](write.md) | The response's write by file, and what the next start reads (#5411) |
 
 ## The path
 
@@ -54,6 +55,7 @@ bash -c '. devtools/lib.sh && with_gpu_card cuda \
   python3 experimental/step_redundancy/ledger.py run [--lrsb .temp/nevpt2/rsb/sim]'
 python3 experimental/step_redundancy/ledger.py table
 python3 experimental/step_redundancy/ledger.py walks
+python3 experimental/step_redundancy/ledger.py write
 ```
 
 `run` runs `converged.toml` when `runs/converged` is missing, then
@@ -64,7 +66,9 @@ again. `--lrsb <dir>` names L-RSB's inputs, the workstation's
 since they are gitignored. Without it L-RSB is skipped and the tables say
 so. `table` exits 1 when one of either system's acceptance lines fails, or
 when decapentaene was not run, and `walks` the same for `walks.md`'s.
-`ledger.py tree <run dir>` prints a run's scope tree.
+`ledger.py tree <run dir>` prints a run's scope tree. `run --only
+earlier,previous,step` makes those of the path's runs alone, which is
+what `write` reads.
 
 ## How the ledger reads a run
 
@@ -238,3 +242,50 @@ at its own time. Since #4951 that includes each of the seven classes'
 Decapentaene's acceptance: the rows sum to the walks' scope within
 0.000 s in both runs, and the QD energies equal `redundancy.md`'s within
 0 hartree. HIP was not run.
+
+## The response's write (#5411, one H100 PCIe)
+
+[`write.md`](write.md), written by `ledger.py write --bulk` from
+`previous` and `step`, opens the step's writes into one row a file, each
+its mtime less the file its step wrote before it. One run each of
+`earlier`, `previous` and `step` (`run --only earlier,previous,step`), on
+one H100 PCIe 80GB behind an x86 host, the card's lock held, at
+391cff945. The numbers are this box's, not #4986's GH200's.
+
+- **The L-RSB step's writes are 12.641 s** (the GH200's 9.4 s), of which
+  the response's are 12.625 s. The file rows sum to them within 0.006 s.
+- **Λ is all of it:** `nevpt2_adjoint_lambda.npy` (both states', 11.6 GB)
+  9.079 s and `nevpt2_hpq_adjoint_lambda.npy` (h_PQ's, 5.8 GB) 3.481 s,
+  12.560 s at 1.3 and 1.7 GB/s. Every other file of the step is under
+  0.04 s, and together 0.08 s.
+- **The next start reads none of it.** `[nevpt2_response] start =
+  "input"` reads the record, each state's Z and z and h_PQ's
+  (`steps/src/steps/nevpt2/response/start.rs:279`–`321`), and `[casscf]
+  start = "input"` the CASSCF's record, orbitals and CI
+  (`steps/src/steps/casscf/body.rs:146`–`170`). Λ, h̄, X, z^c, the
+  coupling's d^CAS and d^PT2 multipliers and its motion are read from
+  disk only by `[nevpt2_response] load = true`
+  (`steps/src/files.rs:329`). The carried path's `df_gradient` and `nac`
+  read them in memory, from the run's own `Output`
+  (`steps/src/steps/casscf/gradient/shared.rs:71`,
+  `steps/src/steps/nevpt2/nac.rs:237`).
+- **The unread files a carried step can skip** are those 11, 17.4 GB and
+  12.593 s. Λ's two are 12.560 s of that and the other nine 0.033 s.
+- **A faster writer is not the lever.** One bulk `write()` of the same
+  bytes takes 10.103 s (1.7 GB/s): 2.5 s off, where skipping Λ takes
+  12.6 s. The page cache's rate binds, not `write_npy`'s loop.
+- Decapentaene: the step's writes are 0.679 s, Λ's two 0.665 s of them.
+
+**The verdict: the port skips Λ's two files and nothing else**, under one
+key, `[nevpt2_response] write_lambda`. It is a boolean that defaults to
+true, so `write = true` writes what it writes today. The carried step's
+config (`../step_tolerances/carried_step.toml`) sets it false. The key
+follows `docs/step.md`'s rule for a step's outputs ("compute, load and
+write"): the default writes are n² arrays and small JSON, and the big
+stores write only when asked. Λ is `n_aux n_mo²` a column, B's size
+class. The other nine unread files are n² and 0.03 s, so the port leaves
+them in the write. A directory written without Λ is still every file
+`start = "input"` reads. A `load = true` from it is refused at setup for
+the missing file (`docs/step_files.md`, "Loading": all or nothing), so
+the port's refusal names the key. `docs/step_files.md`'s "There are no
+write levels" gains this one exception, with a row in the register.

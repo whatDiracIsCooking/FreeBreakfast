@@ -26,6 +26,7 @@ stage, its calls and seconds a run, beside #4981's two-run step
     ledger.py run [--binary B] [--lrsb DIR]   # under the card's lock
     ledger.py table                           # writes redundancy.md
     ledger.py walks                           # writes walks.md
+    ledger.py write                           # writes write.md
 
 Decapentaene's step is `step.toml`, carried from `converged.toml`'s run.
 L-RSB's (`--lrsb DIR`, the inputs' `.temp/nevpt2/rsb/sim/`) is
@@ -43,6 +44,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -184,8 +186,10 @@ def path_configs(carried: Path, converged: Path, x0: Path, x1: Path, into: Path)
     return configs
 
 
-def run_path(binary: Path, configs, into: Path, carried: Path) -> None:
+def run_path(binary: Path, configs, into: Path, carried: Path, only=None) -> None:
     for name, config in configs:
+        if only and name not in only:
+            continue
         if (into / name / "timing.json").exists():
             print(f"{into / name} is in runs/ already: not run again")
             continue
@@ -217,7 +221,8 @@ def cmd_run(args: argparse.Namespace) -> None:
         HERE / "moved.xyz",
         RUNS,
     )
-    run_path(binary, configs, RUNS, HERE / "step.toml")
+    only = args.only.split(",") if args.only else None
+    run_path(binary, configs, RUNS, HERE / "step.toml", only)
     if not args.lrsb:
         print("L-RSB skipped: no --lrsb <dir>")
         return
@@ -231,7 +236,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         sim / "md_step" / "lrsb_md.xyz",
         into,
     )
-    run_path(binary, configs, into, CARRIED)
+    run_path(binary, configs, into, CARRIED, only)
 
 
 # ---------------------------------------------------------------- reading
@@ -1390,6 +1395,268 @@ bars' zero and the bras' weights; the pairs' hand-off is a row of its own.
 "The verdict")."""
 
 
+# ---------------------------------------------------------------- write.md
+
+# The runs whose response is written (`[nevpt2_response] write = true`):
+# `previous`, cold, and `step`, carried, each for the next point.
+WRITE_RUNS = ("previous", "step")
+WRITE_BAR_S = 0.5  # the framing rows' sum: the write no file's mtime covers
+START = "steps/src/steps/nevpt2/response/start.rs"
+CASSCF_BODY = "steps/src/steps/casscf/body.rs"
+CASSCF_RECORD = "steps/src/steps/casscf/record.rs"
+# The files the next step's `start = "input"` (and `[casscf] start = "input"`,
+# `earlier_input`) reads from `input`, each at its reading line: (path, line,
+# a token the line holds, which `write` checks against the tree).
+READERS = {
+    "nevpt2_response.json": [(START, 122, "read_json"), (START, 279, "RECORD")],
+    "nevpt2_z_orbital.npy": [(START, 308, "Z_ORBITAL")],
+    "nevpt2_z_ci.npy": [(START, 312, "Z_CI")],
+    "nevpt2_hpq_z_orbital.npy": [(START, 320, "HPQ_Z_ORBITAL")],
+    "nevpt2_hpq_z_ci.npy": [(START, 321, "HPQ_Z_CI")],
+    "casscf_orbitals.npy": [
+        (CASSCF_BODY, 148, "orbitals"),
+        (CASSCF_BODY, 159, "orbitals"),
+        (START, 290, "ORBITALS"),
+    ],
+    "casscf_ci.npy": [(CASSCF_BODY, 170, "ci_file"), (START, 291, "CI")],
+    "casscf.json": [(CASSCF_RECORD, 80, ".json"), (CASSCF_BODY, 146, "carried")],
+}
+# Where an unread array's in-memory reader on the carried path is: the run
+# computes it and the reader takes the `Output`, never the file.
+IN_MEMORY = {
+    "adjoint_h": ("steps/src/steps/casscf/gradient/shared.rs", 71, "adjoint"),
+    "adjoint_lambda": ("steps/src/steps/casscf/gradient/shared.rs", 71, "adjoint"),
+    "adjoint_x": ("steps/src/steps/casscf/gradient/shared.rs", 71, "adjoint"),
+    "nac_motion": ("steps/src/steps/nevpt2/nac.rs", 237, "motion"),
+}
+# Every file of `start.rs`'s reads: the span `unread` names.
+UNREAD = (
+    f"unread (`{START}:279`–`321`, `{CASSCF_BODY}:146`–`170`; "
+    "`load = true` alone, `steps/src/files.rs:329`)"
+)
+# The response's files in the order its write takes them
+# (`steps/src/steps/nevpt2/response/files.rs`' `files`, `coupling.rs`'): a
+# file's mtime is the kernel's coarse clock, a tick of a millisecond or more,
+# so two files can share one, and the order breaks the tie.
+WRITE_ORDER = [
+    "nevpt2_response.json",
+    *(
+        f"nevpt2_{f}.npy"
+        for f in (
+            "hpq_z_orbital",
+            "hpq_z_ci",
+            "hpq_inactive",
+            "hpq_adjoint_h",
+            "hpq_adjoint_lambda",
+            "hpq_adjoint_x",
+            "nac_z_orbital",
+            "nac_z_ci",
+            "nac_motion",
+            "z_orbital",
+            "z_ci",
+            "inactive",
+            "adjoint_h",
+            "adjoint_lambda",
+            "adjoint_x",
+        )
+    ),
+]
+# A run's files that are no step's write.
+NOT_WRITTEN = {"timing.json", "budget.txt"}
+
+
+def file_step(name: str) -> str:
+    """The step whose write a file is, by its name (the steps' file lists)."""
+    if name.startswith("nevpt2_"):
+        return "nevpt2_response"
+    if name.startswith("casscf"):
+        return "casscf"
+    if name in ("scf.json", "orbitals.npy", "orbital_energies.npy"):
+        return "scf"
+    for step in ("gradient", "nac", "nevpt2"):
+        if name.split(".")[0] == step:
+            return step
+    return "?"
+
+
+def cited(path: str, line: int, token: str) -> str:
+    lines = (ROOT / path).read_text().splitlines()
+    held = line <= len(lines) and token in lines[line - 1]
+    return f"`{path}:{line}`" + ("" if held else f" (FAIL: no `{token}` there)")
+
+
+def readers(name: str) -> str:
+    if name in READERS:
+        return "read: " + ", ".join(cited(*r) for r in READERS[name])
+    key = name.removesuffix(".npy").removeprefix("nevpt2_").removeprefix("hpq_")
+    out = UNREAD
+    if key in IN_MEMORY:
+        out += "; in memory, " + cited(*IN_MEMORY[key])
+    return out
+
+
+def order(p: Path) -> tuple[int, int, str]:
+    at = WRITE_ORDER.index(p.name) if p.name in WRITE_ORDER else len(WRITE_ORDER)
+    return (p.stat().st_mtime_ns, at, p.name)
+
+
+def write_rows(run: Path) -> tuple[list[dict], dict]:
+    """One row a file of `run`'s output that a step writes: its step, bytes
+    and seconds (its mtime less the step's file before it; a step's first
+    file is its write less the rest, the framing row), in write order."""
+    timing = load(run)
+    writes = {s["name"]: s["write"] * NS for s in timing["steps"] if s["write"]}
+    files = [
+        p
+        for p in run.iterdir()
+        if p.is_file() and p.name not in NOT_WRITTEN and file_step(p.name) != "?"
+    ]
+    by_step: dict[str, list[Path]] = {}
+    for p in files:
+        by_step.setdefault(file_step(p.name), []).append(p)
+    rows, framing = [], {}
+    for step, total in writes.items():
+        got = sorted(by_step.get(step, []), key=order)
+        if not got:
+            sys.exit(f"{run}: {step} writes {total:.3f} s but no file is its")
+        times = [p.stat().st_mtime_ns * NS for p in got]
+        span = times[-1] - times[0]
+        framing[step] = total - span
+        for i, p in enumerate(got):
+            sec = times[i] - times[i - 1] if i else None
+            rows.append(
+                {"step": step, "file": p.name, "bytes": p.stat().st_size, "s": sec}
+            )
+    stray = [p.name for p in files if file_step(p.name) not in writes]
+    if stray:
+        sys.exit(f"{run}: files of no writing step: {stray}")
+    return rows, {"writes": writes, "framing": framing}
+
+
+def write_table(name: str, into: Path) -> tuple[list[str], list[str]]:
+    out = [f"### {name}", ""]
+    acc = []
+    for run in WRITE_RUNS:
+        rows, w = write_rows(into / run)
+        total = sum(w["writes"].values())
+        out += [
+            f"#### `{run}`: {total:.3f} s of writes",
+            "",
+            "| Step | File | Bytes | s | GB/s | The next start |",
+            "|---|---|---|---|---|---|",
+        ]
+        for r in rows:
+            sec = r["s"]
+            rate = f"{r['bytes'] / sec * 1e-9:.2f}" if sec else ""
+            cell = "" if sec is None else f"{sec:.3f}"
+            out.append(
+                f"| {r['step']} | `{r['file']}` | {r['bytes']:,} | {cell} | {rate} "
+                f"| {readers(r['file'])} |"
+            )
+        for step, f in w["framing"].items():
+            out.append(
+                f"| {step} | its first file and the write's framing (no mtime "
+                f"before it) | | {f:.3f} | | |"
+            )
+        skip = [
+            r
+            for r in rows
+            if r["step"] == "nevpt2_response"
+            and r["file"] not in READERS
+            and r["s"] is not None
+        ]
+        skip_s = sum(r["s"] for r in skip)
+        skip_b = sum(r["bytes"] for r in skip)
+        resp = w["writes"].get("nevpt2_response", 0.0)
+        out += [
+            "",
+            f"The response's unread files: {len(skip)}, {skip_b:,} bytes, "
+            f"{skip_s:.3f} s of `{run}`'s {resp:.3f} s "
+            "response write.",
+            "",
+        ]
+        framing = sum(w["framing"].values())
+        state = "PASS" if framing <= WRITE_BAR_S else "FAIL"
+        acc.append(
+            f"- {name} `{run}`: the file rows sum to the writes' {total:.3f} s "
+            f"within {framing:.3f} s (bar {WRITE_BAR_S} s): {state}"
+        )
+        cites = [readers(r["file"]) for r in rows]
+        bad = sum("FAIL" in c for c in cites)
+        acc.append(
+            f"- {name} `{run}`: every file marked read or unread by a cited "
+            f"line, {len(cites) - bad} of {len(cites)} citations hold: "
+            + ("PASS" if not bad else "FAIL")
+        )
+    return out, acc
+
+
+def bulk_rewrite(run: Path) -> list[str]:
+    """Each Λ file of `run` written again beside itself in one `write()`,
+    then renamed and removed: the bound a bulk writer reaches against
+    `fb_io::npy::write_npy`'s value-at-a-time loop, on the same disk."""
+    out = [
+        f"A bulk re-write of `{run.name}`'s Λ files (`ledger.py write --bulk`: "
+        "the bytes in one `write()`, then a rename), beside the binary's:",
+        "",
+        "| File | Bytes | Bulk s | Bulk GB/s |",
+        "|---|---|---|---|",
+    ]
+    for name in ("nevpt2_hpq_adjoint_lambda.npy", "nevpt2_adjoint_lambda.npy"):
+        raw = (run / name).read_bytes()
+        tmp, to = run / f"{name}.bulk.tmp", run / f"{name}.bulk"
+        began = time.perf_counter()
+        with tmp.open("wb") as f:
+            f.write(raw)
+        tmp.rename(to)
+        sec = time.perf_counter() - began
+        to.unlink()
+        out.append(
+            f"| `{name}` | {len(raw):,} | {sec:.3f} | {len(raw) / sec * 1e-9:.2f} |"
+        )
+        del raw
+    return [*out, ""]
+
+
+def cmd_write(args: argparse.Namespace) -> None:
+    out = [WRITE_HEADER, ""]
+    printed, fails = [], False
+    for _, name, into in SYSTEMS:
+        if not all((into / n / "timing.json").exists() for n in WRITE_RUNS):
+            out += [f"### {name}", "", "Not run: `runs/` holds no `step` of it.", ""]
+            printed.append(f"{name}: not run")
+            continue
+        body, acc = write_table(name, into)
+        if args.bulk:
+            body += bulk_rewrite(into / "step")
+        out += [*body, "Acceptance (`ledger.py write`'s check):", "", *acc, ""]
+        printed += [name, *acc]
+        fails |= any("FAIL" in line for line in acc)
+    (HERE / "write.md").write_text("\n".join(out))
+    print("\n".join(printed))
+    if fails:
+        sys.exit(1)
+
+
+WRITE_HEADER = """# The carried step's writes, a row a file
+
+Written by `ledger.py write` from `runs/`: of `previous` (cold) and `step`
+(carried), each run's files a step writes, in write order. A file's
+seconds are its mtime less its step's file before it, so each row is that
+file's own write as the binary's writer made it (`fb_io::npy::write_npy`,
+a device array's download before it); a step's first file has no mtime
+before it and is in its step's framing row, the step's `write`
+(`timing.json`) less its files' span. The last column is whether the next
+step's `[nevpt2_response] start = "input"` or `[casscf] start = "input"`
+reads the file from its `input`, at the cited line; an unread array's
+in-memory reader on the carried path (`gradient`, `nac`, `df_gradient`
+read the `Output`, never the file) is named beside it. A row's seconds
+are good to the clock's tick, 1 ms here.
+
+#5411's runs: one H100 PCIe 80GB behind an x86 host, the card's lock held,
+the release binary at 391cff945, one run each."""
+
+
 def walk(node: dict, depth: int = 0, out=None) -> list[str]:
     """The scope tree as indented lines: name, count, total ms."""
     out = [] if out is None else out
@@ -1418,11 +1685,19 @@ def main() -> None:
         "--binary", default=str(ROOT / "target" / "release" / "free-breakfast")
     )
     run.add_argument("--lrsb", help="L-RSB's inputs, .temp/nevpt2/rsb/sim/")
+    run.add_argument(
+        "--only", help="the path's runs to make, comma-separated (default every one)"
+    )
     run.set_defaults(func=cmd_run)
     tab = sub.add_parser("table", help="write redundancy.md from runs/")
     tab.set_defaults(func=cmd_table)
     walks = sub.add_parser("walks", help="write walks.md from runs/")
     walks.set_defaults(func=cmd_walks)
+    write = sub.add_parser("write", help="write write.md from runs/")
+    write.add_argument(
+        "--bulk", action="store_true", help="time a bulk re-write of each Λ file"
+    )
+    write.set_defaults(func=cmd_write)
     tree = sub.add_parser("tree", help="print a run's scope tree")
     tree.add_argument("run")
     tree.set_defaults(func=cmd_tree)
