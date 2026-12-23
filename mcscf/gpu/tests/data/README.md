@@ -91,7 +91,7 @@ names a file's generator and its command, run from the checkout root.
 | `casscf_cubic_directional.json`, `casscf_cubic_directional_<case>.npy`, `casscf_cubic_directional_<case>_differences.npy` | The CASSCF cubic's totals (docs/casscf_cubic.md, "The bars"); `tests/host/casscf_cubic_reference_guard.rs`, its guard: the skew H₂CO CAS(4,3) cc-pVDZ / cc-pVDZ-JKFIT state-specific root 0, SA-2 at [0.7, 0.3] and at [0.5, 0.5] root 1, and dynamic weights at β = 3 root 1, each Σ_z E^xyz v_z along one seeded unit v, R(h) and D(h), D(2h), D(4h), with the ratio, the bound (truncation and rounding at the measured Hessian error ε), the centre's Hessian, its `xyz` and `config`, and the inputs' hash | `tools/emit/casscf_cubic_reference.py`, the Richardson central difference (h, 2h, 4h at h = 5e-3) of the `free-breakfast` binary's analytic DF-CASSCF Hessian, the CASSCF reconverged at each point, refused off a ratio of 4 within a fifth: the json's `provenance.command` |
 | `casscf_dipole_relaxed.json` | `tests/device/lagrangian_device.rs`'s relaxed dipole (#3382): `casscf_hessian.json`'s stretched water, state-specific, (0.5, 0.3, 0.2) and (0.4, 0.4, 0.2), each root's μ_c = Σ_A Z_A R_Ac − ∂E_I/∂F_c by a five-point difference of its energy in the field, with its error estimate | `tools/emit/casscf_dipole_derivative_reference.py --relaxed`, `casscf_stretched_reference.py`'s energies at h + F · r, re-solved at every field point, refused past an estimate of 1e-7 e: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_dipole_derivative_reference.py --relaxed` |
 | `casscf_nac.json`, `casscf_nac_<case>_c.npy` | The fixed-weight coupling tests (`tests/device/nac_device.rs`: every ordered pair's transition terms, g^(IJ), h_IJ, `trans_1` and `csf` of H₂CO SA-2 and the skew SA-3, the latter solved from the unequal case's `c`): PySCF's DF couplings and their pieces (numerator, CSF term, `grad_elec_active`, `gen_g_hop_active`'s orbital vector, z) for every ordered pair of H₂CO SA-2 and the skew H₂CO SA-3 at equal weights, and the skew SA-3 at (0.5, 0.3, 0.2)'s directional couplings by the overlaps' difference, with its orbitals, CI and energies | `tools/emit/casscf_nac_reference.py`, carried from `cpp-final:tools/emit/casscf_nac_reference.py` over `casscf_gradient_reference.py`'s CASSCF: `OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/casscf_nac_reference.py` |
-| `caspt2/` (`<case>/<array>.npy`, `caspt2_cases.json`) | `fb_mcscf::caspt2`'s tests: the determinant-space oracle's closed-shell CASPT2 on water 6-31G at CAS(0,0) to (4,4), stationary and not, and CAS(4,4) with its O 1s frozen: the inputs (h, B, CI), the Fock, each class's right-hand side and its metric and H0 block at one tuple, each coupled pair's H0 on a probe, every uncoupled and coupled energy unshifted and at a real, an imaginary and an IPEA shift ("`caspt2/`" below has the layouts and gates) | `tools/emit/caspt2_reference.py`: `OMP_NUM_THREADS=6 uv run --frozen --group tools python tools/emit/caspt2_reference.py` |
+| `caspt2/` (`<case>/<array>.npy`, `caspt2_cases.json`, `caspt2_multistate.json`) | `fb_mcscf::caspt2`'s tests: the determinant-space oracle's closed-shell CASPT2 on water 6-31G at CAS(0,0) to (4,4), stationary and not, and CAS(4,4) with its O 1s frozen: the inputs (h, B, CI), the Fock, each class's right-hand side and its metric and H0 block at one tuple, each coupled pair's H0 on a probe, every uncoupled and coupled energy unshifted and at a real, an imaginary and an IPEA shift; and XMS, XDW and RMS over a skewed water SA-2 and a LiH SA-3, fixed and dynamic weights ("`caspt2/`" below has the layouts and gates) | `tools/emit/caspt2_reference.py`: `OMP_NUM_THREADS=6 uv run --frozen --group tools python tools/emit/caspt2_reference.py` |
 | `nevpt2/` (`<case>/<array>.npy`, `nevpt2_cases.json`, `nevpt2_df_frozen_core.json`) | `fb_mcscf::nevpt2`'s tests: N2's DF-NEVPT2 inputs (B blocks, CI, RDMs, h1eff and the external integral blocks) and answers, PySCF's SC and block2's PC per class, at CAS(4,4) to (10,10); frozen-core SC and PC on `h2o_ccpvdz` and `h2co_ccpvdz_sa2` ("`nevpt2/`" below has the layouts and gates) | `tools/emit/nevpt2_reference.py`, carried from `cpp-final:tools/emit/nevpt2_reference.py` and `nevpt2_golden.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/nevpt2_reference.py` |
 | `qd_nevpt2/` (`<case>/<array>.npy`, `<case>/pair_<I>_<J>/<array>.npy`, `qd_nevpt2.json`) | `fb_mcscf::nevpt2`'s quasi-degenerate tests: per case the shared DF inputs (B blocks, h1eff, orbital energies), the signed CI vectors, every ordered pair's transition dm1, dm2, dm3, f3ca and f3ac, per class the transition norms and SC and PC couplings, and SC's and PC's H_eff, eigenvalues and eigenvectors; H₂CO SA-2 at equal and unequal weights, the skew H₂CO SA-3 at equal and at dynamic weights (β = 3), and three hydrogen cases checked by the brute force over every determinant ("`qd_nevpt2/`" below has the layouts and gates) | `tools/emit/qd_nevpt2_reference.py`, carried from `cpp-final:tools/emit/qd_nevpt2_reference.py` and `nevpt2_transition_golden.py`: `OMP_NUM_THREADS=12 uv run --frozen --group tools python tools/emit/qd_nevpt2_reference.py` |
 | `qd_nevpt2_uniform/` (`qd_nevpt2_uniform.json`, `<case>/{heff,couplings,dropped}.npy`, for every `qd_nevpt2/` case, the open-shell doublets and triplets at their (N_α, N_β) among them) | `tests/device/nevpt2_qd_device.rs`'s `the_uniform_heff_is_the_generators`: the uniform PC-QD-NEVPT2 (one perturber space for every root, `fb_mcscf::nevpt2::pc`'s "The uniform solve") over the case's committed pair RDMs, roots and blocks at h = diag(`casci_energies`): H_eff (n × n), each class's coupling C[M, N, k] (bra M, ket N, `Class::ALL`'s order) and each class's dropped count of the union solve; the manifest the cases, files, bars and each case's gate misses (#4427, #4684, #4688) | `tools/emit/qd_nevpt2_uniform_reference.py` over `tools/emit/qd_nevpt2_uniform.py`: `OMP_NUM_THREADS=7 uv run --frozen --group tools python tools/emit/qd_nevpt2_uniform_reference.py` (about two minutes); gated by the committed RDMs equal to a fresh `transition_rdms` (1e-12), the block restriction equal to the committed `pc_couplings` and `pc_heff2` (1e-10) and, on the three hydrogen cases and the two open shells, the RDM-level solve equal to the union brute force over every determinant of the rebuilt state (1e-10); guarded by `tests/pytest/test_qd_nevpt2_uniform_reference.py` |
@@ -479,8 +479,8 @@ OMP_NUM_THREADS=6 uv run --frozen --group tools python tools/emit/caspt2_referen
 
 `--only <case> --out <dir>` writes one case elsewhere (never here);
 `tests/pytest/test_caspt2_reference.py` holds the files to this section and
-reruns `h2o_631g_cas22_casscf` against them. This section is that
-directory's README.
+reruns `h2o_631g_cas22_casscf` and `h2o_skew_631g_cas44_sa2` against them.
+This section is that directory's README.
 
 ### The oracle
 
@@ -504,8 +504,9 @@ a relative residual of 1e-13 past it, the residual measured and gated. The shift
 ("The shifts", "IPEA"): real D + ε, corrected E − ε⟨Ψ1|Ψ1⟩; imaginary
 D + ε²/D, corrected E − ε² Σ y²/D; IPEA H0_PP += ½ ε s_P S_PP on the raw
 diagonal before the class solve, s_P summed over the function's active
-labels, 2 − γ_tt for each label created into and γ_tt for each
-annihilated from. Each case has one nonzero value of each:
+labels, γ_tt for each label created into and 2 − γ_tt for each
+annihilated from (OpenMolcas's convention; the goldens before #4703 held
+the swap), γ the state's own. Each case has one nonzero value of each:
 `shifts` in the manifest, real 0.2, imaginary 0.2, IPEA 0.25.
 
 ### Orbitals and conventions
@@ -620,6 +621,73 @@ Run on every case, each a bar the generator asserts (`tolerances`):
 
 `ipea_rotation_moves` records how far the same rotation moves the IPEA
 total: no bar, nonzero by design.
+
+### The multistate cases
+
+`caspt2_multistate.json` and its case directories: XMS, XDW and RMS
+([`docs/caspt2.md`](../../../../docs/caspt2.md), "The multistate forms"),
+each rotated state one oracle pass as above. The reference is a DF-SA-CASSCF
+over the case's fit (singlets alone), at equal fixed weights or at
+`dw_casscf_reference.py`'s dynamic weights, w_r ∝ sech²(β (E_r − E_0)),
+β = 3, settled from equal until no weight moves by 1e-10; its roots the
+lowest singlets over its orbitals by a dense solve, each signed so its
+largest component is positive.
+
+| case | molecule, basis, fit | CAS, roots | weights | ncore (frozen) | nvirt | naux |
+|---|---|---|---|---:|---:|---:|
+| `h2o_skew_631g_cas44_sa2` | skewed water (`casscf_gradient_reference.py`'s `WATER_SKEW`, no symmetry), 6-31G, cc-pVDZ-JKFIT | (4, 4), 2 | equal | 3 | 6 | 116 |
+| `h2o_skew_631g_cas44_sa2_dw` | the same | (4, 4), 2 | dynamic | 3 | 6 | 116 |
+| `h2o_skew_631g_cas44_sa2_fc` | `h2o_skew_631g_cas44_sa2`'s, its O 1s frozen | (4, 4), 2 | equal | 3 (1) | 6 | 116 |
+| `lih_631g_cas22_sa3` | LiH at 6.0 bohr along z, 6-31G, def2-universal-JKFIT | (2, 2), 3 | equal | 1 | 8 | 69 |
+| `lih_631g_cas22_sa3_dw` | the same | (2, 2), 3 | dynamic | 1 | 8 | 69 |
+
+LiH's CAS(2,2) SA-3 is its whole singlet space; at 6 bohr its two lowest
+rotated states lie 0.013 Eh apart, so XMS mixes them strongly.
+
+**The forms** (`forms` in the manifest): `xms`; `xdw50` and `xdw5`, XDW
+at ζ = 50 and 5; `rms`. XMS takes the Fock of the weights' average
+density; U diagonalizes F_IJ = ⟨I|F̂|J⟩, columns ascending, each signed by
+its largest-magnitude component, |Ĩ⟩ = Σ_J |J⟩ U_JI. XDW's
+ω_IJ = exp(−ζ (H_ĨĨ − H_J̃J̃)²) / Σ_K exp(−ζ (H_ĨĨ − H_K̃K̃)²) over the
+rotated states, each state's Fock that of D_I = Σ_J ω_IJ γ_J̃ with its own
+canonical core and virtuals; RMS's ω is the identity. Each rotated state's
+pass takes its E0 = ⟨Ĩ|F̂|Ĩ⟩, its own γ for IPEA, and gives
+C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ from J̃'s (shifted) amplitudes. H_eff = ⟨Ĩ|H|J̃⟩ +
+½ (C_IJ + C_JI), its diagonal ⟨Ĩ|H|Ĩ⟩ plus Ĩ's corrected E2, at each
+shift of the state-specific cases; its eigenvalues ascending and its
+eigenvectors signed as U's over the rotated states, `vectors_original`
+U v over the input roots.
+
+**The arrays**, `<f8`, Fortran order, in the case's orbitals: the
+SA-CASSCF's, the core and virtuals canonical over the XMS Fock.
+
+| Array | Shape | Contents |
+|---|---|---|
+| `h1`, `b` | as above | the inputs, in those orbitals |
+| `ci` | n_roots × n_α × n_β | the input roots, PySCF's string order |
+| `fock_<form>` | n_roots × n × n | each rotated state's Fock, in the case's orbitals (XMS's n copies of one) |
+
+The frozen case writes no h1, b or ci (`inputs_of`). Per case the
+manifest records the space, `weights` (and `beta`, `outer_iterations`
+where dynamic), `casscf_energies`, `model_fock` (F_IJ),
+`model_fock_eigenvalues`, `rotation` (U), `h_rotated_diagonal`
+(H_ĨĨ), and per form `zeta`, `omega`, `e0` and `h_ref` (⟨Ĩ|H|J̃⟩), and per
+shift (`none`, `real`, `imaginary`, `ipea`): `states` (each rotated
+state's energies as the state-specific cases'), `coupling` (C_IJ), `heff`,
+`energies`, `vectors` and `vectors_original`.
+
+**The gates**, each asserted (`tolerances`): every pass's own (above, the
+invariance and MP2 aside), the largest over the passes kept;
+`casscf_roots`, the SA-CASSCF's roots against the dense ones (1e-8);
+`weights_vs_energies`, the dynamic weights against their function of the
+roots (1e-9); `reference_block`, ⟨Ĩ|H|J̃⟩ in determinants against
+Uᵀ diag(E) U (1e-10); `xms_e0`, each XMS E0 against F's eigenvalue
+(1e-12); `xdw_zeta0`, XDW at ζ = 0 against XMS in H_eff at every shift,
+equal weights only (1e-10); `rms_limit`, ω at ζ = 800 / (least gap)² the
+identity, exactly; `xms_rotation`, XMS's eigenvalues and F's under a
+seeded rotation of the input roots (seed 4703, the Fock held) (1e-9);
+`one_state`, one root through the multistate path against the
+state-specific oracle's E_ref + E2 at every shift (1e-12).
 
 ## `nevpt2/`
 

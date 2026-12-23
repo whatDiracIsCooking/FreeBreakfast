@@ -226,11 +226,13 @@ A shift of 0 is the unshifted run, bitwise.
 
 With `ipea` ε ≠ 0 each class's A gains, on its diagonal alone and in the
 non-orthogonal basis before the solve, A_PP += ½ ε s_P S_PP, s_P summed
-over Ω_P's active labels: 2 − γ_tt for each label it creates into,
-γ_tt for each it annihilates from (`caspt2.tex`, "IPEA"). The active
-orbitals are taken as given: nothing rotates them to natural orbitals,
-so **an IPEA run is not invariant to an active rotation**, and its
-references hold the orbitals fixed. Sijrs has no active label.
+over Ω_P's active labels: **γ_tt for each label it creates into,
+2 − γ_tt for each it annihilates from**, OpenMolcas's convention
+(`mkbe.F90`, `mkbg.F90`; `caspt2.tex`, "IPEA"). The active orbitals are
+taken as given: nothing rotates them, to natural orbitals or to a
+diagonal f_tu as OpenMolcas does first, so **an IPEA run is not
+invariant to an active rotation**, and its references hold the orbitals
+fixed. Sijrs has no active label.
 
 ## The state-specific result
 

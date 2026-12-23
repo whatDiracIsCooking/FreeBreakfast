@@ -252,11 +252,14 @@ With an IPEA shift $\eps$ (Ghigo, Roos, Malmqvist) each diagonal element
 of a class's $A$, in the non-orthogonal basis before the solve, gains
 \begin{equation}
   A_{PP} \mathrel{+}= \tfrac12\eps\, s_P\, S_{PP}, \qquad
-  s_P = \sum_{\lambda\ \mathrm{created}} (2 - \gamma_{q_\lambda q_\lambda})
-      + \sum_{\lambda\ \mathrm{annihilated}} \gamma_{q_\lambda q_\lambda},
+  s_P = \sum_{\lambda\ \mathrm{created}} \gamma_{q_\lambda q_\lambda}
+      + \sum_{\lambda\ \mathrm{annihilated}} (2 - \gamma_{q_\lambda q_\lambda}),
 \end{equation}
-over $\Omega_P$'s active labels. It depends on the orbitals' labels, so
-an active rotation changes the energy; the orbitals are taken as given.
+over $\Omega_P$'s active labels, OpenMolcas's convention (\texttt{mkbe.F90},
+\texttt{mkbg.F90}): for Si's $E_{ti}E_{uv}$, $s_P = \gamma_{tt} + \gamma_{uu}
++ 2 - \gamma_{vv}$. It depends on the orbitals' labels, so an active
+rotation changes the energy; the orbitals are taken as given, not rotated
+to a diagonal $f_{tu}$ as OpenMolcas's are first.
 
 \section{The multistate forms}\label{sec:ms}
 

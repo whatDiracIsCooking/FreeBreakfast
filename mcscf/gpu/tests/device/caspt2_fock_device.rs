@@ -121,16 +121,14 @@ impl Case {
     }
 }
 
-/// The oracle's manifest. Python's `json` writes an empty class's least
-/// denominator as `Infinity`, which is no JSON; none is read here, so each
-/// is read as `null`.
+/// The oracle's manifest.
 fn manifest() -> serde_json::Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/data/caspt2/caspt2_cases.json"
     );
     let text = std::fs::read_to_string(path).expect("the manifest");
-    serde_json::from_str(&text.replace("Infinity", "null")).expect("the manifest")
+    serde_json::from_str(&text).expect("the manifest")
 }
 
 /// γ_pq = ⟨E_pq⟩ of the CI vector `ci` (`n_α × n_β` strings, Fortran
