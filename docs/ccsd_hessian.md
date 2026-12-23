@@ -21,7 +21,7 @@ in [`rules/cc.md`](rules/cc.md), "The DF-CCSD Hessian".
 | The first-order amplitudes | `A t^x = −ξ^x` at the unperturbed orbitals' MO integrals, A the Jacobian EOM's right sigma applies ([`eom_ccsd.md`](eom_ccsd.md), "The right sigma"), by Jacobi with DIIS a column, to `[ccsd_hessian_amplitudes] tolerance` 1e-9 | One linear system a perturbation against the operator the tree already applies; t^x is in the unperturbed orbitals' gauge, its Fock matrix non-canonical |
 | What is held | t^x of every perturbation on the host, `(3 n_atom + 3)(o v + o² v²)`, charged and refused past the host cap; nothing of `3 n_atom × n_aux n_mo²` | The quadratic term pairs every t^x with every `L_tt t^y`, after the last batch; a coordinate's `n_aux n_mo²` store is contracted at once |
 | The steps | `one_electron_hessian` and `df_hessian` over CCSD, `ccsd_hessian_amplitudes`, `ccsd_hessian_response` and `hessian` over CCSD, by [`derivatives.md`](derivatives.md)'s layout | The explicit part is the shared pass at CCSD's store; the first-order contract and the terms with U are the method's ("Steps") |
-| The cost | About `3 n_atom` first-order solves, `3 n_atom` passes of the gradient's store and `3 n_atom` density phases at first order, stated and not tuned | Each perturbation is a solve, its densities and their contraction; performance is a later milestone (#4917 measures it) |
+| The cost | About `3 n_atom + 3` first-order solves and `3 n_atom + 3` passes of the gradient's store, the field's three among them, two density-phase families each at first order (the tangent in t and Γ3[β^x]) and `3 n_atom` ζ^y after the last batch, counted ("What a run measured") and not tuned | Each perturbation is a solve, its densities and their contraction; performance is a later milestone (#4917 measures it) |
 | The reference | A Richardson central difference (h = 1e-3, 2e-3 bohr) of the dense analytic gradient, generated and committed by #4901 | PySCF has no DF-CCSD gradient or Hessian; the dense gradient is held to the gradient's page's Richardson references |
 
 ## The equations
@@ -403,3 +403,10 @@ At the chain's tolerances the CPHF and the Z-vector at 1e-10 move it
 by 1.2e-12 and 5.3e-12 e; λ and t^x at 1e-9 in the update's largest
 element, the residual norm's bound of about 5e-6 above, by at most 5e-9
 and 1.8e-8 e, the latter a bound at the 1e-8 bar, not a measured miss.
+
+## What a run measured
+
+The chain's wall time at water, formaldehyde and benzene, by step and by
+scope, with its counts of first-order sigmas and store passes, is in
+[`measured/ccsd_hessian.md`](measured/ccsd_hessian.md), "What a run
+measured", held to no bar.
