@@ -113,8 +113,72 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 51 pass (50 in the library, the `cone` binary's
+`cargo test --locked`: 59 pass (58 in the library, the `cone` binary's
 one), none ignored, in about 40 s in debug on 2 cores. Three of the 50 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
 child's energy within 1e-12 of its parent's along each direction.
+
+## Initial conditions from normal modes (`hessian`, `initial`)
+
+Molecular initial conditions with no electronic structure (#5187). Atomic
+units throughout: bohr, electron masses, hartree/bohr², `ω` in hartree.
+
+**The Hessian file** (`hessian::Hessian`, `read`/`load` and `write`/`save`):
+plain text, written by this crate and by aims-pyscf's Hessian (#5184).
+`#` starts a comment and blank lines are skipped; then
+
+```text
+atoms <N>
+<symbol> <mass> <x> <y> <z>        N lines, one per atom
+hessian
+<3N values>                        3N lines: row 3a + c is atom a's coordinate c
+```
+
+Every float is written with Rust's `{:e}`, the shortest text that reads
+back to the same bits, so a write then a read is exact. The reader refuses
+a malformed file naming the line (a short row, a missing row, a bad count,
+a mass that is not positive, text after the matrix); it takes the matrix as
+written, and the normal modes use its symmetric part `(H + Hᵀ)/2`, so a
+finite-difference Hessian's asymmetry needs no handling by the writer.
+
+**Normal modes** (`initial::NormalModes::new`): the mass-weighted Hessian
+is diagonalized in the orthogonal complement of the rigid motions, three
+translations and one rotation about each principal axis whose moment is
+not zero. A geometry is linear when its smallest principal moment is below
+`initial::LINEAR` = 1e-6 of its largest, so it has 3N − 5 modes, else
+3N − 6: the count comes from the inertia tensor, never from the Hessian's
+small eigenvalues. A mode with `ω² ≤ 0` is `Error::Imaginary`, naming it
+(0-based, ascending). The eigensolver is a cyclic Jacobi in the module, no
+dependency: the matrices are 3N ≤ ~30.
+
+**Sampling** (`NormalModes::sample(seed, index)`): per mode, ascending,
+`q ~ N(0, 1/(2ω))` then `p ~ N(0, ω/2)` (0 K harmonic Wigner), back to
+Cartesian `x = x₀ + M^{-½} L q`, `p = M^{½} L p_q`. ChaCha8 seeded by
+`seed` on stream `index`, so a sample depends on the two alone. The
+displacement's second-order angular momentum is removed at the sampled
+geometry (`I ω = J`, `p_a −= m_a ω × r_a`), so every sample has zero net
+linear and angular momentum; for a linear reference only the components
+across the axis are removed, the axial one being the bends' vibrational
+angular momentum. `Sample::gaussian(widths)` is the zero-phase TBF.
+
+**Widths** (`initial::Widths`): `α` in `exp(−α (x − R)²)`, bohr⁻².
+`Widths::default()` is H 4.7, C 22.7, N 19.0, O 12.2, from J. L. Thompson,
+C. Punwong and T. J. Martínez, "Optimization of width parameters for
+quantum dynamics with frozen Gaussian basis sets", Chem. Phys. 370, 70
+(2010), the widths FMS/AIMS codes use. `Widths::set` overrides or adds an
+element for a run, and `Widths::per_coordinate(symbols)` is the run's one
+width vector, the same for every TBF; an element with none is
+`Error::UnknownElement`.
+
+**Tests** (8, in `cargo test --locked`): the file round-trips bit for bit
+and refuses malformed text by line; the Jacobi solver; a linear triatomic
+drops five rigid modes, a bent one six; an imaginary mode is refused by
+name; a sample is fixed by its seed and index; the width table and its
+override. The acceptance check, `wigner_sample_has_the_harmonic_moments`:
+20000 samples of a seeded random positive-definite Hessian of a bent
+O–C–N–H at their unequal masses; each mode's `q` and `p` variances within 5
+standard errors (`σ² √(2/(n − 1))`) of `1/(2ω)` and `ω/2`, every cross-mode
+covariance within 5 standard errors (`σ_a σ_b /√n`) of zero, and every
+sample's net linear and angular momentum under 1e-10. It runs in under a
+second in debug.
