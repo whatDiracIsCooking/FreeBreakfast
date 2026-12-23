@@ -43,7 +43,7 @@ edits its own line and nothing beside it.
 | `common` | The cases, their vacuum CASSCF, PySCF's `PCM` over them, and the imports of `tools/emit`'s gradient and coupling generators | #5896 |
 | | Energies within 1.8e-13 hartree of `casscf_gradient.json`'s; 2.5e-12 between two starts (orbitals turned by a seeded κ of norm 0.05); CAS(2,1) at the DF-RHF's orbitals 3.8e-13 from the RHF goldens. 14 tests in 80 s, the formaldehyde CASSCF 35 s of it | |
 | `field` | The state-averaged functional at any orbitals and CI vectors, and its gradients | #5897 |
-| | not built: #5897 | |
+| | At seeded random points the gradient is `E_SA`'s central difference to 1.3e-8 relative (bar 1e-7; `K⁻¹R v` for `q_sym` misses IEF-PCM's by 2.3e-6 and 9.3e-6), and CAS(2,1) at the solvated RHF's orbitals is its energy to 5.3e-13 hartree. Its CASSCF has no `fix_spin_`, whose penalty enters `gen_g_hop`'s gradient at a spin-mixed vector. `gradient_from` is the gradient to difference for a second derivative: the displaced point's own differs by a commutator off a stationary point. 22 tests in 70 s on a shared box, over half of it the vacuum CASSCFs | |
 | `explicit` | The field's explicit nuclear derivative, a function of two densities | #5898 |
 | | not built: #5898 | |
 | `solve` | The CASSCF converged in the averaged field; writes `data/`, the points every later module reads | #5900 |
