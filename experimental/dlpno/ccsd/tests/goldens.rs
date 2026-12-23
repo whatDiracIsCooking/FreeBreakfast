@@ -30,7 +30,7 @@ fn every_golden_matches_its_header_and_the_scf_golden() {
         assert_eq!(golden.n_valence, scf.n_valence(), "{}", molecule.name);
         assert_eq!(golden.n_virtual, scf.n_virtual(), "{}", molecule.name);
         assert_eq!(golden.naux, scf.naux, "{}", molecule.name);
-        let error = (golden.e_corr_mp2 - scf.e_corr_df_mp2).abs();
+        let error = (golden.e_corr_mp2 - scf.e_corr_df_mp2.unwrap()).abs();
         assert!(error < MP2_BAR, "{}: MP2 off by {error:e}", molecule.name);
         // CCSD binds more than MP2 for every one of these.
         assert!(golden.e_corr < golden.e_corr_mp2, "{}", molecule.name);
