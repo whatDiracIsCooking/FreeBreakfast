@@ -36,6 +36,11 @@
 //! a non-positive orbital-energy difference or curvature `pᵀ H p`: the
 //! SCF is not a minimum the equations are posed at.
 //!
+//! **Hartree-Fock only.** `G` is the whole exchange's, so an [`Scf`] run at
+//! an exchange fraction other than 1 ([`crate::rhf::Options::exchange`]) is
+//! refused: a Kohn-Sham response needs the exchange-correlation kernel
+//! beside the scaled exchange, and neither is built here.
+//!
 //! **The polarizability** ([`polarizability`]) is the one consumer here:
 //! with the electron's dipole operator `−r` and a field `E` entering as
 //! `h¹ = E · r` (`fb_integrals_host::r_moment`'s dipole matrices `M_k`),
@@ -177,6 +182,10 @@ impl<'a> Space<'a> {
 ///
 /// If `kernel` returns a matrix that is not `nao × nao`.
 #[debug_requires(
+    eq!(scf.exchange, 1.0),
+    "scf is Hartree-Fock's, its exchange fraction 1: a Kohn-Sham response needs the xc kernel"
+)]
+#[debug_requires(
     eq!(u.len(), (scf.nmo() - scf.occupied) * scf.occupied),
     "u is nvir × nocc"
 )]
@@ -208,6 +217,7 @@ pub fn response_density(scf: &Scf, u: &[f64]) -> Vec<f64> {
 ///
 /// # Errors
 ///
+/// [`Error::config`] if `scf` ran at an exchange fraction other than 1,
 /// [`Error::numerical`] if an orbital-energy difference `ε_a − ε_i` or a
 /// curvature `pᵀ H p` is not positive, and
 /// [`Error::max_iterations_exceeded`] if a right-hand side's true residual
@@ -222,6 +232,14 @@ pub fn solve(
     mut kernel: Option<&mut Kernel<'_>>,
     options: &Options,
 ) -> Result<Response> {
+    if scf.exchange != 1.0 {
+        return Err(Error::config(format!(
+            "the coupled-perturbed equations are Hartree-Fock's: this SCF ran at an exchange \
+             fraction of {}, and a Kohn-Sham response needs the exchange-correlation kernel, \
+             which is not built",
+            scf.exchange
+        )));
+    }
     let space = Space::new(scf);
     if let Some(gap) = space.gaps.iter().copied().find(|g| *g <= 0.0) {
         return Err(Error::numerical(format!(

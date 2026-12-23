@@ -1,0 +1,14 @@
+{
+  "fractions": [
+    {
+      "cycles": 37,
+      "energy": -67.31555626786675,
+      "exchange": 0.0
+    },
+    {
+      "cycles": 25,
+      "energy": -69.01565482177317,
+      "exchange": 0.2
+    }
+  ]
+}

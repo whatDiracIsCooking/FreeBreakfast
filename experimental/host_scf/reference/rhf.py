@@ -10,7 +10,11 @@ molecule in cc-pVDZ fitted in cc-pVDZ-JKFIT (both the tree's documents):
 - `<name>_mo_energy.npy`: the orbital energies, ascending, hartree;
 - `<name>.json`: the total energy (`energy`, hartree, nuclear repulsion
   included), the nuclear repulsion (`nuclear_repulsion`), the occupied
-  count (`occupied`) and the iterations PySCF took (`cycles`), for the PR.
+  count (`occupied`) and the iterations PySCF took (`cycles`), for the PR;
+- `<name>_exchange.json`: `fractions`, for each exchange fraction x of
+  `EXCHANGE_FRACTIONS` the total energy with `F = h + J - (x/2) K`
+  (`exchange`, `energy`, `cycles`), the same mean field with `get_veff`
+  overridden (#5881).
 
 PySCF converges to `conv_tol` 1e-12 in the energy and `conv_tol_grad`
 1e-10 in the orbital gradient, so its side stops at a commutator well under
@@ -36,6 +40,33 @@ from pyscf import scf
 
 CONV_TOL = 1e-12
 CONV_TOL_GRAD = 1e-10
+# A pure functional's fraction and B3LYP's; 1 is the Hartree-Fock above.
+EXCHANGE_FRACTIONS = (0.0, 0.2)
+# The bare Hartree gap is small, so x = 0 takes more than PySCF's 50 cycles.
+FRACTION_MAX_CYCLE = 200
+
+
+def mean_field(tree, aux, exchange: float = 1.0):
+    """The DF-RHF of `tree`, unconverged, its exchange scaled by `exchange`.
+
+    `get_veff` returns `J - (x/2) K` built whole from the density: PySCF's
+    energy is `tr(D h) + tr(D veff) / 2`, so the override scales it too.
+    """
+    mf = scf.RHF(tree.mol).density_fit(auxbasis=aux.mol.basis)
+    mf.conv_tol = CONV_TOL
+    mf.conv_tol_grad = CONV_TOL_GRAD
+    mf.verbose = 0
+    if exchange != 1.0:
+
+        def get_veff(mol=None, dm=None, dm_last=0, vhf_last=0, hermi=1):
+            if dm is None:
+                dm = mf.make_rdm1()
+            j, k = mf.get_jk(mol, dm, hermi)
+            return j - 0.5 * exchange * k
+
+        mf.get_veff = get_veff
+        mf.max_cycle = FRACTION_MAX_CYCLE
+    return mf
 
 
 def main() -> int:
@@ -43,10 +74,7 @@ def main() -> int:
     for name in common.molecule_names():
         tree = common.mole(name)
         aux = common.aux_mole(name)
-        mf = scf.RHF(tree.mol).density_fit(auxbasis=aux.mol.basis)
-        mf.conv_tol = CONV_TOL
-        mf.conv_tol_grad = CONV_TOL_GRAD
-        mf.verbose = 0
+        mf = mean_field(tree, aux)
         energy = mf.kernel()
         assert mf.converged, name
         assert mf.with_df.auxmol.nao == aux.nao
@@ -64,6 +92,20 @@ def main() -> int:
             },
         )
         print(f"{name:13s} nao {tree.nao:3d}  E {energy:.12f}  {mf.cycles} cycles")
+        fractions = []
+        for exchange in EXCHANGE_FRACTIONS:
+            mf = mean_field(tree, aux, exchange)
+            energy = mf.kernel()
+            assert mf.converged, (name, exchange)
+            fractions.append(
+                {
+                    "exchange": exchange,
+                    "energy": float(energy),
+                    "cycles": int(mf.cycles),
+                }
+            )
+            print(f"{name:13s} x {exchange}    E {energy:.12f}  {mf.cycles} cycles")
+        common.write_json(f"rhf/{name}_exchange.json", {"fractions": fractions})
     print(f"rhf.py: {time.perf_counter() - start:.1f} s")
     return 0
 

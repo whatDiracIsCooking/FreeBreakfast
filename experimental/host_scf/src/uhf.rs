@@ -95,7 +95,8 @@ impl Uhf {
 ///
 /// - [`Error::config`] for an electron count and a multiplicity that do not
 ///   fit (a multiplicity under 1, of the wrong parity, or past the
-///   electrons);
+///   electrons), or for an exchange fraction other than 1
+///   ([`Options::exchange`] is the closed-shell `rhf`'s alone);
 /// - [`Error::numerical`] if the fit's metric or an eigensolve fails, or the
 ///   orthogonalizer keeps fewer orbitals than a spin occupies;
 /// - [`Error::max_iterations_exceeded`] if the residual is not under
@@ -114,6 +115,13 @@ pub fn uhf(
     mut hook: Option<&mut Hook<'_>>,
     options: &Options,
 ) -> Result<Uhf> {
+    if options.exchange != 1.0 {
+        return Err(Error::config(format!(
+            "the UHF takes the whole exact exchange: an exchange fraction of {} is the \
+             closed-shell rhf's alone",
+            options.exchange
+        )));
+    }
     let n = basis.nao_sphe() as usize;
     let occupied = occupied_counts(molecule)?;
     let s = view(&unpack_lower(n, &overlap(basis)), n, n).to_owned();

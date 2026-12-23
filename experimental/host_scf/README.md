@@ -70,8 +70,8 @@ against PySCF or a finite difference.
 | `jk(&fit, d)` | symmetric `nao × nao` `D`, lower triangle read | `(J, K)`, each exactly symmetric | contract `D`'s size |
 | **`rhf`** | | | `tests/rhf.rs` |
 | `EIGENVALUE_FLOOR` | — | 1e-10, S's eigenvalues at or below it dropped | — |
-| `Options` | — | `tolerance` 1e-9, `max_iterations` 100, `diis_history` 8 (`Default`) | contract `diis_history >= 1` (on `rhf`) |
-| `Scf` | — | `energy`, `c` (`nao × nmo`), `orbital_energies`, `density`, `fock`, `occupied`, `iterations`, `fit` | — |
+| `Options` | — | `tolerance` 1e-9, `max_iterations` 100, `diis_history` 8, `exchange` 1 (`Default`) | contracts `diis_history >= 1`, a finite `exchange` (on `rhf`) |
+| `Scf` | — | `energy`, `c` (`nao × nmo`), `orbital_energies`, `density`, `fock`, `occupied`, `iterations`, `exchange`, `fit` | — |
 | `Scf::nmo` | — | the orthogonalizer's kept count | — |
 | `core_hamiltonian(basis, molecule)` | the set and its molecule | `h = T + V`, `nao × nao` | — |
 | `rhf(molecule, basis, aux, core, hook, &options)` | `core` (`nao × nao`), `Option<&mut Hook>` | `Result<Scf>` | contract `core`'s size; Err `config` (open shell), `numerical` (metric, eigensolve, too few orbitals), `max_iterations_exceeded`, the SAD guess's; panics if the hook's matrix is not `nao × nao` |
@@ -87,9 +87,9 @@ against PySCF or a finite difference.
 | `Kernel<'a>` | `dyn FnMut(&[f64]) -> Vec<f64>` | `δD -> δF`, the hook term's response | — |
 | `Options` | — | `tolerance` 1e-8, `max_iterations` 100 (`Default`) | — |
 | `Response` | — | `solutions` (each `U`, `nvir × nocc`), `densities` (each `δD`), `iterations` | — |
-| `product(scf, u, kernel)` | `U` (`nvir × nocc`), `Option<&mut Kernel>` | `H U` | contract `u`'s length; panics if the kernel's matrix is not `nao × nao` |
+| `product(scf, u, kernel)` | `U` (`nvir × nocc`), `Option<&mut Kernel>` | `H U` | contracts `u`'s length, `scf.exchange` 1; panics if the kernel's matrix is not `nao × nao` |
 | `response_density(scf, u)` | `U` | `δD`, `nao × nao` | contract `u`'s length |
-| `solve(scf, perturbations, kernel, &options)` | symmetric `nao × nao` `h¹`s | `Result<Response>` | contract each `h¹`'s size; Err `numerical` (a gap or curvature `<= 0`), `max_iterations_exceeded`; panics as `product` |
+| `solve(scf, perturbations, kernel, &options)` | symmetric `nao × nao` `h¹`s | `Result<Response>` | contract each `h¹`'s size; Err `config` (`scf.exchange` not 1), `numerical` (a gap or curvature `<= 0`), `max_iterations_exceeded`; panics as `product` |
 | `dipole_matrices(basis)` | the set | `[M_x, M_y, M_z]` about the origin | — |
 | `polarizability(scf, basis, kernel, &options)` | the SCF's set | `Result<[[f64; 3]; 3]>`, `α[k][l]`, a.u. | contract `basis` is the SCF's; `solve`'s |
 
@@ -134,7 +134,7 @@ threads; debug is this crate at opt-level 1 over dependencies at 3):
 | `tests/three_center.rs` | 4 | formaldehyde; water high l | 0.22 s | 0.26 s |
 | `tests/three_center_gradient.rs` | 3 | formaldehyde; water high l (4 × 6N tensors each) | 3.00 s | 3.87 s |
 | `tests/jk.rs` | 2 | formaldehyde | 0.09 s | 0.11 s |
-| `tests/rhf.rs` | 3 | formaldehyde | 0.13 s | 0.13 s |
+| `tests/rhf.rs` | 6 | formaldehyde | 1.7 s (box loaded; the 3 cases before #5881 0.13 s) | 0.13 s (those 3) |
 | `tests/hook.rs` | 3 | formaldehyde | 0.50 s | 0.65 s |
 | `tests/cphf.rs` | 4 | formaldehyde (108 SCFs of the differences) | 5.26 s | 4.75 s |
 
@@ -517,8 +517,8 @@ field) passes its own.
 
 | Item | What |
 |------|------|
-| `Options` | `tolerance` 1e-9 (the residual's largest element), `max_iterations` 100 and `diis_history` 8 (the tree's `[scf]` defaults) |
-| `Scf` | `energy` (nuclear repulsion in), `c` (`nao × nmo`), `orbital_energies`, `density`, `fock`, `occupied`, `iterations`, `fit` |
+| `Options` | `tolerance` 1e-9 (the residual's largest element), `max_iterations` 100 and `diis_history` 8 (the tree's `[scf]` defaults), `exchange` 1 (the fraction x of exact exchange, #5881) |
+| `Scf` | `energy` (nuclear repulsion in), `c` (`nao × nmo`), `orbital_energies`, `density`, `fock`, `occupied`, `iterations`, `exchange`, `fit` |
 | `core_hamiltonian(basis, molecule)` | `T + V`, column-major `nao × nao` |
 | `EIGENVALUE_FLOOR` | 1e-10, `fb-scf`'s: S's eigenvalues at or below it are dropped |
 
@@ -545,6 +545,13 @@ two-electron part `G` and its energy from one closure of `D`, so a hook's
 Fock term and its own energy are added there, and the residual and the
 DIIS see the full `F`.
 
+**The exchange fraction** (#5881): `Options::exchange` = x makes the
+Fock matrix `F = h + J − (x/2) K` and the energy
+`tr(D h) + ½ tr(D J) − (x/4) tr(D K)`, what a Kohn-Sham functional keeps of
+the exact exchange; its own term comes by the hook. At x = 0 no K is
+built. The `Scf` records its x, and `cphf` refuses any but 1: that
+response needs the exchange-correlation kernel, which is not built.
+
 **The checks** (`tests/rhf.rs`, against `reference/rhf.py`: PySCF's
 `scf.RHF(mol).density_fit(auxbasis=…)` to `conv_tol` 1e-12 and
 `conv_tol_grad` 1e-10, which runs in 0.5 s; D carried to the tree by
@@ -556,11 +563,23 @@ DIIS see the full `F`.
 | formaldehyde | 5.1e-13 | 6.5e-10 | 3.9e-10 | 15 (37) | 0.053 s |
 | h2s | 1.4e-12 | 6.6e-10 | 5.7e-11 | 13 (33) | 0.043 s |
 
+At an exchange fraction (#5881), the energy at the same bar, and at x = 0.2
+the central difference of the energy along a seeded rotation against
+`⟨F, δD⟩`, at the converged orbitals (both zero) and at the Hartree-Fock
+ones (both of order 0.1), within the difference's own h² and rounding error:
+
+| Molecule | ΔE, x = 0 | ΔE, x = 0.2 | builds (PySCF's cycles) | dE/dt − ⟨F, δD⟩, larger of the two (bar) |
+|----------|-----------|-------------|-------------------------|------------------------------------------|
+| water | 3.0e-13 | 3.4e-13 | 12, 11 (37, 25) | 1.3e-9 (1.2e-8) |
+| formaldehyde | 4.3e-13 | 5.1e-13 | 15, 13 (73, 56) | 9.8e-10 (2.9e-8) |
+| h2s | 2.2e-12 | 1.1e-12 | 13, 12 (41, 36) | 6.5e-9 (5.0e-8) |
+
 The orbital energies, `|D S D / 2 − D|` (1.1e-14 at worst) and
 `|Cᵀ S C − 1|` (2.8e-14) are printed, not gated. A run held to 3 builds
 is an error, and the water cation (doublet) is refused. Times are debug
 on the 4-core cloud container, the tests' own clock, the `Fit` included;
-the whole test file runs in 0.14 s.
+these cases run in 0.14 s, the exchange fraction's in about 2 s on a
+loaded box.
 
 ### `rhf_gradient`
 
@@ -630,7 +649,8 @@ spin, over `rhf`'s `Fit`, `jk`, orthogonalizer, DIIS and stopping rule.
   **total** density, its matrix added to both spins. A term that depends on
   the spin density is out of scope.
 - An electron count and a multiplicity that do not fit are an
-  `InvalidConfig`.
+  `InvalidConfig`, and so is an `Options::exchange` other than 1, the
+  closed-shell `rhf`'s alone.
 
 **The checks** (`tests/uhf.rs`, against `reference/uhf.py`, PySCF's
 `scf.UHF(mol).density_fit`, 1.2 s): `molecules.json`'s two open shells,
