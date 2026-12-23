@@ -20,16 +20,22 @@
 //!   take, [`k2_least`]);
 //! - the `df_cubic` step's group k = 3, eq. exyz at a root's density less
 //!   the moved term ([`k3`](k3()), its layout [`K3Spans`], its inputs
-//!   [`K3Inputs`] and the ERI buffer its calls take, [`k3_least`]).
+//!   [`K3Inputs`] and the ERI buffer its calls take, [`k3_least`]), and
+//!   at a state average's root ([`k3_averaged`] and z's share
+//!   [`K3Average`], formed from z by [`k3_average`] in its layout
+//!   [`K3AverageSpans`], from [`K3AverageInputs`] into
+//!   [`K3AverageInto`]).
 
 #![forbid(unsafe_code)]
 
 mod k10;
 mod k2;
 mod k3;
+mod k3_average;
 mod response;
 
 pub use k2::{K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least};
 pub use k3::{K3Average, K3Inputs, K3Spans, k3, k3_averaged, k3_least};
+pub use k3_average::{K3AverageInputs, K3AverageInto, K3AverageSpans, k3_average};
 pub use k10::{K10Inputs, K10Spans, K10Tenants, k0, k1, k10_least};
 pub use response::{ResponseSpans, ResponseTenants, response, response_averaged, response_least};
