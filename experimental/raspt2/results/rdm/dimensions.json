@@ -1,0 +1,691 @@
+{
+ "cases": [
+  {
+   "case": "nh3_str2_631g_ras121",
+   "ras": [
+    1,
+    2,
+    1
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    2,
+    2
+   ],
+   "space": {
+    "dimension": 22,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus1": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus2": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "cas": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus2_over_plus1": 1.0
+  },
+  {
+   "case": "nh3_str2_631g_ras121_sa2",
+   "ras": [
+    1,
+    2,
+    1
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    2,
+    2
+   ],
+   "space": {
+    "dimension": 22,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus1": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus2": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "cas": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus2_over_plus1": 1.0
+  },
+  {
+   "case": "nh3_cation_631g_ras112",
+   "ras": [
+    1,
+    1,
+    2
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    2,
+    1
+   ],
+   "space": {
+    "dimension": 10,
+    "alpha_strings": 5,
+    "beta_strings": 4
+   },
+   "plus1": {
+    "dimension": 22,
+    "alpha_strings": 6,
+    "beta_strings": 4
+   },
+   "plus2": {
+    "dimension": 24,
+    "alpha_strings": 6,
+    "beta_strings": 4
+   },
+   "cas": {
+    "dimension": 24,
+    "alpha_strings": 6,
+    "beta_strings": 4
+   },
+   "plus2_over_plus1": 1.0909090909090908
+  },
+  {
+   "case": "h2o_631g_ras222",
+   "ras": [
+    2,
+    2,
+    2
+   ],
+   "max_holes": 2,
+   "max_electrons": 2,
+   "nelec": [
+    3,
+    3
+   ],
+   "space": {
+    "dimension": 236,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus1": {
+    "dimension": 372,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus2": {
+    "dimension": 400,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "cas": {
+    "dimension": 400,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus2_over_plus1": 1.075268817204301
+  },
+  {
+   "case": "nh3_str2_631g_ras121_random",
+   "ras": [
+    1,
+    2,
+    1
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    2,
+    2
+   ],
+   "space": {
+    "dimension": 22,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus1": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus2": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "cas": {
+    "dimension": 36,
+    "alpha_strings": 6,
+    "beta_strings": 6
+   },
+   "plus2_over_plus1": 1.0
+  }
+ ],
+ "ladder": [
+  {
+   "ras": [
+    2,
+    2,
+    2
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    3,
+    3
+   ],
+   "space": {
+    "dimension": 60,
+    "alpha_strings": 14,
+    "beta_strings": 14
+   },
+   "plus1": {
+    "dimension": 236,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus2": {
+    "dimension": 372,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "cas": {
+    "dimension": 400,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus2_over_plus1": 1.576271186440678
+  },
+  {
+   "ras": [
+    2,
+    2,
+    2
+   ],
+   "max_holes": 2,
+   "max_electrons": 2,
+   "nelec": [
+    3,
+    3
+   ],
+   "space": {
+    "dimension": 236,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus1": {
+    "dimension": 372,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus2": {
+    "dimension": 400,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "cas": {
+    "dimension": 400,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus2_over_plus1": 1.075268817204301
+  },
+  {
+   "ras": [
+    2,
+    2,
+    2
+   ],
+   "max_holes": 3,
+   "max_electrons": 3,
+   "nelec": [
+    3,
+    3
+   ],
+   "space": {
+    "dimension": 372,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus1": {
+    "dimension": 400,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus2": {
+    "dimension": 400,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "cas": {
+    "dimension": 400,
+    "alpha_strings": 20,
+    "beta_strings": 20
+   },
+   "plus2_over_plus1": 1.0
+  },
+  {
+   "ras": [
+    4,
+    4,
+    4
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    6,
+    6
+   ],
+   "space": {
+    "dimension": 2084,
+    "alpha_strings": 134,
+    "beta_strings": 134
+   },
+   "plus1": {
+    "dimension": 29596,
+    "alpha_strings": 554,
+    "beta_strings": 554
+   },
+   "plus2": {
+    "dimension": 162716,
+    "alpha_strings": 874,
+    "beta_strings": 874
+   },
+   "cas": {
+    "dimension": 853776,
+    "alpha_strings": 924,
+    "beta_strings": 924
+   },
+   "plus2_over_plus1": 5.497905122313826
+  },
+  {
+   "ras": [
+    4,
+    4,
+    4
+   ],
+   "max_holes": 2,
+   "max_electrons": 2,
+   "nelec": [
+    6,
+    6
+   ],
+   "space": {
+    "dimension": 29596,
+    "alpha_strings": 554,
+    "beta_strings": 554
+   },
+   "plus1": {
+    "dimension": 162716,
+    "alpha_strings": 874,
+    "beta_strings": 874
+   },
+   "plus2": {
+    "dimension": 441036,
+    "alpha_strings": 924,
+    "beta_strings": 924
+   },
+   "cas": {
+    "dimension": 853776,
+    "alpha_strings": 924,
+    "beta_strings": 924
+   },
+   "plus2_over_plus1": 2.710464859018167
+  },
+  {
+   "ras": [
+    4,
+    4,
+    4
+   ],
+   "max_holes": 3,
+   "max_electrons": 3,
+   "nelec": [
+    6,
+    6
+   ],
+   "space": {
+    "dimension": 162716,
+    "alpha_strings": 874,
+    "beta_strings": 874
+   },
+   "plus1": {
+    "dimension": 441036,
+    "alpha_strings": 924,
+    "beta_strings": 924
+   },
+   "plus2": {
+    "dimension": 709324,
+    "alpha_strings": 924,
+    "beta_strings": 924
+   },
+   "cas": {
+    "dimension": 853776,
+    "alpha_strings": 924,
+    "beta_strings": 924
+   },
+   "plus2_over_plus1": 1.6083131535747648
+  },
+  {
+   "ras": [
+    6,
+    4,
+    6
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    8,
+    8
+   ],
+   "space": {
+    "dimension": 4356,
+    "alpha_strings": 270,
+    "beta_strings": 270
+   },
+   "plus1": {
+    "dimension": 134550,
+    "alpha_strings": 2370,
+    "beta_strings": 2370
+   },
+   "plus2": {
+    "dimension": 1682550,
+    "alpha_strings": 7410,
+    "beta_strings": 7410
+   },
+   "cas": {
+    "dimension": 165636900,
+    "alpha_strings": 12870,
+    "beta_strings": 12870
+   },
+   "plus2_over_plus1": 12.505016722408026
+  },
+  {
+   "ras": [
+    6,
+    4,
+    6
+   ],
+   "max_holes": 2,
+   "max_electrons": 2,
+   "nelec": [
+    8,
+    8
+   ],
+   "space": {
+    "dimension": 134550,
+    "alpha_strings": 2370,
+    "beta_strings": 2370
+   },
+   "plus1": {
+    "dimension": 1682550,
+    "alpha_strings": 7410,
+    "beta_strings": 7410
+   },
+   "plus2": {
+    "dimension": 10548000,
+    "alpha_strings": 11610,
+    "beta_strings": 11610
+   },
+   "cas": {
+    "dimension": 165636900,
+    "alpha_strings": 12870,
+    "beta_strings": 12870
+   },
+   "plus2_over_plus1": 6.269055897298743
+  },
+  {
+   "ras": [
+    6,
+    4,
+    6
+   ],
+   "max_holes": 3,
+   "max_electrons": 3,
+   "nelec": [
+    8,
+    8
+   ],
+   "space": {
+    "dimension": 1682550,
+    "alpha_strings": 7410,
+    "beta_strings": 7410
+   },
+   "plus1": {
+    "dimension": 10548000,
+    "alpha_strings": 11610,
+    "beta_strings": 11610
+   },
+   "plus2": {
+    "dimension": 37572192,
+    "alpha_strings": 12786,
+    "beta_strings": 12786
+   },
+   "cas": {
+    "dimension": 165636900,
+    "alpha_strings": 12870,
+    "beta_strings": 12870
+   },
+   "plus2_over_plus1": 3.5620204778157
+  },
+  {
+   "ras": [
+    8,
+    4,
+    8
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    10,
+    10
+   ],
+   "space": {
+    "dimension": 7460,
+    "alpha_strings": 454,
+    "beta_strings": 454
+   },
+   "plus1": {
+    "dimension": 404580,
+    "alpha_strings": 7006,
+    "beta_strings": 7006
+   },
+   "plus2": {
+    "dimension": 9160292,
+    "alpha_strings": 39262,
+    "beta_strings": 39262
+   },
+   "cas": {
+    "dimension": 34134779536,
+    "alpha_strings": 184756,
+    "beta_strings": 184756
+   },
+   "plus2_over_plus1": 22.64148499678679
+  },
+  {
+   "ras": [
+    8,
+    4,
+    8
+   ],
+   "max_holes": 2,
+   "max_electrons": 2,
+   "nelec": [
+    10,
+    10
+   ],
+   "space": {
+    "dimension": 404580,
+    "alpha_strings": 7006,
+    "beta_strings": 7006
+   },
+   "plus1": {
+    "dimension": 9160292,
+    "alpha_strings": 39262,
+    "beta_strings": 39262
+   },
+   "plus2": {
+    "dimension": 106864612,
+    "alpha_strings": 103942,
+    "beta_strings": 103942
+   },
+   "cas": {
+    "dimension": 34134779536,
+    "alpha_strings": 184756,
+    "beta_strings": 184756
+   },
+   "plus2_over_plus1": 11.666070470242651
+  },
+  {
+   "ras": [
+    8,
+    4,
+    8
+   ],
+   "max_holes": 3,
+   "max_electrons": 3,
+   "nelec": [
+    10,
+    10
+   ],
+   "space": {
+    "dimension": 9160292,
+    "alpha_strings": 39262,
+    "beta_strings": 39262
+   },
+   "plus1": {
+    "dimension": 106864612,
+    "alpha_strings": 103942,
+    "beta_strings": 103942
+   },
+   "plus2": {
+    "dimension": 722248164,
+    "alpha_strings": 160390,
+    "beta_strings": 160390
+   },
+   "cas": {
+    "dimension": 34134779536,
+    "alpha_strings": 184756,
+    "beta_strings": 184756
+   },
+   "plus2_over_plus1": 6.758534471635943
+  },
+  {
+   "ras": [
+    10,
+    2,
+    10
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "nelec": [
+    11,
+    11
+   ],
+   "space": {
+    "dimension": 1084,
+    "alpha_strings": 222,
+    "beta_strings": 222
+   },
+   "plus1": {
+    "dimension": 87084,
+    "alpha_strings": 5172,
+    "beta_strings": 5172
+   },
+   "plus2": {
+    "dimension": 3026484,
+    "alpha_strings": 44772,
+    "beta_strings": 44772
+   },
+   "cas": {
+    "dimension": 497634306624,
+    "alpha_strings": 705432,
+    "beta_strings": 705432
+   },
+   "plus2_over_plus1": 34.75361719718892
+  },
+  {
+   "ras": [
+    10,
+    2,
+    10
+   ],
+   "max_holes": 2,
+   "max_electrons": 2,
+   "nelec": [
+    11,
+    11
+   ],
+   "space": {
+    "dimension": 87084,
+    "alpha_strings": 5172,
+    "beta_strings": 5172
+   },
+   "plus1": {
+    "dimension": 3026484,
+    "alpha_strings": 44772,
+    "beta_strings": 44772
+   },
+   "plus2": {
+    "dimension": 55614384,
+    "alpha_strings": 183372,
+    "beta_strings": 183372
+   },
+   "cas": {
+    "dimension": 497634306624,
+    "alpha_strings": 705432,
+    "beta_strings": 705432
+   },
+   "plus2_over_plus1": 18.375905506191344
+  },
+  {
+   "ras": [
+    10,
+    2,
+    10
+   ],
+   "max_holes": 3,
+   "max_electrons": 3,
+   "nelec": [
+    11,
+    11
+   ],
+   "space": {
+    "dimension": 3026484,
+    "alpha_strings": 44772,
+    "beta_strings": 44772
+   },
+   "plus1": {
+    "dimension": 55614384,
+    "alpha_strings": 183372,
+    "beta_strings": 183372
+   },
+   "plus2": {
+    "dimension": 604638576,
+    "alpha_strings": 416220,
+    "beta_strings": 416220
+   },
+   "cas": {
+    "dimension": 497634306624,
+    "alpha_strings": 705432,
+    "beta_strings": 705432
+   },
+   "plus2_over_plus1": 10.871981895906641
+  }
+ ]
+}
