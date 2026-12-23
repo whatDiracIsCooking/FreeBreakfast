@@ -1,12 +1,13 @@
 //! `EriManager::jk_derivative_first_order`, the derivative integrals'
 //! half-transforms at several left factors against one right factor with
 //! the fit held fixed, `V^x_y = Σ_P T^x_P L_y (d_P I − c_P)` (tier 4), on
-//! water in cc-pVDZ / cc-pVDZ-JKFIT (O's d shell among its shells),
-//! unscreened, at a seeded right factor R and seeded left factors, the
-//! first of them R itself. Each run is a plan of two steps on GPU 0, as the
-//! steps run them: one that builds the manager's B from the host's metric,
-//! and a probe that makes one kind of manager's call (the records are
-//! carved once a plan).
+//! water over cc-pVDZ-JKFIT, unscreened, at a seeded right factor R and
+//! seeded left factors, the first of them R itself. The gate runs it in
+//! STO-3G; in cc-pVDZ, O's d shell among its shells, it is slow
+//! (`docs/testing.md`, "Slow cases"). Each run is a plan of two steps on
+//! GPU 0, as the steps run them: one that builds the manager's B from the
+//! host's metric, and a probe that makes one kind of manager's call (the
+//! records are carved once a plan).
 //!
 //! - **Against the gradient pass.** At `L = R`, `2 ⟨R, V^x⟩` is the
 //!   gradient pass's three-centre term `Σ_P ⟨Γ_P, T^x_P⟩` at `D = 2 R Rᵀ`
@@ -47,7 +48,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{part, wwr_blas_operation};
+use fb_core_gpu::device::{fast_tests, part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -376,6 +377,7 @@ fn seeded(state: &mut u64) -> f64 {
     (*state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
 }
 
+/// The water in an orbital set, its fit and the seeded left factors.
 struct Water {
     basis: BasisSet,
     aux: BasisSet,
@@ -384,12 +386,13 @@ struct Water {
     lefts: Vec<f64>,
 }
 
-fn water() -> Water {
+/// The water in the carried orbital set `orbital` over cc-pVDZ-JKFIT.
+fn water(orbital: &str) -> Water {
     let xyz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz");
     let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
     let place =
         |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
-    let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
+    let basis = place(fb_io::basis::resolve_basis(orbital).unwrap());
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
@@ -458,20 +461,36 @@ fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
     (off, b.iter().fold(0.0_f64, |m, v| m.max(v.abs())))
 }
 
-/// Every check of the module's list.
+/// The water in STO-3G: every check of the module's list, the family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn first_order_derivative_jk_matches_the_gradient_its_symmetry_and_itself_in_blocks() {
-    let w = water();
+    check(&water("sto-3g"));
+}
+
+/// The water in cc-pVDZ, slow ("Slow cases"): the gate runs STO-3G's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn first_order_derivative_jk_matches_the_gradient_its_symmetry_and_itself_in_blocks_in_cc_pvdz() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&water("cc-pvdz"));
+}
+
+/// Every check of the module's list on `w`.
+fn check(w: &Water) {
     let (n, n_atom) = (w.dims.n_ao, w.basis.natoms() as usize);
     let (nk, n3) = (n * K, 3 * n_atom);
-    let wide = run(&w, Job::FirstOrder, (None, n_atom, K * LEFTS));
+    let wide = run(w, Job::FirstOrder, (None, n_atom, K * LEFTS));
     assert_eq!(
         wide.blocks,
         [(0..n_atom, 0..LEFTS)],
         "every atom and left factor in one block"
     );
-    let g = run(&w, Job::Gradient, (None, n_atom, K)).three_center;
+    let g = run(w, Job::Gradient, (None, n_atom, K)).three_center;
 
     // ⟨L_x, V^z_y⟩ for every left factor pair and coordinate.
     let dot = |x: usize, y: usize, z: usize| -> f64 {
@@ -506,7 +525,7 @@ fn first_order_derivative_jk_matches_the_gradient_its_symmetry_and_itself_in_blo
     // The least buffer that holds a run of one atom at one left factor.
     let one = EriManager::jk_derivative_least(&w.dims, &w.aux, K, 1).0 as u64;
     let least = EriManager::least_mem_per_gpu(&w.dims, 1, 2).max(one);
-    let narrow = run(&w, Job::FirstOrder, (Some(least), 1, K));
+    let narrow = run(w, Job::FirstOrder, (Some(least), 1, K));
     println!("at {least} bytes: blocks {:?}", narrow.blocks);
     assert!(
         narrow.blocks.iter().all(|(atoms, _)| atoms.len() == 1),

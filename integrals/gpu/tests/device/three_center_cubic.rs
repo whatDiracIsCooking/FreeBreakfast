@@ -1,12 +1,13 @@
 //! `fb_integrals_sys::three_center_cubic_class`, the three-center
 //! integrals' third derivative `Σ Γ_mnP d³(mn|P)/dR_x dR_y dR_z` (tier 4),
-//! at a fixed random `Γ`, spherical on all three indices, in cc-pVTZ /
-//! cc-pVTZ-acCD-6-6 on two molecules with no symmetry to hide a sign: a
-//! skew water, whose oxygen carries orbital shells through f and aux shells
-//! through i and its hydrogens d and g, so its cells reach the f classes,
-//! and a skew ZnH2, whose zinc carries g orbital shells and aux shells
-//! through l = 8, so its cells reach every class the kernels have,
-//! `la ≤ lb ≤ 4` against `lP ≤ 8`, 135 of them.
+//! at a fixed random `Γ`, spherical on all three indices, on two molecules
+//! with no symmetry to hide a sign: a skew water in cc-pVDZ /
+//! cc-pVDZ-acCD-6-6, whose oxygen carries orbital shells through d and aux
+//! shells through g, and in cc-pVTZ / cc-pVTZ-acCD-6-6, through f and i
+//! and its hydrogens d and g, so its cells reach the f classes; and a skew
+//! ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, whose zinc carries g orbital shells
+//! and aux shells through l = 8, so its cells reach every class the
+//! kernels have, `la ≤ lb ≤ 4` against `lP ≤ 8`, 135 of them.
 //!
 //! **Against a central difference** of the Hessian `three_center_hessian_class`
 //! leaves at the same `Γ`, along two seeded unit directions `v` of all the
@@ -48,13 +49,14 @@
 //! rounding, plus its truncation `h⁴ H⁽⁵⁾ / 30`, the Hessian's fifth
 //! derivative along `v`. Every term a displacement moves couples two atoms
 //! through an exponent no larger than hydrogen's largest, `μ` (67.7, its
-//! largest aux exponent in cc-pVTZ-acCD-6-6; its orbital one is 33.9),
-//! in both molecules, and each derivative reads one order up, a factor of
+//! largest aux exponent in cc-pVTZ-acCD-6-6, its orbital one 33.9; 26.0 in
+//! cc-pVDZ-acCD-6-6), in each molecule, and each derivative reads one order up, a factor of
 //! at most about `2 √μ` = 16.5, so `H⁽⁵⁾ ≤ (2 √μ)⁵ t_H`, 1.2e6 `t_H`, and
 //! the truncation at h = 5e-4 is under 2.6e-9 `t_H`. The rounding part
 //! falls as `1 / h` and the truncation rises as `h⁴`: at h = 5e-4 the
-//! water's rounding part is 3.4e-7 `t_H` (`κ` 462, `√N` 1,091) and the
-//! truncation under a hundredth of it, while at 1e-3 it would be a quarter.
+//! cc-pVTZ water's rounding part is 3.4e-7 `t_H` (`κ` 462, `√N` 1,091)
+//! and the truncation under a hundredth of it, while at 1e-3 it would be
+//! a quarter.
 //! The contraction with `v` (unit, so `Σ |v_x| ≤ √(3 n_atom)`) adds at
 //! most `√(3 n_atom) ε_T` on the analytic side. The bar is twice their
 //! sum, every part computed from the launches' own `t` and printed.
@@ -92,12 +94,15 @@
 //! ZnH2 (`κ` 1,666, `√N` 2,503, `t_T` 1.6e5 against max |T| 20) within
 //! 2.4e-7 of a bar of 1.8e-2, its asymmetry 0.04 and its sums 0.20
 //! `ε √n_cell t_T`, the tensor 251 s against the Hessian's 74 s, and
-//! the reference's four Hessians a direction about 300 s. With `κ`
+//! the reference's four Hessians a direction about 300 s. On the GH200
+//! (debug), the cc-pVDZ water within 1.4e-8 of a bar of 4.8e-7 (`κ` 20.7,
+//! `√N` 251), the tensor 0.11 s against the Hessian's 0.04 s once the
+//! kernels are loaded. With `κ`
 //! over every triple, on the RTX 3080 (debug): the water within 4.1e-8 of
 //! a bar of 6.2e-5 (`κ` 462); the ZnH2 within 2.4e-7 of 7.2e-2 (`κ`
-//! 6,629, Zn g, Zn g and Zn l = 8). The water is the
-//! family's representative; the ZnH2 is a slow case (`docs/testing.md`,
-//! "Slow cases").
+//! 6,629, Zn g, Zn g and Zn l = 8). The cc-pVDZ water is the family's
+//! representative; the cc-pVTZ water and the ZnH2 are slow cases
+//! (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -127,9 +132,6 @@ use fb_integrals_sys::{
 
 /// The step of the central difference, bohr.
 const H: f64 = 5e-4;
-/// Hydrogen's largest exponent over its orbital and aux shells, the bound
-/// on the exponent coupling two atoms (module docs).
-const MU: f64 = 67.74;
 /// The bar on the asymmetry, in units of `ε √n_add t_T` (module docs).
 const SYMMETRY_FACTOR: f64 = 2.0;
 /// The bar on the sums over the atoms, in the same units.
@@ -138,8 +140,26 @@ const SUM_FACTOR: f64 = 4.0;
 const SEED: u64 = 0x2798;
 /// The seeds of the two directions the difference is taken along.
 const DIRECTIONS: [u64; 2] = [0x2798_0001, 0x2798_0002];
-/// The orbital and aux sets of both cases.
-const NAMES: (&str, &str) = ("cc-pvtz", "cc-pvtz-accd-6-6");
+/// A case's orbital and aux sets, and hydrogen's largest exponent over
+/// their shells, `μ`, the bound on the exponent coupling two atoms (module
+/// docs).
+#[derive(Clone, Copy)]
+struct Sets {
+    names: (&'static str, &'static str),
+    mu: f64,
+}
+
+/// cc-pVDZ / cc-pVDZ-acCD-6-6: the oxygen's orbital shells through d and
+/// aux through g, the hydrogens' p and d.
+const DZ: Sets = Sets {
+    names: ("cc-pvdz", "cc-pvdz-accd-6-6"),
+    mu: 26.02,
+};
+/// cc-pVTZ / cc-pVTZ-acCD-6-6 (module docs).
+const TZ: Sets = Sets {
+    names: ("cc-pvtz", "cc-pvtz-accd-6-6"),
+    mu: 67.74,
+};
 /// This file's reference, `tests/data/three_center_cubic_fd.json`.
 const TEST: &str = "three_center_cubic";
 /// What the reference was taken at.
@@ -172,19 +192,18 @@ fn zinc_hydride() -> Molecule {
     )
 }
 
-/// A case: a key into the reference and its molecule.
-type Case = (&'static str, fn() -> Molecule);
+/// A case: its molecule's label, the molecule and its sets.
+type Case = (&'static str, fn() -> Molecule, Sets);
 /// The cases.
-const CASES: [Case; 2] = [("water", water), ("znh2", zinc_hydride)];
+const CASES: [Case; 3] = [
+    ("water", water, DZ),
+    ("water", water, TZ),
+    ("znh2", zinc_hydride, TZ),
+];
 
 /// A case's key in the reference: its label and sets.
-fn key(label: &str) -> String {
-    format!("{label}/{}/{}", NAMES.0, NAMES.1)
-}
-
-/// `label`'s case.
-fn case(label: &str) -> Case {
-    *CASES.iter().find(|c| c.0 == label).expect("a case")
+fn key((label, _, sets): &Case) -> String {
+    format!("{label}/{}/{}", sets.names.0, sets.names.1)
 }
 
 /// `m` with its atoms at `at`, bohr.
@@ -642,8 +661,8 @@ fn highest(basis: &BasisSet) -> Vec<i32> {
 
 /// `κ`, the largest `κ_la κ_lb κ_lP` over every triple of atoms (module
 /// docs).
-fn harmonic_growth(m: &Molecule) -> f64 {
-    let (orbital, aux) = bases(m, NAMES);
+fn harmonic_growth(m: &Molecule, names: (&str, &str)) -> f64 {
+    let (orbital, aux) = bases(m, names);
     let (lo, lx) = (highest(&orbital), highest(&aux));
     let n = lo.len();
     let mut growth = 0.0_f64;
@@ -684,20 +703,21 @@ fn since(start: Instant) -> f64 {
 
 /// The tensor's contraction with each direction against the committed
 /// difference of the Hessian, the guard, its symmetry and its sums over the
-/// atoms, for `label`'s case.
-fn check(label: &str) {
+/// atoms, for `case`.
+fn check(case: Case) {
     check_library().expect("the library is the bindings'");
-    let reference = fd::read(TEST, &TAKEN, &key(label));
+    let reference = fd::read(TEST, &TAKEN, &key(&case));
     let ledger = ledger();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
-    let (_, molecule) = case(label);
+    let (label, molecule, sets) = case;
+    let names = sets.names;
     let m = molecule();
-    let here = Geometry::new(&budget, &stream, &m, NAMES);
+    let here = Geometry::new(&budget, &stream, &m, names);
     let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
     let d_gamma = device(&budget, &stream, &gamma);
     let root_n = ((here.n_ao * here.n_ao * here.n_aux) as f64).sqrt();
-    let growth = harmonic_growth(&m);
+    let growth = harmonic_growth(&m, names);
     let kappas: Vec<f64> = (0..=FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM)
         .map(kappa)
         .collect();
@@ -732,7 +752,7 @@ fn check(label: &str) {
     let at = |x: usize, y: usize, z: usize| (x * n + y) * n + z;
 
     let rounding = 1.5 * eps_h / H;
-    let truncation = H.powi(4) * (2.0 * MU.sqrt()).powi(5) * t_h / 30.0;
+    let truncation = H.powi(4) * (2.0 * sets.mu.sqrt()).powi(5) * t_h / 30.0;
     let analytic = (n as f64).sqrt() * eps_t;
     let bar = 2.0 * (rounding + truncation + analytic);
     let mut worst = 0.0_f64;
@@ -790,8 +810,8 @@ fn check(label: &str) {
          {rounding:.2e}, truncation {truncation:.2e}, analytic {analytic:.2e}); asymmetry \
          {asymmetry:.2e}, {:.2e} of max |T|, {:.2} ε √n_add t_T (n_add {adds}, {n_cell} cells); \
          max |Σ_A| {drift:.2e}, {:.2e} of max |T|, {:.2} ε √n_add t_T",
-        NAMES.0,
-        NAMES.1,
+        names.0,
+        names.1,
         here.n_ao,
         here.n_aux,
         2.0 * eps_h,
@@ -817,11 +837,23 @@ fn check(label: &str) {
     );
 }
 
-/// The water's case, the f classes: the family's representative.
+/// The water in cc-pVDZ, the classes through `(dd|4)`: the family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn matches_the_difference_of_the_hessian_is_symmetric_and_sums_to_zero() {
-    check("water");
+    check(CASES[0]);
+}
+
+/// The water in cc-pVTZ, the f classes: a slow case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn matches_the_difference_of_the_hessian_at_f_and_l_6() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(CASES[1]);
 }
 
 /// The ZnH2's case, every class through `(gg|8)`: a slow case.
@@ -832,7 +864,7 @@ fn matches_the_difference_of_the_hessian_at_g_and_l_8() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    check("znh2");
+    check(CASES[2]);
 }
 
 /// The generator (`docs/testing.md`, "Finite-difference references are
@@ -855,13 +887,14 @@ fn writes_the_difference_references() {
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let mut cases = std::collections::BTreeMap::new();
-    for (label, molecule) in CASES {
+    for case in CASES {
+        let (label, molecule, Sets { names, .. }) = case;
         let m = molecule();
-        let here = Geometry::new(&budget, &stream, &m, NAMES);
+        let here = Geometry::new(&budget, &stream, &m, names);
         let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
         let d_gamma = device(&budget, &stream, &gamma);
         let value = |by: f64, v: &[f64]| {
-            Geometry::new(&budget, &stream, &displaced(&m, by, v), NAMES)
+            Geometry::new(&budget, &stream, &displaced(&m, by, v), names)
                 .derivative(&budget, &stream, &d_gamma, 2, false)
         };
         let n = 3 * here.n_atom;
@@ -881,7 +914,7 @@ fn writes_the_difference_references() {
             })
             .collect();
         cases.insert(
-            key(label),
+            key(&case),
             fd::Case {
                 value: here.derivative(&budget, &stream, &d_gamma, 2, false),
                 difference,
