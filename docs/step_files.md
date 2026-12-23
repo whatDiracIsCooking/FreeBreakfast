@@ -181,6 +181,7 @@ and fields.
 | `ccsd_response` | `ccsd_response.json`, `ccsd_response_z.npy`, `ccsd_response_relaxed.npy`, `ccsd_response_relaxed_ao.npy`, `ccsd_response_energy_weighted.npy`, `ccsd_response_gamma3.npy` | no | Fortran (z); C (D_rel, D_rel,AO, W, Γ3_rel) | `ccsd/gradient/response/mod.rs` |
 | `df_gradient` under `[ccsd]` | `ccsd_df_gradient.json`, `ccsd_three_center_gradient.npy`, `ccsd_metric_weight.npy` | no | C (`ccsd_three_center_gradient.npy`); Fortran (`ccsd_metric_weight.npy`) | `ccsd/gradient/df.rs` |
 | `ccsd_hessian_amplitudes` | `ccsd_hessian_amplitudes.json` (t^x, the part and the stacks are in none, so a load is refused) | no | none | `ccsd/hessian/amplitudes.rs` |
+| `ccsd_hessian_response` | `ccsd_hessian_response.npy` | no | C | `ccsd/hessian/response.rs` |
 | `eom` | `eom.json`; `eom_r1.npy`, `eom_r2.npy` | `eom.json` yes; the vectors only under `[eom] write = true` | C | `eom/mod.rs`; `write` in `eom/options.rs` |
 | `eom_left` | `eom_left.json`; `eom_l1.npy`, `eom_l2.npy` | no: an intermediate's, all three under `[eom_left] write = true` | C | `eom/left.rs` |
 | `eom_transition` | `eom_transition.json` | no: an intermediate's, under `[eom_transition] write = true` | — | `eom/transition.rs` |
