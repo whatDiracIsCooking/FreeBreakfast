@@ -6316,7 +6316,7 @@ const NO_LIFT: Lift = Lift {
 /// another, every class with a solve in [`Class::ALL`]'s order
 /// ([`matrices_len`] each), each with its `roots − 1` bras' S^(J,I) and
 /// S₁^(J,I) after it ([`transition_matrices_len`] each).
-fn store_len(counts: &Counts, roots: usize) -> usize {
+pub(super) fn store_len(counts: &Counts, roots: usize) -> usize {
     Class::ALL
         .iter()
         .filter(|&&c| c != Class::Sijrs)
@@ -6330,7 +6330,12 @@ fn store_len(counts: &Counts, roots: usize) -> usize {
 /// determinants: the most of the walk backwards', each class's second
 /// order (Sijrs's SC's) and the lift's (u's norm and Γ(u, u) held before
 /// the more of a lift's and a transition RDM's tile of one determinant).
-fn pc_walks(counts: &Counts, n_det: usize, batch: Batch, lwork: usize) -> Result<(usize, usize)> {
+pub(super) fn pc_walks(
+    counts: &Counts,
+    n_det: usize,
+    batch: Batch,
+    lwork: usize,
+) -> Result<(usize, usize)> {
     let n = counts.act;
     let rdms = n.pow(2) + n.pow(4) + n.pow(6);
     let (mut device, mut pinned) =
@@ -6842,7 +6847,7 @@ where
     reason = "the point, the direction and u; the base walks; the host ends"
 )]
 #[track_caller]
-fn class_lifts<H, I>(
+pub(super) fn class_lifts<H, I>(
     gpu: &GpuResources,
     (counts, strings): (&Counts, (&DeviceStringSet, &DeviceStringSet)),
     (inputs, dot, u): (&EnergyInputs<'_>, &EnergyInputs<'_>, Part<'_, f64>),

@@ -62,25 +62,25 @@ use crate::common::fd;
 
 const TEST: &str = "nevpt2_sc_cubic_product_device";
 /// Check (a)'s step, the seed of z and the lines' seeds.
-const TAKEN: fd::Taken = fd::Taken {
+pub(crate) const TAKEN: fd::Taken = fd::Taken {
     h: 9.765_625e-4,
     seed: 5223,
     directions: [52_231, 52_232],
 };
 /// Check (c)'s step h₃.
-const H3: f64 = 7.812_5e-3;
+pub(crate) const H3: f64 = 7.812_5e-3;
 /// Check (a) against its difference, of each output's largest element.
-const BAR: f64 = 1e-7;
+pub(crate) const BAR: f64 = 1e-7;
 /// The energy's rounding σ_E, in units of ε |E|: a few ulp.
-const ULPS: f64 = 4.0;
+pub(crate) const ULPS: f64 = 4.0;
 /// The nine-point third difference's rounding bound, in units of σ_E / h₃³.
-const ROUNDING: f64 = 7.55;
+pub(crate) const ROUNDING: f64 = 7.55;
 /// The guard, absolute.
-const GUARD: f64 = 1e-10;
+pub(crate) const GUARD: f64 = 1e-10;
 /// The seed of the point.
 const POINT_SEED: u64 = 52_230;
 /// The orbital spaces and the aux functions.
-const COUNTS: Counts = Counts {
+pub(crate) const COUNTS: Counts = Counts {
     aux: 12,
     core: 2,
     act: 4,
@@ -90,11 +90,11 @@ const COUNTS: Counts = Counts {
 const ELECTRONS: usize = 2;
 /// h's diagonal: the core's, the active orbitals' and the virtuals'.
 const ENERGIES: [f64; 11] = [-2.0, -1.6, -0.4, -0.15, 0.15, 0.4, 0.8, 1.1, 1.5, 2.0, 2.6];
-const BATCH: Batch = Batch::Budget;
+pub(crate) const BATCH: Batch = Batch::Budget;
 /// The outputs, in the product's order.
-const NAMES: [&str; 5] = ["h̄", "Λ", "y", "X", "A"];
+pub(crate) const NAMES: [&str; 5] = ["h̄", "Λ", "y", "X", "A"];
 
-fn functional() -> Functional {
+pub(crate) fn functional() -> Functional {
     Functional {
         counts: COUNTS,
         frozen: 0,
@@ -103,7 +103,7 @@ fn functional() -> Functional {
     }
 }
 
-fn set() -> StringSet {
+pub(crate) fn set() -> StringSet {
     StringSet::new(COUNTS.act, ELECTRONS).unwrap()
 }
 
@@ -123,21 +123,21 @@ fn unit(x: Vec<f64>) -> Vec<f64> {
     x.into_iter().map(|a| a / norm).collect()
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 /// A point or a line of (h, B, c), h `n_mo²`, B `[p][q][Q]`.
 #[derive(Clone)]
-struct Point {
-    h: Vec<f64>,
-    b: Vec<f64>,
-    c: Vec<f64>,
+pub(crate) struct Point {
+    pub(crate) h: Vec<f64>,
+    pub(crate) b: Vec<f64>,
+    pub(crate) c: Vec<f64>,
 }
 
 impl Point {
     /// `self + t along`.
-    fn moved(&self, along: &Point, t: f64) -> Point {
+    pub(crate) fn moved(&self, along: &Point, t: f64) -> Point {
         let at = |x: &[f64], d: &[f64]| x.iter().zip(d).map(|(a, b)| a + t * b).collect();
         Point {
             h: at(&self.h, &along.h),
@@ -147,7 +147,7 @@ impl Point {
     }
 
     /// The point with its root on the sphere, and λ = |c|.
-    fn normalized(&self) -> (Point, f64) {
+    pub(crate) fn normalized(&self) -> (Point, f64) {
         let norm = dot(&self.c, &self.c).sqrt();
         let mut p = self.clone();
         p.c.iter_mut().for_each(|x| *x /= norm);
@@ -168,7 +168,7 @@ fn singlet(seed: u64, c: Option<&[f64]>) -> Vec<f64> {
 }
 
 /// The seeded point.
-fn point() -> Point {
+pub(crate) fn point() -> Point {
     let (m, q) = (functional().n_mo(), COUNTS.aux);
     let noise = symmetric(&fd::direction(POINT_SEED, m * m), m, 1);
     let scale = (m * m) as f64;
@@ -188,7 +188,7 @@ fn point() -> Point {
 }
 
 /// Line `k` of `TAKEN`'s: (ḣ, Ḃ, ċ), or (0, 0, ċ).
-fn line(k: usize, at: &Point) -> Point {
+pub(crate) fn line(k: usize, at: &Point) -> Point {
     let (m, q) = (functional().n_mo(), COUNTS.aux);
     let seed = TAKEN.directions[k];
     let mut c = singlet(seed * 100 + 2, Some(&at.c));
@@ -205,7 +205,7 @@ fn line(k: usize, at: &Point) -> Point {
 
 /// The fixed multipliers z: symmetric, over the core–core and the
 /// virtual–virtual pairs off the diagonal, 0.05 in scale.
-fn multipliers() -> Vec<f64> {
+pub(crate) fn multipliers() -> Vec<f64> {
     let m = functional().n_mo();
     let (nc, v0) = (COUNTS.core, COUNTS.core + COUNTS.act);
     let r = fd::direction(TAKEN.seed + 30, m * m);
@@ -222,7 +222,7 @@ fn multipliers() -> Vec<f64> {
     z
 }
 
-fn ledger() -> Ledger {
+pub(crate) fn ledger() -> Ledger {
     fb_ci::check_library().unwrap();
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
@@ -231,7 +231,7 @@ fn ledger() -> Ledger {
 }
 
 /// `values` on GPU 0, synced; one element at least.
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
+pub(crate) fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
     let len = values.len().max(1);
     let mut buf = budget.device::<f64>(0, len);
     let mut staged = budget.pinned::<f64>(0, len);
@@ -240,7 +240,7 @@ fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64
     buf
 }
 
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &Part<'_, f64>) -> Vec<f64> {
+pub(crate) fn download(budget: &Budget<'_>, stream: &Stream, buf: &Part<'_, f64>) -> Vec<f64> {
     let len = buf.len();
     let host = budget.pinned::<f64>(0, len.max(1));
     let host = stream.download(host, buf).unwrap().sync().unwrap();
@@ -360,17 +360,17 @@ fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
     }
 }
 
-fn largest(v: &[f64]) -> f64 {
+pub(crate) fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
-fn worst(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn worst(a: &[f64], b: &[f64]) -> f64 {
     a.iter()
         .zip(b)
         .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
 }
 
-fn key(k: usize) -> String {
+pub(crate) fn key(k: usize) -> String {
     format!("line{k}")
 }
 
