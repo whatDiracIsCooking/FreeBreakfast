@@ -6,12 +6,21 @@
 //! λ^x, z and z^x, no second-order response).
 //!
 //! State-specific, [`response`]: no z^x is solved. At root I of a state
-//! average whose weights all differ, [`response_averaged`]: the same
-//! groups by [`k2_averaged`] and by [`k1`](k1()) and [`k0`](k0()) at z
-//! and z^x, z^x the caller's from [`crate::cubic::response::solve`] on the
+//! average at fixed weights, [`response_averaged`]: the same groups by
+//! [`k2_averaged`] and by [`k1`](k1()) and [`k0`](k0()) at z and z^x,
+//! z^x the caller's from [`crate::cubic::response::solve`] on the
 //! operator λ^x was solved on, and k = 3 is [`k3_averaged`](super::k3_averaged()).
-//! With every pair rotating, the operator's layout at the weights is
-//! [`Rotations::Every`]'s, the one [`k1`](k1()) and [`k0`](k0()) read.
+//! [`k1`](k1()) and [`k0`](k0()) read columns at [`Rotations::Every`]:
+//! with every pair rotating that is the operator's layout; past an
+//! equal-weight pair λ^x, z and z^x are padded to it with a zero Θ there,
+//! which each multilinear term reads as the pair's absence.
+//!
+//! **An equal-weight block holding root I** (`docs/casscf_cubic.md`, "Root
+//! rotations", eq. elim) adds its three terms from the solve's ℍ^x and
+//! φ^x: [`rotation::second`], `2 Σ_s φ^z_Is ℍ^xy_Is` as E_xy and its
+//! response terms at `2 Σ_s φ^z_Is d_Is` (the page's "Equal-weight pairs"
+//! decision), into e2; the two sums of products of ℍ^x
+//! ([`rotation::sums`]) into e1.
 //!
 //! [`k2`](k2()) holds one coordinate's first-order density on the device
 //! at a time, so its run is every coordinate; the walks' runs of atoms,
@@ -23,7 +32,7 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, lt};
-use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
@@ -31,7 +40,12 @@ use super::{
     K2Average, K2Inputs, K2Spans, K2Tenants, K10Inputs, K10Spans, K10Tenants, k0, k1, k2,
     k2_averaged, k2_least, k10_least,
 };
+use crate::cubic::rotation;
 use crate::third_derivative::Rotations;
+use crate::zvector::rotating_pairs;
+
+/// The GPU the padded columns and eq. elim's host ends live on.
+const GPU0: usize = 0;
 
 /// The `(device, pinned)` bytes of the ERI buffer [`response`]'s manager
 /// calls take at their least, at `(n_mo, n_core, n_act)` orbitals over
@@ -66,17 +80,73 @@ pub fn response_least(
 }
 
 /// [`response`]'s scratch on gpu0: [`K2Spans`] first, then [`K10Spans`]
-/// past it. A caller's own tenants go past [`Self::bytes`], and at an
-/// average before [`Self::averaged`]'s too.
+/// past it; past an equal-weight pair, the padded columns and eq. elim's
+/// tenants ([`Self::averaged`]) past those. A caller's
+/// own tenants go past [`Self::bytes`], and at an average before
+/// [`Self::averaged`]'s too.
 pub struct ResponseSpans {
     k2: K2Spans,
     k10: K10Spans,
+    pad: Option<Pad>,
+    bytes: (usize, usize),
+}
+
+/// The tenants past an equal-weight pair: λ^x, z and z^x at
+/// [`Rotations::Every`] on the host (`3 n_atom`, one and `3 n_atom`
+/// columns); and when root I's pair is one, [`rotation::Spans`] at its
+/// one-hot weights and the diagonal sum's `(3 n_atom)³` host accumulator.
+struct Pad {
+    weights: Vec<f64>,
+    root: usize,
+    columns: [Span<f64>; 3],
+    elim: Option<(rotation::Spans, Span<f64>)>,
 }
 
 /// [`ResponseSpans`] carved for one body ([`ResponseSpans::carve`]).
 pub struct ResponseTenants<'a> {
     k2: K2Tenants<'a>,
     k10: K10Tenants<'a>,
+    pad: Option<PadTenants<'a>>,
+}
+
+/// [`Pad`] carved.
+struct PadTenants<'a> {
+    weights: Vec<f64>,
+    root: usize,
+    columns: [PinnedScratch<'a, f64>; 3],
+    elim: Option<(rotation::Tenants<'a>, PinnedScratch<'a, f64>)>,
+}
+
+/// An equal-weight block's ℍ^x and φ^x, as [`response_averaged`] takes
+/// them.
+type Block<'a> = Option<(&'a [f64], &'a [f64])>;
+
+/// Whether a pair holding root `root` of `weights` is eliminated (equal
+/// weights, [`rotating_pairs`]' rule).
+fn in_block(weights: &[f64], root: usize) -> bool {
+    let r = weights.len();
+    let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
+    (pairs.zip(rotating_pairs(weights)))
+        .any(|((low, high), rotates)| !rotates && (low == root || high == root))
+}
+
+/// `columns` columns of `from`, in the operator's layout at `weights`
+/// (Θ at the rotating pairs), into `to` at [`Rotations::Every`] with a
+/// zero Θ at each equal-weight pair.
+fn pad_columns(weights: &[f64], from: &[f64], to: &mut [f64], columns: usize) {
+    let (unequal, every) = (from.len() / columns, to.len() / columns);
+    let head = unequal - Rotations::Unequal.slots(weights);
+    for (source, column) in from.chunks_exact(unequal).zip(to.chunks_exact_mut(every)) {
+        let (rows, theta) = column.split_at_mut(head);
+        rows.copy_from_slice(&source[..head]);
+        let mut slots = source[head..].iter();
+        for (to, rotates) in theta.iter_mut().zip(rotating_pairs(weights)) {
+            *to = match rotates {
+                true => *slots.next().unwrap_or(&0.0),
+                false => 0.0,
+            };
+        }
+    }
 }
 
 impl ResponseSpans {
@@ -108,19 +178,18 @@ impl ResponseSpans {
         )
     }
 
-    /// [`Self::new`]'s layout at root `root` of a state average at
-    /// `weights` over the roots of `sets`, every pair rotating, for
-    /// [`response_averaged`], the next tenants of `device` and `pinned` on
-    /// gpu0: the step lays its own before them, as z^x's
-    /// [`crate::df_hessian::cp_layout`], and declares what the two hold.
+    /// [`Self::new`]'s layout at root `root` of a state average at fixed
+    /// `weights` over the roots of `sets`, for [`response_averaged`], the
+    /// next tenants of `device` and `pinned` on gpu0: the step lays its own
+    /// before them, as z^x's [`crate::df_hessian::cp_layout`], and declares
+    /// what the two hold. Past an equal-weight pair, the padded columns,
+    /// and when root I's pair is one eq. elim's [`rotation::Spans`] and
+    /// accumulator, after [`K10Spans`].
     ///
     /// # Errors
-    /// [`K2Spans::averaged`]'s and [`K10Spans::new`]'s.
+    /// [`K2Spans::averaged`]'s, [`K10Spans::new`]'s and
+    /// [`rotation::Spans::new`]'s.
     #[debug_requires(lt!(root, weights.len()), "the root is one of the average's")]
-    #[debug_requires(
-        eq!(Rotations::Unequal.slots(weights), Rotations::Every.slots(weights)),
-        "the weights all differ"
-    )]
     pub fn averaged(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
@@ -159,20 +228,80 @@ impl ResponseSpans {
         most: usize,
         average: Option<(&[f64], usize)>,
     ) -> Result<ResponseSpans> {
-        let k10 = K10Spans::new(layouts, (dims, n_atom), orbitals, sets, most, average)?;
-        Ok(ResponseSpans { k2, k10 })
+        let (device, pinned) = layouts;
+        let k10 = K10Spans::new(
+            (&mut *device, &mut *pinned),
+            (dims, n_atom),
+            orbitals,
+            sets,
+            most,
+            average,
+        )?;
+        let pad = match average {
+            Some((weights, root))
+                if Rotations::Unequal.slots(weights) < Rotations::Every.slots(weights) =>
+            {
+                let n3 = 3 * n_atom;
+                let dim = sets.0.count() * sets.1.count();
+                let pairs = crate::orbital_pairs::Pairs::new(orbitals.0, orbitals.1, orbitals.2)?;
+                let size = pairs.count() + dim * weights.len() + Rotations::Every.slots(weights);
+                let columns = [n3 * size, size, n3 * size].map(|l| pinned.span(l));
+                let elim = match in_block(weights, root) {
+                    false => None,
+                    true => {
+                        let one_hot: Vec<f64> = (0..weights.len())
+                            .map(|r| f64::from(u8::from(r == root)))
+                            .collect();
+                        let spans = rotation::Spans::new(
+                            (&mut *device, &mut *pinned),
+                            (dims, n_atom),
+                            orbitals,
+                            (&sets.0, &sets.1),
+                            &one_hot,
+                            most,
+                        )?;
+                        Some((spans, pinned.span(n3.pow(3))))
+                    }
+                };
+                Some(Pad {
+                    weights: weights.to_vec(),
+                    root,
+                    columns,
+                    elim,
+                })
+            }
+            _ => None,
+        };
+        Ok(ResponseSpans {
+            k2,
+            k10,
+            pad,
+            bytes: (device.bytes(), pinned.bytes()),
+        })
     }
 
     /// The `(device, pinned)` bytes on gpu0, the manager's tenants included.
     #[must_use]
     pub fn bytes(&self) -> (usize, usize) {
-        self.k10.bytes()
+        self.bytes
     }
 
-    /// The `(device, pinned)` bytes on every other GPU ([`K2Spans::others`]).
+    /// The `(device, pinned)` bytes on every other GPU: the larger of
+    /// [`K2Spans::others`] and, at an equal-weight block holding the root,
+    /// [`rotation::Spans::others`].
     #[must_use]
     pub fn others(&self) -> (usize, usize) {
-        self.k2.others()
+        let k2 = self.k2.others();
+        let elim = (self.pad.as_ref().and_then(|p| p.elim.as_ref()))
+            .map_or((0, 0), |(spans, _)| spans.others());
+        (k2.0.max(elim.0), k2.1.max(elim.1))
+    }
+
+    /// Whether root I's pair is equal-weight, so that
+    /// [`response_averaged`] takes the solve's ℍ^x and φ^x.
+    #[must_use]
+    pub fn holds_block(&self) -> bool {
+        self.pad.as_ref().is_some_and(|p| p.elim.is_some())
     }
 
     /// The tenants carved from `scratch`, once for the body.
@@ -182,9 +311,18 @@ impl ResponseSpans {
     /// is carved twice in one body.
     #[must_use]
     pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> ResponseTenants<'a> {
+        let pin = |span| scratch.pinned(GPU0, span);
         ResponseTenants {
             k2: self.k2.carve(scratch),
             k10: self.k10.carve(scratch),
+            pad: self.pad.map(|p| PadTenants {
+                weights: p.weights,
+                root: p.root,
+                columns: p.columns.map(pin),
+                elim: p
+                    .elim
+                    .map(|(spans, diagonal)| (spans.carve(scratch), pin(diagonal))),
+            }),
         }
     }
 }
@@ -220,21 +358,33 @@ pub fn response(
         dims,
         held,
         (tenants, sigma, sets),
-        (input, None),
+        (input, None, None),
         groups,
     )
 }
 
-/// [`response`] at root I of a state average whose weights all differ
-/// (the module's), its terms `average`'s, z^x solved by
+/// [`response`] at root I of a state average at fixed weights (the
+/// module's), its terms `average`'s, z^x solved by
 /// [`crate::cubic::response::solve`]; `sigma` and `sets` the average's
-/// CI tables and the spans [`ResponseSpans::averaged`]'s.
+/// CI tables and the spans [`ResponseSpans::averaged`]'s. `block` is the
+/// solve's ℍ^x and φ^x ([`crate::cubic::response::Response`]'s
+/// `coupling` and `phi`) when root I's pair is equal-weight
+/// ([`ResponseSpans::holds_block`]), for eq. elim.
 ///
 /// # Errors
-/// As [`response`]'s.
+/// As [`response`]'s and [`rotation::second`]'s.
 ///
 /// # Panics
-/// As [`k2_averaged`]'s, [`k1`](k1())'s and [`k0`](k0())'s.
+/// As [`k2_averaged`]'s, [`k1`](k1())'s, [`k0`](k0())'s and
+/// [`rotation::second`]'s.
+#[debug_requires(
+    eq!(block.is_some(), tenants.pad.as_ref().is_some_and(|p| p.elim.is_some()))
+        && block.is_none_or(|(coupling, phi)| {
+            let n = 3 * input.basis.0.natoms() as usize * input.point.weights.len().pow(2);
+            coupling.len() == n && phi.len() == n
+        }),
+    "ℍ^x and φ^x are given at an equal-weight block holding the root, R² a coordinate each"
+)]
 #[track_caller]
 pub fn response_averaged(
     manager: &EriManager,
@@ -245,7 +395,7 @@ pub fn response_averaged(
         &mut Sigma<'_>,
         (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
     ),
-    (input, average): (&K2Inputs<'_>, &K2Average<'_>),
+    (input, average, block): (&K2Inputs<'_>, &K2Average<'_>, Block<'_>),
     groups: [&mut [f64]; 3],
 ) -> Status {
     body(
@@ -253,7 +403,7 @@ pub fn response_averaged(
         dims,
         held,
         (tenants, sigma, sets),
-        (input, Some(average)),
+        (input, Some(average), block),
         groups,
     )
 }
@@ -269,38 +419,75 @@ fn body(
         &mut Sigma<'_>,
         (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
     ),
-    (input, average): (&K2Inputs<'_>, Option<&K2Average<'_>>),
+    (input, average, block): (&K2Inputs<'_>, Option<&K2Average<'_>>, Block<'_>),
     [e2, e1, e0]: [&mut [f64]; 3],
 ) -> Status {
     let n3 = 3 * input.basis.0.natoms() as usize;
-    let k2_tenants = (&mut tenants.k2, sigma, sets);
+    let ResponseTenants {
+        k2: k2_spans,
+        k10,
+        pad,
+    } = tenants;
+    let k2_tenants = (k2_spans, &mut *sigma, sets);
     match average {
         None => k2(manager, dims, held, k2_tenants, input, 0..n3, e2)?,
         Some(average) => k2_averaged(manager, dims, held, k2_tenants, input, average, 0..n3, e2)?,
     }
+    // Past an equal-weight pair, λ^x, z and z^x at every pair.
+    let (lambda, z) = match (pad.as_mut(), average) {
+        (Some(p), Some(average)) => {
+            let [lambda, z, zx] = &mut p.columns;
+            pad_columns(&p.weights, input.lambda, lambda, n3);
+            pad_columns(&p.weights, average.z, z, 1);
+            pad_columns(&p.weights, average.zx, zx, n3);
+            (&lambda[..], Some((&z[..], &zx[..])))
+        }
+        _ => (input.lambda, average.map(|average| (average.z, average.zx))),
+    };
     let operators = K10Inputs {
         basis: input.basis,
         h_c: (input.point.h, input.point.c),
         roots: input.point.roots,
         first: input.first,
         m1: input.fit.1,
-        lambda: input.lambda,
-        z: average.map(|average| (average.z, average.zx)),
+        lambda,
+        z,
     };
-    k1(
+    k1(manager, dims, held, (&mut *k10, sets), &operators, e1)?;
+    k0(manager, dims, held, (&mut *k10, sets), &operators, e0)?;
+    // Eq. elim at an equal-weight block holding root I.
+    let Some(p) = pad.as_mut() else {
+        return Ok(());
+    };
+    let (Some((rotation_tenants, diagonal)), Some((coupling, phi))) = (p.elim.as_mut(), block)
+    else {
+        return Ok(());
+    };
+    let [lambda, _, _] = &p.columns;
+    let elim = rotation::Inputs {
+        basis: input.basis,
+        charges: input.charges,
+        point: input.point,
+        root: p.root,
+        active: input.active,
+        rdms: input.rdms,
+        fit: input.fit,
+        first: input.first,
+        lambda,
+        phi,
+    };
+    rotation::second(
         manager,
         dims,
         held,
-        (&mut tenants.k10, sets),
-        &operators,
-        e1,
+        (rotation_tenants, sigma, sets),
+        &elim,
+        e2,
     )?;
-    k0(
-        manager,
-        dims,
-        held,
-        (&mut tenants.k10, sets),
-        &operators,
-        e0,
-    )
+    diagonal.fill(0.0);
+    rotation::sums(&p.weights, p.root, (coupling, phi), (e1, diagonal));
+    for (to, d) in e1.iter_mut().zip(diagonal.iter()) {
+        *to += d;
+    }
+    Ok(())
 }

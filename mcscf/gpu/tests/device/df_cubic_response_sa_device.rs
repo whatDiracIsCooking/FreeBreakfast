@@ -1,6 +1,6 @@
 //! `fb_mcscf::df_cubic::response_averaged` (tier 4, `docs/casscf_cubic.md`,
 //! "A state average's root", "The bars"): `casscf_cubic_response`'s groups
-//! k = 2, 1 and 0 at root I of a state average whose weights all differ,
+//! k = 2, 1 and 0 at root I of a state average at fixed weights,
 //! composed over `k2_averaged`, `k1` and `k0`, on the CASSCF cubic's
 //! harness (`casscf_cubic.json`, `tools/emit/casscf_cubic_prototype.py`):
 //! `casscf_hessian.json`'s stretched water, 6-31G / cc-pVDZ-JKFIT CAS(4,4)
@@ -19,11 +19,23 @@
 //!   κ(M) = 2e6 for the JKFIT metric (`cubic_explicit_device.rs`). k = 2 at
 //!   a nonzero z holds about eight active-space builds and Fock walks a
 //!   coordinate.
+//! - **Check (a) at an equal-weight block**, slow: `h2o_631g_sa2` root 1
+//!   at (0.5, 0.5) and `h2o_631g_sa3_mixed` root 0 at (0.4, 0.4, 0.2),
+//!   the block's ℍ^x and φ^x the harness's `block_h_x` and `phi_x`: e2
+//!   against `e2 + elim_second`, e1 against `e1 + elim_block +
+//!   elim_diagonal` and e0 against `e0`, each within the sum of twice its
+//!   arrays' error bars plus the fit's rounding. The control (rule row
+//!   "Equal weights without eq. elim's terms"): with ℍ^x and φ^x zero the
+//!   groups' sum misses the harness's by more than ten times its bar.
 //!
 //! Measured on the A100 (CUDA): path agreement within 4.7e-14 of the
 //! groups' largest 0.30, 2.3 s state-specific and 7.2 s averaged; check
 //! (a) within 1.3e-10 (e2, bar 1.3e-7), 1.9e-11 (e1, bar 4.2e-9) and
-//! 7.6e-10 (e0, bar 1.3e-7), 19 s.
+//! 7.6e-10 (e0, bar 1.3e-7), 19 s. At the blocks, (0.5, 0.5) within
+//! 1.2e-10 (e2, bar 7.6e-8), 2.6e-11 (e1, bar 1.1e-8) and 7.8e-10 (e0,
+//! bar 6.6e-8), and (0.4, 0.4, 0.2) within 3.1e-10, 6.8e-11 and 1.1e-7
+//! (bars 4.2e-7, 6.5e-8, 4.3e-6); without eq. elim 7.7e-2 and 8.9e-2 off,
+//! the harness's own misses; 21 s a run, four runs.
 //!
 //! The total with k = 3 and the directional reference are the steps':
 //! the body is `casscf_cubic_response`'s alone.
@@ -86,11 +98,13 @@ fn read(file: &str) -> Vec<f64> {
 }
 
 /// The body's vectors: λ^x and z^x, a column a coordinate, and z, one
-/// column, in the operator's layout at the weights.
+/// column, in the operator's layout at the weights; at an equal-weight
+/// block holding the root, its ℍ^x and φ^x in `Block`'s layouts.
 struct Vectors {
     lambda: Vec<f64>,
     zx: Vec<f64>,
     z: Vec<f64>,
+    block: Option<(Vec<f64>, Vec<f64>)>,
 }
 
 struct Shared {
@@ -516,7 +530,9 @@ impl Step<Run> for ProbeS {
         let started = Instant::now();
         let body = (&mut tenants, &mut response, (&sets.0, &sets.1));
         if s.averaged {
-            df_cubic::response_averaged(manager, &s.dims, held, body, (&input, &average), groups)?;
+            let block = (v.block.as_ref()).map(|(coupling, phi)| (&coupling[..], &phi[..]));
+            let terms = (&input, &average, block);
+            df_cubic::response_averaged(manager, &s.dims, held, body, terms, groups)?;
         } else {
             df_cubic::response(manager, &s.dims, held, body, &input, groups)?;
         }
@@ -740,6 +756,7 @@ fn one_root_at_weight_one_is_the_state_specific_response() {
             zx: vec![0.0; lambda.len()],
             z: vec![0.0; size],
             lambda,
+            block: None,
         }
     };
     let one = Some(vec![1.0]);
@@ -771,6 +788,7 @@ fn the_average_roots_groups_are_the_harness_e2_e1_and_e0() {
         lambda: packed("lambda", n3),
         zx: packed("zx", n3),
         z: packed("z", 1),
+        block: None,
     });
     for (name, got) in GROUPS.iter().zip(&plan.output(ProbeS).got) {
         let entry = &case["arrays"][*name];
@@ -787,5 +805,129 @@ fn the_average_roots_groups_are_the_harness_e2_e1_and_e0() {
             largest(&want)
         );
         assert!(largest(&want) > 0.0 && off <= bar, "{name}: off by {off:e}");
+    }
+}
+
+/// The harness's ℍ^x (`block_h_x`, [s][s′][x] over the block) and φ^x
+/// (`phi_x`, [s][x] over its other roots), Fortran order, into `Block`'s
+/// layouts over every root; zero when `zero`, eq. elim's terms then
+/// nothing.
+fn block(case: &serde_json::Value, n3: usize, zero: bool) -> (Vec<f64>, Vec<f64>) {
+    let index = |v: &serde_json::Value| v.as_u64().expect("an index") as usize;
+    let (r, root) = (
+        case["weights"].as_array().expect("weights").len(),
+        index(&case["root"]),
+    );
+    let block: Vec<usize> = (case["block"].as_array().expect("the block").iter())
+        .map(index)
+        .collect();
+    let others: Vec<usize> = block.iter().copied().filter(|&s| s != root).collect();
+    let array = |key: &str| read(case["arrays"][key]["file"].as_str().expect(key));
+    let (hx, angles) = (array("block_h_x"), array("phi_x"));
+    let (m, k) = (block.len(), others.len());
+    let (mut coupling, mut phi) = (vec![0.0; r * r * n3], vec![0.0; r * r * n3]);
+    if !zero {
+        for x in 0..n3 {
+            for (j, &t) in block.iter().enumerate() {
+                for (i, &s) in block.iter().enumerate() {
+                    coupling[s + r * (t + r * x)] = hx[i + m * (j + m * x)];
+                }
+            }
+            for (i, &s) in others.iter().enumerate() {
+                phi[s + r * (root + r * x)] = angles[i + k * x];
+            }
+        }
+    }
+    (coupling, phi)
+}
+
+/// Each group's harness array and where eq. elim's terms join it: e2
+/// with `elim_second`, e1 with `elim_block` and `elim_diagonal`.
+const WITH_ELIM: [(&str, &[&str]); 3] = [
+    ("e2", &["e2", "elim_second"]),
+    ("e1", &["e1", "elim_block", "elim_diagonal"]),
+    ("e0", &["e0"]),
+];
+
+/// Check (a) at an equal-weight block, and its control (rule row 156),
+/// slow ("Slow cases"): at `h2o_631g_sa2` root 1 and `h2o_631g_sa3_mixed`
+/// root 0, each group with eq. elim's terms within the sum of twice its
+/// arrays' error bars plus the fit's rounding ε κ(M) max|e|; with the
+/// block's ℍ^x and φ^x zero, the groups' sum misses the harness's by more
+/// than ten times its bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_equal_weight_blocks_groups_are_the_harness_with_eq_elim() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
+    for name in ["h2o_631g_sa2", "h2o_631g_sa3_mixed"] {
+        let (case, point) = cases(name);
+        let at = |zero: bool| {
+            let started = Instant::now();
+            let plan = run((&case, &point), (None, true), |packed, n3| Vectors {
+                lambda: packed("lambda", n3),
+                zx: packed("zx", n3),
+                z: packed("z", 1),
+                block: Some(block(&case, n3, zero)),
+            });
+            println!(
+                "{name} (elim {}): {:.1} s",
+                !zero,
+                started.elapsed().as_secs_f64()
+            );
+            plan
+        };
+        let plan = at(false);
+        let got = plan.output(ProbeS).got.clone();
+        let mut totals = (vec![0.0; got[0].len()], 0.0_f64);
+        for ((group, keys), got) in WITH_ELIM.iter().zip(&got) {
+            let mut want = vec![0.0; got.len()];
+            let mut bar = 0.0;
+            for key in *keys {
+                let entry = &case["arrays"][*key];
+                let array = read(entry["file"].as_str().expect("the array's file"));
+                want.iter_mut().zip(&array).for_each(|(w, a)| *w += a);
+                bar += 2.0 * entry["error_bar"].as_f64().expect("the error bar");
+            }
+            // The arrays are [x][y][z] in Fortran order; they are symmetric.
+            bar += f64::EPSILON * METRIC_CONDITION * largest(&want);
+            let off = want
+                .iter()
+                .zip(got)
+                .fold(0.0_f64, |l, (w, g)| l.max((w - g).abs()));
+            println!(
+                "{name} {group} with eq. elim: off {off:.2e} of max {:.3e} (bar {bar:.2e})",
+                largest(&want)
+            );
+            assert!(
+                largest(&want) > 0.0 && off <= bar,
+                "{name} {group}: off by {off:e}"
+            );
+            totals.0.iter_mut().zip(&want).for_each(|(t, w)| *t += w);
+            totals.1 += bar;
+        }
+        drop(plan);
+        let (want, bar) = totals;
+        let plan = at(true);
+        let mut without = vec![0.0; want.len()];
+        for got in &plan.output(ProbeS).got {
+            without.iter_mut().zip(got).for_each(|(t, g)| *t += g);
+        }
+        let miss = want
+            .iter()
+            .zip(&without)
+            .fold(0.0_f64, |l, (w, g)| l.max((w - g).abs()));
+        println!(
+            "{name} without eq. elim: the groups' sum misses by {miss:.2e} (bar {bar:.2e}, the \
+             harness's check (a) miss {:.2e})",
+            case["checks"]["without_elimination_miss"]
+                .as_f64()
+                .unwrap_or(f64::NAN)
+        );
+        assert!(
+            miss > 10.0 * bar,
+            "{name}: without eq. elim off by only {miss:e}"
+        );
     }
 }

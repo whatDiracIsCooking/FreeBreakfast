@@ -278,5 +278,12 @@ pub(super) fn compute(
         z: &z,
         zx: &zx,
     };
-    response_averaged(manager, &dims.eri, held, ci, (&input, &terms), [e2, e1, e0])
+    response_averaged(
+        manager,
+        &dims.eri,
+        held,
+        ci,
+        (&input, &terms, None),
+        [e2, e1, e0],
+    )
 }
