@@ -2,6 +2,7 @@
 //! binary: one process and one link (`docs/testing.md`, "Running on a
 //! card: the process model").
 
+mod caspt2_fixture;
 #[path = "../common/mod.rs"]
 mod common;
 mod nevpt2_reference;

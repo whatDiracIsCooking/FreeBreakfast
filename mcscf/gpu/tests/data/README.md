@@ -541,8 +541,11 @@ function at two labels): the cut drops the dependence.
 | Sr | C | E_rt E_uv | (r, t, u, v) |
 | Si | A | E_ti E_uv | (i, t, u, v) |
 
-E_pq E_rs applies E_rs first. Only these pairs share a Fock block; H0
-between any other two classes, and S between any two, is zero (a gate):
+E_pq E_rs applies E_rs first. A class's functions run in its labels'
+row-major order, and so does every array of it below: Sir's (i, r, k,
+t, u), its spin coupling k at axis 2 (PC's (k, t, u) at an (i, r)).
+Only these pairs share a Fock block; H0 between any other two classes,
+and S between any two, is zero (a gate):
 
 | Fock block | Class pairs |
 |---|---|

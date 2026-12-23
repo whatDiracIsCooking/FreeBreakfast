@@ -214,7 +214,8 @@ FORMS = {
 # The eight classes, in the milestone's order, with Molcas's letter: the
 # kinds of their labels (c core, v virtual, a active), and per function the
 # operator pair E_pq E_rs (outer, inner) as label positions, inner applied
-# first. Sir carries two functions a label, its axis k (third) choosing.
+# first. Sir carries two functions a label, its axis k (third) choosing,
+# the functions in that order (`functions`).
 CLASSES = {
     "Sijrs": ("H", "ccvv", [((2, 0), (3, 1))]),  # E_ri E_sj, (i, j, r, s)
     "Sijr": ("E", "ccva", [((3, 0), (2, 1))]),  # E_ti E_rj, (i, j, r, t)
@@ -520,37 +521,34 @@ def oracle(
     cas = numpy.array(space.cas)
     labels, phis, ipea_weight = {}, [], []
     removed = 0.0
-    for name, (_, kinds, variants) in CLASSES.items():
+    for name in CLASSES:
         labels[name] = label_shape(name, dims)
-        for label in itertools.product(*(ranges[k] for k in kinds)):
-            for op_out, op_in in variants:
-                (p, q), (r, s) = [(label[x], label[y]) for x, y in (op_out, op_in)]
-                phi = space.apply(p, q, singles[(r, s)]).tocoo()
-                # Projected off the CAS space (exactly zero there: every
-                # function carries an external index).
-                on_cas = numpy.isin(phi.row, cas) & numpy.isin(phi.col, cas)
-                removed = max(
-                    removed, float(numpy.abs(phi.data[on_cas]).max(initial=0))
+        for label, (op_out, op_in) in functions(name, ranges):
+            (p, q), (r, s) = [(label[x], label[y]) for x, y in (op_out, op_in)]
+            phi = space.apply(p, q, singles[(r, s)]).tocoo()
+            # Projected off the CAS space (exactly zero there: every
+            # function carries an external index).
+            on_cas = numpy.isin(phi.row, cas) & numpy.isin(phi.col, cas)
+            removed = max(removed, float(numpy.abs(phi.data[on_cas]).max(initial=0)))
+            phis.append(
+                flat(
+                    sparse.csr_matrix(
+                        (phi.data[~on_cas], (phi.row[~on_cas], phi.col[~on_cas])),
+                        shape=(n, n),
+                    ),
+                    n,
                 )
-                phis.append(
-                    flat(
-                        sparse.csr_matrix(
-                            (phi.data[~on_cas], (phi.row[~on_cas], phi.col[~on_cas])),
-                            shape=(n, n),
-                        ),
-                        n,
-                    )
+            )
+            # OpenMolcas's: gamma_tt for a label created into (role 0,
+            # E_pq's p), 2 - gamma_tt for one annihilated from.
+            ipea_weight.append(
+                sum(
+                    0.5 * dm1[x] if role == 0 else 0.5 * (2.0 - dm1[x])
+                    for pair in ((p, q), (r, s))
+                    for role, x in enumerate(pair)
+                    if nc <= x < nc + na
                 )
-                # OpenMolcas's: gamma_tt for a label created into (role 0,
-                # E_pq's p), 2 - gamma_tt for one annihilated from.
-                ipea_weight.append(
-                    sum(
-                        0.5 * dm1[x] if role == 0 else 0.5 * (2.0 - dm1[x])
-                        for pair in ((p, q), (r, s))
-                        for role, x in enumerate(pair)
-                        if nc <= x < nc + na
-                    )
-                )
+            )
     rows_all = numpy.unique(numpy.concatenate([c[0] for c in phis]))
 
     def restricted(idx, val):
@@ -725,6 +723,21 @@ def label_shape(name: str, dims: dict) -> tuple[int, ...]:
     if len(variants) > 1:
         shape.insert(2, len(variants))
     return tuple(shape)
+
+
+def functions(name: str, ranges: dict):
+    """A class's (label, operator pair) per function, in its label shape's
+    row-major order: Sir's variant axis k at its axis 2, so its (i, r, k,
+    t, u) is the functions' order too, and every array of it, reshaped to
+    the labels, is laid out as the README states."""
+    _, kinds, variants = CLASSES[name]
+    axes = [ranges[k] for k in kinds]
+    if len(variants) == 1:
+        for label in itertools.product(*axes):
+            yield label, variants[0]
+        return
+    for index in itertools.product(*axes[:2], range(len(variants)), *axes[2:]):
+        yield index[:2] + index[3:], variants[index[2]]
 
 
 def kept_basis(block: numpy.ndarray) -> numpy.ndarray:

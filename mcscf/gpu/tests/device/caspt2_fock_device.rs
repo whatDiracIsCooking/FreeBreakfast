@@ -32,7 +32,7 @@
 
 use fb_ci::strings::StringSet;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_core_gpu::device::{GpuResources, Stream};
 use fb_mcscf::caspt2::{
     Canonical, FockBlock, Space, canonicalize, canonicalize_scratch, fock, fock_host_len,
     fock_scratch,
@@ -40,18 +40,9 @@ use fb_mcscf::caspt2::{
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_recipes::einsum::Block;
 
+use crate::caspt2_fixture::{CASES, largest, manifest, read};
 use crate::nevpt2_reference::npy;
 
-/// Every case of the oracle's.
-const CASES: [&str; 7] = [
-    "h2o_631g_cas00_rhf",
-    "h2o_631g_cas22_casscf",
-    "h2o_631g_cas22_random",
-    "h2o_631g_cas44_casscf",
-    "h2o_631g_cas44_random",
-    "h2o_631g_cas44_casci",
-    "h2o_631g_cas44_casscf_fc",
-];
 /// f, its blocks, the energies and E0 against the oracle.
 const ORACLE: f64 = 1e-10;
 /// The canonical blocks' off-diagonals, and E0 across the rotation.
@@ -121,16 +112,6 @@ impl Case {
     }
 }
 
-/// The oracle's manifest.
-fn manifest() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/caspt2/caspt2_cases.json"
-    );
-    let text = std::fs::read_to_string(path).expect("the manifest");
-    serde_json::from_str(&text).expect("the manifest")
-}
-
 /// γ_pq = ⟨E_pq⟩ of the CI vector `ci` (`n_α × n_β` strings, Fortran
 /// order, PySCF's string order), row-major `n_act²`.
 fn gamma(n_act: usize, (n_a, n_b): (usize, usize), ci: &[f64]) -> Vec<f64> {
@@ -177,12 +158,6 @@ fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> 
     d
 }
 
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
-
 /// `aᵀ x a` of a symmetric `x`, all `m × m`.
 fn similar(m: usize, a: &[f64], x: &[f64]) -> Vec<f64> {
     let mut xa = vec![0.0; m * m];
@@ -210,15 +185,6 @@ fn take(of: &[f64], block: &Block) -> Vec<(usize, usize, f64)> {
         }
     }
     out
-}
-
-/// The largest |x − y| over two arrays.
-fn largest(x: &[f64], y: &[f64]) -> f64 {
-    assert_eq!(x.len(), y.len());
-    x.iter()
-        .zip(y)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f64::max)
 }
 
 /// A fixed pseudo-random entry in ±½.
