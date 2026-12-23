@@ -489,6 +489,12 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          geometries along one seeded direction on the stretched water, seconds (#5382)",
     ),
     (
+        "mcscf/gpu/tests/device/zeta_terms_k0_device.rs",
+        "lll_is_the_third_difference_of_t_along_its_lines",
+        "a difference at one point at seeded inputs: T by the active space at twelve points \
+         along each of seven lines of seeded columns on the stretched water, seconds (#5383)",
+    ),
+    (
         "mcscf/gpu/tests/device/zeta_terms_xyz_device.rs",
         "lxyz_is_the_five_point_difference_of_lxy_on_the_lowdin_path",
         "a difference at one point at seeded inputs: ζ's lxy at four Löwdin-carried geometries \

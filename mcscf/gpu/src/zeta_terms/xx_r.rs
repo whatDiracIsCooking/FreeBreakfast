@@ -260,20 +260,9 @@ impl Tenants<'_> {
             h_products,
             ..
         } = self;
-        // 𝒵, (p, q) at p + n q, then its eigenbasis.
         let mut vectors = home(h_v, "V's upload");
-        h_z.fill(0.0);
-        let pairs = (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
-        for ((r, s), value) in pairs.zip(zeta) {
-            h_z[r + nr * s] = *value;
-            h_z[s + nr * r] = *value;
-        }
-        jacobi(&mut h_z[..nr * nr], &mut vectors[..nr * nr], nr);
-        #[allow(clippy::cast_precision_loss, reason = "a few roots")]
-        let n = nr as f64;
-        let lambda = |j: usize| h_z[j + nr * j];
-        let mean = (0..nr).map(lambda).sum::<f64>() / n;
-        let sigma = 0.5 * n * (0..nr).fold(0.0_f64, |l, j| l.max(lambda(j).abs()));
+        let (weights, uniform) = h_weights[..2 * nr].split_at_mut(nr);
+        let sigma = eigenbasis(zeta, (&mut h_z[..], &mut vectors[..]), (weights, uniform));
         if sigma == 0.0 {
             for block in [
                 &mut *into.orbital,
@@ -286,48 +275,19 @@ impl Tenants<'_> {
             *h_v = Some(vectors);
             return Ok(());
         }
-        let (weights, uniform) = h_weights[..2 * nr].split_at_mut(nr);
-        for (j, w) in weights.iter_mut().enumerate() {
-            *w = (1.0 / n + 0.5 * (lambda(j) - mean) / sigma).max(0.0);
-        }
-        uniform.fill(1.0 / n);
         // Each column's orbital half, then its CI half, in the image.
         let vs = &vectors[..nr * nr];
-        let theta = nr * (nr - 1) / 2;
         let halves = &mut h_halves[..2 * k * size];
         halves.fill(0.0);
         let (orbital_halves, ci_halves) = halves.split_at_mut(k * size);
         for (u, column) in columns.chunks_exact(size).enumerate() {
             orbital_halves[u * size..][..count].copy_from_slice(&column[..count]);
-            let ci = &mut ci_halves[u * size..][..size];
-            let (d, a) = (
-                &column[count..count + dim * nr],
-                &column[count + dim * nr..],
+            image(
+                vs,
+                (count, dim, nr),
+                column,
+                &mut ci_halves[u * size..][..size],
             );
-            for j in 0..nr {
-                for (r, row) in d.chunks_exact(dim).enumerate() {
-                    let weight = vs[r + nr * j];
-                    for (to, x) in ci[count + j * dim..][..dim].iter_mut().zip(row) {
-                        *to += weight * x;
-                    }
-                }
-            }
-            // A, (s, r) at s + n r: Θ_sr for r < s, −Θ_sr at (r, s).
-            let whole = |s: usize, r: usize| -> f64 {
-                let (low, high) = (s.min(r), s.max(r));
-                if low == high {
-                    return 0.0;
-                }
-                let at = low * nr - low * (low + 1) / 2 + (high - low - 1);
-                if s > r { a[at] } else { -a[at] }
-            };
-            let pairs = (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
-            for (slot, (r, s)) in ci[count + dim * nr..][..theta].iter_mut().zip(pairs) {
-                *slot = (0..nr)
-                    .flat_map(|p| (0..nr).map(move |q| (p, q)))
-                    .map(|(p, q)| vs[p + nr * s] * whole(p, q) * vs[q + nr * r])
-                    .sum();
-            }
         }
         // c′ = C V on gpu0. The extents are within a 32-bit index: the
         // sigma's and the operator's own contracts hold dim.
@@ -388,5 +348,81 @@ impl Tenants<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// 𝒵 from `zeta` (a value a pair r < s) into `z`, `n × n` with `(p, q)` at
+/// `p + n q`, then its eigenbasis by [`jacobi`] in place, its eigenvalues λ
+/// on `z`'s diagonal and V's column j their vectors in `vectors`; then, at
+/// a nonzero σ, the shifted weights `1/n + (λ − λ̄)/(2σ)` and the uniform
+/// `1/n` (the module's "In 𝒵's eigenbasis"). σ, 0 at 𝒵 = 0, when the
+/// weights are not written.
+pub(super) fn eigenbasis(
+    zeta: &[f64],
+    (h_z, vectors): (&mut [f64], &mut [f64]),
+    (weights, uniform): (&mut [f64], &mut [f64]),
+) -> f64 {
+    let nr = weights.len();
+    // 𝒵, (p, q) at p + n q, then its eigenbasis.
+    h_z[..nr * nr].fill(0.0);
+    let pairs = (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
+    for ((r, s), value) in pairs.zip(zeta) {
+        h_z[r + nr * s] = *value;
+        h_z[s + nr * r] = *value;
+    }
+    jacobi(&mut h_z[..nr * nr], &mut vectors[..nr * nr], nr);
+    #[allow(clippy::cast_precision_loss, reason = "a few roots")]
+    let n = nr as f64;
+    let lambda = |j: usize| h_z[j + nr * j];
+    let mean = (0..nr).map(lambda).sum::<f64>() / n;
+    let sigma = 0.5 * n * (0..nr).fold(0.0_f64, |l, j| l.max(lambda(j).abs()));
+    if sigma == 0.0 {
+        return sigma;
+    }
+    for (j, w) in weights.iter_mut().enumerate() {
+        *w = (1.0 / n + 0.5 * (lambda(j) - mean) / sigma).max(0.0);
+    }
+    uniform.fill(1.0 / n);
+    sigma
+}
+
+/// A column's CI part in 𝒵's eigenbasis `vs` (V, `n × n`) into `ci`, a
+/// column long and zero in its CI part: D V into its CI rows, then
+/// Vᵀ A V's slots into its Θ (the module's "In 𝒵's eigenbasis"), at
+/// `(count, dim, n)` pairs, a CI vector's length and roots.
+pub(super) fn image(
+    vs: &[f64],
+    (count, dim, nr): (usize, usize, usize),
+    column: &[f64],
+    ci: &mut [f64],
+) {
+    let theta = nr * (nr - 1) / 2;
+    let (d, a) = (
+        &column[count..count + dim * nr],
+        &column[count + dim * nr..],
+    );
+    for j in 0..nr {
+        for (r, row) in d.chunks_exact(dim).enumerate() {
+            let weight = vs[r + nr * j];
+            for (to, x) in ci[count + j * dim..][..dim].iter_mut().zip(row) {
+                *to += weight * x;
+            }
+        }
+    }
+    // A, (s, r) at s + n r: Θ_sr for r < s, −Θ_sr at (r, s).
+    let whole = |s: usize, r: usize| -> f64 {
+        let (low, high) = (s.min(r), s.max(r));
+        if low == high {
+            return 0.0;
+        }
+        let at = low * nr - low * (low + 1) / 2 + (high - low - 1);
+        if s > r { a[at] } else { -a[at] }
+    };
+    let pairs = (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
+    for (slot, (r, s)) in ci[count + dim * nr..][..theta].iter_mut().zip(pairs) {
+        *slot = (0..nr)
+            .flat_map(|p| (0..nr).map(move |q| (p, q)))
+            .map(|(p, q)| vs[p + nr * s] * whole(p, q) * vs[q + nr * r])
+            .sum();
     }
 }
