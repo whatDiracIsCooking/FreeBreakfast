@@ -152,3 +152,114 @@ The acceptance lines, from the run above: every one of the 21 compares is
 is 8.5e-15. That covers `d3` and `d6` at each of three seeded adjoints
 against `one`, and `floor` against `one` at an adjoint of ones, in each
 class.
+
+## `store`: the Γ store assembled on the device (#5746)
+
+Milestone 100, the first piece of #5416. The derivative pass's widened Γ
+store is one adjoint's `n_aux × n_mo × n_mo`, laid `(Q, x, p)` at `Q +
+n_aux (x + n_mo p)`. Today the host assembles it in `Tenants::lagrangian`'s
+`store assembly` scope. That is the 3-call row "of it, the store's assembly"
+in `experimental/step_redundancy/redundancy.md`'s derivative-pass table
+(2.854 s on the ledger's GH200, given for scale only).
+`src/bin/store.rs` builds the same store on the device and compares it with
+today's:
+
+- **Before**, `host`: a verbatim copy of that scope at adfed1fba
+  (`mcscf/gpu/src/gradient.rs`, lines 2468 to 2494), with the
+  `widened_on_device`, `add_store`, `symmetrized`, `down`, `up` and
+  `chunk_len` it calls, also verbatim. The one change is that the pinned
+  end is the harness's `PinnedBuf<f64>`, not a lease's
+  `PinnedScratch<'e, f64>`. The scope zeroes the store and uploads κ's
+  occupied columns. It forms the `S⁰` terms on the host, and U and V
+  (chunked) as batched gemms on the device. Then it subtracts ½Λ on the
+  host.
+- **After**, `device`: every term on the device, from T^w and Λ already
+  there, written into the store in place:
+  - U = T^w's occupied rows · κ_occ, one gemm.
+  - T_L = U + Uᵀ, `n_occ` geams.
+  - The occupied block S⁰(T; ω, γ_L, Γ_L) + S⁰(T_L; 1, γ̄, Γ̄) is built
+    block by block:
+    - the core–core block, one geam (ω T + T_L);
+    - the core–active block, one gemm a source against γ;
+    - the active–active block, an `a² × a²` gemm a source over its copied
+      `q × a²` block, then one geam into place.
+  - S̄ = S̄⁰ + S̄⁰ᵀ, the same blocks, then `n_occ` geams.
+  - The store written whole by three geams: the occupied block − ½Λ, and
+    −½Λ everywhere else.
+  - V = S̄ · κ_occᵀ added into the store's occupied rows of every column,
+    one gemm.
+
+  Nothing is chunked, and no element of the store crosses the bus.
+
+The inputs are seeded uniform in [-1, 1) at L-RSB's dimensions: T^w, three
+adjoints' κ, γ_L, Γ_L and Λ, and the average's γ̄ and Γ̄. The three adjoints
+are two states' gradients at ω = 1 and their coupling at ω = 0. All three
+device stores are held at once, as the sizing below allows. Each is
+downloaded and compared with the host's.
+
+### Sizing
+
+Dimensions are L-RSB's, as `mcscf/gpu/src/gradient.rs` states them:
+`n_aux` 2578, `n_occ` 99 (87 core + 12 active) and `n_mo` 530. It takes
+`n_ao = n_mo = 530` (cc-pVDZ spherical, nothing dropped). The card is an
+H100 PCIe (x86) with 80 GB.
+
+| Array | Doubles | GB |
+|---|---|---|
+| One adjoint's widened store, n_aux·n_mo² | 724,160,200 | 5.79 |
+| The three adjoints' stores | 2,172,480,600 | 17.38 |
+| Its partner T^w (one, shared) | 724,160,200 | 5.79 |
+| **Stores + partner held on the device** | | **23.17** |
+| Λ, if it also sits on the device (#5413's question), per adjoint / three | 724M / 2.17G | 5.79 / 17.38 |
+| U and S̄'s n_aux·n_occ² product (already on the device today) | 25,266,978 | 0.20 |
+| Γ over the whole aux at once (today it is 61 batches) | 724,160,200 | 5.79 |
+| B, n_aux·n(n+1)/2 (already resident) | 362,763,270 | 2.90 |
+
+All three adjoints fit at 80 GB. They take about 23 GB, or about 41 GB with
+Λ resident, beside B and the ERI buffer. So the prototype holds all three at
+once, not one adjoint at a time. The run held T^w, the three stores and one
+Λ buffer, re-uploaded for each adjoint: 28.97 GB, plus 0.8 GB of
+`n_aux·n_occ²` scratch.
+
+**The pass's declared device peak could not be printed.** It is the
+`mem_budget` of `fb-mcscf`'s `Tenants::with_adjoint`, whose ERI buffer is
+`fb_mcscf::gradient::adjoint_least`. This crate does not depend on
+`fb-mcscf`, and adding that dependency is outside this piece.
+
+### The rows
+
+These come from one run of `store` at L-RSB's dimensions on the H100 PCIe
+(x86), CUDA, with the card's lock held. Each time is a synced host wall time.
+`device` had one untimed call before adjoint 0's timing, so the BLAS
+library's first kernel loads are not counted.
+
+| Row, H100 PCIe (x86) | calls | before, s | after, s |
+|---|---|---|---|
+| The store's assembly | 3 | 5.892 | **0.036** |
+| &nbsp;&nbsp;adjoint 0 (ω 1) / 1 (ω 1) / 2 (ω 0) | 1 each | 1.964 / 1.961 / 1.967 | 0.012 / 0.012 / 0.012 |
+| Λ's upload (pageable, one copy an adjoint) | 3 | none, Λ is read on the host | 1.983 |
+| T^w's upload (one, shared; not the assembly's) | 1 | none, T^w is on the host | 0.659 |
+
+- **The check.** Each adjoint's device store matched the verbatim host
+  copy element by element. The worst max |Δ| was 1.2e-15 of max |store|
+  (2.3e-13 against a max |store| near 2e2), against the issue's bar of
+  1e-12. The bar comes from fp64 rounding over the longest sum, `n_mo` =
+  530 terms: 530 · 1.1e-16 ≈ 6e-14.
+- **The verdict.** On the device the assembly is 0.036 s, against 5.89 s
+  on the host on this card, a 160× cut. Once the assembly is on the device,
+  the cost that remains is Λ's upload: 0.66 s an adjoint, about 9 GB/s from
+  pageable memory. It goes only if Λ is made on the card (#5413). T^w goes
+  the same way once the transform leaves it there (#5747 and #5748).
+- The ledger's GH200 row (2.854 s) is from another machine and is given for
+  scale only. On this x86 host the "before" is 1.96 s an adjoint.
+
+### Running it
+
+```bash
+FB_RUST_BUILD_DIR=$PWD/../../build-cuda cargo build --locked --release --bin store
+cd ../.. && bash -c '. devtools/lib.sh && with_gpu_card cuda \
+    experimental/derivative_pass_share/target/release/store [n_aux n_core n_act n_mo]'
+```
+
+With no arguments it runs at L-RSB's dimensions. It needs about 30 GB on the
+card and about 24 GB of host memory.

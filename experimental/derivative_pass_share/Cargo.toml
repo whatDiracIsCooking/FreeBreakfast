@@ -29,3 +29,7 @@ contracts = { path = "../../vendor/contracts" }
 
 [profile.release]
 debug = 1
+
+[[bin]]
+name = "store"
+path = "src/bin/store.rs"
