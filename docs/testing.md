@@ -1658,6 +1658,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_qd_uniform_gradient_device.rs`: `psb3_at_its_intersection_is_the_reference`; representatives `h2co_at_equal_weights_is_the_reference`.
 - `mcscf/gpu/tests/device/nevpt2_reference_point_device.rs`: `the_reference_points_tangents_hold`; representatives `hcn_sto3gs_point_is_canonical_and_takes_its_tangents`.
 - `mcscf/gpu/tests/device/nevpt2_sc_adjoint_device.rs`: `each_class_in_batches_of_three_is_itself_whole`, `each_classs_bars_match_the_difference_of_its_energy`; representatives `the_whole_calls_bars_match_the_difference_of_the_energy`.
+- `mcscf/gpu/tests/device/nevpt2_sc_cubic_product_device.rs`: `the_whole_lines_second_tangent_matches_the_differences`; representatives `the_ci_lines_second_tangent_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_sc_device.rs`: `eight_classes_are_pyscfs_whole_and_in_batches_of_three`, `the_footprint_bounds_the_peak_and_the_budget_gives_the_whole_runs_energies`; representatives `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies`.
 - `mcscf/gpu/tests/device/nevpt2_sc_empty_nh3_device.rs`: `the_a2_coordinates_populate_the_goldens_empty_perturbers`; representatives `the_rays_limit_matches_the_second_difference`.
 - `mcscf/gpu/tests/device/nevpt2_sc_hvp_device.rs`: `each_classs_product_matches_the_difference_of_its_bars`, `each_classs_product_is_symmetric`, `the_whole_walk_is_symmetric_and_matches_the_second_difference`; representatives `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`.

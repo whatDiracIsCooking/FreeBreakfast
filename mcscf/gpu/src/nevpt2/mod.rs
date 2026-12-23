@@ -78,6 +78,10 @@
 //!   [`adjoint::sc_adjoint`]'s h̄, Λ and y and of Φ's along directions of
 //!   (h, B, c), forward over the reverse pass, SC's and PC's, of one root
 //!   and of a QD state at W with its weight slot, for the Hessian.
+//! - **The cubic's product** ([`cubic_product`]): the second line
+//!   tangent of [`hessian_product`]'s adjoint and source term along a line
+//!   of (h, B, c), forward over forward over the reverse pass, SC's, for
+//!   the cubic.
 //! - **The parameter response and total tangent** ([`hessian_tangents`]):
 //!   κ_oo by one division a core or virtual pair from the builders'
 //!   tangent of f, under the degenerate-pair rule, and t_x of (h, B, c)
@@ -113,6 +117,7 @@
 //! guard's.
 
 pub mod adjoint;
+pub mod cubic_product;
 pub mod divisions;
 pub mod hessian;
 pub mod hessian_product;

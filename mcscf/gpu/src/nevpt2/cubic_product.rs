@@ -1,0 +1,836 @@
+//! The second line tangent of the gradient's adjoint, forward over forward
+//! over the reverse pass (`docs/nevpt2_cubic.md`, "The second line
+//! tangent"): along a line I + s d of the functional's inputs, the second
+//! derivative at s = 0 of E_corr + Φ's adjoint at fixed multipliers z^c and
+//! of the orbital source term, one order past [`super::hessian_product`],
+//! for the cubic's N‴ by polarization. [`sc_cubic_product`] is SC's, over
+//! [`sc_cubic_product_scratch`]'s scratch.
+//!
+//! # The line on the bars
+//!
+//! The adjoint is Jᵀ Ē, Ē the class walk's bars on the builders' outputs
+//! and J their Jacobian, so along a straight line e of (h, B, c) its second
+//! derivative is J̈ᵀ Ē + 2 J̇ᵀ Ė + Jᵀ Ë (eq. `line`). All three are the second
+//! derivative at 0 of one function,
+//!
+//! ```text
+//! g(t) = J(I + t e)ᵀ (Ē + t Ė + ½ t² Ë)
+//! ```
+//!
+//! [`sc_adjoint`]'s reverse pass at the shifted inputs seeded with the bars'
+//! Taylor line in the walk's place. Ė is the walk's second order
+//! ([`class_energies_hvp_partnered`]) and Ë [`class_energy_second`] of every
+//! class along [`builders_tangent`]'s and [`builders_second`]'s outputs, the
+//! class multipliers differentiated analytically there. At fixed bars J is a
+//! polynomial of degree at most four along the line (the builders' outputs
+//! are of degree five, [`builders_second`]), so g is of degree six and the
+//! even stencil
+//!
+//! ```text
+//! Σ_k w_k [g(k t) + g(−k t) − 2 g(0)] / (k t)²,   k = 1, 2, 3,   w = (3/2, −3/5, 1/10)
+//! ```
+//!
+//! exact through degree seven, is its second derivative exactly, not a
+//! difference: the step is chosen for rounding alone, the power of two
+//! nearest an eighth of the smallest of ‖h‖ / ‖ḣ‖, ‖B‖ / ‖Ḃ‖ and 1 / ‖u‖.
+//! Seven reverse passes, the centre's at Ē. The walk's bars on B's blocks
+//! reach Λ by a constant map, so their second derivative is Ë's alone,
+//! which [`class_energy_second`] adds onto Λ̈ before the passes.
+//!
+//! **Φ's share** at fixed z^c is a cubic along the same line, Φ reading no
+//! h, so the same stencil over [`zc::adjoint`] at the shifted (B, c) is its
+//! second derivative exactly, each rung at z scaled by its weight, since
+//! Φ's adjoint is linear in z; h̄^Φ = z does not move.
+//!
+//! # On the sphere
+//!
+//! The product is the Rayleigh-normalized functional F(h, B, c) =
+//! (E_corr + Φ)(h, B, c / |c|)'s, as [`sc_hessian_product`](super::hessian_product::sc_hessian_product)'s, at the unit
+//! `vector` along d = (ḣ, Ḃ, ċ) with ċ raw: the inputs run along the curve
+//! (h + s ḣ, B + s Ḃ, ĉ(s)), ĉ = (c + s ċ) / |c + s ċ|, whose CI tangents at
+//! 0 are u = ċ − α c and ĉ″ = −2 α u − |u|² c, α = c·ċ. So the raw
+//! adjoint's second derivative along the curve is the line's above along
+//! e = (ḣ, Ḃ, u) plus the raw first tangent along (0, 0, ĉ″), which
+//! [`adjoint_tangent`] and [`phi_tangent`] take beside e's. h̄, Λ and the
+//! source term are of degree 0 in c and read the curve's; F's c-gradient
+//! P(ĉ) y(ĉ) / |c + s ċ| at second order is
+//!
+//! ```text
+//! Ÿ = ỹ″ − 2 α ẏ + (2 α² − |u|²) y + k_u u + k_c c
+//! k_u = 4 α (c·y) − 2 (u·y) − 2 (c·ẏ)
+//! k_c = (3 |u|² − 2 α²) (c·y) + 4 α (u·y) + 2 α (c·ẏ) − 2 (u·ẏ) − c·ỹ″
+//! ```
+//!
+//! y, ẏ and ỹ″ the raw y^corr + y^c and its first and second derivatives
+//! along the curve, the Hessian's sphere terms one order up.
+//!
+//! # X and A
+//!
+//! The orbital source term X = 2 h h̄ + 2 Σ_L B^L Λ_L at the summed adjoint
+//! has the second derivative
+//!
+//! ```text
+//! Ẍ = 2 h ḧ̄ + 2 Σ_L B^L Λ̈_L + 4 ḣ ḣ̄ + 4 Σ_L Ḃ^L Λ̇_L,    Ä = Ẍ − Ẍᵀ
+//! ```
+//!
+//! along the straight (h, B) of the line, which is [`source_tangent`] at
+//! the first tangents doubled in the adjoint's place.
+//!
+//! # Empty perturbers
+//!
+//! A cubic has no ray's limit: a coordinate that populates an empty
+//! perturber is refused by its caller (`docs/nevpt2_cubic.md`, "Where there
+//! is no cubic"). The product reports, as the Hessian's does, the walk's
+//! [`EmptyReport`] along the line (each empty perturber's population, the
+//! scale and each kept perturber's ρ_t) and each class's empty perturbers'
+//! N̈ along it.
+
+use std::ops::DerefMut;
+
+use contracts::debug_requires;
+use fb_ci::rdm::Parity;
+use fb_ci::sigma::{Sigma, SigmaSpans};
+use fb_ci::strings::DeviceStringSet;
+use fb_core::eq;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
+};
+use fb_recipes::einsum::{Block, permute};
+
+use super::adjoint::{Built, Field, Functional, Shape, cut, read, sc_adjoint, symmetrize};
+use super::hessian_product::{
+    adjoint_tangent, phi_tangent, phi_tangent_scratch, product_len, source_tangent,
+};
+use super::sc::{Batch, Class, ClassEnergies, ClassEnergy};
+use super::sc_adjoint::{EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch};
+use super::sc_hvp::{EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch};
+use super::sc_second::{class_energy_second, second_scratch};
+use super::tangent::{builders_second, builders_tangent};
+use super::zc;
+use crate::OP_T;
+
+/// [`sc_cubic_product`]'s name in its errors.
+const WHO: &str = "nevpt2::sc_cubic_product";
+
+/// How far |c|² may sit from 1, [`sc_hessian_product`](super::hessian_product::sc_hessian_product)'s bound.
+const UNIT: f64 = 1e-10;
+
+/// The even stencil's weights, rung k = 1, 2, 3 (the module's "The line on
+/// the bars").
+const WEIGHTS: [f64; 3] = [1.5, -0.6, 0.1];
+
+/// The walk's bars' fields in [`EnergyBars`]' order.
+const WALK: [Field; 10] = [
+    Field::H1e,
+    Field::H2e,
+    Field::Sr,
+    Field::Si,
+    Field::Sir,
+    Field::Dm1,
+    Field::Dm2,
+    Field::Dm3,
+    Field::F3ca,
+    Field::F3ac,
+];
+
+/// What [`sc_cubic_product`] returns beside the product.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ScCubicProduct {
+    /// SC's class energies at the point, as `sc_energy`'s.
+    pub energies: ClassEnergies,
+    /// Φ = ⟨z, f⟩ at the point.
+    pub phi: f64,
+    /// The walk's report of its empty perturbers along the line.
+    pub report: EmptyReport,
+    /// Per class in [`Class::ALL`]'s order, each empty perturber's index in
+    /// the amplitudes' order with its N̈ along the line.
+    pub empty: [Vec<(usize, f64)>; 8],
+}
+
+/// Each walk field's run in a set of the walk's bars, laid one after
+/// another in [`WALK`]'s order.
+fn runs(s: &Shape) -> [(usize, usize); 10] {
+    let mut at = 0;
+    WALK.map(|field| {
+        let len = s.run(field).1;
+        at += len;
+        (at - len, len)
+    })
+}
+
+/// The doubles of one set of the walk's bars.
+fn walk_len(s: &Shape) -> usize {
+    runs(s).iter().map(|r| r.1).sum()
+}
+
+/// The held head over `n_det` determinants: the two stacked directions
+/// (the line and the curve's (0, 0, ĉ″)), the builders' value and two
+/// sets of outputs, the bars and their tangent, the base adjoint and its
+/// two first tangents, the three sets of the walk's bars, the shifted
+/// point and a pass's adjoint, z's rung, a sink each for h̄^Φ and 𝒲, and a
+/// dot.
+fn held_len(f: &Functional, n_det: usize) -> usize {
+    let (m2, a) = (f.n_mo() * f.n_mo(), f.counts.act);
+    let set = m2 + f.counts.aux * m2 + n_det;
+    7 * set
+        + 3 * f.outputs_len()
+        + 2 * f.arrays_len()
+        + 3 * walk_len(&Shape::of(f))
+        + 2 * m2
+        + a * a
+        + 1
+}
+
+/// The `(device, pinned, host work)` doubles of scratch [`sc_cubic_product`]
+/// takes at `f`'s shape over the sigma `sigma` lays out, the walks at
+/// `batch`: the held head beside the most of [`adjoint_tangent`]'s at SC's
+/// walks, [`builders_tangent`]'s, every class's [`second_scratch`],
+/// [`sc_adjoint`]'s, [`zc::adjoint`]'s and [`phi_tangent`]'s, which take the
+/// rest in turn; the host end the most of theirs, and the host work
+/// [`zc::adjoint`]'s.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mcscf::nevpt2::cubic_product::sc_cubic_product_scratch;
+/// use fb_mcscf::nevpt2::hessian_product::sc_hessian_product_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::Batch;
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
+/// let cubic = sc_cubic_product_scratch(&f, &sigma, Batch::Width(0)).unwrap();
+/// let hessian = sc_hessian_product_scratch(&f, &sigma, 2, Batch::Width(0)).unwrap();
+/// assert!(cubic.0 > hessian.0);
+/// assert_eq!(cubic.2, hessian.2);
+/// ```
+///
+/// # Errors
+/// The walks' scratch's, [`Functional::adjoint_tangent_scratch`]'s,
+/// [`Functional::tangent_scratch`]'s and [`Functional::adjoint_scratch`]'s.
+pub fn sc_cubic_product_scratch(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    batch: Batch,
+) -> Result<(usize, usize, usize)> {
+    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    let (ad, ap) = class_energies_adjoint_scratch(&f.counts, batch)?;
+    let (hd, hp) = class_energies_hvp_scratch(&f.counts, batch)?;
+    let (sd, sp) = Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
+        let (cd, cp) = second_scratch(class, &f.counts, batch)?;
+        Ok::<_, Error>((d.max(cd), p.max(cp)))
+    })?;
+    let at = f.adjoint_tangent_scratch(n_det, (ad.max(hd), ap.max(hp)))?;
+    let tangent = f.tangent_scratch(n_det)?;
+    let adjoint = f.adjoint_scratch(n_det)?;
+    let zc = zc::adjoint_scratch(f, 1, sigma);
+    let phi = phi_tangent_scratch(f, sigma);
+    let device = [at.0, tangent.0, sd, adjoint.0, zc.0, phi.0]
+        .into_iter()
+        .fold(0, usize::max);
+    let pinned = [at.1, tangent.1, sp, adjoint.1, zc.1, phi.1]
+        .into_iter()
+        .fold(0, usize::max);
+    Ok((held_len(f, n_det) + device, pinned, zc.2.max(phi.2)))
+}
+
+/// SC-NEVPT2's second line tangent of E_corr + Φ's adjoint in (h, B, c) at
+/// the point `(h_mo, b_mo, vector)` and the fixed multipliers `z` along
+/// one `line` (ḣ, Ḃ, ċ), ċ raw (the module's "On the sphere"), one root of
+/// weight 1, all-electron, the class walks SC's at `batch`: the second
+/// derivative at 0 of [`sc_hessian_product`](super::hessian_product::sc_hessian_product)'s adjoint and source term at
+/// the inputs moved by s along the line, and so of its product along the
+/// line at them.
+///
+/// `vector` is the unit root over `strings` in the sigma's full layout,
+/// `sigma` the caller's over the same strings (its integrals are left
+/// [`zc::adjoint`]'s), and the line laid out as
+/// [`sc_hessian_product`](super::hessian_product::sc_hessian_product)
+/// lays a direction out. The product goes into `product`, [`product_len`]
+/// doubles laid out as one direction's of that product: ḧ̄, Λ̈, Ÿ, Ẍ and
+/// Ä. It returns the class
+/// energies, Φ, the walk's report along the line and each class's empty
+/// perturbers (the module's "Empty perturbers"). The host end and `work`
+/// hold [`sc_cubic_product_scratch`]'s, and so does `scratch`.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for a scratch under its
+/// held head or an extent past the BLAS's 32-bit dispatch, and before the
+/// adjoint runs for a `vector` whose |c|² is more than 1e-10 from 1; then
+/// [`adjoint_tangent`]'s, the walks', [`zc::adjoint`]'s, [`phi_tangent`]'s,
+/// [`builders_tangent`]'s, [`builders_second`]'s, [`class_energy_second`]'s,
+/// [`sc_adjoint`]'s and [`source_tangent`]'s; a gemv's, a read's, a copy's,
+/// a zero's or a permute's failure.
+///
+/// # Panics
+/// [`adjoint_tangent`]'s and [`class_energy_second`]'s; if the host end is
+/// not home: an earlier read failed and took it.
+#[debug_requires(eq!(f.frozen, 0), "the product is all-electron")]
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(z.len(), f.n_mo() * f.n_mo()),
+    "h and z are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()),
+    "B is n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(line.0.len(), h_mo.len()) && eq!(line.1.len(), b_mo.len()) && eq!(line.2.len(), vector.len()),
+    "ḣ, Ḃ and ċ are h's, B's and the vector's lengths"
+)]
+#[debug_requires(
+    eq!(product.len(), product_len(f, vector.len())),
+    "product is one direction's"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the integrals, the strings and sigma, the root, z, the batch, the line, the product and the three scratches"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the curve, the first tangents, the bars' second tangent, the passes, Φ's, X and A, and the sphere's terms, in order"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the orbital energies' bars and the class's empty perturbers, a double or a row each"
+)]
+#[track_caller]
+pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    vector: Part<'_, f64>,
+    z: Part<'_, f64>,
+    batch: Batch,
+    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    product: &mut impl DeviceSliceMut<f64>,
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<ScCubicProduct> {
+    let s = Shape::of(f);
+    let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
+    let (m2, bq, n_det) = (m * m, q * m * m, vector.len());
+    let (outputs, arrays, walk) = (f.outputs_len(), f.arrays_len(), walk_len(&s));
+    let held = held_len(f, n_det);
+    if scratch.len() < held {
+        return Err(Error::config(format!(
+            "{WHO}: the scratch is {} doubles, under the {held} its head holds",
+            scratch.len()
+        )));
+    }
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "{WHO}: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (ni, mi, bqi) = (
+        blas("n_det", n_det)?,
+        blas("n_mo²", m2)?,
+        blas("n_aux n_mo²", bq)?,
+    );
+    let stream = gpu.stream();
+
+    let (mut h2, mut rest) = split_at_mut(scratch, 2 * m2);
+    let (mut b2, mut rest) = split_at_mut(&mut rest, 2 * bq);
+    let (mut c2, mut rest) = split_at_mut(&mut rest, 2 * n_det);
+    let (mut value, mut rest) = split_at_mut(&mut rest, outputs);
+    let (mut tangents, mut rest) = split_at_mut(&mut rest, 2 * outputs);
+    let (mut bars, mut rest) = split_at_mut(&mut rest, arrays);
+    let (mut bar_dot, mut rest) = split_at_mut(&mut rest, arrays);
+    let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
+    let (mut lambda, mut rest) = split_at_mut(&mut rest, bq);
+    let (mut y, mut rest) = split_at_mut(&mut rest, n_det);
+    let (mut h_t, mut rest) = split_at_mut(&mut rest, 2 * m2);
+    let (mut lambda_t, mut rest) = split_at_mut(&mut rest, 2 * bq);
+    let (mut y_t, mut rest) = split_at_mut(&mut rest, 2 * n_det);
+    let (mut e0, mut rest) = split_at_mut(&mut rest, walk);
+    let (mut e1, mut rest) = split_at_mut(&mut rest, walk);
+    let (mut e2, mut rest) = split_at_mut(&mut rest, walk);
+    let (mut h_s, mut rest) = split_at_mut(&mut rest, m2);
+    let (mut b_s, mut rest) = split_at_mut(&mut rest, bq);
+    let (mut c_s, mut rest) = split_at_mut(&mut rest, n_det);
+    let (mut h_p, mut rest) = split_at_mut(&mut rest, m2);
+    let (mut lambda_p, mut rest) = split_at_mut(&mut rest, bq);
+    let (mut y_p, mut rest) = split_at_mut(&mut rest, n_det);
+    let (mut z_s, mut rest) = split_at_mut(&mut rest, m2);
+    let (mut sink, mut rest) = split_at_mut(&mut rest, m2);
+    let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
+    let (mut dot, mut work_d) = split_at_mut(&mut rest, 1);
+    let mut inner = |x: &Part<'_, f64>, v: &Part<'_, f64>, n: i32, host: &mut Option<H>| {
+        inner_product(gpu, (x, v, n), &mut dot, host)
+    };
+
+    // The curve: u = ċ − α c and ĉ″ = −2 α u − |u|² c, the two stacked
+    // directions (ḣ, Ḃ, u) and (0, 0, ĉ″).
+    let norm2 = inner(&vector, &vector, ni, host)?;
+    if (norm2 - 1.0).abs() > UNIT {
+        return Err(Error::config(format!(
+            "{WHO}: |c|² is {norm2:.17}: the vector must be a unit vector within {UNIT:e}"
+        )));
+    }
+    let (h_dot, b_dot, c_dot) = line;
+    let alpha = inner(&vector, &c_dot, ni, host)?;
+    let (whole_m, whole_b, whole_c) = (
+        Block::whole(&[m2]),
+        Block::whole(&[bq]),
+        Block::whole(&[n_det]),
+    );
+    stream.zero(&mut h2)?;
+    stream.zero(&mut b2)?;
+    stream.copy_device(&mut part_mut(&mut h2, 0, m2), &h_dot)?;
+    stream.copy_device(&mut part_mut(&mut b2, 0, bq), &b_dot)?;
+    {
+        let (mut u, mut curve) = split_at_mut(&mut c2, n_det);
+        stream.copy_device(&mut u, &c_dot)?;
+        permute(gpu, -alpha, (&vector, &whole_c), 1.0, (&mut u, &whole_c))?;
+        stream.zero(&mut curve)?;
+        permute(
+            gpu,
+            -2.0 * alpha,
+            (&u, &whole_c),
+            0.0,
+            (&mut curve, &whole_c),
+        )?;
+    }
+    let u = part(&c2, 0, n_det);
+    let uu = inner(&u, &u, ni, host)?;
+    {
+        let mut curve = part_mut(&mut c2, n_det, n_det);
+        permute(gpu, -uu, (&vector, &whole_c), 1.0, (&mut curve, &whole_c))?;
+    }
+    let u = part(&c2, 0, n_det);
+
+    // E_corr's adjoint and its first tangents along both, the walk's bars
+    // Ē and the line's Ė kept as they are handed over.
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the orbital energies' bars, a double an orbital"
+    )]
+    let mut energy_host = [0, 1, 2].map(|_| (vec![0.0; s.c], vec![0.0; s.v]));
+    let (counts, mut next) = (f.counts, 0);
+    let mut report = None;
+    let (energies, _) = {
+        let [h0, h1, _] = &mut energy_host;
+        adjoint_tangent(
+            gpu,
+            f,
+            (h_mo, b_mo),
+            strings,
+            &vector,
+            (
+                part(&h2, 0, 2 * m2),
+                part(&b2, 0, 2 * bq),
+                part(&c2, 0, 2 * n_det),
+            ),
+            (
+                |x: &Built<'_>,
+                 bars: &mut EnergyBars<'_>,
+                 lambda,
+                 host: &mut Option<H>,
+                 scratch| {
+                    let energies = class_energies_adjoint(
+                        gpu,
+                        &counts,
+                        &x.blocks(),
+                        &x.inputs(),
+                        batch,
+                        bars,
+                        lambda,
+                        host,
+                        scratch,
+                    )?;
+                    keep(gpu, &s, bars, &mut e0, h0)?;
+                    Ok(energies)
+                },
+                |x: &Built<'_>,
+                 dot: &Built<'_>,
+                 bars: &mut EnergyBars<'_>,
+                 lambda,
+                 host: &mut Option<H>,
+                 scratch| {
+                    let (_, got) = class_energies_hvp_partnered(
+                        gpu,
+                        &counts,
+                        &x.blocks(),
+                        &x.inputs(),
+                        (&dot.blocks(), &dot.inputs()),
+                        &[],
+                        batch,
+                        bars,
+                        lambda,
+                        host,
+                        scratch,
+                    )?;
+                    if next == 0 {
+                        keep(gpu, &s, bars, &mut e1, h1)?;
+                        report = Some(got);
+                    }
+                    next += 1;
+                    Ok(())
+                },
+            ),
+            (&mut value, &mut tangents, &mut bars, &mut bar_dot),
+            (&mut h_bar, &mut lambda, &mut y),
+            (&mut h_t, &mut lambda_t, &mut y_t),
+            host,
+            &mut work_d,
+        )?
+    };
+    let report = report.ok_or_else(|| Error::config(format!("{WHO}: the line took no walk")))?;
+
+    // Φ's adjoint onto E_corr's and its first tangents onto theirs.
+    let phi = zc::adjoint(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (&mut *sigma, strings),
+        (&[1.0], vector),
+        z,
+        (&mut h_bar, &mut lambda, &mut y, &mut w_act),
+        (&mut *host, &mut *work),
+        &mut work_d,
+    )?;
+    phi_tangent(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (&mut *sigma, strings),
+        vector,
+        z,
+        (part(&b2, 0, 2 * bq), part(&c2, 0, 2 * n_det)),
+        (&mut lambda_t, &mut y_t),
+        (&mut *host, &mut *work),
+        &mut work_d,
+    )?;
+
+    // Ë along the line: every class's bars' second tangent, its blocks'
+    // onto Λ̈ symmetrized.
+    let (mut h_out, mut rest) = split_at_mut(product, m2);
+    let (mut lambda_out, mut rest) = split_at_mut(&mut rest, bq);
+    let (mut y_out, mut rest) = split_at_mut(&mut rest, n_det);
+    let (mut x_out, mut a_out) = split_at_mut(&mut rest, m2);
+    stream.zero(&mut lambda_out)?;
+    stream.zero(&mut e2)?;
+    #[allow(clippy::disallowed_macros, reason = "a class's empty perturbers")]
+    let mut empty: [Vec<(usize, f64)>; 8] = std::array::from_fn(|_| vec![]);
+    {
+        let (mut first_set, mut second_set) = split_at_mut(&mut tangents, outputs);
+        let (v, firsts) = builders_tangent(
+            gpu,
+            f,
+            (h_mo, b_mo),
+            strings,
+            &vector,
+            (part(&h2, 0, m2), part(&b2, 0, bq), u),
+            (&mut value, &mut first_set),
+            host,
+            &mut work_d,
+        )?;
+        let seconds = builders_second(
+            gpu,
+            f,
+            b_mo,
+            strings,
+            &vector,
+            (part(&b2, 0, bq), u),
+            (&v, &firsts),
+            &mut second_set,
+            host,
+            &mut work_d,
+        )?;
+        let (first, second) = (&firsts[0].built, &seconds[0].built);
+        let (dot_blocks, dot_inputs) = (first.blocks(), first.inputs());
+        let (ddot_blocks, ddot_inputs) = (second.blocks(), second.inputs());
+        let (blocks, inputs) = (v.built.blocks(), v.built.inputs());
+        let [_, _, (core, virt)] = &mut energy_host;
+        let mut lens = runs(&s).map(|r| r.1).into_iter();
+        let mut rest = part_mut(&mut e2, 0, walk);
+        cut!(rest, lens; h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac);
+        let mut bars2 = EnergyBars {
+            h1e,
+            h2e,
+            h1e_v_sr: sr,
+            h1e_v_si: si,
+            h1e_v_sir: sir,
+            dm1,
+            dm2,
+            dm3,
+            f3ca,
+            f3ac,
+            e_core: core,
+            e_virt: virt,
+        };
+        for (k, &class) in Class::ALL.iter().enumerate() {
+            let (_, got) = class_energy_second(
+                gpu,
+                class,
+                &f.counts,
+                &blocks,
+                &inputs,
+                ((&dot_blocks, &dot_inputs), (&ddot_blocks, &ddot_inputs)),
+                batch,
+                &mut bars2,
+                (&mut lambda_out, f.frozen),
+                host,
+                &mut work_d,
+            )?;
+            empty[k] = got;
+        }
+    }
+    symmetrize(gpu, &mut lambda_out, (m, q), &mut work_d, f.tile_bytes)?;
+
+    // The passes along the line at the bars' Taylor line, and Φ's at z by
+    // the rung's weight, onto ḧ̄, Λ̈ and ỹ″.
+    stream.zero(&mut h_out)?;
+    stream.zero(&mut y_out)?;
+    let step = {
+        let mut ratio = |d: &Part<'_, f64>, x: &Part<'_, f64>, n: i32| -> Result<f64> {
+            let dd = inner(d, d, n, host)?;
+            Ok(match dd {
+                0.0 => 0.0,
+                _ => (dd / inner(x, x, n, host)?).sqrt(),
+            })
+        };
+        let r = ratio(&h_dot, &h_mo, mi)?
+            .max(ratio(&b_dot, &b_mo, bqi)?)
+            .max(uu.sqrt());
+        (r > 0.0).then(|| (1.0 / (8.0 * r)).log2().round().exp2())
+    };
+    if let Some(t) = step {
+        let rungs = WEIGHTS.iter().enumerate().flat_map(|(k, &w)| {
+            let at = (k + 1) as f64 * t;
+            [(at, w / (at * at)), (-at, w / (at * at))]
+        });
+        let centre: f64 = WEIGHTS
+            .iter()
+            .enumerate()
+            .map(|(k, &w)| -2.0 * w / ((k + 1) as f64 * t).powi(2))
+            .sum();
+        for (at, weight) in std::iter::once((0.0, centre)).chain(rungs) {
+            stream.copy_device(&mut h_s, &h_mo)?;
+            permute(gpu, at, (&h_dot, &whole_m), 1.0, (&mut h_s, &whole_m))?;
+            stream.copy_device(&mut b_s, &b_mo)?;
+            permute(gpu, at, (&b_dot, &whole_b), 1.0, (&mut b_s, &whole_b))?;
+            stream.copy_device(&mut c_s, &vector)?;
+            permute(gpu, at, (&u, &whole_c), 1.0, (&mut c_s, &whole_c))?;
+            let line_bars = [(&e0, 1.0), (&e1, at), (&e2, 0.5 * at * at)];
+            let [h0, h1, h2] = &energy_host;
+            sc_adjoint(
+                gpu,
+                f,
+                (part(&h_s, 0, m2), part(&b_s, 0, bq)),
+                strings,
+                (&c_s, Parity::None),
+                |_: &Built<'_>,
+                 to: &mut EnergyBars<'_>,
+                 _,
+                 _: &mut Option<H>,
+                 _: &mut PartMut<'_, f64>| {
+                    seed(gpu, &s, &line_bars, [h0, h1, h2], to)?;
+                    Ok(ClassEnergies {
+                        classes: std::array::from_fn(|_| ClassEnergy::none()),
+                        total: 0.0,
+                    })
+                },
+                (&mut part_mut(&mut value, 0, arrays), &mut bars),
+                (&mut h_p, &mut lambda_p, &mut y_p),
+                host,
+                &mut work_d,
+            )?;
+            permute(gpu, weight, (&h_p, &whole_m), 1.0, (&mut h_out, &whole_m))?;
+            permute(
+                gpu,
+                weight,
+                (&lambda_p, &whole_b),
+                1.0,
+                (&mut lambda_out, &whole_b),
+            )?;
+            permute(gpu, weight, (&y_p, &whole_c), 1.0, (&mut y_out, &whole_c))?;
+            stream.zero(&mut z_s)?;
+            permute(gpu, weight, (&z, &whole_m), 0.0, (&mut z_s, &whole_m))?;
+            zc::adjoint(
+                gpu,
+                f,
+                (h_mo, part(&b_s, 0, bq)),
+                (&mut *sigma, strings),
+                (&[1.0], part(&c_s, 0, n_det)),
+                part(&z_s, 0, m2),
+                (&mut sink, &mut lambda_out, &mut y_out, &mut w_act),
+                (&mut *host, &mut *work),
+                &mut work_d,
+            )?;
+        }
+    }
+
+    // The curve's raw first tangent along (0, 0, ĉ″).
+    permute(
+        gpu,
+        1.0,
+        (&part(&h_t, m2, m2), &whole_m),
+        1.0,
+        (&mut h_out, &whole_m),
+    )?;
+    permute(
+        gpu,
+        1.0,
+        (&part(&lambda_t, bq, bq), &whole_b),
+        1.0,
+        (&mut lambda_out, &whole_b),
+    )?;
+    permute(
+        gpu,
+        1.0,
+        (&part(&y_t, n_det, n_det), &whole_c),
+        1.0,
+        (&mut y_out, &whole_c),
+    )?;
+
+    // Ẍ and Ä: the source tangent at the first tangents doubled.
+    permute(
+        gpu,
+        2.0,
+        (&part(&h_t, 0, m2), &whole_m),
+        0.0,
+        (&mut h_p, &whole_m),
+    )?;
+    permute(
+        gpu,
+        2.0,
+        (&part(&lambda_t, 0, bq), &whole_b),
+        0.0,
+        (&mut lambda_p, &whole_b),
+    )?;
+    source_tangent(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (part(&h_p, 0, m2), part(&lambda_p, 0, bq)),
+        (h_dot, b_dot),
+        (part(&h_out, 0, m2), part(&lambda_out, 0, bq)),
+        (&mut x_out, &mut a_out),
+    )?;
+
+    // The sphere's terms (the module's "On the sphere").
+    let (yv, ydot) = (part(&y, 0, n_det), part(&y_t, 0, n_det));
+    let cy = inner(&vector, &yv, ni, host)?;
+    let uy = inner(&u, &yv, ni, host)?;
+    let c_ydot = inner(&vector, &ydot, ni, host)?;
+    let u_ydot = inner(&u, &ydot, ni, host)?;
+    let c_yddot = inner(&vector, &part(&y_out, 0, n_det), ni, host)?;
+    let k_u = 4.0 * alpha * cy - 2.0 * uy - 2.0 * c_ydot;
+    let k_c = (3.0 * uu - 2.0 * alpha * alpha) * cy + 4.0 * alpha * uy + 2.0 * alpha * c_ydot
+        - 2.0 * u_ydot
+        - c_yddot;
+    for (scale, from) in [
+        (-2.0 * alpha, ydot),
+        (2.0 * alpha * alpha - uu, yv),
+        (k_u, u),
+        (k_c, vector),
+    ] {
+        permute(gpu, scale, (&from, &whole_c), 1.0, (&mut y_out, &whole_c))?;
+    }
+    Ok(ScCubicProduct {
+        energies,
+        phi,
+        report,
+        empty,
+    })
+}
+
+/// ⟨x, v⟩ over `n` doubles, through `dot` and the host end.
+fn inner_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (x, v, n): (&Part<'_, f64>, &Part<'_, f64>, i32),
+    dot: &mut PartMut<'_, f64>,
+    host: &mut Option<H>,
+) -> Result<f64> {
+    gpu.gemv(OP_T, n, 1, 1.0, x, n, v, 0.0, dot)?;
+    Ok(read(gpu, host, &*dot)?[0])
+}
+
+/// The walk's bars `bars` into one set `to` laid out by [`runs`], the
+/// orbital energies' into `host`.
+fn keep(
+    gpu: &GpuResources,
+    s: &Shape,
+    bars: &EnergyBars<'_>,
+    to: &mut PartMut<'_, f64>,
+    host: &mut (Vec<f64>, Vec<f64>),
+) -> Status {
+    let from = [
+        &bars.h1e,
+        &bars.h2e,
+        &bars.h1e_v_sr,
+        &bars.h1e_v_si,
+        &bars.h1e_v_sir,
+        &bars.dm1,
+        &bars.dm2,
+        &bars.dm3,
+        &bars.f3ca,
+        &bars.f3ac,
+    ];
+    for ((at, len), from) in runs(s).into_iter().zip(from) {
+        if len > 0 {
+            gpu.stream().copy_device(&mut part_mut(to, at, len), from)?;
+        }
+    }
+    host.0.copy_from_slice(bars.e_core);
+    host.1.copy_from_slice(bars.e_virt);
+    Ok(())
+}
+
+/// The walk's bars `to` seeded with Σ_k c_k E_k over the sets and scales
+/// `sets` and their orbital energies' `host`, a set of zero scale skipped.
+fn seed(
+    gpu: &GpuResources,
+    s: &Shape,
+    sets: &[(&PartMut<'_, f64>, f64); 3],
+    host: [&(Vec<f64>, Vec<f64>); 3],
+    to: &mut EnergyBars<'_>,
+) -> Status {
+    let into = [
+        &mut to.h1e,
+        &mut to.h2e,
+        &mut to.h1e_v_sr,
+        &mut to.h1e_v_si,
+        &mut to.h1e_v_sir,
+        &mut to.dm1,
+        &mut to.dm2,
+        &mut to.dm3,
+        &mut to.f3ca,
+        &mut to.f3ac,
+    ];
+    for ((at, len), into) in runs(s).into_iter().zip(into) {
+        if len == 0 {
+            continue;
+        }
+        let whole = Block::whole(&[len]);
+        let mut beta = 0.0;
+        for &(set, scale) in sets.iter().filter(|(_, scale)| *scale != 0.0) {
+            permute(
+                gpu,
+                scale,
+                (&part(set, at, len), &whole),
+                beta,
+                (&mut *into, &whole),
+            )?;
+            beta = 1.0;
+        }
+    }
+    for (i, e) in to.e_core.iter_mut().enumerate() {
+        *e = sets.iter().zip(host).map(|((_, c), h)| c * h.0[i]).sum();
+    }
+    for (i, e) in to.e_virt.iter_mut().enumerate() {
+        *e = sets.iter().zip(host).map(|((_, c), h)| c * h.1[i]).sum();
+    }
+    Ok(())
+}
