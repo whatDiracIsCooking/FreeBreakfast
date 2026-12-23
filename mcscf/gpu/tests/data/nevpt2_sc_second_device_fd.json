@@ -153,6 +153,72 @@
       "value": [
         -0.07613638458124362
       ]
+    },
+    "cas88_mixed/Si/tangent": {
+      "difference": [
+        [
+          -0.4899369631678496
+        ]
+      ],
+      "value": [
+        -0.0012852622073596227,
+        -0.2772078248852466
+      ]
+    },
+    "cas88_mixed/Si/third": {
+      "difference": [
+        [
+          -0.6596469871908387,
+          -0.6596056014701995
+        ]
+      ],
+      "value": [
+        -0.0012852622073596227
+      ]
+    },
+    "cas88_mixed/Sir/tangent": {
+      "difference": [
+        [
+          -0.1550394138316591
+        ]
+      ],
+      "value": [
+        -0.008029912615333111,
+        -0.11456277319724312
+      ]
+    },
+    "cas88_mixed/Sir/third": {
+      "difference": [
+        [
+          -0.13208487524146525,
+          -0.1320908114539634
+        ]
+      ],
+      "value": [
+        -0.008029912615333111
+      ]
+    },
+    "cas88_mixed/Sr/tangent": {
+      "difference": [
+        [
+          3.0047979867690913
+        ]
+      ],
+      "value": [
+        -0.07418746086261485,
+        -0.10050682242777784
+      ]
+    },
+    "cas88_mixed/Sr/third": {
+      "difference": [
+        [
+          21.864929131573685,
+          21.864959632743073
+        ]
+      ],
+      "value": [
+        -0.07418746086261485
+      ]
     }
   },
   "directions": [
@@ -163,7 +229,7 @@
   "provenance": {
     "card": "NVIDIA GH200 480GB",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_sc_second_device::writes_the_difference_references --test-threads=1",
-    "revision": "fba1e760c76d-dirty"
+    "revision": "4ff753210e84-dirty"
   },
   "seed": 5203
 }

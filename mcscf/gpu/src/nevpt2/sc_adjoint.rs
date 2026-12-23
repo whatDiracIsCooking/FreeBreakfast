@@ -2614,7 +2614,7 @@ impl<'s, 'o> Finish<'s, 'o> {
 /// `one`, at least `n_core × nb × n_virt` ones: `+` onto ε_a and ε_b, `−`
 /// onto ε_i and ε_j.
 #[track_caller]
-fn onto_energies(
+pub(super) fn onto_energies(
     gpu: &GpuResources,
     (nc, nv): (usize, usize),
     (b0, nb): (usize, usize),
