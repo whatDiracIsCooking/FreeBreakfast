@@ -31,10 +31,36 @@
 //! distance from the full gradient is the error of a gradient that ignores
 //! the grid.
 //!
-//! The per-point pieces, `ρ`, `∂ρ/∂R_B` and `f`'s derivatives
-//! ([`functional_d`](crate::response::functional_d)), are what the
-//! Hessian-vector product and the cubic contraction take further, with the
-//! weights' higher derivatives.
+//! **The Hessian and the cubic** ([`hessian_times`](crate::response::hessian_times),
+//! [`cubic_times`](crate::response::cubic_times)) take the same three terms
+//! further, by directional derivatives along 3N-vectors `a`, `b`. A point's
+//! term is `v_i W f(ρ)`, `W` its parent's Becke weight; write `X[a]` for
+//! `X`'s derivative along `a`, `dX` for its gradient, and `a_B = a_P − a_B`
+//! for the motion of `x_B = r_i − R_B` along `a` (zero for `B = P`). With
+//! `g_B`'s derivatives in its offset, `∇g = −2α x g`,
+//! `∇²g = (4α² x xᵀ − 2α) g` and
+//! `∇³g[u, v] = (−8α³ (x·u)(x·v) x + 4α² ((u·v) x + (x·v) u + (x·u) v)) g`,
+//! the density's are
+//!
+//! `ρ[a] = Σ_B ∇g_B · a_B`, `ρ[a, b] = Σ_B a_Bᵀ ∇²g_B b_B`,
+//! `dρ = Σ_B J_B ∇g_B`, `dρ[a] = Σ_B J_B ∇²g_B a_B`,
+//! `dρ[a, b] = Σ_B J_B ∇³g_B[a_B, b_B]`,
+//!
+//! `J_B u` the 3N-vector `+u` at block P and `−u` at block B: one point's
+//! explicit and riding terms together. `φ = f(ρ)` takes the chain rule, and
+//! the weight's `dW`, `dW[b]` and `dW[a, b]` are
+//! [`weight_d1`](crate::becke_d1::weight_d1),
+//! [`weight_d2_times`](crate::becke_d2::weight_d2_times) and
+//! [`weight_d3_times`](crate::becke_d3::weight_d3_times). Then, per point,
+//!
+//! `H b = v (dW[b] φ + dW φ[b] + W[b] dφ) + v W dφ[b]`,
+//!
+//! `C(a, b) = v (dW[a, b] φ + W[a, b] dφ + dW[a] φ[b] + dW[b] φ[a]`
+//! `        + W[a] dφ[b] + W[b] dφ[a] + dW φ[a, b]) + v W dφ[a, b]`,
+//!
+//! the third derivative of `F` contracted with `a` and `b`, its free index
+//! last; every term is a dense row of the weight's derivatives or a sum of
+//! `J_B` vectors, so neither forms a Hessian.
 //!
 //! Parallel over fixed chunks of points on the caller's rayon pool; each
 //! chunk accumulates its own sums, and the chunks are added in point order,
@@ -44,6 +70,8 @@ use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
 use crate::becke_d1::{Riding, weight_d1};
+use crate::becke_d2::weight_d2_times;
+use crate::becke_d3::weight_d3_times;
 use crate::molecule::MolecularGrid;
 
 /// Each element's Gaussian exponent `α_Z` in bohr⁻², H to Ne at
@@ -202,6 +230,144 @@ pub fn gradient(grid: &MolecularGrid) -> Result<Gradient> {
     Ok(sum)
 }
 
+/// `F`'s Hessian times `b`, `H b`, every grid-response term included
+/// (module doc), along each nuclear coordinate `3 C + k`.
+///
+/// # Errors
+///
+/// [`exponent`]'s for the first charge past Ne.
+///
+/// # Panics
+///
+/// If `b` is not one value per nuclear coordinate.
+pub fn hessian_times(grid: &MolecularGrid, b: &[f64]) -> Result<Vec<f64>> {
+    let model = Model::new(grid)?;
+    let natm = grid.nuclei.len();
+    let n3 = 3 * natm;
+    assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
+    let (riding, volumes) = riding_points(grid);
+    let d1 = weight_d1(&grid.charges, &grid.nuclei, &riding)?;
+    let d2b = weight_d2_times(&grid.charges, &grid.nuclei, &riding, b)?;
+
+    let parts: Vec<Vec<f64>> = chunks(grid.points.len())
+        .into_par_iter()
+        .map_init(
+            || vec![0.0; natm],
+            |g, range| {
+                let mut out = vec![0.0; n3];
+                for i in range {
+                    let rows = i * n3..(i + 1) * n3;
+                    let point = model.point(grid.points[i], riding[i].parent, g);
+                    let [f, f1, f2, _] = functional_d(point.rho);
+                    let (v, w) = (volumes[i], grid.weights[i]);
+                    let dw = &d1[rows.clone()];
+                    let wb = dot(dw, b);
+                    let rho_b = point.sum(|x| dot3(x.d1(), x.moved(b)));
+                    // v (dW[b] φ + dW φ[b]), the dense rows.
+                    for (o, (d2, d1)) in out.iter_mut().zip(d2b[rows].iter().zip(dw)) {
+                        *o += v * (f * d2 + f1 * rho_b * d1);
+                    }
+                    // v W[b] f' dρ + v W (f'' ρ[b] dρ + f' dρ[b]).
+                    let (c_g, c_b) = (v * wb * f1 + w * f2 * rho_b, w * f1);
+                    point.ride(&mut out, |x| {
+                        let (d1, d2) = (x.d1(), x.d2(x.moved(b)));
+                        [0, 1, 2].map(|k| c_g * d1[k] + c_b * d2[k])
+                    });
+                }
+                out
+            },
+        )
+        .collect();
+    Ok(sum_in_order(&parts, n3))
+}
+
+/// `F`'s third derivatives contracted with `a` and `b`, `C(a, b)`, every
+/// grid-response term included (module doc), along each nuclear
+/// coordinate `3 C + k`: the derivative of [`hessian_times`]`(grid, b)`
+/// along `a`.
+///
+/// # Errors
+///
+/// [`exponent`]'s for the first charge past Ne.
+///
+/// # Panics
+///
+/// If `a` or `b` is not one value per nuclear coordinate.
+pub fn cubic_times(grid: &MolecularGrid, a: &[f64], b: &[f64]) -> Result<Vec<f64>> {
+    let model = Model::new(grid)?;
+    let natm = grid.nuclei.len();
+    let n3 = 3 * natm;
+    assert_eq!(a.len(), n3, "a is one value per nuclear coordinate");
+    assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
+    let (riding, volumes) = riding_points(grid);
+    let (charges, nuclei) = (&grid.charges, &grid.nuclei);
+    let d1 = weight_d1(charges, nuclei, &riding)?;
+    let d2a = weight_d2_times(charges, nuclei, &riding, a)?;
+    let d2b = weight_d2_times(charges, nuclei, &riding, b)?;
+    let d3 = weight_d3_times(charges, nuclei, &riding, a, b)?;
+
+    let parts: Vec<Vec<f64>> = chunks(grid.points.len())
+        .into_par_iter()
+        .map_init(
+            || vec![0.0; natm],
+            |g, range| {
+                let mut out = vec![0.0; n3];
+                for i in range {
+                    let rows = i * n3..(i + 1) * n3;
+                    let point = model.point(grid.points[i], riding[i].parent, g);
+                    let [f, f1, f2, f3] = functional_d(point.rho);
+                    let (v, w) = (volumes[i], grid.weights[i]);
+                    let (dw, d2a, d2b) =
+                        (&d1[rows.clone()], &d2a[rows.clone()], &d2b[rows.clone()]);
+                    let (wa, wb, wab) = (dot(dw, a), dot(dw, b), dot(d2b, a));
+                    let rho_a = point.sum(|x| dot3(x.d1(), x.moved(a)));
+                    let rho_b = point.sum(|x| dot3(x.d1(), x.moved(b)));
+                    let rho_ab = point.sum(|x| dot3(x.d2(x.moved(a)), x.moved(b)));
+                    // v (dW[a, b] φ + dW[a] φ[b] + dW[b] φ[a] + dW φ[a, b]).
+                    let phi_ab = f2 * rho_a * rho_b + f1 * rho_ab;
+                    for (k, o) in out.iter_mut().enumerate() {
+                        *o += v
+                            * (f * d3[i * n3 + k]
+                                + f1 * (rho_b * d2a[k] + rho_a * d2b[k])
+                                + phi_ab * dw[k]);
+                    }
+                    // v (W[a, b] dφ + W[a] dφ[b] + W[b] dφ[a]) + v W dφ[a, b],
+                    // gathered by the density's derivative each multiplies.
+                    let c_g = v * (wab * f1 + wa * f2 * rho_b + wb * f2 * rho_a)
+                        + w * (f3 * rho_a * rho_b + f2 * rho_ab);
+                    let c_a = v * wb * f1 + w * f2 * rho_b;
+                    let c_b = v * wa * f1 + w * f2 * rho_a;
+                    let c_ab = w * f1;
+                    point.ride(&mut out, |x| {
+                        let (ua, ub) = (x.moved(a), x.moved(b));
+                        let (d1, d2a, d2b, d3) = (x.d1(), x.d2(ua), x.d2(ub), x.d3(ua, ub));
+                        [0, 1, 2].map(|k| c_g * d1[k] + c_a * d2a[k] + c_b * d2b[k] + c_ab * d3[k])
+                    });
+                }
+                out
+            },
+        )
+        .collect();
+    Ok(sum_in_order(&parts, n3))
+}
+
+/// The chunks' sums added in point order.
+fn sum_in_order(parts: &[Vec<f64>], n3: usize) -> Vec<f64> {
+    let mut sum = vec![0.0; n3];
+    for part in parts {
+        sum.iter_mut().zip(part).for_each(|(s, p)| *s += p);
+    }
+    sum
+}
+
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    x.iter().zip(y).map(|(x, y)| x * y).sum()
+}
+
+fn dot3(x: [f64; 3], y: [f64; 3]) -> f64 {
+    x[0] * y[0] + x[1] * y[1] + x[2] * y[2]
+}
+
 /// Every point of `grid` as it rides on its parent, and its stamp volume
 /// `v_i`, in the grid's order.
 fn riding_points(grid: &MolecularGrid) -> (Vec<Riding>, Vec<f64>) {
@@ -262,5 +428,99 @@ impl<'a> Model<'a> {
             rho += *g;
         }
         rho
+    }
+
+    /// The point `r` riding on `parent`, each `g_B(r)` into `g`.
+    fn point<'g>(&self, r: [f64; 3], parent: usize, g: &'g mut [f64]) -> Point<'_, 'g> {
+        let rho = self.gaussians(r, g);
+        Point {
+            model: self,
+            r,
+            parent,
+            g,
+            rho,
+        }
+    }
+}
+
+/// One point's Gaussians, for the sums over B of its density's
+/// derivatives (module doc).
+struct Point<'m, 'g> {
+    model: &'m Model<'m>,
+    r: [f64; 3],
+    parent: usize,
+    g: &'g [f64],
+    rho: f64,
+}
+
+impl Point<'_, '_> {
+    /// Each Gaussian but the parent's, whose offset is fixed.
+    fn others(&self) -> impl Iterator<Item = Offset> + '_ {
+        (0..self.g.len()).filter(|&b| b != self.parent).map(|b| {
+            let n = self.model.nuclei[b];
+            Offset {
+                parent: self.parent,
+                b,
+                x: [0, 1, 2].map(|k| self.r[k] - n[k]),
+                alpha: self.model.alpha[b],
+                g: self.g[b],
+            }
+        })
+    }
+
+    /// `Σ_B term(B)`.
+    fn sum(&self, term: impl Fn(&Offset) -> f64) -> f64 {
+        self.others().map(|x| term(&x)).sum()
+    }
+
+    /// `out += Σ_B J_B term(B)`.
+    fn ride(&self, out: &mut [f64], term: impl Fn(&Offset) -> [f64; 3]) {
+        for x in self.others() {
+            let u = term(&x);
+            for k in 0..3 {
+                out[3 * x.parent + k] += u[k];
+                out[3 * x.b + k] -= u[k];
+            }
+        }
+    }
+}
+
+/// One Gaussian `g_B` at one point: its offset `x = r − R_B`, exponent
+/// and value.
+struct Offset {
+    parent: usize,
+    b: usize,
+    x: [f64; 3],
+    alpha: f64,
+    g: f64,
+}
+
+impl Offset {
+    /// `a_B = a_P − a_B`, the offset's motion along `a`.
+    fn moved(&self, a: &[f64]) -> [f64; 3] {
+        [0, 1, 2].map(|k| a[3 * self.parent + k] - a[3 * self.b + k])
+    }
+
+    /// `∇g`.
+    fn d1(&self) -> [f64; 3] {
+        let c = -2.0 * self.alpha * self.g;
+        self.x.map(|x| c * x)
+    }
+
+    /// `∇²g u`.
+    fn d2(&self, u: [f64; 3]) -> [f64; 3] {
+        let (a, xu) = (self.alpha, dot3(self.x, u));
+        [0, 1, 2].map(|k| self.g * (4.0 * a * a * self.x[k] * xu - 2.0 * a * u[k]))
+    }
+
+    /// `∇³g[u, v]`.
+    fn d3(&self, u: [f64; 3], v: [f64; 3]) -> [f64; 3] {
+        let a = self.alpha;
+        let (xu, xv, uv) = (dot3(self.x, u), dot3(self.x, v), dot3(u, v));
+        [0, 1, 2].map(|k| {
+            self.g
+                * (-8.0 * a * a * a * xu * xv * self.x[k]
+                    + 4.0 * a * a * (uv * self.x[k] + xv * u[k] + xu * v[k]))
+        })
     }
 }
