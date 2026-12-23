@@ -27,11 +27,24 @@ differences of this tree's own energy (docs/nevpt2_gradient.md): per case
   at equal weights under `[nevpt2] quasi_degenerate = true` and
   `frozen_core = true`, the C and O 1s frozen; R0's QD energies are
   `qd_nevpt2_frozen_core.json`'s at that count (`auto`).
+- `uniform`, `uniform_open_shell`, `uniform_psb3` (#4870):
+  `qd_nevpt2_uniform_gradient/<molecule>.json`, the uniform PC-QD-NEVPT2's
+  (`[nevpt2] perturbers = "uniform"`, docs/nevpt2.md "The uniform
+  perturber space"), the physical points the uniform gradient and coupling
+  are checked at. `uniform`: the skew H2CO SA-3 as above at equal weights
+  (`equal`), at beta = 3 (`beta3`) and with the C and O 1s frozen
+  (`frozen`); `uniform_open_shell`: the skew water cation's SA-3 as above
+  (`qd`); `uniform_psb3`: PSB3 at its CASSCF S1/S0 intersection
+  (`experimental/invariant_nevpt2/systems/psb3_meci/meci.xyz`, charge +1,
+  CAS(6,6) SA-3 at equal weights, cc-pVDZ over cc-pVDZ-JKFIT; its
+  CASSCF gap ~3e-7 Eh), `gradient` alone. The uniform space is PC's, so
+  each point is one PC run, no SC.
 
 **The runs.** The `free-breakfast` binary at R0 and at R0 + k h d, k = -4,
 -2, -1, 1, 2, 4, unscreened (`[eri] schwarz_threshold = 0`, so no shell
 pair enters or leaves between points), the CASSCF converged to
-||g|| < 1e-10 (`CONV_TOL_GRAD`). Each point runs the chain once with SC,
+||g|| < 1e-10 (`CONV_TOL_GRAD`; PSB3's 5e-10, `PSB3_TOL_GRAD`, past which
+its CI solve stalls beside the degenerate pair). Each point runs the chain once with SC,
 then once more with PC over the first run's SCF and CASSCF (`[scf] load`
 and `[casscf] load`): SC and PC share the CASSCF. A displaced run starts
 from its own SCF, the frontier orbitals active, as R0's does; the matching
@@ -50,7 +63,19 @@ in PySCF's AO order): the tool refuses a point where |S_II| < `MATCH`
 H_eff is carried into those phases (D H_eff D), its eigenvectors with it,
 and each eigenvector K is signed and matched to R0's by R_K(R0) . R_K(R),
 refused under `MATCH` (an H_eff state swapped). PC's dropped counts of
-each root's classes must equal R0's at every point (a rank change).
+each root's classes must equal R0's at every point (a rank change); under
+the uniform space they are the union solve's.
+
+**At a degeneracy** (`uniform_psb3`) the CASSCF roots turn freely within
+the degenerate pair between points, so they are not matched: the uniform
+energies are invariant to that turn and need no root match. There the
+QD states are matched over the span, by M_KK = R_K(R0)^T S R_K(R), refused
+under `MATCH`; H_eff is carried into R0's roots as S H_eff S^T (its
+eigenvalues and first derivative unmoved: S's departure from orthogonal is
+second order in the step), so the Hellmann-Feynman check holds there too;
+and no coupling is written, its frame being R0's roots. Under the uniform
+space elsewhere the roots are matched as above and the QD states by the
+same M_KK.
 
 **What is differenced**, along s = k h, by the five-point central
 difference at h (k = -2, -1, 1, 2), beside it the three-point one at h and
@@ -93,6 +118,10 @@ take seconds, so the stencil is never cut.
 the golden's within `GOLDEN`: the H2CO's at beta = 3 (beta = 10 has no
 golden), the water cation's SA-3 (its SS has none), the frozen-core
 H2CO's (its QD energies the frozen-core golden's, `GOLDEN_ENERGIES`).
+Under the uniform space the weights are the same goldens', and the QD
+energies `qd_nevpt2_uniform/qd_nevpt2_uniform.json`'s where it has the
+case (`UNIFORM_GOLDEN`): the H2CO at equal weights and beta = 3, the
+water cation; the frozen core and PSB3 have none.
 
 Run on one card holding its locks (CUDA for the sets; the fixed point on
 either backend), the binary built release:
@@ -101,7 +130,7 @@ either backend), the binary built release:
     cargo build --release --locked -p fb-steps --bin free-breakfast
     OMP_NUM_THREADS=6 uv run --frozen --group tools python \\
         tools/emit/dw_qd_nevpt2_derivative_reference.py \\
-        [--case open_shell | --case frozen_core | --fixed-point]
+        [--case <case> | --fixed-point]
 
 **The fixed point** (`--fixed-point`, the `dw` case alone; #4397):
 `dw_qd_nevpt2/dw_qd_nevpt2_fixed_point.json` and the arrays beside it,
@@ -151,12 +180,23 @@ COMMAND = (
 # BOHR_PER_ANGSTROM, which the xyz reader multiplies by.
 ANGSTROM_PER_BOHR = 0.529177210903
 
-# Per case: its file, the golden whose `atoms_bohr` are R0, the molecule's
-# charge and multiplicity, the basis (its config name and this tree's
-# file), the active space, and its variants: each one's head in the file,
-# its directory under `--runs`, its roots, its `[casscf]` lines beyond the
-# space's and its `[nevpt2]` lines beyond the contraction (none where
-# absent), whether it is QD, and whether R0 is the golden's.
+# The CASSCF's ||g|| and |dE| at convergence; PSB3's ||g||, where the CI
+# solve's residual, scaled to it, stalls near 5e-12 beside the degenerate
+# pair and 1e-10's 2.5e-12 is not reached.
+CONV_TOL_GRAD = 1e-10
+PSB3_TOL_GRAD = 5e-10
+CONV_TOL = 1e-12
+# The `[nevpt2]` line of the uniform perturber space.
+UNIFORM = 'perturbers = "uniform"\n'
+# Per case: its file, the golden whose `atoms_bohr` are R0 (or none, and
+# R0 the `xyz`'s), the molecule's charge and multiplicity, the basis (its
+# config name and this tree's file), the active space, and its variants:
+# each one's head in the file, its directory under `--runs`, its roots,
+# its `[casscf]` lines beyond the space's and its `[nevpt2]` lines beyond
+# the contraction (none where absent), whether it is QD, and whether R0 is
+# the golden's (under the uniform space, the golden case's name, or none);
+# under the uniform space `uniform`, and `degenerate` where the CASSCF
+# roots are degenerate at R0 and are not matched.
 CASES = {
     "dw": {
         "out": "dw_qd_nevpt2/dw_qd_nevpt2.json",
@@ -221,6 +261,94 @@ CASES = {
             }
         ],
     },
+    "uniform": {
+        "out": "qd_nevpt2_uniform_gradient/h2co_skew_ccpvdz_sa3.json",
+        "golden": ("qd_nevpt2/qd_nevpt2.json", "h2co_skew_ccpvdz_sa3"),
+        "charge": 0,
+        "multiplicity": 1,
+        "basis": ("cc-pvdz", "cc-pVDZ.json"),
+        "aux_basis": "cc-pvdz-jkfit",
+        "ncas": 3,
+        "nelecas": 4,
+        "variants": [
+            {
+                "head": head,
+                "dir": name,
+                "nroots": 3,
+                "casscf": casscf,
+                "nevpt2": UNIFORM + nevpt2,
+                "qd": True,
+                "uniform": True,
+                "golden": golden,
+            }
+            for name, head, casscf, nevpt2, golden in (
+                ("equal", {"variant": "equal"}, "", "", "h2co_skew_ccpvdz_sa3"),
+                (
+                    "beta3",
+                    {"variant": "beta3", "beta": 3.0},
+                    "dynamic_weights_beta = 3.0\n",
+                    "",
+                    "h2co_skew_ccpvdz_sa3_dw",
+                ),
+                (
+                    "frozen",
+                    {"variant": "frozen", "frozen_core": True, "n_frozen": 2},
+                    "",
+                    "frozen_core = true\n",
+                    None,
+                ),
+            )
+        ],
+    },
+    "uniform_open_shell": {
+        "out": "qd_nevpt2_uniform_gradient/h2o_skew_cation_sto3g_sa3.json",
+        "golden": ("qd_nevpt2/qd_nevpt2_open_shell.json", "h2o_skew_cation_sto3g_sa3"),
+        "charge": 1,
+        "multiplicity": 2,
+        "basis": ("sto-3g", "sto-3g.json"),
+        "aux_basis": "cc-pvdz-jkfit",
+        "ncas": 4,
+        "nelecas": 5,
+        "variants": [
+            {
+                "head": {"variant": "qd", "nroots": 3},
+                "dir": "qd",
+                "nroots": 3,
+                "casscf": "",
+                "nevpt2": UNIFORM,
+                "qd": True,
+                "uniform": True,
+                "golden": "h2o_skew_cation_sto3g_sa3",
+            }
+        ],
+    },
+    "uniform_psb3": {
+        "out": "qd_nevpt2_uniform_gradient/psb3_meci_ccpvdz_sa3.json",
+        # No golden: R0 is the xyz's, in Angstrom.
+        "golden": None,
+        "molecule": "psb3_meci_ccpvdz_sa3",
+        "xyz": "experimental/invariant_nevpt2/systems/psb3_meci/meci.xyz",
+        "charge": 1,
+        "multiplicity": 1,
+        "basis": ("cc-pvdz", "cc-pVDZ.json"),
+        "aux_basis": "cc-pvdz-jkfit",
+        "ncas": 6,
+        "nelecas": 6,
+        "conv_tol_grad": PSB3_TOL_GRAD,
+        "variants": [
+            {
+                "head": {"variant": "equal"},
+                "dir": "equal",
+                "nroots": 3,
+                "casscf": "",
+                "nevpt2": UNIFORM,
+                "qd": True,
+                "uniform": True,
+                "degenerate": True,
+                "golden": None,
+            }
+        ],
+    },
 }
 # A case whose R0 QD energies are checked against another file's than its
 # golden's: the file and its variant's `frozen_core`, whose SC and PC
@@ -229,9 +357,8 @@ CASES = {
 GOLDEN_ENERGIES = {
     "frozen_core": ("qd_nevpt2_gradient/qd_nevpt2_frozen_core.json", "auto"),
 }
-# The CASSCF's ||g|| and |dE| at convergence.
-CONV_TOL_GRAD = 1e-10
-CONV_TOL = 1e-12
+# The uniform QD energies' golden: its `eigenvalues` per case by name.
+UNIFORM_GOLDEN = "qd_nevpt2_uniform/qd_nevpt2_uniform.json"
 # The direction's seed, the step (bohr) and the stencil's points.
 SEED = 3310
 STEP = 2.5e-4
@@ -286,15 +413,20 @@ def xyz_text(atoms: list) -> str:
     return "\n".join(lines) + "\n"
 
 
+def contractions(variant: dict) -> tuple[str, ...]:
+    """The contractions a point runs: the uniform space is PC's alone."""
+    return ("pc",) if variant.get("uniform") else ("sc", "pc")
+
+
 def config_text(case: dict, variant: dict, contraction: str) -> str:
     """A point's config: SC runs the chain, PC loads SC's SCF and CASSCF
-    from `../sc/fbf_output`."""
-    pc = contraction == "pc"
+    from `../sc/fbf_output`; under the uniform space PC runs it alone."""
+    pc = contraction == "pc" and not variant.get("uniform")
     load = "load = true\n" if pc else ""
     head = 'input = "../sc/fbf_output"\n' if pc else ""
     spin = (
         f"charge = {case['charge']}\nmultiplicity = {case['multiplicity']}\n"
-        if case["multiplicity"] > 1
+        if case["charge"] or case["multiplicity"] > 1
         else ""
     )
     qd = "true" if variant["qd"] else "false"
@@ -306,7 +438,8 @@ def config_text(case: dict, variant: dict, contraction: str) -> str:
         f"[scf]\n{load}commutator_tolerance = 1e-10\nenergy_tolerance = 1e-12\n\n"
         f"[casscf]\n{load}ncas = {case['ncas']}\nnelecas = {case['nelecas']}\n"
         f"nroots = {variant['nroots']}\n{variant['casscf']}conv_tol = {CONV_TOL!r}\n"
-        f"conv_tol_grad = {CONV_TOL_GRAD!r}\nmax_cycle = 200\n\n"
+        f"conv_tol_grad = {case.get('conv_tol_grad', CONV_TOL_GRAD)!r}\n"
+        f"max_cycle = 200\n\n"
         f'[nevpt2]\nquasi_degenerate = {qd}\ncontraction = "{contraction}"\n'
         f"{variant.get('nevpt2', '')}"
     )
@@ -378,16 +511,16 @@ class Runner:
         H_eff is the diagonal of the roots' totals and its vectors the
         identity, so one path serves both."""
         where = self.runs / f"h{STEP:g}" / variant["dir"] / f"k{k:+d}"
-        sc = self.run(where, atoms, variant, "sc")
-        pc = self.run(where, atoms, variant, "pc")
-        cas = json.loads((sc / "casscf.json").read_text())
+        outs = {c: self.run(where, atoms, variant, c) for c in contractions(variant)}
+        first = next(iter(outs.values()))
+        cas = json.loads((first / "casscf.json").read_text())
         point = {
             "atoms": atoms,
             "casscf": cas,
-            "mo": numpy.load(sc / "casscf_orbitals.npy"),
-            "ci": numpy.load(sc / "casscf_ci.npy"),
+            "mo": numpy.load(first / "casscf_orbitals.npy"),
+            "ci": numpy.load(first / "casscf_ci.npy"),
         }
-        for name, out in (("sc", sc), ("pc", pc)):
+        for name, out in outs.items():
             record = json.loads((out / "nevpt2.json").read_text())
             if variant["qd"]:
                 qd = record["quasi_degenerate"]
@@ -407,18 +540,21 @@ class Runner:
                     for root in record["roots"]
                 ],
             }
-        pc_cas = json.loads((pc / "casscf.json").read_text())
+        pc_cas = json.loads((outs["pc"] / "casscf.json").read_text())
         assert pc_cas["energies"] == cas["energies"], "PC's CASSCF is not SC's"
         return point
 
 
-def pyscf_molecule(atoms: list, shells: dict) -> gto.Mole:
-    """The neutral molecule over `shells`: only its AO integrals are read,
-    and they do not see the charge."""
+def pyscf_molecule(case: dict, atoms: list, shells: dict) -> gto.Mole:
+    """The molecule over `shells` (only its AO integrals are read, and they
+    do not see the charge; it is given so an odd neutral count is not
+    refused)."""
     return gto.M(
         atom=[[symbol, coord] for symbol, coord in atoms],
         unit="Bohr",
         basis=shells,
+        charge=case["charge"],
+        spin=case["multiplicity"] - 1,
         cart=False,
         verbose=0,
     )
@@ -442,7 +578,7 @@ def overlaps(case: dict, p0: dict, p: dict, ncore: int) -> numpy.ndarray:
     """<I(R0)|J(R)> over every root pair."""
     atoms = p0["atoms"]
     shells = pyscf_basis(case["basis"][1], {symbol for symbol, _ in atoms})
-    mols = [pyscf_molecule(q["atoms"], shells) for q in (p0, p)]
+    mols = [pyscf_molecule(case, q["atoms"], shells) for q in (p0, p)]
     # For each of the tree's AOs its PySCF row and its contraction norm: a
     # tree AO is its PySCF one times the norm (`nac.tree_orbitals`).
     order = tree_rows(mols[0], atoms, shells)
@@ -477,18 +613,28 @@ def record(five, three, coarse, estimate, **keys) -> dict:
     }
 
 
-def matched(case: dict, p0: dict, p: dict, ncore: int, name: str) -> dict:
-    """The point's overlaps, H_eff and QD vectors in R0's phases, a swap
-    refused."""
+def matched(
+    case: dict, variant: dict, p0: dict, p: dict, ncore: int, name: str
+) -> dict:
+    """The point's overlaps, H_eff and QD vectors in R0's phases (at a
+    degeneracy, carried into R0's roots by S), a swap refused."""
     s = overlaps(case, p0, p, ncore)
     diagonal = numpy.diag(s)
-    assert numpy.abs(diagonal).min() > MATCH, f"{name}: a root swapped: {diagonal}"
-    sign = numpy.sign(diagonal)
-    out = {"s": s * sign[None, :], "match": float(numpy.abs(diagonal).min())}
-    for c in ("sc", "pc"):
-        heff = sign[:, None] * p[c]["heff"] * sign[None, :]
-        vectors = sign[:, None] * p[c]["vectors"]
-        dots = numpy.einsum("ik,ik->k", p0[c]["vectors"], vectors)
+    if variant.get("degenerate"):
+        carry = s
+        out = {"s": s, "match": None}
+    else:
+        assert numpy.abs(diagonal).min() > MATCH, f"{name}: a root swapped: {diagonal}"
+        sign = numpy.sign(diagonal)
+        carry = numpy.diag(sign)
+        out = {"s": s * sign[None, :], "match": float(numpy.abs(diagonal).min())}
+    for c in contractions(variant):
+        heff = carry @ p[c]["heff"] @ carry.T
+        vectors = carry @ p[c]["vectors"]
+        # Under the uniform space a state is matched over the span, by
+        # M_KK = R_K(R0)^T S R_K(R).
+        span = s @ p[c]["vectors"] if variant.get("uniform") else vectors
+        dots = numpy.einsum("ik,ik->k", p0[c]["vectors"], span)
         assert numpy.abs(dots).min() > MATCH, f"{name} {c}: an H_eff state swapped"
         vectors = vectors * numpy.sign(dots)[None, :]
         assert p[c]["dropped"] == p0[c]["dropped"], f"{name} {c}: PC's cut moved"
@@ -515,7 +661,10 @@ def variant_case(
     self_miss = float(numpy.abs(self_overlap - numpy.eye(variant["nroots"])).max())
     assert self_miss < SELF, f"{name}: <I(R0)|J(R0)> off the identity by {self_miss}"
     points = {k: runner.point(variant, k, moved(atoms, k * STEP * d)) for k in POINTS}
-    match = {k: matched(case, p0, p, ncore, f"{name} k {k}") for k, p in points.items()}
+    match = {
+        k: matched(case, variant, p0, p, ncore, f"{name} k {k}")
+        for k, p in points.items()
+    }
     displaced = []
     for k in POINTS:
         found = {
@@ -526,11 +675,13 @@ def variant_case(
             "root_match": match[k]["match"],
         }
         if qd:
-            found["state_match"] = {c: match[k][c]["match"] for c in ("sc", "pc")}
+            found["state_match"] = {
+                c: match[k][c]["match"] for c in contractions(variant)
+            }
         displaced.append(found)
     entry = {
         **variant["head"],
-        "configs": {c: config_text(case, variant, c) for c in ("sc", "pc")},
+        "configs": {c: config_text(case, variant, c) for c in contractions(variant)},
         "casscf_energies": cas["energies"],
         "weights": cas["weights"],
         "gradient_norm": cas["gradient_norm"],
@@ -539,7 +690,7 @@ def variant_case(
         "checks": {"self_overlap": self_miss},
     }
     worst = 0.0
-    for c in ("sc", "pc"):
+    for c in contractions(variant):
         r0 = p0[c]["vectors"]
         energies = {k: match[k][c]["energies"] for k in POINTS}
         heff = {k: match[k][c]["heff"] for k in POINTS}
@@ -561,15 +712,27 @@ def variant_case(
             }
             continue
         hf = float(numpy.abs(e5 - numpy.diag(h5)).max())
-        antisymmetry = float(numpy.abs(m5 + m5.T).max())
         assert hf < ERROR_BAR, f"{name} {c}: Hellmann-Feynman miss {hf}"
-        assert antisymmetry < ERROR_BAR, f"{name} {c}: antisymmetry {antisymmetry}"
+        entry["checks"][f"{c}_hellmann_feynman"] = hf
         gradient = [
             record(
                 e5[k], e3[k], e10[k], ee[k], state=k, hellmann_feynman=float(h5[k, k])
             )
             for k in range(n)
         ]
+        entry[c] = {
+            "heff": p0[c]["heff"].tolist(),
+            "energies": p0[c]["energies"].tolist(),
+            "vectors": r0.T.tolist(),
+            "dropped": dropped,
+            "gradient": gradient,
+        }
+        worst = max([worst, *(r["error_estimate"] for r in gradient)])
+        if variant.get("degenerate"):
+            # The couplings' frame is R0's roots, which turn freely here.
+            continue
+        antisymmetry = float(numpy.abs(m5 + m5.T).max())
+        assert antisymmetry < ERROR_BAR, f"{name} {c}: antisymmetry {antisymmetry}"
         heff_coupling = [
             record(h5[p, q], h3[p, q], h10[p, q], he[p, q], bra=p, ket=q)
             for p in range(n)
@@ -581,18 +744,10 @@ def variant_case(
             for q in range(n)
             if p != q
         ]
-        for r in gradient + heff_coupling + overlap_coupling:
+        for r in heff_coupling + overlap_coupling:
             worst = max(worst, r["error_estimate"])
-        entry[c] = {
-            "heff": p0[c]["heff"].tolist(),
-            "energies": p0[c]["energies"].tolist(),
-            "vectors": r0.T.tolist(),
-            "dropped": dropped,
-            "gradient": gradient,
-            "heff_coupling": heff_coupling,
-            "overlap_coupling": overlap_coupling,
-        }
-        entry["checks"][f"{c}_hellmann_feynman"] = hf
+        entry[c]["heff_coupling"] = heff_coupling
+        entry[c]["overlap_coupling"] = overlap_coupling
         entry["checks"][f"{c}_antisymmetry"] = antisymmetry
     entry["checks"]["error_estimate"] = worst
     assert worst < ERROR_BAR, f"{name}: an error estimate {worst} over {ERROR_BAR}"
@@ -674,13 +829,14 @@ def fixed_point(runner: Runner, case: dict, atoms: list) -> None:
 
 
 def golden_checks(golden: dict, entry: dict) -> dict:
-    """R0's weights and QD energies against the golden case's."""
+    """R0's weights and QD energies against the golden case's, each
+    contraction the entry has."""
     found = {
         "weights": max(
             abs(a - b) for a, b in zip(entry["weights"], golden["weights"], strict=True)
         )
     }
-    for c in ("sc", "pc"):
+    for c in [c for c in ("sc", "pc") if c in entry]:
         found[f"{c}_energies"] = max(
             abs(a - b)
             for a, b in zip(entry[c]["energies"], golden[c]["eigenvalues"], strict=True)
@@ -715,10 +871,20 @@ def main() -> None:
     )
     args = parser.parse_args()
     case = CASES[args.case]
-    golden_file, golden_name = case["golden"]
-    goldens = json.loads((DATA / golden_file).read_text())
-    (golden,) = [c for c in goldens["cases"] if c["name"] == golden_name]
     variants = case["variants"]
+    if case["golden"] is None:
+        golden_name = case["molecule"]
+        lines = (ROOT / case["xyz"]).read_text().splitlines()
+        atoms = [
+            (symbol, tuple(float(c) / ANGSTROM_PER_BOHR for c in coords))
+            for symbol, *coords in (line.split() for line in lines[2:] if line.strip())
+        ]
+        assert len(atoms) == int(lines[0]), f"{case['xyz']}: its atom count"
+    else:
+        golden_file, golden_name = case["golden"]
+        goldens = json.loads((DATA / golden_file).read_text())
+        (golden,) = [c for c in goldens["cases"] if c["name"] == golden_name]
+        atoms = [(symbol, tuple(r)) for symbol, r in golden["atoms_bohr"]]
     if "beta" in variants[0]["head"]:
         assert golden["dynamic_weights_beta"] == variants[0]["head"]["beta"]
     if args.case in GOLDEN_ENERGIES:
@@ -728,7 +894,6 @@ def main() -> None:
         (found,) = [v for v in other["variants"] if v["frozen_core"] == frozen_core]
         assert found["n_frozen"] == variants[0]["head"]["n_frozen"]
         golden = {**golden, "sc": found["sc"], "pc": found["pc"]}
-    atoms = [(symbol, tuple(r)) for symbol, r in golden["atoms_bohr"]]
     d = rigid_free_direction(atoms)
     with tempfile.TemporaryDirectory(prefix="dw_qd_nevpt2_") as scratch:
         runs = args.runs / args.case if args.runs else pathlib.Path(scratch)
@@ -739,7 +904,7 @@ def main() -> None:
             return
         if args.time:
             runner.point(variants[-1], 1, moved(atoms, STEP * d))
-            whole = 2 * len(variants) * (len(POINTS) + 1)
+            whole = sum(len(contractions(v)) for v in variants) * (len(POINTS) + 1)
             print(
                 f"one point (SC and PC): {runner.seconds:.1f} s over {runner.count} "
                 f"runs; the set's {whole} runs about "
@@ -753,8 +918,15 @@ def main() -> None:
         print(f"{runner.count} runs, {runner.seconds:.0f} s", flush=True)
         if args.variant is not None:
             return
+    uniform = json.loads((DATA / UNIFORM_GOLDEN).read_text())["cases"]
     for entry, variant in zip(cases, variants, strict=True):
-        if variant["golden"]:
+        if variant.get("uniform") and variant["golden"]:
+            # The weights the golden case's, the energies the uniform one's.
+            (weights,) = [c for c in goldens["cases"] if c["name"] == variant["golden"]]
+            (energies,) = [c for c in uniform if c["name"] == variant["golden"]]
+            at = {"weights": weights["weights"], "pc": energies}
+            entry["checks"]["golden"] = golden_checks(at, entry)
+        elif variant["golden"] and not variant.get("uniform"):
             entry["checks"]["golden"] = golden_checks(golden, entry)
     if runner.card is None:
         raise SystemExit("no run recorded its card: rerun without the kept runs")
@@ -785,6 +957,7 @@ def main() -> None:
         "cases": cases,
         "provenance": {
             "command": COMMAND + ("" if args.case == "dw" else f" --case {args.case}"),
+            **({"xyz": case["xyz"]} if "xyz" in case else {}),
             "card": card,
             "revision": git("rev-parse", "--short=12", "HEAD"),
         },
