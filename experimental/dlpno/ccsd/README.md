@@ -57,7 +57,7 @@ own file, its test, its `notes/<module>.md` and its row here.
 | `r2_fock` | the doubles residual's exchange integral, one-index terms and hole–hole ladder | `tests/r2_fock.rs`, against the oracle's `fock_term` (#5738) |
 | `r2_ladder` | the particle–particle ladder | `tests/r2_ladder.rs`, against the oracle's `ladder_term` (#5739) |
 | `r2_ring` | the two ring terms | `tests/r2_ring.rs`, against the oracle's `ring_term` (#5740) |
-| `r1` | #5741 | |
+| `r1` | the singles residual | `tests/r1.rs`, against the oracle's `singles_residual` (#5741) |
 | `energy` | #5742 | |
 
 ## The thresholds
