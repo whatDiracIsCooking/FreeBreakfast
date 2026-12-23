@@ -1,0 +1,76 @@
+{
+  "case": "nh3_str2_631g_ras121_sa2",
+  "control": {
+    "case": "nh3_str2_631g_cas44",
+    "energies": [
+      -56.034435904243274,
+      -55.78414328030276
+    ],
+    "miss": {
+      "block": 0.0,
+      "whole": 0.0
+    },
+    "s2": 3.226379886788548e-12,
+    "subspaces": [
+      4
+    ]
+  },
+  "energies": [
+    -56.001358177186454,
+    -55.86090254391617
+  ],
+  "fock": {
+    "block": {
+      "cas_projection": 0.0,
+      "coupled_residual": 2.2595452742762993e-15,
+      "cross_class_metric": 0.0,
+      "e0_determinants": 1.4210854715202004e-14,
+      "h0_symmetry": 1.1368683772161603e-13,
+      "one_state": 0.0,
+      "outside": 0.0,
+      "reference_block": 8.526512829121202e-14,
+      "reference_energy": 4.973799150320701e-14,
+      "rms_limit": 0.0,
+      "seconds": 413.8694198909998,
+      "uncoupled_h0": 0.0,
+      "xdw_zeta0": 3.9629410863994963e-13,
+      "xms_e0": 7.105427357601002e-15,
+      "xms_rotation": 6.207017122505931e-10,
+      "zero_shift_bitwise": true
+    },
+    "whole": {
+      "cas_projection": 0.0,
+      "coupled_residual": 2.4532604128576927e-15,
+      "cross_class_metric": 0.0,
+      "e0_determinants": 2.842170943040401e-14,
+      "h0_symmetry": 8.526512829121202e-14,
+      "one_state": 0.0,
+      "outside": 0.0,
+      "reference_block": 3.552713678800501e-14,
+      "reference_energy": 2.1316282072803006e-14,
+      "rms_limit": 0.0,
+      "seconds": 416.2945803020002,
+      "uncoupled_h0": 0.0,
+      "xdw_zeta0": 1.4210854715202004e-14,
+      "xms_e0": 2.1316282072803006e-14,
+      "xms_rotation": 2.842170943040401e-14,
+      "zero_shift_bitwise": true
+    }
+  },
+  "model_seed": 4703,
+  "shifts": {
+    "imaginary": 0.2,
+    "ipea": 0.25,
+    "real": 0.2
+  },
+  "single": "nh3_str2_631g_ras121",
+  "subspaces": [
+    1,
+    2,
+    1
+  ],
+  "weights": [
+    0.5,
+    0.5
+  ]
+}
