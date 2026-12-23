@@ -26,7 +26,10 @@
 //!   over the last [`Options::diis_history`] pairs (the tree's default 8)
 //!   by the bordered solve of `⟨e_i, e_j⟩`, the guess's pair kept; a pivot
 //!   under 1e-14 makes the subspace singular and the newest `F` is taken
-//!   alone, as `fb_recipes::diis_solve` does.
+//!   alone, as `fb_recipes::diis_solve` does, but of the Gram over its
+//!   largest diagonal (#5663): an absolute pivot reads every subspace as
+//!   singular once `‖e‖²` is under it, which turned the DIIS off near a
+//!   1e-9 residual and stalled the overlap toy at 1e-10.
 //!
 //! **The loop.** Each turn builds `F` and the energy
 //! `E = tr(D h) + ½ tr(D G) + E_nuc`, `G = J − K/2`, from the turn's `D`,
@@ -66,7 +69,7 @@ use crate::linalg::{eigh, unpack_lower};
 pub const EIGENVALUE_FLOOR: f64 = 1e-10;
 
 /// A DIIS pivot under which the subspace is singular:
-/// `fb_recipes::diis_solve`'s.
+/// `fb_recipes::diis_solve`'s, of the Gram over its largest diagonal.
 const SINGULAR_PIVOT: f64 = 1e-14;
 
 /// What [`rhf`] runs with.
@@ -361,6 +364,18 @@ impl Diis {
             }
             a[i][m] = -1.0;
             a[m][i] = -1.0;
+        }
+        // The Gram over its largest diagonal: the same coefficients (the
+        // border fixes their sum, so a scale moves the multiplier alone),
+        // and a pivot measured against the subspace's own size, so a
+        // residual near the tolerance does not read as singular.
+        let scale = (0..m).fold(0.0_f64, |s, i| s.max(a[i][i]));
+        if scale > 0.0 {
+            for row in &mut a[..m] {
+                for x in &mut row[..m] {
+                    *x /= scale;
+                }
+            }
         }
         let mut b = vec![0.0; m + 1];
         b[m] = -1.0;
