@@ -481,7 +481,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 35] = [
+const EXEMPT: [(&str, &str, &str); 36] = [
     (
         "mcscf/gpu/tests/device/nevpt2_cubic_skeleton_second_device.rs",
         "against_the_builds_and_the_difference",
@@ -606,6 +606,13 @@ const EXEMPT: [(&str, &str, &str); 35] = [
         "second",
         "syevd of a seeded d = 12 metric at S(±h), S(±2h) along a seeded line, ten solves \
          in milliseconds; a parameter difference at one point, nothing displaced (#5356)",
+    ),
+    (
+        "mcscf/gpu/tests/host/nevpt2_cubic_dynamic.rs",
+        "richardson",
+        "eq. dw3's three-root weighted quartic model of the page, a Newton solve of its four \
+         parameters at eight steps a direction in milliseconds; no step's quantity is \
+         differenced (#5217)",
     ),
     (
         "mcscf/gpu/tests/host/nevpt2_eigenvector_response.rs",
