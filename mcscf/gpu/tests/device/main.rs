@@ -74,6 +74,7 @@ mod nevpt2_coupling_device;
 mod nevpt2_cubic_b_device;
 mod nevpt2_cubic_b_shares_device;
 mod nevpt2_cubic_multiplier_device;
+mod nevpt2_cubic_multiplier_f_device;
 mod nevpt2_cubic_multiplier_gcas_device;
 mod nevpt2_cubic_n_share_device;
 mod nevpt2_cubic_point_device;

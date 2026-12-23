@@ -70,7 +70,7 @@ use super::nevpt2_cubic_straight_device::directions;
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
 /// The pairs, as indices into the straight set's directions.
-const PAIRS: [(usize, usize); 2] = [(0, 1), (1, 2)];
+pub(crate) const PAIRS: [(usize, usize); 2] = [(0, 1), (1, 2)];
 /// The analytic side's share of the bar, of the largest term or part:
 /// the CP columns' and the Z-vector's 1e-10 residuals through the parts.
 const RELATIVE: f64 = 1e-7;
