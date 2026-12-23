@@ -1,0 +1,163 @@
+//! `fb_grid::becke_d2` against a central difference of `fb_grid::becke_d1`
+//! at seeded random riding points (the geometry and points of
+//! `tests/becke_d1.rs`), its symmetry and its translation invariance.
+
+use fb_grid::becke_d1::{Riding, weight_d1};
+use fb_grid::becke_d2::{weight_d2, weight_d2_times};
+use rand::{RngExt, SeedableRng};
+use rand_xorshift::XorShiftRng;
+
+const NATM: usize = 4;
+const N3: usize = 3 * NATM;
+
+/// `tests/becke_d1.rs`'s system: a seeded random H/C/O molecule, no two
+/// nuclei nearer than 1.5 bohr, and points riding on each atom at offsets
+/// of 0.1 to 4 bohr, none nearer than 0.1 bohr to another nucleus.
+fn system(seed: u64, per_atom: usize) -> (Vec<u32>, Vec<[f64; 3]>, Vec<Riding>) {
+    let mut rng = XorShiftRng::seed_from_u64(seed);
+    let z: Vec<u32> = (0..NATM)
+        .map(|_| [1, 6, 8][rng.random_range(0..3)])
+        .collect();
+    let dist = |a: [f64; 3], b: [f64; 3]| -> f64 {
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+    };
+    let nuclei: Vec<[f64; 3]> = loop {
+        let nuclei: Vec<[f64; 3]> = (0..NATM)
+            .map(|_| [0; 3].map(|_| rng.random_range(-2.5..2.5)))
+            .collect();
+        if (0..NATM).all(|a| (0..a).all(|b| dist(nuclei[a], nuclei[b]) >= 1.5)) {
+            break nuclei;
+        }
+    };
+    let mut points = Vec::new();
+    for parent in 0..NATM {
+        while points.len() < (parent + 1) * per_atom {
+            let offset = [0; 3].map(|_| rng.random_range(-4.0..4.0));
+            let r = [0, 1, 2].map(|k| nuclei[parent][k] + offset[k]);
+            let len = dist(offset, [0.0; 3]);
+            if (0.1..=4.0).contains(&len) && nuclei.iter().all(|&n| dist(r, n) >= 0.1) {
+                points.push(Riding { parent, offset });
+            }
+        }
+    }
+    (z, nuclei, points)
+}
+
+/// A seeded random unit 3N-vector.
+fn direction(rng: &mut XorShiftRng) -> Vec<f64> {
+    let v: Vec<f64> = (0..N3).map(|_| rng.random_range(-1.0..1.0)).collect();
+    let n = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    v.into_iter().map(|x| x / n).collect()
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// `H b` equals the five-point central difference of the first
+/// derivatives along b, `(−g(2h) + 8 g(h) − 8 g(−h) + g(−2h)) / 12h`,
+/// with g the riding points' `weight_d1` rows at nuclei `R + t b`.
+///
+/// The step and the bar, by analysis, as `tests/becke_d1.rs` sets them.
+/// The error is truncation plus rounding, `K h⁴ + 1.5 δg / h`:
+///
+/// - truncation `h⁴ |g⁽⁵⁾| / 30`. Each derivative brings a factor of the
+///   inverse length ℓ over which the weight changes. One derivative up
+///   from `tests/becke_d1.rs`, ℓ ≈ 1 bohr no longer bounds it: at h from
+///   8e-3 to 2e-3 the residual is `K h⁴` with K constant to 1%, and
+///   `K / max |H b|` reaches 14 over eight directions, ℓ ≈ 0.22 bohr. The
+///   bound takes ℓ = 0.1 bohr, the points' closest approach to a nucleus,
+///   `K ≤ max |H b| / 30 ℓ⁴ = 333 max |H b|` (bohr⁻⁴), 23 times the
+///   largest measured;
+/// - rounding `(1 + 8 + 8 + 1) δg / 12h`, `δg` the rounding of one
+///   element of `weight_d1`, values below 1 bohr⁻¹ after a few dozen
+///   flops per pair: `δg = 1e-15`, where the residual's floor at
+///   h = 5e-4 measures 4e-16.
+///
+/// The sum is least at `h⁵ = 1.5 δg / 4K`, h ≈ 3e-4 bohr for
+/// max |H b| ≈ 0.5; the step taken is h = 4e-4, where the truncation bound
+/// is `8.5e-12 max |H b|` and the rounding 3.75e-12. The bar is their
+/// sum on every element, about 8e-12, against a residual of about 1.5e-12
+/// (the rounding at its measured δg plus the truncation at its measured K).
+#[test]
+fn product_matches_central_difference_of_d1() {
+    let (z, nuclei, points) = system(5285, 16);
+    let mut rng = XorShiftRng::seed_from_u64(52880);
+    let h = 4e-4;
+    let rounding = 1.5 * 1e-15 / h;
+    for along in 0..8 {
+        let b = direction(&mut rng);
+        let hb = weight_d2_times(&z, &nuclei, &points, &b).expect("H, C, O");
+        let moved = |step: f64| -> Vec<f64> {
+            let at: Vec<[f64; 3]> = (0..NATM)
+                .map(|c| [0, 1, 2].map(|k| nuclei[c][k] + step * b[3 * c + k]))
+                .collect();
+            weight_d1(&z, &at, &points).expect("H, C, O")
+        };
+        let (p2, p1, m1, m2) = (moved(2.0 * h), moved(h), moved(-h), moved(-2.0 * h));
+        let largest = hb.iter().fold(0.0f64, |m, t| m.max(t.abs()));
+        let bar = h.powi(4) * largest / (30.0 * 0.1f64.powi(4)) + rounding;
+        let mut worst = 0.0f64;
+        for (i, t) in hb.iter().enumerate() {
+            let fd = (-p2[i] + 8.0 * p1[i] - 8.0 * m1[i] + m2[i]) / (12.0 * h);
+            worst = worst.max((t - fd).abs());
+        }
+        assert!(
+            worst <= bar,
+            "direction {along}: worst |Hb − fd| = {worst:e} over bar {bar:e}"
+        );
+    }
+}
+
+/// `⟨a, H b⟩ = ⟨b, H a⟩` per point to 1e-12 relative to
+/// `‖a‖ ‖b‖ ‖H_i‖_F`, which bounds either side, for seeded random a, b:
+/// the products are formed without the matrix, and the two cross blocks
+/// of `μ`'s Hessian from their own formulas, so the symmetry is not built
+/// in. The dense Hessian is the same matrix, `H_i b` to 1e-13 of
+/// `‖H_i‖_F`.
+#[test]
+fn symmetric_and_dense_agrees_with_product() {
+    let (z, nuclei, points) = system(5285, 16);
+    let mut rng = XorShiftRng::seed_from_u64(52881);
+    let dense = weight_d2(&z, &nuclei, &points).expect("H, C, O");
+    for _ in 0..4 {
+        let (a, b) = (direction(&mut rng), direction(&mut rng));
+        let ha = weight_d2_times(&z, &nuclei, &points, &a).expect("H, C, O");
+        let hb = weight_d2_times(&z, &nuclei, &points, &b).expect("H, C, O");
+        for (i, hess) in dense.chunks(N3 * N3).enumerate() {
+            let frob = hess.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let (ra, rb) = (&ha[i * N3..][..N3], &hb[i * N3..][..N3]);
+            let asym = (dot(&a, rb) - dot(&b, ra)).abs();
+            assert!(
+                asym <= 1e-12 * frob,
+                "point {i}: |⟨a,Hb⟩ − ⟨b,Ha⟩| = {asym:e}, ‖H‖ = {frob:e}"
+            );
+            for (p, row) in hess.chunks(N3).enumerate() {
+                let diff = (dot(row, &b) - rb[p]).abs();
+                assert!(diff <= 1e-13 * frob, "point {i}, row {p}: {diff:e}");
+            }
+        }
+    }
+}
+
+/// Each row of one point's Hessian sums to zero over the atoms per
+/// Cartesian direction to 1e-11: the first derivative is invariant under
+/// moving every nucleus, and so every point, by one vector. The parents'
+/// blocks are computed directly, so the sum checks them against the
+/// others.
+#[test]
+fn translation_invariance() {
+    let (z, nuclei, points) = system(52851, 64);
+    let dense = weight_d2(&z, &nuclei, &points).expect("H, C, O");
+    for (i, hess) in dense.chunks(N3 * N3).enumerate() {
+        for (p, row) in hess.chunks(N3).enumerate() {
+            for k in 0..3 {
+                let sum: f64 = (0..NATM).map(|c| row[3 * c + k]).sum();
+                assert!(
+                    sum.abs() <= 1e-11,
+                    "point {i}, row {p}, direction {k}: Σ = {sum:e}"
+                );
+            }
+        }
+    }
+}
