@@ -146,7 +146,65 @@ whole test file runs in 0.23 s in debug.
 
 ### `three_center_gradient`
 
-Filled by #5660.
+The nuclear derivatives of `(μν|P)`, contracted, never the derivative
+tensor: on every orbital centre and every aux centre, per atom (`3N`) and
+per aux function (`3 naux`), in a `Gradient { atoms, aux }`.
+
+| Function | What |
+|----------|------|
+| `contract_product(basis, aux, aux_atoms, d, c)` | `Σ_μν,P D_μν c_P ∂(μν\|P)/∂R` over every ordered pair, the column-major `nao × nao` `D` as it is |
+| `contract_gamma(basis, aux, aux_atoms, gamma)` | `Σ_k,P Γ_kP ∂(k\|P)/∂R` over the packed pairs `k = lower_index(μ, ν)`, `ν <= μ`, each once, `Γ` in the tensor's layout (the exchange part of a DF gradient is no product) |
+| `atoms_of(set)` | each shell's atom by a placed set's grouping, `None` throughout for an ungrouped one |
+
+**The centres.** The orbital set is a placed one, its shells' atoms its
+grouping's. An aux shell names the atom it moves with, or none
+(`aux_atoms`, one per aux shell; `atoms_of(&aux)` for the fitting set on
+the molecule): `atoms` holds each atom's orbital derivatives plus those of
+the aux shells naming it, and `aux` every aux function's derivative on its
+own centre whatever it names, for a caller with its own centre-to-atom map
+(a solvation surface's switching function) to fold.
+
+**How.** A primitive's derivative on its centre is the two neighbouring
+momenta, `2a x_A^(i+1) - i x_A^(i-1)`, so the pair's Hermite expansion is
+built one momentum up on each side and the six derivative expansions
+(`∂/∂A`, `∂/∂B` on each axis) are read off it, carried to the harmonics by
+`three_center`'s own transform (`to_harmonics`), against `three_center`'s
+aux side (`aux_hermite`) one Hermite order deeper: Boys order 17 at g and
+l = 8. Both were extracted from `three_center`'s pair loop for the reuse,
+which its tests still hold. The aux centre is by translational invariance,
+`∂/∂C = -(∂/∂A + ∂/∂B)` triple by triple, so the sum rule over every centre
+holds to rounding by construction and the tests check it. One rayon task
+per shell pair, the partials summed in shell order.
+
+**The checks** (`tests/three_center_gradient.rs`; seeded random `D`
+(symmetric), `c` and `Γ`; the reference is `three_center`'s tensor at
+displaced geometries contracted the same way, so no golden file):
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| both forms vs the central difference, every molecule (each aux shell moving with its atom), of the largest element | 1e-7 | 1.4e-10 (H2S, `Γ`) |
+| the same on water in `three_center.py`'s sets through g and l = 8 | 1e-7 | 2.6e-11 |
+| a seeded all-s set, 16 off-atom centres per molecule naming no atom, the per-aux derivative vs the difference of its own column | 1e-7 | 1.9e-11 (H2S) |
+| the translation sum rule over every centre, of the largest element | 1e-12 | 2.7e-14 (H2S) |
+
+The difference is at a step of 1e-3 bohr, by the five-point stencil
+(`h⁴`): the three-point one's `h²` truncation at that step is 2e-7 (water)
+to 1.6e-6 (the high-l set) of the largest element, cc-pVDZ's tight core
+exponents, and falls as `h²` (measured at 2e-3, 1e-3, 5e-4 and 2.5e-4).
+
+**The time of one contraction** (`contract_product`; `contract_gamma` is
+the same; debug, on the 4-core cloud container), about 2.5 times a tensor
+build:
+
+| Molecule | nao | naux | 1 thread | 4 threads |
+|----------|-----|------|----------|-----------|
+| water | 24 | 116 | 0.038 s | 0.012 s |
+| formaldehyde | 38 | 186 | 0.168 s | 0.045 s |
+| h2s | 28 | 158 | 0.166 s | 0.051 s |
+| water, high l | 56 | 131 | 0.183 s | 0.056 s |
+
+The test file runs in 3.1 s in debug on 4 threads (9.8 s on one), almost
+all of it the 4 × 6N tensor builds of the differences.
 
 ### `jk`
 

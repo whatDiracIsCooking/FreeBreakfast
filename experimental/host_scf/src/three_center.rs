@@ -217,7 +217,7 @@ pub fn contract_aux(basis: &BasisSet, aux: &BasisSet, q: &[f64]) -> Vec<f64> {
 }
 
 /// The highest angular momentum of `basis`, 0 for no shells.
-fn highest_momentum(basis: &BasisSet) -> usize {
+pub(crate) fn highest_momentum(basis: &BasisSet) -> usize {
     basis
         .shells()
         .iter()
@@ -292,19 +292,7 @@ struct Sets {
 impl Sets {
     fn new(basis: &BasisSet, aux: &BasisSet) -> Sets {
         let (lo, la) = (highest_momentum(basis), highest_momentum(aux));
-        let hermite = (0..=2 * lo)
-            .map(|order| {
-                let mut list = Vec::new();
-                for t in 0..=order {
-                    for u in 0..=order - t {
-                        for v in 0..=order - t - u {
-                            list.push([t, u, v]);
-                        }
-                    }
-                }
-                list
-            })
-            .collect();
+        let hermite = (0..=2 * lo).map(hermite_indices).collect();
         Sets {
             orbital: ShellData::all(basis),
             aux: ShellData::all(aux),
@@ -397,7 +385,7 @@ impl Sets {
     /// `hermite`.
     fn pair_hermite(&self, la: usize, lb: usize, hermite: &[[usize; 3]], s: &mut Scratch) {
         let (va, vb) = (&self.views[la], &self.views[lb]);
-        let (nsb, ncb) = (vb.nsph(), vb.ncart());
+        let ncb = vb.ncart();
         let nh = hermite.len();
         let (db, d) = (lb + 1, la + lb + 1);
         let axis = (la + 1) * db * d;
@@ -412,31 +400,7 @@ impl Sets {
                 }
             }
         }
-        // Over b's harmonics, then a's.
-        for ia in 0..va.ncart() {
-            for jb in 0..nsb {
-                let out = &mut s.half[(ia * nsb + jb) * nh..(ia * nsb + jb + 1) * nh];
-                out.fill(0.0);
-                for term in vb.column(jb) {
-                    let from = &s.cart[(ia * ncb + term.index) * nh..][..nh];
-                    for (o, x) in out.iter_mut().zip(from) {
-                        *o = term.c.mul_add(*x, *o);
-                    }
-                }
-            }
-        }
-        for ja in 0..va.nsph() {
-            for jb in 0..nsb {
-                let out = &mut s.sph[(ja * nsb + jb) * nh..(ja * nsb + jb + 1) * nh];
-                out.fill(0.0);
-                for term in va.column(ja) {
-                    let from = &s.half[(term.index * nsb + jb) * nh..][..nh];
-                    for (o, x) in out.iter_mut().zip(from) {
-                        *o = term.c.mul_add(*x, *o);
-                    }
-                }
-            }
-        }
+        to_harmonics(va, vb, nh, &s.cart, &mut s.half, &mut s.sph);
     }
 
     /// Aux shell `c`'s columns of the block, for one orbital primitive
@@ -449,35 +413,8 @@ impl Sets {
         s: &mut Scratch,
         block: &mut [f64],
     ) {
-        let PrimitivePair { p, at, kab, order } = *pair;
-        let lc = c.l;
-        let vc = &self.views[lc];
+        aux_hermite(&self.views[c.l], c, pair, hermite, &mut s.table, &mut s.w);
         let nh = hermite.len();
-        let top = order + lc;
-        let side = top + 1;
-        s.w.clear();
-        s.w.resize(c.nsph * nh, 0.0);
-        let r = sub(at, c.center);
-        let sign = if lc.is_multiple_of(2) { 1.0 } else { -1.0 };
-        for &(xc, cc) in &c.primitives {
-            let alpha = p * xc / (p + xc);
-            let scale = sign * TWO_PI_POW_5_2 / (p * xc * (p + xc).sqrt()) * kab * cc
-                / (2.0 * xc).powi(lc as i32);
-            s.table.fill(top, alpha, r);
-            let cube = s.table.cube();
-            for mc in 0..c.nsph {
-                let w = &mut s.w[mc * nh..(mc + 1) * nh];
-                for term in vc.column(mc) {
-                    let (tc, uc) = (term.t, term.u);
-                    let vc = lc - tc - uc;
-                    let factor = scale * term.c;
-                    for (value, &[t, u, v]) in w.iter_mut().zip(hermite) {
-                        let at = ((t + tc) * side + u + uc) * side + v + vc;
-                        *value = factor.mul_add(cube[at], *value);
-                    }
-                }
-            }
-        }
         let naux = self.naux;
         for (q, e) in s.sph.chunks_exact(nh).enumerate() {
             let out = &mut block[q * naux + c.offset..q * naux + c.offset + c.nsph];
@@ -490,15 +427,113 @@ impl Sets {
 
 /// One orbital primitive pair, as the aux loop reads it.
 #[derive(Clone, Copy)]
-struct PrimitivePair {
+pub(crate) struct PrimitivePair {
     /// The exponent `p = a + b`.
-    p: f64,
+    pub(crate) p: f64,
     /// Its centre `P`.
-    at: [f64; 3],
+    pub(crate) at: [f64; 3],
     /// `exp(-a b / p |A - B|²)` times the two coefficients.
-    kab: f64,
-    /// `la + lb`.
-    order: usize,
+    pub(crate) kab: f64,
+    /// The highest Hermite order of the pair's expansion: `la + lb` for
+    /// the integral, one more for a derivative of it.
+    pub(crate) order: usize,
+}
+
+/// The Hermite indices `[t, u, v]`, `t + u + v <= order`, in the order
+/// the loops read them.
+pub(crate) fn hermite_indices(order: usize) -> Vec<[usize; 3]> {
+    let mut list = Vec::new();
+    for t in 0..=order {
+        for u in 0..=order - t {
+            for v in 0..=order - t - u {
+                list.push([t, u, v]);
+            }
+        }
+    }
+    list
+}
+
+/// A pair quantity over Hermite indices, `cart` at `(ia * ncart_b + ib) *
+/// nh + h` over the two shells' Cartesian functions, carried to their
+/// harmonics, `sph` at `(ja * nsph_b + jb) * nh + h`: over b's harmonics
+/// into `half`, then a's.
+pub(crate) fn to_harmonics(
+    va: &SolidHarmonics,
+    vb: &SolidHarmonics,
+    nh: usize,
+    cart: &[f64],
+    half: &mut Vec<f64>,
+    sph: &mut [f64],
+) {
+    let (nsb, ncb) = (vb.nsph(), vb.ncart());
+    half.resize(va.ncart() * nsb * nh, 0.0);
+    for ia in 0..va.ncart() {
+        for jb in 0..nsb {
+            let out = &mut half[(ia * nsb + jb) * nh..(ia * nsb + jb + 1) * nh];
+            out.fill(0.0);
+            for term in vb.column(jb) {
+                let from = &cart[(ia * ncb + term.index) * nh..][..nh];
+                for (o, x) in out.iter_mut().zip(from) {
+                    *o = term.c.mul_add(*x, *o);
+                }
+            }
+        }
+    }
+    for ja in 0..va.nsph() {
+        for jb in 0..nsb {
+            let out = &mut sph[(ja * nsb + jb) * nh..(ja * nsb + jb + 1) * nh];
+            out.fill(0.0);
+            for term in va.column(ja) {
+                let from = &half[(term.index * nsb + jb) * nh..][..nh];
+                for (o, x) in out.iter_mut().zip(from) {
+                    *o = term.c.mul_add(*x, *o);
+                }
+            }
+        }
+    }
+}
+
+/// Aux shell `c`'s `Σ_τνφ (-1)^lc E^c_τνφ R_{t+τ, u+ν, v+φ}` against one
+/// orbital primitive pair, with the integral's constants, per harmonic
+/// `mc` and Hermite index `h` of `hermite` (the pair's order): into `w` at
+/// `mc * nh + h`. `vc` is the shell's harmonics and `table` holds order
+/// `pair.order + lc`. The integral is `Σ_h E^ab_h w_h`.
+pub(crate) fn aux_hermite(
+    vc: &SolidHarmonics,
+    c: &ShellData,
+    pair: &PrimitivePair,
+    hermite: &[[usize; 3]],
+    table: &mut HermiteCoulomb,
+    w: &mut Vec<f64>,
+) {
+    let PrimitivePair { p, at, kab, order } = *pair;
+    let lc = c.l;
+    let nh = hermite.len();
+    let top = order + lc;
+    let side = top + 1;
+    w.clear();
+    w.resize(c.nsph * nh, 0.0);
+    let r = sub(at, c.center);
+    let sign = if lc.is_multiple_of(2) { 1.0 } else { -1.0 };
+    for &(xc, cc) in &c.primitives {
+        let alpha = p * xc / (p + xc);
+        let scale = sign * TWO_PI_POW_5_2 / (p * xc * (p + xc).sqrt()) * kab * cc
+            / (2.0 * xc).powi(lc as i32);
+        table.fill(top, alpha, r);
+        let cube = table.cube();
+        for mc in 0..c.nsph {
+            let w = &mut w[mc * nh..(mc + 1) * nh];
+            for term in vc.column(mc) {
+                let (tc, uc) = (term.t, term.u);
+                let vc = lc - tc - uc;
+                let factor = scale * term.c;
+                for (value, &[t, u, v]) in w.iter_mut().zip(hermite) {
+                    let at = ((t + tc) * side + u + uc) * side + v + vc;
+                    *value = factor.mul_add(cube[at], *value);
+                }
+            }
+        }
+    }
 }
 
 /// The buffers one task's pairs reuse.
