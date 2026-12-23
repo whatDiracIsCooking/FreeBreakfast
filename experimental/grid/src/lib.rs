@@ -41,3 +41,6 @@ pub mod ssf;
 
 /// The grid response of a model functional: its gradient, Hessian and cubic.
 pub mod response;
+
+/// Each point's neighbour list under SSF, and the local derivatives' layout.
+pub mod neighbours;
