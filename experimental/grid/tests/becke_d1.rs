@@ -1,9 +1,13 @@
 //! `fb_grid::becke_d1` against a central difference of `fb_grid::becke`'s
 //! weights at seeded random riding points, and its translation invariance,
-//! under each `Scheme`.
+//! under each `Scheme`; and the local derivative over each point's
+//! neighbour list against the dense one, at seeded random molecules and at
+//! `grid_timings`' generated lattice.
 
+use fb_grid::atomic::AtomicGrid;
 use fb_grid::becke::{Becke, Scheme, mu, nu, treutler_adjust};
-use fb_grid::becke_d1::{Riding, weight_d1};
+use fb_grid::becke_d1::{Riding, weight_d1, weight_d1_local};
+use fb_grid::neighbours::Neighbours;
 use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -216,4 +220,177 @@ fn translation_invariance() {
             }
         }
     }
+}
+
+/// The local tests' seeded molecules ([`system`], 64 points per atom).
+const LOCAL_SEEDS: [u64; 3] = [54370, 54371, 54372];
+
+/// The lattice's points the local tests take: every `STRIDE`th.
+const STRIDE: usize = 16;
+
+/// `grid_timings`' generated molecule (its module doc): `nx × ny × nz`
+/// atoms on a simple cubic lattice of spacing 2.8 bohr, each displaced by
+/// up to 0.3 bohr per component, H, C and O drawn 2 : 1 : 1, from a
+/// SplitMix64 stream seeded 5291, written out as the binary writes it
+/// (`tests/neighbours.rs`'s).
+fn lattice([nx, ny, nz]: [usize; 3]) -> (Vec<u32>, Vec<[f64; 3]>) {
+    let mut state: u64 = 5291;
+    let mut uniform = |lo: f64, hi: f64| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut x = state;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        lo + (hi - lo) * (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut z, mut nuclei) = (Vec::new(), Vec::new());
+    for i in 0..nx {
+        for j in 0..ny {
+            for k in 0..nz {
+                let site = [i, j, k].map(|n| n as f64 * 2.8);
+                nuclei.push(site.map(|x| x + uniform(-0.3, 0.3)));
+                z.push([1, 1, 6, 8][(uniform(0.0, 4.0) as usize).min(3)]);
+            }
+        }
+    }
+    (z, nuclei)
+}
+
+/// Every point of the atoms' stamps at level 1, riding on its atom, atom
+/// by atom: a molecular grid's points in its order (`tests/neighbours.rs`'s).
+fn riding(z: &[u32]) -> Vec<Riding> {
+    let mut stamps: Vec<AtomicGrid> = Vec::new();
+    let mut out = Vec::new();
+    for (parent, &charge) in z.iter().enumerate() {
+        if !stamps.iter().any(|s| s.z == charge) {
+            stamps.push(AtomicGrid::new(charge, 1).expect("H, C, O at level 1"));
+        }
+        let stamp = stamps.iter().find(|s| s.z == charge).expect("built");
+        out.extend(stamp.points.iter().map(|&offset| Riding { parent, offset }));
+    }
+    out
+}
+
+/// `case` run on each of the local tests' cases, by name: the seeded
+/// molecules of [`LOCAL_SEEDS`], and the 24-atom lattice's every
+/// [`STRIDE`]th grid point.
+fn local_cases(mut case: impl FnMut(&str, &[u32], &[[f64; 3]], &[Riding])) {
+    for seed in LOCAL_SEEDS {
+        let (z, nuclei, points) = system(seed, 64);
+        case(&format!("seed {seed}"), &z, &nuclei, &points);
+    }
+    let (z, nuclei) = lattice([4, 3, 2]);
+    let points: Vec<Riding> = riding(&z).into_iter().step_by(STRIDE).collect();
+    case("lattice, 24 atoms", &z, &nuclei, &points);
+}
+
+/// Under SSF, at every point of [`local_cases`], the local derivative over
+/// the point's neighbour list equals the dense `weight_d1`'s blocks of the
+/// listed nuclei to 1e-13 relative to the dense row's largest element, and
+/// the dense row is exactly `0.0` at every unlisted nucleus.
+///
+/// The bar, by analysis. Both run the one per-point routine; over the list
+/// every product, every live nucleus's product of the others, `Z` and `w`
+/// are the same floats as over every nucleus, and every term the dense
+/// sums add beyond the list's is a product with an exact 0
+/// (`fb_grid::becke_d1`'s module doc, "Over a list of nuclei"), so the two
+/// are expected equal to the bit, and the unlisted blocks exactly 0.
+/// 1e-13 is the issue's bar, well above that.
+#[test]
+fn local_matches_dense_under_ssf() {
+    let mut unlisted_points = 0usize;
+    local_cases(|name, z, nuclei, points| {
+        let natm = nuclei.len();
+        let n3 = 3 * natm;
+        let lists = Neighbours::new(z, nuclei, Scheme::Ssf, points).expect("H, C, O");
+        let dense = weight_d1(z, nuclei, Scheme::Ssf, points).expect("H, C, O");
+        let local = weight_d1_local(z, nuclei, Scheme::Ssf, points, &lists).expect("H, C, O");
+        assert_eq!(local.len(), 3 * lists.offsets()[points.len()], "{name}");
+        let (mut worst, mut short) = (0.0f64, 0usize);
+        for (i, row) in dense.chunks(n3).enumerate() {
+            let list = lists.list(i);
+            let block = &local[3 * lists.offsets()[i]..3 * lists.offsets()[i + 1]];
+            let mut scattered = vec![0.0; n3];
+            for (j, &c) in list.iter().enumerate() {
+                scattered[3 * c..3 * c + 3].copy_from_slice(&block[3 * j..3 * j + 3]);
+            }
+            let largest = row.iter().fold(0.0f64, |m, d| m.max(d.abs()));
+            for c in 0..natm {
+                for k in 0..3 {
+                    let (l, d) = (scattered[3 * c + k], row[3 * c + k]);
+                    if list.contains(&c) {
+                        let error = (l - d).abs();
+                        assert!(
+                            error <= 1e-13 * largest,
+                            "{name}: point {i}, nucleus {c}, direction {k}: \
+                             local {l:e} against dense {d:e}, largest {largest:e}"
+                        );
+                        if largest > 0.0 {
+                            worst = worst.max(error / largest);
+                        }
+                    } else {
+                        assert!(
+                            d == 0.0,
+                            "{name}: point {i}, unlisted nucleus {c}, direction {k}: dense {d:e}"
+                        );
+                    }
+                }
+            }
+            short += usize::from(list.len() < natm);
+        }
+        println!(
+            "{name}: {} points, {short} with an unlisted nucleus, n_max {}, \
+             worst relative {worst:.1e}",
+            points.len(),
+            lists.n_max()
+        );
+        unlisted_points += short;
+    });
+    assert!(unlisted_points > 0, "no point has an unlisted nucleus");
+}
+
+/// Under the original Becke scheme every list is every nucleus, so the
+/// local derivative's layout is the dense one's, and the two run the one
+/// per-point routine on the same list: they are equal to the bit.
+#[test]
+fn local_equals_dense_bitwise_under_original() {
+    local_cases(|name, z, nuclei, points| {
+        let scheme = Scheme::OriginalBecke;
+        let lists = Neighbours::new(z, nuclei, scheme, points).expect("H, C, O");
+        let dense = weight_d1(z, nuclei, scheme, points).expect("H, C, O");
+        let local = weight_d1_local(z, nuclei, scheme, points, &lists).expect("H, C, O");
+        assert_eq!(local.len(), dense.len(), "{name}");
+        for (e, (l, d)) in local.iter().zip(&dense).enumerate() {
+            assert_eq!(
+                l.to_bits(),
+                d.to_bits(),
+                "{name}: element {e}: local {l:e} against dense {d:e}"
+            );
+        }
+    });
+}
+
+/// Each point's local derivative sums to zero over its listed nuclei per
+/// Cartesian direction to 1e-12, [`translation_invariance`]'s bar: the
+/// unlisted blocks are exactly 0 (`local_matches_dense_under_ssf`), so the
+/// listed ones carry the whole sum. Under each scheme, at every point of
+/// [`local_cases`].
+#[test]
+fn local_translation_invariance() {
+    local_cases(|name, z, nuclei, points| {
+        for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+            let lists = Neighbours::new(z, nuclei, scheme, points).expect("H, C, O");
+            let local = weight_d1_local(z, nuclei, scheme, points, &lists).expect("H, C, O");
+            for i in 0..points.len() {
+                let block = &local[3 * lists.offsets()[i]..3 * lists.offsets()[i + 1]];
+                for k in 0..3 {
+                    let sum: f64 = block.chunks(3).map(|d| d[k]).sum();
+                    assert!(
+                        sum.abs() <= 1e-12,
+                        "{name}, {scheme:?}, point {i}, direction {k}: Σ = {sum:e}"
+                    );
+                }
+            }
+        }
+    });
 }
