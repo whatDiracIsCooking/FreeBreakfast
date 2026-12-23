@@ -859,3 +859,216 @@ mod one_tbf {
         );
     }
 }
+
+/// Spawning on ethylene from a start beside the twisted-pyramidalised
+/// intersection (#5190, README, "Spawning on ethylene").
+mod spawning_on_ethylene {
+    use std::collections::HashSet;
+    use std::time::Instant;
+
+    use fb_aims::basis::Elements;
+    use fb_aims::electronic::{self as aims, Electronic, Point};
+    use fb_aims::gaussian::Gaussian;
+    use fb_aims::initial::Widths;
+    use fb_aims::run::{self, Counted};
+
+    use super::{backend, settings};
+    use crate::electronic::SaCasscf;
+    use crate::spawning::{self, Error, STATES};
+    use crate::trajectory::per_coordinate;
+    use crate::{Converged, ethylene, hessian};
+
+    /// The step, a.u.: #5189's.
+    const DT: f64 = 10.0;
+    /// The readout. The coupling's maximum is near t = 45 on the start's
+    /// straight path and `Λ` is above `Λ_spawn` from t = 0 (README), so the
+    /// first child is made at its maximum (t = 40, seen at t = 50) and
+    /// propagated back to t = 0, and the rebuilt basis runs to t = 50 again:
+    /// about 55 calls, about 200 s at 2 PySCF threads.
+    const TIME: f64 = 50.0;
+    /// The issue's bar on a child's classical energy against its parent's,
+    /// the CASSCF's energy tolerance.
+    const ENERGY_BAR: f64 = 1e-8;
+    /// The lower state's population at the readout is above this: a child
+    /// with no population would hold rounding, under 1e-15.
+    const LOWER_BAR: f64 = 1e-6;
+
+    /// One call: the geometry's bits, the request, and the carried point's
+    /// geometry and CI vectors' bits.
+    type Call = (
+        Vec<u64>,
+        Vec<usize>,
+        Vec<(usize, usize)>,
+        bool,
+        Option<Vec<u64>>,
+    );
+
+    /// [`SaCasscf`], logging every call.
+    struct Logged {
+        inner: SaCasscf,
+        calls: Vec<Call>,
+    }
+
+    impl Electronic for Logged {
+        type Carried = Converged;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &aims::Want,
+            carried: Option<&Converged>,
+        ) -> Result<(Point, Converged), aims::Error> {
+            let bits = |x: &[f64]| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            let carried_bits = carried.map(|c| {
+                let mut b = bits(&c.geometry);
+                for ci in &c.ci {
+                    b.extend(bits(&ci.data));
+                }
+                b
+            });
+            self.calls.push((
+                bits(geometry),
+                want.gradients.clone(),
+                want.couplings.clone(),
+                want.overlap,
+                carried_bits,
+            ));
+            self.inner.evaluate(geometry, want, carried)
+        }
+    }
+
+    /// One TBF on S1 at `spawning::beside_seam` (ethylene twisted 90° and
+    /// its second CH2 pyramidalised 120°, the two angles moving at 0.02 and
+    /// −0.08 °/a.u.: toward the crossing near 114° and off the mirror plane
+    /// along the coupling), widths from `fb_aims::initial::Widths`, run by
+    /// `fb_aims::run::run` at `spawning::settings(DT, TIME)` (mode `Vector`,
+    /// centroid elements screened at 1e-3, `Spawning::new` along `d`, the
+    /// evaluation cache on). The issue's acceptance:
+    ///
+    /// - a child is spawned and propagated back; every child's classical
+    ///   energy is its parent's within [`ENERGY_BAR`] (`β` is solved from
+    ///   the direction call's energies and the child's energy is its own
+    ///   start's: both cold- or warm-converged to the polish's 1e-10, so they
+    ///   agree to about 1e-11); every back-propagation's excursion is within
+    ///   its Verlet estimate `spawn::Back::verlet_bar`;
+    /// - the norm's drift is within the integrator's bound `Outcome::norm_bound`;
+    /// - no call is made twice (the same geometry and request from the same
+    ///   carried point) across the rebuild, and `Counted` counts the calls;
+    /// - the lower state's population is above [`LOWER_BAR`] at the readout,
+    ///   and the two populations sum to the norm within 1e-12 of it.
+    ///
+    /// `Elements::Quadrature` is refused by name before any call.
+    #[test]
+    fn a_child_is_spawned_beside_the_seam() {
+        let Some(pyscf) = backend("a_child_is_spawned_beside_the_seam") else {
+            return;
+        };
+        let problem = ethylene::problem();
+        let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols).unwrap());
+        let widths = Widths::default().per_coordinate(&problem.symbols).unwrap();
+        let sa = SaCasscf::new(pyscf, problem, settings());
+        let mut counted = Counted::new(Logged {
+            inner: sa,
+            calls: Vec::new(),
+        });
+        let (x0, p0) = spawning::beside_seam(&masses);
+        let gaussian = Gaussian::new(x0, p0, 0.0, widths);
+
+        let quadrature = run::Settings {
+            elements: Elements::Quadrature(3),
+            ..spawning::settings(DT, TIME)
+        };
+        let refused = spawning::basis(&mut counted, gaussian.clone(), 1, &masses, &quadrature);
+        assert_eq!(refused.unwrap_err(), Error::Quadrature(3));
+        assert!(counted.inner.calls.is_empty());
+
+        let settings = spawning::settings(DT, TIME);
+        let began = Instant::now();
+        let basis = spawning::basis(&mut counted, gaussian, 1, &masses, &settings).unwrap();
+        let o = run::run(&mut counted, basis, STATES, &settings).unwrap();
+        let wall = began.elapsed().as_secs_f64();
+
+        for s in &o.spawns {
+            println!(
+                "spawn at t {} (joined {}): {} -> {} on {}, energy error {:.3e}, back {} steps, \
+                 excursion {:.3e}, Verlet estimate {:.3e}",
+                s.time,
+                s.joined,
+                s.parent,
+                s.child,
+                s.state,
+                s.energy_error,
+                s.back.steps,
+                s.back.energy_excursion,
+                s.back.verlet_bar
+            );
+        }
+        let norm = o.basis.norm();
+        let populations = o.basis.populations(STATES);
+        println!(
+            "{} TBFs, {} refusals, {} overlapped, {} screened; norm {norm:.12}, drift {:.3e}, \
+             bound {:.3e}; populations {populations:?}; {} evaluations ({} with a coupling), \
+             {} retried cold; {wall:.1} s",
+            o.basis.tbfs().len(),
+            o.refusals.len(),
+            o.overlapped,
+            o.basis.record().screened,
+            o.norm_drift,
+            o.norm_bound,
+            counted.count.total,
+            counted.count.coupling,
+            counted.inner.inner.retries()
+        );
+
+        assert!(
+            o.spawns.iter().any(|s| s.back.steps > 0),
+            "no child propagated back: {:?}, refusals {:?}",
+            o.spawns,
+            o.refusals
+        );
+        for s in &o.spawns {
+            assert!(
+                s.energy_error.abs() <= ENERGY_BAR,
+                "child {}: energy error {:e}",
+                s.child,
+                s.energy_error
+            );
+            assert!(
+                s.back.energy_excursion <= s.back.verlet_bar,
+                "child {}: back-propagation excursion {:e} over its estimate {:e}",
+                s.child,
+                s.back.energy_excursion,
+                s.back.verlet_bar
+            );
+        }
+        assert!(
+            o.norm_drift <= o.norm_bound,
+            "norm drift {:e} over its bound {:e}",
+            o.norm_drift,
+            o.norm_bound
+        );
+
+        let mut seen = HashSet::new();
+        for call in &counted.inner.calls {
+            assert!(
+                seen.insert(call),
+                "evaluated twice: geometry {:?}, gradients {:?}, couplings {:?}",
+                call.0
+                    .iter()
+                    .map(|b| f64::from_bits(*b))
+                    .collect::<Vec<_>>(),
+                call.1,
+                call.2
+            );
+        }
+        assert_eq!(counted.count.total, counted.inner.calls.len());
+
+        assert!(
+            populations[0] / norm > LOWER_BAR,
+            "lower population {:e}",
+            populations[0] / norm
+        );
+        let sum: f64 = populations.iter().sum();
+        assert!((sum - norm).abs() <= 1e-12 * norm, "{sum} against {norm}");
+    }
+}

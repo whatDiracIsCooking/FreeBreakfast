@@ -184,6 +184,10 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("smallest overlap diagonal: {smallest:.6}");
     println!(
+        "warm starts stalled and retried cold: {}",
+        backend.retries()
+    );
+    println!(
         "wall: {:.1} s in all, {:.2} s per step, the cold start {:.2} s",
         began.elapsed().as_secs_f64(),
         wall / steps,

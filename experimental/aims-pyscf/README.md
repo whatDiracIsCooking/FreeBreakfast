@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185, #5189): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
@@ -29,6 +29,9 @@ backend", below).
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
 | `trajectory` | One TBF on one state over `SaCasscf`: `momentum` (the seeded start), `begin`, `advance`, each giving a `Record` ("One TBF") |
 | `src/bin/trajectory.rs` | One TBF on ethylene, a line per step ("One TBF") |
+| `spawning` | `fb_aims::run` over `SaCasscf`: `settings`, `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
+| `ethylene::pyramidalised` | The twisted and pyramidalised geometry the start is beside |
+| `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
 the PySCF call, since PySCF releases the GIL inside its C code. Nothing wraps
@@ -86,6 +89,18 @@ most, the cold RHF at 1e-12, one thread. Why each is tighter than PySCF's:
   0.2 s a call. A point it cannot bring under `polish_tol` is
   `NotConverged`. Without it the coupling check fails ("Couplings",
   #5261).
+- **The polish's exact steps** (#5190): beside the twisted-pyramidalised
+  intersection the joint Hessian's least nonzero eigenvalue is about 2e-3
+  (two more, the state rotations the average leaves free, are zero to
+  1e-14), and the preconditioned GMRES stalls there: at the start of
+  "Spawning on ethylene" a step took |g| from 3e-9 to 7.7e-9, and the
+  first point was `NotConverged`, differently from run to run (PySCF's
+  threaded sums). Once a step fails to divide |g| by 10, every later step
+  of that call builds the Hessian from n products (n = 265, about 1.1 s)
+  and solves it by least squares, its zero modes cut at 1e-10 of the
+  largest: one such step took 3.8e-7 to 1.3e-12 (prototype). The
+  tolerance is unchanged, and a call whose GMRES steps converge, as at
+  every point the tests before #5190 take, never builds it.
 - With PySCF's default `ah_start_tol` (2.5) the orbital gradient stalled at
   4e-7 to 7e-7 at some geometries and the run hit its cap; at 1e-4 they
   converged in 5. Below about 5e-8 it stalls whatever the settings (a step
@@ -215,6 +230,22 @@ variable unset, where a missing PySCF cannot pass.
 - `.temp/spawn/` is not in this clone; the method is from PySCF's own
   documentation and the literature on SA-CASSCF couplings (Lengsfield and
   Yarkony; Fatehi and Subotnik, for the ETF term left out).
+- **SA-2, not SA-3** (#5190): beside the twisted-pyramidalised crossing S0
+  and S1 couple far above `Λ_spawn` (`Λ` 6.4e-3 to 1.19e-2 on the start's
+  path), so the third state, which costs a third CI vector and enters no
+  coupling here, is not needed.
+- **The start is beside the intersection**, not at the S0 minimum: from
+  there a TBF on S1 couples to nothing within the 200 a.u. #5189 ran, and
+  a run that long with spawning is not affordable in a gated test.
+- **The child's momentum along `d̂`** (`Direction::Coupling`): the usual
+  AIMS choice, and a refused repeated spawn then costs one call with a
+  coupling, not a child's start (a gradient and a coupling).
+- **A cold retry past a stalled warm start**, not other settings: the stall
+  of #5189 (step 21) is the warm start's (its cold retry converged in 32
+  iterations and the warm run went on), and no setting was loosened.
+- **Exact Newton steps in the polish once GMRES stalls**, rather than a
+  looser `polish_tol`: the stall is the linear solve's, beside a small
+  Hessian eigenvalue, and an exact step converges quadratically.
 
 ## The backend (`electronic::SaCasscf`, #5185)
 
@@ -248,8 +279,19 @@ by `fb_aims::run` and checkpointed.
   raises, or a carried point of another molecule, `Backend` (gained too),
   with the traceback or the reason.
 - **`Persist`**: the carried point as little-endian words (lengths, then
-  each float's bits), read back to the bit; the backend has no state of
-  its own.
+  each float's bits), read back to the bit; the backend's own state is
+  its count of cold retries (below), one word.
+- **A cold retry** (#5190): a warm call whose CASSCF stops at its cap
+  (`NotConverged`) is made once more from the RHF, the overlap still taken
+  against the carried point, and counted (`SaCasscf::retries`); if that
+  fails too the call is `NotConverged`. Measured on #5189's stall
+  (`trajectory --steps 26 --threads 4`, S1 from `ethylene_s0()`, seed
+  5189, dt = 10): step 21's warm CASSCF hit the 100-iteration cap, its
+  cold retry converged in 32 macro iterations (23.8 s for the step), and
+  the run went on warm to step 26 (21, 11, 9, 8, 7 iterations), smallest
+  overlap diagonal 0.99695, largest excursion 2.76e-5 hartree, one retry.
+  No tolerance was loosened: the stall is the warm start's, not the
+  point's.
 
 **Checked (2026-12-23)**, through the trait alone (`tests::through_the_trait`):
 
@@ -441,6 +483,96 @@ excursion is bounded, oscillating with the motion, and warm starts take
 about the cold count: as the probe found, at a step's displacement the
 warm start saves no iterations.
 
+## Spawning on ethylene (`spawning`, `cargo run --release --locked --bin spawn`, #5190)
+
+`fb_aims::run` over `SaCasscf` on ethylene's S0 and S1: mode `Vector`,
+`Elements::Centroid`, `Spawning::new(Direction::Coupling)` (`Λ_spawn` =
+1e-3, the first child of a coupling region at its maximum, propagated back
+to the region's start and the basis rebuilt from there, repeated spawning,
+at most 20 TBFs), the evaluation cache on, one TBF on S1 with `c = 1`. The
+run's backend-facing parts are `experimental/aims`' (its README,
+"Centroids, the screen and the cap"): each centroid carries its own
+SA-CASSCF history, a pair with `|S^χ|` under 1e-3 makes no centroid call
+(`spawning::basis` sets the screen), and a spawn past 20 TBFs is refused by
+name. `Elements::Quadrature` is refused by name, `spawning::Error::Quadrature`,
+before any call: one SA-CASSCF a node is not affordable.
+
+**The start** (`spawning::beside_seam`): from the S0 minimum a TBF on S1
+reaches no coupling in the 200 a.u. #5189 ran, so the run starts beside
+the intersection. SA-2-CASSCF(2,2)/6-31G* at `ethylene::pyramidalised`,
+the first CH2 twisted 90° and the second pyramidalised: along the
+pyramidalisation at 90° the two states cross near 114° (gap 0.022 eV at
+114°, 0.085 at 116°; the molecule keeps its xz mirror plane there and `d`
+is odd across it, zero along the pyramidalisation). The start is at 120°
+(gap 0.198 eV, `|d|` = 13.6/bohr, S1 falling toward the crossing), and its
+momentum is the path's that moves the pyramidalisation at −0.08 and the
+twist at +0.02 °/a.u. (toward the crossing, and off the mirror plane along
+`d`), less the centre of mass's: kinetic energy 0.0047 hartree. On that
+straight path (PySCF directly, cold, every 15 a.u.), `Λ = |d · v|` is
+6.4e-3 at t = 0, peaks at 1.19e-2 near t = 45 (pyramidalisation 116.4°,
+twist 90.9°, gap 0.147 eV) and is 3.2e-3 at t = 120: above `Λ_spawn`
+throughout, so the region starts at t = 0. The widths are
+`fb_aims::initial::Widths`', the masses `hessian::masses`'.
+
+**Threads**: 2. At 4 PySCF threads on this 4-core container a call was
+slower (the probe's cold call at x0, 2.96 s against 2.01).
+
+**The gated test** (`tests::spawning_on_ethylene::a_child_is_spawned_beside_the_seam`,
+in the default run), dt = 10 to t = 50. Checked (2026-12-23), debug,
+`OMP_NUM_THREADS=2`, in the crate's whole `cargo test --locked` with the
+long run below beside it on the 4 cores:
+
+- The first child: made at t = 40 (its parent's `Λ` maximum, seen at
+  t = 50), on S0, energy error −7.1e-14 hartree (bar 1e-8), propagated
+  back 4 steps to t = 0, excursion 2.213e-4 against its Verlet estimate
+  4.553e-4 (0.49 of it). A repeated child at t = 10, energy error
+  −6.7e-13; 2 refusals, 4 repeated spawns refused as overlapped, no pair
+  screened (the three TBFs stay within `|S^χ|` ≥ 1e-3 by t = 50).
+- The norm 1.000234, its drift 2.67e-4 against the bound 0.313.
+- Populations at t = 50: S0 0.7332, S1 0.2670 (of the norm; their sum is
+  the norm within 1e-12 of it).
+- 54 evaluations (39 asked for a coupling), none twice: every call is a
+  distinct geometry, request and carried point across the rebuild from
+  t = 0, and `Counted` counts each. One warm start stalled and was
+  retried cold (in the run alone, none: PySCF's threaded sums differ from
+  run to run, and the stall with them).
+- 383 s in the suite, beside the long run; alone (`cargo test --locked
+  a_child_is_spawned`), 188.6 s, the same spawns, the energy errors
+  −1.7e-13 and −7.1e-13, the populations equal to 1e-9.
+
+The crate's `cargo test --locked`: 13 pass, 1 ignored
+(`ethylene_s0_hessian`), 530 s, debug, with the long run beside it.
+
+**The longer run, by hand** (not gated): `spawn --time 150 --every 5`,
+release, `OMP_NUM_THREADS=2`, 2 PySCF threads, the crate's test suite
+beside it for most of its 610 s. Per point the norm, each state's
+population over it (`populations.txt`) and the TBF count (`tbfs.txt`):
+
+| t (a.u.) | S0 | S1 | norm | TBFs |
+|---|---|---|---|---|
+| 0 | 0.0000 | 1.0000 | 1.000000 | 2 |
+| 10 | 0.0001 | 0.9999 | 1.000000 | 3 |
+| 20 | 0.0235 | 0.9765 | 0.999993 | 3 |
+| 30 | 0.0972 | 0.9028 | 1.000059 | 3 |
+| 40 | 0.3766 | 0.6234 | 1.000267 | 3 |
+| 50 | 0.7331 | 0.2669 | 1.000234 | 3 |
+| 60 | 0.8317 | 0.1683 | 1.000191 | 4 |
+| 80 | 0.8755 | 0.1245 | 0.999402 | 4 |
+| 100 | 0.8835 | 0.1165 | 0.999117 | 5 |
+| 120 | 0.8855 | 0.1145 | 0.999095 | 5 |
+| 150 | 0.8862 | 0.1138 | 0.999157 | 5 |
+
+Four children, all on S0: the first at t = 40 joined at t = 0 (4 steps
+back, excursion 2.213e-4 against its estimate 4.553e-4), repeated ones
+joining at t = 10, 60 and 90; energy errors −8.5e-14 to −5.1e-13. Five
+refusals (one overlapped at t = 40, four frustrated at t = 50 to 80),
+7 repeated spawns refused as overlapped, 14 pair-ends screened. The norm's drift 9.05e-4 against its bound 0.417; the
+largest centroid `|d|` 44.2/bohr; the smallest eigenvalue of `S` 0.473.
+182 evaluations (129 with a coupling), no cold retry; 40.7 s per step on
+average (3.4 s an evaluation). The transfer is over by t ≈ 90: the S1
+TBF has passed the crossing, `Λ` falls, and the populations change by
+under 3e-3 after.
+
 ## Build and run
 
 The toolchain is `~/.cargo` from rustup, or the image's `/opt/rust`.
@@ -460,6 +592,7 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin probe
 cargo run --release --locked --bin trajectory -- --steps 200
+cargo run --release --locked --bin spawn -- --time 150 --out spawn-run
 ```
 
 - **In the devcontainer**: `/opt/venv` is the image's `uv sync --frozen`

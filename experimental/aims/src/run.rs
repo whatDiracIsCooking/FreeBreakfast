@@ -89,7 +89,9 @@ pub struct Outcome<C> {
     pub basis: Basis<C>,
     /// Every child made, in order.
     pub spawns: Vec<Spawn>,
-    /// Maxima that made no child: frustrated, or overlapped by a TBF already there.
+    /// Spawns that made no child: frustrated, overlapped by a TBF already
+    /// there (a first child), or capped ([`Spawning::cap`], counted at every
+    /// point it refuses).
     pub refusals: Vec<(f64, spawn::Refusal)>,
     /// Repeated spawns refused because a TBF on the state already overlaps
     /// the would-be child ([`spawn::Refusal::Overlapped`]): not listed in
@@ -506,6 +508,16 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 if !spawn::is_maximum(last, spawning.threshold) || !s.first.insert((i, j, entry)) {
                     continue;
                 }
+                let start = if spawning.back_propagation {
+                    entry.min(n)
+                } else {
+                    n
+                };
+                let joining = s.snapshot(start).0.tbfs().len();
+                if joining >= spawning.cap {
+                    s.refusals.push((t, spawn::Refusal::Capped(joining)));
+                    continue;
+                }
                 let at = &s.snapshots[n - s.base].0;
                 let parent = &at.tbfs()[i];
                 let parent_id = memo.ids[i];
@@ -532,11 +544,6 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     }
                 };
                 let energy_error = child.energy() - parent.energy();
-                let start = if spawning.back_propagation {
-                    entry.min(n)
-                } else {
-                    n
-                };
                 let id = memo.child(parent_id, j, n, start);
                 memo.scope(Some(Key::Back {
                     child: id,
@@ -586,6 +593,11 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     let w = &s.history[i][j];
                     let Some(entry) = w.entry else { continue };
                     if !s.first.contains(&(i, j, entry)) {
+                        continue;
+                    }
+                    let joining = s.basis.tbfs().len();
+                    if joining >= spawning.cap {
+                        s.refusals.push((t1, spawn::Refusal::Capped(joining)));
                         continue;
                     }
                     let parent = s.basis.tbfs()[i].clone();
@@ -1288,14 +1300,14 @@ impl<E: Persist> Persist for Counted<E> {
 /// # Panics
 ///
 /// As [`Tbf::new`].
-pub fn alone<E: Electronic<Carried = Eigenvectors>>(
+pub fn alone<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     gaussian: Gaussian,
     state: usize,
     masses: &[f64],
     states: usize,
     settings: &Settings,
-) -> Result<Basis<Eigenvectors>, Error> {
+) -> Result<Basis<C>, Error> {
     let c = couplings(state, states, settings.mode);
     let tbf = Tbf::new(electronic, gaussian, state, masses, c).map_err(Error::Start)?;
     let one = vec![Complex64::new(1.0, 0.0)];
@@ -1583,7 +1595,7 @@ mod tests {
     /// a first child propagated back is met again by its parent's repeated
     /// spawn at the same point, refused as overlapped by the child, whose
     /// direction's evaluation is the first child's own, looked up (the
-    /// settings' spawning repeats).
+    /// settings' spawning repeats), unless the cap refuses it first.
     fn derived(o: &Outcome<Eigenvectors>, steps: usize, dt: f64, mode: Coupling) -> usize {
         let tbfs = o.basis.tbfs();
         let mut joined = vec![0; tbfs.len()];
@@ -1601,16 +1613,29 @@ mod tests {
                 }
             }
         }
+        // A first child's parent meeting it again at the same point is no
+        // lookup when that repeated spawn is capped instead.
+        let capped_at = |t: f64| {
+            o.refusals
+                .iter()
+                .any(|(r, why)| *r == t && matches!(why, spawn::Refusal::Capped(_)))
+        };
         let spawns: usize = o
             .spawns
             .iter()
             .map(|s| match (s.back.verlet_bar > 0.0, s.back.steps) {
                 (false, _) => 2,
                 (true, 0) => 4,
-                (true, back) => 3 + 3 * back,
+                (true, back) => 3 + 3 * back + usize::from(capped_at(s.time)),
             })
             .sum();
-        1 + tbf_steps + centroids + spawns + o.refusals.len() + o.overlapped
+        // A capped spawn is refused before any evaluation.
+        let refused = o
+            .refusals
+            .iter()
+            .filter(|(_, r)| !matches!(r, spawn::Refusal::Capped(_)))
+            .count();
+        1 + tbf_steps + centroids + spawns + refused + o.overlapped
     }
 
     /// One TBF drawn from `packet` with `seed` (as [`ensemble`]'s first
@@ -1721,6 +1746,90 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// #5190, on the cone at an offset of one width (seed 4962, dt = 2 to
+    /// t = 600, mode `Vector`, direction `d`, spawning as `Spawning::new`):
+    ///
+    /// - **The cap**: at `cap` 3 the basis never holds more than 3 TBFs,
+    ///   each spawn past it is refused as `Capped(3)` and listed, and the
+    ///   count is still exactly the record's ([`derived`]: a capped spawn
+    ///   costs no evaluation). Uncapped the run makes more than 2 children,
+    ///   so the cap binds.
+    /// - **The screen** at [`basis::CENTROID_SCREEN`]: the TBFs' motion
+    ///   does not depend on the amplitudes, so the spawns are the
+    ///   unscreened run's; at least one pair-end is screened, each costs no
+    ///   call (the screened run's evaluations plus its screened count are
+    ///   at most the unscreened run's), the norm stays within its bound and
+    ///   the populations move by under the screen itself, 1e-3 (a screened
+    ///   pair's elements are of order `S^χ` < 1e-3 of the others').
+    #[test]
+    fn the_cap_and_the_screen() {
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = crate::model::Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone);
+        let settings = |cap| Settings {
+            mode: Coupling::Vector,
+            spawning: Spawning {
+                cap,
+                ..Spawning::new(Direction::Coupling)
+            },
+            dt: 2.0,
+            time: 600.0,
+            elements: Elements::Centroid,
+        };
+        let go = |settings: &Settings, screen: f64| {
+            let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(4963)));
+            let b = alone(&mut s, g.clone(), 1, &masses, 2, settings)
+                .unwrap()
+                .with_screen(screen);
+            let o = run(&mut s, b, 2, settings).unwrap();
+            (o, s.count)
+        };
+        let steps = 300;
+
+        let free = settings(spawn::CAP);
+        let (open, _) = go(&free, 0.0);
+        assert!(open.spawns.len() > 2, "{:?}", open.spawns);
+        let capped = settings(3);
+        let (o, count) = go(&capped, 0.0);
+        assert!(o.basis.tbfs().len() <= 3);
+        let refused = o
+            .refusals
+            .iter()
+            .filter(|(_, r)| *r == spawn::Refusal::Capped(3))
+            .count();
+        assert!(refused > 0, "{:?}", o.refusals);
+        assert_eq!(count.total, derived(&o, steps, 2.0, Coupling::Vector));
+        assert!(o.norm_drift <= o.norm_bound);
+
+        let (screened, count) = go(&free, basis::CENTROID_SCREEN);
+        let (plain, uncounted) = go(&free, 0.0);
+        let skipped = screened.basis.record().screened;
+        assert_eq!(screened.spawns, plain.spawns);
+        assert!(skipped > 0);
+        assert!(count.total + skipped <= uncounted.total);
+        assert!(screened.norm_drift <= screened.norm_bound);
+        let moved = screened
+            .populations(2)
+            .iter()
+            .zip(plain.populations(2))
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(moved < basis::CENTROID_SCREEN, "{moved}");
+        println!(
+            "cap 3: {} TBFs, {refused} capped; screen: {skipped} pair-ends screened, \
+             {} evaluations against {}, populations moved {moved:.2e}",
+            o.basis.tbfs().len(),
+            count.total,
+            uncounted.total
+        );
     }
 
     /// Every file of `dir`, by name.

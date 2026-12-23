@@ -204,6 +204,55 @@ body's length`), and the previous generation resumes to the same run and
 files. Without the backend's state restored, the test fails at the first
 TBF's carried state.
 
+## Centroids, the screen and the cap (#5190)
+
+What a real backend needs of the run, for aims-pyscf's spawning on
+ethylene (`experimental/aims-pyscf/README.md`, "Spawning on ethylene").
+
+**Each centroid carries its own electronic history** (`basis`, under
+`Elements::Centroid`). A pair's centroid moves with its two TBFs, and an
+SA-CASSCF started at the bra's point, half the pair's separation away, can
+stall or land elsewhere. So a pair's first call starts from its bra's point
+(the lower index: a child's pairs from the parent's), its states' signs the
+bra's by the overlap's diagonal at `CENTROID_SIGN` (`note.md` §6, as
+before), and every later call starts from the centroid's own last point,
+its signs continued by the overlap's diagonal at `ROOT_FLIP`, as a TBF's
+step is. A same-state pair's call takes the history too (as its start; it
+asks no overlap). The history (geometry, `Carried`, signs and the
+element's input there) rides in the basis and its step's cached end, and
+in the checkpoint. A step's start rebuilt after a child joins finds each
+old pair's history at the same centroid and takes its value there, with
+no call. On a model, whose evaluation does not depend on its start, only
+the signs' route changes, and they are a product of exact ±1: the `cut`
+binary's 78 lines are identical to the run before the change.
+
+**The screen** (`Basis::with_screen`, `basis::CENTROID_SCREEN` = 1e-3):
+a pair with `|S^χ_ij|` under it makes no centroid call. Its same-state
+element takes `½ (E_I(R_i) + E_I(R_j))` for `E_I(R_c)` (leaving the
+energy out would shift the element by `E S^χ`, with `E` the total
+energy), its coupling element in mode `Vector` is zero, and its history is
+dropped, so that a pair coming back over it starts again from its bra.
+`Record::screened` counts the skipped pair-ends at steps' ends. The
+default is 0, none: the models' runs are unchanged, and aims-pyscf asks
+for it.
+
+**The cap** (`Spawning::cap`, `spawn::CAP` = 20, `Spawning::new`'s): a
+spawn that would join a basis of that many TBFs is refused before any
+evaluation, `Refusal::Capped(n)`, and listed in `Outcome::refusals`, at
+every point it refuses.
+
+`run::alone` is generic over the backend's `Carried`, so aims-pyscf builds
+its initial basis with it.
+
+`run::tests::the_cap_and_the_screen`, on the cone at an offset of one
+width (seed 4962, dt = 2 to t = 600, mode `Vector`, direction `d`): at
+`cap` 3 the basis holds 3 TBFs, 92 spawns are refused as `Capped(3)`, and
+the count is the record's exactly (`derived`, a capped spawn costing
+nothing); screened at 1e-3, the spawns are the unscreened run's (a TBF's
+motion does not depend on the amplitudes), 1215 pair-ends are screened,
+4433 evaluations are made against 5681, and the populations move by
+1.2e-7, under the screen's own 1e-3.
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path
@@ -236,8 +285,9 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 65 pass (64 in the library, the `cone` binary's
-one), none ignored, in about 55 s in debug on 2 cores. Three of the 64 are
+`cargo test --locked`: 66 pass (65 in the library, the `cone` binary's
+one), none ignored, in debug on 4 cores in 20 s (the library) and 10 s
+(the `cone` binary's). Three of the 64 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
 child's energy within 1e-12 of its parent's along each direction. One is
@@ -245,7 +295,9 @@ child's energy within 1e-12 of its parent's along each direction. One is
 #5188's: the checkpoint format's three (floats read back to the bit,
 signed zeros, subnormals and infinities among them; the fields round-trip;
 a field out of place is refused by name), the surrogate's persisted state,
-and `run::tests::a_resumed_run_is_the_uninterrupted_one`.
+and `run::tests::a_resumed_run_is_the_uninterrupted_one`. One is #5190's,
+`run::tests::the_cap_and_the_screen`; `fields_round_trip` also round-trips
+`Refusal::Capped`.
 
 ## Initial conditions from normal modes (`hessian`, `initial`)
 

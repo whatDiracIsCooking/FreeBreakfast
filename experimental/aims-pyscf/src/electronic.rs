@@ -7,6 +7,9 @@
 //! is [`Converged`], the point's geometry, orbitals and CI vectors as owned
 //! arrays, which is also the next call's start. States come back with the
 //! signs PySCF gives them: `fb_aims`' `Tbf` aligns them by the overlap.
+//! A warm start that stalls at the macro-iteration cap is retried once
+//! cold, from the RHF, the overlap still taken against the carried point
+//! ([`SaCasscf::retries`], README, "Spawning on ethylene").
 
 use fb_aims::electronic::{self, Electronic, Persist, Point, Want};
 
@@ -19,6 +22,7 @@ pub struct SaCasscf {
     problem: Problem,
     settings: Settings,
     iterations: Option<usize>,
+    retries: usize,
 }
 
 impl SaCasscf {
@@ -31,7 +35,15 @@ impl SaCasscf {
             problem,
             settings,
             iterations: None,
+            retries: 0,
         }
+    }
+
+    /// The warm starts that stalled at the macro-iteration cap and were
+    /// retried cold, so far (a retry that fails too is the call's
+    /// `NotConverged`).
+    pub fn retries(&self) -> usize {
+        self.retries
     }
 
     /// The interpreter it calls, and so its [`Pyscf::calls`].
@@ -63,7 +75,9 @@ impl From<Error> for electronic::Error {
 
 /// With `carried`, the CASSCF starts from its orbitals and CI vectors
 /// ([`Pyscf::evaluate`]'s `start`), whether or not the overlap is wanted;
-/// without it, from the RHF.
+/// without it, from the RHF. A warm start that stops at the cap
+/// (`NotConverged`) is made again from the RHF, counted in
+/// [`SaCasscf::retries`].
 impl Electronic for SaCasscf {
     type Carried = Converged;
 
@@ -102,9 +116,18 @@ impl Electronic for SaCasscf {
             couplings: want.couplings.clone(),
             overlap: carried.filter(|_| want.overlap),
         };
-        let made = self
+        let (problem, settings) = (&self.problem, &self.settings);
+        let made = match self
             .pyscf
-            .evaluate(&self.problem, &self.settings, geometry, &call, carried)?;
+            .evaluate(problem, settings, geometry, &call, carried)
+        {
+            Err(Error::NotConverged { .. }) if carried.is_some() => {
+                self.retries += 1;
+                self.pyscf
+                    .evaluate(problem, settings, geometry, &call, None)?
+            }
+            made => made?,
+        };
         self.iterations = Some(made.iterations);
         let mut gradients = vec![None; states];
         for (state, gradient) in made.gradients {
@@ -127,9 +150,22 @@ impl Electronic for SaCasscf {
 /// [`Converged`] as little-endian words: the geometry's length and values,
 /// the MO matrix's rows, columns and values, the CI vectors' count, and
 /// each one's rows, columns and values; every float as its bits. The
-/// backend has no state of its own ([`Pyscf::calls`] is a diagnostic no
-/// call reads).
+/// backend's own state is [`SaCasscf::retries`], one word, so that a
+/// resumed run's count continues ([`Pyscf::calls`] is a diagnostic no call
+/// reads).
 impl Persist for SaCasscf {
+    fn state_out(&self) -> Vec<u8> {
+        (self.retries as u64).to_le_bytes().to_vec()
+    }
+
+    fn state_in(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let word: [u8; 8] = bytes
+            .try_into()
+            .map_err(|_| format!("{} bytes of state, not 8", bytes.len()))?;
+        self.retries = u64::from_le_bytes(word) as usize;
+        Ok(())
+    }
+
     fn carried_out(&self, carried: &Converged) -> Vec<u8> {
         fn matrix(words: &mut Vec<u64>, m: &Matrix) {
             words.extend([m.rows as u64, m.cols as u64]);

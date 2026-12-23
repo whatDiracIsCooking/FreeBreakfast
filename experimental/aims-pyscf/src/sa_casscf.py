@@ -80,30 +80,46 @@ def _polish(mc, tol, max_cycle):
     newton_casscf.gen_g_hop by GMRES, preconditioned by its diagonal, and
     takes the CI vectors from the step itself (then _ritz), not from a
     Davidson. Two steps took the residual from 8.2e-7 through 2e-10 to
-    4e-13. Returns
-    whether tol was reached.
+    4e-13.
+
+    Beside the twisted-pyramidalised intersection (#5190) the Hessian's
+    least nonzero eigenvalue falls to about 2e-3 (two more are the state
+    rotations the average leaves free, zero to 1e-14), and the
+    preconditioned GMRES stalls: a step took |g| from 3e-9 to 7.7e-9. So
+    once a step fails to divide |g| by 10, the rest are exact: the Hessian
+    built from n products with hop (about 1 s at n = 265) and solved by
+    least squares, its zero modes cut at 1e-10 of the largest. One such
+    step took 3.8e-7 to 1.3e-12 there. Returns whether tol was reached.
     """
     mo, ci = mc.mo_coeff, list(mc.ci)
     shape = np.asarray(ci[0]).shape
+    exact, last = False, None
     for _ in range(max_cycle + 1):
         g, _, hop, hdiag = newton_casscf.gen_g_hop(mc, mo, ci, mc.ao2mo(mo))
-        if np.linalg.norm(g) <= tol:
+        norm = np.linalg.norm(g)
+        if norm <= tol:
             ci, e = _ritz(mc, mo, ci, shape)
             mc.mo_coeff, mc.ci = mo, ci
             mc.fcisolver.e_states = list(e)
             mc.e_tot = float(np.mean(e))
             return True
-        d = np.where(np.abs(hdiag) < 1e-8, 1e-8, hdiag)
+        exact = exact or (last is not None and norm > 0.1 * last)
+        last = norm
         n = g.size
-        x, _ = gmres(
-            LinearOperator((n, n), matvec=hop),
-            -g,
-            rtol=1e-6,
-            atol=0.01 * tol,
-            restart=min(n, 100),
-            maxiter=2,
-            M=LinearOperator((n, n), matvec=lambda v, d=d: v / d),
-        )
+        if exact:
+            h = np.array([hop(e) for e in np.eye(n)]).T
+            x = np.linalg.lstsq(0.5 * (h + h.T), -g, rcond=1e-10)[0]
+        else:
+            d = np.where(np.abs(hdiag) < 1e-8, 1e-8, hdiag)
+            x, _ = gmres(
+                LinearOperator((n, n), matvec=hop),
+                -g,
+                rtol=1e-6,
+                atol=0.01 * tol,
+                restart=min(n, 100),
+                maxiter=2,
+                M=LinearOperator((n, n), matvec=lambda v, d=d: v / d),
+            )
         u, ci = newton_casscf.extract_rotation(mc, x, 1, ci)
         mo = mc.rotate_mo(mo, u)
         ci, _ = _ritz(mc, mo, ci, shape)

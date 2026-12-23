@@ -71,6 +71,32 @@ pub fn twisted(degrees: f64, seed: u64, largest: f64) -> Vec<f64> {
     displace(x, seed, largest)
 }
 
+/// `geometry` bent toward the twisted-pyramidalised S0/S1 intersection:
+/// the first carbon's two hydrogens turned by `twist` degrees about the
+/// C=C axis (as [`twisted`]), and the second carbon's two hydrogens turned
+/// by `pyramidalisation` degrees about the y axis through that carbon,
+/// toward +x, so that the second CH2 folds out of its plane. At `twist` 90
+/// the molecule keeps one mirror plane (xz), across which the two states'
+/// coupling is odd: SA-2-CASSCF(2,2)/6-31G* crosses there near a
+/// pyramidalisation of 114° (README, "Spawning on ethylene").
+pub fn pyramidalised(twist: f64, pyramidalisation: f64) -> Vec<f64> {
+    let (sin, cos) = twist.to_radians().sin_cos();
+    let mut x = geometry();
+    for atom in x.chunks_exact_mut(3).skip(2).take(2) {
+        let (a, b) = (atom[0], atom[1]);
+        atom[0] = cos * a - sin * b;
+        atom[1] = sin * a + cos * b;
+    }
+    let (sin, cos) = pyramidalisation.to_radians().sin_cos();
+    let carbon = [x[3], x[4], x[5]];
+    for atom in x.chunks_exact_mut(3).skip(4) {
+        let (rx, rz) = (atom[0] - carbon[0], atom[2] - carbon[2]);
+        atom[0] = carbon[0] + cos * rx - sin * rz;
+        atom[2] = carbon[2] + sin * rx + cos * rz;
+    }
+    x
+}
+
 /// A unit vector of `3 · natom` uniform draws, from `seed`: a direction.
 pub fn direction(seed: u64) -> Vec<f64> {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
