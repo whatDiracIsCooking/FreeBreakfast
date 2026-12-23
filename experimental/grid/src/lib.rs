@@ -62,3 +62,7 @@ pub mod ks_density;
 /// The exchange-correlation energy and Kohn-Sham matrix of an LDA at a
 /// fixed density matrix.
 pub mod ks;
+
+/// The nuclear gradient of an LDA's exchange-correlation energy at a fixed
+/// density matrix, every grid-response term included.
+pub mod ks_gradient;
