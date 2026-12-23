@@ -71,7 +71,7 @@ impl Pcm {
             molecule: molecule.clone(),
             method,
             epsilon,
-            options: *options,
+            options: options.clone(),
             solver: Solver::new(&Matrices::new(&surface), method, epsilon),
             basis: basis.clone(),
             aux,

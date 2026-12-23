@@ -20,7 +20,7 @@ CMake target. It is developed in the `gpu-combined` cloud environment
 Every prototype met its bar, on three molecules, three methods and two
 solvents. The surface charges are an all-s auxiliary set, so the port needs
 no new integral kernel, only new calls over the tree's three-centre ones.
-What is new at molecule scale is size: the surface is three times
+What is new at molecule scale is size: the surface is two and a half times
 the fitting set, so its three-centre integrals are walked and not held.
 Every number here is quoted from the module's section below; none is new.
 Times are `cargo test` in debug on a 4-core cloud container, no GPU.
@@ -94,19 +94,19 @@ the nuclei's potential and its derivative, and the assembly of `G`. On the
 GPUs: everything with a density in it, and the factored solves.
 
 **What the surface costs as an auxiliary set** (`surface`, "At molecule
-scale"). About 145 points an atom survive at 302 a sphere, 2.9 to 3.0 times
+scale"). About 120 points an atom survive at 302 a sphere, 2.4 to 2.6 times
 the cc-pVDZ-JKFIT set:
 
-- Its `(μν|P)` over packed pairs would be 23 GB at gly10 and 173 GB at
-  gly20, against a B a third of that, so it is generated and contracted at
+- Its `(μν|P)` over packed pairs would be 19 GB at gly10 and 144 GB at
+  gly20, against a B two fifths of that, so it is generated and contracted at
   each iteration. All of it is in the cheapest classes, l_P = 0 with one
   primitive.
-- K is 0.85 GiB at gly10, 3.2 GiB at gly20 and 7.1 GiB at gly30, on one
+- K is 0.59 GiB at gly10, 2.2 GiB at gly20 and 4.9 GiB at gly30, on one
   GPU, and its factorization `n³/3` (Cholesky) or `2n³/3` (LU) once a
   geometry. Past gly30 that is the limit: K with its diagonal scaled to one
   has κ under 80 on these molecules (`matrices`), so an iterative solve is
   the way on.
-- 110 points a sphere is 2.4 times fewer. What it costs in energy was not
+- 110 points a sphere is 2.3 times fewer. What it costs in energy was not
   measured.
 
 **The `[solvent]` table** would hold:
@@ -128,6 +128,34 @@ the cc-pVDZ-JKFIT set:
   NEVPT2's follow #5855 unfiled.
 - Open shells: the terms read the total density alone, so nothing but the
   SCF's side changes, but no case here is one.
+
+### The second round (#5896)
+
+Milestone 117 checks what the plan above still derives or estimates, in
+four tracks, each a set of modules below and of prototypes in
+[`casscf/`](casscf/README.md). Its verdict is #5925's; until then every
+piece not yet built says so in its row.
+
+- **The state-averaged field** (`casscf/`, `state_averaged_gradient`): the
+  CASSCF converged in the averaged field, each root's gradient and the
+  coupling between two, so each Lagrangian term `nonequilibrium` derives is
+  held to a finite difference. In Python over PySCF, but for the explicit
+  derivative, which is in both. Ports #5854 and #5855 read it.
+- **Scale** (`matrix_free`, `iterative`, `walk`, `point_counts`,
+  `threshold`, `scale`): the charges without a stored or factored K, the
+  three-centre integrals walked and not held, what fewer points and a
+  dropped point cost, and one solvated SCF at gly5 with all of it.
+- **The Hessian** (`surface_derivative`, `surface_hessian`,
+  `double_layer_hessian`, `esp_derivative`, `esp_hessian`, `hessian`,
+  `fock_derivative`): the second derivative of `G` at a fixed density, and
+  the Fock term's derivative, a nuclear response's right-hand side.
+- **Breadth** (`uhf`, `uhf_gradient`, `smd`, `cds`, `cds_gradient`,
+  `frame`): the open shell, SMD whole, and how much the energy depends on
+  the molecule's orientation to the Lebedev grid.
+
+The Hessian, SMD's non-electrostatics, the rotation of the directions, the
+averaged field's gradient terms and the open shell are on the list just
+above as the first round left it; this round takes them up.
 
 ## The scheme
 
@@ -252,9 +280,12 @@ optimized (`Cargo.toml`'s profiles, host_scf's), its contracts on.
 
 ## The modules
 
-`src/lib.rs`, `Cargo.toml` and `Cargo.lock` are fixed for the milestone by
-its first issue (#5665). Each module below fills its own
-`src/<module>.rs`, its test, its generator and its section here.
+`src/lib.rs`, `Cargo.toml` and `Cargo.lock` are fixed for each round by its
+first issue (#5665, #5896). Each module below fills its own
+`src/<module>.rs`, its test, its generator and its section here. A
+second-round module still to come is one line of source, and the line under
+its row and its section both say `not built`; each edits its own two lines
+and nothing beside them.
 
 | Module | What | Issue |
 |--------|------|-------|
@@ -269,6 +300,46 @@ its first issue (#5665). Each module below fills its own
 | `gradient` | The solvent term of the nuclear gradient | #5673 |
 | `response` | `δD -> δF`, and the polarizability in solvent | #5674 |
 | `nonequilibrium` | Vertical processes and the state-averaged field | #5675 |
+| `state_averaged_gradient` | The state-averaged field's explicit nuclear derivative, as a function of two densities | #5899 |
+| | not built: #5899 | |
+| `matrix_free` | S, D, K and R applied to a vector with nothing stored | #5905 |
+| | not built: #5905 | |
+| `iterative` | The charges by conjugate gradients and GMRES over `matrix_free` | #5906 |
+| | not built: #5906 | |
+| `walk` | The potential and the Fock term of a block of densities in one pass, no tensor held | #5908 |
+| | not built: #5908 | |
+| `point_counts` | The solvated SCF at 110, 194, 302 and 590 points a sphere: `tests/point_counts.rs`, no module | #5907 |
+| | not built: #5907 | |
+| `threshold` | What a dropped surface point costs on gly5: `tests/threshold.rs`, no module | #5909 |
+| | not built: #5909 | |
+| `scale` | gly5's solvated SCF, walked and iterative, timed by part: `examples/gly5.rs` and `tests/scale.rs`, no module | #5910 |
+| | not built: #5910 | |
+| `surface_derivative` | The derivative of S, D, A, K and R applied to a vector, for every coordinate | #5911 |
+| | not built: #5911 | |
+| `surface_hessian` | The second derivatives of S and of the areas, contracted | #5912 |
+| | not built: #5912 | |
+| `double_layer_hessian` | The second derivative of D, contracted | #5913 |
+| | not built: #5913 | |
+| `esp_derivative` | The derivative of the potential at every point, and of the Fock term as matrices | #5914 |
+| | not built: #5914 | |
+| `esp_hessian` | The second derivative of the potential, contracted | #5915 |
+| | not built: #5915 | |
+| `hessian` | The second derivative of `G` at a fixed density | #5916 |
+| | not built: #5916 | |
+| `fock_derivative` | The nuclear derivative of the solvent's Fock term at a fixed density | #5918 |
+| | not built: #5918 | |
+| `uhf` | The solvated unrestricted Hartree-Fock | #5919 |
+| | not built: #5919 | |
+| `uhf_gradient` | The total gradient of the solvated UHF | #5920 |
+| | not built: #5920 | |
+| `smd` | SMD's radii and solvent table, and its electrostatics as IEF-PCM on them | #5921 |
+| | not built: #5921 | |
+| `cds` | SMD's cavity-dispersion-solvent-structure term, and the SMD total energy | #5922 |
+| | not built: #5922 | |
+| `cds_gradient` | The nuclear gradient of `cds` | #5923 |
+| | not built: #5923 | |
+| `frame` | The Lebedev directions under a rotation, and the energy's spread over orientations | #5924 |
+| | not built: #5924 | |
 
 ### The molecules, the solvents and the harness
 
@@ -277,7 +348,8 @@ cc-pVDZ-JKFIT), read from its `molecules.json`. The solvents are water,
 ε = 78.3553, and toluene, ε = 2.3741, in `reference/data/solvents.json`.
 `reference/common.py` loads host_scf's by path for its `Mole` builder and
 the AO map, and adds PySCF's `PCM` built with every default.
-`reference/harness.py` (0.5 s) records each default surface:
+`reference/harness.py` (0.5 s) records the kept counts of gly5 and gly10
+(`surface`, "At molecule scale") and each default surface:
 
 | Molecule | Points of 302 a sphere | Under the switching function | Area, bohr² |
 |----------|------------------------|------------------------------|-------------|
@@ -293,6 +365,11 @@ owning atom, as plain arrays. `Options` is the points per sphere (302) and
 the radii's scale (1.2). An element without a radius, or a point count
 PySCF has no ξ for, is an error.
 
+`Options` also carries `radii`, one per atom in bohr in place of the scaled
+table (`tests/harness.rs`: the table's own radii give the same surface to
+1e-15, exactly on every molecule), and `frame`, which nothing reads until
+#5924.
+
 `tests/surface.rs`, against `reference/surface.py` (0.6 s; the test is
 under 0.1 s), at 302 points a sphere and at 50 (the size `matrices`' whole goldens are at):
 
@@ -307,21 +384,22 @@ The smallest `F` kept is 3.2e-8 (water), 4.0e-7 (formaldehyde) and 1.2e-5
 2e-15) is far below any of them.
 
 **At molecule scale** (`gen_surface` on `tests/data/gly*.xyz`; the sets
-cc-pVDZ and cc-pVDZ-JKFIT, spherical), the points kept, by hand and in no
-test:
+cc-pVDZ and cc-pVDZ-JKFIT, spherical), the points kept. gly5's and gly10's
+are `reference/harness.py`'s, which `tests/harness.rs` holds the crate's
+to; the larger two are the same function by hand:
 
 | Molecule | Atoms | AOs | JKFIT | 110 a sphere | 194 | 302 | an `n × n` matrix at 302 |
 |----------|-------|-----|-------|------|------|------|------|
-| gly5 | 38 | 379 | 1861 | 2353 | 3852 | 5652 | 0.24 GiB |
-| gly10 | 73 | 734 | 3606 | 4459 | 7297 | 10683 | 0.85 GiB |
-| gly20 | 143 | 1444 | 7096 | 8680 | 14188 | 20747 | 3.21 GiB |
-| gly30 | 213 | 2154 | 10586 | 12907 | 21079 | 30805 | 7.07 GiB |
+| gly5 | 38 | 379 | 1861 | 2067 | 3315 | 4747 | 0.17 GiB |
+| gly10 | 73 | 734 | 3606 | 3887 | 6243 | 8903 | 0.59 GiB |
+| gly20 | 143 | 1444 | 7096 | 7525 | 12069 | 17209 | 2.21 GiB |
+| gly30 | 213 | 2154 | 10586 | 11160 | 17891 | 25515 | 4.85 GiB |
 
-Just under half of each sphere's points survive, about 145 an atom at 302,
-2.9 to 3.0 times the JKFIT set. Whole, `(μν|P)` over the packed pairs is
-`n nao (nao + 1)/2` doubles, 23 GB at gly10 and 173 GB at gly20. The smallest `F` is
-6.9e-13 (1.1e-14 in gly30), so at this size points do sit within a factor
-10 of the threshold.
+Two fifths of each sphere's points survive, about 120 an atom at 302, 2.4
+to 2.6 times the JKFIT set. Whole, `(μν|P)` over the packed pairs is
+`n nao (nao + 1)/2` doubles, 19 GB at gly10 and 144 GB at gly20. The
+smallest `F` is 7.8e-9 in gly5, 2.6e-11 in gly10 and 2.5e-14 in gly20 and
+gly30, whose smallest `w F`, 1.1e-15, is a factor 11 over the threshold.
 
 ### `matrices`
 
@@ -706,3 +784,83 @@ What the state-averaged field adds to those Lagrangians, with
   unrelaxed correlation density `D⁽²⁾` joins the source: `K(Δ_I + D⁽²⁾)`,
   and `D⁽²⁾` joins `D_I` in `q̄·∂v`, `q[·]·∂v̄` and `v̄ᵀ ∂Q₀`. QD-NEVPT2 is
   the same at its mixed densities.
+
+### `state_averaged_gradient`
+
+Not built: #5899.
+
+### `matrix_free`
+
+Not built: #5905.
+
+### `iterative`
+
+Not built: #5906.
+
+### `walk`
+
+Not built: #5908.
+
+### `point_counts`
+
+Not built: #5907.
+
+### `threshold`
+
+Not built: #5909.
+
+### `scale`
+
+Not built: #5910.
+
+### `surface_derivative`
+
+Not built: #5911.
+
+### `surface_hessian`
+
+Not built: #5912.
+
+### `double_layer_hessian`
+
+Not built: #5913.
+
+### `esp_derivative`
+
+Not built: #5914.
+
+### `esp_hessian`
+
+Not built: #5915.
+
+### `hessian`
+
+Not built: #5916.
+
+### `fock_derivative`
+
+Not built: #5918.
+
+### `uhf`
+
+Not built: #5919.
+
+### `uhf_gradient`
+
+Not built: #5920.
+
+### `smd`
+
+Not built: #5921.
+
+### `cds`
+
+Not built: #5922.
+
+### `cds_gradient`
+
+Not built: #5923.
+
+### `frame`
+
+Not built: #5924.

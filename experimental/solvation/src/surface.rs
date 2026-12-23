@@ -6,8 +6,9 @@ use std::f64::consts::{FRAC_2_PI, PI};
 
 use contracts::debug_requires;
 use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::Element;
 use fb_core::error_handling::{Error, Result};
-use fb_core::lt;
+use fb_core::{eq, lt};
 use fb_grid::lebedev;
 
 /// PySCF's Bohr radius in angstrom (`pyscf/data/nist.py`), which its radii
@@ -70,12 +71,20 @@ const KEEP: f64 = 1e-16;
 const ARGUMENT_FLOOR: f64 = 1e-8;
 
 /// How a cavity is discretized; [`Default`] is PySCF's.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     /// The Lebedev points of each sphere.
     pub points_per_sphere: usize,
-    /// The scale of the van der Waals radii.
+    /// The scale of the van der Waals radii; not read where `radii` is given.
     pub scale: f64,
+    /// Each atom's sphere radius in bohr, in place of `scale` times the
+    /// van der Waals table.
+    pub radii: Option<Vec<f64>>,
+    /// The rotation, row by row, that turns every sphere's Lebedev
+    /// directions; the identity is the laboratory frame, PySCF's. **Not
+    /// applied yet** (#5924): every surface is built in the laboratory
+    /// frame.
+    pub frame: [[f64; 3]; 3],
 }
 
 impl Default for Options {
@@ -83,6 +92,8 @@ impl Default for Options {
         Options {
             points_per_sphere: 302,
             scale: 1.2,
+            radii: None,
+            frame: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         }
     }
 }
@@ -112,9 +123,17 @@ impl Surface {
     ///
     /// # Errors
     ///
-    /// An element without a radius, or a point count without a Lebedev rule
-    /// or a width parameter.
-    #[debug_requires(lt!(0.0, options.scale), "the radii are positive")]
+    /// An element the table has no radius for, where `options` gives no
+    /// radii, or a point count without a Lebedev rule or a width parameter.
+    #[debug_requires(lt!(0.0, options.scale), "the table's radii are positive")]
+    #[debug_requires(
+        eq!(options.radii.as_ref().map_or(molecule.atoms().len(), Vec::len), molecule.atoms().len()),
+        "one radius per atom"
+    )]
+    #[debug_requires(
+        options.radii.iter().flatten().all(|radius| *radius > 0.0),
+        "the given radii are positive"
+    )]
     pub fn new(molecule: &Molecule, options: &Options) -> Result<Surface> {
         let n = options.points_per_sphere;
         let rule = lebedev::rule(n)?;
@@ -196,6 +215,15 @@ impl Sphere {
     }
 }
 
+/// The van der Waals radius of `element`, bohr, or an error where the table
+/// has none.
+fn van_der_waals(element: Element) -> Result<f64> {
+    let vdw = VDW.get(usize::from(element.z())).copied();
+    vdw.filter(|r| *r > 0.0)
+        .map(|r| r / PYSCF_BOHR)
+        .ok_or_else(|| Error::config(format!("no cavity radius for {}", element.symbol())))
+}
+
 /// Each atom's sphere, in atom order.
 fn spheres(molecule: &Molecule, options: &Options) -> Result<Vec<Sphere>> {
     #[expect(clippy::cast_precision_loss, reason = "a rule has at most 5810 points")]
@@ -203,12 +231,12 @@ fn spheres(molecule: &Molecule, options: &Options) -> Result<Vec<Sphere>> {
     molecule
         .atoms()
         .iter()
-        .map(|atom| {
-            let vdw = VDW.get(usize::from(atom.element.z())).copied();
-            let vdw = vdw.filter(|r| *r > 0.0).ok_or_else(|| {
-                Error::config(format!("no cavity radius for {}", atom.element.symbol()))
-            })?;
-            let radius = options.scale * (vdw / PYSCF_BOHR);
+        .enumerate()
+        .map(|(index, atom)| {
+            let radius = match &options.radii {
+                Some(radii) => radii[index],
+                None => options.scale * van_der_waals(atom.element)?,
+            };
             let width = radius * (14.0 / points).sqrt();
             let ratio = radius / width;
             let alpha = 0.5 + ratio - (ratio * ratio - 1.0 / 28.0).sqrt();

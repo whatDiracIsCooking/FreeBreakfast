@@ -7,8 +7,9 @@
 //! `README.md` beside the manifest is the map, and its "The scheme" the one
 //! statement of every formula.
 //!
-//! This file and the manifest are fixed by the crate's first issue (#5665):
-//! a later module fills its own file and never edits this list.
+//! This file and the manifest are fixed by each round's first issue (#5665,
+//! #5896): a later module fills its own file and never edits this list. A
+//! module that is one line is not built yet; the line names its issue.
 
 #![forbid(unsafe_code)]
 
@@ -33,3 +34,37 @@ pub mod gradient;
 pub mod response;
 
 pub mod nonequilibrium;
+
+pub mod state_averaged_gradient;
+
+pub mod matrix_free;
+
+pub mod iterative;
+
+pub mod walk;
+
+pub mod surface_derivative;
+
+pub mod surface_hessian;
+
+pub mod double_layer_hessian;
+
+pub mod esp_derivative;
+
+pub mod esp_hessian;
+
+pub mod hessian;
+
+pub mod fock_derivative;
+
+pub mod uhf;
+
+pub mod uhf_gradient;
+
+pub mod smd;
+
+pub mod cds;
+
+pub mod cds_gradient;
+
+pub mod frame;
