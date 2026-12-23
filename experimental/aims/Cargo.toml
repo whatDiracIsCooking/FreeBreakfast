@@ -1,0 +1,18 @@
+[package]
+name = "fb-aims"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Adiabatic multiple spawning, host-only: TBFs on adiabatic states, electronic structure behind one trait"
+
+[dependencies]
+# The frozen Gaussians' complex matrix elements, and the grid's wavefunction.
+num-complex = "0.4"
+# The surrogate's eigenvector signs, and the tests' seeded geometries.
+rand = "0.10"
+rand_chacha = "0.10"
+# The grid reference's split-operator propagation (src/grid.rs); rustfft
+# re-exports the same num-complex type.
+rustfft = "6"
+# The seeded set on the caller's thread pool (src/run.rs).
+rayon = "1"
