@@ -225,8 +225,8 @@
 //! [`uniform_class_hvp`] is the same product over the uniform space's one
 //! stacked pencil ([`super::pc_adjoint`], "The uniform solve backwards"),
 //! over [`uniform_hvp_scratch`]'s, at h diagonal along a diagonal ḣ, so V
-//! = 1 holds while e moves (a turning frame is #5137's), and without the
-//! kept span's rotation (#5136's). With U held, ket N's coupling solves
+//! = 1 holds while e moves, and without the kept span's rotation: a
+//! turning frame and that rotation are refused. With U held, ket N's coupling solves
 //! `A_N = K′ + (Δ − e_N) S′` (`K′ = Uᵀ A U`, A the stacked `K + S (h′ ⊗
 //! 1)`), so each ket's multipliers `w_N = c A_N⁻¹ y_N` (`A_N⁻¹ (2 y_N −
 //! y′_N)` of the pair forms) and `a_N = A_N⁻¹ Q_N`, `Q_N = Σ_P C̄′_PN
@@ -242,11 +242,11 @@
 //! metric step: `S (h′ ⊗ 1)` puts A at degree three along a line that
 //! moves h, which the central pair's would not differentiate exactly.
 //! At two roots or more a floor that drops a mode above the round-off cut
-//! is refused, where leaving the rotation out misses (#5136), and so is a
-//! direction that moves h2e where the cut drops modes: there K stops
-//! annihilating them and the product misses its second difference
+//! is refused, where leaving the rotation out misses, and so is a
+//! direction that moves h2e where the cut drops modes, where the product
+//! misses its second difference
 //! (measured on `h8_sto3g_sa3_polished`'s Srs and Sij, by a third to a
-//! half, where every other field matches to 1e-7), which #5147 takes.
+//! half, where every other field matches to 1e-7).
 
 use std::ops::{DerefMut, Range};
 
@@ -1452,10 +1452,10 @@ fn uniform_algebra_len(big: usize) -> usize {
 ///
 /// # Errors
 /// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`,
-/// before anything is enqueued, for [`Rotation::In`] (#5136), a
-/// non-diagonal h or ḣ (#5137), at two roots or more a base walk whose cut
-/// drops a mode above the energy's round-off cut (#5136) or a direction
-/// that moves h2e where the cut drops modes (#5147), a `base`
+/// before anything is enqueued, for [`Rotation::In`], a
+/// non-diagonal h or ḣ, at two roots or more a base walk whose cut
+/// drops a mode above the energy's round-off cut or a direction
+/// that moves h2e where the cut drops modes, a `base`
 /// without its report or walked at another floor, or `scratch` or `host`
 /// under [`uniform_hvp_scratch`]'s; the fixed walks' errors.
 ///

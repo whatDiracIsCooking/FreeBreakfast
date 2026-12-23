@@ -12,9 +12,9 @@
 //!   vector each, and holds every pair's dm1, dm2 and dm3, which alone
 //!   build the stacked metric: the cut's null modes then stay null along
 //!   it, where `Rotation::Out` is the derivative (a metric direction lifts
-//!   them, and is #5136's). At a class whose metric drops modes (Srs, Sij,
-//!   Sir, Sr, Si here) it holds h2e too, which the product refuses there
-//!   (#5147); Sijr and Srsi, which drop none, take it.
+//!   them). At a class whose metric drops modes (Srs, Sij,
+//!   Sir, Sr, Si here) it holds h2e too, which the product refuses there;
+//!   Sijr and Srsi, which drop none, take it.
 //! - **(c) ⟨a, H a⟩ against the second difference of ⟨W̄, C⟩** along a
 //!   (`pc_effective_hamiltonian_uniform`'s class), the five-point
 //!   stencil at h, within 1e-6 of ⟨a, H a⟩'s largest term: the stencil's
@@ -22,14 +22,13 @@
 //!   both under it at `STEP`; the run prints the miss at 2h beside it, the
 //!   truncation's estimate, and asserts the kept counts constant over the
 //!   stencil.
-//! - **The refusals**, one call each: `Rotation::In` (#5136), a
-//!   non-diagonal h and a non-diagonal ḣ (#5137), and at three roots a
+//! - **The refusals**, one call each: `Rotation::In`, a
+//!   non-diagonal h and a non-diagonal ḣ, and at three roots a
 //!   base walked at a floor that drops a mode above the round-off cut
-//!   (#5136) and h2e moving where the cut drops modes (#5147).
+//!   and h2e moving where the cut drops modes.
 //! - **At one root** (pair (0, 0) alone, h = E₀) the uniform walk's energy
 //!   is `pc::class_energies`' class energy within 1e-12 relative; the n =
-//!   1 product against `class_energy_hvp_at` is printed, not gated
-//!   (#5128).
+//!   1 product against `class_energy_hvp_at` is printed, not gated.
 
 #![allow(
     clippy::disallowed_macros,
@@ -372,7 +371,7 @@ fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
         let k = Class::ALL.iter().position(|&x| x == class).unwrap();
         let (_, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &at, (&h, &w));
         // A class whose stacked metric drops modes takes h2e held (#5147).
-        let drops = held.lambda.len() < n * basis(&c, class);
+        let drops = !held.sigma.is_empty();
         let ((a, ah), (b, bh), (narrow, wide)) = &lines[usize::from(drops)];
         let kept = narrow[2][0].classes[k].dropped;
         for got in narrow.iter().chain(wide) {
