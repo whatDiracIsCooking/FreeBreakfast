@@ -453,16 +453,21 @@ impl<E: Electronic> Electronic for Counted<E> {
 /// One TBF at `gaussian` on `state` with `c = 1`, as a basis in
 /// `settings.mode` over `states` states: in mode `Vector` storing the pairs
 /// [`couplings`] gives; its pair elements by `settings.elements`.
+/// `masses[k]` is the mass of coordinate k.
+///
+/// # Panics
+///
+/// As [`Tbf::new`].
 pub fn alone<E: Electronic<Carried = Eigenvectors>>(
     electronic: &mut E,
     gaussian: Gaussian,
     state: usize,
-    mass: f64,
+    masses: &[f64],
     states: usize,
     settings: &Settings,
 ) -> Result<Basis<Eigenvectors>, Error> {
     let c = couplings(state, states, settings.mode);
-    let tbf = Tbf::new(electronic, gaussian, state, mass, c).map_err(Error::Start)?;
+    let tbf = Tbf::new(electronic, gaussian, state, masses, c).map_err(Error::Start)?;
     let one = vec![Complex64::new(1.0, 0.0)];
     Ok(Basis::new(vec![tbf], one, settings.mode).with_elements(settings.elements))
 }
@@ -497,6 +502,7 @@ pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
     const STATES: usize = 2;
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let starts: Vec<Gaussian> = (0..samples).map(|_| wigner(&mut rng, packet)).collect();
+    let masses = vec![model.mass(); model.dim()];
     let runs: Vec<Result<(Outcome<Eigenvectors>, Evaluations), Error>> = pool.install(|| {
         starts
             .into_par_iter()
@@ -504,7 +510,7 @@ pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
             .map(|(k, g)| {
                 let surrogate = Surrogate::new(model.clone(), Signs::Seeded(seed + 1 + k as u64));
                 let mut s = Counted::new(surrogate);
-                let basis = alone(&mut s, g, packet.state, model.mass(), STATES, settings)?;
+                let basis = alone(&mut s, g, packet.state, &masses, STATES, settings)?;
                 let outcome = run(&mut s, basis, STATES, settings)?;
                 Ok((outcome, s.count))
             })
@@ -636,7 +642,7 @@ mod tests {
                 0.0,
                 packet.alpha.clone(),
             );
-            let tbf = Tbf::new(&mut s, g, 1, Cut::WIDE.mass(), vec![]).unwrap();
+            let tbf = Tbf::new(&mut s, g, 1, &[Cut::WIDE.mass()], vec![]).unwrap();
             let basis = Basis::new(vec![tbf], vec![Complex64::new(1.0, 0.0)], settings.mode);
             let o = run(&mut s, basis, 2, &settings).unwrap();
             assert!(o.norm_drift <= o.norm_bound + 1e-12, "{o:?}");

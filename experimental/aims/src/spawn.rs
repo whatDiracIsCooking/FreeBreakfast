@@ -88,9 +88,11 @@ pub struct Back {
     pub steps: usize,
     /// The largest `|E_k − E_spawn|` along the way.
     pub energy_excursion: f64,
-    /// `2 Δt² max (|Pᵀ∇∇E P|/(12m²) + |∇E|²/(24m))` along the way, `Pᵀ∇∇E P`
-    /// by a central difference of the gradient along `P̂` (h = 1e-5 bohr): the
-    /// leading-order bound on the excursion (#4959).
+    /// `2 Δt² max (|vᵀ∇∇E v|/12 + ∇Eᵀ M⁻¹ ∇E/24)` along the way, with
+    /// `M = diag(m_k)` and `v = M⁻¹P` (at one mass, `|Pᵀ∇∇E P|/(12m²) +
+    /// |∇E|²/(24m)`), `vᵀ∇∇E v` by a central difference of the gradient
+    /// along `v̂` (h = 1e-5 bohr): the leading-order bound on the excursion
+    /// (#4959).
     pub verlet_bar: f64,
 }
 
@@ -106,7 +108,7 @@ pub enum Refusal {
 
 /// `Λ_IJ` of `tbf` (on I) towards `state` J at its current point
 /// (`note.md` §9): `|τ̄_IJ|` over the step that ended there in mode
-/// [`Coupling::Overlap`] and `|d_IJ · P/m|` in mode [`Coupling::Vector`].
+/// [`Coupling::Overlap`] and `|Σ_k d_IJ,k P_k/m_k|` in mode [`Coupling::Vector`].
 /// `None` where the point does not carry it: in mode `Overlap` a point with
 /// no step behind it, in mode `Vector` a TBF that does not store `d_IJ`.
 pub fn strength<C>(tbf: &Tbf<C>, state: usize, mode: Coupling, dt: f64) -> Option<f64> {
@@ -118,11 +120,11 @@ pub fn strength<C>(tbf: &Tbf<C>, state: usize, mode: Coupling, dt: f64) -> Optio
         }
         Coupling::Vector => {
             let d = tbf.point().coupling(i, state)?;
-            let m = tbf.mass();
             let dv: f64 = d
                 .iter()
                 .zip(&tbf.gaussian().momentum)
-                .map(|(x, p)| x * p / m)
+                .zip(tbf.masses())
+                .map(|((x, p), m)| x * p / m)
                 .sum();
             Some(dv.abs())
         }
@@ -135,19 +137,41 @@ pub fn is_maximum(history: [f64; 3], threshold: f64) -> bool {
     before < at && at >= after && at > threshold
 }
 
-/// `P' = P + β u` with `P'·P'/2m = P·P/2m + excess`, `u` a unit vector, by the
-/// root of smaller `|β|`: `β = −P·u + sign(P·u) √((P·u)² + 2m excess)`,
-/// `sign(0) = +1` (`note.md` §9). `None` when the discriminant is negative,
-/// a frustrated spawn.
-pub fn adjust(momentum: &[f64], u: &[f64], mass: f64, excess: f64) -> Option<Vec<f64>> {
-    let pu: f64 = momentum.iter().zip(u).map(|(p, x)| p * x).sum();
-    let discriminant = pu * pu + 2.0 * mass * excess;
+/// `P' = P + β u` with `Σ_k P'_k²/2m_k = Σ_k P_k²/2m_k + excess`, `u` a
+/// unit vector and `masses[k]` the mass `m_k` of coordinate k, by the root of
+/// smaller `|β|` of `½ a β² + b β − m₀ excess = 0`, in the mass ratios
+/// `r_k = m₀/m_k` to `m₀ = m_0`, the first coordinate's: `a = Σ_k r_k u_k²`,
+/// `b = Σ_k r_k P_k u_k`, `β = (−b + sign(b) √(b² + 2a m₀ excess)) / a`,
+/// `sign(0) = +1` (`note.md` §9, there at one mass). At one mass every
+/// `r_k` is exactly 1, and in one coordinate this is the note's
+/// `β = −P·u + sign(P·u) √((P·u)² + 2m excess)` operation for operation.
+/// `None` when the discriminant is negative, a frustrated spawn.
+///
+/// # Panics
+///
+/// If `u` or `masses` does not have one entry per coordinate of `momentum`.
+pub fn adjust(momentum: &[f64], u: &[f64], masses: &[f64], excess: f64) -> Option<Vec<f64>> {
+    assert_eq!(u.len(), momentum.len(), "u and momentum lengths");
+    assert_eq!(masses.len(), momentum.len(), "one mass per coordinate");
+    let (m0, r) = ratios(masses);
+    let (mut a, mut b) = (0.0, 0.0);
+    for ((p, x), r) in momentum.iter().zip(u).zip(&r) {
+        a += x * x * r;
+        b += p * x * r;
+    }
+    let discriminant = b * b + 2.0 * a * m0 * excess;
     if discriminant < 0.0 {
         return None;
     }
-    let sign = if pu < 0.0 { -1.0 } else { 1.0 };
-    let beta = -pu + sign * discriminant.sqrt();
+    let sign = if b < 0.0 { -1.0 } else { 1.0 };
+    let beta = (-b + sign * discriminant.sqrt()) / a;
     Some(momentum.iter().zip(u).map(|(p, x)| p + beta * x).collect())
+}
+
+/// The first mass `m₀` and the ratios `m₀/m_k`, exactly 1 at one mass.
+fn ratios(masses: &[f64]) -> (f64, Vec<f64>) {
+    let m0 = masses[0];
+    (m0, masses.iter().map(|m| m0 / m).collect())
 }
 
 /// The unit vector along `v`, `None` at zero length.
@@ -182,13 +206,13 @@ pub fn child<C, E: Electronic<Carried = C>>(
 ) -> Result<Result<Tbf<C>, Refusal>, trajectory::Error> {
     let i = parent.state();
     let g = parent.gaussian();
-    let mass = parent.mass();
+    let masses = parent.masses();
     let place = |electronic: &mut E, couplings: Vec<(usize, usize)>| {
         Tbf::continuing(
             electronic,
             g.clone(),
             state,
-            mass,
+            masses,
             couplings,
             parent.carried(),
             parent.signs(),
@@ -227,7 +251,7 @@ pub fn child<C, E: Electronic<Carried = C>>(
             (u, excess, Some(start))
         }
     };
-    let Some(momentum) = u.and_then(|u| adjust(&g.momentum, &u, mass, excess)) else {
+    let Some(momentum) = u.and_then(|u| adjust(&g.momentum, &u, masses, excess)) else {
         return Ok(Err(Refusal::Frustrated));
     };
     let gaussian = Gaussian::new(g.centre.clone(), momentum.clone(), g.phase, g.width.clone());
@@ -245,19 +269,30 @@ pub fn child<C, E: Electronic<Carried = C>>(
     Ok(Ok(start.with_momentum(momentum)))
 }
 
-/// Velocity Verlet's `|H₂|` at `tbf`'s point (`note.md` §4).
+/// Velocity Verlet's `|H₂|` at `tbf`'s point (`note.md` §4), in [`adjust`]'s
+/// mass ratios: `|ṽᵀ∇∇E ṽ|/(12m₀²) + Σ_k r_k (∂_k E)²/(24m₀)`, `ṽ_k = r_k P_k`
+/// (so `ṽ = m₀ v`), which at one mass is `|Pᵀ∇∇E P|/(12m²) + |∇E|²/(24m)`
+/// operation for operation.
 fn shadow_term<C, E: Electronic<Carried = C>>(
     electronic: &mut E,
     tbf: &Tbf<C>,
 ) -> Result<f64, trajectory::Error> {
     const H: f64 = 1e-5;
-    let (r, p, m) = (&tbf.gaussian().centre, &tbf.gaussian().momentum, tbf.mass());
+    let r = &tbf.gaussian().centre;
+    let (m, ratio) = ratios(tbf.masses());
+    let v: Vec<f64> = tbf
+        .gaussian()
+        .momentum
+        .iter()
+        .zip(&ratio)
+        .map(|(p, q)| p * q)
+        .collect();
     let g = tbf
         .point()
         .gradient(tbf.state())
         .expect("a TBF stores its gradient");
-    let g2: f64 = g.iter().map(|x| x * x).sum();
-    let norm = p.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let g2: f64 = g.iter().zip(&ratio).map(|(x, q)| x * x * q).sum();
+    let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
     let mut curvature = 0.0;
     if norm > 0.0 {
         let want = Want {
@@ -267,12 +302,12 @@ fn shadow_term<C, E: Electronic<Carried = C>>(
         let mut along = |sign: f64| -> Result<f64, trajectory::Error> {
             let q: Vec<f64> = r
                 .iter()
-                .zip(p)
-                .map(|(r, p)| r + sign * H * p / norm)
+                .zip(&v)
+                .map(|(r, v)| r + sign * H * v / norm)
                 .collect();
             let (point, _) = electronic.evaluate(&q, &want, None)?;
             let gq = point.gradient(tbf.state()).expect("the wanted gradient");
-            Ok(gq.iter().zip(p).map(|(x, p)| x * p / norm).sum())
+            Ok(gq.iter().zip(&v).map(|(x, v)| x * v / norm).sum())
         };
         curvature = (along(1.0)? - along(-1.0)?) / (2.0 * H) * norm * norm;
     }
@@ -314,12 +349,12 @@ mod tests {
 
     /// At 200 seeded points of the cone, for each direction and both ways
     /// (down, where a child always exists, and up, where it may be
-    /// frustrated), a child's classical energy equals its parent's. `β` is
-    /// solved from the two energies at the point and the child's kinetic
-    /// energy is `|P + βu|²/2m`, so the error is rounding in `|P|² ≈ 400`,
-    /// a few ε·400/2m ≈ 1e-17; the issue's bar is 1e-10.
-    #[test]
-    fn child_energy_is_the_parents() {
+    /// frustrated), a child's classical energy equals its parent's within
+    /// `bar`, at the masses `masses`. `β` is solved from the two energies at
+    /// the point and the child's kinetic energy is `Σ_k (P + βu)_k²/2m_k`,
+    /// so the error is rounding in `P_k² ≤ 625`, a few ε·625/2m_k: about
+    /// 1e-16 at m_k = 500.
+    fn check_child_energy(masses: &[f64], bar: f64) {
         let cone = Cone::STANDARD;
         let mut s = Surrogate::new(cone, Signs::Seeded(51));
         let mut rng = ChaCha8Rng::seed_from_u64(52);
@@ -329,7 +364,7 @@ mod tests {
             let p = vec![rng.random_range(-25.0..25.0), rng.random_range(-25.0..25.0)];
             for from in [1, 0] {
                 let g = Gaussian::new(r.clone(), p.clone(), 0.3, vec![0.5, 0.5]);
-                let parent = Tbf::new(&mut s, g, from, cone.mass(), vec![]).unwrap();
+                let parent = Tbf::new(&mut s, g, from, masses, vec![]).unwrap();
                 for direction in [
                     Direction::Coupling,
                     Direction::GradientDifference,
@@ -339,7 +374,7 @@ mod tests {
                         Ok(c) => {
                             made += 1;
                             let err = c.energy() - parent.energy();
-                            assert!(err.abs() <= 1e-10, "{direction:?}: {err:e}");
+                            assert!(err.abs() <= bar, "{direction:?}: {err:e}");
                             assert_eq!(c.gaussian().centre, parent.gaussian().centre);
                             assert_eq!(c.gaussian().phase, parent.gaussian().phase);
                             assert_eq!(c.state(), 1 - from);
@@ -357,6 +392,19 @@ mod tests {
         assert!(frustrated > 0 && made > 600);
     }
 
+    /// At the cone's one mass, the issue's bar is 1e-10.
+    #[test]
+    fn child_energy_is_the_parents() {
+        let m = Cone::STANDARD.mass;
+        check_child_energy(&[m, m], 1e-10);
+    }
+
+    /// At a different mass on each coordinate, (2000, 500), within 1e-12.
+    #[test]
+    fn child_energy_is_the_parents_at_unequal_masses() {
+        check_child_energy(&[2000.0, 500.0], 1e-12);
+    }
+
     /// On a 1D point the three directions are ±x̂ and give the same child
     /// momentum (`note.md` §9), to rounding.
     #[test]
@@ -364,7 +412,7 @@ mod tests {
         let cut = crate::model::Cut::WIDE;
         let mut s = Surrogate::new(cut, Signs::Seeded(53));
         let g = Gaussian::new(vec![0.07], vec![21.0], 0.0, vec![0.5]);
-        let parent = Tbf::new(&mut s, g, 1, cut.mass(), vec![]).unwrap();
+        let parent = Tbf::new(&mut s, g, 1, &[cut.mass()], vec![]).unwrap();
         let p: Vec<f64> = [
             Direction::Coupling,
             Direction::GradientDifference,
@@ -388,7 +436,7 @@ mod tests {
         let cut = crate::model::Cut::WIDE;
         let mut s = Surrogate::new(cut, Signs::Seeded(54));
         let g = Gaussian::new(vec![0.0], vec![20.0], 0.0, vec![0.5]);
-        let parent = Tbf::new(&mut s, g, 1, cut.mass(), vec![]).unwrap();
+        let parent = Tbf::new(&mut s, g, 1, &[cut.mass()], vec![]).unwrap();
         let first = child(&mut s, &parent, 0, Direction::Momentum, vec![], &[])
             .unwrap()
             .unwrap();

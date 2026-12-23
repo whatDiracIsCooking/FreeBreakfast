@@ -64,6 +64,25 @@ the ensemble does not depend on the pool's thread count. The `cone`
 binary's hybrid rows and its tracked-`U` section went with the mode; its
 other rows are the toy's.
 
+## Masses: one per coordinate
+
+A real molecule's coordinates carry different masses, so every place the
+toy took one nuclear mass `m` takes one per coordinate, `masses: &[f64]` of
+length D (#5183): `Tbf::new` and `Tbf::continuing` (`Tbf::masses`),
+`Pair::kinetic` (`−Σ_k ∂_k²/2m_k`), the Verlet step and the TBF's velocity
+`P_k/m_k`, the `Vector` coupling's `−Σ_k d_k w_k/m_k` and strength
+`|Σ_k d_k P_k/m_k|`, `spawn::adjust` and the Verlet estimate
+`spawn::Back::verlet_bar`, and `run::alone`. There is no scalar form beside
+it: the models keep their one mass (`Diabatic::mass`), and `run::ensemble`
+and the binaries pass it as a constant vector. `run::wigner` takes none: a
+frozen Gaussian's Wigner distribution does not depend on the mass.
+
+`adjust` and the Verlet estimate are written in the ratios `m₀/m_k` to the
+first coordinate's mass, and the coupling's node sums are divided by each
+coordinate's mass after the sum, so that at one mass in one coordinate the
+arithmetic is the toy's operation for operation: the `cut` binary's 78
+printed lines are identical to its run before the change.
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path
@@ -94,5 +113,8 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 48 pass (47 in the library, the `cone` binary's
-one), none ignored, in about 35 s in debug on 4 cores.
+`cargo test --locked`: 51 pass (50 in the library, the `cone` binary's
+one), none ignored, in about 40 s in debug on 2 cores. Three of the 50 are
+#5183's, at unequal masses: `Pair::kinetic` against its second difference,
+a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
+child's energy within 1e-12 of its parent's along each direction.

@@ -293,7 +293,7 @@ fn centre(cut: &Cut, s: &Settings) -> Ensemble<Eigenvectors> {
     let p = packet();
     let mut e = Surrogate::new(*cut, Signs::Seeded(SEED));
     let g = Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone());
-    let basis = alone(&mut e, g, p.state, cut.mass(), 2, s).expect("the TBF");
+    let basis = alone(&mut e, g, p.state, &[cut.mass()], 2, s).expect("the TBF");
     let o = run(&mut e, basis, 2, s).expect("the run");
     let populations = o.populations(2);
     Ensemble {

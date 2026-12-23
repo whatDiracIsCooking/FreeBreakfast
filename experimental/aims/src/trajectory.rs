@@ -58,7 +58,7 @@ impl From<electronic::Error> for Error {
 pub struct Tbf<C> {
     gaussian: Gaussian,
     state: usize,
-    mass: f64,
+    masses: Vec<f64>,
     couplings: Vec<(usize, usize)>,
     carried: C,
     signs: Vec<f64>,
@@ -68,21 +68,27 @@ pub struct Tbf<C> {
 impl<C> Tbf<C> {
     /// A TBF at `gaussian`'s centre on `state`, its convention the backend's
     /// signs at this first point; it stores `d_IJ` for each pair of `couplings`
-    /// at every point.
+    /// at every point. `masses[k]` is the mass of coordinate k.
+    ///
+    /// # Panics
+    ///
+    /// If `masses` does not have one entry per coordinate, or a mass is not
+    /// positive and finite.
     pub fn new<E: Electronic<Carried = C>>(
         electronic: &mut E,
         gaussian: Gaussian,
         state: usize,
-        mass: f64,
+        masses: &[f64],
         couplings: Vec<(usize, usize)>,
     ) -> Result<Self, Error> {
+        check_masses(masses, &gaussian);
         let want = want(state, &couplings, false);
         let (point, carried) = electronic.evaluate(&gaussian.centre, &want, None)?;
         let signs = vec![1.0; point.energies.len()];
         Ok(Self {
             gaussian,
             state,
-            mass,
+            masses: masses.to_vec(),
             couplings,
             carried,
             signs,
@@ -94,22 +100,27 @@ impl<C> Tbf<C> {
     /// of another point: `carried` and `signs` as [`Tbf::carried`] and
     /// [`Tbf::signs`] gave them (a spawned child takes its parent's). The new
     /// point is sign-fixed against them as a step's is.
+    ///
+    /// # Panics
+    ///
+    /// As [`Tbf::new`].
     pub fn continuing<E: Electronic<Carried = C>>(
         electronic: &mut E,
         gaussian: Gaussian,
         state: usize,
-        mass: f64,
+        masses: &[f64],
         couplings: Vec<(usize, usize)>,
         carried: &C,
         signs: &[f64],
     ) -> Result<Self, Error> {
+        check_masses(masses, &gaussian);
         let want = want(state, &couplings, true);
         let (raw, carried) = electronic.evaluate(&gaussian.centre, &want, Some(carried))?;
         let (point, signs) = fix_signs(raw, signs)?;
         Ok(Self {
             gaussian,
             state,
-            mass,
+            masses: masses.to_vec(),
             couplings,
             carried,
             signs,
@@ -118,7 +129,7 @@ impl<C> Tbf<C> {
     }
 
     /// One velocity-Verlet step of `dt` on `E_I`, the phase advanced by the
-    /// trapezoid rule on `L = P·P/2m − E_I` (`note.md` §4). On an error the
+    /// trapezoid rule on `L = Σ_k P_k²/2m_k − E_I` (`note.md` §4). On an error the
     /// TBF is left as it was.
     ///
     /// # Panics
@@ -130,7 +141,6 @@ impl<C> Tbf<C> {
         electronic: &mut E,
         dt: f64,
     ) -> Result<(), Error> {
-        let m = self.mass;
         let half: Vec<f64> = self
             .gaussian
             .momentum
@@ -143,7 +153,8 @@ impl<C> Tbf<C> {
             .centre
             .iter()
             .zip(&half)
-            .map(|(r, p)| r + dt * p / m)
+            .zip(&self.masses)
+            .map(|((r, p), m)| r + dt * p / m)
             .collect();
         let want = want(self.state, &self.couplings, true);
         let (raw, carried) = electronic.evaluate(&centre, &want, Some(&self.carried))?;
@@ -184,9 +195,9 @@ impl<C> Tbf<C> {
         self.state
     }
 
-    /// The nuclear mass.
-    pub fn mass(&self) -> f64 {
-        self.mass
+    /// The mass of each coordinate.
+    pub fn masses(&self) -> &[f64] {
+        &self.masses
     }
 
     /// The backend's carried state of the current point, as it returned it.
@@ -213,7 +224,7 @@ impl<C> Tbf<C> {
         self.point.energies[self.state]
     }
 
-    /// The classical energy `P·P/2m + E_I`.
+    /// The classical energy `Σ_k P_k²/2m_k + E_I`.
     pub fn energy(&self) -> f64 {
         self.kinetic() + self.potential()
     }
@@ -225,7 +236,8 @@ impl<C> Tbf<C> {
                 .gaussian
                 .momentum
                 .iter()
-                .map(|p| p / self.mass)
+                .zip(&self.masses)
+                .map(|(p, m)| p / m)
                 .collect(),
             force: self.gradient().iter().map(|g| -g).collect(),
             phase_rate: self.lagrangian(),
@@ -240,12 +252,23 @@ impl<C> Tbf<C> {
 
     fn kinetic(&self) -> f64 {
         let p = &self.gaussian.momentum;
-        p.iter().map(|x| x * x).sum::<f64>() / (2.0 * self.mass)
+        p.iter()
+            .zip(&self.masses)
+            .map(|(x, m)| x * x / (2.0 * m))
+            .sum()
     }
 
     fn lagrangian(&self) -> f64 {
         self.kinetic() - self.potential()
     }
+}
+
+fn check_masses(masses: &[f64], gaussian: &Gaussian) {
+    assert_eq!(masses.len(), gaussian.dim(), "one mass per coordinate");
+    assert!(
+        masses.iter().all(|m| m.is_finite() && *m > 0.0),
+        "masses must be positive: {masses:?}"
+    );
 }
 
 fn want(state: usize, couplings: &[(usize, usize)], overlap: bool) -> Want {
@@ -302,15 +325,25 @@ mod tests {
     /// 400 steps of 2 a.u. at v ≈ 0.01: x from −4 to +4.
     const STEPS: usize = 400;
 
+    /// A TBF at the model's one mass on every coordinate.
     fn tbf<M: Diabatic>(
         s: &mut Surrogate<M>,
         centre: Vec<f64>,
         momentum: Vec<f64>,
     ) -> Tbf<Eigenvectors> {
+        let masses = vec![s.model().mass(); centre.len()];
+        tbf_at(s, centre, momentum, &masses)
+    }
+
+    fn tbf_at<M: Diabatic>(
+        s: &mut Surrogate<M>,
+        centre: Vec<f64>,
+        momentum: Vec<f64>,
+        masses: &[f64],
+    ) -> Tbf<Eigenvectors> {
         let width = vec![ALPHA; centre.len()];
-        let mass = s.model().mass();
         let g = Gaussian::new(centre, momentum, 0.0, width);
-        Tbf::new(s, g, UPPER, mass, vec![(0, 1)]).unwrap()
+        Tbf::new(s, g, UPPER, masses, vec![(0, 1)]).unwrap()
     }
 
     /// The wide cut from x = −4 with P = 20, through the spike at x = 0.
@@ -325,15 +358,22 @@ mod tests {
     /// minimum (ρ̈ = v²/ρ + |∇E|/m > 0 on the upper surface), so the path is
     /// that point run back STEPS/2 steps, its momentum then negated.
     fn cone(signs: Signs) -> (Surrogate<Cone>, Tbf<Eigenvectors>) {
+        let m = Cone::STANDARD.mass;
+        cone_at(signs, &[m, m])
+    }
+
+    /// [`cone`]'s path at the masses `masses`, through the same turning point
+    /// (`P ⟂ R` there whatever the masses, since `Ṙ ∥ P` when `P = (P_x, 0)`).
+    fn cone_at(signs: Signs, masses: &[f64]) -> (Surrogate<Cone>, Tbf<Eigenvectors>) {
         let mut back = Surrogate::new(Cone::STANDARD, Signs::Off);
-        let mut t = tbf(&mut back, vec![0.0, 0.5], vec![-20.0, 0.0]);
+        let mut t = tbf_at(&mut back, vec![0.0, 0.5], vec![-20.0, 0.0], masses);
         for _ in 0..STEPS / 2 {
             t.step(&mut back, DT).unwrap();
         }
         let g = t.gaussian();
         let momentum = g.momentum.iter().map(|p| -p).collect();
         let mut s = Surrogate::new(Cone::STANDARD, signs);
-        let t = tbf(&mut s, g.centre.clone(), momentum);
+        let t = tbf_at(&mut s, g.centre.clone(), momentum, masses);
         (s, t)
     }
 
@@ -356,12 +396,15 @@ mod tests {
     }
 
     /// Velocity Verlet's energy excursion against its leading-order estimate
-    /// (`note.md` §4; Hairer, Lubich & Wanner 2006, IX.8): the shadow
-    /// Hamiltonian differs from `H` by `Δt² H₂`, with
-    /// `|H₂| ≤ |Pᵀ∇∇E P|/(12m²) + |∇E|²/(24m)`, so `|E_n − E_0| ≤ 2 Δt² max|H₂|`
-    /// up to `O(Δt⁴)`, here a relative `(Δt v/ρ)² ≈ 2e-3` at ρ ≥ 0.5. `Pᵀ∇∇E P`
-    /// is a central difference of the gradient along `P̂`, h = 1e-5
-    /// (truncation `(h/ρ)²` relative, 4e-10).
+    /// (`note.md` §4; Hairer, Lubich & Wanner 2006, IX.8): with the mass
+    /// matrix `M = diag(m_k)` and `v = M⁻¹P`, the shadow Hamiltonian differs
+    /// from `H` by `Δt² H₂`, with `|H₂| ≤ |vᵀ∇∇E v|/12 + ∇Eᵀ M⁻¹ ∇E/24`
+    /// (at one mass, `|Pᵀ∇∇E P|/(12m²) + |∇E|²/(24m)`), so
+    /// `|E_n − E_0| ≤ 2 Δt² max|H₂|` up to `O(Δt⁴)`, here a relative
+    /// `(Δt v/ρ)² ≈ 2e-3` at ρ ≥ 0.5 (at `m_y = 500` the y speed is up to 4
+    /// times the one-mass path's, and ρ stays above 0.5 less). `vᵀ∇∇E v` is a
+    /// central difference of the gradient along `v̂`, h = 1e-5 (truncation
+    /// `(h/ρ)²` relative, 4e-10).
     fn check_energy<M: Diabatic + Clone>(model: M, points: &[Tbf<Eigenvectors>]) {
         let h = 1e-5;
         let mut probe = Surrogate::new(model, Signs::Off);
@@ -371,25 +414,27 @@ mod tests {
         };
         let mut h2 = 0.0_f64;
         for t in points {
-            let (r, p, m) = (&t.gaussian().centre, &t.gaussian().momentum, t.mass());
-            let norm = dot(p, p).sqrt();
+            let (r, m) = (&t.gaussian().centre, t.masses());
+            let v = t.motion().velocity;
+            let norm = dot(&v, &v).sqrt();
             let mut grad = |sign: f64| {
                 let q: Vec<f64> = r
                     .iter()
-                    .zip(p)
-                    .map(|(r, p)| r + sign * h * p / norm)
+                    .zip(&v)
+                    .map(|(r, v)| r + sign * h * v / norm)
                     .collect();
                 let (point, _) = probe.evaluate(&q, &want, None).unwrap();
                 point.gradient(UPPER).unwrap().to_vec()
             };
             let (gp, gm) = (grad(1.0), grad(-1.0));
-            let curvature: f64 = (0..p.len())
-                .map(|k| (gp[k] - gm[k]) / (2.0 * h) * p[k] / norm)
+            let curvature: f64 = (0..v.len())
+                .map(|k| (gp[k] - gm[k]) / (2.0 * h) * v[k] / norm)
                 .sum::<f64>()
                 * norm
                 * norm;
             let g = t.point().gradient(UPPER).unwrap();
-            h2 = h2.max(curvature.abs() / (12.0 * m * m) + dot(g, g) / (24.0 * m));
+            let g2: f64 = g.iter().zip(m).map(|(g, m)| g * g / m).sum();
+            h2 = h2.max(curvature.abs() / 12.0 + g2 / 24.0);
         }
         let bar = 2.0 * DT * DT * h2;
         let e0 = points[0].energy();
@@ -397,6 +442,7 @@ mod tests {
             .iter()
             .map(|t| (t.energy() - e0).abs())
             .fold(0.0, f64::max);
+        println!("excursion {excursion:e}, bar {bar:e}");
         assert!(excursion <= bar, "excursion {excursion:e} over bar {bar:e}");
         // The estimate is the excursion's own order, not a loose bound.
         assert!(
@@ -426,6 +472,19 @@ mod tests {
         let min = rho.iter().cloned().fold(f64::INFINITY, f64::min);
         assert!((min - 0.5).abs() <= 1e-9, "closest approach {min}");
         assert!((rho[STEPS / 2] - 0.5).abs() <= 1e-9);
+        check_energy(Cone::STANDARD, &points);
+    }
+
+    /// The cone's path at a different mass on each coordinate, (2000, 500):
+    /// the energy is conserved within the same Verlet estimate, which now
+    /// weights each coordinate by its own mass. The path passes the
+    /// intersection: it starts and ends at x < −1 and x > 1.
+    #[test]
+    fn energy_is_conserved_past_the_cone_at_unequal_masses() {
+        let (mut s, t) = cone_at(Signs::Seeded(29), &[2000.0, 500.0]);
+        let points = path(&mut s, t, DT);
+        let x = |t: &Tbf<Eigenvectors>| t.gaussian().centre[0];
+        assert!(x(&points[0]) < -1.0 && x(points.last().unwrap()) > 1.0);
         check_energy(Cone::STANDARD, &points);
     }
 
@@ -479,7 +538,7 @@ mod tests {
             &mut s,
             Gaussian::new(g.centre, momentum, g.phase, g.width),
             UPPER,
-            t.mass(),
+            t.masses(),
             vec![(0, 1)],
             t.carried(),
             t.signs(),
@@ -580,7 +639,7 @@ mod tests {
                 &mut s,
                 parent.gaussian().clone(),
                 0,
-                parent.mass(),
+                parent.masses(),
                 vec![(0, 1)],
                 parent.carried(),
                 parent.signs(),
