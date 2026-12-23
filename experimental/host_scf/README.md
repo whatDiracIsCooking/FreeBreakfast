@@ -564,8 +564,10 @@ the whole test file runs in 0.14 s.
 
 ### `rhf_gradient`
 
-`rhf_gradient(molecule, basis, aux, &scf) -> NuclearGradient`: the nuclear
-gradient of a converged `rhf` over `core_hamiltonian`. The SCF is variational
+`rhf_gradient(molecule, basis, aux, &scf, hook) -> NuclearGradient`: the
+nuclear gradient of a converged `rhf` over `core_hamiltonian`, with the
+derivative of whatever else the SCF ran with from `hook`, an
+`Option<&mut hook::GradientHook>` (`### hook`, "The gradient's term"). The SCF is variational
 in `D`, so there is no response beyond the energy-weighted density
 `W = ½ D F D`:
 
@@ -575,7 +577,7 @@ dE/dR = Σ D ∂T + Σ D ∂V − Σ W ∂S + ∂E_nuc + Σ Γ_μν,P ∂(μν|P
 
 `NuclearGradient` holds the `total` and the six `terms`, in the order and by
 the names of `fb_integrals_host::df_gradient::TERMS`, each `3 natoms` values
-at `3 A + k` in hartree/bohr. That module's `one_electron_terms`,
+at `3 A + k` in hartree/bohr, and the caller's term as `hook`. That module's `one_electron_terms`,
 `two_electron_term` and `sum` are the assembly. With the fitting coefficients
 `C_P,μν = Σ_Q (P|Q)⁻¹ (Q|μν)`, which `Fit::fitting_coefficients` gives from
 the factor the `Fit` now keeps:
@@ -682,6 +684,19 @@ prototypes are written against:
 - The hook is an `FnMut`, so it may keep state between builds; it is not
   called at an extrapolated density, only at the `D` each `F` is built
   from.
+- **The gradient's term** (#5679) is a second closure of the same caller's,
+  `GradientHook`, `dyn FnMut(&[f64]) -> Vec<f64>`, passed to `rhf_gradient`
+  and called once at the converged `D`. It returns `∂E_term/∂R` at that `D`
+  held fixed, `3 natoms` values at `3 A + k` in hartree/bohr, and is added
+  as it stands. The SCF's part needs nothing more: the overlap term's
+  `W = ½ D F D` is over the full `F`.
+- **What makes that the whole derivative is the callee's to hold**, and is
+  not checked: `V = ∂E_term/∂D`, and any variables of the term's own (a
+  reaction field's charges) are stationary at the returned energy, or their
+  response is inside the number. A term variational in its own variables
+  owes nothing more than its explicit derivative.
+- A fixed term added to `core` passes its derivative the same way:
+  `rhf_gradient` differentiates `T + V` alone.
 
 | Item | What |
 |------|------|
@@ -689,6 +704,8 @@ prototypes are written against:
 | `fixed(matrix, constant)` | a density-independent term as a hook: `V = matrix`, `E = tr(D V) + constant` |
 | `Embedding::new(basis, molecule, charges)` | point charges' `potential` (`fb_integrals_host::potential_en` over them, `nao × nao`) and `nuclear`, `Σ Z_A q_i / \|R_A − r_i\|`; no charge-charge energy, as PySCF's `qmmm.mm_charge` |
 | `Embedding::hook()` | `fixed(potential, nuclear)` |
+| `GradientHook<'a>` | the gradient's term, above |
+| `embedding_gradient(basis, molecule, charges, d)` | `Embedding`'s: `∂/∂R` of `tr(D V)` (`fb_integrals_host::potential_en_gradient`, the charges its nuclei) and of the charge-nucleus energy, the charges held fixed |
 | `quadratic(m, n, λ)` | `V = λ M D M`, `E = λ/2 tr(D M D M)`, `M` fixed symmetric |
 | `overlap_toy(s, n, λ)` | `quadratic` in `M = S`, the issue's toy, whose response kernel `λ S δD S` #5663 takes |
 
@@ -726,6 +743,19 @@ which runs in 0.6 s):
 | h2s | −398.708082183372 | −5.782348 | 15 (41) |
 
 The whole test file runs in 0.8 s in debug on the 4-core cloud container.
+
+**The gradient's checks** (`tests/hook_gradient.rs`, #5679, in the same
+charges held fixed, SCFs to 1e-10, against `reference/hook_gradient.py`,
+PySCF's `qmmm` gradient with the fitting set's response, 1.1 s;
+hartree/bohr):
+
+| Molecule | largest component (of the hook's term) | vs the central difference of the embedded energy (bar 1e-7) | vs PySCF (bar 1e-7) | the field in `core` vs in the hook (bar 1e-9) |
+|----------|------------------|---------|---------|---------|
+| water | 0.034254 (0.089385) | 2.8e-10 | 3.2e-11 | 8.7e-15 |
+| formaldehyde | 0.030874 (0.021837) | 6.6e-10 | 3.2e-11 | 1.5e-14 |
+| h2s | 0.026708 (0.075752) | 2.6e-9 | 3.8e-11 | 8.7e-15 |
+
+The difference is `rhf_gradient`'s five-point one. The test file is 8.9 s.
 
 ### `cphf`
 

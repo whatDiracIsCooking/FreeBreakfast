@@ -30,6 +30,25 @@
 //! The callee may hold state (a cavity's charges from the last turn, a
 //! counter): it is an `FnMut`, called in the loop's order, once per build.
 //! It is not called at a density the loop does not build `F` from.
+//!
+//! **The gradient's term.** [`crate::rhf_gradient::rhf_gradient`] takes the
+//! same caller's [`GradientHook`], called once, at the converged `D`:
+//!
+//! - It returns `∂E_term/∂R` **at that `D` held fixed**, `3 natoms` numbers
+//!   at `3 A + k` in hartree/bohr: everything of the term that moves with the
+//!   nuclei (the basis functions in its integrals, its own nuclear part, a
+//!   cavity), and nothing of `∂D/∂R`. The gradient adds it as it stands.
+//! - The SCF's part is already right: `W = ½ D F D` is over the full `F`,
+//!   `V` included, so the overlap term carries the hook's `V`.
+//! - That is the whole derivative **if `V = ∂E_term/∂D`**, the SCF's own
+//!   requirement, and if any variables of the term's own are either
+//!   stationary at the returned energy or differentiated by the callee: a
+//!   term whose energy is not stationary in them (a reaction field with a
+//!   nonsymmetric response) owes their response inside this number. Neither
+//!   is checked here.
+//! - A fixed term added to `core` has the same derivative, passed the same
+//!   way: `rhf_gradient` differentiates `T + V` alone.
+//!   [`embedding_gradient`] is [`Embedding`]'s.
 
 use contracts::debug_requires;
 use faer::MatRef;
@@ -38,12 +57,19 @@ use fb_basis::molecule::Molecule;
 use fb_core::eq;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges, potential_en};
 
+use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
+
 use crate::linalg::unpack_lower;
 
 /// A caller's term: from the turn's `D`, its Fock contribution `V[D]`
 /// (`nao × nao`, symmetric) and its energy `E_term[D]`, nuclear part
 /// included; the module's documentation is the contract.
 pub type Hook<'a> = dyn FnMut(&[f64]) -> (Vec<f64>, f64) + 'a;
+
+/// The term's part of the gradient: from the converged `D`, `∂E_term/∂R` at
+/// that `D` held fixed, `3 natoms` values; the module's documentation ("The
+/// gradient's term") is the contract.
+pub type GradientHook<'a> = dyn FnMut(&[f64]) -> Vec<f64> + 'a;
 
 /// A density-independent term as a hook: `V` is `matrix` (column-major
 /// `nao × nao`, symmetric) at every `D`, its energy `tr(D V) + constant`.
@@ -98,6 +124,47 @@ impl Embedding {
     pub fn hook(&self) -> impl FnMut(&[f64]) -> (Vec<f64>, f64) + '_ {
         fixed(&self.potential, self.nuclear)
     }
+}
+
+/// [`Embedding`]'s [`GradientHook`] value at the density `d` (column-major
+/// `nao × nao`): the derivative of `tr(D V) + Σ_A Σ_i Z_A q_i / |R_A − r_i|`
+/// by each nucleus's position, `3 natoms` values, `basis` moving with the
+/// nuclei and the charges held where they are.
+///
+/// `V`'s is `fb_integrals_host::potential_en_gradient`, whose charges are its
+/// basis's atoms: it is given the charges as further atoms with no shells
+/// beside the molecule's own at charge zero, and what it returns on them,
+/// the force on the charges, is dropped.
+#[debug_requires(eq!(basis.natoms(), molecule.natoms()), "basis is placed on the molecule")]
+#[debug_requires(eq!(d.len(), (basis.nao_sphe() as usize).pow(2)), "d is nao × nao")]
+#[must_use]
+pub fn embedding_gradient(
+    basis: &BasisSet,
+    molecule: &Molecule,
+    charges: &[PointCharge],
+    d: &[f64],
+) -> Vec<f64> {
+    let nuclei = point_charges(molecule);
+    let shells = basis.shells().to_vec();
+    let mut offsets: Vec<u32> = (0..basis.natoms())
+        .map(|a| basis.atom_shell_offset(a))
+        .collect();
+    offsets.resize(nuclei.len() + charges.len() + 1, basis.nshells());
+    let widened = BasisSet::with_atoms(shells, offsets, "");
+    let silent = nuclei.iter().map(|z| PointCharge { charge: 0.0, ..*z });
+    let sources: Vec<PointCharge> = silent.chain(charges.iter().copied()).collect();
+    let mut out = potential_en_gradient(&widened, &sources, d);
+    out.truncate(3 * nuclei.len());
+    for (out, z) in out.as_chunks_mut::<3>().0.iter_mut().zip(&nuclei) {
+        for q in charges {
+            let r = [0, 1, 2].map(|k| z.position[k] - q.position[k]);
+            let distance = r.iter().map(|x| x * x).sum::<f64>().sqrt();
+            for (out, r) in out.iter_mut().zip(r) {
+                *out -= z.charge * q.charge * r / distance.powi(3);
+            }
+        }
+    }
+    out
 }
 
 /// The issue's density-dependent toy, `V = λ S D S` and
