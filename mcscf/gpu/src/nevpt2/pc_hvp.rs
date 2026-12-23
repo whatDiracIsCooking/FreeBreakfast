@@ -224,9 +224,9 @@
 //!
 //! [`uniform_class_hvp`] is the same product over the uniform space's one
 //! stacked pencil ([`super::pc_adjoint`], "The uniform solve backwards"),
-//! over [`uniform_hvp_scratch`]'s, at h diagonal along a diagonal ḣ, so V
-//! = 1 holds while e moves: a turning frame is refused. With U held, ket
-//! N's coupling solves
+//! over [`uniform_hvp_scratch`]'s, in h′'s frame (`h′ = V e Vᵀ`, the
+//! multipliers on C′ `C̄′ = Vᵀ W̄ V`, every root's rows `y′` mixed by V).
+//! With U held, ket N's coupling solves
 //! `A_N = K′ + (Δ − e_N) S′` (`K′ = Uᵀ A U`, A the stacked `K + S (h′ ⊗
 //! 1)`), so each ket's multipliers `w_N = c A_N⁻¹ y_N` (`A_N⁻¹ (2 y_N −
 //! y′_N)` of the pair forms) and `a_N = A_N⁻¹ Q_N`, `Q_N = Σ_P C̄′_PN
@@ -247,6 +247,21 @@
 //! linearly. Ṡ′ and K̇′ are the stack's five-point polarization at the
 //! metric step: `S (h′ ⊗ 1)` puts A at degree three along a line that
 //! moves h, which the central pair's would not differentiate exactly.
+//!
+//! **The frame's turn.** Along ḣ, with `G = Vᵀ ḣ′ V`, the frame moves by
+//! `ė = diag G` and `V̇ = V Ω`, `Ω_KL = G_KL / (e_L − e_K)`, a pair of e
+//! within round-off that ḣ turns between refused. A rung's frame `V_t =
+//! V R` is its own h's, and at fixed multipliers the walk at `V R` is the
+//! walk at V with ȳ turned by R and H̄′ by `R · Rᵀ` (every T mixes by V as
+//! its rows do), so each rung holds its ȳ turned into its frame and turns
+//! what it read back: the rungs are the walk at the base frame, exact by
+//! degree as above, h′ moving A. The turn is then first order in Ω and
+//! analytic: every root's rows take `ẏ′_K = Σ_L Ω_LK y′_L` before the
+//! multipliers' tangent, which reads `Ċ̄′ = Ωᵀ C̄′ + C̄′ Ω` in Q̇_N and in
+//! ȳ̇'s `−Σ_N C̄′_PN w_N`, and the tangent walk holds Ω ȳ and `Ω H̄′ + H̄′
+//! Ωᵀ` beside ȳ̇ and H̄̇′, the turn's share of B, S₁ and the slabs' bars
+//! through every T and of `h̄ = V H̄′ Vᵀ`. At h and ḣ diagonal V = 1 and
+//! Ω = 0, and the product is the diagonal one's.
 //!
 //! The kept span's rotation ([`Rotation::In`]) is the one-root product's
 //! four walks over the stacked `n d × n d` pencil, V and σ the stacked
@@ -1383,7 +1398,9 @@ fn uniform_algebra_len(big: usize) -> usize {
 ///
 /// # Errors
 /// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`,
-/// before anything is enqueued, for a non-diagonal h or ḣ, at two roots
+/// before anything is enqueued, naming the pair and its gap, for two of
+/// h′'s eigenvalues within round-off of each other that ḣ turns the
+/// frame between (the module's "The uniform product"), at two roots
 /// or more [`Rotation::Out`] where the cut drops a mode above the energy's
 /// round-off cut, a `base` without its report or walked at another floor,
 /// or `scratch` or `host`
@@ -1480,13 +1497,7 @@ where
             "{what}: Sijrs has no solve, and its product is SC's (sc_hvp)"
         )));
     }
-    let off_diagonal =
-        |x: &[f64]| (0..roots * roots).any(|at| at % (roots + 1) != 0 && x[at] != 0.0);
-    if off_diagonal(h) || off_diagonal(h_dot) {
-        return Err(Error::config(format!(
-            "{what}: a non-diagonal h or ḣ, which turns the frame, is #5137's"
-        )));
-    }
+    let turn = FrameTurn::new(&what, (h, h_dot, w_bar), roots)?;
     let (d, extent) = sizes(class, counts);
     let big = roots * d;
     let total = tuples(class, counts, extent);
@@ -1579,11 +1590,7 @@ where
     // h at fixed multipliers enters the bars linearly and S h′ is affine
     // in h, so a direction along ḣ alone is exact at any step.
     let (s, s_m) = (step.unwrap_or(1.0 / 64.0), metric.unwrap_or(1.0));
-    let mean = |x: &[f64]| (0..roots).map(|k| x[k * (roots + 1)]).sum::<f64>() / roots as f64;
-    let e_dot: Vec<f64> = (0..roots)
-        .map(|k| h_dot[k * (roots + 1)] - mean(h_dot))
-        .collect();
-    let e = frame(h, roots).1;
+    let (e, e_dot, cb, cb_dot) = (&turn.e, &turn.e_dot, &turn.cb, &turn.cb_dot);
 
     let (bigi, mi) = (dispatch(class, big)?, dispatch(class, m)?);
     let big2 = big * big;
@@ -1679,18 +1686,28 @@ where
                 m_delta: base.m_delta.iter().map(|x| c * x).collect(),
                 ..none_held.clone()
             };
+            // The rung's frame V_t is the base's turned by R = Vᵀ V_t: its
+            // ȳ is the base's turned into it, and what it read is turned
+            // back, so the walk is the one at the base's frame.
+            let r_t = turn.to(&h_t);
             let mut rows_of = |ts: Range<usize>, y: &[f64], y_bar: &mut [f64]| {
                 let rows = ts.len() * m;
                 if rows == 0 {
                     return;
                 }
-                for (r, (got, bar)) in y.chunks(rows).zip(y_bar.chunks_mut(rows)).enumerate() {
-                    let from = (r * total + ts.start) * m;
-                    for (b, x) in bar.iter_mut().zip(&base.y_bar[from..from + rows]) {
-                        *b = c * x;
-                    }
-                    for (to, x) in y_dot[from..from + rows].iter_mut().zip(got) {
-                        *to += c * x;
+                for share in 0..sh {
+                    let run = |root: usize| (root * sh + share) * rows;
+                    let from = |root: usize| ((root * sh + share) * total + ts.start) * m;
+                    for j in 0..rows {
+                        for k in 0..roots {
+                            let bar: f64 = (0..roots)
+                                .map(|l| r_t[l * roots + k] * base.y_bar[from(l) + j])
+                                .sum();
+                            let got: f64 =
+                                (0..roots).map(|l| r_t[k * roots + l] * y[run(l) + j]).sum();
+                            y_bar[run(k) + j] = c * bar;
+                            y_dot[from(k) + j] += c * got;
+                        }
                     }
                 }
             };
@@ -1905,6 +1922,10 @@ where
         )?;
     }
 
+    // The frame's turn V̇ = V Ω moves every root's rows, `ẏ′_K += Σ_L
+    // Ω_LK y′_L`.
+    turn.turn_rows(1.0, &base.y, &mut y_dot, sh * total * m);
+
     // The multipliers' tangent through the stack's own factorization, a
     // pair-closed batch of tuples at a time: every ket's a and w, their
     // Ȧ products on the device, then ȧ, ẇ and every root's ȳ̇, Ṁ, Ṁ_Δ,
@@ -1956,7 +1977,7 @@ where
                         continue;
                     }
                     let q: f64 = (0..roots)
-                        .map(|bra| w_bar[bra * roots + ket] * base.y[row(bra, 0, t) + k])
+                        .map(|bra| cb[bra * roots + ket] * base.y[row(bra, 0, t) + k])
                         .sum();
                     let w = match pair {
                         Pair::Single(c) => c * own[k],
@@ -2002,7 +2023,11 @@ where
                     let a_a = kxh[o] + (delta - e[ket]) * sxh[o] + shift * a;
                     let a_w = kxh[r_len + o] + (delta - e[ket]) * sxh[r_len + o] + shift * w;
                     let q_dot: f64 = (0..roots)
-                        .map(|bra| w_bar[bra * roots + ket] * y_dot[row(bra, 0, t) + k])
+                        .map(|bra| {
+                            let at = row(bra, 0, t) + k;
+                            cb[bra * roots + ket] * y_dot[at]
+                                + cb_dot[bra * roots + ket] * base.y[at]
+                        })
                         .sum();
                     let own_dot = y_dot[row(ket, 0, t) + k];
                     let z_dot = match pair {
@@ -2016,7 +2041,8 @@ where
                     rows[2 * r_len + o] = (delta - e[ket]) * a;
                     rows[3 * r_len + o] = (delta - e[ket]) * a_dot + shift * a;
                     for bra in 0..roots {
-                        y_bar_dot[row(bra, 0, t) + k] -= w_bar[bra * roots + ket] * w_dot;
+                        let (c, c_dot) = (cb[bra * roots + ket], cb_dot[bra * roots + ket]);
+                        y_bar_dot[row(bra, 0, t) + k] -= c * w_dot + c_dot * w;
                     }
                     let own_at = row(ket, 0, t) + k;
                     match pair {
@@ -2069,7 +2095,12 @@ where
         }
     }
 
-    // The one fixed walk at the base inputs and the multipliers' tangent.
+    // The one fixed walk at the base inputs and the multipliers' tangent,
+    // and the frame's turn at fixed multipliers: the walk at V R is the
+    // walk at V with ȳ turned by R and H̄′ by R · Rᵀ, so V̇ = V Ω's share
+    // is Ω ȳ and `Ω H̄′ + H̄′ Ωᵀ`.
+    turn.turn_rows(-1.0, &base.y_bar, &mut y_bar_dot, sh * total * m);
+    turn.turn_frame(&base.h_frame, &mut h_frame_dot);
     let tangent = Held {
         y_bar: y_bar_dot,
         m: with_read(gpu, host, &part(&m_dot, 0, m * m), <[f64]>::to_vec)?,
@@ -2267,6 +2298,141 @@ fn algebra_len(d: usize) -> usize {
 /// The Euclidean norm.
 fn norm(x: &[f64]) -> f64 {
     x.iter().map(|v| v * v).sum::<f64>().sqrt()
+}
+
+/// The model space's frame and its turn along ḣ (the module's "The
+/// uniform product"), every n × n matrix row-major: `h′ = V e Vᵀ`, the
+/// multipliers on C′ `C̄′ = Vᵀ W̄ V`, and with `G = Vᵀ ḣ′ V` the first
+/// order `ė = diag G` and `V̇ = V Ω`, `Ω_KL = G_KL / (e_L − e_K)`, so
+/// `Ċ̄′ = Ωᵀ C̄′ + C̄′ Ω`.
+struct FrameTurn {
+    n: usize,
+    /// V, column-major as [`frame`] gives it: column K the eigenvector of
+    /// `e[K]`.
+    v: Vec<f64>,
+    e: Vec<f64>,
+    e_dot: Vec<f64>,
+    omega: Vec<f64>,
+    cb: Vec<f64>,
+    cb_dot: Vec<f64>,
+}
+
+impl FrameTurn {
+    /// The frame of `h` and its turn along `h_dot` at the weights `w_bar`,
+    /// over `n` roots.
+    ///
+    /// # Errors
+    /// `InvalidConfig`, its message from `what`, for a pair of h′'s
+    /// eigenvalues within round-off of each other, `100 ε √n` of h′'s
+    /// largest, that ḣ turns the frame between: V̇ divides by their gap.
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the frame's n × n matrices on the host"
+    )]
+    fn new(what: &str, (h, h_dot, w_bar): (&[f64], &[f64], &[f64]), n: usize) -> Result<Self> {
+        let (_, e, v) = frame(h, n);
+        let vv = |m: usize, k: usize| v[k * n + m];
+        let sandwich = |x: &[f64]| -> Vec<f64> {
+            let mut out = vec![0.0; n * n];
+            for p in 0..n {
+                for q in 0..n {
+                    let mut sum = 0.0;
+                    for i in 0..n {
+                        for j in 0..n {
+                            sum += vv(i, p) * x[i * n + j] * vv(j, q);
+                        }
+                    }
+                    out[p * n + q] = sum;
+                }
+            }
+            out
+        };
+        let mean = (0..n).map(|k| h_dot[k * (n + 1)]).sum::<f64>() / n as f64;
+        let g = sandwich(h_dot);
+        let e_dot = (0..n).map(|k| g[k * (n + 1)] - mean).collect();
+        let scale = e.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
+        let cut = relative_cut(n, 0.0) * scale;
+        let mut omega = vec![0.0; n * n];
+        for k in 0..n {
+            for l in (0..n).filter(|&l| l != k) {
+                let gap = e[l] - e[k];
+                if g[k * n + l] == 0.0 {
+                    continue;
+                }
+                if gap.abs() <= cut {
+                    return Err(Error::config(format!(
+                        "{what}: h′'s eigenvalues {k} and {l} are {:e} apart, within the \
+                         round-off {cut:e} of its largest, and ḣ turns the frame between them",
+                        gap.abs()
+                    )));
+                }
+                omega[k * n + l] = g[k * n + l] / gap;
+            }
+        }
+        let cb = sandwich(w_bar);
+        let mut cb_dot = vec![0.0; n * n];
+        for p in 0..n {
+            for q in 0..n {
+                cb_dot[p * n + q] = (0..n)
+                    .map(|r| omega[r * n + p] * cb[r * n + q] + cb[p * n + r] * omega[r * n + q])
+                    .sum();
+            }
+        }
+        Ok(Self {
+            n,
+            v,
+            e,
+            e_dot,
+            omega,
+            cb,
+            cb_dot,
+        })
+    }
+
+    /// `R = Vᵀ V_t`, V_t the frame of `h_t`: `V_t = V R`, R orthogonal,
+    /// whatever order and signs [`frame`] gives V_t's columns.
+    #[allow(clippy::disallowed_macros, reason = "R, n × n on the host")]
+    fn to(&self, h_t: &[f64]) -> Vec<f64> {
+        let n = self.n;
+        let v_t = frame(h_t, n).2;
+        let mut r = vec![0.0; n * n];
+        for l in 0..n {
+            for k in 0..n {
+                r[l * n + k] = (0..n).map(|i| self.v[l * n + i] * v_t[k * n + i]).sum();
+            }
+        }
+        r
+    }
+
+    /// `onto_K += scale Σ_L Ω_LK from_L` over rows laid root by root,
+    /// `stride` doubles a root.
+    fn turn_rows(&self, scale: f64, from: &[f64], onto: &mut [f64], stride: usize) {
+        let n = self.n;
+        for k in 0..n {
+            for l in (0..n).filter(|&l| self.omega[l * n + k] != 0.0) {
+                let w = scale * self.omega[l * n + k];
+                let (to, of) = (k * stride..(k + 1) * stride, l * stride..(l + 1) * stride);
+                for (x, y) in onto[to].iter_mut().zip(&from[of]) {
+                    *x += w * y;
+                }
+            }
+        }
+    }
+
+    /// `onto += Ω H̄′ + H̄′ Ωᵀ`.
+    fn turn_frame(&self, h_frame: &[f64], onto: &mut [f64]) {
+        let n = self.n;
+        for x in 0..n {
+            for y in 0..n {
+                onto[x * n + y] += (0..n)
+                    .map(|z| {
+                        self.omega[x * n + z] * h_frame[z * n + y]
+                            + h_frame[x * n + z] * self.omega[y * n + z]
+                    })
+                    .sum::<f64>();
+            }
+        }
+    }
 }
 
 /// What the kept span's rotation keeps on the host along one direction
