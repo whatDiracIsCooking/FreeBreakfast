@@ -187,6 +187,19 @@ f contracted against the slab axis; ⟨y_P, σ(y_Q)⟩ = ⟨y_Q, σ(y_P)⟩.
 f_ia vanishes at a converged CASSCF over its own Fock and couples a
 CASCI's, a rotated state's or a seeded point's classes.
 
+### The couplings through f_it
+
+Of F̂_it only E_wl (w active, l core) maps a class into the one with a
+core hole more; moved through the external generators as the metric's
+moves are, each block is δ's over the tuples times f_lw times an active
+factor G at the table's order (`caspt2.tex`, "The couplings through
+f_it"; `fb_mcscf::caspt2::sigma_it`). U_Pᵀ G U_Q is built once a state.
+Labels are the oracle's, Γ dm2 and D dm3. The four pairs that reach a
+paired class wait on its ± coordinates.
+
+- **Sr–Sir**: C[(i,r,0,tu),(r′,xyz)] = −δ_rr′ Σ_w f_iw D[u,t,w,x,y,z];
+  C[(i,r,1,tu),(r′,xyz)] = δ_rr′ Σ_w f_iw (2δ_tw Γ[u,x,y,z] −
+  D[w,t,u,x,y,z] + δ_ut Γ[w,x,y,z]).
 ### The couplings through f_ta
 
 Of F̂_ta only E_ya maps a class into the one with a virtual fewer, and

@@ -220,6 +220,22 @@ symmetric, $C^{QP} = (C^{PQ})^\T$. At a converged CASSCF over its own
 Fock, $f_{ia} = 0$ (the orbital gradient), and $f_{it}$, $f_{ta}$ do not
 vanish.
 
+\subsection*{The couplings through $f_{it}$}
+
+Only $E_{wl}$ ($w$ active, $l$ core) of $\Fh_{it}$ maps a class into the
+one with a core hole more. Moving it and the external generators through
+as in the metric, every block is Kroneckers over the tuples times
+$f_{lw}$ times an active factor. With $\Gamma$ and $D$ the 2- and 3-RDM
+and the oracle's labels, for Sr ($E_{r'x}E_{yz}$) to Sir ($E_{ri}E_{tu}$,
+$\kappa = 0$; $E_{ti}E_{ru}$, $\kappa = 1$),
+\begin{align}
+  C_{(ir0tu),(r'xyz)} &= -\delta_{rr'} \sum_w f_{iw} D_{utwxyz}, \\
+  C_{(ir1tu),(r'xyz)} &= \delta_{rr'} \sum_w f_{iw}
+    \left(2\delta_{tw}\Gamma_{uxyz} - D_{wtuxyz} + \delta_{ut}\Gamma_{wxyz}\right).
+\end{align}
+In the classes' bases the factor $H = U_P^\T G\, U_Q$ over the active
+labels and $w$ is built once a state, and
+$\sigma_P[t_P, k] = \sum_w f_{iw} \sum_m H_{kwm}\, y_Q[t_Q, m]$.
 \subsection{The couplings through $f_{ta}$}
 
 Of $\Fh_{ta} = \sum_{ya} f_{ya}(E_{ya} + E_{ay})$ only $E_{ya}$ maps a

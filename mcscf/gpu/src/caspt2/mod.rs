@@ -74,6 +74,7 @@ use crate::{OP_N, OP_T, canonical};
 
 pub mod classes;
 mod shift;
+pub mod sigma_it;
 pub mod sigma_ta;
 mod xms;
 
