@@ -23,6 +23,7 @@ use fb_mcscf::zvector::response_tolerance_for;
 use super::tenants::{PreludeSpans, integrals};
 use crate::bus::Shared;
 use crate::steps::GPU0;
+use crate::steps::eri::EriStep;
 
 /// What [`prelude`] hands its body: the strings on gpu0 and the roots over
 /// them of the parity their solve leaves them
@@ -50,6 +51,26 @@ pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) diagonal: &'p [f64],
     pub(in crate::steps) h_b: PinnedScratch<'l, f64>,
     pub(in crate::steps) active_space: ActiveSpaceScratch<DeviceScratch<'l, f64>>,
+}
+
+/// `nevpt2_response`'s calls' least of the ERI buffer, device and pinned:
+/// the active-space integrals', the pass of two densities over the occupied
+/// orbitals (F^I's, H's and the gate's), B's transform of C by C and Λ's
+/// half-transform over every orbital; none without an active space or an
+/// aux basis.
+pub(super) fn least(shared: &Shared) -> Option<(usize, usize)> {
+    let (Ok((space, _)), Some(_)) = (crate::steps::nevpt2::space(shared), &shared.aux) else {
+        return None;
+    };
+    let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
+    let m = d.n_ao;
+    let calls = [
+        EriManager::active_space_least(d, (m, space.n_act), eri.ring),
+        EriManager::jk_least(d, (Some(space.n_core + space.n_act), 1), (2, eri.ring)),
+        EriManager::transform_least(d, (m, m)),
+        EriManager::lambda_least(d, (m, m)),
+    ];
+    Some((calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1))))
 }
 
 /// The swap parity `nevpt2_response`'s roots declare to the builders over

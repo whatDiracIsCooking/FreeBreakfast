@@ -18,7 +18,8 @@ use fb_core_gpu::budget::{DeviceBuf, HeapBuf};
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
-use super::files::{Nevpt2ResponseOutput, RECORD};
+use super::files::RECORD;
+use super::output::Nevpt2ResponseOutput;
 use crate::files::File;
 use crate::registry::Entry;
 

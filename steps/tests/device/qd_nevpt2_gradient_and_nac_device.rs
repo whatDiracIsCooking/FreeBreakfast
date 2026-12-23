@@ -62,7 +62,7 @@ fn state(ran: &Run) -> State {
     let out = ran.plan.output(Gradient::<Casscf>(PhantomData));
     let energy = out.casscf().expect("the CASSCF's record").energy();
     let response = ran.plan.output(Nevpt2ResponseStep);
-    let top = (response.correlation_energy(), response.asymmetry());
+    let top = (response.correlation_energy(0), response.asymmetry(0));
     (energy, out.total().to_vec(), top)
 }
 

@@ -1,0 +1,231 @@
+//! `nevpt2_response`'s `Output` ([`Nevpt2ResponseOutput`]), one entry a
+//! state, and its accessors; its files are the `files` module's.
+
+use contracts::debug_requires;
+use fb_core::lt;
+use fb_core_gpu::budget::{DeviceBuf, HeapBuf};
+use serde::{Deserialize, Serialize};
+
+use super::coupling::Coupling;
+use super::dynamic::kept::Kept;
+use super::qd::Qd;
+use crate::steps::nevpt2::options::Contraction;
+
+/// The NEVPT2 Lagrangian's answer, of a one-root CASSCF's state or of each
+/// QD state of a state average (`[gradient] roots`, in the list's order):
+/// the multipliers and z^c, the extra MO adjoint (h̄, Λ, X) for the
+/// derivative pass, the diagnostics, and of a QD state the mix, ζ's pairs
+/// and Θ the pass takes beside them. Each per-state field holds one entry
+/// a state side by side, the k-th state's at `k` times one's length, and
+/// each accessor that takes `k` reads the k-th state's.
+pub struct Nevpt2ResponseOutput {
+    pub(super) contraction: Contraction,
+    /// The frozen core orbitals, `[nevpt2] frozen_core`'s count.
+    pub(super) frozen: usize,
+    /// Z over the packed pairs, unweighted in `gen_g_hop`'s coordinates,
+    /// on gpu0, as the derivative pass reads it.
+    pub(super) z_o: DeviceBuf<f64>,
+    /// z in every root's full layout, side by side, on gpu0.
+    pub(super) z_c: DeviceBuf<f64>,
+    /// z^c, `n_mo × n_mo` column-major, symmetric.
+    pub(in crate::steps::nevpt2) zc: HeapBuf<f64>,
+    /// h̄, `n_mo²`; Λ, `n_aux n_mo²` in B's `[p][q][Q]`; X, `n_mo²`
+    /// column-major: E_corr + Φ's, on the host, the derivative pass's
+    /// extra MO adjoint.
+    pub(super) h_bar: HeapBuf<f64>,
+    pub(super) lambda: HeapBuf<f64>,
+    pub(super) x: HeapBuf<f64>,
+    /// Each class's energy, [`Class::ALL`]'s order.
+    pub(super) classes: HeapBuf<f64>,
+    /// PC's dropped counts, 0 under SC.
+    pub(super) dropped: HeapBuf<u64>,
+    /// One a state, and one of a coupling alone, whose multipliers are
+    /// its own.
+    pub(super) report: Vec<Report>,
+    /// Each root's Z-vector's residual with dynamic weights, else empty.
+    pub(super) residuals: HeapBuf<f64>,
+    /// Of a QD state, what the pass takes beside the one root's; none at
+    /// one root.
+    pub(super) qd: Option<Qd>,
+    /// Of a QD coupling, h_PQ's, d^CAS's and d^PT2's ([`super::nac::solves_state`]).
+    pub(super) coupling: Option<Coupling>,
+    /// Of a QD state with dynamic weights, [`Kept`]; none otherwise.
+    pub(super) kept: Option<Kept>,
+}
+
+/// The run's scalars.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Report {
+    /// The CASSCF root's energy, hartree.
+    pub(super) e_casscf: f64,
+    /// The correlation energy, the classes' sum, hartree.
+    pub(super) e_corr: f64,
+    /// Φ = ⟨z^c, f⟩.
+    pub(super) phi: f64,
+    /// The largest |z^c_pq|.
+    pub(super) max_zc: f64,
+    /// The smallest inactive |ε_p − ε_q|.
+    pub(super) min_inactive_gap: f64,
+    /// The Z-vector's true residual and H̃'s products.
+    pub(super) residual: f64,
+    pub(super) products: usize,
+    /// The gate's six blocks: core–core, active–active, virtual–virtual,
+    /// active–core, virtual–core, virtual–active.
+    pub(super) asymmetry: [f64; 6],
+}
+
+impl Nevpt2ResponseOutput {
+    /// The k-th state's elements of `buf`, one entry a state side by side.
+    pub(super) fn at<T>(&self, buf: &[T], k: usize) -> std::ops::Range<usize> {
+        let one = buf.len() / self.report.len();
+        k * one..(k + 1) * one
+    }
+
+    /// The contraction differentiated.
+    #[must_use]
+    pub fn contraction(&self) -> Contraction {
+        self.contraction
+    }
+
+    /// The correlation energy, hartree, the eight classes' sum.
+    #[must_use]
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub fn correlation_energy(&self, k: usize) -> f64 {
+        self.report[k].e_corr
+    }
+
+    /// The eight class energies, hartree, [`Class::ALL`]'s order.
+    #[must_use]
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub fn class_energies(&self, k: usize) -> &[f64] {
+        &self.classes[self.at(&self.classes, k)]
+    }
+
+    /// The Z-vector's true residual and H̃'s products.
+    #[must_use]
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub fn residual(&self, k: usize) -> (f64, usize) {
+        (self.report[k].residual, self.report[k].products)
+    }
+
+    /// The gate's six blocks' largest |A^L_pq|: core–core, active–active,
+    /// virtual–virtual, active–core, virtual–core, virtual–active.
+    #[must_use]
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub fn asymmetry(&self, k: usize) -> [f64; 6] {
+        self.report[k].asymmetry
+    }
+
+    /// z^c's largest element and the smallest inactive gap it divides by.
+    #[must_use]
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub fn inactive(&self, k: usize) -> (f64, f64) {
+        (self.report[k].max_zc, self.report[k].min_inactive_gap)
+    }
+
+    /// Z over the packed pairs, and z in every root's full layout, side
+    /// by side, on gpu0: every state's, the k-th's from k times one
+    /// state's length.
+    #[must_use]
+    pub fn multipliers(&self) -> (&DeviceBuf<f64>, &DeviceBuf<f64>) {
+        (&self.z_o, &self.z_c)
+    }
+
+    /// The mix the derivative pass takes, ρ = diag W over the roots of a
+    /// QD state, `[1]` at one root.
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub(crate) fn mix(&self, k: usize) -> &[f64] {
+        self.qd
+            .as_ref()
+            .map_or(&[1.0], |q| &q.mix[self.at(&q.mix, k)])
+    }
+
+    /// Of a QD state, ζ's pair matrix ([`Qd`]'s layout); none at one root.
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub(crate) fn pairs(&self, k: usize) -> Option<&[f64]> {
+        self.qd.as_ref().map(|q| &q.pairs[self.at(&q.pairs, k)])
+    }
+
+    /// Of a QD coupling, its part, h_PQ's, d^CAS's and d^PT2's; none
+    /// otherwise.
+    pub(crate) fn coupling(&self) -> Option<&Coupling> {
+        self.coupling.as_ref()
+    }
+
+    /// Of a QD coupling, its solves' report: E_Q − E_P, h_PQ's Φ, z^c's
+    /// largest and gate, and the three solves' residuals and tolerances
+    /// (h_PQ's, d^CAS's, d^PT2's; with `[nac] pieces = false` the folded
+    /// solve's, the others zero); none otherwise.
+    #[must_use]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the report's fields, as its record names them"
+    )]
+    pub fn coupling_report(&self) -> Option<(f64, f64, f64, [f64; 6], [[f64; 3]; 2])> {
+        self.coupling.as_ref().map(|k| {
+            let r = &k.report;
+            (
+                r.ediff,
+                r.phi,
+                r.max_zc,
+                r.asymmetry,
+                [r.residuals, r.tolerances],
+            )
+        })
+    }
+
+    /// Of a QD state, Θ every pair r < s; empty at one root.
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub(crate) fn theta(&self, k: usize) -> &[f64] {
+        self.qd
+            .as_ref()
+            .map_or(&[], |q| &q.theta[self.at(&q.theta, k)])
+    }
+
+    /// Of a QD state, what `gradient.json` records of it: the state,
+    /// H_eff's eigenvalues, `max_zeta`, `root_gap` and `heff_gap`.
+    #[must_use]
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub fn state(&self, k: usize) -> Option<(usize, &[f64], [f64; 3])> {
+        self.qd.as_ref().map(|q| {
+            let r = q.report[k];
+            (
+                q.states.get(k).copied().unwrap_or(0),
+                &q.eigenvalues[..],
+                [r.max_zeta, r.root_gap, r.heff_gap],
+            )
+        })
+    }
+
+    /// The extra MO adjoint (h̄, Λ, X) the derivative pass reads
+    /// (`fb_mcscf::gradient::MoAdjoint`'s layouts).
+    #[must_use]
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub fn adjoint(&self, k: usize) -> fb_mcscf::gradient::MoAdjoint<'_> {
+        fb_mcscf::gradient::MoAdjoint {
+            h_bar: &self.h_bar[self.at(&self.h_bar, k)],
+            lambda: &self.lambda[self.at(&self.lambda, k)],
+            x: &self.x[self.at(&self.x, k)],
+        }
+    }
+
+    /// The contraction's and the run's scalars `gradient.json` records:
+    /// `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap` and the gate's
+    /// six blocks, and PC's dropped counts (empty under SC).
+    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    pub(crate) fn report(&self, k: usize) -> (f64, f64, f64, f64, [f64; 6], Vec<u64>) {
+        let r = &self.report[k];
+        let dropped = match self.contraction {
+            Contraction::Pc => self.dropped[self.at(&self.dropped, k)].to_vec(),
+            Contraction::Sc => Vec::new(),
+        };
+        (
+            r.e_casscf,
+            r.e_corr,
+            r.max_zc,
+            r.min_inactive_gap,
+            r.asymmetry,
+            dropped,
+        )
+    }
+}

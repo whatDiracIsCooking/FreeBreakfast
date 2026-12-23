@@ -16,7 +16,7 @@ use fb_core_gpu::flow::Held;
 use fb_mcscf::nevpt2::divisions::{Divisions, divisions, spin_states};
 use serde::Serialize;
 
-use super::files::Nevpt2ResponseOutput;
+use super::output::Nevpt2ResponseOutput;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
@@ -115,14 +115,14 @@ pub(crate) struct Gaps {
 }
 
 impl Nevpt2ResponseOutput {
-    /// Of a QD state in a Hessian's run, its [`Gaps`].
+    /// Of a QD state in a Hessian's run (of one state), its [`Gaps`].
     pub(crate) fn gaps(&self) -> Option<Gaps> {
-        let r = self.qd.as_ref()?.report;
+        let r = self.qd.as_ref()?.report[0];
         Some(Gaps {
             qd_gap: r.qd_gap?,
             root_gap: r.root_gap,
             edge_gap: r.edge_gap,
-            min_inactive_gap: self.report.min_inactive_gap,
+            min_inactive_gap: self.report[0].min_inactive_gap,
             min_denominator: r.min_denominator,
         })
     }

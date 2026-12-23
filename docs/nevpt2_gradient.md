@@ -712,6 +712,11 @@ the CASSCF's `df_gradient` passes to `with_adjoint` with z over every root, ζ's
 symmetric combination in the same pass; `gradient.json`'s `energy` is
 H_eff's K-th eigenvalue. The layout's QD tenants are laid out only over two
 or more roots, so a one-root run's is the single state's, span for span.
+With `[gradient] roots` (#5095) the point, the forward walk and H_eff run
+once, then each state's Lagrangian in order on the same tenants, the last's
+walk beside a coupling's seed: the scratch is one state's (with no coupling,
+plus an `n_mo²` host end), the `Output` one entry a state. Several states'
+files and derivative pass are not built, refused `Unsupported`.
 
 **Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
 `quasi_degenerate`, fixed weights, every electron), `nevpt2_response`
@@ -831,6 +836,7 @@ the fold's u in h_PQ's mix and `Roots::correct` not called. `nac.json` holds `dy
 |---|---|---|
 | `[nevpt2]` with `[gradient]` | | The SC- or PC-NEVPT2 gradient (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[gradient] root` of a state average, at fixed or dynamic weights; `frozen_core` taken |
 | `[gradient] root` | 0 | Without `quasi_degenerate`, 0 alone; with it, the QD state K, H_eff's eigenvalues ascending; past the last is `InvalidConfig` naming the key |
+| `[gradient] roots` | | With `quasi_degenerate` at fixed weights, two or more distinct QD states, H_eff's eigenvalues ascending, `nevpt2_response` solving each in the list's order ("Steps"); one state is `root` |
 | `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket, at fixed or dynamic weights; beside `[gradient]` both properties in one run ("Steps") |
 | `[nac] pieces` | false | true reports h_PQ, d^CAS, d^PT2 and csf beside the total, three derivative passes; false one pass over their sum |
 | `[nac] mult_ediff`, `use_etfs` | false, false | "The coupling" |
@@ -843,7 +849,9 @@ beside `[nevpt2]` over a `[casscf]` of two or more roots without
 `quasi_degenerate` (the state-specific gradient of a state average's root:
 its reference is the QD gradient); `[gradient] root` other than 0 without
 `quasi_degenerate`; `[nac]` beside `[nevpt2]` without `quasi_degenerate`;
-`[nac]` with `frozen_core`; `[nac] states`
+`[gradient] roots` beside `root`, of one entry, repeated or past the
+last QD state, without `quasi_degenerate`, beside `[hessian]` or at
+dynamic weights; `[nac]` with `frozen_core`; `[nac] states`
 missing, equal or past the last QD state; `[nac] pieces` under `[casscf]`
 alone (and `[nac]` beside `[gradient]` there, which beside `[nevpt2]
 quasi_degenerate` plans both, "Steps");

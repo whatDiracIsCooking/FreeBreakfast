@@ -95,9 +95,11 @@ impl Step<MainBus> for DfGradient<Casscf> {
     /// `Unsupported`: [`gradient::fits`]'s (of a state average
     /// [`gradient::lagrangian_fits`]'s), a basis past the derivative
     /// kernels and a set `[eri] mem_per_gpu` under its calls' least,
-    /// naming the key; the store and its partner past the host cap.
+    /// naming the key; the store and its partner past the host cap; and
+    /// `[gradient] roots`, naming it: one pass a state is not built.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfGradientOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
+        crate::steps::gradient::refuse_roots(&shared.config, Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
         let dims = &shared.dims;
@@ -195,7 +197,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
         let state = solves_state(&shared.config);
         let rho = (nevpt2.as_ref()).map(|o| match o.coupling().filter(|_| !state) {
             Some(k) => &k.h_pq.mix[..],
-            None => o.mix(),
+            None => o.mix(0),
         });
         match (response.as_ref().map(|r| r.mix()).filter(|v| !v.is_empty())).or(rho) {
             Some(v) => out.mix.copy_from_slice(v),
@@ -315,7 +317,8 @@ impl Step<MainBus> for DfGradient<Casscf> {
                 }
                 None => {
                     let (z_o, z_c) = nevpt2.multipliers();
-                    (z_o, z_c, nevpt2.pairs(), nevpt2.theta(), nevpt2.adjoint())
+                    let (pairs, theta) = (nevpt2.pairs(0), nevpt2.theta(0));
+                    (z_o, z_c, pairs, theta, nevpt2.adjoint(0))
                 }
             };
             body.with_adjoint(

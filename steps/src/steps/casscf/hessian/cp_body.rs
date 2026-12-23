@@ -102,8 +102,8 @@ pub(super) fn compute(
                 Some(CpZ {
                     z_o: part(z_o, 0, z_o.len()),
                     z_c: part(z_c, 0, z_c.len()),
-                    theta: l.theta(),
-                    mix: l.mix(),
+                    theta: l.theta(0),
+                    mix: l.mix(0),
                     roots: l.roots(),
                 })
             }

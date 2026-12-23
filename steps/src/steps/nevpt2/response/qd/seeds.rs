@@ -20,7 +20,7 @@ use fb_mcscf::nevpt2::qd_adjoint::{QdAdjoint, SeedHandoff};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Dynamic;
 
-use super::super::files::Nevpt2ResponseOutput;
+use super::super::output::Nevpt2ResponseOutput;
 use super::super::walks::backwards as backwards_walk;
 
 /// Where the Lagrangian writes Λ: on gpu0, another step's pair loop's, or
@@ -212,7 +212,8 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
 /// `mult_ediff`), by [`Tenants::qd_backwards_rows`] over the walk
 /// [`backwards_walk`] at both on the tenants
 /// [`Spans::streamed`](fb_mcscf::nevpt2::lagrangian::Spans::streamed)
-/// lays at two seeds: the state's h̄ into `h_bar` and Λ into `out`'s,
+/// lays at two seeds: the state's h̄ into `h_bar` and Λ into `out`'s
+/// `at`-th state's,
 /// h_PQ's h̄ into the tenants and Λ into the coupling's; each seed's
 /// answer back, the state's first.
 ///
@@ -224,7 +225,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
     reason = "the point's fields, as the Lagrangian takes them"
 )]
 pub(super) fn backwards<'a>(
-    out: &mut Nevpt2ResponseOutput,
+    (out, at): (&mut Nevpt2ResponseOutput, usize),
     lagrange: &mut Tenants<'a>,
     held: &mut Held<'_>,
     (integrals, roots, weights): (
@@ -245,6 +246,7 @@ pub(super) fn backwards<'a>(
     ),
     h_bar: &mut DeviceScratch<'_, f64>,
 ) -> Result<[QdAdjoint<()>; 2]> {
+    let range = out.at(&out.lambda, at);
     let Nevpt2ResponseOutput {
         lambda,
         coupling: Some(coupling),
@@ -262,7 +264,7 @@ pub(super) fn backwards<'a>(
     };
     let pq = pair(eigenvalues, eigenvectors, coupling.states, mult_ediff)?;
     let ws = [w, &pq.w[..]];
-    let mut lambdas = [&mut lambda[..], &mut coupling.h_pq.lambda[..]];
+    let mut lambdas = [&mut lambda[range], &mut coupling.h_pq.lambda[..]];
     let got = lagrange.qd_backwards_rows(
         held,
         (h_mo, b),

@@ -212,7 +212,7 @@ impl Step<MainBus> for Nac<Nevpt2> {
             view.read(Nevpt2ResponseStep),
             view.read(CasscfStep),
         );
-        let (Some(k), Some((_, eigenvalues, _))) = (response.coupling(), response.state()) else {
+        let (Some(k), Some((_, eigenvalues, _))) = (response.coupling(), response.state(0)) else {
             return Err(Error::config("nac: nevpt2_response holds no QD coupling"));
         };
         let Some(n) = out.nevpt2.as_mut() else {

@@ -71,6 +71,10 @@ pub struct GradientTable {
     /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
     /// line, under any other method.
     pub root: Option<usize>,
+    /// Several QD states' gradients from one plan, two or more distinct
+    /// states, 0-based, H_eff's eigenvalues ascending, in the list's order
+    /// (`docs/nevpt2_gradient.md`, "Config"); absent, `root`'s one state.
+    pub roots: Option<Vec<usize>>,
     /// Whether the `gradient` step reads its files from the run's input
     /// instead of doing its work. Default false.
     pub load: bool,
@@ -89,8 +93,9 @@ impl Table for GradientTable {
     }
 
     /// Where the config asks for the gradient: under `[casscf]` a `root`
-    /// past the last root refused, `InvalidConfig` naming the key. Otherwise a `root`
-    /// refused, `InvalidConfig` naming the key, and under a method of
+    /// past the last root refused, `InvalidConfig` naming the key, and
+    /// `roots`' refusals ([`GradientTable::check_roots`]). Otherwise a `root`
+    /// or `roots` refused, `InvalidConfig` naming the key, and under a method of
     /// [`Gradient<M>`] an open shell, `Unsupported` at `[molecule]`'s spin
     /// line; the CASSCF's RDMs are spin-summed, so its ROHF start is taken.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
@@ -100,6 +105,9 @@ impl Table for GradientTable {
         let at = config.tables.at(Gradient::<Scf>::TABLE).unwrap_or_default();
         if config.written::<CasscfStep>() {
             let casscf = config.options::<CasscfStep>();
+            if let Some(roots) = &self.roots {
+                return self.check_roots(config, at, roots);
+            }
             let root = self.root.unwrap_or(0);
             if root >= casscf.nroots {
                 return Err(Error::config(format!(
@@ -114,6 +122,12 @@ impl Table for GradientTable {
             return Err(Error::config(format!(
                 "{at}: [gradient] root = {root}: a root is the CASSCF's, and the run's method \
                  is not [casscf]; remove the key"
+            )));
+        }
+        if let Some(roots) = &self.roots {
+            return Err(Error::config(format!(
+                "{at}: [gradient] roots = {roots:?}: the roots are QD-NEVPT2's states, and the \
+                 run's method is not [casscf]; remove the key"
             )));
         }
         // The method's own refusal of the reference first: a reference the
@@ -134,6 +148,54 @@ impl Table for GradientTable {
             )));
         }
         Ok(())
+    }
+}
+
+impl GradientTable {
+    /// `roots`' refusals at the table's line `at`, each `InvalidConfig`
+    /// naming the key: beside `root`; one entry, which is `root`'s; an
+    /// entry repeated or past the last of `[casscf]`'s roots; without
+    /// `[nevpt2] quasi_degenerate`, beside `[hessian]`, and with `[casscf]
+    /// dynamic_weights_beta`, the states being QD-NEVPT2's at fixed weights.
+    fn check_roots(&self, config: &Config, at: &str, roots: &[usize]) -> Result<()> {
+        use crate::steps::{hessian::sum::Hessian, nevpt2::Nevpt2Step};
+        let n = config.options::<CasscfStep>().nroots;
+        let past = roots.iter().find(|&&k| k >= n);
+        let twice = (roots.iter().enumerate()).find(|(k, r)| roots[..*k].contains(r));
+        let qd = config.written::<Nevpt2Step>() && config.options::<Nevpt2Step>().quasi_degenerate;
+        let beta = config.options::<CasscfStep>().dynamic_weights_beta;
+        let why = [
+            (self.root).map(|r| format!("beside [gradient] root = {r}: one state's key; set one")),
+            (roots.len() < 2).then(|| "one state is spelt [gradient] root".to_owned()),
+            past.map(|k| format!("{k} is past the last of [casscf]'s {n} roots, 0-based")),
+            twice.map(|(_, r)| format!("{r} is listed twice")),
+            (!qd).then(|| "without [nevpt2] quasi_degenerate: they are QD states".to_owned()),
+            (config.written::<Hessian<Scf>>()).then(|| "beside [hessian], one state's".to_owned()),
+            beta.map(|b| {
+                format!("with [casscf] dynamic_weights_beta = {b}: at fixed weights alone")
+            }),
+        ];
+        match why.into_iter().flatten().next() {
+            Some(why) => Err(Error::config(format!(
+                "{at}: [gradient] roots = {roots:?}: {why}"
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Step `step`'s refusal of `[gradient] roots`, `Unsupported` naming the
+/// key: a derivative pass a state is not built.
+///
+/// # Errors
+/// That refusal, where the config has the key.
+pub(crate) fn refuse_roots(config: &Config, step: &str) -> Result<()> {
+    match &config.options::<Gradient<Scf>>().roots {
+        Some(roots) => Err(Error::unsupported(format!(
+            "{step}: [gradient] roots = {roots:?}: one derivative pass a state is not built \
+             (implemented by: [gradient] root)"
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -328,4 +390,120 @@ pub(crate) fn record<'a>(
         record["terms"] = terms.into();
     }
     record
+}
+
+#[cfg(test)]
+mod tests {
+    //! `[gradient] roots` (tier 3, `docs/nevpt2_gradient.md`, "Config"):
+    //! each refusal at setup, `InvalidConfig` naming the key, and the
+    //! QD-NEVPT2 gradient's plan of two states refused by `df_gradient`,
+    //! `Unsupported` naming it, until one pass a state is built.
+
+    use fb_core::error_handling::{ErrorKind, Result};
+    use fb_core_gpu::budget::Backing;
+
+    use crate::bus::Config;
+
+    /// Water's SA3 in cc-pVDZ with `casscf` among `[casscf]`'s keys and
+    /// `tables` after it.
+    fn dry(casscf: &str, tables: &str) -> Result<crate::Run> {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let text = format!(
+            "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n\
+             aux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 4\nnelecas = 4\nnroots = 3\n\
+             {casscf}{tables}"
+        );
+        let mut config = Config::parse(&text, &data)?;
+        config.output = None;
+        crate::run(config, Backing::Dry)
+    }
+
+    const QD: &str = "[nevpt2]\nquasi_degenerate = true\n";
+
+    /// Each refusal of `roots`, by what its message names.
+    #[test]
+    fn each_refusal_of_roots_names_the_key() {
+        let cases = [
+            (
+                "",
+                format!("{QD}[gradient]\nroot = 0\nroots = [0, 2]\n"),
+                "root = 0",
+            ),
+            (
+                "",
+                format!("{QD}[gradient]\nroots = [1]\n"),
+                "spelt [gradient] root",
+            ),
+            (
+                "",
+                format!("{QD}[gradient]\nroots = [0, 3]\n"),
+                "past the last",
+            ),
+            (
+                "",
+                format!("{QD}[gradient]\nroots = [1, 1]\n"),
+                "listed twice",
+            ),
+            (
+                "",
+                "[nevpt2]\n[gradient]\nroots = [0, 2]\n".to_owned(),
+                "quasi_degenerate",
+            ),
+            (
+                "",
+                "[gradient]\nroots = [0, 2]\n".to_owned(),
+                "quasi_degenerate",
+            ),
+            (
+                "",
+                format!("{QD}[gradient]\nroots = [0, 2]\n[hessian]\n"),
+                "[hessian]",
+            ),
+            (
+                "dynamic_weights_beta = 3.0\n",
+                format!("{QD}[gradient]\nroots = [0, 2]\n"),
+                "dynamic_weights_beta",
+            ),
+        ];
+        for (casscf, tables, names) in cases {
+            let Err(error) = dry(casscf, &tables) else {
+                panic!("{tables} is refused");
+            };
+            println!("{tables:?}: {error}");
+            assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+            assert!(error.message.contains("[gradient] roots = ["), "{error}");
+            assert!(error.message.contains(names), "{error}");
+        }
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let scf = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n\
+                   aux_basis = \"cc-pvdz-jkfit\"\n[scf]\n[gradient]\nroots = [0, 1]\n";
+        let mut config = Config::parse(scf, &data).unwrap();
+        config.output = None;
+        let Err(error) = crate::run(config, Backing::Dry) else {
+            panic!("roots under [scf] is refused");
+        };
+        println!("[scf]: {error}");
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        assert!(
+            error.message.contains("[gradient] roots = [0, 1]"),
+            "{error}"
+        );
+    }
+
+    /// Two QD states' gradient plans `nevpt2_response` over both, and
+    /// `df_gradient` refuses it, naming the key.
+    #[test]
+    fn the_gradient_of_two_states_is_refused_by_the_derivative_pass() {
+        let Err(error) = dry("", &format!("{QD}[gradient]\nroots = [0, 2]\n")) else {
+            panic!("two states' derivative pass is refused");
+        };
+        println!("{error}");
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+        assert!(
+            error
+                .message
+                .contains("df_gradient: [gradient] roots = [0, 2]"),
+            "{error}"
+        );
+    }
 }

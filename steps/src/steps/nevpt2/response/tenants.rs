@@ -6,10 +6,9 @@
 
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
-use fb_ci::strings::StringSet;
+use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::budget::{Layout, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, syevd_lwork};
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
@@ -30,7 +29,6 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::Space;
 use crate::steps::{GPU0, OP_N, OP_T};
-use fb_ci::strings::StringSpans;
 
 /// The most bytes, of each kind, a class walk's scratch takes backwards: the
 /// whole walk's where it is under this, else the widest batch under it, never
@@ -120,8 +118,9 @@ pub(in crate::steps) struct Tenants {
     /// Z and z, the Lagrangian's on the host, on their way up.
     pub(in crate::steps) h_zo: Span<f64>,
     pub(in crate::steps) h_zc: Span<f64>,
-    /// Of a QD coupling, d^CAS's and d^PT2's.
+    /// Of a QD coupling, d^CAS's and d^PT2's, else of several QD states their h̄ and X's end.
     pub(super) coupling: Option<super::nac::Spans>,
+    pub(super) end: Option<Span<f64>>,
     /// With dynamic weights, G's and the roots' Z-vectors'.
     pub(in crate::steps::nevpt2) dynamic: Option<super::dynamic::Spans>,
     /// In a QD Hessian's run, [`layout`]'s alone, the edge's solve.
@@ -313,6 +312,7 @@ fn lay(
     let at = (&mut device, &mut pinned);
     let coupling = coupling.then(|| super::nac::Spans::new(at, (n, nc, a), (roots, dim, count)));
     let coupling = coupling.transpose()?;
+    let end = super::qd::end(shared, coupling.is_some(), &mut pinned);
     parts.mark("a coupling's", &device, &pinned);
     let at = (&mut device, &mut pinned);
     let dynamic = super::dynamic::Spans::new(shared, at, (n, a), (roots, dim, count))?;
@@ -357,6 +357,7 @@ fn lay(
         h_zo,
         h_zc,
         coupling,
+        end,
         dynamic,
         edge,
         parts: parts.named,

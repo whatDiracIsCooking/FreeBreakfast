@@ -192,9 +192,9 @@ impl Step<MainBus> for Gradient<Casscf> {
         };
         record.energy = (casscf.energies().get(record.root).copied()).unwrap_or(f64::NAN);
         if let Some(nevpt2) = view.read_optional(Nevpt2ResponseStep) {
-            let (e_casscf, e_corr, max_zc, min_inactive_gap, asymmetry, dropped) = nevpt2.report();
+            let (e_casscf, e_corr, max_zc, min_inactive_gap, asymmetry, dropped) = nevpt2.report(0);
             record.energy = e_casscf + e_corr;
-            let (qd, gaps) = (nevpt2.state(), nevpt2.state().map(|(_, _, gaps)| gaps));
+            let (qd, gaps) = (nevpt2.state(0), nevpt2.state(0).map(|(_, _, gaps)| gaps));
             record.nevpt2 = Some(Nevpt2Record {
                 contraction: format!("{:?}", nevpt2.contraction()).to_lowercase(),
                 e_casscf,
@@ -210,7 +210,7 @@ impl Step<MainBus> for Gradient<Casscf> {
                 heff_gap: gaps.map(|g| g[2]),
             });
             record.residuals.copy_from_slice(nevpt2.residuals());
-            (record.mix.iter_mut().zip(nevpt2.mix())).for_each(|(to, v)| *to = *v);
+            (record.mix.iter_mut().zip(nevpt2.mix(0))).for_each(|(to, v)| *to = *v);
         }
         record.gradient_norm = casscf.gradient_norm();
         record.weights.copy_from_slice(casscf.weights());
