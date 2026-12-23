@@ -1,0 +1,139 @@
+{
+ "file": "radial.npy",
+ "shape": [
+  1780,
+  2
+ ],
+ "columns": [
+  "r_bohr",
+  "dr"
+ ],
+ "cases": [
+  {
+   "z": 1,
+   "level": 0,
+   "n_rad": 10,
+   "xi": 0.8,
+   "offset": 0
+  },
+  {
+   "z": 1,
+   "level": 3,
+   "n_rad": 50,
+   "xi": 0.8,
+   "offset": 10
+  },
+  {
+   "z": 1,
+   "level": 9,
+   "n_rad": 200,
+   "xi": 0.8,
+   "offset": 60
+  },
+  {
+   "z": 6,
+   "level": 0,
+   "n_rad": 15,
+   "xi": 1.1,
+   "offset": 260
+  },
+  {
+   "z": 6,
+   "level": 3,
+   "n_rad": 75,
+   "xi": 1.1,
+   "offset": 275
+  },
+  {
+   "z": 6,
+   "level": 9,
+   "n_rad": 200,
+   "xi": 1.1,
+   "offset": 350
+  },
+  {
+   "z": 8,
+   "level": 0,
+   "n_rad": 15,
+   "xi": 0.9,
+   "offset": 550
+  },
+  {
+   "z": 8,
+   "level": 3,
+   "n_rad": 75,
+   "xi": 0.9,
+   "offset": 565
+  },
+  {
+   "z": 8,
+   "level": 9,
+   "n_rad": 200,
+   "xi": 0.9,
+   "offset": 640
+  },
+  {
+   "z": 16,
+   "level": 0,
+   "n_rad": 20,
+   "xi": 1.0,
+   "offset": 840
+  },
+  {
+   "z": 16,
+   "level": 3,
+   "n_rad": 80,
+   "xi": 1.0,
+   "offset": 860
+  },
+  {
+   "z": 16,
+   "level": 9,
+   "n_rad": 200,
+   "xi": 1.0,
+   "offset": 940
+  },
+  {
+   "z": 26,
+   "level": 0,
+   "n_rad": 30,
+   "xi": 1.2,
+   "offset": 1140
+  },
+  {
+   "z": 26,
+   "level": 3,
+   "n_rad": 90,
+   "xi": 1.2,
+   "offset": 1170
+  },
+  {
+   "z": 26,
+   "level": 9,
+   "n_rad": 200,
+   "xi": 1.2,
+   "offset": 1260
+  },
+  {
+   "z": 36,
+   "level": 0,
+   "n_rad": 30,
+   "xi": 0.9,
+   "offset": 1460
+  },
+  {
+   "z": 36,
+   "level": 3,
+   "n_rad": 90,
+   "xi": 0.9,
+   "offset": 1490
+  },
+  {
+   "z": 36,
+   "level": 9,
+   "n_rad": 200,
+   "xi": 0.9,
+   "offset": 1580
+  }
+ ]
+}

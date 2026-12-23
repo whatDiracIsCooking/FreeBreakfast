@@ -1,0 +1,138 @@
+{
+ "box_points": 160,
+ "box_pad_bohr": 3.0,
+ "cloud_points_per_atom": 48,
+ "cloud_sigma_bohr": 0.6,
+ "random4": {
+  "seed": 52780,
+  "choices": [
+   1,
+   6,
+   8
+  ],
+  "cube_bohr": 4.0,
+  "min_separation_bohr": 1.5
+ },
+ "cases": [
+  {
+   "name": "water",
+   "z": [
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.0,
+     0.0,
+     0.22166487441148175
+    ],
+    [
+     0.0,
+     1.4309006215206648,
+     -0.886659497645927
+    ],
+    [
+     0.0,
+     -1.4309006215206648,
+     -0.886659497645927
+    ]
+   ],
+   "seed": 5278,
+   "points_file": "becke_water_points.npy",
+   "points_shape": [
+    304,
+    3
+   ],
+   "weights_file": "becke_water_weights.npy",
+   "weights_shape": [
+    304,
+    3
+   ]
+  },
+  {
+   "name": "formaldehyde",
+   "z": [
+    6,
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     2.2771199801008994
+    ],
+    [
+     1.7843375761908096,
+     0.0,
+     -1.1063361700307908
+    ],
+    [
+     -1.7843375761908096,
+     0.0,
+     -1.1063361700307908
+    ]
+   ],
+   "seed": 5279,
+   "points_file": "becke_formaldehyde_points.npy",
+   "points_shape": [
+    352,
+    3
+   ],
+   "weights_file": "becke_formaldehyde_weights.npy",
+   "weights_shape": [
+    352,
+    4
+   ]
+  },
+  {
+   "name": "random4",
+   "z": [
+    6,
+    1,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.10994650301393616,
+     2.580266835070633,
+     0.22888997026466917
+    ],
+    [
+     1.4868316496916507,
+     0.8381621290946275,
+     1.6073582161514333
+    ],
+    [
+     2.735907358654812,
+     1.9115173183386411,
+     2.334402196549542
+    ],
+    [
+     1.5336258271656629,
+     2.405631537366618,
+     3.798679150256125
+    ]
+   ],
+   "seed": 5280,
+   "points_file": "becke_random4_points.npy",
+   "points_shape": [
+    352,
+    3
+   ],
+   "weights_file": "becke_random4_weights.npy",
+   "weights_shape": [
+    352,
+    4
+   ]
+  }
+ ]
+}

@@ -1,0 +1,39 @@
+{
+ "file": "atomic_points.npy",
+ "shape": [
+  45460,
+  4
+ ],
+ "columns": [
+  "x_bohr",
+  "y_bohr",
+  "z_bohr",
+  "weight"
+ ],
+ "cases": [
+  {
+   "z": 1,
+   "level": 3,
+   "n_points": 9808,
+   "offset": 0
+  },
+  {
+   "z": 6,
+   "level": 3,
+   "n_points": 14118,
+   "offset": 9808
+  },
+  {
+   "z": 8,
+   "level": 3,
+   "n_points": 14082,
+   "offset": 23926
+  },
+  {
+   "z": 26,
+   "level": 1,
+   "n_points": 7452,
+   "offset": 38008
+  }
+ ]
+}

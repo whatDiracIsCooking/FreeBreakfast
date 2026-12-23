@@ -1,0 +1,31 @@
+[package]
+name = "fb-grid"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Per-atom DFT grids on the host: PySCF's default scheme, its Becke partition and its derivatives, prototyped"
+
+[lib]
+name = "fb_grid"
+path = "src/lib.rs"
+
+# The rebuild's device-free crates, as experimental/sad_factor takes them:
+# the SAD stamps and their densities, the basis, the molecule and the .npy
+# reader. None links wwr.
+[dependencies]
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-io = { path = "../../io" }
+fb-stamps = { path = "../../stamps" }
+# A grid's atoms and points on the caller's thread pool.
+rayon = "1"
+
+[dev-dependencies]
+# The goldens' JSON headers (tests/data/), each float read back to the bit
+# Python wrote.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs (geometries, points, perturbations) for the later
+# modules' tests: a seedable generator, and the property tests' runner.
+rand = { version = "0.10", default-features = false }
+rand_xorshift = "0.5"
+proptest = "1"

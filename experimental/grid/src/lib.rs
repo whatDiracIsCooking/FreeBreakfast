@@ -1,0 +1,39 @@
+//! Per-atom DFT grids on the host: PySCF's default scheme (Treutler-Ahlrichs
+//! radial rule, Lebedev angular rules, NWChem pruning, levels 0 to 9) and
+//! the original Becke partition with Treutler's radius adjustment, with its
+//! nuclear derivatives (README.md).
+//!
+//! Each module is its own file, so the milestone's issues never edit the
+//! same one; `tests/data/` holds the PySCF goldens they compare against.
+
+#![forbid(unsafe_code)]
+
+/// The Lebedev angular rules.
+pub mod lebedev;
+
+/// The Treutler-Ahlrichs radial rule.
+pub mod radial;
+
+/// The Becke partition weights.
+pub mod becke;
+
+/// The spherically averaged SAD density of an atom, and its superposition.
+pub mod density;
+
+/// One element's pruned atomic grid, keyed by (Z, level).
+pub mod atomic;
+
+/// A molecule's grid: the atomic stamps placed and partitioned.
+pub mod molecule;
+
+/// The Becke weights' first nuclear derivatives.
+pub mod becke_d1;
+
+/// The Becke weights' second nuclear derivatives.
+pub mod becke_d2;
+
+/// The Becke weights' third nuclear derivatives.
+pub mod becke_d3;
+
+/// The grid response of a model functional: its gradient, Hessian and cubic.
+pub mod response;

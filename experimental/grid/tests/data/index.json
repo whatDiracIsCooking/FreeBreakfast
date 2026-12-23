@@ -1,0 +1,11 @@
+{
+ "pyscf_version": "2.14.0",
+ "goldens": [
+  "radial",
+  "atomic_shells",
+  "atomic_points",
+  "becke",
+  "molecular",
+  "errors"
+ ]
+}
