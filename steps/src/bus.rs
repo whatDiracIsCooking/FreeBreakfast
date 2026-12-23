@@ -33,6 +33,7 @@ use serde::Deserialize;
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
 use crate::steps::casscf::cubic::response::CasscfCubicResponseOutput;
+use crate::steps::casscf::cubic::roots::CasscfCubicRootsOutput;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseOutput;
 use crate::steps::casscf::{CasscfOutput, CasscfStep};
@@ -380,7 +381,7 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
 /// `[orthogonalizer]`, `[metric]`, `[one_electron_gradient]`,
 /// `[df_gradient]`, `[one_electron_hessian]`,
 /// `[one_electron_cubic]`, `[df_cubic]`, `[cubic_response]`,
-/// `[casscf_cubic_response]`,
+/// `[casscf_cubic_response]`, `[casscf_cubic_roots]`,
 /// `[mp2_pairs]`, `[mp2_density]`, `[mp2_lagrangian]`,
 /// `[mo_store]`,
 /// `[mp2_hessian_amplitudes]`, `[mp2_hessian_response]`):
@@ -1089,6 +1090,7 @@ pub struct MainBus {
     pub(crate) nac: Slot<NacOutput>,
     pub(crate) casscf_hessian_response: Slot<CasscfHessianResponseOutput>,
     pub(crate) casscf_cubic_response: Slot<CasscfCubicResponseOutput>,
+    pub(crate) casscf_cubic_roots: Slot<CasscfCubicRootsOutput>,
     pub(crate) nevpt2_hessian_response: Slot<Nevpt2HessianResponseOutput>,
     pub(crate) nevpt2_hessian_skeleton: Slot<Nevpt2HessianSkeletonOutput>,
     pub(crate) nevpt2_eigenvector_response: Slot<Nevpt2EigenvectorResponseOutput>,
@@ -1303,6 +1305,7 @@ impl MainBus {
             nac: Slot::new(),
             casscf_hessian_response: Slot::new(),
             casscf_cubic_response: Slot::new(),
+            casscf_cubic_roots: Slot::new(),
             nevpt2_hessian_response: Slot::new(),
             nevpt2_hessian_skeleton: Slot::new(),
             nevpt2_eigenvector_response: Slot::new(),

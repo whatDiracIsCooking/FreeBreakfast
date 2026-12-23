@@ -3,51 +3,46 @@
 //! body's ([`spans`](spans::spans)), then [`response`]; at a state average's root z^x
 //! first ([`zx`]), the average's point beside the root's, then
 //! [`response_averaged`], with the solve's ℍ^x and φ^x at an equal-weight
-//! block holding the root.
+//! block holding the root. The point and the groups past the host
+//! inputs are [`groups`], which `casscf_cubic_roots` calls at each root.
 
 use std::marker::PhantomData;
 
+use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
-use fb_ci::strings::DeviceStringSet;
+use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::Lease;
+use fb_core_gpu::budget::{Lease, PinnedScratch};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::ActiveSpaceInto;
-use fb_integrals_host::df_metric_hessian::metric_first_gather;
-use fb_integrals_host::one_electron_derivative::{
-    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
-};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point;
-use fb_mcscf::df_cubic::{K2Average, K2Inputs, response, response_averaged};
+use fb_mcscf::df_cubic::{K2Average, K2Inputs, ResponseSpans, response, response_averaged};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::{Average, CasscfCubicResponseOutput, CasscfCubicResponseStep, zx};
-use crate::bus::MainBus;
-use crate::steps::casscf::CasscfStep;
+use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::gradient::space_of;
+use crate::steps::casscf::hessian::every_first;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
-use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::casscf::{CasscfOutput, CasscfStep};
+use crate::steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::df::DfHessian;
-use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
-use crate::steps::metric::MetricStep;
+use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::metric::{MetricOutput, MetricStep};
+use crate::steps::selection::Space;
 use crate::steps::{GPU0, aux_basis};
 
 mod spans;
-use spans::{Spans, pack};
-pub(super) use spans::{atoms, spans};
+pub(crate) use spans::{InputSpans, PointSpans, Spans, atoms, pack, past, spans};
 
 /// The step's `compute` (its doc).
-#[allow(
-    clippy::too_many_lines,
-    reason = "the point, the host inputs and λ^x off the bus, then the body"
-)]
 pub(super) fn compute(
     out: &mut CasscfCubicResponseOutput,
     view: &View<'_, MainBus, CasscfCubicResponseStep>,
@@ -58,42 +53,32 @@ pub(super) fn compute(
     let aux = aux_basis::<CasscfCubicResponseStep>(shared)?;
     let dims = &shared.dims;
     let (space, sets) = space_of(shared)?;
-    let (casscf, core) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
+    let casscf = view.read(CasscfStep);
     let average = super::average(shared, Some(casscf.weights()))?;
-    let (n, q, n_atom) = (dims.n_ao, dims.eri.n_aux, dims.n_atom);
+    let (n, n_atom) = (dims.n_ao, dims.n_atom);
     let (m, nc, a) = (n, space.n_core, space.n_act);
     let r = average.as_ref().map_or(1, |s| s.weights.len());
     let dim = sets.0.count() * sets.1.count();
     let n3 = 3 * n_atom;
-    let Spans { body, point, .. } = spans(shared, (&space, &sets), out.atoms, average.as_ref())?;
-    let (eri, metric) = (view.read(EriStep), view.read(MetricStep));
-    let manager = eri.fitted()?;
-    let (h, c) = (part(core.h(), 0, n * n), part(casscf.c(), 0, n * m));
-    let roots = part(casscf.vectors(), 0, dim * r);
+    let Spans {
+        body,
+        point,
+        inputs,
+        ..
+    } = spans(shared, (&space, &sets), out.atoms, average.as_ref())?;
     // M¹, and every coordinate's S^x and h^x, on the host.
     let store = view.read(HessianShellStep);
-    let mut host_m1 = scratch.pinned(GPU0, point.host_m1);
-    let [mut s_x, mut h_x, mut v_x] = point.first.map(|s| scratch.pinned(GPU0, s));
-    let every = 0..n_atom;
-    let built = !holds_first_derivatives(shared);
-    let charges = point_charges(&shared.molecule);
-    shared.host_pool().install(|| {
-        metric_first_gather(aux, store.metric_first(), &mut host_m1);
-        if built {
-            overlap_derivative_into(&shared.basis, every.clone(), &mut s_x);
-            kinetic_derivative_into(&shared.basis, every.clone(), &mut h_x);
-            potential_en_derivative_into(&shared.basis, &charges, every.clone(), &mut v_x);
-        } else {
-            let layout = store.layout();
-            layout.gather_invariant(store.overlap_first(), every.clone(), &mut s_x);
-            layout.gather_invariant(store.kinetic_first(), every.clone(), &mut h_x);
-            layout.gather_potential_en(store.potential_first(), every.clone(), &mut v_x);
-        }
-        h_x.iter_mut().zip(v_x.iter()).for_each(|(t, v)| *t += v);
-    });
+    let mut host_m1 = scratch.pinned(GPU0, inputs.host_m1);
+    let [mut s_x, mut h_x, mut v_x] = inputs.first.map(|s| scratch.pinned(GPU0, s));
+    every_first(
+        shared,
+        aux,
+        &store,
+        (&mut host_m1, &mut s_x, &mut h_x, &mut v_x),
+    );
     // z^x, before any tenant past the solve's is carved: its scratch is
     // the region the body's takes after it.
-    let mut ends = point.ends.carve(scratch);
+    let mut ends = inputs.ends.carve(scratch);
     if let Some(s) = &average {
         let first = (&host_m1[..], &s_x[..], &h_x[..], &v_x[..]);
         zx::solve(
@@ -106,7 +91,130 @@ pub(super) fn compute(
         let largest = ends.block[1].iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         out.phi = s.eliminates().then_some(largest);
     }
-    let holds_block = body.holds_block();
+    // λ^x, and at a state average z and z^x, a column a coordinate.
+    let response_out = view.read(CasscfHessianResponseStep);
+    let count = Pairs::new(m, nc, a)?.count();
+    let theta = average.as_ref().map_or(0, Average::slots);
+    let (orbital, ci, theta_x) = response_out.lambda();
+    let columns = (
+        &orbital[..n3 * count],
+        &ci[..n3 * dim * r],
+        &theta_x[..n3 * theta],
+    );
+    let mut lambda = scratch.pinned(GPU0, inputs.lambda);
+    pack(&mut lambda, columns, n3);
+    let [mut z, z_o, z_c] = inputs.z.map(|s| scratch.pinned(GPU0, s));
+    let mut zx = scratch.pinned(GPU0, inputs.zx);
+    if let Some(s) = &average {
+        let multipliers = view.read_optional(super::CasscfResponseStep);
+        let multipliers = multipliers
+            .as_deref()
+            .ok_or_else(|| super::no_z(<CasscfCubicResponseStep as Step<MainBus>>::NAME))?;
+        let (device_o, device_c) = multipliers.z();
+        let stream = held.gpu(GPU0).stream();
+        let read = (stream.download(z_o, &part(device_o, 0, count))?)
+            .join(stream.download(z_c, &part(device_c, 0, dim * r))?)?;
+        let (z_o, z_c) = turn_read!(read)?;
+        let (orbital, rest) = z.split_at_mut(count);
+        let (ci, theta) = rest.split_at_mut(dim * r);
+        orbital.copy_from_slice(&z_o);
+        ci.copy_from_slice(&z_c);
+        theta
+            .iter_mut()
+            .zip(s.rotating(multipliers.theta()))
+            .for_each(|(to, t)| *to = t);
+        out.z_norm = z.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let [o, c, t] = &out.zx;
+        pack(&mut zx, (o, c, t), n3);
+    }
+    let stacks = view.read(DfHessian::<Casscf>(PhantomData));
+    let [coupling, phi] = &ends.block;
+    let averaged = average.as_ref().map(|s| Averaged {
+        weights: &s.weights,
+        z: &z,
+        zx: &zx,
+        block: body.holds_block().then_some((&coupling[..], &phi[..])),
+    });
+    let (core, metric, eri) = (
+        view.read(CoreHamiltonianStep),
+        view.read(MetricStep),
+        view.read(EriStep),
+    );
+    let at = At {
+        aux,
+        reads: (&casscf, &core, &metric, eri.fitted()?),
+        space: (&space, &sets),
+        one_hot: stacks.one_hot(),
+        first: (host_m1, &s_x, &h_x),
+        lambda: &lambda,
+        averaged,
+    };
+    let CasscfCubicResponseOutput { e2, e1, e0, .. } = out;
+    groups(shared, held, (body, point, scratch), at, [e2, e1, e0])
+}
+
+/// A state average's share of [`At`]: the weights, z and z^x a column a
+/// coordinate in the operator's layout, and at an equal-weight block
+/// holding the root the solve's ℍ^x and φ^x.
+pub(crate) struct Averaged<'a> {
+    pub(crate) weights: &'a [f64],
+    pub(crate) z: &'a [f64],
+    pub(crate) zx: &'a [f64],
+    pub(crate) block: Option<(&'a [f64], &'a [f64])>,
+}
+
+/// What [`groups`] reads past its spans: the aux basis; the CASSCF's,
+/// the core Hamiltonian's and the metric's outputs and the manager; the
+/// space and its strings; the root's weights over the CASSCF's roots; M¹ (pinned, the
+/// upload's host end), S^x and h^x on the host; λ^x a column a
+/// coordinate; and at a state average its share.
+pub(crate) struct At<'a, 'l> {
+    pub(crate) aux: &'a BasisSet,
+    pub(crate) reads: (
+        &'a CasscfOutput,
+        &'a CoreHamiltonianOutput,
+        &'a MetricOutput,
+        &'a EriManager,
+    ),
+    pub(crate) space: (&'a Space, &'a (StringSet, StringSet)),
+    pub(crate) one_hot: &'a [f64],
+    pub(crate) first: (PinnedScratch<'l, f64>, &'a [f64], &'a [f64]),
+    pub(crate) lambda: &'a [f64],
+    pub(crate) averaged: Option<Averaged<'a>>,
+}
+
+/// The groups k = 2, 1 and 0 at the root `at.one_hot` picks: the root's
+/// point at the CASSCF's C, the root's γ and Γ and (at a state average)
+/// the average's, read back, the active-space integrals and the Fock at
+/// both ([`fb_mcscf::fock::build`]), then [`response`], or at a state
+/// average [`response_averaged`], into `groups`.
+///
+/// # Errors
+/// An enqueue's, a copy's or a read's failure, the manager calls' and the
+/// body's.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the strings, the RDMs, the active space and the Fock at two points, then the body"
+)]
+pub(crate) fn groups(
+    shared: &Shared,
+    held: &mut Held<'_>,
+    (body, point, scratch): (ResponseSpans, PointSpans, &Lease<'_>),
+    at: At<'_, '_>,
+    [e2, e1, e0]: [&mut [f64]; 3],
+) -> Status {
+    let dims = &shared.dims;
+    let (casscf, core, metric, manager) = at.reads;
+    let aux = at.aux;
+    let (space, sets) = at.space;
+    let (n, q) = (dims.n_ao, dims.eri.n_aux);
+    let (m, nc, a) = (n, space.n_core, space.n_act);
+    let r = at.averaged.as_ref().map_or(1, |s| s.weights.len());
+    let dim = sets.0.count() * sets.1.count();
+    let count = Pairs::new(m, nc, a)?.count();
+    let (h, c) = (part(core.h(), 0, n * n), part(casscf.c(), 0, n * m));
+    let roots = part(casscf.vectors(), 0, dim * r);
+    let charges = point_charges(&shared.molecule);
     let mut tenants = body.carve(scratch);
     // The strings and M¹ to gpu0, their host ends the lease's tenants
     // until the step-end sync; then the root's γ and Γ, and the average's,
@@ -120,11 +228,10 @@ pub(super) fn compute(
     let [alpha, beta] = point.strings.map(|s| scratch.pinned(GPU0, s));
     drop(device_sets.0.upload(stream, &sets.0, alpha)?);
     drop(device_sets.1.upload(stream, &sets.1, beta)?);
+    let (host_m1, s_x, h_x) = at.first;
     let mut m1 = scratch.device(GPU0, point.m1);
     drop(stream.upload(&mut m1, host_m1)?);
-    let stacks = view.read(DfHessian::<Casscf>(PhantomData));
-    let one_hot = stacks.one_hot();
-    let weights = average.as_ref().map_or(one_hot, |s| &s.weights[..]);
+    let weights = at.averaged.as_ref().map_or(at.one_hot, |s| s.weights);
     let rdms = point.rdms.map(|p| p.map(|s| scratch.device(GPU0, s)));
     let mut rdm_scratch = scratch.device(GPU0, point.rdm);
     let [[mut gamma, mut gamma2], [mut gamma_avg, mut gamma2_avg]] = rdms;
@@ -133,7 +240,7 @@ pub(super) fn compute(
     let at_root = (&mut gamma, &mut gamma2, host_gamma, host_gamma2);
     let at_average = (&mut gamma_avg, &mut gamma2_avg, host_avg, host2_avg);
     let mut host = [None, None];
-    let reads = [at_root, at_average].into_iter().zip([one_hot, weights]);
+    let reads = [at_root, at_average].into_iter().zip([at.one_hot, weights]);
     for (((gamma, gamma2, h1, h2), w), to) in reads.zip(&mut host).take(r.min(2)) {
         rdm::rdm12(
             gpu,
@@ -151,41 +258,6 @@ pub(super) fn compute(
     let [Some(root_rdms), average_rdms] = host else {
         unreachable!("the root's RDMs are read first");
     };
-    // λ^x, and at a state average z and z^x, a column a coordinate.
-    let response_out = view.read(CasscfHessianResponseStep);
-    let count = Pairs::new(m, nc, a)?.count();
-    let theta = average.as_ref().map_or(0, Average::slots);
-    let (orbital, ci, theta_x) = response_out.lambda();
-    let columns = (
-        &orbital[..n3 * count],
-        &ci[..n3 * dim * r],
-        &theta_x[..n3 * theta],
-    );
-    let mut lambda = scratch.pinned(GPU0, point.lambda);
-    pack(&mut lambda, columns, n3);
-    let [mut z, z_o, z_c] = point.z.map(|s| scratch.pinned(GPU0, s));
-    let mut zx = scratch.pinned(GPU0, point.zx);
-    if let Some(s) = &average {
-        let multipliers = view.read_optional(super::CasscfResponseStep);
-        let multipliers = multipliers
-            .as_deref()
-            .ok_or_else(|| super::no_z(<CasscfCubicResponseStep as Step<MainBus>>::NAME))?;
-        let (device_o, device_c) = multipliers.z();
-        let read = (stream.download(z_o, &part(device_o, 0, count))?)
-            .join(stream.download(z_c, &part(device_c, 0, dim * r))?)?;
-        let (z_o, z_c) = turn_read!(read)?;
-        let (orbital, rest) = z.split_at_mut(count);
-        let (ci, theta) = rest.split_at_mut(dim * r);
-        orbital.copy_from_slice(&z_o);
-        ci.copy_from_slice(&z_c);
-        theta
-            .iter_mut()
-            .zip(s.rotating(multipliers.theta()))
-            .for_each(|(to, t)| *to = t);
-        out.z_norm = z.iter().map(|v| v * v).sum::<f64>().sqrt();
-        let [o, c, t] = &out.zx;
-        pack(&mut zx, (o, c, t), n3);
-    }
     // The root's point, and the average's: its active space and Fock.
     let mut work = point.work.carve(scratch);
     let mut slab = scratch.pinned(GPU0, point.slab);
@@ -261,42 +333,39 @@ pub(super) fn compute(
             weights,
         }
     };
-    let at = point_at(0, one_hot);
+    let root = point_at(0, at.one_hot);
     let input = K2Inputs {
         basis: (&shared.basis, aux),
         charges: &charges,
-        point: &at,
+        point: &root,
         active: (e_core, &into),
         rdms: (&root_rdms.0, &root_rdms.1),
         fit: (
             part(&metric.gpus()[GPU0], 0, q * q),
             part(&m1, 0, 3 * q * q),
         ),
-        first: (&s_x, &h_x),
-        lambda: &lambda,
+        first: (s_x, h_x),
+        lambda: at.lambda,
     };
     let mut sigma = point.sigma.carve(scratch, GPU0);
-    let CasscfCubicResponseOutput { e2, e1, e0, .. } = out;
     let ci = (&mut tenants, &mut sigma, (&device_sets.0, &device_sets.1));
-    let Some(s) = &average else {
+    let Some(s) = &at.averaged else {
         return response(manager, &dims.eri, held, ci, &input, [e2, e1, e0]);
     };
-    let mean = point_at(1, &s.weights);
+    let mean = point_at(1, s.weights);
     let mean_rdms = average_rdms.as_ref().expect("the average's RDMs are read");
     let terms = K2Average {
         point: &mean,
         rdms: (&mean_rdms.0, &mean_rdms.1),
-        z: &z,
-        zx: &zx,
+        z: s.z,
+        zx: s.zx,
     };
-    let [coupling, phi] = &ends.block;
-    let block = holds_block.then_some((&coupling[..], &phi[..]));
     response_averaged(
         manager,
         &dims.eri,
         held,
         ci,
-        (&input, &terms, block),
+        (&input, &terms, s.block),
         [e2, e1, e0],
     )
 }

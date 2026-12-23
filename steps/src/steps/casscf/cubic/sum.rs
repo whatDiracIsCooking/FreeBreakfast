@@ -22,6 +22,7 @@ use fb_core_gpu::scope;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
 use super::response::CasscfCubicResponseStep;
+use super::roots::CasscfCubicRootsStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -47,6 +48,7 @@ impl Step<MainBus> for Cubic<Casscf> {
         Hessian<Casscf>,
         DfCubic<Casscf>,
         CasscfCubicResponseStep,
+        Option<CasscfCubicRootsStep>,
     );
     type Request = ();
 
@@ -224,6 +226,15 @@ impl Entry for Cubic<Casscf> {
     type Options = CubicTable;
     const KIND: StepKind = StepKind::Property;
     const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
+
+    /// At dynamic weights `casscf_cubic_roots`, each root's D_xyz E_s for
+    /// eq. dw's sum, which the tensor does not take until that sum is
+    /// built: the tensor is root I's term T_I alone.
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        let casscf = shared.options::<CasscfStep>();
+        let dynamic = casscf.nroots > 1 && casscf.dynamic_weights_beta.is_some();
+        Vec::from_iter(dynamic.then_some(<CasscfCubicRootsStep as Step<MainBus>>::NAME))
+    }
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>> {
         cubic_files(config, dims)

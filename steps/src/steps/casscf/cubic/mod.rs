@@ -13,6 +13,7 @@
 
 pub mod df_cubic;
 pub mod response;
+pub mod roots;
 pub mod sum;
 
 use fb_core::error_handling::{Error, Result};
@@ -45,6 +46,7 @@ pub(crate) fn dynamic_term() -> bool {
 
 /// A state average's root the cubic's steps take: the weights and root I,
 /// and with `[casscf] dynamic_weights_beta` its weights' function.
+#[derive(Clone)]
 pub(crate) struct Average {
     pub(crate) weights: Vec<f64>,
     pub(crate) root: usize,

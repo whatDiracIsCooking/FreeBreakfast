@@ -29,62 +29,62 @@ use crate::steps::selection::Space;
 /// z's share's host ends: the transition's γ and Γ, the average's,
 /// F\[I^(x)\] at the transition, at the average and along K, and z, its
 /// orbital and CI parts read back.
-pub(super) struct Tenants {
-    pub(super) k3: K3Spans,
-    pub(super) former: Option<K3AverageSpans>,
-    pub(super) strings: StringSpans,
-    pub(super) gamma: Span<f64>,
-    pub(super) gamma2: Span<f64>,
-    pub(super) rdm: Span<f64>,
-    pub(super) h_gamma: Span<f64>,
-    pub(super) h_gamma2: Span<f64>,
-    pub(super) kappa: Span<f64>,
-    pub(super) share: [Span<f64>; 7],
-    pub(super) z: [Span<f64>; 3],
-    pub(super) bytes: (usize, usize),
+pub(crate) struct Tenants {
+    pub(crate) k3: K3Spans,
+    pub(crate) former: Option<K3AverageSpans>,
+    pub(crate) strings: StringSpans,
+    pub(crate) gamma: Span<f64>,
+    pub(crate) gamma2: Span<f64>,
+    pub(crate) rdm: Span<f64>,
+    pub(crate) h_gamma: Span<f64>,
+    pub(crate) h_gamma2: Span<f64>,
+    pub(crate) kappa: Span<f64>,
+    pub(crate) share: [Span<f64>; 7],
+    pub(crate) z: [Span<f64>; 3],
+    pub(crate) bytes: (usize, usize),
 }
 
-/// [`Tenants`] at the space and its strings, the walk a run of every atom:
-/// a narrower run holds no less, k = 3's every-coordinate S^x and W^z
-/// being its largest tenants.
+/// [`Tenants`] at the space and its strings, the walk a run of every atom,
+/// past what `device` and `pinned` hold (fresh layouts for the step's own
+/// scratch, past the roots before it for `casscf_cubic_roots`'): a
+/// narrower run holds no less, k = 3's every-coordinate S^x and W^z being
+/// its largest tenants.
 ///
 /// # Errors
 /// [`K3Spans::new`]'s or [`K3Spans::averaged`]'s, [`K3AverageSpans::new`]'s
 /// and [`Pairs::new`]'s.
-pub(super) fn tenants(
+pub(crate) fn tenants(
     shared: &Shared,
     (space, sets): (&Space, &(StringSet, StringSet)),
     average: Option<&Average>,
+    (device, pinned): (&mut Layout, &mut Layout),
 ) -> Result<Tenants> {
     let dims = &shared.dims;
     let (n, nc, a) = (dims.n_ao, space.n_core, space.n_act);
     let dim = sets.0.count() * sets.1.count();
     let at = (&dims.eri, dims.n_atom);
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (k3, former) = match average {
-        None => {
-            let k3 = K3Spans::new(
-                (&mut Layout::new(), &mut Layout::new()),
+        None => (
+            K3Spans::new(
+                (&mut *device, &mut *pinned),
                 at,
                 (n, nc, a),
                 sets,
                 dims.n_atom,
-            )?;
-            let _: Span<u8> = device.span(k3.bytes().0);
-            let _: Span<u8> = pinned.span(k3.bytes().1);
-            (k3, None)
-        }
+            )?,
+            None,
+        ),
         // z's share's body past k3's, both carved from the one lease.
         Some(s) => {
-            let layouts = (&mut device, &mut pinned);
+            let layouts = (&mut *device, &mut *pinned);
             let k3 = K3Spans::averaged(layouts, at, (n, nc, a), sets, dims.n_atom)?;
-            let layouts = (&mut device, &mut pinned);
+            let layouts = (&mut *device, &mut *pinned);
             let former =
                 K3AverageSpans::new(layouts, at, (n, nc, a), sets, &s.weights, dims.n_atom)?;
             (k3, Some(former))
         }
     };
-    let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
+    let strings = StringSpans::new(device, pinned, sets, true);
     // z's share, past one root alone.
     let (k, r, theta) = average.map_or((0, 1, 0), |s| (1, s.weights.len(), s.slots()));
     let (m, n3) = (n, 3 * dims.n_atom);
@@ -120,11 +120,11 @@ pub(super) fn tenants(
 
 /// The host's first derivatives from `hessian_shell`'s store, or built
 /// past its host cap (`charges` given), as [`k3`](fb_mcscf::df_cubic::k3) reads them.
-pub(super) struct FromStore<'a> {
-    pub(super) shared: &'a Shared,
-    pub(super) aux: &'a BasisSet,
-    pub(super) store: &'a HessianShellOutput,
-    pub(super) charges: Option<Vec<PointCharge>>,
+pub(crate) struct FromStore<'a> {
+    pub(crate) shared: &'a Shared,
+    pub(crate) aux: &'a BasisSet,
+    pub(crate) store: &'a HessianShellOutput,
+    pub(crate) charges: Option<Vec<PointCharge>>,
 }
 
 impl FirstDerivatives for FromStore<'_> {
