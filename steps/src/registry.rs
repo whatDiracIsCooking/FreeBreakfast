@@ -836,7 +836,10 @@ mod tests {
                 planned_rows.push(std::ptr::from_ref(found));
             }
         }
-        for r in STEPS {
+        // Planned by hand alone until the NEVPT2 cubic's sum plans it: setup
+        // refuses `[cubic]` beside `[nevpt2]` before the response (#5248).
+        let by_hand = ["nevpt2_cubic_skeleton"];
+        for r in STEPS.iter().filter(|r| !by_hand.contains(&r.name)) {
             let held = planned_rows.contains(&std::ptr::from_ref(r));
             assert!(held, "step '{}' is planned by no config", r.name);
         }
