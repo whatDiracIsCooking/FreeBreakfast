@@ -173,10 +173,19 @@
 //! M_Δ and R take `a = W̄_JJ g + Σ_I W̄_IJ g_I` at each order, w the ket's
 //! alone. Every rung and walk carries each bra's entry, moved along its
 //! own two tangents, so the bras' T and t1 and their transition bars move
-//! with it, and its reads give ẏ_{I←J} and ÿ_{I←J}. The kept span's
-//! rotation over the bras' rows is not taken: beside a bra
-//! [`Rotation::Out`] is refused, as [`super::pc_hvp`] refuses it, and so
-//! is a cut that drops a mode.
+//! with it, and its reads give ẏ_{I←J} and ÿ_{I←J}.
+//!
+//! The kept span's rotation takes every bra's rows as the ket's: the walks
+//! that turn U (`U + t U̇` along ẋ, `U ± h Ü`, `U ± h U̇` at 2μ̇) move each
+//! bra's T with it, so their reads carry `U̇ᵀ b_{I←J}`, `2 U̇ᵀ ḃ_{I←J}`
+//! and `Üᵀ b_{I←J}`; the leak walks at U = V read each bra's `Vᵀ
+//! b_{I←J}`, at the base and by the odd stencil along ẋ, each bra's entry
+//! moved along its own tangent; and `Vᵀ Ū` and `Vᵀ Ū̇` sum `(Vᵀ b) ȳᵀ`,
+//! `(Vᵀ ḃ) ȳᵀ` and `(Vᵀ b) ȳ̇ᵀ` over every bra's rows beside the ket's,
+//! `ȳ_I = −W̄_IJ w` and `ȳ̇_I = −W̄_IJ ẇ`, and the ket's ȳ̇ with the bras'
+//! shares, as [`super::pc_hvp`]'s first order reads them. PC-QD always
+//! takes the rotation: beside a bra [`Rotation::Out`] is refused, as
+//! [`super::pc_hvp`] refuses it.
 //!
 //! # On the device, and what it holds
 //!
@@ -345,9 +354,8 @@ where
 /// `InvalidConfig` for `scratch` or `host` under [`couplings_hvp_scratch`]'s,
 /// a tangent's bra count that is not the bras', a `base` without its
 /// report or each bra's `y_{I←J}` and `ȳ`, or whose kept count is not the
-/// cut's at `floor`, matrices not the ket's and every bra's, and beside a
-/// bra [`Rotation::Out`] or a cut that drops a mode (the module's
-/// "PC-QD"); `Numerical` for a `base` kept below [`KEPT`] of its metric's
+/// cut's at `floor`, matrices not the ket's and every bra's, and
+/// [`Rotation::Out`] beside a bra (the module's "PC-QD"); `Numerical` for a `base` kept below [`KEPT`] of its metric's
 /// largest eigenvalue; the fixed walk's errors.
 ///
 /// [`KEPT`]: super::pc_lift::KEPT
@@ -461,13 +469,6 @@ where
             "{what}: its base walk keeps {m} of {d} modes, and the cut at the floor {floor:e} \
              keeps {}: it was walked at another floor",
             d - dropped
-        )));
-    }
-    if nbra > 0 && m < d {
-        return Err(Error::config(format!(
-            "{what}: its cut drops {} of {d} modes beside {nbra} bras, and the kept span's \
-             rotation over the bras' rows is not taken: walk it at a floor that drops none",
-            d - m
         )));
     }
     kept_refusal(class, base, None)?;
@@ -1272,20 +1273,25 @@ where
             OP_N, OP_N, di, mi, mi, 1.0, &t1, di, &t2, mi, 1.0, &mut k1p, di,
         )?;
     }
-    // ȳ̇ from ġ, in g̈'s place now its walk is done.
-    <Multiplied<'_> as Rows<H>>::bars(
-        &mut Multiplied {
-            g: (1.0, &dot[..own]),
-            base: (0.0, &[], &[]),
-            weights: (weight, &[]),
-            class,
-            counts,
-            m,
-        },
-        0..count,
-        &mut ddot[..own],
-        &mut [],
-    );
+    // ȳ̇ from ġ, the ket's and each bra's, in g̈'s place now its walk is
+    // done.
+    {
+        let (ket_dot, bras_dot) = ddot[..dl].split_at_mut(own);
+        <Multiplied<'_> as Rows<H>>::bars(
+            &mut Multiplied {
+                g: (1.0, &dot[..dl]),
+                base: (0.0, &[], &[]),
+                weights: (weight, &weights),
+                class,
+                counts,
+                m,
+            },
+            0..count,
+            ket_dot,
+            bras_dot,
+        );
+    }
+    let (y_bar_dot, ys_bar_dot) = ddot[..dl].split_at(own);
     on.zero(&mut rm)?;
     on.zero(&mut rmd)?;
     let probe = Held {
@@ -1312,20 +1318,20 @@ where
             };
             if k == 0.0 {
                 rows_of.sinks = [
-                    Some((1.0, base.y_bar.host(), &mut s1p)),
-                    Some((1.0, &ddot[..own], &mut k1p)),
+                    Some((1.0, (base.y_bar.host(), base.ys_bar.host()), &mut s1p)),
+                    Some((1.0, (y_bar_dot, ys_bar_dot), &mut k1p)),
                 ];
                 couplings_walk(
                     gpu,
                     class,
                     counts,
                     blocks,
-                    (inputs, 1.0),
-                    &[],
+                    (inputs, weight),
+                    bras,
                     (batch, 0.0),
                     (Some((&probe, Some(base_matrices))), Some(&mut rows_of)),
                     bars,
-                    &mut no_bars,
+                    &mut *pair_bars,
                     (&mut *lambda, frozen),
                     (None, false),
                     (&mut *host, &mut *host_info),
@@ -1337,16 +1343,16 @@ where
             let s = s1.unwrap_or(0.0);
             let t = sign * k * s;
             let c = sign * w / (2.0 * k * s);
-            rows_of.sinks[0] = Some((c, base.y_bar.host(), &mut k1p));
+            rows_of.sinks[0] = Some((c, (base.y_bar.host(), base.ys_bar.host()), &mut k1p));
             walk_at(
                 gpu,
                 (class, counts, batch),
-                (blocks, ((inputs, 1.0), &[])),
-                ((first.0, first.1, &[]), t),
+                (blocks, ket),
+                (first, t),
                 (&lens, &mut held),
                 (&probe, &mut rows_of),
                 bars,
-                &mut no_bars,
+                &mut *pair_bars,
                 (&mut *lambda, frozen),
                 (&mut *host, &mut *host_info),
                 &mut work,
@@ -1405,7 +1411,8 @@ where
     )?;
 
     // Onto S̄ as U M_Δ Uᵀ of a walk at U = 1 with nothing else held,
-    // symmetrized as the span bar is.
+    // symmetrized as the span bar is: no bra, its T̄ zero, so the ket's
+    // matrices alone.
     put_with(gpu, host, &mut t0, |x| {
         x[..d2].fill(0.0);
         for k in 0..d {
@@ -1431,7 +1438,7 @@ where
         &[],
         (batch, 0.0),
         (
-            Some((&inject, Some(base_matrices))),
+            Some((&inject, Some(part(&base_matrices, 0, mats_len)))),
             Some(&mut Leak::<PartMut<'_, f64>, _> {
                 class,
                 dims: (d, d, count),

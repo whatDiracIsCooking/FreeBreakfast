@@ -2,32 +2,38 @@
 //! with its bras (PC-QD), on `qd_nevpt2/`'s `h8_ring_sto3g_sa3_polished`
 //! (three roots, so two bras a ket) at a seeded symmetric W̄ (tier 4).
 //!
-//! - **Check (a)**: per ket and per class whose cut drops no mode at
-//!   `[hessian] pc_floor`'s default, 1e-10 (`CLASSES`: Sijr, Srsi and Srs;
-//!   Sij, Sir, Sr and Si drop their structural null modes at this one-core
-//!   point), Ë along the curve x + s ẋ + s²/2 ẍ, every bar it adds (the
-//!   shared fields', the orbital energies', the ket's own RDMs', each bra's
-//!   transition dm1–dm3 and Λ) contracted with a fixed random unit weight,
-//!   against the committed five-point central difference in s of
-//!   `pc_hvp::class_couplings_hvp_at` at x(s) along x′(s) = ẋ + s ẍ,
-//!   contracted the same way
+//! - **Check (a)**: per ket and per floor and class of `CASES`, Ë along
+//!   the curve x + s ẋ + s²/2 ẍ with `Rotation::In`, every bar it adds
+//!   (the shared fields', the orbital energies', the ket's own RDMs', each
+//!   bra's transition dm1–dm3 and Λ) contracted with a fixed random unit
+//!   weight, against the committed five-point central difference in s of
+//!   `pc_hvp::class_couplings_hvp_at` at x(s) along x′(s) = ẋ + s ẍ, the
+//!   kept span's rotation taken, contracted the same way
 //!   (`tests/data/nevpt2_pc_couplings_second_device_fd.json`, the generator
-//!   below), within 1e-7 of the contraction's largest term
-//!   (`docs/nevpt2_cubic.md`, "The bars"). ẋ and ẍ are seeded random
+//!   below), within 1e-7 of the contraction's largest term plus ε / kept of
+//!   it, kept the class's least kept eigenvalue over its largest
+//!   (`docs/nevpt2_cubic.md`, "The bars"). Two floors: `[hessian]
+//!   pc_floor`'s default, 1e-10, where Sijr, Srsi and Srs drop no mode, and
+//!   `RAISED`, 2e-3, where every class with a solve is taken and real
+//!   modes drop beside the bras (ket 0's Srs and Sir, ket 1's Sijr, Srs,
+//!   Sir and Sr, ket 2's Srs), so the kept span's rotation over every
+//!   bra's rows is in the derivative. At 1e-10 Sij, Sir, Sr and Si drop
+//!   null modes that the line lifts past the cut within 2⁻²⁰ (Sij's 15 to
+//!   10 or 11), so no ladder keeps their rank. ẋ and ẍ are seeded random
 //!   directions moving every input, the integrals, the `h1e_v`, the
 //!   orbital energies, B and every pair's dm1, dm2, dm3, f3ca and f3ac, the
 //!   RDM fields scaled by `RDM_SCALE`: along the unscaled ones ket 1's Sijr
-//!   (kept 4.6e-6 of its largest) drops a mode within 2⁻¹² and its Srs
-//!   (2.0e-6) meets an intruder. The class energy and the contracted first
-//!   tangent at the point are the guard, within 1e-12. And `Rotation::Out`
-//!   beside a bra is `InvalidConfig`.
+//!   (kept 4.6e-6 of its largest at 1e-10) drops a mode within 2⁻¹² and its
+//!   Srs (2.0e-6) meets an intruder. The class energy and the contracted
+//!   first tangent at the point are the guard, within 1e-12. And
+//!   `Rotation::Out` beside a bra is `InvalidConfig`.
 //! - **The step**: the difference's truncation goes as `h⁴ Ë⁽³⁾ / 30` and
 //!   its rounding as `ε κ |Ė| / h`, κ the solve's 1 / kept. The generator
 //!   prints the difference from 2⁻¹³ to 2⁻²⁰, the ladder the step `TAKEN.h`
-//!   = 2⁻¹⁸ was chosen from, and takes a case only where no rung drops a
-//!   mode or meets an intruder. Ket 1's Srs, kept 2.0e-6, still falls as
-//!   h⁴ to 2⁻¹⁸ (6.6e-8 of itself off at 2⁻¹⁷, 6e-10 at 2⁻¹⁸); the others
-//!   are flat there to their rounding, ket 1's Sijr's the widest at 5e-8 of
+//!   = 2⁻¹⁸ was chosen from, and takes a case only where no rung moves the
+//!   cut's dropped count or is refused. At 1e-10 ket 1's Srs, kept 2.0e-6,
+//!   still falls as h⁴ to 2⁻¹⁸ (6.6e-8 of itself off at 2⁻¹⁷, 6e-10 at
+//!   2⁻¹⁸); every other case is flat there to its rounding, within 5e-8 of
 //!   itself.
 //!
 //! **Backend independence.** Every input, the golden arrays, the mixing
@@ -79,7 +85,12 @@ const RDM_SCALE: f64 = 1.5625e-2;
 const W_SEED: u64 = 54_933;
 /// The conditioning floor, `[hessian] pc_floor`'s default.
 const FLOOR: f64 = 1e-10;
-/// ⟨weight, Ë⟩ against the difference, relative to the largest term.
+/// The raised floor, which drops real modes.
+const RAISED: f64 = 2e-3;
+/// The floors the generator walks.
+const FLOORS: [f64; 2] = [FLOOR, RAISED];
+/// ⟨weight, Ë⟩ against the difference, relative to the largest term,
+/// before the kept span's ε / kept.
 const BAR: f64 = 1e-7;
 /// The guard: the class energy and the contracted first tangent at the
 /// point.
@@ -95,9 +106,19 @@ const SOLVED: [Class; 7] = [
     Class::Si,
 ];
 
-/// The classes whose cut drops no mode at `FLOOR` at every ket, the
-/// generator's.
-const CLASSES: [Class; 3] = [Class::Sijr, Class::Srsi, Class::Srs];
+/// The floors and classes check (a) takes at every ket, the generator's.
+const CASES: [(f64, Class); 10] = [
+    (FLOOR, Class::Sijr),
+    (FLOOR, Class::Srsi),
+    (FLOOR, Class::Srs),
+    (RAISED, Class::Sijr),
+    (RAISED, Class::Srsi),
+    (RAISED, Class::Srs),
+    (RAISED, Class::Sij),
+    (RAISED, Class::Sir),
+    (RAISED, Class::Sr),
+    (RAISED, Class::Si),
+];
 
 /// syevd's work at every order up to the largest PC basis.
 fn lwork(gpu: &GpuResources, c: &Counts) -> usize {
@@ -285,7 +306,7 @@ impl Setup<'_> {
 
     /// Ket `j`'s own walk of `class` at `p` with its bras at W̄, its report
     /// on and its matrices kept.
-    fn walk(&self, (class, j): (Class, usize), p: &Point) -> Result<Base> {
+    fn walk(&self, (class, j, floor): (Class, usize, f64), p: &Point) -> Result<Base> {
         let (budget, gpu, c) = (&self.budget, self.gpu, &self.c);
         let n = p.n;
         let card = OnCard::new(budget, gpu.stream(), c, p);
@@ -306,7 +327,7 @@ impl Setup<'_> {
                 &card.blocks,
                 (&pairs[j * n + j], self.w[j * n + j]),
                 &bras,
-                (Batch::Width(0), FLOOR),
+                (Batch::Width(0), floor),
                 None,
                 bars,
                 pair,
@@ -330,12 +351,12 @@ impl Setup<'_> {
     /// rotation taken, into zeroed bars.
     fn product(
         &self,
-        (class, j): (Class, usize),
+        (class, j, floor): (Class, usize, f64),
         (p, d): (&Point, &Point),
     ) -> Result<Vec<Vec<f64>>> {
         let (budget, gpu, c) = (&self.budget, self.gpu, &self.c);
         let n = p.n;
-        let b = self.walk((class, j), p)?;
+        let b = self.walk((class, j, floor), p)?;
         let card = OnCard::new(budget, gpu.stream(), c, p);
         let dot = OnCard::new(budget, gpu.stream(), c, d);
         let (pairs, dots) = (card.pairs(p), dot.pairs(d));
@@ -354,7 +375,7 @@ impl Setup<'_> {
                 &card.blocks,
                 ((&pairs[j * n + j], self.w[j * n + j]), &bras),
                 (&dot.blocks, &dots[j * n + j], &dot_bras),
-                (Batch::Width(0), FLOOR, Rotation::In),
+                (Batch::Width(0), floor, Rotation::In),
                 (&b.held, part(&b.mats, 0, b.len)),
                 bars,
                 pair,
@@ -371,13 +392,13 @@ impl Setup<'_> {
     /// with the rotation as `rotation` says, into zeroed bars.
     fn second(
         &self,
-        (class, j): (Class, usize),
+        (class, j, floor): (Class, usize, f64),
         (u, a): (&Point, &Point),
         rotation: Rotation,
     ) -> Result<Vec<Vec<f64>>> {
         let (budget, gpu, c, at) = (&self.budget, self.gpu, &self.c, &self.at);
         let n = at.n;
-        let b = self.walk((class, j), at)?;
+        let b = self.walk((class, j, floor), at)?;
         let card = OnCard::new(budget, gpu.stream(), c, at);
         let (first, second) = (
             OnCard::new(budget, gpu.stream(), c, u),
@@ -403,7 +424,7 @@ impl Setup<'_> {
                     (&first.blocks, &us[j * n + j], &u_bras),
                     (&second.blocks, &as_[j * n + j], &a_bras),
                 ),
-                (Batch::Width(0), FLOOR, rotation),
+                (Batch::Width(0), floor, rotation),
                 (&b.held, part(&b.mats, 0, b.len)),
                 bars,
                 pair,
@@ -417,8 +438,8 @@ impl Setup<'_> {
     }
 }
 
-fn key(class: Class, j: usize) -> String {
-    format!("ket{j}/{class:?}")
+fn key(class: Class, j: usize, floor: f64) -> String {
+    format!("{floor:e}/ket{j}/{class:?}")
 }
 
 /// The case's setup on `gpu`.
@@ -451,38 +472,44 @@ fn a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first() {
     let w = weight(&s.lens);
     let [u, a] = TAKEN.directions.map(|seed| line(seed, &s.at));
     let refused = s
-        .second((Class::Sir, 0), (&u, &a), Rotation::Out)
+        .second((Class::Sir, 0, FLOOR), (&u, &a), Rotation::Out)
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidConfig, "{refused}");
     let mut worst = 0.0_f64;
     for j in 0..s.at.n {
-        for class in CLASSES {
-            let what = key(class, j);
+        for (floor, class) in CASES {
+            let what = key(class, j, floor);
             let reference = fd::read(TEST, &TAKEN, &what);
-            let b = s.walk((class, j), &s.at).unwrap();
-            assert_eq!(b.energy.dropped, 0, "{what}: the cut drops no mode");
-            let value: f64 = terms(&w, &s.product((class, j), (&s.at, &u)).unwrap())
+            let b = s.walk((class, j, floor), &s.at).unwrap();
+            let value: f64 = terms(&w, &s.product((class, j, floor), (&s.at, &u)).unwrap())
                 .iter()
                 .sum();
             fd::guard(TEST, &reference, &[b.energy.energy, value], GUARD);
             let started = Instant::now();
-            let got = terms(&w, &s.second((class, j), (&u, &a), Rotation::In).unwrap());
+            let got = terms(
+                &w,
+                &s.second((class, j, floor), (&u, &a), Rotation::In).unwrap(),
+            );
             let sum: f64 = got.iter().sum();
             let diff = reference.difference[0][0];
             let (off, big) = ((sum - diff).abs(), largest(&got));
-            worst = worst.max(off / big);
+            let bar = (BAR + f64::EPSILON / b.energy.kept) * big;
+            worst = worst.max(off / bar);
             eprintln!(
-                "{what}: ⟨w, Ë⟩ {sum:.12e} in {:.2} s, difference {diff:.12e}, off {off:.1e} of the \
-                 largest term {big:.1e}",
-                started.elapsed().as_secs_f64()
+                "{what}: dropped {}, kept {:.1e}, ⟨w, Ë⟩ {sum:.12e} in {:.2} s, difference \
+                 {diff:.12e}, off {off:.1e} of the largest term {big:.1e}, {:.2} of its bar",
+                b.energy.dropped,
+                b.energy.kept,
+                started.elapsed().as_secs_f64(),
+                off / bar
             );
             assert!(
-                off <= BAR * big,
-                "{what}: Ë is {off:e} off the difference of Ė, past {BAR:e} of {big:e}"
+                off <= bar,
+                "{what}: Ë is {off:e} off the difference of Ė, past its bar {bar:e}"
             );
         }
     }
-    eprintln!("the worst of every ket and class: {worst:.1e} of its largest term");
+    eprintln!("the worst of every case: {worst:.2} of its bar");
 }
 
 /// Check (a)'s five-point differences of each ket's contracted first
@@ -505,66 +532,74 @@ fn writes_the_difference_references() {
     let w = weight(&s.lens);
     let [u, a] = TAKEN.directions.map(|seed| line(seed, &s.at));
     let mut cases = BTreeMap::new();
-    for j in 0..s.at.n {
-        for class in SOLVED {
-            let what = key(class, j);
-            let b = s.walk((class, j), &s.at).unwrap();
-            eprintln!(
-                "{what}: dropped {}, the largest dropped {:.2e} and the smallest kept {:.2e} of \
-                 the largest",
-                b.energy.dropped, b.energy.cut, b.energy.kept
-            );
-            if b.energy.dropped > 0 {
-                eprintln!("{what}: its cut drops a mode, so it is not taken");
+    for (floor, j, class) in FLOORS
+        .iter()
+        .flat_map(|&f| (0..s.at.n).flat_map(move |j| SOLVED.map(|c| (f, j, c))))
+    {
+        let what = key(class, j, floor);
+        let b = s.walk((class, j, floor), &s.at).unwrap();
+        let dropped = b.energy.dropped;
+        eprintln!(
+            "{what}: dropped {dropped}, the largest dropped {:.2e} and the smallest kept {:.2e} \
+             of the largest",
+            b.energy.cut, b.energy.kept
+        );
+        // Why not, where the cut's dropped count moves at x(t) or the
+        // first tangent is refused (an intruder, a kept mode too thin).
+        let tangent_at = |t: f64| -> std::result::Result<f64, String> {
+            let p = s.at.moved(&u, t).moved(&a, 0.5 * t * t);
+            let d = u.moved(&a, t);
+            let moved = s
+                .walk((class, j, floor), &p)
+                .map_err(|e| e.to_string())?
+                .energy
+                .dropped;
+            if moved != dropped {
+                return Err(format!("the cut drops {moved} at s = {t:e}"));
+            }
+            let got = s
+                .product((class, j, floor), (&p, &d))
+                .map_err(|e| e.to_string())?;
+            Ok(terms(&w, &got).iter().sum())
+        };
+        let started = Instant::now();
+        let value = match tangent_at(0.0) {
+            Ok(v) => v,
+            Err(why) => {
+                eprintln!("{what}: its first tangent is refused ({why}), so it is not taken");
                 continue;
             }
-            // None where the cut drops a mode at x(t).
-            let tangent_at = |t: f64| -> Option<f64> {
-                let p = s.at.moved(&u, t).moved(&a, 0.5 * t * t);
-                let d = u.moved(&a, t);
-                if s.walk((class, j), &p).ok()?.energy.dropped > 0 {
-                    return None;
-                }
-                let got = s.product((class, j), (&p, &d)).ok()?;
-                Some(terms(&w, &got).iter().sum())
-            };
-            let started = Instant::now();
-            let value = tangent_at(0.0).expect("the point drops no mode");
-            eprintln!(
-                "{what}: one first tangent in {:.2} s",
-                started.elapsed().as_secs_f64()
-            );
-            let five = |h: f64| -> Option<f64> {
-                let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                    .iter()
-                    .map(|t| tangent_at(t * h))
-                    .collect::<Option<_>>()?;
-                Some((f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h))
-            };
-            let ladder: Vec<Option<f64>> = (13..=20).map(|e| five(0.5_f64.powi(e))).collect();
-            for (e, d) in (13..=20).zip(&ladder) {
-                match d {
-                    Some(d) => eprintln!("{what}: the difference at 2^-{e} {d:.12e}"),
-                    None => {
-                        eprintln!("{what}: at 2^-{e} the stencil drops a mode or meets an intruder")
-                    }
-                }
+        };
+        eprintln!(
+            "{what}: one first tangent in {:.2} s",
+            started.elapsed().as_secs_f64()
+        );
+        let five = |h: f64| -> std::result::Result<f64, String> {
+            let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
+                .iter()
+                .map(|t| tangent_at(t * h))
+                .collect::<std::result::Result<_, _>>()?;
+            Ok((f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h))
+        };
+        let ladder: Vec<_> = (13..=20).map(|e| five(0.5_f64.powi(e))).collect();
+        for (e, d) in (13..=20).zip(&ladder) {
+            match d {
+                Ok(d) => eprintln!("{what}: the difference at 2^-{e} {d:.12e}"),
+                Err(why) => eprintln!("{what}: at 2^-{e} the stencil is not taken: {why}"),
             }
-            if ladder.iter().any(Option::is_none) {
-                eprintln!(
-                    "{what}: its ladder drops a mode or meets an intruder, so it is not taken"
-                );
-                continue;
-            }
-            let difference = vec![vec![five(TAKEN.h).expect("the ladder drops no mode")]];
-            cases.insert(
-                what,
-                fd::Case {
-                    value: vec![b.energy.energy, value],
-                    difference,
-                },
-            );
         }
+        if ladder.iter().any(std::result::Result::is_err) {
+            eprintln!("{what}: its ladder moves the cut or is refused, so it is not taken");
+            continue;
+        }
+        let difference = vec![vec![five(TAKEN.h).expect("the ladder keeps the cut")]];
+        cases.insert(
+            what,
+            fd::Case {
+                value: vec![b.energy.energy, value],
+                difference,
+            },
+        );
     }
     fd::write(TEST, &TAKEN, &cases);
 }
