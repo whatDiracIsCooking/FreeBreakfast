@@ -37,7 +37,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto};
+use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager, GradientInto};
 use fb_integrals_host::df_gradient::{one_electron_terms, sum as sum_terms, two_electron_term};
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::nevpt2::lagrangian::{Lagrangian, Spans};
@@ -49,6 +49,8 @@ use super::water::{self, BATCH, SaPoint, Shared};
 /// The Lagrangian's tenants and its sums' h̄ and X on gpu0.
 pub struct PointLagrangian {
     spans: Option<Spans>,
+    /// The gate's active-space scratch, which the streamed layout is lent.
+    active: Option<ActiveSpaceScratch<Span<f64>>>,
     /// B's pinned host end, the walk's fetches' by value.
     b: Option<Span<f64>>,
     h_bar: DeviceBuf<f64>,
@@ -105,8 +107,10 @@ impl PointLagrangian {
             walk,
             (1, true),
         )?;
+        let active = EriManager::active_space_scratch(device, &s.dims, (m, f.counts.act));
         Ok(PointLagrangian {
             spans: Some(spans),
+            active: Some(active),
             b: Some(pinned.span(f.counts.aux * m * m)),
             h_bar: budget.device(0, m * m),
             x: budget.device(0, m * m),
@@ -133,7 +137,8 @@ impl PointLagrangian {
         let f = s.functional();
         let (m, q, dim, count) = (f.n_mo(), f.counts.aux, s.dim(), s.count());
         let counts = f.counts;
-        let mut tenants = self.spans.take().expect("laid out once").carve(lease);
+        let active = self.active.take().expect("laid out once").carve(lease);
+        let mut tenants = (self.spans.take().expect("laid out once")).carve_lent(lease, active);
         let (mut zc, mut z_o, mut z_c) = (vec![0.0; m * m], vec![0.0; count], vec![0.0; dim]);
         let mut lambda = vec![0.0; q * m * m];
         let mut b = Some(lease.pinned(0, self.b.take().expect("laid out once")));

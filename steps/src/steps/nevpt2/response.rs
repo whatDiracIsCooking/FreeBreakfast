@@ -239,11 +239,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     gradient,
                     diagonal,
                     h_b,
+                    active_space,
                 } = point;
                 // B on its host end alone (`layout`'s), handed to every walk's fetches by value.
                 let (h_mo, mut b) = (integrals.0, Some(h_b));
                 let solve = scope!(info, "lagrangian");
-                let mut lagrange = t.lagrangian.carve(scratch);
+                let mut lagrange = t.lagrangian.carve_lent(scratch, active_space);
                 let mut info = scratch.device(GPU0, t.walk_info);
                 let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
                 let (mut perturbers, mut dropped) = (scratch.pinned(GPU0, t.h_perturbers), [0; 8]);

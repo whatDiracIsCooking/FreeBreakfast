@@ -352,14 +352,16 @@ pub struct Spans {
 /// The gate's tenants (the module's "The symmetry gate"): on gpu0 Z and z,
 /// the shifted root, κ and the moved C, the root's RDMs, the Lagrangian's
 /// and one more pair, `rdm12`'s scratch, and a Fock build's matrices and
-/// active-space scratch, its integrals and [`fock::build`]'s scratch in
-/// the front of the Lagrangian's one scratch ([`fock_at_len`]); pinned the
+/// active-space scratch (none in the streamed layout, whose caller lends
+/// its own, [`Spans::carve_lent`]), its integrals and [`fock::build`]'s
+/// scratch in the front of the Lagrangian's one scratch ([`fock_at_len`]);
+/// pinned the
 /// active space's slab, a host end, and F, F′, one point's F and A on the
 /// host.
 struct GateSpans {
     device: [Span<f64>; 12],
     matrices: [Span<f64>; 4],
-    active: ActiveSpaceScratch<Span<f64>>,
+    active: Option<ActiveSpaceScratch<Span<f64>>>,
     slab: Span<f64>,
     end: Span<f64>,
     host: Span<f64>,
@@ -373,8 +375,9 @@ struct Gate<'a> {
 }
 
 /// The tenants of one generalized Fock at given orbitals and RDMs:
-/// [`fock::build`]'s matrices, the active space's scratch and slab, and the
-/// gate's host end; the active-space integrals and [`fock::build`]'s
+/// [`fock::build`]'s matrices, the active space's scratch (the layout's
+/// own, or the caller's lent) and slab, and the gate's host end; the
+/// active-space integrals and [`fock::build`]'s
 /// scratch are the front of the Lagrangian's one scratch, lent to each
 /// [`FockAt::run`].
 struct FockAt<'a> {
@@ -540,7 +543,9 @@ impl Spans {
     /// of B_cv's and B_vc's a seed, and the adjoint's share of the scratch
     /// [`qd_adjoint::streamed_scratch`]'s at `seeds`; `walk` is then the
     /// walk's at `seeds`. Without `gate` the symmetry gate is off (the
-    /// module's "The symmetry gate") and its own tenants are not laid.
+    /// module's "The symmetry gate") and its own tenants are not laid. The
+    /// gate's active-space scratch is not laid either: the caller lends
+    /// its own at the same shape, dead by then, at [`Self::carve_lent`].
     ///
     /// # Errors
     /// [`Self::new`]'s.
@@ -648,7 +653,7 @@ impl Spans {
                     f,
                     dims,
                     (dim, count),
-                    (qd.then_some(roots), gate),
+                    (qd.then_some(roots), gate, streamed),
                 )
             }),
             overlaps: qd.then(|| device.span(roots * roots)),
@@ -698,9 +703,36 @@ impl Spans {
     ///
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
-    /// is carved twice in one run.
+    /// is carved twice in one run. If the layout is [`Self::streamed`]'s
+    /// with the gate's tenants, whose active-space scratch is the caller's
+    /// to lend ([`Self::carve_lent`]).
     #[must_use]
     pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> Tenants<'a> {
+        self.carved(scratch, None)
+    }
+
+    /// [`Self::carve`]'s, the gate's active-space scratch `active`, the
+    /// caller's at the layout's `(n_ao, n_aux, n_mo, n_act)` and idle while
+    /// a Lagrangian runs, in place of one of its own: [`Self::streamed`]'s,
+    /// which lays none. A layout that lays its own keeps it.
+    ///
+    /// # Panics
+    /// [`Self::carve`]'s, but for the lent scratch.
+    #[must_use]
+    pub fn carve_lent<'a>(
+        self,
+        scratch: &'a Lease<'_>,
+        active: ActiveSpaceScratch<DeviceScratch<'a, f64>>,
+    ) -> Tenants<'a> {
+        self.carved(scratch, Some(active))
+    }
+
+    /// [`Self::carve`]'s and [`Self::carve_lent`]'s.
+    fn carved<'a>(
+        self,
+        scratch: &'a Lease<'_>,
+        lent: Option<ActiveSpaceScratch<DeviceScratch<'a, f64>>>,
+    ) -> Tenants<'a> {
         if !self.gated {
             log::warn!(
                 "nevpt2 Lagrangian: the symmetry gate is off ([nevpt2_response] symmetry_gate = \
@@ -729,7 +761,7 @@ impl Spans {
             host: Some(scratch.pinned(GPU0, self.host)),
             work: scratch.pinned(GPU0, self.work),
             gated: self.gated,
-            gate: self.gate.map(|g| g.carve(scratch)),
+            gate: self.gate.map(|g| g.carve(scratch, lent)),
             stage: self.stage.map(|(slots, ends)| Stage {
                 slots: dev(slots),
                 ends: ends.map(|end| Some(scratch.pinned(GPU0, end))),
@@ -2718,14 +2750,15 @@ impl GateSpans {
     /// `count` pairs ([`Spans::new`]'s); with `qd`'s roots z every root's
     /// and a host end holding the roots and z, the QD layout's. Without
     /// `gate`, those ρ's orbital gradient takes alone: Z, z, κ, the moved C
-    /// and the root's RDMs empty, and two `n_mo²` host arrays.
+    /// and the root's RDMs empty, and two `n_mo²` host arrays. With `lent`
+    /// no active-space scratch, the caller's lent at the carve.
     fn new(
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
         dims: &EriDims,
         (dim, count): (usize, usize),
-        (qd, gate): (Option<usize>, bool),
+        (qd, gate, lent): (Option<usize>, bool, bool),
     ) -> GateSpans {
         let (z_len, end) = match qd {
             Some(roots) => (roots * dim, 2 * roots * dim),
@@ -2751,20 +2784,34 @@ impl GateSpans {
         GateSpans {
             device: lens.map(|len| device.span(len)),
             matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
-            active: EriManager::active_space_scratch(device, dims, (m, a)),
+            active: (!lent).then(|| EriManager::active_space_scratch(device, dims, (m, a))),
             slab: pinned.span(q * a * m),
             end: pinned.span((m * m).max(count).max(own * end).max(2)),
             host: pinned.span((2 + 2 * own) * m * m),
         }
     }
 
-    fn carve<'a>(self, scratch: &'a Lease<'_>) -> Gate<'a> {
+    /// The tenants carved from `scratch`, the active-space scratch the
+    /// layout's own or else `lent`.
+    ///
+    /// # Panics
+    /// If the layout lays none and none is lent.
+    fn carve<'a>(
+        self,
+        scratch: &'a Lease<'_>,
+        lent: Option<ActiveSpaceScratch<DeviceScratch<'a, f64>>>,
+    ) -> Gate<'a> {
         let dev = |span| scratch.device(GPU0, span);
+        let own = self.active.map(|a| a.carve(scratch));
+        let active = own.or(lent).expect(
+            "nevpt2 Lagrangian: the streamed layout's gate is lent its active-space scratch \
+             (Spans::carve_lent)",
+        );
         Gate {
             device: self.device.map(dev),
             fock: FockAt {
                 matrices: self.matrices.map(dev),
-                active: self.active.carve(scratch),
+                active,
                 slab: scratch.pinned(GPU0, self.slab),
                 end: Some(scratch.pinned(GPU0, self.end)),
             },

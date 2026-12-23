@@ -8,11 +8,11 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Lease, PinnedScratch};
+use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::Hessian;
 use fb_mcscf::nevpt2::state::Reference;
@@ -32,7 +32,10 @@ use crate::steps::GPU0;
 /// end alone, `tenants::layout`'s), H̃ over H at [`response_tolerance_for`]
 /// the Z-vector's, g and H's diagonal over the packed pairs on the host,
 /// and B's host end: B itself where B is not on gpu0, the body's to read
-/// until it is done with B, else free for the body's own reads.
+/// until it is done with B, else free for the body's own reads; and the
+/// active-space integrals' scratch, done with, for the body's own calls at
+/// the same orbital counts (the Lagrangian's gate,
+/// `fb_mcscf::nevpt2::lagrangian::Spans::carve_lent`).
 pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) roots: (
         (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
@@ -46,6 +49,7 @@ pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) gradient: &'p [f64],
     pub(in crate::steps) diagonal: &'p [f64],
     pub(in crate::steps) h_b: PinnedScratch<'l, f64>,
+    pub(in crate::steps) active_space: ActiveSpaceScratch<DeviceScratch<'l, f64>>,
 }
 
 /// The swap parity `nevpt2_response`'s roots declare to the builders over
@@ -118,6 +122,7 @@ pub(in crate::steps) fn prelude<'l, R>(
         papa: part_mut(&mut papa, 0, m * m * a * a),
     };
     let mut slab = scratch.pinned(GPU0, t.h_slab);
+    let mut active_space = t.active_space.carve(scratch);
     let e_core = manager.active_space(
         at.0,
         at.1,
@@ -125,7 +130,7 @@ pub(in crate::steps) fn prelude<'l, R>(
         (h, c, m),
         (nc, a),
         e_nuc,
-        (&mut t.active_space.carve(scratch), &mut slab),
+        (&mut active_space, &mut slab),
         &mut into,
     )?;
     // H₀ into the sigma: (tu|vw) column-major is its row-major order,
@@ -217,6 +222,7 @@ pub(in crate::steps) fn prelude<'l, R>(
             gradient: &gradient[..count],
             diagonal: &diagonal[..count],
             h_b,
+            active_space,
         },
     )
 }
