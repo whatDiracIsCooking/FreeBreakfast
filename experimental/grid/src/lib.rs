@@ -35,5 +35,9 @@ pub mod becke_d2;
 /// The Becke weights' third nuclear derivatives.
 pub mod becke_d3;
 
+/// The Stratmann-Scuseria-Frisch pair factor and its derivatives through
+/// the third.
+pub mod ssf;
+
 /// The grid response of a model functional: its gradient, Hessian and cubic.
 pub mod response;
