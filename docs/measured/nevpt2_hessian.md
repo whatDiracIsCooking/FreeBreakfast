@@ -133,3 +133,23 @@ Where the time goes:
   0.1 to 0.2 s.
 - **The reference** (SCF, CASSCF and its response) is at most 3 % of
   a run (S1's SC) and about 1 % at S2.
+
+## The einsum's lowering cache (#4975)
+
+Each case's config, run through the gate-profile (debug) `free-breakfast`
+binary on the RTX 3080 at a71be31c2, once with
+`fb_mcscf::nevpt2::intermediates`' lowering cache and once with it removed.
+The table gives `nevpt2_hessian_response`'s `product` scope:
+
+| Case | Kept | Lowered at each call |
+|---|---|---|
+| SC skew H₂CO, turned coordinates | 1.90 s | 3.50 s |
+| PC Cs NH₃ | 1.81 s | 3.05 s |
+| SC-QD h4, state 0 | 4.19 s | 8.54 s |
+| PC-QD h4, state 0 | 4.32 s | 7.12 s |
+
+At S2 (skew H₂CO cc-pVTZ, CAS(4,3), SC-QD root 1 of 3, release), the
+cache is the whole of the step's heap rise past small scratch. With it,
+the rise is 0.97 MiB, 0.32 MiB of it from the `mem_budget` scratch
+queries and the rest from the product's walks. With its insert skipped it
+is 0.03 MiB, and `nevpt2_response`'s falls from 1.39 to 0.03 MiB.
