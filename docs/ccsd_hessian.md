@@ -382,6 +382,24 @@ amplitudes' 0.32 (Q's 7.1e-4), the response 0.64, the sum 0.70
 hartree/bohr². One analytic Hessian took about 60 s on 12 threads and
 one dense gradient 8 s, the whole run 15 minutes.
 
-Not checked by it: the dipole derivative (#4916's), anything about
-batches, blocks, layouts or GPUs, and the pieces' own forms of each
-tangent, which are their device cases.
+Not checked by it: anything about batches, blocks, layouts or GPUs,
+and the pieces' own forms of each tangent, which are their device cases.
+
+The dipole derivative is checked by the references' generator,
+`steps/tests/data/ccsd_hessian_reference.py`, which forms the field's
+three perturbations from the dense script's `First` and `element` and
+writes them into `ccsd_hessian.json`; the dense script itself is hashed
+by `fb-cc`'s harness reference, so the field lives beside it. One run:
+
+| Checked | Every electron | The 1s frozen | The ammonium |
+|---|---|---|---|
+| The dense dipole derivative against the Richardson difference of the dense relaxed dipole (the two plain differences 4.1e-7 apart on the waters) | 8.0e-11 | 8.0e-11 | 1.1e-10 e |
+| Its sum over atoms less the charge | 2.0e-13 | 1.9e-13 | 3.7e-13 e |
+| Its parts' sum against the half gauge's compact form; the response part from the stacks; the field second against first | 8.9e-15; 4.8e-15; 1.0e-15 | 1.6e-14; 8.2e-15; 1.8e-15 | 8.5e-15; 9.2e-15; 5.6e-16 |
+| t^F against the amplitudes' central difference, with the coordinates' t^x | 3.3e-8 | 3.3e-8 | not run |
+| A residual of norm τ = 1e-6: the CPHF's on every column, t^x's and t^F's, Λ's, the Z-vector's | 1.2e-2 τ, 3.5e-3 τ, 1.0e-3 τ, 5.3e-2 τ e | not run | not run |
+
+At the chain's tolerances the CPHF and the Z-vector at 1e-10 move it
+by 1.2e-12 and 5.3e-12 e; λ and t^x at 1e-9 in the update's largest
+element, the residual norm's bound of about 5e-6 above, by at most 5e-9
+and 1.8e-8 e, the latter a bound at the 1e-8 bar, not a measured miss.
