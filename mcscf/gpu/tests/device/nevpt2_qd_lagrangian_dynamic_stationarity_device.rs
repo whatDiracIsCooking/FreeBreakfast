@@ -244,6 +244,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
             (&s.alpha, &s.beta),
             (&s.dims, nr),
             (one.0.max(qd.0), one.1.max(qd.1)),
+            false,
         )?;
         let roots = dynamic_response::Spans::new(&mut device, &mut pinned, count, nr);
         budget.scratch(0, Kind::Device, device.bytes());

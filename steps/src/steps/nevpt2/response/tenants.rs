@@ -278,7 +278,6 @@ fn lay(
     let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(on_gpu)];
     parts.mark(group, &device, &pinned);
     let (ab, at) = ((&sets.0, &sets.1), (&dims.eri, roots));
-    let gate = shared.options::<Nevpt2ResponseStep>().symmetry_gate; // the streamed alone
     let declared = (ab, super::prelude::parity(shared, sets));
     let lagrangian = match on_gpu {
         true => Spans::new(&mut device, &mut pinned, &f, ab, at, walk),
@@ -289,7 +288,8 @@ fn lay(
             declared,
             at,
             walk,
-            (seeds, gate),
+            (seeds, shared.options::<Nevpt2ResponseStep>().symmetry_gate),
+            false,
         ),
     }?;
     parts.mark("the Lagrangian's", &device, &pinned);

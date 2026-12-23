@@ -262,6 +262,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             (&s.alpha, &s.beta),
             (&s.dims, nr),
             walks(s)?,
+            false,
         )?;
         let energy = qd_state::Spans::new(
             &mut device,

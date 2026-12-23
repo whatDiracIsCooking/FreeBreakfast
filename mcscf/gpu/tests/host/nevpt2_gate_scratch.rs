@@ -73,6 +73,7 @@ fn lay(
         (dims, roots),
         walk,
         (seeds, gate),
+        false,
     )
     .unwrap();
     let parts = spans.parts();

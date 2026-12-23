@@ -49,6 +49,22 @@
 //!   `RelaxedHessian::rho`: `None` before H̃'s first call, then the
 //!   probe's ρ, the one `BlockTenants::solve` reports.
 //!
+//! - **The coupled solve** (`the_coupled_solve_is_the_block_solves_pc`):
+//!   at SA2, whose pair rotates not, tenants laid out with the coupled
+//!   solve (`Spans::qd`'s `coupled`), W₁'s call and the folded call at
+//!   W₂ (e and s seeded, as above) against the block solve's same calls on
+//!   the same H̃. Each coupled column's unreduced residual at or under t,
+//!   the one its solve takes from `pcg`'s closing `apply_coupled` (b
+//!   lives in the entry), and every output past λ (the mix and ω, ζ, h̄,
+//!   Λ, X and z^c) within 1e-8 of its largest element of the block
+//!   call's, the linearity bar. ‖Δλ‖ / ‖λ‖ against the block call's is
+//!   printed, not gated: ρ bounds no ‖A⁻¹‖ of the coupled operator.
+//! - **The coupled solve's refusals**
+//!   (`the_coupled_solve_refuses_a_start_dynamic_weights_and_rotations_pc`):
+//!   on coupled tenants a `start`, `qd_lagrangian_dynamic`, and SA3,
+//!   whose pairs rotate, are each `InvalidConfig` naming the coupled
+//!   solve.
+//!
 //! The W form's refusals are `lagrangian.rs`'s unit test
 //! `a_wrong_w_or_weight_is_refused`.
 //!
@@ -67,14 +83,15 @@
 use std::sync::OnceLock;
 
 use fb_ci::rdm::Parity;
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants, state};
 use fb_mcscf::nevpt2::qd::heff;
-use fb_mcscf::zvector::{BlockSpans, Lambda, rotating_pairs};
+use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 
 use crate::common;
 
@@ -142,6 +159,17 @@ struct Got {
     fold: Option<Fold>,
     /// SA3's calls from a start.
     started: Option<Started>,
+    /// The coupled solve's calls and refusals.
+    coupled: Coupled,
+}
+
+/// The coupled solve at a weight set: at SA2 W₁'s and the folded call at
+/// W₂'s, each by the block solve then the coupled one; and the refusals
+/// the coupled tenants gave, each named, its kind and message.
+#[derive(Default)]
+struct Coupled {
+    calls: Vec<(&'static str, Call, Call)>,
+    refusals: Vec<(&'static str, ErrorKind, String)>,
 }
 
 /// SA3's calls from a start (the module's doc), in turn W₁ from its own
@@ -183,6 +211,9 @@ struct Bufs {
     lambda: DeviceBuf<f64>,
     x: DeviceBuf<f64>,
     info: DeviceBuf<i32>,
+    /// `Dynamic`'s G and the roots' z_o and z_c at SA2, never read: the
+    /// coupled tenants refuse it first.
+    dynamic: DeviceBuf<f64>,
     host: Option<PinnedBuf<f64>>,
     host_info: Option<PinnedBuf<i32>>,
 }
@@ -191,6 +222,8 @@ struct ProbeOutput {
     cas: Cas,
     sa: [Sa; 2],
     spans: [Option<Spans>; 3],
+    /// The QD layouts at SA2 and SA3 with the coupled solve.
+    coupled: [Option<Spans>; 2],
     block: Option<BlockSpans>,
     bufs: Bufs,
     got: Vec<Got>,
@@ -327,6 +360,99 @@ fn qd_at(
     })
 }
 
+/// `qd_lagrangian_dynamic`'s refusal on coupled tenants: the call at W₁
+/// with `Dynamic` over `b`'s Λ as scratch, refused before it reads it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the point's fields, W and the walk"
+)]
+fn dynamic_refused(
+    tenants: &mut Tenants<'_>,
+    s: &Shared<Contraction>,
+    manager: &EriManager,
+    held: &mut Held<'_>,
+    point: (
+        [fb_core_gpu::device::Part<'_, f64>; 5],
+        (
+            &fb_ci::strings::DeviceStringSet<'_>,
+            &fb_ci::strings::DeviceStringSet<'_>,
+        ),
+    ),
+    (weights, energies, w): (&[f64], &[f64], &[f64]),
+    contraction: Contraction,
+    (relaxed, diagonal): (
+        &mut fb_mcscf::relaxed_hessian::RelaxedHessian<'_, '_>,
+        &[f64],
+    ),
+    b: &mut Bufs,
+) -> Result<fb_core::error_handling::Error> {
+    let f = s.functional();
+    let (n, m, q, dim, count) = (weights.len(), f.n_mo(), f.counts.aux, s.dim(), s.count());
+    let mm = m * m;
+    let ([c, h_ao, h_mo, b_mo, roots], sets) = point;
+    let (mut inactive, mut z_o, mut z_c, mut zeta) = (
+        vec![0.0; mm],
+        vec![0.0; count],
+        vec![0.0; n * dim],
+        vec![0.0; n * (n - 1) / 2],
+    );
+    let Bufs {
+        h_bar,
+        lambda,
+        x,
+        info,
+        host_info,
+        dynamic,
+        ..
+    } = b;
+    let dynamic = Dynamic {
+        weights: (DynamicWeights::new(3.0)?, energies),
+        gradients: part(&*dynamic, 0, count * n),
+        z: (
+            part(&*dynamic, count * n, count * n),
+            part(&*dynamic, 2 * count * n, n * n * dim),
+            &[],
+        ),
+    };
+    let got = tenants.qd_lagrangian_dynamic(
+        manager,
+        (&s.dims, &s.basis),
+        held,
+        (c, h_ao, h_mo, b_mo),
+        (sets, (roots, Parity::None)),
+        (weights, energies, w),
+        |gpu, qd, bars, lambda, handoff, host, scratch| {
+            water::qd_walk_totals(
+                contraction,
+                gpu,
+                &f,
+                w,
+                qd,
+                bars,
+                lambda,
+                handoff,
+                host,
+                scratch,
+                (host_info, info),
+            )
+        },
+        (relaxed, diagonal, TOLERANCE),
+        (
+            &mut part_mut(h_bar, 0, mm),
+            &mut part_mut(lambda, 0, q * mm),
+            &mut part_mut(x, 0, mm),
+        ),
+        (&mut inactive, &mut z_o, &mut z_c, &mut [], &mut zeta),
+        &dynamic,
+        None,
+        None,
+    );
+    match got {
+        Ok(_) => panic!("{contraction:?}: qd_lagrangian_dynamic on coupled tenants ran"),
+        Err(e) => Ok(e),
+    }
+}
+
 /// One `qd_lagrangian` call's outputs, residual, gate and the walk's
 /// couplings C_MN (`M n + N`), its solve's products of H̃ and every
 /// product of H̃ it ran (`ResponseCounts::columns`), a probe's among them.
@@ -383,6 +509,21 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                 (&s.alpha, &s.beta),
                 (&s.dims, roots),
                 (one.0.max(qd.0), one.1.max(qd.1)),
+                false,
+            )?));
+        }
+        let mut coupled = Vec::new();
+        for roots in [SA2.len(), SA3.len()] {
+            let one = water::walks_scratch(s)?;
+            let qd = water::qd_walks_scratch(s, roots)?;
+            coupled.push(Some(Spans::qd(
+                &mut *layouts.0,
+                &mut *layouts.1,
+                &f,
+                (&s.alpha, &s.beta),
+                (&s.dims, roots),
+                (one.0.max(qd.0), one.1.max(qd.1)),
+                true,
             )?));
         }
         let block = BlockSpans::new(&mut device, &mut pinned, (s.count(), SA3.len(), s.dim()), 1);
@@ -390,16 +531,19 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         water::lock_eri_and_every_gpu(budget);
         let spans: [Option<Spans>; 3] = spans.try_into().unwrap_or_else(|_| unreachable!());
+        let coupled: [Option<Spans>; 2] = coupled.try_into().unwrap_or_else(|_| unreachable!());
         Ok(ProbeOutput {
             cas,
             sa,
             spans,
+            coupled,
             block: Some(block),
             bufs: Bufs {
                 h_bar: budget.device(0, m * m),
                 lambda: budget.device(0, q * m * m),
                 x: budget.device(0, m * m),
                 info: budget.device::<i32>(0, 1),
+                dynamic: budget.device(0, 2 * (2 * s.count() + 2 * s.dim())),
                 host: Some(budget.pinned(0, (q * m * m).max(3 * s.dim()))),
                 host_info: Some(budget.pinned::<i32>(0, 1)),
             },
@@ -423,6 +567,11 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         let mm = m * m;
         let mut tenants: Vec<Tenants<'_>> = out
             .spans
+            .iter_mut()
+            .map(|sp| sp.take().expect("laid out once").carve(lease))
+            .collect();
+        let mut coupled: Vec<Tenants<'_>> = out
+            .coupled
             .iter_mut()
             .map(|sp| sp.take().expect("laid out once").carve(lease))
             .collect();
@@ -496,7 +645,9 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
 
         // The state averages: W₁, W₂ and W₁ + W₂.
         let got = &mut out.got;
-        for (sa, tenants) in out.sa.iter_mut().zip([two, three]) {
+        for ((sa, tenants), by_coupled) in
+            (out.sa.iter_mut().zip([two, three])).zip(coupled.iter_mut())
+        {
             sa.run(s, manager, held, lease, |held, p| {
                 let n = p.weights.len();
                 let w1 = seeded_w(W_SEEDS[0], n, 1.0);
@@ -658,6 +809,87 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                      {gap:.3e}",
                     p.weights
                 );
+
+                // The coupled solve: at SA2 W₁'s call and the folded call at
+                // W₂, each by the block solve and by the coupled one on the
+                // same H̃, then a start and dynamic weights refused; at SA3
+                // the rotating pairs refused.
+                let mut by = Coupled::default();
+                let point = ([p.c, p.h_ao, p.h_mo, p.b_mo, p.roots], p.sets);
+                if n == SA2.len() {
+                    let e = fd::direction(EXTRA_SEEDS[0], count);
+                    let scale = 4.0 * fd::direction(EXTRA_SEEDS[1], 2)[0];
+                    for (name, w, extra) in [
+                        ("W₁", &w1, None),
+                        ("the folded call at W₂", &w2, Some((&e[..], scale))),
+                    ] {
+                        let mut calls = Vec::new();
+                        for t in [&mut *tenants, &mut *by_coupled] {
+                            calls.push(qd_at(
+                                t,
+                                s,
+                                manager,
+                                held,
+                                point,
+                                (p.weights, &p.energies, w),
+                                contraction,
+                                (&mut *p.relaxed, &p.diagonal),
+                                bufs,
+                                (extra, None),
+                            )?);
+                        }
+                        let [block_call, coupled_call] =
+                            <[Call; 2]>::try_from(calls).unwrap_or_else(|_| unreachable!());
+                        by.calls.push((name, block_call, coupled_call));
+                    }
+                    let cold = multipliers(&at[0]);
+                    let (o, rest) = cold.split_at(count);
+                    let (c, t) = rest.split_at(n * dim);
+                    let refused = qd_at(
+                        by_coupled,
+                        s,
+                        manager,
+                        held,
+                        point,
+                        (p.weights, &p.energies, &w1),
+                        contraction,
+                        (&mut *p.relaxed, &p.diagonal),
+                        bufs,
+                        (None, Some((o, c, t))),
+                    );
+                    let e = refused
+                        .err()
+                        .expect("a start on coupled tenants is refused");
+                    by.refusals.push(("a start", e.kind, e.to_string()));
+                    let e = dynamic_refused(
+                        by_coupled,
+                        s,
+                        manager,
+                        held,
+                        point,
+                        (p.weights, &p.energies, &w1),
+                        contraction,
+                        (&mut *p.relaxed, &p.diagonal),
+                        bufs,
+                    )?;
+                    by.refusals.push(("dynamic weights", e.kind, e.to_string()));
+                } else {
+                    let refused = qd_at(
+                        by_coupled,
+                        s,
+                        manager,
+                        held,
+                        point,
+                        (p.weights, &p.energies, &w1),
+                        contraction,
+                        (&mut *p.relaxed, &p.diagonal),
+                        bufs,
+                        (None, None),
+                    );
+                    let e = refused.err().expect("SA3 on coupled tenants is refused");
+                    by.refusals
+                        .push(("SA3's rotating pairs", e.kind, e.to_string()));
+                }
                 got.push(Got {
                     name: format!("{contraction:?} at {:?}", p.weights),
                     at: at.try_into().unwrap_or_else(|_| unreachable!()),
@@ -665,6 +897,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     states,
                     fold,
                     started,
+                    coupled: by,
                 });
                 Ok(())
             })?;
@@ -1010,6 +1243,93 @@ fn a_zero_extra_is_no_extra_but_the_gate_pc() {
 #[ignore = "tier 4: needs a GPU"]
 fn at_one_root_the_gate_is_the_single_states() {
     one_root_gate(Contraction::Pc);
+}
+
+/// The coupled solve against the block solve's (the module's doc) at
+/// `contraction`.
+fn coupled_solve(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    let g = got
+        .iter()
+        .find(|g| !g.coupled.calls.is_empty())
+        .expect("SA2's");
+    assert_eq!(g.coupled.calls.len(), 2, "W₁'s and the folded call");
+    for (name, block, coupled) in &g.coupled.calls {
+        let (lambda_b, lambda_c) = (multipliers(&block.outputs), multipliers(&coupled.outputs));
+        let off: Vec<f64> = lambda_c.iter().zip(&lambda_b).map(|(a, b)| a - b).collect();
+        println!(
+            "{} {name}: the coupled solve {} products at {:.3e}, the block solve {} at {:.3e}; \
+             ‖Δλ‖ / ‖λ‖ {:.3e} (not gated); the gate {:?}",
+            g.name,
+            coupled.products,
+            coupled.residual,
+            block.products,
+            block.residual,
+            norm(&off) / norm(&lambda_b),
+            coupled.asymmetry
+        );
+        assert!(
+            coupled.residual <= TOLERANCE && block.residual <= TOLERANCE,
+            "{} {name}: the coupled solve's residual {:e} or the block's {:e} past {TOLERANCE:e}",
+            g.name,
+            coupled.residual,
+            block.residual
+        );
+        for k in [0, 1, 5, 6, 7, 8] {
+            let (w, scale) = worst(&coupled.outputs[k], &block.outputs[k]);
+            println!(
+                "{} {name}: {} off the block call's by {w:.1e} of {scale:.3e}",
+                g.name, NAMES[k]
+            );
+            assert!(
+                w <= LINEAR * scale.max(f64::MIN_POSITIVE),
+                "{} {name}: {} off the block call's by {w:e} of {scale:e}",
+                g.name,
+                NAMES[k]
+            );
+        }
+    }
+}
+
+/// The coupled tenants' refusals (the module's doc) at `contraction`.
+fn coupled_refusals(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    let refusals: Vec<_> = got.iter().flat_map(|g| &g.coupled.refusals).collect();
+    assert_eq!(refusals.len(), 3, "a start, dynamic weights and SA3");
+    for (name, kind, message) in refusals {
+        println!("{contraction:?}: {name} on coupled tenants: {message}");
+        assert_eq!(*kind, ErrorKind::InvalidConfig, "{name}: {message}");
+        assert!(
+            message.contains("the coupled solve"),
+            "{name}: the refusal names no coupled solve: {message}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_coupled_solve_is_the_block_solves_pc() {
+    coupled_solve(Contraction::Pc);
+}
+
+/// The coupled solve against the block solve's, SC beside PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_coupled_solve_is_the_block_solves_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        coupled_solve(contraction);
+        coupled_refusals(contraction);
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_coupled_solve_refuses_a_start_dynamic_weights_and_rotations_pc() {
+    coupled_refusals(Contraction::Pc);
 }
 
 /// SA3's calls from a start (the module's doc) at `contraction`.
