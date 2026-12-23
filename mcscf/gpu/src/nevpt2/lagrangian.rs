@@ -212,7 +212,7 @@ use super::adjoint::{
 };
 use super::integrals::{BHost, Streamed, StreamedBars};
 use super::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
-use super::sc::ClassEnergies;
+use super::sc::{ClassEnergies, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
 use super::zc;
 use crate::coupled;
@@ -328,6 +328,10 @@ pub struct QdLagrangian<T> {
     /// The gate's largest |A^L_pq| a block, [`Lagrangian::asymmetry`]'s
     /// order.
     pub asymmetry: [f64; 6],
+    /// Under the uniform perturber space at a state's W, max |τ_sr| over
+    /// the equal-weight pairs, which take no multiplier of their own, of
+    /// the largest |ȳ| element; 0 otherwise.
+    pub tau: f64,
 }
 
 /// The Lagrangian's tenants of the caller's scratch: the one layout
@@ -1555,6 +1559,176 @@ impl<'a> Tenants<'a> {
         )
     }
 
+    /// [`Self::qd_lagrangian_rows`] under the uniform perturber space
+    /// (`docs/nevpt2_gradient.md`, "The uniform perturber space"), over
+    /// [`Spans::streamed`]'s tenants at one seed, their walk's room
+    /// [`qd_adjoint::uniform_streamed_scratch`]'s: E\[W\] backwards is
+    /// [`qd_adjoint::qd_adjoint_uniform_streamed`], `walk` its walk handed
+    /// gpu0 first, at a state's W: E\[W\]'s reference block taken whole,
+    /// every pair's ζ_sr 2 W_rs, the equal-weight pairs taking no multiplier
+    /// of their own, their max |τ| reported ([`QdLagrangian::tau`]) and
+    /// their CASSCF gap divided by nothing.
+    /// Every other argument and the answer are
+    /// [`Self::qd_lagrangian_rows`]', with no folded solve.
+    ///
+    /// # Errors
+    /// `InvalidConfig`, before anything is enqueued, for a W not a state's
+    /// (trace 1, W² = W within 1e-12); [`Self::qd_lagrangian_rows`]', and
+    /// [`qd_adjoint::qd_adjoint_uniform_streamed`]'s in place of the
+    /// state-specific adjoint's.
+    ///
+    /// # Panics
+    /// [`Self::qd_lagrangian`]'s.
+    #[debug_requires(
+        eq!(weights.len(), self.roots) && eq!(energies.len(), self.roots),
+        "the tenants are laid out for the state average's roots, an energy a root"
+    )]
+    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(
+        eq!(roots.len(), self.roots * self.dim)
+            && eq!(c.len(), dims.n_ao * self.f.n_mo())
+            && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
+            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
+        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo², and B's host end holds B, n_aux n_mo²"
+    )]
+    #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
+    #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
+            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        "h̄ and X are n_mo², Λ n_aux n_mo²"
+    )]
+    #[debug_requires(
+        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(z_o.len(), self.count)
+            && eq!(z_c.len(), self.roots * self.dim)
+            && eq!(theta.len(), rotating_pairs(weights).filter(|&r| r).count())
+            && eq!(zeta.len(), self.roots * (self.roots - 1) / 2),
+        "z^c n_mo², Z over the pairs, z every root's, Θ a rotating pair and ζ a pair each"
+    )]
+    #[debug_requires(
+        dynamic.is_none_or(|d| d.weights.1 == energies
+            && d.gradients.len() == self.count * self.roots),
+        "W′ at the roots' energies, and G a gradient over the pairs a root"
+    )]
+    #[debug_requires(
+        start.is_none_or(|(o, c, t)| o.len() == z_o.len()
+            && c.len() == z_c.len()
+            && t.len() == theta.len()),
+        "a start is laid out as Z, z and Θ"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, W, the walk, the solve, the outputs and the weights"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the walk's closure, its arguments spelled out once"
+    )]
+    #[track_caller]
+    pub fn qd_lagrangian_uniform_rows<T>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            &mut Option<PinnedScratch<'a, f64>>,
+        ),
+        (strings, (roots, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
+        (weights, energies, w): (&[f64], &[f64], &[f64]),
+        walk: impl FnOnce(
+            &GpuResources,
+            &QdBuilt<'_>,
+            &[EnergyInputs<'_>],
+            &Streamed<'_, PinnedScratch<'a, f64>>,
+            &mut [EnergyBars<'_>],
+            &mut StreamedBars<'_, PinnedScratch<'a, f64>>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+        (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+        (h_bar, lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            &mut [f64],
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c, theta, zeta): (
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+            &mut [f64],
+        ),
+        dynamic: Option<&Dynamic<'_>>,
+        start: Option<(&[f64], &[f64], &[f64])>,
+    ) -> Result<QdLagrangian<T>> {
+        self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
+        let omega = check_w(w, weights)?;
+        if omega != 1.0 || !is_state(w, weights.len()) {
+            return Err(Error::config(
+                "nevpt2 QD Lagrangian: the uniform perturber space's takes a state's W, u uᵀ",
+            ));
+        }
+        let f = self.f;
+        let b_len = f.counts.aux * f.n_mo() * f.n_mo();
+        let at = inputs_at((h_mo, BMo::Host(lent(b, b_len)?)), strings, roots);
+        // The uniform adjoint builds the arrays again: at a held forward's
+        // inputs to the same values, which keeps its note.
+        let note = (self.forward.take()).filter(|was| was.held && was.at == at);
+        let stage = self.stage.as_mut().ok_or_else(not_streamed)?;
+        let slot = super::integrals::streamed_scratch(&f.counts, f.tile_bytes);
+        let mut slots = part_mut(&mut stage.slots, 0, 4 * slot);
+        let [first, second] = &mut stage.ends;
+        let len = weights.len() * self.dim;
+        let backwards = {
+            let _backwards = scope!("E[W] backwards");
+            let gpu: &GpuResources = held.gpu(GPU0);
+            qd_adjoint::qd_adjoint_uniform_streamed(
+                gpu,
+                &f,
+                weights,
+                (h_mo, &mut *b),
+                strings,
+                (&roots, parity),
+                |built, pairs, source, bars, target, host, scratch| {
+                    walk(gpu, built, pairs, source, bars, target, host, scratch)
+                },
+                (&mut self.arrays, &mut self.bars),
+                (
+                    &mut *h_bar,
+                    &mut *lambda,
+                    &mut part_mut(&mut self.y, 0, len),
+                ),
+                &mut self.host,
+                (&mut slots, [first, second]),
+                &mut self.scratch,
+            )?
+        };
+        self.forward = note;
+        self.rest(
+            manager,
+            (dims, basis),
+            held,
+            (c, h_ao, h_mo, BMo::Host(lent(b, b_len)?)),
+            (strings, roots),
+            (weights, energies, w, omega),
+            (0, backwards, true),
+            (relaxed, diagonal, tolerance),
+            (h_bar, LambdaAt::Host(lambda), x),
+            (inactive, z_o, z_c, theta, zeta),
+            (dynamic, None, start),
+        )
+    }
+
     /// E\[W\] backwards over several seeds W^s at once, the first part of
     /// [`Self::qd_lagrangian_rows`] (the module's "The QD Lagrangian in the
     /// W form", steps 1 and 2) over the streamed tenants
@@ -1786,7 +1960,7 @@ impl<'a> Tenants<'a> {
             (c, h_ao, h_mo, BMo::Host(b_mo)),
             (strings, roots),
             (weights, energies, w, omega),
-            (seed, backwards),
+            (seed, backwards, false),
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Host(lambda), x),
             (inactive, z_o, z_c, theta, zeta),
@@ -1878,7 +2052,7 @@ impl<'a> Tenants<'a> {
             (c, h_ao, h_mo, b_mo),
             (strings, roots),
             (weights, energies, w, omega),
-            (0, backwards),
+            (0, backwards, false),
             solve,
             (h_bar, lambda, x),
             into,
@@ -1995,7 +2169,8 @@ impl<'a> Tenants<'a> {
     /// answer `qd`: z^c, Φ^SA, X and A, τ and ζ, the right-hand sides, the
     /// Z-vector and the gate, over the seed's h̄, Λ and ȳ; with `extra`'s
     /// (e, s) the folded solve, s e added to b_o and no gate; from `start`,
-    /// (Z, z, Θ), the solve's own layout.
+    /// (Z, z, Θ), the solve's own layout; with `uniform`, at a state's W,
+    /// the uniform perturber space's pairs.
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
@@ -2019,7 +2194,7 @@ impl<'a> Tenants<'a> {
         ),
         (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (weights, energies, w, omega): (&[f64], &[f64], &[f64], f64),
-        (seed, qd): (usize, QdAdjoint<T>),
+        (seed, qd, uniform): (usize, QdAdjoint<T>, bool),
         (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
         (h_bar, mut lambda, x): (
             &mut impl DeviceSliceMut<f64>,
@@ -2113,7 +2288,15 @@ impl<'a> Tenants<'a> {
         let (b_c, rest) = rest.split_at_mut(len);
         let (b_theta, rest) = rest.split_at_mut(pairs);
         let tau = &mut rest[..pairs];
-        split_pairs(&along, (weights, energies), (tau, zeta))?;
+        // The uniform space at a state's W: E[W]'s reference block whole,
+        // its pairs' τ vanishing analytically, and no ζ.
+        let dropped = match uniform {
+            true => uniform_pairs(&along, (weights, energies, w), (tau, zeta)),
+            false => {
+                split_pairs(&along, (weights, energies), (tau, zeta))?;
+                0.0
+            }
+        };
 
         // With dynamic weights, q = W′ᵀ p, p_r = ⟨γ̄_SA, γ_r⟩ + ⟨𝒲, γ_r⟩,
         // Φ's from ⟨c_r, y^c_r⟩ = 2 w_r ⟨𝒲, γ_r⟩; b_o's CAS part at ρ + q.
@@ -2155,6 +2338,8 @@ impl<'a> Tenants<'a> {
         let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
         let end = turn_read!(stream.download(end, &part(&self.y, y_at, len))?)?;
         b_c.copy_from_slice(&end[..len]);
+        let scale = b_c.iter().fold(0.0_f64, |m, y| m.max(y.abs()));
+        let tau_scaled = if dropped > 0.0 { dropped / scale } else { 0.0 };
         let end = turn_read!(stream.download(end, &roots)?)?;
         for r in 0..n {
             for s_ in 0..n {
@@ -2324,6 +2509,7 @@ impl<'a> Tenants<'a> {
             phi,
             products: products[0],
             residual,
+            tau: tau_scaled,
         })
     }
 
@@ -3623,6 +3809,43 @@ fn check_w(w: &[f64], weights: &[f64]) -> Result<f64> {
     refuse(format!(
         "tr W is {trace}, neither 1 (a state) nor 0 (a coupling) within {W_SYMMETRY:e}"
     ))
+}
+
+/// Whether the symmetric `n × n` `w` is a state's, W² = W within
+/// [`W_SYMMETRY`] an element: at trace 1, u uᵀ for a unit u.
+fn is_state(w: &[f64], n: usize) -> bool {
+    (0..n * n).all(|at| {
+        let (i, j) = (at % n, at / n);
+        let square: f64 = (0..n).map(|k| w[i + n * k] * w[k + n * j]).sum();
+        (square - w[at]).abs() <= W_SYMMETRY
+    })
+}
+
+/// The uniform space's pairs at a state's `w` (`docs/nevpt2_gradient.md`,
+/// "The uniform perturber space"), every pair r < s from `overlaps` (M_ij
+/// = c_i · ȳ_j at `i + n j`, ȳ without the reference block's): E\[W\]'s reference
+/// block whole, Σ W_rs ⟨c_r|H|c_s⟩, into `zeta`'s slot, ζ_sr = 2 W_rs, and
+/// into `tau` the whole functional's τ_sr = c_s · ȳ_r − c_r · ȳ_s + 2 W_rs
+/// (E_s − E_r), a rotation row's; and max |τ_sr| over the pairs of equal
+/// `weights`, which take no ζ of their own.
+fn uniform_pairs(
+    overlaps: &[f64],
+    (weights, energies, w): (&[f64], &[f64], &[f64]),
+    (tau, zeta): (&mut [f64], &mut [f64]),
+) -> f64 {
+    let n = weights.len();
+    let pairs = (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
+    let mut worst = 0.0_f64;
+    for (at, ((r, s), rotates)) in pairs.zip(rotating_pairs(weights)).enumerate() {
+        let coupling = 2.0 * w[r + n * s];
+        tau[at] =
+            overlaps[s + n * r] - overlaps[r + n * s] + coupling * (energies[s] - energies[r]);
+        zeta[at] = coupling;
+        if !rotates {
+            worst = worst.max(tau[at].abs());
+        }
+    }
+    worst
 }
 
 /// The gate's refusal of `worst`, the first block past the bar in

@@ -84,8 +84,15 @@
 //! lent and B down on a host end of its own), `Tenants::qd_forward_rows`
 //! over `qd_adjoint::uniform_f3s` and `qd::pc_effective_hamiltonian_uniform`
 //! at the model space's h whole (`qd_adjoint::active_hamiltonian`) and the energy's floor, 0,
-//! then H_eff's eigenpairs, closed and open shells alike. The Lagrangian
-//! and the pass are not yet on this arm.
+//! then H_eff's eigenpairs, closed and open shells alike.
+//! [`uniform_gradient`] goes on, as the QD state's stages do: at dynamic
+//! weights the roots' Z-vectors first, then per state K
+//! `Tenants::qd_lagrangian_uniform_rows` at its W over
+//! `qd_adjoint::pc_effective_hamiltonian_uniform_adjoint`
+//! (`docs/nevpt2_gradient.md`, "The uniform perturber space"), its pass
+//! and its sum; and at equal weights E\[W\]'s elements again at roots 0 and
+//! 1 turned by [`TURN`] at fixed orbitals, H_eff over the turned reference
+//! block, each eigenvalue less its value at the point.
 
 use std::ops::DerefMut;
 
@@ -94,7 +101,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
 };
@@ -149,6 +156,9 @@ pub struct Gradient {
     /// Of a QD state at dynamic weights its Lagrangian's weight terms p,
     /// a = Gᵀ Z, q = W′ᵀ p and u = W′ᵀ a, a root each; empty otherwise.
     pub weight_terms: [Vec<f64>; 4],
+    /// Of a uniform QD state, `QdLagrangian::tau`: max |τ| over the
+    /// equal-weight pairs, of the largest |ȳ|; 0 otherwise.
+    pub tau: f64,
 }
 
 /// `ask`'s nuclear gradient on gpu0: its one variant's, over a one-root
@@ -227,7 +237,17 @@ pub struct Uniform {
     /// order, root 0's diagonal element's (every element's is the same
     /// solve's).
     pub dropped: [usize; 8],
+    /// Of [`uniform_gradient`], each QD state's gradient, ascending; empty
+    /// otherwise.
+    pub states: Vec<Gradient>,
+    /// Of [`uniform_gradient`] at equal weights, each eigenvalue at roots 0
+    /// and 1 turned by [`TURN`] at fixed orbitals, less its value at the
+    /// point, hartree; empty otherwise.
+    pub turned: Vec<f64>,
 }
+
+/// The rotation of [`Uniform::turned`], 30°.
+const TURN: f64 = std::f64::consts::FRAC_PI_6;
 
 /// `ask`'s uniform PC-QD-NEVPT2 on gpu0 (the module's "The uniform
 /// perturber space"): its one PC variant over a [`Reference::Casscf`] of
@@ -246,8 +266,31 @@ pub fn uniform(ask: Ask) -> Uniform {
         matches!(&ask.reference, Reference::Casscf { roots, .. } if *roots > 1),
         "a state average"
     );
-    let plan = super::plan(ask, UniformS);
-    plan.output(UniformS)
+    let plan = super::plan(ask, UniformS::<false>);
+    plan.output(UniformS::<false>)
+        .uniform
+        .clone()
+        .expect("the run's answer")
+}
+
+/// [`uniform`] with each QD state's gradient (the module's "The uniform
+/// perturber space") and, at equal weights, the eigenvalues along a
+/// rotation of two roots.
+///
+/// # Panics
+/// [`uniform`]'s.
+pub fn uniform_gradient(ask: Ask) -> Uniform {
+    assert!(
+        ask.variants.len() == 1 && ask.variants[0].pc,
+        "one PC variant a run"
+    );
+    assert!(ask.qd, "a QD run");
+    assert!(
+        matches!(&ask.reference, Reference::Casscf { roots, .. } if *roots > 1),
+        "a state average"
+    );
+    let plan = super::plan(ask, UniformS::<true>);
+    plan.output(UniformS::<true>)
         .uniform
         .clone()
         .expect("the run's answer")
@@ -627,11 +670,12 @@ impl<const WITHOUT_Q_AND_U: bool> Step<Run> for GradientS<WITHOUT_Q_AND_U> {
 }
 
 /// The uniform arm's step (the module's "The uniform perturber space"):
-/// the gradient's buffers with the uniform tenants, and [`uniform_body`].
+/// the gradient's buffers with the uniform tenants, and [`uniform_body`],
+/// each state's gradient with `GRADIENT`.
 #[derive(Clone, Copy)]
-pub(super) struct UniformS;
+pub(super) struct UniformS<const GRADIENT: bool>;
 
-impl Step<Run> for UniformS {
+impl<const GRADIENT: bool> Step<Run> for UniformS<GRADIENT> {
     const NAME: &'static str = "nevpt2_uniform";
     type Output = Out;
     type Reads = (EriS,);
@@ -661,7 +705,12 @@ impl Step<Run> for UniformS {
         _: &StepStreams,
         lease: &Lease<'_>,
     ) -> Status {
-        uniform_body(out, (view.shared(), &view.read(EriS).manager), held, lease)
+        uniform_body(
+            out,
+            (view.shared(), &view.read(EriS).manager),
+            held,
+            (lease, GRADIENT),
+        )
     }
 
     fn load(
@@ -687,21 +736,32 @@ impl Step<Run> for UniformS {
 
 /// The uniform arm's body over the manager: the reference and the point,
 /// then B down onto its host end, E\[W\]'s elements forward over the
-/// streamed tenants ([`uniform_forward`]) and H_eff's eigenpairs.
+/// streamed tenants ([`uniform_elements`]) and H_eff's eigenpairs; with
+/// `gradient`, at dynamic weights the roots' Z-vectors ([`roots_at`]),
+/// each state's Lagrangian ([`uniform_multipliers`]), at equal weights
+/// the eigenvalues along a rotation of roots 0 and 1
+/// ([`turned_eigenvalues`]), and
+/// each state's pass and sum.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the reference, the point, the forward, each state, then the passes"
+)]
 fn uniform_body(
     out: &mut Out,
     (s, manager): (&Shared, &EriManager),
     held: &mut Held<'_>,
-    lease: &Lease<'_>,
+    (lease, gradient): (&Lease<'_>, bool),
 ) -> Status {
     let (n, dim, roots) = (s.dims.n_ao, s.dim(), s.roots);
     let v = s.ask.variants[0];
     let f = functional(s, v);
     let Layouts {
+        pass: pass_spans,
         tables,
         solve: solve_spans,
         response,
         lagrangian: lagrangian_spans,
+        dynamic,
         uniform,
         ..
     } = out.layouts.take().expect("laid out once");
@@ -728,9 +788,13 @@ fn uniform_body(
     );
     let mut tenants = lagrangian_spans.carve_lent(lease, active.carve(lease));
     let mut b = Some(lease.pinned(0, b_end));
+    let mut dynamic = (dynamic.map(|d| d.carve(lease)))
+        .zip(out.roots.as_mut())
+        .zip(beta(s));
     let (host_info, info) = (&mut out.host_info, &mut out.info);
+    let (adjoint, end, guess) = (&mut out.adjoint, &mut out.qd_end, &mut out.guess);
     let ends = (&mut out.staging, &mut out.slab[..]);
-    let elements = point(
+    let (elements, eigenvalues, states, turned) = point(
         s,
         (manager, held),
         &mut out.point,
@@ -739,32 +803,295 @@ fn uniform_body(
         (&energies, &weights),
         ends,
         |held, at| {
-            let end = b.take().expect("B's host end is home");
-            let end = (held.gpu(0).stream()).download(end, &at.b_mo)?.sync()?;
-            b = Some(end);
-            let at_roots = (at.sets, (vectors, declared(s)));
-            tenants.qd_forward_rows(
+            let At {
+                h_mo,
+                b_mo,
+                space,
+                sets,
+                diagonal,
+                relaxed,
+                ..
+            } = at;
+            let up = b.take().expect("B's host end is home");
+            b = Some((held.gpu(0).stream()).download(up, &b_mo)?.sync()?);
+            let parity = declared(s);
+            let flags = (&mut *host_info, &mut *info);
+            let at_roots = (sets, (vectors, parity));
+            let elements = uniform_elements(
                 held.gpu(0),
-                (at.h_mo, &mut b),
+                &mut tenants,
+                (&f, h_mo, &mut b),
                 at_roots,
                 &weights,
-                |gpu, built, source, host, scratch| {
+                flags,
+            )?;
+            let totals: Vec<f64> = elements.iter().map(|e| e.total).collect();
+            let (eigenvalues, eigenvectors) = heff(&energies, &totals);
+            println!("uniform PC: H_eff's eigenvalues {eigenvalues:?}");
+            if !gradient {
+                return Ok((elements, eigenvalues, Vec::new(), Vec::new()));
+            }
+            let point = ((c, h), (sets, vectors), space);
+            let at = (&mut *relaxed, &diagonal[..]);
+            let solved = roots_at(
+                s,
+                Contraction::Pc,
+                (manager, held),
+                point,
+                at,
+                dynamic.as_mut(),
+                end,
+            )?;
+            let dynamic =
+                (solved.as_ref()).map(|(_, b, theta, w)| weights_term(b, theta, *w, &energies));
+            let mut states = Vec::new();
+            for k in 0..roots {
+                let (w, _) = nevpt2_lagrangian::state(&eigenvalues, &eigenvectors, k)?;
+                let mut state = uniform_multipliers(
+                    s,
+                    &f,
+                    (manager, held),
+                    ((h_mo, &mut b), sets, &mut *relaxed, &diagonal),
+                    &mut tenants,
+                    ((c, h, vectors), (&energies, &weights)),
+                    (&w, dynamic.as_ref()),
+                    (&mut *adjoint, &mut *end, (&mut *host_info, &mut *info)),
+                )?;
+                let e_rho: f64 = (0..roots).map(|r| w[r + roots * r] * energies[r]).sum();
+                state.report.e_corr = eigenvalues[k] - e_rho;
+                state.report.eigenvalues.clone_from(&eigenvalues);
+                println!(
+                    "uniform PC: state {k}'s max |τ| of max |ȳ| {:.1e}",
+                    state.report.tau
+                );
+                states.push(state);
+            }
+            let turned = match rotating_pairs(&weights).any(|r| r) {
+                true => Vec::new(),
+                false => {
+                    let (cos, sin) = (TURN.cos(), TURN.sin());
+                    let mut rotated = host.clone();
+                    for i in 0..dim {
+                        let (x0, x1) = (host[i], host[dim + i]);
+                        rotated[i] = cos * x0 - sin * x1;
+                        rotated[dim + i] = sin * x0 + cos * x1;
+                    }
+                    upload(held, end, &rotated, guess)?;
+                    let turned_roots = (sets, (part(guess, 0, roots * dim), parity));
                     let flags = (&mut *host_info, &mut *info);
-                    uniform_forward(gpu, &f, built, source, at_roots, (host, scratch), flags)
-                },
-            )
+                    let elements = uniform_elements(
+                        held.gpu(0),
+                        &mut tenants,
+                        (&f, h_mo, &mut b),
+                        turned_roots,
+                        &weights,
+                        flags,
+                    )?;
+                    let at_turn = turned_eigenvalues(&energies, &elements, (cos, sin));
+                    (at_turn.iter().zip(&eigenvalues))
+                        .map(|(t, e)| t - e)
+                        .collect()
+                }
+            };
+            Ok((elements, eigenvalues, states, turned))
         },
     )?;
-    let totals: Vec<f64> = elements.iter().map(|e| e.total).collect();
-    let (eigenvalues, _) = heff(&energies, &totals);
-    println!("uniform PC: H_eff's eigenvalues {eigenvalues:?}");
+    let mut answers = Vec::new();
+    if gradient {
+        let mut pass_tenants = pass_spans.carve(lease)?;
+        for multipliers in states {
+            let passed = pass(
+                s,
+                (manager, held),
+                &mut pass_tenants,
+                ((c, vectors, &weights), (&t.sets.0, &t.sets.1)),
+                &out.point,
+                &multipliers,
+                (&mut out.z_o, &mut out.z_c, &mut out.d, &mut out.w),
+                &mut out.staging,
+            )?;
+            let mut answer = multipliers.report;
+            answer.total =
+                point_lagrangian::sum((&s.basis, &s.aux, &s.ask.system.molecule), &passed);
+            answer.roots.clone_from(&energies);
+            answers.push(answer);
+        }
+    }
     out.uniform = Some(Uniform {
         roots: energies,
         weights,
         eigenvalues,
         dropped: elements[0].classes.each_ref().map(|c| c.dropped),
+        states: answers,
+        turned,
     });
     Ok(())
+}
+
+/// E\[W\]'s elements over the uniform tenants at `at_roots`, the
+/// orbitals' h `h_mo` and B on its host end `b`: `qd_forward_rows` over
+/// [`uniform_forward`].
+#[allow(
+    clippy::type_complexity,
+    reason = "the forward's operands, as qd_forward_rows takes them"
+)]
+fn uniform_elements<'a>(
+    gpu: &GpuResources,
+    tenants: &mut nevpt2_lagrangian::Tenants<'a>,
+    (f, h_mo, b): (
+        &Functional,
+        Part<'_, f64>,
+        &mut Option<PinnedScratch<'a, f64>>,
+    ),
+    at_roots: (
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        (Part<'_, f64>, Parity),
+    ),
+    weights: &[f64],
+    (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+) -> Result<Vec<pc::ClassEnergies>> {
+    tenants.qd_forward_rows(
+        gpu,
+        (h_mo, b),
+        at_roots,
+        weights,
+        |gpu, built, source, host, scratch| {
+            let flags = (host_info, info);
+            uniform_forward(gpu, f, built, source, at_roots, (host, scratch), flags)
+        },
+    )
+}
+
+/// H_eff's eigenvalues ascending at the roots turned by R, roots 0 and 1
+/// to c₀ cos − c₁ sin and c₀ sin + c₁ cos at (`cos`, `sin`), from the
+/// turned roots' `elements`: the reference block h′ = Rᵀ diag(E) R over
+/// the CASSCF `energies`, its diagonal in [`heff`]'s energies and the rest
+/// with the couplings.
+fn turned_eigenvalues(
+    energies: &[f64],
+    elements: &[pc::ClassEnergies],
+    (cos, sin): (f64, f64),
+) -> Vec<f64> {
+    let n = energies.len();
+    let r = |m: usize, k: usize| match (m, k) {
+        (0, 0) | (1, 1) => cos,
+        (1, 0) => -sin,
+        (0, 1) => sin,
+        _ => f64::from(u8::from(m == k)),
+    };
+    let reference =
+        |i: usize, j: usize| -> f64 { (0..n).map(|m| r(m, i) * energies[m] * r(m, j)).sum() };
+    let diagonal: Vec<f64> = (0..n).map(|i| reference(i, i)).collect();
+    let totals: Vec<f64> = (0..n * n)
+        .map(|at| {
+            let (i, j) = (at / n, at % n);
+            let off = if i == j {
+                0.0
+            } else {
+                reference(i.min(j), i.max(j))
+            };
+            elements[at].total + off
+        })
+        .collect();
+    heff(&diagonal, &totals).0
+}
+
+/// One uniform QD state's Lagrangian at the point, at W `w` (a state's)
+/// over the `roots` at `weights` with their CASSCF `energies`:
+/// `qd_lagrangian_uniform_rows` over `qd_adjoint::
+/// pc_effective_hamiltonian_uniform_adjoint` at H̄ = W and the energy's
+/// floor, 0, with `dynamic`'s weights term; packed as [`qd_multipliers`]'
+/// ([`packed`]), Λ on the host and h̄ and X down through `end`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the Lagrangian's call, spelled out"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the point's fields, the sums' tenants, their host end and the walk's flags"
+)]
+fn uniform_multipliers<'a>(
+    s: &Shared,
+    f: &Functional,
+    (manager, held): (&EriManager, &mut Held<'_>),
+    ((h_mo, b), sets, relaxed, diagonal): (
+        (Part<'_, f64>, &mut Option<PinnedScratch<'a, f64>>),
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        &mut RelaxedHessian<'_, '_>,
+        &[f64],
+    ),
+    tenants: &mut nevpt2_lagrangian::Tenants<'a>,
+    ((c, h, roots), (energies, weights)): (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (&[f64], &[f64]),
+    ),
+    (w, dynamic): (&[f64], Option<&Dynamic<'_>>),
+    (adjoint, end, (host_info, info)): (
+        &mut [DeviceBuf<f64>; 3],
+        &mut Option<PinnedBuf<f64>>,
+        (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+    ),
+) -> Result<Multipliers> {
+    let (m, q, dim, n) = (s.dims.n_ao, s.dims.n_aux, s.dim(), s.roots);
+    let count = diagonal.len();
+    let rotating: Vec<bool> = rotating_pairs(weights).collect();
+    let (mut zc, mut z_o, mut z_c) = (vec![0.0; m * m], vec![0.0; count], vec![0.0; n * dim]);
+    let rotated = rotating.iter().filter(|&&r| r).count();
+    let (mut theta, mut zeta) = (vec![0.0; rotated], vec![0.0; n * (n - 1) / 2]);
+    let mut lambda = vec![0.0; q * m * m];
+    let [h_bar, _, x] = adjoint;
+    let got = tenants.qd_lagrangian_uniform_rows(
+        manager,
+        (&s.dims, &s.basis),
+        held,
+        (c, h, h_mo, b),
+        (sets, (roots, declared(s))),
+        (weights, energies, w),
+        |gpu, _, pairs, source, bars, target, host, scratch| {
+            qd_adjoint::pc_effective_hamiltonian_uniform_adjoint(
+                gpu,
+                &f.counts,
+                source,
+                pairs,
+                w,
+                BATCH,
+                0.0,
+                bars,
+                target,
+                (host, &mut *host_info),
+                scratch,
+                &mut *info,
+            )
+        },
+        (relaxed, diagonal, TOLERANCE),
+        (
+            &mut part_mut(h_bar, 0, m * m),
+            &mut lambda[..],
+            &mut part_mut(x, 0, m * m),
+        ),
+        (
+            &mut zc[..],
+            &mut z_o[..],
+            &mut z_c[..],
+            &mut theta[..],
+            &mut zeta[..],
+        ),
+        dynamic,
+        None,
+    )?;
+    let sums = (
+        download(held, end, h_bar, m * m)?,
+        lambda,
+        download(held, end, x, m * m)?,
+    );
+    Ok(packed(
+        (n, &rotating),
+        (&zeta, &theta),
+        (z_o, z_c, zc),
+        sums,
+        &got,
+        dynamic.is_some(),
+    ))
 }
 
 /// E\[W\]'s elements under the uniform perturber space, the arm's
@@ -1544,6 +1871,7 @@ fn lagrangian(
             guarded: (got.energies.classes.each_ref())
                 .map(|c| c.amplitudes.iter().filter(|&&a| a == 0.0).count()),
             weight_terms: Default::default(),
+            tau: 0.0,
         },
     })
 }
@@ -1944,6 +2272,34 @@ fn qd_multipliers(
             None,
         )?,
     };
+    let sums = (
+        download(held, end, h_bar, m * m)?,
+        download(held, end, lambda, q * m * m)?,
+        download(held, end, x, m * m)?,
+    );
+    Ok(packed(
+        (n, &rotating),
+        (&zeta, &theta),
+        (z_o, z_c, zc),
+        sums,
+        &got,
+        dynamic.is_some(),
+    ))
+}
+
+/// A QD Lagrangian's answer `got` packed as the pass takes it: ζ's pair
+/// matrix (ζ_sr at `r + n s`, r < s) from `zeta` and Θ every pair r < s
+/// from `theta` over the `rotating` pairs (0 at a pair of equal weights),
+/// the multipliers, the sums h̄, Λ and X on the host, and the report, its
+/// weight terms with `dynamic`.
+fn packed<T>(
+    (n, rotating): (usize, &[bool]),
+    (zeta, theta): (&[f64], &[f64]),
+    (z_o, z_c, zc): (Vec<f64>, Vec<f64>, Vec<f64>),
+    (h_bar, lambda, x): (Vec<f64>, Vec<f64>, Vec<f64>),
+    got: &nevpt2_lagrangian::QdLagrangian<T>,
+    dynamic: bool,
+) -> Multipliers {
     let mut pairs = vec![0.0; n * n];
     let mut every = vec![0.0; n * (n - 1) / 2];
     let (mut at, mut taken) = (0, 0);
@@ -1957,15 +2313,15 @@ fn qd_multipliers(
             at += 1;
         }
     }
-    Ok(Multipliers {
-        mix: got.mix,
+    Multipliers {
+        mix: got.mix.clone(),
         pairs: Some(pairs),
         z_o,
         z_c,
         theta: every,
-        h_bar: download(held, end, h_bar, m * m)?,
-        lambda: download(held, end, lambda, q * m * m)?,
-        x: download(held, end, x, m * m)?,
+        h_bar,
+        lambda,
+        x,
         report: Gradient {
             total: Vec::new(),
             e_corr: 0.0,
@@ -1977,11 +2333,12 @@ fn qd_multipliers(
             eigenvalues: Vec::new(),
             guarded: [0; 8],
             weight_terms: match dynamic {
-                Some(_) => [&got.p, &got.a, &got.q, &got.u].map(Clone::clone),
-                None => Default::default(),
+                true => [&got.p, &got.a, &got.q, &got.u].map(Clone::clone),
+                false => Default::default(),
             },
+            tau: got.tau,
         },
-    })
+    }
 }
 
 /// What a coupling's Lagrangians leave its passes, on the host: h_PQ's
