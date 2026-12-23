@@ -86,6 +86,24 @@
 //! weight 1 every other shared array is [`builders_tangent`]'s through the
 //! same operations.
 //!
+//! # The uniform perturber space
+//!
+//! [`qd_builders_tangent_uniform`] is [`qd_builders_tangent`] with every
+//! ordered pair's transition f3ca and f3ac besides, value and tangent,
+//! which a class's off-root Dyall block reads (`docs/nevpt2.md`, "The
+//! uniform perturber space"); every other output is the state-specific
+//! one's. The value's are the energy step's: (I, J)'s, I < J, by
+//! `fb_ci::rdm::trans_rdm3_f3`, (J, I)'s by `intermediates::reversed_f3`
+//! from them. Their tangents are exact:
+//!
+//! - **(I, J), I < J**: `trans_rdm3_f3` is bilinear in the bra and the ket
+//!   and linear in (tu|vw), so the forward is its own tangent, at (ċ_I,
+//!   c_J) and (c_I, ċ_J) over the value's (tu|vw), then at (c_I, c_J) over
+//!   (tu|vw)'s tangent; the first two calls' dm3 is the pair's dm3 tangent,
+//!   in place of the two `trans_rdm3`.
+//! - **(J, I)**: [`qd_adjoint::reversed_f3_tangent`] at (I, J)'s value
+//!   along (I, J)'s tangents just built, dm3 still the reversal of (I, J)'s.
+//!
 //! # All-electron, and the footprint
 //!
 //! No frozen core: the Hessian this feeds refuses one
@@ -99,7 +117,7 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
+use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3, trans_rdm3_f3};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
@@ -113,7 +131,7 @@ use super::adjoint::{
     BUILDS, Built, Field, From, Functional, Shape, Space, builders, capped, cut, read, split,
     tile_of,
 };
-use super::intermediates::{einsum, einsum_scratch, quadratic};
+use super::intermediates::{einsum, einsum_scratch, quadratic, reversed_f3, reversed_f3_scratch};
 use super::qd_adjoint::{self, QdBuilt, off_diagonal, own_len, traces};
 use super::sc_adjoint::transition_len;
 use crate::OP_T;
@@ -217,8 +235,8 @@ fn held_len(s: &Shape, n_det: usize) -> usize {
 
 /// The working scratch beside [`held_len`]'s at a tile of `n_det`
 /// determinants: the most of the builders', `rdm3`'s at that tile capped
-/// as the builders' (`adjoint::capped`), h2e's product rule's and f's
-/// terms'.
+/// as the builders' (`adjoint::capped`), h2e's product rule's, f's terms'
+/// and the f3 reversal's and its tangent's.
 fn work_len(f: &Functional, n_det: usize) -> Result<usize> {
     let s = Shape::of(f);
     let aa = s.dims(F::Aa);
@@ -228,7 +246,8 @@ fn work_len(f: &Functional, n_det: usize) -> Result<usize> {
         .max(capped(f.tile_bytes, n_det, |w| {
             rdm3_scratch_len(s.a, n_det, w, Parity::None)
         }))
-        .max(einsum_scratch(H2E, &[aa.s(), aa.s()], &[s.a; 4])?);
+        .max(einsum_scratch(H2E, &[aa.s(), aa.s()], &[s.a; 4])?)
+        .max(reversed_f3_scratch(s.a)?);
     for (space, terms) in F_BLOCKS {
         let (_, n) = s.space(space);
         for t in terms {
@@ -269,8 +288,8 @@ impl Functional {
     /// `trans_rdm3`'s dm1 and dm2 and the moved vector, beside the most of
     /// [`Self::builders_scratch`]'s, `rdm3`'s at a tile of every
     /// determinant capped at `tile_bytes` but never under one determinant's,
-    /// h2e's product rule's and f's terms'; and the host end, the
-    /// builders'.
+    /// h2e's product rule's, f's terms' and the f3 reversal's; and the host
+    /// end, the builders'.
     ///
     /// ```
     /// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -596,6 +615,71 @@ fn dm3_tangent(
         &mut tile,
     )?;
     axpby(gpu, 1.0, &e1, 1.0, out)
+}
+
+/// A pair (I, J), I < J's transition dm3, f3ca and f3ac tangents into
+/// `out` at the bra `b` and the ket `k` (the module's "The uniform
+/// perturber space"): `trans_rdm3_f3` at (ḃ, k) and (b, k̇) over the
+/// value's `eri`, then at (b, k) over its tangent `eri_t`, that call's dm3
+/// dropped.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the strings, the bra and the ket with their directions, (tu|vw) and its tangent, the three outputs, the spare and the work"
+)]
+fn pair_tangent(
+    gpu: &GpuResources,
+    (sets, a): ((&DeviceStringSet, &DeviceStringSet), usize),
+    (bra, bra_dot): (Part<'_, f64>, Part<'_, f64>),
+    (ket, ket_dot): (Part<'_, f64>, Part<'_, f64>),
+    (eri, eri_t): (Part<'_, f64>, Part<'_, f64>),
+    dm3_t: &mut PartMut<'_, f64>,
+    (f3ca_t, f3ac_t): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
+    spare: &mut Spare<'_>,
+    (work, cap): (&mut PartMut<'_, f64>, usize),
+) -> Status {
+    let a6 = a.pow(6);
+    let none = (Parity::None, Parity::None);
+    let (mut e1, mut rest) = split_at_mut(&mut spare.more, a6);
+    let (mut e2, mut e3) = split_at_mut(&mut rest, a6);
+    let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a * a);
+    let mut tile = tile_of(cap, work, ket.len(), |w| {
+        rdm3_scratch_len(a, ket.len(), w, Parity::None)
+    });
+    trans_rdm3_f3(
+        gpu,
+        sets,
+        (&bra_dot, &ket),
+        none,
+        &eri,
+        (&mut j1, &mut j2, dm3_t),
+        (f3ca_t, f3ac_t),
+        &mut tile,
+    )?;
+    trans_rdm3_f3(
+        gpu,
+        sets,
+        (&bra, &ket_dot),
+        none,
+        &eri,
+        (&mut j1, &mut j2, &mut e1),
+        (&mut e2, &mut e3),
+        &mut tile,
+    )?;
+    axpby(gpu, 1.0, &e1, 1.0, dm3_t)?;
+    axpby(gpu, 1.0, &e2, 1.0, f3ca_t)?;
+    axpby(gpu, 1.0, &e3, 1.0, f3ac_t)?;
+    trans_rdm3_f3(
+        gpu,
+        sets,
+        (&bra, &ket),
+        none,
+        &eri_t,
+        (&mut j1, &mut j2, &mut e1),
+        (&mut e2, &mut e3),
+        &mut tile,
+    )?;
+    axpby(gpu, 1.0, &e2, 1.0, f3ca_t)?;
+    axpby(gpu, 1.0, &e3, 1.0, f3ac_t)
 }
 
 /// One state's own dm3, f3ca and f3ac tangents into `out` at its vector
@@ -1034,6 +1118,34 @@ pub fn qd_outputs_len(f: &Functional, roots: usize) -> usize {
     qd_adjoint::arrays_len(f, roots).0 + s.cw * s.cw + s.v * s.v
 }
 
+/// The doubles of one set of [`qd_builders_tangent_uniform`]'s outputs
+/// over `roots` roots: [`qd_outputs_len`]'s, then each ordered pair's
+/// transition f3ca and f3ac, `2 n_act⁶` a pair.
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::tangent::{qd_outputs_len, qd_uniform_outputs_len};
+///
+/// let f = Functional {
+///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+///     frozen: 0,
+///     electrons: 4,
+///     tile_bytes: TILE_BYTES,
+/// };
+/// assert_eq!(qd_uniform_outputs_len(&f, 3), qd_outputs_len(&f, 3) + 6 * 2 * 4usize.pow(6));
+/// assert_eq!(qd_uniform_outputs_len(&f, 1), qd_outputs_len(&f, 1));
+/// ```
+#[must_use]
+pub fn qd_uniform_outputs_len(f: &Functional, roots: usize) -> usize {
+    qd_outputs_len(f, roots) + pairs_f3s_len(f, roots)
+}
+
+/// Every ordered pair's f3ca and f3ac over `roots` roots.
+fn pairs_f3s_len(f: &Functional, roots: usize) -> usize {
+    roots * roots.saturating_sub(1) * 2 * f.counts.act.pow(6)
+}
+
 /// One set of [`qd_builders_tangent`]'s outputs, the value's or a
 /// direction's: the shared arrays with f^SA's blocks, and the roots' and
 /// the pairs' RDMs.
@@ -1046,14 +1158,20 @@ pub struct QdOutputs<'a> {
     /// transition ones, [`QdBuilt::pairs`] the walk's inputs, or their
     /// tangents.
     pub qd: QdBuilt<'a>,
+    /// The uniform space's every ordered pair's transition f3ca and f3ac,
+    /// `n_act⁶` each, pair after pair in [`QdBuilt::pairs`]' order without
+    /// its diagonal, or their tangents; `None` from
+    /// [`qd_builders_tangent`].
+    pub f3s: Option<Part<'a, f64>>,
 }
 
-/// The QD views of one set of outputs, [`qd_outputs_len`] doubles at `at`
-/// of `of` over `roots` roots, with its ε.
+/// The QD views of one set of outputs at `at` of `of` over `roots` roots,
+/// with its ε: [`qd_uniform_outputs_len`]'s doubles when `uniform`, else
+/// [`qd_outputs_len`]'s.
 fn qd_outputs<'a>(
     s: &Shape,
     f: &Functional,
-    (of, at, roots): (&'a impl DeviceSlice<f64>, usize, usize),
+    (of, at, roots, uniform): (&'a impl DeviceSlice<f64>, usize, usize, bool),
     epsilon: Vec<f64>,
 ) -> QdOutputs<'a> {
     let total = f.arrays_len();
@@ -1078,6 +1196,7 @@ fn qd_outputs<'a>(
             rdms: part(of, at + total, all - total),
             roots,
         },
+        f3s: uniform.then(|| part(of, at + qd_outputs_len(f, roots), pairs_f3s_len(f, roots))),
     }
 }
 
@@ -1139,15 +1258,129 @@ fn qd_outputs<'a>(
     clippy::too_many_arguments,
     reason = "the QD builders' arguments, the directions and the two outputs"
 )]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the value, then per direction the integrals, the roots', the pairs', γ_SA, the table, f and ε, in order"
-)]
 #[track_caller]
 pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
     weights: &[f64],
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    vectors: &impl DeviceSlice<f64>,
+    (h_dot, b_dot, c_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    w_dot: Option<&[f64]>,
+    (value, tangents): (
+        &'v mut impl DeviceSliceMut<f64>,
+        &'t mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(QdOutputs<'v>, Vec<QdOutputs<'t>>)> {
+    qd_tangent(
+        gpu,
+        (f, weights, false),
+        (h_mo, b_mo),
+        (alpha, beta),
+        vectors,
+        (h_dot, b_dot, c_dot),
+        w_dot,
+        (value, tangents),
+        host,
+        scratch,
+    )
+}
+
+/// [`qd_builders_tangent`] under the uniform perturber space (the module's
+/// "The uniform perturber space"): its outputs, then every ordered pair's
+/// transition f3ca and f3ac, value and tangents, in [`QdOutputs::f3s`],
+/// each set of outputs [`qd_uniform_outputs_len`] doubles; direction k's
+/// at `k` of them in `tangents`.
+///
+/// # Errors
+/// [`qd_builders_tangent`]'s, and `trans_rdm3_f3`'s and the f3 reversal's.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[debug_requires(eq!(f.frozen, 0), "the tangent is all-electron")]
+#[debug_requires(
+    eq!(h_dot.len() % (f.n_mo() * f.n_mo()), 0),
+    "ḣ is whole n_mo² directions"
+)]
+#[debug_requires(
+    eq!(b_dot.len(), h_dot.len() * f.counts.aux),
+    "Ḃ is n_aux n_mo² a direction"
+)]
+#[debug_requires(
+    eq!(c_dot.len() * f.n_mo() * f.n_mo(), h_dot.len() * vectors.len()),
+    "ċ is every root's vector a direction"
+)]
+#[debug_requires(
+    eq!(
+        w_dot.map_or(h_dot.len() * weights.len(), |w| w.len() * f.n_mo() * f.n_mo()),
+        h_dot.len() * weights.len()
+    ),
+    "ẇ is one number a root and direction"
+)]
+#[debug_requires(
+    le!(qd_uniform_outputs_len(f, weights.len()), value.len()),
+    "value holds the outputs"
+)]
+#[debug_requires(
+    le!(
+        h_dot.len() / (f.n_mo() * f.n_mo()) * qd_uniform_outputs_len(f, weights.len()),
+        tangents.len()
+    ),
+    "tangents holds the outputs of every direction"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the QD builders' arguments, the directions and the two outputs"
+)]
+#[track_caller]
+pub fn qd_builders_tangent_uniform<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    weights: &[f64],
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    vectors: &impl DeviceSlice<f64>,
+    (h_dot, b_dot, c_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    w_dot: Option<&[f64]>,
+    (value, tangents): (
+        &'v mut impl DeviceSliceMut<f64>,
+        &'t mut impl DeviceSliceMut<f64>,
+    ),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(QdOutputs<'v>, Vec<QdOutputs<'t>>)> {
+    qd_tangent(
+        gpu,
+        (f, weights, true),
+        (h_mo, b_mo),
+        (alpha, beta),
+        vectors,
+        (h_dot, b_dot, c_dot),
+        w_dot,
+        (value, tangents),
+        host,
+        scratch,
+    )
+}
+
+/// The body of [`qd_builders_tangent`], and with `uniform` of
+/// [`qd_builders_tangent_uniform`]: the state-specific outputs by the same
+/// calls either way, the pairs' f3s besides when `uniform`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the QD builders' arguments, the directions and the two outputs"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the value, then per direction the integrals, the roots', the pairs', γ_SA, the table, f and ε, in order"
+)]
+#[track_caller]
+fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (f, weights, uniform): (&Functional, &[f64], bool),
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     vectors: &impl DeviceSlice<f64>,
@@ -1169,10 +1402,18 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
     let count = h_dot.len() / m2;
     let total = f.arrays_len();
     let all = qd_adjoint::arrays_len(f, n).0;
-    let len = qd_outputs_len(f, n);
+    let f_len = s.cw * s.cw + v * v;
+    let len = match uniform {
+        true => qd_uniform_outputs_len(f, n),
+        false => qd_outputs_len(f, n),
+    };
     let (own, pair) = (own_len(a), transition_len(a));
     let per_electron = 1.0 / f.electrons as f64;
     let sets = (alpha, beta);
+    let none = (Parity::None, Parity::None);
+    let c = |r: usize| part(vectors, r * n_det, n_det);
+    // (I, J)'s place among the ordered pairs, I < J: (J, I)'s mirror.
+    let mirror = |bra: usize, ket: usize| ket * (n - 1) + bra - 1;
 
     let (mut vv, mut rest) = split_at_mut(scratch, q * v * v);
     let (mut vv_dot, mut rest) = split_at_mut(&mut rest, q * v * v);
@@ -1189,7 +1430,7 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
     vv_out(gpu, &s, &b_mo, &mut vv)?;
 
     // The value: the QD builders, then f^SA's blocks over the shared
-    // arrays, γ_SA in their dm1.
+    // arrays, γ_SA in their dm1; under the uniform space the pairs' f3s.
     let epsilon = {
         let (mut arrays, mut f_out) = split_at_mut(&mut *value, all);
         let epsilon = qd_adjoint::builders(
@@ -1208,6 +1449,44 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
         .to_vec();
         let shared = part_mut(&mut arrays, 0, total);
         f_value(gpu, &s, &h_mo, (&shared, &vv), &mut f_out, &mut work)?;
+        if uniform {
+            let (_, mut f3s) = split_at_mut(&mut f_out, f_len);
+            let run = |field| {
+                let (at, l) = s.run(field);
+                part(&arrays, at, l)
+            };
+            let (eri, delta) = (run(F::Eri), run(F::DeltaA));
+            for (p, (bra, ket)) in off_diagonal(n).enumerate() {
+                let (before, mut from_p) = split_at_mut(&mut f3s, 2 * p * a6);
+                let (mut ca, mut rest) = split_at_mut(&mut from_p, a6);
+                let mut ac = part_mut(&mut rest, 0, a6);
+                if bra > ket {
+                    let at = mirror(bra, ket);
+                    let dm3 = part(&arrays, total + n * own + at * pair + a2 + a4, a6);
+                    let from = (
+                        dm3,
+                        part(&before, 2 * at * a6, a6),
+                        part(&before, (2 * at + 1) * a6, a6),
+                    );
+                    reversed_f3(gpu, a, (eri, delta), from, (&mut ca, &mut ac), &mut work)?;
+                } else {
+                    let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a2);
+                    let mut e1 = part_mut(&mut spare.more, 0, a6);
+                    trans_rdm3_f3(
+                        gpu,
+                        sets,
+                        (&c(bra), &c(ket)),
+                        none,
+                        &eri,
+                        (&mut j1, &mut j2, &mut e1),
+                        (&mut ca, &mut ac),
+                        &mut tile_of(f.tile_bytes, &mut work, n_det, |w| {
+                            rdm3_scratch_len(a, n_det, w, Parity::None)
+                        }),
+                    )?;
+                }
+            }
+        }
         epsilon
     };
 
@@ -1224,13 +1503,13 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
             let (at, l) = s.run(field);
             part(&values, at, l)
         };
-        let c = |r: usize| part(vectors, r * n_det, n_det);
         let hd = part(&h_dot, k * m2, m2);
         let bd = part(&b_dot, k * bq, bq);
         let cd = |r: usize| part(&c_dot, (k * n + r) * n_det, n_det);
         let mut chunk = part_mut(tangents, k * len, len);
         let (mut shared_t, mut rest) = split_at_mut(&mut chunk, total);
-        let (mut rdms_t, mut f_t) = split_at_mut(&mut rest, all - total);
+        let (mut rdms_t, mut rest) = split_at_mut(&mut rest, all - total);
+        let (mut f_t, mut f3s_t) = split_at_mut(&mut rest, f_len);
         let mut lens = s.lens().into_iter();
         let mut rest = part_mut(&mut shared_t, 0, total);
         cut!(rest, lens;
@@ -1272,17 +1551,53 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
         // Each ordered pair's transition RDMs: a pair (J, I) with J > I
         // its (I, J)'s dm3 tangent reversed (#4004), the tangent of the
         // reversal [`qd_adjoint::reversed`] carries, through the spare's
-        // a⁶; the traces of either.
+        // a⁶; the traces of either. Under the uniform space the pair's
+        // f3s besides, (I, J)'s dm3 with them.
         for (p, (bra, ket)) in off_diagonal(n).enumerate() {
             let (before, mut from_p) = split_at_mut(&mut rdms_t, n * own + p * pair);
             let mut block = part_mut(&mut from_p, 0, pair);
             let (mut dm12, mut dm3) = split_at_mut(&mut block, a2 + a4);
+            let mut dm3 = part_mut(&mut dm3, 0, a6);
             if bra > ket {
-                let mirror = n * own + (ket * (n - 1) + bra - 1) * pair + a2 + a4;
-                let from = part(&before, mirror, a6);
+                let at = mirror(bra, ket);
+                let from_at = n * own + at * pair + a2 + a4;
+                let from = part(&before, from_at, a6);
                 let mut tmp = part_mut(&mut spare.more, 0, a6);
-                let mut dm3 = part_mut(&mut dm3, 0, a6);
                 qd_adjoint::reversed(gpu, a, &from, &mut tmp, &mut dm3)?;
+                if uniform {
+                    let (f3s_before, mut from_p) = split_at_mut(&mut f3s_t, 2 * p * a6);
+                    let (mut ca, mut rest) = split_at_mut(&mut from_p, a6);
+                    let mut ac = part_mut(&mut rest, 0, a6);
+                    let dot = (
+                        eri_t,
+                        part(&before, from_at, a6),
+                        part(&f3s_before, 2 * at * a6, a6),
+                        part(&f3s_before, (2 * at + 1) * a6, a6),
+                    );
+                    qd_adjoint::reversed_f3_tangent(
+                        gpu,
+                        a,
+                        (get(F::Eri), get(F::DeltaA)),
+                        part(&rdms, from_at, a6),
+                        dot,
+                        (&mut ca, &mut ac),
+                        &mut work,
+                    )?;
+                }
+            } else if uniform {
+                let mut from_p = part_mut(&mut f3s_t, 2 * p * a6, 2 * a6);
+                let (mut ca, mut ac) = split_at_mut(&mut from_p, a6);
+                pair_tangent(
+                    gpu,
+                    (sets, a),
+                    (c(bra), cd(bra)),
+                    (c(ket), cd(ket)),
+                    (get(F::Eri), eri_t),
+                    &mut dm3,
+                    (&mut ca, &mut ac),
+                    &mut spare,
+                    (&mut work, f.tile_bytes),
+                )?;
             } else {
                 dm3_tangent(
                     gpu,
@@ -1337,11 +1652,11 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
 
     let value: &'v _ = value;
     let tangents: &'t _ = tangents;
-    let first = qd_outputs(&s, f, (value, 0, n), epsilon);
+    let first = qd_outputs(&s, f, (value, 0, n, uniform), epsilon);
     let rest = epsilons
         .into_iter()
         .enumerate()
-        .map(|(k, epsilon)| qd_outputs(&s, f, (tangents, k * len, n), epsilon))
+        .map(|(k, epsilon)| qd_outputs(&s, f, (tangents, k * len, n, uniform), epsilon))
         .collect();
     Ok((first, rest))
 }
