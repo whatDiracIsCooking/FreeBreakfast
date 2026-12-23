@@ -232,7 +232,7 @@ the ranks.
 
 1. R̃ = Xᵀ R; stop when ‖R̃‖₂ < 1e-10.
 2. t̃ ← t̃ − R̃_k / D_k, D_k = max(d_k, 0.1), d_k =
-   ⟨0|τ̃_k† [F, τ̃_k]|0⟩.
+   ⟨0|τ̃_k† F τ̃_k|0⟩ − ⟨0|F|0⟩.
 3. DIIS over the last 8 updated vectors, the error vector R̃_k / D_k, from
    the second iteration.
 
@@ -242,6 +242,14 @@ correlated orbitals, f_pq = h_pq + Σ_rs γ_rs [(pq|rs) − 1/2 (ps|rq)],
 active-active and virtual-virtual blocks reach d_k. The orbitals need not
 be canonical, and the solution does not depend on D. The most iterations
 are 200, and a solve that has not converged says so in a field.
+
+d_k is not ⟨0|τ̃_k† [F, τ̃_k]|0⟩: |0⟩ is no eigenfunction of F, and where τ̃_k
+gives zero on all but a small configuration of |0⟩, the commutator counts
+the energy from that configuration and comes out too low by the gap to it, 2.8
+hartree on `h2o_631g_cas22`. With it that case takes 124 iterations for 23, and
+`h2o_631g_cas44` diverges. The two differ by ⟨0|τ̃_k† τ̃_k|x⟩, |x⟩ =
+(F − ⟨0|F|0⟩)|0⟩ in the CAS. S is quadratic in c, so that is the diagonal of
+Xᵀ(S[c + x] − S[c − x])X / 4: two more metrics and no higher RDM.
 
 **The macro-loop**, from the reference's c and t = 0:
 
@@ -368,6 +376,7 @@ class's shape (a class not in it is zero, one of size zero may be present).
 | `hbar.energy(…)`, `hbar.raw_residual(…)` | The same arguments: a float, a dict as `amps` |
 | `hbar.heff(space, amps, h, g, order=None)` | H_eff over the CAS determinants, ci.ravel()'s order |
 | `solve.amplitudes(state, order=None, eta=1e-6)`, `solve.icmrccsd(state, order=None, eta=1e-6, relax=True)` | The solve and the macro-loop, `order` as "Truncation" has it |
+| `solve.converge(state, equations, ci, eta=1e-6, start=None)` | The amplitude loop at any c; `equations` has `basis(ci, eta)`, `residual(amps, ci)`, `energy(amps, ci)` and `heff(amps)`, `solve.Determinants(state, order)` the oracle's |
 | `rdm.rdm(ci, nelec, rank, ordered)` | `ordered` False: dmn; True: Γn |
 | `wick`'s tensors | `h`, `g`, and `t_<class>` with the class's label order; Γn is `gamma<n>` with its interleaved labels |
 
