@@ -4067,8 +4067,14 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 /// The keys no example sets, each shown in a comment instead: `input`
 /// names a previous run's directory, which must exist, and `[casscf]
 /// earlier_input` the one before it; `[hessian] pc_floor`, PC's, which
-/// neither NEVPT2 Hessian's example, both SC, sets.
-const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian.pc_floor"];
+/// neither NEVPT2 Hessian's example, both SC, sets; `[caspt2] zeta`,
+/// read with `multistate = "xdw"` alone, which is not built.
+const SHOWN_IN_A_COMMENT: [&str; 4] = [
+    "input",
+    "casscf.earlier_input",
+    "hessian.pc_floor",
+    "caspt2.zeta",
+];
 
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: `[casscf_cubic_roots]`', planned

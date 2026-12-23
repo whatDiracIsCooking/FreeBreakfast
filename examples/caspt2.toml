@@ -24,6 +24,7 @@ conv_tol_grad = 1e-8   # CASPT2 is first order in the reference's orbitals: tigh
 
 [caspt2]               # the run's method, over every root of the [casscf]
 multistate = "none"    # default "none": state-specific; "xms", "xdw" and "rms" are #4715's and #4716's
+# zeta = 50.0          # default 50.0: XDW's exponent, read with multistate = "xdw" alone
 shift = 0.0            # default 0.0: the real shift, hartree
 imaginary_shift = 0.0  # default 0.0: the imaginary shift, hartree; not both nonzero
 ipea = 0.0             # default 0.0: the IPEA shift, hartree; nonzero breaks active-rotation invariance
