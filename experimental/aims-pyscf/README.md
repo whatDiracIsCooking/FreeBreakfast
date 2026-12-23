@@ -7,8 +7,8 @@ gradient of one asked state, and the converged orbitals and CI vectors, which
 start the next call. Plain Rust on crates.io (`pyo3`, `numpy`, `rand`,
 `rand_chacha`), with no free-breakfast code, no GPU, no CMake and no
 submodule. Atomic units throughout; every random draw is seeded. It defines
-no `Electronic` implementation (a later issue's) and does not depend on
-`experimental/aims`.
+no `Electronic` implementation (a later issue's); it depends on
+`experimental/aims` by path only for its Hessian file (`hessian`, below).
 
 | Item | What |
 |---|---|
@@ -128,6 +128,62 @@ dominated by its tail to `conv_tol_grad` 1e-7. A trajectory of N steps with
 one gradient per step costs about 2N s at these settings, and N s per extra
 state's gradient. The cold and warm (`Follow`) energies at x1 agree within
 3e-10 (±0.005) and 1.1e-8 (±0.02) hartree.
+
+## The Hessian (`hessian`, `cargo run --release --locked --bin hessian -- <out>`)
+
+One state's 3N × 3N Cartesian Hessian by central differences of its
+gradient (#5184), for the initial conditions' normal modes. Atomic units.
+
+| Item | What |
+|---|---|
+| `hessian::central_differences(geometry, h, gradient)` | Row `i` is `(g(x + h e_i) − g(x − h e_i)) / 2h`, 6N calls of `gradient`, a closure, so the same routine runs over any gradient source |
+| `hessian::Differenced` | The symmetrised `(H + Hᵀ)/2` as an `fb_aims::hessian::Hessian` (symbols, masses, geometry, matrix), and `asymmetry`, the largest `H_ij − H_ji` in magnitude before it |
+| `hessian::of_state(pyscf, problem, settings, geometry, state, h)` | The SA-CASSCF state's Hessian: one cold call at `geometry`, then 6N gradient calls each warm from it |
+| `hessian::masses` | PySCF's isotope-averaged `elements.MASSES` (daltons) × `ELECTRON_MASSES_PER_DALTON` = 1822.888486209 (CODATA 2018's `m_e` = 5.48579909065e-4 u, inverted) |
+| `hessian::mass_weighted_eigenvalues` | All 3N `ω²` of the mass-weighted symmetric part, rigid motions included (a cyclic Jacobi) |
+| `hessian::ethylene_s0()` | Ethylene's S0 minimum, SA-2-CASSCF(2,2)/6-31G* at `Settings::default()` |
+| `src/hessian.py` | The masses, and the check's RHF gradient and analytic Hessian, `include_str!`ed |
+| `src/bin/hessian.rs` | Ethylene S0 at `ethylene_s0()`, h = `STEP` = 5e-3 bohr, written to `<out>` |
+
+**The file** is fb-aims' Hessian file, written by its own writer
+(`fb_aims::hessian::Hessian::save`): plain text, bohr, electron masses,
+hartree/bohr², floats that round-trip (`experimental/aims/README.md`,
+"Initial conditions from normal modes"). `fb_aims::initial::NormalModes`
+reads it as it is.
+
+**The geometry** was made once, by hand: scipy's BFGS over the three D2h
+coordinates (the carbons' `z`, the hydrogens' `y` and `z`) from
+`ethylene::geometry()`, PySCF's state-0 SA-CASSCF gradient chained onto
+them, at this crate's default tolerances, to a largest Cartesian gradient
+of 7.9e-12 hartree/bohr (E₀ = −78.049758024570 hartree, 8 gradient calls).
+There is no optimiser here; the caller supplies the geometry.
+
+**Checked (2026-12-23)**, `PYO3_PYTHON=<root>/.venv/bin/python`,
+`OMP_NUM_THREADS=2`:
+
+- `rhf_water_against_analytic` (in the default run): the routine over
+  PySCF's RHF gradient of water/STO-3G against PySCF's analytic RHF Hessian,
+  worst 3.42e-6 hartree/bohr² against the bar of 1e-5, at h = 2.5e-3. The
+  bar is the stencil's `h²/6 · ∂⁴E`; the worst entry, O z,z, has
+  `∂⁴E ≈ 3.3` hartree/bohr⁴, so at the issue's h = 5e-3 it was 1.37e-5,
+  over the bar, and the check's step is halved. The error scales as h²
+  (5.48e-5, 1.37e-5, 3.42e-6, 8.6e-7 at h = 1e-2 down to 1.25e-3) and does
+  not move with the CPHF tolerance; the table is beside the test.
+- `ethylene_s0_hessian` (`#[ignore]`d, 37 SA-CASSCF gradient calls:
+  `cargo test --release --locked -- --ignored`): the asymmetry before
+  symmetrising is 9.85e-6 hartree/bohr² (bar 1e-5, near it: the stencil's
+  term at h = 5e-3, as water's 8.8e-6 was); six `ω²` are at most 6e-10 in
+  magnitude (bar 1e-5) and the other twelve are 1.63e-5 to 2.43e-4, all
+  positive; the file reads back exactly and gives 12 normal modes.
+
+**Wall time** of the ethylene Hessian, 37 calls at 2 PySCF threads on the
+4-core container while a sibling agent's build and PySCF ran beside it: the
+binary 130.7 s (load average 6.3 to 8.3), the ignored test 151.4 s (load
+average about 8). About 3.5 to 4 s a call under that load, against the
+probe's 2 s; an idle machine should take about 75 s.
+
+The binary's `ω` for the record, cm⁻¹: 887, 1264, 1343, 1441, 1473, 1606,
+1775, 2684, 3321, 3341, 3399, 3425 (SA-CASSCF(2,2), no scaling).
 
 ## Build and run
 
