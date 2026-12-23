@@ -169,7 +169,8 @@ pub(crate) struct Shared {
     columns_only: bool,
     /// How [`ZxS`] takes the cubic's z^x, at a harness's point.
     cubic: Option<Weighting>,
-    /// The coordinates [`RootCubicS`] runs k = 2 over, one at a time.
+    /// The coordinates [`RootCubicS`] runs k = 2 over, one at a time, and
+    /// k = 0 over as a set.
     coordinates: Vec<usize>,
 }
 
@@ -1693,7 +1694,7 @@ fn one_electron(s: &Shared) -> (Vec<f64>, Vec<f64>) {
 /// [`RootCubicS`]' groups and the RDMs it read back.
 pub(crate) struct RootCubic {
     /// e2, e1 and e0, `(3 n_atom)³` each at `(x 3 n_atom + y) 3 n_atom + z`;
-    /// k = 2 over [`Shared`]'s coordinates alone.
+    /// k = 2 and k = 0 over [`Shared`]'s coordinates alone.
     pub(crate) got: [Vec<f64>; 3],
     /// The root's γ and Γ, then the average's at the converged weights.
     rdms: [(Vec<f64>, Vec<f64>); 2],
@@ -1933,7 +1934,15 @@ fn cubic_groups(
     k1(manager, &s.dims, held, (&mut k10, sets), &operators, e1)?;
     out.seconds[1] = started.elapsed().as_secs_f64();
     let started = Instant::now();
-    k0(manager, &s.dims, held, (&mut k10, sets), &operators, e0)?;
+    k0(
+        manager,
+        &s.dims,
+        held,
+        (&mut k10, sets),
+        &operators,
+        s.coordinates.iter().copied(),
+        e0,
+    )?;
     out.seconds[2] = started.elapsed().as_secs_f64();
     out.got = got;
     Ok(())
@@ -1941,7 +1950,7 @@ fn cubic_groups(
 
 /// `casscf_cubic_response`'s groups k = 2, 1 and 0 of root `S` of the
 /// average at z = z^x = 0, D_xyz E_S's share past k = 3: `k2_averaged`
-/// over [`Shared`]'s coordinates, `k1` and `k0`, laid out at root `S` of
+/// and `k0` over [`Shared`]'s coordinates and `k1`, laid out at root `S` of
 /// the file's weights, one past the other, the points at its one-hot
 /// weights and at the converged weights, over [`CpS`]'s λ^x.
 #[derive(Clone, Copy)]
@@ -2543,7 +2552,8 @@ pub(crate) fn paths_at(name: &str, beta: f64, (basis, harness): (&str, &str)) ->
 }
 
 /// [`fixed_point`] at the harness `harness`'s point at the dynamic
-/// weights with roots' third derivatives, k = 2 over `coordinates`:
+/// weights with roots' third derivatives, k = 2 and k = 0 over
+/// `coordinates`:
 /// [`CpS`] the CP columns alone, then the roots `which` names; at
 /// [`Thirds::Whole`] as [`paths_at`] too.
 pub(crate) fn thirds_at(
@@ -2582,7 +2592,8 @@ enum Past {
     Columns,
     /// [`paths_at`]'s.
     Paths,
-    /// [`thirds_at`]'s, k = 2 over the coordinates, at the roots named.
+    /// [`thirds_at`]'s, k = 2 and k = 0 over the coordinates, at the roots
+    /// named.
     Thirds(Vec<usize>, Thirds),
 }
 

@@ -476,9 +476,12 @@ fn one(
     Ok(())
 }
 
-/// The group k = 0 (the module's) added into `into`, on gpu0 under the
+/// The group k = 0 (the module's) added into `into` at the entries whose
+/// three indices are all in `coordinates`, the others left as they are,
+/// the whole tensor at every coordinate's `0..3 n_atom`; on gpu0 under the
 /// manager's lock and every GPU's, `sets` the roots' strings on gpu0; of
-/// `input`'s first derivatives it reads none. The manager is made at a
+/// `input`'s first derivatives it reads none. It builds one operator a
+/// coordinate of the set. The manager is made at a
 /// least holding [`k10_least`].
 ///
 /// # Errors
@@ -504,6 +507,15 @@ fn one(
         }),
     "z and z^x are given at an average's root alone, one column and one a coordinate"
 )]
+#[debug_requires(
+    coordinates.clone().is_sorted_by(|a, b| a < b)
+        && coordinates.clone().all(|x| x < 3 * tenants.shape.atoms),
+    "the coordinates are increasing and the molecule's"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager, the guards, the tenants and strings, the inputs, the set and the tensor"
+)]
 #[track_caller]
 pub fn k0(
     manager: &EriManager,
@@ -514,9 +526,18 @@ pub fn k0(
         (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
     ),
     input: &K10Inputs<'_>,
+    coordinates: impl Iterator<Item = usize> + Clone,
     into: &mut [f64],
 ) -> Status {
-    zero(manager, dims, held, (tenants, sets), input, into, true)
+    zero(
+        manager,
+        dims,
+        held,
+        (tenants, sets),
+        (input, coordinates),
+        into,
+        true,
+    )
 }
 
 /// [`k0`](k0())'s z terms alone, at the caller's z and z^x over
@@ -559,7 +580,16 @@ pub fn k0_z(
     input: &K10Inputs<'_>,
     into: &mut [f64],
 ) -> Status {
-    zero(manager, dims, held, (tenants, sets), input, into, false)
+    let n = 3 * tenants.shape.atoms;
+    zero(
+        manager,
+        dims,
+        held,
+        (tenants, sets),
+        (input, 0..n),
+        into,
+        false,
+    )
 }
 
 /// [`k0`](k0())'s and [`k0_z`]'s body, the root's own term with `own`.
@@ -572,7 +602,7 @@ fn zero(
         &mut K10Tenants<'_>,
         (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
     ),
-    input: &K10Inputs<'_>,
+    (input, coordinates): (&K10Inputs<'_>, impl Iterator<Item = usize> + Clone),
     into: &mut [f64],
     own: bool,
 ) -> Status {
@@ -606,6 +636,7 @@ fn zero(
             sets,
             (roots, one_hot, ROTATIONS),
             part(device, 0, len),
+            coordinates.clone(),
             into,
         )?;
     }
@@ -624,6 +655,7 @@ fn zero(
             sets,
             (roots, weights, ROTATIONS),
             (part(&average.zx, 0, len), part(device, 0, len)),
+            coordinates.clone(),
             into,
         )?;
     }
@@ -644,9 +676,9 @@ fn zero(
     let column = |x: usize| part(device, x * size, size);
     // Without the root's own term, a zero column's values are none.
     let live = |x: usize| nonzero(&lambda[x * size..(x + 1) * size]);
-    for x in 0..n {
-        for y in x..n {
-            for w in y..n {
+    for x in coordinates.clone() {
+        for y in coordinates.clone().filter(|&y| y >= x) {
+            for w in coordinates.clone().filter(|&w| w >= y) {
                 if !(live(x) && live(y) && live(w)) {
                     continue;
                 }

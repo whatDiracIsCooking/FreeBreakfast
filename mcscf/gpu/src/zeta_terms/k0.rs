@@ -272,6 +272,7 @@ impl Tenants<'_> {
                 sets,
                 (part(&*u, 0, lr), w, Rotations::Every),
                 part(&*columns, 0, n * size),
+                0..n,
                 tensor,
             )?;
             for (to, from) in into.iter_mut().zip(tensor.iter()) {

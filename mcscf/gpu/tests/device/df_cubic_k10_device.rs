@@ -7,7 +7,7 @@
 //! orbitals and CI (rows into the tree's AO order, `pyscf_rows`) and the
 //! harness's converged `lambda_orb` and `lambda_ci`, loaded and never
 //! solved, in the operator's layout. One step builds the manager's B; a
-//! second runs both groups.
+//! second runs both groups, then k = 0 again over [`SET`].
 //!
 //! **The bar** of an element is twice the array's recorded error bar
 //! (`docs/casscf_cubic.md`, "The bars") plus the device side's rounding,
@@ -57,6 +57,9 @@ const RING: usize = 2;
 const KAPPA: f64 = 2e6;
 /// The harness's case.
 const CASE: &str = "h2o_631g";
+/// The coordinates k = 0 runs over a second time: the oxygen's y and the
+/// first hydrogen's y.
+const SET: [usize; 2] = [1, 4];
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -260,10 +263,11 @@ impl Step<Run> for EriS {
 }
 
 /// The groups k = 1 and k = 0, `(3 n_atom)³` at `(x 3 n_atom + y)
-/// 3 n_atom + z`, and each one's seconds.
+/// 3 n_atom + z`, k = 0 over [`SET`], and each whole one's seconds.
 struct Groups {
     e1: Vec<f64>,
     e0: Vec<f64>,
+    e0_set: Vec<f64>,
     seconds: (f64, f64),
     spans: Option<K10Spans>,
     sets: Option<(Span<u64>, Span<u64>)>,
@@ -316,6 +320,7 @@ impl Step<Run> for GroupsS {
         Ok(Groups {
             e1: vec![0.0; (3 * n_atom).pow(3)],
             e0: vec![0.0; (3 * n_atom).pow(3)],
+            e0_set: vec![0.0; (3 * n_atom).pow(3)],
             seconds: (0.0, 0.0),
             spans: Some(spans),
             sets: Some(sets),
@@ -380,12 +385,22 @@ impl Step<Run> for GroupsS {
             held,
             (&mut tenants, (&sets.0, &sets.1)),
             &input,
+            0..3 * s.n_atom(),
             &mut out.e0,
         )?;
         out.seconds = (
             (middle - start).as_secs_f64(),
             middle.elapsed().as_secs_f64(),
         );
+        k0(
+            &eri.manager,
+            &s.dims,
+            held,
+            (&mut tenants, (&sets.0, &sets.1)),
+            &input,
+            SET.into_iter(),
+            &mut out.e0_set,
+        )?;
         Ok(())
     }
 
@@ -555,4 +570,39 @@ fn the_k1_and_k0_groups_are_the_harness_e1_and_e0() {
         );
         assert!(largest > 0.0 && gap <= bar, "{name} is off by {gap:e}");
     }
+}
+
+/// k = 0 over [`SET`] is the whole call's entries whose three indices are
+/// all in it, each within the device side's rounding of an element,
+/// `ε κ(M) max|e|`, which both calls' identical passes carry; it leaves
+/// every other entry as it was, zero.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn k0_over_a_set_is_the_whole_calls_entries_over_it() {
+    let plan = run();
+    let s = &plan.bus().shared;
+    let got = plan.output(GroupsS);
+    let n3 = 3 * s.n_atom();
+    let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
+    let largest = (got.e0.iter()).fold(0.0_f64, |l, v| l.max(v.abs()));
+    let bar = f64::EPSILON * KAPPA * largest;
+    let (mut gap, mut stray) = (0.0_f64, 0.0_f64);
+    for x in 0..n3 {
+        for y in 0..n3 {
+            for z in 0..n3 {
+                let v = got.e0_set[at(x, y, z)];
+                if [x, y, z].iter().all(|i| SET.contains(i)) {
+                    gap = gap.max((v - got.e0[at(x, y, z)]).abs());
+                } else {
+                    stray = stray.max(v.abs());
+                }
+            }
+        }
+    }
+    println!("{CASE} e0 over {SET:?}: {gap:.2e} of max {largest:.3e} (bar {bar:.2e})");
+    assert!(
+        largest > 0.0 && gap <= bar,
+        "e0 over the set is off by {gap:e}"
+    );
+    assert!(stray == 0.0, "an entry past the set is {stray:e}");
 }

@@ -51,8 +51,8 @@
 //!   block and the dipole derivative against
 //!   `casscf_dipole_derivative.json`'s `h2o_631g_sa3_mixed`.
 //!
-//! (0.7, 0.3)'s root 1 and (0.5, 0.3, 0.2)'s root 2, and (0.5, 0.5)'s
-//! root 0 and three equal's root 1, are the fast tier's; the rest slow.
+//! (0.5, 0.3, 0.2)'s root 2 and three equal's root 1 are the fast tier's;
+//! the rest slow.
 
 #![allow(
     clippy::disallowed_macros,
@@ -1425,21 +1425,19 @@ fn roots_match(jobs: &[(&str, usize)]) {
     }
 }
 
-/// One root of each state average, (0.7, 0.3)'s second and (0.5, 0.3,
-/// 0.2)'s third: the fast tier's (the module's list).
+/// (0.5, 0.3, 0.2)'s third root: the fast tier's (the module's list).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_state_averages_root_matches_the_fixture() {
-    roots_match(&[("h2o_631g_sa2_unequal", 1), ("h2o_631g_sa3_unequal", 2)]);
+    roots_match(&[("h2o_631g_sa3_unequal", 2)]);
 }
 
-/// One root of each average with a pair of equal weights, (0.5, 0.5)'s
-/// first and three equal's second with the controls: the fast tier's
+/// Three equal weights' second root, with the controls: the fast tier's
 /// (the module's list).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_equal_pairs_root_matches_the_fixture() {
-    roots_match(&[("h2o_631g_sa2", 0), ("h2o_631g_sa3", 1)]);
+    roots_match(&[("h2o_631g_sa3", 1)]);
 }
 
 /// (0.4, 0.4, 0.2)'s roots, the partly equal average, whose case carries
@@ -1466,6 +1464,7 @@ fn every_equal_pairs_root_matches_the_fixture() {
         return;
     }
     roots_match(&[
+        ("h2o_631g_sa2", 0),
         ("h2o_631g_sa2", 1),
         ("h2o_631g_sa3", 0),
         ("h2o_631g_sa3", 2),
@@ -1481,6 +1480,7 @@ fn every_state_averages_root_matches_the_fixture() {
     }
     roots_match(&[
         ("h2o_631g_sa2_unequal", 0),
+        ("h2o_631g_sa2_unequal", 1),
         ("h2o_631g_sa3_unequal", 0),
         ("h2o_631g_sa3_unequal", 1),
     ]);

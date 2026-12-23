@@ -400,6 +400,7 @@ impl Step<Run> for ProbeS {
                     (&alpha, &beta),
                     weights,
                     columns,
+                    0..COLUMNS,
                     &mut triple,
                 )?;
                 let mut slotted = vec![0.0; COLUMNS.pow(3)];
@@ -411,6 +412,7 @@ impl Step<Run> for ProbeS {
                     (&alpha, &beta),
                     weights,
                     (columns, columns),
+                    0..COLUMNS,
                     &mut slotted,
                 )?;
                 let seconds = begin.elapsed().as_secs_f64();
