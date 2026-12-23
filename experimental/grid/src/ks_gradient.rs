@@ -1,73 +1,91 @@
-//! The nuclear gradient of an LDA's exchange-correlation energy at a
-//! fixed, closed-shell AO density matrix D, every grid-response term
-//! included: PySCF's `grad.rks` with `grid_response=True`
-//! (`get_vxc_full_response`) for the xc part alone.
+//! The nuclear gradient of an LDA's or a GGA's exchange-correlation
+//! energy at a fixed, closed-shell AO density matrix D, every
+//! grid-response term included: PySCF's `grad.rks` with
+//! `grid_response=True` (`get_vxc_full_response`) for the xc part alone.
 //!
 //! **The energy** is [`ks`](crate::ks)'s,
 //!
 //! ```text
-//! E_xc(R) = Σ_g w_g(R) e(ρ_g),   ρ_g = Σ_μν D_μν φ_μ(r_g) φ_ν(r_g),
+//! E_xc(R) = Σ_g w_g(R) e(ρ_g, σ_g),   ρ_g = Σ_μν D_μν φ_μ(r_g) φ_ν(r_g),
 //! ```
 //!
-//! with D's elements held fixed (they do not move with the geometry), each
-//! AO `φ_μ(r) = χ_μ(r − R_A)` riding on its atom A = `a(μ)`, each point
-//! riding on its parent P, `r_g = R_P + s_g` with the offset `s_g` fixed,
-//! and its weight `w_g = v_g W_P(r_g; R)`, its stamp volume times its
-//! parent's partition weight, as in [`crate::response`].
+//! `σ = |∇ρ|²` (an LDA's e ignores it), with D's elements held fixed (they
+//! do not move with the geometry), each AO `φ_μ(r) = χ_μ(r − R_A)` riding
+//! on its atom A = `a(μ)`, each point riding on its parent P, `r_g = R_P +
+//! s_g` with the offset `s_g` fixed, and its weight `w_g = v_g W_P(r_g;
+//! R)`, its stamp volume times its parent's partition weight, as in
+//! [`crate::response`].
 //!
-//! **The gradient.** Along nucleus C,
+//! **The gradient.** Along nucleus C, with `vrho = ∂e/∂ρ`, `vsigma =
+//! ∂e/∂σ` and `u = 2 vsigma ∇ρ` (so `de = vrho dρ + u · d∇ρ`, from `dσ = 2
+//! ∇ρ · d∇ρ`),
 //!
 //! ```text
-//! dE_xc/dR_C = Σ_g (dw_g/dR_C) e_g + Σ_g w_g vrho_g dρ_g/dR_C,
+//! dE_xc/dR_C = Σ_g (dw_g/dR_C) e_g + Σ_g w_g (vrho_g dρ_g/dR_C + u_g · d∇ρ_g/dR_C).
 //! ```
 //!
-//! `vrho = ∂e/∂ρ`. `ρ_g` moves two ways: its AOs on C move, `∂φ_μ/∂R_C =
-//! −δ_{a(μ)C} ∇φ_μ`, so (D symmetric) `∂ρ_g/∂R_C = −2 Σ_{μ on C} ∇φ_μ(r_g)
-//! (φD)_μ(r_g)` with `(φD)_μ = Σ_ν φ_ν D_νμ`; and a point riding on C moves
-//! with it, `dr_g/dR_C = δ_{PC}`, adding `δ_{PC} ∇ρ(r_g)`, `∇ρ = 2 Σ_μ ∇φ_μ
-//! (φD)_μ` ([`crate::ks_density`]). So the gradient is three terms,
-//! reported apart in [`Gradient`](crate::response::Gradient) as the
-//! model's are:
+//! ρ and ∇ρ move two ways. Their AOs on C move, `∂φ_μ/∂R_C = −δ_{a(μ)C}
+//! ∇φ_μ`, so (D symmetric), along axis k,
 //!
 //! ```text
-//! explicit_C = −2 Σ_g w_g vrho_g Σ_{μ on C} ∇φ_μ(r_g) (φD)_μ(r_g),
-//! riding_C   = +Σ_{g on C} w_g vrho_g ∇ρ(r_g),
-//! weight_C   = Σ_g v_g e_g dW_P(r_g)/dR_C,
+//! ∂ρ/∂R_Ck    = −2 Σ_{μ on C} ∂_kφ_μ (φD)_μ,
+//! ∂∂_jρ/∂R_Ck = −2 Σ_{μ on C} [ ∂_k∂_jφ_μ (φD)_μ + ∂_kφ_μ (∂_jφ D)_μ ],
+//! ```
+//!
+//! `(φD)_μ = Σ_ν φ_ν D_νμ` and `(∂_jφ D)_μ = Σ_ν ∂_jφ_ν D_νμ`, from
+//! `∂_jρ = 2 Σ_μν D_μν ∂_jφ_μ φ_ν` with both factors moving. And a point
+//! riding on C moves with it, `dr_g/dR_C = δ_{PC}`, adding `δ_{PC} ∇ρ` to
+//! dρ and `δ_{PC} ∇∇ρ` to d∇ρ, `∇ρ = 2 Σ_μ ∇φ_μ (φD)_μ` and
+//! `∂_k∂_jρ = 2 Σ_μ [ ∂_k∂_jφ_μ (φD)_μ + ∂_kφ_μ (∂_jφ D)_μ ]` (the same
+//! sum over every μ; [`crate::ks_density`]'s module doc). Both are one
+//! per-AO quantity, at each point
+//!
+//! ```text
+//! t_μk = vrho ∂_kφ_μ (φD)_μ + Σ_j u_j [ ∂_k∂_jφ_μ (φD)_μ + ∂_kφ_μ (∂_jφ D)_μ ]
+//!      = ∂_kφ_μ [ vrho (φD)_μ + (yD)_μ ] + (φD)_μ Σ_j u_j ∂_k∂_jφ_μ,
+//! ```
+//!
+//! `y_ν = Σ_j u_j ∂_jφ_ν`, so that `Σ_j u_j (∂_jφ D)_μ = (yD)_μ`, one
+//! product with D beside φD's. So the gradient is three terms, reported
+//! apart in [`Gradient`](crate::response::Gradient) as the model's are:
+//!
+//! ```text
+//! explicit_Ck = −2 Σ_g w_g Σ_{μ on C} t_μk(r_g),
+//! riding_Ck   = +Σ_{g on C} w_g 2 Σ_μ t_μk(r_g)
+//!             = +Σ_{g on C} w_g [ vrho ∂_kρ + Σ_j ∂_k∂_jρ u_j ](r_g),
+//! weight_C    = Σ_g v_g e_g dW_P(r_g)/dR_C,
 //! ```
 //!
 //! the explicit term the gradient of a fixed grid, the weight term
 //! [`response::weight_term`](crate::response::weight_term)'s at `e_g`, its
-//! own riding (`W_P` at the moving point) included. Summed over C, the
-//! explicit term is `−Σ_g w_g vrho_g ∇ρ(r_g)` and the riding term its
-//! negative, point by point; the weight term sums to zero by the
-//! partition's translation invariance, so the whole gradient does
-//! (`tests/ks_gradient.rs`).
+//! own riding (`W_P` at the moving point) included. An LDA's `u` is 0 and
+//! `t_μk` its first term alone. Summed over C, the explicit term is
+//! `−Σ_g w_g 2 Σ_μ t_μk` and the riding term its negative, point by point;
+//! the weight term sums to zero by the partition's translation invariance,
+//! so the whole gradient does (`tests/ks_gradient.rs`).
 //!
 //! **Chunk by chunk**, as [`ks::vxc`](crate::ks::vxc): the points in chunks
-//! of [`CHUNK`](crate::ks_density::CHUNK), each its AO block through first
-//! derivatives ([`Ao::eval_chunk`](crate::ao::Ao::eval_chunk) at order 1)
-//! and [`ks::chunk`](crate::ks::chunk), which gives ρ, `e` and `vrho` at
-//! each point and leaves φD beside the AOs. Then one pass over the AOs and
-//! points: `t_μk(r_g) = ∂_kφ_μ(r_g) (φD)_μ(r_g)` adds `−2 w_g vrho_g t_μk`
-//! to the explicit term at `a(μ)` and `2 t_μk` to `∇ρ(r_g)`, whose
-//! `w_g vrho_g ∇ρ` goes to the riding term at the point's parent. Each
-//! chunk keeps its own sums of `6N` values and writes its points' `e_g`;
-//! chunks run on the caller's rayon pool a fixed group at a time and are
-//! added in point order, and the weight term takes the `e_g` of every
-//! point, one value each, so the result does not depend on the thread
-//! count and no buffer grows with the points times `nao` beyond a chunk's.
-//!
-//! **An LDA only.** A GGA's `e` depends on σ too: its explicit and riding
-//! terms add `2 w vsigma ∇ρ · d∇ρ/dR_C`, from the AOs' second derivatives
-//! and ∇∇ρ, and [`gradient`](crate::ks_gradient::gradient) refuses one by
-//! name until they are written. No threshold: every AO at every point, as
-//! [`crate::ks`].
+//! of [`CHUNK`](crate::ks_density::CHUNK), each its AO block through one
+//! derivative past the functional's [`order`](crate::ks::order) (first
+//! derivatives for an LDA, second for a GGA;
+//! [`Ao::eval_chunk`](crate::ao::Ao::eval_chunk)) and
+//! [`ks::chunk`](crate::ks::chunk), which gives ρ, ∇ρ, `e`, `vrho` and
+//! `vsigma` at each point and leaves φD beside the AOs. A GGA's chunk then
+//! forms `y` and `yD`, its one further `n nao²` product. Then one pass over
+//! the AOs and points: `t_μk(r_g)`, weighted, adds `−2 w_g t_μk` to the
+//! explicit term at `a(μ)` and `2 w_g t_μk` to the riding term at the
+//! point's parent. Each chunk keeps its own sums of `6N` values and writes
+//! its points' `e_g`; chunks run on the caller's rayon pool a fixed group
+//! at a time and are added in point order, and the weight term takes the
+//! `e_g` of every point, one value each, so the result does not depend on
+//! the thread count and no buffer grows with the points times `nao` beyond
+//! a chunk's. No threshold: every AO at every point, as [`crate::ks`].
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::ao::{Ao, components};
+use crate::ao::{Ao, PAIRS, components};
 use crate::ks::{self, order};
 use crate::ks_density::CHUNK;
 use crate::molecule::MolecularGrid;
@@ -78,9 +96,6 @@ use crate::xc::Functional;
 /// that it holds at most this many partial gradients.
 const GROUP: usize = 64;
 
-/// The AO derivative order the gradient takes: the AOs' first derivatives.
-const AO_ORDER: usize = 1;
-
 /// `dE_xc/dR` of `functional` at `dm` (`nao × nao`, symmetric, either index
 /// order, its elements fixed) on `grid`, along each nuclear coordinate
 /// `3 C + k`, split by term (module doc): `basis` is the placed basis the
@@ -89,7 +104,6 @@ const AO_ORDER: usize = 1;
 ///
 /// # Errors
 ///
-/// `Unsupported` for a GGA, by name: its σ terms are not yet written;
 /// [`weight_term`]'s.
 ///
 /// # Panics
@@ -111,12 +125,6 @@ pub fn gradient(
     let ao = Ao::new(basis);
     let nao = ao.nao();
     assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
-    if order(functional) > 0 {
-        return Err(Error::unsupported(format!(
-            "fb_grid::ks_gradient::gradient: {functional:?} is a GGA, and only an LDA's \
-             gradient is written"
-        )));
-    }
     // Each AO's atom, and each point's parent.
     let mut atom_of = vec![0; nao];
     for atom in 0..basis.natoms() {
@@ -133,7 +141,10 @@ pub fn gradient(
     }
 
     let n3 = 3 * natm;
-    let ncomp = components(AO_ORDER);
+    // The AOs through one derivative past the density's (module doc).
+    let ao_order = order(functional) + 1;
+    let gga = order(functional) > 0;
+    let ncomp = components(ao_order);
     let ranges: Vec<std::ops::Range<usize>> = (0..grid.points.len())
         .step_by(CHUNK)
         .map(|start| start..(start + CHUNK).min(grid.points.len()))
@@ -156,11 +167,22 @@ pub fn gradient(
                     let n = points.len();
                     ao_chunk.resize(n * nao * ncomp, 0.0);
                     phi_d.resize(n * nao, 0.0);
-                    ao.eval_chunk(points, AO_ORDER, ao_chunk);
-                    let (_, xc) = ks::chunk(ao_chunk, n, nao, dm, functional, phi_d);
+                    ao.eval_chunk(points, ao_order, ao_chunk);
+                    let (density, xc) = ks::chunk(ao_chunk, n, nao, dm, functional, phi_d);
                     let wv: Vec<f64> = (0..n)
                         .map(|p| grid.weights[range.start + p] * xc[p].vrho)
                         .collect();
+                    // w u = 2 w vsigma ∇ρ, a GGA's alone.
+                    let wu: Vec<[f64; 3]> = if gga {
+                        (0..n)
+                            .map(|p| {
+                                let s = 2.0 * grid.weights[range.start + p] * xc[p].vsigma;
+                                density.grad[p].map(|g| s * g)
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     for (e, x) in e.iter_mut().zip(&xc) {
                         *e = x.e;
                     }
@@ -168,7 +190,9 @@ pub fn gradient(
                     add_chunk(
                         ao_chunk,
                         phi_d,
+                        dm,
                         &wv,
+                        &wu,
                         &atom_of,
                         &parent[range.clone()],
                         &mut part,
@@ -188,39 +212,88 @@ pub fn gradient(
 }
 
 /// One chunk's explicit and riding terms (module doc) into `part`
-/// (`[explicit, riding]`, each `3N`): `ao_chunk` the chunk's AOs through
-/// first derivatives in [`crate::ao`]'s layout, `phi_d` its φD as
-/// [`ks::chunk`] leaves it, `wv` each point's `w vrho`, `atom_of` each AO's
-/// atom and `parents` each point's. A GGA adds its σ terms here: per point
-/// a `2 w vsigma ∇ρ` beside `w vrho`, contracted with the AOs' second
-/// derivatives and φD and with their first derivatives and `∇φ D`.
+/// (`[explicit, riding]`, each `3N`): `ao_chunk` the chunk's AOs in
+/// [`crate::ao`]'s layout, through first derivatives for an LDA and second
+/// for a GGA, `phi_d` its φD as [`ks::chunk`] leaves it, `dm` D, `wv` each
+/// point's `w vrho`, `wu` each point's `w u = 2 w vsigma ∇ρ` (empty for an
+/// LDA, which adds no σ terms), `atom_of` each AO's atom and `parents` each
+/// point's. The vrho part of `w t_μk` is summed apart from the σ part, so
+/// that an LDA's arithmetic is the vrho part's alone.
+#[allow(clippy::too_many_arguments)]
 fn add_chunk(
     ao_chunk: &[f64],
     phi_d: &[f64],
+    dm: &[f64],
     wv: &[f64],
+    wu: &[[f64; 3]],
     atom_of: &[usize],
     parents: &[usize],
     part: &mut [Vec<f64>; 2],
 ) {
     let n = wv.len();
     let nao = atom_of.len();
+    let gga = !wu.is_empty();
+    let column = |mu: usize, c: usize| &ao_chunk[n * (mu + nao * c)..][..n];
+    // A GGA's w y D, `yd[p + n μ] = Σ_ν (Σ_j w u_j ∂_jφ_ν) D_νμ`.
+    let mut yd = Vec::new();
+    if gga {
+        let mut y = vec![0.0; n * nao];
+        for (nu, out) in y.chunks_exact_mut(n.max(1)).take(nao).enumerate() {
+            for j in 0..3 {
+                for ((o, &d), u) in out.iter_mut().zip(column(nu, 1 + j)).zip(wu) {
+                    *o += u[j] * d;
+                }
+            }
+        }
+        yd = vec![0.0; n * nao];
+        for (mu, out) in yd.chunks_exact_mut(n.max(1)).take(nao).enumerate() {
+            for nu in 0..nao {
+                let d = dm[nu + nao * mu];
+                for (o, &v) in out.iter_mut().zip(&y[n * nu..][..n]) {
+                    *o += d * v;
+                }
+            }
+        }
+    }
+    // Per point, Σ_μ 2 t_μk unweighted by vrho (its vrho part, times w vrho
+    // at the end) and its σ part, weighted.
     let mut grad = vec![[0.0; 3]; n];
+    let mut grad_sigma = vec![[0.0; 3]; n];
     for (mu, &a) in atom_of.iter().enumerate() {
         let pd = &phi_d[n * mu..][..n];
         for k in 0..3 {
-            let d = &ao_chunk[n * (mu + nao * (1 + k))..][..n];
+            let d = column(mu, 1 + k);
             let mut explicit = 0.0;
             for p in 0..n {
                 let t = d[p] * pd[p];
                 explicit += wv[p] * t;
                 grad[p][k] += 2.0 * t;
             }
-            part[0][3 * a + k] -= 2.0 * explicit;
+            let mut explicit_sigma = 0.0;
+            if gga {
+                // ∂_k∂_jφ_μ, j = 0, 1, 2: its pair's slot in PAIRS.
+                let h = [0, 1, 2].map(|j| {
+                    let q = PAIRS
+                        .iter()
+                        .position(|&pair| pair == (k.min(j), k.max(j)))
+                        .expect("every pair is stored");
+                    column(mu, 4 + q)
+                });
+                let yd = &yd[n * mu..][..n];
+                for p in 0..n {
+                    let u = wu[p];
+                    let t =
+                        d[p] * yd[p] + pd[p] * (u[0] * h[0][p] + u[1] * h[1][p] + u[2] * h[2][p]);
+                    explicit_sigma += t;
+                    grad_sigma[p][k] += 2.0 * t;
+                }
+            }
+            part[0][3 * a + k] -= 2.0 * (explicit + explicit_sigma);
         }
     }
-    for ((g, &w), &c) in grad.iter().zip(wv).zip(parents) {
+    for (((g, s), &w), &c) in grad.iter().zip(&grad_sigma).zip(wv).zip(parents) {
         for k in 0..3 {
-            part[1][3 * c + k] += w * g[k];
+            part[1][3 * c + k] += w * g[k] + s[k];
         }
     }
 }
