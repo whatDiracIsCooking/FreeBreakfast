@@ -37,20 +37,32 @@
 //!   (i, j, t, u) and Sijr's (i, j, r, t), z[i, j, t, y] = Σ_r f_yr
 //!   x[i, j, r, t], over Sij's whole per-tuple metric, S z[i, j] + S P z[j, i]
 //!   (`classes`' "The ± coordinates").
+//! - **Sir–Srsi.** E_yc E_ri E_st|0⟩ = δ_cr E_yi E_st|0⟩ + δ_cs E_ri E_yt|0⟩,
+//!   Sir's second function and its first as they stand, so with Sir's
+//!   (i, r, κ, t, u) and Srsi's (r, s, i, t), z[i, r, 0, y, t] = Σ_s f_ys
+//!   x[r, s, i, t] and z[i, s, 1, y, t] = Σ_r f_yr x[r, s, i, t], over Sir's
+//!   two blocks.
+//! - **Sijr–Sijrs.** E_yc E_ri E_sj|0⟩ = δ_cr E_yi E_sj|0⟩ + δ_cs E_yj E_ri|0⟩,
+//!   the generators commuting, so with Sijr's (i, j, r, t) and Sijrs's
+//!   (i, j, r, s), z[i, j, s, y] = Σ_r f_yr x[i, j, r, s] and z[j, i, r, y] =
+//!   Σ_s f_ys x[i, j, r, s], over Sijr's whole per-tuple metric,
+//!   2 S z[i, j] − S z[j, i].
 //!
-//! Each way back is the transpose. **The bases** are the classes'
+//! Neither needs a δ term, and coincident labels (r = s, i = j) need none:
+//! the commutator holds at them. Each way back is the transpose. **The bases** are the classes'
 //! ([`super::classes::class_energy`]'s U, `d × m` column-major over PC's
 //! basis order, and the amplitudes over its columns in PC's per-tuple
 //! coordinates, every ordered tuple its own): the from-class's
 //! amplitudes go to its raw labels by U, the block acts there, and U of
 //! the to-class takes the result back, `σ_P += U_Pᵀ C^PQ U_Q y_Q`. Any
 //! `d × m` basis serves: at U = 1 the σ is the raw block's action. **A
-//! paired class** (Srs, Sij, Sijr) is solved in its ± coordinates
+//! paired class** (Srs, Sij, Sijr, Srsi, Sijrs) is solved in its ± coordinates
 //! ([`super::classes::Paired`]): its σ is `σ_± = Tᵀ σ T`,
 //! [`Paired::to_tuples`](super::classes::Paired::to_tuples) of its
 //! amplitudes before [`sigma_ta`] and
 //! [`Paired::to_pm`](super::classes::Paired::to_pm) of its residual after.
-//! Sir–Srsi and Sijr–Sijrs are not applied here.
+//! Sijrs has no basis: its amplitudes are over its functions E_ai E_bj,
+//! `(i, a, j, b)`, U the 1 × 1 identity.
 //!
 //! Safe Rust, as the rest of the crate: every step is a `fb_recipes`
 //! contraction or permute on the caller's stream and scratch.
@@ -74,6 +86,10 @@ pub enum TaPair {
     SrSrs,
     /// Sij and Sijr, through Sij's metric.
     SijSijr,
+    /// Sir and Srsi, through Sir's metric.
+    SirSrsi,
+    /// Sijr and Sijrs, through Sijr's metric.
+    SijrSijrs,
 }
 
 impl TaPair {
@@ -85,6 +101,7 @@ impl TaPair {
     ///
     /// assert_eq!(TaPair::SiSir.classes(), (Class::Si, Class::Sir));
     /// assert_eq!(TaPair::SijSijr.classes(), (Class::Sij, Class::Sijr));
+    /// assert_eq!(TaPair::SijrSijrs.classes(), (Class::Sijr, Class::Sijrs));
     /// ```
     #[must_use]
     pub fn classes(self) -> (Class, Class) {
@@ -92,6 +109,8 @@ impl TaPair {
             TaPair::SiSir => (Class::Si, Class::Sir),
             TaPair::SrSrs => (Class::Sr, Class::Srs),
             TaPair::SijSijr => (Class::Sij, Class::Sijr),
+            TaPair::SirSrsi => (Class::Sir, Class::Srsi),
+            TaPair::SijrSijrs => (Class::Sijr, Class::Sijrs),
         }
     }
 }
@@ -114,6 +133,8 @@ fn shapes(pair: TaPair, c: &Counts) -> [(usize, usize); 2] {
         TaPair::SiSir => [(nc, n.pow(3)), (nv * nc, 2 * n * n)],
         TaPair::SrSrs => [(nv, n.pow(3)), (nv * nv, n * n)],
         TaPair::SijSijr => [(nc * nc, n * n), (nv * nc * nc, n)],
+        TaPair::SirSrsi => [(nv * nc, 2 * n * n), (nv * nv * nc, n)],
+        TaPair::SijrSijrs => [(nv * nc * nc, n), (nc * nv * nc * nv, 1)],
     }
 }
 
@@ -128,36 +149,40 @@ fn lens(pair: TaPair, c: &Counts, toward: Toward, (m_lo, m_up): (usize, usize)) 
     }
 }
 
-/// One label swap of M: the block of the upper class's raw amplitudes it
-/// reads, and its contractions of f_ta with them down into the lower's
-/// raw labels and with the lower's back up.
+/// One label swap of M: the blocks of the upper class's raw amplitudes
+/// and of the lower's it joins, and its contractions of f_ta with the
+/// upper's down into the lower's and with the lower's back up.
 #[derive(Clone, Copy)]
 struct Swap {
     upper: Block,
+    lower: Block,
     down: &'static str,
     up: &'static str,
 }
 
 /// The lower class's raw labels, tuples then PC's basis, and `pair`'s
 /// label swaps (the module's equations; Si's and Sr's PC order (p, q, s)
-/// is the oracle's (u, t, v), Sijr's tuples PC's (r, j, i)), the first
-/// `count` of the two.
+/// is the oracle's (u, t, v), Sir's tuples PC's (r, i), Sijr's (r, j, i),
+/// Srsi's (r, s, i), Sijrs's (i, r, j, s)), the first `count` of the two.
 fn swaps(pair: TaPair, c: &Counts) -> (Block, [Swap; 2], usize) {
     let (n, nc, nv) = (c.act, c.core, c.virt);
+    let sir = [nv, nc, 2 * n, n];
+    let sir_half = |k: usize| Block::of(&sir, &[0, 0, k * n, 0], &[nv, nc, n, n]);
     match pair {
         TaPair::SiSir => {
-            let whole = [nv, nc, 2 * n, n];
-            let half = |k: usize| Block::of(&whole, &[0, 0, k * n, 0], &[nv, nc, n, n]);
+            let lower = Block::whole(&[nc, n, n, n]);
             (
-                Block::whole(&[nc, n, n, n]),
+                lower,
                 [
                     Swap {
-                        upper: half(0),
+                        upper: sir_half(0),
+                        lower,
                         down: "qr,ripw->ipqw",
                         up: "qr,ipqs->rips",
                     },
                     Swap {
-                        upper: half(1),
+                        upper: sir_half(1),
+                        lower,
                         down: "pr,riqw->ipqw",
                         up: "pr,ipqs->riqs",
                     },
@@ -166,17 +191,19 @@ fn swaps(pair: TaPair, c: &Counts) -> (Block, [Swap; 2], usize) {
             )
         }
         TaPair::SrSrs => {
-            let upper = Block::whole(&[nv, nv, n, n]);
+            let (upper, lower) = (Block::whole(&[nv, nv, n, n]), Block::whole(&[nv, n, n, n]));
             (
-                Block::whole(&[nv, n, n, n]),
+                lower,
                 [
                     Swap {
                         upper,
+                        lower,
                         down: "ya,abtu->byut",
                         up: "ya,byut->abtu",
                     },
                     Swap {
                         upper,
+                        lower,
                         down: "yb,abtu->aytu",
                         up: "yb,aytu->abtu",
                     },
@@ -185,12 +212,59 @@ fn swaps(pair: TaPair, c: &Counts) -> (Block, [Swap; 2], usize) {
             )
         }
         TaPair::SijSijr => {
+            let lower = Block::whole(&[nc, nc, n, n]);
             let swap = Swap {
                 upper: Block::whole(&[nv, nc, nc, n]),
+                lower,
                 down: "yr,rjit->ijty",
                 up: "yr,ijty->rjit",
             };
-            (Block::whole(&[nc, nc, n, n]), [swap, swap], 1)
+            (lower, [swap, swap], 1)
+        }
+        TaPair::SirSrsi => {
+            let upper = Block::whole(&[nv, nv, nc, n]);
+            (
+                Block::whole(&sir),
+                [
+                    Swap {
+                        upper,
+                        lower: sir_half(0),
+                        down: "ys,rsit->riyt",
+                        up: "ys,riyt->rsit",
+                    },
+                    Swap {
+                        upper,
+                        lower: sir_half(1),
+                        down: "yr,rsit->siyt",
+                        up: "yr,siyt->rsit",
+                    },
+                ],
+                2,
+            )
+        }
+        TaPair::SijrSijrs => {
+            let (upper, lower) = (
+                Block::whole(&[nc, nv, nc, nv]),
+                Block::whole(&[nv, nc, nc, n]),
+            );
+            (
+                lower,
+                [
+                    Swap {
+                        upper,
+                        lower,
+                        down: "yr,irjs->sjiy",
+                        up: "yr,sjiy->irjs",
+                    },
+                    Swap {
+                        upper,
+                        lower,
+                        down: "ys,irjs->rijy",
+                        up: "ys,rijy->irjs",
+                    },
+                ],
+                2,
+            )
         }
     }
 }
@@ -203,10 +277,17 @@ const DELTA_GAMMA: &str = "rpqt,bt->bpqr";
 const DELTA_H: &str = "rpqt,bpqr->bt";
 const DELTA_UP: [&str; 2] = ["ua,bt->abtu", "tb,au->abtu"];
 
-/// Whether `pair`'s lower class is paired, its metric over the tuples
-/// S z[i, j] + S P z[j, i].
-fn lower_paired(pair: TaPair) -> bool {
-    pair == TaPair::SijSijr
+/// A paired lower class's per-tuple metric, `S (α z_t + β z_t′)` over
+/// its raw tuples and labels, t′ the exchange partner (`classes`' "The ±
+/// coordinates"): the raw block, the partner's axes, α and β. Sij's
+/// `S z[i, j] + S P z[j, i]`, Sijr's `2 S z[r, j, i] − S z[r, i, j]`.
+fn lower_paired(pair: TaPair, c: &Counts) -> Option<(Block, [usize; 4], f64, f64)> {
+    let (n, nc, nv) = (c.act, c.core, c.virt);
+    match pair {
+        TaPair::SijSijr => Some((Block::whole(&[nc, nc, n, n]), [1, 0, 3, 2], 1.0, 1.0)),
+        TaPair::SijrSijrs => Some((Block::whole(&[nv, nc, nc, n]), [0, 2, 1, 3], 2.0, -1.0)),
+        _ => None,
+    }
 }
 
 /// The doubles of the δ terms' g (or h): Sr–Srs's `n_virt × n_act`.
@@ -264,8 +345,8 @@ pub fn sigma_ta_scratch(
     let (raw, steps, count) = swaps(pair, counts);
     for swap in &steps[..count] {
         most = most
-            .max(contract_bytes(swap.down, &f, &swap.upper, &raw)?)
-            .max(contract_bytes(swap.up, &f, &raw, &swap.upper)?);
+            .max(contract_bytes(swap.down, &f, &swap.upper, &swap.lower)?)
+            .max(contract_bytes(swap.up, &f, &swap.lower, &swap.upper)?);
     }
     if pair == TaPair::SrSrs {
         let (n, nv) = (counts.act, counts.virt);
@@ -281,7 +362,11 @@ pub fn sigma_ta_scratch(
             .max(contract_bytes(DELTA_GAMMA, &gamma, &g, &raw)?)
             .max(contract_bytes(DELTA_H, &gamma, &raw, &g)?);
     }
-    let lowers = if lower_paired(pair) { 3 } else { 2 };
+    let lowers = if lower_paired(pair, counts).is_some() {
+        3
+    } else {
+        2
+    };
     Ok(t_up * d_up
         + lowers * t_lo * d_lo
         + delta_len(pair, counts)
@@ -292,9 +377,10 @@ pub fn sigma_ta_scratch(
 /// page), added into `sigma`: from the other class's amplitudes `y`
 /// (tuples × its modes, PC's per-tuple order) over its basis, onto the
 /// target's tuples × modes, `σ += U_Pᵀ C^PQ U_Q y`. `metric` is the lower
-/// class's S, `d × d` row-major ([`super::classes::class_block`]'s), Sij's
-/// its direct block; `lower` and `upper` each class's basis U, `d × m`
-/// column-major, and its `m`. On `gpu`'s stream over `scratch`
+/// class's S, `d × d` row-major ([`super::classes::class_block`]'s), a
+/// paired one's (Sij's, Sijr's) its per-tuple S, which σ weighs over the
+/// exchange partner itself; `lower` and `upper` each class's basis U,
+/// `d × m` column-major, and its `m` (Sijrs's the 1 × 1 identity). On `gpu`'s stream over `scratch`
 /// ([`sigma_ta_scratch`]'s doubles), enqueue-only.
 ///
 /// # Errors
@@ -348,7 +434,11 @@ pub fn sigma_ta(
         return Ok(());
     }
     let (m_lo, m_up) = (lower.1, upper.1);
-    let paired_len = if lower_paired(pair) { t_lo * d_lo } else { 0 };
+    let paired_len = if lower_paired(pair, &c).is_some() {
+        t_lo * d_lo
+    } else {
+        0
+    };
     let (mut x, mut rest) = split_at_mut(scratch, t_up * d_up);
     let (mut z, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
     let (mut w, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
@@ -378,16 +468,16 @@ pub fn sigma_ta(
                 (&mut x, &xb),
                 &mut work,
             )?;
-            for (k, swap) in steps.iter().enumerate() {
-                let beta = if k == 0 { 0.0 } else { 1.0 };
+            gpu.stream().zero(&mut z)?;
+            for swap in steps {
                 contract(
                     gpu,
                     1.0,
                     swap.down,
                     (&inputs.fock, &f),
                     (&x, &swap.upper),
-                    beta,
-                    (&mut z, &raw),
+                    1.0,
+                    (&mut z, &swap.lower),
                     &mut work,
                 )?;
             }
@@ -469,7 +559,7 @@ pub fn sigma_ta(
                     1.0,
                     swap.up,
                     (&inputs.fock, &f),
-                    (&w, &raw),
+                    (&w, &swap.lower),
                     1.0,
                     (&mut x, &swap.upper),
                     &mut work,
@@ -517,7 +607,7 @@ pub fn sigma_ta(
 
 /// The lower class's covariant `out` of its raw amplitudes `z` over its
 /// whole per-tuple metric: `S z` a tuple, or a paired lower class's
-/// `S (z[i, j] + P z[j, i])`, the sum formed in `v`.
+/// `S (α z_t + β z_t′)` ([`lower_paired`]), the sum formed in `v`.
 #[allow(
     clippy::too_many_arguments,
     reason = "the pair, its counts, the metric, the amplitudes, the covariant and two buffers"
@@ -533,7 +623,7 @@ fn covariant(
     v: &mut impl DeviceSliceMut<f64>,
     work: &mut impl DeviceSliceMut<f64>,
 ) -> Result<()> {
-    if !lower_paired(pair) {
+    let Some((tuples, partner, own, other)) = lower_paired(pair, c) else {
         return contract(
             gpu,
             1.0,
@@ -544,13 +634,12 @@ fn covariant(
             (out, zb),
             work,
         );
-    }
-    let tuples = Block::whole(&[c.core, c.core, c.act, c.act]);
-    permute(gpu, 1.0, (z, &tuples), 0.0, (v, &tuples))?;
+    };
+    permute(gpu, own, (z, &tuples), 0.0, (v, &tuples))?;
     permute(
         gpu,
-        1.0,
-        (z, &tuples.permuted(&[1, 0, 3, 2])),
+        other,
+        (z, &tuples.permuted(&partner)),
         1.0,
         (v, &tuples),
     )?;

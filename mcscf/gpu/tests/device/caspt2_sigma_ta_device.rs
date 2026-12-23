@@ -50,7 +50,13 @@ use crate::caspt2_fixture::{CASES, Case, OnCard, ledger, read, relabel};
 use crate::nevpt2_reference::npy;
 
 /// The pairs.
-const PAIRS: [TaPair; 3] = [TaPair::SiSir, TaPair::SrSrs, TaPair::SijSijr];
+const PAIRS: [TaPair; 5] = [
+    TaPair::SiSir,
+    TaPair::SrSrs,
+    TaPair::SijSijr,
+    TaPair::SirSrsi,
+    TaPair::SijrSijrs,
+];
 /// σ against the oracle's, relative to its norm.
 const BLOCK: f64 = 1e-10;
 /// ⟨a, σ(b)⟩ against ⟨b, σ(a)⟩, relative to the larger bound.
@@ -109,12 +115,14 @@ fn tuples(class: Class, c: &Counts) -> usize {
         Class::Srs => nv * nv,
         Class::Sij => nc * nc,
         Class::Sijr => nv * nc * nc,
-        _ => unreachable!("a class of the pairs built"),
+        Class::Srsi => nv * nv * nc,
+        Class::Sijrs => nc * nv * nc * nv,
     }
 }
 
 /// A class's S, `d × d` row-major, its U, `d × m` column-major, of the
-/// state, on the host, and a paired class's ± blocks.
+/// state, on the host, and a paired class's ± blocks: Sijrs's S and U the
+/// 1 × 1 identity, its amplitudes over its functions.
 struct Solved {
     class: Class,
     d: usize,
@@ -127,19 +135,26 @@ struct Solved {
 fn solved(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<'_>) -> Solved {
     let c = inputs.space.counts;
     let d = basis(class, c.act);
-    let mut s = budget.device::<f64>(0, d * d);
-    let mut a = budget.device::<f64>(0, d * d);
-    let mut work = budget.device::<f64>(0, block_scratch(class, &c).unwrap().max(1));
-    let mut host = Some(budget.pinned::<f64>(0, d * d));
-    class_block(gpu, class, inputs, &mut host, &mut s, &mut a, &mut work).unwrap();
-    let s = read(budget, gpu.stream(), &s);
+    let s = if class == Class::Sijrs {
+        vec![1.0]
+    } else {
+        let mut s = budget.device::<f64>(0, d * d);
+        let mut a = budget.device::<f64>(0, d * d);
+        let mut work = budget.device::<f64>(0, block_scratch(class, &c).unwrap().max(1));
+        let mut host = Some(budget.pinned::<f64>(0, d * d));
+        class_block(gpu, class, inputs, &mut host, &mut s, &mut a, &mut work).unwrap();
+        read(budget, gpu.stream(), &s)
+    };
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k)).unwrap();
     let (device, pinned) = class_scratch(class, &c, Batch::Width(0), lwork).unwrap();
     let mut work = budget.device::<f64>(0, device.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let mut info = budget.device::<i32>(0, 1);
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    let (energy, pm) = if matches!(class, Class::Srs | Class::Sij | Class::Sijr) {
+    let (energy, pm) = if matches!(
+        class,
+        Class::Srs | Class::Sij | Class::Sijr | Class::Srsi | Class::Sijrs
+    ) {
         let (energy, pm) = paired(
             gpu,
             class,
@@ -167,13 +182,18 @@ fn solved(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs
         .unwrap_or_else(|e| panic!("{class:?}: {e}"));
         (energy, None)
     };
-    let m = energy.u.len() / d;
+    let u = if class == Class::Sijrs {
+        vec![1.0]
+    } else {
+        energy.u
+    };
+    let m = u.len() / d;
     Solved {
         class,
         d,
         m,
         s,
-        u: energy.u,
+        u,
         pm,
     }
 }
@@ -222,7 +242,8 @@ fn to_pc(class: Class, case: &Case, raw: &[f64]) -> Vec<f64> {
             Class::Srs => (l[0] * nv + l[1], l[2] * n + l[3]),
             Class::Sij => (l[0] * nc + l[1], l[2] * n + l[3]),
             Class::Sijr => ((l[2] * nc + l[1]) * nc + l[0], l[3]),
-            _ => unreachable!("a class of the pairs built"),
+            Class::Srsi => ((l[0] * nv + l[1]) * nc + l[2], l[3]),
+            Class::Sijrs => (((l[0] * nv + l[2]) * nc + l[1]) * nv + l[3], 0),
         };
         out[t * d + r] = v;
     }
@@ -230,12 +251,13 @@ fn to_pc(class: Class, case: &Case, raw: &[f64]) -> Vec<f64> {
 }
 
 /// The exchange partner of a paired class's tuple `t`: Srs's `(s, r)`,
-/// Sij's `(j, i)`, Sijr's `(r, i, j)`.
+/// Sij's `(j, i)`, Sijr's `(r, i, j)`, Srsi's `(s, r, i)`.
 fn partner(class: Class, c: &Counts, t: usize) -> usize {
     let (nc, nv) = (c.core, c.virt);
     match class {
         Class::Srs => (t % nv) * nv + t / nv,
         Class::Sij => (t % nc) * nc + t / nc,
+        Class::Srsi => ((t / nc) % nv * nv + t / (nv * nc)) * nc + t % nc,
         _ => (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc,
     }
 }
@@ -268,10 +290,13 @@ fn into_basis(b: &Solved, metric: bool, x: &[f64]) -> Vec<f64> {
 /// The per-tuple covariant `⟨Ω_t U | x⟩` of raw `[tuple][R]` amplitudes
 /// over the whole metric: `Uᵀ S x` a tuple, and of a paired class
 /// `Uᵀ (S_d x_t + S_x x_t′)` (`classes`' "The ± blocks": Srs's and Sij's
-/// S and S P, Sijr's 2 S and −S).
+/// S and S P, Sijr's and Srsi's 2 S and −S, Sijrs's [`sijrs_covariant`]).
 fn covariant(b: &Solved, c: &Counts, x: &[f64]) -> Vec<f64> {
     if b.pm.is_none() {
         return into_basis(b, true, x);
+    }
+    if b.class == Class::Sijrs {
+        return sijrs_covariant(c, x);
     }
     let (d, n) = (b.d, c.act);
     let mut out = Vec::with_capacity(x.len() / d * b.m);
@@ -279,7 +304,7 @@ fn covariant(b: &Solved, c: &Counts, x: &[f64]) -> Vec<f64> {
         let own = &x[t * d..(t + 1) * d];
         let p = partner(b.class, c, t);
         let other = &x[p * d..(p + 1) * d];
-        let mixed: Vec<f64> = if b.class == Class::Sijr {
+        let mixed: Vec<f64> = if matches!(b.class, Class::Sijr | Class::Srsi) {
             (0..d).map(|r| 2.0 * own[r] - other[r]).collect()
         } else {
             (0..d)
@@ -287,6 +312,25 @@ fn covariant(b: &Solved, c: &Counts, x: &[f64]) -> Vec<f64> {
                 .collect()
         };
         out.extend(project(b, &times_s(b, &mixed)));
+    }
+    out
+}
+
+/// Sijrs's covariant over its functions `(i, a, j, b)`:
+/// `4 (x_iajb + x_jbia) − 2 (x_ibja + x_jaib)`, its metric's δ's.
+fn sijrs_covariant(c: &Counts, x: &[f64]) -> Vec<f64> {
+    let (nc, nv) = (c.core, c.virt);
+    let at = |i: usize, a: usize, j: usize, b: usize| ((i * nv + a) * nc + j) * nv + b;
+    let mut out = vec![0.0; x.len()];
+    for i in 0..nc {
+        for a in 0..nv {
+            for j in 0..nc {
+                for b in 0..nv {
+                    out[at(i, a, j, b)] = 4.0 * (x[at(i, a, j, b)] + x[at(j, b, i, a)])
+                        - 2.0 * (x[at(i, b, j, a)] + x[at(j, a, i, b)]);
+                }
+            }
+        }
     }
     out
 }
