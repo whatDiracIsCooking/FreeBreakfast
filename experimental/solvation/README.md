@@ -434,3 +434,25 @@ The difference is `surface_gradient`'s five-point one at 1e-4 bohr, for the
 reasons given there. A general turn of the molecule is no exact symmetry
 (the Lebedev directions stay in the laboratory); the quarter turn is, the
 octahedral group mapping a Lebedev rule onto itself.
+
+### `response`
+
+`kernel(&pcm, delta)`: the Fock term a symmetric `δD` induces, `energy`'s
+with the nuclei dropped: `−(μν|P) q_sym[−(P|λσ) δD_λσ]`. It is `∂²G/∂D²`,
+and it is on `q_sym`, so it is symmetric for every method. Boxed, it is
+host_scf's `cphf::Kernel`; a Z-vector or a TDHF would take the same
+function.
+
+`tests/response.rs`, every case, 4 s in debug:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (c) `⟨a, K b⟩ = ⟨b, K a⟩`, relative | 1e-10 | 7.1e-15 |
+| (a) against the central difference of `Pcm::term`'s Fock matrix, step 1 (exact), relative | 1e-11 | 9.9e-16 |
+| the polarizability in solvent against PySCF's (a.u.) | 1e-6 | 4.4e-8 (H2S, C-PCM, water) |
+
+On `K⁻¹ R v` alone the kernel is not symmetric: 3.5e-5 to 1.1e-2 off,
+relative, for IEF-PCM and SS(V)PE. Without the kernel the polarizability is
+0.4 to 4.7 a.u. off. PySCF's `gen_response` leaves the solvent out unless
+`with_solvent.equilibrium_solvation` is set, which the golden sets: a static
+field gives the solvent time to relax.
