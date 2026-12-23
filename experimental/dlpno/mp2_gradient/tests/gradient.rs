@@ -2,7 +2,8 @@
 //! orbital response alone.
 //!
 //! - **Gate 1**, zero thresholds: every component against the harness's
-//!   canonical DF-MP2 correlation gradient, [`BAR`].
+//!   canonical DF-MP2 correlation gradient, [`BAR`]. The orbitals are
+//!   [`gradient`]'s own, `fb-host-scf`'s; the reference's are PySCF's.
 //! - **Gate 2**, the defaults: along each of the harness's directions,
 //!   against the four-point central difference of the frozen energy,
 //!   captured at the reference, at the displaced SCFs' C and `F_ao`,
@@ -15,7 +16,8 @@
 //!   DLPNO number enters, so it tells an error of the response from one of
 //!   the reverse pass.
 //!
-//! Every point is the harness's converged SCF, never `../mp2`'s golden.
+//! Gate 2 and the response start from the harness's converged SCF at the
+//! reference, PySCF's as the displaced points' are.
 
 use fb_dlpno_mp2::linalg::{matmul, unpack_lower};
 use fb_dlpno_mp2::thresholds::Thresholds;
@@ -199,7 +201,11 @@ fn the_pno_response_is_above_the_bar_where_pnos_are_dropped() {
     let molecule = converged("h2o_dimer").unwrap();
     let change = |thresholds: &Thresholds| {
         let frozen = Frozen::capture(&molecule, thresholds).unwrap();
-        let of = |response| frozen_gradient(&molecule, &frozen, response).unwrap().total;
+        let of = |response| {
+            frozen_gradient(&molecule, &frozen, &frozen.reference, response)
+                .unwrap()
+                .total
+        };
         let (with, without) = (of(PnoResponse::Relaxed), of(PnoResponse::Unrelaxed));
         with.iter()
             .zip(&without)
@@ -214,7 +220,8 @@ fn the_pno_response_is_above_the_bar_where_pnos_are_dropped() {
 fn gate_2(name: &str) {
     let molecule = converged(name).unwrap();
     let frozen = Frozen::capture(&molecule, &Thresholds::default()).unwrap();
-    let g = frozen_gradient(&molecule, &frozen, PnoResponse::Relaxed).unwrap();
+    let golden = molecule.golden().unwrap();
+    let g = frozen_gradient(&molecule, &frozen, &golden, PnoResponse::Relaxed).unwrap();
     print(name, &g);
     sum_rule(name, &g);
     let set = displaced(name).unwrap();

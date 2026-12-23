@@ -8,9 +8,10 @@ differentiated, each adjoint and the hazards.
 **Decided.** The gradient is the exact derivative of the **frozen**
 energy `E_iterated + ΔE_PNO`: every map, count and rank held at the
 reference geometry, `ΔE_DIP` left out. It is the correlation energy's
-gradient alone; the SCF is a PySCF golden, as in `../mp2`. Two gates: at
-zero thresholds, a finite difference of PySCF's canonical DF-MP2 energy;
-at the defaults, a finite difference of the frozen energy itself.
+gradient alone, over the DF-RHF that energy starts from (`fb-host-scf`'s).
+Two gates: at zero thresholds, a finite difference of PySCF's canonical
+DF-MP2 energy; at the defaults, a finite difference of the frozen energy
+itself.
 
 A cargo package of its own outside the workspace
 (`fb-dlpno-mp2-gradient`), so neither gate builds it: no GPU, no kernel

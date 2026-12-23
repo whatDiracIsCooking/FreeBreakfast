@@ -41,10 +41,10 @@ difference `(4 D(h) − D(2h)) / 3` of the frozen energy, both residuals at
 
 | Case | `C_core`, h = 1e-7 | `C_val`, 1e-6 | `F_ao`, 1e-4 |
 |---|---|---|---|
-| h2o, both threshold sets | 4.7e-9 | 3.7e-10 | 1.1e-9 |
-| h2o_dimer, zero thresholds | 3.5e-10 | 6.4e-9 | 1.6e-11 |
-| h2o_dimer, defaults | 3.1e-10 | 3.7e-9 | 3.0e-12 |
-| butane, defaults | 1.1e-9 | 1.4e-8 | 1.4e-9 |
+| h2o, both threshold sets | 8.9e-9 | 5.1e-10 | 1.5e-10 |
+| h2o_dimer, zero thresholds | 5.1e-10 | 2.4e-9 | 2.2e-10 |
+| h2o_dimer, defaults | 7.7e-10 | 3.1e-9 | 1.9e-10 |
+| butane, defaults | 1.2e-8 | 2.6e-8 | 7.7e-10 |
 
 **The steps** (`frozen.md`, "Differencing it"), butane, central then
 four-point:
@@ -60,7 +60,7 @@ quadratic in the exchange integrals and so, exactly: of fourth degree in
 `(μν|K)`, of degree −2 in the metric, −1 in `F_ao`, 0 in the dipoles.
 Euler's theorem then gives each adjoint's contraction with its own
 integral, `Σ Γ (μν|K) = 4 E`, `⟨V̄, V⟩ = −2 E`, `⟨F̄_ao, F_ao⟩ = −E`,
-`⟨M̄, M⟩ = 0`, with no difference taken: 5.4e-13 of E at worst, bar 1e-9.
+`⟨M̄, M⟩ = 0`, with no difference taken: 4.9e-13 of E at worst, bar 1e-9.
 The geometry's check is `explicit`'s.
 
 ## The stage alone
@@ -71,9 +71,9 @@ element, bar 1e-6 (Γ: relative to `Σ Γ (μν|K)`, exact, bar 1e-10):
 
 | Case | `C_core` | `C_val` | `F_ao` | S | dipoles | Γ |
 |---|---|---|---|---|---|---|
-| h2o, zero thresholds | 5.6e-9 | 5.4e-12 | 5.3e-15 | 3.7e-12 | 3.4e-10 | 8.6e-15 |
-| h2o_dimer, defaults | 1.4e-9 | 2.7e-12 | 3.8e-15 | 3.1e-12 | 1.7e-10 | 5.4e-14 |
-| butane, defaults | 2.9e-11 | 3.2e-12 | 7.4e-16 | 3.5e-12 | 2.4e-10 | 1.1e-12 |
+| h2o, zero thresholds | 2.9e-9 | 1.2e-11 | 2.2e-15 | 1.9e-12 | 4.8e-10 | 3.2e-15 |
+| h2o_dimer, defaults | 1.4e-9 | 2.7e-12 | 1.6e-15 | 4.0e-12 | 1.7e-10 | 1.8e-14 |
+| butane, defaults | 6.5e-12 | 1.5e-12 | 4.8e-15 | 3.0e-12 | 5.2e-10 | 2.7e-13 |
 
 (The dimer at zero thresholds gives the same numbers: its stage's maps are
 full at either set.)

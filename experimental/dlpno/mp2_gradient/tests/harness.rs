@@ -42,6 +42,10 @@ fn positions(test: &TestMolecule) -> Vec<f64> {
         .collect()
 }
 
+fn correlation(golden: &Golden) -> f64 {
+    golden.e_corr_df_mp2.expect("a golden has it")
+}
+
 /// Every displaced point of `set` with its label and its offset in steps.
 fn points(set: &Displaced) -> impl Iterator<Item = (&[f64], i32, &TestMolecule)> {
     set.directions.iter().flat_map(|d| {
@@ -174,7 +178,7 @@ fn the_converged_reference_is_the_energy_milestones_molecule() {
         let error = (ours.e_rhf - theirs.e_rhf).abs();
         println!(
             "{name:10} ΔE(RHF) {error:.1e}  ΔE_corr {:.1e}",
-            (ours.e_corr_df_mp2 - theirs.e_corr_df_mp2).abs()
+            (correlation(&ours) - correlation(&theirs)).abs()
         );
         assert!(error <= 1e-10, "{name}: {error:e}");
     }
@@ -220,7 +224,7 @@ fn the_displaced_energies_difference_to_the_gradient_along_each_direction() {
             let energies = direction
                 .points
                 .each_ref()
-                .map(|p| p.golden().unwrap().e_corr_df_mp2);
+                .map(|p| correlation(&p.golden().unwrap()));
             let along = central_difference(energies, set.step);
             let error = (along - dot(&gradient, &direction.vector)).abs();
             println!("{name:10} direction {k}: {along:+.10}  error {error:.1e}");

@@ -6,14 +6,15 @@
 ## The surface
 
 - `gradient(molecule, thresholds)`: captures the choices at the molecule's
-  geometry and calls `frozen_gradient(molecule, frozen, response)`, which
-  a caller comparing `PnoResponse`s at one set of choices uses itself.
+  geometry and calls `frozen_gradient(molecule, frozen, reference,
+  response)`, `reference` the SCF, here `frozen.reference`; a caller
+  comparing `PnoResponse`s at one set of choices uses it itself.
 - `Gradient { energy, total, explicit, fock, response, energy_weighted,
   iterations, diagnostics, seconds }`, and `terms()`, the seven that sum
   to `total`, by name.
 - `relax(scf, S, n_core, C̄, F̄_ao)`: the orbital response alone, for any
   energy of `(C_core, C_val, F_ao)` blind to a rotation inside the core or
-  the valence; `scf(molecule, golden)` is its first argument.
+  the valence; `scf(molecule, reference)` is its first argument.
 
 ## The response, in order
 
@@ -33,10 +34,16 @@ the valence-core one is zero.
   save half of the largest stage.
 - **The residual stops at 1e-13**, the z-vector at 1e-10. The adjoints are
   first order in the residual, and `pairs` checks it against 1e-8.
-- **The molecule's golden is the SCF.** The gradient's error is linear in
-  how far that is from self-consistency: gate 1 from `../mp2`'s own
-  goldens gives 3.0e-9, 1.4e-8 and 8.4e-9 (h2o, dimer, butane), a hundred
-  times what the harness's converged ones give below.
+- **`gradient` takes the pipeline's own SCF**, the one `Frozen::capture`
+  converged, so that it is the derivative of the energy `dlpno_mp2` gives
+  and runs one SCF. The error is linear in how far that is from
+  self-consistency, which its 1e-9 residual leaves unseen: gate 1 gives
+  1.2e-10, 1.1e-10 and 3.0e-11 (h2o, dimer, butane) from it and from
+  `../mp2`'s goldens, and 2.8e-11 on butane from the harness's. An SCF
+  stopped at 1e-10 in the energy alone gave 3.0e-9, 1.4e-8 and 8.4e-9.
+- **The SCF is an argument of `frozen_gradient`**: gate 2's difference is
+  over PySCF's displaced SCFs, so its gradient is taken at PySCF's
+  reference one. The choices alone are the pipeline's there.
 
 ## Results
 
@@ -44,9 +51,9 @@ Eh/bohr; bars 1e-7, the sum rule's 1e-8.
 
 | | Gate 1, zero thresholds, largest of `3N` | Gate 2, defaults, largest of four directions | Sum rule |
 |---|---|---|---|
-| h2o | 1.2e-10 | | 5.6e-16 |
-| h2o_dimer | 1.1e-10 | 1.7e-10 | 1.3e-15 |
-| butane | 2.8e-11 | 1.9e-11 | 2.0e-15 |
+| h2o | 1.2e-10 | | 1.2e-15 |
+| h2o_dimer | 1.1e-10 | 1.7e-10 | 1.5e-15 |
+| butane | 3.0e-11 | 2.8e-11 | 2.2e-15 |
 
 Both gates are at their stencils' own error (1e-10,
 `reference/data/README.md`). The gradient's largest component is 6e-3 to

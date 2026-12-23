@@ -53,8 +53,10 @@ molecule, errors of the gradient's largest component:
 `fock` against `S C ε Cᵀ S`, of the largest element:
 
 - at the harness's 35 converged SCFs, at most 1.8e-12;
-- at `../mp2`'s own goldens, 3.4e-9 to 8.5e-8 (h2o_dimer 1.9e-8, octane
-  8.5e-8), past the bar of 1e-8 on those two. PySCF's `get_fock` at the
-  same densities differs from `S C ε Cᵀ S` by the same numbers: it is those
-  SCFs' own distance from self-consistency (1e-10 in the energy), not
-  `fock`'s. So the test runs on the harness's.
+- at `../mp2`'s six goldens, 3.3e-12 (butane) to 2.3e-11;
+- at `../mp2`'s computed SCFs (`TestMolecule::computed`), which the test
+  does not run, 1.1e-11 (h2o) to 1.9e-10 (octane).
+
+The difference is each SCF's own distance from self-consistency, not
+`fock`'s: it falls with the orbital gradient the SCF stopped at (1e-10,
+1e-9, and 1e-9 for the residual's largest element).

@@ -46,8 +46,8 @@ fn unit(mut v: Vec<f64>) -> Vec<f64> {
     v
 }
 
-/// A golden's frozen choices, and the orbitals and AO Fock matrix that stay
-/// where the reference has them.
+/// A molecule's frozen choices, and its golden's orbitals and AO Fock
+/// matrix, which stay where the reference has them.
 struct Case {
     molecule: TestMolecule,
     frozen: Frozen,

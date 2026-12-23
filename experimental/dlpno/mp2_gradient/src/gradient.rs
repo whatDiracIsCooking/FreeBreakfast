@@ -81,20 +81,20 @@ impl Gradient {
 /// The nuclear gradient of `molecule`'s DLPNO-MP2 correlation energy at
 /// `thresholds`, every choice they make frozen at this geometry: the
 /// derivative of `E_iterated + ΔE_PNO`, the orbitals relaxed. `ΔE_DIP` and
-/// the SCF energy are left out.
-///
-/// The error is linear in how far the golden's SCF is from
-/// self-consistency.
+/// the SCF energy are left out. The orbitals are the energy's own, the
+/// DF-RHF [`Frozen::capture`] converged.
 ///
 /// # Errors
 ///
 /// As [`Frozen::capture`] and [`frozen_gradient`].
 pub fn gradient(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Gradient> {
     let frozen = Frozen::capture(molecule, thresholds)?;
-    frozen_gradient(molecule, &frozen, PnoResponse::Relaxed)
+    frozen_gradient(molecule, &frozen, &frozen.reference, PnoResponse::Relaxed)
 }
 
-/// [`gradient`] at choices captured at `molecule`'s geometry. With
+/// [`gradient`] at choices captured at `molecule`'s geometry, from the
+/// orbitals of `reference`, any converged DF-RHF there: the error is linear
+/// in how far it is from self-consistency. With
 /// [`PnoResponse::Unrelaxed`] it is no energy's derivative.
 ///
 /// # Errors
@@ -103,15 +103,15 @@ pub fn gradient(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Grad
 pub fn frozen_gradient(
     molecule: &TestMolecule,
     frozen: &Frozen,
+    reference: &Golden,
     response: PnoResponse,
 ) -> Result<Gradient> {
     let mut clock = Clock::start();
-    let golden = molecule.golden()?;
     let integrals = Integrals::new(molecule.basis()?, molecule.aux_basis()?, frozen.origin);
-    let f_ao = ao_fock(&golden);
+    let f_ao = ao_fock(reference);
     let orbitals = OrbitalInputs {
-        c_core: &golden.c[..golden.nao * golden.n_frozen],
-        c_val: golden.valence(),
+        c_core: &reference.c[..reference.nao * reference.n_frozen],
+        c_val: reference.valence(),
         f_ao: &f_ao,
     };
     clock.lap("integrals");
@@ -134,12 +134,12 @@ pub fn frozen_gradient(
     let explicit = explicit_gradient(&integrals, frozen.origin, &adjoint);
     clock.lap("integral derivatives");
 
-    let scf = scf(molecule, &golden)?;
+    let scf = scf(molecule, reference)?;
     let c_bar = [adjoint.c_core, adjoint.c_val].concat();
     let relaxed = relax(
         &scf,
         &integrals.overlap,
-        golden.n_frozen,
+        reference.n_frozen,
         &c_bar,
         &adjoint.f_ao,
     )?;
@@ -201,32 +201,34 @@ pub struct Relaxed {
     pub iterations: usize,
 }
 
-/// The SCF of a golden as `host_scf`'s response takes it: its orbitals and
+/// An SCF, read or computed, as `host_scf`'s response takes it: its orbitals and
 /// energies, the density and the Fock matrix they give, and the fit over
 /// `molecule`'s sets.
 ///
 /// # Errors
 ///
 /// A set is not carried, or the fitting metric is not positive definite.
-pub fn scf(molecule: &TestMolecule, golden: &Golden) -> Result<Scf> {
-    let shape = (golden.nao, golden.n_occupied);
+pub fn scf(molecule: &TestMolecule, reference: &Golden) -> Result<Scf> {
+    let shape = (reference.nao, reference.n_occupied);
     let mut density = matmul(
-        golden.occupied(),
+        reference.occupied(),
         shape,
         false,
-        golden.occupied(),
+        reference.occupied(),
         shape,
         true,
     );
     density.iter_mut().for_each(|x| *x *= 2.0);
     Ok(Scf {
-        energy: golden.e_rhf,
-        c: golden.c.clone(),
-        orbital_energies: golden.mo_energy.clone(),
+        energy: reference.e_rhf,
+        c: reference.c.clone(),
+        orbital_energies: reference.mo_energy.clone(),
         density,
-        fock: ao_fock(golden),
-        occupied: golden.n_occupied,
+        fock: ao_fock(reference),
+        occupied: reference.n_occupied,
         iterations: 0,
+        // Hartree-Fock: the whole exchange, as `cphf` requires.
+        exchange: 1.0,
         fit: Fit::new(&molecule.basis()?, &molecule.aux_basis()?)?,
     })
 }

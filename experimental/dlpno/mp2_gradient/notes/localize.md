@@ -59,9 +59,9 @@ adjoint's largest element, step 1e-4, bar 1e-6:
 
 | Molecule | `−H`'s eigenvalues, bohr² | `C_val` | dipoles | `F_ao` |
 |---|---|---|---|---|
-| `h2o` | 1.41 to 10.1 | 7.5e-9 | 8.8e-9 | 4.5e-12 |
-| `h2o_dimer` | 1.34 to 169 | 6.4e-9 | 4.5e-9 | 6.4e-12 |
-| `butane` | 17.7 to 356 | 3.0e-10 | 2.8e-9 | 5.9e-12 |
+| `h2o` | 1.41 to 10.1 | 7.5e-9 | 8.8e-9 | 5.8e-12 |
+| `h2o_dimer` | 1.34 to 169 | 7.8e-9 | 3.2e-9 | 1.5e-11 |
+| `butane` | 17.7 to 356 | 4.0e-10 | 3.0e-9 | 1.9e-11 |
 
 `F_ao` enters `F_ij` linearly and moves no LMO, so its row is rounding; the
 dipoles' is the response alone. By the step, `C_val` then dipoles: h² down
@@ -77,4 +77,4 @@ to 1e-4, and below it the localization's tolerance over h.
 
 An energy of the span alone, `⟨G, C_loc C_locᵀ⟩ + tr F_ij`, has no
 response: its `C̄_val` is `2 (G + F_ao) C_val` to 1.9e-15 and its dipole
-adjoint 2.6e-16 of that (bar 1e-10).
+adjoint 1.7e-16 of that (bar 1e-10).

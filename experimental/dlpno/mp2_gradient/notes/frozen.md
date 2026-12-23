@@ -8,9 +8,9 @@ module decided and measured.
 
 | Item | What |
 |---|---|
-| `Frozen::capture(molecule, thresholds)` | the maps and pair list (`Domains`), per pair a `FrozenPair` (domain atoms, rank, PNO count, both partner lists), the dipole origin, the reference LMOs |
+| `Frozen::capture(molecule, thresholds)` | the maps and pair list (`Domains`), per pair a `FrozenPair` (domain atoms, rank, PNO count, both partner lists), the dipole origin, the reference LMOs, and the SCF the run made (`reference`) |
 | `Integrals::new(basis, aux, origin)` | S, the dipoles, the metric and the `Eri3` of one geometry; reused by every evaluation there, each field replaceable |
-| `OrbitalInputs { c_core, c_val, f_ao }`, `ao_fock(&golden)` | the other arguments, and `S C ε Cᵀ S` |
+| `OrbitalInputs { c_core, c_val, f_ao }`, `ao_fock(&scf)` | the other arguments, and `S C ε Cᵀ S` |
 | `orbital_stage(frozen, integrals, orbitals)` | `OrbitalStage { localized, inputs }` |
 | `PairInputs { slabs, paos, fock, metric }` | the pair stage's inputs: `paos.overlap` is `S̃`, `paos.fock` is `F̃`, `fock` is `F_ij`; owned and `Clone`, so one is perturbed alone |
 | `pair_stage(frozen, inputs, tolerance)` | `PairStage { pairs, equations, solution, delta_e_pno }`, and `energy()` |
@@ -33,10 +33,15 @@ density, so neither is stored.
 - **Capture calls the pipeline's stages** (`energy::orbitals` to
   `energy::equations`), so the choices are `dlpno_mp2`'s by construction;
   the partner lists are read off its equations. The frozen stages are
-  written here: the pipeline's take thresholds, a golden and canonical
+  written here: the pipeline's take thresholds, an SCF and canonical
   energies.
-- **The energy is `fb_integrals_host`'s S at x**, not the golden's: x is an
+- **The energy is `fb_integrals_host`'s S at x**, not the SCF's: x is an
   argument.
+- **The SCF is captured, not used**: the pipeline runs its own
+  (`TestMolecule::computed`), and the choices, the origin and the LMOs are
+  made at it. The stages take any orbitals, so a finite difference may
+  start from another SCF of the same molecule; at `reference`'s the
+  frozen energy is `dlpno_mp2`'s.
 - **The start** is `A (AᵀA)^{-1/2}`, `A = C_valᵀ S C_loc,ref`. A seeded
   orthogonal mix of the valence orbitals gives h2o_dimer's LMOs back to
   5.8e-15, order and sign included.
@@ -61,7 +66,7 @@ second. Pair-stage energies at the reference, against the converged one:
 
 So `dlpno_mp2`, which stops at 1e-9, is itself up to 1.7e-10 Eh from its
 converged energy, and the test compares the two at the same tolerance:
-2e-15 Eh at worst, bar 1e-10. A central difference at step h carries
+5e-15 Eh at worst, bar 1e-10. A central difference at step h carries
 about 5e-12 / h from 1e-11; 1e-13 costs three more updates (butane at the
 defaults 0.61 s to 0.66 s) and leaves the energy's rounding, so a small
 step should use it.

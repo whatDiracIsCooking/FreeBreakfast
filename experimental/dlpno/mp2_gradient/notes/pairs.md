@@ -71,11 +71,11 @@ brackets the error with the PNO response off:
 
 | | h2o, both | h2o_dimer, zero | h2o_dimer, defaults | butane, defaults |
 |---|---|---|---|---|
-| slabs | 3.1e-11 | 1.1e-11 | 3.9e-11 (2.8e-4) | 1.7e-9 (1.7e-3) |
-| `S̃` | 8.4e-11 | 1.2e-10 | 1.1e-10 (2.0e-4) | 2.9e-10 (8.6e-4) |
-| `F̃` | 5.4e-10 | 4.0e-10 | 1.0e-10 (1.9e-4) | 8.6e-10 (6.5e-3) |
-| `F_ij` | 3.3e-9 | 3.2e-10 | 1.4e-10 (7.5e-6) | 6.0e-10 (7.6e-6) |
-| metric | 9.2e-9 | 3.4e-11 | 5.1e-11 (2.7e-5) | 1.9e-9 (3.7e-3) |
+| slabs | 6.0e-11 | 6.0e-11 | 4.8e-11 (2.8e-4) | 3.7e-11 (2.4e-3) |
+| `S̃` | 5.5e-11 | 5.9e-11 | 8.5e-11 (2.0e-4) | 2.6e-9 (8.6e-4) |
+| `F̃` | 6.9e-10 | 7.6e-11 | 2.3e-11 (1.9e-4) | 1.1e-8 (6.5e-3) |
+| `F_ij` | 2.0e-9 | 3.9e-10 | 2.3e-10 (7.5e-6) | 4.8e-10 (8.5e-6) |
+| metric | 6.9e-9 | 4.6e-11 | 1.2e-11 (2.7e-5) | 2.1e-9 (3.7e-3) |
 | antisymmetric part of `dᵀ d̄` | 1.3e-10 | 1.8e-10 | 6.5e-11 | 4.9e-10 |
 | of a domain's rotation | 1.0e-11 | 4.8e-11 | 8.7e-12 | 7.0e-11 |
 | smallest `n_a − n_x` | none dropped | none dropped | 1.9e-9 | 2.5e-10 |
@@ -84,7 +84,8 @@ h2o's defaults drop nothing. With nothing dropped the response is zero and
 switching it off changes no digit.
 
 **The step.** Butane, relative error of the central difference and of the
-four-point one, the residual at 1e-11:
+four-point one, the residual at 1e-11 (another run, whose SCF was not the
+table's, so the four-point column is not its last one to the digit):
 
 | | central | four-point |
 |---|---|---|

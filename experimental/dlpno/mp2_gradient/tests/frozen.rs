@@ -1,11 +1,10 @@
 //! The frozen energy at the reference (#5751): on h2o, h2o_dimer and
-//! butane, at zero thresholds and at the defaults, with the golden's C and
-//! `F_ao = S C ε Cᵀ S`:
+//! butane, at zero thresholds and at the defaults, with C and
+//! `F_ao = S C ε Cᵀ S` of the pipeline's own SCF, `Frozen::reference`:
 //!
 //! - it equals `dlpno_mp2`'s `iterated + delta_e_pno` to [`ENERGY_BAR`],
-//!   the SCF golden's own, with every pair's PNO count the pipeline's, both
-//!   residuals iterated to the pipeline's 1e-9: `E_iterated` is linear in
-//!   the residual left, so butane's own energy at 1e-9 is 1.7e-10 from its
+//!   with every pair's PNO count the pipeline's, both residuals iterated
+//!   to the pipeline's 1e-9: `E_iterated` is linear in the residual left, so butane's own energy at 1e-9 is 1.7e-10 from its
 //!   converged one (`notes/frozen.md`, "The residual's tolerance");
 //! - the residual reaches [`TOLERANCE`], what the finite differences of the
 //!   gradient's tests run at;
@@ -27,7 +26,8 @@ use fb_dlpno_mp2_gradient::frozen::{
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
-/// Hartree: the SCF golden's convergence.
+/// Hartree. Both sides run the one SCF; the pair stage's iterations are
+/// the pipeline's own.
 const ENERGY_BAR: f64 = 1e-10;
 /// The residual's largest element, hartree.
 const TOLERANCE: f64 = 1e-11;
@@ -39,17 +39,17 @@ const LMO_BAR: f64 = 1e-10;
 
 fn equals_the_pipeline(name: &str, thresholds: &Thresholds) {
     let molecule = molecules::load(name).unwrap();
-    let golden = molecule.golden().unwrap();
     let frozen = Frozen::capture(&molecule, thresholds).unwrap();
+    let scf = &frozen.reference;
     let integrals = Integrals::new(
         molecule.basis().unwrap(),
         molecule.aux_basis().unwrap(),
         frozen.origin,
     );
-    let f_ao = ao_fock(&golden);
+    let f_ao = ao_fock(scf);
     let orbitals = OrbitalInputs {
-        c_core: &golden.c[..golden.nao * golden.n_frozen],
-        c_val: golden.valence(),
+        c_core: &scf.c[..scf.nao * scf.n_frozen],
+        c_val: scf.valence(),
         f_ao: &f_ao,
     };
     let stage = orbital_stage(&frozen, &integrals, &orbitals).unwrap();

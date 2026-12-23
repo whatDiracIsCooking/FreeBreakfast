@@ -6,9 +6,7 @@
 //!   frozen-core DF-MP2 correlation energy, what the DLPNO gradient is at
 //!   zero thresholds.
 //! - [`converged`]: the SCF at the reference geometry, converged as the
-//!   displaced ones are. `../mp2`'s golden of the same molecule ([`load`])
-//!   stops where its Fock matrix is up to 4e-7 off self-consistency, which
-//!   a correlation gradient sees.
+//!   displaced ones are and by the same generator: the stencils' centre.
 //! - [`displaced`]: along seeded unit directions, the converged SCF at the
 //!   stencil's four points, what a central difference of the frozen DLPNO
 //!   energy is evaluated on. A point is a [`TestMolecule`], as the

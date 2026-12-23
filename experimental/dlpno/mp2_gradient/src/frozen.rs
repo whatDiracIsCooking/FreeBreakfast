@@ -57,10 +57,14 @@ pub struct FrozenPair {
     pub ik: Vec<(usize, usize)>,
 }
 
-/// Everything discrete of one `dlpno_mp2` run, and the two references the
-/// frozen energy keeps: the dipole origin and the LMOs.
+/// Everything discrete of one `dlpno_mp2` run, the SCF it was made at, and
+/// the two references the frozen energy keeps: the dipole origin and the
+/// LMOs.
 #[derive(Clone, Debug)]
 pub struct Frozen {
+    /// The run's own DF-RHF, `TestMolecule::computed`'s. The stages do not
+    /// read it: it is the orbitals to evaluate them at for the run's energy.
+    pub reference: Golden,
     /// Every sparse map and the pair list.
     pub domains: Domains,
     /// Each pair's choices, in the order of `domains.pairs`.
@@ -75,7 +79,7 @@ pub struct Frozen {
 
 impl Frozen {
     /// The choices `dlpno_mp2(molecule, thresholds)` makes, from its own
-    /// stages up to the residual's equations.
+    /// stages from its SCF up to the residual's equations.
     ///
     /// # Errors
     ///
@@ -111,6 +115,7 @@ impl Frozen {
             })
             .collect();
         Ok(Frozen {
+            reference: orbitals.reference,
             domains,
             pairs,
             ao_atoms: orbitals.ao_atoms,
@@ -192,14 +197,14 @@ pub struct OrbitalInputs<'a> {
     pub f_ao: &'a [f64],
 }
 
-/// The AO Fock matrix `F_ao = S C ε Cᵀ S` of a golden's canonical orbitals,
+/// The AO Fock matrix `F_ao = S C ε Cᵀ S` of an SCF's canonical orbitals,
 /// `nao × nao`, symmetric to the bit.
 #[must_use]
-pub fn ao_fock(golden: &Golden) -> Vec<f64> {
-    let (nao, nmo) = (golden.nao, golden.nmo);
-    let sc = matmul(&golden.s, (nao, nao), false, &golden.c, (nao, nmo), false);
+pub fn ao_fock(scf: &Golden) -> Vec<f64> {
+    let (nao, nmo) = (scf.nao, scf.nmo);
+    let sc = matmul(&scf.s, (nao, nao), false, &scf.c, (nao, nmo), false);
     let mut sc_eps = sc.clone();
-    for (column, e) in sc_eps.chunks_exact_mut(nao).zip(&golden.mo_energy) {
+    for (column, e) in sc_eps.chunks_exact_mut(nao).zip(&scf.mo_energy) {
         column.iter_mut().for_each(|x| *x *= e);
     }
     let f = matmul(&sc_eps, (nao, nmo), false, &sc, (nao, nmo), true);

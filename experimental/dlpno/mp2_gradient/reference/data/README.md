@@ -33,9 +33,8 @@ directions.
 
 A point is `<name>_ref`, the molecule's own geometry, or
 `<name>_d<direction>_<m|p><steps>`: `butane_d2_m1` is butane at −h along
-direction 2. `../../../mp2`'s golden of the same molecule stops at 1e-10 in
-the energy, where `F[D]` and `S C ε Cᵀ S` still differ by up to 4e-7 and
-E_corr by 1e-8; `<name>_ref` is converged as the displaced points are.
+direction 2. `<name>_ref` is converged as the displaced points are; the
+gradient's error is first order in an SCF's residual.
 
 **The orbitals' signs are not fixed**, unlike `../../../mp2`'s: C's columns
 are PySCF's, ascending in energy, and neither side matches them to the

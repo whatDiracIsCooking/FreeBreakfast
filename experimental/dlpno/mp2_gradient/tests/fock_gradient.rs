@@ -3,10 +3,9 @@
 //! `⟨M, fock⟩` over displaced geometries at seeded random M and D.
 //!
 //! The bars. The Fock matrix at a golden's density against `S C ε Cᵀ S`,
-//! 1e-8 of its largest element: the golden's SCF convergence. The goldens
-//! are the harness's; `../mp2`'s own stop short of the bar on two molecules
-//! (`notes/fock_gradient.md`). The derivative against the difference along seeded unit directions at 1e-3
-//! bohr, 1e-7 of the gradient's largest component, by the harness's
+//! 1e-8 of its largest element: the goldens' SCF convergence, the
+//! harness's and `../mp2`'s (`notes/fock_gradient.md`). The derivative
+//! against the difference along seeded unit directions at 1e-3 bohr, 1e-7 of the gradient's largest component, by the harness's
 //! four-point stencil: the two-point one's h² truncation is past the bar on
 //! cc-pVDZ's core exponents, as in `host_scf`'s own test of
 //! `contract_gamma` (`notes/fock_gradient.md` has both). The translation
@@ -14,7 +13,7 @@
 
 use fb_basis::molecule::Molecule;
 use fb_dlpno_mp2::linalg::matmul;
-use fb_dlpno_mp2::molecules::{Golden, TestMolecule, load};
+use fb_dlpno_mp2::molecules::{Golden, TestMolecule, all, load};
 use fb_dlpno_mp2_gradient::fock_gradient::{fock, fock_gradient};
 use fb_dlpno_mp2_gradient::harness::{OFFSETS, central_difference, converged, displaced};
 use rand::{RngExt, SeedableRng};
@@ -101,7 +100,8 @@ fn fock_is_every_goldens_fock_matrix() {
             tests.extend(direction.points);
         }
     }
-    assert_eq!(tests.len(), 3 + 32);
+    tests.extend(all().unwrap());
+    assert_eq!(tests.len(), 3 + 32 + 6);
     for test in &tests {
         let (error, scale) = fock_error(test, &test.golden().unwrap());
         println!(

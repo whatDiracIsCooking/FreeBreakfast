@@ -64,7 +64,7 @@ to the product itself, which a random direction makes accidentally small:
 | `⟨a, H b⟩ = ⟨b, H a⟩` | 1e-12 | 3.9e-16 |
 | `⟨a, H a⟩`, second difference, step 1e-3 | 1e-6 | 6.7e-7 |
 | `4 ⟨Q, a⟩`, central difference, step 1e-4 | 1e-6 | 1.3e-8 |
-| `\|H z − b\| / \|b\|`, `h2o`, `h2o_dimer`, `butane` | 1e-10 | 2.7e-16, 5.5e-11, 8.7e-11 |
+| `\|H z − b\| / \|b\|`, `h2o`, `h2o_dimer`, `butane` | 1e-10 | 3.2e-16, 7.0e-11, 8.2e-11 |
 
 The solve is run at a tolerance of 1e-10, its bar.
 
