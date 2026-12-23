@@ -83,7 +83,8 @@ fn index_names_every_golden() {
             "atomic_points",
             "becke",
             "molecular",
-            "errors"
+            "errors",
+            "ssf"
         ]
     );
     for name in names {
@@ -207,5 +208,71 @@ fn errors() {
         geometry(molecule);
         let rows = molecule["levels"].as_array().expect("levels");
         assert_eq!(rows.len(), levels.len());
+    }
+}
+
+#[test]
+fn ssf() {
+    let h = header("ssf.json");
+    assert_eq!(h["becke_scheme"], "gen_grid.stratmann");
+    // The `becke` cases, their points reused: each weights array is the
+    // points' rows by the case's atoms, and the case is `becke.json`'s.
+    let becke = header("becke.json");
+    let ssf_becke = cases(&h["becke"]);
+    assert_eq!(ssf_becke.len(), cases(&becke).len());
+    for (case, original) in ssf_becke.iter().zip(cases(&becke)) {
+        for key in [
+            "name",
+            "z",
+            "coords_bohr",
+            "seed",
+            "points_file",
+            "points_shape",
+        ] {
+            assert_eq!(case[key], original[key], "{key}");
+        }
+        let natm = geometry(case);
+        let n = npy(&case["points_file"]).shape[0];
+        let weights = npy(&case["weights_file"]);
+        assert_eq!(weights.shape, [n, natm]);
+        assert_eq!(shape_of(&case["weights_shape"]), [n, natm]);
+    }
+    // The molecular grids of `molecular.json`'s molecules at `errors.json`'s
+    // levels, weights alone: one per point, the atoms' blocks tiling them.
+    let molecular = &h["molecular"];
+    let levels = shape_of(&molecular["levels"]);
+    assert_eq!(levels, shape_of(&header("errors.json")["levels"]));
+    let originals = header("molecular.json");
+    let names: Vec<&Value> = cases(&originals).iter().map(|c| &c["name"]).collect();
+    let grids = cases(molecular);
+    assert_eq!(grids.len(), names.len() * levels.len());
+    for (i, case) in grids.iter().enumerate() {
+        assert_eq!(&case["name"], names[i / levels.len()]);
+        assert_eq!(usize_of(&case["level"]), levels[i % levels.len()]);
+        let natm = geometry(case);
+        let weights = npy(&case["file"]);
+        assert_eq!(weights.shape, shape_of(&case["shape"]));
+        let counts = shape_of(&case["atom_counts"]);
+        let offsets = shape_of(&case["atom_offsets"]);
+        assert_eq!(counts.len(), natm);
+        assert_eq!(offsets.len(), natm);
+        let mut next = 0;
+        for (count, offset) in counts.iter().zip(&offsets) {
+            assert_eq!(*offset, next);
+            next += count;
+        }
+        assert_eq!(weights.shape, [next]);
+        // At the `molecular` golden's level its points are these.
+        let original = cases(&originals)
+            .iter()
+            .find(|c| c["name"] == case["name"])
+            .expect("molecular.json has it");
+        if case["level"] == original["level"] {
+            assert_eq!(case["atom_counts"], original["atom_counts"]);
+            assert_eq!(shape_of(&original["shape"]), [next, 4]);
+        }
+        let integral = case["integral"].as_f64().expect("an integral");
+        let error = case["error"].as_f64().expect("an error");
+        assert_eq!(integral - usize_of(&case["electrons"]) as f64, error);
     }
 }
