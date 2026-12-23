@@ -26,6 +26,13 @@
 //! sums in other gemm shapes. Every scratch and result starts as NaN
 //! bytes.
 //!
+//! **g2's tangent in t2, 1e-11 relative**: at fixed integrals and λ, g2
+//! is affine in t2 (Φ and u linear in it, Λ2's ladder free of it), so
+//! `[g2(t2 + t2ˣ) − g2(t2 − t2ˣ)] / 2` is
+//! [`lambda::run_t2_share`]'s tangent exactly, at a seeded `t2ˣ` with the
+//! pair symmetry, Φˣ and uˣ formed on the host; the same sums as g2's,
+//! so its bar. **Its placements, 1e-12**, g2's.
+//!
 //! **g1's central difference, 1e-11 relative**: at seeded t1, symmetric
 //! B, h and the ladder's rows, and their seeded partners, g1's tangent at
 //! `𝒯(Bˣ)`, `𝒯(hˣ)` and the ladder's first-order rows against `[g1(+) −
@@ -458,6 +465,139 @@ fn two_gpus_and_the_narrowest_blocks_match_the_plain_run() {
             "the grant's cut"
         );
         let got = tangent(&budget, &guards, (phase, ladder, n), on);
+        let miss = relative(&got, &reference);
+        println!("width {w}, {nv} virtual rows, {n} GPU(s): off the widest by {miss:.1e}");
+        assert!(
+            miss <= PLACED,
+            "width {w}, {nv} virtual rows, {n} GPU(s): {miss:e}"
+        );
+    }
+}
+
+// ---- g2's tangent in t2 ----------------------------------------------------
+
+/// g2's tangent in t2 at the amplitudes and `x` along `t2_x`: `phase`
+/// dealt over the first `n` of `gpus`, each share run in turn, gathered
+/// and summed on the host over a ladder of zeros, Λ2's ladder holding no
+/// t2.
+fn t2_tangent(
+    budget: &Budget<'_>,
+    gpus: &[&GpuResources],
+    (phase, n): (LambdaPhase, usize),
+    (amps, x, t2_x): (&Amplitudes, &Integrals, &[f64]),
+) -> Vec<f64> {
+    let (q, o, v) = DIMS;
+    let ring = ForkStream::new(0);
+    // uˣ and Φˣ: u's and Φ's at t2ˣ, both linear in t2, F̃ held.
+    let zero_fock = vec![0.0; x.fock.len()];
+    let (u_x, g, [_, phi_oo, phi_vv]) = turn_blocks((0, o, v, q), t2_x, &x.blocks[1], &zero_fock);
+    let mut shares = Vec::new();
+    for (k, gpu) in gpus.iter().enumerate().take(n) {
+        let stream = gpu.stream();
+        let up = |y: &[f64]| upload(budget, k, stream, y);
+        let (t2x, ux, l1, l2, gd) = (up(t2_x), up(&u_x), up(&amps.l1), up(&amps.l2), up(&g));
+        let (oo, vv) = (up(&phi_oo), up(&phi_vv));
+        let mut scratch = budget.device::<f64>(k, phase.device_len());
+        let mut out = budget.device::<f64>(k, phase.out_len());
+        stream.fill(&mut scratch, 0xFF).unwrap();
+        stream.fill(&mut out, 0xFF).unwrap();
+        let staging = budget.pinned::<f64>(k, phase.staging_len());
+        drop(
+            lambda::run_t2_share(
+                &phase,
+                (k, n),
+                gpu,
+                &ring,
+                staging,
+                (&t2x, &ux),
+                (&l1, &l2),
+                &gd,
+                (&oo, &vv),
+                &mut scratch,
+                &mut out,
+            )
+            .unwrap(),
+        );
+        shares.push(download(budget, k, stream, &out));
+    }
+    let mut rows = vec![0.0; phase.out_len()];
+    phase.gather(&shares, &mut rows);
+    summed(&vec![0.0; o * o * v * v], &rows)
+}
+
+/// The seeded case's `t2ˣ`, with the pair symmetry.
+fn t2_x() -> Vec<f64> {
+    symmetric(43)
+}
+
+/// g2's tangent in t2 against `[g2(t2 + t2ˣ) − g2(t2 − t2ˣ)] / 2` at the
+/// module head's 1e-11.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn g2s_t2_tangent_is_its_central_difference_in_t2() {
+    let (q, o, v) = DIMS;
+    let (amps, x, _) = case();
+    let dt = t2_x();
+    let (ledger, gpus) = cards(1);
+    let budget = ledger.budget("test");
+    let held = gpus[0].lock().unwrap();
+    let plain = LambdaPhase::new(q, o, v, usize::MAX).unwrap();
+    // g2 is affine in t2 at fixed integrals and λ: half the difference
+    // of the two ends is its tangent, exactly.
+    let mut want = vec![0.0; o * o * v * v];
+    for (s, weight) in [(1.0, 0.5), (-1.0, -0.5)] {
+        let moved = Amplitudes {
+            t2: amps.t2.iter().zip(&dt).map(|(t, d)| t + s * d).collect(),
+            l1: amps.l1.clone(),
+            l2: amps.l2.clone(),
+        };
+        let at_s = g2_at(&budget, &held, plain, &moved, &x);
+        for (w, y) in want.iter_mut().zip(&at_s) {
+            *w += weight * y;
+        }
+    }
+    let got = t2_tangent(&budget, &[&*held], (plain, 1), (&amps, &x, &dt));
+    let miss = relative(&got, &want);
+    let largest = want.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    println!("g2's tangent in t2 against its central difference: {miss:.1e} relative");
+    assert!(largest > 1.0, "the tangent is not trivial: {largest}");
+    assert!(miss <= BAR, "{miss:e}");
+}
+
+/// g2's tangent in t2 over two logical GPUs, at the narrowest occupied
+/// block with the virtual rows one at a time, alone and over two, and at
+/// a block of one with B̃_vv resident, against the widest one-GPU run at
+/// the module head's 1e-12.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn g2s_t2_tangent_on_two_gpus_and_the_narrowest_blocks_matches_the_plain_run() {
+    let (q, o, v) = DIMS;
+    let (amps, x, _) = case();
+    let dt = t2_x();
+    let (ledger, gpus) = cards(2);
+    let budget = ledger.budget("test");
+    let held: Vec<_> = gpus.iter().map(|gpu| gpu.lock().unwrap()).collect();
+    let guards: Vec<&GpuResources> = held.iter().map(|h| &**h).collect();
+    let on = (&amps, &x, &dt[..]);
+    let widest = LambdaPhase::new(q, o, v, usize::MAX).unwrap();
+    let reference = t2_tangent(&budget, &guards, (widest, 1), on);
+    let resident = 8 * LambdaPhase::resident_len(o, v);
+    let cut =
+        |w, nv| LambdaPhase::new(q, o, v, resident + LambdaPhase::bytes(q, o, v, w, nv)).unwrap();
+    for (phase, n, (w, nv)) in [
+        (widest, 2, (o, v)),
+        (cut(1, 1), 1, (1, 1)),
+        (cut(1, 1), 2, (1, 1)),
+        // The plain phase's scratch at blocks of two holds B̃_vv whole
+        // at a block of one.
+        (cut(2, 2), 1, (1, v)),
+    ] {
+        assert_eq!(
+            (phase.width(), phase.vir_width()),
+            (w, nv),
+            "the grant's cut"
+        );
+        let got = t2_tangent(&budget, &guards, (phase, n), on);
         let miss = relative(&got, &reference);
         println!("width {w}, {nv} virtual rows, {n} GPU(s): off the widest by {miss:.1e}");
         assert!(

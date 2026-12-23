@@ -17,6 +17,6 @@ it is its own. The reference is each item's doc comment.
 | `fb_cc::ccsd::relaxation` | The DF-CCSD gradient's orbital relaxation, where it differs from the DF-MP2 gradient's |
 | `fb_cc::ccsd::hessian::density` | The first-order densities, the density phase's tangent in t by aux batch, apart from the blocks' family at a first-order B |
 | `fb_cc::ccsd::hessian::dress` | The DF-CCSD Hessian's first-order dress along B^x and t1^x, and F̃^(x) |
-| `fb_cc::ccsd::hessian::lambda` | The Λ residual's tangent in its integrals: g2's over the Λ phase, g1's over the density phase |
+| `fb_cc::ccsd::hessian::lambda` | The Λ residual's tangent in its integrals: g2's over the Λ phase, g1's over the density phase; g2's in t2 |
 | `fb_cc::ccsd::hessian::omega` | ξ, the amplitudes' residual's tangent in its integrals, the DF-CCSD Hessian's first-order right-hand side, a share over the EOM right phase |
 | `fb_cc::ccsd::hessian::amplitudes` | The first-order amplitudes' solve, `A t^x = −ξ^x` a column at a time over EOM's right sigma |
