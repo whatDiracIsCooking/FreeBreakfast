@@ -2584,7 +2584,10 @@ pub(super) fn span_turn<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "the span, its matrices, the tiles and the result"
 )]
 #[track_caller]
-fn span_bar_dot<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T: DeviceSliceMut<f64>>(
+pub(super) fn span_bar_dot<
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    T: DeviceSliceMut<f64>,
+>(
     gpu: &GpuResources,
     class: Class,
     host: &mut Option<H>,
