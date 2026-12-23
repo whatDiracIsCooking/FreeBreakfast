@@ -44,7 +44,7 @@
 //! [`files::PARTS`]' order, `13 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
-//! with `contraction`, `e_casscf`, `e_corr`, `max_zc`,
+//! with `contraction`, `e_casscf`, `e_corr`, `max_zc`, `max_lambda`,
 //! `min_inactive_gap`, the Z-vector's `residual`, SC's `defect`, `pairs`,
 //! `mix_step` and `rounding` or PC's `pc_floor`, `kept`, `lift_step`, a QD state's
 //! `ket_kept` and `ket_lift_step`, `degenerate_pairs`, `degenerate_clusters` and `rotation_shift`, Q's rows `coordinates` under

@@ -100,6 +100,7 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Hessian
         contraction,
         energies: (f64::NAN, f64::NAN),
         multipliers: (f64::NAN, f64::NAN, f64::NAN),
+        max_lambda: f64::NAN,
         report: Report::default(),
         pc_floor,
         qd: None,
@@ -252,6 +253,7 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
     record.energies = (casscf.energy(), lagrangian.correlation_energy(0));
     let (max_zc, gap) = lagrangian.inactive(0);
     record.multipliers = (max_zc, gap, lagrangian.residual(0).0);
+    record.max_lambda = max_column(cp.lambda(), shared.dims.n_atom);
     record.report = nevpt2.report();
     record.qd = match (term_ii.as_deref(), lagrangian.state(0)) {
         (Some(t), Some((state, eigenvalues, [max_zeta, _, _]))) => {
@@ -276,6 +278,20 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
         _ => None,
     };
     Ok(())
+}
+
+/// The largest of the first `3 n_atom` CP columns' norms, each column
+/// its λ_o, λ_c and Θ rows; the stacks' columns past them are the
+/// field's (`stack_columns`).
+fn max_column((o, c, t): (&[f64], &[f64], &[f64]), n_atom: usize) -> f64 {
+    let n = fb_mcscf::df_hessian::stack_columns(n_atom);
+    let column = |v: &'_ [f64], j: usize| {
+        let len = v.len() / n;
+        v[j * len..(j + 1) * len].iter().map(|e| e * e).sum::<f64>()
+    };
+    (0..3 * n_atom)
+        .map(|j| (column(o, j) + column(c, j) + column(t, j)).sqrt())
+        .fold(0.0, f64::max)
 }
 
 /// The harmonic analysis on gpu0, a run's and a load's alike.
