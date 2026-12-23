@@ -3,7 +3,7 @@
 //! with spawning, the final lower-state population averaged and set beside
 //! the grid's. `cargo run --release --locked --bin cut`.
 
-use fb_dynamics_toy::basis::Coupling;
+use fb_dynamics_toy::basis::{Coupling, Elements};
 use fb_dynamics_toy::electronic::{Eigenvectors, Signs, Surrogate};
 use fb_dynamics_toy::gaussian::Gaussian;
 use fb_dynamics_toy::grid::{Axis, Packet, Wavepacket};
@@ -36,6 +36,10 @@ const THRESHOLD: f64 = 1e-3;
 const BAR: f64 = 0.05;
 
 const LOWER: usize = 0;
+/// The gated rows' pair elements: Gauss–Hermite at 7 nodes a coordinate
+/// (#5009). The rule is exact through t¹³; on the cut its elements converge
+/// to 1e-3 of the dense quadrature's at the narrow spike (`basis`'s tests).
+const QUADRATURE: Elements = Elements::Quadrature(7);
 
 fn packet() -> Packet {
     Packet {
@@ -96,13 +100,14 @@ fn summarize(e: &Ensemble<Eigenvectors>) -> Row {
     }
 }
 
-fn settings(mode: Coupling, spawning: Spawning, dt: f64) -> Settings {
+fn settings(mode: Coupling, spawning: Spawning, dt: f64, elements: Elements) -> Settings {
     Settings {
         mode,
         spawning,
         dt,
         time: TIME,
         property: Property::standard(0.0),
+        elements,
     }
 }
 
@@ -148,7 +153,7 @@ fn main() {
         println!("{HEADER}  verdict");
         for mode in modes {
             for (direction, dname) in directions {
-                let s = settings(mode, Spawning::new(direction), DT);
+                let s = settings(mode, Spawning::new(direction), DT, QUADRATURE);
                 let r = summarize(
                     &ensemble(cut, &packet(), SAMPLES, SEED, &s, &pool).expect("the run"),
                 );
@@ -164,6 +169,19 @@ fn main() {
                 };
                 println!("{}  {verdict}", line(mode, dname, &r, reference));
             }
+            // The zeroth-order baseline (#4991), the same run at the centroid.
+            let s = settings(
+                mode,
+                Spawning::new(Direction::Coupling),
+                DT,
+                Elements::Centroid,
+            );
+            let r =
+                summarize(&ensemble(cut, &packet(), SAMPLES, SEED, &s, &pool).expect("the run"));
+            println!(
+                "{}  (zeroth order, the baseline)",
+                line(mode, "d, c0", &r, reference)
+            );
         }
     }
 
@@ -205,14 +223,40 @@ fn main() {
                 ),
             ];
             for (label, spawning) in variants {
-                let s = settings(mode, spawning, DT);
+                let s = settings(mode, spawning, DT, Elements::Centroid);
                 let r = summarize(
                     &ensemble(cut, &packet(), SAMPLES, SEED, &s, &pool).expect("the run"),
                 );
                 println!("{}", line(mode, label, &r, reference));
             }
             // The initial wavefunction itself: one TBF at the packet's centre.
-            let s = settings(mode, base, DT);
+            let s = settings(mode, base, DT, Elements::Centroid);
+            let r = summarize(&centre(cut, &s, &pool));
+            println!("{}", line(mode, "centre", &r, reference));
+        }
+    }
+
+    println!(
+        "\nnot gated: the quadrature's least node count a coordinate (gated: {}), direction d",
+        nodes(QUADRATURE)
+    );
+    for ((cut, name), &reference) in cuts.iter().zip(&references) {
+        println!("\n{name} cut, grid {reference:.4}");
+        println!("{HEADER}");
+        for mode in modes {
+            for n in [15, 31] {
+                let s = settings(
+                    mode,
+                    Spawning::new(Direction::Coupling),
+                    DT,
+                    Elements::Quadrature(n),
+                );
+                let r = summarize(
+                    &ensemble(cut, &packet(), SAMPLES, SEED, &s, &pool).expect("the run"),
+                );
+                println!("{}", line(mode, &format!("n={n}"), &r, reference));
+            }
+            let s = settings(mode, Spawning::new(Direction::Coupling), DT, QUADRATURE);
             let r = summarize(&centre(cut, &s, &pool));
             println!("{}", line(mode, "centre", &r, reference));
         }
@@ -221,7 +265,12 @@ fn main() {
     println!("\nnot gated: the narrow cut at dt = {COARSE_DT}, stepping over its spike");
     println!("{HEADER}");
     for mode in modes {
-        let s = settings(mode, Spawning::new(Direction::Coupling), COARSE_DT);
+        let s = settings(
+            mode,
+            Spawning::new(Direction::Coupling),
+            COARSE_DT,
+            Elements::Centroid,
+        );
         match ensemble(&Cut::NARROW, &packet(), SAMPLES, SEED, &s, &pool) {
             Ok(e) => println!("{}", line(mode, "dt=50", &summarize(&e), references[1])),
             Err(err) => println!("{mode:?}: refused: {err}"),
@@ -232,6 +281,14 @@ fn main() {
          child energy within 1e-10, back-propagation within its Verlet bar: {}",
         if all { "PASS" } else { "FAIL" }
     );
+}
+
+/// The least node count of a quadrature.
+fn nodes(elements: Elements) -> usize {
+    match elements {
+        Elements::Quadrature(n) => n,
+        Elements::Centroid => 1,
+    }
 }
 
 /// One TBF with the packet's own centre, momentum and width: the initial

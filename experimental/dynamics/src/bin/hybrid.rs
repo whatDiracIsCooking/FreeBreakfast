@@ -8,7 +8,7 @@
 //! `Coupling::Hybrid` and `Settings::property`, the same call the `cone`
 //! binary makes for the other modes.
 
-use fb_dynamics_toy::basis::Coupling;
+use fb_dynamics_toy::basis::{Coupling, Elements};
 use fb_dynamics_toy::electronic::Eigenvectors;
 use fb_dynamics_toy::grid::{Axis, Packet, Wavepacket};
 use fb_dynamics_toy::model::Cut;
@@ -130,6 +130,7 @@ fn main() {
                         dt: DT,
                         time: TIME,
                         property: Property::standard(eps),
+                        elements: Elements::Centroid,
                     };
                     let e = ensemble(&cut, &packet(), SAMPLES, SEED, &s, &pool).expect("the run");
                     let r = summarize(&e);

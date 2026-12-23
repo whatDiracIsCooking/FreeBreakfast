@@ -11,6 +11,7 @@ pub mod gaussian;
 pub mod grid;
 pub mod model;
 pub mod property;
+pub mod quadrature;
 pub mod run;
 pub mod spawn;
 pub mod trajectory;

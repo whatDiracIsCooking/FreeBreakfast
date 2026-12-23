@@ -7,7 +7,7 @@
 //! centroid (`note.md` §5, what the package does) or by quadrature over x.
 //! `cargo run --release --locked --bin saddle`.
 
-use fb_dynamics_toy::basis::{Basis, Coupling};
+use fb_dynamics_toy::basis::{Basis, Coupling, Elements};
 use fb_dynamics_toy::electronic::{Electronic, Signs, Surrogate, Want};
 use fb_dynamics_toy::gaussian::{Gaussian, Pair};
 use fb_dynamics_toy::model::{Cut, Diabatic};
@@ -126,6 +126,7 @@ fn main() {
             dt: DT,
             time: STEPS as f64 * DT,
             property: Property::standard(0.0),
+            elements: Elements::Centroid,
         };
         let basis = Basis::new(
             vec![parent.clone()],
