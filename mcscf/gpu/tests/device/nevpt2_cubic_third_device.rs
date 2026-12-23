@@ -128,7 +128,7 @@ fn bars() -> Vec<(String, f64)> {
 
 /// Under SC, x^d's largest κ across the irreps along each of `dirs`, of
 /// its largest: zero where the directions keep the symmetry.
-fn across_irreps(p: &Point, dirs: &[Vec<f64>; 3]) -> f64 {
+pub(crate) fn across_irreps(p: &Point, dirs: &[Vec<f64>; 3]) -> f64 {
     let cross = b::cross_irrep(p);
     let (m, dim) = (p.water.n_mo, p.root.len());
     let w = &p.water;

@@ -118,7 +118,7 @@ fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
 }
 
 /// λ^d and its bar along the Cartesian direction `d`, owned.
-struct Along {
+pub(crate) struct Along {
     z_o: Vec<f64>,
     z_c: Vec<f64>,
     zc: Vec<f64>,
@@ -126,7 +126,7 @@ struct Along {
 }
 
 impl Along {
-    fn value(&self) -> Multipliers<'_> {
+    pub(crate) fn value(&self) -> Multipliers<'_> {
         Multipliers {
             z_o: &self.z_o,
             z_c: &self.z_c,
@@ -134,7 +134,7 @@ impl Along {
         }
     }
 
-    fn bar(&self) -> Multipliers<'_> {
+    pub(crate) fn bar(&self) -> Multipliers<'_> {
         Multipliers {
             z_o: &self.bar[0],
             z_c: &self.bar[1],
@@ -145,12 +145,12 @@ impl Along {
 
 /// λ^C's committed columns of `tag`: (Z, z)^C and z^c,C, each `[2][3
 /// n_atom][rows]`, value then bar.
-struct Columns {
+pub(crate) struct Columns {
     zx: Vec<f64>,
     zcx: Vec<f64>,
 }
 
-fn columns(tag: &str) -> Columns {
+pub(crate) fn columns(tag: &str) -> Columns {
     Columns {
         zx: read(&format!("responses_zx_{tag}.npy")).1,
         zcx: read(&format!("zcx_{tag}.npy")).1,
@@ -159,7 +159,7 @@ fn columns(tag: &str) -> Columns {
 
 impl Columns {
     /// λ^d = Σ_C d_C λ^C, its bar Σ_C |d_C| bar^C.
-    fn along(&self, p: &Point, d: &[f64]) -> Along {
+    pub(crate) fn along(&self, p: &Point, d: &[f64]) -> Along {
         let (count, dim) = responses::cas_rows(p);
         let (n3, m2) = (p.coordinates(), p.h_mo.len());
         let combine = |from: &[f64], rows: usize, half: usize, abs: bool| {
