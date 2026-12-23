@@ -2491,16 +2491,16 @@ impl FrameTurn {
 /// (the module's "The kept span's rotation"), `nd` of S's modes dropped
 /// and `m` kept, every matrix column-major; its d² matrices are on the
 /// device.
-struct Span {
-    nd: usize,
+pub(super) struct Span {
+    pub(super) nd: usize,
     /// `Γ_nl = σ_l − σ_n`, `nd × m`, 0 where the pair is within σ's
     /// round-off (it rotates nothing).
-    gap: Vec<f64>,
+    pub(super) gap: Vec<f64>,
 }
 
 impl Span {
     /// `x ⊘ Γ`, `nd × m`, 0 where the pair rotates nothing.
-    fn by_gaps(&self, x: &mut [f64]) {
+    pub(super) fn by_gaps(&self, x: &mut [f64]) {
         for (v, g) in x.iter_mut().zip(&self.gap) {
             *v = if *g > 0.0 { *v / g } else { 0.0 };
         }
@@ -2517,7 +2517,7 @@ impl Span {
     reason = "the gaps, Θ and Θ′ on the host, nd × m each"
 )]
 #[track_caller]
-fn span_turn<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn span_turn<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     host: &mut Option<H>,
@@ -3013,7 +3013,7 @@ pub(super) fn add(
 /// `from` up into the head of `dst` through the host end, its length at a
 /// time.
 #[track_caller]
-fn put<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn put<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     host: &mut Option<H>,
     dst: &mut impl DeviceSliceMut<f64>,

@@ -77,6 +77,26 @@
 //! and is refused before the walk, as the Hessian's product refuses it
 //! (`docs/nevpt2_hessian.md`, "PC").
 //!
+//! Its turn at second order, `span_turn_second`'s, is in the block frame.
+//! Along S(s) = S + s Ṡ + ½ s² S̈, in S's eigenbasis `E = Vᵀ Ṡ V` and `F =
+//! Vᵀ S̈ V`, the kept span of S(s) is that of `V_k + V_n Z(s)`, Z the
+//! Riccati equation's root, `Ż = Θ` and
+//!
+//! ```text
+//! Z̈ = (F_nk + 2 (E_nn Θ − Θ E_kk)) ⊘ Γ
+//! ```
+//!
+//! so `U(s) = U + V_n X(s)`, `X = Z V_kᵀ U`, keeps U's gauge. The frame
+//! `V(s) = V Q(s)` orthonormal and block-diagonalizing S(s) to second
+//! order, with no turn within a block, has `Q̇ = [[0, Θ], [−Θᵀ, 0]]` and
+//! `Q̈ = [[−Θ Θᵀ, Z̈], [−Z̈ᵀ, −Θᵀ Θ]]`, and its blocks' own second
+//! derivatives have the diagonal `σ̈_l = F_ll + 2 Σ_n E_nl Θ_nl` (kept)
+//! and `σ̈_n = F_nn − 2 Σ_l E_nl Θ_nl` (dropped). Every divisor is a gap
+//! Γ across the cut, a pair within σ's round-off rotating nothing, as at
+//! first order. An isolated eigenvalue's own second derivative adds its
+//! side's `2 Σ_j E_ij² / (σ_i − σ_j)`, which divides within a side and is
+//! not taken: a degenerate cluster's trace has none of its own pairs.
+//!
 //! # On the device, and what it holds
 //!
 //! The product's d² algebra is [`super::pc_hvp`]'s twenty-one slots: the
@@ -96,7 +116,7 @@
 use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
@@ -107,7 +127,7 @@ use super::integrals::{Counts, MoBlocks};
 use super::pc::{dispatch, relative_cut, shares, sizes, tuples};
 use super::pc_adjoint::{Held, HeldField, Rows, class_matrices, couplings_walk, matrices_len};
 use super::pc_hvp::{
-    Pair, add, algebra_len, at_base, each_tuple, put_with, rows_len, scale, with_read,
+    Pair, Span, add, algebra_len, at_base, each_tuple, put, put_with, rows_len, scale, with_read,
 };
 use super::pc_lift::kept_refusal;
 use super::sc::{Batch, Class, EnergyInputs};
@@ -922,3 +942,150 @@ impl<H> Rows<H> for Multiplied<'_> {
 
     fn read(&mut self, _: Range<usize>, _: &[f64], _: &[f64], _: &[f64]) {}
 }
+
+/// The kept span's turn at second order along a line whose metric's second
+/// tangent is `s_ddot` (the module's "The kept span"), over V, U and the
+/// span `sp`, E and Θ [`span_turn`](super::pc_hvp::span_turn) left at them: Ẍ into `x_ddot` (`nd ×
+/// m`), V̈'s blocks `Q̈ = Vᵀ V̈` into `q_ddot` (`d × d`), through the tiles
+/// `t0` and `t1` of `d²`; it returns σ̈.
+#[debug_requires(le!(1, sp.nd), "the cut drops a mode")]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the divided differences and σ̈ on the host, nd × m and d"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "span_turn's, the span and its first order in its place"
+)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the second line tangent's kept span takes it")
+)]
+#[track_caller]
+fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    host: &mut Option<H>,
+    sp: &Span,
+    (s_ddot, v, u): (&impl DeviceSlice<f64>, Part<'_, f64>, Part<'_, f64>),
+    (e, theta): (Part<'_, f64>, Part<'_, f64>),
+    (t0, t1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (x_ddot, q_ddot): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+) -> Result<Vec<f64>> {
+    let nd = sp.nd;
+    let m = sp.gap.len() / nd;
+    let d = nd + m;
+    let (di, mi, ndi, d1) = (
+        dispatch(class, d)?,
+        dispatch(class, m)?,
+        dispatch(class, nd)?,
+        dispatch(class, d + 1)?,
+    );
+    let v_k = part(&v, d * nd, d * m);
+    // F = Vᵀ S̈ V, and its diagonal, stride d + 1, into t1's head.
+    gpu.gemm(OP_N, OP_N, di, di, di, 1.0, s_ddot, di, &v, di, 0.0, t1, di)?;
+    gpu.gemm(OP_T, OP_N, di, di, di, 1.0, &v, di, &*t1, di, 0.0, t0, di)?;
+    gpu.geam(OP_N, OP_N, 1, di, 1.0, &*t0, d1, 0.0, &*t0, d1, t1, 1)?;
+    let f_diag = with_read(gpu, host, &part(&*t1, 0, d), <[f64]>::to_vec)?;
+    // Z̈ = (F_nk + 2 (E_nn Θ − Θ E_kk)) ⊘ Γ, into t1's head.
+    let e_kk = part(&e, nd + d * nd, d * m - nd);
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, ndi, 2.0, &e, di, &theta, ndi, 0.0, t1, ndi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, -2.0, &theta, ndi, &e_kk, di, 1.0, t1, ndi,
+    )?;
+    let f_nk = part(&*t0, d * nd, d * m);
+    gpu.geam(
+        OP_N, OP_N, ndi, mi, 1.0, &*t1, ndi, 1.0, &f_nk, di, x_ddot, ndi,
+    )?;
+    let mut z = with_read(gpu, host, &part(&*x_ddot, 0, nd * m), <[f64]>::to_vec)?;
+    sp.by_gaps(&mut z);
+    put(gpu, host, t1, &z)?;
+    // σ̈ from E_nk Θ across the cut, Θ = E_nk ⊘ Γ.
+    let mut sigma_ddot = f_diag;
+    with_read(gpu, host, &part(&e, d * nd, d * m), |x| {
+        for (l, (col, gaps)) in x.chunks(d).zip(sp.gap.chunks(nd)).enumerate() {
+            for (n, (&e_nl, &g)) in col[..nd].iter().zip(gaps).enumerate() {
+                let share = if g > 0.0 { 2.0 * e_nl * e_nl / g } else { 0.0 };
+                sigma_ddot[nd + l] += share;
+                sigma_ddot[n] -= share;
+            }
+        }
+    })?;
+    // Ẍ = Z̈ V_kᵀ U.
+    gpu.gemm(OP_T, OP_N, mi, mi, di, 1.0, &v_k, di, &u, di, 0.0, t0, mi)?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, 1.0, &*t1, ndi, &*t0, mi, 0.0, x_ddot, ndi,
+    )?;
+    // Q̈'s blocks at leading dimension d: −Θ Θᵀ, −Z̈ᵀ, Z̈ and −Θᵀ Θ.
+    let block = |at: usize, rows: usize, cols: usize| (at, d * (cols - 1) + rows);
+    let (nn, kn, nk, kk) = (
+        block(0, nd, nd),
+        block(nd, m, nd),
+        block(d * nd, nd, m),
+        block(nd + d * nd, m, m),
+    );
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        ndi,
+        ndi,
+        mi,
+        -1.0,
+        &theta,
+        ndi,
+        &theta,
+        ndi,
+        0.0,
+        &mut part_mut(q_ddot, nn.0, nn.1),
+        di,
+    )?;
+    gpu.geam(
+        OP_T,
+        OP_N,
+        mi,
+        ndi,
+        -1.0,
+        &*t1,
+        ndi,
+        0.0,
+        &*t1,
+        mi,
+        &mut part_mut(q_ddot, kn.0, kn.1),
+        di,
+    )?;
+    gpu.geam(
+        OP_N,
+        OP_N,
+        ndi,
+        mi,
+        1.0,
+        &*t1,
+        ndi,
+        0.0,
+        &*t1,
+        ndi,
+        &mut part_mut(q_ddot, nk.0, nk.1),
+        di,
+    )?;
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        mi,
+        mi,
+        ndi,
+        -1.0,
+        &theta,
+        ndi,
+        &theta,
+        ndi,
+        0.0,
+        &mut part_mut(q_ddot, kk.0, kk.1),
+        di,
+    )?;
+    Ok(sigma_ddot)
+}
+
+#[cfg(test)]
+mod tests;
