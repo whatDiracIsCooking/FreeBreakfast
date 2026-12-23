@@ -293,6 +293,57 @@ pub(crate) fn log_switching_gradient(
     Ok(out)
 }
 
+/// The second derivative of one factor `h(x_PJ)` of `F_P`, as its logarithm:
+/// a pair block between the point's owner, which carries it, and `J`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SwitchingBlock {
+    pub(crate) point: usize,
+    pub(crate) other: usize,
+    /// `∂² ln h(x_PJ)/∂r_P∂r_P`.
+    pub(crate) block: [[f64; 3]; 3],
+}
+
+/// `∂² ln F_P` of `surface`'s points: a block for each point and each other
+/// sphere whose switching region it is in. A sum over the spheres, so no
+/// block couples two different others; `F_P` itself does, through
+/// `∂ ln F_P ⊗ ∂ ln F_P`.
+pub(crate) fn log_switching_hessian(
+    molecule: &Molecule,
+    surface: &Surface,
+    options: &Options,
+) -> Result<Vec<SwitchingBlock>> {
+    let spheres = spheres(molecule, options)?;
+    let mut out = Vec::new();
+    for (p, (point, own)) in surface.points.iter().zip(&surface.owners).enumerate() {
+        for (other, sphere) in spheres.iter().enumerate() {
+            let x = sphere.argument(*point);
+            if other == *own || x >= 1.0 {
+                continue;
+            }
+            // L = ln h: L' = h'/h, L'' = h''/h − L'², h'' = 60 x (1 − x)(1 − 2x).
+            let (y, rest) = (1.0 - x, 10.0 - 15.0 * x + 6.0 * x * x);
+            let slope = 30.0 * y * y / (x * rest);
+            let curvature = 60.0 * y * (1.0 - 2.0 * x) / (x * x * rest) - slope * slope;
+            let r = distance(*point, sphere.center);
+            let u = [0, 1, 2].map(|k| (point[k] - sphere.center[k]) / r);
+            // Along u it is L''/R_sw², across it L'/(R_sw r).
+            let across = slope / (sphere.width * r);
+            let along = curvature / (sphere.width * sphere.width) - across;
+            out.push(SwitchingBlock {
+                point: p,
+                other,
+                block: isotropic_and_along(across, along, u),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// `α 1 + β d dᵀ`.
+pub(crate) fn isotropic_and_along(alpha: f64, beta: f64, d: [f64; 3]) -> [[f64; 3]; 3] {
+    [0, 1, 2].map(|k| [0, 1, 2].map(|l| beta * d[k] * d[l] + if k == l { alpha } else { 0.0 }))
+}
+
 /// `|a − b|`.
 pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let d = [0, 1, 2].map(|k| a[k] - b[k]);

@@ -317,7 +317,7 @@ and nothing beside them.
 | `surface_derivative` | The derivative of S, D, A, K and R applied to a vector, for every coordinate | #5911 |
 | | 2.4e-8 of the difference, 3.0e-14 of `surface_gradient` | |
 | `surface_hessian` | The second derivatives of S and of the areas, contracted | #5912 |
-| | not built: #5912 | |
+| | 1.4e-8 of the difference, symmetric to 3.9e-16 | |
 | `double_layer_hessian` | The second derivative of D, contracted | #5913 |
 | | not built: #5913 | |
 | `esp_derivative` | The derivative of the potential at every point, and of the Fock term as matrices | #5914 |
@@ -848,7 +848,41 @@ bar is on the whole surface. D, A and R need no weight.
 
 ### `surface_hessian`
 
-Not built: #5912.
+`SurfaceHessian::new(molecule, &surface, &Options)`, then `s(a, b)`,
+`Σ a_P b_Q ∂²S_PQ`, and `area(a)`, `Σ a_P ∂²A_P`, each a symmetric
+`3 natoms × 3 natoms` matrix, element `(3 A + k) 3 natoms + (3 B + l)`.
+
+The switching function enters as `ln F_P`, a sum over the other spheres, so
+`∂² ln F_P` is one 3 × 3 block for each sphere whose switching region the
+point is in (`surface`'s `log_switching_hessian`). What couples two different
+other spheres is the product of the first derivatives:
+
+```text
+∂²A_P  = A_P  (∂ ln F_P ∂ ln F_P + ∂² ln F_P)
+∂²S_PP = S_PP (∂ ln F_P ∂ ln F_P − ∂² ln F_P)
+```
+
+Off the diagonal `∂²S = −g 1 − (g'/r) d dᵀ`, on the owners' diagonal blocks
+and negated between them; S is symmetric, so each pair is taken once.
+
+`tests/surface_hessian.rs`, seeded random vectors scaled by `F_P`, 0.5 s in
+debug:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the difference of `SurfaceGradient`'s `s` and `area` | 1e-6 | 1.4e-8 (S, water); 2.0e-11 (A) |
+| symmetry | 1e-10 | 3.9e-16 |
+| translation: each row's sum over the atoms | 1e-10 | 1.9e-14 |
+
+**The step is 2.5e-5 bohr, not the issue's 1e-4.** At water's smallest F, 4e-8,
+1e-4 is a tenth of the switching argument, and S's diagonal is `1/F`. The error falls by the rule's fourth order, so it is
+the difference's and not the derivative's:
+
+| S against the difference, step in bohr | 1e-4 | 5e-5 | 2.5e-5 | 1e-5 |
+|---|---|---|---|---|
+| water | 3.9e-6 | 2.3e-7 | 1.4e-8 | 3.6e-10 |
+| formaldehyde | 8.1e-7 | 5.0e-8 | 3.1e-9 | 9.0e-11 |
+| H2S | 8.7e-9 | 5.5e-10 | 3.6e-11 | 4.0e-11 |
 
 ### `double_layer_hessian`
 
