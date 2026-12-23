@@ -3,14 +3,12 @@
 //! outputs, with the host's rotations of h and B and each coordinate's row
 //! (`rows.rs`), then ζ and Q.
 
-use std::ops::Range;
-
 use fb_cc::ccsd::hessian::amplitudes::{self, Options};
 use fb_cc::ccsd::hessian::store;
 use fb_cc::eom::solve::{Context, OnGpu, Sigma, tenants, zeta};
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Lease, PinnedScratch};
-use fb_core_gpu::device::{ForkStream, GpuResources, Part, part};
+use fb_core_gpu::budget::Lease;
+use fb_core_gpu::device::{ForkStream, part};
 use fb_core_gpu::flow::{Held, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ResidentScratch;
@@ -22,7 +20,7 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_mp2::hessian::orbital_response;
 
 use super::cut::{layout, manager};
-use super::host::{first_order, partner, rotate, transform};
+use super::host::{carry, first_order, partner, rotate, transform};
 use super::rows::{self, Constants, Coordinate};
 use super::{CcsdHessianAmplitudesOutput, CcsdHessianAmplitudesStep};
 use crate::bus::MainBus;
@@ -36,24 +34,6 @@ use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{GPU0, aux_basis};
-
-/// The transform's carry: each run's `3 len` blocks of `blk` down through
-/// `staged` into `carried` at the run's place in the batch from `start`.
-fn carry<'a, 'l: 'a>(
-    carried: &'a mut [f64],
-    staged: &'a mut Option<PinnedScratch<'l, f64>>,
-    (start, blk): (usize, usize),
-) -> impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status + 'a {
-    move |gpu, run, of| {
-        let len = 3 * run.len() * blk;
-        let at = 3 * (run.start - start) * blk;
-        let h = staged.take().expect("the slab's host end is home");
-        let h = turn_read!(gpu.stream().download(h, &of)?)?;
-        carried[at..at + len].copy_from_slice(&h[..len]);
-        *staged = Some(h);
-        Ok(())
-    }
-}
 
 /// The loop of the step's doc into `out`.
 ///
@@ -408,22 +388,6 @@ pub(super) fn compute(
         }
     }
     drop(stage);
-    // The part, Kᵃ + Kᵃᵀ + Q.
-    for x in 0..coords {
-        for x2 in 0..x {
-            let sum = k_a[x * coords + x2] + k_a[x2 * coords + x];
-            (k_a[x * coords + x2], k_a[x2 * coords + x]) = (sum, sum);
-        }
-        k_a[x * coords + x] *= 2.0;
-    }
-    for (part, q) in k_a.iter_mut().zip(&**quadratic) {
-        *part += q;
-    }
-    // The field's block, Kᵃ_(F_c, x) + Kᵃ_(x, F_c) + t^F_c·ζ^x.
-    for (c_f, row) in field_rows.chunks_exact(coords).enumerate() {
-        for (x, k_fx) in row.iter().enumerate() {
-            field[3 * x + c_f] += k_fx;
-        }
-    }
+    rows::part(coords, k_a, quadratic, (field, field_rows));
     Ok(())
 }

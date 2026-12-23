@@ -18,6 +18,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
+use fb_integrals_host::r_moment_gradient::moment_gradient;
 
 use super::amplitudes::{CcsdHessianAmplitudesStep, REQUEST};
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -27,6 +28,7 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::Ccsd;
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::DfGradient;
+use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian_response::{HessianResponseStep, atom_batch};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
@@ -79,7 +81,10 @@ const RESPONSE_FILE: &str = "ccsd_hessian_response.npy";
 /// three components F_c join the traces after the coordinates, at
 /// `hessian_response`'s U^F and μ, `F^[F] = μ_c D_rel` (`T^[F]` zero, so
 /// no Z^F), `S^[F] = 0`, and the amplitudes' step's Y^(F) and K^F; the
-/// part's block `H_response(x, F_c)` is kept beside the part.
+/// part's block `H_response(x, F_c)` is kept beside the part, and with it
+/// the dipole derivative's explicit term `Σ D_rel ∂μ_c/∂x` at its D_rel
+/// on the host pool, for the sum (`Hessian<Ccsd>`), whose reads are at
+/// the executor's widest.
 #[derive(Clone, Copy)]
 pub struct CcsdHessianResponseStep;
 
@@ -102,6 +107,7 @@ pub struct CcsdHessianResponseOutput {
     terms: HeapBuf<f64>,
     total: HeapBuf<f64>,
     field: HeapBuf<f64>,
+    dipole_explicit: HeapBuf<f64>,
     /// The run width of the call and of `h^[x]`.
     atoms: usize,
 }
@@ -119,6 +125,14 @@ impl CcsdHessianResponseOutput {
     #[must_use]
     pub fn field(&self) -> &[f64] {
         &self.field
+    }
+
+    /// The dipole derivative's explicit term `Σ D_rel ∂μ_c/∂x`, `3 n_atom ×
+    /// 3` at `3 x + c`, about the xyz frame's origin: no part of the
+    /// response, kept here for the sum, which reads no D_rel.
+    #[must_use]
+    pub fn dipole_explicit(&self) -> &[f64] {
+        &self.dipole_explicit
     }
 
     /// Each term by name, as [`fb_cc::ccsd::hessian::response::TERMS`]
@@ -173,8 +187,8 @@ impl Step<MainBus> for CcsdHessianResponseStep {
         on.request(HessianResponseStep, REQUEST);
     }
 
-    /// On the heap the terms, `6 (3 n_atom + 3)²` doubles, the part and the
-    /// field's block, the stacks and their products, `5 n_mo² (3 n_atom +
+    /// On the heap the terms, `6 (3 n_atom + 3)²` doubles, the part, the
+    /// field's block and the dipole's explicit term, the stacks and their products, `5 n_mo² (3 n_atom +
     /// 3)`, three squares, a
     /// run's T^x and V^x, `6 s n_ao²`, and the pair's zeros, `n_aux`; on
     /// gpu0, past the call's records, `S C`, D_rel, a working square, a run's
@@ -220,6 +234,7 @@ impl Step<MainBus> for CcsdHessianResponseStep {
             terms: budget.heap(TERMS.len() * wide * wide),
             total: budget.heap(x * x),
             field: budget.heap(3 * x),
+            dipole_explicit: budget.heap(3 * x),
             atoms: s,
         })
     }
@@ -237,6 +252,7 @@ impl Step<MainBus> for CcsdHessianResponseStep {
     ) -> Status {
         body::compute(out, view, held, scratch)?;
         sum(out);
+        dipole_explicit(out, view);
         Ok(())
     }
 
@@ -249,6 +265,7 @@ impl Step<MainBus> for CcsdHessianResponseStep {
     ) -> Status {
         files::load(out, view, held, streams, scratch)?;
         sum(out);
+        dipole_explicit(out, view);
         Ok(())
     }
 
@@ -261,6 +278,21 @@ impl Step<MainBus> for CcsdHessianResponseStep {
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }
+}
+
+/// The dipole derivative's explicit term, the dipole integrals' derivative
+/// at `ccsd_response`'s D_rel about the xyz frame's origin, on the host
+/// pool: a run's and a load's, the terms' file not holding it.
+fn dipole_explicit(
+    out: &mut CcsdHessianResponseOutput,
+    view: &View<'_, MainBus, CcsdHessianResponseStep>,
+) {
+    let shared = view.shared();
+    let relaxed = view.read(CcsdResponseStep);
+    let explicit = shared
+        .host_pool()
+        .install(|| moment_gradient(&shared.basis, ORIGIN, 1, relaxed.d_ao()));
+    out.dipole_explicit.copy_from_slice(&explicit);
 }
 
 /// The terms' sum, the part and the field's block: the run's last work,
