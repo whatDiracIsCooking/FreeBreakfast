@@ -578,9 +578,130 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let tenants = (host, host_info, scratch, info);
+    pc_effective(
+        gpu, counts, blocks, pairs, kets, batch, floor, None, tenants,
+    )
+}
+
+/// [`pc_effective_hamiltonian_with_denominator`] over every entry, the
+/// diagonal given, each class's U read into `span`, at least
+/// [`pc_effective_hamiltonian_host`]'s doubles, while the class walks:
+/// every element's U is left empty, so no basis is held on the heap.
+///
+/// # Errors
+/// [`pc_effective_hamiltonian`]'s, and `InvalidConfig`, before anything is
+/// enqueued, for the diagonal omitted or a `span` under its doubles.
+///
+/// # Panics
+/// [`pc_effective_hamiltonian`]'s.
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.e_core.len() == counts.core
+            && p.e_virt.len() == counts.virt
+            && p.dm1.len() == n.pow(2)
+            && p.dm2.len() == n.pow(4)
+            && p.dm3.len() == n.pow(6)
+            && p.f3ca.len() == n.pow(6)
+            && p.f3ac.len() == n.pow(6)
+    }),
+    "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
+)]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc::class_energies' and the span"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian_with_denominator_into<H, I>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    batch: Batch,
+    floor: f64,
+    span: &mut [f64],
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(Vec<Option<pc::ClassEnergies>>, f64)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let tenants = (host, host_info, scratch, info);
+    pc_effective(
+        gpu,
+        counts,
+        blocks,
+        pairs,
+        &[],
+        batch,
+        floor,
+        Some(span),
+        tenants,
+    )
+}
+
+/// The host doubles a PC walk's U takes over `counts`, one class's at a
+/// time, `d × m` with m ≤ d: the largest class basis squared, Sr's and
+/// Si's `n_act⁶`. It sizes the `span` of
+/// [`pc_effective_hamiltonian_with_denominator_into`] and of
+/// [`pc_pt2_transition_density_into`](super::nac::pc_pt2_transition_density_into),
+/// which each hold one state's class at a time.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// assert_eq!(pc_effective_hamiltonian_host(&counts), 27 * 27);
+/// ```
+pub fn pc_effective_hamiltonian_host(counts: &Counts) -> usize {
+    let d = |&class: &Class| pc::sizes(class, counts).0;
+    Class::ALL.iter().map(d).max().unwrap_or(0).pow(2)
+}
+
+/// [`pc_effective_hamiltonian_with_denominator`]'s body, each class's U in
+/// `span` when it is given ([`pc_effective_hamiltonian_with_denominator_into`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc::class_energies' and the kets, or the span"
+)]
+#[allow(clippy::type_complexity, reason = "the walks' four tenants")]
+#[track_caller]
+fn pc_effective<H, I, S, F>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[pc::ClassEnergies],
+    batch: Batch,
+    floor: f64,
+    mut span: Option<&mut [f64]>,
+    (host, host_info, scratch, info): (&mut Option<H>, &mut Option<I>, &mut S, &mut F),
+) -> Result<(Vec<Option<pc::ClassEnergies>>, f64)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    S: DeviceSliceMut<f64>,
+    F: DeviceSliceMut<i32>,
+{
     let who = "nevpt2::pc_effective_hamiltonian";
     let n = states(who, pairs)?;
     let own = omissions(who, pairs, n, kets.len())?;
+    if let Some(span) = &span {
+        let wanted = pc_effective_hamiltonian_host(counts);
+        if !own || span.len() < wanted {
+            return Err(Error::config(format!(
+                "{who}: a span of {} doubles takes every diagonal entry given and {wanted} \
+                 doubles",
+                span.len()
+            )));
+        }
+    }
     let of_state = |j: usize| move |e: Error| e.with_context(format!("{who}: state {j}"));
     #[allow(
         clippy::disallowed_macros,
@@ -601,7 +722,18 @@ where
                 .collect();
             let of: Vec<&EnergyInputs<'_>> = bras.iter().flat_map(|&i| &pairs[j * n + i]).collect();
             let (energies, at, couplings) = pc::class_energies_coupled(
-                gpu, counts, blocks, inputs, &of, batch, floor, host, host_info, scratch, info,
+                gpu,
+                counts,
+                blocks,
+                inputs,
+                &of,
+                batch,
+                floor,
+                span.as_deref_mut(),
+                host,
+                host_info,
+                scratch,
+                info,
             )
             .map_err(of_state(j))?;
             nearest = nearer(nearest, at);

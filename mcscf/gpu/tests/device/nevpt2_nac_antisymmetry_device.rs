@@ -16,7 +16,8 @@
 //!   `water::SA_PC_FLOOR`), its multipliers, ζ and extra MO
 //!   adjoint (h̄, Λ, X) through one pass, `gradient::Tenants::with_adjoint`
 //!   at its mix ([`common::pass`]); **d^NEV** = h_PQ / (E_Q − E_P);
-//! - **d^CAS and d^PT2**: D^PT2 at T^PQ over the diagonal QD call's kets,
+//! - **d^CAS and d^PT2**: D^PT2 at T^PQ over the diagonal QD call's kets
+//!   (PC's by the step's form, `pc_pt2_transition_density_into`),
 //!   then `fb_mcscf::nac::Tenants::combination` at T^PQ and at T = 0 with
 //!   D^X = D^PT2, both at `fb_mcscf::nac::tolerance` of
 //!   [`nac::Pair::root_gap`], as the step solves them; each piece's
@@ -78,10 +79,10 @@ use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::integrals::mo_blocks_least;
 use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::nevpt2::nac::{
-    self, pc_pt2_transition_density, pc_scratch, sc_pt2_transition_density, sc_scratch,
+    self, pc_pt2_transition_density_into, pc_scratch, sc_pt2_transition_density, sc_scratch,
 };
 use fb_mcscf::nevpt2::pc;
-use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
+use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian_host, sc_effective_hamiltonian};
 use fb_mcscf::nevpt2::sc::{Batch, class_energies_scratch};
 use fb_mcscf::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -491,7 +492,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                                         scratch, d_pt2,
                                     )
                                 }
-                                Contraction::Pc => pc_pt2_transition_density(
+                                Contraction::Pc => pc_pt2_transition_density_into(
                                     gpu,
                                     counts,
                                     &blocks,
@@ -499,6 +500,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                                     &pair.t,
                                     batch,
                                     SA_PC_FLOOR,
+                                    &mut vec![0.0; pc_effective_hamiltonian_host(counts)],
                                     end,
                                     host_info,
                                     scratch,
