@@ -13,6 +13,7 @@ mod casci_device;
 mod caspt2_classes_device;
 mod caspt2_fock_device;
 mod caspt2_shift_device;
+mod caspt2_xms_device;
 mod casscf_dw_hessian_device;
 mod casscf_dw_plan;
 mod casscf_dw_qd_nevpt2_device;

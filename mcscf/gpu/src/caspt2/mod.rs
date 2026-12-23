@@ -15,6 +15,10 @@
 //! - **The shifts** ([`Shift`]): the real or imaginary shift of the
 //!   classes' denominators and its correction, the uncoupled classes'
 //!   through [`classes::shifted_class_energy`].
+//! - **XMS's model space** ([`model_dm1`], [`average_dm1`],
+//!   [`model_fock`], [`rotation`], [`rotate`]): the roots' transition
+//!   dm1, the average density at the reference's weights, F_IJ over its
+//!   Fock, the rotation U that diagonalizes it and the rotated roots.
 //!
 //! # The Fock
 //!
@@ -67,8 +71,10 @@ use crate::{OP_N, OP_T, canonical};
 
 pub mod classes;
 mod shift;
+mod xms;
 
 pub use shift::Shift;
+pub use xms::{average_dm1, model_dm1, model_dm1_len, model_fock, rotate, rotation};
 
 /// The orbital spaces: the correlated frame of the classes, and the
 /// frozen core in front of it.
