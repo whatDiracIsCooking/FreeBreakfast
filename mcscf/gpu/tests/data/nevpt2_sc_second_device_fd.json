@@ -44,6 +44,28 @@
         -0.007637784405220566
       ]
     },
+    "cas44_casscf_mixed/Sijrs/tangent": {
+      "difference": [
+        [
+          -0.000011253608844981796
+        ]
+      ],
+      "value": [
+        -0.024185887874103293,
+        -0.0005729956783562122
+      ]
+    },
+    "cas44_casscf_mixed/Sijrs/third": {
+      "difference": [
+        [
+          -0.004223969503073022,
+          -0.004223966637315849
+        ]
+      ],
+      "value": [
+        -0.024185887874103293
+      ]
+    },
     "cas44_casscf_mixed/Srs/tangent": {
       "difference": [
         [
@@ -141,7 +163,7 @@
   "provenance": {
     "card": "NVIDIA GH200 480GB",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_sc_second_device::writes_the_difference_references --test-threads=1",
-    "revision": "016ce3e476bc-dirty"
+    "revision": "fba1e760c76d-dirty"
   },
   "seed": 5203
 }

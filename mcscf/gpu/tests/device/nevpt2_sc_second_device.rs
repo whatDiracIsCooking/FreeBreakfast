@@ -1,7 +1,7 @@
 //! `fb_mcscf::nevpt2::sc_second`'s second line tangent on GPU 0 (tier 4),
 //! on `nevpt2_sc_hvp_device.rs`'s points: N₂ cc-pVDZ's DF-CASSCF CAS(4,4),
 //! all-electron, its core and virtual orbitals mixed by the fixed rotations
-//! (Sijr, Srsi, Srs and Sij, every perturber populated), and the DF-RHF
+//! (Sijrs, Sijr, Srsi, Srs and Sij, every perturber populated), and the DF-RHF
 //! CAS(4,4) with dm1 scaled to two active electrons and to two active holes
 //! (Srs and Sij as one-function classes, so each η block is differentiated
 //! twice). Along seeded random tangents ẋ and ẍ, each moving every field of
@@ -32,6 +32,10 @@
 //! The class energy and the contraction of `sc_hvp`'s product at the
 //! undisplaced inputs are the guard, within 1e-12; the returned energy is
 //! the forward's within 1e-13, and no perturber is empty at these points.
+//! Sijrs's part along ε at fixed B is analytic: Ë less it, the line
+//! along ε̇ and ε̈ alone, misses check (a) by more than ten times its bar,
+//! so the check holds those terms.
+//!
 //! Slow: each class's line is twenty reverse walks, and the case sits in
 //! the nightly with `sc_hvp`'s.
 
@@ -51,8 +55,7 @@ use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::GpuResources;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::sc::{Batch, Class, ClassEnergy};
-use fb_mcscf::nevpt2::sc_hvp::hvp_scratch;
-use fb_mcscf::nevpt2::sc_second::class_energy_second;
+use fb_mcscf::nevpt2::sc_second::{class_energy_second, second_scratch};
 
 use super::nevpt2_sc_hvp_device::{
     OnCard, Point, VARIANTS, direction, energy, hvp, largest, ledger, with_bars,
@@ -91,6 +94,7 @@ const POINTS: [(usize, &str, &[(Class, f64)]); 3] = [
         0,
         "cas44_casscf_mixed",
         &[
+            (Class::Sijrs, 1.953_125e-3),
             (Class::Sijr, 1.953_125e-3),
             (Class::Srsi, 1.953_125e-3),
             (Class::Srs, 1.953_125e-3),
@@ -118,6 +122,16 @@ fn nothing(p: &Point) -> Point {
     p.moved(p, -1.0)
 }
 
+/// `p`'s orbital energies alone, every other field and B zeroed: a
+/// tangent along ε at fixed B.
+fn orbital_energies(p: &Point) -> Point {
+    let mut out = nothing(p);
+    for f in [10, 11] {
+        out.fields[f].clone_from(&p.fields[f]);
+    }
+    out
+}
+
 /// The second line tangent of `class` at `p` along (ẋ, ẍ), its returned
 /// energy and its empty perturbers.
 fn second(
@@ -133,7 +147,7 @@ fn second(
         OnCard::new(budget, stream, c, u),
         OnCard::new(budget, stream, c, a),
     );
-    let (dev, pinned) = hvp_scratch(class, c, Batch::Budget).unwrap();
+    let (dev, pinned) = second_scratch(class, c, Batch::Budget).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let inputs = card.inputs(p);
@@ -212,6 +226,21 @@ fn each_classs_second_tangent_matches_the_differences() {
                 off <= BAR * big,
                 "{point} {class:?}: Ë is {off:e} off the difference of Ė, past {BAR:e} of {big:e}"
             );
+            if class == Class::Sijrs {
+                // The curve along ε at fixed B alone: its ε̈ and ε̇² terms.
+                let along = (&at, &orbital_energies(&u), &orbital_energies(&a));
+                let ((_, _), curve) = second(&budget, &gpu, &c, class, along);
+                let curve: f64 = w.terms(&curve).iter().sum();
+                let missed = (sum - curve - diff).abs();
+                eprintln!(
+                    "{point} {class:?} (a): without the curve along ε ({curve:.3e}) off {missed:.1e}"
+                );
+                assert!(
+                    missed > 10.0 * BAR * big,
+                    "{point} {class:?}: Ë less its curve along ε is {missed:e} off the \
+                     difference, within ten bars of {big:e}"
+                );
+            }
             let ((_, _), bars) = second(&budget, &gpu, &c, class, (&at, &u, &nothing(&a)));
             let terms = u.terms(&bars);
             let [diff, twice] = [0, 1].map(|k| third.difference[0][k]);
@@ -231,7 +260,7 @@ fn each_classs_second_tangent_matches_the_differences() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 7);
 }
 
 /// Check (a)'s five-point differences of `sc_hvp`'s contracted tangent
