@@ -1872,9 +1872,11 @@ case by case (`case_runner.py`), and a gate-set case over `PUSH_FACTOR`
 `REPRESENTATIVE_CAP`, 5 s), is new when the host's newest nightly
 record, of the push's leg or the CUDA leg's, does not time it or timed
 it under the bar. The same factor holds on both cards, the gfx1200's
-slower clock inside it. Only a case the pushed range adds can fail it:
-its function's name is on an added line of the range's diff (the
-range tier 4 reads), or its module's file is an added one. Each such
+slower clock inside it. Only a case the push adds can fail it:
+its function's name is on an added line of the diff of the push's
+commits not on origin/main (`origin/main...` the pushed head, fetched
+first; a rebase's tested range holds main's commits too), or its
+module's file is an added one. Each such
 case runs once more alone, still under the card's lock, and fails the
 push, `slow case FAILED`, only if it is over again; one under on its
 re-time is named and passes. A new case the range does not add (merged

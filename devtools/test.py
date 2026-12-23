@@ -2458,13 +2458,17 @@ def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | No
 def range_additions(
     env: dict[str, str], root: Path = REPO_ROOT
 ) -> tuple[frozenset[str], frozenset[str]] | None:
-    """What the pushed range adds, for the push gate's slow-case check
+    """What the push adds, for the push gate's slow-case check
     (metrics.added_by): the identifiers of its diff's added lines, and the
-    module names of the `.rs` files it adds. The range is changed_files':
-    PRE_COMMIT_FROM_REF...TO_REF (two dots with no merge base); by hand,
-    origin/main...HEAD and the tree's uncommitted edits, its untracked
-    files added whole. None, and a line, when git cannot read it, or it is
-    a whole history: then no case is the push's, and none fails."""
+    module names of the `.rs` files it adds. The range is the pushed head's
+    commits not on origin/main (#5724), origin/main...PRE_COMMIT_TO_REF,
+    origin/main fetched first: a rebase's force-push tests main's commits
+    too (changed_files), but adds none of their cases. When origin/main
+    cannot be read it is the pushed range, PRE_COMMIT_FROM_REF...TO_REF
+    (two dots with no merge base), with a line. By hand, origin/main...HEAD
+    and the tree's uncommitted edits, its untracked files added whole.
+    None, and a line, when git cannot read it, or it is a whole history:
+    then no case is the push's, and none fails."""
     old, new = env.get("PRE_COMMIT_FROM_REF"), env.get("PRE_COMMIT_TO_REF")
     hooked = env.get("PRE_COMMIT") == "1"
     git_env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
@@ -2488,12 +2492,28 @@ def range_additions(
         )
         return proc.stdout if proc.returncode == 0 else None
 
-    for spec in (f"{old}...{new}", f"{old}..{new}"):
+    specs = [f"{old}...{new}", f"{old}..{new}"]
+    if hooked:
+        with suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                ["git", "-C", str(root), "fetch", "--quiet", "origin", "main"],
+                env=git_env | {"GIT_TERMINAL_PROMPT": "0"},
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+        specs.insert(0, f"origin/main...{new}")
+    for spec in specs:
         if (text := git(*diff, spec)) is not None:
             break
     else:
         say(f"push: slow cases: cannot diff {old}...{new}: none is the push's")
         return None
+    if hooked and not spec.startswith("origin/main"):
+        say(
+            f"push: slow cases: cannot read origin/main...{new}:"
+            f" judged over the pushed range {spec}"
+        )
     names = git(*status, spec) or ""
     if not hooked:
         text += git(*diff, "HEAD") or ""

@@ -369,6 +369,56 @@ def test_the_range_adds_its_added_lines_names_and_its_added_files(
     assert gates.range_additions({"PRE_COMMIT": "1"}, repo) is None
 
 
+def test_a_rebased_force_push_adds_only_its_commits_not_on_origin_main(
+    tmp_path: Path,
+) -> None:
+    # #5724: the pushed range of a rebase's force-push holds main's commits;
+    # the cases they add are not the push's. origin/main is fetched first.
+    origin, work, other = tmp_path / "origin.git", tmp_path / "work", tmp_path / "o"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    _git(tmp_path, "clone", "-q", str(origin), str(work))
+    tests = work / "steps" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "device.rs").write_text("#[test]\nfn old_case() {}\n")
+    _git(work, "add", ".")
+    _git(work, "commit", "-q", "-m", "base")
+    _git(work, "push", "-q", "origin", "HEAD:main")
+    _git(work, "checkout", "-q", "-b", "topic")
+    (work / "lib.rs").write_text("// branch_comment\n")
+    _git(work, "add", ".")
+    _git(work, "commit", "-q", "-m", "topic")
+    old_head = _git(work, "rev-parse", "HEAD")
+    # Another session merges a slow case; work's origin/main is stale.
+    _git(tmp_path, "clone", "-q", str(origin), str(other))
+    (other / "steps" / "tests" / "device.rs").write_text(
+        "#[test]\nfn old_case() {}\n#[test]\nfn merged_slow() {}\n"
+    )
+    (other / "steps" / "tests" / "merged.rs").write_text("// a file\n")
+    _git(other, "commit", "-q", "-am", "main gains a case")
+    _git(other, "add", ".")
+    _git(other, "commit", "-q", "-m", "main gains a file")
+    _git(other, "push", "-q", "origin", "HEAD:main")
+    _git(work, "fetch", "-q", "origin", "main")
+    _git(work, "rebase", "-q", "origin/main")
+    new_head = _git(work, "rev-parse", "HEAD")
+    _git(work, "update-ref", "refs/remotes/origin/main", old_head + "~1")
+    env = {
+        "PRE_COMMIT": "1",
+        "PRE_COMMIT_FROM_REF": old_head,
+        "PRE_COMMIT_TO_REF": new_head,
+        "GIT_DIR": "/nowhere",
+    }
+    # The tested range holds main's commits beside the branch's own.
+    assert "steps/tests/merged.rs" in gates.changed_files(env, work)
+    words, modules = gates.range_additions(env, work)
+    assert "branch_comment" in words
+    assert "merged_slow" not in words and modules == {"lib"}
+    # With no origin/main to read, the pushed range is judged, with a line.
+    _git(work, "remote", "remove", "origin")
+    words, modules = gates.range_additions(env, work)
+    assert "merged_slow" in words and modules == {"lib", "merged"}
+
+
 def test_a_case_the_push_does_not_add_is_a_warning_not_a_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
