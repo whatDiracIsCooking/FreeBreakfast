@@ -15,8 +15,7 @@
 
 mod common;
 
-use common::{Basis, Case, last_index, max_abs, swapped};
-use fb_dlpno_ccsd::dense::Block::{Occ, Vir};
+use common::{Basis, Case, max_abs, oracle_blocks};
 use fb_dlpno_ccsd::linalg::{matmul, par_matmul};
 use fb_dlpno_ccsd::pairs::classify;
 use fb_dlpno_ccsd::pno_integrals::singles_space;
@@ -41,42 +40,33 @@ fn blocks_match(name: &str, stride: usize) {
     let case = Case::new(name);
     let bases = case.bases(Basis::Random(5736));
     let (v, no, naux) = (case.dense.v, case.dense.o, case.dense.naux);
-    let (b_oo, b_ov) = (case.dense.b_block(Occ, Occ), case.dense.b_block(Occ, Vir));
-    let b_vv = case.dense.b_block(Vir, Vir);
     let mut worst = [0.0_f64; 4];
     for p in (0..bases.pairs.len()).step_by(stride) {
         let blocks = case.blocks(&bases, p);
-        let u = case.in_canonical(&bases.pair[p]);
+        let (want, _) = oracle_blocks(&case, &bases, &case.dense, p);
         assert_eq!(blocks.occ, (0..no).collect::<Vec<_>>());
-        let ends: Vec<f64> = bases.pairs[p]
-            .iter()
-            .flat_map(|e| &b_oo[naux * no * e..][..naux * no])
-            .copied()
-            .collect();
-        let ov = swapped(&last_index(&b_ov, &u, v), naux, no, v);
-        let vv = last_index(&b_vv, &u, v);
-        let vv = last_index(&swapped(&vv, naux, v, v), &u, v);
         let five = naux * v * 5;
         let at = naux * v * (p % (v - 5));
-        let vo: Vec<f64> = bases.pairs[p]
-            .iter()
-            .flat_map(|e| &ov[naux * v * e..][..naux * v])
-            .copied()
-            .collect();
-        for (worst, (got, want)) in worst.iter_mut().zip([
+        for (worst, (got, oracle)) in worst.iter_mut().zip([
             (
                 fitted(&blocks.oo, &blocks.oo, naux),
-                fitted(&ends, &ends, naux),
+                fitted(&want.oo, &want.oo, naux),
             ),
-            (fitted(&blocks.ov, &blocks.ov, naux), fitted(&ov, &ov, naux)),
+            (
+                fitted(&blocks.ov, &blocks.ov, naux),
+                fitted(&want.ov, &want.ov, naux),
+            ),
             (
                 fitted(&blocks.vv, &blocks.vv[at..at + five], naux),
-                fitted(&vv, &vv[at..at + five], naux),
+                fitted(&want.vv, &want.vv[at..at + five], naux),
             ),
             // Across blocks: one factor for all of them.
-            (fitted(&blocks.vv, &blocks.vo, naux), fitted(&vv, &vo, naux)),
+            (
+                fitted(&blocks.vv, &blocks.vo, naux),
+                fitted(&want.vv, &want.vo, naux),
+            ),
         ]) {
-            *worst = worst.max(difference(&got, &want));
+            *worst = worst.max(difference(&got, &oracle));
         }
         assert_eq!(blocks.eo, blocks.oo);
     }
