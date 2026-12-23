@@ -630,7 +630,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 81, "the steps");
+        assert_eq!(steps, 82, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -697,7 +697,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 81, "the step tables the registry parses");
+        assert_eq!(parsed, 82, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
