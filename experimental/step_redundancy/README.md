@@ -16,6 +16,8 @@ step is one run. This directory changes no workspace crate.
 | `../step_tolerances/carried_step.toml` | L-RSB's carried step, the config this directory measures |
 | `step_0.toml` | #4981's run 0 of the two-run step, which `../step_tolerances/tolerances.py` sweeps |
 | `baseline_4981.json` | #4981's rows (`redundancy.md` and `walks.md` at 38de7013b, run 0 and run 1), which the tables print beside today's |
+| `baseline_5410.json` | #5410's x86 `cold` at 5097e8f39 (one H100 PCIe 80GB): its `timing.json`, QD energies, gradients, coupling and Z-vector calls, which each system's x86 column reads |
+| `scopes_5410.patch` | Trace scopes alone over E[W] backwards' host work before its walk, applied to 5097e8f39 for L-RSB's x86 `cold` (`git apply` in a checkout of that commit); the baseline names it and its sha256 |
 | `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`, `rhs`). Standard library only |
 | [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
 | [`walks.md`](walks.md) | The class walks backwards inside, the seven classes' rows (#4951) |
@@ -67,8 +69,14 @@ again. `--lrsb <dir>` names L-RSB's inputs, the workstation's
 `261213/02_energy/out/` at `261213/LRSB_S1_trans.xyz`. Copy them by hand,
 since they are gitignored. Without it L-RSB is skipped and the tables say
 so. `table` exits 1 when one of either system's acceptance lines fails, or
-when decapentaene was not run, and `walks` and `rhs` the same for
-`walks.md`'s and `rhs.md`'s.
+when decapentaene was neither run nor on the page, and `walks` and `rhs`
+the same for `walks.md`'s and `rhs.md`'s; the x86 column's lines count
+among `table`'s and `walks`'.
+`table --x86 <runs dir>` first writes `baseline_5410.json` from that
+directory's `cold` runs (`cold/`, `lrsb/cold/`), the x86 host's (#5410:
+`run --only cold --lrsb …` with `--binary` built at 5097e8f39). A system
+whose runs `runs/` does not hold keeps its section as the page has it, so
+the x86 column is written beside the GH200's on a box without #4986's runs.
 `ledger.py tree <run dir>` prints a run's scope tree. `run --only
 earlier,previous,step` makes those of the path's runs alone, which is
 what `write` reads.
@@ -221,6 +229,31 @@ The release binary was built at 5097e8f39 (origin/main when #4986
 started), and every run was under the card's lock (`with_gpu_card cuda`).
 Three sibling agents shared the box and compiled on its CPU while these
 ran, so the host rows carry that load. HIP was not run.
+
+## The x86 host's column (#5410, one H100 PCIe)
+
+`cold` again at #4986's commit on one H100 PCIe 80GB behind an x86 host,
+one run under the card's lock (`baseline_5410.json`, each system's last
+table in `redundancy.md` and `walks.md`, a mark a row). L-RSB's binary is
+5097e8f39 with `scopes_5410.patch`, trace scopes alone over E[W]
+backwards' host work before its walk. Without them its rest row was
+1.42 s, over the 1 s line, and 1.47 s of it is the zero of the outputs
+(Λ's host rows filled on the host). **The host side of L-RSB's `cold`**
+(the rows marked host loop or pinned copy) **is 29.7 s on the GH200 and
+57.2 s on x86**: host loops 16.8 s and 32.7 s, and pinned copies 12.8 s
+and 24.5 s. Its runs are 127.3 s and 258.6 s. **The carried step projected
+onto x86, the GH200's step row by row at `cold`'s ratio, is 203.9 s of
+runs and 216.3 s of wall time (p)**, with #5411's 12.6 s write on this
+card, against the 120 s target. The x86 column mixes the host's change
+with the card's. The device rows run 1.5 to 2× slower too, the Z-vectors
+1.9× and the CASSCF 1.8×, since this card is an H100 PCIe with HBM2e
+against the GH200's H100 with HBM3. So the ratio is not the host's alone.
+Sibling agents compiled on the box during the run, and the unpatched run
+an hour before was 236.4 s. The QD energies are the GH200's within
+3.9e-12 hartree (decapentaene 9.1e-13), so the same arithmetic ran. The
+gradients are not checked against the GH200's, because #4986 kept no
+gradient or coupling arrays. The baseline keeps this run's for the next
+host.
 
 ## The class walks backwards, inside
 

@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import re
 import struct
@@ -299,6 +300,15 @@ ROWS = [
         "nevpt2_response",
         BW + ("builders backwards", "own rdms backwards"),
     ),
+    # #5410's scopes (scopes_5410.patch): E[W] backwards' host work before
+    # its walk, which a run without them holds in its rest row.
+    (
+        "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows",
+        "nevpt2_response",
+        BW + ("zero outputs",),
+    ),
+    ("E[W] backwards' held forward arrays", "nevpt2_response", BW + ("held arrays",)),
+    ("E[W] backwards' walk targets", "nevpt2_response", BW + ("walk's targets",)),
     ("rest: E[W] backwards", "nevpt2_response", BW),
     (
         "The state's orbital source, z^c and Φ, right-hand side",
@@ -485,7 +495,12 @@ STAGES = [
     ),
     (
         "The builders and RDM adjoints backwards, the rest of E[W] backwards",
-        ("The RDM adjoints", "The builders backwards", "rest: E[W] backwards"),
+        (
+            "The RDM adjoints",
+            "The builders backwards",
+            "E[W] backwards'",
+            "rest: E[W] backwards",
+        ),
         7.54,
         7.54,
         "",
@@ -969,23 +984,515 @@ def acceptance(checks: dict) -> list[str]:
     return lines
 
 
+# ---------------------------------------------------------------- the x86 column
+
+# #5410: `cold` at 5097e8f39 (#4986's commit) on an x86 host with one H100
+# PCIe 80GB, beside #4986's GH200 run. Its timing.json, QD energies,
+# gradients, coupling and Z-vector calls are baseline_5410.json, which
+# `table --x86 DIR` writes from DIR's `cold` runs (DIR/cold, DIR/lrsb/cold).
+# The GH200's columns are read from the section `table` or `walks` writes
+# (from runs/, or the committed page's section when runs/ holds none), so
+# the column needs no GH200 run on the box.
+X86 = HERE / "baseline_5410.json"
+X86_COMMIT = "5097e8f39"
+# L-RSB's `cold` ran with scopes_5410.patch on that commit: trace scopes
+# only, over E[W] backwards' host work before its walk, which the GH200's
+# run holds in its rest row. Decapentaene's ran at the commit alone.
+X86_PATCH = HERE / "scopes_5410.patch"
+X86_BINARY = {
+    "decapentaene": X86_COMMIT,
+    "lrsb": f"{X86_COMMIT} + {X86_PATCH.name}",
+}
+# Acceptance (#5410): the same binary and inputs, so the QD energies are the
+# GH200's within the CASSCF's conv_tol_grad stopping bar, 1e-9 hartree, and
+# the gradients within 1e-8 hartree/bohr (response_tolerance 1e-10 with two
+# orders of margin).
+X86_ENERGY_BAR = 1e-9
+X86_GRADIENT_BAR = 1e-8
+# A row the GH200's `cold` spends under this is scaled by the runs' ratio,
+# not its own: a ratio of two near-zero timings is noise.
+X86_RATIO_FLOOR_S = 0.05
+# The carried L-RSB step's writes on this x86 H100 PCIe (#5411, write.md,
+# at 391cff945): the projected wall time takes them for the GH200's.
+X86_WRITE_S = 12.641
+
+DEVICE, PINNED, HOST, MIXED = "device", "pinned copy", "host loop", "mixed"
+# Each stage row's mark: device (its seconds are the device's, synced under
+# `sync_stages`), pinned copy (a wait on a host-device copy), host loop, or
+# mixed, which the pass's rows below it and walks.md open. A rest row is
+# host time no scope covers.
+STAGE_MARKS = {
+    "The SCF and B's build": DEVICE,
+    "The CASSCF": DEVICE,
+    "H̃'s point": DEVICE,
+    "rest: QD forward": HOST,
+    "The forward builders": DEVICE,
+    "Each root's": DEVICE,
+    "The pair's": DEVICE,
+    "E[W]'s walk": DEVICE,
+    "The class walks": MIXED,
+    "The RDM adjoints": DEVICE,
+    "The builders backwards": DEVICE,
+    "E[W] backwards'": HOST,
+    "The state's orbital source": DEVICE,
+    "h_PQ's orbital source": DEVICE,
+    "The Lagrangian's Z-vector": DEVICE,
+    "The Lagrangian's symmetry gate": DEVICE,
+    "h_PQ's Z-vector": DEVICE,
+    "h_PQ's symmetry gate": DEVICE,
+    "D^PT2": DEVICE,
+    "The d^CAS": DEVICE,
+    "of it, the probe column": DEVICE,
+    "The derivative passes'": DEVICE,
+    "The derivative pass,": MIXED,
+    "densities": DEVICE,
+    "The one-electron gradient": HOST,
+    "The host sum": HOST,
+    "rest:": HOST,
+}
+# The pass's rows (pass_table's labels): the host Fock and the store's
+# assembly are host loops (#5746), the store's rows up and the fit's own
+# scope pinned copies (its upload and download, #5747: 4.8 s of its 6.5 s).
+PASS_MARKS = {
+    "of it, the Fock": HOST,
+    "of it, the store's assembly": HOST,
+    "of it, pass two's rows of the store up": PINNED,
+    "of it, the fit's own scope": PINNED,
+}
+# The walks' rows, by the scope a row is the own time of (OWN's keys).
+WALK_MARKS = {
+    "block fetch": PINNED,
+    "bars drain": PINNED,
+    "scatter": HOST,
+    "gather": HOST,
+}
+
+
+def stage_mark(label: str) -> str:
+    hits = [m for p, m in STAGE_MARKS.items() if label.startswith(p)]
+    if not hits:
+        sys.exit(f"row {label!r} has no mark")
+    return hits[0]
+
+
+def pass_mark(label: str) -> str:
+    return next((m for p, m in PASS_MARKS.items() if label.startswith(p)), DEVICE)
+
+
+def walk_mark(label: str) -> str:
+    last = label.split(" › ")[-1]
+    keys = [k for k, own in OWN.items() if own == last]
+    return WALK_MARKS.get(keys[0], DEVICE) if keys else HOST
+
+
+def md_table(text: str, head: str) -> tuple[list[str], list[list[str]]]:
+    """The first markdown table in `text` whose header line starts with
+    `head`: its header cells and its rows' cells, labels stripped of
+    indent and bold."""
+    lines = text.splitlines()
+    try:
+        at = next(i for i, line in enumerate(lines) if line.startswith(head))
+    except StopIteration:
+        sys.exit(f"no table headed {head!r}")
+
+    def cells(line: str) -> list[str]:
+        return [c.strip().strip("*").strip() for c in line.strip()[1:-1].split("|")]
+
+    rows = []
+    for line in lines[at + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append(cells(line))
+    return cells(lines[at]), rows
+
+
+def seconds(cell: str) -> float:
+    return float(cell) if cell else 0.0
+
+
+def section(text: str, name: str) -> str | None:
+    """A system's `### name` section of a page, less its x86 subsection."""
+    at = text.find(f"### {name}\n")
+    if at < 0:
+        return None
+    body = text[at:]
+    end = body.find("\n### ", 1)
+    body = body if end < 0 else body[: end + 1]
+    cut = body.find(X86_HEAD)
+    return (body if cut < 0 else body[:cut]).rstrip("\n") + "\n"
+
+
+X86_HEAD = "#### The x86 host's `cold` (#5410)"
+
+
+def write_x86(runs: Path) -> None:
+    """baseline_5410.json from `runs`' `cold` runs, each system's."""
+    out = {
+        "issue": 5410,
+        "commit": X86_COMMIT,
+        "patch": X86_PATCH.name,
+        "patch_sha256": hashlib.sha256(X86_PATCH.read_bytes()).hexdigest(),
+        "systems": {},
+    }
+    for system, _, into in SYSTEMS:
+        run = runs / into.relative_to(RUNS) / "cold"
+        if not (run / "timing.json").exists():
+            sys.exit(f"{run}: no timing.json")
+        probe, calls = zvector_calls(run.parent / "cold.log")
+        timing = load(run)
+        out["card"] = f"{timing['cards'][0]} (x86)"
+        out["systems"][system] = {
+            "binary": X86_BINARY[system],
+            "eigenvalues": qd_energies(run),
+            "gradient": read_npy(run / "gradient.npy"),
+            "nac": read_npy(run / "nac.npy"),
+            "probe": probe,
+            "calls": calls,
+            "timing": timing,
+        }
+    X86.write_text(json.dumps(out, indent=1) + "\n")
+    print(f"wrote {X86}")
+
+
+def x86_rows(x: dict) -> list[tuple[str, float]]:
+    """The x86 `cold`'s stage rows, the main table's labels and order (the
+    "" rows joined above, each Z-vector row followed by its probe row)."""
+    rows: list[list] = []
+    for (label, _, _), (c, s) in zip(ROWS, measure(x["timing"]), strict=True):
+        if label == "":
+            rows[-1][1] += c
+            rows[-1][2] += s
+        else:
+            rows.append([label, c, s])
+    counts = [c for label, c, _ in rows if label in ZROWS]
+    if sum(counts) != len(x["calls"]):
+        sys.exit(f"x86 cold: {sum(counts)} Z-vector scopes but {len(x['calls'])}")
+    out, first, done = [], 0, False
+    for label, c, s in rows:
+        out.append((label, s))
+        if label in ZROWS:
+            own = sum(x["calls"][first : first + c])
+            first += c
+            share = 0.0
+            if x["probe"] and own and not done:
+                share, done = s * x["probe"] / (x["probe"] + own), True
+            out.append((PROBE, share))
+    return out
+
+
+def x86_table(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
+    """The x86 `cold`'s column beside the GH200's, a mark a row, the step's
+    rows scaled row by row by `cold`'s ratio (p), and its acceptance."""
+    x = json.loads(X86.read_text())["systems"][system]
+    t = x["timing"]
+    head, got = md_table(body, "| Stage | #4981 s (run 0 + run 1) |")
+    ci, si = head.index("`cold` s"), head.index("`step` s")
+    ends = ("The steps'", "`execute`")
+    page = [(r[0], seconds(r[ci]), seconds(r[si])) for r in got]
+    page = [s for s in page if not s[0].startswith(ends)]
+    # The page's order: the steps' runs, their writes, `execute`.
+    totals = [r for r in got if r[0].startswith(ends)]
+    mine = x86_rows(x)
+    # A row the page lacks is one of #5410's scopes: the GH200's run holds
+    # its time in its rest row, so its GH200 cells are 0.
+    stage, at = [], 0
+    for label, _ in mine:
+        if at < len(page) and page[at][0] == label:
+            stage.append(page[at])
+            at += 1
+        elif label.startswith("E[W] backwards'"):
+            stage.append((label, 0.0, 0.0))
+        else:
+            sys.exit(f"{name}: the page has no row {label!r}")
+    if at != len(page):
+        sys.exit(f"{name}: the page's rows are not the ledger's ROWS")
+    run_gh, write_gh, exe_gh = ((seconds(r[ci]), seconds(r[si])) for r in totals)
+    run_x = sum(s["run"] for s in t["steps"]) * NS
+    exe_x = t["execute"] * NS
+    whole = run_x / run_gh[0]
+
+    def ratio(cold_gh: float, cold_x: float) -> float:
+        return cold_x / cold_gh if cold_gh >= X86_RATIO_FLOOR_S else whole
+
+    p_head, p_gh = md_table(body, "| Row | `cold` calls |")
+    pc, ps = p_head.index("`cold` s"), p_head.index("`step` s")
+    _, p_x = md_table("\n".join(pass_table([t])[0]), "| Row | `cold` calls |")
+    if [r[0] for r in p_gh] != [r[0] for r in p_x]:
+        sys.exit(f"{name}: the page's pass rows are not pass_table's")
+    lines = [
+        X86_HEAD,
+        "",
+        f"`cold` again on one {json.loads(X86.read_text())['card']}, the release "
+        f"binary at {x['binary']} (#4986's commit), one run under the card's "
+        "lock (`baseline_5410.json`), beside the GH200's `cold` above. "
+        + (
+            f"{X86_PATCH.name} adds trace scopes alone (no arithmetic) over "
+            "E[W] backwards' host work before its walk: its rows "
+            "(`E[W] backwards' …`) are 0 in the GH200's column, whose rest "
+            "row holds their time, so each of them and the rest row is "
+            "projected from the GH200's rest row at its share of the x86's. "
+            if X86_PATCH.name in x["binary"]
+            else ""
+        )
+        + "A row's mark "
+        "says what its seconds are: device (synced under `sync_stages`), "
+        "pinned copy (a wait on a host-device copy), host loop, or mixed "
+        "(opened below, or in walks.md). The x86 step is the GH200's step "
+        "row scaled by that row's `cold` ratio (rows under "
+        f"{X86_RATIO_FLOOR_S} s in the GH200's `cold` by the runs' ratio, "
+        f"{whole:.3f}), so it is projected, **(p)**.",
+        "",
+        "| Stage | Mark | `cold` GH200 s | `cold` x86 s | x86 / GH200 "
+        "| `step` GH200 s | `step` x86 s (p) |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    host = {HOST: [0.0, 0.0], PINNED: [0.0, 0.0]}
+    step_p = 0.0
+    # #5410's scopes split the GH200's `rest: E[W] backwards` on x86 alone:
+    # each of their rows and the rest row is projected from the GH200's
+    # rest row, at its share of it.
+    split = ("E[W] backwards'", "rest: E[W] backwards")
+    rest_gh = next((c, st) for lb, c, st in stage if lb == split[1])
+    for (label, cold_gh, step_gh), (_, cold_x) in zip(stage, mine, strict=True):
+        mark = stage_mark(label)
+        r = ratio(cold_gh, cold_x)
+        if label.startswith(split) and rest_gh[0] >= X86_RATIO_FLOOR_S:
+            r = cold_x / rest_gh[0]
+            step_gh = rest_gh[1] if label == split[1] else 0.0
+            projected = rest_gh[1] * r
+        else:
+            projected = step_gh * r
+        probe = label == PROBE
+        if not probe:
+            step_p += projected
+            if mark in host:
+                host[mark][0] += cold_gh
+                host[mark][1] += cold_x
+        lines.append(
+            f"| {'  ' if probe else ''}{label} | {mark} | {cold_gh:.3f} "
+            f"| {cold_x:.3f} | {r:.2f} | {step_gh:.3f} | {projected:.3f} |"
+        )
+        if label.startswith("The derivative pass,"):
+            for g, m in zip(p_gh, p_x, strict=True):
+                if g[0].startswith(("The pass", "The Γ build", "The fit")):
+                    continue
+                pm = pass_mark(g[0])
+                cg, cx, sg = seconds(g[pc]), seconds(m[pc]), seconds(g[ps])
+                rr = ratio(cg, cx)
+                if pm in host:
+                    host[pm][0] += cg
+                    host[pm][1] += cx
+                lines.append(
+                    f"|   {g[0]} | {pm} | {cg:.3f} | {cx:.3f} | {rr:.2f} "
+                    f"| {sg:.3f} | {sg * rr:.3f} |"
+                )
+    walks_host = x86_walk_host(name, system)
+    for mark, (a, b) in walks_host.items():
+        host[mark][0] += a
+        host[mark][1] += b
+    overhead = exe_gh[1] - run_gh[1] - write_gh[1]
+    write_p = X86_WRITE_S if system == "lrsb" else write_gh[1]
+    exe_p = step_p + write_p + overhead
+    lines += [
+        f"| **The steps' runs, summed** | | **{run_gh[0]:.3f}** | **{run_x:.3f}** "
+        f"| {whole:.2f} | **{run_gh[1]:.3f}** | **{step_p:.3f}** |",
+        f"| **`execute`, the run's wall time** | | **{exe_gh[0]:.3f}** "
+        f"| **{exe_x:.3f}** | {exe_x / exe_gh[0]:.2f} | **{exe_gh[1]:.3f}** "
+        f"| **{exe_p:.3f}** |",
+        "",
+        "The host side of `cold`, the rows marked host loop or pinned copy "
+        "(the stage rows, the pass's rows above and walks.md's rows inside "
+        "the class walks backwards): "
+        f"host loops {host[HOST][0]:.3f} s on the GH200 and {host[HOST][1]:.3f} s "
+        f"on x86, pinned copies {host[PINNED][0]:.3f} s and {host[PINNED][1]:.3f} s, "
+        f"together {host[HOST][0] + host[PINNED][0]:.3f} s and "
+        f"{host[HOST][1] + host[PINNED][1]:.3f} s.",
+        "",
+        f"The step on x86 (p): {step_p:.3f} s of runs, and {exe_p:.3f} s of wall "
+        f"time with its writes ("
+        + (
+            f"{X86_WRITE_S:.3f} s, #5411's on this card at 391cff945, for the "
+            f"GH200's {write_gh[1]:.3f} s"
+            if system == "lrsb"
+            else f"the GH200's {write_gh[1]:.3f} s"
+        )
+        + f") and the GH200's {overhead:+.3f} s of `execute` outside its runs "
+        f"and writes, against the target's {TARGET_S:.0f} s: "
+        f"{exe_p - TARGET_S:+.3f} s (p).",
+        "",
+    ]
+    acc = x86_acceptance(name, body, x, run_x, mine)
+    return [*lines, "Acceptance (the x86 column's check):", "", *acc, ""], acc
+
+
+def x86_acceptance(name, body, x, run_x, mine) -> list[str]:
+    rest = sum(s for label, s in mine if label.startswith("rest:"))
+    rows = sum(s for label, s in mine if label != PROBE)
+    gap = abs(run_x - (rows - rest))
+    out = [
+        f"- x86 `cold`: the named rows sum to the steps' runs within {gap:.3f} s "
+        f"(the rest rows), against {SUM_BAR_S} s: "
+        + ("pass" if gap <= SUM_BAR_S else "FAIL")
+    ]
+    m = re.search(r"against `cold`'s (\[[^\]]*\])", body)
+    if m is None:
+        sys.exit(f"{name}: the page quotes no `cold` QD energies")
+    gh = json.loads(m.group(1))
+    de = largest_delta(x["eigenvalues"], gh)
+    out.append(
+        f"- x86 `cold`'s QD energies {x['eigenvalues']} against the GH200's "
+        f"{gh}: max |ΔE| {de:.2e} hartree against {X86_ENERGY_BAR:.0e}: "
+        + ("pass" if de <= X86_ENERGY_BAR else "FAIL")
+    )
+    out.append(
+        "- x86 `cold`'s gradients against the GH200's, bar "
+        f"{X86_GRADIENT_BAR:.0e} hartree/bohr: not checked, #4986 kept no "
+        "`gradient.npy` (runs/ is gitignored and its box is gone); "
+        "`baseline_5410.json` keeps this run's, max |g| "
+        f"{max(abs(v) for v in x['gradient']):.6e}, for the next host's"
+    )
+    return out
+
+
+def x86_walk_rows(x: dict) -> list[tuple[str, float, float]]:
+    """The x86 `cold`'s walks rows: label (walks_table's), own s, waits s."""
+    steps = {s["name"]: s for s in x["timing"]["steps"]}
+    root = node(steps["nevpt2_response"], WALKS)
+    if root is None:
+        sys.exit(f"x86 cold: no {' > '.join(WALKS)} scope")
+    out = []
+    for row in walk_rows(root):
+        p = row["path"]
+        out.append(
+            (" › ".join(p[:-1] + (OWN.get(p[-1], p[-1]),)), row["own"], row["waits"])
+        )
+    return out
+
+
+def walks_section(name: str) -> str:
+    text = (HERE / "walks.md").read_text()
+    body = section(text, name)
+    if body is None:
+        sys.exit(f"walks.md holds no section for {name}")
+    return body
+
+
+def x86_walk_host(name: str, system: str) -> dict:
+    """walks.md's rows' host loops and pinned copies, the GH200's `cold`
+    and the x86's: {mark: [GH200 s, x86 s]}."""
+    x = json.loads(X86.read_text())["systems"][system]
+    head, got = md_table(walks_section(name), "| Row (own time) |")
+    ci = head.index("`cold` s")
+    gh = {r[0]: seconds(r[ci]) for r in got}
+    out = {HOST: [0.0, 0.0], PINNED: [0.0, 0.0]}
+    for label, own, _ in x86_walk_rows(x):
+        mark = walk_mark(label)
+        if mark in out:
+            out[mark][0] += gh.get(label, 0.0)
+            out[mark][1] += own
+    return out
+
+
+def x86_walks(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
+    """walks.md's x86 column: the x86 `cold`'s walks beside the GH200's,
+    a mark a row, the step's rows scaled by `cold`'s ratio (p)."""
+    x = json.loads(X86.read_text())["systems"][system]
+    head, got = md_table(body, "| Row (own time) |")
+    ci, si = head.index("`cold` s"), head.index("`step` s")
+    gh = {r[0]: (seconds(r[ci]), seconds(r[si])) for r in got}
+    mine = x86_walk_rows(x)
+    missing = [label for label, _, _ in mine if label not in gh]
+    if missing:
+        sys.exit(f"{name}: walks.md has no rows {missing}")
+    total = "The class walks backwards"
+    wall_gh = gh[total]
+    steps = {s["name"]: s for s in x["timing"]["steps"]}
+    wall_x = node(steps["nevpt2_response"], WALKS)["total"] * NS
+    whole = wall_x / wall_gh[0]
+    lines = [
+        X86_HEAD,
+        "",
+        "The x86 `cold`'s walks (`baseline_5410.json`, `redundancy.md`'s x86 "
+        "column) beside the GH200's, a mark a row: device, pinned copy (the "
+        "fetch's upload and the drain's download, and their waits) or host "
+        "loop (the scatter onto Λ's host rows). The x86 step is the GH200's "
+        "step row scaled by the row's `cold` ratio (rows under "
+        f"{X86_RATIO_FLOOR_S} s by the walks' ratio, {whole:.3f}): **(p)**.",
+        "",
+        "| Row (own time) | Mark | `cold` GH200 s | `cold` x86 s | `cold` x86 "
+        "waits s | x86 / GH200 | `step` GH200 s | `step` x86 s (p) |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    sums = {HOST: [0.0, 0.0, 0.0], PINNED: [0.0, 0.0, 0.0], DEVICE: [0.0, 0.0, 0.0]}
+    named, step_p = 0.0, 0.0
+    for label, own, waits in mine:
+        mark = walk_mark(label)
+        cold_gh, step_gh = gh[label]
+        r = own / cold_gh if cold_gh >= X86_RATIO_FLOOR_S else whole
+        named += own
+        step_p += step_gh * r
+        for k, v in enumerate((cold_gh, own, step_gh * r)):
+            sums[mark][k] += v
+        lines.append(
+            f"| {label} | {mark} | {cold_gh:.3f} | {own:.3f} | {waits:.3f} "
+            f"| {r:.2f} | {step_gh:.3f} | {step_gh * r:.3f} |"
+        )
+    rest = wall_x - named
+    lines += [
+        f"| rest: qd walk backwards, no scope | {HOST} | "
+        f"{gh.get('rest: qd walk backwards, no scope', (0.0, 0.0))[0]:.3f} "
+        f"| {rest:.3f} | | | | |",
+        f"| **{total}** | | **{wall_gh[0]:.3f}** | **{wall_x:.3f}** | "
+        f"| {whole:.2f} | **{wall_gh[1]:.3f}** | **{step_p:.3f}** |",
+        "",
+        "By mark, `cold` on the GH200, on x86, and the x86 step (p): "
+        + "; ".join(
+            f"{mark} {a:.3f}, {b:.3f} and {c:.3f} s" for mark, (a, b, c) in sums.items()
+        )
+        + ".",
+        "",
+    ]
+    acc = [
+        f"- x86 `cold`: the named rows sum to the walks' {wall_x:.3f} s within "
+        f"{abs(rest):.3f} s (the rest row), against {SUM_BAR_S} s: "
+        + ("pass" if abs(rest) <= SUM_BAR_S else "FAIL")
+    ]
+    return [*lines, "Acceptance (the x86 column's check):", "", *acc, ""], acc
+
+
 def cmd_table(args: argparse.Namespace) -> None:
+    if args.x86:
+        write_x86(Path(args.x86).resolve())
+    page = HERE / "redundancy.md"
+    was = page.read_text() if page.exists() else ""
+    x86 = json.loads(X86.read_text())["systems"] if X86.exists() else {}
     out = [HEADER, ""]
     fails = False
     printed = []
     for system, name, into in SYSTEMS:
-        if not all((into / n / "timing.json").exists() for n in RUN_NAMES):
+        if all((into / n / "timing.json").exists() for n in RUN_NAMES):
+            body, checks = table(name, system, into)
+            acc = acceptance(checks)
+            body = [*body, "Acceptance (`ledger.py table`'s check):", "", *acc, ""]
+            printed += [name, *acc]
+            fails |= any("FAIL" in line for line in acc)
+        elif (kept := section(was, name)) and "Not run" not in kept:
+            # The runs are another box's (#4986's GH200): keep their record.
+            body = kept.splitlines() + [""]
+            printed.append(f"{name}: runs/ holds none, the page's section kept")
+        else:
             out += [f"### {name}", "", "Not run: `runs/` holds no step of it.", ""]
             printed.append(f"{name}: not run")
             if system == "decapentaene":
                 fails = True
             continue
-        body, checks = table(name, system, into)
-        acc = acceptance(checks)
-        out += [*body, "Acceptance (`ledger.py table`'s check):", "", *acc, ""]
-        printed += [name, *acc]
-        fails |= any("FAIL" in line for line in acc)
-    (HERE / "redundancy.md").write_text("\n".join(out))
+        out += body
+        if system in x86:
+            lines, acc = x86_table(name, system, "\n".join(body))
+            out += lines
+            printed += acc
+            fails |= any("FAIL" in line for line in acc)
+    page.write_text("\n".join(out))
     print("\n".join(printed))
     if fails:
         sys.exit(1)
@@ -1016,7 +1523,11 @@ carried or probed already runs none.
 card's lock held, the release binary at 5097e8f39. #4981's and #4860's
 numbers are one H100 80GB HBM3 behind an x86 host, so a saving against
 them holds the card's change with the ports'; `cold` is this card's
-like-for-like reference."""
+like-for-like reference. Each system closes on #5410's x86 column: `cold`
+again at 5097e8f39 on one H100 PCIe 80GB behind an x86 host
+(`baseline_5410.json`), a mark a row, and the step projected onto that
+host row by row (p). With no runs in `runs/`, `table` keeps a system's
+section as the page holds it and writes the x86 column beside it."""
 
 
 # ---------------------------------------------------------------- walks.md
@@ -1352,19 +1863,32 @@ def cmd_walks(args: argparse.Namespace) -> None:
     out = [WALKS_HEADER, ""]
     fails = False
     printed = []
+    page = HERE / "walks.md"
+    was = page.read_text() if page.exists() else ""
+    x86 = json.loads(X86.read_text())["systems"] if X86.exists() else {}
     for system, name, into in SYSTEMS:
-        if not all((into / n / "timing.json").exists() for n in WALK_RUNS):
+        if all((into / n / "timing.json").exists() for n in WALK_RUNS):
+            body, checks = walks_table(name, system, into)
+            acc = walks_acceptance(checks, redundancy_energies(name))
+            body = [*body, "Acceptance (`ledger.py walks`' check):", "", *acc, ""]
+            printed += [name, *acc]
+            fails |= any("FAIL" in line for line in acc)
+        elif (kept := section(was, name)) and "Not run" not in kept:
+            body = kept.splitlines() + [""]
+            printed.append(f"{name}: runs/ holds none, the page's section kept")
+        else:
             out += [f"### {name}", "", "Not run: `runs/` holds no step of it.", ""]
             printed.append(f"{name}: not run")
             if system == "decapentaene":
                 fails = True
             continue
-        body, checks = walks_table(name, system, into)
-        acc = walks_acceptance(checks, redundancy_energies(name))
-        out += [*body, "Acceptance (`ledger.py walks`' check):", "", *acc, ""]
-        printed += [name, *acc]
-        fails |= any("FAIL" in line for line in acc)
-    (HERE / "walks.md").write_text("\n".join(out))
+        out += body
+        if system in x86:
+            lines, acc = x86_walks(name, system, "\n".join(body))
+            out += lines
+            printed += acc
+            fails |= any("FAIL" in line for line in acc)
+    page.write_text("\n".join(out))
     print("\n".join(printed))
     if fails:
         sys.exit(1)
@@ -1394,7 +1918,9 @@ slab and drain scopes do not cover: its kernels and their host waits.
 bars' zero and the bras' weights; the pairs' hand-off is a row of its own.
 
 #4986's runs: one GH200 480GB, #4981's one H100 80GB HBM3 (`README.md`,
-"The verdict")."""
+"The verdict"). Each system closes on #5410's x86 column, `cold` again at
+5097e8f39 on one H100 PCIe 80GB behind an x86 host (`baseline_5410.json`),
+a mark a row."""
 
 
 # ---------------------------------------------------------------- write.md
@@ -1892,6 +2418,11 @@ def main() -> None:
     )
     run.set_defaults(func=cmd_run)
     tab = sub.add_parser("table", help="write redundancy.md from runs/")
+    tab.add_argument(
+        "--x86",
+        metavar="DIR",
+        help="write baseline_5410.json from DIR's `cold` runs first (#5410)",
+    )
     tab.set_defaults(func=cmd_table)
     walks = sub.add_parser("walks", help="write walks.md from runs/")
     walks.set_defaults(func=cmd_walks)

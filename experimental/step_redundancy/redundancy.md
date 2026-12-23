@@ -17,7 +17,11 @@ carried or probed already runs none.
 card's lock held, the release binary at 5097e8f39. #4981's and #4860's
 numbers are one H100 80GB HBM3 behind an x86 host, so a saving against
 them holds the card's change with the ports'; `cold` is this card's
-like-for-like reference.
+like-for-like reference. Each system closes on #5410's x86 column: `cold`
+again at 5097e8f39 on one H100 PCIe 80GB behind an x86 host
+(`baseline_5410.json`), a mark a row, and the step projected onto that
+host row by row (p). With no runs in `runs/`, `table` keeps a system's
+section as the page holds it and writes the x86 column beside it.
 
 ### Decapentaene π CAS(10,10), SA(2), cc-pVDZ / cc-pVDZ-JKFIT
 
@@ -146,6 +150,76 @@ Acceptance (`ledger.py table`'s check):
 - `coupled`'s gradients, both states, against `cold`'s: max |Δg| 2.86e-07 hartree/bohr against 1e-06: pass
 - `coupled`'s coupling against `cold`'s, its sign aligned (flipped): largest |Δ| 4.42e-07 of `cold`'s largest component, 3.2777e-01, against 1e-06: pass
 
+#### The x86 host's `cold` (#5410)
+
+`cold` again on one NVIDIA H100 PCIe (x86), the release binary at 5097e8f39 (#4986's commit), one run under the card's lock (`baseline_5410.json`), beside the GH200's `cold` above. A row's mark says what its seconds are: device (synced under `sync_stages`), pinned copy (a wait on a host-device copy), host loop, or mixed (opened below, or in walks.md). The x86 step is the GH200's step row scaled by that row's `cold` ratio (rows under 0.05 s in the GH200's `cold` by the runs' ratio, 1.398), so it is projected, **(p)**.
+
+| Stage | Mark | `cold` GH200 s | `cold` x86 s | x86 / GH200 | `step` GH200 s | `step` x86 s (p) |
+|---|---|---|---|---|---|---|
+| The SCF and B's build (overlap to scf, seven steps) | device | 0.252 | 0.523 | 2.08 | 0.248 | 0.515 |
+| The CASSCF | device | 0.722 | 1.083 | 1.50 | 0.563 | 0.844 |
+| H̃'s point: h, B over every pair, F, the Hessian | device | 0.070 | 0.144 | 2.05 | 0.068 | 0.139 |
+| rest: QD forward, H_eff | host loop | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| The forward builders: the shared arrays, the rest | device | 0.035 | 0.100 | 1.40 | 0.036 | 0.050 |
+| Each root's `rdm3` | device | 0.024 | 0.018 | 1.40 | 0.023 | 0.032 |
+| The pair's `trans_rdm3` | device | 0.014 | 0.009 | 1.40 | 0.014 | 0.020 |
+| E[W]'s walk forward | device | 0.252 | 0.558 | 2.21 | 0.251 | 0.556 |
+| The class walks backwards | mixed | 1.070 | 1.877 | 1.75 | 1.052 | 1.845 |
+| The RDM adjoints: `trans_rdm3_adjoint`'s hand-off | device | 0.017 | 0.022 | 1.40 | 0.017 | 0.024 |
+| The builders backwards | device | 0.185 | 0.276 | 1.49 | 0.178 | 0.265 |
+| The RDM adjoints: `rdm3_adjoint` | device | 0.060 | 0.085 | 1.42 | 0.059 | 0.084 |
+| E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows | host loop | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| E[W] backwards' held forward arrays | host loop | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| E[W] backwards' walk targets | host loop | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| rest: E[W] backwards | host loop | 0.017 | 0.084 | 1.40 | 0.016 | 0.022 |
+| The state's orbital source, z^c and Φ, right-hand side | device | 0.489 | 0.938 | 1.92 | 0.473 | 0.908 |
+| The Lagrangian's Z-vector | device | 1.438 | 1.742 | 1.21 | 0.565 | 0.685 |
+|   of it, the probe column (columns' share, no scope) | device | 0.352 | 0.426 | 1.21 | 0.000 | 0.000 |
+| The Lagrangian's symmetry gate | device | 0.267 | 0.433 | 1.62 | 0.000 | 0.000 |
+| h_PQ's orbital source, z^c and Φ, right-hand side | device | 0.266 | 0.503 | 1.89 | 0.256 | 0.484 |
+| h_PQ's Z-vector | device | 0.557 | 0.659 | 1.18 | 0.303 | 0.359 |
+|   of it, the probe column (columns' share, no scope) | device | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| h_PQ's symmetry gate | device | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| rest: h_PQ lagrangian | host loop | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| D^PT2's second forward walk of the diagonal pairs' kets | device | 0.143 | 0.167 | 1.17 | 0.145 | 0.169 |
+| The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843) | device | 0.003 | 0.004 | 1.40 | 0.003 | 0.004 |
+| rest: lagrangian | host loop | 0.001 | 0.001 | 1.40 | 0.015 | 0.021 |
+| rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ) | host loop | 0.003 | 0.007 | 1.40 | 0.004 | 0.006 |
+| The derivative passes' prelude: J/K at the point | device | 0.021 | 0.034 | 1.40 | 0.021 | 0.029 |
+| The derivative pass, an adjoint each | mixed | 1.766 | 1.228 | 0.70 | 1.764 | 1.226 |
+|   of it, the adjoint's RDMs | device | 0.020 | 0.023 | 1.40 | 0.020 | 0.028 |
+|   of it, its J/K: broadcast | device | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+|   of it, its J/K: contract | device | 0.005 | 0.007 | 1.40 | 0.005 | 0.007 |
+|   of it, its J/K: reduce | device | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+|   of it, the Fock, F + F_L | host loop | 0.001 | 0.001 | 1.40 | 0.001 | 0.001 |
+|   of it, the store's assembly | host loop | 0.188 | 0.315 | 1.68 | 0.189 | 0.317 |
+|   of it, the Coulomb vectors | device | 0.014 | 0.018 | 1.40 | 0.014 | 0.020 |
+|   of it, pass two's rows of the store up | pinned copy | 0.135 | 0.233 | 1.73 | 0.134 | 0.231 |
+|   of it, pass two's Γ gemms | device | 0.007 | 0.011 | 1.40 | 0.007 | 0.010 |
+|   of it, the partner T^w = Cᵀ B C's transform | device | 0.038 | 0.073 | 1.40 | 0.037 | 0.052 |
+|   of it, the fit's own scope (`upload`, `trsm`, `product`, `download`) | pinned copy | 0.194 | 0.287 | 1.48 | 0.192 | 0.284 |
+|   The three-centre derivative kernels | device | 1.143 | 0.234 | 0.20 | 1.146 | 0.235 |
+|   rest: pass, no scope (κ, the densities' gemms) | device | 0.019 | 0.025 | 1.40 | 0.019 | 0.027 |
+| rest: df_gradient | host loop | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| densities | device | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| The one-electron gradient, host | host loop | 0.127 | 0.354 | 2.78 | 0.140 | 0.390 |
+| The host sum: `gradient`'s metric terms | host loop | 0.027 | 0.059 | 1.40 | 0.026 | 0.036 |
+| rest: gradient | host loop | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| The host sum: `nac`'s one-electron terms | host loop | 0.048 | 0.101 | 1.40 | 0.047 | 0.066 |
+| rest: nac | host loop | 0.000 | 0.000 | 1.40 | 0.000 | 0.000 |
+| **The steps' runs, summed** | | **7.873** | **11.010** | 1.40 | **6.288** | **8.779** |
+| **`execute`, the run's wall time** | | **7.842** | **10.921** | 1.39 | **6.770** | **9.261** |
+
+The host side of `cold`, the rows marked host loop or pinned copy (the stage rows, the pass's rows above and walks.md's rows inside the class walks backwards): host loops 0.510 s on the GH200 and 1.033 s on x86, pinned copies 0.364 s and 0.586 s, together 0.874 s and 1.619 s.
+
+The step on x86 (p): 8.779 s of runs, and 9.261 s of wall time with its writes (the GH200's 0.512 s) and the GH200's -0.030 s of `execute` outside its runs and writes, against the target's 120 s: -110.739 s (p).
+
+Acceptance (the x86 column's check):
+
+- x86 `cold`: the named rows sum to the steps' runs within 0.092 s (the rest rows), against 1.0 s: pass
+- x86 `cold`'s QD energies [-386.9621125527886, -386.7967763592568] against the GH200's [-386.9621125527893, -386.7967763592577]: max |ΔE| 9.09e-13 hartree against 1e-09: pass
+- x86 `cold`'s gradients against the GH200's, bar 1e-08 hartree/bohr: not checked, #4986 kept no `gradient.npy` (runs/ is gitignored and its box is gone); `baseline_5410.json` keeps this run's, max |g| 1.189697e-01, for the next host's
+
 ### L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT
 
 | Stage | #4981 s (run 0 + run 1) | `cold` calls | `cold` s | `step` calls | `step` s | `coupled` calls | `coupled` s |
@@ -272,3 +346,73 @@ Acceptance (`ledger.py table`'s check):
 - `coupled`'s QD energies [-987.6063147944536, -987.5343326198232] against `cold`'s [-987.6063147943172, -987.5343326201798]: max |ΔE| 3.57e-10 hartree, not gated (the CASSCFs stop at two points within conv_tol_grad)
 - `coupled`'s gradients, both states, against `cold`'s: max |Δg| 8.63e-08 hartree/bohr against 1e-06: pass
 - `coupled`'s coupling against `cold`'s, its sign aligned (flipped): largest |Δ| 7.93e-08 of `cold`'s largest component, 3.8371e-01, against 1e-06: pass
+
+#### The x86 host's `cold` (#5410)
+
+`cold` again on one NVIDIA H100 PCIe (x86), the release binary at 5097e8f39 + scopes_5410.patch (#4986's commit), one run under the card's lock (`baseline_5410.json`), beside the GH200's `cold` above. scopes_5410.patch adds trace scopes alone (no arithmetic) over E[W] backwards' host work before its walk: its rows (`E[W] backwards' …`) are 0 in the GH200's column, whose rest row holds their time, so each of them and the rest row is projected from the GH200's rest row at its share of the x86's. A row's mark says what its seconds are: device (synced under `sync_stages`), pinned copy (a wait on a host-device copy), host loop, or mixed (opened below, or in walks.md). The x86 step is the GH200's step row scaled by that row's `cold` ratio (rows under 0.05 s in the GH200's `cold` by the runs' ratio, 2.032), so it is projected, **(p)**.
+
+| Stage | Mark | `cold` GH200 s | `cold` x86 s | x86 / GH200 | `step` GH200 s | `step` x86 s (p) |
+|---|---|---|---|---|---|---|
+| The SCF and B's build (overlap to scf, seven steps) | device | 1.735 | 2.766 | 1.59 | 1.741 | 2.775 |
+| The CASSCF | device | 12.662 | 22.325 | 1.76 | 9.705 | 17.112 |
+| H̃'s point: h, B over every pair, F, the Hessian | device | 2.270 | 4.104 | 1.81 | 2.253 | 4.074 |
+| rest: QD forward, H_eff | host loop | 0.000 | 0.000 | 2.03 | 0.000 | 0.000 |
+| The forward builders: the shared arrays, the rest | device | 0.583 | 1.597 | 2.74 | 0.573 | 1.570 |
+| Each root's `rdm3` | device | 0.321 | 0.504 | 1.57 | 0.322 | 0.505 |
+| The pair's `trans_rdm3` | device | 0.109 | 0.149 | 1.37 | 0.109 | 0.149 |
+| E[W]'s walk forward | device | 3.680 | 7.631 | 2.07 | 3.678 | 7.627 |
+| The class walks backwards | mixed | 29.721 | 59.064 | 1.99 | 29.310 | 58.247 |
+| The RDM adjoints: `trans_rdm3_adjoint`'s hand-off | device | 0.525 | 0.691 | 1.32 | 0.525 | 0.691 |
+| The builders backwards | device | 3.102 | 5.574 | 1.80 | 3.025 | 5.435 |
+| The RDM adjoints: `rdm3_adjoint` | device | 1.809 | 2.644 | 1.46 | 1.812 | 2.649 |
+| E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows | host loop | 0.000 | 1.473 | 4.89 | 0.000 | 1.399 |
+| E[W] backwards' held forward arrays | host loop | 0.000 | 0.000 | 0.00 | 0.000 | 0.000 |
+| E[W] backwards' walk targets | host loop | 0.000 | 0.000 | 0.00 | 0.000 | 0.000 |
+| rest: E[W] backwards | host loop | 0.301 | 0.001 | 0.00 | 0.286 | 0.001 |
+| The state's orbital source, z^c and Φ, right-hand side | device | 8.275 | 31.204 | 3.77 | 8.190 | 30.884 |
+| The Lagrangian's Z-vector | device | 24.151 | 47.166 | 1.95 | 9.577 | 18.703 |
+|   of it, the probe column (columns' share, no scope) | device | 4.557 | 8.899 | 1.95 | 0.000 | 0.000 |
+| The Lagrangian's symmetry gate | device | 5.685 | 9.982 | 1.76 | 0.000 | 0.000 |
+| h_PQ's orbital source, z^c and Φ, right-hand side | device | 4.551 | 10.866 | 2.39 | 4.504 | 10.754 |
+| h_PQ's Z-vector | device | 10.547 | 20.136 | 1.91 | 5.334 | 10.183 |
+|   of it, the probe column (columns' share, no scope) | device | 0.000 | 0.000 | 2.03 | 0.000 | 0.000 |
+| h_PQ's symmetry gate | device | 0.000 | 0.000 | 2.03 | 0.000 | 0.000 |
+| rest: h_PQ lagrangian | host loop | 0.000 | 0.000 | 2.03 | 0.000 | 0.000 |
+| D^PT2's second forward walk of the diagonal pairs' kets | device | 0.506 | 0.692 | 1.37 | 0.507 | 0.693 |
+| The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843) | device | 0.048 | 0.062 | 2.03 | 0.048 | 0.098 |
+| rest: lagrangian | host loop | 0.002 | 0.003 | 2.03 | 0.264 | 0.536 |
+| rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ) | host loop | 0.005 | 0.009 | 2.03 | 0.006 | 0.012 |
+| The derivative passes' prelude: J/K at the point | device | 0.439 | 0.745 | 1.70 | 0.444 | 0.753 |
+| The derivative pass, an adjoint each | mixed | 14.436 | 23.490 | 1.63 | 14.427 | 23.476 |
+|   of it, the adjoint's RDMs | device | 0.329 | 0.386 | 1.17 | 0.329 | 0.386 |
+|   of it, its J/K: broadcast | device | 0.000 | 0.000 | 2.03 | 0.000 | 0.000 |
+|   of it, its J/K: contract | device | 0.117 | 0.153 | 1.31 | 0.117 | 0.153 |
+|   of it, its J/K: reduce | device | 0.000 | 0.000 | 2.03 | 0.000 | 0.000 |
+|   of it, the Fock, F + F_L | host loop | 0.004 | 0.006 | 2.03 | 0.004 | 0.008 |
+|   of it, the store's assembly | host loop | 2.854 | 5.622 | 1.97 | 2.833 | 5.581 |
+|   of it, the Coulomb vectors | device | 0.127 | 0.199 | 1.57 | 0.126 | 0.197 |
+|   of it, pass two's rows of the store up | pinned copy | 2.694 | 5.632 | 2.09 | 2.706 | 5.657 |
+|   of it, pass two's Γ gemms | device | 0.202 | 0.297 | 1.47 | 0.202 | 0.297 |
+|   of it, the partner T^w = Cᵀ B C's transform | device | 1.101 | 2.171 | 1.97 | 1.107 | 2.183 |
+|   of it, the fit's own scope (`upload`, `trsm`, `product`, `download`) | pinned copy | 4.058 | 6.142 | 1.51 | 4.048 | 6.127 |
+|   The three-centre derivative kernels | device | 2.807 | 2.632 | 0.94 | 2.812 | 2.637 |
+|   rest: pass, no scope (κ, the densities' gemms) | device | 0.143 | 0.248 | 1.73 | 0.143 | 0.248 |
+| rest: df_gradient | host loop | 0.001 | 0.002 | 2.03 | 0.001 | 0.002 |
+| densities | device | 0.001 | 0.002 | 2.03 | 0.001 | 0.002 |
+| The one-electron gradient, host | host loop | 1.378 | 4.658 | 3.38 | 1.322 | 4.469 |
+| The host sum: `gradient`'s metric terms | host loop | 0.163 | 0.392 | 2.40 | 0.168 | 0.404 |
+| rest: gradient | host loop | 0.000 | 0.000 | 2.03 | 0.000 | 0.000 |
+| The host sum: `nac`'s one-electron terms | host loop | 0.300 | 0.702 | 2.34 | 0.303 | 0.709 |
+| rest: nac | host loop | 0.000 | 0.000 | 2.03 | 0.000 | 0.000 |
+| **The steps' runs, summed** | | **127.307** | **258.636** | 2.03 | **98.435** | **203.914** |
+| **`execute`, the run's wall time** | | **127.122** | **258.198** | 2.03 | **107.634** | **216.349** |
+
+The host side of `cold`, the rows marked host loop or pinned copy (the stage rows, the pass's rows above and walks.md's rows inside the class walks backwards): host loops 16.838 s on the GH200 and 32.714 s on x86, pinned copies 12.812 s and 24.526 s, together 29.650 s and 57.240 s.
+
+The step on x86 (p): 203.914 s of runs, and 216.349 s of wall time with its writes (12.641 s, #5411's on this card at 391cff945, for the GH200's 9.405 s) and the GH200's -0.206 s of `execute` outside its runs and writes, against the target's 120 s: +96.349 s (p).
+
+Acceptance (the x86 column's check):
+
+- x86 `cold`: the named rows sum to the steps' runs within 0.015 s (the rest rows), against 1.0 s: pass
+- x86 `cold`'s QD energies [-987.6063147943211, -987.5343326201819] against the GH200's [-987.6063147943172, -987.5343326201798]: max |ΔE| 3.87e-12 hartree against 1e-09: pass
+- x86 `cold`'s gradients against the GH200's, bar 1e-08 hartree/bohr: not checked, #4986 kept no `gradient.npy` (runs/ is gitignored and its box is gone); `baseline_5410.json` keeps this run's, max |g| 3.921061e-02, for the next host's
