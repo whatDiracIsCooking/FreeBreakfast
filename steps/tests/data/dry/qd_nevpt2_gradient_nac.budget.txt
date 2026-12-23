@@ -16,12 +16,12 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.37 MiB   602.25 KiB     2.84 MiB
-scratch (packed)           3.37 MiB     1.51 MiB            -
-  plain sum                5.86 MiB     2.38 MiB            -
-  lower bound              3.37 MiB     1.51 MiB            -
+scratch (packed)           3.37 MiB     1.54 MiB            -
+  plain sum                5.86 MiB     2.41 MiB            -
+  lower bound              3.37 MiB     1.54 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    134.03 MiB     2.10 MiB     2.84 MiB
+total                    134.03 MiB     2.13 MiB     2.84 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -35,7 +35,7 @@ scratch device 0: packed 3.37 MiB, plain sum 5.86 MiB, lower bound 3.37 MiB (nev
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 1.51 MiB, plain sum 2.38 MiB, lower bound 1.51 MiB (nevpt2_response)
+scratch pinned 0: packed 1.54 MiB, plain sum 2.41 MiB, lower bound 1.54 MiB (nevpt2_response)
   casscf                 289.25 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   densities                9.00 KiB at offset 0 B
@@ -43,7 +43,7 @@ scratch pinned 0: packed 1.51 MiB, plain sum 2.38 MiB, lower bound 1.51 MiB (nev
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
   metric                  53.25 KiB at offset 0 B
-  nevpt2_response          1.51 MiB at offset 0 B
+  nevpt2_response          1.54 MiB at offset 0 B
   orthogonalizer              256 B at offset 62.50 KiB
   overlap                  2.50 KiB at offset 58.00 KiB
   scf                      9.75 KiB at offset 0 B

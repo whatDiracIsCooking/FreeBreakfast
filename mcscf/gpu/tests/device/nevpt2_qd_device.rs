@@ -33,7 +33,12 @@
 //!   diagonal at batches of three then each pair with the kets passed
 //!   back; each diagonal element against `pc::class_energies` within
 //!   1e-13, its cut counts equal; a ket short of an amplitude is an
-//!   `InvalidConfig` error.
+//!   `InvalidConfig` error. The span's form
+//!   (`pc_effective_hamiltonian_with_denominator_into`) gives every
+//!   element's total, class energies, cut counts and the smallest
+//!   denominator of the Vec form bit for bit, the same arithmetic with U
+//!   read into the span, and a span a double short of
+//!   `pc_effective_hamiltonian_host`'s is an `InvalidConfig` error.
 //! - **A PC state with zeroed RDMs** is a `Numerical` error naming Sr and
 //!   that state; each other state's diagonal alone is taken.
 //! - **The uniform solve** (`pc_effective_hamiltonian_uniform`) on
@@ -177,7 +182,9 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::qd::{
-    heff, pc_effective_hamiltonian, pc_effective_hamiltonian_uniform, sc_effective_hamiltonian,
+    heff, pc_effective_hamiltonian, pc_effective_hamiltonian_host,
+    pc_effective_hamiltonian_uniform, pc_effective_hamiltonian_with_denominator,
+    pc_effective_hamiltonian_with_denominator_into, sc_effective_hamiltonian,
     sc_effective_hamiltonian_host, sc_effective_hamiltonian_with_denominator,
     sc_effective_hamiltonian_with_denominator_into,
 };
@@ -858,6 +865,73 @@ fn pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
             }
         }
         eprintln!("{name}: the diagonal within {diagonal:.1e} of pc::class_energies");
+
+        // The span's form against the Vec form, bit for bit, and a short
+        // span refused.
+        let a = case.counts.act;
+        let lwork = syevd_lwork(1..=a.pow(3).max(2 * a * a), |k| gpu.syevd_lwork(k)).unwrap();
+        let (dev, pinned) =
+            pc::class_energies_scratch(&case.counts, Batch::Width(0), lwork).unwrap();
+        let mut work = budget.device::<f64>(0, dev.max(1));
+        let mut info = budget.device::<i32>(0, 1);
+        let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+        let mut host_info = Some(budget.pinned::<i32>(0, 1));
+        let pairs = case.pairs(|_, _| true);
+        let (vec_form, vec_nearest) = pc_effective_hamiltonian_with_denominator(
+            &gpu,
+            &case.counts,
+            &case.blocks,
+            &pairs,
+            &[],
+            Batch::Width(0),
+            0.0,
+            &mut host,
+            &mut host_info,
+            &mut work,
+            &mut info,
+        )
+        .unwrap();
+        let len = pc_effective_hamiltonian_host(&case.counts);
+        let mut span = vec![0.0; len];
+        let mut into = |span: &mut [f64]| {
+            pc_effective_hamiltonian_with_denominator_into(
+                &gpu,
+                &case.counts,
+                &case.blocks,
+                &pairs,
+                Batch::Width(0),
+                0.0,
+                span,
+                &mut host,
+                &mut host_info,
+                &mut work,
+                &mut info,
+            )
+        };
+        let (got, nearest) = into(&mut span).unwrap();
+        let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
+        assert!(
+            same(nearest, vec_nearest),
+            "{name}: the span's smallest denominator"
+        );
+        for (p, (a, b)) in got.iter().zip(&vec_form).enumerate() {
+            let (a, b) = (a.as_ref().unwrap(), b.as_ref().unwrap());
+            assert!(
+                same(a.total, b.total),
+                "{name} element {p}: the span's total"
+            );
+            for (class, (x, y)) in Class::ALL.iter().zip(a.classes.iter().zip(&b.classes)) {
+                assert!(
+                    same(x.energy, y.energy)
+                        && (x.dropped, same(x.cut, y.cut), same(x.kept, y.kept))
+                            == (y.dropped, true, true)
+                        && x.u.is_empty(),
+                    "{name} element {p} {class:?}: the span's form is not the Vec form's"
+                );
+            }
+        }
+        let short = into(&mut span[..len - 1]);
+        assert_eq!(short.err().map(|e| e.kind), Some(ErrorKind::InvalidConfig));
     }
 }
 
