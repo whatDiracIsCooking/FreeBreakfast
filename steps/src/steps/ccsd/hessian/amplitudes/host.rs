@@ -1,8 +1,14 @@
 //! `ccsd_hessian_amplitudes`' host arithmetic on `n × n` orbital squares:
 //! the transform to the orbitals, the rotation by U^x, the MO store's
-//! packed rows, the store's layout and the stacks' products.
+//! packed rows, the store's layout and the stacks' products; and the
+//! derivative transform's carry to the host.
 
-use fb_core_gpu::budget::HeapBuf;
+use std::ops::Range;
+
+use fb_core::error_handling::Status;
+use fb_core_gpu::budget::{HeapBuf, PinnedScratch};
+use fb_core_gpu::device::{GpuResources, Part};
+use fb_core_gpu::turn_read;
 
 /// `Cᵀ M C` into `out`, `n × n` row-major, M and C column-major, through
 /// `half`.
@@ -163,5 +169,23 @@ fn pack(n_occ: usize, n: usize, x: &[f64], r: usize, [oo, vo, vv]: [&mut HeapBuf
                 }
             }
         }
+    }
+}
+
+/// The transform's carry: each run's `3 len` blocks of `blk` down through
+/// `staged` into `carried` at the run's place in the batch from `start`.
+pub(super) fn carry<'a, 'l: 'a>(
+    carried: &'a mut [f64],
+    staged: &'a mut Option<PinnedScratch<'l, f64>>,
+    (start, blk): (usize, usize),
+) -> impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status + 'a {
+    move |gpu, run, of| {
+        let len = 3 * run.len() * blk;
+        let at = 3 * (run.start - start) * blk;
+        let h = staged.take().expect("the slab's host end is home");
+        let h = turn_read!(gpu.stream().download(h, &of)?)?;
+        carried[at..at + len].copy_from_slice(&h[..len]);
+        *staged = Some(h);
+        Ok(())
     }
 }

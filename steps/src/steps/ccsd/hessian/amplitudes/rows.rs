@@ -135,3 +135,31 @@ pub(super) fn coordinate(
     }
     Ok(())
 }
+
+/// The part `Kᵃ + Kᵃᵀ + Q` in `k_a` from the rows `Kᵃ` and Q, and the
+/// field's block `Kᵃ_(F_c, x) + Kᵃ_(x, F_c) + t^F_c·ζ^x` in `field` from
+/// its rows `Kᵃ_(F_c, x)`, `field` holding the rest, over `coords`
+/// coordinates.
+pub(super) fn part(
+    coords: usize,
+    k_a: &mut [f64],
+    quadratic: &[f64],
+    (field, field_rows): (&mut [f64], &[f64]),
+) {
+    for x in 0..coords {
+        for x2 in 0..x {
+            let sum = k_a[x * coords + x2] + k_a[x2 * coords + x];
+            (k_a[x * coords + x2], k_a[x2 * coords + x]) = (sum, sum);
+        }
+        k_a[x * coords + x] *= 2.0;
+    }
+    for (part, q) in k_a.iter_mut().zip(quadratic) {
+        *part += q;
+    }
+    // The field's block, Kᵃ_(F_c, x) + Kᵃ_(x, F_c) + t^F_c·ζ^x.
+    for (c_f, row) in field_rows.chunks_exact(coords).enumerate() {
+        for (x, k_fx) in row.iter().enumerate() {
+            field[3 * x + c_f] += k_fx;
+        }
+    }
+}

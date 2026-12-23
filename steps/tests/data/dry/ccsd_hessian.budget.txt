@@ -3,8 +3,8 @@ cards: none read, a defaulted device cap none and a solver work buffer 0
 step                       device 0     pinned 0         heap
 ccsd                              -            -   252.09 KiB
 ccsd_density                      -            -     1.32 MiB
-ccsd_hessian_amplitudes            -            -    11.78 MiB
-ccsd_hessian_response             -            -   261.84 KiB
+ccsd_hessian_amplitudes            -            -    11.94 MiB
+ccsd_hessian_response             -            -   373.21 KiB
 ccsd_lambda                       -            -     1.21 MiB
 ccsd_response                     -            -   536.24 KiB
 core_hamiltonian           4.50 KiB            -            -
@@ -24,13 +24,13 @@ one_electron_hessian              -            -     2.53 KiB
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              3.10 MiB     1.35 MiB    17.36 MiB
+outputs (sum)              3.10 MiB     1.35 MiB    17.63 MiB
 scratch (packed)          16.56 MiB     8.60 MiB            -
   plain sum               31.64 MiB    15.03 MiB            -
   lower bound             16.56 MiB     8.60 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    147.94 MiB     9.95 MiB    17.36 MiB
+total                    147.94 MiB     9.95 MiB    17.63 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
