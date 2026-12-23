@@ -5,7 +5,7 @@
 #![allow(dead_code)] // Each test file uses its own part.
 
 use fb_dlpno_ccsd::dense::Block::{Occ, Vir};
-use fb_dlpno_ccsd::dense::{Amplitudes, Integrals};
+use fb_dlpno_ccsd::dense::{Amplitudes, Integrals, dress};
 use fb_dlpno_ccsd::dress::{FockBlocks, swapped};
 use fb_dlpno_ccsd::linalg::{eigh, inverse_sqrt, matmul, par_matmul, transposed};
 use fb_dlpno_ccsd::pairs::{Pairs, classify};
@@ -16,6 +16,7 @@ use fb_dlpno_mp2::energy::{self, Orbitals};
 use fb_dlpno_mp2::molecules::{self, Golden, TestMolecule};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
+use rayon::prelude::*;
 
 pub fn rng(seed: u64) -> XorShiftRng {
     XorShiftRng::seed_from_u64(seed)
@@ -295,4 +296,77 @@ pub fn oracle_blocks(
         vo: parts(&f_vo, o, pair),
     };
     (blocks, fock)
+}
+
+/// Seeded random amplitudes and the oracle's dressed integrals at them, in
+/// a case's bases: the setting of every residual term's test.
+pub struct Setting {
+    pub case: Case,
+    pub bases: Bases,
+    pub t: Amplitudes,
+    pub dressed: Integrals,
+    /// `t` in the bases, the doubles.
+    pub t2: Vec<Vec<f64>>,
+}
+
+impl Setting {
+    pub fn new(name: &str, basis: Basis) -> Setting {
+        let case = Case::new(name);
+        let bases = case.bases(basis);
+        let t = amplitudes(&mut rng(5738), case.dense.o, case.dense.v);
+        let dressed = dress(&case.dense, &t.t1);
+        let (_, t2) = in_bases(&case, &bases, &t);
+        Setting {
+            case,
+            bases,
+            t,
+            dressed,
+            t2,
+        }
+    }
+
+    /// `f` of every pair, its dressed blocks and its doubles, a pair at a time:
+    /// butane's together are 6 GB.
+    pub fn each<T: Send>(
+        &self,
+        f: impl Fn(usize, &PairBlocks, &FockBlocks, &[f64]) -> T + Sync,
+    ) -> Vec<T> {
+        let pairs = 0..self.bases.pairs.len();
+        let one = |p: usize| {
+            let (blocks, fock) = oracle_blocks(&self.case, &self.bases, &self.dressed, p);
+            f(p, &blocks, &fock, &self.t2[p])
+        };
+        pairs.into_par_iter().map(one).collect()
+    }
+
+    /// The doubles term `got`, per pair in its basis, against the oracle's
+    /// `want`: `‖Δ‖ / ‖want‖` of the worst pair.
+    pub fn doubles_error(&self, got: &[Vec<f64>], want: &[f64]) -> f64 {
+        let (o, v) = (self.t.o, self.t.v);
+        let pairs = self.bases.pairs.iter().zip(&self.bases.pair).zip(got);
+        pairs.fold(0.0, |worst, ((&[i, j], space), got)| {
+            let u = self.case.in_canonical(space);
+            let want = in_space(&u, &want[v * v * (i + o * j)..][..v * v], v);
+            f64::max(worst, relative(got, &want))
+        })
+    }
+}
+
+/// The bar of every residual term, relative to its norm: rounding of O(1)
+/// contractions through orthogonal projections.
+pub const TERM_BAR: f64 = 1e-10;
+
+/// Runs `error` on the dimer and on butane, in random bases and in the
+/// oracle's own, and holds each to [`TERM_BAR`].
+pub fn check_term(term: &str, error: impl Fn(&Setting) -> f64) {
+    for (name, basis) in [
+        ("h2o_dimer", Basis::Same),
+        ("h2o_dimer", Basis::Random(1)),
+        ("butane", Basis::Same),
+        ("butane", Basis::Random(2)),
+    ] {
+        let error = error(&Setting::new(name, basis));
+        println!("{term}, {name}, {basis:?}: {error:.2e} relative, bar {TERM_BAR:e}");
+        assert!(error <= TERM_BAR);
+    }
 }

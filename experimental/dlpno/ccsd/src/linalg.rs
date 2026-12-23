@@ -95,3 +95,18 @@ pub fn transposed(a: &[f64], dims: (usize, usize)) -> Vec<f64> {
     }
     out
 }
+
+/// `2 x − xᵀ` of the `n × n` `x`: `u_ij` of a pair's `t_ij`, or `L` of its
+/// exchange integrals.
+#[debug_requires(eq!(x.len(), n * n), "x is n × n")]
+#[must_use]
+pub fn spin_summed(x: &[f64], n: usize) -> Vec<f64> {
+    let y = transposed(x, (n, n));
+    x.iter().zip(&y).map(|(x, y)| 2.0 * x - y).collect()
+}
+
+/// `x += scale y`.
+#[debug_requires(eq!(x.len(), y.len()), "x and y are one shape")]
+pub fn add(x: &mut [f64], scale: f64, y: &[f64]) {
+    x.iter_mut().zip(y).for_each(|(x, y)| *x += scale * y);
+}
