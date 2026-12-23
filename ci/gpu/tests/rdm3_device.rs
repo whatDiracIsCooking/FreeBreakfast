@@ -13,7 +13,10 @@
 //! against one tile, and its refusals (each test's doc gives its bar). And
 //! `fb_ci::rdm::trans_rdm3_adjoint`: against `trans_rdm3` by duality, dm3
 //! being linear in the bra and in the ket, in one tile and in tiles of
-//! one, at bra = ket against `rdm3_adjoint`, and its refusals.
+//! one, at bra = ket against `rdm3_adjoint`, and its refusals. And
+//! `fb_ci::rdm::trans_rdm3_f3_adjoint`: against `trans_rdm3_f3` by
+//! duality, bilinear in the vectors and linear in `(tu|vw)`, and its
+//! refusals.
 //!
 //! The goldens are `fb-mcscf`'s, `mcscf/gpu/tests/data/nevpt2/` (that
 //! directory's README has their layout), read here by path from this
@@ -62,7 +65,7 @@ mod oracles;
 
 use fb_ci::rdm::{
     Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
-    trans_rdm3_adjoint, trans_rdm3_f3,
+    trans_rdm3_adjoint, trans_rdm3_f3, trans_rdm3_f3_adjoint,
 };
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::ErrorKind;
@@ -1878,4 +1881,214 @@ fn the_folded_adjoints_match_the_full_walk() {
             );
         }
     }
+}
+
+/// One transition adjoint with the f3 bars: the tile count, or the
+/// refusal, and `bra_bar`, `ket_bar` and `eri_bar` as they are after it.
+type TransF3AdjointRun = (Result<usize, ErrorKind>, [Vec<f64>; 3]);
+
+/// [`trans_rdm3_f3_adjoint`] of `bra` and `ket`, declared with no parity,
+/// over `alpha` and `beta` with `eri`, from `bars` (dm3's, f3ca's and
+/// f3ac's) and the built dm3 when given, at a scratch of `scratch` doubles,
+/// the outputs filled with NaN's bytes first, so a refusal shows them
+/// untouched.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the call's own arguments, on the host"
+)]
+fn run_trans_f3_adjoint(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (alpha, beta): (&StringSet, &StringSet),
+    (bra, ket): (&[f64], &[f64]),
+    eri: &[f64],
+    bars: &[Vec<f64>],
+    built: Option<&[f64]>,
+    scratch: usize,
+) -> TransF3AdjointRun {
+    let stream = gpu.stream();
+    let one = (alpha.n_orbitals(), alpha.n_electrons()) == (beta.n_orbitals(), beta.n_electrons());
+    let mut at = Scratch::new();
+    let span_a = at.span(DeviceStringSet::staging_len(alpha));
+    let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
+    let tables = tables(&at);
+    let lease = tables.lease("tables");
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
+    let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
+    let eri_d = device(budget, stream, eri);
+    let [dm3_bar, ca, ac] = [0, 1, 2].map(|i| device(budget, stream, &bars[i]));
+    let built = built.map(|d| device(budget, stream, d));
+    let mut outs =
+        [bra.len().max(1), ket.len().max(1), eri.len()].map(|len| budget.device::<f64>(0, len));
+    for o in &mut outs {
+        stream.fill(o, 0xff).unwrap();
+    }
+    let mut work = budget.device::<f64>(0, scratch.max(1));
+    let mut work = part_mut(&mut work, 0, scratch);
+    let [bra_bar, ket_bar, eri_bar] = &mut outs;
+    let mut bra_bar = part_mut(bra_bar, 0, bra.len());
+    let mut ket_bar = part_mut(ket_bar, 0, ket.len());
+    let tiles = trans_rdm3_f3_adjoint(
+        gpu,
+        (&dev_a, dev_b),
+        (&bra_d, &ket_d),
+        (Parity::None, Parity::None),
+        &eri_d,
+        &dm3_bar,
+        (
+            part(&ca, 0, ca.len()),
+            part(&ac, 0, ac.len()),
+            built.as_ref().map(|d| part(d, 0, d.len())),
+        ),
+        (&mut bra_bar, &mut ket_bar),
+        eri_bar,
+        &mut work,
+    )
+    .map_err(|e| e.kind);
+    let got = [
+        read(budget, stream, &bra_bar),
+        read(budget, stream, &ket_bar),
+        read(budget, stream, &*eri_bar),
+    ];
+    (tiles, got)
+}
+
+/// By duality, `⟨Jᵀw, v⟩ = ⟨w, Jv⟩`: from a random bra, ket and `(tu|vw)`
+/// with no symmetry, random bars w on dm3, f3ca and f3ac, and a random
+/// direction v = (v_bra, v_ket, δ), `trans_rdm3_f3_adjoint`'s
+/// `⟨bra_bar, v_bra⟩ + ⟨ket_bar, v_ket⟩ + ⟨eri_bar, δ⟩` against w on
+/// `trans_rdm3_f3` at (v_bra, ket) and at (bra, v_ket) and on its f3s at
+/// (bra, ket) over δ: the build is bilinear in (bra, ket) and linear in
+/// `(tu|vw)`, dm3 not reading it, so the forward is its own tangent and the
+/// two sides are equal in arithmetic. On CAS(4,4) and on (5, 3, 2), N_α ≠
+/// N_β, in one tile with dm3 summed again and with the built dm3 given, and
+/// in tiles of one determinant (a scratch of
+/// `rdm3_adjoint_scratch_len(n, n_det, 2, Parity::None, true) − 1`
+/// doubles, the count saying so). The bar is the products' rounding over
+/// the `n⁶` sums, 1e-12 relative to the larger side.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_f3_adjoint_is_dual_to_trans_rdm3_f3() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for (n, na, nb) in ADJOINT_SPACES {
+        let (alpha, beta) = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        let sets = (&alpha, &beta);
+        let n_det = alpha.count() * beta.count();
+        let mut state = 4867 + (n * 100 + na * 10 + nb) as u64;
+        let bra = unit(n_det, &mut state);
+        let ket = unit(n_det, &mut state);
+        let eri = random_tensor(n.pow(4), &mut state);
+        let bars: Vec<Vec<f64>> = (0..3)
+            .map(|_| random_tensor(n.pow(6), &mut state))
+            .collect();
+        let v_bra = unit(n_det, &mut state);
+        let v_ket = unit(n_det, &mut state);
+        let delta = random_tensor(n.pow(4), &mut state);
+        let forward = |(b, k): (&[f64], &[f64]), e: &[f64]| {
+            let scratch = rdm3_scratch_len(n, n_det, n_det, Parity::None);
+            let (tiles, [_, _, dm3, f3ca, f3ac]) =
+                run_trans_f3(&budget, &gpu, sets, (b, k), e, scratch);
+            assert_eq!(tiles, Ok(1));
+            [dm3, f3ca, f3ac]
+        };
+        let [built, _, _] = forward((&bra, &ket), &eri);
+        let mut want = contract(&bars, &forward((&v_bra, &ket), &eri)).0;
+        want += contract(&bars, &forward((&bra, &v_ket), &eri)).0;
+        // The f3s alone are linear in (tu|vw); dm3 does not read it.
+        want += contract(&bars[1..], &forward((&bra, &ket), &delta)[1..]).0;
+        for (scratch, given, want_tiles) in [
+            (
+                rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, true),
+                None,
+                1,
+            ),
+            (
+                rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, true),
+                Some(&built[..]),
+                1,
+            ),
+            (
+                rdm3_adjoint_scratch_len(n, n_det, 2, Parity::None, true) - 1,
+                None,
+                n_det,
+            ),
+        ] {
+            let (tiles, [bra_bar, ket_bar, eri_bar]) = run_trans_f3_adjoint(
+                &budget,
+                &gpu,
+                sets,
+                (&bra, &ket),
+                &eri,
+                &bars,
+                given,
+                scratch,
+            );
+            let what = format!(
+                "n {n}, ({na}, {nb}), scratch {scratch}, built dm3 {}",
+                given.is_some()
+            );
+            assert_eq!(tiles, Ok(want_tiles), "{what}");
+            let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+            let got = dot(&bra_bar, &v_bra) + dot(&ket_bar, &v_ket) + dot(&eri_bar, &delta);
+            let err = (got - want).abs() / got.abs().max(want.abs());
+            assert!(
+                err < 1e-12,
+                "{what}: ⟨Jᵀw, v⟩ {got:e} against ⟨w, Jv⟩ {want:e}, {err:e} relative"
+            );
+        }
+    }
+}
+
+/// The transition f3 adjoint's refusals, each before anything is enqueued,
+/// the outputs keeping their NaNs: a scratch of
+/// `rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, true) − 1` doubles
+/// is `Unsupported`, a bra or a ket one short `InvalidConfig`; and that
+/// least scratch runs, one tile a determinant.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_f3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (n, na, nb) = (4, 2, 1);
+    let (alpha, beta) = (
+        StringSet::new(n, na).unwrap(),
+        StringSet::new(n, nb).unwrap(),
+    );
+    let sets = (&alpha, &beta);
+    let n_det = alpha.count() * beta.count();
+    let mut state = 48670;
+    let bra = unit(n_det, &mut state);
+    let ket = unit(n_det, &mut state);
+    let eri = random_tensor(n.pow(4), &mut state);
+    let bars: Vec<Vec<f64>> = (0..3)
+        .map(|_| random_tensor(n.pow(6), &mut state))
+        .collect();
+    let least = rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, true);
+    for (b, k, scratch, kind) in [
+        (&bra[..], &ket[..], least - 1, ErrorKind::Unsupported),
+        (&bra[..n_det - 1], &ket[..], least, ErrorKind::InvalidConfig),
+        (&bra[..], &ket[..n_det - 1], least, ErrorKind::InvalidConfig),
+    ] {
+        let (tiles, outs) =
+            run_trans_f3_adjoint(&budget, &gpu, sets, (b, k), &eri, &bars, None, scratch);
+        let what = format!("{} and {} doubles, scratch {scratch}", b.len(), k.len());
+        assert_eq!(tiles, Err(kind), "{what}");
+        assert!(
+            outs.iter().flatten().all(|x| x.is_nan()),
+            "{what}: an output was written"
+        );
+    }
+    let (tiles, _) =
+        run_trans_f3_adjoint(&budget, &gpu, sets, (&bra, &ket), &eri, &bars, None, least);
+    assert_eq!(tiles, Ok(n_det), "the least scratch");
 }

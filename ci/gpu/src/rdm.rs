@@ -81,8 +81,10 @@
 //! dm3 between two vectors from the same gather, and [`trans_rdm3_f3`] the
 //! same with the transition f3ca and f3ac; [`rdm3_adjoint`] is
 //! [`rdm3`] run backwards, from bars on dm3, f3ca and f3ac onto the vector's
-//! and `(tu|vw)`'s, and [`trans_rdm3_adjoint`] [`trans_rdm3`]'s dm3 run
-//! backwards onto the bra's and the ket's apart. Their own conventions are
+//! and `(tu|vw)`'s, [`trans_rdm3_adjoint`] [`trans_rdm3`]'s dm3 run
+//! backwards onto the bra's and the ket's apart, and
+//! [`trans_rdm3_f3_adjoint`] [`trans_rdm3_f3`] run backwards onto the bra's,
+//! the ket's and `(tu|vw)`'s. Their own conventions are
 //! in their own docs.
 
 #![forbid(unsafe_code)]
@@ -91,6 +93,7 @@ mod rdm3;
 pub use rdm3::{
     Parity, Rdm3Counts, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_counts,
     rdm3_scratch_len, trans_rdm3, trans_rdm3_adjoint, trans_rdm3_counts, trans_rdm3_f3,
+    trans_rdm3_f3_adjoint,
 };
 
 use contracts::debug_requires;
