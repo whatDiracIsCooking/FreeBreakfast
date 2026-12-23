@@ -27,13 +27,16 @@ use crate::steps::nevpt2::tenants::space;
 /// Lagrangian with the extra MO adjoint), from the region's start; the QD
 /// point's past them ([`layout_past`]); then on gpu0 Z and z, and pinned
 /// z^c, h̄, X, ζ's pair matrix, Θ every pair, the pass's three-center term
-/// and W_PQ, D then W, the store and its partner. Λ comes down through
+/// and W_PQ, D then W, the store and its partner, and PC's U
+/// ([`pc_effective_hamiltonian_host`](fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host)),
+/// the walks' `perturbers` in place of SC's span. Λ comes down through
 /// the point's B end.
 pub(super) struct Spans {
     pub(super) df: df::Tenants,
     pub(super) point: point::Tenants,
     z: [Span<f64>; 2],
     host: [Span<f64>; 10],
+    u: Span<f64>,
 }
 
 impl Spans {
@@ -80,7 +83,17 @@ pub(super) fn layout(
         q * n * n,
     ];
     let host = lens.map(|len| point.pinned.span(len));
-    Ok(Spans { df, point, z, host })
+    let counts = functional(shared, &space).counts;
+    let u = (point.pinned).span(
+        usize::from(pc && roots > 1) * fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host(&counts),
+    );
+    Ok(Spans {
+        df,
+        point,
+        z,
+        host,
+        u,
+    })
 }
 
 /// Every pair P < Q's h_PQ into `out` (the step's doc): the QD point and
@@ -144,6 +157,7 @@ pub(super) fn couplings(
             },
         z,
         host,
+        u,
     } = t;
     prelude(
         (manager, at),
@@ -182,7 +196,7 @@ pub(super) fn couplings(
             let mut lagrange = lagrangian.carve(scratch);
             let mut info = scratch.device(GPU0, walk_info);
             let mut host_info = Some(scratch.pinned(GPU0, h_walk_info));
-            let mut perturbers = pin(h_perturbers);
+            let mut perturbers = pin(if pc { u } else { h_perturbers });
             let [mut h_bar_d, mut lambda_d, mut x_d] = adjoint.map(dev);
             let (mut h_zo, mut h_zc) = (pin(h_zo), pin(h_zc));
             let [mut z_o, mut z_c] = z.map(dev);
