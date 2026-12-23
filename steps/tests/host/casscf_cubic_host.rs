@@ -17,8 +17,9 @@
 //! - Refused, each by its message: a `root` past the last, other than a
 //!   `[hessian]` or `[gradient] root` beside it, or beside `[scf]`,
 //!   `InvalidConfig` at `[cubic]`'s line; dynamic weights over more than
-//!   two roots and a multiplicity above 1, `Unsupported`; `[rasscf]` and `[nevpt2]`, which
-//!   implement no cubic, `InvalidConfig` in the one shape; an aux shell
+//!   two roots and a multiplicity above 1, `Unsupported`; `[rasscf]`, which
+//!   implements no cubic, `InvalidConfig` in the one shape (`[nevpt2]`'s
+//!   are `nevpt2_cubic_host`'s); an aux shell
 //!   past the cubic kernels' l = 8, `Unsupported` naming the momentum.
 
 use crate::common;
@@ -240,23 +241,15 @@ fn what_the_casscf_cubic_does_not_take_is_refused_in_the_one_shape() {
         ),
         "{error}"
     );
-    let methods = [
-        (
-            "[rasscf]\nras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\nmax_electrons = 1\n",
-            "rasscf",
-        ),
-        ("[casscf]\nncas = 4\nnelecas = 4\n[nevpt2]\n", "nevpt2"),
-    ];
-    for (tables, method) in methods {
-        let error = refused("", &format!("{tables}[cubic]\n"));
-        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-        assert!(
-            error.message.ends_with(&format!(
-                "[cubic]: {method} has no third derivative (implemented by: scf, casscf)"
-            )),
-            "{error}"
-        );
-    }
+    let rasscf = "[rasscf]\nras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\nmax_electrons = 1\n";
+    let error = refused("", &format!("{rasscf}[cubic]\n"));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(
+        error
+            .message
+            .ends_with("[cubic]: rasscf has no third derivative (implemented by: scf, casscf)"),
+        "{error}"
+    );
 }
 
 /// A basis past `EriManager::cubic_reach` is refused when planned,

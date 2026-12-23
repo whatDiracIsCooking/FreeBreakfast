@@ -13,6 +13,8 @@ use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::cubic::sum::refused;
+use crate::steps::cubic::Cubic;
 use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::sum::Hessian;
@@ -37,6 +39,8 @@ use crate::steps::nac::Nac;
 /// a `frozen_core` past the reference's core, `true` resolving past it
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
+/// `[cubic]` beside it, the cubic's refusals as the config is read
+/// (`docs/nevpt2_cubic.md`, "Config"), and past them `Unsupported`; and,
 /// as parsing refuses them, an unknown `contraction`, an unknown
 /// `perturbers`, a `tile_mib` of zero and an unknown key, each naming it
 /// and its line. `[hessian]` beside it is
@@ -264,7 +268,75 @@ impl Table for Nevpt2Table {
                 space.n_core
             ));
         }
-        Ok(())
+        self.cubic(config, dims)
+    }
+}
+
+impl Nevpt2Table {
+    /// `[cubic]` beside it (`docs/nevpt2_cubic.md`, "Config"), at
+    /// `[cubic]`'s line, `InvalidConfig` naming the keys: a `[casci]`
+    /// reference; `frozen_core` other than `false` or 0; a state average
+    /// without `quasi_degenerate`; a `root` other than 0 without it; the
+    /// uniform perturbers; then the CASSCF cubic's refusals of `root`
+    /// (`casscf::cubic::sum`'s `refused`). Past them an open shell,
+    /// `Unsupported` at `[molecule]`'s spin line in the one shape of
+    /// `docs/derivatives.md`, "The refusal", and a valid table
+    /// `Unsupported`, its steps not built. Without `[cubic]`, nothing.
+    fn cubic(&self, config: &Config, dims: &Dims) -> Result<()> {
+        if !config.written::<Cubic<Scf>>() {
+            return Ok(());
+        }
+        let at = config.tables.at(Cubic::<Scf>::TABLE).unwrap_or_default();
+        let no = |why: &str| {
+            Err(Error::config(format!(
+                "{at}: [cubic] beside [nevpt2] {why}"
+            )))
+        };
+        let (table, roots) = (
+            config.options::<Cubic<Scf>>(),
+            config.options::<CasscfStep>().nroots,
+        );
+        if config.written::<CasciStep>() {
+            return no("over a [casci]: its reference is a [casscf]");
+        }
+        if self.frozen_core != Some(0) {
+            let spelled = self
+                .frozen_core
+                .map_or_else(|| "true".to_owned(), |n| n.to_string());
+            return no(&format!(
+                "with [nevpt2] frozen_core = {spelled}: the cubic is all-electron; set \
+                 frozen_core = false"
+            ));
+        }
+        if !self.quasi_degenerate && roots > 1 {
+            return no(&format!(
+                "over [casscf] nroots = {roots} without quasi_degenerate: a state average's \
+                 root's NEVPT2 cubic is a QD state's"
+            ));
+        }
+        if let Some(root) = table.root.filter(|&r| r != 0 && !self.quasi_degenerate) {
+            return no(&format!(
+                "with [cubic] root = {root} without [nevpt2] quasi_degenerate: one root's \
+                 cubic is root 0's"
+            ));
+        }
+        if self.perturbers == Perturbers::Uniform {
+            return no(
+                "with [nevpt2] perturbers = \"uniform\": the uniform perturber space has no \
+                 cubic; set perturbers = \"state_specific\"",
+            );
+        }
+        refused(table, config, at)?;
+        if dims.n_alpha != dims.n_beta {
+            return Err(Error::unsupported(format!(
+                "{}: [cubic]: nevpt2 at multiplicity = {} has no third derivative \
+                 (implemented by: nevpt2 at multiplicity = 1)",
+                config.molecule.at, config.molecule.multiplicity
+            )));
+        }
+        Err(Error::unsupported(format!(
+            "{at}: [cubic] beside [nevpt2]: the NEVPT2 cubic's steps are not built"
+        )))
     }
 }
 
