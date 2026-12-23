@@ -1158,6 +1158,95 @@ reference's readable output lists its child from t = 10, as it commits it.)
   the population difference between repeated spawning and the amplitude
   step; no file in the tree changed for it.
 
+## What the amplitude step costs (`spawn --substeps`, `[dynamics] substeps`, #5427)
+
+"Beside SpawningWithBerry" left two numbers unexplained: with one child a
+region this driver's S0 is up to 1.7e-3 above SpawningWithBerry's, and
+with repeated spawns its norm drifts 9.05e-4. `fb_aims`' amplitude
+substeps (`Settings::substeps`, #5422; `experimental/aims/README.md`,
+"Amplitude substeps") split the amplitude step at a fixed nuclear step,
+so the TBFs' paths, spawns and evaluations are the same at every count
+and only the amplitude integrator's share moves; a smaller nuclear step
+would move the paths too.
+
+What was built: `spawn --substeps n` (at least 1; 1 by default) and
+`spawn --no-repeated` (`Spawning::repeated` off, one child a region; a
+resumed run takes its checkpoint's of both), and the configuration's
+`[dynamics] substeps`, at least 1, 4 by default by the rule below; 0 is
+refused naming the key, a value that is not a count by serde naming it,
+and a misspelt key as unknown (`tests::the_aims_binary::
+a_config_s_substeps_are_at_least_one`). The cone's rows are in
+`experimental/aims/README.md`, "What the amplitude step costs".
+
+**What was run** (2026-12-23, the 4-core cloud container, PySCF 2.14.0,
+2 PySCF threads, `OMP_NUM_THREADS=2`, one PySCF run at a time, each its
+own command): `spawn --time 150 --every 5 --threads 2 --no-repeated
+--substeps n` and `spawn --time 150 --every 5 --threads 2 --substeps n`
+at n = 1, 4, 16 and 64, dt = 10 (release). Every count made the same
+spawns, refusals, TBFs and 64 (one child) or 182 (repeated) evaluations;
+the wall time did not move with n (194 to 206 s one child, 448 to 474 s
+repeated): on ethylene the substeps cost nothing measurable beside the
+CASSCF. The n = 1 runs reproduce "Beside SpawningWithBerry"'s columns to
+the digits quoted (S0 0.8548 at t = 150, drift 9.049e-4).
+
+**One child a region**, S0 over the norm (the norm is 1 within 6.4e-15 at
+every n), beside SpawningWithBerry's column as quoted there:
+
+| t (a.u.) | n = 1 | n = 4 | n = 16 | n = 64 | SpawningWithBerry | n = 1 − n = 64 |
+|---|---|---|---|---|---|---|
+| 0 | 0.000000 | 0.000000 | 0.000000 | 0.000000 | 0.0000 | 0 |
+| 10 | 0.000116 | 0.000116 | 0.000116 | 0.000116 | 0.0001 | +4.1e-11 |
+| 20 | 0.002503 | 0.002503 | 0.002503 | 0.002503 | 0.0025 | +9.9e-9 |
+| 30 | 0.038979 | 0.038978 | 0.038978 | 0.038978 | 0.0390 | +7.0e-7 |
+| 40 | 0.329778 | 0.329760 | 0.329759 | 0.329759 | 0.3297 | +1.9e-5 |
+| 50 | 0.710960 | 0.710902 | 0.710898 | 0.710898 | 0.7104 | +6.2e-5 |
+| 60 | 0.815814 | 0.815727 | 0.815722 | 0.815721 | 0.8149 | +9.3e-5 |
+| 80 | 0.851805 | 0.851687 | 0.851679 | 0.851679 | 0.8505 | +1.3e-4 |
+| 100 | 0.855049 | 0.854919 | 0.854911 | 0.854910 | 0.8535 | +1.4e-4 |
+| 110 | 0.855060 | 0.854928 | 0.854920 | 0.854919 | 0.8534 | +1.4e-4 |
+| 120 | 0.854946 | 0.854813 | 0.854805 | 0.854804 | 0.8533 | +1.4e-4 |
+| 150 | 0.854782 | 0.854649 | 0.854641 | 0.854640 | 0.8531 | +1.4e-4 |
+
+**Repeated spawns**, the norm's drift (`Outcome::norm_drift`, the largest
+`|c†Sc − 1|` at a step's end) against its bound, and S0 at t = 150:
+
+| n | drift | bound | S0 at t = 150 |
+|---|---|---|---|
+| 1 | 9.049e-4 | 0.417 | 0.886170 |
+| 4 | 3.253e-4 | 0.376 | 0.885664 |
+| 16 | 3.586e-4 | 0.373 | 0.885631 |
+| 64 | 3.607e-4 | 0.373 | 0.885629 |
+
+**The verdict.**
+
+- **Of the 1.7e-3, substeps remove 1.4e-4, 8%.** S0 at n = 1 is 1.41e-4
+  above n = 64 from t = 100 on, and n = 16 is within 1e-6 of n = 64, so
+  the amplitude integrator is converged there. Against SpawningWithBerry
+  the converged run is still 1.52e-3 above at t = 110 and 1.54e-3 at
+  t = 150 (its column is quoted to 4 digits, so ±5e-5). The amplitude
+  step is not most of the difference, as "Beside SpawningWithBerry"
+  guessed: what is left is outside the amplitude integrator (the
+  parents' looser CASSCF there, its spawn replayed from where the region
+  closes against this driver's at the maximum, its Cayley step's own
+  pair elements), not measured here.
+- **Of the 9.05e-4, substeps remove 5.4e-4, 60%**, all of it by n = 4
+  (3.25e-4, then 3.59e-4 and 3.61e-4: within 10% of n = 64, the
+  remainder not monotone in n). So "Beside SpawningWithBerry"'s reading,
+  that the drift comes from the repeated children's joins and not the
+  amplitude step, holds for 40% of it; the 3.6e-4 left is what no count
+  reaches: the trapezoid's curvature term
+  (`experimental/aims/README.md`, "Amplitude substeps") and the joins
+  themselves, which these runs do not separate.
+- **The default**: `[dynamics] substeps` is the smallest n of the four
+  whose S0 at t = 150 is within 1e-4 of n = 64's on the one-child run. n =
+  1 is 1.41e-4 off; n = 4 is 8.7e-6 off. So the default is **4**. The
+  example configuration's runs change with it after the first spawn
+  (before it one TBF has `S = 1` and every count is the same step); the
+  tables of "The `aims` binary" were measured at 1, and `substeps = 1`
+  in `[dynamics]` reproduces them. `spawn --substeps` stays 1 by default,
+  so the tables of "Spawning on ethylene" and "Beside SpawningWithBerry"
+  stay reproducible as written.
+
 ## Build and run
 
 The toolchain is `~/.cargo` from rustup, or the image's `/opt/rust`.

@@ -7,7 +7,8 @@
 //!     [--mode vector] [--direction coupling] [--threads 2] [--out spawn-run]
 //!     [--every 10] [--resume] [--refine-levels 3] [--refine-energy 1]
 //!     [--refine-least 0] [--refine-coupling 0] [--selection none]
-//!     [--selection-epsilon 1e-4] [--seed 5191]
+//!     [--selection-epsilon 1e-4] [--seed 5191] [--substeps 1]
+//!     [--no-repeated]
 //! ```
 //!
 //! `--mode` is `vector` or `overlap`, `--direction` `coupling`,
@@ -18,6 +19,9 @@
 //! `--selection` is `none`, `energy` or `decoherence` at
 //! `--selection-epsilon` (`spawning::selection`, #5431), its draws seeded
 //! by `--seed` on stream 0.
+//! `--substeps` is the amplitude step's substeps (`Settings::substeps`, at
+//! least 1) and `--no-repeated` turns repeated spawning off (one child a
+//! region); a resumed run takes its checkpoint's of both too.
 //!
 //! The run writes into `--out`: `populations.txt` (per point `t`, the norm
 //! and each state's population over it), `tbfs.txt` (per point and TBF) and
@@ -37,7 +41,7 @@ use fb_aims::initial::Widths;
 use fb_aims::refine::Refine;
 use fb_aims::run::{self, Counted, Ended, Files};
 use fb_aims::selection::Selection;
-use fb_aims::spawn::Direction;
+use fb_aims::spawn::{Direction, Spawning};
 use fb_aims_pyscf::electronic::SaCasscf;
 use fb_aims_pyscf::spawning::{self, STATES};
 use fb_aims_pyscf::trajectory::per_coordinate;
@@ -54,13 +58,15 @@ struct Args {
     resume: bool,
     refine: Option<Refine>,
     selection: Option<Selection>,
+    substeps: usize,
+    no_repeated: bool,
 }
 
 const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap] \
     [--direction coupling|gradient-difference|momentum] [--threads N] [--out DIR] [--every N] \
     [--resume] [--refine-levels N] [--refine-energy F] [--refine-least K] \
     [--refine-coupling K] [--selection none|energy|decoherence] [--selection-epsilon E] \
-    [--seed S]";
+    [--seed S] [--substeps N] [--no-repeated]";
 
 fn parse() -> Result<Args, String> {
     let mut args = Args {
@@ -74,6 +80,8 @@ fn parse() -> Result<Args, String> {
         resume: false,
         refine: None,
         selection: None,
+        substeps: 1,
+        no_repeated: false,
     };
     let (mut selection, mut epsilon, mut seed) =
         ("none".to_owned(), spawning::SELECTION_EPSILON, 5191);
@@ -81,6 +89,10 @@ fn parse() -> Result<Args, String> {
     while let Some(flag) = it.next() {
         if flag == "--resume" {
             args.resume = true;
+            continue;
+        }
+        if flag == "--no-repeated" {
+            args.no_repeated = true;
             continue;
         }
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -111,6 +123,11 @@ fn parse() -> Result<Args, String> {
             "--selection" => selection = value,
             "--selection-epsilon" => epsilon = value.parse().map_err(|e| bad(&e))?,
             "--seed" => seed = value.parse().map_err(|e| bad(&e))?,
+            "--substeps" => match value.parse() {
+                Ok(n) if n >= 1 => args.substeps = n,
+                Ok(_) => return Err(format!("{flag} {value}: not at least 1")),
+                Err(e) => return Err(bad(&e)),
+            },
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -150,10 +167,16 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let pyscf = Pyscf::new()?;
     let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols)?);
     let widths = Widths::default().per_coordinate(&problem.symbols)?;
+    let settings = spawning::settings(args.dt, args.time, args.mode, args.direction);
     let settings = run::Settings {
         refine: args.refine,
         selection: args.selection,
-        ..spawning::settings(args.dt, args.time, args.mode, args.direction)
+        substeps: args.substeps,
+        spawning: Spawning {
+            repeated: !args.no_repeated,
+            ..settings.spawning
+        },
+        ..settings
     };
     let backend = SaCasscf::new(
         pyscf,
@@ -172,7 +195,8 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
          pyramidalisation {}°, at {} and {} °/a.u.), mode {:?}, direction {:?}, dt {} a.u. to \
-         t = {}, refinement {:?}, selection {:?}, {} PySCF threads, into {}",
+         t = {}, refinement {:?}, selection {:?}, {} amplitude substeps, \
+         repeated spawning {}, {} PySCF threads, into {}",
         spawning::TWIST,
         spawning::PYRAMIDALISATION,
         spawning::TWIST_RATE,
@@ -183,6 +207,8 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         args.time,
         args.refine,
         args.selection,
+        args.substeps,
+        if args.no_repeated { "off" } else { "on" },
         args.threads,
         args.out.display()
     );
