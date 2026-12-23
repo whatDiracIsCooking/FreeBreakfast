@@ -2,10 +2,12 @@
 //! the method crate's side of a step whose wrapper is `fb-steps`'
 //! (`docs/step.md`, "The step's side and the method crate's"):
 //!
-//! - `casscf_cubic_response`'s state-specific body, the groups k = 2, 1
-//!   and 0 each into its own accumulator ([`response`](response()), its
-//!   layout [`ResponseSpans`] and its tenants [`ResponseTenants`], and the
-//!   ERI buffer its calls take, [`response_least`]), over:
+//! - `casscf_cubic_response`'s body, the groups k = 2, 1 and 0 each into
+//!   its own accumulator, state-specific ([`response`](response())) and at
+//!   a state average's root whose weights all differ
+//!   ([`response_averaged`]), its layout [`ResponseSpans`] and its tenants
+//!   [`ResponseTenants`], and the ERI buffer its calls take,
+//!   [`response_least`]), over:
 //! - `casscf_cubic_response`'s groups k = 1 and k = 0, state-specific and
 //!   at a state average's root
 //!   ([`k1`](k1()) and [`k0`](k0()), their layout [`K10Spans`] and its
@@ -30,4 +32,4 @@ mod response;
 pub use k2::{K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least};
 pub use k3::{K3Average, K3Inputs, K3Spans, k3, k3_averaged, k3_least};
 pub use k10::{K10Inputs, K10Spans, K10Tenants, k0, k1, k10_least};
-pub use response::{ResponseSpans, ResponseTenants, response, response_least};
+pub use response::{ResponseSpans, ResponseTenants, response, response_averaged, response_least};
