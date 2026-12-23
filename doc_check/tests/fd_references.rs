@@ -473,7 +473,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 30] = [
+const EXEMPT: [(&str, &str, &str); 32] = [
     (
         "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
         "at_one_root_make_and_make_transition_move_alike_along_h",
@@ -566,6 +566,19 @@ const EXEMPT: [(&str, &str, &str); 30] = [
         "the weights' jets against their mixed differences along a polynomial path in the \
          energies, the sech² closed form in microseconds; no step's quantity is differenced \
          (#4730)",
+    ),
+    (
+        "mcscf/gpu/tests/host/nevpt2_cubic_koo.rs",
+        "richardson",
+        "eq. koo3's six-orbital invariant model of the page, its third and second \
+         differences along seeded lines in microseconds; no step's quantity is differenced \
+         (#5214)",
+    ),
+    (
+        "mcscf/gpu/tests/host/nevpt2_cubic_koo.rs",
+        "first_of",
+        "the same model's gradients, CP directions and mixed tangents, the rows' inputs, \
+         in microseconds; no step's quantity is differenced (#5214)",
     ),
     (
         "mcscf/gpu/tests/host/nevpt2_eigenvector_response.rs",
