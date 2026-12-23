@@ -2,12 +2,15 @@
 //! the whole grid of water and formaldehyde at level 3 against `molecular`,
 //! point for point, and the molecular SAD density integrated on it at
 //! levels 1, 3 and 5 against the electron count, with PySCF's own error from
-//! `errors`.
+//! `errors`, under the original Becke scheme; and under SSF, the weights at
+//! levels 1, 3 and 5 against `ssf`'s `molecular`, with the electron count
+//! against its PySCF error.
 
 use std::path::{Path, PathBuf};
 
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
+use fb_grid::becke::Scheme;
 use fb_grid::density::MolecularDensity;
 use fb_grid::molecule::MolecularGrid;
 use fb_stamps::SadStampLookup;
@@ -75,7 +78,13 @@ fn the_grid_matches_pyscfs_point_for_point() {
     for case in molecular["cases"].as_array().expect("cases") {
         let name = case["name"].as_str().expect("a name");
         let (charges, nuclei) = molecule(case);
-        let grid = MolecularGrid::new(&charges, &nuclei, count(&case["level"])).expect("the grid");
+        let grid = MolecularGrid::new(
+            &charges,
+            &nuclei,
+            count(&case["level"]),
+            Scheme::OriginalBecke,
+        )
+        .expect("the grid");
 
         let counts: Vec<usize> = grid.ranges.iter().map(|r| r.len()).collect();
         let offsets: Vec<usize> = grid.ranges.iter().map(|r| r.start).collect();
@@ -143,7 +152,8 @@ fn the_sad_density_integrates_to_the_electron_count() {
             MolecularDensity::new(&basis, &atoms(&charges, &nuclei), BAKED).expect("the density");
         for row in case["levels"].as_array().expect("levels") {
             let level = count(&row["level"]);
-            let grid = MolecularGrid::new(&charges, &nuclei, level).expect("the grid");
+            let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::OriginalBecke)
+                .expect("the grid");
             assert_eq!(
                 grid.points.len(),
                 count(&row["n_points"]),
@@ -155,17 +165,87 @@ fn the_sad_density_integrates_to_the_electron_count() {
                 .zip(&grid.weights)
                 .map(|(d, w)| d * w)
                 .sum();
-            // The same rule on the same density has PySCF's discretisation
-            // error, up to the rounding of a sum over at most 1.4e5
-            // positive terms (1e-10 relative is three orders above it).
-            let pyscf = row["error"].as_f64().expect("an error");
-            let bar = (2.0 * pyscf.abs()).max(1e-10 * total);
-            let error = (n - total).abs();
+            check_count(name, level, n, total, row);
+        }
+    }
+}
+
+/// The integral `n` of a molecule of `total` electrons against PySCF's error
+/// in `row`. The same rule on the same density has PySCF's discretisation
+/// error, up to the rounding of a sum over at most 1.4e5 positive terms
+/// (1e-10 relative is three orders above it).
+fn check_count(name: &str, level: usize, n: f64, total: f64, row: &Value) {
+    let pyscf = row["error"].as_f64().expect("an error");
+    let bar = (2.0 * pyscf.abs()).max(1e-10 * total);
+    let error = (n - total).abs();
+    assert!(
+        error <= bar,
+        "{name} level {level}: N = {n:.15}, off {error:e} against a bar of {bar:e}"
+    );
+}
+
+/// Under SSF, each of `ssf`'s `molecular` grids: its atoms' counts and
+/// offsets, its weights against PySCF's to [`BAR`] of the largest (the
+/// stamp weight times `P_A / Σ_B P_B`, SSF's pair factor the same few dozen
+/// flops as Becke's), and the SAD density's integral on it against the
+/// electron count by [`check_count`]'s bar. One test, so each grid is built
+/// once for both.
+#[test]
+fn ssf_weights_and_electron_count_match_pyscfs() {
+    let basis = fb_io::basis::resolve_basis("cc-pVDZ")
+        .expect("cc-pVDZ is compiled in")
+        .primitive_normalized();
+    let ssf = header("ssf.json");
+    for case in ssf["molecular"]["cases"].as_array().expect("cases") {
+        let name = case["name"].as_str().expect("a name");
+        let level = count(&case["level"]);
+        let (charges, nuclei) = molecule(case);
+        let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf).expect("the grid");
+        assert_eq!(grid.scheme, Scheme::Ssf);
+
+        let counts: Vec<usize> = grid.ranges.iter().map(|r| r.len()).collect();
+        let offsets: Vec<usize> = grid.ranges.iter().map(|r| r.start).collect();
+        let want = |key: &str| -> Vec<usize> {
+            case[key].as_array().expect(key).iter().map(count).collect()
+        };
+        assert_eq!(
+            counts,
+            want("atom_counts"),
+            "{name} level {level}: atom counts"
+        );
+        assert_eq!(
+            offsets,
+            want("atom_offsets"),
+            "{name} level {level}: atom offsets"
+        );
+
+        let golden = fb_io::npy::read_npy(Path::new(&data(case["file"].as_str().expect("a file"))))
+            .expect("the golden reads");
+        assert_eq!(
+            grid.weights.len(),
+            golden.data.len(),
+            "{name} level {level}"
+        );
+        let largest = golden.data.iter().map(|w| w.abs()).fold(0.0, f64::max);
+        for (i, (w, g)) in grid.weights.iter().zip(&golden.data).enumerate() {
+            let error = (w - g).abs() / largest;
             assert!(
-                error <= bar,
-                "{name} level {level}: N = {n:.15}, off {error:e} against a bar of {bar:e}"
+                error <= BAR,
+                "{name} level {level} weight {i}: {w:e} against {g:e}, {error:e} of the largest"
             );
         }
+
+        let total: f64 = charges.iter().map(|&z| f64::from(z)).sum();
+        assert_eq!(case["electrons"].as_f64(), Some(total), "{name}: neutral");
+        let rho =
+            MolecularDensity::new(&basis, &atoms(&charges, &nuclei), BAKED).expect("the density");
+        let n: f64 = rho
+            .evaluate(&grid.points)
+            .iter()
+            .zip(&grid.weights)
+            .map(|(d, w)| d * w)
+            .sum();
+        check_count(name, level, n, total, case);
     }
 }
 
@@ -179,7 +259,9 @@ fn the_grid_does_not_depend_on_the_thread_count() {
             .num_threads(threads)
             .build()
             .expect("a pool")
-            .install(|| MolecularGrid::new(&charges, &nuclei, 1).expect("the grid"))
+            .install(|| {
+                MolecularGrid::new(&charges, &nuclei, 1, Scheme::OriginalBecke).expect("the grid")
+            })
     };
     let one = build(1);
     let three = build(3);

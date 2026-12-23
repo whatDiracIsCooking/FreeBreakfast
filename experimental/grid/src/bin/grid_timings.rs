@@ -26,6 +26,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use fb_core::error_handling::Result;
+use fb_grid::becke::Scheme;
 use fb_grid::becke_d1::{Riding, weight_d1};
 use fb_grid::becke_d2::weight_d2_times;
 use fb_grid::becke_d3::weight_d3_times;
@@ -83,7 +84,7 @@ impl Case {
                 }
             }
         }
-        let grid = MolecularGrid::new(&z, &nuclei, level)?;
+        let grid = MolecularGrid::new(&z, &nuclei, level, Scheme::OriginalBecke)?;
         let riding = (0..nuclei.len())
             .flat_map(|parent| {
                 let stamp = grid.stamp(parent);
@@ -130,7 +131,7 @@ fn whole_grid(case: &Case, level: usize, threads: usize) -> Result<[f64; 4]> {
     pool.install(|| {
         let (z, nuclei) = (&case.z, &case.nuclei);
         let few = case.strided(STRIDE);
-        let (grid, built) = timed(|| MolecularGrid::new(z, nuclei, level));
+        let (grid, built) = timed(|| MolecularGrid::new(z, nuclei, level, Scheme::OriginalBecke));
         built?;
         let (d1, out) = timed(|| weight_d1(z, nuclei, &case.riding));
         out?;

@@ -44,7 +44,7 @@
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::becke::{Becke, cell, mu, nu, polynomial};
+use crate::becke::{Becke, Scheme, cell, mu, nu, polynomial};
 
 /// A grid point riding on its parent atom: it sits at
 /// `R_parent + offset` (bohr), and moves with that nucleus.
@@ -101,7 +101,7 @@ pub fn mu_d1(x_a: [f64; 3], x_b: [f64; 3], r_ab: f64) -> [[f64; 3]; 3] {
 ///
 /// As [`Becke::new`]; and if a point's parent is not one of the nuclei.
 pub fn weight_d1(charges: &[u32], nuclei: &[[f64; 3]], points: &[Riding]) -> Result<Vec<f64>> {
-    let becke = Becke::new(charges, nuclei)?;
+    let becke = Becke::new(charges, nuclei, Scheme::OriginalBecke)?;
     let natm = nuclei.len();
     assert!(
         points.iter().all(|q| q.parent < natm),
