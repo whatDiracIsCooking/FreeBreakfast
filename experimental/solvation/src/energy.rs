@@ -25,6 +25,14 @@ use crate::surface::{Options, Surface};
 /// auxiliary set, for any density of one basis.
 #[derive(Clone, Debug)]
 pub struct Pcm {
+    /// The solute's nuclei.
+    pub molecule: Molecule,
+    /// The method.
+    pub method: Method,
+    /// The dielectric constant.
+    pub epsilon: f64,
+    /// The cavity's discretization.
+    pub options: Options,
     /// The cavity.
     pub surface: Surface,
     /// `K q = R v`, factored.
@@ -60,6 +68,10 @@ impl Pcm {
         let mut tensor = vec![0.0; pair_count(basis.nao_sphe() as usize) * surface.len()];
         tensor_into(basis, &aux, &mut tensor);
         Ok(Pcm {
+            molecule: molecule.clone(),
+            method,
+            epsilon,
+            options: *options,
             solver: Solver::new(&Matrices::new(&surface), method, epsilon),
             basis: basis.clone(),
             aux,
