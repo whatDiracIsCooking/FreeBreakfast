@@ -1,32 +1,49 @@
 //! `fb_mcscf::coupled::Tenants::solve` (tier 4), the coupled orbital–CI
-//! solve, against the block solve, `zvector::BlockTenants::solve`, on the
-//! same H̃ and the same columns.
+//! solve, one column a call and three in one call, against the block
+//! solve, `zvector::BlockTenants::solve`, on the same H̃ and the same
+//! columns; and `RelaxedHessian::apply_coupled` over a block of three
+//! against each column alone.
 //!
 //! **The points**: this tree's converged SA-CASSCF at equal weights,
 //! cc-pVDZ / cc-pVDZ-JKFIT, committed as `tests/data/coupled_<case>_c.npy`
 //! (C), `_ci.npy` (the roots) and `.json` (the roots' energies, the
 //! weights and the space), and H₀, H and H̃ built over them in the test,
-//! H̃'s response at `response_tolerance_for(1e-10)`:
+//! H lent a block of three (`Hessian::block`), H̃'s response at
+//! `response_tolerance_for(1e-10)` and laid out for three columns:
 //!
 //! - **the skew water** (`examples/water_cs.xyz`), SA(3)-CAS(4,4), on the
 //!   push gate;
 //! - **decapentaene** (`tests/data/decapentaene.xyz`), SA(2)-CAS(10,10)
 //!   over its π space, a slow case.
 //!
-//! **The columns**, in the energy's rows, each of norm 0.1 in its pairs
-//! and in its CI rows: seeded orbital rows alone, then seeded orbital and
-//! CI rows, the CI rows symmetric under the swap of the α and β strings
-//! (N_α = N_β: the response is over that space) and off every root.
+//! **The columns**, in the energy's rows, as
+//! `experimental/zvector_solves`' harness takes them: root 1's g_1 at the
+//! point with seeded CI rows, the coupling's g^(01)
+//! (`nac::transition_gradient`) with none at `nac::tolerance`'s
+//! gap-scaled tolerance, and seeded orbital and CI rows; the seeded rows
+//! of norm 0.1 in the pairs and in the CI rows, the CI rows symmetric
+//! under the swap of the α and β strings (N_α = N_β: the response is over
+//! that space) and off every root.
 //!
-//! **The bar**, each column at the tolerance t = 1e-10 of both solves:
-//! the coupled solve's λ and the block solve's each have an unreduced
-//! residual in the block solve's coordinates at or under t, by one
-//! `RelaxedHessian::apply_coupled` at it, the test's own. Both are then
-//! solutions of one system to t. Their distance is not gated: it is
-//! `A_s⁻¹` of the residuals' difference, and `‖A_s⁻¹‖` is the coupled
-//! operator's, its CI blocks' gaps among it, which ρ, H̃'s Rayleigh
-//! quotient, does not bound (decapentaene's λ differ by 2.9e-10 at
-//! 2 t / ρ = 8.3e-10, 1.9e-9 of ‖λ‖).
+//! **The bars**, each column at its tolerance t_j:
+//!
+//! - the λ of the block solve, of the coupled solve one column a call and
+//!   of the coupled solve of the three in one call each have an unreduced
+//!   residual in the block solve's coordinates at or under t_j, by one
+//!   `RelaxedHessian::apply_coupled` at it, the test's own. All are then
+//!   solutions of one system to t_j. Their distance is not gated: it is
+//!   `A_s⁻¹` of the residuals' difference, and `‖A_s⁻¹‖` is the coupled
+//!   operator's, its CI blocks' gaps among it, which ρ, H̃'s Rayleigh
+//!   quotient, does not bound (decapentaene's λ differ by 2.9e-10 at
+//!   2 t / ρ = 8.3e-10, 1.9e-9 of ‖λ‖);
+//! - the call of three makes at most 2 J/K calls a product, its
+//!   `apply_coupled` calls (H's block shares its core and its active
+//!   call over the columns), where a call a column makes 2 a column's
+//!   product (counted, not timed);
+//! - `apply_coupled` over three seeded columns (x_o, x_c) is each column
+//!   alone within 1e-12 of the largest element, of the orbital and of the
+//!   CI rows each: the same fp64 products, H's J/K sums in another batch
+//!   order.
 //!
 //! And ρ is the block solve's, which the coupled solve takes from H̃ with
 //! no product (`fb_mcscf::zvector`, "The block solve", 2.). Printed, not
@@ -56,21 +73,27 @@ use fb_core_gpu::flow::{
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_mcscf::coupled;
 use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian::{Hessian, host_len, store_len};
+use fb_mcscf::hessian::{Block, Hessian, host_len, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::zvector::{BlockSpans, Lambda, response_tolerance_for};
+use fb_mcscf::{coupled, nac};
 
 use crate::common::{Tables, fd};
 
-/// The tolerance of both solves.
+/// The tolerance of the solves, the coupling's gap-scaled from it.
 const TOLERANCE: f64 = 1e-10;
+/// The columns of the block, of H's and of the coupled solve's call.
+const K: usize = 3;
+/// `apply_coupled` over the block against each column alone, of the
+/// largest element.
+const BLOCK_BAR: f64 = 1e-12;
 /// Each column's norm over its pairs and over its CI rows.
 const SIZE: f64 = 0.1;
-/// The columns' seeds: the orbital rows of each, then the second's CI rows.
-const SEEDS: [u64; 3] = [4844, 4845, 4846];
+/// The seeds: g_1's CI rows, the third column's orbital and CI rows, and
+/// the product's columns' orbital and CI rows.
+const SEEDS: [u64; 5] = [4844, 4845, 4846, 4982, 4983];
 /// The ring of the manager's passes.
 const RING: usize = 2;
 
@@ -305,25 +328,38 @@ impl Step<Run> for EriS {
     }
 }
 
-/// One column's results: the coupled solve's products, its reported and
-/// the test's unreduced residual; the block solve's products, reported and
-/// the test's residual; ‖λ − λ_block‖ and ‖λ_block‖.
+/// A solve's results for one column: its products, its reported and the
+/// test's unreduced residual, and its λ (the pairs, then the CI rows).
 #[derive(Debug, Default)]
-struct Column {
+struct Solve {
     products: usize,
     reported: f64,
     residual: f64,
-    block: (usize, f64, f64),
-    difference: f64,
-    size: f64,
+    lambda: Vec<f64>,
 }
 
-/// What the probe saw: ρ by the block solve and by the coupled solve, and
-/// each column's results.
+/// One column's tolerance and its three solves: the block solve's, the
+/// coupled solve's alone and in the call of three.
+#[derive(Debug, Default)]
+struct Column {
+    name: &'static str,
+    tolerance: f64,
+    block: Solve,
+    single: Solve,
+    joint: Solve,
+}
+
+/// What the probe saw: ρ by the block solve, the coupled solve alone and
+/// in the call of three; each column's results; the J/K calls of the
+/// calls a column and of the call of three; and `apply_coupled` over the
+/// block and each column alone, the orbital rows then the CI rows.
 #[derive(Default)]
 struct Got {
-    rho: (f64, f64),
+    rho: [f64; 3],
     columns: Vec<Column>,
+    passes: (usize, usize),
+    block: [Vec<f64>; 2],
+    single: [Vec<f64>; 2],
 }
 
 struct ProbeOutput {
@@ -338,10 +374,12 @@ struct ProbeOutput {
     fock_scratch: DeviceBuf<f64>,
     store: DeviceBuf<f64>,
     rdm_scratch: DeviceBuf<f64>,
-    /// diag(H₀), and the check's λ_o, λ_c, y_o and y_c.
+    /// g_1 and g^(01), side by side.
+    gradients: DeviceBuf<f64>,
+    /// diag(H₀), and the checks' x_o, x_c, y_o and y_c, K columns each.
     ci_diagonal: DeviceBuf<f64>,
     check: [DeviceBuf<f64>; 4],
-    layouts: Option<(Tables, Response, BlockSpans, coupled::Spans)>,
+    layouts: Option<(Tables, Response, BlockSpans, coupled::Spans, Block)>,
     staging: Option<PinnedBuf<f64>>,
     strings: Option<PinnedBuf<u64>>,
     slab: Vec<f64>,
@@ -427,7 +465,7 @@ impl Step<Run> for Probe {
         let (nc, a) = s.space;
         let m = s.dims.n_ao;
         let integrals = EriManager::active_space_least(&s.dims, (m, a), RING);
-        let pass = EriManager::jk_least(&s.dims, (Some(nc + a), 1), (2, RING));
+        let pass = EriManager::jk_least(&s.dims, (Some(nc + a), 1), (2 * K, RING));
         on.bytes(EriS, integrals.0.max(pass.0), integrals.1.max(pass.1));
     }
 
@@ -444,11 +482,12 @@ impl Step<Run> for Probe {
             &tables.sigmas.0,
             (&s.alpha, &s.beta),
             (m, nc, a),
-            (nr, 1),
+            (nr, K),
         )
         .deflating(&mut device, &mut pinned);
         let block = BlockSpans::new(&mut device, &mut pinned, (count, nr, dim), 1);
-        let solve = coupled::Spans::new(&mut device, &mut pinned, (count, nr, dim));
+        let solve = coupled::Spans::new(&mut device, &mut pinned, (count, nr, dim), K);
+        let h_block = Block::new(&mut device, (n, m, nc, a), K);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         lock_eri_and_every_gpu(budget);
@@ -456,8 +495,8 @@ impl Step<Run> for Probe {
             n * n,
             host_len(m, nc, a),
             tables.sigmas.0.staging_len(),
-            rows,
-            count,
+            K * rows,
+            2 * count,
             a.pow(4),
         ]
         .into_iter()
@@ -477,9 +516,10 @@ impl Step<Run> for Probe {
             fock_scratch: dev(fock::scratch_len(n, m, a)),
             store: dev(store_len(n, m, nc, a)),
             rdm_scratch: dev(rdm::scratch_len(a, dim)),
+            gradients: dev(2 * count),
             ci_diagonal: dev(dim),
-            check: [count, rows, count, rows].map(dev),
-            layouts: Some((tables, response, block, solve)),
+            check: [count, rows, count, rows].map(|len| dev(K * len)),
+            layouts: Some((tables, response, block, solve, h_block)),
             staging: Some(budget.pinned(0, staging)),
             strings: Some(budget.pinned(0, strings)),
             slab: vec![f64::NAN; s.dims.n_aux * a * m],
@@ -501,7 +541,7 @@ impl Step<Run> for Probe {
         let (m, (nc, a)) = (n, s.space);
         let (count, dim) = s.sizes();
         let rows = s.weights.len() * dim;
-        let (tables, response, block, solve) = out.layouts.take().expect("laid out once");
+        let (tables, response, block, solve, h_block) = out.layouts.take().expect("laid out once");
         let mut t = tables.carve(lease, (&s.alpha, &s.beta));
         let mut strings = out.strings.take().expect("the staging is home");
         for (device, set) in [(&mut t.sets.0, &s.alpha), (&mut t.sets.1, &s.beta)] {
@@ -546,6 +586,80 @@ impl Step<Run> for Probe {
         )?;
         let h0;
         (h0, staging) = read(held, &out.ci_diagonal, dim, staging)?;
+
+        // g_1 at root 1's RDMs and g^(01) at the pair's symmetrized
+        // transition RDMs, the harness's.
+        let mut one_hot = vec![0.0; s.weights.len()];
+        one_hot[1] = 1.0;
+        for transition in [false, true] {
+            let gpu = held.gpu(0);
+            let (gamma, gamma2) = (
+                &mut part_mut(&mut out.gamma, 0, a * a),
+                &mut part_mut(&mut out.gamma2, 0, a.pow(4)),
+            );
+            let sets = (&t.sets.0, &t.sets.1);
+            if transition {
+                let (bra, ket) = (part(&out.roots, 0, dim), part(&out.roots, dim, dim));
+                rdm::trans_rdm12(
+                    gpu,
+                    sets,
+                    CiLayout::Full,
+                    &bra,
+                    &ket,
+                    gamma,
+                    gamma2,
+                    &mut out.rdm_scratch,
+                )?;
+            } else {
+                let vectors = part(&out.roots, 0, rows);
+                rdm::rdm12(
+                    gpu,
+                    sets,
+                    CiLayout::Full,
+                    &one_hot,
+                    &vectors,
+                    gamma,
+                    gamma2,
+                    &mut out.rdm_scratch,
+                )?;
+            }
+            let [inactive, active, generalized, gradient] = &mut out.matrices;
+            let mut matrices = Matrices {
+                inactive: part_mut(inactive, 0, m * m),
+                active: part_mut(active, 0, m * m),
+                generalized: part_mut(generalized, 0, m * m),
+                gradient: part_mut(gradient, 0, count),
+            };
+            (_, staging) = fock::build(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
+                (nc, a),
+                (e_core, &into),
+                (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
+                (&mut out.fock_scratch, staging),
+                &mut matrices,
+            )?;
+            let gpu = held.gpu(0);
+            if transition {
+                nac::transition_gradient(
+                    gpu,
+                    (m, nc),
+                    &part(&matrices.inactive, 0, m * m),
+                    &part(&matrices.gradient, 0, count),
+                    &mut part_mut(&mut out.gradients, count, count),
+                )?;
+            } else {
+                gpu.stream().copy_device(
+                    &mut part_mut(&mut out.gradients, 0, count),
+                    &part(&matrices.gradient, 0, count),
+                )?;
+            }
+        }
+        let gradients;
+        (gradients, staging) = read(held, &out.gradients, 2 * count, staging)?;
+        let (g1, g01) = gradients.split_at(count);
         rdm::rdm12(
             held.gpu(0),
             (&t.sets.0, &t.sets.1),
@@ -590,8 +704,9 @@ impl Step<Run> for Probe {
         let diagonal = host[..count].to_vec();
         staging = host;
         let mut responding = response.carve(lease);
+        let mut blocking = h_block.carve(lease);
         let mut relaxed = RelaxedHessian::new(
-            hessian,
+            hessian.block(&mut blocking),
             held,
             (&t.sigma, &mut t.response),
             (&t.sets.0, &t.sets.1),
@@ -605,29 +720,47 @@ impl Step<Run> for Probe {
         )?
         .response_tolerance(response_tolerance_for(TOLERANCE));
 
-        // The two columns, in the energy's rows.
+        // The three columns, in the energy's rows, and their tolerances.
         let orbital = |seed| -> Vec<f64> {
             (fd::direction(seed, count).iter())
                 .map(|v| v * SIZE)
                 .collect()
         };
+        let strings = s.alpha.count();
+        let gap = s.energies[1] - s.energies[0];
         let columns = [
-            (orbital(SEEDS[0]), vec![0.0; rows]),
             (
+                "g_1 + seeded CI rows",
+                g1.to_vec(),
+                ci_rows(SEEDS[0], &s.ci, dim, strings),
+                TOLERANCE,
+            ),
+            (
+                "the coupling g^(01)",
+                g01.to_vec(),
+                vec![0.0; rows],
+                nac::tolerance(TOLERANCE, gap),
+            ),
+            (
+                "seeded, both kinds",
                 orbital(SEEDS[1]),
-                ci_rows(SEEDS[2], &s.ci, dim, s.alpha.count()),
+                ci_rows(SEEDS[2], &s.ci, dim, strings),
+                TOLERANCE,
             ),
         ];
         let (mut block, mut solve) = (block.carve(lease), solve.carve(lease));
-        for (b_o, b_c) in &columns {
+        let lambda = |o: &[f64], c: &[f64]| o.iter().chain(c).copied().collect::<Vec<f64>>();
+        // Each column by the block solve, then by the coupled solve alone.
+        let mut single_passes = 0;
+        for (name, b_o, b_c, tolerance) in &columns {
             let (mut l_o, mut l_c) = (vec![0.0; count], vec![0.0; rows]);
             let (mut products, mut residuals) = ([0], [0.0]);
-            out.got.rho.0 = block.solve(
+            out.got.rho[0] = block.solve(
                 held,
                 &mut relaxed,
                 (b_o, b_c, &[]),
                 &diagonal,
-                TOLERANCE,
+                *tolerance,
                 None,
                 None,
                 &mut Lambda {
@@ -638,16 +771,20 @@ impl Step<Run> for Probe {
                     residuals: &mut residuals,
                 },
             )?;
-            let by_block = (products[0], residuals[0]);
-            let block_lambda = (l_o.clone(), l_c.clone());
-
-            out.got.rho.1 = solve.solve(
+            let by_block = Solve {
+                products: products[0],
+                reported: residuals[0],
+                residual: 0.0,
+                lambda: lambda(&l_o, &l_c),
+            };
+            let before = manager.passes();
+            out.got.rho[1] = solve.solve(
                 held,
                 &mut relaxed,
                 (b_o, b_c),
                 (&part(&out.roots, 0, rows), &s.energies),
                 (&diagonal, &h0),
-                TOLERANCE,
+                &[*tolerance],
                 &mut Lambda {
                     orbital: &mut l_o,
                     ci: &mut l_c,
@@ -656,21 +793,60 @@ impl Step<Run> for Probe {
                     residuals: &mut residuals,
                 },
             )?;
-            let difference: Vec<f64> = (l_o.iter().chain(&l_c))
-                .zip(block_lambda.0.iter().chain(&block_lambda.1))
-                .map(|(x, y)| x - y)
-                .collect();
-            let size = norm(&block_lambda.0).hypot(norm(&block_lambda.1));
+            single_passes += manager.passes() - before;
+            out.got.columns.push(Column {
+                name,
+                tolerance: *tolerance,
+                block: by_block,
+                single: Solve {
+                    products: products[0],
+                    reported: residuals[0],
+                    residual: 0.0,
+                    lambda: lambda(&l_o, &l_c),
+                },
+                joint: Solve::default(),
+            });
+        }
 
-            // Each λ's unreduced residual, the test's own: one coupled
-            // product, its CI rows unweighted, against b in the block
-            // solve's coordinates, the CI rows over 2 w_r.
-            let mut unreduced = [0.0; 2];
-            for (at, (o, c)) in [(&l_o, &l_c), (&block_lambda.0, &block_lambda.1)]
-                .into_iter()
-                .enumerate()
-            {
+        // The three in one call.
+        let b_o: Vec<f64> = columns.iter().flat_map(|c| c.1.clone()).collect();
+        let b_c: Vec<f64> = columns.iter().flat_map(|c| c.2.clone()).collect();
+        let tolerances: Vec<f64> = columns.iter().map(|c| c.3).collect();
+        let (mut l_o, mut l_c) = (vec![0.0; K * count], vec![0.0; K * rows]);
+        let (mut products, mut residuals) = ([0; K], [0.0; K]);
+        let before = manager.passes();
+        out.got.rho[2] = solve.solve(
+            held,
+            &mut relaxed,
+            (&b_o, &b_c),
+            (&part(&out.roots, 0, rows), &s.energies),
+            (&diagonal, &h0),
+            &tolerances,
+            &mut Lambda {
+                orbital: &mut l_o,
+                ci: &mut l_c,
+                theta: &mut [],
+                products: &mut products,
+                residuals: &mut residuals,
+            },
+        )?;
+        out.got.passes = (single_passes, manager.passes() - before);
+        for (j, column) in out.got.columns.iter_mut().enumerate() {
+            column.joint = Solve {
+                products: products[j],
+                reported: residuals[j],
+                residual: 0.0,
+                lambda: lambda(&l_o[j * count..][..count], &l_c[j * rows..][..rows]),
+            };
+        }
+
+        // Each λ's unreduced residual, the test's own: one coupled
+        // product, its CI rows unweighted, against b in the block solve's
+        // coordinates, the CI rows over 2 w_r.
+        for (column, (_, b_o, b_c, _)) in out.got.columns.iter_mut().zip(&columns) {
+            for solved in [&mut column.block, &mut column.single, &mut column.joint] {
                 let [x_o, x_c, y_o, y_c] = &mut out.check;
+                let (o, c) = solved.lambda.split_at(count);
                 staging = write(held, o, x_o, staging)?;
                 staging = write(held, c, x_c, staging)?;
                 relaxed.apply_coupled(
@@ -690,16 +866,57 @@ impl Step<Run> for Probe {
                 let r_c: f64 = (y.iter().zip(b_c).enumerate())
                     .map(|(at, (y, b))| (y + b / (2.0 * s.weights[at / dim])).powi(2))
                     .sum();
-                unreduced[at] = (r_o + r_c).sqrt();
+                solved.residual = (r_o + r_c).sqrt();
             }
-            out.got.columns.push(Column {
-                products: products[0],
-                reported: residuals[0],
-                residual: unreduced[0],
-                block: (by_block.0, by_block.1, unreduced[1]),
-                difference: norm(&difference),
-                size,
-            });
+        }
+
+        // apply_coupled over K seeded columns in one call, then each alone.
+        let x_o: Vec<f64> = (0..K).flat_map(|j| orbital(SEEDS[3] + j as u64)).collect();
+        let x_c: Vec<f64> = (0..K)
+            .flat_map(|j| ci_rows(SEEDS[4] + j as u64, &s.ci, dim, strings))
+            .collect();
+        let [dx_o, dx_c, y_o, y_c] = &mut out.check;
+        staging = write(held, &x_o, dx_o, staging)?;
+        staging = write(held, &x_c, dx_c, staging)?;
+        for alone in [false, true] {
+            if alone {
+                for j in 0..K {
+                    relaxed.apply_coupled(
+                        held,
+                        1,
+                        (
+                            &part(dx_o, j * count, count),
+                            &part(dx_c, j * rows, rows),
+                            &[],
+                        ),
+                        (
+                            &mut part_mut(y_o, j * count, count),
+                            &mut part_mut(y_c, j * rows, rows),
+                            &mut [],
+                        ),
+                    )?;
+                }
+            } else {
+                relaxed.apply_coupled(
+                    held,
+                    K,
+                    (&part(dx_o, 0, K * count), &part(dx_c, 0, K * rows), &[]),
+                    (
+                        &mut part_mut(y_o, 0, K * count),
+                        &mut part_mut(y_c, 0, K * rows),
+                        &mut [],
+                    ),
+                )?;
+            }
+            let (orbital, back) = read(held, y_o, K * count, staging)?;
+            let (ci, back) = read(held, y_c, K * rows, back)?;
+            staging = back;
+            let into = if alone {
+                &mut out.got.single
+            } else {
+                &mut out.got.block
+            };
+            *into = [orbital, ci];
         }
         out.staging = Some(staging);
         Ok(())
@@ -744,32 +961,94 @@ fn check(stem: &str, xyz: &str) {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let got = &plan.output(Probe).got;
-    let (rho, coupled_rho) = got.rho;
-    let figure = 2.0 * TOLERANCE / rho;
-    println!("{stem}: ρ {rho:.4e} (the coupled solve's {coupled_rho:.4e}), 2 t / ρ {figure:.2e}");
-    assert_eq!(rho, coupled_rho, "the coupled solve takes H̃'s ρ");
-    for (j, column) in got.columns.iter().enumerate() {
+    let [rho, single_rho, joint_rho] = got.rho;
+    println!(
+        "{stem}: ρ {rho:.4e} (the coupled solve's {single_rho:.4e} alone, {joint_rho:.4e} in the \
+         call of {K})"
+    );
+    assert!(
+        rho == single_rho && rho == joint_rho,
+        "the coupled solve takes H̃'s ρ"
+    );
+    for column in &got.columns {
+        let figure = 2.0 * column.tolerance / rho;
+        let difference: Vec<f64> = (column.joint.lambda.iter())
+            .zip(&column.single.lambda)
+            .map(|(x, y)| x - y)
+            .collect();
+        let delta = norm(&difference);
         println!(
-            "  column {j}: coupled {} products, residual {:.3e} (reported {:.3e}); block {} \
-             products, residual {:.3e} (reported {:.3e}); ‖Δλ‖ {:.3e}, ‖Δλ‖ / ‖λ‖ {:.3e}",
-            column.products,
-            column.residual,
-            column.reported,
-            column.block.0,
-            column.block.2,
-            column.block.1,
-            column.difference,
-            column.difference / column.size
+            "  {} at t {:.2e}: block {} products, residual {:.3e} (reported {:.3e}); coupled \
+             alone {} products, residual {:.3e} (reported {:.3e}); in the call of {K} {} \
+             products, residual {:.3e} (reported {:.3e}); ‖Δλ‖ alone to in the call {delta:.3e}, \
+             relative {:.3e}, 2 t / ρ {figure:.2e} (not gated)",
+            column.name,
+            column.tolerance,
+            column.block.products,
+            column.block.residual,
+            column.block.reported,
+            column.single.products,
+            column.single.residual,
+            column.single.reported,
+            column.joint.products,
+            column.joint.residual,
+            column.joint.reported,
+            delta / norm(&column.single.lambda),
         );
     }
-    for (j, column) in got.columns.iter().enumerate() {
-        for (solve, residual) in [("coupled", column.residual), ("block", column.block.2)] {
+    for column in &got.columns {
+        for (solve, solved) in [
+            ("block", &column.block),
+            ("coupled", &column.single),
+            ("coupled call of three's", &column.joint),
+        ] {
             assert!(
-                residual <= TOLERANCE,
-                "{stem} column {j}: the {solve} solve's unreduced residual {residual:e} is above \
-                 {TOLERANCE:e}"
+                solved.residual <= column.tolerance,
+                "{stem} {}: the {solve} solve's unreduced residual {:e} is above {:e}",
+                column.name,
+                solved.residual,
+                column.tolerance
             );
         }
+    }
+
+    // The J/K calls: the call of three's products are its calls of
+    // apply_coupled, the most any column took.
+    let (single, joint) = got.passes;
+    let alone: usize = got.columns.iter().map(|c| c.single.products).sum();
+    let calls = got
+        .columns
+        .iter()
+        .map(|c| c.joint.products)
+        .max()
+        .unwrap_or(0);
+    println!(
+        "{stem}: J/K calls: {single} over {alone} products a column alone ({:.2} a product); \
+         {joint} over the call of {K}'s {calls} products of the block ({:.2} a product, bar 2)",
+        single as f64 / alone as f64,
+        joint as f64 / calls as f64
+    );
+    assert!(
+        joint <= 2 * calls,
+        "{stem}: the call of {K} made {joint} J/K calls over {calls} products"
+    );
+
+    // apply_coupled over the block against each column alone.
+    for (rows, (block, single)) in ["orbital", "CI"]
+        .iter()
+        .zip(got.block.iter().zip(&got.single))
+    {
+        let scale = single.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let gap = (block.iter().zip(single)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        println!(
+            "{stem}: apply_coupled over {K} columns, its {rows} rows off each column alone \
+             {gap:.2e} of max {scale:.4e} (bar {BLOCK_BAR:.0e} relative)"
+        );
+        assert!(
+            gap <= BLOCK_BAR * scale,
+            "{stem}: apply_coupled over the block is off each column alone by {gap:e} in its \
+             {rows} rows"
+        );
     }
 }
 
