@@ -1,0 +1,52 @@
+{
+  "hbr": {
+    "atomic_x_max_difference": 0.0003024474038983982,
+    "atomic_x_max_difference_relative": 3.5599356278103045e-07,
+    "cond_s_uncontracted": 20033.50607832243,
+    "cond_s_uncontracted_br": 19860.611190570173,
+    "dlu_max_difference": 0.00030185629816692483,
+    "dlu_max_difference_relative": 3.5529780598955147e-07,
+    "nao_contracted": 37,
+    "nao_uncontracted": 81,
+    "relativistic_shift": -46.334818198,
+    "rhf_energy_atomic_x": -2604.5746456,
+    "rhf_energy_atomic_x_minus_x2c": -6.6e-08,
+    "rhf_energy_dlu": -2604.574617759,
+    "rhf_energy_dlu_minus_x2c": 2.7775e-05,
+    "rhf_energy_nonrelativistic": -2558.239827336,
+    "rhf_energy_x2c": -2604.574645534,
+    "x2c_gradient": [
+      -9.918349866,
+      -3.846962538,
+      -8.269996148,
+      9.918349866,
+      3.846962538,
+      8.269996148
+    ]
+  },
+  "hi": {
+    "atomic_x_max_difference": 0.0011520933890611929,
+    "atomic_x_max_difference_relative": 7.774348100051143e-07,
+    "cond_s_uncontracted": 517158.4009084722,
+    "cond_s_uncontracted_i": 513690.9759355418,
+    "dlu_max_difference": 0.001158133993746091,
+    "dlu_max_difference_relative": 7.815110215345864e-07,
+    "nao_contracted": 41,
+    "nao_uncontracted": 112,
+    "relativistic_shift": -387.509273687,
+    "rhf_energy_atomic_x": -7112.655026041,
+    "rhf_energy_atomic_x_minus_x2c": -1.317e-06,
+    "rhf_energy_dlu": -7112.654997471,
+    "rhf_energy_dlu_minus_x2c": 2.7253e-05,
+    "rhf_energy_nonrelativistic": -6725.145751037,
+    "rhf_energy_x2c": -7112.655024724,
+    "x2c_gradient": [
+      -11.54621772,
+      -4.47835251,
+      -9.627324843,
+      11.54621772,
+      4.47835251,
+      9.627324843
+    ]
+  }
+}
