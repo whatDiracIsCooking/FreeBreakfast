@@ -55,7 +55,7 @@ own file, its test, its `notes/<module>.md` and its row here.
 | `pno_integrals` | each pair's fitted `B` blocks in its PNOs, the singles spaces, the overlaps between spaces | `tests/pno_integrals.rs`, against the oracle's four-index integrals in seeded random bases (#5736) |
 | `dress` | a pair's blocks and Fock matrix dressed by the singles | `tests/dress.rs`, against the oracle's `dress` (#5737) |
 | `r2_fock` | the doubles residual's exchange integral, one-index terms and hole–hole ladder | `tests/r2_fock.rs`, against the oracle's `fock_term` (#5738) |
-| `r2_ladder` | #5739 | |
+| `r2_ladder` | the particle–particle ladder | `tests/r2_ladder.rs`, against the oracle's `ladder_term` (#5739) |
 | `r2_ring` | #5740 | |
 | `r1` | #5741 | |
 | `energy` | #5742 | |
