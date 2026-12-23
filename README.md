@@ -140,6 +140,8 @@ It writes the SCF's and the CASSCF's files, and `nac.json` and `nac.npy`
 
 ## Documentation
 
+- [`overview.md`](docs/overview.md): the first page to read, the model in
+  a few pages.
 - [`design.md`](docs/design.md): how the code is designed, and the index of
   the design documents.
 - [`crates.md`](docs/crates.md): every crate, what it is and why it is one.
