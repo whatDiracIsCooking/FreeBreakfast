@@ -16,8 +16,12 @@ Another source of the same dict will do.
 and its double share their external labels, so they are one family; a
 family's labels whose externals are equal as sets are an orbit, and the
 orbits with the same coincidences (i = j, r = s) one `Block`, with one S
-and one X. A new linear combination of a family's operators, tau G, is
-G^T S G here and G X after.
+and one X.
+
+**With `gno`** the doubles are first replaced by their form normal-ordered
+to the reference (`gno_shift`), a double plus singles of its own family,
+tau_d + sum_s tau_s G_sd: G^T S G in the scheme and G X after it, so that X
+and every raw amplitude stay over the plain operators.
 
 Flat vectors: raw ones are the classes in order, each row-major
 (`flatten`, `unflatten`); orthogonal ones the classes in order, each
@@ -34,6 +38,7 @@ import types
 
 import numpy
 import operators as op
+import rdm
 from scipy import sparse
 from space import Space
 
@@ -109,6 +114,40 @@ def raw_metric(space, c: numpy.ndarray) -> dict:
     return {(x, y): (phi[x].T @ phi[y]).toarray() for x, y in PAIRS}
 
 
+def gno_shift(double: str, gamma: numpy.ndarray) -> numpy.ndarray:
+    """G of a double with a partner single, over their active labels (Sir's
+    k first): its form normal-ordered to |0> is tau_d + sum_s tau_s G_sd, at
+    the same external labels, gamma the active <0|E_tu|0>.
+
+    For a spin singlet (Kutzelnigg and Mukherjee), with E~ = E - gamma,
+
+        e~^{pr}_{qs} = e^{pr}_{qs} - gamma_pq E~_rs - gamma_rs E~_pq
+                       + 1/2 gamma_ps E~_rq + 1/2 gamma_rq E~_ps - Gamma2.
+
+    A gamma with one external label is zero, and so is Gamma2 here, <0|tau|0>.
+    What is left is
+
+        Sir0  e^{rt}_{iu} - gamma_tu E_ri
+        Sir1  e^{tr}_{iu} + 1/2 gamma_tu E_ri
+        Si    e^{tu}_{iv} - gamma_uv E_ti + 1/2 gamma_tv E_ui
+        Sr    e^{ru}_{tv} - gamma_uv E_rt + 1/2 gamma_ut E_rv
+
+    and nothing for the other five classes: no constant and no single with
+    two active labels."""
+    na, one = len(gamma), numpy.eye(len(gamma))
+    if double == "Sir":
+        return numpy.concatenate([-gamma.ravel(), 0.5 * gamma.ravel()])[None]
+    if double == "Si":
+        g = -numpy.einsum("wt,uv->wtuv", one, gamma)
+        g += 0.5 * numpy.einsum("wu,tv->wtuv", one, gamma)
+    elif double == "Sr":
+        g = -numpy.einsum("wt,uv->wtuv", one, gamma)
+        g += 0.5 * numpy.einsum("wv,ut->wtuv", one, gamma)
+    else:
+        raise ValueError(f"{double} has no partner single")
+    return g.reshape(na, na**3)
+
+
 # ------------------------------------------------------------ the blocks
 
 
@@ -142,7 +181,8 @@ class Basis:
     """The orthogonal operators at one c. `kept`, `spectra` and `largest`
     are by class: the count, the eigenvalues before the cut over every
     label (a double's of the Schur complement), ascending, and the raw
-    metric's largest, which the cut eta is relative to."""
+    metric's largest, which the cut eta is relative to; with `gno` a
+    double's are of the shifted operators."""
 
     space: Space
     eta: float
@@ -264,10 +304,18 @@ def _kept_range(s: numpy.ndarray, cut: float) -> tuple[numpy.ndarray, numpy.ndar
     return values, vectors[:, keep] / numpy.sqrt(values[keep])
 
 
-def orthogonalise(space, metric: dict, eta: float = 1e-6) -> Basis:
+def orthogonalise(
+    space,
+    metric: dict,
+    eta: float = 1e-6,
+    gamma: numpy.ndarray | None = None,
+    scale: float | None = None,
+) -> Basis:
     """The sequential scheme over a `raw_metric`: a single's s > eta
     s_max(S11), then a double's Schur complement off the kept singles,
-    s > eta s_max(S22), s_max the raw metric's over the whole class."""
+    s > eta s_max(S22), s_max the raw metric's over the whole class. With
+    `gamma`, the active one-body density, over the `gno_shift`ed doubles.
+    With `scale` the cut is absolute, eta times it in every class."""
     nc, na, nv = representatives(space)
     small = types.SimpleNamespace(nc=nc, na=na, nv=nv)
     count, start = sizes(small), _offsets(sizes(space))
@@ -284,13 +332,34 @@ def orthogonalise(space, metric: dict, eta: float = 1e-6) -> Basis:
             if ours[0][0].shape[0]:
                 patterns.append((family, ours, [x[0][0] for x in theirs]))
 
+    # The scheme's own metric: the raw one, or the shifted doubles'.
+    raw_s = metric
+    shift = {}
+    if gamma is not None:
+        shift = {f[1]: gno_shift(f[1], gamma) for f in FAMILIES if len(f) == 2}
+        metric = dict(metric)
+        for family, _, at in patterns:
+            if len(family) == 2:
+                (single, double), g = family, shift[family[1]]
+                s11 = raw_s[single, single][numpy.ix_(at[0], at[0])]
+                s12 = raw_s[single, double][numpy.ix_(at[0], at[1])]
+                for cls in family:
+                    metric[cls, double] = metric[cls, double].copy()
+                metric[single, double][numpy.ix_(at[0], at[1])] += s11 @ g
+                metric[double, double][numpy.ix_(at[1], at[1])] += (
+                    g.T @ s12 + s12.T @ g + g.T @ s11 @ g
+                )
+
     largest = dict.fromkeys(op.CLASSES, 0.0)
     for family, _, at in patterns:
         for cls, a in zip(family, at, strict=True):
             s = metric[cls, cls][numpy.ix_(a, a)]
             top = numpy.linalg.eigvalsh(s).max(initial=0.0)
             largest[cls] = max(largest[cls], float(top))
-    cut = {c: eta * top if top >= FLOOR else math.inf for c, top in largest.items()}
+    cut = {
+        c: eta * (top if scale is None else scale) if top >= FLOOR else math.inf
+        for c, top in largest.items()
+    }
 
     made = []
     kept = dict.fromkeys(op.CLASSES, 0)
@@ -316,6 +385,12 @@ def orthogonalise(space, metric: dict, eta: float = 1e-6) -> Basis:
             # The antisymmetric part is a zero operator.
             x2 = 0.5 * (x2 + x2[_swapped(space, double, ours[-1][0][0])])
         x = numpy.block([[x1, -mixing @ x2], [numpy.zeros((len(x2), x1.shape[1])), x2]])
+        if double in shift:
+            # Back over the plain operators, and s with it.
+            x[: len(x1)] += shift[double] @ x[len(x1) :]
+            s12 = raw_s[single, double][numpy.ix_(at[0], at[1])]
+            s22 = raw_s[double, double][numpy.ix_(at[1], at[1])]
+            s = numpy.block([[s11, s12], [s12.T, s22]])
         columns = []
         for cls, k in zip(
             family, (x1.shape[1], x2.shape[1])[-len(family) :], strict=True
@@ -344,6 +419,18 @@ def orthogonalise(space, metric: dict, eta: float = 1e-6) -> Basis:
     return Basis(space, eta, blocks, kept, spectra, largest)
 
 
-def basis(space, c: numpy.ndarray, eta: float = 1e-6) -> Basis:
-    """The orthogonal operators on the reference c."""
-    return orthogonalise(space, raw_metric(space, c), eta)
+def basis(
+    space,
+    c: numpy.ndarray,
+    eta: float = 1e-6,
+    gno: bool = False,
+    scale: float | None = None,
+) -> Basis:
+    """The orthogonal operators on the reference c; with `gno`, a singlet,
+    from the doubles normal-ordered to it. `scale` is `orthogonalise`'s."""
+    gamma = None
+    if gno:
+        gamma = numpy.zeros((space.na, space.na))
+        if sum(space.nelec):
+            gamma = rdm.rdm(space.extract(c), space.nelec, 1, ordered=False)
+    return orthogonalise(space, raw_metric(space, c), eta, gamma, scale)

@@ -322,13 +322,56 @@ pieces cancel, and the ranks above hold. `rdm.py` gives both.
 
 ## Size consistency
 
-e^T of vacuum-normal-ordered operators is not size-consistent by
-construction: a double with a spectator active pair, of `Sir`, `Sr` or
-`Si`, keeps its coefficient when the CAS is on another molecule. The second
-scheme replaces each double by its form normal-ordered to |0⟩, ẽ: e less
-its single contractions with γ times Ẽ = E − γ, less its full contraction.
-Its defining property is ⟨0|ẽ|0⟩ = 0 and ⟨0|E_xy ẽ|0⟩ with no one-body
-contraction left. #5819 derives the coefficients and measures both.
+**The method is size-consistent with the plain operators, up to the
+metric's cut.** For |0⟩ = |0_A 0_B⟩ and H = H_A + H_B, T = T_A + T_B solves
+every equation: H̄ is H̄_A + H̄_B at any order, and a function that excites
+both fragments is orthogonal to H̄|0⟩ if each of its factors is orthogonal to
+its own fragment's |0⟩. A spectator pair E_tu of `Sir`, `Sr` or `Si` is not,
+but step 2 of the sequential scheme projects the double off its partner
+single, and leaves E_tu − γ_tu, which is.
+
+**The generalised-normal-ordered doubles are the same method.** The double
+normal-ordered to |0⟩ (Kutzelnigg and Mukherjee) is, with Ẽ = E − γ, for a
+singlet,
+
+```text
+ẽ^{pr}_{qs} = e^{pr}_{qs} − γ_pq Ẽ_rs − γ_rs Ẽ_pq
+              + 1/2 γ_ps Ẽ_rq + 1/2 γ_rq Ẽ_ps − Γ2[p,q,r,s]
+```
+
+A γ with an external label is zero, or 2 between two equal core labels, which
+no τ joins. So only the three classes with a partner single change, each by
+that single at the same external labels, and there is no constant:
+
+| Class | ẽ |
+|---|---|
+| `Sir`, k = 0 | e^{rt}_{iu} − γ_tu E_ri |
+| `Sir`, k = 1 | e^{tr}_{iu} + 1/2 γ_tu E_ri |
+| `Si` | e^{tu}_{iv} − γ_uv E_ti + 1/2 γ_tv E_ui |
+| `Sr` | e^{ru}_{tv} − γ_uv E_rt + 1/2 γ_ut E_rv |
+
+Its defining property is ⟨0|ẽ|0⟩ = 0, and ⟨0|E_xy ẽ|0⟩ with no one-body
+contraction left: zero for `Sir`, and for `Sr` and `Si` plus and minus the
+two-body cumulant. With τ̃_d = τ_d + Σ_s τ_s G_sd, T over the shifted
+operators is T over the plain ones at t_s + Σ_d G_sd t_d: the same operators,
+off |0⟩ too, so the same H̄ at every order. The scheme's S̃22 and X are also
+the same, because S̃22 does not change under S12 → S12 + S11 G, as long as
+every single is kept.
+
+**The cut is where they differ.**
+
+- *A dropped single.* With a far spectator pair, a plain double still has
+  that single times γ_tu, unprojected, and then the method is not
+  size-consistent. The shifted double has no such part.
+- *The scale.* s_max(S22) of the plain doubles has the disconnected γ_tu γ_vw,
+  and grows with every occupied active orbital, on whichever fragment; that
+  of the shifted ones does not grow with a third fragment. Either also rises
+  from 4 to 12 (`Sijrs`) once there are two core and two virtual orbitals. So
+  a relative cut can drop more functions in a pair than in its parts.
+
+An absolute cut over the shifted doubles has neither fault.
+`metric.basis`'s `gno` and `scale` choose them; the default is the plain
+scheme above. `extensivity.py` measures all four.
 
 ## What is open
 
@@ -382,7 +425,7 @@ class's shape (a class not in it is zero, one of size zero may be present).
 | `operators.functions(space, cls, c)` | Every τ_ρ\|c⟩ as a sparse CSC matrix, (space.size, labels), rows the flat state index |
 | `operators.symmetrize(amps)` | The swap symmetry of `Sijrs`, `Srs`, `Sij`: the mean of t and its swap, T unchanged |
 | `operators.apply_t(space, amps, c)`, `apply_t_adjoint(…)`, `exp_t(space, amps, c, sign=1)` | T\|c⟩, T†\|c⟩, e^(±T)\|c⟩ |
-| `metric.basis(space, c, eta=1e-6, gno=False)` | The basis: `.kept` (class to count), `.spectra` (class to the metric's eigenvalues before the cut), `.to_raw(t̃)`, `.to_orthogonal(raw)`, `.project(amps)`; t̃ is one flat vector, the classes in order |
+| `metric.basis(space, c, eta=1e-6, gno=False, scale=None)` | The basis: `.kept` (class to count), `.spectra` (class to the metric's eigenvalues before the cut), `.to_raw(t̃)`, `.to_orthogonal(raw)`, `.project(amps)`; t̃ is one flat vector, the classes in order. `gno` and `scale` are "Size consistency"'s |
 | `hbar.hbar(space, amps, c, h, g, order=None)` | H̄\|c⟩, `order` here one integer or None |
 | `hbar.energy(…)`, `hbar.raw_residual(…)` | The same arguments: a float, a dict as `amps` |
 | `hbar.heff(space, amps, h, g, order=None)` | H_eff over the CAS determinants, ci.ravel()'s order |
