@@ -315,7 +315,7 @@ and nothing beside them.
 | `scale` | gly5's solvated SCF, walked and iterative, timed by part: `examples/gly5.rs` and `tests/scale.rs`, no module | #5910 |
 | | not built: #5910 | |
 | `surface_derivative` | The derivative of S, D, A, K and R applied to a vector, for every coordinate | #5911 |
-| | not built: #5911 | |
+| | 2.4e-8 of the difference, 3.0e-14 of `surface_gradient` | |
 | `surface_hessian` | The second derivatives of S and of the areas, contracted | #5912 |
 | | not built: #5912 | |
 | `double_layer_hessian` | The second derivative of D, contracted | #5913 |
@@ -815,7 +815,36 @@ Not built: #5910.
 
 ### `surface_derivative`
 
-Not built: #5911.
+`SurfaceDerivative::new(molecule, &surface, &Options)`, then `3 natoms`
+vectors of one value per point for a surface vector `b`, one after the other
+(`chunks_exact(n)` is one a coordinate), and no derivative matrix:
+
+| Function | What |
+|----------|------|
+| `s(b)`, `d(b)`, `d_transpose(b)`, `area()` | `(∂S) b`, `(∂D) b`, `(∂D)ᵀ b`, `∂A`'s diagonal |
+| `k(&matrices, method, ε, b)`, `k_transpose(…)` | `(∂K) b`, `(∂K)ᵀ b`, by the product rule |
+| `r(&matrices, method, ε, b)`, `r_transpose(…)` | `(∂R) b`, `(∂R)ᵀ b`; zero for C-PCM and COSMO |
+
+The transposes of K and R are not in the issue. The response of
+`p = K⁻ᵀ v` is `K⁻ᵀ (∂v − (∂K)ᵀ p)` and that of `q_sym` needs `(∂R)ᵀ p`, so
+`hessian` and `fock_derivative` both take them.
+
+`tests/surface_derivative.rs`, each form on each molecule and method at
+seeded random vectors scaled by `F_P`, 5 s in debug on two threads:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the difference of `matrices`' product, five-point at 1e-4 bohr | 1e-7 | 2.4e-8 (S, water); 1e-11 (D, A, R) |
+| `a · (∂M b)` against `SurfaceGradient`'s closed form | 1e-12 | 3.0e-14 |
+| translation: each vector's sum over the atoms | 1e-11 | 1.4e-15 |
+
+**S's and K's elements are compared weighted by `F_P`**, the left vector's
+scale. The issue's line, an unweighted open side, is false of the
+difference rather than of the derivative: `(∂S)_PP b_P` is `u ∂ ln F_P` and
+goes as `1/x`, x the switching argument. Water's point at F = 4e-8 is then
+the largest element (1.6e4) and the step is a tenth of its x, so the
+difference there is 1e-3 off. Weighted, the largest element is 27 and the
+bar is on the whole surface. D, A and R need no weight.
 
 ### `surface_hessian`
 
