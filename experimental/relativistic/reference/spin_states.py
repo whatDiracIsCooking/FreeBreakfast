@@ -30,8 +30,8 @@ The operator slot is `OPERATORS`: each entry maps a name to a function of
 the case's `TreeMole` returning `(h^x, h^y, h^z)`, three real
 antisymmetric AO matrices in the tree's order and normalization; every
 registered operator is run over every case and written under its name.
-`random` (seeded) is this issue's; a later issue adds a real one (#5457:
-`int1e_pnucxp`) as one more entry.
+`random` (seeded) is #5450's; #5457 adds `pnucxp`, the one-electron
+Breit-Pauli operator `(α²/2) int1e_pnucxp` with the bare charges.
 
 From the worktree root:
 
@@ -222,7 +222,20 @@ def operator_random(tree) -> tuple[np.ndarray, ...]:
     return tuple(out)
 
 
-OPERATORS = {"random": operator_random}
+def operator_pnucxp(tree) -> tuple[np.ndarray, ...]:
+    """The one-electron Breit-Pauli operator with the bare nuclear charges
+    (#5457): `h^k = (α²/2) (pV×p)_k`, α = 1/c, PySCF's `int1e_pnucxp`
+    (real antisymmetric, `G_yz − G_zy` and cyclic, `notes/pvp.md`).
+
+    `H_SO = (α²/2) Σ_A Z_A (r_A × p)/r_A³ · s = (α²/2) ((∇V) × p) · s`, and
+    `(∇V) × p = i pV×p`, so `H_SO = i Σ_k h^k T^k` with this h^k: the slot's
+    form, in hartree."""
+    scale = 0.5 / common.light_speed() ** 2
+    pnucxp = tree.to_tree(tree.mol.intor("int1e_pnucxp"))
+    return tuple(scale * hk for hk in pnucxp)
+
+
+OPERATORS = {"random": operator_random, "pnucxp": operator_pnucxp}
 
 
 # ---------------------------------------------------------------------------
