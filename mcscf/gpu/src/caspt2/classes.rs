@@ -1029,7 +1029,7 @@ where
     reason = "the class, the state, the batch, the shifts and the four tenants"
 )]
 #[track_caller]
-fn run<H, I>(
+pub(crate) fn run<H, I>(
     gpu: &GpuResources,
     class: Class,
     inputs: &Inputs<'_>,
@@ -1336,7 +1336,7 @@ pub struct Paired {
 }
 
 /// Whether `class` is one of the five paired classes.
-fn pairs_up(class: Class) -> bool {
+pub(crate) fn pairs_up(class: Class) -> bool {
     matches!(
         class,
         Class::Sijrs | Class::Sijr | Class::Srsi | Class::Srs | Class::Sij
@@ -1497,6 +1497,21 @@ impl Paired {
         })
     }
 
+    /// Each block's unshifted denominators λ_k + Δ, `m_±` a pair in the
+    /// blocks' order, Δ its first tuple's over the correlated core's and
+    /// the virtuals' orbital energies; Sijrs's its `ε_r + ε_s − ε_i − ε_j`.
+    pub(crate) fn denominators(&self, energies: (&[f64], &[f64])) -> [Vec<f64>; 2] {
+        [0, 1].map(|b| {
+            self.entries(b)
+                .iter()
+                .flat_map(|e| {
+                    let delta = tuple_delta(self.class, energies, e[0].0);
+                    self.lambda[b].iter().map(move |l| l + delta)
+                })
+                .collect()
+        })
+    }
+
     /// PC's tuples of the class.
     fn tuples(&self) -> usize {
         let (nc, nv) = (self.core, self.virt);
@@ -1511,15 +1526,23 @@ impl Paired {
     }
 }
 
-/// Δ of PC's tuple `t` of `class` over the orbital energies, its pair's.
-fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) -> f64 {
+/// Δ of PC's tuple `t` of `class` over the orbital energies, its pair's;
+/// Sijrs's `(i, r, j, s)` its `ε_r + ε_s − ε_i − ε_j`.
+pub(crate) fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) -> f64 {
     let (nc, nv) = (ec.len(), ev.len());
     match class {
         Class::Sijr => ev[t / (nc * nc)] - ec[(t / nc) % nc] - ec[t % nc],
         Class::Srsi => ev[t / (nv * nc)] + ev[(t / nc) % nv] - ec[t % nc],
         Class::Srs => ev[t / nv] + ev[t % nv],
         Class::Sij => -ec[t / nc] - ec[t % nc],
-        _ => 0.0,
+        Class::Sr => ev[t],
+        Class::Si => -ec[t],
+        Class::Sir => ev[t / nc] - ec[t % nc],
+        Class::Sijrs => {
+            let (i, r) = (t / (nv * nc * nv), (t / (nc * nv)) % nv);
+            let (j, s) = ((t / nv) % nc, t % nv);
+            ev[r] + ev[s] - ec[i] - ec[j]
+        }
     }
 }
 
@@ -1573,8 +1596,43 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let shift = Shift::None;
-    let (pc_energy, _, lambda) = run(
+    let at = (Shift::None, ipea);
+    paired_shifted(
+        gpu, class, inputs, batch, at, host, host_info, scratch, info,
+    )
+    .map(|(energy, _, paired)| (energy, paired))
+}
+
+/// [`paired`] beside [`shifted_class_energy`]'s walk at `shift`: PC's
+/// energy, its corrected E2 and every pole judged at the shifted
+/// denominators, and the ± coordinates, whose `g` are over the unshifted
+/// ones, as [`paired`]'s (the coupled solve's right-hand side).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the class, the state, the batch, the shifts and the four tenants"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "the class's ± U, λ, T and amplitudes, returned whole as ClassEnergy's are; sized once"
+)]
+#[track_caller]
+pub(crate) fn paired_shifted<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+    batch: Batch,
+    (shift, ipea): (Shift, f64),
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, f64, Paired)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (pc_energy, corrected, lambda) = run(
         gpu, class, inputs, batch, shift, ipea, host, host_info, scratch, info,
     )?;
     let c = inputs.space.counts;
@@ -1595,7 +1653,7 @@ where
         virt: c.virt,
     };
     if class != Class::Sijrs && empty(class, &c) {
-        return Ok((pc_energy, out));
+        return Ok((pc_energy, corrected, out));
     }
     // The walk's front, made intermediates, S and A stand where it left
     // them ([`run`]'s layout).
@@ -1631,7 +1689,7 @@ where
         })?;
         out.g = [plus, minus];
         out.energy = energy;
-        return Ok((pc_energy, out));
+        return Ok((pc_energy, corrected, out));
     }
 
     // PC's y = g (λ + Δ), and the per-tuple covariant right-hand side
@@ -1646,7 +1704,10 @@ where
             let delta = tuple_delta(class, energies, t);
             g.iter()
                 .zip(&lambda)
-                .map(move |(g, l)| g * (l + delta))
+                .map(move |(g, l)| {
+                    let d = l + delta;
+                    g * (d + shift.sigma(d))
+                })
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -1662,6 +1723,19 @@ where
             };
             (0..y.len())
                 .map(|k| 2.0 * y[k] - y[partner(k / m) * m + k % m])
+                .collect()
+        }
+        // PC's walk holds Srs's and Sij's `⟨Ω U|H|0⟩` of a tuple at its
+        // exchange partner's place, (b, a) at (a, b): the same up to the
+        // swap P, which flips a P-odd mode, so the − block's sign. T's
+        // tuples are the oracle's, as every σ's.
+        Class::Srs | Class::Sij => {
+            let e = if class == Class::Srs { c.virt } else { c.core };
+            (0..y.len())
+                .map(|k| {
+                    let t = k / m;
+                    y[((t % e) * e + t / e) * m + k % m]
+                })
                 .collect()
         }
         _ => y,
@@ -1797,7 +1871,7 @@ where
         }
         out.g[b] = g;
     }
-    Ok((pc_energy, out))
+    Ok((pc_energy, corrected, out))
 }
 
 /// Each correlated core orbital i's Sijrs slab `g[i, r, j, s]` built into

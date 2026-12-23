@@ -267,21 +267,26 @@ exchange, and Sir's second coupling −½ its first, as in its metric.
 
 The first-order equation over every class's amplitudes at once,
 (Λ + Σ + C) y = −Uᵀ b, Λ the classes' diagonals λ_k + Δ_t, Σ the shift
-("The shifts"), C the couplings, by **preconditioned conjugate gradients**
-with (Λ + Σ)⁻¹ the preconditioner, from the uncoupled amplitudes. It
-stops at a residual norm of 1e-8 in the orthonormal basis, a field of
-the layer's options and no config key, and a solve that has not met it
-within its iteration cap (the options', 200 by default) is a `Numerical`
-error. E2 is the Hylleraas value at the solution, Σ_P c_P ⟨y_P, Uᵀb_P⟩
-with the shift's correction. The amplitudes, every class's y, are
-returned. With C = 0 the solve's first iterate is the uncoupled one and
-E2 the eight uncoupled energies' sum.
+("The shifts"), C the couplings, in each class's orthonormal coordinates
+(Sr's, Si's and Sir's per tuple, the paired classes' ±, a paired side of
+each σ through T on the host), by **preconditioned conjugate gradients**
+with (Λ + Σ)⁻¹ the preconditioner, from zero, so its first iterate is
+the uncoupled amplitudes. A denominator may be negative, so p·Ap ≤ 0 is
+no refusal; a zero or non-finite one is. It stops at a residual norm of
+1e-8 in the orthonormal basis, a field of the layer's options and no
+config key, and a solve that has not met it within its iteration cap
+(the options', 200 by default) is a `Numerical` error. E_shift is the
+Hylleraas value at the solution, 2 y·Uᵀb + y·(Λ + Σ + C) y, quadratic in
+the residual, and E2 = E_shift − Σ_k σ(D_k) y_k² ("The shifts"). The
+amplitudes, every class's y, are returned with its bases, its uncoupled
+energy and its share of E_shift. With C = 0 the solve's first iterate
+is the uncoupled one and E2 the eight uncoupled energies' sum.
 
 **Poles, not signs**, as PC's ([`nevpt2.md`](nevpt2.md), "SC and PC"): a
 denominator λ_k + Δ_t + shift may be negative; a class is refused only at
 a pole, |λ_k + Δ_t + shift| at most 100 ε √d of its largest, or where an
-uncoupled amplitude exceeds 1, a `Numerical` error naming the class and
-the state.
+uncoupled amplitude exceeds 1, judged at the shifted denominators, a
+`Numerical` error naming the class and the state.
 
 ## The shifts
 
@@ -410,7 +415,7 @@ layout ([`memory.md`](memory.md), "Step scratch"):
 | Each class's S, A, U, λ | d² a block, d at most n_act³; Sir 2 n_act² |
 | The couplings' RDM factors | at most n_act⁶ a pair, one at a time |
 | The amplitudes | m = Σ over classes of tuples × kept modes, about c² v² for Sijrs |
-| PCG's vectors | 5 m: x, r, z, p and σ |
+| PCG's vectors | 7 m: x, r, z, p, A p, Λ + Σ and its inverse; the paired classes' per-tuple y and σ, twice their tuples × d |
 | Multistate | each rotated state's amplitudes while H_eff is built, n m |
 
 A run whose amplitudes and solver vectors do not fit is refused by the

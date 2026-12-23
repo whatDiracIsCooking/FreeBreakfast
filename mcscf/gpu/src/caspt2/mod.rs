@@ -24,6 +24,10 @@
 //! - **The couplings through f_ta** ([`sigma_ta`]): the active–virtual
 //!   Fock block's action between the classes a virtual apart, each way,
 //!   in the classes' bases.
+//! - **The coupled solve** ([`solve`], [`solve_scratch`]): PCG over
+//!   every class's amplitudes in their orthonormal coordinates, the three
+//!   coupling families both ways, and E_shift and E2 by the Hylleraas
+//!   functional.
 //! - **XMS's model space** ([`model_dm1`], [`average_dm1`],
 //!   [`model_fock`], [`rotation`], [`rotate`]): the roots' transition
 //!   dm1, the average density at the reference's weights, F_IJ over its
@@ -84,9 +88,11 @@ mod shift;
 pub mod sigma_ia;
 pub mod sigma_it;
 pub mod sigma_ta;
+mod solve;
 mod xms;
 
 pub use shift::Shift;
+pub use solve::{CLASSES, Options, Solution, Solved, solve, solve_scratch};
 pub use xms::{average_dm1, model_dm1, model_dm1_len, model_fock, rotate, rotation};
 
 /// The orbital spaces: the correlated frame of the classes, and the
