@@ -27,9 +27,9 @@ the milestone's later issues, with their literature.
 | `electronic::Want`, `Point`, `Error` | N-state: the gradients of the wanted states, the `d_IJ` of the wanted pairs, the overlap with the carried point |
 | `electronic::Surrogate` | The model behind the trait, two states. `Signs::Seeded(seed)` multiplies each eigenvector by a random sign per call, as a real code's states arrive; `Signs::Off` keeps the model's convention. Its `Carried` is the eigenvector matrix |
 | `basis::Basis`, `basis::Coupling` | TBFs and their amplitudes, stepped by the midpoint exponential of `S⁻¹(H − iṠ)` (`note.md` §3, §5 to §8); `add` places a child with zero amplitude; `populations`, `norm`, `record` (largest centroid `|d|`, smallest eigenvalue of `S`); `Coupling::Vector` (`d` at the centroid) or `Coupling::Overlap` (`npi`, norm-preserving interpolation), or `Coupling::Hybrid` (`note.md` §10: built by `Basis::hybrid` on a caller's `rayon::ThreadPool`, its TBFs' tracked diabats in `frames`, a TBF continuing another's convention by `add_from`) |
-| `spawn` | Spawning (`note.md` §9): `Spawning` (threshold, direction, back-propagation and repeated spawning, both on by `Spawning::new`), `strength` (`Λ`), `is_maximum`, `child` (the parent's point, `Carried` and signs, momentum `adjust`ed along a `Direction`: `Coupling`, `GradientDifference` or `Momentum`), `back_propagate` (with its energy against Verlet's estimate), `OVERLAP_CAP` = 0.6 |
-| `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there, and sums the integrator's bound on the norm's drift (`Outcome::norm_bound`, from `basis::Step::drift_bound`); `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution and average their populations |
-| `src/bin/` | `cut` (#4961, #4991), `cone` (#4962) and `saddle` (the saddle-point probe): `cargo run --release --locked --bin <name>` |
+| `spawn` | Spawning (`note.md` §9, §11): `Spawning` (threshold, direction, back-propagation and repeated spawning, both on by `Spawning::new`), `strength` (`Λ`; in mode `Hybrid` `|G_IJ|` of the TBF's frame), `is_maximum`, `child` (the parent's point, `Carried` and signs, momentum `adjust`ed along a `Direction`: `Coupling`, at one extra evaluation, `GradientDifference` or `Momentum`, at none), `back_propagate` (with its energy against Verlet's estimate, and in mode `Hybrid` the child's frame carried back), `OVERLAP_CAP` = 0.6 |
+| `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there, and sums the integrator's bound on the norm's drift (`Outcome::norm_bound`, from `basis::Step::drift_bound`); `alone` builds one TBF's basis in any mode; `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution, run them at once on a caller's `rayon::ThreadPool` (`pool`) and average their populations; `Counted` counts a backend's evaluations |
+| `src/bin/` | `cut` (#4961, #4991), `cone` (#4962), `saddle` (the saddle-point probe) and `hybrid` (#5005): `cargo run --release --locked --bin <name>` |
 
 Conventions: states ascending from 0; `d_IJ = ⟨φ_I|∇φ_J⟩`, so `d_JI = −d_IJ`;
 the overlap is `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`. A coupling is refused at a gap
@@ -197,8 +197,10 @@ spawning (`Spawning::new`: `Λ_spawn = 1e-3`, back-propagation, repeated).
 - **Grid:** x on [−12, 12) × 320 and y on [−8, 8) × 128, dt = 1. Every run stayed
   off the edge: `grid::Error::Edge`, which refuses more than 1e-8 in the
   outer 5% of either axis, never fired.
-- **Run time:** about 4 minutes in release, on one core. The repository's
-  lint keeps threads to its own executor, so the 18 ensembles run serially.
+- **Run time:** about 4 minutes in release on one core when the 18
+  ensembles ran serially; since #5005 each ensemble's samples run at once on
+  a `rayon::ThreadPool` (`run::pool`), about 80 s on 4 cores, with the same
+  numbers.
 
 Measured (2026-12-22), lower-state population, direction `d`. The
 population bar is **reported, not gated**: #4991 closed with the wide cut's
@@ -343,10 +345,10 @@ cargo clippy --locked --all-targets -- -D warnings
 
 Nothing in either gate builds this package; it is checked by hand only.
 
-## Checked (2026-12-22)
+## Checked (2026-12-23)
 
-`cargo test --locked`: 54 tests pass, in debug, in about 17 s on 4 cores
-(#5004). The electronic structure's, from #4956:
+`cargo test --locked`: 58 tests pass, in debug, in about 34 s on 4 cores
+(#5005). The electronic structure's, from #4956:
 
 - `∇E_I` against a central difference of `E_I` (h = 1e-4) within 1e-8
   hartree/bohr, and `d_01` against a central difference of the sign-aligned
@@ -467,3 +469,100 @@ Two TBFs this far apart transfer almost nothing in any mode. The hybrid
 mode's lower population is of the size of `|S_AB|²` (2.7e-4), the share of
 A's function that B's non-orthogonal one already holds, not a transfer, and
 its Mulliken share goes slightly negative for it.
+
+## Spawning in the hybrid mode (`cargo run --release --locked --bin hybrid`; #5005)
+
+Section 9's spawning in mode `Hybrid` (`note.md` §11), through the same
+loop (`run::run`, with #4991's back-propagation and repeated spawning):
+
+- **Criterion:** a TBF watches `|G_IJ|`, its own step generator
+  `G = Ũ Ũ̇ᵀ` (#5003, #5004), in place of `|τ̄_IJ|` or `|d_IJ · v|`, with
+  the same `Λ_spawn = 1e-3`.
+- **The child's `U`** is its parent's at the spawn point (the same diabats,
+  `Ũ` in the same sign convention), carried back with the child along its
+  back-propagation (`spawn::back_propagate`, `Basis::add_with_frame`).
+- **The child's momentum:** along the gradient difference by default
+  (**choice**). `∇E_I` is the parent's and `∇E_J` the child's own start's,
+  so a spawn asks the backend for nothing more and for no coupling vector.
+  The `d̂_IJ` direction is the comparison, at one extra evaluation per
+  attempt.
+- **The run entry** is `run::ensemble` with `Settings::mode = Hybrid` and
+  `Settings::property`, as for the other modes. The seeded set's samples run
+  at once on a `rayon::ThreadPool` the caller passes in (`run::pool`),
+  collected by index, and so do the hybrid bases' pair loops. `run::Counted`
+  counts each run's evaluations.
+
+`src/bin/hybrid.rs` runs `cut`'s setup: the grid reference's packet (upper
+state, x = −4, p = 20, α = 0.5), 50 samples, seed 4961, dt = 1, read out at
+t = 900. That is #4991's run, and the population bar is the one it holds mode
+`Overlap` to, `|lower − grid| ≤ 0.05` (`src/bin/cut.rs`, `BAR`). About 3 s
+in release on 4 cores, all 16 ensembles.
+
+Measured (2026-12-23). "evals" is the electronic-structure evaluations a run
+makes, the initial TBF's included; "d-evals" is those that ask for a coupling
+vector (both means over the 50 runs). "TBFs" is the final count over the
+runs. Every run spawns once.
+
+| cut | grid | mode | ε | direction | lower | Δ grid | Δ `Overlap` | TBFs | evals | d-evals |
+|---|---|---|---|---|---|---|---|---|---|---|
+| wide | 0.5149 | `Vector` | – | ∇ΔE | 0.4296 | −0.0853 | +0.0003 | 2 | 3181.5 | 2902.8 |
+| wide | | `Vector` | – | d | 0.4296 | −0.0853 | +0.0003 | 2 | 3182.5 | 2903.8 |
+| wide | | `Overlap` | – | ∇ΔE | 0.4293 | −0.0856 | 0 | 2 | 2526.3 | 0 |
+| wide | | `Overlap` | – | d | 0.4293 | −0.0856 | 0 | 2 | 2527.3 | 416.3 |
+| wide | | `Hybrid` | 0 | ∇ΔE | 0.4299 | **−0.0850** | +0.0006 | 2 | 2526.3 | 0 |
+| wide | | `Hybrid` | 0 | d | 0.4299 | −0.0850 | +0.0006 | 2 | 2527.3 | 416.3 |
+| wide | | `Hybrid` | 0.05 | ∇ΔE | 0.4494 | −0.0655 | +0.0201 | 2 | 2551.0 | 0 |
+| wide | | `Hybrid` | 0.05 | d | 0.4494 | −0.0655 | +0.0201 | 2 | 2552.0 | 425.4 |
+| narrow | 0.9738 | `Vector` | – | ∇ΔE | 0.9649 | −0.0089 | +0.0001 | 2 | 2512.7 | 2383.2 |
+| narrow | | `Vector` | – | d | 0.9649 | −0.0089 | +0.0001 | 2 | 2513.7 | 2384.2 |
+| narrow | | `Overlap` | – | ∇ΔE | 0.9648 | −0.0090 | 0 | 2 | 1931.4 | 0 |
+| narrow | | `Overlap` | – | d | 0.9648 | −0.0090 | 0 | 2 | 1932.4 | 193.2 |
+| narrow | | `Hybrid` | 0 | ∇ΔE | 0.9646 | **−0.0091** | −0.0001 | 2 | 1931.4 | 0 |
+| narrow | | `Hybrid` | 0 | d | 0.9646 | −0.0091 | −0.0001 | 2 | 1932.4 | 193.2 |
+| narrow | | `Hybrid` | 0.05 | ∇ΔE | 0.9740 | +0.0002 | +0.0092 | 2 | 1977.6 | 0 |
+| narrow | | `Hybrid` | 0.05 | d | 0.9740 | +0.0002 | +0.0092 | 2 | 1978.6 | 210.7 |
+
+The standard error is 0.0024 on the wide cut and 0.0002 on the narrow one in
+every row.
+
+**The bar** (bold rows: `Hybrid`, ε = 0, the gradient difference):
+- **Narrow cut:** met, −0.0091.
+- **Wide cut:** not met, −0.0850. Mode `Overlap` misses it by −0.0856 in the
+  same run (section "Spawning on the cut"). The hybrid mode is within 6e-4
+  of it on both cuts, so it inherits that result rather than adding an
+  error of its own. The cause is #4991's diagnosis: the zeroth-order
+  saddle-point evaluation. The hybrid mode's bra-ket average of `W` is
+  zeroth order too (`note.md` §10).
+
+**Conservation** holds in every run of every row:
+- each child's classical energy equals its parent's within 8.3e-17
+  (bar 1e-10);
+- the back-propagation stays within 0.50 of its Verlet estimate;
+- the norm stays within the integrator's bound plus 1e-12. `S` couples the
+  states in this mode, so the drift is the integrator's (7.7e-7 wide and
+  3.2e-6 narrow), not rounding; modes `Vector` and `Overlap` keep 1.8e-14
+  with one TBF per state.
+
+Not gated, from the same output:
+- **The two directions** give the same population to every printed digit
+  on the cut, as they must (`note.md` §9). They differ only in what they
+  ask of the backend: with the gradient difference the hybrid mode's run
+  asks for no coupling vector, and needs exactly mode `Overlap`'s
+  evaluations. With `d̂`, each spawn attempt asks for one. Repeated spawning
+  re-attempts at each point of the coupling region until the cap refuses
+  it, about 416 attempts a run on the wide cut and 193 on the narrow.
+  Mode `Vector` asks for `d` at every TBF step as well.
+- **At ε = 0.05** the quasi-diabats turn by about ε over the passage
+  (#5003). The extra coupling this adds moves the lower state up by 0.020
+  on the wide cut and 0.009 on the narrow one. It is a change of the
+  dynamics by the diabats' error, not a better answer; at ε = 0 the
+  diabats are exact.
+
+`cargo test --locked` (`run::tests`, in debug) checks:
+- the conservation bars and the single passage spawn on milestone 94's
+  reduced ensemble (4 samples, dt = 2), both cuts and both directions, with
+  no coupling vector asked for along the gradient difference;
+- the child's `Ũ` against its parent's at the spawn, within 1e-12;
+- the seeded set on a 1-thread and a 4-thread pool, which give the same bits;
+- the population bar in the run above, on the narrow cut (the wide cut's row
+  is printed: the bar is unmet there, as in mode `Overlap`).

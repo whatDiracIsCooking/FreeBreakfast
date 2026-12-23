@@ -7,19 +7,26 @@
 //! loop keeps the basis of every point. On a coupling region's first spawn
 //! it goes back to where the region began (or to `t_n` without
 //! back-propagation), adds the child there with zero amplitude, and runs on.
+//! In mode [`Coupling::Hybrid`] the same loop watches each TBF's `|G_IJ|`
+//! and carries a child's diabats with it (`note.md` §11).
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
 
 use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
+use rayon::ThreadPool;
+use rayon::prelude::*;
 
 use crate::basis::{self, Basis, Coupling};
-use crate::electronic::{Eigenvectors, Electronic, Signs, Surrogate};
+use crate::diabatic::{self, Diabats, Frame};
+use crate::electronic::{self, Eigenvectors, Electronic, Point, Signs, Surrogate, Want};
 use crate::gaussian::Gaussian;
 use crate::grid::Packet;
 use crate::model::Diabatic;
+use crate::property::Property;
 use crate::spawn::{self, Spawn, Spawning};
 use crate::trajectory::{self, Tbf};
 
@@ -34,6 +41,9 @@ pub struct Settings {
     pub dt: f64,
     /// The readout time; the run takes `round(time / dt)` steps from t = 0.
     pub time: f64,
+    /// The property whose maximum gives the diabats, in mode
+    /// [`Coupling::Hybrid`] ([`alone`], [`ensemble`]); unused otherwise.
+    pub property: Property,
 }
 
 /// Why a run stopped.
@@ -45,6 +55,11 @@ pub enum Error {
     Basis { time: f64, error: basis::Error },
     /// A child could not be placed at `time`.
     Spawn { time: f64, error: trajectory::Error },
+    /// A child made at `time` could not be propagated back.
+    Back { time: f64, error: spawn::BackError },
+    /// A child's or an initial TBF's diabats could not be taken at `time`
+    /// (mode [`Coupling::Hybrid`]).
+    Diabats { time: f64, error: diabatic::Error },
 }
 
 impl fmt::Display for Error {
@@ -53,6 +68,10 @@ impl fmt::Display for Error {
             Error::Start(e) => write!(f, "initial TBF: {e}"),
             Error::Basis { time, error } => write!(f, "step from t = {time}: {error}"),
             Error::Spawn { time, error } => write!(f, "spawn at t = {time}: {error}"),
+            Error::Back { time, error } => {
+                write!(f, "back-propagation of the child of t = {time}: {error}")
+            }
+            Error::Diabats { time, error } => write!(f, "diabats at t = {time}: {error}"),
         }
     }
 }
@@ -125,12 +144,13 @@ type History = Vec<Vec<Watch>>;
 
 /// Reads `Λ` at point `k` of every TBF into `history`.
 fn record<C: Clone>(history: &mut History, basis: &Basis<C>, k: usize, settings: &Settings) {
-    for (h, t) in history.iter_mut().zip(basis.tbfs()) {
+    for (index, (h, t)) in history.iter_mut().zip(basis.tbfs()).enumerate() {
+        let frame = basis.frames().map(|f| &f[index]);
         for (j, w) in h.iter_mut().enumerate() {
             if j == t.state() {
                 continue;
             }
-            if let Some(l) = spawn::strength(t, j, settings.mode, settings.dt) {
+            if let Some(l) = spawn::strength(t, frame, j, settings.mode, settings.dt) {
                 w.values.push(l);
                 if w.values.len() > 3 {
                     w.values.remove(0);
@@ -161,9 +181,10 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
         .collect()
 }
 
-/// Runs `tbfs` with `amplitudes` from t = 0 to the readout, spawning
-/// (`note.md` §9) on `states` states. A TBF on state I in mode `Vector` must
-/// store the pairs [`couplings`] gives.
+/// Runs `basis` from t = 0 to the readout, spawning (`note.md` §9) on
+/// `states` states. A TBF on state I in mode `Vector` must store the pairs
+/// [`couplings`] gives; a basis in mode [`Coupling::Hybrid`] is built by
+/// `Basis::hybrid` ([`alone`] for one TBF).
 ///
 /// The first child of each coupling region (a TBF's excursion of `Λ` towards
 /// one state above the threshold) is made at the excursion's first maximum
@@ -174,10 +195,19 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 /// [`Spawning::repeated`], the parent then spawns at each later point of the
 /// same region where no TBF on the state overlaps the would-be child above
 /// [`spawn::OVERLAP_CAP`], the child joining there.
+///
+/// In mode [`Coupling::Hybrid`] the coupling watched is `|G_IJ|` of each
+/// TBF's frame, and a child's frame is its parent's carried to it at the
+/// spawn point (`Frame::continuing`, the same diabats and signs), then back
+/// along the child's own back-propagation; a repeated child joins by
+/// `Basis::add_from`.
+///
+/// # Panics
+///
+/// If `settings.mode` is not `basis`'s.
 pub fn run<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
-    tbfs: Vec<Tbf<C>>,
-    amplitudes: Vec<Complex64>,
+    mut basis: Basis<C>,
     states: usize,
     settings: &Settings,
 ) -> Result<Outcome<C>, Error> {
@@ -186,8 +216,9 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
         spawning,
         dt,
         time,
+        ..
     } = *settings;
-    let mut basis = Basis::new(tbfs, amplitudes, mode);
+    assert_eq!(basis.mode(), mode, "the settings' mode is the basis's");
     let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
     record(&mut history, &basis, 0, settings);
     let n0 = basis.norm();
@@ -246,8 +277,19 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                 } else {
                     n
                 };
-                let (child, back) = spawn::back_propagate(electronic, child, n - start, dt)
-                    .map_err(|error| Error::Spawn { time: t, error })?;
+                // Mode `Hybrid`: the parent's diabats at the spawn point.
+                let diabats: Option<Diabats<C>> = at.diabats().copied();
+                let frame = match (&diabats, at.frames()) {
+                    (Some(d), Some(f)) => Some(
+                        Frame::continuing(d, &f[i], parent.signs(), &child)
+                            .map_err(|error| Error::Diabats { time: t, error })?,
+                    ),
+                    _ => None,
+                };
+                let carry = diabats.as_ref().zip(frame);
+                let (child, back, frame) =
+                    spawn::back_propagate(electronic, child, carry, n - start, dt)
+                        .map_err(|error| Error::Back { time: t, error })?;
                 let joined = start as f64 * dt;
                 (basis, history, first, track) = snapshots[start].clone();
                 first.insert((i, j, entry));
@@ -263,7 +305,10 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                     energy_error,
                     back,
                 });
-                basis.add(child);
+                match frame {
+                    Some(f) => basis.add_with_frame(child, f),
+                    None => basis.add(child),
+                }
                 history.push(vec![Watch::default(); states]);
                 snapshots[start] = (basis.clone(), history.clone(), first.clone(), track.clone());
                 n = start;
@@ -306,7 +351,9 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
                                     verlet_bar: 0.0,
                                 },
                             });
-                            basis.add(child);
+                            basis
+                                .add_from(child, i)
+                                .map_err(|error| Error::Basis { time: t1, error })?;
                             history.push(vec![Watch::default(); states]);
                         }
                         // The usual case while the last child is near.
@@ -355,51 +402,163 @@ pub fn wigner(rng: &mut ChaCha8Rng, packet: &Packet) -> Gaussian {
     Gaussian::new(centre, momentum, 0.0, packet.alpha.clone())
 }
 
+/// A pool of `threads` threads for [`ensemble`]; 0 takes rayon's default
+/// count (the machine's cores). The results do not depend on it.
+///
+/// # Panics
+///
+/// If the pool cannot be built.
+pub fn pool(threads: usize) -> Arc<ThreadPool> {
+    Arc::new(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a thread pool"),
+    )
+}
+
+/// An [`Electronic`] that counts its calls: every evaluation, and those
+/// that asked for a coupling vector (`Want::couplings` not empty).
+#[derive(Clone, Debug)]
+pub struct Counted<E> {
+    /// The backend.
+    pub inner: E,
+    /// The counts so far.
+    pub count: Evaluations,
+}
+
+/// How many electronic-structure evaluations a run made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Evaluations {
+    /// Every evaluation.
+    pub total: usize,
+    /// Those that asked for at least one coupling vector `d_IJ`.
+    pub coupling: usize,
+}
+
+impl<E> Counted<E> {
+    /// `inner`, with no call counted yet.
+    pub fn new(inner: E) -> Self {
+        Counted {
+            inner,
+            count: Evaluations::default(),
+        }
+    }
+}
+
+impl<E: Electronic> Electronic for Counted<E> {
+    type Carried = E::Carried;
+
+    fn evaluate(
+        &mut self,
+        geometry: &[f64],
+        want: &Want,
+        carried: Option<&Self::Carried>,
+    ) -> Result<(Point, Self::Carried), electronic::Error> {
+        self.count.total += 1;
+        if !want.couplings.is_empty() {
+            self.count.coupling += 1;
+        }
+        self.inner.evaluate(geometry, want, carried)
+    }
+}
+
+/// One TBF at `gaussian` on `state` with `c = 1`, as a basis in
+/// `settings.mode` over `states` states: in mode [`Coupling::Hybrid`] built
+/// by `Basis::hybrid`, its diabats from `settings.property` (the
+/// surrogate's `U`, [`Diabats::new`]) and its pair loops on `pool`; in
+/// mode `Vector` storing the pairs [`couplings`] gives.
+pub fn alone<E: Electronic<Carried = Eigenvectors>>(
+    electronic: &mut E,
+    gaussian: Gaussian,
+    state: usize,
+    mass: f64,
+    states: usize,
+    settings: &Settings,
+    pool: &Arc<ThreadPool>,
+) -> Result<Basis<Eigenvectors>, Error> {
+    let c = couplings(state, states, settings.mode);
+    let tbf = Tbf::new(electronic, gaussian, state, mass, c).map_err(Error::Start)?;
+    let one = vec![Complex64::new(1.0, 0.0)];
+    match settings.mode {
+        Coupling::Hybrid => {
+            let diabats = Diabats::new(settings.property);
+            Basis::hybrid(vec![tbf], one, &[None], diabats, Arc::clone(pool)).map_err(|error| {
+                match error {
+                    basis::Error::Diabats { error, .. } => Error::Diabats { time: 0.0, error },
+                    error => Error::Basis { time: 0.0, error },
+                }
+            })
+        }
+        mode => Ok(Basis::new(vec![tbf], one, mode)),
+    }
+}
+
 /// The runs of an ensemble and their mean.
 #[derive(Clone, Debug)]
 pub struct Ensemble<C> {
     /// One per sample, in the order drawn.
     pub outcomes: Vec<Outcome<C>>,
+    /// The evaluations each sample's run made, its initial TBF's included.
+    pub evaluations: Vec<Evaluations>,
     /// The mean over the samples of each state's normalized population.
     pub populations: Vec<f64>,
 }
 
 /// `samples` TBFs drawn from `packet`'s Wigner distribution with `seed`, each
-/// with `c = 1` on `packet.state`, run alone on `model`'s two states and
-/// averaged (`note.md` §9). Sample k's surrogate draws its state signs from
-/// `seed + 1 + k`. The draws depend on `seed` and `samples` only, so every
-/// setting sees the same initial conditions.
-pub fn ensemble<M: Diabatic + Clone>(
+/// with `c = 1` on `packet.state` ([`alone`]), run on `model`'s two states
+/// and averaged (`note.md` §9). Sample k's surrogate draws its state signs
+/// from `seed + 1 + k`. The draws depend on `seed` and `samples` only, so
+/// every setting sees the same initial conditions. The samples run at once
+/// on `pool` (and a hybrid basis's pair loops on it too), each with its own
+/// backend, collected by index: the result does not depend on the pool's
+/// thread count.
+pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
     model: &M,
     packet: &Packet,
     samples: usize,
     seed: u64,
     settings: &Settings,
+    pool: &Arc<ThreadPool>,
 ) -> Result<Ensemble<Eigenvectors>, Error> {
     const STATES: usize = 2;
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let starts: Vec<Gaussian> = (0..samples).map(|_| wigner(&mut rng, packet)).collect();
+    let runs: Vec<Result<(Outcome<Eigenvectors>, Evaluations), Error>> = pool.install(|| {
+        starts
+            .into_par_iter()
+            .enumerate()
+            .map(|(k, g)| {
+                let surrogate = Surrogate::new(model.clone(), Signs::Seeded(seed + 1 + k as u64));
+                let mut s = Counted::new(surrogate);
+                let basis = alone(
+                    &mut s,
+                    g,
+                    packet.state,
+                    model.mass(),
+                    STATES,
+                    settings,
+                    pool,
+                )?;
+                let outcome = run(&mut s, basis, STATES, settings)?;
+                Ok((outcome, s.count))
+            })
+            .collect()
+    });
     let mut outcomes = vec![];
+    let mut evaluations = vec![];
     let mut populations = vec![0.0; STATES];
-    for (k, g) in starts.into_iter().enumerate() {
-        let mut s = Surrogate::new(model.clone(), Signs::Seeded(seed + 1 + k as u64));
-        let state = packet.state;
-        let c = couplings(state, STATES, settings.mode);
-        let tbf = Tbf::new(&mut s, g, state, model.mass(), c).map_err(Error::Start)?;
-        let outcome = run(
-            &mut s,
-            vec![tbf],
-            vec![Complex64::new(1.0, 0.0)],
-            STATES,
-            settings,
-        )?;
+    for r in runs {
+        let (outcome, count) = r?;
         for (sum, p) in populations.iter_mut().zip(outcome.populations(STATES)) {
             *sum += p / samples as f64;
         }
         outcomes.push(outcome);
+        evaluations.push(count);
     }
     Ok(Ensemble {
         outcomes,
+        evaluations,
         populations,
     })
 }
@@ -440,8 +599,9 @@ mod tests {
                     spawning: Spawning::new(Direction::Coupling),
                     dt: 2.0,
                     time: 900.0,
+                    property: Property::standard(0.0),
                 };
-                let e = ensemble(&cut, &packet, 4, 4961, &settings).unwrap();
+                let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
                 for o in &e.outcomes {
                     assert_eq!(o.spawns.len(), 1, "{:?}", o.spawns);
                     let s = &o.spawns[0];
@@ -488,6 +648,7 @@ mod tests {
                 },
                 dt: 2.0,
                 time: 900.0,
+                property: Property::standard(0.0),
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
             let g = Gaussian::new(
@@ -497,14 +658,8 @@ mod tests {
                 packet.alpha.clone(),
             );
             let tbf = Tbf::new(&mut s, g, 1, Cut::WIDE.mass(), vec![]).unwrap();
-            let o = run(
-                &mut s,
-                vec![tbf],
-                vec![Complex64::new(1.0, 0.0)],
-                2,
-                &settings,
-            )
-            .unwrap();
+            let basis = Basis::new(vec![tbf], vec![Complex64::new(1.0, 0.0)], settings.mode);
+            let o = run(&mut s, basis, 2, &settings).unwrap();
             assert!(o.norm_drift <= o.norm_bound + 1e-12, "{o:?}");
             for sp in &o.spawns[1..] {
                 assert_eq!(sp.joined, sp.time, "{sp:?}");
@@ -542,8 +697,17 @@ mod tests {
                 spawning: Spawning::new(Direction::Coupling),
                 dt: 2.0,
                 time: 600.0,
+                property: Property::standard(0.0),
             };
-            let e = ensemble(&crate::model::Cone::STANDARD, &packet, 2, 4962, &settings).unwrap();
+            let e = ensemble(
+                &crate::model::Cone::STANDARD,
+                &packet,
+                2,
+                4962,
+                &settings,
+                &pool(2),
+            )
+            .unwrap();
             for o in &e.outcomes {
                 assert!(o.spawns.len() > 1, "{mode:?}: {:?}", o.spawns);
                 assert!(
@@ -561,6 +725,180 @@ mod tests {
                     o.spawns.len(),
                     o.norm_drift,
                     o.norm_bound
+                );
+            }
+        }
+    }
+
+    /// The grid reference's initial packet on the cuts (`src/bin/cut.rs`).
+    fn cut_packet() -> Packet {
+        Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        }
+    }
+
+    fn hybrid(direction: Direction, dt: f64, epsilon: f64) -> Settings {
+        Settings {
+            mode: Coupling::Hybrid,
+            spawning: Spawning::new(direction),
+            dt,
+            time: 900.0,
+            property: Property::standard(epsilon),
+        }
+    }
+
+    /// Spawning in mode `Hybrid` (#5005) at `ε = 0`, on milestone 94's
+    /// reduced ensemble (4 samples, seed 4961, dt = 2 to t = 900), both
+    /// cuts, both momentum directions, held to the bars of
+    /// [`spawning_on_the_cuts_conserves_energy_and_norm`] and, for the norm,
+    /// [`spawning_on_the_cone_conserves_norm_within_its_bound`]:
+    ///
+    /// - every child's classical energy is its parent's within 1e-10;
+    /// - the child's energy along its back-propagation within velocity
+    ///   Verlet's leading-order estimate, and the back-propagation reaches
+    ///   before the maximum;
+    /// - the norm within the integrator's bound plus 1e-12. `S` couples the
+    ///   states in this mode (`note.md` §10), so the step is not unitary and
+    ///   #4960's 1e-12 for one TBF per state does not apply; the cone's
+    ///   bar, for an `S ≠ 1`, does.
+    ///
+    /// The spawn is the passage's, as in modes `Vector` and `Overlap`, the
+    /// child joins with its parent's diabats carried back with it, and the
+    /// gradient difference asks the backend for no coupling vector.
+    #[test]
+    fn hybrid_spawning_on_the_cuts_conserves_energy_and_norm() {
+        for cut in [Cut::WIDE, Cut::NARROW] {
+            for direction in [Direction::GradientDifference, Direction::Coupling] {
+                let settings = hybrid(direction, 2.0, 0.0);
+                let e = ensemble(&cut, &cut_packet(), 4, 4961, &settings, &pool(2)).unwrap();
+                for (o, count) in e.outcomes.iter().zip(&e.evaluations) {
+                    assert_eq!(o.spawns.len(), 1, "{:?}", o.spawns);
+                    let s = &o.spawns[0];
+                    assert!(s.energy_error.abs() <= 1e-10, "{s:?}");
+                    assert_eq!((s.parent, s.child, s.state), (0, 1, 0));
+                    assert!((300.0..500.0).contains(&s.time), "{s:?}");
+                    assert!(s.back.steps > 0 && s.joined < s.time, "{s:?}");
+                    assert!(s.back.energy_excursion <= s.back.verlet_bar, "{s:?}");
+                    assert!(
+                        o.norm_drift <= o.norm_bound + 1e-12,
+                        "drift {:e}, bound {:e}",
+                        o.norm_drift,
+                        o.norm_bound
+                    );
+                    assert_eq!(o.basis.frames().map(<[Frame]>::len), Some(2));
+                    if direction == Direction::GradientDifference {
+                        assert_eq!(count.coupling, 0, "{count:?}");
+                    } else {
+                        assert!(count.coupling > 0, "{count:?}");
+                    }
+                }
+                let total: f64 = e.populations.iter().sum();
+                assert!((total - 1.0).abs() <= 1e-12, "{total}");
+            }
+        }
+    }
+
+    /// At the spawn the child's `Ũ` is its parent's (the same diabats in the
+    /// same sign convention), as `run` places it: one hybrid TBF from the packet's
+    /// centre on the wide cut at `ε = 0.05`, seeded signs, stepped to the
+    /// passage (t = 400, dt = 2); its child there by each direction, its
+    /// frame carried from the parent's (`Frame::continuing`) and through a
+    /// back-propagation of zero steps.
+    #[test]
+    fn hybrid_child_takes_its_parents_diabats() {
+        let settings = hybrid(Direction::GradientDifference, 2.0, 0.05);
+        let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(11));
+        let p = cut_packet();
+        let g = Gaussian::new(p.centre, p.momentum, 0.0, p.alpha);
+        let mut basis = alone(&mut s, g, 1, Cut::WIDE.mass(), 2, &settings, &pool(1)).unwrap();
+        for _ in 0..200 {
+            basis.step(&mut s, 2.0).unwrap();
+        }
+        let parent = &basis.tbfs()[0];
+        let pf = &basis.frames().unwrap()[0];
+        let d = *basis.diabats().unwrap();
+        for direction in [Direction::GradientDifference, Direction::Coupling] {
+            let child = spawn::child(&mut s, parent, 0, direction, vec![], &[])
+                .unwrap()
+                .unwrap();
+            let frame = Frame::continuing(&d, pf, parent.signs(), &child).unwrap();
+            let (child, _, frame) =
+                spawn::back_propagate(&mut s, child, Some((&d, frame)), 0, 2.0).unwrap();
+            let frame = frame.unwrap();
+            assert_eq!(child.gaussian().centre, parent.gaussian().centre);
+            // The backend drew fresh signs at the child's evaluation, so `U`
+            // on its states may differ by a row's sign; `Ũ = S U`, on the
+            // TBF's own convention, is the parent's.
+            for (x, y) in pf.tilde.iter().zip(&frame.tilde) {
+                assert!(
+                    (x - y).abs() <= 1e-12,
+                    "{:?} against {:?}",
+                    frame.tilde,
+                    pf.tilde
+                );
+            }
+            assert_eq!(frame.tilde, diabatic::carry(&frame.u, child.signs()));
+            let mut joined = basis.clone();
+            joined.add_with_frame(child, frame);
+            joined.step(&mut s, 2.0).unwrap();
+        }
+    }
+
+    /// The seeded set in mode `Hybrid` on a 1-thread and a 4-thread pool
+    /// (the samples and the bases' pair loops both on it): the same bits.
+    #[test]
+    fn hybrid_seeded_set_is_independent_of_thread_count() {
+        let settings = hybrid(Direction::GradientDifference, 2.0, 0.05);
+        let one = ensemble(&Cut::WIDE, &cut_packet(), 8, 4961, &settings, &pool(1)).unwrap();
+        let four = ensemble(&Cut::WIDE, &cut_packet(), 8, 4961, &settings, &pool(4)).unwrap();
+        assert_eq!(one.populations, four.populations);
+        assert_eq!(one.evaluations, four.evaluations);
+        for (a, b) in one.outcomes.iter().zip(&four.outcomes) {
+            assert_eq!(a.spawns, b.spawns);
+            assert_eq!(a.basis.amplitudes(), b.basis.amplitudes());
+            assert_eq!(a.basis.frames(), b.basis.frames());
+            assert_eq!(a.norm_drift, b.norm_drift);
+        }
+    }
+
+    /// The final lower-state population in mode `Hybrid`, `ε = 0`, the
+    /// gradient difference, against the grid, in #4991's run of the `cut`
+    /// binary: 50 samples, seed 4961, dt = 1, to t = 900. The bar is the one
+    /// that run holds mode `Overlap` to on each cut, `|lower − grid| ≤ 0.05`
+    /// (`src/bin/cut.rs`, `BAR`; README, "Spawning on the cut").
+    ///
+    /// Gated on the narrow cut, where `Overlap` meets it (−0.009). On the
+    /// wide cut `Overlap` misses it (0.4293 against 0.5149, the zeroth-order
+    /// saddle point, `note.md` §9) and so does this mode, by the same
+    /// amount (README, "Spawning in the hybrid mode"): there the run is
+    /// printed, not gated, and the bar is reported unmet.
+    #[test]
+    fn hybrid_population_against_the_grid() {
+        const BAR: f64 = 0.05;
+        let p = cut_packet();
+        for (cut, gated) in [(Cut::NARROW, true), (Cut::WIDE, false)] {
+            let axis = crate::grid::Axis {
+                min: -16.0,
+                max: 16.0,
+                n: 640,
+            };
+            let mut w = crate::grid::Wavepacket::new(&cut, &[axis], &p, 1.0).unwrap();
+            w.run_to(900.0).unwrap();
+            let snap = w.observe();
+            let grid = snap.adiabatic[0] / snap.norm;
+            let settings = hybrid(Direction::GradientDifference, 1.0, 0.0);
+            let e = ensemble(&cut, &p, 50, 4961, &settings, &pool(4)).unwrap();
+            let lower = e.populations[0];
+            println!("{:?}: hybrid {lower:.4}, grid {grid:.4}", cut.gap());
+            if gated {
+                assert!((lower - grid).abs() <= BAR, "{lower} against {grid}");
+            } else {
+                println!(
+                    "wide cut: |Δ| {:.4} against the bar {BAR}, not met",
+                    (lower - grid).abs()
                 );
             }
         }

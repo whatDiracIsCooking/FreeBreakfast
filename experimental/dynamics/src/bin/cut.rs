@@ -8,10 +8,11 @@ use fb_dynamics_toy::electronic::{Eigenvectors, Signs, Surrogate};
 use fb_dynamics_toy::gaussian::Gaussian;
 use fb_dynamics_toy::grid::{Axis, Packet, Wavepacket};
 use fb_dynamics_toy::model::{Cut, Diabatic};
-use fb_dynamics_toy::run::{Ensemble, Settings, couplings, ensemble, run};
+use fb_dynamics_toy::property::Property;
+use fb_dynamics_toy::run::{Ensemble, Settings, alone, ensemble, pool, run};
 use fb_dynamics_toy::spawn::{Direction, Spawning};
-use fb_dynamics_toy::trajectory::Tbf;
-use num_complex::Complex64;
+use rayon::ThreadPool;
+use std::sync::Arc;
 
 /// The issue's sample count and the run's one seed.
 const SAMPLES: usize = 50;
@@ -101,6 +102,7 @@ fn settings(mode: Coupling, spawning: Spawning, dt: f64) -> Settings {
         spawning,
         dt,
         time: TIME,
+        property: Property::standard(0.0),
     }
 }
 
@@ -124,6 +126,7 @@ fn line(mode: Coupling, label: &str, r: &Row, reference: f64) -> String {
 }
 
 fn main() {
+    let pool = pool(0);
     let directions = [
         (Direction::Coupling, "d"),
         (Direction::GradientDifference, "∇ΔE"),
@@ -146,7 +149,9 @@ fn main() {
         for mode in modes {
             for (direction, dname) in directions {
                 let s = settings(mode, Spawning::new(direction), DT);
-                let r = summarize(&ensemble(cut, &packet(), SAMPLES, SEED, &s).expect("the run"));
+                let r = summarize(
+                    &ensemble(cut, &packet(), SAMPLES, SEED, &s, &pool).expect("the run"),
+                );
                 let verdict = if direction == Direction::Coupling {
                     let pass = (r.mean - reference).abs() <= BAR
                         && r.norm <= 1e-12
@@ -201,12 +206,14 @@ fn main() {
             ];
             for (label, spawning) in variants {
                 let s = settings(mode, spawning, DT);
-                let r = summarize(&ensemble(cut, &packet(), SAMPLES, SEED, &s).expect("the run"));
+                let r = summarize(
+                    &ensemble(cut, &packet(), SAMPLES, SEED, &s, &pool).expect("the run"),
+                );
                 println!("{}", line(mode, label, &r, reference));
             }
             // The initial wavefunction itself: one TBF at the packet's centre.
             let s = settings(mode, base, DT);
-            let r = summarize(&centre(cut, &s));
+            let r = summarize(&centre(cut, &s, &pool));
             println!("{}", line(mode, "centre", &r, reference));
         }
     }
@@ -215,7 +222,7 @@ fn main() {
     println!("{HEADER}");
     for mode in modes {
         let s = settings(mode, Spawning::new(Direction::Coupling), COARSE_DT);
-        match ensemble(&Cut::NARROW, &packet(), SAMPLES, SEED, &s) {
+        match ensemble(&Cut::NARROW, &packet(), SAMPLES, SEED, &s, &pool) {
             Ok(e) => println!("{}", line(mode, "dt=50", &summarize(&e), references[1])),
             Err(err) => println!("{mode:?}: refused: {err}"),
         }
@@ -229,16 +236,16 @@ fn main() {
 
 /// One TBF with the packet's own centre, momentum and width: the initial
 /// wavefunction exactly, with no sampling.
-fn centre(cut: &Cut, s: &Settings) -> Ensemble<Eigenvectors> {
+fn centre(cut: &Cut, s: &Settings, pool: &Arc<ThreadPool>) -> Ensemble<Eigenvectors> {
     let p = packet();
     let mut e = Surrogate::new(*cut, Signs::Seeded(SEED));
     let g = Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone());
-    let c = couplings(p.state, 2, s.mode);
-    let tbf = Tbf::new(&mut e, g, p.state, cut.mass(), c).expect("the TBF");
-    let o = run(&mut e, vec![tbf], vec![Complex64::new(1.0, 0.0)], 2, s).expect("the run");
+    let basis = alone(&mut e, g, p.state, cut.mass(), 2, s, pool).expect("the TBF");
+    let o = run(&mut e, basis, 2, s).expect("the run");
     let populations = o.populations(2);
     Ensemble {
         outcomes: vec![o],
+        evaluations: vec![],
         populations,
     }
 }

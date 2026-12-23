@@ -562,6 +562,45 @@ assembly (`S`, `H`, the nuclear `Ṡ` per unordered pair; the electronic `Ṡ`
 per ordered pair) run on the `rayon::ThreadPool` the basis is built with,
 collected by index, so a 1-thread and a 4-thread pool give the same bits.
 
+## 11. Spawning in the hybrid mode (#5005)
+
+Section 9's spawning, unchanged in its loop (`src/run.rs`: the maximum,
+the region's start, back-propagation, repeated spawning, the 0.6 cap), with
+three things read differently in mode `Hybrid`.
+
+**The criterion.** A TBF i on I watches `Λ_IJ(t_n) = |G^(i)_IJ|`, its own
+step generator's element over the step that ended at `t_n` (section 10's
+`G = Ũ Ũ̇ᵀ`, on the TBF's states), in place of `|τ̄_IJ|` or `|d_IJ · v|`;
+with exact diabats it is `|⟨φ_I|∂_t φ_J⟩|` along the path, the quantity
+the other two modes watch. A point with no step behind it (t = 0, a child's
+first point) has none, as in mode `Overlap`. `Λ_spawn` is section 9's.
+
+**The child's `U`** is its parent's at the spawn point. The child is placed
+there with the parent's `Carried` and signs (section 9), so its fresh `U` is
+aligned to the parent's frame by the raw overlap of its own evaluation
+against the parent's point (section 10, `Frame::continuing`): the same
+diabats, and `Ũ` in the same sign convention, to rounding. A back-propagated
+child carries that frame back along its own `−Δt` steps by the same
+alignment a forward step makes, and joins the basis at `t_0` with it; a
+repeated child joins at its point by `Basis::add_from`.
+
+**The child's momentum.** **Choice** (#5005): along the gradient
+difference, `u ∝ ∇E_J − ∇E_I` at the spawn point, by section 9's `β`.
+`∇E_I` is the parent's at its own point and `∇E_J` the child's start's: the
+child's one evaluation, sign-fixed against the parent, gives it, and its
+energy gives `E_J`. So a spawn asks the backend for nothing beyond the
+child's start, and for no coupling vector. The direction `d̂_IJ` stays a
+switch, at one extra evaluation per attempt, which asks for `d_IJ`; it is
+made before the start, so an attempt that is refused costs that one
+evaluation alone. On the cut all directions are ±x̂ and give the same child
+(section 9); the evaluation counts differ.
+
+What it measured (README, "Spawning in the hybrid mode"): at `ε = 0` the
+hybrid mode's populations on both cuts are within 6e-4 of mode `Overlap`'s,
+so it shares section 9's result: the narrow cut within the bar and the wide
+cut 0.085 short of the grid, the zeroth-order evaluation's gap (section 10's
+average of `W` over the pair is zeroth order too).
+
 ## Scales of the model
 
 From `src/model.rs` at the starting parameters (`m = 2000`, `κ = λ = 0.01`,

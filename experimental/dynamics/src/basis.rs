@@ -408,6 +408,27 @@ impl<C: Clone> Basis<C> {
         Ok(())
     }
 
+    /// Adds `tbf` with zero amplitude and `frame` as its tracked diabats, in
+    /// mode [`Coupling::Hybrid`]: a spawned child carried back along its own
+    /// path, its frame carried with it by the caller (`spawn::back_propagate`).
+    ///
+    /// # Panics
+    ///
+    /// If its mass is not the basis's, or the basis is not in mode `Hybrid`.
+    pub fn add_with_frame(&mut self, tbf: Tbf<C>, frame: Frame) {
+        let h = self
+            .hybrid
+            .as_mut()
+            .expect("a frame is added to a hybrid basis");
+        h.frames.push(frame);
+        self.push(tbf);
+    }
+
+    /// Where the diabats come from, in mode [`Coupling::Hybrid`]; `None` otherwise.
+    pub fn diabats(&self) -> Option<&Diabats<C>> {
+        self.hybrid.as_ref().map(|h| &h.diabats)
+    }
+
     /// Each TBF's tracked diabats, in mode [`Coupling::Hybrid`]; `None` otherwise.
     pub fn frames(&self) -> Option<&[Frame]> {
         self.hybrid.as_ref().map(|h| h.frames.as_slice())
