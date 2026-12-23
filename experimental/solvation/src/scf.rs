@@ -1,12 +1,15 @@
 //! The solvated Hartree-Fock (#5670): [`Pcm::term`] as host_scf's Fock hook,
-//! and nothing else.
+//! and its total nuclear gradient (#5681): [`solvent_gradient`] as host_scf's
+//! gradient hook. Nothing else.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
 use fb_host_scf::rhf::{Options, Scf, rhf};
+use fb_host_scf::rhf_gradient::{NuclearGradient, rhf_gradient};
 
 use crate::energy::{Pcm, dot, symmetric_charges};
+use crate::gradient::solvent_gradient;
 
 /// A converged solvated SCF.
 #[derive(Clone, Debug)]
@@ -42,4 +45,30 @@ pub fn solvated_rhf(
         charges,
         scf,
     })
+}
+
+/// The total nuclear gradient of `solvated`, [`solvated_rhf`]'s over
+/// `core_hamiltonian` with the same `molecule`, `basis`, `aux` and `pcm`,
+/// hartree/bohr: the vacuum terms at the solvated density, and
+/// [`solvent_gradient`] as its `hook`.
+///
+/// `G` is stationary in `D` (its Fock term is `∂G/∂D`) but, for IEF-PCM and
+/// SS(V)PE, not in the charges, so the term is not its explicit derivative
+/// at fixed `q`: [`solvent_gradient`] carries the transpose solve
+/// `p = K⁻ᵀ v` for that.
+///
+/// # Errors
+///
+/// [`solvent_gradient`]'s.
+pub fn solvated_gradient(
+    molecule: &Molecule,
+    basis: &BasisSet,
+    aux: &BasisSet,
+    pcm: &Pcm,
+    solvated: &Solvated,
+) -> Result<NuclearGradient> {
+    let term = solvent_gradient(pcm, &solvated.scf.density)?;
+    let mut hook = |_: &[f64]| term.clone();
+    let scf = &solvated.scf;
+    Ok(rhf_gradient(molecule, basis, aux, scf, Some(&mut hook)))
 }

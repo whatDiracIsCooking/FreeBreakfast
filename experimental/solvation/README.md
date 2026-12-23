@@ -34,6 +34,7 @@ Times are `cargo test` in debug on a 4-core cloud container, no GPU.
 | [`esp`](#esp) | the potential and the Fock term vs PySCF; their adjointness | 1e-10; 1e-12 | 1.5e-13; 1.6e-15 | 0.8 s |
 | [`energy`](#energy) | `q`, `G` vs `PCM._get_vind`; (a) `F = ∂G/∂D` | 1e-9; 1e-11 | 2.7e-12; 5.1e-15 | 2.1 s |
 | [`scf`](#scf) | the total energy, `G` (hartree) and the dipole (a.u.) vs PySCF | 1e-8; 1e-6 | 3.4e-11; 1.6e-9 | 1.7 s |
+| [`scf`](#scf), the total gradient (#5681) | (a) vs the difference of the solvated SCF's energy; vs PySCF (hartree/bohr) | 1e-7; 1e-7 | 4.1e-9; 4.1e-11 | 94 s |
 | [`surface_gradient`](#surface_gradient) | (a) each contraction vs its difference; invariances | 1e-7; 1e-11 | 2.0e-8; 4.8e-14 | 2.7 s |
 | [`esp_gradient`](#esp_gradient) | (a) vs the difference of `⟨q, v(D)⟩`; translation | 1e-7; 1e-11 | 7.5e-12; 2.2e-14 | 6 s |
 | [`gradient`](#gradient) | (a) vs the difference of `G`; vs `PCM.grad` (hartree/bohr); invariances | 1e-7; 1e-7; 1e-10 | 7.8e-10; 2.2e-15; 5.1e-14 | 26 s |
@@ -120,8 +121,6 @@ the cc-pVDZ-JKFIT set:
 
 ### What was not done, and stays out
 
-- The total solvated gradient against a difference of the SCF energy: it is
-  #5681, in milestone 110.
 - The Hessian in solvent: no second derivative of the surface was written.
 - Non-electrostatic terms (SMD's CDS), ddCOSMO, and a general rotation of
   the Lebedev directions with the molecule.
@@ -264,7 +263,7 @@ its first issue (#5665). Each module below fills its own
 | `matrices` | S, D, A, and K and R of each method | #5667 |
 | `esp` | The surface potential and the Fock term of charges | #5668 |
 | `energy` | The charges, `G` and its Fock term at a fixed density | #5669 |
-| `scf` | The solvated Hartree-Fock | #5670 |
+| `scf` | The solvated Hartree-Fock, and its total nuclear gradient | #5670, #5681 |
 | `surface_gradient` | Derivatives of the surface side, contracted | #5671 |
 | `esp_gradient` | Derivatives of the potential, contracted | #5672 |
 | `gradient` | The solvent term of the nuclear gradient | #5673 |
@@ -477,6 +476,37 @@ the dipole's length in atomic units, and "builds" the Fock builds:
 
 `G` is larger than ΔE: the solute pays about a tenth of it back in its own
 polarization.
+
+**The total gradient** (#5681): `solvated_gradient(molecule, &basis, &aux,
+&pcm, &solvated) -> Result<NuclearGradient>` is host_scf's `rhf_gradient` at
+the solvated density with `gradient`'s `solvent_gradient` as its hook. The
+solvated energy is stationary in `D`, so nothing responds there; for IEF-PCM
+and SS(V)PE it is not stationary in the charges, and the transpose solve
+`p = K⁻ᵀ v` inside `solvent_gradient` is what carries that.
+
+`tests/total_gradient.rs`, at SCFs converged to 1e-10, against
+`reference/total_gradient.py` (PySCF's `nuc_grad_method` of the solvated
+DF-RHF, with the fitting set's response); hartree/bohr:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the central difference of the solvated SCF's energy, every molecule, method and solvent | 1e-7 | 4.1e-9 (h2s, SS(V)PE, water) |
+| against PySCF | 1e-7 | 4.1e-11 (formaldehyde, SS(V)PE, water) |
+
+The largest component of the total, and in brackets of the solvent's term:
+
+| Molecule | C-PCM, water / toluene | IEF-PCM | SS(V)PE |
+|----------|------------------------|---------|---------|
+| water | 0.00936 (0.00747) / 0.01037 (0.00406) | 0.00937 (0.00743) / 0.01050 (0.00349) | 0.00929 (0.00717) / 0.01048 (0.00342) |
+| formaldehyde | 0.01820 (0.00825) / 0.02347 (0.00434) | 0.01826 (0.00820) / 0.02422 (0.00362) | 0.01839 (0.00818) / 0.02426 (0.00362) |
+| h2s | 0.00466 (0.00534) / 0.00421 (0.00281) | 0.00465 (0.00531) / 0.00413 (0.00247) | 0.00465 (0.00518) / 0.00413 (0.00243) |
+
+The difference is the five-point one over displacements of 5e-4 and 1e-3
+bohr. At those no point enters or leaves the cavity's kept set, which the test
+asserts; at 2e-3, the five-point stencil's reach at a 1e-3 step, four of
+water's displacements move one, and the difference still agrees to 3.5e-10
+(`surface_gradient`, "What the drop threshold costs"). The test file is 94 s in
+debug on the 4-core cloud container, its 720 solvated SCFs nearly all of it.
 
 ### `surface_gradient`
 
