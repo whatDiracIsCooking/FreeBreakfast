@@ -49,6 +49,10 @@ path = "src/bin/casscf_start.rs"
 name = "coupled_carried"
 path = "src/bin/coupled_carried.rs"
 
+[[bin]]
+name = "extrapolated"
+path = "src/bin/extrapolated.rs"
+
 [dependencies]
 # The molecule and the two bases, placed as fb-steps places them; the
 # metric and the one-electron integrals on the host.
