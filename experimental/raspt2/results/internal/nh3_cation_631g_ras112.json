@@ -1,0 +1,146 @@
+{
+  "case": "nh3_cation_631g_ras112",
+  "checks": {
+    "contracted_outside_sector": 0.0,
+    "contracted_ras_projection": 0.0,
+    "dimension": {
+      "cas_sector": 24,
+      "contracted": 12,
+      "contracted_functions": 272,
+      "ras": 10,
+      "uncontracted": 14
+    },
+    "rhs_norm_squared": 0.0032497068971640048,
+    "rhs_norm_squared_other_order": 0.0032497068971640082,
+    "rhs_other_order_miss": 4.0072112295064244e-16
+  },
+  "fock": {
+    "block": {
+      "e0": -39.052193131138125,
+      "h0_asymmetry": 5.684341886080802e-14,
+      "h0_asymmetry_relative": 2.274560593573195e-16,
+      "h0_peak": 249.90945073707843,
+      "least_denominator_classes": 0.2157715597873619,
+      "omitted": -0.07798150392103692,
+      "omitted_oracle": -0.07798150392103692,
+      "seconds": 35.66175442099939,
+      "spans": {
+        "contracted": {
+          "coupled_residual": 1.401061145272039e-15,
+          "coupling_max": 0.47456469189067363,
+          "coupling_max_by_class": {
+            "Si": 0.22730764060581027,
+            "Sij": 0.0,
+            "Sijr": 0.0,
+            "Sijrs": 0.0,
+            "Sir": 1.4972099513974205e-12,
+            "Sr": 0.47456469189067363,
+            "Srs": 0.0,
+            "Srsi": 0.0
+          },
+          "difference": -0.0011396898073419148,
+          "dimension": 12,
+          "e2_internal": -0.0012506069653842394,
+          "included": -0.07912119372837884,
+          "intruders": 0,
+          "least_denominator": 1.0240517326391017,
+          "rhs_norm": 0.057006200515066885,
+          "zeroed": -0.07923211088642113,
+          "zeroed_miss": 4.163336342344337e-17
+        },
+        "uncontracted": {
+          "coupled_residual": 1.4491841198474168e-15,
+          "coupling_max": 0.47456469189067285,
+          "coupling_max_by_class": {
+            "Si": 0.22730764060581024,
+            "Sij": 0.0,
+            "Sijr": 0.0,
+            "Sijrs": 0.0,
+            "Sir": 1.49720995139742e-12,
+            "Sr": 0.47456469189067285,
+            "Srs": 0.0,
+            "Srsi": 0.0
+          },
+          "difference": -0.0011396898073419287,
+          "dimension": 14,
+          "e2_internal": -0.0012506069653842394,
+          "included": -0.07912119372837885,
+          "intruders": 0,
+          "least_denominator": 1.0240517326391012,
+          "rhs_norm": 0.05700620051506682,
+          "zeroed": -0.07923211088642114,
+          "zeroed_miss": 2.7755575615628914e-17
+        }
+      }
+    },
+    "whole": {
+      "e0": -39.50889580227169,
+      "h0_asymmetry": 5.684341886080802e-14,
+      "h0_asymmetry_relative": 2.2567175828318732e-16,
+      "h0_peak": 251.8853900605377,
+      "least_denominator_classes": 0.36330397130514325,
+      "omitted": -0.07242213356823149,
+      "omitted_oracle": -0.07242213356823149,
+      "seconds": 34.11955222399956,
+      "spans": {
+        "contracted": {
+          "coupled_residual": 1.6077399704774902e-15,
+          "coupling_max": 0.4667192414481937,
+          "coupling_max_by_class": {
+            "Si": 0.2363122303672669,
+            "Sij": 0.0,
+            "Sijr": 0.0,
+            "Sijrs": 0.0,
+            "Sir": 1.3850404507787045e-12,
+            "Sr": 0.4667192414481937,
+            "Srs": 0.0,
+            "Srsi": 0.0
+          },
+          "difference": -0.0009912409050235604,
+          "dimension": 12,
+          "e2_internal": -0.0010876687819398308,
+          "included": -0.07341337447325505,
+          "intruders": 0,
+          "least_denominator": 1.4142796295199227,
+          "rhs_norm": 0.057006200515066885,
+          "zeroed": -0.07350980235017131,
+          "zeroed_miss": 1.3877787807814457e-17
+        },
+        "uncontracted": {
+          "coupled_residual": 1.6276614708556106e-15,
+          "coupling_max": 0.4667192414481939,
+          "coupling_max_by_class": {
+            "Si": 0.23631223036726684,
+            "Sij": 0.0,
+            "Sijr": 0.0,
+            "Sijrs": 0.0,
+            "Sir": 1.3850404507787055e-12,
+            "Sr": 0.4667192414481939,
+            "Srs": 0.0,
+            "Srsi": 0.0
+          },
+          "difference": -0.0009912409050235604,
+          "dimension": 14,
+          "e2_internal": -0.0010876687819398319,
+          "included": -0.07341337447325505,
+          "intruders": 0,
+          "least_denominator": 1.41427962951992,
+          "rhs_norm": 0.05700620051506682,
+          "zeroed": -0.0735098023501713,
+          "zeroed_miss": 2.7755575615628914e-17
+        }
+      }
+    }
+  },
+  "intruder": 0.05,
+  "kind": "rasscf",
+  "max_electrons": 1,
+  "max_holes": 1,
+  "ras": [
+    1,
+    1,
+    2
+  ],
+  "rhs_norm": 0.05700620051506682,
+  "sector_seconds": 2.36494631900041
+}

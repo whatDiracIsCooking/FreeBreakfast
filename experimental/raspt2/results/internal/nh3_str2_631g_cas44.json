@@ -1,0 +1,142 @@
+{
+  "case": "nh3_str2_631g_cas44",
+  "checks": {
+    "contracted_outside_sector": 0.0,
+    "contracted_ras_projection": 0.0,
+    "dimension": {
+      "cas_sector": 36,
+      "contracted": 0,
+      "contracted_functions": 272,
+      "ras": 36,
+      "uncontracted": 0
+    },
+    "rhs_norm_squared": 0.0,
+    "rhs_norm_squared_other_order": 0.0,
+    "rhs_other_order_miss": 0.0
+  },
+  "fock": {
+    "block": {
+      "e0": -35.87431840160603,
+      "h0_asymmetry": 1.1368683772161603e-13,
+      "h0_asymmetry_relative": 4.646416210432277e-16,
+      "h0_peak": 244.6763969752921,
+      "least_denominator_classes": 0.4096765621245714,
+      "omitted": -0.07482181019066293,
+      "omitted_oracle": -0.07482181019066293,
+      "seconds": 50.59657322900057,
+      "spans": {
+        "contracted": {
+          "coupling_max": 0.0,
+          "coupling_max_by_class": {
+            "Si": 0.0,
+            "Sij": 0.0,
+            "Sijr": 0.0,
+            "Sijrs": 0.0,
+            "Sir": 0.0,
+            "Sr": 0.0,
+            "Srs": 0.0,
+            "Srsi": 0.0
+          },
+          "difference": 0.0,
+          "dimension": 0,
+          "e2_internal": 0.0,
+          "included": -0.07482181019066293,
+          "intruders": 0,
+          "least_denominator": null,
+          "rhs_norm": 0.0,
+          "zeroed": -0.07482181019066293,
+          "zeroed_miss": 0.0
+        },
+        "uncontracted": {
+          "coupling_max": 0.0,
+          "coupling_max_by_class": {
+            "Si": 0.0,
+            "Sij": 0.0,
+            "Sijr": 0.0,
+            "Sijrs": 0.0,
+            "Sir": 0.0,
+            "Sr": 0.0,
+            "Srs": 0.0,
+            "Srsi": 0.0
+          },
+          "difference": 0.0,
+          "dimension": 0,
+          "e2_internal": 0.0,
+          "included": -0.07482181019066293,
+          "intruders": 0,
+          "least_denominator": null,
+          "rhs_norm": 0.0,
+          "zeroed": -0.07482181019066293,
+          "zeroed_miss": 0.0
+        }
+      }
+    },
+    "whole": {
+      "e0": -35.87431840160603,
+      "h0_asymmetry": 1.1368683772161603e-13,
+      "h0_asymmetry_relative": 4.646416210432277e-16,
+      "h0_peak": 244.6763969752921,
+      "least_denominator_classes": 0.4096765621245714,
+      "omitted": -0.07482181019066293,
+      "omitted_oracle": -0.07482181019066293,
+      "seconds": 61.98260805700011,
+      "spans": {
+        "contracted": {
+          "coupling_max": 0.0,
+          "coupling_max_by_class": {
+            "Si": 0.0,
+            "Sij": 0.0,
+            "Sijr": 0.0,
+            "Sijrs": 0.0,
+            "Sir": 0.0,
+            "Sr": 0.0,
+            "Srs": 0.0,
+            "Srsi": 0.0
+          },
+          "difference": 0.0,
+          "dimension": 0,
+          "e2_internal": 0.0,
+          "included": -0.07482181019066293,
+          "intruders": 0,
+          "least_denominator": null,
+          "rhs_norm": 0.0,
+          "zeroed": -0.07482181019066293,
+          "zeroed_miss": 0.0
+        },
+        "uncontracted": {
+          "coupling_max": 0.0,
+          "coupling_max_by_class": {
+            "Si": 0.0,
+            "Sij": 0.0,
+            "Sijr": 0.0,
+            "Sijrs": 0.0,
+            "Sir": 0.0,
+            "Sr": 0.0,
+            "Srs": 0.0,
+            "Srsi": 0.0
+          },
+          "difference": 0.0,
+          "dimension": 0,
+          "e2_internal": 0.0,
+          "included": -0.07482181019066293,
+          "intruders": 0,
+          "least_denominator": null,
+          "rhs_norm": 0.0,
+          "zeroed": -0.07482181019066293,
+          "zeroed_miss": 0.0
+        }
+      }
+    }
+  },
+  "intruder": 0.05,
+  "kind": "control",
+  "max_electrons": 2,
+  "max_holes": 2,
+  "ras": [
+    1,
+    2,
+    1
+  ],
+  "rhs_norm": 0.0,
+  "sector_seconds": 1.2249706249995143
+}
