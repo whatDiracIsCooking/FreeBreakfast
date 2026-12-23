@@ -473,7 +473,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 29] = [
+const EXEMPT: [(&str, &str, &str); 30] = [
     (
         "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
         "at_one_root_make_and_make_transition_move_alike_along_h",
@@ -600,6 +600,13 @@ const EXEMPT: [(&str, &str, &str); 29] = [
         "reversed_f3 at x ± h v on seeded n_act = 3 tensors, two calls in milliseconds; the \
          map is quadratic, so the stencil is exact; a parameter difference at one point, \
          nothing displaced (#4868)",
+    ),
+    (
+        "mcscf/gpu/tests/device/nevpt2_uniform_pair_fold_device.rs",
+        "the_uniform_pair_folds_tangent_is_the_five_point_stencil",
+        "uniform_pair_fold at x ± h v, x ± 2h v on seeded n_act = 4 inputs, four calls in \
+         milliseconds; the fold is cubic along the line, so the five-point stencil is exact; a \
+         parameter difference at one point, nothing displaced (#5295)",
     ),
     (
         "mcscf/gpu/tests/device/rotation_device.rs",
