@@ -47,3 +47,6 @@ pub mod response;
 
 /// Each point's neighbour list under SSF, and the local derivatives' layout.
 pub mod neighbours;
+
+/// Exchange-correlation functionals at one point, and their first partials.
+pub mod xc;
