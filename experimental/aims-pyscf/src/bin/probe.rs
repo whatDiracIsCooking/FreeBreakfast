@@ -5,7 +5,7 @@
 
 use std::process::ExitCode;
 
-use fb_aims_pyscf::{Carry, Converged, Point, Pyscf, Settings, ethylene};
+use fb_aims_pyscf::{Carry, Converged, Point, Pyscf, Settings, Want, ethylene};
 
 /// The displacements' seed and their largest moves per coordinate, bohr: a
 /// dynamics step's order.
@@ -43,7 +43,11 @@ fn run(threads: usize) -> Result<(), fb_aims_pyscf::Error> {
         ..settings.clone()
     };
     let call = |settings: &Settings, x: &[f64], state, start: Option<&Converged>| {
-        pyscf.evaluate(&problem, settings, x, state, start)
+        let want = Want {
+            gradient: state,
+            ..Want::default()
+        };
+        pyscf.evaluate(&problem, settings, x, &want, start)
     };
     println!("ethylene SA-2-CASSCF(2,2)/6-31G*, gradient of state 1, {threads} PySCF threads");
     let first = call(&settings, &x0, Some(1), None)?;

@@ -54,9 +54,36 @@ pub fn geometry() -> Vec<f64> {
 /// `geometry` with every coordinate moved by a uniform draw in
 /// `[-largest, largest]` bohr, from `seed`.
 pub fn displaced(seed: u64, largest: f64) -> Vec<f64> {
+    displace(geometry(), seed, largest)
+}
+
+/// `geometry` with the first carbon's two hydrogens turned by `degrees`
+/// about the C=C axis, then displaced as [`displaced`] does: off planarity,
+/// so that no symmetry zeroes the ground and excited states' coupling.
+pub fn twisted(degrees: f64, seed: u64, largest: f64) -> Vec<f64> {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let mut x = geometry();
+    for atom in x.chunks_exact_mut(3).skip(2).take(2) {
+        let (a, b) = (atom[0], atom[1]);
+        atom[0] = cos * a - sin * b;
+        atom[1] = sin * a + cos * b;
+    }
+    displace(x, seed, largest)
+}
+
+/// A unit vector of `3 · natom` uniform draws, from `seed`: a direction.
+pub fn direction(seed: u64) -> Vec<f64> {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
-    geometry()
-        .into_iter()
+    let v: Vec<f64> = (0..3 * problem().symbols.len())
+        .map(|_| rng.random_range(-1.0..=1.0))
+        .collect();
+    let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    v.into_iter().map(|x| x / norm).collect()
+}
+
+fn displace(x: Vec<f64>, seed: u64, largest: f64) -> Vec<f64> {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    x.into_iter()
         .map(|x| x + rng.random_range(-largest..=largest))
         .collect()
 }

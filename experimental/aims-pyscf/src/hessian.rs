@@ -14,7 +14,7 @@ use fb_aims::hessian::Hessian;
 use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 
-use crate::{Error, Problem, Pyscf, Settings};
+use crate::{Error, Problem, Pyscf, Settings, Want};
 
 /// The masses, and the RHF gradient and Hessian of the check, compiled in.
 const MODULE: &str = include_str!("hessian.py");
@@ -116,15 +116,13 @@ pub fn of_state(
     h: f64,
 ) -> Result<Differenced, Error> {
     let masses = masses(pyscf, &problem.symbols)?;
-    let reference = pyscf.evaluate(problem, settings, geometry, Some(state), None)?;
+    let want = Want {
+        gradient: Some(state),
+        ..Want::default()
+    };
+    let reference = pyscf.evaluate(problem, settings, geometry, &want, None)?;
     let raw = central_differences(geometry, h, |x| {
-        let point = pyscf.evaluate(
-            problem,
-            settings,
-            x,
-            Some(state),
-            Some(&reference.converged),
-        )?;
+        let point = pyscf.evaluate(problem, settings, x, &want, Some(&reference.converged))?;
         Ok::<_, Error>(point.gradient.expect("a gradient was asked for"))
     })?;
     Ok(Differenced::new(

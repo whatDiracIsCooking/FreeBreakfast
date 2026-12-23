@@ -1,10 +1,12 @@
-# aims-pyscf — SA-CASSCF energies and one gradient from PySCF, in-process
+# aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181): PySCF run inside the Rust
-process through PyO3, with no worker process and no wire format. Each call
-gives the N state energies of a state-averaged CASSCF (equal weights), the
-gradient of one asked state, and the converged orbitals and CI vectors, which
-start the next call. Plain Rust on crates.io (`pyo3`, `numpy`, `rand`,
+A host-only experiment (milestone 97, #5181, #5182): PySCF run inside the
+Rust process through PyO3, with no worker process and no wire format. Each
+call gives the N state energies of a state-averaged CASSCF (equal weights),
+and as asked the gradient of one state, the derivative couplings of ordered
+pairs of states, and the state overlap with a carried point; and the
+converged orbitals and CI vectors, which start the next call or are carried
+to a later one. Plain Rust on crates.io (`pyo3`, `numpy`, `rand`,
 `rand_chacha`), with no free-breakfast code, no GPU, no CMake and no
 submodule. Atomic units throughout; every random draw is seeded. It defines
 no `Electronic` implementation (a later issue's); it depends on
@@ -16,6 +18,8 @@ no `Electronic` implementation (a later issue's); it depends on
 | `Pyscf` | The embedded interpreter with the module loaded (`Pyscf::new`); `evaluate(problem, settings, geometry, state, start) -> Point` |
 | `Problem` | Symbols, basis name, `ncas`, `nelecas`, `two_s` (held by PySCF's spin penalty, `fix_spin_`), `nstates` |
 | `Settings` | Every solver setting, the orbital `Carry` and PySCF's thread count, the one thread option (`lib.num_threads`). `Default` is the set below |
+| `Want` | What a call computes beyond the energies: `gradient` (a state), `couplings` (ordered pairs `(I, J)`), `overlap` (a carried `Converged`) |
+| `Overlap` | `states`, `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, and `core_active`, the largest core–active MO overlap element |
 | `Point`, `Converged`, `Matrix` | Energies, the gradient (`Option`: `state = None` asks for energies alone), macro iterations and wall time; the converged MOs (AO × MO) and one CI vector per state, row-major `Vec<f64>` with shapes, owned on the Rust side |
 | `Error` | `Python` (the traceback), `NotConverged`, `Input` |
 | `ethylene` | The probe's and the tests' molecule: SA-2-CASSCF(2,2)/6-31G*, D2h geometry, seeded displacements |
@@ -61,16 +65,83 @@ most, the cold RHF at 1e-12, one thread. Why each is tighter than PySCF's:
   1.1e-5, over the bar; at 1e-7, 1.4e-6.
 - The CI solver's default `conv_tol` (1e-8) left the state energies loose
   at the same order.
+- **The polish** (`polish_tol` 1e-10, `polish_max_cycle` 4): PySCF's
+  solvers stop short of the residual the coupling's check needs. Its
+  Davidson drops a correction whose squared norm is under `lindep`
+  (1e-12), so the CI vectors kept residuals up to 8.2e-7 (ethylene twisted
+  30°, seed 5182); its augmented Hessian does the same at `ah_lindep`
+  (1e-14), so the orbital gradient stalls near 1e-7. After PySCF's CASSCF
+  converges, Newton steps on the joint orbital+CI gradient of
+  `newton_casscf.gen_g_hop`, `H x = −g` by GMRES (diagonal
+  preconditioner), take the orbitals and the CI vectors from the step
+  itself, then rotate the CI vectors among themselves to diagonalise H
+  (the equal-weight average leaves that rotation free), until the norm is
+  under `polish_tol`. Two steps took it from 8.2e-7 through 2e-10 to
+  4e-13 at seed 5182. It costs 0.1 to
+  0.2 s a call. A point it cannot bring under `polish_tol` is
+  `NotConverged`. Without it the coupling check fails ("Couplings",
+  #5261).
 - With PySCF's default `ah_start_tol` (2.5) the orbital gradient stalled at
   4e-7 to 7e-7 at some geometries and the run hit its cap; at 1e-4 they
   converged in 5. Below about 5e-8 it stalls whatever the settings (a step
-  of zero is taken, in both the 1-step and 2-step solvers), so
-  `conv_tol_grad` 1e-8 does not converge here.
+  of zero is taken, in both the 1-step and 2-step solvers: `ah_lindep`
+  above), so `conv_tol_grad` 1e-8 does not converge here: the polish goes
+  the rest of the way.
+
+## Couplings
+
+`Want::couplings` asks for `d_IJ = ⟨φ_I|∇φ_J⟩`, 1/bohr, for each ordered
+pair, states counted from 0 in ascending energy: `experimental/aims`'
+convention, with `d_JI = −d_IJ`. It is the full coupling, CSF term in
+(`pyscf.nac.sacasscf`, `use_etfs=False`, `mult_ediff=False`), not the
+electron-translation-factor one, so it does not obey the translational sum
+rule exactly. PySCF's `kernel(state=(I, J))` returns `⟨φ_I|∇φ_J⟩`, the
+opposite of its docstring (#667); the order and the sign were fixed by the
+check below, against the overlap's difference. One kernel runs per
+unordered pair, for `(min, max)`, and the reverse order is its negative.
+
+### Why the CASSCF is polished (#5261)
+
+At seed 5182 PySCF's coupling and the overlap's difference disagreed by
+2.1e-5 (4.2e-4 relative), with a stable h → 0 limit. Split into PySCF's
+two terms, the CSF term (`nac_csf`) matched the difference of the overlap
+taken with the orbital coefficients held and the AO basis moved (2.58e-2 to
+3e-8), and the CI term was 1.7e-5 off the remainder. The cause was
+neither formula but the states: PySCF's solvers stop short (Settings), the
+CI at a residual of 8.2e-7 and the orbitals near 1e-7, and the difference
+divides each displaced point's resulting error by `4h`, with a bias that is
+smooth in the geometry and so passes for a converged limit. With the CI
+exact alone (the Davidson's `lindep` lowered to 1e-18) the error was up to
+1.1e-4 relative and moved with h; with
+the polish to 1e-10 it is the stencil's h² at every seed (prototype, h =
+1e-3, 5e-4, 2.5e-4: 4.3e-6, 1.1e-6, 2.9e-7 relative at seed 5182, the same
+fourfold fall at 5183 and 5184). PySCF's analytic coupling moved by 1.2e-5
+relative, the difference by 4e-4: it was the difference that was wrong.
+
+## The state overlap
+
+`Want::overlap` carries a point (its geometry, orbitals and CI vectors) and
+returns `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, carried states by current ones.
+The MO overlap is `S = C_carriedᵀ S_AO(carried, here) C`, the AO overlap
+between the two geometries' bases. Every determinant at either point holds
+the same doubly occupied core, so each determinant overlap is
+`det(S_cc) det(T[P, Q])` per spin with `T = S_aa − S_ac S_cc⁻¹ S_ca`, the
+Schur complement of the core block: `T` goes into
+`pyscf.fci.addons.overlap` and the core enters as the factor `det(S_cc)²`.
+No core–active block is neglected. Neglected (`T = S_aa`, the core as the
+factor `det(S_cc)²` alone), the error is second order in `S_ac`, whose
+largest element is `Overlap::core_active`: 4.1e-4, 9.3e-4 and 4.4e-4 at
+the coupling check's 2h = 2e-3 bohr (seeds 5182 to 5184), where the
+neglected form moved the difference by 1.1e-9, 1.7e-7 and 9.6e-8 (up to
+1.4e-6 relative; prototype, polished states). It is small, but exact costs
+one 7 × 7 solve. No sign is fixed:
+the overlap is returned as computed, and the caller aligns.
 
 ## Checked (2026-12-23)
 
-`cargo test --locked`, in debug, about 65 s on 2 of 4 cores
-(`OMP_NUM_THREADS=2`, the tests' `threads = 2`): 2 tests pass, 0 ignored.
+`cargo test --locked`, in debug, about 100 s on 2 of 4 cores
+(`OMP_NUM_THREADS=2`, the tests' `threads = 2`): 7 tests pass (these 4 and
+"The Hessian"'s 3), 1 ignored (`ethylene_s0_hessian`, below).
 
 - **The gradient against a central difference** of the same state's energy,
   h = 1e-3 bohr, at 3 seeded displacements of ethylene (up to 0.05 bohr per
@@ -83,7 +154,19 @@ most, the cold RHF at 1e-12, one thread. Why each is tighter than PySCF's:
   at seed 5181's coordinate 2 that put the warm difference 2.0e-5 off where
   the cold one was 3.2e-7 off (and agrees with h = 5e-4 to 2e-3 as `h²`).
   The averaged energy agrees either way; a later issue that differences
-  warm state energies should know this.
+  warm state energies should know this. (Measured before the polish; with it,
+  warm and cold state energies at the 36 displaced points of the S0
+  Hessian agreed within 2.4e-12 hartree.)
+- **The coupling against the overlap's difference**: `d_01·v` against
+  `[O_01(R−hv, R+hv) − O_10(R−hv, R+hv)]/(4h)`, signs aligned by the
+  overlap's diagonal, h = 1e-3 bohr, at 3 seeded geometries of ethylene
+  twisted 30° off planarity and displaced up to 0.05 bohr (seeds 5182 to
+  5184), each with a seeded direction: errors 6.5e-7, 2.1e-6 and 4.2e-6
+  (1.6e-5 to 2.3e-5 relative) against bars of 4.9e-6, 1.2e-5 and 2.0e-5
+  (`1e-4 |d_01·v| + 1e-6`), worst 0.21 of its bar; `d_10 = −d_01` within
+  1e-8.
+- **The overlap of a point with itself** is the identity within 1e-8 once
+  aligned (off-diagonal 5e-14).
 - **A warm call at the converged geometry** returns both energies within
   1e-9 hartree of the cold call's, in 2 macro iterations against 4.
 
@@ -93,12 +176,39 @@ most, the cold RHF at 1e-12, one thread. Why each is tighter than PySCF's:
 
 ## Telling a skipped run
 
-Both tests need PySCF. Without it (no venv found, or the venv lacks it) each
+Every test needs PySCF. Without it (no venv found, or the venv lacks it) each
 **fails**, naming the import error and this switch: with
 `FB_AIMS_PYSCF_SKIP=1` each instead prints `SKIP <test>: PySCF is not
 importable: …` to stderr and passes. A run under that variable has checked
 nothing: run it with `-- --nocapture` and look for `SKIP` lines, or leave the
 variable unset, where a missing PySCF cannot pass.
+
+## Decisions
+
+- **The convention is `experimental/aims`'**: `d_IJ = ⟨φ_I|∇φ_J⟩`, the
+  pair asked for is the pair returned, and the reverse is the negative of
+  one kernel, not a second kernel (they agree to 4e-8).
+- **The full coupling**, as #5182 asks: the ETF one omits the CSF term,
+  65% of `d_01·v` at seed 5182.
+- **The core enters exactly**, by the Schur complement, rather than as a
+  separate factor with the core–active block dropped: the dropped block's
+  effect is measured above (up to 1.4e-6 relative), and keeping it is
+  cheap. #5182's agent had first blamed the dropped block for #5261's
+  disagreement; it was not the cause.
+- **#5261 was fixed on the states, not on either formula**: the CSF term
+  and the overlap's formula were each checked by their own difference, and
+  PySCF's NAC code was left alone. The fix is a Newton polish in
+  `sa_casscf.py`, its numbers from `Settings`.
+- **The polish takes its CI vectors from the Newton step, not a
+  Davidson.** Lowering the Davidson's `lindep` to 1e-18 fixed the CI
+  residual but stopped PySCF's own CASSCF converging (100 macro
+  iterations) at 11 of the 36 displaced points of the ethylene S0 Hessian.
+- **The polish runs on every call**, energies-only included, so a point's
+  energies, gradient, couplings and overlap all come from the same
+  converged state; it costs 0.1 to 0.2 s.
+- `.temp/spawn/` is not in this clone; the method is from PySCF's own
+  documentation and the literature on SA-CASSCF couplings (Lengsfield and
+  Yarkony; Fatehi and Subotnik, for the ETF term left out).
 
 ## The probe (`cargo run --release --locked --bin probe`)
 
@@ -120,6 +230,7 @@ about 0.5 s). `x1` is `x0` moved by a uniform draw per coordinate, seed 5181.
 | x1 ±0.02: warm from x0, `Overlap` | 2.08 | 6 |
 | x1 ±0.02: warm from x0, `Follow`, no gradient | 0.32 | 5 |
 
+The table predates the polish (Settings), which adds 0.1 to 0.2 s a call.
 What it says for sizing: a call is about 2 s, and the gradient is about
 1.8 s of it (PySCF's SA-CASSCF Lagrangian solve); the CASSCF is 0.2 to
 0.3 s. The warm start saves iterations only at the converged geometry: at a
@@ -175,6 +286,10 @@ There is no optimiser here; the caller supplies the geometry.
   term at h = 5e-3, as water's 8.8e-6 was); six `ω²` are at most 6e-10 in
   magnitude (bar 1e-5) and the other twelve are 1.63e-5 to 2.43e-4, all
   positive; the file reads back exactly and gives 12 normal modes.
+
+After the polish (#5261, "Settings"), the ignored test again: asymmetry
+7.28e-6, six `ω²` at most 7.1e-10 in magnitude, the other twelve 1.63e-5
+to 2.44e-4, in 97.7 s (release, 2 threads, a sibling's build beside it).
 
 **Wall time** of the ethylene Hessian, 37 calls at 2 PySCF threads on the
 4-core container while a sibling agent's build and PySCF ran beside it: the

@@ -1,5 +1,12 @@
-//! State-averaged CASSCF energies and one state's gradient from PySCF, run
-//! in-process through PyO3.
+//! State-averaged CASSCF energies, one state's gradient, derivative couplings
+//! and the state overlap with a carried point from PySCF, run in-process
+//! through PyO3.
+//!
+//! The conventions are `experimental/aims`': states are numbered from 0 in
+//! ascending energy, the derivative coupling is `d_IJ = ⟨φ_I|∇φ_J⟩` (so
+//! `d_JI = −d_IJ`), and the state overlap is
+//! `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`. No state's sign is fixed: the caller
+//! aligns.
 //!
 //! The PySCF call sequence is one small Python module (`sa_casscf.py`),
 //! compiled in and called by [`Pyscf::evaluate`]; every setting is passed
@@ -78,6 +85,12 @@ pub struct Settings {
     pub ah_max_cycle: usize,
     /// The CASSCF's macro-iteration cap.
     pub max_cycle_macro: usize,
+    /// The SA orbital+CI gradient norm the Newton polish after PySCF's
+    /// CASSCF reaches (README, "Settings").
+    pub polish_tol: f64,
+    /// The polish's step cap; a point that does not reach `polish_tol` in
+    /// it is not converged.
+    pub polish_max_cycle: usize,
 }
 
 impl Default for Settings {
@@ -93,6 +106,8 @@ impl Default for Settings {
             ah_start_tol: 1e-4,
             ah_max_cycle: 60,
             max_cycle_macro: 100,
+            polish_tol: 1e-10,
+            polish_max_cycle: 4,
         }
     }
 }
@@ -105,7 +120,31 @@ pub struct Matrix {
     pub data: Vec<f64>,
 }
 
-/// A converged point's orbitals and CI vectors, the next call's start.
+/// What a call computes beyond the state energies. `Default` asks for the
+/// energies alone.
+#[derive(Clone, Debug, Default)]
+pub struct Want<'a> {
+    /// The state whose gradient is wanted.
+    pub gradient: Option<usize>,
+    /// The ordered pairs `(I, J)` whose couplings `d_IJ` are wanted.
+    pub couplings: Vec<(usize, usize)>,
+    /// The carried point the state overlap is taken against.
+    pub overlap: Option<&'a Converged>,
+}
+
+/// The state overlap with a carried point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overlap {
+    /// `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, carried states by current ones.
+    pub states: Matrix,
+    /// The largest element of the MO overlap's core–active blocks: how far
+    /// the core and the active space have mixed between the two points,
+    /// folded in exactly (README, "The state overlap").
+    pub core_active: f64,
+}
+
+/// A converged point's orbitals and CI vectors, the next call's start and a
+/// later call's carried point.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Converged {
     /// The geometry they belong to, bohr, `3 · natom`.
@@ -123,6 +162,11 @@ pub struct Point {
     pub energies: Vec<f64>,
     /// The asked state's gradient, hartree/bohr, `3 · natom`, if one was asked.
     pub gradient: Option<Vec<f64>>,
+    /// `(I, J, d_IJ)` for each wanted pair, in [`Want::couplings`]' order,
+    /// 1/bohr, `3 · natom`.
+    pub couplings: Vec<(usize, usize, Vec<f64>)>,
+    /// The state overlap with [`Want::overlap`], if one was asked.
+    pub overlap: Option<Overlap>,
     /// The converged orbitals and CI vectors.
     pub converged: Converged,
     /// CASSCF macro iterations.
@@ -210,8 +254,8 @@ impl Pyscf {
     }
 
     /// One SA-CASSCF point at `geometry` (bohr, `3 · natom`): the state
-    /// energies, the gradient of `state` if asked, and the converged
-    /// orbitals and CI vectors.
+    /// energies, what `want` asks for, and the converged orbitals and CI
+    /// vectors.
     ///
     /// With `start` the CASSCF starts from its orbitals, carried onto this
     /// geometry's basis by `settings.carry` and orthonormalised, and its CI
@@ -219,15 +263,15 @@ impl Pyscf {
     ///
     /// # Errors
     ///
-    /// [`Error::Input`] for a geometry, state or start that does not fit the
-    /// problem, [`Error::NotConverged`] at the iteration cap, and
+    /// [`Error::Input`] for a geometry, state, pair, start or carried point
+    /// that does not fit the problem, or a coupling of a state with itself; [`Error::NotConverged`] at the iteration cap, and
     /// [`Error::Python`] for anything PySCF raises.
     pub fn evaluate(
         &self,
         problem: &Problem,
         settings: &Settings,
         geometry: &[f64],
-        state: Option<usize>,
+        want: &Want<'_>,
         start: Option<&Converged>,
     ) -> Result<Point, Error> {
         let natom = problem.symbols.len();
@@ -237,50 +281,60 @@ impl Pyscf {
                 geometry.len()
             )));
         }
-        if let Some(state) = state.filter(|&s| s >= problem.nstates) {
+        let pairs = want.couplings.iter().flat_map(|&(i, j)| [i, j]);
+        if let Some(state) = want
+            .gradient
+            .into_iter()
+            .chain(pairs)
+            .find(|&s| s >= problem.nstates)
+        {
             return Err(Error::Input(format!(
                 "state {state} of {} states",
                 problem.nstates
             )));
         }
-        if let Some(start) = start
-            && (start.geometry.len() != geometry.len() || start.ci.len() != problem.nstates)
-        {
-            return Err(Error::Input(
-                "a start of another molecule or state count".to_owned(),
-            ));
+        if let Some(&(i, _)) = want.couplings.iter().find(|(i, j)| i == j) {
+            return Err(Error::Input(format!("a coupling of state {i} with itself")));
+        }
+        for point in [start, want.overlap].into_iter().flatten() {
+            if point.geometry.len() != geometry.len() || point.ci.len() != problem.nstates {
+                return Err(Error::Input(
+                    "a start or carried point of another molecule or state count".to_owned(),
+                ));
+            }
         }
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let began = Instant::now();
-        let (energies, gradient, converged, iterations, ok) = Python::attach(|py| {
-            self.call(py, problem, settings, geometry, state, start)
+        let (point, ok) = Python::attach(|py| {
+            self.call(py, problem, settings, geometry, want, start)
                 .map_err(|e| python(py, e))
         })?;
         if !ok {
-            return Err(Error::NotConverged { iterations });
+            return Err(Error::NotConverged {
+                iterations: point.iterations,
+            });
         }
         Ok(Point {
-            energies,
-            gradient,
             converged: Converged {
                 geometry: geometry.to_vec(),
-                ..converged
+                ..point.converged
             },
-            iterations,
             wall: began.elapsed(),
+            ..point
         })
     }
 
-    #[allow(clippy::type_complexity)]
+    /// The PySCF call: the point (its geometry and wall time left to the
+    /// caller) and whether the CASSCF converged.
     fn call(
         &self,
         py: Python<'_>,
         problem: &Problem,
         settings: &Settings,
         geometry: &[f64],
-        state: Option<usize>,
+        want: &Want<'_>,
         start: Option<&Converged>,
-    ) -> PyResult<(Vec<f64>, Option<Vec<f64>>, Converged, usize, bool)> {
+    ) -> PyResult<(Point, bool)> {
         let natom = problem.symbols.len();
         let xyz = PyArray1::from_slice(py, geometry).reshape([natom, 3])?;
         let options = PyDict::new(py);
@@ -298,22 +352,24 @@ impl Pyscf {
         options.set_item("ah_start_tol", settings.ah_start_tol)?;
         options.set_item("ah_max_cycle", settings.ah_max_cycle)?;
         options.set_item("max_cycle_macro", settings.max_cycle_macro)?;
-        let start = match start {
-            None => py.None().into_bound(py),
-            Some(start) => {
-                let dict = PyDict::new(py);
-                dict.set_item(
-                    "geometry",
-                    PyArray1::from_slice(py, &start.geometry).reshape([natom, 3])?,
-                )?;
-                dict.set_item("mo", to_numpy(py, &start.mo)?)?;
-                let ci = PyList::empty(py);
-                for c in &start.ci {
-                    ci.append(to_numpy(py, c)?)?;
-                }
-                dict.set_item("ci", ci)?;
-                dict.into_any()
+        options.set_item("polish_tol", settings.polish_tol)?;
+        options.set_item("polish_max_cycle", settings.polish_max_cycle)?;
+        let point = |point: Option<&Converged>| -> PyResult<Bound<'_, PyAny>> {
+            let Some(point) = point else {
+                return Ok(py.None().into_bound(py));
+            };
+            let dict = PyDict::new(py);
+            dict.set_item(
+                "geometry",
+                PyArray1::from_slice(py, &point.geometry).reshape([natom, 3])?,
+            )?;
+            dict.set_item("mo", to_numpy(py, &point.mo)?)?;
+            let ci = PyList::empty(py);
+            for c in &point.ci {
+                ci.append(to_numpy(py, c)?)?;
             }
+            dict.set_item("ci", ci)?;
+            Ok(dict.into_any())
         };
         let args = (
             problem.symbols.clone(),
@@ -322,10 +378,12 @@ impl Pyscf {
             problem.nelecas,
             problem.nstates,
             problem.two_s,
-            state,
+            want.gradient,
+            want.couplings.clone(),
             xyz,
             options,
-            start,
+            point(start)?,
+            point(want.overlap)?,
         );
         let out = self.module.bind(py).getattr("evaluate")?.call1(args)?;
         let item = |key: &str| out.get_item(key);
@@ -335,16 +393,31 @@ impl Pyscf {
             .extract::<PyReadonlyArray1<'_, f64>>()?
             .as_slice()?
             .to_vec();
+        let flat = |array: &Bound<'_, PyAny>| -> PyResult<Vec<f64>> {
+            Ok(array
+                .extract::<PyReadonlyArray2<'_, f64>>()?
+                .as_slice()?
+                .to_vec())
+        };
         let gradient = item("gradient")?;
         let gradient = if gradient.is_none() {
             None
         } else {
-            Some(
-                gradient
-                    .extract::<PyReadonlyArray2<'_, f64>>()?
-                    .as_slice()?
-                    .to_vec(),
-            )
+            Some(flat(&gradient)?)
+        };
+        let couplings = item("couplings")?
+            .try_iter()?
+            .zip(&want.couplings)
+            .map(|(d, &(i, j))| Ok((i, j, flat(&d?)?)))
+            .collect::<PyResult<Vec<_>>>()?;
+        let overlap = item("overlap")?;
+        let overlap = if overlap.is_none() {
+            None
+        } else {
+            Some(Overlap {
+                states: from_numpy(&overlap)?,
+                core_active: item("core_active")?.extract()?,
+            })
         };
         let mo = from_numpy(&item("mo")?)?;
         let ci = item("ci")?
@@ -352,14 +425,19 @@ impl Pyscf {
             .map(|c| from_numpy(&c?))
             .collect::<PyResult<Vec<_>>>()?;
         Ok((
-            energies,
-            gradient,
-            Converged {
-                geometry: Vec::new(),
-                mo,
-                ci,
+            Point {
+                energies,
+                gradient,
+                couplings,
+                overlap,
+                converged: Converged {
+                    geometry: Vec::new(),
+                    mo,
+                    ci,
+                },
+                iterations,
+                wall: Duration::ZERO,
             },
-            iterations,
             converged,
         ))
     }

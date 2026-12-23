@@ -1,4 +1,5 @@
-"""One state-averaged CASSCF point: the N state energies and one state's gradient.
+"""One state-averaged CASSCF point: the N state energies, one state's gradient,
+derivative couplings and the state overlap with a carried point.
 
 Compiled into fb-aims-pyscf with include_str! and called through PyO3. It is
 stateless and makes no decision: the Rust caller passes every setting, and
@@ -7,6 +8,9 @@ the start (projected here, or none) as arrays it owns. Atomic units.
 
 import numpy as np
 from pyscf import gto, lib, mcscf, scf
+from pyscf.fci import addons, direct_spin1
+from pyscf.mcscf import newton_casscf
+from scipy.sparse.linalg import LinearOperator, gmres
 
 
 def _molecule(symbols, geometry, basis):
@@ -34,8 +38,140 @@ def _start(mol, symbols, basis, start, carry):
     return c0 @ (v * w**-0.5) @ v.T
 
 
+def _ritz(mc, mo, ci, shape):
+    """The CI vectors rotated among themselves to diagonalise H, and their energies.
+
+    The equal-weight average is invariant under that rotation, so the
+    Newton step leaves it undetermined; this fixes it. A spin-pure state
+    has no spin penalty, so the bare H is the one fix_spin_ shifts.
+    """
+    ncas, nelec = mc.ncas, mc.nelecas
+    h1, ecore = mc.get_h1eff(mo)
+    h2 = direct_spin1.absorb_h1e(h1, mc.get_h2eff(mo), ncas, nelec, 0.5)
+    c = np.array([np.asarray(v).ravel() for v in ci])
+    hc = np.array(
+        [direct_spin1.contract_2e(h2, v.reshape(shape), ncas, nelec).ravel() for v in c]
+    )
+    w, u = np.linalg.eigh(c @ hc.T)
+    rotated = [r.reshape(shape) for r in u.T @ c]
+    return rotated, w + ecore
+
+
+def _polish(mc, tol, max_cycle):
+    """Newton steps on the SA orbitals and CI vectors until |g| <= tol.
+
+    PySCF's own solvers stop short of the residual the coupling's check
+    needs (#5261). Its Davidson drops a correction whose squared norm is
+    under lindep (1e-12), so the CI vectors kept residuals up to 8.2e-7 at
+    #5182's seed 5182; its augmented Hessian does the same at ah_lindep
+    (1e-14), so the orbital gradient stalls near 1e-7 whatever
+    conv_tol_grad says. The overlap's difference divides the error either
+    leaves at a displaced point by 4h, and it put that check 1.7e-5 off
+    the coupling (4.2e-4 relative). Lowering the CI solver's lindep instead
+    stopped PySCF's own CASSCF converging at ethylene's planar minimum.
+
+    Each step solves the joint orbital+CI Newton equation H x = -g of
+    newton_casscf.gen_g_hop by GMRES, preconditioned by its diagonal, and
+    takes the CI vectors from the step itself (then _ritz), not from a
+    Davidson. Two steps took the residual from 8.2e-7 through 2e-10 to
+    4e-13. Returns
+    whether tol was reached.
+    """
+    mo, ci = mc.mo_coeff, list(mc.ci)
+    shape = np.asarray(ci[0]).shape
+    for _ in range(max_cycle + 1):
+        g, _, hop, hdiag = newton_casscf.gen_g_hop(mc, mo, ci, mc.ao2mo(mo))
+        if np.linalg.norm(g) <= tol:
+            ci, e = _ritz(mc, mo, ci, shape)
+            mc.mo_coeff, mc.ci = mo, ci
+            mc.fcisolver.e_states = list(e)
+            mc.e_tot = float(np.mean(e))
+            return True
+        d = np.where(np.abs(hdiag) < 1e-8, 1e-8, hdiag)
+        n = g.size
+        x, _ = gmres(
+            LinearOperator((n, n), matvec=hop),
+            -g,
+            rtol=1e-6,
+            atol=0.01 * tol,
+            restart=min(n, 100),
+            maxiter=2,
+            M=LinearOperator((n, n), matvec=lambda v, d=d: v / d),
+        )
+        u, ci = newton_casscf.extract_rotation(mc, x, 1, ci)
+        mo = mc.rotate_mo(mo, u)
+        ci, _ = _ritz(mc, mo, ci, shape)
+    return False
+
+
+def _couplings(mc, pairs):
+    """d_IJ = <φ_I|∇φ_J> for each asked (I, J), the full coupling (CSF term in).
+
+    PySCF's kernel(state=(I, J)) returns <φ_I|∇φ_J>, the opposite of its
+    docstring (#667); the order was fixed against a central difference of
+    the state overlap (README, "Couplings"). One kernel is run per unordered
+    pair, for (min, max), and the reverse order is its negative.
+    """
+    nac = mc.nac_method()
+    found = {}
+    out = []
+    for i, j in pairs:
+        lo, hi = min(i, j), max(i, j)
+        if (lo, hi) not in found:
+            d = nac.kernel(state=(lo, hi), use_etfs=False, mult_ediff=False)
+            if not nac.converged:
+                raise RuntimeError(
+                    "the coupling's Lagrange multipliers did not converge"
+                )
+            found[(lo, hi)] = np.ascontiguousarray(d)
+        d = found[(lo, hi)]
+        out.append(d if (i, j) == (lo, hi) else -d)
+    return out
+
+
+def _overlap(mol, mc, symbols, basis, nelec, carried):
+    """O_IJ = <φ_I(carried)|φ_J(here)> and the core–active block's largest element.
+
+    The MO overlap between the two points is S = C_carriedᵀ S(carried, here) C.
+    Every determinant of either point holds the same doubly occupied core, so
+    each determinant overlap is det(S_cc) det(T[P, Q]) per spin, P and Q the
+    occupied active orbitals, with T = S_aa − S_ac S_cc⁻¹ S_ca the Schur
+    complement of the core block: exact, with no core–active block
+    neglected. T goes into fci.addons.overlap, and the core enters as the
+    factor det(S_cc)², one determinant per spin.
+    """
+    old = _molecule(symbols, carried["geometry"], basis)
+    s_mo = carried["mo"].T @ gto.intor_cross("int1e_ovlp", old, mol) @ mc.mo_coeff
+    nc, na = mc.ncore, mc.ncas
+    core, act = slice(0, nc), slice(nc, nc + na)
+    s_cc = s_mo[core, core]
+    t = s_mo[act, act] - s_mo[act, core] @ np.linalg.solve(s_cc, s_mo[core, act])
+    core_active = max(
+        np.abs(s_mo[core, act]).max(initial=0.0),
+        np.abs(s_mo[act, core]).max(initial=0.0),
+    )
+    o = np.array(
+        [
+            [addons.overlap(bra, ket, na, nelec, s=t) for ket in mc.ci]
+            for bra in carried["ci"]
+        ]
+    )
+    return np.ascontiguousarray(np.linalg.det(s_cc) ** 2 * o), float(core_active)
+
+
 def evaluate(
-    symbols, basis, ncas, nelecas, nstates, two_s, state, geometry, settings, start
+    symbols,
+    basis,
+    ncas,
+    nelecas,
+    nstates,
+    two_s,
+    state,
+    couplings,
+    geometry,
+    settings,
+    start,
+    carried,
 ):
     lib.num_threads(settings["threads"])
     mol = _molecule(symbols, geometry, basis)
@@ -50,7 +186,8 @@ def evaluate(
         mo0 = _start(mol, symbols, basis, start, settings["carry"])
         ci0 = list(start["ci"])
     na = (nelecas + two_s) // 2
-    mc = mcscf.CASSCF(mf, ncas, (na, nelecas - na))
+    nelec = (na, nelecas - na)
+    mc = mcscf.CASSCF(mf, ncas, nelec)
     mc = mc.state_average_([1.0 / nstates] * nstates)
     mc.fix_spin_(ss=0.25 * two_s * (two_s + 2))
     mc.conv_tol = settings["conv_tol"]
@@ -67,17 +204,28 @@ def evaluate(
 
     mc.callback = count
     mc.kernel(mo0, ci0)
+    converged = bool(mc.converged) and _polish(
+        mc, settings["polish_tol"], settings["polish_max_cycle"]
+    )
     gradient = None
-    if mc.converged and state is not None:
+    if converged and state is not None:
         grad = mc.nuc_grad_method()
         gradient = grad.kernel(state=state)
         if not grad.converged:
             raise RuntimeError("the gradient's Lagrange multipliers did not converge")
+    nacs, overlap, core_active = [], None, 0.0
+    if converged:
+        nacs = _couplings(mc, couplings)
+        if carried is not None:
+            overlap, core_active = _overlap(mol, mc, symbols, basis, nelec, carried)
     return {
-        "converged": bool(mc.converged),
+        "converged": converged,
         "iterations": iterations[0],
         "energies": np.ascontiguousarray(mc.e_states, dtype=float),
         "gradient": None if gradient is None else np.ascontiguousarray(gradient),
+        "couplings": nacs,
+        "overlap": overlap,
+        "core_active": core_active,
         "mo": np.ascontiguousarray(mc.mo_coeff),
         "ci": [np.ascontiguousarray(c) for c in mc.ci],
     }
