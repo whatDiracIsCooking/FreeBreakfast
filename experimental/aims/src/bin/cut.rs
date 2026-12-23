@@ -285,7 +285,7 @@ fn main() {
 fn nodes(elements: Elements) -> usize {
     match elements {
         Elements::Quadrature(n) => n,
-        Elements::Centroid => 1,
+        Elements::Centroid | Elements::Centres => 1,
     }
 }
 
