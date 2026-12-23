@@ -1658,6 +1658,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_responses_device.rs`: `the_operator_is_the_hessian_and_the_solve_holds`; representatives `the_committed_responses_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_skeleton_device.rs`: `the_functionals_at_the_point_hold_the_guard`; representatives `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_skeleton_second_device.rs`: `k2_over_every_coordinate_is_the_single_builds_and_the_rotations_difference`; representatives `k2_over_two_coordinates_is_the_single_builds_and_the_rotations_difference`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_solve_device.rs`: `the_solve_is_the_harnesss_dense_solve_sc_and_pc`; representatives `the_committed_responses_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_source_device.rs`: `source_is_the_harnesss_b_sc_and_pc`; representatives `n_share_packs_the_products_rows`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_straight_device.rs`: `straight_thirds_are_the_difference_of_the_hessian_product`; representatives `the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_third_device.rs`: `the_terms_at_the_points_hold_the_guard`; representatives `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
