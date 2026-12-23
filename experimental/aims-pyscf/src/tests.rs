@@ -1447,7 +1447,7 @@ mod refinement {
             .settings();
         assert_eq!(s.refine, Some(Refine::default()));
         let s = Config::parse(
-            &with("[dynamics.refine]\nlevels = 4\nenergy = inf\nleast = 1"),
+            &with("[dynamics.refine]\nlevels = 4\nenergy = inf\nleast = 1\ncoupling = 2"),
             &examples(),
         )
         .unwrap()
@@ -1458,6 +1458,7 @@ mod refinement {
                 levels: 4,
                 energy: f64::INFINITY,
                 least: 1,
+                coupling: 2,
             })
         );
         let m = refusal(&with("[dynamics.refine]\nhalvings = 2"));
@@ -1467,6 +1468,11 @@ mod refinement {
         let m = refusal(&with("[dynamics.refine]\nleast = 4"));
         assert!(
             m.contains("dynamics.refine.least = 4: past levels = 3"),
+            "{m}"
+        );
+        let m = refusal(&with("[dynamics.refine]\ncoupling = 4"));
+        assert!(
+            m.contains("dynamics.refine.coupling = 4: past levels = 3"),
             "{m}"
         );
         let m = refusal(&with("[dynamics.refine]\nenergy = 0.0"));

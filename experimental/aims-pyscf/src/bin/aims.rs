@@ -145,7 +145,7 @@ fn single(args: &[String]) -> Result<(), String> {
     let text = format!(
         "populations {:?}\nnorm {:e}\nnorm_drift {:e}\nnorm_bound {:e}\ntbfs {}\nspawns {}\n\
          refusals {}\nevaluations {}\ncoupling_evaluations {}\ncold_retries {}\n\
-         rejected_not_converged {}\nrejected_overlap {}\nrejected_energy {}\nwall {wall:.1}\n",
+         rejected_not_converged {}\nrejected_overlap {}\nrejected_energy {}\nrejected_coupling {}\nwall {wall:.1}\n",
         outcome.populations(states),
         outcome.basis.norm(),
         outcome.norm_drift,
@@ -159,6 +159,7 @@ fn single(args: &[String]) -> Result<(), String> {
         outcome.rejections.not_converged,
         outcome.rejections.overlap,
         outcome.rejections.energy,
+        outcome.rejections.coupling,
     );
     fs::write(dir.join(OUTCOME), &text).map_err(|e| format!("{}: {e}", dir.display()))?;
     print!("{text}");

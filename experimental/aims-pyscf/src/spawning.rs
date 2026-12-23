@@ -175,8 +175,8 @@ pub fn beside_seam(masses: &[f64]) -> (Vec<f64>, Vec<f64>) {
     (x, p)
 }
 
-/// `refine`, checked: `levels` at least 1, `least` at most `levels`, and
-/// `energy` positive (`inf` turns the energy trigger off).
+/// `refine`, checked: `levels` at least 1, `least` and `coupling` at most
+/// `levels`, and `energy` positive (`inf` turns the energy trigger off).
 ///
 /// # Errors
 ///
@@ -186,12 +186,16 @@ pub fn refine(refine: Refine) -> Result<Refine, String> {
         levels,
         energy,
         least,
+        coupling,
     } = refine;
     if levels == 0 {
         return Err("levels = 0: no halving allowed, at least 1".into());
     }
     if least > levels {
         return Err(format!("least = {least}: past levels = {levels}"));
+    }
+    if coupling > levels {
+        return Err(format!("coupling = {coupling}: past levels = {levels}"));
     }
     if energy.is_nan() || energy <= 0.0 {
         return Err(format!("energy = {energy}: not a positive number"));

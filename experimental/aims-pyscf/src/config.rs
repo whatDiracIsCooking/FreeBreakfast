@@ -110,6 +110,10 @@ pub struct Refinement {
     /// The level every interval starts at, at most `levels` (0).
     #[serde(default = "least")]
     pub least: usize,
+    /// The level an interval in a coupling region is taken at, at most
+    /// `levels` (0, none: every point on the grid; #5429).
+    #[serde(default = "coupling_level")]
+    pub coupling: usize,
 }
 
 impl From<Refinement> for Refine {
@@ -118,6 +122,7 @@ impl From<Refinement> for Refine {
             levels: r.levels,
             energy: r.energy,
             least: r.least,
+            coupling: r.coupling,
         }
     }
 }
@@ -184,6 +189,9 @@ fn energy() -> f64 {
 }
 fn least() -> usize {
     Refine::default().least
+}
+fn coupling_level() -> usize {
+    Refine::default().coupling
 }
 
 /// Why a configuration was refused or its run stopped.
