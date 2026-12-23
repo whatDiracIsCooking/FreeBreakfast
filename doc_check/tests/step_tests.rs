@@ -204,8 +204,8 @@ const STAYS: &[(&str, &str)] = &[
     (
         "qd_nevpt2_carried_start_device",
         "its subject is `nevpt2_response`'s own start = \"input\", the last step's columns \
-         carried (`fb_steps`' response start), no method crate's; decapentaene a slow case \
-         beside the water",
+         carried (`fb_steps`' response start), no method crate's; decapentaene in SC and \
+         in PC slow cases beside the water",
     ),
     (
         "qd_nevpt2_nac_device",
