@@ -105,8 +105,12 @@ impl Step<MainBus> for Cubic<Casscf> {
         let hessian = view.read(Hessian::<Casscf>(PhantomData));
         out.residuals = Some(residuals(view, hessian.total()));
         let response = view.read(CasscfCubicResponseStep);
-        out.averaged = (!response.zx_products().is_empty())
-            .then(|| (response.zx_products().iter().sum(), response.phi()));
+        out.averaged = (!response.zx_products().is_empty()).then(|| {
+            (
+                response.zx_products().iter().sum(),
+                response.phi().zip(response.chi()),
+            )
+        });
         modes(out, view.shared(), hessian.total(), held, scratch)
     }
 

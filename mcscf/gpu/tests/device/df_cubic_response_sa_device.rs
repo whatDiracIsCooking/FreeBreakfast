@@ -530,7 +530,10 @@ impl Step<Run> for ProbeS {
         let started = Instant::now();
         let body = (&mut tenants, &mut response, (&sets.0, &sets.1));
         if s.averaged {
-            let block = (v.block.as_ref()).map(|(coupling, phi)| (&coupling[..], &phi[..]));
+            // ℍ^xy_Is's rows, `cubic_rotation_device.rs`' to check.
+            let mut rows = vec![0.0; v.block.as_ref().map_or(0, |(c, _)| c.len() * n3)];
+            let block =
+                (v.block.as_ref()).map(|(coupling, phi)| (&coupling[..], &phi[..], &mut rows[..]));
             let terms = (&input, &average, block);
             df_cubic::response_averaged(manager, &s.dims, held, body, terms, groups)?;
         } else {

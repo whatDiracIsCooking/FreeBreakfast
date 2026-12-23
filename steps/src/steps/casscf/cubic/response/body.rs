@@ -3,7 +3,7 @@
 //! body's ([`spans`](spans::spans)), then [`response`]; at a state average's root z^x
 //! first ([`zx`]), the average's point beside the root's, then
 //! [`response_averaged`], with the solve's ℍ^x and φ^x at an equal-weight
-//! block holding the root. The point and the groups past the host
+//! block holding the root, whose ℍ^xy_Is gives the block's χ. The point and the groups past the host
 //! inputs are [`groups`], which `casscf_cubic_roots` calls at each root.
 
 use std::marker::PhantomData;
@@ -128,12 +128,13 @@ pub(super) fn compute(
         pack(&mut zx, (o, c, t), n3);
     }
     let stacks = view.read(DfHessian::<Casscf>(PhantomData));
-    let [coupling, phi] = &ends.block;
+    let holds_block = body.holds_block();
+    let [coupling, phi, hxy] = &mut ends.block;
     let averaged = average.as_ref().map(|s| Averaged {
         weights: &s.weights,
         z: &z,
         zx: &zx,
-        block: body.holds_block().then_some((&coupling[..], &phi[..])),
+        block: holds_block.then_some((&coupling[..], &phi[..], &mut hxy[..])),
     });
     let (core, metric, eri) = (
         view.read(CoreHamiltonianStep),
@@ -149,18 +150,33 @@ pub(super) fn compute(
         lambda: &lambda,
         averaged,
     };
-    let CasscfCubicResponseOutput { e2, e1, e0, .. } = out;
-    groups(shared, held, (body, point, scratch), at, [e2, e1, e0])
+    let CasscfCubicResponseOutput { e2, e1, e0, .. } = &mut *out;
+    groups(shared, held, (body, point, scratch), at, [e2, e1, e0])?;
+    // χ, the largest |ℍ^xy_Is| / |E_I − E_s| (`docs/casscf_cubic.md`,
+    // "The pair bound"), 0 with no pair holding I.
+    if let (Some(s), Some(_)) = (&average, out.phi) {
+        let energies = casscf.energies();
+        let chi = (hxy.chunks_exact(n3 * n3).enumerate())
+            .filter(|&(k, _)| k != s.root)
+            .map(|(k, row)| {
+                let gap = (energies[s.root] - energies[k]).abs();
+                row.iter().fold(0.0_f64, |l, v| l.max(v.abs())) / gap
+            })
+            .fold(0.0_f64, f64::max);
+        out.chi = Some(chi);
+    }
+    Ok(())
 }
 
 /// A state average's share of [`At`]: the weights, z and z^x a column a
 /// coordinate in the operator's layout, and at an equal-weight block
-/// holding the root the solve's ℍ^x and φ^x.
+/// holding the root the solve's ℍ^x and φ^x and the rows ℍ^xy_Is is
+/// written into.
 pub(crate) struct Averaged<'a> {
     pub(crate) weights: &'a [f64],
     pub(crate) z: &'a [f64],
     pub(crate) zx: &'a [f64],
-    pub(crate) block: Option<(&'a [f64], &'a [f64])>,
+    pub(crate) block: Option<(&'a [f64], &'a [f64], &'a mut [f64])>,
 }
 
 /// What [`groups`] reads past its spans: the aux basis; the CASSCF's,
@@ -349,7 +365,7 @@ pub(crate) fn groups(
     };
     let mut sigma = point.sigma.carve(scratch, GPU0);
     let ci = (&mut tenants, &mut sigma, (&device_sets.0, &device_sets.1));
-    let Some(s) = &at.averaged else {
+    let Some(s) = at.averaged else {
         return response(manager, &dims.eri, held, ci, &input, [e2, e1, e0]);
     };
     let mean = point_at(1, s.weights);

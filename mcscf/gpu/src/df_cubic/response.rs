@@ -20,7 +20,8 @@
 //! φ^x: [`rotation::second`], `2 Σ_s φ^z_Is ℍ^xy_Is` as E_xy and its
 //! response terms at `2 Σ_s φ^z_Is d_Is` (the page's "Equal-weight pairs"
 //! decision), into e2; the two sums of products of ℍ^x
-//! ([`rotation::sums`]) into e1.
+//! ([`rotation::sums`]) into e1; and each pair's ℍ^xy_Is
+//! ([`rotation::coupling`]) for the pair bound's χ.
 //!
 //! [`k2`](k2()) holds one coordinate's first-order density on the device
 //! at a time, so its run is every coordinate; the walks' runs of atoms,
@@ -118,8 +119,8 @@ struct PadTenants<'a> {
 }
 
 /// An equal-weight block's ℍ^x and φ^x, as [`response_averaged`] takes
-/// them.
-type Block<'a> = Option<(&'a [f64], &'a [f64])>;
+/// them, and the rows it writes ℍ^xy_Is into.
+type Block<'a> = Option<(&'a [f64], &'a [f64], &'a mut [f64])>;
 
 /// Whether a pair holding root `root` of `weights` is eliminated (equal
 /// weights, [`rotating_pairs`]' rule).
@@ -369,7 +370,9 @@ pub fn response(
 /// CI tables and the spans [`ResponseSpans::averaged`]'s. `block` is the
 /// solve's ℍ^x and φ^x ([`crate::cubic::response::Response`]'s
 /// `coupling` and `phi`) when root I's pair is equal-weight
-/// ([`ResponseSpans::holds_block`]), for eq. elim.
+/// ([`ResponseSpans::holds_block`]), for eq. elim, with the rows its
+/// ℍ^xy_Is is written into ([`rotation::coupling`]'s, zero at the roots
+/// outside the block), for the pair bound's χ.
 ///
 /// # Errors
 /// As [`response`]'s and [`rotation::second`]'s.
@@ -379,11 +382,13 @@ pub fn response(
 /// [`rotation::second`]'s.
 #[debug_requires(
     eq!(block.is_some(), tenants.pad.as_ref().is_some_and(|p| p.elim.is_some()))
-        && block.is_none_or(|(coupling, phi)| {
-            let n = 3 * input.basis.0.natoms() as usize * input.point.weights.len().pow(2);
-            coupling.len() == n && phi.len() == n
+        && block.as_ref().is_none_or(|(coupling, phi, hxy)| {
+            let n3 = 3 * input.basis.0.natoms() as usize;
+            let n = n3 * input.point.weights.len().pow(2);
+            coupling.len() == n && phi.len() == n && hxy.len() == n3 * n
         }),
-    "ℍ^x and φ^x are given at an equal-weight block holding the root, R² a coordinate each"
+    "ℍ^x and φ^x are given at an equal-weight block holding the root, R² a coordinate each, \
+     and ℍ^xy's rows (3 n_atom)² a root"
 )]
 #[track_caller]
 pub fn response_averaged(
@@ -459,7 +464,7 @@ fn body(
     let Some(p) = pad.as_mut() else {
         return Ok(());
     };
-    let (Some((rotation_tenants, diagonal)), Some((coupling, phi))) = (p.elim.as_mut(), block)
+    let (Some((rotation_tenants, diagonal)), Some((coupling, phi, hxy))) = (p.elim.as_mut(), block)
     else {
         return Ok(());
     };
@@ -480,9 +485,18 @@ fn body(
         manager,
         dims,
         held,
-        (rotation_tenants, sigma, sets),
+        (&mut *rotation_tenants, &mut *sigma, sets),
         &elim,
         e2,
+    )?;
+    hxy.fill(0.0);
+    rotation::coupling(
+        manager,
+        dims,
+        held,
+        (rotation_tenants, sigma, sets),
+        (&elim, &p.weights),
+        hxy,
     )?;
     diagonal.fill(0.0);
     rotation::sums(&p.weights, p.root, (coupling, phi), (e1, diagonal));

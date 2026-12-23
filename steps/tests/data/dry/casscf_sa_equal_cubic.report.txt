@@ -6,4 +6,5 @@ df_hessian: the derivative in runs of 3 of the 3 atoms; max |E_xy device piece| 
 casscf_hessian_response: 0 CP columns in batches of 12, 0 products of H̃, the largest unreduced residual 0.0e0; the probe's ρ = NaN
 hessian: root 0: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0 at |g| = NaN; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest
 df_cubic: k = 3 at the root's density, max |E3| = 0.000000e0 hartree/bohr³
+casscf_cubic_response: the block's φ = NaN per bohr, χ = NaN per bohr²
 cubic: root 0: max |E| = 0.000000e0 hartree/bohr³, asymmetry 0.00e0, sum rule 0.00e0; 0 modes, max |Φ| = 0.000000e0 hartree/(bohr³ Da^(3/2))

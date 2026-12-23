@@ -97,7 +97,13 @@ pub(crate) fn spans(
             (body, solve.device, solve.pinned)
         }
     };
-    let (point, inputs) = point(shared, (space, sets), average, (&mut device, &mut pinned))?;
+    let block = body.holds_block();
+    let (point, inputs) = point(
+        shared,
+        (space, sets),
+        (average, block),
+        (&mut device, &mut pinned),
+    )?;
     Ok(Spans {
         body,
         point,
@@ -127,15 +133,23 @@ pub(crate) fn past(
     let weights = (&average.weights[..], average.root);
     let layouts = (&mut *device, &mut *pinned);
     let body = ResponseSpans::averaged(layouts, at, (m, nc, a), sets, weights, most)?;
-    let (point, inputs) = point(shared, (space, sets), Some(average), (device, pinned))?;
+    let block = body.holds_block();
+    let (point, inputs) = point(
+        shared,
+        (space, sets),
+        (Some(average), block),
+        (device, pinned),
+    )?;
     Ok((body, point, inputs))
 }
 
-/// The point's and the host inputs' spans past what `layouts` hold.
+/// The point's and the host inputs' spans past what `layouts` hold, ℍ^xy's
+/// rows among the latter at an equal-weight block holding the root
+/// (`block`).
 fn point(
     shared: &Shared,
     (space, sets): (&Space, &(StringSet, StringSet)),
-    average: Option<&Average>,
+    (average, block): (Option<&Average>, bool),
     (device, pinned): (&mut Layout, &mut Layout),
 ) -> Result<(PointSpans, InputSpans)> {
     let dims = &shared.dims;
@@ -174,7 +188,11 @@ fn point(
         lambda: pinned.span(n3 * size),
         z: [twice * size, twice * count, twice * dim * r].map(|l| pinned.span(l)),
         zx: pinned.span(twice * n3 * size),
-        ends: zx::Ends::new(pinned, (n3, (count, dim, theta), r), average.is_some()),
+        ends: zx::Ends::new(
+            pinned,
+            (n3, (count, dim, theta), r),
+            (average.is_some(), block),
+        ),
     };
     Ok((point, inputs))
 }

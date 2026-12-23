@@ -10,18 +10,26 @@
 //! `cubic_response_device::the_block_b_and_zx_match_the_harness_at_equal_weights`.
 //!
 //! One step builds the manager's B; a second forms root I's point at its
-//! one-hot weights over every root and runs `second` once.
+//! one-hot weights over every root and runs `second` once, then
+//! `coupling` once.
 //!
 //! - **Check (a)**: against the harness's `elim_second`, within twice its
 //!   committed `error_bar` plus the fit's rounding ε κ(M) max|term|,
 //!   κ(M) = 2e6 for the JKFIT metric (`docs/casscf_cubic.md`, "The
 //!   bars").
+//! - **Check (a) of ℍ^xy_Is**: `coupling`'s row at the pair against the
+//!   harness's `block_h_xy`, its Richardson-extrapolated central difference
+//!   of the block's ℍ along the λ path, that is of `root_rotation`'s ℍ^x
+//!   along y, within the same bar at its own error bar.
 //! - **Symmetry** in (x, y, z), printed, not gated: the term's largest
 //!   departure from its mean over the six orderings.
 //!
 //! Measured on the A100 (CUDA): (0.5, 0.5) within 8.3e-11 of 0.10 (bar
 //! 1.5e-8), (0.4, 0.4, 0.2) within 3.3e-10 of 0.11 (bar 2.5e-8), both
 //! symmetric to 2e-14; 1.6 s and 1.3 s a run of `second`, 3.3 s the case.
+//! ℍ^xy_Is on the GH200 (CUDA): (0.5, 0.5) within 4.6e-11 of 0.057 (bar
+//! 2.2e-9), (0.4, 0.4, 0.2) within 2.0e-10 of 0.054 (bar 7.3e-9), 0.2 s
+//! a run of `coupling`.
 
 #![allow(
     clippy::disallowed_macros,
@@ -96,9 +104,10 @@ struct Shared {
     c: Vec<f64>,
     /// Every root, side by side.
     ci: Vec<f64>,
-    /// Root I's one-hot weights, and I.
+    /// Root I's one-hot weights, and I; the average's weights.
     weights: Vec<f64>,
     root: usize,
+    average: Vec<f64>,
     /// λ^x in the operator's layout at the one-hot weights and every
     /// pair's Θ, a column a coordinate.
     lambda: Vec<f64>,
@@ -266,6 +275,8 @@ fn one_electron(s: &Shared) -> (Vec<f64>, Vec<f64>) {
 struct Probe {
     /// The term, `(3 n_atom)³`.
     term: Vec<f64>,
+    /// ℍ^xy_Is, `(3 n_atom)²` a root.
+    coupling: Vec<f64>,
     /// h_eff, the active ERIs, ppaa and papa at the point.
     integrals: [DeviceBuf<f64>; 4],
     /// F^I, F^A, F and the packed gradient at root I.
@@ -346,6 +357,7 @@ impl Step<Run> for ProbeS {
         let dev = |len: usize| budget.device(0, len);
         Ok(Probe {
             term: Vec::new(),
+            coupling: Vec::new(),
             integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
             matrices: [m * m, m * m, m * m, count].map(dev),
             gamma: dev(a * a),
@@ -503,6 +515,21 @@ impl Step<Run> for ProbeS {
             started.elapsed().as_secs_f64()
         );
         out.term = term;
+        let mut coupling = vec![0.0; r * n3 * n3];
+        let started = Instant::now();
+        rotation::coupling(
+            manager,
+            &s.dims,
+            held,
+            (&mut tenants, &mut response, (&sets.0, &sets.1)),
+            (&input, &s.average),
+            &mut coupling,
+        )?;
+        println!(
+            "coupling over {n3} coordinates: {:.1} s",
+            started.elapsed().as_secs_f64()
+        );
+        out.coupling = coupling;
         Ok(())
     }
 
@@ -664,6 +691,7 @@ fn run(case: &serde_json::Value, point: &serde_json::Value) -> Plan<Run> {
             ci: file("ci")[..dim * r].to_vec(),
             weights,
             root,
+            average: floats(&case["weights"]),
             lambda,
             phi,
         },
@@ -683,7 +711,8 @@ fn largest(x: &[f64]) -> f64 {
     x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
-/// Check (a) at both cases, and the symmetry, printed.
+/// Check (a) of the term and of ℍ^xy_Is at both cases, and the
+/// symmetry, printed.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_second_order_term_is_the_harnesss_elim_second() {
@@ -726,5 +755,36 @@ fn the_second_order_term_is_the_harnesss_elim_second() {
              asymmetry {asymmetry:.2e}"
         );
         assert!(top > 0.0 && off <= bar, "{name} check (a): off by {off:e}");
+        let couplings = &plan.output(ProbeS).coupling;
+        let root = case["root"].as_u64().expect("the root") as usize;
+        let others: Vec<usize> = (case["block"].as_array().expect("the block").iter())
+            .map(|s| s.as_u64().expect("a root") as usize)
+            .filter(|&s| s != root)
+            .collect();
+        let r = couplings.len() / (n * n);
+        // ℍ^xy_Is against the harness's block_h_xy.
+        let entry = &case["arrays"]["block_h_xy"];
+        let file = read(entry["file"].as_str().expect("the array's file"));
+        // The array is [s][x][y] over the block's other roots, Fortran
+        // order, k + others (x + n y).
+        let k = others.len();
+        let mut off = 0.0_f64;
+        for s in 0..r {
+            for x in 0..n {
+                for y in 0..n {
+                    let want = (others.iter().position(|&t| t == s))
+                        .map_or(0.0, |i| file[i + k * (x + n * y)]);
+                    off = off.max((couplings[(s * n + x) * n + y] - want).abs());
+                }
+            }
+        }
+        let top = largest(&file);
+        let bar = 2.0 * entry["error_bar"].as_f64().expect("the error bar")
+            + f64::EPSILON * METRIC_CONDITION * top;
+        println!("{name} block_h_xy: off {off:.2e} of max {top:.3e} (bar {bar:.2e})");
+        assert!(
+            top > 0.0 && off <= bar,
+            "{name} ℍ^xy check (a): off by {off:e}"
+        );
     }
 }
