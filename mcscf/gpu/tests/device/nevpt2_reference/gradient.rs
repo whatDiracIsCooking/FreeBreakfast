@@ -342,7 +342,7 @@ fn lagrangian_spans(
         );
         let sets = (&s.alpha, &s.beta);
         let at = (&s.dims, roots);
-        return nevpt2_lagrangian::Spans::qd(device, pinned, &f, sets, at, walk);
+        return nevpt2_lagrangian::Spans::qd(device, pinned, &f, sets, at, walk, false);
     }
     let walk = match v.pc {
         false => sc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH)?,

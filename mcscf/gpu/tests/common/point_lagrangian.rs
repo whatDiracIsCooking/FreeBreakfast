@@ -106,6 +106,7 @@ impl PointLagrangian {
             (&s.dims, 1),
             walk,
             (1, true),
+            false,
         )?;
         let active = EriManager::active_space_scratch(device, &s.dims, (m, f.counts.act));
         Ok(PointLagrangian {

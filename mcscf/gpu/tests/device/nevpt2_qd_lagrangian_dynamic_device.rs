@@ -249,6 +249,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             (&s.alpha, &s.beta),
             (&s.dims, nr),
             (one.0.max(qd.0), one.1.max(qd.1)),
+            false,
         )?;
         let roots = dynamic_response::Spans::new(&mut device, &mut pinned, count, nr);
         let block = BlockSpans::new(&mut device, &mut pinned, (count, nr, dim), 1);

@@ -470,6 +470,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
             (&s.alpha, &s.beta),
             (&s.dims, SA3.len()),
             (one.0.max(qd.0), one.1.max(qd.1)),
+            false,
         )?;
         let mut energy = Vec::new();
         for pc in [false, true] {

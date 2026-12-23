@@ -270,6 +270,10 @@ Lagrangian's, h_PQ's and the combination's solves on one H̃ share its ρ.
 Each QD Lagrangian entry takes a start λ₀ as its own (Z, z, Θ), an
 earlier call's handed back; beside a ρ handed in
 (`RelaxedHessian::probed`) it runs no probe.
+QD tenants laid out with `coupled` (`Spans::qd`, `Spans::streamed`) take
+`fb_mcscf::coupled`'s solve instead, the same multipliers by the
+unreduced system, refusing a start, dynamic weights and a rotating pair,
+`InvalidConfig`.
 A refusal is a `Divergence` naming it
 ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
 Lagrangian", the same function `casscf_response` runs). The point is the

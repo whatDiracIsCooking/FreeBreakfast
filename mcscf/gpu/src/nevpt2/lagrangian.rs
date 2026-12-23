@@ -85,7 +85,11 @@
 //! 6. **The Z-vector**, [`BlockTenants::solve`] at one column on the
 //!    caller's H̃ at the weights, its unreduced residual held to the
 //!    tolerance: (Z, z, Θ) in the solve's coordinates, folded the sum of
-//!    the functional's and s times e's, the solve being linear.
+//!    the functional's and s times e's, the solve being linear. Tenants
+//!    laid out with `coupled` ([`Spans::qd`]) take
+//!    [`coupled::Tenants::solve`] at one column instead, diag(H₀) its CI
+//!    rows' preconditioner, the same multipliers by another route; it
+//!    takes no rotation rows, dynamic weights or start.
 //! 7. **The gate** (the module's "The symmetry gate") at the mix's and
 //!    ζ's RDMs plus z's transition RDMs at the weights, Θ folded into z
 //!    (z_r += Θ_sr c_s, z_s −= Θ_sr c_r), its core ω times, A^Z at the
@@ -211,6 +215,7 @@ use super::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 use super::sc::ClassEnergies;
 use super::sc_adjoint::EnergyBars;
 use super::zc;
+use crate::coupled;
 use crate::fock::{self, Matrices};
 use crate::gradient::split_pairs;
 use crate::orbital_pairs::Pairs;
@@ -349,6 +354,9 @@ pub struct Spans {
     users: [usize; 5],
     sigma: SigmaSpans,
     block: BlockSpans,
+    /// The coupled solve's tenants at one column and diag(H₀)'s on gpu0,
+    /// [`Spans::qd`]'s and [`Spans::streamed`]'s with `coupled`.
+    coupled: Option<(coupled::Spans, Span<f64>)>,
     host: Span<f64>,
     work: Span<f64>,
     /// Whether the gate is checked ([`Spans::streamed`]'s `gate`).
@@ -435,6 +443,8 @@ pub struct Tenants<'a> {
     scratch: DeviceScratch<'a, f64>,
     sigma: Sigma<'a>,
     block: BlockTenants<'a>,
+    /// [`Spans`]' `coupled`, carved: step 6 takes the coupled solve.
+    coupled: Option<(coupled::Tenants<'a>, DeviceScratch<'a, f64>)>,
     host: Option<PinnedScratch<'a, f64>>,
     work: PinnedScratch<'a, f64>,
     /// [`Spans`]' `gated`.
@@ -502,6 +512,7 @@ impl Spans {
             (dims, roots),
             walk,
             (roots > 1, false, 1, true),
+            false,
         )
     }
 
@@ -513,6 +524,9 @@ impl Spans {
     /// [`qd_adjoint::adjoint_scratch`]), ȳ, Φ's scratch and the block solve
     /// over `roots`, the right-hand sides' host work every root's CI rows
     /// and two doubles a pair, and the roots' overlaps, `roots²`, last.
+    /// With `coupled`, the Z-vector is the coupled solve's (the module's
+    /// step 6): [`coupled::Spans::new`]'s at one column and diag(H₀) (the
+    /// CI dimension) beside the block solve's.
     ///
     /// # Errors
     /// [`Self::new`]'s.
@@ -523,6 +537,7 @@ impl Spans {
         strings: (&StringSet, &StringSet),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
+        coupled: bool,
     ) -> Result<Spans> {
         Self::layout(
             device,
@@ -532,6 +547,7 @@ impl Spans {
             (dims, roots),
             walk,
             (true, false, 1, true),
+            coupled,
         )
     }
 
@@ -559,10 +575,12 @@ impl Spans {
     /// module's "The symmetry gate") and its own tenants are not laid. The
     /// gate's active-space scratch is not laid either: the caller lends
     /// its own at the same shape, dead by then, at [`Self::carve_lent`].
+    /// `coupled` at `roots` past 1 is [`Self::qd`]'s.
     ///
     /// # Errors
     /// [`Self::new`]'s.
     #[debug_requires(seeds == 1 || seeds == 2, "one seed or two, a state's and a coupling's")]
+    #[allow(clippy::too_many_arguments, reason = "new's, the seeds and the solve")]
     pub fn streamed(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -571,6 +589,7 @@ impl Spans {
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
         (seeds, gate): (usize, bool),
+        coupled: bool,
     ) -> Result<Spans> {
         Self::layout(
             device,
@@ -580,14 +599,18 @@ impl Spans {
             (dims, roots),
             walk,
             (roots > 1, true, seeds, gate),
+            coupled,
         )
     }
 
     /// [`Self::new`]'s, [`Self::qd`]'s and [`Self::streamed`]'s layout, the
     /// QD tenants with `qd`, the streamed builders' with `streamed` at the
     /// roots' declared `parity`, a set of bars and a ȳ a seed of `seeds`,
-    /// the gate's with `gate`.
-    #[allow(clippy::too_many_arguments, reason = "new's and the four switches")]
+    /// the gate's with `gate`, the coupled solve's with `coupled` and `qd`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "new's, the four switches and the solve"
+    )]
     fn layout(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -596,6 +619,7 @@ impl Spans {
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
         (qd, streamed, seeds, gate): (bool, bool, usize, bool),
+        coupled: bool,
     ) -> Result<Spans> {
         let n_ao = dims.n_ao;
         let (m, act) = (f.n_mo(), f.counts.act);
@@ -656,6 +680,12 @@ impl Spans {
             users: [ad, walk.0, sd, zd, gd],
             sigma,
             block: BlockSpans::new(device, pinned, (count, roots, dim), 1),
+            coupled: (coupled && qd).then(|| {
+                (
+                    coupled::Spans::new(device, pinned, (count, roots, dim), 1),
+                    device.span(dim),
+                )
+            }),
             host: pinned.span(host),
             work: pinned.span(work),
             gated: gate,
@@ -771,6 +801,7 @@ impl Spans {
             scratch: dev(self.scratch),
             sigma: self.sigma.carve(scratch, GPU0),
             block: self.block.carve(scratch),
+            coupled: (self.coupled).map(|(spans, d)| (spans.carve(scratch), dev(d))),
             host: Some(scratch.pinned(GPU0, self.host)),
             work: scratch.pinned(GPU0, self.work),
             gated: self.gated,
@@ -1131,7 +1162,10 @@ impl<'a> Tenants<'a> {
     /// finite, not symmetric to 1e-12 or of a trace other than 1 or 0, or
     /// a weight under 1e-8; `Numerical` for two equal-weight roots under
     /// 1e-8 hartree apart, or a Z-vector whose unreduced residual is past
-    /// `tolerance`; `qd_adjoint`'s, the walk's, [`orbital_source`]'s,
+    /// `tolerance`; `InvalidConfig` naming the coupled solve, before
+    /// anything is enqueued, on tenants laid out with it for weights that
+    /// rotate a pair, a `start`, or [`Self::qd_lagrangian_dynamic`]'s
+    /// weights; [`coupled::Tenants::solve`]'s; `qd_adjoint`'s, the walk's, [`orbital_source`]'s,
     /// [`zc::multipliers`]', [`zc::adjoint_batched`]'s, [`fock::build`]'s and
     /// [`BlockTenants::solve`]'s; a read's or an enqueue's failure.
     ///
@@ -1739,6 +1773,7 @@ impl<'a> Tenants<'a> {
         extra: Option<(&[f64], f64)>,
         start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
+        self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
         let omega = check_w(w, weights)?;
         if let Some(h_held) = self.h_held.as_ref().filter(|_| seed > 0) {
             let len = h_bar.len();
@@ -1810,6 +1845,7 @@ impl<'a> Tenants<'a> {
             Option<(&[f64], &[f64], &[f64])>,
         ),
     ) -> Result<QdLagrangian<T>> {
+        self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
         let omega = check_w(w, weights)?;
         let len = h_bar.len();
         let mut outs = [(part_mut(h_bar, 0, len), lambda.reborrow())];
@@ -2182,11 +2218,29 @@ impl<'a> Tenants<'a> {
         let rhs = (&b_o[..], &b_c[..], &b_theta[..rotations]);
         // The control solves the fixed-weight system: W′ = 0 drops the
         // weights' term from H̃.
-        match dynamic.filter(|_| !self.without_q_and_u) {
-            Some(d) => self
+        match (dynamic.filter(|_| !self.without_q_and_u), &mut self.coupled) {
+            (Some(d), _) => self
                 .block
                 .solve_transposed(held, relaxed, rhs, diagonal, tolerance, d, start, &mut into)?,
-            None => self.block.solve(
+            (None, Some((solve, h0))) => {
+                // diag(H₀) over the full layout, the CI rows' preconditioner.
+                let gpu = held.gpu(GPU0);
+                relaxed.ci_diagonal(gpu, &mut part_mut(h0, 0, dim))?;
+                let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
+                let end = turn_read!(gpu.stream().download(end, &part(h0, 0, dim))?)?;
+                let ci_diagonal = end[..dim].to_vec();
+                self.host = Some(end);
+                solve.solve(
+                    held,
+                    relaxed,
+                    (rhs.0, rhs.1),
+                    (&roots, energies),
+                    (diagonal, &ci_diagonal),
+                    &[tolerance],
+                    &mut into,
+                )?
+            }
+            (None, None) => self.block.solve(
                 held, relaxed, rhs, diagonal, tolerance, None, start, &mut into,
             )?,
         };
@@ -2271,6 +2325,29 @@ impl<'a> Tenants<'a> {
             products: products[0],
             residual,
         })
+    }
+
+    /// The coupled solve's refusals, before anything is enqueued, on
+    /// tenants laid out with it ([`Spans::qd`]'s `coupled`): `weights`
+    /// that rotate a pair, `dynamic` weights or a `start`, none of which
+    /// it takes (`crate::coupled`, "Not taken").
+    fn refuse_coupled(&self, weights: &[f64], dynamic: bool, start: bool) -> Result<()> {
+        if self.coupled.is_none() {
+            return Ok(());
+        }
+        let what = if rotating_pairs(weights).any(|r| r) {
+            format!("rotation rows, and the weights {weights:?} rotate a pair")
+        } else if dynamic {
+            "dynamic weights' term".to_owned()
+        } else if start {
+            "start λ₀".to_owned()
+        } else {
+            return Ok(());
+        };
+        Err(Error::config(format!(
+            "nevpt2 QD Lagrangian: the coupled solve takes no {what}: lay the tenants out for \
+             the block solve"
+        )))
     }
 
     /// M = Cᵀ ȳ over the roots, seed `seed`'s ȳ, `n × n` column-major on

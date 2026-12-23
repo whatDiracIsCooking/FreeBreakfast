@@ -367,6 +367,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             (&s.dims, 1),
             walks,
             (1, false),
+            false,
         )?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());

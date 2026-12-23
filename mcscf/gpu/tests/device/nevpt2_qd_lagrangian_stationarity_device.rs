@@ -321,6 +321,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                 (&s.alpha, &s.beta),
                 (&s.dims, roots),
                 (one.0.max(qd.0), one.1.max(qd.1)),
+                false,
             )?));
         }
         budget.scratch(0, Kind::Device, device.bytes());

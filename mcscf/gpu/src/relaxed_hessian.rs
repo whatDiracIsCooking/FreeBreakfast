@@ -753,6 +753,19 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         self.rho
     }
 
+    /// diag(H₀) over the full layout into `into`, by the sigma it holds:
+    /// the coupled solve's CI preconditioner ([`crate::coupled`]).
+    ///
+    /// # Errors
+    /// The launch's failure.
+    pub(crate) fn ci_diagonal(
+        &self,
+        gpu: &GpuResources,
+        into: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        self.sigma.diagonal(gpu, self.sets.0, self.sets.1, into)
+    }
+
     /// Its products from here at the relaxed stop when `on`
     /// (`crate::zvector`, "Inexact products"), each column's relative
     /// stop `½ √(ν / ‖x‖)` of [`Self::response_tolerance`]'s, ν the
