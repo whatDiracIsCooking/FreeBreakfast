@@ -24,5 +24,6 @@ mod three_center_cubic;
 mod three_center_derivative;
 mod three_center_gradient;
 mod three_center_hessian;
+mod three_center_run_device;
 mod transform_derivative_device;
 mod transform_device;
