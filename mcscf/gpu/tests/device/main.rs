@@ -64,6 +64,7 @@ mod nevpt2_builders_second_device;
 mod nevpt2_builders_streamed_device;
 mod nevpt2_coupling_device;
 mod nevpt2_cubic_point_device;
+mod nevpt2_cubic_zc_device;
 mod nevpt2_device;
 mod nevpt2_dyall_offroot_derivatives_device;
 mod nevpt2_dyall_offroot_device;
