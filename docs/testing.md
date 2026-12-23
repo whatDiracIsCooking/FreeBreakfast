@@ -2315,7 +2315,9 @@ test hashes the script's inputs against the reference's
 QD-NEVPT2 energy for `fb-mcscf`'s gradient tests, the frozen-core case's
 by `--case frozen_core` (#3794), the test's guard each state's energy at
 R0 against the reference's; the CASSCF cubic's by
-`tools/emit/casscf_cubic_reference.py`, 95 s (#4729). Where
+`tools/emit/casscf_cubic_reference.py`, 95 s (#4729); the NEVPT2
+cubic's one-root SC and PC by `tools/emit/nevpt2_cubic_reference.py`,
+102 s (#5202). Where
 it is of a function, a
 manager call or a step a test runs in-process, the generator is the Rust
 case above. Five differences are still taken each run, by
