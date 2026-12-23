@@ -58,7 +58,8 @@ measured.
     uv run --group tools python tools/grid/reference_ks.py          # write
     uv run --group tools python tools/grid/reference_ks.py --check  # compare
 
-`--check` regenerates every `ks*` file into a temporary directory and
+`--check` regenerates every `ks*` file but
+`reference_ks_scf.py`'s `ks_scf*` into a temporary directory and
 compares it with the committed one at 1e-12 relative (`reference.py`'s
 comparison). The SCF is not rerun: D is read back from the committed
 `ks_<name>_dm.npy`, and in write mode everything is computed from the D
@@ -127,10 +128,10 @@ for _setter in (LIBXC.xc_func_set_dens_threshold, LIBXC.xc_func_set_sigma_thresh
     _setter.argtypes = [ctypes.c_void_p, ctypes.c_double]
 
 
-def register_functionals() -> dict[str, str]:
+def register_functionals(functionals: dict[str, str] = FUNCTIONALS) -> dict[str, str]:
     """Each functional, re-registered with libxc's density threshold at
     DENS_THRESHOLD and its sigma threshold at TINY; returns name -> the
-    custom xc code."""
+    custom xc code (lower case: a `dft.RKS` lower-cases its `xc` in places)."""
 
     def callback(xc, objs, spin):
         for func in objs.values():
@@ -138,8 +139,8 @@ def register_functionals() -> dict[str, str]:
             LIBXC.xc_func_set_sigma_threshold(func, TINY)
 
     codes = {}
-    for name, code in FUNCTIONALS.items():
-        custom = f"FB_KS_{name.upper()}"
+    for name, code in functionals.items():
+        custom = f"fb_ks_{name}"
         libxc.register_custom_functional_(custom, code, callback=callback)
         codes[name] = custom
     return codes
@@ -148,9 +149,9 @@ def register_functionals() -> dict[str, str]:
 # ---- The basis --------------------------------------------------------------
 
 
-def tree_shells() -> dict[int, list]:
+def tree_shells(charges=(1, 6, 8)) -> dict[int, list]:
     document = json.loads(reference.BASIS_JSON.read_text())
-    return {z: reference.basis_shells(document, z) for z in (1, 6, 8)}
+    return {z: reference.basis_shells(document, z) for z in charges}
 
 
 def contraction_norm(l_val: int, exps: np.ndarray, coefs: np.ndarray) -> float:
@@ -161,9 +162,13 @@ def contraction_norm(l_val: int, exps: np.ndarray, coefs: np.ndarray) -> float:
 
 
 def pyscf_molecule(name: str, shells: dict) -> tuple[gto.Mole, list]:
+    """`tree_molecule` of one of `reference.py`'s molecules."""
+    return tree_molecule(name, *reference.MOLECULES[name](), shells)
+
+
+def tree_molecule(name: str, z, xyz, shells: dict) -> tuple[gto.Mole, list]:
     """The molecule in the tree's basis, each BSE column its own shell, and
     the tree's shells in AO order: (atom, l, exps, coefs, s, first AO)."""
-    z, xyz = reference.MOLECULES[name]()
     basis = {
         elements.ELEMENTS[q]: [
             [l_val, *([float(e), float(c)] for e, c in zip(ex, co, strict=True))]
@@ -602,7 +607,9 @@ def check() -> int:
         fresh = pathlib.Path(tmp)
         write_all(fresh, OUT)
         wanted = {p.name for p in fresh.iterdir()}
+        # ks_scf* is reference_ks_scf.py's: not compared here.
         have = {p.name for p in OUT.iterdir() if p.name.startswith(PREFIX)}
+        have = {n for n in have if not n.startswith("ks_scf")}
         diffs = [f"missing: {n}" for n in sorted(wanted - have)]
         diffs += [f"extra: {n}" for n in sorted(have - wanted)]
         for name in sorted(wanted & have):
