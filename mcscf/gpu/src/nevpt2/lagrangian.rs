@@ -1121,7 +1121,10 @@ impl<'a> Tenants<'a> {
     /// [`Self::qd_forward`] over the same inputs ([`Self::qd_forward`]'s
     /// note). With `extra`, (e, s), e over the packed pairs, the solve is
     /// the folded one (the module's step 5): s e joins b_o, and the gate's
-    /// blocks are zeros, the first such call on the tenants warning.
+    /// blocks are zeros, the first such call on the tenants warning. From
+    /// `start`, an earlier call's (Z, z, Θ) handed back, the solve starts
+    /// at that λ₀ ([`BlockTenants::solve`]'s start; with `extra`, the
+    /// folded column's); `None` starts it from zero.
     ///
     /// # Errors
     /// `InvalidConfig`, before anything is enqueued, for a W not n², not
@@ -1179,6 +1182,12 @@ impl<'a> Tenants<'a> {
         extra.is_none_or(|(e, _)| e.len() == self.count),
         "the extra right-hand side is over the packed pairs"
     )]
+    #[debug_requires(
+        start.is_none_or(|(o, c, t)| o.len() == z_o.len()
+            && c.len() == z_c.len()
+            && t.len() == theta.len()),
+        "a start is laid out as Z, z and Θ"
+    )]
     #[track_caller]
     pub fn qd_lagrangian<'b, T>(
         &mut self,
@@ -1219,6 +1228,7 @@ impl<'a> Tenants<'a> {
             &mut [f64],
         ),
         extra: Option<(&[f64], f64)>,
+        start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
         let len = lambda.len();
         self.qd_body(
@@ -1237,7 +1247,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
             (inactive, z_o, z_c, theta, zeta),
-            (None, extra),
+            (None, extra, start),
         )
     }
 
@@ -1302,6 +1312,12 @@ impl<'a> Tenants<'a> {
         extra.is_none_or(|(e, _)| e.len() == self.count),
         "the extra right-hand side is over the packed pairs"
     )]
+    #[debug_requires(
+        start.is_none_or(|(o, c, t)| o.len() == z_o.len()
+            && c.len() == z_c.len()
+            && t.len() == theta.len()),
+        "a start is laid out as Z, z and Θ"
+    )]
     #[track_caller]
     pub fn qd_lagrangian_dynamic<'b, T>(
         &mut self,
@@ -1343,6 +1359,7 @@ impl<'a> Tenants<'a> {
         ),
         dynamic: &Dynamic<'_>,
         extra: Option<(&[f64], f64)>,
+        start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
         let len = lambda.len();
         self.qd_body(
@@ -1361,7 +1378,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
             (inactive, z_o, z_c, theta, zeta),
-            (Some(dynamic), extra),
+            (Some(dynamic), extra, start),
         )
     }
 
@@ -1431,6 +1448,12 @@ impl<'a> Tenants<'a> {
         extra.is_none_or(|(e, _)| e.len() == self.count),
         "the extra right-hand side is over the packed pairs"
     )]
+    #[debug_requires(
+        start.is_none_or(|(o, c, t)| o.len() == z_o.len()
+            && c.len() == z_c.len()
+            && t.len() == theta.len()),
+        "a start is laid out as Z, z and Θ"
+    )]
     #[track_caller]
     pub fn qd_lagrangian_rows<T>(
         &mut self,
@@ -1473,6 +1496,7 @@ impl<'a> Tenants<'a> {
         ),
         dynamic: Option<&Dynamic<'_>>,
         extra: Option<(&[f64], f64)>,
+        start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
         if self.stage.is_none() {
             return Err(not_streamed());
@@ -1493,7 +1517,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Host(lambda), x),
             (inactive, z_o, z_c, theta, zeta),
-            (dynamic, extra),
+            (dynamic, extra, start),
         )
     }
 
@@ -1682,6 +1706,12 @@ impl<'a> Tenants<'a> {
         extra.is_none_or(|(e, _)| e.len() == self.count),
         "the extra right-hand side is over the packed pairs"
     )]
+    #[debug_requires(
+        start.is_none_or(|(o, c, t)| o.len() == z_o.len()
+            && c.len() == z_c.len()
+            && t.len() == theta.len()),
+        "a start is laid out as Z, z and Θ"
+    )]
     #[track_caller]
     pub fn qd_rest_rows<T>(
         &mut self,
@@ -1707,6 +1737,7 @@ impl<'a> Tenants<'a> {
         ),
         dynamic: Option<&Dynamic<'_>>,
         extra: Option<(&[f64], f64)>,
+        start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
         let omega = check_w(w, weights)?;
         if let Some(h_held) = self.h_held.as_ref().filter(|_| seed > 0) {
@@ -1724,7 +1755,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Host(lambda), x),
             (inactive, z_o, z_c, theta, zeta),
-            (dynamic, extra),
+            (dynamic, extra, start),
         )
     }
 
@@ -1773,7 +1804,11 @@ impl<'a> Tenants<'a> {
             &mut impl DeviceSliceMut<f64>,
         ),
         into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
-        (dynamic, extra): (Option<&Dynamic<'_>>, Option<(&[f64], f64)>),
+        (dynamic, extra, start): (
+            Option<&Dynamic<'_>>,
+            Option<(&[f64], f64)>,
+            Option<(&[f64], &[f64], &[f64])>,
+        ),
     ) -> Result<QdLagrangian<T>> {
         let omega = check_w(w, weights)?;
         let len = h_bar.len();
@@ -1811,7 +1846,7 @@ impl<'a> Tenants<'a> {
             solve,
             (h_bar, lambda, x),
             into,
-            (dynamic, extra),
+            (dynamic, extra, start),
         )
     }
 
@@ -1923,7 +1958,8 @@ impl<'a> Tenants<'a> {
     /// Steps 3 to 7 at seed `seed` of the last [`Self::backwards`], its
     /// answer `qd`: z^c, Φ^SA, X and A, τ and ζ, the right-hand sides, the
     /// Z-vector and the gate, over the seed's h̄, Λ and ȳ; with `extra`'s
-    /// (e, s) the folded solve, s e added to b_o and no gate.
+    /// (e, s) the folded solve, s e added to b_o and no gate; from `start`,
+    /// (Z, z, Θ), the solve's own layout.
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
@@ -1961,7 +1997,11 @@ impl<'a> Tenants<'a> {
             &mut [f64],
             &mut [f64],
         ),
-        (dynamic, extra): (Option<&Dynamic<'_>>, Option<(&[f64], f64)>),
+        (dynamic, extra, start): (
+            Option<&Dynamic<'_>>,
+            Option<(&[f64], f64)>,
+            Option<(&[f64], &[f64], &[f64])>,
+        ),
     ) -> Result<QdLagrangian<T>> {
         let f = self.f;
         let n = weights.len();
@@ -2145,9 +2185,9 @@ impl<'a> Tenants<'a> {
         match dynamic.filter(|_| !self.without_q_and_u) {
             Some(d) => self
                 .block
-                .solve_transposed(held, relaxed, rhs, diagonal, tolerance, d, None, &mut into)?,
+                .solve_transposed(held, relaxed, rhs, diagonal, tolerance, d, start, &mut into)?,
             None => self.block.solve(
-                held, relaxed, rhs, diagonal, tolerance, None, None, &mut into,
+                held, relaxed, rhs, diagonal, tolerance, None, start, &mut into,
             )?,
         };
         drop(solve_scope);

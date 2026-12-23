@@ -36,6 +36,18 @@
 //!   (the device sums' order is not fixed, so two calls at one W are not
 //!   bitwise one), the gate's six blocks zeros, and the two folded calls
 //!   one warning.
+//! - **A start** (`a_start_takes_no_product_from_its_own_lambda_and_fewer_moved_pc`):
+//!   at SA3, W₁'s call again from its own (Z, z, Θ), and the folded call
+//!   at W₂ from its own: no product of H̃ (`ResponseCounts::columns`), the
+//!   unreduced residual at or under t and λ the start. W₁'s from its λ
+//!   moved by 3e-2 of its norm (L-RSB's transport error) along W₂'s λ,
+//!   the λ of another right-hand side, as a step moves it (a seeded
+//!   direction in λ's space puts the error where H̃ is stiff, and its
+//!   residual is past b's): the residual at or under t in fewer products
+//!   of H̃ than the cold call's solve; ‖λ − λ_cold‖ / ‖λ_cold‖ and 2 t / ρ
+//!   printed, not gated, since ρ bounds no ‖H̃⁻¹‖. And
+//!   `RelaxedHessian::rho`: `None` before H̃'s first call, then the
+//!   probe's ρ, the one `BlockTenants::solve` reports.
 //!
 //! The W form's refusals are `lagrangian.rs`'s unit test
 //! `a_wrong_w_or_weight_is_refused`.
@@ -83,6 +95,19 @@ const ONE_ROOT: f64 = 1e-10;
 const SUMS: f64 = 1e-14;
 /// The extra right-hand side's seed and its scale's.
 const EXTRA_SEEDS: [u64; 2] = [33_292, 33_293];
+/// A moved start's distance from the cold λ, of its norm: L-RSB's
+/// transport error (`experimental/zvector_solves/path.md`).
+const MOVED: f64 = 3e-2;
+
+/// Z, z and Θ of a call's outputs, in turn.
+fn multipliers(outputs: &Outputs) -> Vec<f64> {
+    outputs[2..5].concat()
+}
+
+/// The 2-norm.
+fn norm(x: &[f64]) -> f64 {
+    x.iter().map(|v| v * v).sum::<f64>().sqrt()
+}
 
 /// A seeded symmetric `n × n` W of trace `trace`, column-major.
 fn seeded_w(seed: u64, n: usize, trace: f64) -> Vec<f64> {
@@ -115,6 +140,20 @@ struct Got {
     states: Vec<[f64; 6]>,
     /// SA3's folded solves.
     fold: Option<Fold>,
+    /// SA3's calls from a start.
+    started: Option<Started>,
+}
+
+/// SA3's calls from a start (the module's doc), in turn W₁ from its own
+/// λ, the folded call at W₂ from its own, and W₁ from its λ moved; H̃'s
+/// ρ before its first call and after the folded ones; W₁'s cold λ and its
+/// products; the folded call's λ; and the moved start.
+struct Started {
+    rho: [Option<f64>; 2],
+    cold: (Vec<f64>, usize),
+    folded: Vec<f64>,
+    moved: Vec<f64>,
+    calls: [Call; 3],
 }
 
 /// The folded solve at W₂: its call and its zero extra's, the block
@@ -190,10 +229,15 @@ fn sums(held: &mut Held<'_>, s: &Shared<Contraction>, b: &mut Bufs) -> Result<[V
     ])
 }
 
-/// `qd_lagrangian` at `w` over a point's fields, its outputs and residual.
+/// `qd_lagrangian` at `w` over a point's fields, its outputs and residual;
+/// with the extra right-hand side and the start the call takes.
 #[allow(
     clippy::too_many_arguments,
     reason = "the point's fields, W and the walk"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the extra and the start, as `qd_lagrangian` takes them"
 )]
 fn qd_at(
     tenants: &mut Tenants<'_>,
@@ -214,7 +258,7 @@ fn qd_at(
         &[f64],
     ),
     b: &mut Bufs,
-    extra: Option<(&[f64], f64)>,
+    (extra, start): (Option<(&[f64], f64)>, Option<(&[f64], &[f64], &[f64])>),
 ) -> Result<Call> {
     let f = s.functional();
     let (n, m, q, dim, count) = (weights.len(), f.n_mo(), f.counts.aux, s.dim(), s.count());
@@ -228,6 +272,7 @@ fn qd_at(
         vec![0.0; rotating],
         vec![0.0; n * (n - 1) / 2],
     );
+    let before = relaxed.counts().columns;
     let out = {
         let (host_info, info) = (&mut b.host_info, &mut b.info);
         tenants.qd_lagrangian(
@@ -260,8 +305,10 @@ fn qd_at(
             ),
             (&mut inactive, &mut z_o, &mut z_c, &mut theta, &mut zeta),
             extra,
+            start,
         )?
     };
+    let columns = relaxed.counts().columns - before;
     println!(
         "{contraction:?} at {weights:?}: ω {}, mix {:?}, ζ {zeta:?}, max |z^c| {:.3e}, Z-vector \
          {} products at {:.3e}, the gate {:?}",
@@ -275,16 +322,21 @@ fn qd_at(
         residual: out.residual,
         asymmetry: out.asymmetry,
         couplings: out.walked,
+        products: out.products,
+        columns,
     })
 }
 
 /// One `qd_lagrangian` call's outputs, residual, gate and the walk's
-/// couplings C_MN (`M n + N`).
+/// couplings C_MN (`M n + N`), its solve's products of H̃ and every
+/// product of H̃ it ran (`ResponseCounts::columns`), a probe's among them.
 struct Call {
     outputs: Outputs,
     residual: f64,
     asymmetry: [f64; 6],
     couplings: Vec<f64>,
+    products: usize,
+    columns: usize,
 }
 
 impl Step<Run<ProbeOutput, Contraction>> for Probe {
@@ -430,7 +482,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                 contraction,
                 (&mut *p.relaxed, &p.diagonal),
                 bufs,
-                None,
+                (None, None),
             )?;
             let [_, _, z_o, z_c, _, h_bar, lambda, x, inactive] = call.outputs;
             one_root.push(OneRoot {
@@ -454,6 +506,8 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                 let mut at = Vec::new();
                 let mut residuals = [0.0; 3];
                 let mut couplings = Vec::new();
+                // H̃'s ρ before any probe on it, and W₁'s cold products.
+                let (fresh, mut cold_products) = (p.relaxed.rho(), 0);
                 for (k, w) in [&w1, &w2, &w12].into_iter().enumerate() {
                     let call = qd_at(
                         tenants,
@@ -465,15 +519,18 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         contraction,
                         (&mut *p.relaxed, &p.diagonal),
                         bufs,
-                        None,
+                        (None, None),
                     )?;
+                    if k == 0 {
+                        cold_products = call.products;
+                    }
                     at.push(call.outputs);
                     residuals[k] = call.residual;
                     couplings = call.couplings;
                 }
 
                 // SA3's folded solves at W₂, and s e's λ on the same H̃.
-                let fold = if n == SA3.len() {
+                let (fold, started) = if n == SA3.len() {
                     let e = fd::direction(EXTRA_SEEDS[0], count);
                     let scale = 4.0 * fd::direction(EXTRA_SEEDS[1], 2)[0];
                     let rotating = rotating_pairs(p.weights).filter(|&r| r).count();
@@ -491,7 +548,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                             contraction,
                             (&mut *p.relaxed, &p.diagonal),
                             bufs,
-                            Some((extra, scale)),
+                            (Some((extra, scale)), None),
                         )?);
                     }
                     let warnings = fb_core::log::warning_count() - before;
@@ -517,16 +574,61 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         },
                     )?;
                     let [zero, folded] = [folds.pop(), folds.pop()].map(|c| c.expect("two"));
-                    Some(Fold {
-                        folded,
-                        zero,
-                        lambda: [l_o, l_c, l_theta].concat(),
-                        residual: residuals[0],
-                        rho,
-                        warnings,
-                    })
+                    let held_rho = p.relaxed.rho();
+
+                    // From a start: W₁'s own λ, the folded call's own, and
+                    // W₁'s moved by `MOVED` of its norm along W₂'s, the λ of
+                    // another right-hand side, as a step's moves it.
+                    let cold = multipliers(&at[0]);
+                    let mut moved = multipliers(&at[1]);
+                    let step = MOVED * norm(&cold) / norm(&moved);
+                    for (d, c) in moved.iter_mut().zip(&cold) {
+                        *d = c + step * *d;
+                    }
+                    let own_fold = multipliers(&folded.outputs);
+                    let mut calls = Vec::new();
+                    for (w, extra, from) in [
+                        (&w1, None, &cold),
+                        (&w2, Some((&e[..], scale)), &own_fold),
+                        (&w1, None, &moved),
+                    ] {
+                        let (o, rest) = from.split_at(count);
+                        let (c, t) = rest.split_at(n * dim);
+                        calls.push(qd_at(
+                            tenants,
+                            s,
+                            manager,
+                            held,
+                            ([p.c, p.h_ao, p.h_mo, p.b_mo, p.roots], p.sets),
+                            (p.weights, &p.energies, w),
+                            contraction,
+                            (&mut *p.relaxed, &p.diagonal),
+                            bufs,
+                            (extra, Some((o, c, t))),
+                        )?);
+                    }
+                    let [own, own_folded, from_moved] =
+                        <[Call; 3]>::try_from(calls).unwrap_or_else(|_| unreachable!());
+                    let started = Started {
+                        rho: [fresh, held_rho],
+                        cold: (cold, cold_products),
+                        folded: own_fold,
+                        moved,
+                        calls: [own, own_folded, from_moved],
+                    };
+                    (
+                        Some(Fold {
+                            folded,
+                            zero,
+                            lambda: [l_o, l_c, l_theta].concat(),
+                            residual: residuals[0],
+                            rho,
+                            warnings,
+                        }),
+                        Some(started),
+                    )
                 } else {
-                    None
+                    (None, None)
                 };
 
                 // The state form: H_eff = E δ + ½ (C + Cᵀ), its
@@ -547,7 +649,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         contraction,
                         (&mut *p.relaxed, &p.diagonal),
                         bufs,
-                        None,
+                        (None, None),
                     )?;
                     states.push(call.asymmetry);
                 }
@@ -562,6 +664,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     residuals,
                     states,
                     fold,
+                    started,
                 });
                 Ok(())
             })?;
@@ -907,4 +1010,93 @@ fn a_zero_extra_is_no_extra_but_the_gate_pc() {
 #[ignore = "tier 4: needs a GPU"]
 fn at_one_root_the_gate_is_the_single_states() {
     one_root_gate(Contraction::Pc);
+}
+
+/// SA3's calls from a start (the module's doc) at `contraction`.
+fn started(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    let g = got.iter().find(|g| g.started.is_some()).expect("SA3's");
+    let (st, fold) = (
+        g.started.as_ref().expect("SA3's"),
+        g.fold.as_ref().expect("SA3's"),
+    );
+    println!(
+        "{contraction:?}: ρ before the first call {:?}, after {:?}",
+        st.rho[0], st.rho[1]
+    );
+    assert_eq!(st.rho[0], None, "a fresh H̃ holds no ρ");
+    assert_eq!(st.rho[1], Some(fold.rho), "the held ρ is the probe's");
+    let [own, own_folded, moved] = &st.calls;
+    for (name, call, start) in [
+        ("W₁", own, &st.cold.0),
+        ("the folded call", own_folded, &st.folded),
+    ] {
+        println!(
+            "{contraction:?}: {name} from its own λ: {} products of H̃, {} in the solve, \
+             residual {:.3e}",
+            call.columns, call.products, call.residual
+        );
+        assert_eq!(
+            (call.columns, call.products),
+            (0, 0),
+            "{name}: no product of H̃"
+        );
+        assert!(
+            call.residual <= TOLERANCE,
+            "{contraction:?}: {name}'s residual {:e} past {TOLERANCE:e}",
+            call.residual
+        );
+        assert!(
+            multipliers(&call.outputs) == *start,
+            "{contraction:?}: {name}'s λ is not its start"
+        );
+    }
+    let lambda = multipliers(&moved.outputs);
+    let off: Vec<f64> = lambda.iter().zip(&st.cold.0).map(|(a, b)| a - b).collect();
+    let start: Vec<f64> = st
+        .moved
+        .iter()
+        .zip(&st.cold.0)
+        .map(|(a, b)| a - b)
+        .collect();
+    println!(
+        "{contraction:?}: W₁ from λ moved by {:.3e}: {} products of H̃ against the cold call's \
+         {}, residual {:.3e}; ‖λ − λ_cold‖ / ‖λ_cold‖ {:.3e}, 2 t / ρ {:.3e} (not gated)",
+        norm(&start) / norm(&st.cold.0),
+        moved.columns,
+        st.cold.1,
+        moved.residual,
+        norm(&off) / norm(&st.cold.0),
+        2.0 * TOLERANCE / fold.rho
+    );
+    assert!(
+        moved.residual <= TOLERANCE,
+        "{contraction:?}: the moved start's residual {:e} past {TOLERANCE:e}",
+        moved.residual
+    );
+    assert!(
+        moved.columns < st.cold.1,
+        "{contraction:?}: the moved start took {} products of H̃, the cold call {}",
+        moved.columns,
+        st.cold.1
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_start_takes_no_product_from_its_own_lambda_and_fewer_moved_pc() {
+    started(Contraction::Pc);
+}
+
+/// The calls from a start, SC beside PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_start_takes_no_product_from_its_own_lambda_and_fewer_moved_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        started(contraction);
+    }
 }
