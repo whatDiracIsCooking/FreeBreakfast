@@ -13,15 +13,16 @@
 //! U's sign and order convention is [`rotation`]'s.
 //!
 //! **The couplings** ([`couplings`]): each rotated state solved in its
-//! own perturber space over the average's Fock ([`super::solve()`]), C_IJ
-//! = ⟨Ĩ|H|Ψ1_J̃⟩ is PC's transition entry (`nevpt2::pc`, "A transition
-//! entry"): J̃'s U and amplitudes the ket, the right-hand side over pair
-//! (J̃, Ĩ)'s transition RDMs from `trans_rdm3`, so `C_IJ = Σ_k x_J,k V_k`,
-//! V the transition covariant ⟨Ω_k U_J J̃|H|Ĩ⟩ in J̃'s coordinates. A
-//! paired class's amplitudes z are PC's per-tuple ones by T (`T z`, the
-//! same function, `super::classes`' "The ± coordinates"); Sijrs's is
-//! ⟨Ĩ|J̃⟩ = 0 times its energy. Both orders of a pair share one frame,
-//! XMS's: its MO blocks, F^I and canonical energies.
+//! own perturber space ([`super::solve()`]), C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ is PC's
+//! transition entry (`nevpt2::pc`, "A transition entry"): J̃'s U and
+//! amplitudes the ket, the right-hand side over pair (J̃, Ĩ)'s transition
+//! RDMs from `trans_rdm3`, so `C_IJ = Σ_k x_J,k V_k`, V the transition
+//! covariant ⟨Ω_k U_J J̃|H|Ĩ⟩ in J̃'s coordinates. A paired class's
+//! amplitudes z are PC's per-tuple ones by T (`T z`, the same function,
+//! `super::classes`' "The ± coordinates"); Sijrs's is ⟨Ĩ|J̃⟩ = 0 times its
+//! energy. Each ordered pair is evaluated in its ket's frame, the MO
+//! blocks, F^I and canonical energies J̃ was solved in: XMS's one average
+//! frame for every pair, XDW's and RMS's J̃'s own ([`super::xdw`]).
 //!
 //! **H_eff** ([`effective_hamiltonian`]), `docs/caspt2.md`'s:
 //!
@@ -295,7 +296,7 @@ where
 
 /// The `(device, pinned)` doubles of scratch [`couplings`] takes over
 /// `space` and `n_det` determinants a root at `parity`, `lwork` syevd's
-/// work at every order up to the largest class basis: both orders' dm1,
+/// work at every order up to the largest class basis: the pair's dm1,
 /// dm2 and dm3, the zeros and δ the entries' unread fields point at, Sr's,
 /// Si's and Sir's one-body rows in their fronts, and the most of
 /// `trans_rdm3`'s at a tile of one, the rows' contraction and PC's walks
@@ -309,8 +310,8 @@ where
 ///
 /// let space = Space { counts: Counts { aux: 10, core: 2, act: 2, virt: 3 }, frozen: 0 };
 /// let (device, pinned) = couplings_scratch(&space, 4, Parity::None, 64).unwrap();
-/// // Both orders' dm1 to dm3 at least.
-/// assert!(device > 2 * (4 + 16 + 64) && pinned >= 4);
+/// // The pair's dm1 to dm3 at least.
+/// assert!(device > 4 + 16 + 64 && pinned >= 4);
 /// ```
 ///
 /// # Errors
@@ -332,7 +333,7 @@ pub fn couplings_scratch(
     let work = (rdm3_scratch_len(a, n_det, 1, parity))
         .max(rows_scratch(Class::Sr, &c)?)
         .max(pc_device);
-    let device = 2 * (a2 + a4 + a6) + unread(&c) + a2 + fronts + work;
+    let device = a2 + a4 + a6 + unread(&c) + a2 + fronts + work;
     Ok((device, a2.max(pc_pinned)))
 }
 
@@ -345,15 +346,15 @@ fn unread(c: &Counts) -> usize {
     zeros_len(c).max(c.act.pow(6))
 }
 
-/// The couplings C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ and C_JI of the rotated pair `vectors`
-/// (Ĩ then J̃, each `n_α n_β` in the full layout over `sets`, of
-/// `trans_rdm3`'s `parity`) against their solves `solutions` ([`solve`](super::solve())'s,
-/// I's then J's), class by class in [`CLASSES`]' order, over the frame
-/// `frame` both were solved in: its MO blocks, F^I and canonical energies,
-/// its RDMs, Fock and E0 not read (the module's "The couplings").
-/// `scratch` and `host` hold [`couplings_scratch`]'s doubles at syevd's
-/// work over the classes' orders, which this queries on `gpu`; `info` and
-/// `host_info` one `i32` each. Zero at no active orbital.
+/// The coupling C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ of the rotated pair `vectors` (Ĩ then
+/// J̃, each `n_α n_β` in the full layout over `sets`, of `trans_rdm3`'s
+/// `parity`) against J̃'s solve `solution` ([`solve`](super::solve())'s),
+/// class by class in [`CLASSES`]' order, over `frame`, the one J̃ was
+/// solved in: its MO blocks, F^I and canonical energies, its RDMs, Fock
+/// and E0 not read (the module's "The couplings"). `scratch` and `host`
+/// hold [`couplings_scratch`]'s doubles at syevd's work over the classes'
+/// orders, which this queries on `gpu`; `info` and `host_info` one `i32`
+/// each. Zero at no active orbital.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`couplings_scratch`]'s;
@@ -363,14 +364,13 @@ fn unread(c: &Counts) -> usize {
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
 #[debug_requires(
-    eq!(vectors.0.len(), vectors.1.len()) && eq!(solutions.0.classes.len(), CLASSES.len())
-        && eq!(solutions.1.classes.len(), CLASSES.len()),
-    "two vectors of one length, each solve every class's"
+    eq!(vectors.0.len(), vectors.1.len()) && eq!(solution.classes.len(), CLASSES.len()),
+    "two vectors of one length, the solve every class's"
 )]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the frame, the pair's vectors and solves, and the four tenants"
+    reason = "the ket's frame, the pair's vectors, the ket's solve and the four tenants"
 )]
 #[track_caller]
 pub fn couplings<H, I>(
@@ -378,12 +378,12 @@ pub fn couplings<H, I>(
     frame: &Inputs<'_>,
     (sets, parity): ((&DeviceStringSet, &DeviceStringSet), Parity),
     vectors: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    solutions: (&Solution, &Solution),
+    solution: &Solution,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<[[f64; 8]; 2]>
+) -> Result<[f64; 8]>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -392,7 +392,7 @@ where
     let c = space.counts;
     let a = c.act;
     if a == 0 {
-        return Ok([[0.0; 8]; 2]);
+        return Ok([0.0; 8]);
     }
     let largest = CLASSES
         .iter()
@@ -411,23 +411,22 @@ where
         )));
     }
     let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
-    let (mut ij, mut rest) = split_at_mut(scratch, a2 + a4 + a6);
-    let (mut ji, mut rest) = split_at_mut(&mut rest, a2 + a4 + a6);
+    let (mut ji, mut rest) = split_at_mut(scratch, a2 + a4 + a6);
     let (mut zeros, mut rest) = split_at_mut(&mut rest, unread(&c));
     let (mut delta, mut rest) = split_at_mut(&mut rest, a2);
     let (mut sr, mut rest) = split_at_mut(&mut rest, front_len(Class::Sr, &c));
     let (mut si, mut rest) = split_at_mut(&mut rest, front_len(Class::Si, &c));
     let (mut sir, mut work) = split_at_mut(&mut rest, front_len(Class::Sir, &c));
 
-    // ⟨I|E|J⟩ and ⟨J|E|I⟩: C_IJ reads the second, C_JI the first.
+    // ⟨J|E|I⟩, which C_IJ reads.
     let (vi, vj) = (part(vectors.0, 0, n_det), part(vectors.1, 0, n_det));
-    for ((bra, ket), to) in [((&vi, &vj), &mut ij), ((&vj, &vi), &mut ji)] {
-        let (mut d1, mut rest) = split_at_mut(to, a2);
+    {
+        let (mut d1, mut rest) = split_at_mut(&mut ji, a2);
         let (mut d2, mut d3) = split_at_mut(&mut rest, a4);
         trans_rdm3(
             gpu,
             sets,
-            (bra, ket),
+            (&vj, &vi),
             (parity, parity),
             (&mut d1, &mut d2, &mut d3),
             &mut work,
@@ -448,40 +447,36 @@ where
         fill_rows(gpu, class, frame, front, &mut work)?;
     }
 
-    // Both orders' entries over one frame, and the kets.
+    // The entry over the ket's frame, and the ket.
     let tail = |class: Class| {
         let len = rows_len(class, &c);
         (front_len(class, &c) - len, len)
     };
     let ((r0, rn), (s0, sn), (q0, qn)) = (tail(Class::Sr), tail(Class::Si), tail(Class::Sir));
-    let base = EnergyInputs {
+    let entry = EnergyInputs {
         h1e: part(&zeros, 0, a2),
         h2e: part(&zeros, 0, a4),
         h1e_v_sr: part(&sr, r0, rn),
         h1e_v_si: part(&si, s0, sn),
         h1e_v_sir: part(&sir, q0, qn),
-        dm1: part(&ij, 0, a2),
-        dm2: part(&ij, a2, a4),
-        dm3: part(&ij, a2 + a4, a6),
+        dm1: part(&ji, 0, a2),
+        dm2: part(&ji, a2, a4),
+        dm3: part(&ji, a2 + a4, a6),
         f3ca: part(&zeros, 0, a6),
         f3ac: part(&zeros, 0, a6),
         delta: part(&delta, 0, a2),
         e_core: &frame.canonical.e_core[space.frozen..],
         e_virt: &frame.canonical.e_virt,
     };
-    let reversed = EnergyInputs {
-        dm1: part(&ji, 0, a2),
-        dm2: part(&ji, a2, a4),
-        dm3: part(&ji, a2 + a4, a6),
-        ..base
-    };
-    let pairs = [None, Some(base), Some(reversed), None];
-    let kets = [ket(solutions.0, &c), ket(solutions.1, &c)];
+    // PC's call takes a pair with its transpose; both orders are this one
+    // entry on this one ket, and the first is read.
+    let ket = ket(solution, &c);
+    let kets = [ket.clone(), ket];
     let out = pc_effective_hamiltonian(
         gpu,
         &c,
         &frame.blocks,
-        &pairs,
+        &[None, Some(entry), Some(entry), None],
         &kets,
         Batch::Budget,
         0.0,
@@ -491,13 +486,10 @@ where
         info,
     )
     .map_err(|e| e.with_context("caspt2 couplings"))?;
-    let classes = |at: usize| -> Result<[f64; 8]> {
-        let element = out[at]
-            .as_ref()
-            .ok_or_else(|| Error::config("caspt2 couplings: a pair's element is missing"))?;
-        Ok(element.classes.each_ref().map(|k| k.energy))
-    };
-    Ok([classes(1)?, classes(2)?])
+    let element = out[1]
+        .as_ref()
+        .ok_or_else(|| Error::config("caspt2 couplings: the pair's element is missing"))?;
+    Ok(element.classes.each_ref().map(|k| k.energy))
 }
 
 /// The solve `solution` as PC's coupling reads a ket (the module's "The

@@ -5,6 +5,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod caspt2_xdw_weights;
 mod casscf_cubic_reference_guard;
 mod cubic_dynamic;
 mod cubic_rotation;

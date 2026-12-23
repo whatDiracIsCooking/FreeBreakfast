@@ -9,7 +9,8 @@
 //! - **H_eff** (`water_heff_matches_the_oracle`,
 //!   `lih_heff_matches_the_oracle`): unshifted, at the manifest's
 //!   real and imaginary shifts and at its IPEA, each rotated state solved
-//!   to a residual of 1e-10, every C_IJ (`caspt2::couplings`; its diagonal
+//!   to a residual of 1e-10, every C_IJ (`caspt2::couplings`, each ordered
+//!   pair over the one XMS frame; its diagonal
 //!   the state's corrected E2, the oracle's `corrected`, where the
 //!   oracle's C_II is E_shift), every element of H_eff and its eigenvalues
 //!   against the oracle's within 1e-8 hartree, the coupled solve's bar:
@@ -247,13 +248,13 @@ fn xms(
             let mut coupling = vec![0.0; n * n];
             for i in 0..n {
                 coupling[i * n + i] = solutions[i].e2;
-                for j in i + 1..n {
-                    let [ij, ji] = couplings(
+                for j in (0..n).filter(|&j| j != i) {
+                    let ij = couplings(
                         gpu,
                         &inputs[0],
                         ((&sets.0, &sets.1), Parity::None),
                         (&part(&vectors[i], 0, dim), &part(&vectors[j], 0, dim)),
-                        (&solutions[i], &solutions[j]),
+                        &solutions[j],
                         &mut host,
                         &mut host_info,
                         &mut work,
@@ -261,7 +262,6 @@ fn xms(
                     )
                     .unwrap_or_else(|e| panic!("{name} {key} ({i}, {j}): {e}"));
                     coupling[i * n + j] = ij.iter().sum();
-                    coupling[j * n + i] = ji.iter().sum();
                 }
             }
             println!(

@@ -35,9 +35,13 @@
 //!   dm1, the average density at the reference's weights, F_IJ over its
 //!   Fock, the rotation U that diagonalizes it and the rotated roots.
 //! - **XMS's H_eff** ([`couplings`], [`couplings_scratch`],
-//!   [`effective_hamiltonian`]): each rotated pair's C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩
-//!   class by class from J̃'s amplitudes, and H_eff over the reference
-//!   block Uᵀ R U, its eigenpairs over the rotated and the input roots.
+//!   [`effective_hamiltonian`]): each ordered rotated pair's
+//!   C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ class by class from J̃'s amplitudes in J̃'s frame,
+//!   and H_eff over the reference block Uᵀ R U, its eigenpairs over the
+//!   rotated and the input roots.
+//! - **XDW and RMS** ([`xdw`]): the dynamic weights ω over the rotated
+//!   states, each state's density, Fock and canonical frame from them,
+//!   and XMS's couplings and H_eff over those frames.
 //!
 //! # The Fock
 //!
@@ -96,6 +100,7 @@ pub mod sigma_it;
 pub mod sigma_ta;
 mod solve;
 pub mod state;
+pub mod xdw;
 mod xms;
 
 pub use shift::Shift;
