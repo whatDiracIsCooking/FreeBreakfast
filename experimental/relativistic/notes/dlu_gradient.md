@@ -60,25 +60,28 @@ needed. `AtomicX` is refused (`atomic_x_is_refused`).
 
 ## The approximation's size in a gradient (not gated)
 
-`reference/dlu_gradient.py` writes PySCF's converged spin-free X2C RHF
-density (`sfx2c1e`, `approx` `1e`, `conv_tol` 1e-11) in the tree's order
-and normalization, and PySCF's molecular X2C core-Hamiltonian gradient
-**with response** at it, `Σ D ⊙ ∂h_X2C`
-(`x2c.sfx2c1e_grad.hcore_grad_generator`). The test
+The density is the converged X2C DF-RHF one, computed by
+`experimental/host_scf` over the crate's own core Hamiltonian
+(`notes/rhf.md`, #5787; PySCF's exact-integral one before it, where
+HBr's difference was 2.69e-7 and the others the same to 0.3%).
+`reference/dlu_gradient.py` writes PySCF's molecular X2C core-Hamiltonian
+gradient **with response**, `Σ D ⊙ ∂h_X2C`
+(`x2c.sfx2c1e_grad.hcore_grad_generator`), at PySCF's own converged
+density of the same SCF (`rhf.py`'s). The test
 `approximation_size_at_the_x2c_density` prints the DLU gradient at the
-same density against the tree's own molecular X2C gradient with response,
+computed density against the tree's own molecular X2C gradient with response,
 `x2c_gradient::x2c_gradient` (#5456), and against PySCF's:
 
 | Molecule | n | N | max \|g_DLU − g_X2C\| | relative to largest | largest \|g_X2C\| | x2c_gradient vs PySCF |
 |----------|---|---|----------------------|---------------------|-------------------|-----------------------|
 | water | 24 | 40 | 1.21e-5 | 2.0e-6 | 5.91 | 9.0e-10 |
-| H2S | 28 | 55 | 3.73e-6 | 5.3e-7 | 7.05 | 1.8e-9 |
-| HBr | 32 | 84 | 2.69e-7 | 2.6e-8 | 10.1 | 2.7e-9 |
+| H2S | 28 | 55 | 3.74e-6 | 5.3e-7 | 7.04 | 1.8e-9 |
+| HBr | 32 | 84 | 2.75e-7 | 2.7e-8 | 10.1 | 3.9e-9 |
 
 (hartree/bohr; `g_X2C` is the tree's `x2c_gradient`. Against PySCF's
 gradient the DLU's differences are the same to the digits shown, HBr's
-2.66e-7: the tree's X2C gradient and PySCF's agree to ~1e-9, the 1e-9
-rounding of the committed PySCF gradient. These are the one-electron core
+2.79e-7: the tree's X2C gradient and PySCF's agree to 4e-9, the 1e-9
+rounding of the committed PySCF gradient and the two SCFs' densities. These are the one-electron core
 Hamiltonian's part of the gradient alone, the part the decoupling
 changes.) Against a gradient tolerance of ~1e-5 hartree/bohr the DLU's
 error is at it for water and well under it for H2S and HBr. That HBr's is
@@ -104,8 +107,7 @@ but that is a different program.
 The cloud container, `OMP_NUM_THREADS=2`. `reference/dlu_gradient.py`
 (from the worktree root, `OMP_NUM_THREADS=2 uv run --group tools
 experimental/relativistic/reference/dlu_gradient.py`): 4.7–5.8 s wall per
-run; two reruns after the density was rounded to 1e-10 rewrote every file
-byte for byte (unrounded, the densities' last bits moved between runs).
+run.
 `cargo test --locked --test dlu_gradient`: 8.1 s debug for the three
 tests (the 54 forward evaluations of the difference dominate), 0.56 s
 release.

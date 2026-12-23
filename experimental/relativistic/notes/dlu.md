@@ -104,6 +104,9 @@ up (the full `R` couples the atoms; the DLU's does not); for HBr the two
 variants' largest matrix gaps are nearly equal, so there the largest one
 comes from `X`.
 
+Over fitted J and K the crate computes these itself (`notes/rhf.md`): the
+two differences are the same to 1e-7 hartree.
+
 ## Runs
 
 The cloud container, `OMP_NUM_THREADS=2`. `reference/dlu.py` (from the

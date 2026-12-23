@@ -11,6 +11,8 @@
 //!   1e-3 bohr, one Richardson level, within 1e-7 of the gradient's largest
 //!   element, and `Σ_A g_A = 0` within 1e-10 of it.
 
+mod common;
+
 use std::time::Instant;
 
 use fb_basis::BasisStamp;
@@ -217,16 +219,17 @@ fn gradient_matches_a_central_difference_and_sums_to_zero() {
     println!("largest vs difference: {worst:.2e}, sum rule {worst_sum:.2e}");
 }
 
-/// Not gated (check (a) is the gate): the gradient at water's X2C-RHF
-/// density against PySCF's `sfx2c1e_grad` (`reference/x2c_gradient.py`),
-/// printed for `notes/x2c_gradient.md`.
+/// Not gated (check (a) is the gate): the gradient at water's X2C DF-RHF
+/// density, computed here (`common::rhf`), against PySCF's `sfx2c1e_grad`
+/// at PySCF's own (`reference/x2c_gradient.py`), printed for `notes/x2c_gradient.md`.
 #[test]
 fn gradient_beside_pyscf() {
     let c = molecules::light_speed().unwrap();
     let (test, stamp) = molecule("water");
-    let d = molecules::read_reference("x2c_gradient/water_density").unwrap();
+    let core = x2c_core_hamiltonian(&stamp, &test.molecule, c).unwrap();
+    let d = common::rhf(&test, &core).density;
     let want = molecules::read_reference("x2c_gradient/water_gradient").unwrap();
-    let got = x2c_gradient(&stamp, &test.molecule, &d.data, c).unwrap();
+    let got = x2c_gradient(&stamp, &test.molecule, &d, c).unwrap();
     let scale = max_abs(&want.data);
     let error = got
         .iter()

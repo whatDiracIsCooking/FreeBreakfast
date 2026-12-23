@@ -124,7 +124,8 @@ SCF (`conv_tol` 1e-11) over `T + V` and over the X2C core Hamiltonian
 
 The shift grows roughly as `Z⁴` of the heaviest atom: millihartree tens
 for the first row, about a hartree for S, 25 hartree for Br, all of it
-the core's.
+the core's. Over fitted J and K the crate computes the shift itself, the
+same to the digits shown (`notes/rhf.md`).
 
 ## Runs
 

@@ -153,14 +153,14 @@ hold it (the adjoints are a fixed matrix for all of them): 9.5e-16.
 
 ## Beside PySCF (not gated)
 
-`reference/x2c_gradient.py`: water's X2C-RHF density in contracted
-cc-pVDZ (`conv_tol` 1e-11, carried to the tree's normalization and
-rounded to 1e-10: `reference/data/x2c_gradient/water_density.npy`), and
-`Σ D ∂h/∂R` from `pyscf.x2c.sfx2c1e_grad.hcore_grad_generator` with the
+`reference/x2c_gradient.py`: at PySCF's converged X2C DF-RHF density of
+water in contracted cc-pVDZ (`rhf.py`'s), `Σ D ∂h/∂R` from `pyscf.x2c.sfx2c1e_grad.hcore_grad_generator` with the
 default `xuncontract` (`water_gradient.npy`). `tests/x2c_gradient.rs`'s
-`gradient_beside_pyscf` prints the comparison: **2.4e-14** of the largest
-element, 5.906 hartree/bohr (every one of the nine numbers agrees to 12
-printed digits). A third program's number, implied by (a), and not held
+`gradient_beside_pyscf` prints the comparison at the density
+`experimental/host_scf` computes over the crate's own core Hamiltonian
+(`notes/rhf.md`, #5787): **1.9e-10** of the largest element, 5.906
+hartree/bohr, which is the two SCFs' stopping error (at one density read
+by both sides, before #5787, 2.4e-14). A third program's number, implied by (a), and not held
 to a bar.
 
 ## Runs
