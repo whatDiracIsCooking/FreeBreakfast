@@ -240,6 +240,7 @@ impl Config {
             dt: d.dt,
             time: d.time,
             elements: Elements::Centroid,
+            substeps: 1,
         }
     }
 

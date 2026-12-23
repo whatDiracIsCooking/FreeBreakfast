@@ -104,6 +104,7 @@ fn settings(mode: Coupling, spawning: Spawning, dt: f64, elements: Elements) -> 
         dt,
         time: TIME,
         elements,
+        substeps: 1,
     }
 }
 

@@ -69,6 +69,7 @@ pub fn settings(dt: f64, time: f64) -> Settings {
         dt,
         time,
         elements: Elements::Centroid,
+        substeps: 1,
     }
 }
 

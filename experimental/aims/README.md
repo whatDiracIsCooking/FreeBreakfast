@@ -253,6 +253,49 @@ motion does not depend on the amplitudes), 1215 pair-ends are screened,
 4433 evaluations are made against 5681, and the populations move by
 1.2e-7, under the screen's own 1e-3.
 
+## Amplitude substeps (`Settings::substeps`, #5422)
+
+The amplitude step is one midpoint exponential per nuclear step,
+`c ← exp(−i Δt ½ (M_n + M_{n+1})) c` with `M = S⁻¹ (H − i Ṡ)` (`note.md`
+§8), and it misses Magnus's commutator term, `(Δt²/12) [M_n, M_{n+1}]`.
+`Settings::substeps` (`Basis::with_substeps`, at least 1, default 1;
+`run::alone` builds the basis with it, and a run refuses a basis whose
+count is not its settings') splits it: `M` is interpolated linearly across
+the step, `M(s) = (1 − s) M_n + s M_{n+1}`, and substep `j` applies
+`exp(−i (Δt/n) M(s_j))` at its midpoint `s_j = (j + ½)/n`. No electronic
+evaluation is added. `M` itself is interpolated, not `S`, `H` and `Ṡ`, so
+`n = 1` is the midpoint exponential's arithmetic: the `cut` binary's 78
+lines are identical to the run before the change, and the run tests pass
+unchanged. The count rides in the basis, the settings and the checkpoint.
+
+`Step::drift_bound` takes the count: each substep misses `(Δt/n)²/12` of
+the commutator of its ends, `[M_n, M_{n+1}]/n`, so the commutator term
+falls as `1/n²`. The trapezoid's curvature term,
+`(Δt/12)(M_{n+1} − 2M_n + M_{n−1})`, does not fall: the interpolant is
+linear, so what a curved `M` departs from it by is the same at every `n`,
+and only a smaller `Δt` or an `M` evaluated inside the step reduces it.
+On the cone that term is most of the bound, which is why the bound barely
+moves with `n` below.
+
+`run::tests::substeps_converge_at_second_order`, on the cone at an offset
+of one width (seed 4962, dt = 2 to t = 600, mode `Vector`, spawning on,
+13 spawns; every `n` makes the same spawns and TBFs, the TBFs' motion not
+depending on the amplitudes), measured 2026-12-23: the final amplitudes'
+largest error against n = 1024, and the norm's drift within its bound:
+
+| n | amplitude error | ratio | drift | bound |
+|---|---|---|---|---|
+| 2 | 3.11e-4 | | 2.09e-5 | 0.441 |
+| 4 | 7.78e-5 | 4.00 | 1.67e-5 | 0.436 |
+| 8 | 1.94e-5 | 4.00 | 1.57e-5 | 0.434 |
+| 16 | 4.86e-6 | 4.00 | 1.54e-5 | 0.434 |
+
+Second order in the substep (the bar: 3 to 5 per doubling). The drift
+levels off near 1.5e-5: what is left is the curvature term's, which no
+substep count reaches. `run::tests::a_resumed_run_is_the_uninterrupted_one`
+runs at 1 and 4 substeps, both modes, and resumes to the uninterrupted run
+to the bit at each.
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path
@@ -285,9 +328,9 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 66 pass (65 in the library, the `cone` binary's
-one), none ignored, in debug on 4 cores in 20 s (the library) and 10 s
-(the `cone` binary's). Three of the 64 are
+`cargo test --locked`: 67 pass (66 in the library, the `cone` binary's
+one), none ignored, in debug on 4 cores in 143 s (the library, beside
+other builds on the same cores) and 11 s (the `cone` binary's). Three of the 64 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
 child's energy within 1e-12 of its parent's along each direction. One is
@@ -297,7 +340,8 @@ signed zeros, subnormals and infinities among them; the fields round-trip;
 a field out of place is refused by name), the surrogate's persisted state,
 and `run::tests::a_resumed_run_is_the_uninterrupted_one`. One is #5190's,
 `run::tests::the_cap_and_the_screen`; `fields_round_trip` also round-trips
-`Refusal::Capped`.
+`Refusal::Capped`. One is #5422's,
+`run::tests::substeps_converge_at_second_order`.
 
 ## Initial conditions from normal modes (`hessian`, `initial`)
 
