@@ -152,15 +152,20 @@ impl<'a> Pair<'a> {
         self.w.iter().map(|w| self.overlap * w).collect()
     }
 
-    /// `⟨χ_i|−∇²/2m|χ_j⟩`, one mass for every coordinate.
-    pub fn kinetic(&self, mass: f64) -> Complex64 {
-        let laplacian: Complex64 = (0..self.w.len())
+    /// `⟨χ_i|−Σ_k ∂_k²/2m_k|χ_j⟩`, `masses[k]` the mass `m_k` of coordinate k.
+    ///
+    /// # Panics
+    ///
+    /// If `masses` does not have D entries.
+    pub fn kinetic(&self, masses: &[f64]) -> Complex64 {
+        assert_eq!(masses.len(), self.w.len(), "one mass per coordinate");
+        (0..self.w.len())
             .map(|k| {
                 let (a, b) = (self.bra.width[k], self.ket.width[k]);
-                self.w[k] * self.w[k] - 2.0 * a * b / (a + b)
+                let laplacian = self.w[k] * self.w[k] - 2.0 * a * b / (a + b);
+                -self.overlap * laplacian / (2.0 * masses[k])
             })
-            .sum();
-        -self.overlap * laplacian / (2.0 * mass)
+            .sum()
     }
 
     /// `⟨χ_i|∂_t χ_j⟩`, the ket moving by `motion` (the bra held still).
@@ -321,21 +326,22 @@ mod tests {
             + 105.0 * s2.powi(4)
     }
 
-    /// (a) `T_ij = −(1/2m) Σ_k ∂²S/∂R_jk²` (since `∂χ_j/∂R_jk = −∂_k χ_j`),
-    /// by a central second difference. Its error per coordinate is
-    /// truncation `h²/12 · max|∂⁴S/∂R_k⁴|` plus rounding `4 ε_S / h²`.
-    /// `|∂⁴S/∂R_k⁴| = |⟨χ_i|∂_k⁴χ_j⟩| ≤ ‖∂_k⁴χ_j‖ = √E[k_k^8]` by Cauchy–Schwarz,
-    /// at every displaced centre (the norm does not depend on R). `h` balances
-    /// the two terms; the bar is their sum over k, times `1/2m`.
-    fn check_kinetic(d: usize, seed: u64) {
+    /// (a) `T_ij = −Σ_k (1/2m_k) ∂²S/∂R_jk²` (since `∂χ_j/∂R_jk = −∂_k χ_j`),
+    /// by a central second difference, at the masses `masses`. Its error per
+    /// coordinate is truncation `h²/12 · max|∂⁴S/∂R_k⁴|` plus rounding
+    /// `4 ε_S / h²`. `|∂⁴S/∂R_k⁴| = |⟨χ_i|∂_k⁴χ_j⟩| ≤ ‖∂_k⁴χ_j‖ = √E[k_k^8]`
+    /// by Cauchy–Schwarz, at every displaced centre (the norm does not depend
+    /// on R). `h` balances the two terms; the bar is their sum over k, each
+    /// times its `1/2m_k`.
+    fn check_kinetic(masses: &[f64], seed: u64) {
+        let d = masses.len();
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
-        let mass = 1.7;
         for _ in 0..16 {
             let (gi, gj) = (draw(&mut rng, d), draw(&mut rng, d));
-            let closed = Pair::new(&gi, &gj).kinetic(mass);
+            let closed = Pair::new(&gi, &gj).kinetic(masses);
             let mut difference = Complex64::new(0.0, 0.0);
             let mut bar = 0.0;
-            for k in 0..d {
+            for (k, m) in masses.iter().enumerate() {
                 let m4 = eighth_moment(gj.momentum[k], gj.width[k]).sqrt();
                 let h = (48.0 * OVERLAP_ROUNDING / m4).powf(0.25);
                 let at = |shift: f64| {
@@ -343,11 +349,10 @@ mod tests {
                     g.centre[k] += shift;
                     Pair::new(&gi, &g).overlap()
                 };
-                difference += (at(h) - 2.0 * at(0.0) + at(-h)) / (h * h);
-                bar += h * h / 12.0 * m4 + 4.0 * OVERLAP_ROUNDING / (h * h);
+                difference += (at(h) - 2.0 * at(0.0) + at(-h)) / (h * h) / (2.0 * m);
+                bar += (h * h / 12.0 * m4 + 4.0 * OVERLAP_ROUNDING / (h * h)) / (2.0 * m);
             }
-            let numeric = -difference / (2.0 * mass);
-            let bar = bar / (2.0 * mass);
+            let numeric = -difference;
             assert!(
                 (numeric - closed).norm() < bar,
                 "kinetic {closed} vs difference {numeric}, bar {bar:e}"
@@ -357,12 +362,20 @@ mod tests {
 
     #[test]
     fn kinetic_matches_second_difference_1d() {
-        check_kinetic(1, 1);
+        check_kinetic(&[1.7], 1);
     }
 
     #[test]
     fn kinetic_matches_second_difference_2d() {
-        check_kinetic(2, 2);
+        check_kinetic(&[1.7, 1.7], 2);
+    }
+
+    /// The same check with a different mass on each coordinate, a ratio of up
+    /// to 2000 between them (a proton beside a heavy atom, in electron masses).
+    #[test]
+    fn kinetic_matches_second_difference_at_unequal_masses() {
+        check_kinetic(&[1.7, 0.4], 7);
+        check_kinetic(&[2000.0, 1.0, 37.5], 8);
     }
 
     /// (a) `⟨χ_i|∂_t χ_j⟩ = dS/dτ` with the ket's `R`, `P`, `γ` advanced along
@@ -440,7 +453,7 @@ mod tests {
             let pair = Pair::new(&g, &g);
             let pp: f64 = g.momentum.iter().map(|p| p * p).sum();
             let alpha: f64 = g.width.iter().sum();
-            let t = pair.kinetic(mass);
+            let t = pair.kinetic(&vec![mass; d]);
             assert!((t - (pp + alpha) / (2.0 * mass)).norm() < 1e-15 * (pp + alpha));
             // With Ṙ = P/m, Ṗ = −∇E, γ̇ = P²/2m − E: −i (P²/2m + E).
             let energy = -0.3;

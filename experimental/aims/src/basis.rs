@@ -50,7 +50,7 @@ pub const SCREEN: f64 = 1e-6;
 /// The form of the coupling between two TBFs on different states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coupling {
-    /// `−(1/m) S^χ d_IJ(R_c) · w`, `d` from one evaluation at the pair's centroid (`note.md` §6).
+    /// `−S^χ Σ_k d_IJ,k(R_c) w_k / m_k`, `d` from one evaluation at the pair's centroid (`note.md` §6).
     Vector,
     /// `−(i/2) S^χ (τ̄⁽ⁱ⁾_IJ + τ̄⁽ʲ⁾_IJ)`, from each TBF's step overlap by
     /// norm-preserving interpolation; no coupling vector is asked for (`note.md` §7).
@@ -323,8 +323,8 @@ impl<C: Clone> Basis<C> {
         assert!(!tbfs.is_empty(), "a basis needs a TBF");
         assert_eq!(tbfs.len(), amplitudes.len(), "one amplitude per TBF");
         assert!(
-            tbfs.iter().all(|t| t.mass() == tbfs[0].mass()),
-            "one mass for every TBF"
+            tbfs.iter().all(|t| t.masses() == tbfs[0].masses()),
+            "the same masses for every TBF"
         );
         Basis {
             tbfs,
@@ -364,7 +364,7 @@ impl<C: Clone> Basis<C> {
     }
 
     /// Under [`Elements::Quadrature`], TBF `tbf`'s coupling to `state`
-    /// averaged over its own density at its current point: `|⟨χ|d_IJ|χ⟩ · P/m|`
+    /// averaged over its own density at its current point: `|Σ_k ⟨χ|d_IJ,k|χ⟩ P_k/m_k|`
     /// in mode `Vector`, `|Σ_k W_k τ̄_k|` over the last step in mode
     /// `Overlap`. `None` under [`Elements::Centroid`], or before a step has
     /// assembled the current point.
@@ -384,9 +384,13 @@ impl<C: Clone> Basis<C> {
     ///
     /// # Panics
     ///
-    /// If its mass is not the basis's.
+    /// If its masses are not the basis's.
     pub fn add(&mut self, tbf: Tbf<C>) {
-        assert_eq!(tbf.mass(), self.tbfs[0].mass(), "one mass for every TBF");
+        assert_eq!(
+            tbf.masses(),
+            self.tbfs[0].masses(),
+            "the same masses for every TBF"
+        );
         self.tbfs.push(tbf);
         self.amplitudes.push(Complex64::new(0.0, 0.0));
         self.cache = None;
@@ -603,7 +607,7 @@ fn pieces<C: Clone, E: Electronic<Carried = C>>(
         return quadrature_pieces(tbfs, mode, n, electronic, previous, dt);
     }
     let n = tbfs.len();
-    let m = tbfs[0].mass();
+    let m = tbfs[0].masses();
     let (mut s, mut same, mut sdot, mut cross) = (
         Matrix::zeros(n),
         Matrix::zeros(n),
@@ -647,9 +651,10 @@ fn pieces<C: Clone, E: Electronic<Carried = C>>(
                         let dw: Complex64 = d
                             .iter()
                             .zip(pair.gradient())
-                            .map(|(x, g)| sign * x * g)
+                            .zip(m)
+                            .map(|((x, g), m)| sign * x * g / m)
                             .sum();
-                        cross[(a, b)] = -dw / m;
+                        cross[(a, b)] = -dw;
                     }
                 }
                 Coupling::Overlap => {
@@ -827,7 +832,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
     dt: f64,
 ) -> Result<Pieces<C>, Error> {
     let count = tbfs.len();
-    let m = tbfs[0].mass();
+    let m = tbfs[0].masses();
     let states = tbfs[0].point().energies.len();
     let (mut s, mut same, mut sdot, mut cross) = (
         Matrix::zeros(count),
@@ -881,7 +886,8 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
                             let d = p.coupling(st, j).expect("the wanted coupling");
                             d.iter()
                                 .zip(&g.momentum)
-                                .map(|(d, p)| d * p / m)
+                                .zip(m)
+                                .map(|((d, p), m)| d * p / m)
                                 .sum::<f64>()
                                 .into()
                         });
@@ -960,9 +966,11 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
                         };
                         let evaluated = evaluate_nodes(electronic, ti, nodes, &want, None)?;
                         if evaluated.signed {
-                            // −(1/m) ⟨χ_i| d·∇ + ½∇·d |χ_j⟩, the Hermitian form:
-                            // d(r) · ½[(∂χ_j)/χ_j − conj((∂χ_i)/χ_i)].
-                            let mut h = Complex64::new(0.0, 0.0);
+                            // −Σ_k (1/m_k) ⟨χ_i| d_k ∂_k + ½∂_k d_k |χ_j⟩, the
+                            // Hermitian form: Σ_k d_k(r) ½[(∂_k χ_j)/χ_j −
+                            // conj((∂_k χ_i)/χ_i)] / m_k, each k's node sum
+                            // divided by its mass.
+                            let mut hk = vec![Complex64::new(0.0, 0.0); m.len()];
                             for ((w, r), p) in nodes
                                 .weights
                                 .iter()
@@ -972,22 +980,20 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
                                 let d = p.coupling(si, sj).expect("the wanted coupling");
                                 largest_coupling = largest_coupling
                                     .max(d.iter().map(|x| x * x).sum::<f64>().sqrt());
-                                let dw: Complex64 = (0..r.len())
-                                    .map(|k| {
-                                        let (a, b) = (gi.width[k], gj.width[k]);
-                                        let half = 0.5
-                                            * Complex64::new(
-                                                -2.0 * b * (r[k] - gj.centre[k])
-                                                    + 2.0 * a * (r[k] - gi.centre[k]),
-                                                gi.momentum[k] + gj.momentum[k],
-                                            );
-                                        d[k] * half
-                                    })
-                                    .sum();
-                                h += w * dw;
+                                for (k, sum) in hk.iter_mut().enumerate() {
+                                    let (a, b) = (gi.width[k], gj.width[k]);
+                                    let half = 0.5
+                                        * Complex64::new(
+                                            -2.0 * b * (r[k] - gj.centre[k])
+                                                + 2.0 * a * (r[k] - gi.centre[k]),
+                                            gi.momentum[k] + gj.momentum[k],
+                                        );
+                                    *sum += w * (d[k] * half);
+                                }
                             }
-                            cross[(i, j)] = -h / m;
-                            cross[(j, i)] = -h.conj() / m;
+                            let h: Complex64 = hk.iter().zip(m).map(|(h, m)| h / m).sum();
+                            cross[(i, j)] = -h;
+                            cross[(j, i)] = -h.conj();
                             by_nodes = true;
                         }
                     }
@@ -1027,9 +1033,10 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
                         let dw: Complex64 = d
                             .iter()
                             .zip(pair.gradient())
-                            .map(|(x, g)| sign * x * g)
+                            .zip(m)
+                            .map(|((x, g), m)| sign * x * g / m)
                             .sum();
-                        cross[(a, b)] = -dw / m;
+                        cross[(a, b)] = -dw;
                     }
                 }
                 Coupling::Overlap => {
@@ -1257,7 +1264,7 @@ mod tests {
         let mut draw =
             || -> (f64, f64) { (rng.random_range(-0.25..0.25), rng.random_range(-1.0..1.0)) };
         let mut s = Surrogate::new(cut, Signs::Seeded(seed));
-        let m = cut.mass();
+        let m = &[cut.mass()];
         let (dx, dp) = draw();
         let a = Tbf::new(&mut s, gaussian(x0 + dx, 20.0 + dp), UPPER, m, vec![]).unwrap();
         let (dx, dp) = draw();
@@ -1458,7 +1465,7 @@ mod tests {
                 let a = &basis.tbfs()[0];
                 let mut g = a.gaussian().clone();
                 g.centre[0] += 0.4;
-                let m = a.mass();
+                let m = a.masses();
                 let child =
                     Tbf::continuing(&mut s, g, UPPER, m, vec![], a.carried(), a.signs()).unwrap();
                 let before = basis.norm();
@@ -1522,9 +1529,17 @@ mod tests {
         let m = Cut::WIDE.mass();
         let g = gaussian(-0.3, 20.0);
         for _ in 0..8 {
-            let a = Tbf::new(&mut s, g.clone(), UPPER, m, vec![(0, 1)]).unwrap();
-            let b = Tbf::continuing(&mut s, g.clone(), LOWER, m, vec![], a.carried(), a.signs())
-                .unwrap();
+            let a = Tbf::new(&mut s, g.clone(), UPPER, &[m], vec![(0, 1)]).unwrap();
+            let b = Tbf::continuing(
+                &mut s,
+                g.clone(),
+                LOWER,
+                &[m],
+                vec![],
+                a.carried(),
+                a.signs(),
+            )
+            .unwrap();
             let d = a.point().coupling(0, 1).unwrap()[0];
             let c = vec![Complex64::new(1.0, 0.0); 2];
             let mut basis = Basis::new(vec![a, b], c, Coupling::Vector);
@@ -1543,7 +1558,7 @@ mod tests {
     #[test]
     fn an_ill_conditioned_overlap_is_refused() {
         let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(44));
-        let m = Cut::WIDE.mass();
+        let m = &[Cut::WIDE.mass()];
         let a = Tbf::new(&mut s, gaussian(-4.0, 20.0), UPPER, m, vec![]).unwrap();
         let b = a.clone();
         let c = vec![Complex64::new(1.0, 0.0), Complex64::new(0.0, 0.0)];
@@ -1624,7 +1639,8 @@ mod tests {
                     vec![ALPHA; d],
                 )
             };
-            let m = model.mass();
+            let masses = vec![model.mass(); d];
+            let m = &masses[..];
             let mut s = Surrogate::new(model.clone(), Signs::Seeded(seed));
             let (ga, gb, gc) = (draw(&mut rng), draw(&mut rng), draw(&mut rng));
             let a = Tbf::new(&mut s, ga.clone(), UPPER, m, vec![]).unwrap();
@@ -1671,7 +1687,7 @@ mod tests {
                         + dense(gi, gj, h, half, |r| point(r).energies[ti.state()].into())
                 } else {
                     // H_ij = −(1/m) ⟨χ_i| d_10 · ½[(∂χ_j)/χ_j − conj((∂χ_i)/χ_i)] |χ_j⟩.
-                    -sigma / m
+                    -sigma / m[0]
                         * dense(gi, gj, h, half, |r| {
                             let p = point(r);
                             let d01 = p.coupling(0, 1).unwrap();

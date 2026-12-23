@@ -45,7 +45,8 @@ fn generator(
     exact_energy: bool,
     exact_coupling: bool,
 ) -> Mat {
-    let m = parent.mass();
+    // One coordinate: its mass.
+    let m = parent.masses()[0];
     let zero = Complex64::new(0.0, 0.0);
     let mut g = [[zero; 2]; 2];
     for (a, t) in [(0, parent), (1, child)] {
@@ -65,7 +66,7 @@ fn generator(
             t.potential()
         };
         g[a][a] =
-            pair.kinetic(m) + e - Complex64::new(0.0, 1.0) * pair.time_derivative(&t.motion());
+            pair.kinetic(&[m]) + e - Complex64::new(0.0, 1.0) * pair.time_derivative(&t.motion());
     }
     let (gp, gc) = (parent.gaussian(), child.gaussian());
     let pair = Pair::new(gp, gc);
@@ -118,7 +119,7 @@ fn main() {
         let m = cut.mass();
         let mut s = Surrogate::new(cut, Signs::Off);
         let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![ALPHA]);
-        let parent = Tbf::new(&mut s, g, 1, m, vec![(1, 0)]).expect("the TBF");
+        let parent = Tbf::new(&mut s, g, 1, &[m], vec![(1, 0)]).expect("the TBF");
         let settings = Settings {
             mode: Coupling::Vector,
             spawning: Spawning::new(Direction::Coupling),
