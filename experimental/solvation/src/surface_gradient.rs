@@ -71,13 +71,7 @@ impl<'a> SurfaceGradient<'a> {
     #[must_use]
     pub fn d(&self, a: &[f64], b: &[f64]) -> Vec<f64> {
         self.pairs(a, b, |pair, q| {
-            // D = g (d·n), ∇g = g'/r d, g' = −3g/r + 4ζ³ exp(−x²)/(√π r).
-            let n = self.surface.normals[q];
-            let (g, r2) = (pair.field(), pair.r * pair.r);
-            let zeta = pair.x / pair.r;
-            let gauss = 2.0 * FRAC_2_SQRT_PI * zeta.powi(3) * (-pair.x * pair.x).exp();
-            let slope = (gauss - 3.0 * g) / r2 * pair.along(n);
-            [0, 1, 2].map(|k| g * n[k] + slope * pair.d[k])
+            double_layer_slope(pair, self.surface.normals[q])
         })
     }
 
@@ -176,17 +170,32 @@ impl<'a> SurfaceGradient<'a> {
     }
 }
 
+/// `g'(r)/r` of [`Pair::field`]'s `g`: `(4ζ³ exp(−ζ²r²)/√π − 3g)/r²`, so
+/// `∇g` is this times `r_P − r_Q`.
+pub(crate) fn field_slope(pair: &Pair) -> f64 {
+    let zeta = pair.x / pair.r;
+    let gauss = 2.0 * FRAC_2_SQRT_PI * zeta.powi(3) * (-pair.x * pair.x).exp();
+    (gauss - 3.0 * pair.field()) / (pair.r * pair.r)
+}
+
+/// `∂D_PQ/∂r_P` of `D = g d·n`, `n` Q's normal.
+pub(crate) fn double_layer_slope(pair: &Pair, n: [f64; 3]) -> [f64; 3] {
+    let (g, slope) = (pair.field(), field_slope(pair) * pair.along(n));
+    [0, 1, 2].map(|k| g * n[k] + slope * pair.d[k])
+}
+
 /// `out += scale x`.
-fn add(out: &mut [f64], scale: f64, x: &[f64]) {
+pub(crate) fn add(out: &mut [f64], scale: f64, x: &[f64]) {
     out.iter_mut().zip(x).for_each(|(o, x)| *o += scale * x);
 }
 
 /// The elementwise product.
-fn times(a: &[f64], b: &[f64]) -> Vec<f64> {
+pub(crate) fn times(a: &[f64], b: &[f64]) -> Vec<f64> {
     a.iter().zip(b).map(|(a, b)| a * b).collect()
 }
 
-fn apply(m: MatRef<'_, f64>, x: &[f64]) -> Vec<f64> {
+/// `m x`.
+pub(crate) fn apply(m: MatRef<'_, f64>, x: &[f64]) -> Vec<f64> {
     let y = m * MatRef::from_column_major_slice(x, x.len(), 1);
     y.col(0).iter().copied().collect()
 }
