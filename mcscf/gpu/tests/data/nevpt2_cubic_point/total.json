@@ -1,22 +1,22 @@
 {
   "guard": {
     "pc": [
-      -76.22756220234929
+      -76.22756220234918
     ],
     "sc": [
-      -76.22722584611533
+      -76.22722584611543
     ]
   },
   "inputs": {
-    "tests/data/nevpt2_cubic/directional.json": "5830ef88be90905ea6cb7e1acff8b3dc4e7ddd091f4717f8570aaea454d69cc0",
-    "tests/data/nevpt2_cubic/directional_pc.npy": "84cf1ff6670e08f283375c3d8a911e1b503f37ab1aea7d57b0f74f73ede326c9",
-    "tests/data/nevpt2_cubic/directional_sc.npy": "761d272cbc362f86058722a35d01f0b3ec00e9d24039641e83ce95839c9112fb",
+    "tests/data/nevpt2_cubic/directional.json": "79f31812782a8df3f2280e4ab5290da015fd5fae985265d964577973e9d29b1f",
+    "tests/data/nevpt2_cubic/directional_pc.npy": "948f0204810dc294c6541d95d17f8b8eb3d717374ad6c8d45d7075b37f2cb25a",
+    "tests/data/nevpt2_cubic/directional_sc.npy": "5ea59b490fec621628ca59c53374775458a0271227a622e27d9a9cb96cc12823",
     "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d",
     "tests/data/nevpt2_cubic_point/responses.json": "d62552e04b8eb80eae5589995998b9aa2d93af96d5c150ce15486e0821fca7ae",
     "tests/data/nevpt2_cubic_point/responses_zx_pc.npy": "8202a4749c5ecf25c820778bc38ba741ae15f86aca0ea4ee9cb817e9c246ef2e",
     "tests/data/nevpt2_cubic_point/responses_zx_sc.npy": "d91f869b58431865487e431491eaafdea5cc194dd602ed03abe2da5ab013353d",
-    "tests/data/nevpt2_cubic_point/total_pc.npy": "1b191d5f659a8745842d1f173ceefdc78031ba8034d3855909b67dfc00cd2d97",
-    "tests/data/nevpt2_cubic_point/total_sc.npy": "8d53b640fa152c2160d46161e859c3a63ee5204f1913cae09e6ac9477f9cdccf",
+    "tests/data/nevpt2_cubic_point/total_pc.npy": "391ed2b81c363ed447c3fcf0123dac87c4a84e660f5eb14d151e96ac131bf684",
+    "tests/data/nevpt2_cubic_point/total_sc.npy": "148cc17f4e6676a6cd8fc0eaada3c5f5914013b09014078b425e9d24c3c63048",
     "tests/data/nevpt2_cubic_point/zc.json": "dd1fbb072be56879f9c9160cacb3538676ecb04cfe1df6fb79d38eb3a9ad5d60",
     "tests/data/nevpt2_cubic_point/zcx_pc.npy": "71c498d1a1b1576188f95984dff2233bd06ad9dd31ff0d91eeaae0c6f6fd14bf",
     "tests/data/nevpt2_cubic_point/zcx_sc.npy": "73da9bbb6c23e0afccac2b0d8778efa52c57c3920bd99b03cc3f9474c92e08ad"
@@ -24,7 +24,7 @@
   "provenance": {
     "card": "NVIDIA GH200 480GB",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_total_device::writes_the_difference_references --test-threads=1",
-    "revision": "e817fdbaac73-dirty"
+    "revision": "bcc417f6b651-dirty"
   },
   "record": {
     "invisible": [
@@ -75,42 +75,42 @@
     "pc": {
       "check_a": [
         {
-          "allowed": 0.5137171476531187,
-          "off": 0.00018334917391960026,
+          "allowed": 0.5149089904513012,
+          "off": 0.000673683129687519,
           "pair": [
             0,
             1
           ],
           "ratios": [
             [
-              0.8318965517241379,
+              -0.3786101083032491,
               false
             ],
             [
-              4.157332193689148,
+              4.15733321774399,
               true
             ]
           ],
-          "without_term": 1.9748740581700246
+          "without_term": 1.975731090357097
         },
         {
-          "allowed": 0.5470344935153639,
-          "off": 0.0008706849322078214,
+          "allowed": 0.5460889877037978,
+          "off": 0.0003690557619229762,
           "pair": [
             1,
             2
           ],
           "ratios": [
             [
-              5.36273987206823,
+              4.474378881987578,
               false
             ],
             [
-              3.844539265387163,
+              3.844539584779152,
               true
             ]
           ],
-          "without_term": 1.9491259015237639
+          "without_term": 1.9496275311911575
         }
       ],
       "directions": [
@@ -148,14 +148,14 @@
           -0.30195487625678624
         ]
       ],
-      "extra": 3.489643936781202e-8,
+      "extra": 3.489424685021853e-8,
       "h": [
         0.00048828125,
         0.001953125
       ],
       "inverse_norm": 66.12715649768411,
-      "kept": 2.4254938793650532e-9,
-      "max_hessian": 0.7024895919292966,
+      "kept": 2.425493893288419e-9,
+      "max_hessian": 0.7024895919697443,
       "reference_direction": [
         0.30552668112848386,
         -0.02598189574483505,
@@ -167,7 +167,7 @@
         -0.14303857688716726,
         0.03604214375827493
       ],
-      "s": 3.247094548844697e-8,
+      "s": 3.246875295693011e-8,
       "term_invisible": true,
       "v": [
         0.30552668112848386,
@@ -184,42 +184,42 @@
     "sc": {
       "check_a": [
         {
-          "allowed": 0.27234278447700905,
-          "off": 0.00010789520360843241,
+          "allowed": 0.2730137146801318,
+          "off": 0.00020352639784437798,
           "pair": [
             0,
             1
           ],
           "ratios": [
             [
-              4.039491758241758,
+              4.592775467775468,
               false
             ],
             [
-              3.9589229525211387,
+              3.9589229693251315,
               true
             ]
           ],
-          "without_term": 8.248792542233366
+          "without_term": 8.248481120298369
         },
         {
-          "allowed": 0.2681586153209213,
-          "off": 0.000124908766093057,
+          "allowed": 0.2672745553756453,
+          "off": 0.00030543267400062746,
           "pair": [
             1,
             2
           ],
           "ratios": [
             [
-              4.182847812564794,
+              4.037254803843075,
               false
             ],
             [
-              3.9617926559304335,
+              3.961792630928859,
               true
             ]
           ],
-          "without_term": 16.720013825026697
+          "without_term": 16.719583483395976
         }
       ],
       "directions": [
@@ -257,14 +257,14 @@
           -0.2849667243746981
         ]
       ],
-      "extra": 1.5611092273205212e-8,
+      "extra": 1.560813333156834e-8,
       "h": [
         0.00048828125,
         0.001953125
       ],
       "inverse_norm": 33.62948440643087,
       "kept": 0.0,
-      "max_hessian": 0.66451380883219,
+      "max_hessian": 0.6645138088291631,
       "reference_direction": [
         0.30552668112848386,
         -0.02598189574483505,
@@ -276,7 +276,7 @@
         -0.14303857688716726,
         0.03604214375827493
       ],
-      "s": 1.5611092273205212e-8,
+      "s": 1.560813333156834e-8,
       "term_invisible": false,
       "v": [
         0.30322001347323774,
@@ -299,12 +299,16 @@
       "b_shares_sc[0]": 8566575.850150878,
       "b_shares_sc[1]": 0.03037912607467232,
       "b_shares_sc[2]": 7587665.61322827,
-      "k3_adjoint_pc": 88609.08026447638,
-      "k3_adjoint_sc": 92656.9158493776,
-      "k3_relaxed_moved_pc": 582502.4126027193,
-      "k3_relaxed_moved_sc": 562817.0035778502,
-      "k3_relaxed_pc": 222736.04536236307,
-      "k3_relaxed_sc": 224906.3923627277,
+      "k3_adjoint_pc": 82203.8004468395,
+      "k3_adjoint_sc": 86062.60889625514,
+      "k3_relaxed_moved_pc": 547112.303574502,
+      "k3_relaxed_moved_sc": 522986.1078498965,
+      "k3_relaxed_pc": 131497.87278697704,
+      "k3_relaxed_sc": 129153.01481936777,
+      "k3_root_moved_pc": 493981.1062925678,
+      "k3_root_moved_sc": 498704.63414319884,
+      "k3_root_pc": 127074.05338306558,
+      "k3_root_sc": 130597.61765034425,
       "multiplier_pc[0]": 2.7710215127197175,
       "multiplier_sc[0]": 52.137483103758115,
       "responses_zcx_from_b_pc": 3128736.4303506296,
@@ -325,8 +329,8 @@
       "third_sc[3]": 4869.066904027317,
       "third_sc[4]": 15324.27289331235,
       "third_sc[5]": 7727.059183222494,
-      "total_pc[0]": 99.28733077880574,
-      "total_sc[0]": 146.0962438068885,
+      "total_pc[0]": 101.32414552996468,
+      "total_sc[0]": 148.8515836859857,
       "zcx_pc": 1330725848.8204494,
       "zcx_sc": 325951413.85523826
     }
