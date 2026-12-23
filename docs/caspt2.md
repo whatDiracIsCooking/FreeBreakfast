@@ -63,15 +63,20 @@ them before any block exists. Its modules:
 
 What it reads of other crates and modules:
 
-- **`fb-ci`'s `rdm`**: `rdm12`; `rdm3` for dm3; `trans_rdm3` for the
-  multistate couplings' transition RDMs; and the contracted 4-RDM (#4700).
+- **`fb-ci`'s `rdm`**: `trans_rdm3`, of a root with itself for dm1 to
+  dm3 and of two for the multistate couplings' transition RDMs; and
+  `rdm4_f`, the contracted 4-RDM.
 - **`fb_mcscf::nevpt2`**: `integrals`, and `pc`'s metrics, one-body
   blocks, right-hand sides and solve.
 - **`fb-recipes`**: `einsum`'s `permute` and `contract`, and `divide_t1`.
-- **`fb-integrals`' `EriManager`**: `transform` and F^I's J/K call.
 - **`fb-mcscf`'s own** `fock` and `canonical`.
 
-`fb-steps` holds `[caspt2]` (#4717 to #4722).
+It calls no `EriManager`: `state` reads the reference's (h, B) in its
+orbitals, B over every orbital `[p][q][Q]`, and builds F^I and each
+root's f from them with `fock`, and the MO blocks by rotating B to the
+root's canonical orbitals. `fb-steps` holds `[caspt2]` (#4717 to #4722),
+whose step builds that (h, B) once, Cᵀ h C by two gemms and B by one
+`EriManager::transform` of C by C.
 
 ## Conventions and layouts
 
@@ -405,18 +410,22 @@ path (#4704, #4718, #4722).
 
 ## Where it runs and what it holds
 
-The MO blocks' transforms and F^I's J/K call are the SCF manager's;
-everything else runs on gpu0 ([`programming_model.md`](programming_model.md),
-"The EriManager"). Everything O(N³) is batched
-([`memory.md`](memory.md), "Batched only"): B's blocks and the slabs as
-`nevpt2::integrals` holds and streams them, the right-hand sides walked
+B's transform into the reference's orbitals, the step's one call of
+the SCF manager, spans its GPUs; everything else runs on gpu0
+([`programming_model.md`](programming_model.md), "The EriManager"):
+F^I and each root's f by `fock` from that B, and the MO blocks by B's
+rotation to the root's canonical orbitals and a permute. Everything
+O(N³) is batched ([`memory.md`](memory.md), "Batched only") but B over
+every orbital, which the body reads whole: the right-hand sides walked
 over the slabs a width at a time. Held on gpu0, each a function of
 (n_aux, n_core, n_act, n_virt, `nroots`) declared in `mem_budget`'s
 layout ([`memory.md`](memory.md), "Step scratch"):
 
 | Held | Size |
 |---|---|
-| The MO blocks, h2e | NEVPT2's ([`nevpt2.md`](nevpt2.md), "Where it runs and what it holds") |
+| (h, B) in the orbitals, and B's host end | n_mo², n_mo² n_aux; pinned n_mo² n_aux |
+| B rotated, and the work its rotation takes | n_mo² n_aux each |
+| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act + 2 n_core n_virt) |
 | dm1, dm2, dm2f; dm3f; dm3, dm4f | n_act²; n_act⁴; n_act⁶ each |
 | `rdm3`'s and dm4f's scratch | `fb-ci`'s, one tile cap |
 | Each class's S, A, U, λ | d² a block, d at most n_act³; Sir 2 n_act² |
@@ -446,7 +455,9 @@ Setup refuses, before anything is allocated: `[eri] mode =
 a multistate form over one root; `zeta` given with `"none"`, `"xms"` or
 `"rms"`; `shift` and `imaginary_shift` both nonzero; a negative shift,
 imaginary shift or IPEA; a `frozen_core` past the core; and an unknown
-key, each naming its key.
+key, each naming its key. Until their pieces land, a `[casci]` reference,
+a `multistate` other than `"none"` and a `frozen_core` other than
+`false` are refused `Unsupported`, naming the key.
 
 ## What a run writes
 

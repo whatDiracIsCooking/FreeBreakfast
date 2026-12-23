@@ -1,0 +1,32 @@
+# The state-specific CASPT2 of water in cc-pVDZ over its DF-CASSCF,
+# CAS(4,4) over the two lone pairs and the two O-H antibonding orbitals of
+# the DF-RHF's own fit in cc-pVDZ-JKFIT. Writes scf.json, orbitals.npy and
+# orbital_energies.npy, as rhf.toml does, the CASSCF's files, as
+# casscf.toml does, then caspt2.json (the frozen core, the shifts and IPEA,
+# and each root's reference energy, E0, its eight class shares, E_shift,
+# E2, the total, the weight, the solve's iterations and residual and the
+# smallest denominator), beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: CASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference; a [casci] one is #4720's
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol_grad = 1e-8   # CASPT2 is first order in the reference's orbitals: tighten the CASSCF
+
+[caspt2]               # the run's method, over every root of the [casscf]
+multistate = "none"    # default "none": state-specific; "xms", "xdw" and "rms" are #4715's and #4716's
+shift = 0.0            # default 0.0: the real shift, hartree
+imaginary_shift = 0.0  # default 0.0: the imaginary shift, hartree; not both nonzero
+ipea = 0.0             # default 0.0: the IPEA shift, hartree; nonzero breaks active-rotation invariance
+frozen_core = false    # default false: all-electron; true or a count is #4719's
+load = false           # load: read caspt2.json from the input; write: it, on by default
+write = true

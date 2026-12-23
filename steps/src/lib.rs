@@ -97,6 +97,8 @@ pub use fb_integrals::df_eri::{
 pub use steps::casci::options::{CasciStart, CasciTable};
 pub use steps::casci::rasci::RasciTable;
 pub use steps::casci::{CasciOutput, CasciStep, KeepReference, RasciStep};
+pub use steps::caspt2::options::{Caspt2Table, Multistate};
+pub use steps::caspt2::{Caspt2Output, Caspt2Step};
 pub use steps::casscf::cubic::response::{CasscfCubicResponseOutput, CasscfCubicResponseStep};
 pub use steps::casscf::cubic::roots::{CasscfCubicRootsOutput, CasscfCubicRootsStep};
 #[cfg(feature = "test-support")]

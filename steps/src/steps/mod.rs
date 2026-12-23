@@ -8,6 +8,7 @@
 
 mod carry;
 pub mod casci;
+pub mod caspt2;
 pub mod casscf;
 pub mod ccsd;
 pub mod core_hamiltonian;

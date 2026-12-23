@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 64] = [
+const EXAMPLES: [&str; 65] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -85,6 +85,7 @@ const EXAMPLES: [&str; 64] = [
     "casscf_sa_equal_cubic.toml",
     "casscf_dw_cubic.toml",
     "nevpt2.toml",
+    "caspt2.toml",
     "nevpt2_gradient.toml",
     "nevpt2_casci.toml",
     "nevpt2_open_shell.toml",
@@ -1271,6 +1272,68 @@ fn casscf_examples() {
             assert!((trace - 4.0).abs() <= 1e-10, "root {k}: tr γ = {trace}");
         }
     }
+}
+
+/// The CASPT2 example through the binary: its SCF energy at the DF-RHF's
+/// bar, and `caspt2.json`'s one root, unshifted, all-electron: its eight
+/// classes in PySCF's order, none positive (a closed shell's ground
+/// state), summing to E_shift (1e-12, the reassociation), E2 E_shift
+/// itself (no shift to remove), its total the reference's plus E2
+/// (1e-12), the reference's energy under the SCF's, its weight
+/// 1 / (1 + ⟨Ψ1|Ψ1⟩) in (0, 1) and its solve stopped under its 1e-8
+/// residual. The values are `fb-mcscf`'s `caspt2_state_device.rs`'s to
+/// check: no chain reaches an oracle's reference, whose CASSCF is
+/// PySCF's under C2v, another stationary point.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `fb-mcscf`'s `caspt2_state_device.rs`
+/// `state_specific_totals_match_the_goldens` is its fast representative,
+/// and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn caspt2_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_caspt2", "caspt2.toml");
+    energy_at_bar(&dir, WATER_ENERGY);
+    let text = std::fs::read_to_string(dir.join("caspt2.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("caspt2.json parses");
+    println!("caspt2.json: {text}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    for key in ["shift", "imaginary_shift", "ipea"] {
+        assert_eq!(number(&json[key]), 0.0, "{key}: {text}");
+    }
+    assert_eq!(json["frozen_core"], 0, "{text}");
+    let roots = json["roots"].as_array().unwrap();
+    assert_eq!(roots.len(), 1, "{text}");
+    let root = &roots[0];
+    let classes = root["classes"].as_array().unwrap();
+    let names: Vec<&str> = (classes.iter())
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Sr", "Si", "Sijrs", "Sijr", "Srsi", "Srs", "Sij", "Sir"],
+        "{text}"
+    );
+    assert!(
+        classes.iter().all(|c| number(&c["energy"]) <= 0.0),
+        "{text}"
+    );
+    let (e_shift, e2) = (number(&root["e_shift"]), number(&root["e2"]));
+    let sum: f64 = classes.iter().map(|c| number(&c["energy"])).sum();
+    assert!((sum - e_shift).abs() <= 1e-12, "{text}");
+    assert_eq!(e_shift, e2, "unshifted, E2 is E_shift: {text}");
+    let reference = number(&root["reference_energy"]);
+    assert!(reference < WATER_ENERGY, "the CASSCF under the RHF: {text}");
+    assert!(
+        (number(&root["energy"]) - reference - e2).abs() <= 1e-12,
+        "{text}"
+    );
+    let weight = number(&root["weight"]);
+    assert!(0.0 < weight && weight < 1.0, "{text}");
+    assert!(number(&root["residual"]) <= 1e-8, "{text}");
 }
 
 /// The NEVPT2 example: its SCF energy at the DF-RHF's bar, and

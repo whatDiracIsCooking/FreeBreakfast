@@ -683,6 +683,7 @@ fn a_run_is_its_tables() {
                         one_electron_gradient df_gradient gradient";
     let recorded = [
         ("casci", format!("{scf} casci")),
+        ("caspt2", format!("{scf} casscf caspt2")),
         ("casscf", format!("{scf} casscf")),
         (
             "casscf_cubic",

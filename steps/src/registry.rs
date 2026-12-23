@@ -38,10 +38,10 @@ use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
 use crate::steps::densities::{Casscf, Ccsd, Method, Mp2, Nevpt2, Scf};
 use crate::steps::{
-    casci, casscf, ccsd, core_hamiltonian, cubic, cubic_response, densities, df_cubic, eom, eri,
-    gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2, multipoles,
-    nac, nevpt2, one_electron_cubic, one_electron_gradient, one_electron_hessian, orthogonalizer,
-    overlap, scf,
+    casci, caspt2, casscf, ccsd, core_hamiltonian, cubic, cubic_response, densities, df_cubic, eom,
+    eri, gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2,
+    multipoles, nac, nevpt2, one_electron_cubic, one_electron_gradient, one_electron_hessian,
+    orthogonalizer, overlap, scf,
 };
 
 /// What a step is to a run (`docs/step.md`, "Targets and
@@ -433,6 +433,7 @@ steps! {
     casscf::cubic::roots::CasscfCubicRootsStep,
     cubic::Cubic<Casscf>,
     nevpt2::Nevpt2Step,
+    caspt2::Caspt2Step,
     casci::RasciStep,
     casscf::RasscfStep,
 }
@@ -628,7 +629,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 80, "the steps");
+        assert_eq!(steps, 81, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -695,7 +696,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 80, "the step tables the registry parses");
+        assert_eq!(parsed, 81, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -715,8 +716,8 @@ mod tests {
     fn each_step_has_its_kind() {
         for r in STEPS {
             let kind = match r.name {
-                "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "eom" | "rasci"
-                | "rasscf" => StepKind::Energy,
+                "scf" | "mp2" | "casci" | "casscf" | "ccsd" | "nevpt2" | "caspt2" | "eom"
+                | "rasci" | "rasscf" => StepKind::Energy,
                 "gradient" | "hessian" | "cubic" | "multipoles" | "nac" => StepKind::Property,
                 "stability" | "localization" | "population" => StepKind::Bound,
                 _ => StepKind::Intermediate,
