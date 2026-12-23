@@ -34,6 +34,21 @@ holds the device to (`PROPERTIES`):
 And `qd_nevpt2_uniform.json`: the cases, files, bars, each case's
 measured gate misses and the properties.
 
+And `qd_nevpt2_uniform_nac/` (`PT2_DENSITY`), the uniform PT2 transition
+density the uniform coupling's d^PT2 reads (`docs/nevpt2_gradient.md`,
+"The coupling"), on the hydrogen cases (`DENSITY_CASES`), over the
+case's state rebuilt by `qd_nevpt2_reference.build_state` and its full
+determinant space:
+
+- `<case>/pt2_density.npy`: [M, N, x, y] = <Psi^(1)_M|E_xy|N>, E_xy spin
+  summed, every ordered pair with the diagonal, over all n_mo orbitals,
+  (n, n, n_mo, n_mo) '<f8' in Fortran order: `qd_nevpt2_nac/brute_force/`'s
+  layout. Psi^(1)_N is the union brute force's (`first_order`), every
+  class summed; the roots are `qd_nevpt2/`'s committed ones, signed by
+  `qd_nevpt2_nac/`'s phase rule.
+- `qd_nevpt2_uniform_nac.json`: the cases, the file, bars and each case's
+  measured gate misses.
+
 Gates, before a case is written:
 
 - The committed pair RDMs equal `transition_rdms` over the committed
@@ -53,13 +68,23 @@ Gates, before a case is written:
   rebuilt by `qd_nevpt2_reference.build_state`, its own transition RDMs
   and full determinant space: the RDM-level uniform couplings and H_eff
   equal the union brute force to `BRUTE_FORCE`.
+- On the density cases: the rebuilt roots equal the committed ones to
+  `CI_AGREEMENT`, which signs them alike, and the committed roots keep
+  `qd_nevpt2_nac/`'s phase rule; <M|V|Psi^(1)_N> class by class equals
+  the committed uniform `couplings` to `BRUTE_FORCE`; and every density
+  element outside the (t, i), (a, t) and (a, i) blocks is exactly zero
+  (Psi^(1)'s functions are built on their class's external pattern
+  alone, so nothing leaks onto another).
 
 Run from the repository root, on the host (about two minutes, the
 H6 brute force's state and solve most of it):
 
     OMP_NUM_THREADS=7 uv run --frozen --group tools python \\
         tools/emit/qd_nevpt2_uniform_reference.py \\
-        [--only <case or properties> --out <dir>]
+        [--only <case, properties or pt2_density> --out <dir>]
+
+`--only pt2_density` writes `qd_nevpt2_uniform_nac/` alone (about 40 s,
+the H6 solve most of it), to `--out` if given.
 
 A rerun agrees to rounding; never hand-edited.
 """
@@ -74,6 +99,8 @@ import time
 
 import numpy
 import pyscf
+import scipy.linalg
+from pyscf import fci
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import qd_nevpt2_uniform as uniform  # noqa: E402
@@ -82,6 +109,20 @@ ref = uniform.ref
 QD = ref.DATA
 OUT = QD.parent / "qd_nevpt2_uniform"
 MANIFEST = "qd_nevpt2_uniform.json"
+#: The PT2 transition density's `--only` name, directory and manifest.
+PT2_DENSITY = "pt2_density"
+NAC_OUT = QD.parent / "qd_nevpt2_uniform_nac"
+NAC_MANIFEST = "qd_nevpt2_uniform_nac.json"
+#: The cases the density is written on: `qd_nevpt2_nac/brute_force/`'s.
+DENSITY_CASES = ("h6_631g_sa2", "h8_sto3g_sa3_polished", "h8_ring_sto3g_sa3_polished")
+#: The rebuilt roots against the committed ones: a flipped root misses
+#: by about twice its largest coefficient, so any bar far below 1 signs
+#: them alike; this one also bounds the rebuild's drift (measured 1.1e-11
+#: on the ring, under 1.1e-13 on the others).
+CI_AGREEMENT = 1e-10
+#: `qd_nevpt2_nac/`'s phase rule: the first coefficient within this of
+#: the largest magnitude is positive.
+PHASE = 1e-8
 COMMAND = (
     "OMP_NUM_THREADS=7 uv run --frozen --group tools python "
     "tools/emit/qd_nevpt2_uniform_reference.py"
@@ -146,6 +187,155 @@ def brute_force_gate(name: str) -> tuple[float, int]:
     )
     assert miss < BRUTE_FORCE, f"{name}: uniform off the union brute force by {miss}"
     return miss, brute["tuples"]
+
+
+def first_order(state: ref.State, space: dict) -> numpy.ndarray:
+    """The uniform first-order functions Psi^(1)_N, (n, class, na nb): per
+    class and tuple t, `qd_nevpt2_uniform.brute_force`'s span Q of the
+    class's operators on every root and Sylvester solve X, Q X; each span
+    built on the class's external pattern's determinants alone, where its
+    functions lie exactly."""
+    n = len(state.ci)
+    nmo, nelec, na, nb = space["nmo"], space["nelec"], space["na"], space["nb"]
+
+    def dyall(x: numpy.ndarray) -> numpy.ndarray:
+        y = fci.direct_spin1.contract_2e(
+            space["h_dyall"], x.reshape(na, nb), nmo, nelec
+        )
+        return y.ravel()
+
+    vec = numpy.stack([r.ravel() for r in space["roots"]])
+    hv = numpy.stack([x.ravel() for x in space["hv"]])
+    h = vec @ numpy.stack([dyall(r) for r in vec]).T
+    ea, eb = ref.excitation_operators(nmo, nelec)
+
+    def apply(pq, x):
+        p, q = pq
+        return ea[p, q] @ x + x @ eb[p, q].T
+
+    operators = ref.pc_operators(state.casci.ncore, state.casci.ncas, nmo)
+    inner = [{} for _ in range(n)]
+    psi = numpy.zeros((n, ref.NCLASS, na * nb))
+    for k, key in enumerate(ref.CLASSES):
+        nh, npart = ref.KINDS[key]
+        rows = ((space["holes"] == nh) & (space["parts"] == npart)).ravel()
+        for _, ops, _ in operators[key]:
+            functions = []
+            for m in range(n):
+                x = vec[m].reshape(na, nb)
+                for _, pq in ops:
+                    if pq not in inner[m]:
+                        inner[m][pq] = apply(pq, x)
+                functions += [apply(outer, inner[m][pq]).ravel() for outer, pq in ops]
+            phi = numpy.stack(functions, axis=1)
+            assert not phi[~rows].any(), f"{state.name} {key}: off its pattern"
+            basis = uniform._orthonormal(phi[rows])
+            if basis is None:
+                continue
+            q = numpy.zeros((na * nb, basis.shape[1]))
+            q[rows] = basis
+            b = q.T @ hv.T
+            a = q.T @ numpy.stack([dyall(col) for col in q.T], axis=1)
+            psi[:, k] += (q @ scipy.linalg.solve_sylvester(a, -h, -b)).T
+    return psi
+
+
+def phase_kept(ci: numpy.ndarray) -> bool:
+    """`qd_nevpt2_nac/`'s phase rule on each root: its first coefficient
+    within `PHASE` of its largest magnitude positive."""
+    for root in ci.reshape(len(ci), -1):
+        big = numpy.abs(root)
+        if root[numpy.argmax(big >= big.max() - PHASE)] <= 0.0:
+            return False
+    return True
+
+
+def density_case(name: str, out: pathlib.Path) -> dict:
+    """One density case's gates and file; its manifest row."""
+    start = time.perf_counter()
+    state = ref.build_state(name)
+    committed = numpy.load(QD / name / "ci.npy")
+    ci_miss = float(numpy.abs(numpy.stack(state.ci) - committed).max())
+    assert ci_miss < CI_AGREEMENT, f"{name}: rebuilt roots off by {ci_miss}"
+    assert phase_kept(committed), f"{name}: committed roots off the phase rule"
+    space = ref.full_space(state)
+    psi = first_order(state, space)
+    hv = numpy.stack([x.ravel() for x in space["hv"]])
+    want = numpy.load(OUT / name / "couplings.npy")
+    coupling_miss = float(numpy.abs(numpy.einsum("mz,nkz->mnk", hv, psi) - want).max())
+    assert coupling_miss < BRUTE_FORCE, f"{name}: <M|V|Psi1_N> off C by {coupling_miss}"
+    nmo, nelec = space["nmo"], space["nelec"]
+    na, nb = space["na"], space["nb"]
+    ea, eb = ref.excitation_operators(nmo, nelec)
+    total = psi.sum(axis=1).reshape(-1, na, nb)
+    n = len(state.ci)
+    density = numpy.zeros((n, n, nmo, nmo))
+    for j, ket in enumerate(space["roots"]):
+        excited = numpy.einsum("xyac,cb->xyab", ea, ket) + numpy.einsum(
+            "xybc,ac->xyab", eb, ket
+        )
+        density[:, j] = numpy.einsum("mab,xyab->mxy", total, excited)
+    ncore, nocc = state.casci.ncore, state.casci.ncore + state.casci.ncas
+    inside = numpy.zeros((nmo, nmo), dtype=bool)
+    for x, y in ((slice(ncore, nocc), slice(ncore)), (slice(nocc, None), slice(nocc))):
+        inside[x, y] = True  # (t, i); (a, t) and (a, i)
+    off = float(numpy.abs(density[:, :, ~inside]).max())
+    assert off == 0.0, f"{name}: the density off its blocks by {off}"
+    to = out / name
+    to.mkdir(parents=True, exist_ok=True)
+    numpy.save(
+        to / f"{PT2_DENSITY}.npy",
+        numpy.asfortranarray(density, dtype="<f8"),
+        allow_pickle=False,
+    )
+    largest = float(numpy.abs(density).max())
+    seconds = time.perf_counter() - start
+    print(
+        f"{name}: rebuilt roots {ci_miss:.1e}, <M|V|Psi1_N> vs C {coupling_miss:.1e}, "
+        f"largest element {largest:.2e}, off blocks {off}; {seconds:.1f} s",
+        flush=True,
+    )
+    return {
+        "name": name,
+        "nroots": n,
+        "ncore": ncore,
+        "ncas": state.casci.ncas,
+        "nmo": nmo,
+        "largest": largest,
+        "checks": {
+            "ci_vs_committed": ci_miss,
+            "coupling_vs_committed": coupling_miss,
+            "off_blocks": off,
+        },
+    }
+
+
+def pt2_density(out: pathlib.Path) -> None:
+    """`qd_nevpt2_uniform_nac/` written, each case gated."""
+    rows = [density_case(name, out) for name in DENSITY_CASES]
+    doc = {
+        "description": "The uniform PC-QD-NEVPT2's PT2 transition density "
+        "<Psi1_M|E_xy|N> (one perturber space for every root), the union "
+        "brute force's first-order functions over the full determinant space "
+        "of each qd_nevpt2/ case's rebuilt state, its committed roots' phases: "
+        "<case>/pt2_density.npy, (n, n, nmo, nmo) [M, N, x, y], Fortran order; "
+        "tools/emit/qd_nevpt2_uniform_reference.py's docstring has the layout",
+        "provenance": {
+            "command": f"{COMMAND} --only {PT2_DENSITY}",
+            "pyscf": pyscf.__version__,
+            "numpy": numpy.__version__,
+        },
+        "files": [PT2_DENSITY],
+        "tolerances": {
+            "ci_vs_committed": CI_AGREEMENT,
+            "phase": PHASE,
+            "coupling_vs_committed": BRUTE_FORCE,
+            "off_blocks": 0.0,
+        },
+        "cases": rows,
+    }
+    (out / NAC_MANIFEST).write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"wrote {out}")
 
 
 def emit(name: str, nelecas: tuple[int, int], out: pathlib.Path) -> dict:
@@ -266,11 +456,18 @@ def tolerances() -> dict:
 def main() -> None:
     cases = qd_cases()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=pathlib.Path, default=OUT, help="directory")
-    parser.add_argument("--only", choices=[*cases, PROPERTIES])
+    parser.add_argument("--out", type=pathlib.Path, help="directory")
+    parser.add_argument("--only", choices=[*cases, PROPERTIES, PT2_DENSITY])
     args = parser.parse_args()
-    if args.only and args.out.resolve() == OUT.resolve():
+    if args.only == PT2_DENSITY:
+        out = args.out or NAC_OUT
+        out.mkdir(parents=True, exist_ok=True)
+        pt2_density(out)
+        return
+    if args.only and (args.out is None or args.out.resolve() == OUT.resolve()):
         raise SystemExit("one case alone: pass --out, not the reference")
+    nac_out = NAC_OUT if args.out is None else args.out / NAC_OUT.name
+    args.out = args.out or OUT
     names = [args.only] if args.only else list(cases)
     rows = [emit(n, cases[n], args.out) for n in names if n != PROPERTIES]
     properties = None
@@ -298,6 +495,9 @@ def main() -> None:
     }
     (args.out / MANIFEST).write_text(json.dumps(doc, indent=1) + "\n")
     print(f"wrote {args.out}")
+    if args.only is None:
+        nac_out.mkdir(parents=True, exist_ok=True)
+        pt2_density(nac_out)
 
 
 if __name__ == "__main__":
