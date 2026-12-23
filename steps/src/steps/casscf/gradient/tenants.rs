@@ -75,7 +75,9 @@ pub(in crate::steps) struct PreludeSpans {
 /// [`Tenants`] over `space` and the strings `sets`, for `roots` roots:
 /// one root's functional alone, or a state average's Lagrangian, a
 /// `coupling`'s with the CSF matrix's scratch; one root's Lagrangian too
-/// where an `extra` MO adjoint joins its pass (`nevpt2_response`'s).
+/// where an `extra` MO adjoint joins its pass (`nevpt2_response`'s), its
+/// `k` adjoints' one pass ([`gradient::Spans::lagrangian`] at k) with D and
+/// W k times over.
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals.
@@ -83,7 +85,7 @@ pub(in crate::steps) fn layout(
     dims: &Dims,
     space: &Space,
     sets: &(StringSet, StringSet),
-    (roots, coupling, extra): (usize, bool, bool),
+    (roots, coupling, extra, k): (usize, bool, bool, usize),
 ) -> Result<Tenants> {
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let m = n;
@@ -91,7 +93,7 @@ pub(in crate::steps) fn layout(
     let count = Pairs::new(m, nc, a)?.count();
     let body = match roots {
         1 if !extra => gradient::Spans::new(&dims.eri, dims.n_atom, (m, a)),
-        _ => gradient::Spans::lagrangian(&dims.eri, dims.n_atom, (m, nc, a), (roots, dim), 1),
+        _ => gradient::Spans::lagrangian(&dims.eri, dims.n_atom, (m, nc, a), (roots, dim), k),
     };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (d0, p0) = body.gpu0();
@@ -105,7 +107,7 @@ pub(in crate::steps) fn layout(
     let matrices = [m * m, m * m, m * m, count].map(|len| device.span(len));
     let fock = device.span(fock::scratch_len(n, m, a));
     let rdm = device.span(rdm::scratch_len(a, dim));
-    let (d, w) = (device.span(n * n), device.span(n * n));
+    let (d, w) = (device.span(k * n * n), device.span(k * n * n));
     let csf = coupling.then(|| device.span(nac::scratch_len(n, a, dim)));
     let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
     let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
@@ -281,8 +283,9 @@ pub(super) fn columns(roots: usize, dynamic: bool, coupling: bool) -> usize {
 /// n_mo` for a state average's Lagrangian, `n_occ` the `occupied`, and
 /// `n_aux × n_mo × n_mo` beside an extra MO adjoint where `adjoint`
 /// (the gradient's pass beside `[nevpt2]`, [`extra`];
-/// [`gradient::adjoint_fits`]'s refusals): the CASSCF Hessian's one-root
-/// pass takes none, `[nevpt2]` or not.
+/// [`gradient::adjoint_fits`]'s refusals at the store k times over beside
+/// its one partner, k the shared pass's adjoints, `passes::adjoints`): the
+/// CASSCF Hessian's one-root pass takes none, `[nevpt2]` or not.
 ///
 /// # Errors
 /// `Unsupported`: [`gradient::fits`]'s (of a state average
@@ -300,7 +303,8 @@ pub(in crate::steps::casscf) fn pass_store_len(
     let k = match shared.options::<CasscfStep>().nroots {
         _ if adjoint => {
             let caps = (limit, shared.host_cap);
-            gradient::adjoint_fits(&dims.eri, aux, (o, n), gpus, caps, 1)?;
+            let k = super::passes::adjoints(&shared.config);
+            gradient::adjoint_fits(&dims.eri, aux, (o, n), gpus, caps, k)?;
             return Ok(q * n * n);
         }
         1 => {

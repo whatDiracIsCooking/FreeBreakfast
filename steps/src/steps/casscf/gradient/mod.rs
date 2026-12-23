@@ -31,10 +31,21 @@ pub mod nac;
 pub(in crate::steps) mod passes;
 mod record;
 pub mod response;
+mod shared;
 pub mod sum;
 pub(in crate::steps) mod tenants;
 
 pub(in crate::steps::casscf) use files::root;
+
+/// A test build's switch, for the crate's own device case alone (feature
+/// `test-support`, `qd_nevpt2_shared_pass_device.rs`): when set,
+/// `DfGradient<Casscf>` takes beside `nevpt2_response` one
+/// `with_adjoint` pass an adjoint in place of their one shared
+/// `with_adjoints` pass, the comparison's other side. Without the feature
+/// it does not exist and the pass is always shared.
+#[cfg(feature = "test-support")]
+pub static PASS_AN_ADJOINT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 pub(in crate::steps::casscf) use tenants::{pass_store_len, space_of};
 
 /// The five terms by name, in the order `Gradient<Casscf>`'s

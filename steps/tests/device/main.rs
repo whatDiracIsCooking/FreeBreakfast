@@ -100,6 +100,7 @@ mod qd_nevpt2_nac_device;
 mod qd_nevpt2_roots_gradient_device;
 mod qd_nevpt2_roots_response_device;
 mod qd_nevpt2_roots_sum_device;
+mod qd_nevpt2_shared_pass_device;
 mod qd_nevpt2_term_p_device;
 mod rasci_device;
 mod rasscf_device;
