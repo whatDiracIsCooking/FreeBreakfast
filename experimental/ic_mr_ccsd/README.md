@@ -51,6 +51,6 @@ One row per module of the milestone; each module's issue fills its own.
 | `threshold.py` | #5817 | not built yet |
 | `extensivity.py` | #5819 | not built yet |
 | `benchmark.py` | #5820 | not built yet |
-| `contracted.py` | #5821 | not built yet |
+| [`contracted.py`](contracted.py) | #5821 | `icmrccsd` at order 1 or 2 from the generated terms alone, in `solve.py`'s own loop, with no determinant outside the CAS; the residual's lists are regrouped so that a shared tensor is multiplied once, about five times faster than term by term at order 2 with active orbitals. Relaxed, on the CAS(2,2), CAS(0,0) and CAS(4,4) cases, it is `solve.icmrccsd` to 1.2e-13 hartree, with equal kept counts and macro-iterations. One residual evaluation in determinants and contracted, seconds at orders 1 / 2: `h2o_631g_cas22` 0.098 / 0.17 and 0.023 / 0.74, `lih_str_631g_cas22` 0.004 / 0.006 and 0.022 / 0.95, `h2o_631g_cas00` 0.069 / 0.16 and 0.001 / 0.002, `h2o_631g_cas44` 0.12 / 0.24 and 0.031 / 1.2. |
 | `cost.py` | #5823 | not built yet |
 | `note/verdict.md`, `note/design.md` | #5824 | not built yet |
