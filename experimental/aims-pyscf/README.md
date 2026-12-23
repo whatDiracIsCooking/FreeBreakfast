@@ -685,7 +685,7 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 |---|---|
 | `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
 | `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
-| `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
+| `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it) |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 
@@ -707,7 +707,8 @@ and restart" in its README), `SaCasscf`'s `Persist` the backend's part.
   readout it writes `outcome.txt` (the final populations, norm, drift and
   its bound, TBFs, spawns, refusals, evaluations, cold retries, the
   substeps refused by trigger, `rejected_not_converged`,
-  `rejected_overlap` and `rejected_energy`, wall time).
+  `rejected_overlap`, `rejected_energy` and `rejected_coupling`, wall
+  time).
 - **`aims ensemble`**: samples `I .. I + N`, each an `aims run` process,
   `K` at a time with `C / K` PySCF threads and `OMP_NUM_THREADS` each (`C`
   the machine's cores by default), each one's output in its directory's
@@ -823,6 +824,86 @@ driver, unchanged.
   `runs` column says how many entered each point.
 - **2 PySCF threads per run, 2 runs at a time** on the 4 cores: "Spawning
   on ethylene" found a call slower at 4 threads than at 2 on this box.
+
+## Step refinement (`[dynamics.refine]`, `spawn --refine-*`, #5426)
+
+`fb_aims::refine` (#5420, #5429) over `SaCasscf`: each interval of `dt`
+is taken as `2^least` substeps and retaken one level finer from its
+restored start when a substep is refused, down to `dt / 2^levels`.
+`SaCasscf`'s `NotConverged`, after its one cold retry, is what refuses a
+substep for this backend; the retry stays in it, and no setting of the
+CASSCF changed.
+
+- **The table**: `[dynamics.refine]` with `levels` (3), `energy` (1;
+  `inf` turns the energy trigger off), `least` (0) and `coupling` (0, no
+  step of its own in a coupling region), each key's default
+  `Refine::default()`'s. Absent, the run is unrefined, as before. An
+  unknown key is refused by name (``unknown field `halvings` ``), and so
+  are `levels = 0`, `least` or `coupling` past `levels`, and an `energy`
+  not positive (`dynamics.refine.levels = 0: no halving allowed, at
+  least 1`), by `spawning::refine`, which `spawn`'s `--refine-levels`,
+  `--refine-energy`, `--refine-least` and `--refine-coupling` go through
+  too (any one of them turns refinement on, the others at their
+  defaults). A resumed run takes its checkpoint's refinement.
+- **`outcome.txt`** keeps `cold_retries` and gains the substeps refused
+  by trigger beside it: `rejected_not_converged`, `rejected_overlap`,
+  `rejected_energy`, `rejected_coupling`. `spawn` prints the same four.
+  A run stopped at the floor writes no `outcome.txt`: `aims run` fails
+  with the floor's error, naming the interval, the substep and the
+  trigger.
+
+**The tests** (`tests::refinement`):
+
+- `a_refine_table_is_read_and_checked_by_name`: absent, none; an empty
+  table, `Refine::default()`; every key read; each refusal above.
+- `a_refined_pyscf_run_is_the_finer_grid` (gated): #5420's identity over
+  PySCF. The example's sample 0 to t = 60 at dt = 10 with `least = 1`
+  against the same sample at dt = 5 unrefined: the two runs evaluate the
+  same geometries from the same carried points, so at the 7 shared
+  points every TBF's classical and adiabatic energies must agree within
+  1e-8 hartree and the populations and norm within 1e-6, the bar of the
+  resume test (the polish's 1e-10 gradient carried through the steps),
+  with no substep refused, no child and the same evaluations. Checked
+  (2026-12-23), debug, 2 PySCF threads: 13 evaluations each, worst energy
+  difference 9.95e-14 hartree, worst population or norm 3.3e-16, 88 s for
+  both runs.
+- `one_tbf_on_s1_from_planarity_refined` (ignored, by hand): (i) below.
+
+**By hand** (not gated; 2026-12-23, this container, 2 PySCF threads, one
+PySCF run at a time):
+
+- (i) #5189's TBF, one on S1 from `hessian::ethylene_s0()` with 0.01
+  hartree of seed 5189, dt = 10, through `fb_aims::run` with spawning on
+  and `Refine::default()`. Unrefined, the lone TBF stopped at step 21
+  before the cold retry existed; here, to t = 300, it ran in 111 s with
+  no substep refused, one warm start retried cold, no spawn. Run on to t
+  = 1000, a coupling region opened near t = 330 and children followed;
+  the 28-minute piece reached t = 410 with 9 TBFs and no floor before
+  the session's limit stopped it, so its rejections by trigger were not
+  printed (they are written only at the readout).
+- (ii) The example's sample 8 (#5191's stall at t = 380) from its start
+  with `[dynamics.refine]` at its defaults, `aims run`: it stopped in 6.4
+  minutes, `the interval from t = 300 refused at its floor, a substep of
+  -1.25, by the backend not converged`: a back-propagation's interval
+  (the negative substep), refused at its floor `dt / 8` by `SaCasscf`'s
+  `NotConverged` after its cold retry. It does **not** pass t = 380; its
+  points reach t = 280, as the unrefined run's did. Refinement to
+  `dt / 8` does not mend this stall; whether it is the one #5598 is
+  about (a run-to-run `NotConverged` in a back-propagation) was not
+  established here.
+
+**Decisions** (#5426):
+
+- **A `config::Refinement` mirror of `Refine`** for serde, since
+  `fb_aims` derives no `Deserialize`; it converts by `From`, and each
+  key's default is read from `Refine::default()` rather than restated.
+- **`coupling` and `least` at most `levels`**: an interval started past
+  the floor would stop at its first refusal; refusing it names the key
+  instead.
+- **`energy = inf` allowed**: the energy trigger off, as `fb_aims`' own
+  tests turn it off; zero, negative and NaN refused.
+- **`spawn --refine-*`, one flag a key**, any of them turning refinement
+  on: the binary has no file, and the flags read as the table's keys.
 
 ## Beside SpawningWithBerry (#5192)
 

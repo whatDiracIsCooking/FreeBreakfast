@@ -6,7 +6,7 @@
 //! cargo run --release --locked --bin spawn -- [--dt 10] [--time 100]
 //!     [--mode vector] [--direction coupling] [--threads 2] [--out spawn-run]
 //!     [--every 10] [--resume] [--refine-levels 3] [--refine-energy 1]
-//!     [--refine-least 0]
+//!     [--refine-least 0] [--refine-coupling 0]
 //! ```
 //!
 //! `--mode` is `vector` or `overlap`, `--direction` `coupling`,
@@ -52,7 +52,8 @@ struct Args {
 
 const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap] \
     [--direction coupling|gradient-difference|momentum] [--threads N] [--out DIR] [--every N] \
-    [--resume] [--refine-levels N] [--refine-energy F] [--refine-least K]";
+    [--resume] [--refine-levels N] [--refine-energy F] [--refine-least K] \
+    [--refine-coupling K]";
 
 fn parse() -> Result<Args, String> {
     let mut args = Args {
@@ -92,6 +93,10 @@ fn parse() -> Result<Args, String> {
             }
             "--refine-least" => {
                 args.refine.get_or_insert_default().least = value.parse().map_err(|e| bad(&e))?;
+            }
+            "--refine-coupling" => {
+                args.refine.get_or_insert_default().coupling =
+                    value.parse().map_err(|e| bad(&e))?;
             }
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -227,8 +232,9 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     );
     let r = outcome.rejections;
     println!(
-        "substeps refused: {} not converged, {} by an overlap, {} by the energy",
-        r.not_converged, r.overlap, r.energy
+        "substeps refused: {} not converged, {} by an overlap, {} by the energy, {} by a \
+         coupling region opening",
+        r.not_converged, r.overlap, r.energy, r.coupling
     );
     println!("wall: {wall:.1} s, {:.2} s per step", wall / steps);
     Ok(())
