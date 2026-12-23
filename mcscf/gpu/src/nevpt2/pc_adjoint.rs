@@ -4336,7 +4336,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let (out, _) = uniform_walk(
+    let (out, _) = uniform_walk::<Vec<f64>, _, _>(
         gpu,
         class,
         counts,
@@ -4455,7 +4455,7 @@ pub(super) type UniformRows<'r> = &'r mut dyn FnMut(Range<usize>, &[f64], &mut [
     reason = "C, the frame's matrices, a batch's multipliers, h̄ and the report on the host, n² or a batch's rows"
 )]
 #[track_caller]
-pub(super) fn uniform_walk<H, I>(
+pub(super) fn uniform_walk<B, H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
@@ -4463,7 +4463,7 @@ pub(super) fn uniform_walk<H, I>(
     pairs: &[&EnergyInputs<'_>],
     (h, w_bar): (&[f64], &[f64]),
     (batch, floor): (Batch, f64),
-    (held, mut rows_of): (Option<&Held>, Option<UniformRows<'_>>),
+    (held, mut rows_of): (Option<&Held<B>>, Option<UniformRows<'_>>),
     report: bool,
     bars: &mut [EnergyBars<'_>],
     h_bar: &mut [f64],
@@ -4473,6 +4473,7 @@ pub(super) fn uniform_walk<H, I>(
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<(Vec<ClassEnergy>, Held)>
 where
+    B: HeldField,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
@@ -4523,12 +4524,12 @@ where
         };
         let span = if m < big { (big * big, big) } else { (0, 0) };
         let want = [
-            ("U", held.u.len(), big * m),
-            ("V", held.v.len(), span.0),
+            ("U", held.u.doubles(), big * m),
+            ("V", held.v.doubles(), span.0),
             ("σ", held.sigma.len(), span.1),
-            ("ȳ", held.y_bar.len(), rows),
-            ("M", held.m.len(), m * m),
-            ("M_Δ", held.m_delta.len(), m * m),
+            ("ȳ", held.y_bar.host().len(), rows),
+            ("M", held.m.doubles(), m * m),
+            ("M_Δ", held.m_delta.doubles(), m * m),
             ("the core bar", held.core_bar.len(), counts.core),
             ("the virtual bar", held.virt_bar.len(), counts.virt),
             ("H̄′", held.h_frame.len(), roots * roots),
@@ -4891,7 +4892,7 @@ where
                 (Some(held), None) => {
                     for (r, run) in yb.chunks_mut(rows).enumerate() {
                         let from = (r * total + t0) * m;
-                        run.copy_from_slice(&held.y_bar[from..from + rows]);
+                        run.copy_from_slice(&held.y_bar.host()[from..from + rows]);
                     }
                 }
             }

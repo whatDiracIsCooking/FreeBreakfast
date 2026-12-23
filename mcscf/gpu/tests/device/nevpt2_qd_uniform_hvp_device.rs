@@ -41,11 +41,12 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc::{ClassEnergies, uniform_scratch};
-use fb_mcscf::nevpt2::pc_adjoint::{Held, uniform_adjoint_scratch, uniform_class_walk};
+use fb_mcscf::nevpt2::pc_adjoint::{Held, HeldPool, uniform_adjoint_scratch, uniform_class_walk};
 use fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_uniform;
 use fb_mcscf::nevpt2::qd_adjoint::active_hamiltonian;
 use fb_mcscf::nevpt2::qd_hvp::{
-    pc_effective_hamiltonian_uniform_hvp, pc_effective_hamiltonian_uniform_hvp_scratch,
+    pc_effective_hamiltonian_uniform_hvp, pc_effective_hamiltonian_uniform_hvp_pool,
+    pc_effective_hamiltonian_uniform_hvp_scratch,
 };
 use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -400,6 +401,9 @@ fn product(
     let mut info = budget.device::<i32>(0, 1);
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    // Exactly the declared slabs: a lend past the declaration fails.
+    let slabs: Vec<usize> = pc_effective_hamiltonian_uniform_hvp_pool(c, p.n).collect();
+    let pool = HeldPool::new(slabs.iter().map(|&len| budget.heap::<f64>(len)).collect());
     let pairs = card.pairs(p);
     let entries: Vec<Vec<EnergyInputs<'_>>> =
         dots.iter().zip(dirs).map(|(o, d)| o.pairs(d)).collect();
@@ -416,7 +420,7 @@ fn product(
             &pairs,
             w,
             (Batch::Width(0), floor),
-            (bases, h_bar),
+            (bases, h_bar, &pool),
             &directions,
             bars,
             (lambdas, 0),
@@ -425,6 +429,7 @@ fn product(
         )
         .unwrap();
     });
+    assert_eq!(pool.free(), slabs.len(), "every slab is back in the pool");
     bars
 }
 

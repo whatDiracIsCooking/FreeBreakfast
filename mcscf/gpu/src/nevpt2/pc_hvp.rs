@@ -194,6 +194,15 @@
 //! caller's [`Held`]'s, read by batch slice, on the same pool's slabs
 //! when the base walk reported onto one.
 //!
+//! [`uniform_class_hvp`] lends from its caller's [`HeldPool`] what it
+//! forms on the host: every root's ẏ and ȳ̇, a slab each, and each fixed
+//! walk's held set, U, V, M and M_Δ a slab each (the inject's U the
+//! identity), with the leak's `Vᵀ Ū` and U̇ read back beside them, so its
+//! uniform walks take [`Pooled`] held sets; at its most two rows slabs
+//! and five of the stack's `(n d)²` are lent at once, which
+//! [`pc_effective_hamiltonian_uniform_hvp_pool`](super::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool)
+//! declares. The base walk's rows are the caller's.
+//!
 //! # PC-QD
 //!
 //! A ket J with its bras I ([`super::pc_adjoint`], "PC-QD") is the same
@@ -295,9 +304,9 @@ use fb_core_gpu::turn_read;
 use super::integrals::{Counts, MoBlocks};
 use super::pc::{Poles, dispatch, frame, n1, relative_cut, shares, sizes, stack, tuples};
 use super::pc_adjoint::{
-    Held, HeldField, Rows, adjoint_scratch, class_matrices, class_matrices_scratch, couplings_walk,
-    matrices_len, pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
-    uniform_adjoint_scratch, uniform_walk,
+    Held, HeldField, HeldPool, Pooled, Report as Lender, Rows, adjoint_scratch, class_matrices,
+    class_matrices_scratch, couplings_walk, matrices_len, pc_effective_hamiltonian_adjoint_scratch,
+    transition_matrices_len, uniform_adjoint_scratch, uniform_walk,
 };
 use super::sc::{Batch, Class, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
@@ -1383,6 +1392,58 @@ fn uniform_algebra_len(big: usize) -> usize {
     17 * big * big + 1
 }
 
+/// The doubles of a rows slab and of a square slab [`uniform_class_hvp`]
+/// lends for `class` over `counts` at `roots` roots, at its most
+/// `m = roots · d` kept modes (the module's "What it holds"): every root's
+/// rows, ẏ's or ȳ̇'s, and the stack's `(roots d)²`, a held set's U, V, M
+/// or M_Δ, the leak's or U̇'s.
+pub(super) fn uniform_slab_lens(class: Class, counts: &Counts, roots: usize) -> (usize, usize) {
+    let (d, extent) = sizes(class, counts);
+    let big = roots * d;
+    (
+        roots * shares(class) * tuples(class, counts, extent) * big,
+        big * big,
+    )
+}
+
+/// The rows slabs and the square slabs [`uniform_class_hvp`] holds at
+/// once at its most: ẏ and ȳ̇ across the multipliers' tangent, and U̇
+/// beside U's tangent's held set.
+pub(super) const UNIFORM_SLABS: (usize, usize) = (2, 5);
+
+/// `len` zeros, the row or field `what`, lent from `pool`.
+fn lend(pool: &HeldPool, what: &str, len: usize) -> Result<Pooled> {
+    <&HeldPool as Lender>::lend(&pool, what, len)
+}
+
+/// A uniform held set on `pool`'s slabs over `counts` at `roots` roots:
+/// U, V, and M and M_Δ each, of the lengths given, zero, ω `lambda`, σ
+/// `sigma`, and every bar zero.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the orbital energies' and H̄′'s zero bars, n_core, n_virt and n² doubles"
+)]
+fn lent(
+    pool: &HeldPool,
+    (u, v, m): (usize, usize, usize),
+    (lambda, sigma): (Vec<f64>, Vec<f64>),
+    counts: &Counts,
+    roots: usize,
+) -> Result<Held<Pooled>> {
+    Ok(Held {
+        u: lend(pool, "a held set's U", u)?,
+        lambda,
+        v: lend(pool, "a held set's V", v)?,
+        sigma,
+        m: lend(pool, "a held set's M", m)?,
+        m_delta: lend(pool, "a held set's M_Δ", m)?,
+        core_bar: vec![0.0; counts.core],
+        virt_bar: vec![0.0; counts.virt],
+        h_frame: vec![0.0; roots * roots],
+        ..Held::empty()
+    })
+}
+
 /// The tangent along `direction` (the blocks', every pair's and ḣ, each
 /// pair's in `pairs`' order) at the weights `w_bar` of every bar
 /// [`uniform_class_walk`](super::pc_adjoint::uniform_class_walk) gives at
@@ -1394,7 +1455,8 @@ fn uniform_algebra_len(big: usize) -> usize {
 /// direction, so a caller gives every pair the same shared tangent.
 /// The kept span's rotation is taken as `rotation` says. `scratch` and
 /// `host` hold [`uniform_hvp_scratch`]'s doubles, `info` and `host_info`
-/// one `i32` each.
+/// one `i32` each, and `pool` the rows and held sets it lends (the
+/// module's "What it holds"), every one back in it by the return.
 ///
 /// # Errors
 /// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`,
@@ -1404,7 +1466,8 @@ fn uniform_algebra_len(big: usize) -> usize {
 /// or more [`Rotation::Out`] where the cut drops a mode above the energy's
 /// round-off cut, a `base` without its report or walked at another floor,
 /// or `scratch` or `host`
-/// under [`uniform_hvp_scratch`]'s; the fixed walks' errors.
+/// under [`uniform_hvp_scratch`]'s, or no free slab of `pool` to hold a
+/// row or a held set's field; the fixed walks' errors.
 ///
 /// # Panics
 /// If `host` or `host_info` is not home: an earlier read failed and took
@@ -1477,7 +1540,7 @@ pub fn uniform_class_hvp<H, I>(
         &[f64],
     ),
     (batch, floor, rotation): (Batch, f64, Rotation),
-    base: &Held,
+    (base, pool): (&Held, &HeldPool),
     bars: &mut [EnergyBars<'_>],
     h_bar: &mut [f64],
     (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
@@ -1621,16 +1684,21 @@ where
     // The six rungs' fixed walks at their shares of the base multipliers,
     // each reading ẏ's share, then the stack's five-point polarization:
     // S h′ makes A of degree three along a line that moves h.
-    let mut y_dot = vec![0.0; rows_len];
-    let none_held = Held {
-        u: base.u.clone(),
-        lambda: base.lambda.clone(),
-        v: base.v.clone(),
-        sigma: base.sigma.clone(),
-        core_bar: vec![0.0; counts.core],
-        virt_bar: vec![0.0; counts.virt],
-        h_frame: vec![0.0; roots * roots],
-        ..Held::empty()
+    let mut y_dot = lend(pool, "ẏ", rows_len)?;
+    let none_held = |(u, v, mm): (usize, usize, usize), lambda: Vec<f64>, sigma: Vec<f64>| {
+        lent(pool, (u, v, mm), (lambda, sigma), counts, roots)
+    };
+    // A held set at the base's U, V, ω and σ, its M and M_Δ the base's
+    // scaled by `c`.
+    let at_base = |c: f64| -> Result<Held<Pooled>> {
+        let lens = (big * m, base.v.len(), m * m);
+        let mut held = none_held(lens, base.lambda.clone(), base.sigma.clone())?;
+        held.u.copy_from_slice(&base.u);
+        held.v.copy_from_slice(&base.v);
+        for (to, from) in [(&mut held.m, &base.m), (&mut held.m_delta, &base.m_delta)] {
+            to.iter_mut().zip(from).for_each(|(t, x)| *t = c * x);
+        }
+        Ok(held)
     };
     let mut evaluations: Vec<(f64, Option<f64>)> = Vec::new();
     for (k, w) in LINE {
@@ -1681,11 +1749,7 @@ where
         }));
         let refs: Vec<&EnergyInputs<'_>> = at_pairs.iter().collect();
         if rung {
-            let rung_held = Held {
-                m: base.m.iter().map(|x| c * x).collect(),
-                m_delta: base.m_delta.iter().map(|x| c * x).collect(),
-                ..none_held.clone()
-            };
+            let rung_held = at_base(c)?;
             // The rung's frame V_t is the base's turned by R = Vᵀ V_t: its
             // ȳ is the base's turned into it, and what it read is turned
             // back, so the walk is the one at the base's frame.
@@ -1820,7 +1884,7 @@ where
             bigi,
         )?;
         // The probe at U = V reads every row's leak `Vᵀ b`, `big` a row.
-        let mut leak = vec![0.0; big * m];
+        let mut leak = lend(pool, "the leak's Vᵀ Ū", big * m)?;
         let mut rows_of = |ts: Range<usize>, y: &[f64], y_bar: &mut [f64]| {
             y_bar.fill(0.0);
             if ts.is_empty() {
@@ -1841,15 +1905,8 @@ where
                 }
             }
         };
-        let probe = Held {
-            u: base.v.clone(),
-            lambda: vec![FAR; big],
-            v: Vec::new(),
-            sigma: Vec::new(),
-            m: vec![0.0; big2],
-            m_delta: vec![0.0; big2],
-            ..none_held.clone()
-        };
+        let mut probe = none_held((big2, 0, big2), vec![FAR; big], Vec::new())?;
+        probe.u.copy_from_slice(&base.v);
         uniform_walk(
             gpu,
             class,
@@ -1935,7 +1992,7 @@ where
         .min(host_len / (2 * roots * m))
         .max(1);
     let dots = (dot_pairs[0].e_core, dot_pairs[0].e_virt);
-    let mut y_bar_dot = vec![0.0; rows_len];
+    let mut y_bar_dot = lend(pool, "ȳ̇", rows_len)?;
     let mut core_dot = vec![0.0; counts.core];
     let mut virt_dot = vec![0.0; counts.virt];
     let mut h_frame_dot = vec![0.0; roots * roots];
@@ -2099,17 +2156,20 @@ where
     // and the frame's turn at fixed multipliers: the walk at V R is the
     // walk at V with ȳ turned by R and H̄′ by R · Rᵀ, so V̇ = V Ω's share
     // is Ω ȳ and `Ω H̄′ + H̄′ Ωᵀ`.
+    drop(y_dot);
     turn.turn_rows(-1.0, &base.y_bar, &mut y_bar_dot, sh * total * m);
     turn.turn_frame(&base.h_frame, &mut h_frame_dot);
-    let tangent = Held {
-        y_bar: y_bar_dot,
-        m: with_read(gpu, host, &part(&m_dot, 0, m * m), <[f64]>::to_vec)?,
-        m_delta: with_read(gpu, host, &part(&m_delta_dot, 0, m * m), <[f64]>::to_vec)?,
-        core_bar: core_dot,
-        virt_bar: virt_dot,
-        h_frame: h_frame_dot,
-        ..none_held.clone()
-    };
+    let mut tangent = at_base(0.0)?;
+    with_read(gpu, host, &part(&m_dot, 0, m * m), |x| {
+        tangent.m.copy_from_slice(x);
+    })?;
+    with_read(gpu, host, &part(&m_delta_dot, 0, m * m), |x| {
+        tangent.m_delta.copy_from_slice(x);
+    })?;
+    tangent.y_bar = y_bar_dot;
+    tangent.core_bar = core_dot;
+    tangent.virt_bar = virt_dot;
+    tangent.h_frame = h_frame_dot;
     uniform_walk(
         gpu,
         class,
@@ -2134,23 +2194,20 @@ where
 
     // U's tangent: the bars at the base multipliers are quadratic in U,
     // so the symmetric difference along U̇ is exact.
-    let u_dot = with_read(gpu, host, &part(&u_dot, 0, big * m), <[f64]>::to_vec)?;
+    let mut u_dot_host = lend(pool, "U̇", big * m)?;
+    with_read(gpu, host, &part(&u_dot, 0, big * m), |x| {
+        u_dot_host.copy_from_slice(x);
+    })?;
+    let u_dot = u_dot_host;
     let dot_norm = norm(&u_dot);
     if dot_norm > 0.0 {
         let step = (norm(&base.u) / dot_norm).log2().round().exp2();
         for sign in [1.0, -1.0] {
             let c = sign / (2.0 * step);
-            let at = Held {
-                u: base
-                    .u
-                    .iter()
-                    .zip(&u_dot)
-                    .map(|(x, y)| x + sign * step * y)
-                    .collect(),
-                m: base.m.iter().map(|x| c * x).collect(),
-                m_delta: base.m_delta.iter().map(|x| c * x).collect(),
-                ..none_held.clone()
-            };
+            let mut at = at_base(c)?;
+            for (to, y) in at.u.iter_mut().zip(&*u_dot) {
+                *to += sign * step * y;
+            }
             let mut rows_of = |ts: Range<usize>, _: &[f64], y_bar: &mut [f64]| {
                 let rows = ts.len() * m;
                 if rows == 0 {
@@ -2198,17 +2255,12 @@ where
         ],
         &mut m_delta_dot,
     )?;
-    let inject = Held {
-        u: (0..big2)
-            .map(|at| if at % (big + 1) == 0 { 1.0 } else { 0.0 })
-            .collect(),
-        lambda: vec![FAR; big],
-        v: Vec::new(),
-        sigma: Vec::new(),
-        m: vec![0.0; big2],
-        m_delta: with_read(gpu, host, &m_delta_dot, <[f64]>::to_vec)?,
-        ..none_held
-    };
+    drop(u_dot);
+    let mut inject = none_held((big2, 0, big2), vec![FAR; big], Vec::new())?;
+    inject.u.iter_mut().step_by(big + 1).for_each(|x| *x = 1.0);
+    with_read(gpu, host, &m_delta_dot, |x| {
+        inject.m_delta.copy_from_slice(x)
+    })?;
     uniform_walk(
         gpu,
         class,

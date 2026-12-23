@@ -245,7 +245,8 @@ use super::pc_adjoint::{
     Held, HeldField, HeldPool, Report as Lender, matrices_len, transition_matrices_len,
 };
 use super::pc_hvp::{
-    Rotation, class_couplings_hvp_at, couplings_hvp_scratch, uniform_class_hvp, uniform_hvp_scratch,
+    Rotation, UNIFORM_SLABS, class_couplings_hvp_at, couplings_hvp_scratch, uniform_class_hvp,
+    uniform_hvp_scratch, uniform_slab_lens,
 };
 use super::pc_lift::{
     LIFT_OVERLAP, Lift, class_couplings_lift, class_uniform_lift, kept_refusal, lift_scratch,
@@ -1831,7 +1832,9 @@ pub fn pc_effective_hamiltonian_uniform_hvp_scratch(
 /// the class. `scratch` and `host` hold
 /// [`pc_effective_hamiltonian_uniform_hvp_scratch`]'s doubles at syevd's
 /// work over every order up to `n · max(n_act³, 2 n_act²)`, `info` and
-/// `host_info` one `i32` each.
+/// `host_info` one `i32` each, and `pool`
+/// [`pc_effective_hamiltonian_uniform_hvp_pool`]'s slabs, every one back
+/// in it by the return.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n
@@ -1895,7 +1898,7 @@ pub fn pc_effective_hamiltonian_uniform_hvp<D, H, I>(
     pairs: &[EnergyInputs<'_>],
     w: &[f64],
     (batch, floor): (Batch, f64),
-    (bases, h_bar): (&[Held], &[f64]),
+    (bases, h_bar, pool): (&[Held], &[f64], &HeldPool),
     directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
     bars: &mut [EnergyBars<'_>],
     (lambdas, frozen): (&mut [impl DeviceSliceMut<f64>], usize),
@@ -1982,7 +1985,7 @@ where
                 (&h, w),
                 (dot_blocks, &dot_refs, &h_dot),
                 (batch, floor, Rotation::In),
-                &bases[x],
+                (&bases[x], pool),
                 set,
                 &mut h_bar_dot,
                 (&mut *lambda, frozen),
@@ -2012,6 +2015,39 @@ where
 }
 
 const UNIFORM_WHO: &str = "nevpt2::pc_effective_hamiltonian_uniform_hvp";
+
+/// The slabs, in doubles, of the [`HeldPool`]
+/// [`pc_effective_hamiltonian_uniform_hvp`] lends a class's rows and held
+/// sets from over `counts` at `roots` roots (`docs/nevpt2_hessian.md`,
+/// "What it holds"): two of every root's rows and five of the stack's
+/// `(roots d)²`, each the largest class's at `m = roots · d` kept modes,
+/// the classes' products running one at a time. A step's `mem_budget`
+/// makes each through its `Budget`; every call hands them back by its
+/// return, so one pool serves the calls in turn.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let slabs: Vec<usize> = pc_effective_hamiltonian_uniform_hvp_pool(&counts, 2).collect();
+/// // Sr's and Si's metrics are n_act³ on a side, stacked twice.
+/// assert_eq!(slabs[2..], [54 * 54; 5]);
+/// assert_eq!(slabs.len(), 7);
+/// ```
+pub fn pc_effective_hamiltonian_uniform_hvp_pool(
+    counts: &Counts,
+    roots: usize,
+) -> impl Iterator<Item = usize> {
+    let (rows, square) = Class::ALL
+        .into_iter()
+        .filter(|&c| c != Class::Sijrs && walked(c, counts))
+        .map(|c| uniform_slab_lens(c, counts, roots))
+        .fold((0, 0), |(r, q), (x, y)| (r.max(x), q.max(y)));
+    std::iter::repeat_n(rows, UNIFORM_SLABS.0)
+        .chain(std::iter::repeat_n(square, UNIFORM_SLABS.1))
+        .filter(|&len| len > 0)
+}
 
 /// `h_bar` (n × n) through h_rs = ½ (a_rs + a_sr), a_rs = ⟨h1e − ½ K,
 /// dm1_rs⟩ + ½ ⟨(tu|vw), dm2_rs⟩, `K_ps = Σ_k (pk|ks)`, added onto `bars`
