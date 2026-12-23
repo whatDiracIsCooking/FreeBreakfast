@@ -13,7 +13,7 @@
 //! reduced across threads, so the grid does not depend on the thread count.
 //!
 //! A grid can be cut down to a subset of its points
-//! ([`MolecularGrid::restricted`]), each kept point riding on its parent
+//! ([`MolecularGrid::restricted`](crate::molecule::MolecularGrid::restricted)), each kept point riding on its parent
 //! with its own stamp offset and volume: what the SSF difference tests of
 //! `tests/response.rs` integrate on, the subset fixed at the reference
 //! geometry and taken unchanged at every displaced one.

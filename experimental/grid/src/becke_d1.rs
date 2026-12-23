@@ -58,7 +58,7 @@
 //!
 //! **Over a list of nuclei.** One per-point routine computes all of the
 //! above over a list of nuclei, the parent among them, each pair's `R_AB`
-//! and `a_AB` the whole molecule's [`Becke`]'s: the dense
+//! and `a_AB` the whole molecule's [`Becke`](crate::becke::Becke)'s: the dense
 //! [`weight_d1`](crate::becke_d1::weight_d1) gives it every nucleus, and
 //! [`weight_d1_local`](crate::becke_d1::weight_d1_local) each point's
 //! neighbour list ([`crate::neighbours`]), writing the list's `3n` values

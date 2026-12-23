@@ -4,7 +4,7 @@
 //! weights uses.
 //!
 //! **Which pairs a weight depends on.** At a point riding on its parent P
-//! ([`Riding`]), with the cell products `P_A = Π_{B≠A} s(ν_AB)`
+//! ([`Riding`](crate::becke_d1::Riding)), with the cell products `P_A = Π_{B≠A} s(ν_AB)`
 //! ([`crate::becke`]), the weight is `w_P = P_P / Σ_A P_A`. Under SSF a
 //! pair at `|ν_AB| >= a` ([`crate::ssf::A`]) has the factor exactly 0 or
 //! exactly 1 and no derivative ([`crate::ssf`]'s "Outside"), and the
@@ -48,15 +48,15 @@
 //! 10 bohr: a list is bounded by the geometry's density only for molecules
 //! wider than that, and is most of a smaller one (`tests/neighbours.rs`).
 //!
-//! The test is the one [`Becke::cell_products`] makes: each pair's `ν_AB`
+//! The test is the one [`Becke::cell_products`](crate::becke::Becke::cell_products) makes: each pair's `ν_AB`
 //! evaluated once, for `A > B`, and `s(ν_BA) = 1 − s(ν_AB)`; A is dead at
 //! `ν_AB >= a`, where `s = 0`, and B at `ν_AB <= −a`, where `1 − s = 0`.
 //! Every pair of a point is tested, so the search is `O(N²)` flops per
 //! point over `O(N)` distances; a cell list is not this module's.
 //!
-//! **The layout.** Compressed rows: [`Neighbours::offsets`] is `points + 1`
+//! **The layout.** Compressed rows: [`Neighbours::offsets`](crate::neighbours::Neighbours::offsets) is `points + 1`
 //! offsets into one flat array of nucleus indices, point i's list
-//! ([`Neighbours::list`]) at `offsets[i]..offsets[i + 1]`. A derivative
+//! ([`Neighbours::list`](crate::neighbours::Neighbours::list)) at `offsets[i]..offsets[i + 1]`. A derivative
 //! over the lists is a flat `Vec<f64>` of 3 values per listed nucleus, in
 //! list order, point i's block at `3 offsets[i]..3 offsets[i + 1]`, never a
 //! `points × 3N` array.

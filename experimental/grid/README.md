@@ -1,28 +1,36 @@
 # `experimental/grid/`: per-atom DFT grids (`fb-grid`)
 
-Milestone 99's prototype of the tree's DFT integration grid, on the host,
-complete: the atomic grids, their Becke partition into a molecular grid,
-the SAD density integrated on it, the partition's nuclear derivatives
-through third order, and the grid response of a model functional through
-its cubic. Every piece is checked against PySCF's goldens (`tests/data/`,
-so no test needs PySCF) or against a central difference of the piece one
-order down. The last section is the plan for moving it into the tree.
+The prototype of the tree's DFT integration grid, on the host (milestones
+99 and 102): the atomic grids, their partition into a molecular grid by
+Stratmann-Scuseria-Frisch's (SSF) scheme, the SAD density integrated on
+it, each point's neighbour list, the partition's nuclear derivatives
+through third order over those lists, and the grid response of a model
+functional through its cubic, fused over the lists so that no
+`points × 3N` array is formed. Every piece is checked against PySCF's
+goldens (`tests/data/`, so no test needs PySCF) or against a central
+difference of the piece one order down. The last section is the plan for
+moving it into the tree.
 
 ## The scheme (decided)
 
-PySCF's defaults (`pyscf.dft.gen_grid`):
+PySCF's defaults (`pyscf.dft.gen_grid`), with SSF's partition:
 
 - the **Treutler-Ahlrichs** (M4) radial rule, `radi.treutler_ahlrichs`, with
   PySCF's atom-specific scale ξ;
 - the **Lebedev** angular rules;
 - **NWChem pruning**, `gen_grid.nwchem_prune`, over `radi.BRAGG_RADII`;
 - PySCF's **levels 0 to 9** (`gen_grid.RAD_GRIDS`, `ANG_ORDER`), by period;
-- the **original Becke** partition, `gen_grid.original_becke`, with
-  Treutler's radius adjustment, `radi.treutler_atomic_radii_adjust`, over
-  `radi.BRAGG_RADII`; or, by `fb_grid::becke::Scheme`, spelled at every
-  `Becke::new` and `MolecularGrid::new`, the same partition with
-  Stratmann-Scuseria-Frisch's pair factor, `gen_grid.stratmann`
-  (milestone 102).
+- the **SSF** partition, `gen_grid.stratmann`: Becke's cell products with
+  Stratmann, Scuseria and Frisch's pair factor (`fb_grid::ssf`), exactly 0
+  or 1 outside `|ν| < a = 0.64`, with Treutler's radius adjustment,
+  `radi.treutler_atomic_radii_adjust`, over `radi.BRAGG_RADII`. As PySCF's
+  `stratmann`, it is the pair factor alone: none of the paper's weight
+  screening is applied, and every weight is `P_A / Σ_B P_B` exactly.
+
+`fb_grid::becke::Scheme` is spelled at every `Becke::new` and
+`MolecularGrid::new`: `Scheme::Ssf` is the decided one, and
+`Scheme::OriginalBecke` (`gen_grid.original_becke`, PySCF's default
+`becke_scheme`) stays, the reference every SSF test is run beside.
 
 The atomic grid is a stamp keyed by **(Z, level)**: a standard grid does not
 depend on the orbital basis.
@@ -40,9 +48,10 @@ derivation:
 | `ssf` | SSF's pair factor and its first three derivatives | `tests/ssf.rs` |
 | `density` | the spherically averaged SAD density of an atom, and its sum | `tests/density.rs` |
 | `atomic` | one element's pruned grid, the stamp per (Z, level) | `tests/atomic.rs`, PySCF's; `tests/atom_count.rs` |
-| `molecule` | the stamps placed and partitioned by a `Scheme` | `tests/molecule.rs`, PySCF's under both |
-| `becke_d1`, `becke_d2`, `becke_d3` | the weights' first, second and third nuclear derivatives, the points riding on their atoms; the second and third as products with one or two 3N-vectors | each `tests/becke_d<n>.rs`, a central difference of the order below |
-| `response` | a model functional's gradient, Hessian-vector product and cubic contraction, every grid-response term included | `tests/response.rs`, central differences of the energy, the gradient and the Hessian product |
+| `molecule` | the stamps placed and partitioned by a `Scheme`, and a grid restricted to a subset of its points | `tests/molecule.rs`, PySCF's under both |
+| `neighbours` | each riding point's neighbour list under SSF, the nuclei its weight depends on near the geometry, in compressed rows: the layout of every local derivative | `tests/neighbours.rs`, a weight over its list alone against the grid's, to 1e-14; an unlisted nucleus flat |
+| `becke_d1`, `becke_d2`, `becke_d3` | the weights' first, second and third nuclear derivatives, the points riding on their atoms, the second and third as products with one or two 3N-vectors by running products over the cell products' factors: dense over every nucleus (the reference) and local over each point's list (`*_local`), one per-point routine for both | each `tests/becke_d<n>.rs`, a central difference of the order below; the local against the dense |
+| `response` | a model functional's gradient, Hessian-vector product and cubic contraction, every grid-response term included, the weight terms fused over each chunk's lists | `tests/response.rs`, central differences of the energy, the gradient and the Hessian product; the fused against the dense |
 
 ## Dependencies
 
@@ -66,15 +75,17 @@ runs it. In this directory:
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 cargo fmt --check
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo run --release --bin grid_atoms     # the per-element table below
-cargo run --release --bin grid_timings   # the timing tables below, a few minutes
+cargo run --release --bin grid_timings   # the timing tables below, about 30 minutes
 ```
 
 `tests/goldens.rs` loads every golden and checks its dimensions against its
 own header. The goldens are regenerated by `tools/grid/reference.py`;
-`tests/data/README.md` is their layout and how. The whole suite takes about
-75 s in debug on the box below, nearly all of it `tests/response.rs`'s
-central differences, each rebuilding the grid at every displaced geometry.
+`tests/data/README.md` is their layout and how. The whole suite takes
+about 110 s in debug on 4 threads of the box below, 63 s of it
+`tests/response.rs`'s central differences under both schemes, each
+rebuilding the grid at every displaced geometry.
 
 ## One atom: the density integrates to Z
 
@@ -132,89 +143,222 @@ K is not in the tree's cc-pVDZ, so it has no numbers.
 
 The superposed SAD density in cc-pVDZ on the whole molecular grid
 (`fb_grid::molecule`), water and formaldehyde (`tests/data/README.md`'s
-geometries), against the electron count N. `tests/molecule.rs` holds each
-to `max(2 |PySCF's|, 1e-10 N)`; the tree's error is PySCF's to about
-3e-13 at every level, so one column is both.
+geometries), against the electron count N, under each partition.
+`tests/molecule.rs` holds each to `max(2 |PySCF's|, 1e-10 N)`, PySCF's
+error from `errors.json` (original Becke) and `ssf.json` (SSF); the tree's
+error is PySCF's to the five digits printed at every level, so one column
+is both. The two schemes share the stamps, so the point counts are the
+same.
 
-| molecule | level 1 (points) | N − N₀ | level 3 (points) | N − N₀ | level 5 (points) | N − N₀ |
-|---|---:|---:|---:|---:|---:|---:|
-| water | 10124 | −5.7456e-5 | 33698 | +2.0672e-7 | 90058 | −1.0455e-8 |
-| formaldehyde | 15304 | −4.5060e-5 | 47816 | +2.8791e-7 | 133036 | +2.2313e-9 |
+| molecule | level 1 (points) | SSF N − N₀ | original N − N₀ | level 3 (points) | SSF N − N₀ | original N − N₀ | level 5 (points) | SSF N − N₀ | original N − N₀ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| water | 10124 | −1.3623e-4 | −5.7456e-5 | 33698 | −5.7602e-7 | +2.0672e-7 | 90058 | +4.0370e-8 | −1.0455e-8 |
+| formaldehyde | 15304 | −4.4814e-5 | −4.5060e-5 | 47816 | +1.6600e-6 | +2.8791e-7 | 133036 | −9.6409e-8 | +2.2313e-9 |
 
 The molecular error at level 1 is a few hundred times its atoms' (the
 table above), so it is the partition's: the weights' cell boundaries are
-where the integrand stops being smooth on each atom's rule.
+where the integrand stops being smooth on each atom's rule. SSF's sharper
+boundaries, flat outside `|ν| < a` and switching inside it, make the error
+larger in every cell but formaldehyde's at level 1, by 2.4 to 43 times,
+by PySCF's own numbers as by the tree's.
 
 ## The grid response: how far a fixed grid is
 
 The model functional of `fb_grid::response` (its module doc: one s
 Gaussian per atom, `F = Σ_i w_i ρ_i^{4/3}`) at level 1 on the seeded random
-molecules of `tests/response.rs`. Its gradient is the explicit term (the
-gradient of a fixed grid) plus two grid-response terms, the points riding
-on their atoms and the Becke weights' derivatives; each response term is
-O(0.1) and they cancel to within the explicit term's distance from the
-five-point central difference of F (FD), the grid rebuilt at every
-displaced geometry.
+molecules of `tests/response.rs`, under SSF. Its gradient is the explicit
+term (the gradient of a fixed grid) plus two grid-response terms, the
+points riding on their atoms and the weights' derivatives; each response
+term is O(0.1) and they cancel to within the explicit term's distance from
+the five-point central difference of F (FD), the grid rebuilt at every
+displaced geometry. `cargo test --release --test response -- --nocapture`
+prints every number here.
 
 | seed | atoms | explicit only − FD | max \|FD\| | full − FD |
 |---|---|---:|---:|---:|
-| 52900 | HOH | 3.83e-5 | 5.96e-2 | 5.3e-13 |
-| 52901 | CCO | 4.33e-6 | 2.85e-2 | 2.6e-13 |
-| 52902 | COHO | 1.70e-5 | 5.80e-2 | 5.5e-13 |
-| 52903 | CCHO | 1.56e-5 | 6.01e-2 | 5.0e-13 |
+| 52900 | HOH | 1.03e-4 | 5.95e-2 | 6.4e-13 |
+| 52901 | CCO | 1.57e-5 | 2.85e-2 | 3.9e-13 |
+| 52902 | COHO | 5.75e-5 | 5.81e-2 | 5.7e-13 |
+| 52903 | CCHO | 2.99e-5 | 6.01e-2 | 1.0e-12 |
 
-A gradient that ignores the grid is off by up to 6.4e-4 of its largest
-component at level 1; with the response it is the difference's own error.
-The Hessian-vector product `H b` matches a central difference of the full
-gradient along b to at most 5.2e-13 (against `max |H b|` of 6e-3 to 3e-2),
-`⟨a, H b⟩ = ⟨b, H a⟩` to 5e-16 relative, and the cubic `C(a, b)` matches a
-central difference of `H b` along a to at most 9e-14 (against `max |C|` of
-3e-3 to 1.3e-2); each bar, and its step, is derived in its test.
+A gradient that ignores the grid is off by up to 1.7e-3 of its largest
+component at level 1 under SSF (6.4e-4 under the original scheme, whose
+smoother cells move less); with the response it is the difference's own
+error, under bars of 3.1e-12 to 4.8e-12. The Hessian-vector product `H b`
+matches a central difference of the full gradient along b to at most
+4.6e-13 (against `max |H b|` of 1.3e-2 to 2.3e-2), `⟨a, H b⟩ = ⟨b, H a⟩`
+to 2.5e-16 relative, and the cubic `C(a, b)` matches a central difference
+of `H b` along a to at most 1.8e-13 (against `max |C|` of 3.3e-3 to
+2.4e-2). Under SSF the Hessian's and the cubic's differences integrate on
+the points clear of the switch (93% to 97% of them), so that no pair of a
+kept point crosses `|ν| = a`, where the weight is only C³; each bar, its
+step and that rule are derived in the test.
+
+## The neighbour lists (decided: dense at these sizes)
+
+Under SSF a point's weight and its derivatives depend, near the geometry,
+only on the live nuclei (cell product not 0) and their partners in a
+switch (`|ν_AB| < a`): the point's list (`fb_grid::neighbours`'s module
+doc). The milestone took the list to be the nuclei near the point, and on
+the molecules timed here it is not: `n_max` is every nucleus at every
+size.
+
+The partition stays PySCF's exact, unscreened `stratmann` (#5491, decided
+by the user: accept the dense lists). #5491 measured a screen, a live
+nucleus dropped when its `P_A / Σ P` is below τ, on `grid_timings`'
+lattice at level 1:
+
+| τ | 12 atoms: mean / n_max | 24 atoms: mean / n_max | 36 atoms: mean / n_max |
+|---|---|---|---|
+| 1e-10 | 6.76 / 12 | 12.20 / 24 | 17.51 / 36 |
+| 1e-12 | 6.80 / 12 | 12.37 / 24 | 17.88 / 36 |
+| 1e-14 | 6.82 / 12 | 12.45 / 24 | 18.08 / 36 |
+| 0 (PySCF exact) | 6.84 / 12 | 12.56 / 24 | 18.35 / 36 |
+
+No τ up to 1e-10 bounds them, because the reach comes from kept nuclei
+with real weight, not from tiny products. With Treutler's adjustment
+(`|a_AB|` up to 0.5) a pair stays in the switch out to `|μ| ≈ 0.82`, so a
+kept nucleus at `d_A` from the point reaches every B out to
+`R_AB ≈ 11 d_A`, about 30 bohr at `d_A = 2.8`: a point 2.8 bohr from its
+parent on the 36-atom lattice keeps four nuclei, all within 2.8 bohr
+(the smallest `P/ΣP` 6.2e-7), and lists all 36. Even τ ≈ 1e-6 would
+leave such lists whole. `tests/neighbours.rs`'s
+`lists_are_bounded_by_the_density` stays ignored, its reason citing the
+decision.
+
+`grid_timings`' own lists, at SSF, unscreened (the timing tables below;
+the 96-atom level-3 row over every second point):
+
+| atoms | level | mean list | n_max |
+|---:|---:|---:|---:|
+| 24 | 1 | 12.56 | 24 |
+| 48 | 1 | 23.40 | 48 |
+| 96 | 1 | 41.11 | 96 |
+| 144 | 1 | 55.87 | 144 |
+| 96 | 3 | 45.52 | 96 |
+
+The mean grows as N^0.83 from 24 to 144 atoms: the 144-atom lattice,
+14 × 14 × 8.4 bohr, is past the reach along none of its edges, and the
+lists begin to bound only on average.
 
 ## Host timings
 
 `cargo run --release --bin grid_timings`, on a claude.ai cloud container,
-4 vCPU Intel Xeon @ 2.10GHz, host only, no card; sibling builds may have
-shared the box during the run. The molecule is generated (the binary's
-doc): 24 atoms, 14 H, 4 C and 6 O on a jittered 4 × 3 × 2 lattice of
-spacing 2.8 bohr, at level 1, 86408 points, 3N = 72. One call each;
-`weight_d3_times` over every 64th point, times 64.
+4 vCPU Intel Xeon @ 2.10GHz, host only, no card; no other build ran on the
+box during the run, but sibling builds may have shared it at other times
+and the VM's host is shared. The molecules are generated (the binary's
+doc): jittered H/C/O lattices of spacing 2.8 bohr, partitioned by SSF.
+Each call is timed first on 256 strided points on 1 thread; one whose
+whole-grid estimate is past 30 s (the binary's default limit, its one
+argument; the issue's rule was 10 minutes, and the whole table would then
+have taken some hours) runs on 1 point in k and is scaled by
+`points / kept`, which the table prints. The 1- and 4-thread columns time
+the same points. The whole run took about 30 minutes.
 
-| | 1 thread (s) | 4 threads (s) | speed-up |
-|---|---:|---:|---:|
-| molecular grid, `MolecularGrid::new` (its three stamps included) | 0.15 | 0.03 | 4.6 |
-| `weight_d1`, dense `points × 3N` | 3.03 | 0.65 | 4.7 |
-| `weight_d2_times(b)` | 5.10 | 1.62 | 3.2 |
-| `weight_d3_times(a, b)`, every 64th point × 64 | 32.6 | 12.9 | 2.5 |
+24 atoms (14 H, 4 C, 6 O, a 4 × 3 × 2 lattice), level 1, 86408 points, 3N = 72
 
-One point's cost as the molecule grows (the same lattice, 256 strided
-points each, 1 thread, level 1):
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| molecular grid, `MolecularGrid::new` | all | 0.17 | 0.05 | 3.5 |
+| neighbour lists, `Neighbours::new` | all | 0.22 | 0.08 | 2.7 |
+| `dW`, `weight_d1_local` | all | 0.64 | 0.16 | 4.0 |
+| `dW · b`, `weight_d2_times_local` | all | 2.33 | 0.74 | 3.1 |
+| `dW(a, b)`, `weight_d3_times_local` | all | 23.39 | 4.16 | 5.6 |
+| `gradient` | all | 0.82 | 0.22 | 3.8 |
+| `hessian_times(b)` | all | 2.91 | 0.95 | 3.1 |
+| `cubic_times(a, b)` | all | 20.07 | 6.36 | 3.2 |
 
-| atoms | points | d1 (µs/point) | d2·b (µs/point) | d3(a, b) (µs/point) |
-|---:|---:|---:|---:|---:|
-| 6 | 22956 | 1.0 | 4 | 23 |
-| 12 | 43204 | 3.8 | 13 | 116 |
-| 24 | 86408 | 38.2 | 79 | 619 |
-| 36 | 129612 | 81.2 | 117 | 966 |
+48 atoms (27 H, 8 C, 13 O, 4 × 4 × 3), level 1, 175524 points, 3N = 144
 
-`weight_d2_times` and `weight_d3_times` take a cell product's derivatives
-by running products over its factors (the module docs of `becke_d2` and
-`becke_d3`), so one point's d2·b and d3(a, b) are O(N²), the order of its
-pair factors. From 6 to 36 atoms d2·b grows as N^1.9 and d3(a, b) as
-N^2.1; the steps between rows are uneven (d1, whose code is unchanged
-from the run before, measured 5.9 and 31.7 µs at 12 and 24 atoms then),
-so the end-to-end exponent is the one to read. Against the explicit sums
-over every pair and triple of factors that came before, at 24 atoms one
-point's d2·b is 12 times cheaper (966 µs then) and its d3(a, b) 42 times
-(26148 µs); at 36 atoms 31 and 155 times (3652 and 149563 µs), where
-those grew as N^3.3 and N^4.3. `weight_d1`, still a product over every
-factor but one per pair, is O(N³) a point (N^2.5 from 6 to 36 atoms here,
-N^1.9 from 24 to 36) and now as dear as d2·b at 24 atoms. The grid itself
-is cheap: a stamp is 0.04 to 0.15 ms (H, C and O at levels 1 and 3,
-release, one thread) and the weights O(N²) per point. The third over the
-whole 24-atom grid is 33 s on one thread, where it was 46 minutes. The
-model functional's `hessian_times` and `cubic_times` cost their weight
-derivatives plus O(N) per point.
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| molecular grid, `MolecularGrid::new` | all | 1.24 | 0.31 | 4.0 |
+| neighbour lists, `Neighbours::new` | all | 1.25 | 0.41 | 3.1 |
+| `dW`, `weight_d1_local` | all | 4.00 | 1.24 | 3.2 |
+| `dW · b`, `weight_d2_times_local` | all | 15.12 | 4.09 | 3.7 |
+| `dW(a, b)`, `weight_d3_times_local` | 1 in 5, × 5.00 | 140.80 | 37.69 | 3.7 |
+| `gradient` | all | 5.29 | 1.42 | 3.7 |
+| `hessian_times(b)` | all | 21.22 | 5.88 | 3.6 |
+| `cubic_times(a, b)` | 1 in 8, × 8.00 | 177.30 | 53.70 | 3.3 |
+
+96 atoms (58 H, 16 C, 22 O, 6 × 4 × 4), level 1, 340216 points, 3N = 288
+
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| molecular grid, `MolecularGrid::new` | all | 11.62 | 3.24 | 3.6 |
+| neighbour lists, `Neighbours::new` | all | 9.05 | 2.27 | 4.0 |
+| `dW`, `weight_d1_local` | all | 29.35 | 7.68 | 3.8 |
+| `dW · b`, `weight_d2_times_local` | 1 in 5, × 5.00 | 173.65 | 31.97 | 5.4 |
+| `dW(a, b)`, `weight_d3_times_local` | 1 in 48, × 48.00 | 1588.70 | 406.41 | 3.9 |
+| `gradient` | 1 in 2, × 2.00 | 33.97 | 8.63 | 3.9 |
+| `hessian_times(b)` | 1 in 5, × 5.00 | 164.32 | 45.60 | 3.6 |
+| `cubic_times(a, b)` | 1 in 48, × 48.00 | 1359.32 | 413.81 | 3.3 |
+
+144 atoms (85 H, 28 C, 31 O, 6 × 6 × 4), level 1, 515740 points, 3N = 432
+
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| molecular grid, `MolecularGrid::new` | all | 34.48 | 8.49 | 4.1 |
+| neighbour lists, `Neighbours::new` | all | 25.25 | 7.32 | 3.4 |
+| `dW`, `weight_d1_local` | 1 in 3, × 3.00 | 74.17 | 19.04 | 3.9 |
+| `dW · b`, `weight_d2_times_local` | 1 in 12, × 12.00 | 357.24 | 97.75 | 3.7 |
+| `dW(a, b)`, `weight_d3_times_local` | 1 in 140, × 139.99 | 4726.92 | 1281.57 | 3.7 |
+| `gradient` | 1 in 4, × 4.00 | 127.45 | 27.69 | 4.6 |
+| `hessian_times(b)` | 1 in 18, × 18.00 | 476.78 | 137.11 | 3.5 |
+| `cubic_times(a, b)` | 1 in 187, × 187.00 | 5466.03 | 1525.82 | 3.6 |
+
+96 atoms (58 H, 16 C, 22 O, 6 × 4 × 4), level 3, 1104556 points, 3N = 288
+
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| molecular grid, `MolecularGrid::new` | all | 30.58 | 7.58 | 4.0 |
+| neighbour lists, `Neighbours::new` | 1 in 2, × 2.00 | 27.22 | 9.23 | 2.9 |
+| `dW`, `weight_d1_local` | 1 in 4, × 4.00 | 90.83 | 24.02 | 3.8 |
+| `dW · b`, `weight_d2_times_local` | 1 in 14, × 14.00 | 397.43 | 99.70 | 4.0 |
+| `dW(a, b)`, `weight_d3_times_local` | 1 in 134, × 134.00 | 3916.41 | 968.42 | 4.0 |
+| `gradient` | 1 in 5, × 5.00 | 119.20 | 30.50 | 3.9 |
+| `hessian_times(b)` | 1 in 17, × 17.00 | 515.75 | 190.46 | 2.7 |
+| `cubic_times(a, b)` | 1 in 177, × 176.98 | 5691.35 | 1510.82 | 3.8 |
+
+One point's cost on 1 thread (µs), the 1-thread time over the points
+timed, with the lists' mean and `n_max` over their row's points:
+
+| atoms | level | points | mean list | n_max | lists | dW | dW · b | dW(a, b) | gradient | hessian_times | cubic_times |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 24 | 1 | 86408 | 12.56 | 24 | 2.49 | 7.36 | 27 | 271 | 9.47 | 34 | 232 |
+| 48 | 1 | 175524 | 23.40 | 48 | 7.14 | 23 | 86 | 802 | 30 | 121 | 1010 |
+| 96 | 1 | 340216 | 41.11 | 96 | 27 | 86 | 510 | 4670 | 100 | 483 | 3995 |
+| 144 | 1 | 515740 | 55.87 | 144 | 49 | 144 | 693 | 9165 | 247 | 924 | 10598 |
+| 96 | 3 | 1104556 | 45.52 | 96 | 25 | 82 | 360 | 3546 | 108 | 467 | 5153 |
+| fitted power, level 1 | | | N^0.83 | | N^1.69 | N^1.70 | N^1.92 | N^2.03 | N^1.80 | N^1.87 | N^2.11 |
+| 144 / 48 atoms, level 1 | | | 2.39× | 3.00× | 6.86× | 6.31× | 8.04× | 11.43× | 8.20× | 7.65× | 10.49× |
+
+**The 1.5× bar misses.** From 48 to 144 atoms at level 1 one point's `dW`
+grows 6.31×, its `dW · b` 8.04× and its `dW(a, b)` 11.43×, against a bar
+of 1.5× for bounded lists; beside them the mean list grows 2.39× (23.40 to
+55.87) and `n_max` 3.00× (48 to 144, every nucleus). The local routines
+are O(n²) in a point's list length n (running products over the factors
+of the pairs on the list), and 2.39² = 5.7: the growth is the lists', not
+the routines'. With the lists dense (the section above) the whole grid is
+not linear in the points: a point's cost goes as N^1.7 to N^2.0, and a
+whole-grid call as N^2.7 to N^3.0. At 96 atoms one point costs about the
+same at levels 1 and 3 (its list is about as long), so a level-3 call is
+dearer by its 3.2 times the points.
+
+The grid itself is cheap beside its derivatives: its build at 144 atoms,
+O(N²) a point for the cell products, is 8.5 s on 4 threads, and the lists
+7.3 s. The functional's calls cost about their own weight derivatives:
+`gradient` a list build and `dW` per chunk (247 µs a point at 144 atoms
+against 49 + 144); `hessian_times` adds `dW · b`; `cubic_times` two
+`dW · b` and `dW(a, b)`, which is most of it. At 24 atoms the standalone
+`dW(a, b)` was timed above `cubic_times`, which contains it (271 against
+232 µs a point on 1 thread, and a 4-thread speed-up of 5.6); the run is
+reported as measured.
+
+At 24 atoms and level 1 `cubic_times` is 6.4 s on 4 threads, where
+milestone 99's, under the original scheme with dense `points × 3N` rows
+and explicit sums over every pair and triple of factors, was 12.5 min:
+120 times faster.
 
 ## The port plan
 
@@ -226,40 +370,42 @@ above:
   element. They depend on nothing but (Z, level), as the SAD stamps
   depend on (Z, basis). **Computed at run time, not baked under `data/`**:
   a stamp is a fraction of a millisecond (the whole 24-atom grid, three
-  stamps and 86408 partition weights, is 0.13 s on one thread), where a
+  stamps and 86408 partition weights, is 0.17 s on one thread), where a
   3d element's SAD stamp is minutes; baking would add a regeneration rule
-  and 10³ to 10⁵ points × 4 doubles per (Z, level) of data for nothing. The Lebedev orbit tables
-  stay what they are, Rust source compiled in (`src/lebedev/tables.rs`,
-  PySCF's literals), and the radial rule and the level and Bragg tables
-  stay closed forms and constants. `tests/data/`'s goldens and
-  `tools/grid/reference.py` move with them, as the stamps' reference.
-- **With a future DFT step, on the GPU**: `becke`, `molecule` and the three
-  derivative modules, the partition and its derivatives, which depend on
-  the geometry and are recomputed at every one. The partition is one
-  independent evaluation per point, O(N²) for its cell products, and the
-  derivatives are the same per point: a kernel over points, no reduction
-  but the functional's sum. The host code here is that kernel's reference,
-  and `response`'s model functional its end-to-end check.
-- **The dense 3N storage must go before a Hessian or a cubic at molecule
-  scale.** Every derivative here is a dense `points × 3N` array, and a
-  point's weight touches every nucleus: at 24 atoms and level 1 one such
-  array is 50 MB, and `cubic_times` holds four (`d1`, `d2·a`, `d2·b`,
-  `d3(a, b)`); at 100 atoms and level 3 (about 1.2e6 points) one is 2.9 GB.
-  The cost is worse than the storage: d2·b at N^3.3 and d3(a, b) at N^4.3
-  per point, because every cell product's derivatives run over every pair
-  and triple of nuclei. Two changes, in order:
-  1. **A screened partition**, so a point's weight and derivatives involve
-     only the nuclei near it: the original Becke cell function is never
-     exactly 0 or 1, so screening it is an approximation, while
-     Stratmann-Scuseria-Frisch's (PySCF's `gen_grid.stratmann`) is exactly
-     1 away from the cell boundaries, where every derivative vanishes.
-     Either changes the decided scheme above, so it is that milestone's
-     first decision, with its own goldens.
-  2. **Locality in the storage**: per point, the few nuclei (n ≪ N) its
-     weight depends on, and the derivatives over their 3n coordinates
-     only, fused into the functional's contraction so no `points × 3N`
-     array is formed; and the cell products' derivatives by a running
-     product over their factors rather than over every pair and triple,
-     so d2·b and d3(a, b) are O(n²) to O(n³) per point. With n bounded by
-     the screening, the whole grid's Hessian product and cubic are linear
-     in the points.
+  and 10³ to 10⁵ points × 4 doubles per (Z, level) of data for nothing.
+  The Lebedev orbit tables stay what they are, Rust source compiled in
+  (`src/lebedev/tables.rs`, PySCF's literals), and the radial rule and the
+  level and Bragg tables stay closed forms and constants. `tests/data/`'s
+  goldens and `tools/grid/reference.py` move with them, as the stamps'
+  reference.
+- **With a future DFT step, on the GPU**: `becke`, `ssf`, `molecule`,
+  `neighbours` and the three derivative modules, the partition and its
+  derivatives, which depend on the geometry and are recomputed at every
+  one. The partition is one independent evaluation per point, and so are
+  its derivatives: a kernel over points, no reduction but the
+  functional's sum.
+- **What the kernel takes from here** (done in milestone 102, where the
+  plan before it said the dense 3N storage must go): the neighbour list
+  per point, in compressed rows (`fb_grid::neighbours`); the local layout,
+  three values per listed nucleus, fused chunk by chunk into the
+  functional's contraction so that no `points × 3N` array is formed
+  (`fb_grid::response`); and the per-point routines of `becke_d1`,
+  `becke_d2` and `becke_d3`, running products over a list's factors,
+  O(n²) a point, as its reference, with `response`'s model functional its
+  end-to-end check.
+- **Still host-only and unscreened**: the neighbour search tests every
+  pair of every point (O(N) distances and O(N²) pair tests a point; a
+  cell list would bound it), and the model functional's density sums
+  every Gaussian at every point (O(N) a point).
+- **Locality at molecule scale is a later milestone.** On the molecules
+  here the exact SSF lists are every nucleus (the section above), so the
+  per-point cost grows as N^1.7 to N^2.0. #5491's measurement names the
+  three ways to bound them: a screen at τ near a point's parent's own
+  `P/ΣP` (about 1e-4 to 1e-3), which changes the weights by that much
+  against PySCF's; molecules much wider than the reach of about 30 bohr,
+  where the exact lists bound themselves; or a narrower switch than
+  Treutler-adjusted SSF's. Branch `wip/5491` holds an unmerged screen for
+  that milestone.
+- **What a real functional needs next**, as later milestones: the AO
+  values (and their gradients) on the grid, and a density from a density
+  matrix in place of the model's Gaussians.
