@@ -27,17 +27,19 @@
 //!
 //! **Amplitudes** are PC's per-tuple coordinates (`nevpt2::pc`, "The
 //! solve"): a class's tuples row-major in its walk's order, Sr's `a`, Si's
-//! `i`, Sir's `(a, i)`, Sij's `(i, j)` and Sijr's `(a, j, i)`, each tuple's
-//! `m` modes last, every ordered tuple its own. G's labels are PC's basis
-//! order, Sr's and Si's `(p, q, r)` the functions `E_aq E_pr` and
-//! `E_qi E_pr`, Sir's `(κ, t, u)` its two spin couplings.
+//! `i`, Sir's `(a, i)`, Sij's `(i, j)`, Sijr's `(a, j, i)`, Srsi's
+//! `(a, b, i)` and Srs's `(a, b)`, each tuple's `m` modes last, every
+//! ordered tuple its own. Sijrs has no basis: its amplitudes are over its
+//! functions `E_ai E_bj`, `(i, a, j, b)`, the slab's order, `m = 1`. G's
+//! labels are PC's basis order, Sr's and Si's `(p, q, r)` the functions
+//! `E_aq E_pr` and `E_qi E_pr`, Sir's `(κ, t, u)` its two spin couplings.
 //!
-//! **A paired class** (Sij, Sijr) is solved in its ± coordinates
-//! ([`super::classes::Paired`]), which T maps to these: its σ is
-//! `σ_± = Tᵀ σ T`, [`Paired::to_tuples`](super::classes::Paired::to_tuples)
-//! of its amplitudes before [`sigma`] and
+//! **A paired class** (Sij, Sijr, Srs, Srsi, Sijrs) is solved in its ±
+//! coordinates ([`super::classes::Paired`]), which T maps to these: its σ
+//! is `σ_± = Tᵀ σ T`,
+//! [`Paired::to_tuples`](super::classes::Paired::to_tuples) of its
+//! amplitudes before [`sigma`] and
 //! [`Paired::to_pm`](super::classes::Paired::to_pm) of its residual after.
-//! The pairs Srs–Srsi and Srsi–Sijrs are not applied here.
 
 use std::ops::DerefMut;
 
@@ -55,12 +57,13 @@ use crate::nevpt2::integrals::Counts;
 use crate::nevpt2::sc::Class;
 use crate::{OP_N, OP_T};
 
-/// The pairs this module applies, the class with the extra core hole
-/// first.
-pub const PAIRS: [(Class, Class); 3] = [
+/// The pairs f_it couples, the class with the extra core hole first.
+pub const PAIRS: [(Class, Class); 5] = [
     (Class::Sir, Class::Sr),
     (Class::Sij, Class::Si),
     (Class::Sijr, Class::Sir),
+    (Class::Srsi, Class::Srs),
+    (Class::Sijrs, Class::Srsi),
 ];
 
 /// What a term of G reads.
@@ -132,10 +135,17 @@ const K0_2: &[Term] = &[
     Term(-2.0, Src::Dm2, "wtxy", ""),
     Term(4.0, Src::Dm1, "xy", "tw"),
 ];
+/// Srs–Srsi's K over Srsi's t, w and Srs's `(x, y)`.
+const SRS_SRSI: &[Term] = &[
+    Term(1.0, Src::Dm1, "wy", "tx"),
+    Term(-1.0, Src::Dm2, "wxty", ""),
+];
+/// Srsi–Sijrs's γ over w and Srsi's x.
+const SRSI_SIJRS: &[Term] = &[Term(1.0, Src::Dm1, "wx", "")];
 
 /// The pairs' couplings (the page's "The couplings through f_it"), in
 /// [`PAIRS`]' order.
-const TABLE: [Pair; 3] = [
+const TABLE: [Pair; 5] = [
     Pair {
         rank: 6,
         split: Some(0),
@@ -181,6 +191,38 @@ const TABLE: [Pair; 3] = [
             Coupling(1, 1.0, "iw,ajkw->ajik"),
         ],
     },
+    Pair {
+        rank: 4,
+        split: None,
+        factors: &[
+            Factor {
+                out: "twxy",
+                pieces: &[SRS_SRSI],
+            },
+            Factor {
+                out: "twyx",
+                pieces: &[SRS_SRSI],
+            },
+        ],
+        couplings: &[
+            Coupling(0, 1.0, "iw,abkw->abik"),
+            Coupling(1, 1.0, "iw,bakw->abik"),
+        ],
+    },
+    Pair {
+        rank: 2,
+        split: None,
+        factors: &[Factor {
+            out: "wx",
+            pieces: &[SRSI_SIJRS],
+        }],
+        couplings: &[
+            Coupling(0, -2.0, "jw,abikw->iajbk"),
+            Coupling(0, 1.0, "jw,baikw->iajbk"),
+            Coupling(0, -2.0, "iw,bajkw->iajbk"),
+            Coupling(0, 1.0, "iw,abjkw->iajbk"),
+        ],
+    },
 ];
 
 /// Whether a pair's terms read Q.
@@ -195,7 +237,7 @@ fn reads_q(pair: &Pair) -> bool {
 /// asked for the other way, `(q, p)`.
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`].
+/// `InvalidConfig` naming the classes for a pair f_it does not couple.
 fn find(pair: (Class, Class)) -> Result<(usize, bool)> {
     PAIRS
         .iter()
@@ -211,13 +253,13 @@ fn find(pair: (Class, Class)) -> Result<(usize, bool)> {
         })
         .ok_or_else(|| {
             Error::config(format!(
-                "caspt2 sigma_it: no f_it coupling of {:?} and {:?} is applied",
+                "caspt2 sigma_it: f_it does not couple {:?} and {:?}",
                 pair.0, pair.1
             ))
         })
 }
 
-/// A class's basis size: PC's.
+/// A class's basis size: PC's, Sijrs's 1 (its functions are their own).
 fn basis(class: Class, n: usize) -> usize {
     match class {
         Class::Sijrs => 1,
@@ -229,7 +271,7 @@ fn basis(class: Class, n: usize) -> usize {
 }
 
 /// A class's tuple extents in its amplitudes' order (the module's
-/// "Amplitudes"), and how many; none for a class no pair reads.
+/// "Amplitudes"), and how many.
 fn tuple_dims(class: Class, c: &Counts) -> ([usize; 4], usize) {
     let (i, a) = (c.core, c.virt);
     match class {
@@ -238,7 +280,9 @@ fn tuple_dims(class: Class, c: &Counts) -> ([usize; 4], usize) {
         Class::Sir => ([a, i, 0, 0], 2),
         Class::Sij => ([i, i, 0, 0], 2),
         Class::Sijr => ([a, i, i, 0], 3),
-        _ => ([0; 4], 0),
+        Class::Srs => ([a, a, 0, 0], 2),
+        Class::Srsi => ([a, a, i, 0], 3),
+        Class::Sijrs => ([i, a, i, a], 4),
     }
 }
 
@@ -303,7 +347,7 @@ fn g_len(p: Class, q: Class, n: usize) -> usize {
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`].
+/// `InvalidConfig` naming the classes for a pair f_it does not couple.
 pub fn factor_len(pair: (Class, Class), counts: &Counts) -> Result<usize> {
     let (k, _) = find(pair)?;
     let (p, q) = PAIRS[k];
@@ -363,7 +407,7 @@ fn coupling_blocks(
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`], or
+/// `InvalidConfig` naming the classes for a pair f_it does not couple, or
 /// for a contraction past the BLAS's 32-bit dispatch.
 pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
     let (k, _) = find(pair)?;
@@ -399,11 +443,12 @@ pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
 /// `m_P × n_act × m_Q` row-major, one after another (the module's
 /// equation), over the classes' bases `u`, each `d × m` column-major as
 /// `classes::class_energy` returns them, and their `m`, `kept`, both in
-/// `pair`'s order. δ goes up through `host`, at least
+/// `pair`'s order; Sijrs's U is unread, its `m` 1. δ goes up through
+/// `host`, at least
 /// `n_act²` doubles; `scratch` holds [`scratch`]'s doubles.
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`], or
+/// `InvalidConfig` naming the classes for a pair f_it does not couple, or
 /// for `scratch` under [`scratch`]'s; a copy's, a permute's, a
 /// contraction's or a gemm's failure.
 ///
@@ -509,6 +554,13 @@ where
         // times n_act, under the classes' n_act⁶ dispatch.
         let mut h = part_mut(out, f * h_len, h_len);
         let rows = (d_p * n) as i32;
+        if p == Class::Sijrs {
+            gpu.gemm(
+                OP_T, OP_N, mi_q, rows, d_q as i32, 1.0, &u_q, d_q as i32, &gg, d_q as i32, 0.0,
+                &mut h, mi_q,
+            )?;
+            continue;
+        }
         gpu.gemm(
             OP_T, OP_N, mi_q, rows, d_q as i32, 1.0, &u_q, d_q as i32, &gg, d_q as i32, 0.0,
             &mut x, mi_q,
@@ -594,7 +646,7 @@ fn add(
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`], or
+/// `InvalidConfig` naming the classes for a pair f_it does not couple, or
 /// for `scratch` under [`scratch`]'s; a contraction's or a gemm's failure.
 #[debug_requires(
     le!(kept.0, basis(pair.0, inputs.space.counts.act))
