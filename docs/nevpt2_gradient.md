@@ -528,9 +528,12 @@ CASSCF intersection. max |τ| over those pairs, of the largest |ȳ|
 element, is reported, `QdLagrangian::tau`, under the CASSCF's
 `conv_tol_grad`. A pair of unequal weights, fixed or dynamic, is a
 rotation row, b_Θ,sr = τ_sr, and p, q, u and the mix are unchanged. A
-W not a state's is refused, `InvalidConfig`: a coupling's W^PQ has
-τ_sr = (E_Q − E_P) u_Pᵀ A_sr u_Q, so the coupling and the Hessian keep
-ζ's division and its refusal.
+coupling's W^PQ (trace 0, the core off; "The coupling") has τ_sr = (E_Q
+− E_P) u_Pᵀ A_sr u_Q ≠ 0, so in this Lagrangian an equal-weight pair
+takes **ζ_sr = 2 W_rs − τ_sr / (E_s − E_r)**, which is the W form's
+−τ_sr / (E_s − E_r) at ȳ without the reference block, and its refusal:
+two such roots under 1e-8 hartree are `Numerical`, naming both. A W
+neither a state's nor a coupling's is refused, `InvalidConfig`.
 
 ### The coupling
 
@@ -1048,6 +1051,7 @@ keeps a factor over that.
 | Each QD state's, fixed weights; with a frozen core; dynamic weights; open shells | the carried differences; the five-point difference of this tree's own QD energy at h = 5e-3 (#3330, no carried one differences a frozen core); #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
 | Each uniform QD state's, at equal and dynamic weights, with a frozen core, an open shell and at PSB3's intersection | #4870's five-point differences (`qd_nevpt2_uniform_gradient/`) | max(1e-6, twice the error bar) | above |
 | The uniform eigenvalues at two roots turned by 30° at fixed orbitals; max \|τ\| at equal weights | the point's; zero | 1e-8 (#5159's); `conv_tol_grad` of max \|ȳ\| | rounding, ε \|E\|; the roots' convergence |
+| Each uniform pair's h_PQ at W^PQ, at equal and dynamic weights, with a frozen core and an open shell | the same files' `heff_coupling` | max(1e-6, twice the error bar), up to s_P s_Q | above |
 | The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3761's (#3337) | max(1e-6, twice the error bar), up to s_P s_Q | above |
 | D^PT2, every ordered pair | the carried brute force's ⟨Ψ⁽¹⁾_M\|E_xy\|N⟩ (`qd_nevpt2_nac/`) | 1e-6 | the input shift: the brute force was written on `cpp-final`'s fixture states, which differ from this tree's goldens by up to 8e-6 relative in an input; D is first order in them, times its largest element, 7e-2: 5.6e-7 |
 | `pieces = false` | the sum of the pieces | 1e-8 | the solves' tolerances: one folded against three apart |

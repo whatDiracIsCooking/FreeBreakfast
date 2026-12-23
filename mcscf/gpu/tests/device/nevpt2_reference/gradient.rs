@@ -93,6 +93,10 @@
 //! and its sum; and at equal weights E\[W\]'s elements again at roots 0 and
 //! 1 turned by [`TURN`] at fixed orbitals, H_eff over the turned reference
 //! block, each eigenvalue less its value at the point.
+//! [`uniform_couplings`] goes on instead to each pair P < Q's h_PQ, as
+//! [`couple`] forms a coupling's: `qd_lagrangian_uniform_rows` at W^PQ
+//! (`nevpt2::nac::pair`) and `Pair::tolerance`, its pass, and the pass's
+//! terms by `fb_mcscf::nac::numerators`.
 
 use std::ops::DerefMut;
 
@@ -244,6 +248,24 @@ pub struct Uniform {
     /// and 1 turned by [`TURN`] at fixed orbitals, less its value at the
     /// point, hartree; empty otherwise.
     pub turned: Vec<f64>,
+    /// Of [`uniform_couplings`], H_eff's eigenvectors, column k at `k n`,
+    /// and each pair P < Q's h_PQ; empty otherwise.
+    pub vectors: Vec<f64>,
+    pub couplings: Vec<UniformCoupling>,
+}
+
+/// One pair's h_PQ under the uniform perturber space (the module's "The
+/// uniform perturber space") and what its solve reports.
+#[derive(Clone, Debug)]
+pub struct UniformCoupling {
+    /// (P, Q), bra and ket.
+    pub states: (usize, usize),
+    /// h_PQ = G(W^PQ), `n_atom × 3` at `3 A + k`, hartree/bohr.
+    pub h_pq: Vec<f64>,
+    /// Its Z-vector's unreduced residual and the tolerance it was solved
+    /// at.
+    pub residual: f64,
+    pub tolerance: f64,
 }
 
 /// The rotation of [`Uniform::turned`], 30°.
@@ -266,8 +288,8 @@ pub fn uniform(ask: Ask) -> Uniform {
         matches!(&ask.reference, Reference::Casscf { roots, .. } if *roots > 1),
         "a state average"
     );
-    let plan = super::plan(ask, UniformS::<false>);
-    plan.output(UniformS::<false>)
+    let plan = super::plan(ask, UniformS::<false, false>);
+    plan.output(UniformS::<false, false>)
         .uniform
         .clone()
         .expect("the run's answer")
@@ -289,8 +311,30 @@ pub fn uniform_gradient(ask: Ask) -> Uniform {
         matches!(&ask.reference, Reference::Casscf { roots, .. } if *roots > 1),
         "a state average"
     );
-    let plan = super::plan(ask, UniformS::<true>);
-    plan.output(UniformS::<true>)
+    let plan = super::plan(ask, UniformS::<true, false>);
+    plan.output(UniformS::<true, false>)
+        .uniform
+        .clone()
+        .expect("the run's answer")
+}
+
+/// [`uniform`] with each pair P < Q's h_PQ (the module's "The uniform
+/// perturber space"), at fixed or dynamic weights.
+///
+/// # Panics
+/// [`uniform`]'s.
+pub fn uniform_couplings(ask: Ask) -> Uniform {
+    assert!(
+        ask.variants.len() == 1 && ask.variants[0].pc,
+        "one PC variant a run"
+    );
+    assert!(ask.qd, "a QD run");
+    assert!(
+        matches!(&ask.reference, Reference::Casscf { roots, .. } if *roots > 1),
+        "a state average"
+    );
+    let plan = super::plan(ask, UniformS::<false, true>);
+    plan.output(UniformS::<false, true>)
         .uniform
         .clone()
         .expect("the run's answer")
@@ -671,11 +715,12 @@ impl<const WITHOUT_Q_AND_U: bool> Step<Run> for GradientS<WITHOUT_Q_AND_U> {
 
 /// The uniform arm's step (the module's "The uniform perturber space"):
 /// the gradient's buffers with the uniform tenants, and [`uniform_body`],
-/// each state's gradient with `GRADIENT`.
+/// each state's gradient with `GRADIENT` and each pair's h_PQ with
+/// `COUPLING`.
 #[derive(Clone, Copy)]
-pub(super) struct UniformS<const GRADIENT: bool>;
+pub(super) struct UniformS<const GRADIENT: bool, const COUPLING: bool>;
 
-impl<const GRADIENT: bool> Step<Run> for UniformS<GRADIENT> {
+impl<const GRADIENT: bool, const COUPLING: bool> Step<Run> for UniformS<GRADIENT, COUPLING> {
     const NAME: &'static str = "nevpt2_uniform";
     type Output = Out;
     type Reads = (EriS,);
@@ -709,7 +754,7 @@ impl<const GRADIENT: bool> Step<Run> for UniformS<GRADIENT> {
             out,
             (view.shared(), &view.read(EriS).manager),
             held,
-            (lease, GRADIENT),
+            (lease, (GRADIENT, COUPLING)),
         )
     }
 
@@ -741,7 +786,8 @@ impl<const GRADIENT: bool> Step<Run> for UniformS<GRADIENT> {
 /// each state's Lagrangian ([`uniform_multipliers`]), at equal weights
 /// the eigenvalues along a rotation of roots 0 and 1
 /// ([`turned_eigenvalues`]), and
-/// each state's pass and sum.
+/// each state's pass and sum; with `coupling`, after the roots' Z-vectors,
+/// each pair P < Q's Lagrangian at W^PQ, its pass and its numerator.
 #[allow(
     clippy::too_many_lines,
     reason = "the reference, the point, the forward, each state, then the passes"
@@ -750,7 +796,7 @@ fn uniform_body(
     out: &mut Out,
     (s, manager): (&Shared, &EriManager),
     held: &mut Held<'_>,
-    (lease, gradient): (&Lease<'_>, bool),
+    (lease, (gradient, coupling)): (&Lease<'_>, (bool, bool)),
 ) -> Status {
     let (n, dim, roots) = (s.dims.n_ao, s.dim(), s.roots);
     let v = s.ask.variants[0];
@@ -794,7 +840,7 @@ fn uniform_body(
     let (host_info, info) = (&mut out.host_info, &mut out.info);
     let (adjoint, end, guess) = (&mut out.adjoint, &mut out.qd_end, &mut out.guess);
     let ends = (&mut out.staging, &mut out.slab[..]);
-    let (elements, eigenvalues, states, turned) = point(
+    let (elements, (eigenvalues, eigenvectors), (states, pairs), turned) = point(
         s,
         (manager, held),
         &mut out.point,
@@ -828,8 +874,9 @@ fn uniform_body(
             let totals: Vec<f64> = elements.iter().map(|e| e.total).collect();
             let (eigenvalues, eigenvectors) = heff(&energies, &totals);
             println!("uniform PC: H_eff's eigenvalues {eigenvalues:?}");
-            if !gradient {
-                return Ok((elements, eigenvalues, Vec::new(), Vec::new()));
+            let spectrum = (eigenvalues.clone(), eigenvectors.clone());
+            if !gradient && !coupling {
+                return Ok((elements, spectrum, (Vec::new(), Vec::new()), Vec::new()));
             }
             let point = ((c, h), (sets, vectors), space);
             let at = (&mut *relaxed, &diagonal[..]);
@@ -844,6 +891,31 @@ fn uniform_body(
             )?;
             let dynamic =
                 (solved.as_ref()).map(|(_, b, theta, w)| weights_term(b, theta, *w, &energies));
+            if coupling {
+                let mut pairs = Vec::new();
+                for p in 0..roots {
+                    for q in p + 1..roots {
+                        let pq = nevpt2_nac::pair(&eigenvalues, &eigenvectors, (p, q), false)?;
+                        let tolerance = pq.tolerance(TOLERANCE);
+                        let h_pq = uniform_multipliers(
+                            s,
+                            &f,
+                            (manager, held),
+                            ((h_mo, &mut b), sets, &mut *relaxed, &diagonal),
+                            &mut tenants,
+                            ((c, h, vectors), (&energies, &weights)),
+                            (&pq.w, tolerance, dynamic.as_ref()),
+                            (&mut *adjoint, &mut *end, (&mut *host_info, &mut *info)),
+                        )?;
+                        println!(
+                            "uniform PC: <{p}|d{q}>'s h_PQ residual {:.1e} at {tolerance:.1e}",
+                            h_pq.report.residual
+                        );
+                        pairs.push(((p, q), tolerance, h_pq));
+                    }
+                }
+                return Ok((elements, spectrum, (Vec::new(), pairs), Vec::new()));
+            }
             let mut states = Vec::new();
             for k in 0..roots {
                 let (w, _) = nevpt2_lagrangian::state(&eigenvalues, &eigenvectors, k)?;
@@ -854,7 +926,7 @@ fn uniform_body(
                     ((h_mo, &mut b), sets, &mut *relaxed, &diagonal),
                     &mut tenants,
                     ((c, h, vectors), (&energies, &weights)),
-                    (&w, dynamic.as_ref()),
+                    (&w, TOLERANCE, dynamic.as_ref()),
                     (&mut *adjoint, &mut *end, (&mut *host_info, &mut *info)),
                 )?;
                 let e_rho: f64 = (0..roots).map(|r| w[r + roots * r] * energies[r]).sum();
@@ -893,11 +965,41 @@ fn uniform_body(
                         .collect()
                 }
             };
-            Ok((elements, eigenvalues, states, turned))
+            Ok((elements, spectrum, (states, Vec::new()), turned))
         },
     )?;
     let mut answers = Vec::new();
-    if gradient {
+    let mut couplings = Vec::new();
+    if coupling {
+        let mut pass_tenants = pass_spans.carve(lease)?;
+        for ((p, q), tolerance, multipliers) in pairs {
+            let passed = pass(
+                s,
+                (manager, held),
+                &mut pass_tenants,
+                ((c, vectors, &weights), (&t.sets.0, &t.sets.1)),
+                &out.point,
+                &multipliers,
+                (&mut out.z_o, &mut out.z_c, &mut out.d, &mut out.w),
+                &mut out.staging,
+            )?;
+            let one = [(
+                &passed.d[..],
+                &passed.w[..],
+                &passed.w_pq[..],
+                &passed.three_center[..],
+            )];
+            let mut h_pq = vec![0.0; passed.three_center.len()];
+            let sets = (&s.basis, &s.aux, &s.ask.system.molecule);
+            nac::numerators(sets, &one, None, &mut h_pq);
+            couplings.push(UniformCoupling {
+                states: (p, q),
+                h_pq,
+                residual: multipliers.report.residual,
+                tolerance,
+            });
+        }
+    } else if gradient {
         let mut pass_tenants = pass_spans.carve(lease)?;
         for multipliers in states {
             let passed = pass(
@@ -924,6 +1026,11 @@ fn uniform_body(
         dropped: elements[0].classes.each_ref().map(|c| c.dropped),
         states: answers,
         turned,
+        vectors: match coupling {
+            true => eigenvectors,
+            false => Vec::new(),
+        },
+        couplings,
     });
     Ok(())
 }
@@ -996,8 +1103,9 @@ fn turned_eigenvalues(
     heff(&diagonal, &totals).0
 }
 
-/// One uniform QD state's Lagrangian at the point, at W `w` (a state's)
-/// over the `roots` at `weights` with their CASSCF `energies`:
+/// One uniform QD state's or pair's Lagrangian at the point, at W `w` (a
+/// state's or a coupling's W^PQ) and the Z-vector's `tolerance`, over the
+/// `roots` at `weights` with their CASSCF `energies`:
 /// `qd_lagrangian_uniform_rows` over `qd_adjoint::
 /// pc_effective_hamiltonian_uniform_adjoint` at H̄ = W and the energy's
 /// floor, 0, with `dynamic`'s weights term; packed as [`qd_multipliers`]'
@@ -1025,7 +1133,7 @@ fn uniform_multipliers<'a>(
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         (&[f64], &[f64]),
     ),
-    (w, dynamic): (&[f64], Option<&Dynamic<'_>>),
+    (w, tolerance, dynamic): (&[f64], f64, Option<&Dynamic<'_>>),
     (adjoint, end, (host_info, info)): (
         &mut [DeviceBuf<f64>; 3],
         &mut Option<PinnedBuf<f64>>,
@@ -1063,7 +1171,7 @@ fn uniform_multipliers<'a>(
                 &mut *info,
             )
         },
-        (relaxed, diagonal, TOLERANCE),
+        (relaxed, diagonal, tolerance),
         (
             &mut part_mut(h_bar, 0, m * m),
             &mut lambda[..],

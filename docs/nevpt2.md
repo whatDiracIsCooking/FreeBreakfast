@@ -377,7 +377,7 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   root may sit on a pole) is skipped by the pole check and in C.
 - **It is the energy and `[gradient]`.** `perturbers = "uniform"`
   needs `contraction = "pc"` and `quasi_degenerate = true`; `[nac]` and
-  `[hessian]` are refused: a coupling's W is no state's.
+  `[hessian]` are refused.
 
 On PSB3's loops the binary's uniform energies match the prototype's to
 1.4e-7 hartree; the fitted misfit falls from 1.2e-4 to 1.5e-9 (#4686).

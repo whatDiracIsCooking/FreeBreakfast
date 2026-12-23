@@ -330,7 +330,7 @@ pub struct QdLagrangian<T> {
     pub asymmetry: [f64; 6],
     /// Under the uniform perturber space at a state's W, max |τ_sr| over
     /// the equal-weight pairs, which take no multiplier of their own, of
-    /// the largest |ȳ| element; 0 otherwise.
+    /// the largest |ȳ| element; 0 otherwise, a coupling's W^PQ among them.
     pub tau: f64,
 }
 
@@ -1564,16 +1564,20 @@ impl<'a> Tenants<'a> {
     /// [`Spans::streamed`]'s tenants at one seed, their walk's room
     /// [`qd_adjoint::uniform_streamed_scratch`]'s: E\[W\] backwards is
     /// [`qd_adjoint::qd_adjoint_uniform_streamed`], `walk` its walk handed
-    /// gpu0 first, at a state's W: E\[W\]'s reference block taken whole,
-    /// every pair's ζ_sr 2 W_rs, the equal-weight pairs taking no multiplier
-    /// of their own, their max |τ| reported ([`QdLagrangian::tau`]) and
-    /// their CASSCF gap divided by nothing.
+    /// gpu0 first: E\[W\]'s reference block taken whole and every pair's
+    /// ζ_sr 2 W_rs. At a state's W the equal-weight pairs take no
+    /// multiplier of their own, their max |τ| reported
+    /// ([`QdLagrangian::tau`]) and their CASSCF gap divided by nothing; at
+    /// a coupling's W^PQ (trace 0, the core off) an equal-weight pair's
+    /// ζ_sr is 2 W_rs − τ_sr / (E_s − E_r).
     /// Every other argument and the answer are
     /// [`Self::qd_lagrangian_rows`]', with no folded solve.
     ///
     /// # Errors
-    /// `InvalidConfig`, before anything is enqueued, for a W not a state's
-    /// (trace 1, W² = W within 1e-12); [`Self::qd_lagrangian_rows`]', and
+    /// `InvalidConfig`, before anything is enqueued, for a W neither a
+    /// state's (trace 1, W² = W within 1e-12) nor a coupling's (trace 0);
+    /// at a coupling's, `Numerical` naming both roots for an equal-weight
+    /// pair under 1e-8 hartree apart; [`Self::qd_lagrangian_rows`]', and
     /// [`qd_adjoint::qd_adjoint_uniform_streamed`]'s in place of the
     /// state-specific adjoint's.
     ///
@@ -1672,12 +1676,7 @@ impl<'a> Tenants<'a> {
         start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
         self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
-        let omega = check_w(w, weights)?;
-        if omega != 1.0 || !is_state(w, weights.len()) {
-            return Err(Error::config(
-                "nevpt2 QD Lagrangian: the uniform perturber space's takes a state's W, u uᵀ",
-            ));
-        }
+        let omega = uniform_w(w, weights)?;
         let f = self.f;
         let b_len = f.counts.aux * f.n_mo() * f.n_mo();
         let at = inputs_at((h_mo, BMo::Host(lent(b, b_len)?)), strings, roots);
@@ -2169,8 +2168,8 @@ impl<'a> Tenants<'a> {
     /// answer `qd`: z^c, Φ^SA, X and A, τ and ζ, the right-hand sides, the
     /// Z-vector and the gate, over the seed's h̄, Λ and ȳ; with `extra`'s
     /// (e, s) the folded solve, s e added to b_o and no gate; from `start`,
-    /// (Z, z, Θ), the solve's own layout; with `uniform`, at a state's W,
-    /// the uniform perturber space's pairs.
+    /// (Z, z, Θ), the solve's own layout; with `uniform` the uniform
+    /// perturber space's pairs.
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
@@ -2288,10 +2287,10 @@ impl<'a> Tenants<'a> {
         let (b_c, rest) = rest.split_at_mut(len);
         let (b_theta, rest) = rest.split_at_mut(pairs);
         let tau = &mut rest[..pairs];
-        // The uniform space at a state's W: E[W]'s reference block whole,
-        // its pairs' τ vanishing analytically, and no ζ.
+        // The uniform space: E[W]'s reference block whole, its pairs' τ
+        // vanishing analytically at a state's W.
         let dropped = match uniform {
-            true => uniform_pairs(&along, (weights, energies, w), (tau, zeta)),
+            true => uniform_pairs(&along, (weights, energies, w, omega), (tau, zeta))?,
             false => {
                 split_pairs(&along, (weights, energies), (tau, zeta))?;
                 0.0
@@ -3821,31 +3820,52 @@ fn is_state(w: &[f64], n: usize) -> bool {
     })
 }
 
-/// The uniform space's pairs at a state's `w` (`docs/nevpt2_gradient.md`,
-/// "The uniform perturber space"), every pair r < s from `overlaps` (M_ij
-/// = c_i · ȳ_j at `i + n j`, ȳ without the reference block's): E\[W\]'s reference
-/// block whole, Σ W_rs ⟨c_r|H|c_s⟩, into `zeta`'s slot, ζ_sr = 2 W_rs, and
-/// into `tau` the whole functional's τ_sr = c_s · ȳ_r − c_r · ȳ_s + 2 W_rs
-/// (E_s − E_r), a rotation row's; and max |τ_sr| over the pairs of equal
-/// `weights`, which take no ζ of their own.
+/// The uniform Lagrangian's W ([`check_w`]'s ω): a state's, trace 1 and
+/// W² = W within [`W_SYMMETRY`], or a coupling's, trace 0.
+fn uniform_w(w: &[f64], weights: &[f64]) -> Result<f64> {
+    let omega = check_w(w, weights)?;
+    if omega == 1.0 && !is_state(w, weights.len()) {
+        return Err(Error::config(
+            "nevpt2 QD Lagrangian: the uniform perturber space's takes a state's W, u uᵀ, or \
+             a coupling's, of trace 0",
+        ));
+    }
+    Ok(omega)
+}
+
+/// The uniform space's pairs at `w` of trace `omega`
+/// (`docs/nevpt2_gradient.md`, "The uniform perturber space"), every pair
+/// r < s from `overlaps` (M_ij = c_i · ȳ_j at `i + n j`, ȳ without the
+/// reference block's): into `tau` the whole functional's τ_sr = c_s · ȳ_r
+/// − c_r · ȳ_s + 2 W_rs (E_s − E_r), a rotation row's, and into `zeta`
+/// E\[W\]'s reference block whole, Σ W_rs ⟨c_r|H|c_s⟩'s ζ_sr = 2 W_rs. At
+/// a state's W an equal-weight pair takes no ζ of its own, max |τ_sr|
+/// over them returned; at a coupling's, after [`split_pairs`]' refusal,
+/// its ζ_sr is 2 W_rs − τ_sr / (E_s − E_r), and 0 is returned.
 fn uniform_pairs(
     overlaps: &[f64],
-    (weights, energies, w): (&[f64], &[f64], &[f64]),
+    (weights, energies, w, omega): (&[f64], &[f64], &[f64], f64),
     (tau, zeta): (&mut [f64], &mut [f64]),
-) -> f64 {
+) -> Result<f64> {
+    let coupling = omega == 0.0;
+    if coupling {
+        split_pairs(overlaps, (weights, energies), (tau, zeta))?;
+    }
     let n = weights.len();
     let pairs = (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
     let mut worst = 0.0_f64;
     for (at, ((r, s), rotates)) in pairs.zip(rotating_pairs(weights)).enumerate() {
-        let coupling = 2.0 * w[r + n * s];
-        tau[at] =
-            overlaps[s + n * r] - overlaps[r + n * s] + coupling * (energies[s] - energies[r]);
-        zeta[at] = coupling;
-        if !rotates {
+        let (w_rs, gap) = (2.0 * w[r + n * s], energies[s] - energies[r]);
+        tau[at] = overlaps[s + n * r] - overlaps[r + n * s] + w_rs * gap;
+        zeta[at] = match (rotates, coupling) {
+            (false, true) => w_rs - tau[at] / gap,
+            _ => w_rs,
+        };
+        if !rotates && !coupling {
             worst = worst.max(tau[at].abs());
         }
     }
-    worst
+    Ok(worst)
 }
 
 /// The gate's refusal of `worst`, the first block past the bar in
@@ -3908,5 +3928,49 @@ mod tests {
             assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
             assert!(e.to_string().contains(why), "{why}: {e}");
         }
+    }
+
+    /// The uniform Lagrangian's W and pairs (`docs/nevpt2_gradient.md`,
+    /// "The uniform perturber space", its rules row's check): a W of
+    /// trace ½, and one of trace 1 not a state's, are `InvalidConfig`; at
+    /// a coupling's W^PQ an equal-weight pair 5e-9 hartree apart is
+    /// `Numerical`, naming both roots, which a state's W takes, and a pair
+    /// 0.25 apart's ζ is 2 W_rs − τ_sr / (E_s − E_r).
+    #[test]
+    fn a_uniform_w_of_neither_kind_and_a_degenerate_pair_at_a_coupling_are_refused() {
+        let weights = [0.5, 0.5];
+        // u = (0.8, 0.6) and v = (−0.6, 0.8): u uᵀ and ½ (u vᵀ + v uᵀ).
+        let (state, coupling) = ([0.64, 0.48, 0.48, 0.36], [-0.48, 0.14, 0.14, 0.48]);
+        assert_eq!(super::uniform_w(&state, &weights).unwrap(), 1.0);
+        assert_eq!(super::uniform_w(&coupling, &weights).unwrap(), 0.0);
+        for (w, why) in [
+            ([0.25, 0.1, 0.1, 0.25], "tr W is 0.5"),
+            ([0.6, 0.2, 0.2, 0.4], "a state's W"),
+        ] {
+            let e = super::uniform_w(&w, &weights).expect_err(why);
+            assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
+            assert!(e.to_string().contains(why), "{why}: {e}");
+        }
+        // M_10 − M_01 = τ^C = 0.2.
+        let overlaps = [0.0, 0.3, 0.1, 0.0];
+        let (mut tau, mut zeta) = ([0.0], [0.0]);
+        let close = [-1.0, -1.0 + 5e-9];
+        let at = (&weights[..], &close[..], &coupling[..], 0.0);
+        let e = super::uniform_pairs(&overlaps, at, (&mut tau, &mut zeta))
+            .expect_err("a degenerate pair at W^PQ");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("roots 0 and 1"), "{e}");
+        let at = (&weights[..], &close[..], &state[..], 1.0);
+        let worst = super::uniform_pairs(&overlaps, at, (&mut tau, &mut zeta)).unwrap();
+        assert!(
+            (worst - 0.2).abs() < 1e-8 && zeta[0] == 0.96,
+            "{worst} {zeta:?}"
+        );
+        // τ = 0.2 + 0.28 · 0.25, ζ = 0.28 − τ / 0.25 = −τ^C / 0.25.
+        let at = (&weights[..], &[-1.0, -0.75][..], &coupling[..], 0.0);
+        let worst = super::uniform_pairs(&overlaps, at, (&mut tau, &mut zeta)).unwrap();
+        assert_eq!(worst, 0.0);
+        assert!((tau[0] - 0.27).abs() < 1e-15, "{tau:?}");
+        assert!((zeta[0] + 0.8).abs() < 1e-14, "{zeta:?}");
     }
 }
