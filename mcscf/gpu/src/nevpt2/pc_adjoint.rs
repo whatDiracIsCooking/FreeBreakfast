@@ -2035,8 +2035,17 @@ where
             end.copy_within(..nbra * rows, sh * rows);
         }
         end = turn_read!(on.download(end, &part(&y, 0, sh * rows))?)?;
+        // Δ in its place in the end, read there by the report, `batched`
+        // and the multipliers' upload.
+        deltas(
+            inputs,
+            class,
+            (b0, b1),
+            &mut end[delta_at..delta_at + count],
+        );
         let (yh, rest) = end.split_at_mut(sh * rows);
         let ysh = &rest[..nbra * rows];
+        let delta_h = &rest[delta_at - sh * rows..][..count];
         finish(
             counts,
             inputs,
@@ -2056,13 +2065,13 @@ where
             for s in 0..sh {
                 seen.y[whole(s)].copy_from_slice(&yh[s * rows..(s + 1) * rows]);
             }
-            seen.delta[ts.clone()].copy_from_slice(&deltas(inputs, class, (b0, b1)));
+            seen.delta[ts.clone()].copy_from_slice(delta_h);
             for r in 0..nbra {
                 seen.ys[whole(r)].copy_from_slice(&ysh[r * rows..(r + 1) * rows]);
             }
         }
         if let Some(to) = batched.as_deref_mut() {
-            to.read(ts.clone(), yh, ysh, &deltas(inputs, class, (b0, b1)));
+            to.read(ts.clone(), yh, ysh, delta_h);
         }
         if fixed.is_none() {
             let (yh, rest) = end.split_at_mut(sh * rows);
@@ -2071,13 +2080,7 @@ where
             let (gb_h, rest) = rest.split_at_mut(nbra * rows);
             let (p_h, rest) = rest.split_at_mut(rows);
             let (q_h, rest) = rest.split_at_mut(nbra * rows);
-            let (w_h, rest) = rest.split_at_mut(rows);
-            for (to, v) in rest[..count]
-                .iter_mut()
-                .zip(deltas(inputs, class, (b0, b1)))
-            {
-                *to = v;
-            }
+            let (w_h, _) = rest.split_at_mut(rows);
             // Sijr's bras' terms add onto a partner's rows.
             if class == Class::Sijr {
                 q_h.fill(0.0);
@@ -2669,50 +2672,53 @@ fn dyall_back(
     Ok(())
 }
 
-/// Δ of each tuple of the batch `[b0, b1)`, in [`super::pc`]'s order, as
-/// [`Multipliers::walk`] reads it.
-fn deltas(inputs: &EnergyInputs<'_>, class: Class, (b0, b1): (usize, usize)) -> Vec<f64> {
+/// Δ of each tuple of the batch `[b0, b1)` into `into`, in
+/// [`super::pc`]'s order, as [`Multipliers::walk`] reads it.
+fn deltas(inputs: &EnergyInputs<'_>, class: Class, (b0, b1): (usize, usize), into: &mut [f64]) {
+    fn fill(into: &mut [f64], values: impl Iterator<Item = f64>) {
+        for (to, v) in into.iter_mut().zip(values) {
+            *to = v;
+        }
+    }
     let (ec, ev) = (inputs.e_core, inputs.e_virt);
     let (rv, rc) = (
         &ev[b0.min(ev.len())..b1.min(ev.len())],
         &ec[b0.min(ec.len())..b1.min(ec.len())],
     );
-    let mut out = Vec::new();
     match class {
-        Class::Sr => out.extend(rv.iter().copied()),
-        Class::Si => out.extend(rc.iter().map(|e| -e)),
-        Class::Sijr => {
-            for &e_r in rv {
-                for &e_j in ec {
-                    out.extend(ec.iter().map(|&e_i| e_r - e_j - e_i));
-                }
-            }
-        }
-        Class::Srsi => {
-            for &e_r in rv {
-                for &e_s in ev {
-                    out.extend(ec.iter().map(|&e_i| e_r + e_s - e_i));
-                }
-            }
-        }
-        Class::Srs => {
-            for &e_r in rv {
-                out.extend(ev.iter().map(|&e_s| e_r + e_s));
-            }
-        }
-        Class::Sij => {
-            for &e_i in rc {
-                out.extend(ec.iter().map(|&e_j| -(e_i + e_j)));
-            }
-        }
-        Class::Sir => {
-            for &e_r in rv {
-                out.extend(ec.iter().map(|&e_i| e_r - e_i));
-            }
-        }
+        Class::Sr => fill(into, rv.iter().copied()),
+        Class::Si => fill(into, rc.iter().map(|e| -e)),
+        Class::Sijr => fill(
+            into,
+            rv.iter().flat_map(|&e_r| {
+                ec.iter()
+                    .flat_map(move |&e_j| ec.iter().map(move |&e_i| e_r - e_j - e_i))
+            }),
+        ),
+        Class::Srsi => fill(
+            into,
+            rv.iter().flat_map(|&e_r| {
+                ev.iter()
+                    .flat_map(move |&e_s| ec.iter().map(move |&e_i| e_r + e_s - e_i))
+            }),
+        ),
+        Class::Srs => fill(
+            into,
+            rv.iter()
+                .flat_map(|&e_r| ev.iter().map(move |&e_s| e_r + e_s)),
+        ),
+        Class::Sij => fill(
+            into,
+            rc.iter()
+                .flat_map(|&e_i| ec.iter().map(move |&e_j| -(e_i + e_j))),
+        ),
+        Class::Sir => fill(
+            into,
+            rv.iter()
+                .flat_map(|&e_r| ec.iter().map(move |&e_i| e_r - e_i)),
+        ),
         Class::Sijrs => {}
     }
-    out
 }
 
 /// The doubles of scratch [`class_matrices`] takes for `class` over
