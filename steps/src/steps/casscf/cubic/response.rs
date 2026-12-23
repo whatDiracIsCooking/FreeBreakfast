@@ -71,7 +71,7 @@ pub struct CasscfCubicResponseStep;
 /// walks took, and at a state average's root z^x, a column a coordinate
 /// in λ^x's parts (orbital, CI, Θ), its columns' products and unreduced
 /// residuals, ‖z‖, each root's g_s·λ^x and D_x a_s, and beside an
-/// eliminated pair the block's φ.
+/// eliminated pair the block's φ and χ.
 pub struct CasscfCubicResponseOutput {
     e2: HeapBuf<f64>,
     e1: HeapBuf<f64>,
@@ -84,6 +84,7 @@ pub struct CasscfCubicResponseOutput {
     moved: HeapBuf<f64>,
     z_norm: f64,
     phi: Option<f64>,
+    chi: Option<f64>,
 }
 
 impl CasscfCubicResponseOutput {
@@ -158,6 +159,14 @@ impl CasscfCubicResponseOutput {
     #[must_use]
     pub fn phi(&self) -> Option<f64> {
         self.phi
+    }
+
+    /// The block's χ, the largest `|ℍ^xy_Is| / |E_I − E_s|`
+    /// (`docs/casscf_cubic.md`, "The pair bound"), 0 with no eliminated
+    /// pair holding root I, beside an eliminated pair; `None` loaded.
+    #[must_use]
+    pub fn chi(&self) -> Option<f64> {
+        self.chi
     }
 }
 
@@ -274,6 +283,7 @@ impl Step<MainBus> for CasscfCubicResponseStep {
             moved: budget.heap(solved * roots),
             z_norm: 0.0,
             phi: None,
+            chi: None,
         })
     }
 
@@ -338,5 +348,19 @@ impl Entry for CasscfCubicResponseStep {
             ("casscf_cubic_response_e0.npy", (|o| &o.e0, |o| &mut o.e0)),
         ];
         cube_files(dims, groups)
+    }
+
+    /// Beside an eliminated pair, the block's φ and χ (`docs/casscf_cubic.md`,
+    /// "The pair bound"), NaN where not computed.
+    fn lines(out: &CasscfCubicResponseOutput, shared: &Shared) -> Vec<String> {
+        let eliminates = average(shared, None).ok().flatten();
+        if !eliminates.is_some_and(|s| s.eliminates()) {
+            return Vec::new();
+        }
+        let [phi, chi] = [out.phi, out.chi].map(|v| v.unwrap_or(f64::NAN));
+        Vec::from([format!(
+            "{}: the block's φ = {phi:.3e} per bohr, χ = {chi:.3e} per bohr²",
+            <Self as Step<MainBus>>::NAME
+        )])
     }
 }

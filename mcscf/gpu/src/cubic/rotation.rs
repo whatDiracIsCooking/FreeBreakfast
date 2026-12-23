@@ -32,6 +32,13 @@
 //! | 𝒯_I(ϑ^z, λ^x, λ^y) | [`k0::Tenants::slotted`], the slot at ϑ |
 //!
 //! each coordinate's `n × n` added at its three splits ([`k2::split`]).
+//!
+//! **The relaxed coupling's second order** ([`coupling`]), ℍ^xy_Is of each
+//! eliminated pair (I, s) apart, for the pair bound's χ: eq. d3's second
+//! line at the pair's transition density, ω = 0 ("Root rotations"), the
+//! same three pieces at one column ϑ_s, root I turned along c_s by a unit
+//! Θ_Is, whose sum is `2 ℍ^xy_Is`. One pass a pair: one z_c, one explicit
+//! pass, one column of products and one operator.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -155,7 +162,8 @@ struct Shape {
     atoms: usize,
 }
 
-/// [`second`]'s scratch on gpu0, the next tenants of the caller's
+/// [`second`]'s and [`coupling`]'s scratch on gpu0, the next tenants of
+/// the caller's
 /// layouts: the rotated explicit pass's
 /// ([`hessian_explicit::Spans::with_rotation`], first, where its
 /// manager's records go), the walk's ([`derivative::Spans`], runs of
@@ -399,8 +407,8 @@ impl Spans {
     }
 }
 
-/// What [`second`] reads: the method's inputs, root I's point, the
-/// Hessian's CP columns and the block's angles.
+/// What [`second`] and [`coupling`] read: the method's inputs, root I's
+/// point, the Hessian's CP columns and the block's angles.
 pub struct Inputs<'a> {
     /// The orbital basis and the aux basis, the manager's.
     pub basis: (&'a BasisSet, &'a BasisSet),
@@ -425,7 +433,7 @@ pub struct Inputs<'a> {
     /// leaves out, one column a coordinate.
     pub lambda: &'a [f64],
     /// φ^x in [`Block`](crate::root_rotation::Block)'s layout, `n_roots²`
-    /// a coordinate, zero off the eliminated pairs.
+    /// a coordinate, zero off the eliminated pairs; [`coupling`] reads none.
     pub phi: &'a [f64],
 }
 
@@ -638,4 +646,207 @@ pub fn second(
         (part(&*theta, 0, n3 * size), part(&*lambda_d, 0, n3 * size)),
         into,
     )
+}
+
+/// ℍ^xy_Is (the module's) written into `into`, `n_roots (3 n_atom)²` at
+/// `(s 3 n_atom + x) 3 n_atom + y`, at each root s whose pair with I is
+/// eliminated at the average's `weights` ([`rotating_pairs`]' rule), the
+/// other rows left as they are. As [`second`] runs, on its tenants.
+///
+/// # Errors
+/// As [`second`]'s.
+///
+/// # Panics
+/// As [`second`]'s.
+#[debug_requires(
+    eq!(tenants.shape.n, dims.n_ao) && eq!(tenants.shape.atoms, input.basis.0.natoms() as usize),
+    "the spans were laid out for this manager and molecule"
+)]
+#[debug_requires(
+    eq!(input.point.weights.len(), tenants.shape.roots)
+        && eq!(weights.len(), tenants.shape.roots)
+        && lt!(input.root, tenants.shape.roots)
+        && eq!(input.point.weights[input.root], 1.0)
+        && eq!(input.rdms.0.len(), tenants.shape.a.pow(2))
+        && eq!(input.rdms.1.len(), tenants.shape.a.pow(4)),
+    "the point is root I's one-hot weights over the spans' roots, the average's weights as many, \
+     γ n_act² and Γ n_act⁴"
+)]
+#[debug_requires(
+    eq!(input.first.0.len(), 3 * tenants.shape.atoms * dims.n_ao * dims.n_ao)
+        && eq!(input.first.1.len(), input.first.0.len()),
+    "S^x and h^x are every coordinate's AO blocks"
+)]
+#[debug_requires(
+    eq!(input.lambda.len(), 3 * tenants.shape.atoms * tenants.shape.size)
+        && eq!(into.len(), tenants.shape.roots * (3 * tenants.shape.atoms).pow(2)),
+    "λ^x is a column a coordinate and ℍ^xy (3 n_atom)² a root"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager, the guards, the tenants and the CI, the inputs, the weights and the rows"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the columns, then the three pieces a pair"
+)]
+#[track_caller]
+pub fn coupling(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sigma, sets): (
+        &mut Tenants<'_>,
+        &mut Sigma<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    (input, weights): (&Inputs<'_>, &[f64]),
+    into: &mut [f64],
+) -> Status {
+    let Inputs {
+        basis: bases,
+        charges,
+        point,
+        root,
+        active,
+        rdms,
+        fit,
+        first: (s_x, h_x),
+        lambda,
+        ..
+    } = *input;
+    let Shape {
+        m,
+        roots: r,
+        dim,
+        count,
+        size,
+        atoms,
+        ..
+    } = tenants.shape;
+    let Tenants {
+        explicit,
+        walk,
+        connection,
+        group,
+        terms,
+        products,
+        operator,
+        slotted,
+        kappa,
+        theta,
+        lambda: lambda_d,
+        h_io,
+        h_theta,
+        h_gamma,
+        h_gamma2,
+        h_fock_t,
+        h_fock_k,
+        h_store,
+        h_partner,
+        h_exy,
+        h_products,
+        ..
+    } = tenants;
+    let (m2, n3) = (m * m, 3 * atoms);
+    let mut io = home(h_io, "columns' upload");
+    io[..n3 * size].copy_from_slice(lambda);
+    io = turn_read!(
+        held.gpu(GPU0)
+            .stream()
+            .upload(&mut part_mut(&mut *lambda_d, 0, n3 * size), io)?
+    )?;
+    *h_io = Some(io);
+    held.gpu(GPU0)
+        .stream()
+        .zero(&mut part_mut(&mut *kappa, 0, m2))?;
+    h_fock_k.fill(0.0);
+    let kappa_z = part(&*kappa, 0, m2);
+    let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
+    for (slot, ((low, high), rotates)) in pairs.zip(rotating_pairs(weights)).enumerate() {
+        // ϑ_s: a unit Θ at pair (I, s), signed as `second`'s columns.
+        let (other, sign) = match (rotates, low == root, high == root) {
+            (false, true, _) => (high, 1.0),
+            (false, _, true) => (low, -1.0),
+            _ => continue,
+        };
+        let column = &mut h_theta[..size];
+        column.fill(0.0);
+        column[count + dim * r + slot] = sign;
+        let column = &*column;
+        let mut io = home(h_io, "column's upload");
+        io[..size].copy_from_slice(column);
+        io = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .upload(&mut part_mut(&mut *theta, 0, size), io)?
+        )?;
+        *h_io = Some(io);
+        // e^xy at ϑ_s's density.
+        terms.z_c(
+            manager,
+            (dims, bases),
+            held,
+            (&mut *walk, &mut *sigma, sets),
+            (s_x, h_x),
+            fit.1,
+            point,
+            active,
+            column,
+            Transition {
+                gamma: &mut h_gamma[..],
+                gamma2: &mut h_gamma2[..],
+                fock: &mut h_fock_t[..],
+            },
+        )?;
+        let rotation = Weighted {
+            density: FirstOrder::rotation(point.c, kappa_z, rdms, (&h_gamma[..], &h_gamma2[..])),
+            fock: (&h_fock_k[..], &h_fock_t[..]),
+            weights: (1.0, 1.0),
+        };
+        group.build(
+            manager,
+            (dims, bases),
+            held,
+            (&mut *explicit, &mut *connection),
+            (point.h, s_x, charges),
+            fit,
+            (&mut h_store[..], &mut h_partner[..]),
+            &[rotation],
+            &mut h_exy[..],
+        )?;
+        // 𝒯_I(ϑ_s, λ^x, λ^y), symmetric in (x, y).
+        let exy = &mut h_exy[..n3 * n3];
+        slotted.pencils(
+            manager,
+            (dims, bases.0),
+            held,
+            (point.c, point.h),
+            sets,
+            (point.roots, point.weights, Rotations::Every),
+            (part(&*theta, 0, size), part(&*lambda_d, 0, n3 * size)),
+            false,
+            |_, dots| exy.iter_mut().zip(dots).for_each(|(e, t)| *e += t),
+        )?;
+        // ϑ_s·𝒜_I^x λ^y + ϑ_s·𝒜_I^y λ^x: P[x, 0, y] + P[y, 0, x].
+        let p = &mut h_products[..n3 * n3];
+        products.products(
+            manager,
+            (dims, bases),
+            held,
+            (&mut *walk, &mut *operator),
+            (point.c, point.h),
+            (sets, point.roots, point.weights),
+            ((s_x, h_x), fit.1),
+            (column, lambda, None),
+            p,
+        )?;
+        let row = &mut into[other * n3 * n3..][..n3 * n3];
+        for x in 0..n3 {
+            for y in 0..n3 {
+                row[x * n3 + y] = 0.5 * (exy[x * n3 + y] + p[x * n3 + y] + p[y * n3 + x]);
+            }
+        }
+    }
+    Ok(())
 }

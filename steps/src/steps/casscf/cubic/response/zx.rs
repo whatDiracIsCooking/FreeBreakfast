@@ -39,32 +39,35 @@ use crate::steps::selection::Space;
 
 /// The solve's host ends past the step's own, pinned: b^x's three stacks
 /// and the equal-weight block's ℍ^x and φ^x (zero at distinct weights),
-/// none for one root.
+/// then at an equal-weight block holding the root the body's ℍ^xy_Is
+/// rows (`3 n_atom` squared a root), none for one root.
 pub(super) struct Ends {
     b: [Span<f64>; 3],
-    block: [Span<f64>; 2],
+    block: [Span<f64>; 3],
 }
 
-/// [`Ends`] carved, for one solve, its ℍ^x and φ^x (`block`) the body's
-/// past it.
+/// [`Ends`] carved, for one solve, its ℍ^x, φ^x and ℍ^xy (`block`) the
+/// body's past it.
 pub(super) struct Carved<'a> {
     b: [PinnedScratch<'a, f64>; 3],
-    pub(super) block: [PinnedScratch<'a, f64>; 2],
+    pub(super) block: [PinnedScratch<'a, f64>; 3],
 }
 
 impl Ends {
     /// The ends in `pinned` for `n3` columns of `(count, dim, theta)`
     /// orbital, CI and Θ rows a root's CI dimension apart, over `r` roots;
-    /// empty but at a state average (`averaged`).
+    /// empty but at a state average (`averaged`), ℍ^xy's but at a block
+    /// (`block`).
     pub(super) fn new(
         pinned: &mut Layout,
         (n3, (count, dim, theta), r): (usize, (usize, usize, usize), usize),
-        averaged: bool,
+        (averaged, block): (bool, bool),
     ) -> Ends {
         let k = usize::from(averaged);
+        let rows = usize::from(averaged && block) * n3;
         Ends {
             b: [count, dim * r, theta].map(|l| pinned.span(k * n3 * l)),
-            block: [(); 2].map(|()| pinned.span(k * n3 * r * r)),
+            block: [k * r, k * r, rows].map(|l| pinned.span(n3 * r * l)),
         }
     }
 
@@ -178,7 +181,7 @@ pub(super) fn solve(
     };
     let Carved {
         b: [b_o, b_c, b_t],
-        block: [coupling, phi],
+        block: [coupling, phi, _],
     } = ends;
     let mut into = Response {
         b: [&mut b_o[..], &mut b_c[..], &mut b_t[..]],

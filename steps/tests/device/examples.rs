@@ -3029,8 +3029,8 @@ fn casscf_dw_cubic_example() {
 /// (`tests/data/casscf_sa_equal_cubic_example.npy`) within 1e-9 of its
 /// largest element; `cubic.json`'s `root` 0 in the eliminated pair of
 /// (0.4, 0.4, 0.2), `response_residual` within `[casscf]
-/// response_tolerance`, z^x's `response_products` and the pair's `phi`
-/// within the cubic's 1 per bohr.
+/// response_tolerance`, z^x's `response_products`, the pair's `phi`
+/// within the cubic's 1 per bohr and its `chi`.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_sa_equal_cubic_device.rs`'
@@ -3072,6 +3072,7 @@ fn casscf_sa_equal_cubic_example() {
     assert!(number("response_products") > 0.0, "{text}");
     let phi = number("phi");
     assert!(phi > 0.0 && phi <= 1.0, "{text}");
+    assert!(number("chi") > 0.0, "{text}");
 }
 
 /// The DF-MP2 Hessian's example writes the gradient's files and both its

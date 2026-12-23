@@ -28,7 +28,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
-use fb_core::{eq, fits_i32};
+use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -250,14 +250,20 @@ impl Tenants<'_> {
         )
     }
 
-    /// For each slot column k, `Λᵀ T(·, Λ_(first..), s_k)` handed to `take`
-    /// with k, `n × (n − first)`, `first` k when `upper` and 0 otherwise.
+    /// For each column k of `slot`, `Λᵀ T(·, Λ_(first..), s_k)` handed to
+    /// `take` with k, `n × (n − first)`, `first` k when `upper` and 0
+    /// otherwise: n slot columns for [`Self::slotted`] and
+    /// [`Self::triple`], one for `cubic::rotation`'s ℍ^xy_Is.
+    #[debug_requires(
+        eq!(slot.len() % self.size, 0) && le!(slot.len(), self.n * self.size),
+        "the slot is whole columns, at most n"
+    )]
     #[allow(
         clippy::too_many_arguments,
         reason = "the operator's point, the columns and the taker"
     )]
     #[track_caller]
-    fn pencils(
+    pub(crate) fn pencils(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
@@ -280,7 +286,7 @@ impl Tenants<'_> {
         // Within the operator's and `Spans::new`'s contracts' i32.
         let (ni, si) = (n as i32, size as i32);
         let mut io = home(h_dots, "dots'");
-        for k in 0..n {
+        for k in 0..slot.len() / size {
             let first = if upper { k } else { 0 };
             let count = n - first;
             let mut op = ThirdDerivative::with_rotations(

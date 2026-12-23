@@ -93,9 +93,9 @@ pub struct CubicOutput {
     /// `residual_estimate`; `None` loaded.
     pub(crate) residuals: Option<[f64; 2]>,
     /// At a state average's root, z^x's products, `cubic.json`'s
-    /// `response_products`, and beside an eliminated pair the block's φ,
-    /// its `phi`; `None` loaded.
-    pub(crate) averaged: Option<(usize, Option<f64>)>,
+    /// `response_products`, and beside an eliminated pair the block's φ
+    /// and χ, its `phi` and `chi`; `None` loaded.
+    pub(crate) averaged: Option<(usize, Option<(f64, f64)>)>,
     /// At dynamic weights β and the converged weights, `cubic.json`'s
     /// `beta` and `weights`.
     pub(crate) dynamic: Option<(f64, HeapBuf<f64>)>,

@@ -6,7 +6,7 @@
 //! φ^x reach `casscf_cubic_response`'s eq. elim, every z^x column's
 //! unreduced residual is under `[casscf] response_tolerance`, and
 //! `cubic.json` records the block's φ, under the cubic's bound of 1 per
-//! bohr, and z^x's products beside the root and the residuals.
+//! bohr, its χ, and z^x's products beside the root and the residuals.
 //!
 //! The harness's arrays at the block are `casscf_sa_cubic_device.rs`'
 //! nightly check, the directional reference's `sa_equal`
@@ -78,14 +78,20 @@ fn the_equal_weight_blocks_cubic_records_its_phi_and_products() {
     );
     let products: usize = products.iter().sum();
     let phi = response.phi().expect("φ beside the eliminated pair");
+    let chi = response.chi().expect("χ beside the eliminated pair");
     drop(response);
     let text = std::fs::read_to_string(output.join("cubic.json")).unwrap();
     let record: serde_json::Value = serde_json::from_str(&text).unwrap();
-    println!("cubic.json: φ {phi:.3e}, {products} products; {text}");
+    println!("cubic.json: φ {phi:.3e}, χ {chi:.3e}, {products} products; {text}");
     assert_eq!(record["root"], 1, "{text}");
     assert_eq!(record["response_products"], products, "{text}");
     assert!(products > 0, "z^x was solved");
     assert_eq!(record["phi"].as_f64(), Some(phi), "{text}");
+    assert_eq!(record["chi"].as_f64(), Some(chi), "{text}");
+    assert!(
+        chi.is_finite() && chi > 0.0,
+        "the pair's ℍ^xy couples it: χ {chi:e}"
+    );
     assert!(
         phi > 0.0 && phi <= MIXING,
         "the block's φ {phi:e} mixes the pair, within the cubic's bound"
