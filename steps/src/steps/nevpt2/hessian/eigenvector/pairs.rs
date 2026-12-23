@@ -59,7 +59,7 @@ pub(super) fn layout(
     let roots = shared.options::<crate::CasscfStep>().nroots;
     let dim = sets.0.count() * sets.1.count();
     let count = Pairs::new(n, space.n_core, space.n_act)?.count();
-    let mut df = df::layout(dims, &space, &sets, (roots, false, true))?;
+    let mut df = df::layout(dims, &space, &sets, (roots, false, true, 1))?;
     let start = (
         std::mem::take(&mut df.device),
         std::mem::take(&mut df.pinned),

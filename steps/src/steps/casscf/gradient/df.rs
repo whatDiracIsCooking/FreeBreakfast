@@ -7,10 +7,12 @@
 //! multipliers and the root's one-hot mix in their place (v = e_I + u with
 //! dynamic weights, "Dynamic weights"), the store `n_occ × n_mo`; beside
 //! `[nevpt2]` `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ, of a
-//! QD coupling at h_PQ's (its `Coupling::h_pq`); one pass a state of
+//! QD coupling at h_PQ's (its `Coupling::h_pq`); a state each of
 //! `[gradient] roots`, in its order, at the state's multipliers, adjoint
-//! and mix; with `[gradient]` beside the coupling the states' passes
-//! first and the coupling's after them; of a CASSCF
+//! and mix; with `[gradient]` beside the coupling the states' first and
+//! the coupling's after them, every one of these in one shared
+//! [`gradient::Tenants::with_adjoints`] pass and the pieces' after it
+//! (`shared::adjoint_passes`); of a CASSCF
 //! coupling (`[nac] states`), [`fb_mcscf::gradient::Tenants::coupling`]'s
 //! at the pair and u (zero at fixed weights), then the CSF term's matrix
 //! ([`fb_mcscf::nac::csf_matrix`]).
@@ -112,7 +114,8 @@ impl Step<MainBus> for DfGradient<Casscf> {
             pair(&shared.config).is_some(),
             passes::passes(&shared.config),
         );
-        let t = layout(dims, &space, &sets, (r, coupling, extra(shared)))?;
+        let k = adjoints(shared);
+        let t = layout(dims, &space, &sets, (r, coupling, extra(shared), k))?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         let (device, pinned) = t.body.others();
@@ -126,7 +129,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
             three_center: budget.heap(3 * dims.n_atom * passes),
             w: budget.heap(q * q * passes),
             exchange: None,
-            store: budget.heap(len),
+            store: budget.heap(k * len),
             partner: budget.heap(len),
             len,
             d: budget.heap(0),
@@ -163,7 +166,12 @@ impl Step<MainBus> for DfGradient<Casscf> {
         let dims = &shared.dims;
         let (space, sets) = space_of(shared)?;
         let (r, pair) = (out.mix.len(), pair(&shared.config));
-        let t = layout(dims, &space, &sets, (r, pair.is_some(), extra(shared)))?;
+        let t = layout(
+            dims,
+            &space,
+            &sets,
+            (r, pair.is_some(), extra(shared), adjoints(shared)),
+        )?;
         let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let m = n;
         let dim = sets.0.count() * sets.1.count();
@@ -215,16 +223,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
         };
         drop(integrals);
         let pass = scope!(info, "pass");
-        let (atoms, q) = (out.three_center.len() / out.passes, dims.eri.n_aux);
-        let (three_center, rest_t) = out.three_center.split_at_mut(atoms);
-        let (w_pq, rest_w) = out.w.split_at_mut(q * q);
-        let (densities, rest_d) = out.densities.split_at_mut(2 * n * n);
-        let into_pass = GradientInto {
-            three_center,
-            w: w_pq,
-            exchange: None,
-        };
-        let mut ends = (scratch.pinned(GPU0, t.h_d), scratch.pinned(GPU0, t.h_w));
+        let ends = (scratch.pinned(GPU0, t.h_d), scratch.pinned(GPU0, t.h_w));
         let (mut d, mut w) = (scratch.device(GPU0, t.d), scratch.device(GPU0, t.w));
         let fock = (
             part(&inactive, 0, m * m),
@@ -232,6 +231,36 @@ impl Step<MainBus> for DfGradient<Casscf> {
             part(&papa, 0, m * m * a * a),
         );
         let solution = (sets, part(casscf.vectors(), 0, r * dim), casscf.weights());
+        // Beside `nevpt2_response` every with-adjoint pass in one call,
+        // then the pieces'.
+        if let (None, Some(nevpt2)) = (&response, &nevpt2) {
+            let mut body = t.body.carve(scratch)?;
+            let at = (&dims.eri, (&shared.basis, aux));
+            let states = usize::from(state || nevpt2.coupling().is_none());
+            let states = states * passes::states(&shared.config);
+            super::shared::adjoint_passes(
+                (&mut body, manager, at, held),
+                (((c, m), (nc, a)), solution, fock, (nevpt2, states)),
+                ((&mut out.store[..], &mut out.partner[..]), (&mut d, &mut w)),
+                (
+                    ends,
+                    (
+                        &mut out.three_center[..],
+                        &mut out.w[..],
+                        &mut out.densities[..],
+                    ),
+                ),
+            )?;
+            drop(pass);
+            return Ok(());
+        }
+        let (atoms, q) = (out.three_center.len() / out.passes, dims.eri.n_aux);
+        let into_pass = GradientInto {
+            three_center: &mut out.three_center[..atoms],
+            w: &mut out.w[..q * q],
+            exchange: None,
+        };
+        let densities = &mut out.densities[..2 * n * n];
         if let Some(response) = &response {
             let ((z_o, z_c), mut body) = (response.z(), t.body.carve(scratch)?);
             let z = (part(z_o, 0, count), part(z_c, 0, r * dim), response.theta());
@@ -265,44 +294,6 @@ impl Step<MainBus> for DfGradient<Casscf> {
                     into_pass,
                 ),
             }?;
-        } else if let Some(nevpt2) = &nevpt2 {
-            let mut body = t.body.carve(scratch)?;
-            let at = (&dims.eri, (&shared.basis, aux));
-            let others = passes::states(&shared.config) - 1;
-            ends = passes::rest(
-                (&mut body, manager, at, held),
-                (((c, m), (nc, a)), solution, fock, (nevpt2, (others, state))),
-                ((&mut out.store[..], &mut out.partner[..]), (&mut d, &mut w)),
-                (ends, (rest_t, rest_w, rest_d)),
-            )?;
-            // The first block's: of a coupling alone h_PQ's, else the state's.
-            let (z_o, z_c, pairs, theta, adjoint) = match nevpt2.coupling().filter(|_| !state) {
-                Some(k) => {
-                    let h = &k.h_pq;
-                    let z = (&h.z_o, &h.z_c);
-                    (z.0, z.1, Some(&h.pairs[..]), &h.theta[..], h.adjoint())
-                }
-                None => {
-                    let (z_o, z_c) = nevpt2.multipliers();
-                    let (pairs, theta) = (nevpt2.pairs(0), nevpt2.theta(0));
-                    (z_o, z_c, pairs, theta, nevpt2.adjoint(0))
-                }
-            };
-            body.with_adjoint(
-                manager,
-                (&dims.eri, (&shared.basis, aux)),
-                held,
-                (c, m),
-                (nc, a),
-                solution,
-                (&out.mix, pairs),
-                (part(z_o, 0, count), part(z_c, 0, r * dim), theta),
-                fock,
-                &adjoint,
-                (&mut out.store[..], &mut out.partner[..]),
-                (&mut d, &mut w),
-                into_pass,
-            )?;
         } else if let Some((h_gamma, h_gamma2)) = gammas {
             gradient::build(
                 manager,
@@ -346,6 +337,16 @@ impl Step<MainBus> for DfGradient<Casscf> {
         scratch: &Lease<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
+    }
+}
+
+/// The adjoints `DfGradient<Casscf>`'s one shared pass takes: beside
+/// `nevpt2_response` ([`extra`]) every pass but the pieces'
+/// ([`passes::adjoints`]), else one.
+fn adjoints(shared: &Shared) -> usize {
+    match extra(shared) {
+        true => passes::adjoints(&shared.config),
+        false => 1,
     }
 }
 

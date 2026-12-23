@@ -729,7 +729,9 @@ With `[gradient] roots` (#5095) the point, the forward walk and H_eff run
 once, then each state's Lagrangian in order on the same tenants, the last's
 walk beside a coupling's seed: the scratch is one state's (with no coupling,
 plus an `n_mo²` host end), the `Output` one entry a state. The CASSCF's `df_gradient`
-makes one pass a state in the list's order, then a coupling's;
+takes every state's adjoint in the list's order, then a coupling's
+h_PQ, in one shared pass ("The derivative pass", `with_adjoints`), the
+pieces' after it, a block a pass (#4984);
 `densities` carries every pass's D and W past the first, and
 `one_electron_gradient` sweeps them once, each state's terms apart in its
 `Output`, a state's after another's, and `gradient` sums each state's, its
