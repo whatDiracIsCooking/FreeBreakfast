@@ -1,0 +1,58 @@
+{
+ "description": "The uniform PC-QD-NEVPT2's PT2 transition density <Psi1_M|E_xy|N> (one perturber space for every root), the union brute force's first-order functions over the full determinant space of each qd_nevpt2/ case's rebuilt state, its committed roots' phases: <case>/pt2_density.npy, (n, n, nmo, nmo) [M, N, x, y], Fortran order; tools/emit/qd_nevpt2_uniform_reference.py's docstring has the layout",
+ "provenance": {
+  "command": "OMP_NUM_THREADS=7 uv run --frozen --group tools python tools/emit/qd_nevpt2_uniform_reference.py --only pt2_density",
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4"
+ },
+ "files": [
+  "pt2_density"
+ ],
+ "tolerances": {
+  "ci_vs_committed": 1e-10,
+  "phase": 1e-08,
+  "coupling_vs_committed": 1e-10,
+  "off_blocks": 0.0
+ },
+ "cases": [
+  {
+   "name": "h6_631g_sa2",
+   "nroots": 2,
+   "ncore": 2,
+   "ncas": 3,
+   "nmo": 12,
+   "largest": 0.06270424598798706,
+   "checks": {
+    "ci_vs_committed": 9.606204720569167e-14,
+    "coupling_vs_committed": 1.0061396160665481e-15,
+    "off_blocks": 0.0
+   }
+  },
+  {
+   "name": "h8_sto3g_sa3_polished",
+   "nroots": 3,
+   "ncore": 2,
+   "ncas": 4,
+   "nmo": 8,
+   "largest": 0.07013636437958977,
+   "checks": {
+    "ci_vs_committed": 1.084687895058778e-13,
+    "coupling_vs_committed": 7.741203511546502e-16,
+    "off_blocks": 0.0
+   }
+  },
+  {
+   "name": "h8_ring_sto3g_sa3_polished",
+   "nroots": 3,
+   "ncore": 1,
+   "ncas": 4,
+   "nmo": 8,
+   "largest": 0.05188230197348216,
+   "checks": {
+    "ci_vs_committed": 1.0595757344439294e-11,
+    "coupling_vs_committed": 1.5001888620247428e-14,
+    "off_blocks": 0.0
+   }
+  }
+ ]
+}
