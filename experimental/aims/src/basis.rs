@@ -6,8 +6,8 @@
 //! and advances `c` by the midpoint exponential of `M = S⁻¹ (H − i Ṡ)`, or
 //! by [`Basis::with_substeps`]'s substeps of `M` interpolated across the step. The
 //! coupling between TBFs on different states is one of two forms,
-//! [`Coupling`], and the pair elements are taken at the centroid or by
-//! quadrature over the pair's product, [`Elements`]. No spawning here:
+//! [`Coupling`], and the pair elements are taken at the centroid, from the
+//! two TBFs' own centres, or by quadrature over the pair's product, [`Elements`]. No spawning here:
 //! [`Basis::add`] places a new TBF with zero amplitude, which is all a spawn
 //! needs of the basis.
 
@@ -36,6 +36,15 @@ pub enum Elements {
     /// The zeroth-order saddle point: each quantity at the pair's centroid
     /// (on the diagonal, the TBF's own point). The baseline.
     Centroid,
+    /// Each element from what the two TBFs hold at their own centres, with
+    /// no call at the centroid (#5421): a same-state pair on I takes
+    /// `½ (E_I(R_i) + E_I(R_j))` for `E_I(R_c)`, and a pair on states I, J
+    /// in mode [`Coupling::Vector`] takes `½ (d_IJ(R_i) + d_IJ(R_j))` for
+    /// `d_IJ(R_c)`, each `d` the one its TBF stores, in that TBF's sign
+    /// convention (a child's continues its parent's from the spawn point).
+    /// Mode [`Coupling::Overlap`]'s coupling is centre-only already. No
+    /// centroid history is kept and [`Basis::with_screen`] does not apply.
+    Centres,
     /// Gauss–Hermite quadrature over the pair's product Gaussian, at least
     /// this many nodes a coordinate (odd), more as the pair's momentum
     /// difference needs ([`quadrature::rule_size`]), one evaluation a node.
@@ -248,8 +257,9 @@ pub struct Step {
 /// The run's measures of the near-singular terms (#4962).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Record {
-    /// The largest `|d_IJ|` a centroid's or a node's evaluation returned; 0
-    /// in mode [`Coupling::Overlap`].
+    /// The largest `|d_IJ|` a centroid's or a node's evaluation returned, or
+    /// under [`Elements::Centres`] a pair's element took; 0 in mode
+    /// [`Coupling::Overlap`].
     pub largest_coupling: f64,
     /// The smallest eigenvalue of `S` at any step's end; infinite before the first step.
     pub smallest_eigenvalue: f64,
@@ -434,7 +444,10 @@ impl<C: Clone> Basis<C> {
     ///
     /// # Panics
     ///
-    /// If a quadrature's node count is even or zero.
+    /// If a quadrature's node count is even or zero; under
+    /// [`Elements::Centres`] in mode [`Coupling::Vector`], if the basis holds
+    /// more than one TBF: nothing relates two initial TBFs' sign conventions,
+    /// which that mode's coupling element averages.
     pub fn with_elements(mut self, elements: Elements) -> Self {
         if let Elements::Quadrature(n) = elements {
             assert!(
@@ -442,6 +455,14 @@ impl<C: Clone> Basis<C> {
                 "an odd node count, so that the centroid is a node"
             );
         }
+        assert!(
+            !(elements == Elements::Centres
+                && self.mode == Coupling::Vector
+                && self.tbfs.len() > 1),
+            "Elements::Centres in mode Vector takes one initial TBF, not {}: \
+             nothing relates their sign conventions",
+            self.tbfs.len()
+        );
         self.elements = elements;
         self.cache = None;
         self
@@ -485,7 +506,8 @@ impl<C: Clone> Basis<C> {
     /// element. Its centroid's history is dropped, so that a pair coming
     /// back over the threshold starts again from its bra. Counted in
     /// [`Record::screened`]; no effect under [`Elements::Quadrature`],
-    /// which screens at [`SCREEN`].
+    /// which screens at [`SCREEN`], or [`Elements::Centres`], which makes no
+    /// pair call.
     ///
     /// # Panics
     ///
@@ -503,7 +525,7 @@ impl<C: Clone> Basis<C> {
     /// Under [`Elements::Quadrature`], TBF `tbf`'s coupling to `state`
     /// averaged over its own density at its current point: `|Σ_k ⟨χ|d_IJ,k|χ⟩ P_k/m_k|`
     /// in mode `Vector`, `|Σ_k W_k τ̄_k|` over the last step in mode
-    /// `Overlap`. `None` under [`Elements::Centroid`], or before a step has
+    /// `Overlap`. `None` under [`Elements::Centroid`] or [`Elements::Centres`], or before a step has
     /// assembled the current point.
     pub fn averaged_strength(&self, tbf: usize, state: usize) -> Option<f64> {
         self.cache
@@ -769,6 +791,9 @@ impl Step {
 /// it ([`CENTROID_SIGN`]). A pair whose history is at this very centroid
 /// (the step's start rebuilt after [`Basis::add`]) takes its value there
 /// and makes no call.
+///
+/// Under [`Elements::Centres`] no pair makes a call: each element comes
+/// from its two TBFs' own points ([`centres_coupling`]).
 fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     tbfs: &[Tbf<C>],
     (mode, elements, screen): (Coupling, Elements, f64),
@@ -792,13 +817,14 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     let mut largest_coupling = 0.0_f64;
     let mut centroids = Centroids::new();
     let mut screened = 0;
+    let centres = elements == Elements::Centres;
     for i in 0..n {
         for j in i..n {
             let (ti, tj) = (&tbfs[i], &tbfs[j]);
             let (si, sj) = (ti.state(), tj.state());
             let centroid = Pair::new(ti.gaussian(), tj.gaussian()).centroid();
             let orders: &[(usize, usize)] = if i == j { &[(i, i)] } else { &[(i, j), (j, i)] };
-            let calls = i != j && (si == sj || mode == Coupling::Vector);
+            let calls = !centres && i != j && (si == sj || mode == Coupling::Vector);
             let skip = calls && Pair::new(ti.gaussian(), tj.gaussian()).overlap().norm() < screen;
             screened += usize::from(skip);
             let at = (calls && !skip).then(|| {
@@ -848,6 +874,7 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
             match mode {
                 Coupling::Vector => {
                     let d = match at {
+                        None if centres => centres_coupling(ti, tj),
                         None => continue,
                         Some((_, Some(here))) => {
                             centroids.insert((i, j), here.clone());
@@ -912,6 +939,28 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
         centroids,
         screened,
     })
+}
+
+/// `½ (d_IJ(R_i) + d_IJ(R_j))`, I = `bra`'s state and J = `ket`'s, each
+/// `d` its TBF's own in its TBF's convention: the ket stores `d_JI = −d_IJ`.
+///
+/// # Panics
+///
+/// If either TBF does not store its coupling to the other's state, as
+/// [`crate::run::couplings`] has it store in mode [`Coupling::Vector`].
+fn centres_coupling<C>(bra: &Tbf<C>, ket: &Tbf<C>) -> Vec<f64> {
+    let (i, j) = (bra.state(), ket.state());
+    let stored = |t: &Tbf<C>, a, b| {
+        t.point()
+            .coupling(a, b)
+            .unwrap_or_else(|| panic!("a TBF on {a} stores d_{a}{b}"))
+            .to_vec()
+    };
+    stored(bra, i, j)
+        .iter()
+        .zip(stored(ket, j, i))
+        .map(|(x, y)| 0.5 * (x - y))
+        .collect()
 }
 
 /// A centroid refusal before the pair is known.
@@ -1363,6 +1412,15 @@ fn assemble<C>(
             };
         }
     }
+    // INVARIANT: each element below the diagonal is built from its mirror's
+    // inputs (the same pair, `d_JI = −d_IJ`, the conjugate node sum), so
+    // `H − H†` is rounding alone.
+    debug_assert!(
+        h.hermiticity() <= 1e-14 * h.max_abs(),
+        "H is not Hermitian: {:e} against {:e}",
+        h.hermiticity(),
+        h.max_abs()
+    );
     Matrices {
         s: p.s.clone(),
         h,
@@ -1998,5 +2056,90 @@ mod tests {
                 160,
             );
         }
+    }
+
+    /// #5421, the coincident limit: two TBFs at one centre with momenta 20
+    /// and 15, the second continuing the first's convention as a child at
+    /// its spawn point does, on one state and on two (mode `Vector`). The
+    /// centroid is the shared centre, so [`Elements::Centres`]'s `S`, `H`
+    /// and `Ṡ` pieces are [`Elements::Centroid`]'s within 1e-14 relative:
+    /// the centroid's own rounding and the two `d`s' (each a stored value
+    /// against the centroid's call, the same numbers up to sign).
+    #[test]
+    fn centres_are_the_centroid_at_one_centre() {
+        let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(45));
+        let m = Cut::WIDE.mass();
+        for state in [UPPER, LOWER] {
+            let a = Tbf::new(
+                &mut s,
+                gaussian(-0.3, 20.0),
+                UPPER,
+                &[m],
+                vec![(UPPER, LOWER)],
+            );
+            let a = a.unwrap();
+            let b = Tbf::continuing(
+                &mut s,
+                gaussian(-0.3, 15.0),
+                state,
+                &[m],
+                vec![(state, 1 - state)],
+                a.carried(),
+                a.signs(),
+            )
+            .unwrap();
+            let tbfs = [a, b];
+            let mut at = |elements| {
+                let modes = (Coupling::Vector, elements, 0.0);
+                let none = HashMap::new();
+                pieces(
+                    &tbfs,
+                    modes,
+                    &mut Unnamed(&mut s),
+                    None,
+                    &none,
+                    1.0,
+                    End::Now,
+                )
+                .unwrap()
+            };
+            let (centres, centroid) = (at(Elements::Centres), at(Elements::Centroid));
+            assert!(centres.centroids.is_empty());
+            let close = |x: &Matrix, y: &Matrix| {
+                x.data
+                    .iter()
+                    .zip(&y.data)
+                    .all(|(x, y)| (x - y).norm() <= 1e-14 * y.norm())
+            };
+            assert!(close(&centres.s, &centroid.s));
+            assert!(close(&centres.sdot, &centroid.sdot));
+            assert!(
+                close(&centres.same, &centroid.same),
+                "{:?} against {:?}",
+                centres.same,
+                centroid.same
+            );
+            assert!(
+                close(&centres.cross, &centroid.cross),
+                "{:?} against {:?}",
+                centres.cross,
+                centroid.cross
+            );
+            let off = if state == UPPER {
+                centroid.same[(0, 1)]
+            } else {
+                centroid.cross[(0, 1)]
+            };
+            assert!(off.norm() > 0.0, "the pair's element is not zero");
+        }
+    }
+
+    /// #5421: under [`Elements::Centres`] in mode `Vector`, a basis of two
+    /// initial TBFs is refused by name: nothing relates their conventions.
+    #[test]
+    #[should_panic(expected = "Elements::Centres in mode Vector takes one initial TBF, not 2")]
+    fn centres_refuse_two_initial_tbfs_in_mode_vector() {
+        let (_, basis) = two(Cut::WIDE, -0.3, Coupling::Vector, 46);
+        let _ = basis.with_elements(Elements::Centres);
     }
 }

@@ -1820,10 +1820,11 @@ mod tests {
     }
 
     /// The evaluations a cached run makes, from its own record: the initial
-    /// TBF's; each TBF's steps from the point it joined; each centroid
-    /// evaluated (same-state pairs, and in mode `Vector` the others too) at
-    /// every point from the later of its two TBFs' joins, if one is left to
-    /// step from; and per spawn the direction's evaluation and the child's
+    /// TBF's; each TBF's steps from the point it joined; under
+    /// [`Elements::Centroid`] each centroid evaluated (same-state pairs, and
+    /// in mode `Vector` the others too) at every point from the later of its
+    /// two TBFs' joins, if one is left to step from, and under
+    /// [`Elements::Centres`] none; and per spawn the direction's evaluation and the child's
     /// start, with, for a first child (the only ones back-propagated, so the
     /// only ones with a Verlet estimate), the estimate's two at the spawn and
     /// one step and two a step back. Every refusal, the overlapped ones
@@ -1841,10 +1842,11 @@ mod tests {
         o: &Outcome<Eigenvectors>,
         steps: usize,
         dt: f64,
-        mode: Coupling,
+        settings: &Settings,
         per: usize,
     ) -> usize {
         assert_eq!(o.rejections, Rejections::default(), "no substep refused");
+        let mode = settings.mode;
         let tbfs = o.basis.tbfs();
         let mut joined = vec![0; tbfs.len()];
         for s in &o.spawns {
@@ -1855,7 +1857,8 @@ mod tests {
         for a in 0..tbfs.len() {
             for b in a + 1..tbfs.len() {
                 let p = joined[a].max(joined[b]);
-                let evaluated = mode == Coupling::Vector || tbfs[a].state() == tbfs[b].state();
+                let evaluated = settings.elements == Elements::Centroid
+                    && (mode == Coupling::Vector || tbfs[a].state() == tbfs[b].state());
                 if evaluated && p < steps {
                     centroids += (steps - p) * per + 1;
                 }
@@ -1923,6 +1926,12 @@ mod tests {
     /// repeats evaluations whenever a first child is propagated back. The
     /// same holds refined (#5420), every interval taken as two substeps
     /// (`least` 1), each substep's evaluations kept under its level and index.
+    ///
+    /// The same under [`Elements::Centres`] (#5421), whose count has no pair
+    /// evaluation; there every child's energy is its parent's within 1e-12
+    /// and the norm's drift within [`Outcome::norm_bound`] (the debug build's
+    /// `assemble` holds `H` Hermitian within 1e-14 of its largest element at
+    /// every step).
     #[test]
     fn kept_evaluations_are_not_repeated() {
         let cut = Packet {
@@ -1941,16 +1950,20 @@ mod tests {
             least: 1,
             ..Refine::default()
         };
-        let cases = [Coupling::Vector, Coupling::Overlap]
-            .into_iter()
-            .flat_map(|mode| [None, Some(halved)].map(move |refine| (mode, refine)));
-        for (mode, refine) in cases {
+        let cases = [
+            (Elements::Centroid, None),
+            (Elements::Centroid, Some(halved)),
+            (Elements::Centres, None),
+        ]
+        .into_iter()
+        .flat_map(|(e, r)| [Coupling::Vector, Coupling::Overlap].map(|m| (e, m, r)));
+        for (elements, mode, refine) in cases {
             let settings = Settings {
                 mode,
                 spawning: Spawning::new(Direction::Coupling),
                 dt: 2.0,
                 time: 600.0,
-                elements: Elements::Centroid,
+                elements,
                 substeps: 1,
                 refine,
             };
@@ -1976,8 +1989,8 @@ mod tests {
                 }
                 assert_eq!(
                     count.total,
-                    derived(&o, steps, settings.dt, mode, per),
-                    "{mode:?} {:?} {:?} {}",
+                    derived(&o, steps, settings.dt, &settings, per),
+                    "{elements:?} {mode:?} {refine:?} {:?} {:?} {}",
                     o.spawns,
                     o.refusals,
                     o.overlapped
@@ -1996,16 +2009,57 @@ mod tests {
                 let back: usize = o.spawns.iter().map(|s| s.back.steps).sum();
                 assert!(back > 0, "{mode:?}: {:?}", o.spawns);
                 assert!(uncounted.total > count.total);
+                if elements == Elements::Centres {
+                    for s in &o.spawns {
+                        assert!(s.energy_error.abs() <= 1e-12, "{s:?}");
+                    }
+                    assert!(o.norm_drift <= o.norm_bound, "{o:?}");
+                }
                 println!(
-                    "{mode:?} {refine:?}: {} spawns, {} overlapped, {} back steps; {} evaluations, {} uncached",
+                    "{elements:?} {mode:?} {refine:?}: {} spawns, {} overlapped, {} back steps; \
+                     {} evaluations, {} uncached; drift {:e} within {:e}",
                     o.spawns.len(),
                     o.overlapped,
                     back,
                     count.total,
-                    uncounted.total
+                    uncounted.total,
+                    o.norm_drift,
+                    o.norm_bound
                 );
             }
         }
+    }
+
+    /// #5421: on the wide cut in mode `Overlap` (seed 4961, dt = 2 to
+    /// t = 600, spawning on), one TBF a state, so no same-state pair and no
+    /// centroid call: [`Elements::Centres`]'s run is [`Elements::Centroid`]'s
+    /// to the bit, its evaluations included.
+    #[test]
+    fn centres_on_the_wide_cut_is_the_centroid() {
+        let cut = Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        };
+        let run = |elements| {
+            let settings = Settings {
+                mode: Coupling::Overlap,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+                elements,
+                substeps: 1,
+                refine: None,
+            };
+            sampled(&Cut::WIDE, &cut, 4961, &settings, true)
+        };
+        let (centres, count, _) = run(Elements::Centres);
+        let (centroid, centroid_count, _) = run(Elements::Centroid);
+        let states: Vec<usize> = centres.basis.tbfs().iter().map(|t| t.state()).collect();
+        assert_eq!(states, vec![1, 0]);
+        same(&centres, &centroid);
+        assert_eq!(count, centroid_count);
     }
 
     /// #5190, on the cone at an offset of one width (seed 4962, dt = 2 to
@@ -2068,7 +2122,7 @@ mod tests {
             .filter(|(_, r)| *r == spawn::Refusal::Capped(3))
             .count();
         assert!(refused > 0, "{:?}", o.refusals);
-        assert_eq!(count.total, derived(&o, steps, 2.0, Coupling::Vector, 1));
+        assert_eq!(count.total, derived(&o, steps, 2.0, &capped, 1));
         assert!(o.norm_drift <= o.norm_bound);
 
         let (screened, count) = go(&free, basis::CENTROID_SCREEN);
@@ -2156,28 +2210,33 @@ mod tests {
             least: 1,
             ..Refine::default()
         };
-        let cases = [(1, None), (4, None), (1, Some(halved))]
-            .into_iter()
-            .flat_map(|(substeps, refine)| {
-                [Coupling::Vector, Coupling::Overlap]
-                    .into_iter()
-                    .map(move |mode| (mode, substeps, refine))
-            });
-        for (mode, substeps, refine) in cases {
+        let cases = [
+            (Elements::Centroid, 1, None),
+            (Elements::Centroid, 4, None),
+            (Elements::Centroid, 1, Some(halved)),
+            (Elements::Centres, 1, None),
+        ]
+        .into_iter()
+        .flat_map(|(e, n, r)| [Coupling::Vector, Coupling::Overlap].map(|m| (e, m, n, r)));
+        for (elements, mode, substeps, refine) in cases {
             let settings = Settings {
                 mode,
                 spawning: Spawning::new(Direction::Coupling),
                 dt: 2.0,
                 time: 600.0,
-                elements: Elements::Centroid,
+                elements,
                 substeps,
                 refine,
             };
             let fresh = || Surrogate::new(model, Signs::Seeded(4963));
             let begin =
                 |s: &mut Surrogate<_>| alone(s, g.clone(), 1, &masses, 2, &settings).unwrap();
-            let dir =
-                |name: &str| root.join(format!("{mode:?}-{substeps}-{}-{name}", refine.is_some()));
+            let dir = |name: &str| {
+                root.join(format!(
+                    "{elements:?}-{mode:?}-{substeps}-{}-{name}",
+                    refine.is_some()
+                ))
+            };
             let files = |name: &str, stop| Files {
                 dir: dir(name),
                 every: 10,
@@ -2216,7 +2275,7 @@ mod tests {
             });
             assert!(
                 open,
-                "{mode:?} {substeps}: no open region at the stop, point {stop}"
+                "{elements:?} {mode:?} {substeps}: no open region at the stop, point {stop}"
             );
             fs::create_dir_all(dir("truncated")).unwrap();
             for (name, bytes) in files_in(&dir("cut")) {
@@ -2257,7 +2316,7 @@ mod tests {
                 .map(|(_, b)| b.iter().filter(|&&c| c == b'\n').count())
                 .collect::<Vec<_>>();
             println!(
-                "{mode:?}, {substeps} substeps, {refine:?}: {} spawns, stopped at point {stop} (region from {}), output lines {lines:?}; refused: {refused}",
+                "{elements:?} {mode:?}, {substeps} substeps, {refine:?}: {} spawns, stopped at point {stop} (region from {}), output lines {lines:?}; refused: {refused}",
                 whole.spawns.len(),
                 (s0.joined / settings.dt).round()
             );

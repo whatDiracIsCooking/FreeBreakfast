@@ -403,6 +403,7 @@ impl<C> Field<C> for Elements {
     fn put(&self, w: &mut Writer<'_, C>) {
         match self {
             Elements::Centroid => w.token("Centroid"),
+            Elements::Centres => w.token("Centres"),
             Elements::Quadrature(n) => {
                 w.token("Quadrature");
                 n.put(w);
@@ -412,6 +413,7 @@ impl<C> Field<C> for Elements {
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         match r.token()? {
             "Centroid" => Ok(Elements::Centroid),
+            "Centres" => Ok(Elements::Centres),
             "Quadrature" => Ok(Elements::Quadrature(r.parse()?)),
             t => Err(format!("unknown Elements {t:?}")),
         }
@@ -699,6 +701,7 @@ mod tests {
         trip(None::<f64>);
         trip(Complex64::new(-0.0, 1e-300));
         trip(Elements::Quadrature(7));
+        trip(Elements::Centres);
         trip(Refusal::Overlapped(0.75));
         trip(Refusal::Capped(20));
         trip(HashMap::from([

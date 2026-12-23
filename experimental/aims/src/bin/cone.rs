@@ -9,7 +9,9 @@
 //! the geometric phase; and the seeded set on a 1-thread and a 4-thread
 //! pool, compared bit for bit. Then direction d again in both modes with
 //! the pair elements by quadrature (#5009, rows `d GH7`), beside the
-//! zeroth-order rows. `cargo run --release --locked --bin cone`.
+//! zeroth-order rows; and direction d in both modes with the pair elements
+//! from the TBFs' own centres (#5421, rows `d ctr`), not gated.
+//! `cargo run --release --locked --bin cone`.
 
 use fb_aims::basis::{Coupling, Elements};
 use fb_aims::electronic::Eigenvectors;
@@ -277,7 +279,7 @@ fn main() {
         (Direction::Momentum, "P"),
     ];
     // (mode, direction, elements): the three directions in each mode, then
-    // #5009's quadrature along d.
+    // #5009's quadrature along d, then #5421's centres along d.
     let mut rows: Vec<(Coupling, Direction, &str, Elements)> = vec![];
     for mode in [Coupling::Vector, Coupling::Overlap] {
         for &(d, n) in &directions {
@@ -286,6 +288,9 @@ fn main() {
     }
     for mode in [Coupling::Vector, Coupling::Overlap] {
         rows.push((mode, Direction::Coupling, "d GH7", QUADRATURE));
+    }
+    for mode in [Coupling::Vector, Coupling::Overlap] {
+        rows.push((mode, Direction::Coupling, "d ctr", Elements::Centres));
     }
     let offsets = [
         (0.0, "0"),
@@ -354,7 +359,8 @@ fn main() {
             };
             let r = summarize(&e);
             let centroid = elements == Elements::Centroid;
-            if !centroid {
+            let by_nodes = matches!(elements, Elements::Quadrature(_));
+            if by_nodes {
                 let (fallbacks, unsigned) = e.outcomes.iter().fold((0, 0), |(f, u), o| {
                     let r = o.basis.record();
                     (f + r.fallbacks, u + r.unsigned)
@@ -364,7 +370,9 @@ fn main() {
                      nodes and {unsigned} with an unsigned node kept the centroid's element"
                 ));
             }
-            let gated_row = direction == Direction::Coupling && offset != WIDTH;
+            let gated_row = direction == Direction::Coupling
+                && offset != WIDTH
+                && elements != Elements::Centres;
             let note = if gated_row {
                 let ok = (r.mean - reference).abs() <= BAR;
                 if centroid {

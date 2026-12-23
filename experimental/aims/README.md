@@ -360,6 +360,87 @@ The tests, measured 2026-12-23 (`cargo test --locked`):
 - With `refine = None` the `cut` binary's 78 lines are identical to the run
   before the change.
 
+## Elements from the TBFs' own centres (`Elements::Centres`, #5421)
+
+With one electronic evaluation costing minutes, the centroid calls (one a
+pair, each step's end) are most of a run with several TBFs.
+`Elements::Centres` builds every pair element from what each TBF already
+holds at its own centre, and makes no pair call:
+
+- **Same-state pair** on state I:
+  `H_ij = T_ij + ½ [E_I(R_i) + E_I(R_j)] S^χ_ij`, the screen's form under
+  `Elements::Centroid`.
+- **Cross-state pair, mode `Vector`** (i on I, j on J): `note.md` §6's
+  element `H_ij = −S^χ Σ_k d̄_k w_k / m_k` with `d_IJ(R_c)` replaced by
+  `d̄ = ½ [d_IJ(R_i) + d_IJ(R_j)]`, each `d` the one its TBF stores (the
+  one its spawn watch already asks for, `run::couplings`), in its own
+  sign convention: TBF i's `d_IJ`, and TBF j's `d_JI` negated
+  (`basis::centres_coupling`); the other triangle takes `d_JI = −d̄` as
+  before. A child's signs are its parent's at the spawn point and each TBF
+  continues its own by its step overlap, so the two conventions are
+  related by transport along the two paths. Nothing relates two initial
+  TBFs' conventions, so `Basis::with_elements` refuses `Centres` in mode
+  `Vector` on a basis of more than one TBF, by name.
+- **Cross-state pair, mode `Overlap`**: unchanged, `−(i/2) S^χ (τ̄⁽ⁱ⁾ + τ̄⁽ʲ⁾)`
+  is centre-only already; under `Centres` this mode makes no pair call at all.
+
+No centroid history is kept, the screen (`Basis::with_screen`) does not
+apply, and the checkpoint writes the variant as `Centres`. In a debug
+build `assemble` checks every assembled `H` Hermitian within 1e-14 of its
+largest element (all elements, all modes), which every test's run holds.
+
+The checks (all at seeded inputs on the models):
+
+- `basis::tests::centres_are_the_centroid_at_one_centre`, the coincident
+  limit: two TBFs at x = −0.3 on the wide cut with momenta 20 and 15, the
+  second continuing the first's convention, on one state and on two (mode
+  `Vector`): `Centres`' `S`, `Ṡ`, same-state and coupling pieces equal
+  `Centroid`'s within 1e-14 relative.
+- `run::tests::centres_on_the_wide_cut_is_the_centroid`: on the wide cut in
+  mode `Overlap` (seed 4961, dt = 2 to t = 600; one TBF a state, so no
+  same-state pair) the outcome equals `Centroid`'s to the bit, the counts
+  too.
+- `run::tests::kept_evaluations_are_not_repeated` and
+  `run::tests::a_resumed_run_is_the_uninterrupted_one` run under both
+  `Centroid` and `Centres`; under `Centres` the count is exactly the
+  record's with no pair evaluation, every child's energy is its parent's
+  within 1e-12, and the norm's drift is within `Outcome::norm_bound`. On
+  the cone at an offset of one width (seed 4962, dt = 2 to t = 600):
+
+| mode | elements | spawns | evaluations | uncached | drift | bound |
+|---|---|---|---|---|---|---|
+| `Vector` | `Centroid` | 13 | 5681 | 5930 | 3.8e-5 | 0.46 |
+| `Vector` | `Centres` | 13 | 1385 | 1502 | 3.5e-5 | 0.40 |
+| `Overlap` | `Centroid` | 11 | 2534 | 2679 | 6.9e-6 | 0.24 |
+| `Overlap` | `Centres` | 11 | 1192 | 1294 | 6.9e-6 | 0.24 |
+
+- `basis::tests::centres_refuse_two_initial_tbfs_in_mode_vector`: the
+  refusal, by its message.
+
+The `cone` binary's rows `d ctr` (50 samples, seed 4962, dt = 1, t = 600,
+direction `d`), beside the centroid's, measured on 2026-12-23 with the
+binary narrowed by hand to these rows and the first two offsets (the whole
+binary panics at offset 0 in another row, on main as well, before it
+prints: `run.rs`'s snapshot index underflows):
+
+| offset | mode | elements | lower | TBFs | evals | d-evals |
+|---|---|---|---|---|---|---|
+| 0 | `Vector` | `Centroid` | 0.4291 | 10-20 | 47402.6 | 28093.8 |
+| 0 | `Vector` | `Centres` | 0.4293 | 10-20 | 7517.5 | 7026.5 |
+| 0 | `Overlap` | `Centroid` | 0.4285 | 10-20 | 26227.7 | 1320.8 |
+| 0 | `Overlap` | `Centres` | 0.4285 | 10-20 | 7496.2 | 1320.8 |
+| one width | `Vector` | `Centroid` | 0.3429 | 10-20 | 49300.5 | 29213.2 |
+| one width | `Vector` | `Centres` | 0.3430 | 10-20 | 7828.0 | 7290.0 |
+| one width | `Overlap` | `Centroid` | 0.3429 | 10-20 | 27270.6 | 1378.4 |
+| one width | `Overlap` | `Centres` | 0.3429 | 10-20 | 7810.7 | 1378.4 |
+
+`Centres` makes 6.3 times fewer evaluations than `Centroid` in mode
+`Vector` and 3.5 times fewer in mode `Overlap`, and moves the mean lower
+population by at most 2e-4, under a stderr of 0.05; the toy's hybrid mode,
+the same same-state form, made 3.8 to 5.1 times fewer than `Overlap` for
+0.007 to 0.009 in population (`experimental/dynamics/README.md`, "The
+hybrid mode on the cone").
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path
@@ -392,10 +473,10 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 70 pass (69 in the library, the `cone` binary's
-one; three of them #5420's), none ignored, in debug on 4 cores in 134 s
-(the library, beside other builds on the same cores) and 10 s (the `cone`
-binary's). Three of the 64 are
+`cargo test --locked`: 73 pass (72 in the library, the `cone` binary's
+one; three of them #5420's, three #5421's, in its section above), none
+ignored, in debug on 4 cores in 134 s (the library, beside other builds on
+the same cores) and 10 s (the `cone` binary's). Three of the 64 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
 child's energy within 1e-12 of its parent's along each direction. One is
