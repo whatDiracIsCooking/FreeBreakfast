@@ -99,7 +99,8 @@
 //! wedge's rows, [`fb_ci_rdm3_gather`](crate::fb_ci_rdm3_gather), and its
 //! transpose, as [`rdm3_adjoint`] takes dm3's bar alone. With the f3 bars
 //! [`rdm3_adjoint`] runs [`rdm3`]'s one-hop build backwards, two gemms a
-//! tile and the one-hop gathers transposed.
+//! tile and the one-hop gathers transposed, and [`trans_rdm3_f3_adjoint`]
+//! runs [`trans_rdm3_f3`]'s so, onto the bra, the ket and the integrals.
 //!
 //! **Over the spin-swap triangle**: with one string set for both
 //! spins (`N_α = N_β`), every spin-summed `E_pq` commutes with the swap of
@@ -902,7 +903,8 @@ pub fn trans_rdm3(
 /// wedge, `2 n² + 2 P` a column. A caller budgets
 /// `rdm3_adjoint_scratch_len(n, n_det, 1, parity, f3)` at least, and
 /// `rdm3_adjoint_scratch_len(n, n_det, n_det, parity, f3)` for one tile;
-/// [`trans_rdm3_adjoint`] takes `f3` false's. A call that cannot fold, a
+/// [`trans_rdm3_adjoint`] takes `f3` false's and [`trans_rdm3_f3_adjoint`]
+/// `f3` true's. A call that cannot fold, a
 /// declared parity over two sets, takes [`Parity::None`]'s.
 ///
 /// ```
@@ -1037,10 +1039,6 @@ pub fn rdm3_adjoint_scratch_len(
     clippy::type_complexity,
     reason = "the f3 bars with the built dm3 the integrals' bar reads"
 )]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the build backwards, region by region, in the order it ran"
-)]
 pub fn rdm3_adjoint(
     gpu: &GpuResources,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
@@ -1052,10 +1050,7 @@ pub fn rdm3_adjoint(
     eri_bar: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<usize> {
-    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let n = alpha.n_orbitals();
-    let (nn, n4, n6) = (n * n, n.pow(4), n.pow(6));
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
     let n_det = n_alpha * n_beta;
     let f3 = f3_bars.is_some();
@@ -1073,7 +1068,6 @@ pub fn rdm3_adjoint(
     }
     let folded = folds(alpha, beta, (parity, parity));
     let walks = if folded { parity } else { Parity::None };
-    let fixed = rdm3_adjoint_scratch_len(n, n_det, 0, walks, f3);
     let least = rdm3_adjoint_scratch_len(n, n_det, 1, walks, f3);
     if scratch.len() < least {
         return Err(Error::unsupported(format!(
@@ -1096,11 +1090,205 @@ pub fn rdm3_adjoint(
             scratch,
         );
     };
+    let len = vector_bar.len();
+    one_hop_adjoint(
+        gpu,
+        (alpha, beta),
+        ((vector, vector), (folded, sigma)),
+        eri,
+        (dm3_bar, (ca_bar, ac_bar, built)),
+        (&mut part_mut(vector_bar, 0, len), None),
+        eri_bar,
+        scratch,
+    )
+}
+
+/// The adjoint of [`trans_rdm3_f3`]: with `dm3_bar` and the f3 bars
+/// `(f3ca_bar, f3ac_bar, built)`, each `n⁶` in its tensor's layout, the bars
+/// of E = ⟨dm3̄, dm3⟩ + ⟨f3cā, f3ca⟩ + ⟨f3ac̄, f3ac⟩ on the bra into
+/// `bra_bar` and on the ket into `ket_bar`, `n_α n_β` each, and on
+/// `(tu|vw)` into `eri_bar`, `n⁴` in `eri`'s layout, all three overwritten,
+/// on `gpu`'s stream with its BLAS. Returns the number of tiles. It does not
+/// synchronize.
+///
+/// It is [`rdm3_adjoint`]'s one-hop build backwards with the ket's Φ̃, R
+/// and W and the bra's Φ and L2, as [`trans_rdm3_f3`] builds them:
+/// [`fb_ci_rdm3_gather_b_adjoint`](crate::fb_ci_rdm3_gather_b_adjoint)
+/// adds B̄ onto `ket_bar` and Φ̃'s bar, and
+/// [`fb_ci_rdm3_gather_l2_adjoint`](crate::fb_ci_rdm3_gather_l2_adjoint)
+/// L2̄ onto the bra's Φ's bar, which
+/// [`fb_ci_rdm3_gather_phi_adjoint`](crate::fb_ci_rdm3_gather_phi_adjoint)
+/// adds onto `bra_bar`; then the ket's Φ, gathered again in Φ̃'s region,
+/// takes Φ̃'s gemm backwards onto its own bar and the consume's, and dm1 =
+/// ⟨I|E_pq|J⟩'s bar goes onto each vector by
+/// [`fb_ci_rdm3_dm1_adjoint`](crate::fb_ci_rdm3_dm1_adjoint), as in
+/// [`trans_rdm3_adjoint`]. The ca order's fdm2 reads the transition dm3 as
+/// it stands, `Σ_abc (ba|lc) dm3[i, j, k, c, b, a]`, so its two transposes
+/// are gemms, onto dm3's bar through the integrals transposed as an
+/// `n² × n²` matrix by a geam and onto `eri_bar` through dm3 and a
+/// transpose; the ac order's are
+/// [`fb_ci_rdm3_fdm2_adjoint`](crate::fb_ci_rdm3_fdm2_adjoint) and
+/// [`fb_ci_rdm3_eri_adjoint`](crate::fb_ci_rdm3_eri_adjoint), as in
+/// [`rdm3_adjoint`]. `built` is the dm3 [`trans_rdm3_f3`] built of
+/// this pair, and without it dm3 is summed again over the tiles, as in
+/// [`rdm3_adjoint`]. The function is bilinear in (bra, ket) and linear in
+/// `(tu|vw)`, so each bar is its derivative along its argument contracted
+/// with the three bars; at one vector for both, `bra_bar + ket_bar` is
+/// [`rdm3_adjoint`]'s `vector_bar`. `eri_bar` is by each stored element,
+/// with no symmetry imposed.
+///
+/// Its scratch is [`rdm3_adjoint`]'s with the f3 bars,
+/// [`rdm3_adjoint_scratch_len`]`(n, n_det, width, parity, true)` for a tile
+/// of `width`, the widest that fits, at most every determinant. Any `N_α`
+/// and `N_β`.
+///
+/// `parity` is the bra's and the ket's, as their caller declares them for
+/// [`trans_rdm3_f3`]: one parity, even or odd, for both over one set for
+/// both spins walks the triangle alone and mirrors both bars after the last
+/// tile (the module's "Over the spin-swap triangle"); anything else walks
+/// every determinant.
+///
+/// # Errors
+/// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
+/// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
+/// for a scratch under
+/// [`rdm3_adjoint_scratch_len`]`(n, n_α n_β, 1, parity, true)`, a tile of
+/// one determinant; each before anything is enqueued, the outputs
+/// untouched. Then the failure of an enqueue, a launch, a gemm or a geam.
+#[debug_requires(
+    eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
+    "the sets span the same orbitals"
+)]
+#[debug_requires(
+    eq!(eri.len(), alpha.n_orbitals().pow(4)) && eq!(eri_bar.len(), alpha.n_orbitals().pow(4)),
+    "eri and eri_bar are n⁴"
+)]
+#[debug_requires(
+    eq!(dm3_bar.len(), alpha.n_orbitals().pow(6))
+        && eq!(f3_bars.0.len(), alpha.n_orbitals().pow(6))
+        && eq!(f3_bars.1.len(), alpha.n_orbitals().pow(6))
+        && f3_bars.2.as_ref().is_none_or(|d| d.len() == alpha.n_orbitals().pow(6)),
+    "the three bars and the built dm3 are n⁶"
+)]
+#[debug_requires(
+    eq!(bra_bar.len(), bra.len()) && eq!(ket_bar.len(), ket.len()),
+    "bra_bar and ket_bar are the bra's and the ket's"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the two sets, the vectors and their parities, the integrals, the three bars, the \
+              three outputs and the scratch"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the f3 bars with the built dm3 the integrals' bar reads"
+)]
+pub fn trans_rdm3_f3_adjoint(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    (bra, ket): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    parity: (Parity, Parity),
+    eri: &impl DeviceSlice<f64>,
+    dm3_bar: &impl DeviceSlice<f64>,
+    f3_bars: (Part<'_, f64>, Part<'_, f64>, Option<Part<'_, f64>>),
+    (bra_bar, ket_bar): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    eri_bar: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    let n = alpha.n_orbitals();
+    let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
+    let n_det = n_alpha * n_beta;
+    for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
+        if v != n_det {
+            return Err(Error::config(format!(
+                "trans_rdm3_f3_adjoint: the {what} holds {v} doubles, but {n_alpha} × {n_beta} \
+                 determinants are {n_det}"
+            )));
+        }
+    }
+    if n > ONE_HOP_MAX_ORBITALS {
+        return Err(Error::unsupported(format!(
+            "trans_rdm3_f3_adjoint: {n} orbitals, past the one-hop kernels' \
+             {ONE_HOP_MAX_ORBITALS}"
+        )));
+    }
+    let folded = folds(alpha, beta, parity);
+    let walks = if folded { parity.0 } else { Parity::None };
+    let least = rdm3_adjoint_scratch_len(n, n_det, 1, walks, true);
+    if scratch.len() < least {
+        return Err(Error::unsupported(format!(
+            "trans_rdm3_f3_adjoint: a tile of one determinant over {n} orbitals and {n_det} \
+             determinants needs {least} doubles of scratch, and the scratch holds {}",
+            scratch.len()
+        )));
+    }
+    let (bra_len, ket_len) = (bra_bar.len(), ket_bar.len());
+    one_hop_adjoint(
+        gpu,
+        (alpha, beta),
+        ((bra, ket), (folded, sigma(folded, parity.0))),
+        eri,
+        (dm3_bar, f3_bars),
+        (
+            &mut part_mut(ket_bar, 0, ket_len),
+            Some(&mut part_mut(bra_bar, 0, bra_len)),
+        ),
+        eri_bar,
+        scratch,
+    )
+}
+
+/// The one-hop build run backwards, [`rdm3_adjoint`]'s with the f3 bars and
+/// [`trans_rdm3_f3_adjoint`]'s whole: the ket's Φ̃, R and W and the bra's Φ
+/// and L2, B̄ onto `ket_bar` and L2̄ onto the bra's Φ's bar, which goes onto
+/// `bra_bar` or, when there is none, onto `ket_bar` with the ket's own;
+/// each bar zeroed first and, with `folded`, mirrored at swap parity
+/// `sigma` after the last tile. With `bra_bar` the ca order's fdm2 is the
+/// transition's, which reads dm3 as it stands.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the two sets, the vectors with their fold, the integrals, the bars, the vectors' \
+              bars, the integrals' and the scratch"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the vectors with their fold, the bars with the built dm3, and the ket's bar with \
+              the bra's"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the build backwards, region by region, in the order it ran"
+)]
+fn one_hop_adjoint<'y>(
+    gpu: &GpuResources,
+    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    ((bra, ket), (folded, sigma)): (
+        (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (bool, i32),
+    ),
+    eri: &impl DeviceSlice<f64>,
+    (dm3_bar, (ca_bar, ac_bar, built)): (
+        &impl DeviceSlice<f64>,
+        (Part<'_, f64>, Part<'_, f64>, Option<Part<'_, f64>>),
+    ),
+    (ket_bar, mut bra_bar): (&mut PartMut<'y, f64>, Option<&mut PartMut<'y, f64>>),
+    eri_bar: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+    let n = alpha.n_orbitals();
+    let (nn, n4, n6, rows) = (n * n, n.pow(4), n.pow(6), wedge_rows(n));
+    let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
+    let n_det = n_alpha * n_beta;
+    let transition = bra_bar.is_some();
+    let walks = if folded { Parity::Even } else { Parity::None };
+    let fixed = rdm3_adjoint_scratch_len(n, n_det, 0, walks, true);
+    let per_det = rdm3_adjoint_scratch_len(n, n_det, 1, walks, true) - fixed;
     let columns = walked(n_det, folded);
-    let rows = wedge_rows(n);
     // The widest tile the scratch holds, at most every column, and narrow
     // enough that n² · width fits the BLAS's i32.
-    let width = ((scratch.len() - fixed) / (least - fixed))
+    let width = ((scratch.len() - fixed) / per_det)
         .min(columns)
         .min(i32::MAX as usize / nn);
     let (mut consume, mut rest) = split_at_mut(scratch, n4);
@@ -1121,35 +1309,88 @@ pub fn rdm3_adjoint(
     let (mut b_bar, mut l2_bar) = split_at_mut(&mut rest, 3 * nn * width);
     let (mut alpha_index, mut beta_index) = split_at_mut(&mut index, nn * n_alpha);
     let electrons = alpha.n_electrons() + beta.n_electrons();
+    // n at most 16: n³ at most 4 096, and Φ's rows fit the gathers' i32.
+    let (n32, nn32, n3_32) = (n as i32, nn as i32, n.pow(3) as i32);
+    let (rows32, d32) = (rows as i32, columns as i32);
 
-    stream.zero(vector_bar)?;
+    let stream = gpu.stream();
+    stream.zero(ket_bar)?;
+    if let Some(bra_bar) = bra_bar.as_mut() {
+        stream.zero(&mut **bra_bar)?;
+    }
     // The build's last steps, transposed first: each f3's rebuild onto its
     // rows of Out's bar and its fdm2's bar, the fdm2s onto dm3's whole bar,
     // dm3's rebuild onto Out's and dm2's, and dm2's trace onto Out's and
-    // dm1's, which goes onto the vector through dm1 = ⟨c|E_pq|c⟩.
+    // dm1's, which goes onto the vectors through dm1 = ⟨bra|E_pq|ket⟩.
     launch::rebuild_adjoint(gpu, n, (3, 1), &ca_bar, &mut out_bar, &mut fdm2_ca_bar)?;
     launch::rebuild_adjoint(gpu, n, (3, 2), &ac_bar, &mut out_bar, &mut fdm2_ac_bar)?;
-    launch::fdm2_adjoint(
-        gpu,
-        n,
-        eri,
-        (&fdm2_ca_bar, &fdm2_ac_bar),
-        dm3_bar,
-        &mut dm3_whole_bar,
-    )?;
-    launch::rebuild_adjoint(gpu, n, (3, 0), &dm3_whole_bar, &mut out_bar, &mut dm2_bar)?;
-    launch::traced_dm2_adjoint(gpu, n, (electrons, 3), &dm2_bar, &mut out_bar, &mut dm1_bar)?;
-    for transpose in [false, true] {
-        launch::dm1_adjoint(
+    if transition {
+        // The kernel takes the ac order beside a zero ca bar, the consume's
+        // bar's region, which Φ̃'s transpose overwrites. The transition's ca
+        // fdm2[ijk, l] = Σ_abc (ba|lc) dm3[ijk, cba] transposes to
+        // dm3̄[ijk, cba] += Σ_l fdm2_cā[ijk, l] E[l, cba], E[lc, ba] = (ba|lc)
+        // the integrals transposed as an n² × n² matrix, in the consume's
+        // region until its copy: column-major, dm3̄ is n³ × n³, E n³ × n and
+        // the bar n × n³.
+        stream.zero(&mut consume_bar)?;
+        launch::fdm2_adjoint(
             gpu,
-            transpose,
             n,
-            (alpha, beta),
-            &dm1_bar,
-            vector,
-            vector_bar,
+            eri,
+            (&consume_bar, &fdm2_ac_bar),
+            dm3_bar,
+            &mut dm3_whole_bar,
+        )?;
+        gpu.geam(
+            OP_T,
+            OP_N,
+            nn32,
+            nn32,
+            1.0,
+            eri,
+            nn32,
+            0.0,
+            eri,
+            nn32,
+            &mut consume,
+            nn32,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            n3_32,
+            n3_32,
+            n32,
+            1.0,
+            &consume,
+            n3_32,
+            &fdm2_ca_bar,
+            n32,
+            1.0,
+            &mut dm3_whole_bar,
+            n3_32,
+        )?;
+    } else {
+        launch::fdm2_adjoint(
+            gpu,
+            n,
+            eri,
+            (&fdm2_ca_bar, &fdm2_ac_bar),
+            dm3_bar,
+            &mut dm3_whole_bar,
         )?;
     }
+    launch::rebuild_adjoint(gpu, n, (3, 0), &dm3_whole_bar, &mut out_bar, &mut dm2_bar)?;
+    launch::traced_dm2_adjoint(gpu, n, (electrons, 3), &dm2_bar, &mut out_bar, &mut dm1_bar)?;
+    // dm1's bar is Σ dm1̄[pq] E_pq ket on the bra and, transposed,
+    // Σ dm1̄[pq] E_qp bra on the ket.
+    match bra_bar.as_mut() {
+        Some(bra_bar) => {
+            launch::dm1_adjoint(gpu, false, n, (alpha, beta), &dm1_bar, ket, &mut **bra_bar)?;
+        }
+        None => launch::dm1_adjoint(gpu, false, n, (alpha, beta), &dm1_bar, ket, ket_bar)?,
+    }
+    launch::dm1_adjoint(gpu, true, n, (alpha, beta), &dm1_bar, bra, ket_bar)?;
     // dm3 summed again over the wedge, where the caller holds none, in
     // dm3's whole bar's region, which dm3's rebuild has read.
     let resum = built.is_none();
@@ -1157,14 +1398,16 @@ pub fn rdm3_adjoint(
     if resum {
         stream.zero(&mut packed)?;
     }
-    // Φ, Φ̃ = Φ consumeᵀ and the pair indices, as rdm3 builds them. Φ's
-    // rows fit the gathers' i32, and n² at most 2⁸.
-    launch::gather_phi(gpu, folded, n, (alpha, beta), vector, &mut phi)?;
+    // Φ̃ = Φ consumeᵀ of the ket, then the bra's Φ over the ket's, and the
+    // pair indices, as the build makes them.
+    launch::gather_phi(gpu, folded, n, (alpha, beta), ket, &mut phi)?;
     launch::consume_eri(gpu, n, eri, &mut consume)?;
-    let (nn32, rows32, d32) = (nn as i32, rows as i32, columns as i32);
     gpu.gemm(
         OP_T, OP_N, nn32, d32, nn32, 1.0, &consume, nn32, &phi, nn32, 0.0, &mut tilde, nn32,
     )?;
+    if transition {
+        launch::gather_phi(gpu, folded, n, (alpha, beta), bra, &mut phi)?;
+    }
     launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
     if !folded {
         launch::pair_index(gpu, n, beta, &mut beta_index)?;
@@ -1190,7 +1433,7 @@ pub fn rdm3_adjoint(
             n,
             (alpha, beta),
             tile,
-            (vector, &tilde),
+            (ket, &tilde),
             &mut bt,
         )?;
         launch::gather_l2(
@@ -1262,7 +1505,7 @@ pub fn rdm3_adjoint(
             (alpha, beta),
             tile,
             &b_bar_t,
-            vector_bar,
+            ket_bar,
             &mut tilde_bar,
         )?;
         launch::gather_l2_adjoint(
@@ -1277,8 +1520,19 @@ pub fn rdm3_adjoint(
         )?;
         tiles += 1;
     }
-    // Φ̃ = consumeᵀ Φ, column-major, backwards: Φ̄ += consume Φ̃̄ and
-    // consumē = Φ Φ̃̄ᵀ, then Φ's gather backwards onto the vector.
+    // Φ̃ = consumeᵀ Φ of the ket, column-major, backwards: Φ̄ += consume Φ̃̄
+    // and consumē = Φ Φ̃̄ᵀ, then Φ's gather backwards onto the ket. Between
+    // two vectors Φ's bar so far is the bra's, which goes onto the bra
+    // first, and the ket's Φ is gathered again in Φ̃'s region, which the
+    // last tile has read.
+    let ket_phi = match bra_bar.as_mut() {
+        Some(bra_bar) => {
+            launch::gather_phi_adjoint(gpu, folded, n, (alpha, beta), &phi_bar, &mut **bra_bar)?;
+            launch::gather_phi(gpu, folded, n, (alpha, beta), ket, &mut tilde)?;
+            &tilde
+        }
+        None => &phi,
+    };
     gpu.gemm(
         OP_N,
         OP_N,
@@ -1290,7 +1544,7 @@ pub fn rdm3_adjoint(
         nn32,
         &tilde_bar,
         nn32,
-        1.0,
+        if transition { 0.0 } else { 1.0 },
         &mut phi_bar,
         nn32,
     )?;
@@ -1301,7 +1555,7 @@ pub fn rdm3_adjoint(
         nn32,
         d32,
         1.0,
-        &phi,
+        ket_phi,
         nn32,
         &tilde_bar,
         nn32,
@@ -1309,17 +1563,21 @@ pub fn rdm3_adjoint(
         &mut consume_bar,
         nn32,
     )?;
-    launch::gather_phi_adjoint(gpu, folded, n, (alpha, beta), &phi_bar, vector_bar)?;
+    launch::gather_phi_adjoint(gpu, folded, n, (alpha, beta), &phi_bar, ket_bar)?;
     if folded {
-        launch::mirror(gpu, sigma, n_alpha, vector_bar)?;
+        launch::mirror(gpu, sigma, n_alpha, ket_bar)?;
+        if let Some(bra_bar) = bra_bar.as_mut() {
+            launch::mirror(gpu, sigma, n_alpha, &mut **bra_bar)?;
+        }
     }
-    // The resummed dm3 rebuilt as rdm3 rebuilds it, in Out's bar's region,
-    // which the last tile has read: dm1 over Φ, dm2 traced, dm3 rebuilt.
+    // The resummed dm3 rebuilt as the build rebuilds it, in Out's bar's
+    // region, which the last tile has read: dm1 over the bra's Φ against
+    // the ket, dm2 traced, dm3 rebuilt.
     if resum {
         if folded {
-            folded_dm1(gpu, (n, n_alpha, sigma), &phi, vector, &mut dm1_bar)?;
+            folded_dm1(gpu, (n, n_alpha, sigma), &phi, ket, &mut dm1_bar)?;
         } else {
-            gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, vector, 0.0, &mut dm1_bar)?;
+            gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, ket, 0.0, &mut dm1_bar)?;
         }
         launch::traced_dm2(gpu, n, (electrons, 1), &packed, &dm1_bar, &mut dm2_bar)?;
         launch::rebuild(gpu, n, (1, 0), &packed, &dm2_bar, &mut out_bar)?;
@@ -1327,14 +1585,51 @@ pub fn rdm3_adjoint(
     let dm3 = built
         .as_ref()
         .map_or_else(|| part(&out_bar, 0, n6), |d| part(d, 0, n6));
-    launch::eri_adjoint(
-        gpu,
-        n,
-        &dm3,
-        (&fdm2_ca_bar, &fdm2_ac_bar),
-        &consume_bar,
-        eri_bar,
-    )?;
+    if transition {
+        // The kernel takes the ac order and the consume's bar beside a zero
+        // ca bar, dm2's bar's region, which the resummed rebuild has read,
+        // into the consume's region, which Φ̃'s transpose has read. The ca
+        // order's bar on (ba|lc) is Σ_ijk fdm2_cā[ijk, l] dm3[ijk, cba]:
+        // G[v, wtu] = Σ_ijk fdm2_cā[ijk, v] dm3[ijk, wtu] by a gemm in dm2's
+        // bar's region, column-major n³ × n, and (tu|vw)'s bar takes
+        // G[vw, tu], Gᵀ as an n² × n² matrix.
+        stream.zero(&mut dm2_bar)?;
+        launch::eri_adjoint(
+            gpu,
+            n,
+            &dm3,
+            (&dm2_bar, &fdm2_ac_bar),
+            &consume_bar,
+            &mut consume,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            n3_32,
+            n32,
+            n3_32,
+            1.0,
+            &dm3,
+            n3_32,
+            &fdm2_ca_bar,
+            n32,
+            0.0,
+            &mut dm2_bar,
+            n3_32,
+        )?;
+        gpu.geam(
+            OP_N, OP_T, nn32, nn32, 1.0, &consume, nn32, 1.0, &dm2_bar, nn32, eri_bar, nn32,
+        )?;
+    } else {
+        launch::eri_adjoint(
+            gpu,
+            n,
+            &dm3,
+            (&fdm2_ca_bar, &fdm2_ac_bar),
+            &consume_bar,
+            eri_bar,
+        )?;
+    }
     Ok(tiles)
 }
 
@@ -1345,8 +1640,8 @@ pub fn rdm3_adjoint(
 ///
 /// The port of `cpp-final:src/nevpt2/rdm`'s bra/ket `rdms_adjoint` (its
 /// README, "Between two vectors") at null f3 bars, the one call QD-NEVPT2
-/// makes of it: f3ca and f3ac are read on a root's diagonal alone, whose
-/// bars [`rdm3_adjoint`] takes. [`trans_rdm3`]'s build runs backwards over
+/// makes of it: its f3ca and f3ac are read on a root's diagonal alone, whose
+/// bars [`rdm3_adjoint`] takes, and a pair's are [`trans_rdm3_f3_adjoint`]'s. [`trans_rdm3`]'s build runs backwards over
 /// the pair wedge's `P = n² (n² + 1) / 2` rows: once, dm3's rebuild, dm2's
 /// trace and dm1's product transposed (the module's "Its adjoint") give
 /// Out's bar, `n² × P`, and dm1's share of both bars. Per tile, R over the
