@@ -1,27 +1,40 @@
 //! The exchange-correlation energy and its Kohn-Sham matrix at a fixed,
 //! closed-shell AO density matrix D on a [`MolecularGrid`](crate::molecule::MolecularGrid), PySCF's
-//! `numint.nr_rks`: with ρ_g from D at point g ([`crate::ks_density`]) and
-//! a functional's `e = ρ ε_xc` and `vrho = ∂e/∂ρ` there ([`crate::xc`]),
+//! `numint.nr_rks`: with ρ_g, and for a GGA σ_g = |∇ρ_g|², from D at point
+//! g ([`crate::ks_density`]) and a functional's `e = ρ ε_xc`,
+//! `vrho = ∂e/∂ρ` and `vsigma = ∂e/∂σ` there ([`crate::xc`]),
 //!
 //! ```text
 //! N    = Σ_g w_g ρ_g,
-//! E_xc = Σ_g w_g e(ρ_g),
-//! V_μν = ∂E_xc/∂D_μν = Σ_g w_g vrho_g φ_μ(r_g) φ_ν(r_g),
+//! E_xc = Σ_g w_g e(ρ_g, σ_g),
+//! V_μν = ∂E_xc/∂D_μν
+//!      = Σ_g w_g [ vrho_g φ_μ φ_ν + 2 vsigma_g ∇ρ_g · (∇φ_μ φ_ν + φ_μ ∇φ_ν) ],
 //! ```
 //!
-//! the last because `∂ρ_g/∂D_μν = φ_μ φ_ν`. An LDA only: a GGA's V adds
-//! the σ term, and [`vxc`](crate::ks::vxc) refuses one by name until it does.
+//! the AOs at r_g. The derivation: `ρ = Σ_μν D_μν φ_μ φ_ν` gives
+//! `∂ρ/∂D_μν = φ_μ φ_ν`; `∇ρ = Σ_μν D_μν (∇φ_μ φ_ν + φ_μ ∇φ_ν)` gives
+//! `∂∇ρ/∂D_μν = ∇φ_μ φ_ν + φ_μ ∇φ_ν`, so `σ = ∇ρ · ∇ρ` gives
+//! `∂σ/∂D_μν = 2 ∇ρ · (∇φ_μ φ_ν + φ_μ ∇φ_ν)`; and the chain rule,
+//! `∂e/∂D_μν = vrho ∂ρ/∂D_μν + vsigma ∂σ/∂D_μν`, at each point. An LDA's
+//! `vsigma` is 0 and its V the first term alone.
 //!
 //! **Chunk by chunk.** The points are walked in chunks of
 //! [`CHUNK`](crate::ks_density::CHUNK). Each chunk evaluates its AO block
 //! ([`Ao::eval_chunk`](crate::ao::Ao::eval_chunk)) to the functional's [`order`](crate::ks::order),
 //! then [`chunk`](crate::ks::chunk): ρ (and from a GGA's order ∇ρ and σ)
 //! by [`ks_density::chunk`](crate::ks_density::chunk), and the functional
-//! at each point. Its contribution to V is then one product,
-//! `φᵀ B` with `B_pν = w_p vrho_p φ_ν(r_p)`, over the lower triangle
-//! `μ >= ν` alone, each entry a dot product over the chunk's points in
-//! their order; the upper triangle is mirrored from it at the end, so V is
-//! symmetric exactly.
+//! at each point. Its contribution to V is then one product over the lower
+//! triangle `μ >= ν` alone, each entry a dot product over the chunk's
+//! points in their order: an LDA's `φᵀ B` with `B_pν = w_p vrho_p φ_ν(r_p)`,
+//! symmetric as it stands; a GGA's the symmetrised `φᵀ B + Bᵀ φ` with
+//!
+//! ```text
+//! B_pν = ½ w_p vrho_p φ_ν(r_p) + 2 w_p vsigma_p ∇ρ_p · ∇φ_ν(r_p),
+//! ```
+//!
+//! whose `μν` entry is the GGA's sum above at the chunk's points (the ½
+//! because both halves carry the vrho term). The upper triangle is
+//! mirrored from the lower at the end, so V is symmetric exactly.
 //!
 //! **Order and threads.** Chunks run in parallel on the caller's rayon
 //! pool a fixed group at a time, each holding its own sums of N, E_xc and
@@ -33,7 +46,7 @@
 //! is cut: every AO at every point, as [`crate::ao`] and
 //! [`crate::ks_density`] evaluate them.
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::ao::{Ao, components};
@@ -73,8 +86,8 @@ pub const fn order(functional: Functional) -> usize {
 ///
 /// # Errors
 ///
-/// `Unsupported` for a GGA, by name: its V needs the σ term, not yet
-/// written.
+/// None yet: every [`Functional`] is written. The `Result` is the slot for
+/// a functional past [`order`] 1 (a meta-GGA's τ), refused by name.
 ///
 /// # Panics
 ///
@@ -82,11 +95,6 @@ pub const fn order(functional: Functional) -> usize {
 pub fn vxc(grid: &MolecularGrid, ao: &Ao<'_>, dm: &[f64], functional: Functional) -> Result<Vxc> {
     let nao = ao.nao();
     assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
-    if order(functional) > 0 {
-        return Err(Error::unsupported(format!(
-            "fb_grid::ks::vxc: {functional:?} is a GGA, and only an LDA's V_xc is written"
-        )));
-    }
     let ncomp = components(order(functional));
     let ranges: Vec<std::ops::Range<usize>> = (0..grid.points.len())
         .step_by(CHUNK)
@@ -112,16 +120,32 @@ pub fn vxc(grid: &MolecularGrid, ao: &Ao<'_>, dm: &[f64], functional: Functional
                     let (density, xc) = chunk(values, n, nao, dm, functional, phi_d);
                     let electrons = weights.iter().zip(&density.rho).map(|(w, r)| w * r).sum();
                     let exc = weights.iter().zip(&xc).map(|(w, x)| w * x.e).sum();
-                    // B = w vrho φ, column by column into φD's buffer, which
-                    // ρ no longer needs.
+                    // B column by column into φD's buffer, which ρ no
+                    // longer needs: an LDA's w vrho φ, a GGA's
+                    // ½ w vrho φ + 2 w vsigma ∇ρ·∇φ (module doc).
                     let b = phi_d;
+                    let gga = order(functional) > 0;
+                    let phi = &values[..n * nao];
                     for (nu, column) in b.chunks_exact_mut(n.max(1)).take(nao).enumerate() {
                         for (p, out) in column.iter_mut().enumerate() {
-                            *out = weights[p] * xc[p].vrho * values[p + n * nu];
+                            let w = weights[p];
+                            *out = if gga {
+                                let g = density.grad[p];
+                                let dot = (0..3)
+                                    .map(|k| g[k] * values[p + n * (nu + nao * (k + 1))])
+                                    .sum::<f64>();
+                                0.5 * w * xc[p].vrho * phi[p + n * nu]
+                                    + 2.0 * w * xc[p].vsigma * dot
+                            } else {
+                                w * xc[p].vrho * phi[p + n * nu]
+                            };
                         }
                     }
                     let mut v = vec![0.0; nao * nao];
-                    add_lower(&values[..n * nao], b, n, nao, &mut v);
+                    add_lower(phi, b, n, nao, &mut v);
+                    if gga {
+                        add_lower(b, phi, n, nao, &mut v);
+                    }
                     (electrons, exc, v)
                 },
             )

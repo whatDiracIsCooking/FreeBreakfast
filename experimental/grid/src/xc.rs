@@ -49,7 +49,7 @@ impl std::ops::Add for Xc {
 pub enum Functional {
     /// Slater exchange, libxc's `LDA_X`.
     Slater,
-    /// VWN5 correlation, libxc's `LDA_C_VWN` (not PySCF's `VWN`, VWN_RPA).
+    /// VWN5 correlation, libxc's `LDA_C_VWN` (PySCF's `vwn`; VWN_RPA is `vwn3`).
     Vwn5,
     /// Perdew-Wang 92 correlation, libxc's `LDA_C_PW`.
     Pw92,
