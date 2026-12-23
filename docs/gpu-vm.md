@@ -188,7 +188,9 @@ neither, and the devcontainer's `--device=` lines then make `docker run` fail.
   gate admits device 0 of its backend alone; see "Picking an instance",
   above.
 
-`devtools/cloud-env-setup.sh` is a different thing: it sets up the
-**GPU-less** claude.ai cloud environment, without containers. It installs
-NCCL and RCCL itself, so the workspace's libraries and the crates that link them
-build there, and no device case runs.
+`devtools/gpu-combined.sh` is a different thing: it sets up the
+**GPU-less** claude.ai cloud environment of that name, without containers.
+It installs nvcc and hipcc, cargo, and a uv Python with a shared libpython
+for PySCF through PyO3: what the host-only packages under `experimental/`
+(the dynamics driver) need. It installs none of the SDK libraries the CMake
+project links, so no crate that links builds there and no device case runs.

@@ -42,7 +42,9 @@ Everything is pinned inside the container, which is the supported path:
 Two other environments are set up by a script each: a rented single-GPU
 cloud VM by `devtools/vm.sh up`, run from the workstation
 ([`gpu-vm.md`](docs/gpu-vm.md)), and a GPU-less claude.ai cloud environment
-by `devtools/cloud-env-setup.sh`, where the crates build and lint and no device case runs.
+by `devtools/gpu-combined.sh`, which holds the two GPU compilers, cargo and
+PySCF: enough for the host-only packages under `experimental/`, not for the
+crates that link.
 
 `devtools/doctor.sh` reports which of these you have. Run it on the host
 and again inside the container.
