@@ -807,8 +807,8 @@ mod tests {
     /// planned step has its row, the one of its name, method and reads,
     /// and every row is planned
     /// by one of them, the NEVPT2 Hessian's, a QD state's and the cubic's
-    /// at dynamic weights (`[cubic]`'s refusal lifted, its example
-    /// #4755's) by configs of their own.
+    /// at dynamic weights (`[cubic]`'s refusal lifted, its example yet to
+    /// come) by configs of their own.
     #[test]
     fn the_plans_hold_every_row_and_each_step_has_one() {
         let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
