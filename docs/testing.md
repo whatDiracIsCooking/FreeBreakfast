@@ -1660,6 +1660,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_streamed_device.rs`: `every_walk_over_streamed_cv_and_vc_is_the_resident_walk`; representatives `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs`.
 - `mcscf/gpu/tests/device/root_path_dynamic_device.rs`: `the_roots_paths_match_the_harness_at_beta_3`; representatives `the_roots_paths_match_the_harness_at_beta_10`.
 - `mcscf/gpu/tests/device/root_rotation_device.rs`: `the_eliminated_pairs_term_is_the_fixtures`; representatives `an_equal_pairs_root_matches_the_fixture`.
+- `mcscf/gpu/tests/device/root_third_dynamic_device.rs`: `the_roots_thirds_match_the_harness_at_beta_10`, `the_roots_thirds_match_the_harness_at_beta_3`; representatives `the_second_roots_third_matches_the_harness_at_beta_10_over_two_coordinates`.
 - `mcscf/gpu/tests/device/rotation_device.rs`: `the_rotations_are_their_central_differences`; representatives `lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights`.
 - `mcscf/gpu/tests/device/sa_points_device.rs`: `the_equal_weight_sa3_reaches_its_committed_point`; representatives `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`.
 - `mcscf/gpu/tests/device/solve_device.rs`: `the_cc_pvdz_cases_reach_pyscfs_df_casscf`; representatives `h2o_631g_reaches_pyscfs_df_casscf`.
