@@ -27,6 +27,9 @@
 //! | the CI side, K_z on ḡ + T̄_λ with ½ g_st | C | (1, 1) | along K_z at ḡ + T̄_λ, and `transition` at [`densities::ci_rows`]' vectors |
 //! | the generators' product on ḡ with ½ g_st | C | (1, 1) | along it at ḡ, and the CI side's |
 //!
+//! [`k2_z`] runs a state average's values alone, 𝔡_{z^z} and the
+//! second-order ones, at a caller's z and z^x: no root I's first two.
+//!
 //! The explicit side is both parts' explicit pass at once, each linear in
 //! its generator along s; τ^z stays off the connection terms. `fock_rotated`
 //! reads of its point the orbitals and the RDMs alone, so each displaced
@@ -597,7 +600,7 @@ pub fn k2(
         held,
         (tenants, sigma, sets),
         input,
-        None,
+        (None, true),
         run,
         into,
     )
@@ -674,13 +677,94 @@ pub fn k2_averaged(
         held,
         (tenants, sigma, sets),
         input,
-        Some(*average),
+        (Some(*average), true),
         run,
         into,
     )
 }
 
-/// [`k2`]'s and [`k2_averaged`]'s body, `average` the latter's.
+/// [`k2_averaged`]'s z terms alone, at the caller's z and z^x over
+/// [`K2Spans::averaged`]'s spans at any number of roots, one root of
+/// weight 1 included: the values 𝔡_{z^z} (`G^xy·z^z`) and, at a nonzero z,
+/// the second-order ones (`(A^xy z)·λ^z` with z's connection share
+/// 𝔡_z ∘ τ^z), no root I's ∂_λ 𝔡_I·λ^z or 𝔡_I ∘ τ^z. An all-zero z or
+/// coordinate's z^z adds nothing and runs no pass, so a caller takes z's
+/// terms and z^x's apart.
+///
+/// # Errors
+/// As [`k2_averaged`]'s.
+///
+/// # Panics
+/// As [`k2`]'s.
+#[debug_requires(
+    eq!(tenants.shape.n, dims.n_ao)
+        && eq!(tenants.shape.q, dims.n_aux)
+        && eq!(tenants.shape.atoms, input.basis.0.natoms() as usize),
+    "the spans were laid out for this manager and molecule"
+)]
+#[debug_requires(
+    eq!(input.point.weights.len(), tenants.shape.roots)
+        && eq!(input.rdms.0.len(), tenants.shape.a.pow(2))
+        && eq!(input.rdms.1.len(), tenants.shape.a.pow(4)),
+    "the point is over the spans' roots, γ n_act² and Γ n_act⁴"
+)]
+#[debug_requires(
+    eq!(input.first.0.len(), 3 * tenants.shape.atoms * dims.n_ao * dims.n_ao)
+        && eq!(input.first.1.len(), input.first.0.len()),
+    "S^x and h^x are every coordinate's AO blocks"
+)]
+#[debug_requires(
+    eq!(input.lambda.len(), 3 * tenants.shape.atoms * tenants.shape.size)
+        && le!(run.end, 3 * tenants.shape.atoms)
+        && eq!(into.len(), (3 * tenants.shape.atoms).pow(3)),
+    "λ^x is a column a coordinate, the run within them and the accumulator (3 n_atom)³"
+)]
+#[debug_requires(
+    fits_i32!(dims.n_ao.checked_mul(tenants.shape.m)),
+    "n_ao n_mo is a 32-bit extent"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
+)]
+#[track_caller]
+#[debug_requires(tenants.average.is_some(), "the spans are averaged")]
+#[debug_requires(
+    eq!(average.point.weights.len(), tenants.shape.roots)
+        && eq!(average.rdms.0.len(), tenants.shape.a.pow(2))
+        && eq!(average.rdms.1.len(), tenants.shape.a.pow(4))
+        && eq!(average.z.len(), tenants.shape.size)
+        && eq!(average.zx.len(), input.lambda.len()),
+    "the average's point over the spans' roots, its RDMs, z a column and z^x λ^x's"
+)]
+pub fn k2_z(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sigma, sets): (
+        &mut K2Tenants<'_>,
+        &mut Sigma<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    input: &K2Inputs<'_>,
+    average: &K2Average<'_>,
+    run: Range<usize>,
+    into: &mut [f64],
+) -> Status {
+    body(
+        manager,
+        dims,
+        held,
+        (tenants, sigma, sets),
+        input,
+        (Some(*average), false),
+        run,
+        into,
+    )
+}
+
+/// [`k2`]'s, [`k2_averaged`]'s and [`k2_z`]'s body, `average` the latter
+/// two's, root I's own values with `own`.
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
@@ -700,7 +784,7 @@ fn body(
         (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
     ),
     input: &K2Inputs<'_>,
-    average: Option<K2Average<'_>>,
+    (average, own): (Option<K2Average<'_>>, bool),
     run: Range<usize>,
     into: &mut [f64],
 ) -> Status {
@@ -793,37 +877,39 @@ fn body(
     };
     for z in run {
         let column = &lambda[z * size..(z + 1) * size];
-        // λ^z at root I's one-hot layout: Θ at the pairs holding I, zero
-        // where the average's layout has none, and the rest dropped.
-        h_column[..head].copy_from_slice(&column[..head]);
-        let mut from = column[head..].iter();
-        let mut to = h_column[head..].iter_mut();
-        for (kept, one_hot) in Rotations::Unequal
-            .pairs(layout)
-            .zip(Rotations::Unequal.pairs(point.weights))
-        {
-            let theta = if kept { from.next().copied() } else { None };
-            if one_hot && let Some(slot) = to.next() {
-                *slot = theta.unwrap_or(0.0);
+        if own {
+            // λ^z at root I's one-hot layout: Θ at the pairs holding I, zero
+            // where the average's layout has none, and the rest dropped.
+            h_column[..head].copy_from_slice(&column[..head]);
+            let mut from = column[head..].iter();
+            let mut to = h_column[head..].iter_mut();
+            for (kept, one_hot) in Rotations::Unequal
+                .pairs(layout)
+                .zip(Rotations::Unequal.pairs(point.weights))
+            {
+                let theta = if kept { from.next().copied() } else { None };
+                if one_hot && let Some(slot) = to.next() {
+                    *slot = theta.unwrap_or(0.0);
+                }
             }
+            // λ^z's transition at root I and F^[x]_T at it.
+            terms.z_c(
+                manager,
+                (dims, bases),
+                held,
+                (&mut *walk, &mut *sigma, sets),
+                (s_x, h_x),
+                fit.1,
+                point,
+                active,
+                &h_column[..],
+                Transition {
+                    gamma: &mut h_gamma[..],
+                    gamma2: &mut h_gamma2[..],
+                    fock: &mut h_fock_t[..],
+                },
+            )?;
         }
-        // λ^z's transition at root I and F^[x]_T at it.
-        terms.z_c(
-            manager,
-            (dims, bases),
-            held,
-            (&mut *walk, &mut *sigma, sets),
-            (s_x, h_x),
-            fit.1,
-            point,
-            active,
-            &h_column[..],
-            Transition {
-                gamma: &mut h_gamma[..],
-                gamma2: &mut h_gamma2[..],
-                fock: &mut h_fock_t[..],
-            },
-        )?;
         // K = λ^z's pairs unpacked, and S^z up.
         let mut io = home(h_io, "copies'");
         io[..count].copy_from_slice(&column[..count]);
@@ -874,19 +960,27 @@ fn body(
         )?;
         // F^[x] along K, a run of atoms at a time.
         let kappa_z = part(&*kappa, 0, m2);
-        fock_along(
-            manager,
-            (dims, bases),
-            held,
-            walk,
-            (atoms, most),
-            (h_x, fit.1),
-            (point, kappa_z),
-            &mut h_fock_k[..],
-        )?;
+        if own {
+            fock_along(
+                manager,
+                (dims, bases),
+                held,
+                walk,
+                (atoms, most),
+                (h_x, fit.1),
+                (point, kappa_z),
+                &mut h_fock_k[..],
+            )?;
+        }
         // 𝔡_{z^z}: z^z's transition at the average and F^[x] at it and
-        // along z^z's K, at the average's point.
-        if let (Some(average), Some(at)) = (average, averaged.as_mut()) {
+        // along z^z's K, at the average's point; without the root's own
+        // term, none at a zero z^z.
+        let first = average.filter(|average| {
+            own || average.zx[z * size..(z + 1) * size]
+                .iter()
+                .any(|&v| v != 0.0)
+        });
+        if let (Some(average), Some(at)) = (first, averaged.as_mut()) {
             let column = &average.zx[z * size..(z + 1) * size];
             at.terms.z_c(
                 manager,
@@ -957,19 +1051,21 @@ fn body(
         };
         let mut values = [moved; 5 + MOVED];
         values[0] = rotation;
-        let mut len = 2;
+        let mut len = if own { 2 } else { 0 };
         if let (Some(average), Some(at)) = (average, averaged.as_ref()) {
-            values[len] = Weighted {
-                density: FirstOrder::rotation(
-                    average.point.c,
-                    part(&at.kappa, 0, m2),
-                    average.rdms,
-                    (&at.h_gamma[..], &at.h_gamma2[..]),
-                ),
-                fock: (&at.h_fock_k[..], &at.h_fock_t[..]),
-                weights: (1.0, 1.0),
-            };
-            len += 1;
+            if first.is_some() {
+                values[len] = Weighted {
+                    density: FirstOrder::rotation(
+                        average.point.c,
+                        part(&at.kappa, 0, m2),
+                        average.rdms,
+                        (&at.h_gamma[..], &at.h_gamma2[..]),
+                    ),
+                    fock: (&at.h_fock_k[..], &at.h_fock_t[..]),
+                    weights: (1.0, 1.0),
+                };
+                len += 1;
+            }
             if second {
                 let ga = a * a + a.pow(4);
                 let rdm = |k: usize| {
@@ -1016,6 +1112,9 @@ fn body(
                     }
                 }
             }
+        }
+        if len == 0 {
+            continue;
         }
         group.build(
             manager,

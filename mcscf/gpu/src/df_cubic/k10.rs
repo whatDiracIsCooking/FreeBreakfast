@@ -18,6 +18,12 @@
 //! [`k0::Tenants::triple`], [`k0::Tenants::slotted`] at the slots z^x, and
 //! [`ParameterDerivative::value`] at (z, λ^x, λ^y, λ^z), x ≤ y ≤ z, added
 //! at each ordering.
+//!
+//! [`k1_z`] and [`k0_z`] add the terms that carry the multiplier alone, at
+//! a caller's z and z^x and no root's own term, over an average's spans at
+//! any number of roots, one root of weight 1 included: the NEVPT2 cubic's
+//! Z terms and its multiplier term (`docs/nevpt2_cubic.md`, "One root,
+//! assembled").
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -129,8 +135,8 @@ impl K10Spans {
     /// runs of at most `most` atoms, the next tenants of `device` and
     /// `pinned` on gpu0: the step's `mem_budget` declares [`Self::bytes`]
     /// there. `average` is the average's weights and the root's index in
-    /// them, at an average's root; `None`, the state-specific cubic's one
-    /// root.
+    /// them, at an average's root (`(&[1.0], 0)` one root's, for
+    /// [`k1_z`] and [`k0_z`]); `None`, the state-specific cubic's one root.
     ///
     /// # Errors
     /// The operators' and [`SigmaSpans::new`]'s, for spaces past `n_mo`
@@ -335,6 +341,74 @@ pub fn k1(
     input: &K10Inputs<'_>,
     into: &mut [f64],
 ) -> Status {
+    one(manager, dims, held, (tenants, sets), input, into, true)
+}
+
+/// [`k1`](k1())'s z terms alone, at the caller's z and z^x over
+/// [`K10Spans::new`]'s spans at an average (one root of weight 1
+/// included): `Σ_(xy|z) [λ^x·𝒯^z(z, ·, ·) λ^y + z^x·A^z λ^y + z^y·A^z
+/// λ^x]`, no root's own `λ^x·𝒜_I^z λ^y`. An all-zero z or z^x adds
+/// nothing and runs no pass, so a caller takes z's terms and z^x's apart.
+///
+/// # Errors
+/// As [`k1`](k1())'s.
+///
+/// # Panics
+/// As [`k1`](k1())'s.
+#[debug_requires(
+    eq!(tenants.shape.n, dims.n_ao)
+        && eq!(tenants.shape.q, dims.n_aux)
+        && eq!(tenants.shape.atoms, input.basis.0.natoms() as usize),
+    "the spans were laid out for this manager and molecule"
+)]
+#[debug_requires(
+    eq!(input.first.0.len(), 3 * tenants.shape.atoms * dims.n_ao * dims.n_ao)
+        && eq!(input.first.1.len(), input.first.0.len())
+        && eq!(input.m1.len(), 3 * dims.n_aux * dims.n_aux),
+    "S^x and h^x are every coordinate's AO blocks, M¹ 3 n_aux²"
+)]
+#[debug_requires(
+    eq!(input.lambda.len(), 3 * tenants.shape.atoms * tenants.shape.size)
+        && eq!(into.len(), (3 * tenants.shape.atoms).pow(3)),
+    "λ^x is a column a coordinate and the accumulator (3 n_atom)³"
+)]
+#[debug_requires(
+    input.z.is_some() == tenants.average.is_some()
+        && input.z.is_none_or(|(z, zx)| {
+            z.len() == tenants.shape.size && zx.len() == input.lambda.len()
+        }),
+    "z and z^x are given at an average's root alone, one column and one a coordinate"
+)]
+#[debug_requires(input.z.is_some(), "z and z^x are the caller's")]
+#[track_caller]
+pub fn k1_z(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sets): (
+        &mut K10Tenants<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    input: &K10Inputs<'_>,
+    into: &mut [f64],
+) -> Status {
+    one(manager, dims, held, (tenants, sets), input, into, false)
+}
+
+/// [`k1`](k1())'s and [`k1_z`]'s body, the root's own term with `own`.
+#[track_caller]
+fn one(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sets): (
+        &mut K10Tenants<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    input: &K10Inputs<'_>,
+    into: &mut [f64],
+    own: bool,
+) -> Status {
     let K10Inputs {
         basis,
         h_c: (h, c),
@@ -365,7 +439,16 @@ pub fn k1(
             (zx, lambda, None, &weights[..], true),
         ]
     });
-    for (a, b, zeta, w, transpose) in std::iter::once(root).chain(average.into_iter().flatten()) {
+    let nonzero = |column: &[f64]| own || column.iter().any(|&v| v != 0.0);
+    for (a, b, zeta, w, transpose) in own
+        .then_some(root)
+        .into_iter()
+        .chain(average.into_iter().flatten())
+    {
+        // Without the root's own term, an all-zero multiplier's entry is none.
+        if !(nonzero(a) && nonzero(b) && zeta.is_none_or(nonzero)) {
+            continue;
+        }
         products.products(
             manager,
             (dims, basis),
@@ -433,6 +516,66 @@ pub fn k0(
     input: &K10Inputs<'_>,
     into: &mut [f64],
 ) -> Status {
+    zero(manager, dims, held, (tenants, sets), input, into, true)
+}
+
+/// [`k0`](k0())'s z terms alone, at the caller's z and z^x over
+/// [`K10Spans::new`]'s spans at an average (one root of weight 1
+/// included): `𝒬(z, λ^x, λ^y, λ^z) + Σ_(xy|z) 𝒯(z^z, λ^x, λ^y)`, no
+/// root's own `𝒯_I(λ^x, λ^y, λ^z)`. An all-zero z or z^x adds nothing and
+/// runs no pass.
+///
+/// # Errors
+/// As [`k0`](k0())'s.
+///
+/// # Panics
+/// As [`k0`](k0())'s.
+#[debug_requires(
+    eq!(tenants.shape.n, dims.n_ao) && eq!(tenants.shape.q, dims.n_aux),
+    "the spans were laid out for this manager"
+)]
+#[debug_requires(
+    eq!(input.lambda.len(), 3 * tenants.shape.atoms * tenants.shape.size)
+        && eq!(into.len(), (3 * tenants.shape.atoms).pow(3)),
+    "λ^x is a column a coordinate and the accumulator (3 n_atom)³"
+)]
+#[debug_requires(
+    input.z.is_some() == tenants.average.is_some()
+        && input.z.is_none_or(|(z, zx)| {
+            z.len() == tenants.shape.size && zx.len() == input.lambda.len()
+        }),
+    "z and z^x are given at an average's root alone, one column and one a coordinate"
+)]
+#[debug_requires(input.z.is_some(), "z and z^x are the caller's")]
+#[track_caller]
+pub fn k0_z(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sets): (
+        &mut K10Tenants<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    input: &K10Inputs<'_>,
+    into: &mut [f64],
+) -> Status {
+    zero(manager, dims, held, (tenants, sets), input, into, false)
+}
+
+/// [`k0`](k0())'s and [`k0_z`]'s body, the root's own term with `own`.
+#[track_caller]
+fn zero(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sets): (
+        &mut K10Tenants<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    input: &K10Inputs<'_>,
+    into: &mut [f64],
+    own: bool,
+) -> Status {
     let K10Inputs {
         basis: (basis, _),
         h_c: (h, c),
@@ -454,31 +597,39 @@ pub fn k0(
     let (len, size) = (lambda.len(), shape.size);
     let n = 3 * shape.atoms;
     stage(held, h_lambda, lambda, device)?;
-    triple.triple(
-        manager,
-        (dims, basis),
-        held,
-        (c, h),
-        sets,
-        (roots, one_hot, ROTATIONS),
-        part(device, 0, len),
-        into,
-    )?;
+    if own {
+        triple.triple(
+            manager,
+            (dims, basis),
+            held,
+            (c, h),
+            sets,
+            (roots, one_hot, ROTATIONS),
+            part(device, 0, len),
+            into,
+        )?;
+    }
     let (Some((z, zx)), Some(average)) = (z, average.as_mut()) else {
         return Ok(());
     };
+    let nonzero = |column: &[f64]| own || column.iter().any(|&v| v != 0.0);
     stage(held, h_lambda, zx, &mut average.zx)?;
     stage(held, h_lambda, z, &mut average.z)?;
-    triple.slotted(
-        manager,
-        (dims, basis),
-        held,
-        (c, h),
-        sets,
-        (roots, weights, ROTATIONS),
-        (part(&average.zx, 0, len), part(device, 0, len)),
-        into,
-    )?;
+    if nonzero(zx) {
+        triple.slotted(
+            manager,
+            (dims, basis),
+            held,
+            (c, h),
+            sets,
+            (roots, weights, ROTATIONS),
+            (part(&average.zx, 0, len), part(device, 0, len)),
+            into,
+        )?;
+    }
+    if !nonzero(z) {
+        return Ok(());
+    }
     let mut fourth = ParameterDerivative::new(
         manager,
         (dims, basis),
@@ -491,9 +642,14 @@ pub fn k0(
     let at = |x: usize, y: usize, w: usize| (x * n + y) * n + w;
     let zeta = part(&average.z, 0, size);
     let column = |x: usize| part(device, x * size, size);
+    // Without the root's own term, a zero column's values are none.
+    let live = |x: usize| nonzero(&lambda[x * size..(x + 1) * size]);
     for x in 0..n {
         for y in x..n {
             for w in y..n {
+                if !(live(x) && live(y) && live(w)) {
+                    continue;
+                }
                 let q = fourth.value(held, [&zeta, &column(x), &column(y), &column(w)])?;
                 let mut orderings = [
                     at(x, y, w),
