@@ -1,0 +1,366 @@
+//! `fb_grid::ks_gradient` in the tree's cc-pVDZ, `lda,vwn`: against
+//! `ks`'s `grid_response=True` gradient golden (`tests/data/README.md`,
+//! "`ks`") on water and formaldehyde under SSF, its weight term and its
+//! total; check (a), on `tests/response.rs`'s seeded random molecules at a
+//! seeded random `D = C Cᵀ`, under both partition schemes at level 1, the
+//! full gradient against the five-point central difference of E_xc, the
+//! grid and the AOs rebuilt at every displaced geometry and D's elements
+//! unchanged, and the gradient's translation invariance to the same bar;
+//! the result independent of the thread count; and a GGA refused by a
+//! typed error naming it.
+
+use std::path::{Path, PathBuf};
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::{Atom, Element};
+use fb_core::error_handling::ErrorKind;
+use fb_core::types::Double3;
+use fb_grid::ao::Ao;
+use fb_grid::becke::Scheme;
+use fb_grid::ks::{chunk, vxc};
+use fb_grid::ks_gradient::gradient;
+use fb_grid::molecule::MolecularGrid;
+use fb_grid::xc::Functional;
+use rand::{RngExt, SeedableRng};
+use rand_xorshift::XorShiftRng;
+use serde_json::Value;
+
+mod common;
+
+use common::{five_point, system};
+
+const LEVEL: usize = 1;
+
+/// `lda,vwn`, the functional every case takes.
+const LDA: Functional = Functional::SlaterVwn5;
+
+/// The partitions check (a) runs under.
+const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf];
+
+/// `tests/response.rs`'s seeded random systems: (seed, atoms).
+const SYSTEMS: [(u64, usize); 4] = [(52900, 3), (52901, 3), (52902, 4), (52903, 4)];
+
+fn data(file: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(file)
+}
+
+fn header() -> Value {
+    let text = std::fs::read_to_string(data("ks.json")).expect("the header reads");
+    serde_json::from_str(&text).expect("the header is JSON")
+}
+
+fn npy(file: &Value) -> fb_io::npy::NpyArray {
+    let name = file.as_str().expect("a file name");
+    fb_io::npy::read_npy(Path::new(&data(name))).expect("the golden reads")
+}
+
+/// A case's charges and nuclei (bohr), from its header.
+fn molecule(case: &Value) -> (Vec<u32>, Vec<[f64; 3]>) {
+    let charges = case["z"]
+        .as_array()
+        .expect("z")
+        .iter()
+        .map(|z| z.as_u64().expect("a charge") as u32)
+        .collect();
+    let nuclei = case["coords_bohr"]
+        .as_array()
+        .expect("coords")
+        .iter()
+        .map(|c| {
+            let c = |i: usize| c[i].as_f64().expect("a coordinate");
+            [c(0), c(1), c(2)]
+        })
+        .collect();
+    (charges, nuclei)
+}
+
+/// The tree's cc-pVDZ placed on the nuclei, primitive-normalised as the
+/// tree places it.
+fn basis(charges: &[u32], nuclei: &[[f64; 3]]) -> BasisSet {
+    let atoms = charges
+        .iter()
+        .zip(nuclei)
+        .map(|(&charge, &[x, y, z])| Atom {
+            position: Double3 { x, y, z },
+            element: Element::from_z(charge as u8).expect("an element"),
+        })
+        .collect();
+    fb_io::basis::resolve_basis("cc-pVDZ")
+        .expect("cc-pVDZ is compiled in")
+        .primitive_normalized()
+        .place(&Molecule::new(atoms, 0, 1))
+        .expect("the basis places")
+}
+
+/// The golden's weight term and total against ours, on each case's
+/// level-1 SSF grid at its D (the golden's `gradient_scheme` is
+/// `gen_grid.stratmann`, `Scheme::Ssf`), to 1e-9 E_h/bohr per component.
+///
+/// **The bar.** Ours and `get_vxc_full_response` are the same sums over the
+/// same points (the grid's point set is the `ssf` golden's) in another
+/// order, of pointwise values that agree to rounding (`tests/ks.rs`'s
+/// bar). The sums cancel: the weight and riding terms reach 0.95 E_h/bohr
+/// and cancel to the total's 0.75, so a component's rounding is that of a
+/// sum of `n <= 18012` terms of total size `Σ_g w_g |vrho_g| |∇ρ_g|` and
+/// `Σ_g v_g |e_g dW_g|`, each O(1): `n ε` of them in the worst order,
+/// 4e-12, and some `sqrt(n) ε` ≈ 3e-14 in practice. libxc's density
+/// threshold (`cutoffs`, 1e-24) drops points whose `|e| <= 5.2e-30` E_h
+/// in all (the header's `below_threshold_bound`), and whose `w vrho ∇ρ`,
+/// with `vrho ~ ρ^{1/3} < 1e-8` and `|∇ρ|` of ρ's size, is smaller still.
+/// 1e-9 is above both, and a term dropped or mis-signed is off by 0.1 or
+/// more. The worst difference measured is 4.3e-15 (printed).
+#[test]
+fn matches_the_grid_response_golden() {
+    const BAR: f64 = 1e-9;
+    let h = header();
+    assert_eq!(h["gradient_scheme"], "gen_grid.stratmann");
+    for case in h["cases"].as_array().expect("cases") {
+        let name = case["name"].as_str().expect("a name");
+        let (charges, nuclei) = molecule(case);
+        let natm = charges.len();
+        let basis = basis(&charges, &nuclei);
+        let dm = npy(&case["dm_file"]).data;
+        let row = case["gradients"]
+            .as_array()
+            .expect("gradients")
+            .iter()
+            .find(|g| g["functional"] == "lda_vwn")
+            .expect("an lda_vwn gradient");
+        let level = row["level"].as_u64().expect("a level") as usize;
+        assert_eq!(level, LEVEL);
+        let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf).expect("the grid");
+        let ours = gradient(&grid, &basis, &dm, LDA).expect("an LDA");
+        let total = ours.total();
+        // (natm, 6), columns weight_x..z then xc_x..z, column c at natm c.
+        let table = npy(&row["file"]);
+        assert_eq!(table.shape, [natm, 6]);
+        let (mut weight_off, mut total_off) = (0.0f64, 0.0f64);
+        for a in 0..natm {
+            for k in 0..3 {
+                let (w, x) = (table.data[a + natm * k], table.data[a + natm * (3 + k)]);
+                let (dw, dx) = (
+                    (ours.weight[3 * a + k] - w).abs(),
+                    (total[3 * a + k] - x).abs(),
+                );
+                assert!(
+                    dw <= BAR,
+                    "{name}, atom {a}, axis {k}: weight term {:e} against {w:e}, off {dw:e}",
+                    ours.weight[3 * a + k]
+                );
+                assert!(
+                    dx <= BAR,
+                    "{name}, atom {a}, axis {k}: total {:e} against {x:e}, off {dx:e}",
+                    total[3 * a + k]
+                );
+                weight_off = weight_off.max(dw);
+                total_off = total_off.max(dx);
+            }
+        }
+        println!(
+            "{name}: {} points, weight term off {weight_off:.1e}, total off {total_off:.1e}",
+            grid.points.len()
+        );
+    }
+}
+
+/// One thread and the caller's pool give the same three terms to the bit
+/// (water, the golden's D): the chunks are added in point order whatever
+/// runs them.
+#[test]
+fn the_result_does_not_depend_on_the_thread_count() {
+    let h = header();
+    let case = &h["cases"][0];
+    let (charges, nuclei) = molecule(case);
+    let basis = basis(&charges, &nuclei);
+    let dm = npy(&case["dm_file"]).data;
+    let grid = MolecularGrid::new(&charges, &nuclei, LEVEL, Scheme::Ssf).expect("the grid");
+    let pooled = gradient(&grid, &basis, &dm, LDA).expect("an LDA");
+    let single = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("a pool")
+        .install(|| gradient(&grid, &basis, &dm, LDA))
+        .expect("an LDA");
+    assert_eq!(pooled, single);
+}
+
+/// A GGA is refused, `Unsupported`, naming it; an LDA alone is not.
+#[test]
+fn a_gga_is_refused_by_name() {
+    let h = header();
+    let case = &h["cases"][0];
+    let (charges, nuclei) = molecule(case);
+    let basis = basis(&charges, &nuclei);
+    let dm = npy(&case["dm_file"]).data;
+    let grid = MolecularGrid::new(&charges, &nuclei, 0, Scheme::Ssf).expect("the grid");
+    for functional in [Functional::PbeX, Functional::PbeC, Functional::Pbe] {
+        let error = gradient(&grid, &basis, &dm, functional).expect_err("a GGA");
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+        assert!(
+            error.message.contains(&format!("{functional:?}")),
+            "{}",
+            error.message
+        );
+    }
+    for functional in [Functional::Slater, Functional::Vwn5, Functional::Pw92] {
+        gradient(&grid, &basis, &dm, functional).expect("an LDA");
+    }
+}
+
+/// A seeded random `D = C Cᵀ`, C `nao × 2 nao` with entries uniform in
+/// [−1, 1] over `sqrt(2 nao)`, as `tests/ks.rs`'s check (a) draws it: D
+/// positive definite, so ρ > 0 wherever an AO does not underflow.
+fn density_matrix(seed: u64, nao: usize) -> Vec<f64> {
+    let mut rng = XorShiftRng::seed_from_u64(seed);
+    let m = 2 * nao;
+    let c: Vec<f64> = (0..nao * m)
+        .map(|_| rng.random_range(-1.0..1.0) / (m as f64).sqrt())
+        .collect();
+    let mut dm = vec![0.0; nao * nao];
+    for mu in 0..nao {
+        for nu in 0..nao {
+            dm[mu + nao * nu] = (0..m).map(|i| c[mu + nao * i] * c[nu + nao * i]).sum();
+        }
+    }
+    dm
+}
+
+/// E_xc at fixed `dm` with the grid by `scheme` and the basis both rebuilt
+/// at `nuclei`.
+fn energy_at(scheme: Scheme, z: &[u32], nuclei: &[[f64; 3]], dm: &[f64]) -> f64 {
+    let grid = MolecularGrid::new(z, nuclei, LEVEL, scheme).expect("H, C, O at level 1");
+    let basis = basis(z, nuclei);
+    vxc(&grid, &Ao::new(&basis), dm, LDA).expect("an LDA").exc
+}
+
+/// The rounding of one E_xc on `grid` at `dm` (the check's doc):
+/// `ε (sqrt(n) Σ_g w |e| + sqrt(2 nao) Σ_g w |vrho| M_g)`,
+/// `M_g = Σ_μν |D_μν φ_μ φ_ν|`.
+fn energy_rounding(grid: &MolecularGrid, basis: &BasisSet, dm: &[f64]) -> f64 {
+    let ao = Ao::new(basis);
+    let (n, nao) = (grid.points.len(), ao.nao());
+    let phi = ao.eval(&grid.points, 0);
+    let mut phi_d = vec![0.0; n * nao];
+    let (_, xc) = chunk(&phi, n, nao, dm, LDA, &mut phi_d);
+    let (mut sum_e, mut sum_v) = (0.0, 0.0);
+    for p in 0..n {
+        let f = |mu: usize| phi[p + n * mu].abs();
+        let magnitude: f64 = (0..nao)
+            .map(|nu| {
+                f(nu)
+                    * (0..nao)
+                        .map(|mu| dm[mu + nao * nu].abs() * f(mu))
+                        .sum::<f64>()
+            })
+            .sum();
+        sum_e += grid.weights[p] * xc[p].e.abs();
+        sum_v += grid.weights[p] * xc[p].vrho.abs() * magnitude;
+    }
+    f64::EPSILON * ((n as f64).sqrt() * sum_e + (2.0 * nao as f64).sqrt() * sum_v)
+}
+
+/// Check (a): every component of the full gradient equals the five-point
+/// central difference of E_xc, D's elements fixed and the grid and the
+/// basis rebuilt at each displaced geometry, on each seeded system under
+/// each scheme at level 1; and the gradient summed over the atoms
+/// vanishes per Cartesian direction to the same bar (its smallest over
+/// the system's components): translating the molecule moves its AOs and
+/// its grid with it.
+///
+/// **The step and the bar.** The five-point difference at step h is
+/// `D(h) = g + K h⁴ + O(h⁶) + r(h)`, its rounding `|r(h)| <= 1.5 δE / h`
+/// (the stencil's `(1 + 8 + 8 + 1) / 12h`, δE one energy's rounding).
+///
+/// - Truncation, from the difference itself, as `tests/ks.rs`'s check (a)
+///   bounds its own: `D(2h) − D(h) = 15 K h⁴ + r(2h) − r(h)`, so
+///   `|K h⁴| <= (|D(2h) − D(h)| + 2.25 δE / h) / 15`. The bar takes
+///   `|D(2h) − D(h)|` whole, 15 times that, which covers the `O(h⁶)` the
+///   estimate leaves out while h⁴ rules: measured on two of these systems
+///   under both schemes, the residual grows by 9 to 20 from h = 4e-3 to
+///   8e-3 (h⁴'s 16), past the rounding floor below that, K up to
+///   0.15 E_h bohr⁻⁵.
+/// - Rounding: E_xc sums n ≈ 1e4 to 2e4 terms `w e`, each a few roundings,
+///   in chunks added in order, and each displaced grid and basis round
+///   afresh; a random walk over the points takes `sqrt(n) ε Σ_g w |e|`,
+///   as `tests/ks.rs` takes E_xc's rounding in practice, and each ρ's two
+///   nested sums of nao terms `sqrt(2 nao) ε M_g`, carried by `|vrho|`
+///   ([`energy_rounding`]). The residual's floor at h = 2.5e-4 measures
+///   δE ≈ 1.3 ε |E_xc|, a hundredth of this.
+///
+/// So `bar = |D(2h) − D(h)| + 3 δE / h`, rounding included at both steps.
+/// The sum `K h⁴ + 1.5 δE / h` is least at `h⁵ = 1.5 δE / 4K`, h ≈ 4e-3
+/// for δE ≈ 2.5e-13 and K ≈ 0.15; the step taken is h = 2e-3, where the
+/// sum is within 1.4 of its least and the pair's 2h stays inside the
+/// range measured. The bars are 1.3e-10 to 3.8e-10 against residuals of
+/// at most 1.4e-11 (under SSF; 2.4e-12 under the original scheme), and
+/// `|Σ_C g|` measures at most 1.1e-15 (printed). The grid response is
+/// 1.6e-4 to 3.1e-4 on these systems (the explicit term's distance from
+/// the difference, printed), so a response term left out or mis-signed
+/// is off by four hundred bars or more.
+#[test]
+fn gradient_matches_central_difference() {
+    let h: f64 = 2e-3;
+    for scheme in SCHEMES {
+        for (seed, natm) in SYSTEMS {
+            let (z, nuclei) = system(seed, natm);
+            let basis = basis(&z, &nuclei);
+            let nao = Ao::new(&basis).nao();
+            let dm = density_matrix(seed, nao);
+            let grid = MolecularGrid::new(&z, &nuclei, LEVEL, scheme).expect("H, C, O at level 1");
+            let terms = gradient(&grid, &basis, &dm, LDA).expect("an LDA");
+            let total = terms.total();
+            let delta_e = energy_rounding(&grid, &basis, &dm);
+            let (mut worst, mut worst_explicit, mut largest, mut least_bar) =
+                (0.0f64, 0.0f64, 0.0f64, f64::INFINITY);
+            for c in 0..3 * natm {
+                let moved = |step: f64| {
+                    let mut at = nuclei.clone();
+                    at[c / 3][c % 3] += step;
+                    energy_at(scheme, &z, &at, &dm)
+                };
+                // E at t h for t = ±1, ±2, ±4, each energy once, read back
+                // by the stencils at h and 2h.
+                let energies = [-4.0, -2.0, -1.0, 1.0, 2.0, 4.0].map(|t| moved(t * h));
+                let at = |step: f64| {
+                    let t = (step / h).round() as i32;
+                    energies[[-4, -2, -1, 1, 2, 4]
+                        .iter()
+                        .position(|&s| s == t)
+                        .expect("a stencil point")]
+                };
+                let (fd, fd2) = (five_point(h, at), five_point(2.0 * h, at));
+                let bar = (fd2 - fd).abs() + 3.0 * delta_e / h;
+                let error = (total[c] - fd).abs();
+                assert!(
+                    error <= bar,
+                    "{scheme:?}, seed {seed}, coordinate {c}: |g − fd| = {error:e} over bar \
+                     {bar:e} (g = {:e}, fd = {fd:e})",
+                    total[c]
+                );
+                worst = worst.max(error);
+                worst_explicit = worst_explicit.max((terms.explicit[c] - fd).abs());
+                largest = largest.max(fd.abs());
+                least_bar = least_bar.min(bar);
+            }
+            let mut drift = 0.0f64;
+            for k in 0..3 {
+                let sum: f64 = (0..natm).map(|c| total[3 * c + k]).sum();
+                assert!(
+                    sum.abs() <= least_bar,
+                    "{scheme:?}, seed {seed}, direction {k}: Σ = {sum:e} over bar {least_bar:e}"
+                );
+                drift = drift.max(sum.abs());
+            }
+            // Not gated: how far a gradient that ignores the grid is.
+            println!(
+                "{scheme:?}, seed {seed} ({z:?}, {nao} AOs, {} points): max |fd| = \
+                 {largest:.3e}, max |g − fd| = {worst:.1e} (least bar {least_bar:.1e}, δE \
+                 {delta_e:.1e}), |Σ_C g| {drift:.1e}, without the grid response {worst_explicit:.2e}",
+                grid.points.len()
+            );
+        }
+    }
+}

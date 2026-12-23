@@ -27,6 +27,10 @@ use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
+mod common;
+
+use common::{five_point, system};
+
 const LEVEL: usize = 1;
 
 /// The partitions every test runs under.
@@ -41,27 +45,6 @@ fn cases() -> impl Iterator<Item = (Scheme, (u64, usize))> {
     SCHEMES
         .into_iter()
         .flat_map(|scheme| SYSTEMS.into_iter().map(move |system| (scheme, system)))
-}
-
-/// A seeded random H/C/O molecule of `natm` atoms in a 4-bohr box, no two
-/// nuclei nearer than 1.8 bohr, so neighbours' Gaussians overlap.
-fn system(seed: u64, natm: usize) -> (Vec<u32>, Vec<[f64; 3]>) {
-    let mut rng = XorShiftRng::seed_from_u64(seed);
-    let z: Vec<u32> = (0..natm)
-        .map(|_| [1, 6, 8][rng.random_range(0..3)])
-        .collect();
-    let dist = |a: [f64; 3], b: [f64; 3]| -> f64 {
-        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
-    };
-    let nuclei = loop {
-        let nuclei: Vec<[f64; 3]> = (0..natm)
-            .map(|_| [0; 3].map(|_| rng.random_range(-2.0..2.0)))
-            .collect();
-        if (0..natm).all(|a| (0..a).all(|b| dist(nuclei[a], nuclei[b]) >= 1.8)) {
-            break nuclei;
-        }
-    };
-    (z, nuclei)
 }
 
 /// A seeded random unit 3N-vector.
@@ -187,13 +170,11 @@ fn gradient_matches_central_difference() {
         let bar = (h.powi(4) * 67.0 / 30.0 + 6.0 * f64::EPSILON / h) * f.abs();
         let (mut worst, mut worst_explicit, mut largest) = (0.0f64, 0.0f64, 0.0f64);
         for c in 0..3 * natm {
-            let moved = |step: f64| {
+            let fd = five_point(h, |step| {
                 let mut at = nuclei.clone();
                 at[c / 3][c % 3] += step;
                 energy_at(scheme, &z, &at)
-            };
-            let fd =
-                (-moved(2.0 * h) + 8.0 * moved(h) - 8.0 * moved(-h) + moved(-2.0 * h)) / (12.0 * h);
+            });
             let error = (total[c] - fd).abs();
             assert!(
                 error <= bar,
