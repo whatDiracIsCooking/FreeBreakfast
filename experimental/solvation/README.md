@@ -456,3 +456,74 @@ relative, for IEF-PCM and SS(V)PE. Without the kernel the polarizability is
 0.4 to 4.7 a.u. off. PySCF's `gen_response` leaves the solvent out unless
 `with_solvent.equilibrium_solvation` is set, which the golden sets: a static
 field gives the solvent time to relax.
+
+### `nonequilibrium`
+
+The two functionals an excited-state method can take from the model, as
+functions of densities (`Q₀` and `Q∞` the symmetrized `Q` at ε and at the
+optical `ε∞ = n²`; `q[v] = Q₀ v`):
+
+| Function | What |
+|----------|------|
+| `Nonequilibrium::new(&pcm, ε∞)` | the cavity with a second factored solver |
+| `slow_charges(D_i)` | `q_s = (Q₀ − Q∞) v_i`, frozen in a vertical transition |
+| `vertical(D_i, D_f)` | the Fock term in `D_f` and `G = ½ v_f·Q∞ v_f + q_s·v_f − ½ q_s·v_i` |
+| `state_averaged(&pcm, densities, weights)` | the field of `D̄ = Σ w_I D_I`: its Fock term, `G(D̄)`, each state's `g_I = q̄·v_I − ½ q̄·v̄`, and `g_I − G(D_I) = −½ (v_I − v̄)·Q₀ (v_I − v̄) ≥ 0` |
+
+`tests/nonequilibrium.rs`, 3.6 s in debug, seeded random densities on every
+case but the last row:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| `vertical` at `ε∞ = ε` is `G(D_f)`; at `D_f = D_i`, `G(D_i)` (relative) | 1e-10 | 1.2e-15 |
+| (a) `vertical`'s Fock term against its central difference in `D_f`, step 1 (exact), relative | 1e-11 | 1.1e-14 |
+| one state at weight 1 is `energy`'s term, relative | 1e-12 | 0 |
+| three states: `Σ w_I g_I = G(D̄)`, and the penalties, relative | 1e-10 | 4.5e-15 |
+| PySCF's share of a TDA excitation (hartree) | 1e-8 | 8.0e-16 |
+
+**The PySCF comparison.** The locked version has no state-specific
+non-equilibrium energy. Its TDA has the linear-response one: the kernel
+`K∞` at ε∞ = 1.78 in the A matrix, which adds `T : K∞ : T` to a singlet's
+excitation energy, `T` its transition density. That is `vertical`'s second
+difference along `T`, which `reference/nonequilibrium.py` checks on the
+four lowest singlets of formaldehyde in water (−3.1e-4 to −7.0e-3 hartree).
+It tests `Q∞`, not the slow charges, which rest on the two limits.
+
+**Which one the tree's gradients differentiate: the state-averaged field.**
+`Σ_I w_I E_I + G(D̄)` is variational in the orbitals and in every root's CI
+vector, and its roots are eigenvectors of one Hamiltonian
+`H + F̄`, `F̄ = −(μν|P) q̄_P`. So they stay orthogonal, their gaps are its
+eigenvalue gaps, and a coupling between two of them is defined, which it is
+not when each state sits in a field of its own. `E_I + g_I` is then what
+[`casscf_gradient.md`](../../docs/casscf_gradient.md) and
+[`nevpt2_gradient.md`](../../docs/nevpt2_gradient.md) would differentiate.
+`vertical` is for a vertical energy, absorption or emission, evaluated on
+the converged densities: the slow charges belong to another state, so its
+surface is not one a molecule relaxes on, and no gradient of it is planned.
+
+What the state-averaged field adds to those Lagrangians, with
+`Δ_I = D_I − D̄` and `K` this package's `response::kernel`:
+
+- **The explicit derivative**, for root I:
+  `q̄·∂v_I + q[v_I − v̄]·∂v̄ + v̄ᵀ ∂Q₀ (v_I − ½ v̄)`, the first two terms
+  `esp_gradient`'s at two pairs of density and charges, the last
+  `surface_gradient`'s bilinear forms with two different vectors. At one
+  state it is `gradient`'s.
+- **The one-electron Hamiltonian** is `h + F̄` wherever the energy's is:
+  the generalized Fock matrix, the CI's σ, NEVPT2's Dyall Hamiltonian.
+- **The Z-vector's operator** gains `K(δD̄)`, `δD̄ = Σ_r w_r δD_r` from the
+  orbitals and from every root's CI vector. This couples the roots' CI rows
+  to each other, which the vacuum operator at fixed weights does not.
+- **The right-hand side** gains `K(Δ_I)`: `g_I` is not stationary in `D̄`.
+  It enters the orbital gradient at `D̄` and, for every root r, a CI source
+  `2 w_r P K(Δ_I) c_r`. The vacuum equations have no CI source at fixed
+  weights; with dynamic weights they already do. It is zero at one state.
+- **A coupling's numerator** ⟨I|∂(H + F̄)|J⟩ has the same terms with the
+  symmetrized transition density `D_IJ` for both `D_I` and `Δ_I` and no
+  nuclei: `q̄·∂v_IJ + q[v_IJ]·∂v̄ + v̄ᵀ ∂Q₀ v_IJ`, and `K(D_IJ)` on the
+  right-hand side.
+- **NEVPT2** in this reference field (the solvent answers the CASSCF
+  density, not the correlated one) reads `D̄` through `F̄` alone, so its
+  unrelaxed correlation density `D⁽²⁾` joins the source: `K(Δ_I + D⁽²⁾)`,
+  and `D⁽²⁾` joins `D_I` in `q̄·∂v`, `q[·]·∂v̄` and `v̄ᵀ ∂Q₀`. QD-NEVPT2 is
+  the same at its mixed densities.
