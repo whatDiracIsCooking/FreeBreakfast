@@ -907,12 +907,112 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let tenants = (host, host_info, scratch, info);
+    pc_density(
+        gpu, counts, blocks, pairs, t, batch, floor, None, tenants, out,
+    )
+}
+
+/// [`pc_pt2_transition_density`] with each class's U read into `span`, at
+/// least [`pc_effective_hamiltonian_host`](super::qd::pc_effective_hamiltonian_host)'s
+/// doubles, while the class walks, not onto the heap.
+///
+/// # Errors
+/// [`pc_pt2_transition_density`]'s, and `InvalidConfig`, before anything
+/// is enqueued, for a `span` under its doubles.
+///
+/// # Panics
+/// [`pc_pt2_transition_density`]'s.
+#[debug_requires(
+    eq!(out.len(), (counts.core + counts.act + counts.virt).pow(2)),
+    "D is n_mo × n_mo"
+)]
+#[debug_requires(
+    pairs.iter().flatten().all(|p| {
+        let n = counts.act;
+        p.dm1.len() == n * n && p.dm2.len() == n.pow(4) && p.delta.len() == n * n
+    }),
+    "every given entry's dm1 and δ are n_act² and its dm2 n_act⁴"
+)]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc_pt2_transition_density's and the span"
+)]
+#[track_caller]
+pub fn pc_pt2_transition_density_into<H, I>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    t: &[f64],
+    batch: Batch,
+    floor: f64,
+    span: &mut [f64],
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let tenants = (host, host_info, scratch, info);
+    pc_density(
+        gpu,
+        counts,
+        blocks,
+        pairs,
+        t,
+        batch,
+        floor,
+        Some(span),
+        tenants,
+        out,
+    )
+}
+
+/// [`pc_pt2_transition_density`]'s body, each class's U in `span` when it
+/// is given ([`pc_pt2_transition_density_into`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pc_pt2_transition_density's, the span and its tenants"
+)]
+#[allow(clippy::type_complexity, reason = "the walks' four tenants")]
+#[track_caller]
+fn pc_density<H, I, S, F>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[Option<EnergyInputs<'_>>],
+    t: &[f64],
+    batch: Batch,
+    floor: f64,
+    mut span: Option<&mut [f64]>,
+    (host, host_info, scratch, info): (&mut Option<H>, &mut Option<I>, &mut S, &mut F),
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    S: DeviceSliceMut<f64>,
+    F: DeviceSliceMut<i32>,
+{
     let who = "nevpt2::pc_pt2_transition_density";
     let (ns, a, live, first) = check(who, pairs, pairs.len().isqrt(), t)?;
     let n = counts.act;
     if let Some(m) = (0..ns).find(|&m| live[m] && pairs[m * ns + m].is_none()) {
         return Err(Error::config(format!(
             "{who}: state {m}'s own entry is omitted, and T weighs it"
+        )));
+    }
+    let wanted = super::qd::pc_effective_hamiltonian_host(counts);
+    if let Some(span) = span.as_ref().filter(|s| s.len() < wanted) {
+        return Err(Error::config(format!(
+            "{who}: its span is {} doubles, under the {wanted} a class's U takes",
+            span.len()
         )));
     }
     let (need, pinned) = pc_scratch(counts)?;
@@ -978,7 +1078,18 @@ where
                 }
             };
             pc::class_energy_each(
-                gpu, class, counts, blocks, own, batch, floor, host, host_info, scratch, info,
+                gpu,
+                class,
+                counts,
+                blocks,
+                own,
+                batch,
+                floor,
+                span.as_deref_mut(),
+                host,
+                host_info,
+                scratch,
+                info,
                 &mut each,
             )
             .map_err(|e| e.with_context(format!("{who}: state {m}")))?;

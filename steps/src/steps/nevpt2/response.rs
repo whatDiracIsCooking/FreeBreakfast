@@ -23,7 +23,7 @@ pub(in crate::steps) mod tenants;
 mod walks;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, Lease};
+use fb_core_gpu::budget::{Budget, Layout, Lease, Span};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{device::part, scope};
 use fb_mcscf::nevpt2::adjoint::Built;
@@ -40,6 +40,7 @@ use crate::steps::densities::Nevpt2;
 use crate::steps::eri::EriStep;
 use crate::steps::nac::Nac;
 use crate::steps::overlap::OverlapStep;
+use crate::steps::selection::Space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 pub(crate) use coupling::Coupling;
 pub(crate) use edge::Gaps;
@@ -148,6 +149,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             shared.syevd_lwork(budget, k)
         })?;
         start::Spans::new(shared, &mut t.pinned);
+        pc_u(
+            shared,
+            &space,
+            contraction == Contraction::Pc,
+            &mut t.pinned,
+        );
         t.declare(budget);
         step_files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
@@ -178,6 +185,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let pc = out.contraction == Contraction::Pc;
         let mut t = layout(shared, &space, &sets, pc, |k| held.gpu(GPU0).syevd_lwork(k))?;
         let carried = start::Spans::new(shared, &mut t.pinned);
+        let u = pc_u(shared, &space, pc, &mut t.pinned);
         let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let (m, dim) = (n, sets.0.count() * sets.1.count());
         let f = functional(shared, &space);
@@ -217,7 +225,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let mut lagrange = t.lagrangian.carve_lent(scratch, active_space);
                 let mut info = scratch.device(GPU0, t.walk_info);
                 let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
-                let (mut perturbers, mut dropped) = (scratch.pinned(GPU0, t.h_perturbers), [0; 8]);
+                // SC's kets and norms, or PC's U, one class's at a time.
+                let perturbers = if pc { u } else { t.h_perturbers };
+                let (mut perturbers, mut dropped) = (scratch.pinned(GPU0, perturbers), [0; 8]);
                 let counts = f.counts;
                 // A Hessian's run refuses PC's thin kept classes in the walk
                 // before the Lagrangian is solved, and declares no parity.
@@ -368,6 +378,16 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     ) -> Status {
         step_files::write(out, view, held, streams, scratch)
     }
+}
+
+/// PC's U past `pinned`'s tenants, one class's at a time
+/// ([`pc_effective_hamiltonian_host`](fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host)),
+/// the QD walks' `perturbers` in place of SC's span, which PC leaves
+/// empty; none under SC or at one root.
+fn pc_u(shared: &Shared, space: &Space, pc: bool, pinned: &mut Layout) -> Span<f64> {
+    let qd = pc && shared.options::<CasscfStep>().nroots > 1;
+    let counts = functional(shared, space).counts;
+    pinned.span(usize::from(qd) * fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host(&counts))
 }
 
 /// `nevpt2_response.json`, the multipliers and the extra adjoint (the

@@ -165,7 +165,7 @@ pub(in crate::steps::nevpt2) use qd_forward;
 /// counts (0 under SC); and the smallest perturber denominator over every
 /// state's kept perturbers, SC's `|Δ_t + H_t / N_t|`, PC's `|λ_k + Δ_t|`
 /// (`fb_mcscf::nevpt2::qd::sc_effective_hamiltonian_with_denominator`,
-/// `pc_effective_hamiltonian_with_denominator`).
+/// `pc_effective_hamiltonian_with_denominator_into`).
 pub(in crate::steps::nevpt2) struct Elements {
     pub(super) totals: Vec<f64>,
     pub(super) classes: Vec<[f64; 8]>,
@@ -177,7 +177,8 @@ pub(in crate::steps::nevpt2) struct Elements {
 /// (`built`'s own, or the streamed source over B's host end), SC's
 /// (`pc` `None`), its kets and norms in the span `perturbers`
 /// ([`Tenants::h_perturbers`](super::tenants::Tenants::h_perturbers)), or
-/// PC's at the floor `pc` holds, its widest batch the scratch holds.
+/// PC's at the floor `pc` holds, each class's U in `perturbers` (the
+/// step's PC span), its widest batch the scratch holds.
 ///
 /// # Errors
 /// The walk's: a PC refusal naming the class and the state among them.
@@ -218,14 +219,14 @@ where
             min_denominator,
         });
     };
-    let (got, min_denominator) = qd::pc_effective_hamiltonian_with_denominator(
+    let (got, min_denominator) = qd::pc_effective_hamiltonian_with_denominator_into(
         gpu,
         counts,
         blocks,
         &pairs,
-        &[],
         Batch::Budget,
         floor,
+        perturbers,
         host,
         host_info,
         scratch,
@@ -322,9 +323,9 @@ pub(super) fn backwards<'a, L: LambdaTarget>(
 /// [`forward`]'s, whose first-order kets
 /// [`fb_mcscf::nevpt2::nac::sc_pt2_transition_density`] then takes over
 /// every pair; PC's at the floor `pc` holds,
-/// [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density`] over every pair,
-/// which walks each state's own Sr, Si and Sir and holds no amplitude
-/// past its batch.
+/// [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density_into`] over every
+/// pair, which walks each state's own Sr, Si and Sir, each class's U in
+/// `perturbers`, and holds no amplitude past its batch.
 ///
 /// # Errors
 /// The walks'.
@@ -348,7 +349,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    use fb_mcscf::nevpt2::nac::{pc_pt2_transition_density, sc_pt2_transition_density};
+    use fb_mcscf::nevpt2::nac::{pc_pt2_transition_density_into, sc_pt2_transition_density};
     let all = built.pairs();
     let n = t.len().isqrt();
     let every: Vec<_> = all.iter().copied().map(Some).collect();
@@ -381,7 +382,7 @@ where
             d_pt2,
         );
     };
-    pc_pt2_transition_density(
+    pc_pt2_transition_density_into(
         gpu,
         counts,
         blocks,
@@ -389,6 +390,7 @@ where
         t,
         Batch::Budget,
         floor,
+        perturbers,
         host,
         host_info,
         scratch,

@@ -19,10 +19,13 @@
 //!   `Σ_MN ½ (T_MN − T_NM) s_M s_N D^(MN)` of the brute force within
 //!   [`BAR`]; SC's walk at a batch of one against its whole extent within
 //!   1e-13 of the density's largest element (`docs/nevpt2_gradient.md`,
-//!   "The bars": the same sums).
+//!   "The bars": the same sums); PC's span form
+//!   (`pc_pt2_transition_density_into`) against its Vec form bit for bit,
+//!   the same arithmetic with U read into the span.
 //! - **A malformed T or ket set** is `InvalidConfig`: a symmetric T, a T
 //!   of the wrong size, a pair T weighs omitted, SC's kets short of a
-//!   state, PC's live state's own entry omitted.
+//!   state, PC's live state's own entry omitted, PC's span a double short
+//!   of `pc_effective_hamiltonian_host`'s.
 //! - **The uniform space** (`uniform_pt2_transition_density`, at h =
 //!   diag(E), every entry given) against `qd_nevpt2_uniform_nac/`'s union
 //!   brute force (the README's row), whose roots are the goldens' own, so
@@ -84,11 +87,11 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, fast_tests, part, s
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::nac::{
-    pc_pt2_transition_density, pc_scratch, sc_pt2_transition_density, sc_scratch,
-    uniform_pt2_transition_density,
+    pc_pt2_transition_density, pc_pt2_transition_density_into, pc_scratch,
+    sc_pt2_transition_density, sc_scratch, uniform_pt2_transition_density,
 };
 use fb_mcscf::nevpt2::pc;
-use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
+use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian_host, sc_effective_hamiltonian};
 use fb_mcscf::nevpt2::sc::{Batch, EnergyInputs, class_energies_scratch};
 
 use crate::common::water::Contraction;
@@ -472,13 +475,14 @@ fn density(
                     e.or_else(|| (p / n == p % n).then(|| case.inputs(p / n, p / n, false)))
                 })
                 .collect();
-            pc_density(budget, gpu, case, &with_own, t, batch)
+            pc_density(budget, gpu, case, &with_own, t, batch, None)
         }
     }
 }
 
 /// PC's density at T `t` over `pairs` as given, at the round-off cut,
-/// over scratch and a host end of its own and its walks', read back.
+/// over scratch and a host end of its own and its walks', read back; with
+/// `span`, the `_into` form's, each class's U there.
 fn pc_density(
     budget: &Budget<'_>,
     gpu: &GpuResources,
@@ -486,6 +490,7 @@ fn pc_density(
     pairs: &[Option<EnergyInputs<'_>>],
     t: &[f64],
     batch: Batch,
+    span: Option<&mut [f64]>,
 ) -> fb_core::error_handling::Result<Vec<f64>> {
     let c = &case.counts;
     let a = c.act;
@@ -495,20 +500,37 @@ fn pc_density(
     let mut x = Tenants::new(budget, case, (own.max(walks), own_pinned.max(walks_pinned)));
     let mut info = budget.device::<i32>(0, 1);
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    pc_pt2_transition_density(
-        gpu,
-        c,
-        &case.blocks,
-        pairs,
-        t,
-        batch,
-        0.0,
-        &mut x.host,
-        &mut host_info,
-        &mut x.scratch,
-        &mut info,
-        &mut x.out,
-    )?;
+    match span {
+        None => pc_pt2_transition_density(
+            gpu,
+            c,
+            &case.blocks,
+            pairs,
+            t,
+            batch,
+            0.0,
+            &mut x.host,
+            &mut host_info,
+            &mut x.scratch,
+            &mut info,
+            &mut x.out,
+        )?,
+        Some(span) => pc_pt2_transition_density_into(
+            gpu,
+            c,
+            &case.blocks,
+            pairs,
+            t,
+            batch,
+            0.0,
+            span,
+            &mut x.host,
+            &mut host_info,
+            &mut x.scratch,
+            &mut info,
+            &mut x.out,
+        )?,
+    }
     Ok(x.read(budget, gpu))
 }
 
@@ -699,6 +721,28 @@ fn an_antisymmetric_t_is_the_brute_forces_sum_and_a_batch_is_the_whole_walk() {
                 "{} {scheme:?}: an antisymmetric T within {worst:.2e} of the brute force's sum",
                 names.0
             );
+            if matches!(scheme, Scheme::Pc) {
+                // The span's form is the same arithmetic: bit for bit.
+                let mut span = vec![0.0; pc_effective_hamiltonian_host(&case.counts)];
+                let with_own = case.pairs(true, None);
+                let into = pc_density(
+                    &budget,
+                    &gpu,
+                    &case,
+                    &with_own,
+                    &t,
+                    Batch::Width(0),
+                    Some(&mut span),
+                )
+                .unwrap();
+                assert!(
+                    into.iter()
+                        .zip(&got)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "{}: PC's span form is not its Vec form bit for bit",
+                    names.0
+                );
+            }
         }
         let whole = density(
             &budget,
@@ -783,9 +827,23 @@ fn a_malformed_t_or_ket_set_is_an_invalid_config_error() {
     .expect_err("kets short of a state");
     assert_eq!(err.kind, ErrorKind::InvalidConfig, "Sc: {err}");
     // PC walks each live state's own entry: omitted, it is refused.
-    let err = pc_density(&budget, &gpu, &case, &pairs, &t, Batch::Budget)
+    let err = pc_density(&budget, &gpu, &case, &pairs, &t, Batch::Budget, None)
         .expect_err("a live state's own entry omitted");
     assert_eq!(err.kind, ErrorKind::InvalidConfig, "Pc: {err}");
+    // A span a double short of its sizer's, refused before any walk.
+    let mut span = vec![0.0; pc_effective_hamiltonian_host(&case.counts) - 1];
+    let with_own = case.pairs(true, None);
+    let err = pc_density(
+        &budget,
+        &gpu,
+        &case,
+        &with_own,
+        &t,
+        Batch::Budget,
+        Some(&mut span),
+    )
+    .expect_err("a span a double short");
+    assert_eq!(err.kind, ErrorKind::InvalidConfig, "Pc's span: {err}");
 }
 
 #[test]

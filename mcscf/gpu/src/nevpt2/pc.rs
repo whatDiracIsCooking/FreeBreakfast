@@ -191,8 +191,10 @@ pub struct ClassEnergy {
     pub kept: f64,
     /// U, the eigenbasis of K over S's kept range, `d × m`
     /// column-major: `K U = S U diag(λ)`, `Uᵀ S U = 1`. Empty for Sijrs,
-    /// and from a walk backwards (`pc_adjoint`), whose U stays on the
-    /// device (a reported walk's is its [`Held`](super::pc_adjoint::Held)'s).
+    /// from a walk backwards (`pc_adjoint`), whose U stays on the
+    /// device (a reported walk's is its [`Held`](super::pc_adjoint::Held)'s),
+    /// and from a walk that read U into a caller's span (the `_into` forms
+    /// of [`super::qd`] and [`super::nac`]).
     pub u: Vec<f64>,
     /// The amplitudes `g_tk = y_tk / (λ_k + Δ_t)`, `m` a tuple, the
     /// tuples in the module's order. Empty for Sijrs.
@@ -722,7 +724,7 @@ where
         blocks,
         step,
         floor,
-        None,
+        (None, None),
         (&[], Amplitudes::Held),
         scratch,
         info,
@@ -833,8 +835,17 @@ where
         host_info,
     };
     let none = (&[][..], Amplitudes::Dropped);
-    walk.class(class, blocks, step, 0.0, Some(ket), none, scratch, info)
-        .map(|(energy, ..)| energy)
+    walk.class(
+        class,
+        blocks,
+        step,
+        0.0,
+        (Some(ket), None),
+        none,
+        scratch,
+        info,
+    )
+    .map(|(energy, ..)| energy)
 }
 
 /// The eight classes of the state `inputs`, in [`Class::ALL`]'s order,
@@ -888,7 +899,9 @@ where
 /// coupling summed from the batch's amplitudes while they are on the
 /// host, so no amplitude is held past its batch. With no bra each
 /// class's amplitudes are held in its [`ClassEnergy::g`], the kets a later
-/// [`coupling`] reads; with any, every `g` is empty. Beside them the
+/// [`coupling`] reads; with any, every `g` is empty. With `span`, each
+/// class's U is read into its head, the class's and its bras' while the
+/// class walks, and every [`ClassEnergy::u`] is empty. Beside them the
 /// smallest denominator J's walks form, `min |λ_k + Δ_t|` over every
 /// class's tuples and kept modes, Sijrs's SC's ([`sc::sijrs_nearest`]);
 /// infinite with none, NaN where one is NaN. Each bra's element is its
@@ -914,6 +927,7 @@ pub(super) fn class_energies_coupled<H, I>(
     bras: &[&EnergyInputs<'_>],
     batch: Batch,
     floor: f64,
+    mut span: Option<&mut [f64]>,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -954,7 +968,7 @@ where
                 blocks,
                 step,
                 floor,
-                None,
+                (None, span.as_deref_mut()),
                 (bras, kept),
                 scratch,
                 info,
@@ -986,7 +1000,8 @@ where
 /// `class`'s PC energy for the state `inputs`, as [`class_energy`] gives
 /// it but with its amplitudes handed to `each` as its walk forms them,
 /// `each(U, t, k, g_tk)`, U the class's `d × m` column-major and `t` the
-/// tuple in the module's order, and none held: its `g` empty.
+/// tuple in the module's order, and none held: its `g` empty. With
+/// `span`, U is read into its head, not the heap, and its `u` is empty.
 /// Sijrs and a class with no tuple form none. Its scratch and host ends
 /// are [`scratch`]'s, as [`class_energy`]'s.
 ///
@@ -1009,6 +1024,7 @@ pub(super) fn class_energy_each<H, I>(
     inputs: &EnergyInputs<'_>,
     batch: Batch,
     floor: f64,
+    span: Option<&mut [f64]>,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1034,7 +1050,7 @@ where
         host_info,
     };
     let to = (&[][..], Amplitudes::Each(each));
-    walk.class(class, blocks, step, floor, None, to, scratch, info)
+    walk.class(class, blocks, step, floor, (None, span), to, scratch, info)
         .map(|(energy, ..)| energy)
 }
 
@@ -1286,7 +1302,9 @@ where
     /// state's own solve. A state's own walk runs once a bra, once with
     /// none, each bra's T and t1 built in turn from its own inputs and its
     /// `y` contracted from the walk's slabs beside the state's own; its
-    /// energy, poles and amplitudes are the first pass's.
+    /// energy, poles and amplitudes are the first pass's. A state's own U
+    /// is read into the head of `span` when one is given (its `u` then
+    /// empty), else onto the heap.
     #[allow(
         clippy::too_many_arguments,
         reason = "the class, its walk, its floor or its ket, its bras, and its tenants"
@@ -1298,7 +1316,7 @@ where
         blocks: &impl BlockSource,
         step: usize,
         floor: f64,
-        ket: Option<&ClassEnergy>,
+        (ket, span): (Option<&ClassEnergy>, Option<&mut [f64]>),
         (bras, mut amplitudes): (&[&EnergyInputs<'_>], Amplitudes<'_>),
         scratch: &mut impl DeviceSliceMut<f64>,
         info: &mut impl DeviceSliceMut<i32>,
@@ -1337,7 +1355,7 @@ where
                     floor,
                     (&mut t, &mut t1),
                     &mut region,
-                    true,
+                    span.is_none(),
                     info,
                 )?),
                 Some(ket) => {
@@ -1347,11 +1365,27 @@ where
                 }
             }
         };
-        solve.end([gpu.stream()])?;
         let m = match &ket {
             Ket::Own(solved) => solved.lambda.len(),
             Ket::Of(_, m) => *m,
         };
+        // A state's own U, the caller's span's head or the heap's.
+        let u: &[f64] = match (&ket, span) {
+            (Ket::Own(_), Some(span)) => {
+                let len = d * m;
+                let Some(to) = span.get_mut(..len) else {
+                    return Err(Error::config(format!(
+                        "nevpt2 PC {class:?}: its span is {} doubles, under the {len} of its U",
+                        span.len()
+                    )));
+                };
+                self.read(&part(&region, u_at(d), len), |u| to.copy_from_slice(u))?;
+                to
+            }
+            (Ket::Own(solved), None) => &solved.u,
+            (Ket::Of(..), _) => &[],
+        };
+        solve.end([gpu.stream()])?;
 
         // The walk; a transition entry's, and a bra's, reads no exchange
         // rows.
@@ -1377,7 +1411,7 @@ where
         for pass in 0..bras.len().max(1) {
             let bra = bras.get(pass).copied();
             if let Some(bra) = bra {
-                let Ket::Own(solved) = &ket else {
+                let Ket::Own(_) = &ket else {
                     return Err(Error::config(format!(
                         "nevpt2 PC {class:?}: a transition entry's walk takes no bra"
                     )));
@@ -1394,14 +1428,7 @@ where
                     host: &mut *self.host,
                     host_info: &mut *self.host_info,
                 };
-                of_bra.transition(
-                    class,
-                    &get,
-                    (d, m),
-                    &solved.u,
-                    (&mut bt, &mut bt1),
-                    &mut region,
-                )?;
+                of_bra.transition(class, &get, (d, m), u, (&mut bt, &mut bt1), &mut region)?;
             }
             let by = usize::from(bra.is_some());
             let first = pass == 0;
@@ -1495,7 +1522,6 @@ where
                                 );
                             }
                             Amplitudes::Each(each) if first => {
-                                let u = &solved.u[..];
                                 let mut hand = |t: usize, k: usize, v: f64| each(u, base + t, k, v);
                                 finish_over(
                                     counts,
