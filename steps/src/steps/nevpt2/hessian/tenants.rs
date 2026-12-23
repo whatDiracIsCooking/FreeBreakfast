@@ -11,14 +11,13 @@
 //! terms take in turn; pinned, the host ends of B over every orbital,
 //! every first derivative, I^x Z and the reads.
 
+use contracts::debug_ensures;
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{Layout, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut, syevd_lwork};
-use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
+use fb_core_gpu::budget::{Layout, Span};
+use fb_core_gpu::device::syevd_lwork;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::fock;
 use fb_mcscf::nevpt2::adjoint::Functional;
@@ -39,11 +38,15 @@ use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms, third_derivative};
 use super::product::{Pc, directions};
 use super::qd::{self, QdTenants};
 use crate::bus::Shared;
-use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
 use crate::steps::selection::Space;
 use crate::{Contraction, HessianTable, Nevpt2Step};
+use attribution::{Attribution, Composite, Measured, balanced};
+
+mod attribution;
+mod copies;
+pub(super) use copies::{copy_up, down, up};
 
 /// The one root's weight.
 pub(super) const WEIGHTS: [f64; 1] = [1.0];
@@ -137,6 +140,7 @@ pub(super) struct Tenants {
     /// κ_nr's read, beside κ's in `h_io`, and the Fock's energies.
     pub(super) h_kappa: Span<f64>,
     pub(super) h_energy: Span<f64>,
+    measured: Measured,
 }
 
 /// [`Tenants`] over `space` and its strings `sets`, at the functional `f`,
@@ -148,6 +152,7 @@ pub(super) struct Tenants {
 /// `Unsupported` past a 32-bit extent; `lwork`'s; [`directions`]'; [`Pairs::new`]'s,
 /// [`SigmaSpans::new`]'s, [`third_derivative::Spans::new`]'s,
 /// [`sa_terms::Spans::new`]'s and the three scratches' size queries'.
+#[debug_ensures(ret.as_ref().map_or(true, balanced), "the rows end where the layouts do")]
 pub(super) fn layout(
     shared: &Shared,
     space: &Space,
@@ -196,41 +201,45 @@ pub(super) fn layout(
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let _: Span<u8> = device.span(explicit.gpu0().0);
     let _: Span<u8> = pinned.span(explicit.gpu0().1);
-    let at = (&mut device, &mut pinned);
-    let strings = StringSpans::new(at.0, at.1, sets, true);
-    let sigma = SigmaSpans::new(&mut device, &sets.0, &sets.1)?;
+    let mut measured = Measured::default();
+    let strings = measured.of(Composite::Strings, (&mut device, &mut pinned), |d, p| {
+        StringSpans::new(d, p, sets, true)
+    });
+    let sigma = measured.of(Composite::Sigma, (&mut device, &mut pinned), |d, _| {
+        SigmaSpans::new(d, &sets.0, &sets.1)
+    })?;
     let integrals = [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(|l| device.span(l));
-    let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
+    let active_space = measured.of(
+        Composite::ActiveSpace,
+        (&mut device, &mut pinned),
+        |d, _| EriManager::active_space_scratch(d, &dims.eri, (m, a)),
+    );
     let rdms = [a * a, a.pow(4), rdm::scratch_len(a, dim)].map(|l| device.span(l));
     let matrices = [m * m, m * m, m * m, count].map(|l| device.span(l));
     let fock = device.span(fock::scratch_len(n, m, a));
     let point = [n * m, m * m, q * m * m].map(|l| device.span(l));
-    let walk = derivative::Spans::new(
-        (&mut device, &mut pinned),
-        &dims.eri,
-        &sigma,
-        orbitals,
-        (1, s),
-    )
-    .with_rotation((&mut device, &mut pinned));
-    let op = third_derivative::Spans::new(
-        (&mut device, &mut pinned),
-        &dims.eri,
-        (&sets.0, &sets.1),
-        orbitals,
-        r,
-    )?;
-    let connection = exy::Spans::new((&mut device, &mut pinned), &dims.eri, n_atom, orbitals, 1)
-        .with_rotation(&mut device);
-    let terms = sa_terms::Spans::with_rotations(
-        (&mut device, &mut pinned),
-        &dims.eri,
-        orbitals,
-        (dim, &weights),
-        (s, s),
-        rotations,
-    )?
-    .with_lxy((&mut device, &mut pinned), n_atom);
+    let walk = measured.of(Composite::Walk, (&mut device, &mut pinned), |d, p| {
+        derivative::Spans::new((&mut *d, &mut *p), &dims.eri, &sigma, orbitals, (1, s))
+            .with_rotation((d, p))
+    });
+    let op = measured.of(Composite::Op, (&mut device, &mut pinned), |d, p| {
+        third_derivative::Spans::new((d, p), &dims.eri, (&sets.0, &sets.1), orbitals, r)
+    })?;
+    let connection = measured.of(Composite::Connection, (&mut device, &mut pinned), |d, p| {
+        exy::Spans::new((&mut *d, p), &dims.eri, n_atom, orbitals, 1).with_rotation(d)
+    });
+    let terms = measured.of(Composite::Terms, (&mut device, &mut pinned), |d, p| {
+        let sets = (dim, &weights[..]);
+        sa_terms::Spans::with_rotations(
+            (&mut *d, &mut *p),
+            &dims.eri,
+            orbitals,
+            sets,
+            (s, s),
+            rotations,
+        )
+        .map(|t| t.with_lxy((d, p), n_atom))
+    })?;
     let run = [3 * s * m * m, 3 * s * m * m, 3 * s * q * m * m].map(|l| device.span(l));
     let stacks = [m * m, q * m * m, m * m, m * m, rd, count, rd, count].map(|l| device.span(x * l));
     let chunk =
@@ -255,20 +264,19 @@ pub(super) fn layout(
     };
     let limit = shared.options::<EriStep>().mem_per_gpu;
     let directions = directions(f, &sigma, (x, pc, quasi.then_some(r)), limit)?;
-    let (product, product_host, product_work) = match pc {
-        Some(pc) if quasi => {
-            qd_pc_hessian_product_scratch(f, &sigma, r, directions, (BATCH, pc.lwork))?
-        }
-        Some(pc) => pc_hessian_product_scratch(f, &sigma, directions, (BATCH, pc.lwork))?,
-        None if quasi => qd_sc_hessian_product_scratch(f, &sigma, r, directions, BATCH)?,
+    let product_at = |w: usize| match pc {
+        Some(pc) if quasi => qd_pc_hessian_product_scratch(f, &sigma, r, w, (BATCH, pc.lwork)),
+        Some(pc) => pc_hessian_product_scratch(f, &sigma, w, (BATCH, pc.lwork)),
+        None if quasi => qd_sc_hessian_product_scratch(f, &sigma, r, w, BATCH),
         None => {
             // `sc_product_terms_scratch` holds the more of k and four
             // directions' sets: charged at the chunk's width instead.
             let (all, host, work) = sc_product_terms_scratch(f, &sigma, x, BATCH)?;
             let per = sc_product_terms_direction(f, &sigma);
-            (all - (x.max(4) - directions) * per, host, work)
+            Ok(((all + w * per).saturating_sub(x.max(4) * per), host, work))
         }
     };
+    let (product, product_host, product_work) = product_at(directions)?;
     let (pc_len, degenerate) = match pc {
         // Every direction's product and a refused pair's two, and the
         // pairing; the degenerate pairs' readings over every root.
@@ -293,14 +301,15 @@ pub(super) fn layout(
         degenerate: device.span(degenerate.0),
     };
     let (rotation, rotation_host) = rotation_scratch(f, x);
+    let next = product_at(directions + 1).map_or(product, |p| p.0);
+    measured.work = [tangents, product, rotation, next];
     let qd = match quasi {
-        true => Some(qd::layout(
-            (&mut device, &mut pinned),
-            &dims.eri,
-            (&sigma, sets),
-            (orbitals, dim, count),
-            (weights.clone(), x),
-        )?),
+        true => Some(
+            measured.of(Composite::Qd, (&mut device, &mut pinned), |d, p| {
+                let (shape, ks) = ((orbitals, dim, count), (weights.clone(), x));
+                qd::layout((d, p), &dims.eri, (&sigma, sets), shape, ks)
+            })?,
+        ),
         false => None,
     };
     let work = device.span(tangents.max(product).max(rotation));
@@ -316,7 +325,7 @@ pub(super) fn layout(
     let io = [x * size, x * m * m, x * count, x * rd, x * x, rd];
     let h_io = pinned.span(io.into_iter().max().unwrap_or(0));
     let (h_kappa, h_energy) = (pinned.span(x * m * m), pinned.span(2));
-    Ok(Tenants {
+    let t = Tenants {
         device,
         pinned,
         directions,
@@ -353,40 +362,8 @@ pub(super) fn layout(
         h_io,
         h_kappa,
         h_energy,
-    })
-}
-
-/// The head of the pinned end `end`, `len` doubles, up into `dst`'s
-/// head; the end handed back once the copy is done.
-pub(super) fn up<'l>(
-    held: &mut Held<'_>,
-    end: PinnedScratch<'l, f64>,
-    len: usize,
-    dst: &mut impl DeviceSliceMut<f64>,
-) -> Result<PinnedScratch<'l, f64>> {
-    let stream = held.gpu(GPU0).stream();
-    Ok(turn_read!(stream.upload(&mut part_mut(dst, 0, len), end)?)?)
-}
-
-/// `src`, `len` doubles of gpu0, down into the head of the pinned end
-/// `end`, handed back once the copy is done.
-pub(super) fn down<'l>(
-    held: &mut Held<'_>,
-    end: PinnedScratch<'l, f64>,
-    src: &impl DeviceSlice<f64>,
-    len: usize,
-) -> Result<PinnedScratch<'l, f64>> {
-    let stream = held.gpu(GPU0).stream();
-    Ok(turn_read!(stream.download(end, &part(src, 0, len))?)?)
-}
-
-/// `host` up into `dst`'s head through the pinned end `end`.
-pub(super) fn copy_up<'l>(
-    held: &mut Held<'_>,
-    mut end: PinnedScratch<'l, f64>,
-    host: &[f64],
-    dst: &mut impl DeviceSliceMut<f64>,
-) -> Result<PinnedScratch<'l, f64>> {
-    end[..host.len()].copy_from_slice(host);
-    up(held, end, host.len(), dst)
+        measured,
+    };
+    log::debug!("{}", Attribution(&t));
+    Ok(t)
 }
