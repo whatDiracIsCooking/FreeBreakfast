@@ -1,7 +1,8 @@
 //! `grid_timings`: host wall times of the SSF grid and of everything the
-//! model functional's derivatives run on it, on 1 thread and on every
-//! thread of the box, and how one point's cost grows with the atom count,
-//! printed as Markdown tables.
+//! model functional's derivatives run on it, and of a real functional's
+//! E_xc, V_xc and xc gradient on it, on 1 thread and on every thread of the
+//! box, and how one point's cost grows with the atom count, printed as
+//! Markdown tables.
 //!
 //! The molecules are generated, so the timing needs no input: `nx × ny ×
 //! nz` atoms on a simple cubic lattice of spacing 2.8 bohr (a C–O bond is
@@ -39,19 +40,49 @@
 //! its points), the power fitted to the level-1 rows, and the growth of
 //! each local derivative from 48 to 144 atoms.
 //!
-//! `cargo run --release --bin grid_timings [limit]`.
+//! **A real functional** ([`KS_CASES`]: the level-1 molecules). Each
+//! molecule's cc-pVDZ, the tree's, placed on its nuclei, and `D = C Cᵀ`
+//! with C `nao × 2 nao`, entries uniform in [−1, 1] over `sqrt(2 nao)`
+//! from a SplitMix64 stream seeded 5597, as `tests/ks_gradient.rs` draws
+//! it. The calls, for `lda,vwn` and `pbe,pbe` ([`FUNCTIONALS`]):
+//! [`vxc`] (E_xc and V_xc) and [`ks_gradient::gradient`], each on
+//! [`MolecularGrid::restricted`] to its points under the same rule as
+//! above. Then, over the same points on 1 thread, the split of one call's
+//! cost by running its pieces apart, chunk by chunk of [`CHUNK`]: the AO
+//! block ([`Ao::eval_chunk`], to the call's order), the density
+//! ([`ks_density::chunk`]), the functional ([`Functional::eval`] at each
+//! point) and, for the gradient, the weight term ([`weight_term`] at the
+//! points' `e`); the rest of the call's 1-thread time, the difference of
+//! the two runs, is its own pass, V's product or the explicit and riding
+//! terms. Each molecule's line gives
+//! its AO count, the dense AO block over the whole grid at each order, and
+//! the share of its AO values `|φ| < 1e-15` and `< 1e-10` (over the points
+//! `lda,vwn`'s E_xc is timed on), what screening could skip.
+//!
+//! `cargo run --release --bin grid_timings [limit] [all|weights|ks]`: the
+//! limit in seconds, and the part to run (default all): the weights' and
+//! model functional's tables, or the real functional's.
 
 use std::process::ExitCode;
 use std::time::Instant;
 
+use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
+use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::Result;
+use fb_core::types::Double3;
+use fb_grid::ao::{Ao, components};
 use fb_grid::becke::Scheme;
 use fb_grid::becke_d1::{Riding, weight_d1_local};
 use fb_grid::becke_d2::weight_d2_times_local;
 use fb_grid::becke_d3::weight_d3_times_local;
+use fb_grid::ks::{order, vxc};
+use fb_grid::ks_density::{self, CHUNK};
+use fb_grid::ks_gradient;
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::neighbours::Neighbours;
-use fb_grid::response::{cubic_times, gradient, hessian_times};
+use fb_grid::response::{cubic_times, gradient, hessian_times, weight_term};
+use fb_grid::xc::Functional;
 
 const SPACING: f64 = 2.8;
 /// The molecules: the lattice's shape and the level.
@@ -76,6 +107,20 @@ const CALLS: [&str; 7] = [
     "`gradient`",
     "`hessian_times(b)`",
     "`cubic_times(a, b)`",
+];
+
+/// The molecules the real functional is timed on: [`CASES`]' level-1
+/// lattices.
+const KS_CASES: [[usize; 3]; 4] = [[4, 3, 2], [4, 4, 3], [6, 4, 4], [6, 6, 4]];
+/// The real functionals, and their names as PySCF spells them.
+const FUNCTIONALS: [(Functional, &str); 2] = [
+    (Functional::SlaterVwn5, "lda,vwn"),
+    (Functional::Pbe, "pbe,pbe"),
+];
+/// The real functional's calls, in the tables' order.
+const KS_CALLS: [&str; 2] = [
+    "E_xc and V_xc, `ks::vxc`",
+    "xc gradient, `ks_gradient::gradient`",
 ];
 
 /// SplitMix64: uniform draws in `[lo, hi)`.
@@ -213,6 +258,64 @@ fn on<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
         .install(f)
 }
 
+/// One call's times under the strided rule (module doc, "One call
+/// first"): every `stride`th point timed, `kept` of them, on 1 thread and
+/// on every thread.
+struct Timing {
+    stride: usize,
+    kept: usize,
+    one: f64,
+    many: f64,
+}
+
+impl Timing {
+    /// The call's row of its molecule's table: whole-grid times, scaled by
+    /// `points / kept`.
+    fn row(&self, name: &str, points: usize) -> String {
+        let scale = points as f64 / self.kept as f64;
+        let timed = if self.stride == 1 {
+            "all".to_string()
+        } else {
+            format!("1 in {}, × {scale:.2}", self.stride)
+        };
+        format!(
+            "| {name} | {timed} | {:.2} | {:.2} | {:.1} |",
+            self.one * scale,
+            self.many * scale,
+            self.one / self.many
+        )
+    }
+}
+
+/// Times `time` (a call over every `stride`th of `points` points, its
+/// seconds and a by-product) by the strided rule: probed on 1 thread over
+/// [`PROBE`] points, then on 1 thread and on `threads` at the least stride
+/// whose estimate is under `limit`; the by-product of the 1-thread run.
+fn measure<T: Send>(
+    points: usize,
+    threads: usize,
+    limit: f64,
+    time: impl Fn(usize) -> Result<(f64, T)> + Sync,
+) -> Result<(Timing, T)> {
+    let probe = points.div_ceil(PROBE);
+    let (t, _) = on(1, || time(probe))?;
+    let estimate = t * points as f64 / points.div_ceil(probe) as f64;
+    let stride = if estimate <= limit {
+        1
+    } else {
+        (estimate / limit).ceil() as usize
+    };
+    let (one, by) = on(1, || time(stride))?;
+    let (many, _) = on(threads, || time(stride))?;
+    let timing = Timing {
+        stride,
+        kept: points.div_ceil(stride),
+        one,
+        many,
+    };
+    Ok((timing, by))
+}
+
 /// One molecule's row of the per-point table: atoms, level, points, the
 /// lists' mean and largest length, and each call's µs per point on 1
 /// thread.
@@ -248,33 +351,12 @@ fn molecule(shape: [usize; 3], level: usize, threads: usize, limit: f64) -> Resu
     let mut micros = [0.0; CALLS.len()];
     let mut lists = (0.0, 0);
     for (call, name) in CALLS.iter().enumerate() {
-        let probe = points.div_ceil(PROBE);
-        let (t, _) = on(1, || case.time(call, probe))?;
-        let estimate = t * points as f64 / points.div_ceil(probe) as f64;
-        let stride = if estimate <= limit {
-            1
-        } else {
-            (estimate / limit).ceil() as usize
-        };
-        let kept = points.div_ceil(stride);
-        let scale = points as f64 / kept as f64;
-        let (one, stats) = on(1, || case.time(call, stride))?;
-        let (many, _) = on(threads, || case.time(call, stride))?;
+        let (timing, stats) = measure(points, threads, limit, |stride| case.time(call, stride))?;
         if let Some(s) = stats {
             lists = s;
         }
-        micros[call] = 1e6 * one / kept as f64;
-        let timed = if stride == 1 {
-            "all".to_string()
-        } else {
-            format!("1 in {stride}, × {scale:.2}")
-        };
-        println!(
-            "| {name} | {timed} | {:.2} | {:.2} | {:.1} |",
-            one * scale,
-            many * scale,
-            one / many
-        );
+        micros[call] = 1e6 * timing.one / timing.kept as f64;
+        println!("{}", timing.row(name, points));
     }
     println!();
     Ok(PerPoint {
@@ -296,10 +378,253 @@ fn power(x: &[f64], y: &[f64]) -> f64 {
     sxy / sxx
 }
 
-fn run(limit: f64) -> Result<()> {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    println!("Under SSF; a call estimated past {limit} s on 1 thread runs on strided points.");
+/// The tree's cc-pVDZ placed on `nuclei`, primitive-normalised as the
+/// tree places it.
+fn cc_pvdz(z: &[u32], nuclei: &[[f64; 3]]) -> Result<BasisSet> {
+    let atoms = z
+        .iter()
+        .zip(nuclei)
+        .map(|(&charge, &[x, y, z])| Atom {
+            position: Double3 { x, y, z },
+            element: Element::from_z(charge as u8).expect("H, C or O"),
+        })
+        .collect();
+    fb_io::basis::resolve_basis("cc-pVDZ")?
+        .primitive_normalized()
+        .place(&Molecule::new(atoms, 0, 1))
+}
+
+/// A seeded `D = C Cᵀ` (module doc, "A real functional"), `nao × nao`.
+fn density_matrix(nao: usize) -> Vec<f64> {
+    let mut rng = Stream(5597);
+    let m = 2 * nao;
+    let scale = (m as f64).sqrt();
+    let c: Vec<f64> = (0..nao * m)
+        .map(|_| rng.uniform(-1.0, 1.0) / scale)
+        .collect();
+    let mut dm = vec![0.0; nao * nao];
+    for column in c.chunks_exact(nao) {
+        for (nu, &c_nu) in column.iter().enumerate() {
+            for (d, &c_mu) in dm[nao * nu..][..nao].iter_mut().zip(column) {
+                *d += c_mu * c_nu;
+            }
+        }
+    }
+    dm
+}
+
+/// One real-functional call's 1-thread time split by piece (module doc):
+/// seconds in the AO block, the density, the functional and the weight
+/// term (0 for E_xc), and the AO values counted below 1e-15 and 1e-10 in
+/// `|φ|` and in all.
+struct Split {
+    seconds: [f64; 4],
+    small: [usize; 2],
+    values: usize,
+}
+
+/// `functional`'s call `call` (an index into [`KS_CALLS`]) run piece by
+/// piece on `grid`, serially, chunk by chunk.
+fn split(
+    grid: &MolecularGrid,
+    ao: &Ao<'_>,
+    dm: &[f64],
+    functional: Functional,
+    call: usize,
+) -> Result<Split> {
+    let nao = ao.nao();
+    let density_order = order(functional);
+    let ao_order = density_order + call;
+    let (mut values, mut phi_d) = (Vec::new(), Vec::new());
+    let mut out = Split {
+        seconds: [0.0; 4],
+        small: [0; 2],
+        values: 0,
+    };
+    let mut e = Vec::with_capacity(grid.points.len());
+    for points in grid.points.chunks(CHUNK) {
+        let n = points.len();
+        values.resize(n * nao * components(ao_order), 0.0);
+        phi_d.resize(n * nao, 0.0);
+        let (t, ()) = timed(|| ao.eval_chunk(points, ao_order, &mut values));
+        out.seconds[0] += t;
+        let (t, density) =
+            timed(|| ks_density::chunk(&values, n, nao, density_order, dm, &mut phi_d));
+        out.seconds[1] += t;
+        let (t, xc) = timed(|| {
+            (0..n)
+                .map(|p| {
+                    let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
+                    functional.eval(density.rho[p], sigma)
+                })
+                .collect::<Vec<_>>()
+        });
+        out.seconds[2] += t;
+        e.extend(xc.iter().map(|x| x.e));
+        for &v in &values[..n * nao] {
+            out.small[0] += usize::from(v.abs() < 1e-15);
+            out.small[1] += usize::from(v.abs() < 1e-10);
+        }
+        out.values += n * nao;
+    }
+    if call == 1 {
+        let (t, weight) = timed(|| weight_term(grid, &e));
+        weight?;
+        out.seconds[3] = t;
+    }
+    Ok(out)
+}
+
+/// One real-functional row of the per-point tables: the molecule, the
+/// functional's name and call, and µs per point on 1 thread: the call's,
+/// its AO block, density, functional, the rest, and its weight term.
+struct KsPerPoint {
+    atoms: usize,
+    nao: usize,
+    points: usize,
+    name: &'static str,
+    call: usize,
+    micros: [f64; 6],
+}
+
+/// Times one molecule's real-functional calls and prints its table.
+fn ks_molecule(shape: [usize; 3], threads: usize, limit: f64) -> Result<Vec<KsPerPoint>> {
+    let (case, _) = Case::new(shape, 1, threads)?;
+    let basis = cc_pvdz(&case.z, &case.nuclei)?;
+    let ao = Ao::new(&basis);
+    let nao = ao.nao();
+    let dm = density_matrix(nao);
+    let points = case.grid.points.len();
+    let gb = |order: usize| (points * nao * components(order) * 8) as f64 / 1e9;
+    let restrict = |stride: usize| {
+        let keep: Vec<bool> = (0..points).map(|i| i % stride == 0).collect();
+        case.grid.restricted(&keep)
+    };
+    let mut rows = Vec::new();
+    let mut table = Vec::new();
+    let mut small = String::new();
+    for (functional, name) in FUNCTIONALS {
+        for (call, label) in KS_CALLS.iter().enumerate() {
+            let time = |stride: usize| -> Result<(f64, ())> {
+                let grid = restrict(stride);
+                if call == 0 {
+                    let (t, v) = timed(|| vxc(&grid, &ao, &dm, functional));
+                    v?;
+                    Ok((t, ()))
+                } else {
+                    let (t, g) = timed(|| ks_gradient::gradient(&grid, &basis, &dm, functional));
+                    g?;
+                    Ok((t, ()))
+                }
+            };
+            let (timing, ()) = measure(points, threads, limit, time)?;
+            table.push(timing.row(&format!("{label}, `{name}`"), points));
+            let pieces = on(1, || {
+                split(&restrict(timing.stride), &ao, &dm, functional, call)
+            })?;
+            if small.is_empty() {
+                let share = |k: usize| 100.0 * pieces.small[k] as f64 / pieces.values as f64;
+                small = format!(
+                    "AO values |φ| < 1e-15: {:.1}%, < 1e-10: {:.1}%, over {} points",
+                    share(0),
+                    share(1),
+                    timing.kept
+                );
+            }
+            let per = |t: f64| 1e6 * t / timing.kept as f64;
+            let [ao_s, density_s, xc_s, weight_s] = pieces.seconds;
+            let rest = timing.one - ao_s - density_s - xc_s - weight_s;
+            rows.push(KsPerPoint {
+                atoms: case.z.len(),
+                nao,
+                points,
+                name,
+                call,
+                micros: [timing.one, ao_s, density_s, xc_s, rest, weight_s].map(per),
+            });
+        }
+    }
+    println!(
+        "{} atoms, level 1, {points} points, cc-pVDZ, nao = {nao}; the dense AO block over the \
+         whole grid: {:.2} GB (values), {:.2} GB (and ∇φ), {:.2} GB (and ∇∇φ); {small}",
+        case.z.len(),
+        gb(0),
+        gb(1),
+        gb(2)
+    );
     println!();
+    println!("| call | points timed | 1 thread (s) | {threads} threads (s) | speed-up |");
+    println!("|---|---|---:|---:|---:|");
+    for row in &table {
+        println!("{row}");
+    }
+    println!();
+    Ok(rows)
+}
+
+/// Prints the real functional's per-point tables, one per call, with the
+/// power fitted to each functional's rows.
+fn ks_tables(rows: &[KsPerPoint]) {
+    let cell = |x: f64| {
+        if x < 10.0 {
+            format!("{x:.2}")
+        } else {
+            format!("{x:.0}")
+        }
+    };
+    for (call, label) in KS_CALLS.iter().enumerate() {
+        let (rest, weight) = if call == 0 {
+            ("V's product", "")
+        } else {
+            ("explicit + riding", " | weight term")
+        };
+        let columns = if call == 0 { 5 } else { 6 };
+        println!(
+            "{label}: one point's cost on 1 thread (µs), the 1-thread time over the points timed, \
+             and its pieces run apart."
+        );
+        println!();
+        println!(
+            "| atoms | nao | points | functional | the call | AO block | density | functional | {rest}{weight} |"
+        );
+        println!("|---:|---:|---:|---|{}", "---:|".repeat(columns));
+        for row in rows.iter().filter(|r| r.call == call) {
+            let micros: Vec<String> = row.micros[..columns].iter().map(|&x| cell(x)).collect();
+            println!(
+                "| {} | {} | {} | `{}` | {} |",
+                row.atoms,
+                row.nao,
+                row.points,
+                row.name,
+                micros.join(" | ")
+            );
+        }
+        for (_, name) in FUNCTIONALS {
+            let mine: Vec<&KsPerPoint> = rows
+                .iter()
+                .filter(|r| r.call == call && r.name == name)
+                .collect();
+            let atoms: Vec<f64> = mine.iter().map(|r| r.atoms as f64).collect();
+            let fits: Vec<String> = (0..columns)
+                .map(|c| {
+                    // The rest is a difference of two runs, and can be
+                    // below their noise: no power is fitted to a value <= 0.
+                    let y: Vec<f64> = mine.iter().map(|r| r.micros[c]).collect();
+                    if y.iter().all(|&y| y > 0.0) {
+                        format!("N^{:.2}", power(&atoms, &y))
+                    } else {
+                        "—".to_string()
+                    }
+                })
+                .collect();
+            println!("| fitted power, `{name}` | | | | {} |", fits.join(" | "));
+        }
+        println!();
+    }
+}
+
+/// The weights' and the model functional's tables (module doc).
+fn weights(threads: usize, limit: f64) -> Result<()> {
     let mut rows = Vec::new();
     for (shape, level) in CASES {
         rows.push(molecule(shape, level, threads, limit)?);
@@ -358,23 +683,48 @@ fn run(limit: f64) -> Result<()> {
             growth.join(" | ")
         );
     }
+    println!();
+    Ok(())
+}
+
+/// The tables of `part` (`"all"`, `"weights"` or `"ks"`) under `limit`.
+fn run(limit: f64, part: &str) -> Result<()> {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    println!("Under SSF; a call estimated past {limit} s on 1 thread runs on strided points.");
+    println!();
+    if part != "ks" {
+        weights(threads, limit)?;
+    }
+    if part != "weights" {
+        let mut rows = Vec::new();
+        for shape in KS_CASES {
+            rows.extend(ks_molecule(shape, threads, limit)?);
+        }
+        ks_tables(&rows);
+    }
     Ok(())
 }
 
 fn main() -> ExitCode {
-    let limit = match std::env::args().nth(1).map(|l| l.parse::<f64>()) {
-        None => LIMIT,
-        Some(Ok(l)) if l > 0.0 => l,
-        Some(Ok(l)) => {
-            eprintln!("grid_timings: the limit {l} is not positive");
-            return ExitCode::FAILURE;
+    let (mut limit, mut part) = (LIMIT, "all".to_string());
+    for arg in std::env::args().skip(1) {
+        if ["all", "weights", "ks"].contains(&arg.as_str()) {
+            part = arg;
+            continue;
         }
-        Some(Err(e)) => {
-            eprintln!("grid_timings: the limit: {e}");
-            return ExitCode::FAILURE;
+        match arg.parse::<f64>() {
+            Ok(l) if l > 0.0 => limit = l,
+            Ok(l) => {
+                eprintln!("grid_timings: the limit {l} is not positive");
+                return ExitCode::FAILURE;
+            }
+            Err(e) => {
+                eprintln!("grid_timings: {arg:?} is no part (all, weights, ks) and no limit: {e}");
+                return ExitCode::FAILURE;
+            }
         }
-    };
-    match run(limit) {
+    }
+    match run(limit, &part) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("grid_timings: {e}");
