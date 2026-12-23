@@ -483,6 +483,12 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// to commit, and the divisions of that shape that are no difference.
 const EXEMPT: &[(&str, &str, &str)] = &[
     (
+        "mcscf/gpu/tests/device/zeta_terms_xx_r_device.rs",
+        "the_blocks_at_the_derivative_integrals_are_the_five_point_difference_of_xx",
+        "a difference at one point at seeded inputs: ζ's xx blocks at four Löwdin-carried \
+         geometries along one seeded direction on the stretched water, seconds (#5382)",
+    ),
+    (
         "mcscf/gpu/tests/device/zeta_terms_xyz_device.rs",
         "lxyz_is_the_five_point_difference_of_lxy_on_the_lowdin_path",
         "a difference at one point at seeded inputs: ζ's lxy at four Löwdin-carried geometries \
