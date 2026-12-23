@@ -2,11 +2,16 @@
 //! and each array's dimensions are the ones its own JSON header states:
 //! the header's `shape`, its `cases`' offsets and counts tiling the rows,
 //! and the per-case sizes the scheme implies. `tests/data/README.md` is the
-//! layout.
+//! layout. The self-consistent Kohn-Sham goldens (`ks_scf*`, written by
+//! `tools/grid/reference_ks_scf.py`) are here too, through the loader their
+//! users share, `common/ks_scf.rs`.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+
+#[path = "common/ks_scf.rs"]
+mod ks_scf;
 
 fn data(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -274,5 +279,93 @@ fn ssf() {
         let integral = case["integral"].as_f64().expect("an integral");
         let error = case["error"].as_f64().expect("an error");
         assert_eq!(integral - usize_of(&case["electrons"]) as f64, error);
+    }
+}
+
+/// The `ks_scf` goldens: the header's lists are the loader's, each molecule
+/// is `fb_host_scf::molecules`' in its two bases, and each SCF's and
+/// gradient's array has the dimensions its header states, `nao × nao` and
+/// `natm × 6`.
+#[test]
+fn ks_scf_goldens() {
+    let h = ks_scf::header();
+    assert_eq!(h["becke_scheme"], "gen_grid.stratmann");
+    assert_eq!(h["gradient_scheme"], "gen_grid.stratmann");
+    assert_eq!(shape_of(&h["levels"]), ks_scf::LEVELS);
+    assert_eq!(usize_of(&h["grad_level"]), ks_scf::GRAD_LEVEL);
+    assert_eq!(
+        h["grad_columns"].as_array().expect("columns").len(),
+        6,
+        "the total and the xc part"
+    );
+    assert_eq!(
+        h["functionals"].as_object().expect("functionals").len(),
+        ks_scf::FUNCTIONALS.len()
+    );
+    let names: Vec<&Value> = cases(&h).iter().map(|c| &c["name"]).collect();
+    assert_eq!(names, ks_scf::MOLECULES);
+    let translation = h["bars"]["translation"].as_f64().expect("a bar");
+    let fd = h["bars"]["fd"].as_f64().expect("a bar");
+    let trace = h["bars"]["trace_ds"].as_f64().expect("a bar");
+
+    for name in ks_scf::MOLECULES {
+        let case = ks_scf::case(&h, name);
+        let natm = geometry(&case);
+        let tree = fb_host_scf::molecules::load(name).expect("the molecule loads");
+        let atoms = tree.molecule.atoms();
+        assert_eq!(atoms.len(), natm);
+        for (a, atom) in atoms.iter().enumerate() {
+            let r = [atom.position.x, atom.position.y, atom.position.z];
+            assert_eq!(case["z"][a], atom.element as u64, "{name} atom {a}");
+            assert_eq!(case["coords_bohr"][a], serde_json::json!(r), "{name}");
+        }
+        let nao = usize_of(&case["nao"]);
+        assert_eq!(tree.basis().expect("the basis").nao_sphe() as usize, nao);
+        assert_eq!(
+            tree.aux().expect("the fitting set").nao_sphe() as usize,
+            usize_of(&case["naux"])
+        );
+        let mut next = 0;
+        for shell in case["shells"].as_array().expect("shells") {
+            assert_eq!(usize_of(&shell["first_ao"]), next, "{shell}");
+            next += 2 * usize_of(&shell["l"]) + 1;
+        }
+        assert_eq!(next, nao, "the shells tile the AOs");
+
+        // Each functional at each level, functional outermost.
+        let rows = case["scf"].as_array().expect("SCFs");
+        let order = ks_scf::FUNCTIONALS
+            .iter()
+            .flat_map(|f| ks_scf::LEVELS.map(|level| (*f, level)));
+        assert_eq!(rows.len(), order.clone().count());
+        let electrons: usize = shape_of(&case["z"]).iter().sum();
+        for (row, (functional, level)) in rows.iter().zip(order) {
+            assert_eq!(row["functional"], functional);
+            assert_eq!(usize_of(&row["level"]), level);
+            let trace_ds = row["trace_ds"].as_f64().expect("a trace");
+            assert!((trace_ds - electrons as f64).abs() <= trace, "{row}");
+            // The loader holds the array to the header's shape and nao × nao.
+            let d = ks_scf::scf(name, functional, level).density;
+            for i in 0..nao {
+                for j in 0..i {
+                    assert_eq!(d[i + nao * j], d[j + nao * i], "D is symmetric");
+                }
+            }
+        }
+
+        let gradients = case["gradients"].as_array().expect("gradients");
+        assert_eq!(gradients.len(), ks_scf::FUNCTIONALS.len());
+        for (row, functional) in gradients.iter().zip(ks_scf::FUNCTIONALS) {
+            assert_eq!(row["functional"], functional);
+            assert!(row["fd_error"].as_f64().expect("an error").abs() <= fd);
+            let g = ks_scf::gradient(name, functional);
+            for part in [&g.total, &g.xc] {
+                assert_eq!(part.len(), natm);
+                for k in 0..3 {
+                    let sum: f64 = part.iter().map(|r| r[k]).sum();
+                    assert!(sum.abs() <= translation, "{name} {functional}: {sum:e}");
+                }
+            }
+        }
     }
 }

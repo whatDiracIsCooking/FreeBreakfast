@@ -383,3 +383,80 @@ density.
 There is no `--check`: on one thread a rerun on the same box writes the
 same bytes (`git diff` is the check), and on more D moves by about 1e-10,
 the SCF's convergence. The bars it is held to are the test's.
+
+### `ks_scf`: `ks_scf.json`, `ks_scf_<name>_<functional>_level<L>_{dm,grad}.npy`
+
+Self-consistent density-fitted closed-shell Kohn-Sham, PySCF's
+`dft.RKS(mol).density_fit`, written by `tools/grid/reference_ks_scf.py`:
+
+```sh
+uv run --group tools python tools/grid/reference_ks_scf.py          # rewrite the ks_scf* files
+uv run --group tools python tools/grid/reference_ks_scf.py --check  # compare, 1e-12
+```
+
+**The systems** are `fb_host_scf::molecules`' `water`, `formaldehyde` and
+`h2s`, at its geometries (`geometry_file`), **not the ones above**, in the
+tree's cc-pVDZ (`basis_file`) fitted in the tree's cc-pVDZ-JKFIT
+(`aux_basis_file`). The AO order and normalisation, the SSF grid and the
+cutoffs are the `ks` golden's ("`ks`" above), PySCF's `small_rho_cutoff`
+off besides. `conv_tol` is 1e-12 and `conv_tol_grad` 1e-10.
+
+**The functionals**, `functionals` (key to PySCF's xc code): `lda_vwn`
+(`lda,vwn`), `pbe` (`pbe,pbe`) and `b3lyp`, spelled by its components,
+`.2*HF + .08*LDA + .72*B88, .19*VWN_RPA + .81*LYP` (`LDA` is Slater's).
+`exact_exchange` is each one's fraction x of `F = h + J − (x/2) K + V_xc`:
+0, 0 and 0.2.
+
+**The files**, each case's names in its rows:
+
+- `ks_scf_<name>_<functional>_level<L>_dm.npy`: (nao, nao), the converged D
+  on the level-L grid, in the tree's AOs, exactly symmetric. Its row in the
+  case's `scf` (functional outermost, in `lda_vwn`, `pbe`, `b3lyp` order,
+  then `levels` 1 and 3): `functional`, `level`, `n_points`, `energy` (the
+  total, hartree, nuclear repulsion in it), `exc`, `exact_exchange_energy`,
+  `electrons` (∫ρ on that grid), `trace_ds`, `cycles`, `dm_file`,
+  `dm_shape`, and for `b3lyp` `b3lyp_error`.
+- `ks_scf_<name>_<functional>_level1_grad.npy`: (natm, 6), columns
+  `grad_columns`, atoms in input order, at `grad_level` 1, hartree/bohr.
+  `total_*` is dE/dR_A with the grid's and the fitting set's responses
+  (`grid_response = True`, `auxbasis_response = True`), nuclear repulsion in
+  it; `xc_*` is its semilocal xc part, ∂E_xc/∂R_A at fixed D with the grid
+  response, as the `ks` golden's `xc_*`. Its row in the case's `gradients`:
+  `functional`, `level`, `file`, `shape`, `translation`, `fd_error`,
+  `three_point_error`.
+
+**`exc` is the semilocal E_xc alone** (`numint.nr_rks`'s, what
+`fb_grid::ks::vxc` returns), for B3LYP too: the exact exchange,
+−(x/4) tr(D K), is `exact_exchange_energy`, and PySCF's own
+`scf_summary['exc']` is the two's sum. Likewise the gradient's `xc_*`
+carries no exact exchange.
+
+**Every value but `cycles`, `fd_error` and `three_point_error` is a function
+of the stored D**: the energies are one evaluation at it, and the gradient's
+orbitals are its own occupied space, canonicalised in F[D]. `--check` takes
+the values from the committed D, so they hold 1e-12, and reruns each SCF
+from PySCF's own guess, holding its energy to 1e-12 relative and its D to
+1e-8. The three it does not compare are rounding: the last iterations sit at
+the energy's own, so **`cycles` is a record, not a golden**, and a
+difference's error is the energies' over a step.
+
+**The checks**, each refused past its bar in `bars`:
+
+- `ao_closed_form_worst` (per case): as the `ks` golden's, 1e-13.
+- `trace_ds` off the electron count: 1e-10.
+- `b3lyp_error`: the energy under PySCF's own `b3lyp` at the same D,
+  relative, 1e-12; every one is 0.
+- `translation`: the largest component of Σ_A over both parts, 1e-9; every
+  one is within 3.5e-14.
+- `fd_error`: the largest difference, over every component of `total_*`,
+  from the five-point central difference of the converged SCF energy at
+  steps `fd_step` (1e-3 bohr) and twice it, the grid rebuilt at each, 1e-7;
+  every one is within 8.8e-10. `three_point_error` is the three-point
+  difference's at `fd_step`, recorded and not held: up to 2.6e-7, its own
+  h² E‴/6 (E‴ about 1.6 hartree/bohr³ along water's O–H bond), the term the
+  five-point one removes.
+
+Each case of `cases` also has `name`, `z`, `coords_bohr`, `nao`, `naux` and
+`shells` (as the `ks` golden's). Header keys besides: `pyscf_version` (not
+compared), `libxc_version` (compared), `becke_scheme`, `gradient_scheme`,
+`cutoffs`. `tests/common/ks_scf.rs` reads all of it.
