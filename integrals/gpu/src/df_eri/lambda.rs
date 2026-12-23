@@ -19,6 +19,7 @@ use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, wwr_blas_operation,
 };
 use fb_core_gpu::flow::{Held, fan_out};
+use fb_core_gpu::scope;
 use fb_integrals_sys::{gather_tables, packed_gather};
 
 use super::fragments::broadcast;
@@ -386,7 +387,10 @@ fn gpu_lambda(
         h_t[n_col + c] = nn;
     });
     let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
-    drop(ring_wait!(tables_up)?);
+    {
+        let _waits = scope!(trace, "waits");
+        drop(ring_wait!(tables_up)?);
+    }
     let mut h_packed = Some(pinned.tenant(&l.p.span::<f64>(l.h_packed, rows_max * n_col)));
     let mut h_g = Some(pinned.tenant(&l.p.span::<f64>(l.h_slab, rows_max * pairs)));
     // Λ from zero, on the ring stream, which the first batch's gemms wait
@@ -417,8 +421,14 @@ fn gpu_lambda(
         let (first, len) = (p0 + here, (rows - here) * n_col);
         let packed_up = if len > 0 {
             let mut packed = h_packed.take().expect("the packed rows' host end is home");
-            packed[..len].copy_from_slice(&b[n_col * first..][..len]);
-            let packed_up = up.upload(&mut part_mut(&mut staging, 0, len), packed)?;
+            {
+                let _copy = scope!(trace, "B's packed rows staged, a host copy");
+                packed[..len].copy_from_slice(&b[n_col * first..][..len]);
+            }
+            let packed_up = {
+                let _up = scope!(trace, "uploads");
+                up.upload(&mut part_mut(&mut staging, 0, len), packed)?
+            };
             packed_gather(
                 &gather,
                 rows - here,
@@ -433,14 +443,20 @@ fn gpu_lambda(
         // The slab's rows of this batch, (Q, r, l) at Q + n_aux (r + n_r
         // l), to (r, Q, l) at r + n_r (Q + rows l).
         let mut rows_of_g = h_g.take().expect("the slab's host end is home");
-        for (of_l, to) in (slab.chunks(q * n_r)).zip(rows_of_g.chunks_mut(rows * n_r)) {
-            for (ir, column) in of_l.chunks(q).enumerate() {
-                for (iq, x) in column[p0..p0 + rows].iter().enumerate() {
-                    to[ir + n_r * iq] = *x;
+        {
+            let _staged = scope!(trace, "Λ's slab staged, a host loop");
+            for (of_l, to) in (slab.chunks(q * n_r)).zip(rows_of_g.chunks_mut(rows * n_r)) {
+                for (ir, column) in of_l.chunks(q).enumerate() {
+                    for (iq, x) in column[p0..p0 + rows].iter().enumerate() {
+                        to[ir + n_r * iq] = *x;
+                    }
                 }
             }
         }
-        let g_up = up.upload(&mut part_mut(&mut g, 0, rows * pairs), rows_of_g)?;
+        let g_up = {
+            let _up = scope!(trace, "uploads");
+            up.upload(&mut part_mut(&mut g, 0, rows * pairs), rows_of_g)?
+        };
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
         // H_l = F G_l, n × rows a free orbital l: (n, Q, l) at n + n_ao (Q
@@ -484,6 +500,7 @@ fn gpu_lambda(
         // The next batch's uploads and gather, and Λ's way down, behind
         // the compute, so the room is free; the host ends come home.
         ring.fork_from(gpu.stream())?;
+        let _waits = scope!(trace, "waits");
         h_g = Some(match packed_up {
             Some(packed_up) => {
                 let (rows_of_g, packed) = ring_wait!(g_up.join(packed_up)?)?;
@@ -497,7 +514,11 @@ fn gpu_lambda(
     drop(gather);
     // Λ down on the ring stream, forked behind the last batch's compute.
     let h_lambda = pinned.tenant(&l.p.span::<f64>(l.h_lambda, n * n_l));
-    drop(ring_wait!(up.download(h_lambda, &lambda)?)?);
+    let down = up.download(h_lambda, &lambda)?;
+    {
+        let _waits = scope!(trace, "waits");
+        drop(ring_wait!(down)?);
+    }
     // The pass joins the manager's stream before it returns: the wrapper
     // does not know it.
     ring.record_join()?;

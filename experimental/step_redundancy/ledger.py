@@ -2205,6 +2205,14 @@ KIND = {
     "slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its "
     "gathers and two gemms enqueued behind them",
     "Λ's columns down": "a copy",
+    "Λ's slab staged, a host loop": "a host loop: each aux batch's rows of "
+    "every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned "
+    "staging (#5878)",
+    "B's packed rows staged, a host copy": "a host copy: a batch's rows of B "
+    "that are not resident, into the pinned staging (#5878)",
+    "uploads": "copies enqueued: the slab's rows and B's (#5878)",
+    "waits": "the ring's syncs: the tables, each batch's uploads behind the "
+    "batch before, and Λ down (#5878)",
     "D up, X and A": "a copy, two gemms and a permute",
     "z^c": "a copy down and up, z^c's multipliers on the host",
     "γ and D": "the roots' γ, a copy down and up, D on the host",
@@ -2311,6 +2319,76 @@ def rhs_table(name: str, into: Path) -> tuple[list[str], dict]:
     return lines, checks
 
 
+# The leading row and its four scopes inside `gpu_lambda` (#5878): what
+# the rest of it is, and the two levers' floors over the bytes the staging
+# loop moves. A lever cannot move the slab's bytes faster than the host
+# copies them contiguously (HOST_COPY_GBS, one thread, measured on this box
+# beside the run, rhs.md says how) or the link carries them (PCIE_GBS, the
+# card's Gen5 x16 nominal, so a floor).
+BACK = "D, Λ back-transformed against B"
+SPLIT = (
+    "Λ's slab staged, a host loop",
+    "B's packed rows staged, a host copy",
+    "uploads",
+    "waits",
+)
+HOST_COPY_GBS = 9.25
+PCIE_GBS = 64.0
+
+
+def split_lines(name: str, into: Path) -> list[str]:
+    run = into / "step"
+    st = {s["name"]: s for s in load(run)["steps"]}["nevpt2_response"]
+    c = counts_of(run, into / "step.log")
+    nmo = c["core"] + c["act"] + c["virt"]
+    lines = [f"### {name}: the leading row, split", ""]
+    for owner, base in (("the state's", L), ("h_PQ's", HPQ)):
+        source = node(st, base + ("orbital source",))
+        back = node(st, base + ("orbital source", BACK))
+        if back is None:
+            continue
+        kids = {k["name"]: k for k in back.get("scopes", [])}
+        if SPLIT[0] not in kids:
+            lines += [f"{owner}: this run's binary has no #5878 scopes.", ""]
+            continue
+        rest = back["total"] - sum(k["total"] for k in kids.values())
+        rest_w = back["blocked"] - sum(k["blocked"] for k in kids.values())
+        lines += [
+            f"| {owner} `{BACK}` | calls | s | waits s |",
+            "|---|---|---|---|",
+            f"| the row | {back['count']} | **{back['total'] * NS:.3f}** "
+            f"| {back['blocked'] * NS:.3f} |",
+        ]
+        for k in SPLIT:
+            got = kids.get(k, {"count": 0, "total": 0, "blocked": 0})
+            lines.append(
+                f"| › {k} | {got['count']} | {got['total'] * NS:.3f} "
+                f"| {got['blocked'] * NS:.3f} |"
+            )
+        lines.append(
+            "| › rest: the gathers and gemms enqueued, the forks and joins, "
+            f"Λ's sum into D | | {rest * NS:.3f} | {rest_w * NS:.3f} |"
+        )
+        # Every call stages its whole slab once over its batches, and an
+        # orbital source's calls cover Λ's n_mo columns: n_aux n_mo² doubles.
+        gb = source["count"] * c["aux"] * nmo * nmo * 8 / 1e9
+        loop = kids.get(SPLIT[0], {"total": 0})["total"] * NS
+        host, link = gb / HOST_COPY_GBS, gb / PCIE_GBS
+        lines += [
+            "",
+            f"{owner} loop moves {source['count']} orbital sources × n_aux "
+            f"{c['aux']} × n_mo² ({nmo}²) doubles, {gb:.2f} GB, at "
+            f"{gb / loop:.2f} GB/s. Its floors: the host's contiguous copy at "
+            f"{HOST_COPY_GBS:.2f} GB/s, {host:.3f} s, and the link at "
+            f"{PCIE_GBS:.0f} GB/s, {link:.3f} s. Of the loop's {loop:.3f} s, the "
+            f"transpose on the device takes at most {loop - max(host, link):.3f} s "
+            f"off on this host Λ and {loop - link:.3f} s on a pinned or device Λ; "
+            f"the blocked transpose at most {loop - host:.3f} s.",
+            "",
+        ]
+    return lines
+
+
 def rhs_acceptance(checks: dict, reference: list[list[float]]) -> list[str]:
     lines = []
     for j, n in enumerate(RHS_RUNS):
@@ -2344,6 +2422,7 @@ def cmd_rhs(args: argparse.Namespace) -> None:
         body, checks = rhs_table(name, into)
         acc = rhs_acceptance(checks, redundancy_energies(name))
         out += [*body, "Acceptance (`ledger.py rhs`' check):", "", *acc, ""]
+        out += split_lines(name, into)
         printed += [name, *acc]
         fails |= any("FAIL" in line for line in acc)
     (HERE / "rhs.md").write_text("\n".join(out))
@@ -2371,6 +2450,9 @@ time lands in the next copy's waits.
 #5412's runs: one H100 PCIe 80GB behind an x86 host, the card's lock held,
 the release binary at b9527b899 with #5412's scopes, one run each of
 `step` and `cold`; `earlier` and `previous` are #5411's, at 391cff945.
+L-RSB's `step` is #5878's instead, at 9abaf68d4 with the four `trace`
+scopes inside `gpu_lambda` (`integrals/gpu/src/df_eri/lambda.rs`), one
+run, the load average 3.7 at its start and 2.2 at its end.
 redundancy.md's 12.7 s for L-RSB's step is #4986's GH200's, and the
 acceptance applies its form, the rows summing to the total within the rest
 row's 1 s, to this card's total.
@@ -2382,7 +2464,42 @@ n_mo)`). The ERI buffer then holds fewer aux rows a batch beside the
 wider slab, and the host's staging loop reads every column's run of those
 rows, so a wider tile means more batches and shorter contiguous runs over
 the same bytes. #4896 measured that row 2.2–2.6× slower at 512 MiB and up
-than at 256."""
+than at 256.
+
+## The leading row, split (#5878)
+
+Each system's last section splits `D, Λ back-transformed against B` into
+its four scopes inside `gpu_lambda`, from the `step` run: the slab's
+staging loop, B's packed rows' copy (none on a manager whose rows are all
+resident), the uploads enqueued and the ring's waits; the rest is the
+gathers and gemms enqueued and the call's own outside the GPU's pass.
+The bytes are the staging loop's: every call stages its whole slab once
+over its batches. The floors are the levers': the host's contiguous copy
+is one thread's memcpy of a 256 MiB tile on this box, 9.25 GB/s
+(median of seven, beside the run, the load average 1.6), and the link the
+card's Gen5 x16 nominal 64 GB/s.
+
+The two levers, bounded, not built:
+
+- **The transpose on the device after a contiguous upload.** A call's slab
+  is one contiguous run of Λ (`tile_mib` of its columns), so it goes up
+  whole and each batch's (Q, r, l) to (r, Q, l) is a device permute,
+  which at the card's bandwidth is hundredths of a second. On the host Λ
+  the carried step has, the slab still crosses pageable memory into the
+  pinned staging, so the row's floor is the contiguous copy's; on a
+  pinned or device Λ (#5413) it is the link's. It needs the slab's
+  `tile_mib` on the card beside the ERI buffer's batch.
+- **A blocked transpose on the host.** The same loop in tiles of (r, Q),
+  so the writes, now one a page at n_r's stride, stay in cache. It reads
+  and writes the same bytes, so its floor is the contiguous copy's too,
+  and its reads stay runs of a batch's rows at n_aux's stride: the floor
+  is a bound it can only approach. It needs no device room.
+
+The spread #5412 saw (that row 9.9 to 25.0 s over five runs) is the
+staging loop's: in this run the loop is 96 % of the row and every other
+piece together is under 0.7 s, so a swing of seconds can lie nowhere else.
+What swings the loop (siblings' memory traffic, the pages Λ lies on) one
+run does not say."""
 
 
 def walk(node: dict, depth: int = 0, out=None) -> list[str]:
