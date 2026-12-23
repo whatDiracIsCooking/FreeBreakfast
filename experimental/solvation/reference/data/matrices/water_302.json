@@ -1,0 +1,18 @@
+{
+  "order": [
+    "s",
+    "d",
+    "cpcm_water_k",
+    "cpcm_water_r",
+    "iefpcm_water_k",
+    "iefpcm_water_r",
+    "ssvpe_water_k",
+    "ssvpe_water_r",
+    "cpcm_toluene_k",
+    "cpcm_toluene_r",
+    "iefpcm_toluene_k",
+    "iefpcm_toluene_r",
+    "ssvpe_toluene_k",
+    "ssvpe_toluene_r"
+  ]
+}
