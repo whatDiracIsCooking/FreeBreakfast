@@ -686,6 +686,7 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
 | `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
+| `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it) |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 
@@ -708,7 +709,7 @@ and restart" in its README), `SaCasscf`'s `Persist` the backend's part.
   its bound, TBFs, spawns, refusals, evaluations, cold retries, the
   substeps refused by trigger, `rejected_not_converged`,
   `rejected_overlap`, `rejected_energy` and `rejected_coupling`, wall
-  time).
+  time; and the selections, "Selection").
 - **`aims ensemble`**: samples `I .. I + N`, each an `aims run` process,
   `K` at a time with `C / K` PySCF threads and `OMP_NUM_THREADS` each (`C`
   the machine's cores by default), each one's output in its directory's
@@ -905,6 +906,114 @@ PySCF run at a time):
   tests turn it off; zero, negative and NaN refused.
 - **`spawn --refine-*`, one flag a key**, any of them turning refinement
   on: the binary has no file, and the flags read as the table's keys.
+
+## Selection (`[dynamics] selection`, `spawn --selection`, #5431)
+
+`fb_aims`' stochastic selection (`fb_aims::selection`: SSAIMS,
+`Selection::Energy`, #5424, and AIMSWISS, `Selection::Decoherence`,
+#5428) over `SaCasscf`, in the `aims` binary and the `spawn` binary.
+Nothing in `fb_aims` changed for it.
+
+- **The keys**: `[dynamics] selection = "none" | "energy" | "decoherence"`
+  (`"none"` by default: the run as before, to the bit) and
+  `selection_epsilon` (the `ε` of the coupling `|H_ij − Ē S_ij|` under
+  which two TBFs are in different blocks, a.u. of energy;
+  `spawning::SELECTION_EPSILON`, 1e-4, by default). An unknown name is
+  refused by name (`dynamics.selection = "ssaims": not one of "none",
+  "energy", "decoherence"`), and so is a negative or NaN `epsilon`
+  (`dynamics.selection_epsilon = -0.0001: not zero or positive`), by
+  `spawning::selection` from `Config::parse`, before any PySCF call. A
+  resumed run takes its checkpoint's selection.
+- **The stream is the sample's**: `Config::selection(index)` seeds the
+  draws by `sampling.seed` on stream `index`, the pair the Wigner sample
+  is drawn by, so a sample's selections depend on those two alone and
+  not on which samples ran before it or beside it (`fb_aims::run::ensemble`
+  puts sample k on stream k the same way). `config::run` takes sample
+  `index`'s; `Config::settings` sample `sampling.index`'s.
+- **`outcome.txt`** gains, after the lines it had, `selections <n>` and
+  one line per selection that drew: `selection t <time> kept [<TBFs>]
+  dropped [<TBFs>] probability <p_α> separated [<pairs>]` (the TBFs by
+  their index before the selection; `separated` the due parent–child
+  pairs, empty under `"energy"`). `aims run` prints the selection beside
+  the refinement. `spawn --selection <name> [--selection-epsilon E]
+  [--seed S]` (seed 5191, the example's, on stream 0) prints each one as
+  `selected: …`.
+- **`aims average` is unchanged**: `populations.txt` is per state. After
+  a selection a run's populations are one branch's, 0-or-1-like where the
+  dropped block held the other state; the branching is in the ensemble,
+  as the fraction of runs that kept each block, so the mean over selected
+  runs estimates the unselected ensemble's population and its standard
+  error carries the draws' spread too. One selected run is not compared
+  with an unselected run's population.
+
+**The tests** (`tests::selection`, in the default run; no PySCF):
+
+- `a_selection_key_is_read_and_checked_by_name`: absent, none, at every
+  index; `"energy"` and `"decoherence"` read, at `SELECTION_EPSILON` or
+  the file's, seeded by `sampling.seed` on the sample's stream; an
+  unknown name, a negative and a NaN `epsilon` and a misspelt key
+  refused naming the key.
+- `a_resumed_selected_model_run_is_the_uninterrupted_one`: the harness of
+  `average_of_three_model_runs_is_their_mean` (the cone behind a
+  `Surrogate`, Wigner draws of seeds 5191 to 5193) given its settings by
+  the example with `selection = "energy"`, dt 2 to t = 600: each sample's
+  through `Config::selection(k)`, its directory `Config::run_dir(k)`, its
+  screen and checkpoint interval the file's. Each run spawns 18 or 19
+  times and selects once (t = 492, 550 and 516), and ends with one TBF,
+  on S1 (populations 0 and 1). Sample 0, stopped at point 245, the point before its selection,
+  and resumed through its checkpoint by a surrogate seeded otherwise,
+  equals the uninterrupted run to the bit (spawns, refusals, selections,
+  norm drift and bound, amplitudes, every TBF's Gaussian, point and
+  carried eigenvectors), and `populations.txt` and `tbfs.txt` are byte
+  for byte the same.
+
+**By hand** (not gated; 2026-12-23, this container, release, 2 PySCF
+threads, one PySCF run at a time): "Spawning on ethylene"'s run,
+`spawn --time 150 --every 5 --threads 2 --selection <name>`, at
+`epsilon` 1e-4 and seed 5191.
+
+| | `--selection decoherence` | `--selection energy` | none (today's, "Beside SpawningWithBerry") |
+|---|---|---|---|
+| Selections | 0 | 0 | |
+| TBFs at t = 150 | 5 | 5 | 5 |
+| Spawns (t) | 4 (40, 10, 60, 90) | 4 (40, 10, 60, 90) | 4 (40, 10, 60, 90) |
+| Evaluations | 182 (129 with a coupling) | 182 (129) | 182 |
+| S0 at t = 150 | 0.8862 (0.88617019268) | 0.8862 (0.88617019273) | 0.8862 |
+| Norm, drift, bound | 0.999157, 9.05e-4, 0.417 | 0.999157, 9.05e-4, 0.417 | 0.999157, 9.05e-4, 0.417 |
+| Cold retries | 0 | 1 | |
+| Wall | 474.8 s (31.7 s a step) | 464.7 s (31.0 s a step) | 573 s, beside another run |
+
+Neither selection drew in 150 a.u.: the TBF count against time is the
+unselected run's, 2 from t = 0, 3 from t = 10, 4 from t = 60 and 5 from
+t = 90, and so are the spawns, the refusals (an overlap at t = 40, four
+frustrated at t = 50 to 80) and the evaluations. The two runs' S0 differ
+by 5e-11, PySCF's threaded sums carried through the steps (one of them
+retried a warm start cold). A selection draws only at a grid point where
+no TBF's coupling to any state is in a region and the basis falls into
+more than one block at `epsilon`; which of the two held at every point
+here was not established (the record lists only the selections that
+drew). The four children are made beside the seam, within 90 a.u. of the
+start; a longer run, or a larger `epsilon` (fewer edges, so more
+blocks), would show where the first draw falls.
+
+**Decisions** (#5431):
+
+- **The keys are strings read by `spawning::selection`**, the way `mode`
+  and `direction` are, so the file, `spawn` and the refusals share one
+  reader; `Config::selection(index)` builds the `Selection` with the
+  sample's seed and stream. It panics only on a value `Config::parse`
+  refuses.
+- **`selection_epsilon` is 1e-4 by default**: `fb_aims`' own selection
+  tests' value; 0 is allowed (every overlapping pair coupled: under
+  `"decoherence"` only `τ_D` separates, as `fb_aims`' wide-cut tests run
+  it), and so is `inf`.
+- **The restart identity is checked over the model**, not PySCF: the
+  issue's harness. `config::run` builds `SaCasscf` itself and its start
+  is the Hessian's Wigner sample, so the test takes the file's
+  settings and directory through `Config` and starts and resumes the run
+  by `fb_aims::run::start` and `resume`, as `config::run` does.
+- **`spawn`'s draws are seeded by `--seed`, 5191 by default, on stream
+  0**: the binary has one run and no sampling table.
 
 ## Beside SpawningWithBerry (#5192)
 

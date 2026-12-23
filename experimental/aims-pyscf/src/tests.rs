@@ -1627,3 +1627,174 @@ mod refinement {
         }
     }
 }
+
+/// The `[dynamics] selection` key (#5431): its refusals, and a model run
+/// with selection on stopped and resumed (README, "Selection").
+mod selection {
+    use std::fs;
+
+    use fb_aims::electronic::{Signs, Surrogate};
+    use fb_aims::grid::Packet;
+    use fb_aims::model::{Cone, Diabatic};
+    use fb_aims::run::{self, Ended, Files, POPULATIONS, TBFS};
+    use fb_aims::selection::Selection;
+    use rand::SeedableRng;
+    use rand_chacha::ChaCha8Rng;
+
+    use super::the_aims_binary::{example, examples, refusal, scratch};
+    use crate::config::Config;
+    use crate::spawning::SELECTION_EPSILON;
+
+    /// Absent, none; each name read, seeded by `sampling.seed` on the
+    /// sample's stream; an unknown name and a negative or NaN `epsilon`
+    /// refused naming the key, by `Config::parse`, before any PySCF call.
+    #[test]
+    fn a_selection_key_is_read_and_checked_by_name() {
+        let text = example();
+        let c = Config::parse(&text, &examples()).unwrap();
+        assert_eq!(c.dynamics.selection, "none");
+        assert_eq!(c.settings().selection, None);
+        assert_eq!(c.selection(7), None);
+        let with = |keys: &str| text.replace("dt = 10.0", &format!("dt = 10.0\n{keys}"));
+        let c = Config::parse(&with("selection = \"energy\""), &examples()).unwrap();
+        let energy = |stream| {
+            Some(Selection::Energy {
+                epsilon: SELECTION_EPSILON,
+                seed: 5191,
+                stream,
+            })
+        };
+        assert_eq!(c.settings().selection, energy(0));
+        assert_eq!(c.selection(7), energy(7));
+        let c = Config::parse(
+            &with("selection = \"decoherence\"\nselection_epsilon = 0.0"),
+            &examples(),
+        )
+        .unwrap();
+        assert_eq!(
+            c.selection(3),
+            Some(Selection::Decoherence {
+                epsilon: 0.0,
+                seed: 5191,
+                stream: 3,
+            })
+        );
+        let m = refusal(&with("selection = \"ssaims\""));
+        assert!(
+            m.contains(
+                r#"dynamics.selection = "ssaims": not one of "none", "energy", "decoherence""#
+            ),
+            "{m}"
+        );
+        let m = refusal(&with("selection = \"energy\"\nselection_epsilon = -1e-4"));
+        assert!(m.contains("dynamics.selection_epsilon = -0.0001"), "{m}");
+        let m = refusal(&with("selection_epsilon = nan"));
+        assert!(m.contains("dynamics.selection_epsilon = NaN"), "{m}");
+        let m = refusal(&with("selection_epsilons = 1.0"));
+        assert!(m.contains("unknown field `selection_epsilons`"), "{m}");
+    }
+
+    /// The harness of `average_of_three_model_runs_is_their_mean` with
+    /// selection on: the example with `selection = "energy"` at `epsilon`
+    /// 1e-4, dt = 2 to t = 600, gives each of three cone runs its settings
+    /// (`Config::selection`, sample k on stream k) and its directory
+    /// (`Config::run_dir`). The run of the first sample to select, stopped
+    /// between two of its selections (or before its only one) and resumed
+    /// by a surrogate seeded otherwise, equals the uninterrupted one to the
+    /// bit, its selections included, and the output files are byte for
+    /// byte the same.
+    #[test]
+    fn a_resumed_selected_model_run_is_the_uninterrupted_one() {
+        let root = scratch("selection");
+        let text = example()
+            .replace("dt = 10.0", "dt = 2.0\nselection = \"energy\"")
+            .replace("time = 400.0", "time = 600.0")
+            .replace(
+                "dir = \"ethylene-runs\"",
+                &format!("dir = {:?}", root.to_str().unwrap()),
+            )
+            .replace("every = 5 ", "every = 25 ");
+        let config = Config::parse(&text, &examples()).unwrap();
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let begin = |k: u64, s: &mut Surrogate<Cone>, settings: &run::Settings| {
+            let g = run::wigner(&mut ChaCha8Rng::seed_from_u64(5191 + k), &packet);
+            run::alone(s, g, 1, &masses, 2, settings)
+                .unwrap()
+                .with_screen(config.dynamics.screen)
+        };
+        let files = |dir, stop| Files {
+            dir,
+            every: config.output.every,
+            stop,
+        };
+        let mut chosen = None;
+        for k in 0..3_u64 {
+            let settings = run::Settings {
+                selection: config.selection(k),
+                ..config.settings()
+            };
+            let mut s = Surrogate::new(model, Signs::Seeded(5191 + k));
+            let b = begin(k, &mut s, &settings);
+            let whole = files(config.run_dir(k), None);
+            let Ended::Done(o) = run::start(&mut s, b, 2, &settings, &whole).unwrap() else {
+                panic!("no stop was set");
+            };
+            println!(
+                "run {k}: {} spawns, {} selections at t = {:?}, {} TBFs, populations {:?}",
+                o.spawns.len(),
+                o.selections.len(),
+                o.selections.iter().map(|x| x.time).collect::<Vec<_>>(),
+                o.basis.tbfs().len(),
+                o.populations(2)
+            );
+            if chosen.is_none() && !o.selections.is_empty() {
+                chosen = Some((k, settings, o));
+            }
+        }
+        let (k, settings, whole) = chosen.expect("a run that selects");
+        let points: Vec<usize> = whole
+            .selections
+            .iter()
+            .map(|x| (x.time / settings.dt).round() as usize)
+            .collect();
+        let stop = points
+            .windows(2)
+            .find(|w| w[1] > w[0] + 1)
+            .map_or(points[0] - 1, |w| w[0] + 1);
+        let cut = root.join("cut");
+        let mut s = Surrogate::new(model, Signs::Seeded(5191 + k));
+        let b = begin(k, &mut s, &settings);
+        let ended = run::start(&mut s, b, 2, &settings, &files(cut.clone(), Some(stop))).unwrap();
+        assert!(matches!(ended, Ended::Stopped { point } if point == stop));
+        let mut other = Surrogate::new(model, Signs::Seeded(1));
+        let (ended, _) = run::resume(&mut other, &files(cut.clone(), None)).unwrap();
+        let Ended::Done(resumed) = ended else {
+            panic!("no stop was set");
+        };
+        assert_eq!(resumed.spawns, whole.spawns);
+        assert_eq!(resumed.refusals, whole.refusals);
+        assert_eq!(resumed.selections, whole.selections);
+        assert_eq!(resumed.norm_drift.to_bits(), whole.norm_drift.to_bits());
+        assert_eq!(resumed.norm_bound.to_bits(), whole.norm_bound.to_bits());
+        assert_eq!(resumed.basis.amplitudes(), whole.basis.amplitudes());
+        assert_eq!(resumed.basis.tbfs().len(), whole.basis.tbfs().len());
+        for (x, y) in resumed.basis.tbfs().iter().zip(whole.basis.tbfs()) {
+            assert_eq!(x.gaussian(), y.gaussian());
+            assert_eq!(x.point(), y.point());
+            assert_eq!(x.carried(), y.carried());
+        }
+        for name in [POPULATIONS, TBFS] {
+            let read = |dir: &std::path::Path| fs::read(dir.join(name)).unwrap();
+            assert_eq!(read(&cut), read(&config.run_dir(k)), "{name}");
+        }
+        println!("sample {k}: stopped at point {stop}, the selections at points {points:?}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

@@ -12,6 +12,10 @@
 //! [`refine`] checks a step refinement (`fb_aims::refine`, #5426) the
 //! `[dynamics.refine]` table or the `spawn` binary's `--refine-*` flags
 //! give.
+//!
+//! [`selection`] reads a stochastic selection (`fb_aims::selection`,
+//! #5424, #5428) by name, for the `[dynamics] selection` key and the
+//! `spawn` binary's `--selection` flag (#5431).
 
 use std::fmt;
 
@@ -20,6 +24,7 @@ use fb_aims::electronic::Electronic;
 use fb_aims::gaussian::Gaussian;
 use fb_aims::refine::Refine;
 use fb_aims::run::{self, Settings};
+use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Spawning};
 
 use crate::{Converged, ethylene};
@@ -201,4 +206,49 @@ pub fn refine(refine: Refine) -> Result<Refine, String> {
         return Err(format!("energy = {energy}: not a positive number"));
     }
     Ok(refine)
+}
+
+/// The `selection_epsilon` taken when none is given, a.u. of energy: the
+/// coupling `|H_ij − Ē S_ij|` under which two TBFs are in different
+/// blocks, `fb_aims`' selection tests' value.
+pub const SELECTION_EPSILON: f64 = 1e-4;
+
+/// The selection named `name` at `epsilon`, its draws seeded by `seed` on
+/// `stream`: `"none"` none, `"energy"` [`Selection::Energy`],
+/// `"decoherence"` [`Selection::Decoherence`].
+///
+/// # Errors
+///
+/// Any other name, or an `epsilon` negative or NaN, the message naming its
+/// key (`selection = "x": …`, `selection_epsilon = -1: …`).
+pub fn selection(
+    name: &str,
+    epsilon: f64,
+    seed: u64,
+    stream: u64,
+) -> Result<Option<Selection>, String> {
+    let rule = match name {
+        "none" => None,
+        "energy" => Some(Selection::Energy {
+            epsilon,
+            seed,
+            stream,
+        }),
+        "decoherence" => Some(Selection::Decoherence {
+            epsilon,
+            seed,
+            stream,
+        }),
+        _ => {
+            return Err(format!(
+                "selection = {name:?}: not one of \"none\", \"energy\", \"decoherence\""
+            ));
+        }
+    };
+    if epsilon.is_nan() || epsilon < 0.0 {
+        return Err(format!(
+            "selection_epsilon = {epsilon}: not zero or positive"
+        ));
+    }
+    Ok(rule)
 }

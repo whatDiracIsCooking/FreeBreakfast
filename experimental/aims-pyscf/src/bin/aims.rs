@@ -10,7 +10,8 @@
 //! `run` runs one initial condition, sample `I` (the file's
 //! `sampling.index` without `--index`), into `output.dir/sample-<I>`, from
 //! the start or, with `--resume`, from its checkpoint; at the readout it
-//! writes `outcome.txt` there. `ensemble` runs samples `I .. I + N`, one
+//! writes `outcome.txt` there, the selections that drew listed in it.
+//! `ensemble` runs samples `I .. I + N`, one
 //! process of `aims run` each, `K` at a time with `C / K` PySCF threads each
 //! (`C` the machine's cores by default), each one's output in its
 //! directory's `log.txt`: a sample with an `outcome.txt` is skipped, one
@@ -107,7 +108,7 @@ fn single(args: &[String]) -> Result<(), String> {
     let dir = config.run_dir(index);
     println!(
         "sample {index} of seed {} from {}, on state {}, mode {:?}, direction {:?}, dt {} to \
-         t = {}, refinement {:?}, {threads} PySCF threads, into {}",
+         t = {}, refinement {:?}, selection {} at epsilon {:e}, {threads} PySCF threads, into {}",
         config.sampling.seed,
         config.sampling.hessian.display(),
         config.dynamics.initial_state,
@@ -116,6 +117,8 @@ fn single(args: &[String]) -> Result<(), String> {
         config.dynamics.dt,
         config.dynamics.time,
         config.dynamics.refine,
+        config.dynamics.selection,
+        config.dynamics.selection_epsilon,
         dir.display()
     );
     let _ = fs::remove_file(dir.join(OUTCOME));
@@ -142,7 +145,7 @@ fn single(args: &[String]) -> Result<(), String> {
         Ended::Done(outcome) => outcome,
     };
     let states = config.system.states;
-    let text = format!(
+    let mut text = format!(
         "populations {:?}\nnorm {:e}\nnorm_drift {:e}\nnorm_bound {:e}\ntbfs {}\nspawns {}\n\
          refusals {}\nevaluations {}\ncoupling_evaluations {}\ncold_retries {}\n\
          rejected_not_converged {}\nrejected_overlap {}\nrejected_energy {}\nrejected_coupling {}\nwall {wall:.1}\n",
@@ -161,6 +164,13 @@ fn single(args: &[String]) -> Result<(), String> {
         outcome.rejections.energy,
         outcome.rejections.coupling,
     );
+    text += &format!("selections {}\n", outcome.selections.len());
+    for x in &outcome.selections {
+        text += &format!(
+            "selection t {:e} kept {:?} dropped {:?} probability {:e} separated {:?}\n",
+            x.time, x.kept, x.dropped, x.probability, x.separated
+        );
+    }
     fs::write(dir.join(OUTCOME), &text).map_err(|e| format!("{}: {e}", dir.display()))?;
     print!("{text}");
     Ok(())
