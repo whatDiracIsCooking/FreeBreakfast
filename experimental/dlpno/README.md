@@ -1,7 +1,12 @@
 # dlpno — domain-based local pair natural orbital methods, on the host
 
 The DLPNO prototypes (milestone 105 and on). `mp2/` is the first: the
-closed-shell DLPNO-MP2 energy (`fb-dlpno-mp2`, its own README). Later
+closed-shell DLPNO-MP2 energy (`fb-dlpno-mp2`, its own README), complete
+and closed out (#5535): zero thresholds equal canonical DF-MP2, paper I's
+defaults recover 99.94–99.97% of it on the n-alkanes C4 to C16, and its
+README has the threshold sweeps, the alkane scaling, the port plan onto
+the card (each stage, where it runs and the tree crate it meets) and
+which of its modules the next prototypes take unchanged. Later
 methods (`ccsd/` and on) are meant to take its shared machinery
 unchanged; this file is that machinery, in this tree's words, digested
 from the papers below. The papers are not in the repository.
