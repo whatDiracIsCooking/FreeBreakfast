@@ -224,6 +224,13 @@ impl Case {
     }
 }
 
+impl Case {
+    /// The state's dm1 on the host, row-major `n_act²`.
+    pub(crate) fn dm1(&self) -> &[f64] {
+        &self.rdms[0]
+    }
+}
+
 /// The strings of `electrons` over `n` orbitals, one at none.
 fn ci_count(n: usize, electrons: usize) -> usize {
     if n == 0 {

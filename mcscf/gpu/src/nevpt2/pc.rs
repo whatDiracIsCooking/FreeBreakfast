@@ -1592,6 +1592,34 @@ where
         get: &impl Fn(Intermediate) -> Part<'m, f64>,
         d: usize,
         floor: f64,
+        tenants: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        region: &mut impl DeviceSliceMut<f64>,
+        host_u: bool,
+        info: &mut impl DeviceSliceMut<i32>,
+    ) -> Result<Solved> {
+        self.solve_class_dressed(class, get, d, floor, None, tenants, region, host_u, info)
+    }
+
+    /// [`Self::solve_class`] with `k_diagonal`, `d` doubles, added to K's
+    /// diagonal once K is symmetrized (CASPT2's IPEA term on a block whose
+    /// K is regrouped here, Sir's); `None` is [`Self::solve_class`],
+    /// bitwise.
+    #[debug_requires(
+        k_diagonal.is_none_or(|x| x.len() == d),
+        "the diagonal holds d doubles"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the class, its matrices, its floor, K's diagonal and its tenants"
+    )]
+    #[track_caller]
+    pub(crate) fn solve_class_dressed<'m>(
+        &mut self,
+        class: Class,
+        get: &impl Fn(Intermediate) -> Part<'m, f64>,
+        d: usize,
+        floor: f64,
+        k_diagonal: Option<&[f64]>,
         (t, t1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         region: &mut impl DeviceSliceMut<f64>,
         host_u: bool,
@@ -1630,6 +1658,20 @@ where
         // column-major self.
         gpu.geam(OP_N, OP_T, di, di, 0.5, &v, di, 0.5, &v, di, &mut s_sym, di)?;
         gpu.geam(OP_N, OP_T, di, di, 0.5, &w, di, 0.5, &w, di, &mut k_sym, di)?;
+        if let Some(diagonal) = k_diagonal {
+            // K += diag(δ): δ up into λ's slot, which K′'s eigensolve
+            // writes later, and K's diagonal, stride d + 1, through kx,
+            // which K X writes later.
+            let mut delta = part_mut(&mut lambda, 0, d);
+            self.put(&mut delta, diagonal.iter().copied())?;
+            let stride = dispatch(d + 1)?;
+            gpu.geam(
+                OP_N, OP_N, 1, di, 1.0, &k_sym, stride, 1.0, &delta, 1, &mut kx, 1,
+            )?;
+            gpu.geam(
+                OP_N, OP_N, 1, di, 1.0, &kx, 1, 0.0, &kx, 1, &mut k_sym, stride,
+            )?;
+        }
 
         // S = V diag(σ) Vᵀ, σ ascending, so the dropped modes are a prefix.
         gpu.stream().copy_device(&mut v, &s_sym)?;

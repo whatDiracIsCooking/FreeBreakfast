@@ -296,6 +296,7 @@ fn pm(
         class,
         inputs,
         Batch::Budget,
+        0.0,
         &mut host,
         &mut host_info,
         &mut work,

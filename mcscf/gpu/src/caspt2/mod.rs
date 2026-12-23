@@ -19,6 +19,8 @@
 //! - **The shifts** ([`Shift`]): the real or imaginary shift of the
 //!   classes' denominators and its correction, the uncoupled classes'
 //!   through [`classes::shifted_class_energy`].
+//! - **IPEA** ([`ipea`]): the IPEA terms of each class's A, on each ±
+//!   block's diagonal.
 //! - **The couplings through f_ta** ([`sigma_ta`]): the active–virtual
 //!   Fock block's action between the classes a virtual apart, each way,
 //!   in the classes' bases.
@@ -77,6 +79,7 @@ use crate::nevpt2::integrals::{Counts, MoBlocks};
 use crate::{OP_N, OP_T, canonical};
 
 pub mod classes;
+pub mod ipea;
 mod shift;
 pub mod sigma_ia;
 pub mod sigma_it;
