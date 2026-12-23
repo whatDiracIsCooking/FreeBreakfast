@@ -23,6 +23,14 @@
 //! - **A malformed T or ket set** is `InvalidConfig`: a symmetric T, a T
 //!   of the wrong size, a pair T weighs omitted, SC's kets short of a
 //!   state, PC's live state's own entry omitted.
+//! - **The uniform space** (`uniform_pt2_transition_density`, at h =
+//!   diag(E), every entry given) against `qd_nevpt2_uniform_nac/`'s union
+//!   brute force (the README's row), whose roots are the goldens' own, so
+//!   no sign: each ordered pair's one-hot T against `D^(MN) − D^(NM)`,
+//!   every element outside the three blocks exactly zero, and the
+//!   antisymmetric T over every pair at a batch of one against its sum,
+//!   each within [`UNIFORM_BAR`]; a symmetric T, a T one short, an entry
+//!   omitted or an h not symmetric is `InvalidConfig`.
 //! - **d^CAS and d^PT2** (`fb_mcscf::nac::Tenants::combination`) on `common::water`'s SA3
 //!   point: `nevpt2_nac_antisymmetry_device.rs`'s `solves`, over that
 //!   file's plan, which computes the pieces at every pair already and is
@@ -48,6 +56,19 @@
 //! arithmetic, and the shift is the inputs'. The ring's SC is its Si
 //! class's small norms (6e-9 to 1.5e-8) amplifying the amplitudes'
 //! round-off, as the C++ README's "The PT2 transition density" measured.
+//!
+//! **The uniform bar.** There the brute force and the goldens share their
+//! states (the rebuilt roots within 1.1e-11 of the committed ones, the
+//! pair RDMs those roots' within 1e-12), so what is left is the RDM-level
+//! solve's rounding: the uniform C against the same arithmetic over the
+//! same arrays holds 1e-10 (`nevpt2_qd_device.rs`' `UNIFORM`), and C and
+//! D contract the same amplitudes, C with V|M⟩ and D with E_xy|N⟩, whose
+//! norm is at most 2 (⟨N|E_yx E_xy|N⟩ ≤ 2 · 2). D at T's weights, at most
+//! 1 a pair here and over at most two pairs an element's sum, is then
+//! within 2 · 2 · 1e-10, and [`UNIFORM_BAR`] = 1e-9 holds it.
+//! Measured (CUDA, RTX 3080), the worst element against the brute
+//! force: `h6_631g_sa2` 9.8e-15, `h8_sto3g_sa3_polished` 1.6e-14,
+//! `h8_ring_sto3g_sa3_polished` 2.7e-13.
 
 #![allow(
     clippy::disallowed_methods,
@@ -64,6 +85,7 @@ use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::nac::{
     pc_pt2_transition_density, pc_scratch, sc_pt2_transition_density, sc_scratch,
+    uniform_pt2_transition_density,
 };
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
@@ -83,6 +105,9 @@ const CASES: [(&str, &str); 3] = [
 const BAR: f64 = 1e-6;
 /// A batch of one against the whole extent, of the density's largest.
 const BATCHED: f64 = 1e-13;
+/// The uniform density against its brute force, absolute: the module
+/// doc's "The uniform bar".
+const UNIFORM_BAR: f64 = 1e-9;
 
 /// Where the fixture under test reads its states from: `NAC_FIXTURES`
 /// names another `qd_nevpt2/` root, the tag's, when the bar's shift is
@@ -317,8 +342,8 @@ impl Case {
     }
 
     /// The brute force's `Σ_MN a_MN s_M s_N D^(MN)` at `a`, row-major
-    /// weights, `n_mo × n_mo` column-major.
-    fn expected(&self, brute: &[f64], a: &[f64]) -> Vec<f64> {
+    /// weights, `n_mo × n_mo` column-major, `s` the roots' `signs`.
+    fn expected(&self, brute: &[f64], a: &[f64], signs: &[f64]) -> Vec<f64> {
         let (n, nmo) = (self.n, self.n_mo());
         (0..nmo * nmo)
             .map(|k| {
@@ -327,7 +352,7 @@ impl Case {
                     .map(|mn| {
                         let (m, nn) = (mn / n, mn % n);
                         let d = brute[((mn * nmo) + x) * nmo + y];
-                        a[mn] * self.signs[m] * self.signs[nn] * d
+                        a[mn] * signs[m] * signs[nn] * d
                     })
                     .sum()
             })
@@ -483,6 +508,58 @@ fn pc_density(
     Ok(x.read(budget, gpu))
 }
 
+/// The union brute force's `[M, N, x, y]` row-major of the golden
+/// `fixture`.
+fn uniform_brute(fixture: &str) -> Vec<f64> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/qd_nevpt2_uniform_nac");
+    must(&dir.join(fixture), "pt2_density").1
+}
+
+/// The uniform density at T `t` over `pairs` and h `h`, at the round-off
+/// cut, over scratch and a host end of its own and its walks', read back.
+fn uniform_density(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    case: &Case,
+    pairs: &[Option<EnergyInputs<'_>>],
+    (h, t): (&[f64], &[f64]),
+    batch: Batch,
+) -> fb_core::error_handling::Result<Vec<f64>> {
+    let c = &case.counts;
+    let a = c.act;
+    let top = case.n * a.pow(3).max(2 * a * a);
+    let lwork = syevd_lwork(1..=top, |k| gpu.syevd_lwork(k)).unwrap();
+    let (own, own_pinned) = pc_scratch(c).unwrap();
+    let (walks, walks_pinned) = pc::uniform_scratch(c, case.n, batch, lwork).unwrap();
+    let mut x = Tenants::new(budget, case, (own.max(walks), own_pinned.max(walks_pinned)));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    uniform_pt2_transition_density(
+        gpu,
+        c,
+        &case.blocks,
+        pairs,
+        h,
+        t,
+        batch,
+        0.0,
+        &mut x.host,
+        &mut host_info,
+        &mut x.scratch,
+        &mut info,
+        &mut x.out,
+    )?;
+    Ok(x.read(budget, gpu))
+}
+
+/// The golden `fixture`'s CASCI energies, diagonal, `n × n` row-major.
+fn diagonal_h(fixture: &str, n: usize) -> Vec<f64> {
+    let e = must(&golden(fixture), "casci_energies").1;
+    (0..n * n)
+        .map(|at| if at % (n + 1) == 0 { e[at / n] } else { 0.0 })
+        .collect()
+}
+
 /// T one-hot at (m, k), column-major: `T_mk = 1`, `T_km = −1`.
 fn one_hot(n: usize, m: usize, k: usize) -> Vec<f64> {
     let mut t = vec![0.0; n * n];
@@ -546,7 +623,7 @@ fn each_ordered_pair_is_the_brute_force_and_zero_off_its_blocks_sc_and_pc() {
                 .unwrap();
                 let mut a = vec![0.0; n * n];
                 a[m * n + k] = 1.0;
-                let want = case.expected(brute, &a);
+                let want = case.expected(brute, &a, &case.signs);
                 for (at, (g, w)) in got.iter().zip(&want).enumerate() {
                     let (x, y) = (at % nmo, at / nmo);
                     if !in_blocks(&case.counts, x, y) {
@@ -603,7 +680,7 @@ fn an_antisymmetric_t_is_the_brute_forces_sum_and_a_batch_is_the_whole_walk() {
                 Batch::Width(0),
             )
             .unwrap();
-            let want = case.expected(brute, &a);
+            let want = case.expected(brute, &a, &case.signs);
             let worst = got
                 .iter()
                 .zip(&want)
@@ -705,6 +782,103 @@ fn a_malformed_t_or_ket_set_is_an_invalid_config_error() {
     let err = pc_density(&budget, &gpu, &case, &pairs, &t, Batch::Budget)
         .expect_err("a live state's own entry omitted");
     assert_eq!(err.kind, ErrorKind::InvalidConfig, "Pc: {err}");
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn uniform_each_pair_and_an_antisymmetric_t_are_the_union_brute_force() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    for names in CASES {
+        let case = Case::load(&budget, &gpu, names);
+        let (n, nmo) = (case.n, case.n_mo());
+        let brute = uniform_brute(names.1);
+        let h = diagonal_h(names.1, n);
+        let pairs = case.pairs(true, None);
+        let unsigned = vec![1.0; n];
+        let check = |what: &str, got: &[f64], want: &[f64]| -> (f64, f64) {
+            let (mut worst, mut scale): (f64, f64) = (0.0, 0.0);
+            for (at, (g, w)) in got.iter().zip(want).enumerate() {
+                let (x, y) = (at % nmo, at / nmo);
+                if !in_blocks(&case.counts, x, y) {
+                    assert!(
+                        *g == 0.0,
+                        "{} uniform {what}: D[{x}, {y}] = {g:e} is off the blocks",
+                        names.1
+                    );
+                }
+                let d = (g - w).abs();
+                worst = worst.max(d);
+                scale = scale.max(w.abs());
+                assert!(
+                    d < UNIFORM_BAR,
+                    "{} uniform {what}: D[{x}, {y}] = {g:e} is {d:e} off the brute force's \
+                     {w:e}, past {UNIFORM_BAR:e}",
+                    names.1
+                );
+            }
+            (worst, scale)
+        };
+        let (mut worst, mut scale): (f64, f64) = (0.0, 0.0);
+        for (m, k) in (0..n).flat_map(|m| (0..n).map(move |k| (m, k))) {
+            if m == k {
+                continue;
+            }
+            let t = one_hot(n, m, k);
+            let got =
+                uniform_density(&budget, &gpu, &case, &pairs, (&h, &t), Batch::Width(0)).unwrap();
+            let mut a = vec![0.0; n * n];
+            a[m * n + k] = 1.0;
+            a[k * n + m] = -1.0;
+            let want = case.expected(&brute, &a, &unsigned);
+            let (w, s) = check(&format!("({m}, {k})"), &got, &want);
+            (worst, scale) = (worst.max(w), scale.max(s));
+        }
+        eprintln!(
+            "{}: every ordered pair's uniform density within {worst:.2e} of the brute force \
+             (max |D| {scale:.2e}), zero off the blocks",
+            names.1
+        );
+        let (t, a) = every_pair(n);
+        let got = uniform_density(&budget, &gpu, &case, &pairs, (&h, &t), Batch::Width(1)).unwrap();
+        let want = case.expected(&brute, &a, &unsigned);
+        let (worst, _) = check("every pair", &got, &want);
+        eprintln!(
+            "{}: an antisymmetric T's uniform density at a batch of one within {worst:.2e} of \
+             the brute force's sum",
+            names.1
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn uniform_a_malformed_t_h_or_pair_set_is_an_invalid_config_error() {
+    let (ledger, gpu) = card();
+    let budget = ledger.budget("test");
+    let gpu = gpu.lock().unwrap();
+    let (_, fixture) = CASES[0];
+    let case = Case::load(&budget, &gpu, CASES[0]);
+    let n = case.n;
+    let h = diagonal_h(fixture, n);
+    let mut skew = h.clone();
+    skew[1] = 1e-3;
+    let pairs = case.pairs(true, None);
+    let omitted = case.pairs(false, None);
+    let symmetric = vec![0.0, 1.0, 1.0, 0.0];
+    let short = vec![0.0; n * n - 1];
+    let t = one_hot(n, 0, 1);
+    for (what, pairs, h, t) in [
+        ("a symmetric T", &pairs, &h, &symmetric),
+        ("a T one short", &pairs, &h, &short),
+        ("an entry omitted", &omitted, &h, &t),
+        ("an h not symmetric", &pairs, &skew, &t),
+    ] {
+        let err =
+            uniform_density(&budget, &gpu, &case, pairs, (h, t), Batch::Budget).expect_err(what);
+        assert_eq!(err.kind, ErrorKind::InvalidConfig, "uniform {what}: {err}");
+    }
 }
 
 /// Slow: `nevpt2_coupling_device.rs`'s

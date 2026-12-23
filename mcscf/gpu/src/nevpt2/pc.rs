@@ -2442,8 +2442,7 @@ pub(super) fn frame(h: &[f64], n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
 /// [`class_energy`]'s.
 #[allow(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "class_energy's over every pair, h and the switch; the stack, the solve and the walk in one pass"
+    reason = "class_energy's over every pair, h and the switch"
 )]
 #[track_caller]
 pub(super) fn uniform_class<H, I>(
@@ -2459,6 +2458,62 @@ pub(super) fn uniform_class<H, I>(
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
+) -> Result<Vec<ClassEnergy>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    uniform_class_each(
+        gpu,
+        class,
+        counts,
+        blocks,
+        pairs,
+        (h, block),
+        batch,
+        floor,
+        host,
+        host_info,
+        scratch,
+        info,
+        None,
+    )
+}
+
+/// [`uniform_class`], each ket's amplitude handed to `each` as the walk
+/// forms it, `(U, ket, t, λ, g)`: U the span's solve, `dim × m`
+/// column-major, read back through the host end a part at a time, the
+/// ket h's eigenframe's ([`frame`]'s V), `t` the tuple over the class's
+/// whole extent and `g = y_{ket,tλ} / (ω_λ + Δ_t − e_ket)`, 0 at a mode
+/// the poles skip. Its scratch and host ends are [`uniform_scratch`]'s
+/// with or without `each`.
+///
+/// # Errors
+/// [`uniform_class`]'s.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    reason = "class_energy's over every pair, h and the switch, and the hand-over; the stack, the solve and the walk in one pass"
+)]
+#[track_caller]
+pub(super) fn uniform_class_each<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[&EnergyInputs<'_>],
+    (h, block): (&[f64], bool),
+    batch: Batch,
+    floor: f64,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+    mut each: Option<&mut dyn FnMut(&[f64], usize, usize, usize, f64)>,
 ) -> Result<Vec<ClassEnergy>>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -2540,6 +2595,24 @@ where
             (&b_all, &s1_all),
             (&mut ts, &mut t1s),
         )?;
+        // U read back for the hand-over before the walk takes its place,
+        // a host end's length at a time, as a lone state's walk holds its
+        // U (`Solved::u`).
+        let len = if each.is_some() { dim * m } else { 0 };
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the span's U, held through the walk only for a caller's hand-over, as a lone state's walk holds its U; sized once, not doubled"
+        )]
+        let mut u_host: Vec<f64> = Vec::with_capacity(len);
+        let chunk = walk.host.as_ref().map_or(1, |e| e.len().max(1));
+        for at in (0..len).step_by(chunk) {
+            let piece = part(&region, at, chunk.min(len - at));
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "into u_host's reserved capacity, never past it"
+            )]
+            walk.read(&piece, |u| u_host.extend_from_slice(u))?;
+        }
         stage.end([on])?;
         let stage = scope!(info, "walk");
         let lambdas: Vec<Vec<f64>> = (0..roots)
@@ -2597,11 +2670,16 @@ where
                 }
             }
             let (c, poles, lambdas) = (&mut c, &mut poles, &lambdas);
+            let (each, u_host) = (&mut each, &u_host[..]);
+            let base = tuples(class, counts, b0);
             walk.read(&part(&y, 0, roots * sh * count), |y| {
                 for ket in s0..s1g {
                     let own = &y[ket * sh * count..(ket + 1) * sh * count];
                     let lambda = &lambdas[ket][..];
                     let mut skip = 0.0;
+                    let mut hand = each.as_deref_mut().map(|each| {
+                        move |t: usize, k: usize, g: f64| each(u_host, ket, base + t, k, g)
+                    });
                     finish_over(
                         counts,
                         energies,
@@ -2610,7 +2688,8 @@ where
                         own,
                         lambda,
                         &mut skip,
-                        None,
+                        hand.as_mut()
+                            .map(|h| h as &mut dyn FnMut(usize, usize, f64)),
                         None,
                         &mut poles[ket],
                     );
