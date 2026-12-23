@@ -5,7 +5,7 @@ third nuclear derivative `E_I^xyz` of one root of a converged DF-CASSCF
 ([`casscf.md`](casscf.md)), state-specific, a state average's root at
 fixed weights (rotating and equal-weight pairs) and dynamically weighted,
 `(3 n_atom)³` in hartree/bohr³, and the cubic force constants in the
-Hessian's normal modes. It is written before the code and builds on
+Hessian's normal modes. It builds on
 [`casscf_hessian.md`](casscf_hessian.md), whose parameters λ, Lagrangian,
 CP columns λ^x, connection and refusals it takes as written, and on
 [`cubic.md`](cubic.md), the DF-RHF cubic, whose 2n + 1 argument, four
@@ -233,7 +233,7 @@ b^x = 𝗀_I^x + Σ_r (w_r h_r^x + w_r^x h_r) + Σ_s (u_s 𝗀_s^x + u_s^x g_s)
 h_r = 𝒜_r z,   h_r^x = 𝒜_r^x z + 𝒯_r(z, λ^x, ·),   u_s^x = Σ_r (z·𝗀_r^x W′_rs + a_r Σ_s′ W″_rss′ D_x E_s′)
 ```
 
-eq. zx at W′ = W″ = 0. Two converged weights that agree stay refused.
+eq. zx at W′ = W″ = 0.
 
 ### Closed and open shells
 
@@ -302,8 +302,10 @@ join its tables when they are built. After the Hessian's
   `cubic::rotation` and eq. dw's by the dynamic body. It reads `eri`,
   `casscf_response`, `df_hessian`'s first-order stacks and
   `casscf_hessian_response`'s λ^x.
+- **`casscf_cubic_roots`**, at dynamic weights: each root's D_xyz E_s and
+  path scalars.
 - **`cubic`**, `Cubic<Casscf>`, on gpu0 under its lock: the four groups'
-  sum, its largest asymmetry and largest sum over the atoms on an index,
+  sum (eq. dw's at dynamic weights), its largest asymmetry and largest sum over the atoms on an index,
   the symmetrized tensor and the normal-mode constants
   (`fb_recipes::harmonic::cubic`'s `symmetrize`, `sum_rule` and
   `to_modes`), at the `hessian` step's harmonic analysis.
@@ -365,7 +367,7 @@ generator's record.
 | The models without eq. elim's terms, or without eq. bphi's source | off by more than a thousand times that bar | the term is what the case tests | #4726 |
 | Each piece against the harness's arrays | twice the array's recorded error bar, a Richardson estimate from at least three steps with the ratio check | the fixture's own error | #4727, #4728, #4732, #4734, #4736, #4737, #4738, #4740, #4741, #4744, #4745, #4746, #4748 |
 | z^x against the harness's | twice its error bar plus `‖A⁻¹‖ τ` | the solve's residual | #4739, #4749 |
-| The total, each case, against #4729's directional references | twice the reference's error bar plus S | the reference's own error; the solves at first order | #4747, #4751, #4753, #4754 |
+| The total, each case, against #4729's directional references | twice the reference's error bar plus S | the reference's own error; the solves at first order | #4747, #4751, #4753, #4754, #4755 |
 | Equal weights without eq. elim's terms; dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #4754, #4755 |
 | A chain run of each example against the body's committed total | 1e-9 of the largest element | two independently converged solves | #4750, #4752, #4755 |
 | The normal-mode constants against the tensor transformed in numpy | 1e-12 relative | one gemm's rounding | #4750 |
@@ -392,7 +394,7 @@ are the pieces' own cases.
 
 ## Out of scope
 
-As the milestone states: multiplicity above 1 and `[rasscf]` until the
+Multiplicity above 1 and `[rasscf]` until the
 Hessian takes them, the NEVPT2 cubic, a semi-numerical cubic, the
 conventional path, and anharmonic frequencies past the cubic force
 constants.

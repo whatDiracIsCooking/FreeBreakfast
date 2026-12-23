@@ -1,0 +1,37 @@
+# The analytic cubic force constants of the first root of water's
+# dynamically weighted DF-CASSCF in 6-31G, both O-H bonds stretched and the
+# molecule skewed (water_skew.xyz): CAS(4,4) about the frontier orbitals,
+# the two lowest singlets, each root's weight sech^2(beta (E_r - E_0))
+# normalized and set from the roots' energies, over the DF-RHF's own fit in
+# cc-pVDZ-JKFIT. The weights move with the energies, so the cubic is eq. dw
+# (docs/casscf_cubic.md, "Dynamic weights"): root I's term at the mix's z
+# and the Woodbury step's z^x, then each root's third derivative and path
+# scalars (casscf_cubic_roots), summed with the weights' derivatives.
+# Writes the SCF's files, casscf.toml's and the Hessian's, then cubic.npy
+# ((3 n_atom)^3, hartree/bohr^3, exactly symmetric, the xyz file's atom
+# order) and cubic.json (the root, beta, the converged weights, its
+# asymmetry, its sum rule's residual, the solves' largest residual and its
+# estimate, and the normal-mode constants with their units), beside
+# budget.txt and timing.json.
+
+[molecule]
+xyz = "water_skew.xyz"   # Angstrom, relative to this file; RHF orbitals, a singlet only
+
+[basis]
+name = "6-31g"
+
+[eri]                  # required: the cubic reads the SCF's fitted ERI, with no aux set of its own
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the run's method: dynamic weights over two roots, the most the cubic takes
+ncas = 4
+nelecas = 4
+nroots = 2
+dynamic_weights_beta = 3.0   # inverse hartree; refused beside weights
+conv_tol_grad = 1e-10  # the cubic is first order in |g|, and the weights move with it: tighter than casscf_sa_cubic.toml's 1e-9
+response_tolerance = 1e-11  # past the cubic's 1e-10 ceiling: every Z-vector's, CP column's and z^x column's unreduced residual, the cubic first order in each
+
+[cubic]                # requests the CASSCF's cubic: the chain to the CASSCF, casscf_response, the Hessian's steps, then df_cubic, casscf_cubic_response, casscf_cubic_roots and cubic
+root = 0               # 0-based, default 0: the first root's cubic, the Hessian's root too
+terms = true           # default false: cubic.json holds each group's norm and cubic_e3.npy .. cubic_e0.npy hold root I's term's groups
+write = true           # write cubic.npy and cubic.json, on by default

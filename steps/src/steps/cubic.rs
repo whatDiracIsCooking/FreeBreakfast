@@ -96,6 +96,9 @@ pub struct CubicOutput {
     /// `response_products`, and beside an eliminated pair the block's φ,
     /// its `phi`; `None` loaded.
     pub(crate) averaged: Option<(usize, Option<f64>)>,
+    /// At dynamic weights β and the converged weights, `cubic.json`'s
+    /// `beta` and `weights`.
+    pub(crate) dynamic: Option<(f64, HeapBuf<f64>)>,
 }
 
 impl CubicOutput {
@@ -275,6 +278,7 @@ pub(crate) fn budgeted(
         root,
         residuals: None,
         averaged: None,
+        dynamic: None,
     })
 }
 

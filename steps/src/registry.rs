@@ -517,7 +517,6 @@ pub(crate) fn reporters(plan: &Plan<MainBus>) -> impl Iterator<Item = &'static R
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::atomic::Ordering;
 
     use fb_core_gpu::budget::Backing;
     use fb_core_gpu::flow::{Bus, Executor};
@@ -525,8 +524,7 @@ mod tests {
     use super::{STEPS, StepKind, reporters, row, run_method};
     use crate::steps::scf::options::ScfTable;
     use crate::{
-        Config, DYNAMIC_CUBIC_TERM, LocalizationStep, MainBus, MetricStep, OverlapStep, ScfStep,
-        StabilityStep, plan,
+        Config, LocalizationStep, MainBus, MetricStep, OverlapStep, ScfStep, StabilityStep, plan,
     };
 
     /// The examples' directory, `examples/`.
@@ -806,9 +804,8 @@ mod tests {
     /// add, each once: over every example and MP2's multipoles, each
     /// planned step has its row, the one of its name, method and reads,
     /// and every row is planned
-    /// by one of them, the NEVPT2 Hessian's, a QD state's and the cubic's
-    /// at dynamic weights (`[cubic]`'s refusal lifted, its example yet to
-    /// come) by configs of their own.
+    /// by one of them, the NEVPT2 Hessian's and a QD state's by configs of
+    /// their own.
     #[test]
     fn the_plans_hold_every_row_and_each_step_has_one() {
         let mp2_multipoles = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
@@ -828,19 +825,9 @@ mod tests {
                 "contraction = \"sc\"\nquasi_degenerate = true\n",
             );
         configs.push(("qd-nevpt2 hessian".to_owned(), qd));
-        let dynamic_cubic = nevpt2_hessian
-            .replace(
-                "nelecas = 4\n",
-                "nelecas = 4\nnroots = 2\ndynamic_weights_beta = 3.0\n",
-            )
-            .replace("[nevpt2]\ncontraction = \"sc\"\n[hessian]\n", "[cubic]\n");
-        configs.push(("casscf dynamic cubic".to_owned(), dynamic_cubic));
         let mut planned_rows = Vec::new();
         for (name, text) in &configs {
-            let lifted = name == "casscf dynamic cubic";
-            DYNAMIC_CUBIC_TERM.store(lifted, Ordering::Relaxed);
             let plan = planned(text);
-            DYNAMIC_CUBIC_TERM.store(false, Ordering::Relaxed);
             for (step, reads) in plan.edges() {
                 let found = row(step, &reads, run_method(plan.bus().shared()));
                 let found = found.unwrap_or_else(|| panic!("{name}: step '{step}' has no row"));

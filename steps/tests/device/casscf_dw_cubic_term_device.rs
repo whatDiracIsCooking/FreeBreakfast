@@ -3,8 +3,7 @@
 //! Σ_r w_r a_{r,xyz}, `df_cubic`'s k = 3 plus `casscf_cubic_response`'s
 //! k = 2, 1 and 0 at the converged weights, the mix's z and the Woodbury
 //! step's z^x, from the config through [`fb_steps::run`] with `[cubic]
-//! root = 0` beside a `[casscf]` with `dynamic_weights_beta`, `[cubic]`'s
-//! refusal lifted by [`DYNAMIC_CUBIC_TERM`]. At `fb-mcscf`'s
+//! root = 0` beside a `[casscf]` with `dynamic_weights_beta`. At `fb-mcscf`'s
 //! `dw_casscf_cubic.json` point, skew H₂CO SA-2 CAS(4,3), STO-3G over
 //! cc-pVDZ-JKFIT, β = 10, the CASSCF started from the harness's orbitals
 //! and CI through `[casscf] start = "input"`.
@@ -32,6 +31,11 @@
 //! sides, plus the fit's rounding: `fb-mcscf`'s
 //! `root_path_dynamic_device.rs` bar plus the re-converged point's.
 //!
+//! **Check (a)** of the total, `cubic`'s eq. dw sum of the three, against
+//! the harness's `cubic` within twice its error bar plus the
+//! `residual_term`, S, the fit's rounding and the run's asymmetry, past
+//! which symmetrizing moves no entry.
+//!
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain holds
 //! k = 2 at a nonzero z over every coordinate.
 
@@ -45,13 +49,12 @@ use crate::common;
 
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
     Casscf, CasscfCubicResponseStep, CasscfCubicRootsStep, CasscfHessianResponseStep, CasscfStep,
-    Config, DYNAMIC_CUBIC_TERM, DfCubic, DfHessian, Hessian, Run, run,
+    Config, Cubic, DfCubic, DfHessian, Hessian, Run, run,
 };
 
 /// The harness.
@@ -142,22 +145,6 @@ fn config_of(case: &serde_json::Value) -> Config {
     config
 }
 
-/// [`DYNAMIC_CUBIC_TERM`] set while it lives.
-struct Term;
-
-impl Term {
-    fn set() -> Term {
-        DYNAMIC_CUBIC_TERM.store(true, Ordering::Relaxed);
-        Term
-    }
-}
-
-impl Drop for Term {
-    fn drop(&mut self) {
-        DYNAMIC_CUBIC_TERM.store(false, Ordering::Relaxed);
-    }
-}
-
 /// The run's S ("The residuals") at its τ, the CP columns' and z^x's
 /// largest unreduced residual.
 fn residual_estimate(run: &Run) -> f64 {
@@ -173,7 +160,6 @@ fn residual_estimate(run: &Run) -> f64 {
 /// D_xyz E_s against its `de_xyz[s]`.
 fn root_is_term_matches_the_harness(beta: f64) {
     let _card = common::hold_the_card();
-    let _term = Term::set();
     let case = case_of(beta);
     let started = std::time::Instant::now();
     let run = run(config_of(&case), Backing::Real).unwrap();
@@ -214,6 +200,31 @@ fn root_is_term_matches_the_harness(beta: f64) {
     assert!(off <= bar, "T_I: {:.2} of its bar", off / bar);
     each_roots_third_matches_the_harness(&run, &case, s);
     each_roots_path_matches_the_harness(&run, &case, s);
+    the_total_matches_the_harness(&run, &case, s);
+}
+
+/// `cubic`'s total, eq. dw's sum, against the harness's `cubic` at
+/// `s_bar`, the run's S.
+fn the_total_matches_the_harness(run: &Run, case: &serde_json::Value, s_bar: f64) {
+    let n3 = 3 * run.plan.bus().shared().dims.n_atom;
+    let cubic = run.plan.output(Cubic::<Casscf>(PhantomData));
+    let (want, error_bar) = array(case, "cubic");
+    let bar = 2.0 * error_bar
+        + case["residual_term"].as_f64().unwrap()
+        + s_bar
+        + FIT * largest(&want)
+        + cubic.asymmetry();
+    // The harness's x + n (y + n z) against the run's (x n + y) n + z.
+    let off = (want.iter().enumerate()).fold(0.0_f64, |l, (at, w)| {
+        let (x, y, z) = (at % n3, at / n3 % n3, at / (n3 * n3));
+        l.max((cubic.total()[(x * n3 + y) * n3 + z] - w).abs())
+    });
+    println!(
+        "the total: off {off:.3e} of {:.3e}, bar {bar:.3e}, {:.3} of the bar",
+        largest(&want),
+        off / bar
+    );
+    assert!(off <= bar, "the total: {:.2} of its bar", off / bar);
 }
 
 /// Each root's D_xy E_s, a_{s,xy} and a_{s,x}, `casscf_cubic_roots`',

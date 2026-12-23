@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 60] = [
+const EXAMPLES: [&str; 61] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -83,6 +83,7 @@ const EXAMPLES: [&str; 60] = [
     "casscf_cubic.toml",
     "casscf_sa_cubic.toml",
     "casscf_sa_equal_cubic.toml",
+    "casscf_dw_cubic.toml",
     "nevpt2.toml",
     "nevpt2_gradient.toml",
     "nevpt2_casci.toml",
@@ -2956,6 +2957,63 @@ fn casscf_sa_cubic_example() {
     assert_eq!(json["root"], 1, "{text}");
     let weights: Vec<f64> = serde_json::from_value(json["weights"].clone()).unwrap();
     assert_eq!(weights, [0.7, 0.3], "{text}");
+    let residual = number("response_residual");
+    assert!(residual > 0.0 && residual <= 1e-10, "{text}");
+    let s = number("residual_estimate");
+    assert!(
+        number("asymmetry") <= s && number("sum_rule") <= s,
+        "{text}"
+    );
+}
+
+/// A dynamically weighted CASSCF cubic's example (`docs/casscf_cubic.md`,
+/// "Dynamic weights", "The bars"), check (a): `cubic.npy` against the
+/// total the chain committed at the same config
+/// (`tests/data/casscf_dw_cubic_example.npy`) within 1e-9 of its largest
+/// element; `cubic.json`'s `root` 0, `beta` 3 and the converged weights,
+/// distinct and summing to 1, `response_residual` within `[casscf]
+/// response_tolerance`, and its asymmetry and sum rule under
+/// `residual_estimate`.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `casscf_cubic_host.rs`' `at_dynamic_weights_alone_cubic_reads_each_roots_third`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn casscf_dw_cubic_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let dir = ran("example_casscf_dw_cubic", "casscf_dw_cubic.toml");
+    println!("the example in {:.1} s", started.elapsed().as_secs_f64());
+    let e = fb_io::npy::read_npy(&dir.join("cubic.npy")).unwrap();
+    assert_eq!(e.shape, [9, 9, 9], "water's coordinates cubed");
+    let want = fb_io::npy::read_npy(&data("casscf_dw_cubic_example.npy")).unwrap();
+    let largest = max_abs(&want.data);
+    let worst = max_abs_difference(&e.data, &want.data);
+    println!("cubic.npy against the committed total: {worst:e} of {largest:e}");
+    assert!(
+        largest > 0.0 && worst <= 1e-9 * largest,
+        "check (a): {worst:e}"
+    );
+    let text = std::fs::read_to_string(dir.join("cubic.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("cubic.json parses");
+    println!("cubic.json: {text}");
+    let number = |key: &str| {
+        json[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    assert_eq!(json["root"], 0, "{text}");
+    assert_eq!(number("beta"), 3.0, "{text}");
+    let weights: Vec<f64> = serde_json::from_value(json["weights"].clone()).unwrap();
+    assert!(
+        weights.len() == 2
+            && weights[0] != weights[1]
+            && (weights[0] + weights[1] - 1.0).abs() < 1e-12,
+        "{text}"
+    );
     let residual = number("response_residual");
     assert!(residual > 0.0 && residual <= 1e-10, "{text}");
     let s = number("residual_estimate");

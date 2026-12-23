@@ -8,8 +8,8 @@
 //! at dynamic ones ([`Average`]); at dynamic weights `df_cubic` and
 //! `casscf_cubic_response` give root I's term T_I = D_xyz E_I + Σ_r w_r
 //! a_{r,xyz} (`docs/casscf_cubic.md`, "Dynamic weights"), at the mix's z
-//! and the Woodbury step's z^x, and `[cubic]` is refused until eq. dw's
-//! sum is built.
+//! and the Woodbury step's z^x, `casscf_cubic_roots` ([`roots`]) each
+//! root's D_xyz E_s and scalars, and `cubic` eq. dw's sum.
 
 pub mod df_cubic;
 pub mod response;
@@ -26,23 +26,6 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::root;
 use crate::steps::casscf::hessian::{dynamic_refused, layout_weights};
 use crate::steps::hessian::df::DfHessianOutput;
-
-/// Lifts `[cubic]`'s refusal of dynamic weights for the crate's own tests
-/// alone (feature `test-support`): the `cubic` step then sums the four
-/// groups, root I's term T_I alone, which the tests hold against the
-/// harness's. Without the feature it does not exist and the refusal holds.
-#[cfg(feature = "test-support")]
-pub static DYNAMIC_CUBIC_TERM: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Whether `DYNAMIC_CUBIC_TERM` is set; false in every build without the
-/// feature.
-pub(crate) fn dynamic_term() -> bool {
-    #[cfg(feature = "test-support")]
-    return DYNAMIC_CUBIC_TERM.load(std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "test-support"))]
-    false
-}
 
 /// A state average's root the cubic's steps take: the weights and root I,
 /// and with `[casscf] dynamic_weights_beta` its weights' function.
@@ -148,4 +131,43 @@ pub(crate) fn no_z(step: &str) -> Error {
         "the {step} step at a state average reads casscf_response's z, which the plan does not \
          hold"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use fb_core::error_handling::ErrorKind;
+    use fb_core_gpu::budget::Backing;
+    use fb_core_gpu::flow::Bus;
+
+    use super::average;
+    use crate::{Config, MainBus};
+
+    /// The cubic's steps refuse the converged dynamic weights as the
+    /// Hessian does, before any device work: two that agree
+    /// `Unsupported`, naming the pair, and one under the floor
+    /// `Numerical`, naming the root.
+    #[test]
+    fn the_cubics_converged_dynamic_weights_are_refused_as_the_hessians() {
+        let text = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"sto-3g\"\n\
+                    [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 2\nnelecas = 2\n\
+                    nroots = 2\ndynamic_weights_beta = 3.0\n[cubic]\n";
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let config = Config::parse(text, &examples).expect("the config parses");
+        let bus = MainBus::setup(config, Backing::Dry).expect("setup");
+        let shared = bus.shared();
+        let distinct = average(shared, Some(&[0.6, 0.4])).expect("distinct weights");
+        assert!(distinct.is_some_and(|a| a.dynamic.is_some()));
+        let alike = average(shared, Some(&[0.5, 0.5])).err().expect("two alike");
+        println!("{alike}");
+        assert_eq!(alike.kind, ErrorKind::Unsupported, "{alike}");
+        assert!(alike.message.contains("roots 0 and 1"), "{alike}");
+        let under = average(shared, Some(&[1.0, 0.0]))
+            .err()
+            .expect("under the floor");
+        println!("{under}");
+        assert_eq!(under.kind, ErrorKind::Numerical, "{under}");
+        assert!(under.message.contains("root 1's"), "{under}");
+    }
 }
