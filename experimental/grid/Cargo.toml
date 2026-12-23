@@ -15,15 +15,15 @@ path = "src/lib.rs"
 [dependencies]
 fb-basis = { path = "../../basis" }
 fb-core = { path = "../../core/host" }
+# The density-fitted SCF E_xc and V_xc enter through its Fock hook (ks_scf);
+# it links nothing and never depends on this crate.
+fb-host-scf = { path = "../host_scf" }
 fb-io = { path = "../../io" }
 fb-stamps = { path = "../../stamps" }
 # A grid's atoms and points on the caller's thread pool.
 rayon = "1"
 
 [dev-dependencies]
-# The SCF E_xc and V_xc are put through (tests/kohn_sham.rs, #5788), and the
-# one-electron integrals beside it; neither links anything.
-fb-host-scf = { path = "../host_scf" }
 # The goldens' JSON headers (tests/data/), each float read back to the bit
 # Python wrote.
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -38,6 +38,10 @@ proptest = "1"
 # measurements).
 [profile.dev.package."*"]
 opt-level = 3
+
+# The quadrature under a debug SCF test, its debug assertions still on.
+[profile.dev.package.fb-grid]
+opt-level = 1
 
 # The workspace's patch: its crates are built against vendor/contracts.
 [patch.crates-io]

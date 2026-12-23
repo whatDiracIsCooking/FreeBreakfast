@@ -58,19 +58,20 @@ derivation:
 | `ao` | every spherical AO of a placed basis at points, in the tree's order and normalisation, with its first and second derivatives in r, chunk by chunk into a caller's buffer | `tests/ao.rs`, `ks`'s AO golden on water and formaldehyde; central differences of the values and the first derivatives; `trace(D S)` on the level-3 grid |
 | `ks_density` | ρ, ∇ρ and σ at points from a symmetric AO density matrix and the AOs, `φD` once per chunk reused for both; per chunk from an evaluated AO block (`chunk`) or over a whole grid on rayon (`density`) | `tests/ks_density.rs`, `ks`'s ρ golden on water and formaldehyde; ∇ρ against a central difference of ρ at a random D; `Σ w ρ` against the golden's electron count at levels 1 and 3 |
 | `ks` | an LDA's or a GGA's N, E_xc and V_xc at a fixed symmetric D on a molecular grid, PySCF's `nr_rks`: per chunk ρ (and ∇ρ, σ) by `ks_density::chunk`, the functional at each point (`chunk`), and V's lower triangle as one product, an LDA's `φᵀ (w vrho φ)`, a GGA's symmetrised `φᵀB + Bᵀφ` with `B = ½ w vrho φ + 2 w vsigma ∇ρ·∇φ`, the chunks added in point order (`vxc`) | `tests/ks.rs`, `ks`'s `lda,vwn` and `pbe,pbe` E_xc, V_xc and N on water and formaldehyde at SSF levels 1 and 3; `⟨V, δD⟩` against a central difference of E_xc at a random `D = C Cᵀ`, for each; V symmetric, and the same on one thread; `tests/kohn_sham.rs`, the SCF it is put through ("A Kohn-Sham SCF", below) |
+| `ks_scf` | the self-consistent closed-shell DF-RKS of a pure functional: `fb_host_scf::rhf` at an exchange fraction of 0 with `ks::vxc` through its Fock hook, on one SSF grid (`rks`), returning the `Scf` with E_xc, the electron count and the grid | `tests/ks_scf.rs`, PySCF's `dft.RKS(mol).density_fit()` on water, formaldehyde and H2S, `lda,vwn` and `pbe,pbe` at levels 1 and 3; the energy's central difference along a seeded orbital rotation, zero at the converged orbitals and `⟨F, δD⟩` at the Hartree-Fock ones |
 | `ks_gradient` | an LDA's or a GGA's E_xc gradient at a fixed D (D's elements fixed, the AOs riding on their atoms), every grid-response term, as `response::Gradient`'s three: the explicit `−2 Σ w t` over each atom's AOs, `t = vrho ∇φ (φD) + ∇∇φ u (φD) + ∇φ (u · ∇φD)` with `u = 2 vsigma ∇ρ`, the points riding on their parents (`w (vrho ∇ρ + ∇∇ρ u)`), and `response::weight_term` at `e`; per chunk `ks::chunk` on an AO block one order past the density's, a GGA's `u · ∇φ D` one more product with D, the chunks added in point order (`gradient`) | `tests/ks_gradient.rs`, `ks`'s `grid_response=True` `lda,vwn` and `pbe,pbe` gradient goldens, weight term and total, on water and formaldehyde under SSF; on `tests/response.rs`'s seeded molecules at a random `D = C Cᵀ`, under both schemes, for each functional, the gradient against a five-point difference of E_xc with the grid and AOs rebuilt, and its translation invariance; the same on one thread |
 
 ## Dependencies
 
 As `experimental/sad_factor` takes them, by path: `fb-basis`, `fb-core`,
-`fb-io` and `fb-stamps`, which link nothing; and `rayon`, for a grid's atoms
-and points on the caller's pool. Dev-dependencies: `serde_json` (with
+`fb-io` and `fb-stamps`, which link nothing; `fb-host-scf`
+(`../host_scf`), the density-fitted closed-shell SCF `ks_scf` hands its
+hook, which links nothing and never depends on this crate; and `rayon`, for
+a grid's atoms and points on the caller's pool. Dev-dependencies: `serde_json` (with
 `float_roundtrip`, so a golden's float reads back to the bit) for the
 goldens' headers, and for seeded random inputs `rand` (no default features)
-with `rand_xorshift`'s seedable `XorShiftRng`, `proptest`, the
-workspace's property-test crate, and `fb-host-scf` (`../host_scf`), the
-closed-shell SCF `tests/kohn_sham.rs` runs; the library itself does not
-depend on it. Every crate the workspace's `Cargo.lock` holds is at that
+with `rand_xorshift`'s seedable `XorShiftRng`, and `proptest`, the
+workspace's property-test crate. Every crate the workspace's `Cargo.lock` holds is at that
 version here: this package's own `Cargo.lock` is that lock, pruned by
 cargo to this package's graph, with what `fb-host-scf`'s `faer` brings
 that the workspace has no use for, so `--locked` holds and the versions
