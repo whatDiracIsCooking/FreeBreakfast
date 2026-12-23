@@ -235,11 +235,12 @@ about the xyz frame's origin, as [`hessian.md`](hessian.md),
 "Intensities". Unlike MP2's, the field's own first-order amplitudes
 enter: `𝒟^(F)·I^x` is the field's store against x's derivative
 integrals, and `t^x·L_tt·t^F` pairs the two solves. So the three
-components are perturbations of `ccsd_hessian_amplitudes`' last batch,
-`A t^F = −ξ^F` solved and t^F kept with the coordinates': their rows
+components are one more batch of `ccsd_hessian_amplitudes` after the
+atoms', with no derivative integrals, `A t^F = −ξ^F` solved and t^F kept with the coordinates': their rows
 `K_F,x` are the store pass at S^(F) and their stacks Y^(F) and K^F
 join the response's. The element's explicit part is `Σ D_rel ∂μ_c/∂x`,
-`fb-integrals-host`'s dipole gradient at D_rel. No polarizability is
+`fb-integrals-host`'s dipole gradient at D_rel, which
+`ccsd_hessian_response` forms. No polarizability is
 formed.
 
 ## Steps
@@ -261,8 +262,8 @@ scf ─ hessian_response ──────────────────�
 | `hessian_response` | The DF-RHF Hessian's, with the whole MO stacks and the field's three columns | `steps/src/steps/hessian_response.rs` |
 | `one_electron_hessian`, `OneElectronHessian<Ccsd>` | H_explicit's one-electron and overlap terms, at `Densities<Ccsd>`' D_rel and W | `steps/src/steps/one_electron_hessian.rs` |
 | `df_hessian`, `DfHessian<Ccsd>` | H_explicit's three-center term at the store `−½ Γ3_rel`, its W_PQ the sum's metric term, no cross term | `steps/src/steps/ccsd/hessian/df.rs` |
-| `ccsd_hessian_amplitudes` | Over batches of atoms: β^x and B^x, F̃^(x), ξ^x, t^x, 𝒟^(x), Γ3_rel[β^x], the rows Kᵃ, the stacks Y^(x) and K^x; after the last batch, with the field's, the ζ^x and Q | `steps/src/steps/ccsd/hessian/amplitudes.rs` |
-| `ccsd_hessian_response` | H_response, by term, from the stacks | `steps/src/steps/ccsd/hessian/response.rs` |
+| `ccsd_hessian_amplitudes` | Over batches of atoms: β^x and B^x, F̃^(x), ξ^x, t^x, 𝒟^(x), Γ3_rel[β^x], the rows Kᵃ, the stacks Y^(x) and K^x; then the field's components as one more batch; after it ζ^x, Q and the field's block | `steps/src/steps/ccsd/hessian/amplitudes.rs` |
+| `ccsd_hessian_response` | H_response, by term, from the stacks, its field's block and the dipole derivative's explicit part | `steps/src/steps/ccsd/hessian/response.rs` |
 | `hessian`, `Hessian<Ccsd>` | The sum, its terms `explicit`, `amplitudes` and `response`, and the dipole derivative | `steps/src/steps/ccsd/hessian/sum.rs` |
 
 The pieces under them, each in `fb_cc::ccsd::hessian`: `dress`, the
@@ -312,8 +313,8 @@ field's components.
 |---|---|---|
 | `hessian_response` | As under `[mp2]` with `[hessian]`: S^[x], F^[x] and G(D^x), `3 n_mo² n`; the field's U^F, μ and G(D^F) | A batch's stacks |
 | `df_hessian` | `df_gradient`'s store and partner, `n_aux n_mo²` each, read; its terms, `n²` each | The explicit pass's batches in the ERI buffer |
-| `ccsd_hessian_amplitudes` | t^x, `n′ (o v + o² v²)`, charged and refused past the host cap with the host buffers; the rows and Q, `n²` and `n′ n`; Y^(x) and K^x, `n_mo² n′` each; a batch's first-order blocks, `3 s n_aux n_mo²`; a coordinate's S^(x), Γ3_rel[β^x], the fit's two stores and their partner, `n_aux n_mo²` each | Within `[ccsd] mem_per_gpu`, cut in turn: the sigma's and the solve's least, a column's t^x, its update and its DIIS ring on gpu0; a batch's first-order blocks on gpu0, `3 s n_aux n_mo²` (B^[x], then r^x in the same slab), with M¹, in the step's scratch; the density phases' resident sets at t and λ and their widest cut, and ζ's at its least, carved beside the sigma's and the solve's on every GPU; what they leave, the sigma's. Past them the manager's calls' scratch, their batches in the ERI buffer |
-| `ccsd_hessian_response` | U^x, F^[x], `h U^x D_rel` and `U^x W`, `n_mo² n′` each; the terms, `n′²` each, and their sum, `n²` | On gpu0 a run's `h^[x]`, `3 s n_mo²`; the `lambda_derivative` call's batches in the ERI buffer |
+| `ccsd_hessian_amplitudes` | t^x, `n′ (o v + o² v²)`, charged and refused past the host cap with the host buffers; the rows and Q, `n²` each; the field's block and rows, `3 n` each; Y^(x) and K^x, `n_mo² n′` each; a batch's first-order blocks, `3 s n_aux n_mo²`; a coordinate's S^(x), Γ3_rel[β^x], the fit's two stores and their partner, `n_aux n_mo²` each | Within `[ccsd] mem_per_gpu`, cut in turn: the sigma's and the solve's least, a column's t^x, its update and its DIIS ring on gpu0; a batch's first-order blocks on gpu0, `3 s n_aux n_mo²` (B^[x], then r^x in the same slab), with M¹, in the step's scratch; the density phases' resident sets at t and λ and their widest cut, and ζ's at its least, carved beside the sigma's and the solve's on every GPU; what they leave, the sigma's. Past them the manager's calls' scratch, their batches in the ERI buffer |
+| `ccsd_hessian_response` | U^x, F^[x], S^[x], `h U^x D_rel` and `U^x W`, `n_mo² n′` each; the terms, `n′²` each; the part, `n²`, its field's block and the dipole's explicit part, `3 n` each | On gpu0 a run's `h^[x]`, `3 s n_mo²`; the `lambda_derivative` call's batches in the ERI buffer |
 | `hessian` | The sum and the dipole derivative, `n²` and `3 n` | The harmonic analysis's eigensolve on gpu0 |
 
 ## The bars
@@ -349,10 +350,10 @@ does not see them: each part is symmetric by construction.
 | The sum's asymmetry; its sum over atoms per axis | 1e-10 of max \|H\|; 1e-8 | each part's rounding, every part symmetric by construction; translational invariance, the solves' tolerances over the atoms |
 | The device Hessian against the generated references; its frequencies | 1e-7 hartree/bohr²; 1e-2 cm⁻¹ | the references' own error, the solves' first-order terms above under it; the Hessian's error through the mass-weighting |
 | The device t^x against the dense | 1e-7 in the largest element | the references' bar; the solve's 1e-9 over a denominator of order 0.1 Eh under it |
-| The explicit, amplitudes' and response parts on the device against the dense script's | 1e-9 of the part's largest element; the amplitudes' and response parts with the t^x and CPHF coefficients above at their tolerances | the fit's solves at the JKFIT sets' conditioning, as [`hessian.md`](hessian.md)'s explicit terms |
+| The explicit, amplitudes' and response parts on the device against the dense script's, and the field's blocks against the references' | 1e-9 of the part's largest element; the amplitudes' and response parts with the t^x and CPHF coefficients above at their tolerances | the fit's solves at the JKFIT sets' conditioning, as [`hessian.md`](hessian.md)'s explicit terms |
 | Q on the device: its asymmetry; against the dense | 1e-10 of its largest element; 1e-8 of it | rounding, L_tt symmetric; `δt·ζ^y`, t^x's 1e-9 over the denominators against ζ of order one |
 | The device dipole derivative against the Richardson difference of the dense relaxed dipole; against the dense analytic one; its sum over atoms less the charge | 1e-6 e; 1e-8 e; 1e-8 e | [`mp2_hessian.md`](mp2_hessian.md)'s rows, by the same analysis |
-| The IR intensities against #4901's | 0.1 km/mol | [`hessian.md`](hessian.md)'s intensities' row at the dipole derivative's 1e-6 |
+| The IR intensities against the references' | 0.1 km/mol | [`hessian.md`](hessian.md)'s intensities' row at the dipole derivative's 1e-6 |
 
 ## What the equations were checked against
 

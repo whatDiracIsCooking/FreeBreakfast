@@ -37,8 +37,8 @@ write = true           # write them, on by default
 [ccsd_hessian_amplitudes] # the first-order amplitudes t^x, one solve a coordinate, and the amplitudes' part; within [ccsd] mem_per_gpu
 tolerance = 1e-9       # default 1e-9: the bound on the largest element of a column's last Jacobi update
 max_iterations = 100   # default [ccsd] max_iterations': a column's iterations before an error
-load = false           # read the part, Q and the stacks from the input; t^x is in no file
-write = false          # absent or false: nothing, the default; true: ccsd_hessian_amplitudes.json, the solves' record, and the part, Q and the stacks Y^(x) and K^x as .npy
+load = false           # read the part, Q, the field's block and the stacks from the input; t^x is in no file
+write = false          # absent or false: nothing, the default; true: ccsd_hessian_amplitudes.json, the solves' record, and the part, Q, the field's block and the stacks Y^(x) and K^x as .npy
 
 [ccsd_hessian_response] # load: read the response part's six terms; write: them, off by default
 load = false
