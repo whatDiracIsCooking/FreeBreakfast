@@ -52,6 +52,7 @@
 pub mod adjoint_xy;
 pub mod canonical;
 pub mod casci;
+pub mod coupled;
 pub mod cubic;
 pub mod derivative;
 pub mod df_cubic;

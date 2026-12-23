@@ -1,0 +1,21 @@
+# The coupled solve's point (tests/device/coupled_device.rs): this tree's
+# SA-CASSCF at equal weights, cc-pVDZ / cc-pVDZ-JKFIT, its C, roots and
+# casscf.json committed as coupled_decapentaene_c.npy, _ci.npy and .json
+# (tests/data/README.md has the command).
+output = "../../../../.temp/coupled_decapentaene"
+
+[molecule]
+xyz = "../../../../tests/data/decapentaene.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 10
+nelecas = 10
+active = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]
+nroots = 2
+conv_tol_grad = 1e-8

@@ -26,7 +26,7 @@ page (#3094), and so do the NEVPT2 gradient and coupling
 | The two-electron terms | **One store and a list of Coulomb pairs**, one `EriManager::gradient_stores` pass ([`mp2_gradient.md`](mp2_gradient.md), "The store"): the derivative integrals are walked once a gradient, whatever the case | The gradient is linear in Γ and W_PQ; the store's shape is the DF-MP2 gradient's, so no new pass and no change to `integrals/gpu/src/df_eri/gradient.rs` ("The store and the pairs") |
 | The store's shape | Left factor C_occ; right factor C_occ for a functional alone (`n_occ × n_occ`), C (`n_occ × n_mo`) once the orbital response is in it; scale −1; partner the unfitted pairs T over the same factors | Every term fits it, the response's κ folded into the slab since C κ lies in C's span; the prototype held each case to PySCF ("What the equations were checked against") |
 | The functional | One form for every case: ω E_cc + E_act(γ, Γ) at a core weight ω, 1 for a root and 0 for a coupling or a mix summing to 0 | The energy is affine in the active RDMs at fixed orbitals, so a root, a mix, z_c's transition RDMs and a coupling's numerator differ only in (γ, Γ, ω) |
-| The Z-vector | `fb_recipes::pcg` over the CI-relaxed Hessian H̃ ([`casscf.md`](casscf.md), "The CI-relaxed Hessian"), one column, the true residual, one restart, after the block solve's probe column, which refuses a saddle of the averaged energy; z_c in PySCF's `gen_g_hop` coordinates, unweighted; Θ read off z_c's part along the roots | The C++ tree's solve, which `zvector`'s tests hold; its Schur block solve, `BlockTenants::solve`, is the Hessian's and the NEVPT2 Lagrangian's ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The Z-vector's right-hand sides"), and the coupled solvers are not ported |
+| The Z-vector | `fb_recipes::pcg` over the CI-relaxed Hessian H̃ ([`casscf.md`](casscf.md), "The CI-relaxed Hessian"), one column, the true residual, one restart, after the block solve's probe column, which refuses a saddle of the averaged energy; z_c in PySCF's `gen_g_hop` coordinates, unweighted; Θ read off z_c's part along the roots | The C++ tree's solve, which `zvector`'s tests hold; its Schur block solve, `BlockTenants::solve`, is the Hessian's and the NEVPT2 Lagrangian's ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The Z-vector's right-hand sides"); the coupled solve, `fb_mcscf::coupled`, is beside it with no caller yet |
 | Dynamic weights | One Z-vector a root and a correction u from them, by the Woodbury identity, the rest the fixed-weight Lagrangian at the converged weights | The weights' response is rank `nroots`, so the operator H̃ + G W′ᵀ Gᵀ is never formed ("Dynamic weights") |
 | Where it runs | The Z-vector and the densities on gpu0 in fp64, every J and K and the derivative pass through the manager over every GPU; the one-electron terms and the CSF term on the host | As the energy's: nothing is split but the manager's passes, so a result is the same on any GPU count by construction |
 
@@ -206,6 +206,20 @@ Z-vector:
   stretched water's SA-3 one step apart, 47 products of H̃ cold to 31.
   The step trusts the last one's curvature: a saddle reached within it
   is not probed for.
+- **The coupled solve** (`fb_mcscf::coupled::Tenants::solve`), beside
+  the block solve and over its right-hand sides: the unreduced system over
+  (λ_o, λ_c) in the energy's rows, root r's CI rows at `2 w_r` so the
+  operator is symmetric, by one `pcg` a column whose product is
+  `RelaxedHessian::apply_coupled`, one J/K call and two sigmas a root and
+  no inner solve, every λ_c,r projected off the roots before it and its
+  CI rows after it, preconditioned by `1 / diag(H)` over the pairs and
+  `1 / (2 w_r max(|diag(H₀) − E_r|, 1e-3))` over root r's CI rows, to the
+  tolerance times `min(1, min_r 2 w_r)`, which holds the unreduced
+  residual in the block solve's coordinates to the tolerance. It takes
+  the block solve's probe, once an H̃. It refuses weights with a rotating
+  pair and takes no dynamic weights. It trades the block solve's inner CI
+  sweeps for J/K calls, more products and far fewer sigmas, and wins
+  where a sigma costs more than its share of a call.
 - **The rotations among the roots.** At unequal weights each pair r < s
   whose weights differ past 1e-8 of the larger is a parameter of the
   averaged energy, with curvature 2 (w_r − w_s)(E_s − E_r). H̃ eliminates
