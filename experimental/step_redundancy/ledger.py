@@ -21,12 +21,14 @@ first points, then the step and the two runs it is read against:
 `table` reads their `timing.json` and logs into `redundancy.md`: one row a
 stage, its calls and seconds a run, beside #4981's two-run step
 (`baseline_4981.json`), and what each port took off. `walks` writes
-`walks.md`, the class walks backwards inside.
+`walks.md`, the class walks backwards inside, and `rhs` writes `rhs.md`,
+the right-hand sides inside.
 
     ledger.py run [--binary B] [--lrsb DIR]   # under the card's lock
     ledger.py table                           # writes redundancy.md
     ledger.py walks                           # writes walks.md
     ledger.py write                           # writes write.md
+    ledger.py rhs                             # writes rhs.md
 
 Decapentaene's step is `step.toml`, carried from `converged.toml`'s run.
 L-RSB's (`--lrsb DIR`, the inputs' `.temp/nevpt2/rsb/sim/`) is
@@ -1657,6 +1659,197 @@ are good to the clock's tick, 1 ms here.
 the release binary at 391cff945, one run each."""
 
 
+# ---------------------------------------------------------------- rhs.md
+
+# The right-hand sides (redundancy.md's stage "The right-hand sides"): the
+# state's and h_PQ's four scopes under the Lagrangian, each a root of the
+# table, its owner's word before it.
+RHS_RUNS = ("cold", "step")
+RHS = [
+    (owner, base + (scope,))
+    for owner, base in (("the state's", L), ("h_PQ's", HPQ))
+    for scope in ("orbital source", "z^c", "z^c adjoint", "right-hand side")
+]
+# What each scope is, by its name: a J/K pass, a device contraction, a host
+# loop or a copy. A trace scope times the host: a copy's waits hold the
+# device's work enqueued before it.
+KIND = {
+    "D, Λ back-transformed against B": "a host loop: `EriManager::lambda`, "
+    "the J/K call's shape, whose host stages each aux batch's rows of Λ's "
+    "slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its "
+    "gathers and two gemms enqueued behind them",
+    "Λ's columns down": "a copy",
+    "D up, X and A": "a copy, two gemms and a permute",
+    "z^c": "a copy down and up, z^c's multipliers on the host",
+    "γ and D": "the roots' γ, a copy down and up, D on the host",
+    "B's rows gathered, a host loop": "a host loop",
+    "B's rows up": "a copy",
+    "the batch's contractions": "a device contraction, enqueued",
+    "Λ^Φ onto Λ's rows": "a device contraction, enqueued",
+    "Λ^Φ down": "a copy, the batch's contractions' device time in its waits",
+    "Λ^Φ scattered onto Λ's host rows, a host loop": "a host loop",
+    "𝒲 and Φ down, the sigma's operator": "a copy, the operator on the host",
+    "y^c": "a sigma, a device contraction",
+    **{
+        k: "the J/K pass"
+        for k in (
+            "broadcast",
+            "contract",
+            "rows of B",
+            "half-transform",
+            "shared half-transform",
+            "J",
+            "K",
+            "reduce",
+            "transform",
+        )
+    },
+}
+
+
+def rhs_rows(st: dict) -> tuple[list[dict], float, float]:
+    """One run's rows: every scope under each root (a root with none is a
+    row itself), its own time; the roots' total, and what no row covers."""
+    rows, total, covered = [], 0.0, 0.0
+    for owner, path in RHS:
+        root = node(st, path)
+        if root is None:
+            continue
+        total += root["total"] * NS
+        label = (f"{owner} {path[-1]}",)
+        if not root.get("scopes"):
+            rows.append(
+                {
+                    "path": label,
+                    "calls": root["count"],
+                    "own": root["total"] * NS,
+                    "total": root["total"] * NS,
+                    "waits": root["blocked"] * NS,
+                }
+            )
+            continue
+        for row in walk_rows(root):
+            rows.append({**row, "path": label + row["path"]})
+    covered = sum(r["own"] for r in rows)
+    return rows, total, total - covered
+
+
+def rhs_table(name: str, into: Path) -> tuple[list[str], dict]:
+    runs = [into / n for n in RHS_RUNS]
+    steps = [{s["name"]: s for s in load(r)["steps"]}["nevpt2_response"] for r in runs]
+    got = [rhs_rows(st) for st in steps]
+    per = [{r["path"]: r for r in g[0]} for g in got]
+    paths = list(per[0]) + [p for p in per[1] if p not in per[0]]
+    none = {"calls": 0, "own": 0.0, "total": 0.0, "waits": 0.0}
+    lines = [f"### {name}", ""]
+    head = "| Row (own time) | What it is |"
+    for n in RHS_RUNS:
+        head += f" `{n}` calls | `{n}` s | `{n}` waits s |"
+    lines += [head, "|---|---|" + "---|---|---|" * len(RHS_RUNS)]
+    for p in paths:
+        cells = [per[j].get(p, none) for j in range(len(runs))]
+        lines.append(
+            f"| {' › '.join(p)} | {KIND.get(p[-1], '')} |"
+            + "".join(
+                f" {c['calls']} | {c['own']:.3f} | {c['waits']:.3f} |" for c in cells
+            )
+        )
+    lines.append(
+        "| rest: the roots' own, no scope under them | |"
+        + "".join(f" | {g[2]:.3f} | |" for g in got)
+    )
+    lines.append(
+        "| **The right-hand sides** | |"
+        + "".join(
+            f" {sum(node(st, p)['count'] for _, p in RHS if node(st, p))} | "
+            f"**{g[1]:.3f}** | |"
+            for st, g in zip(steps, got, strict=True)
+        )
+    )
+    lines.append("")
+    step = RHS_RUNS.index("step")
+    lead = sorted(got[step][0], key=lambda r: r["own"])[::-1][:3]
+    lines.append("The three rows that lead in the step, what each is:")
+    lines.append("")
+    for r in lead:
+        lines.append(
+            f"- {' › '.join(r['path'])}: {r['own']:.3f} s, {r['waits']:.3f} s "
+            f"of it waits, over {r['calls']} calls. {KIND.get(r['path'][-1], '')}."
+        )
+    lines.append("")
+    checks = {
+        "rest": [g[2] for g in got],
+        "totals": [g[1] for g in got],
+        "energies": [qd_energies(r) for r in runs],
+    }
+    return lines, checks
+
+
+def rhs_acceptance(checks: dict, reference: list[list[float]]) -> list[str]:
+    lines = []
+    for j, n in enumerate(RHS_RUNS):
+        r = checks["rest"][j]
+        verdict = "pass" if abs(r) <= SUM_BAR_S else "FAIL"
+        lines.append(
+            f"- `{n}`: the named rows sum to the right-hand sides' "
+            f"{checks['totals'][j]:.3f} s within {abs(r):.3f} s (the rest row), "
+            f"against {SUM_BAR_S} s: {verdict}"
+        )
+    for j, n in enumerate(RHS_RUNS):
+        got, want = checks["energies"][j], reference[j]
+        de = max(abs(x - y) for x, y in zip(got, want, strict=True))
+        verdict = "pass" if de <= ENERGY_BAR else "FAIL"
+        lines.append(
+            f"- `{n}`: QD energies {got} against redundancy.md's {want}: "
+            f"max |ΔE| {de:.2e} hartree against {ENERGY_BAR:.0e}: {verdict}"
+        )
+    return lines
+
+
+def cmd_rhs(args: argparse.Namespace) -> None:
+    out = [RHS_HEADER, ""]
+    fails, printed = False, []
+    for system, name, into in SYSTEMS:
+        if not all((into / n / "timing.json").exists() for n in RHS_RUNS):
+            out += [f"### {name}", "", "Not run: `runs/` holds no step of it.", ""]
+            printed.append(f"{name}: not run")
+            fails |= system == "decapentaene"
+            continue
+        body, checks = rhs_table(name, into)
+        acc = rhs_acceptance(checks, redundancy_energies(name))
+        out += [*body, "Acceptance (`ledger.py rhs`' check):", "", *acc, ""]
+        printed += [name, *acc]
+        fails |= any("FAIL" in line for line in acc)
+    (HERE / "rhs.md").write_text("\n".join(out))
+    print("\n".join(printed))
+    if fails:
+        sys.exit(1)
+
+
+RHS_HEADER = """# The right-hand sides, inside
+
+Written by `ledger.py rhs` from `runs/` (`README.md` says how they were
+run): the inside of `redundancy.md`'s stage "The right-hand sides", each
+state's and h_PQ's `orbital source`, `z^c`, `z^c adjoint` and `right-hand
+side` under `nevpt2_response › lagrangian` (h_PQ's under `h_PQ
+lagrangian`), for the carried step (`step`) and `cold`. One row a scope
+under them, at its own time (its total less its children's), the scope's
+path written down to it; a root with no scope under it (`z^c`) is a row
+whole. "rest:" is the roots' own time, which no row covers. Waits are the
+host's time blocked in a sync inside the row, its own. The scopes under
+`orbital source` and `z^c adjoint` are `trace` scopes (#5412); the J/K
+pass's under `right-hand side` are the J/K call's own. A trace scope times
+the host, so a device contraction's row is its enqueue, and its device
+time lands in the next copy's waits.
+
+#5412's runs: one H100 PCIe 80GB behind an x86 host, the card's lock held,
+the release binary at b9527b899 with #5412's scopes, one run each of
+`step` and `cold`; `earlier` and `previous` are #5411's, at 391cff945.
+redundancy.md's 12.7 s for L-RSB's step is #4986's GH200's, and the
+acceptance applies its form, the rows summing to the total within the rest
+row's 1 s, to this card's total."""
+
+
 def walk(node: dict, depth: int = 0, out=None) -> list[str]:
     """The scope tree as indented lines: name, count, total ms."""
     out = [] if out is None else out
@@ -1698,6 +1891,8 @@ def main() -> None:
         "--bulk", action="store_true", help="time a bulk re-write of each Λ file"
     )
     write.set_defaults(func=cmd_write)
+    rhs = sub.add_parser("rhs", help="write rhs.md from runs/")
+    rhs.set_defaults(func=cmd_rhs)
     tree = sub.add_parser("tree", help="print a run's scope tree")
     tree.add_argument("run")
     tree.set_defaults(func=cmd_tree)

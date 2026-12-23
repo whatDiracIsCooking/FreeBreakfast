@@ -83,7 +83,7 @@ use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
 };
-use fb_core_gpu::turn_read;
+use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{BMo, Functional, LambdaAt, LambdaMo, rows};
@@ -658,6 +658,7 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     // Each root's γ, down; γ_SA on the host, symmetrized, and D up.
     {
+        let _gamma = scope!(trace, "γ and D");
         let (mut gammas, mut sigma_scratch) = split_at_mut(&mut rest, aa * roots);
         for r in 0..roots {
             sigma.rdm1(
@@ -735,6 +736,7 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         match b_mo {
             BMo::Device(b_mo) => permute(gpu, 1.0, (&b_mo, &rows_of), 0.0, (&mut b, &packed))?,
             BMo::Host(b_mo) => {
+                let gather = scope!(trace, "B's rows gathered, a host loop");
                 let mut end = crate::home(host, "nevpt2 z^c adjoint's");
                 for (to, from) in end[..nb * mm]
                     .chunks_exact_mut(nb)
@@ -742,6 +744,8 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 {
                     to.copy_from_slice(&from[q0..q0 + nb]);
                 }
+                drop(gather);
+                let _up = scope!(trace, "B's rows up");
                 *host = Some(turn_read!(stream.upload(&mut b, end)?)?);
                 gpu.gemv(
                     OP_N,
@@ -768,6 +772,7 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             }
         }
         let (g_b, w_b) = (part(&g, q0, nb), part(&w, q0, nb));
+        let contract = scope!(trace, "the batch's contractions");
         // 𝒲 = Σ_L w_L B_L,aa − ½ Σ_{L,r} B_L,rt (z B_L)_ru over the batch,
         // as `adjoint`'s.
         gpu.gemm_strided_batched(
@@ -843,15 +848,20 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             OP_N, OP_T, wi, mmi, 1, 1.0, &w_b, wi, &d, mmi, 1.0, &mut prod, wi,
         )?;
         permute(gpu, -0.5, (&left, &packed), 1.0, (&mut prod, &packed))?;
+        drop(contract);
         match &mut lambda {
             LambdaAt::Device(lambda) => {
+                let _onto = scope!(trace, "Λ^Φ onto Λ's rows");
                 permute(gpu, 1.0, (&prod, &packed), 1.0, (lambda, &rows_of))?;
             }
             // Down, and onto the host Λ's aux rows [q0, q0 + nb) of each
             // orbital pair, the reverse of B's gather.
             LambdaAt::Host(lambda) => {
+                let down = scope!(trace, "Λ^Φ down");
                 let end = crate::home(host, "nevpt2 z^c adjoint's");
                 let end = turn_read!(stream.download(end, &part(&prod, 0, nb * mm))?)?;
+                drop(down);
+                let _scatter = scope!(trace, "Λ^Φ scattered onto Λ's host rows, a host loop");
                 for (to, from) in lambda
                     .chunks_exact_mut(q)
                     .zip(end[..nb * mm].chunks_exact(nb))
@@ -866,6 +876,7 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         q0 += nb;
     }
     // Φ = ⟨z, f⟩, after 𝒲 in its read.
+    let operator_scope = scope!(trace, "𝒲 and Φ down, the sigma's operator");
     gpu.gemv(
         OP_T,
         mmi,
@@ -894,8 +905,10 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         sigma.set_integrals(stream, 0.0, operator, eri, end)?
     )?);
 
+    drop(operator_scope);
     // y^c: one sigma of the roots, each column added at its weight.
     {
+        let _y_c = scope!(trace, "y^c");
         let (mut y_c, mut sigma_scratch) = split_at_mut(&mut rest, n_det * roots);
         sigma.apply(
             gpu,
