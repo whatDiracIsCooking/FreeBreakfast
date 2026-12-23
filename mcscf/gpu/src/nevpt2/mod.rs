@@ -54,6 +54,10 @@
 //!   class energy's Hessian-vector product through the class solve's
 //!   tangent, for every class with a solve, forward over [`pc_adjoint`]'s
 //!   reverse pass at fixed multipliers, for the Hessian.
+//! - **Partially contracted NEVPT2's third order** ([`pc_second`]): a
+//!   class's bars' second tangent along a line of its inputs at the kept
+//!   span held, the class solve's second tangent through its own
+//!   factorization, for the cubic.
 //! - **PC's Schur lift** ([`pc_lift`]): how a class metric's null modes
 //!   rise at second order along a path of the CI vector, and a ket's
 //!   null modes' overlap with each bra, for the Hessian's refusal.
@@ -122,6 +126,7 @@ pub mod pc;
 pub mod pc_adjoint;
 pub mod pc_hvp;
 pub mod pc_lift;
+pub mod pc_second;
 pub mod qd;
 pub mod qd_adjoint;
 pub mod qd_hvp;
