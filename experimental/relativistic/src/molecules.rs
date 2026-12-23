@@ -2,13 +2,21 @@
 //! the Rust half of `reference/common.py`.
 //!
 //! `reference/data/molecules.json`, written by `reference/molecules.py`, is
-//! the one table both sides read: water, H2S, HBr, formaldehyde and
-//! thioformaldehyde, turned off every axis, and the atoms O, S and Br, in
-//! bohr, each with its charge and multiplicity. [`load`] gives one as an
-//! [`fb_basis::molecule::Molecule`]; [`TestMolecule::basis`] places it in
-//! the carried cc-pVDZ, [`Contraction::Contracted`] as `fb_io::basis`
-//! reads it or [`Contraction::Uncontracted`] ([`uncontracted`]), ready for
-//! the integrals (primitive-normalized).
+//! the one table both sides read: water, H2S, HBr, HI, formaldehyde and
+//! thioformaldehyde, turned off every axis, and the atoms O, S, Br and I,
+//! in bohr, each with its charge and multiplicity. [`load`] gives one as an
+//! [`fb_basis::molecule::Molecule`].
+//!
+//! A case has two axes. The set, [`BasisName`]: the carried cc-pVDZ
+//! (milestone 103's one set, which stops at Kr) or x2c-SVPall (H, Br and I,
+//! milestone 107's heavy set, `reference/data/basis/x2c-SVPall.json`, read
+//! by path). [`names_in`] says which molecules a set runs. The form,
+//! [`Contraction`]: [`Contraction::Contracted`] as `fb_io::basis` reads
+//! the document, or [`Contraction::Uncontracted`] ([`uncontracted`]).
+//! [`TestMolecule::basis_in`] places a molecule in both, ready for the
+//! integrals (primitive-normalized); [`TestMolecule::basis`] is its
+//! cc-pVDZ. [`TestMolecule::case`] is the case's reference-file stem,
+//! `common.py`'s `TreeMole.case`.
 //!
 //! A reference array is a column-major `.npy` under `reference/data/`, in
 //! the tree's AO order and normalization (`common.py`'s `to_tree`), read by
@@ -51,6 +59,51 @@ impl Contraction {
     }
 }
 
+/// Which set a molecule is placed in: the second axis beside
+/// [`Contraction`], `common.py`'s `basis=`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasisName {
+    /// cc-pVDZ as the binary carries it (`data/basis/cc-pVDZ.json`):
+    /// H through Kr.
+    CcPvdz,
+    /// x2c-SVPall, the Basis Set Exchange's document for H, Br and I,
+    /// `reference/data/basis/x2c-SVPall.json`, read by path.
+    X2cSvpAll,
+}
+
+impl BasisName {
+    /// Both, cc-pVDZ first, `common.py`'s `BASES`.
+    pub const ALL: [BasisName; 2] = [BasisName::CcPvdz, BasisName::X2cSvpAll];
+
+    /// The set's name, `common.py`'s `basis=` and a key of
+    /// `molecules.json`'s `sets`: `cc-pVDZ`, `x2c-SVPall`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            BasisName::CcPvdz => "cc-pVDZ",
+            BasisName::X2cSvpAll => "x2c-SVPall",
+        }
+    }
+
+    /// The set as `fb_io::basis::resolve_basis` reads it, contracted: by
+    /// name from the compiled-in table (cc-pVDZ), or by path (x2c-SVPall,
+    /// which comes back unnamed, as every path-read set does).
+    ///
+    /// # Errors
+    ///
+    /// The document cannot be read or parsed.
+    pub fn stamp(self) -> Result<BasisStamp> {
+        match self {
+            BasisName::CcPvdz => fb_io::basis::resolve_basis(self.label()),
+            BasisName::X2cSvpAll => fb_io::basis::read_basis(
+                &reference_dir()
+                    .join("basis")
+                    .join(format!("{}.json", self.label())),
+            ),
+        }
+    }
+}
+
 /// One entry of `molecules.json`.
 #[derive(Clone, Debug)]
 pub struct TestMolecule {
@@ -58,25 +111,64 @@ pub struct TestMolecule {
     pub name: String,
     /// The atoms in bohr, the charge and the multiplicity.
     pub molecule: Molecule,
-    /// The carried basis's name, as `fb_io::basis::resolve_basis` takes it.
+    /// The default set's name, `molecules.json`'s `basis`
+    /// ([`BasisName::CcPvdz`]'s label), as `fb_io::basis::resolve_basis`
+    /// takes it.
     pub basis_name: String,
 }
 
 impl TestMolecule {
-    /// The molecule in its basis in `contraction`, placed and
-    /// primitive-normalized, as `fb-integrals-host` takes it.
+    /// The molecule in its default set, cc-pVDZ, in `contraction`: placed
+    /// and primitive-normalized, as `fb-integrals-host` takes it.
     ///
     /// # Errors
     ///
     /// The basis is not carried, or lacks one of the molecule's elements.
     pub fn basis(&self, contraction: Contraction) -> Result<BasisSet> {
-        let stamp = fb_io::basis::resolve_basis(&self.basis_name)?;
-        let stamp = match contraction {
-            Contraction::Contracted => stamp,
-            Contraction::Uncontracted => uncontracted(&stamp),
-        };
-        stamp.primitive_normalized().place(&self.molecule)
+        place(
+            fb_io::basis::resolve_basis(&self.basis_name)?,
+            contraction,
+            &self.molecule,
+        )
     }
+
+    /// The molecule in `set`, in `contraction`: placed and
+    /// primitive-normalized, as `fb-integrals-host` takes it.
+    /// `basis_in(BasisName::CcPvdz, c)` is `basis(c)`.
+    ///
+    /// # Errors
+    ///
+    /// The set cannot be read, or lacks one of the molecule's elements
+    /// (cc-pVDZ has no I; x2c-SVPall carries H, Br and I only).
+    pub fn basis_in(&self, set: BasisName, contraction: Contraction) -> Result<BasisSet> {
+        place(set.stamp()?, contraction, &self.molecule)
+    }
+
+    /// The stem of this case's reference files: `<name>_<contraction>` in
+    /// cc-pVDZ (milestone 103's names), `<name>_<set>_<contraction>` in
+    /// another set, the set's label lowercased (`hi_x2c-svpall_contracted`);
+    /// `common.py`'s `TreeMole.case`.
+    #[must_use]
+    pub fn case(&self, set: BasisName, contraction: Contraction) -> String {
+        match set {
+            BasisName::CcPvdz => format!("{}_{}", self.name, contraction.label()),
+            BasisName::X2cSvpAll => format!(
+                "{}_{}_{}",
+                self.name,
+                set.label().to_lowercase(),
+                contraction.label()
+            ),
+        }
+    }
+}
+
+/// `stamp` in `contraction`, primitive-normalized, placed on `molecule`.
+fn place(stamp: BasisStamp, contraction: Contraction, molecule: &Molecule) -> Result<BasisSet> {
+    let stamp = match contraction {
+        Contraction::Contracted => stamp,
+        Contraction::Uncontracted => uncontracted(&stamp),
+    };
+    stamp.primitive_normalized().place(molecule)
 }
 
 /// `stamp` uncontracted: for each element, every distinct `(l, exponent)`
@@ -181,6 +273,28 @@ pub fn names() -> Result<Vec<String>> {
         .collect()
 }
 
+/// The molecules `set` runs, in `molecules.json`'s `sets` (cc-pVDZ
+/// milestone 103's eight, x2c-SVPall HBr, HI and I), in that list's order.
+///
+/// # Errors
+///
+/// `molecules.json` cannot be read or has no list for `set`.
+pub fn names_in(set: BasisName) -> Result<Vec<String>> {
+    let table = read_json("molecules.json")?;
+    let list = table
+        .get("sets")
+        .and_then(|sets| sets.get(set.label()))
+        .and_then(Value::as_array)
+        .ok_or_else(|| Error::config(format!("molecules.json has no sets.{}", set.label())))?;
+    list.iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::config("a sets entry is not a string"))
+        })
+        .collect()
+}
+
 /// The molecule `name` of `molecules.json`.
 ///
 /// # Errors
@@ -241,7 +355,8 @@ pub fn load(name: &str) -> Result<TestMolecule> {
     })
 }
 
-/// Every molecule of `molecules.json`, in its order.
+/// Every molecule of `molecules.json`, in its order. Not every one is in
+/// every set: [`names_in`] says which a set runs.
 ///
 /// # Errors
 ///

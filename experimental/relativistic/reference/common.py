@@ -10,9 +10,13 @@ major, under `data/`. The Rust tests read the same files
 The conventions, each settled by `molecules.py`'s S, T and V against
 `fb-integrals-host` (`tests/harness.rs`):
 
-- **The basis is the tree's**, `data/basis/cc-pVDZ.json` (the BSE document
-  the binary compiles in), never PySCF's builtin of the same name, whose
-  contractions differ. `contracted` is the document's shells, one shell per
+- **The basis is the tree's**: a BSE document of `BASIS_FILES`, by the
+  set's name (`basis=`). `cc-pVDZ` (the default, milestone 103's one set) is
+  `data/basis/cc-pVDZ.json`, the document the binary compiles in;
+  `x2c-SVPall` (milestone 107's heavy set) is this directory's
+  `data/basis/x2c-SVPall.json`, H, Br and I only, which the Rust side reads
+  by path. Never PySCF's builtin of the same name, whose contractions can
+  differ. `contracted` is the document's shells, one shell per
   coefficient column (as `fb_io::basis` reads it); `uncontracted` is every
   distinct exponent of each l its own one-primitive shell of coefficient 1,
   l ascending, tightest first (`fb_relativistic::molecules::uncontracted`).
@@ -49,9 +53,16 @@ HERE = pathlib.Path(__file__).resolve().parent
 DATA = HERE / "data"
 ROOT = HERE.parents[2]
 
-# The one carried set the milestone runs in.
+# The sets a reference is run in, by name (`fb_relativistic::molecules::
+# BasisName`'s labels), and each one's BSE document. `BASIS_NAME` is the
+# default, milestone 103's one set.
+BASIS_FILES = {
+    "cc-pVDZ": ROOT / "data" / "basis" / "cc-pVDZ.json",
+    "x2c-SVPall": DATA / "basis" / "x2c-SVPall.json",
+}
+BASES = tuple(BASIS_FILES)
 BASIS_NAME = "cc-pVDZ"
-BASIS_FILE = ROOT / "data" / "basis" / "cc-pVDZ.json"
+BASIS_FILE = BASIS_FILES[BASIS_NAME]
 
 # The tree's Bohr radius (fb_core::constants, CODATA 2018), for the
 # geometries molecules.py writes from angstrom.
@@ -99,10 +110,19 @@ def light_speed() -> float:
     return float(load_json("constants.json")["LIGHT_SPEED"])
 
 
-def _document_shells(z: int) -> list[tuple[int, list[float], list[float]]]:
-    """Element `z`'s shells as the tree reads the document: one
+def basis_file(basis: str) -> pathlib.Path:
+    """The BSE document of the set named `basis` (one of `BASES`)."""
+    if basis not in BASIS_FILES:
+        raise ValueError(f"basis {basis!r} is not one of {BASES}")
+    return BASIS_FILES[basis]
+
+
+def _document_shells(z: int, basis: str) -> list[tuple[int, list[float], list[float]]]:
+    """Element `z`'s shells as the tree reads `basis`'s document: one
     `(l, exponents, coefficients)` per coefficient column, in order."""
-    doc = json.loads(BASIS_FILE.read_text())
+    doc = json.loads(basis_file(basis).read_text())
+    if str(z) not in doc["elements"]:
+        raise KeyError(f"{basis} carries no element {z}")
     out = []
     for shell in doc["elements"][str(z)]["electron_shells"]:
         exponents = [float(e) for e in shell["exponents"]]
@@ -117,12 +137,12 @@ def _document_shells(z: int) -> list[tuple[int, list[float], list[float]]]:
 
 
 def element_shells(
-    z: int, contraction: str
+    z: int, contraction: str, basis: str = BASIS_NAME
 ) -> list[tuple[int, list[float], list[float]]]:
-    """Element `z`'s shells in the tree's order: the document's
+    """Element `z`'s shells of `basis` in the tree's order: the document's
     (`contracted`), or every distinct `(l, exponent)` of them its own
     one-primitive shell, l ascending, tightest first (`uncontracted`)."""
-    shells = _document_shells(z)
+    shells = _document_shells(z, basis)
     if contraction == "contracted":
         return shells
     if contraction != "uncontracted":
@@ -145,10 +165,19 @@ class TreeMole:
     mol: object
     order: np.ndarray
     norms: np.ndarray
+    basis: str = BASIS_NAME
 
     @property
     def nao(self) -> int:
         return int(self.order.size)
+
+    @property
+    def case(self) -> str:
+        """The stem of this case's reference files: `<name>_<contraction>`
+        in cc-pVDZ (milestone 103's names), `<name>_<set>_<contraction>`
+        in another set, the set's name lowercased (`hi_x2c-svpall_contracted`).
+        `TestMolecule::case` in Rust is the same."""
+        return case(self.name, self.contraction, self.basis)
 
     def to_tree(self, array, axes=None) -> np.ndarray:
         """`array` with each AO axis in `axes` (default: the last two)
@@ -202,25 +231,41 @@ def molecule(name: str) -> dict:
     return molecules[name]
 
 
-def molecule_names() -> list[str]:
-    """Every molecule of `data/molecules.json`, in its order."""
-    return list(load_json("molecules.json")["order"])
+def case(name: str, contraction: str, basis: str = BASIS_NAME) -> str:
+    """`TreeMole.case` without building the molecule."""
+    basis_file(basis)
+    if basis == BASIS_NAME:
+        return f"{name}_{contraction}"
+    return f"{name}_{basis.lower()}_{contraction}"
 
 
-def mole(name: str, contraction: str = "contracted", **kwargs) -> TreeMole:
+def molecule_names(basis: str | None = None) -> list[str]:
+    """Every molecule of `data/molecules.json`, in its order; with `basis`,
+    only those run in that set (the table's `sets`), in the set's order."""
+    table = load_json("molecules.json")
+    if basis is None:
+        return list(table["order"])
+    basis_file(basis)
+    return list(table["sets"][basis])
+
+
+def mole(
+    name: str, contraction: str = "contracted", basis: str = BASIS_NAME, **kwargs
+) -> TreeMole:
     """PySCF's molecule `name` from `data/molecules.json` over the tree's
-    basis in `contraction`, spherical, in bohr, with its charge and
-    multiplicity; `kwargs` go to `gto.M`."""
+    `basis` (one of `BASES`, by default cc-pVDZ) in `contraction`,
+    spherical, in bohr, with its charge and multiplicity; `kwargs` go to
+    `gto.M`."""
     from pyscf import gto
 
     entry = molecule(name)
     atoms = [(symbol, tuple(position)) for symbol, position in entry["atoms"]]
-    basis = {}
+    pyscf_basis = {}
     tree = []  # per tree shell: (atom, l, rank of the shell among the atom's of that l)
     norms = []
     for atom, (symbol, _) in enumerate(atoms):
-        shells = element_shells(int(gto.charge(symbol)), contraction)
-        basis[symbol] = [
+        shells = element_shells(int(gto.charge(symbol)), contraction, basis)
+        pyscf_basis[symbol] = [
             [ell, *([e, c] for e, c in zip(exps, cs, strict=True))]
             for ell, exps, cs in shells
         ]
@@ -232,7 +277,7 @@ def mole(name: str, contraction: str = "contracted", **kwargs) -> TreeMole:
     mol = gto.M(
         atom=atoms,
         unit="Bohr",
-        basis=basis,
+        basis=pyscf_basis,
         cart=False,
         charge=entry["charge"],
         spin=entry["multiplicity"] - 1,
@@ -261,4 +306,4 @@ def mole(name: str, contraction: str = "contracted", **kwargs) -> TreeMole:
         order += range(start, start + 2 * ell + 1)
     order = np.array(order)
     assert order.size == mol.nao and sorted(order) == list(range(mol.nao))
-    return TreeMole(name, contraction, mol, order, np.array(norms))
+    return TreeMole(name, contraction, mol, order, np.array(norms), basis)

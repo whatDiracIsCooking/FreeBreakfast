@@ -10,7 +10,8 @@ name = "fb_relativistic"
 path = "src/lib.rs"
 
 # The whole milestone's dependency set, fixed here (#5447) so that no later
-# module touches this file or Cargo.lock.
+# module touches this file or Cargo.lock. Milestone 107's round (#5635) adds
+# none: its complex Hermitian eigenproblem (linalg::eigh_hermitian) is faer's.
 [dependencies]
 # Each module's preconditions, written with fb-core's value checks.
 contracts = "0.6.11"

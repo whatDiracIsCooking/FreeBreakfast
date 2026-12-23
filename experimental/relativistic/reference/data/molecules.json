@@ -105,6 +105,42 @@
       "charge": 0,
       "multiplicity": 1
     },
+    "hi": {
+      "atoms": [
+        [
+          "I",
+          [
+            0.11,
+            -0.23,
+            0.17
+          ]
+        ],
+        [
+          "H",
+          [
+            2.348312445493581,
+            0.6381589418827757,
+            2.036322074909702
+          ]
+        ]
+      ],
+      "charge": 0,
+      "multiplicity": 1
+    },
+    "i": {
+      "atoms": [
+        [
+          "I",
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      ],
+      "charge": 0,
+      "multiplicity": 2
+    },
     "o": {
       "atoms": [
         [
@@ -210,7 +246,26 @@
     "thioformaldehyde",
     "o",
     "s",
-    "br"
+    "br",
+    "hi",
+    "i"
   ],
+  "sets": {
+    "cc-pVDZ": [
+      "water",
+      "h2s",
+      "hbr",
+      "formaldehyde",
+      "thioformaldehyde",
+      "o",
+      "s",
+      "br"
+    ],
+    "x2c-SVPall": [
+      "hbr",
+      "hi",
+      "i"
+    ]
+  },
   "units": "bohr"
 }
