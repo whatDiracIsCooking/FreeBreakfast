@@ -849,6 +849,7 @@ impl Step<Run> for BodyS {
         let (n, nc, a) = s.orbitals;
         let n_atom = s.n_atom();
         let spans = BodySpans::new(
+            (&mut Layout::new(), &mut Layout::new()),
             (&s.dims, n_atom),
             (nc, a),
             &s.sets,
@@ -1355,6 +1356,7 @@ impl<const RUN: usize> Step<Run> for RootBodyS<RUN> {
         let (n, nc, a) = s.orbitals;
         let n_atom = s.n_atom();
         let spans = BodySpans::new(
+            (&mut Layout::new(), &mut Layout::new()),
             (&s.dims, n_atom),
             (nc, a),
             &s.sets,
@@ -2021,7 +2023,14 @@ impl<const S: usize> Step<Run> for RootStoreS<S> {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<RootStore> {
         let (m, nc, a) = s.orbitals;
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.n_atom());
-        let spans = BodySpans::new((&s.dims, n_atom), (nc, a), &s.sets, n_atom, (&[1.0], false))?;
+        let spans = BodySpans::new(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, n_atom),
+            (nc, a),
+            &s.sets,
+            n_atom,
+            (&[1.0], false),
+        )?;
         let (device, pinned) = spans.bytes();
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
@@ -2168,7 +2177,13 @@ impl<const S: usize, const AVERAGED: bool> Step<Run> for RootThirdS<S, AVERAGED>
             budget.scratch(0, Kind::Device, device.bytes());
             (spans, Some(kappa))
         } else {
-            let spans = K3Spans::new((&s.dims, n_atom), s.orbitals, &s.sets, n_atom)?;
+            let spans = K3Spans::new(
+                (&mut Layout::new(), &mut Layout::new()),
+                (&s.dims, n_atom),
+                s.orbitals,
+                &s.sets,
+                n_atom,
+            )?;
             budget.scratch(0, Kind::Device, spans.bytes().0);
             (spans, None)
         };

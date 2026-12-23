@@ -43,7 +43,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
@@ -404,6 +404,7 @@ impl Step<Run> for BodyS {
         let (n, nc, a) = s.orbitals;
         let (n_atom, j) = (s.n_atom(), &s.job);
         let spans = BodySpans::new(
+            (&mut Layout::new(), &mut Layout::new()),
             (&s.dims, n_atom),
             (nc, a),
             &s.sets,

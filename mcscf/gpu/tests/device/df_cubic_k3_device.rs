@@ -336,7 +336,14 @@ impl Step<Run> for BodyS {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Body> {
         let (n, nc, a) = s.orbitals;
         let n_atom = s.n_atom();
-        let spans = BodySpans::new((&s.dims, n_atom), (nc, a), &s.sets, n_atom, (&[1.0], false))?;
+        let spans = BodySpans::new(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, n_atom),
+            (nc, a),
+            &s.sets,
+            n_atom,
+            (&[1.0], false),
+        )?;
         let (device, pinned) = spans.bytes();
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
@@ -558,7 +565,13 @@ impl Step<Run> for K3S {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<K3> {
         let n_atom = s.n_atom();
-        let spans = K3Spans::new((&s.dims, n_atom), s.orbitals, &s.sets, n_atom)?;
+        let spans = K3Spans::new(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, n_atom),
+            s.orbitals,
+            &s.sets,
+            n_atom,
+        )?;
         let (device, pinned) = spans.bytes();
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);

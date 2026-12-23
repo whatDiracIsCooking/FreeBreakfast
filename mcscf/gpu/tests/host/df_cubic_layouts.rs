@@ -2,7 +2,9 @@
 //! other in one lease, since a lease hands its bytes out once
 //! (`docs/memory.md`, "Step scratch"): `df_cubic` [`K3Spans::averaged`]
 //! and [`K3AverageSpans`], `casscf_cubic_response` z^x's [`cp_layout`]
-//! and [`ResponseSpans::averaged`]. The host alone: a heap-backed ledger,
+//! and [`ResponseSpans::averaged`], and `casscf_cubic_roots` a root's
+//! [`BodySpans::new`], [`K3Spans::new`] and [`ResponseSpans::averaged`].
+//! The host alone: a heap-backed ledger,
 //! carved and never launched on.
 
 use fb_basis::BasisStamp;
@@ -10,7 +12,7 @@ use fb_ci::strings::StringSet;
 use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};
 use fb_integrals::df_eri::EriDims;
 use fb_mcscf::df_cubic::{K3AverageSpans, K3Spans, ResponseSpans};
-use fb_mcscf::df_hessian::cp_layout;
+use fb_mcscf::df_hessian::{BodySpans, cp_layout};
 
 /// Water in 6-31G over cc-pVDZ-JKFIT, CAS(4,4) over three core orbitals,
 /// root 1 of an average at unequal weights.
@@ -132,4 +134,74 @@ fn the_averaged_response_lays_past_the_cp_layout() {
         spans.others()
     );
     let _tenants = spans.carve(&lease);
+}
+
+/// `casscf_cubic_roots`' three bodies at a root: [`BodySpans::new`], the
+/// state-specific [`K3Spans::new`] and [`ResponseSpans::averaged`], each
+/// past the one before in the same layouts, carved from one lease after a
+/// stand-in for the two that have no public carve.
+#[test]
+fn a_roots_body_k3_and_response_lay_past_one_another() {
+    let s = case();
+    let at = (&s.dims, s.atoms);
+    let space = (s.orbitals.1, s.orbitals.2);
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let body = BodySpans::new(
+        (&mut device, &mut pinned),
+        at,
+        space,
+        &s.sets,
+        s.atoms,
+        (&s.weights, false),
+    )
+    .unwrap();
+    let alone = BodySpans::new(
+        (&mut Layout::new(), &mut Layout::new()),
+        at,
+        space,
+        &s.sets,
+        s.atoms,
+        (&s.weights, false),
+    )
+    .unwrap();
+    assert_eq!(body.bytes(), alone.bytes());
+    assert_eq!(body.bytes(), (device.bytes(), pinned.bytes()));
+    let k3 = K3Spans::new((&mut device, &mut pinned), at, s.orbitals, &s.sets, s.atoms).unwrap();
+    let k3_alone = K3Spans::new(
+        (&mut Layout::new(), &mut Layout::new()),
+        at,
+        s.orbitals,
+        &s.sets,
+        s.atoms,
+    )
+    .unwrap();
+    let held = body.bytes();
+    assert_eq!(k3.bytes(), (device.bytes(), pinned.bytes()));
+    assert!(
+        k3.bytes().0 >= held.0 + k3_alone.bytes().0 && k3.bytes().1 >= held.1 + k3_alone.bytes().1,
+        "k3's {:?} bytes lie past the body's {held:?}, to {:?}",
+        k3_alone.bytes(),
+        k3.bytes()
+    );
+    assert!(
+        k3.others().0 >= held.0 + k3_alone.others().0,
+        "k3's passes start past the body's {held:?} bytes on every GPU, at {:?}",
+        k3.others()
+    );
+    let held = k3.bytes();
+    let response = ResponseSpans::averaged(
+        (&mut device, &mut pinned),
+        at,
+        s.orbitals,
+        &s.sets,
+        (&s.weights, s.root),
+        s.atoms,
+    )
+    .unwrap();
+    assert_eq!(response.bytes(), (device.bytes(), pinned.bytes()));
+    let books = ledger(response.bytes());
+    let lease = books.lease("step");
+    let _held_device = lease.device(0, Layout::new().span::<u8>(held.0));
+    let _held_pinned = lease.pinned(0, Layout::new().span::<u8>(held.1));
+    let _tenants = response.carve(&lease);
 }
