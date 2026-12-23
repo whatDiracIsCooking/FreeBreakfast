@@ -14,17 +14,24 @@ use fb_mcscf::df_hessian::{self, BodyInputs, BodyOut, HessianStacks};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::response::{At, Averaged, groups, pack};
+use super::path;
 use super::spans::{Laying, RootSpans};
 use super::{CasscfCubicRootsOutput, CasscfCubicRootsStep, dynamic};
 use crate::bus::MainBus;
+use std::marker::PhantomData;
+
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::cubic::df_cubic::FromStore;
+use crate::steps::casscf::cubic::response::CasscfCubicResponseStep;
+use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::casscf::hessian::every_first;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::ORIGIN;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
 use crate::steps::{GPU0, aux_basis};
@@ -75,12 +82,29 @@ pub(super) fn compute(
     let metric_0 = part(&metric.gpus()[GPU0], 0, q * q);
     let pool = shared.host_pool();
     let (l_o, l_c, l_t) = response.lambda();
+    let reads = path::Reads {
+        casscf: &casscf,
+        z: &view.read(CasscfResponseStep),
+        cp: &response,
+        cubic: &view.read(CasscfCubicResponseStep),
+        store: &store,
+    };
+    let common = path::Common {
+        aux,
+        h_c: (h, c),
+        metric: metric_0,
+        manager,
+        first: &first,
+    };
     let mut one_hot = pin(carry.one_hot);
-    for (s, slab) in out.de_xyz.chunks_exact_mut(n3.pow(3)).enumerate() {
+    let mut path_host = carry.path.carve(scratch);
+    for s in 0..r {
+        let slab = &mut out.de_xyz[s * n3.pow(3)..][..n3.pow(3)];
         let RootSpans {
             body: body_spans,
             third: t,
             response: (body, point, inputs),
+            path: path_spans,
         } = laying.root(s)?;
         let vector = part(casscf.vectors(), s * dim, dim);
         {
@@ -221,6 +245,25 @@ pub(super) fn compute(
         for (i, to) in slab.iter_mut().enumerate() {
             *to += e2[i] + e1[i] + e0[i];
         }
+        drop(_response);
+        path::root(
+            shared,
+            held,
+            (path_spans, scratch),
+            (&mut path_host, (&mut fock, &mut field_connection)),
+            (&mut densities, &mut w_pq, &mut pieces),
+            &reads,
+            &common,
+            (&average, &space, &sets, s, atoms.0),
+            [&mut out.de_xy, &mut out.a_xy, &mut out.a_x],
+        )?;
     }
+    let df = view.read(DfHessian::<Casscf>(PhantomData));
+    let energy_x = df.energy_x();
+    path::first_order(
+        &reads,
+        (&energy_x[..r * n3], reads.cubic.g_lambda()),
+        (&mut out.de_x, &mut out.a),
+    );
     Ok(())
 }
