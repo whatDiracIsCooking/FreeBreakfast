@@ -1,5 +1,8 @@
 # Rust rebuild: design
 
+[`overview.md`](overview.md) is the page to read first: the model, with
+none of the detail below.
+
 A feature's design is a set of answers. This document is the questions:
 what a feature computes, where it runs, what it holds, whether it splits,
 what it depends on, what already exists for it, what it says about itself,
