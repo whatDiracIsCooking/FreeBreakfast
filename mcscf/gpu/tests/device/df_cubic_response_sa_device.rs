@@ -335,6 +335,7 @@ impl Step<Run> for ProbeS {
         let sets = (&s.sets.0, &s.sets.1);
         let spans = if s.averaged {
             ResponseSpans::averaged(
+                (&mut Layout::new(), &mut Layout::new()),
                 (&s.dims, atoms),
                 orbitals,
                 &s.sets,

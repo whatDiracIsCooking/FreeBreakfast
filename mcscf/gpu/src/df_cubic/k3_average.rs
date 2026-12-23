@@ -58,10 +58,10 @@ struct Shape {
     roots: usize,
 }
 
-/// [`k3_average`]'s scratch on gpu0, laid out from the start of the
-/// step's region as [`super::K3Spans`] is: the two are carved one after
-/// the other, so the step declares the larger of their [`Self::bytes`]
-/// and lays what it keeps across both past it. On gpu0: the derivative's
+/// [`k3_average`]'s scratch on gpu0, laid out past what the step's
+/// layouts hold: a lease hands its bytes out once, so the step lays it
+/// and [`super::K3Spans::averaged`] one past the other in the same two
+/// layouts and declares what they hold. On gpu0: the derivative's
 /// walk, with its rotation, and `sa_terms`' z tenants, a sigma's tables,
 /// the active space's integrals and scratch, M¹, root I's and the
 /// average's γ and Γ, the average's Fock matrices, [`fock::scratch_len`]'s
@@ -99,7 +99,8 @@ pub struct K3AverageSpans {
 impl K3AverageSpans {
     /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals
     /// of the manager of `dims`, the strings `sets` and the average's
-    /// `weights`, the walk in runs of at most `most` atoms.
+    /// `weights`, the walk in runs of at most `most` atoms, the next
+    /// tenants of `device` and `pinned`.
     ///
     /// # Errors
     /// [`SigmaSpans::new`]'s and [`sa_terms::Spans::new`]'s.
@@ -108,6 +109,7 @@ impl K3AverageSpans {
         "a run is at least one atom and at most every atom"
     )]
     pub fn new(
+        (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         (n_mo, n_core, n_act): (usize, usize, usize),
         sets: &(StringSet, StringSet),
@@ -116,28 +118,27 @@ impl K3AverageSpans {
     ) -> Result<K3AverageSpans> {
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let (n3, w, r) = (3 * n_atom, 3 * most, weights.len());
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let sizing = SigmaSpans::new(&mut Layout::new(), &sets.0, &sets.1)?;
         let dim = sizing.dim(CiLayout::Full);
         let orbitals = (m, n_core, a);
         let derivative = derivative::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             &sizing,
             orbitals,
             (r, most),
         )
-        .with_rotation((&mut device, &mut pinned));
+        .with_rotation((&mut *device, &mut *pinned));
         let terms = sa_terms::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             orbitals,
             (dim, weights),
             (most, 0),
         )?
-        .with_z((&mut device, &mut pinned), n_atom);
-        let sigma = SigmaSpans::new(&mut device, &sets.0, &sets.1)?;
-        let active = EriManager::active_space_scratch(&mut device, dims, (m, a));
+        .with_z((&mut *device, &mut *pinned), n_atom);
+        let sigma = SigmaSpans::new(&mut *device, &sets.0, &sets.1)?;
+        let active = EriManager::active_space_scratch(&mut *device, dims, (m, a));
         let count = Pairs::new(m, n_core, a)?.count();
         let rows = rotating_pairs(weights).filter(|&p| p).count();
         let stacks = w * (count + dim * r + rows + r * r);

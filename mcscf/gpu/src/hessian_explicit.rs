@@ -235,7 +235,9 @@ struct Shape {
 /// own past them.
 pub struct Spans {
     shape: Shape,
-    /// The `(device, pinned)` bytes before the pass's and the records'.
+    /// The `(device, pinned)` bytes before the fit's, the pass's and the
+    /// records'.
+    fit_past: (usize, usize),
     hessian_past: (usize, usize),
     records_past: (usize, usize),
     gpu0: (usize, usize),
@@ -318,6 +320,24 @@ impl Spans {
     pub fn new(
         dims: &EriDims,
         n_atom: usize,
+        orbitals: (usize, usize, usize),
+        most: usize,
+    ) -> Spans {
+        Spans::past((0, 0), dims, n_atom, orbitals, most)
+    }
+
+    /// [`Self::new`]'s layout past the `(device, pinned)` bytes `past` of
+    /// the step's region, which a caller's own tenants hold: the
+    /// manager's passes start there on every GPU.
+    #[debug_requires(
+        le!(1, most) && le!(most, n_atom),
+        "a run is at least one atom and at most every atom"
+    )]
+    #[must_use]
+    pub(crate) fn past(
+        past: (usize, usize),
+        dims: &EriDims,
+        n_atom: usize,
         (n_mo, n_core, n_act): (usize, usize, usize),
         most: usize,
     ) -> Spans {
@@ -325,7 +345,7 @@ impl Spans {
         let (m, nc, a) = (n_mo, n_core, n_act);
         let o = nc + a;
         let (blk, n3) = (q * a * a, 3 * n_atom);
-        let hessian_past = EriManager::fit_scratch(dims, (0, 0));
+        let hessian_past = EriManager::fit_scratch(dims, past);
         let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, hessian_past);
         let records = EriManager::transform_derivative_scratch(dims, pass);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
@@ -341,6 +361,7 @@ impl Spans {
                 atoms: n_atom,
                 most,
             },
+            fit_past: past,
             hessian_past,
             records_past: pass,
             gpu0: (0, 0),
@@ -474,7 +495,7 @@ impl Spans {
             h_act: pin(self.h_act),
             h_vectors: scratch.pinned(GPU0, self.h_vectors),
             h_gram: pin(self.h_gram),
-            fit: ResidentScratch::new(scratch, (0, 0)),
+            fit: ResidentScratch::new(scratch, self.fit_past),
             pass: ResidentScratch::new(scratch, self.hessian_past),
             records: ResidentScratch::new(scratch, self.records_past),
             rotation: self.rotation.map(|r| {

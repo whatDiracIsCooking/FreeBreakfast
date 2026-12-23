@@ -66,7 +66,8 @@ pub fn response_least(
 }
 
 /// [`response`]'s scratch on gpu0: [`K2Spans`] first, then [`K10Spans`]
-/// past it. A caller's own tenants go past [`Self::bytes`].
+/// past it. A caller's own tenants go past [`Self::bytes`], and at an
+/// average before [`Self::averaged`]'s too.
 pub struct ResponseSpans {
     k2: K2Spans,
     k10: K10Spans,
@@ -92,13 +93,26 @@ impl ResponseSpans {
         sets: &(StringSet, StringSet),
         most: usize,
     ) -> Result<ResponseSpans> {
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let k2 = K2Spans::new((dims, n_atom), orbitals, (&sets.0, &sets.1), most)?;
-        ResponseSpans::lay(k2, (dims, n_atom), orbitals, sets, most, None)
+        let _: Span<u8> = device.span(k2.bytes().0);
+        let _: Span<u8> = pinned.span(k2.bytes().1);
+        ResponseSpans::lay(
+            k2,
+            (&mut device, &mut pinned),
+            (dims, n_atom),
+            orbitals,
+            sets,
+            most,
+            None,
+        )
     }
 
     /// [`Self::new`]'s layout at root `root` of a state average at
     /// `weights` over the roots of `sets`, every pair rotating, for
-    /// [`response_averaged`].
+    /// [`response_averaged`], the next tenants of `device` and `pinned` on
+    /// gpu0: the step lays its own before them, as z^x's
+    /// [`crate::df_hessian::cp_layout`], and declares what the two hold.
     ///
     /// # Errors
     /// [`K2Spans::averaged`]'s and [`K10Spans::new`]'s.
@@ -108,6 +122,7 @@ impl ResponseSpans {
         "the weights all differ"
     )]
     pub fn averaged(
+        (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
@@ -115,6 +130,7 @@ impl ResponseSpans {
         most: usize,
     ) -> Result<ResponseSpans> {
         let k2 = K2Spans::averaged(
+            (&mut *device, &mut *pinned),
             (dims, n_atom),
             orbitals,
             (&sets.0, &sets.1),
@@ -123,6 +139,7 @@ impl ResponseSpans {
         )?;
         ResponseSpans::lay(
             k2,
+            (device, pinned),
             (dims, n_atom),
             orbitals,
             sets,
@@ -131,26 +148,18 @@ impl ResponseSpans {
         )
     }
 
-    /// [`K10Spans`] past `k2`, at `average` as [`K10Spans::new`] takes it.
+    /// [`K10Spans`] past `k2` in `layouts`, at `average` as
+    /// [`K10Spans::new`] takes it.
     fn lay(
         k2: K2Spans,
+        layouts: (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
         average: Option<(&[f64], usize)>,
     ) -> Result<ResponseSpans> {
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(k2.bytes().0);
-        let _: Span<u8> = pinned.span(k2.bytes().1);
-        let k10 = K10Spans::new(
-            (&mut device, &mut pinned),
-            (dims, n_atom),
-            orbitals,
-            sets,
-            most,
-            average,
-        )?;
+        let k10 = K10Spans::new(layouts, (dims, n_atom), orbitals, sets, most, average)?;
         Ok(ResponseSpans { k2, k10 })
     }
 

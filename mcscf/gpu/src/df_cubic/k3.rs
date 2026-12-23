@@ -166,6 +166,7 @@ struct Shape {
 pub struct K3Spans {
     shape: Shape,
     bytes: (usize, usize),
+    cubic_past: (usize, usize),
     pass_past: (usize, usize),
     records_past: (usize, usize),
     explicit: explicit::Spans,
@@ -240,11 +241,21 @@ impl K3Spans {
         sets: &(StringSet, StringSet),
         most: usize,
     ) -> Result<K3Spans> {
-        K3Spans::lay((dims, n_atom), orbitals, sets, most, false)
+        K3Spans::lay(
+            (&mut Layout::new(), &mut Layout::new()),
+            (dims, n_atom),
+            orbitals,
+            sets,
+            most,
+            false,
+        )
     }
 
     /// [`Self::new`]'s layout with [`k3_averaged`]'s tenants (the type's
-    /// second paragraph), for a state average's root.
+    /// second paragraph), for a state average's root, the next tenants of
+    /// `device` and `pinned` on gpu0: the manager's passes start past what
+    /// those hold, on every GPU, and the step declares what the two hold
+    /// after, [`super::K3AverageSpans`]' among them.
     ///
     /// # Errors
     /// As [`Self::new`]'s.
@@ -253,16 +264,19 @@ impl K3Spans {
         "a run is at least one atom and at most every atom"
     )]
     pub fn averaged(
+        layouts: (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
     ) -> Result<K3Spans> {
-        K3Spans::lay((dims, n_atom), orbitals, sets, most, true)
+        K3Spans::lay(layouts, (dims, n_atom), orbitals, sets, most, true)
     }
 
-    /// [`Self::new`]'s layout, and with `average` [`Self::averaged`]'s.
+    /// [`Self::new`]'s layout past `device` and `pinned`, and with
+    /// `average` [`Self::averaged`]'s.
     fn lay(
+        (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         (n_mo, n_core, n_act): (usize, usize, usize),
         sets: &(StringSet, StringSet),
@@ -271,7 +285,8 @@ impl K3Spans {
     ) -> Result<K3Spans> {
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let (o, n3) = (n_core + a, 3 * n_atom);
-        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, (0, 0));
+        let start = (device.bytes(), pinned.bytes());
+        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start);
         let (rotated, fit) = if average {
             let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic);
             (rotated, EriManager::fit_scratch(dims, rotated))
@@ -280,20 +295,24 @@ impl K3Spans {
         };
         let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, fit);
         let records = EriManager::transform_derivative_scratch(dims, pass);
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(records.0);
-        let _: Span<u8> = pinned.span(records.1);
-        let layouts = (&mut device, &mut pinned);
-        let mut explicit = explicit::Spans::new(layouts, dims, n_atom, (n_core, a), most);
+        let _: Span<u8> = device.span(records.0 - start.0);
+        let _: Span<u8> = pinned.span(records.1 - start.1);
+        let mut explicit = explicit::Spans::new(
+            (&mut *device, &mut *pinned),
+            dims,
+            n_atom,
+            (n_core, a),
+            most,
+        );
         let mut connection =
-            exyz::Spans::new((&mut device, &mut pinned), dims, n_atom, (m, n_core, a));
+            exyz::Spans::new((&mut *device, &mut *pinned), dims, n_atom, (m, n_core, a));
         if average {
-            explicit = explicit.with_rotation((&mut device, &mut pinned), m);
-            connection = connection.with_rotation((&mut device, &mut pinned));
+            explicit = explicit.with_rotation((&mut *device, &mut *pinned), m);
+            connection = connection.with_rotation((&mut *device, &mut *pinned));
         }
         let sizing = SigmaSpans::new(&mut Layout::new(), &sets.0, &sets.1)?;
         let derivative = derivative::Spans::new(
-            (&mut device, &mut pinned),
+            (&mut *device, &mut *pinned),
             dims,
             &sizing,
             (m, n_core, a),
@@ -310,6 +329,7 @@ impl K3Spans {
                 most,
             },
             bytes: (0, 0),
+            cubic_past: start,
             pass_past: fit,
             records_past: pass,
             explicit,
@@ -692,7 +712,7 @@ fn body(
     let mut h_raw = pin(spans.h_raw);
     let (mut term, mut pieces) = (pin(spans.h_term), pin(spans.h_pieces));
     let (basis, _) = bases;
-    let mut cubic = ResidentScratch::new(scratch, (0, 0));
+    let mut cubic = ResidentScratch::new(scratch, spans.cubic_past);
     let mut pass = ResidentScratch::new(scratch, spans.pass_past);
     let mut records = ResidentScratch::new(scratch, spans.records_past);
     let mut explicit_t = spans.explicit.carve(scratch);
