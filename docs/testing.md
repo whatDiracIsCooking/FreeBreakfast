@@ -1658,6 +1658,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_sc_hvp_empty_device.rs`: `the_qd_walk_at_one_root_scores_its_partners_as_the_one_state_walk`, `a_proportional_partner_is_accepted_and_a_generic_one_scored`, `with_no_empty_perturber_a_partner_changes_nothing`, `the_qd_walk_at_one_root_takes_the_rays_limit_as_the_one_state_walk`; representatives `the_rays_limit_matches_the_second_difference`.
 - `mcscf/gpu/tests/device/nevpt2_sc_nh3_rows_device.rs`: `nh3_sc_hessians_a1_rows_match_the_golden_and_its_a1_a2_block_is_zero`; representatives `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`.
 - `mcscf/gpu/tests/device/nevpt2_streamed_device.rs`: `every_walk_over_streamed_cv_and_vc_is_the_resident_walk`; representatives `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs`.
+- `mcscf/gpu/tests/device/root_path_dynamic_device.rs`: `the_roots_paths_match_the_harness_at_beta_3`; representatives `the_roots_paths_match_the_harness_at_beta_10`.
 - `mcscf/gpu/tests/device/root_rotation_device.rs`: `the_eliminated_pairs_term_is_the_fixtures`; representatives `an_equal_pairs_root_matches_the_fixture`.
 - `mcscf/gpu/tests/device/rotation_device.rs`: `the_rotations_are_their_central_differences`; representatives `lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights`.
 - `mcscf/gpu/tests/device/sa_points_device.rs`: `the_equal_weight_sa3_reaches_its_committed_point`; representatives `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`.
