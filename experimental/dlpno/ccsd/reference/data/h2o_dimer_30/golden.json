@@ -1,8 +1,8 @@
 {
   "conv_tol": 1e-10,
   "conv_tol_normt": 1e-08,
-  "e_corr_df_ccsd": -0.4225116055014847,
-  "e_corr_df_mp2": -0.40315366676078546,
+  "e_corr_df_ccsd": -0.4225116037509189,
+  "e_corr_df_mp2": -0.40315366418924614,
   "n_valence": 8,
   "n_virtual": 38,
   "name": "h2o_dimer_30",
