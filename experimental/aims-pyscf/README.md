@@ -105,6 +105,19 @@ most, the cold RHF at 1e-12, one thread. Why each is tighter than PySCF's:
   largest: one such step took 3.8e-7 to 1.3e-12 (prototype). The
   tolerance is unchanged, and a call whose GMRES steps converge, as at
   every point the tests before #5190 take, never builds it.
+- **A GMRES step that raises |g| is undone** (#5598): the exact steps
+  start from the point before it. Beside the seam the joint Hessian is
+  indefinite (eigenvalues −3.9e-2 and 1.4e-3 beside the two zero modes),
+  and a GMRES step took |g| from about 1e-6 to as much as 1.5e-4. From
+  there each exact step halved |g|, or grew it: at the back-propagation
+  of "Spawning on ethylene"'s t = 40 child, 3.3e-7 went to 6.6e-6 and
+  then, exactly, to 4.4e-4, 2.2e-4 and 2.4e-6, past `polish_max_cycle`,
+  and the cold retry could fail the same way, run to run. From the point
+  before the step one or two exact steps reach 8e-11 to 3e-13. The test
+  `polish_beside_the_seam` takes the state one of 85 kernel runs at that
+  call left (4.4e-7, then 1.1e-4, and exactly 6.4e-5, 2.0e-4 and 9.9e-5
+  before the fix; 2.7e-11 in one exact step after it). The cap and the
+  tolerance are unchanged.
 - With PySCF's default `ah_start_tol` (2.5) the orbital gradient stalled at
   4e-7 to 7e-7 at some geometries and the run hit its cap; at 1e-4 they
   converged in 5. Below about 5e-8 it stalls whatever the settings (a step
