@@ -384,7 +384,7 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 "Acceptance criteria: one run, a bar from analysis"). **The oracle** is
 `tools/emit/caspt2_reference.py`: the first-order space built explicitly
 in the determinant basis over the tree's basis JSON and DF integrals, its
-goldens and their layouts `mcscf/gpu/tests/data/caspt2/`'s README. The
+goldens and their layouts `mcscf/gpu/tests/data/README.md`'s "`caspt2/`". The
 functional is defined at any CI vector and orbitals, so a layer check
 runs at seeded random inputs unless its row says otherwise.
 
