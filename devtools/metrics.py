@@ -114,6 +114,13 @@ METHOD_BINARY_BUDGET = 200.0
 METHOD_CRATES = frozenset({"fb-scf", "fb-mp2", "fb-cc", "fb-mcscf", "fb-ci"})
 # How many of an over-budget binary's slowest cases the check names.
 BUDGET_CASES = 5
+# A family's representative's share of the gate: about 5 s on the 3080
+# (docs/testing.md, "Slow cases"). The push gate holds a new case to
+# PUSH_FACTOR times the bar, or times this cap for a representative.
+REPRESENTATIVE_CAP = 5.0
+# The push gate's margin over the nightly's numbers, the same on both cards:
+# the gfx1200's roughly 1.4x and a shared box's load fit inside it.
+PUSH_FACTOR = 2.0
 
 # A crate's kill matrix (devtools/mutants.py), in mutants/YYYY-MM.jsonl: its
 # own schema, held to docs/testing.md's table ("The mutant round") as FIELDS
@@ -597,6 +604,86 @@ def over_budget(
                 }
             )
     return sorted(out, key=lambda b: -b["seconds"])
+
+
+def new_over(
+    cases: list[dict],
+    record: dict | None,
+    testing_md: str,
+    factor: float = PUSH_FACTOR,
+) -> list[dict]:
+    """The push gate's slow-case check: each of `cases` (a push's cargo
+    cases, as a record carries them) that is a gate-set case, ran over
+    `factor` times its bar (SLOW_BAR, REPRESENTATIVE_CAP for its family's
+    representative) and is new: `record` (the last nightly's) does not time
+    it, or timed it under that bar. Each is the case with its `threshold`
+    and the nightly's `before` seconds (None where the record had none),
+    slowest first. A case of a binary the record did not run (a night cut
+    short, a binary new since) is not judged, nor is any with no `record`:
+    the night has not said what it holds, and the case is the nightly's."""
+    if not record:
+        return []
+    slow, representatives = slow_case_list(testing_md)
+    before = {
+        c.get("name"): c.get("seconds")
+        for c in record.get("cases", [])
+        if str(c.get("binary", "")).startswith("cargo ")
+    }
+    ran = {c.get("binary") for c in record.get("cases", [])}
+    out = []
+    for case in cases:
+        fn = str(case.get("name", "")).rsplit("::", 1)[-1]
+        seconds = case.get("seconds")
+        if (
+            not str(case.get("binary", "")).startswith("cargo ")
+            or case.get("binary") not in ran
+            or not isinstance(seconds, (int, float))
+            or fn in slow
+        ):
+            continue
+        bar = REPRESENTATIVE_CAP if fn in representatives else SLOW_BAR
+        threshold = factor * bar
+        was = before.get(case["name"])
+        was = was if isinstance(was, (int, float)) else None
+        if seconds > threshold and (was is None or was <= bar):
+            out.append({**case, "threshold": threshold, "before": was})
+    return sorted(out, key=lambda c: -c["seconds"])
+
+
+def records(worktree: Path, host: str | None = None, preset: str | None = None):
+    """Every `nightly` record in runs/ of the `metrics` worktree, oldest
+    first, of `host` and `preset` when given (as latest_record)."""
+    for path in sorted((Path(worktree) / "runs").glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                isinstance(record, dict)
+                and record.get("kind") == "nightly"
+                and host in (None, record.get("host"))
+                and preset in (None, record.get("preset"))
+            ):
+                yield record
+
+
+def first_seen(
+    worktree: Path, names: set[str], host: str | None = None, preset: str | None = None
+) -> dict[str, tuple[str, str | None]]:
+    """For each case of `names`, the commit of the first nightly record of
+    `host` and `preset` that has it and that of the record before it (None
+    when it is the first): the case came in that range."""
+    seen: dict[str, tuple[str, str | None]] = {}
+    last = None
+    for record in records(worktree, host, preset):
+        commit = str(record.get("commit", ""))
+        for case in record.get("cases", []):
+            name = case.get("name")
+            if name in names and name not in seen:
+                seen[name] = (commit, last)
+        last = commit
+    return seen
 
 
 def latest_record(
