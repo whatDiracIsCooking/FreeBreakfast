@@ -321,7 +321,8 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
 | `uhf` | The open-shell DF-UHF | #5677 |
-| `hook` | The Fock hook | #5662 |
+| `uhf_gradient` | The nuclear gradient of the DF-UHF | #5680 |
+| `hook` | The Fock hook, and its term of the gradient | #5662, #5679 |
 | `cphf` | The coupled-perturbed solver and the polarizability | #5663 |
 
 ### `linalg`
@@ -650,6 +651,31 @@ higher, which that analysis leaves.
 On every closed-shell molecule the singlet `uhf` is `rhf` to 1.0e-12
 hartree (H2S; the bar is 1e-9), `⟨S²⟩` zero to 5e-14. One run is 0.10 to
 0.13 s in debug on the 4-core cloud container; the test file 0.55 s.
+
+### `uhf_gradient`
+
+`uhf_gradient(molecule, basis, aux, &scf, hook) -> NuclearGradient`:
+`rhf_gradient`'s assembly over the two spin densities. The one-electron terms
+and the Coulomb `Γ` are at the total density, the exchange's `Γ` is summed
+over the spins, `−Σ_σ D_σ C_P D_σ`, before the one contraction, and
+`W = Σ_σ D_σ F_σ D_σ`. The hook's term is the restricted one, called with the
+total density.
+
+**The checks** (`tests/uhf_gradient.rs`, at SCFs converged to 1e-10, against
+`reference/uhf_gradient.py`, PySCF's with the fitting set's response, 1.2 s;
+hartree/bohr):
+
+| Molecule | largest component | vs the central difference (bar 1e-7) | vs PySCF (bar 1e-7) | time |
+|----------|-------------------|--------------------------------------|---------------------|------|
+| methylene | 0.004762 | 1.4e-10 | 1.3e-12 | 0.11 s |
+| hydroxyl | 0.009094 | 1.2e-10 | 1.6e-11 | 0.12 s |
+| methylene, embedded | 0.010352 | 1.2e-10 | — | — |
+
+On every closed-shell molecule at a singlet it is `rhf_gradient` to 2.2e-14
+(formaldehyde; the bar is 1e-9). The difference is `rhf_gradient`'s
+five-point one (the three-point one's truncation is 2.0e-7 on methylene), the
+times debug. The net force and torque are 1.3e-14 at worst, printed. The test
+file is 7.5 s.
 
 ### `hook`
 
