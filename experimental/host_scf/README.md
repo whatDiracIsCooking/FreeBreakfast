@@ -19,8 +19,200 @@ carries cargo and PySCF.
 
 ## The interface
 
-Filled by #5664: the public surface in one table, the hook's contract, the
-sizes each module reaches and the times.
+What a prototype written against this crate needs (#5664): every public
+item, the hook's contract, how far each test and module reaches here and
+how long it takes, and the manifest of a dependent. The modules' own
+sections below are the detail and the checks' numbers.
+
+### The public surface
+
+Every matrix is a column-major `&[f64]` / `Vec<f64>`; `nao` is the orbital
+set's spherical count, `naux` the fitting set's, `npairs =
+pair_count(nao)`. A set is placed on the molecule and
+`primitive_normalized()` (`TestMolecule::basis` / `aux` do both). *Contract*
+is a `#[debug_requires]`, rendered under the item's `§ Contracts`: it runs
+in the debug build (this package's dev profile keeps `debug-assertions`)
+and not in release. *Err* is the `fb_core::error_handling::Error` the item
+returns, never a panic; *panics* is a closure's or a callee's size check,
+always on. The last column's test file is what holds the item's result
+against PySCF or a finite difference.
+
+| Item | Takes | Returns | Checks |
+|------|-------|---------|--------|
+| **`linalg`** | | | `src/linalg/tests.rs` |
+| `eigh` | symmetric `a`, `n` | ascending `ε`, `n × n` eigenvectors | contract `a` is `n × n`; Err `numerical` if faer does not converge |
+| `eigh_generalized` | symmetric `a`, positive-definite `s`, `n` | `ε`, `C` with `A C = S C ε`, `Cᵀ S C = 1` | contract each is `n × n`; Err `numerical` if `s` has no Cholesky factor or no convergence |
+| `cholesky` | symmetric `a`, `n` | lower `L`, `A = L Lᵀ`, upper triangle zero | contract `n × n`; Err `numerical` if not positive definite |
+| `solve_lower` | `L` (`n × n`), `n`, `b` (`n × ncols`, in place), `ncols` | `b ← L⁻¹ b` | contract both sizes |
+| `inverse_sqrt` / `sqrt` | symmetric `s`, `n` | `S^{∓1/2}` by the spectrum | contract `n × n`; Err `numerical` at an eigenvalue `<= 0` / `< 0` |
+| `unpack_lower` | `n`, the packed `n (n + 1) / 2` triangle | the full symmetric `n × n` | contract the triangle's length |
+| **`molecules`** | | | `tests/harness.rs` |
+| `TestMolecule` | — | `name`, `molecule` (`fb_basis::molecule::Molecule`, bohr), `basis_name`, `aux_name` | — |
+| `TestMolecule::basis` / `aux` | — | the placed, primitive-normalized cc-pVDZ / cc-pVDZ-JKFIT `BasisSet` | Err if the set is not carried or lacks an element |
+| `load(name)`, `all()`, `names()` | a key of `molecules.json` | one `TestMolecule`, every one in `order`, the names | Err on a missing or malformed entry |
+| `reference_dir()` | — | `reference/data/` under the manifest (compile-time path) | — |
+| `read_reference(rel)` / `read_json(rel)` | a path under `reference/data/` | a column-major `NpyArray` / a `serde_json::Value` | Err if unreadable |
+| **`three_center`** | | | `tests/three_center.rs` |
+| `MAX_MOMENTUM`, `AUX_MAX_MOMENTUM` | — | 4 (g) and 8 | a compile-time assert against the Boys tables' order |
+| `pair_count(nao)` | `nao` | `nao (nao + 1) / 2` | — |
+| `tensor_into(basis, aux, out)` | both sets, `out` of `npairs × naux` | `(μν\|P)` at `lower_index(μ, ν) * naux + P` | contract orbital l `<= 4`, aux l `<= 8`, `out`'s length |
+| `contract_density(basis, aux, d)` | any `nao × nao` `D` | `v_P = Σ_μν (μν\|P) D_μν`, `naux` values | contract the two l limits, `D`'s size |
+| `contract_aux(basis, aux, q)` | `naux` values `q` | symmetric `F_μν = Σ_P (μν\|P) q_P` | contract the two l limits, `q`'s length |
+| **`three_center_gradient`** | | | `tests/three_center_gradient.rs` |
+| `Gradient` | — | `atoms` (`3 natoms`, `3 a + k`), `aux` (`3 naux`, `3 P + k`) | — |
+| `atoms_of(set)` | a `BasisSet` | each shell's atom by its grouping, `None` throughout for an ungrouped set | — |
+| `contract_product(basis, aux, aux_atoms, d, c)` | `nao × nao` `D`, `naux` `c`, one `Option<usize>` per aux shell | `Σ D_μν c_P ∂(μν\|P)/∂R` | contract the l limits, a grouped orbital set, `aux_atoms`' length and range, `D`'s and `c`'s sizes |
+| `contract_gamma(basis, aux, aux_atoms, gamma)` | `Γ` in the tensor's layout | `Σ_k,P Γ_kP ∂(k\|P)/∂R` | the same, `Γ`'s length |
+| **`jk`** | | | `tests/jk.rs` |
+| `CHUNK` | — | 16, the fitting functions per exchange task | — |
+| `Fit::new(basis, aux)` | both sets | `B = L⁻¹ (P\|μν)` | Err `numerical` if the metric has no Cholesky factor; `tensor_into`'s contracts |
+| `Fit::nao`, `naux`, `coefficients` | — | the counts; `B`, column-major `naux × npairs` | — |
+| `jk(&fit, d)` | symmetric `nao × nao` `D`, lower triangle read | `(J, K)`, each exactly symmetric | contract `D`'s size |
+| **`rhf`** | | | `tests/rhf.rs` |
+| `EIGENVALUE_FLOOR` | — | 1e-10, S's eigenvalues at or below it dropped | — |
+| `Options` | — | `tolerance` 1e-9, `max_iterations` 100, `diis_history` 8 (`Default`) | contract `diis_history >= 1` (on `rhf`) |
+| `Scf` | — | `energy`, `c` (`nao × nmo`), `orbital_energies`, `density`, `fock`, `occupied`, `iterations`, `fit` | — |
+| `Scf::nmo` | — | the orthogonalizer's kept count | — |
+| `core_hamiltonian(basis, molecule)` | the set and its molecule | `h = T + V`, `nao × nao` | — |
+| `rhf(molecule, basis, aux, core, hook, &options)` | `core` (`nao × nao`), `Option<&mut Hook>` | `Result<Scf>` | contract `core`'s size; Err `config` (open shell), `numerical` (metric, eigensolve, too few orbitals), `max_iterations_exceeded`, the SAD guess's; panics if the hook's matrix is not `nao × nao` |
+| **`hook`** | | | `tests/hook.rs` |
+| `Hook<'a>` | `dyn FnMut(&[f64]) -> (Vec<f64>, f64)` | the callee's type ("The hook's contract") | — |
+| `fixed(matrix, constant)` | a symmetric `nao × nao`, a constant | a hook, `V = matrix`, `E = tr(D V) + constant` | the closure panics at a `D` of another size |
+| `Embedding` | — | `potential` (`nao × nao`), `nuclear` (hartree) | — |
+| `Embedding::new(basis, molecule, charges)` | `fb_integrals_host`'s `PointCharge`s | the charges' potential and their energy with the nuclei | — |
+| `Embedding::hook()` | — | `fixed(potential, nuclear)` | as `fixed` |
+| `quadratic(m, n, λ)` | a symmetric `n × n` `M` | a hook, `V = λ M D M`, `E = λ/2 tr(D M D M)` | contract `m` is `n × n`; the closure panics at a `D` that is not |
+| `overlap_toy(s, n, λ)` | the overlap `S` | `quadratic` in `M = S` | as `quadratic` |
+| **`cphf`** | | | `tests/cphf.rs` |
+| `Kernel<'a>` | `dyn FnMut(&[f64]) -> Vec<f64>` | `δD -> δF`, the hook term's response | — |
+| `Options` | — | `tolerance` 1e-8, `max_iterations` 100 (`Default`) | — |
+| `Response` | — | `solutions` (each `U`, `nvir × nocc`), `densities` (each `δD`), `iterations` | — |
+| `product(scf, u, kernel)` | `U` (`nvir × nocc`), `Option<&mut Kernel>` | `H U` | contract `u`'s length; panics if the kernel's matrix is not `nao × nao` |
+| `response_density(scf, u)` | `U` | `δD`, `nao × nao` | contract `u`'s length |
+| `solve(scf, perturbations, kernel, &options)` | symmetric `nao × nao` `h¹`s | `Result<Response>` | contract each `h¹`'s size; Err `numerical` (a gap or curvature `<= 0`), `max_iterations_exceeded`; panics as `product` |
+| `dipole_matrices(basis)` | the set | `[M_x, M_y, M_z]` about the origin | — |
+| `polarizability(scf, basis, kernel, &options)` | the SCF's set | `Result<[[f64; 3]; 3]>`, `α[k][l]`, a.u. | contract `basis` is the SCF's; `solve`'s |
+
+No item takes or returns a GPU type, and nothing in the crate is
+`unsafe` (`#![forbid(unsafe_code)]`).
+
+### The hook's contract
+
+`### hook` below is the whole of it, with its reasons and checks; in short,
+a `&mut Hook` passed to `rhf`:
+
+- is called **once per Fock build** with that build's `D` (`nao × nao`,
+  symmetric, `2 C_occ C_occᵀ`), never at an extrapolated density, and may
+  keep state (`FnMut`);
+- returns `(V[D], E_term[D])`: `V` (`nao × nao`, symmetric; another size
+  panics) is added to `F = h + J − K/2`, `E_term` to the energy as it
+  stands; the DIIS residual is over the full `F`, and `Scf::fock` and
+  `Scf::energy` include the term;
+- **owns every ½ and every constant**: the SCF never forms `tr(D V)` of a
+  hook's matrix, and a nuclear part (the charges' energy with the nuclei, a
+  reaction field's nuclear share) is in `E_term`. For the SCF's point to be
+  stationary, `V = ∂E_term/∂D`;
+- is not needed for a fixed one-electron term, which goes into `core`.
+
+Its linear response, `δD -> δF`, is the `cphf::Kernel` the same caller
+passes to `cphf::solve` or `polarizability` (`λ M δD M` for `quadratic`);
+without it the response is the plain SCF's, off by 0.87 to 9.4 a.u. in `α`
+on the tests' terms (`### cphf`).
+
+### How far it reaches, and how long it takes
+
+Every test under `tests/` runs on the three molecules of `molecules.json`; the largest is
+formaldehyde (4 atoms, nao 38, naux 186), and the three-centre files add
+water in `three_center.py`'s high-l sets (nao 56, naux 131). Each test file,
+one `cargo test` run of each build on the 4-core cloud container (4
+threads; debug is this crate at opt-level 1 over dependencies at 3):
+
+| Test file | Tests | Largest system | debug | release |
+|-----------|-------|----------------|-------|---------|
+| `src/` (`linalg`, the Boys function) | 7 | a random pencil, n = 50 | 0.45 s | 0.46 s |
+| `tests/harness.rs` | 2 | formaldehyde | 0.02 s | 0.01 s |
+| `tests/three_center.rs` | 4 | formaldehyde; water high l | 0.22 s | 0.26 s |
+| `tests/three_center_gradient.rs` | 3 | formaldehyde; water high l (4 × 6N tensors each) | 3.00 s | 3.87 s |
+| `tests/jk.rs` | 2 | formaldehyde | 0.09 s | 0.11 s |
+| `tests/rhf.rs` | 3 | formaldehyde | 0.13 s | 0.13 s |
+| `tests/hook.rs` | 3 | formaldehyde | 0.50 s | 0.65 s |
+| `tests/cphf.rs` | 4 | formaldehyde (108 SCFs of the differences) | 5.26 s | 4.75 s |
+
+The whole `cargo test --locked` is 45 s from a built dependency tree, the
+compiling most of it. Release is no faster than debug: the debug
+profile already optimizes (`## Running it`), so a dependent may test in
+debug with every contract on.
+
+**One run of each step, per molecule** (release, 4 threads, the same
+container; one run each, by a throwaway timing program over the public
+API, not committed). Benzene in cc-pVDZ / cc-pVDZ-JKFIT is no test's: it is
+the probe of how far a step reaches past the tests' molecules (a planar
+ring at 1.39 Å / 1.09 Å, shifted off the axes), its energy and `α` checked
+by nothing.
+
+| Molecule | nao | naux | three-centre build | `Fit::new` | one `jk` | converged RHF (builds) | polarizability |
+|----------|-----|------|--------------------|------------|----------|------------------------|----------------|
+| water | 24 | 116 | 0.006 s | 0.007 s | 0.3 ms | 0.012 s (14) | 0.010 s |
+| formaldehyde | 38 | 186 | 0.019 s | 0.023 s | 1.0 ms | 0.044 s (15) | 0.034 s |
+| h2s | 28 | 158 | 0.018 s | 0.016 s | 0.7 ms | 0.031 s (13) | 0.022 s |
+| benzene | 114 | 558 | 0.39 s | 0.44 s | 35 ms | 0.90 s (13) | 1.70 s |
+
+The build is `three_center::tensor_into`; `Fit::new` builds it again and
+solves the metric into it; one `jk` is at the converged density; the RHF
+is `rhf` with no hook from the SAD guess to 1e-9, its `Fit` included; the
+polarizability is `cphf::polarizability` with no kernel, the three
+right-hand sides to 1e-8. The same program in debug gave the same
+energies and `α`, and times within 2× of these (benzene: 0.54, 0.50,
+0.041, 1.23 and 1.89 s). The modules' own tables agree where they overlap
+(`three_center`'s 0.017 s release build of formaldehyde, `rhf`'s 0.053 s
+debug SCF).
+
+**What bounds a step.** Nothing is screened, so every step is dense: the
+fit's `B` is `8 npairs naux` bytes (29 MB at benzene), `K` is
+`O(naux nao³)` per build, and the three-centre build `O(npairs naux)`
+shell triples. The l limits are the hard ones: an orbital shell past g or
+an aux shell past l = 8 is a contract (`three_center::MAX_MOMENTUM`,
+`AUX_MAX_MOMENTUM`). The SAD guess reads the compiled-in stamps, so the
+orbital set must be one `fb_io` carries, by name.
+
+### A prototype's `Cargo.toml`
+
+A dependent is a package of its own under `experimental/`, outside the
+workspace (the root's `exclude`), as this one is:
+
+```toml
+[dependencies]
+fb-host-scf = { path = "../host_scf" }
+# Only for the types the API names (BasisSet, Molecule, PointCharge, Error):
+# Rust needs a direct dependency to name them; host_scf re-exports none.
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-integrals-host = { path = "../../integrals/host" }
+
+# A patch is read from the root manifest only, so it is repeated here.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+# Profiles too: without these the dependent's debug build runs faer and
+# the integrals unoptimized (`## Running it` has the measurements).
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.<the-dependent>]
+opt-level = 1
+```
+
+Start its `Cargo.lock` from this package's, so the shared crates resolve
+to the same versions. It must build inside the repository:
+`fb-integrals-host` is a `compile_error!` without FMA, which the
+repository's `.cargo/config.toml` turns on for x86-64; a package outside
+the tree needs `RUSTFLAGS="-C target-feature=+fma"`. Tried at #5664: a
+package of that manifest, built from the scratchpad with that flag and
+this `Cargo.lock`, ran `rhf` through a `quadratic` hook on water, with its
+types from a direct `fb-basis`, to the tests' energy, −76.026777804.
+`molecules::reference_dir` is this package's own directory, fixed at
+compile time, so a dependent reads this package's molecules wherever it
+runs; its own references are its own.
 
 ## Running it
 
