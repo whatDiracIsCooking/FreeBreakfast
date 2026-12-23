@@ -1,10 +1,11 @@
 //! The Λ residual's tangent in its integrals at fixed t and λ
-//! (`docs/ccsd_hessian.md`, "The first-order quantities"): g2's, one
-//! GPU's share of every term but the ladder's ([`run_share`]). Fed the
-//! blocks `[B̃, x(t1ˣ)]` and their first-order Fock matrix it is the t1
-//! half of ζˣ's doubles, `L_tt t^x`, at fixed t2.
-//! g1's tangent, the density phase's Λ1 at first-order blocks, is not
-//! here.
+//! (`docs/ccsd_hessian.md`, "The first-order quantities"), the whole g's:
+//! g2's, one GPU's share of every term but the ladder's ([`run_share`]),
+//! and g1's, the density phase's Λ1 over the first-order dressed rows
+//! beside B̃'s ([`DensityPhase::run_lambda_x_share`], gathered by
+//! [`DensityPhase::gather_lambda`] as g1's). Fed the blocks `[B̃,
+//! x(t1ˣ)]` and their first-order Fock matrix the two are the t1 half of
+//! ζˣ, `L_tt t^x`, at fixed t2.
 //!
 //! g2's tangent is the Λ phase's rows ([`LambdaPhase`]) at the caller's
 //! first-order blocks, so a share is cut, dealt and gathered as the Λ
@@ -18,6 +19,8 @@
 //!
 //! [`LadderPhase::run_mixed_share`]: crate::ccsd::ladder::LadderPhase::run_mixed_share
 //! [`ResidualPhase::sum`]: crate::ccsd::residual::ResidualPhase::sum
+//! [`DensityPhase::run_lambda_x_share`]: crate::ccsd::density::DensityPhase::run_lambda_x_share
+//! [`DensityPhase::gather_lambda`]: crate::ccsd::density::DensityPhase::gather_lambda
 
 #![forbid(unsafe_code)]
 
