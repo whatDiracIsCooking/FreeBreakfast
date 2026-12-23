@@ -214,7 +214,7 @@ fn lay(
     let coupling = super::nac::states(&shared.config).is_some();
     let seeds = [super::nac::seeds(&shared.config, roots), 1][usize::from(on_gpu)];
     let declared = ((&sets.0, &sets.1), super::prelude::parity(shared, sets));
-    // The uniform space's walks are `layout`'s alone: `[nac]` and `[hessian]` refuse it.
+    // The uniform space's walks are `layout`'s alone: `[hessian]` refuses it.
     let uniform = !on_gpu && super::uniform::spans(shared);
     let at = (roots, dim, declared.1);
     let walk = scratch::walk(&f, (pc, uniform), &mut lwork, at, (coupling, seeds))?;

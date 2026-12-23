@@ -4,32 +4,31 @@
 //! d^CAS's and d^PT2's ([`fb_mcscf::nac::Tenants::combination`], D^PT2 the
 //! latter's density, with dynamic weights each moved by its own u), or with
 //! `[nac] pieces = false` one, h_PQ's folded with their sum's right-hand
-//! side; their part of the `Output` ([`Coupling`]), its scratch
-//! ([`Spans`]) and its record.
+//! side, under either perturber space; and its scratch ([`Spans`]). Its
+//! part of the `Output` and its record are `coupling`'s.
 
 use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::BAt;
-use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::nevpt2::adjoint::{BAt, Functional};
 use fb_mcscf::nevpt2::lagrangian::Tenants;
 use fb_mcscf::nevpt2::nac::pair;
 use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 
-use super::coupling::{Coupling, CouplingReport, HPq};
+use super::coupling::CouplingReport;
 use super::dynamic::Weighted;
 use super::output::Nevpt2ResponseOutput;
 use super::qd::{multipliers, set};
-use super::walks::{Elements, density, qd_forward};
-use crate::bus::{Config, Shared};
+use super::walks::{Elements, qd_forward};
+use crate::bus::Config;
 use crate::steps::GPU0;
 use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::gradient::sum::Gradient;
@@ -57,9 +56,14 @@ pub(crate) fn solves_state(config: &Config) -> bool {
 }
 
 /// The seeds E\[W\] is walked backwards over at once over `roots` roots: two
-/// beside a state's solve, the state's and h_PQ's (`qd::solve`), else one.
+/// beside a state's solve, the state's and h_PQ's (`qd::solve`), else (and
+/// under the uniform space, whose walk takes one) one.
 pub(super) fn seeds(config: &Config, roots: usize) -> usize {
-    1 + usize::from(roots > 1 && states(config).is_some() && solves_state(config))
+    let uniform = !config
+        .options::<Nevpt2Step>()
+        .perturbers
+        .is_state_specific();
+    1 + usize::from(roots > 1 && !uniform && states(config).is_some() && solves_state(config))
 }
 
 /// The coupling's tenants of the step's scratch on gpu0: the combination's,
@@ -94,52 +98,18 @@ impl Spans {
     }
 }
 
-/// The coupling's part of the `Output` where [`states`] has a pair, over
-/// `roots` roots of CI vectors `dim` long, `count` packed pairs and `q` aux
-/// functions.
-pub(super) fn budget(
-    shared: &Shared,
-    budget: &Budget<'_>,
-    (roots, dim, count, q): (usize, usize, usize, usize),
-) -> Option<Coupling> {
-    let n = shared.dims.n_ao;
-    let pairs = roots * (roots - 1) / 2;
-    states(&shared.config).map(|states| Coupling {
-        states,
-        pieces: shared.options::<Nac<Nevpt2>>().pieces,
-        eigenvectors: budget.heap(roots * roots),
-        h_pq: HPq {
-            z_o: budget.device(GPU0, count),
-            z_c: budget.device(GPU0, roots * dim),
-            zc: budget.heap(n * n),
-            h_bar: budget.heap(n * n),
-            lambda: budget.heap(q * n * n),
-            x: budget.heap(n * n),
-            mix: budget.heap(roots),
-            pairs: budget.heap(roots * roots),
-            theta: budget.heap(pairs),
-        },
-        z_o: [(); 2].map(|()| budget.device(GPU0, count)),
-        z_c: [(); 2].map(|()| budget.device(GPU0, roots * dim)),
-        theta: [(); 2].map(|()| budget.heap(pairs)),
-        pairs: [(); 2].map(|()| budget.heap(roots * roots)),
-        u: [(); 2].map(|()| budget.heap(roots)),
-        motion: budget.heap(2 * n * n),
-        report: CouplingReport::default(),
-    })
-}
-
 /// QD states P and Q's Z-vectors into `out` (`docs/nevpt2_gradient.md`,
-/// "The coupling", "Steps") at the QD point's `spectrum`, E\[W\]'s
-/// elements and H_eff's eigenpairs (`qd::spectrum`'s, which the caller runs
-/// once and a state's solve shares). First the pair ([`pair`]) and D^PT2
-/// at T^PQ ([`density`]). Then h_PQ's Z-vector by [`numerator`] at the
-/// coupling's pair, its Z and z into the host ends `z_o` and `z_c`, its
-/// z^c, Λ, mix, ζ's pair matrix and Θ into the coupling's [`HPq`] (h̄ and X
-/// into `adjoint`, for the caller to keep there), its Φ, z^c's largest,
-/// the smallest inactive gap and the gate's blocks into the coupling's
-/// report, and of a coupling alone (not `solves_state`) the step's report
-/// and the QD state's spectrum by [`set`].
+/// "The coupling", "Steps") at the QD point's `spectrum`, E\[W\]'s elements
+/// and H_eff's eigenpairs (`qd::spectrum`'s, which the caller runs once and
+/// a state's solve shares). First the pair ([`pair`]) and D^PT2 at T^PQ
+/// ([`super::uniform::density`] over `f`). Then h_PQ's Z-vector by
+/// [`numerator`] at the coupling's pair (each in `out`'s perturber space),
+/// its Z and z into the host ends `z_o` and `z_c`, its z^c, Λ, mix, ζ's
+/// pair matrix and Θ into the coupling's [`HPq`] (h̄ and X into `adjoint`,
+/// for the caller to keep there), its Φ, z^c's largest, the smallest
+/// inactive gap and the gate's blocks into the coupling's report, and of a
+/// coupling alone (not `solves_state`) the step's report and the QD state's
+/// spectrum by [`set`].
 ///
 /// With `[nac] pieces`, d^CAS's combination at T^PQ and d^PT2's at T = 0
 /// and D^X = D^PT2 are then solved, each at `fb_mcscf::nac::tolerance` of
@@ -189,7 +159,12 @@ pub(super) fn solve<'a: 'r, 'r>(
         (&[f64], &[f64]),
     ),
     (space, e_core): ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
-    (pc, counts, mult_ediff, dynamic): (Option<f64>, &Counts, bool, &mut Option<Weighted<'_, '_>>),
+    (pc, f, mult_ediff, dynamic): (
+        Option<f64>,
+        &Functional,
+        bool,
+        &mut Option<Weighted<'_, '_>>,
+    ),
     ((elements, eigenvalues, eigenvectors), solves_state, walked): (
         &(Elements, Vec<f64>, Vec<f64>),
         bool,
@@ -210,6 +185,10 @@ pub(super) fn solve<'a: 'r, 'r>(
     ),
 ) -> Status {
     let mut b: BAt<'_, '_, _> = b.into();
+    let (counts, uniform) = (
+        &f.counts,
+        (!out.perturbers.is_state_specific()).then_some(f),
+    );
     let Nevpt2ResponseOutput {
         qd: Some(_),
         coupling: Some(k),
@@ -249,15 +228,14 @@ pub(super) fn solve<'a: 'r, 'r>(
         (h_mo, b.reborrow()),
         (strings, (vectors, parity)),
         weights,
-        |gpu, built, blocks, host, walk| {
-            density(
-                pc,
-                (gpu, counts, (built, blocks), &pq.t),
-                (host, walk),
-                (&mut *host_info, &mut *info, &mut *perturbers),
-                &mut d_pt2,
-            )
-        }
+        |gpu, built, blocks, host, walk| super::uniform::density(
+            (gpu, (counts, uniform), built, blocks),
+            (strings, (vectors, parity)),
+            (pc, &pq.t),
+            (host, walk),
+            (&mut *host_info, &mut *info, &mut *perturbers),
+            &mut d_pt2,
+        )
     )?;
     drop(density_scope);
     let mut combining = spans.combination.carve(scratch);
@@ -300,7 +278,7 @@ pub(super) fn solve<'a: 'r, 'r>(
             (strings, (vectors, parity)),
             (weights, energies),
         ),
-        (pc, counts, mult_ediff),
+        (pc, (counts, uniform.is_some()), mult_ediff),
         roots.as_ref().map(|r| r.dynamic(energies)).as_ref(),
         (&mut *relaxed, diagonal, tolerance),
         (adjoint.0, &mut k.h_pq.lambda[..], adjoint.1),

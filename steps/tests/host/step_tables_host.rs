@@ -884,6 +884,10 @@ fn a_run_is_its_tables() {
                 "{scf} casscf nevpt2_response df_gradient densities one_electron_gradient gradient"
             ),
         ),
+        (
+            "qd_nevpt2_uniform_nac",
+            format!("{scf} casscf nevpt2_response df_gradient nac"),
+        ),
         ("rasci", format!("{scf} rasci")),
         ("rasscf", format!("{scf} rasscf")),
         ("rasscf_dw", format!("{scf} rasscf")),

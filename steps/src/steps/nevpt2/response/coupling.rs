@@ -1,5 +1,5 @@
-//! `nevpt2_response`'s QD coupling's part of the `Output` ([`Coupling`])
-//! and of its files (`docs/nevpt2_gradient.md`, "The coupling"), beside
+//! `nevpt2_response`'s QD coupling's part of the `Output` ([`Coupling`],
+//! [`budget`]) and of its files (`docs/nevpt2_gradient.md`, "The coupling"), beside
 //! the solve's module, `nac`: `nevpt2_response.json`'s `coupling` part
 //! (the pair, `pieces`, R, h_PQ's mix, ζ's pair matrix and Θ, d^CAS's and
 //! d^PT2's Θ, P and u, the gaps, `max_zeta`, the solves' residuals,
@@ -14,14 +14,18 @@
 //! and basis-motion matrices (`nevpt2_nac_motion.npy`, `n_ao × n_ao × 2`).
 
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::budget::{DeviceBuf, HeapBuf};
+use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf};
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
 use super::files::RECORD;
 use super::output::Nevpt2ResponseOutput;
+use crate::bus::Shared;
 use crate::files::File;
 use crate::registry::Entry;
+use crate::steps::GPU0;
+use crate::steps::densities::Nevpt2;
+use crate::steps::nac::Nac;
 
 /// h_PQ's Z and z files.
 pub(super) const HPQ_Z_ORBITAL: &str = "nevpt2_hpq_z_orbital.npy";
@@ -117,6 +121,41 @@ pub(crate) struct CouplingReport {
     pub(crate) min_inactive_gap: f64,
     #[serde(default)]
     pub(crate) asymmetry: [f64; 6],
+}
+
+/// The coupling's part of the `Output` where [`super::nac::states`] has a pair, over
+/// `roots` roots of CI vectors `dim` long, `count` packed pairs and `q` aux
+/// functions.
+pub(super) fn budget(
+    shared: &Shared,
+    budget: &Budget<'_>,
+    (roots, dim, count, q): (usize, usize, usize, usize),
+) -> Option<Coupling> {
+    let n = shared.dims.n_ao;
+    let pairs = roots * (roots - 1) / 2;
+    super::nac::states(&shared.config).map(|states| Coupling {
+        states,
+        pieces: shared.options::<Nac<Nevpt2>>().pieces,
+        eigenvectors: budget.heap(roots * roots),
+        h_pq: HPq {
+            z_o: budget.device(GPU0, count),
+            z_c: budget.device(GPU0, roots * dim),
+            zc: budget.heap(n * n),
+            h_bar: budget.heap(n * n),
+            lambda: budget.heap(q * n * n),
+            x: budget.heap(n * n),
+            mix: budget.heap(roots),
+            pairs: budget.heap(roots * roots),
+            theta: budget.heap(pairs),
+        },
+        z_o: [(); 2].map(|()| budget.device(GPU0, count)),
+        z_c: [(); 2].map(|()| budget.device(GPU0, roots * dim)),
+        theta: [(); 2].map(|()| budget.heap(pairs)),
+        pairs: [(); 2].map(|()| budget.heap(roots * roots)),
+        u: [(); 2].map(|()| budget.heap(roots)),
+        motion: budget.heap(2 * n * n),
+        report: CouplingReport::default(),
+    })
 }
 
 /// The coupling's part of `out`, which its files are declared beside.

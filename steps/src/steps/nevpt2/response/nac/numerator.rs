@@ -21,7 +21,7 @@ use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
-use super::super::qd::seeds::{LambdaEnd, lagrangian};
+use super::super::qd::seeds::LambdaEnd;
 
 /// What [`numerator`] answers: h_PQ's Lagrangian with its Θ (the rotating
 /// pairs') and ζ (every pair r < s).
@@ -39,7 +39,9 @@ pub(in crate::steps::nevpt2) struct Numerator {
 /// refused under `mult_ediff`'s gap and within 1e-8 of another state) and
 /// the Lagrangian at W^PQ and its
 /// [`Pair::tolerance`](fb_mcscf::nevpt2::nac::Pair::tolerance)
-/// ([`lagrangian`]), z^c into `zc` and the multipliers into the host ends
+/// ([`seeds::lagrangian`](super::super::qd::seeds::lagrangian), the
+/// state-specific space's: `[hessian]`, its one other caller's, refuses
+/// the uniform one), z^c into `zc` and the multipliers into the host ends
 /// `z_o` and `z_c`, over the caller's tenants and lease; with dynamic
 /// weights at the roots' `dynamic` solve. [`solve`]'s h_PQ part, and the
 /// h_PQ-only form another step runs a pair at a time.
@@ -97,7 +99,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
             (strings, (vectors, parity)),
             (weights, energies),
         ),
-        (pc, counts, mult_ediff),
+        (pc, (counts, false), mult_ediff),
         dynamic,
         (relaxed, diagonal, tolerance),
         (h_bar, lambda, x),
@@ -107,7 +109,8 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
     )
 }
 
-/// [`numerator`], or with `walked` h_PQ's answer of a
+/// [`numerator`], under the uniform perturber space with `uniform`
+/// (`super::super::uniform::lagrangian`), or with `walked` h_PQ's answer of a
 /// [`Tenants::qd_backwards_rows`] at W^PQ beside QD state K's (its second
 /// seed, h̄ and Λ left in `h_bar` and `lambda`), the Lagrangian's rest
 /// alone; with `fold`, (e, s, t), the folded solve
@@ -143,7 +146,7 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         ),
         (&[f64], &[f64]),
     ),
-    (pc, counts, mult_ediff): (Option<f64>, &Counts, bool),
+    (pc, (counts, uniform), mult_ediff): (Option<f64>, (&Counts, bool), bool),
     dynamic: Option<&Dynamic<'_>>,
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     (h_bar, lambda, x): (
@@ -170,7 +173,8 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
     let solve_to = fold.map_or(pq.tolerance(tolerance), |(_, _, t)| t);
     let numerator = scope!(info, "h_PQ lagrangian");
-    let got = lagrangian(
+    let got = super::super::uniform::lagrangian(
+        uniform,
         lagrange,
         (manager, at),
         held,

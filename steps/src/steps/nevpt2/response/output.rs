@@ -75,7 +75,7 @@ pub struct Nevpt2ResponseOutput {
 /// `sets`, at `contraction`, with each root's residual where the weights
 /// are `dynamic`: one state's fields a state (none of a coupling alone),
 /// and the QD and coupling parts ([`super::qd::budget`],
-/// [`super::nac::budget`]).
+/// [`super::coupling::budget`]).
 ///
 /// # Errors
 /// [`Pairs::new`]'s and [`super::qd::budget`]'s.
@@ -95,7 +95,7 @@ pub(super) fn budget(
     let dim = sets.0.count() * sets.1.count();
     let (r, qd) = super::qd::budget(shared, budget)?;
     let states = qd.as_ref().map_or(1, |q| q.states.len());
-    let coupling = super::nac::budget(shared, budget, (r, dim, count, q));
+    let coupling = super::coupling::budget(shared, budget, (r, dim, count, q));
     // h_PQ's are a coupling's own: a coupling alone's states are empty.
     let state = usize::from(super::nac::solves_state(&shared.config)) * states;
     Ok(Nevpt2ResponseOutput {

@@ -1571,7 +1571,7 @@ impl<'a> Tenants<'a> {
     /// a coupling's W^PQ (trace 0, the core off) an equal-weight pair's
     /// ζ_sr is 2 W_rs − τ_sr / (E_s − E_r).
     /// Every other argument and the answer are
-    /// [`Self::qd_lagrangian_rows`]', with no folded solve.
+    /// [`Self::qd_lagrangian_rows`]', `extra` its folded solve.
     ///
     /// # Errors
     /// `InvalidConfig`, before anything is enqueued, for a W neither a
@@ -1624,6 +1624,10 @@ impl<'a> Tenants<'a> {
             && t.len() == theta.len()),
         "a start is laid out as Z, z and Θ"
     )]
+    #[debug_requires(
+        extra.is_none_or(|(e, _)| e.len() == self.count),
+        "the extra right-hand side is over the packed pairs"
+    )]
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the walk, the solve, the outputs and the weights"
@@ -1673,6 +1677,7 @@ impl<'a> Tenants<'a> {
             &mut [f64],
         ),
         dynamic: Option<&Dynamic<'_>>,
+        extra: Option<(&[f64], f64)>,
         start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
         self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
@@ -1724,7 +1729,7 @@ impl<'a> Tenants<'a> {
             (relaxed, diagonal, tolerance),
             (h_bar, LambdaAt::Host(lambda), x),
             (inactive, z_o, z_c, theta, zeta),
-            (dynamic, None, start),
+            (dynamic, extra, start),
         )
     }
 

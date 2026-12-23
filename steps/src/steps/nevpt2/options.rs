@@ -33,8 +33,7 @@ use crate::steps::nac::Nac;
 /// or over fewer than two `[casscf]` roots;
 /// `perturbers = "uniform"` with `contraction = "sc"` or without
 /// `quasi_degenerate`, `InvalidConfig` naming both keys, and beside
-/// `[nac]` or `[hessian]`, `Unsupported` at that table's line naming it
-/// and the key;
+/// `[hessian]`, `Unsupported` at that table's line naming it and the key;
 /// a `frozen_core` past the reference's core, `true` resolving past it
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
@@ -145,7 +144,7 @@ pub enum Perturbers {
     StateSpecific,
     /// One space for every root, the union of their functions, one solve
     /// a class: H_eff's eigenvalues do not move under a rotation of the
-    /// roots. PC-QD's energy and its states' `[gradient]`.
+    /// roots. PC-QD's energy, its states' `[gradient]` and their `[nac]`.
     Uniform,
 }
 
@@ -245,15 +244,12 @@ impl Table for Nevpt2Table {
                      true: one perturber space for every root is PC-QD-NEVPT2's",
                 );
             }
-            let response = [
-                (Nac::<Nevpt2>::TABLE, config.written::<Nac<Nevpt2>>()),
-                (Hessian::<Scf>::TABLE, config.written::<Hessian<Scf>>()),
-            ];
-            if let Some((table, _)) = response.into_iter().find(|(_, written)| *written) {
+            if config.written::<Hessian<Scf>>() {
+                let table = Hessian::<Scf>::TABLE;
                 let line = config.tables.at(table).unwrap_or_default();
                 return Err(Error::unsupported(format!(
                     "{line}: [{table}] beside [nevpt2] perturbers = \"uniform\": the uniform \
-                     perturber space has the energy and [gradient] alone (implemented by: \
+                     perturber space has the energy, [gradient] and [nac] alone (implemented by: \
                      perturbers = \"state_specific\")"
                 )));
             }

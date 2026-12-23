@@ -17,7 +17,7 @@ pub(super) const WALK_BYTES: usize = 1 << 30;
 
 /// The `(device, pinned)` doubles of the step's walks over `f` at
 /// `roots` of `n_det` determinants of the declared `parity`, PC's where
-/// `pc`, the uniform space's where `uniform` ([`uniform`]), else
+/// `pc`, the uniform space's where `uniform` ([`uniform`], at `coupling`), else
 /// [`contraction`]'s at `coupling` and `seeds`; PC's `syevd` work, by
 /// `lwork` at an order, at every order of its largest basis,
 /// `max(n_act³, 2 n_act²)`, of the roots' stacked under the uniform
@@ -40,7 +40,7 @@ pub(super) fn walk(
         0
     };
     match uniform {
-        true => self::uniform(f, work, (roots, n_det, parity)),
+        true => self::uniform(f, work, (roots, n_det, parity), coupling),
         false => contraction(&f.counts, pc, work, (roots, coupling, seeds)),
     }
 }
@@ -96,7 +96,8 @@ fn contraction(
 /// and its forward's, each kind capped as [`contraction`] caps it, with every
 /// ordered pair's f3s and bars beside them, over `roots` of `n_det`
 /// determinants at their declared `parity`, `work` syevd's at the
-/// roots' stacked bases.
+/// roots' stacked bases; of a `coupling` D^PT2's too
+/// ([`nac::pc_scratch`], beside the forward walk it runs in).
 ///
 /// # Errors
 /// The walks' and the streamed layout's refusals at these counts.
@@ -104,11 +105,20 @@ fn uniform(
     f: &Functional,
     work: usize,
     (roots, n_det, parity): (usize, usize, Parity),
+    coupling: bool,
 ) -> Result<(usize, usize)> {
+    let density = match coupling {
+        true => nac::pc_scratch(&f.counts)?,
+        false => (0, 0),
+    };
     let of = |batch| -> Result<(usize, usize)> {
         let back = pc_adjoint::uniform_adjoint_scratch(&f.counts, roots, batch, work)?;
         let forward = pc::uniform_scratch(&f.counts, roots, batch, work)?;
-        Ok((back.0.max(forward.0), back.1.max(forward.1)))
+        let most = |x: [usize; 3]| x.into_iter().fold(0, usize::max);
+        Ok((
+            most([back.0, forward.0, density.0]),
+            most([back.1, forward.1, density.1]),
+        ))
     };
     let (whole, least) = (of(Batch::Width(0))?, of(Batch::Budget)?);
     let cap = WALK_BYTES / size_of::<f64>();
