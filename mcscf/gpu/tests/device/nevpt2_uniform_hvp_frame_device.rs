@@ -356,9 +356,14 @@ fn largest(terms: &[f64]) -> f64 {
     terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
+/// Slow: `at_one_root_the_uniform_walk_is_the_class_energy` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_difference() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
