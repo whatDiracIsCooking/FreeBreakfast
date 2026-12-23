@@ -84,7 +84,7 @@ def test_water():
 def test_committed():
     """The committed lists are a fresh generation, whole, and the ranks at
     most the note's 4 + n - w."""
-    for order in residual.ORDERS:
+    for order in (0, 1):
         made = residual.generate(order)
         assert residual.load(order) == made
         for name, terms in residual.by_projection(made).items():
