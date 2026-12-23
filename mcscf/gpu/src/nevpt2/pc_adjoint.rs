@@ -3630,12 +3630,22 @@ where
                 })
                 .collect();
             for &class in &Class::ALL {
-                if class == Class::Sijrs {
-                    for i in 0..n {
-                        elements[at(i, j)].push(none());
+                // One scope a class, so the walk's time splits by class.
+                let _class = match class {
+                    Class::Sijrs => {
+                        for i in 0..n {
+                            elements[at(i, j)].push(none());
+                        }
+                        continue;
                     }
-                    continue;
-                }
+                    Class::Sr => scope!("sr backwards"),
+                    Class::Si => scope!("si backwards"),
+                    Class::Sijr => scope!("sijr backwards"),
+                    Class::Srsi => scope!("srsi backwards"),
+                    Class::Srs => scope!("srs backwards"),
+                    Class::Sij => scope!("sij backwards"),
+                    Class::Sir => scope!("sir backwards"),
+                };
                 let (own, couplings) = reverse(
                     gpu,
                     class,
