@@ -22,6 +22,7 @@ passes and host waits.
 | This file, "The verdict, second part" | #4860 | The carried step's variants and inner solves over `path`'s points (`combined`), a verdict a lever, and the projected step |
 | [`path.md`](path.md) | #4853 | Three points along a step at constant velocity, their two physical columns, and λ's transport between them by the MO overlap |
 | [`casscf_start.md`](casscf_start.md) | #4859 | The CASSCF at point 2 from the carried start, extrapolated orbitals, and extrapolated orbitals and CI |
+| [`coupled_carried.md`](coupled_carried.md) | #5415 | The coupled PCG from a carried (x, δ) beside the block solve's carried start and the coupled PCG cold, at `response_tolerance` 1e-6 (`src/coupled_carried.rs`, `coupled_carried`) |
 
 ## The harness (`src/lib.rs`)
 

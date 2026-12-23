@@ -55,6 +55,7 @@ pub mod batched;
 pub mod carried;
 pub mod casscf_start;
 pub mod coupled;
+pub mod coupled_carried;
 pub mod inner_block;
 pub mod path;
 pub mod shared_probe;
