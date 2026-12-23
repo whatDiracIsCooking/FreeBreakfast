@@ -179,6 +179,10 @@ pub struct Nevpt2HessianRecord {
     pub(crate) energies: (f64, f64),
     /// max |z^c|, the smallest inactive gap and the Z-vector's residual.
     pub(crate) multipliers: (f64, f64, f64),
+    /// The largest Cartesian CP column's norm max_y ‖λ^y‖, the size the
+    /// response tolerance's bound takes for ‖z^y‖
+    /// (`docs/casscf_hessian.md`, "The bound on the response tolerance").
+    pub(crate) max_lambda: f64,
     pub(crate) report: Report,
     /// `[hessian] pc_floor` under PC.
     pub(crate) pc_floor: Option<f64>,
@@ -267,6 +271,7 @@ fn nevpt2_record(out: &HessianOutput, shared: &Shared) -> Value {
         ("e_casscf", json!(n.energies.0)),
         ("e_corr", json!(n.energies.1)),
         ("max_zc", json!(max_zc)),
+        ("max_lambda", json!(n.max_lambda)),
         ("min_inactive_gap", json!(gap)),
         ("residual", json!(residual)),
     ] {

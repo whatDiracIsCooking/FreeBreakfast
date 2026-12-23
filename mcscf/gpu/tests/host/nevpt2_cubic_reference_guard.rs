@@ -1,5 +1,5 @@
 //! The guard of the NEVPT2 cubic's end-to-end references, one root and
-//! QD, `tests/data/nevpt2_cubic/directional.json` and its arrays, which
+//! QD, closed and open shell, `tests/data/nevpt2_cubic/directional.json` and its arrays, which
 //! `tools/emit/nevpt2_cubic_reference.py` writes on a card
 //! (`docs/nevpt2_cubic.md`, "The bars"). No device: it reads files.
 //!
@@ -13,8 +13,10 @@
 //! **Each case's reference is its differences' Richardson value, and they
 //! settled**: `R(h) = (4 D(h) − D(2h)) / 3` to rounding, symmetric, the
 //! ratio `|D(4h) − D(2h)| / |D(2h) − D(h)|` of the largest elements the
-//! json's and within its window about 4; a QD case's state the one whose
-//! smallest gap to another is largest.
+//! json's and within its window about 4; the bound its terms' sum; ε
+//! at least the response tolerance's term, and at a PC state that and
+//! the kept span's term together; a QD case's state the one
+//! whose smallest gap to another is largest.
 
 use std::path::{Path, PathBuf};
 
@@ -101,14 +103,20 @@ fn each_reference_is_its_settled_differences_richardson_value() {
     assert_eq!(
         cases.keys().collect::<Vec<_>>(),
         [
+            "doublet_pc",
+            "doublet_sc",
             "pc",
+            "qd_doublet_sc",
+            "qd_dynamic_pc",
+            "qd_dynamic_sc",
             "qd_equal_pc",
             "qd_equal_sc",
             "qd_unequal_pc",
             "qd_unequal_sc",
             "sc"
         ],
-        "one root, and a QD state at equal and unequal weights, each contraction"
+        "one root and a QD state at equal, unequal and dynamic weights, each contraction; \
+         the doublet's one root and QD state"
     );
     for (name, case) in cases {
         let n = 3 * case["atoms"].as_array().unwrap().len();
@@ -143,6 +151,25 @@ fn each_reference_is_its_settled_differences_richardson_value() {
         assert!(
             low < ratio && ratio < high,
             "{name}: ratio {ratio} outside ({low}, {high})"
+        );
+        let f = |key: &str| case[key].as_f64().unwrap_or(0.0);
+        if case["contraction"] == "pc" {
+            assert!(
+                f("kept_repeatability") > 0.0 && f("epsilon") >= f("kept_repeatability"),
+                "{name}: the kept span's term is in ε"
+            );
+        }
+        // The response tolerance's 2 max ‖z^y‖ τ, τ the config's.
+        assert!(
+            f("epsilon_tolerance") > 0.0
+                && f("epsilon") >= f("epsilon_tolerance") + f("kept_repeatability"),
+            "{name}: the response tolerance's term is in ε"
+        );
+        let sum = f("truncation") + f("rounding");
+        assert!(
+            (f("bound") - sum).abs() <= 1e-15 * sum,
+            "{name}: the bound {} is not its terms' sum {sum}",
+            f("bound")
         );
         if let Some(state) = case.get("state") {
             let e: Vec<f64> = (case["eigenvalues"].as_array().unwrap().iter())
