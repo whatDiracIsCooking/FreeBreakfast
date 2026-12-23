@@ -473,12 +473,18 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 27] = [
+const EXEMPT: [(&str, &str, &str); 28] = [
     (
         "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
         "at_one_root_make_and_make_transition_move_alike_along_h",
         "every intermediate of one root at h ± step along h1e and h2e, each affine in them, \
          milliseconds; a parameter difference at one point, nothing displaced (#5128)",
+    ),
+    (
+        "mcscf/gpu/tests/device/nevpt2_uniform_hvp_device.rs",
+        "every_classs_uniform_product_is_symmetric_and_the_second_difference",
+        "the uniform couplings at ten points of one seeded line on a three-root CAS(4,4), \
+         seconds; a parameter difference at one point, nothing displaced (#4877)",
     ),
     (
         "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",

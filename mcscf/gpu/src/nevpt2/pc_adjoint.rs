@@ -208,6 +208,11 @@
 //! `tr W̄`.
 //!
 //! The classes' homogeneity sums, which no consumer reads, are not formed.
+//!
+//! [`uniform_class_walk`] is its fixed walk ("The fixed walk" above, over
+//! the stack): U, ω, the stacked metric's V and σ, every root's ȳ, M,
+//! M_Δ, the orbital energies' bars and H̄′ held, the stack its own
+//! inputs', for [`super::pc_hvp`]'s uniform product.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -657,6 +662,10 @@ pub struct Held<B = Vec<f64>> {
     /// walk; empty with no bra, and from a fixed walk, which ran at the
     /// held set's.
     pub ys_bar: B,
+    /// A uniform walk's bar on the eigenframe's h′ through its
+    /// denominators, `H̄′_KN = −Σ_tλ a_K w_N`, `n × n` row-major (the
+    /// module's "The uniform solve backwards"); empty otherwise.
+    pub h_frame: Vec<f64>,
 }
 
 impl Default for Held {
@@ -682,6 +691,7 @@ impl<B: Default> Held<B> {
             virt_bar: Vec::new(),
             ys: B::default(),
             ys_bar: B::default(),
+            h_frame: Vec::new(),
         }
     }
 }
@@ -4294,14 +4304,6 @@ pub fn uniform_adjoint_scratch(
     clippy::too_many_arguments,
     reason = "the forward's, W̄, and the bars, h̄ and Λ"
 )]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the stack, the pencil, the walk backwards and the bars after it, in order"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "C, the frame's matrices, a batch's multipliers and h̄ on the host, n² or a batch's rows"
-)]
 #[track_caller]
 pub fn uniform_class_adjoint<H, I>(
     gpu: &GpuResources,
@@ -4314,7 +4316,7 @@ pub fn uniform_class_adjoint<H, I>(
     floor: f64,
     bars: &mut [EnergyBars<'_>],
     h_bar: &mut [f64],
-    mut lambda: impl LambdaTarget,
+    lambda: impl LambdaTarget,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -4324,10 +4326,155 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let (out, _) = uniform_walk(
+        gpu,
+        class,
+        counts,
+        blocks,
+        pairs,
+        (h, w_bar),
+        (batch, floor),
+        (None, None),
+        false,
+        bars,
+        h_bar,
+        lambda,
+        (host, host_info),
+        scratch,
+        info,
+    )?;
+    Ok(out)
+}
+
+/// [`uniform_class_adjoint`] of `class` but Sijrs through the walk the
+/// fixed walk shares (the module's "The fixed walk", over "The uniform
+/// solve backwards"). With `held` none it is that adjoint at its own
+/// solve; with `held`, the fixed walk at the held set: U, ω, S's V and σ,
+/// every root's ȳ, M, M_Δ, the orbital energies' bars and H̄′ the held
+/// set's, and the stack its own inputs'. It returns C at the
+/// multipliers it ran at, and, with `report`, what it ran at and read,
+/// else an empty [`Held`]. A uniform held set's U is `n d × m`
+/// column-major, ω its `lambda`, V and σ the stacked metric's (empty
+/// where the cut drops nothing), `y` and `y_bar` every root's rows, root
+/// by root and share by share over the whole extent's tuples, `delta`
+/// each tuple's Δ, and `h_frame` H̄′. Its scratch is
+/// [`uniform_adjoint_scratch`]'s.
+///
+/// # Errors
+/// [`uniform_class_adjoint`]'s, but a fixed walk's poles, which it does
+/// not check; `InvalidConfig` for Sijrs with a held set (SC's, with no
+/// solve), or a held set of the wrong lengths.
+///
+/// # Panics
+/// [`uniform_class_adjoint`]'s.
+#[debug_requires(
+    le!(1, pairs.len()) && eq!(pairs.len().isqrt().pow(2), pairs.len()),
+    "pairs are n × n for some n ≥ 1"
+)]
+#[debug_requires(
+    eq!(h.len(), pairs.len()) && eq!(w_bar.len(), pairs.len()),
+    "h and W̄ are n × n"
+)]
+#[debug_requires(
+    eq!(bars.len(), pairs.len()) && eq!(h_bar.len(), pairs.len()),
+    "a bar set a pair, and h̄ n × n"
+)]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "uniform_class_adjoint's, and the held set and the report"
+)]
+#[track_caller]
+pub fn uniform_class_walk<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[&EnergyInputs<'_>],
+    (h, w_bar): (&[f64], &[f64]),
+    (batch, floor): (Batch, f64),
+    (held, report): (Option<&Held>, bool),
+    bars: &mut [EnergyBars<'_>],
+    h_bar: &mut [f64],
+    lambda: impl LambdaTarget,
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(Vec<ClassEnergy>, Held)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    uniform_walk(
+        gpu,
+        class,
+        counts,
+        blocks,
+        pairs,
+        (h, w_bar),
+        (batch, floor),
+        (held, None),
+        report,
+        bars,
+        h_bar,
+        lambda,
+        (host, host_info),
+        scratch,
+        info,
+    )
+}
+
+/// A uniform fixed walk's rows a batch at a time, in place of its held
+/// set's `ȳ`: given the batch's tuples and what it read, every root's y
+/// laid as the batch's (root by root, share by share, `ts.len() · m`
+/// each), it writes the batch's ȳ, laid alike.
+pub(super) type UniformRows<'r> = &'r mut dyn FnMut(Range<usize>, &[f64], &mut [f64]);
+
+/// [`uniform_class_walk`]'s body, its held ȳ through `rows` when given.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "uniform_class_walk's, and the rows' hook"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the stack, the pencil, the walk backwards and the bars after it, in order"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "C, the frame's matrices, a batch's multipliers, h̄ and the report on the host, n² or a batch's rows"
+)]
+#[track_caller]
+pub(super) fn uniform_walk<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    blocks: &impl BlockSource,
+    pairs: &[&EnergyInputs<'_>],
+    (h, w_bar): (&[f64], &[f64]),
+    (batch, floor): (Batch, f64),
+    (held, mut rows_of): (Option<&Held>, Option<UniformRows<'_>>),
+    report: bool,
+    bars: &mut [EnergyBars<'_>],
+    h_bar: &mut [f64],
+    mut lambda: impl LambdaTarget,
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(Vec<ClassEnergy>, Held)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
     let roots = pairs.len().isqrt();
     let first = pairs[0];
     let none_all = || (0..roots * roots).map(|_| none()).collect::<Vec<_>>();
     if class == Class::Sijrs {
+        if held.is_some() {
+            return Err(Error::config(
+                "nevpt2 PC Sijrs uniform fixed walk: Sijrs has no solve to hold",
+            ));
+        }
         let weight = (0..roots).map(|k| w_bar[k * (roots + 1)]).sum();
         let seed = Seed::Own { weight, a: &[] };
         let of_sc = sc_adjoint::reverse(
@@ -4347,15 +4494,46 @@ where
         for k in 0..roots {
             out[k * (roots + 1)].energy = of_sc.energy;
         }
-        return Ok(out);
+        return Ok((out, Held::empty()));
     }
     let (d, extent) = sizes(class, counts);
-    if tuples(class, counts, extent) == 0 {
-        return Ok(none_all());
+    let total = tuples(class, counts, extent);
+    if total == 0 {
+        return Ok((none_all(), Held::empty()));
     }
     let (n, nc, nv) = (counts.act, counts.core, counts.virt);
     let n1 = n1(class, n);
     let big = roots * d;
+    if let Some(held) = held {
+        let m = held.lambda.len();
+        let rows = if rows_of.is_some() {
+            0
+        } else {
+            roots * shares(class) * total * m
+        };
+        let span = if m < big { (big * big, big) } else { (0, 0) };
+        let want = [
+            ("U", held.u.len(), big * m),
+            ("V", held.v.len(), span.0),
+            ("σ", held.sigma.len(), span.1),
+            ("ȳ", held.y_bar.len(), rows),
+            ("M", held.m.len(), m * m),
+            ("M_Δ", held.m_delta.len(), m * m),
+            ("the core bar", held.core_bar.len(), counts.core),
+            ("the virtual bar", held.virt_bar.len(), counts.virt),
+            ("H̄′", held.h_frame.len(), roots * roots),
+        ];
+        if m == 0 || m > big {
+            return Err(Error::config(format!(
+                "nevpt2 PC {class:?} uniform fixed walk: {m} kept modes of {big}"
+            )));
+        }
+        if let Some((what, got, len)) = want.iter().find(|(_, got, len)| got != len) {
+            return Err(Error::config(format!(
+                "nevpt2 PC {class:?} uniform fixed walk: {what} is {got} doubles, not {len}"
+            )));
+        }
+    }
     let lwork = syevd_lwork(1..=big, |k| gpu.syevd_lwork(k))?;
     let host_len = host.as_ref().map_or(0, |h| h.len());
     let plan_at = |w: usize| uniform_adjoint_plan(class, counts, roots, w, lwork);
@@ -4434,20 +4612,37 @@ where
         host: &mut *host,
         host_info: &mut *host_info,
     };
-    let solved = walk
-        .pencil(
-            class,
-            (&s_all, &a_all, (0, big)),
-            big,
-            floor,
-            &mut region,
-            info,
-        )
-        .map_err(|e| e.with_context(format!("states 0..{roots}")))?;
+    let solved = if let Some(held) = held {
+        let m = held.lambda.len();
+        held.u
+            .onto(gpu, &mut *walk.host, &mut part_mut(&mut u, 0, big * m))?;
+        Solved {
+            lambda: held.lambda.clone(),
+            dropped: big - m,
+            cut: 0.0,
+            kept: 0.0,
+            u: Vec::new(),
+        }
+    } else {
+        let solved = walk
+            .pencil(
+                class,
+                (&s_all, &a_all, (0, big)),
+                big,
+                floor,
+                &mut region,
+                info,
+            )
+            .map_err(|e| e.with_context(format!("states 0..{roots}")))?;
+        let m = solved.lambda.len();
+        on.copy_device(
+            &mut part_mut(&mut u, 0, big * m),
+            &part(&region, 0, big * m),
+        )?;
+        solved
+    };
     let m = solved.lambda.len();
     let mi = dispatch(class, m)?;
-    let mut u = part_mut(&mut u, 0, big * m);
-    on.copy_device(&mut u, &part(&region, 0, big * m))?;
     let u = part(&u, 0, big * m);
     right_sides(
         gpu,
@@ -4459,6 +4654,12 @@ where
     )?;
     for x in [&mut t_bars, &mut t1_bars, &mut mgg, &mut mgg_delta] {
         on.zero(x)?;
+    }
+    if let Some(held) = held {
+        held.m
+            .onto(gpu, &mut *walk.host, &mut part_mut(&mut mgg, 0, m * m))?;
+        let mut to = part_mut(&mut mgg_delta, 0, m * m);
+        held.m_delta.onto(gpu, &mut *walk.host, &mut to)?;
     }
     let lambdas: Vec<Vec<f64>> = (0..roots)
         .map(|k| solved.lambda.iter().map(|w| w - e[k]).collect())
@@ -4474,9 +4675,12 @@ where
     let mut c = vec![0.0; roots * roots];
     let mut poles: Vec<Poles> = (0..roots).map(|_| Poles::uniform(big)).collect();
     let dead = Poles::uniform(big);
-    let mut h_frame = vec![0.0; roots * roots];
-    let mut core_bar = vec![0.0; nc];
-    let mut virt_bar = vec![0.0; nv];
+    let mut h_frame = held.map_or_else(|| vec![0.0; roots * roots], |x| x.h_frame.clone());
+    let mut core_bar = held.map_or_else(|| vec![0.0; nc], |x| x.core_bar.clone());
+    let mut virt_bar = held.map_or_else(|| vec![0.0; nv], |x| x.virt_bar.clone());
+    let row_len = if report { roots * sh * total * m } else { 0 };
+    let (mut rep_y, mut rep_y_bar) = (vec![0.0; row_len], vec![0.0; row_len]);
+    let mut rep_delta = vec![0.0; if report { total } else { 0 }];
     let slabs_len = |nb: usize| -> usize {
         walked(class)
             .iter()
@@ -4586,6 +4790,18 @@ where
             wh.fill(0.0);
             adh.fill(0.0);
             let yh = &*yh;
+            let t0 = tuples(class, counts, b0);
+            if report {
+                each_tuple(
+                    counts,
+                    energies,
+                    class,
+                    (b0, b1),
+                    &mut |t, _, delta, _, _| {
+                        rep_delta[t0 + t] = delta;
+                    },
+                );
+            }
             let (mut aw, mut ww) = (vec![0.0; roots], vec![0.0; roots]);
             let mut tuple = |t: usize, pair: Pair, delta: f64, virt: &[usize], core: &[usize]| {
                 let o = t * m;
@@ -4652,21 +4868,41 @@ where
                     core_bar[i] -= on_delta;
                 }
             };
-            each_tuple(counts, energies, class, (b0, b1), &mut tuple);
+            match (held, rows_of.as_mut()) {
+                (None, _) => each_tuple(counts, energies, class, (b0, b1), &mut tuple),
+                (Some(_), Some(rows_of)) => rows_of(t0..t0 + count, yh, yb),
+                (Some(held), None) => {
+                    for (r, run) in yb.chunks_mut(rows).enumerate() {
+                        let from = (r * total + t0) * m;
+                        run.copy_from_slice(&held.y_bar[from..from + rows]);
+                    }
+                }
+            }
+            if report {
+                for (r, (got, bar)) in yh.chunks(rows).zip(yb.chunks(rows)).enumerate() {
+                    let from = (r * total + t0) * m;
+                    rep_y[from..from + rows].copy_from_slice(got);
+                    rep_y_bar[from..from + rows].copy_from_slice(bar);
+                }
+            }
         }
+        let ups = if held.is_some() { 1 } else { 4 };
         for (dst, from) in [
             (&mut y_bar, all),
             (&mut a_rows, 2 * all),
             (&mut w_rows, 2 * all + roots * rows),
             (&mut ad_rows, 2 * all + 2 * roots * rows),
-        ] {
+        ]
+        .into_iter()
+        .take(ups)
+        {
             end = up(on, dst, end, from)?;
         }
         *walk.host = Some(end);
 
         // M += Σ_N Σ_t a_t w_tᵀ and M_Δ += Σ_N Σ_t (Δ_t − E_N) a_t w_tᵀ,
         // every ket's rows one m × (n count) column-major run.
-        if rows > 0 {
+        if rows > 0 && held.is_none() {
             let ci = dispatch(class, roots * count)?;
             let w = part(&w_rows, 0, roots * rows);
             for (of, to) in [
@@ -4777,7 +5013,7 @@ where
         }
         b0 = b1;
     }
-    for (ket, poles) in poles.iter().enumerate() {
+    for (ket, poles) in poles.iter().enumerate().filter(|_| held.is_none()) {
         poles
             .check(class, big)
             .map_err(|e| e.with_context(format!("state {ket}")))?;
@@ -4818,6 +5054,7 @@ where
             OP_N, OP_T, bigi, bigi, mi, 1.0, &z, bigi, &u, bigi, 0.0, &mut b_bar, bigi,
         )?;
     }
+    let (mut rep_v, mut rep_sigma) = (Vec::new(), Vec::new());
     if solved.dropped > 0 {
         // S = V σ Vᵀ again, the pencil's metric; Ū = Σ_r B_r T̄_r + S₁_r
         // t̄1_r + A U (M + Mᵀ), the last by `span_rotation`.
@@ -4828,11 +5065,20 @@ where
             let (mut x, mut rest) = split_at_mut(&mut rest, big * big);
             let (mut ub, mut rest) = split_at_mut(&mut rest, big * big);
             let (mut ku, mut work) = split_at_mut(&mut rest, big * big);
-            gpu.geam(
-                OP_N, OP_T, bigi, bigi, 0.5, &s_all, bigi, 0.5, &s_all, bigi, &mut vs, bigi,
-            )?;
-            walk.eigensolve(class, big, &mut vs, &mut sigma, &mut work, info)?;
-            let sigma = walk.eigen(class, "stacked metric", &sigma, info)?;
+            let sigma = if let Some(held) = held {
+                held.v.onto(gpu, &mut *walk.host, &mut vs)?;
+                held.sigma.clone()
+            } else {
+                gpu.geam(
+                    OP_N, OP_T, bigi, bigi, 0.5, &s_all, bigi, 0.5, &s_all, bigi, &mut vs, bigi,
+                )?;
+                walk.eigensolve(class, big, &mut vs, &mut sigma, &mut work, info)?;
+                walk.eigen(class, "stacked metric", &sigma, info)?
+            };
+            if report {
+                rep_v = walk.read(&vs, <[f64]>::to_vec)?;
+                rep_sigma.clone_from(&sigma);
+            }
             let mut ub_m = part_mut(&mut ub, 0, big * m);
             on.zero(&mut ub_m)?;
             for r in 0..roots {
@@ -5023,5 +5269,25 @@ where
             };
         }
     }
-    Ok(out)
+    let report = if report {
+        Held {
+            u: walk.read(&u, <[f64]>::to_vec)?,
+            lambda: solved.lambda.clone(),
+            v: rep_v,
+            sigma: rep_sigma,
+            y: rep_y,
+            delta: rep_delta,
+            y_bar: rep_y_bar,
+            m: walk.read(&part(&mgg, 0, m * m), <[f64]>::to_vec)?,
+            m_delta: walk.read(&part(&mgg_delta, 0, m * m), <[f64]>::to_vec)?,
+            core_bar,
+            virt_bar,
+            ys: Vec::new(),
+            ys_bar: Vec::new(),
+            h_frame,
+        }
+    } else {
+        Held::empty()
+    };
+    Ok((out, report))
 }
