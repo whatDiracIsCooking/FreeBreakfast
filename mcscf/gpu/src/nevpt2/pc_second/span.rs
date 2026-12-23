@@ -153,13 +153,18 @@ pub(super) fn sandwich<T: DeviceSliceMut<f64>>(
 
 /// A leak walk's rows at U = V (the module's "The kept span"): its `ȳ`
 /// zero and nothing read on the host; of the rows' leak `Vᵀ b` (`d` a
-/// row) it adds `c Σ_rows (Vᵀ b) ȳᵀ` onto each sink's `d × m` on the
-/// device, ȳ the sink's rows laid as the base walk's `y_bar`, `d` rows at
-/// a time through `tile`. `dims` is `(d, m, count)`.
+/// row), the ket's and each bra's, it adds `c Σ_rows (Vᵀ b) ȳᵀ` onto each
+/// sink's `d × m` on the device, ȳ the sink's two, the ket's rows laid as
+/// the base walk's `y_bar` and the bras' as its `ys_bar`, `d` rows at a
+/// time through `tile`. `dims` is `(d, m, count)`.
+#[allow(
+    clippy::type_complexity,
+    reason = "each sink's ȳ, the ket's and the bras'"
+)]
 pub(super) struct Leak<'r, V, T> {
     pub(super) class: Class,
     pub(super) dims: (usize, usize, usize),
-    pub(super) sinks: [Option<(f64, &'r [f64], &'r mut V)>; 2],
+    pub(super) sinks: [Option<(f64, (&'r [f64], &'r [f64]), &'r mut V)>; 2],
     pub(super) tile: &'r mut T,
 }
 
@@ -181,38 +186,40 @@ where
         gpu: &GpuResources,
         host: &mut Option<H>,
         ts: Range<usize>,
-        (y, _): (Part<'_, f64>, Part<'_, f64>),
+        (y, ys): (Part<'_, f64>, Part<'_, f64>),
     ) -> Status {
         let (d, m, count) = self.dims;
         let nb = ts.len();
         let (di, mi) = (dispatch(self.class, d)?, dispatch(self.class, m)?);
-        let rows = DeviceSlice::len(&y) / d;
-        for (c, bar, to) in self.sinks.iter_mut().flatten() {
-            for r0 in (0..rows).step_by(d) {
-                let r1 = (r0 + d).min(rows);
-                let n = dispatch(self.class, r1 - r0)?;
-                let mut at_tile = fb_core_gpu::device::part_mut(self.tile, 0, m * (r1 - r0));
-                put_with(gpu, host, &mut at_tile, |x| {
-                    for r in r0..r1 {
-                        let at = ((r / nb) * count + ts.start + r % nb) * m;
-                        x[(r - r0) * m..(r - r0 + 1) * m].copy_from_slice(&bar[at..at + m]);
-                    }
-                })?;
-                gpu.gemm(
-                    OP_N,
-                    OP_T,
-                    di,
-                    mi,
-                    n,
-                    *c,
-                    &part(&y, d * r0, d * (r1 - r0)),
-                    di,
-                    &*self.tile,
-                    mi,
-                    1.0,
-                    *to,
-                    di,
-                )?;
+        for (c, (ket, theirs), to) in self.sinks.iter_mut().flatten() {
+            for (bar, leak) in [(*ket, &y), (*theirs, &ys)] {
+                let rows = DeviceSlice::len(leak) / d;
+                for r0 in (0..rows).step_by(d) {
+                    let r1 = (r0 + d).min(rows);
+                    let n = dispatch(self.class, r1 - r0)?;
+                    let mut at_tile = fb_core_gpu::device::part_mut(self.tile, 0, m * (r1 - r0));
+                    put_with(gpu, host, &mut at_tile, |x| {
+                        for r in r0..r1 {
+                            let at = ((r / nb) * count + ts.start + r % nb) * m;
+                            x[(r - r0) * m..(r - r0 + 1) * m].copy_from_slice(&bar[at..at + m]);
+                        }
+                    })?;
+                    gpu.gemm(
+                        OP_N,
+                        OP_T,
+                        di,
+                        mi,
+                        n,
+                        *c,
+                        &part(leak, d * r0, d * (r1 - r0)),
+                        di,
+                        &*self.tile,
+                        mi,
+                        1.0,
+                        *to,
+                        di,
+                    )?;
+                }
             }
         }
         Ok(())
