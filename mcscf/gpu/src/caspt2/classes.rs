@@ -53,6 +53,8 @@
 //! range and Δ_t the tuple's virtual less its core orbital energies, the
 //! canonical ones of [`Inputs::canonical`]. The cut is PC's,
 //! `max(1e-13, 100 ε √d)` of S's largest eigenvalue, no further floor.
+//! At an IPEA ε ≠ 0, A carries [`super::ipea`]'s term before the solve,
+//! Sir's on the solve's K, whose regrouping from Z and W cannot hold it.
 //!
 //! # The ± coordinates
 //!
@@ -153,7 +155,7 @@ fn dyall(class: Class) -> Intermediate {
 
 /// The signs of Ω_Q's active labels, `+1` created into, `−1` annihilated
 /// from, in S's column order.
-fn labels(class: Class) -> &'static [f64] {
+pub(super) fn labels(class: Class) -> &'static [f64] {
     match class {
         Class::Sijr => &[1.0],
         Class::Srsi => &[-1.0],
@@ -957,7 +959,7 @@ where
 {
     let shift = Shift::None;
     shifted_class_energy(
-        gpu, class, inputs, batch, shift, host, host_info, scratch, info,
+        gpu, class, inputs, batch, shift, 0.0, host, host_info, scratch, info,
     )
     .map(|(energy, _)| energy)
 }
@@ -968,7 +970,11 @@ where
 /// unshifted Hylleraas value at those amplitudes. Sijrs's denominators
 /// are its `ε_r + ε_s − ε_i − ε_j`; at a shift, its slabs are read back
 /// one core orbital at a time and finished on the host. With
-/// [`Shift::None`] both are [`class_energy`]'s energy, bitwise.
+/// [`Shift::None`] both are [`class_energy`]'s energy, bitwise. `ipea`,
+/// ε, adds the IPEA term to A before the solve (`super::ipea`, Sir's
+/// through the solve's K), the denominators λ_k + Δ_t A's eigenvalues
+/// there; at 0 nothing is added, and the run is the unshifted one,
+/// bitwise.
 ///
 /// # Errors
 /// [`class_energy`]'s.
@@ -990,7 +996,7 @@ where
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the class, the state, the batch, the shift and the four tenants"
+    reason = "the class, the state, the batch, the shifts and the four tenants"
 )]
 #[track_caller]
 pub fn shifted_class_energy<H, I>(
@@ -999,6 +1005,7 @@ pub fn shifted_class_energy<H, I>(
     inputs: &Inputs<'_>,
     batch: Batch,
     shift: Shift,
+    ipea: f64,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1009,7 +1016,7 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     run(
-        gpu, class, inputs, batch, shift, host, host_info, scratch, info,
+        gpu, class, inputs, batch, shift, ipea, host, host_info, scratch, info,
     )
     .map(|(energy, corrected, _)| (energy, corrected))
 }
@@ -1019,7 +1026,7 @@ where
 /// as [`class_scratch`] says, which [`paired`] reads after it.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the class, the state, the batch, the shift and the four tenants"
+    reason = "the class, the state, the batch, the shifts and the four tenants"
 )]
 #[track_caller]
 fn run<H, I>(
@@ -1028,6 +1035,7 @@ fn run<H, I>(
     inputs: &Inputs<'_>,
     batch: Batch,
     shift: Shift,
+    ipea: f64,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1087,6 +1095,15 @@ where
         (&mut s, &mut a),
         &mut region,
     )?;
+    // IPEA's term, read off S before S is spent: added to A, or Sir's,
+    // whose K the solve regroups from Z and W, to K's diagonal there.
+    let dressing = super::ipea::term_of(gpu, class, inputs, ipea, host, &s)?;
+    let k_diagonal: Option<Vec<f64>> = if class == Class::Sir {
+        (!dressing.is_empty()).then(|| dressing.iter().map(|&(_, _, v)| v).collect())
+    } else {
+        super::ipea::apply(gpu, &dressing, host, &mut part_mut(&mut a, 0, d * d))?;
+        None
+    };
     // S is spent: Sir's Z and W (½ A's first diagonal block and its
     // second), then t1, take its place.
     let n4 = n.pow(4);
@@ -1130,11 +1147,12 @@ where
         _ => made_part(list, n, &made, which),
     };
     let solved = walk
-        .solve_class(
+        .solve_class_dressed(
             class,
             &get,
             d,
             0.0,
+            k_diagonal.as_deref(),
             (&mut t, &mut t1),
             &mut region,
             true,
@@ -1511,7 +1529,10 @@ fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) -> f64 {
 /// U_± solve S_± and A_± over the walk's scratch, PC's solve with each in
 /// S's and A's place; Sijr's and Srsi's are PC's U over `√(1, 3)`, λ
 /// PC's; Sijrs's slabs are read back one core orbital at a time, as the
-/// shifted Sijrs is. The tenants are [`class_energy`]'s.
+/// shifted Sijrs is. The tenants are [`class_energy`]'s. At `ipea` ε the
+/// walk is [`shifted_class_energy`]'s at that IPEA, unshifted, and the ±
+/// blocks solve its A: each then carries ½ ε s_P on S_±'s diagonal
+/// (`super::ipea`).
 ///
 /// # Errors
 /// [`class_energy`]'s; `Numerical` naming the class for a ± block's failed
@@ -1529,7 +1550,7 @@ fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) -> f64 {
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the class, the state, the batch and the four tenants"
+    reason = "the class, the state, the batch, the IPEA and the four tenants"
 )]
 #[allow(
     clippy::disallowed_macros,
@@ -1542,6 +1563,7 @@ pub fn paired<H, I>(
     class: Class,
     inputs: &Inputs<'_>,
     batch: Batch,
+    ipea: f64,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1553,7 +1575,7 @@ where
 {
     let shift = Shift::None;
     let (pc_energy, _, lambda) = run(
-        gpu, class, inputs, batch, shift, host, host_info, scratch, info,
+        gpu, class, inputs, batch, shift, ipea, host, host_info, scratch, info,
     )?;
     let c = inputs.space.counts;
     let (n, d) = (c.act, pc::sizes(class, &c).0);

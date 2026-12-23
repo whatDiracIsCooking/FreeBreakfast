@@ -94,6 +94,7 @@ fn basis(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<
             class,
             inputs,
             Batch::Budget,
+            0.0,
             &mut host,
             &mut host_info,
             &mut work,

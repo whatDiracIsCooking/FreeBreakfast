@@ -70,7 +70,9 @@ fn energy(
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
     let (h, hi, w, i) = (&mut host, &mut host_info, &mut work, &mut info);
     let got = match shift {
-        Some(shift) => shifted_class_energy(gpu, class, inputs, Batch::Budget, shift, h, hi, w, i),
+        Some(shift) => {
+            shifted_class_energy(gpu, class, inputs, Batch::Budget, shift, 0.0, h, hi, w, i)
+        }
         None => class_energy(gpu, class, inputs, Batch::Budget, h, hi, w, i).map(|e| {
             let energy = e.energy;
             (e, energy)
