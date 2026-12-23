@@ -838,8 +838,8 @@ devtools/test.py coverage --crate fb-recipes # line coverage, tier 4 over one cr
 `fcntl.flock` on the same files in `test.py`). A relative `GPU_LOCK_DIR` sits
 under the main checkout and an absolute one is used as given, so a worktree
 container can name the shared directory directly (`GPU_LOCK_DIR=/home/...`)
-rather than climbing to it with `../`. A gate waits, saying so, while
-another run holds the card, and then while the card's VRAM is at or above
+not by climbing with `../`. A gate waits, saying so, while
+another run holds the card, then while the card's VRAM is at or above
 `GPU_FOREIGN_VRAM_PCT`, which is memory held by something that takes no lock.
 Compute load never makes it wait. The two cards never block each other.
 
@@ -923,7 +923,7 @@ three for the HIP leg over the weekend.
    4's, a crate with no binary started named `NOT RUN`) and in total, go to
    the log beside a `slow cases run` line for each `cargo test`; its totals
    and the count of tier-4 cases that did not run go onto the summary line,
-   those cases each named with its reason just above it; and every case
+   those cases each named with its reason above it; and every case
    either `cargo test` reported goes into the record (see "Metrics"), timed,
    with the run's peak RSS and each card's peak memory. Its failure fails
    the night. **Each test binary has a deadline**, two hours, about five
@@ -1293,7 +1293,7 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   there is the image's. DMI is world-readable in the container and reads the
   same as on the host, so every record from this box carries one name, through
   rebuilds and from either side, with nothing passed in. Two machines with the
-  same board would share it, which is why `METRICS_HOST` exists; set it on a
+  same board would share it, hence `METRICS_HOST`; set it on a
   cloud VM, whose DMI names only its instance type.
 - **A record is committed with `git commit-tree` and `git update-ref`**, not
   `git commit`: the hooks in the common git directory are `main`'s
@@ -2619,7 +2619,7 @@ the card lock is the gates', so the two runs take the card in turn.
    slow cases return at once. `--require-cuda-init=no` because a binary that
    never calls the runtime (one that reads cargo's graph) is otherwise an
    error. `--force-synchronization-limit 1024` because memcheck holds each
-   launch's record, in host and device memory both, until its stream
+   launch's record, in host and device memory, until its stream
    synchronizes, and a step queues its whole pipeline on its stream:
    unbounded, one `fb-mcscf` case took the card past 9 GiB and memcheck
    tracked none of the binary's launches from then on (#3943;
@@ -2769,8 +2769,8 @@ check, `devtools/nightly_stale.py --gate weekly`, reads the newest timer
 nightly's ("How to tell it ran", above): a FAIL, or a PASS older than
 eight days (`WEEKLY_HOURS`, a week and a day's slack), is a warning, and
 so is none at all on a box that runs the nightly, its timer installed or
-a nightly line on record (which the container reads too), whether or not
-the weekly's timer is installed. A box that runs neither is a note, and
+a nightly line on record (which the container reads too), the weekly's
+timer installed or not. A box that runs neither is a note, and
 so is none at all where the timers cannot be asked, the container with no
 night on record: it says the timer cannot be checked from there, never
 that none is installed and never ok.
