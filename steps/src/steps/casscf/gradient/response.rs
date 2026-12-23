@@ -1,8 +1,8 @@
-//! `casscf_response` (`docs/casscf_gradient.md`, "Steps", "The
-//! state-averaged Lagrangian"): a state average's root is not stationary in
-//! the averaged orbitals, so its gradient takes the Z-vector of the
-//! CI-relaxed Hessian at the CASSCF's solution, root `[gradient] root`'s
-//! g_I its right-hand side, [`fb_mcscf::zvector`]'s one solve; of a
+//! `casscf_response` (`docs/casscf_gradient.md`, "Steps", "The state-averaged Lagrangian"): a
+//! state average's root is not stationary in the averaged orbitals, so its gradient takes the
+//! Z-vector of the CI-relaxed Hessian at the CASSCF's solution, root `[gradient] root`'s g_I
+//! its right-hand side, [`fb_mcscf::zvector`]'s one solve (with `[casscf] response_solve =
+//! "coupled"` the `coupled` module's); of a
 //! coupling (`[nac] states = [I, J]`, "The coupling") g^(IJ), to the
 //! tolerance times the gap; with `[casscf] dynamic_weights_beta` ("Dynamic
 //! weights") one solve a root at its g_r, the correction u and the mix
@@ -352,7 +352,7 @@ impl Step<MainBus> for CasscfResponseStep {
             held,
             &mut relaxed,
             (rhs, tolerance),
-            (casscf.energies(), root),
+            (casscf.energies(), root, (&sigma, strings, &vectors)),
             (
                 (into.0, into.1, theta),
                 mix,

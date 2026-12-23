@@ -25,6 +25,7 @@ nroots = 2
 weights = [0.7, 0.3]
 conv_tol_grad = 1e-8   # the gradient is first order in |g|: tighten it past the default 1e-6
 response_tolerance = 1e-10  # the Z-vector's bound on its true residual, the default
+response_solve = "block"    # the default, H~'s solve; "coupled" the coupled orbital-CI pcg, at equal fixed weights only
 
 [gradient]             # requests the CASSCF's gradient: the chain to the CASSCF, then casscf_response, df_gradient, densities, one_electron_gradient and gradient
 root = 1               # 0-based, default 0: the second root's gradient at the averaged orbitals

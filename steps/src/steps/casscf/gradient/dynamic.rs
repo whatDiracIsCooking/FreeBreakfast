@@ -7,6 +7,8 @@
 //! the transition functional's plus Σ_s u_s E_s, in a module of its own
 //! beside the step, which would pass its length's cap with it.
 
+use fb_ci::sigma::Sigma;
+use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
@@ -19,11 +21,15 @@ use fb_mcscf::zvector;
 
 use crate::steps::{GPU0, OP_N};
 
+use super::coupled;
+
 /// How `casscf_response` solves: the functional's one Z-vector
-/// ([`zvector::Spans::new`]), or with dynamic weights one a root, the
+/// ([`zvector::Spans::new`]) or by the coupled solve
+/// ([`coupled::Spans::new`]), or with dynamic weights one a root, the
 /// correction and the mix ([`Spans::new`]).
 pub(super) enum Solves {
     One(zvector::Spans),
+    Coupled(Box<coupled::Spans>),
     Dynamic(Spans),
 }
 
@@ -45,27 +51,47 @@ impl Solves {
     /// `diagonal`) each to `tolerance`: H̃'s probe column
     /// ([`zvector::Tenants::probe`]) then the one solve's, or with dynamic
     /// weights [`Spans::solve`]'s at `energies` and root `root`, which
-    /// probes too, v into `into`'s; each solve's true residual and
-    /// products into `reports`'.
+    /// probes too, v into `into`'s; or by the coupled solve's
+    /// ([`coupled::Spans::solve`]) at `energies` and `ci`'s sigma, strings
+    /// and roots; each solve's true residual and products into `reports`'.
     ///
     /// # Errors
     /// The probe's `Divergence` for a saddle H̃, naming `p·Ap`;
-    /// [`zvector::Tenants::solve`]'s, or [`Spans::solve`]'s.
+    /// [`zvector::Tenants::solve`]'s, [`coupled::Spans::solve`]'s or
+    /// [`Spans::solve`]'s.
     #[allow(
         clippy::too_many_arguments,
         reason = "the system, the weights, the root and the two results"
     )]
+    #[allow(clippy::type_complexity, reason = "the CI the coupled solve reads")]
     pub(super) fn solve(
         self,
         scratch: &Lease<'_>,
         held: &mut Held<'_>,
         relaxed: &mut RelaxedHessian<'_, '_>,
         ((gradients, diagonal), tolerance): ((&Part<'_, f64>, &[f64]), f64),
-        (energies, root): (&[f64], usize),
+        (energies, root, ci): (
+            &[f64],
+            usize,
+            (
+                &Sigma<'_>,
+                (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+                &Part<'_, f64>,
+            ),
+        ),
         into: Into<'_, '_>,
         reports: (&mut [f64], &mut [usize]),
     ) -> Status {
         match self {
+            Solves::Coupled(spans) => spans.solve(
+                scratch,
+                held,
+                relaxed,
+                ((gradients, diagonal), tolerance),
+                (energies, ci),
+                into.0,
+                (&mut reports.0[0], &mut reports.1[0]),
+            ),
             Solves::Dynamic(spans) => spans.solve(
                 scratch,
                 held,

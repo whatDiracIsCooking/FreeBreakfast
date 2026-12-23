@@ -23,6 +23,7 @@
 //!
 //! [`EriManager`]: crate::EriManager
 
+mod coupled;
 mod coupling;
 pub mod df;
 mod dynamic;

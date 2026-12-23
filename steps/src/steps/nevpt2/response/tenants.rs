@@ -25,7 +25,7 @@ use fb_mcscf::relaxed_hessian::Response;
 
 use super::{Nevpt2ResponseStep, parts::Parts};
 use crate::bus::Shared;
-use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::{CasscfStep, options::ResponseSolve};
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::Space;
 use crate::steps::{GPU0, OP_N, OP_T};
@@ -289,7 +289,7 @@ fn lay(
             at,
             walk,
             (seeds, shared.options::<Nevpt2ResponseStep>().symmetry_gate),
-            false,
+            shared.options::<CasscfStep>().response_solve == ResponseSolve::Coupled,
         ),
     }?;
     parts.mark("the Lagrangian's", &device, &pinned);

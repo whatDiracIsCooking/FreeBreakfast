@@ -7,6 +7,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::solve::{Options, resolved};
+use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{casci, ras};
 use serde::Deserialize;
 
@@ -14,7 +15,10 @@ use super::CasscfStep;
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::check_file;
+use crate::steps::nevpt2::Nevpt2Step;
+use crate::steps::nevpt2::response::{Nevpt2ResponseStart, Nevpt2ResponseStep};
 use crate::steps::selection::Space;
+use crate::{Hessian, Scf};
 
 /// `[casscf]`: the state-averaged DF-CASSCF from the SCF's orbitals, RHF
 /// or ROHF, an active space named by index
@@ -84,6 +88,9 @@ pub struct CasscfTable {
     /// state average's gradient takes one (`casscf_response`,
     /// `docs/casscf_gradient.md`, "Config"). Default 1e-10.
     pub response_tolerance: f64,
+    /// How that Z-vector, and a QD-NEVPT2 state's and coupling's, is
+    /// solved ([`ResponseSolve`]). Default `"block"`.
+    pub response_solve: ResponseSolve,
     /// Whether the `casscf` step reads its files from the run's input
     /// instead of doing its work. Default false; refused beside `start =
     /// "input"`.
@@ -118,6 +125,23 @@ pub enum CasscfStart {
     Input,
 }
 
+/// `[casscf] response_solve`: which solve a state average's Z-vector
+/// takes (`docs/casscf_gradient.md`, "The state-averaged Lagrangian").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponseSolve {
+    /// The CI-relaxed Hessian's, the CI response solved inside each
+    /// product ([`fb_mcscf::zvector`]).
+    #[default]
+    Block,
+    /// The coupled orbital–CI `pcg` ([`fb_mcscf::coupled`]), more products
+    /// and no inner CI solve. Setup refuses it at one root, beside
+    /// `dynamic_weights_beta`, at weights that rotate a pair of roots,
+    /// beside `[nevpt2_response] start = "input"`, and beside a NEVPT2
+    /// `[hessian]`.
+    Coupled,
+}
+
 impl Default for CasscfTable {
     fn default() -> Self {
         let loop_options = Options::default();
@@ -134,6 +158,7 @@ impl Default for CasscfTable {
             start: CasscfStart::Scf,
             earlier_input: None,
             response_tolerance: RESPONSE_TOLERANCE,
+            response_solve: ResponseSolve::Block,
             load: false,
             write: None,
         }
@@ -213,7 +238,8 @@ impl Table for CasscfTable {
     /// determinants of the space, `weights` not an average or beside
     /// `dynamic_weights_beta` ([`resolved`]), `dynamic_weights_beta` not
     /// above 0 ([`DynamicWeights::new`]), `conv_tol` or `conv_tol_grad` not above 0,
-    /// `max_cycle` of 0, `response_tolerance` not above 0, `start =
+    /// `max_cycle` of 0, `response_tolerance` not above 0,
+    /// `response_solve = "coupled"` where [`ResponseSolve::Coupled`] says, `start =
     /// "input"` beside `load`, with no
     /// `input` or with a file of it missing or of another shape, and
     /// `earlier_input` without `start = "input"`, or with its orbitals
@@ -246,7 +272,7 @@ impl Table for CasscfTable {
         let dynamic = self
             .dynamic_weights()
             .map_err(|e| refused("dynamic_weights_beta", format!(": {e}")))?;
-        resolved(&self.weights, self.nroots, dynamic)
+        let weights = resolved(&self.weights, self.nroots, dynamic)
             .map_err(|e| refused("weights", format!(": {e}")))?;
         let positive = |x: f64| x.is_finite() && x > 0.0;
         if !positive(self.response_tolerance) {
@@ -262,6 +288,12 @@ impl Table for CasscfTable {
                     " are {:e}, {:e} and {}: each must be above 0",
                     self.conv_tol, self.conv_tol_grad, self.max_cycle
                 ),
+            ));
+        }
+        if let Some(why) = coupled(config, self, &weights) {
+            return Err(refused(
+                "response_solve = \"coupled\"",
+                format!(" is refused {why}"),
             ));
         }
         if self.start == CasscfStart::Input {
@@ -303,6 +335,30 @@ impl Table for CasscfTable {
         }
         Ok(())
     }
+}
+
+/// Why `table`'s coupled solve is refused under `config`, if it names
+/// it: at one root, with dynamic weights, at `weights` that rotate a
+/// pair, or beside a carried start, none of which it takes, or beside a
+/// NEVPT2 Hessian, whose Lagrangians it does not reach.
+fn coupled(config: &Config, table: &CasscfTable, weights: &[f64]) -> Option<&'static str> {
+    let start = config.options::<Nevpt2ResponseStep>().start == Nevpt2ResponseStart::Input;
+    let why = match () {
+        () if table.response_solve == ResponseSolve::Block => return None,
+        () if table.nroots < 2 => "at one root: it is a state average's",
+        () if table.dynamic_weights_beta.is_some() => {
+            "beside dynamic_weights_beta: it takes no dynamic weights"
+        }
+        () if rotating_pairs(weights).any(|r| r) => {
+            "at weights that rotate a pair of roots: it takes no rotation rows"
+        }
+        () if start => "beside [nevpt2_response] start = \"input\": it takes no start",
+        () if config.written::<Nevpt2Step>() && config.written::<Hessian<Scf>>() => {
+            "beside a NEVPT2 [hessian]: its solves are the block solve's"
+        }
+        () => return None,
+    };
+    Some(why)
 }
 
 /// `casscf.json`'s name.

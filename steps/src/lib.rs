@@ -112,7 +112,7 @@ pub use steps::casscf::hessian::response::{
 pub use steps::casscf::hessian::sum::CasscfHessianRecord;
 #[cfg(feature = "test-support")]
 pub use steps::casscf::hessian::{DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF};
-pub use steps::casscf::options::{CasscfStart, CasscfTable};
+pub use steps::casscf::options::{CasscfStart, CasscfTable, ResponseSolve};
 pub use steps::casscf::rasscf::RasscfTable;
 pub use steps::casscf::{CasscfOutput, CasscfStep, RasscfStep};
 pub use steps::ccsd::gradient::{
