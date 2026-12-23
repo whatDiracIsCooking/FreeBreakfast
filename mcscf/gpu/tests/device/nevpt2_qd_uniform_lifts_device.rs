@@ -477,9 +477,14 @@ fn dropped(
     .1
 }
 
+/// Slow: `the_cations_quintet_modes_do_not_lift_along_its_spin` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_null_block_rises_as_half_t_squared_l() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let mut checked = 0;
     for name in [CASE, CATION] {
         with_case(name, |budget, gpu, sets, case| {

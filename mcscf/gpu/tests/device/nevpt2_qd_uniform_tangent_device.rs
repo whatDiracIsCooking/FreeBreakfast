@@ -382,6 +382,7 @@ fn with_bars<R>(
     run(&mut bars)
 }
 
+/// Slow: `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 #[allow(
@@ -389,6 +390,10 @@ fn with_bars<R>(
     reason = "the point, its directions, the body, the streamed adjoint and the stencil, in order"
 )]
 fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     fb_ci::check_library().unwrap();
     let books = ledger();
     let budget = books.budget("test");
