@@ -150,7 +150,49 @@ Filled by #5660.
 
 ### `jk`
 
-Filled by #5659.
+`J` and `K` of a symmetric AO density under density fitting. A `Fit` is
+built once per geometry, `Fit::new(basis, aux)`: `three_center`'s tensor,
+`fb-integrals-host`'s metric `(P|Q) = L Lᵀ`, and `B = L⁻¹ (P|μν)` solved
+into the tensor's own buffer by `linalg::solve_lower` (column-major
+`naux × npairs`, `Fit::coefficients`). After that neither matrix costs a
+solve:
+
+| Function | What |
+|----------|------|
+| `Fit::new(basis, aux)` | `B`; an error, never a panic, if the metric has no Cholesky factor |
+| `jk(&fit, d)` | `(J, K)`, `J = Bᵀ (B d)`, `K = Σ_R B_R D B_R`, each column-major `nao × nao` and exactly symmetric |
+
+The closed-shell convention is the caller's (`F = h + J − K/2`). The
+density is any symmetric matrix, not an occupied-orbital factor (a
+coupled-perturbed or open-shell density is not positive), and only its
+lower triangle is read, as `linalg` reads a symmetric input. `K` is
+summed over the fitting functions in chunks of 16, one rayon task each,
+the partials added in order, so no result depends on the thread count.
+
+**The checks** (`tests/jk.rs`, against `reference/jk.py`, which runs in
+0.1 s): PySCF's `df.DF(mol, auxbasis).get_jk` at two seeded random
+symmetric densities per molecule (uniform in [-1, 1), symmetrized),
+written beside them.
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| J and K of each molecule and density vs `get_jk`, of the largest element | 1e-8 | 3.2e-13 (water's J) |
+| a density whose upper triangle is NaN gives the same J and K, bit for bit | exact | — |
+
+The bar is `κ(P|Q) ε` at the issue's κ ≈ 1e8; the test prints each κ, and
+cc-pVDZ-JKFIT's on these molecules is smaller: 2.4e6 (water), 3.4e6
+(formaldehyde), 1.3e7 (H2S).
+
+**A density goes to PySCF the other way from a matrix element.** A tree
+function is `d` times PySCF's, so a density's coefficients carry to PySCF
+times `d d`, while `common.TreeMole.from_tree` divides by it (the inverse
+of `to_tree`, right for a matrix element). `jk.py` carries its densities
+with its own `pyscf_density`; through `from_tree` J and K moved by 3e-7 to
+2.6e-6 of their largest element, far past the bar.
+
+**The time** (debug, the 4-core cloud container, the tests' own clock):
+`Fit::new` 0.006 s (water), 0.024 s (formaldehyde), 0.020 s (H2S); one
+`jk` call 1 ms or less on each. The whole test file runs in 0.09 s.
 
 ### `rhf`
 
