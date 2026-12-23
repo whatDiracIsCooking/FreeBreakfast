@@ -2,8 +2,8 @@
 //! computes it with PySCF's per-element scale ξ, and the tables PySCF's
 //! default grid takes per element: the Bragg radii and the level table.
 //!
-//! Every table covers H to Kr ([`MAX_Z`]), indexed by `Z - 1`; the by-Z
-//! functions refuse an element past it.
+//! Every table covers H to Kr ([`MAX_Z`](crate::radial::MAX_Z)), indexed by
+//! `Z - 1`; the by-Z functions refuse an element past it.
 
 use fb_core::error_handling::{Error, Result};
 
