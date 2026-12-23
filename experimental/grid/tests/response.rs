@@ -9,11 +9,14 @@
 //! its switch ([`clear_grid`]); the gradient's runs on the whole grid,
 //! where its residual under SSF is at most 1.0e-12 against bars of
 //! 3.1e-12 to 4.8e-12 (printed). And on `grid_timings`' 24-atom lattice
-//! under SSF, the gradient, its weight term fused over the neighbour
-//! lists, against the one from the dense `weight_d1`.
+//! under SSF, the gradient, the Hessian product and the cubic, their
+//! weight terms fused over the neighbour lists, against the ones from the
+//! dense `weight_d1`, `weight_d2_times` and `weight_d3_times`.
 
 use fb_grid::becke::{Scheme, mu, nu, treutler_adjust};
 use fb_grid::becke_d1::{Riding, weight_d1};
+use fb_grid::becke_d2::weight_d2_times;
+use fb_grid::becke_d3::weight_d3_times;
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::response::{
     Gradient, cubic_times, energy, exponent, functional_d, gradient, hessian_times,
@@ -448,15 +451,10 @@ fn lattice([nx, ny, nz]: [usize; 3]) -> (Vec<u32>, Vec<[f64; 3]>) {
     (z, nuclei)
 }
 
-/// The gradient of `F` on `grid` (built by `MolecularGrid::new`, so point
-/// `ranges[P].start + j` is its stamp's point j), every term formed as
-/// before the weight term was fused: the dense `weight_d1`, `points × 3N`,
-/// and the explicit and riding sums of `fb_grid::response`'s module doc,
-/// each point's terms in the library's order and the points summed in
-/// chunks of 1024 added in point order, as `gradient` sums them.
-fn dense_gradient(grid: &MolecularGrid) -> Gradient {
-    let (z, nuclei) = (&grid.charges, &grid.nuclei);
-    let n3 = 3 * nuclei.len();
+/// Every point of `grid` (built by `MolecularGrid::new`, so point
+/// `ranges[P].start + j` is its stamp's point j) as it rides on its
+/// parent, and its stamp volume.
+fn riding_of(grid: &MolecularGrid) -> (Vec<Riding>, Vec<f64>) {
     let mut riding = Vec::with_capacity(grid.points.len());
     let mut volumes = Vec::with_capacity(grid.points.len());
     for (parent, range) in grid.ranges.iter().enumerate() {
@@ -470,12 +468,45 @@ fn dense_gradient(grid: &MolecularGrid) -> Gradient {
             volumes.push(*v);
         }
     }
-    let d1 = weight_d1(z, nuclei, grid.scheme, &riding).expect("H, C, O");
+    (riding, volumes)
+}
+
+/// Each nucleus's model exponent and normalisation (`fb_grid::response`'s
+/// module doc).
+fn model(z: &[u32]) -> (Vec<f64>, Vec<f64>) {
     let alpha: Vec<f64> = z.iter().map(|&z| exponent(z).expect("H, C, O")).collect();
-    let norm: Vec<f64> = alpha
+    let norm = alpha
         .iter()
         .map(|a| (a / std::f64::consts::PI).powf(1.5))
         .collect();
+    (alpha, norm)
+}
+
+/// Each nucleus's Gaussian at `r`.
+fn gaussians(nuclei: &[[f64; 3]], (alpha, norm): &(Vec<f64>, Vec<f64>), r: [f64; 3]) -> Vec<f64> {
+    nuclei
+        .iter()
+        .zip(alpha.iter().zip(norm))
+        .map(|(n, (a, c))| {
+            let d2: f64 = (0..3).map(|k| (r[k] - n[k]).powi(2)).sum();
+            c * (-a * d2).exp()
+        })
+        .collect()
+}
+
+/// The gradient of `F` on `grid` (built by `MolecularGrid::new`, so point
+/// `ranges[P].start + j` is its stamp's point j), every term formed as
+/// before the weight term was fused: the dense `weight_d1`, `points × 3N`,
+/// and the explicit and riding sums of `fb_grid::response`'s module doc,
+/// each point's terms in the library's order and the points summed in
+/// chunks of 1024 added in point order, as `gradient` sums them.
+fn dense_gradient(grid: &MolecularGrid) -> Gradient {
+    let (z, nuclei) = (&grid.charges, &grid.nuclei);
+    let n3 = 3 * nuclei.len();
+    let (riding, volumes) = riding_of(grid);
+    let d1 = weight_d1(z, nuclei, grid.scheme, &riding).expect("H, C, O");
+    let model = model(z);
+    let alpha = &model.0;
     let zero = || Gradient {
         explicit: vec![0.0; n3],
         riding: vec![0.0; n3],
@@ -486,14 +517,7 @@ fn dense_gradient(grid: &MolecularGrid) -> Gradient {
         let mut part = zero();
         for i in start..(start + 1024).min(grid.points.len()) {
             let r = grid.points[i];
-            let g: Vec<f64> = nuclei
-                .iter()
-                .zip(alpha.iter().zip(&norm))
-                .map(|(n, (a, c))| {
-                    let d2: f64 = (0..3).map(|k| (r[k] - n[k]).powi(2)).sum();
-                    c * (-a * d2).exp()
-                })
-                .collect();
+            let g = gaussians(nuclei, &model, r);
             let rho = g.iter().fold(0.0, |s, g| s + g);
             let [f, f1, ..] = functional_d(rho);
             let wf1 = grid.weights[i] * f1;
@@ -562,4 +586,207 @@ fn fused_gradient_matches_dense_on_the_lattice() {
         "lattice, 24 atoms: {} points, max |g| = {scale:.3e}, worst relative {worst:.1e}",
         grid.points.len()
     );
+}
+
+/// The stride of the points [`fused_products_match_dense_on_the_lattice`]
+/// keeps, every one in this many, so that the dense third derivatives fit
+/// the suite's time.
+const STRIDE: usize = 32;
+
+/// One point's Gaussians but its parent's, in nucleus order: each one's
+/// nucleus B, offset `x = r − R_B`, exponent and value.
+type Others = Vec<(usize, [f64; 3], f64, f64)>;
+
+/// `a_P − a_B`, the offset's motion along `a`.
+fn moved(a: &[f64], p: usize, b: usize) -> [f64; 3] {
+    [0, 1, 2].map(|k| a[3 * p + k] - a[3 * b + k])
+}
+
+fn dot3(x: [f64; 3], y: [f64; 3]) -> f64 {
+    x[0] * y[0] + x[1] * y[1] + x[2] * y[2]
+}
+
+/// `∇g`, `∇²g u` and `∇³g[u, v]` of one Gaussian (`fb_grid::response`'s
+/// module doc).
+fn g_d1(x: [f64; 3], alpha: f64, g: f64) -> [f64; 3] {
+    let c = -2.0 * alpha * g;
+    x.map(|x| c * x)
+}
+
+fn g_d2(x: [f64; 3], a: f64, g: f64, u: [f64; 3]) -> [f64; 3] {
+    let xu = dot3(x, u);
+    [0, 1, 2].map(|k| g * (4.0 * a * a * x[k] * xu - 2.0 * a * u[k]))
+}
+
+fn g_d3(x: [f64; 3], a: f64, g: f64, u: [f64; 3], v: [f64; 3]) -> [f64; 3] {
+    let (xu, xv, uv) = (dot3(x, u), dot3(x, v), dot3(u, v));
+    [0, 1, 2].map(|k| {
+        g * (-8.0 * a * a * a * xu * xv * x[k] + 4.0 * a * a * (uv * x[k] + xv * u[k] + xu * v[k]))
+    })
+}
+
+/// `out += Σ_B J_B term(B)`: `+u` at the parent's block, `−u` at B's.
+fn ride(
+    out: &mut [f64],
+    p: usize,
+    others: &Others,
+    term: impl Fn(&(usize, [f64; 3], f64, f64)) -> [f64; 3],
+) {
+    for x in others {
+        let u = term(x);
+        for k in 0..3 {
+            out[3 * p + k] += u[k];
+            out[3 * x.0 + k] -= u[k];
+        }
+    }
+}
+
+/// `H b` (`b = None`'s `a` alone) or `C(a, b)` on the points of `full`
+/// that `keep` flags, every term formed as before the weight terms were
+/// fused: the dense `weight_d1`, `weight_d2_times` and `weight_d3_times`,
+/// `points × 3N` each, and the density's sums of `fb_grid::response`'s
+/// module doc, each point's terms in the library's order and the points
+/// summed in chunks of 1024 added in point order, as the library sums
+/// them.
+fn dense_product(full: &MolecularGrid, keep: &[bool], a: &[f64], b: Option<&[f64]>) -> Vec<f64> {
+    let (z, nuclei, scheme) = (&full.charges, &full.nuclei, full.scheme);
+    let n3 = 3 * nuclei.len();
+    let (riding, volumes) = riding_of(full);
+    let kept: Vec<usize> = (0..keep.len()).filter(|&i| keep[i]).collect();
+    let riding: Vec<Riding> = kept.iter().map(|&i| riding[i]).collect();
+    let model = model(z);
+    let d1 = weight_d1(z, nuclei, scheme, &riding).expect("H, C, O");
+    let d2a = weight_d2_times(z, nuclei, scheme, &riding, a).expect("H, C, O");
+    let cubic = b.map(|b| {
+        let d2b = weight_d2_times(z, nuclei, scheme, &riding, b).expect("H, C, O");
+        let d3 = weight_d3_times(z, nuclei, scheme, &riding, a, b).expect("H, C, O");
+        (b, d2b, d3)
+    });
+    let dot = |x: &[f64], y: &[f64]| -> f64 { x.iter().zip(y).map(|(x, y)| x * y).sum() };
+    let mut sum = vec![0.0; n3];
+    for start in (0..kept.len()).step_by(1024) {
+        let mut out = vec![0.0; n3];
+        for j in start..(start + 1024).min(kept.len()) {
+            let i = kept[j];
+            let (r, p) = (full.points[i], riding[j].parent);
+            let g = gaussians(nuclei, &model, r);
+            let rho = g.iter().fold(0.0, |s, g| s + g);
+            let others: Others = (0..nuclei.len())
+                .filter(|&c| c != p)
+                .map(|c| (c, [0, 1, 2].map(|k| r[k] - nuclei[c][k]), model.0[c], g[c]))
+                .collect();
+            let [f, f1, f2, f3] = functional_d(rho);
+            let (v, w) = (volumes[i], full.weights[i]);
+            let rows = j * n3..(j + 1) * n3;
+            let (dw, d2a) = (&d1[rows.clone()], &d2a[rows.clone()]);
+            let rho_a: f64 = others
+                .iter()
+                .map(|&(c, x, al, g)| dot3(g_d1(x, al, g), moved(a, p, c)))
+                .sum();
+            let wa = dot(dw, a);
+            let Some((b, d2b, d3)) = &cubic else {
+                // H a: v (dW[a] φ + dW φ[a]) + v W[a] f' dρ + v W (f'' ρ[a] dρ + f' dρ[a]).
+                for (o, (d2, d1)) in out.iter_mut().zip(d2a.iter().zip(dw)) {
+                    *o += v * (f * d2 + f1 * rho_a * d1);
+                }
+                let (c_g, c_b) = (v * wa * f1 + w * f2 * rho_a, w * f1);
+                ride(&mut out, p, &others, |&(c, x, al, g)| {
+                    let (d1, d2) = (g_d1(x, al, g), g_d2(x, al, g, moved(a, p, c)));
+                    [0, 1, 2].map(|k| c_g * d1[k] + c_b * d2[k])
+                });
+                continue;
+            };
+            let d2b = &d2b[rows];
+            let (wb, wab) = (dot(dw, b), dot(d2b, a));
+            let rho_b: f64 = others
+                .iter()
+                .map(|&(c, x, al, g)| dot3(g_d1(x, al, g), moved(b, p, c)))
+                .sum();
+            let rho_ab: f64 = others
+                .iter()
+                .map(|&(c, x, al, g)| dot3(g_d2(x, al, g, moved(a, p, c)), moved(b, p, c)))
+                .sum();
+            let phi_ab = f2 * rho_a * rho_b + f1 * rho_ab;
+            for (k, o) in out.iter_mut().enumerate() {
+                *o += v
+                    * (f * d3[j * n3 + k]
+                        + f1 * (rho_b * d2a[k] + rho_a * d2b[k])
+                        + phi_ab * dw[k]);
+            }
+            let c_g = v * (wab * f1 + wa * f2 * rho_b + wb * f2 * rho_a)
+                + w * (f3 * rho_a * rho_b + f2 * rho_ab);
+            let c_a = v * wb * f1 + w * f2 * rho_b;
+            let c_b = v * wa * f1 + w * f2 * rho_a;
+            let c_ab = w * f1;
+            ride(&mut out, p, &others, |&(c, x, al, g)| {
+                let (ua, ub) = (moved(a, p, c), moved(b, p, c));
+                let (d1, d2a, d2b, d3) = (
+                    g_d1(x, al, g),
+                    g_d2(x, al, g, ua),
+                    g_d2(x, al, g, ub),
+                    g_d3(x, al, g, ua, ub),
+                );
+                [0, 1, 2].map(|k| c_g * d1[k] + c_a * d2a[k] + c_b * d2b[k] + c_ab * d3[k])
+            });
+        }
+        sum.iter_mut().zip(&out).for_each(|(s, p)| *s += p);
+    }
+    sum
+}
+
+/// On `grid_timings`' 24-atom lattice at level 1 under SSF, on every
+/// [`STRIDE`]-th point (2701 of 86408, 3N = 72), `hessian_times` and
+/// `cubic_times`, their weight terms fused over the points' neighbour
+/// lists, equal [`dense_product`]'s to 1e-11 of the dense result's largest
+/// component, along a seeded random pair of unit directions.
+///
+/// The bar, by analysis. A point's local `dW`, `dW[a]`, `dW[b]` and
+/// `dW[a, b]` are the dense rows' listed blocks, their sums over the list
+/// dropping only factors of exactly 1 and terms of exactly 0 (each local
+/// function's module doc), so the same floats; the dense rows are exactly
+/// 0 off the list, so the fused products add the same nonzero terms, each
+/// point's in the same order, and only exact zeros fewer, and the scalars
+/// `W[a]`, `W[b]`, `W[a, b]` are the same dot products less their zero
+/// terms; the density's sums are the same, and the chunks are added in the
+/// same order. So the two are expected equal to the bit. 1e-11 is the
+/// issue's bar, well above that.
+#[test]
+fn fused_products_match_dense_on_the_lattice() {
+    let (z, nuclei) = lattice([4, 3, 2]);
+    let full = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf).expect("H, C, O at level 1");
+    let keep: Vec<bool> = (0..full.points.len()).map(|i| i % STRIDE == 0).collect();
+    let grid = full.restricted(&keep);
+    let mut rng = XorShiftRng::seed_from_u64(52914);
+    let (a, b) = (
+        direction(&mut rng, 3 * z.len()),
+        direction(&mut rng, 3 * z.len()),
+    );
+    for (name, fused, dense) in [
+        (
+            "H b",
+            hessian_times(&grid, &b).expect("H, C, O"),
+            dense_product(&full, &keep, &b, None),
+        ),
+        (
+            "C(a, b)",
+            cubic_times(&grid, &a, &b).expect("H, C, O"),
+            dense_product(&full, &keep, &a, Some(&b)),
+        ),
+    ] {
+        let scale = largest(&dense);
+        let mut worst = 0.0f64;
+        for (c, (x, y)) in fused.iter().zip(&dense).enumerate() {
+            let error = (x - y).abs();
+            assert!(
+                error <= 1e-11 * scale,
+                "{name}, coordinate {c}: fused {x:e} against dense {y:e}, largest component {scale:e}"
+            );
+            worst = worst.max(error / scale);
+        }
+        println!(
+            "lattice, 24 atoms, {} of {} points: {name}, max = {scale:.3e}, worst relative {worst:.1e}",
+            grid.points.len(),
+            full.points.len()
+        );
+    }
 }

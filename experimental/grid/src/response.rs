@@ -62,7 +62,7 @@
 //!
 //! `J_B u` the 3N-vector `+u` at block P and `−u` at block B: one point's
 //! explicit and riding terms together. `φ = f(ρ)` takes the chain rule, and
-//! the weight's `dW`, `dW[b]` and `dW[a, b]` are
+//! the weight's `dW`, `dW[b]` and `dW[a, b]` are the rows of
 //! [`weight_d1`](crate::becke_d1::weight_d1),
 //! [`weight_d2_times`](crate::becke_d2::weight_d2_times) and
 //! [`weight_d3_times`](crate::becke_d3::weight_d3_times). Then, per point,
@@ -73,22 +73,38 @@
 //! `        + W[a] dφ[b] + W[b] dφ[a] + dW φ[a, b]) + v W dφ[a, b]`,
 //!
 //! the third derivative of `F` contracted with `a` and `b`, its free index
-//! last; every term is a dense row of the weight's derivatives or a sum of
-//! `J_B` vectors, so neither forms a Hessian.
+//! last; neither forms a Hessian.
+//!
+//! **The Hessian and the cubic, chunk by chunk.** As the gradient, neither
+//! forms a `points × 3N` array. Per chunk of points each builds the chunk's
+//! neighbour lists once and, over them, the local `dW`, `dW[b]` and, for
+//! the cubic, `dW[a]` and `dW[a, b]`
+//! ([`weight_d1_local`](crate::becke_d1::weight_d1_local),
+//! [`weight_d2_times_local`](crate::becke_d2::weight_d2_times_local),
+//! [`weight_d3_times_local`](crate::becke_d3::weight_d3_times_local)),
+//! each 3 values per listed nucleus. A point's vector terms, `v dW[b] φ`
+//! and the like, are added at its listed nuclei alone, and its scalars
+//! `W[a] = dW · a`, `W[b] = dW · b` and `W[a, b] = dW[b] · a` are the
+//! local rows dotted with the listed blocks of `a` and `b`: every dense
+//! row is exactly 0 off the list ([`crate::becke_d1`]'s "Over a list of
+//! nuclei", [`crate::becke_d2`]'s and [`crate::becke_d3`]'s "Over a
+//! neighbour list"), so both are the dense sums with exact zeros left
+//! out. The density's terms, `φ[a]`, `dφ[b]` and the rest, keep their
+//! O(N) sums of `J_B` vectors over every Gaussian, as in the gradient.
 //!
 //! Parallel over fixed chunks of points on the caller's rayon pool; each
 //! chunk accumulates its own sums, and the chunks are added in point order,
-//! so a result does not depend on the thread count. [`gradient`](crate::response::gradient)
-//! runs them a fixed group at a time, adding each group's sums in order
-//! before the next, so it holds a group's partial gradients, not one per
-//! chunk of the grid.
+//! so a result does not depend on the thread count. Each function runs
+//! them a fixed group at a time, adding each group's sums in order before
+//! the next, so it holds a group's partial sums, not one per chunk of the
+//! grid, and no buffer grows with the points times N.
 
 use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
-use crate::becke_d1::{weight_d1, weight_d1_local};
-use crate::becke_d2::weight_d2_times;
-use crate::becke_d3::weight_d3_times;
+use crate::becke_d1::weight_d1_local;
+use crate::becke_d2::weight_d2_times_local;
+use crate::becke_d3::weight_d3_times_local;
 use crate::molecule::MolecularGrid;
 use crate::neighbours::Neighbours;
 
@@ -101,8 +117,9 @@ pub const EXPONENTS: [f64; 10] = [1.0, 1.5, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0
 /// The points one parallel task takes.
 const CHUNK: usize = 1024;
 
-/// The chunks [`gradient`] runs in parallel before adding their sums, so
-/// that it holds at most this many partial gradients.
+/// The chunks [`gradient`], [`hessian_times`] and [`cubic_times`] each
+/// run in parallel before adding their sums, so that each holds at most
+/// this many partial sums.
 const GROUP: usize = 64;
 
 /// `z`'s exponent, [`EXPONENTS`]'s entry.
@@ -268,7 +285,9 @@ pub fn gradient(grid: &MolecularGrid) -> Result<Gradient> {
 }
 
 /// `F`'s Hessian times `b`, `H b`, every grid-response term included
-/// (module doc), along each nuclear coordinate `3 C + k`.
+/// (module doc), along each nuclear coordinate `3 C + k`: its weight terms
+/// fused over each point's neighbour list (module doc, "The Hessian and
+/// the cubic, chunk by chunk").
 ///
 /// # Errors
 ///
@@ -283,45 +302,66 @@ pub fn hessian_times(grid: &MolecularGrid, b: &[f64]) -> Result<Vec<f64>> {
     let n3 = 3 * natm;
     assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
     let (riding, volumes) = grid.riding();
-    let d1 = weight_d1(&grid.charges, &grid.nuclei, grid.scheme, &riding)?;
-    let d2b = weight_d2_times(&grid.charges, &grid.nuclei, grid.scheme, &riding, b)?;
+    let (charges, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
 
-    let parts: Vec<Vec<f64>> = chunks(grid.points.len())
-        .into_par_iter()
-        .map_init(
-            || vec![0.0; natm],
-            |g, range| {
-                let mut out = vec![0.0; n3];
-                for i in range {
-                    let rows = i * n3..(i + 1) * n3;
-                    let point = model.point(grid.points[i], riding[i].parent, g);
-                    let [f, f1, f2, _] = functional_d(point.rho);
-                    let (v, w) = (volumes[i], grid.weights[i]);
-                    let dw = &d1[rows.clone()];
-                    let wb = dot(dw, b);
-                    let rho_b = point.sum(|x| dot3(x.d1(), x.moved(b)));
-                    // v (dW[b] φ + dW φ[b]), the dense rows.
-                    for (o, (d2, d1)) in out.iter_mut().zip(d2b[rows].iter().zip(dw)) {
-                        *o += v * (f * d2 + f1 * rho_b * d1);
+    let mut sum = vec![0.0; n3];
+    for group in chunks(grid.points.len()).chunks(GROUP) {
+        // At most GROUP partial products of 3N values, whatever the number
+        // of points.
+        let parts: Vec<Vec<f64>> = group
+            .par_iter()
+            .map_init(
+                || vec![0.0; natm],
+                |g, range| -> Result<Vec<f64>> {
+                    // The chunk's buffers, sized by CHUNK and n_max alone:
+                    // its lists (at most CHUNK n_max indices) and its local
+                    // dW and dW[b] (each 3 values per listed nucleus, at
+                    // most 3 CHUNK n_max); with g's N Gaussians and the
+                    // part's 3N sums, none grows with the points.
+                    let points = &riding[range.clone()];
+                    let lists = Neighbours::new(charges, nuclei, scheme, points)?;
+                    let d1 = weight_d1_local(charges, nuclei, scheme, points, &lists)?;
+                    let d2b = weight_d2_times_local(charges, nuclei, scheme, points, &lists, b)?;
+                    let offsets = lists.offsets();
+                    let mut out = vec![0.0; n3];
+                    for (j, i) in range.clone().enumerate() {
+                        let point = model.point(grid.points[i], riding[i].parent, g);
+                        let [f, f1, f2, _] = functional_d(point.rho);
+                        let (v, w) = (volumes[i], grid.weights[i]);
+                        let (list, listed) = (lists.list(j), 3 * offsets[j]..3 * offsets[j + 1]);
+                        let (dw, d2b) = (&d1[listed.clone()], &d2b[listed]);
+                        let wb = listed_dot(list, dw, b);
+                        let rho_b = point.sum(|x| dot3(x.d1(), x.moved(b)));
+                        // v (dW[b] φ + dW φ[b]) at the listed nuclei, the
+                        // only ones either is not exactly 0 at.
+                        for (&c, (d2, d1)) in
+                            list.iter().zip(d2b.chunks_exact(3).zip(dw.chunks_exact(3)))
+                        {
+                            for (k, o) in out[3 * c..3 * c + 3].iter_mut().enumerate() {
+                                *o += v * (f * d2[k] + f1 * rho_b * d1[k]);
+                            }
+                        }
+                        // v W[b] f' dρ + v W (f'' ρ[b] dρ + f' dρ[b]).
+                        let (c_g, c_b) = (v * wb * f1 + w * f2 * rho_b, w * f1);
+                        point.ride(&mut out, |x| {
+                            let (d1, d2) = (x.d1(), x.d2(x.moved(b)));
+                            [0, 1, 2].map(|k| c_g * d1[k] + c_b * d2[k])
+                        });
                     }
-                    // v W[b] f' dρ + v W (f'' ρ[b] dρ + f' dρ[b]).
-                    let (c_g, c_b) = (v * wb * f1 + w * f2 * rho_b, w * f1);
-                    point.ride(&mut out, |x| {
-                        let (d1, d2) = (x.d1(), x.d2(x.moved(b)));
-                        [0, 1, 2].map(|k| c_g * d1[k] + c_b * d2[k])
-                    });
-                }
-                out
-            },
-        )
-        .collect();
-    Ok(sum_in_order(&parts, n3))
+                    Ok(out)
+                },
+            )
+            .collect::<Result<_>>()?;
+        add_in_order(&mut sum, &parts);
+    }
+    Ok(sum)
 }
 
 /// `F`'s third derivatives contracted with `a` and `b`, `C(a, b)`, every
 /// grid-response term included (module doc), along each nuclear
 /// coordinate `3 C + k`: the derivative of [`hessian_times`]`(grid, b)`
-/// along `a`.
+/// along `a`, its weight terms fused over each point's neighbour list
+/// (module doc, "The Hessian and the cubic, chunk by chunk").
 ///
 /// # Errors
 ///
@@ -338,67 +378,101 @@ pub fn cubic_times(grid: &MolecularGrid, a: &[f64], b: &[f64]) -> Result<Vec<f64
     assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
     let (riding, volumes) = grid.riding();
     let (charges, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
-    let d1 = weight_d1(charges, nuclei, scheme, &riding)?;
-    let d2a = weight_d2_times(charges, nuclei, scheme, &riding, a)?;
-    let d2b = weight_d2_times(charges, nuclei, scheme, &riding, b)?;
-    let d3 = weight_d3_times(charges, nuclei, scheme, &riding, a, b)?;
 
-    let parts: Vec<Vec<f64>> = chunks(grid.points.len())
-        .into_par_iter()
-        .map_init(
-            || vec![0.0; natm],
-            |g, range| {
-                let mut out = vec![0.0; n3];
-                for i in range {
-                    let rows = i * n3..(i + 1) * n3;
-                    let point = model.point(grid.points[i], riding[i].parent, g);
-                    let [f, f1, f2, f3] = functional_d(point.rho);
-                    let (v, w) = (volumes[i], grid.weights[i]);
-                    let (dw, d2a, d2b) =
-                        (&d1[rows.clone()], &d2a[rows.clone()], &d2b[rows.clone()]);
-                    let (wa, wb, wab) = (dot(dw, a), dot(dw, b), dot(d2b, a));
-                    let rho_a = point.sum(|x| dot3(x.d1(), x.moved(a)));
-                    let rho_b = point.sum(|x| dot3(x.d1(), x.moved(b)));
-                    let rho_ab = point.sum(|x| dot3(x.d2(x.moved(a)), x.moved(b)));
-                    // v (dW[a, b] φ + dW[a] φ[b] + dW[b] φ[a] + dW φ[a, b]).
-                    let phi_ab = f2 * rho_a * rho_b + f1 * rho_ab;
-                    for (k, o) in out.iter_mut().enumerate() {
-                        *o += v
-                            * (f * d3[i * n3 + k]
-                                + f1 * (rho_b * d2a[k] + rho_a * d2b[k])
-                                + phi_ab * dw[k]);
+    let mut sum = vec![0.0; n3];
+    for group in chunks(grid.points.len()).chunks(GROUP) {
+        // At most GROUP partial contractions of 3N values, whatever the
+        // number of points.
+        let parts: Vec<Vec<f64>> = group
+            .par_iter()
+            .map_init(
+                || vec![0.0; natm],
+                |g, range| -> Result<Vec<f64>> {
+                    // The chunk's buffers, sized by CHUNK and n_max alone:
+                    // its lists (at most CHUNK n_max indices) and its local
+                    // dW, dW[a], dW[b] and dW[a, b] (each 3 values per
+                    // listed nucleus, at most 3 CHUNK n_max); with g's N
+                    // Gaussians and the part's 3N sums, none grows with the
+                    // points.
+                    let points = &riding[range.clone()];
+                    let lists = Neighbours::new(charges, nuclei, scheme, points)?;
+                    let d1 = weight_d1_local(charges, nuclei, scheme, points, &lists)?;
+                    let d2a = weight_d2_times_local(charges, nuclei, scheme, points, &lists, a)?;
+                    let d2b = weight_d2_times_local(charges, nuclei, scheme, points, &lists, b)?;
+                    let d3 = weight_d3_times_local(charges, nuclei, scheme, points, &lists, a, b)?;
+                    let offsets = lists.offsets();
+                    let mut out = vec![0.0; n3];
+                    for (j, i) in range.clone().enumerate() {
+                        let point = model.point(grid.points[i], riding[i].parent, g);
+                        let [f, f1, f2, f3] = functional_d(point.rho);
+                        let (v, w) = (volumes[i], grid.weights[i]);
+                        let (list, listed) = (lists.list(j), 3 * offsets[j]..3 * offsets[j + 1]);
+                        let (dw, d2a, d2b, d3) = (
+                            &d1[listed.clone()],
+                            &d2a[listed.clone()],
+                            &d2b[listed.clone()],
+                            &d3[listed],
+                        );
+                        let (wa, wb, wab) = (
+                            listed_dot(list, dw, a),
+                            listed_dot(list, dw, b),
+                            listed_dot(list, d2b, a),
+                        );
+                        let rho_a = point.sum(|x| dot3(x.d1(), x.moved(a)));
+                        let rho_b = point.sum(|x| dot3(x.d1(), x.moved(b)));
+                        let rho_ab = point.sum(|x| dot3(x.d2(x.moved(a)), x.moved(b)));
+                        // v (dW[a, b] φ + dW[a] φ[b] + dW[b] φ[a] + dW φ[a, b])
+                        // at the listed nuclei, the only ones any is not
+                        // exactly 0 at.
+                        let phi_ab = f2 * rho_a * rho_b + f1 * rho_ab;
+                        for (n, &c) in list.iter().enumerate() {
+                            for (k, o) in out[3 * c..3 * c + 3].iter_mut().enumerate() {
+                                let l = 3 * n + k;
+                                *o += v
+                                    * (f * d3[l]
+                                        + f1 * (rho_b * d2a[l] + rho_a * d2b[l])
+                                        + phi_ab * dw[l]);
+                            }
+                        }
+                        // v (W[a, b] dφ + W[a] dφ[b] + W[b] dφ[a]) + v W dφ[a, b],
+                        // gathered by the density's derivative each multiplies.
+                        let c_g = v * (wab * f1 + wa * f2 * rho_b + wb * f2 * rho_a)
+                            + w * (f3 * rho_a * rho_b + f2 * rho_ab);
+                        let c_a = v * wb * f1 + w * f2 * rho_b;
+                        let c_b = v * wa * f1 + w * f2 * rho_a;
+                        let c_ab = w * f1;
+                        point.ride(&mut out, |x| {
+                            let (ua, ub) = (x.moved(a), x.moved(b));
+                            let (d1, d2a, d2b, d3) = (x.d1(), x.d2(ua), x.d2(ub), x.d3(ua, ub));
+                            [0, 1, 2]
+                                .map(|k| c_g * d1[k] + c_a * d2a[k] + c_b * d2b[k] + c_ab * d3[k])
+                        });
                     }
-                    // v (W[a, b] dφ + W[a] dφ[b] + W[b] dφ[a]) + v W dφ[a, b],
-                    // gathered by the density's derivative each multiplies.
-                    let c_g = v * (wab * f1 + wa * f2 * rho_b + wb * f2 * rho_a)
-                        + w * (f3 * rho_a * rho_b + f2 * rho_ab);
-                    let c_a = v * wb * f1 + w * f2 * rho_b;
-                    let c_b = v * wa * f1 + w * f2 * rho_a;
-                    let c_ab = w * f1;
-                    point.ride(&mut out, |x| {
-                        let (ua, ub) = (x.moved(a), x.moved(b));
-                        let (d1, d2a, d2b, d3) = (x.d1(), x.d2(ua), x.d2(ub), x.d3(ua, ub));
-                        [0, 1, 2].map(|k| c_g * d1[k] + c_a * d2a[k] + c_b * d2b[k] + c_ab * d3[k])
-                    });
-                }
-                out
-            },
-        )
-        .collect();
-    Ok(sum_in_order(&parts, n3))
+                    Ok(out)
+                },
+            )
+            .collect::<Result<_>>()?;
+        add_in_order(&mut sum, &parts);
+    }
+    Ok(sum)
 }
 
-/// The chunks' sums added in point order.
-fn sum_in_order(parts: &[Vec<f64>], n3: usize) -> Vec<f64> {
-    let mut sum = vec![0.0; n3];
+/// A group's sums added into `sum` in point order.
+fn add_in_order(sum: &mut [f64], parts: &[Vec<f64>]) {
     for part in parts {
         sum.iter_mut().zip(part).for_each(|(s, p)| *s += p);
     }
-    sum
 }
 
-fn dot(x: &[f64], y: &[f64]) -> f64 {
-    x.iter().zip(y).map(|(x, y)| x * y).sum()
+/// `row · x` over one point's listed nuclei: `row` its local values in
+/// [`Neighbours`]' layout, three per listed nucleus, `x` a 3N-vector, of
+/// which the listed blocks are read; the dense dot product, the exact
+/// zeros off the list left out.
+fn listed_dot(list: &[usize], row: &[f64], x: &[f64]) -> f64 {
+    list.iter()
+        .zip(row.chunks_exact(3))
+        .flat_map(|(&c, r)| r.iter().zip(&x[3 * c..3 * c + 3]).map(|(r, x)| r * x))
+        .sum()
 }
 
 fn dot3(x: [f64; 3], y: [f64; 3]) -> f64 {
