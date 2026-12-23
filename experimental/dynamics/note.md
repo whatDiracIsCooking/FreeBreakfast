@@ -437,6 +437,131 @@ standard deviations `1/(2√α)` in position and `√α` in momentum, each the
 centre of one initial TBF with `c = 1`, run alone, its populations averaged
 over the samples.
 
+## 10. The hybrid mode: adiabatic TBFs with diabatic matrix elements (#5004)
+
+Mode `Hybrid` of `src/basis.rs`. Each TBF i still rides adiabatic state
+`I_i` on its exact adiabatic gradient (section 4), but the matrix elements
+between TBFs are taken through each TBF's tracked diabats (#5003,
+`src/diabatic.rs`). At a TBF's centre the maximized property gives `U`
+(column A is diabat A's coefficients on the adiabats), aligned along the
+TBF's path and carried into its sign convention, `Ũ = S U`; so the diabats
+are `ψ_A = Σ_K Ũ_KA φ_K` and the adiabats, `Ũ` being orthogonal,
+`φ_K = Σ_A Ũ_KA ψ_A`.
+
+**The electronic function.** TBF i's is its state at its own centre, written
+in the diabats there, and the diabats are taken to be one orthonormal set at
+every geometry (the quasi-diabatic assumption; exact for exact diabats):
+
+```
+e_i = Σ_A Ũ_{I_i A}(R_i) ψ_A
+```
+
+It is frozen over the Gaussian: no r-dependence is left in the electronic
+factor, which is what removes the centroid evaluation and the coupling vector.
+
+**Overlap.** With orthonormal `ψ_A`,
+
+```
+e_ij = ⟨e_i|e_j⟩ = Σ_A Ũ_{I_i A}(R_i) Ũ_{I_j A}(R_j) = [Ũ(R_i) Ũ(R_j)ᵀ]_{I_i I_j}
+S_ij = e_ij S^χ_ij
+```
+
+`e_ii = 1` (a row of an orthogonal matrix), so `S_ii = 1`. `S` is no longer
+block diagonal: for `I ≠ J` and nearby centres
+`e_ij = ⟨φ_I(R_i)|φ_J(R_j)⟩ ≈ (R_j − R_i) · d_IJ`, first order in the
+separation, and for `I = J` it is `1 − O(|R_i − R_j|²)`. `e_ij` is summed in
+one order, so `e_ji = e_ij` exactly.
+
+**Hamiltonian.** In the diabats the electronic Hamiltonian is the matrix `W`,
+and
+
+```
+H_ij = Σ_AB Ũ_{I_i A}(R_i) ⟨χ_i| T δ_AB + W_AB(r) |χ_j⟩ Ũ_{I_j B}(R_j)
+```
+
+**Choice** (the plan left it open): the potential by the zeroth-order
+bra-ket average, `⟨χ_i|W_AB|χ_j⟩ ≈ ½ (W_AB(R_i) + W_AB(R_j)) S^χ_ij`, each
+`W` in its own centre's tracked diabats, `W(R) = Ũᵀ E Ũ` (#5003's `w`). Then
+`Ũ(R_i) W(R_i) = diag E(R_i) Ũ(R_i)`, so row `I_i` of `Ũ(R_i) W(R_i)` is
+`E_{I_i}(R_i)` times row `I_i` of `Ũ(R_i)`, and likewise on the ket's side:
+
+```
+H_ij = e_ij [ T_ij + ½ (E_{I_i}(R_i) + E_{I_j}(R_j)) S^χ_ij ]
+```
+
+The diabatic matrix elements reduce to the TBFs' own adiabatic energies and
+the electronic overlap; the off-diagonal `W` enters only through `e_ij`. The
+average is zeroth order: exact for a constant `W`; for a linear one at equal
+widths it puts `W` at the real midpoint `(R_i + R_j)/2`, where the exact
+Gaussian integral puts it at the complex centre `z = R̄ + iΔP/(2c)`
+(section 2), so it misses `(iΔP/2c) · ∇W` and, beyond that, the curvature at
+`O(|R_i − R_j|²)`. It is Hermitian: `e`, `E` real and symmetric in i, j, `T`
+and `S^χ` Hermitian.
+
+- **Same state** (`I_i = I_j = I`): `H_ij = e_ij [T_ij + ½ (E_I(R_i) + E_I(R_j)) S^χ_ij]`.
+  On the diagonal it is `T_ii + E_I(R_i)`, the other modes' diagonal exactly.
+  Off it, against section 5's `T_ij + E_I(R_c) S^χ_ij`, the energy is the
+  ends' average rather than the centroid's (the same to first order in the
+  separation at equal widths) and the whole element carries
+  `e_ij = 1 − O(|R_i − R_j|²)`.
+- **Different states**: `H_ij = e_ij [T_ij + Ē S^χ_ij]`, with no derivative
+  coupling: the coupling is carried by `e_ij`, the electronic factor's
+  derivative in `Ṡ` (below), and their non-orthogonality.
+
+**The time derivative.** `Ṡ_ij = ⟨χ_i e_i|∂_t (χ_j e_j)⟩` gains the
+electronic factor's derivative:
+
+```
+Ṡ_ij = e_ij ⟨χ_i|∂_t χ_j⟩ + S^χ_ij ⟨e_i|∂_t e_j⟩,    ⟨e_i|∂_t e_j⟩ = [Ũ(R_i) Ũ̇(R_j)ᵀ]_{I_i I_j}
+```
+
+TBF j's step generator (#5003's `G = Ũ Ũ̇ᵀ`, the principal generator of
+`Ũ_n Ũ_{n+1}ᵀ` over Δt, `diabatic::generator_matrix`) is constant over the
+step on the path `Ũ(t_n + s)ᵀ = Ũ_nᵀ exp(G s)`, which ends at `Ũ_{n+1}ᵀ`
+exactly. So `Ũ̇ᵀ = Ũᵀ G` all along it, and
+
+```
+⟨e_i|∂_t e_j⟩ = Σ_K [Ũ(R_i) Ũ(R_j)ᵀ]_{I_i K} G^(j)_{K I_j}
+```
+
+On the diagonal it is `G_II = 0`. For one TBF the mode's along-trajectory
+coupling between its state and K is `G_{I K}`, #5003's `(Ũ Ũ̇ᵀ)_01` itself.
+**Choice:** as with mode `Overlap`'s `τ̄` (section 8), `G` belongs to the step,
+so the electronic part of `Ṡ` at both ends is built from the step's `G`,
+each end with its own `Ũ` and `S^χ`; `S`, `H` and the nuclear part of `Ṡ`
+at the step's end serve as the next step's start.
+
+**The norm.** `dS_ij/dt = ė_ij S^χ_ij + e_ij dS^χ_ij/dt` with
+`ė_ij = [G^(i)ᵀ Ũ_i Ũ_jᵀ + Ũ_i Ũ_jᵀ G^(j)]_{I_i I_j}`, and
+`(Ṡ†)_ij = Ṡ_ji*` supplies the first term and `⟨∂_t χ_i|χ_j⟩`, so
+`dS/dt = Ṡ + Ṡ†` holds as in section 3 and the exact flow keeps `c†Sc`.
+`S` couples the states here, so two TBFs on different states no longer
+make `S = 1`: the integrator is not unitary, and the drift is section 8's,
+within `Step::drift_bound`'s estimate.
+
+**Signs.** Each TBF carries its own aligned `U` (`diabatic::Frame`): at each
+step the fresh `U` at the new centre is aligned to the last one by
+`track::align` with the backend's raw state overlap of the step, and the
+step's `G` taken between the two `Ũ`. Two TBFs' diabats are related only
+through their histories. A TBF that starts a convention (`Basis::hybrid`'s
+`parents[k] = None`) takes its fresh `U` as it comes, as a path's first
+point; a TBF placed with another's `Carried` and signs (a second TBF by
+hand, or a spawned child, `Basis::add_from`) takes that TBF's `U`
+transported to its centre by the same alignment, with the raw overlap of its
+point against the parent's carried one. On the cut, as in section 6, the
+conventions then always agree.
+
+**Populations.** **Choice:** with `S` coupling the states, the population
+of J is the Mulliken share `N_J = Σ_{i on J} Re(c_i* (S c)_i) / (c†Sc)`,
+which sums to 1 and is section 8's block form wherever `S` is block
+diagonal. It can be slightly negative on a state with little amplitude.
+
+The forces stay the exact adiabatic gradients, and no coupling vector, and
+no centroid evaluation, is asked of the backend. The pair loops of the
+assembly (`S`, `H`, the nuclear `Ṡ` per unordered pair; the electronic `Ṡ`
+per ordered pair) run on the `rayon::ThreadPool` the basis is built with,
+collected by index, so a 1-thread and a 4-thread pool give the same bits.
+
 ## Scales of the model
 
 From `src/model.rs` at the starting parameters (`m = 2000`, `κ = λ = 0.01`,

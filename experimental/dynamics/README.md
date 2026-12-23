@@ -26,7 +26,7 @@ the milestone's later issues, with their literature.
 | `electronic::Electronic` | The trait: `evaluate(geometry, want, carried) -> (Point, Carried)` |
 | `electronic::Want`, `Point`, `Error` | N-state: the gradients of the wanted states, the `d_IJ` of the wanted pairs, the overlap with the carried point |
 | `electronic::Surrogate` | The model behind the trait, two states. `Signs::Seeded(seed)` multiplies each eigenvector by a random sign per call, as a real code's states arrive; `Signs::Off` keeps the model's convention. Its `Carried` is the eigenvector matrix |
-| `basis::Basis`, `basis::Coupling` | TBFs and their amplitudes, stepped by the midpoint exponential of `S⁻¹(H − iṠ)` (`note.md` §3, §5 to §8); `add` places a child with zero amplitude; `populations`, `norm`, `record` (largest centroid `|d|`, smallest eigenvalue of `S`); `Coupling::Vector` (`d` at the centroid) or `Coupling::Overlap` (`npi`, norm-preserving interpolation) |
+| `basis::Basis`, `basis::Coupling` | TBFs and their amplitudes, stepped by the midpoint exponential of `S⁻¹(H − iṠ)` (`note.md` §3, §5 to §8); `add` places a child with zero amplitude; `populations`, `norm`, `record` (largest centroid `|d|`, smallest eigenvalue of `S`); `Coupling::Vector` (`d` at the centroid) or `Coupling::Overlap` (`npi`, norm-preserving interpolation), or `Coupling::Hybrid` (`note.md` §10: built by `Basis::hybrid` on a caller's `rayon::ThreadPool`, its TBFs' tracked diabats in `frames`, a TBF continuing another's convention by `add_from`) |
 | `spawn` | Spawning (`note.md` §9): `Spawning` (threshold, direction, back-propagation and repeated spawning, both on by `Spawning::new`), `strength` (`Λ`), `is_maximum`, `child` (the parent's point, `Carried` and signs, momentum `adjust`ed along a `Direction`: `Coupling`, `GradientDifference` or `Momentum`), `back_propagate` (with its energy against Verlet's estimate), `OVERLAP_CAP` = 0.6 |
 | `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there, and sums the integrator's bound on the norm's drift (`Outcome::norm_bound`, from `basis::Step::drift_bound`); `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution and average their populations |
 | `src/bin/` | `cut` (#4961, #4991), `cone` (#4962) and `saddle` (the saddle-point probe): `cargo run --release --locked --bin <name>` |
@@ -345,8 +345,8 @@ Nothing in either gate builds this package; it is checked by hand only.
 
 ## Checked (2026-12-22)
 
-`cargo test --locked`: 43 tests pass, in debug, in about 25 s on 4 cores
-(#4962). The electronic structure's, from #4956:
+`cargo test --locked`: 54 tests pass, in debug, in about 17 s on 4 cores
+(#5004). The electronic structure's, from #4956:
 
 - `∇E_I` against a central difference of `E_I` (h = 1e-4) within 1e-8
   hartree/bohr, and `d_01` against a central difference of the sign-aligned
@@ -419,3 +419,51 @@ of `ε tanh 4`, about `ε` here), just under its first-order estimate, and the
 pointwise residual equals the tracking's residual diabatic coupling `K_01`.
 The seeded set gives identical results on a 1-thread and a 4-thread pool
 (`diabatic::tests`).
+
+## The hybrid mode (`Coupling::Hybrid`; #5004)
+
+Adiabatic TBFs whose matrix elements are taken through the diabats
+(`note.md` §10): each TBF's electronic function is its state at its own
+centre written in its tracked diabats, `e_i = Σ_A Ũ_{I_i A}(R_i) ψ_A`, so
+`S_ij = e_ij S^χ_ij` with `e_ij = [Ũ(R_i) Ũ(R_j)ᵀ]_{I_i I_j}`; the potential
+by the bra-ket average of `W` (each in its centre's own diabats) reduces to
+`H_ij = e_ij [T_ij + ½ (E_{I_i}(R_i) + E_{I_j}(R_j)) S^χ_ij]`; and `Ṡ`
+gains `S^χ_ij [Ũ_i Ũ_jᵀ G_j]_{I_i I_j}`, `G_j` TBF j's step generator
+(#5003). No centroid evaluation and no coupling vector; the forces are the
+exact adiabatic gradients. `U` comes from #5003's property at each centre
+(`diabatic::Diabats`, `u_at`), aligned along each TBF's path
+(`diabatic::Frame`), and a TBF placed with another's convention inherits
+that one's `U` carried to its centre by the alignment. No spawning yet
+(#5005).
+
+Checked by `basis::tests` on the wide cut at `ε = 0`, two TBFs placed by hand
+as #4960's are (A upper, B lower in A's convention, seeded offsets ±0.25 bohr,
+±1 momentum), from x ≈ −4:
+
+| check | bar | result |
+| --- | --- | --- |
+| `H`, `S` Hermitian, `S_ii = 1`, both ends of every step | 1e-12 | holds (Δt = 2 and 1, 800 a.u.) |
+| `|c†Sc − c†Sc(0)|`, `c = (0.8, 0.6i)`, Δt = 2 | `drift_bound`'s sum, 1.5e-4 | 1.8e-5 |
+| the same at Δt = 1 | 4.5e-5 | 4.6e-6 (ratio 3.99: second order) |
+| one TBF's `G_01` against #5003's `(Ũ Ũ̇ᵀ)_01`, 400 steps, ε = 0 and 0.05 | identical | identical |
+| the assembly on a 1-thread and a 4-thread pool, 400 steps | identical | identical |
+
+`S` couples the two states here (`|S_AB|` up to 1.6e-2 at the end of the
+passage), so the step is no longer unitary and the norm drifts by the
+integrator's error, where modes `Vector` and `Overlap` keep it to rounding.
+
+The final populations of the two-TBF run (seed 41, `c = (1, 0)`, 400 steps of
+Δt = 2), reported, not gated (the bar against the grid is #5005's, with
+spawning). The hybrid mode's population is the Mulliken share
+(`note.md` §10); its same-state block is beside it.
+
+| mode | lower | upper | norm drift |
+| --- | --- | --- | --- |
+| `Vector` | 1.34e-7 | 0.99999987 | 1.2e-14 |
+| `Overlap` | 5.7e-8 | 0.99999994 | 1.2e-14 |
+| `Hybrid` | −6.6e-5 (block 4.8e-5) | 1.000066 (block 1.000181) | 2.4e-6 |
+
+Two TBFs this far apart transfer almost nothing in any mode. The hybrid
+mode's lower population is of the size of `|S_AB|²` (2.7e-4), the share of
+A's function that B's non-orthogonal one already holds, not a transfer, and
+its Mulliken share goes slightly negative for it.

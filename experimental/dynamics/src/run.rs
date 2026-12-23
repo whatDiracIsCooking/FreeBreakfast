@@ -99,14 +99,15 @@ impl<C: Clone> Outcome<C> {
 
 /// The pairs `(I, J)`, J ≠ I, whose `d_IJ` a TBF on `state` stores: every
 /// other state in mode [`Coupling::Vector`], whose criterion reads them; none
-/// in mode [`Coupling::Overlap`], which asks for no coupling vector.
+/// in modes [`Coupling::Overlap`] and [`Coupling::Hybrid`], which ask for no
+/// coupling vector.
 pub fn couplings(state: usize, states: usize, mode: Coupling) -> Vec<(usize, usize)> {
     match mode {
         Coupling::Vector => (0..states)
             .filter(|&j| j != state)
             .map(|j| (state, j))
             .collect(),
-        Coupling::Overlap => vec![],
+        Coupling::Overlap | Coupling::Hybrid => vec![],
     }
 }
 

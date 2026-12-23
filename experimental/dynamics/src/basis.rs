@@ -5,16 +5,22 @@
 //! overlap `S`, the Hamiltonian `H` and the right-acting time derivative `Ṡ`,
 //! and advances `c` by the midpoint exponential of `M = S⁻¹ (H − i Ṡ)`. The
 //! coupling between TBFs on different states is one of two forms,
-//! [`Coupling`]. No spawning here: [`Basis::add`] places a new TBF with zero
-//! amplitude, which is all a spawn needs of the basis.
+//! [`Coupling`], or in the third mode, [`Coupling::Hybrid`] (`note.md` §10),
+//! every element is taken through each TBF's tracked diabats instead. No
+//! spawning here: [`Basis::add`] and [`Basis::add_from`] place a new TBF with
+//! zero amplitude, which is all a spawn needs of the basis.
 
 use std::fmt;
 use std::ops::{Index, IndexMut};
+use std::sync::Arc;
 
 use num_complex::Complex64;
+use rayon::ThreadPool;
+use rayon::prelude::*;
 
+use crate::diabatic::{self, Diabats, Frame};
 use crate::electronic::{self, Electronic, Want};
-use crate::gaussian::Pair;
+use crate::gaussian::{Gaussian, Motion, Pair};
 use crate::trajectory::{self, Tbf};
 
 /// Below this smallest eigenvalue of `S` a step is refused: `S⁻¹` would
@@ -33,6 +39,12 @@ pub enum Coupling {
     /// `−(i/2) S^χ (τ̄⁽ⁱ⁾_IJ + τ̄⁽ʲ⁾_IJ)`, from each TBF's step overlap by
     /// norm-preserving interpolation; no coupling vector is asked for (`note.md` §7).
     Overlap,
+    /// Adiabatic TBFs coupled through the diabats (`note.md` §10): each TBF's
+    /// electronic function is its state at its own centre written in its
+    /// tracked diabats, `S`, `H` and `Ṡ` take the electronic overlap
+    /// `[Ũ(R_i) Ũ(R_j)ᵀ]_{I_i I_j}`, and `Ṡ` each TBF's step generator.
+    /// No centroid evaluation and no coupling vector. Built by [`Basis::hybrid`].
+    Hybrid,
 }
 
 /// Why a step was refused. The basis is left as it was.
@@ -54,6 +66,11 @@ pub enum Error {
     },
     /// `S`'s smallest eigenvalue is below [`ILL_CONDITIONED`].
     IllConditioned { smallest: f64 },
+    /// TBF `index`'s diabats could not be taken or tracked (mode [`Coupling::Hybrid`]).
+    Diabats {
+        index: usize,
+        error: diabatic::Error,
+    },
 }
 
 impl fmt::Display for Error {
@@ -72,6 +89,7 @@ impl fmt::Display for Error {
             Error::IllConditioned { smallest } => {
                 write!(f, "S is ill-conditioned: smallest eigenvalue {smallest:e}")
             }
+            Error::Diabats { index, error } => write!(f, "TBF {index}'s diabats: {error}"),
         }
     }
 }
@@ -81,6 +99,7 @@ impl std::error::Error for Error {
         match self {
             Error::Tbf { error, .. } => Some(error),
             Error::Electronic(e) => Some(e),
+            Error::Diabats { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -195,11 +214,13 @@ impl IndexMut<(usize, usize)> for Matrix {
 /// `S`, `H` and `Ṡ` at one end of a step, and `S`'s smallest eigenvalue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matrices {
-    /// `S_ij = δ_{I_i I_j} ⟨χ_i|χ_j⟩`.
+    /// `S_ij = δ_{I_i I_j} ⟨χ_i|χ_j⟩`; in mode [`Coupling::Hybrid`]
+    /// `e_ij ⟨χ_i|χ_j⟩`, `e_ij` the electronic overlap (`note.md` §10).
     pub s: Matrix,
     /// `H_ij` by the saddle-point evaluation and the basis's [`Coupling`].
     pub h: Matrix,
-    /// `Ṡ_ij = δ_{I_i I_j} ⟨χ_i|∂_t χ_j⟩`.
+    /// `Ṡ_ij = δ_{I_i I_j} ⟨χ_i|∂_t χ_j⟩`; in mode [`Coupling::Hybrid`] with
+    /// the electronic factor's derivative too.
     pub sdot: Matrix,
     /// The smallest eigenvalue of `S`.
     pub smallest: f64,
@@ -217,7 +238,8 @@ pub struct Step {
 /// The run's measures of the near-singular terms (#4962).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Record {
-    /// The largest `|d_IJ|` a centroid evaluation returned; 0 in mode [`Coupling::Overlap`].
+    /// The largest `|d_IJ|` a centroid evaluation returned; 0 in modes
+    /// [`Coupling::Overlap`] and [`Coupling::Hybrid`].
     pub largest_coupling: f64,
     /// The smallest eigenvalue of `S` at any step's end; infinite before the first step.
     pub smallest_eigenvalue: f64,
@@ -230,10 +252,23 @@ struct Pieces {
     /// The same-state elements of `H`, zero elsewhere.
     same: Matrix,
     sdot: Matrix,
-    /// Between states: the coupling element (mode `Vector`) or `S^χ_ij` (mode `Overlap`).
+    /// Between states: the coupling element (mode `Vector`) or `S^χ_ij`
+    /// (mode `Overlap`); in mode `Hybrid` `S^χ_ij` for every pair, `same`
+    /// all of `H` and `sdot` the nuclear part `e_ij ⟨χ_i|∂_t χ_j⟩`.
     cross: Matrix,
     smallest: f64,
     largest_coupling: f64,
+    /// Mode `Hybrid`: each TBF's `Ũ` at this end; empty otherwise.
+    tilde: Vec<Vec<f64>>,
+}
+
+/// Mode `Hybrid`'s state: where the diabats come from, the pool the pair
+/// loops run on, and each TBF's frame.
+#[derive(Clone, Debug)]
+struct Hybrid<C> {
+    diabats: Diabats<C>,
+    pool: Arc<ThreadPool>,
+    frames: Vec<Frame>,
 }
 
 /// `τ̄_IJ` over a step of `dt` from its sign-fixed state overlap `U` by
@@ -252,6 +287,8 @@ pub struct Basis<C> {
     /// The last step's end, reused as the next step's start.
     cache: Option<Pieces>,
     record: Record,
+    /// Mode `Hybrid` only.
+    hybrid: Option<Hybrid<C>>,
 }
 
 impl<C: Clone> Basis<C> {
@@ -259,8 +296,17 @@ impl<C: Clone> Basis<C> {
     ///
     /// # Panics
     ///
-    /// If there are no TBFs, the two lengths differ, or the TBFs' masses differ.
+    /// If there are no TBFs, the two lengths differ, the TBFs' masses differ,
+    /// or `mode` is [`Coupling::Hybrid`] (built by [`Basis::hybrid`]).
     pub fn new(tbfs: Vec<Tbf<C>>, amplitudes: Vec<Complex64>, mode: Coupling) -> Self {
+        assert!(
+            mode != Coupling::Hybrid,
+            "a hybrid basis is built by Basis::hybrid"
+        );
+        Self::build(tbfs, amplitudes, mode)
+    }
+
+    fn build(tbfs: Vec<Tbf<C>>, amplitudes: Vec<Complex64>, mode: Coupling) -> Self {
         assert!(!tbfs.is_empty(), "a basis needs a TBF");
         assert_eq!(tbfs.len(), amplitudes.len(), "one amplitude per TBF");
         assert!(
@@ -276,19 +322,95 @@ impl<C: Clone> Basis<C> {
                 largest_coupling: 0.0,
                 smallest_eigenvalue: f64::INFINITY,
             },
+            hybrid: None,
         }
+    }
+
+    /// The basis of `tbfs` with amplitudes `amplitudes` in mode
+    /// [`Coupling::Hybrid`] (`note.md` §10), its diabats from `diabats` and
+    /// its pair loops on `pool`. `parents[k]` is `None` for a TBF that starts
+    /// a convention (its fresh `U` as it comes), or the earlier TBF `p` whose
+    /// `Carried` and signs TBF `k` was placed with (`Tbf::continuing`): its
+    /// `U` is then `p`'s carried to its centre by the alignment.
+    ///
+    /// # Panics
+    ///
+    /// As [`Basis::new`], and if `parents` is not one per TBF, a parent is
+    /// not an earlier TBF, or a TBF with a parent has no overlap.
+    pub fn hybrid(
+        tbfs: Vec<Tbf<C>>,
+        amplitudes: Vec<Complex64>,
+        parents: &[Option<usize>],
+        diabats: Diabats<C>,
+        pool: Arc<ThreadPool>,
+    ) -> Result<Self, Error> {
+        assert_eq!(parents.len(), tbfs.len(), "one parent entry per TBF");
+        let mut frames: Vec<Frame> = Vec::with_capacity(tbfs.len());
+        for (index, (t, parent)) in tbfs.iter().zip(parents).enumerate() {
+            let frame = match *parent {
+                None => Frame::first(&diabats, t),
+                Some(p) => {
+                    assert!(p < index, "a parent is an earlier TBF");
+                    Frame::continuing(&diabats, &frames[p], tbfs[p].signs(), t)
+                }
+            };
+            frames.push(frame.map_err(|error| Error::Diabats { index, error })?);
+        }
+        let mut basis = Self::build(tbfs, amplitudes, Coupling::Hybrid);
+        basis.hybrid = Some(Hybrid {
+            diabats,
+            pool,
+            frames,
+        });
+        Ok(basis)
     }
 
     /// Adds `tbf` with zero amplitude (a spawned child); the basis is rebuilt from now on.
     ///
     /// # Panics
     ///
-    /// If its mass is not the basis's.
+    /// If its mass is not the basis's, or the basis is in mode
+    /// [`Coupling::Hybrid`], whose TBFs are added by [`Basis::add_from`].
     pub fn add(&mut self, tbf: Tbf<C>) {
+        assert!(
+            self.hybrid.is_none(),
+            "a hybrid basis adds by Basis::add_from"
+        );
+        self.push(tbf);
+    }
+
+    fn push(&mut self, tbf: Tbf<C>) {
         assert_eq!(tbf.mass(), self.tbfs[0].mass(), "one mass for every TBF");
         self.tbfs.push(tbf);
         self.amplitudes.push(Complex64::new(0.0, 0.0));
         self.cache = None;
+    }
+
+    /// Adds `tbf`, placed with TBF `parent`'s `Carried` and signs
+    /// (`Tbf::continuing`), with zero amplitude. In mode
+    /// [`Coupling::Hybrid`] its `U` is `parent`'s carried to its centre by
+    /// the alignment (`note.md` §10); in the other modes this is
+    /// [`Basis::add`]. On an error the basis is left as it was.
+    ///
+    /// # Panics
+    ///
+    /// If its mass is not the basis's, `parent` is not a TBF of the basis,
+    /// or (mode `Hybrid`) `tbf` has no overlap.
+    pub fn add_from(&mut self, tbf: Tbf<C>, parent: usize) -> Result<(), Error> {
+        let index = self.tbfs.len();
+        let parent_tbf = &self.tbfs[parent];
+        if let Some(h) = &mut self.hybrid {
+            let frame = Frame::continuing(&h.diabats, &h.frames[parent], parent_tbf.signs(), &tbf)
+                .map_err(|error| Error::Diabats { index, error })?;
+            h.frames.push(frame);
+        }
+        self.push(tbf);
+        Ok(())
+    }
+
+    /// Each TBF's tracked diabats, in mode [`Coupling::Hybrid`]; `None` otherwise.
+    pub fn frames(&self) -> Option<&[Frame]> {
+        self.hybrid.as_ref().map(|h| h.frames.as_slice())
     }
 
     /// The TBFs, in the order of the amplitudes.
@@ -317,8 +439,21 @@ impl<C: Clone> Basis<C> {
     }
 
     /// `Σ_{i,j on J} c_i* S_ij c_j` for each state J below `states`, not divided by the norm.
+    /// In mode [`Coupling::Hybrid`], whose `S` couples states, the Mulliken
+    /// share `Σ_{i on J} Re(c_i* (S c)_i)` instead (`note.md` §10), which is
+    /// the same where `S` is block diagonal and sums to `c† S c`.
     pub fn populations(&self, states: usize) -> Vec<f64> {
         let mut out = vec![0.0; states];
+        if let Some(h) = &self.hybrid {
+            let tilde: Vec<&[f64]> = h.frames.iter().map(|f| f.tilde.as_slice()).collect();
+            let sc = hybrid_overlap(&self.tbfs, &tilde).apply(&self.amplitudes);
+            for (i, t) in self.tbfs.iter().enumerate() {
+                if t.state() < states {
+                    out[t.state()] += (self.amplitudes[i].conj() * sc[i]).re;
+                }
+            }
+            return out;
+        }
         for (i, ti) in self.tbfs.iter().enumerate() {
             for (j, tj) in self.tbfs.iter().enumerate() {
                 if ti.state() == tj.state() && ti.state() < states {
@@ -350,7 +485,7 @@ impl<C: Clone> Basis<C> {
     ) -> Result<Step, Error> {
         let start = match self.cache.take() {
             Some(p) => p,
-            None => pieces(&self.tbfs, self.mode, electronic)?,
+            None => self.pieces_now(electronic)?,
         };
         if start.smallest < ILL_CONDITIONED {
             let smallest = start.smallest;
@@ -358,22 +493,44 @@ impl<C: Clone> Basis<C> {
             return Err(Error::IllConditioned { smallest });
         }
         let saved = self.tbfs.clone();
+        let saved_frames = self.hybrid.as_ref().map(|h| h.frames.clone());
         let end = self.advance(electronic, dt);
         let end = match end {
             Ok(end) => end,
             Err(e) => {
                 self.tbfs = saved;
+                if let (Some(h), Some(f)) = (&mut self.hybrid, saved_frames) {
+                    h.frames = f;
+                }
                 self.cache = Some(start);
                 return Err(e);
             }
         };
 
-        let tau = match self.mode {
-            Coupling::Vector => None,
-            Coupling::Overlap => Some(self.step_couplings(dt)),
+        let (start_m, end_m) = match (self.mode, &self.hybrid) {
+            (Coupling::Hybrid, Some(h)) => {
+                let generators: Vec<&[f64]> = h
+                    .frames
+                    .iter()
+                    .map(|f| {
+                        f.generator
+                            .as_deref()
+                            .expect("a stepped frame has its generator")
+                    })
+                    .collect();
+                (
+                    assemble_hybrid(&start, &self.tbfs, &generators, &h.pool),
+                    assemble_hybrid(&end, &self.tbfs, &generators, &h.pool),
+                )
+            }
+            (mode, _) => {
+                let tau = (mode == Coupling::Overlap).then(|| self.step_couplings(dt));
+                (
+                    assemble(&start, &self.tbfs, tau.as_deref()),
+                    assemble(&end, &self.tbfs, tau.as_deref()),
+                )
+            }
         };
-        let start_m = assemble(&start, &self.tbfs, tau.as_deref());
-        let end_m = assemble(&end, &self.tbfs, tau.as_deref());
         let mid = generator(&start_m).combine(
             Complex64::new(0.0, -0.5 * dt),
             &generator(&end_m),
@@ -403,17 +560,39 @@ impl<C: Clone> Basis<C> {
         electronic: &mut E,
         dt: f64,
     ) -> Result<Pieces, Error> {
+        let before: Vec<Vec<f64>> = self.tbfs.iter().map(|t| t.signs().to_vec()).collect();
         for (index, t) in self.tbfs.iter_mut().enumerate() {
             t.step(electronic, dt)
                 .map_err(|error| Error::Tbf { index, error })?;
         }
-        let end = pieces(&self.tbfs, self.mode, electronic)?;
+        if let Some(h) = &mut self.hybrid {
+            let mut frames = Vec::with_capacity(self.tbfs.len());
+            for (index, ((t, f), b)) in self.tbfs.iter().zip(&h.frames).zip(&before).enumerate() {
+                frames.push(
+                    f.step(&h.diabats, b, t, dt)
+                        .map_err(|error| Error::Diabats { index, error })?,
+                );
+            }
+            h.frames = frames;
+        }
+        let end = self.pieces_now(electronic)?;
         if end.smallest < ILL_CONDITIONED {
             return Err(Error::IllConditioned {
                 smallest: end.smallest,
             });
         }
         Ok(end)
+    }
+
+    /// The step-independent parts at the TBFs' current points, by the mode.
+    fn pieces_now<E: Electronic<Carried = C>>(&self, electronic: &mut E) -> Result<Pieces, Error> {
+        match &self.hybrid {
+            Some(h) => {
+                let tilde: Vec<&[f64]> = h.frames.iter().map(|f| f.tilde.as_slice()).collect();
+                Ok(hybrid_pieces(&self.tbfs, &tilde, &h.pool))
+            }
+            None => pieces(&self.tbfs, self.mode, electronic),
+        }
     }
 
     /// Per TBF, the step's `τ̄_IJ` for every pair of states.
@@ -525,6 +704,7 @@ fn pieces<C, E: Electronic<Carried = C>>(
                         cross[(a, b)] = Pair::new(tbfs[a].gaussian(), tbfs[b].gaussian()).overlap();
                     }
                 }
+                Coupling::Hybrid => unreachable!("a hybrid basis assembles by hybrid_pieces"),
             }
         }
     }
@@ -536,7 +716,154 @@ fn pieces<C, E: Electronic<Carried = C>>(
         cross,
         smallest,
         largest_coupling,
+        tilde: vec![],
     })
+}
+
+/// What mode `Hybrid`'s pair loop reads of one TBF, free of the backend's `C`.
+struct Plain<'a> {
+    gaussian: &'a Gaussian,
+    state: usize,
+    potential: f64,
+    motion: Motion,
+    tilde: &'a [f64],
+}
+
+fn plain<'a, C>(tbfs: &'a [Tbf<C>], tilde: &[&'a [f64]]) -> Vec<Plain<'a>> {
+    tbfs.iter()
+        .zip(tilde)
+        .map(|(t, u)| Plain {
+            gaussian: t.gaussian(),
+            state: t.state(),
+            potential: t.potential(),
+            motion: t.motion(),
+            tilde: u,
+        })
+        .collect()
+}
+
+/// `e_ij = [Ũ_i Ũ_jᵀ]_{I_i I_j}` (`note.md` §10), summed in one order so that `e_ji = e_ij`.
+fn electronic_overlap(a: &Plain, b: &Plain) -> f64 {
+    let n = (a.tilde.len() as f64).sqrt() as usize;
+    (0..n)
+        .map(|k| a.tilde[a.state * n + k] * b.tilde[b.state * n + k])
+        .sum()
+}
+
+/// The pairs `i ≤ j` of `n`, row by row.
+fn upper(n: usize) -> Vec<(usize, usize)> {
+    (0..n).flat_map(|i| (i..n).map(move |j| (i, j))).collect()
+}
+
+/// Mode `Hybrid`'s `S` alone, at the TBFs' points with diabats `tilde`.
+fn hybrid_overlap<C>(tbfs: &[Tbf<C>], tilde: &[&[f64]]) -> Matrix {
+    let p = plain(tbfs, tilde);
+    let mut s = Matrix::zeros(p.len());
+    for (i, j) in upper(p.len()) {
+        let x =
+            electronic_overlap(&p[i], &p[j]) * Pair::new(p[i].gaussian, p[j].gaussian).overlap();
+        s[(i, j)] = x;
+        s[(j, i)] = x.conj();
+    }
+    s
+}
+
+/// Mode `Hybrid`'s parts of one end (`note.md` §10), the pair loop on `pool`:
+/// `S_ij = e_ij S^χ_ij`, `H_ij = e_ij [T_ij + ½ (E_{I_i}(R_i) + E_{I_j}(R_j)) S^χ_ij]`,
+/// the nuclear `e_ij ⟨χ_i|∂_t χ_j⟩`, and `S^χ_ij` for the electronic part of
+/// `Ṡ`. One element per unordered pair, the other triangle by the conjugate,
+/// so `S` and `H` are Hermitian exactly. No backend call.
+fn hybrid_pieces<C>(tbfs: &[Tbf<C>], tilde: &[&[f64]], pool: &ThreadPool) -> Pieces {
+    let n = tbfs.len();
+    let m = tbfs[0].mass();
+    let p = plain(tbfs, tilde);
+    let pairs = upper(n);
+    let elements: Vec<[Complex64; 5]> = pool.install(|| {
+        pairs
+            .par_iter()
+            .map(|&(i, j)| {
+                let (a, b) = (&p[i], &p[j]);
+                let e = electronic_overlap(a, b);
+                let pair = Pair::new(a.gaussian, b.gaussian);
+                let chi = pair.overlap();
+                let h = e * (pair.kinetic(m) + 0.5 * (a.potential + b.potential) * chi);
+                let forward = e * pair.time_derivative(&b.motion);
+                let backward = e * Pair::new(b.gaussian, a.gaussian).time_derivative(&a.motion);
+                [e * chi, h, chi, forward, backward]
+            })
+            .collect()
+    });
+    let (mut s, mut h, mut sdot, mut cross) = (
+        Matrix::zeros(n),
+        Matrix::zeros(n),
+        Matrix::zeros(n),
+        Matrix::zeros(n),
+    );
+    for (&(i, j), [sx, hx, chi, forward, backward]) in pairs.iter().zip(elements) {
+        s[(i, j)] = sx;
+        s[(j, i)] = sx.conj();
+        h[(i, j)] = hx;
+        h[(j, i)] = hx.conj();
+        cross[(i, j)] = chi;
+        cross[(j, i)] = chi.conj();
+        sdot[(i, j)] = forward;
+        if i != j {
+            sdot[(j, i)] = backward;
+        }
+    }
+    let smallest = smallest_eigenvalue(&s);
+    Pieces {
+        s,
+        same: h,
+        sdot,
+        cross,
+        smallest,
+        largest_coupling: 0.0,
+        tilde: tilde.iter().map(|u| u.to_vec()).collect(),
+    }
+}
+
+/// Mode `Hybrid`'s matrices at one end from the step's generators `G_j`
+/// (`note.md` §10): `Ṡ_ij` gains `S^χ_ij [Ũ_i Ũ_jᵀ G_j]_{I_i I_j}`, the
+/// ordered-pair loop on `pool`.
+fn assemble_hybrid<C>(
+    p: &Pieces,
+    tbfs: &[Tbf<C>],
+    generators: &[&[f64]],
+    pool: &ThreadPool,
+) -> Matrices {
+    let n = tbfs.len();
+    let states: Vec<usize> = tbfs.iter().map(|t| t.state()).collect();
+    let electronic: Vec<Complex64> = pool.install(|| {
+        (0..n * n)
+            .into_par_iter()
+            .map(|ab| {
+                let (a, b) = (ab / n, ab % n);
+                let (ua, ub, g) = (&p.tilde[a], &p.tilde[b], generators[b]);
+                let ns = (ua.len() as f64).sqrt() as usize;
+                // [Ũ_a Ũ_bᵀ]_{I_a K} G_b[K, I_b], summed over K.
+                let x: f64 = (0..ns)
+                    .map(|kk| {
+                        let row: f64 = (0..ns)
+                            .map(|c| ua[states[a] * ns + c] * ub[kk * ns + c])
+                            .sum();
+                        row * g[kk * ns + states[b]]
+                    })
+                    .sum();
+                p.cross[(a, b)] * x
+            })
+            .collect()
+    });
+    let mut sdot = p.sdot.clone();
+    for (ab, x) in electronic.into_iter().enumerate() {
+        sdot[(ab / n, ab % n)] += x;
+    }
+    Matrices {
+        s: p.s.clone(),
+        h: p.same.clone(),
+        sdot,
+        smallest: p.smallest,
+    }
 }
 
 /// A centroid refusal before the pair is known.
@@ -751,6 +1078,7 @@ mod tests {
     use crate::electronic::{Eigenvectors, Signs, Surrogate};
     use crate::gaussian::Gaussian;
     use crate::model::{Cut, Diabatic};
+    use crate::property::Property;
     use rand::{RngExt, SeedableRng};
     use rand_chacha::ChaCha8Rng;
 
@@ -767,6 +1095,17 @@ mod tests {
     /// state, each offset by a seeded draw (±0.25 bohr, ±1 momentum), B
     /// placed in A's convention as a child would be. `c = (1, 0)`.
     fn two(cut: Cut, x0: f64, mode: Coupling, seed: u64) -> (Surrogate<Cut>, Basis<Eigenvectors>) {
+        let (s, a, b) = placed(cut, x0, seed);
+        let c = vec![Complex64::new(1.0, 0.0), Complex64::new(0.0, 0.0)];
+        (s, Basis::new(vec![a, b], c, mode))
+    }
+
+    /// [`two`]'s TBFs, A then B, B placed with A's `Carried` and signs.
+    fn placed(
+        cut: Cut,
+        x0: f64,
+        seed: u64,
+    ) -> (Surrogate<Cut>, Tbf<Eigenvectors>, Tbf<Eigenvectors>) {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let mut draw =
             || -> (f64, f64) { (rng.random_range(-0.25..0.25), rng.random_range(-1.0..1.0)) };
@@ -785,8 +1124,7 @@ mod tests {
             a.signs(),
         )
         .unwrap();
-        let c = vec![Complex64::new(1.0, 0.0), Complex64::new(0.0, 0.0)];
-        (s, Basis::new(vec![a, b], c, mode))
+        (s, a, b)
     }
 
     /// `σ_0 σ_1`, which maps the signs-off model's `d_01` onto TBF `t`'s convention.
@@ -1069,5 +1407,176 @@ mod tests {
         assert!(smallest.abs() < ILL_CONDITIONED, "{smallest}");
         assert_eq!(basis.amplitudes(), c.as_slice());
         assert_eq!(basis.tbfs()[0].gaussian().centre, vec![-4.0]);
+    }
+
+    fn pool(threads: usize) -> Arc<ThreadPool> {
+        Arc::new(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap(),
+        )
+    }
+
+    /// [`two`] in mode `Hybrid` at `ε = 0` (#5003's property): B's `U` is A's
+    /// carried to B's centre by the alignment.
+    fn hybrid_two(
+        cut: Cut,
+        x0: f64,
+        seed: u64,
+        threads: usize,
+    ) -> (Surrogate<Cut>, Basis<Eigenvectors>) {
+        let (s, a, b) = placed(cut, x0, seed);
+        let c = vec![Complex64::new(1.0, 0.0), Complex64::new(0.0, 0.0)];
+        let diabats = Diabats::new(Property::standard(0.0));
+        let basis = Basis::hybrid(vec![a, b], c, &[None, Some(0)], diabats, pool(threads)).unwrap();
+        (s, basis)
+    }
+
+    /// `H` and `S` Hermitian within 1e-12 and `S`'s diagonal 1 within 1e-12.
+    fn check_hermitian(m: &Matrices) {
+        assert!(m.h.hermiticity() <= 1e-12, "H: {:e}", m.h.hermiticity());
+        assert!(m.s.hermiticity() <= 1e-12, "S: {:e}", m.s.hermiticity());
+        for i in 0..m.s.dim() {
+            let d = (m.s[(i, i)] - Complex64::new(1.0, 0.0)).norm();
+            assert!(d <= 1e-12, "S_{i}{i} off 1 by {d:e}");
+        }
+    }
+
+    /// The hybrid mode's two TBFs through the wide cut's passage, as
+    /// [`drift`] runs the other modes (amplitudes `(0.8, 0.6i)`, 800 a.u.):
+    /// at both ends of every step `H` and `S` Hermitian and `S`'s diagonal 1
+    /// within 1e-12; returns the largest drift of `c†Sc` and the
+    /// integrator's estimate of it ([`Step::drift_bound`]). `S` is not 1
+    /// here: `e_AB` couples the two states.
+    fn hybrid_drift(dt: f64) -> (f64, f64) {
+        let (mut s, mut basis) = hybrid_two(Cut::WIDE, -4.0, 45, 2);
+        basis.amplitudes = vec![Complex64::new(0.8, 0.0), Complex64::new(0.0, 0.6)];
+        let n0 = basis.norm();
+        let steps = (800.0 / dt).round() as usize;
+        let (mut estimate, mut worst) = (0.0, 0.0_f64);
+        let mut previous: Option<Matrix> = None;
+        let mut largest_cross = 0.0_f64;
+        for _ in 0..steps {
+            let c2: f64 = basis.amplitudes().iter().map(|x| x.norm_sqr()).sum();
+            let step = basis.step(&mut s, dt).unwrap();
+            check_hermitian(&step.start);
+            check_hermitian(&step.end);
+            largest_cross = largest_cross.max(step.end.s[(0, 1)].norm());
+            let (bound, m0) = step.drift_bound(previous.as_ref(), c2, dt);
+            estimate += bound;
+            previous = Some(m0);
+            worst = worst.max((basis.norm() - n0).abs());
+        }
+        assert!(
+            largest_cross > 1e-3,
+            "S couples the states: {largest_cross:e}"
+        );
+        (worst, estimate)
+    }
+
+    /// The norm in mode `Hybrid` within the integrator's estimate at Δt = 2
+    /// and 1 (#4960's bar for the other two modes), and second order, the
+    /// drift falling by 4 within 10% when Δt halves, as there.
+    #[test]
+    fn hybrid_norm_is_within_the_integrators_estimate() {
+        let (coarse, estimate) = hybrid_drift(2.0);
+        let (fine, fine_estimate) = hybrid_drift(1.0);
+        println!(
+            "Hybrid: drift {coarse:e} (estimate {estimate:e}) at Δt = 2, \
+             {fine:e} (estimate {fine_estimate:e}) at Δt = 1, ratio {:.3}",
+            coarse / fine
+        );
+        assert!(coarse <= estimate && fine <= fine_estimate);
+        let ratio = coarse / fine;
+        assert!((ratio - 4.0).abs() <= 0.4, "order: ratio {ratio}");
+    }
+
+    /// For one TBF the hybrid mode's along-trajectory coupling, `G_01` of
+    /// its frame, is #5003's `(Ũ Ũ̇ᵀ)_01` of [`diabatic::passage`] from the
+    /// same start, sign seed and property: the same numbers, at `ε = 0` and
+    /// `ε = 0.05`.
+    #[test]
+    fn hybrid_coupling_of_one_tbf_is_the_quasi_diabatic_one() {
+        let start = diabatic::Initial {
+            x: -4.0,
+            p: 20.0,
+            seed: 5003,
+        };
+        let (dt, steps) = (2.0, 400);
+        for eps in [0.0, 0.05] {
+            let property = Property::standard(eps);
+            let reference = diabatic::passage(Cut::WIDE, property, start, dt, steps).unwrap();
+            let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(start.seed));
+            let m = Cut::WIDE.mass();
+            let a = Tbf::new(&mut s, gaussian(start.x, start.p), UPPER, m, vec![(0, 1)]).unwrap();
+            let mut basis = Basis::hybrid(
+                vec![a],
+                vec![Complex64::new(1.0, 0.0)],
+                &[None],
+                Diabats::new(property),
+                pool(1),
+            )
+            .unwrap();
+            let mut ours = Vec::with_capacity(steps);
+            for _ in 0..steps {
+                basis.step(&mut s, dt).unwrap();
+                ours.push(basis.frames().unwrap()[0].generator.as_ref().unwrap()[1]);
+            }
+            assert_eq!(ours, reference.generator, "ε = {eps}");
+        }
+    }
+
+    /// The hybrid assembly on a 1-thread and a 4-thread pool: every step's
+    /// matrices and the amplitudes identical.
+    #[test]
+    fn hybrid_assembly_is_independent_of_thread_count() {
+        let (mut s1, mut one) = hybrid_two(Cut::WIDE, -4.0, 46, 1);
+        let (mut s4, mut four) = hybrid_two(Cut::WIDE, -4.0, 46, 4);
+        for _ in 0..400 {
+            let a = one.step(&mut s1, 2.0).unwrap();
+            let b = four.step(&mut s4, 2.0).unwrap();
+            assert_eq!(a, b);
+            assert_eq!(one.amplitudes(), four.amplitudes());
+        }
+    }
+
+    /// The final populations of [`two`]'s TBFs (seed 41, `c = (1, 0)`)
+    /// after the wide cut's passage (400 steps of Δt = 2) in the three
+    /// modes: reported, not gated (the bar against the grid is #5005's).
+    /// Beside the Mulliken share ([`Basis::populations`]) the same-state
+    /// block `Σ_{i,j on J} c_i* S_ij c_j` of the final `S`.
+    #[test]
+    fn hybrid_populations_beside_the_other_modes() {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Hybrid] {
+            let (mut s, mut basis) = if mode == Coupling::Hybrid {
+                hybrid_two(Cut::WIDE, -4.0, 41, 2)
+            } else {
+                two(Cut::WIDE, -4.0, mode, 41)
+            };
+            let n0 = basis.norm();
+            for _ in 0..399 {
+                basis.step(&mut s, 2.0).unwrap();
+            }
+            let step = basis.step(&mut s, 2.0).unwrap();
+            let norm = basis.norm();
+            let pop: Vec<f64> = basis.populations(2).iter().map(|p| p / norm).collect();
+            let c = basis.amplitudes();
+            let block: Vec<f64> = (0..2)
+                .map(|j| {
+                    let on: Vec<usize> = (0..2).filter(|&i| basis.tbfs()[i].state() == j).collect();
+                    on.iter()
+                        .flat_map(|&a| on.iter().map(move |&b| (a, b)))
+                        .map(|(a, b)| (c[a].conj() * step.end.s[(a, b)] * c[b]).re / norm)
+                        .sum()
+                })
+                .collect();
+            println!(
+                "{mode:?}: populations {pop:?} (same-state block {block:?}), norm drift {:e}, \
+                 |S_AB| {:e}",
+                (norm - n0).abs(),
+                step.end.s[(0, 1)].norm()
+            );
+        }
     }
 }

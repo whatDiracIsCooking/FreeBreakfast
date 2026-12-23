@@ -51,6 +51,10 @@ pub enum Error {
     Track(PathError),
     /// The step's `Ũ_n Ũ_{n+1}ᵀ` has no principal generator.
     Generator { step: usize, error: track::Error },
+    /// A TBF's fresh `U` could not be aligned to the one it continues, or
+    /// its step's `Ũ_n Ũ_{n+1}ᵀ` has no principal generator (the hybrid
+    /// mode's [`Frame`]).
+    Frame(track::Error),
 }
 
 impl fmt::Display for Error {
@@ -60,6 +64,7 @@ impl fmt::Display for Error {
             Error::Maximize(e) => write!(f, "maximization: {e}"),
             Error::Track(e) => write!(f, "tracking at point {}: {:?}", e.point, e.error),
             Error::Generator { step, error } => write!(f, "generator of step {step}: {error:?}"),
+            Error::Frame(e) => write!(f, "diabatic frame: {e}"),
         }
     }
 }
@@ -172,12 +177,170 @@ pub fn u_at(property: &Property, r: &[f64], v: &Eigenvectors) -> Result<Vec<f64>
 /// `Ũ_n Ũ_{n+1}ᵀ`, which is [`track::generator`] of `Ũ_nᵀ` and `Ũ_{n+1}ᵀ`
 /// with the identity overlap.
 pub fn step_generator(earlier: &[f64], later: &[f64], dt: f64) -> Result<f64, track::Error> {
-    let k = track::generator(2, &transpose(earlier), &transpose(later), None, dt)?;
-    Ok(k[1])
+    Ok(generator_matrix(2, earlier, later, dt)?[1])
 }
 
-fn transpose(u: &[f64]) -> Vec<f64> {
-    vec![u[0], u[2], u[1], u[3]]
+/// The whole `n×n` `G = Ũ Ũ̇ᵀ` over a step of `dt`, row-major: the principal
+/// generator of `Ũ_n Ũ_{n+1}ᵀ`, as [`step_generator`] takes its `G_01`.
+/// Antisymmetric; `Ũ_{n+1} = exp(−G dt) Ũ_n`.
+pub fn generator_matrix(
+    n: usize,
+    earlier: &[f64],
+    later: &[f64],
+    dt: f64,
+) -> Result<Vec<f64>, track::Error> {
+    track::generator(n, &transpose(n, earlier), &transpose(n, later), None, dt)
+}
+
+fn transpose(n: usize, u: &[f64]) -> Vec<f64> {
+    let mut t = vec![0.0; u.len()];
+    for r in 0..n {
+        for c in 0..n {
+            t[c * n + r] = u[r * n + c];
+        }
+    }
+    t
+}
+
+/// `Ũ = S U`: row I of `U` (adiabat I's coefficients on the diabats) times
+/// the TBF's sign `s_I` of the backend's state I.
+pub fn carry(u: &[f64], signs: &[f64]) -> Vec<f64> {
+    let n = signs.len();
+    let mut out = vec![0.0; n * n];
+    for r in 0..n {
+        for c in 0..n {
+            out[r * n + c] = signs[r] * u[r * n + c];
+        }
+    }
+    out
+}
+
+/// The backend's raw state overlap `O_IJ = s_I U_IJ s'_J` from a sign-fixed
+/// one `fixed` between a point with signs `before` and one with `after`,
+/// row-major.
+pub fn raw_overlap(before: &[f64], fixed: &[Vec<f64>], after: &[f64]) -> Vec<f64> {
+    let n = before.len();
+    let mut raw = vec![0.0; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            raw[i * n + j] = before[i] * fixed[i][j] * after[j];
+        }
+    }
+    raw
+}
+
+/// `U` at a centre from the property and the backend's carried state there.
+pub type UAt<C> = fn(&Property, &[f64], &C) -> Result<Vec<f64>, Error>;
+
+/// What a hybrid basis (`basis::Coupling::Hybrid`, `note.md` §10) takes its
+/// diabats from: the property, and `u` the `U` at a centre from the
+/// backend's carried state there (for the surrogate, [`u_at`]).
+pub struct Diabats<C> {
+    pub property: Property,
+    pub u: UAt<C>,
+}
+
+impl<C> Clone for Diabats<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C> Copy for Diabats<C> {}
+
+impl<C> fmt::Debug for Diabats<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Diabats")
+            .field("property", &self.property)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Diabats<Eigenvectors> {
+    /// The surrogate's: `U` by [`u_at`].
+    pub fn new(property: Property) -> Self {
+        Diabats { property, u: u_at }
+    }
+}
+
+impl<C> Diabats<C> {
+    /// The fresh `U` at `tbf`'s centre, from the identity.
+    pub fn at(&self, tbf: &Tbf<C>) -> Result<Vec<f64>, Error> {
+        (self.u)(&self.property, &tbf.gaussian().centre, tbf.carried())
+    }
+}
+
+/// One TBF's tracked diabats in the hybrid mode (`note.md` §10).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    /// The aligned `U` on the backend's states as it returned them at the
+    /// TBF's point (row-major; column A is diabat A).
+    pub u: Vec<f64>,
+    /// `Ũ = S U`, on the TBF's own states.
+    pub tilde: Vec<f64>,
+    /// The last step's `G = Ũ Ũ̇ᵀ` ([`generator_matrix`]), row-major; `None`
+    /// before the TBF's first step.
+    pub generator: Option<Vec<f64>>,
+}
+
+impl Frame {
+    /// The frame of a TBF that starts a convention: its fresh `U` as it
+    /// comes, as a path's point 0 (`track::track`).
+    pub fn first<C>(diabats: &Diabats<C>, tbf: &Tbf<C>) -> Result<Frame, Error> {
+        let u = diabats.at(tbf)?;
+        Ok(Frame {
+            tilde: carry(&u, tbf.signs()),
+            u,
+            generator: None,
+        })
+    }
+
+    /// The frame of `tbf`, whose point was sign-fixed against the point of
+    /// `from` (signs `from_signs`): its fresh `U` aligned to `from`'s by
+    /// `track::align` with the backend's raw overlap between the two. A TBF
+    /// placed by hand, or a spawned child, continues its parent this way.
+    ///
+    /// # Panics
+    ///
+    /// If `tbf`'s point has no overlap (it was placed by `Tbf::new`).
+    pub fn continuing<C>(
+        diabats: &Diabats<C>,
+        from: &Frame,
+        from_signs: &[f64],
+        tbf: &Tbf<C>,
+    ) -> Result<Frame, Error> {
+        let fixed = tbf
+            .point()
+            .overlap
+            .as_ref()
+            .expect("a continuing point has its overlap");
+        let raw = raw_overlap(from_signs, fixed, tbf.signs());
+        let fresh = diabats.at(tbf)?;
+        let n = from_signs.len();
+        let aligned = track::align(n, &from.u, &fresh, Some(&raw), track::Options::default())
+            .map_err(Error::Frame)?;
+        Ok(Frame {
+            tilde: carry(&aligned.u, tbf.signs()),
+            u: aligned.u,
+            generator: None,
+        })
+    }
+
+    /// The frame after `tbf`'s step of `dt` from this one (the TBF's signs
+    /// `before` the step): [`Frame::continuing`] and the step's `G`.
+    pub fn step<C>(
+        &self,
+        diabats: &Diabats<C>,
+        before: &[f64],
+        tbf: &Tbf<C>,
+        dt: f64,
+    ) -> Result<Frame, Error> {
+        let mut next = Frame::continuing(diabats, self, before, tbf)?;
+        let n = before.len();
+        next.generator =
+            Some(generator_matrix(n, &self.tilde, &next.tilde, dt).map_err(Error::Frame)?);
+        Ok(next)
+    }
 }
 
 /// `d_01` of the signs-off model at x on the cut. On a cut `W₁₂ = λ b` never
@@ -258,15 +421,8 @@ pub fn passage(
             .overlap
             .as_ref()
             .expect("a step's point has the step overlap");
-        let after = tbf.signs();
         // The TBF's overlap is `s_i O_ij s'_j`; the backend's raw one is back.
-        let mut raw = vec![0.0; 4];
-        for i in 0..2 {
-            for j in 0..2 {
-                raw[i * 2 + j] = before[i] * fixed[i][j] * after[j];
-            }
-        }
-        overlaps.push(raw);
+        overlaps.push(raw_overlap(&before, fixed, tbf.signs()));
         record(&tbf, n);
     }
 
@@ -283,7 +439,6 @@ pub fn passage(
     };
     let tracked = track::track(&path, track::Options::default()).map_err(Error::Track)?;
 
-    let carry = |u: &[f64], s: &[f64]| vec![s[0] * u[0], s[0] * u[1], s[1] * u[2], s[1] * u[3]];
     let mut generator = Vec::with_capacity(steps);
     for n in 0..steps {
         let a = carry(&tracked.us[n], &signs[n]);
