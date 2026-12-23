@@ -51,7 +51,7 @@ derivation:
 | `molecule` | the stamps placed and partitioned by a `Scheme`, and a grid restricted to a subset of its points | `tests/molecule.rs`, PySCF's under both |
 | `neighbours` | each riding point's neighbour list under SSF, the nuclei its weight depends on near the geometry, in compressed rows: the layout of every local derivative | `tests/neighbours.rs`, a weight over its list alone against the grid's, to 1e-14; an unlisted nucleus flat |
 | `becke_d1`, `becke_d2`, `becke_d3` | the weights' first, second and third nuclear derivatives, the points riding on their atoms, the second and third as products with one or two 3N-vectors by running products over the cell products' factors: dense over every nucleus (the reference) and local over each point's list (`*_local`), one per-point routine for both | each `tests/becke_d<n>.rs`, a central difference of the order below; the local against the dense |
-| `response` | a model functional's gradient, Hessian-vector product and cubic contraction, every grid-response term included, the weight terms fused over each chunk's lists | `tests/response.rs`, central differences of the energy, the gradient and the Hessian product; the fused against the dense |
+| `response` | a model functional's gradient, Hessian-vector product and cubic contraction, every grid-response term included, the weight terms fused over each chunk's lists; the gradient's weight term over any per-point values (`weight_term`) | `tests/response.rs`, central differences of the energy, the gradient and the Hessian product; the fused against the dense |
 
 ## Dependencies
 
