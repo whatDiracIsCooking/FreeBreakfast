@@ -629,7 +629,9 @@ total: no bar, nonzero by design.
 each rotated state one oracle pass as above. The reference is a DF-SA-CASSCF
 over the case's fit (singlets alone), at equal fixed weights or at
 `dw_casscf_reference.py`'s dynamic weights, w_r ∝ sech²(β (E_r − E_0)),
-β = 3, settled from equal until no weight moves by 1e-10; its roots the
+β = 3, settled from equal until no weight moves by 1e-10; each solve
+polished by Newton steps to |g| < 1e-10, which a rerun's 1e-9 bar needs
+(at mc1step's 1e-7 a rerun moved E2 by 1.5e-7); its roots the
 lowest singlets over its orbitals by a dense solve, each signed so its
 largest component is positive.
 
@@ -665,7 +667,7 @@ SA-CASSCF's, the core and virtuals canonical over the XMS Fock.
 |---|---|---|
 | `h1`, `b` | as above | the inputs, in those orbitals |
 | `ci` | n_roots × n_α × n_β | the input roots, PySCF's string order |
-| `fock_<form>` | n_roots × n × n | each rotated state's Fock, in the case's orbitals (XMS's n copies of one) |
+| `fock_<form>` | n_roots × n × n | each rotated state's Fock, in the case's orbitals (XMS's the one average Fock n times) |
 
 The frozen case writes no h1, b or ci (`inputs_of`). Per case the
 manifest records the space, `weights` (and `beta`, `outer_iterations`
@@ -678,7 +680,8 @@ state's energies as the state-specific cases'), `coupling` (C_IJ), `heff`,
 
 **The gates**, each asserted (`tolerances`): every pass's own (above, the
 invariance and MP2 aside), the largest over the passes kept;
-`casscf_roots`, the SA-CASSCF's roots against the dense ones (1e-8);
+`casscf_roots`, the state average's CI solver's roots over the polished
+orbitals against the dense ones (1e-8);
 `weights_vs_energies`, the dynamic weights against their function of the
 roots (1e-9); `reference_block`, ⟨Ĩ|H|J̃⟩ in determinants against
 Uᵀ diag(E) U (1e-10); `xms_e0`, each XMS E0 against F's eigenvalue

@@ -48,7 +48,8 @@ the active orbitals mixed by a seeded rotation (the CI carried along), every
 energy without IPEA invariant. CAS(0,0)'s total against PySCF's DF-MP2.
 
 **The multistate forms** (`MULTI_CASES`, `multistate`, docs/caspt2.md "The
-multistate forms"): a state average over the DF-RHF (singlets, at equal
+multistate forms"): a state average over the DF-RHF, polished to
+|g| < 1e-10 (singlets, at equal
 fixed weights or at dw_casscf_reference's dynamic weights at BETA), its
 roots the lowest singlets over its orbitals by a dense solve. XMS: the
 Fock of the weights' average density, the core and virtuals canonical over
@@ -95,6 +96,7 @@ from casscf_gradient_reference import (  # noqa: E402
     casscf,
     check_aux,
     optimize,
+    polish,
     spin_roots,
 )
 from nevpt2_reference import (  # noqa: E402
@@ -276,7 +278,8 @@ ZERO = 1e-14
 # H_eff (the same Fock, other arithmetic); XMS's eigenvalues under a seeded
 # rotation of the input roots (the coupled solve's rounding, the issue's
 # bar); one state through the multistate path against the single-state
-# oracle; the SA-CASSCF's roots against the dense ones; the dynamic weights
+# oracle; the state average's CI solver's roots over the polished orbitals
+# against the dense ones; the dynamic weights
 # against the function of the final roots.
 XDW_XMS = 1e-10
 XMS_ROTATION = 1e-9
@@ -1151,10 +1154,12 @@ def sa_reference(name: str) -> tuple:
         assert mc.with_df is mf.with_df, f"{name}: two fitting objects"
         optimize(mc, mc.kernel, mo)
         assert mc.converged, f"{name}: mc1step did not converge"
-        mo = mc.mo_coeff
+        # mc1step stops at |g| 1e-7, which moves E2 by 1e-7 run to run:
+        # Newton over the exact Hessian to |g| < POLISH_GRAD (1e-10).
+        mo = polish(name, mc, mc.mo_coeff, list(w))
         if "beta" not in case:
             break
-        new = dw.weights(case["beta"], mc.e_states)
+        new = dw.weights(case["beta"], spin_roots(mc, mo, len(w))[0])
         move = float(numpy.abs(new - w).max())
         print(f"{name}: outer {outer}: w {w.tolist()} move {move:.1e}", flush=True)
         if move < dw.WEIGHTS_MOVE:
@@ -1164,8 +1169,13 @@ def sa_reference(name: str) -> tuple:
     else:
         raise AssertionError(f"{name}: the weights did not settle")
     energies, vectors, _ = spin_roots(mc, mo, len(w))
+    # The average's own CI solver over the polished orbitals finds the
+    # dense lowest singlets (at fix_spin's default shift it did not).
+    h1, e_core = mc.get_h1eff(mo)
+    mc.fcisolver.kernel(h1, mc.get_h2eff(mo), ncas, mc.nelecas)
+    davidson = numpy.asarray(mc.fcisolver.e_states) + e_core
     checks = {
-        "casscf_roots": float(numpy.abs(numpy.subtract(energies, mc.e_states)).max())
+        "casscf_roots": float(numpy.abs(numpy.subtract(energies, davidson)).max())
     }
     if "beta" in case:
         checks["weights_vs_energies"] = float(
