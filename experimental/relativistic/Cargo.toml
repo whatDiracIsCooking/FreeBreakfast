@@ -24,6 +24,9 @@ fb-core = { path = "../../core/host" }
 fb-integrals-host = { path = "../../integrals/host" }
 fb-io = { path = "../../io" }
 fb-stamps = { path = "../../stamps" }
+# dlu_hessian (#5647): the second nuclear derivatives of T and V contracted
+# with a matrix (kinetic_hessian, potential_hessian); links nothing.
+fb-one-electron-hessians = { path = "../one_electron_hessians" }
 # linalg: the dense symmetric and generalized-symmetric eigenproblems, the
 # Cholesky factor and the products, on one thread (Par::Seq); no default
 # features, which pull a crate outside the licence list (the diabatization
