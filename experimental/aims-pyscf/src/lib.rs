@@ -1,0 +1,384 @@
+//! State-averaged CASSCF energies and one state's gradient from PySCF, run
+//! in-process through PyO3.
+//!
+//! The PySCF call sequence is one small Python module (`sa_casscf.py`),
+//! compiled in and called by [`Pyscf::evaluate`]; every setting is passed
+//! from here ([`Problem`], [`Settings`]), and the arrays that come back are
+//! owned on this side ([`Matrix`], [`Converged`]). Atomic units.
+
+use std::ffi::CString;
+use std::fmt;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
+
+pub mod ethylene;
+
+/// The PySCF call sequence, compiled in.
+const MODULE: &str = include_str!("sa_casscf.py");
+
+/// Held across each PySCF call, so that calls are made one at a time in the
+/// process whichever [`Pyscf`] makes them: PySCF releases the GIL inside its
+/// C code, so the GIL alone would let two calls overlap.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// The molecule and the state-averaged active space.
+#[derive(Clone, Debug)]
+pub struct Problem {
+    /// One element symbol per atom, in the geometry's order.
+    pub symbols: Vec<String>,
+    /// The orbital basis, by a name PySCF knows.
+    pub basis: String,
+    /// Active orbitals.
+    pub ncas: usize,
+    /// Active electrons.
+    pub nelecas: usize,
+    /// 2S of the states (0 for singlets), held by PySCF's spin penalty.
+    pub two_s: usize,
+    /// States averaged, with equal weights.
+    pub nstates: usize,
+}
+
+/// How a start's orbitals are carried onto a new geometry's basis, before
+/// they are orthonormalised in its metric (README, "The start").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carry {
+    /// The same coefficients, each AO having moved with its atom.
+    Follow,
+    /// Each old orbital's least-squares image in the new basis, through the
+    /// cross-geometry overlap: `S⁻¹ S(new, old) C_old`.
+    Overlap,
+}
+
+/// Every setting of a call. `Default` is the set the acceptance tests and
+/// the probe use (README, "Settings").
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// How a start's orbitals reach the new basis.
+    pub carry: Carry,
+    /// PySCF's own threads (`lib.num_threads`), the one thread option.
+    pub threads: usize,
+    /// The cold start's RHF energy tolerance.
+    pub scf_conv_tol: f64,
+    /// The CASSCF energy tolerance.
+    pub conv_tol: f64,
+    /// The CASSCF orbital-gradient tolerance.
+    pub conv_tol_grad: f64,
+    /// The CI eigensolver's tolerance.
+    pub ci_conv_tol: f64,
+    /// The augmented-Hessian solver's tolerance.
+    pub ah_conv_tol: f64,
+    /// The augmented-Hessian residual at which a micro step is taken.
+    pub ah_start_tol: f64,
+    /// The augmented-Hessian solver's iteration cap.
+    pub ah_max_cycle: usize,
+    /// The CASSCF's macro-iteration cap.
+    pub max_cycle_macro: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            carry: Carry::Follow,
+            threads: 1,
+            scf_conv_tol: 1e-12,
+            conv_tol: 1e-10,
+            conv_tol_grad: 1e-7,
+            ci_conv_tol: 1e-12,
+            ah_conv_tol: 1e-14,
+            ah_start_tol: 1e-4,
+            ah_max_cycle: 60,
+            max_cycle_macro: 100,
+        }
+    }
+}
+
+/// A dense row-major matrix.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Matrix {
+    pub rows: usize,
+    pub cols: usize,
+    pub data: Vec<f64>,
+}
+
+/// A converged point's orbitals and CI vectors, the next call's start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Converged {
+    /// The geometry they belong to, bohr, `3 · natom`.
+    pub geometry: Vec<f64>,
+    /// The MO coefficients, AO by MO.
+    pub mo: Matrix,
+    /// One CI vector per state, alpha strings by beta strings.
+    pub ci: Vec<Matrix>,
+}
+
+/// One call's result.
+#[derive(Clone, Debug)]
+pub struct Point {
+    /// The `nstates` state energies, hartree, ascending.
+    pub energies: Vec<f64>,
+    /// The asked state's gradient, hartree/bohr, `3 · natom`, if one was asked.
+    pub gradient: Option<Vec<f64>>,
+    /// The converged orbitals and CI vectors.
+    pub converged: Converged,
+    /// CASSCF macro iterations.
+    pub iterations: usize,
+    /// The call's wall time, the gradient's included.
+    pub wall: Duration,
+}
+
+/// Why a call returned no point.
+#[derive(Debug)]
+pub enum Error {
+    /// The interpreter, an import or a PySCF call raised; the traceback.
+    Python(String),
+    /// The CASSCF stopped at its iteration cap.
+    NotConverged { iterations: usize },
+    /// An argument does not fit the problem.
+    Input(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Python(trace) => write!(f, "python: {trace}"),
+            Self::NotConverged { iterations } => {
+                write!(
+                    f,
+                    "the CASSCF did not converge in {iterations} macro iterations"
+                )
+            }
+            Self::Input(what) => write!(f, "input: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+fn python(py: Python<'_>, err: PyErr) -> Error {
+    let trace = err
+        .traceback(py)
+        .and_then(|t| t.format().ok())
+        .unwrap_or_default();
+    Error::Python(format!("{trace}{err}"))
+}
+
+/// The venv whose `site-packages` the interpreter is given: `VIRTUAL_ENV` at
+/// run time, else the build interpreter's venv (`build.rs`).
+fn venv() -> Option<String> {
+    std::env::var("VIRTUAL_ENV")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| Some(env!("FB_AIMS_PYSCF_BUILD_VENV").to_owned()).filter(|v| !v.is_empty()))
+}
+
+/// The embedded interpreter with PySCF imported and the call module loaded.
+pub struct Pyscf {
+    module: Py<PyModule>,
+}
+
+impl Pyscf {
+    /// Starts the interpreter (once per process), adds the venv's
+    /// `site-packages`, and imports PySCF through the call module.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Python`] if PySCF or numpy cannot be imported.
+    pub fn new() -> Result<Self, Error> {
+        let code = CString::new(MODULE).expect("the module holds no NUL");
+        Python::attach(|py| {
+            let load = || -> PyResult<Py<PyModule>> {
+                if let Some(venv) = venv() {
+                    let version = py.version_info();
+                    let site = format!(
+                        "{venv}/lib/python{}.{}/site-packages",
+                        version.major, version.minor
+                    );
+                    py.import("site")?.call_method1("addsitedir", (site,))?;
+                }
+                let module = PyModule::from_code(py, &code, c"sa_casscf.py", c"sa_casscf")?;
+                Ok(module.unbind())
+            };
+            load()
+                .map(|module| Self { module })
+                .map_err(|e| python(py, e))
+        })
+    }
+
+    /// One SA-CASSCF point at `geometry` (bohr, `3 · natom`): the state
+    /// energies, the gradient of `state` if asked, and the converged
+    /// orbitals and CI vectors.
+    ///
+    /// With `start` the CASSCF starts from its orbitals, carried onto this
+    /// geometry's basis by `settings.carry` and orthonormalised, and its CI
+    /// vectors, and no RHF is run; without it, from the RHF orbitals.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Input`] for a geometry, state or start that does not fit the
+    /// problem, [`Error::NotConverged`] at the iteration cap, and
+    /// [`Error::Python`] for anything PySCF raises.
+    pub fn evaluate(
+        &self,
+        problem: &Problem,
+        settings: &Settings,
+        geometry: &[f64],
+        state: Option<usize>,
+        start: Option<&Converged>,
+    ) -> Result<Point, Error> {
+        let natom = problem.symbols.len();
+        if geometry.len() != 3 * natom {
+            return Err(Error::Input(format!(
+                "a geometry of {} values for {natom} atoms",
+                geometry.len()
+            )));
+        }
+        if let Some(state) = state.filter(|&s| s >= problem.nstates) {
+            return Err(Error::Input(format!(
+                "state {state} of {} states",
+                problem.nstates
+            )));
+        }
+        if let Some(start) = start
+            && (start.geometry.len() != geometry.len() || start.ci.len() != problem.nstates)
+        {
+            return Err(Error::Input(
+                "a start of another molecule or state count".to_owned(),
+            ));
+        }
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let began = Instant::now();
+        let (energies, gradient, converged, iterations, ok) = Python::attach(|py| {
+            self.call(py, problem, settings, geometry, state, start)
+                .map_err(|e| python(py, e))
+        })?;
+        if !ok {
+            return Err(Error::NotConverged { iterations });
+        }
+        Ok(Point {
+            energies,
+            gradient,
+            converged: Converged {
+                geometry: geometry.to_vec(),
+                ..converged
+            },
+            iterations,
+            wall: began.elapsed(),
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn call(
+        &self,
+        py: Python<'_>,
+        problem: &Problem,
+        settings: &Settings,
+        geometry: &[f64],
+        state: Option<usize>,
+        start: Option<&Converged>,
+    ) -> PyResult<(Vec<f64>, Option<Vec<f64>>, Converged, usize, bool)> {
+        let natom = problem.symbols.len();
+        let xyz = PyArray1::from_slice(py, geometry).reshape([natom, 3])?;
+        let options = PyDict::new(py);
+        let carry = match settings.carry {
+            Carry::Follow => "follow",
+            Carry::Overlap => "overlap",
+        };
+        options.set_item("carry", carry)?;
+        options.set_item("threads", settings.threads)?;
+        options.set_item("scf_conv_tol", settings.scf_conv_tol)?;
+        options.set_item("conv_tol", settings.conv_tol)?;
+        options.set_item("conv_tol_grad", settings.conv_tol_grad)?;
+        options.set_item("ci_conv_tol", settings.ci_conv_tol)?;
+        options.set_item("ah_conv_tol", settings.ah_conv_tol)?;
+        options.set_item("ah_start_tol", settings.ah_start_tol)?;
+        options.set_item("ah_max_cycle", settings.ah_max_cycle)?;
+        options.set_item("max_cycle_macro", settings.max_cycle_macro)?;
+        let start = match start {
+            None => py.None().into_bound(py),
+            Some(start) => {
+                let dict = PyDict::new(py);
+                dict.set_item(
+                    "geometry",
+                    PyArray1::from_slice(py, &start.geometry).reshape([natom, 3])?,
+                )?;
+                dict.set_item("mo", to_numpy(py, &start.mo)?)?;
+                let ci = PyList::empty(py);
+                for c in &start.ci {
+                    ci.append(to_numpy(py, c)?)?;
+                }
+                dict.set_item("ci", ci)?;
+                dict.into_any()
+            }
+        };
+        let args = (
+            problem.symbols.clone(),
+            problem.basis.as_str(),
+            problem.ncas,
+            problem.nelecas,
+            problem.nstates,
+            problem.two_s,
+            state,
+            xyz,
+            options,
+            start,
+        );
+        let out = self.module.bind(py).getattr("evaluate")?.call1(args)?;
+        let item = |key: &str| out.get_item(key);
+        let converged: bool = item("converged")?.extract()?;
+        let iterations: usize = item("iterations")?.extract()?;
+        let energies = item("energies")?
+            .extract::<PyReadonlyArray1<'_, f64>>()?
+            .as_slice()?
+            .to_vec();
+        let gradient = item("gradient")?;
+        let gradient = if gradient.is_none() {
+            None
+        } else {
+            Some(
+                gradient
+                    .extract::<PyReadonlyArray2<'_, f64>>()?
+                    .as_slice()?
+                    .to_vec(),
+            )
+        };
+        let mo = from_numpy(&item("mo")?)?;
+        let ci = item("ci")?
+            .try_iter()?
+            .map(|c| from_numpy(&c?))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok((
+            energies,
+            gradient,
+            Converged {
+                geometry: Vec::new(),
+                mo,
+                ci,
+            },
+            iterations,
+            converged,
+        ))
+    }
+}
+
+fn to_numpy<'py>(py: Python<'py>, m: &Matrix) -> PyResult<Bound<'py, PyAny>> {
+    Ok(PyArray1::from_slice(py, &m.data)
+        .reshape([m.rows, m.cols])?
+        .into_any())
+}
+
+fn from_numpy(array: &Bound<'_, PyAny>) -> PyResult<Matrix> {
+    let array = array.extract::<PyReadonlyArray2<'_, f64>>()?;
+    let [rows, cols] = [array.shape()[0], array.shape()[1]];
+    Ok(Matrix {
+        rows,
+        cols,
+        data: array.as_slice()?.to_vec(),
+    })
+}
+
+#[cfg(test)]
+mod tests;
