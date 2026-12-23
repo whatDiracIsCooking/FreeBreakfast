@@ -1,11 +1,15 @@
 //! `fb_grid::becke_d2` against a central difference of `fb_grid::becke_d1`
 //! at seeded random riding points (the geometry and points of
 //! `tests/becke_d1.rs`), its symmetry and its translation invariance,
-//! under each `Scheme`.
+//! under each `Scheme`; and the product over each point's neighbour list
+//! against the dense one, there and at `tests/neighbours.rs`' 24-atom
+//! lattice.
 
+use fb_grid::atomic::AtomicGrid;
 use fb_grid::becke::{Scheme, mu, nu, treutler_adjust};
 use fb_grid::becke_d1::{Riding, weight_d1};
-use fb_grid::becke_d2::{weight_d2, weight_d2_times};
+use fb_grid::becke_d2::{weight_d2, weight_d2_times, weight_d2_times_local};
+use fb_grid::neighbours::Neighbours;
 use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -238,6 +242,125 @@ fn translation_invariance() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// `tests/neighbours.rs`' `lattice`: `grid_timings`' generated molecule,
+/// `nx × ny × nz` atoms on a simple cubic lattice of spacing 2.8 bohr, each
+/// displaced by up to 0.3 bohr per component, H, C and O drawn 2 : 1 : 1,
+/// from a SplitMix64 stream seeded 5291, written out as the binary writes
+/// it.
+fn lattice([nx, ny, nz]: [usize; 3]) -> (Vec<u32>, Vec<[f64; 3]>) {
+    let mut state: u64 = 5291;
+    let mut uniform = |lo: f64, hi: f64| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut x = state;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        lo + (hi - lo) * (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut z, mut nuclei) = (Vec::new(), Vec::new());
+    for i in 0..nx {
+        for j in 0..ny {
+            for k in 0..nz {
+                let site = [i, j, k].map(|n| n as f64 * 2.8);
+                nuclei.push(site.map(|x| x + uniform(-0.3, 0.3)));
+                z.push([1, 1, 6, 8][(uniform(0.0, 4.0) as usize).min(3)]);
+            }
+        }
+    }
+    (z, nuclei)
+}
+
+/// Every `stride`-th point of the atoms' level-1 stamps, riding on its
+/// atom, atom by atom: a molecular grid's points in its order, thinned.
+fn strided(z: &[u32], stride: usize) -> Vec<Riding> {
+    let mut stamps: Vec<AtomicGrid> = Vec::new();
+    let mut out = Vec::new();
+    for (parent, &charge) in z.iter().enumerate() {
+        if !stamps.iter().any(|s| s.z == charge) {
+            stamps.push(AtomicGrid::new(charge, 1).expect("H, C, O at level 1"));
+        }
+        let stamp = stamps.iter().find(|s| s.z == charge).expect("built");
+        out.extend(stamp.points.iter().map(|&offset| Riding { parent, offset }));
+    }
+    out.into_iter().step_by(stride).collect()
+}
+
+/// `weight_d2_times_local`, scattered to 3N by each point's list, equals
+/// the dense `weight_d2_times` to 1e-12 of the dense row's largest element
+/// under SSF, its blocks off the list included, and bitwise under the
+/// original scheme, at the seeded molecules of the tests above and at
+/// every 37th point of `tests/neighbours.rs`' 24-atom lattice, each for a
+/// seeded random `b`.
+///
+/// The bars, by analysis. Under the original scheme every list is `0..N`
+/// and both functions call the same routine with it, so the floats are
+/// the same. Under SSF the routine over a list drops, against the dense
+/// call, only factors of exactly 1 and terms of exactly 0
+/// (`fb_grid::becke_d2`'s "Over a neighbour list"): each product and sum
+/// then meets the same nonzero operands in the same order, and the two are
+/// expected equal to the bit, the off-list blocks of the dense row exactly
+/// 0. 1e-12 is the issue's bar, well above that; the worst seen is
+/// printed.
+#[test]
+fn local_product_equals_dense() {
+    let mut cases = Vec::new();
+    for seed in [5285, 52851] {
+        let (z, nuclei, points) = system(seed, 64);
+        cases.push((format!("seed {seed}"), z, nuclei, points));
+    }
+    let (z, nuclei) = lattice([4, 3, 2]);
+    let points = strided(&z, 37);
+    cases.push(("lattice, 24 atoms".to_string(), z, nuclei, points));
+    let mut rng = XorShiftRng::seed_from_u64(54380);
+    for (name, z, nuclei, points) in cases {
+        let natm = nuclei.len();
+        let b: Vec<f64> = (0..3 * natm).map(|_| rng.random_range(-1.0..1.0)).collect();
+        for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+            let lists = Neighbours::new(&z, &nuclei, scheme, &points).expect("H, C, O");
+            let dense = weight_d2_times(&z, &nuclei, scheme, &points, &b).expect("H, C, O");
+            let local =
+                weight_d2_times_local(&z, &nuclei, scheme, &points, &lists, &b).expect("H, C, O");
+            assert_eq!(local.len(), 3 * lists.offsets()[points.len()]);
+            let (mut worst, mut shorter) = (0.0f64, 0usize);
+            for (i, row) in dense.chunks(3 * natm).enumerate() {
+                let list = lists.list(i);
+                shorter += usize::from(list.len() < natm);
+                let mut scattered = vec![0.0; 3 * natm];
+                let block = &local[3 * lists.offsets()[i]..3 * lists.offsets()[i + 1]];
+                for (values, &c) in block.chunks(3).zip(list) {
+                    scattered[3 * c..][..3].copy_from_slice(values);
+                }
+                if scheme == Scheme::OriginalBecke {
+                    assert_eq!(
+                        scattered.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                        row.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                        "{name}, {scheme:?}: point {i}"
+                    );
+                    continue;
+                }
+                let largest = row.iter().fold(0.0f64, |m, t| m.max(t.abs()));
+                let diff = scattered
+                    .iter()
+                    .zip(row)
+                    .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()));
+                assert!(
+                    diff <= 1e-12 * largest,
+                    "{name}, {scheme:?}: point {i}, listed {list:?}: {diff:e} against {largest:e}"
+                );
+                if largest > 0.0 {
+                    worst = worst.max(diff / largest);
+                }
+            }
+            println!(
+                "{name}, {scheme:?}: {} points, {shorter} with a list shorter than {natm}, \
+                 n_max {}, worst relative {worst:.1e}",
+                points.len(),
+                lists.n_max()
+            );
         }
     }
 }

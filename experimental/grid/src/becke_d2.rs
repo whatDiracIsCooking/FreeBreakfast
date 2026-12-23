@@ -71,12 +71,30 @@
 //! `J_Yᵀ b = b_P − b_Y` (each sign of `σ_BA`'s derivatives as above). One
 //! point's `H b` is then O(N²): the pair factors, each O(1), and per atom
 //! O(N) for its products.
+//!
+//! **Over a neighbour list.** Under SSF a point's weight depends, near the
+//! geometry, on its neighbour list's nuclei alone ([`crate::neighbours`]):
+//! every nucleus off the list is dead, every live nucleus meets it in a
+//! factor of exactly 1 with no derivative, and every listed dead nucleus
+//! keeps a listed witness, so its product over the list is 0 as over the
+//! molecule. The sums above, taken over the list's n nuclei instead of the
+//! N, then drop only factors of exactly 1 and terms of exactly 0, and give
+//! the list's blocks of `H b`, reading the list's blocks of `b`; the blocks
+//! off the list are zero. One routine computes a point's product over a
+//! list of nuclei:
+//! [`weight_d2_times_local`](crate::becke_d2::weight_d2_times_local) calls
+//! it with each point's list, O(n²) a point, and writes the 3n values in
+//! [`crate::neighbours`]' layout;
+//! [`weight_d2_times`](crate::becke_d2::weight_d2_times) calls it with
+//! every nucleus, its reference. Under the original scheme every list
+//! is every nucleus, and the two are the same floats.
 
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::becke::{Becke, Scheme, cell, mu, nu, polynomial};
 use crate::becke_d1::{Riding, cell_d1, nu_d1, polynomial_d1};
+use crate::neighbours::Neighbours;
 use crate::ssf;
 
 /// `p''(x) = −3x`, the second derivative of [`polynomial`].
@@ -162,6 +180,7 @@ pub fn weight_d2(
     if natm == 0 {
         return Ok(out);
     }
+    let every: Vec<usize> = (0..natm).collect();
     out.par_chunks_mut(n3 * n3).zip(points).for_each_init(
         || Scratch::new(natm),
         |scratch, (block, point)| {
@@ -170,6 +189,7 @@ pub fn weight_d2(
                 &becke,
                 nuclei,
                 *point,
+                &every,
                 scratch,
                 &mut Dense { n3, out: block },
             );
@@ -181,7 +201,9 @@ pub fn weight_d2(
 /// The product `H_i b` of every riding point's Hessian ([`weight_d2`])
 /// with one 3N-vector `b`, point-major: point i's element along
 /// coordinate `3 C + k` is `i * 3 natm + 3 C + k`. Never forms a Hessian;
-/// one point is O(N²), by the running products of the module doc.
+/// one point is O(N²), by the running products of the module doc, over
+/// every nucleus: the reference [`weight_d2_times_local`] is checked
+/// against.
 ///
 /// # Panics
 ///
@@ -202,11 +224,61 @@ pub fn weight_d2_times(
     if natm == 0 {
         return Ok(out);
     }
+    let every: Vec<usize> = (0..natm).collect();
     out.par_chunks_mut(n3).zip(points).for_each_init(
         || Scratch::new(natm),
         |scratch, (row, point)| {
-            row.fill(0.0);
-            point_d2_times(&becke, nuclei, *point, b, scratch, row);
+            point_d2_times(&becke, nuclei, *point, &every, b, scratch, row);
+        },
+    );
+    Ok(out)
+}
+
+/// [`weight_d2_times`] over each point's neighbour list alone (module
+/// doc): `H_i b` on the coordinates of point i's listed nuclei, read from
+/// their blocks of the 3N-vector `b`, in [`Neighbours`]' layout, point i's
+/// `3 n_i` values at `3 offsets[i]..3 offsets[i + 1]`, three per listed
+/// nucleus in list order. Every other element of `H_i b` is zero. One
+/// point is O(n_i²). `neighbours` are [`Neighbours::new`]'s for the same
+/// four arguments. Parallel over points on the caller's rayon pool. A
+/// charge past the radii table is [`Becke::new`]'s error.
+///
+/// # Panics
+///
+/// As [`weight_d2_times`]; if `neighbours` is not one list per point; and
+/// if a point's list does not hold its parent or names a nucleus past
+/// `natm`.
+pub fn weight_d2_times_local(
+    charges: &[u32],
+    nuclei: &[[f64; 3]],
+    scheme: Scheme,
+    points: &[Riding],
+    neighbours: &Neighbours,
+    b: &[f64],
+) -> Result<Vec<f64>> {
+    let becke = Becke::new(charges, nuclei, scheme)?;
+    let natm = nuclei.len();
+    check_parents(points, natm);
+    assert_eq!(b.len(), 3 * natm, "b is one value per nuclear coordinate");
+    assert_eq!(
+        neighbours.points(),
+        points.len(),
+        "the neighbour lists are one per point"
+    );
+    let offsets = neighbours.offsets();
+    let mut out = vec![0.0; 3 * offsets[points.len()]];
+    let mut rows = Vec::with_capacity(points.len());
+    let mut rest = out.as_mut_slice();
+    for w in offsets.windows(2) {
+        let (row, tail) = rest.split_at_mut(3 * (w[1] - w[0]));
+        rows.push(row);
+        rest = tail;
+    }
+    rows.into_par_iter().zip(points).enumerate().for_each_init(
+        || Scratch::new(neighbours.n_max()),
+        |scratch, (i, (row, point))| {
+            let list = neighbours.list(i);
+            point_d2_times(&becke, nuclei, *point, list, b, scratch, row);
         },
     );
     Ok(out)
@@ -275,12 +347,15 @@ struct Pair {
     s2: f64,
 }
 
-/// One point's buffers: the offsets `x_X`, the canonical pairs (row-major
-/// `natm × natm`, the entry for a > b used) and, for the product with b,
-/// each one's `(dμ · b, d²μ b)`; the products, `dZ` and `dw`; and one
-/// atom's suffix products of its factors along b (module doc), `natm + 1`.
+/// One point's buffers for a list of up to `n` nuclei, indexed by position
+/// in the list: the offsets `x_X`, the canonical pairs (row-major `n × n`,
+/// the entry for a > b used) and, for the product with b, the list's
+/// blocks of b and each pair's `(dμ · b, d²μ b)`; the products, `dZ` and
+/// `dw`; and one atom's suffix products of its factors along b (module
+/// doc), `n + 1`.
 struct Scratch {
     x: Vec<[f64; 3]>,
+    b: Vec<f64>,
     pairs: Vec<Pair>,
     along: Vec<(f64, Sparse)>,
     products: Vec<f64>,
@@ -304,6 +379,7 @@ impl Scratch {
         };
         Self {
             x: vec![[0.0; 3]; natm],
+            b: vec![0.0; 3 * natm],
             pairs: vec![empty; natm * natm],
             along: vec![(0.0, [(0, [0.0; 3]); 3]); natm * natm],
             products: vec![1.0; natm],
@@ -314,23 +390,34 @@ impl Scratch {
     }
 }
 
-/// One riding point's offsets, canonical pairs and cell products into `t`.
-fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch) {
-    let natm = nuclei.len();
+/// One riding point's offsets, canonical pairs and cell products over the
+/// nuclei `list` (ascending, the parent among them) into `t`, each nucleus
+/// at its position in the list; returns the parent's position.
+fn fill_pairs(
+    becke: &Becke,
+    nuclei: &[[f64; 3]],
+    point: Riding,
+    list: &[usize],
+    t: &mut Scratch,
+) -> usize {
+    let n = list.len();
     let [cell, cell_d1, cell_d2]: [fn(f64) -> f64; 3] = match becke.scheme() {
         Scheme::OriginalBecke => [cell, cell_d1, cell_d2],
         Scheme::Ssf => [ssf::cell, ssf::cell_d1, ssf::cell_d2],
     };
-    let p = point.parent;
-    let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
-    for (x, nucleus) in t.x.iter_mut().zip(nuclei) {
-        *x = [0, 1, 2].map(|k| r[k] - nucleus[k]);
+    let r = [0, 1, 2].map(|k| nuclei[point.parent][k] + point.offset[k]);
+    let p = list
+        .binary_search(&point.parent)
+        .expect("a point's list holds its parent");
+    for (x, &c) in t.x.iter_mut().zip(list) {
+        *x = [0, 1, 2].map(|k| r[k] - nuclei[c][k]);
     }
-    t.products.fill(1.0);
-    for a in 0..natm {
+    t.products[..n].fill(1.0);
+    for a in 0..n {
         for b in 0..a {
-            let m = mu_d2(t.x[a], t.x[b], becke.distance(a, b));
-            let adj = becke.adjust(a, b);
+            let (ga, gb) = (list[a], list[b]);
+            let m = mu_d2(t.x[a], t.x[b], becke.distance(ga, gb));
+            let adj = becke.adjust(ga, gb);
             let v = nu(m.mu, adj);
             let (v1, v2) = (nu_d1(m.mu, adj), -2.0 * adj);
             let (c1, c2) = (cell_d1(v), cell_d2(v));
@@ -348,9 +435,10 @@ fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch
             };
             t.products[a] *= pair.s;
             t.products[b] *= 1.0 - pair.s;
-            t.pairs[a * natm + b] = pair;
+            t.pairs[a * n + b] = pair;
         }
     }
+    p
 }
 
 /// The ordered pair (x, y) of `pairs`: its canonical pair's index, the
@@ -366,11 +454,17 @@ fn ordered(pairs: &[Pair], natm: usize, x: usize, y: usize) -> (usize, f64, f64)
 }
 
 /// `d²w_P` of one riding point into `sink`, the module doc's sums as
-/// written.
-fn point_d2(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch, sink: &mut Dense) {
+/// written over every nucleus, `every` = `0..natm`.
+fn point_d2(
+    becke: &Becke,
+    nuclei: &[[f64; 3]],
+    point: Riding,
+    every: &[usize],
+    t: &mut Scratch,
+    sink: &mut Dense,
+) {
     let natm = nuclei.len();
-    let p = point.parent;
-    fill_pairs(becke, nuclei, point, t);
+    let p = fill_pairs(becke, nuclei, point, every, t);
     let pairs = &t.pairs;
     let ordered = |x: usize, y: usize| -> (&Pair, f64, f64) {
         let (i, sign, s) = ordered(pairs, natm, x, y);
@@ -382,7 +476,7 @@ fn point_d2(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch, 
             .map(|c| ordered(x, c).2)
             .product()
     };
-    let z: f64 = t.products.iter().sum();
+    let z: f64 = t.products[..natm].iter().sum();
     let w = t.products[p] / z;
     // dZ and dw.
     t.dz.fill(0.0);
@@ -435,25 +529,32 @@ fn point_d2(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch, 
     sink.dense_outer(-1.0 / z, &t.dz, &t.dw);
 }
 
-/// `H b` of one riding point into `row` (`3 natm`, zeroed), by the
-/// running products of the module doc.
+/// `H b` of one riding point over the nuclei `list` (ascending, the
+/// parent among them) into `row`, `3 n` values in list order, by the
+/// running products of the module doc; `b` is the 3N-vector, of which the
+/// list's blocks are read.
 fn point_d2_times(
     becke: &Becke,
     nuclei: &[[f64; 3]],
     point: Riding,
+    list: &[usize],
     b: &[f64],
     t: &mut Scratch,
     row: &mut [f64],
 ) {
-    let natm = nuclei.len();
-    let p = point.parent;
-    fill_pairs(becke, nuclei, point, t);
+    let n = list.len();
+    let p = fill_pairs(becke, nuclei, point, list, t);
+    row.fill(0.0);
+    for (local, &c) in t.b.chunks_exact_mut(3).zip(list) {
+        local.copy_from_slice(&b[3 * c..][..3]);
+    }
+    let b = &t.b[..3 * n];
     // Each canonical pair's dμ · b, and d²μ b through the riding maps:
     // v_X = Σ_Y (∂²μ/∂x_X∂x_Y)(b_P − b_Y), +v_X at P and −v_X at X.
     let b_p = &b[3 * p..][..3];
-    for x in 0..natm {
+    for x in 0..n {
         for y in 0..x {
-            let q = &t.pairs[x * natm + y];
+            let q = &t.pairs[x * n + y];
             let shifted = [x, y].map(|c| [0, 1, 2].map(|k| b_p[k] - b[3 * c + k]));
             let v = [0, 1].map(|ix| {
                 [0, 1, 2].map(|k| {
@@ -462,7 +563,7 @@ fn point_d2_times(
                         .sum::<f64>()
                 })
             });
-            t.along[x * natm + y] = (
+            t.along[x * n + y] = (
                 sparse_dot(&q.dmu, b),
                 [
                     (p, [0, 1, 2].map(|k| v[0][k] + v[1][k])),
@@ -472,30 +573,30 @@ fn point_d2_times(
             );
         }
     }
-    let z: f64 = t.products.iter().sum();
+    let z: f64 = t.products[..n].iter().sum();
     let w = t.products[p] / z;
-    t.dz.fill(0.0);
-    t.dw.fill(0.0);
-    for a in 0..natm {
+    t.dz[..3 * n].fill(0.0);
+    t.dw[..3 * n].fill(0.0);
+    for a in 0..n {
         let kappa = (f64::from(u8::from(a == p)) - w) / z;
         // J_ac = σ_ac + ε dσ_ac · b, and J_aa = 1.
         let factor = |c: usize| -> [f64; 2] {
             if c == a {
                 return [1.0, 0.0];
             }
-            let (i, sign, s) = ordered(&t.pairs, natm, a, c);
+            let (i, sign, s) = ordered(&t.pairs, n, a, c);
             [s, sign * t.pairs[i].s1 * t.along[i].0]
         };
-        t.suffix[natm] = [1.0, 0.0];
-        for c in (0..natm).rev() {
+        t.suffix[n] = [1.0, 0.0];
+        for c in (0..n).rev() {
             t.suffix[c] = dual(factor(c), t.suffix[c + 1]);
         }
         let mut prefix = [1.0, 0.0];
-        for c in 0..natm {
+        for c in 0..n {
             let j = factor(c);
             if c != a {
                 let e = dual(prefix, t.suffix[c + 1]);
-                let (i, sign, _) = ordered(&t.pairs, natm, a, c);
+                let (i, sign, _) = ordered(&t.pairs, n, a, c);
                 let (q, (db, mub)) = (&t.pairs[i], &t.along[i]);
                 // dP_a, into dZ and, for the parent, dP_P.
                 let g = sign * q.s1 * e[0];
@@ -510,12 +611,13 @@ fn point_d2_times(
             prefix = dual(prefix, j);
         }
     }
-    for (d, dz) in t.dw.iter_mut().zip(&t.dz) {
+    let (dz, dw) = (&t.dz[..3 * n], &mut t.dw[..3 * n]);
+    for (d, dz) in dw.iter_mut().zip(dz) {
         *d = (*d - w * dz) / z;
     }
     // −(dw dZᵀ + dZ dwᵀ) b / Z.
-    let (zb, wb) = (dot(&t.dz, b), dot(&t.dw, b));
-    for ((o, dw), dz) in row.iter_mut().zip(&t.dw).zip(&t.dz) {
+    let (zb, wb) = (dot(dz, b), dot(dw, b));
+    for ((o, dw), dz) in row.iter_mut().zip(dw.iter()).zip(dz) {
         *o -= (dw * zb + dz * wb) / z;
     }
 }
