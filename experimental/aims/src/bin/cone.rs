@@ -80,6 +80,7 @@ fn settings(mode: Coupling, direction: Direction, dt: f64) -> Settings {
         time: TIME,
         elements: Elements::Centroid,
         substeps: 1,
+        refine: None,
     }
 }
 
@@ -328,6 +329,7 @@ fn main() {
                     SEED,
                     &Settings {
                         elements,
+                        refine: None,
                         ..settings(mode, direction, DT)
                     },
                     &pool,

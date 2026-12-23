@@ -29,6 +29,7 @@ use crate::electronic::{self, Eigenvectors, Electronic, Persist, Point, Signs, S
 use crate::gaussian::Gaussian;
 use crate::grid::Packet;
 use crate::model::Diabatic;
+use crate::refine::{self, Floor, Halt, Refine, Rejections, Trigger};
 use crate::spawn::{self, Spawn, Spawning};
 use crate::trajectory::{self, Tbf};
 
@@ -51,6 +52,10 @@ pub struct Settings {
     /// The amplitude step's substeps, at least 1 ([`Basis::with_substeps`];
     /// [`alone`] builds the basis with them); 1 is the midpoint exponential.
     pub substeps: usize,
+    /// How each interval of `dt` is refined when a substep is refused
+    /// ([`refine`], #5420); `None`, never: every step is taken whole and
+    /// the first refused one stops the run.
+    pub refine: Option<Refine>,
 }
 
 /// Why a run stopped.
@@ -67,6 +72,9 @@ pub enum Error {
     /// A checkpoint or an output file could not be written, or no
     /// checkpoint could be read ([`start`], [`resume`]).
     Checkpoint(checkpoint::Error),
+    /// A substep at [`Settings::refine`]'s floor was refused, in a step or
+    /// a back-propagation.
+    Floor(Floor),
 }
 
 impl fmt::Display for Error {
@@ -79,6 +87,7 @@ impl fmt::Display for Error {
                 write!(f, "back-propagation of the child of t = {time}: {error}")
             }
             Error::Checkpoint(e) => write!(f, "checkpoint: {e}"),
+            Error::Floor(e) => write!(f, "{e}"),
         }
     }
 }
@@ -107,16 +116,21 @@ pub struct Outcome<C> {
     /// one TBF per state `S = 1`, the step is unitary and the drift is
     /// rounding alone, which #4960 holds to 1e-12.
     pub norm_bound: f64,
+    /// The substeps refused under [`Settings::refine`], by trigger, in the
+    /// steps and the back-propagations of the run as it stands (a rebuild
+    /// counts again what it retakes).
+    pub rejections: Rejections,
 }
 
-/// The norm's drift and its bound so far, the last step's `M_n`, and the
-/// overlapped repeated spawns so far.
+/// The norm's drift and its bound so far, the last step's `M_n`, the
+/// overlapped repeated spawns and the refused substeps so far.
 #[derive(Clone, Debug, Default)]
 struct Track {
     drift: f64,
     bound: f64,
     previous: Option<basis::Matrix>,
     overlapped: usize,
+    rejections: Rejections,
 }
 
 impl<C: Clone> Outcome<C> {
@@ -202,13 +216,29 @@ type Snapshot<C> = (Basis<C>, History, Regions, Track, Vec<Id>);
 type Id = usize;
 
 /// What a kept evaluation was for; with its place in the scope's calls, the
-/// cache's key. Every `point` is a step index, `t = point · dt`.
+/// cache's key. Every `point` is a step index, `t = point · dt`. A step's
+/// keys name the interval from `point`, the level it is taken at (`2^level`
+/// substeps, [`Settings::refine`]) and the substep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
-    /// TBF `id`'s step to `point`.
-    Tbf { id: Id, point: usize },
-    /// The centroid of the TBFs `bra` and `ket` (`bra` the lower index) at `point`.
-    Pair { bra: Id, ket: Id, point: usize },
+    /// TBF `id`'s substep `sub` at `level` of the interval from `point`.
+    Tbf {
+        id: Id,
+        point: usize,
+        level: usize,
+        sub: usize,
+    },
+    /// The centroid of the TBFs `bra` and `ket` (`bra` the lower index) at
+    /// the start of substep `at` at `level` of the interval from `point`
+    /// (`at = 2^level` its end); the interval's start is `level` 0, `at` 0
+    /// at every level, the same evaluation.
+    Pair {
+        bra: Id,
+        ket: Id,
+        point: usize,
+        level: usize,
+        at: usize,
+    },
     /// A spawn onto `state` at the parent's point `point`: the direction's
     /// evaluation and the child's start.
     Spawn {
@@ -241,11 +271,16 @@ struct Memo<'a, E: Electronic> {
     keep: bool,
     /// The identity of each TBF of the current basis, by index.
     ids: Vec<Id>,
-    /// The point the basis's next step starts from.
+    /// The interval the basis's next step is in, its level and substep.
     point: usize,
+    level: usize,
+    sub: usize,
     key: Option<Key>,
     calls: usize,
     kept: HashMap<(Key, usize), (Point, E::Carried)>,
+    /// The calls the backend refused as not converged, with its iterations:
+    /// a refusal is kept too, so that a rebuild repeats none.
+    refused: HashMap<(Key, usize), usize>,
     /// Each child's identity by (parent, state, point made, point joined).
     children: HashMap<(Id, usize, usize, usize), Id>,
     next: Id,
@@ -258,9 +293,12 @@ impl<'a, E: Electronic> Memo<'a, E> {
             keep,
             ids: (0..tbfs).collect(),
             point: 0,
+            level: 0,
+            sub: 0,
             key: None,
             calls: 0,
             kept: HashMap::new(),
+            refused: HashMap::new(),
             children: HashMap::new(),
             next: tbfs,
         }
@@ -287,6 +325,7 @@ impl<'a, E: Electronic> Memo<'a, E> {
     /// Drops what was evaluated before `point`.
     fn prune(&mut self, point: usize) {
         self.kept.retain(|(k, _), _| k.point() >= point);
+        self.refused.retain(|(k, _), _| k.point() >= point);
     }
 }
 
@@ -295,13 +334,20 @@ impl<E: Electronic> Named for Memo<'_, E> {
         let key = scope.map(|s| match s {
             Scope::Tbf(i) => Key::Tbf {
                 id: self.ids[i],
-                point: self.point + 1,
+                point: self.point,
+                level: self.level,
+                sub: self.sub,
             },
-            Scope::Pair(i, j, end) => Key::Pair {
-                bra: self.ids[i],
-                ket: self.ids[j],
-                point: self.point + usize::from(end == End::Next),
-            },
+            Scope::Pair(i, j, end) => {
+                let at = self.sub + usize::from(end == End::Next);
+                Key::Pair {
+                    bra: self.ids[i],
+                    ket: self.ids[j],
+                    point: self.point,
+                    level: if at == 0 { 0 } else { self.level },
+                    at,
+                }
+            }
         });
         self.scope(key);
     }
@@ -324,11 +370,22 @@ impl<E: Electronic<Carried: Clone>> Electronic for Memo<'_, E> {
         if let Some(kept) = self.kept.get(&at) {
             return Ok(kept.clone());
         }
-        let made = self.inner.evaluate(geometry, want, carried)?;
-        if self.keep {
-            self.kept.insert(at, made.clone());
+        if let Some(&iterations) = self.refused.get(&at) {
+            return Err(electronic::Error::NotConverged { iterations });
         }
-        Ok(made)
+        let made = self.inner.evaluate(geometry, want, carried);
+        if self.keep {
+            match &made {
+                Ok(m) => {
+                    self.kept.insert(at, m.clone());
+                }
+                Err(electronic::Error::NotConverged { iterations }) => {
+                    self.refused.insert(at, *iterations);
+                }
+                Err(_) => {}
+            }
+        }
+        made
     }
 }
 
@@ -498,12 +555,65 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
     'steps: while s.n < steps {
         let n = s.n;
         let t = n as f64 * dt;
-        let c2: f64 = s.basis.amplitudes().iter().map(|c| c.norm_sqr()).sum();
-        memo.point = n;
-        let step = s
-            .basis
-            .step_named(memo, dt)
-            .map_err(|error| Error::Basis { time: t, error })?;
+        let n0 = s.n0;
+        // One substep of `h`, its norm's drift and bound in `track`; under
+        // refinement, the trigger that refused it.
+        let mut substep = |basis: &mut Basis<C>,
+                           track: &mut Track,
+                           level: usize,
+                           sub: usize,
+                           h: f64|
+         -> Result<Option<Trigger>, Error> {
+            let c2: f64 = basis.amplitudes().iter().map(|c| c.norm_sqr()).sum();
+            (memo.point, memo.level, memo.sub) = (n, level, sub);
+            let before = settings.refine.map(|_| basis.tbfs().to_vec());
+            let step = match basis.step_named(memo, h) {
+                Ok(step) => step,
+                Err(error) => {
+                    return match settings.refine.and(refine::basis_trigger(&error)) {
+                        Some(trigger) => Ok(Some(trigger)),
+                        None => Err(Error::Basis { time: t, error }),
+                    };
+                }
+            };
+            if let (Some(r), Some(before)) = (&settings.refine, &before) {
+                let refused = before
+                    .iter()
+                    .zip(basis.tbfs())
+                    .any(|(b, a)| refine::energy_refused(r, b, a, h));
+                if refused {
+                    return Ok(Some(Trigger::Energy));
+                }
+            }
+            let (local, m0) = step.drift_bound(track.previous.as_ref(), c2, h);
+            track.bound += local;
+            track.previous = Some(m0);
+            track.drift = track.drift.max((basis.norm() - n0).abs());
+            Ok(None)
+        };
+        match &settings.refine {
+            None => {
+                substep(&mut s.basis, &mut s.track, 0, 0, dt)?;
+            }
+            Some(r) => {
+                let mut rejections = s.track.rejections;
+                let mut taken = (s.basis.clone(), s.track.clone());
+                refine::interval(
+                    r,
+                    t,
+                    dt,
+                    &mut taken,
+                    &mut rejections,
+                    |(b, track), level, sub, h| substep(b, track, level, sub, h),
+                )
+                .map_err(|halt| match halt {
+                    Halt::Failed(e) => e,
+                    Halt::Floor(f) => Error::Floor(f),
+                })?;
+                (s.basis, s.track) = taken;
+                s.track.rejections = rejections;
+            }
+        }
         record(&mut s.history, &s.basis, n + 1, &settings);
 
         // A first child at a maximum at t_n.
@@ -557,13 +667,26 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     child: id,
                     point: n,
                 }));
-                let back = spawn::back_propagate(memo, child, n - start, dt);
+                let mut rejected = Rejections::default();
+                let back = spawn::back_refined(
+                    memo,
+                    child,
+                    t,
+                    n - start,
+                    dt,
+                    settings.refine.as_ref(),
+                    &mut rejected,
+                );
                 memo.scope(None);
-                let (child, back) = back.map_err(|error| Error::Back { time: t, error })?;
+                let (child, back) = back.map_err(|halt| match halt {
+                    Halt::Failed(error) => Error::Back { time: t, error },
+                    Halt::Floor(f) => Error::Floor(f),
+                })?;
                 let joined = start as f64 * dt;
                 let ids;
                 (s.basis, s.history, s.first, s.track, ids) = s.snapshot(start).clone();
                 memo.ids = ids;
+                s.track.rejections += rejected;
                 s.first.insert((i, j, entry));
                 s.snapshots.truncate(start - s.base + 1);
                 s.spawns.retain(|sp| sp.joined <= joined);
@@ -652,10 +775,6 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 }
             }
         }
-        let (local, m0) = step.drift_bound(s.track.previous.as_ref(), c2, dt);
-        s.track.bound += local;
-        s.track.previous = Some(m0);
-        s.track.drift = s.track.drift.max((s.basis.norm() - s.n0).abs());
         s.snapshots.push((
             s.basis.clone(),
             s.history.clone(),
@@ -693,6 +812,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         overlapped: s.track.overlapped,
         norm_drift: s.track.drift,
         norm_bound: s.track.bound,
+        rejections: s.track.rejections,
     })))
 }
 
@@ -954,7 +1074,7 @@ pub fn resume<C: Clone, E: Persist<Carried = C>>(
     output.truncate(lengths).map_err(Error::Checkpoint)?;
     state.output = Some(output);
     let mut memo = Memo::new(electronic, 0, true);
-    (memo.ids, memo.kept, memo.children, memo.next) = kept;
+    (memo.ids, memo.kept, memo.refused, memo.children, memo.next) = kept;
     let ended = drive(
         &mut memo,
         &mut state,
@@ -966,10 +1086,11 @@ pub fn resume<C: Clone, E: Persist<Carried = C>>(
 }
 
 /// The cache's part of a checkpoint: the TBFs' identities, the kept
-/// evaluations, the children's identities and the next one.
+/// evaluations and refusals, the children's identities and the next one.
 type Kept<C> = (
     Vec<Id>,
     HashMap<(Key, usize), (Point, C)>,
+    HashMap<(Key, usize), usize>,
     HashMap<(Id, usize, usize, usize), Id>,
     Id,
 );
@@ -1015,6 +1136,7 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
         w.field("value", point);
         w.carried(c);
     }
+    w.field("refused", &memo.refused);
     w.field("children", &memo.children);
     w.field("next", &memo.next);
     w.field("base", &s.base);
@@ -1057,6 +1179,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
             let point: Point = r.field("value")?;
             kept.insert(key, (point, r.carried()?));
         }
+        let refused = r.field("refused")?;
         let children = r.field("children")?;
         let next = r.field("next")?;
         let base = r.field("base")?;
@@ -1089,7 +1212,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
                 written,
                 output: None,
             },
-            kept: (ids, kept, children, next),
+            kept: (ids, kept, refused, children, next),
             backend,
             lengths,
         })
@@ -1105,6 +1228,7 @@ impl<C> Field<C> for Settings {
         w.field("time", &self.time);
         w.field("elements", &self.elements);
         w.field("substeps", &self.substeps);
+        w.field("refine", &self.refine);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Settings {
@@ -1114,6 +1238,7 @@ impl<C> Field<C> for Settings {
             time: r.field("time")?,
             elements: r.field("elements")?,
             substeps: r.field("substeps")?,
+            refine: r.field("refine")?,
         })
     }
 }
@@ -1137,6 +1262,7 @@ impl<C> Field<C> for Track {
         w.field("bound", &self.bound);
         w.field("previous", &self.previous);
         w.field("overlapped", &self.overlapped);
+        w.field("rejections", &self.rejections);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Track {
@@ -1144,34 +1270,59 @@ impl<C> Field<C> for Track {
             bound: r.field("bound")?,
             previous: r.field("previous")?,
             overlapped: r.field("overlapped")?,
+            rejections: r.field("rejections")?,
         })
     }
 }
 
 impl<C> Field<C> for Key {
     fn put(&self, w: &mut Writer<'_, C>) {
-        let (name, a, b, c) = match *self {
-            Key::Tbf { id, point } => ("Tbf", id, point, 0),
-            Key::Pair { bra, ket, point } => ("Pair", bra, ket, point),
+        let (name, a, b, c, d, e) = match *self {
+            Key::Tbf {
+                id,
+                point,
+                level,
+                sub,
+            } => ("Tbf", id, point, level, sub, 0),
+            Key::Pair {
+                bra,
+                ket,
+                point,
+                level,
+                at,
+            } => ("Pair", bra, ket, point, level, at),
             Key::Spawn {
                 parent,
                 state,
                 point,
-            } => ("Spawn", parent, state, point),
-            Key::Back { child, point } => ("Back", child, point, 0),
+            } => ("Spawn", parent, state, point, 0, 0),
+            Key::Back { child, point } => ("Back", child, point, 0, 0, 0),
         };
         w.token(name);
-        (a, b, c).put(w);
+        for x in [a, b, c, d, e] {
+            x.put(w);
+        }
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         let name = r.token()?;
-        let (a, b, c): (usize, usize, usize) = Field::get(r)?;
+        let mut x = [0; 5];
+        for v in &mut x {
+            *v = Field::get(r)?;
+        }
+        let [a, b, c, d, e] = x;
         match name {
-            "Tbf" => Ok(Key::Tbf { id: a, point: b }),
+            "Tbf" => Ok(Key::Tbf {
+                id: a,
+                point: b,
+                level: c,
+                sub: d,
+            }),
             "Pair" => Ok(Key::Pair {
                 bra: a,
                 ket: b,
                 point: c,
+                level: d,
+                at: e,
             }),
             "Spawn" => Ok(Key::Spawn {
                 parent: a,
@@ -1437,6 +1588,7 @@ mod tests {
                 time: 900.0,
                 elements,
                 substeps: 1,
+                refine: None,
             };
             let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
             for o in &e.outcomes {
@@ -1490,6 +1642,7 @@ mod tests {
                 time: 900.0,
                 elements: Elements::Centroid,
                 substeps: 1,
+                refine: None,
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
             let g = Gaussian::new(
@@ -1540,6 +1693,7 @@ mod tests {
                 time: 600.0,
                 elements: Elements::Centroid,
                 substeps: 1,
+                refine: None,
             };
             let e = ensemble(
                 &crate::model::Cone::STANDARD,
@@ -1599,6 +1753,7 @@ mod tests {
                 time: 600.0,
                 elements: Elements::Centroid,
                 substeps,
+                refine: None,
             };
             let mut s = Surrogate::new(model, Signs::Seeded(4963));
             let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
@@ -1677,20 +1832,32 @@ mod tests {
     /// spawn at the same point, refused as overlapped by the child, whose
     /// direction's evaluation is the first child's own, looked up (the
     /// settings' spawning repeats), unless the cap refuses it first.
-    fn derived(o: &Outcome<Eigenvectors>, steps: usize, dt: f64, mode: Coupling) -> usize {
+    ///
+    /// Under [`Settings::refine`] at level `least` with no rejection, each
+    /// interval is `per = 2^least` substeps: a TBF's interval costs `per`
+    /// evaluations, a centroid's `per` ends, and a back step `per` and its
+    /// estimate's two.
+    fn derived(
+        o: &Outcome<Eigenvectors>,
+        steps: usize,
+        dt: f64,
+        mode: Coupling,
+        per: usize,
+    ) -> usize {
+        assert_eq!(o.rejections, Rejections::default(), "no substep refused");
         let tbfs = o.basis.tbfs();
         let mut joined = vec![0; tbfs.len()];
         for s in &o.spawns {
             joined[s.child] = (s.joined / dt).round() as usize;
         }
-        let tbf_steps: usize = joined.iter().map(|&j| steps - j).sum();
+        let tbf_steps: usize = joined.iter().map(|&j| (steps - j) * per).sum();
         let mut centroids = 0;
         for a in 0..tbfs.len() {
             for b in a + 1..tbfs.len() {
                 let p = joined[a].max(joined[b]);
                 let evaluated = mode == Coupling::Vector || tbfs[a].state() == tbfs[b].state();
                 if evaluated && p < steps {
-                    centroids += steps - p + 1;
+                    centroids += (steps - p) * per + 1;
                 }
             }
         }
@@ -1707,7 +1874,7 @@ mod tests {
             .map(|s| match (s.back.verlet_bar > 0.0, s.back.steps) {
                 (false, _) => 2,
                 (true, 0) => 4,
-                (true, back) => 3 + 3 * back + usize::from(capped_at(s.time)),
+                (true, back) => 3 + (per + 2) * back + usize::from(capped_at(s.time)),
             })
             .sum();
         // A capped spawn is refused before any evaluation.
@@ -1753,7 +1920,9 @@ mod tests {
     /// gives ([`derived`]), and it is the uncached run's to the bit: the
     /// spawns, the populations, the norm and its drift, and every TBF's
     /// Gaussian and point at the readout. The uncached run, for contrast,
-    /// repeats evaluations whenever a first child is propagated back.
+    /// repeats evaluations whenever a first child is propagated back. The
+    /// same holds refined (#5420), every interval taken as two substeps
+    /// (`least` 1), each substep's evaluations kept under its level and index.
     #[test]
     fn kept_evaluations_are_not_repeated() {
         let cut = Packet {
@@ -1768,7 +1937,14 @@ mod tests {
             momentum: vec![20.0, 0.0],
             alpha: vec![0.5, 0.5],
         };
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        let halved = Refine {
+            least: 1,
+            ..Refine::default()
+        };
+        let cases = [Coupling::Vector, Coupling::Overlap]
+            .into_iter()
+            .flat_map(|mode| [None, Some(halved)].map(move |refine| (mode, refine)));
+        for (mode, refine) in cases {
             let settings = Settings {
                 mode,
                 spawning: Spawning::new(Direction::Coupling),
@@ -1776,8 +1952,10 @@ mod tests {
                 time: 600.0,
                 elements: Elements::Centroid,
                 substeps: 1,
+                refine,
             };
             let steps = (settings.time / settings.dt).round() as usize;
+            let per = 1 << refine.map_or(0, |r| r.least);
             let runs = |keep| {
                 [
                     sampled(&Cut::WIDE, &cut, 4961, &settings, keep),
@@ -1798,7 +1976,7 @@ mod tests {
                 }
                 assert_eq!(
                     count.total,
-                    derived(&o, steps, settings.dt, mode),
+                    derived(&o, steps, settings.dt, mode, per),
                     "{mode:?} {:?} {:?} {}",
                     o.spawns,
                     o.refusals,
@@ -1819,7 +1997,7 @@ mod tests {
                 assert!(back > 0, "{mode:?}: {:?}", o.spawns);
                 assert!(uncounted.total > count.total);
                 println!(
-                    "{mode:?}: {} spawns, {} overlapped, {} back steps; {} evaluations, {} uncached",
+                    "{mode:?} {refine:?}: {} spawns, {} overlapped, {} back steps; {} evaluations, {} uncached",
                     o.spawns.len(),
                     o.overlapped,
                     back,
@@ -1866,6 +2044,7 @@ mod tests {
             time: 600.0,
             elements: Elements::Centroid,
             substeps: 1,
+            refine: None,
         };
         let go = |settings: &Settings, screen: f64| {
             let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(4963)));
@@ -1889,7 +2068,7 @@ mod tests {
             .filter(|(_, r)| *r == spawn::Refusal::Capped(3))
             .count();
         assert!(refused > 0, "{:?}", o.refusals);
-        assert_eq!(count.total, derived(&o, steps, 2.0, Coupling::Vector));
+        assert_eq!(count.total, derived(&o, steps, 2.0, Coupling::Vector, 1));
         assert!(o.norm_drift <= o.norm_bound);
 
         let (screened, count) = go(&free, basis::CENTROID_SCREEN);
@@ -1959,6 +2138,8 @@ mod tests {
     /// files byte for byte. The uninterrupted checkpointed run is [`run`]'s
     /// to the bit. A checkpoint truncated by hand is refused by name and
     /// the previous generation resumes to the same run and files.
+    ///
+    /// The same holds refined (#5420, every interval as two substeps).
     #[test]
     fn a_resumed_run_is_the_uninterrupted_one() {
         let cone = Packet {
@@ -1971,12 +2152,18 @@ mod tests {
         let masses = vec![model.mass(); 2];
         let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone);
         let root = std::env::temp_dir().join(format!("fb-aims-5188-{}", std::process::id()));
-        let cases = [1, 4].into_iter().flat_map(|substeps| {
-            [Coupling::Vector, Coupling::Overlap]
-                .into_iter()
-                .map(move |mode| (mode, substeps))
-        });
-        for (mode, substeps) in cases {
+        let halved = Refine {
+            least: 1,
+            ..Refine::default()
+        };
+        let cases = [(1, None), (4, None), (1, Some(halved))]
+            .into_iter()
+            .flat_map(|(substeps, refine)| {
+                [Coupling::Vector, Coupling::Overlap]
+                    .into_iter()
+                    .map(move |mode| (mode, substeps, refine))
+            });
+        for (mode, substeps, refine) in cases {
             let settings = Settings {
                 mode,
                 spawning: Spawning::new(Direction::Coupling),
@@ -1984,11 +2171,13 @@ mod tests {
                 time: 600.0,
                 elements: Elements::Centroid,
                 substeps,
+                refine,
             };
             let fresh = || Surrogate::new(model, Signs::Seeded(4963));
             let begin =
                 |s: &mut Surrogate<_>| alone(s, g.clone(), 1, &masses, 2, &settings).unwrap();
-            let dir = |name: &str| root.join(format!("{mode:?}-{substeps}-{name}"));
+            let dir =
+                |name: &str| root.join(format!("{mode:?}-{substeps}-{}-{name}", refine.is_some()));
             let files = |name: &str, stop| Files {
                 dir: dir(name),
                 every: 10,
@@ -2068,11 +2257,296 @@ mod tests {
                 .map(|(_, b)| b.iter().filter(|&&c| c == b'\n').count())
                 .collect::<Vec<_>>();
             println!(
-                "{mode:?}, {substeps} substeps: {} spawns, stopped at point {stop} (region from {}), output lines {lines:?}; refused: {refused}",
+                "{mode:?}, {substeps} substeps, {refine:?}: {} spawns, stopped at point {stop} (region from {}), output lines {lines:?}; refused: {refused}",
                 whole.spawns.len(),
                 (s0.joined / settings.dt).round()
             );
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Every line of `name` in `dir` after its header, those of points
+    /// whose `t` is a multiple of `dt` alone.
+    fn on_grid(dir: &Path, name: &str, dt: f64) -> Vec<String> {
+        fs::read_to_string(dir.join(name))
+            .unwrap()
+            .lines()
+            .skip(1)
+            .filter(|l| {
+                let t: f64 = l.split(' ').next().unwrap().parse().unwrap();
+                (t / dt).fract() == 0.0
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// #5420, the identity: with `least = k` (k = 1, 2) and spawning off,
+    /// a run at dt = 2 is the run at `dt / 2^k` to the bit at the shared
+    /// points: the amplitudes, every TBF's Gaussian, point, carried state and
+    /// signs, the norm's drift and bound at the readout, and the output
+    /// files' lines at every point of the coarse grid. Three TBFs (two on
+    /// the upper state, one on the lower) on the cone at an offset of one
+    /// width, both modes, to t = 600.
+    #[test]
+    fn a_refined_interval_is_the_finer_grid() {
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = crate::model::Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let mut rng = ChaCha8Rng::seed_from_u64(5420);
+        let starts: Vec<Gaussian> = (0..3).map(|_| wigner(&mut rng, &cone)).collect();
+        let root = std::env::temp_dir().join(format!("fb-aims-5420-{}", std::process::id()));
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            for k in [1, 2] {
+                let coarse = Settings {
+                    mode,
+                    spawning: Spawning {
+                        threshold: f64::INFINITY,
+                        ..Spawning::new(Direction::Coupling)
+                    },
+                    dt: 2.0,
+                    time: 600.0,
+                    elements: Elements::Centroid,
+                    substeps: 1,
+                    refine: Some(Refine {
+                        least: k,
+                        ..Refine::default()
+                    }),
+                };
+                let fine = Settings {
+                    dt: coarse.dt / f64::from(1 << k),
+                    refine: None,
+                    ..coarse
+                };
+                let go = |settings: &Settings, name: &str| {
+                    let mut s = Surrogate::new(model, Signs::Seeded(5421));
+                    let tbfs = starts
+                        .iter()
+                        .zip([1, 1, 0])
+                        .map(|(g, state)| {
+                            let c = couplings(state, 2, mode);
+                            Tbf::new(&mut s, g.clone(), state, &masses, c).unwrap()
+                        })
+                        .collect();
+                    let c = vec![
+                        Complex64::new(0.8, 0.0),
+                        Complex64::new(0.0, 0.6),
+                        Complex64::new(0.0, 0.0),
+                    ];
+                    let b = Basis::new(tbfs, c, mode);
+                    let files = Files {
+                        dir: root.join(format!("{mode:?}-{k}-{name}")),
+                        every: 0,
+                        stop: None,
+                    };
+                    let Ended::Done(o) = start(&mut s, b, 2, settings, &files).unwrap() else {
+                        panic!("no stop");
+                    };
+                    (*o, files.dir)
+                };
+                let (a, a_dir) = go(&coarse, "coarse");
+                let (b, b_dir) = go(&fine, "fine");
+                assert_eq!(a.rejections, Rejections::default(), "{mode:?} {k}");
+                assert!(a.spawns.is_empty());
+                same(&a, &b);
+                for name in [POPULATIONS, TBFS] {
+                    let lines = on_grid(&a_dir, name, coarse.dt);
+                    assert_eq!(lines.len(), on_grid(&a_dir, name, fine.dt).len());
+                    assert_eq!(
+                        lines,
+                        on_grid(&b_dir, name, coarse.dt),
+                        "{mode:?} {k} {name}"
+                    );
+                }
+                println!(
+                    "{mode:?}, least {k}: identical to dt = {}, {} lines of {TBFS}",
+                    fine.dt,
+                    on_grid(&a_dir, TBFS, coarse.dt).len()
+                );
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A backend that refuses as not converged every call whose geometry
+    /// is further than `bound` from its carried point's, which it carries.
+    struct Leash<E> {
+        inner: E,
+        bound: f64,
+        refusals: usize,
+        /// The widest distance of a call it answered.
+        widest: f64,
+    }
+
+    impl<E: Electronic> Electronic for Leash<E> {
+        type Carried = (Vec<f64>, E::Carried);
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &Want,
+            carried: Option<&Self::Carried>,
+        ) -> Result<(Point, Self::Carried), electronic::Error> {
+            if let Some((from, _)) = carried {
+                let d = geometry
+                    .iter()
+                    .zip(from)
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum::<f64>()
+                    .sqrt();
+                if d > self.bound {
+                    self.refusals += 1;
+                    return Err(electronic::Error::NotConverged { iterations: 50 });
+                }
+                self.widest = self.widest.max(d);
+            }
+            let (p, c) = self
+                .inner
+                .evaluate(geometry, want, carried.map(|(_, c)| c))?;
+            Ok((p, (geometry.to_vec(), c)))
+        }
+    }
+
+    /// #5420, the rejection: one TBF on the wide cut (the packet's centre,
+    /// p = 20, dt = 2, a step of about 0.02 bohr), mode `Overlap`, spawning
+    /// on (a first child propagated back, its back steps refined too), over
+    /// [`Leash`] at 0.012 bohr: the run completes, every call answered is
+    /// within the bound, at least one substep was refused, and the record's
+    /// rejections are the backend's refusals exactly (a rebuild's refusals
+    /// kept, so none is made twice); the energy trigger is off. At 0.002,
+    /// below the floor's step of about 0.0025, the run stops at the first
+    /// interval with the floor's error, naming it: t = 0, a substep of 0.25.
+    #[test]
+    fn a_refused_substep_is_retaken_finer() {
+        let cut = Cut::WIDE;
+        let settings = Settings {
+            mode: Coupling::Overlap,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 900.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: Some(Refine {
+                energy: f64::INFINITY,
+                ..Refine::default()
+            }),
+        };
+        let go = |bound: f64| {
+            let mut s = Leash {
+                inner: Surrogate::new(cut, Signs::Seeded(5422)),
+                bound,
+                refusals: 0,
+                widest: 0.0,
+            };
+            let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+            let b = alone(&mut s, g, 1, &[cut.mass()], 2, &settings).unwrap();
+            let o = run(&mut s, b, 2, &settings);
+            (o, s.refusals, s.widest)
+        };
+        let (o, refusals, widest) = go(0.012);
+        let o = o.unwrap();
+        assert!(widest <= 0.012, "{widest}");
+        assert!(refusals > 0);
+        assert_eq!(o.rejections.not_converged, refusals);
+        assert_eq!(o.rejections.total(), refusals);
+        assert!(o.spawns.iter().any(|s| s.back.steps > 0), "{:?}", o.spawns);
+        println!(
+            "{refusals} refusals, the record's {:?}, widest call {widest:e}, {} spawns",
+            o.rejections,
+            o.spawns.len()
+        );
+
+        let (o, _, _) = go(0.002);
+        let e = o.unwrap_err();
+        assert_eq!(
+            e,
+            Error::Floor(Floor {
+                time: 0.0,
+                substep: 0.25,
+                trigger: Trigger::NotConverged,
+            })
+        );
+        println!("{e}");
+    }
+
+    /// #5420, the energy trigger: one TBF alone on the narrow cut at
+    /// dt = 50, spawning off, refinement at its defaults. The run is
+    /// replayed here TBF by TBF (its motion does not depend on the
+    /// amplitudes), each interval from level 0, a substep refused by its
+    /// energy change over `energy` times [`refine::estimate`] or by a root
+    /// flip: the replay ends at the run's Gaussian to the bit, with the
+    /// run's rejections, every accepted substep within the bar, and at
+    /// least one interval refined.
+    #[test]
+    fn the_energy_trigger_refines_the_narrow_cut() {
+        let cut = Cut::NARROW;
+        let refine = Refine::default();
+        let settings = Settings {
+            mode: Coupling::Overlap,
+            spawning: Spawning {
+                threshold: f64::INFINITY,
+                ..Spawning::new(Direction::Coupling)
+            },
+            dt: 50.0,
+            time: 900.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: Some(refine),
+        };
+        let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+        let mut s = Surrogate::new(cut, Signs::Seeded(5423));
+        let b = alone(&mut s, g.clone(), 1, &[cut.mass()], 2, &settings).unwrap();
+        let o = run(&mut s, b, 2, &settings).unwrap();
+
+        let mut s = Surrogate::new(cut, Signs::Seeded(5424));
+        let mut tbf = Tbf::new(&mut s, g, 1, &[cut.mass()], vec![]).unwrap();
+        let (mut refined, mut energy, mut overlap, mut worst) = (0, 0, 0, 0.0_f64);
+        for _ in 0..(settings.time / settings.dt).round() as usize {
+            let start = tbf.clone();
+            let mut level = 0;
+            'interval: loop {
+                assert!(level <= refine.levels, "the floor");
+                let h = settings.dt / f64::from(1 << level);
+                for _ in 0..1 << level {
+                    let before = tbf.clone();
+                    if tbf.step(&mut s, h).is_err() {
+                        overlap += 1;
+                    } else {
+                        let ratio = (tbf.energy() - before.energy()).abs()
+                            / refine::estimate(&before, &tbf, h);
+                        if ratio <= refine.energy {
+                            worst = worst.max(ratio);
+                            continue;
+                        }
+                        energy += 1;
+                    }
+                    tbf = start.clone();
+                    level += 1;
+                    continue 'interval;
+                }
+                break;
+            }
+            refined += usize::from(level > 0);
+        }
+        assert_eq!(o.basis.tbfs()[0].gaussian(), tbf.gaussian());
+        assert_eq!(
+            (o.rejections.energy, o.rejections.overlap),
+            (energy, overlap)
+        );
+        assert_eq!(o.rejections.not_converged, 0);
+        assert!(
+            refined > 0 && worst <= refine.energy,
+            "{refined} refined, worst {worst}, {:?}",
+            o.rejections
+        );
+        println!(
+            "{refined} of {} intervals refined, {:?}, the largest accepted |ΔE| {worst:.3} of its estimate",
+            (settings.time / settings.dt).round(),
+            o.rejections
+        );
     }
 }

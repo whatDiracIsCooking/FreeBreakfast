@@ -241,6 +241,7 @@ impl Config {
             time: d.time,
             elements: Elements::Centroid,
             substeps: 1,
+            refine: None,
         }
     }
 
