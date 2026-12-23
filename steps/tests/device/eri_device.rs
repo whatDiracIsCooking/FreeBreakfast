@@ -355,9 +355,16 @@ fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
 /// resident rows on the card, and every pass streams the rest from the
 /// host, at the recorded energy. A streamed row's page never written
 /// would read zeros, and the energy would move far past the bar.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a dry budget and a chain run;
+/// `with_rows_streamed_the_host_copy_stays_and_the_dry_budget_says_so` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let at = |mem_per_gpu: u64| {
         let mut config = common::chain("h2o.xyz");

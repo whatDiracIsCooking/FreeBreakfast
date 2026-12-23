@@ -14,6 +14,7 @@
 //! its own primitive sums, so within 1e-12 of the matrix's largest entry.
 
 use crate::common;
+use crate::one_electron_hessian::fast_tests;
 
 use std::ops::Range;
 
@@ -150,21 +151,31 @@ fn the_overlap_derivative_contracted_is_its_gradient() {
     check("S^x", overlap_derivative_into, overlap_gradient);
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the debug build's integrals; `the_overlap_derivative_contracted_is_its_gradient` is its
+/// family's representative.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-03): T's derivative contracted against its gradient"
 )]
 fn the_kinetic_derivative_contracted_is_its_gradient() {
+    if fast_tests() {
+        return;
+    }
     check("T^x", kinetic_derivative_into, kinetic_gradient);
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the debug build's integrals; `the_overlap_derivative_contracted_is_its_gradient` is its
+/// family's representative.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-03): V's derivative contracted against its gradient"
 )]
 fn the_potential_derivative_contracted_is_its_gradient() {
+    if fast_tests() {
+        return;
+    }
     let charges = point_charges(&water());
     check(
         "V^x",

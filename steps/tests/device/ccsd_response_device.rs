@@ -192,10 +192,17 @@ fn water_with_its_core_frozen_matches_the_dense_relaxation() {
 
 /// The SCF's densities by the same path: `ccsd_density`'s files rewritten
 /// to D_HF, its Γ3, `F^g = 2 F O` and a zero right-hand side, then loaded.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a second CCSD gradient chain;
+/// `water_with_all_electrons_matches_the_dense_relaxation` is its family's
+/// representative.
 // FULL CHAIN: the load reads files a run of the chain wrote.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_scf_densities_give_no_relaxation_and_the_scfs_w() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let dir = common::fresh_output("ccsd_response_scf");
     let mut config = chain(0);
@@ -274,10 +281,18 @@ fn the_scf_densities_give_no_relaxation_and_the_scfs_w() {
 /// (`docs/step_files.md`, "The round-trip tests"): water with its core
 /// frozen, every array and the record's values bit for bit; a step nothing
 /// reads yet, so no downstream product.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the CCSD gradient chain run twice,
+/// to write and to load;
+/// `water_with_all_electrons_matches_the_dense_relaxation` is its family's
+/// representative.
 // FULL CHAIN: the round trip runs the calculation it writes and loads.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_relaxation_round_trips_through_its_files() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n\
                 aux_basis = \"cc-pvdz-jkfit\"\n[ccsd]\n[gradient]\n[ccsd_response]\n";

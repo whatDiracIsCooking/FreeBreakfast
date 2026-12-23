@@ -158,9 +158,16 @@ fn residual(plan: &Plan<MainBus>, frozen: usize) -> f64 {
 /// symmetric within [`ASYMMETRY_BAR`] of the dense Hessian's largest
 /// element; its field's block within [`PART_BAR`] of the references'
 /// largest plus [`FIELD_RESIDUAL_COEFFICIENT`] times t^x's residual.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the CCSD Hessian chain against the
+/// dense script; `ccsd_hessian_matches_the_richardson_references` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_response_part_matches_the_dense_script_and_is_symmetric() {
+    if common::fast_tests() {
+        return;
+    }
     let mut misses = Vec::new();
     for (frozen, name) in [(0, "h2o_ccpvdz"), (1, "h2o_ccpvdz_fc")] {
         let plan = ran(water(frozen));

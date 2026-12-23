@@ -70,9 +70,14 @@ fn a_failed_gemm_is_the_callers_result_naming_the_call_and_the_code() {
 /// the status and the bytes: a create aborts (`docs/diagnostics.md`,
 /// "Allocation is a planning-time error"), so it is read from a child. Catches an allocation whose failure is
 /// lost, or whose line names neither the call nor the code.
+/// Slow (`docs/testing.md`, "Slow cases"): a child process and its card; `a_failed_copy_is_the_callers_result_naming_the_call_and_the_code` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_failed_allocation_aborts_naming_wwr_malloc() {
+    if crate::device::fast_tests() {
+        return;
+    }
     let name = "device::fault::tests::allocation_child";
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--include-ignored", "--nocapture"])

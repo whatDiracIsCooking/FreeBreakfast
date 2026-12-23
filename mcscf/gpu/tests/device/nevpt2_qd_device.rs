@@ -1096,9 +1096,14 @@ fn the_uniform_heff_is_the_generators() {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the uniform solve over the whole
+/// block; `the_uniform_heff_is_the_generators` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_solves_block_restriction_is_pc_effective_hamiltonian() {
+    if fast_tests() {
+        return;
+    }
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();

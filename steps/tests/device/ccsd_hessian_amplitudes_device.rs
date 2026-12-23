@@ -283,9 +283,16 @@ fn miss(got: &[f64], want: &[f64], (o, v): (usize, usize)) -> f64 {
 /// references' largest plus [`FIELD_RESIDUAL_COEFFICIENT`] times it; Q
 /// symmetric within [`ASYMMETRY_BAR`] of its largest element and within
 /// [`QUADRATIC_BAR`] of the dense script's.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the CCSD Hessian chain against the
+/// dense script; `ccsd_hessian_matches_the_richardson_references` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
+    if common::fast_tests() {
+        return;
+    }
     let mut misses = Vec::new();
     for (frozen, name) in [(0, "h2o_ccpvdz"), (1, "h2o_ccpvdz_fc")] {
         let (o, v, want) = reference(name);
@@ -359,9 +366,16 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
 /// the chain takes, in steps of 256 KiB, within [`BATCH_BAR`] of every
 /// atom in one batch in t^x and in the part; and that batch's files
 /// loaded giving its part, Q and stacks bitwise.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): three CCSD Hessian chains;
+/// `ccsd_hessian_matches_the_richardson_references` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_amplitudes_one_atom_a_batch_and_a_load_match_one_batch() {
+    if common::fast_tests() {
+        return;
+    }
     let narrowest = |limit: u64| water(0, &format!("mem_per_gpu = {limit}\n"));
     let limit = (1..)
         .map(|k: u64| k << 18)

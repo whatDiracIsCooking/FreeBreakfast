@@ -159,21 +159,36 @@ fn h2co_at_equal_weights_is_the_reference() {
     every_state_is_the_reference("h2co_skew_ccpvdz_sa3", "equal", "h2co_skew_ccpvdz");
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): a gradient's whole chain;
+/// `h2co_at_equal_weights_is_the_reference` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_at_beta_3_is_the_reference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     every_state_is_the_reference("h2co_skew_ccpvdz_sa3", "beta3", "h2co_skew_ccpvdz");
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): a gradient's whole chain;
+/// `h2co_at_equal_weights_is_the_reference` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_with_a_frozen_core_is_the_reference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     every_state_is_the_reference("h2co_skew_ccpvdz_sa3", "frozen", "h2co_skew_ccpvdz");
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): a gradient's whole chain;
+/// `h2co_at_equal_weights_is_the_reference` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_is_the_reference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     every_state_is_the_reference("h2o_skew_cation_sto3g_sa3", "qd", "water_cation_skew_sto3g");
 }
 

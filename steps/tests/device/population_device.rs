@@ -189,9 +189,8 @@ fn the_zinc_d_block_is_closed() {
     assert_eq!((zn.d_count, zn.oxidation_state), (10, 2), "{zn:?}");
 }
 
-/// H₂O⁺'s populations written, then loaded, and [FeCl₆]³⁻'s with Fe's d
-/// block: each loaded `Output` the run's bitwise, array for array and d
-/// block for d block; H₂O⁺'s `population.json` holding the default
+/// H₂O⁺'s populations written, then loaded: the loaded `Output` the run's
+/// bitwise, array for array; its `population.json` holding the default
 /// `d_threshold` and no d block. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -207,6 +206,21 @@ fn the_population_files_round_trip() {
     assert_eq!(record["d_threshold"].as_f64(), Some(0.8), "{record}");
     let blocks = record["d_blocks"].as_array().map(Vec::len);
     assert_eq!(blocks, Some(0), "{record}");
+}
+
+/// [FeCl₆]³⁻'s populations with Fe's d block written, then loaded: the
+/// loaded `Output` the run's bitwise, array for array and d block for d
+/// block. Needs a GPU.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a sextet iron complex's SCF;
+/// `the_population_files_round_trip` is its family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn the_iron_d_block_population_files_round_trip() {
+    if common::fast_tests() {
+        return;
+    }
     let iron = concat!(
         "[molecule]\nxyz = \"../../steps/tests/data/runs/fecl6_ccpvdz_accd.xyz\"\n",
         "charge = -3\nmultiplicity = 6\n[basis]\nname = \"cc-pvdz\"\n",

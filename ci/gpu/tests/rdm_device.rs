@@ -30,7 +30,7 @@ use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, fast_tests};
 use oracles::space::{host_trans_rdm1_space, host_trans_rdm12_space};
 use oracles::{host_rdm12, host_trans_rdm1, host_trans_rdm12};
 use std::f64::consts::FRAC_1_SQRT_2;
@@ -198,32 +198,14 @@ fn run_over(
     (read(budget, stream, &gamma), read(budget, stream, &gamma2))
 }
 
-/// The full layout on random unit vectors: γ and Γ within 1e-12 of the
-/// largest element of the oracle's, at three weights (one of them zero,
-/// whose root is skipped), over open and closed shells, an empty spin, a
-/// full one, a single orbital, N_α < N_β, CAS(8,8), and at one weight 11
-/// orbitals over (5, 4), whose 152,460 determinants span three chunks of
-/// D.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_full_layout_matches_the_host_oracle() {
+/// The full layout on random unit vectors of each `(n, N_α, N_β,
+/// weights)`: γ and Γ within 1e-12 of the largest element of the oracle's.
+fn full_layout(shapes: &[(usize, usize, usize, &[f64])]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let three = [0.6, 0.0, 0.4];
-    let shapes: [(usize, usize, usize, &[f64]); 9] = [
-        (4, 2, 2, &[0.5, 0.3, 0.2]),
-        (6, 3, 2, &three),
-        (5, 0, 2, &three),
-        (5, 5, 3, &three),
-        (1, 1, 0, &three),
-        (1, 1, 1, &[1.0]),
-        (6, 2, 3, &three),
-        (8, 4, 4, &[0.5, 0.5]),
-        (11, 5, 4, &[1.0]),
-    ];
-    for (n, na, nb, weights) in shapes {
+    for &(n, na, nb, weights) in shapes {
         let (alpha, beta) = (
             StringSet::new(n, na).unwrap(),
             StringSet::new(n, nb).unwrap(),
@@ -241,19 +223,48 @@ fn the_full_layout_matches_the_host_oracle() {
     }
 }
 
-/// The symmetric layout over one set for both spins: γ and Γ of packed
-/// swap-symmetric unit vectors within 1e-12 of the largest element of the
-/// oracle's over the full ones, at two weights. A single orbital, an empty
-/// set, a full one, CAS(4,4) to CAS(10,10).
+/// [`full_layout`] at three weights (one of them zero, whose root is
+/// skipped), over open and closed shells, an empty spin, a full one, a
+/// single orbital, N_α < N_β and CAS(8,8).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_symmetric_layout_matches_the_host_oracle() {
+fn the_full_layout_matches_the_host_oracle() {
+    let three = [0.6, 0.0, 0.4];
+    full_layout(&[
+        (4, 2, 2, &[0.5, 0.3, 0.2]),
+        (6, 3, 2, &three),
+        (5, 0, 2, &three),
+        (5, 5, 3, &three),
+        (1, 1, 0, &three),
+        (1, 1, 1, &[1.0]),
+        (6, 2, 3, &three),
+        (8, 4, 4, &[0.5, 0.5]),
+    ]);
+}
+
+/// [`full_layout`] at one weight over 11 orbitals and (5, 4), whose 152,460
+/// determinants span three chunks of D. Slow (`docs/testing.md`, "Slow
+/// cases"): the host oracle's sums over that space;
+/// `the_full_layout_matches_the_host_oracle` is its family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_full_layout_over_three_chunks_matches_the_host_oracle() {
+    if fast_tests() {
+        return;
+    }
+    full_layout(&[(11, 5, 4, &[1.0])]);
+}
+
+/// The symmetric layout over one set of each `(n, N)` for both spins: γ
+/// and Γ of packed swap-symmetric unit vectors within 1e-12 of the largest
+/// element of the oracle's over the full ones, at two weights.
+fn symmetric_layout(sets: &[(usize, usize)]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let weights = [0.7, 0.3];
-    for (n, e) in [(1, 1), (5, 0), (5, 5), (4, 2), (6, 3), (8, 4), (10, 5)] {
+    for &(n, e) in sets {
         let set = StringSet::new(n, e).unwrap();
         let m = set.count();
         let mut state = 1959 + m as u64;
@@ -287,6 +298,27 @@ fn the_symmetric_layout_matches_the_host_oracle() {
         let err = relative(&gamma2, &want2);
         assert!(err < 1e-12, "{what}: Gamma off by {err:e}");
     }
+}
+
+/// [`symmetric_layout`] over a single orbital, an empty set, a full one and
+/// CAS(4,4) to CAS(8,8).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_symmetric_layout_matches_the_host_oracle() {
+    symmetric_layout(&[(1, 1), (5, 0), (5, 5), (4, 2), (6, 3), (8, 4)]);
+}
+
+/// [`symmetric_layout`] at CAS(10,10). Slow (`docs/testing.md`, "Slow
+/// cases"): the host oracle's sums over 63,504 determinants;
+/// `the_symmetric_layout_matches_the_host_oracle` is its family's
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_symmetric_layout_at_cas_10_10_matches_the_host_oracle() {
+    if fast_tests() {
+        return;
+    }
+    symmetric_layout(&[(10, 5)]);
 }
 
 /// The `values` of an array of `direct_spin1.json`.
@@ -426,31 +458,17 @@ fn run_trans_over(
     )
 }
 
-/// The transition RDMs on random unit vectors in the full layout:
-/// `trans_rdm1` and `trans_rdm12`'s γ and Γ within 1e-12 of the largest
-/// element of the oracles' (the same sums in another order, as for
-/// `rdm12`), over open and closed shells, an empty spin, a full one, a
-/// single orbital, N_α < N_β, CAS(8,8), and 11 orbitals over (5, 4),
-/// whose 152,460 determinants span five pairs of chunks of D. The smaller
-/// shapes' bra with itself too, which is `rdm12`'s at weight 1.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_transition_rdms_match_the_host_oracles() {
+/// The transition RDMs on random unit vectors of each `(n, N_α, N_β)` in
+/// the full layout: `trans_rdm1` and `trans_rdm12`'s γ and Γ within 1e-12
+/// of the largest element of the oracles' (the same sums in another order,
+/// as for `rdm12`). A shape under 10,000 determinants takes its bra with
+/// itself too, which is `rdm12`'s at weight 1.
+fn transition_rdms(shapes: &[(usize, usize, usize)]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let shapes = [
-        (4, 2, 2),
-        (6, 3, 2),
-        (5, 0, 2),
-        (5, 5, 3),
-        (1, 1, 0),
-        (6, 2, 3),
-        (8, 4, 4),
-        (11, 5, 4),
-    ];
-    for (n, na, nb) in shapes {
+    for &(n, na, nb) in shapes {
         let (alpha, beta) = (
             StringSet::new(n, na).unwrap(),
             StringSet::new(n, nb).unwrap(),
@@ -478,18 +496,45 @@ fn the_transition_rdms_match_the_host_oracles() {
     }
 }
 
-/// The transition RDMs in the symmetric layout over one set for both
-/// spins: packed swap-symmetric unit vectors against the oracles over the
-/// full ones, within 1e-12 of the largest element. A single orbital, an
-/// empty set, a full one, CAS(4,4) to CAS(10,10).
+/// [`transition_rdms`] over open and closed shells, an empty spin, a full
+/// one, a single orbital, N_α < N_β and CAS(8,8).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_symmetric_transition_rdms_match_the_host_oracles() {
+fn the_transition_rdms_match_the_host_oracles() {
+    transition_rdms(&[
+        (4, 2, 2),
+        (6, 3, 2),
+        (5, 0, 2),
+        (5, 5, 3),
+        (1, 1, 0),
+        (6, 2, 3),
+        (8, 4, 4),
+    ]);
+}
+
+/// [`transition_rdms`] over 11 orbitals and (5, 4), whose 152,460
+/// determinants span five pairs of chunks of D. Slow (`docs/testing.md`,
+/// "Slow cases"): the host oracles' sums over that space;
+/// `the_transition_rdms_match_the_host_oracles` is its family's
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_transition_rdms_over_five_pairs_of_chunks_match_the_host_oracles() {
+    if fast_tests() {
+        return;
+    }
+    transition_rdms(&[(11, 5, 4)]);
+}
+
+/// The transition RDMs in the symmetric layout over one set of each
+/// `(n, N)` for both spins: packed swap-symmetric unit vectors against the
+/// oracles over the full ones, within 1e-12 of the largest element.
+fn symmetric_transition_rdms(sets: &[(usize, usize)]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for (n, e) in [(1, 1), (5, 0), (5, 5), (4, 2), (6, 3), (8, 4), (10, 5)] {
+    for &(n, e) in sets {
         let set = StringSet::new(n, e).unwrap();
         let m = set.count();
         let mut state = 3081 + m as u64;
@@ -525,6 +570,27 @@ fn the_symmetric_transition_rdms_match_the_host_oracles() {
         let err = relative(&gamma2, &want2);
         assert!(err < 1e-12, "{what}: Gamma off by {err:e}");
     }
+}
+
+/// [`symmetric_transition_rdms`] over a single orbital, an empty set, a
+/// full one and CAS(4,4) to CAS(8,8).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_symmetric_transition_rdms_match_the_host_oracles() {
+    symmetric_transition_rdms(&[(1, 1), (5, 0), (5, 5), (4, 2), (6, 3), (8, 4)]);
+}
+
+/// [`symmetric_transition_rdms`] at CAS(10,10). Slow (`docs/testing.md`,
+/// "Slow cases"): the host oracles' sums over 63,504 determinants;
+/// `the_symmetric_transition_rdms_match_the_host_oracles` is its family's
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_symmetric_transition_rdms_at_cas_10_10_match_the_host_oracles() {
+    if fast_tests() {
+        return;
+    }
+    symmetric_transition_rdms(&[(10, 5)]);
 }
 
 /// Against PySCF: every ordered pair of the CI vectors `direct_spin1.json`
@@ -690,25 +756,27 @@ fn ras_case(case: &serde_json::Value) -> (Restricted, impl Fn(&[f64]) -> Vec<f64
     (r, gather)
 }
 
+/// A larger restricted space: n orbitals, N_α and N_β, RAS1 and RAS3, and
+/// the limits on holes and electrons.
+type Larger = (usize, (usize, usize), (usize, usize), (usize, usize));
+
 /// `rdm12`, `trans_rdm1` and `trans_rdm12` over a restricted space against
 /// the host oracles over the space's determinants (`oracles/space.rs`),
 /// within 1e-12 of the largest element of each: on two of the stored
-/// vectors of each case of `ras_direct_spin1.json` (a singlet over three
-/// subspaces, a doublet, a triplet, an empty RAS1, an empty RAS3), and on
-/// two random unit vectors of larger spaces: CAS(8,8) at one hole and one
-/// electron, (5, 3) in 9 orbitals at two of each, and 10 orbitals over
-/// (5, 5) at two of each. `rdm12` averages the two at [0.6, 0.4]; the
-/// transition RDMs take them as bra and ket. The bar is the CAS path's:
-/// the same products of order one summed in another order.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_restricted_space_matches_the_host_oracles() {
+/// vectors of each case of `ras_direct_spin1.json` when `stored` (a
+/// singlet over three subspaces, a doublet, a triplet, an empty RAS1, an
+/// empty RAS3), and on two random unit vectors of each `larger` space.
+/// `rdm12` averages the two at [0.6, 0.4]; the transition RDMs take them as
+/// bra and ket. The bar is the CAS path's: the same products of order one
+/// summed in another order.
+fn restricted_space(stored: bool, larger: &[Larger]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let mut cases: Vec<(String, Restricted, Vec<f64>)> = ras_cases()
         .iter()
+        .filter(|_| stored)
         .map(|case| {
             let (r, gather) = ras_case(case);
             let stored = case["vectors"].as_array().unwrap();
@@ -719,11 +787,7 @@ fn the_restricted_space_matches_the_host_oracles() {
             (case["name"].as_str().unwrap().to_owned(), r, x)
         })
         .collect();
-    for (n, sector, subspaces, limits) in [
-        (8, (4, 4), (2, 2), (1, 1)),
-        (9, (5, 3), (3, 3), (2, 2)),
-        (10, (5, 5), (3, 3), (2, 2)),
-    ] {
+    for &(n, sector, subspaces, limits) in larger {
         let r = Restricted::new(n, sector, subspaces, limits);
         let mut state = 4729 + r.space.dimension() as u64;
         let x = unit_block(r.space.dimension(), 2, &mut state);
@@ -777,6 +841,30 @@ fn the_restricted_space_matches_the_host_oracles() {
         let err = relative(&gamma2, &mix(&bk2, &kb2, (0.5, 0.5)));
         assert!(err < 1e-12, "{name}: trans_rdm12's Gamma off by {err:e}");
     }
+}
+
+/// [`restricted_space`] on the stored vectors, CAS(8,8) at one hole and one
+/// electron, and (5, 3) in 9 orbitals at two of each.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_restricted_space_matches_the_host_oracles() {
+    restricted_space(
+        true,
+        &[(8, (4, 4), (2, 2), (1, 1)), (9, (5, 3), (3, 3), (2, 2))],
+    );
+}
+
+/// [`restricted_space`] over 10 orbitals and (5, 5) at two holes and two
+/// electrons. Slow (`docs/testing.md`, "Slow cases"): the host oracles'
+/// sums over that space; `the_restricted_space_matches_the_host_oracles` is
+/// its family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_restricted_space_of_10_orbitals_matches_the_host_oracles() {
+    if fast_tests() {
+        return;
+    }
+    restricted_space(false, &[(10, (5, 5), (3, 3), (2, 2))]);
 }
 
 /// Against the masked `fci.direct_spin1`: on every case of

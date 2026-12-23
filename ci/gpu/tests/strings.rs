@@ -9,6 +9,7 @@
 
 use fb_ci::strings::{Class, Replacement, Space, StringSet};
 use fb_core::error_handling::ErrorKind;
+use fb_core_gpu::device::fast_tests;
 
 /// Every shape `(n, N)` with n up to `most`.
 fn shapes(most: usize) -> impl Iterator<Item = (usize, usize)> {
@@ -271,18 +272,17 @@ fn a_one_class_set_is_news() {
     }
 }
 
-/// For every pair of sectors with n up to 6, every RAS1 and RAS3 and every
-/// limit up to one past twice the subspace, a space and its extended space
-/// over the sets built for the extended one: the dimension is the
-/// brute-force count of the pattern pairs meeting both limits, the blocks
-/// are the allowed class pairs in α-major order and tile `[0, dimension)`
-/// in turn, `element` maps the determinants meeting the limits one to one
-/// onto `[0, dimension)` by the block formula and every other to `None`,
-/// and the space's blocks are the extended space's whose classes meet the
-/// space's limits.
-#[test]
-fn a_spaces_blocks_are_the_determinants_meeting_both_limits() {
-    for n in 0..=6 {
+/// For every pair of sectors in each n of `orbitals`, every RAS1 and RAS3
+/// and every limit up to one past twice the subspace, a space and its
+/// extended space over the sets built for the extended one: the dimension
+/// is the brute-force count of the pattern pairs meeting both limits, the
+/// blocks are the allowed class pairs in α-major order and tile
+/// `[0, dimension)` in turn, `element` maps the determinants meeting the
+/// limits one to one onto `[0, dimension)` by the block formula and every
+/// other to `None`, and the space's blocks are the extended space's whose
+/// classes meet the space's limits.
+fn spaces_blocks(orbitals: std::ops::RangeInclusive<usize>) {
+    for n in orbitals {
         for (na, nb) in (0..=n).flat_map(|a| (0..=n).map(move |b| (a, b))) {
             for (n1, n3) in (0..=n).flat_map(|n1| (0..=n - n1).map(move |n3| (n1, n3))) {
                 for (h, x) in (0..=2 * n1 + 1).flat_map(|h| (0..=2 * n3 + 1).map(move |x| (h, x))) {
@@ -309,6 +309,24 @@ fn a_spaces_blocks_are_the_determinants_meeting_both_limits() {
             }
         }
     }
+}
+
+/// [`spaces_blocks`] with n up to 5.
+#[test]
+fn a_spaces_blocks_are_the_determinants_meeting_both_limits() {
+    spaces_blocks(0..=5);
+}
+
+/// [`spaces_blocks`] at n = 6. Slow (`docs/testing.md`, "Slow cases"): the
+/// brute force over every pattern pair of its sectors;
+/// `a_spaces_blocks_are_the_determinants_meeting_both_limits` is its
+/// family's representative.
+#[test]
+fn a_spaces_blocks_at_six_orbitals_are_the_determinants_meeting_both_limits() {
+    if fast_tests() {
+        return;
+    }
+    spaces_blocks(6..=6);
 }
 
 /// One space against the brute force over every pattern pair.

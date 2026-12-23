@@ -1450,24 +1450,45 @@ fn against(harness: &serde_json::Value, key: &str, got: &[f64]) -> (f64, f64) {
 
 /// `k3_averaged` against `e3`, and its composed pieces against the
 /// relaxed exyz's (module docs).
+///
+/// Slow (`docs/testing.md`, "Slow cases"): z's share and each piece at one of
+/// three points; `k3_at_one_root_is_the_state_specific` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k3_averaged_and_its_pieces_are_the_harness_at_the_state_average() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     check("h2o_631g_sa2_unequal");
 }
 
 /// As at the state average, at the equal pair: no Θ in z, z_o alone.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): z's share and each piece at one of
+/// three points; `k3_at_one_root_is_the_state_specific` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k3_averaged_and_its_pieces_are_the_harness_at_an_equal_pair() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     check("h2o_631g_sa2");
 }
 
 /// As at the state average, at an equal-weight block beside a rotating
 /// root: Θ only for the pairs `rotating_pairs` keeps.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): z's share and each piece at one of
+/// three points; `k3_at_one_root_is_the_state_specific` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k3_averaged_and_its_pieces_are_the_harness_at_an_equal_block() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     check("h2o_631g_sa3_mixed");
 }
 

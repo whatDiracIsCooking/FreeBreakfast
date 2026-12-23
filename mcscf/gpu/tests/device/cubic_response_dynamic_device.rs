@@ -298,9 +298,15 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the gate checks β = 10;
+/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dynamic_cubics_pieces_match_the_harness_at_beta_3() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     the_dynamic_cubics_pieces_match_the_harness(3.0);
 }
 
@@ -313,9 +319,16 @@ fn the_dynamic_cubics_pieces_match_the_harness_at_beta_10() {
 /// Path agreement: with the corrections off (W′ = W″ = 0, the mix at e_I)
 /// b^x is the fixed-weight b^x over the same stacks, λ^x and z, to 1e-10
 /// of its largest element.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a second solve at fixed weights;
+/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn without_the_corrections_b_is_the_fixed_weights() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let control = at_the_point(3.0, Weighting::Control);
     let fixed = at_the_point(3.0, Weighting::Fixed);
     let (got, want) = (&control.output(ZxS).b, &fixed.output(ZxS).b);

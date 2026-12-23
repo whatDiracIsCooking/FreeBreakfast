@@ -12,6 +12,7 @@
 //! `tests/host/r_moment_gradient.rs`'.
 
 use crate::common;
+use crate::one_electron_hessian::fast_tests;
 
 use common::{BAR, basis, data, same_bits_on_one_and_eight_threads};
 use fb_core::primitives::{binomial, lower_index};
@@ -89,12 +90,17 @@ fn co_in_cc_pvtz_matches_pyscf() {
     check("co.xyz", "cc-pvtz", "co_cc-pvtz");
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the debug build's integrals; `co_in_cc_pvtz_matches_pyscf` is its
+/// family's representative.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-05): ZnH2's moment integrals in cc-pVTZ against PySCF"
 )]
 fn znh2_in_cc_pvtz_through_g_matches_pyscf() {
+    if fast_tests() {
+        return;
+    }
     check("znh2.xyz", "cc-pvtz", "znh2_cc-pvtz");
 }
 

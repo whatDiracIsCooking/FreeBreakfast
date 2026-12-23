@@ -599,9 +599,16 @@ fn largest(v: &[f64]) -> f64 {
 
 /// Check (a): the average's root's groups k = 1 and k = 0 at the loaded
 /// λ^x, z and z^x against the harness's e1 and e0.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): both groups at every variant of the
+/// case; `the_k1_and_k0_groups_are_the_harness_e1_and_e0` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_average_roots_k1_and_k0_are_the_harness_e1_and_e0() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let case = "h2o_631g_sa2_unequal";
     let plan = run(case);
     let s = &plan.bus().shared;
@@ -633,9 +640,16 @@ fn the_average_roots_k1_and_k0_are_the_harness_e1_and_e0() {
 
 /// Path agreement: an average of one root at weight 1, z = z^x = 0, is the
 /// state-specific groups.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): both groups at every variant of the
+/// case; `the_k1_and_k0_groups_are_the_harness_e1_and_e0` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_root_at_weight_one_is_the_state_specific_k1_and_k0() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let case = "h2o_631g";
     let plan = run(case);
     let got = &plan.output(GroupsS).got;

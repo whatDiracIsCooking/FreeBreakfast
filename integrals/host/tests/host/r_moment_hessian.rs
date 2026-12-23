@@ -37,6 +37,7 @@
 //! changes no bit.
 
 use crate::common;
+use crate::one_electron_hessian::fast_tests;
 
 use std::collections::BTreeMap;
 
@@ -206,12 +207,17 @@ fn water_is_the_difference_symmetric_and_moves_the_origin_back() {
     check(SYSTEMS[0]);
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the debug build's integrals; `water_is_the_difference_symmetric_and_moves_the_origin_back` is its
+/// family's representative.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-05): CO's moment Hessians against their gradients' difference"
 )]
 fn co_is_the_difference_symmetric_and_moves_the_origin_back() {
+    if fast_tests() {
+        return;
+    }
     check(SYSTEMS[1]);
 }
 

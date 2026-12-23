@@ -865,9 +865,16 @@ fn off(x: &[f64], y: &[f64]) -> f64 {
 }
 
 /// Check (a), then path agreement, over one plan.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a difference along the orbitals;
+/// `z_c_at_every_pair_agrees_with_the_rotating_pairs_layout` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn transition_moves_with_its_orbitals_as_fock_rotated_and_is_z_c_at_the_point() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let (case, point) = cases(CASE);
     let plan = run(&case, &point);
     let probe = plan.output(ProbeS);

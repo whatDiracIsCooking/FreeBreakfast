@@ -267,9 +267,14 @@ fn a_batch_at_alpha_and_beta_zero_zeroes_c_reading_nothing() {
 /// L-RSB, whose columns past 2²¹ the gfx1200's rocBLAS got wrong by up to
 /// 1.9, and the same as a batch of one. Each element within `2 k ε
 /// Σ |a b| + ε |c|`, a six-term dot's worst-case rounding.
+/// Slow (`docs/testing.md`, "Slow cases"): the host's product over 2²¹ columns; `a_one_tile_product_over_a_long_inner_dimension_is_the_gemms` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_gemm_past_two_to_the_21_columns_is_the_hosts() {
+    if crate::device::fast_tests() {
+        return;
+    }
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
     let (m, k, n) = (6usize, 6usize, (1usize << 21) + 64);

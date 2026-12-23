@@ -224,9 +224,16 @@ fn the_stretched_waters_k3_matches_the_harness() {
 
 /// The round trip: the first run writes the step's file, a second loads
 /// the step beside the CASSCF from the first run's files.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a second chain run, to load;
+/// `the_stretched_waters_k3_matches_the_harness` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_k3_group_round_trips_through_its_file() {
+    if common::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let point = case_of("casscf_hessian.json");
     let first = common::fresh_output("casscf_df_cubic_round_trip");

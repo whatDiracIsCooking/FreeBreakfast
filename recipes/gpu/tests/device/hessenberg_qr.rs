@@ -11,7 +11,7 @@ use crate::common;
 
 use common::{device, gpu0, host, ledger, uniform};
 use fb_core_gpu::budget::Budget;
-use fb_core_gpu::device::GpuResources;
+use fb_core_gpu::device::{GpuResources, fast_tests};
 use fb_recipes::{FB_HESSENBERG_QR_MAX_ORDER, hessenberg_qr, hessenberg_qr_workspace_bytes};
 
 /// What one call gives back: `values` (2k: the real parts, then the
@@ -94,8 +94,8 @@ fn frobenius(m: usize, a: &[f64], lda: usize) -> f64 {
 
 /// `hessenberg_qr`'s eigenpairs of `A = D S`, D a positive diagonal and S
 /// symmetric with a spread diagonal: nonsymmetric, but similar to the
-/// symmetric `D^½ S D^½`, so every eigenvalue is real. At orders 1, 2, 7
-/// and the kernel's largest, all m of them: the QR is backward stable, each
+/// symmetric `D^½ S D^½`, so every eigenvalue is real. At each order of
+/// `orders`, all m of them: the QR is backward stable, each
 /// reflector accurate to ε and an element meeting O(m) of them, so each
 /// pair's residual `‖A y − θ y‖₂` is within `16 m ε ‖A‖_F` (`fb_jacobi`'s
 /// bar, the same analysis), each `‖y‖` within `16 m ε` of 1, the
@@ -103,15 +103,13 @@ fn frobenius(m: usize, a: &[f64], lda: usize) -> f64 {
 /// the real parts ascending and the flag 0. The leading dimensions are past
 /// m: the rows of `a` between are NaN, which the kernel must not read, and
 /// those of the vectors a sentinel it must not write.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn hessenberg_qr_solves_a_real_spectrum() {
+fn real_spectrum(orders: &[usize]) {
     const SENTINEL: f64 = 7.0;
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    for m in [1, 2, 7, FB_HESSENBERG_QR_MAX_ORDER as usize] {
+    for &m in orders {
         let (lda, ldv) = (m + 3, m + 1);
         let mut state = 3483 + m as u64;
         let d: Vec<f64> = (0..m).map(|_| 1.25 + 0.25 * uniform(&mut state)).collect();
@@ -170,6 +168,25 @@ fn hessenberg_qr_solves_a_real_spectrum() {
             "m = {m}: a vector's norm is {length:e} from 1, past {bar:e}"
         );
     }
+}
+
+/// [`real_spectrum`] at orders 1, 2 and 7.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn hessenberg_qr_solves_a_real_spectrum() {
+    real_spectrum(&[1, 2, 7]);
+}
+
+/// [`real_spectrum`] at the kernel's largest order. Slow
+/// (`docs/testing.md`, "Slow cases"): the QR's sweeps at that order;
+/// `hessenberg_qr_solves_a_real_spectrum` is its family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn hessenberg_qr_solves_a_real_spectrum_at_its_largest_order() {
+    if fast_tests() {
+        return;
+    }
+    real_spectrum(&[FB_HESSENBERG_QR_MAX_ORDER as usize]);
 }
 
 /// `hessenberg_qr` of a fixed 6 × 6 matrix with one complex pair, `Q B Q`

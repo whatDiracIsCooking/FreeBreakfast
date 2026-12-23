@@ -788,9 +788,16 @@ fn k2_first_order_values_are_the_harness_g_xy_a() {
 
 /// Path agreement: one root at weight 1, the averaged spans' z^x = λ
 /// against the state-specific λ.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): both paths' runs;
+/// `k2_first_order_values_are_the_harness_g_xy_a` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k2_at_one_root_is_the_state_specific() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let (case, point) = cases("h2o_631g");
     let lambda = |packed: &dyn Fn(&str, usize) -> Vec<f64>, n3| packed("lambda", n3);
     let state_specific = run((&case, &point), false, |packed, n3| {

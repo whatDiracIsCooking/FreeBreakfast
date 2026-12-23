@@ -588,9 +588,14 @@ fn assembled_blocks_match_the_contracted_gradient_in_cc_pvdz() {
     check(&water(), ("cc-pvdz", "cc-pvdz-jkfit"));
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the cc-pVTZ blocks; `assembled_blocks_match_the_contracted_gradient_in_cc_pvdz` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn assembled_blocks_match_the_contracted_gradient_in_cc_pvtz() {
+    if fast_tests() {
+        return;
+    }
     check(&water(), ("cc-pvtz", "cc-pvtz-jkfit"));
 }
 

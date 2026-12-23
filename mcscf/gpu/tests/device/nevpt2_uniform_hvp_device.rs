@@ -381,21 +381,39 @@ fn largest(terms: &[f64]) -> f64 {
     terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): every class's second difference;
+/// `at_one_root_the_uniform_walk_is_the_class_energy` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     symmetric_and_the_second_difference(CASE, (0.0, Rotation::Out, 0.0), (STEP, SIR_STEP));
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): every class's second difference;
+/// `at_one_root_the_uniform_walk_is_the_class_energy` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_the_cation_every_classs_uniform_product_is_symmetric_and_the_second_difference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     symmetric_and_the_second_difference(CATION, (0.0, Rotation::Out, 0.0), (STEP, SIR_STEP));
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): a product's second difference;
+/// `at_floor_0_the_kept_spans_rotation_is_the_product_without_it` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_at_a_raised_floor() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     symmetric_and_the_second_difference(
         CASE,
         (RAISED, Rotation::In, RDM_SHARE),

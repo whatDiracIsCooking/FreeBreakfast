@@ -406,9 +406,16 @@ fn the_product_is_linear_in_w() {
     );
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the product over every ray, pooled
+/// and alone;
+/// `the_rays_limit_through_the_couplings_matches_the_second_difference` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_pooled_product_is_the_vec_products_to_the_bit() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

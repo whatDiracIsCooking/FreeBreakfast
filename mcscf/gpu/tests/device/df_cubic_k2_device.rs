@@ -648,9 +648,16 @@ fn off(x: &[f64], y: &[f64]) -> f64 {
 }
 
 /// Check (a) and the run widths, over one plan.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a run over every coordinate, then
+/// one a coordinate; `k2_first_order_values_are_the_harness_g_xy_a` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k2_is_the_harness_e2_at_any_run_width() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     let (case, point) = cases();
     let plan = run(&case, &point);
     let probe = plan.output(ProbeS);

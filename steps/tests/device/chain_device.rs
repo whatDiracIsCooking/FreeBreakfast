@@ -217,9 +217,16 @@ fn a_generated_aux_basis_gives_the_committed_sets_energy() {
 }
 
 /// Benzene and ethylene, whose DIIS subspace goes singular and restarts.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): two larger SCFs, one restarting its
+/// DIIS; `waters_energy_matches_the_recorded_one` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn benzenes_and_ethylenes_energies_match_the_recorded_ones() {
+    if common::fast_tests() {
+        return;
+    }
     against_the_record(BENZENE);
     against_the_record(ETHYLENE);
 }
