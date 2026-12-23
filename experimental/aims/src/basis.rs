@@ -3,7 +3,8 @@
 //! A [`Basis`] holds TBFs ([`Tbf`]) and their complex amplitudes `c`. Each
 //! [`Basis::step`] moves every TBF, assembles at the step's two ends the
 //! overlap `S`, the Hamiltonian `H` and the right-acting time derivative `Ṡ`,
-//! and advances `c` by the midpoint exponential of `M = S⁻¹ (H − i Ṡ)`. The
+//! and advances `c` by the midpoint exponential of `M = S⁻¹ (H − i Ṡ)`, or
+//! by [`Basis::with_substeps`]'s substeps of `M` interpolated across the step. The
 //! coupling between TBFs on different states is one of two forms,
 //! [`Coupling`], and the pair elements are taken at the centroid or by
 //! quadrature over the pair's product, [`Elements`]. No spawning here:
@@ -240,6 +241,8 @@ pub struct Step {
     pub start: Matrices,
     /// At `t_{n+1}`, likewise.
     pub end: Matrices,
+    /// The amplitude step's substeps ([`Basis::with_substeps`]).
+    pub substeps: usize,
 }
 
 /// The run's measures of the near-singular terms (#4962).
@@ -391,6 +394,8 @@ pub struct Basis<C> {
     /// The last step's end, reused as the next step's start.
     pub(crate) cache: Option<Pieces<C>>,
     pub(crate) record: Record,
+    /// The amplitude step's substeps ([`Basis::with_substeps`]); 1, the midpoint exponential.
+    pub(crate) substeps: usize,
 }
 
 impl<C: Clone> Basis<C> {
@@ -421,6 +426,7 @@ impl<C: Clone> Basis<C> {
                 unsigned: 0,
                 screened: 0,
             },
+            substeps: 1,
         }
     }
 
@@ -444,6 +450,29 @@ impl<C: Clone> Basis<C> {
     /// How the pair elements are integrated.
     pub fn elements(&self) -> Elements {
         self.elements
+    }
+
+    /// The basis whose amplitude step is `substeps` exponentials (#5422):
+    /// `M` interpolated linearly across the step, `M(s) = (1 − s) M_n + s M_{n+1}`,
+    /// substep `j` applying `exp(−i (Δt/n) M(s_j))` at its midpoint
+    /// `s_j = (j + ½)/n`. No electronic evaluation is added: `M` is
+    /// interpolated, not `S`, `H` and `Ṡ`, so 1 (the default) is the
+    /// midpoint exponential to the bit. Magnus's commutator term falls as
+    /// `1/n²`; what the interpolant misses of a curved `M` does not
+    /// ([`Step::drift_bound`]).
+    ///
+    /// # Panics
+    ///
+    /// If `substeps` is 0.
+    pub fn with_substeps(mut self, substeps: usize) -> Self {
+        assert!(substeps >= 1, "at least one substep");
+        self.substeps = substeps;
+        self
+    }
+
+    /// The amplitude step's substeps.
+    pub fn substeps(&self) -> usize {
+        self.substeps
     }
 
     /// The basis whose pairs skip their centroid call under
@@ -548,8 +577,8 @@ impl<C: Clone> Basis<C> {
     }
 
     /// One step of `dt`: every TBF moves (`note.md` §4), then `c` advances by
-    /// `exp(−i Δt ½ (M_n + M_{n+1})) c` with `M = S⁻¹ (H − i Ṡ)` (§8). On an
-    /// error the basis is left as it was.
+    /// `exp(−i Δt ½ (M_n + M_{n+1})) c` with `M = S⁻¹ (H − i Ṡ)` (§8), or by
+    /// [`Basis::with_substeps`]'s substeps. On an error the basis is left as it was.
     ///
     /// # Panics
     ///
@@ -597,12 +626,18 @@ impl<C: Clone> Basis<C> {
             assemble(&start, &self.tbfs, tau.as_deref(), node_tau),
             assemble(&end, &self.tbfs, tau.as_deref(), node_tau),
         );
-        let mid = generator(&start_m).combine(
-            Complex64::new(0.0, -0.5 * dt),
-            &generator(&end_m),
-            Complex64::new(0.0, -0.5 * dt),
-        );
-        self.amplitudes = expm(&mid).apply(&self.amplitudes);
+        let (m0, m1) = (generator(&start_m), generator(&end_m));
+        let n = self.substeps as f64;
+        let h = dt / n;
+        for j in 0..self.substeps {
+            let s = (j as f64 + 0.5) / n;
+            let a = m0.combine(
+                Complex64::new(0.0, -(h * (1.0 - s))),
+                &m1,
+                Complex64::new(0.0, -(h * s)),
+            );
+            self.amplitudes = expm(&a).apply(&self.amplitudes);
+        }
         self.record.largest_coupling = self
             .record
             .largest_coupling
@@ -623,6 +658,7 @@ impl<C: Clone> Basis<C> {
         Ok(Step {
             start: start_m,
             end: end_m,
+            substeps: self.substeps,
         })
     }
 
@@ -698,16 +734,20 @@ fn generator(m: &Matrices) -> Matrix {
 impl Step {
     /// The step's share of the leading-order bound on the drift of `c†Sc`
     /// (`note.md` §8), and its `M_n` for the next step's call. The midpoint
-    /// exponential misses Magnus's `(Δt²/12)[M_n, M_{n+1}]` and, given the
+    /// exponential misses Magnus's `(Δt²/12)[M_n, M_{n+1}]`, `n²` times less
+    /// over `n` substeps (each misses `(Δt/n)²/12` of the commutator of its
+    /// ends, `[M_n, M_{n+1}]/n`) and, given the
     /// previous step's `M_{n−1}` as `previous`, the trapezoid's
-    /// `(Δt/12)(M_{n+1} − 2M_n + M_{n−1})`; an error `δc` moves `c†Sc` by at
+    /// `(Δt/12)(M_{n+1} − 2M_n + M_{n−1})`, which no substep reduces (the
+    /// interpolant is linear); an error `δc` moves `c†Sc` by at
     /// most `2 ‖S‖ ‖c‖ ‖δc‖`, each norm bounded by the 1-norm. `c2` is `Σ|c_i|²`
     /// before the step. Pass no `previous` across a change of the basis.
     pub fn drift_bound(&self, previous: Option<&Matrix>, c2: f64, dt: f64) -> (f64, Matrix) {
         let (m0, m1) = (generator(&self.start), generator(&self.end));
         let one = Complex64::new(1.0, 0.0);
         let commutator = m0.mul(&m1).combine(one, &m1.mul(&m0), -one);
-        let mut local = dt * dt / 12.0 * commutator.norm1();
+        let n = self.substeps as f64;
+        let mut local = dt * dt / (12.0 * n * n) * commutator.norm1();
         if let Some(p) = previous.filter(|p| p.dim() == m0.dim()) {
             let curvature = m1
                 .combine(one, &m0, Complex64::new(-2.0, 0.0))

@@ -48,6 +48,9 @@ pub struct Settings {
     /// region lasts while the coupling averaged over the TBF's density
     /// ([`Basis::averaged_strength`]) or its value at the centre is above the threshold.
     pub elements: Elements,
+    /// The amplitude step's substeps, at least 1 ([`Basis::with_substeps`];
+    /// [`alone`] builds the basis with them); 1 is the midpoint exponential.
+    pub substeps: usize,
 }
 
 /// Why a run stopped.
@@ -367,7 +370,7 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 ///
 /// # Panics
 ///
-/// If `settings.mode` is not `basis`'s.
+/// If `settings`' mode, elements or substeps are not `basis`'s.
 pub fn run<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     basis: Basis<C>,
@@ -434,6 +437,11 @@ impl<C: Clone> State<C> {
             basis.elements(),
             settings.elements,
             "the settings' elements are the basis's"
+        );
+        assert_eq!(
+            basis.substeps(),
+            settings.substeps,
+            "the settings' substeps are the basis's"
         );
         let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
         record(&mut history, &basis, 0, settings);
@@ -1096,6 +1104,7 @@ impl<C> Field<C> for Settings {
         w.field("dt", &self.dt);
         w.field("time", &self.time);
         w.field("elements", &self.elements);
+        w.field("substeps", &self.substeps);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Settings {
@@ -1104,6 +1113,7 @@ impl<C> Field<C> for Settings {
             dt: r.field("dt")?,
             time: r.field("time")?,
             elements: r.field("elements")?,
+            substeps: r.field("substeps")?,
         })
     }
 }
@@ -1294,12 +1304,12 @@ impl<E: Persist> Persist for Counted<E> {
 
 /// One TBF at `gaussian` on `state` with `c = 1`, as a basis in
 /// `settings.mode` over `states` states: in mode `Vector` storing the pairs
-/// [`couplings`] gives; its pair elements by `settings.elements`.
-/// `masses[k]` is the mass of coordinate k.
+/// [`couplings`] gives; its pair elements by `settings.elements`, its
+/// amplitude step by `settings.substeps`. `masses[k]` is the mass of coordinate k.
 ///
 /// # Panics
 ///
-/// As [`Tbf::new`].
+/// As [`Tbf::new`], or if `settings.substeps` is 0.
 pub fn alone<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     gaussian: Gaussian,
@@ -1311,7 +1321,9 @@ pub fn alone<C: Clone, E: Electronic<Carried = C>>(
     let c = couplings(state, states, settings.mode);
     let tbf = Tbf::new(electronic, gaussian, state, masses, c).map_err(Error::Start)?;
     let one = vec![Complex64::new(1.0, 0.0)];
-    Ok(Basis::new(vec![tbf], one, settings.mode).with_elements(settings.elements))
+    Ok(Basis::new(vec![tbf], one, settings.mode)
+        .with_elements(settings.elements)
+        .with_substeps(settings.substeps))
 }
 
 /// The runs of an ensemble and their mean.
@@ -1424,6 +1436,7 @@ mod tests {
                 dt: 2.0,
                 time: 900.0,
                 elements,
+                substeps: 1,
             };
             let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
             for o in &e.outcomes {
@@ -1476,6 +1489,7 @@ mod tests {
                 dt: 2.0,
                 time: 900.0,
                 elements: Elements::Centroid,
+                substeps: 1,
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
             let g = Gaussian::new(
@@ -1525,6 +1539,7 @@ mod tests {
                 dt: 2.0,
                 time: 600.0,
                 elements: Elements::Centroid,
+                substeps: 1,
             };
             let e = ensemble(
                 &crate::model::Cone::STANDARD,
@@ -1554,6 +1569,72 @@ mod tests {
                     o.norm_bound
                 );
             }
+        }
+    }
+
+    /// #5422: the amplitude substeps are second order in the substep. On the
+    /// cone at an offset of one width (seed 4962, mode `Vector`, spawning
+    /// on, dt = 2 to t = 600) the TBFs' motion does not depend on the
+    /// amplitudes, so every substep count sees the same matrices (checked:
+    /// the same spawns and TBFs); the final amplitudes at n = 2, 4, 8, 16
+    /// against n = 1024 fall by 3 to 5 per doubling (4: the substeps'
+    /// Magnus commutator term is `(Δt/n)²/12` of `[M_n, M_{n+1}]/n` each),
+    /// and the norm's drift is within [`Outcome::norm_bound`] at each n.
+    #[test]
+    fn substeps_converge_at_second_order() {
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = crate::model::Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone);
+        let go = |substeps| {
+            let settings = Settings {
+                mode: Coupling::Vector,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+                elements: Elements::Centroid,
+                substeps,
+            };
+            let mut s = Surrogate::new(model, Signs::Seeded(4963));
+            let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
+            run(&mut s, b, 2, &settings).unwrap()
+        };
+        let reference = go(1024);
+        assert!(reference.spawns.len() > 1, "{:?}", reference.spawns);
+        let mut errors = vec![];
+        for n in [2, 4, 8, 16] {
+            let o = go(n);
+            assert_eq!(o.spawns, reference.spawns, "n = {n}");
+            for (x, y) in o.basis.tbfs().iter().zip(reference.basis.tbfs()) {
+                assert_eq!(x.gaussian(), y.gaussian(), "n = {n}");
+            }
+            assert!(
+                o.norm_drift <= o.norm_bound,
+                "n = {n}: drift {:e}, bound {:e}",
+                o.norm_drift,
+                o.norm_bound
+            );
+            let error = o
+                .basis
+                .amplitudes()
+                .iter()
+                .zip(reference.basis.amplitudes())
+                .map(|(a, b)| (a - b).norm())
+                .fold(0.0, f64::max);
+            println!(
+                "n = {n}: amplitude error {error:e}, drift {:e} within {:e}",
+                o.norm_drift, o.norm_bound
+            );
+            errors.push(error);
+        }
+        for w in errors.windows(2) {
+            let ratio = w[0] / w[1];
+            assert!((3.0..=5.0).contains(&ratio), "{errors:?}: ratio {ratio}");
         }
     }
 
@@ -1694,6 +1775,7 @@ mod tests {
                 dt: 2.0,
                 time: 600.0,
                 elements: Elements::Centroid,
+                substeps: 1,
             };
             let steps = (settings.time / settings.dt).round() as usize;
             let runs = |keep| {
@@ -1783,6 +1865,7 @@ mod tests {
             dt: 2.0,
             time: 600.0,
             elements: Elements::Centroid,
+            substeps: 1,
         };
         let go = |settings: &Settings, screen: f64| {
             let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(4963)));
@@ -1866,7 +1949,8 @@ mod tests {
     }
 
     /// #5188: on the cone at an offset of one width, both modes, spawning on
-    /// (the toy's settings, dt = 2 to t = 600, one sample), a run stopped
+    /// (the toy's settings, dt = 2 to t = 600, one sample), at 1 and (#5422)
+    /// 4 amplitude substeps, a run stopped
     /// inside an open coupling region (a region whose first child is not
     /// made yet, so that the resumed run goes back to before the stop) and
     /// resumed by a surrogate seeded otherwise equals the uninterrupted run
@@ -1887,18 +1971,24 @@ mod tests {
         let masses = vec![model.mass(); 2];
         let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone);
         let root = std::env::temp_dir().join(format!("fb-aims-5188-{}", std::process::id()));
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        let cases = [1, 4].into_iter().flat_map(|substeps| {
+            [Coupling::Vector, Coupling::Overlap]
+                .into_iter()
+                .map(move |mode| (mode, substeps))
+        });
+        for (mode, substeps) in cases {
             let settings = Settings {
                 mode,
                 spawning: Spawning::new(Direction::Coupling),
                 dt: 2.0,
                 time: 600.0,
                 elements: Elements::Centroid,
+                substeps,
             };
             let fresh = || Surrogate::new(model, Signs::Seeded(4963));
             let begin =
                 |s: &mut Surrogate<_>| alone(s, g.clone(), 1, &masses, 2, &settings).unwrap();
-            let dir = |name: &str| root.join(format!("{mode:?}-{name}"));
+            let dir = |name: &str| root.join(format!("{mode:?}-{substeps}-{name}"));
             let files = |name: &str, stop| Files {
                 dir: dir(name),
                 every: 10,
@@ -1935,7 +2025,10 @@ mod tests {
                         .is_some_and(|e| e < stop && !held.state.first.contains(&(i, j, e)))
                 })
             });
-            assert!(open, "{mode:?}: no open region at the stop, point {stop}");
+            assert!(
+                open,
+                "{mode:?} {substeps}: no open region at the stop, point {stop}"
+            );
             fs::create_dir_all(dir("truncated")).unwrap();
             for (name, bytes) in files_in(&dir("cut")) {
                 fs::write(dir("truncated").join(name), bytes).unwrap();
@@ -1975,7 +2068,7 @@ mod tests {
                 .map(|(_, b)| b.iter().filter(|&&c| c == b'\n').count())
                 .collect::<Vec<_>>();
             println!(
-                "{mode:?}: {} spawns, stopped at point {stop} (region from {}), output lines {lines:?}; refused: {refused}",
+                "{mode:?}, {substeps} substeps: {} spawns, stopped at point {stop} (region from {}), output lines {lines:?}; refused: {refused}",
                 whole.spawns.len(),
                 (s0.joined / settings.dt).round()
             );

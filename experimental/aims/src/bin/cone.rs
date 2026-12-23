@@ -79,6 +79,7 @@ fn settings(mode: Coupling, direction: Direction, dt: f64) -> Settings {
         dt,
         time: TIME,
         elements: Elements::Centroid,
+        substeps: 1,
     }
 }
 
