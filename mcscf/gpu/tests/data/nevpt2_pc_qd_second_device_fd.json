@@ -1,0 +1,26 @@
+{
+  "cases": {
+    "tangent": {
+      "difference": [
+        [
+          12.483591280969753
+        ]
+      ],
+      "value": [
+        -0.22959578646721457,
+        -1.9243877691359332
+      ]
+    }
+  },
+  "directions": [
+    54931,
+    54932
+  ],
+  "h": 3.814697265625e-6,
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_pc_qd_second_device::writes_the_difference_references --test-threads=1",
+    "revision": "d17cfe2c535b-dirty"
+  },
+  "seed": 52320
+}
