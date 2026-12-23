@@ -394,7 +394,8 @@ references").
 `frozen_core` leaves the lowest n_f canonical core orbitals
 uncorrelated, by NEVPT2's rules ([`nevpt2.md`](nevpt2.md), "Frozen
 core"): they stay in F^I, f and E0, leave the six classes with a core
-index, and leave Sr and Srs unchanged. `true` is the chemical core;
+index, and leave Sr's and Srs's functions unchanged, though not their
+coupled shares, which the couplings to the core classes move. `true` is the chemical core;
 a count past the reference's core is refused naming
 `[caspt2] frozen_core`.
 
@@ -455,9 +456,9 @@ Setup refuses, before anything is allocated: `[eri] mode =
 a multistate form over one root; `zeta` given with `"none"`, `"xms"` or
 `"rms"`; `shift` and `imaginary_shift` both nonzero; a negative shift,
 imaginary shift or IPEA; a `frozen_core` past the core; and an unknown
-key, each naming its key. Until their pieces land, a `[casci]` reference,
-a `multistate` other than `"none"` and a `frozen_core` other than
-`false` are refused `Unsupported`, naming the key.
+key, each naming its key. Until their pieces land, a `[casci]` reference
+and a `multistate` other than `"none"` are refused `Unsupported`, naming
+the key.
 
 ## What a run writes
 

@@ -7,11 +7,14 @@
 //!   `caspt2`, the run's method, and budgets dry.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
 //! - A `[casci]` reference, `Unsupported`, and none, `InvalidConfig`.
-//! - `multistate` and `frozen_core` past their defaults, `Unsupported`
-//!   naming each; `zeta` beside `"none"`; a negative `shift`,
-//!   `imaginary_shift` or `ipea`, and both shifts nonzero, each
-//!   `InvalidConfig` naming its key; an unknown `multistate` and an
-//!   unknown key refused by the parse at their line.
+//! - `multistate` past its default, `Unsupported` naming it; `zeta`
+//!   beside `"none"`, a `frozen_core` past the reference's core (a count,
+//!   or `true` over a 1s active), a negative `shift`, `imaginary_shift`
+//!   or `ipea`, and both shifts nonzero, each `InvalidConfig` naming its
+//!   key; an unknown `multistate` and an unknown key refused by the parse
+//!   at their line.
+//! - The shifts and IPEA in range, and `frozen_core` as `[mp2]` spells
+//!   it, plan.
 
 use crate::common;
 
@@ -96,12 +99,7 @@ fn each_refused_key_names_itself() {
             "multistate",
             ErrorKind::Unsupported,
         ),
-        (
-            "frozen_core = true\n",
-            "frozen_core",
-            ErrorKind::Unsupported,
-        ),
-        ("frozen_core = 1\n", "frozen_core", ErrorKind::Unsupported),
+        ("frozen_core = 4\n", "frozen_core", ErrorKind::InvalidConfig),
         ("zeta = 10.0\n", "zeta", ErrorKind::InvalidConfig),
         ("shift = -0.1\n", "shift", ErrorKind::InvalidConfig),
         (
@@ -119,6 +117,9 @@ fn each_refused_key_names_itself() {
         let tables = format!("{CASSCF}[caspt2]\n{keys}");
         refused(key, kind, dry(FITTED, &tables));
     }
+    // Every electron active: no core, so the chemical core's 1 is past it.
+    let all = "[casscf]\nncas = 6\nnelecas = 10\n[caspt2]\nfrozen_core = true\n";
+    refused("frozen_core", ErrorKind::InvalidConfig, dry(FITTED, all));
     for (keys, said) in [
         ("multistate = \"ms\"\n", "unknown variant `ms`"),
         ("level_shift = 0.1\n", "unknown field `level_shift`"),
@@ -135,10 +136,17 @@ fn each_refused_key_names_itself() {
     }
 }
 
-/// The shifts and IPEA in range plan and budget dry.
+/// The shifts and IPEA in range, and `frozen_core` up to the core of 3,
+/// plan and budget dry.
 #[test]
 fn the_shifts_in_range_plan() {
-    for keys in ["shift = 0.2\n", "imaginary_shift = 0.2\n", "ipea = 0.25\n"] {
+    for keys in [
+        "shift = 0.2\n",
+        "imaginary_shift = 0.2\n",
+        "ipea = 0.25\n",
+        "frozen_core = true\n",
+        "frozen_core = 3\n",
+    ] {
         dry(FITTED, &format!("{CASSCF}[caspt2]\n{keys}")).unwrap();
     }
 }

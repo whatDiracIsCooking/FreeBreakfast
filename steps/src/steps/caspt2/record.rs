@@ -70,7 +70,7 @@ pub(super) fn record(out: &Caspt2Output, _: &Shared) -> serde_json::Value {
         .collect();
     let (shift, imaginary_shift, ipea) = out.settings;
     let record = Record {
-        frozen_core: 0,
+        frozen_core: out.frozen,
         shift,
         imaginary_shift,
         ipea,
@@ -90,14 +90,16 @@ pub(super) fn set_record(out: &mut Caspt2Output, _: &Shared, value: serde_json::
         .iter()
         .all(|root| root.classes.len() == CLASSES.len());
     let settings = (r.shift, r.imaginary_shift, r.ipea);
-    if settings != out.settings || r.frozen_core != 0 || r.roots.len() != roots || !shaped {
+    let frozen = (r.frozen_core, out.frozen);
+    if settings != out.settings || frozen.0 != frozen.1 || r.roots.len() != roots || !shaped {
         return Err(Error::config(format!(
             "[caspt2] load = true: '{RECORD}' is the record of {} roots at (shift, \
              imaginary_shift, ipea) = {settings:?} and {} frozen, not the config's {roots} at \
-             {:?} and none",
+             {:?} and {}",
             r.roots.len(),
-            r.frozen_core,
-            out.settings
+            frozen.0,
+            out.settings,
+            frozen.1
         )));
     }
     for (k, root) in r.roots.iter().enumerate() {

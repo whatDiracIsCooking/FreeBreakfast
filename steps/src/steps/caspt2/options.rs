@@ -18,9 +18,10 @@ use crate::steps::eri::EriStep;
 /// Setup refuses, each before anything is allocated and before any SCF
 /// runs, naming its key at the table's line: `[eri] mode =
 /// "conventional"`, `Unsupported`; a `[casci]` reference, `Unsupported`,
-/// and no `[casscf]`, `InvalidConfig`; `multistate` other than `"none"`
-/// and `frozen_core` other than `false`, `Unsupported`, their steps not
-/// built; `zeta` given beside `"none"`; a negative or non-finite `shift`,
+/// and no `[casscf]`, `InvalidConfig`; `multistate` other than `"none"`,
+/// `Unsupported`, its steps not built; `zeta` given beside `"none"`; a
+/// `frozen_core` past the reference's core, `true` resolving past it
+/// among them (a 1s active); a negative or non-finite `shift`,
 /// `imaginary_shift` or `ipea`, and both shifts nonzero. As parsing
 /// refuses them: an unknown `multistate` and an unknown key, each naming
 /// it and its line.
@@ -56,9 +57,9 @@ pub struct Caspt2Table {
     /// The IPEA shift, hartree (`docs/caspt2.md`, "IPEA"). Default 0, at
     /// which the energy is invariant to an active rotation.
     pub ipea: f64,
-    /// The lowest core orbitals left uncorrelated, spelled as `[mp2]
-    /// frozen_core` is: `true` the chemical core, held as `None`; `false`,
-    /// the default, none, `Some(0)`; an integer N, the lowest N.
+    /// The lowest canonical core orbitals left uncorrelated, spelled as
+    /// `[mp2] frozen_core` is: `true` the chemical core, held as `None`;
+    /// `false`, the default, none, `Some(0)`; an integer N, the lowest N.
     #[serde(deserialize_with = "crate::steps::mp2::options::frozen_core")]
     pub frozen_core: Option<usize>,
     /// Whether the `caspt2` step reads `caspt2.json` from the run's input
@@ -101,6 +102,13 @@ pub enum Multistate {
 }
 
 impl Caspt2Table {
+    /// The frozen core orbitals at `dims`: `frozen_core`'s count, the
+    /// chemical core's ([`Dims::n_core`]) for `true`.
+    #[must_use]
+    pub fn frozen(&self, dims: &Dims) -> usize {
+        self.frozen_core.unwrap_or(dims.n_core)
+    }
+
     /// XDW's ζ: `zeta`'s, else 50.
     #[must_use]
     pub fn zeta(&self) -> f64 {
@@ -127,7 +135,7 @@ impl Table for Caspt2Table {
 
     /// Where the config writes `[caspt2]`, the refusals of the table's
     /// doc, in its order.
-    fn check(&self, config: &Config, _: &Dims) -> Result<()> {
+    fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<Caspt2Step>() {
             return Ok(());
         }
@@ -162,12 +170,14 @@ impl Table for Caspt2Table {
                  alone"
             ));
         }
-        if self.frozen_core != Some(0) {
+        let (frozen, core) = (self.frozen(dims), super::space(config, dims)?.0.n_core);
+        if frozen > core {
             let spelled = self
                 .frozen_core
                 .map_or_else(|| "true".to_owned(), |n| n.to_string());
-            return unbuilt(&format!(
-                "frozen_core = {spelled}: the frozen core is not built; set frozen_core = false"
+            return refused(&format!(
+                "frozen_core = {spelled} freezes {frozen} orbitals, past the reference's core of \
+                 {core}"
             ));
         }
         self.denominators()
