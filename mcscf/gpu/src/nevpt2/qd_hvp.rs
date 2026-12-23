@@ -2778,7 +2778,7 @@ const NO_LIFT: Lift = Lift {
 const PC_WHO: &str = "nevpt2::pc_effective_hamiltonian_hvp";
 
 /// The fixed seed at no multiplier: the walk's reads alone.
-const ZERO: Seed<'static> = Seed::Fixed {
+pub(super) const ZERO: Seed<'static> = Seed::Fixed {
     p: &[],
     q: &[],
     r: &[],
@@ -2788,7 +2788,7 @@ const ZERO: Seed<'static> = Seed::Fixed {
 /// `f` over the bars a pair's norm walk adds onto: `shared`'s shared
 /// fields and the transition dm1, dm2 and dm3 laid in `dms`. No norm term
 /// reads h1e, h2e, f3ca or f3ac, so those are never written.
-fn with_pair<R>(
+pub(super) fn with_pair<R>(
     shared: &mut EnergyBars<'_>,
     dms: &mut PartMut<'_, f64>,
     act: usize,
@@ -2830,7 +2830,10 @@ fn with_pair<R>(
     reason = "the tangent and the second table's row beside the point's"
 )]
 #[track_caller]
-fn pair_rungs_into<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn pair_rungs_into<
+    D: DeviceSlice<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+>(
     gpu: &GpuResources,
     (class, counts, batch, lens): (Class, &Counts, Batch, &[usize; 15]),
     (blocks, entry): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),

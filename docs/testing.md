@@ -1657,6 +1657,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_qd_lagrangian_stationarity_device.rs`: `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_sc_and_pc`; representatives `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`.
 - `mcscf/gpu/tests/device/nevpt2_qd_partner_weight_device.rs`: `at_the_symmetric_point_the_weight_slot_is_the_difference_with_partners_in_play`; representatives `the_qd_product_is_symmetric_and_its_weight_slot_the_difference`.
 - `mcscf/gpu/tests/device/nevpt2_qd_pc_hessian_product_fd_device.rs`: `the_qd_pc_product_is_the_difference_of_the_adjoint`; representatives `the_qd_product_is_symmetric_and_its_weight_slot_the_difference`.
+- `mcscf/gpu/tests/device/nevpt2_qd_second_device.rs`: `the_second_tangent_matches_the_differences`; representatives `at_one_root_and_unit_weight_it_is_class_energies_hvp`.
 - `mcscf/gpu/tests/device/nevpt2_qd_uniform_gradient_device.rs`: `psb3_at_its_intersection_is_the_reference`; representatives `h2co_at_equal_weights_is_the_reference`.
 - `mcscf/gpu/tests/device/nevpt2_reference_point_device.rs`: `the_reference_points_tangents_hold`; representatives `hcn_sto3gs_point_is_canonical_and_takes_its_tangents`.
 - `mcscf/gpu/tests/device/nevpt2_sc_adjoint_device.rs`: `each_class_in_batches_of_three_is_itself_whole`, `each_classs_bars_match_the_difference_of_its_energy`; representatives `the_whole_calls_bars_match_the_difference_of_the_energy`.

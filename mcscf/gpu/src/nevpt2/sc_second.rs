@@ -361,7 +361,7 @@ fn shaped(
 
 /// Whether perturber `t` is one the energy's guard drops: |N| ≤ 1e-14,
 /// never a one-function class's.
-fn guarded(base: &Report, t: usize) -> bool {
+pub(super) fn guarded(base: &Report, t: usize) -> bool {
     base.eta.is_none() && base.norm[t].abs() <= NUMERICAL_ZERO
 }
 
@@ -369,13 +369,13 @@ fn guarded(base: &Report, t: usize) -> bool {
 /// derivative's, `±w_k / 2ks`, or the second's, `w_k / (ks)²` on both
 /// signs, its centre −2 Σ_k w_k / (ks)² the caller's.
 #[derive(Clone, Copy)]
-enum Stencil {
+pub(super) enum Stencil {
     Odd,
     Even,
 }
 
 impl Stencil {
-    fn coefficient(self, sign: f64, k: f64, w: f64, s: f64) -> f64 {
+    pub(super) fn coefficient(self, sign: f64, k: f64, w: f64, s: f64) -> f64 {
         match self {
             Stencil::Odd => sign * w / (2.0 * k * s),
             Stencil::Even => w / (k * s).powi(2),
@@ -383,7 +383,7 @@ impl Stencil {
     }
 
     /// The even stencil's coefficient on A(0) at the step `s`.
-    fn centre(s: f64) -> f64 {
+    pub(super) fn centre(s: f64) -> f64 {
         LINE.iter().map(|(k, w)| -2.0 * w / (k * s).powi(2)).sum()
     }
 }
@@ -391,16 +391,16 @@ impl Stencil {
 /// The finish's multipliers or a derivative of them, in the amplitudes'
 /// order, and a one-function class's block coefficients (a, b).
 #[derive(Clone)]
-struct Multipliers {
-    p: Vec<f64>,
-    q: Vec<f64>,
-    r: Vec<f64>,
-    eta: (f64, f64),
+pub(super) struct Multipliers {
+    pub(super) p: Vec<f64>,
+    pub(super) q: Vec<f64>,
+    pub(super) r: Vec<f64>,
+    pub(super) eta: (f64, f64),
 }
 
 impl Multipliers {
     /// `self` times `c`.
-    fn scaled(&self, c: f64) -> Multipliers {
+    pub(super) fn scaled(&self, c: f64) -> Multipliers {
         let mut out = self.clone();
         out.p
             .iter_mut()
@@ -412,7 +412,7 @@ impl Multipliers {
     }
 
     /// `self += c other`, R left as it is: the shifted passes' constant.
-    fn add(&mut self, other: &Multipliers, c: f64) {
+    pub(super) fn add(&mut self, other: &Multipliers, c: f64) {
         for (to, from) in [(&mut self.p, &other.p), (&mut self.q, &other.q)] {
             for (x, y) in to.iter_mut().zip(from) {
                 *x += c * y;
@@ -424,9 +424,9 @@ impl Multipliers {
 }
 
 /// A truncated Taylor series in s, (f, f′, f″) at s = 0.
-type Jet = [f64; 3];
+pub(super) type Jet = [f64; 3];
 
-fn mul(a: Jet, b: Jet) -> Jet {
+pub(super) fn mul(a: Jet, b: Jet) -> Jet {
     [
         a[0] * b[0],
         a[1] * b[0] + a[0] * b[1],
@@ -434,7 +434,7 @@ fn mul(a: Jet, b: Jet) -> Jet {
     ]
 }
 
-fn inv(a: Jet) -> Jet {
+pub(super) fn inv(a: Jet) -> Jet {
     let u = 1.0 / a[0];
     [
         u,
@@ -443,12 +443,12 @@ fn inv(a: Jet) -> Jet {
     ]
 }
 
-fn lin(a: Jet, ca: f64, b: Jet, cb: f64) -> Jet {
+pub(super) fn lin(a: Jet, ca: f64, b: Jet, cb: f64) -> Jet {
     [0, 1, 2].map(|k| ca * a[k] + cb * b[k])
 }
 
 /// The reads' row `k`: N's, H's or Δ's.
-fn row(r: &Report, k: usize) -> &[f64] {
+pub(super) fn row(r: &Report, k: usize) -> &[f64] {
     match k {
         0 => &r.norm,
         1 => &r.h,
@@ -551,7 +551,7 @@ fn energy(base: &Report) -> ClassEnergy {
     reason = "six reads and the rung's multipliers, a double a perturber, as the reverse's own finish"
 )]
 #[track_caller]
-fn walk<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn walk<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
@@ -630,7 +630,7 @@ fn walk<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// # Errors
 /// `Numerical` when a rung read another count of perturbers than `base`,
 /// or as one function where `base` did not, or the other way.
-fn combine(
+pub(super) fn combine(
     class: Class,
     base: &Report,
     reads: &[Report],
