@@ -1,0 +1,44 @@
+{
+  "h2s": {
+    "atomic_x_max_difference": 2.4778170465866722e-05,
+    "atomic_x_max_difference_relative": 1.9206387882418638e-07,
+    "cond_s_uncontracted": 628.819526693118,
+    "dlu_max_difference": 6.300867555331102e-05,
+    "dlu_max_difference_relative": 4.884012983530943e-07,
+    "nao_contracted": 28,
+    "nao_uncontracted": 55,
+    "rhf_energy_atomic_x": -399.654687125,
+    "rhf_energy_atomic_x_minus_x2c": 8.4e-08,
+    "rhf_energy_dlu": -399.654659301,
+    "rhf_energy_dlu_minus_x2c": 2.7908e-05,
+    "rhf_energy_x2c": -399.654687209
+  },
+  "hbr": {
+    "atomic_x_max_difference": 0.0004612518587951975,
+    "atomic_x_max_difference_relative": 7.446265027669853e-07,
+    "cond_s_uncontracted": 846.4378647433722,
+    "dlu_max_difference": 0.0004619481669818626,
+    "dlu_max_difference_relative": 7.457505947787525e-07,
+    "nao_contracted": 32,
+    "nao_uncontracted": 84,
+    "rhf_energy_atomic_x": -2597.626988072,
+    "rhf_energy_atomic_x_minus_x2c": 1.012e-06,
+    "rhf_energy_dlu": -2597.626958416,
+    "rhf_energy_dlu_minus_x2c": 3.0668e-05,
+    "rhf_energy_x2c": -2597.626989084
+  },
+  "water": {
+    "atomic_x_max_difference": 3.0168970837074482e-06,
+    "atomic_x_max_difference_relative": 9.128266924824041e-08,
+    "cond_s_uncontracted": 304.5306259420438,
+    "dlu_max_difference": 6.089507508022507e-05,
+    "dlu_max_difference_relative": 1.8425106469206895e-06,
+    "nao_contracted": 24,
+    "nao_uncontracted": 40,
+    "rhf_energy_atomic_x": -76.075462717,
+    "rhf_energy_atomic_x_minus_x2c": -6.07e-07,
+    "rhf_energy_dlu": -76.075444657,
+    "rhf_energy_dlu_minus_x2c": 1.7453e-05,
+    "rhf_energy_x2c": -76.07546211
+  }
+}
