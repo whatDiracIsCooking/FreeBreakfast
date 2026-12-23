@@ -1,7 +1,8 @@
 //! `fb_mcscf::caspt2::sigma_it` on GPU 0 (tier 4; `docs/caspt2.md`, "The
 //! bars"): the f_it couplings it applies, both ways, at the oracle's cases of
 //! `tests/data/caspt2/` that have a core and an active orbital, each
-//! class's basis its own `class_energy`'s.
+//! class's basis its own `class_energy`'s, a paired class's ± blocks its
+//! `paired`'s.
 //!
 //! - **Against the oracle** (`sigma_matches_the_oracle`): the oracle's
 //!   `sigma_<P>_<Q>`, its dense H0 block on its seeded probe, taken into
@@ -9,8 +10,16 @@
 //!   amplitudes `U_Qᵀ S_Q probe` (the probe's projection onto Q's kept
 //!   range, the data README's), within 1e-10 of the largest: one
 //!   contraction, the same sums in another order.
-//! - **The symmetry** (`sigma_is_symmetric`): `⟨a, σ_P(b)⟩` against
-//!   `⟨b, σ_Q(a)⟩` over seeded amplitudes, within 1e-12 of
+//! - **In the ± coordinates** (`pm_sigma_matches_the_oracle`): the same,
+//!   a paired class's side through T, `Tᵀ U_Pᵀ σ` against `Tᵀ σ(T z_Q)`,
+//!   `z_Q = Tᵀ U_Qᵀ S_Q probe` over the whole metric, its exchange block
+//!   included, within the per-tuple bar: T's sums are a tuple's few, its
+//!   weights exact, and U_±'s conditioning, the ε κ by which `U_±ᵀ S_± U_±`
+//!   misses 1 (`classes`' "The ± blocks"), is bounded as PC's U's is, since
+//!   S_± is cut at PC's cut of S.
+//! - **The symmetry** (`sigma_is_symmetric`, `pm_sigma_is_symmetric`):
+//!   `⟨a, σ_P(b)⟩` against `⟨b, σ_Q(a)⟩` over seeded amplitudes, per
+//!   tuple and in the ± coordinates, within 1e-12 of
 //!   `max(‖a‖ ‖σ_P(b)‖, ‖b‖ ‖σ_Q(a)‖)`: H0 is symmetric, the two ways are
 //!   each other's transposes, and each inner product rounds at ε of that
 //!   bound times its length's square root.
@@ -29,8 +38,11 @@
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::caspt2::Inputs;
-use fb_mcscf::caspt2::classes::{block_scratch, class_block, class_energy, class_scratch};
+use fb_mcscf::caspt2::classes::{
+    Paired, block_scratch, class_block, class_energy, class_scratch, paired,
+};
 use fb_mcscf::caspt2::sigma_it::{PAIRS, factor, factor_len, scratch, sigma};
+use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 
 use crate::caspt2_fixture::{CASES, Case, OnCard, ledger, read, relabel};
@@ -42,12 +54,14 @@ const ORACLE: f64 = 1e-10;
 const SYMMETRY: f64 = 1e-12;
 
 /// A class's basis in the oracle's run: its basis size `d`, S row-major
-/// `d × d`, U `d × m` column-major and `m`.
+/// `d × d`, U `d × m` column-major and `m`, and a paired class's ± blocks.
 struct Basis {
+    class: Class,
     d: usize,
     s: Vec<f64>,
     u: Vec<f64>,
     m: usize,
+    pm: Option<Paired>,
 }
 
 fn basis(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<'_>) -> Basis {
@@ -66,38 +80,57 @@ fn basis(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let mut info = budget.device::<i32>(0, 1);
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    let solved = class_energy(
-        gpu,
-        class,
-        inputs,
-        Batch::Budget,
-        &mut host,
-        &mut host_info,
-        &mut work,
-        &mut info,
-    )
-    .unwrap_or_else(|e| panic!("{class:?}: {e}"));
+    let (solved, pm) = if matches!(class, Class::Sij | Class::Sijr) {
+        let (solved, pm) = paired(
+            gpu,
+            class,
+            inputs,
+            Batch::Budget,
+            &mut host,
+            &mut host_info,
+            &mut work,
+            &mut info,
+        )
+        .unwrap_or_else(|e| panic!("{class:?}: {e}"));
+        (solved, Some(pm))
+    } else {
+        let solved = class_energy(
+            gpu,
+            class,
+            inputs,
+            Batch::Budget,
+            &mut host,
+            &mut host_info,
+            &mut work,
+            &mut info,
+        )
+        .unwrap_or_else(|e| panic!("{class:?}: {e}"));
+        (solved, None)
+    };
     let m = solved.u.len() / d;
     Basis {
+        class,
         d,
         s,
         u: solved.u,
         m,
+        pm,
     }
 }
 
-/// The basis size of Sr or Sir over `n` active orbitals.
+/// PC's basis size of a class of [`PAIRS`] over `n` active orbitals.
 fn pc_basis(class: Class, n: usize) -> usize {
-    if class == Class::Sr {
-        n.pow(3)
-    } else {
-        2 * n * n
+    match class {
+        Class::Sr | Class::Si => n.pow(3),
+        Class::Sir => 2 * n * n,
+        Class::Sij => n * n,
+        _ => n,
     }
 }
 
-/// The oracle's raw label array of Sr or Sir (Fortran order over its
-/// labels) as `[tuple][R]`, the tuples in `sigma_it`'s order and R PC's
-/// basis index.
+/// The oracle's raw label array of a class of [`PAIRS`] (Fortran order
+/// over its labels) as `[tuple][R]`, the tuples in `sigma_it`'s order and
+/// R PC's basis index.
 fn to_pc(class: Class, case: &Case, raw: &[f64]) -> Vec<f64> {
     let c = case.space.counts;
     let (nc, n) = (c.core, c.act);
@@ -117,30 +150,105 @@ fn to_pc(class: Class, case: &Case, raw: &[f64]) -> Vec<f64> {
             rest /= extent;
         }
         let (t, r) = match class {
-            Class::Sr => (l[0], relabel(class, n, (l[1] * n + l[2]) * n + l[3])),
-            _ => (l[1] * nc + l[0], (l[2] * n + l[3]) * n + l[4]),
+            Class::Sr | Class::Si => (l[0], relabel(class, n, (l[1] * n + l[2]) * n + l[3])),
+            Class::Sir => (l[1] * nc + l[0], (l[2] * n + l[3]) * n + l[4]),
+            Class::Sij => (l[0] * nc + l[1], l[2] * n + l[3]),
+            _ => ((l[2] * nc + l[1]) * nc + l[0], l[3]),
         };
         out[t * d + r] = v;
     }
     out
 }
 
-/// `Uᵀ M x` a tuple over `[tuple][R]` rows `x`, M row-major `d × d` (the
-/// identity at `None`): `[tuple][m]`.
+/// The exchange partner of a paired class's tuple `t`: Sij's `(j, i)`,
+/// Sijr's `(a, i, j)`.
+fn partner(class: Class, c: &Counts, t: usize) -> usize {
+    let nc = c.core;
+    if class == Class::Sij {
+        (t % nc) * nc + t / nc
+    } else {
+        (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc
+    }
+}
+
+/// `Uᵀ M x` a tuple over `[tuple][R]` rows `x`, M PC's S row-major
+/// `d × d` (the identity at `false`): `[tuple][m]`.
 fn into_basis(b: &Basis, metric: bool, x: &[f64]) -> Vec<f64> {
     let d = b.d;
     let mut out = Vec::with_capacity(x.len() / d * b.m);
     for row in x.chunks(d) {
         let mx: Vec<f64> = if metric {
-            (0..d)
-                .map(|r| (0..d).map(|s| b.s[r * d + s] * row[s]).sum())
-                .collect()
+            times_s(b, row)
         } else {
             row.to_vec()
         };
-        out.extend((0..b.m).map(|k| (0..d).map(|r| b.u[k * d + r] * mx[r]).sum::<f64>()));
+        out.extend(project(b, &mx));
     }
     out
+}
+
+/// `S x` over one tuple's row.
+fn times_s(b: &Basis, x: &[f64]) -> Vec<f64> {
+    let d = b.d;
+    (0..d)
+        .map(|r| (0..d).map(|s| b.s[r * d + s] * x[s]).sum())
+        .collect()
+}
+
+/// `Uᵀ x` over one tuple's row.
+fn project(b: &Basis, x: &[f64]) -> Vec<f64> {
+    let d = b.d;
+    (0..b.m)
+        .map(|k| (0..d).map(|r| b.u[k * d + r] * x[r]).sum::<f64>())
+        .collect()
+}
+
+/// The per-tuple covariant `⟨Ω_t U | x⟩` of raw `[tuple][R]` amplitudes
+/// over the whole metric: `Uᵀ S x` a tuple, and of a paired class
+/// `Uᵀ (S_d x_t + S_x x_t′)` (`classes`' "The ± blocks": Sij's S and S P,
+/// Sijr's 2 S and −S).
+fn covariant(b: &Basis, c: &Counts, x: &[f64]) -> Vec<f64> {
+    if b.pm.is_none() {
+        return into_basis(b, true, x);
+    }
+    let (d, n) = (b.d, c.act);
+    let mut out = Vec::with_capacity(x.len() / d * b.m);
+    for t in 0..x.len() / d {
+        let (own, other) = (&x[t * d..(t + 1) * d], {
+            let p = partner(b.class, c, t);
+            &x[p * d..(p + 1) * d]
+        });
+        let mixed: Vec<f64> = if b.class == Class::Sij {
+            (0..d)
+                .map(|r| own[r] + other[(r % n) * n + r / n])
+                .collect()
+        } else {
+            (0..d).map(|r| 2.0 * own[r] - other[r]).collect()
+        };
+        out.extend(project(b, &times_s(b, &mixed)));
+    }
+    out
+}
+
+/// A paired class's per-tuple covariant as its ± one, the two blocks one
+/// after the other; any other's as it is.
+fn to_pm(b: &Basis, s: &[f64]) -> Vec<f64> {
+    match &b.pm {
+        Some(pm) => pm.to_pm(s).concat(),
+        None => s.to_vec(),
+    }
+}
+
+/// A paired class's ± coordinates as per-tuple ones; any other's as they
+/// are.
+fn to_tuples(b: &Basis, z: &[f64]) -> Vec<f64> {
+    match &b.pm {
+        Some(pm) => {
+            let plus = pm.pairs(0) * pm.lambda[0].len();
+            pm.to_tuples([&z[..plus], &z[plus..]])
+        }
+        None => z.to_vec(),
+    }
 }
 
 /// `data` on GPU 0, at least one double long.
@@ -201,14 +309,13 @@ fn apply(
     let mut out = budget.device::<f64>(0, to_len.max(1));
     on.zero(&mut out).unwrap();
     let mut work = budget.device::<f64>(0, scratch(pair, &inputs.space.counts).unwrap());
-    let from_len = y_len;
     sigma(
         gpu,
         pair,
         inputs,
         h,
         kept,
-        &part(&y, 0, from_len),
+        &part(&y, 0, y_len),
         &mut part_mut(&mut out, 0, to_len),
         &mut work,
     )
@@ -216,59 +323,94 @@ fn apply(
     read(budget, on, &part(&out, 0, to_len))
 }
 
-/// The oracle's cases with a core and an active orbital.
-fn cases() -> impl Iterator<Item = Case> {
-    CASES
-        .into_iter()
-        .map(Case::read)
-        .filter(|c| c.space.counts.act > 0 && c.space.counts.core > 0)
-}
-
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn sigma_matches_the_oracle() {
+/// Each pair of [`PAIRS`] (its index) at each of the oracle's cases with
+/// a core and an active orbital, over its two bases and its factors.
+fn each_pair(
+    mut check: impl FnMut(
+        &Case,
+        usize,
+        (&Basis, &Basis),
+        &dyn Fn((Class, Class), &[f64], usize) -> Vec<f64>,
+    ),
+) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for case in cases() {
-        let name = case.name;
+    for case in CASES.into_iter().map(Case::read) {
+        if case.space.counts.act == 0 || case.space.counts.core == 0 {
+            continue;
+        }
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
-        let dir = format!("caspt2/{name}");
-        for (p, q) in PAIRS {
+        for (k, (p, q)) in PAIRS.into_iter().enumerate() {
             let (bp, bq) = (
                 basis(&budget, &gpu, p, &inputs),
                 basis(&budget, &gpu, q, &inputs),
             );
             let h = factors(&budget, &gpu, (p, q), &inputs, (&bp, &bq));
-            for ((to, bt), (from, bf)) in [((p, &bp), (q, &bq)), ((q, &bq), (p, &bp))] {
-                let probe = to_pc(from, &case, &npy(&dir, &format!("probe_{from:?}")));
-                let y = into_basis(bf, true, &probe);
-                let raw = to_pc(to, &case, &npy(&dir, &format!("sigma_{to:?}_{from:?}")));
-                let want = into_basis(bt, false, &raw);
-                let got = apply(
-                    &budget,
-                    &gpu,
-                    (to, from),
-                    &inputs,
-                    &h,
-                    (bt.m, bf.m),
-                    &y,
-                    want.len(),
-                );
-                let scale = want.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
-                let miss = got
-                    .iter()
-                    .zip(&want)
-                    .fold(0.0_f64, |a, (x, y)| a.max((x - y).abs()));
-                assert!(
-                    miss <= ORACLE * scale,
-                    "{name}: σ {to:?} ← {from:?} off the oracle's by {miss:e} of {scale:e}"
-                );
-            }
+            let run = |pair: (Class, Class), y: &[f64], to_len: usize| {
+                let kept = if pair == (p, q) {
+                    (bp.m, bq.m)
+                } else {
+                    (bq.m, bp.m)
+                };
+                apply(&budget, &gpu, pair, &inputs, &h, kept, y, to_len)
+            };
+            check(&case, k, (&bp, &bq), &run);
         }
     }
+}
+
+/// The largest |x − y| and the largest |y|.
+fn miss(got: &[f64], want: &[f64]) -> (f64, f64) {
+    assert_eq!(got.len(), want.len());
+    let scale = want.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
+    let miss = got
+        .iter()
+        .zip(want)
+        .fold(0.0_f64, |a, (x, y)| a.max((x - y).abs()));
+    (miss, scale)
+}
+
+/// σ both ways against the oracle's, per tuple or (`pm`) a paired class's
+/// side in its ± coordinates.
+fn against_the_oracle(pm: bool) {
+    each_pair(|case, _, (bp, bq), run| {
+        let (name, c) = (case.name, case.space.counts);
+        let dir = format!("caspt2/{name}");
+        for (bt, bf) in [(bp, bq), (bq, bp)] {
+            let (to, from) = (bt.class, bf.class);
+            let probe = to_pc(from, case, &npy(&dir, &format!("probe_{from:?}")));
+            let raw = to_pc(to, case, &npy(&dir, &format!("sigma_{to:?}_{from:?}")));
+            let want = into_basis(bt, false, &raw);
+            let (got, want) = if pm {
+                let z = to_pm(bf, &covariant(bf, &c, &probe));
+                let got = run((to, from), &to_tuples(bf, &z), want.len());
+                (to_pm(bt, &got), to_pm(bt, &want))
+            } else {
+                let y = into_basis(bf, true, &probe);
+                (run((to, from), &y, want.len()), want)
+            };
+            let (miss, scale) = miss(&got, &want);
+            assert!(
+                miss <= ORACLE * scale,
+                "{name}: σ {to:?} ← {from:?} (± {pm}) off the oracle's by {miss:e} of {scale:e}"
+            );
+        }
+    });
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn sigma_matches_the_oracle() {
+    against_the_oracle(false);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pm_sigma_matches_the_oracle() {
+    against_the_oracle(true);
 }
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
@@ -286,62 +428,63 @@ fn seeded(seed: u64, len: usize) -> Vec<f64> {
         .collect()
 }
 
+/// A class's tuples in the case.
+fn tuples(case: &Case, b: &Basis) -> usize {
+    let labels = &case.record["labels"][format!("{:?}", b.class)];
+    let all: usize = (labels.as_array().expect("labels").iter())
+        .map(|x| x.as_u64().expect("an extent") as usize)
+        .product();
+    all / b.d
+}
+
+/// A class's coordinates: `m` a tuple, or a paired class's ± ones (`pm`).
+fn coordinates(case: &Case, b: &Basis, pm: bool) -> usize {
+    match (&b.pm, pm) {
+        (Some(p), true) => (0..2).map(|k| p.pairs(k) * p.lambda[k].len()).sum(),
+        _ => tuples(case, b) * b.m,
+    }
+}
+
+/// ⟨a, σ_P(b)⟩ against ⟨b, σ_Q(a)⟩, per tuple or (`pm`) in the ±
+/// coordinates.
+fn symmetric(pm: bool, seed: u64) {
+    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+    each_pair(|case, k, (bp, bq), run| {
+        let name = case.name;
+        let (p, q) = (bp.class, bq.class);
+        let a = seeded(seed + 2 * k as u64, coordinates(case, bp, pm));
+        let b = seeded(seed + 1 + 2 * k as u64, coordinates(case, bq, pm));
+        let (np, nq) = (tuples(case, bp) * bp.m, tuples(case, bq) * bq.m);
+        let (ya, yb) = if pm {
+            (to_tuples(bp, &a), to_tuples(bq, &b))
+        } else {
+            (a.clone(), b.clone())
+        };
+        let (sp, sq) = (run((p, q), &yb, np), run((q, p), &ya, nq));
+        let (sp, sq) = if pm {
+            (to_pm(bp, &sp), to_pm(bq, &sq))
+        } else {
+            (sp, sq)
+        };
+        let (x, y) = (dot(&a, &sp), dot(&b, &sq));
+        let norm = |v: &[f64]| dot(v, v).sqrt();
+        let bound = (norm(&a) * norm(&sp)).max(norm(&b) * norm(&sq));
+        let miss = (x - y).abs();
+        assert!(
+            miss <= SYMMETRY * bound,
+            "{name}: ⟨a, σ_{p:?}(b)⟩ {x:e} off ⟨b, σ_{q:?}(a)⟩ {y:e} by {miss:e} (± {pm})"
+        );
+    });
+}
+
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sigma_is_symmetric() {
-    let ledger = ledger();
-    let budget = ledger.budget("test");
-    let gpu = GpuResources::new(0, 0);
-    let gpu = gpu.lock().unwrap();
-    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
-    for case in cases() {
-        let name = case.name;
-        let card = OnCard::new(&budget, &gpu, &case);
-        let inputs = card.inputs(&case);
-        for (k, (p, q)) in PAIRS.into_iter().enumerate() {
-            let (bp, bq) = (
-                basis(&budget, &gpu, p, &inputs),
-                basis(&budget, &gpu, q, &inputs),
-            );
-            let h = factors(&budget, &gpu, (p, q), &inputs, (&bp, &bq));
-            let count = |class: Class, d: usize| -> usize {
-                let labels = &case.record["labels"][format!("{class:?}")];
-                let all: usize = (labels.as_array().expect("labels").iter())
-                    .map(|x| x.as_u64().expect("an extent") as usize)
-                    .product();
-                all / d
-            };
-            let (tp, tq) = (count(p, bp.d), count(q, bq.d));
-            let a = seeded(4708 + 2 * k as u64, tp * bp.m);
-            let b = seeded(4709 + 2 * k as u64, tq * bq.m);
-            let sp = apply(
-                &budget,
-                &gpu,
-                (p, q),
-                &inputs,
-                &h,
-                (bp.m, bq.m),
-                &b,
-                a.len(),
-            );
-            let sq = apply(
-                &budget,
-                &gpu,
-                (q, p),
-                &inputs,
-                &h,
-                (bq.m, bp.m),
-                &a,
-                b.len(),
-            );
-            let (x, y) = (dot(&a, &sp), dot(&b, &sq));
-            let norm = |v: &[f64]| dot(v, v).sqrt();
-            let bound = (norm(&a) * norm(&sp)).max(norm(&b) * norm(&sq));
-            let miss = (x - y).abs();
-            assert!(
-                miss <= SYMMETRY * bound,
-                "{name}: ⟨a, σ_{p:?}(b)⟩ {x:e} off ⟨b, σ_{q:?}(a)⟩ {y:e} by {miss:e}"
-            );
-        }
-    }
+    symmetric(false, 4708);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pm_sigma_is_symmetric() {
+    symmetric(true, 5386);
 }
