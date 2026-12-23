@@ -3,13 +3,16 @@
 //! Wigner distribution ([`ensemble`], `note.md` §9).
 //!
 //! A step moves the basis from `t_n` to `t_{n+1}` and then reads each TBF's
-//! coupling `Λ` at `t_{n+1}`. A maximum at `t_n` is known only then, so the
+//! coupling `Λ` at `t_{n+1}`; in a coupling region, with
+//! [`Refine::coupling`], a step is one substep of its interval and its end
+//! a point of the run (#5429). A maximum at `t_n` is known only then, so the
 //! loop keeps the basis of every point. On a coupling region's first spawn
 //! it goes back to where the region began (or to `t_n` without
 //! back-propagation), adds the child there with zero amplitude, and runs on.
 //! What it evaluated before going back is kept, by TBF and point, so that
 //! the rebuilt basis evaluates only what involves the child ([`run`]).
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
@@ -54,8 +57,9 @@ pub struct Settings {
     /// [`alone`] builds the basis with them); 1 is the midpoint exponential.
     pub substeps: usize,
     /// How each interval of `dt` is refined when a substep is refused
-    /// ([`refine`], #5420); `None`, never: every step is taken whole and
-    /// the first refused one stops the run.
+    /// ([`refine`], #5420), and in a coupling region ([`Refine::coupling`],
+    /// #5429); `None`, never: every step is taken whole and the first
+    /// refused one stops the run.
     pub refine: Option<Refine>,
     /// How the basis is selected at a point where no coupling region is
     /// open ([`selection`], #5424); `None`, never.
@@ -164,27 +168,100 @@ pub fn couplings(state: usize, states: usize, mode: Coupling) -> Vec<(usize, usi
     }
 }
 
+/// A point of the run: the grid's point `n` (`t = n·dt`), or, within the
+/// interval from it, the end of substep `at` of `2^level` (an interval taken
+/// in a coupling region, [`Refine::coupling`], #5429), in lowest terms: `at`
+/// odd, or `level` and `at` 0 on the grid. Ordered by time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Tick {
+    n: usize,
+    level: usize,
+    at: usize,
+}
+
+impl Tick {
+    fn grid(n: usize) -> Self {
+        Tick { n, level: 0, at: 0 }
+    }
+
+    /// The end of substep `sub` of `2^level` of the interval from `n`, so
+    /// that `sub + 1 = 2^level` is the grid's next point.
+    fn after(n: usize, mut level: usize, sub: usize) -> Self {
+        let mut at = sub + 1;
+        if at == 1 << level {
+            return Tick::grid(n + 1);
+        }
+        while level > 0 && at.is_multiple_of(2) {
+            at /= 2;
+            level -= 1;
+        }
+        Tick { n, level, at }
+    }
+
+    fn on_grid(&self) -> bool {
+        self.level == 0
+    }
+
+    /// The substeps of `2^level` (at least its own) of its interval before it.
+    fn sub(&self, level: usize) -> usize {
+        self.at << (level - self.level)
+    }
+
+    /// `t`, as the run at `dt / 2^level` reaches it: `(n·2^level + at)·(dt/2^level)`,
+    /// the same bits as the grid's `n·dt` at `level` 0.
+    fn time(&self, dt: f64) -> f64 {
+        let count = 1_usize << self.level;
+        ((self.n << self.level) + self.at) as f64 * (dt / count as f64)
+    }
+}
+
+impl Ord for Tick {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.n
+            .cmp(&other.n)
+            .then((self.at << other.level).cmp(&(other.at << self.level)))
+    }
+}
+
+impl PartialOrd for Tick {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// What a TBF watches of its coupling to one other state: the last three
-/// `Λ`, and the point index at which the current excursion above the
-/// threshold began (`None` below it).
+/// `Λ`, and the point at which the current excursion above the threshold
+/// began (`None` below it).
 #[derive(Clone, Debug, Default)]
 struct Watch {
     values: Vec<f64>,
-    entry: Option<usize>,
+    entry: Option<Tick>,
 }
 
 /// Per TBF, per state (empty towards its own).
 type History = Vec<Vec<Watch>>;
 
-/// Reads `Λ` at point `k` of every TBF into `history`.
-fn record<C: Clone>(history: &mut History, basis: &Basis<C>, k: usize, settings: &Settings) {
+/// Whether any TBF's coupling to any state is in a region.
+fn open(history: &History) -> bool {
+    history.iter().flatten().any(|w| w.entry.is_some())
+}
+
+/// Reads `Λ` at point `k` of every TBF into `history`, mode `Overlap`'s
+/// over the step of `step` that ended there.
+fn record<C: Clone>(
+    history: &mut History,
+    basis: &Basis<C>,
+    k: Tick,
+    settings: &Settings,
+    step: f64,
+) {
     let averaged = matches!(settings.elements, Elements::Quadrature(_));
     for (index, (h, t)) in history.iter_mut().zip(basis.tbfs()).enumerate() {
         for (j, w) in h.iter_mut().enumerate() {
             if j == t.state() {
                 continue;
             }
-            let at_centre = spawn::strength(t, j, settings.mode, settings.dt);
+            let at_centre = spawn::strength(t, j, settings.mode, step);
             if let Some(l) = at_centre {
                 w.values.push(l);
                 if w.values.len() > 3 {
@@ -211,7 +288,7 @@ fn record<C: Clone>(history: &mut History, basis: &Basis<C>, k: usize, settings:
 }
 
 /// The coupling regions whose first child is made: (parent, state, entry).
-type Regions = HashSet<(usize, usize, usize)>;
+type Regions = HashSet<(usize, usize, Tick)>;
 
 /// The basis, the watches, the regions and the TBFs' identities at one
 /// point, after that point's spawns.
@@ -222,9 +299,10 @@ type Snapshot<C> = (Basis<C>, History, Regions, Track, Vec<Id>);
 type Id = usize;
 
 /// What a kept evaluation was for; with its place in the scope's calls, the
-/// cache's key. Every `point` is a step index, `t = point · dt`. A step's
-/// keys name the interval from `point`, the level it is taken at (`2^level`
-/// substeps, [`Settings::refine`]) and the substep.
+/// cache's key. A step's keys name the interval from the grid's `point`,
+/// the level it is taken at (`2^level` substeps, [`Settings::refine`]) and
+/// the substep; a spawn's and a back-propagation's the run's point, on the
+/// grid or a substep's end ([`Tick`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     /// TBF `id`'s substep `sub` at `level` of the interval from `point`.
@@ -250,19 +328,18 @@ enum Key {
     Spawn {
         parent: Id,
         state: usize,
-        point: usize,
+        point: Tick,
     },
     /// A first child's back-propagation from its spawn at `point`.
-    Back { child: Id, point: usize },
+    Back { child: Id, point: Tick },
 }
 
 impl Key {
-    fn point(&self) -> usize {
+    /// Whether a rebuild to `frontier` or later can ask for it again.
+    fn reached_from(&self, frontier: Tick) -> bool {
         match *self {
-            Key::Tbf { point, .. }
-            | Key::Pair { point, .. }
-            | Key::Spawn { point, .. }
-            | Key::Back { point, .. } => point,
+            Key::Tbf { point, .. } | Key::Pair { point, .. } => point >= frontier.n,
+            Key::Spawn { point, .. } | Key::Back { point, .. } => point >= frontier,
         }
     }
 }
@@ -288,7 +365,7 @@ struct Memo<'a, E: Electronic> {
     /// a refusal is kept too, so that a rebuild repeats none.
     refused: HashMap<(Key, usize), usize>,
     /// Each child's identity by (parent, state, point made, point joined).
-    children: HashMap<(Id, usize, usize, usize), Id>,
+    children: HashMap<(Id, usize, Tick, Tick), Id>,
     next: Id,
 }
 
@@ -317,7 +394,7 @@ impl<'a, E: Electronic> Memo<'a, E> {
     }
 
     /// The identity of `parent`'s child on `state` made at `made` and joined at `joined`.
-    fn child(&mut self, parent: Id, state: usize, made: usize, joined: usize) -> Id {
+    fn child(&mut self, parent: Id, state: usize, made: Tick, joined: Tick) -> Id {
         let next = &mut self.next;
         *self
             .children
@@ -328,10 +405,10 @@ impl<'a, E: Electronic> Memo<'a, E> {
             })
     }
 
-    /// Drops what was evaluated before `point`.
-    fn prune(&mut self, point: usize) {
-        self.kept.retain(|(k, _), _| k.point() >= point);
-        self.refused.retain(|(k, _), _| k.point() >= point);
+    /// Drops what no rebuild to `frontier` or later asks for.
+    fn prune(&mut self, frontier: Tick) {
+        self.kept.retain(|(k, _), _| k.reached_from(frontier));
+        self.refused.retain(|(k, _), _| k.reached_from(frontier));
     }
 }
 
@@ -419,6 +496,16 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 /// same region where no TBF on the state overlaps the would-be child above
 /// [`spawn::OVERLAP_CAP`], the child joining there.
 ///
+/// With [`Refine::coupling`] above 0, an interval with a region open at its
+/// start (any TBF's `Λ` towards any state above the threshold) is taken at
+/// that level, and each of its substeps' ends is a point: the watch, its
+/// maximum, the spawn point, a region's start, the points a back-propagation
+/// steps through and a rebuild goes back to, and the selection's reading
+/// that no region is open. An interval taken whole that ends with a region
+/// open is refused ([`Trigger::Coupling`]) and retaken at the level; a
+/// refused substep within one retakes the interval from its start one level
+/// finer. The output stays on the grid.
+///
 /// Going back repeats no evaluation: the run keeps each TBF's step, each
 /// centroid's evaluation, each spawn's and each back-propagation's, by the
 /// TBFs' identities (an initial TBF, or a child by its parent, state and
@@ -467,18 +554,21 @@ struct State<C> {
     /// The initial norm.
     n0: f64,
     /// The point the next step starts from.
-    n: usize,
+    at: Tick,
+    /// The level of the interval `at` is within, its substeps watched
+    /// ([`Refine::coupling`]); at a point of the grid, the level a refused
+    /// interval is retaken at, else `None`: the interval's own choice.
+    level: Option<usize>,
     basis: Basis<C>,
     history: History,
     first: Regions,
     track: Track,
     spawns: Vec<Spawn>,
     refusals: Vec<(f64, spawn::Refusal)>,
-    /// The snapshots of points `base..`: none before the earliest point a
-    /// rebuild can go back to.
-    base: usize,
-    snapshots: Vec<Snapshot<C>>,
-    /// The points before this are final, and in the output if there is one.
+    /// The snapshot of every point from the earliest a rebuild can go back
+    /// to, with its `level`.
+    snapshots: Vec<(Tick, Option<usize>, Snapshot<C>)>,
+    /// The grid's points before this are final, and in the output if there is one.
     written: usize,
     output: Option<Output>,
     /// The generator of [`Settings::selection`]'s draws, and its selections so
@@ -511,29 +601,34 @@ impl<C: Clone> State<C> {
             settings.substeps,
             "the settings' substeps are the basis's"
         );
+        let at = Tick::grid(0);
         let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
-        record(&mut history, &basis, 0, settings);
+        record(&mut history, &basis, at, settings, settings.dt);
         let first = Regions::new();
         let track = Track::default();
         let snapshots = vec![(
-            basis.clone(),
-            history.clone(),
-            first.clone(),
-            track.clone(),
-            memo.ids.clone(),
+            at,
+            None,
+            (
+                basis.clone(),
+                history.clone(),
+                first.clone(),
+                track.clone(),
+                memo.ids.clone(),
+            ),
         )];
         State {
             states,
             settings: *settings,
             n0: basis.norm(),
-            n: 0,
+            at,
+            level: None,
             basis,
             history,
             first,
             track,
             spawns: vec![],
             refusals: vec![],
-            base: 0,
             snapshots,
             written: 0,
             output,
@@ -542,16 +637,36 @@ impl<C: Clone> State<C> {
         }
     }
 
-    fn snapshot(&self, point: usize) -> &Snapshot<C> {
-        &self.snapshots[point - self.base]
+    fn snapshot(&self, point: Tick) -> &Snapshot<C> {
+        let i = self
+            .snapshots
+            .binary_search_by(|x| x.0.cmp(&point))
+            .expect("a snapshot at every point a rebuild goes back to");
+        &self.snapshots[i].2
+    }
+
+    /// Back to the snapshot of `point`: every later point, spawn and
+    /// refusal dropped, and the step from it next.
+    fn back_to<E: Electronic>(&mut self, memo: &mut Memo<'_, E>, point: Tick) {
+        let i = self
+            .snapshots
+            .binary_search_by(|x| x.0.cmp(&point))
+            .expect("a snapshot at every point a rebuild goes back to");
+        self.snapshots.truncate(i + 1);
+        let (at, level, snapshot) = self.snapshots[i].clone();
+        (self.at, self.level) = (at, level);
+        (self.basis, self.history, self.first, self.track, memo.ids) = snapshot;
+        let t = at.time(self.settings.dt);
+        self.spawns.retain(|sp| sp.joined <= t);
+        self.refusals.retain(|(r, _)| *r <= t);
     }
 }
 
 /// What [`drive`] calls to write a checkpoint.
 type Save<'s, E, C> = dyn FnMut(&Memo<'_, E>, &State<C>) -> Result<(), Error> + 's;
 
-/// Runs `s` to the readout or to `stop`, calling `save` at every point
-/// reached that is a multiple of `every` (0: never) and at `stop`.
+/// Runs `s` to the readout or to `stop`, calling `save` at every point of
+/// the grid reached that is a multiple of `every` (0: never) and at `stop`.
 fn drive<C: Clone, E: Electronic<Carried = C>>(
     memo: &mut Memo<'_, E>,
     s: &mut State<C>,
@@ -565,10 +680,24 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
     } = settings;
     let states = s.states;
     let steps = (settings.time / dt).round() as usize;
-    'steps: while s.n < steps {
-        let n = s.n;
-        let t = n as f64 * dt;
+    // The level an interval in a coupling region is taken at, if any.
+    let coupling = settings
+        .refine
+        .filter(|r| r.coupling > 0)
+        .map(|r| r.coupling.max(r.least));
+    'steps: while s.at < Tick::grid(steps) {
+        let from = s.at;
+        let n = from.n;
+        let t = from.time(dt);
         let n0 = s.n0;
+        // The level of a step within an interval watched at its substeps:
+        // one already within it, a retaken interval's, or one in a region
+        // at its start (#5429); `None`, the interval whole.
+        let watched = match (from.on_grid(), s.level) {
+            (false, level) => Some(level.expect("a point within an interval has its level")),
+            (true, Some(level)) => Some(level),
+            (true, None) => coupling.filter(|_| open(&s.history)),
+        };
         // The matrices at the last accepted substep's end, for the selection.
         let mut at_end: Option<basis::Matrices> = None;
         // One substep of `h`, its norm's drift and bound in `track`; under
@@ -609,11 +738,12 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             }
             Ok(None)
         };
-        match &settings.refine {
-            None => {
+        let (next, h) = match (watched, &settings.refine) {
+            (None, None) => {
                 substep(&mut s.basis, &mut s.track, 0, 0, dt)?;
+                (Tick::grid(n + 1), dt)
             }
-            Some(r) => {
+            (None, Some(r)) => {
                 let mut rejections = s.track.rejections;
                 let mut taken = (s.basis.clone(), s.track.clone());
                 refine::interval(
@@ -630,13 +760,50 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 })?;
                 (s.basis, s.track) = taken;
                 s.track.rejections = rejections;
+                (Tick::grid(n + 1), dt)
             }
+            (Some(level), refine) => {
+                let sub = from.sub(level);
+                let h = dt / (1_usize << level) as f64;
+                if let Some(trigger) = substep(&mut s.basis, &mut s.track, level, sub, h)? {
+                    // As [`refine::interval`]: the interval retaken from its
+                    // start one level finer, its points dropped.
+                    let r = refine.expect("a watched interval is refined");
+                    let mut rejections = s.track.rejections;
+                    rejections.add(trigger);
+                    if level >= r.levels {
+                        return Err(Error::Floor(Floor {
+                            time: n as f64 * dt,
+                            substep: h,
+                            trigger,
+                        }));
+                    }
+                    s.back_to(memo, Tick::grid(n));
+                    s.track.rejections = rejections;
+                    s.level = Some(level + 1);
+                    continue 'steps;
+                }
+                (Tick::after(n, level, sub), h)
+            }
+        };
+        s.level = watched.filter(|_| !next.on_grid());
+        record(&mut s.history, &s.basis, next, &settings, h);
+        // An interval taken whole that ends in a region: retaken from its
+        // start at the region's level.
+        if let (None, Some(level)) = (watched, coupling)
+            && open(&s.history)
+        {
+            let mut rejections = s.track.rejections;
+            rejections.add(Trigger::Coupling);
+            s.back_to(memo, Tick::grid(n));
+            s.track.rejections = rejections;
+            s.level = Some(level);
+            continue 'steps;
         }
-        record(&mut s.history, &s.basis, n + 1, &settings);
 
-        // A first child at a maximum at t_n.
-        for (i, h) in s.history.iter().enumerate() {
-            for (j, w) in h.iter().enumerate() {
+        // A first child at a maximum at the step's start.
+        for (i, w) in s.history.iter().enumerate() {
+            for (j, w) in w.iter().enumerate() {
                 let (Ok(last), Some(entry)) = (<[f64; 3]>::try_from(w.values.as_slice()), w.entry)
                 else {
                     continue;
@@ -645,22 +812,22 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     continue;
                 }
                 let start = if spawning.back_propagation {
-                    entry.min(n)
+                    entry.min(from)
                 } else {
-                    n
+                    from
                 };
                 let joining = s.snapshot(start).0.tbfs().len();
                 if joining >= spawning.cap {
                     s.refusals.push((t, spawn::Refusal::Capped(joining)));
                     continue;
                 }
-                let at = &s.snapshots[n - s.base].0;
+                let at = &s.snapshot(from).0;
                 let parent = &at.tbfs()[i];
                 let parent_id = memo.ids[i];
                 memo.scope(Some(Key::Spawn {
                     parent: parent_id,
                     state: j,
-                    point: n,
+                    point: from,
                 }));
                 let made = spawn::child(
                     memo,
@@ -685,17 +852,29 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     &child.motion().force,
                     &parent.gaussian().width,
                 );
-                let id = memo.child(parent_id, j, n, start);
+                let id = memo.child(parent_id, j, from, start);
+                // The run's own steps from `start` to `from`, latest first:
+                // each from its end, at the finer of its two ends' levels.
+                let points: Vec<Tick> = s
+                    .snapshots
+                    .iter()
+                    .map(|x| x.0)
+                    .filter(|&p| start <= p && p <= from)
+                    .collect();
+                let back: Vec<(f64, usize)> = points
+                    .windows(2)
+                    .rev()
+                    .map(|w| (w[1].time(dt), w[0].level.max(w[1].level)))
+                    .collect();
                 memo.scope(Some(Key::Back {
                     child: id,
-                    point: n,
+                    point: from,
                 }));
                 let mut rejected = Rejections::default();
                 let back = spawn::back_refined(
                     memo,
                     child,
-                    t,
-                    n - start,
+                    &back,
                     dt,
                     settings.refine.as_ref(),
                     &mut rejected,
@@ -705,18 +884,12 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     Halt::Failed(error) => Error::Back { time: t, error },
                     Halt::Floor(f) => Error::Floor(f),
                 })?;
-                let joined = start as f64 * dt;
-                let ids;
-                (s.basis, s.history, s.first, s.track, ids) = s.snapshot(start).clone();
-                memo.ids = ids;
+                s.back_to(memo, start);
                 s.track.rejections += rejected;
                 s.first.insert((i, j, entry));
-                s.snapshots.truncate(start - s.base + 1);
-                s.spawns.retain(|sp| sp.joined <= joined);
-                s.refusals.retain(|(r, _)| *r <= joined);
                 s.spawns.push(Spawn {
                     time: t,
-                    joined,
+                    joined: start.time(dt),
                     parent: i,
                     child: s.basis.tbfs().len(),
                     state: j,
@@ -727,22 +900,21 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 s.basis.add(child);
                 s.history.push(vec![Watch::default(); states]);
                 memo.ids.push(id);
-                let base = s.base;
-                s.snapshots[start - base] = (
+                let last = s.snapshots.len() - 1;
+                s.snapshots[last].2 = (
                     s.basis.clone(),
                     s.history.clone(),
                     s.first.clone(),
                     s.track.clone(),
                     memo.ids.clone(),
                 );
-                s.n = start;
                 continue 'steps;
             }
         }
 
-        // Repeated children at t_{n+1}.
+        // Repeated children at the step's end.
         if spawning.repeated {
-            let t1 = (n + 1) as f64 * dt;
+            let t1 = next.time(dt);
             for i in 0..s.basis.tbfs().len() {
                 for j in 0..states {
                     let w = &s.history[i][j];
@@ -760,7 +932,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     memo.scope(Some(Key::Spawn {
                         parent: parent_id,
                         state: j,
-                        point: n + 1,
+                        point: next,
                     }));
                     let made = spawn::child(
                         memo,
@@ -794,7 +966,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                             });
                             s.basis.add(child);
                             s.history.push(vec![Watch::default(); states]);
-                            let id = memo.child(parent_id, j, n + 1, n + 1);
+                            let id = memo.child(parent_id, j, next, next);
                             memo.ids.push(id);
                         }
                         // The usual case while the last child is near.
@@ -804,22 +976,29 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 }
             }
         }
-        if let (Some(rule), Some(m)) = (&settings.selection, &at_end) {
-            select(s, memo, rule, m, (n + 1) as f64 * dt);
+        // On the grid alone, which a refusal never goes back past.
+        if let (Some(rule), Some(m), true) = (&settings.selection, &at_end, next.on_grid()) {
+            select(s, memo, rule, m, next.time(dt));
         }
         s.snapshots.push((
-            s.basis.clone(),
-            s.history.clone(),
-            s.first.clone(),
-            s.track.clone(),
-            memo.ids.clone(),
+            next,
+            s.level,
+            (
+                s.basis.clone(),
+                s.history.clone(),
+                s.first.clone(),
+                s.track.clone(),
+                memo.ids.clone(),
+            ),
         ));
         // A rebuild goes back to the start of a region whose first child is
         // not made yet, or to a point not yet reached. One to point p
         // restores p's regions, so it reopens every region decided after p
         // (a refused first child is decided where it was refused, not at
         // its region's entry, #5484), whose replay goes back to its entry in
-        // turn: the points before the earliest of these are final.
+        // turn; and a refusal goes back from a point within an interval to
+        // the interval's start: the points before the start of the interval
+        // of the earliest of these are final.
         let first = &s.first;
         let open = s
             .history
@@ -828,7 +1007,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             .flat_map(|(i, h)| h.iter().enumerate().map(move |(j, w)| (i, j, w.entry)))
             .filter_map(|(i, j, entry)| entry.filter(|&e| !first.contains(&(i, j, e))))
             .min();
-        let mut frontier = open.unwrap_or(n + 1);
+        let mut frontier = open.unwrap_or(next);
         while let Some(e) = s
             .first
             .difference(&s.snapshot(frontier).2)
@@ -838,17 +1017,21 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         {
             frontier = e;
         }
+        let frontier = Tick::grid(frontier.n);
         memo.prune(frontier);
         settle(s, frontier)?;
-        s.n += 1;
-        if (every > 0 && s.n.is_multiple_of(every)) || stop == Some(s.n) {
-            save(memo, s)?;
-        }
-        if stop == Some(s.n) {
-            return Ok(Ended::Stopped { point: s.n });
+        s.at = next;
+        if next.on_grid() {
+            let p = next.n;
+            if (every > 0 && p.is_multiple_of(every)) || stop == Some(p) {
+                save(memo, s)?;
+            }
+            if stop == Some(p) {
+                return Ok(Ended::Stopped { point: p });
+            }
         }
     }
-    settle(s, steps + 1)?;
+    settle(s, Tick::grid(steps + 1))?;
     Ok(Ended::Done(Box::new(Outcome {
         basis: s.basis.clone(),
         spawns: s.spawns.clone(),
@@ -871,7 +1054,7 @@ fn select<C: Clone, E: Electronic>(
     end: &basis::Matrices,
     time: f64,
 ) {
-    if s.history.iter().flatten().any(|w| w.entry.is_some()) {
+    if open(&s.history) {
         return;
     }
     let due = selection::due(rule, &s.spawns, &s.selections, time);
@@ -901,24 +1084,25 @@ fn select<C: Clone, E: Electronic>(
     s.selections.push(selected);
 }
 
-/// The points before `frontier` are final: written out, and their snapshots dropped.
-fn settle<C: Clone>(s: &mut State<C>, frontier: usize) -> Result<(), Error> {
-    if frontier <= s.written {
-        return Ok(());
-    }
+/// The points before `frontier` are final: those of the grid written out,
+/// and every snapshot before it dropped.
+fn settle<C: Clone>(s: &mut State<C>, frontier: Tick) -> Result<(), Error> {
+    let before = s.snapshots.partition_point(|x| x.0 < frontier);
+    let written = s.written;
+    let finals = || {
+        s.snapshots[..before]
+            .iter()
+            .filter(move |x| x.0.on_grid() && x.0.n >= written)
+            .map(|x| (x.0.n, &x.2.0))
+    };
     if let Some(o) = &s.output {
-        let points = s.written..frontier;
-        let snaps = &s.snapshots[s.written - s.base..frontier - s.base];
-        o.append(
-            points.zip(snaps.iter().map(|x| &x.0)),
-            &s.settings,
-            s.states,
-        )?;
+        o.append(finals(), &s.settings, s.states)?;
     }
-    s.written = frontier;
-    let keep_from = frontier.min(s.base + s.snapshots.len() - 1);
-    s.snapshots.drain(..keep_from - s.base);
-    s.base = keep_from;
+    if let Some((n, _)) = finals().next_back() {
+        s.written = n + 1;
+    }
+    let dropped = before.min(s.snapshots.len() - 1);
+    s.snapshots.drain(..dropped);
     Ok(())
 }
 
@@ -1176,7 +1360,7 @@ type Kept<C> = (
     Vec<Id>,
     HashMap<(Key, usize), (Point, C)>,
     HashMap<(Key, usize), usize>,
-    HashMap<(Id, usize, usize, usize), Id>,
+    HashMap<(Id, usize, Tick, Tick), Id>,
     Id,
 );
 
@@ -1200,7 +1384,8 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
     w.field("states", &s.states);
     w.field("settings", &s.settings);
     w.field("n0", &s.n0);
-    w.field("point", &s.n);
+    w.field("at", &s.at);
+    w.field("level", &s.level);
     w.field("written", &s.written);
     w.field("populations", &lengths[0]);
     w.field("tbfs", &lengths[1]);
@@ -1224,9 +1409,10 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
     w.field("refused", &memo.refused);
     w.field("children", &memo.children);
     w.field("next", &memo.next);
-    w.field("base", &s.base);
     w.field("snapshots", &s.snapshots.len());
-    for (basis, history, first, track, ids) in &s.snapshots {
+    for (at, level, (basis, history, first, track, ids)) in &s.snapshots {
+        w.field("at", at);
+        w.field("level", level);
         w.field("basis", basis);
         w.field("history", history);
         w.field("first", first);
@@ -1247,7 +1433,8 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
         let states = r.field("states")?;
         let settings = r.field("settings")?;
         let n0 = r.field("n0")?;
-        let n = r.field("point")?;
+        let at = r.field("at")?;
+        let level = r.field("level")?;
         let written = r.field("written")?;
         let lengths = [r.field("populations")?, r.field("tbfs")?];
         r.name("backend")?;
@@ -1269,16 +1456,19 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
         let refused = r.field("refused")?;
         let children = r.field("children")?;
         let next = r.field("next")?;
-        let base = r.field("base")?;
         let count: usize = r.field("snapshots")?;
         let mut snapshots = Vec::with_capacity(count);
         for _ in 0..count {
             snapshots.push((
-                r.field("basis")?,
-                r.field("history")?,
-                r.field("first")?,
-                r.field("track")?,
-                r.field("ids")?,
+                r.field("at")?,
+                r.field("level")?,
+                (
+                    r.field("basis")?,
+                    r.field("history")?,
+                    r.field("first")?,
+                    r.field("track")?,
+                    r.field("ids")?,
+                ),
             ));
         }
         let rng = r.field("rng")?;
@@ -1289,14 +1479,14 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
                 states,
                 settings,
                 n0,
-                n,
+                at,
+                level,
                 basis,
                 history,
                 first,
                 track,
                 spawns,
                 refusals,
-                base,
                 snapshots,
                 written,
                 output: None,
@@ -1368,61 +1558,87 @@ impl<C> Field<C> for Track {
     }
 }
 
+impl<C> Field<C> for Tick {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        (self.n, self.level, self.at).put(w);
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        let (n, level, at) = Field::get(r)?;
+        Ok(Tick { n, level, at })
+    }
+}
+
 impl<C> Field<C> for Key {
     fn put(&self, w: &mut Writer<'_, C>) {
-        let (name, a, b, c, d, e) = match *self {
+        match *self {
             Key::Tbf {
                 id,
                 point,
                 level,
                 sub,
-            } => ("Tbf", id, point, level, sub, 0),
+            } => {
+                w.token("Tbf");
+                (id, point, level, sub).put(w);
+            }
             Key::Pair {
                 bra,
                 ket,
                 point,
                 level,
                 at,
-            } => ("Pair", bra, ket, point, level, at),
+            } => {
+                w.token("Pair");
+                (bra, ket, point).put(w);
+                (level, at).put(w);
+            }
             Key::Spawn {
                 parent,
                 state,
                 point,
-            } => ("Spawn", parent, state, point, 0, 0),
-            Key::Back { child, point } => ("Back", child, point, 0, 0, 0),
-        };
-        w.token(name);
-        for x in [a, b, c, d, e] {
-            x.put(w);
+            } => {
+                w.token("Spawn");
+                (parent, state, point).put(w);
+            }
+            Key::Back { child, point } => {
+                w.token("Back");
+                (child, point).put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
-        let name = r.token()?;
-        let mut x = [0; 5];
-        for v in &mut x {
-            *v = Field::get(r)?;
-        }
-        let [a, b, c, d, e] = x;
-        match name {
-            "Tbf" => Ok(Key::Tbf {
-                id: a,
-                point: b,
-                level: c,
-                sub: d,
-            }),
-            "Pair" => Ok(Key::Pair {
-                bra: a,
-                ket: b,
-                point: c,
-                level: d,
-                at: e,
-            }),
-            "Spawn" => Ok(Key::Spawn {
-                parent: a,
-                state: b,
-                point: c,
-            }),
-            "Back" => Ok(Key::Back { child: a, point: b }),
+        match r.token()? {
+            "Tbf" => {
+                let (id, point, level, sub) = Field::get(r)?;
+                Ok(Key::Tbf {
+                    id,
+                    point,
+                    level,
+                    sub,
+                })
+            }
+            "Pair" => {
+                let (bra, ket, point) = Field::get(r)?;
+                let (level, at) = Field::get(r)?;
+                Ok(Key::Pair {
+                    bra,
+                    ket,
+                    point,
+                    level,
+                    at,
+                })
+            }
+            "Spawn" => {
+                let (parent, state, point) = Field::get(r)?;
+                Ok(Key::Spawn {
+                    parent,
+                    state,
+                    point,
+                })
+            }
+            "Back" => {
+                let (child, point) = Field::get(r)?;
+                Ok(Key::Back { child, point })
+            }
             t => Err(format!("unknown key {t:?}")),
         }
     }
@@ -2309,7 +2525,10 @@ mod tests {
     /// to the bit. A checkpoint truncated by hand is refused by name and
     /// the previous generation resumes to the same run and files.
     ///
-    /// The same holds refined (#5420, every interval as two substeps).
+    /// The same holds refined (#5420, every interval as two substeps), and
+    /// (#5429) with a coupling region's intervals at a quarter step, the
+    /// region open at the stop and its first child joining between the
+    /// grid's points.
     #[test]
     fn a_resumed_run_is_the_uninterrupted_one() {
         let cone = Packet {
@@ -2326,10 +2545,15 @@ mod tests {
             least: 1,
             ..Refine::default()
         };
+        let coupled = Refine {
+            coupling: 2,
+            ..Refine::default()
+        };
         let cases = [
             (Elements::Centroid, 1, None),
             (Elements::Centroid, 4, None),
             (Elements::Centroid, 1, Some(halved)),
+            (Elements::Centroid, 1, Some(coupled)),
             (Elements::Centres, 1, None),
         ]
         .into_iter()
@@ -2350,8 +2574,8 @@ mod tests {
                 |s: &mut Surrogate<_>| alone(s, g.clone(), 1, &masses, 2, &settings).unwrap();
             let dir = |name: &str| {
                 root.join(format!(
-                    "{elements:?}-{mode:?}-{substeps}-{}-{name}",
-                    refine.is_some()
+                    "{elements:?}-{mode:?}-{substeps}-{:?}-{name}",
+                    refine.map(|r| (r.least, r.coupling))
                 ))
             };
             let files = |name: &str, stop| Files {
@@ -2378,6 +2602,9 @@ mod tests {
                 .iter()
                 .find(|s| s.back.steps >= 2)
                 .expect("a child propagated back two steps or more");
+            if refine.is_some_and(|r| r.coupling > 0) {
+                assert!((s0.joined / settings.dt).fract() != 0.0, "{s0:?}");
+            }
             let stop = (s0.time / settings.dt).round() as usize - 1;
             let mut s = fresh();
             let b = begin(&mut s);
@@ -2386,8 +2613,9 @@ mod tests {
             let held = load(&fresh(), &dir("cut").join(checkpoint::LATEST)).unwrap();
             let open = held.state.history.iter().enumerate().any(|(i, h)| {
                 h.iter().enumerate().any(|(j, w)| {
-                    w.entry
-                        .is_some_and(|e| e < stop && !held.state.first.contains(&(i, j, e)))
+                    w.entry.is_some_and(|e| {
+                        e < Tick::grid(stop) && !held.state.first.contains(&(i, j, e))
+                    })
                 })
             });
             assert!(
@@ -2782,5 +3010,237 @@ mod tests {
             o.norm_drift,
             o.norm_bound
         );
+    }
+
+    /// #5429, the identity: with `coupling = 2`, the spawn threshold at 0
+    /// (so that the region is the whole run) and the energy trigger off, a
+    /// run at dt = 2 is the unrefined run at dt = 0.5 to the bit at the
+    /// shared points, spawning on (back-propagation and repeated spawns): the
+    /// same spawns at the same times (their back-propagations' steps,
+    /// excursions and bars), the same refusals, the amplitudes, every TBF's
+    /// Gaussian, point, carried state and signs, the norm's drift and bound,
+    /// and the output files' lines at every point of the coarse grid. One
+    /// TBF on the cone at an offset of one width, both modes, to t = 300.
+    #[test]
+    fn a_coupling_region_is_the_finer_grid() {
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = crate::model::Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(5429), &cone);
+        let root = std::env::temp_dir().join(format!("fb-aims-5429-{}", std::process::id()));
+        const K: usize = 2;
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let coarse = Settings {
+                mode,
+                spawning: Spawning {
+                    threshold: 0.0,
+                    ..Spawning::new(Direction::Coupling)
+                },
+                dt: 2.0,
+                time: 300.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine: Some(Refine {
+                    energy: f64::INFINITY,
+                    coupling: K,
+                    ..Refine::default()
+                }),
+                selection: None,
+            };
+            let fine = Settings {
+                dt: coarse.dt / f64::from(1 << K),
+                refine: None,
+                ..coarse
+            };
+            let go = |settings: &Settings, name: &str| {
+                // Mode `Overlap` has no `Λ` at t = 0, so the coarse run's first
+                // interval is taken whole, refused as ending in the region,
+                // and retaken: one call more, which would draw the later
+                // calls' signs otherwise.
+                let signs = match mode {
+                    Coupling::Vector => Signs::Seeded(5430),
+                    Coupling::Overlap => Signs::Off,
+                };
+                let mut s = Surrogate::new(model, signs);
+                let b = alone(&mut s, g.clone(), 1, &masses, 2, settings).unwrap();
+                let files = Files {
+                    dir: root.join(format!("{mode:?}-{name}")),
+                    every: 0,
+                    stop: None,
+                };
+                let Ended::Done(o) = start(&mut s, b, 2, settings, &files).unwrap() else {
+                    panic!("no stop");
+                };
+                (*o, files.dir)
+            };
+            let (a, a_dir) = go(&coarse, "coarse");
+            let (b, b_dir) = go(&fine, "fine");
+            same(&a, &b);
+            let back: usize = a.spawns.iter().map(|s| s.back.steps).sum();
+            let repeated = a.spawns.iter().filter(|s| s.back.verlet_bar == 0.0).count();
+            assert!(back > 0 && repeated > 0, "{mode:?}: {:?}", a.spawns);
+            let off_grid = a
+                .spawns
+                .iter()
+                .filter(|s| (s.time / coarse.dt).fract() != 0.0)
+                .count();
+            assert!(off_grid > 0, "{mode:?}: {:?}", a.spawns);
+            for name in [POPULATIONS, TBFS] {
+                let lines = on_grid(&a_dir, name, coarse.dt);
+                assert_eq!(lines.len(), on_grid(&a_dir, name, fine.dt).len());
+                assert_eq!(lines, on_grid(&b_dir, name, coarse.dt), "{mode:?} {name}");
+            }
+            println!(
+                "{mode:?}, coupling {K}: identical to dt = {}: {} spawns ({off_grid} between \
+                 the grid's points, {repeated} repeated, {back} steps back), {} refusals, \
+                 rejections {:?}, {} lines of {TBFS}",
+                fine.dt,
+                a.spawns.len(),
+                a.refusals.len(),
+                a.rejections,
+                on_grid(&a_dir, TBFS, coarse.dt).len()
+            );
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// #5429: with `coupling = 2` (spawning on, the defaults otherwise), on
+    /// the wide cut and on the cone at an offset of one width, both modes,
+    /// every first child joins between the grid's points, and the rebuild
+    /// from there makes no call twice (as [`kept_evaluations_are_not_repeated`]
+    /// tells calls apart), the uncached run's to the bit: the spawns,
+    /// refusals, rejections, populations, norm's drift, amplitudes and every
+    /// TBF's Gaussian and point.
+    #[test]
+    fn a_rebuild_from_a_substep_repeats_no_evaluation() {
+        let cut = Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        };
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine: Some(Refine {
+                    coupling: 2,
+                    ..Refine::default()
+                }),
+                selection: None,
+            };
+            let runs = |keep| {
+                [
+                    sampled(&Cut::WIDE, &cut, 4961, &settings, keep),
+                    sampled(&crate::model::Cone::STANDARD, &cone, 4962, &settings, keep),
+                ]
+            };
+            for ((o, count, calls), (u, uncounted, _)) in runs(true).into_iter().zip(runs(false)) {
+                let mut seen = HashSet::new();
+                for (bits, want, carried) in &calls {
+                    let key = (
+                        bits,
+                        &want.gradients,
+                        &want.couplings,
+                        want.overlap,
+                        carried,
+                    );
+                    assert!(seen.insert(key), "{mode:?}: evaluated twice: {key:?}");
+                }
+                let first: Vec<_> = o.spawns.iter().filter(|s| s.back.steps > 0).collect();
+                assert!(!first.is_empty(), "{mode:?}: {:?}", o.spawns);
+                for s in &first {
+                    assert!((s.joined / settings.dt).fract() != 0.0, "{mode:?}: {s:?}");
+                }
+                assert_eq!(o.spawns, u.spawns);
+                assert_eq!(o.refusals, u.refusals);
+                assert_eq!(o.rejections, u.rejections);
+                assert_eq!(o.populations(2), u.populations(2));
+                assert_eq!(o.norm_drift, u.norm_drift);
+                assert_eq!(o.basis.amplitudes(), u.basis.amplitudes());
+                for (a, b) in o.basis.tbfs().iter().zip(u.basis.tbfs()) {
+                    assert_eq!(a.gaussian(), b.gaussian());
+                    assert_eq!(a.point(), b.point());
+                }
+                assert!(uncounted.total > count.total);
+                println!(
+                    "{mode:?}: {} spawns, first children joined at {:?}, rejections {:?}; \
+                     {} evaluations, {} uncached",
+                    o.spawns.len(),
+                    first.iter().map(|s| s.joined).collect::<Vec<_>>(),
+                    o.rejections,
+                    count.total,
+                    uncounted.total
+                );
+            }
+        }
+    }
+
+    /// #5429, the narrow cut: the `cut` binary's zeroth-order row (`d, c0`:
+    /// 50 samples, seed 4961, direction `d`, the centroid, to t = 900), both
+    /// modes, at dt = 16 with `coupling = 4` (a step of 1 in the region)
+    /// against dt = 1: the lower population within 0.01, where dt = 16
+    /// unrefined, printed, is 0.007 and 0.010 off.
+    #[test]
+    fn the_narrow_cut_at_a_coarse_step() {
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        };
+        let pool = pool(0);
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let lower = |dt: f64, refine: Option<Refine>| {
+                let settings = Settings {
+                    mode,
+                    spawning: Spawning::new(Direction::Coupling),
+                    dt,
+                    time: 900.0,
+                    elements: Elements::Centroid,
+                    substeps: 1,
+                    refine,
+                    selection: None,
+                };
+                let e = ensemble(&Cut::NARROW, &packet, 50, 4961, &settings, &pool).unwrap();
+                let rejections = e.outcomes.iter().fold(Rejections::default(), |mut a, o| {
+                    a += o.rejections;
+                    a
+                });
+                (e.populations[0], rejections)
+            };
+            let (fine, _) = lower(1.0, None);
+            let (whole, _) = lower(16.0, None);
+            let coupled = Refine {
+                coupling: 4,
+                ..Refine::default()
+            };
+            let (refined, rejections) = lower(16.0, Some(coupled));
+            println!(
+                "{mode:?}: dt = 1 {fine:.4}, dt = 16 {whole:.4} ({:+.4}), dt = 16 coupling 4 \
+                 {refined:.4} ({:+.4}), rejections {rejections:?}",
+                whole - fine,
+                refined - fine
+            );
+            assert!(
+                (refined - fine).abs() <= 0.01,
+                "{mode:?}: {refined} against {fine}"
+            );
+        }
     }
 }

@@ -360,6 +360,76 @@ The tests, measured 2026-12-23 (`cargo test --locked`):
 - With `refine = None` the `cut` binary's 78 lines are identical to the run
   before the change.
 
+## A smaller step inside a coupling region (`Refine::coupling`, #5429)
+
+A refusal refines an interval only after the fact, and the spawn watch
+still read `Λ` on the `dt` grid, so a step that steps over a narrow
+coupling misses it in both modes. `Refine::coupling` (0 by default: off,
+every point on the grid, the run as before) chooses the small step in
+advance: an interval with a coupling region open at its start (any TBF's
+`Λ` towards any state above the spawn threshold, the region's own test) is
+taken at level `coupling`, `dt / 2^coupling` (2, `dt / 4`, is openfms's
+ratio; `least` if that is higher), and every substep's end is a point of
+the run. An interval taken whole that starts with no region open and ends
+with one is refused, `Trigger::Coupling`, counted in
+`Outcome::rejections.coupling`, and retaken at the level.
+
+On those points lie the watch, its maximum, the spawn point, a region's
+start, the steps a first child is propagated back over (each the run's
+own, the Verlet bar's `Δt` the largest of them) and the points a rebuild
+goes back to. A point is the grid's point and the substep within its
+interval, in lowest terms (`run::Tick`), in the record's times, the cache's
+spawn and back-propagation keys and the children's identities, and the
+checkpoint, which holds each snapshot's point and its interval's level. A
+substep refused within such an interval (the backend, an overlap, the
+energy) retakes the interval from its start one level finer, its points
+dropped, so the snapshots and the cache are kept from the start of the
+interval of the earliest point a rebuild can go back to. The output files
+stay on the `dt` grid, and a checkpoint is written at the grid's points
+only; the selection (#5424) runs at the grid's points too, reading "no
+region open" from the watch as the substeps left it.
+
+The tests, measured 2026-12-23 (`cargo test --locked`):
+
+- `run::tests::a_coupling_region_is_the_finer_grid`, the identity: one TBF
+  on the cone at an offset of one width, spawning on (back-propagation and
+  repeated spawns), the spawn threshold at 0 so that the region is the
+  whole run, the energy trigger off, dt = 2 to t = 300 with `coupling = 2`
+  against dt = 0.5 unrefined: the same 19 spawns at the same times (15 or
+  17 between the grid's points, 17 repeated, 948 steps back), refusals,
+  amplitudes, every TBF's Gaussian, point, carried state and signs, the
+  norm's drift and bound, and the output files' lines at every coarse
+  point (2256 and 2253 lines of `tbfs.txt`), in both modes. In mode
+  `Overlap` there is no `Λ` at t = 0, so the first interval is taken whole,
+  refused as ending in the region and retaken (one rejection): one call
+  more, so that mode runs on the model's own signs.
+- `run::tests::the_narrow_cut_at_a_coarse_step`: the `cut` binary's
+  zeroth-order row (50 samples, seed 4961, direction `d`, the centroid, to
+  t = 900), the lower population:
+
+  | mode | dt = 1 | dt = 16 | Δ | dt = 16, `coupling = 4` | Δ |
+  |---|---|---|---|---|---|
+  | `Vector` | 0.9649 | 0.9577 | −0.0072 | 0.9650 | +0.0001 |
+  | `Overlap` | 0.9648 | 0.9545 | −0.0103 | 0.9645 | −0.0003 |
+
+  The refined run is within 0.01 of dt = 1 (one coupling rejection a
+  sample). Unrefined, dt = 16 is 0.0103 off in mode `Overlap` but only
+  0.0072 in mode `Vector`: at this step the issue's "is not within 0.01"
+  holds for one mode only.
+- `run::tests::a_rebuild_from_a_substep_repeats_no_evaluation`: the wide
+  cut and the cone at one width, both modes, `coupling = 2`, spawning on,
+  the defaults otherwise: every first child joins between the grid's
+  points (283.5 and 284.5 on the cut, 455.5 to 457.5 on the cone), no call
+  is made twice, and the run is the uncached one to the bit (3608, 17028,
+  3012 and 9816 evaluations against 3894, 18012, 3297 and 10545).
+- `run::tests::a_resumed_run_is_the_uninterrupted_one` holds with
+  `coupling = 2` in both modes: stopped at point 247 inside a region whose
+  first child joins between the grid's points, and resumed, it is the
+  uninterrupted run to the bit and its output files byte for byte.
+- With `coupling = 0` every test of #5420 passes unchanged; in
+  `a_resumed_run_is_the_uninterrupted_one` the case directories are named
+  by `least` and `coupling` now, so that the new case has its own.
+
 ## Elements from the TBFs' own centres (`Elements::Centres`, #5421)
 
 With one electronic evaluation costing minutes, the centroid calls (one a
@@ -593,10 +663,11 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 73 pass (72 in the library, the `cone` binary's
-one; three of them #5420's, three #5421's, in its section above), none
-ignored, in debug on 4 cores in 134 s (the library, beside other builds on
-the same cores) and 10 s (the `cone` binary's). Three of the 64 are
+`cargo test --locked`: 86 pass (85 in the library, the `cone` binary's
+one; three of them #5420's, three #5421's, three #5429's, in their
+sections above), none ignored, in debug on 4 cores in 171 s (the library,
+beside other builds on the same cores) and 8 s (the `cone` binary's),
+2026-12-23. Three of the 64 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
 child's energy within 1e-12 of its parent's along each direction. One is
