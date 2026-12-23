@@ -47,6 +47,11 @@ pub enum Elements {
 /// [`Elements::Quadrature`]: its elements are that small against the others.
 pub const SCREEN: f64 = 1e-6;
 
+/// The `|S^χ_ij|` below which a pair skips its centroid call under
+/// [`Elements::Centroid`] when [`Basis::with_screen`] asks for it (#5190):
+/// a real backend's centroid call costs a TBF's step.
+pub const CENTROID_SCREEN: f64 = 1e-3;
+
 /// The form of the coupling between two TBFs on different states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coupling {
@@ -67,8 +72,9 @@ pub enum Error {
     },
     /// The backend refused a centroid evaluation.
     Electronic(electronic::Error),
-    /// At the centroid of TBFs `pair`, `state` overlaps the first TBF's by `overlap`,
-    /// below [`CENTROID_SIGN`] in magnitude.
+    /// At the centroid of TBFs `pair`, `state` overlaps its reference by
+    /// `overlap`: the first TBF's point, below [`CENTROID_SIGN`] in
+    /// magnitude, or the centroid's last point, below [`ROOT_FLIP`].
     CentroidSign {
         pair: (usize, usize),
         state: usize,
@@ -89,7 +95,7 @@ impl fmt::Display for Error {
                 overlap,
             } => write!(
                 f,
-                "centroid of TBFs {pair:?}: state {state} overlaps the first TBF's by {overlap:e}"
+                "centroid of TBFs {pair:?}: state {state} overlaps its reference by {overlap:e}"
             ),
             Error::IllConditioned { smallest } => {
                 write!(f, "S is ill-conditioned: smallest eigenvalue {smallest:e}")
@@ -252,7 +258,27 @@ pub struct Record {
     /// cone's intersection), which kept the centroid's coupling element (a TBF's
     /// own density: no averaged coupling; its energy needs no sign).
     pub unsigned: usize,
+    /// Under [`Elements::Centroid`]: the pairs at a step's end that skipped
+    /// their centroid call, `|S^χ_ij|` below [`Basis::with_screen`]'s threshold.
+    pub screened: usize,
 }
+
+/// One centroid's electronic history under [`Elements::Centroid`] (#5190):
+/// its last evaluation's geometry, the backend's `Carried` there (the next
+/// call's start and the overlap's reference), the signs that map that
+/// point's states onto the bra's convention, and the element's input
+/// there in that convention (the energy of a same-state pair, `d_IJ` of
+/// another).
+#[derive(Clone, Debug)]
+pub(crate) struct Centroid<C> {
+    pub(crate) geometry: Vec<f64>,
+    pub(crate) carried: C,
+    pub(crate) signs: Vec<f64>,
+    pub(crate) value: Vec<f64>,
+}
+
+/// The centroids' histories, keyed by the pair `(i, j)`, `i < j`.
+pub(crate) type Centroids<C> = HashMap<(usize, usize), Centroid<C>>;
 
 /// One pair's nodes followed along a run (mode `Overlap` under quadrature):
 /// each node's carried state and the signs that put it in the bra's convention.
@@ -292,6 +318,10 @@ pub(crate) struct Pieces<C> {
     pub(crate) smallest: f64,
     pub(crate) largest_coupling: f64,
     pub(crate) quad: Option<Quad<C>>,
+    /// Under [`Elements::Centroid`]: each evaluated pair's history after this end.
+    pub(crate) centroids: Centroids<C>,
+    /// The pairs that skipped their centroid call here.
+    pub(crate) screened: usize,
 }
 
 /// `τ̄_IJ` over a step of `dt` from its sign-fixed state overlap `U` by
@@ -353,6 +383,11 @@ pub struct Basis<C> {
     pub(crate) amplitudes: Vec<Complex64>,
     pub(crate) mode: Coupling,
     pub(crate) elements: Elements,
+    /// Under [`Elements::Centroid`], the `|S^χ_ij|` below which a pair
+    /// skips its centroid call; 0, none.
+    pub(crate) screen: f64,
+    /// The centroids' histories at the TBFs' current points.
+    pub(crate) centroids: Centroids<C>,
     /// The last step's end, reused as the next step's start.
     pub(crate) cache: Option<Pieces<C>>,
     pub(crate) record: Record,
@@ -376,12 +411,15 @@ impl<C: Clone> Basis<C> {
             amplitudes,
             mode,
             elements: Elements::Centroid,
+            screen: 0.0,
+            centroids: HashMap::new(),
             cache: None,
             record: Record {
                 largest_coupling: 0.0,
                 smallest_eigenvalue: f64::INFINITY,
                 fallbacks: 0,
                 unsigned: 0,
+                screened: 0,
             },
         }
     }
@@ -406,6 +444,31 @@ impl<C: Clone> Basis<C> {
     /// How the pair elements are integrated.
     pub fn elements(&self) -> Elements {
         self.elements
+    }
+
+    /// The basis whose pairs skip their centroid call under
+    /// [`Elements::Centroid`] where `|S^χ_ij| < threshold` ([`CENTROID_SCREEN`]
+    /// is the backends' value; the default, 0, skips none). A skipped
+    /// same-state pair takes `½ (E_I(R_i) + E_I(R_j))` for `E_I(R_c)`, the
+    /// two TBFs' own potentials (an energy left out would shift the element
+    /// by `E S^χ_ij`, not small: `E` is the total energy); a skipped pair
+    /// on different states in mode [`Coupling::Vector`] has no coupling
+    /// element. Its centroid's history is dropped, so that a pair coming
+    /// back over the threshold starts again from its bra. Counted in
+    /// [`Record::screened`]; no effect under [`Elements::Quadrature`],
+    /// which screens at [`SCREEN`].
+    ///
+    /// # Panics
+    ///
+    /// If `threshold` is negative or not finite.
+    pub fn with_screen(mut self, threshold: f64) -> Self {
+        assert!(
+            threshold.is_finite() && threshold >= 0.0,
+            "a screen of {threshold:e}"
+        );
+        self.screen = threshold;
+        self.cache = None;
+        self
     }
 
     /// Under [`Elements::Quadrature`], TBF `tbf`'s coupling to `state`
@@ -510,7 +573,7 @@ impl<C: Clone> Basis<C> {
     ) -> Result<Step, Error> {
         let start = match self.cache.take() {
             Some(p) => p,
-            None => self.pieces_now(electronic, None, dt, End::Now)?,
+            None => self.pieces_now(electronic, None, &self.centroids, dt, End::Now)?,
         };
         if start.smallest < ILL_CONDITIONED {
             let smallest = start.smallest;
@@ -554,6 +617,8 @@ impl<C: Clone> Basis<C> {
             self.record.fallbacks += q.fallbacks;
             self.record.unsigned += q.unsigned;
         }
+        self.record.screened += end.screened;
+        self.centroids = end.centroids.clone();
         self.cache = Some(end);
         Ok(Step {
             start: start_m,
@@ -574,7 +639,7 @@ impl<C: Clone> Basis<C> {
             electronic.name(None);
             stepped.map_err(|error| Error::Tbf { index, error })?;
         }
-        let end = self.pieces_now(electronic, Some(start), dt, End::Next)?;
+        let end = self.pieces_now(electronic, Some(start), &start.centroids, dt, End::Next)?;
         if end.smallest < ILL_CONDITIONED {
             return Err(Error::IllConditioned {
                 smallest: end.smallest,
@@ -584,20 +649,22 @@ impl<C: Clone> Basis<C> {
     }
 
     /// The step-independent parts at the TBFs' current points, by the mode.
-    /// Under quadrature `previous` is the step's start, whose node paths the end continues.
+    /// Under quadrature `previous` is the step's start, whose node paths the
+    /// end continues; under the centroid, `history` the centroids' last points.
     fn pieces_now<E: Electronic<Carried = C> + Named>(
         &self,
         electronic: &mut E,
         previous: Option<&Pieces<C>>,
+        history: &Centroids<C>,
         dt: f64,
         end: End,
     ) -> Result<Pieces<C>, Error> {
         pieces(
             &self.tbfs,
-            self.mode,
-            self.elements,
+            (self.mode, self.elements, self.screen),
             electronic,
             previous,
+            history,
             dt,
             end,
         )
@@ -652,14 +719,22 @@ impl Step {
 }
 
 /// The step-independent parts of `S`, `H` and `Ṡ` at the TBFs' current
-/// points; under quadrature, `previous` is the step's start, whose node paths
-/// the end continues.
+/// points, by `(mode, elements, screen)`; under quadrature, `previous` is
+/// the step's start, whose node paths the end continues.
+///
+/// Under the centroid each evaluated pair's call starts from its centroid's
+/// history (`history`, its last point) or, for a pair with none, from its
+/// bra's point, the lower index's (#5190); its states' signs continue that
+/// history's by the overlap's diagonal ([`ROOT_FLIP`]) or are the bra's by
+/// it ([`CENTROID_SIGN`]). A pair whose history is at this very centroid
+/// (the step's start rebuilt after [`Basis::add`]) takes its value there
+/// and makes no call.
 fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     tbfs: &[Tbf<C>],
-    mode: Coupling,
-    elements: Elements,
+    (mode, elements, screen): (Coupling, Elements, f64),
     electronic: &mut E,
     previous: Option<&Pieces<C>>,
+    history: &Centroids<C>,
     dt: f64,
     end: End,
 ) -> Result<Pieces<C>, Error> {
@@ -675,21 +750,52 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
         Matrix::zeros(n),
     );
     let mut largest_coupling = 0.0_f64;
+    let mut centroids = Centroids::new();
+    let mut screened = 0;
     for i in 0..n {
         for j in i..n {
             let (ti, tj) = (&tbfs[i], &tbfs[j]);
             let (si, sj) = (ti.state(), tj.state());
             let centroid = Pair::new(ti.gaussian(), tj.gaussian()).centroid();
             let orders: &[(usize, usize)] = if i == j { &[(i, i)] } else { &[(i, j), (j, i)] };
+            let calls = i != j && (si == sj || mode == Coupling::Vector);
+            let skip = calls && Pair::new(ti.gaussian(), tj.gaussian()).overlap().norm() < screen;
+            screened += usize::from(skip);
+            let at = (calls && !skip).then(|| {
+                let kept = history.get(&(i, j));
+                let here = kept.filter(|c| c.geometry == centroid);
+                (kept, here)
+            });
             if si == sj {
                 // §5: on the diagonal the centroid is the TBF's own centre.
-                let energy = if i == j {
-                    ti.potential()
-                } else {
-                    electronic.name(Some(Scope::Pair(i, j, end)));
-                    let point = electronic.evaluate(&centroid, &Want::default(), None);
-                    electronic.name(None);
-                    point?.0.energies[si]
+                let energy = match at {
+                    None if i == j => ti.potential(),
+                    None => 0.5 * (ti.potential() + tj.potential()),
+                    Some((_, Some(here))) => {
+                        centroids.insert((i, j), here.clone());
+                        here.value[0]
+                    }
+                    Some((kept, None)) => {
+                        let (start, signs) = match kept {
+                            Some(c) => (&c.carried, c.signs.clone()),
+                            None => (ti.carried(), ti.signs().to_vec()),
+                        };
+                        electronic.name(Some(Scope::Pair(i, j, end)));
+                        let point = electronic.evaluate(&centroid, &Want::default(), Some(start));
+                        electronic.name(None);
+                        let (point, carried) = point?;
+                        let energy = point.energies[si];
+                        centroids.insert(
+                            (i, j),
+                            Centroid {
+                                geometry: centroid.clone(),
+                                carried,
+                                signs,
+                                value: vec![energy],
+                            },
+                        );
+                        energy
+                    }
                 };
                 for &(a, b) in orders {
                     let pair = Pair::new(tbfs[a].gaussian(), tbfs[b].gaussian());
@@ -701,10 +807,37 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
             }
             match mode {
                 Coupling::Vector => {
-                    electronic.name(Some(Scope::Pair(i, j, end)));
-                    let d = centroid_coupling(ti, &centroid, sj, electronic);
-                    electronic.name(None);
-                    let d = d.map_err(|e| e.at((i, j)))?;
+                    let d = match at {
+                        None => continue,
+                        Some((_, Some(here))) => {
+                            centroids.insert((i, j), here.clone());
+                            here.value.clone()
+                        }
+                        Some((kept, None)) => {
+                            let from = match kept {
+                                Some(c) => Reference {
+                                    carried: &c.carried,
+                                    signs: &c.signs,
+                                    threshold: ROOT_FLIP,
+                                },
+                                None => Reference::bra(ti),
+                            };
+                            electronic.name(Some(Scope::Pair(i, j, end)));
+                            let made = centroid_coupling(si, from, &centroid, sj, electronic);
+                            electronic.name(None);
+                            let (d, carried, signs) = made.map_err(|e| e.at((i, j)))?;
+                            centroids.insert(
+                                (i, j),
+                                Centroid {
+                                    geometry: centroid.clone(),
+                                    carried,
+                                    signs,
+                                    value: d.clone(),
+                                },
+                            );
+                            d
+                        }
+                    };
                     largest_coupling =
                         largest_coupling.max(d.iter().map(|x| x * x).sum::<f64>().sqrt());
                     for (&(a, b), sign) in orders.iter().zip([1.0, -1.0]) {
@@ -736,6 +869,8 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
         smallest,
         largest_coupling,
         quad: None,
+        centroids,
+        screened,
     })
 }
 
@@ -758,42 +893,68 @@ impl CentroidError {
     }
 }
 
-/// `d_IJ(R_c)`, I = `bra`'s state and J = `state`, in `bra`'s convention
-/// (`note.md` §6): the centroid's call carries `bra`'s `Carried`, and the
-/// centroid's state K is `s_K sign(O_KK)` times the backend's, `s` the bra's signs.
+/// The point a centroid's call starts from and is sign-fixed against.
+#[derive(Clone, Copy)]
+struct Reference<'a, C> {
+    carried: &'a C,
+    /// The signs mapping `carried`'s states onto the bra's convention.
+    signs: &'a [f64],
+    /// The least `|O_KK|` taken as a sign.
+    threshold: f64,
+}
+
+impl<'a, C> Reference<'a, C> {
+    /// The bra's own point, at [`CENTROID_SIGN`] (`note.md` §6).
+    fn bra(bra: &'a Tbf<C>) -> Self {
+        Reference {
+            carried: bra.carried(),
+            signs: bra.signs(),
+            threshold: CENTROID_SIGN,
+        }
+    }
+}
+
+/// `d_IJ(R_c)`, I = `bra` and J = `state`, in the bra's convention
+/// (`note.md` §6), with the centroid's `Carried` and signs: the call
+/// carries `from`'s `Carried`, and the centroid's state K is `s_K sign(O_KK)`
+/// times the backend's, `s` `from`'s signs; states I and J must overlap
+/// `from`'s by its threshold.
 fn centroid_coupling<C, E: Electronic<Carried = C>>(
-    bra: &Tbf<C>,
+    bra: usize,
+    from: Reference<'_, C>,
     centroid: &[f64],
     state: usize,
     electronic: &mut E,
-) -> Result<Vec<f64>, CentroidError> {
-    let (i, j) = (bra.state(), state);
+) -> Result<(Vec<f64>, C, Vec<f64>), CentroidError> {
+    let (i, j) = (bra, state);
     let want = Want {
         gradients: vec![],
         couplings: vec![(i, j)],
         overlap: true,
     };
-    let (point, _) = electronic
-        .evaluate(centroid, &want, Some(bra.carried()))
+    let (point, carried) = electronic
+        .evaluate(centroid, &want, Some(from.carried))
         .map_err(CentroidError::Electronic)?;
     let o = point
         .overlap
         .as_ref()
         .expect("the backend returned the wanted overlap");
-    let mut sign = 1.0;
     for k in [i, j] {
-        if o[k][k].abs() < CENTROID_SIGN {
+        if o[k][k].abs() < from.threshold {
             return Err(CentroidError::Sign {
                 state: k,
                 overlap: o[k][k],
             });
         }
-        sign *= bra.signs()[k] * o[k][k].signum();
     }
+    let signs: Vec<f64> = (0..o.len())
+        .map(|k| from.signs[k] * o[k][k].signum())
+        .collect();
+    let sign = signs[i] * signs[j];
     let d = point
         .coupling(i, j)
         .expect("the backend returned the wanted coupling");
-    Ok(d.iter().map(|x| sign * x).collect())
+    Ok((d.iter().map(|x| sign * x).collect(), carried, signs))
 }
 
 /// Nodes evaluated in the bra's convention: each node's point re-signed
@@ -1086,8 +1247,9 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
             match mode {
                 Coupling::Vector => {
                     let centroid = Pair::new(gi, gj).centroid();
-                    let d =
-                        centroid_coupling(ti, &centroid, sj, electronic).map_err(|e| e.at(key))?;
+                    let (d, _, _) =
+                        centroid_coupling(si, Reference::bra(ti), &centroid, sj, electronic)
+                            .map_err(|e| e.at(key))?;
                     largest_coupling =
                         largest_coupling.max(d.iter().map(|x| x * x).sum::<f64>().sqrt());
                     for (&(a, b), sign) in [(i, j), (j, i)].iter().zip([1.0, -1.0]) {
@@ -1118,6 +1280,8 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
         smallest,
         largest_coupling,
         quad: Some(quad),
+        centroids: Centroids::new(),
+        screened: 0,
     })
 }
 

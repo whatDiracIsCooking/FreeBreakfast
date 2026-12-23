@@ -1,0 +1,189 @@
+//! Spawning on ethylene, SA-2-CASSCF(2,2)/6-31G*: one TBF on S1 from
+//! `spawning::beside_seam`, run by `fb_aims::run::start` in mode `Vector`
+//! at the centroid (README, "Spawning on ethylene").
+//!
+//! ```text
+//! cargo run --release --locked --bin spawn -- [--dt 10] [--time 100]
+//!     [--threads 2] [--out spawn-run] [--every 10] [--resume]
+//! ```
+//!
+//! The run writes into `--out`: `populations.txt` (per point `t`, the norm
+//! and each state's population over it), `tbfs.txt` (per point and TBF) and
+//! a checkpoint every `--every` points; `--resume` continues the run there.
+//! At the end it prints the spawns and refusals, the norm against its bound,
+//! the populations, the evaluations made (`fb_aims::run::Counted`), the
+//! warm starts retried cold, and the wall time per step.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+
+use fb_aims::gaussian::Gaussian;
+use fb_aims::initial::Widths;
+use fb_aims::run::{self, Counted, Ended, Files};
+use fb_aims_pyscf::electronic::SaCasscf;
+use fb_aims_pyscf::spawning::{self, STATES};
+use fb_aims_pyscf::trajectory::per_coordinate;
+use fb_aims_pyscf::{Pyscf, Settings, ethylene, hessian};
+
+struct Args {
+    dt: f64,
+    time: f64,
+    threads: usize,
+    out: PathBuf,
+    every: usize,
+    resume: bool,
+}
+
+const USAGE: &str =
+    "usage: spawn [--dt T] [--time T] [--threads N] [--out DIR] [--every N] [--resume]";
+
+fn parse() -> Result<Args, String> {
+    let mut args = Args {
+        dt: 10.0,
+        time: 100.0,
+        threads: 2,
+        out: PathBuf::from("spawn-run"),
+        every: 10,
+        resume: false,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(flag) = it.next() {
+        if flag == "--resume" {
+            args.resume = true;
+            continue;
+        }
+        let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        let bad = |e: &dyn std::fmt::Display| format!("{flag} {value}: {e}");
+        match flag.as_str() {
+            "--dt" => args.dt = value.parse().map_err(|e| bad(&e))?,
+            "--time" => args.time = value.parse().map_err(|e| bad(&e))?,
+            "--threads" => args.threads = value.parse().map_err(|e| bad(&e))?,
+            "--out" => args.out = PathBuf::from(value),
+            "--every" => args.every = value.parse().map_err(|e| bad(&e))?,
+            _ => return Err(format!("unknown flag {flag}")),
+        }
+    }
+    if args.threads == 0
+        || !(args.dt.is_finite() && args.dt > 0.0)
+        || !(args.time.is_finite() && args.time >= 0.0)
+    {
+        return Err("threads and dt must be positive, time not negative".to_owned());
+    }
+    Ok(args)
+}
+
+fn main() -> ExitCode {
+    let args = match parse() {
+        Ok(args) => args,
+        Err(err) => {
+            eprintln!("spawn: {err}\n{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match go(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("spawn: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
+    let problem = ethylene::problem();
+    let pyscf = Pyscf::new()?;
+    let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols)?);
+    let widths = Widths::default().per_coordinate(&problem.symbols)?;
+    let settings = spawning::settings(args.dt, args.time);
+    let backend = SaCasscf::new(
+        pyscf,
+        problem,
+        Settings {
+            threads: args.threads,
+            ..Settings::default()
+        },
+    );
+    let mut counted = Counted::new(backend);
+    let files = Files {
+        dir: args.out.clone(),
+        every: args.every,
+        stop: None,
+    };
+    println!(
+        "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
+         pyramidalisation {}°, at {} and {} °/a.u.), dt {} a.u. to t = {}, {} PySCF threads, \
+         into {}",
+        spawning::TWIST,
+        spawning::PYRAMIDALISATION,
+        spawning::TWIST_RATE,
+        spawning::PYRAMIDALISATION_RATE,
+        args.dt,
+        args.time,
+        args.threads,
+        args.out.display()
+    );
+    let began = Instant::now();
+    let ended = if args.resume {
+        let (ended, resumed) = run::resume(&mut counted, &files)?;
+        println!("resumed from {}", resumed.from.display());
+        if let Some(refused) = resumed.refused {
+            println!("  the latest was refused: {refused}");
+        }
+        ended
+    } else {
+        let (x0, p0) = spawning::beside_seam(&masses);
+        let gaussian = Gaussian::new(x0, p0, 0.0, widths);
+        let basis = spawning::basis(&mut counted, gaussian, 1, &masses, &settings)?;
+        run::start(&mut counted, basis, STATES, &settings, &files)?
+    };
+    let Ended::Done(outcome) = ended else {
+        return Err("the run stopped before its readout".into());
+    };
+    let wall = began.elapsed().as_secs_f64();
+    let steps = (args.time / args.dt).round().max(1.0);
+    for s in &outcome.spawns {
+        println!(
+            "spawn: t {} (joined {}), TBF {} -> {} on state {}, energy error {:.3e}; \
+             back {} steps, excursion {:.3e} against its Verlet estimate {:.3e}",
+            s.time,
+            s.joined,
+            s.parent,
+            s.child,
+            s.state,
+            s.energy_error,
+            s.back.steps,
+            s.back.energy_excursion,
+            s.back.verlet_bar
+        );
+    }
+    for (t, r) in &outcome.refusals {
+        println!("refused: t {t}: {r:?}");
+    }
+    let record = outcome.basis.record();
+    println!(
+        "{} TBFs; {} repeated spawns refused as overlapped; {} pair-ends screened",
+        outcome.basis.tbfs().len(),
+        outcome.overlapped,
+        record.screened
+    );
+    println!(
+        "norm {:.12} (drift {:.3e}, bound {:.3e}); populations over the norm {:?}",
+        outcome.basis.norm(),
+        outcome.norm_drift,
+        outcome.norm_bound,
+        outcome.populations(STATES)
+    );
+    println!(
+        "largest centroid |d| {:.3e}; smallest eigenvalue of S {:.3e}",
+        record.largest_coupling, record.smallest_eigenvalue
+    );
+    println!(
+        "evaluations: {} ({} with a coupling); warm starts retried cold: {}",
+        counted.count.total,
+        counted.count.coupling,
+        counted.inner.retries()
+    );
+    println!("wall: {wall:.1} s, {:.2} s per step", wall / steps);
+    Ok(())
+}

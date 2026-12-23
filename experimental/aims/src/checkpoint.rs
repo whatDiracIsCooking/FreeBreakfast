@@ -420,12 +420,17 @@ impl<C> Field<C> for Refusal {
                 w.token("Overlapped");
                 s.put(w);
             }
+            Refusal::Capped(n) => {
+                w.token("Capped");
+                n.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         match r.token()? {
             "Frustrated" => Ok(Refusal::Frustrated),
             "Overlapped" => Ok(Refusal::Overlapped(f64::get(r)?)),
+            "Capped" => Ok(Refusal::Capped(usize::get(r)?)),
             t => Err(format!("unknown Refusal {t:?}")),
         }
     }
@@ -460,7 +465,8 @@ fields!(Spawning {
     threshold,
     direction,
     back_propagation,
-    repeated
+    repeated,
+    cap
 });
 fields!(Back {
     steps,
@@ -480,7 +486,8 @@ fields!(Record {
     largest_coupling,
     smallest_eigenvalue,
     fallbacks,
-    unsigned
+    unsigned,
+    screened
 });
 fields!(Matrix { n, data });
 
@@ -553,8 +560,30 @@ carrying!(Pieces {
     cross,
     smallest,
     largest_coupling,
-    quad
+    quad,
+    centroids,
+    screened
 });
+
+impl<C> Field<C> for basis::Centroid<C> {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        w.field("geometry", &self.geometry);
+        w.name("carried");
+        w.carried(&self.carried);
+        w.field("signs", &self.signs);
+        w.field("value", &self.value);
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        let geometry = r.field("geometry")?;
+        let Carried(carried) = r.field("carried")?;
+        Ok(basis::Centroid {
+            geometry,
+            carried,
+            signs: r.field("signs")?,
+            value: r.field("value")?,
+        })
+    }
+}
 
 impl<C> Field<C> for Tbf<C> {
     fn put(&self, w: &mut Writer<'_, C>) {
@@ -590,6 +619,8 @@ carrying!(Basis {
     amplitudes,
     mode,
     elements,
+    screen,
+    centroids,
     cache,
     record
 });
@@ -652,6 +683,7 @@ mod tests {
         trip(Complex64::new(-0.0, 1e-300));
         trip(Elements::Quadrature(7));
         trip(Refusal::Overlapped(0.75));
+        trip(Refusal::Capped(20));
         trip(HashMap::from([
             ((3usize, 1usize), vec![1.0]),
             ((0, 2), vec![]),

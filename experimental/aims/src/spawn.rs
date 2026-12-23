@@ -45,17 +45,25 @@ pub struct Spawning {
     /// state at every point where its `Λ` is still above the threshold and no
     /// TBF on the state overlaps the would-be child above [`OVERLAP_CAP`].
     pub repeated: bool,
+    /// The most TBFs the basis may hold: a spawn that would join a basis
+    /// of this many is refused, [`Refusal::Capped`], before any evaluation.
+    pub cap: usize,
 }
+
+/// [`Spawning::new`]'s cap on the number of TBFs (#5190).
+pub const CAP: usize = 20;
 
 impl Spawning {
     /// The package's defaults (`note.md` §9): `Λ_spawn = 1e-3` a.u.⁻¹,
-    /// back-propagation and repeated spawning on, along `direction`.
+    /// back-propagation and repeated spawning on, along `direction`, at
+    /// most [`CAP`] TBFs.
     pub fn new(direction: Direction) -> Self {
         Spawning {
             threshold: 1e-3,
             direction,
             back_propagation: true,
             repeated: true,
+            cap: CAP,
         }
     }
 }
@@ -104,6 +112,8 @@ pub enum Refusal {
     Frustrated,
     /// A TBF already on the state overlaps the would-be child by this, above [`OVERLAP_CAP`].
     Overlapped(f64),
+    /// The basis the child would join holds this many TBFs, [`Spawning::cap`].
+    Capped(usize),
 }
 
 /// `Λ_IJ` of `tbf` (on I) towards `state` J at its current point
