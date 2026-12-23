@@ -1,0 +1,416 @@
+# Rust rebuild: the CASPT2 energy
+
+This page is the design of record for `[caspt2]`: the fully internally
+contracted DF-CASPT2 energy of every root of a `[casscf]` or a `[casci]`
+reference, state-specific, and with `multistate` the XMS, XDW and RMS
+effective Hamiltonians of a state average's roots together, each over the
+density fitting of the SCF's `EriManager`, on gpu0. It is a new
+derivation: no `cpp-final` module is ported.
+`docs/caspt2/caspt2.tex` is the derivation: "The zeroth-order
+Hamiltonian", "The classes", "The Fock block of a class", "The couplings",
+"The shifts", "IPEA" and "The multistate forms" there are the equations
+this page names. The page keeps what spans the pieces: the decisions, the
+module and its edges, the conventions, the classes, the couplings and the
+solve, the shifts, the state-specific and multistate results, the
+references, what runs where, the config, what a run writes and the bars.
+Each piece's own spec is its rustdoc page ([`design.md`](design.md),
+"Where a design lives"). Each rule it states has a row in
+[`rules/caspt2.md`](rules/caspt2.md), "The CASPT2 energy", naming its
+check. Where an issue of the milestone and this page disagree, the page
+holds, and the issue's PR amends the page if the code proves it wrong.
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| Which crate | A module of `fb-mcscf`, `fb_mcscf::caspt2` (`mcscf/gpu/src/caspt2/`), safe Rust: it launches no kernel of its own. The RDMs are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' | The link footprint, `unsafe` status and dependents of `fb_mcscf::nevpt2`, whose integrals and metrics it reads, so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
+| What it reuses | `fb_mcscf::nevpt2::integrals` (B's MO blocks, the external slabs), PC-NEVPT2's class metrics S, its one-body S₁ and its right-hand sides b_t, and its class solve with K replaced, each under its own name; nothing copied | A class's internally contracted span is PC-NEVPT2's, so its metric and ⟨Ω\|H\|0⟩ are too; only H0 differs ("The classes") |
+| Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused when the config is read | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy") |
+| Where it runs | gpu0, the manager's J/K calls and transforms aside; not split | The amplitudes are resident on one card ("Where it runs and what it holds") |
+| Which contraction | Fully internally contracted, single-state single-reference: each state, each rotated state in the multistate forms, has its own first-order space | The standard CASPT2 (Andersson, Malmqvist, Roos), and the one OpenMolcas computes, the outside comparison's |
+| H0 | The generalized Fock operator projected on the reference and on the first-order space; the classes coupled through f_it, f_ta and f_ia, solved together | The coupled H0 is what makes CASPT2 invariant to rotations within the core, active and virtual spaces |
+| Amplitudes | Spin-adapted by each like external pair's symmetry, ± as OpenMolcas's B±, E±, F±, G±, H±, in each class's orthonormal eigenbasis, resident on gpu0 | ± makes every class's metric block-diagonal over its external tuples, so each block is solved once and the couplings act between well-defined amplitudes; a run whose amplitudes do not fit is refused by the budget, nothing streamed |
+| The contracted 4-RDM | dm4f, the 4-RDM contracted with the active Fock in its last generator, `fb-ci`'s ("Conventions and layouts") | With F last, every f-contraction a class reads is a transition RDM between ⟨0\| and F\|0⟩, at the order of the class's metric |
+| Multistate | `multistate = "none"`, `"xms"`, `"xdw"` or `"rms"`; the XMS Fock is the average at the reference's weights, fixed or dynamic | QD-NEVPT2's choice ([`nevpt2.md`](nevpt2.md), "QD-NEVPT2"): the reference's orbitals are the CASSCF's own at those weights |
+| IPEA | `ipea = 0.0` by default, not OpenMolcas's 0.25 | At 0 the energy is invariant to active rotations; any IPEA breaks it |
+| Frozen core | `frozen_core`, spelled as `[mp2]`'s ([`mp2.md`](mp2.md), "Config"), `false` by default | One spelling for every correlated method |
+| Spin | Every root has the molecule's spin; spin-free classes over spin-summed RDMs, the Fock spin-averaged | OpenMolcas's open-shell CASPT2, with no g1 to g3 correction |
+| What is built | The energy alone; no reverse pass or tangent | The shapes a gradient reads are kept ("What a gradient will read") |
+| Layouts | Row-major, the last index fastest, everywhere | The tree's tensor convention, and `nevpt2::integrals`' |
+
+## The module and its edges
+
+`fb_mcscf::caspt2` knows nothing of a step and allocates nothing: every
+buffer it writes and every scratch it carves is its caller's, sized by
+its own functions from the counts alone, so a step's `mem_budget` sizes
+them before any block exists. Its modules:
+
+- **`mod.rs` and its Fock** (#4702): a state's or an average's
+  generalized Fock from (h, B, dm1), split into its blocks, E0, the
+  canonical core and virtual, and a state's `Inputs`.
+- **`classes`** (#4705, #4707): each class's S, A and b, its solve and
+  its uncoupled energy.
+- **`sigma_it`, `sigma_ta`, `sigma_ia`** (#4708 to #4710): the couplings'
+  action on the amplitudes, one Fock block a file.
+- **`shift`** (#4711) and **`ipea`** (#4712): the denominators' shifts
+  and their corrections; the IPEA terms of each class's A.
+- **`solve`** (#4713): the coupled first-order equation and the total.
+- **`state`** (#4714): every root's state-specific result, the body of
+  `[caspt2]`.
+- **`xms`** (#4706, #4715) and **`xdw`** (#4716): the rotation, the
+  couplings ⟨Ĩ\|H\|Ψ1_J̃⟩, H_eff; the dynamic weights and each state's
+  Fock.
+
+What it reads of other crates and modules:
+
+- **`fb-ci`'s `rdm`**: `rdm12`; `rdm3` for dm3; `trans_rdm3` for the
+  multistate couplings' transition RDMs; and the contracted 4-RDM (#4700).
+- **`fb_mcscf::nevpt2`**: `integrals`, and `pc`'s metrics, one-body
+  blocks, right-hand sides and solve.
+- **`fb-recipes`**: `einsum`'s `permute` and `contract`, and `divide_t1`.
+- **`fb-integrals`' `EriManager`**: `transform` and F^I's J/K call.
+- **`fb-mcscf`'s own** `fock` and `canonical`.
+
+`fb-steps` holds `[caspt2]` (#4717 to #4722).
+
+## Conventions and layouts
+
+**Indices**: i, j core; t, u, v, w, x, y active; a, b virtual; p, q any.
+The class names are PySCF's, whose r and s are virtuals. **The orbital
+order** is the CASSCF's: core, active, virtual
+([`casscf.md`](casscf.md), "Orbitals, pairs and conventions"). **B's
+blocks and the slabs** are `nevpt2::integrals`' ([`nevpt2.md`](nevpt2.md),
+"Conventions and layouts"), the external Fock diagonals host slices.
+
+**The generalized Fock** of a density D (one root's γ, or Σ_I w_I γ_I)
+is f = F^I + F^A(D), `fock`'s, in the MO basis, row-major n_mo × n_mo,
+symmetric. Its blocks: f_ij and f_ab, diagonal after the canonicalization
+(e_core, e_virt); f_tu whole, n_act²; f_it (c × a), f_ta (a × v) and
+f_ia (c × v), the couplings. **E0** = 2 Σ_i f_ii + Σ_tu f_tu γ_tu, the
+frozen core's f_ii included; its active part is E0^act.
+
+**The RDMs** are products of generators, row-major over the active
+orbitals: dm1[p,q] = ⟨E_pq⟩, dm2[p,q,r,s] = ⟨E_pq E_rs⟩ and
+dm3[p,…,u] = ⟨E_pq E_rs E_tu⟩, `nevpt2`'s and `make_dm123`'s raw forms.
+**The f-contracted RDMs** take the active Fock as a last operator,
+F = Σ_wx f_wx E_wx over the active orbitals:
+
+| Name | Element | Size | Built by |
+|---|---|---|---|
+| dm2f | ⟨E_pq F⟩ = Σ_wx f_wx dm2[p,q,w,x] | n_act² | a contraction of dm2 |
+| dm3f | ⟨E_pq E_rs F⟩ = Σ_wx f_wx dm3[p,q,r,s,w,x] | n_act⁴ | a contraction of dm3 |
+| dm4f | ⟨E_pq E_rs E_tu F⟩ = Σ_wx f_wx ⟨E_pq E_rs E_tu E_wx⟩ | n_act⁶ | `fb-ci`'s contracted 4-RDM, one CI vector |
+
+**dm4f's layout** is [p,q,r,s,t,u], row-major, the element above, for
+one CI vector and one real symmetric f, the 4-RDM never held. It is the
+transition 3-RDM between ⟨0\| and F\|0⟩, `trans_rdm3`'s dm3 with the ket
+F\|0⟩, which is how a test may build it; F is spin-free, so F\|0⟩ keeps
+the vector's string sets and swap parity. At f = 1, F\|0⟩ = N\|0⟩ and
+dm4f = N dm3, N the active electron count. dm2f and dm3f are the same
+transition's dm1 and dm2, and ⟨F⟩ = E0^act.
+
+## The zeroth-order Hamiltonian
+
+H0 = P0 F̂ P0 + P_K F̂ P_K + P_SD F̂ P_SD, F̂ = Σ_pq f_pq E_pq
+(`caspt2.tex`, "The zeroth-order Hamiltonian"): P0 the reference, P_K
+the rest of the CAS space, P_SD the first-order space, the span of the
+eight classes. E0 = ⟨0\|F̂\|0⟩. The first-order equation is
+P_SD (H0 − E0) \|Ψ1⟩ = −P_SD H \|0⟩, and E2 = ⟨0\|H\|Ψ1⟩.
+
+**The core and the virtuals are canonical over the Fock that defines
+H0**, the state's for the state-specific form, the average's for XMS,
+each rotated state's for XDW and RMS, by `fb_mcscf::canonical`. **The
+active orbitals are not rotated**: at `ipea = 0` the energy is invariant
+to an active rotation, since H0 keeps f_tu whole.
+
+## The classes
+
+| Class | OpenMolcas | Ω | Basis | S | dm·f its A reads | b |
+|---|---|---|---|---|---|---|
+| Sr | C | E_at E_uv | (t, u, v), n_act³ | PC's: dm3 | dm4f, dm3 | PC's Sr |
+| Si | A | E_ti E_uv | (t, u, v), n_act³ | PC's: dm3_h | dm4f, dm3f, dm3, dm2 | PC's Si |
+| Sijrs | H± | E_ai E_bj | none | 1 | none | PC's (SC's) Sijrs |
+| Sijr | E± | E_ti E_aj | t, n_act | PC's: hdm1 | dm2f, dm2 | PC's Sijr |
+| Srsi | G± | E_ai E_bt | t, n_act | PC's: dm1 | dm2f, dm2 | PC's Srsi |
+| Srs | F± | E_at E_bu | (t, u), n_act² | PC's: rm2 | dm3f, dm3 | PC's Srs |
+| Sij | B± | E_ti E_uj | (t, u), n_act² | PC's: hdm2 | dm3f, dm3 | PC's Sij |
+| Sir | D | E_ai E_tu ⊕ E_ti E_au | 2 n_act² | PC's two blocks | dm3f, dm3 | PC's Sir |
+
+A class's **metric** S, its **right-hand side** b_t = ⟨Ω_t\|H\|0⟩ and its
+basis order are PC-NEVPT2's, read through `nevpt2::pc` under their own
+names ([`nevpt2.md`](nevpt2.md), "SC and PC"); the ± blocks are PC's S and
+its pair-swapped partner, S_± = S_d ± S_x (`caspt2.tex`, "The classes").
+**A class's Fock block** (`caspt2.tex`, "The Fock block of a class") is
+
+```text
+(H0 − E0)_PQ = A_PQ + Δ_t S_PQ        Δ_t = Σ e_virt − Σ e_core of the tuple
+A_PQ = ⟨Ω_P† Ω_Q F⟩ − E0^act S_PQ + Σ_λ s_λ Σ_w f_{q_λ w} S_{P, Q[q_λ → w]}
+```
+
+the sum over the active labels q_λ of Ω_Q, s_λ = +1 where Ω_Q creates
+into the label and −1 where it annihilates from it. ⟨Ω_P† Ω_Q F⟩ is S's
+own RDM expression with each ⟨X⟩ replaced by ⟨X F⟩ and each constant by
+E0^act: dm1 → dm2f, dm2 → dm3f, dm3 → dm4f. Sijrs's A is 0. A is
+symmetric in exact arithmetic and symmetrized before the solve.
+
+**Each class block is solved once**, PC's solve with K replaced by A:
+S = V σ Vᵀ, the cut at max(1e-13, 100 ε √d) of σ's largest, X = V_kept
+σ_kept^−½, Xᵀ A X = W λ Wᵀ, U = X W. The amplitudes of tuple t are y_t
+over U's columns, the diagonal of H0 − E0 there λ_k + Δ_t. **The
+uncoupled energy** of a class is PC's finish with A for K,
+E_t = −c Σ_k (Uᵀ b_t)_k² / (λ_k + Δ_t), c the class's weight in the ±
+basis. A class none of whose blocks has a positive σ is a `Numerical`
+error naming it, as PC's is.
+
+## The couplings
+
+The classes couple through F̂'s off-diagonal blocks, one operator a pair,
+each in both directions (`caspt2.tex`, "The couplings"):
+
+| Fock block | Class pairs | RDMs read |
+|---|---|---|
+| f_it | Si–Sij, Sr–Sir | dm3 |
+| f_it | Sir–Sijr, Srs–Srsi | dm2 |
+| f_it | Srsi–Sijrs | dm1 |
+| f_ta | Si–Sir, Sr–Srs | dm3 |
+| f_ta | Sij–Sijr, Sir–Srsi | dm2 |
+| f_ta | Sijr–Sijrs | dm1 |
+| f_ia | Si–Sijr, Sr–Srsi | dm2 |
+| f_ia | Sir–Sijrs | dm1 |
+
+A pair's block is C^PQ = ⟨Ω_P† F̂_off Ω_Q⟩, reduced to the active RDMs
+by the metric's rules; its order is half the active labels of the two
+classes and the operator, never the 4-RDM. Each pair's RDM factor is
+built once a state. The σ of a coupling maps class Q's amplitudes to
+class P's covariant residual, U_Pᵀ C^PQ U_Q y_Q, the external index of
+f contracted against the slab axis; ⟨y_P, σ(y_Q)⟩ = ⟨y_Q, σ(y_P)⟩.
+f_ia vanishes at a converged CASSCF over its own Fock and couples a
+CASCI's, a rotated state's or a seeded point's classes.
+
+## The coupled solve
+
+The first-order equation over every class's amplitudes at once,
+(Λ + Σ + C) y = −Uᵀ b, Λ the classes' diagonals λ_k + Δ_t, Σ the shift
+("The shifts"), C the couplings, by **preconditioned conjugate gradients**
+with (Λ + Σ)⁻¹ the preconditioner, from the uncoupled amplitudes. It
+stops at a residual norm of 1e-8 in the orthonormal basis, a field of
+the layer's options and no config key, and a solve that has not met it
+within its iteration cap (the options', 200 by default) is a `Numerical`
+error. E2 is the Hylleraas value at the solution, Σ_P c_P ⟨y_P, Uᵀb_P⟩
+with the shift's correction. The amplitudes, every class's y, are
+returned. With C = 0 the solve's first iterate is the uncoupled one and
+E2 the eight uncoupled energies' sum.
+
+**Poles, not signs**, as PC's ([`nevpt2.md`](nevpt2.md), "SC and PC"): a
+denominator λ_k + Δ_t + shift may be negative; a class is refused only at
+a pole, |λ_k + Δ_t + shift| at most 100 ε √d of its largest, or where an
+uncoupled amplitude exceeds 1, a `Numerical` error naming the class and
+the state.
+
+## The shifts
+
+Each acts on the diagonal denominators D = λ_k + Δ_t, in the coupled
+solve as Σ (`caspt2.tex`, "The shifts"):
+
+| Key | Denominator | E2 reported |
+|---|---|---|
+| `shift` ε | D + ε | E_shift − ε ⟨Ψ1\|Ψ1⟩ |
+| `imaginary_shift` ε | D + ε² / D | E_shift − ε² Σ y² / D |
+
+E_shift = ⟨0\|H\|Ψ1⟩ at the shifted amplitudes, and the reported E2 is
+the unshifted Hylleraas functional there, which removes the shift's
+first-order effect. Both are written. Both nonzero at once is refused.
+A shift of 0 is the unshifted run, bitwise.
+
+## IPEA
+
+With `ipea` ε ≠ 0 each class's A gains, on its diagonal alone and in the
+non-orthogonal basis before the solve, A_PP += ½ ε s_P S_PP, s_P summed
+over Ω_P's active labels: 2 − γ_tt for each label it creates into,
+γ_tt for each it annihilates from (`caspt2.tex`, "IPEA"). The active
+orbitals are taken as given: nothing rotates them to natural orbitals,
+so **an IPEA run is not invariant to an active rotation**, and its
+references hold the orbitals fixed. Sijrs has no active label.
+
+## The state-specific result
+
+Per root r of the reference, `[caspt2]` builds:
+
+1. **γ_r and Γ_r**, `rdm12`; dm3 by `rdm3`.
+2. **The root's Fock** f = F^I + F^A(γ_r), the core and the virtuals
+   canonical over it, E0. F^I's J/K call is taken once for every root.
+3. **The MO blocks** of B over the root's canonical orbitals.
+4. **dm2f, dm3f and dm4f** over the root's f_tu.
+5. **The classes** at the configured IPEA, **the coupled solve** at the
+   configured shift, and the root's total, the reference's `energies[r]`
+   plus E2.
+
+The reference weight is 1 / (1 + ⟨Ψ1\|Ψ1⟩).
+
+## The multistate forms
+
+Over a `[casscf]` of n ≥ 2 roots and weights w (`caspt2.tex`, "The
+multistate forms"):
+
+- **XMS.** The Fock of the average, D = Σ_I w_I γ_I, its canonical core
+  and virtual shared by every state; its matrix F_IJ = ⟨I\|F̂\|J⟩ over the
+  roots from their transition dm1; its eigenvectors U, **columns
+  ascending by eigenvalue, each signed so its largest-magnitude component
+  is positive**, the rotated states \|Ĩ⟩ = Σ_J \|J⟩ U_JI. Two eigenvalues
+  within 100 ε n of F's largest are refused, `Numerical` naming the pair,
+  never rotated arbitrarily. Each rotated state is solved in its own
+  first-order space, H0 the average's Fock and E0_Ĩ = ⟨Ĩ\|F̂\|Ĩ⟩.
+- **H_eff** = ⟨Ĩ\|H\|J̃⟩ + ½ (⟨Ĩ\|H\|Ψ1_J̃⟩ + ⟨J̃\|H\|Ψ1_Ĩ⟩), the
+  reference block Uᵀ diag(E) U, the off-diagonals from J̃'s amplitudes
+  and the pair's transition right-hand sides (PC's transition entry over
+  `trans_rdm3`), the diagonal the state's corrected E2. Its eigenvalues
+  ascending are the energies; its eigenvectors, signed as U's, are
+  reported over the rotated and over the original roots.
+- **XDW.** On the rotated states, ω_IJ = exp(−ζ (H_ĨĨ − H_J̃J̃)²) /
+  Σ_K exp(−ζ (H_ĨĨ − H_K̃K̃)²), H_ĨĨ = ⟨Ĩ\|H\|Ĩ⟩. Each state's density
+  D_I = Σ_J ω_IJ γ_J̃, its own Fock, canonical core and virtual and E0, and
+  H_eff as XMS's. At ζ = 0 every D_I is the equal-weight average, XMS's
+  own when the reference's weights are equal. A core or virtual rotation
+  leaves a CAS state unchanged, so a coupling is evaluated in its ket's
+  orbitals.
+- **RMS** is XDW at ζ → ∞: ω the identity, each rotated state's Fock from its own
+  density. It reads no ζ.
+
+**Fixed and dynamic weights are one path**: the reference's weights
+reach the step only through the converged state average
+([`casscf.md`](casscf.md), "Dynamic weights").
+
+## The two references
+
+`[caspt2]` reads whichever of `[casscf]` and `[casci]` the config has,
+and the same things of either: C, the CI vectors, the string sets, each
+root's energy and the (n_core, n_act) split; the weights from `[casscf]`
+alone. Both, or neither, is refused when the config is read. A `[casci]`
+is non-stationary, so f_ia couples its classes; a multi-root `[casci]`
+takes equal weights for the multistate forms. **The precision follows
+the reference's CI**, as NEVPT2's ([`nevpt2.md`](nevpt2.md), "The two
+references").
+
+## Frozen core
+
+`frozen_core` leaves the lowest n_f canonical core orbitals
+uncorrelated, by NEVPT2's rules ([`nevpt2.md`](nevpt2.md), "Frozen
+core"): they stay in F^I, f and E0, leave the six classes with a core
+index, and leave Sr and Srs unchanged. `true` is the chemical core;
+a count past the reference's core is refused naming
+`[caspt2] frozen_core`.
+
+## Open shells
+
+Every root has the molecule's spin, N_α − N_β = 2S, and every statement
+here holds over spin-summed RDMs at the reference's parity: the classes,
+couplings and solve are spin-free, and F is the spin-averaged Fock of the
+spin-summed γ. A reference whose roots do not all have the molecule's spin
+is refused naming it. The open-shell references, a doublet and a triplet
+state-specific and a two-root XMS doublet, are the only check of the
+path (#4704, #4718, #4722).
+
+## Where it runs and what it holds
+
+The MO blocks' transforms and F^I's J/K call are the SCF manager's;
+everything else runs on gpu0 ([`programming_model.md`](programming_model.md),
+"The EriManager"). Everything O(N³) is batched
+([`memory.md`](memory.md), "Batched only"): B's blocks and the slabs as
+`nevpt2::integrals` holds and streams them, the right-hand sides walked
+over the slabs a width at a time. Held on gpu0, each a function of
+(n_aux, n_core, n_act, n_virt, `nroots`) declared in `mem_budget`'s
+layout ([`memory.md`](memory.md), "Step scratch"):
+
+| Held | Size |
+|---|---|
+| The MO blocks, h2e | NEVPT2's ([`nevpt2.md`](nevpt2.md), "Where it runs and what it holds") |
+| dm1, dm2, dm2f; dm3f; dm3, dm4f | n_act²; n_act⁴; n_act⁶ each |
+| `rdm3`'s and dm4f's scratch | `fb-ci`'s, one tile cap |
+| Each class's S, A, U, λ | d² a block, d at most n_act³; Sir 2 n_act² |
+| The couplings' RDM factors | at most n_act⁶ a pair, one at a time |
+| The amplitudes | m = Σ over classes of tuples × kept modes, about c² v² for Sijrs |
+| PCG's vectors | 5 m: x, r, z, p and σ |
+| Multistate | each rotated state's amplitudes while H_eff is built, n m |
+
+A run whose amplitudes and solver vectors do not fit is refused by the
+budget with the bytes it needs, before anything is allocated.
+
+## Config
+
+`[caspt2]` follows a `[casscf]` or a `[casci]`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `multistate` | `"none"` | `"none"`, state-specific; `"xms"`, `"xdw"` or `"rms"` ("The multistate forms") |
+| `zeta` | `50.0` | XDW's exponent ζ, read with `"xdw"` alone |
+| `shift` | `0.0` | The real shift ("The shifts") |
+| `imaginary_shift` | `0.0` | The imaginary shift |
+| `ipea` | `0.0` | The IPEA shift ("IPEA") |
+| `frozen_core` | `false` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config") |
+
+Setup refuses, before anything is allocated: `[eri] mode =
+"conventional"`; both references or neither; an unknown `multistate`;
+a multistate form over one root; `zeta` given with `"none"`, `"xms"` or
+`"rms"`; `shift` and `imaginary_shift` both nonzero; a negative shift,
+imaginary shift or IPEA; a `frozen_core` past the core; and an unknown
+key, each naming its key.
+
+## What a run writes
+
+`caspt2.json` ([`step_files.md`](step_files.md)): `frozen_core` as a
+count, the shifts and IPEA, and per root E0, its eight class
+contributions in PySCF's order (Sr, Si, Sijrs, Sijr, Srsi, Srs, Sij,
+Sir), E_shift, E2, the total, the reference weight, the solve's iteration
+count and residual, and the smallest denominator. With `multistate`, U,
+each rotated state's entries, ω (XDW, RMS), H_eff by rows, its
+eigenvalues and its eigenvectors over the rotated and the original
+roots. A load reads it back. The step's scopes are `integrals`, then per
+state `rdms`, `fock`, `mo blocks`, `classes` and `solve`, and with
+`multistate` `rotation` and `couplings`.
+
+## What a gradient will read
+
+No reverse pass or tangent is written, but:
+
+- **The energy is a function of (h, B, c)**: every input from the
+  one-electron integrals, B and the CI vector, with no hidden state.
+- **Each intermediate is callable on its own**: the Fock blocks, dm4f,
+  a class's S, A and b, each coupling's σ.
+- **The amplitudes are returned**, every class's y and U.
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"). **The oracle** is
+`tools/emit/caspt2_reference.py`: the first-order space built explicitly
+in the determinant basis over the tree's basis JSON and DF integrals, its
+goldens and their layouts `mcscf/gpu/tests/data/caspt2/`'s README. The
+functional is defined at any CI vector and orbitals, so a layer check
+runs at seeded random inputs unless its row says otherwise.
+
+| What | Against | Bar | Why |
+|---|---|---|---|
+| Fock blocks, E0 | the oracle | 1e-10 | the DF contraction's rounding |
+| The canonical core and virtual | diagonal; E0 unmoved | 1e-12 | one eigensolve |
+| dm4f | the host's explicit operator product; N dm3 at f = 1; one tile | 1e-12 relative | the tiles' gemm rounding |
+| Each class's S and A | the oracle | 1e-10 | the same sums |
+| Each uncoupled class energy, shifted and IPEA too | the oracle | 1e-9 hartree | the cut's kept range, one floor in both |
+| A batch width against the widest | itself | 1e-12 hartree | the finish reassociates |
+| Each coupling's σ | the oracle's dense block on the same amplitudes | 1e-10 relative | one contraction |
+| ⟨a, σ(b)⟩ = ⟨b, σ(a)⟩ | itself | 1e-12 relative | the symmetry of H0 |
+| The coupled total, shifted or not | the oracle, residual 1e-10 | 1e-8 hartree | quadratic in the residual over the kept range's conditioning |
+| Couplings zeroed | the uncoupled sum | 1e-12 hartree | one iterate |
+| A state-specific run from committed inputs, frozen or not | the goldens | 1e-8 hartree | as the coupled total |
+| XMS U, F_IJ; H_eff and its eigenvalues | the oracle | 1e-10; 1e-8 hartree | one eigensolve; the coupled solve |
+| XMS eigenvalues under a rotation of the input roots | unrotated | 1e-8 hartree | the coupled solve |
+| XDW at ζ = 0 at equal weights | XMS | 1e-10 hartree | the same Fock |
+| Open shells | the open-shell goldens | 1e-8 hartree | as closed shells |
+| A step from a config | the crate's own result | 1e-10 hartree | the wrapper adds nothing |
+| OpenMolcas's E2 and multistate correlation energies | `tests/data/caspt2_outside/` | 2e-4 hartree | the fitting error of the correlation energy, conventional against DF |
+
+## Out of scope
+
+Every derivative; the conventional ERI; multi-GPU and streamed
+amplitudes; the original MS-CASPT2 and the g1 to g3 open-shell
+corrections; a rotation of the active orbitals to natural orbitals under
+IPEA; spin-orbit coupling; a mixed-spin effective Hamiltonian.

@@ -46,6 +46,7 @@ own, kept for what spans its pieces:
 | [`nevpt2_gradient.md`](nevpt2_gradient.md) | The NEVPT2 gradient and the QD-NEVPT2 coupling: the functional and its reverse pass, the Lagrangians and the Z-vector |
 | [`nevpt2_hessian.md`](nevpt2_hessian.md) | The NEVPT2 Hessian: the 2n+1 form over the gradient's Lagrangian, the Hessian-vector product forward over reverse |
 | [`nevpt2_cubic.md`](nevpt2_cubic.md) | The NEVPT2 cubic force constants under `[cubic]`: the 2n+1 form over the Hessian's parameter responses and the first-order multipliers, the adjoint's second line tangent, a QD state's eigenvalue at third order, the dynamic weights |
+| [`caspt2.md`](caspt2.md) | The DF-CASPT2 energy under `[caspt2]`: the eight classes over the Fock H0, their couplings and the coupled solve, the shifts, XMS, XDW and RMS |
 
 A method's page also holds its steps and what each holds, its config and
 its bars. [`crates.md`](crates.md) and [`build.md`](build.md) are

@@ -1,0 +1,298 @@
+% caspt2.tex -- the fully internally contracted DF-CASPT2 energy of
+% fb_mcscf::caspt2: state-specific, XMS, XDW and RMS, with the real,
+% imaginary and IPEA shifts. docs/caspt2.md is the design page; this is the
+% derivation it names. Where the two disagree, the page holds.
+%
+% Build: pdflatex caspt2.tex, twice (cross-references).
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\Fh}{\hat F}
+\newcommand{\T}{\mathsf T}
+\newcommand{\bra}[1]{\langle #1 |}
+\newcommand{\ket}[1]{| #1 \rangle}
+\newcommand{\ev}[1]{\langle #1 \rangle}
+
+\title{The CASPT2 energy in \code{fb\_mcscf::caspt2}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Notation}
+
+Indices $i, j, k, l$ run over the correlated core, $t, u, v, w, x, y, z$
+over the active orbitals, $a, b$ over the virtuals, $p, q, r, s$ over any.
+$E_{pq} = \sum_\sigma a^\dagger_{p\sigma} a_{q\sigma}$ are the spin-free
+generators, $[E_{pq}, E_{rs}] = \delta_{qr} E_{ps} - \delta_{ps} E_{rq}$.
+$\ket 0$ is one reference state (a root, or a rotated root in
+section~\ref{sec:ms}); its core is doubly occupied and its virtuals empty.
+Expectation values are over $\ket 0$, $\ev{X} = \bra 0 X \ket 0$, and the
+RDMs are products of generators,
+\begin{equation}
+  \gamma_{tu} = \ev{E_{tu}}, \quad
+  \Gamma_{tuvw} = \ev{E_{tu} E_{vw}}, \quad
+  D_{tuvwxy} = \ev{E_{tu} E_{vw} E_{xy}},
+\end{equation}
+\code{dm1}, \code{dm2} and \code{dm3} of the page. On a ket whose core is
+full, $E_{ij} = 2\delta_{ij}$, $E_{ti} = 0$ to the bra, $E_{at} = 0$ and
+$E_{ai}= 0$ to the ket once moved to the right of every operator that
+fills $a$.
+
+\section{The zeroth-order Hamiltonian}
+
+The generalized Fock of a density $D$ (spin-summed, core $2\delta_{ij}$)
+is
+\begin{equation}
+  f_{pq} = h_{pq} + \sum_{rs} D_{rs}\left[(pq|rs) - \tfrac12 (pr|qs)\right]
+  = F^I_{pq} + F^A_{pq}(\gamma),
+\end{equation}
+$(pq|rs) = \sum_Q B_{Q,pq} B_{Q,rs}$ over the fitted $B$, and
+$\Fh = \sum_{pq} f_{pq} E_{pq}$. Split $\Fh = \Fh_c + \Fh_a + \Fh_v +
+\Fh_{\mathrm{off}}$: $\Fh_c = \sum_i \eps_i E_{ii}$ and $\Fh_v = \sum_a
+\eps_a E_{aa}$ after the core and the virtuals are canonicalized over $f$,
+$\Fh_a = \sum_{tu} f_{tu} E_{tu}$, and $\Fh_{\mathrm{off}}$ the blocks
+$f_{it}$, $f_{ta}$ and $f_{ia}$ with their transposes. Then
+\begin{equation}
+  H_0 = P_0 \Fh P_0 + P_K \Fh P_K + P_{SD} \Fh P_{SD}, \qquad
+  E_0 = \ev{\Fh} = 2\sum_i \eps_i + E_0^a, \quad E_0^a = \sum_{tu} f_{tu}\gamma_{tu},
+\end{equation}
+the core sum over every core orbital, frozen ones included. With
+$\ket{\Psi_1} = \sum_P T_P\, \Omega_P \ket 0$ over the first-order space,
+\begin{equation}
+  \sum_Q \bra 0 \Omega_P^\dagger (H_0 - E_0) \Omega_Q \ket 0\, T_Q
+    = -\bra 0 \Omega_P^\dagger H \ket 0 ,\qquad
+  E_2 = \sum_P T_P \bra 0 \Omega_P^\dagger H \ket 0 ,
+\end{equation}
+the stationary value of the Hylleraas functional
+$J[T] = 2 \sum_P T_P V_P + \sum_{PQ} T_P (H_0 - E_0)_{PQ} T_Q$,
+$V_P = \bra 0 \Omega_P^\dagger H\ket 0$.
+
+\section{The classes}
+
+Every $\Omega_P$ carries at least one external index, so the classes are
+orthogonal to the CAS space and $P_{SD}$ is the identity on their span.
+
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+Class & OpenMolcas & $\Omega$ & external tuple \\
+\midrule
+Sr & C & $E_{at} E_{uv}$ & $a$ \\
+Si & A & $E_{ti} E_{uv}$ & $i$ \\
+Sijrs & H$\pm$ & $E_{ai} E_{bj}$ & $(i, j, a, b)$ \\
+Sijr & E$\pm$ & $E_{ti} E_{aj}$ & $(i, j, a)$ \\
+Srsi & G$\pm$ & $E_{ai} E_{bt}$ & $(a, b, i)$ \\
+Srs & F$\pm$ & $E_{at} E_{bu}$ & $(a, b)$ \\
+Sij & B$\pm$ & $E_{ti} E_{uj}$ & $(i, j)$ \\
+Sir & D & $E_{ai} E_{tu}$, $E_{ti} E_{au}$ & $(i, a)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{The metric.}
+$S_{PQ} = \bra 0 \Omega_P^\dagger \Omega_Q \ket 0$ is reduced by moving
+each external generator of $\Omega_Q$ left through the bra's: a commutator
+leaves an active generator or a Kronecker $\delta$, and what reaches the
+ket or the bra vanishes by the rules of the notation. Two worked cases fix
+the pattern. For Sr, $E_{ta}E_{bx}\ket\phi = \delta_{ab}E_{tx}\ket\phi$
+on a ket with empty virtuals, so
+\begin{equation}
+  S^{\mathrm{Sr}}_{tuv,xyz} = \delta_{ab}\, D_{vutxyz} .
+\end{equation}
+For Si, $E_{it}E_{xj} = E_{xj}E_{it} + \delta_{tx}E_{ij} - \delta_{ij}E_{xt}$
+and $E_{it}$ annihilates a full core to the right, so
+\begin{equation}
+  S^{\mathrm{Si}}_{tuv,xyz} = \delta_{ij}\left(2\delta_{tx}\Gamma_{vuyz} - D_{vuxtyz}\right).
+\end{equation}
+For Sijr the same moves give
+$S = \delta_{ab}(2\delta_{tx} - \gamma_{xt})(2\delta_{ik}\delta_{jl} - \delta_{il}\delta_{jk})$:
+an active factor, PC-NEVPT2's \code{hdm1}, times an external one. Every
+class's active factor is PC-NEVPT2's metric in PC's basis order
+(\code{docs/nevpt2.md}, ``SC and PC''); the code reads it there.
+
+\paragraph{The $\pm$ adaptation.}
+Where the tuple has a like pair ($i, j$ or $a, b$), the metric over the
+tuples is $\delta\delta\, S_d + \delta\delta'\, S_x$, the direct
+$\delta_{ik}\delta_{jl}$ and the exchange $\delta_{il}\delta_{jk}$ (or the
+virtual pair's). On the symmetric and antisymmetric combinations of the
+pair, $i \ge j$ for $+$ and $i > j$ for $-$, it is block diagonal,
+\begin{equation}
+  S_\pm = S_d \pm S_x ,
+\end{equation}
+with $S_x$ the direct block with the pair's active labels swapped (Sij,
+Srs, Sijrs) or the external factor's swap eigenvalue (Sijr, Srsi: $S_x =
+-\tfrac12 S_d$, so $S_+ = \tfrac12 S_d$ and $S_- = \tfrac32 S_d$). The
+$+$ block of a diagonal pair $i = j$ is normalized by its own $\tfrac12$.
+Every solve, coupling and energy below acts on the $\pm$ amplitudes.
+
+\paragraph{The right-hand side.}
+$V_P = \bra 0 \Omega_P^\dagger H \ket 0$ is $H$'s projection on a
+perturber function, the same in CASPT2 and PC-NEVPT2, since the Dyall
+Hamiltonian does not connect $\ket 0$ to an external function. It is
+PC's $b_t = S x_t + S_1 h1_t$ over the slab $x_t$ and the one-body row
+$h1_t$; for Sr, for instance,
+\begin{equation}
+  V^{\mathrm{Sr}}_{a,tuv} = \sum_x h'_{ax}\Gamma_{vutx} + \sum_{xyz}(ax|yz) D_{vutxyz},
+  \qquad h'_{ax} = F^I_{ax} - \sum_y (ay|yx),
+\end{equation}
+$h'$ PC's \code{h1e\_v\_sr}.
+
+\section{The Fock block of a class}
+
+Within a class $\Fh_{\mathrm{off}}$ changes the class, so only $\Fh_c$,
+$\Fh_a$ and $\Fh_v$ act. $[\Fh_c + \Fh_v, \Omega_Q] = \Delta_Q \Omega_Q$,
+$\Delta_Q = \sum \eps_a - \sum \eps_i$ over the tuple, and
+$\Fh_c\ket 0 = 2\sum_i\eps_i\ket 0$, $\Fh_v \ket 0 = 0$. For $\Fh_a$,
+\begin{equation}
+  [\Fh_a, E_{tp}] = \sum_w f_{wt} E_{wp}, \qquad
+  [\Fh_a, E_{pt}] = -\sum_w f_{tw} E_{pw}
+\end{equation}
+for an external $p$, and both for an active pair. So $[\Fh_a,\Omega_Q] =
+\sum_\lambda s_\lambda \sum_w f_{q_\lambda w} \Omega_{Q[q_\lambda\to w]}$
+over $\Omega_Q$'s active labels, $s_\lambda = +1$ for a creation label and
+$-1$ for an annihilation label, and
+\begin{align}
+  (H_0 - E_0)_{PQ} &= A_{PQ} + \Delta_Q S_{PQ}, \\
+  A_{PQ} &= \bra 0 \Omega_P^\dagger \Omega_Q \Fh_a \ket 0 - E^a_0 S_{PQ}
+     + \sum_\lambda s_\lambda \sum_w f_{q_\lambda w}\, S_{P,Q[q_\lambda\to w]} .
+\end{align}
+The reduction of $\bra 0 \Omega_P^\dagger \Omega_Q \Fh_a \ket 0$ is the
+metric's with $\ket 0$ replaced by $\Fh_a\ket 0$, whose core is full and
+whose virtuals are empty: each RDM $\ev{X}$ of $S$'s expression becomes
+$\ev{X\Fh_a}$ and each constant $\ev{1}$ becomes $E_0^a$,
+\begin{equation}
+  \ev{E_{pq}\Fh_a} = \sum_{wx} f_{wx}\Gamma_{pqwx}, \quad
+  \ev{E_{pq}E_{rs}\Fh_a} = \sum_{wx} f_{wx} D_{pqrswx}, \quad
+  \ev{E_{pq}E_{rs}E_{tu}\Fh_a} = \sum_{wx} f_{wx}\ev{E_{pq}E_{rs}E_{tu}E_{wx}},
+\end{equation}
+\code{dm2f}, \code{dm3f} and \code{dm4f}. Each is a transition RDM between
+$\bra 0$ and $\Fh_a\ket 0$. For Sr,
+\begin{equation}
+  A^{\mathrm{Sr}}_{tuv,xyz} = \mathrm{dm4f}_{vutxyz} - E_0^a D_{vutxyz}
+   - \sum_w f_{xw} D_{vutwyz} + \sum_w f_{wy} D_{vutxwz} - \sum_w f_{zw} D_{vutxyw},
+\end{equation}
+and for Si the same substitution on $S^{\mathrm{Si}}$ gives
+$\delta_{ij}\bigl(2\delta_{tx}\,\mathrm{dm3f}_{vuyz} - \mathrm{dm4f}_{vuxtyz}\bigr)$
+plus its dressing terms. $A$ is symmetric because $H_0$ is; the code
+symmetrizes it. Sijrs has no active label, so $A = 0$ and its block is
+$\Delta S$, MP2's.
+
+\paragraph{The solve.} Per class and sign, $S = V\sigma V^\T$, the modes
+above $\max(10^{-13}, 100\eps\sqrt d)\,\sigma_{\max}$ kept,
+$X = V_{\mathrm{kept}}\sigma_{\mathrm{kept}}^{-1/2}$,
+$X^\T A X = W \lambda W^\T$, $U = XW$. In $U$'s columns the block is
+$\lambda_k + \Delta_t$, and with $\tilde V_t = U^\T V_t$ the uncoupled
+energy is $E = -\sum_{t,k} \tilde V_{tk}^2 / (\lambda_k + \Delta_t)$, with
+PC's class weight for the tuples it walks.
+
+\section{The couplings}
+
+$\Fh_{\mathrm{off}}$ connects two classes whose tuples differ by one core
+hole ($f_{it}$), one virtual particle ($f_{ta}$) or both ($f_{ia}$):
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Block & Pairs & RDM order \\
+\midrule
+$f_{it}$ & Si--Sij, Sr--Sir; Sir--Sijr, Srs--Srsi; Srsi--Sijrs & 3; 2; 1 \\
+$f_{ta}$ & Si--Sir, Sr--Srs; Sij--Sijr, Sir--Srsi; Sijr--Sijrs & 3; 2; 1 \\
+$f_{ia}$ & Si--Sijr, Sr--Srsi; Sir--Sijrs & 2; 1 \\
+\bottomrule
+\end{tabular}
+\end{center}
+$C^{PQ}_{RS} = \bra 0 \Omega_R^\dagger \Fh_{\mathrm{off}} \Omega_S\ket 0$,
+$R \in P$, $S \in Q$, is reduced by the metric's moves. Its active
+labels are those of $\Omega_R$, $\Omega_S$ and the operator's active
+index, and each surviving generator takes two, so the order is half their
+count: never the 4-RDM. In the $\pm$ bases and the classes' eigenbases the
+coupling acts as $\sigma_P = U_P^\T C^{PQ} U_Q\, y_Q$, and since $H_0$ is
+symmetric, $C^{QP} = (C^{PQ})^\T$. At a converged CASSCF over its own
+Fock, $f_{ia} = 0$ (the orbital gradient), and $f_{it}$, $f_{ta}$ do not
+vanish.
+
+\section{The coupled solve}
+
+Over all classes' amplitudes $y$, with $\Lambda = \mathrm{diag}(\lambda_k +
+\Delta_t)$ and the shift $\Sigma$ of section~\ref{sec:shifts},
+\begin{equation}
+  (\Lambda + \Sigma + C)\, y = -\tilde V ,
+\end{equation}
+solved by conjugate gradients preconditioned by $(\Lambda + \Sigma)^{-1}$
+from the uncoupled amplitudes $y^0 = -(\Lambda+\Sigma)^{-1}\tilde V$. The
+energy error is quadratic in the residual $r$:
+$|E - E^\star| \le \|r\|^2 / \lambda_{\min}(\Lambda+\Sigma+C)$.
+
+\section{The shifts}\label{sec:shifts}
+
+A real shift $\eps$ replaces each diagonal $D_k = \lambda_k + \Delta_t$
+by $D_k + \eps$ ($\Sigma = \eps$); an imaginary shift $\eps$ by
+$D_k + \eps^2/D_k$ ($\Sigma_k = \eps^2/D_k$). With $y$ the shifted solution
+and $E_{\mathrm{shift}} = \sum y\tilde V$, the unshifted functional there is
+\begin{equation}
+  J[y] = 2\sum y\tilde V + y^\T(\Lambda + C)y = E_{\mathrm{shift}} - y^\T\Sigma y ,
+\end{equation}
+so the reported $E_2$ is $E_{\mathrm{shift}} - \eps\,\langle\Psi_1|\Psi_1\rangle$
+(real) and $E_{\mathrm{shift}} - \eps^2\sum_k y_k^2/D_k$ (imaginary),
+$\langle\Psi_1|\Psi_1\rangle = \sum y^2$ in the orthonormal bases. Both
+remove the shift's first-order effect on $E_2$.
+
+\section{IPEA}
+
+With an IPEA shift $\eps$ (Ghigo, Roos, Malmqvist) each diagonal element
+of a class's $A$, in the non-orthogonal basis before the solve, gains
+\begin{equation}
+  A_{PP} \mathrel{+}= \tfrac12\eps\, s_P\, S_{PP}, \qquad
+  s_P = \sum_{\lambda\ \mathrm{created}} (2 - \gamma_{q_\lambda q_\lambda})
+      + \sum_{\lambda\ \mathrm{annihilated}} \gamma_{q_\lambda q_\lambda},
+\end{equation}
+over $\Omega_P$'s active labels. It depends on the orbitals' labels, so
+an active rotation changes the energy; the orbitals are taken as given.
+
+\section{The multistate forms}\label{sec:ms}
+
+\paragraph{XMS.} With roots $\ket I$ and weights $w_I$, $f$ is built from
+$D = \sum_I w_I \gamma^I$, the core and virtuals canonicalized once.
+$F_{IJ} = \bra I \Fh \ket J = 2\sum_i\eps_i\delta_{IJ} + \sum_{tu}f_{tu}\gamma^{IJ}_{tu}$
+over the transition dm1, $F = U \phi U^\T$, $\phi$ ascending, each column
+of $U$ signed so its largest-magnitude component is positive, and
+$\ket{\tilde I} = \sum_J \ket J U_{JI}$. Each $\ket{\tilde I}$ is the
+$\ket 0$ of its own first-order problem over the same $f$, with
+$E_0^{\tilde I} = \phi_I$. Then
+\begin{equation}
+  H^{\mathrm{eff}}_{IJ} = \bra{\tilde I} H \ket{\tilde J}
+   + \tfrac12\left(\bra{\tilde I} H \ket{\Psi_1^{\tilde J}}
+   + \bra{\tilde J} H \ket{\Psi_1^{\tilde I}}\right),
+\end{equation}
+$\bra{\tilde I}H\ket{\tilde J} = (U^\T\,\mathrm{diag}(E)\,U)_{IJ}$ over the
+CASSCF energies, $\bra{\tilde I}H\ket{\Psi_1^{\tilde J}} = \sum_P T^J_P
+\bra{\tilde I}H\Omega^{\tilde J}_P\ket{\tilde J}$ the transition right-hand
+side of the pair (PC's transition entry), and the diagonal the corrected
+$E_2$. $H^{\mathrm{eff}}$'s eigenvalues are invariant to a rotation of the
+input roots, since $U$ absorbs it.
+
+\paragraph{XDW.} With $H_{\tilde I\tilde I} = \bra{\tilde I}H\ket{\tilde I}$,
+\begin{equation}
+  \omega_{IJ} = \frac{\exp\left(-\zeta (H_{\tilde I\tilde I} - H_{\tilde J\tilde J})^2\right)}
+                    {\sum_K \exp\left(-\zeta (H_{\tilde I\tilde I} - H_{\tilde K\tilde K})^2\right)},
+  \qquad D^I = \sum_J \omega_{IJ}\gamma^{\tilde J},
+\end{equation}
+each state its own $f^I$, canonical core and virtual and $E_0^I$. A
+core-core or virtual-virtual rotation leaves a CAS state unchanged, so
+$\bra{\tilde I}H\ket{\Psi_1^{\tilde J}}$ is evaluated in $J$'s orbitals.
+At $\zeta = 0$, $\omega_{IJ} = 1/n$ and $D^I = \frac1n\sum_J\gamma^J$,
+XMS's density at equal weights; rows of $\omega$ sum to 1.
+
+\paragraph{RMS.} The limit $\zeta\to\infty$: $\omega$ the identity, each rotated
+state's Fock from its own density.
+
+\end{document}
