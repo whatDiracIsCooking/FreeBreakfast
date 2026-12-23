@@ -49,7 +49,7 @@ edits its own line and nothing beside it.
 | `solve` | The CASSCF converged in the averaged field; writes `data/`, the points every later module reads | #5900 |
 | | not built: #5900 | |
 | `hessian_vector` | The functional's second derivative on a vector, with the solvent's kernel | #5901 |
-| | not built: #5901 | |
+| | At seeded random points `H b` is the gradient's central difference to 9.6e-12 relative (bar 1e-6), 1.7e-3 to 2.4e-3 away without the kernel; symmetric to 9.3e-15. The CI block between two roots is exactly zero without the kernel, up to 2.5e-3 with it. 12 tests in 97 s on a shared box, most of it the vacuum CASSCFs | |
 | `source` | One root's right-hand side, the CI source of every root included | #5902 |
 | | not built: #5902 | |
 | `gradient` | Each root's nuclear gradient | #5903 |
