@@ -17,7 +17,7 @@ pub mod nac;
 pub mod options;
 mod record;
 pub mod response;
-mod tenants;
+pub(in crate::steps) mod tenants;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};

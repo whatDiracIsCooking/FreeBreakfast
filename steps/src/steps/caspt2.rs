@@ -1,7 +1,8 @@
 //! The `caspt2` step (`docs/caspt2.md`, "The state-specific result",
-//! "Where it runs and what it holds"): the state-specific CASPT2 of every
-//! root of a `[casscf]` or a `[casci]`, over the SCF's fitted ERI, its body
-//! `fb_mcscf::caspt2::state`'s. This module is private, so rustdoc
+//! "The multistate forms", "Where it runs and what it holds"): the
+//! state-specific CASPT2 of every root of a `[casscf]` or a `[casci]`, or
+//! with `multistate` their XMS, XDW or RMS together, over the SCF's fitted
+//! ERI, its body `fb_mcscf::caspt2::state`'s or `multistate`'s. This module is private, so rustdoc
 //! publishes no page for this header; the spec is on [`Caspt2Step`]'s
 //! page.
 //!
@@ -10,23 +11,23 @@
 //! `caspt2.json`, the frozen core as a count, the shifts and IPEA, and
 //! per root its reference energy, E0, its eight class shares, E_shift,
 //! E2, the total, the weight, the solve's iterations and residual and the
-//! smallest denominator.
+//! smallest denominator; with `multistate` the same of each rotated
+//! state, its reference energy ⟨Ĩ|H|Ĩ⟩, and the form, ζ, U, ω (XDW, RMS),
+//! H_eff by rows, its eigenvalues and its eigenvectors over the rotated
+//! and the original roots.
 
 pub mod options;
 mod record;
+mod tenants;
 
-use fb_ci::rdm::{Parity, rdm3_scratch_len, rdm4_f_scratch_len};
-use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::caspt2::state::{Reference, Results, Spans};
-use fb_mcscf::caspt2::{Options, Space};
-use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
-use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::caspt2::Options;
+use fb_mcscf::caspt2::state::{Reference, Results};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -35,9 +36,10 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::response::tenants::integrals;
-use crate::steps::selection;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
+use options::Multistate;
 use record::{RECORD, record, report, set_record};
+use tenants::{Body, layout, space};
 
 /// The state-specific CASPT2 (`[caspt2]`), the run's method over a
 /// `[casscf]` or a `[casci]` (`docs/caspt2.md`, "The two references"):
@@ -50,8 +52,13 @@ use record::{RECORD, record, report, set_record};
 /// Fock with the core and the virtuals canonical over it, its MO blocks,
 /// dm4f, the classes at `ipea` and the coupled solve at the shifts, the
 /// lowest canonical core orbitals frozen (`docs/caspt2.md`, "Frozen
-/// core"). Root r's total is the reference's `energies[r]` plus E2. A
-/// class's refusal is the step's error, naming the root.
+/// core"). Root r's total is the reference's `energies[r]` plus E2. With
+/// `multistate` the body is [`fb_mcscf::caspt2::multistate`]'s instead:
+/// the roots rotated by XMS's U, each rotated state solved in its frame,
+/// XMS's average at the `[casscf]`'s weights, fixed or dynamic, or a
+/// `[casci]`'s equal ones, or XDW's or RMS's own, and H_eff over them
+/// (`docs/caspt2.md`, "The multistate forms"). A class's refusal is the
+/// step's error, naming the root or the rotated state.
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -73,133 +80,47 @@ pub struct Caspt2Output {
     frozen: usize,
     /// Root r's reference energy, the reference's.
     references: HeapBuf<f64>,
-    /// Root r's result.
+    /// Root r's result, or rotated state r's with `multistate`.
     results: HeapBuf<Results>,
+    /// With `multistate`, its form and its answer.
+    multistate: Option<States>,
+}
+
+/// The multistate answer over n roots, on the heap.
+struct States {
+    /// The form, never `"none"`.
+    form: Multistate,
+    /// XDW's ζ, the config's; read with `"xdw"` alone.
+    zeta: f64,
+    /// The reference's weights, XMS's average's.
+    weights: HeapBuf<f64>,
+    /// U, `U[J n + I]` = U_JI.
+    rotation: HeapBuf<f64>,
+    /// ω, `n²` row-major (XDW, RMS); empty for XMS.
+    omega: HeapBuf<f64>,
+    /// H_eff, `n²` row-major.
+    heff: HeapBuf<f64>,
+    /// Its eigenvalues, ascending.
+    energies: HeapBuf<f64>,
+    /// Its eigenvectors over the rotated states, `V[J n + K]`.
+    vectors: HeapBuf<f64>,
+    /// The same over the input roots, U V.
+    original: HeapBuf<f64>,
 }
 
 impl Caspt2Output {
-    /// Each root's result, in the reference's order.
+    /// Each root's result, in the reference's order; with `multistate`
+    /// each rotated state's, its total ⟨Ĩ|H|Ĩ⟩ plus its E2.
     #[must_use]
     pub fn results(&self) -> &[Results] {
         &self.results
     }
-}
 
-/// The step's scratch: the strings, `(h, B)` in the orbitals and B's host
-/// end, then the body's ([`Spans::new`]).
-struct Tenants {
-    device: Layout,
-    pinned: Layout,
-    strings: StringSpans,
-    /// `Cᵀ h C`, `n²`.
-    h: Span<f64>,
-    /// B, `[p][q][Q]`, `n² n_aux`; its first `n²` hold `h C` before.
-    b: Span<f64>,
-    /// B's host end, the transform's slab.
-    slab: Span<f64>,
-    body: Spans,
-}
-
-/// The reference's space, its strings and its roots: `[casci]`'s where
-/// the config writes it, else `[casscf]`'s.
-///
-/// # Errors
-/// [`selection::Space::new`]'s and [`StringSet::new`]'s, which setup
-/// refuses first.
-fn space(
-    config: &Config,
-    dims: &Dims,
-) -> Result<(selection::Space, (StringSet, StringSet), usize)> {
-    let (space, roots) = match config.written::<CasciStep>() {
-        true => {
-            let table = config.options::<CasciStep>();
-            (table.space(config, dims)?, table.nroots)
-        }
-        false => {
-            let table = config.options::<CasscfStep>();
-            (table.space(config, dims)?, table.nroots)
-        }
-    };
-    let (na, nb) = space.electrons;
-    let sets = (
-        StringSet::new(space.n_act, na)?,
-        StringSet::new(space.n_act, nb)?,
-    );
-    Ok((space, sets, roots))
-}
-
-/// The widest RDM tile, in determinants of `dim`, whose `rdm3` and
-/// `rdm4_f` scratch each fit [`TILE_BYTES`] over `a` active orbitals; one
-/// determinant where none does.
-fn tile(a: usize, dim: usize) -> usize {
-    let fits = |w: usize| {
-        let len = rdm3_scratch_len(a, dim, w, Parity::None).max(rdm4_f_scratch_len(
-            a,
-            dim,
-            w,
-            Parity::None,
-        ));
-        len.saturating_mul(size_of::<f64>()) <= TILE_BYTES
-    };
-    let (mut lo, mut hi) = (1, dim.max(1));
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        match fits(mid) {
-            true => lo = mid,
-            false => hi = mid - 1,
-        }
+    /// With `multistate`, H_eff's eigenvalues ascending, the energies.
+    #[must_use]
+    pub fn multistate_energies(&self) -> Option<&[f64]> {
+        self.multistate.as_ref().map(|m| &m.energies[..])
     }
-    lo
-}
-
-/// [`Tenants`] over the space and its strings, `lwork` syevd's work at an
-/// order on gpu0.
-///
-/// # Errors
-/// [`Spans::new`]'s.
-fn layout(
-    shared: &Shared,
-    (space, sets, roots): (&selection::Space, &(StringSet, StringSet), usize),
-    lwork: impl FnMut(usize) -> Result<usize>,
-) -> Result<Tenants> {
-    let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let (na, nb) = space.electrons;
-    let strings = StringSpans::new(&mut device, &mut pinned, sets, na != nb);
-    let (n, q) = (shared.dims.n_ao, shared.dims.eri.n_aux);
-    let (h, b, slab) = (
-        device.span(n * n),
-        device.span(n * n * q),
-        pinned.span(n * n * q),
-    );
-    let (nc, a) = (space.n_core, space.n_act);
-    // `Caspt2Table::check` refuses a count past the reference's core.
-    let frozen = shared.options::<Caspt2Step>().frozen(&shared.dims).min(nc);
-    let body_space = Space {
-        counts: Counts {
-            aux: q,
-            core: nc - frozen,
-            act: a,
-            virt: n - nc - a,
-        },
-        frozen,
-    };
-    let dim = sets.0.count() * sets.1.count();
-    let body = Spans::new(
-        &mut device,
-        &mut pinned,
-        body_space,
-        (dim, roots, tile(a, dim)),
-        lwork,
-    )?;
-    Ok(Tenants {
-        device,
-        pinned,
-        strings,
-        h,
-        b,
-        slab,
-        body,
-    })
 }
 
 impl Step<MainBus> for Caspt2Step {
@@ -235,8 +156,9 @@ impl Step<MainBus> for Caspt2Step {
     }
 
     /// Its scratch on gpu0 (the strings, `(h, B)` in the orbitals and B's
-    /// host end, then [`Spans::new`]'s); the manager's lock and every
-    /// GPU's; in the `Output`, each root's result on the heap.
+    /// host end, then the state-specific or the multistate body's); the
+    /// manager's lock and every GPU's; in the `Output`, each root's or
+    /// rotated state's result on the heap, and the multistate answer.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, and past a
@@ -264,6 +186,20 @@ impl Step<MainBus> for Caspt2Step {
             frozen: options.frozen(&shared.dims),
             references: budget.heap(roots),
             results: budget.heap(roots),
+            multistate: (options.multistate != Multistate::None).then(|| States {
+                form: options.multistate,
+                zeta: options.zeta().unwrap_or(0.0),
+                weights: budget.heap(roots),
+                rotation: budget.heap(roots * roots),
+                omega: budget.heap(match options.zeta() {
+                    Some(_) => roots * roots,
+                    None => 0,
+                }),
+                heff: budget.heap(roots * roots),
+                energies: budget.heap(roots),
+                vectors: budget.heap(roots * roots),
+                original: budget.heap(roots * roots),
+            }),
         };
         let l = layout(shared, (&space, &sets, roots), |k| {
             shared.syevd_lwork(budget, k)
@@ -275,12 +211,15 @@ impl Step<MainBus> for Caspt2Step {
     }
 
     /// `(h, B)` in the reference's orbitals, then
-    /// [`fb_mcscf::caspt2::state`]'s stages.
+    /// [`fb_mcscf::caspt2::state`]'s stages, or with `multistate`
+    /// [`fb_mcscf::caspt2::multistate`]'s.
     ///
     /// # Errors
     /// A gemm's, the transform's or a copy's, the shifts' refusal, and
-    /// [`fb_mcscf::caspt2::state::Tenants::roots`]': a class's refusal, a
-    /// pole or an amplitude past 1, among them, naming its root.
+    /// [`fb_mcscf::caspt2::state::Tenants::roots`]' or
+    /// [`fb_mcscf::caspt2::multistate::Tenants::states`]': a class's
+    /// refusal, a pole or an amplitude past 1, among them, naming its root
+    /// or rotated state, and XMS's refusal of a degenerate pair.
     fn compute(
         out: &mut Caspt2Output,
         view: &View<'_, MainBus, Self>,
@@ -298,12 +237,13 @@ impl Step<MainBus> for Caspt2Step {
             view.read_optional(CasciStep),
         );
         let unkept = || Error::config("caspt2: the [casci] reference kept no C or CI vectors");
-        let (c, vectors, energies) = match (&casscf, &casci) {
-            (Some(o), _) => (o.c(), o.vectors(), o.energies()),
+        let (c, vectors, energies, weights) = match (&casscf, &casci) {
+            (Some(o), _) => (o.c(), o.vectors(), o.energies(), Some(o.weights())),
             (None, Some(o)) => (
                 o.c().ok_or_else(unkept)?,
                 o.vectors().ok_or_else(unkept)?,
                 o.energies(),
+                None,
             ),
             (None, None) => {
                 return Err(Error::config(
@@ -331,16 +271,54 @@ impl Step<MainBus> for Caspt2Step {
             parity: fb_mcscf::nevpt2::state::Reference::parity_of((&sets.0, &sets.1)),
             energies,
         };
-        out.references.copy_from_slice(energies);
         let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
-        (l.body.carve(scratch)).roots(
-            gpu,
-            &reference,
-            sets,
-            (shift, options.ipea),
-            &Options::default(),
-            &mut out.results,
-        )?;
+        let at = (shift, options.ipea);
+        match (l.body, &mut out.multistate) {
+            (Body::State(body), _) => {
+                out.references.copy_from_slice(energies);
+                (body.carve(scratch)).roots(
+                    gpu,
+                    &reference,
+                    sets,
+                    at,
+                    &Options::default(),
+                    &mut out.results,
+                )?;
+            }
+            (Body::Multistate(body), Some(m)) => {
+                // A `[casci]`'s weights are equal (`docs/caspt2.md`, "The
+                // two references").
+                match weights {
+                    Some(w) => m.weights.copy_from_slice(w),
+                    None => m.weights.fill(1.0 / roots as f64),
+                }
+                let got = (body.carve(scratch)).states(
+                    gpu,
+                    &reference,
+                    (&m.weights, options.zeta()),
+                    sets,
+                    at,
+                    &Options::default(),
+                )?;
+                for (k, state) in got.states.iter().enumerate() {
+                    out.references[k] = got.heff.reference[k * roots + k];
+                    out.results[k] = *state;
+                }
+                m.rotation.copy_from_slice(&got.rotation);
+                if let Some(omega) = &got.omega {
+                    m.omega.copy_from_slice(omega);
+                }
+                m.heff.copy_from_slice(&got.heff.heff);
+                m.energies.copy_from_slice(&got.heff.energies);
+                m.vectors.copy_from_slice(&got.heff.vectors);
+                m.original.copy_from_slice(&got.heff.original);
+            }
+            (Body::Multistate(_), None) => {
+                return Err(Error::config(
+                    "caspt2: a multistate body with no multistate output",
+                ));
+            }
+        }
         for line in report(out) {
             log::info!("{line}");
         }

@@ -9,14 +9,15 @@
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
 //! - Both references, none, and `[casci] load = true`, `InvalidConfig`
 //!   naming the tables.
-//! - `multistate` past its default, `Unsupported` naming it; `zeta`
-//!   beside `"none"`, a `frozen_core` past the reference's core (a count,
+//! - A multistate form over one root, `zeta` beside `"none"`, `"xms"`
+//!   or `"rms"` (RMS reads no ζ), a negative `zeta`, a `frozen_core` past the reference's core (a count,
 //!   or `true` over a 1s active), a negative `shift`, `imaginary_shift`
 //!   or `ipea`, and both shifts nonzero, each `InvalidConfig` naming its
 //!   key; an unknown `multistate` and an unknown key refused by the parse
 //!   at their line.
-//! - The shifts and IPEA in range, and `frozen_core` as `[mp2]` spells
-//!   it, plan.
+//! - The shifts and IPEA in range, `frozen_core` as `[mp2]` spells it,
+//!   and each multistate form over two roots of a `[casscf]`, fixed or
+//!   dynamic, and of a `[casci]`, plan.
 
 use crate::common;
 
@@ -101,17 +102,17 @@ fn each_refused_key_names_itself() {
         (
             "multistate = \"xms\"\n",
             "multistate",
-            ErrorKind::Unsupported,
+            ErrorKind::InvalidConfig,
         ),
         (
             "multistate = \"xdw\"\n",
             "multistate",
-            ErrorKind::Unsupported,
+            ErrorKind::InvalidConfig,
         ),
         (
             "multistate = \"rms\"\n",
             "multistate",
-            ErrorKind::Unsupported,
+            ErrorKind::InvalidConfig,
         ),
         ("frozen_core = 4\n", "frozen_core", ErrorKind::InvalidConfig),
         ("zeta = 10.0\n", "zeta", ErrorKind::InvalidConfig),
@@ -130,6 +131,15 @@ fn each_refused_key_names_itself() {
     ] {
         let tables = format!("{CASSCF}[caspt2]\n{keys}");
         refused(key, kind, dry(FITTED, &tables));
+    }
+    // Over two roots: ζ read with "xdw" alone, and at least 0.
+    for keys in [
+        "multistate = \"xms\"\nzeta = 10.0\n",
+        "multistate = \"rms\"\nzeta = 10.0\n",
+        "multistate = \"xdw\"\nzeta = -1.0\n",
+    ] {
+        let tables = format!("{CASSCF}nroots = 2\n[caspt2]\n{keys}");
+        refused("zeta", ErrorKind::InvalidConfig, dry(FITTED, &tables));
     }
     // Every electron active: no core, so the chemical core's 1 is past it.
     let all = "[casscf]\nncas = 6\nnelecas = 10\n[caspt2]\nfrozen_core = true\n";
@@ -150,8 +160,8 @@ fn each_refused_key_names_itself() {
     }
 }
 
-/// The shifts and IPEA in range, and `frozen_core` up to the core of 3,
-/// plan and budget dry.
+/// The shifts and IPEA in range, `frozen_core` up to the core of 3, and
+/// the multistate forms over two roots or three, plan and budget dry.
 #[test]
 fn the_shifts_in_range_plan() {
     for keys in [
@@ -162,5 +172,18 @@ fn the_shifts_in_range_plan() {
         "frozen_core = 3\n",
     ] {
         dry(FITTED, &format!("{CASSCF}[caspt2]\n{keys}")).unwrap();
+    }
+    let fixed = format!("{CASSCF}nroots = 2\n");
+    let dynamic = format!("{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n");
+    for reference in [&fixed, &dynamic, CASCI] {
+        for keys in [
+            "multistate = \"xms\"\n",
+            "multistate = \"xdw\"\n",
+            "multistate = \"xdw\"\nzeta = 5.0\n",
+            "multistate = \"rms\"\n",
+        ] {
+            dry(FITTED, &format!("{reference}[caspt2]\n{keys}"))
+                .unwrap_or_else(|e| panic!("{reference}{keys}: {e}"));
+        }
     }
 }

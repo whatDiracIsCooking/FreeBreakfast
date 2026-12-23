@@ -42,6 +42,9 @@
 //! - **XDW and RMS** ([`xdw`]): the dynamic weights ω over the rotated
 //!   states, each state's density, Fock and canonical frame from them,
 //!   and XMS's couplings and H_eff over those frames.
+//! - **The multistate result** ([`multistate`]): XMS, XDW and RMS of a
+//!   reference's roots together through the stages above, the body of
+//!   `[caspt2] multistate`.
 //!
 //! # The Fock
 //!
@@ -94,6 +97,7 @@ use crate::{OP_N, OP_T, canonical};
 
 pub mod classes;
 pub mod ipea;
+pub mod multistate;
 mod shift;
 pub mod sigma_ia;
 pub mod sigma_it;

@@ -1,0 +1,28 @@
+# The XDW-CASPT2 of water's two lowest singlets in cc-pVDZ over their
+# dynamically weighted DF-CASSCF, CAS(4,4) over the two lone pairs and the
+# two O-H antibonding orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT: the
+# CASSCF's weights are its converged ones, and each rotated state takes
+# its own Fock from the dynamic weights omega over the rotated states.
+# Writes the SCF's and the CASSCF's files, as casscf_dw.toml does, then
+# caspt2.json, as xms_caspt2.toml does, with zeta and omega.
+
+[molecule]
+xyz = "water.xyz"      # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: CASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: a multistate form needs two roots or more
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+nroots = 2
+dynamic_weights_beta = 3.0   # inverse hartree: the weights set from the roots' energies
+conv_tol_grad = 1e-8   # CASPT2 is first order in the reference's error: tighten the CASSCF
+
+[caspt2]               # the run's method, over the state average's roots together
+multistate = "xdw"     # "rms" is XDW at zeta = infinity and reads no zeta
+zeta = 50.0            # default 50.0, inverse hartree squared: XDW's exponent, read with "xdw" alone

@@ -21,7 +21,7 @@ use fb_ci::strings::StringSpans;
 ///
 /// # Errors
 /// [`Space::new`]'s, which setup refuses first.
-pub(super) fn reference(config: &Config, dims: &Dims) -> Result<(Space, usize)> {
+pub(in crate::steps) fn reference(config: &Config, dims: &Dims) -> Result<(Space, usize)> {
     match config.written::<CasciStep>() {
         true => {
             let table = config.options::<CasciStep>();

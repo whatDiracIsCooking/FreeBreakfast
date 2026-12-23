@@ -46,15 +46,15 @@ use fb_ci::rdm::{Parity, rdm3_scratch_len, rdm4_f, rdm4_f_scratch_len, trans_rdm
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut, syevd_lwork};
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
 use super::sigma_it::basis;
 use super::{
-    CLASSES, FockBlock, Inputs, Options, Shift, Space, canonicalize, canonicalize_scratch, fock,
-    fock_host_len, fock_scratch, solve, solve_scratch,
+    CLASSES, Canonical, FockBlock, Inputs, Options, Shift, Solution, Space, canonicalize,
+    canonicalize_scratch, fock, fock_host_len, fock_scratch, solve, solve_scratch,
 };
 use crate::nevpt2::integrals::MoBlocks;
 use crate::{OP_N, OP_T};
@@ -155,7 +155,24 @@ impl Spans {
         pinned: &mut Layout,
         space: Space,
         (dim, roots, width): (usize, usize, usize),
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        Spans::sized(device, pinned, space, (dim, roots, width), lwork, (0, 0))
+    }
+
+    /// [`Spans::new`]'s tenants, the work region at least `least.0`
+    /// doubles and the host end at least `least.1`: what the multistate
+    /// couplings take beside them.
+    ///
+    /// # Errors
+    /// [`Spans::new`]'s.
+    pub(super) fn sized(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        space: Space,
+        (dim, roots, width): (usize, usize, usize),
         mut lwork: impl FnMut(usize) -> Result<usize>,
+        least: (usize, usize),
     ) -> Result<Spans> {
         let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
         let largest = CLASSES.iter().map(|&k| basis(k, a)).max().unwrap_or(1);
@@ -172,7 +189,8 @@ impl Spans {
             .max(fock_scratch(&space, 1))
             .max(m * m * q)
             .max(rdm3_scratch_len(a, dim, width, Parity::None))
-            .max(rdm4_f_scratch_len(a, dim, width, Parity::None));
+            .max(rdm4_f_scratch_len(a, dim, width, Parity::None))
+            .max(least.0);
         let lens = space.counts.lens();
         Ok(Spans {
             space,
@@ -189,7 +207,8 @@ impl Spans {
                     .max(fock_host_len(&space))
                     .max(m * a.max(1))
                     .max(m * m)
-                    .max(a.pow(4)),
+                    .max(a.pow(4))
+                    .max(least.1),
             ),
             host_info: pinned.span(2),
             host_gamma: pinned.span(a * a),
@@ -203,6 +222,44 @@ impl Spans {
         Tenants {
             spans: self,
             scratch,
+        }
+    }
+
+    /// The space they were laid out over.
+    pub(super) fn space(&self) -> Space {
+        self.space
+    }
+
+    /// A CI vector's length and the roots.
+    pub(super) fn shape(&self) -> (usize, usize) {
+        (self.dim, self.roots)
+    }
+
+    /// Their buffers on `scratch`, gpu0's.
+    pub(super) fn body<'a>(self, scratch: &'a Lease<'a>) -> Body<'a> {
+        let dev = |span| scratch.device(GPU0, span);
+        let [inactive, f, canonical, rotated_inactive, c, r] = self.squares.map(dev);
+        let [dm1, dm2, dm3, dm4f, f_act] = self.rdms.map(dev);
+        Body {
+            space: self.space,
+            inactive,
+            f,
+            canonical,
+            rotated_inactive,
+            c,
+            r,
+            rotated: dev(self.rotated),
+            blocks: self.blocks.map(dev),
+            dm1,
+            dm2,
+            dm3,
+            dm4f,
+            f_act,
+            work: dev(self.work),
+            info: scratch.device(GPU0, self.info),
+            host: Some(scratch.pinned(GPU0, self.host)),
+            host_info: Some(scratch.pinned(GPU0, self.host_info)),
+            gamma: Some(scratch.pinned(GPU0, self.host_gamma)),
         }
     }
 }
@@ -239,7 +296,6 @@ impl Tenants<'_> {
             && eq!(results.len(), self.spans.roots),
         "a vector, an energy and a result a root"
     )]
-    #[allow(clippy::too_many_lines, reason = "the module's stages, in order")]
     pub fn roots(
         self,
         gpu: &GpuResources,
@@ -249,24 +305,168 @@ impl Tenants<'_> {
         options: &Options,
         results: &mut [Results],
     ) -> Status {
-        let (scratch, me) = (self.scratch, self.spans);
-        let space = me.space;
+        let dim = self.spans.dim;
+        let mut body = self.spans.body(self.scratch);
+        let hb = (&reference.h, &reference.b);
+        let once = scope!(info, "integrals");
+        body.inactive(gpu, hb)?;
+        drop(once);
+        for (k, out) in results.iter_mut().enumerate() {
+            let root = scope!(info, "root");
+            let vector = part(&reference.vectors, k * dim, dim);
+            let state = (&vector, reference.parity, reference.energies[k]);
+            *out = body
+                .state(gpu, hb, state, sets, None, (shift, ipea), options)
+                .map(|(r, ..)| r)
+                .map_err(|e: Error| e.with_context(format!("caspt2 root {k}")))?;
+            drop(root);
+        }
+        Ok(())
+    }
+}
+
+/// The spans' buffers on gpu0 ([`Spans::body`]): the stages of one state
+/// at a time, its frame left in them for its couplings.
+pub(super) struct Body<'a> {
+    space: Space,
+    /// F^I, f, the canonical f, Rᵀ F^I R, C (the identity, then R) and R.
+    inactive: DeviceScratch<'a, f64>,
+    f: DeviceScratch<'a, f64>,
+    canonical: DeviceScratch<'a, f64>,
+    rotated_inactive: DeviceScratch<'a, f64>,
+    c: DeviceScratch<'a, f64>,
+    r: DeviceScratch<'a, f64>,
+    rotated: DeviceScratch<'a, f64>,
+    /// B'_aa, B'_ca, B'_va, B'_cv and B'_vc.
+    blocks: [DeviceScratch<'a, f64>; 5],
+    dm1: DeviceScratch<'a, f64>,
+    dm2: DeviceScratch<'a, f64>,
+    dm3: DeviceScratch<'a, f64>,
+    dm4f: DeviceScratch<'a, f64>,
+    f_act: DeviceScratch<'a, f64>,
+    work: DeviceScratch<'a, f64>,
+    info: DeviceScratch<'a, i32>,
+    host: Option<PinnedScratch<'a, f64>>,
+    host_info: Option<PinnedScratch<'a, i32>>,
+    gamma: Option<PinnedScratch<'a, f64>>,
+}
+
+/// One state of a body: its CI vector, its parity and its reference
+/// energy.
+type One<'v, V> = (&'v V, Parity, f64);
+
+impl Body<'_> {
+    /// F^I, the Fock at γ = 0, once a body over `(h, B)`.
+    ///
+    /// # Errors
+    /// An enqueue's or the read's failure.
+    ///
+    /// # Panics
+    /// If an earlier read failed, which took a host end with it.
+    pub(super) fn inactive(
+        &mut self,
+        gpu: &GpuResources,
+        (h, b): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    ) -> Status {
+        let a = self.space.counts.act;
+        let mut zero = crate::home(&mut self.gamma, "dm1's");
+        zero.fill(0.0);
+        let up = fock(
+            gpu,
+            &self.space,
+            h,
+            b,
+            &zero[..a * a],
+            crate::home(&mut self.host, "caspt2 state's"),
+            &mut self.inactive,
+            &mut self.work,
+        )?;
+        self.host = Some(turn_read!(up)?);
+        self.gamma = Some(zero);
+        Ok(())
+    }
+
+    /// The Fock of the active density `density` over `(h, B)` into f, the
+    /// core and the virtuals canonical over it ([`canonicalize`], C the
+    /// identity, so it leaves R), its canonical f kept and its energies
+    /// and f_tu returned.
+    ///
+    /// # Errors
+    /// An enqueue's or a read's failure, and the canonicalization's.
+    ///
+    /// # Panics
+    /// If an earlier read failed, which took a host end with it.
+    pub(super) fn frame(
+        &mut self,
+        gpu: &GpuResources,
+        (h, b): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        density: &[f64],
+    ) -> Result<Canonical> {
+        let m = self.space.n_mo();
+        let up = fock(
+            gpu,
+            &self.space,
+            h,
+            b,
+            density,
+            crate::home(&mut self.host, "caspt2 state's"),
+            &mut self.f,
+            &mut self.work,
+        )?;
+        let mut identity = turn_read!(up)?;
+        identity[..m * m].fill(0.0);
+        for p in 0..m {
+            identity[p * (m + 1)] = 1.0;
+        }
+        let identity = turn_read!(gpu.stream().upload(&mut self.c, identity)?)?;
+        let (fock_c, back, back_info) = canonicalize(
+            gpu,
+            &self.space,
+            m,
+            &self.f,
+            &mut self.c,
+            &mut self.r,
+            &mut self.canonical,
+            &mut self.work,
+            &mut self.info,
+            identity,
+            crate::home(&mut self.host_info, "the flags'"),
+        )?;
+        (self.host, self.host_info) = (Some(back), Some(back_info));
+        Ok(fock_c)
+    }
+
+    /// One state's stages 1 to 5 (the module's): `state`'s vector over
+    /// `sets` and its RDMs, its frame from the Fock of `density`, or of
+    /// its own γ with none, its E0 over that Fock at its own γ, and its
+    /// solve; its [`Results`], the total its energy plus E2, with the
+    /// solve and the frame's energies. The frame stays in the body for
+    /// [`Body::couplings`].
+    ///
+    /// # Errors
+    /// [`Tenants::roots`]' for one root, without its context.
+    ///
+    /// # Panics
+    /// If an earlier read failed, which took a host end with it.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the integrals, the state, its sets, its density and the solve's settings"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the module's stages, in order")]
+    pub(super) fn state(
+        &mut self,
+        gpu: &GpuResources,
+        hb: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        (vector, parity, energy): One<'_, impl DeviceSlice<f64>>,
+        sets: (&DeviceStringSet, &DeviceStringSet),
+        density: Option<&[f64]>,
+        (shift, ipea): (Shift, f64),
+        options: &Options,
+    ) -> Result<(Results, Solution, Canonical)> {
+        let space = self.space;
         let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
         let (nc, nf, v) = (space.n_core(), space.frozen, space.counts.virt);
-        let dev = |span| scratch.device(GPU0, span);
-        let [inactive, f, canonical, rotated_inactive, c, r] = me.squares.map(dev);
-        let (mut inactive, mut f, mut canonical) = (inactive, f, canonical);
-        let (mut rotated_inactive, mut c, mut r) = (rotated_inactive, c, r);
-        let mut rotated = dev(me.rotated);
-        let mut blocks = me.blocks.map(dev);
-        let [dm1, dm2, dm3, dm4f, f_act] = me.rdms.map(dev);
-        let (mut dm1, mut dm2, mut dm3, mut dm4f, mut f_act) = (dm1, dm2, dm3, dm4f, f_act);
-        let mut work = dev(me.work);
-        let mut info = scratch.device(GPU0, me.info);
-        let mut host = Some(scratch.pinned(GPU0, me.host));
-        let mut host_info = Some(scratch.pinned(GPU0, me.host_info));
-        let mut gamma = Some(scratch.pinned(GPU0, me.host_gamma));
-        let (h, b) = (&reference.h, &reference.b);
+        let b = hb.1;
         // The active electrons and the molecule's S(S+1), the sets'.
         let (na, nb) = (sets.0.n_electrons(), sets.1.n_electrons());
         let electrons = na + nb;
@@ -275,229 +475,254 @@ impl Tenants<'_> {
         // Within an i32: `Spans::new` refuses an n_mo n_aux past one.
         let (mi, qi, mq) = (m as i32, q as i32, (m * q) as i32);
 
-        // Once: F^I, the Fock at γ = 0.
-        let once = scope!(info, "integrals");
-        {
-            let mut zero = crate::home(&mut gamma, "dm1's");
-            zero.fill(0.0);
-            let up = fock(
-                gpu,
-                &space,
-                h,
-                b,
-                &zero[..a * a],
-                crate::home(&mut host, "caspt2 state's"),
-                &mut inactive,
-                &mut work,
-            )?;
-            host = Some(turn_read!(up)?);
-            gamma = Some(zero);
+        // 1: the state's RDMs, its spin from dm2, dm1 down.
+        let stage = scope!(info, "rdms");
+        trans_rdm3(
+            gpu,
+            sets,
+            (vector, vector),
+            (parity, parity),
+            (&mut self.dm1, &mut self.dm2, &mut self.dm3),
+            &mut self.work,
+        )?;
+        let down = gpu
+            .stream()
+            .download(crate::home(&mut self.host, "caspt2 state's"), &self.dm2)?;
+        let pairs = turn_read!(down)?;
+        let spin = spin_square(&pairs[..a.pow(4)], a, electrons);
+        self.host = Some(pairs);
+        if (spin - target).abs() > SPIN_SLACK {
+            return Err(Error::unsupported(format!(
+                "caspt2: <S^2> = {spin:.8}, not the molecule's S(S+1) = {target}: a root of \
+                 another spin"
+            )));
         }
-        drop(once);
+        let down = gpu
+            .stream()
+            .download(crate::home(&mut self.gamma, "dm1's"), &self.dm1)?;
+        let g = turn_read!(down)?;
+        stage.end([gpu.stream()])?;
 
-        for (k, out) in results.iter_mut().enumerate() {
-            let root = scope!(info, "root");
-            let vector = part(&reference.vectors, k * me.dim, me.dim);
-            let parity = reference.parity;
-            let mut one = || -> Result<Results> {
-                // 1: the root's RDMs, its spin from dm2, dm1 down.
-                let stage = scope!(info, "rdms");
-                trans_rdm3(
-                    gpu,
-                    sets,
-                    (&vector, &vector),
-                    (parity, parity),
-                    (&mut dm1, &mut dm2, &mut dm3),
-                    &mut work,
-                )?;
-                let down = gpu
-                    .stream()
-                    .download(crate::home(&mut host, "caspt2 state's"), &dm2)?;
-                let pairs = turn_read!(down)?;
-                let spin = spin_square(&pairs[..a.pow(4)], a, electrons);
-                host = Some(pairs);
-                if (spin - target).abs() > SPIN_SLACK {
-                    return Err(Error::unsupported(format!(
-                        "caspt2: <S^2> = {spin:.8}, not the molecule's S(S+1) = {target}: a \
-                         root of another spin"
-                    )));
-                }
-                let down = gpu
-                    .stream()
-                    .download(crate::home(&mut gamma, "dm1's"), &dm1)?;
-                let g = turn_read!(down)?;
-                stage.end([gpu.stream()])?;
+        // 2: its frame's Fock, canonical, E0 and Rᵀ F^I R.
+        let stage = scope!(info, "fock");
+        let fock_c = self.frame(gpu, hb, density.unwrap_or(&g[..a * a]))?;
+        let e0 = fock_c.e0(&g[..a * a]);
+        self.gamma = Some(g);
+        let mut t = part_mut(&mut self.work, 0, m * m);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &self.inactive,
+            mi,
+            &self.r,
+            mi,
+            0.0,
+            &mut t,
+            mi,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &self.r,
+            mi,
+            &t,
+            mi,
+            0.0,
+            &mut self.rotated_inactive,
+            mi,
+        )?;
+        stage.end([gpu.stream()])?;
 
-                // 2: its Fock, canonical, E0 and Rᵀ F^I R.
-                let stage = scope!(info, "fock");
-                let up = fock(
-                    gpu,
-                    &space,
-                    h,
-                    b,
-                    &g[..a * a],
-                    crate::home(&mut host, "caspt2 state's"),
-                    &mut f,
-                    &mut work,
-                )?;
-                let mut identity = turn_read!(up)?;
-                identity[..m * m].fill(0.0);
-                for p in 0..m {
-                    identity[p * (m + 1)] = 1.0;
-                }
-                let identity = turn_read!(gpu.stream().upload(&mut c, identity)?)?;
-                let (fock_c, back, back_info) = canonicalize(
-                    gpu,
-                    &space,
-                    m,
-                    &f,
-                    &mut c,
-                    &mut r,
-                    &mut canonical,
-                    &mut work,
-                    &mut info,
-                    identity,
-                    crate::home(&mut host_info, "the flags'"),
-                )?;
-                (host, host_info) = (Some(back), Some(back_info));
-                let e0 = fock_c.e0(&g[..a * a]);
-                gamma = Some(g);
-                let mut t = part_mut(&mut work, 0, m * m);
-                gpu.gemm(
-                    OP_N, OP_N, mi, mi, mi, 1.0, &inactive, mi, &r, mi, 0.0, &mut t, mi,
-                )?;
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    mi,
-                    mi,
-                    mi,
-                    1.0,
-                    &r,
-                    mi,
-                    &t,
-                    mi,
-                    0.0,
-                    &mut rotated_inactive,
-                    mi,
-                )?;
-                stage.end([gpu.stream()])?;
-
-                // 3: B'_Q = Rᵀ B_Q R, then its blocks.
-                let stage = scope!(info, "mo blocks");
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    mi * qi,
-                    mi,
-                    mi,
-                    1.0,
-                    b,
-                    mi * qi,
-                    &r,
-                    mi,
-                    0.0,
-                    &mut rotated,
-                    mi * qi,
-                )?;
-                let mut rows = part_mut(&mut work, 0, m * m * q);
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    qi,
-                    mi,
-                    mi,
-                    1.0,
-                    &rotated,
-                    qi,
-                    i64::from(mq),
-                    &r,
-                    mi,
-                    0,
-                    0.0,
-                    &mut rows,
-                    qi,
-                    i64::from(mq),
-                    mi,
-                )?;
-                let (core, act, virt) = ((nf, nc - nf), (nc, a), (nc + a, v));
-                let [aa, ca, va, cv, vc] = &mut blocks;
-                for ((x, y), to) in [
-                    ((act, act), aa),
-                    ((core, act), ca),
-                    ((virt, act), va),
-                    ((core, virt), cv),
-                    ((virt, core), vc),
-                ] {
-                    if to.is_empty() {
-                        continue;
-                    }
-                    let from = Block::of(&[m, m, q], &[x.0, y.0, 0], &[x.1, y.1, q]);
-                    let into = Block::whole(&[x.1, y.1, q]);
-                    permute(gpu, 1.0, (&rows, &from), 0.0, (to, &into))?;
-                }
-                stage.end([gpu.stream()])?;
-
-                // 4: dm4f over the canonical f_tu.
-                let stage = scope!(info, "rdms");
-                let into = Block::whole(&[a, a]);
-                let from = space.block(FockBlock::Active);
-                permute(gpu, 1.0, (&canonical, &from), 0.0, (&mut f_act, &into))?;
-                rdm4_f(gpu, sets, (&vector, parity), &f_act, &mut dm4f, &mut work)?;
-                stage.end([gpu.stream()])?;
-
-                // 5: the classes and the coupled solve.
-                let stage = scope!(info, "solve");
-                let [aa, ca, va, cv, vc] = &blocks;
-                let inputs = Inputs {
-                    space,
-                    blocks: MoBlocks {
-                        aa: part(aa, 0, aa.len()),
-                        ca: part(ca, 0, ca.len()),
-                        va: part(va, 0, va.len()),
-                        cv: part(cv, 0, cv.len()),
-                        vc: part(vc, 0, vc.len()),
-                    },
-                    fock: part(&canonical, 0, canonical.len()),
-                    canonical: &fock_c,
-                    inactive: part(&rotated_inactive, 0, rotated_inactive.len()),
-                    e0,
-                    dm1: part(&dm1, 0, dm1.len()),
-                    dm2: part(&dm2, 0, dm2.len()),
-                    dm3: part(&dm3, 0, dm3.len()),
-                    dm4f: Some(part(&dm4f, 0, dm4f.len())),
-                };
-                let solved = solve(
-                    gpu,
-                    &inputs,
-                    (shift, ipea),
-                    options,
-                    &mut host,
-                    &mut host_info,
-                    &mut work,
-                    &mut info,
-                )?;
-                stage.end([gpu.stream()])?;
-                let mut classes = [0.0; 8];
-                for (to, s) in classes.iter_mut().zip(&solved.classes) {
-                    *to = s.contribution;
-                }
-                Ok(Results {
-                    e0,
-                    classes,
-                    e_shift: solved.e_shift,
-                    e2: solved.e2,
-                    total: reference.energies[k] + solved.e2,
-                    weight: 1.0 / (1.0 + solved.norm),
-                    iterations: solved.iterations,
-                    residual: solved.residual,
-                    least_denominator: solved.least_denominator,
-                })
-            };
-            *out = one().map_err(|e: Error| e.with_context(format!("caspt2 root {k}")))?;
-            drop(root);
+        // 3: B'_Q = Rᵀ B_Q R, then its blocks.
+        let stage = scope!(info, "mo blocks");
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi * qi,
+            mi,
+            mi,
+            1.0,
+            b,
+            mi * qi,
+            &self.r,
+            mi,
+            0.0,
+            &mut self.rotated,
+            mi * qi,
+        )?;
+        let mut rows = part_mut(&mut self.work, 0, m * m * q);
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            qi,
+            mi,
+            mi,
+            1.0,
+            &self.rotated,
+            qi,
+            i64::from(mq),
+            &self.r,
+            mi,
+            0,
+            0.0,
+            &mut rows,
+            qi,
+            i64::from(mq),
+            mi,
+        )?;
+        let (core, act, virt) = ((nf, nc - nf), (nc, a), (nc + a, v));
+        let [aa, ca, va, cv, vc] = &mut self.blocks;
+        for ((x, y), to) in [
+            ((act, act), aa),
+            ((core, act), ca),
+            ((virt, act), va),
+            ((core, virt), cv),
+            ((virt, core), vc),
+        ] {
+            if to.is_empty() {
+                continue;
+            }
+            let from = Block::of(&[m, m, q], &[x.0, y.0, 0], &[x.1, y.1, q]);
+            let into = Block::whole(&[x.1, y.1, q]);
+            permute(gpu, 1.0, (&rows, &from), 0.0, (to, &into))?;
         }
-        Ok(())
+        stage.end([gpu.stream()])?;
+
+        // 4: dm4f over the canonical f_tu.
+        let stage = scope!(info, "rdms");
+        let into = Block::whole(&[a, a]);
+        let from = space.block(FockBlock::Active);
+        permute(
+            gpu,
+            1.0,
+            (&self.canonical, &from),
+            0.0,
+            (&mut self.f_act, &into),
+        )?;
+        rdm4_f(
+            gpu,
+            sets,
+            (vector, parity),
+            &self.f_act,
+            &mut self.dm4f,
+            &mut self.work,
+        )?;
+        stage.end([gpu.stream()])?;
+
+        // 5: the classes and the coupled solve.
+        let stage = scope!(info, "solve");
+        let [aa, ca, va, cv, vc] = &self.blocks;
+        let inputs = Inputs {
+            space,
+            blocks: MoBlocks {
+                aa: part(aa, 0, aa.len()),
+                ca: part(ca, 0, ca.len()),
+                va: part(va, 0, va.len()),
+                cv: part(cv, 0, cv.len()),
+                vc: part(vc, 0, vc.len()),
+            },
+            fock: part(&self.canonical, 0, self.canonical.len()),
+            canonical: &fock_c,
+            inactive: part(&self.rotated_inactive, 0, self.rotated_inactive.len()),
+            e0,
+            dm1: part(&self.dm1, 0, self.dm1.len()),
+            dm2: part(&self.dm2, 0, self.dm2.len()),
+            dm3: part(&self.dm3, 0, self.dm3.len()),
+            dm4f: Some(part(&self.dm4f, 0, self.dm4f.len())),
+        };
+        let solved = solve(
+            gpu,
+            &inputs,
+            (shift, ipea),
+            options,
+            &mut self.host,
+            &mut self.host_info,
+            &mut self.work,
+            &mut self.info,
+        )?;
+        stage.end([gpu.stream()])?;
+        let mut classes = [0.0; 8];
+        for (to, s) in classes.iter_mut().zip(&solved.classes) {
+            *to = s.contribution;
+        }
+        let results = Results {
+            e0,
+            classes,
+            e_shift: solved.e_shift,
+            e2: solved.e2,
+            total: energy + solved.e2,
+            weight: 1.0 / (1.0 + solved.norm),
+            iterations: solved.iterations,
+            residual: solved.residual,
+            least_denominator: solved.least_denominator,
+        };
+        Ok((results, solved, fock_c))
+    }
+
+    /// C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ by [`super::couplings`] over the frame the body
+    /// holds, the last [`Body::state`]'s, whose energies are `canonical`
+    /// and whose solve is `solution`: `vectors` the bra Ĩ then the ket J̃.
+    ///
+    /// # Errors
+    /// [`super::couplings`]'.
+    pub(super) fn couplings(
+        &mut self,
+        gpu: &GpuResources,
+        (canonical, solution): (&Canonical, &Solution),
+        sets: ((&DeviceStringSet, &DeviceStringSet), Parity),
+        vectors: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    ) -> Result<[f64; 8]> {
+        let [aa, ca, va, cv, vc] = &self.blocks;
+        let frame = Inputs {
+            space: self.space,
+            blocks: MoBlocks {
+                aa: part(aa, 0, aa.len()),
+                ca: part(ca, 0, ca.len()),
+                va: part(va, 0, va.len()),
+                cv: part(cv, 0, cv.len()),
+                vc: part(vc, 0, vc.len()),
+            },
+            fock: part(&self.canonical, 0, self.canonical.len()),
+            canonical,
+            inactive: part(&self.rotated_inactive, 0, self.rotated_inactive.len()),
+            e0: 0.0,
+            dm1: part(&self.dm1, 0, self.dm1.len()),
+            dm2: part(&self.dm2, 0, self.dm2.len()),
+            dm3: part(&self.dm3, 0, self.dm3.len()),
+            dm4f: Some(part(&self.dm4f, 0, self.dm4f.len())),
+        };
+        super::couplings(
+            gpu,
+            &frame,
+            sets,
+            vectors,
+            solution,
+            &mut self.host,
+            &mut self.host_info,
+            &mut self.work,
+            &mut self.info,
+        )
+    }
+}
+
+impl<'a> Body<'a> {
+    /// The work region and the host end, which the multistate path's own
+    /// steps borrow between states.
+    pub(super) fn ends(
+        &mut self,
+    ) -> (
+        &mut DeviceScratch<'a, f64>,
+        &mut Option<PinnedScratch<'a, f64>>,
+    ) {
+        (&mut self.work, &mut self.host)
     }
 }
 

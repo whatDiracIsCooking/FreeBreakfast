@@ -61,13 +61,13 @@ const SAME: f64 = 1e-10;
 
 /// A reference on the host: its space, `(h, B)` in its orbitals, its
 /// roots side by side in the full layout, their energies and electrons.
-struct Raw {
-    space: Space,
-    h: Vec<f64>,
-    b: Vec<f64>,
-    ci: Vec<f64>,
-    energies: Vec<f64>,
-    electrons: (usize, usize),
+pub(crate) struct Raw {
+    pub(crate) space: Space,
+    pub(crate) h: Vec<f64>,
+    pub(crate) b: Vec<f64>,
+    pub(crate) ci: Vec<f64>,
+    pub(crate) energies: Vec<f64>,
+    pub(crate) electrons: (usize, usize),
 }
 
 impl Raw {
@@ -110,8 +110,8 @@ impl Raw {
     }
 
     /// The multistate manifest's case `name`, its roots and their CASSCF
-    /// energies.
-    fn multistate(name: &str) -> Raw {
+    /// energies, its inputs `inputs_of`'s where it names one.
+    pub(crate) fn multistate(name: &str) -> Raw {
         let c = &json("caspt2/caspt2_multistate.json")["cases"][name];
         let size = |key: &str| c[key].as_u64().expect(key) as usize;
         let (frozen, n_core) = (size("nfrozen"), size("ncore"));
@@ -131,7 +131,7 @@ impl Raw {
             .map(|x| x.as_f64().expect("an energy"))
             .collect();
         Raw::read(
-            &format!("caspt2/{name}"),
+            &format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name)),
             space,
             (electrons[0], electrons[1]),
             energies,
