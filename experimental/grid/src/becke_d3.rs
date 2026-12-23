@@ -108,7 +108,7 @@ use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::becke::{Becke, Scheme, cell, nu, polynomial};
-use crate::becke_d1::{Riding, cell_d1, nu_d1, polynomial_d1};
+use crate::becke_d1::{Riding, cell_d1, nu_d1, polynomial_d1, screen};
 use crate::becke_d2::{MuD2, cell_d2, mu_d2, polynomial_d2};
 use crate::neighbours::Neighbours;
 use crate::ssf;
@@ -272,6 +272,7 @@ pub fn weight_d3_times(
             let list = Listed {
                 nuclei: &every,
                 parent: point.parent,
+                dropped: None,
             };
             point_d3_times(&becke, nuclei, *point, list, [a, b], scratch, row);
         },
@@ -322,6 +323,7 @@ pub fn weight_d3_times_local(
             let list = Listed {
                 nuclei: neighbours.list(i),
                 parent: neighbours.parent(i),
+                dropped: Some(neighbours.dropped(i)),
             };
             assert_eq!(
                 list.nuclei[list.parent], points[i].parent,
@@ -333,12 +335,15 @@ pub fn weight_d3_times_local(
     Ok(out)
 }
 
-/// The nuclei one point's routine runs over, ascending, and the parent's
-/// position among them.
+/// The nuclei one point's routine runs over, ascending, the parent's
+/// position among them, and the screen's drops: the list's flags
+/// ([`Neighbours::dropped`]), or with `None` (every nucleus listed)
+/// [`Becke::screen`]'s over the products.
 #[derive(Clone, Copy)]
 struct Listed<'a> {
     nuclei: &'a [usize],
     parent: usize,
+    dropped: Option<&'a [bool]>,
 }
 
 fn check_parents(points: &[Riding], natm: usize) {
@@ -510,6 +515,7 @@ struct Scratch {
     pairs: Vec<Pair>,
     along: Vec<Along>,
     products: Vec<f64>,
+    dropped: Vec<bool>,
     dz: Vec<f64>,
     dw: Vec<f64>,
     ab: [Vec<f64>; 2],
@@ -525,6 +531,7 @@ impl Scratch {
             pairs: Vec::with_capacity(natm * natm),
             along: Vec::with_capacity(natm * natm),
             products: Vec::with_capacity(natm),
+            dropped: Vec::with_capacity(natm),
             dz: Vec::with_capacity(3 * natm),
             dw: Vec::with_capacity(3 * natm),
             ab: [0, 1].map(|_| Vec::with_capacity(3 * natm)),
@@ -568,6 +575,7 @@ impl Scratch {
         self.pairs.resize(natm * natm, empty);
         self.along.resize(natm * natm, along);
         self.products.resize(natm, 1.0);
+        self.dropped.resize(natm, false);
         for v in [&mut self.dz, &mut self.dw]
             .into_iter()
             .chain(&mut self.ab)
@@ -718,6 +726,7 @@ fn point_d3(
     let list = Listed {
         nuclei: every,
         parent: p,
+        dropped: None,
     };
     fill_pairs(becke, nuclei, point, list, t);
     let cells = Cells {
@@ -730,7 +739,8 @@ fn point_d3(
     // dZ and dw.
     t.dz.fill(0.0);
     t.dw.fill(0.0);
-    for a in 0..natm {
+    let kept: Vec<usize> = (0..natm).filter(|&a| !t.dropped[a]).collect();
+    for &a in &kept {
         for b in (0..natm).filter(|&b| b != a) {
             let (q, sign, _) = cells.ordered(a, b);
             let c = cells.others(a, &[b]) * sign * q.s1;
@@ -753,7 +763,7 @@ fn point_d3(
         let [mw, mz] = &mut sink.mats;
         mw.clear();
         mz.clear();
-        for a in 0..natm {
+        for &a in &kept {
             cells.hessian(a, 1.0, mz);
             cells.hessian(a, kappa(a), mw);
         }
@@ -761,7 +771,7 @@ fn point_d3(
         mw.dense_outer(-1.0 / z, &t.dz, &t.dw);
     }
     // d³w.
-    for a in 0..natm {
+    for &a in &kept {
         cells.third(a, kappa(a), sink);
     }
     sink.sym_mat(-1.0 / z, 0, &t.dz);
@@ -775,7 +785,7 @@ fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, list: Listed, t
     t.fit(natm);
     let [cell, cell_d1, cell_d2, cell_d3]: [fn(f64) -> f64; 4] = match becke.scheme() {
         Scheme::OriginalBecke => [cell, cell_d1, cell_d2, cell_d3],
-        Scheme::Ssf => [ssf::cell, ssf::cell_d1, ssf::cell_d2, ssf::cell_d3],
+        Scheme::Ssf { .. } => [ssf::cell, ssf::cell_d1, ssf::cell_d2, ssf::cell_d3],
     };
     let p = list.parent;
     let r = [0, 1, 2].map(|k| nuclei[point.parent][k] + point.offset[k]);
@@ -809,6 +819,7 @@ fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, list: Listed, t
             t.pairs[a * natm + b] = pair;
         }
     }
+    screen(becke, list.dropped, &mut t.products, &mut t.dropped);
 }
 
 /// `T(a, b)` of one riding point over its listed nuclei into `row`, `3n`
@@ -886,7 +897,7 @@ fn point_d3_times(
     }
     // aᵀ d²w b and aᵀ d²Z b.
     let (mut wab, mut zab) = (0.0, 0.0);
-    for atom in 0..natm {
+    for atom in (0..natm).filter(|&atom| !t.dropped[atom]) {
         let kappa = (f64::from(u8::from(atom == p)) - w) / z;
         // J_ac = σ_ac + ε_a α + ε_b β + ε_a ε_b h, and J_aa = 1.
         let factor = |c: usize| -> [f64; 4] {

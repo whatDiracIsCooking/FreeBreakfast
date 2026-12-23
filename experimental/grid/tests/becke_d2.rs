@@ -10,7 +10,7 @@ use fb_grid::becke::{Scheme, mu, nu, treutler_adjust};
 use fb_grid::becke_d1::{Riding, weight_d1};
 use fb_grid::becke_d2::{weight_d2, weight_d2_times, weight_d2_times_local};
 use fb_grid::neighbours::Neighbours;
-use fb_grid::ssf::A;
+use fb_grid::ssf::{A, SCREEN};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -137,7 +137,7 @@ fn product_matches_central_difference_of_d1() {
     let (z, nuclei, all) = system(5285, 16);
     let h = 4e-4;
     let rounding = 1.5 * 1e-15 / h;
-    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
         let (points, switching) = clear_of_switch(scheme, &z, &nuclei, &all, 2.0 * h);
         assert!(
             switching > 0,
@@ -195,7 +195,7 @@ fn product(
 #[test]
 fn symmetric_and_dense_agrees_with_product() {
     let (z, nuclei, points) = system(5285, 16);
-    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
         let mut rng = XorShiftRng::seed_from_u64(52881);
         let dense = weight_d2(&z, &nuclei, scheme, &points).expect("H, C, O");
         for _ in 0..4 {
@@ -230,7 +230,7 @@ fn symmetric_and_dense_agrees_with_product() {
 #[test]
 fn translation_invariance() {
     let (z, nuclei, points) = system(52851, 64);
-    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
         let dense = weight_d2(&z, &nuclei, scheme, &points).expect("H, C, O");
         for (i, hess) in dense.chunks(N3 * N3).enumerate() {
             for (p, row) in hess.chunks(N3).enumerate() {
@@ -319,7 +319,7 @@ fn local_product_equals_dense() {
     for (name, z, nuclei, points) in cases {
         let natm = nuclei.len();
         let b: Vec<f64> = (0..3 * natm).map(|_| rng.random_range(-1.0..1.0)).collect();
-        for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+        for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
             let lists = Neighbours::new(&z, &nuclei, scheme, &points).expect("H, C, O");
             let dense = weight_d2_times(&z, &nuclei, scheme, &points, &b).expect("H, C, O");
             let local =

@@ -46,6 +46,13 @@
 /// (PySCF's `gen_grid.stratmann`).
 pub const A: f64 = 0.64;
 
+/// τ, the default screen of [`Scheme::Ssf`](crate::becke::Scheme::Ssf)'s
+/// tiny cell products ([`crate::becke`]'s "The screen"): the smallest of
+/// 1e-10, 1e-12 and 1e-14 at which the neighbour lists of `grid_timings`'
+/// lattice saturate, `n_max` at 36 atoms at most `n_max` at 24 plus 2
+/// (`README.md`'s table, `tests/neighbours.rs`).
+pub const SCREEN: f64 = 1e-12;
+
 /// The pair factor `s(ν) = ½ (1 − g(ν / a))`: atom A's share of a point
 /// against atom B at the adjusted coordinate `ν = ν_AB` (module doc);
 /// `1.0` at `ν <= −a` and `0.0` at `ν >= a`.

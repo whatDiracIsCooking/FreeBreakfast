@@ -13,6 +13,7 @@ use fb_core::types::Double3;
 use fb_grid::becke::Scheme;
 use fb_grid::density::MolecularDensity;
 use fb_grid::molecule::MolecularGrid;
+use fb_grid::ssf::SCREEN;
 use fb_stamps::SadStampLookup;
 use serde_json::Value;
 
@@ -200,8 +201,9 @@ fn ssf_weights_and_electron_count_match_pyscfs() {
         let name = case["name"].as_str().expect("a name");
         let level = count(&case["level"]);
         let (charges, nuclei) = molecule(case);
-        let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf).expect("the grid");
-        assert_eq!(grid.scheme, Scheme::Ssf);
+        let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf { screen: SCREEN })
+            .expect("the grid");
+        assert_eq!(grid.scheme, Scheme::Ssf { screen: SCREEN });
 
         let counts: Vec<usize> = grid.ranges.iter().map(|r| r.len()).collect();
         let offsets: Vec<usize> = grid.ranges.iter().map(|r| r.start).collect();

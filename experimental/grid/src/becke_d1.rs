@@ -161,6 +161,7 @@ pub fn weight_d1(
                 &becke,
                 nuclei,
                 &every,
+                None,
                 point.parent,
                 point.offset,
                 scratch,
@@ -218,6 +219,7 @@ pub fn weight_d1_local(
                 &becke,
                 nuclei,
                 lists.list(i),
+                Some(lists.dropped(i)),
                 lists.parent(i),
                 point.offset,
                 scratch,
@@ -239,11 +241,13 @@ struct Pair {
 
 /// One point's buffers, for lists of up to `n` nuclei: the offsets `x_X`,
 /// the canonical pairs (row-major `n × n`, the entry for a > b used), the
-/// products, `dZ`, and one atom's suffix products (`n + 1`).
+/// products and the screen's drops, `dZ`, and one atom's suffix products
+/// (`n + 1`).
 struct Scratch {
     x: Vec<[f64; 3]>,
     pairs: Vec<Pair>,
     products: Vec<f64>,
+    dropped: Vec<bool>,
     dz: Vec<f64>,
     suffix: Vec<f64>,
 }
@@ -259,6 +263,7 @@ impl Scratch {
             x: vec![[0.0; 3]; n],
             pairs: vec![empty; n * n],
             products: vec![1.0; n],
+            dropped: vec![false; n],
             dz: vec![0.0; 3 * n],
             suffix: vec![1.0; n + 1],
         }
@@ -268,11 +273,15 @@ impl Scratch {
 /// `dw_P` of one riding point over the nuclei `list`, its parent at
 /// position `parent` and its offset `offset`, into `row` (`3 n`, block j
 /// for `list[j]`): the module doc's formulas in order, the others' products
-/// by running products.
+/// by running products. The screen's drops are `dropped`, the list's flags
+/// ([`Neighbours::dropped`]), or with `None` (`list` every nucleus)
+/// [`Becke::screen`]'s over the products.
+#[allow(clippy::too_many_arguments)]
 fn point_d1(
     becke: &Becke,
     nuclei: &[[f64; 3]],
     list: &[usize],
+    dropped: Option<&[bool]>,
     parent: usize,
     offset: [f64; 3],
     t: &mut Scratch,
@@ -281,7 +290,7 @@ fn point_d1(
     let n = list.len();
     let [cell, cell_d1]: [fn(f64) -> f64; 2] = match becke.scheme() {
         Scheme::OriginalBecke => [cell, cell_d1],
-        Scheme::Ssf => [ssf::cell, ssf::cell_d1],
+        Scheme::Ssf { .. } => [ssf::cell, ssf::cell_d1],
     };
     let p = parent;
     let r = [0, 1, 2].map(|k| nuclei[list[p]][k] + offset[k]);
@@ -306,6 +315,7 @@ fn point_d1(
             t.pairs[a * n + b] = pair;
         }
     }
+    screen(becke, dropped, &mut t.products[..n], &mut t.dropped[..n]);
     let z: f64 = t.products[..n].iter().sum();
     let w = t.products[p] / z;
     // dZ and dP_P, atom by atom: dP_a = Σ_c O_ac d s(ν_ac), with O_ac the
@@ -313,7 +323,7 @@ fn point_d1(
     // its sign flipped for a < c, through dμ at its columns a, c and P.
     row.fill(0.0);
     t.dz[..3 * n].fill(0.0);
-    for a in 0..n {
+    for a in (0..n).filter(|&a| !t.dropped[a]) {
         let factor = |c: usize| -> f64 {
             match c.cmp(&a) {
                 std::cmp::Ordering::Less => t.pairs[a * n + c].s,
@@ -345,6 +355,29 @@ fn point_d1(
     }
     for (d, dz) in row.iter_mut().zip(&t.dz) {
         *d = (*d - w * dz) / z;
+    }
+}
+
+/// The screen of one point's `products` over a list into `drops`: the
+/// list's own flags `dropped` applied, or with `None`, the list being every
+/// nucleus, [`Becke::screen`]. Shared by the three orders' per-point
+/// routines.
+pub(crate) fn screen(
+    becke: &Becke,
+    dropped: Option<&[bool]>,
+    products: &mut [f64],
+    drops: &mut [bool],
+) {
+    match dropped {
+        None => becke.screen(products, drops),
+        Some(flags) => {
+            drops.copy_from_slice(flags);
+            for (p, &d) in products.iter_mut().zip(flags) {
+                if d {
+                    *p = 0.0;
+                }
+            }
+        }
     }
 }
 

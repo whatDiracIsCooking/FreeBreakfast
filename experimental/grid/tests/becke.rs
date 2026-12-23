@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use fb_grid::becke::{Becke, Scheme, cell, treutler_adjust};
 use fb_grid::radial::MAX_Z;
+use fb_grid::ssf::SCREEN;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 use serde_json::Value;
@@ -79,7 +80,10 @@ fn matches_pyscf_golden() {
 /// points.
 #[test]
 fn ssf_matches_pyscf_golden() {
-    matches_golden(&header("ssf.json")["becke"]["cases"], Scheme::Ssf);
+    matches_golden(
+        &header("ssf.json")["becke"]["cases"],
+        Scheme::Ssf { screen: SCREEN },
+    );
 }
 
 /// At a seeded random 4-atom geometry and seeded random points, under
@@ -107,7 +111,7 @@ fn sum_to_one_and_in_range() {
     let points: Vec<[f64; 3]> = (0..2000)
         .map(|_| [0; 3].map(|_| rng.random_range(-5.0..5.0)))
         .collect();
-    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
         let weights = Becke::new(&z, &nuclei, scheme)
             .expect("H to Kr")
             .weights(&points);

@@ -8,7 +8,7 @@ use fb_grid::atomic::AtomicGrid;
 use fb_grid::becke::{Becke, Scheme, mu, nu, treutler_adjust};
 use fb_grid::becke_d1::{Riding, weight_d1, weight_d1_local};
 use fb_grid::neighbours::Neighbours;
-use fb_grid::ssf::A;
+use fb_grid::ssf::{A, SCREEN};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -143,7 +143,7 @@ fn tangent_matches_central_difference() {
     let (z, nuclei, all) = system(5285, 16);
     let h = 1e-3;
     let rounding = 1.5 * 1e-15 / h;
-    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
         let (points, switching) = clear_of_switch(scheme, &z, &nuclei, &all, 2.0 * h);
         assert!(
             switching > 0,
@@ -208,7 +208,7 @@ fn tangent(
 #[test]
 fn translation_invariance() {
     let (z, nuclei, points) = system(52851, 64);
-    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
         let d1 = weight_d1(&z, &nuclei, scheme, &points).expect("H, C, O");
         for (i, row) in d1.chunks(3 * NATM).enumerate() {
             for k in 0..3 {
@@ -302,9 +302,11 @@ fn local_matches_dense_under_ssf() {
     local_cases(|name, z, nuclei, points| {
         let natm = nuclei.len();
         let n3 = 3 * natm;
-        let lists = Neighbours::new(z, nuclei, Scheme::Ssf, points).expect("H, C, O");
-        let dense = weight_d1(z, nuclei, Scheme::Ssf, points).expect("H, C, O");
-        let local = weight_d1_local(z, nuclei, Scheme::Ssf, points, &lists).expect("H, C, O");
+        let lists =
+            Neighbours::new(z, nuclei, Scheme::Ssf { screen: SCREEN }, points).expect("H, C, O");
+        let dense = weight_d1(z, nuclei, Scheme::Ssf { screen: SCREEN }, points).expect("H, C, O");
+        let local = weight_d1_local(z, nuclei, Scheme::Ssf { screen: SCREEN }, points, &lists)
+            .expect("H, C, O");
         assert_eq!(local.len(), 3 * lists.offsets()[points.len()], "{name}");
         let (mut worst, mut short) = (0.0f64, 0usize);
         for (i, row) in dense.chunks(n3).enumerate() {
@@ -378,7 +380,7 @@ fn local_equals_dense_bitwise_under_original() {
 #[test]
 fn local_translation_invariance() {
     local_cases(|name, z, nuclei, points| {
-        for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+        for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
             let lists = Neighbours::new(z, nuclei, scheme, points).expect("H, C, O");
             let local = weight_d1_local(z, nuclei, scheme, points, &lists).expect("H, C, O");
             for i in 0..points.len() {

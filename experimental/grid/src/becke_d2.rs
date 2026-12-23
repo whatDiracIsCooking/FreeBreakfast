@@ -93,7 +93,7 @@ use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::becke::{Becke, Scheme, cell, mu, nu, polynomial};
-use crate::becke_d1::{Riding, cell_d1, nu_d1, polynomial_d1};
+use crate::becke_d1::{Riding, cell_d1, nu_d1, polynomial_d1, screen};
 use crate::neighbours::Neighbours;
 use crate::ssf;
 
@@ -228,7 +228,7 @@ pub fn weight_d2_times(
     out.par_chunks_mut(n3).zip(points).for_each_init(
         || Scratch::new(natm),
         |scratch, (row, point)| {
-            point_d2_times(&becke, nuclei, *point, &every, b, scratch, row);
+            point_d2_times(&becke, nuclei, *point, &every, None, b, scratch, row);
         },
     );
     Ok(out)
@@ -277,8 +277,8 @@ pub fn weight_d2_times_local(
     rows.into_par_iter().zip(points).enumerate().for_each_init(
         || Scratch::new(neighbours.n_max()),
         |scratch, (i, (row, point))| {
-            let list = neighbours.list(i);
-            point_d2_times(&becke, nuclei, *point, list, b, scratch, row);
+            let (list, dropped) = (neighbours.list(i), Some(neighbours.dropped(i)));
+            point_d2_times(&becke, nuclei, *point, list, dropped, b, scratch, row);
         },
     );
     Ok(out)
@@ -359,6 +359,7 @@ struct Scratch {
     pairs: Vec<Pair>,
     along: Vec<(f64, Sparse)>,
     products: Vec<f64>,
+    dropped: Vec<bool>,
     dz: Vec<f64>,
     dw: Vec<f64>,
     suffix: Vec<[f64; 2]>,
@@ -383,6 +384,7 @@ impl Scratch {
             pairs: vec![empty; natm * natm],
             along: vec![(0.0, [(0, [0.0; 3]); 3]); natm * natm],
             products: vec![1.0; natm],
+            dropped: vec![false; natm],
             dz: vec![0.0; 3 * natm],
             dw: vec![0.0; 3 * natm],
             suffix: vec![[1.0, 0.0]; natm + 1],
@@ -392,18 +394,21 @@ impl Scratch {
 
 /// One riding point's offsets, canonical pairs and cell products over the
 /// nuclei `list` (ascending, the parent among them) into `t`, each nucleus
-/// at its position in the list; returns the parent's position.
+/// at its position in the list, the products screened by the list's flags
+/// `dropped` or, with `None` (`list` every nucleus), by [`Becke::screen`];
+/// returns the parent's position.
 fn fill_pairs(
     becke: &Becke,
     nuclei: &[[f64; 3]],
     point: Riding,
     list: &[usize],
+    dropped: Option<&[bool]>,
     t: &mut Scratch,
 ) -> usize {
     let n = list.len();
     let [cell, cell_d1, cell_d2]: [fn(f64) -> f64; 3] = match becke.scheme() {
         Scheme::OriginalBecke => [cell, cell_d1, cell_d2],
-        Scheme::Ssf => [ssf::cell, ssf::cell_d1, ssf::cell_d2],
+        Scheme::Ssf { .. } => [ssf::cell, ssf::cell_d1, ssf::cell_d2],
     };
     let r = [0, 1, 2].map(|k| nuclei[point.parent][k] + point.offset[k]);
     let p = list
@@ -438,6 +443,7 @@ fn fill_pairs(
             t.pairs[a * n + b] = pair;
         }
     }
+    screen(becke, dropped, &mut t.products[..n], &mut t.dropped[..n]);
     p
 }
 
@@ -464,7 +470,7 @@ fn point_d2(
     sink: &mut Dense,
 ) {
     let natm = nuclei.len();
-    let p = fill_pairs(becke, nuclei, point, every, t);
+    let p = fill_pairs(becke, nuclei, point, every, None, t);
     let pairs = &t.pairs;
     let ordered = |x: usize, y: usize| -> (&Pair, f64, f64) {
         let (i, sign, s) = ordered(pairs, natm, x, y);
@@ -481,7 +487,8 @@ fn point_d2(
     // dZ and dw.
     t.dz.fill(0.0);
     t.dw.fill(0.0);
-    for a in 0..natm {
+    let kept: Vec<usize> = (0..natm).filter(|&a| !t.dropped[a]).collect();
+    for &a in &kept {
         for b in (0..natm).filter(|&b| b != a) {
             let (q, sign, _) = ordered(a, b);
             let c = others(a, &[b]) * sign * q.s1;
@@ -499,7 +506,7 @@ fn point_d2(
         *d = (*d - w * dz) / z;
     }
     // Σ_A (δ_AP − w) d²P_A / Z.
-    for a in 0..natm {
+    for &a in &kept {
         let kappa = (f64::from(u8::from(a == p)) - w) / z;
         for b in (0..natm).filter(|&b| b != a) {
             let (q, sign, _) = ordered(a, b);
@@ -532,18 +539,20 @@ fn point_d2(
 /// `H b` of one riding point over the nuclei `list` (ascending, the
 /// parent among them) into `row`, `3 n` values in list order, by the
 /// running products of the module doc; `b` is the 3N-vector, of which the
-/// list's blocks are read.
+/// list's blocks are read; `dropped` as [`fill_pairs`] takes it.
+#[allow(clippy::too_many_arguments)]
 fn point_d2_times(
     becke: &Becke,
     nuclei: &[[f64; 3]],
     point: Riding,
     list: &[usize],
+    dropped: Option<&[bool]>,
     b: &[f64],
     t: &mut Scratch,
     row: &mut [f64],
 ) {
     let n = list.len();
-    let p = fill_pairs(becke, nuclei, point, list, t);
+    let p = fill_pairs(becke, nuclei, point, list, dropped, t);
     row.fill(0.0);
     for (local, &c) in t.b.chunks_exact_mut(3).zip(list) {
         local.copy_from_slice(&b[3 * c..][..3]);
@@ -577,7 +586,7 @@ fn point_d2_times(
     let w = t.products[p] / z;
     t.dz[..3 * n].fill(0.0);
     t.dw[..3 * n].fill(0.0);
-    for a in 0..n {
+    for a in (0..n).filter(|&a| !t.dropped[a]) {
         let kappa = (f64::from(u8::from(a == p)) - w) / z;
         // J_ac = σ_ac + ε dσ_ac · b, and J_aa = 1.
         let factor = |c: usize| -> [f64; 2] {

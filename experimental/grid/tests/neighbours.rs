@@ -9,7 +9,7 @@ use fb_grid::becke::{Becke, Scheme, cell_sum, mu, nu};
 use fb_grid::becke_d1::Riding;
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::neighbours::Neighbours;
-use fb_grid::ssf::A;
+use fb_grid::ssf::{A, SCREEN};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -120,10 +120,12 @@ fn listed_nuclei_reproduce_the_weight() {
     let (z, nuclei) = lattice([4, 3, 2]);
     cases.push(("lattice, 24 atoms".to_string(), z, nuclei));
     for (name, z, nuclei) in cases {
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf).expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf { screen: SCREEN })
+            .expect("H, C, O at level 1");
         let points = riding(&z);
         assert_eq!(points.len(), grid.points.len(), "{name}: the grid's points");
-        let lists = Neighbours::new(&z, &nuclei, Scheme::Ssf, &points).expect("H, C, O");
+        let lists =
+            Neighbours::new(&z, &nuclei, Scheme::Ssf { screen: SCREEN }, &points).expect("H, C, O");
         assert_eq!(lists.points(), points.len());
         let (mut worst, mut singles) = (0.0f64, 0usize);
         for (p, range) in grid.ranges.iter().enumerate() {
@@ -135,7 +137,8 @@ fn listed_nuclei_reproduce_the_weight() {
                 assert!(list.windows(2).all(|w| w[0] < w[1]), "{name}: ascending");
                 let sub_z: Vec<u32> = list.iter().map(|&c| z[c]).collect();
                 let sub_nuclei: Vec<[f64; 3]> = list.iter().map(|&c| nuclei[c]).collect();
-                let becke = Becke::new(&sub_z, &sub_nuclei, Scheme::Ssf).expect("H, C, O");
+                let becke = Becke::new(&sub_z, &sub_nuclei, Scheme::Ssf { screen: SCREEN })
+                    .expect("H, C, O");
                 let w = volume * becke_weight(&becke, &sub_nuclei, parent, points[i].offset);
                 let g = grid.weights[i];
                 let error = (w - g).abs();
@@ -190,8 +193,9 @@ fn unlisted_nucleus_is_flat() {
     for (seed, natm) in SYSTEMS {
         let (z, nuclei) = system(seed, natm);
         let points = riding(&z);
-        let lists = Neighbours::new(&z, &nuclei, Scheme::Ssf, &points).expect("H, C, O");
-        let becke = Becke::new(&z, &nuclei, Scheme::Ssf).expect("H, C, O");
+        let lists =
+            Neighbours::new(&z, &nuclei, Scheme::Ssf { screen: SCREEN }, &points).expect("H, C, O");
+        let becke = Becke::new(&z, &nuclei, Scheme::Ssf { screen: SCREEN }).expect("H, C, O");
         let mut distances = vec![0.0; natm];
         let (mut checked, mut near) = (0usize, 0usize);
         for (i, point) in points.iter().enumerate() {
@@ -217,7 +221,8 @@ fn unlisted_nucleus_is_flat() {
                 for k in 0..3 {
                     moved[b][k] += DELTA * v[k] / n;
                 }
-                let moved_becke = Becke::new(&z, &moved, Scheme::Ssf).expect("H, C, O");
+                let moved_becke =
+                    Becke::new(&z, &moved, Scheme::Ssf { screen: SCREEN }).expect("H, C, O");
                 let w_moved = becke_weight(&moved_becke, &moved, point.parent, point.offset);
                 assert_eq!(
                     w_moved.to_bits(),
@@ -250,41 +255,39 @@ fn original_scheme_lists_every_nucleus() {
     }
 }
 
-/// On the lattice at 12, 24 and 36 atoms, the mean and largest list
-/// length, printed; `n_max` at 36 atoms is at most `n_max` at 24 plus 2,
-/// the issue's bar.
-///
-/// The bar fails on this lattice, and is reported, not widened: on the box
-/// of the PR (#5436) the means are 6.84, 12.56 and 18.35 and `n_max` is
-/// 12, 24 and 36, every nucleus, already among the points within 1 bohr of
-/// their parent. A live nucleus a few bohr from the point, its product as
-/// small as 1e-11 but not 0, meets in a switch every nucleus up to some
-/// 10 bohr away (the module doc's "The length"), and the 36-atom lattice,
-/// 8.4 × 5.6 × 5.6 bohr, is inside that reach. So the test is ignored, and
-/// run by `--ignored`, until a geometry wider than the reach, or a list
-/// that screens such products, is the issue's.
+/// The screens the default [`SCREEN`] was chosen among (#5491).
+const SCREENS: [f64; 4] = [1e-10, 1e-12, 1e-14, 0.0];
+
+/// On the lattice at 12, 24 and 36 atoms, at each τ of [`SCREENS`], the
+/// mean and largest list length, printed (`README.md`'s table); at the
+/// default [`SCREEN`], `n_max` at 36 atoms is at most `n_max` at 24 plus 2,
+/// #5436's bar.
 #[test]
-#[ignore = "fails on this lattice, n_max is N at 12, 24 and 36 atoms: #5491 decides"]
 fn lists_are_bounded_by_the_density() {
-    let mut n_max = Vec::new();
-    for shape in [[3, 2, 2], [4, 3, 2], [4, 3, 3]] {
-        let (z, nuclei) = lattice(shape);
-        let points = riding(&z);
-        let lists = Neighbours::new(&z, &nuclei, Scheme::Ssf, &points).expect("H, C, O");
-        let total = *lists.offsets().last().expect("points + 1 offsets");
-        println!(
-            "lattice {} atoms: {} points, mean list {:.2}, n_max {}",
-            z.len(),
-            points.len(),
-            total as f64 / points.len() as f64,
-            lists.n_max()
-        );
-        n_max.push(lists.n_max());
+    for screen in SCREENS {
+        let mut n_max = Vec::new();
+        for shape in [[3, 2, 2], [4, 3, 2], [4, 3, 3]] {
+            let (z, nuclei) = lattice(shape);
+            let points = riding(&z);
+            let scheme = Scheme::Ssf { screen };
+            let lists = Neighbours::new(&z, &nuclei, scheme, &points).expect("H, C, O");
+            let total = *lists.offsets().last().expect("points + 1 offsets");
+            println!(
+                "τ {screen:e}, lattice {} atoms: {} points, mean list {:.2}, n_max {}",
+                z.len(),
+                points.len(),
+                total as f64 / points.len() as f64,
+                lists.n_max()
+            );
+            n_max.push(lists.n_max());
+        }
+        if screen == SCREEN {
+            assert!(
+                n_max[2] <= n_max[1] + 2,
+                "τ {screen:e}: n_max at 36 atoms {} against {} at 24",
+                n_max[2],
+                n_max[1]
+            );
+        }
     }
-    assert!(
-        n_max[2] <= n_max[1] + 2,
-        "n_max at 36 atoms {} against {} at 24",
-        n_max[2],
-        n_max[1]
-    );
 }

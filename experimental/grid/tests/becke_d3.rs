@@ -11,7 +11,7 @@ use fb_grid::becke_d1::Riding;
 use fb_grid::becke_d2::weight_d2_times;
 use fb_grid::becke_d3::{weight_d3, weight_d3_times, weight_d3_times_local};
 use fb_grid::neighbours::Neighbours;
-use fb_grid::ssf::A;
+use fb_grid::ssf::{A, SCREEN};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -134,7 +134,7 @@ fn contraction_matches_central_difference_of_d2() {
     let (z, nuclei, all) = system(5285, 16);
     let h = 4e-4;
     let rounding = 1.5 * 2e-15 / h;
-    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
         let (points, switching) = clear_of_switch(scheme, &z, &nuclei, &all, 2.0 * h);
         assert!(
             switching > 0,
@@ -193,7 +193,7 @@ fn contraction(
 #[test]
 fn symmetric_and_dense_agrees_with_contraction() {
     let (z, nuclei, points) = system(5285, 4);
-    for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+    for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
         symmetric(scheme, &z, &nuclei, &points);
     }
 }
@@ -249,7 +249,7 @@ fn symmetric(scheme: Scheme, z: &[u32], nuclei: &[[f64; 3]], points: &[Riding]) 
 #[test]
 fn translation_invariance() {
     let (z, nuclei, points) = system(52851, 4);
-    for (scheme, (i, point)) in [Scheme::OriginalBecke, Scheme::Ssf]
+    for (scheme, (i, point)) in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }]
         .into_iter()
         .flat_map(|scheme| points.iter().enumerate().map(move |q| (scheme, q)))
     {
@@ -351,7 +351,7 @@ fn local_contraction_matches_dense() {
     for (name, z, nuclei, points) in &cases {
         let n3 = 3 * nuclei.len();
         let (a, b) = (unit(&mut rng, n3), unit(&mut rng, n3));
-        for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+        for scheme in [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }] {
             let lists = Neighbours::new(z, nuclei, scheme, points).expect("H, C, O");
             let dense = weight_d3_times(z, nuclei, scheme, points, &a, &b).expect("H, C, O");
             let local =
@@ -374,7 +374,7 @@ fn local_contraction_matches_dense() {
                             d.to_bits(),
                             "{name}, {scheme:?}: point {i}, coordinate {p}: {l:e} against {d:e}"
                         ),
-                        Scheme::Ssf => assert!(
+                        Scheme::Ssf { .. } => assert!(
                             (l - d).abs() <= 1e-11 * largest,
                             "{name}, {scheme:?}: point {i}, coordinate {p}, listed {list:?}: \
                              {l:e} against {d:e}, row max {largest:e}"

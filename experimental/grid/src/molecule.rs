@@ -3,7 +3,8 @@
 //! [`AtomicGrid`](crate::atomic::AtomicGrid) moved onto its nucleus, each
 //! point's weight its stamp weight times its parent's Becke weight
 //! `w_A(r) = P_A(r) / Σ_B P_B(r)` ([`Becke`](crate::becke::Becke)), the cell
-//! products by the grid's [`Scheme`](crate::becke::Scheme).
+//! products by the grid's [`Scheme`](crate::becke::Scheme) and screened by
+//! it ([`Becke::screen`](crate::becke::Becke::screen)).
 //!
 //! One stamp is built per distinct element, as the SAD stamps are: a
 //! molecule pays for its elements, not its atoms. The atoms are in input
@@ -32,7 +33,7 @@ use crate::becke_d1::Riding;
 pub struct MolecularGrid {
     /// The level, 0 to 9.
     pub level: usize,
-    /// The partition's pair factor.
+    /// The partition's pair factor, and its screen.
     pub scheme: Scheme,
     /// The nuclei's charges, in input order.
     pub charges: Vec<u32>,
@@ -114,11 +115,12 @@ impl MolecularGrid {
                     .zip(w_block.par_iter_mut())
                     .zip(stamp.points.par_iter().zip(&stamp.weights))
                     .for_each_init(
-                        || (vec![0.0; natm], vec![0.0; natm]),
-                        |(distances, products), ((point, weight), (s, &volume))| {
+                        || (vec![0.0; natm], vec![0.0; natm], vec![false; natm]),
+                        |(distances, products, dropped), ((point, weight), (s, &volume))| {
                             *point = [nucleus[0] + s[0], nucleus[1] + s[1], nucleus[2] + s[2]];
                             becke.distances(*point, distances);
                             becke.cell_products(distances, products);
+                            becke.screen(products, dropped);
                             *weight = volume * (products[a] / cell_sum(products));
                         },
                     );

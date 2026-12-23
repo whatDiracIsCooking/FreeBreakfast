@@ -21,14 +21,14 @@ use fb_grid::molecule::MolecularGrid;
 use fb_grid::response::{
     Gradient, cubic_times, energy, exponent, functional_d, gradient, hessian_times,
 };
-use fb_grid::ssf::A;
+use fb_grid::ssf::{A, SCREEN};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
 const LEVEL: usize = 1;
 
 /// The partitions every test runs under.
-const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf];
+const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf { screen: SCREEN }];
 
 /// The seeded random systems: (seed, atoms).
 const SYSTEMS: [(u64, usize); 4] = [(52900, 3), (52901, 3), (52902, 4), (52903, 4)];
@@ -249,7 +249,7 @@ fn clear_grid(scheme: Scheme, z: &[u32], nuclei: &[[f64; 3]]) -> (MolecularGrid,
     let kept = keep.iter().filter(|&&k| k).count();
     let total = keep.len();
     eprintln!("{scheme:?}, {z:?}: {kept} of {total} points kept");
-    if scheme == Scheme::Ssf {
+    if matches!(scheme, Scheme::Ssf { .. }) {
         assert!(
             kept > total / 2 && kept < total,
             "{scheme:?}: {kept} of {total} points kept, the margin is wrong"
@@ -562,7 +562,8 @@ fn dense_gradient(grid: &MolecularGrid) -> Gradient {
 #[test]
 fn fused_gradient_matches_dense_on_the_lattice() {
     let (z, nuclei) = lattice([4, 3, 2]);
-    let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf).expect("H, C, O at level 1");
+    let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf { screen: SCREEN })
+        .expect("H, C, O at level 1");
     let fused = gradient(&grid).expect("H, C, O");
     let dense = dense_gradient(&grid);
     let scale = largest(&dense.total());
@@ -753,7 +754,8 @@ fn dense_product(full: &MolecularGrid, keep: &[bool], a: &[f64], b: Option<&[f64
 #[test]
 fn fused_products_match_dense_on_the_lattice() {
     let (z, nuclei) = lattice([4, 3, 2]);
-    let full = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf).expect("H, C, O at level 1");
+    let full = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf { screen: SCREEN })
+        .expect("H, C, O at level 1");
     let keep: Vec<bool> = (0..full.points.len()).map(|i| i % STRIDE == 0).collect();
     let grid = full.restricted(&keep);
     let mut rng = XorShiftRng::seed_from_u64(52914);

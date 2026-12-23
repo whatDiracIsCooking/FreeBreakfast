@@ -80,6 +80,9 @@ pub struct Neighbours {
     nuclei: Vec<usize>,
     /// The parent's position in each point's list.
     parent: Vec<usize>,
+    /// Whether each listed nucleus is dropped by the screen, beside
+    /// `nuclei`.
+    dropped: Vec<bool>,
 }
 
 impl Neighbours {
@@ -104,9 +107,12 @@ impl Neighbours {
             points.iter().all(|q| q.parent < natm),
             "every parent is one of the {natm} nuclei"
         );
-        let lists: Vec<Vec<usize>> = match scheme {
-            Scheme::OriginalBecke => points.iter().map(|_| (0..natm).collect()).collect(),
-            Scheme::Ssf => points
+        let lists: Vec<Vec<(usize, bool)>> = match scheme {
+            Scheme::OriginalBecke => points
+                .iter()
+                .map(|_| (0..natm).map(|c| (c, false)).collect())
+                .collect(),
+            Scheme::Ssf { .. } => points
                 .par_iter()
                 .map_init(
                     || Scratch::new(natm),
@@ -116,17 +122,20 @@ impl Neighbours {
         };
         let mut offsets = Vec::with_capacity(points.len() + 1);
         offsets.push(0);
-        let mut flat = Vec::with_capacity(lists.iter().map(Vec::len).sum());
+        let total = lists.iter().map(Vec::len).sum();
+        let (mut flat, mut dropped) = (Vec::with_capacity(total), Vec::with_capacity(total));
         let mut parent = Vec::with_capacity(points.len());
         for (list, point) in lists.iter().zip(points) {
-            parent.push(list.partition_point(|&c| c < point.parent));
-            flat.extend_from_slice(list);
+            parent.push(list.partition_point(|&(c, _)| c < point.parent));
+            flat.extend(list.iter().map(|&(c, _)| c));
+            dropped.extend(list.iter().map(|&(_, d)| d));
             offsets.push(flat.len());
         }
         Ok(Self {
             offsets,
             nuclei: flat,
             parent,
+            dropped,
         })
     }
 
@@ -152,6 +161,12 @@ impl Neighbours {
         self.parent[i]
     }
 
+    /// Whether each nucleus of point `i`'s list is dropped by the screen
+    /// ([`Becke::screen`] over the whole molecule), beside [`list`](Self::list).
+    pub fn dropped(&self, i: usize) -> &[bool] {
+        &self.dropped[self.offsets[i]..self.offsets[i + 1]]
+    }
+
     /// `n_max`, the largest list's length (0 for no points).
     pub fn n_max(&self) -> usize {
         self.offsets
@@ -162,11 +177,14 @@ impl Neighbours {
     }
 }
 
-/// One point's buffers: the distances `d_X`, and each nucleus's liveness
-/// and whether it is listed.
+/// One point's buffers: the distances `d_X`, the cell products, and each
+/// nucleus's liveness, whether the screen drops it and whether it is
+/// listed.
 struct Scratch {
     distances: Vec<f64>,
+    products: Vec<f64>,
     live: Vec<bool>,
+    dropped: Vec<bool>,
     listed: Vec<bool>,
 }
 
@@ -174,16 +192,25 @@ impl Scratch {
     fn new(natm: usize) -> Self {
         Self {
             distances: vec![0.0; natm],
+            products: vec![0.0; natm],
             live: vec![true; natm],
+            dropped: vec![false; natm],
             listed: vec![false; natm],
         }
     }
 }
 
 /// One riding point's list under SSF, the module doc's test in order:
-/// liveness from every pair, then the parent, the live nuclei and their
-/// partners in a switch, then the dead ones' witnesses.
-fn point_list(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch) -> Vec<usize> {
+/// liveness from every pair and the screen from every product, then the
+/// parent, the kept nuclei and their partners in a switch, then the
+/// witnesses of the dead ones the screen keeps; each listed nucleus with
+/// whether the screen drops it.
+fn point_list(
+    becke: &Becke,
+    nuclei: &[[f64; 3]],
+    point: Riding,
+    t: &mut Scratch,
+) -> Vec<(usize, bool)> {
     let natm = nuclei.len();
     let p = point.parent;
     let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
@@ -205,22 +232,27 @@ fn point_list(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch
             }
         }
     }
-    t.listed.copy_from_slice(&t.live);
+    becke.cell_products(&t.distances, &mut t.products);
+    becke.screen(&mut t.products, &mut t.dropped);
+    for c in 0..natm {
+        t.listed[c] = t.live[c] && !t.dropped[c];
+    }
     t.listed[p] = true;
     for a in 0..natm {
         for b in 0..a {
-            if (t.live[a] || t.live[b]) && nu_ab(a, b).abs() < A {
+            let kept = (t.live[a] && !t.dropped[a]) || (t.live[b] && !t.dropped[b]);
+            if kept && nu_ab(a, b).abs() < A {
                 t.listed[a] = true;
                 t.listed[b] = true;
             }
         }
     }
-    // Each listed dead nucleus keeps a listed witness of its death, the
-    // least C with `ν_BC >= a`, until every one has one.
+    // Each listed dead nucleus the screen keeps keeps a listed witness of
+    // its death, the least C with `ν_BC >= a`, until every one has one.
     loop {
         let mut added = false;
         for b in 0..natm {
-            if !t.listed[b] || t.live[b] {
+            if !t.listed[b] || t.live[b] || t.dropped[b] {
                 continue;
             }
             let kills = |c: usize| c != b && nu_ab(b, c) >= A;
@@ -236,5 +268,8 @@ fn point_list(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch
             break;
         }
     }
-    (0..natm).filter(|&c| t.listed[c]).collect()
+    (0..natm)
+        .filter(|&c| t.listed[c])
+        .map(|c| (c, t.dropped[c]))
+        .collect()
 }
