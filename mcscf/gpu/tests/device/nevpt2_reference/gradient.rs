@@ -74,6 +74,18 @@
 //! the summed functional (`nevpt2::nac::sum_pieces`, d^CAS + d^PT2 one
 //! combination at T^PQ with D^X = D^PT2, as the step solves it) and each
 //! pair's reverse (Q, P).
+//!
+//! **The uniform perturber space** ([`uniform`], `docs/nevpt2.md`, "The
+//! uniform perturber space") is PC-QD's streamed arm, its step
+//! [`UniformS`]: the reference and the point as above, then E\[W\]'s
+//! elements forward over the streamed tenants (`lagrangian::Spans::streamed`,
+//! laid at the uniform reverse's scratch,
+//! `qd_adjoint::uniform_streamed_scratch`, the gate's active-space scratch
+//! lent and B down on a host end of its own), `Tenants::qd_forward_rows`
+//! over `qd_adjoint::uniform_f3s` and `qd::pc_effective_hamiltonian_uniform`
+//! at the model space's h whole (`qd_adjoint::active_hamiltonian`) and the energy's floor, 0,
+//! then H_eff's eigenpairs, closed and open shells alike. The Lagrangian
+//! and the pass are not yet on this arm.
 
 use std::ops::DerefMut;
 
@@ -83,9 +95,11 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriManager, GradientInto};
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
@@ -93,10 +107,10 @@ use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::nac;
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::nevpt2::integrals::{Counts, Streamed};
 use fb_mcscf::nevpt2::qd as qd_calls;
 use fb_mcscf::nevpt2::qd::heff;
-use fb_mcscf::nevpt2::qd_adjoint::QdBuilt;
+use fb_mcscf::nevpt2::qd_adjoint::{self, QdBuilt};
 use fb_mcscf::nevpt2::{lagrangian as nevpt2_lagrangian, nac as nevpt2_nac, pc, pc_adjoint};
 use fb_mcscf::nevpt2::{sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -199,6 +213,44 @@ fn qd_states<const WITHOUT_Q_AND_U: bool>(ask: Ask) -> Vec<Gradient> {
     );
     let plan = super::plan(ask, GradientS::<WITHOUT_Q_AND_U>);
     plan.output(GradientS::<WITHOUT_Q_AND_U>).states.clone()
+}
+
+/// What the uniform arm ([`uniform`]) gives at the reference's point.
+#[derive(Clone, Debug)]
+pub struct Uniform {
+    /// The reference's roots' energies and weights.
+    pub roots: Vec<f64>,
+    pub weights: Vec<f64>,
+    /// H_eff's eigenvalues ascending, hartree.
+    pub eigenvalues: Vec<f64>,
+    /// Each class's dropped count of the union solve, `Class::ALL`'s
+    /// order, root 0's diagonal element's (every element's is the same
+    /// solve's).
+    pub dropped: [usize; 8],
+}
+
+/// `ask`'s uniform PC-QD-NEVPT2 on gpu0 (the module's "The uniform
+/// perturber space"): its one PC variant over a [`Reference::Casscf`] of
+/// two or more roots, at fixed or dynamic weights.
+///
+/// # Panics
+/// If `ask` holds other than one PC variant, is not QD, or its reference
+/// is another or of one root.
+pub fn uniform(ask: Ask) -> Uniform {
+    assert!(
+        ask.variants.len() == 1 && ask.variants[0].pc,
+        "one PC variant a run"
+    );
+    assert!(ask.qd, "a QD run");
+    assert!(
+        matches!(&ask.reference, Reference::Casscf { roots, .. } if *roots > 1),
+        "a state average"
+    );
+    let plan = super::plan(ask, UniformS);
+    plan.output(UniformS)
+        .uniform
+        .clone()
+        .expect("the run's answer")
 }
 
 /// The roots' parity as `nevpt2_response` declares it, over the system's
@@ -352,6 +404,46 @@ fn lagrangian_spans(
     nevpt2_lagrangian::Spans::new(device, pinned, &f, sets, (&s.dims, s.roots), walk)
 }
 
+/// The uniform arm's tenants after what `device` and `pinned` hold: the
+/// streamed layout at one seed, its walk's scratch the uniform reverse's
+/// whole (`qd_adjoint::uniform_streamed_scratch` over the more of the
+/// class walks' backwards and forward), which holds the forward's pairs'
+/// f3s beside the forward's own; the gate's active-space scratch it is
+/// lent, and B's host end.
+#[allow(
+    clippy::type_complexity,
+    reason = "the layout and the two tenants it lends"
+)]
+fn uniform_spans(
+    s: &Shared,
+    v: Variant,
+    (device, pinned): (&mut Layout, &mut Layout),
+) -> Result<(
+    nevpt2_lagrangian::Spans,
+    (ActiveSpaceScratch<Span<f64>>, Span<f64>),
+)> {
+    let f = functional(s, v);
+    let (c, roots) = (&f.counts, s.roots);
+    let back = pc_adjoint::uniform_adjoint_scratch(c, roots, BATCH, s.lwork)?;
+    let forward = pc::uniform_scratch(c, roots, BATCH, s.lwork)?;
+    let walk = (back.0.max(forward.0), back.1.max(forward.1));
+    let parity = declared(s);
+    let whole = qd_adjoint::uniform_streamed_scratch(&f, roots, (s.dim(), parity), walk)?;
+    let spans = nevpt2_lagrangian::Spans::streamed(
+        device,
+        pinned,
+        &f,
+        ((&s.alpha, &s.beta), parity),
+        (&s.dims, roots),
+        whole,
+        (1, true),
+        false,
+    )?;
+    let m = f.n_mo();
+    let active = EriManager::active_space_scratch(device, &s.dims, (m, c.act));
+    Ok((spans, (active, pinned.span(c.aux * m * m))))
+}
+
 /// The point's buffers on gpu0: h and B over every orbital, the root's
 /// RDMs, the active-space integrals, `fock::build`'s matrices and
 /// scratch, `rdm12`'s scratch and H's store.
@@ -409,6 +501,9 @@ struct Layouts {
     dynamic: Option<dynamic_response::Spans>,
     /// Of a coupling run, d^CAS's and d^PT2's combination.
     combination: Option<nac::Spans>,
+    /// Of the uniform arm, the active-space scratch its tenants are lent
+    /// and B's host end.
+    uniform: Option<(ActiveSpaceScratch<Span<f64>>, Span<f64>)>,
 }
 
 /// At dynamic weights, the roots' buffers on gpu0 (the module's "At
@@ -458,6 +553,8 @@ pub(super) struct Out {
     /// Of a coupling run, its buffers and every pair's answer.
     pieces: Option<PieceBufs>,
     couplings: Vec<Coupling>,
+    /// The uniform arm's answer.
+    uniform: Option<Uniform>,
 }
 
 /// A coupling run's buffers on gpu0: D^PT2 and d^CAS's then d^PT2's Z,
@@ -494,7 +591,7 @@ impl<const WITHOUT_Q_AND_U: bool> Step<Run> for GradientS<WITHOUT_Q_AND_U> {
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Out> {
-        laid_out(s, budget, false)
+        laid_out(s, budget, (false, false))
     }
 
     fn compute(
@@ -529,6 +626,196 @@ impl<const WITHOUT_Q_AND_U: bool> Step<Run> for GradientS<WITHOUT_Q_AND_U> {
     }
 }
 
+/// The uniform arm's step (the module's "The uniform perturber space"):
+/// the gradient's buffers with the uniform tenants, and [`uniform_body`].
+#[derive(Clone, Copy)]
+pub(super) struct UniformS;
+
+impl Step<Run> for UniformS {
+    const NAME: &'static str = "nevpt2_uniform";
+    type Output = Out;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Out> {
+        &bus.gradient
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let least = least(s, gpus);
+        on.bytes(EriS, least.0, least.1);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Out> {
+        laid_out(s, budget, (false, true))
+    }
+
+    fn compute(
+        out: &mut Out,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        uniform_body(out, (view.shared(), &view.read(EriS).manager), held, lease)
+    }
+
+    fn load(
+        _: &mut Out,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+
+    fn write(
+        _: &Out,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The uniform arm's body over the manager: the reference and the point,
+/// then B down onto its host end, E\[W\]'s elements forward over the
+/// streamed tenants ([`uniform_forward`]) and H_eff's eigenpairs.
+fn uniform_body(
+    out: &mut Out,
+    (s, manager): (&Shared, &EriManager),
+    held: &mut Held<'_>,
+    lease: &Lease<'_>,
+) -> Status {
+    let (n, dim, roots) = (s.dims.n_ao, s.dim(), s.roots);
+    let v = s.ask.variants[0];
+    let f = functional(s, v);
+    let Layouts {
+        tables,
+        solve: solve_spans,
+        response,
+        lagrangian: lagrangian_spans,
+        uniform,
+        ..
+    } = out.layouts.take().expect("laid out once");
+    let (active, b_end) = uniform.expect("the uniform arm's tenants");
+    let mut t = tables.carve(lease, (&s.alpha, &s.beta));
+    let ends = (&mut out.strings, &mut out.staging);
+    super::start(s, held, &mut t, ends, (&mut out.h, &mut out.c))?;
+    let h = part(&out.h, 0, n * n);
+    let at = (
+        &mut out.c,
+        &mut out.vectors,
+        &mut out.guess,
+        &mut out.staging,
+    );
+    let (energies, weights) = casscf(s, manager, held, (solve_spans, lease), &mut t, h, at)?;
+    let (c, h) = (part(&out.c, 0, n * n), part(&out.h, 0, n * n));
+    let vectors = part(&out.vectors, 0, roots * dim);
+    let host = download(held, &mut out.staging, &vectors, roots * dim)?;
+    let miss = super::swap_miss(&host, s.alpha.count(), declared(s));
+    assert!(
+        miss <= super::PARITY_BAR,
+        "the roots declared {:?} miss it by {miss:e}",
+        declared(s)
+    );
+    let mut tenants = lagrangian_spans.carve_lent(lease, active.carve(lease));
+    let mut b = Some(lease.pinned(0, b_end));
+    let (host_info, info) = (&mut out.host_info, &mut out.info);
+    let ends = (&mut out.staging, &mut out.slab[..]);
+    let elements = point(
+        s,
+        (manager, held),
+        &mut out.point,
+        (&mut t, response.carve(lease)),
+        (h, c, vectors),
+        (&energies, &weights),
+        ends,
+        |held, at| {
+            let end = b.take().expect("B's host end is home");
+            let end = (held.gpu(0).stream()).download(end, &at.b_mo)?.sync()?;
+            b = Some(end);
+            let at_roots = (at.sets, (vectors, declared(s)));
+            tenants.qd_forward_rows(
+                held.gpu(0),
+                (at.h_mo, &mut b),
+                at_roots,
+                &weights,
+                |gpu, built, source, host, scratch| {
+                    let flags = (&mut *host_info, &mut *info);
+                    uniform_forward(gpu, &f, built, source, at_roots, (host, scratch), flags)
+                },
+            )
+        },
+    )?;
+    let totals: Vec<f64> = elements.iter().map(|e| e.total).collect();
+    let (eigenvalues, _) = heff(&energies, &totals);
+    println!("uniform PC: H_eff's eigenvalues {eigenvalues:?}");
+    out.uniform = Some(Uniform {
+        roots: energies,
+        weights,
+        eigenvalues,
+        dropped: elements[0].classes.each_ref().map(|c| c.dropped),
+    });
+    Ok(())
+}
+
+/// E\[W\]'s elements under the uniform perturber space, the arm's
+/// forward walk over `built`'s pairs (`qd_forward_rows`' walk): every
+/// ordered pair's f3s by `qd_adjoint::uniform_f3s` in the front of
+/// `scratch`, over the roots `vectors` of `sets` at their declared parity,
+/// then `qd::pc_effective_hamiltonian_uniform` over `source`'s blocks at
+/// the model space's h whole (`qd_adjoint::active_hamiltonian`) and the
+/// energy's floor, 0, in the rest. Its elements n × n row-major.
+#[allow(
+    clippy::type_complexity,
+    reason = "the walk's operands, as qd_forward_rows hands them"
+)]
+fn uniform_forward<H>(
+    gpu: &GpuResources,
+    f: &Functional,
+    built: &QdBuilt<'_>,
+    source: &Streamed<'_, H>,
+    (sets, (vectors, parity)): (
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        (Part<'_, f64>, Parity),
+    ),
+    (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
+    (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
+) -> Result<Vec<pc::ClassEnergies>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let dim = sets.0.strings().len() * sets.1.strings().len();
+    let n = vectors.len() / dim;
+    let pairs_len = n * (n - 1) * 2 * f.counts.act.pow(6);
+    let (mut f3s, mut work) = split_at_mut(scratch, pairs_len);
+    qd_adjoint::uniform_f3s(gpu, f, built, sets, (&vectors, parity), &mut f3s, &mut work)?;
+    let pairs = built.uniform_pairs(&f3s);
+    let model = qd_adjoint::active_hamiltonian(gpu, &pairs, host)?;
+    let given: Vec<_> = pairs.into_iter().map(Some).collect();
+    qd_calls::pc_effective_hamiltonian_uniform(
+        gpu,
+        &f.counts,
+        source,
+        &given,
+        (&model, false),
+        BATCH,
+        0.0,
+        host,
+        host_info,
+        &mut work,
+        info,
+    )
+}
+
 /// The manager's least bytes, device and pinned, of the calls the body
 /// makes over `gpus`.
 fn least(s: &Shared, gpus: usize) -> (usize, usize) {
@@ -551,7 +838,7 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
     clippy::too_many_lines,
     reason = "the step's layout and buffers, in order"
 )]
-fn laid_out(s: &Shared, budget: &Budget<'_>, coupling: bool) -> Result<Out> {
+fn laid_out(s: &Shared, budget: &Budget<'_>, (coupling, uniform): (bool, bool)) -> Result<Out> {
     let y = &s.ask.system;
     let (n, q, nc, a) = (s.dims.n_ao, s.dims.n_aux, y.n_core, y.n_act);
     let (m, roots, dim) = (n, s.roots, s.dim());
@@ -596,7 +883,16 @@ fn laid_out(s: &Shared, budget: &Budget<'_>, coupling: bool) -> Result<Out> {
         (roots, 1),
     );
     let v = s.ask.variants[0];
-    let lagrangian = lagrangian_spans(s, (v, coupling), (&mut device, &mut pinned))?;
+    let (lagrangian, uniform) = match uniform {
+        true => {
+            let (spans, lent) = uniform_spans(s, v, (&mut device, &mut pinned))?;
+            (spans, Some(lent))
+        }
+        false => (
+            lagrangian_spans(s, (v, coupling), (&mut device, &mut pinned))?,
+            None,
+        ),
+    };
     let combination = coupling
         .then(|| nac::Spans::new(&mut device, &mut pinned, (n, m, nc, a), (roots, dim)))
         .transpose()?;
@@ -655,6 +951,7 @@ fn laid_out(s: &Shared, budget: &Budget<'_>, coupling: bool) -> Result<Out> {
             lagrangian,
             dynamic,
             combination,
+            uniform,
         }),
         answer: None,
         qd_end: Some(budget.pinned(0, if s.ask.qd { q * m * m } else { 1 })),
@@ -676,6 +973,7 @@ fn laid_out(s: &Shared, budget: &Budget<'_>, coupling: bool) -> Result<Out> {
             motion: [n * n; 2].map(dev),
         }),
         couplings: Vec::new(),
+        uniform: None,
     })
 }
 
@@ -699,6 +997,7 @@ fn body(
         lagrangian: lagrangian_spans,
         dynamic,
         combination,
+        uniform: _,
     } = out.layouts.take().expect("laid out once");
     let mut t = tables.carve(lease, (&s.alpha, &s.beta));
     let ends = (&mut out.strings, &mut out.staging);
@@ -977,7 +1276,7 @@ impl<const SUMMED: bool, const REVERSED: bool> Step<Run> for CouplingS<SUMMED, R
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Out> {
-        laid_out(s, budget, true)
+        laid_out(s, budget, (true, false))
     }
 
     fn compute(
