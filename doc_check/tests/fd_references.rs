@@ -481,7 +481,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 37] = [
+const EXEMPT: [(&str, &str, &str); 38] = [
     (
         "mcscf/gpu/tests/device/nevpt2_cubic_skeleton_second_device.rs",
         "against_the_builds_and_the_difference",
@@ -495,6 +495,13 @@ const EXEMPT: [(&str, &str, &str); 37] = [
         "the uniform E[W]'s adjoint at eight points of two seeded lines of (h, B, c) on the \
          STO-3G cation SA-3, and h's off-diagonal at four points of seven lines, seconds; a \
          parameter difference at one point, nothing displaced (#4883)",
+    ),
+    (
+        "mcscf/gpu/tests/device/nevpt2_qd_pc_uniform_hessian_product_device.rs",
+        "the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient",
+        "the uniform E[W] + Φ^SA gradient at six points of three seeded lines of (h, B, c, w) \
+         on the STO-3G cation SA-3, and h's off-diagonal at four points of nine lines, seconds; \
+         a parameter difference at one point, nothing displaced (#5368)",
     ),
     (
         "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",

@@ -776,7 +776,11 @@ per direction the lifts before the walk, a direction whose blocks refuse
 each direction's lifts returned; its partners pair directions for that
 refusal alone. Taking a refused chunk again a direction at a time and
 pairing such coordinates is its caller's (#3370). At one root, with no bra,
-the lifts are the one-root product's per |u|². The lifts are in the point's
+the lifts are the one-root product's per |u|². Under the uniform space
+`qd_pc_uniform_hessian_product`'s lifts are the stacked metric's
+(`pc_effective_hamiltonian_uniform_lifts`), each root's right-hand side a
+column block of it: no bra overlap, so it refuses no block, pairs no
+directions and returns every t*, the step refusing under `LIFT_BOUND`. The lifts are in the point's
 sign gauge (#1203): within one run they repeat, a root's sign flipped with
 its part of the direction and W's row and column leaves them and the
 product but that root's ẏ as they are, and nothing committed reads them.
