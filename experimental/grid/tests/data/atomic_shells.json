@@ -1,0 +1,986 @@
+{
+ "file": "atomic_shells.npy",
+ "shape": [
+  11000,
+  3
+ ],
+ "columns": [
+  "r_bohr",
+  "radial_weight",
+  "n_lebedev"
+ ],
+ "cases": [
+  {
+   "z": 1,
+   "level": 0,
+   "n_rad": 10,
+   "n_ang": 50,
+   "n_points": 620,
+   "bragg_radius_bohr": 0.6614041435977716,
+   "offset": 0
+  },
+  {
+   "z": 1,
+   "level": 3,
+   "n_rad": 50,
+   "n_ang": 302,
+   "n_points": 9808,
+   "bragg_radius_bohr": 0.6614041435977716,
+   "offset": 10
+  },
+  {
+   "z": 1,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 167248,
+   "bragg_radius_bohr": 0.6614041435977716,
+   "offset": 60
+  },
+  {
+   "z": 2,
+   "level": 0,
+   "n_rad": 10,
+   "n_ang": 50,
+   "n_points": 644,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 260
+  },
+  {
+   "z": 2,
+   "level": 3,
+   "n_rad": 50,
+   "n_ang": 302,
+   "n_points": 7936,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 270
+  },
+  {
+   "z": 2,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 124876,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 320
+  },
+  {
+   "z": 3,
+   "level": 0,
+   "n_rad": 15,
+   "n_ang": 86,
+   "n_points": 1074,
+   "bragg_radius_bohr": 2.7401028806193395,
+   "offset": 520
+  },
+  {
+   "z": 3,
+   "level": 3,
+   "n_rad": 75,
+   "n_ang": 302,
+   "n_points": 13722,
+   "bragg_radius_bohr": 2.7401028806193395,
+   "offset": 535
+  },
+  {
+   "z": 3,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 148996,
+   "bragg_radius_bohr": 2.7401028806193395,
+   "offset": 610
+  },
+  {
+   "z": 4,
+   "level": 0,
+   "n_rad": 15,
+   "n_ang": 86,
+   "n_points": 1062,
+   "bragg_radius_bohr": 1.984212430793315,
+   "offset": 810
+  },
+  {
+   "z": 4,
+   "level": 3,
+   "n_rad": 75,
+   "n_ang": 302,
+   "n_points": 13722,
+   "bragg_radius_bohr": 1.984212430793315,
+   "offset": 825
+  },
+  {
+   "z": 4,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 151048,
+   "bragg_radius_bohr": 1.984212430793315,
+   "offset": 900
+  },
+  {
+   "z": 5,
+   "level": 0,
+   "n_rad": 15,
+   "n_ang": 86,
+   "n_points": 1086,
+   "bragg_radius_bohr": 1.6062672058803025,
+   "offset": 1100
+  },
+  {
+   "z": 5,
+   "level": 3,
+   "n_rad": 75,
+   "n_ang": 302,
+   "n_points": 14046,
+   "bragg_radius_bohr": 1.6062672058803025,
+   "offset": 1115
+  },
+  {
+   "z": 5,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 155584,
+   "bragg_radius_bohr": 1.6062672058803025,
+   "offset": 1190
+  },
+  {
+   "z": 6,
+   "level": 0,
+   "n_rad": 15,
+   "n_ang": 86,
+   "n_points": 1086,
+   "bragg_radius_bohr": 1.322808287195543,
+   "offset": 1390
+  },
+  {
+   "z": 6,
+   "level": 3,
+   "n_rad": 75,
+   "n_ang": 302,
+   "n_points": 14118,
+   "bragg_radius_bohr": 1.322808287195543,
+   "offset": 1405
+  },
+  {
+   "z": 6,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 156232,
+   "bragg_radius_bohr": 1.322808287195543,
+   "offset": 1480
+  },
+  {
+   "z": 7,
+   "level": 0,
+   "n_rad": 15,
+   "n_ang": 86,
+   "n_points": 1062,
+   "bragg_radius_bohr": 1.2283219809672903,
+   "offset": 1680
+  },
+  {
+   "z": 7,
+   "level": 3,
+   "n_rad": 75,
+   "n_ang": 302,
+   "n_points": 13902,
+   "bragg_radius_bohr": 1.2283219809672903,
+   "offset": 1695
+  },
+  {
+   "z": 7,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 152164,
+   "bragg_radius_bohr": 1.2283219809672903,
+   "offset": 1770
+  },
+  {
+   "z": 8,
+   "level": 0,
+   "n_rad": 15,
+   "n_ang": 86,
+   "n_points": 1086,
+   "bragg_radius_bohr": 1.133835674739037,
+   "offset": 1970
+  },
+  {
+   "z": 8,
+   "level": 3,
+   "n_rad": 75,
+   "n_ang": 302,
+   "n_points": 14082,
+   "bragg_radius_bohr": 1.133835674739037,
+   "offset": 1985
+  },
+  {
+   "z": 8,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 155332,
+   "bragg_radius_bohr": 1.133835674739037,
+   "offset": 2060
+  },
+  {
+   "z": 9,
+   "level": 0,
+   "n_rad": 15,
+   "n_ang": 86,
+   "n_points": 1086,
+   "bragg_radius_bohr": 0.9448630622825309,
+   "offset": 2260
+  },
+  {
+   "z": 9,
+   "level": 3,
+   "n_rad": 75,
+   "n_ang": 302,
+   "n_points": 14262,
+   "bragg_radius_bohr": 0.9448630622825309,
+   "offset": 2275
+  },
+  {
+   "z": 9,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 159652,
+   "bragg_radius_bohr": 0.9448630622825309,
+   "offset": 2350
+  },
+  {
+   "z": 10,
+   "level": 0,
+   "n_rad": 15,
+   "n_ang": 86,
+   "n_points": 1050,
+   "bragg_radius_bohr": 2.8345891868475928,
+   "offset": 2550
+  },
+  {
+   "z": 10,
+   "level": 3,
+   "n_rad": 75,
+   "n_ang": 302,
+   "n_points": 11814,
+   "bragg_radius_bohr": 2.8345891868475928,
+   "offset": 2565
+  },
+  {
+   "z": 10,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 122212,
+   "bragg_radius_bohr": 2.8345891868475928,
+   "offset": 2640
+  },
+  {
+   "z": 11,
+   "level": 0,
+   "n_rad": 20,
+   "n_ang": 110,
+   "n_points": 1624,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 2840
+  },
+  {
+   "z": 11,
+   "level": 3,
+   "n_rad": 80,
+   "n_ang": 434,
+   "n_points": 18100,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 2860
+  },
+  {
+   "z": 11,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 139456,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 2940
+  },
+  {
+   "z": 12,
+   "level": 0,
+   "n_rad": 20,
+   "n_ang": 110,
+   "n_points": 1624,
+   "bragg_radius_bohr": 2.8345891868475928,
+   "offset": 3140
+  },
+  {
+   "z": 12,
+   "level": 3,
+   "n_rad": 80,
+   "n_ang": 434,
+   "n_points": 18580,
+   "bragg_radius_bohr": 2.8345891868475928,
+   "offset": 3160
+  },
+  {
+   "z": 12,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 142624,
+   "bragg_radius_bohr": 2.8345891868475928,
+   "offset": 3240
+  },
+  {
+   "z": 13,
+   "level": 0,
+   "n_rad": 20,
+   "n_ang": 110,
+   "n_points": 1624,
+   "bragg_radius_bohr": 2.3621576557063273,
+   "offset": 3440
+  },
+  {
+   "z": 13,
+   "level": 3,
+   "n_rad": 80,
+   "n_ang": 434,
+   "n_points": 19180,
+   "bragg_radius_bohr": 2.3621576557063273,
+   "offset": 3460
+  },
+  {
+   "z": 13,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 149464,
+   "bragg_radius_bohr": 2.3621576557063273,
+   "offset": 3540
+  },
+  {
+   "z": 14,
+   "level": 0,
+   "n_rad": 20,
+   "n_ang": 110,
+   "n_points": 1624,
+   "bragg_radius_bohr": 2.0786987370215684,
+   "offset": 3740
+  },
+  {
+   "z": 14,
+   "level": 3,
+   "n_rad": 80,
+   "n_ang": 434,
+   "n_points": 19180,
+   "bragg_radius_bohr": 2.0786987370215684,
+   "offset": 3760
+  },
+  {
+   "z": 14,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 150328,
+   "bragg_radius_bohr": 2.0786987370215684,
+   "offset": 3840
+  },
+  {
+   "z": 15,
+   "level": 0,
+   "n_rad": 20,
+   "n_ang": 110,
+   "n_points": 1624,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4040
+  },
+  {
+   "z": 15,
+   "level": 3,
+   "n_rad": 80,
+   "n_ang": 434,
+   "n_points": 19180,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4060
+  },
+  {
+   "z": 15,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 150364,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4140
+  },
+  {
+   "z": 16,
+   "level": 0,
+   "n_rad": 20,
+   "n_ang": 110,
+   "n_points": 1624,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4340
+  },
+  {
+   "z": 16,
+   "level": 3,
+   "n_rad": 80,
+   "n_ang": 434,
+   "n_points": 18880,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4360
+  },
+  {
+   "z": 16,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 146944,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4440
+  },
+  {
+   "z": 17,
+   "level": 0,
+   "n_rad": 20,
+   "n_ang": 110,
+   "n_points": 1624,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4640
+  },
+  {
+   "z": 17,
+   "level": 3,
+   "n_rad": 80,
+   "n_ang": 434,
+   "n_points": 18880,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4660
+  },
+  {
+   "z": 17,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 146944,
+   "bragg_radius_bohr": 1.8897261245650618,
+   "offset": 4740
+  },
+  {
+   "z": 18,
+   "level": 0,
+   "n_rad": 20,
+   "n_ang": 110,
+   "n_points": 1588,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 4940
+  },
+  {
+   "z": 18,
+   "level": 3,
+   "n_rad": 80,
+   "n_ang": 434,
+   "n_points": 16888,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 4960
+  },
+  {
+   "z": 18,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 126928,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 5040
+  },
+  {
+   "z": 19,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2412,
+   "bragg_radius_bohr": 4.157397474043137,
+   "offset": 5240
+  },
+  {
+   "z": 19,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20040,
+   "bragg_radius_bohr": 4.157397474043137,
+   "offset": 5270
+  },
+  {
+   "z": 19,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 134884,
+   "bragg_radius_bohr": 4.157397474043137,
+   "offset": 5360
+  },
+  {
+   "z": 20,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 5560
+  },
+  {
+   "z": 20,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20424,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 5590
+  },
+  {
+   "z": 20,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 139456,
+   "bragg_radius_bohr": 3.4015070242171115,
+   "offset": 5680
+  },
+  {
+   "z": 21,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 3.0235617993040993,
+   "offset": 5880
+  },
+  {
+   "z": 21,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20640,
+   "bragg_radius_bohr": 3.0235617993040993,
+   "offset": 5910
+  },
+  {
+   "z": 21,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 140608,
+   "bragg_radius_bohr": 3.0235617993040993,
+   "offset": 6000
+  },
+  {
+   "z": 22,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 6200
+  },
+  {
+   "z": 22,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20904,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 6230
+  },
+  {
+   "z": 22,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 142876,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 6320
+  },
+  {
+   "z": 23,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 6520
+  },
+  {
+   "z": 23,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20904,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 6550
+  },
+  {
+   "z": 23,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 143776,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 6640
+  },
+  {
+   "z": 24,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 6840
+  },
+  {
+   "z": 24,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20904,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 6870
+  },
+  {
+   "z": 24,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 142876,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 6960
+  },
+  {
+   "z": 25,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 7160
+  },
+  {
+   "z": 25,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20904,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 7190
+  },
+  {
+   "z": 25,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 142876,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 7280
+  },
+  {
+   "z": 26,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 7480
+  },
+  {
+   "z": 26,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20904,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 7510
+  },
+  {
+   "z": 26,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 142876,
+   "bragg_radius_bohr": 2.645616574391086,
+   "offset": 7600
+  },
+  {
+   "z": 27,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 7800
+  },
+  {
+   "z": 27,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20904,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 7830
+  },
+  {
+   "z": 27,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 143776,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 7920
+  },
+  {
+   "z": 28,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8120
+  },
+  {
+   "z": 28,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20640,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8150
+  },
+  {
+   "z": 28,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 140608,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8240
+  },
+  {
+   "z": 29,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8440
+  },
+  {
+   "z": 29,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20640,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8470
+  },
+  {
+   "z": 29,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 140608,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8560
+  },
+  {
+   "z": 30,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8760
+  },
+  {
+   "z": 30,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20640,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8790
+  },
+  {
+   "z": 30,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 140608,
+   "bragg_radius_bohr": 2.551130268162834,
+   "offset": 8880
+  },
+  {
+   "z": 31,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2424,
+   "bragg_radius_bohr": 2.4566439619345806,
+   "offset": 9080
+  },
+  {
+   "z": 31,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20904,
+   "bragg_radius_bohr": 2.4566439619345806,
+   "offset": 9110
+  },
+  {
+   "z": 31,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 141508,
+   "bragg_radius_bohr": 2.4566439619345806,
+   "offset": 9200
+  },
+  {
+   "z": 32,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2448,
+   "bragg_radius_bohr": 2.3621576557063273,
+   "offset": 9400
+  },
+  {
+   "z": 32,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20640,
+   "bragg_radius_bohr": 2.3621576557063273,
+   "offset": 9430
+  },
+  {
+   "z": 32,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 140608,
+   "bragg_radius_bohr": 2.3621576557063273,
+   "offset": 9520
+  },
+  {
+   "z": 33,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2448,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 9720
+  },
+  {
+   "z": 33,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20424,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 9750
+  },
+  {
+   "z": 33,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 139456,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 9840
+  },
+  {
+   "z": 34,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2448,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 10040
+  },
+  {
+   "z": 34,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20424,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 10070
+  },
+  {
+   "z": 34,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 139456,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 10160
+  },
+  {
+   "z": 35,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2448,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 10360
+  },
+  {
+   "z": 35,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 20424,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 10390
+  },
+  {
+   "z": 35,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 139456,
+   "bragg_radius_bohr": 2.1731850432498208,
+   "offset": 10480
+  },
+  {
+   "z": 36,
+   "level": 0,
+   "n_rad": 30,
+   "n_ang": 110,
+   "n_points": 2352,
+   "bragg_radius_bohr": 3.590479636673617,
+   "offset": 10680
+  },
+  {
+   "z": 36,
+   "level": 3,
+   "n_rad": 90,
+   "n_ang": 434,
+   "n_points": 18312,
+   "bragg_radius_bohr": 3.590479636673617,
+   "offset": 10710
+  },
+  {
+   "z": 36,
+   "level": 9,
+   "n_rad": 200,
+   "n_ang": 1454,
+   "n_points": 119584,
+   "bragg_radius_bohr": 3.590479636673617,
+   "offset": 10800
+  }
+ ]
+}

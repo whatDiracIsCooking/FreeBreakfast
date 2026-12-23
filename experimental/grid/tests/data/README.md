@@ -1,0 +1,148 @@
+# `experimental/grid/tests/data/`
+
+PySCF's default DFT grid, taken apart, for `fb-grid`'s tests to compare
+against without PySCF. Every file is written by `tools/grid/reference.py`
+(PySCF 2.14.0 at the commit that added it; `index.json` records the version)
+and is never hand-edited:
+
+```sh
+uv sync --frozen --group tools
+uv run --group tools python tools/grid/reference.py          # rewrite them all
+uv run --group tools python tools/grid/reference.py --check  # compare, 1e-12
+```
+
+`--check` regenerates into a temporary directory and compares each file with
+the one here: arrays element by element at 1e-12 relative to the larger of
+the element and the array's largest element; JSON numbers at 1e-12 relative
+to the larger of the two and 1 (so an `error` near zero is held to 1e-12
+absolute); every other value, every key and every file name exactly, but
+`index.json`'s `pyscf_version`. A file missing or extra is a difference.
+
+## Conventions
+
+- **Units: bohr** for every coordinate and radius; weights are volumes in
+  bohr³ (the radial table's `dr` aside, below).
+- **Arrays are `.npy`, little-endian float64** (`<f8`, the one dtype
+  `fb_io::npy::read_npy` reads), C order as numpy writes them;
+  `read_npy` returns them first axis fastest. Integer columns (a Lebedev
+  count) are stored as float64 and are exact.
+- **Tables are JSON.** Each golden has a JSON header naming its arrays, their
+  `shape`, their `columns` and each case's parameters, so a test reads
+  geometries, seeds, levels and element lists from here rather than
+  repeating them. A table of several cases is one array of their rows
+  concatenated, case by case, each case's first row at its `offset`.
+- **The scheme**, each piece passed to PySCF by name: `radi.treutler_ahlrichs`
+  with PySCF's atom-specific `xi` (`radi.ATOM_SPECIFIC_TREUTLER_GRIDS`, on by
+  default), the Lebedev rules, `gen_grid.nwchem_prune` over
+  `radi.BRAGG_RADII`, the levels of `gen_grid.RAD_GRIDS` and `ANG_ORDER`,
+  and `gen_grid.original_becke` with `radi.treutler_atomic_radii_adjust`
+  over `radi.BRAGG_RADII`.
+
+## The files
+
+### `index.json`
+
+`goldens`: the six goldens' names, each `<name>.json` here; `pyscf_version`.
+
+### `radial`: `radial.json`, `radial.npy`
+
+PySCF's Treutler-Ahlrichs rule as `radi.treutler_ahlrichs(n_rad, Z)` returns
+it, for H, C, O, S, Fe and Kr at the radial counts of levels 0, 3 and 9.
+`radial.npy` is (rows, 2), columns `r_bohr`, `dr`, each case's `n_rad` rows
+in PySCF's order (ascending radius). **`dr` is the bare radial weight, with
+no 4π r² in it**: `gen_atomic_grids` multiplies it in,
+`radial_weight = 4π r² dr`, so `Σ dr f(r)` is `∫ f dr` and
+`Σ 4π r² dr f(r)` is `∫ f d³r` for spherical f. Each case: `z`, `level`,
+`n_rad`, `xi` (the M4 mapping's scale for that element), `offset`.
+
+### `atomic_shells`: `atomic_shells.json`, `atomic_shells.npy`
+
+The per-radial-shell table `gen_atomic_grids` builds by default, for every
+element H to Kr (Z = 1..36) at levels 0, 3 and 9: (rows, 3), columns
+`r_bohr`, `radial_weight` (**= 4π r² dr**, the weight `gen_atomic_grids`
+multiplies each Lebedev weight by), `n_lebedev` (the shell's Lebedev point
+count after NWChem pruning), each case's `n_rad` rows in ascending radius.
+Each case: `z`, `level`, `n_rad`, `n_ang` (the level's unpruned Lebedev
+count), `n_points` (the atomic grid's size, `Σ n_lebedev`),
+`bragg_radius_bohr` (the radius the pruning scales by), `offset`.
+
+PySCF's pruning has one quirk a port must keep: for the 50-point rule
+(`n_ang` = 50: H and He at level 0) `nwchem_prune` indexes the Lebedev
+counts `[38, 50, 74, ...]` with `[1, 2, 2, 2, 1]`, so its middle shells take
+**74** points, more than the unpruned 50. Every other case's largest shell
+count is its `n_ang`.
+
+### `atomic_points`: `atomic_points.json`, `atomic_points.npy`
+
+The full `gen_atomic_grids` coordinates (about the nucleus at the origin)
+and weights for H, C and O at level 3 and Fe at level 1: (rows, 4), columns
+`x_bohr`, `y_bohr`, `z_bohr`, `weight` (= `radial_weight` × the Lebedev
+weight, whose weights sum to 1 on each rule). **Point order is
+`gen_atomic_grids`'**: the shells grouped by their Lebedev count, the
+counts ascending; within one count, the shells in ascending radius taken
+12 at a time (`lib.prange(0, n, 12)`); within such a group of shells,
+Lebedev point outermost and shell innermost (point j of shell i at
+`j * group + i`), the Lebedev points in PySCF's `MakeAngularGrid` order.
+Each case: `z`, `level`, `n_points`, `offset`.
+
+### `becke`: `becke.json`, `becke_<name>_points.npy`, `becke_<name>_weights.npy`
+
+Every atom's normalised Becke partition weight `w_A(r) = P_A(r) / Σ_B P_B(r)`
+at seeded random points, for `water` (`tests/data/h2o.xyz` of the tree),
+`formaldehyde` (C–O 1.205 Å, C–H 1.111 Å, H–C–O 121.8°, in the xz plane)
+and `random4` (four atoms drawn from H, C, O, uniform in a 4-bohr cube,
+redrawn until no two nuclei are nearer than 1.5 bohr; seed and bounds under
+`random4`). The weights come from PySCF's own C partition: `get_partition`
+called with each atom's "grid" the points themselves at unit volume.
+`_points` is (points, 3); `_weights` is (points, natm), column A atom A in
+the case's input order. The points: `box_points` uniform in the nuclei's
+bounding box padded by `box_pad_bohr`, then for each atom in order
+`cloud_points_per_atom` drawn from a Gaussian of width `cloud_sigma_bohr`
+about it, all from `numpy.random.default_rng(seed)`. Each case: `name`,
+`z`, `coords_bohr` (natm × 3), `seed`, the two file names and shapes.
+
+### `molecular`: `molecular.json`, `molecular_<name>.npy`
+
+The whole molecular grid of `water` and `formaldehyde` (the geometries
+above) at level 3, from `gen_atomic_grids` and `get_partition` directly:
+**unsorted** (`Grids.build` reorders points and pads them to its alignment;
+neither is done), atoms in input order, each atom's block its atomic grid
+in `atomic_points`' order, moved onto the nucleus, with weight
+`vol × w_A`. (rows, 4), columns `x_bohr`, `y_bohr`, `z_bohr`, `weight`.
+Each case: `name`, `z`, `coords_bohr`, `level`, `file`, `shape`,
+`atom_counts`, `atom_offsets` (atom A's first row).
+
+### `errors`: `errors.json`
+
+PySCF's own integration error on the **tree's** SAD densities, at levels 1,
+3 and 5: per element (`atoms`), `∫ ρ_Z − Z` on that element's atomic grid;
+per molecule (`molecules`: water, formaldehyde), `∫ Σ_B ρ_{Z_B}(|r − R_B|) − N`
+on the molecular grid, N the electron count. Each row: `level`, `n_points`,
+`integral`, `error` (= `integral − Z`, or `− N`, in float64). `missing` is
+the elements H to Kr the tree's cc-pVDZ does not carry (K, Z = 19), which
+have no row.
+
+The densities are the tree's: the basis is read from
+`data/basis/cc-pVDZ.json` (BSE JSON, parsed by the generator as
+`fb_io::basis` parses it: shells in document order, a general contraction
+one shell per column; never PySCF's builtin cc-pVDZ, which contracts
+differently), and each element's density matrix D is its stamp
+`data/sad/cc-pVDZ/<Z>.npy`. **No PySCF AO is evaluated**, so no AO order is
+mapped: D is over the atom's spherical AOs in fb-basis' order (shell by
+shell, each shell's 2l + 1 functions together), each function
+`R_s(r) Y_lm`, with `Y_lm` a unit-normalised real harmonic and
+`R_s = Σ_k c_k n_l(α_k) r^l e^{−α_k r²}` the BSE coefficients over
+unit-normalised primitives, **not renormalised** (fb-basis'
+`primitive_normalized`; PySCF would renormalise each contraction, a
+difference of up to about 1e-6 in an overlap diagonal). The m-average of the
+density is then
+
+    ρ_Z(r) = (1/4π) Σ_l Σ_{s,t of momentum l} T_st R_s(r) R_t(r),
+    T_st = Σ_m D[(s,m), (t,m)],
+
+which is the density itself, the stamps being spherical. Each atom's row
+holds `trace_ds`, `Σ_l Σ_st T_st S_st` with S the analytic radial overlap
+in the same normalisation: the generator refuses a stamp whose `trace_ds`
+is off Z by more than 1e-9 (every one is within 1.1e-14), and a level-5
+integral off Z by more than 1e-5 (every one is within 1e-10), which is what
+shows the density is the stamp's.
