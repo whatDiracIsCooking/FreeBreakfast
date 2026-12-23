@@ -61,7 +61,8 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind,
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::hessian_product::{
-    product_len, qd_pc_uniform_hessian_product, qd_pc_uniform_hessian_product_scratch,
+    product_len, qd_pc_uniform_hessian_product, qd_pc_uniform_hessian_product_pool,
+    qd_pc_uniform_hessian_product_scratch,
 };
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc;
@@ -70,7 +71,6 @@ use fb_mcscf::nevpt2::qd_adjoint::{
     QdAdjoint, active_hamiltonian, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
     qd_adjoint_uniform_streamed, streamed_lens, uniform_streamed_scratch,
 };
-use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool;
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 use fb_mcscf::nevpt2::zc;
 
@@ -627,7 +627,7 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
     let mut info = budget.device::<i32>(0, 1);
     let mut work = vec![0.0; product_work];
     let mut scratch = budget.device::<f64>(0, product_dev);
-    let slabs: Vec<usize> = pc_effective_hamiltonian_uniform_hvp_pool(&counts, n).collect();
+    let slabs: Vec<usize> = qd_pc_uniform_hessian_product_pool(&counts, n).collect();
     let pool = HeldPool::new(slabs.iter().map(|&len| budget.heap::<f64>(len)).collect());
     let got = qd_pc_uniform_hessian_product(
         &gpu,

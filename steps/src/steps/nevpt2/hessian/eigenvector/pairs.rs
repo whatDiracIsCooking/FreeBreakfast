@@ -12,13 +12,14 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriManager, GradientInto};
 use fb_mcscf::gradient::MoAdjoint;
+use fb_mcscf::nevpt2::adjoint::BAt;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::files::Nevpt2EigenvectorResponseOutput;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::{passes, tenants as df};
-use crate::steps::nevpt2::response::nac::{Numerator, numerator};
+use crate::steps::nevpt2::response::nac::{LambdaEnd, Numerator, numerator};
 use crate::steps::nevpt2::response::prelude::{Point, prelude};
 use crate::steps::nevpt2::response::tenants::{self as point, functional, layout_past};
 use crate::steps::nevpt2::response::{multipliers, spectrum, tenants};
@@ -31,13 +32,15 @@ use crate::steps::nevpt2::tenants::space;
 /// and W_PQ, D then W, the store and its partner, and PC's U
 /// ([`pc_effective_hamiltonian_host`](fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host)),
 /// the walks' `perturbers` in place of SC's span. Λ comes down through
-/// the point's B end.
+/// the point's B end; under the uniform perturber space, whose streamed
+/// Lagrangian reads B from that end, Λ's own host end, `n_aux n_mo²`.
 pub(super) struct Spans {
     pub(super) df: df::Tenants,
     pub(super) point: point::Tenants,
     z: [Span<f64>; 2],
     host: [Span<f64>; 10],
     u: Span<f64>,
+    lambda: Span<f64>,
 }
 
 impl Spans {
@@ -88,12 +91,18 @@ pub(super) fn layout(
     let u = (point.pinned).span(
         usize::from(pc && roots > 1) * fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host(&counts),
     );
+    let uniform = !shared
+        .options::<crate::Nevpt2Step>()
+        .perturbers
+        .is_state_specific();
+    let lambda = (point.pinned).span(usize::from(uniform) * q * n * n);
     Ok(Spans {
         df,
         point,
         z,
         host,
         u,
+        lambda,
     })
 }
 
@@ -101,7 +110,8 @@ pub(super) fn layout(
 /// `df_gradient`'s prelude once, with `[casscf] dynamic_weights_beta` G
 /// and every root's Z-vector once (`nevpt2_response`'s `Roots::solve`),
 /// E\[W\]'s elements forward and H_eff's eigenpairs once ([`spectrum`]),
-/// then a pair at a time [`numerator`] at (P, Q), with dynamic weights
+/// then a pair at a time [`numerator`] at (P, Q) (under the uniform
+/// perturber space its Lagrangian, `[nevpt2] perturbers`'), with dynamic weights
 /// its Lagrangian's q and u over them and the pass at its mix ρ + q + u, Z and z up, h̄, Λ and X down, ζ and Θ as the pass takes them
 /// ([`multipliers`]), the pass ([`fb_mcscf::gradient::Tenants::with_adjoint`])
 /// and D and W down ([`passes::download`]), and h_PQ on the host pool
@@ -138,7 +148,12 @@ pub(super) fn couplings(
     let vectors = || part(casscf.vectors(), 0, r * dim);
     let c = part(casscf.c(), 0, n * m);
     let tolerance = shared.options::<crate::CasscfStep>().response_tolerance;
-    let counts = functional(shared, &space).counts;
+    let f = functional(shared, &space);
+    let counts = f.counts;
+    let uniform = !shared
+        .options::<crate::Nevpt2Step>()
+        .perturbers
+        .is_state_specific();
     let at = (&dims.eri, &shared.basis);
     let (dev, pin) = (
         |span| scratch.device(GPU0, span),
@@ -162,6 +177,7 @@ pub(super) fn couplings(
         z,
         host,
         u,
+        lambda: lambda_end,
     } = t;
     prelude(
         (manager, at),
@@ -178,6 +194,7 @@ pub(super) fn couplings(
                 mut relaxed,
                 diagonal,
                 h_b,
+                active_space,
                 ..
             } = point;
             // The Hessian's builders declare no parity: neither does its
@@ -197,7 +214,12 @@ pub(super) fn couplings(
                 part(&fock.papa, 0, m * m * a * a),
             );
             drop(stage);
-            let mut lagrange = lagrangian.carve(scratch);
+            // The uniform space's streamed Lagrangian borrows the point's
+            // active-space scratch, done with, for its gate.
+            let mut lagrange = match uniform {
+                true => lagrangian.carve_lent(scratch, active_space),
+                false => lagrangian.carve(scratch),
+            };
             let mut info = scratch.device(GPU0, walk_info);
             let mut host_info = Some(scratch.pinned(GPU0, h_walk_info));
             let mut perturbers = pin(if pc { u } else { h_perturbers });
@@ -221,7 +243,12 @@ pub(super) fn couplings(
             ] = host.map(pin);
             let (mut zc, mut h_bar, mut x, mut pairs, mut theta) = (zc, h_bar, x, pairs, theta);
             let (mut three_center, mut w_pq, mut densities) = (three_center, w_pq, densities);
-            let (mut store, mut partner, mut lambda) = (store, partner, h_b);
+            // B stays on its host end for the uniform Lagrangian, Λ on its own.
+            let (mut store, mut partner) = (store, partner);
+            let (mut b_end, mut lambda) = match uniform {
+                true => (Some(h_b), pin(lambda_end)),
+                false => (None, h_b),
+            };
             // With dynamic weights G and the roots' Z-vectors, once: every
             // pair's Lagrangian takes its q and u over them.
             let mut roots = dynamic.map(|spans| spans.carve(scratch));
@@ -250,11 +277,15 @@ pub(super) fn couplings(
             let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
             // The QD point's spectrum once: every pair's h_PQ is in its R's
             // sign.
+            let b_at = match uniform {
+                true => BAt::Owned(&mut b_end),
+                false => BAt::from(integrals.1),
+            };
             let (_, eigenvalues, eigenvectors) = spectrum(
                 &mut lagrange,
                 held,
-                (integrals, ci, (weights, energies)),
-                (floor, &counts, None),
+                ((integrals.0, b_at), ci, (weights, energies)),
+                (floor, &counts, uniform.then_some(&f)),
                 (&mut host_info, &mut info, &mut perturbers[..]),
             )?;
             out.eigenvalues.copy_from_slice(&eigenvalues);
@@ -270,25 +301,38 @@ pub(super) fn couplings(
                     theta: rotating,
                     zeta,
                     ..
-                } = numerator(
-                    ((p, q_state), (&eigenvalues, &eigenvectors)),
-                    &mut lagrange,
-                    (manager, at),
-                    held,
-                    ((c, h), integrals, ci, (weights, energies)),
-                    (floor, &counts, false),
-                    roots.as_ref().map(|roots| roots.dynamic(energies)).as_ref(),
-                    (&mut relaxed, diagonal, tolerance),
-                    (&mut h_bar_d, &mut lambda_d, &mut x_d),
-                    (&mut zc[..], &mut h_zo[..], &mut h_zc[..]),
-                    (&mut host_info, &mut info, &mut perturbers[..]),
-                )?;
+                } = {
+                    let b_at = match uniform {
+                        true => BAt::Owned(&mut b_end),
+                        false => BAt::from(integrals.1),
+                    };
+                    let lambda_at = match uniform {
+                        true => LambdaEnd::Host(&mut lambda[..]),
+                        false => LambdaEnd::Device(&mut lambda_d),
+                    };
+                    numerator(
+                        ((p, q_state), (&eigenvalues, &eigenvectors)),
+                        &mut lagrange,
+                        (manager, at),
+                        held,
+                        ((c, h), (integrals.0, b_at), ci, (weights, energies)),
+                        (floor, (&counts, uniform), false),
+                        roots.as_ref().map(|roots| roots.dynamic(energies)).as_ref(),
+                        (&mut relaxed, diagonal, tolerance),
+                        (&mut h_bar_d, lambda_at, &mut x_d),
+                        (&mut zc[..], &mut h_zo[..], &mut h_zc[..]),
+                        (&mut host_info, &mut info, &mut perturbers[..]),
+                    )?
+                };
                 {
                     let on = held.gpu(GPU0).stream();
                     h_zo = turn_read!(on.upload(&mut z_o, h_zo)?)?;
                     h_zc = turn_read!(on.upload(&mut z_c, h_zc)?)?;
                     h_bar = turn_read!(on.download(h_bar, &part(&h_bar_d, 0, m * m))?)?;
-                    lambda = turn_read!(on.download(lambda, &part(&lambda_d, 0, q * m * m))?)?;
+                    // The uniform Lagrangian left Λ on its host end.
+                    if !uniform {
+                        lambda = turn_read!(on.download(lambda, &part(&lambda_d, 0, q * m * m))?)?;
+                    }
                     x = turn_read!(on.download(x, &part(&x_d, 0, m * m))?)?;
                 }
                 multipliers(weights, &zeta, &rotating, (&mut pairs[..], &mut theta[..]));

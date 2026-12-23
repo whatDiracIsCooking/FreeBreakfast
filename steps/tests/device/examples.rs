@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 63] = [
+const EXAMPLES: [&str; 64] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -101,6 +101,7 @@ const EXAMPLES: [&str; 63] = [
     "qd_nevpt2_uniform.toml",
     "qd_nevpt2_uniform_gradient.toml",
     "qd_nevpt2_uniform_nac.toml",
+    "qd_nevpt2_uniform_hessian.toml",
     "qd_nevpt2_dw_uniform.toml",
     "nevpt2_hessian.toml",
     "rasci.toml",
@@ -2247,6 +2248,84 @@ fn qd_nevpt2_hessian_example() {
     assert_eq!(term.shape, [12, 12], "term (ii)");
     let couplings = fb_io::npy::read_npy(&dir.join("nevpt2_couplings.npy")).unwrap();
     assert_eq!(couplings.shape, [3, 4, 3], "the pairs' couplings");
+}
+
+/// The uniform PC-QD-NEVPT2 Hessian's example, QD state 1 of skew
+/// formaldehyde over its SA-3, writes `hessian.npy`, the four atoms' twelve
+/// coordinates square, symmetric bitwise; `hessian.json`, PC, the state,
+/// three eigenvalues ascending, the stacked metric's `lift_step`, none
+/// under 1e-3 bohr, one `ket_lift_step` entry, the maxima and term (ii)'s
+/// share finite, six frequencies; and `nevpt2_eigenvector_response`'s
+/// files, `"perturbers": "uniform"`, its pairs' Z-vector residuals under
+/// 1e-10, term (ii) twelve square. The values are
+/// `qd_nevpt2_uniform_hessian_device.rs`'s to check (every state against
+/// `nevpt2_hessian_uniform/`'s differences).
+/// Slow: `nevpt2_hessian_device.rs`'
+/// `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
+/// fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_uniform_hessian_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran(
+        "example_qd_nevpt2_uniform_hessian",
+        "qd_nevpt2_uniform_hessian.toml",
+    );
+    let h = fb_io::npy::read_npy(&dir.join("hessian.npy")).unwrap();
+    assert_eq!(h.shape, [12, 12], "formaldehyde's coordinates square");
+    for r in 0..12 {
+        for c in 0..12 {
+            let (a, b) = (h.data[r + 12 * c], h.data[c + 12 * r]);
+            assert_eq!(a.to_bits(), b.to_bits(), "({r}, {c})");
+        }
+    }
+    let read = |name: &str| -> (serde_json::Value, String) {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        println!("{name}: {text}");
+        (
+            serde_json::from_str(&text).expect("the record parses"),
+            text,
+        )
+    };
+    let (json, text) = read("hessian.json");
+    assert_eq!(json["state"], 1, "{text}");
+    assert_eq!(json["contraction"], "pc", "{text}");
+    let eigenvalues: Vec<f64> = (json["eigenvalues"].as_array().unwrap().iter())
+        .map(|x| x.as_f64().unwrap())
+        .collect();
+    assert!(eigenvalues.len() == 3 && eigenvalues.is_sorted(), "{text}");
+    let steps = json["lift_step"].as_array().expect("lift_step by class");
+    assert_eq!(steps.len(), 8, "{text}");
+    for step in steps.iter().filter_map(serde_json::Value::as_f64) {
+        assert!(step >= 1e-3, "t* {step}: {text}");
+    }
+    let stacked = json["ket_lift_step"].as_array().expect("the stack's");
+    assert_eq!(stacked.len(), 1, "one stacked metric: {text}");
+    for key in [
+        "max_theta",
+        "max_kappa_oo",
+        "max_zeta",
+        "max_zc",
+        "term_ii_share",
+    ] {
+        assert!(
+            json[key].as_f64().is_some_and(f64::is_finite),
+            "{key}: {text}"
+        );
+    }
+    assert_eq!(json["frequencies"].as_array().unwrap().len(), 6, "{text}");
+    let (record, text) = read("nevpt2_eigenvector_response.json");
+    assert_eq!(record["perturbers"], "uniform", "{text}");
+    assert_eq!(record["state"], 1, "{text}");
+    let residuals = record["residuals"].as_array().unwrap();
+    assert!(
+        residuals.len() == 3 && residuals.iter().all(|r| r.as_f64().unwrap() <= 1e-10),
+        "{text}"
+    );
+    let term = fb_io::npy::read_npy(&dir.join("nevpt2_eigenvector_response.npy")).unwrap();
+    assert_eq!(term.shape, [12, 12], "term (ii)");
 }
 
 /// The dynamically weighted PC-QD-NEVPT2 Hessian's example, QD

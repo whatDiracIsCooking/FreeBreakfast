@@ -68,6 +68,7 @@ mod degenerate;
 mod dynamic;
 mod e_rho;
 mod pc_qd;
+mod pc_uniform;
 mod product;
 mod qd;
 mod qd_product;

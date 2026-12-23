@@ -37,7 +37,7 @@ use crate::steps::nevpt2::Nevpt2Step;
 
 mod numerator;
 
-pub(in crate::steps::nevpt2) use numerator::{Numerator, numerator};
+pub(in crate::steps::nevpt2) use numerator::{LambdaEnd, Numerator, numerator};
 
 /// QD states `[nac] states`, bra and ket, where the config asks for the
 /// QD-NEVPT2 coupling: `[nac]` beside `[nevpt2] quasi_degenerate`.

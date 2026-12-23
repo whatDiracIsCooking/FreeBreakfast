@@ -19,7 +19,8 @@ use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{Coordinates, ProductTerms, sc_product_terms};
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
-    qd_sc_hessian_product_scratch, sc_hessian_product_scratch,
+    qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
+    sc_hessian_product_scratch,
 };
 use fb_mcscf::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_lift::Lift};
 
@@ -32,8 +33,10 @@ use crate::DEFAULT_MEM_PER_GPU;
 use crate::steps::{GPU0, OP_N, OP_T};
 
 /// PC's walks at the run's floor and `syevd`'s work at every order of
-/// its largest basis, `max(n_act³, 2 n_act²)`, as `nevpt2_response`'s,
-/// and how a refused coordinate is named; none under SC.
+/// its largest basis, `max(n_act³, 2 n_act²)`, as `nevpt2_response`'s
+/// (under the uniform perturber space the roots' stacks', n times it),
+/// how a refused coordinate is named, and whether the space is the
+/// uniform one; none under SC.
 #[derive(Clone, Copy)]
 pub(super) struct Pc {
     /// `[hessian] pc_floor` ([`HessianTable::floor`](crate::HessianTable::floor)).
@@ -42,6 +45,11 @@ pub(super) struct Pc {
     /// Whether `[hessian] coordinates` is written: a refused coordinate
     /// is named by its index there, else by its Cartesian label.
     pub(super) keyed: bool,
+    /// `[nevpt2] perturbers = "uniform"`: a QD state's product is
+    /// [`qd_pc_uniform_hessian_product`](fb_mcscf::nevpt2::hessian_product::qd_pc_uniform_hessian_product).
+    pub(super) uniform: bool,
+    /// `[hessian] root`, the QD state a uniform lift's refusal names.
+    pub(super) state: usize,
 }
 
 /// The fewest directions a chunk of the SC product takes: one direction
@@ -49,12 +57,12 @@ pub(super) struct Pc {
 /// partnered); PC's at one root, which has no partners, one; a QD
 /// state's, a partnered pair's two directions and two partners, four
 /// sets, PC's too, whose partners pair a refused pair for the Schur
-/// lift's block refusal.
-const fn least_directions(pc: bool, qd: bool) -> usize {
+/// lift's block refusal, but the uniform space's, which takes none, one.
+const fn least_directions(pc: Option<Pc>, qd: bool) -> usize {
     match (pc, qd) {
-        (true, false) => 1,
+        (Some(_), false) | (Some(Pc { uniform: true, .. }), true) => 1,
         (_, true) => 4,
-        (false, false) => 2,
+        (None, false) => 2,
     }
 }
 
@@ -81,6 +89,9 @@ pub(super) fn directions(
 ) -> Result<usize> {
     let bytes = |w: usize| {
         match (pc, qd) {
+            (Some(pc), Some(roots)) if pc.uniform => {
+                qd_pc_uniform_hessian_product_scratch(f, sigma, roots, w, (BATCH, pc.lwork))
+            }
             (Some(pc), Some(roots)) => {
                 qd_pc_hessian_product_scratch(f, sigma, roots, w, (BATCH, pc.lwork))
             }
@@ -90,10 +101,11 @@ pub(super) fn directions(
         }
         .map(|(device, pinned, _)| (8 * device, 8 * pinned))
     };
-    let first = least_directions(pc.is_some(), qd.is_some());
+    let first = least_directions(pc, qd.is_some());
     let least = bytes(first)?;
     let room = limit.unwrap_or(DEFAULT_MEM_PER_GPU);
     let last = match (pc, qd) {
+        (Some(pc), Some(_)) if pc.uniform => k.max(first),
         (Some(_), None) => k.max(first),
         _ => k.max(4),
     };
@@ -111,6 +123,9 @@ pub(super) fn directions(
             None => format!("[eri] mem_per_gpu unset, its default {DEFAULT_MEM_PER_GPU} B"),
         };
         let what = match (pc, qd) {
+            (Some(pc), Some(_)) if pc.uniform => {
+                "the uniform PC-QD product's least, one direction,"
+            }
             (Some(_), Some(_)) => "the PC-QD product's least, two directions and their partners,",
             (Some(_), None) => "the PC product's least, one direction,",
             (None, Some(_)) => "the SC-QD product's least, two directions and their partners,",

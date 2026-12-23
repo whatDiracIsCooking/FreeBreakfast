@@ -26,10 +26,11 @@ use fb_mcscf::nevpt2::sc::Class;
 
 use super::LIFT_BOUND;
 use super::degenerate::degenerate;
+use super::pc_uniform::{least_steps, pairing, qd_pc_uniform_product, terms};
 use super::product::Pc;
 use super::qd_product::{QdTerms, qd_product};
-use super::tenants::{BATCH, PcTenants, down};
-use crate::steps::{GPU0, OP_N, OP_T};
+use super::tenants::{BATCH, PcTenants};
+use crate::steps::GPU0;
 
 /// The mark of [`qd_pc_hessian_product`]'s refusal of a direction's
 /// blocks, Eq. `qd-pcfail`'s, which a refused chunk is taken again for.
@@ -72,6 +73,28 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
             held, f, point_mo, sigma, roots, wz, stacks, spans, ends, work,
         );
     };
+    if pc.uniform {
+        if let Some((p, q)) = records.first().map(|r| (r.p, r.q)) {
+            return Err(Error::unsupported(format!(
+                "nevpt2_hessian_response: the uniform PC-QD Hessian at a degenerate inactive pair \
+                 ({p}, {q}) is not built (implemented by: [nevpt2] perturbers = \
+                 \"state_specific\")"
+            )));
+        }
+        let ends = (&mut *ends.0, &mut *ends.1);
+        return qd_pc_uniform_product(
+            held,
+            (f, pc),
+            point_mo,
+            sigma,
+            roots,
+            wz,
+            (h_dot, b_dot, c_dot, w_dot),
+            (tenants, lease, pool),
+            ends,
+            work,
+        );
+    }
     let stacks = (h_dot, b_dot, c_dot);
     let mut info = lease.device(GPU0, tenants.info);
     let mut host_info = Some(lease.pinned(GPU0, tenants.h_info));
@@ -254,65 +277,19 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
         }
         Err(e) => return Err(e),
     };
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::unsupported(format!(
-                "nevpt2_hessian_response: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let ki = blas("k", k)?;
-    // The product's fields over every direction: ḣ̄, then Λ̇, then ẏ.
-    let fields = [
-        (&stacks.0, 0, m2, blas("n_mo²", m2)?),
-        (&stacks.1, k * m2, bq, blas("n_aux n_mo²", bq)?),
-        (&stacks.2, k * (m2 + bq), rd, blas("n n_det", rd)?),
-    ];
-    let gpu = held.gpu(GPU0);
-    let pairing = &mut part_mut(&mut paired, 0, k * k);
-    for (i, (stack, at, l, rows)) in fields.into_iter().enumerate() {
-        let field = part(&products, at, k * l);
-        let beta = if i == 0 { 0.0 } else { 1.0 };
-        gpu.gemm(
-            OP_T, OP_N, ki, ki, rows, 1.0, stack, rows, &field, rows, beta, pairing, ki,
-        )?;
-    }
     let per_ket: Vec<Vec<[Lift; 8]>> = (got.lifts.iter()).map(|l| l.lifts.clone()).collect();
     lift_refusal(&per_ket, pc.keyed, true)?;
-    let h_hvp = down(held, lease.pinned(GPU0, h_hvp), &paired, k * k)?;
-    let kept: Vec<[f64; 8]> = (0..n)
-        .map(|ket| {
-            let walked = &got.adjoint.walked[ket * n + ket];
-            std::array::from_fn(|c| walked.classes[c].kept)
-        })
-        .collect();
+    let hvp = pairing(
+        held,
+        (&products, &mut paired),
+        stacks,
+        (f, rd),
+        (lease, h_hvp),
+    )?;
     let lift_step: Vec<[Option<f64>; 8]> = (0..n)
-        .map(|ket| {
-            std::array::from_fn(|c| {
-                let least = (per_ket.iter()).fold(f64::INFINITY, |l, d| l.min(d[ket][c].step));
-                least.is_finite().then_some(least)
-            })
-        })
+        .map(|ket| least_steps(per_ket.iter().map(|d| &d[ket])))
         .collect();
-    let energy = (w.iter().zip(&got.adjoint.walked))
-        .map(|(w, e)| w * e.total)
-        .sum();
-    #[allow(clippy::disallowed_macros, reason = "the pairs' part, k² on the host")]
-    let degenerate = vec![0.0; k * k];
-    let terms = QdTerms {
-        hvp: h_hvp[..k * k].to_vec(),
-        pairs: Vec::new(),
-        defect: 0.0,
-        kept: Some(kept),
-        lift_step: Some(lift_step),
-        rounding: None,
-        p_dot: got.p_dot,
-        pair_p_dot: Vec::new(),
-        degenerate_pairs: Some(Vec::new()),
-        degenerate,
-        rotation_shift: 0.0,
-    };
-    Ok((terms, energy))
+    Ok(terms(&got.adjoint.walked, w, (hvp, lift_step, got.p_dot)))
 }
 
 /// The PC Hessian's refusal of a Schur lift within [`LIFT_BOUND`]

@@ -10,10 +10,10 @@
 //! `nevpt2_eigenvector_response.npy`, term (ii), `3 n_atom × 3 n_atom`;
 //! `nevpt2_couplings.npy`, every pair's h_PQ, `n (n − 1) / 2 × n_atom × 3`,
 //! each in C order; and `nevpt2_eigenvector_response.json`, whose
-//! `state`, `contraction`, `eigenvalues`, `eigenvectors` (R, column Q at
+//! `state`, `contraction`, `perturbers` (where it is `"uniform"`), `eigenvalues`, `eigenvectors` (R, column Q at
 //! `Q n`), `dr`, `residuals`, `sum_rule`, `qd_gap` and `largest` a load
 //! reads, and under [`EveryPair`] `gradients`, every h_QQ, `n × 3 n_atom`
-//! in C order. A record of another state or contraction, over another
+//! in C order. A record of another state, contraction or perturber space, over another
 //! count of states or atoms, or of another request, is refused.
 
 mod files;
@@ -55,7 +55,9 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// 2. for each pair P < Q of the n QD states in row order, h_PQ's
 ///    Z-vector at W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ) at the gap-scaled
 ///    tolerance (`numerator`), PC's walks at `[hessian] pc_floor`
-///    ([`HessianTable::floor`](crate::HessianTable::floor)), with dynamic weights the dynamically
+///    ([`HessianTable::floor`](crate::HessianTable::floor)), under `[nevpt2]
+///    perturbers = "uniform"` the uniform space's Lagrangian at W^PQ
+///    (`docs/nevpt2_gradient.md`, "The coupling"), with dynamic weights the dynamically
 ///    weighted coupling's (its q and u, the mix ρ + q + u), the core-off derivative pass at its
 ///    multipliers and the Lagrangian's extra MO adjoint
 ///    ([`gradient::Tenants::with_adjoint`]) and h_PQ on the host
@@ -172,6 +174,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
             scalars: Scalars {
                 state: state(&shared.config),
                 contraction,
+                perturbers: shared.options::<Nevpt2Step>().perturbers,
                 ..Scalars::default()
             },
         })

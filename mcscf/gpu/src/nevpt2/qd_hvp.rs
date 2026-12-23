@@ -1891,14 +1891,14 @@ pub fn pc_effective_hamiltonian_uniform_hvp_scratch(
     reason = "h and its tangent's diagonals and h̄'s tangent, n² doubles on the host"
 )]
 #[track_caller]
-pub fn pc_effective_hamiltonian_uniform_hvp<D, H, I>(
+pub fn pc_effective_hamiltonian_uniform_hvp<B, D, H, I>(
     gpu: &GpuResources,
     counts: &Counts,
     blocks: &MoBlocks<impl DeviceSlice<f64>>,
     pairs: &[EnergyInputs<'_>],
     w: &[f64],
     (batch, floor): (Batch, f64),
-    (bases, h_bar, pool): (&[Held], &[f64], &HeldPool),
+    (bases, h_bar, pool): (&[Held<B>], &[f64], &HeldPool),
     directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
     bars: &mut [EnergyBars<'_>],
     (lambdas, frozen): (&mut [impl DeviceSliceMut<f64>], usize),
@@ -1906,6 +1906,7 @@ pub fn pc_effective_hamiltonian_uniform_hvp<D, H, I>(
     (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
 ) -> Status
 where
+    B: Deref<Target = [f64]>,
     D: DeviceSlice<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,

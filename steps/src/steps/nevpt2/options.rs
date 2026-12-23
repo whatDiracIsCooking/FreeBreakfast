@@ -17,7 +17,6 @@ use crate::steps::casscf::cubic::sum::refused;
 use crate::steps::cubic::Cubic;
 use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::eri::EriStep;
-use crate::steps::hessian::sum::Hessian;
 use crate::steps::nac::Nac;
 
 /// `[nevpt2]`: the state-specific strongly (SC) or partially (PC)
@@ -34,8 +33,7 @@ use crate::steps::nac::Nac;
 /// vectors; `quasi_degenerate = true` beside `[casci]`, naming both,
 /// or over fewer than two `[casscf]` roots;
 /// `perturbers = "uniform"` with `contraction = "sc"` or without
-/// `quasi_degenerate`, `InvalidConfig` naming both keys, and beside
-/// `[hessian]`, `Unsupported` at that table's line naming it and the key;
+/// `quasi_degenerate`, `InvalidConfig` naming both keys;
 /// a `frozen_core` past the reference's core, `true` resolving past it
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
@@ -148,7 +146,7 @@ pub enum Perturbers {
     StateSpecific,
     /// One space for every root, the union of their functions, one solve
     /// a class: H_eff's eigenvalues do not move under a rotation of the
-    /// roots. PC-QD's energy, its states' `[gradient]` and their `[nac]`.
+    /// roots. PC-QD's energy, its states' `[gradient]`, `[nac]` and `[hessian]`.
     Uniform,
 }
 
@@ -241,22 +239,13 @@ impl Table for Nevpt2Table {
                  more"
             ));
         }
-        if self.perturbers == Perturbers::Uniform {
-            if self.contraction != Contraction::Pc || !self.quasi_degenerate {
-                return refused(
-                    "perturbers = \"uniform\" needs contraction = \"pc\" and quasi_degenerate = \
-                     true: one perturber space for every root is PC-QD-NEVPT2's",
-                );
-            }
-            if config.written::<Hessian<Scf>>() {
-                let table = Hessian::<Scf>::TABLE;
-                let line = config.tables.at(table).unwrap_or_default();
-                return Err(Error::unsupported(format!(
-                    "{line}: [{table}] beside [nevpt2] perturbers = \"uniform\": the uniform \
-                     perturber space has the energy, [gradient] and [nac] alone (implemented by: \
-                     perturbers = \"state_specific\")"
-                )));
-            }
+        if self.perturbers == Perturbers::Uniform
+            && (self.contraction != Contraction::Pc || !self.quasi_degenerate)
+        {
+            return refused(
+                "perturbers = \"uniform\" needs contraction = \"pc\" and quasi_degenerate = \
+                 true: one perturber space for every root is PC-QD-NEVPT2's",
+            );
         }
         let frozen = self.frozen(dims);
         if frozen > space.n_core {
